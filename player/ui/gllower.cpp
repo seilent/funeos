@@ -661,6 +661,29 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
     return r;
 }
 
+GlLowered gl_lower_into(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, int w, int h,
+                        Rect damage, GlStale* stale, GlMiss* miss)
+{
+    out = GlFrameCmd{};
+    out.ground = f.ground & 0xFFFFFF;
+    Rect inner{1, 1, w - 1, h - 1};
+    Rect d = damage.empty() ? inner : Rect{damage.x0, damage.y0, damage.x1 + 2, damage.y1 + 2}.intersect(inner);
+    out.damage = gl_of(d);
+    if (f.over_cap || f.over_depth)
+        return GlLowered::Cap;
+    Lower l{f, fs, s, out};
+    l.tw = (float)w;
+    l.th = (float)h;
+    l.cuts = s.cut();
+    Rect local{1, 1, w - 1, h - 1};
+    l.range(0, f.n, kId, fx_int(1), fx_int(1), (int)kGlAlphaOne, local, local);
+    if (stale)
+        *stale = l.stale;
+    if (miss)
+        *miss = l.miss;
+    return l.r;
+}
+
 void gl_mark_stale(Frame& f, const GlStale& stale)
 {
     for (int i = 0; i < f.n; i++)

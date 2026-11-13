@@ -55,6 +55,8 @@ void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m, flo
              float th = kPortraitH);
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out,
                    GlStale* stale = nullptr, GlMiss* miss = nullptr, GlFlat* flat = nullptr);
+GlLowered gl_lower_into(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, int w, int h,
+                        Rect damage, GlStale* stale = nullptr, GlMiss* miss = nullptr);
 void gl_mark_stale(Frame& f, const GlStale& stale);
 
 }

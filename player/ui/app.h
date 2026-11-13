@@ -1249,7 +1249,10 @@ public:
     void shot_gpu_first_tick(int64_t bytes) { gpu_first_tick_ = bytes; }
     void shot_gpu_rest_tick(int64_t bytes) { gpu_rest_tick_ = bytes; }
     size_t shot_gpu_focus_queued() const { return gpu_focus_.size(); }
-    bool shot_np_twin_on() const { return np_twin_on_; }
+    bool shot_np_snap_on() const { return np_snap_current(); }
+    bool shot_np_flatten(const Surface& dst);
+    bool shot_np_snap_write();
+    std::string shot_np_snap_why() const;
     bool shot_twin_rest() const;
     int shot_edge_kept() const { return edge_kept_; }
     uint32_t shot_leave_ver() const { return leave_.ver; }
@@ -1266,8 +1269,6 @@ public:
             }
     }
     bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
-    void shot_np_twin_flip(int x, int y) { np_twin_.surface().row(y)[x] ^= 0x010101u; }
-    void shot_np_twin_moved() { np_twin_moved_ = true; }
     void shot_open_queue(int64_t now) { open_queue(now); }
     Rect shot_pivrow_ink() const { return mv_.pivrow_ink; }
     int shot_tail_rows() const { return mv_.tail_on ? mv_.tail.buf.h : 0; }
@@ -1329,7 +1330,6 @@ public:
     bool shot_chrome_ready() const { return chrome_ready(); }
     std::string shot_chrome_rest() const;
     int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
-    bool shot_np_twin_owed() const { return np_twin_owed_; }
     int64_t shot_ahead_left() const { return gpu_rest_tick_ - backend_.ahead_used(); }
     uint32_t shot_strip_stamp() const { return gpu_mv_[gl::Strip0 - gl::MvB0].stamp; }
     uint64_t shot_gpu_run_seq() const { return backend_.run_seq(); }
@@ -2746,11 +2746,14 @@ private:
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
                   std::vector<Rect>& owed, Rect area = kScreen);
     void under_owe(Rect band);
-    uint32_t np_twin_stamp() const { return np_twin_gen_ << 4 | 4u << 1 | 1u; }
+    static uint32_t np_snap_stamp(uint32_t ver) { return (ver & 0x0FFFFFFFu) << 4 | 4u << 1 | 1u; }
     uint32_t warm_stamp_np() const { return warmed_gen_ << 4 | 5u << 1; }
-    void np_twin_bind();
-    void np_twin_step(int64_t now, Rect drawn);
-    bool np_twin_upload(Presenter& p);
+    uint32_t np_snap_ver(const Frame& f) const;
+    void np_snap_frame(Frame& f) const;
+    const Frame& np_rest_ops() const;
+    bool np_snap_current() const;
+    bool np_snap_now();
+    bool np_snap_step(bool leaving = false);
     bool np_rest_lag() const;
     bool np_ops_owed() const;
     void np_pin();
@@ -3891,18 +3894,21 @@ private:
     int word_cut_w_ = 0, word_whole_w_ = 0;
     uint32_t under_gen_ = 0, ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0;
     bool np_under_kept_ = false;
-    Buffer np_twin_{0, 0};
-    uint64_t np_twin_key_ = 0, np_twin_base_ = 0, warmed_key_ = 0, np_t8_key_ = 0;
+    std::unique_ptr<Frame> np_snap_fr_;
+    mutable std::unique_ptr<Frame> np_ops_fr_;
+    mutable int64_t np_ops_at_ = -1;
+    mutable uint32_t np_ops_gen_ = 0, np_ops_ver_ = 0;
+    bool np_snap_ok_ = false;
+    uint64_t warmed_key_ = 0, np_t8_key_ = 0;
     uint32_t np_leave_serial_ = 0;
     bool np_leave_twin_ = false;
-    uint32_t np_twin_gen_ = 0, warmed_gen_ = 0, np_t8_gen_ = 0;
-    bool np_twin_on_ = false, np_twin_moved_ = false, np_twin_owed_ = false, np_twin_lyr_ = false, np_delta_ok_ = false;
+    uint32_t warmed_gen_ = 0, np_t8_gen_ = 0;
+    bool np_delta_ok_ = false;
     bool warmed_on_ = false, home_delta_ok_ = false;
     std::vector<Rect> np_rows_owed_, home_owed_, np_band_owed_;
     int np_band_skips_ = 0;
     int64_t np_band_bytes_ = 0;
     uint32_t np_band_sent_ = 0;
-    int64_t np_lyr_at_ = -1;
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
     uint32_t ahead_hud_ = 0, ahead_page_ = 0;
     GlPanUps pan_ups_;

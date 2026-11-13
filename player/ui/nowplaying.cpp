@@ -409,6 +409,7 @@ Rect NowPlaying::art_rect() const
 
 void NowPlaying::render_art(Canvas& c, int64_t now, int x, int y)
 {
+    ops_gen_++;
     Scope scope(Fit::Kept, "np");
     int side = std_px(tok::npArt);
     Rect r{x, y, x + side, y + side};
@@ -1159,6 +1160,7 @@ NowPlaying::Backdrop NowPlaying::backdrop_step(int64_t now)
 
 void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
 {
+    ops_gen_++;
     Scope scope(Fit::Kept, "np");
     Backdrop b = backdrop_step(now);
     Rect k = skip.intersect(r);
@@ -1175,6 +1177,7 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
 
 void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut, int64_t at)
 {
+    ops_gen_++;
     Scope scope(Fit::Kept, "np");
     if (band_.f && img == band_.img)
         return;
@@ -1293,6 +1296,7 @@ void NowPlaying::paint_band(int y1)
 
 void NowPlaying::mix_take(int64_t now)
 {
+    ops_gen_++;
     MixBand b = std::move(band_);
     band_ = MixBand{};
     mix_ = std::move(b.f);
@@ -1490,6 +1494,7 @@ void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmT
 
 void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under, NpParts parts, Rect band)
 {
+    ops_gen_++;
     Scope scope(Fit::Kept, "np");
     parts_ = parts;
     rest_owed_ = true;
@@ -1819,6 +1824,7 @@ bool NowPlaying::render_awake(Canvas& c, int64_t now, Rect band)
 
 void NowPlaying::twin_begin()
 {
+    ops_gen_++;
     twin_ = std::make_unique<TwinKeep>();
     TwinKeep& k = *twin_;
     auto keep = [](auto& saved, auto& live) {
@@ -1888,6 +1894,7 @@ bool NowPlaying::twin_band(Canvas& c, int64_t now, Rect band)
 
 void NowPlaying::twin_end()
 {
+    ops_gen_++;
     if (!twin_)
         return;
     TwinKeep& k = *twin_;
@@ -1956,6 +1963,7 @@ Rect NowPlaying::lyric_band() const
 
 void NowPlaying::land(int64_t now)
 {
+    ops_gen_++;
     Scope scope(Fit::Kept, "np");
     if (!idle_fade_.done(now)) {
         idle_fade_.set(idle_fade_.to);
@@ -2067,6 +2075,7 @@ void NowPlaying::press_down(fx x, fx y, int64_t now)
 
 void NowPlaying::release_presses(bool tap, int64_t now)
 {
+    ops_gen_++;
     for (Press& p : press_)
         if (tap)
             p.tap(now);
@@ -2332,6 +2341,7 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
 
 NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
 {
+    ops_gen_++;
     Scope scope(Fit::Kept, "np");
     Event e = scoped(in);
     if (e.kind != Ev::TouchMove && e.kind != Ev::TouchUp)
@@ -2529,6 +2539,7 @@ std::string NowPlaying::text_key() const
 
 void NowPlaying::step(int64_t now)
 {
+    ops_gen_++;
     Scope scope(Fit::Kept, "np");
     parts_ = {};
     slide_step(now);

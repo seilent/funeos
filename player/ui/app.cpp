@@ -3439,6 +3439,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpArt] = {art, art};
     s[kClsNpText] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsNpGlow] = {gl::kScreenSlotW, gl::kScreenSlotH};
+    s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};
+    s[kClsNpSnap].group = true;
     for (int c = 0; c < kGpuClasses; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
     return s;
@@ -3561,10 +3563,6 @@ void App::gpu_ahead_owe()
 int64_t App::gpu_ahead_wake() const
 {
     int64_t w = gpu_ahead_due_ && gpu_lag() ? std::max(gpu_ahead_at_, now_ + 1) : -1;
-    if (np_twin_lyr_ && phase_ == Phase::Np && np_twin_on_) {
-        int64_t at = std::max(np_lyr_at_, now_ + 1);
-        w = w < 0 ? at : std::min(w, at);
-    }
     if (twin_glyph_bands_ && !twin_owed_bands_ && twin_ready()) {
         int64_t at = std::max(twin_retry_at_, now_ + 1);
         w = w < 0 ? at : std::min(w, at);
@@ -3725,17 +3723,7 @@ void App::gpu_ahead(Presenter& p)
         return;
     }
     if (phase_ == Phase::Np) {
-        bool retry = np_twin_owed_;
-        if (retry || (np_twin_lyr_ && now_ >= np_lyr_at_)) {
-            int budget = fonts_.budget();
-            fonts_.begin_frame(-1);
-            np_twin_step(now_, kScreen);
-            fonts_.begin_frame(budget);
-            if (retry)
-                np_twin_owed_ = false;
-        }
         uint64_t sent = backend_.stats().upload;
-        np_twin_upload(p);
 #ifndef FD_ROT
         int64_t rest = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
         if (rest > 0 && np_.by_ops()) {
@@ -3743,6 +3731,8 @@ void App::gpu_ahead(Presenter& p)
             backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
                                  rest);
         }
+        if (np_.by_ops())
+            np_snap_step();
         int64_t left = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
         if (left > 0 && np_home_stale()) {
             const Frame& f = home_frame();
@@ -20464,7 +20454,6 @@ void App::open_now_playing(int64_t now)
     int64_t leave_ns = 0, p0 = prof::mono_ns(), p1 = p0, p2 = p0;
     np_under_ = Layer(0, 0);
     np_delta_ok_ = home_delta_ok_ = false;
-    np_twin_moved_ = true;
 #endif
     if (home) {
         land_pages();
@@ -21109,10 +21098,13 @@ void App::close_now_playing(int64_t now)
         leave_owed = band_end();
     }
 #ifdef FD_BOARD_A105
-    np_delta_ok_ = np_twin_on_ && np_delta(gl::Np, np_twin_stamp(), content_.surface(), nullptr,
-                                           np_twin_.surface(), nullptr, np_rows_owed_);
-    if (!np_delta_ok_ && gpu_p_ && gpu_p_->gpu_up())
-        backend_.paths().npstale++;
+    np_delta_ok_ = np_snap_now();
+    if (!np_delta_ok_ && gpu_p_ && gpu_p_->gpu_up()) {
+        GpuPaths& g = backend_.paths();
+        g.npstale++;
+        g.npstale_lyr += np_.lyrics_shown();
+        g.npstale_var += np_.variant();
+    }
 #endif
     bd_exit_view_ = !phone_track() && np_.lyrics_shown();
     if (!leave_owed)
@@ -22477,6 +22469,10 @@ void App::Twins::evicted(uint16_t key)
     }
     if (key == gl::Np) {
         a.np_rows_owed_.clear();
+        GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
+        if ((n.stamp >> 1 & 7) == 4)
+            n.painted = false;
+        a.np_snap_ok_ = false;
         a.np_band_drop();
     }
 }
@@ -23178,6 +23174,12 @@ void App::gpu_lost()
     gpu_force_ = over_dirty_ = true;
 #ifdef FD_BOARD_A105
     np_band_drop();
+    GpuLayer& n = gpu_mv_[gl::Np - gl::MvB0];
+    if ((n.stamp >> 1 & 7) == 4)
+        n.painted = false;
+    n.rows = 0;
+    n.stamp = 0;
+    np_snap_ok_ = false;
 #endif
     backend_.lost();
     full_redraw();
@@ -24094,10 +24096,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
     bool t8 = kind == MoveKind::T8, np = np_move(kind);
     if (np_leave_serial_ != move_serial()) {
         np_leave_serial_ = move_serial();
-        np_leave_twin_ = !np && mv_.from == PageId::Np && mv_.leave_drawn && !mv_.leave && !mv_.leave_owed &&
-                         np_twin_on_ &&
-                         np_delta(gl::Np, np_twin_stamp(), leave_twin_.surface(), nullptr, np_twin_.surface(), nullptr,
-                                  np_rows_owed_);
+        np_leave_twin_ =
+            !np && mv_.from == PageId::Np && mv_.leave_drawn && !mv_.leave && !mv_.leave_owed && np_snap_now();
     }
     if (!np) {
         if (word_run_ != move_serial()) {
@@ -24157,7 +24157,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 if (role == gl::MvB1)
                     gpu_bind_arrive(l, opaque);
                 else if (role == gl::Np)
-                    np_twin_bind();
+                    return;
                 else
                     gpu_bind_twin(l);
                 return;
@@ -24397,115 +24397,161 @@ void App::under_owe(Rect band)
     under_gen_++;
 }
 
-void App::np_twin_bind()
+uint32_t App::np_snap_ver(const Frame& f) const
 {
-    GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
-    l.v = mip_view(np_twin_.surface(), nullptr, kScreen, tok::color_bg);
-    l.avail = 1 << 30;
-    l.band = false;
-    if (l.painted && l.stamp == np_twin_stamp() && np_band_owed_.empty())
-        return;
-    np_band_owed_.clear();
-    np_twin_gen_++;
-    np_rows_owed_.clear();
-    l.sprite = nullptr;
-    l.t = gl_pan_geom(l.v);
-    l.at = l.v.r;
-    l.stamp = np_twin_stamp();
-    backend_.fit(l, gl::Np);
+    uint32_t h = 2166136261u;
+    auto mix = [&](uint32_t v) { h = (h ^ v) * 16777619u; };
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        mix((uint32_t)o.kind | (uint32_t)o.layer << 8 | (uint32_t)o.id << 24);
+        mix(o.version);
+        mix((uint32_t)o.a | (uint32_t)o.blend << 16);
+        mix(o.rgb);
+        mix((uint32_t)o.src.x0 | (uint32_t)o.src.y0 << 16);
+        mix((uint32_t)o.src.x1 | (uint32_t)o.src.y1 << 16);
+    }
+    return h;
 }
 
-void App::np_twin_step(int64_t now, Rect drawn)
+void App::np_snap_frame(Frame& f) const
 {
-    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || stack_.empty() || top() != PageId::Np)
-        return;
-    bool lyr = np_.lyrics_shown();
-    if (move_.live() || over_ != Over::None) {
-        np_twin_moved_ = true;
-        np_twin_owed_ = false;
-        return;
-    }
-    if (np_.in_motion(now) || np_.moving(now) || np_.thumb_fade().fading(now)) {
-        if (lyr) {
-            np_twin_lyr_ = true;
-            np_lyr_at_ = std::max({now, np_.motion_end(now), np_.thumb_fade().wake_at(now)});
-        } else {
-            np_twin_moved_ = true;
-        }
-        np_twin_owed_ = false;
-        return;
-    }
-    uint64_t key = np_.content_key(), base = np_.content_key(false);
-    bool whole = drawn.x0 <= 0 && drawn.y0 <= 0 && drawn.x1 >= kPortraitW && drawn.y1 >= kPortraitH;
-    bool full = !np_twin_on_ || np_twin_moved_ || base != np_twin_base_ || (whole && !lyr);
-    Rect part = whole ? Rect{} : Rect{0, drawn.y0, kPortraitW, drawn.y1}.intersect(kScreen);
-    Rect rows = full ? kScreen : part;
-    if (!full && lyr && (np_twin_lyr_ || key != np_twin_key_ || whole)) {
-        Rect band = np_.lyric_band();
-        if (whole) {
-            Rect parts[NowPlaying::kParts];
-            np_.part_rects(parts);
-            const Rect& st = parts[NowPlaying::kPartStatus];
-            if (!st.empty())
-                band = band.unite(Rect{0, st.y0, kPortraitW, st.y1});
-        }
-        rows = rows.empty() ? band : rows.unite(band);
-    }
-    np_twin_lyr_ = false;
-    if (rows.empty())
-        return;
-    constexpr int kBand = 160;
-    if (np_twin_.pix.empty())
-        np_twin_ = Buffer(kPortraitW, kPortraitH);
-    Buffer scratch(kPortraitW, std::min(kBand, rows.y1 - rows.y0));
-    Surface twin = np_twin_.surface(), band = scratch.surface();
-    bool owed = false;
-    np_.twin_begin();
-    for (int y0 = rows.y0; y0 < rows.y1; y0 += kBand) {
-        int y1 = std::min(rows.y1, y0 + kBand);
-        for (int y = y0; y < y1; y++)
-            std::copy(twin.row(y), twin.row(y) + kPortraitW, band.row(y - y0));
-        Rect r{0, y0, kPortraitW, y1};
-        Canvas c(twin);
-        c.set_bound(r);
-        c.set_clip(r);
-        owed = !np_.twin_band(c, now, r) || owed;
-        if (np_twin_on_)
-            np_diff(twin, nullptr, band, nullptr, y0, r, np_rows_owed_);
-    }
-    np_.twin_end();
-    np_twin_key_ = key;
-    np_twin_base_ = base;
-    np_twin_moved_ = np_twin_owed_ = owed;
-    np_twin_on_ = true;
+    f.reset(palette(Scheme::Dark).bg, "np", (int)Phase::Np, (int)Over::None, 0);
+    np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
 }
 
-bool App::np_twin_upload(Presenter&)
+const Frame& App::np_rest_ops() const
 {
-    if (!np_twin_on_)
+    if (!np_ops_fr_ || np_ops_at_ != now_ || np_ops_gen_ != np_.ops_gen()) {
+        if (!np_ops_fr_)
+            np_ops_fr_ = std::make_unique<Frame>();
+        np_snap_frame(*np_ops_fr_);
+        np_ops_ver_ = np_snap_ver(*np_ops_fr_);
+        np_ops_at_ = now_;
+        np_ops_gen_ = np_.ops_gen();
+    }
+    return *np_ops_fr_;
+}
+
+bool App::np_snap_current() const
+{
+    if (!np_snap_ok_ || !np_snap_fr_ || !np_.by_ops())
         return false;
-    np_twin_bind();
+    const GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
+    np_rest_ops();
+    return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(np_ops_ver_) &&
+           backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver);
+}
+
+bool App::np_snap_now()
+{
+    if (np_.backdrop_fading(now_))
+        return false;
+    return np_snap_current() || (np_snap_step(true) && np_snap_current());
+}
+
+bool App::np_snap_step(bool leaving)
+{
+#ifdef FD_ROT
+    (void)leaving;
+    return false;
+#else
+    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || (!leaving && (stack_.empty() || top() != PageId::Np)) ||
+        over_ != Over::None || !np_.by_ops())
+        return false;
+    const Frame& f = np_rest_ops();
+    for (int i = 0; i < f.n; i++)
+        if (f.ops[i].kind == OpKind::Paint)
+            return false;
     GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
-    int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
-    if (l.rows < l.t.h)
-        return backend_.upload(gl::Np, l, budget);
-    if (np_rows_owed_.empty())
+    uint32_t stamp = np_snap_stamp(np_ops_ver_);
+    bool base = np_snap_ok_ && np_snap_fr_ && l.painted && l.rows >= l.t.h && (l.stamp >> 1 & 7) == 4 &&
+                backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver) && np_band_owed_.empty();
+    if (base && l.stamp == stamp)
         return true;
-    if (budget <= 0)
-        return false;
-    std::vector<Rect> take;
-    int64_t cost = 0;
-    size_t k = 0;
-    for (; k < np_rows_owed_.size() && (k == 0 || cost + rect_cost(np_rows_owed_[k]) <= budget); k++) {
-        cost += rect_cost(np_rows_owed_[k]);
-        take.push_back(np_rows_owed_[k]);
+    AppSrc src(*this, np_rest_src_);
+    Rect d = base ? frame_damage(*np_snap_fr_, f, src) : Rect{};
+    if (!base) {
+        l.v = mip_view(content_.surface(), nullptr, kScreen, tok::color_bg);
+        l.sprite = nullptr;
+        l.avail = 1 << 30;
+        l.band = false;
+        l.t = gl_pan_geom(l.v);
+        l.at = l.v.r;
+        backend_.fit(l, gl::Np);
+        d = {};
+    } else {
+        l.ver++;
     }
-    int64_t up = 0;
-    if (!gpu_rects(gl::Np, l, l.v, take, up))
+    np_snap_ok_ = false;
+    l.stamp = 0;
+    if (!backend_.snapshot(f, src, gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver, d, !base)) {
+        l.rows = 0;
+        l.painted = false;
         return false;
-    np_rows_owed_.erase(np_rows_owed_.begin(), np_rows_owed_.begin() + (long)k);
-    return np_rows_owed_.empty();
+    }
+    l.painted = true;
+    l.rows = l.t.h;
+    l.stamp = stamp;
+    if (!np_snap_fr_)
+        np_snap_fr_ = std::make_unique<Frame>();
+    *np_snap_fr_ = f;
+    np_snap_ok_ = true;
+    np_rows_owed_.clear();
+    if (!base)
+        np_band_owed_.clear();
+    return true;
+#endif
 }
+
+#ifndef FD_ALSA
+bool App::shot_np_flatten(const Surface& dst)
+{
+#ifdef FD_ROT
+    (void)dst;
+    return false;
+#else
+    if (!np_snap_fr_)
+        return false;
+    Canvas c(dst);
+    FrameScratch sc;
+    bool drawn = false;
+    for (int k = 0; k < 8 && !drawn; k++) {
+        fonts_.begin_frame(-1);
+        drawn = frame_draw(*np_snap_fr_, c, AppSrc(*this, np_rest_src_), sc);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    return drawn;
+#endif
+}
+
+bool App::shot_np_snap_write()
+{
+#ifdef FD_ROT
+    return false;
+#else
+    GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
+    return backend_.snapshot(np_rest_ops(), AppSrc(*this, np_rest_src_), gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver,
+                             {}, false);
+#endif
+}
+
+std::string App::shot_np_snap_why() const
+{
+#ifdef FD_ROT
+    return "rot";
+#else
+    const Frame& f = np_rest_ops();
+    int paints = 0;
+    for (int i = 0; i < f.n; i++)
+        paints += f.ops[i].kind == OpKind::Paint;
+    char b[160];
+    std::snprintf(b, sizeof b, "up %d bad %d top np %d over %d by ops %d, %d ops %d paint, ok %d, ",
+                  gpu_p_ && gpu_p_->gpu_up(), (int)gpu_bad_, !stack_.empty() && top() == PageId::Np,
+                  (int)over_, (int)np_.by_ops(), f.n, paints, (int)np_snap_ok_);
+    return b + backend_.shot_snap_why();
+#endif
+}
+#endif
 
 bool App::np_home_ready() const
 {
@@ -24756,12 +24802,8 @@ bool App::np_rest_lag() const
 {
     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || off_ || move_.live())
         return false;
-    const GpuLayer& n = gpu_mv_[gl::Np - gl::MvB0];
     if (phase_ == Phase::Np)
-        return np_ops_owed() || np_twin_owed_ ||
-               (np_twin_on_ && ((np_twin_lyr_ && now_ >= np_lyr_at_) || n.stamp != np_twin_stamp() || n.rows < n.t.h ||
-                                !np_rows_owed_.empty() || !np_band_owed_.empty())) ||
-               np_home_stale();
+        return np_ops_owed() || (np_.by_ops() && !np_snap_current()) || !np_band_owed_.empty() || np_home_stale();
     if (!np_home_ready())
         return false;
     const GpuLayer& w = gpu_mv_[0];
@@ -30052,14 +30094,6 @@ void App::np_glyph_tick()
         page();
         leave();
     }
-    if (!lv.empty()) {
-#ifdef FD_BOARD_A105
-        np_delta_ok_ = np_twin_on_ && np_delta(gl::Np, np_twin_stamp(), content_.surface(), nullptr,
-                                               np_twin_.surface(), nullptr, np_rows_owed_, lv);
-        if (!np_delta_ok_ && gpu_p_ && gpu_p_->gpu_up())
-            backend_.paths().npstale++;
-#endif
-    }
     if (m.np_glyph_r.empty() && m.np_glyph_q.empty())
         m.np_glyph_home = false;
     m.np_rebands++;
@@ -32057,9 +32091,6 @@ void App::frame_at(int64_t now, Presenter& p)
                 if (np) {
                     np_end();
                     settle_phase();
-#ifdef FD_BOARD_A105
-                    np_twin_owed_ = np_twin_owed_ || phase_ == Phase::Np;
-#endif
                 } else if (phase_ == Phase::PageEnter) {
                     settle_phase();
                 } else {
@@ -32117,10 +32148,6 @@ void App::frame_at(int64_t now, Presenter& p)
                 leave_.shown_at = now;
                 press_lat(now);
             }
-#ifdef FD_BOARD_A105
-            if (phase_ == Phase::Np)
-                np_twin_step(now, d);
-#endif
             break;
         case Phase::NpEnter:
         case Phase::NpExit:

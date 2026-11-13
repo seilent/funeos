@@ -258,6 +258,60 @@ void GlBackend::buffers_lost()
             bind(k, 1);
 }
 
+bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version,
+                         Rect damage, bool ring)
+{
+    snap_ = SnapWhy{};
+    snap_.step = 1;
+    if (!up() || !bind(key, 2))
+        return false;
+    uint32_t done = p_->gpu_done_seq();
+    int j = -1;
+    for (int k = 0; k < table_.bufs(key) && j < 0; k++)
+        if (!table_.buf_sampled(key, k, done))
+            j = k;
+    snap_.step = 2;
+    if (j < 0)
+        return false;
+    GpuSlotSize slot = shape(key);
+    GlStale stale;
+    pool_fail_ = false;
+    GlFrameCmd cmd;
+    snap_.step = 3;
+    snap_.lw = gl_lower_into(f, src, src_, cmd, slot.w, slot.h, damage, &stale, &snap_.miss);
+    for (int i = 0; i < f.n && snap_.stale_op < 0; i++)
+        if (stale[(size_t)i])
+            snap_.stale_op = i;
+    snap_.pool = pool_fail_;
+    if (snap_.lw != GlLowered::Ok || stale.any() || pool_fail_)
+        return false;
+    if (ring)
+        table_.ring(key, j, slot.w, slot.h);
+    uint32_t seq = 0;
+    snap_.step = 4;
+    snap_.post = p_->gpu_flatten(cmd, key, j, seq);
+    if (snap_.post != GpuPost::Posted)
+        return false;
+    snap_.step = 5;
+    table_.flat(key, j, seq, layer, version);
+#ifndef FD_ALSA
+    if (shot_snap_fn)
+        shot_snap_fn(shot_snap_ctx, cmd, key);
+#endif
+    return true;
+}
+
+bool GlBackend::sampled(int key) const
+{
+    if (!p_ || table_.bufs(key) <= 0)
+        return false;
+    uint32_t done = p_->gpu_done_seq();
+    for (int k = 0; k < table_.bufs(key); k++)
+        if (!table_.buf_sampled(key, k, done))
+            return false;
+    return true;
+}
+
 void GlBackend::pin(const uint16_t* keys, int n)
 {
     if (pins_.size() == (size_t)n && std::equal(pins_.begin(), pins_.end(), keys))

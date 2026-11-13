@@ -70,6 +70,7 @@ enum GpuClass : int {
     kClsNpArt,
     kClsNpText,
     kClsNpGlow,
+    kClsNpSnap,
     kGpuClasses
 };
 
@@ -107,6 +108,7 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case kGpuProbeKey:
         return {kClsScreen, 2};
     case gl::Np:
+        return {kClsNpSnap, 1};
     case gl::Under:
         return {kClsScreen, 1};
     case gl::MenuL1:
@@ -358,6 +360,9 @@ public:
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void pin(const uint16_t* keys, int n);
+    bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,
+                  bool ring);
+    bool sampled(int key) const;
     bool pinned(int key) const { return std::find(pins_.begin(), pins_.end(), (uint16_t)key) != pins_.end(); }
     bool masters_owed(const FrameSources& src) const;
     int rows(int key, uint32_t layer, uint32_t version) const;
@@ -399,6 +404,24 @@ public:
     bool land_skip(Presenter& p, bool& ended);
     void cmd_t(fx t) { cmd_t_ = t; }
 #ifndef FD_ALSA
+    void (*shot_snap_fn)(void* ctx, const GlFrameCmd& c, int key) = nullptr;
+    void* shot_snap_ctx = nullptr;
+    std::string shot_snap_why() const
+    {
+        char b[200];
+        std::snprintf(b, sizeof b,
+                      "snapshot step %d lowered %d miss op %d id %u layer %u why %u, stale op %d, pool %d, post %d",
+                      snap_.step, (int)snap_.lw, snap_.miss.op, (unsigned)snap_.miss.id, (unsigned)snap_.miss.layer,
+                      (unsigned)snap_.miss.why, snap_.stale_op, (int)snap_.pool, (int)snap_.post);
+        return b;
+    }
+    std::string shot_try_why() const
+    {
+        char b[120];
+        std::snprintf(b, sizeof b, "why %u miss op %d id %u layer %u why %u", (unsigned)why_, miss_.op,
+                      (unsigned)miss_.id, (unsigned)miss_.layer, (unsigned)miss_.why);
+        return b;
+    }
     std::string shot_paint(uint16_t layer) const
     {
         int key = painted_key(layer);
@@ -577,6 +600,13 @@ private:
     GlMiss miss_;
     uint8_t why_ = 0;
     GlHeld held_;
+    struct SnapWhy {
+        int step = 0, stale_op = -1;
+        GlLowered lw = GlLowered::Ok;
+        GlMiss miss;
+        bool pool = false;
+        GpuPost post = GpuPost::Posted;
+    } snap_;
     uint32_t serial_misses_ = 0, evictions_ = 0, resampled_ = 0;
 #ifndef FD_ALSA
     int force_ = 0, force_kind_ = 0;

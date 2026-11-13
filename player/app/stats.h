@@ -633,7 +633,7 @@ struct PhaseStats {
 #ifdef FD_BOARD_A105
     std::vector<int> gpu_us, ready_us, begin_us, flip_us;
     int skips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0, stale = 0, mixed = 0;
-    int npstale = 0, npwarm = 0, direct = 0, pool = 0, warmmiss = 0;
+    int npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0, direct = 0, pool = 0, warmmiss = 0;
     int64_t upload = 0, npdelta = 0;
     bool lost = false;
 #endif
@@ -886,6 +886,8 @@ struct Stats {
                 s.upload += (int64_t)(g.upload - gl_last.upload);
                 s.npdelta += (int64_t)(uint32_t)(a.npdelta - paths_last.npdelta);
                 s.npstale += (int)(a.npstale - paths_last.npstale);
+                s.npstale_lyr += (int)(a.npstale_lyr - paths_last.npstale_lyr);
+                s.npstale_var += (int)(a.npstale_var - paths_last.npstale_var);
                 s.npwarm += (int)(a.npwarm - paths_last.npwarm);
                 s.direct += (int)(a.direct - paths_last.direct);
                 s.pool += (int)(a.pool - paths_last.pool);
@@ -932,7 +934,8 @@ struct Stats {
                std::to_string(s.lostf) + ", path " + std::to_string(s.path) + "), hold " + std::to_string(s.hold) +
                ", stale " + std::to_string(s.stale) + ", mixed " + std::to_string(s.mixed) + ", upload " +
                std::to_string((s.upload + 512) / 1024) + " kB, npdelta " + std::to_string((s.npdelta + 512) / 1024) +
-               " kB, npstale " + std::to_string(s.npstale) + ", npwarm " + std::to_string(s.npwarm) +
+               " kB, npstale " + std::to_string(s.npstale) + " (lyrics " + std::to_string(s.npstale_lyr) + ", variant " +
+               std::to_string(s.npstale_var) + "), npwarm " + std::to_string(s.npwarm) +
                (s.lost ? ", lost" : "") + ", direct " + std::to_string(s.direct) + ", pool " + std::to_string(s.pool) +
                ", warmmiss " + std::to_string(s.warmmiss);
     }

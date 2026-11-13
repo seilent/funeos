@@ -131,6 +131,7 @@ public:
     bool at_rest(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
+    uint32_t ops_gen() const { return ops_gen_; }
     bool np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
     Rect status_rect() const;
     void ops(Frame& f, OpsMode m, uint16_t first) const;
@@ -949,6 +950,7 @@ private:
     uint32_t bd_ver_[kBdFrames] = {}, cover_ver_[kCovers] = {1, 1, 1}, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1,
                                       status_ver_ = 1;
     uint32_t text_ver_[2] = {1, 1}, shade_ver_ = 1, shade_bd_ = 0;
+    uint32_t ops_gen_ = 0;
     int shade_k_ = -1;
     int text_slot_ = 0;
     bool rest_owed_ = true;

@@ -1515,6 +1515,33 @@ void SlotTable::flat(int slot, int j, uint32_t seq)
     sl.b[j].last = seq;
 }
 
+void SlotTable::flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t version)
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return;
+    flat(slot, j, seq);
+    Rec& b = slots_[slot - 1].b[j];
+    b.layer = layer;
+    b.version = version;
+    b.rows = b.h;
+    b.owed = {};
+}
+
+void SlotTable::ring(int slot, int j, int w, int h)
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return;
+    Rec& b = slots_[slot - 1].b[j];
+    w = std::min(w, b.w);
+    h = std::min(h, b.h);
+    if (!b.px || w <= 0 || h <= 0)
+        return;
+    std::fill(b.px, b.px + w, 0u);
+    std::fill(b.px + (size_t)(h - 1) * b.stride, b.px + (size_t)(h - 1) * b.stride + w, 0u);
+    for (int y = 1; y < h - 1; y++)
+        b.px[(size_t)y * b.stride] = b.px[(size_t)y * b.stride + w - 1] = 0u;
+}
+
 bool SlotTable::whole(int slot, uint32_t layer) const
 {
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0)

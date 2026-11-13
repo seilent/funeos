@@ -22,7 +22,7 @@ KS=${WALK_KILLSIG:-9}
 DU=${WALK_DUMP:-1}
 AV=${WALK_ALBCOL:-1}
 ME=$0
-FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder"
+FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder noscrob"
 BI=/proc/sys/kernel/random/boot_id
 CH=/sys/class/power_supply/bq25898-charger/online
 LK=/tmp/funeos-devlock
@@ -458,9 +458,12 @@ state_default() {
 }
 
 walk_flags() {
+    nsq=0
+    [ -e "$V/noscrob" ] && ! grep -Fqx noscrob "$S/dev" && nsq=1
     for x in $FL; do
         grep -Fqx -e "$x" "$S/dev" || rm -f "${V:?}/$x"
     done
+    [ $nsq = 1 ] && pidof funeos > /dev/null && kill -HUP $(pidof funeos)
     if [ -s "$S/madebin" ] && [ -f "$V/funeos" ] && [ "$(md5sum "$V/funeos" | cut -d' ' -f1)" = "$(cat "$S/madebin")" ]; then
         rm -f "${V:?}/funeos"
     fi
@@ -526,7 +529,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder; do
+    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -2330,6 +2333,187 @@ t6_route() {
     t6_cmp t6-close-scrolled-rest t6-tapclose-scrolled-rest
 }
 
+alb_keep() {
+    mkdir -p "$R/album"
+    mv "$R/$k-$name.fb" "$R/album/$1.fb" 2> /dev/null
+    cp "$R/$k-$name.state" "$R/album/$1.state" 2> /dev/null
+}
+
+alb_dump() {
+    rm -f "${T:?}/funeos.state" "${T:?}/funeos.fb"
+    upms
+    echo "$1 $um" >> "$R/album/times"
+    kill -USR1 "$P"
+    i=0
+    while [ ! -s "$T/funeos.state" ] && [ $i -lt 100 ]; do
+        nap 10
+        i=$((i + 1))
+    done
+    [ -s "$T/funeos.state" ] && [ -s "$T/funeos.fb" ] || { say "WALK_STOP $1: no frame dump within 1 s of the SIGUSR1"; exit 4; }
+    cp "$T/funeos.fb" "$R/album/$1.fb"
+    cp "$T/funeos.state" "$R/album/$1.state"
+}
+
+alb_down() {
+    start_at "$1" "$2"
+    tdown=1
+    printf "$GD" >&3
+    hy=$2
+}
+
+alb_to() {
+    GM=""
+    i=1
+    while [ $i -le "$3" ]; do
+        move_to "$1" $((hy + ($2 - hy) * i / $3))
+        i=$((i + 1))
+    done
+    for m in $GM; do
+        nap 16
+        printf "$m" >&3
+    done
+    hy=$2
+}
+
+alb_up() {
+    printf "$GU" >&3
+    tdown=0
+}
+
+alb_collapse() {
+    ct=$1
+    shift
+    alb_down 360 1180
+    alb_to 360 1102 4
+    yc=1102
+    for off in "$@"; do
+        ty=$((yc - off * 3))
+        ns=$(((hy - ty) / 6))
+        [ $ns -lt 1 ] && ns=1
+        alb_to 360 "$ty" "$ns"
+        shot "alb-$ct-$off" album none - on 600
+        alb_keep "$ct-$off"
+    done
+    alb_up
+}
+
+alb_back() {
+    alb_down 360 400
+    alb_to 360 478 4
+    ns=$(($2 / 2))
+    [ $ns -lt 1 ] && ns=1
+    alb_to 360 $((478 + $2 * 3)) "$ns"
+    shot "alb-$1" album none - on 600
+    alb_keep "$1"
+    alb_up
+}
+
+alb_press() {
+    start_at "$2" "$3"
+    tdown=1
+    printf "$GD" >&3
+    upms
+    pa=$um
+    alb_dump "$1-down"
+    upms
+    [ $((pa + 33 - um)) -gt 0 ] && nap "$((pa + 33 - um))"
+    alb_dump "$1-tick2"
+    upms
+    [ $((pa + 300 - um)) -gt 0 ] && nap "$((pa + 300 - um))"
+    printf "$GU" >&3
+    tdown=0
+    alb_dump "$1-up"
+    echo "$1 down $pa" >> "$R/album/times"
+    nap "$((${WALK_SETTLE_MS:-2000}))"
+    stnow
+    wp=album
+    case " $st " in *" page nowplaying "*) wp=nowplaying ;; esac
+    shot "alb-$1-after" "$wp"
+    if [ $wp = nowplaying ]; then
+        played "alb-$1-after"
+        tap 78 73
+        shot "alb-$1-back" album
+    fi
+}
+
+alb_open() {
+    tap 400 "$(row music)"
+    shot "$1-hub" hub none 0
+    tap 118 458
+    shot "$1-jump" hub jump 0
+    tap 444 136
+    nap "$((${WALK_SETTLE_MS:-2000}))"
+    stnow
+    case " $st " in
+    *" overlay jump "*)
+        say "WALK_NOTE $1-pick: the grid is still open after the pick, EXIT at 70 75"
+        tap 70 75
+        ;;
+    esac
+    shot "$1-pick" albcol
+    tap 360 831
+    shot "$1-open" album
+    alb_keep "$1-open"
+}
+
+alb_cmp() {
+    if [ ! -s "$R/album/$1.fb" ] || [ ! -s "$R/album/$2.fb" ]; then
+        say "WALK_ALBUM $1 against $2: a dump is missing"
+    elif cmp -s "$R/album/$1.fb" "$R/album/$2.fb"; then
+        say "WALK_ALBUM $1 equals $2"
+    else
+        say "WALK_ALBUM $1 differs from $2"
+    fi
+}
+
+album_route() {
+    wake
+    home_from_np start
+    shot start home
+    qp_is start rest
+    gpu_wait
+    lg=$gl0
+    noplay start
+    mkdir -p "$R/album"
+    : > "$R/album/times"
+    alb_open alb
+    alb_collapse c 0 12 32 63 89 115 146 177 215
+    alb_back c-back 215
+    swipe 360 1100 360 300 8 14
+    shot alb-fling album
+    alb_keep fling
+    swipe 360 500 360 1200 8 14
+    shot alb-fling-back album
+    alb_keep fling-back
+    alb_press p0 89 831
+    alb_collapse p32 32
+    alb_press p32 89 735
+    alb_back p32-back 32
+    say "WALK_ALBUM LARGE: restart with size=large, the walk's restore puts settings.ini back"
+    restart "" size=large
+    wake
+    home_from_np large-start
+    shot large-start home
+    qp_is large-start rest
+    gpu_wait
+    lg=$gl0
+    noplay large-start
+    alb_open L
+    alb_collapse L 0 115
+    alb_back L-back 115
+    alb_press L-p0 89 831
+    alb_cmp c-back c-0
+    alb_cmp fling-back c-0
+    alb_cmp L-back L-0
+    for fb in "$R"/album/*.fb; do
+        [ -s "$fb" ] || continue
+        nm=${fb##*/}
+        nm=${nm%.fb}
+        say "WALK_ALBUM $nm md5 $(md5sum < "$fb" | cut -c1-32) [$(tr -d '\n' < "${fb%.fb}.state" 2> /dev/null)]"
+    done
+    sed 's/^/  /' "$R/album/times"
+}
+
 slots() {
     since "$sm" | grep -a "slot overflow" > "$R/$k-$1.slots"
     say "WALK_SLOTS $1: $(wc -l < "$R/$k-$1.slots") gl slot overflow lines"
@@ -2595,15 +2779,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist or t6"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6 or album"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6)
+soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -2643,6 +2827,7 @@ cl0=$(csize "$D/crash.log")
 cl1=$(csize "$D/crash.log.1")
 need=400000
 [ "$RT" = match ] && need=1200000
+[ "$RT" = album ] && need=560000
 free=$(df -k /data | tail -n 1 | tr -s ' ' | cut -d' ' -f4)
 [ "${free:-0}" -gt $need ] || { say "WALK_STOP /data has ${free} kB free, want $need"; exit 5; }
 if [ "$RT" = match ]; then
@@ -2679,6 +2864,13 @@ saved=1
 rm -rf "${R:?}"
 mkdir -p "$R"
 say "WALK_GPU before: $(tr '\n' ';' < "$S/gpu.before")"
+if [ ! -e "$V/noscrob" ]; then
+    if [ ! -d "$V" ]; then
+        mkdir "$V" && chmod 755 "$V"
+    fi
+    : > "$V/noscrob" || { say "WALK_STOP the write of $V/noscrob failed"; exit 5; }
+    pidof funeos > /dev/null && kill -HUP $(pidof funeos)
+fi
 stop_player || { stopfail=1; say "WALK_STOP funeos still running after the stop"; exit 5; }
 logs_aside || { say "WALK_STOP the play log aside failed, the restore puts back what moved"; exit 5; }
 if [ ! -d "$V" ]; then
@@ -2791,6 +2983,7 @@ pausehold) pausehold_route ;;
 tiltprobe) tiltprobe_route ;;
 artist) artist_route ;;
 t6) t6_route ;;
+album) album_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

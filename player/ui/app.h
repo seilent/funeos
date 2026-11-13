@@ -2850,6 +2850,8 @@ private:
     bool bd_warm_due();
     void bd_warm();
     void bd_warm_end(const char* end);
+    bool mix_bands_due(int64_t now);
+    void mix_bands(int64_t now);
     void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
     bool icon_due() const;
@@ -4046,6 +4048,8 @@ private:
         int64_t dwell = -1, ns = 0;
         bool on = false, done = false;
     } bdwarm_;
+    static constexpr int kMixHoldFrames = 4;
+    int64_t mix_ns_ = 0;
     struct FrontBands {
         int band = 0, done = 0, throws = 0, thrown = 0;
         uint32_t gen = 0, blocked = 0;

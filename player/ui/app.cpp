@@ -511,6 +511,7 @@ void App::start(int64_t now)
     }
     np_.set_battery(&battery_);
     np_.set_service_heart(&np_fav_.state, &np_fav_.path);
+    np_.set_mix_bands(board::kMixBands);
     np_.set_bluetooth(&bt_glyph_);
     np_.set_wifi(&wifi_glyph_);
     np_.set_key_seek(&seek_dir_);
@@ -2600,6 +2601,24 @@ void App::bd_warm()
         w.done = true;
         bd_warm_end("done");
     }
+}
+
+bool App::mix_bands_due(int64_t now)
+{
+    if (!np_.mix_band_due())
+        return false;
+    if (now - np_.mix_band_t1() >= kMixHoldFrames * period_ns_ / 1000000) {
+        np_.mix_flush(now);
+        return false;
+    }
+    return !touch_held() && sprite_fits(mix_ns_, 0);
+}
+
+void App::mix_bands(int64_t now)
+{
+    int64_t a = prof::mono_ns();
+    np_.mix_band(now);
+    mix_ns_ = std::max(mix_ns_, prof::mono_ns() - a);
 }
 
 void App::bd_warm_end(const char* end)
@@ -18971,6 +18990,8 @@ void App::tick_at(int64_t now)
     bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
     if (bd_warm_due())
         bd_warm();
+    else if (mix_bands_due(now))
+        mix_bands(now);
     else if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
         sprite_wake_ = -1;
         prebuild(now);

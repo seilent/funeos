@@ -24,6 +24,7 @@ namespace {
 constexpr int ms(fx t) { return t >> kFxBits; }
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kTickMs = ms(tok::motion_progress);
+constexpr int kMixBandCount = 4;
 constexpr int64_t kHourMs = 3600000;
 
 Role from_role() { return kept_text(role::sectionLabel); }
@@ -988,8 +989,9 @@ void NowPlaying::draw_plain(Canvas& c, int64_t now)
     draw_thumb(c, plain_thumb_);
 }
 
-NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
+NowPlaying::Backdrop NowPlaying::backdrop(int64_t at) const
 {
+    int64_t now = bd_now(at);
     Backdrop b;
     int fade = ms(tok::motion_backdropFade);
     int64_t e = bd_fade_at_ >= 0 ? now - bd_fade_at_ : fade;
@@ -1004,7 +1006,7 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
     if (next_ && handed_ && !bd_)
         b.a = (alpha256(progress(now - next_at_, fade)) * (next_out_ ? out : 256) + 128) >> 8;
     if (b.a > 0 || b.old_a > 0 || b.hand > 0)
-        b.dim = alpha256(fx_mul(dim_at(now), tok::scrim_sheet_alpha));
+        b.dim = alpha256(fx_mul(dim_at(at), tok::scrim_sheet_alpha));
     return b;
 }
 
@@ -1147,6 +1149,9 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
 void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut, int64_t at)
 {
     Scope scope(Fit::Kept, "np");
+    if (band_.f && img == band_.img)
+        return;
+    mix_flush(now);
     if (img == bd_)
         return;
     if (std::exchange(land_next_, false) || cut) {
@@ -1175,6 +1180,15 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         handed_.reset();
     } else if (cur.a > 0 || cur.old_a > 0) {
         std::unique_ptr<Image> f = !mix_ || !(cur.a > 0 && bd_) ? screen_frame() : nullptr;
+        if (f && mix_bands_) {
+            band_.f = std::move(f);
+            band_.img = std::move(img);
+            band_.cur = cur;
+            band_.t1 = band_.now = now;
+            band_.at = at;
+            band_.row = 0;
+            return;
+        }
         Canvas fc(Surface{(f ? f : mix_)->mem.data()});
         paint_backdrop(fc, cur, kScreen);
         if (f)
@@ -1188,6 +1202,50 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
     bd_ = std::move(img);
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (at >= 0 ? at : now) : -1;
     bd_deferred_ = at >= 0 && bd_fade_at_ >= 0;
+    bd_seen_ = !bd_;
+    dirty_ = true;
+}
+
+void NowPlaying::mix_band(int64_t now)
+{
+    if (!band_.f)
+        return;
+    if (trim_due(now)) {
+        mix_flush(now);
+        return;
+    }
+    Scope scope(Fit::Kept, "np");
+    band_.now = std::max(band_.now, now);
+    int rows = (kPortraitH + kMixBandCount - 1) / kMixBandCount, y1 = std::min(kPortraitH, band_.row + rows);
+    Canvas fc(Surface{band_.f->mem.data()});
+    paint_backdrop(fc, band_.cur, {0, band_.row, kPortraitW, y1});
+    band_.row = y1;
+    if (band_.row >= kPortraitH)
+        mix_take(band_.now);
+}
+
+void NowPlaying::mix_flush(int64_t now)
+{
+    if (!band_.f)
+        return;
+    Scope scope(Fit::Kept, "np");
+    Canvas fc(Surface{band_.f->mem.data()});
+    paint_backdrop(fc, band_.cur, {0, band_.row, kPortraitW, kPortraitH});
+    band_.row = kPortraitH;
+    mix_take(std::max(band_.now, now));
+}
+
+void NowPlaying::mix_take(int64_t now)
+{
+    MixBand b = std::move(band_);
+    band_ = MixBand{};
+    mix_ = std::move(b.f);
+    bd_prev_.reset();
+    handed_.reset();
+    int64_t pause = now - b.t1;
+    bd_ = std::move(b.img);
+    bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (b.at >= 0 ? b.at + pause : now) : -1;
+    bd_deferred_ = b.at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;
     dirty_ = true;
 }

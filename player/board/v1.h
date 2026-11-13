@@ -171,6 +171,7 @@ constexpr bool kArtAskedFirst = false;
 constexpr bool kArtPreload = false;
 constexpr bool kSaverGroundCut = false;
 constexpr bool kBackdropRows = true;
+constexpr bool kMixBands = true;
 constexpr int kSaverPhases = 4;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 256;

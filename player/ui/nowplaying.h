@@ -174,6 +174,7 @@ public:
     }
     void backdrop_from(int64_t at)
     {
+        mix_flush(band_.now);
         if (bd_ || mix_ || bd_prev_)
             bd_fade_at_ = at;
         bd_deferred_ = false;
@@ -181,6 +182,7 @@ public:
     }
     void land_backdrop(int64_t now)
     {
+        mix_flush(band_.now);
         if (bd_seen_ || !bd_ || handed_ || next_ || mix_ || bd_prev_)
             return;
         bd_seen_ = true;
@@ -190,6 +192,7 @@ public:
     }
     void hand(std::shared_ptr<const Image> g, uint64_t key, bool blur, int64_t from)
     {
+        mix_flush(band_.now);
         handed_ = std::move(g);
         handed_key_ = key;
         handed_blur_ = blur;
@@ -199,6 +202,7 @@ public:
     }
     void hand_next(std::shared_ptr<const Image> g, uint64_t key, int64_t at)
     {
+        mix_flush(band_.now);
         next_ = std::move(g);
         next_key_ = key;
         next_at_ = at;
@@ -207,6 +211,7 @@ public:
     }
     void promote_next()
     {
+        mix_flush(band_.now);
         if (!next_ || next_out_) {
             drop_next();
             return;
@@ -220,6 +225,7 @@ public:
     }
     void fade_handed(int64_t at)
     {
+        mix_flush(band_.now);
         if (!handed_ || handed_out_ >= 0)
             return;
         handed_out_ = at;
@@ -228,12 +234,14 @@ public:
     }
     void drop_next()
     {
+        mix_flush(band_.now);
         if (next_)
             dirty_ = true;
         next_.reset();
     }
     void drop_handed()
     {
+        mix_flush(band_.now);
         if (handed_ || next_)
             dirty_ = true;
         handed_.reset();
@@ -254,6 +262,7 @@ public:
     std::shared_ptr<const BdImage> backdrop_ref() const { return bd_; }
     void drop_backdrop()
     {
+        band_ = MixBand{};
         bd_.reset();
         bd_prev_.reset();
         mix_.reset();
@@ -263,8 +272,16 @@ public:
         bd_deferred_ = false;
         dirty_ = true;
     }
+    bool trim_due(int64_t now) const
+    {
+        int64_t fade = tok::motion_backdropFade >> kFxBits;
+        return (next_ && handed_ && !bd_ && !next_out_ && now - next_at_ >= fade) ||
+               (handed_ && handed_out_ >= 0 && now - handed_out_ >= fade);
+    }
     void trim_backdrop(int64_t now)
     {
+        if (band_.f && trim_due(now))
+            mix_flush(now);
         if (next_ && handed_ && !bd_ && !next_out_ && now - next_at_ >= (tok::motion_backdropFade >> kFxBits)) {
             handed_ = std::move(next_);
             handed_key_ = next_key_;
@@ -308,7 +325,14 @@ public:
     void shot_land_next() { land_next_ = true; }
 #endif
     bool has_backdrop() const { return bd_ || mix_ || bd_prev_; }
-    const BdImage* backdrop_image() const { return bd_.get(); }
+    const BdImage* backdrop_image() const { return band_.f ? band_.img.get() : bd_.get(); }
+    const BdImage* test_shown() const { return bd_.get(); }
+    void set_mix_bands(bool on) { mix_bands_ = on; }
+    bool mix_band_due() const { return band_.f != nullptr; }
+    int64_t mix_band_t1() const { return band_.t1; }
+    int mix_band_row() const { return band_.f ? band_.row : -1; }
+    void mix_band(int64_t now);
+    void mix_flush(int64_t now);
     static constexpr int kFrameSpans = 4;
     int frame_spans(std::pair<const void*, size_t>* out, uint64_t& sig) const
     {
@@ -340,6 +364,7 @@ public:
     bool backdrop_deferred() const { return bd_deferred_; }
     bool backdrop_fading(int64_t now) const
     {
+        now = bd_now(now);
         int64_t fade = tok::motion_backdropFade >> kFxBits;
         return ((bd_ || mix_ || bd_prev_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < fade) ||
                (handed_ && !bd_ && handed_from_ >= 0 && now - handed_from_ < fade) ||
@@ -787,6 +812,16 @@ private:
     bool handed_blur_ = false, next_out_ = false;
     int64_t handed_from_ = -1, handed_out_ = -1;
     Backdrop bd_drawn_;
+    struct MixBand {
+        std::shared_ptr<BdImage> img;
+        std::unique_ptr<Image> f;
+        Backdrop cur;
+        int64_t t1 = -1, at = -1, now = -1;
+        int row = 0;
+    } band_;
+    bool mix_bands_ = false;
+    int64_t bd_now(int64_t now) const { return band_.f ? band_.t1 : now; }
+    void mix_take(int64_t now);
     const char* bd_form_ = nullptr;
     int64_t bd_fade_at_ = -1;
     bool bd_deferred_ = false, land_next_ = false, bd_seen_ = true;

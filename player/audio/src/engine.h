@@ -400,6 +400,14 @@ public:
     uint32_t ring_ms() const;
     int64_t rt_cpu() const;
     void set_start_pace(bool on) { start_on_ = on; }
+    void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
+    void set_codec_ramp(const char* szc_param, int pcm_ms, int ramp_ms)
+    {
+        szc_param_ = szc_param;
+        pcm_mute_ms_ = pcm_ms;
+        ramp_mute_ms_ = ramp_ms;
+        drop_wait_ms_.store(ramp_ms, std::memory_order_relaxed);
+    }
     void set_out_pace(bool on) { out_pace_ = on; }
     uint32_t out_paces() const { return out_paces_.load(std::memory_order_relaxed); }
     uint32_t out_pace_arms() const { return out_arms_.load(std::memory_order_relaxed); }
@@ -464,7 +472,7 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale, MixNos, MixSettled };
+    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale, MixNos, MixSettled, MixSzc };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
@@ -568,6 +576,10 @@ private:
     std::atomic<uint32_t> ring_took_{0};
     uint32_t ring_put_ = 0;
     std::atomic<bool> start_on_{fd::board::kStartPace};
+    std::atomic<bool> rate_drop_{false};
+    std::atomic<int> drop_wait_ms_{0};
+    const char* szc_param_ = "";
+    int szc_fd_ = -1, pcm_mute_ms_ = 0, ramp_mute_ms_ = 0;
     std::atomic<bool> out_pace_{false};
     std::atomic<uint32_t> out_paces_{0};
     std::atomic<uint32_t> out_arms_{0};

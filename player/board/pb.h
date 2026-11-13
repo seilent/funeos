@@ -56,6 +56,8 @@ constexpr const char* kCtlRight = "";
 constexpr const char* kCtlBalanceL = "";
 constexpr const char* kCtlBalanceR = "";
 constexpr const char* kCtlMute = "";
+constexpr const char* kCodecSzcParam = "";
+constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr const char* kCtlPort = "";
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};
 constexpr const char* kCtlFilter = "";

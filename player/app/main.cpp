@@ -8351,10 +8351,12 @@ int main(int argc, char** argv)
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
         mixer = std::make_unique<fa::AlsaMixer>(board::kPcmCard);
         engine = fa::board_engine(route.get(), mixer.get());
-        if (engine)
+        if (engine) {
+            engine->set_codec_ramp(board::kCodecSzcParam, board::kCodecPcmMuteMs, board::kCodecRampMuteMs);
             engine->defer_start();
-        else
+        } else {
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
+        }
     }
 #endif
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
@@ -8387,6 +8389,17 @@ int main(int argc, char** argv)
         engine->set_start_pace(false);
         log_info("funeos: decode start pacing off (dev/nostart)\n");
     }
+    auto rate_drop = [&] {
+        if (!engine || !board::kCodecRampMuteMs)
+            return;
+        bool on = access((dev_dir + "/ratedrop").c_str(), F_OK) == 0;
+        if (on)
+            log_info("funeos: rate change drop on (dev/ratedrop), mute wait %d ms, %d ms at pcm_szc 2 or unread, DoP "
+                     "keeps the drain (DSD mute %d ms)\n",
+                     board::kCodecPcmMuteMs, board::kCodecRampMuteMs, board::kCodecDsdMuteMs);
+        engine->set_rate_drop(on);
+    };
+    rate_drop();
     Player player(engine.get());
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
     if (host_vol) {
@@ -9355,6 +9368,7 @@ int main(int argc, char** argv)
                         prof_on();
                         if constexpr (board::kUiRt)
                             rt.hup(access((dev_dir + "/rtspin").c_str(), F_OK) == 0);
+                        rate_drop();
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);

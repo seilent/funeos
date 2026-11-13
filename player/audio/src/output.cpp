@@ -356,7 +356,7 @@ void Engine::output_loop()
     Bound playing{};
     bool have_playing = false;
 
-    bool open = false;
+    bool open = false, user_flush = false;
     bool port_on = false;
     int64_t jack_wait_until = 0;
     int64_t t_due = 0, t_kept = 0, t_from = 0;
@@ -1450,6 +1450,8 @@ void Engine::output_loop()
             want_volume(vol_cur);
         sink_->prepare();
         rs_mark();
+        if (on_dac && *szc_param_ && rate_drop_.load(std::memory_order_relaxed))
+            mix_sync(MixSzc, 0);
         return true;
     };
 
@@ -1523,14 +1525,39 @@ void Engine::output_loop()
         tap.reset();
     };
 
-    auto drain_close = [&]() {
+    auto drain_close = [&](bool drop = false) {
         if (!open)
             return;
         if (fill) {
             write_block(fill, blk_bypass);
             fill = 0;
         }
-        dac_close(true);
+        bool dbg = drop && debug_.load(std::memory_order_relaxed);
+        int64_t t0 = drop ? mono_ns() : 0, faded = 0;
+        if (drop) {
+            fade_out();
+            faded = mono_ns();
+            drop = mix_sync(MixMute, 1);
+        }
+        if (drop) {
+            int64_t acked = mono_ns();
+            int wait = drop_wait_ms_.load(std::memory_order_relaxed);
+            sleep_us(long(wait) * 1000);
+            int64_t ramped = mono_ns();
+            dac_shut();
+            drain_end = dbg ? mono_ns() : 0;
+            if (dbg)
+                fprintf(stderr,
+                        "funeos: output: rate drop, fade ack %lld us, mute ack %lld us, ramp wait %lld us (%d ms), stop "
+                        "%lld us\n",
+                        (long long)((faded - t0) / 1000), (long long)((acked - t0) / 1000),
+                        (long long)((ramped - t0) / 1000), wait, (long long)((drain_end - t0) / 1000));
+        } else {
+            if (dbg)
+                fprintf(stderr, "funeos: output: rate drop, mute ack refused at %lld us, drain\n",
+                        (long long)((mono_ns() - t0) / 1000));
+            dac_close(true);
+        }
         nb = 0;
         last_gen = 0;
         row = nullptr;
@@ -1958,6 +1985,7 @@ void Engine::output_loop()
         if (c.flush || c.value == DropKeep)
             perm_fails = 0;
         if (c.flush) {
+            user_flush = true;
             end_keep();
             reopen_from = 0;
             rb_hold = false;
@@ -2432,6 +2460,7 @@ void Engine::output_loop()
             ev.type = EngineEvent::Ended;
             ev.gen = r->gen;
             drain_close();
+            user_flush = false;
             ring_.release();
             consumed = 0;
             if (r->track != kLiveTrack)
@@ -2466,16 +2495,18 @@ void Engine::output_loop()
                 wd_restart();
                 select_row();
                 ramp_step();
+                user_flush = false;
                 if (!dec_out_.empty())
                     continue;
             } else {
-                drain_close();
+                drain_close(user_flush && !dop && rate_drop_.load(std::memory_order_relaxed));
                 reopen_from = drain_end;
             }
         } else if (open && (want_live != live || !joinable(fmt, r->fmt))) {
             drain_close();
             reopen_from = drain_end;
         }
+        user_flush = false;
         if (!open && dac_gated()) {
             stop_keep_clock();
             sink_open_ = open;

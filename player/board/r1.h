@@ -57,6 +57,8 @@ constexpr const char* kCtlRight = "Right Playback Volume";
 constexpr const char* kCtlBalanceL = "";
 constexpr const char* kCtlBalanceR = "";
 constexpr const char* kCtlMute = "Mute Output";
+constexpr const char* kCodecSzcParam = "/sys/module/codec_cs43131/parameters/pcm_szc";
+constexpr int kCodecPcmMuteMs = 20, kCodecRampMuteMs = 130, kCodecDsdMuteMs = 150;
 constexpr const char* kCtlPort = "Output Port Switch";
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};
 constexpr const char* kCtlFilter = "Digital Filter";

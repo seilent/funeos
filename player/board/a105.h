@@ -57,6 +57,8 @@ constexpr const char* kCtlRight = "";
 constexpr const char* kCtlBalanceL = "l balance volume";
 constexpr const char* kCtlBalanceR = "r balance volume";
 constexpr const char* kCtlMute = "playback mute";
+constexpr const char* kCodecSzcParam = "";
+constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr const char* kCtlPort = "output device";
 constexpr CodecTable kCodecTables[] = {
     {"/vendor/usr/share/audio_dac/ov_1293.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 5 * 121 * 13 * 2 + 8},

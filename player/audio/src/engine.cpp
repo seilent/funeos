@@ -138,6 +138,8 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
 Engine::~Engine()
 {
     stop();
+    if (szc_fd_ >= 0)
+        close(szc_fd_);
     EqSet* e;
     while (retired_.pop(e))
         delete e;
@@ -1109,6 +1111,13 @@ void Engine::mixer_loop()
             gated = false;
         } else if (op == MixSettled) {
             settled();
+        } else if (op == MixSzc) {
+            if (szc_fd_ < 0)
+                szc_fd_ = open(szc_param_, O_RDONLY | O_CLOEXEC);
+            char b[8] = {};
+            ssize_t n = szc_fd_ >= 0 ? pread(szc_fd_, b, sizeof b - 1, 0) : -1;
+            bool ramp = n <= 0 || (b[0] == '2' && (b[1] == '\n' || b[1] == 0));
+            drop_wait_ms_.store(ramp ? ramp_mute_ms_ : pcm_mute_ms_, std::memory_order_relaxed);
         } else if (op == MixFade) {
             if (!gated && last > 0 && arg == FadeOut) {
                 fade(last, false);

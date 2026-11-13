@@ -373,9 +373,13 @@ constexpr int gpu_alloc_h(const GpuSlotSize& s) { return s.fold ? gpu_fold_rows(
 
 constexpr uint32_t kGpuBandSrc = 1u << 15;
 
+constexpr int kGpuBands = 9;
+
 struct GpuWrite {
     uint32_t* px[2] = {};
     Rect owed[2];
+    Rect band[2][kGpuBands];
+    int bands[2] = {};
     int n = 0, stride = 0, fold = 0;
 };
 
@@ -400,6 +404,7 @@ struct SlotBuf {
 struct SlotDamage {
     const void* ctx = nullptr;
     bool (*span)(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out) = nullptr;
+    int (*bands)(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap) = nullptr;
 };
 
 class SlotTable {

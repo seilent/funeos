@@ -24,6 +24,7 @@ constexpr int64_t kGpuW1Us = kGpuFrameUs - kGpuDelta0KiB * 1000 * 1024 / kGpuUpR
 constexpr int64_t kGpuFirstTick = kGpuUpRate * (kGpuFrameUs - kGpuW1Us) / 1000;
 constexpr int64_t kGpuRestTick = kGpuUpRate * 15;
 constexpr int64_t kGpuUpTick = 462080;
+constexpr int64_t kGpuUpOver = kGpuUpTick + kGpuUpTick * 3 / 100;
 constexpr int64_t kGpuBeginMs = 50;
 constexpr int kGpuHolds = 3;
 #ifdef FD_GL

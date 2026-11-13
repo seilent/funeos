@@ -2786,6 +2786,49 @@ bool DamageLog::span(uint32_t v0, uint32_t v1, Rect& out) const
     return want == v0;
 }
 
+int DamageLog::bands(uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    if (cap < 1)
+        return -1;
+    int m = 0;
+    auto put = [&](Rect r) {
+        for (;;) {
+            bool merged = false;
+            for (int i = 0; i < m && !merged; i++)
+                if (r.y0 <= out[i].y1 && out[i].y0 <= r.y1) {
+                    r = r.unite(out[i]);
+                    out[i] = out[--m];
+                    merged = true;
+                }
+            if (merged)
+                continue;
+            if (m < cap)
+                break;
+            int near = 0, gap = 0;
+            for (int i = 0; i < m; i++) {
+                int g = std::max(out[i].y0 - r.y1, r.y0 - out[i].y1);
+                if (i == 0 || g < gap) {
+                    gap = g;
+                    near = i;
+                }
+            }
+            r = r.unite(out[near]);
+            out[near] = out[--m];
+        }
+        out[m++] = r;
+    };
+    uint32_t want = v1;
+    for (int k = 0; k < n && want != v0; k++) {
+        const Step& s = steps[(at - 1 - k + kDepth) % kDepth];
+        if (s.to != want)
+            return -1;
+        if (!s.r.empty())
+            put(s.r);
+        want = s.from;
+    }
+    return want == v0 ? m : -1;
+}
+
 namespace {
 
 bool overlaps(const void* a, size_t an, const void* b, size_t bn)

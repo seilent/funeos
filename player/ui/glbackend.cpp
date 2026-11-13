@@ -41,23 +41,57 @@ Rect band_left(Rect left, Rect band)
 }
 
 struct SpanRows {
-    int y0 = 0, n = 0;
+    int n = 0, y0[2 * kGpuBands] = {}, rows[2 * kGpuBands] = {};
     bool done = false;
     Rect paid;
+    int top = 0;
+    Rect dirty(int w) const { return n ? Rect{0, y0[0], w, y0[n - 1] + rows[n - 1]} : Rect{0, top, w, top}; }
 };
 
 SpanRows span_rows(const GpuWrite& w, int tex_h, GpuSlotSize slot, int64_t budget, int64_t row)
 {
-    Rect owed;
-    for (int j = 0; j < w.n; j++)
-        owed = owed.unite(w.owed[j]);
-    Rect need = owed.intersect({0, 0, slot.w, tex_h});
+    Rect clip{0, 0, slot.w, tex_h}, need[2 * kGpuBands];
+    int k = 0;
+    auto add = [&](Rect r) {
+        if (Rect c = r.intersect(clip); !c.empty())
+            need[k++] = c;
+    };
+    for (int j = 0; j < w.n; j++) {
+        for (int i = 0; i < w.bands[j]; i++)
+            add(w.band[j][i]);
+        if (!w.bands[j])
+            add(w.owed[j]);
+    }
+    std::sort(need, need + k, [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
     SpanRows s;
-    s.y0 = need.empty() ? 0 : need.y0;
-    s.n = need.empty() ? 0 : (int)std::min<int64_t>(need.y1 - s.y0, budget / row);
-    s.done = need.empty() || s.y0 + s.n >= need.y1;
-    s.paid = {0, s.y0, slot.w, s.done ? slot.h : s.y0 + s.n};
+    s.top = k ? need[0].y0 : 0;
+    int64_t left = budget / row;
+    int end = s.top, unpaid = -1;
+    for (int i = 0; i < k && unpaid < 0; i++) {
+        int y0 = std::max(need[i].y0, end), y1 = need[i].y1;
+        if (y1 <= y0)
+            continue;
+        int take = (int)std::min<int64_t>(y1 - y0, left);
+        if (take > 0 && s.n > 0 && s.y0[s.n - 1] + s.rows[s.n - 1] == y0) {
+            s.rows[s.n - 1] += take;
+        } else if (take > 0) {
+            s.y0[s.n] = y0;
+            s.rows[s.n++] = take;
+        }
+        left -= take;
+        end = y0 + take;
+        if (take < y1 - y0)
+            unpaid = end;
+    }
+    s.done = unpaid < 0;
+    s.paid = {0, s.top, slot.w, s.done ? slot.h : unpaid};
     return s;
+}
+
+Rect span_place(const GpuSpan& t, Rect r)
+{
+    return r.empty() ? Rect{}
+                     : Rect{r.x0 - t.at.x0, r.y0 - t.at.y0, r.x1 - t.at.x0 + 2, r.y1 - t.at.y0 + 2}.intersect(t.slot);
 }
 
 }
@@ -68,9 +102,18 @@ bool GpuSpan::span(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect& ou
     Rect r;
     if (!t.log || !t.log->span(v0, v1, r))
         return false;
-    out = r.empty() ? Rect{}
-                    : Rect{r.x0 - t.at.x0, r.y0 - t.at.y0, r.x1 - t.at.x0 + 2, r.y1 - t.at.y0 + 2}.intersect(t.slot);
+    out = span_place(t, r);
     return true;
+}
+
+int GpuSpan::bands(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect* out, int cap)
+{
+    const GpuSpan& t = *static_cast<const GpuSpan*>(ctx);
+    int n = t.log ? t.log->bands(v0, v1, out, cap) : -1, m = 0;
+    for (int i = 0; i < n; i++)
+        if (Rect r = span_place(t, out[i]); !r.empty())
+            out[m++] = r;
+    return n < 0 ? -1 : m;
 }
 
 void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, uint32_t evict)
@@ -779,11 +822,11 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         SpanRows sr = span_rows(w, l.t.h, shape(key), budget, row);
         prof::Scope pc(prof::Copy);
         int64_t up = 0;
-        if (sr.n > 0) {
-            Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + sr.y0, l.v.r.x1 + 1, l.v.r.y0 - 1 + sr.y0 + sr.n};
-            up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold);
+        for (int i = 0; i < sr.n; i++) {
+            Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + sr.y0[i], l.v.r.x1 + 1, l.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]};
+            up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold);
         }
-        wrote(key, {0, sr.y0, l.t.w, sr.y0 + sr.n}, sr.done, up, &sr.paid);
+        wrote(key, sr.dirty(l.t.w), sr.done, up, &sr.paid);
         budget -= std::max<int64_t>(up, row);
         return sr.done;
     }
@@ -1261,11 +1304,11 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     SpanRows sr = span_rows(wr, r.t.h, slot, budget, urow);
     prof::Scope pc(prof::Copy);
     int64_t up = 0;
-    if (sr.n > 0)
-        up = gl_pan_write_rect(r.v, true,
-                               Rect{r.v.r.x0 - 1, r.v.r.y0 - 1 + sr.y0, r.v.r.x1 + 1, r.v.r.y0 - 1 + sr.y0 + sr.n},
-                               wr.px, wr.n, wr.stride, wr.fold);
-    wrote(key, {0, sr.y0, r.t.w, sr.y0 + sr.n}, sr.done, up, &sr.paid);
+    for (int i = 0; i < sr.n; i++)
+        up += gl_pan_write_rect(
+            r.v, true, Rect{r.v.r.x0 - 1, r.v.r.y0 - 1 + sr.y0[i], r.v.r.x1 + 1, r.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]},
+            wr.px, wr.n, wr.stride, wr.fold);
+    wrote(key, sr.dirty(r.t.w), sr.done, up, &sr.paid);
     if (layer == kNpText0 || layer == kNpText0 + 1)
         ink_scan(key, r.v, {}, id, r.ram);
     budget -= std::max(up, urow);

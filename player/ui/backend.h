@@ -18,7 +18,7 @@ constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailNpTicks = 82, kTai
 constexpr uint16_t kNpBd0 = 112, kNpBds = 6, kNpMix = 118, kNpArt0 = 119, kNpArts = 3, kNpRest = 122, kNpText0 = 123,
                    kNpGlow = 125, kNpLyr = 126, kNpVar = 127;
 constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 99, kPivPaneL = 100, kPivTwin = 101,
-                   kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105;
+                   kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105, kPivArt = 106;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -58,6 +58,7 @@ public:
     static constexpr bool layer_whole(uint16_t, uint32_t) { return true; }
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }
+    static constexpr bool rest_warm() { return false; }
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }

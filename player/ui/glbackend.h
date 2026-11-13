@@ -272,7 +272,8 @@ struct GpuSpan {
     const DamageLog* log = nullptr;
     Rect at, slot;
     static bool span(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out);
-    SlotDamage damage() const { return SlotDamage{this, span}; }
+    static int bands(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap);
+    SlotDamage damage() const { return SlotDamage{this, span, bands}; }
 };
 
 struct GpuMix {
@@ -376,6 +377,7 @@ public:
     bool layer_whole(uint16_t layer, uint32_t version) const;
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
+    static constexpr bool rest_warm() { return true; }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget);

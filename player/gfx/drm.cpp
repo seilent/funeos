@@ -1364,9 +1364,10 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     auto sampled = [&](const Rec& b) {
         return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
     };
-    auto owed = [&](const Rec& b, bool& span) {
+    auto owed = [&](const Rec& b, bool& span, Rect* bs, int& nb) {
         Rect all{0, 0, b.w, b.h}, r;
         span = false;
+        nb = 0;
         if (b.layer != layer)
             return all;
         if (b.version == version)
@@ -1374,6 +1375,12 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
         if (!d || !d->span || !d->span(d->ctx, layer, b.version, version, r))
             return all;
         span = true;
+        int got = d->bands ? d->bands(d->ctx, layer, b.version, version, bs, kGpuBands - 1) : -1;
+        for (int i = 0; i < got; i++)
+            if (Rect c = bs[i].intersect(all); !c.empty())
+                bs[nb++] = c;
+        if (got >= 0 && !b.owed.empty())
+            bs[nb++] = b.owed;
         return r.intersect(all).unite(b.owed);
     };
     int k = -1;
@@ -1399,7 +1406,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     for (int j = 0; j < w.n; j++) {
         int m = both ? j : k;
         w.px[j] = sl.b[m].px;
-        w.owed[j] = sl.wbase[m] = owed(sl.b[m], sl.wspan[m]);
+        w.owed[j] = sl.wbase[m] = owed(sl.b[m], sl.wspan[m], w.band[j], w.bands[j]);
     }
     w.stride = sl.b[0].stride;
     sl.writing = both ? 0 : k;

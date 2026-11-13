@@ -242,7 +242,8 @@ static_assert(layer_ids_apart() && kLayerIds[0].first > 0, "the layer id blocks 
 static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tail, kTailToastGlow) &&
                   layer_in(LayerBlock::Tail, kTailProbe),
               "the painted tail layers sit in the Tail block");
-static_assert(layer_in(LayerBlock::Pivot, kPivHead) && layer_in(LayerBlock::Pivot, kPivGround),
+static_assert(layer_in(LayerBlock::Pivot, kPivHead) && layer_in(LayerBlock::Pivot, kPivGround) &&
+                  layer_in(LayerBlock::Pivot, kPivArt),
               "the pivot switch layers sit in the Pivot block");
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
@@ -1025,6 +1026,22 @@ public:
     uint32_t shot_block_writes() const { return blk_writes_; }
     void shot_block_owe(int n) { shot_block_owe_ = n; }
     std::string shot_pane_marks(PageId id);
+    bool shot_album_cpu(Canvas& c, int64_t now);
+    int shot_album_marks();
+    Rect shot_album_at(AlbumRaster r) const { return alb_at_[(int)r]; }
+    int shot_album_h() const { return alb_h_; }
+    bool shot_album_window(int& base, int& top, int& bottom) const
+    {
+        base = alb_mark_.base;
+        top = alb_mark_.top;
+        bottom = alb_mark_.bottom;
+        return alb_mark_.on;
+    }
+    uint32_t shot_album_run() const { return alb_run_; }
+    uint32_t shot_album_rows() const { return alb_rows_; }
+    uint32_t shot_album_w7n() const { return alb_w7n_; }
+    AlbumQuads shot_album_quads();
+    bool shot_album_lag() const;
     Rect shot_pane_logged(int k) const
     {
         const DamageLog& d = piv_log_[k];
@@ -3110,10 +3127,23 @@ private:
         uint32_t gen = 0, over = 0;
         bool on = false;
     };
+    struct AlbumMark {
+        PageId page = PageId::Np;
+        uint32_t album = 0;
+        uint64_t rows_version = 0;
+        int base = 0, top = 0, bottom = 0, h = 0, focus = -1;
+        uint32_t gen = 0;
+        bool rings = false, shown = true, on = false;
+    };
+    struct AlbumBand {
+        uint64_t version = 0, raw = 0;
+        uint32_t gen = 0;
+        bool on = false;
+    };
     LayerBuf* pane_buf(const void* px);
     void pane_bump(LayerBuf& b);
     void pane_check(PageId id, const PaneMark* out = nullptr);
-    void pane_log(LayerBuf& b, Rect r);
+    void pane_log(LayerBuf& b, Rect r, bool album = false);
     int block_need(PageId id, int k);
     bool block_write(PageId id, int k, int what);
     void block_rest(int64_t now);
@@ -3131,6 +3161,16 @@ private:
     uint16_t pane_layer(const void* px);
     bool pivot_frame(int64_t now, Presenter& p, Rect& d);
     void pivot_ops(Frame& f, PageId id, int64_t now);
+    int album_ring_h(const AlbumPage& ap) const;
+    bool album_layout(AlbumPage& ap, int h);
+    bool album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown);
+    bool album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now);
+    bool album_w7(AlbumPage& ap);
+    bool album_press(AlbumPage& ap, const AlbumQuads& q);
+    int album_marks(const AlbumPage& ap, const AlbumQuads& q) const;
+    void album_lock_note(int rule, int marks, int travel, int64_t now);
+    void album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now);
+    bool album_frame(int64_t now, Presenter& p, Rect& d);
     int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
@@ -4036,6 +4076,19 @@ private:
     uint32_t piv_ver_ = 0, piv_use_ = 0, pivot_in_gen_ = 0;
     PaneSeen piv_seen_;
     PaneMark pane_mark_[2];
+    AlbumMark alb_mark_;
+    AlbumBand alb_w7_, alb_press_;
+    Rect alb_at_[(int)AlbumRaster::Count];
+    int alb_h_ = 0, alb_fade_[4] = {}, alb_nfade_ = 0, alb_v0_ = 0;
+    const Image* alb_art_ = nullptr;
+    bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
+    bool alb_owed_ = true, alb_lag_on_ = false;
+    AlbumQuads alb_lag_q_;
+    pos64 alb_lag_off_ = 0;
+    uint32_t alb_run_ = 0, alb_rows_ = 0, alb_w7n_ = 0, alb_pressn_ = 0;
+    uint64_t alb_rev_ = 0;
+    int64_t alb_retry_at_ = -1;
+    int alb_fault_ = 0;
     struct PaneAt {
         uint32_t gen = 0;
         int64_t at = 0;
@@ -4056,10 +4109,12 @@ private:
     DamageLog piv_log_[2];
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
 #ifdef FD_BOARD_A105
-    GpuLayer gpu_pane_a_;
+    GpuLayer gpu_pane_a_, gpu_alb_art_;
     struct PivHooks : FrameHooks {
         App& a;
         uint16_t strip = 0, leave = 0;
+        bool album = false;
+        int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
@@ -4070,6 +4125,10 @@ private:
     GpuLayer* pivot_gpu(int role);
     const GpuLayer* pivot_gpu(int role) const;
     void pivot_bind(const Frame& f, uint16_t in);
+    void pane_bind(int k);
+    bool album_bind_art();
+    bool album_rest(int64_t& budget);
+    bool album_lag() const;
     int pivot_target(PageId id, int target);
     void pivot_declare(PageId id, int target);
     bool pivot_rest(int64_t& budget);

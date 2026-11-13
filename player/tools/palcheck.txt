@@ -83,8 +83,8 @@ ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q, band);|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q);|1
 ui/app.cpp|np_src_ground_ = tok::color_bg;|1
-ui/app.cpp|o->rgb = kWhite;|7
-ui/app.cpp|r.key = tok::color_bg;|21
+ui/app.cpp|o->rgb = kWhite;|8
+ui/app.cpp|r.key = tok::color_bg;|22
 ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::color_bg);|1
 ui/app.cpp|rgb = app->piv_flat_ ? tok::color_bg : blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));|1
 ui/app.cpp|s.flat = piv_flat_ ? (int)(tok::color_bg & 0xFFFFFF) : l->flat;|1
@@ -407,3 +407,8 @@ ui/app.cpp|c.ground(strip, tok::color_bg);|1
 ui/detail.h|PaneGround pivot_ground() const { return PaneGround::flat(tok::color_bg); }|1
 ui/svcpage.h|return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg);|1
 ui/app.cpp|cut.l0 = mip_cover(lq_.l0.m, lq_.l0.stride, lq_.l0.src, tok::color_bg, lq_.l0.blocks);|1
+ui/app.cpp|l.v = mip_view(s, nullptr, 0, 0, tok::color_bg);|1
+ui/app.cpp|c.fill(band, tok::color_bg);|1
+ui/app.cpp|c.fill(at, tok::color_bg);|2
+ui/app.cpp|f.reset(tok::color_bg, "album", (int)phase_, (int)over_, kFrameFull);|1
+ui/app.cpp|o->rgb = tok::color_tile;|1

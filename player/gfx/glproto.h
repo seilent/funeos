@@ -8,7 +8,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 6;
+constexpr uint32_t kProto = 7;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -113,11 +113,13 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
     if (c.count > kGlMaxDraws || bytes != frame_bytes(c.count))
         return false;
     BufInfo t = info_of(c.target);
-    if ((t.role != Role::Target && t.role != Role::Group) || !rect_in(c.damage, t.w, t.h, false))
+    if ((t.role != Role::Target && t.role != Role::Group) || !rect_in(c.damage, t.w, t.h, false) ||
+        (c.flags & ~kGlCmdNoClear))
         return false;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
-        if ((uint32_t)d.op < (uint32_t)GlOp::Fill || (uint32_t)d.op > (uint32_t)GlOp::StripMix ||
+        if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
+            ((uint32_t)d.op > (uint32_t)GlOp::StripMix && d.op != GlOp::Mix) ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
             (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Ground ||
             !rect_in(d.clip, t.w, t.h, true))
@@ -127,6 +129,19 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         if (d.fmt == GlFmt::Ground &&
             (d.op != GlOp::Quad || d.filter != GlFilter::Nearest || d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
+        if (d.op == GlOp::Mix) {
+            if ((d.fmt != GlFmt::Opaque && d.fmt != GlFmt::Premul) || d.scrim_k > kGlAlphaOne || (d.mode & ~kGlMixHalf))
+                return false;
+            for (int k = 0; k < kGlSrcs; k++)
+                if (d.sa[k] > kGlAlphaOne || (d.sf[k] != GlFmt::Opaque && d.sf[k] != GlFmt::Premul))
+                    return false;
+        } else {
+            for (int k = 0; k < kGlSrcs; k++)
+                if (d.sa[k] || d.sf[k] != GlFmt::Opaque)
+                    return false;
+            if (d.scrim || d.scrim_k || d.mode)
+                return false;
+        }
         int n = gl_srcs(d.op);
         if (d.dirty >> n)
             return false;
@@ -170,9 +185,9 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 6 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
+static_assert(kProto == 7 && kGlMaxDraws == 96 && sizeof(GlDraw) == 204 && sizeof(Hello) == 16 + kWhy &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
-                  sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 14248,
-              "the proto 6 wire layout: a layout change needs a kProto bump");
+                  sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 19624,
+              "the proto 7 wire layout: a layout change needs a kProto bump");
 
 }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "../gfx/xform.h"
 
@@ -139,6 +140,48 @@ void fuse(GlFrameCmd& c, float tw, float th)
         a.sub[1] = b.sub[0];
     }
     c.count--;
+}
+
+bool covered(Rect d, const std::vector<Rect>& rs)
+{
+    std::vector<int> xs{d.x0, d.x1}, ys{d.y0, d.y1};
+    for (const Rect& r : rs) {
+        xs.push_back(std::clamp(r.x0, d.x0, d.x1));
+        xs.push_back(std::clamp(r.x1, d.x0, d.x1));
+        ys.push_back(std::clamp(r.y0, d.y0, d.y1));
+        ys.push_back(std::clamp(r.y1, d.y0, d.y1));
+    }
+    std::sort(xs.begin(), xs.end());
+    std::sort(ys.begin(), ys.end());
+    for (size_t a = 0; a + 1 < ys.size(); a++)
+        for (size_t b = 0; b + 1 < xs.size(); b++) {
+            if (ys[a] == ys[a + 1] || xs[b] == xs[b + 1])
+                continue;
+            int x = xs[b], y = ys[a];
+            bool in = false;
+            for (const Rect& r : rs)
+                in = in || (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1);
+            if (!in)
+                return false;
+        }
+    return true;
+}
+
+void no_clear(GlFrameCmd& c, float tw, float th)
+{
+    std::vector<Rect> rs;
+    for (uint32_t i = 0; i < c.count; i++) {
+        const GlDraw& g = c.draws[i];
+        bool solid = g.alpha == kGlAlphaOne && ((g.op == GlOp::Mix && g.fmt == GlFmt::Opaque) ||
+                                                (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
+                                                (g.op == GlOp::Fill && (g.color >> 24) == 255));
+        Rect r;
+        if (!solid || !screen_rect(g.m, tw, th, r))
+            break;
+        rs.push_back(r.intersect(rect_of(g.clip)));
+    }
+    if (!rs.empty() && covered(rect_of(c.damage), rs))
+        c.flags |= kGlCmdNoClear;
 }
 
 struct Lower {
@@ -386,6 +429,104 @@ struct Lower {
         strip_at = c.count == n && src.move ? (int)c.count - 1 : -1;
     }
 
+    int mix_run(int i, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip)
+    {
+        if (gm != kId || ga != (int)kGlAlphaOne)
+            return 0;
+        const Op& b = f.ops[i];
+        Rect rr = shifted(b.src, dx, dy);
+        bool copy = b.kind == OpKind::Quad && b.blend == Blend::Copy && b.a >= 256 && b.xf.plain();
+        if ((!copy && !(b.kind == OpKind::Fill && b.a >= 256 && !b.layer)) || rr.empty())
+            return 0;
+        auto alike = [&](const Op& o) { return same(o.src, b.src) && same(o.clip, b.clip); };
+        int ids[kGlSrcs], n = 0, used = 1, at = i + 1;
+        if (copy)
+            ids[n++] = i;
+        while (at < i1 && n < kGlSrcs) {
+            const Op& o = f.ops[at];
+            if (o.kind == OpKind::End) {
+                at++;
+                continue;
+            }
+            if (o.kind != OpKind::Quad || o.blend != Blend::Over || !o.xf.plain() || o.a <= 0 || !alike(o))
+                break;
+            ids[n++] = at++;
+        }
+        int dim = -1;
+        while (at < i1 && f.ops[at].kind == OpKind::End)
+            at++;
+        if (at < i1 && f.ops[at].kind == OpKind::Fill && !f.ops[at].layer && alike(f.ops[at])) {
+            dim = at;
+            at++;
+        }
+        if (n == 0 || (copy && n == 1 && dim < 0))
+            return 0;
+        GlSrc src[kGlSrcs];
+        GlRect sub[kGlSrcs];
+        double step = 0;
+        for (int k = 0; k < n; k++) {
+            const Op& o = f.ops[ids[k]];
+            if (!s.source(o, src[k]) || src[k].fmt != GlFmt::Opaque || src[k].fold > 0 || src[k].rows >= 0 ||
+                (step && src[k].step != step))
+                return 0;
+            step = src[k].step;
+            sub[k] = gl_sub(o, src[k]);
+            auto edge = [&](int t, int t0, double o0) { return o0 + (t - t0) * src[k].step; };
+            if (edge(sub[k].x0, src[k].tx, src[k].x0) != rr.x0 || edge(sub[k].x1, src[k].tx, src[k].x0) != rr.x1 ||
+                edge(sub[k].y0, src[k].ty, src[k].y0) != rr.y0 || edge(sub[k].y1, src[k].ty, src[k].y0) != rr.y1)
+                return 0;
+        }
+        for (int k = 0; k < n; k++) {
+            if (src[k].hold) {
+                fail(GlLowered::Hold, ids[k], f.ops[ids[k]], 4);
+                return at - i;
+            }
+            if (src[k].stale)
+                stale.set((size_t)ids[k]);
+        }
+        used = at - i;
+        Rect area = shifted(b.clip, dx, dy).intersect(clip).intersect(rr).intersect(target());
+        std::vector<Rect> parts{area};
+        while (at < i1 && f.ops[at].kind == OpKind::End)
+            at++;
+        if (at < i1) {
+            const Op& o = f.ops[at];
+            bool solid = (o.kind == OpKind::Fill && o.a >= 256 && !o.layer) ||
+                         (o.kind == OpKind::Quad && o.blend == Blend::Copy && o.a >= 256 && o.xf.plain());
+            Rect hole = shifted(o.src, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(area);
+            if (solid && !hole.empty()) {
+                parts = {Rect{area.x0, area.y0, area.x1, hole.y0}, Rect{area.x0, hole.y0, hole.x0, hole.y1},
+                         Rect{hole.x1, hole.y0, area.x1, hole.y1}, Rect{area.x0, hole.y1, area.x1, area.y1}};
+            }
+        }
+        for (const Rect& p : parts) {
+            if (p.empty())
+                continue;
+            GlDraw* g = add();
+            if (!g)
+                return used;
+            g->op = GlOp::Mix;
+            g->fmt = GlFmt::Opaque;
+            g->blend = GlBlend::Copy;
+            g->filter = GlFilter::Nearest;
+            g->mode = step == 2 ? kGlMixHalf : 0;
+            g->color = copy ? 0 : b.rgb & 0xFFFFFF;
+            for (int k = 0; k < kGlSrcs; k++) {
+                int j = k < n ? k : 0;
+                g->src[k] = src[j].slot;
+                g->sub[k] = sub[j];
+                g->sa[k] = k < n ? (uint32_t)std::clamp(f.ops[ids[k]].a, 0, 256) : 0;
+            }
+            if (dim >= 0) {
+                g->scrim = f.ops[dim].rgb & 0xFFFFFF;
+                g->scrim_k = (uint32_t)std::clamp(f.ops[dim].a, 0, 256);
+            }
+            g->clip = gl_of(p);
+            rect_matrix(gm, rr, g->m, tw, th);
+        }
+        return used;
+    }
+
     void range(int i0, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
         RetainedOps ro;
@@ -393,6 +534,13 @@ struct Lower {
             Op o = f.ops[i];
             if (o.kind == OpKind::End)
                 continue;
+            if ((cuts & kGlCutMix) && o.kind != OpKind::Group) {
+                int used = mix_run(i, i1, gm, dx, dy, ga, clip);
+                if (used > 0) {
+                    i += used - 1;
+                    continue;
+                }
+            }
             Rect oc = shifted(o.clip, dx, dy).intersect(clip);
             if (o.kind == OpKind::Group) {
                 int end = frame_group_end(f, i, i1);
@@ -648,6 +796,8 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
         l.flat = flat;
         l.cuts = cut;
         l.range(0, f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
+        if (l.r == GlLowered::Ok)
+            no_clear(out, l.tw, l.th);
         used = l.cut_used;
         if (stale)
             *stale = l.stale;
@@ -677,6 +827,8 @@ GlLowered gl_lower_into(const Frame& f, const FrameSources& fs, const GlSources&
     l.cuts = s.cut();
     Rect local{1, 1, w - 1, h - 1};
     l.range(0, f.n, kId, fx_int(1), fx_int(1), (int)kGlAlphaOne, local, local);
+    if (l.r == GlLowered::Ok)
+        no_clear(out, l.tw, l.th);
     if (stale)
         *stale = l.stale;
     if (miss)

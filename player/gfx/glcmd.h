@@ -4,7 +4,7 @@
 
 namespace fd {
 
-enum class GlOp : uint32_t { Fill = 1, Quad = 2, Strip = 3, ScrimMix = 4, StripMix = 5 };
+enum class GlOp : uint32_t { Fill = 1, Quad = 2, Strip = 3, ScrimMix = 4, StripMix = 5, Mix = 7 };
 
 enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
 
@@ -23,7 +23,9 @@ constexpr int gl_lane_byte(int lane) { return lane == 3 ? 3 : 2 - lane; }
 
 constexpr uint32_t kGlAlphaOne = 256;
 constexpr uint32_t kGlMaxDraws = 96;
-constexpr int kGlSrcs = 2;
+constexpr int kGlSrcs = 3;
+constexpr uint32_t kGlMixHalf = 1;
+constexpr uint32_t kGlCmdNoClear = 1;
 constexpr float kGlLinOff = -64.0f / 4096;
 
 struct GlRect {
@@ -42,20 +44,25 @@ struct GlDraw {
     GlFmt fmt = GlFmt::Premul;
     GlRect clip;
     float m[16] = {};
+    uint32_t sa[kGlSrcs] = {};
+    GlFmt sf[kGlSrcs] = {};
+    uint32_t scrim = 0;
+    uint32_t scrim_k = 0;
+    uint32_t mode = 0;
 };
 
 struct GlFrameCmd {
     uint32_t target = 0;
     uint32_t ground = 0;
     uint32_t count = 0;
-    uint32_t pad = 0;
+    uint32_t flags = 0;
     GlRect damage;
     GlDraw draws[kGlMaxDraws];
 };
 
 constexpr int gl_srcs(GlOp op)
 {
-    return op == GlOp::Fill ? 0 : op == GlOp::StripMix ? 2 : 1;
+    return op == GlOp::Fill ? 0 : op == GlOp::Mix ? 3 : op == GlOp::StripMix ? 2 : 1;
 }
 
 inline const GlRect& gl_tap(const GlDraw& d, int k)

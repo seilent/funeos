@@ -828,19 +828,40 @@ int64_t Engine::room_backstop(uint32_t need, uint64_t rate) const
     return backstop(to_need + cushion / 2);
 }
 
-int64_t Engine::refill_keep(uint64_t rate) const
+int64_t Engine::refill_keep(uint64_t rate, bool raised) const
 {
     uint32_t ms = keep_ms_.load(std::memory_order_relaxed);
-    return ms ? int64_t(rate) * ms / 1000 : std::min<int64_t>(int64_t(rate), int64_t(ring_.capacity()) * 3 / 4);
+    int64_t keep = ms ? int64_t(rate) * ms / 1000 : std::min<int64_t>(int64_t(rate), int64_t(ring_.capacity()) * 3 / 4);
+    uint32_t up = raised ? raise_ms_.load(std::memory_order_relaxed) : 0;
+    if (!up)
+        return keep;
+    int64_t top = int64_t(ring_.capacity()) - 2 * int64_t(PcmRing::record_size(kChunkBytes));
+    return std::max(keep, std::min(int64_t(rate) * up / 1000, top));
 }
 
-uint32_t Engine::refill_mark(uint64_t rate) const
+void Engine::raise_ring(uint32_t ms)
+{
+    raise_ms_.store(ms, std::memory_order_relaxed);
+    dec_w_.wake(WakeCmd);
+}
+
+bool Engine::ring_raised() const
+{
+    uint32_t up = raise_ms_.load(std::memory_order_relaxed), bps = ring_bps_.load(std::memory_order_relaxed);
+    if (!up || !bps)
+        return true;
+    uint64_t chunk = PcmRing::record_size(kChunkBytes);
+    uint64_t want = std::min<uint64_t>(uint64_t(bps) * up / 1000, ring_.capacity() - 2 * chunk);
+    return uint64_t(ring_.used_bytes()) + chunk >= want;
+}
+
+uint32_t Engine::refill_mark(uint64_t rate, bool raised) const
 {
     if (!rate)
         return 0;
     int64_t cap = ring_.capacity();
     int64_t lo = 2 * int64_t(PcmRing::record_size(kChunkBytes));
-    int64_t keep = refill_keep(rate);
+    int64_t keep = refill_keep(rate, raised);
     if (keep > cap - lo)
         return 0;
     return uint32_t(std::clamp(cap - keep, lo, cap / 2));
@@ -848,8 +869,8 @@ uint32_t Engine::refill_mark(uint64_t rate) const
 
 uint32_t Engine::start_high(uint64_t rate) const
 {
-    uint32_t mark = refill_mark(rate);
-    int64_t keep = refill_keep(rate);
+    uint32_t mark = refill_mark(rate, false);
+    int64_t keep = refill_keep(rate, false);
     if (!mark || int64_t(ring_.capacity()) - mark - keep < int64_t(PcmRing::record_size(kChunkBytes)))
         return 0;
     return uint32_t(keep);

@@ -342,6 +342,8 @@ public:
     void lower_volume_now(int value);
     void set_refill_batch(bool screen_off);
     void set_long_buffer(bool on);
+    void raise_ring(uint32_t ms);
+    bool ring_raised() const;
     bool long_buffer() const { return lpa_on_.load(); }
     bool lpa_sample(LpaSample& s) const;
     bool lpa_ready() const;
@@ -523,8 +525,8 @@ private:
     static int64_t backstop(int64_t ns);
     static int64_t second_backstop();
     int64_t room_backstop(uint32_t need, uint64_t rate) const;
-    int64_t refill_keep(uint64_t rate) const;
-    uint32_t refill_mark(uint64_t rate) const;
+    int64_t refill_keep(uint64_t rate, bool raised = true) const;
+    uint32_t refill_mark(uint64_t rate, bool raised = true) const;
     uint32_t start_high(uint64_t rate) const;
     bool batch_on() const { return screen_off_.load() && dac_route_.load(); }
 
@@ -591,6 +593,7 @@ private:
     std::atomic<uint32_t> out_rs_{0};
     std::atomic<uint32_t> full_ms_{0};
     std::atomic<uint32_t> ring_bps_{0};
+    std::atomic<uint32_t> raise_ms_{0};
     uint32_t start_seq_ = 0;
     uint32_t start_push_ms_ = 0;
     clockid_t rt_clk_[2] = {};

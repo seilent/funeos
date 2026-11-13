@@ -3437,8 +3437,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         s[(size_t)kClsHudStatic + k] = {hud_layout(k >= 2).atlas[k & 1].w, hud_layout(k >= 2).atlas[k & 1].h};
     int art = std_px(tok::npArt) + 2;
     s[kClsNpArt] = {art, art};
-    s[kClsNpText] = {gl::kScreenSlotW, gl::kScreenSlotH};
-    s[kClsNpGlow] = {gl::kScreenSlotW, gl::kScreenSlotH};
+    s[kClsNpText] = {gl::kScreenSlotW, NowPlaying::kTextBoxH + 2};
+    s[kClsNpGlow] = {gl::kScreenSlotW, NowPlaying::kGlowBoxH + 2};
     s[kClsNpMix] = {kGpuPackW, kGpuPackH, true};
     s[kClsNpMix].group = true;
     s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};

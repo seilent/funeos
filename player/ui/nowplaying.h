@@ -133,6 +133,11 @@ public:
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
     uint32_t rest_bd_ver() const { return rest_bd_ver_; }
     bool np_retained(const Op& o, RetainedOps& out) const;
+    Rect text_box() const;
+    Rect glow_box() const;
+    Rect text_ink_box() const;
+    Rect glow_ink_box() const;
+    static constexpr int kTextBoxH = 902, kGlowBoxH = 178, kGlowPad = 24;
     int mix_recipe(uint32_t ver, uint16_t* layer, uint32_t* lver, int* a, uint32_t& fill) const
     {
         if (mix_rec_.pending || mix_rec_.at != ver || !bd_frame(kBdFrames - 1))

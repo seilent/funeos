@@ -20,8 +20,10 @@ namespace {
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 
-const char* functions_of(UsbMode m)
+const char* functions_of(UsbMode m, bool adb = true)
 {
+    if (!adb)
+        return m == UsbMode::Audio ? "uac_sa" : m == UsbMode::Mtp ? "ffs.mtp" : "mass_storage";
     return m == UsbMode::Audio ? "uac_sa,adb"
            : m == UsbMode::Dock ? "adb"
            : m == UsbMode::Mtp  ? "ffs.mtp,adb"
@@ -53,6 +55,9 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.start_ok = root + "/tmp/start.ok";
     p.feedback = root + "/sys/class/uac_sa/uac_sa/dynamic_feedback";
     p.inquiry = root + board::kGadgetInquiry;
+    p.ffs = root + "/dev/usb-ffs/adb";
+    p.proc = root + "/proc";
+    p.script = *board::kAdbScript ? root + board::kAdbScript : "";
     return p;
 }
 
@@ -68,31 +73,182 @@ bool Usb::gadget_ready() const
 {
     if (board::kGadget == board::Gadget::AndroidUsb)
         return exists(p_.start_ok);
-    return exists(p_.gadget + "/functions/ffs.adb") && bound();
+    if (!board::kAdbToggle)
+        return exists(p_.gadget + "/functions/ffs.adb") && bound();
+    if (!debug_)
+        return exists(p_.gadget + "/configs/c.1");
+    return exists(p_.gadget + "/functions/ffs.adb") && (bound() || !exists(p_.gadget + "/configs/c.1/ffs.adb"));
 }
 
 bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); }
 
 void Usb::watchdog()
 {
-    int code = 0;
-    if (guard_ > 0 && ops_.reap(guard_, &code)) {
-        fprintf(stderr, "funeos: usb adb guard ended %d, udc %s\n", code, bound() ? "bound" : "unbound");
-        guard_ = 0;
-    }
-    if (!watch_ || --watch_ > 0 || bound())
+    if (adb_off_running() || !watch_ || --watch_ > 0 || bound())
         return;
     tries_ = 2;
     failed_ = failed_ || mode() == UsbMode::Audio;
-    fprintf(stderr, "funeos: usb udc unbound after the switch, adb alone\n");
+    fprintf(stderr, "funeos: usb udc unbound after the switch, %s\n", debug_ ? "adb alone" : "dock");
     bind_set(UsbMode::Dock);
-    if (bound() || guard_ > 0)
+    if (bound() || adb_pid_ > 0 || !debug_)
         return;
     fprintf(stderr, "funeos: usb udc still unbound, restarting adb\n");
-    guard_ = ops_.spawn({"/bin/sh", "-c",
-                         "echo -1000 2> /dev/null > /proc/self/oom_score_adj; killall adbserver.sh adbd; "
-                         "/etc/init.d/adb/S440adb stop; /usr/bin/adbon"},
-                        -1);
+    restart_on_ = true;
+    adb_spawn("off");
+}
+
+bool Usb::running(const char* comm) const
+{
+    DIR* d = opendir(p_.proc.c_str());
+    if (!d)
+        return false;
+    bool hit = false;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9')
+            continue;
+        if (trim(read_small(p_.proc + "/" + e->d_name + "/comm")) == comm) {
+            hit = true;
+            break;
+        }
+    }
+    closedir(d);
+    return hit;
+}
+
+void Usb::set_debug(bool on, bool user)
+{
+    if (!board::kAdbToggle)
+        return;
+    on = on || held_;
+    want_debug_ = on;
+    if (user) {
+        debug_step();
+        return;
+    }
+    debug_ = on;
+    bool fn = exists(p_.gadget + "/functions/ffs.adb"), ep0 = exists(p_.ffs + "/ep0");
+    bool srv = running("adbserver.sh"), d = running("adbd");
+    bool part = fn || exists(p_.gadget + "/configs/c.1/ffs.adb") || ep0 || srv || d;
+    if (on && !srv && !d) {
+        fprintf(stderr, "funeos: usb debugging on and no adb daemon, adb restarted\n");
+        restart_on_ = true;
+        adb_spawn("off");
+    } else if (on && !(fn && (srv || (ep0 && d)))) {
+        fprintf(stderr, "funeos: usb debugging on and the adb function not up, adb on\n");
+        adb_spawn("on");
+    } else if (!on && part) {
+        fprintf(stderr, "funeos: usb debugging off and adb parts left, adb stopped\n");
+        off_pending_ = true;
+        adb_spawn("off");
+    }
+}
+
+void Usb::adb_spawn(const char* verb)
+{
+    adb_off_ = strcmp(verb, "off") == 0;
+    adb_killed_ = false;
+    adb_at_ = ops_.now_ms();
+    adb_pid_ = p_.script.empty() ? -1 : ops_.spawn({p_.script, verb}, -1);
+    if (adb_pid_ > 0) {
+        log_info("funeos: usb adb %s started, pid %d\n", verb, (int)adb_pid_);
+        return;
+    }
+    adb_pid_ = 0;
+    fprintf(stderr, "funeos: usb adb %s not started\n", verb);
+    if (adb_off_)
+        adb_done(-1);
+}
+
+void Usb::adb_done(int code)
+{
+    adb_pid_ = 0;
+    log_info("funeos: usb adb %s ended %d\n", adb_off_ ? "off" : "on", code);
+    if (!adb_off_)
+        return;
+    bool pending = off_pending_;
+    off_pending_ = false;
+    if (code != 0) {
+        fprintf(stderr, "funeos: usb adb off failed %d\n", code);
+        off_retry_ = !debug_ && !off_retried_;
+    }
+    off_retried_ = false;
+    if (pending && !debug_)
+        debug_rebind();
+    if (restart_on_) {
+        restart_on_ = false;
+        if (debug_)
+            adb_spawn("on");
+    }
+}
+
+void Usb::debug_rebind()
+{
+    if (!board::kUsbCleared || !gadget_ready())
+        return;
+    UsbMode t = target();
+    log_info("funeos: usb debugging off, the gadget bound again\n");
+    gadget(t == UsbMode::Mtp ? fallback() : t, true);
+    current_ = current();
+}
+
+void Usb::debug_step()
+{
+    if (!board::kAdbToggle)
+        return;
+    if (adb_pid_ > 0) {
+        int code = 0;
+        if (!ops_.reap(adb_pid_, &code)) {
+            if (!adb_killed_ && ops_.now_ms() - adb_at_ >= kAdbScriptMs) {
+                fprintf(stderr, "funeos: usb adb %s not ended after %lld ms, killed\n", adb_off_ ? "off" : "on",
+                        (long long)kAdbScriptMs);
+                ops_.kill_group(adb_pid_);
+                adb_killed_ = true;
+            }
+            return;
+        }
+        adb_done(code);
+        return;
+    }
+    if (off_retry_ && !debug_ && want_debug_ == debug_) {
+        off_retry_ = false;
+        off_retried_ = true;
+        off_pending_ = true;
+        adb_spawn("off");
+        return;
+    }
+    if (want_debug_ == debug_) {
+        debug_waits_ = false;
+        return;
+    }
+    if (current() == UsbMode::Mtp) {
+        if (!debug_waits_)
+            log_info("funeos: usb debug change waits for mtp\n");
+        debug_waits_ = true;
+        return;
+    }
+    debug_waits_ = false;
+    off_retry_ = false;
+    debug_ = want_debug_;
+    if (debug_) {
+        adb_spawn("on");
+        return;
+    }
+    off_pending_ = true;
+    adb_spawn("off");
+}
+
+void Usb::link_step()
+{
+    if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running())
+        return;
+    std::string c = p_.gadget + "/configs/c.1/";
+    if (!exists(p_.gadget + "/functions/ffs.adb") || !exists(p_.ffs + "/ep0") || exists(c + "ffs.adb") ||
+        sd_.state() == SdState::Exported || current() == UsbMode::Mtp)
+        return;
+    log_info("funeos: usb adb function up, linked\n");
+    UsbMode t = target();
+    gadget(t == UsbMode::Mtp ? fallback() : t, true);
+    current_ = current();
 }
 
 std::string Usb::udc_name() const
@@ -138,6 +294,7 @@ void Usb::poll()
 {
     state_ = read_state();
     dock_file_ = exists(p_.dock);
+    debug_step();
     watchdog();
     std::string online = trim(read_small(p_.online));
     bool gone = state_ == "DISCONNECTED" || online == "0";
@@ -186,6 +343,7 @@ void Usb::poll()
             storage(false);
         }
     }
+    link_step();
     mtp_step();
     apply();
     feedback();
@@ -237,15 +395,15 @@ void Usb::mtp_poll()
     current_ = current();
     watch_ = 3;
     if (!x.expected) {
-        fprintf(stderr, "funeos: usb mtp %s, adb alone until the next plug or pick\n",
-                x.ready ? "server exited" : "server did not start");
+        fprintf(stderr, "funeos: usb mtp %s, %s until the next plug or pick\n",
+                x.ready ? "server exited" : "server did not start", debug_ ? "adb alone" : "dock");
         mtp_failed();
     }
 }
 
 void Usb::mtp_step()
 {
-    if (!mtp_)
+    if (!mtp_ || adb_off_running())
         return;
     bool waited = mtp_wait_;
     mtp_wait_ = false;
@@ -283,7 +441,7 @@ void Usb::mtp_step()
     if (!mtp_->ready() || mtp_->stopping())
         return;
     if (mtp_tries_ >= 2) {
-        fprintf(stderr, "funeos: usb mtp did not bind twice, adb alone\n");
+        fprintf(stderr, "funeos: usb mtp did not bind twice, %s\n", debug_ ? "adb alone" : "dock");
         mtp_->stop(now, 2000);
         mtp_failed();
         return;
@@ -291,7 +449,7 @@ void Usb::mtp_step()
     mtp_tries_++;
     watch_ = 3;
     if (bind_mtp()) {
-        fprintf(stderr, "funeos: usb mtp switch failed, falling back to adb\n");
+        fprintf(stderr, "funeos: usb mtp switch failed, falling back to %s\n", debug_ ? "adb" : "dock");
         mtp_->stop(now, 2000);
         mtp_failed();
     }
@@ -341,7 +499,8 @@ int Usb::bind_mtp()
             continue;
         }
         e = e ? e : ops_.symlink(g + "/functions/ffs.mtp", c + "ffs.mtp");
-        e = e ? e : ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
+        if (debug_)
+            e = e ? e : ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
         for (const auto& a : std::vector<std::pair<const char*, const char*>>{
                  {"idVendor", "0x18d1"},
                  {"idProduct", "0x4ee2"},
@@ -364,12 +523,12 @@ int Usb::bind_mtp()
     }
     if (b == EBUSY)
         ops_.put(g + "/UDC", "\n");
-    bool adbd = (b == ENODEV || b == EBUSY) && !udc.empty();
+    bool adbd = debug_ && exists(c + "ffs.adb") && (b == ENODEV || b == EBUSY) && !udc.empty();
     if (e || (b && !adbd))
-        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(UsbMode::Mtp));
+        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(UsbMode::Mtp, debug_));
     else
         log_info(adbd ? "funeos: usb functions %s, adbd binds\n" : "funeos: usb functions %s\n",
-                 functions_of(UsbMode::Mtp));
+                 functions_of(UsbMode::Mtp, debug_));
     return e ? e : adbd ? 0 : b;
 }
 
@@ -514,7 +673,8 @@ int Usb::bind_set(UsbMode to)
 {
     if (to == UsbMode::Mtp)
         return bind_mtp();
-    const char* fn = to == UsbMode::Audio ? "uac_sa.a" : to == UsbMode::Storage ? "mass_storage.0" : nullptr;
+    bool store = to == UsbMode::Storage || (to == UsbMode::Dock && !debug_);
+    const char* fn = to == UsbMode::Audio ? "uac_sa.a" : store ? "mass_storage.0" : nullptr;
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool audio = to == UsbMode::Audio;
     int e = 0;
@@ -525,13 +685,13 @@ int Usb::bind_set(UsbMode to)
     if (fn && !exists(c + fn))
         for (const auto& a : audio ? kUacAttrs : kStorageAttrs)
             e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a.first, a.second);
-    if (!e && to == UsbMode::Storage)
+    if (!e && store)
         inquiry(p_.inquiry);
     ops_.put(g + "/UDC", "\n");
-    for (const char* f : {"ffs.mtp", "mass_storage.0", "uac_sa.a"})
-        if ((!fn || strcmp(f, fn) != 0) && exists(c + f))
+    for (const char* f : {"ffs.mtp", "mass_storage.0", "uac_sa.a", "ffs.adb"})
+        if ((!fn || strcmp(f, fn) != 0) && (strcmp(f, "ffs.adb") != 0 || !debug_) && exists(c + f))
             e = e ? e : ops_.unlink(c + f);
-    if (!e && !exists(c + "ffs.adb") && exists(g + "/functions/ffs.adb"))
+    if (!e && debug_ && !exists(c + "ffs.adb") && exists(g + "/functions/ffs.adb"))
         e = ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
     if (!e && fn && !exists(c + fn))
         e = ops_.symlink(g + "/functions/" + fn, c + fn);
@@ -551,11 +711,12 @@ int Usb::bind_set(UsbMode to)
     int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
     if (b == EBUSY)
         ops_.put(g + "/UDC", "\n");
-    bool adbd = (b == ENODEV || b == EBUSY) && !udc.empty();
+    bool adbd = debug_ && exists(c + "ffs.adb") && (b == ENODEV || b == EBUSY) && !udc.empty();
     if (e || (b && !adbd))
-        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to));
+        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to, debug_));
     else
-        log_info(adbd ? "funeos: usb functions %s, adbd binds\n" : "funeos: usb functions %s\n", functions_of(to));
+        log_info(adbd ? "funeos: usb functions %s, adbd binds\n" : "funeos: usb functions %s\n",
+                 functions_of(to, debug_));
     return e ? e : adbd ? 0 : b;
 }
 
@@ -565,7 +726,7 @@ void Usb::gadget(UsbMode to, bool cls)
     if (cfs)
         watch_ = 3;
     if (cfs ? bind_set(to) : write_set(functions_of(to), cls, to == UsbMode::Audio)) {
-        fprintf(stderr, "funeos: usb switch failed, falling back to adb\n");
+        fprintf(stderr, "funeos: usb switch failed, falling back to %s\n", debug_ ? "adb" : "dock");
         failed_ = failed_ || to == UsbMode::Audio;
         if (cfs)
             bind_set(UsbMode::Dock);
@@ -576,7 +737,7 @@ void Usb::gadget(UsbMode to, bool cls)
 
 void Usb::apply()
 {
-    if (!board::kUsbCleared || !gadget_ready())
+    if (!board::kUsbCleared || adb_off_running() || !gadget_ready())
         return;
     current_ = current();
     UsbMode want = target();
@@ -584,7 +745,8 @@ void Usb::apply()
         return;
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio ? 239 : 0);
-    bool change = (current_ != want || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
+    bool same = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
+    bool change = (!same || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
     if (!change) {
         tries_ = 0;
         failed_ = failed_ && want != UsbMode::Audio;

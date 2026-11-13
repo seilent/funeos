@@ -111,6 +111,14 @@ public:
     bool usb_failed() const { return usb_.failed(); }
     void set_usb_feedback(bool on) { usb_.set_feedback(on); }
     bool usb_dock_file() const { return usb_.dock_file(); }
+    bool usb_debug_ok() const { return sd_.state() != SdState::Exported; }
+    void set_usb_debug(bool on, bool user = true)
+    {
+        next_ = 0;
+        usb_.set_debug(on, user);
+    }
+    void hold_usb_debug() { usb_.hold_debug(); }
+    bool usb_debug_held() const { return usb_.debug_held(); }
     void keep_playing() { usb_.keep_playing(); }
     void usb_audio_answer() { usb_.audio_answer(); }
     bool usb_storage(bool from_dialog);

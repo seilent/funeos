@@ -36,6 +36,9 @@ constexpr bool kUsbBtOutput = board::kUacFeedback && board::kBtCleared;
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 enum class Scrobble : uint8_t { Phone, Card, Off };
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
+bool usb_debug_default();
+void set_usb_debug_marker(const std::string& path);
+bool settings_trusted(const std::string& dir);
 
 struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;
@@ -69,6 +72,7 @@ struct Prefs {
     PlayThrough play_through = PlayThrough::Off;
     UsbMode usb_mode = UsbMode::Prompt;
     bool usb_feedback = true;
+    bool usb_debug = usb_debug_default();
     UsbOutput usb_output = UsbOutput::Headphones;
     std::string eq[2] = {"off", "off"};
     bool eq_graphic[2] = {false, false};
@@ -107,7 +111,7 @@ struct Prefs {
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && quickplay == o.quickplay &&
-               artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
+               artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                eq_on[0] == o.eq_on[0] && eq_on[1] == o.eq_on[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
@@ -170,7 +174,7 @@ public:
     const PrefsRead& read() const { return read_; }
     void set(const Prefs& p, int64_t now);
     bool tick(int64_t now);
-    void flush();
+    uint64_t flush();
     int64_t due() const { return dirty_ ? changed_ + delay() : -1; }
     std::string path() const { return dir_ + "/settings.ini"; }
 

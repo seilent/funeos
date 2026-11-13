@@ -54,6 +54,7 @@ connect|usbMode|usbMode|draft|USB MODE|storage,dock,audio,mtp|STORAGE,DOCK,AUDIO
 connect|usbFeedback|usbFeedback|toggle|USB DAC FEEDBACK|off,on|OFF,ON||||boardOnly
 connect|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUETOOTH (NOT PRESENT)||||boardOnly
 connect|usbStorage|-|action|USB STORAGE||||||
+connect|usbDebug|usbDebug|toggle|USB DEBUGGING|off,on|OFF,ON||||readOnly,boardOnly
 connect|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
 connect|streaming|streaming|toggle|STREAMING|off,on|OFF,ON||||boardOnly
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||

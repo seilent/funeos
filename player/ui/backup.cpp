@@ -233,7 +233,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     for (auto& kv : backup_lines(file("settings.ini"))) {
         const std::string& k = kv.first;
         if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
-            k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" ||
+            k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "usbDebug" ||
             listed(kSecretKeys, std::size(kSecretKeys), k))
             continue;
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {

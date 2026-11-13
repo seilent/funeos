@@ -507,6 +507,12 @@ bool RealOps::reap(pid_t pid, int* code)
 
 void RealOps::stop(pid_t pid) { ::kill(pid, SIGKILL); }
 
+void RealOps::kill_group(pid_t pid)
+{
+    if (pid > 0)
+        ::kill(-pid, SIGKILL);
+}
+
 void RealOps::kill_uid(int uid)
 {
     if (uid <= 0 || geteuid() != 0)

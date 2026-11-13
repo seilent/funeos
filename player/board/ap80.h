@@ -147,6 +147,8 @@ constexpr Gadget kGadget = Gadget::AndroidUsb;
 constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
 constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
 constexpr const char* kGadgetInquiry = "/sys/class/android_usb/android0/f_mass_storage/inquiry_string";
+constexpr bool kAdbToggle = false;
+constexpr const char* kAdbScript = "";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3614884,

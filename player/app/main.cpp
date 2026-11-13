@@ -8665,6 +8665,10 @@ int main(int argc, char** argv)
         sys->set_charge_limit(prefs.get().charge_limit);
         sys->set_charge_speed(prefs.get().charge_speed);
         sys->start(now_ns() / 1000000);
+        if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab)
+            if (env("FUNEOS_DATA_MODE", "normal") != "normal")
+                sys->hold_usb_debug();
+        sys->set_usb_debug(prefs.get().usb_debug, false);
         sys->set_usb_mode(prefs.get().usb_mode, false);
         sys->set_usb_feedback(prefs.get().usb_feedback);
     }

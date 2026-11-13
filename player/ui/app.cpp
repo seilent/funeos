@@ -7546,6 +7546,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = prefs().output_priority;
     bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
+    bool debug = prefs().usb_debug;
     int speed = prefs().charge_speed;
     NavOrder nav_order = prefs().nav_order;
     NavButton nav_button = prefs().nav_button;
@@ -7577,6 +7578,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         sys_->set_usb_feedback(p.usb_feedback);
     if (p.charge_limit != charge && sys_)
         sys_->set_charge_limit(p.charge_limit);
+    if (p.usb_debug != debug)
+        usb_debug_changed(p.usb_debug);
     if (p.charge_speed != speed && sys_)
         sys_->set_charge_speed(p.charge_speed);
     apply_boot_logo(boot, p.boot_logo);
@@ -7642,6 +7645,53 @@ bool App::usb_mode_to(UsbMode m, int64_t now)
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
     return true;
+}
+
+bool App::usb_debug_to(bool on, int64_t now)
+{
+    Prefs p = prefs();
+    if (on == p.usb_debug)
+        return true;
+    if (sys_ && !sys_->usb_debug_ok()) {
+        log_info("funeos: settings usbDebug %s refused while the card is exported\n", on ? "on" : "off");
+        settings_.set_prefs(p, now);
+        return false;
+    }
+    log_info("funeos: settings usbDebug %s\n", on ? "on" : "off");
+    p.usb_debug = on;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+    return true;
+}
+
+void App::usb_debug_changed(bool on)
+{
+    uint64_t seq = prefs_ ? prefs_->flush() : 0;
+    debug_seq_ = 0;
+    if (on || !seq || !persist_) {
+        if (sys_)
+            sys_->set_usb_debug(on);
+        return;
+    }
+    debug_seq_ = seq;
+}
+
+void App::debug_tick(int64_t now)
+{
+    if (!debug_seq_ || !persist_ || debug_seq_ >= persist_->done_below())
+        return;
+    bool failed = !persist_->take_failed({debug_seq_}).empty();
+    debug_seq_ = 0;
+    if (failed) {
+        fprintf(stderr, "funeos: usb debug off not saved\n");
+        Prefs p = prefs();
+        p.usb_debug = true;
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+        return;
+    }
+    if (sys_ && !prefs().usb_debug)
+        sys_->set_usb_debug(false);
 }
 
 bool App::usb_audio_refused() const { return !usb_dac_on() && in_stack(PageId::Bt) && exit_gated(PageId::Bt); }
@@ -7889,6 +7939,7 @@ SettingsInfo App::settings_info() const
         i.formattable = sys_->formattable();
         i.card_checkable = sys_->card_checkable();
         i.card_checking = sys_->card_checking();
+        i.usb_debug_held = sys_->usb_debug_held();
     }
     i.usb_dac = usb_dac_on();
     i.jack_detect = jack_detect_;
@@ -8026,6 +8077,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::UsbMode:
         usb_mode_to(settings_.usb_draft(), now);
+        return;
+    case SettingsPage::Act::UsbDebug:
+        usb_debug_to(settings_.debug_draft(), now);
         return;
     case SettingsPage::Act::Eq:
     case SettingsPage::Act::EarEq:
@@ -14824,6 +14878,7 @@ void App::tick_at(int64_t now)
         prefs_->tick(now);
     eqs_.tick(now);
     delete_tick(now);
+    debug_tick(now);
     if (rescan_at_ >= 0 && now >= rescan_at_) {
         rescan_at_ = -1;
         ask_rescan();

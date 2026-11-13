@@ -13,6 +13,7 @@ namespace fd {
 enum class UsbMode { Storage, Dock, Audio, Mtp, Prompt };
 constexpr int64_t kMtpHookMs = 300;
 constexpr int64_t kUsbHostMs = 5000;
+constexpr int64_t kAdbScriptMs = 10000;
 
 inline std::vector<UsbMode> usb_picks()
 {
@@ -26,7 +27,7 @@ inline std::vector<UsbMode> usb_picks()
 enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry;
+    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry, ffs, proc, script;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -65,6 +66,10 @@ public:
     bool failed() const { return failed_; }
     void set_feedback(bool on);
     bool unplugged() const { return read_state() == "DISCONNECTED"; }
+    void set_debug(bool on, bool user);
+    void hold_debug() { held_ = true; }
+    bool debug() const { return debug_; }
+    bool debug_held() const { return held_; }
 
 private:
     std::function<bool()> mtp_hook_;
@@ -90,6 +95,13 @@ private:
     int bind_mtp();
     void mtp_failed();
     std::string serial() const;
+    void debug_step();
+    void link_step();
+    void adb_spawn(const char* verb);
+    void adb_done(int code);
+    void debug_rebind();
+    bool running(const char* comm) const;
+    bool adb_off_running() const { return off_pending_ || (adb_pid_ > 0 && adb_off_); }
 
     UsbPaths p_;
     SdMachine& sd_;
@@ -108,7 +120,10 @@ private:
     int tries_ = 0, watch_ = 0;
     int64_t stuck_ms_ = -1;
     bool stuck_logged_ = false;
-    pid_t guard_ = 0;
+    bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
+    bool adb_killed_ = false, restart_on_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false;
+    pid_t adb_pid_ = 0;
+    int64_t adb_at_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
     std::deque<UsbEvent> ev_;
 };

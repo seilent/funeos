@@ -147,6 +147,8 @@ constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "";
 constexpr const char* kGadgetLun = "";
 constexpr const char* kGadgetInquiry = "";
+constexpr bool kAdbToggle = false;
+constexpr const char* kAdbScript = "";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = false;
 constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 77594624, 9437184, 2359296, 32, 4194304, 1048576, 262144,

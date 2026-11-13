@@ -128,5 +128,7 @@ int main(int argc, char**)
     flag("kHosted", board::kHosted);
     flag("kHasWifi", board::kHasWifi);
     text("kLedKind", name(board::kLedKind));
+    flag("kAdbToggle", board::kAdbToggle);
+    text("kAdbScript", board::kAdbScript);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }

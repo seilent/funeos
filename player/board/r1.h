@@ -156,6 +156,8 @@ constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";
 constexpr const char* kGadgetInquiry = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string";
+constexpr bool kAdbToggle = true;
+constexpr const char* kAdbScript = "/etc/init.d/adb/S440adb";
 constexpr bool kUacFeedback = true;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 2796202, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,

@@ -315,6 +315,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     }
     case K::UsbStorage:
         return fixed("usbStorage", kind::action, {flag::readOnly});
+    case K::UsbDebug: {
+        RowDesc d = words("usbDebug", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::readOnly, flag::boardOnly};
+        return d;
+    }
     case K::DateTime:
     case K::Year:
     case K::Month:

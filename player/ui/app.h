@@ -658,6 +658,7 @@ public:
         scan_good_ = ok;
     }
     void set_sys(SysLink* s) { sys_ = s; }
+    bool usb_debug_to(bool on, int64_t now);
     void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
     const Prefs& prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
@@ -1267,6 +1268,8 @@ private:
     void apply_prefs(const Prefs& p, int64_t now);
     void player_prefs(const Prefs& p);
     bool usb_mode_to(UsbMode m, int64_t now);
+    void usb_debug_changed(bool on);
+    void debug_tick(int64_t now);
     bool usb_audio_refused() const;
     bool enter_usb_dac(int64_t now);
     void usb_dac_take(int64_t now);
@@ -2600,6 +2603,7 @@ private:
     Persist* persist_ = nullptr;
     uint32_t delete_track_ = kNone;
     std::vector<std::pair<uint64_t, std::string>> deletes_;
+    uint64_t debug_seq_ = 0;
     int64_t rescan_at_ = -1;
     BtPage bt_page_;
     UsbDacPage usb_dac_page_;

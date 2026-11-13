@@ -157,6 +157,8 @@ constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/funeos";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file";
 constexpr const char* kGadgetInquiry = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string";
+constexpr bool kAdbToggle = true;
+constexpr const char* kAdbScript = "/etc/init.d/S05adb";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 117440512, 9437184, 2359296, 32, 4194304, 1048576, 262144,

@@ -34,6 +34,7 @@ struct SettingsInfo {
     bool headset = false, codec_pending = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
     int sleep_left = 0;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
+    bool usb_debug_held = false;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
     bool restorable = false, gpu_off = false;
@@ -53,7 +54,7 @@ struct SettingsInfo {
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy &&
-               streaming == o.streaming && services == o.services
+               streaming == o.streaming && usb_debug_held == o.usb_debug_held && services == o.services
 #ifdef FD_BOARD_A105
                && restorable == o.restorable && gpu_off == o.gpu_off
 #endif
@@ -67,7 +68,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick, Jack,
+        BootPicture, Service, ThroughPick, Jack, UsbDebug,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
 #endif
@@ -155,6 +156,7 @@ public:
         Hold,
         SwapKeys,
         AccentOff,
+        UsbDebug,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
         Gpu,
@@ -199,6 +201,7 @@ public:
     const Prefs& prefs() const { return prefs_; }
     const Prefs& original() const { return original_; }
     UsbMode usb_draft() const { return usb_draft_; }
+    bool debug_draft() const { return debug_draft_; }
     BtCodec codec_draft() const { return codec_draft_; }
     OutputGain gain_draft() const { return gain_draft_; }
     int sleep_draft() const { return sleep_draft_; }
@@ -345,6 +348,7 @@ private:
     bool editing_ = false, keyed_ = false;
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
+    bool debug_draft_ = true;
     UiSize size_draft_ = UiSize::Standard;
     BtCodec codec_draft_ = BtCodec::Auto;
     OutputGain gain_draft_ = OutputGain::High;

@@ -59,6 +59,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::OffKeys: return "keys that work while the screen is off";
     case K::Hold: return "locked while the hold switch is on";
     case K::UsbMode: return "mode when a USB cable plugs in";
+    case K::UsbDebug: return "adb shell over the USB cable";
     case K::Companion: return "keeps Bluetooth on for funeCOMP";
     case K::Scrobble: return "logs plays to the phone or card";
 #ifdef FD_BOARD_A105
@@ -271,6 +272,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::AutoNp:
     case Key::Size:
     case Key::UsbMode:
+    case Key::UsbDebug:
     case Key::Companion:
     case Key::Streaming:
     case Key::Scrobble:
@@ -431,6 +433,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::UsbMode, "usb mode", dock ? "dock" : kUsbNames[(int)um], dock);
     if (!host && info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
+    bool debug = editing_ && edit_key_ == Key::UsbDebug ? debug_draft_ : info_.usb_debug_held || prefs_.usb_debug;
+    if (!host && board::kAdbToggle)
+        row(Key::UsbDebug, "usb debugging", debug ? "on" : "off", false);
     if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (board::kHasWifi && info_.streaming)
@@ -758,6 +763,7 @@ void SettingsPage::begin_edit(int64_t now, Key k)
 {
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
+    debug_draft_ = info_.usb_debug_held || prefs_.usb_debug;
     size_draft_ = prefs_.size;
     codec_draft_ = active_codec();
     gain_draft_ = prefs_.output_gain;
@@ -878,6 +884,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::BootLogo:
     case Key::PlayThrough:
     case Key::SwapKeys:
+    case Key::UsbDebug:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -929,6 +936,11 @@ std::vector<int> SettingsPage::codes(Key k) const
         for (UsbMode m : usb_picks())
             c.push_back((int)m);
         return c;
+    case Key::UsbDebug:
+        if (info_.usb_debug_held)
+            return {1};
+        n = 2;
+        break;
     case Key::Size:
     case Key::Companion:
     case Key::Streaming:
@@ -1025,6 +1037,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.hold;
     case Key::UsbMode:
         return (int)p.usb_mode;
+    case Key::UsbDebug:
+        return info_.usb_debug_held || p.usb_debug;
     case Key::BtCodec:
         return (int)(info_.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones);
     case Key::Size:
@@ -1220,6 +1234,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::Remote:
         p.remote = v != 0;
         break;
+    case Key::UsbDebug:
+        p.usb_debug = v != 0;
+        break;
     case Key::WhenIdle:
         p.when_idle = v ? WhenIdle::Sleep : WhenIdle::PowerOff;
         break;
@@ -1254,7 +1271,7 @@ SettingsPage::Values SettingsPage::values(Key k) const
             w.push_back(h == kAccentOff ? "off" : std::to_string(h));
     if (c.empty() || w.size() < c.size())
         return out;
-    if (k == Key::OutputPriority) {
+    if (k == Key::OutputPriority || k == Key::UsbDebug) {
         std::vector<std::string> by;
         for (int x : c)
             by.push_back(w[(size_t)x]);
@@ -1287,6 +1304,9 @@ void SettingsPage::set_index(Key k, int i)
     switch (k) {
     case Key::UsbMode:
         usb_draft_ = (UsbMode)v;
+        break;
+    case Key::UsbDebug:
+        debug_draft_ = v != 0;
         break;
     case Key::Size:
         size_draft_ = (UiSize)v;
@@ -1374,6 +1394,8 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
         return Act::Size;
     if (k == Key::UsbMode)
         return Act::UsbMode;
+    if (k == Key::UsbDebug)
+        return Act::UsbDebug;
     if (codec)
         return Act::Codec;
     if (gain)

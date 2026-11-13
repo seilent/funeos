@@ -103,6 +103,7 @@ public:
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void stop(pid_t pid) = 0;
     virtual void kill_uid(int uid) { (void)uid; }
+    virtual void kill_group(pid_t pid) { (void)pid; }
     virtual int open_ro(const std::string& path, int* fd) = 0;
     virtual int remount(const std::string& dst, unsigned long flags, const std::string& data) = 0;
     virtual int volume(const std::string& part, FatVolume* v) = 0;
@@ -133,6 +134,7 @@ public:
     bool reap(pid_t pid, int* code) override;
     void stop(pid_t pid) override;
     void kill_uid(int uid) override;
+    void kill_group(pid_t pid) override;
     int open_ro(const std::string& path, int* fd) override;
     int remount(const std::string& dst, unsigned long flags, const std::string& data) override;
     int volume(const std::string& part, FatVolume* v) override;

@@ -1,9 +1,14 @@
 #include "prefs.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
 #include <iterator>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "../board/board.h"
 #include "../lib/persist.h"
@@ -237,10 +242,60 @@ std::vector<BtCodec> codec_steps(BtRole r)
     return {BtCodec::Auto, BtCodec::Ldac, BtCodec::Aptx, BtCodec::Aac, BtCodec::Sbc};
 }
 
+namespace {
+
+std::string g_marker = "/etc/funeos/testkey";
+std::atomic<int> g_marked{-1};
+
+bool owned(const struct stat& st, mode_t type)
+{
+    return (st.st_mode & S_IFMT) == type && st.st_uid == geteuid() && !(st.st_mode & 022);
+}
+
+}
+
+bool usb_debug_default()
+{
+    if (!board::kAdbToggle)
+        return true;
+    int m = g_marked.load();
+    if (m < 0) {
+        std::vector<uint8_t> in;
+        if (access(g_marker.c_str(), F_OK) != 0 && errno == ENOENT)
+            m = 1;
+        else
+            m = read_file(g_marker, in, 4096) && trim(std::string(in.begin(), in.end())) == "1" ? 1 : 0;
+        g_marked.store(m);
+    }
+    return m == 1;
+}
+
+void set_usb_debug_marker(const std::string& path)
+{
+    g_marker = path;
+    g_marked.store(-1);
+}
+
+bool settings_trusted(const std::string& dir)
+{
+    struct stat st;
+    if (lstat(dir.c_str(), &st) != 0 || !owned(st, S_IFDIR))
+        return false;
+    int fd = ::open((dir + "/settings.ini").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    bool ok = fstat(fd, &st) == 0 && owned(st, S_IFREG);
+    ::close(fd);
+    return ok;
+}
+
 std::string prefs_text(const Prefs& p)
 {
     std::string o;
-    auto kv = [&](const char* k, const std::string& v) { o += std::string(k) + "=" + v + "\n"; };
+    auto kv = [&](const char* k, const std::string& v) {
+        if (v.find_first_of("\r\n") == std::string::npos)
+            o += std::string(k) + "=" + v + "\n";
+    };
     kv("outputPriority", priority_word(p.output_priority));
     kv("volumeStep", std::to_string(p.volume_step));
     kv("accentOff", p.accent_off ? "on" : "off");
@@ -285,6 +340,8 @@ std::string prefs_text(const Prefs& p)
     kv("autoNowPlaying", p.auto_np ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("usbPromptDefault", "on");
+    if (board::kAdbToggle)
+        kv("usbDebug", p.usb_debug ? "on" : "off");
     if (board::kUacFeedback)
         kv("usbFeedback", p.usb_feedback ? "on" : "off");
     if (kUsbBtOutput)
@@ -357,7 +414,11 @@ std::string prefs_backup_text(const Prefs& p)
     q.bt_pick = false;
     q.companion_phone.clear();
     q.lyrics_mode = false;
-    return prefs_text(q);
+    std::string o = prefs_text(q);
+    size_t at = o.find("\nusbDebug=");
+    if (at != std::string::npos)
+        o.erase(at + 1, o.find('\n', at + 1) - at);
+    return o;
 }
 
 std::map<std::string, std::string> ini_map(const std::string& text)
@@ -590,6 +651,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (UsbMode m : {UsbMode::Prompt, UsbMode::Storage, UsbMode::Dock, UsbMode::Mtp})
                 if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::kMtp))
                     p.usb_mode = m;
+        } else if (k == "usbDebug") {
+            if (board::kAdbToggle)
+                p.usb_debug = v == "on" || (v != "off" && usb_debug_default());
         } else if (k == "usbFeedback") {
             if (board::kUacFeedback && (v == "on" || v == "off"))
                 p.usb_feedback = v == "on";
@@ -675,6 +739,8 @@ void PrefStore::load()
     std::vector<uint8_t> in;
     read_ = PrefsRead{};
     p_ = read_file(path(), in, 1u << 16) ? parse_prefs(std::string(in.begin(), in.end()), &read_) : Prefs{};
+    if (board::kAdbToggle && !settings_trusted(dir_))
+        p_.usb_debug = usb_debug_default();
     const std::string old = "/data/flatdap/";
     for (std::string* v : {&p_.eq[0], &p_.eq[1], &p_.eq_preset[0], &p_.eq_preset[1]})
         if (v->compare(0, old.size(), old) == 0)
@@ -701,15 +767,15 @@ bool PrefStore::tick(int64_t now)
     return true;
 }
 
-void PrefStore::flush()
+uint64_t PrefStore::flush()
 {
     if (!dirty_)
-        return;
+        return 0;
     dirty_ = false;
     if (!persist_)
-        return;
+        return 0;
     std::string s = prefs_text(p_);
-    persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()));
+    return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()));
 }
 
 }

@@ -314,7 +314,8 @@ int values()
     FD_TRAIT(kBackend) FD_TRAIT(kGlyphsAhead) FD_TRAIT(kFontCopyLock) FD_TRAIT(kCpuBoost) FD_TRAIT(kBoostMovesOnly)
     FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
     FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kHasSize)
-    FD_TRAIT(kKeptSheet) FD_TRAIT(kBootLogo) FD_TRAIT(kHasWifi) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kSleep)
+    FD_TRAIT(kKeptSheet) FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kHasWifi)
+    FD_TRAIT(kWifiHelperMs) FD_TRAIT(kSleep)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
     FD_TRAIT(kMixerStrict) FD_TRAIT(kMixerReadback) FD_TRAIT(kMuteByVolume) FD_TRAIT(kVolumeLaw)
     FD_TRAIT(kVolumeIndexDb2) FD_TRAIT(kVolumeCurve) FD_TRAIT(kVolumeFloorDb2) FD_TRAIT(kEqCost) FD_TRAIT(kPcmCleared)
@@ -357,6 +358,7 @@ int values()
     pred("gl", board::kBackend == board::BackendKind::Gl);
     pred("hosted", board::kHosted);
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
+    pred("rescue", board::kRescue);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }
 #endif

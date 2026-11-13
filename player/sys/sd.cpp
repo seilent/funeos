@@ -243,25 +243,6 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     return p;
 }
 
-std::string read_small(const std::string& path)
-{
-    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return "";
-    std::string s;
-    char buf[4096];
-    while (s.size() < (1u << 16)) {
-        ssize_t n = read(fd, buf, sizeof buf);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            break;
-        s.append(buf, (size_t)n);
-    }
-    ::close(fd);
-    return s;
-}
-
 bool find_mount(const std::string& text, const std::string& dst, MountLine* out)
 {
     size_t a = 0;

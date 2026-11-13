@@ -1,0 +1,79 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "recoverypage.h"
+
+namespace fd {
+
+enum class RescuePage : uint8_t { Top, Power, Data, Reset, Usb, Firmware, Images, Backups, Storage, None };
+enum class RescueKind : uint8_t { Exit, Read, Write, Page, Back, More, Boot };
+enum class RescueShow : uint8_t {
+    Always,
+    Never,
+    Start,
+    Card,
+    CardRw,
+    Data,
+    DataCard,
+    Restore,
+    KeepOld,
+    Factory,
+    UsbDebug,
+    FlashK,
+    RestoreK,
+    Stock,
+};
+
+constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueVR = kRescueV1 | kRescueR1;
+constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
+constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
+constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";
+
+struct RescueRow {
+    const char* id;
+    const char* title;
+    uint8_t boards;
+    RescuePage page;
+    RescueShow show;
+    RescueKind kind;
+    int code;
+    RescuePage to;
+    const char* helper;
+    std::array<const char*, 3> args;
+    int bound_s;
+    std::array<const char*, 2> asks;
+    RecoveryPage::Act act;
+    const char* body;
+    const char* yes;
+    const char* keep;
+    const char* sub;
+};
+
+enum class RescueK : uint8_t { None, Flash, Restore, Stock };
+
+struct RescueView {
+    bool start = true;
+    bool card = false, card_rw = false;
+    bool data = false, kept_two = false, usb_on = false;
+    int backups = 0, images = -1;
+    RescueK k = RescueK::None;
+    std::string k_version;
+};
+
+uint8_t rescue_board();
+const std::vector<RescueRow>& rescue_table();
+const RescueRow* rescue_row(const char* id);
+RecoveryPage::Row rescue_page_row(const RescueRow& r);
+bool rescue_shown(const RescueRow& r, const RescueView& v);
+std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v);
+std::vector<std::string> rescue_argv(const RescueRow& r, const std::vector<std::string>& more = {});
+int rescue_fit();
+int rescue_per_list();
+int rescue_list_pages(int items);
+std::vector<RecoveryPage::Row> rescue_list(const std::vector<RecoveryPage::Row>& items, int at);
+std::vector<RecoveryPage::Row> recovery_rows(int confirm_row);
+
+}

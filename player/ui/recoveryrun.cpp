@@ -12,7 +12,7 @@ namespace fd {
 void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
 {
     if (done_ || a == RecoveryPage::Act::None || a == RecoveryPage::Act::Blockie || a == RecoveryPage::Act::Wipe ||
-        a == RecoveryPage::Act::Install || a == RecoveryPage::Act::Skip)
+        a == RecoveryPage::Act::Install || a == RecoveryPage::Act::Skip || a == RecoveryPage::Act::Row)
         return;
     if (a == RecoveryPage::Act::PowerOff) {
         done_ = "funeos.poweroff";

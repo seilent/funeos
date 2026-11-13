@@ -167,6 +167,8 @@ lib ui/gllower.cpp gl
 lib ui/glbackend.cpp gl
 lib ui/recoverypage.cpp ab
 lib ui/recoveryrun.cpp ab
+lib ui/rescuerows.cpp ab
+lib app/rescuerun.cpp ab
 lib ui/setuppage.cpp ab
 lib gfx/wayland.cpp hosted
 lib gfx/hostpresent.cpp hosted
@@ -275,6 +277,7 @@ tests tests/ab_test.cpp ab
 tests tests/kernels_test.cpp gl
 tests tests/gpt_test.cpp ab
 tests tests/recovery_test.cpp ab
+tests tests/rescue_test.cpp rescue|ab
 tests tests/setup_test.cpp ab
 tests tests/upt_test.cpp ab
 tests tests/a105upd_test.cpp ab
@@ -453,3 +456,38 @@ rec_tests tests/pbreceng_test.cpp
 rec_tests tests/fakedrm.cpp
 rec_deny sys/abdata.cpp
 rec_deny sys/boottarget.cpp
+rescue_src ui/recoverypage.cpp rescue
+rescue_src ui/rescuerows.cpp rescue
+rescue_src app/rescuerun.cpp rescue
+rescue_src app/rescue.cpp rescue|ab
+rescue_src app/rescue_main.cpp rescue
+rescue_lib core/clock.cpp
+rescue_lib core/curves.cpp
+rescue_lib core/gesture.cpp
+rescue_lib core/input.cpp
+rescue_lib core/log.cpp
+rescue_lib core/markers.cpp
+rescue_lib core/scroll.cpp
+rescue_lib gfx/bidi.cpp
+rescue_lib gfx/canvas.cpp
+rescue_lib gfx/compose.cpp
+rescue_lib gfx/font.cpp
+rescue_lib gfx/glyph.cpp
+rescue_lib gfx/present.cpp
+rescue_lib gfx/shape.cpp
+rescue_lib gfx/stb.cpp
+rescue_lib gfx/warp.cpp
+rescue_lib gfx/wrap.cpp
+rescue_lib gfx/xform.cpp
+rescue_lib lib/section.cpp
+rescue_lib lib/util.cpp
+rescue_lib sys/backlight.cpp
+rescue_lib ui/accent.cpp
+rescue_lib ui/palette.cpp
+rescue_lib ui/hud.cpp
+rescue_lib ui/list.cpp
+rescue_lib ui/navbar.cpp
+rescue_lib ui/overlay.cpp
+rescue_lib ui/rows.cpp
+rescue_lib ui/scrollbar.cpp
+rescue_lib ui/size.cpp

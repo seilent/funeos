@@ -560,7 +560,7 @@ for sr in "${srcrows[@]}"; do
     [[ $sf != @* ]] || srcrefs[${sf#@}]=1
 done
 for ss in "${!srcnames[@]}"; do
-    case $ss in lib | con_helper | tests | tools | svc_link | svc.* | rec_lib | rec_tests | rec_deny) ;;
+    case $ss in lib | con_helper | tests | tools | svc_link | svc.* | rec_lib | rec_tests | rec_deny | rescue_src | rescue_lib) ;;
         *) [[ -n ${srcrefs[$ss]:-} ]] ||
             { echo "build.sh: player/sources.txt set $ss is read by no build step and no @$ss" >&2; exit 1; } ;;
     esac
@@ -620,6 +620,12 @@ tests=("${took[@]}")
 src_set tools
 tools=("${took[@]}")
 mapfile -t generic < "$here/generic.txt"
+took=()
+src_take rescue_src
+rescue_src=("${took[@]}")
+src_set rescue_lib
+rescue_lib=("${took[@]}")
+rescue_cap=1519707
 if [[ $board == a105 ]] && ((lsmode == 0)); then
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
@@ -890,7 +896,7 @@ compile() {
     local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")
     tobj+=("${sobj1[@]}" "$dir/obj/sig1_tests_sig_test.cpp.o" "${mobj1[@]}")
-    for s in "${lib[@]}" "${con_helper[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}"; do
+    for s in "${lib[@]}" "${con_helper[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}" "${rescue_src[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
@@ -902,6 +908,7 @@ compile() {
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/sig")
         [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
+        [[ $s == app/rescue_main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == tools/gltest.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
@@ -914,7 +921,8 @@ compile() {
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp ]] || objs+=("$o")
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp ]] ||
+            [[ " ${rescue_src[*]} " == *" $s "* ]] || objs+=("$o")
     done
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
     ((con)) && [[ $dir == "$host" ]] &&
@@ -936,9 +944,22 @@ compile() {
     local twrap=()
     ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
+    local robj=() rlib=() rhost=() rmap=()
+    for s in "${rescue_src[@]}"; do
+        [[ $s == app/rescue_main.cpp ]] || robj+=("$ob/${s//\//_}.o")
+    done
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${xobj[@]}" "${dtest[@]}" \
-        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${wtest[@]}" \
-        "${twrap[@]}"
+        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "$ob/gfx_fblogo.cpp.o" "${robj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" \
+        "${wtest[@]}" "${twrap[@]}"
+    if [[ $board == v1 || $board == r1 ]]; then
+        for s in "${rescue_lib[@]}"; do
+            rlib+=("$ob/${s//\//_}.o")
+        done
+        [[ $dir == "$host" ]] && rhost=("$ob/gfx_png.cpp.o" "$ob/spng.o" "$ob"/zlib_*.o)
+        [[ $dir == "$host" ]] || rmap=(-Wl,-Map,"$dir/funeos-rescue.map")
+        pool binary "$dir/funeos-rescue" "$cxx" "$@" "${robj[@]}" "$ob/app_rescue_main.cpp.o" "${rlib[@]}" "${xobj[@]}" \
+            "${rhost[@]}" -Wl,--gc-sections -lpthread "${rmap[@]}"
+    fi
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
     pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
         "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
@@ -1261,6 +1282,34 @@ probe() {
     echo "probe: ok, NEEDED ${elf_need[*]}, no GLIBC_ above $elf_ceil, $(stat -c %s "$d/funeos-probe") bytes"
 }
 
+rescue_guards() {
+    local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size bad=()
+    declare -A allow=()
+    for s in "${rescue_src[@]}" "${rescue_lib[@]}"; do
+        allow[$ob/${s//\//_}.o]=1
+    done
+    while read -r o; do
+        [[ $o == "$ob"/* ]] || continue
+        n=${o##*/}
+        [[ -n ${allow[$o]:-} || $n == fb_*.o || $n == harfbuzz.o ]] || bad+=("the map loads ${o#"$ob"/}")
+    done < <(sed -nE 's/^LOAD (.*)$/\1/p' "$d/funeos-rescue.map")
+    grep -qE '/fa/|/tinyalsa/' "$d/funeos-rescue.map" && bad+=("the map names an audio object")
+    text=$(strings -a "$f")
+    grep -qF /dev/watchdog <<< "$text" && bad+=("$f names /dev/watchdog")
+    "$bin/$tc_host-readelf" -d "$f" | grep -q 'There is no dynamic section' || bad+=("$f has a dynamic section")
+    "$bin/$tc_host-readelf" -l "$f" | grep -q INTERP && bad+=("$f has an INTERP header")
+    if ((${#bad[@]})); then
+        printf 'build.sh: rescue guard: %s\n' "${bad[@]}" >&2
+        exit 1
+    fi
+    no_hw "$bin/$tc_host-nm" "$f"
+    "$bin/$tc_host-strip" "$f"
+    size=$(stat -c %s "$f")
+    [[ -z $rescue_cap ]] || ((size <= rescue_cap)) ||
+        { echo "build.sh: $f $size bytes, over the cap $rescue_cap" >&2; exit 1; }
+    echo "build.sh: rescue guards pass: link set, watchdog, static, audio, $size bytes${rescue_cap:+, cap $rescue_cap}"
+}
+
 build_dev() {
     if ((lsmode == 0)); then
         toolchain
@@ -1290,6 +1339,7 @@ build_dev() {
         ((lsmode)) || python3 "$here/audio/tests/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
     fi
     if ((lsmode == 0)); then
+        [[ $board == v1 || $board == r1 ]] && rescue_guards "$bin" "$d"
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-test" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \

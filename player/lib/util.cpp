@@ -281,6 +281,25 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap)
     return true;
 }
 
+std::string read_small(const std::string& path)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return "";
+    std::string s;
+    char buf[4096];
+    while (s.size() < (1u << 16)) {
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        s.append(buf, (size_t)n);
+    }
+    ::close(fd);
+    return s;
+}
+
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap)
 {
     out.clear();

@@ -58,8 +58,13 @@ int exit_for(FwCheck c)
 
 int main(int argc, char** argv)
 {
+    bool statement = argc > 1 && strcmp(argv[1], "--statement") == 0;
+    if (statement) {
+        argv++;
+        argc--;
+    }
     if (argc < 3 || argc > 4) {
-        fprintf(stderr, "usage: funeos-fwsig IMAGE SIG [SEQ]\n");
+        fprintf(stderr, "usage: funeos-fwsig [--statement] IMAGE SIG [SEQ]\n");
         return kUsage;
     }
     uint32_t floor = 0;
@@ -107,6 +112,13 @@ int main(int argc, char** argv)
         close(ifd);
         return done(exit_for(c), fw_reason(c));
     }
+    const char* test = test_key(Purpose::Firmware, st.id) ? " test" : "";
+    if (statement) {
+        close(ifd);
+        bool older = check_seq(st, floor) != FwCheck::Ok;
+        printf("%s %s%s\n", older ? "older" : "signed", st.version.c_str(), test);
+        return older ? kOlder : kOk;
+    }
     Sha256 h;
     static uint8_t chunk[1 << 16];
     uint64_t total = 0;
@@ -130,6 +142,6 @@ int main(int argc, char** argv)
         return done(kSignature, "signature");
     if (check_seq(st, floor) != FwCheck::Ok)
         return done(kOlder, "older");
-    printf("signed %s%s\n", st.version.c_str(), test_key(Purpose::Firmware, st.id) ? " test" : "");
+    printf("signed %s%s\n", st.version.c_str(), test);
     return kOk;
 }

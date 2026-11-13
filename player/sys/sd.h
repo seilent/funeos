@@ -10,6 +10,7 @@
 
 #include "../board/board.h"
 #include "../lib/hold.h"
+#include "../lib/util.h"
 #include "fat.h"
 #include "uevent.h"
 
@@ -77,7 +78,6 @@ MountOpts mount_opts(const std::string& opts);
 bool mount_masked(const std::string& opts);
 std::string names_key(const MountLine& m);
 const char* exfat_tree_why(const std::string& opts, bool* utf8);
-std::string read_small(const std::string& path);
 
 class SysOps {
 public:

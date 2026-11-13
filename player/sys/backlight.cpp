@@ -6,7 +6,6 @@
 
 #include "../board/board.h"
 #include "../lib/util.h"
-#include "sd.h"
 
 namespace fd {
 

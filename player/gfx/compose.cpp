@@ -3539,6 +3539,7 @@ FD_COMPOSE(X888, Rows)
 FD_COMPOSE(R565, Rows)
 FD_COMPOSE_KEYED(X888, Rot)
 FD_COMPOSE_KEYED(X888, Rows)
+FD_COMPOSE_KEYED(R565, Rows)
 
 #define FD_COMPOSE_ROWS(F, L)                                                                                         \
     template void coverage_homography<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, Rect,       \

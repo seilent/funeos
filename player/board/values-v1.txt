@@ -97,6 +97,8 @@ trait kHasNav 1
 trait kHasSize 1
 trait kKeptSheet 1
 trait kBootLogo 1
+trait kRescue 1
+trait kRescueKey 164
 trait kHasWifi 1
 trait kWifiHelperMs 10000
 trait kSleep 1
@@ -229,3 +231,4 @@ pred drm_presenter 0
 pred gl 0
 pred hosted 0
 pred net 1
+pred rescue 1

@@ -5,11 +5,12 @@
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../gfx/compose.h"
+#include "../gfx/wrap.h"
 #include "accent.h"
+#include "rescuerows.h"
 #include "roles.h"
 #include "rows.h"
 #include "size.h"
-#include "switchwords.h"
 
 namespace fd {
 
@@ -19,23 +20,11 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms(fx t) { return t >> kFxBits; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
-std::vector<std::string> ask_if(bool on, const char* title)
-{
-    if (!on)
-        return {};
-    return {title};
-}
-
 }
 
 void RecoveryPage::menu(const std::string& line, int confirm_row)
 {
-    menu(line,
-         {{"", "boot funeos", Act::Funeos, ask_if(confirm_row == 0, kSwitchFuneos)},
-          {"", "boot android", Act::Android, ask_if(confirm_row == 1, kSwitchAndroid)},
-          {"", "reboot to fastboot", Act::Fastboot, {}},
-          {"", "power off", Act::PowerOff, {}}},
-         0);
+    menu(line, recovery_rows(confirm_row), 0);
     confirm_row_ = confirm_row;
 }
 
@@ -89,6 +78,13 @@ void RecoveryPage::open_confirm(int64_t now)
         open_ask(confirm_row_, 0, now);
 }
 
+std::vector<std::string> RecoveryPage::body_lines(Fonts& f, const std::string& body)
+{
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    return wrap_lines(f, ms, body, to64(canvas_w() - tok::edge) - to64(tok::edge), 8);
+}
+
 void RecoveryPage::open_ask(int row, int at, int64_t now)
 {
     over_ = true;
@@ -97,9 +93,19 @@ void RecoveryPage::open_ask(int row, int at, int64_t now)
     ask_row_ = row;
     ask_at_ = at;
     ask_next_ = false;
-    items_ = {rows_[row].title, "cancel"};
-    menu_.open(Menu::Dialog, rows_[row].asks[at], items_, now, false, -1, false, 0);
-    menu_.list().set_focus(1, 0, now, false);
+    items_.clear();
+    std::vector<std::string> lines = at == 0 ? body_lines(fonts_, rows_[row].body) : std::vector<std::string>{};
+    if (!lines.empty())
+        items_.push_back(lines[0]);
+    ask_lead_ = (int)items_.size();
+    items_.push_back(rows_[row].yes.empty() ? rows_[row].title : rows_[row].yes);
+    items_.push_back(rows_[row].keep.empty() ? "cancel" : rows_[row].keep);
+    menu_.open(Menu::Dialog, rows_[row].asks[at], items_, now, false, ask_lead_ ? 0 : -1, false, ask_lead_);
+    if (ask_lead_) {
+        menu_.lead_parts({lines.size() > 1 ? lines[1] : ""}, {rows_[row].sub});
+        menu_.cells({}, std::vector<bool>((size_t)ask_lead_, true), -1);
+    }
+    menu_.list().set_focus(ask_lead_ + 1, 0, now, false);
     down_ = false;
     dirty_ = true;
 }
@@ -209,12 +215,12 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
             item = menu_.focus();
         } else if (tap) {
             item = menu_.hit(down_y_);
-            if (item < 0 && !menu_.title_hit(down_x_, down_y_))
+            if (item < 0 && !menu_.title_hit(down_x_, down_y_) && !menu_.lead_hit(down_y_))
                 close(now);
         }
-        if (item == 0)
+        if (item >= 0 && item == ask_lead_)
             return confirm_yes(now);
-        if (item == 1)
+        if (item >= 0 && item == ask_lead_ + 1)
             close(now);
         return Act::None;
     }
@@ -265,9 +271,17 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
                 alpha256(role::hubHeader.alpha));
     c.set_clip(kScreen);
-    if (!line_.empty())
-        fonts_.draw(c, role::listCount.style(), line_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
-                    alpha256(role::listCount.alpha));
+    if (!line_.empty()) {
+        TextStyle ts = role::listCount.style();
+        fx right = canvas_w() - tok::hubEdge;
+        std::vector<std::string> ls = wrap_lines(fonts_, ts, line_, to64(right) - to64(tok::hubEdge), 2);
+        int pitch = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
+        c.set_clip({0, 0, px(right), kPortraitH});
+        for (size_t i = 0; i < ls.size(); i++)
+            fonts_.draw(c, ts, ls[i].c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline) + (int)i * pitch, kWhite,
+                        alpha256(role::listCount.alpha));
+        c.set_clip(kScreen);
+    }
     if (form_ != Form::Menu) {
         for (size_t i = 0; i < info_.size(); i++)
             draw_settings_row(c, fonts_, sz().settingsItem, info_[i].first, info_[i].second,

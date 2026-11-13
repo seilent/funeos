@@ -15,7 +15,7 @@ namespace fd {
 
 class RecoveryPage {
 public:
-    enum class Act : uint8_t { None, Funeos, Android, Fastboot, PowerOff, Blockie, Wipe, Install, Skip };
+    enum class Act : uint8_t { None, Funeos, Android, Fastboot, PowerOff, Blockie, Wipe, Install, Skip, Row };
     struct Row {
         const char* id;
         std::string title;
@@ -23,6 +23,8 @@ public:
         std::vector<std::string> asks;
         std::string value;
         std::vector<std::string> words;
+        std::string yes, keep;
+        std::string body, sub;
     };
 
     explicit RecoveryPage(Fonts& f) : fonts_(f) {}
@@ -48,6 +50,8 @@ public:
     const std::string& title() const { return title_; }
     const std::string& line() const { return line_; }
     const std::vector<std::pair<std::string, std::string>>& info() const { return info_; }
+    const Menu& dialog() const { return menu_; }
+    static std::vector<std::string> body_lines(Fonts& f, const std::string& body);
     void frame(int64_t now, Presenter& p);
     bool animating(int64_t now) const;
     int64_t wake_at(int64_t now) const;
@@ -75,7 +79,7 @@ private:
     std::vector<std::pair<std::string, std::string>> info_;
     std::vector<std::string> items_;
     std::vector<Row> rows_;
-    int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1, ask_row_ = 0, ask_at_ = 0;
+    int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1, ask_row_ = 0, ask_at_ = 0, ask_lead_ = 0;
     bool ask_next_ = false;
     Tween mix_;
     Menu menu_;

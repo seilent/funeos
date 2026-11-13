@@ -28,6 +28,7 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
                   mode_t mode = 0644);
 bool fsync_dir(const std::string& path);
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap);
+std::string read_small(const std::string& path);
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 unsigned leftovers(const std::string& path);
 std::string dir_of(const std::string& path);

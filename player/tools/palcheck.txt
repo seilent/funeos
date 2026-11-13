@@ -316,7 +316,7 @@ ui/quickplay.cpp|px64((pos64)section_top(kPlayingSection) - off), kWhite, ha);|1
 ui/quickplay.cpp|fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s) - off), kWhite, ha);|1
 ui/quickplay.cpp|px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,|1
 ui/recoverypage.cpp|fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,|1
-ui/recoverypage.cpp|fonts_.draw(c, role::listCount.style(), line_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,|1
+ui/recoverypage.cpp|fonts_.draw(c, ts, ls[i].c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline) + (int)i * pitch, kWhite,|1
 ui/recoverypage.cpp|lc.fill(kScreen, tok::color_black);|1
 ui/recoverypage.cpp|scrim(page_.surface(), dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));|1
 ui/recoverypage.cpp|coverage_scaled(layer_.surface(), dst, bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o));|1

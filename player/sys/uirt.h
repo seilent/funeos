@@ -158,6 +158,7 @@ private:
     bool term_ = false;
     int term_said_ = 0;
     int64_t term_from_ = 0, term_ms_ = -1;
+    int64_t push_from_ = -1, gate_ms_[3] = {-1, -1, -1};
     int restore_ = 0;
     int64_t restore_from_ = 0, restart_from_ = 0;
     bool restart_on_ = false, restart_said_ = false;

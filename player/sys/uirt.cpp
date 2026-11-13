@@ -405,6 +405,12 @@ void UiRt::raise()
                 snprintf(b, sizeof b, ", full %d ms", (int)term_full_);
                 ex += b;
             }
+            const char* const gate[3] = {"queued", "opening", "restart"};
+            for (int k = 0; k < 3; k++)
+                if (gate_ms_[k] >= 0) {
+                    snprintf(b, sizeof b, ", %s %lld ms", gate[k], (long long)gate_ms_[k]);
+                    ex += b;
+                }
         }
         if (floor_ms_ >= 0) {
             snprintf(b, sizeof b, ", floor %lld ms, low %u ms", (long long)floor_ms_, floor_low_ms_);
@@ -495,7 +501,8 @@ void UiRt::terms(const UiRtIn& in)
 {
     bool holds = in.building || in.start || (term_ && in.restart);
     bool req = in.building && in.building != build_seen_;
-    bool push = in.starts != starts_seen_ && !(build_seen_ && !in.building);
+    bool moved = in.starts != starts_seen_;
+    bool push = moved && !(build_seen_ && !in.building);
     build_seen_ = in.building;
     starts_seen_ = in.starts;
     if (holds && (!term_ || req || push)) {
@@ -503,6 +510,8 @@ void UiRt::terms(const UiRtIn& in)
         term_from_ = in.now;
         term_said_ = 0;
         starts_++;
+        push_from_ = -1;
+        gate_ms_[0] = gate_ms_[1] = gate_ms_[2] = -1;
     } else if (!holds && term_) {
         term_ = false;
         term_ms_ = (in.now - term_from_) / 1000000;
@@ -521,6 +530,17 @@ void UiRt::terms(const UiRtIn& in)
     }
     if (!term_)
         return;
+    if (moved)
+        push_from_ = in.now;
+    if (push_from_ >= 0) {
+        int64_t at = (in.now - push_from_) / 1000000;
+        if (in.start == kUiStartQueued)
+            gate_ms_[0] = at;
+        if (in.start == kUiStartTaken)
+            gate_ms_[1] = at;
+        if (in.restart)
+            gate_ms_[2] = at;
+    }
     int64_t age = in.now - term_from_;
     const char* ph = in.building ? "request" : in.start == kUiStartQueued ? "cmd queued" : "cmd taken";
     if (term_said_ < 1 && age >= kUiStartOpenNs) {

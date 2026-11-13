@@ -313,6 +313,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         w.u32(proto::tag::STATE::phoneArtCrc, sig.art_crc);
     if (s.play_log)
         w.u32(proto::tag::STATE::playLogSeq, s.play_log);
+    if (s.card_log && p.card_log)
+        w.u32(proto::tag::STATE::cardLogSeq, s.card_log);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -449,6 +451,22 @@ bool LinkServer::live_peer(const std::string& device) const
     for (const auto& p : peers_)
         if (p->device == device && p->hello && !p->refused && p->s->open() &&
             !p->s->app_bit(proto::feature::playLog))
+            return true;
+    return false;
+}
+
+bool LinkServer::card_linked() const
+{
+    for (const auto& p : peers_)
+        if (p->card_log && p->hello && !p->refused && p->s->open())
+            return true;
+    return false;
+}
+
+bool LinkServer::card_reader() const
+{
+    for (const auto& p : peers_)
+        if (p->card_read && p->hello && !p->refused && p->s->open())
             return true;
     return false;
 }
@@ -614,6 +632,8 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
     for (auto& o : peers_)
         if (o.get() != &p && (o->hello || o->gen < p.gen) && !o->refused && !o->s->closed())
             o->s->bye(br::replaced, now);
+    namespace f = proto::feature;
+    app_.link_comp(p.device, !p.s->app_bit(f::playLog) ? 3 : p.s->app_bit(f::cardLog) ? 2 : 1);
 }
 
 void LinkServer::phone_list(Peer& p, LinkCommand& c, int64_t now)
@@ -1382,6 +1402,16 @@ void LinkServer::bind_issue(LinkHello& reply, uint64_t app_features)
         app_.link_bind_issue(p->device, reply.bind_token);
 }
 
+void LinkServer::card_hello(LinkHello& reply, uint64_t app_features)
+{
+    uint64_t bit = 1ull << proto::feature::cardLog;
+    Peer* p = ticking_;
+    if (!p || p->refused || !app_.link_bind_phone(p->device))
+        reply.features &= ~bit;
+    if (p)
+        p->card_log = (reply.features & bit) && (app_features & bit);
+}
+
 LinkResult LinkServer::bind_check(Peer& p, const LinkCommand& c)
 {
     const LinkField* f = c.body.get("bindToken");
@@ -1542,6 +1572,10 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
     namespace m = proto::msg;
     if (c.type != m::PLAYLOG_GET && c.type != m::PLAYLOG_ACK)
         return false;
+    if (c.body.has("card") && c.body.u("card") && p.card_log && app_.link_bind_phone(p.device)) {
+        card_log(p, c, now);
+        return true;
+    }
     const char* name = c.type == m::PLAYLOG_GET ? "PLAYLOG_GET" : "PLAYLOG_ACK";
     PlayLog* log = app_.link_play_log();
     uint8_t code = p.refused ? (uint8_t)proto::err::refused : !log ? (uint8_t)proto::err::busy : 0;
@@ -1605,6 +1639,89 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
     return true;
 }
 
+void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    const char* name = c.type == m::PLAYLOG_GET ? "PLAYLOG_GET" : "PLAYLOG_ACK";
+    CardLog* log = app_.link_card_log();
+    std::string key;
+    bool card = app_.link_card_key(key);
+    uint8_t code = p.refused ? (uint8_t)proto::err::refused : !log ? (uint8_t)proto::err::busy : 0;
+    if (!code && c.type == m::PLAYLOG_ACK) {
+        uint64_t id = c.body.u("log"), up = c.body.u("upTo");
+        std::string adopted = key;
+        auto it = p.card_newest.find(id);
+        if (!c.body.has("log") || !c.body.has("upTo"))
+            code = proto::err::badValue;
+        else if (!log->sub_key(id, adopted, key))
+            code = proto::err::staleRev;
+        else if (up > (it == p.card_newest.end() ? 0 : it->second))
+            code = proto::err::badValue;
+        else
+            log->ack(key, (uint32_t)up);
+        log_info("funeos: companion %s card seq %u up to %llu, %s\n", name, c.seq, (unsigned long long)up,
+                 code ? err_text(code) : "ok");
+        if (code)
+            p.s->fail(c, code, err_text(code), now);
+        else
+            p.s->reply(c, LinkWriter(), now);
+        return;
+    }
+    if (code) {
+        p.s->fail(c, code, err_text(code), now);
+        return;
+    }
+    if (!card) {
+        log_info("funeos: companion PLAYLOG_GET card seq %u, no card\n", c.seq);
+        fail_card(p, c, now);
+        return;
+    }
+    app_.link_card_read(!p.card_read);
+    p.card_read = true;
+    namespace t = proto::tag::PLAYLOG_GET_reply;
+    const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
+    uint64_t after = c.body.u("after"), count = c.body.has("count") ? c.body.u("count") : UINT64_MAX;
+    uint32_t newest = log->newest(key, true), held = log->held(key);
+    uint64_t id = log->sub_id(key);
+    LinkWriter w;
+    w.u64(t::log, id);
+    w.u32(t::newest, newest);
+    if (held)
+        w.u32(t::held, held);
+    size_t used = w.size() + proto::tlvHeaderBytes + 1;
+    uint32_t sent = 0, last = (uint32_t)std::min<uint64_t>(after, UINT32_MAX);
+    bool more = false;
+    std::vector<uint32_t> seqs;
+    log->serve(key, last, [&](const PlayEntry& e) {
+        if (sent >= count) {
+            more = true;
+            return false;
+        }
+        LinkWriter r;
+        link_play_entry_rec(e, r);
+        if (log->exposed(e, board::kHosted))
+            r.flag(proto::tag::PlayEntry::exposed, true);
+        size_t n = proto::tlvHeaderBytes + r.size();
+        if (sent && used + n > fill) {
+            more = true;
+            return false;
+        }
+        used += n;
+        w.rec(t::entry, r);
+        sent++;
+        last = e.seq;
+        seqs.push_back(e.seq);
+        return true;
+    });
+    w.flag(t::more, more);
+    log->served(key, seqs);
+    uint32_t& top = p.card_newest[id];
+    top = std::max(top, newest);
+    log_info("funeos: companion PLAYLOG_GET card seq %u after %llu: %u entries to %u of %u\n", c.seq,
+             (unsigned long long)after, sent, last, newest);
+    p.s->reply(c, w, now);
+}
+
 uint64_t link_features(bool art)
 {
     namespace f = proto::feature;
@@ -1612,7 +1729,7 @@ uint64_t link_features(bool art)
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
-                 1ull << f::libNext | 1ull << f::libDelete;
+                 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |

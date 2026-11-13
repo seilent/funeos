@@ -38,6 +38,7 @@ public:
     bool lost() const { return lost_; }
     bool out_of_watches() const { return full_up_; }
     size_t watches() const { return dirs_.size(); }
+    dev_t root_dev() const { return root_dev_; }
 
 private:
     struct Self {

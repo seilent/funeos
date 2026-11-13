@@ -151,8 +151,9 @@ inline constexpr Code kFeatures[] = {
     {"trackArtist", 39},
     {"libNext", 40},
     {"libDelete", 41},
+    {"cardLog", 42},
 };
-inline constexpr int kFeatureCount = 38;
+inline constexpr int kFeatureCount = 39;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -412,6 +413,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 50, "eqEarSlot", "str", Kind::Str, false},
     {"STATE", 51, "service", "str", Kind::Str, false},
     {"STATE", 52, "serviceKey", "u64", Kind::U64, false},
+    {"STATE", 53, "cardLogSeq", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -613,13 +615,16 @@ inline constexpr Tag kTags[] = {
     {"LYR_OFFSET.reply", 1, "ms", "i32", Kind::I32, false},
     {"PLAYLOG_GET", 1, "after", "u32", Kind::U32, false},
     {"PLAYLOG_GET", 2, "count", "u32", Kind::U32, false},
+    {"PLAYLOG_GET", 3, "card", "bool", Kind::Bool, false},
     {"PLAYLOG_GET.reply", 1, "log", "u64", Kind::U64, false},
     {"PLAYLOG_GET.reply", 2, "newest", "u32", Kind::U32, false},
     {"PLAYLOG_GET.reply", 3, "more", "bool", Kind::Bool, false},
     {"PLAYLOG_GET.reply", 4, "entry", "PlayEntry", Kind::Rec, true},
     {"PLAYLOG_GET.reply", 5, "first", "u32", Kind::U32, false},
+    {"PLAYLOG_GET.reply", 6, "held", "u32", Kind::U32, false},
     {"PLAYLOG_ACK", 1, "log", "u64", Kind::U64, false},
     {"PLAYLOG_ACK", 2, "upTo", "u32", Kind::U32, false},
+    {"PLAYLOG_ACK", 3, "card", "bool", Kind::Bool, false},
     {"STREAM_READ", 1, "file", "u64", Kind::U64, false},
     {"STREAM_READ", 2, "rev", "u64", Kind::U64, false},
     {"STREAM_READ", 3, "offset", "u64", Kind::U64, false},
@@ -764,6 +769,7 @@ inline constexpr Tag kTags[] = {
     {"PlayEntry", 15, "phoneFile", "u64", Kind::U64, false},
     {"PlayEntry", 16, "service", "str", Kind::Str, false},
     {"PlayEntry", 17, "serviceKey", "u64", Kind::U64, false},
+    {"PlayEntry", 18, "exposed", "bool", Kind::Bool, false},
     {"PhoneItem", 1, "file", "u64", Kind::U64, false},
     {"PhoneItem", 2, "rev", "u64", Kind::U64, false},
     {"PhoneItem", 3, "size", "u64", Kind::U64, false},
@@ -788,7 +794,7 @@ inline constexpr Tag kTags[] = {
     {"SvcInfo", 6, "account", "str", Kind::Str, false},
     {"SvcInfo", 7, "downloads", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 459;
+inline constexpr int kTagCount = 464;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -898,6 +904,7 @@ inline constexpr int appPkg = 37;
 inline constexpr int trackArtist = 39;
 inline constexpr int libNext = 40;
 inline constexpr int libDelete = 41;
+inline constexpr int cardLog = 42;
 }
 
 namespace msg {
@@ -1213,6 +1220,7 @@ inline constexpr uint8_t updHold = 49;
 inline constexpr uint8_t eqEarSlot = 50;
 inline constexpr uint8_t service = 51;
 inline constexpr uint8_t serviceKey = 52;
+inline constexpr uint8_t cardLogSeq = 53;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1512,6 +1520,7 @@ inline constexpr uint8_t ms = 1;
 namespace PLAYLOG_GET {
 inline constexpr uint8_t after = 1;
 inline constexpr uint8_t count = 2;
+inline constexpr uint8_t card = 3;
 }
 namespace PLAYLOG_GET_reply {
 inline constexpr uint8_t log = 1;
@@ -1519,10 +1528,12 @@ inline constexpr uint8_t newest = 2;
 inline constexpr uint8_t more = 3;
 inline constexpr uint8_t entry = 4;
 inline constexpr uint8_t first = 5;
+inline constexpr uint8_t held = 6;
 }
 namespace PLAYLOG_ACK {
 inline constexpr uint8_t log = 1;
 inline constexpr uint8_t upTo = 2;
+inline constexpr uint8_t card = 3;
 }
 namespace STREAM_READ {
 inline constexpr uint8_t file = 1;
@@ -1741,6 +1752,7 @@ inline constexpr uint8_t liveSeen = 14;
 inline constexpr uint8_t phoneFile = 15;
 inline constexpr uint8_t service = 16;
 inline constexpr uint8_t serviceKey = 17;
+inline constexpr uint8_t exposed = 18;
 }
 namespace PhoneItem {
 inline constexpr uint8_t file = 1;

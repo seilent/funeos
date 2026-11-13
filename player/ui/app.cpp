@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <tuple>
 #include <unistd.h>
 
 #include "../core/clock.h"
@@ -46,6 +47,14 @@ constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
 constexpr const char* kOsName = "fune";
+
+bool wall_year_ok(int64_t wall)
+{
+    std::tm w{};
+    time_t ws = (time_t)wall;
+    gmtime_r(&ws, &w);
+    return w.tm_year + 1900 >= (tok::settings_clockYearMin >> kFxBits);
+}
 
 struct RowCase {
     PageId id;
@@ -4614,6 +4623,10 @@ void App::track_play()
             continue;
         }
         Scrobble to = prefs().scrobble;
+        uint8_t comp = cardlog_ ? cardlog_->comp() : 0;
+        if (to == Scrobble::Card && !e.live_seen && playlog_ &&
+            (comp == 1 || (!comp && prefs().companion && !prefs().companion_phone.empty())))
+            to = Scrobble::Phone;
         PlayLog* log = to == Scrobble::Phone ? playlog_ : to == Scrobble::Card && cardlog_ ? &cardlog_->store() : nullptr;
         if (!log) {
             log_info("funeos: play past the rule, scrobble off\n");
@@ -4663,7 +4676,39 @@ void App::card_log_tick(int64_t now)
     if (st.ready)
         log_ready_mounts_ = log_mounts_;
     st.mounts = log_ready_mounts_;
+    st.keyed = (bool)card_gen_;
+    st.mount = card_mount_;
+    st.dev = card_dev_ ? card_dev_() : 0;
+    st.reader = link_ && link_->card_reader();
+    st.mtp = sys_ && sys_->usb_mtp_up();
+    if (mtp_count_)
+        std::tie(st.mtp_edges, st.mtp_logs) = mtp_count_();
+    st.wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    st.timed = wall_year_ok(st.wall);
+    st.phone = prefs().companion && !prefs().companion_phone.empty();
     cardlog_->tick(now, st);
+}
+
+bool App::link_card_key(std::string& key) const
+{
+    key = base_of(card_dir_);
+    return !card_gen_ || !key.empty();
+}
+
+void App::link_card_read(bool first)
+{
+    if (!cardlog_)
+        return;
+    if (first && (board::kHosted || (sys_ && sys_->usb_mtp_up())))
+        cardlog_->expose();
+    int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    cardlog_->reader(wall, wall_year_ok(wall));
+}
+
+void App::link_comp(const std::string& device, uint8_t comp)
+{
+    if (cardlog_ && !device.empty() && device == bt_.companion_phone)
+        cardlog_->set_comp(comp);
 }
 
 bool App::clock_to(int64_t s, bool has_zone, int32_t zone)
@@ -11306,6 +11351,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         newest_jack_ = !bt_sending_ && !bt_holding_;
     if (p != prefs())
         prefs_rev_++;
+    if (cardlog_ && p.companion_phone != prefs().companion_phone)
+        cardlog_->set_comp(0);
     if (prefs_)
         prefs_->set(p, now);
     else
@@ -34522,6 +34569,9 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     LinkSig s;
     s.sleep_at = board::kLpaSleep && sleep_at_ >= 0 ? sleep_at_ + slept_ms_ : sleep_at_;
     s.play_log = playlog_ ? playlog_->newest() : 0;
+    std::string key;
+    if (cardlog_ && link_ && link_->card_linked() && link_card_key(key))
+        s.card_log = cardlog_->newest(key);
     s.receiver = receiver_hold();
     bool phone = phone_track();
     const BtPhone& ph = phone_view_;

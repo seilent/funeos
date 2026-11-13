@@ -93,6 +93,7 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
     if (svc_)
         reply.services = svc_->services();
     bind_issue(reply, app_features);
+    card_hello(reply, app_features);
 }
 
 bool LinkServer::linked(uint32_t gen) const

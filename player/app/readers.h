@@ -40,6 +40,7 @@ struct Readers : SysReaders {
     bool safe = false, holding = false, stopped = false;
     std::atomic<bool> raw_ok_{true};
     std::atomic<uint32_t> mtp_events{0};
+    uint32_t mtp_card_edges = 0, mtp_card_logs = 0;
 
     void hold(HoldKind k) override;
     bool held() override;

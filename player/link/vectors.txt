@@ -6545,3 +6545,57 @@ dec bind_ask_screen_off 0.seq 72
 dec bind_ask_screen_off 0.body.code 3
 dec bind_ask_screen_off 0.body.text screen off
 act bind_ask_screen_off accept
+vec playlog_get_card app
+hex playlog_get_card 12003d045800010400290000000204003200000003010001
+dec playlog_get_card 0.len 18
+dec playlog_get_card 0.type PLAYLOG_GET
+dec playlog_get_card 0.flags 0x04
+dec playlog_get_card 0.seq 88
+dec playlog_get_card 0.body.after 41
+dec playlog_get_card 0.body.count 50
+dec playlog_get_card 0.body.card true
+act playlog_get_card accept
+vec playlog_card_reply dev
+hex playlog_card_reply 60003d015800010800f9d5420eedc0155b0204002c0000000604002a0000000440000104002c000000030400c0d4010004040068ad03000508002d0100000000
+hex playlog_card_reply 000006110053616c7477696e64204f76657274757265070500546f6d65731201000103010000
+re playlog_card_reply playlog_get_card
+dec playlog_card_reply 0.len 96
+dec playlog_card_reply 0.type PLAYLOG_GET
+dec playlog_card_reply 0.flags 0x01
+dec playlog_card_reply 0.seq 88
+dec playlog_card_reply 0.body.log 6563364156341409273
+dec playlog_card_reply 0.body.newest 44
+dec playlog_card_reply 0.body.held 42
+dec playlog_card_reply 0.body.entry[0].seq 44
+dec playlog_card_reply 0.body.entry[0].playedMs 120000
+dec playlog_card_reply 0.body.entry[0].durationMs 241000
+dec playlog_card_reply 0.body.entry[0].track 301
+dec playlog_card_reply 0.body.entry[0].title Saltwind Overture
+dec playlog_card_reply 0.body.entry[0].artist Tomes
+dec playlog_card_reply 0.body.entry[0].exposed true
+dec playlog_card_reply 0.body.more false
+act playlog_card_reply accept
+vec playlog_ack_card app
+hex playlog_ack_card 16003e045900010800f9d5420eedc0155b0204002c00000003010001
+dec playlog_ack_card 0.len 22
+dec playlog_ack_card 0.type PLAYLOG_ACK
+dec playlog_ack_card 0.flags 0x04
+dec playlog_ack_card 0.seq 89
+dec playlog_ack_card 0.body.log 6563364156341409273
+dec playlog_ack_card 0.body.upTo 44
+dec playlog_ack_card 0.body.card true
+act playlog_ack_card accept
+vec state_card_log_seq dev
+hex state_card_log_seq 2c001000090001010000020100000308006700000000000000090400dc0500000c0100012804002b0000003504002c000000
+dec state_card_log_seq 0.len 44
+dec state_card_log_seq 0.type STATE
+dec state_card_log_seq 0.flags 0x00
+dec state_card_log_seq 0.seq 9
+dec state_card_log_seq 0.body.source local
+dec state_card_log_seq 0.body.output wired
+dec state_card_log_seq 0.body.track 103
+dec state_card_log_seq 0.body.positionMs 1500
+dec state_card_log_seq 0.body.playing true
+dec state_card_log_seq 0.body.playLogSeq 43
+dec state_card_log_seq 0.body.cardLogSeq 44
+act state_card_log_seq accept

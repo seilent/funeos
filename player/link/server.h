@@ -57,7 +57,7 @@ struct LinkSig {
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
-    uint32_t lyrics_crc = 0, play_log = 0;
+    uint32_t lyrics_crc = 0, play_log = 0, card_log = 0;
     int32_t lyrics_offset = 0;
     bool charging = false, receiver = false, art = false;
     int64_t card_free = -1, card_total = -1;
@@ -73,7 +73,7 @@ struct LinkSig {
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                volume_pct == o.volume_pct && step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
                lyrics_offset == o.lyrics_offset && eq_out == o.eq_out &&
-               card == o.card && play_log == o.play_log && receiver == o.receiver;
+               card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver;
     }
 };
 
@@ -148,6 +148,8 @@ public:
     bool has_session() const;
     std::vector<int> session_fds() const;
     bool live_peer(const std::string& device) const;
+    bool card_reader() const;
+    bool card_linked() const;
     size_t sessions() const { return peers_.size(); }
     bool can_ask(uint8_t type) const { return ask_peer(type) != nullptr; }
     bool ask_open() const { return ask_gen_ != 0; }
@@ -173,7 +175,8 @@ private:
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::vector<uint8_t> svc_state, svc_state_key;
         int64_t svc_state_at = -1;
-        bool svc_stated = false, svc_state_now = false;
+        bool svc_stated = false, svc_state_now = false, card_read = false, card_log = false;
+        std::map<uint64_t, uint32_t> card_newest;
         std::string eq[4];
         EqPush eq_push[4];
     };
@@ -269,10 +272,12 @@ private:
     void push_eq(Peer& p, int out, int64_t now);
     bool library(Peer& p, LinkCommand& c, int64_t now);
     bool play_log(Peer& p, LinkCommand& c, int64_t now);
+    void card_log(Peer& p, LinkCommand& c, int64_t now);
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult lib_delete(Peer& p, LinkCommand& c);
     void del_poll(int64_t now);
     void bind_issue(LinkHello& reply, uint64_t app_features);
+    void card_hello(LinkHello& reply, uint64_t app_features);
     LinkResult bind_check(Peer& p, const LinkCommand& c);
     void bind_ask(Peer& p, LinkCommand& c, int64_t now);
     void bind_poll(int64_t now);

@@ -102,6 +102,7 @@ public:
         next_ = 0;
     }
     uint32_t mounts() const { return sd_.mounts(); }
+    uint64_t card_dev() const { return sd_.card_dev(); }
     bool usb_configured() const { return usb_.configured(); }
     bool usb_offered() const { return usb_.offered(); }
     bool usb_dialog() const { return usb_.dialog(); }

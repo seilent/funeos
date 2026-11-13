@@ -638,11 +638,15 @@ void SdMachine::set(SdState s)
 {
     if (s != state_)
         log_info("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
-    if (s != SdState::Mounted)
+    if (s != SdState::Mounted) {
         dir_key_.clear();
+        dev_ = 0;
+    }
     if (s == SdState::Mounted) {
         MountLine m;
         hooks_.card_writable(mounted(&m) && !(mount_opts(m.opts).flags & MS_RDONLY));
+        unsigned a = 0, b = 0;
+        dev_ = mount_dev(&a, &b) ? (uint64_t)makedev(a, b) : 0;
     }
     if (s == SdState::CardOut) {
         pend_tried_ = false;

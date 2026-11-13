@@ -365,6 +365,8 @@ public:
     bool movecheck() const { return movecheck_; }
     void set_warptally(bool on) { warptally_ = on; }
     bool warptally() const { return warptally_; }
+    void set_calm(bool on) { calm_ = on; }
+    bool calm() const { return calm_; }
     void set_mem_probe(std::function<long()> f) { mem_probe_ = std::move(f); }
     long gate_room() const;
     struct HudSrc : FrameSources {
@@ -770,6 +772,7 @@ public:
     }
     bool leave_warm() const { return leave_.on; }
     bool shot_np_target() const { return np_target(); }
+    int64_t shot_calm_until(int64_t at) const { return calm_until(at); }
     int shot_leave_form() const { return leave_.form; }
     bool leave_ready() const { return leave_kept() && leave_.whole && leave_.owed.empty() && leave_.glyph_r.empty(); }
     uint32_t leave_hits() const { return leave_.hits; }
@@ -2233,6 +2236,7 @@ private:
     void np_end();
     void playing_rows();
     bool np_commit_due(int64_t now) const;
+    int64_t calm_until(int64_t at) const;
     void np_bind_tick(int64_t now);
     bool np_ready() const;
     void np_cut();
@@ -3640,7 +3644,7 @@ private:
     };
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
-    bool movecheck_ = false, warptally_ = false;
+    bool movecheck_ = false, warptally_ = false, calm_ = true;
     uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
     int np_setup_ = 0;
     Rect np_marked_;

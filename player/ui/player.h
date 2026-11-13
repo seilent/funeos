@@ -152,7 +152,13 @@ public:
     int start_max() const;
     int start_up_commit() const { return start_up_[0]; }
     int start_up_sample() const { return start_up_[1]; }
-    void start_from(int64_t up_us) { start_up_us_ = up_us; }
+    void start_from(int64_t up_us, int64_t calm_until = 0)
+    {
+        start_up_us_ = up_us;
+        start_calm_ = calm_until;
+    }
+    int64_t start_calm() const { return start_calm_; }
+    int start_last() const { return start_n_ ? start_ms_[(start_n_ - 1) % 8] : -1; }
 #ifndef FD_ALSA
     void note_start(int ms) { start_ms_[start_n_++ % 8] = ms; }
     int start_allow() const { return start_allow_; }
@@ -506,6 +512,7 @@ private:
     int art_restoring_ = 0;
     bool art_on_ = false, art_keep_ = false;
     int64_t art_keep_at_ = -1, start_push_us_ = -1, start_open_us_ = -1, start_up_us_ = -1, start_pushed_up_us_ = -1;
+    int64_t start_calm_ = 0;
     int start_ms_[8] = {}, start_n_ = 0;
     uint32_t start_key_ = 0;
     int start_allow_ = 0;

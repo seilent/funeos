@@ -9728,6 +9728,8 @@ int main(int argc, char** argv)
     app.set_warptally(access((dev_dir + "/warptally").c_str(), F_OK) == 0);
     st.all.set(access((dev_dir + "/profall").c_str(), F_OK) == 0);
     app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
+    if constexpr (board::kStartCalm)
+        app.set_calm(access((dev_dir + "/nocalm").c_str(), F_OK) != 0);
     MemRes memres;
     memres.set_on(log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0);
     app.set_input_waiting([&in] {
@@ -10459,6 +10461,13 @@ int main(int argc, char** argv)
                         if (warm != app.leave_warm()) {
                             app.set_leave_warm(warm);
                             log_info("funeos: leave warm %s\n", warm ? "on" : "off");
+                        }
+                        if constexpr (board::kStartCalm) {
+                            bool calm = access((dev_dir + "/nocalm").c_str(), F_OK) != 0;
+                            if (calm != app.calm()) {
+                                app.set_calm(calm);
+                                log_info("funeos: decode calm %s\n", calm ? "on" : "off");
+                            }
                         }
                         bool res = log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0;
                         if (res != memres.on()) {

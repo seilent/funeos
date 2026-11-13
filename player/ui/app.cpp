@@ -4150,7 +4150,7 @@ void App::play_tile(int64_t now)
     np_none_ = t->svc != 0;
     if (t->svc) {
         np_commit_ = [this, row, origin](int64_t at) {
-            player_->start_from(np_up_us_);
+            player_->start_from(np_up_us_, calm_until(at));
             local_play([this, row, origin](int64_t at2) {
                 np_none_ = !player_->play({row}, 0, false, origin);
                 if (np_none_)
@@ -4165,7 +4165,7 @@ void App::play_tile(int64_t now)
             fonts_.set_copy_hold(copy_hold());
         }
         np_commit_ = [this, req](int64_t at) {
-            player_->start_from(np_up_us_);
+            player_->start_from(np_up_us_, calm_until(at));
             local_commit(req, [this](bool ok, int64_t at2) {
                 if (!ok)
                     log_info("funeos: nothing to play\n");
@@ -4221,7 +4221,7 @@ void App::play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_
     if (uint32_t pre = row_take(req)) {
         np_gen_ = pre;
         np_commit_ = [this, pre, then = std::move(then)](int64_t at) {
-            player_->start_from(np_up_us_);
+            player_->start_from(np_up_us_, calm_until(at));
             local_commit(pre, then, at);
         };
         if (play_open_start(now) && !play_hold_.on)
@@ -4254,7 +4254,7 @@ void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm)
     np_gen_ = 0;
     play_warm_ = std::move(warm);
     np_commit_ = [this, f = std::move(f)](int64_t at) {
-        player_->start_from(np_up_us_);
+        player_->start_from(np_up_us_, calm_until(at));
         local_play([this, f](int64_t at2) { np_none_ = !f(at2); }, at);
     };
     play_open_start(now);
@@ -4270,7 +4270,7 @@ void App::play_request()
     fonts_.set_copy_hold(copy_hold());
     np_gen_ = req;
     np_commit_ = [this, req, then = std::move(play_ask_then_)](int64_t at) {
-        player_->start_from(np_up_us_);
+        player_->start_from(np_up_us_, calm_until(at));
         local_commit(req, then, at);
     };
     play_ask_then_ = nullptr;
@@ -7004,6 +7004,15 @@ bool App::np_commit_due(int64_t now) const
     int64_t latest =
         std::min(move_.t0() + PageMove::np_ink(mv_.np_leave) - slices * frame, np_up_ + kNpStartBound - allow);
     return now >= latest || (move_.clocked() && (frame_cost_ >= 0 ? frame_cost_ : frame_ns_) < period_ns_);
+}
+
+int64_t App::calm_until(int64_t at) const
+{
+    if (!board::kStartCalm || !calm_ || !move_.live() || !player_ || np_up_us_ < 0)
+        return 0;
+    int last = player_->start_last();
+    int64_t end = std::min(move_.end_at(), np_up_ + kNpStartBound - (last >= 0 ? last : board::kNpStartMs));
+    return end > at ? np_up_us_ * 1000 + (end - np_up_) * 1000000 : 0;
 }
 
 void App::np_bind_tick(int64_t now)

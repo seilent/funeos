@@ -1103,10 +1103,11 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     if (eng_) {
         start_push_us_ = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
         start_open_us_ = -1;
+        int64_t calm = start_up_us_ >= 0 ? start_calm_ : 0;
         start_pushed_up_us_ = std::exchange(start_up_us_, -1);
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
-        session_.play_slot(q_.current_slot(), 0, false);
+        session_.play_slot(q_.current_slot(), 0, false, 0, calm);
     } else {
         shown_ = fa::Session::Status::Playing;
     }
@@ -1417,10 +1418,11 @@ Commit Player::finish()
     if (eng_) {
         start_push_us_ = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
         start_open_us_ = -1;
+        int64_t calm = start_up_us_ >= 0 ? start_calm_ : 0;
         start_pushed_up_us_ = std::exchange(start_up_us_, -1);
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
-        session_.play_slot(q_.current_slot(), 0, !run);
+        session_.play_slot(q_.current_slot(), 0, !run, 0, calm);
     } else {
         shown_ = run ? fa::Session::Status::Playing : fa::Session::Status::Paused;
     }
@@ -1850,6 +1852,7 @@ void Player::play_at(uint32_t slot)
 bool Player::play_entry(uint32_t key)
 {
     supersede();
+    int64_t calm = start_up_us_ >= 0 ? start_calm_ : 0;
     int64_t up = std::exchange(start_up_us_, -1);
     int s = slot_of_key(key);
     bool ok = s >= 0 && card_ready();
@@ -1859,7 +1862,7 @@ bool Player::play_entry(uint32_t key)
             start_open_us_ = -1;
             start_pushed_up_us_ = up;
             start_key_ = key;
-            session_.play_slot((uint32_t)s, 0, false);
+            session_.play_slot((uint32_t)s, 0, false, 0, calm);
         } else {
             q_.select_slot((uint32_t)s);
             shown_ = fa::Session::Status::Playing;

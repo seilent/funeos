@@ -1401,9 +1401,9 @@ void Engine::output_loop()
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
         sent = 0;
-        if (mixer_dre())
+        if (out_dre_)
             mix_sync(MixDre, 1);
-        if (mixer_full_scale() && (!ctl_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed))) {
+        if (out_fs_ && (!ctl_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed))) {
             mix_refused = true;
             return false;
         }

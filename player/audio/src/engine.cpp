@@ -200,6 +200,8 @@ bool Engine::start(int rt_priority)
     dop_trim_ = 0;
     dop_stream_trim_ = 0;
     eq_cap_ = 0;
+    out_dre_ = mixer_dre();
+    out_fs_ = mixer_full_scale();
     if (mixer_) {
         if (fd::board::kDop)
             mixer_->set_dop(false);

@@ -617,6 +617,7 @@ private:
     std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
     bool started_ = false, deferred_ = false, down_ = false;
+    bool out_dre_ = false, out_fs_ = false;
     std::vector<DecodeCmd> pre_dec_;
     std::vector<OutputCmd> pre_out_;
     bool rt_ = false;

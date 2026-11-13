@@ -37,7 +37,7 @@ struct WlAlpha {
     uint8_t a;
 };
 
-constexpr int kWlAlphaMax = 16;
+constexpr int kWlAlphaMax = 64;
 
 struct WlFeedback {
     uint32_t commit;

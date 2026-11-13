@@ -134,7 +134,7 @@ static_assert(premul_px(0xFFFFFF, 245) == 0xF5F5F5F5u && premul_px(0, 245) == 0x
 static_assert(std::is_same_v<decltype(WlAlpha::r), Rect> && std::is_same_v<decltype(WlAlpha::a), uint8_t> &&
                   std::is_same_v<decltype(WlFeedback::commit), uint32_t> &&
                   std::is_same_v<decltype(WlFeedback::presented), bool> &&
-                  std::is_same_v<decltype(WlFeedback::visible), bool> && kWlAlphaMax == 16,
+                  std::is_same_v<decltype(WlFeedback::visible), bool> && kWlAlphaMax == 64,
               "the region and feedback records keep their fields");
 
 void mem_use()

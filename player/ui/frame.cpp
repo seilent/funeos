@@ -1197,7 +1197,7 @@ bool fill_cover(const Op& o, Rect clip)
 
 bool px_translate(const Xform& xf);
 
-int mix_cut(Rect clip, const Rect* cov, int nc, Rect* out)
+int cut_rects(Rect clip, const Rect* cov, int nc, Rect* out)
 {
     int n = 1;
     out[0] = clip;
@@ -1247,7 +1247,7 @@ void plan_cover(const Frame& f, const FrameSources& src, const bool* top, Rect c
         if (c.kind == OpKind::Fill && !c.layer)
             r = c.src;
         else if (c.kind == OpKind::Quad && (c.blend == Blend::Copy || c.blend == Blend::Over) &&
-                 src.layer(c.layer, l) && (l.fmt == LayerFmt::Solid || (l.fmt == LayerFmt::Opaque && !l.keyed)) &&
+                 src.layer(c.layer, l) && (l.fmt == LayerFmt::Solid || l.fmt == LayerFmt::Opaque) && !l.keyed &&
                  px_translate(c.xf) && c.sample == Sample::Nearest)
             r = shift(c.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h}), c.xf.x, c.xf.y);
         else
@@ -1257,7 +1257,7 @@ void plan_cover(const Frame& f, const FrameSources& src, const bool* top, Rect c
             cov[nc++] = r;
     }
     if (nc)
-        pl.mix_n = mix_cut(clip, cov, nc, pl.mix_r);
+        pl.mix_n = cut_rects(clip, cov, nc, pl.mix_r);
 }
 
 void plan_mix(const Frame& f, const FrameSources& src, const bool* top, int first, Rect clip, Plan& pl)
@@ -1363,7 +1363,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     LayerRef l0;
     bool fused = false;
     plan_mix(f, src, top, first, clip, pl);
-    if (sc.mix_cut && pl.m0 >= 0)
+    if (sc.cover_cut && pl.m0 >= 0)
         plan_cover(f, src, top, clip, pl);
     if (o0.kind == OpKind::Group && held_case(f, first, frame_group_end(f, first, f.n), t, src, sc) == PageCase::Lent) {
         pl.ground = false;

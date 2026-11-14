@@ -306,7 +306,7 @@ struct FrameScratch {
     std::vector<Table> tables;
     std::unique_ptr<FrameInk> fresh;
     size_t table_cap = SIZE_MAX;
-    bool occlude = true, fuse = true, own = true, fold = true, use_tables = true, check = false, mix_cut = true;
+    bool occlude = true, fuse = true, own = true, fold = true, use_tables = true, check = false, cover_cut = true;
     bool quads = true, bound = true, groups = true, repeat = true, faint = true;
     uint32_t frames = 0, fused_rows = 0, under_rows = 0, owned_rows = 0, table_rows = 0, checked_rows = 0, stale_rows = 0;
     uint64_t mix_px = 0;

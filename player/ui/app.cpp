@@ -34976,8 +34976,8 @@ bool App::swipe_can_act(Swipe s) const
         n = eq_.pivots();
         break;
     case PageId::Bt:
-        p = bt_page_.pivot();
-        n = BtPage::Settings + 1;
+        p = bt_page_.chrome().active();
+        n = bt_page_.pivots();
         break;
     case PageId::UsbDac:
         p = usb_dac_page_.pivot();

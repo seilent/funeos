@@ -146,6 +146,7 @@ public:
     int settings_focus() const { return std::min(settings_focus_, settings_rows() - 1); }
     void land();
     int pivot() const { return pivot_; }
+    int pivots() const { return chrome_.pivots(); }
     bool header_closes() const;
     bool switching() const { return m_.switching; }
     bool starting() const { return !m_.up && !m_.switching && !down_; }

@@ -51,6 +51,11 @@ private:
     bool carded_ = false;
 };
 
+struct PlRenamed {
+    std::string from, to, name;
+    bool ok = false, quiet = false;
+};
+
 class PlaylistEdits {
 public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
@@ -73,23 +78,38 @@ public:
     bool pending() const { return waits_.pending(); }
     bool wake(bool drain) const { return waits_.wake(drain); }
     ListWaits& waits() { return waits_; }
+    std::string rename_refusal(const PlaylistSet* shown, const std::string& source, const std::string& name) const;
+    int rename(const std::string& source, const std::string& name, std::function<bool()> card, std::string& to);
+    bool renaming() const { return !moves_.empty(); }
+    bool renaming(const std::string& source) const;
+    std::vector<PlRenamed> take_renamed();
 
 private:
     struct Edit {
         ListDoc d;
-        bool adopted = false, gone = false;
+        bool adopted = false, gone = false, dirty = false;
+        uint64_t moving = 0;
+    };
+    struct Move {
+        uint64_t seq = 0;
+        uint32_t card = 0;
+        std::string from, to, name;
+        bool adopted = false;
     };
     void init(Edit& e, const std::string& source) const;
     Edit* load(const std::string& source);
     bool fill(Edit& e);
     uint64_t save(Edit& e);
+    void unlink(const Edit& e);
+    void settle(Edit& e);
 
     Persist* persist_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
     std::map<std::string, Edit> edits_;
     ListWaits waits_;
-    uint32_t rev_ = 1;
+    std::vector<Move> moves_;
+    uint32_t rev_ = 1, card_ = 0;
 };
 
 }

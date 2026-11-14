@@ -51,10 +51,19 @@ void PlaylistRows::replace(ListView& v, const ListModel* m, std::shared_ptr<cons
     uint64_t key = v.focus_key();
     if (p && held_ && key == gap_)
         key = held_;
+    if (from_ && key == from_)
+        key = to_;
+    from_ = to_ = 0;
     held_ = p ? 0 : set ? key : held_;
     set = std::move(p);
     v.reset_model(m, now, key);
     gap_ = v.focus_key();
+}
+
+void PlaylistRows::follow(const std::string& from, const std::string& to)
+{
+    from_ = hash64(from) | 2;
+    to_ = hash64(to) | 2;
 }
 
 uint64_t PlaylistRows::key(int row, int) const
@@ -254,6 +263,14 @@ void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
     shown_count_ = songs_label(rows_.tracks.size());
+    dirty_ = true;
+}
+
+void ListPage::rename(const std::string& source, const std::string& name)
+{
+    source_ = source;
+    name_ = name;
+    chrome_.measure(fonts_, name_.c_str(), {});
     dirty_ = true;
 }
 

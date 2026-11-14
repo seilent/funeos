@@ -26,10 +26,17 @@ using PersistFiles = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
 
 constexpr int kBatchKept = -1;
 
+enum class MoveAt : uint8_t { Old, Tmp, New };
+
 struct PersistBatch {
     std::vector<int> errs, dirs;
+    MoveAt at = MoveAt::Old;
     bool done = false;
 };
+
+int rename_excl(int dir, const char* from, const char* to);
+int rename_list(int dir, const char* from, const char* to, bool noreplace);
+bool list_taken(int dir, const std::string& from, const std::string& to);
 
 class Persist {
 public:
@@ -42,6 +49,9 @@ public:
     uint64_t remove_batch(const std::string& root, std::vector<std::string> paths, std::vector<std::string> dirs,
                           std::function<bool()> card);
     bool take_batch(uint64_t seq, PersistBatch& out);
+    uint64_t move_list(const std::string& root, const std::string& from, const std::string& to,
+                       std::function<bool()> card);
+    std::function<int(int, const char*, const char*, bool)> rename_at = rename_list;
     void set_batch_hook(std::function<void(const char*, const std::string&)> f) { batch_hook_ = std::move(f); }
     uint64_t call(std::function<void()> fn);
     uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed);
@@ -80,8 +90,11 @@ private:
     void run();
     bool under(const std::string& path) const;
     bool card_job(const Job& j) const;
+    bool stop_at(const std::string& path, const std::function<bool()>& card);
     void run_batch(const std::string& root, const std::vector<std::string>& paths,
                    const std::vector<std::string>& dirs, const std::function<bool()>& card, PersistBatch& b);
+    int run_move(const std::string& root, const std::string& from, const std::string& to,
+                 const std::function<bool()>& card, MoveAt& at);
     int drop_folder(const std::string& root, const std::string& dir,
                     const std::function<bool(const std::string&)>& stop);
 

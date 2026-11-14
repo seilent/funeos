@@ -10,8 +10,10 @@
 #include <pthread.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
+#include "m3u.h"
 #include "scan.h"
 #include "tags.h"
 #include "util.h"
@@ -186,6 +188,58 @@ dev_t fs_dev(const std::string& path)
     return 0;
 }
 
+constexpr unsigned kNoReplace = 1;
+
+bool same_inode(const struct stat& a, const struct stat& b) { return a.st_dev == b.st_dev && a.st_ino == b.st_ino; }
+
+}
+
+int rename_excl(int dir, const char* from, const char* to)
+{
+    struct stat st;
+    if (fstatat(dir, to, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    return ::renameat(dir, from, dir, to);
+}
+
+int rename_list(int dir, const char* from, const char* to, bool noreplace)
+{
+    if (!noreplace)
+        return ::renameat(dir, from, dir, to);
+    if (syscall(SYS_renameat2, dir, from, dir, to, kNoReplace) == 0)
+        return 0;
+    return errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP ? rename_excl(dir, from, to) : -1;
+}
+
+bool list_taken(int dir, const std::string& from, const std::string& to)
+{
+    std::vector<struct stat> own;
+    struct stat st;
+    bool has = fstatat(dir, from.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0;
+    if (has)
+        own.push_back(st);
+    for (const std::string& n : {from + ".tmp", from + ".new"})
+        if ((has || n == from + ".tmp") && fstatat(dir, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
+            own.push_back(st);
+    auto mine = [&](const struct stat& s) {
+        return std::any_of(own.begin(), own.end(), [&](const struct stat& o) { return same_inode(o, s); });
+    };
+    std::string want = m3u_fold(to), tmp = m3u_fold(to + ".tmp");
+    std::vector<std::string> names;
+    if (!list_folder(dir, names))
+        return true;
+    for (const std::string& n : names) {
+        std::string f = m3u_fold(n);
+        if ((f == want || f == tmp) && (fstatat(dir, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !mine(st)))
+            return true;
+    }
+    for (const std::string& n : {to, to + ".tmp"}) {
+        if (fstatat(dir, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? !mine(st) : errno != ENOENT)
+            return true;
+    }
+    return false;
 }
 
 Persist::~Persist() { stop(); }
@@ -427,17 +481,20 @@ bool Persist::take_batch(uint64_t seq, PersistBatch& out)
     return false;
 }
 
+bool Persist::stop_at(const std::string& path, const std::function<bool()>& card)
+{
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        if (under(path))
+            return true;
+    }
+    return card && !card();
+}
+
 void Persist::run_batch(const std::string& root, const std::vector<std::string>& paths,
                         const std::vector<std::string>& dirs, const std::function<bool()>& card, PersistBatch& b)
 {
-    std::function<bool(const std::string&)> stop = [this, &card](const std::string& p) {
-        {
-            std::lock_guard<std::mutex> g(mu_);
-            if (under(p))
-                return true;
-        }
-        return card && !card();
-    };
+    std::function<bool(const std::string&)> stop = [this, &card](const std::string& p) { return stop_at(p, card); };
     b.errs.assign(paths.size(), EBUSY);
     b.dirs.assign(dirs.size(), kBatchKept);
     for (size_t i = 0; i < paths.size(); i++) {
@@ -461,6 +518,91 @@ void Persist::run_batch(const std::string& root, const std::vector<std::string>&
     }
     for (size_t d = 0; d < dirs.size(); d++)
         b.dirs[d] = drop_folder(root, dirs[d], stop);
+}
+
+uint64_t Persist::move_list(const std::string& root, const std::string& from, const std::string& to,
+                            std::function<bool()> card)
+{
+    auto rec = std::make_shared<PersistBatch>();
+    auto failed = [this, rec] {
+        std::lock_guard<std::mutex> g(batch_mu_);
+        if (rec->done)
+            return;
+        rec->errs.assign(1, EBUSY);
+        rec->at = MoveAt::Old;
+        rec->done = true;
+    };
+    auto fn = [this, rec, root, from, to, card = std::move(card)] {
+        PersistBatch b;
+        b.errs.assign(1, run_move(root, from, to, card, b.at));
+        std::lock_guard<std::mutex> g(batch_mu_);
+        *rec = std::move(b);
+        rec->done = true;
+    };
+    uint64_t seq = call(root + "/" + from, std::move(fn), std::move(failed));
+    std::lock_guard<std::mutex> g(batch_mu_);
+    batches_.emplace_back(seq, std::move(rec));
+    return seq;
+}
+
+int Persist::run_move(const std::string& root, const std::string& from, const std::string& to,
+                      const std::function<bool()>& card, MoveAt& at)
+{
+    at = MoveAt::Old;
+    std::string path = root + "/" + from, dir = dir_of(path);
+    if (stop_at(path, card))
+        return EBUSY;
+    int fd = open_under(root, dir);
+    if (fd < 0)
+        return errno;
+    std::string old = base_of(from), name = base_of(to), tmp = name + ".tmp";
+    struct stat st;
+    bool has = fstatat(fd, old.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0;
+    std::string src = has ? old : old + ".tmp";
+    int err = 0;
+    if (!has && fstatat(fd, src.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+        err = ENOENT;
+    else if (list_taken(fd, old, name))
+        err = EEXIST;
+    else if (stop_at(path, card))
+        err = EBUSY;
+    if (err) {
+        ::close(fd);
+        return err;
+    }
+    ::unlinkat(fd, (old + ".new").c_str(), 0);
+    if (has)
+        ::unlinkat(fd, (old + ".tmp").c_str(), 0);
+    fsync(fd);
+    if (stop_at(path, card)) {
+        ::close(fd);
+        return EBUSY;
+    }
+    if (rename_at(fd, src.c_str(), tmp.c_str(), false) != 0) {
+        err = errno;
+        ::close(fd);
+        return err;
+    }
+    fsync(fd);
+    at = MoveAt::Tmp;
+    if (wrote_)
+        wrote_(dir + "/" + tmp);
+    if (rename_at(fd, tmp.c_str(), name.c_str(), true) == 0) {
+        fsync(fd);
+        at = MoveAt::New;
+        if (wrote_)
+            wrote_(dir + "/" + name);
+    } else {
+        err = errno;
+        if (rename_at(fd, tmp.c_str(), src.c_str(), true) == 0) {
+            fsync(fd);
+            at = MoveAt::Old;
+            if (wrote_)
+                wrote_(dir + "/" + src);
+        }
+    }
+    ::close(fd);
+    return err;
 }
 
 int Persist::drop_folder(const std::string& root, const std::string& dir,

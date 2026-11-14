@@ -8441,6 +8441,72 @@ void App::open_eq_rename(int64_t now)
     open_keyboard(std::move(r), now);
 }
 
+void App::open_list_rename(int64_t now)
+{
+    const Playlist* pl = shown_list(sheet_.source);
+    if (!pl || !writable_list(pl->source) || pled_.renaming(pl->source) || !card_writable(now))
+        return;
+    list_rename_ = pl->source;
+    list_rename_name_ = pl->name;
+    list_rename_card_ = sys_ ? sys_->card_id() : "";
+    KbRequest r;
+    r.target = KbTarget::PlRename;
+    r.title = "rename playlist";
+    r.initial = pl->name;
+    r.min = 1;
+    r.validate = [this, source = pl->source](const std::string& s) {
+        return pled_.rename_refusal(shown_lists_.get(), source, s);
+    };
+    open_keyboard(std::move(r), now);
+}
+
+void App::run_list_rename(const std::string& name, int64_t now)
+{
+    std::string from = std::exchange(list_rename_, std::string()), was = list_rename_name_, to;
+    if (name == was)
+        return;
+    if (!card_ok() || (sys_ ? sys_->card_id() : "") != list_rename_card_) {
+        toast_.show(now, kCardUnavailable, "");
+        return;
+    }
+    if (!shown_list(from)) {
+        toast_.show(now, "playlist not renamed", was);
+        return;
+    }
+    std::string id = list_rename_card_;
+    std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
+    if (pled_.rename(from, name, [id, cid] { return !cid || cid() == id; }, to) < 0) {
+        toast_.show(now, "playlist not readable", was);
+        return;
+    }
+    repoint_list(from, to, name, now);
+}
+
+void App::repoint_list(const std::string& from, const std::string& to, const std::string& name, int64_t now)
+{
+    if (player_)
+        player_->rename_origin(from, to);
+    if (marks_ && m3u_fold(marks_->through()) == m3u_fold(from))
+        marks_->set_through(to);
+    if (in_stack(PageId::List) && m3u_fold(list_page_.source()) == m3u_fold(from))
+        list_page_.rename(to, name);
+    hub_.follow_list(from, to);
+    if (in_stack(PageId::Playlists))
+        playlists_.follow(from, to);
+    show_lists(now);
+}
+
+void App::rename_tick(int64_t now)
+{
+    for (const PlRenamed& r : pled_.take_renamed()) {
+        if (r.ok)
+            continue;
+        repoint_list(r.to, r.from, r.name, now);
+        if (!r.quiet)
+            toast_.show(now, "playlist not renamed", r.name);
+    }
+}
+
 void App::open_eq_value(int64_t now)
 {
     EqPane* q = eq_pane();
@@ -13905,6 +13971,8 @@ bool App::list_sheet(const Playlist* pl, SheetTarget& t)
     if (!pl->tracks.empty())
         sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
     sheet_verbs_.push_back("open playlist");
+    if (writable_list(pl->source) && !pled_.renaming(pl->source))
+        sheet_verbs_.push_back("rename playlist");
     if (writable_list(pl->source))
         sheet_verbs_.push_back("delete playlist");
     return true;
@@ -14733,6 +14801,8 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             wifi_page_.typed(target, text);
         if (target == KbTarget::EqRename && eqs_.rename_preset(eq_rename_, text, now))
             eq_changed(now);
+        if (target == KbTarget::PlRename)
+            run_list_rename(text, now);
         if (target == KbTarget::EqValue && edited) {
             EqPane* q = eq_pane();
             EqField f = eq_value_.kind == EqPane::ERow::Sub ? eq_value_.field : EqField::Gain;
@@ -15160,6 +15230,13 @@ void App::accept_menu(int64_t now)
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_6");
             svc_name_ask(DialogKind::SvcClear, "clear data?", sheet_.title, "clear data", "keep data", now);
+            return;
+        }
+        if (verb == "rename playlist") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("accept_menu_8");
+            open_list_rename(now);
             return;
         }
         bool lib = !sheet_.art && !sheet_.wifi && !sheet_.entry && !sheet_.queue;
@@ -19542,6 +19619,7 @@ void App::tick_at(int64_t now)
     eqs_.tick(now);
     delete_tick(now);
     debug_tick(now);
+    rename_tick(now);
     if (!token_phone_.empty() && !in_stack(PageId::CompanionPair))
         token_phone_.clear();
     if (bind_asked_ && now >= bind_until_) {
@@ -20069,7 +20147,7 @@ int64_t App::wake_step() const
         take(now_ + 50);
     if (bind_asked_)
         take(bind_until_);
-    if (eqs_.listing() || eqs_.renaming() || eqs_.exporting() || eqs_.writes_held() || backup_seq_)
+    if (eqs_.listing() || eqs_.renaming() || pled_.renaming() || eqs_.exporting() || eqs_.writes_held() || backup_seq_)
         take(now_ + 50);
     if (player_ && player_->eq_busy())
         take(now_ + 16);

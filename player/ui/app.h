@@ -1933,6 +1933,10 @@ private:
     void open_eq_reset(int64_t now);
     void eq_export(int64_t now);
     void open_eq_rename(int64_t now);
+    void open_list_rename(int64_t now);
+    void run_list_rename(const std::string& name, int64_t now);
+    void repoint_list(const std::string& from, const std::string& to, const std::string& name, int64_t now);
+    void rename_tick(int64_t now);
     void open_eq_value(int64_t now);
     void open_clock_keyboard(SettingsPage::Key k, int64_t now);
     void apply_clock(int64_t now);
@@ -4348,6 +4352,7 @@ private:
     int eq_update_out_ = 0, eq_reset_out_ = 0;
     bool eq_update_mode_ = false;
     uint32_t eq_update_fork_ = 0, eq_reset_fork_ = 0;
+    std::string list_rename_, list_rename_name_, list_rename_card_;
     Image boot_preview_, boot_ready_;
     std::vector<std::string> boot_names_;
     bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false;

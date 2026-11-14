@@ -45,7 +45,7 @@ Captured on the Sony NW-A105.
 - Blurred artist photo behind the saver. Settings > Screens > Saver blur
 - Previous and next over the saver change the song and keep the saver
 - Lock screen at each wake, swipe up to unlock. Play, previous, next and volume work on it. Off by default. Settings > Screens > Lockscreen
-- Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
+- Playlist editing and rename for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - Imported playlists with no song in the library are hidden
 - The playlist being played shows in the accent
 - The playing song's artists, album, genre and folders show in the accent

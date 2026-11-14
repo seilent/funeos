@@ -1759,6 +1759,9 @@ void Player::run_held(std::vector<Held> list, bool swap)
         case Held::Unorigin:
             clear_origin(h.origin);
             break;
+        case Held::Reorigin:
+            rename_origin(h.origin, h.to);
+            break;
         }
     }
     batch_ = was;
@@ -1823,6 +1826,33 @@ bool Player::clear_origin(const std::string& source)
         cancel_append();
     if (hit.empty())
         return false;
+    save_queue();
+    save_state();
+    return true;
+}
+
+bool Player::rename_origin(const std::string& from, const std::string& to)
+{
+    Held h{Held::Reorigin};
+    h.origin = from;
+    h.to = to;
+    hold(std::move(h));
+    std::string want = m3u_fold(from);
+    if (append_ && !append_->origin.empty() && m3u_fold(append_->origin) == want)
+        append_->origin = to;
+    std::vector<std::string> table = q_.origins();
+    bool hit = false;
+    for (std::string& o : table)
+        if (!o.empty() && m3u_fold(o) == want) {
+            o = to;
+            hit = true;
+        }
+    std::vector<uint16_t> rows(q_.count());
+    for (uint32_t r = 0; r < q_.count(); r++)
+        rows[r] = q_.origin_index(r);
+    if (!hit || !q_.set_origins(table, rows))
+        return false;
+    q_.set_rev(q_.rev() + 1);
     save_queue();
     save_state();
     return true;

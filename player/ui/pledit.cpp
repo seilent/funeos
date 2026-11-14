@@ -4,9 +4,11 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <unordered_set>
+#include <utility>
 
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -19,6 +21,24 @@ bool taken(const std::string& path)
 {
     struct stat st;
     return stat(path.c_str(), &st) == 0 || errno != ENOENT;
+}
+
+bool playlist_name_ok(const std::string& n)
+{
+    if (n.empty() || !utf8_valid(n.data(), n.size()) || n.front() == ' ' || n.front() == '.' || n.back() == ' ' ||
+        n.back() == '.')
+        return false;
+    for (unsigned char c : n)
+        if (c < 0x20 || c == 0x7F || strchr("/\\:*?\"<>|", c))
+            return false;
+    std::string stem = n.substr(0, n.find('.'));
+    for (char& c : stem)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul")
+        return false;
+    return !(stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) && stem[3] >= '1' &&
+             stem[3] <= '9');
 }
 
 }
@@ -160,6 +180,7 @@ void PlaylistEdits::attach_card(const std::string& dir)
     data_ = dir;
     edits_.clear();
     waits_.clear();
+    card_++;
     rev_++;
 }
 
@@ -177,8 +198,13 @@ void PlaylistEdits::reread()
 {
     if (edits_.empty())
         return;
+    auto moving = [this](const std::string& key, const Edit& e) {
+        return e.moving || std::any_of(moves_.begin(), moves_.end(), [&](const Move& m) {
+                   return m.card == card_ && (m3u_fold(m.from) == key || m3u_fold(m.to) == key);
+               });
+    };
     for (auto it = edits_.begin(); it != edits_.end();)
-        it = fill(it->second) ? std::next(it) : edits_.erase(it);
+        it = moving(it->first, it->second) || fill(it->second) ? std::next(it) : edits_.erase(it);
     rev_++;
 }
 
@@ -248,7 +274,9 @@ PlaylistEdits::Edit* PlaylistEdits::load(const std::string& source)
 uint64_t PlaylistEdits::save(Edit& e)
 {
     rev_++;
-    if (!persist_)
+    if (e.moving)
+        e.dirty = true;
+    if (!persist_ || e.moving)
         return 0;
     std::string file = root_ + "/" + e.d.list.source;
     uint64_t seq = persist_->write(file, m3u_bytes(e.d.doc), e.adopted ? file + ".new" : "");
@@ -310,6 +338,8 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
         std::string nm = "playlist " + std::to_string(n), source = dir + "/" + nm + ".m3u8";
         auto it = edits_.find(m3u_fold(source));
         bool used = (it != edits_.end() && !it->second.gone) || waits_.waiting(m3u_fold(source));
+        for (const Move& m : moves_)
+            used = used || m3u_fold(m.from) == m3u_fold(source) || m3u_fold(m.to) == m3u_fold(source);
         if (shown)
             for (const Playlist& p : shown->lists)
                 used = used || m3u_fold(p.source) == m3u_fold(source) || m3u_fold(p.name) == m3u_fold(nm);
@@ -359,22 +389,127 @@ bool PlaylistEdits::drop(const std::string& source)
     e.d.doc = M3u{};
     e.d.index();
     rev_++;
-    if (persist_) {
-        std::string file = root_ + "/" + e.d.list.source;
-        auto rec = std::make_shared<ListWait::Errno>();
-        uint64_t seq = persist_->call(file, [rec, file] {
-            int err = 0;
-            for (const std::string& f : {file + ".tmp", file})
-                if (!err && ::unlink(f.c_str()) != 0 && errno != ENOENT)
-                    err = errno;
-            if (!err)
-                fsync_dir(dir_of(file));
-            std::lock_guard<std::mutex> l(rec->mu);
-            rec->err = err;
-        }, {});
-        waits_.add(seq, m3u_fold(e.d.list.source), rec);
-    }
+    if (!e.moving)
+        unlink(e);
     return true;
+}
+
+void PlaylistEdits::unlink(const Edit& e)
+{
+    if (!persist_)
+        return;
+    std::string file = root_ + "/" + e.d.list.source;
+    auto rec = std::make_shared<ListWait::Errno>();
+    uint64_t seq = persist_->call(file, [rec, file] {
+        int err = 0;
+        for (const std::string& f : {file + ".tmp", file})
+            if (!err && ::unlink(f.c_str()) != 0 && errno != ENOENT)
+                err = errno;
+        if (!err)
+            fsync_dir(dir_of(file));
+        std::lock_guard<std::mutex> l(rec->mu);
+        rec->err = err;
+    }, {});
+    waits_.add(seq, m3u_fold(e.d.list.source), rec);
+}
+
+void PlaylistEdits::settle(Edit& e)
+{
+    bool dirty = std::exchange(e.dirty, false);
+    if (e.gone)
+        unlink(e);
+    else if (dirty)
+        save(e);
+}
+
+std::string PlaylistEdits::rename_refusal(const PlaylistSet* shown, const std::string& source,
+                                          const std::string& name) const
+{
+    std::string base = base_of(source), ext = base.substr(base.rfind('.')), dir = dir_of(root_ + "/" + source);
+    if (name == base.substr(0, base.rfind('.')))
+        return "";
+    if (!playlist_name_ok(name))
+        return "name not allowed";
+    if (shown)
+        for (const Playlist& p : shown->lists)
+            if (m3u_fold(p.source) != m3u_fold(source) && m3u_fold(p.name) == m3u_fold(name))
+                return "name taken";
+    if (m3u_fold(source.substr(0, source.size() - base.size())) == m3u_fold(dir_of(kFavoritesFile) + "/") &&
+        m3u_fold(name + ext) == m3u_fold(base_of(kFavoritesFile)))
+        return "name taken";
+    int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool taken = fd >= 0 && list_taken(fd, base, name + ext);
+    if (fd >= 0)
+        ::close(fd);
+    return taken ? "name taken" : "";
+}
+
+int PlaylistEdits::rename(const std::string& source, const std::string& name, std::function<bool()> card,
+                          std::string& to)
+{
+    Edit* e = persist_ ? load(source) : nullptr;
+    if (!e || e->moving)
+        return -1;
+    std::string from = e->d.list.source, base = base_of(from);
+    to = from.substr(0, from.size() - base.size()) + name + base.substr(base.rfind('.'));
+    Edit moved = std::move(*e);
+    Move m{0, card_, from, to, moved.d.list.name, moved.adopted};
+    moved.adopted = false;
+    moved.d.list.source = to;
+    moved.d.list.name = name;
+    m.seq = moved.moving = persist_->move_list(root_, from, to, std::move(card));
+    std::string fk = m3u_fold(from), tk = m3u_fold(to);
+    if (fk != tk) {
+        Edit& tomb = edits_[fk] = Edit{};
+        init(tomb, from);
+        tomb.gone = true;
+    }
+    edits_[tk] = std::move(moved);
+    moves_.push_back(std::move(m));
+    rev_++;
+    return 1;
+}
+
+bool PlaylistEdits::renaming(const std::string& source) const
+{
+    std::string k = m3u_fold(source);
+    return std::any_of(moves_.begin(), moves_.end(), [&](const Move& m) {
+        return m.card == card_ && (m3u_fold(m.from) == k || m3u_fold(m.to) == k);
+    });
+}
+
+std::vector<PlRenamed> PlaylistEdits::take_renamed()
+{
+    std::vector<PlRenamed> out;
+    for (auto it = moves_.begin(); persist_ && it != moves_.end();) {
+        PersistBatch b;
+        if (!persist_->take_batch(it->seq, b)) {
+            ++it;
+            continue;
+        }
+        Move m = std::move(*it);
+        it = moves_.erase(it);
+        auto e = edits_.find(m3u_fold(m.to));
+        if (m.card != card_ || e == edits_.end() || e->second.moving != m.seq)
+            continue;
+        Edit& d = e->second;
+        d.moving = 0;
+        PlRenamed r{m.from, m.to, m.name, b.at != MoveAt::Old, d.gone};
+        if (r.ok) {
+            d.adopted = b.at == MoveAt::Tmp;
+            settle(d);
+        } else {
+            Edit back = std::move(d);
+            edits_.erase(e);
+            back.d.list.source = m.from;
+            back.d.list.name = m.name;
+            back.adopted = m.adopted;
+            settle(edits_[m3u_fold(m.from)] = std::move(back));
+        }
+        rev_++;
+        out.push_back(std::move(r));
+    }
+    return out;
 }
 
 void PlaylistEdits::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)

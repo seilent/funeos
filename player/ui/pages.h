@@ -24,9 +24,10 @@ public:
     bool find(uint64_t key, int& row, int& col) const override;
     void replace(ListView& v, const ListModel* m, std::shared_ptr<const PlaylistSet> p, int64_t now);
     void forget() { held_ = gap_ = 0; }
+    void follow(const std::string& from, const std::string& to);
 
 private:
-    uint64_t held_ = 0, gap_ = 0;
+    uint64_t held_ = 0, gap_ = 0, from_ = 0, to_ = 0;
 };
 
 class PlaylistsPage : public DetailPage {
@@ -39,6 +40,7 @@ public:
     void open(std::shared_ptr<const Snapshot> s, std::shared_ptr<const PlaylistSet> p, const Player* pl, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
+    void follow(const std::string& from, const std::string& to) { rows_.follow(from, to); }
     void set_favorites(const Favorites* f) { rows_.favs = f; }
     void sync(int64_t now);
     bool stale() const
@@ -80,6 +82,7 @@ public:
     void open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void refresh(const Playlist* p, int64_t now);
+    void rename(const std::string& source, const std::string& name);
     const std::string& source() const { return source_; }
     const std::string& name() const { return name_; }
     bool writable() const { return writable_; }

@@ -178,6 +178,7 @@ public:
     int add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin = {});
     const std::string& origin() const;
     bool clear_origin(const std::string& source);
+    bool rename_origin(const std::string& from, const std::string& to);
     void toggle();
     void pause();
     void resume();
@@ -355,7 +356,7 @@ private:
     int curve_target(int num, int vol, int detents) const;
     struct Held {
         enum Kind : uint8_t {
-            Pause, Resume, Yield, Next, Prev, Add, Shuffle, ShuffleTo, Cycle, RepeatTo, Drop, Unorigin
+            Pause, Resume, Yield, Next, Prev, Add, Shuffle, ShuffleTo, Cycle, RepeatTo, Drop, Unorigin, Reorigin
         } kind;
         bool on = false;
         fa::Repeat repeat = fa::Repeat::Off;
@@ -363,10 +364,10 @@ private:
         std::vector<fa::Span> spans;
         std::vector<uint32_t> rows;
         std::shared_ptr<const Snapshot> snap;
-        std::string origin;
+        std::string origin, to;
         bool mode() const { return kind == Shuffle || kind == ShuffleTo || kind == Cycle || kind == RepeatTo; }
         bool transport() const { return kind == Pause || kind == Resume || kind == Yield; }
-        bool edit() const { return kind == Drop || kind == Unorigin; }
+        bool edit() const { return kind == Drop || kind == Unorigin || kind == Reorigin; }
     };
     struct PathsIn {
         std::vector<uint32_t> tracks;

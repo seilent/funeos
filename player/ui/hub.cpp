@@ -830,6 +830,12 @@ void Hub::set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now)
         dirty_ = true;
 }
 
+void Hub::follow_list(const std::string& from, const std::string& to)
+{
+    if (auto* m = static_cast<ListsModel*>(models_[kListPivot].get()))
+        m->rows.follow(from, to);
+}
+
 void Hub::set_favorites(const Favorites* f, int64_t now)
 {
     favs_ = f;

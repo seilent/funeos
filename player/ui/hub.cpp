@@ -1042,7 +1042,9 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
 uint64_t Hub::thumb_stamp()
 {
     uint64_t h = stamp_mix({(uint64_t)pivot_, hidden_});
-    each_art([&](uint32_t album, int px) { h = stamp_mix({h, album, (uint64_t)tiles_.album_cover(album, px)}); });
+    each_art([&](uint32_t album, int px) {
+        h = stamp_mix({h, album, (uint64_t)tiles_.album_cover(album, px), tiles_.album_gen(album, px)});
+    });
     return h;
 }
 

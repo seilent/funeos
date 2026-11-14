@@ -31,6 +31,7 @@ constexpr int64_t kLinkWakeJumpMs = 10;
 constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kScrobPhoneGraceMs = 120000;
+constexpr size_t kQpPinMax = 4096;
 
 class App;
 class ArtService;
@@ -89,6 +90,11 @@ struct LinkQpSig {
     {
         return marks == o.marks && rev == o.rev && lib == o.lib && svc == o.svc && wait == o.wait;
     }
+};
+
+struct LinkQpHead {
+    uint32_t total = 0, counts[3] = {};
+    bool waiting = false;
 };
 
 struct LinkResult {
@@ -286,6 +292,13 @@ private:
     {
         return feature(proto::feature::libDelete) && p.s->app_bit(proto::feature::libDelete);
     }
+    bool qp_bit(const Peer& p) const
+    {
+        return feature(proto::feature::quickplay) && p.s->app_bit(proto::feature::quickplay);
+    }
+    uint32_t qp_rev();
+    uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
+    LinkResult qp_pin(Peer& p, const LinkCommand& c, int64_t now);
     bool old_peer() const;
     int eq_out(const Peer& p, const LinkBody& b) const;
     int eq_slots(const Peer& p) const;
@@ -305,7 +318,7 @@ private:
     LinkResult bind_check(Peer& p, const LinkCommand& c, const char* name, bool& said);
     void bind_ask(Peer& p, LinkCommand& c, int64_t now);
     void bind_poll(int64_t now);
-    LinkResult play(const LinkCommand& c, int64_t now);
+    LinkResult play(const Peer& p, const LinkCommand& c, int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
@@ -374,7 +387,8 @@ private:
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;
-    uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, sent_rev_ = 0, fav_rev_ = 0;
+    uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, sent_rev_ = 0, fav_rev_ = 0, qp_rev_ = 0, sent_qp_ = 0;
+    LinkQpSig qp_sig_;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;
     std::vector<int> gone_;

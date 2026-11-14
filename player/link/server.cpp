@@ -199,6 +199,16 @@ uint32_t LinkServer::lib_rev()
     return lib_rev_;
 }
 
+uint32_t LinkServer::qp_rev()
+{
+    LinkQpSig q = app_.link_qp_sig();
+    if (!qp_rev_ || !q.same(qp_sig_)) {
+        qp_sig_ = q;
+        qp_rev_++;
+    }
+    return qp_rev_;
+}
+
 uint32_t LinkServer::snap_rev()
 {
     lib_rev();
@@ -298,7 +308,9 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     uint32_t rev = lib_rev();
     if (art_ && sent_at_ >= 0 && rev != sent_rev_)
         art_->card_stat();
-    bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_;
+    bool qp = qp_bit(p);
+    uint32_t qrev = qp ? qp_rev() : 0;
+    bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_ || (qp && qrev != sent_qp_);
     if (!due && sig.playing)
         due = (!quiet() && now - sent_at_ >= proto::stateIntervalMs) || (moved && drifted(sig.position, now));
     if (!due && !sig.playing && sent_.position != sig.position)
@@ -321,6 +333,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         w.u32(proto::tag::STATE::cardLogSeq, s.card_log);
     if (scrob_bit(p))
         w.u32(proto::tag::STATE::scrobAuthRev, sig.scrob_rev).u8(proto::tag::STATE::scrobRefused, sig.scrob_refused);
+    if (qp)
+        w.u32(proto::tag::STATE::qpRev, qrev);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -337,6 +351,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     }
     sent_ = sig;
     sent_rev_ = rev;
+    if (qp)
+        sent_qp_ = qrev;
     sent_at_ = now;
     if constexpr (board::kLpaSleep)
         sent_off_ = seen_off_ = at.boot - at.mono;
@@ -1134,15 +1150,20 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
                        : c.type == m::QUEUE_OP   ? "QUEUE_OP"
                        : c.type == m::ACTION     ? "ACTION"
                        : c.type == m::LIB_DELETE ? "LIB_DELETE"
+                       : c.type == m::QP_GET     ? "QP_GET"
+                       : c.type == m::QP_PIN     ? "QP_PIN"
                                                  : nullptr;
     if (!name)
         return false;
     uint64_t qcmd = c.body.u("cmd", 255);
-    bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE ||
+    bool qp = c.type == m::QP_GET || c.type == m::QP_PIN;
+    bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
     LinkResult r,
         token = c.type == m::LIB_DELETE && !p.refused ? bind_check(p, c, "LIB_DELETE", p.token_said_del) : LinkResult();
-    if (p.refused)
+    if (qp && !qp_bit(p))
+        r = LinkResult(proto::err::unknown);
+    else if (p.refused)
         r = LinkResult(proto::err::refused);
     else if (token.code)
         r = token;
@@ -1152,10 +1173,14 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
         r = LinkResult(lib_get(p, c, now));
+    else if (c.type == m::QP_GET)
+        r = LinkResult(qp_get(p, c, now));
+    else if (c.type == m::QP_PIN)
+        r = qp_pin(p, c, now);
     else if (c.type == m::LIB_DELETE)
         r = lib_delete(p, c);
     else if (c.type == m::PLAY)
-        r = play(c, now);
+        r = play(p, c, now);
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::page)
         r = LinkResult(queue_page(p, c, now));
     else if (c.type == m::QUEUE_OP && (c.body.u("cmd", 255) == proto::val::QUEUE_CMD::add ||
@@ -1346,6 +1371,69 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     return kReplied;
 }
 
+uint8_t LinkServer::qp_get(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::QP_GET_reply;
+    uint32_t rev = qp_rev(), snap = snap_rev();
+    bool svc = svc_open(p);
+    LinkQpHead h;
+    if (uint8_t e = app_.link_qp_page(svc, h))
+        return e;
+    LinkWriter w;
+    w.u32(t::rev, rev).u32(t::snapRev, snap);
+    if (h.waiting) {
+        w.u32(t::offset, 0).u32(t::total, 0).flag(t::more, false).flag(t::waiting, true);
+        p.s->reply(c, w, now);
+        return kReplied;
+    }
+    uint64_t offset = c.body.u("offset");
+    if (offset > 0 && (!c.body.has("rev") || c.body.u("rev") != rev))
+        return proto::err::staleRev;
+    if (offset > h.total)
+        return proto::err::badValue;
+    uint64_t count = c.body.has("count") ? c.body.u("count") : h.total;
+    uint32_t end = (uint32_t)std::min<uint64_t>(h.total, offset + count), at = (uint32_t)offset;
+    const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
+    size_t used = w.size() + 5 * (proto::tlvHeaderBytes + 4) + proto::tlvHeaderBytes + 1;
+    std::vector<LinkWriter> items;
+    while (at < end) {
+        LinkWriter r;
+        app_.link_qp_item(svc, at, r);
+        size_t n = proto::tlvHeaderBytes + r.size();
+        if (!items.empty() && used + n > fill)
+            break;
+        used += n;
+        items.push_back(std::move(r));
+        at++;
+    }
+    w.u32(t::offset, (uint32_t)offset).u32(t::total, h.total).flag(t::more, at < h.total);
+    for (const LinkWriter& r : items)
+        w.rec(t::item, r);
+    for (uint32_t n : h.counts)
+        w.u32(t::counts, n);
+    log_info("funeos: companion QP items %u to %u of %u, rev %u\n", (unsigned)offset, at, h.total, rev);
+    p.s->reply(c, w, now);
+    return kReplied;
+}
+
+LinkResult LinkServer::qp_pin(Peer& p, const LinkCommand& c, int64_t now)
+{
+    if (!c.body.has("kind") || !c.body.has("key") || !c.body.has("on") ||
+        c.body.u("kind") == proto::val::QP_KIND::service)
+        return LinkResult(proto::err::badValue);
+    uint64_t snap = c.body.u("snapRev", UINT64_MAX);
+    uint32_t cur = snap_rev();
+    log_info("funeos: companion QP_PIN kind %u on %u snapRev %lld of %u\n", (unsigned)c.body.u("kind"),
+             (unsigned)c.body.u("on"), snap == UINT64_MAX ? -1ll : (long long)snap, cur);
+    LinkResult r = app_.link_pin((uint8_t)c.body.u("kind"), c.body.str("key"), c.body.u("on") != 0, snap == cur);
+    if (r.code)
+        return r;
+    LinkWriter w;
+    w.u32(proto::tag::QP_PIN_reply::rev, qp_rev());
+    p.s->reply(c, w, now);
+    return LinkResult(kReplied);
+}
+
 LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
 {
     bool track = c.body.has("track"), album = c.body.has("album");
@@ -1498,12 +1586,20 @@ void LinkServer::bind_poll(int64_t now)
     p->s->reply(bind_c_, w, now);
 }
 
-LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
+LinkResult LinkServer::play(const Peer& p, const LinkCommand& c, int64_t now)
 {
     if (app_.receiver_hold())
         return LinkResult(proto::err::refused, kLinkReceiver);
     if (app_.dac_held())
         return LinkResult(proto::err::refused, kLinkUsbDac);
+    if (qp_bit(p) && (c.body.has("service") || c.body.has("serviceKey"))) {
+        if (!c.body.has("service") || !c.body.has("serviceKey") || c.body.has("track") || c.body.has("view"))
+            return LinkResult(proto::err::badValue);
+        if (!svc_open(p))
+            return LinkResult(proto::err::notFound);
+        log_info("funeos: companion PLAY %s history entry\n", c.body.str("service").c_str());
+        return app_.link_play_service(c.body.str("service"), c.body.u("serviceKey"), now);
+    }
     std::vector<uint32_t> tracks;
     std::string origin;
     if (uint8_t e = source(c, tracks, origin))
@@ -1796,7 +1892,7 @@ uint64_t link_features(bool art)
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
-                 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog;
+                 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (art)

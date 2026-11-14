@@ -449,6 +449,10 @@ public:
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
                          const std::string& origin = {});
+    LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now);
+    uint8_t link_qp_page(bool svc, LinkQpHead& h);
+    void link_qp_item(bool svc, uint32_t i, LinkWriter& w) const;
+    LinkResult link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap);
     LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                           const std::string& origin = {});
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;

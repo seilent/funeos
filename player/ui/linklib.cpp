@@ -239,6 +239,126 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
     return LinkResult();
 }
 
+LinkResult App::link_play_service(const std::string& service, uint64_t key, int64_t now)
+{
+    now = step_time(now);
+    if (!player_)
+        return LinkResult(proto::err::busy);
+    if (dac_held())
+        return LinkResult(proto::err::refused, kLinkUsbDac);
+    if (link_card_busy() || !player_->card_ready())
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    uint64_t id = svc_history_id(svc_track_path(service, key));
+    const QpLists& l = qp_lists(true);
+    if (std::none_of(l.history.begin(), l.history.end(), [id](const QpEntry& e) { return e.svc == id; }))
+        return LinkResult(proto::err::notFound);
+    std::string origin;
+    uint32_t row = recent_row(id, origin);
+    if (row == kNone)
+        return LinkResult(proto::err::notFound);
+    idle_from_ = std::max(idle_from_, now);
+    play_flush(now);
+    local_play([this, row, origin](int64_t at) {
+        if (!player_->play({row}, 0, false, origin))
+            log_info("funeos: nothing to play\n");
+        poll_player(at);
+        queue_.sync(at);
+    }, now);
+    np_.invalidate("link_play_service");
+    return LinkResult();
+}
+
+uint8_t App::link_qp_page(bool svc, LinkQpHead& h)
+{
+    h = LinkQpHead();
+    if (!link_library())
+        return proto::err::noLibrary;
+    if (!marks_)
+        return proto::err::busy;
+    if (idx_wait_) {
+        h.waiting = true;
+        return 0;
+    }
+    const QpLists& l = qp_lists(true);
+    h.counts[0] = (uint32_t)l.pins.size();
+    h.counts[1] = (uint32_t)(svc ? l.history : l.local).size();
+    h.counts[2] = (uint32_t)l.fresh.size();
+    h.total = h.counts[0] + h.counts[1] + h.counts[2];
+    return 0;
+}
+
+void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w) const
+{
+    namespace q = proto::tag::QpItem;
+    namespace k = proto::val::QP_KIND;
+    namespace sec = proto::val::QP_SECTION;
+    const QpLists& l = qp_lists_;
+    const std::vector<QpEntry>& hist = svc ? l.history : l.local;
+    const QpEntry* e = nullptr;
+    uint8_t section = sec::pins;
+    if (i < l.pins.size()) {
+        e = &l.pins[i];
+    } else if (i - l.pins.size() < hist.size()) {
+        e = &hist[i - l.pins.size()];
+        section = sec::history;
+    } else if (i - l.pins.size() - hist.size() < l.fresh.size()) {
+        e = &l.fresh[i - l.pins.size() - hist.size()];
+        section = sec::newAlbums;
+    }
+    if (!e || (!e->svc && !l.snap))
+        return;
+    w.u8(q::section, section);
+    if (e->svc) {
+        w.u8(q::kind, k::service).str(q::name, e->title);
+        if (!e->artist.empty())
+            w.str(q::artist, e->artist);
+        if (e->keyed)
+            w.str(q::service, e->service).u64(q::serviceKey, e->svc_key);
+        return;
+    }
+    LinkRow row;
+    if (e->kind == Kind::Song)
+        link_track_row(*l.snap, e->index, row);
+    else if (e->kind == Kind::Album)
+        link_album_row(*l.snap, e->index, row);
+    else
+        link_artist_row(*l.snap, e->index, row);
+    w.u8(q::kind, e->kind == Kind::Song ? k::song : e->kind == Kind::Album ? k::album : k::artist);
+    w.str(q::name, row.name).str(q::key, row.key);
+    if (row.has_first)
+        w.u64(q::first, row.first);
+    w.u32(q::count, row.count);
+    std::string artist = e->kind == Kind::Song ? row.track_artist : e->kind == Kind::Album ? row.artist : std::string();
+    if (!artist.empty())
+        w.str(q::artist, artist);
+}
+
+LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap)
+{
+    namespace k = proto::val::QP_KIND;
+    std::shared_ptr<const Snapshot> s = link_library();
+    if (!s)
+        return LinkResult(proto::err::noLibrary);
+    if (!marks_)
+        return LinkResult(proto::err::busy);
+    if (kind == k::album && !on && !same_snap)
+        return LinkResult(proto::err::staleRev);
+    Kind mk = kind == k::song ? Kind::Song : kind == k::album ? Kind::Album : Kind::Artist;
+    uint32_t index = kNone;
+    uint64_t id = 0;
+    if (mk == Kind::Artist)
+        index = link_artist_of(*s, key);
+    else if (link_parse_id(key, id))
+        index = mk == Kind::Song ? link_tracks(*s, {id})[0] : link_album_of(*s, id);
+    if (index == kNone)
+        return LinkResult(proto::err::staleRev);
+    uint64_t mkey = mark_key(*s, mk, index);
+    if (on && !marks_->pinned(mk, mkey) && marks_->pins().size() >= kQpPinMax)
+        return LinkResult(proto::err::noSpace);
+    marks_->pin(mk, mkey, on);
+    return LinkResult();
+}
+
 LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                            const std::string& origin)
 {

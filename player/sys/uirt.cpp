@@ -419,7 +419,7 @@ void UiRt::raise()
             snprintf(b, sizeof b, ", floor %lld ms, low %u ms", (long long)floor_ms_, floor_low_ms_);
             ex += b;
         }
-        log_info("funeos: ui rt on%s\n", ex.c_str());
+        log_info("funeos: ui rt on%s, sum %lld\n", ex.c_str(), (long long)share_ms());
     }
     term_ms_ = floor_ms_ = -1;
 }
@@ -460,7 +460,7 @@ void UiRt::drop(const char* why)
         present_up_ = false;
     }
     fifo_ = false;
-    log_info("funeos: ui rt off %s\n", why);
+    log_info("funeos: ui rt off %s, sum %lld\n", why, (long long)share_ms());
 }
 
 void UiRt::take(int64_t now)

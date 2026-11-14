@@ -142,6 +142,7 @@ public:
     bool build_ready() const { return build_ && build_->ready; }
     uint32_t build_track() const { return build_ ? build_->track : kNone; }
     int build_fd() const { return build_fd_; }
+    bool build_clock(clockid_t& id);
     void set_build_hook(std::function<void()> f);
     void hold_builds(bool on);
     void set_append_hook(std::function<void(const std::atomic<bool>& cancel)> f);
@@ -369,7 +370,12 @@ private:
         uint32_t rev = 0;
         std::function<void()> encode;
         std::vector<Held> held, carry;
+        int64_t req_us = -1, ready_us = -1, cpu_ns = -1, boost_at = -1;
         std::atomic<bool> cancel{false}, boost{false}, ready{false};
+    };
+    struct BindStamp {
+        int64_t at = -1, boost = -1;
+        int ready = -1, cpu = -1;
     };
     struct Append {
         PlayThrough mode = PlayThrough::Off;
@@ -391,7 +397,7 @@ private:
     std::vector<Held> drop_build();
     std::vector<Held> unheld(Build& b);
     static bool runs(const std::vector<Held>& list);
-    void push_start(uint32_t slot, bool paused, int64_t up, bool post);
+    void push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b = nullptr);
     void requeue();
     void readopt();
     static void build(Build& b);
@@ -521,6 +527,7 @@ private:
     bool art_on_ = false, art_keep_ = false;
     int64_t art_keep_at_ = -1, start_push_us_ = -1, start_open_us_ = -1, start_up_us_ = -1, start_pushed_up_us_ = -1;
     int64_t start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
+    BindStamp start_stamp_, post_stamp_;
     bool start_post_ = false, post_due_ = false, post_refused_ = false;
     uint32_t guards_seen_ = 0;
     const char* post_why_ = "";

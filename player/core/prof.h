@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
@@ -151,7 +153,15 @@ struct Use {
     bool ok = true;
 };
 
-constexpr int kThreads = 5;
+constexpr int kThreads = 8;
+
+template <class T, size_t N> constexpr std::array<T, N> filled(T v)
+{
+    std::array<T, N> a{};
+    for (T& x : a)
+        x = v;
+    return a;
+}
 
 struct Frame {
     Acc work{}, ev{};
@@ -159,14 +169,17 @@ struct Frame {
     long nivcsw = -1, nvcsw = -1, minflt = -1, majflt = -1;
     long ev_nivcsw = -1, ev_nvcsw = -1, ev_minflt = -1, ev_majflt = -1;
     long fontbusy = -1, pgmajfault = -1, pswpin = -1, mhz = -1;
-    long fontboost = -1, fontnice = -1;
+    long fontboost = -1, fontnice = -1, nr_vmscan_write = -1, nr_free_pages = -1;
     int64_t vmread_ns = -1, stime_ns = -1, ev_stime_ns = -1;
     int pan_t = -1;
-    int64_t dec_ns = -1, out_ns = -1, mix_ns = -1, font_ns = -1, art_ns = -1, thr_span_ns = -1;
+    int64_t dec_ns = -1, out_ns = -1, mix_ns = -1, font_ns = -1, art_ns = -1, queue_ns = -1, persist_ns = -1;
+    int64_t kswapd_ns = -1, thr_span_ns = -1;
     int dec_nice = INT32_MIN;
-    long thr_ut[kThreads] = {-1, -1, -1, -1, -1}, thr_st[kThreads] = {-1, -1, -1, -1, -1}, clk_tck = -1;
+    std::array<long, kThreads> thr_ut = filled<long, kThreads>(-1), thr_st = filled<long, kThreads>(-1);
+    long clk_tck = -1;
     int64_t thr_read_ns = -1;
     int ui_rt = -1;
+    int64_t ui_rt_sum = -1;
 };
 
 constexpr int kSlices = 32;

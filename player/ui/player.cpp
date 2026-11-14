@@ -43,6 +43,14 @@ constexpr int64_t kStartCapMs = 1500;
 constexpr int64_t kArtKeepMs = 1000;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
+void boot_secs(int64_t us, char* b, size_t n)
+{
+    if (us < 0)
+        snprintf(b, n, "-1");
+    else
+        snprintf(b, n, "%lld.%04lld", (long long)(us / 1000000), (long long)(us / 100 % 10000));
+}
+
 
 template <class Remote>
 bool fill_paths(const Snapshot& snap, const std::string& root, const std::vector<uint32_t>& tracks, Remote remote,
@@ -1130,6 +1138,7 @@ uint32_t Player::request(PlayReq r)
     std::shared_ptr<Build> was = take_build();
     adds_.clear();
     auto b = std::make_shared<Build>();
+    b->req_us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
     if (!++gen_)
         gen_++;
     b->gen = gen_;
@@ -1261,8 +1270,11 @@ void Player::queue_run()
             setpriority(PRIO_PROCESS, (id_t)tid, 0);
         if (hook)
             hook();
+        int64_t c0 = fa::Engine::clock_ns(CLOCK_THREAD_CPUTIME_ID);
         if (!b->cancel)
             build(*b);
+        b->cpu_ns = fa::Engine::clock_ns(CLOCK_THREAD_CPUTIME_ID) - c0;
+        b->ready_us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
         b->ready = true;
         ssize_t w = write(build_fd_, &one, sizeof one);
         (void)w;
@@ -1324,6 +1336,11 @@ std::vector<Player::Held> Player::unheld(Build& b)
     return list;
 }
 
+bool Player::build_clock(clockid_t& id)
+{
+    return build_th_.joinable() && pthread_getcpuclockid(build_th_.native_handle(), &id) == 0;
+}
+
 Commit Player::commit(uint32_t gen)
 {
     if (!build_ || build_->gen != gen) {
@@ -1333,6 +1350,8 @@ Commit Player::commit(uint32_t gen)
     if (!build_->ready) {
         want_ = true;
         build_->boost = true;
+        if (build_->boost_at < 0)
+            build_->boost_at = fa::Engine::clock_ns(CLOCK_BOOTTIME) / 1000;
         if (pid_t tid = build_tid_.load())
             setpriority(PRIO_PROCESS, (id_t)tid, 0);
         return Commit::Wanted;
@@ -1424,7 +1443,7 @@ Commit Player::finish()
         bool post = start_up_us_ >= 0 && start_post_;
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
-        push_start(q_.current_slot(), !run, std::exchange(start_up_us_, -1), post);
+        push_start(q_.current_slot(), !run, std::exchange(start_up_us_, -1), post, b.get());
     } else {
         shown_ = run ? fa::Session::Status::Playing : fa::Session::Status::Paused;
     }
@@ -2188,9 +2207,15 @@ bool Player::tick(int64_t now)
                     start_up_[1] = up_sample;
                     start_up_[2] = held;
                     start_push_us_ = start_pushed_up_us_ = -1;
-                    log_info("funeos: track start %u up_commit %d open %d sample %d up_sample %d allow %d opened %d "
-                             "rate %u held %d\n",
-                             ev.track, up_commit, open, sample, up_sample, start_allow_, opened, ev.fmt.rate, held);
+                    if (log_info_on()) {
+                        char bind[24], boost[24];
+                        boot_secs(start_stamp_.at, bind, sizeof bind);
+                        boot_secs(start_stamp_.boost, boost, sizeof boost);
+                        log_info("funeos: track start %u up_commit %d open %d sample %d up_sample %d allow %d "
+                                 "opened %d rate %u held %d bind_at %s boost_at %s ready %d build_cpu %d\n",
+                                 ev.track, up_commit, open, sample, up_sample, start_allow_, opened, ev.fmt.rate, held,
+                                 bind, boost, start_stamp_.ready, start_stamp_.cpu);
+                    }
                 }
             } else if (ev.type == fa::EngineEvent::SinkLost) {
                 log_info("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
@@ -2344,19 +2369,28 @@ void Player::requeue()
     session_.requeue();
 }
 
-void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post)
+void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b)
 {
     int64_t us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
+    BindStamp st;
+    st.at = fa::Engine::clock_ns(CLOCK_BOOTTIME) / 1000;
+    if (b && b->ready_us >= 0) {
+        st.boost = b->boost_at;
+        st.ready = (int)((b->ready_us - b->req_us) / 1000);
+        st.cpu = (int)(b->cpu_ns / 1000000);
+    }
     start_drop("new");
     session_.play_slot(slot, 0, paused, 0, post);
     if (session_.postponed()) {
         post_up_us_ = up;
         post_bind_us_ = us;
+        post_stamp_ = st;
         post_cap_ = now_ + kStartCapMs;
         start_push_us_ = start_pushed_up_us_ = -1;
         return;
     }
     start_push_us_ = start_bind_us_ = us;
+    start_stamp_ = st;
     start_open_us_ = -1;
     start_pushed_up_us_ = up;
 }
@@ -2378,6 +2412,7 @@ Commit Player::start_release(const char* why)
     start_push_us_ = us;
     start_open_us_ = -1;
     start_bind_us_ = post_bind_us_;
+    start_stamp_ = post_stamp_;
     start_pushed_up_us_ = post_up_us_;
     start_key_ = current_key();
     start_allow_ = std::max(board::kNpStartMs, start_max());

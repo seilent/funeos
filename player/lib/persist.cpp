@@ -210,6 +210,8 @@ void Persist::stop()
         th_.join();
 }
 
+bool Persist::cpu_clock(clockid_t& id) { return th_.joinable() && pthread_getcpuclockid(th_.native_handle(), &id) == 0; }
+
 bool Persist::under(const std::string& path) const
 {
     return !held_.empty() && path.compare(0, held_.size(), held_) == 0;

@@ -10288,10 +10288,15 @@ int main(int argc, char** argv)
     int volume_seen = -1;
     auto prof_on = [&] {
         prof::set(log_info_on());
-        if (!prof::g_on)
+        if (!prof::g_on) {
             st.vm.close_freq();
-        if (prof::g_on)
-            log_info("funeos: prof on, thread cpu resolution %lld ns\n", (long long)prof::g.res_ns);
+            return;
+        }
+        st.vm.find_kswapd();
+        long zmin = -1, zlow = -1;
+        Stats::Waits::zone(read_small("/proc/zoneinfo").c_str(), zmin, zlow);
+        log_info("funeos: prof on, thread cpu resolution %lld ns, zone min %ld low %ld\n", (long long)prof::g.res_ns,
+                 zmin, zlow);
     };
     auto prof_src = [&](int fd) {
         if (fd == sfd || fd == tfd || fd == hfd)
@@ -11225,6 +11230,7 @@ int main(int argc, char** argv)
                 prof::Frame f;
                 prof::frame_end_at(b, f);
                 f.ui_rt = rt.fifo() ? 1 : 0;
+                f.ui_rt_sum = rt.share_ms();
                 st.vm.read(f, fonts.busy_us(), fonts.boosts(), fonts.nice());
                 clockid_t thr_ck[Stats::Waits::kThreads] = {};
                 bool thr_up[Stats::Waits::kThreads] = {};
@@ -11232,9 +11238,12 @@ int main(int argc, char** argv)
                     thr_up[k] = engine && engine->cpu_clock(fa::Engine::CpuThread(k), thr_ck[k]);
                 thr_up[3] = fonts.cpu_clock(thr_ck[3]);
                 thr_up[4] = art.cpu_clock(thr_ck[4]);
-                const int thr_tid[Stats::Waits::kThreads] = {engine ? engine->decode_tid() : 0,
-                                                            engine ? engine->output_tid() : 0,
-                                                            engine ? engine->mixer_tid() : 0, fonts.tid(), art.tid()};
+                thr_up[5] = player.build_clock(thr_ck[5]);
+                thr_up[6] = persist.cpu_clock(thr_ck[6]);
+                thr_up[7] = st.vm.kswapd_clock(thr_ck[7]);
+                const int thr_tid[] = {engine ? engine->decode_tid() : 0, engine ? engine->output_tid() : 0,
+                                       engine ? engine->mixer_tid() : 0, fonts.tid(), art.tid(), 0, 0, 0};
+                static_assert(std::size(thr_tid) == prof::kThreads);
                 st.vm.threads(f, thr_ck, thr_up, thr_tid, b);
                 if (int dn; engine && engine->decode_nice(dn))
                     f.dec_nice = dn;

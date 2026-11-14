@@ -94,6 +94,7 @@ public:
     void open(const UiRtOpen& o);
     bool on() const { return on_ && !dead_; }
     bool fifo() const { return fifo_; }
+    int64_t share_ms() const { return on() && !share_err_ ? share_ns_ / 1000000 : -1; }
     const std::atomic<bool>* ui_flag() const { return &ui_live_; }
     void decide(const UiRtIn& in);
     void wait_in(int64_t now);
@@ -182,6 +183,7 @@ struct NoUiRt {
     void open(const UiRtOpen&) {}
     bool on() const { return false; }
     bool fifo() const { return false; }
+    int64_t share_ms() const { return -1; }
     const std::atomic<bool>* ui_flag() const { return nullptr; }
     void decide(const UiRtIn&) {}
     void wait_in(int64_t) {}

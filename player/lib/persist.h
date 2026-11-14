@@ -53,6 +53,7 @@ public:
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     bool holding() const { return holding_.load(); }
     pid_t tid() const { return tid_.load(); }
+    bool cpu_clock(clockid_t& id);
     uint64_t done_below();
     std::vector<uint64_t> take_failed(const std::vector<uint64_t>& seqs);
     void gate(int jobs);

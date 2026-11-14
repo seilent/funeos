@@ -1,11 +1,13 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <new>
 #include <string>
@@ -1129,6 +1131,9 @@ struct Stats {
             l += " fontbusy " + ms2(f.fontbusy) + " pgmajfault " + std::to_string(f.pgmajfault) + " pswpin " +
                  std::to_string(f.pswpin) + " fontboost " + std::to_string(f.fontboost) + " fontnice " +
                  std::to_string(f.fontnice);
+        if (f.vmread_ns >= 0)
+            l += " nr_vmscan_write " + std::to_string(f.nr_vmscan_write) + " nr_free_pages " +
+                 std::to_string(f.nr_free_pages);
         if (f.mhz >= 0)
             l += " mhz " + std::to_string(f.mhz);
         if (f.stime_ns >= 0)
@@ -1139,8 +1144,11 @@ struct Stats {
             l += " vmread " + ms2(f.vmread_ns / 1000);
         if (f.pan_t >= 0)
             l += " pan_t " + std::to_string(f.pan_t);
-        const int64_t thr_ns[prof::kThreads] = {f.dec_ns, f.out_ns, f.mix_ns, f.font_ns, f.art_ns};
-        const char* const thr[prof::kThreads] = {" thr.dec", " thr.out", " thr.mix", " thr.font", " thr.art"};
+        const int64_t thr_ns[] = {f.dec_ns, f.out_ns, f.mix_ns, f.font_ns, f.art_ns, f.queue_ns, f.persist_ns,
+                                  f.kswapd_ns};
+        const char* const thr[] = {" thr.dec", " thr.out", " thr.mix", " thr.font", " thr.art", " thr.queue",
+                                   " thr.persist", " thr.kswapd"};
+        static_assert(std::size(thr_ns) == prof::kThreads && std::size(thr) == prof::kThreads);
         for (int k = 0; k < prof::kThreads; k++) {
             std::string n = thr[k];
             if (thr_ns[k] >= 0)
@@ -1179,7 +1187,7 @@ struct Stats {
                     l += " " + k + " " + ms2(a[ph]->ns[s] / 1000) + flt(k, a[ph]->flt[s].maj, a[ph]->flt[s].min);
                 }
         if (f.ui_rt >= 0)
-            l += " ui.rt.fifo " + std::to_string(f.ui_rt);
+            l += " ui.rt.fifo " + std::to_string(f.ui_rt) + " ui.rt.sum " + std::to_string(f.ui_rt_sum);
         return l;
     }
 
@@ -1187,13 +1195,18 @@ struct Stats {
         int fd = -1;
         bool seen = false;
         uint32_t busy = 0, boost = 0;
-        long majflt = -1, swpin = -1;
+        long majflt = -1, swpin = -1, vmscan = -1;
         static constexpr int kThreads = prof::kThreads;
         clockid_t thr_id[kThreads] = {};
-        int64_t thr_cpu[kThreads] = {-1, -1, -1, -1, -1}, thr_at = -1;
-        int stat_fd[kThreads] = {-1, -1, -1, -1, -1}, stat_tid[kThreads] = {};
-        long stat_u[kThreads] = {-1, -1, -1, -1, -1}, stat_s[kThreads] = {-1, -1, -1, -1, -1};
+        std::array<int64_t, kThreads> thr_cpu = prof::filled<int64_t, kThreads>(-1);
+        int64_t thr_at = -1;
+        std::array<int, kThreads> stat_fd = prof::filled<int, kThreads>(-1);
+        int stat_tid[kThreads] = {};
+        std::array<long, kThreads> stat_u = prof::filled<long, kThreads>(-1), stat_s = prof::filled<long, kThreads>(-1);
         long tck = sysconf(_SC_CLK_TCK);
+        int kswapd = 0;
+        clockid_t kswapd_id{};
+        const char* vm_path = "/proc/vmstat";
         const char* freq_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
         int freq_fd = -1;
         bool freq_absent = false;
@@ -1254,22 +1267,69 @@ struct Stats {
             const char* p = strstr(buf, key);
             return p ? strtol(p + strlen(key), nullptr, 10) : -1;
         }
+        static void zone(const char* text, long& min, long& low)
+        {
+            const char* z = strstr(text, "zone   Normal");
+            const char* end = z ? strstr(z, "\nNode ") : nullptr;
+            auto field = [&](const char* key) {
+                const char* p = z ? strstr(z, key) : nullptr;
+                return p && (!end || p < end) ? strtol(p + strlen(key), nullptr, 10) : -1;
+            };
+            min = field("\n        min ");
+            low = field("\n        low ");
+        }
+        static bool comm_is(int pid, const char* name)
+        {
+            char path[32], b[32] = {};
+            snprintf(path, sizeof path, "/proc/%d/comm", pid);
+            int f = open(path, O_RDONLY | O_CLOEXEC);
+            if (f < 0)
+                return false;
+            ssize_t n = ::read(f, b, sizeof b - 1);
+            close(f);
+            size_t len = strlen(name);
+            return n == (ssize_t)len + 1 && !memcmp(b, name, len) && b[len] == '\n';
+        }
+        void find_kswapd()
+        {
+            if (kswapd > 0 && !comm_is(kswapd, "kswapd0"))
+                kswapd = -1;
+            if (kswapd)
+                return;
+            int pid = -1;
+            if (DIR* d = opendir("/proc")) {
+                while (dirent* e = readdir(d))
+                    if (e->d_name[0] >= '1' && e->d_name[0] <= '9' && comm_is(atoi(e->d_name), "kswapd0")) {
+                        pid = atoi(e->d_name);
+                        break;
+                    }
+                closedir(d);
+            }
+            kswapd = pid > 0 && clock_getcpuclockid(pid, &kswapd_id) == 0 ? pid : -1;
+        }
+        bool kswapd_clock(clockid_t& id) const
+        {
+            id = kswapd_id;
+            return kswapd > 0;
+        }
         void read(prof::Frame& f, uint32_t busy_us, uint32_t boosts, int nice)
         {
             int64_t t0 = prof::mono_ns();
             if (fd < 0)
-                fd = open("/proc/vmstat", O_RDONLY | O_CLOEXEC);
+                fd = open(vm_path, O_RDONLY | O_CLOEXEC);
             char buf[8192];
             ssize_t r = fd < 0 ? -1 : pread(fd, buf, sizeof buf - 1, 0);
             buf[r > 0 ? r : 0] = 0;
-            long maj = count(buf, "\npgmajfault "), sw = count(buf, "\npswpin ");
+            long maj = count(buf, "\npgmajfault "), sw = count(buf, "\npswpin "), vw = count(buf, "\nnr_vmscan_write ");
             if (seen) {
                 f.fontbusy = (long)(uint32_t)(busy_us - busy);
                 f.pgmajfault = maj >= 0 && majflt >= 0 ? maj - majflt : -1;
                 f.pswpin = sw >= 0 && swpin >= 0 ? sw - swpin : -1;
+                f.nr_vmscan_write = vw >= 0 && vmscan >= 0 ? vw - vmscan : -1;
                 f.fontboost = (long)(uint32_t)(boosts - boost);
                 f.fontnice = nice;
             }
+            f.nr_free_pages = count(buf, "nr_free_pages ");
             long khz_now = khz();
             f.mhz = khz_now >= 0 ? khz_now / 1000 : -1;
             seen = true;
@@ -1277,13 +1337,16 @@ struct Stats {
             boost = boosts;
             majflt = maj;
             swpin = sw;
+            vmscan = vw;
             f.vmread_ns = prof::mono_ns() - t0;
         }
         void threads(prof::Frame& f, const clockid_t (&ids)[kThreads], const bool (&up)[kThreads],
                      const int (&tids)[kThreads], int64_t now)
         {
             int64_t t0 = prof::mono_ns();
-            int64_t* out[kThreads] = {&f.dec_ns, &f.out_ns, &f.mix_ns, &f.font_ns, &f.art_ns};
+            int64_t* out[] = {&f.dec_ns, &f.out_ns, &f.mix_ns, &f.font_ns, &f.art_ns, &f.queue_ns, &f.persist_ns,
+                              &f.kswapd_ns};
+            static_assert(std::size(out) == kThreads);
             bool any = false;
             for (int k = 0; k < kThreads; k++) {
                 timespec ts;

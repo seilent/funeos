@@ -4771,7 +4771,7 @@ void App::track_play()
     if (bt_.role != BtRole::Receiver || tracker_.open()) {
         rx_plays_.end();
     } else {
-        const BtPhone& ph = phone_view_;
+        const BtPhone& ph = rx_leave_ ? phone_ : phone_view_;
         RxSample r;
         r.mono_ms = now_;
         r.boot_ms = s.boot_ms;
@@ -21462,6 +21462,7 @@ void App::tick_at(int64_t now)
     }
     if (saver_armed() && now - saver_from() >= saver_after_ms_)
         show_saver(now, (uint32_t)(board::kGlyphsAhead ? saver_from() + saver_after_ms_ : now));
+    rx_leave(now);
     flip_lapse(now);
     bool flip = flip_ready();
     if (np_open_armed() && (flip || (np_return_at_ <= last_input_ && now - last_input_ >= np_return_ms_))) {
@@ -21737,7 +21738,7 @@ int64_t App::wake_step() const
         take(last_input_ + np_return_ms_);
     if (web_send_ && in_stack(PageId::Web))
         take(std::max({last_input_, web_opened_at_, web_m_.used}) + kWebIdleMs);
-    if (flip_ready() && np_open_armed())
+    if ((flip_ready() && np_open_armed()) || rx_leave_due())
         take(now_ + 1);
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
@@ -22456,6 +22457,40 @@ void App::np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now)
 }
 
 bool App::np_track() const { return (player_ && !player_->empty()) || phone_track_; }
+
+bool App::rx_leave_due() const
+{
+    bool rest = phase_ == Phase::Np && over_ == Over::None && (saver_.shown() || !saver_.visible(now_));
+    return rx_leave_ && (phase_ == Phase::NpEnter || rest || !np_phase(phase_));
+}
+
+void App::rx_leave(int64_t now)
+{
+    if (!rx_leave_)
+        return;
+    if (!np_phase(phase_) || np_pend_ || (player_ && player_->playing())) {
+        rx_leave_ = false;
+        take_bt(bt_, now);
+        return;
+    }
+    if (phase_ == Phase::NpExit)
+        return;
+    if (phase_ == Phase::NpEnter)
+        turn_land(now);
+    if (phase_ != Phase::Np || over_ != Over::None)
+        return;
+    if (off_ || lock_shown_) {
+        land_saver();
+        close_now_playing(now);
+        if (turning())
+            turn_land(now);
+        return;
+    }
+    if (saver_.shown())
+        hide_saver(now, Hide::Wake);
+    else if (!saver_.visible(now))
+        close_now_playing(now);
+}
 
 bool App::receiver_idle() const
 {
@@ -38066,7 +38101,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
             if (phone_.player && d && pl.device == phone_.path && pl.path == d->player) {
                 phone_.position = pl.position;
                 phone_.position_at = pl.position_at;
-                if (nudge_ == Nudge::Idle) {
+                if (nudge_ == Nudge::Idle && !rx_leave_) {
                     phone_view_.position = pl.position;
                     phone_view_.position_at = pl.position_at;
                 }
@@ -38104,6 +38139,15 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
     bool was_track = phone_track_;
     phone_view_ = nudge_ != Nudge::Idle ? nudge_phone_ : phone_;
     phone_track_ = phone_track();
+    if (was_track && !phone_track_ && !np_pend_ && !(player_ && player_->playing()) && np_.variant() &&
+        np_phase(phase_) && bt_scope() && !rx_leave_) {
+        rx_leave_ = true;
+        rx_view_ = was_view;
+    } else if (rx_leave_ && phone_track_ && phase_ == Phase::Np) {
+        rx_leave_ = false;
+    }
+    if (rx_leave_)
+        phone_view_ = rx_view_;
     vol_owed_ = vol_owed_ || phone_view_.title != was_view.title || phone_view_.name != was_view.name;
     if (was_track && phone_track_ && now - phone_start_at_ >= kHoldCapMs &&
         (phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
@@ -38111,7 +38155,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
         phone_start_at_ = now;
         saver_start(now, false);
     }
-    np_.set_phone_track(phone_track_);
+    np_.set_phone_track(phone_track_ || rx_leave_);
     bt_stall(now);
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
     if (over_ == Over::Guard && !exit_gated(guard_page_))
@@ -38195,6 +38239,8 @@ BtArtTarget App::art_target()
         art_handle_ = t.handle;
         return t;
     }
+    if (rx_leave_)
+        return t;
     art_handle_.clear();
     art_busy_ = false;
     if (art_.serial) {

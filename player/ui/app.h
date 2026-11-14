@@ -2282,6 +2282,8 @@ private:
     void flip_lapse(int64_t now);
     void flip_edge(const BtPhone& was, bool quiet, int64_t now);
     bool receiver_idle() const;
+    bool rx_leave_due() const;
+    void rx_leave(int64_t now);
     void show_saver(int64_t now, uint32_t seed);
     bool t16_staged(int64_t now) const;
     void draw_t16(int64_t now, Presenter& p);
@@ -4874,6 +4876,8 @@ private:
     BtPhone phone_, phone_view_, nudge_phone_;
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;
     int64_t flip_at_ = -1, phone_out_at_ = -1;
+    bool rx_leave_ = false;
+    BtPhone rx_view_;
     std::string toast_title_;
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;

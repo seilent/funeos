@@ -29,10 +29,15 @@ struct LinkLib {
 };
 
 struct LinkRow {
-    std::string name, key, mbid, artist, track_artist;
+    std::string name, key, mbid, artist, track_artist, album, album_key, album_artist;
     uint32_t count = 0;
     uint64_t first = 0;
-    bool has_first = false;
+    bool has_first = false, has_album = false;
+};
+
+struct LinkSection {
+    int letter = 0;
+    uint32_t rows = 0;
 };
 
 class LinkView {
@@ -42,6 +47,7 @@ public:
     void row(uint32_t i, LinkRow& out) const;
     uint32_t album_at(uint32_t i) const;
     std::vector<uint32_t> tracks() const;
+    bool sections(std::vector<LinkSection>& out) const;
 
 private:
     void group_row(const std::string& name, const std::string& key, const std::vector<uint32_t>& tracks,

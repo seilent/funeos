@@ -198,6 +198,7 @@ public:
     std::string line(int pivot) const;
     bool scanning() const { return scanning_; }
     int found() const { return found_; }
+    bool scan_shown() const;
     bool scan_stale(int64_t now) const;
     int64_t scan_wake() const;
     Rect update(Canvas& c, int64_t now);
@@ -356,7 +357,6 @@ private:
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];
     int pivot_ = 0;
-    bool scan_shown() const;
     struct FolderLevel {
         pos64 offset;
         uint64_t key;

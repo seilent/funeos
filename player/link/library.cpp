@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "../lib/artstore.h"
+#include "../lib/section.h"
 #include "../lib/tags.h"
 #include "proto.h"
 
@@ -185,6 +186,16 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         }
         total_ = (uint32_t)albums_.size();
         return 0;
+    case v::artistSongs:
+        if (parent.empty())
+            return proto::err::badValue;
+        item_ = link_artist_of(s, parent);
+        if (item_ == kNone)
+            return proto::err::staleRev;
+        for (uint32_t k = 0; k < s.artist(item_).count; k++)
+            tracks_.push_back(s.artist_track(s.artist(item_).first + k));
+        total_ = (uint32_t)tracks_.size();
+        return 0;
     case v::albumTracks: {
         uint64_t id;
         if (!link_parse_id(parent, id))
@@ -284,6 +295,14 @@ void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out)
     out.first = tr.id;
     out.has_first = true;
     out.track_artist = play_text(s.str(tr.artist));
+    if (tr.album < s.albums()) {
+        LinkRow a;
+        link_album_row(s, tr.album, a);
+        out.album = std::move(a.name);
+        out.album_key = std::move(a.key);
+        out.album_artist = std::move(a.artist);
+        out.has_album = true;
+    }
 }
 
 void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out)
@@ -416,6 +435,54 @@ void LinkView::row(uint32_t i, LinkRow& out) const
         link_track_row(s, tracks_[i], out);
         return;
     }
+}
+
+bool LinkView::sections(std::vector<LinkSection>& out) const
+{
+    out.clear();
+    if (!s_)
+        return true;
+    const Snapshot& s = *s_;
+    const FolderDir* d = view_ == v::folders && item_ != kNone ? &lib_->folders->dir(item_) : nullptr;
+    uint32_t n = d ? d->children : total_;
+    for (uint32_t i = 0; i < n; i++) {
+        int sec = 0;
+        switch (view_) {
+        case v::artists:
+            sec = s.artist(s.artist_order(i)).section;
+            break;
+        case v::albums:
+            sec = s.album(s.album_order(i)).section;
+            break;
+        case v::songs:
+            sec = s.track(s.song_order(i)).section;
+            break;
+        case v::searchArtists:
+            sec = s.artist(hits_->artists[i]).section;
+            break;
+        case v::searchAlbums:
+            sec = s.album(hits_->albums[i]).section;
+            break;
+        case v::searchSongs:
+            sec = s.track(hits_->songs[i]).section;
+            break;
+        case v::folders:
+            if (!d)
+                return true;
+            sec = lib_->folders->dir(d->child + i).section;
+            break;
+        default:
+            return true;
+        }
+        if (!out.empty() && out.back().letter == sec) {
+            out.back().rows++;
+            continue;
+        }
+        if (out.size() == (size_t)kSectionCount)
+            return false;
+        out.push_back({sec, 1});
+    }
+    return true;
 }
 
 std::vector<uint32_t> LinkView::tracks() const

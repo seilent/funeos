@@ -35924,8 +35924,10 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
                  : busy || card_status().empty()    ? c::busy
                                                     : c::error;
     }
-    s.output = phone ? proto::val::OUTPUT::phoneReceiver
-                             : bt_sending_ ? proto::val::OUTPUT::btHeadset : proto::val::OUTPUT::wired;
+    s.output = dac_held()    ? proto::val::OUTPUT::usbDac
+               : phone       ? proto::val::OUTPUT::phoneReceiver
+               : bt_sending_ ? proto::val::OUTPUT::btHeadset
+                             : proto::val::OUTPUT::wired;
     s.eq_out = eq_output();
     if (player_) {
         s.volume = player_->volume();
@@ -35979,12 +35981,14 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     return s;
 }
 
-LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc) const
+LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc,
+                        bool kinds) const
 {
     namespace t = proto::tag::STATE;
+    namespace o = proto::val::OUTPUT;
     int64_t now = at.mono;
     LinkSig s = link_sig(now, card_cause);
-    w.u8(t::source, (uint8_t)s.source).u8(t::output, (uint8_t)s.output);
+    w.u8(t::source, (uint8_t)s.source).u8(t::output, (uint8_t)(s.output == o::usbDac && !kinds ? o::wired : s.output));
     bool phone = s.source == proto::val::SOURCE::phone;
     if (phone) {
         w.u64(t::track, 0).str(t::title, s.title).str(t::artist, s.artist);

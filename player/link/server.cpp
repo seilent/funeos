@@ -16,6 +16,7 @@
 #include "../core/log.h"
 #include "../core/rand.h"
 #include "../lib/art.h"
+#include "../lib/section.h"
 #include "../lib/util.h"
 #if FD_NET
 #include "../svc/sinks.h"
@@ -334,7 +335,15 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         art_->card_stat();
     bool qp = qp_bit(p);
     uint32_t qrev = qp ? qp_rev() : 0;
-    bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_ || (qp && qrev != sent_qp_);
+    bool sect = sect_bit(p);
+    uint32_t found = 0;
+    int64_t scan = sect && app_.link_scan_found(found) ? (int64_t)found : -1;
+    bool scan_due = sect && ((scan < 0) != (sent_scan_ < 0) ||
+                             (scan != sent_scan_ && now - sent_scan_at_ >= proto::pushGateMs));
+    if (sect && scan >= 0 && scan != sent_scan_ && !scan_due &&
+        (next_at_ < 0 || sent_scan_at_ + proto::pushGateMs < next_at_))
+        next_at_ = sent_scan_at_ + proto::pushGateMs;
+    bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_ || (qp && qrev != sent_qp_) || scan_due;
     if (!due && sig.playing)
         due = (!quiet() && now - sent_at_ >= proto::stateIntervalMs) || (moved && drifted(sig.position, now));
     if (!due && !sig.playing && sent_.position != sig.position)
@@ -343,7 +352,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         return false;
     LinkTime at = clock_();
     LinkWriter w;
-    LinkSig s = app_.link_state(w, rev, at, card_cause(), svc_open(p));
+    LinkSig s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p));
     if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
         w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
     if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
@@ -361,6 +370,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         w.u32(proto::tag::STATE::qpRev, qrev);
     if (sig.img_hold && p.phone && p.s->app_bit(proto::feature::phoneFiles))
         w.flag(proto::tag::STATE::imgHold, true);
+    if (scan >= 0)
+        w.u32(proto::tag::STATE::scanFound, (uint32_t)scan);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -379,6 +390,10 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     sent_rev_ = rev;
     if (qp)
         sent_qp_ = qrev;
+    if (sect && scan != sent_scan_) {
+        sent_scan_ = scan;
+        sent_scan_at_ = now;
+    }
     sent_at_ = now;
     if constexpr (board::kLpaSleep)
         sent_off_ = seen_off_ = at.boot - at.mono;
@@ -423,6 +438,7 @@ void LinkServer::poll(int64_t now)
         art_->card_stat();
     }
     del_poll(now);
+    pl_poll(now);
     bind_poll(now);
     scrob_poll(now);
     for (auto& p : peers_) {
@@ -438,6 +454,7 @@ void LinkServer::poll(int64_t now)
                 next_at_ = now;
         }
     }
+    pl_poll(now);
     answers(now);
     pull_poll(now);
     for (auto it = peers_.begin(); it != peers_.end();) {
@@ -1376,6 +1393,13 @@ bool list_view(uint8_t view)
     return view == proto::val::VIEW::playlists || view == proto::val::VIEW::favorites;
 }
 
+bool edit_view(uint8_t view, const std::string& parent)
+{
+    namespace v = proto::val::VIEW;
+    return view == v::artistAlbums || view == v::artistSongs || view == v::albumTracks ||
+           ((view == v::folders || view == v::genres) && !parent.empty());
+}
+
 }
 
 bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
@@ -1388,6 +1412,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
                        : c.type == m::LIB_DELETE ? "LIB_DELETE"
                        : c.type == m::QP_GET     ? "QP_GET"
                        : c.type == m::QP_PIN     ? "QP_PIN"
+                       : c.type == m::PL_EDIT    ? "PL_EDIT"
+                       : c.type == m::TRACK_INFO ? "TRACK_INFO"
                                                  : nullptr;
     if (!name)
         return false;
@@ -1399,11 +1425,16 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         return true;
     }
     bool qp = c.type == m::QP_GET || c.type == m::QP_PIN;
-    bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN ||
+    bool pl = c.type == m::PL_EDIT, info = c.type == m::TRACK_INFO;
+    bool drop = pl && c.body.has("op") && c.body.u("op") == proto::val::PL_OP::drop;
+    bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN || pl ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
     LinkResult r,
         token = c.type == m::LIB_DELETE && !p.refused ? bind_check(p, c, "LIB_DELETE", p.token_said_del) : LinkResult();
-    if (qp && !qp_bit(p))
+    if (drop && !p.refused && pl_bit(p))
+        token = lib_delete_bit(p) ? bind_check(p, c, "PL_EDIT", p.token_said_pl)
+                                  : LinkResult(proto::err::refused, "not allowed");
+    if ((qp && !qp_bit(p)) || (pl && !pl_bit(p)) || (info && !info_bit(p)))
         r = LinkResult(proto::err::unknown);
     else if (p.refused)
         r = LinkResult(proto::err::refused);
@@ -1419,6 +1450,10 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = LinkResult(qp_get(p, c, now));
     else if (c.type == m::QP_PIN)
         r = qp_pin(p, c, now);
+    else if (pl)
+        r = pl_edit(p, c, now);
+    else if (info)
+        r = track_info(p, c, now);
     else if (c.type == m::LIB_DELETE)
         r = lib_delete(p, c);
     else if (c.type == m::PLAY)
@@ -1456,8 +1491,10 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     return true;
 }
 
-uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin)
+uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
+                           bool edit)
 {
+    namespace v = proto::val::VIEW;
     origin.clear();
     LinkLib lib = app_.link_lib();
     if (!lib.snap)
@@ -1477,13 +1514,17 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
     if (!c.body.has("view"))
         return proto::err::badValue;
     uint8_t view = (uint8_t)c.body.u("view");
+    std::string parent = c.body.str("parent");
+    if (view == v::artistSongs && !songs)
+        return proto::err::badValue;
+    if (edit && !edit_view(view, parent))
+        return proto::err::badValue;
     if (uint8_t e = rev_code(c.body, list_view(view), true))
         return e;
-    LinkView v;
-    std::string parent = c.body.str("parent");
-    if (uint8_t e = v.open(lib, view, parent))
+    LinkView lv;
+    if (uint8_t e = lv.open(lib, view, parent))
         return e;
-    tracks = v.tracks();
+    tracks = lv.tracks();
     if (view == proto::val::VIEW::favorites)
         origin = kFavoritesFile;
     else if (view == proto::val::VIEW::playlists)
@@ -1500,7 +1541,7 @@ LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
     std::string origin;
     bool from = c.body.has("track") || c.body.has("view");
     if (from)
-        if (uint8_t e = source(c, tracks, origin))
+        if (uint8_t e = source(c, tracks, origin, songs_bit(p)))
             return LinkResult(e);
     uint32_t added = 0;
     LinkResult r = app_.link_queue(c, from ? &tracks : nullptr, added, now, origin);
@@ -1515,16 +1556,21 @@ LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
 }
 
 bool LinkServer::pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at,
-                       uint32_t end, uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now)
+                       uint32_t end, uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now,
+                       uint8_t first_tag, const std::vector<LinkWriter>* first_recs)
 {
     const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
     const size_t fixed = head.size() + 3 * proto::tlvHeaderBytes + 9;
+    size_t extra = 0;
+    if (first_recs)
+        for (const LinkWriter& w : *first_recs)
+            extra += proto::tlvHeaderBytes + w.size();
     bool first = true;
     do {
         if (!first && p.s->queued() > kLinkQueueBytes / 2)
             return true;
         std::vector<LinkWriter> recs;
-        size_t used = fixed;
+        size_t used = fixed + (first ? extra : 0);
         while (at + recs.size() < end) {
             LinkWriter w;
             rec(at + (uint32_t)recs.size(), w);
@@ -1538,6 +1584,9 @@ bool LinkServer::pages(Peer& p, uint8_t type, const LinkWriter& head, const uint
             return false;
         uint32_t n = (uint32_t)recs.size();
         LinkWriter body = head;
+        if (first && first_recs)
+            for (const LinkWriter& w : *first_recs)
+                body.rec(first_tag, w);
         body.u32(tags[0], at).u32(tags[1], total).flag(tags[2], at + n < total);
         for (const LinkWriter& w : recs)
             body.rec(tags[3], w);
@@ -1556,6 +1605,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     if (!c.body.has("view"))
         return proto::err::badValue;
     uint8_t view = (uint8_t)c.body.u("view");
+    if (view == proto::val::VIEW::artistSongs && !songs_bit(p))
+        return proto::err::badValue;
     if (uint8_t e = rev_code(c.body, list_view(view), false))
         return e;
     uint32_t rev = lib_rev();
@@ -1574,9 +1625,27 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     LinkWriter head;
     head.u32(t::libRev, rev).u8(t::view, view).str(t::parent, parent).u32(t::snapRev, snap_rev_);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::row};
+    std::vector<LinkWriter> sects;
+    namespace vw = proto::val::VIEW;
+    bool sectioned = view == vw::artists || view == vw::albums || view == vw::songs || view == vw::folders ||
+                     view == vw::searchArtists || view == vw::searchAlbums || view == vw::searchSongs;
+    std::vector<LinkSection> runs;
+    if (sect_bit(p) && offset == 0 && sectioned && v.total() > 0) {
+        if (!v.sections(runs))
+            log_info("funeos: companion LIB view %u has more than %d sections, none sent\n", view, kSectionCount);
+        else
+            for (const LinkSection& s : runs) {
+                LinkWriter w;
+                w.str(proto::tag::LibSection::letter, section_letter(s.letter))
+                    .u32(proto::tag::LibSection::rows, s.rows);
+                sects.push_back(std::move(w));
+            }
+    }
     LinkRow row;
     uint32_t at = (uint32_t)offset;
     bool artists = track_artist(p);
+    bool albums = songs_bit(p) && view != proto::val::VIEW::albumTracks;
+    bool lists = pl_bit(p) && view == proto::val::VIEW::playlists && parent.empty();
     bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
     if (del) {
         std::vector<uint32_t> albums;
@@ -1600,7 +1669,16 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.str(r::artist, row.track_artist);
         if (del && v.album_at(i) != kNone && !lib.album_deletable(v.album_at(i)))
             w.flag(r::noDelete, true);
-    }, now);
+        if (albums && row.has_album) {
+            if (row.album.size() <= kPlayTextMax)
+                w.str(r::album, row.album);
+            w.str(r::albumKey, row.album_key);
+            if (row.album_artist.size() <= kPlayTextMax)
+                w.str(r::albumArtist, row.album_artist);
+        }
+        if (lists && writable_list(row.key))
+            w.flag(r::writable, true);
+    }, now, t::section, sects.empty() ? nullptr : &sects);
     log_info("funeos: companion LIB view %u parent '%s' rows %u to %u of %u\n", view, parent.c_str(),
              (unsigned)offset, at, v.total());
     if (!ok)
@@ -1745,6 +1823,168 @@ void LinkServer::del_poll(int64_t now)
     del_wait_ = false;
 }
 
+LinkResult LinkServer::pl_edit(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace o = proto::val::PL_OP;
+    const LinkBody& b = c.body;
+    if (!b.has("op"))
+        return LinkResult(proto::err::badValue);
+    uint64_t op = b.u("op");
+    bool src = b.has("source"), fav = b.u("favorites") != 0, track = b.has("track"), view = b.has("view");
+    bool one = (src && !fav) || (!src && fav);
+    bool rows = b.has("row") && b.all("track").size() == 1 && !view && b.has("libRev");
+    bool shape = (op == o::add && one && (track || view) && !(track && view)) ||
+                 (op == o::create && !src && !fav && (track || view) && !(track && view)) ||
+                 (op == o::remove && one && rows) ||
+                 (op == o::move && one && rows && (b.i("step") == -1 || b.i("step") == 1)) ||
+                 (op == o::drop && src && !fav && b.has("libRev") && b.has("bootId"));
+    if (!shape)
+        return LinkResult(proto::err::badValue);
+    if (op == o::drop && b.u("bootId") != hello_.boot_id)
+        return LinkResult(proto::err::staleRev, "library changed");
+    if (!app_.link_library())
+        return LinkResult(proto::err::noLibrary);
+    if (pl_wait_)
+        return LinkResult(proto::err::busy, "edit waiting");
+    pl_ = PlEditReq();
+    pl_.gen = p.gen;
+    pl_.op = (uint8_t)op;
+    pl_.source = b.str("source");
+    pl_.favorites = fav;
+    pl_.row = (uint32_t)b.u("row");
+    pl_.step = (int)b.i("step");
+    pl_.track = b.u("track");
+    pl_.lib = (uint32_t)b.u("libRev");
+    pl_.snap = snap_rev();
+    pl_.at = now;
+    if (op == o::add || op == o::create)
+        for (const LinkField& f : b.fields)
+            if (f.def && std::string_view(f.def->field) != "bindToken")
+                pl_.songs.fields.push_back(f);
+    pl_.c = c;
+    pl_.c.body = LinkBody();
+    pl_wait_ = true;
+    c.deferred = true;
+    return LinkResult(kReplied);
+}
+
+void LinkServer::pl_poll(int64_t now)
+{
+    if (!pl_wait_)
+        return;
+    Peer* p = peer(pl_.gen);
+    if (!p || !p->s->open() || p->refused) {
+        log_info("funeos: companion PL_EDIT seq %u, %s\n", pl_.c.seq, p && p->refused ? "refused" : "session gone");
+        pl_ = PlEditReq();
+        pl_wait_ = false;
+        return;
+    }
+    int64_t by = pl_.at + kPlEditWaitMs;
+    if (now < by && !app_.link_at_rest()) {
+        if (next_at_ < 0 || by < next_at_)
+            next_at_ = by;
+        return;
+    }
+    PlEditReq q = std::move(pl_);
+    pl_ = PlEditReq();
+    pl_wait_ = false;
+    int64_t t0 = clock_ms(CLOCK_MONOTONIC);
+    LinkWriter w;
+    LinkResult r = pl_run(*p, q, w, now);
+    const char* text = r.text ? r.text : err_text(r.code);
+    log_info("funeos: companion PL_EDIT seq %u, %s\n", q.c.seq, r.code ? text : "ok");
+    log_info("funeos: companion PL_EDIT op %u %s, wait %lld ms, run %lld ms\n", q.op,
+             q.favorites ? "favorites" : q.source.empty() ? "new list" : "playlist", (long long)(now - q.at),
+             (long long)(clock_ms(CLOCK_MONOTONIC) - t0));
+    if (!r.code)
+        p->s->reply(q.c, w, now);
+    else if (r.text == kCardUnavailable)
+        fail_card(*p, q.c, now);
+    else
+        p->s->fail(q.c, r.code, text, now);
+    tick(*p, now);
+}
+
+LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
+{
+    namespace o = proto::val::PL_OP;
+    namespace t = proto::tag::PL_EDIT_reply;
+    if (card_cause())
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    app_.link_lists_current(now);
+    if (q.favorites)
+        if (LinkResult r = app_.link_favs_ready(); r.code)
+            return r;
+    bool add = q.op == o::add || q.op == o::create;
+    if (!add && q.lib != lib_rev())
+        return LinkResult(proto::err::staleRev);
+    LinkListEdit e;
+    e.op = q.op;
+    e.source = q.source;
+    e.favorites = q.favorites;
+    e.row = q.row;
+    e.step = q.step;
+    if (add) {
+        if (!q.songs.has("track") && !edit_view((uint8_t)q.songs.u("view"), q.songs.str("parent")))
+            return LinkResult(proto::err::badValue);
+        if (snap_rev() != q.snap)
+            return LinkResult(proto::err::staleRev);
+        LinkCommand sc;
+        sc.body = q.songs;
+        std::string origin;
+        if (uint8_t err = source(sc, e.tracks, origin, songs_bit(p), true))
+            return LinkResult(err);
+        if (e.tracks.empty())
+            return LinkResult(proto::err::badValue);
+    }
+    if (!q.favorites && q.op != o::create) {
+        std::shared_ptr<const PlaylistSet> l = app_.link_lists();
+        std::shared_ptr<const Snapshot> s = app_.link_library();
+        bool shown = l && s && l->stamp == s->head().paths_stamp &&
+                     std::any_of(l->lists.begin(), l->lists.end(), [&](const Playlist& x) { return x.source == q.source; });
+        if (!shown)
+            return LinkResult(proto::err::staleRev);
+        if (!writable_list(q.source))
+            return LinkResult(proto::err::refused);
+    }
+    if (!add) {
+        std::shared_ptr<const Snapshot> s = app_.link_library();
+        e.track = s ? link_tracks(*s, {q.track})[0] : kNone;
+    }
+    if (LinkResult r = app_.link_list_edit(e, now); r.code)
+        return r;
+    if (add)
+        w.u32(t::added, e.added).str(t::name, e.name);
+    if (q.op == o::create)
+        w.str(t::source, e.made);
+    if (q.op == o::move)
+        w.u32(t::row, e.to);
+    w.u32(t::libRev, lib_rev());
+    return LinkResult();
+}
+
+LinkResult LinkServer::track_info(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::TRACK_INFO_reply;
+    if (!c.body.has("track"))
+        return LinkResult(proto::err::badValue);
+    std::vector<std::string> lines;
+    uint32_t row = UINT32_MAX;
+    if (uint8_t e = app_.link_track_info(c.body.u("track"), lines, row))
+        return LinkResult(e);
+    uint32_t snap = snap_rev();
+    log_info("funeos: companion TRACK_INFO snapRev %lld of %u, %zu lines\n",
+             c.body.has("snapRev") ? (long long)c.body.u("snapRev") : -1ll, snap, lines.size());
+    LinkWriter w;
+    for (const std::string& l : lines)
+        w.str(t::line, l);
+    if (row != UINT32_MAX)
+        w.u32(t::pathRow, row);
+    w.u32(t::snapRev, snap);
+    p.s->reply(c, w, now);
+    return LinkResult(kReplied);
+}
+
 void LinkServer::bind_issue(LinkHello& reply, uint64_t app_features)
 {
     namespace f = proto::feature;
@@ -1844,7 +2084,7 @@ LinkResult LinkServer::play(const Peer& p, const LinkCommand& c, int64_t now)
     }
     std::vector<uint32_t> tracks;
     std::string origin;
-    if (uint8_t e = source(c, tracks, origin))
+    if (uint8_t e = source(c, tracks, origin, songs_bit(p)))
         return LinkResult(e);
     uint64_t start = c.body.u("start");
     if (tracks.empty() || start >= tracks.size())
@@ -2134,7 +2374,9 @@ uint64_t link_features(bool art)
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
-                 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay;
+                 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay |
+                 1ull << f::outputKinds | 1ull << f::libSections | 1ull << f::playlistEdit | 1ull << f::trackInfo |
+                 1ull << f::artistSongs;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (art)

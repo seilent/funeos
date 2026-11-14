@@ -461,6 +461,14 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
     return true;
 }
 
+bool App::link_scan_found(uint32_t& found) const
+{
+    if (!hub_.scan_shown())
+        return false;
+    found = (uint32_t)std::max(hub_.found(), 0);
+    return true;
+}
+
 void App::link_lists_current(int64_t now)
 {
     if (pled_.rev() != pled_rev_)

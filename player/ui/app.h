@@ -424,7 +424,8 @@ public:
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
-    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc) const;
+    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc,
+                       bool kinds) const;
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::shared_ptr<const Snapshot> link_library() const;
     LinkQpSig link_qp_sig() const;
@@ -462,6 +463,7 @@ public:
     void link_queue_served(uint32_t from, uint32_t to);
     LinkResult link_action(const LinkCommand& c, int64_t now);
     bool link_at_rest() const;
+    bool link_scan_found(uint32_t& found) const;
     void link_lists_current(int64_t now);
     LinkResult link_favs_ready();
     LinkResult link_list_edit(LinkListEdit& e, int64_t now);

@@ -35,6 +35,7 @@ constexpr int64_t kScrobPhoneGraceMs = 120000;
 constexpr int64_t kLinkPageWaitMs = 5000;
 constexpr size_t kQpPinMax = 4096;
 constexpr size_t kLinkInfoLineMax = 4096;
+constexpr int64_t kPlEditWaitMs = 1000;
 
 class App;
 class ArtService;
@@ -212,7 +213,8 @@ private:
         std::unique_ptr<LinkSession> s;
         std::string device;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false, phone = false, token_said_del = false, token_said_scrob = false;
+        bool refused = false, hello = false, upd = false, phone = false, token_said_del = false, token_said_scrob = false,
+             token_said_pl = false;
         int64_t hello_at = -1;
         int fd = -1, events = -1;
         PhoneStage stage;
@@ -323,6 +325,26 @@ private:
     {
         return feature(proto::feature::quickplay) && p.s->app_bit(proto::feature::quickplay);
     }
+    bool pl_bit(const Peer& p) const
+    {
+        return feature(proto::feature::playlistEdit) && p.s->app_bit(proto::feature::playlistEdit);
+    }
+    bool info_bit(const Peer& p) const
+    {
+        return feature(proto::feature::trackInfo) && p.s->app_bit(proto::feature::trackInfo);
+    }
+    bool songs_bit(const Peer& p) const
+    {
+        return feature(proto::feature::artistSongs) && p.s->app_bit(proto::feature::artistSongs);
+    }
+    bool sect_bit(const Peer& p) const
+    {
+        return feature(proto::feature::libSections) && p.s->app_bit(proto::feature::libSections);
+    }
+    bool kinds_bit(const Peer& p) const
+    {
+        return feature(proto::feature::outputKinds) && p.s->app_bit(proto::feature::outputKinds);
+    }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult qp_pin(Peer& p, const LinkCommand& c, int64_t now);
@@ -340,23 +362,40 @@ private:
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult lib_delete(Peer& p, LinkCommand& c);
     void del_poll(int64_t now);
+    LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
+    void pl_poll(int64_t now);
+    LinkResult track_info(Peer& p, const LinkCommand& c, int64_t now);
     void bind_issue(LinkHello& reply, uint64_t app_features);
     void card_hello(LinkHello& reply, uint64_t app_features);
     LinkResult bind_check(Peer& p, const LinkCommand& c, const char* name, bool& said);
     void bind_ask(Peer& p, LinkCommand& c, int64_t now);
     void bind_poll(int64_t now);
     LinkResult play(const Peer& p, const LinkCommand& c, int64_t now);
-    uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin);
+    uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
+                   bool edit = false);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
-               uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);
+               uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now,
+               uint8_t first_tag = 0, const std::vector<LinkWriter>* first = nullptr);
 
     struct DelWait {
         uint32_t gen = 0;
         uint64_t token = 0;
         LinkCommand c;
     };
+    struct PlEditReq {
+        uint32_t gen = 0, row = 0, lib = 0, snap = 0;
+        uint8_t op = 0;
+        int step = 0;
+        bool favorites = false;
+        uint64_t track = 0;
+        int64_t at = 0;
+        std::string source;
+        LinkBody songs;
+        LinkCommand c;
+    };
+    LinkResult pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now);
     struct Pending {
         uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, rev = 0;
         bool has_have = false;
@@ -486,6 +525,9 @@ private:
     std::vector<uint32_t> svc_touched_;
     DelWait del_;
     bool del_wait_ = false;
+    PlEditReq pl_;
+    bool pl_wait_ = false;
+    int64_t sent_scan_ = -1, sent_scan_at_ = -1;
     uint32_t bind_gen_ = 0;
     LinkCommand bind_c_;
     LinkScrob* scrob_ = nullptr;

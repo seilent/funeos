@@ -9664,6 +9664,7 @@ int main(int argc, char** argv)
     if (sys) {
         sys->set_charge_limit(prefs.get().charge_limit);
         sys->set_charge_speed(prefs.get().charge_speed);
+        sys->set_usb_start(prefs.get().usb_mode);
         sys->start(now_ns() / 1000000);
         if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab)
             if (env("FUNEOS_DATA_MODE", "normal") != "normal")

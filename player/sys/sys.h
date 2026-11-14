@@ -131,6 +131,11 @@ public:
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
     void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }
     bool set_usb_mode(UsbMode m, bool user = true);
+    void set_usb_start(UsbMode m)
+    {
+        usb_start_ = m;
+        usb_start_set_ = true;
+    }
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
     bool leave_storage(UsbLeave why);
     void retry()
@@ -245,6 +250,8 @@ private:
     int64_t next_ = 0, check_at_ = 0;
     int polls_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
+    UsbMode usb_start_ = UsbMode::Storage;
+    bool usb_start_set_ = false;
     std::string upt_root_, upt_path_, hold_path_;
     bool hold_ = false;
     UptChecker upt_;

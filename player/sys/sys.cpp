@@ -95,6 +95,8 @@ void Sys::start(int64_t now)
             update_note(UpdateNote::Result, ("result " + word).c_str(), info);
         }
     }
+    if (board::kGadget == board::Gadget::Configfs && usb_start_set_)
+        usb_.preset(usb_start_);
     tick(now);
 }
 

@@ -54,6 +54,7 @@ public:
     UsbMode pick() const { return row_ == UsbMode::Storage && ask_ ? UsbMode::Prompt : row_; }
     bool dock_file() const { return dock_file_; }
     bool set_row(UsbMode m, bool user = true, bool ask = false);
+    void preset(UsbMode m);
     bool offered() const;
     bool dialog() const { return dialog_; }
     std::string answer() const;

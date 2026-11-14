@@ -618,6 +618,16 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
     return true;
 }
 
+void Usb::preset(UsbMode m)
+{
+    UsbMode r = m == UsbMode::Prompt ? UsbMode::Storage : m;
+    if (r != UsbMode::Storage && sd_.state() == SdState::Exported)
+        return;
+    row_ = board::kUsbCleared && (r != UsbMode::Audio || board::kUsbDac) ? r : UsbMode::Dock;
+    ask_ = m == UsbMode::Prompt;
+    row_set_ = true;
+}
+
 bool Usb::leave(UsbLeave why)
 {
     if (sd_.state() == SdState::Exported && !sd_.unexport(why != UsbLeave::PowerOff, false))

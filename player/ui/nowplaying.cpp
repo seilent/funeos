@@ -3013,6 +3013,11 @@ bool NowPlaying::at_rest(int64_t now) const
            !drag_.live && drag_.d == 0 && !slide_held(now) && !backdrop_fading(now) && !title_glow_.moving(now);
 }
 
+bool NowPlaying::interacting(int64_t now) const
+{
+    return pressing(now) || title_glow_.moving(now) || slide_busy() || drag_.live || drag_.d != 0 || slide_held(now);
+}
+
 void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
 {
     Scope scope(Fit::Kept, "np");

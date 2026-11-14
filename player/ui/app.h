@@ -1381,6 +1381,7 @@ public:
     bool shot_chrome_lag() const { return chrome_lag(); }
     uint32_t shot_ahead_hud() const { return ahead_hud_; }
     uint32_t shot_ahead_page() const { return ahead_page_; }
+    uint32_t shot_ahead_np() const { return ahead_np_; }
     bool shot_chrome_ready() const { return chrome_ready(); }
     std::string shot_chrome_rest() const;
     int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
@@ -4001,7 +4002,7 @@ private:
     int64_t np_band_bytes_ = 0;
     uint32_t np_band_sent_ = 0;
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
-    uint32_t ahead_hud_ = 0, ahead_page_ = 0;
+    uint32_t ahead_hud_ = 0, ahead_page_ = 0, ahead_np_ = 0;
     GlPanUps pan_ups_;
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;

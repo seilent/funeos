@@ -245,6 +245,7 @@ public:
     enum class OpsMode : uint8_t { Shown, Covered };
     void step(int64_t now);
     bool at_rest(int64_t now) const;
+    bool interacting(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
     uint32_t rest_bd_ver() const { return rest_bd_ver_; }

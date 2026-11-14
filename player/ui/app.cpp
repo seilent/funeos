@@ -3780,7 +3780,8 @@ void App::gpu_ahead(Presenter& p)
             backend_.masters_ahead(np_rest_src_, rest);
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
-            int64_t allow = np_.at_rest(now_) && !touch_held() ? rest : -1;
+            int64_t allow = !touch_held() && !np_.interacting(now_) ? rest : -1;
+            ahead_np_++;
             backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
                                  rest, allow);
             backend_.take_scratch_ns(pn, cn);

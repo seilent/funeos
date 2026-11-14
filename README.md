@@ -79,7 +79,8 @@ Captured on the Sony NW-A105.
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1, HiBy R1, Sony NW-A105). When the player connects the phone it uses the codec set in Bluetooth > Settings > Codec, else the best one the phone has. A phone that connects on its own keeps its codec
 - The Bluetooth page connects the last used phone. Some phones stop a stream the player starts; the player then waits for the phone to connect. A stream the player starts runs at 48 kHz or lower
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Bluetooth > Settings > Bluetooth
-- Headphones and cars pair from Bluetooth > Headphones > Search, or from their own screen while Bluetooth > Pairing or Settings > System > Pair phone app is open
+- A device that both sends and takes audio, like a Linux handheld, is under Bluetooth > Phone and Bluetooth > Headphones. A pick under one switches to that role
+- Headphones and cars pair from Bluetooth > Headphones > Search, or from their own screen while Bluetooth > Pairing or Settings > System > Pair phone app is open. A car that also sends audio, paired while Bluetooth > Pairing is open, is a phone
 - Plugged in headphones take over from a Bluetooth headset and turn Bluetooth off, or the last plugged or connected plays, or the headset stays. Settings > Output > Priority
 - The TempoTec V1 has no headphone detect: Jack plays on the jack, Bluetooth on a connected headset. A headset picked on the Bluetooth page stays the output under Jack until the jack or another headset is picked
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ

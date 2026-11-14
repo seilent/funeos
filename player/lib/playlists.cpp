@@ -166,6 +166,11 @@ private:
     std::unordered_map<std::string, std::vector<size_t>> base_;
 };
 
+bool own_list(const std::string& source)
+{
+    return ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(dir_of(source)) == m3u_fold(dir_of(kFavoritesFile));
+}
+
 }
 
 bool is_playlist(const char* name) { return ends_with_ci(name, ".m3u") || ends_with_ci(name, ".m3u8"); }
@@ -212,7 +217,8 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
     PathsReader r;
     PathRec rec;
     uint32_t off;
-    if (!files.empty() && r.open(data_dir + "/" + kPathsFile, s.head().paths_stamp))
+    bool paths = !files.empty() && r.open(data_dir + "/" + kPathsFile, s.head().paths_stamp);
+    if (paths)
         while (r.next(rec, off)) {
             auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
             if (it == at.end() || it->first != off || s.track(it->second).id != rec.id)
@@ -280,9 +286,15 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             if (k == kNone || !add(k, e.cue))
                 pl.skipped++;
         }
-        if (pl.skipped)
+        if (paths && pl.tracks.empty() && !own_list(pl.source))
+            log_info("funeos: playlist %s: hidden, %u entries not in the library\n", pl.name.c_str(), pl.skipped);
+        else if (pl.skipped)
             log_info("funeos: playlist %s: %u entries not in the library\n", pl.name.c_str(), pl.skipped);
     }
+    if (paths)
+        set.lists.erase(std::remove_if(set.lists.begin(), set.lists.end(),
+                                       [](const Playlist& pl) { return pl.tracks.empty() && !own_list(pl.source); }),
+                        set.lists.end());
     std::sort(set.lists.begin(), set.lists.end(), [](const Playlist& x, const Playlist& y) {
         std::string a = m3u_fold(x.name), b = m3u_fold(y.name);
         return a != b ? a < b : x.source < y.source;

@@ -2421,6 +2421,16 @@ alb_rel() {
     echo "$1 asked +$((dq - pa)) written +$((um - pa)) ms from the down" >> "$R/album/times"
 }
 
+alb_tick() {
+    upms
+    if [ $((um - pa)) -gt 130 ]; then
+        say "WALK_ALBUM $1 skipped: +$((um - pa)) ms from the down, a dump there would hold the up past +300 ms"
+        return 0
+    fi
+    alb_dump "$1"
+    alb_rel "$1"
+}
+
 alb_press() {
     start_at "$2" "$3"
     tdown=1
@@ -2430,20 +2440,27 @@ alb_press() {
     alb_dump "$1-down"
     alb_rel "$1-down"
     nap 33
-    alb_dump "$1-tick2"
-    alb_rel "$1-tick2"
+    alb_tick "$1-tick2"
     nap 33
-    alb_dump "$1-tick4"
-    alb_rel "$1-tick4"
+    alb_tick "$1-tick4"
     upms
     [ $((pa + 300 - um)) -gt 0 ] && nap "$((pa + 300 - um))"
     printf "$GU" >&3
     tdown=0
+    upms
+    pu=$((um - pa))
+    echo "$1 up +$pu ms from the down" >> "$R/album/times"
     alb_dump "$1-up"
     alb_rel "$1-up"
     echo "$1 down $pa" >> "$R/album/times"
     nap "$((${WALK_SETTLE_MS:-2000}))"
     stnow
+    case " $st " in
+    *" overlay sheet "*)
+        say "WALK_STOP alb-$1-after: the sheet opened, the up came +$pu ms after the down, a hold"
+        exit 4
+        ;;
+    esac
     wp=album
     case " $st " in *" page nowplaying "*) wp=nowplaying ;; esac
     shot "alb-$1-after" "$wp"

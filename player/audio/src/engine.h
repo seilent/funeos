@@ -31,6 +31,7 @@ constexpr int kSafeVolume = 120;
 constexpr int kMaxVolume = 255;
 constexpr int kFullScaleHigh = 3;
 constexpr int kOutputPort = fd::board::kOutputPortPcm;
+constexpr double kFadeMs = 30;
 
 inline void balance_raw(int raw, int half_db, int& left, int& right)
 {
@@ -252,7 +253,7 @@ struct QueueEntry {
 };
 
 struct DecodeCmd {
-    enum Type : uint8_t { Play, Edit, Seek, Extend, Hold, Reopen, Live, LiveEnd } type;
+    enum Type : uint8_t { Play, Edit, Seek, Extend, Hold, Reopen, Live, LiveEnd, Quiet } type;
     std::vector<QueueEntry>* queue;
     std::vector<uint32_t>* keys;
     uint32_t index;
@@ -279,13 +280,14 @@ enum class EngineThread : uint8_t { Output, Decode, Mixer };
 enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall } type;
+    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
     int value;
     uint32_t order = 0;
     LiveParams live{};
+    bool unquiet = false;
 };
 
 enum DropValue : int { DropTrack = 1, DropKeep = 2 };
@@ -335,6 +337,7 @@ public:
     void pause();
     void resume();
     void hold_output(bool on, Hold who);
+    void quiet();
     void set_volume(int value, bool known);
     void set_dac_cap(int value);
     void set_filter(int value);

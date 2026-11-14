@@ -476,6 +476,8 @@ public:
     BackdropProgram test_program(int64_t now) const { return backdrop_program(backdrop(now)); }
     const Image* backdrop_old() const { return bd_prev_.get(); }
     const Image* shot_mix() const { return mix_.get(); }
+    std::string shot_ticks_left(int64_t now) const { return ticks_at(now).left; }
+    int shot_ticks_fill(int64_t now) const { return ticks_at(now).fill; }
 #ifndef FD_ALSA
     void shot_land_next() { land_next_ = true; }
 #endif

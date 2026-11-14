@@ -158,6 +158,7 @@ constexpr const char* kSignOutNotDone = "sign out not done";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
 constexpr int64_t kNpStartBound = 336;
+constexpr int64_t kStartPostponeSlackMs = 100;
 constexpr int64_t kArtHoldMs = 587;
 constexpr int64_t kAheadReadMs = 1000;
 constexpr int64_t kSaverGroundLeadMs = 500;
@@ -294,6 +295,7 @@ public:
     void drain(int64_t now);
     void frame(int64_t now, Presenter& p, int64_t motion = -1);
     void set_presenter(Presenter* p) { pres_ = p; }
+    void pan_done(uint32_t seq) { pan_seq_ = seq; }
     void set_snap_check(bool on) { snap_check_ = on; }
     void set_step_clock(bool on);
     void set_step_flag(bool on)
@@ -368,6 +370,8 @@ public:
     bool warptally() const { return warptally_; }
     void set_calm(bool on) { calm_ = on; }
     bool calm() const { return calm_; }
+    void set_postpone(bool on) { postpone_ = on; }
+    bool postpone() const { return postpone_; }
     void set_mem_probe(std::function<long()> f) { mem_probe_ = std::move(f); }
     long gate_room() const;
     struct HudSrc : FrameSources {
@@ -2282,6 +2286,9 @@ private:
     void playing_rows();
     bool np_commit_due(int64_t now) const;
     int64_t calm_until(int64_t at) const;
+    bool postpone_now() const;
+    int64_t period_ms() const { return (period_ns_ + 999999) / 1000000; }
+    bool post_shown() const { return pres_ && pres_->pan_records() && int32_t(pan_seq_ - post_seq_) >= 0; }
     void np_bind_tick(int64_t now);
     bool np_ready() const;
     void np_cut();
@@ -3723,7 +3730,7 @@ private:
     };
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
-    bool movecheck_ = false, warptally_ = false, calm_ = true;
+    bool movecheck_ = false, warptally_ = false, calm_ = true, postpone_ = true;
     uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
     int np_setup_ = 0;
     Rect np_marked_;
@@ -4549,6 +4556,8 @@ private:
     std::vector<uint8_t> np_pre_;
     int64_t np_pre_at_ = -1;
     uint32_t np_gen_ = 0;
+    int64_t post_end_ = -1;
+    uint32_t post_seq_ = 0, pan_seq_ = 0;
     int64_t np_up_ = -1, np_up_us_ = -1, frame_cost_ = -1, np_bind_at_ = -1, np_text_at_ = -1, guard_at_ = -1,
             np_guard_ms_ = 0;
     std::string play_src_;

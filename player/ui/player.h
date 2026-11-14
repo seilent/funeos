@@ -152,11 +152,17 @@ public:
     int start_max() const;
     int start_up_commit() const { return start_up_[0]; }
     int start_up_sample() const { return start_up_[1]; }
-    void start_from(int64_t up_us, int64_t calm_until = 0)
+    int start_held() const { return start_up_[2]; }
+    void start_from(int64_t up_us, int64_t calm_until = 0, bool postpone = false)
     {
         start_up_us_ = up_us;
         start_calm_ = calm_until;
+        start_post_ = postpone;
     }
+    bool postponed() const { return eng_ && session_.postponed(); }
+    Commit start_release(int64_t calm_until, const char* why);
+    void start_drop(const char* why, bool stop = false);
+    bool take_refused() { return std::exchange(post_refused_, false); }
     int64_t start_calm() const { return start_calm_; }
     int start_last() const { return start_n_ ? start_ms_[(start_n_ - 1) % 8] : -1; }
 #ifndef FD_ALSA
@@ -207,6 +213,8 @@ public:
     {
         if (!eng_)
             return;
+        if (off && start_release(0, "off") == Commit::Card)
+            post_refused_ = true;
         eng_->set_refill_batch(off);
         eng_->set_long_buffer(off);
     }
@@ -385,6 +393,8 @@ private:
     std::vector<Held> drop_build();
     std::vector<Held> unheld(Build& b);
     static bool runs(const std::vector<Held>& list);
+    void push_start(uint32_t slot, bool paused, int64_t up, int64_t calm, bool post);
+    void requeue();
     void readopt();
     static void build(Build& b);
     static void build_append(Append& a);
@@ -512,13 +522,16 @@ private:
     int art_restoring_ = 0;
     bool art_on_ = false, art_keep_ = false;
     int64_t art_keep_at_ = -1, start_push_us_ = -1, start_open_us_ = -1, start_up_us_ = -1, start_pushed_up_us_ = -1;
-    int64_t start_calm_ = 0;
+    int64_t start_calm_ = 0, start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
+    bool start_post_ = false, post_due_ = false, post_refused_ = false;
+    uint32_t guards_seen_ = 0;
+    const char* post_why_ = "";
     int start_ms_[8] = {}, start_n_ = 0;
     uint32_t start_key_ = 0;
     int start_allow_ = 0;
     bool start_opened_ = false;
     int start_lines_ = 0;
-    int start_up_[2] = {-1, -1};
+    int start_up_[3] = {-1, -1, -1};
     std::function<bool()> start_hold_;
     std::function<ThroughList()> through_list_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;

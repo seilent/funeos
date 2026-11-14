@@ -29,6 +29,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, int64_t calm_until
     mark_fed(entries, keys, 1);
     feeds_++;
     if (fresh) {
+        held_old_ = false;
         stop_count_ = q_->count();
         floor_gen_ = eng_->written_gen();
         eng_->play(entries, 0, frame, &keys, rate, calm_until);
@@ -44,7 +45,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, int64_t calm_until
 
 void Session::top_up()
 {
-    if (status_ == Status::Stopped || q_->empty() || live_held())
+    if (status_ == Status::Stopped || q_->empty() || live_held() || post_.on)
         return;
     uint32_t ahead = eng_->queued_ahead();
     if (ahead >= kFeedAhead / 2)
@@ -78,7 +79,7 @@ void Session::mark_fed(const std::vector<QueueEntry>& entries, const std::vector
 
 bool Session::fed_changed() const
 {
-    if (status_ == Status::Stopped || q_->empty() || fed_.empty())
+    if (status_ == Status::Stopped || q_->empty() || fed_.empty() || post_.on)
         return false;
     uint32_t slot = q_->current_slot();
     int64_t prev = int64_t(q_->row_at(slot));
@@ -95,8 +96,10 @@ bool Session::fed_changed() const
     return false;
 }
 
-void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate, int64_t calm_until)
+void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate, int64_t calm_until,
+                        bool postpone)
 {
+    guard();
     if (!q_->select_slot(slot))
         return;
     ended_ = false;
@@ -108,6 +111,28 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
         start_pos_ = frame;
         start_pos_rate_ = rate;
         yielded_ = true;
+        return;
+    }
+    if (postpone && !eng_->live_owner() &&
+        (status_ != Status::Playing || yielded_ || (decoding_key_ == cur_key_ && !eng_->fading()))) {
+        bool loud = status_ == Status::Playing && !yielded_ && !eng_->paused();
+        post_.on = true;
+        post_.due = false;
+        post_.paused = paused;
+        post_.frame = frame;
+        post_.rate = rate;
+        post_.old_cur = held_old_ ? held_cur_ : cur_key_;
+        post_.old_dec = held_old_ ? held_dec_ : decoding_key_;
+        held_old_ = false;
+        yielded_ = false;
+        status_ = paused ? Status::Paused : Status::Playing;
+        cur_key_ = decoding_key_ = q_->key(q_->row_at(slot));
+        expecting_ = true;
+        pos_valid_ = false;
+        start_pos_ = frame;
+        start_pos_rate_ = rate;
+        if (loud)
+            eng_->quiet();
         return;
     }
     if (!paused)
@@ -122,12 +147,29 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
         eng_->resume();
 }
 
+bool Session::release(int64_t calm_until)
+{
+    if (!post_.on)
+        return false;
+    Postpone p = post_;
+    post_ = {};
+    if (q_->empty()) {
+        stop_all();
+        return false;
+    }
+    uint32_t fed = feeds_;
+    play_slot(q_->current_slot(), p.frame, p.paused, p.rate, calm_until);
+    return feeds_ != fed;
+}
+
 void Session::pause()
 {
     if (status_ != Status::Playing)
         return;
     eng_->pause();
     status_ = Status::Paused;
+    if (post_.on)
+        post_.paused = true;
 }
 
 void Session::yield()
@@ -146,6 +188,7 @@ void Session::yield()
 
 void Session::park(uint32_t key)
 {
+    guard();
     if (status_ == Status::Stopped)
         return;
     if (q_->select_key(key))
@@ -162,6 +205,13 @@ void Session::park(uint32_t key)
 
 void Session::resume()
 {
+    if (post_.on) {
+        if (post_.paused) {
+            post_.paused = false;
+            status_ = Status::Playing;
+        }
+        return;
+    }
     if (yielded_) {
         play_slot(q_->current_slot(), start_pos_, false, start_pos_rate_);
         if (yielded_)
@@ -219,6 +269,11 @@ void Session::seek(uint64_t frame, uint32_t rate)
         return;
     start_pos_ = frame;
     start_pos_rate_ = rate;
+    if (post_.on) {
+        post_.frame = frame;
+        post_.rate = rate;
+        return;
+    }
     if (live_held())
         return;
     floor_gen_ = eng_->written_gen();
@@ -231,9 +286,12 @@ void Session::requeue()
     if (status_ == Status::Stopped || live_held())
         return;
     if (q_->empty()) {
+        guard();
         stop_all();
         return;
     }
+    if (post_.on)
+        return;
     if (q_->row_of_key(cur_key_) < 0)
         play_slot(q_->current_slot(), 0, status_ == Status::Paused);
     else
@@ -242,7 +300,7 @@ void Session::requeue()
 
 void Session::regain()
 {
-    if (live_held())
+    if (live_held() || post_.on)
         return;
     if (status_ == Status::Paused && !q_->empty())
         play_slot(q_->current_slot(), position(), true, position_rate());
@@ -252,6 +310,7 @@ void Session::regain()
 
 void Session::stop_all()
 {
+    held_old_ = false;
     if (!live_held())
         eng_->play({}, 0);
     status_ = Status::Stopped;
@@ -277,6 +336,17 @@ bool Session::handle(const EngineEvent& ev)
 {
     if (ev.type == EngineEvent::Started)
         stale_started_ = false;
+    if (post_.on) {
+        if (ev.type == EngineEvent::Started)
+            post_.due |= !eng_->stale(ev.gen) && ev.gen > floor_gen_ && ev.track != post_.old_cur;
+        else if (ev.type == EngineEvent::Decoding)
+            post_.due |= !eng_->stale(ev.token) && ev.track != post_.old_dec;
+        else if (ev.type == EngineEvent::Ended)
+            post_.due |= eng_->final_end(ev.gen);
+        else if (ev.type == EngineEvent::OpenFailed)
+            post_.due = true;
+        return false;
+    }
     if (status_ == Status::Stopped || yielded_)
         return false;
     if (ev.type == EngineEvent::Started) {

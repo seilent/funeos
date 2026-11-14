@@ -378,6 +378,8 @@ void Engine::output_loop()
     bool resume_jack = false;
     bool paused = false;
     bool stalled = false;
+    bool quiet = false;
+    uint32_t quiet_left = 0, quiet_len = 0;
     bool have_resume = false, replay_dac = false;
     uint32_t replay = 0;
     PcmFormat fmt{};
@@ -1315,6 +1317,7 @@ void Engine::output_loop()
     auto write_block = [&](uint32_t frames, bool bypass) {
         if (!frames)
             return;
+        bool counted = !quiet || quiet_left;
         bool cost_dsp = cost_on && cost.wall[StartCost::Dsp] < 0;
         if (cost_dsp)
             StartCost::now(cost_cpu0, cost_wall0);
@@ -1363,6 +1366,22 @@ void Engine::output_loop()
                     o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
             }
         }
+        if (quiet && quiet_left) {
+            for (uint32_t i = 0; i < frames; i++) {
+                int64_t g = quiet_left > i ? int64_t(quiet_left - i) * 32768 / quiet_len : 0;
+                size_t k = size_t(i) * ch;
+                if (info.format == OutFormat::S16) {
+                    int16_t* o = reinterpret_cast<int16_t*>(outbuf_) + k;
+                    for (uint32_t c = 0; c < ch; c++)
+                        o[c] = int16_t(o[c] * g >> 15);
+                } else {
+                    int32_t* o = reinterpret_cast<int32_t*>(outbuf_) + k;
+                    for (uint32_t c = 0; c < ch; c++)
+                        o[c] = int32_t(int64_t(o[c]) * g >> 15);
+                }
+            }
+            quiet_left -= std::min(quiet_left, frames);
+        }
         if (silent_ && dop)
             std::fill(reinterpret_cast<int32_t*>(outbuf_), reinterpret_cast<int32_t*>(outbuf_) + samples, idle_word());
         else if (silent_)
@@ -1383,7 +1402,8 @@ void Engine::output_loop()
         }
         keep_history(outbuf_, frames);
         written += frames;
-        stat_frames += frames;
+        if (counted)
+            stat_frames += frames;
         fade_in();
         update_position();
     };
@@ -2042,13 +2062,17 @@ void Engine::output_loop()
         select_row();
         uint32_t n = replay;
         replay = 0;
-        arm_fade();
-        if (dop)
-            dop_idle(block);
-        if (!dop && sink_->dac() != replay_dac)
-            rerender(n);
-        else
-            rewrite(n);
+        if (quiet) {
+            quiet_left = 0;
+        } else {
+            arm_fade();
+            if (dop)
+                dop_idle(block);
+            if (!dop && sink_->dac() != replay_dac)
+                rerender(n);
+            else
+                rewrite(n);
+        }
         fit_fill();
         pace_arm();
         if (live && live_paced) {
@@ -2062,6 +2086,10 @@ void Engine::output_loop()
         if (c.flush || c.value == DropKeep)
             perm_fails = 0;
         if (c.flush) {
+            if (c.unquiet) {
+                quiet = false;
+                quiet_left = 0;
+            }
             user_flush = true;
             end_keep();
             reopen_from = 0;
@@ -2392,6 +2420,8 @@ void Engine::output_loop()
                 }
                 ramp_step();
             } else if (oc.type == OutputCmd::Pause && !stale(oc)) {
+                if (!oc.value)
+                    quiet = false;
                 pause_at = oc.order;
                 resume_gated = false;
                 resume_jack = false;
@@ -2461,6 +2491,15 @@ void Engine::output_loop()
                 }
                 continue;
             }
+            if (oc.type == OutputCmd::Quiet) {
+                if (!live && !quiet) {
+                    quiet = true;
+                    quiet_len = quiet_left = open && sink_->dac() && !dop && !paused
+                                                 ? std::max(1u, uint32_t(fmt.rate * kFadeMs / 1000))
+                                                 : 0;
+                }
+                continue;
+            }
             handle_drop(oc);
             got_cmd = true;
         }
@@ -2496,6 +2535,31 @@ void Engine::output_loop()
         }
         if (open && lng && lp_gate())
             continue;
+        if (quiet && !open) {
+            sink_open_ = open;
+            out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
+            continue;
+        }
+        if (quiet && (!r || !quiet_left) && (!r || !dead(r->gen))) {
+            quiet_left = 0;
+            fill = 0;
+            uint32_t b = lng ? std::min(block, lp_room()) : block;
+            if (!b) {
+                lp_wait(true, false);
+                continue;
+            }
+            if (pace_due(b))
+                continue;
+            if (dop)
+                std::fill(reinterpret_cast<int32_t*>(outbuf_),
+                          reinterpret_cast<int32_t*>(outbuf_) + size_t(b) * info.channels, idle_word());
+            else
+                memset(outbuf_, 0, size_t(b) * info.channels * out_bytes(info.format));
+            write_block(b, true);
+            if (lng)
+                lp_publish();
+            continue;
+        }
         if (!r) {
             jack_wait_until = 0;
             if (open && live && !live_eof_.load()) {

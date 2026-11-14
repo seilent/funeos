@@ -129,6 +129,7 @@ constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 705600;
 constexpr bool kStartPace = true;
 constexpr bool kStartCalm = true;
+constexpr bool kStartPostpone = true;
 constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};
 

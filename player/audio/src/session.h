@@ -18,7 +18,13 @@ public:
 
     Session(Engine* eng, PlayQueue* q) : eng_(eng), q_(q) {}
 
-    void play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate = 0, int64_t calm_until = 0);
+    void play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate = 0, int64_t calm_until = 0,
+                   bool postpone = false);
+    bool release(int64_t calm_until);
+    void drop(bool stop = false);
+    bool postponed() const { return post_.on; }
+    bool release_due() const { return post_.due; }
+    uint32_t guards() const { return guards_; }
     void toggle();
     void pause();
     void resume();
@@ -62,6 +68,7 @@ private:
     void feed(bool fresh, uint64_t frame, uint32_t rate = 0, int64_t calm_until = 0);
     void top_up();
     void stop_all();
+    void guard();
     bool run_stops(uint32_t run, uint32_t key);
     bool live_held() const { return yielded_ || eng_->live_owner() != 0; }
     QueueEntry entry(uint32_t row, int64_t prev = -1) const
@@ -104,7 +111,13 @@ private:
     mutable uint64_t pos_last_ = 0;
     uint32_t stop_count_ = 0;
     bool stale_started_ = false;
-    uint32_t took_live_ = 0;
+    uint32_t took_live_ = 0, guards_ = 0, held_cur_ = 0, held_dec_ = 0;
+    bool held_old_ = false;
+    struct Postpone {
+        bool on = false, due = false, paused = false;
+        uint64_t frame = 0;
+        uint32_t rate = 0, old_cur = 0, old_dec = 0;
+    } post_;
 };
 
 }

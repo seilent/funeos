@@ -9741,6 +9741,10 @@ int main(int argc, char** argv)
     app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
     if constexpr (board::kStartCalm)
         app.set_calm(access((dev_dir + "/nocalm").c_str(), F_OK) != 0);
+    if constexpr (board::kStartPostpone) {
+        app.set_postpone(access((dev_dir + "/nopostpone").c_str(), F_OK) != 0);
+        log_info("funeos: nopostpone %d\n", !app.postpone());
+    }
     MemRes memres;
     memres.set_on(log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0);
     app.set_input_waiting([&in] {
@@ -10485,6 +10489,13 @@ int main(int argc, char** argv)
                                 log_info("funeos: decode calm %s\n", calm ? "on" : "off");
                             }
                         }
+                        if constexpr (board::kStartPostpone) {
+                            bool on = access((dev_dir + "/nopostpone").c_str(), F_OK) != 0;
+                            if (on != app.postpone()) {
+                                app.set_postpone(on);
+                                log_info("funeos: nopostpone %d\n", !on);
+                            }
+                        }
                         bool res = log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0;
                         if (res != memres.on()) {
                             memres.set_on(res);
@@ -11081,6 +11092,7 @@ int main(int argc, char** argv)
         if (prof::g_on) {
             PanDone d;
             while (p.take_done(d)) {
+                app.pan_done(d.seq);
                 prof::pan_returned(d.end_ns);
                 st.done(d);
                 t5_done(d);
@@ -11300,6 +11312,7 @@ int main(int argc, char** argv)
 #endif
         PanDone pd;
         while (p.take_done(pd)) {
+            app.pan_done(pd.seq);
             prof::pan_returned(pd.end_ns);
             st.done(pd);
 #ifdef FD_BOARD_A105

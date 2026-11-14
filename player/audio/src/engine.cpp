@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <utility>
 #include "decoder.h"
 #include "thread.h"
 
@@ -29,7 +30,6 @@ namespace {
 constexpr uint32_t kChunkBytes = 32 * 1024;
 constexpr uint64_t kStartMarginMs = 130;
 constexpr int64_t kSettlePollNs = 5000000;
-constexpr double kFadeMs = 30;
 constexpr long kFadeStepUs = 1000;
 constexpr int kMixPriority = 5;
 constexpr double kPi = 3.14159265358979323846;
@@ -609,6 +609,8 @@ void Engine::resume()
     resume_seq_.fetch_add(1);
     push_out(OutputCmd{OutputCmd::Resume, 0, 0, false, 0});
 }
+
+void Engine::quiet() { push_cmd(DecodeCmd{DecodeCmd::Quiet, nullptr, nullptr, 0, 0, 0, false}); }
 
 void Engine::hold_output(bool on, Hold who)
 {
@@ -1382,8 +1384,9 @@ void Engine::decode_loop()
         delete c.queue;
         delete c.keys;
     };
-    auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0) {
+    auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0, bool unquiet = false) {
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, value};
+        c.unquiet = unquiet;
         while (!dec_out_.push(c) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
@@ -1458,6 +1461,7 @@ void Engine::decode_loop()
             sleep_us(1000);
         out_w_.wake(WakeCmd);
     };
+    bool quieted = false;
     auto event = [&](EngineEvent::Type t, uint32_t track) {
         EngineEvent ev;
         ev.type = t;
@@ -1594,7 +1598,7 @@ void Engine::decode_loop()
         if (calm || !idle)
             set_nice(calm ? 10 : -5);
         pace.arm(slow_ok && start_on_.load());
-        drop(0, next_gen, true, track ? DropTrack : 0);
+        drop(0, next_gen, true, track ? DropTrack : 0, unquiet);
         unstall();
         floor_gen = next_gen;
         req_floor_.store(floor_gen, std::memory_order_release);
@@ -1651,7 +1655,7 @@ void Engine::decode_loop()
         free_sources();
         pending.on = false;
         reopen_cur = false;
-        flush_all();
+        flush_all(false, std::exchange(quieted, false));
         pace.arm(false);
         if (held)
             held_track = UINT32_MAX;
@@ -2170,11 +2174,16 @@ void Engine::decode_loop()
                 }
                 continue;
             }
+            if (c.type == DecodeCmd::Quiet) {
+                push_dec_out(OutputCmd::Quiet);
+                quieted = true;
+                continue;
+            }
             if (c.type == DecodeCmd::Edit)
                 dry = 0;
             if (live_fd >= 0 && c.type == DecodeCmd::Play) {
                 end_live();
-                flush_all();
+                flush_all(false, std::exchange(quieted, false));
                 live_ended();
             }
             if (live_fd >= 0 && c.type == DecodeCmd::Edit) {
@@ -2227,7 +2236,7 @@ void Engine::decode_loop()
             } else if (held) {
                 if (c.type == DecodeCmd::Play || c.type == DecodeCmd::Edit) {
                     take(c);
-                    flush_all();
+                    flush_all(false, c.type == DecodeCmd::Play && std::exchange(quieted, false));
                     held_track = c.index;
                     held_frame = c.type == DecodeCmd::Play ? c.frame : 0;
                     held_rate = c.type == DecodeCmd::Play ? c.rate : 0;
@@ -2248,6 +2257,7 @@ void Engine::decode_loop()
                 take(c);
                 dec.reset();
                 flush_all(c.index < queue.size(), c.calm_until, c.index >= queue.size());
+                quiet_end();
                 if (c.req)
                     req_done_.store(c.req, std::memory_order_release);
                 open_track(c.index, c.frame, c.rate, true);

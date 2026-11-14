@@ -1,10 +1,8 @@
 #include "remote.h"
 
 #include <algorithm>
-#include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <sys/mman.h>
 
 #include "../audio/src/decoder.h"
 #include "proto.h"
@@ -15,28 +13,12 @@ namespace sp = svcproto;
 
 namespace {
 
-std::atomic<uint32_t> g_chunks{0}, g_unlocked{0}, g_reserved{0};
-
 uint32_t chunks_for(int64_t lo, int64_t limit)
 {
     return limit > lo ? (uint32_t)((limit - lo + kRemoteChunk - 1) / kRemoteChunk) : 0;
 }
 
-uint8_t* chunk_new()
-{
-    if (g_chunks.fetch_add(1) >= kRemoteChunksMax) {
-        g_chunks--;
-        return nullptr;
-    }
-    void* p = mmap(nullptr, kRemoteChunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) {
-        g_chunks--;
-        return nullptr;
-    }
-    if (mlock(p, kRemoteChunk) != 0 && g_unlocked.fetch_add(1) == 0)
-        fprintf(stderr, "funeos: svc: stream ring not locked in RAM: %s\n", strerror(errno));
-    return static_cast<uint8_t*>(p);
-}
+uint8_t* chunk_new() { return fa::chunk_pool().take(fa::ChunkOwner::Svc); }
 
 bool format_of(uint8_t f, fa::Container& c)
 {
@@ -77,6 +59,8 @@ uint8_t wire_role(fa::StreamRole r)
     return r == fa::StreamRole::Next ? sp::val::STREAM_ROLE::next : sp::val::STREAM_ROLE::heard;
 }
 
+bool fading(fa::StreamRole r) { return r == fa::StreamRole::Fade || r == fa::StreamRole::FadeIn; }
+
 bool advertised(uint8_t f)
 {
     for (uint8_t a : svc_formats())
@@ -85,26 +69,22 @@ bool advertised(uint8_t f)
     return false;
 }
 
-void chunk_free(uint8_t* p)
-{
-    munmap(p, kRemoteChunk);
-    g_chunks--;
-}
+void chunk_free(uint8_t* p) { fa::chunk_pool().give(fa::ChunkOwner::Svc, p); }
 
 }
 
-uint64_t remote_bytes() { return (uint64_t)g_chunks.load() * kRemoteChunk; }
+uint64_t remote_bytes() { return (uint64_t)fa::chunk_pool().mapped(fa::ChunkOwner::Svc) * kRemoteChunk; }
 
-uint32_t remote_unlocked() { return g_unlocked.load(); }
+uint32_t remote_unlocked() { return fa::chunk_pool().unlocked(fa::ChunkOwner::Svc); }
 
-uint32_t remote_reserved() { return g_reserved.load(); }
+uint32_t remote_reserved() { return fa::chunk_pool().reserved(fa::ChunkOwner::Svc); }
 
 RemoteRing::~RemoteRing() { drop_locked(); }
 
 int64_t RemoteRing::cap_bytes() const
 {
     uint32_t n = role == fa::StreamRole::Current ? kRemoteCurrentChunks
-                 : role == fa::StreamRole::Fade  ? kRemoteFadeChunks
+                 : fading(role)                  ? kRemoteFadeChunks
                                                  : kRemoteNextChunks;
     return (int64_t)n * kRemoteChunk;
 }
@@ -149,9 +129,12 @@ void RemoteRing::stale_locked() { stale += std::max<int64_t>(0, limit - hi) + 2 
 void RemoteRing::reserve_locked()
 {
     uint32_t n = chunks_for(lo, limit);
-    g_reserved += n;
-    g_reserved -= reserved;
-    reserved = n;
+    if (n < reserved) {
+        fa::chunk_pool().release(fa::ChunkOwner::Svc, reserved - n);
+        reserved = n;
+    } else if (n > reserved) {
+        reserved += fa::chunk_pool().reserve(fa::ChunkOwner::Svc, n - reserved);
+    }
 }
 
 void RemoteRing::fail_locked()
@@ -339,6 +322,12 @@ uint64_t RemoteSource::delay_frames() const
     return ring_->delay;
 }
 
+bool RemoteSource::failed() const
+{
+    std::lock_guard<std::mutex> g(ring_->mu);
+    return ring_->failed;
+}
+
 bool RemoteSource::container_ok(fa::Container c) const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
@@ -435,12 +424,16 @@ void RemoteHub::credit_locked(RemoteRing& r, bool force)
     r.credit_due = false;
     if (!attached_ || !r.opened || r.seeking || r.moved || r.changed || r.ended || r.failed)
         return;
-    uint32_t others = g_reserved.load() - r.reserved;
-    int64_t room = (int64_t)(kRemoteChunksMax > others ? kRemoteChunksMax - others : 0) * kRemoteChunk;
+    uint32_t want = chunks_for(r.lo, r.lo + r.cap_bytes());
+    if (want > r.reserved)
+        r.reserved += fa::chunk_pool().reserve(fa::ChunkOwner::Svc, want - r.reserved);
+    int64_t room = (int64_t)r.reserved * kRemoteChunk;
     r.clipped = room < r.cap_bytes();
     int64_t to = std::max(r.limit, r.lo + std::min<int64_t>(r.cap_bytes(), room));
-    if (to <= r.limit && !force)
+    if (to <= r.limit && !force) {
+        r.reserve_locked();
         return;
+    }
     r.limit = to;
     r.reserve_locked();
     r.credit_lo = r.lo;
@@ -603,7 +596,7 @@ bool RemoteHub::starved(bool bulk) const
     for (const auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
         const RemoteRing& r = *e.second;
-        bool lead = r.role == fa::StreamRole::Current || r.role == fa::StreamRole::Fade;
+        bool lead = r.role == fa::StreamRole::Current || fading(r.role);
         if (!lead || !(r.asked || r.opened) || r.failed || r.changed || r.ended || (r.size >= 0 && r.hi >= r.size))
             continue;
         int64_t held = std::max<int64_t>(0, r.hi - r.read_hi), cap = r.cap_bytes();

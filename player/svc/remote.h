@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../audio/src/chunks.h"
 #include "../audio/src/source.h"
 #include "ipc.h"
 
@@ -23,6 +24,7 @@ constexpr int64_t kRemoteFillMs = 100;
 constexpr uint32_t kRemoteChunksMax = 64;
 constexpr int64_t kRemoteStaleMsg = 4096;
 constexpr size_t kRemoteTombs = 16;
+static_assert(kRemoteChunk == fa::kPoolChunk, "a svc ring chunk is a pool chunk");
 
 uint64_t remote_bytes();
 uint32_t remote_unlocked();
@@ -94,6 +96,7 @@ public:
     bool container_ok(fa::Container c) const override;
     uint32_t declared_rate() const override;
     bool budgeted() const override { return true; }
+    bool failed() const override;
 
     uint32_t stream_id() const override { return ring_->id; }
     size_t fill_points() const;

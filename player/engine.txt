@@ -7,6 +7,8 @@ audio/src/alac.cpp
 audio/src/alac.h
 audio/src/caf.cpp
 audio/src/caf.h
+audio/src/chunks.cpp
+audio/src/chunks.h
 audio/src/dec_adts.cpp
 audio/src/dec_ape.cpp
 audio/src/dec_caf.cpp

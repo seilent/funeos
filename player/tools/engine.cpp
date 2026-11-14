@@ -4,6 +4,7 @@
 #include "../audio/src/aac.h"
 #include "../audio/src/alac.h"
 #include "../audio/src/caf.h"
+#include "../audio/src/chunks.h"
 #include "../audio/src/decoder.h"
 #include "../audio/src/dither.h"
 #include "../audio/src/dsdrate.h"

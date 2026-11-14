@@ -1911,9 +1911,10 @@ void Engine::decode_loop()
         x_eof = false;
         memset(x_last, 0, sizeof x_last);
         fading_ = true;
-        for (ReadAhead* r : {tail_ra, ra})
-            if (StreamSource* f = r->current_stream())
-                f->set_role(StreamRole::Fade);
+        if (StreamSource* f = tail_ra->current_stream())
+            f->set_role(StreamRole::Fade);
+        if (StreamSource* f = ra->current_stream())
+            f->set_role(StreamRole::FadeIn);
         begin_track(cur + 1, 0, true);
         event(EngineEvent::Decoding, key_of(cur));
         bool budget = false;

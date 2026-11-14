@@ -55,6 +55,7 @@
 #include "hostflow.h"
 #include "keep.h"
 #endif
+#include "../audio/src/chunks.h"
 #include "../link/server.h"
 #include "../net/net.h"
 #include "../net/wifi.h"
@@ -9001,6 +9002,14 @@ int main(int argc, char** argv)
     bool safe = argc > 1 && strcmp(argv[1], "--safe") == 0;
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IOLBF, 0);
+#if FD_NET
+    const uint32_t svc_chunks = kRemoteChunksMax;
+#else
+    const uint32_t svc_chunks = 0;
+#endif
+    fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks,
+                              board::kPhoneRingKb > 0 ? uint32_t(board::kPhoneRingKb) / 64 : 0);
+    fa::set_chunk_pool(&stream_pool);
     auto debug_log = [] {
         log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
                      access((paths().dev + "/log").c_str(), F_OK) == 0);

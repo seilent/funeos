@@ -249,7 +249,7 @@ bool ReadAhead::open_current(const std::string& path, bool carry)
 {
     Slot& s = slot_[0];
     if (s.kind == Slot::Kind::Stream && s.path == path && s.stream && !s.stream->timed() &&
-        s.stream->ready_at(0, 1) != Ready::Changed) {
+        s.stream->ready_at(0, 1) != Ready::Changed && !s.stream->failed()) {
         close_slot(slot_[1]);
         s.stream->clear_abort();
         s.stream->seek(0);

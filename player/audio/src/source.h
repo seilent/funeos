@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include "../../board/board.h"
+#include "format.h"
 #include "waker.h"
 
 namespace fa {
@@ -20,7 +21,7 @@ public:
 };
 
 enum class Ready : uint8_t { Yes, Wait, End, Failed, Moved, Changed };
-enum class StreamRole : uint8_t { Next, Current, Fade };
+enum class StreamRole : uint8_t { Next, Current, Fade, FadeIn };
 enum class Container : uint8_t { Flac, Mp4, Wav, Aiff, Caf, Mp3, Vorbis, Opus, Ape, Dsd, Adts };
 
 class StreamSource;
@@ -56,9 +57,11 @@ public:
     {
         return c != Container::Ape && c != Container::Dsd && c != Container::Adts;
     }
+    virtual bool format_ok(const PcmFormat&, Container) const { return true; }
     virtual uint32_t declared_rate() const { return 0; }
     virtual bool budgeted() const { return false; }
     virtual uint32_t stream_id() const { return 0; }
+    virtual bool failed() const { return false; }
 
     Ready ready(int64_t n) { return ready_at(pos_, n); }
     void set_waiter(StreamWaiter* w) { waiter_ = w; }

@@ -169,6 +169,10 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
         err = "rate not declared";
         return nullptr;
     }
+    if (ss && !ss->format_ok(f, c)) {
+        err = "format not declared";
+        return nullptr;
+    }
     return d;
 }
 

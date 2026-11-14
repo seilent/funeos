@@ -5620,6 +5620,65 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         }});
         key(at + 20, Ev::KnobSelect);
         at += 1800;
+        if (how == "kept" || how == "keptao" || how == "keptlist" || how == "gkept" || how == "full") {
+            std::string h = how;
+            acts.push_back({at, [&app, h](int t) {
+                                EqStore& st = app.eq_store();
+                                while (st.listing()) {
+                                    usleep(1000);
+                                    app.tick(t);
+                                }
+                                int o = app.eq_page().eq_pane().output();
+                                EqProfileI bass = eq_fresh();
+                                bass.bands[0].gain10 = 40;
+                                bass.preamp10 = -40;
+                                if (h == "full")
+                                    for (int i = 0; i < (int)(tok::eq_profilesMax >> 16); i++)
+                                        st.save_preset(o, bass, "F" + std::to_string(i), false, t);
+                                EqSnap s = st.snapshot(o);
+                                s.graphic = h == "gkept";
+                                s.key = "custom";
+                                s.preset = "custom";
+                                s.custom = eq_fresh();
+                                s.custom.count = 3;
+                                for (int i = 0; i < 3; i++) {
+                                    s.custom.bands[i].grid = 10 + 12 * i;
+                                    s.custom.bands[i].milli_hz = eq_grid_milli_hz(10 + 12 * i);
+                                    s.custom.bands[i].gain10 = 30 - 20 * i;
+                                    s.gains[3 * i] = 30 - 20 * i;
+                                }
+                                st.restore(o, s, t);
+                                if (h == "gkept") {
+                                    st.set_preset(o, "flat", t);
+                                    st.step_gain(o, 4, 1, false, t);
+                                } else if (h != "full") {
+                                    st.save_preset(o, bass, "Bass", false, t);
+                                    if (h != "keptao")
+                                        st.add_band(o, t);
+                                } else {
+                                    st.set_profile(o, st.sources().front().path, t);
+                                    st.step_preamp(o, 1, false, t);
+                                }
+                                app.shot_eq_changed(t);
+                                app.eq_page().invalidate();
+                            }});
+            at += 600;
+            if (how == "keptao" || how == "keptlist") {
+                bool ao = how == "keptao";
+                acts.push_back({at, [&app, ao](int t) {
+                                    EqPane& q = app.eq_page().eq_pane();
+                                    q.sync(t);
+                                    for (int i = 0; i < (int)q.rows().size(); i++)
+                                        if (q.rows()[(size_t)i].kind == (ao ? EqPane::ERow::Preamp : EqPane::ERow::Profile))
+                                            q.list().set_focus(i, 0, t, false);
+                                }});
+                key(at + 20, Ev::KnobSelect);
+                if (ao)
+                    key(at + 40, Ev::KnobCcw);
+                at += 600;
+            }
+            how.clear();
+        }
         if (corr || how == "headroom") {
             how.clear();
             at = f.size() > 3 && f[3] == "top" ? at + 600 : knob(at, 5) + 600;

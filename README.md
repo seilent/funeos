@@ -59,7 +59,7 @@ Captured on the Sony NW-A105.
 - EQ peak gain, preamp included. Settings > Effects > EQ > Peak gain
 - 10 band graphic EQ, automatic preamp. Settings > Effects > EQ > Mode
 - Correction EQ for the earphone, before the EQ, per output and per Bluetooth headset. Settings > Effects > Correction EQ
-- Named EQ presets, renamed on the device. Settings > Effects > EQ > Save preset, Rename preset
+- Named EQ presets, renamed on the device. An unsaved custom EQ is saved as a preset before an edit replaces it. Settings > Effects > EQ > Save preset, Rename preset
 - Volume drops to a safe level when the headphones EQ file is missing
 - AutoEQ ParametricEQ and GraphicEQ import from anywhere on the SD card, presets export to `EQ`. Settings > Effects > EQ > Import, Export preset
 - Typed EQ values, date and time. Hold the value

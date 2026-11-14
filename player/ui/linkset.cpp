@@ -438,7 +438,8 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
     if (def) {
         if (b.has("on") || b.get("ints") || b.get("gains"))
             return proto::err::badValue;
-        eqs_.set_profile(o, "default", now);
+        if (!eqs_.set_profile(o, "default", now) && eqs_.own(o))
+            return eqs_.listed_once() ? proto::err::noSpace : proto::err::busy;
         eq_changed(now);
         return 0;
     }
@@ -494,8 +495,15 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
     if (cur.follow && snap.key == cur.key && snap.preset == cur.preset && snap.graphic == cur.graphic &&
         snap.on == cur.on && snap.custom == cur.custom && std::equal(snap.gains, snap.gains + fa::kEqStageBands, cur.gains))
         return 0;
+    bool pk = !(snap.custom == cur.custom) && !(cur.key == "custom" && snap.key == "custom");
+    bool gk = !std::equal(snap.gains, snap.gains + fa::kEqStageBands, cur.gains) &&
+              !(cur.preset == "custom" && snap.preset == "custom");
+    if (pk && gk ? !eqs_.keep_pair(o, now)
+                 : (pk && !eqs_.keep_custom(o, false, now)) || (gk && !eqs_.keep_custom(o, true, now)))
+        return eqs_.listed_once() ? proto::err::noSpace : proto::err::busy;
     snap.follow = false;
     eqs_.restore(o, snap, now);
+    eqs_.keep_stamp(o);
     eq_changed(now);
     log_info("funeos: companion EQ_SET output %d, %s\n", o, snap.graphic ? eqs_.preset(o).c_str() : eqs_.key(o).c_str());
     return 0;

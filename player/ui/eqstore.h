@@ -294,6 +294,11 @@ public:
     const std::vector<EqSource>& sources() const { return sources_; }
     uint32_t rev() const { return rev_; }
     bool listed_once() const { return listed_once_; }
+    bool keep_custom(int out, bool graphic, int64_t now);
+    bool keep_pair(int out, int64_t now);
+    void keep_stamp(int out);
+    uint32_t forks(int out) const { return forks_[out]; }
+    bool writes_held() const;
     bool tick(int64_t now);
     void flush();
     int64_t due() const;
@@ -307,6 +312,29 @@ private:
         EqProfileI profile;
         int gains[fa::kEqStageBands] = {};
         std::shared_ptr<const Pending> prior;
+        int keep_slot = -1;
+        uint32_t keep_fork = 0;
+        std::string keep_from, keep_id;
+        EqEar keep_ear;
+        EqProfileI keep_profile;
+        int keep_gains[fa::kEqStageBands] = {};
+    };
+
+    struct Stash {
+        int out = 0;
+        bool graphic = false;
+        uint32_t fork = 0;
+        std::string from;
+        EqProfileI profile;
+        int gains[fa::kEqStageBands] = {};
+    };
+
+    struct Parked {
+        std::string path, keep;
+        std::vector<uint8_t> data;
+        bool unlink = false, graphic = false, stash = false;
+        int out = -1;
+        uint64_t seq = 0;
     };
 
     const EqSource* source(const std::string& path) const;
@@ -326,7 +354,18 @@ private:
     void save_slot(int out);
     void repath(const std::string& from, const std::string& to, bool graphic);
     void load_ear();
-    EqProfileI& editable(int out, int64_t now);
+    bool unsaved(int out, bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands]) const;
+    bool keep_curve(int out, bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands],
+                    const std::string& from, uint32_t fork, int64_t now);
+    void undo_fork(int out, bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands],
+                   const std::string& from, int64_t now);
+    uint64_t keep_seq(int out, bool graphic) const;
+    bool stashed(int out, bool graphic) const;
+    bool store_held(int out, bool graphic) const;
+    void park(int out, bool graphic, const std::string& path, bool unlink);
+    void unpark(const std::string& path);
+    bool pick_default(int out, int64_t now);
+    EqProfileI* editable(int out, int64_t now);
     void changed(int out, bool store, int64_t now);
     std::string store_path(int out) const;
     std::string graphic_path(int out) const;
@@ -390,6 +429,12 @@ private:
     bool full_noted_ = false;
     bool dirty_[kEqSlots] = {};
     int64_t changed_[kEqSlots] = {};
+    uint32_t forks_[kEqSlots] = {};
+    std::vector<Stash> stash_;
+    std::vector<Parked> parked_;
+    std::vector<std::string> kept_now_;
+    std::vector<size_t> stash_now_;
+    bool flushing_ = false;
     uint32_t rev_ = 1;
     bool listed_once_ = false;
     std::thread th_;

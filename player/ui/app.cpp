@@ -20017,7 +20017,7 @@ int64_t App::wake_step() const
         take(now_ + 50);
     if (bind_asked_)
         take(bind_until_);
-    if (eqs_.listing() || eqs_.renaming() || eqs_.exporting() || backup_seq_)
+    if (eqs_.listing() || eqs_.renaming() || eqs_.exporting() || eqs_.writes_held() || backup_seq_)
         take(now_ + 50);
     if (player_ && player_->eq_busy())
         take(now_ + 16);

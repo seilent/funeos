@@ -150,16 +150,18 @@ void BtPage::build(int64_t now)
         path_.clear();
     }
     const BtDevice* bd = bt_device(m_, path_);
-    bool link = bd && bt_audio_peer(m_) == bd && bd->path != m_.handoff_hold;
+    bool rx = m_.role == BtRole::Receiver, tx = m_.role == BtRole::Headphones;
+    bool role_switch = m_.switching && m_.role_switch;
+    bool link = rx && bd && bt_audio_peer(m_) == bd && bd->path != m_.handoff_hold;
     if (down_)
         state_ = "unavailable";
     else if (phone_.active)
         state_ = "audio active";
     else if (link)
         state_ = "connected";
-    else if (!path_.empty() && path_ == m_.connect_target)
+    else if (rx && !path_.empty() && path_ == m_.connect_target)
         state_ = "connecting";
-    else if (!path_.empty() && path_ == m_.connect_failed)
+    else if (rx && !path_.empty() && path_ == m_.connect_failed)
         state_ = "connect failed";
     else if (phone_.connected || name_.empty())
         state_.clear();
@@ -168,6 +170,8 @@ void BtPage::build(int64_t now)
     std::string codec = codec_of(path_, "A2DP-sink");
     if (!down_ && (phone_.active || link) && !codec.empty())
         state_ += ", " + codec;
+    if (role_switch)
+        state_.clear();
     if (state_ != was)
         dirty_ = true;
     std::vector<HRow> v;
@@ -191,28 +195,28 @@ void BtPage::build(int64_t now)
         h.connected = d.connected && m_.role == BtRole::Headphones;
         bool open = false;
         for (const BtPcm& c : m_.pcms)
-            open = open || (c.device == d.path && c.transport == "A2DP-source" && c.opened);
+            open = open || (tx && c.device == d.path && c.transport == "A2DP-source" && c.opened && !c.stray);
         std::string codec = codec_of(d.path, "A2DP-source");
         bool a2dp = false;
         for (const BtPcm& c : m_.pcms)
             a2dp = a2dp || (c.device == d.path && c.transport == "A2DP-source" && !c.stray);
         h.audio = a2dp || (board::kHosted && h.connected);
-        h.connecting = d.path == m_.connect_target;
+        h.connecting = tx && d.path == m_.connect_target;
         if (open)
             h.state = "audio active";
-        else if (d.path == m_.connect_target)
+        else if (h.connecting)
             h.state = "connecting";
         else if (h.connected && a2dp)
             h.state = "connected";
         else if (jack_first_)
             h.state = "headphones in";
-        else if (d.path == m_.connect_failed)
+        else if (tx && d.path == m_.connect_failed)
             h.state = "connect failed";
         else if (h.connected)
             h.state = "connected";
         if ((open || (h.connected && d.path != m_.connect_target)) && !codec.empty())
             h.state += ", " + codec;
-        if (m_.switching && m_.role_switch)
+        if (role_switch)
             h.state.clear();
         heads.push_back(h);
     }
@@ -241,7 +245,7 @@ void BtPage::build(int64_t now)
         h.path = d.path;
         h.name = d.alias.empty() ? d.address : d.alias;
         h.connected = d.connected && m_.role == BtRole::Receiver;
-        h.state = bonding ? "pairing" : !down_ && h.connected ? "connected" : "";
+        h.state = role_switch ? "" : bonding ? "pairing" : !down_ && h.connected ? "connected" : "";
         h.found = bonding;
         ph.push_back(h);
     }

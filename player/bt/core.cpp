@@ -2972,6 +2972,7 @@ void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
         return;
     if ((!ready_ && !sw_.active) || refused("role", r))
         return;
+    m_.connect_failed.clear();
     rx_clear();
     for (auto& d : m_.devices)
         if (d.connected && !candidate(d) && d.path != target)

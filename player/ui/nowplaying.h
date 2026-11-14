@@ -24,6 +24,7 @@
 #include "list.h"
 #include "player.h"
 #include "roles.h"
+#include "rows.h"
 #include "scrollbar.h"
 #include "size.h"
 #include "tiles.h"
@@ -849,6 +850,7 @@ private:
     Rect bar_rect() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_status_bar(Canvas& c, int64_t now);
+    PlayState status_play() const;
     void toggle_ring(int i);
     int ring_hit(fx x, fx y) const;
     void press_down(fx x, fx y, int64_t now);
@@ -952,6 +954,7 @@ private:
     int volume_drawn_ = -1;
     std::string clock_drawn_;
     bool percent_drawn_ = false;
+    PlayState play_drawn_ = PlayState::None;
     struct StatusSeen {
         int battery = -2, wifi = -2, volume = -2, heart = -2;
         bool bt = false, percent = false;
@@ -968,7 +971,8 @@ private:
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
-               (volume_ && *volume_ != volume_drawn_) || (svc_heart_ && svc_heart() != heart_drawn_);
+               (volume_ && *volume_ != volume_drawn_) || (svc_heart_ && svc_heart() != heart_drawn_) ||
+               status_play() != play_drawn_;
     }
     const BtPhone* phone_ = nullptr;
     const PhoneArt* art_ = nullptr;

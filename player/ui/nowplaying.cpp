@@ -1781,12 +1781,17 @@ NowPlaying::StatusSeen NowPlaying::status_live() const
     return l;
 }
 
+PlayState NowPlaying::status_play() const
+{
+    if (variant_ && phone_)
+        return phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
+    return !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
+}
+
 void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
 {
     prof::Scope pn(prof::NpStatus);
-    PlayState ps = !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
-    if (variant_ && phone_)
-        ps = phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
+    PlayState ps = status_play();
     int bat = battery_ ? *battery_ : -1;
     bool bt = bt_glyph_ && *bt_glyph_;
     int wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
@@ -1796,6 +1801,7 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     int sa = (alpha256(paint_idle_ >= 0 ? paint_idle_ : idle_alpha(now)) * parts_.content >> 8) * parts_.status >> 8;
     if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus))
         mark(kSiteDrawStatus);
+    play_drawn_ = ps;
     battery_drawn_ = bat;
     bt_drawn_ = bt;
     wifi_drawn_ = wifi;

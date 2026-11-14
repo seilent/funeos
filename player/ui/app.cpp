@@ -33075,7 +33075,7 @@ void App::pane_log(LayerBuf& b, Rect r, bool album)
     if (clean)
         piv_lseen_[k] = buf_gen(b);
     if (album) {
-        for (uint32_t* g : {&alb_mark_.gen, &alb_w7_.gen, &alb_press_.gen})
+        for (uint32_t* g : {&alb_mark_.gen, &alb_w7_.gen, &alb_press_.gen, &alb_ahead_.gen})
             if (*g == was)
                 *g = buf_gen(b);
     } else if (blk_mark_[k].gen == was) {
@@ -33854,8 +33854,9 @@ bool App::album_rest(int64_t& budget)
         return true;
     bool ok = true;
     if (now_ >= alb_retry_at_) {
-        ok = album_window(ap, q, now_);
+        ok = album_window(ap, q, now_, false);
         ok = album_w7(ap) && ok;
+        ok = album_ahead(ap, q, now_) && ok;
         if (!ok)
             alb_retry_at_ = now_ + kQuietMs;
     }
@@ -33884,7 +33885,50 @@ bool App::album_lag() const
     bool pane = piv_lseen_[0] == layer0_gen_ &&
                 backend_.held(gl::PaneA, gpu_key(gl::PaneA, gpu_pane_a_), piv_lver_[0]);
     return alb_owed_ || !art || !pane || alb_rev_ != tiles_.rev() || !alb_lag_on_ ||
-           album_.pane().offset() != alb_lag_off_ || album_marks(album_, alb_lag_q_) != 0;
+           album_.pane().offset() != alb_lag_off_ || album_marks(album_, alb_lag_q_) != 0 || alb_ahead_live_ ||
+           (album_.on_rings() && !album_ahead_ok(album_, alb_lag_q_));
+}
+
+bool App::album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now)
+{
+    AlbumBand& w = alb_ahead_;
+    uint64_t v = album_ahead_version(ap, q);
+    if (!ap.on_rings() || !ap.has_rings() || alb_ahead_live_ ||
+        (w.on && w.version == v && w.gen == buf_gen(layer_[0])))
+        return true;
+    int f = ap.pane().focus_row();
+    fx pitch = ap.pane().pitch();
+    int y0 = px64((pos64)f * pitch), n = px64((pos64)(f + 1) * pitch) - y0;
+    uint32_t owed = fonts_.owed_epoch();
+    int budget = fonts_.budget();
+    fonts_.begin_frame(-1);
+    Buffer both(kPortraitW, 2 * n);
+    Canvas bc(both.surface());
+    bc.fill(Rect{0, 0, kPortraitW, 2 * n}, tok::color_bg);
+    bool ok = ap.paint_rows(bc, y0, y0 + n, 0, now, q.rows_focus) &&
+              ap.paint_rows(bc, y0, y0 + n, n, now, q.rows_focus, true);
+    Surface s = both.surface();
+    int d0 = n, d1 = 0;
+    for (int y = 0; y < n; y++)
+        if (memcmp(s.row(y), s.row(n + y), (size_t)kPortraitW * sizeof(*s.row(y))) != 0) {
+            d0 = std::min(d0, y);
+            d1 = y + 1;
+        }
+    int top = alb_at_[(int)AlbumRaster::Lines].y1;
+    alb_ahead_at_ = {};
+    if (ok && d0 < d1 && top + d1 - d0 <= kPortraitH) {
+        alb_ahead_at_ = Rect{0, top, kPortraitW, top + d1 - d0};
+        Canvas c(layer_[0].surface());
+        c.set_clip(alb_ahead_at_);
+        c.fill(alb_ahead_at_, tok::color_bg);
+        ok = ap.paint_rows(c, y0 + d0, y0 + d1, top, now, q.rows_focus, true);
+        pane_log(layer_[0], alb_ahead_at_, true);
+    }
+    fonts_.begin_frame(budget);
+    alb_ahead_row_ = f;
+    alb_ahead_d0_ = d0;
+    w = AlbumBand{v, 0, buf_gen(layer_[0]), ok && fonts_.owed_epoch() == owed};
+    return w.on;
 }
 #endif
 
@@ -34179,7 +34223,7 @@ bool App::album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown)
     return ok;
 }
 
-bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now)
+bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool frame)
 {
     AlbumMark& m = alb_mark_;
     int v0 = q.rows_clip.y0 - q.pane_y, v1 = q.rows_clip.y1 - q.pane_y;
@@ -34191,9 +34235,11 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now)
     fonts_.begin_frame(-1);
     bool same = m.on && m.page == PageId::Album && m.album == ap.album() && m.rows_version == rv && m.h == alb_h_ &&
                 m.gen == buf_gen(layer_[0]) && m.shown == q.rows_focus;
-    if (!same)
+    if (!same) {
         m = AlbumMark{PageId::Album, ap.album(), rv, v0, v0, v0, alb_h_, ap.pane().focus_row(), buf_gen(layer_[0]),
                       ap.on_rings(), q.rows_focus, true};
+        alb_ahead_live_ = false;
+    }
     else if (v0 >= m.bottom || v1 <= m.top)
         m.top = m.bottom = v0;
     bool ok = true;
@@ -34212,15 +34258,24 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now)
         int y0 = std::max(m.top, px64((pos64)r * pitch)), y1 = std::min(m.bottom, px64((pos64)(r + 1) * pitch));
         if (r >= 0 && y0 < y1)
             ok = album_paint(ap, y0, y1, now, q.rows_focus) && ok;
+        if (r == alb_ahead_row_)
+            alb_ahead_live_ = false;
     };
     int f = ap.pane().focus_row();
-    if (f != m.focus || ap.on_rings() != m.rings) {
+    bool ahead = frame && f == m.focus && m.rings && !ap.on_rings() && f == alb_ahead_row_ &&
+                 !alb_ahead_at_.empty() && album_ahead_ok(ap, q);
+    if (ahead) {
+        alb_ahead_live_ = true;
+        m.rings = false;
+    } else if (f != m.focus || ap.on_rings() != m.rings) {
         row(m.focus);
         if (f != m.focus)
             row(f);
         m.focus = f;
         m.rings = ap.on_rings();
     }
+    if (!frame && alb_ahead_live_)
+        row(alb_ahead_row_);
     int fade[4], nf = ap.fade_rows(now, fade, 4);
     for (int i = 0; i < alb_nfade_; i++)
         if (std::find(fade, fade + nf, alb_fade_[i]) == fade + nf)
@@ -34294,6 +34349,18 @@ int App::album_marks(const AlbumPage& ap, const AlbumQuads& q) const
     return (rows ? 0 : 1) | (w7 ? 0 : 2);
 }
 
+uint64_t App::album_ahead_version(const AlbumPage& ap, const AlbumQuads& q) const
+{
+    return stamp_mix({ap.rows_base_version(), (uint64_t)(int64_t)ap.pane().focus_row(), (uint64_t)alb_h_,
+                      (uint64_t)q.rows_focus, (uint64_t)fonts_.owed_epoch()});
+}
+
+bool App::album_ahead_ok(const AlbumPage& ap, const AlbumQuads& q) const
+{
+    const AlbumBand& w = alb_ahead_;
+    return w.on && w.gen == layer0_gen_ && w.version == album_ahead_version(ap, q);
+}
+
 void App::album_lock_note(int rule, int marks, int travel, int64_t now)
 {
     if (!log_info_on())
@@ -34329,6 +34396,11 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
         int r = ((y - m.base) % m.h + m.h) % m.h, n = std::min(v1 - y, m.h - r);
         quad((uint16_t)(10 + i), Rect{0, r, kPortraitW, r + n}, 0, q.pane_y + y - r, q.rows_clip, 256);
         y += n;
+    }
+    if (alb_ahead_live_) {
+        Rect s = alb_ahead_at_;
+        int row = px64((pos64)alb_ahead_row_ * ap.pane().pitch()) + alb_ahead_d0_;
+        quad(19, s, 0, q.pane_y + row - s.y0, q.rows_clip, 256);
     }
     Rect la = alb_at_[(int)AlbumRaster::Lines];
     quad(12, la, q.lines_x - la.x0, q.lines_y - la.y0, q.lines_clip, 256);
@@ -34415,7 +34487,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
                 backend_.held(gl::PaneA, gpu_key(gl::PaneA, gpu_pane_a_), piv_lver_[0]);
 #endif
     uint32_t rows0 = alb_rows_, w70 = alb_w7n_, press0 = alb_pressn_;
-    bool ok = album_window(ap, q, now);
+    bool ok = album_window(ap, q, now, true);
     ok = album_w7(ap) && ok;
     ok = album_press(ap, q) && ok;
     if (!ok)

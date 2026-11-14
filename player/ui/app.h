@@ -1033,6 +1033,8 @@ public:
     bool shot_album_cpu(Canvas& c, int64_t now);
     int shot_album_marks();
     Rect shot_album_at(AlbumRaster r) const { return alb_at_[(int)r]; }
+    Rect shot_album_ahead() const { return alb_ahead_at_; }
+    bool shot_album_ahead_live() const { return alb_ahead_live_; }
     int shot_album_h() const { return alb_h_; }
     bool shot_album_window(int& base, int& top, int& bottom) const
     {
@@ -3169,7 +3171,10 @@ private:
     int album_ring_h(const AlbumPage& ap) const;
     bool album_layout(AlbumPage& ap, int h);
     bool album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown);
-    bool album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now);
+    bool album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool frame);
+    uint64_t album_ahead_version(const AlbumPage& ap, const AlbumQuads& q) const;
+    bool album_ahead_ok(const AlbumPage& ap, const AlbumQuads& q) const;
+    bool album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now);
     bool album_w7(AlbumPage& ap);
     bool album_press(AlbumPage& ap, const AlbumQuads& q);
     int album_marks(const AlbumPage& ap, const AlbumQuads& q) const;
@@ -4083,8 +4088,10 @@ private:
     PaneSeen piv_seen_;
     PaneMark pane_mark_[2];
     AlbumMark alb_mark_;
-    AlbumBand alb_w7_, alb_press_;
-    Rect alb_at_[(int)AlbumRaster::Count];
+    AlbumBand alb_w7_, alb_press_, alb_ahead_;
+    Rect alb_at_[(int)AlbumRaster::Count], alb_ahead_at_;
+    int alb_ahead_row_ = -1, alb_ahead_d0_ = 0;
+    bool alb_ahead_live_ = false;
     int alb_h_ = 0, alb_fade_[4] = {}, alb_nfade_ = 0, alb_v0_ = 0;
     const Image* alb_art_ = nullptr;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;

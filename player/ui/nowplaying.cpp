@@ -3174,8 +3174,9 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
         e.version = ticks_ver_;
         break;
     case kTailNpStatus:
-        e.r = status_box();
+        e.r = status_rect();
         e.version = status_ver_;
+        overlap = (wifi_glyph_ && *wifi_glyph_ >= 0) || (volume_ && *volume_ >= 0);
         break;
     case kTailNpShade:
         if (!x888_shade(bd_drawn_))

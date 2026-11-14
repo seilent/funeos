@@ -576,6 +576,9 @@ public:
     uint32_t menu_runs() const { return menu_runs_; }
     bool shot_peek_partial() const { return peek_run_.rows > 0; }
     bool shot_peek_held() const { return peek_held_; }
+    bool shot_peek_side() const { return peek_side_on_; }
+    int shot_menu_form() const { return (int)pan_form_.menu; }
+    bool shot_mask_lent() const { return lent_mask_ != nullptr; }
     uint32_t shot_layer0_gen() const { return layer0_gen_; }
     int shot_leave_bits() const
     {

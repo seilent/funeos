@@ -31,6 +31,7 @@ halt() {
         sleep 0.2
         i=$((i + 1))
     done
+    ! running
 }
 
 gadget() {
@@ -72,7 +73,8 @@ on() {
 }
 
 off() {
-    halt
+    local up=0
+    halt || up=1
     if [ -L "$g/configs/c.1/ffs.adb" ]; then
         echo 2> /dev/null > "$g/UDC"
         rm -f "$g/configs/c.1/ffs.adb"
@@ -83,6 +85,10 @@ off() {
         return 1
     fi
     [ -d "$g/functions/ffs.adb" ] && rmdir "$g/functions/ffs.adb"
+    if [ $up = 1 ]; then
+        echo "S440adb: adb daemon still runs after kill"
+        return 1
+    fi
     return 0
 }
 

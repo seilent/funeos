@@ -42,6 +42,7 @@ halt() {
         sleep 0.2
         i=$((i + 1))
     done
+    [ -z "$(pidof adbd)" ]
 }
 
 mounted() { grep -q " $ffs functionfs " "$r/proc/mounts"; }
@@ -91,7 +92,8 @@ start() {
 }
 
 off() {
-    halt
+    local up=0
+    halt || up=1
     if [ -e "$g/configs/c.1/ffs.adb" ]; then
         echo > "$g/UDC"
         rm -f "$g/configs/c.1/ffs.adb"
@@ -102,6 +104,10 @@ off() {
         return 1
     fi
     [ ! -d "$g/functions/ffs.adb" ] || rmdir "$g/functions/ffs.adb"
+    [ $up = 0 ] || {
+        echo "S05adb: adbd still runs after kill"
+        return 1
+    }
 }
 
 stop() {

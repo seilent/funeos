@@ -40,7 +40,12 @@ template <class F, class L> SurfaceT<F, L> frame_view(const ImageT<F, L>* img)
 }
 
 template <class F, class L>
-void backdrop_mix(const CanvasT<F, L>& dst, std::initializer_list<Rect> rects, const BackdropProgramT<F, L>& p);
+void backdrop_mix(const CanvasT<F, L>& dst, const Rect* rects, int n, const BackdropProgramT<F, L>& p);
+template <class F, class L>
+void backdrop_mix(const CanvasT<F, L>& dst, std::initializer_list<Rect> rects, const BackdropProgramT<F, L>& p)
+{
+    backdrop_mix(dst, rects.begin(), (int)rects.size(), p);
+}
 
 #if !defined(FD_ROT) && !defined(FD_PIX16)
 inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, Rows>& dst, uint8_t* mask, Rect clip,

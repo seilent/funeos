@@ -246,15 +246,15 @@ template <bool C, class F, class L> void mix_ops(const CanvasT<F, L>& dst, Rect 
 }
 
 template <class F, class L>
-void backdrop_mix(const CanvasT<F, L>& dst, std::initializer_list<Rect> rects, const BackdropProgramT<F, L>& p)
+void backdrop_mix(const CanvasT<F, L>& dst, const Rect* rects, int n, const BackdropProgramT<F, L>& p)
 {
     Steps<F, L> st = steps_of(p);
     Rect have = dst.surface().rect();
     for (const SurfaceT<F, L>* s : {&st.base, &st.s[0], &st.s[1]})
         if (s->px)
             have = have.intersect(s->rect());
-    for (Rect r : rects) {
-        Rect q = r.intersect(dst.clip()).intersect(have);
+    for (int k = 0; k < n; k++) {
+        Rect q = rects[k].intersect(dst.clip()).intersect(have);
         if (q.empty())
             continue;
         if (st.base.px)
@@ -264,11 +264,10 @@ void backdrop_mix(const CanvasT<F, L>& dst, std::initializer_list<Rect> rects, c
     }
 }
 
-template void backdrop_mix<X888, Rot>(const CanvasT<X888, Rot>&, std::initializer_list<Rect>,
-                                      const BackdropProgramT<X888, Rot>&);
-template void backdrop_mix<X888, Rows>(const CanvasT<X888, Rows>&, std::initializer_list<Rect>,
+template void backdrop_mix<X888, Rot>(const CanvasT<X888, Rot>&, const Rect*, int, const BackdropProgramT<X888, Rot>&);
+template void backdrop_mix<X888, Rows>(const CanvasT<X888, Rows>&, const Rect*, int,
                                        const BackdropProgramT<X888, Rows>&);
-template void backdrop_mix<R565, Rows>(const CanvasT<R565, Rows>&, std::initializer_list<Rect>,
+template void backdrop_mix<R565, Rows>(const CanvasT<R565, Rows>&, const Rect*, int,
                                        const BackdropProgramT<R565, Rows>&);
 
 void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst, uint8_t* mask, Rect clip,

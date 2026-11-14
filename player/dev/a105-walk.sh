@@ -499,6 +499,7 @@ walk_settings() {
     wk="autoNowPlaying=on saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
     [ "$PL" = real ] && wk="autoNowPlaying=off saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
+    [ "$RT" = t3cold ] && wk="$wk accentOff=on"
     for kv in $wk; do
         setkey "$kv"
     done
@@ -533,7 +534,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size; do
+    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size accentOff; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -2631,6 +2632,67 @@ t5p_hub() {
     shot "$1-pivot1" hub none 1
 }
 
+t3c_open() {
+    cx=$(((3950 + ($1 % 3) * 8050) * 3 / 100))
+    cy=$(((15250 + ($1 / 3) * 8050) * 3 / 100))
+    lg=$(logsize)
+    hold "$cx" "$cy" "$2"
+    nap 1200
+    stnow
+    case " $st " in
+    *" overlay jump "*)
+        say "WALK_T3C cell $1 at $cx $cy is a letter tile, EXIT at 70 75"
+        tap 70 75
+        shot "t3c-letter-$1" hub none 0
+        return 1
+        ;;
+    *" overlay sheet "*)
+        say "WALK_STOP t3c cell $1: a sheet opened after the $2 ms hold"
+        exit 4
+        ;;
+    *" page album "*) ;;
+    *)
+        say "WALK_STOP t3c cell $1: want page album or the jump grid after the $2 ms hold at $cx $cy, have $st"
+        exit 4
+        ;;
+    esac
+    tn="t3c-$2-c$1"
+    shot "$tn-land" album none - on 0
+    mv "$R/$k-$tn-land.fb" "$R/t3c/$tn-land.fb" 2> /dev/null
+    shot "$tn-rest" album none - on 1500
+    mv "$R/$k-$tn-rest.fb" "$R/t3c/$tn-rest.fb" 2> /dev/null
+    since "$lg" | grep -a "funeos: tile quiet album" > "$R/t3c/$tn.quiet"
+    say "WALK_T3C $tn: $(wc -l < "$R/t3c/$tn.quiet") tile quiet lines"
+    sed 's/^/  /' "$R/t3c/$tn.quiet"
+    noplay "$tn"
+    swipe 14 700 434 700 12 35
+    shot "$tn-back" hub none 0
+    return 0
+}
+
+t3cold_route() {
+    wake
+    home_from_np start
+    shot start home
+    qp_is start rest
+    gpu_wait
+    lg=$gl0
+    noplay start
+    mkdir -p "$R/t3c"
+    tap 400 "$(row music)"
+    shot t3c-hub hub none 0
+    tc=1
+    for dw in 300 42; do
+        tf=0
+        while [ $tf -lt 3 ]; do
+            [ $tc -ge 12 ] && { say "WALK_STOP t3c: the first 12 grid cells hold no more albums for the $dw ms leg ($tf of 3)"; exit 4; }
+            t3c_open "$tc" "$dw" && tf=$((tf + 1))
+            tc=$((tc + 1))
+        done
+    done
+    say "WALK_T3C done: cells 1 to $((tc - 1)) used, each album opened once since the player start"
+}
+
 t5press_route() {
     wake
     keepfb=0
@@ -2979,15 +3041,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album or t5press"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press or t3cold"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press)
+soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -3189,6 +3251,7 @@ artist) artist_route ;;
 t6) t6_route ;;
 album) album_route ;;
 t5press) t5press_route ;;
+t3cold) t3cold_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

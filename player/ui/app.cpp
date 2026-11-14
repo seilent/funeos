@@ -4241,6 +4241,8 @@ bool App::play_open_start(int64_t now)
     np_pend_ = true;
     np_up_ = now;
     np_bind_at_ = np_text_at_ = -1;
+    ink_seq_ = 0;
+    ink_owed_ = false;
     np_guard_ms_ = 0;
     play_src_ = phase_ == Phase::Home ? (qp_front_ ? "front" : "home") : page_name();
     if (play_via_)
@@ -7127,6 +7129,8 @@ void App::np_bind_tick(int64_t now)
     fonts_.set_arm(false);
     np_bind_at_ = now;
     np_text_at_ = holds() ? -1 : now;
+    if (np_text_at_ >= 0)
+        ink_arm();
     if (holds()) {
         np_hold_since_ = now;
         hold_text(auto_hold_, std::move(warm), now);
@@ -18789,8 +18793,10 @@ void App::hold_tick(int64_t now)
     if (auto_hold_.on && (cap || last_input_ > np_hold_since_ || text_ready(auto_hold_.text))) {
         auto_hold_.on = false;
         hold_posted_ = false;
-        if (np_text_at_ < 0)
+        if (np_text_at_ < 0) {
             np_text_at_ = now;
+            ink_arm();
+        }
     }
     if (toast_hold_.on && toast_.shows() != hold_shows_) {
         toast_hold_.on = false;
@@ -21634,6 +21640,25 @@ void App::pd_np(int64_t now)
 {
     drop_pulldown();
     go_np(now);
+}
+
+void App::pan_done(uint32_t seq)
+{
+    pan_seq_ = seq;
+    if (ink_seq_ && int32_t(seq - ink_seq_) >= 0)
+        ink_log(fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000000, false);
+}
+
+void App::ink_arm()
+{
+    ink_owed_ = log_info_on();
+    ink_seq_ = 0;
+}
+
+void App::ink_log(int64_t now, bool posted)
+{
+    log_info("funeos: play open ink %lld seq %u%s\n", (long long)(now - np_up_), ink_seq_, posted ? " posted" : "");
+    ink_seq_ = 0;
 }
 
 void App::play_refused(int64_t now)
@@ -32181,6 +32206,14 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #endif
     period_ns_ = std::max<int64_t>(1, (int64_t)p.period_us()) * 1000;
     PivotMotion::set_period(period_ns_);
+    if (ink_owed_ && (phase_ == Phase::Np || (phase_ == Phase::NpEnter && move_.live() &&
+                                              move_.at(Part::NpTitle, Prop::A, now) > 0 &&
+                                              move_.at(Part::NpTimeL, Prop::A, now) > 0))) {
+        ink_owed_ = false;
+        ink_seq_ = p.posted_seq() + 1;
+        if (!p.pan_records())
+            ink_log(now, true);
+    }
     int64_t f0 = prof::mono_ns();
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);

@@ -295,7 +295,7 @@ public:
     void drain(int64_t now);
     void frame(int64_t now, Presenter& p, int64_t motion = -1);
     void set_presenter(Presenter* p) { pres_ = p; }
-    void pan_done(uint32_t seq) { pan_seq_ = seq; }
+    void pan_done(uint32_t seq);
     void set_snap_check(bool on) { snap_check_ = on; }
     void set_step_clock(bool on);
     void set_step_flag(bool on)
@@ -3034,6 +3034,8 @@ private:
     void play_flush(int64_t now);
     int stack_last(PageId id) const;
     void play_refused(int64_t now);
+    void ink_arm();
+    void ink_log(int64_t now, bool posted);
     bool qp_same(const QpTile& t) const;
     void record_play();
     void track_play();
@@ -4568,6 +4570,8 @@ private:
     int64_t np_pre_at_ = -1;
     uint32_t np_gen_ = 0;
     int64_t post_end_ = -1;
+    uint32_t ink_seq_ = 0;
+    bool ink_owed_ = false;
     uint32_t post_seq_ = 0, pan_seq_ = 0;
     int64_t np_up_ = -1, np_up_us_ = -1, frame_cost_ = -1, np_bind_at_ = -1, np_text_at_ = -1, guard_at_ = -1,
             np_guard_ms_ = 0;

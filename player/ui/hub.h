@@ -147,6 +147,7 @@ public:
     static fx clip_top();
     static Rect content_area();
     bool row_thumb(int row, Rect& r, uint32_t& album);
+    uint64_t thumb_stamp();
     bool letter_tile(int row, Rect& r);
     void switch_pivot(int p, int64_t now);
     void pivot_prepare(int64_t now);

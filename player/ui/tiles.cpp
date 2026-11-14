@@ -735,6 +735,18 @@ void TileCache::drop(std::unordered_map<uint64_t, Entry>::iterator it)
     rev_++;
 }
 
+#ifndef FD_ALSA
+bool TileCache::shot_drop(uint32_t album, int px)
+{
+    ArtSource s;
+    auto it = source(album, s) ? map_.find(key(s, px)) : map_.end();
+    if (it == map_.end())
+        return false;
+    drop(it);
+    return true;
+}
+#endif
+
 bool TileCache::visible_pending() const
 {
     for (const auto& p : pending_)

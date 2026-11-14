@@ -1313,6 +1313,8 @@ public:
     uint32_t shot_turn_gen() const { return turn_gen_; }
     uint32_t shot_warm_status() const { return warm_stamp().status; }
     uint32_t shot_page_warm_status(PageId id) const { return page_warm(id).status; }
+    uint64_t shot_hub_thumbs();
+    int shot_hub_thumb_px() const;
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
     int shot_word_views();
     uint32_t shot_twin_ver() const { return leave_ver_; }
@@ -3662,12 +3664,13 @@ private:
     struct WarmStamp {
         const void* lib = nullptr;
         uint32_t gen = 0, status = 0, queue = 0, track = 0, slot = 0, favs = 0;
+        uint64_t art = 0;
         bool playing = false;
         UiSize size = UiSize::Standard;
         bool operator==(const WarmStamp& o) const
         {
-            return lib == o.lib && gen == o.gen && status == o.status && queue == o.queue && track == o.track &&
-                   slot == o.slot && favs == o.favs && playing == o.playing && size == o.size;
+            return lib == o.lib && gen == o.gen && status == o.status && art == o.art && queue == o.queue &&
+                   track == o.track && slot == o.slot && favs == o.favs && playing == o.playing && size == o.size;
         }
     };
     WarmStamp warm_stamp() const;
@@ -3741,7 +3744,7 @@ private:
     TableOwed table_owed_[3];
     PageId pdrag_id_ = PageId::Hub;
     bool pdrag_ = false;
-    uint32_t turn_gen_ = 0, status_turn_ = 0;
+    uint32_t turn_gen_ = 0, status_turn_ = 0, art_turn_ = 0;
     enum class TurnSite { Accent, Wifi, Card, Ready, Clock, Percent, Library, Bt, Nav, Art, Scan };
     void turn_bump(TurnSite t);
     struct WordSet {

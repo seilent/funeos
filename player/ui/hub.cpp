@@ -1000,6 +1000,34 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
     return y >= px(clip_top()) && r.y1 <= px(content_bottom());
 }
 
+uint64_t Hub::thumb_stamp()
+{
+    ListView& pane = panes_[pivot_];
+    uint64_t h = stamp_mix({(uint64_t)pivot_, hidden_});
+    if (!pane.model() || scan_shown())
+        return h;
+    bool grid = grid_pivot(pivot_);
+    int tile = std_px(grid ? tok::gridTile : tok::rowThumb), gap = std_px(tok::rowThumbGap);
+    int right = px(canvas_w() - tok::edge), first = pane.first_visible();
+    for (int r = grid ? first : pane.first_drawn(); r <= pane.last_visible(); r++) {
+        Row& row = pane.slot(r);
+        if (grid && !query_row(r)) {
+            for (int i = 0; i < row.ncells; i++)
+                if (!row.cells[i].letter && row.cells[i].album != kNone)
+                    h = stamp_mix({h, row.cells[i].album, (uint64_t)tiles_.album_cover(row.cells[i].album, tile)});
+        } else if (!grid && row.kind == Row::Item && row.thumbs) {
+            int x = row_thumbs_x(fonts_, row);
+            for (uint32_t album : *row.thumbs) {
+                if (x + tile > right)
+                    break;
+                h = stamp_mix({h, album, (uint64_t)tiles_.album_cover(album, tile)});
+                x += tile + gap;
+            }
+        }
+    }
+    return h;
+}
+
 bool Hub::letter_tile(int row, Rect& r)
 {
     ListView& pane = panes_[pivot_];

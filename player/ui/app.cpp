@@ -2919,6 +2919,8 @@ void App::turn_bump(TurnSite t)
                                         "library", "bt", "nav", "art", "scan"};
     if (t == TurnSite::Wifi || t == TurnSite::Clock || t == TurnSite::Percent || t == TurnSite::Bt)
         status_turn_++;
+    else if (t == TurnSite::Art)
+        art_turn_++;
     else
         turn_gen_++;
     if (log_info_on())
@@ -2931,6 +2933,7 @@ App::WarmStamp App::warm_stamp() const
     w.lib = hub_.library().get();
     w.gen = turn_gen_;
     w.status = status_turn_;
+    w.art = art_turn_;
     w.favs = favs_ ? favs_->rev() : 0;
     if (player_) {
         w.queue = player_->queue_rev();
@@ -23077,6 +23080,18 @@ bool App::shot_pivot_cpu(const Frame& f, Canvas& c)
     return frame_draw(f, c, AppSrc(*this, pivot_src_), sc);
 }
 
+uint64_t App::shot_hub_thumbs()
+{
+    Scope scope(page_fit(PageId::Hub), "shot");
+    return hub_.thumb_stamp();
+}
+
+int App::shot_hub_thumb_px() const
+{
+    Scope scope(page_fit(PageId::Hub), "shot");
+    return std_px(tok::rowThumb);
+}
+
 bool App::shot_twin_rest() const
 {
     const GpuLayer& l = gpu_mv_[0];
@@ -25539,6 +25554,10 @@ App::PrepStamp App::twin_key(PageId id)
 {
     PrepStamp s = prep_stamp(id);
     s.gen = chrome_gen_;
+    if (hub_page(id)) {
+        Scope scope(page_fit(id), "twin_key");
+        s.warm.art = hub_at(id).thumb_stamp();
+    }
     return s;
 }
 
@@ -27611,6 +27630,7 @@ void App::press_arm(PageId to, int key, bool bare)
     press_.opened = prep_stamp(to);
     press_.opened.gen = 0;
     press_.opened.warm.gen = 0;
+    press_.opened.warm.art = 0;
 }
 
 bool App::press_take(PageId to, int key)
@@ -27620,6 +27640,7 @@ bool App::press_take(PageId to, int key)
     PrepStamp s = prep_stamp(to);
     s.gen = 0;
     s.warm.gen = 0;
+    s.warm.art = 0;
     if (press_.to == to && press_.key == key && !in_stack(to) && s == press_.opened) {
         press_.taken = true;
         return true;

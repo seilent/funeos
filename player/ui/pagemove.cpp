@@ -1521,14 +1521,17 @@ void PageMove::shift(Part p, int ms, int64_t from)
     finish();
 }
 
-int PageMove::release(Part p, int64_t at)
+int PageMove::release(Part p, int64_t at) { return release(part_bit(p), at); }
+
+int PageMove::release(uint64_t group, int64_t at)
 {
-    if (!held(p))
+    uint64_t rel = group & held_;
+    if (!rel)
         return 0;
-    held_ &= ~part_bit(p);
+    held_ &= ~rel;
     int64_t shown = at - t0_, r = std::max<int64_t>(shown - kTail, 0), first = INT64_MAX, first_a = INT64_MAX;
     for (const Leg& l : legs_)
-        if (l.part == p && !l.pin) {
+        if ((rel & part_bit(l.part)) && !l.pin) {
             first = std::min<int64_t>(first, l.delay);
             if (l.prop == Prop::A)
                 first_a = std::min<int64_t>(first_a, l.delay);
@@ -1537,7 +1540,7 @@ int PageMove::release(Part p, int64_t at)
         first = first_a;
     int d = first == INT64_MAX ? 0 : (int)std::max<int64_t>(0, r - first);
     for (Leg& l : legs_) {
-        if (l.part != p)
+        if (!(rel & part_bit(l.part)))
             continue;
         if (l.pin) {
             int64_t end = l.end(), s = std::max<int64_t>(l.delay, r);
@@ -1547,7 +1550,7 @@ int PageMove::release(Part p, int64_t at)
             l.delay += d;
         }
     }
-    if (p == Part::Content && !cut_)
+    if ((rel & part_bit(Part::Content)) && !cut_)
         for (int q = 0; q < (int)Prop::Count; q++) {
             Leg* z = nullptr;
             for (Leg& l : legs_)
@@ -1561,15 +1564,6 @@ int PageMove::release(Part p, int64_t at)
                 z->dur = (int)(shown + kTail - z->delay);
         }
     finish();
-    return d;
-}
-
-int PageMove::release(uint64_t group, int64_t at)
-{
-    int d = 0;
-    for (int i = 0; i < (int)Part::Count; i++)
-        if (group >> i & 1)
-            d = std::max(d, release((Part)i, at));
     return d;
 }
 

@@ -460,9 +460,10 @@ App::App(Fonts& fonts, TileCache& tiles)
         {"bluetooth", "not connected"},
         {"playlists", kListsNone},
         {"history", "recent new"},
-        {"apps", apps_sub_.c_str()},
-        {"settings", "output library display power"},
     };
+    if (board::kHasWifi)
+        items_.push_back({"apps", apps_sub_.c_str()});
+    items_.push_back({"settings", "output library display power"});
 }
 
 void App::start(int64_t now)
@@ -4986,11 +4987,15 @@ void App::apps_sub()
     if (sub == apps_sub_)
         return;
     apps_sub_ = sub;
+    bool shown = false;
     for (Item& it : items_)
         if (strcmp(it.name, "apps") == 0) {
             it.sub = apps_sub_.c_str();
             it.sub_w64 = fonts_.width64(hs, it.sub);
+            shown = true;
         }
+    if (!shown)
+        return;
     menu_stale_ = pan_stale_ = staled("apps_sub");
     full_ = true;
 }

@@ -518,6 +518,8 @@ void Engine::play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t
 {
     DecodeCmd c{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false};
     c.rate = rate;
+    if (prep_cut_.load(std::memory_order_relaxed))
+        play_mark_.store(1, std::memory_order_relaxed);
     push_cmd(c, true);
 }
 

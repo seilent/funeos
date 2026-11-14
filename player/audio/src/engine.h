@@ -420,6 +420,7 @@ public:
     void set_start_pace(bool on) { start_on_ = on; }
     void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
     void set_full_gen(bool on) { full_gen_.store(on, std::memory_order_relaxed); }
+    void set_prep_cut(bool on) { prep_cut_.store(on, std::memory_order_relaxed); }
     void set_codec_ramp(const char* szc_param, int pcm_ms, int ramp_ms)
     {
         szc_param_ = szc_param;
@@ -454,6 +455,8 @@ public:
     uint32_t flushes() const { return flushes_.load(std::memory_order_acquire); }
     uint32_t flush_sent() const { return flush_sent_.load(std::memory_order_acquire); }
     uint32_t flush_took() const { return flush_took_.load(std::memory_order_acquire); }
+    uint32_t prep_waits() const { return prep_waits_.load(std::memory_order_relaxed); }
+    bool prep_marked() const { return play_mark_.load(std::memory_order_relaxed) != 0; }
     uint32_t rerendered() const { return rerendered_.load(); }
     bool held() const
     {
@@ -596,7 +599,7 @@ private:
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
     std::atomic<bool> port_up_{false};
-    std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0};
+    std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0}, prep_waits_{0};
     std::atomic<bool> dac_gate_{false};
     std::atomic<int> dac_cap_{kMaxVolume};
     std::atomic<bool> jack_out_{false};
@@ -625,6 +628,7 @@ private:
     std::atomic<bool> start_on_{fd::board::kStartPace};
     std::atomic<bool> rate_drop_{false};
     std::atomic<bool> full_gen_{true};
+    std::atomic<bool> prep_cut_{true};
     std::atomic<int> drop_wait_ms_{0};
     const char* szc_param_ = "";
     int szc_fd_ = -1, pcm_mute_ms_ = 0, ramp_mute_ms_ = 0;
@@ -693,6 +697,7 @@ private:
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
     std::atomic<uint32_t> resume_seq_{0};
+    std::atomic<uint32_t> play_mark_{0};
     std::atomic<bool> stalled_{false};
     std::atomic<uint32_t> stalls_{0};
     Waker prime_w_;

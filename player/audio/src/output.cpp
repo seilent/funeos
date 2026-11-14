@@ -375,7 +375,7 @@ void Engine::output_loop()
         t_kept += mono_ns() - t_from;
         t_from = 0;
     };
-    bool resume_jack = false;
+    bool resume_jack = false, resume_owed = false;
     bool paused = false;
     bool stalled = false;
     bool quiet = false;
@@ -400,13 +400,21 @@ void Engine::output_loop()
     } cost_off{sink_};
     bool cost_on = false;
     int64_t cost_cpu0 = 0, cost_wall0 = 0;
-    uint32_t cost_paces0 = 0, cost_arms0 = 0;
+    uint32_t cost_paces0 = 0, cost_arms0 = 0, cost_waits0 = 0;
+    uint32_t prep_resume = 0, prep_open = 0, prep_flush = 0;
     bool cost_due = false;
     auto put_cost = [&]() {
         cost_due = false;
         cost.paces = out_paces_.load(std::memory_order_relaxed) - cost_paces0;
         cost.arms = out_arms_.load(std::memory_order_relaxed) - cost_arms0;
-        char line[256];
+        cost.resume_preps = prep_resume;
+        cost.open_preps = prep_open;
+        cost.flush_preps = prep_flush;
+        prep_resume = prep_open = prep_flush = 0;
+        uint32_t waits = prep_waits_.load(std::memory_order_relaxed);
+        cost.waits = waits - cost_waits0;
+        cost_waits0 = waits;
+        char line[StartCost::kLine];
         if (cost.line(line, sizeof line) > 0)
             fprintf(stderr, "%s", line);
         if (cost_mu_.try_lock()) {
@@ -414,7 +422,7 @@ void Engine::output_loop()
             cost_mu_.unlock();
         }
     };
-    auto flush_sink = [&]() {
+    auto arm_cost = [&]() {
         if (cost_due)
             put_cost();
         cost_on = debug_.load(std::memory_order_relaxed);
@@ -422,6 +430,10 @@ void Engine::output_loop()
         cost_paces0 = out_paces_.load(std::memory_order_relaxed);
         cost_arms0 = out_arms_.load(std::memory_order_relaxed);
         sink_->time_start(cost_on ? &cost : nullptr);
+    };
+    auto flush_sink = [&]() {
+        arm_cost();
+        prep_flush++;
         sink_->flush();
     };
     bool blk_bypass = true;
@@ -1544,7 +1556,13 @@ void Engine::output_loop()
             vol_cur = 0;
         if (vol_cur >= 0)
             want_volume(vol_cur);
+        bool cost_prep = cost_on && cost.wall[StartCost::Prepare] < 0;
+        int64_t prep_cpu0 = 0, prep_wall0 = 0;
+        if (cost_prep)
+            StartCost::now(prep_cpu0, prep_wall0);
         sink_->prepare();
+        if (cost_prep)
+            cost.set(StartCost::Prepare, prep_cpu0, prep_wall0);
         rs_mark();
         if (on_dac && *szc_param_ && rate_drop_.load(std::memory_order_relaxed))
             mix_sync(MixSzc, 0);
@@ -1820,6 +1838,7 @@ void Engine::output_loop()
                 add_drop(r->gen, r->gen + 1);
             return false;
         }
+        prep_open++;
         perm_fails = 0;
         end_keep();
         info = si;
@@ -2023,6 +2042,12 @@ void Engine::output_loop()
     };
 
     auto do_resume = [&]() {
+        if (play_mark_.load(std::memory_order_relaxed)) {
+            if (!resume_owed)
+                prep_waits_.fetch_add(1, std::memory_order_relaxed);
+            resume_owed = true;
+            return;
+        }
         paused = false;
         if (!have_resume)
             return;
@@ -2040,6 +2065,8 @@ void Engine::output_loop()
         bool lv = live && !live_paced;
         bool lw = !lv && lp_allowed(fmt);
         bool ok = lv ? live_open(fmt, si, live_gen, written) : lp_open(fmt, si, lw);
+        if (ok)
+            prep_resume++;
         if (ok && (si.format != info.format || si.channels != info.channels)) {
             mix_sync(MixMute, 1);
             sink_->close();
@@ -2116,6 +2143,9 @@ void Engine::output_loop()
                     rs_stop();
                 fade_out();
                 flush_sink();
+                rs_mark();
+            } else if (c.value == DropTrack) {
+                arm_cost();
             }
             if (open || have_resume)
                 forget_stream();
@@ -2227,6 +2257,16 @@ void Engine::output_loop()
     bool resume_gated = false;
     uint32_t live_from = 0, pause_at = 0;
     auto stale = [&](const OutputCmd& c) { return live_from && int32_t(c.order - live_from) < 0 && !out_hold_.load(); };
+    auto try_resume = [&]() {
+        if (!paused || stalled || stalled_.load() || out_hold_.load() || paused_.load())
+            return;
+        if (dac_gated()) {
+            resume_gated = true;
+        } else {
+            take_eq();
+            do_resume();
+        }
+    };
 
     auto reroute = [&]() {
         if (open && !live) {
@@ -2437,12 +2477,7 @@ void Engine::output_loop()
                 if (!paused)
                     do_pause();
             } else if (oc.type == OutputCmd::Resume) {
-                if (paused && !stalled && !stalled_.load() && !out_hold_.load() && !paused_.load() && dac_gated()) {
-                    resume_gated = true;
-                } else if (paused && !stalled && !stalled_.load() && !out_hold_.load() && !paused_.load()) {
-                    take_eq();
-                    do_resume();
-                }
+                try_resume();
             }
             if (oc.type == OutputCmd::Resume && oc.value)
                 end_keep();
@@ -2510,6 +2545,13 @@ void Engine::output_loop()
             }
             handle_drop(oc);
             got_cmd = true;
+            if (oc.flush) {
+                play_mark_.store(0, std::memory_order_relaxed);
+                if (resume_owed) {
+                    resume_owed = false;
+                    try_resume();
+                }
+            }
         }
         if (got_cmd)
             r = ring_.peek();
@@ -2543,8 +2585,9 @@ void Engine::output_loop()
         }
         if (open && lng && lp_gate())
             continue;
-        if (quiet && !open) {
+        if (quiet && !open)
             pay_owed();
+        if (quiet && !open && !(r && dead(r->gen))) {
             sink_open_ = open;
             out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
             continue;

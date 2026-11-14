@@ -9389,6 +9389,15 @@ int main(int argc, char** argv)
         engine->set_full_gen(on);
     };
     full_gen();
+    auto prep_cut = [&] {
+        if (!engine)
+            return;
+        bool on = access((dev_dir + "/noprepcut").c_str(), F_OK) != 0;
+        if (!on)
+            log_info("funeos: output prep cut off (dev/noprepcut)\n");
+        engine->set_prep_cut(on);
+    };
+    prep_cut();
     Player player(engine.get());
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
     if (host_vol) {
@@ -10446,6 +10455,7 @@ int main(int argc, char** argv)
                             rt.hup(access((dev_dir + "/rtspin").c_str(), F_OK) == 0);
                         rate_drop();
                         full_gen();
+                        prep_cut();
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);

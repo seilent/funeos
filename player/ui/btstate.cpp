@@ -31,9 +31,7 @@ const BtDevice* bt_device(const BtModel& m, const std::string& path)
     return nullptr;
 }
 
-bool bt_headset(const BtDevice& d) { return std::find(d.uuids.begin(), d.uuids.end(), kBtSinkUuid) != d.uuids.end(); }
-
-bool bt_audio_sink(const BtDevice& d) { return bt_headset(d) || ((d.cls >> 8) & 0x1F) == 0x04; }
+bool bt_audio_sink(const BtDevice& d) { return bt_sink(d) || ((d.cls >> 8) & 0x1F) == 0x04; }
 
 namespace {
 
@@ -49,7 +47,7 @@ const BtDevice* bt_connected(const BtModel& m, bool scope)
     if (m.role == BtRole::Receiver && (!scope || (!m.up && !m.switching)))
         return nullptr;
     for (const BtDevice& d : m.devices)
-        if (d.connected && bt_headset(d) == (m.role == BtRole::Headphones) && !other_phone(m, d))
+        if (d.connected && bt_role_peer(m.role, d) && !other_phone(m, d))
             return &d;
     return nullptr;
 }
@@ -59,7 +57,7 @@ const BtDevice* bt_audio_peer(const BtModel& m)
     if (m.role == BtRole::Receiver && !m.up && !m.switching)
         return nullptr;
     for (const BtDevice& d : m.devices) {
-        if (!d.connected || bt_headset(d) != (m.role == BtRole::Headphones) || other_phone(m, d))
+        if (!d.connected || !bt_role_peer(m.role, d) || other_phone(m, d))
             continue;
         if (m.role == BtRole::Headphones || d.avrcp)
             return &d;

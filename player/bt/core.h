@@ -72,6 +72,11 @@ struct BtDevice {
     BtRx rx;
 };
 
+bool bt_source(const BtDevice& d);
+bool bt_sink(const BtDevice& d);
+bool bt_sink_only(const BtDevice& d);
+bool bt_role_peer(BtRole r, const BtDevice& d);
+
 struct BtConDevice {
     std::string path, address;
     bool paired = false, bonded = false, connected = false;

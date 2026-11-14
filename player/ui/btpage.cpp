@@ -183,7 +183,7 @@ void BtPage::build(int64_t now)
     v.push_back(search);
     std::vector<HRow> heads;
     for (const BtDevice& d : m_.devices) {
-        if (!d.paired || !bt_headset(d))
+        if (!d.paired || !bt_sink(d) || d.path == m_.companion_phone)
             continue;
         HRow h;
         h.path = d.path;
@@ -235,8 +235,7 @@ void BtPage::build(int64_t now)
     std::vector<HRow> ph;
     for (const BtDevice& d : m_.devices) {
         bool bonding = d.path == m_.bonding && !d.paired;
-        if ((!bonding && (!d.paired || std::find(d.uuids.begin(), d.uuids.end(), kBtSourceUuid) == d.uuids.end())) ||
-            bt_headset(d) || d.path == path_)
+        if ((bonding ? bt_sink_only(d) : !d.paired || !bt_source(d)) || d.path == path_)
             continue;
         HRow h;
         h.path = d.path;

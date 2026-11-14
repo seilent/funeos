@@ -32689,7 +32689,7 @@ void App::bt_want(bool page)
         const BtDevice* d = bt_audio_peer(bt_);
         bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && !pick_gone_);
         if (output_effective() || jack_first(route_in(jack_), pick) ||
-            phone_.active || (d && bt_headset(*d)))
+            phone_.active || (d && bt_.role == BtRole::Headphones))
             return;
     }
     bt_post(BtCommand::Want);
@@ -32720,7 +32720,7 @@ void App::post_output()
     output_sent_ = on;
     if (!on && !audio_off() && jack_detect_ && bt_.role == BtRole::Headphones)
         for (const BtDevice& d : bt_.devices)
-            if (d.connected && bt_headset(d)) {
+            if (d.connected && bt_sink(d)) {
                 toast_.show(now_, d.alias.empty() ? d.address : d.alias, "headphones in");
                 break;
             }
@@ -32737,7 +32737,7 @@ void App::headset_tap(const BtCommand& c)
     if (c.type == BtCommand::Disconnect && c.path == bt_.last_headset)
         pick_to(false, now_);
     const BtDevice* d = bt_device(bt_, c.path);
-    bool headset = c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_headset(*d));
+    bool headset = c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_sink(*d));
     if (!headset)
         return;
     if (!prefs().bt_audio) {
@@ -32765,7 +32765,7 @@ void App::headset_edges(const BtModel& m)
     if (m.role != BtRole::Headphones)
         return;
     for (const BtDevice& d : m.devices) {
-        if (!d.connected || !bt_headset(d))
+        if (!d.connected || !bt_sink(d))
             continue;
         const BtDevice* o = bt_device(bt_, d.path);
         if ((!o || !o->connected) && !d.by_run)
@@ -35441,7 +35441,7 @@ void App::pair_link(int64_t now)
     if (pair_watch_.empty())
         return;
     const BtDevice* d = bt_device(bt_, pair_watch_);
-    bool head = d && bt_headset(*d) && std::find(d->uuids.begin(), d->uuids.end(), kBtSourceUuid) == d->uuids.end();
+    bool head = d && bt_sink_only(*d);
     bool rx = bt_.role == BtRole::Receiver && !head;
     bool link = d && d->connected && rx && d->avrcp;
     for (const BtPcm& c : bt_.pcms)

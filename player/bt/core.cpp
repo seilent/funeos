@@ -23,6 +23,14 @@ namespace fd {
 const char* const kBtSinkUuid = "0000110b-0000-1000-8000-00805f9b34fb";
 const char* const kBtSourceUuid = "0000110a-0000-1000-8000-00805f9b34fb";
 
+bool bt_source(const BtDevice& d) { return std::find(d.uuids.begin(), d.uuids.end(), kBtSourceUuid) != d.uuids.end(); }
+
+bool bt_sink(const BtDevice& d) { return std::find(d.uuids.begin(), d.uuids.end(), kBtSinkUuid) != d.uuids.end(); }
+
+bool bt_sink_only(const BtDevice& d) { return bt_sink(d) && !bt_source(d); }
+
+bool bt_role_peer(BtRole r, const BtDevice& d) { return r == BtRole::Receiver ? !bt_sink_only(d) : bt_sink(d); }
+
 namespace {
 
 const char* const kBluez = "org.bluez";
@@ -152,16 +160,16 @@ bool BtCore::candidate(const BtDevice& d) const
 {
     if (!m_.companion || removing_.count(d.path))
         return false;
-    if (m_.window == BtWindow::Companion && d.connected && !has(d.uuids, kBtSinkUuid))
+    if (m_.window == BtWindow::Companion && d.connected && !bt_sink_only(d))
         return true;
     if (!held_bind_.empty() && d.path == held_bind_)
         return true;
     if (!m_.companion_phone.empty())
         return d.path == m_.companion_phone;
-    return d.paired && !has(d.uuids, kBtSinkUuid);
+    return d.paired && !bt_sink(d);
 }
 
-bool BtCore::phone(const BtDevice& d) const { return has(d.uuids, kBtSourceUuid) && !has(d.uuids, kBtSinkUuid); }
+bool BtCore::phone(const BtDevice& d) const { return bt_source(d); }
 
 std::vector<std::string> BtCore::allow_list() const
 {
@@ -253,7 +261,7 @@ bool BtCore::list_targeted() const
 
 bool BtCore::trust_want(const BtDevice& d) const
 {
-    if (!trust_phones() || has(d.uuids, kBtSinkUuid))
+    if (!trust_phones() || bt_sink_only(d))
         return false;
     return d.path == m_.last_phone || (d.window_paired && (m_.window == BtWindow::Receiver || d.path == m_.bonding));
 }
@@ -744,7 +752,7 @@ bool BtCore::companion_bond(BtDevice& d, int64_t now)
         bind_events(d.path, d.path);
         return false;
     }
-    if (d.resolved && has(d.uuids, kBtSinkUuid) && !has(d.uuids, kBtSourceUuid)) {
+    if (d.resolved && bt_sink_only(d)) {
         if (held_bind_ == d.path)
             drop_hold();
         if (sink_check_ == d.path) {
@@ -915,7 +923,7 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     bool gone = removing_.count(device) != 0;
     if (ok && !gone && !held_bind_.empty() && device == held_bind_)
         end_hold();
-    bool rebind = known && !gone && device != m_.companion_phone && !has(d->uuids, kBtSinkUuid);
+    bool rebind = known && !gone && device != m_.companion_phone && !bt_sink_only(*d);
     if (rebind) {
         std::string previous = m_.companion_phone;
         m_.companion_phone = device;
@@ -934,7 +942,7 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     e.type = BtEvent::Companion;
     e.path = device;
     e.pcm_fd = fd;
-    bool refused = !m_.companion_phone.empty() ? device != m_.companion_phone : has(d->uuids, kBtSinkUuid);
+    bool refused = !m_.companion_phone.empty() ? device != m_.companion_phone : bt_sink_only(*d);
     if ((window && !known) || gone)
         refused = true;
     e.value = rebind ? "rebind" : refused ? "refused" : "";
@@ -2481,7 +2489,7 @@ void BtCore::phone_select(const std::string& path, int64_t now)
     if (refused("phone select"))
         return;
     const BtDevice* d = dev(path.empty() ? m_.last_phone : path);
-    if (!d || has(d->uuids, kBtSinkUuid))
+    if (!d || bt_sink_only(*d))
         return;
     if (m_.role != BtRole::Receiver) {
         std::string target = d->path;
@@ -2777,7 +2785,7 @@ void BtCore::sink_up(const BtPcm& c)
         select_phone(*d);
     }
     for (const BtDevice& o : m_.devices)
-        if (o.path != c.device && o.connected && o.avrcp && !has(o.uuids, kBtSinkUuid))
+        if (o.path != c.device && o.connected && o.avrcp && !bt_sink_only(o))
             drops_[call(kBluez, o.path, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kAvrcpTarget)})] = o.path;
 }
 
@@ -3206,7 +3214,7 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
                      (!handoff_.old.empty() && device == handoff_.old);
         bool who = m_.role == BtRole::Receiver
-                       ? !none_role() && !other && !(d && has(d->uuids, kBtSinkUuid) && !has(d->uuids, kBtSourceUuid))
+                       ? !none_role() && !other && !(d && bt_sink_only(*d))
                        : !device.empty() && (saved || device == m_.pair_target ||
                                              (m_.output_bt && d && d->paired && has(d->uuids, kBtSinkUuid) &&
                                               !candidate(*d) && !saved_up()));
@@ -3345,7 +3353,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     }
     if (!sink_check_.empty() && d.path == sink_check_ && d.resolved) {
         sink_check_.clear();
-        if (has(d.uuids, kBtSinkUuid) && !has(d.uuids, kBtSourceUuid)) {
+        if (bt_sink_only(d)) {
             if (d.path == held_bind_) {
                 drop_hold();
             } else if (d.path == m_.companion_phone) {
@@ -3468,7 +3476,7 @@ void BtCore::pick_bond(const BtDevice& d, int64_t now)
     rx_abandon(d.path, now);
     if (!audio_up("") || audio_up(d.path))
         select_phone(d);
-    else if (!has(d.uuids, kBtSinkUuid))
+    else if (!bt_sink_only(d))
         phone_select(d.path, now);
 }
 

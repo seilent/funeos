@@ -159,7 +159,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
     prof::Scope ps(prof::FrameQuad);
     double m[9];
     o.xf.inverse(m);
-    Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb);
+    Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb), under = LiveF::pack(l.under);
     uint32_t kc = LiveF::unpack(key);
     bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover, bare = tinted && l.mask,
          edges = l.fmt == LayerFmt::Edges && l.mask;
@@ -173,12 +173,16 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
         }
         return masked ? (int)l.mask[l.s.index(i - l.ox, j - l.oy)] : 255;
     };
+    auto read = [&](int i, int j) {
+        Pix p = l.s.at(i - l.ox, j - l.oy);
+        return l.mix < 256 ? LiveF::blend(under, p, l.mix) : p;
+    };
     auto texel = [&](int i, int j, uint32_t& c) -> int {
         if (i < src.x0 || i >= src.x1 || j < src.y0 || j >= src.y1) {
             c = kc;
             return 0;
         }
-        c = bare ? 0 : LiveF::unpack(l.s.at(i - l.ox, j - l.oy));
+        c = bare ? 0 : LiveF::unpack(read(i, j));
         return cover(i, j);
     };
     for (int y = b.y0; y < b.y1; y++)
@@ -195,7 +199,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
                 int i = (int)std::floor(u + kEdge), j = (int)std::floor(v + kEdge);
                 if (i < src.x0 || i >= src.x1 || j < src.y0 || j >= src.y1)
                     continue;
-                px = bare ? Pix{} : l.s.at(i - l.ox, j - l.oy);
+                px = bare ? Pix{} : read(i, j);
                 cov = cover(i, j);
             } else {
                 u -= 0.5;
@@ -401,7 +405,7 @@ bool hom_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
         return false;
     } else {
         bool tinted = l.fmt == LayerFmt::Cover, opaque = opaque_fmt(l.fmt);
-        if (!tinted && !(opaque && q.a >= 256))
+        if ((!tinted && !(opaque && q.a >= 256)) || l.mix < 256)
             return false;
         double fw[9], h[9];
         q.xf.forward(fw);
@@ -450,7 +454,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         if constexpr (!kRowsLayout) {
             return false;
         } else {
-            if (xf.angle != 0 || xf.scale <= 0 || q.blend == Blend::Copy || solid)
+            if (xf.angle != 0 || xf.scale <= 0 || q.blend == Blend::Copy || solid || l.mix < 256)
                 return false;
             if (!sc.lin)
                 sc.lin = std::make_unique<LinearScratch>();
@@ -481,6 +485,8 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             runs.zeros = sc.zeros;
             runs.prefetch = sc.prefetch;
             runs.zero_pairs = sc.zero_pairs;
+            runs.under = l.under;
+            runs.mix = l.mix;
             const InkCols* ink = masked ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy) : nullptr;
             const InkCols::Band* b = ink ? ink->band(s.y0 - l.oy, s.y1 - l.oy) : nullptr;
             bool owed = b && b->owed;
@@ -539,7 +545,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         return false;
     Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
     fx tx = xf.x + xf.scale * l.ox, ty = xf.y + xf.scale * l.oy;
-    if (!masked && q.blend == Blend::Copy) {
+    if (!masked && q.blend == Blend::Copy && l.mix >= 256) {
         copy_scaled_toward(l.s, p, t.s, c, xf.scale, tx, ty, q.rgb, q.a);
         return true;
     }
@@ -561,7 +567,7 @@ bool pane_op(const Op& o, const LayerRef& l)
 
 bool pane_rows(const Op& q, const LayerRef& l, Tgt& t, Rect c, Rect s, FrameScratch& sc)
 {
-    if (!pane_op(q, l))
+    if (!pane_op(q, l) || l.mix < 256)
         return false;
     int x = q.xf.x >> kFxBits;
     Rect b = Rect{s.x0 + x, s.y0 - l.oy, s.x1 + x, s.y1 - l.oy}.intersect(c);
@@ -628,14 +634,14 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
             return true;
         blend_scaled_rect(l.s, nullptr, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, kOne,
                           xf.x + fx_int(l.ox), xf.y + fx_int(l.oy), l.key, q.a, true,
-                          l.fmt == LayerFmt::Opaque && l.keyed);
+                          l.fmt == LayerFmt::Opaque && l.keyed, nullptr, l.under, l.mix);
         return true;
     }
     Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
     bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
-    if (first && whole && l.fmt == LayerFmt::Opaque && l.keyed && q.sample == Sample::Nearest && xf.angle != 0 &&
-        !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
+    if (first && whole && l.fmt == LayerFmt::Opaque && l.keyed && l.mix >= 256 && q.sample == Sample::Nearest &&
+        xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
         warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip, sc.prefetch);
         uint32_t cut = 0;
         for (int x = 0; skip && x < t.s.w; x++)

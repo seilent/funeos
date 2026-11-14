@@ -209,7 +209,7 @@ void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfac
 template <class F = LiveF, class L = LiveL>
 void blend_scaled_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
                        fx scale, fx tx, fx ty, uint32_t ground, int a256, bool motion = false, bool keyed = true,
-                       const MapsForms* forms = nullptr);
+                       const MapsForms* forms = nullptr, uint32_t under = 0, int mix = 256);
 template <class F = LiveF, class L = LiveL>
 void scrim_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
                   int scrim_a256, fx scale, int cx, int cy, uint32_t bg, int a256, bool motion = false);

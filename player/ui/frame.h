@@ -140,6 +140,8 @@ struct LayerRef {
     uint32_t gen = 0;
     bool keyed = true;
     const PaneExtent* ext = nullptr;
+    uint32_t under = 0;
+    int16_t mix = 256;
 };
 
 struct InkCols {

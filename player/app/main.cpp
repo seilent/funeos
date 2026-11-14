@@ -9744,6 +9744,7 @@ int main(int argc, char** argv)
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
     app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
     app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
+    app.set_npartheld(access((dev_dir + "/npartheld").c_str(), F_OK) == 0);
     app.set_warptally(access((dev_dir + "/warptally").c_str(), F_OK) == 0);
     st.all.set(access((dev_dir + "/profall").c_str(), F_OK) == 0);
     st.all.set_labels(log_info_on() ? read_small(dev_dir + "/proflabels") : std::string());
@@ -10465,6 +10466,11 @@ int main(int argc, char** argv)
                         if (check != app.movecheck()) {
                             app.set_movecheck(check);
                             printf("funeos: move table check %s\n", check ? "on" : "off");
+                        }
+                        bool artheld = access((dev_dir + "/npartheld").c_str(), F_OK) == 0;
+                        if (artheld != app.npartheld()) {
+                            app.set_npartheld(artheld);
+                            log_info("funeos: np art held %s\n", artheld ? "on" : "off");
                         }
                         bool tally = access((dev_dir + "/warptally").c_str(), F_OK) == 0;
                         if (tally != app.warptally()) {

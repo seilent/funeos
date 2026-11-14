@@ -7032,6 +7032,8 @@ void App::np_end()
         Rect a = np_.art_rect();
         np_band(a.y0, a.y1);
     }
+    mv_.np_art_tile = mv_.np_art_owed = false;
+    mv_.np_art_img = mv_.np_art_src = nullptr;
     np_art_ = Layer(0, 0);
     mv_.np_glyph_r = mv_.np_leave_r = Rect{};
     mv_.np_glyph_q.clear();
@@ -24163,9 +24165,15 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         return true;
     }
     if (id == kMvNpArt) {
-        if (!m.np || !m.np_art || app->np_art_.buf.pix.empty())
+        if (!m.np || !m.np_art || (m.np_art_tile ? !m.np_art_src : app->np_art_.buf.pix.empty()))
             return false;
-        r.s = app->np_art_.surface();
+        if (m.np_art_tile) {
+            r.s = frame_view(m.np_art_src);
+            r.under = tok::color_tile;
+            r.mix = (int16_t)m.np_art_a;
+        } else {
+            r.s = app->np_art_.surface();
+        }
         r.fmt = LayerFmt::Opaque;
         r.ox = m.np_art_r.x0;
         r.oy = m.np_art_r.y0;
@@ -30331,29 +30339,43 @@ bool App::np_art_step(Rect a, const std::function<void()>& band)
 #else
     MoveCtx& m = mv_;
     if (!m.np_art) {
-        if (!art_layer_on_ || !np_.art_split_ok())
+        if (!art_layer_on_ || !np_.art_split_ok() || m.np_art_end)
             return false;
         long need = (long)(page_round((size_t)(a.x1 - a.x0) * (size_t)(a.y1 - a.y0) * sizeof(Pix)) >> 10);
-        if (!cover_room(now_, "np art", 0, need, nullptr))
+        bool held = npartheld_ || !cover_room(now_, "np art", 0, need, nullptr);
+        if (held && !np_.art_shown())
             return false;
+        if (npartheld_)
+            log_info("funeos: np art held at the ask, dev/npartheld\n");
         np_art_ = Layer(0, 0);
-        np_art_.buf = Buffer(a.x1 - a.x0, a.y1 - a.y0);
-        if (art_mask_)
-            np_art_.mask.assign(np_art_.buf.pix.size(), 0);
+        if (!held) {
+            np_art_.buf = Buffer(a.x1 - a.x0, a.y1 - a.y0);
+            if (art_mask_)
+                np_art_.mask.assign(np_art_.buf.pix.size(), 0);
+        }
         m.np_art = true;
+        m.np_art_tile = held;
+        m.np_art_owed = false;
         m.np_art_r = a;
         np_.set_art_skip(true);
         band();
         np_.set_art_skip(false);
     }
-    if (np_.art_fading() && np_.art_split_ok()) {
-        Canvas c(np_art_.surface(), np_art_.mask.empty() ? nullptr : np_art_.mask.data());
-        np_.render_art(c, now_, 0, 0);
+    if (np_.art_fading() && np_.art_split_ok() && !m.np_art_owed) {
+        if (m.np_art_tile) {
+            m.np_art_img = np_.art_tile(now_);
+            m.np_art_a = np_.art_alpha();
+        } else {
+            Canvas c(np_art_.surface(), np_art_.mask.empty() ? nullptr : np_art_.mask.data());
+            np_.render_art(c, now_, 0, 0);
+        }
         np_art_gen_++;
-        if (np_.art_fading())
+        if (np_.art_fading() && (!m.np_art_tile || m.np_art_img))
             return true;
     }
-    m.np_art = false;
+    m.np_art_end = m.np_art_tile && np_.art_fading();
+    m.np_art = m.np_art_tile = m.np_art_owed = false;
+    m.np_art_img = m.np_art_src = nullptr;
     np_art_ = Layer(0, 0);
     band();
     return true;
@@ -30772,7 +30794,13 @@ bool App::np_ops(Frame& f, int64_t at)
         quad(status ? kMvNpStatus : tick ? kMvNpTicks : pane_id(true), (uint16_t)(kMoveNpPart + i), m.np_part[i], np,
              v.at(kNpLegs[i], Prop::A, at), true);
     }
-    if (m.np_art)
+    if (m.np_art && m.np_art_tile) {
+        const Image* img = np_.art_shown();
+        bool same = img && img == m.np_art_img;
+        mv_.np_art_src = same ? img : nullptr;
+        mv_.np_art_owed |= !same;
+    }
+    if (m.np_art && (!m.np_art_tile || m.np_art_src))
         quad(kMvNpArt, kMoveNpArt, m.np_art_r, np, v.at(kNpLegs[NowPlaying::kPartArt], Prop::A, at), true);
     fx s = v.at(Part::NpRing, Prop::S, at);
     Xform ring;

@@ -407,6 +407,7 @@ ui/app.cpp|c.ground(strip, tok::color_bg);|1
 ui/detail.h|PaneGround pivot_ground() const { return PaneGround::flat(tok::color_bg); }|1
 ui/svcpage.h|return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg);|1
 ui/app.cpp|cut.l0 = mip_cover(lq_.l0.m, lq_.l0.stride, lq_.l0.src, tok::color_bg, lq_.l0.blocks);|1
+ui/app.cpp|r.under = tok::color_tile;|1
 ui/app.cpp|l.v = mip_view(s, nullptr, 0, 0, tok::color_bg);|1
 ui/app.cpp|c.fill(band, tok::color_bg);|1
 ui/app.cpp|c.fill(at, tok::color_bg);|2

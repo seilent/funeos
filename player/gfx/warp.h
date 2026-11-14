@@ -78,6 +78,8 @@ struct PartRuns {
     TurnCol* base = nullptr;
     PartRows* tab = nullptr;
     WarpTally* tally = nullptr;
+    uint32_t under = 0;
+    int mix = 256;
     bool zeros = false, prefetch = true, zero_pairs = true;
 };
 

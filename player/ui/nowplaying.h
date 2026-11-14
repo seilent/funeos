@@ -282,6 +282,9 @@ public:
     bool art_split_ok() const { return !variant_ && !lyrics_mode_ && !drag_.live && drag_.d == 0 && !slide_busy(); }
     void set_art_skip(bool on) { art_skip_ = on; }
     void render_art(Canvas& c, int64_t now, int x, int y);
+    const Image* art_tile(int64_t now);
+    const Image* art_shown();
+    int art_alpha() const { return art_a_; }
     void hold_art()
     {
         art_track_ = shown_.track;

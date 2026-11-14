@@ -629,9 +629,19 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
         each(ls, n, px, from, std::false_type{}, zero);
     };
     auto copy = [](T& d, const Row& r, int c) { d = r.p[c]; };
-    T kp = F::pack(key);
+    T kp = F::pack(key), up = F::pack(runs ? runs->under : 0);
+    int mix = runs ? std::clamp(runs->mix, 0, 256) : 256;
     auto with_opaque = [&](auto use) {
-        if (a >= 256) {
+        if (mix < 256) {
+            if (a >= 256) {
+                use([up, mix](T& d, const Row& r, int c) { d = F::blend(up, r.p[c], mix); });
+            } else if constexpr (std::is_same_v<F, R565>) {
+                int k5 = alpha5(a);
+                use([up, mix, k5](T& d, const Row& r, int c) { d = lerp565(d, F::blend(up, r.p[c], mix), k5); });
+            } else {
+                use([up, mix, a](T& d, const Row& r, int c) { d = F::blend(d, F::blend(up, r.p[c], mix), a); });
+            }
+        } else if (a >= 256) {
             use(copy);
         } else if constexpr (std::is_same_v<F, R565>) {
             int k5 = alpha5(a);
@@ -668,7 +678,9 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
                 }
                 return x;
             };
-            if (a >= 256)
+            if (mix < 256)
+                with_opaque([&](auto px) { go(ls, n, px, std::false_type{}); });
+            else if (a >= 256)
                 each(ls, n, copy, lead, std::false_type{}, std::false_type{});
             else
                 each(ls, n, [a](T& d, const Row& r, int c) { d = F::blend(d, r.p[c], a); }, lead, std::false_type{},

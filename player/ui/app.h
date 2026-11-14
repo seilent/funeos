@@ -366,6 +366,8 @@ public:
         backend_.scratch().check = on;
     }
     bool movecheck() const { return movecheck_; }
+    void set_npartheld(bool on) { npartheld_ = on; }
+    bool npartheld() const { return npartheld_; }
     void set_warptally(bool on) { warptally_ = on; }
     bool warptally() const { return warptally_; }
     void set_postpone(bool on) { postpone_ = on; }
@@ -1656,8 +1658,10 @@ public:
     void shot_page_band(PageId id, Surface dst, int64_t at, Rect band);
     void set_art_layer(bool on) { art_layer_on_ = on; }
     void set_art_mask(bool on) { art_mask_ = on; }
+    void set_np_pend(bool on) { np_pend_ = on; }
 #endif
     bool move_np_art() const { return mv_.np_art; }
+    bool move_np_art_tile() const { return mv_.np_art && mv_.np_art_tile; }
     Surface move_np_art_layer() { return np_art_.surface(); }
     uint32_t np_art_rows() const { return np_art_rows_; }
     uint32_t np_rebands() const { return mv_.np_rebands; }
@@ -3761,7 +3765,7 @@ private:
     };
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
-    bool movecheck_ = false, warptally_ = false, postpone_ = true;
+    bool movecheck_ = false, warptally_ = false, postpone_ = true, npartheld_ = false;
     uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
     int np_setup_ = 0;
     Rect np_marked_;
@@ -3896,6 +3900,10 @@ private:
         std::vector<int> np_faces;
         uint32_t np_rebands = 0;
         Rect np_art_r;
+        bool np_art_tile = false, np_art_owed = false, np_art_end = false;
+        const Image* np_art_img = nullptr;
+        const Image* np_art_src = nullptr;
+        int np_art_a = 256;
         int np_vol = -1, np_bat = -1;
         std::string np_clock;
         std::vector<Rect> np_bands, np_lbands;

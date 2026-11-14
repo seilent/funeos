@@ -38,6 +38,37 @@ struct QpTile {
 
 constexpr int kPlayingSection = 3;
 
+struct QpKeys {
+    uint32_t marks = 0, rev = 0, lib = 0;
+    uint64_t svc = 0;
+
+    bool operator==(const QpKeys& o) const { return marks == o.marks && rev == o.rev && lib == o.lib && svc == o.svc; }
+    bool operator!=(const QpKeys& o) const { return !(*this == o); }
+};
+
+struct QpEntry {
+    Kind kind = Kind::Song;
+    uint32_t index = kNone;
+    uint64_t svc = 0, svc_key = 0;
+    bool keyed = false;
+    std::string title, artist, service, art;
+};
+
+struct QpResolved {
+    std::vector<uint32_t> pins, history;
+};
+
+struct QpLists {
+    std::shared_ptr<const Snapshot> snap;
+    QpKeys keys;
+    std::vector<QpEntry> pins, history, local, fresh;
+    std::vector<Pin> unresolved;
+};
+
+void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out);
+void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
+             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out);
+
 struct QpRec {
     Rect r;
     const Image* img = nullptr;
@@ -63,8 +94,10 @@ public:
     Quickplay(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
     void build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest,
                const SvcRecent& svc = {}, const QpNow& now = {});
-    uint32_t built_rev() const { return rev_; }
-    uint64_t built_svc() const { return svc_rev_; }
+    void build(const QpLists& l, const QpNow& now = {});
+    uint32_t built_rev() const { return built_.rev; }
+    uint64_t built_svc() const { return built_.svc; }
+    const QpKeys& built_keys() const { return built_; }
     uint64_t built_now() const { return now_key_; }
     bool playing_shown() const { return playing_; }
     bool paused_shown() const { return paused_; }
@@ -226,8 +259,7 @@ private:
     std::string status_;
     bool waiting_ = false;
     std::vector<Pin> unresolved_;
-    uint32_t rev_ = 0;
-    uint64_t svc_rev_ = 0;
+    QpKeys built_;
     uint64_t now_key_ = 0;
     bool playing_ = false, paused_ = false;
     bool refocus_ = false, hidden_ = false, key_focus_ = false;

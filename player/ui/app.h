@@ -424,6 +424,7 @@ public:
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc) const;
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::shared_ptr<const Snapshot> link_library() const;
+    LinkQpSig link_qp_sig() const;
     PlayLog* link_play_log() const { return playlog_; }
     CardLog* link_card_log() const { return cardlog_; }
     bool link_card_key(std::string& key) const;
@@ -902,7 +903,11 @@ public:
     uint32_t search_dropped() const { return search_dropped_; }
     std::shared_ptr<const SearchHits> search_hits(const std::string& query) const;
     Quickplay& quickplay() { return qp_; }
-    void set_marks(Marks* m) { marks_ = m; }
+    void set_marks(Marks* m)
+    {
+        marks_ = m;
+        marks_gen_++;
+    }
     void set_play_log(PlayLog* l) { playlog_ = l; }
     void set_card_log(CardLog* l) { cardlog_ = l; }
     void set_card_dev(std::function<uint64_t()> f, bool mount = !board::kHosted)
@@ -1804,6 +1809,8 @@ private:
     uint64_t qp_now_key() const;
     QpNow qp_now() const;
     bool qp_stale() const;
+    QpKeys qp_keys() const;
+    const QpLists& qp_lists(bool link = false);
     uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);
     void svc_open(const std::string& id, int64_t now);
@@ -3601,6 +3608,11 @@ private:
 
     Quickplay qp_;
     Marks* marks_ = nullptr;
+    uint32_t marks_gen_ = 0;
+    QpResolved qp_res_;
+    QpKeys qp_res_keys_;
+    QpLists qp_lists_;
+    bool qp_res_ok_ = false, qp_lists_ok_ = false;
     PlayLog* playlog_ = nullptr;
     CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;

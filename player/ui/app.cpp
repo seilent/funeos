@@ -586,8 +586,41 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
 void App::rebuild_quickplay()
 {
     qp_.set_hidden(!(phase_ == Phase::Home && qp_front_ && !move_.live()));
-    qp_.build(hub_.library(), marks_, newest_, recent(), qp_now());
+    qp_.build(qp_lists(), qp_now());
     qp_dirty();
+}
+
+QpKeys App::qp_keys() const
+{
+    QpKeys k;
+    k.marks = marks_gen_;
+    k.rev = marks_ ? marks_->rev() : 0;
+    k.lib = lib_seq_;
+    k.svc = recent_sig();
+    return k;
+}
+
+const QpLists& App::qp_lists(bool link)
+{
+    QpKeys k = qp_keys();
+    bool a = !qp_res_ok_ || k.marks != qp_res_keys_.marks || k.rev != qp_res_keys_.rev || k.lib != qp_res_keys_.lib;
+    if (!a && qp_lists_ok_ && k == qp_lists_.keys)
+        return qp_lists_;
+    int64_t t0 = prof::mono_ns();
+    std::shared_ptr<const Snapshot> s = hub_.library();
+    if (a) {
+        qp_resolve(s.get(), marks_, qp_res_);
+        qp_res_keys_ = k;
+        qp_res_ok_ = true;
+    }
+    qp_fill(std::move(s), marks_, qp_res_, newest_, recent(), qp_lists_);
+    qp_lists_.keys = k;
+    qp_lists_ok_ = true;
+    log_info("funeos: qp lists %s by %s pan %d over %d %zu pins %zu history %zu local %zu new in %lld us\n",
+             a ? "a" : "b", link ? "link" : "device", (int)pan_shown(), (int)(over_ != Over::None),
+             qp_lists_.pins.size(), qp_lists_.history.size(), qp_lists_.local.size(), qp_lists_.fresh.size(),
+             (long long)((prof::mono_ns() - t0) / 1000));
+    return qp_lists_;
 }
 
 void App::qp_dirty()
@@ -5512,8 +5545,7 @@ QpNow App::qp_now() const
 
 bool App::qp_stale() const
 {
-    return marks_ && (marks_->rev() != qp_.built_rev() || recent_sig() != qp_.built_svc() ||
-                      qp_now_key() != qp_.built_now());
+    return marks_ && (qp_keys() != qp_.built_keys() || qp_now_key() != qp_.built_now());
 }
 
 uint32_t App::recent_row(uint64_t id, std::string& origin)
@@ -32056,7 +32088,6 @@ void App::apply_library(int64_t now)
     if (player_)
         player_->set_library(pending_);
     hub_.set_library(pending_, now, std::move(pending_folders_));
-    lib_seq_++;
     search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
     pending_search_.reset();
     search_cache_.clear();
@@ -32118,10 +32149,11 @@ void App::apply_library(int64_t now)
     pending_.reset();
     turn_bump(TurnSite::Library);
     newest_ = std::move(pending_newest_);
+    lib_seq_++;
     history_.refresh(marks_, newest_, now, recent());
     rebuild_quickplay();
     if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
-        for (Pin pin : std::vector<Pin>(qp_.unresolved()))
+        for (Pin pin : std::vector<Pin>(qp_lists().unresolved))
             marks_->pin(pin.kind, pin.key, false);
     page_full_ = true;
     if (!delete_exits_.empty())
@@ -35697,6 +35729,17 @@ void App::pair_leave(int64_t now)
 }
 
 std::shared_ptr<const Snapshot> App::link_library() const { return player_ ? player_->library() : nullptr; }
+
+LinkQpSig App::link_qp_sig() const
+{
+    LinkQpSig q;
+    q.marks = marks_gen_;
+    q.rev = marks_ ? marks_->rev() : 0;
+    q.lib = lib_seq_;
+    q.svc = recent_sig();
+    q.wait = idx_wait_;
+    return q;
+}
 
 bool App::link_hello(const std::string& device, int64_t now)
 {

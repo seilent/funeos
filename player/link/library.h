@@ -44,9 +44,6 @@ public:
     std::vector<uint32_t> tracks() const;
 
 private:
-    void track_row(uint32_t t, LinkRow& out) const;
-    void album_row(uint32_t a, LinkRow& out) const;
-    void artist_row(uint32_t a, LinkRow& out) const;
     void group_row(const std::string& name, const std::string& key, const std::vector<uint32_t>& tracks,
                    LinkRow& out) const;
 
@@ -64,6 +61,11 @@ private:
 std::string link_id(uint64_t id);
 bool link_parse_id(const std::string& key, uint64_t& id);
 std::vector<uint32_t> link_tracks(const Snapshot& s, const std::vector<uint64_t>& ids);
+uint32_t link_album_of(const Snapshot& s, uint64_t first);
+uint32_t link_artist_of(const Snapshot& s, const std::string& name);
+void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out);
+void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out);
+void link_artist_row(const Snapshot& s, uint32_t a, LinkRow& out);
 std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
 void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids);
 void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& artists,

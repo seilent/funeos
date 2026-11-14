@@ -80,6 +80,17 @@ struct LinkSig {
     }
 };
 
+struct LinkQpSig {
+    uint32_t marks = 0, rev = 0, lib = 0;
+    uint64_t svc = 0;
+    bool wait = false;
+
+    bool same(const LinkQpSig& o) const
+    {
+        return marks == o.marks && rev == o.rev && lib == o.lib && svc == o.svc && wait == o.wait;
+    }
+};
+
 struct LinkResult {
     uint8_t code = 0;
     const char* text = nullptr;

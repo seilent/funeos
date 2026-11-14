@@ -34,6 +34,18 @@ struct Lerp565 {
         uint32_t r = (((s >> 11 & 0x001F001Fu) + xr) * a + kb) >> 8 & 0x00FF00FFu;
         return b + (g << 5) + (r << 11) - nd;
     }
+    void pair2(uint32_t d0, uint32_t s0, uint32_t d1, uint32_t s1, uint32_t& r0, uint32_t& r1) const
+    {
+        uint32_t n0 = ~d0, n1 = ~d1;
+        uint32_t b0 = (((s0 & 0x001F001Fu) + (n0 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t b1 = (((s1 & 0x001F001Fu) + (n1 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t g0 = (((s0 >> 5 & 0x003F003Fu) + (n0 >> 5 & 0x003F003Fu)) * a + kg) >> 8 & 0x00FF00FFu;
+        uint32_t g1 = (((s1 >> 5 & 0x003F003Fu) + (n1 >> 5 & 0x003F003Fu)) * a + kg) >> 8 & 0x00FF00FFu;
+        uint32_t x0 = (((s0 >> 11 & 0x001F001Fu) + (n0 >> 11 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t x1 = (((s1 >> 11 & 0x001F001Fu) + (n1 >> 11 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
+        r0 = b0 + (g0 << 5) + (x0 << 11) - n0;
+        r1 = b1 + (g1 << 5) + (x1 << 11) - n1;
+    }
 };
 
 template <bool C, int N, bool K>
@@ -103,6 +115,38 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
     };
     uint32_t lc = 0, l1 = 0, l2 = 0, lw = word(0, 0, 0);
     int pairs = (n - i) / 2;
+    if constexpr (C && N == 1) {
+        volatile PixPair* dq = (volatile PixPair*)(d + i);
+        const PixPair* cq = (const PixPair*)(c + i);
+        const PixPair* sq = (const PixPair*)(s0 + i);
+        for (int k = 0; k + 1 < pairs; k += 2, dq += 2, cq += 2, sq += 2) {
+            uint32_t ca = cq[0], sa = sq[0], cb = cq[1], sb = sq[1], ra, rb;
+            bool na = ca != lc || sa != l1, nb = cb != ca || sb != sa;
+            if (na && nb) {
+                lr0.pair2(ca, sa, cb, sb, ra, rb);
+                if constexpr (K) {
+                    ra = dim.pair(ra);
+                    rb = dim.pair(rb);
+                }
+            } else {
+                ra = na ? word(ca, sa, 0) : lw;
+                rb = nb ? word(cb, sb, 0) : ra;
+            }
+            dq[0] = ra;
+            dq[1] = rb;
+            lc = cb;
+            l1 = sb;
+            lw = rb;
+        }
+        if (pairs & 1) {
+            uint32_t ca = cq[0], sa = sq[0];
+            dq[0] = ca != lc || sa != l1 ? word(ca, sa, 0) : lw;
+        }
+        i += 2 * pairs;
+        if (i < n)
+            h[i] = one(i);
+        return;
+    }
     volatile PixPair* dp = (volatile PixPair*)(d + i);
     volatile PixPair* const de = dp + pairs;
     [[maybe_unused]] const PixPair *cp = nullptr, *p1 = nullptr, *p2 = nullptr;

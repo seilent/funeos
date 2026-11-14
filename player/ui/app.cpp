@@ -38048,16 +38048,34 @@ void App::apply_bt_prefs(int64_t now)
         prefs_->flush();
 }
 
-void App::bt_model(const BtModel& m, int64_t now)
+void App::bt_model(const BtModel& m, int64_t now, bool pos_only)
 {
     now = step_time(now);
     bt_core_seen_ = true;
-    take_bt(m, now);
+    take_bt(m, now, pos_only);
 }
 
-void App::take_bt(const BtModel& m, int64_t now)
+void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
 {
     now_ = now;
+    if (pos_only) {
+        bt_ = m;
+        int64_t at = phone_view_.position_ms(now);
+        const BtDevice* d = bt_device(bt_, phone_.path);
+        for (const BtPlayer& pl : bt_.players)
+            if (phone_.player && d && pl.device == phone_.path && pl.path == d->player) {
+                phone_.position = pl.position;
+                phone_.position_at = pl.position_at;
+                if (nudge_ == Nudge::Idle) {
+                    phone_view_.position = pl.position;
+                    phone_view_.position_at = pl.position_at;
+                }
+                break;
+            }
+        if (np_.variant() && (!phone_view_.playing() || std::abs(phone_view_.position_ms(now) - at) > 1000))
+            np_.mark_times();
+        return;
+    }
     BtPhone was = phone_;
     bool had_glyph = bt_glyph_;
     bool quiet = nudge_ == Nudge::Idle && !stall_echo_ && stall_play_ < 0;

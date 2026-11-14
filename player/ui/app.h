@@ -436,7 +436,7 @@ public:
     static bool wall_known(int64_t wall);
     int wifi_glyph() const { return wifi_glyph_; }
     void set_bt(BtSend* s, bool page = true);
-    void bt_model(const BtModel& m, int64_t now);
+    void bt_model(const BtModel& m, int64_t now, bool pos_only = false);
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
@@ -3511,7 +3511,7 @@ private:
     bool pair_busy() const;
     int64_t pair_leave_at(int64_t now) const;
     void pair_leave(int64_t now);
-    void take_bt(const BtModel& m, int64_t now);
+    void take_bt(const BtModel& m, int64_t now, bool pos_only = false);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
 

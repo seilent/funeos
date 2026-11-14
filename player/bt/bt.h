@@ -57,7 +57,7 @@ public:
     bool down() const { return down_.load(); }
     int event_fd() const { return efd_; }
     void post(const BtCommand& c) override;
-    bool take(BtModel& m);
+    bool take(BtModel& m, bool* pos_only = nullptr);
     bool take(BtEvent& e);
     bool blocks_suspend() const { return blocks_.load(); }
     bool playing() const { return playing_.load(); }
@@ -94,7 +94,7 @@ private:
     std::deque<BtCommand> cmds_;
     std::deque<BtEvent> out_;
     BtModel model_;
-    bool fresh_ = false, quit_ = false;
+    bool fresh_ = false, pos_only_ = false, quit_ = false;
     int efd_ = -1, wake_ = -1;
     std::atomic<bool> blocks_{false}, playing_{false}, transport_{false}, down_{false};
     std::atomic<bool> con_working_{false}, con_busy_{false};

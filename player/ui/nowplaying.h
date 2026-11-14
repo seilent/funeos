@@ -587,6 +587,7 @@ public:
     Act pad(PadKey k, int64_t now);
     int ring_focus() const { return title_focus_ ? -1 : ring_; }
     bool idle() const { return idle_; }
+    void mark_times() { seek_dirty_ = true; }
     void cancel_touch()
     {
         for (Press& p : press_)

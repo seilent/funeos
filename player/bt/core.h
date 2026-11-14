@@ -270,7 +270,8 @@ public:
 
     const BtModel& model() const { return m_; }
     bool dirty() const { return dirty_; }
-    void clean() { dirty_ = false; }
+    bool pos_dirty() const { return pos_dirty_; }
+    void clean() { dirty_ = pos_dirty_ = false; }
     bool take(BtEvent& e);
     bool blocks_suspend() const;
     bool suspended() const { return suspended_; }
@@ -551,7 +552,7 @@ private:
 
     BtPort& port_;
     BtModel m_;
-    bool dirty_ = true, connected_ = false, bluez_ = false, ready_ = false, adapter_seen_ = false;
+    bool dirty_ = true, pos_dirty_ = false, connected_ = false, bluez_ = false, ready_ = false, adapter_seen_ = false;
     std::string bluealsa_owner_;
     Switch sw_;
     Policy pol_;

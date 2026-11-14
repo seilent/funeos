@@ -2481,7 +2481,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     if (pl && r.ok && r.value.type == BtValue::Int) {
         pl->position = (uint32_t)r.value.i;
         pl->position_at = now;
-        dirty_ = true;
+        pos_dirty_ = true;
     }
 }
 

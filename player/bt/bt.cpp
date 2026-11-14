@@ -101,13 +101,15 @@ void Bt::post(const BtCommand& c)
     kick(wake_);
 }
 
-bool Bt::take(BtModel& m)
+bool Bt::take(BtModel& m, bool* pos_only)
 {
     drain(efd_);
     std::lock_guard<std::mutex> l(mu_);
     if (!fresh_)
         return false;
     m = model_;
+    if (pos_only)
+        *pos_only = pos_only_;
     fresh_ = false;
     return true;
 }
@@ -362,8 +364,10 @@ void Bt::publish()
             out_.push_back(e);
             any = true;
         }
-        if (core_.dirty()) {
+        if (core_.dirty() || core_.pos_dirty()) {
+            bool pos = !core_.dirty();
             model_ = core_.model();
+            pos_only_ = fresh_ ? pos_only_ && pos : pos;
             fresh_ = true;
             core_.clean();
             any = true;

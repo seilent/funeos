@@ -11180,9 +11180,10 @@ int main(int argc, char** argv)
                     app.wifi_model(m, nms);
             } else if (bt && fd == bt->event_fd()) {
                 BtModel m;
-                if (bt->take(m)) {
+                bool pos_only = false;
+                if (bt->take(m, &pos_only)) {
                     bt_link.on_model(m, nms);
-                    app.bt_model(m, nms);
+                    app.bt_model(m, nms, pos_only);
                     if (m.up != bt_up || m.off != bt_off) {
                         bt_up = m.up;
                         bt_off = m.off;

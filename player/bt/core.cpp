@@ -2489,10 +2489,11 @@ void BtCore::phone_select(const std::string& path, int64_t now)
     if (refused("phone select"))
         return;
     const BtDevice* d = dev(path.empty() ? m_.last_phone : path);
-    if (!d || bt_sink_only(*d))
+    if (!d || bt_sink_only(*d) || (handoff_.gone && d->path == handoff_.target))
         return;
     if (m_.role != BtRole::Receiver) {
         std::string target = d->path;
+        bool gone = d->connected && !candidate(*d);
         select_phone(*d);
         phone_held_.clear();
         set_role(BtRole::Receiver, "", now);
@@ -2501,6 +2502,7 @@ void BtCore::phone_select(const std::string& path, int64_t now)
         entry_ = false;
         handoff_ = Handoff();
         handoff_.target = target;
+        handoff_.gone = gone;
         return;
     }
     std::string old = m_.last_phone;
@@ -2584,6 +2586,14 @@ void BtCore::handoff_tick(int64_t now)
         e.value = o ? (o->alias.empty() ? o->address : o->alias) : "";
         ev_.push_back(e);
         return;
+    }
+    if (handoff_.gone) {
+        const BtDevice* g = dev(handoff_.target);
+        if (handoff_.until < 0)
+            handoff_.until = now + kBtHandoffMs;
+        if (g && g->connected && now < handoff_.until)
+            return;
+        handoff_.gone = false;
     }
     if (pol_.phase != 0 || !list_targeted())
         return;
@@ -2973,6 +2983,10 @@ void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
 
 void BtCore::connect(const std::string& path, int64_t now)
 {
+    if (handoff_.gone && path == handoff_.target) {
+        log_info("funeos: bluetooth connect dropped, handoff hold\n");
+        return;
+    }
     BtDevice* d = dev(path);
     user_connect_ = path;
     if ((!d || has(d->uuids, kBtSinkUuid)) && keep(Kept::Connect, path))
@@ -4467,10 +4481,16 @@ int64_t BtCore::next_at() const
     if (bals_restore_ && ready_ && !sw_.active && pol_.phase == 0 && !exiting_ && !suspending())
         min(0);
     if (!handoff_.target.empty() && ready_ && !sw_.active) {
-        if (!handoff_.old.empty() && audio_up(handoff_.old))
+        if (!handoff_.old.empty() && audio_up(handoff_.old)) {
             min(handoff_.until);
-        else if (pol_.phase == 0 && list_targeted())
+        } else if (handoff_.gone) {
+            bool held = false;
+            for (const BtDevice& d : m_.devices)
+                held = held || (d.path == handoff_.target && d.connected);
+            min(held && handoff_.until >= 0 ? handoff_.until : 0);
+        } else if (pol_.phase == 0 && list_targeted()) {
             min(0);
+        }
     }
     min(stall_at());
     if (fast_)
@@ -4500,6 +4520,22 @@ int64_t BtCore::next_at() const
     if (cpair_.open || con_ready())
         min(cpair_.poll_at);
     return t;
+}
+
+void BtCore::hold_model()
+{
+    std::string h = handoff_.gone ? handoff_.target : std::string();
+    bool was = !m_.handoff_hold.empty();
+    if (h != m_.handoff_hold) {
+        m_.handoff_hold = h;
+        dirty_ = true;
+    }
+    if (!h.empty() && m_.connect_target != h) {
+        m_.connect_target = h;
+        dirty_ = true;
+    } else if (h.empty() && was) {
+        set_connecting();
+    }
 }
 
 con::Paths BtCore::con_paths() const

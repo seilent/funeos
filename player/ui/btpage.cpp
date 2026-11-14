@@ -150,7 +150,7 @@ void BtPage::build(int64_t now)
         path_.clear();
     }
     const BtDevice* bd = bt_device(m_, path_);
-    bool link = bd && bt_audio_peer(m_) == bd;
+    bool link = bd && bt_audio_peer(m_) == bd && bd->path != m_.handoff_hold;
     if (down_)
         state_ = "unavailable";
     else if (phone_.active)

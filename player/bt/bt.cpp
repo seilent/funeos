@@ -359,6 +359,7 @@ void Bt::command(const BtCommand& c, int64_t now)
 
 void Bt::publish()
 {
+    core_.hold_model();
     bool any = false;
     {
         std::lock_guard<std::mutex> l(mu_);

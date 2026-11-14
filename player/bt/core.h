@@ -109,7 +109,7 @@ struct BtModel {
     std::vector<std::string> uuids;
     BtWindow window = BtWindow::None, pending = BtWindow::None;
     int64_t window_end = 0;
-    std::string pair_target, pair_failed, bonding, approved, connect_target, connect_failed;
+    std::string pair_target, pair_failed, bonding, approved, connect_target, connect_failed, handoff_hold;
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
@@ -198,6 +198,7 @@ public:
     void pair_confirm(uint32_t token, bool yes, int64_t now);
     void tick(int64_t now);
     int64_t next_at() const;
+    void hold_model();
     void host_background();
     void user_act(bool on) { user_ = on; }
 
@@ -312,6 +313,7 @@ private:
     };
     struct Handoff {
         std::string old, target;
+        bool gone = false;
         int stage = 0;
         uint32_t call = 0;
         int64_t until = -1;

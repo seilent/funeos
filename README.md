@@ -62,7 +62,8 @@ Captured on the Sony NW-A105.
 - Volume drops to a safe level when the headphones EQ file is missing
 - AutoEQ ParametricEQ and GraphicEQ import from anywhere on the SD card, presets export to `EQ`. Settings > Effects > EQ > Import, Export preset
 - Typed EQ values, date and time. Hold the value
-- Settings values pick from a list. A turn tries the value, back undoes it
+- Settings values pick from a list. A turn tries the value, back undoes it. Priority, max volume, gain, DSD output,
+  crossfeed, tube, stereo width and ReplayGain apply on select
 - DAC digital filter (NOS on the TempoTec V1, and on the HiBy R1 with the `codec` set), balance, max volume and power on
   volume. Settings > Output
 - Volume 1 is -66 dB and 100 is the max volume level (TempoTec V1, HiBy R1). At max volume 100 the steps are 1 dB, then 0.5 dB at the top

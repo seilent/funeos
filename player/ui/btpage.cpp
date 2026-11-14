@@ -560,9 +560,12 @@ BtPage::Act BtPage::block_action()
 {
     if (retry() || !block_focusable())
         return Act::None;
-    if (phone_.connected)
-        post(BtCommand::Player, "", phone_.playing() ? "Pause" : "Play");
-    else if (m_.role != BtRole::Receiver)
+    if (phone_.connected) {
+        bool play = !phone_.playing();
+        post(BtCommand::Player, phone_.path, play ? "Play" : "Pause");
+        return play ? Act::Played : Act::None;
+    }
+    if (m_.role != BtRole::Receiver)
         post(BtCommand::PhoneSelect, path_);
     else
         return Act::NoPhone;
@@ -623,7 +626,7 @@ bool BtPage::play_key()
 {
     if ((pivot_ != Phone && pivot_ != Eq) || !phone_.connected || phone_.active || m_.switching || starting())
         return false;
-    post(BtCommand::Player, "", phone_.playing() ? "Pause" : "Play");
+    post(BtCommand::Player, phone_.path, phone_.playing() ? "Pause" : "Play");
     return true;
 }
 

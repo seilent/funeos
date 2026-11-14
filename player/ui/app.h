@@ -2275,7 +2275,13 @@ private:
     void leave_pages(size_t from, size_t to, int64_t now);
     void home_under(int64_t now);
     bool saver_armed() const;
+    bool np_open_armed() const;
     bool np_return_armed() const;
+    bool flip_ready() const;
+    void flip_mark();
+    void flip_lapse(int64_t now);
+    void flip_edge(const BtPhone& was, bool quiet, int64_t now);
+    bool receiver_idle() const;
     void show_saver(int64_t now, uint32_t seed);
     bool t16_staged(int64_t now) const;
     void draw_t16(int64_t now, Presenter& p);
@@ -3743,6 +3749,7 @@ private:
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
     int holds_ = 0, seek_holds_ = 0;
+    bool phone_swallow_ = false;
     bool saver_touch_ = false;
     struct Wake {
         int64_t t0 = -1, zoom_at = -1, light_at = -1, out_at = -1;
@@ -4865,7 +4872,8 @@ private:
     bool bt_present_ = false, bt_sending_ = false, bt_holding_ = false, bt_glyph_ = false, bt_lost_ = false;
     bool force_scope_ = false, scope_sent_ = false, was_playing_ = false, output_sent_ = true;
     BtPhone phone_, phone_view_, nudge_phone_;
-    bool phone_track_ = false;
+    bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;
+    int64_t flip_at_ = -1, phone_out_at_ = -1;
     std::string toast_title_;
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;

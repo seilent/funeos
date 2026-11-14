@@ -733,6 +733,7 @@ public:
         send_ = send;
     }
     void set_phone_track(bool on) { phone_track_ = on; }
+    void set_switching(bool on) { switching_ = on; }
     bool want_variant() const { return phone_ && phone_track_; }
     bool variant() const { return variant_; }
     void set_variant(bool v, int64_t now);
@@ -1049,7 +1050,7 @@ private:
     std::vector<RowDraw> row_draws_;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
-    bool phone_track_ = false;
+    bool phone_track_ = false, switching_ = false;
     bool variant_ = false;
     bool dirty_ = true;
     std::array<uint64_t, 2> sites_{};

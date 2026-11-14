@@ -22,7 +22,8 @@ namespace fd {
 class BtPage {
 public:
     enum class Act {
-        None, Back, NowPlaying, NoPhone, EqChanged, EqDelete, EqRename, Codec, Bluetooth, EqBand, EqBandAdded, EqImport, EqPick, EqExport, EqUpdate, EqReset
+        None, Back, NowPlaying, NoPhone, Played, EqChanged, EqDelete, EqRename, Codec, Bluetooth, EqBand, EqBandAdded,
+        EqImport, EqPick, EqExport, EqUpdate, EqReset
     };
     enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
     struct HRow {

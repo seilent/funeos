@@ -21,7 +21,7 @@ struct BtCommand {
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
-    std::string path, value, pin;
+    std::string path, value, pin, target;
     int n = 0, cap = 0, num = 0;
     bool reopen = false;
     BtTrack track;

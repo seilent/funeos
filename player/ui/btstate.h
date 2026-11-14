@@ -50,7 +50,7 @@ int bt_seconds(const BtModel& m, int64_t now);
 std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now, bool scope = true);
 std::string bt_address(const std::string& path);
 std::string bt_path(const std::string& address);
-void bt_phone_set(BtSend& s, const std::string& prop, const std::string& value);
+void bt_phone_set(BtSend& s, const std::string& prop, const std::string& value, const std::string& target = "");
 bool bt_shuffle_on(const std::string& v);
 int bt_repeat_mode(const std::string& v);
 BtApp bt_app(const std::string& name);

@@ -281,10 +281,10 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.host_background();
         break;
     case BtCommand::Player:
-        core_.player(c.value);
+        core_.player(c.value, c.path);
         break;
     case BtCommand::PlayerSet:
-        core_.player_set(c.path, c.value);
+        core_.player_set(c.path, c.value, c.target);
         break;
     case BtCommand::Open:
         core_.open_pcm(c.path);

@@ -174,12 +174,13 @@ std::string bt_path(const std::string& address)
     return "/org/bluez/hci0/dev_" + a;
 }
 
-void bt_phone_set(BtSend& s, const std::string& prop, const std::string& value)
+void bt_phone_set(BtSend& s, const std::string& prop, const std::string& value, const std::string& target)
 {
     BtCommand c;
     c.type = BtCommand::PlayerSet;
     c.path = prop;
     c.value = value;
+    c.target = target;
     s.post(c);
 }
 

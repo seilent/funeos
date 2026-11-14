@@ -4344,29 +4344,32 @@ void BtCore::set_codec(BtRole r, BtCodec c, int64_t now)
     dirty_ = true;
 }
 
-void BtCore::player(const std::string& method)
+bool BtCore::player_target(const BtPlayer& pl, const std::string& path)
 {
-    if (sink_gated())
-        return;
-    for (auto& pl : m_.players) {
-        BtDevice* d = dev(pl.device);
-        if (!d || !d->connected || pl.path != d->player ||
-            (m_.role == BtRole::Receiver && !m_.last_phone.empty() && d->path != m_.last_phone))
-            continue;
-        call(kBluez, pl.path, "org.bluez.MediaPlayer1", method);
-    }
+    BtDevice* d = dev(pl.device);
+    if (!d || !d->connected || pl.path != d->player)
+        return false;
+    if (!path.empty())
+        return d->path == path;
+    return m_.role != BtRole::Receiver || m_.last_phone.empty() || d->path == m_.last_phone;
 }
 
-void BtCore::player_set(const std::string& prop, const std::string& value)
+void BtCore::player(const std::string& method, const std::string& path)
 {
     if (sink_gated())
         return;
-    for (auto& pl : m_.players) {
-        BtDevice* d = dev(pl.device);
-        if (d && d->connected && pl.path == d->player &&
-            (m_.role != BtRole::Receiver || m_.last_phone.empty() || d->path == m_.last_phone))
+    for (auto& pl : m_.players)
+        if (player_target(pl, path))
+            call(kBluez, pl.path, "org.bluez.MediaPlayer1", method);
+}
+
+void BtCore::player_set(const std::string& prop, const std::string& value, const std::string& path)
+{
+    if (sink_gated())
+        return;
+    for (auto& pl : m_.players)
+        if (player_target(pl, path))
             set(kBluez, pl.path, "org.bluez.MediaPlayer1", prop, BtArg::var_str(value));
-    }
 }
 
 const char* BtCore::codec_name(BtCodec c)

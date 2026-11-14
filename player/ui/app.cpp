@@ -7356,7 +7356,7 @@ void App::np_return(int64_t now)
 {
     if (player_)
         player_->let_tail();
-    np_wait_ = np_pend_ = np_owed_ = false;
+    np_wait_ = np_pend_ = np_owed_ = flip_np_ = false;
     play_request();
     np_gen_ = 0;
     np_keep_ = -1;
@@ -9232,17 +9232,62 @@ const char* App::saver_block() const
     return nullptr;
 }
 
-bool App::np_return_armed() const
+bool App::np_open_armed() const
 {
     bool home = phase_ == Phase::Home && !pan_moving_ && !pan_drag_ && !home_moving(now_);
     bool page = phase_ == Phase::Page && page_idle(top(), now_) && top() != PageId::Rescan &&
                 top() != PageId::CompanionPair && !(top() == PageId::Settings && settings_.editing()) &&
                 !(top() == PageId::Eq && eq_.editing()) &&
                 !(top() == PageId::Bt && (bt_page_.bond_pending() || bt_page_.eq_pane().editing()));
-    return (home || page) && np_return_at_ <= last_input_ && np_target() && !in_stack(PageId::UsbDac) && !off_ &&
-           !po_ && over_ == Over::None && !over_moving_ && !storage_ && !lock_shown_ && !kbd_.active() &&
-           !boot_logo_shown() && !saver_.visible(now_) && !screen_hold(now_) && !usb_pending_ && !update_pending_ &&
+    return (home || page) && np_target() && !in_stack(PageId::UsbDac) && !off_ && !po_ && over_ == Over::None &&
+           !over_moving_ && !storage_ && !lock_shown_ && !kbd_.active() && !boot_logo_shown() &&
+           !saver_.visible(now_) && !screen_hold(now_) && !usb_pending_ && !update_pending_ &&
            bt_.window == BtWindow::None && holds_ == 0 && !ramp_.on() && !finger_;
+}
+
+bool App::np_return_armed() const { return np_return_at_ <= last_input_ && np_open_armed(); }
+
+bool App::flip_ready() const
+{
+    return flip_owed_ && phone_track_ && phone_.playing() && !phone_.title.empty() && phase_ == Phase::Page &&
+           top() == PageId::Bt;
+}
+
+void App::flip_mark()
+{
+    if (!receiver_hold() || phase_ != Phase::Page || top() != PageId::Bt)
+        return;
+    flip_owed_ = true;
+    flip_at_ = now_;
+}
+
+void App::flip_lapse(int64_t now)
+{
+    if (flip_owed_ && (now - flip_at_ >= np_return_ms_ || !receiver_hold() || phase_ != Phase::Page ||
+                       top() != PageId::Bt))
+        flip_owed_ = false;
+}
+
+void App::flip_edge(const BtPhone& was, bool quiet, int64_t now)
+{
+    int64_t out = phone_out_at_;
+    if (phone_.playing())
+        phone_out_at_ = -1;
+    else if (phone_out_at_ < 0)
+        phone_out_at_ = now;
+    if (was.playing() && !phone_.playing())
+        flip_owed_ = false;
+    if (!quiet || was.playing() || !phone_.playing() || !was.connected || was.path != phone_.path)
+        return;
+    if (!was.player) {
+        const BtDevice* d = bt_device(bt_, phone_.path);
+        if (!d || d->connected_at < 0 || now - d->connected_at < kBtResolveMs)
+            return;
+    }
+    if (flip_hold_ && (out < 0 || now - out < kBtStallMs))
+        return;
+    flip_hold_ = false;
+    flip_mark();
 }
 
 int64_t App::code_end(int64_t now) const
@@ -11291,7 +11336,7 @@ bool App::saver_event(const Event& e, int64_t now)
 bool App::saver_skip(const Event& e, int64_t now)
 {
     bool phone = phone_key(e), local = !phone && !dac_held();
-    if (phone || local) {
+    if ((phone && !phone_swallow_) || local) {
         saver_.skip(now, ms(tok::motion_saverKeyWindow));
         if constexpr (board::kSaverGroundCut) {
             saver_drop();
@@ -19453,6 +19498,9 @@ void App::handle(Event e, int64_t now)
     if (e.kind == Ev::TouchDown)
         land_qp_ = qp_front_;
     if (!locked && !(off_ && touch)) {
+        if (!turn && e.kind != Ev::VolUpHold && e.kind != Ev::VolDownHold && e.kind != Ev::VolUpRelease &&
+            e.kind != Ev::VolDownRelease)
+            flip_owed_ = false;
         last_input_ = now;
         input_by_ = "event";
         input_kind_ = (int)e.kind;
@@ -19832,6 +19880,9 @@ void App::handle(Event e, int64_t now)
             break;
         case BtPage::Act::NoPhone:
             bt_post(BtCommand::PhoneSelect, bt_.last_phone);
+            break;
+        case BtPage::Act::Played:
+            flip_mark();
             break;
         case BtPage::Act::EqChanged:
             eq_changed(now);
@@ -21411,10 +21462,15 @@ void App::tick_at(int64_t now)
     }
     if (saver_armed() && now - saver_from() >= saver_after_ms_)
         show_saver(now, (uint32_t)(board::kGlyphsAhead ? saver_from() + saver_after_ms_ : now));
-    if (np_return_armed() && now - last_input_ >= np_return_ms_) {
+    flip_lapse(now);
+    bool flip = flip_ready();
+    if (np_open_armed() && (flip || (np_return_at_ <= last_input_ && now - last_input_ >= np_return_ms_))) {
+        flip_owed_ = false;
         go_np(now);
-        if (phase_ == Phase::NpEnter)
+        if (phase_ == Phase::NpEnter) {
             np_return_at_ = now;
+            flip_np_ = flip;
+        }
     }
     if ((int)prefs().saver_mode != saver_mode_seen_) {
         saver_mode_seen_ = (int)prefs().saver_mode;
@@ -21681,6 +21737,8 @@ int64_t App::wake_step() const
         take(last_input_ + np_return_ms_);
     if (web_send_ && in_stack(PageId::Web))
         take(std::max({last_input_, web_opened_at_, web_m_.used}) + kWebIdleMs);
+    if (flip_ready() && np_open_armed())
+        take(now_ + 1);
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
         take(saver_from() + saver_after_ms_ - kSaverGroundLeadMs);
@@ -22399,9 +22457,14 @@ void App::np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now)
 
 bool App::np_track() const { return (player_ && !player_->empty()) || phone_track_; }
 
+bool App::receiver_idle() const
+{
+    return receiver_hold() && !phone_track_ && !np_pend_ && !(player_ && player_->playing());
+}
+
 bool App::np_target() const
 {
-    if (!np_track() && !np_pend_)
+    if ((!np_track() && !np_pend_) || receiver_idle())
         return false;
     return !in_stack(PageId::UsbDac) || exit_gated(PageId::UsbDac) || in_stack(PageId::Np);
 }
@@ -23217,6 +23280,8 @@ void App::close_now_playing(int64_t now)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
+    if (std::exchange(flip_np_, false))
+        flip_hold_ = true;
     turns_++;
     end_np_fade();
     strip_.drop();
@@ -23338,7 +23403,7 @@ PullDown::Info App::pulldown_info(int64_t now) const
     i.dimmer = !steps.empty() && i.brightness > steps.front();
     i.brighter = !steps.empty() && i.brightness < steps.back();
     i.playing = phone_track_ ? phone_view_.playing() : player_ && player_->playing();
-    if (player_)
+    if (player_ && !receiver_idle())
         track_text(i.artist, i.title);
     i.np = np_target();
     i.has_bt = !board::kHosted || board::kBtCleared;
@@ -23919,6 +23984,7 @@ void App::wake(int64_t now)
     finger_ = false;
     if (player_)
         player_->set_screen_off(false);
+    flip_owed_ = false;
     last_input_ = now;
     input_by_ = "wake";
     if (pair_due_)
@@ -35395,7 +35461,8 @@ bool App::hold_phone() const
 
 bool App::phone_track() const
 {
-    return phone_.active || (receiver_hold() && phone_.player && !phone_.title.empty() && !(player_ && player_->playing()));
+    return phone_.active || (receiver_hold() && phone_.player && !phone_.title.empty() &&
+                             !(player_ && player_->playing()) && !(np_phase(phase_) && !np_.variant()));
 }
 
 bool App::bt_scope() const
@@ -35439,7 +35506,7 @@ void App::bt_want(bool page)
 void App::phone_set(const std::string& prop, const std::string& value)
 {
     if (bt_present_)
-        bt_phone_set(tap_, prop, value);
+        bt_phone_set(tap_, prop, value, phone_.path);
 }
 
 void App::bt_post(BtCommand::Type t, const std::string& path, const std::string& value)
@@ -37880,6 +37947,7 @@ void App::key_pan(bool front, int64_t now)
 
 bool App::phone_key(const Event& e)
 {
+    phone_swallow_ = false;
     switch (e.kind) {
     case Ev::PrevHold:
     case Ev::NextHold:
@@ -37893,15 +37961,33 @@ bool App::phone_key(const Event& e)
     default:
         return false;
     }
-    if (!phone_.active) {
+    bool keys = (e.kind == Ev::Play || e.kind == Ev::Prev || e.kind == Ev::Next) && receiver_hold() &&
+                !(player_ && player_->playing()) && !(np_phase(phase_) && !np_.variant());
+    bool rx = keys && !bt_.switching;
+    if (!phone_.active && !(rx && phone_.player)) {
         bool page = phase_ == Phase::Page && top() == PageId::Bt && (over_ == Over::None || over_ == Over::Guard);
         bool guard = over_ == Over::Guard && guard_page_ == PageId::Bt && e.src != Src::Board;
-        if (e.kind == Ev::Play && !off_ && (page || guard))
-            return bt_page_.play_key();
-        return false;
+        if (e.kind == Ev::Play && !off_ && (page || guard) && bt_page_.play_key()) {
+            if (!phone_.playing())
+                flip_mark();
+            return true;
+        }
+        phone_swallow_ = keys;
+        if (!rx)
+            return keys;
+        if (!off_)
+            toast_.show(now_, phone_.connected ? phone_.name : "bluetooth", "connect from your phone");
+        return true;
     }
-    if (const char* m = phone_method(e.kind, phone_.playing()))
-        bt_post(BtCommand::Player, "", m);
+    if (bt_.switching) {
+        phone_swallow_ = true;
+        return true;
+    }
+    const char* m = phone_method(e.kind, phone_.playing());
+    if (m)
+        bt_post(BtCommand::Player, phone_.path, m);
+    if (m && strcmp(m, "Play") == 0)
+        flip_mark();
     return true;
 }
 
@@ -37974,6 +38060,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     now_ = now;
     BtPhone was = phone_;
     bool had_glyph = bt_glyph_;
+    bool quiet = nudge_ == Nudge::Idle && !stall_echo_ && stall_play_ < 0;
     headset_edges(m);
     bool settled = bt_.up && m.up && !bt_.switching && !m.switching && !bt_.stopped && !m.stopped;
     for (const BtDevice& n : m.devices)
@@ -37994,6 +38081,7 @@ void App::take_bt(const BtModel& m, int64_t now)
         svc_fetch_ = SvcFetch();
     }
     nudge(now);
+    flip_edge(was, quiet && nudge_ == Nudge::Idle, now);
     BtPhone was_view = phone_view_;
     bool was_track = phone_track_;
     phone_view_ = nudge_ != Nudge::Idle ? nudge_phone_ : phone_;
@@ -38010,6 +38098,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
     if (over_ == Over::Guard && !exit_gated(guard_page_))
         close_guard(now, false);
+    np_.set_switching(bt_.switching);
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
@@ -38116,6 +38205,7 @@ void App::bt_stall(int64_t now)
             return;
         BtCommand c;
         c.type = BtCommand::Player;
+        c.path = phone_.path;
         c.value = m;
         bt_send_->post(c);
     };
@@ -38169,7 +38259,7 @@ void App::nudge(int64_t now)
         nudge_ = Nudge::Back;
         nudge_at_ = now;
         nudge_img_ = phone_.img;
-        bt_post(BtCommand::Player, "", "Previous");
+        bt_post(BtCommand::Player, phone_.path, "Previous");
     } else if (nudge_ == Nudge::Back && home && phone_.img != nudge_img_) {
         nudge_ = Nudge::Settle;
         nudge_at_ = now;
@@ -38177,14 +38267,14 @@ void App::nudge(int64_t now)
     }
     if (nudge_ == Nudge::Settle && phone_.playing()) {
         nudge_ = Nudge::Idle;
-        bt_post(BtCommand::Player, "", "Pause");
+        bt_post(BtCommand::Player, phone_.path, "Pause");
     } else if (nudge_ == Nudge::Settle && now - nudge_at_ > 2000) {
         nudge_ = Nudge::Idle;
     } else if (nudge_ != Nudge::Idle && nudge_ != Nudge::Settle && now - nudge_at_ > 3000) {
         log_info("funeos: btart next and back gave up on [%s]\n", phone_.title.c_str());
         nudge_ = Nudge::Idle;
         if (phone_.playing())
-            bt_post(BtCommand::Player, "", "Pause");
+            bt_post(BtCommand::Player, phone_.path, "Pause");
     }
 }
 
@@ -38205,7 +38295,7 @@ void App::phone_art(BtArtEvent e)
             nudge_img_.clear();
             nudge_at_ = now_;
             log_info("funeos: btart next and back for the paused track's art\n");
-            bt_post(BtCommand::Player, "", "Next");
+            bt_post(BtCommand::Player, phone_.path, "Next");
         }
     } else if (e.type == BtArtEvent::Closed) {
         if (e.serial != art_.serial)
@@ -39028,11 +39118,11 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         if (cmd == tc::toggle || cmd == tc::play) {
             if (!player || !sink)
                 return LinkResult(proto::err::refused, kLinkReceiver);
-            bt_post(BtCommand::Player, "", "Play");
+            bt_post(BtCommand::Player, sel, "Play");
             return LinkResult();
         }
         if (player && (cmd == tc::pause || cmd == tc::next || cmd == tc::prev)) {
-            bt_post(BtCommand::Player, "", cmd == tc::pause ? "Pause" : cmd == tc::next ? "Next" : "Previous");
+            bt_post(BtCommand::Player, sel, cmd == tc::pause ? "Pause" : cmd == tc::next ? "Next" : "Previous");
             return LinkResult();
         }
     }
@@ -39050,7 +39140,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         e.ms = now;
         if (phone_.active) {
             if (const char* pm = phone_method(e.kind, phone_.playing()))
-                bt_post(BtCommand::Player, "", pm);
+                bt_post(BtCommand::Player, phone_.path, pm);
             return LinkResult();
         }
         if (link_play_busy() && !(e.kind == Ev::Play && player_->playing()))
@@ -39059,7 +39149,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         return LinkResult();
     case v::TRANSPORT_CMD::play:
         if (phone_.active)
-            bt_post(BtCommand::Player, "", "Play");
+            bt_post(BtCommand::Player, phone_.path, "Play");
         else if (!player_->playing() && link_play_busy())
             return LinkResult(proto::err::busy, kCardUnavailable);
         else
@@ -39067,7 +39157,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         break;
     case v::TRANSPORT_CMD::pause:
         if (phone_.active) {
-            bt_post(BtCommand::Player, "", "Pause");
+            bt_post(BtCommand::Player, phone_.path, "Pause");
         } else {
             play_owed_ = 0;
             player_->pause();

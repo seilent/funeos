@@ -2258,17 +2258,18 @@ void NowPlaying::reset_focus(int64_t now)
 void NowPlaying::toggle_ring(int i)
 {
     if (variant_ && phone_) {
-        if (!send_)
+        if (!send_ || switching_)
             return;
         if (i == 0) {
             BtCommand c;
             c.type = BtCommand::Player;
+            c.path = phone_->path;
             c.value = phone_->playing() ? "Pause" : "Play";
             send_->post(c);
         } else {
             const std::string& v = i == 1 ? phone_->shuffle : phone_->repeat;
             bt_phone_set(*send_, i == 1 ? "Shuffle" : "Repeat",
-                         v == "off" ? "alltracks" : i == 2 && v == "alltracks" ? "singletrack" : "off");
+                         v == "off" ? "alltracks" : i == 2 && v == "alltracks" ? "singletrack" : "off", phone_->path);
         }
         mark(kSiteToggleRing);
         return;

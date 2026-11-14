@@ -239,8 +239,8 @@ public:
     void set_volume(int n, int64_t now, int cap, int num);
     void set_codec(BtRole r, BtCodec c, int64_t now);
     void page_action(int64_t now);
-    void player(const std::string& method);
-    void player_set(const std::string& prop, const std::string& value);
+    void player(const std::string& method, const std::string& path = "");
+    void player_set(const std::string& prop, const std::string& value, const std::string& path = "");
     void open_pcm(const std::string& path);
     void release_pcm(const std::string& path, bool reopen = false);
     void client_delay(const std::string& path, uint32_t tenth_ms);
@@ -359,6 +359,7 @@ private:
     };
 
     BtDevice* dev(const std::string& path);
+    bool player_target(const BtPlayer& pl, const std::string& path);
     void set_absolute(BtDevice& d, bool on, int64_t now);
     BtPcm* pcm(const std::string& path);
     BtPlayer* player_at(const std::string& path);

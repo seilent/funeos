@@ -459,6 +459,10 @@ UiGate Engine::ui_rt_ok() const
     bool idle = !floor && !used;
     if (!idle && int32_t(put - done) < 0)
         return UiGate::Opening;
+    uint32_t took = flush_took_.load(std::memory_order_acquire);
+    uint32_t sent = flush_sent_.load(std::memory_order_acquire);
+    if (!idle && sent != took)
+        return UiGate::Restart;
     uint32_t rs = out_rs_.load(std::memory_order_acquire);
     if (!idle && rs >> 16 != (rs & 0xffff))
         return UiGate::Restart;
@@ -1380,8 +1384,13 @@ void Engine::decode_loop()
     auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0, bool unquiet = false) {
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, value};
         c.unquiet = unquiet;
-        while (!dec_out_.push(c) && !quit_)
+        if (flush)
+            flush_sent_.store(flush_sent_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        bool pushed = false;
+        while (!(pushed = dec_out_.push(c)) && !quit_)
             sleep_us(1000);
+        if (flush && !pushed)
+            flush_sent_.store(flush_sent_.load(std::memory_order_relaxed) - 1, std::memory_order_release);
         out_w_.wake(WakeCmd);
     };
     auto cmd_ready = [&]() { return !dec_cmds_.empty() || quit_.load(); };

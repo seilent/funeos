@@ -452,6 +452,8 @@ public:
     bool route_kept() const { return mixer_ && mixer_->route_kept(); }
     uint32_t rerenders() const { return rerenders_.load(); }
     uint32_t flushes() const { return flushes_.load(std::memory_order_acquire); }
+    uint32_t flush_sent() const { return flush_sent_.load(std::memory_order_acquire); }
+    uint32_t flush_took() const { return flush_took_.load(std::memory_order_acquire); }
     uint32_t rerendered() const { return rerendered_.load(); }
     bool held() const
     {
@@ -610,6 +612,7 @@ private:
     std::atomic<uint32_t> req_seq_{0}, req_done_{0}, req_floor_{0};
     std::atomic<uint32_t> start_put_{0};
     std::atomic<uint32_t> out_rs_{0};
+    std::atomic<uint32_t> flush_sent_{0}, flush_took_{0};
     std::atomic<uint32_t> full_ms_{0};
     std::atomic<uint32_t> ring_bps_{0};
     std::atomic<uint32_t> raise_ms_{0};

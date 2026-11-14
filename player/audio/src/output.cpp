@@ -430,6 +430,7 @@ void Engine::output_loop()
     uint32_t hist_count = 0;
     uint64_t stat_frames = 0;
     uint32_t rs_req = 0, rs_done = 0, rs_xr = 0;
+    uint32_t took_owed = 0;
     uint64_t rs_hw = UINT64_MAX, pace_base = 0;
     int64_t pace_t0 = 0;
     bool rs_wait = false, rs_due = false, pcm_run = false, pace_on = false, rs_psv = false;
@@ -515,6 +516,12 @@ void Engine::output_loop()
     int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0;
 
     auto rs_store = [&]() { out_rs_.store(rs_req << 16 | rs_done, std::memory_order_release); };
+    auto pay_owed = [&]() {
+        if (!took_owed)
+            return;
+        flush_took_.store(flush_took_.load(std::memory_order_relaxed) + took_owed, std::memory_order_release);
+        took_owed = 0;
+    };
     auto rs_begin = [&](bool due) {
         rs_req = (rs_req + 1) & 0xffff;
         rs_wait = true;
@@ -523,6 +530,7 @@ void Engine::output_loop()
         rs_hw = UINT64_MAX;
         pcm_run = false;
         rs_store();
+        pay_owed();
     };
     auto rs_settle = [&]() {
         rs_wait = false;
@@ -2089,6 +2097,7 @@ void Engine::output_loop()
                 quiet = false;
                 quiet_left = 0;
             }
+            took_owed++;
             user_flush = true;
             end_keep();
             reopen_from = 0;
@@ -2535,6 +2544,7 @@ void Engine::output_loop()
         if (open && lng && lp_gate())
             continue;
         if (quiet && !open) {
+            pay_owed();
             sink_open_ = open;
             out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
             continue;
@@ -2853,6 +2863,7 @@ void Engine::output_loop()
         }
     }
 
+    pay_owed();
     if (open)
         dac_close(false);
     if (retire_pending)

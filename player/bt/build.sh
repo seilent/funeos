@@ -359,62 +359,12 @@ st_bluez() {
     unpack bluez-5.87.tar.xz bluez-5.87
     rm -rf "$B/bluez-src" "$B/bluez" "$out/stage/bluez"
     cp -a "$S/bluez-5.87" "$B/bluez-src"
-    patch -d "$B/bluez-src" -p1 -s --no-backup-if-mismatch --fuzz=0 <<'X' || { echo "bt/build.sh: bluez imtu patch does not apply" >&2; exit 1; }
---- a/profiles/audio/a2dp.c
-+++ b/profiles/audio/a2dp.c
-@@ -2774,8 +2774,7 @@
- 				BT_IO_OPT_MODE, mode,
- 				BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
- 				BT_IO_OPT_CENTRAL, true,
--				/* Set Input MTU to 0 for auto-tune attempt */
--				BT_IO_OPT_IMTU, 0,
-+				BT_IO_OPT_IMTU, 1021,
- 				BT_IO_OPT_INVALID);
- 	if (server->io)
- 		return true;
---- a/profiles/audio/avdtp.c
-+++ b/profiles/audio/avdtp.c
-@@ -2520,28 +2520,16 @@
- 	const bdaddr_t *src;
- 	src = btd_adapter_get_address(device_get_adapter(session->device));
- 
--	if (session->phy)
--		io = bt_io_connect(avdtp_connect_cb, session,
--					NULL, &err,
--					BT_IO_OPT_SOURCE_BDADDR, src,
--					BT_IO_OPT_DEST_BDADDR,
--					device_get_address(session->device),
--					BT_IO_OPT_PSM, AVDTP_PSM,
--					BT_IO_OPT_MODE, mode,
--					BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
--					/* Set Input MTU to 0 to auto-tune */
--					BT_IO_OPT_IMTU, 0,
--					BT_IO_OPT_INVALID);
--	else
--		io = bt_io_connect(avdtp_connect_cb, session,
--					NULL, &err,
--					BT_IO_OPT_SOURCE_BDADDR, src,
--					BT_IO_OPT_DEST_BDADDR,
--					device_get_address(session->device),
--					BT_IO_OPT_PSM, AVDTP_PSM,
--					BT_IO_OPT_MODE, mode,
--					BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
--					BT_IO_OPT_INVALID);
-+	io = bt_io_connect(avdtp_connect_cb, session,
-+				NULL, &err,
-+				BT_IO_OPT_SOURCE_BDADDR, src,
-+				BT_IO_OPT_DEST_BDADDR,
-+				device_get_address(session->device),
-+				BT_IO_OPT_PSM, AVDTP_PSM,
-+				BT_IO_OPT_MODE, mode,
-+				BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
-+				BT_IO_OPT_IMTU, 1021,
-+				BT_IO_OPT_INVALID);
- 	if (!io) {
- 		error("%s", err->message);
- 		g_error_free(err);
-X
-    echo "bt/build.sh: bluez avdtp imtu 1021"
+    local p
+    for p in "$here"/bluez/*.patch; do
+        patch -d "$B/bluez-src" -p1 -s --no-backup-if-mismatch --fuzz=0 < "$p" ||
+            { echo "bt/build.sh: bluez patch $(basename "$p") does not apply" >&2; exit 1; }
+        echo "bt/build.sh: bluez patch $(basename "$p")"
+    done
     mkdir -p "$B/bluez" && cd "$B/bluez"
     "$B/bluez-src/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt --localstatedir=/data/funeos/bt \
         --enable-static --disable-shared --enable-library --enable-client --enable-monitor --enable-tools --enable-admin \
@@ -538,11 +488,24 @@ key() {
         [[ $bt_arch == mips ]] || echo "$tc_sha ${tc_cpu[*]}"
         [[ $1 != ldacrt ]] || sha256sum tools/ldacrt.c
         [[ $1 != bluealsa && $1 != aptxrt ]] || sha256sum patches/*.patch
+        [[ $1 != bluez ]] || sha256sum bluez/*.patch
         [[ $1 != aptxrt ]] || sha256sum tools/aptxrt.c
-        [[ $1 != out ]] || sha256sum tools/*.c patches/*.patch; } | sha256sum | cut -c1-16
+        [[ $1 != out ]] || sha256sum tools/*.c patches/*.patch bluez/*.patch; } | sha256sum | cut -c1-16
 }
 
 check() {
+    local psm cover
+    if [[ -f $here/bluez/30-cover.patch ]]; then
+        psm=$(grep -oE "^\+.*AVRCP_COVER_PSM[[:space:]]+0x[0-9a-fA-F]+" "$here/bluez/30-cover.patch" |
+            grep -oE "0x[0-9a-fA-F]+$" || true)
+        cover=$(grep -oE "kBtCoverPsm[[:space:]]*=[[:space:]]*0x[0-9a-fA-F]+" "$here/btcover.h" 2>/dev/null |
+            grep -oE "0x[0-9a-fA-F]+$" || true)
+        [[ -n $psm && ${psm,,} == "${cover,,}" ]] || {
+            echo "bt/build.sh: cover psm ${psm:-none} in bluez/30-cover.patch," \
+                "kBtCoverPsm ${cover:-none} in btcover.h" >&2
+            exit 1
+        }
+    fi
     [[ -f $out/stamp/out && $(cat "$out/stamp/out") == "$(key out)" ]] ||
         { echo "bt/build.sh: $out built from another tree, run player/bt/build.sh" >&2; exit 1; }
 }

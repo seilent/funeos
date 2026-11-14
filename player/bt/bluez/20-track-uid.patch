@@ -1,0 +1,11 @@
+--- a/profiles/audio/avrcp-player.c
++++ b/profiles/audio/avrcp-player.c
+@@ -198,7 +198,7 @@
+ static void track_changed(void *user_data)
+ {
+ 	struct player_link *p = user_data;
+-	uint64_t uid = lp_get_uid(p->lp);
++	uint64_t uid = lp_get_uid(p);
+ 
+ 	avrcp_player_event(p->avrcp, AVRCP_EVENT_TRACK_CHANGED, &uid);
+ 	avrcp_player_event(p->avrcp, AVRCP_EVENT_TRACK_REACHED_START, NULL);

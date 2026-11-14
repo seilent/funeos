@@ -19,7 +19,7 @@ private:
     void write(int v) const;
 
     std::string path_;
-    int max_ = 0, level_ = 0;
+    int max_ = 0, top_ = 0, level_ = 0;
     bool lit_ = false;
 };
 

@@ -135,6 +135,7 @@ constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",   
 
 constexpr const char* kBacklight = "/sys/class/backlight/pwm-backlight.0";
 constexpr int kBacklightMax = 255;
+constexpr int kBacklightTop = kBacklightMax;
 constexpr const char* kLed = "";
 constexpr LedKind kLedKind = LedKind::Pattern;
 constexpr const char* kLedRed = "";

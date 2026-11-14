@@ -133,6 +133,7 @@ constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
 
 constexpr const char* kBacklight = "/sys/class/leds/lcd-backlight/brightness";
 constexpr int kBacklightMax = 255;
+constexpr int kBacklightTop = kBacklightMax;
 constexpr const char* kLed = "";
 constexpr LedKind kLedKind = LedKind::Pattern;
 constexpr const char* kLedRed = "";

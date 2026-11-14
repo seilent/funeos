@@ -21,11 +21,12 @@ void Backlight::open(const std::string& path)
     max_ = s.empty() || s.size() > 6 || s.find_first_not_of("0123456789") != std::string::npos ? 0 : atoi(s.c_str());
     if (max_ <= 0)
         max_ = board::kBacklightMax;
+    top_ = max_ == board::kBacklightMax ? board::kBacklightTop : max_;
 }
 
 void Backlight::percent(int pct)
 {
-    int v = backlight_raw(pct, max_);
+    int v = backlight_raw(pct, top_);
     if (v == level_)
         return;
     level_ = v;

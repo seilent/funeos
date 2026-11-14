@@ -287,7 +287,7 @@ static int aic_invalid;
 static int linger = 1;
 static int fade_ms = 4;
 static int aic_trace;
-static int drain_order;
+static int drain_order = 1;
 static int drain_settle_us = AIC_SETTLE_US;
 static atomic_t aic_force = ATOMIC_INIT(0);
 module_param(fade_ms, int, 0644);

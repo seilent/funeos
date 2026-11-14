@@ -27,12 +27,12 @@ struct Lerp565 {
     }
     uint32_t pair(uint32_t d, uint32_t s) const
     {
-        uint32_t xb = (d & 0x001F001Fu) ^ 0x001F001Fu, xg = (d >> 5 & 0x003F003Fu) ^ 0x003F003Fu;
-        uint32_t xr = (d >> 11 & 0x001F001Fu) ^ 0x001F001Fu;
+        uint32_t nd = ~d;
+        uint32_t xb = nd & 0x001F001Fu, xg = nd >> 5 & 0x003F003Fu, xr = nd >> 11 & 0x001F001Fu;
         uint32_t b = (((s & 0x001F001Fu) + xb) * a + kb) >> 8 & 0x00FF00FFu;
         uint32_t g = (((s >> 5 & 0x003F003Fu) + xg) * a + kg) >> 8 & 0x00FF00FFu;
         uint32_t r = (((s >> 11 & 0x001F001Fu) + xr) * a + kb) >> 8 & 0x00FF00FFu;
-        return (b - xb) | (g - xg) << 5 | (r - xr) << 11;
+        return b + (g << 5) + (r << 11) - nd;
     }
 };
 
@@ -102,22 +102,33 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
         return w;
     };
     uint32_t lc = 0, l1 = 0, l2 = 0, lw = word(0, 0, 0);
-    for (; i + 1 < n; i += 2) {
+    int pairs = (n - i) / 2;
+    volatile PixPair* dp = (volatile PixPair*)(d + i);
+    volatile PixPair* const de = dp + pairs;
+    [[maybe_unused]] const PixPair *cp = nullptr, *p1 = nullptr, *p2 = nullptr;
+    if constexpr (C)
+        cp = (const PixPair*)(c + i);
+    if constexpr (N > 0)
+        p1 = (const PixPair*)(s0 + i);
+    if constexpr (N > 1)
+        p2 = (const PixPair*)(s1 + i);
+    for (; dp != de; dp++) {
         uint32_t cw = 0, w1 = 0, w2 = 0;
         if constexpr (C)
-            cw = *(const PixPair*)(c + i);
+            cw = *cp++;
         if constexpr (N > 0)
-            w1 = *(const PixPair*)(s0 + i);
+            w1 = *p1++;
         if constexpr (N > 1)
-            w2 = *(const PixPair*)(s1 + i);
+            w2 = *p2++;
         if (cw != lc || w1 != l1 || w2 != l2) {
             lc = cw;
             l1 = w1;
             l2 = w2;
             lw = word(cw, w1, w2);
         }
-        *(volatile PixPair*)(d + i) = lw;
+        *dp = lw;
     }
+    i += 2 * pairs;
     if (i < n)
         h[i] = one(i);
 }

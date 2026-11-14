@@ -1783,7 +1783,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             c.set_clip(t.clip);
             Rect rs[kMixRects];
             int nr = 0;
-            if (pl->mix_n >= 0 && !dx && !dy)
+            if (pl->mix_n >= 0)
                 for (int k = 0; k < pl->mix_n; k++)
                     rs[nr++] = pl->mix_r[k].intersect(clip);
             else

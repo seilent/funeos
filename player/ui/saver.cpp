@@ -2586,7 +2586,8 @@ void Saver::step(int64_t now)
     std::string tm;
     bool read = false;
     for (Lane& l : lanes_) {
-        if (l.time.empty() || !lane_in(l, now))
+        bool soon = !l.skip && now < lane_on(l) && now >= lane_on(l) - kLeadMs;
+        if (l.time.empty() || !(soon || lane_in(l, now)))
             continue;
         if (!read) {
             tm = time_text();

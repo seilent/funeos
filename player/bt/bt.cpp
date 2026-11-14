@@ -42,13 +42,6 @@ void drain(int fd)
 
 }
 
-int64_t bt_now_ms()
-{
-    timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
 Bt::Bt(const BtOptions& o)
     : o_(o), dbus_(o.address, !o.settings.hosted), core_(*this, o.settings), con_(make_con_cfg(o))
 {

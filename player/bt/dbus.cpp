@@ -1,12 +1,23 @@
 #include "dbus.h"
 
+#include <algorithm>
 #include <cstring>
+#include <ctime>
 #include <dbus/dbus.h>
+#include <iterator>
 #include <unistd.h>
 
 #include "../con/proto.h"
+#include "bt.h"
 
 namespace fd {
+
+int64_t bt_now_ms()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
 
 namespace {
 
@@ -720,101 +731,167 @@ void entry_str(DBusMessageIter* d, const char* key, const char* sig, const void*
     dbus_message_iter_close_container(d, &e);
 }
 
+void entry_strs(DBusMessageIter* d, const char* key, const std::string& val)
+{
+    DBusMessageIter e, v, a;
+    const char* s = val.c_str();
+    dbus_message_iter_open_container(d, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
+    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+    dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, "as", &v);
+    dbus_message_iter_open_container(&v, DBUS_TYPE_ARRAY, "s", &a);
+    dbus_message_iter_append_basic(&a, DBUS_TYPE_STRING, &s);
+    dbus_message_iter_close_container(&v, &a);
+    dbus_message_iter_close_container(&e, &v);
+    dbus_message_iter_close_container(d, &e);
+}
+
 void metadata(DBusMessageIter* v, const BtTrack& t)
 {
-    DBusMessageIter m, e, var, arr;
+    DBusMessageIter m;
     dbus_message_iter_open_container(v, DBUS_TYPE_ARRAY, "{sv}", &m);
-    const char* id = "/funeos/track/0";
+    std::string path = "/funeos/track/" + std::to_string(t.play);
+    const char* id = path.c_str();
     entry_str(&m, "mpris:trackid", "o", &id);
     const char* title = t.title.c_str();
     entry_str(&m, "xesam:title", "s", &title);
+    entry_strs(&m, "xesam:artist", t.artist);
     const char* album = t.album.c_str();
     entry_str(&m, "xesam:album", "s", &album);
+    if (!t.genre.empty())
+        entry_strs(&m, "xesam:genre", t.genre);
+    if (t.track_no) {
+        dbus_int32_t n = dbus_int32_t(t.track_no);
+        entry_str(&m, "xesam:trackNumber", "i", &n);
+    }
     dbus_int64_t len = dbus_int64_t(t.length_us);
     entry_str(&m, "mpris:length", "x", &len);
-    const char* key = "xesam:artist";
-    const char* artist = t.artist.c_str();
-    dbus_message_iter_open_container(&m, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
-    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
-    dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, "as", &var);
-    dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "s", &arr);
-    dbus_message_iter_append_basic(&arr, DBUS_TYPE_STRING, &artist);
-    dbus_message_iter_close_container(&var, &arr);
-    dbus_message_iter_close_container(&e, &var);
-    dbus_message_iter_close_container(&m, &e);
     dbus_message_iter_close_container(v, &m);
 }
 
+const char* const kPlayerKeys[] = {"PlaybackStatus", "Metadata", "Position",      "LoopStatus",    "Shuffle",
+                                   "CanPlay",        "CanPause", "CanGoNext",     "CanGoPrevious", "CanControl"};
+
+int player_flag(const std::string& k, const BtTrack& t)
+{
+    return k == "Shuffle"         ? t.shuffle
+           : k == "CanPlay"       ? t.can_play
+           : k == "CanPause"      ? t.can_pause
+           : k == "CanGoNext"     ? t.can_next
+           : k == "CanGoPrevious" ? t.can_prev
+           : k == "CanControl"    ? 1
+                                  : -1;
 }
 
-void BtDbus::player_props(void* iter, bool all)
+bool player_value(DBusMessageIter* it, const std::string& k, const BtTrack& t, uint64_t pos)
 {
-    DBusMessageIter* d = static_cast<DBusMessageIter*>(iter);
-    const char* status = track_.status.c_str();
-    entry_str(d, "PlaybackStatus", "s", &status);
-    dbus_int64_t pos = dbus_int64_t(track_.position_us);
-    entry_str(d, "Position", "x", &pos);
-    DBusMessageIter e, v;
-    const char* key = "Metadata";
+    DBusMessageIter v;
+    if (k == "Metadata") {
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "a{sv}", &v);
+        metadata(&v, t);
+    } else if (k == "Position") {
+        dbus_int64_t p = dbus_int64_t(pos);
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "x", &v);
+        dbus_message_iter_append_basic(&v, DBUS_TYPE_INT64, &p);
+    } else if (k == "PlaybackStatus" || k == "LoopStatus") {
+        const char* s = (k == "LoopStatus" ? t.loop : t.status).c_str();
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "s", &v);
+        dbus_message_iter_append_basic(&v, DBUS_TYPE_STRING, &s);
+    } else if (player_flag(k, t) >= 0) {
+        dbus_bool_t b = player_flag(k, t) ? TRUE : FALSE;
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "b", &v);
+        dbus_message_iter_append_basic(&v, DBUS_TYPE_BOOLEAN, &b);
+    } else {
+        return false;
+    }
+    dbus_message_iter_close_container(it, &v);
+    return true;
+}
+
+void player_entry(DBusMessageIter* d, const char* k, const BtTrack& t, uint64_t pos)
+{
+    DBusMessageIter e;
     dbus_message_iter_open_container(d, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
-    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
-    dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, "a{sv}", &v);
-    metadata(&v, track_);
-    dbus_message_iter_close_container(&e, &v);
+    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &k);
+    player_value(&e, k, t, pos);
     dbus_message_iter_close_container(d, &e);
-    if (!all)
-        return;
-    dbus_bool_t yes = TRUE;
-    for (const char* k : {"CanPlay", "CanPause", "CanGoNext", "CanGoPrevious", "CanControl"})
-        entry_str(d, k, "b", &yes);
+}
+
+}
+
+uint64_t BtDbus::clock_us(int64_t now) const
+{
+    return track_.status == "Playing" ? clock_us_ + uint64_t(std::max<int64_t>(0, now - clock_at_)) * 1000 : clock_us_;
+}
+
+void BtDbus::player_props(void* iter)
+{
+    uint64_t pos = clock_us(bt_now_ms());
+    for (const char* k : kPlayerKeys)
+        player_entry(static_cast<DBusMessageIter*>(iter), k, track_, pos);
+}
+
+DBusMessage* BtDbus::player_set(DBusMessage* m)
+{
+    DBusMessageIter it, v;
+    const char *iface = nullptr, *name = nullptr;
+    if (!dbus_message_iter_init(m, &it) || dbus_message_iter_get_arg_type(&it) != DBUS_TYPE_STRING)
+        return dbus_message_new_error(m, DBUS_ERROR_INVALID_ARGS, "bad arguments");
+    dbus_message_iter_get_basic(&it, &iface);
+    if (!dbus_message_iter_next(&it) || dbus_message_iter_get_arg_type(&it) != DBUS_TYPE_STRING)
+        return dbus_message_new_error(m, DBUS_ERROR_INVALID_ARGS, "bad arguments");
+    dbus_message_iter_get_basic(&it, &name);
+    if (!dbus_message_iter_next(&it) || dbus_message_iter_get_arg_type(&it) != DBUS_TYPE_VARIANT ||
+        strcmp(iface, kMpris))
+        return dbus_message_new_error(m, DBUS_ERROR_INVALID_ARGS, "bad arguments");
+    dbus_message_iter_recurse(&it, &v);
+    std::string value;
+    if (!strcmp(name, "LoopStatus") && dbus_message_iter_get_arg_type(&v) == DBUS_TYPE_STRING) {
+        const char* s = nullptr;
+        dbus_message_iter_get_basic(&v, &s);
+        if (strcmp(s, "None") && strcmp(s, "Track") && strcmp(s, "Playlist"))
+            return dbus_message_new_error(m, DBUS_ERROR_INVALID_ARGS, "bad LoopStatus");
+        value = std::string("LoopStatus ") + s;
+    } else if (!strcmp(name, "Shuffle") && dbus_message_iter_get_arg_type(&v) == DBUS_TYPE_BOOLEAN) {
+        dbus_bool_t b = FALSE;
+        dbus_message_iter_get_basic(&v, &b);
+        value = b ? "Shuffle true" : "Shuffle false";
+    } else if (!strcmp(name, "LoopStatus") || !strcmp(name, "Shuffle")) {
+        return dbus_message_new_error(m, DBUS_ERROR_INVALID_ARGS, "bad type");
+    } else {
+        return dbus_message_new_error(m, DBUS_ERROR_PROPERTY_READ_ONLY, "read only");
+    }
+    BtInput in;
+    in.type = BtInput::Remote;
+    in.name = value;
+    in_.push_back(in);
+    return dbus_message_new_method_return(m);
 }
 
 void BtDbus::on_player(DBusMessage* m)
 {
     DBusMessage* r = nullptr;
     const char* member = dbus_message_get_member(m);
-    if (dbus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "GetAll")) {
+    if (dbus_message_is_method_call(m, kProps, "GetAll")) {
         r = dbus_message_new_method_return(m);
         DBusMessageIter it, d;
         dbus_message_iter_init_append(r, &it);
         dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &d);
-        player_props(&d, true);
+        player_props(&d);
         dbus_message_iter_close_container(&it, &d);
-    } else if (dbus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "Get")) {
+    } else if (dbus_message_is_method_call(m, kProps, "Get")) {
         const char *iface = nullptr, *name = nullptr;
-        static const char* const known[] = {"PlaybackStatus", "Position", "Metadata", "CanPlay", "CanPause",
-                                            "CanGoNext", "CanGoPrevious", "CanControl"};
         bool ok = dbus_message_get_args(m, nullptr, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &name,
                                         DBUS_TYPE_INVALID) &&
                   !strcmp(iface, kMpris);
-        bool have = false;
-        for (const char* k : known)
-            have = have || (ok && !strcmp(name, k));
-        if (!have) {
+        r = dbus_message_new_method_return(m);
+        DBusMessageIter it;
+        dbus_message_iter_init_append(r, &it);
+        if (!ok || !player_value(&it, name, track_, clock_us(bt_now_ms()))) {
+            dbus_message_unref(r);
             r = dbus_message_new_error(m, DBUS_ERROR_UNKNOWN_PROPERTY, "unknown property");
-        } else {
-            r = dbus_message_new_method_return(m);
-            DBusMessageIter it, v;
-            dbus_message_iter_init_append(r, &it);
-            std::string n = name;
-            if (n == "PlaybackStatus") {
-                const char* s = track_.status.c_str();
-                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &v);
-                dbus_message_iter_append_basic(&v, DBUS_TYPE_STRING, &s);
-            } else if (n == "Position") {
-                dbus_int64_t p = dbus_int64_t(track_.position_us);
-                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "x", &v);
-                dbus_message_iter_append_basic(&v, DBUS_TYPE_INT64, &p);
-            } else if (n == "Metadata") {
-                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "a{sv}", &v);
-                metadata(&v, track_);
-            } else {
-                dbus_bool_t yes = TRUE;
-                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "b", &v);
-                dbus_message_iter_append_basic(&v, DBUS_TYPE_BOOLEAN, &yes);
-            }
-            dbus_message_iter_close_container(&it, &v);
         }
+    } else if (dbus_message_is_method_call(m, kProps, "Set")) {
+        r = player_set(m);
     } else if (dbus_message_has_interface(m, kMpris)) {
         r = dbus_message_new_method_return(m);
         BtInput in;
@@ -831,21 +908,61 @@ void BtDbus::on_player(DBusMessage* m)
 
 void BtDbus::player_state(const BtTrack& t)
 {
+    int64_t now = bt_now_ms();
+    uint64_t was = clock_us(now), slack = uint64_t(kBtPosSlackMs) * 1000;
+    bool fresh = t.play != track_.play || t.title != track_.title || t.artist != track_.artist ||
+                 t.album != track_.album || t.genre != track_.genre || t.track_no != track_.track_no ||
+                 t.length_us != track_.length_us;
+    bool status = t.status != track_.status, playing = t.status == "Playing";
+    bool resumed = playing && (status || (track_.held && !t.held));
+    uint64_t drift = t.position_us > was ? t.position_us - was : was - t.position_us;
+    bool seeked = !fresh && t.length_us && (t.seek != track_.seek || (resumed && drift > slack));
+    const char* keys[std::size(kPlayerKeys)];
+    size_t n = 0;
+    if (status)
+        keys[n++] = "PlaybackStatus";
+    clock_us_ = was;
+    clock_at_ = now;
+    if (fresh) {
+        keys[n++] = "Metadata";
+        clock_us_ = 0;
+        if (t.length_us && t.position_us > slack) {
+            keys[n++] = "Position";
+            clock_us_ = t.position_us;
+        }
+    }
+    if (t.loop != track_.loop)
+        keys[n++] = "LoopStatus";
+    for (const char* k : kPlayerKeys)
+        if (player_flag(k, t) >= 0 && player_flag(k, t) != player_flag(k, track_))
+            keys[n++] = k;
+    if (seeked)
+        clock_us_ = t.position_us;
     track_ = t;
     if (!conn_)
         return;
-    DBusMessage* m = dbus_message_new_signal(kPlayerPath, kProps, "PropertiesChanged");
-    DBusMessageIter it, d, a;
-    dbus_message_iter_init_append(m, &it);
-    const char* iface = kMpris;
-    dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
-    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &d);
-    player_props(&d, false);
-    dbus_message_iter_close_container(&it, &d);
-    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &a);
-    dbus_message_iter_close_container(&it, &a);
-    dbus_connection_send(conn_, m, nullptr);
-    dbus_message_unref(m);
+    if (n) {
+        DBusMessage* m = dbus_message_new_signal(kPlayerPath, kProps, "PropertiesChanged");
+        DBusMessageIter it, d, a;
+        dbus_message_iter_init_append(m, &it);
+        const char* iface = kMpris;
+        dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &d);
+        for (size_t i = 0; i < n; i++)
+            player_entry(&d, keys[i], t, t.position_us);
+        dbus_message_iter_close_container(&it, &d);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &a);
+        dbus_message_iter_close_container(&it, &a);
+        dbus_connection_send(conn_, m, nullptr);
+        dbus_message_unref(m);
+    }
+    if (seeked) {
+        DBusMessage* m = dbus_message_new_signal(kPlayerPath, kMpris, "Seeked");
+        dbus_int64_t p = dbus_int64_t(t.position_us);
+        dbus_message_append_args(m, DBUS_TYPE_INT64, &p, DBUS_TYPE_INVALID);
+        dbus_connection_send(conn_, m, nullptr);
+        dbus_message_unref(m);
+    }
 }
 
 uint32_t BtDbus::register_player(const std::string& adapter)
@@ -858,7 +975,7 @@ uint32_t BtDbus::register_player(const std::string& adapter)
     const char* path = kPlayerPath;
     dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &path);
     dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &d);
-    player_props(&d, true);
+    player_props(&d);
     dbus_message_iter_close_container(&it, &d);
     return send(m, User, "");
 }

@@ -14,6 +14,25 @@
 
 namespace fd {
 
+namespace {
+
+const char* loop_status(fa::Repeat r)
+{
+    return r == fa::Repeat::All ? "Playlist" : r == fa::Repeat::One ? "Track" : "None";
+}
+
+std::string bt_artist(const TrackView& v)
+{
+    if (!v.artist.empty())
+        return v.artist;
+    std::string a;
+    for (const std::string& s : v.artists)
+        a += (a.empty() ? "" : ", ") + s;
+    return a;
+}
+
+}
+
 fa::PcmFormat BtLink::pcm_format(uint32_t code, uint32_t rate, uint32_t channels)
 {
     return fa::PcmFormat{rate, uint8_t(channels ? channels : 2), uint8_t((code >> 8) & 0x3f), uint8_t(code & 0xff), 0};
@@ -409,6 +428,12 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             player_->next();
         else if (e.value == "Previous")
             player_->prev();
+        else if (e.value == "LoopStatus Track" || e.value == "LoopStatus Playlist" || e.value == "LoopStatus None")
+            player_->set_repeat(e.value == "LoopStatus Track"      ? fa::Repeat::One
+                                : e.value == "LoopStatus Playlist" ? fa::Repeat::All
+                                                                   : fa::Repeat::Off);
+        else if (e.value == "Shuffle true" || e.value == "Shuffle false")
+            player_->set_shuffle(e.value == "Shuffle true");
         break;
     default:
         break;
@@ -502,6 +527,10 @@ int64_t BtLink::next_at(int64_t now) const
     if (player_ && !live_path_.empty() &&
         (player_->live_delay(live_token_) != UINT32_MAX || player_->live_ended(live_token_)))
         take(now);
+    if (player_ && sending() && player_->playing())
+        take(check_at_);
+    if (player_ && sending() && unresolved())
+        take(recheck_at_);
     return at;
 }
 
@@ -581,26 +610,7 @@ void BtLink::poll(int64_t now)
     update_audio(now);
     if (!player_)
         return;
-    bool playing = player_->playing();
-    uint32_t track = player_->track();
-    if (playing != last_playing_ || track != last_track_) {
-        last_playing_ = playing;
-        last_track_ = track;
-        BtCommand c;
-        c.type = BtCommand::Track;
-        c.track.status = playing ? "Playing" : "Paused";
-        std::shared_ptr<const Snapshot> lib = player_->library();
-        if (lib && track < lib->tracks()) {
-            const LibTrack& t = lib->track(track);
-            c.track.title = lib->str(t.title);
-            c.track.artist = lib->str(t.artist);
-            if (t.album < lib->albums())
-                c.track.album = lib->str(lib->album(t.album).title);
-            c.track.length_us = uint64_t(t.dur_ms) * 1000;
-        }
-        c.track.position_us = uint64_t(std::max<int64_t>(0, player_->position_ms())) * 1000;
-        bt_->post(c);
-    }
+    track_state(now);
     if (connected_.empty()) {
         if ((m_.up && player_->volume() != last_sent_) || player_->volume_cap() != sent_cap_ ||
             (board::kVolumeCurve && peer_number() != last_num_))
@@ -617,6 +627,99 @@ void BtLink::poll(int64_t now)
     }
     if (peer_volume() != last_sent_ || peer_number() != last_num_ || player_->volume_cap() != sent_cap_)
         send_volume();
+}
+
+bool BtLink::unresolved() const
+{
+    return remote_track(last_track_) && (sent_.title.empty() || !sent_.length_us);
+}
+
+void BtLink::track_state(int64_t now)
+{
+    bool playing = player_->playing(), held = player_->position_held();
+    uint32_t track = player_->track(), starts = player_->starts();
+    int64_t pos = std::max<int64_t>(0, player_->position_ms());
+    bool moved = track != last_track_, due = now >= check_at_;
+    if (moved) {
+        last_track_ = track;
+        play_++;
+        absorb_ = starts == last_starts_;
+        last_starts_ = starts;
+        recheck_at_ = now + kBtRecheckMs;
+    } else if (starts != last_starts_) {
+        last_starts_ = starts;
+        moved = !absorb_;
+        play_ += moved;
+        absorb_ = false;
+    }
+    bool edge = playing != pos_playing_ || held != pos_held_;
+    if (!moved && (due || edge) && pos_at_ >= 0 &&
+        std::abs(pos - (pos_ms_ + (pos_playing_ && !pos_held_ ? now - pos_at_ : 0))) > kBtPosSlackMs)
+        seek_++;
+    if (moved || due || edge || held) {
+        pos_ms_ = pos;
+        pos_at_ = now;
+        pos_playing_ = playing;
+        pos_held_ = held;
+        check_at_ = now + kBtSeekCheckMs;
+    }
+    const char* loop = loop_status(player_->repeat());
+    bool shuffle = player_->shuffle(), filled = !player_->queue().empty();
+    bool can = filled || player_->build_track() != kNone, can_next = sent_.can_next;
+    if (moved || due || shuffle != sent_.shuffle || sent_.loop != loop)
+        can_next = player_->next_track() != kNone;
+    const TrackView* v = remote_track(track) ? player_->remote().get(track) : nullptr;
+    bool text = moved;
+    if (!moved && unresolved() && now >= recheck_at_) {
+        recheck_at_ = now + kBtRecheckMs;
+        text = v && (v->title != sent_.title || bt_artist(*v) != sent_.artist || v->album != sent_.album ||
+                     uint64_t(v->dur_ms) * 1000 != sent_.length_us || v->track_no != sent_.track_no);
+    }
+    const char* status = playing ? "Playing" : "Paused";
+    if (!text && play_ == sent_.play && seek_ == sent_.seek && sent_.status == status && held == sent_.held &&
+        sent_.loop == loop && shuffle == sent_.shuffle && can == sent_.can_play && filled == sent_.can_prev &&
+        can_next == sent_.can_next)
+        return;
+    if (text) {
+        sent_.title.clear();
+        sent_.artist.clear();
+        sent_.album.clear();
+        sent_.genre.clear();
+        sent_.length_us = 0;
+        sent_.track_no = 0;
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        if (v) {
+            sent_.title = v->title;
+            sent_.artist = bt_artist(*v);
+            sent_.album = v->album;
+            sent_.length_us = uint64_t(v->dur_ms) * 1000;
+            sent_.track_no = v->track_no;
+        } else if (lib && track < lib->tracks()) {
+            const LibTrack& t = lib->track(track);
+            sent_.title = lib->str(t.title);
+            sent_.artist = lib->str(t.artist);
+            if (t.album < lib->albums())
+                sent_.album = lib->str(lib->album(t.album).title);
+            if (t.genre)
+                sent_.genre = lib->str(t.genre);
+            sent_.length_us = uint64_t(t.dur_ms) * 1000;
+            sent_.track_no = t.track_no;
+        }
+    }
+    sent_.status = status;
+    sent_.loop = loop;
+    sent_.position_us = uint64_t(pos) * 1000;
+    sent_.play = play_;
+    sent_.seek = seek_;
+    sent_.held = held;
+    sent_.shuffle = shuffle;
+    sent_.can_play = sent_.can_pause = can;
+    sent_.can_prev = filled;
+    sent_.can_next = can_next;
+    BtCommand c;
+    c.type = BtCommand::Track;
+    c.track = sent_;
+    bt_->post(c);
 }
 
 int BtLink::tick()

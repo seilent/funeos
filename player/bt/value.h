@@ -140,9 +140,13 @@ struct BtCall {
     std::vector<BtArg> args;
 };
 
+constexpr int64_t kBtPosSlackMs = 1000;
+
 struct BtTrack {
-    std::string status = "Stopped", title, artist, album;
+    std::string status = "Stopped", title, artist, album, genre, loop = "None";
     uint64_t length_us = 0, position_us = 0;
+    uint32_t play = 0, seek = 0, track_no = 0;
+    bool held = false, shuffle = false, can_play = false, can_pause = false, can_next = false, can_prev = false;
 };
 
 struct BtReply {

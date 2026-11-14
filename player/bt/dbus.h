@@ -55,7 +55,9 @@ private:
     void on_con(DBusMessage* m);
     void on_done(Pending* p, DBusMessage* r);
     void on_player(DBusMessage* m);
-    void player_props(void* iter, bool all);
+    void player_props(void* iter);
+    DBusMessage* player_set(DBusMessage* m);
+    uint64_t clock_us(int64_t now) const;
     bool from_owner(DBusMessage* m) const;
 
     std::string addr_;
@@ -66,6 +68,8 @@ private:
     std::map<std::string, std::string> owners_;
     uint32_t next_ = 1;
     BtTrack track_;
+    uint64_t clock_us_ = 0;
+    int64_t clock_at_ = 0;
 };
 
 }

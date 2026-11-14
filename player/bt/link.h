@@ -39,6 +39,8 @@ constexpr int kBtReopens = 3;
 constexpr int64_t kBtReopenWindowMs = 30000;
 constexpr int64_t kBtBusyRetryMs[] = {100, 300, 1000};
 constexpr int64_t kBtGapWindowMs = 10000;
+constexpr int64_t kBtSeekCheckMs = 500;
+constexpr int64_t kBtRecheckMs = 1000;
 
 class BtLink {
 public:
@@ -87,6 +89,8 @@ private:
     void full_range();
     int peer_volume() const;
     int peer_number() const;
+    void track_state(int64_t now);
+    bool unresolved() const;
 
     BtSend* bt_;
     fa::Engine* engine_;
@@ -111,9 +115,13 @@ private:
     int bt_n_ = -1;
     int jack_n_ = -1;
     bool bt_prev_ = false;
-    bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false, blocked_ = false;
+    bool last_absolute_ = false, live_seen_ = false, wired_ = false, blocked_ = false;
     uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;
+    BtTrack sent_;
+    uint32_t play_ = 0, seek_ = 0, last_starts_ = 0;
+    bool absorb_ = false, pos_playing_ = false, pos_held_ = false;
+    int64_t pos_ms_ = 0, pos_at_ = -1, check_at_ = -1, recheck_at_ = -1;
 };
 
 }

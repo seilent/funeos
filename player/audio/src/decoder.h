@@ -22,6 +22,7 @@ public:
     const PcmFormat& format() const { return fmt_; }
     uint64_t length() const { return length_; }
     virtual const std::string& error() const { return err_; }
+    virtual uint64_t end_slack() const { return 0; }
     bool dsd() const { return dsd_; }
 
 protected:

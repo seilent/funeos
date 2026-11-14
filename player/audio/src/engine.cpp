@@ -2619,7 +2619,8 @@ void Engine::decode_loop()
         if (n <= 0) {
             if (!wrote)
                 dry_up(key_of(cur));
-            if (n < 0 || (dec->length() && at_ms(queue[cur].begin_ms) + frame < dec->length())) {
+            uint64_t ends = at_ms(queue[cur].begin_ms) + frame;
+            if (n < 0 || (dec->length() && ends < dec->length() && dec->length() - ends > dec->end_slack())) {
                 fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].path.c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
                 event(EngineEvent::DecodeFailed, key_of(cur));

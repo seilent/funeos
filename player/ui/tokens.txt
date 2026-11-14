@@ -814,6 +814,13 @@ motion.t8OutEye 0.5029 ratio
 motion.t8InFade 33 ms
 motion.t8InEye 0.4642 ratio
 motion.t8InD 1155 u
+motion.t8QpHinge -66.2 u
+motion.t8QpD 835.2 u
+motion.t8QpEye 0.5052 ratio
+motion.t8QpCam 143.1 u
+motion.t8PeekHinge -132.9 u
+motion.t8PeekD 1042.6 u
+motion.t8PeekEye 52 u
 motion.t7Fade 333 ms
 motion.t7Rest 350 ms
 motion.t7PlaneAngle 47.6 deg
@@ -870,7 +877,6 @@ motion.t7Detail17Ring2 0.95 alpha
 motion.t7Detail17Label 0.70 alpha
 motion.t7DetailHeadV 630 u_per_s
 motion.t7DetailEnd 83 ms
-motion.npEdgeOn 89.5 deg
 motion.npIn turn mode
 motion.npPace 1 count
 motion.npSlices 2 count

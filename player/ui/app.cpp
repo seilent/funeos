@@ -29953,10 +29953,31 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.np_col2 = {x2, 0, x2 + side, kPortraitH};
     int reach = qp_.border_reach();
     m.np_src = {std::max(0, x1 - reach), 0, std::min(kPortraitW, x2 + side + reach), kPortraitH};
+    m.np_qp_hinge = x1 + whole(tok::motion_t8QpHinge);
+    m.np_qp_d = std::max(1, whole(tok::motion_t8QpD));
+    m.np_qp_eye = eye(tok::motion_t8QpEye);
+    m.np_qp_cx = x1 + whole(tok::motion_t8QpCam);
+    m.np_peek_hinge = x1 + whole(tok::motion_t8PeekHinge);
+    m.np_peek_d = std::max(1, whole(tok::motion_t8PeekD));
     m.np_pane = qp_.panel();
     if (m.np_form == NpForm::Front) {
         Rect r = menu_sprite_.r;
         m.np_peek_r = {std::max({r.x0, m.np_pane.x1, m.np_src.x1}), r.y0, r.x1, r.y1};
+        m.np_peek_eye = (r.y0 + r.y1) / 2;
+        if (!items_.empty()) {
+            double pm[9];
+            Xform::of(menu_projection(kOne)).forward(pm);
+            double y = px(item_baseline(0) - home_off() - fx_mul(tok::capHeight, role::homeItem.size));
+            auto at = [&](double x, int& ox, int& oy) {
+                double w = pm[6] * x + pm[7] * y + pm[8];
+                ox = (int)std::lround((pm[0] * x + pm[1] * y + pm[2]) / w);
+                oy = (int)std::lround((pm[3] * x + pm[4] * y + pm[5]) / w);
+            };
+            double x0 = px(tok::homeTextX);
+            at(x0, m.np_music.x0, m.np_music.y0);
+            at(x0 + items_[0].name_w64 / 64.0, m.np_music.x1, m.np_music.y1);
+            m.np_peek_eye = (m.np_music.y0 + m.np_music.y1) / 2 + whole(tok::motion_t8PeekEye);
+        }
     } else if (t8 && !m.to_home) {
 #ifdef FD_BOARD_A105
         PrepStamp under = prep_stamp(m.to);
@@ -30649,25 +30670,6 @@ void App::np_strips_render(bool status)
     fonts_.begin_frame(kGlyphCap);
 }
 
-namespace {
-
-fx turn_deg(double rad)
-{
-    double edge = tok::motion_npEdgeOn / 65536.0;
-    return (fx)std::lround(std::clamp(rad * 180 / M_PI, -edge, edge) * 65536);
-}
-
-fx edge_angle(double x, double to, int hinge, int d)
-{
-    double X = x - hinge, t = to - hinge;
-    if (std::fabs(X) < 0.5 || d <= 0)
-        return 0;
-    double phi = std::atan2(-t / d, 1.0), r = std::sqrt(1 + t * t / ((double)d * d));
-    return turn_deg(phi + (X > 0 ? 1 : -1) * std::acos(std::clamp(t / X / r, -1.0, 1.0)));
-}
-
-}
-
 Xform App::np_cam(Part p, int d, int64_t at) const
 {
     const MoveCtx& m = mv_;
@@ -30691,10 +30693,13 @@ Xform App::np_under_xf(int64_t at) const
     xf.d = m.np_d;
     xf.eye = m.np_in_eye;
     if (m.np_form == NpForm::Front) {
-        fx l = v.at(Part::NpUnder, Prop::X, at), r = v.at(Part::NpEdge, Prop::X, at);
-        xf.x = fx_int(fx_round(l));
-        xf.hinge = m.np_col1.x0;
-        xf.angle = edge_angle(m.np_col2.x1, m.np_col2.x1 + (r - l) / 65536.0, xf.hinge, xf.d);
+        xf.x = fx_int(fx_round(v.at(Part::NpUnder, Prop::X, at)));
+        xf.angle = v.at(Part::NpUnder, Prop::R, at);
+        xf.hinge = m.np_qp_hinge;
+        xf.d = m.np_qp_d;
+        xf.eye = m.np_qp_eye;
+        xf.cam = true;
+        xf.cx = m.np_qp_cx;
     } else if (m.to_home) {
         xf = np_cam(Part::NpUnder, m.np_pd, at);
     } else {
@@ -30728,9 +30733,10 @@ bool App::np_ops(Frame& f, int64_t at)
         Xform xf = shift(v.at(Part::NpPeek, Prop::X, at), v.at(Part::NpPeek, Prop::Y, at));
         xf.angle = v.at(Part::NpPeek, Prop::R, at);
         if (xf.angle != 0) {
-            xf.hinge = m.np_peek_r.x0;
-            xf.d = m.np_d;
-            xf.eye = (m.np_peek_r.y0 + m.np_peek_r.y1) / 2;
+            bool t8 = v.kind() == MoveKind::T8;
+            xf.hinge = t8 ? m.np_peek_hinge : m.np_peek_r.x0;
+            xf.d = t8 ? m.np_peek_d : m.np_d;
+            xf.eye = t8 ? m.np_peek_eye : (m.np_peek_r.y0 + m.np_peek_r.y1) / 2;
         }
         quad(layer, kMoveNpPeek, m.np_peek_r, xf, v.at(Part::NpPeek, Prop::A, at), true);
     };

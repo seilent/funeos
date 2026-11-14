@@ -745,6 +745,22 @@ bool TileCache::shot_drop(uint32_t album, int px)
     drop(it);
     return true;
 }
+
+bool TileCache::shot_land(uint32_t album, int px)
+{
+    ArtSource s;
+    if (!source(album, s))
+        return false;
+    ArtResult r;
+    r.key = key(s, px);
+    r.px = px;
+    r.img.w = r.img.h = px;
+    r.img.mem.assign((size_t)px * px, {});
+    size_t n = map_.size();
+    quiet(r);
+    rev_++;
+    return map_.size() > n;
+}
 #endif
 
 bool TileCache::visible_pending() const

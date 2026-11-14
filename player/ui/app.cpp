@@ -18831,6 +18831,11 @@ void App::hold_tick(int64_t now)
 void App::fonts_ready()
 {
     art_ready();
+#ifdef FD_BOARD_A105
+    uint32_t lost = std::exchange(twin_glyph_lost_, 0u);
+    if (twin_on_)
+        twin_owed_bands_ |= lost;
+#endif
     if (menu_owed_ || (wbands_.band && wbands_.owed))
         menu_stale_ = pan_stale_ = staled("fonts_ready");
     if (snap_owed_ && lift_ && !lift_band_.empty()) {
@@ -25709,7 +25714,7 @@ void App::twin_step(Presenter& p)
         }
         twin_scan_at_ = hub_page(id) && hub_at(id).pane_live(now_) ? now_ : -1;
         twin_owed_bands_ = kTwinAll;
-        twin_glyph_bands_ = 0;
+        twin_glyph_bands_ = twin_glyph_lost_ = 0;
         twin_retries_ = 0;
         twin_stamp_ = key;
         twin_focus_ = focus;
@@ -25747,6 +25752,8 @@ void App::twin_step(Presenter& p)
         if (owed && twin_retries_ < kTwinRetries) {
             twin_glyph_bands_ |= 1u << b;
             twin_retry_at_ = now_ + kQuietMs;
+        } else if (owed) {
+            twin_glyph_lost_ |= 1u << b;
         }
     }
     with_pivot_page(id, [](auto& pg) { pg.set_twin(false); });
@@ -25931,11 +25938,11 @@ void App::twin_key_note(const char* at, const PrepStamp& k)
 {
     if (!log_info_on())
         return;
-    log_info("funeos: twin key %s %s lib %p gen %u queue %u track %u slot %u favs %u playing %d size %d page %d "
-             "scroll %lld rev %u gen %u lib %u role %d eq %d\n",
-             page_name(), at, k.warm.lib, k.warm.gen, k.warm.queue, k.warm.track, k.warm.slot, k.warm.favs,
-             (int)k.warm.playing, (int)k.warm.size, (int)k.page, (long long)k.scroll, k.rev, k.gen, k.lib, k.role,
-             k.eq);
+    log_info("funeos: twin key %s %s lib %p gen %u art %llx queue %u track %u slot %u favs %u playing %d size %d "
+             "page %d scroll %lld rev %u gen %u lib %u role %d eq %d\n",
+             page_name(), at, k.warm.lib, k.warm.gen, (unsigned long long)k.warm.art, k.warm.queue, k.warm.track,
+             k.warm.slot, k.warm.favs, (int)k.warm.playing, (int)k.warm.size, (int)k.page, (long long)k.scroll, k.rev,
+             k.gen, k.lib, k.role, k.eq);
 }
 
 void App::twin_keep()

@@ -1314,6 +1314,7 @@ public:
     uint32_t shot_warm_status() const { return warm_stamp().status; }
     uint32_t shot_page_warm_status(PageId id) const { return page_warm(id).status; }
     uint64_t shot_hub_thumbs();
+    void shot_twin_glyph_lost(uint32_t bits) { twin_glyph_lost_ = bits; }
     int shot_hub_thumb_px() const;
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
     int shot_word_views();
@@ -4021,7 +4022,8 @@ private:
          gprep_on_ = false;
     PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
     PrepStamp twin_stamp_;
-    uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_press_bits_ = 0, twin_raw_bands_ = ~0u;
+    uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_glyph_lost_ = 0, twin_press_bits_ = 0;
+    uint32_t twin_raw_bands_ = ~0u;
     uint32_t twin_why_ = 0;
     int64_t twin_drawn_ = -1;
     int64_t twin_retry_at_ = -1, twin_scan_at_ = -1;

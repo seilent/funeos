@@ -226,6 +226,7 @@ public:
     QpView pan_view() const { return {visible_pos(), scroll_.limit(), key_focus_ ? focus_ : -1}; }
     bool tracks(const QpTile& t, std::vector<uint32_t>& out) const;
     void ensure_visible(int64_t now, int ms);
+    void hold_scroll() { scroll_.stop(); }
     const std::vector<Pin>& unresolved() const { return unresolved_; }
 
 private:

@@ -29961,6 +29961,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.np_peek_d = std::max(1, whole(tok::motion_t8PeekD));
     m.np_pane = qp_.panel();
     if (m.np_form == NpForm::Front) {
+        if (t8)
+            qp_.hold_scroll();
         Rect r = menu_sprite_.r;
         m.np_peek_r = {std::max({r.x0, m.np_pane.x1, m.np_src.x1}), r.y0, r.x1, r.y1};
         m.np_peek_eye = (r.y0 + r.y1) / 2;

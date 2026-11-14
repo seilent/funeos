@@ -1043,7 +1043,9 @@ uint64_t Hub::thumb_stamp()
 {
     uint64_t h = stamp_mix({(uint64_t)pivot_, hidden_});
     each_art([&](uint32_t album, int px) {
-        h = stamp_mix({h, album, (uint64_t)tiles_.album_cover(album, px), tiles_.album_gen(album, px)});
+        uint32_t gen = 0;
+        CoverTile cover = tiles_.album_cover(album, px, &gen);
+        h = stamp_mix({h, album, (uint64_t)cover, gen});
     });
     return h;
 }

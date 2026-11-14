@@ -203,21 +203,14 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
 }
 
-uint32_t TileCache::album_gen(uint32_t album, int px)
-{
-    ArtSource s;
-    if (!source(album, s))
-        return 0;
-    auto it = map_.find(key(s, px));
-    return it == map_.end() ? 0 : it->second.gen;
-}
-
-CoverTile TileCache::album_cover(uint32_t album, int px)
+CoverTile TileCache::album_cover(uint32_t album, int px, uint32_t* gen)
 {
     ArtSource s;
     if (!source(album, s))
         return CoverTile::None;
     auto it = map_.find(key(s, px));
+    if (gen)
+        *gen = it == map_.end() ? 0 : it->second.gen;
     return it == map_.end() ? CoverTile::Wait : it->second.ok ? CoverTile::Ready : CoverTile::None;
 }
 

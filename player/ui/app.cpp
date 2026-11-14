@@ -18831,11 +18831,6 @@ void App::hold_tick(int64_t now)
 void App::fonts_ready()
 {
     art_ready();
-#ifdef FD_BOARD_A105
-    uint32_t lost = std::exchange(twin_glyph_lost_, 0u);
-    if (twin_on_)
-        twin_owed_bands_ |= lost;
-#endif
     if (menu_owed_ || (wbands_.band && wbands_.owed))
         menu_stale_ = pan_stale_ = staled("fonts_ready");
     if (snap_owed_ && lift_ && !lift_band_.empty()) {
@@ -25755,6 +25750,8 @@ void App::twin_step(Presenter& p)
             twin_retry_at_ = now_ + kQuietMs;
         } else if (owed) {
             twin_glyph_lost_ |= 1u << b;
+        } else {
+            twin_glyph_lost_ &= ~(1u << b);
         }
     }
     with_pivot_page(id, [](auto& pg) { pg.set_twin(false); });

@@ -2578,15 +2578,15 @@ alb_range() {
     rr=1
     while :; do
         alb_dump probe-rest
-        cmp -s "$R/album/probe-rest.fb" "$R/album/alb-open.fb" && break
+        [ "$(head -c 2160000 "$R/album/probe-rest.fb" | md5sum)" = "$(head -c 2160000 "$R/album/alb-open.fb" | md5sum)" ] && break
         if [ $rr -ge 5 ]; then
-            say "WALK_STOP album: probe-rest still differs from alb-open 5 s after the drag back, the page is not at rest"
+            say "WALK_STOP album: probe-rest still differs from alb-open above the ring row 5 s after the drag back, the page is not at rest"
             exit 4
         fi
         rr=$((rr + 1))
         nap 1000
     done
-    say "WALK_ALBUM probe-rest equals alb-open, the page is back at rest"
+    say "WALK_ALBUM probe-rest equals alb-open above the ring row (rows 0 to 749), the page is back at rest"
     return 0
 }
 

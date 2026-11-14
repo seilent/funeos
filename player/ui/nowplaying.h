@@ -234,6 +234,9 @@ public:
     std::string sites_line() const;
     const std::string& sites_taken() const { return sites_taken_; }
     void shot_sites(bool on) { sites_shot_ = on; }
+    uint32_t marks() const { return marks_; }
+    uint32_t site_compares() const { return compares_; }
+    int64_t render_ground() const { return ground_; }
     bool dirty() const { return dirty_; }
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,
@@ -761,6 +764,7 @@ private:
     {
         dirty_ = true;
         sites_[s >> 6] |= 1ull << (s & 63);
+        marks_++;
     }
     void unmark()
     {
@@ -786,6 +790,7 @@ private:
     }
     void note_by(const char* site, bool full);
     void take_sites();
+    void fade_line(int64_t now);
     struct Shown {
         uint32_t track = 0xFFFFFFFFu;
         uint32_t album = 0xFFFFFFFFu;
@@ -1013,6 +1018,9 @@ private:
     uint8_t by_n_ = 0;
     bool sites_shot_ = false;
     std::string sites_taken_, sites_logged_;
+    uint32_t marks_ = 0, compares_ = 0;
+    int64_t fade_logged_[4] = {-1, -1, -1, -1};
+    int64_t ground_ = -1;
     int64_t next_tick_ = -1;
     bool lines_held_ = false;
     bool touch_down_ = false, mark_down_ = false;

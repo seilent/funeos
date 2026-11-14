@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include "../core/prof.h"
+
 namespace fd {
 
 namespace {
@@ -14,6 +16,7 @@ bool whole(Rect r)
 
 Rect CpuBackend::diff(const Frame& f, const FrameSources& src, Rect extra)
 {
+    prof::Scope pd(prof::FrameDiff);
     DamageList l;
     Rect d = frame_damage(base(), f, src, sc_, &l).unite(pend_).unite(extra);
     l.add(pend_);

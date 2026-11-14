@@ -768,6 +768,7 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
     Rect r;
     if (!scrim_fits(f, q, l, n, t, oc, nc, dx, dy, r))
         return false;
+    prof::Scope ps(prof::FrameScrim);
     sc.scrim_used = true;
     if (r.empty())
         return true;
@@ -1706,6 +1707,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         if (o.kind == OpKind::End)
             continue;
         if (pl && i == pl->m0) {
+            prof::Scope pm(prof::FrameMix);
             Canvas c(t.s, t.m);
             c.set_clip(t.clip);
             backdrop_mix(c, {clip}, pl->mix);
@@ -1714,12 +1716,14 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         if (pl && i == pl->q0) {
+            prof::Scope pr(prof::FrameRun);
             run_draw(*pl, f, t, sc);
             i = pl->q1 - 1;
             continue;
         }
         Rect oc = shift(o.clip, dx, dy).intersect(clip);
         if (pl && i == pl->w) {
+            prof::Scope pw(prof::FrameRows);
             for (Rect r : {Rect{kNoClip.x0, kNoClip.y0, kNoClip.x1, pl->wy0},
                            Rect{kNoClip.x0, pl->wy1, kNoClip.x1, kNoClip.y1}})
                 if (!oc.intersect(r).empty())
@@ -1727,6 +1731,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         if (o.kind == OpKind::Group) {
+            prof::Scope pg(prof::FrameGroup);
             int end = frame_group_end(f, i, i1);
             if (level == 0 && i == first && dx == 0 && dy == 0 && frame_group_keyed(o)) {
                 int next = held_page(f, i, end, t, oc, src, sc, ok, pl, used);
@@ -1765,17 +1770,20 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         if (pl && pl->fuse && i == pl->l0) {
+            prof::Scope pw(prof::FrameRows);
             rows_draw(f, pl->l0, pl->l1, t, clip, src, sc, ok, sc.row_fuse);
             fuse_draw(*pl, f, t, clip, src, sc, ok);
             i = pl->l1 - 1;
             continue;
         }
         if (pl && pl->fuse && i == pl->b0) {
+            prof::Scope pw(prof::FrameRows);
             rows_draw(f, pl->b0, pl->b1, t, clip, src, sc, ok, sc.row_fuse);
             i = pl->b1 - 1;
             continue;
         }
         if (pl && pl->under && i == pl->k0) {
+            prof::Scope pw(prof::FrameRows);
             Band b{sc.row_g.data(), pl->own ? sc.row_fill.data() : nullptr};
             for (int j = pl->k0; j < pl->k1; j++)
                 quad_rows(f, f.ops[j], t, f.ops[j].clip.intersect(clip), src, sc, ok, &b);
@@ -1814,6 +1822,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         Rect r = shift(o.src, dx, dy);
         Canvas c(t.s, t.m);
         if (o.kind == OpKind::Paint) {
+            prof::Scope pp(prof::FramePaint);
             Op q = o;
             q.xf.x += dx;
             q.xf.y += dy;
@@ -2888,9 +2897,12 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     while (first < f.n && f.ops[first].kind == OpKind::End)
         first++;
     Plan pl;
-    plan_frame(f, t, src, sc, first, pl);
-    ground_rows(f, c, src, pl, sc, first);
-    owned_ground(f, t, pl, sc);
+    {
+        prof::Scope pp(prof::FramePlan);
+        plan_frame(f, t, src, sc, first, pl);
+        ground_rows(f, c, src, pl, sc, first);
+        owned_ground(f, t, pl, sc);
+    }
     bool ok = true;
     sc.scrim_used = false;
     draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok, pl.on ? &pl : nullptr);

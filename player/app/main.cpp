@@ -9682,11 +9682,11 @@ int main(int argc, char** argv)
     app.set_backdrops(&art);
     app.set_update_art(&art);
     app.set_ahead_gate(gate.gate_kb());
-    auto mem = [](long& anon, long& avail) {
+    auto mem = [&st](long& anon, long& avail) {
         long swap = 0;
         if (!anon_swap_kb("/proc/self", &anon, &swap))
             return false;
-        anon += swap;
+        anon += swap - st.all.held_kb();
         avail = mem_available_kb("/proc/meminfo");
         return avail >= 0;
     };
@@ -9737,6 +9737,7 @@ int main(int argc, char** argv)
     app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
     app.set_warptally(access((dev_dir + "/warptally").c_str(), F_OK) == 0);
     st.all.set(access((dev_dir + "/profall").c_str(), F_OK) == 0);
+    st.all.set_labels(log_info_on() ? read_small(dev_dir + "/proflabels") : std::string());
     app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
     if constexpr (board::kStartCalm)
         app.set_calm(access((dev_dir + "/nocalm").c_str(), F_OK) != 0);
@@ -10431,7 +10432,7 @@ int main(int argc, char** argv)
                         if (net)
                             net->reload();
 #endif
-                        debug_log();
+                        bool flushed = st.all.hup(debug_log);
 #if FD_NET
                         if (svc)
                             svc->set_debug(log_info_on());
@@ -10459,17 +10460,19 @@ int main(int argc, char** argv)
                             log_info("funeos: warp tally %s\n", tally ? "on" : "off");
                         }
                         bool all = access((dev_dir + "/profall").c_str(), F_OK) == 0;
-                        if (!st.all.v.empty()) {
-                            log_info("funeos: prof-all %zu frames of %zu bytes an entry\n", st.all.v.size(),
-                                     sizeof(Stats::ProfAll::Entry));
-                            st.all.flush([](const Stats::ProfAll::Entry& e) {
-                                log_info("funeos: prof-all %s %u: %s\n", e.k, e.seq, Stats::prof_frame(e.f).c_str());
-                            });
-                        }
+                        std::string labels = log_info_on() ? read_small(dev_dir + "/proflabels") : std::string();
                         if (all != st.all.on) {
                             st.all.set(all);
                             log_info("funeos: prof all %s\n", all ? "on" : "off");
                         }
+                        if (st.all.set_labels(labels)) {
+                            std::string ls;
+                            for (const std::string& w : st.all.labels)
+                                ls += (ls.empty() ? "" : " ") + w;
+                            log_info("funeos: prof labels %s\n", ls.empty() ? "off" : ls.c_str());
+                        }
+                        if (!flushed && st.all.active())
+                            log_info("funeos: prof-all flushed 0\n");
                         bool warm = access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0;
                         if (warm != app.leave_warm()) {
                             app.set_leave_warm(warm);
@@ -11217,16 +11220,17 @@ int main(int argc, char** argv)
                 if (int dn; engine && engine->decode_nice(dn))
                     f.dec_nice = dn;
                 st.prof(ph, f);
-                if (st.all.on && app.page_moving())
+                if (st.all.want(ph, app.page_moving()))
                     st.all.push(ph, p.posted_seq(), f);
                 fonts.set_trace(log_info_on());
                 Fonts::Jobs fj = fonts.take_jobs();
                 Fonts::Rasters fr = fonts.take_rasters();
                 if (fr.n || fr.dropped)
                     log_info("funeos: ui rasters %s %u: %u, %u us, evicted %u, never %u, unknown %u, dropped %u; top "
-                             "px %d face %d gid %d %u us\n",
+                             "px %d face %d gid %d %u us; churn %zu held %zu bytes %zu\n",
                              ph.c_str(), p.posted_seq(), fr.n, fr.us, fr.evicted, fr.never, fr.unknown, fr.dropped,
-                             fr.top_px, fr.top_face, fr.top_gid, fr.top_us);
+                             fr.top_px, fr.top_face, fr.top_gid, fr.top_us, fonts.churn(), fonts.plain_bytes(),
+                             fr.bytes);
                 uint32_t bd[App::kBandKinds] = {};
                 app.take_band_defers(bd);
                 bool slow = f.work_ns + f.ev_ns > kPanelNs;

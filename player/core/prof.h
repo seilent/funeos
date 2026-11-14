@@ -95,6 +95,16 @@ enum Sec : uint8_t {
     FrameCopy,
     FrameBlend,
     FramePainted,
+    FrameMix,
+    FrameRun,
+    FrameRows,
+    FrameGroup,
+    FrameScrim,
+    FramePaint,
+    FramePlan,
+    FrameDiff,
+    NpStep,
+    NpOps,
     kSecs
 };
 
@@ -118,7 +128,9 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "mip_ground", "mip_over", "mip_ring", "np_rings", "np_status",
                                                 "np_times", "np_art", "np_text", "alb_ground", "alb_art",
                                                 "alb_header", "alb_rows", "frame_fill", "frame_copy",
-                                                "frame_blend", "frame_painted"};
+                                                "frame_blend", "frame_painted", "frame_mix", "frame_run",
+                                                "frame_rows", "frame_group", "frame_scrim", "frame_paint",
+                                                "frame_plan", "frame_diff", "np_step", "np_ops"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {

@@ -1527,6 +1527,7 @@ std::string NowPlaying::sites_line() const
 void NowPlaying::take_sites()
 {
     if (!twin_ && (log_info_on() || sites_shot_)) {
+        compares_++;
         std::string l = sites_line();
         sites_taken_ = l;
         if (log_info_on() && l != sites_logged_) {
@@ -1537,12 +1538,25 @@ void NowPlaying::take_sites()
     unmark();
 }
 
+void NowPlaying::fade_line(int64_t now)
+{
+    const int64_t at[4] = {bd_fade_at_, handed_from_, handed_out_, next_at_};
+    if (std::equal(at, at + 4, fade_logged_))
+        return;
+    std::copy(at, at + 4, fade_logged_);
+    auto age = [&](int64_t t) { return t < 0 ? std::string("off") : std::to_string(now - t); };
+    std::string l = sites_line();
+    log_info("funeos: np fade at %lld bd %s from %s out %s next %s, sites %s\n", (long long)now, age(at[0]).c_str(),
+             age(at[1]).c_str(), age(at[2]).c_str(), age(at[3]).c_str(), l.empty() ? "none" : l.c_str());
+}
+
 void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under, NpParts parts, Rect band)
 {
     ops_gen_++;
     Scope scope(Fit::Kept, "np");
     parts_ = parts;
     rest_owed_ = true;
+    ground_ = backdrop ? -1 : (int64_t)under;
     slide_step(now);
     bool sliding = drag_.live || drag_.d != 0 || slide_busy(), held = slide_held(now);
     const Shown& t = held ? held_ : shown_;
@@ -2778,6 +2792,8 @@ void NowPlaying::step(int64_t now)
         full = true;
     }
     bd_drawn_ = b;
+    if (!twin_ && log_info_on())
+        fade_line(now);
     for (int i = 0; i < kBdFrames; i++)
         if (const Image* g = bd_frame(i); g != bd_px_[i] || (i == kBdFrames - 1 && mix_gen_ != mix_seen_)) {
             bd_px_[i] = g;

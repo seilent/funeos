@@ -6869,6 +6869,7 @@ void App::land_pages()
 
 void App::settle_phase()
 {
+    fonts_.settle_mark();
     phase_ = stack_.empty() ? Phase::Home : top() == PageId::Np ? Phase::Np : Phase::Page;
     if (phase_ == Phase::Np)
         np_.touched(now_);
@@ -26360,6 +26361,13 @@ int App::word_want(const std::string& text, const TextStyle& st, uint32_t move, 
         if ((size_t)r.w * r.h > kWordArea)
             return -1;
     }
+    if (log_info_on()) {
+        int n = 0;
+        for (const WordSet::Raster& r : w.r)
+            for (const WordSet::Glyph& g : r.g)
+                n += !g.got;
+        log_info("funeos: words %u %s px %d rasters %d\n", move, text.c_str(), st.px, n);
+    }
     words_.push_back(std::move(w));
     return (int)words_.size() - 1;
 }
@@ -29758,6 +29766,14 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
 #endif
     m.leave_opaque = t8 || m.np_form == NpForm::Page;
     m.arrive_opaque = t8;
+    if (t8 && log_info_on()) {
+        char g[16] = "backdrop";
+        if (int64_t u = np_.render_ground(); u >= 0)
+            snprintf(g, sizeof g, "%06x", (unsigned)u);
+        log_info("funeos: np leave t8 move %u: ground %s key %06x fmt %s bd %d handed %d mix %d\n", m.seq, g,
+                 (unsigned)tok::color_bg, m.leave_opaque ? "Opaque" : "Masked", np_.backdrop_ref() != nullptr,
+                 np_.handed(), np_.shot_mix() != nullptr);
+    }
     m.np_mask_owed = !board::kMoveMaskResident && !t8;
     m.leave = t8 ? 1 : 0;
     m.arrive = t8 ? 0 : 1;
@@ -30863,7 +30879,10 @@ Rect App::draw_page(int64_t now, Presenter& p)
         return ad;
 #ifndef FD_ROT
     if (phase_ == Phase::Np && !stack_.empty() && top() == PageId::Np) {
-        np_.step(now);
+        {
+            prof::Scope ps(prof::NpStep);
+            np_.step(now);
+        }
         if (np_.by_ops())
             return np_show(now, p);
     }
@@ -30941,7 +30960,10 @@ Rect App::np_show(int64_t now, Presenter& p)
 {
     Frame& f = backend_.next();
     f.reset(palette(Scheme::Dark).bg, "np", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
-    np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
+    {
+        prof::Scope po(prof::NpOps);
+        np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
+    }
     backend_.direct(toast_owed_);
     struct NpHooks : FrameHooks {
         const NowPlaying* np = nullptr;

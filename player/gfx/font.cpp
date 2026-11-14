@@ -991,6 +991,8 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
     g.lru = c.lru.begin();
     g.seen = any ? frame_ : mark_ - 1;
     c.bytes += cost;
+    if (&c == &plain_ && trace_.load(std::memory_order_relaxed))
+        churn_ += cost;
     return &c.map.emplace(key, std::move(g)).first->second;
 }
 
@@ -1000,6 +1002,7 @@ void Fonts::set_trace(bool on)
         std::vector<uint64_t>().swap(gone_);
         gone_n_ = 0;
         ui_rasters_ = Rasters{};
+        churn_ = 0;
     }
     trace_.store(on, std::memory_order_relaxed);
 }
@@ -1036,6 +1039,8 @@ Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, flo
     uint32_t us = (uint32_t)(mono_us() - t0);
     r.n++;
     r.us += us;
+    if (g)
+        r.bytes += g->rot.size() + 64;
     (was ? r.evicted : gone_n_ > kGoneRing ? r.unknown : r.never)++;
     if (px > r.top_px) {
         r.top_px = px;

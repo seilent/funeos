@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +15,7 @@
 
 #include "../core/log.h"
 #include "../core/prof.h"
+#include "../gfx/pagealloc.h"
 #include "../gfx/present.h"
 #ifdef FD_BOARD_A105
 #include "../ui/glroles.h"
@@ -1007,37 +1010,104 @@ struct Stats {
     }
 
     struct ProfAll {
-        static constexpr size_t kCap = 512;
+        static constexpr size_t kCap = 512, kLabelCap = 64;
         struct Entry {
             char k[32];
             uint32_t seq;
             prof::Frame f;
         };
-        std::vector<Entry> v;
+        std::vector<Entry, PageAlloc<Entry>> v;
+        std::vector<std::string> labels;
         bool on = false;
+        uint32_t dropped = 0;
+        std::atomic<uint32_t> filled{0};
+        bool active() const { return on || !labels.empty(); }
+        void fit()
+        {
+            size_t c = on ? kCap : labels.empty() ? 0 : kLabelCap;
+            if (v.capacity() == c)
+                return;
+            filled = 0;
+            std::vector<Entry, PageAlloc<Entry>>().swap(v);
+            if (c)
+                v.reserve(c);
+        }
         void set(bool o)
         {
             on = o;
-            if (on)
-                v.reserve(kCap);
-            else
-                std::vector<Entry>().swap(v);
+            fit();
+        }
+        bool set_labels(const std::string& text)
+        {
+            std::vector<std::string> l;
+            for (size_t i = 0; i < text.size();) {
+                size_t e = i;
+                while (e < text.size() && !isspace((unsigned char)text[e]))
+                    e++;
+                if (e > i)
+                    l.push_back(text.substr(i, e - i));
+                i = e + 1;
+            }
+            if (l == labels)
+                return false;
+            labels = std::move(l);
+            fit();
+            return true;
+        }
+        bool want(const std::string& k, bool moving) const
+        {
+            return (on && moving) || std::find(labels.begin(), labels.end(), k) != labels.end();
         }
         void push(const std::string& k, uint32_t seq, const prof::Frame& f)
         {
-            if (!on || v.size() >= v.capacity())
+            if (!active())
                 return;
+            if (v.size() >= v.capacity()) {
+                dropped++;
+                return;
+            }
             v.emplace_back();
             Entry& e = v.back();
             snprintf(e.k, sizeof e.k, "%s", k.c_str());
             e.seq = seq;
             e.f = f;
+            filled.store((uint32_t)v.size(), std::memory_order_relaxed);
+        }
+        long held_kb() const
+        {
+            return (long)(page_round(filled.load(std::memory_order_relaxed) * sizeof(Entry)) / 1024);
         }
         template <class Out> void flush(Out&& out)
         {
             for (const Entry& e : v)
                 out(e);
-            v.clear();
+            if (v.empty())
+                return;
+            filled = 0;
+            std::vector<Entry, PageAlloc<Entry>>().swap(v);
+            fit();
+        }
+        template <class Line> void drain(Line&& line)
+        {
+            size_t n = v.size();
+            if (n)
+                line("prof-all " + std::to_string(n) + " frames of " + std::to_string(sizeof(Entry)) +
+                     " bytes an entry");
+            flush([&](const Entry& e) {
+                line(std::string("prof-all ") + e.k + " " + std::to_string(e.seq) + ": " + prof_frame(e.f));
+            });
+            if (dropped)
+                line("prof-all dropped " + std::to_string(dropped));
+            dropped = 0;
+            line("prof-all flushed " + std::to_string(n));
+        }
+        template <class Relog> bool hup(Relog&& relog)
+        {
+            bool said = active() && log_info_on();
+            if (active())
+                drain([](const std::string& l) { log_info("funeos: %s\n", l.c_str()); });
+            relog();
+            return said;
         }
     };
     ProfAll all;

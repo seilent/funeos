@@ -237,10 +237,13 @@ public:
     struct Rasters {
         uint32_t n = 0, us = 0, evicted = 0, never = 0, unknown = 0, dropped = 0, top_us = 0;
         int top_px = 0, top_face = -1, top_gid = -1;
+        size_t bytes = 0;
     };
     Rasters take_rasters();
     void set_src(int s) { src_ = s; }
     void set_trace(bool on);
+    void settle_mark() { churn_ = 0; }
+    size_t churn() const { return churn_; }
     uint32_t ahead_held() const { return ahead_held_; }
     uint32_t round_used() const { return round_used_; }
     uint32_t round_held() const { return ahead_held_ - round_held0_; }
@@ -409,6 +412,7 @@ private:
     static constexpr size_t kGoneRing = 512;
     std::thread::id ui_id_;
     Rasters ui_rasters_;
+    size_t churn_ = 0;
     std::vector<uint64_t> gone_;
     size_t gone_n_ = 0;
     void gone(uint64_t key);

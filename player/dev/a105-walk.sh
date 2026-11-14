@@ -2457,7 +2457,8 @@ alb_press() {
     stnow
     case " $st " in
     *" overlay sheet "*)
-        say "WALK_STOP alb-$1-after: the sheet opened, the up came +$pu ms after the down, a hold"
+        alb_dump "$1-sheet"
+        say "WALK_STOP alb-$1-after: a sheet opened ($(sed -n 's/.* rect \(.*\)/rect \1/p' "$R/album/$1-sheet.state")), the up came +$pu ms after the down, a hold on whatever list row lies under $2 $3 (AlbumPage takes a touch at or below its rows top as a list touch); album/$1-sheet.fb shows which sheet"
         exit 4
         ;;
     esac

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../gfx/glclient.h"
@@ -378,7 +379,12 @@ public:
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     static constexpr bool rest_warm() { return true; }
-    void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
+    void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1);
+    void take_scratch_ns(int64_t& paint, int64_t& copy)
+    {
+        paint = std::exchange(scratch_paint_ns_, 0);
+        copy = std::exchange(scratch_copy_ns_, 0);
+    }
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget);
     void pin(const uint16_t* keys, int n);
@@ -585,7 +591,8 @@ private:
     void evict(int key);
     bool keep(int key) const;
     void collect(const Frame& f, const FrameSources& src);
-    void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget);
+    void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
+               int64_t allowance = -1);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
@@ -626,6 +633,7 @@ private:
     uint32_t pan_ver_[5] = {};
     bool pan_bad_ = false;
     int64_t part_put_ = 0, put_owed_ = 0;
+    int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0;
     Src src_;
     Run run_;
     GpuPaths paths_;

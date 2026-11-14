@@ -589,10 +589,10 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
     return l && l->painted && held(key, gpu_key((uint16_t)key, *l), version);
 }
 
-void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget)
+void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance)
 {
     static const Frame none{};
-    paint(none, src, layers, n, budget);
+    paint(none, src, layers, n, budget, allowance);
 }
 
 int GlBackend::rows(int key, uint32_t layer, uint32_t version) const
@@ -1199,12 +1199,15 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     if (sc.buf.w != w || sc.buf.h != h)
         sc = Layer(w, h);
     Painted a = Painted::Gone;
+    int64_t t0 = prof::mono_ns();
     {
         prof::Scope pp(prof::Paint);
         Canvas c(sc);
         c.ground(sc.surface().rect(), tok::color_bg);
         a = src.content(gpu_key_def(key).layer, e.version, c, -e.r.x0, -e.r.y0, 256);
     }
+    int64_t t1 = prof::mono_ns();
+    scratch_paint_ns_ += t1 - t0;
     r.calls++;
     left -= bytes;
     painted_ += bytes;
@@ -1217,6 +1220,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
         return;
     prof::Scope pc(prof::Copy);
     int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), wr.px, wr.n, wr.stride, wr.fold);
+    scratch_copy_ns_ += prof::mono_ns() - t1;
     Rect paid{0, 0, slot.w, slot.h};
     wrote(key, {0, 0, t.w, t.h}, true, up, &paid);
     budget -= std::max(up, up_bytes);
@@ -1314,7 +1318,8 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     budget -= std::max(up, urow);
 }
 
-void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget)
+void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
+                      int64_t allowance)
 {
     struct Pick {
         int key = 0, rank = 0;
@@ -1356,7 +1361,7 @@ void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* w
     std::stable_sort(picks, picks + n, [](const Pick& a, const Pick& b) {
         return a.rank != b.rank ? a.rank < b.rank : (int)a.warm < (int)b.warm;
     });
-    int64_t left = paint_tick_;
+    int64_t left = std::max(paint_tick_, allowance);
     for (int j = 0; j < n; j++) {
         if (!picks[j].key)
             continue;

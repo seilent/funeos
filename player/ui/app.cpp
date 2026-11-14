@@ -3778,8 +3778,14 @@ void App::gpu_ahead(Presenter& p)
         if (rest > 0 && np_.by_ops()) {
             backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), rest);
             backend_.masters_ahead(np_rest_src_, rest);
+            int64_t painted = backend_.painted(), pn = 0, cn = 0;
+            backend_.take_scratch_ns(pn, cn);
             backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
-                                 rest);
+                                 rest, rest);
+            backend_.take_scratch_ns(pn, cn);
+            if (backend_.painted() != painted)
+                log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
+                         (long long)(backend_.painted() - painted), pn / 1e6, cn / 1e6, (int)np_.backdrop_fading(now_));
         }
         if (np_.by_ops())
             np_snap_step();

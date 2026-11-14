@@ -2608,6 +2608,55 @@ alb_range() {
     return 0
 }
 
+t5p_rep() {
+    lg=$(logsize)
+    start_at "$2" "$3"
+    j=1
+    while [ $j -le 12 ]; do
+        move_to $(($2 + ($4 - $2) * j / 12)) "$3"
+        j=$((j + 1))
+    done
+    send 120 35 "$1 down at $2 $3 held 120 ms, then the pivot swipe to x $4"
+    shot "$1" hub none "$5"
+    since "$lg" | grep -aE "funeos: twin (keep|unpress) hub|twin unpress wait|pivot lock hub rule" > "$R/$k-$1.t5"
+    say "WALK_T5 $1: $(wc -l < "$R/$k-$1.t5") twin and pivot lock lines"
+    sed 's/^/  /' "$R/$k-$1.t5"
+    noplay "$1"
+}
+
+t5p_hub() {
+    tap 400 "$(row music)"
+    shot "$1-hub" hub none 0
+    swipe 560 700 160 700 12 35
+    shot "$1-pivot1" hub none 1
+}
+
+t5press_route() {
+    wake
+    keepfb=0
+    home_from_np start
+    shot start home
+    qp_is start rest
+    gpu_wait
+    lg=$gl0
+    noplay start
+    t5p_hub t5
+    t5p_rep t5-r2a 560 772 160 2
+    t5p_rep t5-r4 160 1102 560 1
+    t5p_rep t5-r2b 560 772 160 2
+    say "WALK_T5 LARGE: restart with size=large, the walk's restore puts settings.ini back"
+    restart "" size=large
+    wake
+    home_from_np large-start
+    shot large-start home
+    qp_is large-start rest
+    gpu_wait
+    lg=$gl0
+    noplay large-start
+    t5p_hub L-t5
+    t5p_rep L-t5-r2 560 772 160 2
+}
+
 album_route() {
     wake
     home_from_np start
@@ -2930,15 +2979,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6 or album"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album or t5press"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album)
+soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -3139,6 +3188,7 @@ tiltprobe) tiltprobe_route ;;
 artist) artist_route ;;
 t6) t6_route ;;
 album) album_route ;;
+t5press) t5press_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

@@ -2642,6 +2642,33 @@ void ArtService::art_get(GetJob j)
     wake();
 }
 
+void ArtService::card_put(CardPut j)
+{
+    if (sync_) {
+        put_job(j);
+        return;
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    if (held_)
+        return;
+    puts_.push_back(std::move(j));
+    cv_.notify_one();
+}
+
+void ArtService::put_job(CardPut& j)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (held_ || !writable_)
+            return;
+    }
+    struct statvfs v {};
+    uint64_t free_b = !card_root_.empty() && statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+    if (free_b < j.bytes.size() + kCardPutMargin || !j.put || !j.put(j.path, j.bytes))
+        return;
+    card_puts_++;
+}
+
 bool ArtService::take_get(GetDone& out)
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -5135,6 +5162,7 @@ void ArtService::run()
         PushJob pj;
         LrcJob lj;
         GetJob gj;
+        CardPut cp;
         UpdJob uj;
         BootJob bj;
         ThumbWrite tw;
@@ -5176,7 +5204,8 @@ void ArtService::run()
                 return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
                        (boot_file() && !decode_hold_.load()) ||
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
-                         reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || upd_sweep_ ||
+                         reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
+                         upd_sweep_ ||
                          (artists_ && store_.walking()) || (writable_ && (floor_due_ || sweep_due_))) &&
                         !held_);
             };
@@ -5249,7 +5278,8 @@ void ArtService::run()
             bool dec = !decode_hold_.load();
             bool others = (dec && (!jobs_.empty() || first_on_ || !gets_.empty() || bd_pending_ || cover_pending_ ||
                                    ground_pending_ || lay_pending_ || fold_pending_)) ||
-                          !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() || !upds_.empty() || bd_keep_ ||
+                          !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
+                          bd_keep_ ||
                           (pushes() && !blocked());
             bool tiles = dec && std::any_of(jobs_.begin(), jobs_.end(), [](const Job& x) { return x.pane; });
             int64_t now = mono_ns();
@@ -5281,6 +5311,10 @@ void ArtService::run()
                 if (uj.kind == UpdJob::Data)
                     backlog_ -= uj.bytes.size();
                 task = 7;
+            } else if (!puts_.empty()) {
+                cp = std::move(puts_.front());
+                puts_.pop_front();
+                task = 17;
             } else if (!lrcs_.empty() && aged(lrcs_.front().at)) {
                 lj = std::move(lrcs_.front());
                 lrcs_.pop_front();
@@ -5500,6 +5534,8 @@ void ArtService::run()
             lrc_job(lj);
         } else if (task == 6) {
             get_job(gj);
+        } else if (task == 17) {
+            put_job(cp);
         } else if (task == 11) {
             boot_job(bj);
         } else if (task == 12) {

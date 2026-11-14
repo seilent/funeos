@@ -32,6 +32,7 @@ constexpr int64_t kLinkWakeJumpMs = 10;
 constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kScrobPhoneGraceMs = 120000;
+constexpr int64_t kLinkPageWaitMs = 5000;
 constexpr size_t kQpPinMax = 4096;
 
 class App;
@@ -65,6 +66,9 @@ struct LinkSig {
     int32_t lyrics_offset = 0;
     bool charging = false, receiver = false, art = false;
     int64_t card_free = -1, card_total = -1;
+    bool img_hold = false, upd_hold = false, buffering = false;
+    uint64_t phone_file = 0;
+    uint32_t ahead_ms = 0;
 
     bool same(const LinkSig& o) const
     {
@@ -78,7 +82,8 @@ struct LinkSig {
                volume_pct == o.volume_pct && step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
                lyrics_offset == o.lyrics_offset && eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
-               scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused;
+               scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
+               upd_hold == o.upd_hold && buffering == o.buffering;
     }
 };
 
@@ -157,6 +162,9 @@ public:
     size_t pull_items() const { return pull_list_.size(); }
     void set_stream_owner(std::function<std::string()> f) { stream_owner_ = std::move(f); }
     void set_phone(PhoneHub* h) { phone_ = h; }
+    void set_nophonecard(const std::string& flag) { nophonecard_ = flag; }
+    void set_phone_card(std::function<std::string()> f) { phone_card_ = std::move(f); }
+    void set_phone_put(std::function<void(const std::string&, std::vector<uint8_t>)> f) { phone_put_ = std::move(f); }
     void set_lpa_fresh(std::function<bool()> f) { lpa_fresh_ = std::move(f); }
     void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
@@ -215,6 +223,9 @@ private:
     void pull_check(int64_t now);
     void pull_stop(int64_t now);
     void phone_poll(int64_t now);
+    void phone_art(int64_t now);
+    void phone_art_done(const LinkAnswer& a, int64_t now);
+    bool ask_on(Peer& p, uint8_t type, const LinkWriter& w, const std::string& name, int64_t now);
     bool phone_take(Peer& p, int64_t now);
     void watch(Peer& p);
     void unwatch(int fd);
@@ -421,6 +432,21 @@ private:
     std::string pull_flag_, pull_spec_, pull_key_;
     LinkPull pull_;
     PhoneHub* phone_ = nullptr;
+    std::string nophonecard_, pa_addr_, pa_key_;
+    std::vector<uint8_t> pa_buf_;
+    uint32_t pa_gen_ = 0, pa_total_ = 0, pa_crc_ = 0, pa_flips_ = 0;
+    bool pa_open_ = false, pa_wait_ = false;
+    uint32_t img_seen_ = 0;
+    struct PageWait {
+        uint32_t gen = 0;
+        LinkCommand c;
+        int64_t until = 0;
+    };
+    std::vector<PageWait> page_waits_;
+    bool page_now_ = false;
+    std::set<std::string> pa_done_;
+    std::function<std::string()> phone_card_;
+    std::function<void(const std::string&, std::vector<uint8_t>)> phone_put_;
     std::vector<PhoneItem> pull_list_;
     uint32_t pull_gen_ = 0, pull_list_gen_ = 0, pull_list_id_ = 0;
     int64_t pull_at_ = -1;

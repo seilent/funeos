@@ -17,6 +17,9 @@
 #include "../core/rand.h"
 #include "../lib/art.h"
 #include "../lib/util.h"
+#if FD_NET
+#include "../svc/sinks.h"
+#endif
 #include "../ui/app.h"
 #include "library.h"
 
@@ -280,6 +283,8 @@ LinkSig LinkServer::sig(int64_t now)
         s.art = false;
         s.art_crc = 0;
     }
+    if (phone_)
+        s.img_hold = phone_->img_hold();
     uint32_t free_mib = 0, total_mib = 0;
     if (art_ && art_->card(free_mib, total_mib)) {
         s.card_free = free_mib;
@@ -354,6 +359,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         w.u32(proto::tag::STATE::scrobAuthRev, sig.scrob_rev).u8(proto::tag::STATE::scrobRefused, sig.scrob_refused);
     if (qp)
         w.u32(proto::tag::STATE::qpRev, qrev);
+    if (sig.img_hold && p.phone && p.s->app_bit(proto::feature::phoneFiles))
+        w.flag(proto::tag::STATE::imgHold, true);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -586,6 +593,8 @@ void LinkServer::answers(int64_t now)
                      a.code);
             if (a.type == proto::msg::SVC_PKCE)
                 svc_answer(a);
+            else if (a.type == proto::msg::PHONE_ART)
+                phone_art_done(a, now);
             else
                 app_.link_ask_done(a, now);
         }
@@ -598,9 +607,25 @@ void LinkServer::answers(int64_t now)
         ask_gen_ = 0;
         if (a.type == proto::msg::SVC_PKCE)
             svc_answer(a);
+        else if (a.type == proto::msg::PHONE_ART)
+            phone_art_done(a, now);
         else
             app_.link_ask_done(a, now);
     }
+}
+
+bool LinkServer::ask_on(Peer& p, uint8_t type, const LinkWriter& w, const std::string& name, int64_t now)
+{
+    if (ask_gen_ || !p.hello || p.refused || !p.s->can_ask(type))
+        return false;
+    uint16_t seq = p.s->ask(type, w, now);
+    if (!seq)
+        return false;
+    ask_gen_ = p.gen;
+    ask_seq_ = seq;
+    ask_type_ = type;
+    log_info("funeos: companion %s %s seq %u, session %u\n", link_msg(type)->name, name.c_str(), seq, p.gen);
+    return true;
 }
 
 void LinkServer::command(LinkCommand& c, int64_t now)
@@ -809,6 +834,128 @@ void LinkServer::pull_poll(int64_t now)
     phone_poll(now);
 }
 
+namespace {
+
+std::string phone_art_path(const std::string& card_dir, const std::string& address, const std::string& key)
+{
+#if FD_NET
+    if (card_dir.empty())
+        return "";
+    std::string name = svc_art_name(key, kThumbMax);
+    return card_dir + "/phonesink/" + address + "/art/" + name.substr(14, 2) + "/" + name;
+#else
+    (void)card_dir;
+    (void)address;
+    (void)key;
+    return "";
+#endif
+}
+
+}
+
+void LinkServer::phone_art(int64_t now)
+{
+    std::string addr, key;
+    if (pa_open_ || ask_gen_ || !phone_->art_ready(addr, key))
+        return;
+    Peer* owner = nullptr;
+    for (auto& p : peers_)
+        if (p->port && p->s->open() && phone_address(p->device) == addr)
+            owner = p.get();
+    if (!owner)
+        return;
+    if (pa_gen_ != owner->gen) {
+        pa_done_.clear();
+        pa_wait_ = false;
+        pa_gen_ = owner->gen;
+    }
+    std::string id = addr + "/" + key;
+    if (pa_done_.count(id) || (pa_wait_ && id == pa_addr_ + "/" + pa_key_ && phone_->img_flips() < pa_flips_ + 2))
+        return;
+    std::string path = phone_art_path(phone_card_ ? phone_card_() : app_.card_dir(), addr, key);
+    if (path.empty())
+        return;
+    if (access(path.c_str(), F_OK) == 0) {
+        pa_done_.insert(id);
+        return;
+    }
+    namespace t = proto::tag::PHONE_ART;
+    LinkWriter w;
+    w.str(t::art, key).u16(t::px, (uint16_t)kThumbMax).u32(t::offset, 0);
+    pa_addr_ = addr;
+    pa_key_ = key;
+    pa_buf_.clear();
+    pa_total_ = pa_crc_ = 0;
+    pa_wait_ = false;
+    pa_open_ = ask_on(*owner, proto::msg::PHONE_ART, w, key, now);
+}
+
+void LinkServer::phone_art_done(const LinkAnswer& a, int64_t now)
+{
+    pa_open_ = false;
+    std::string id = pa_addr_ + "/" + pa_key_;
+    auto done = [&] {
+        pa_done_.insert(id);
+        std::vector<uint8_t>().swap(pa_buf_);
+    };
+    if (a.kind == LinkAnswer::Error) {
+        if (a.code == proto::err::busy) {
+            pa_wait_ = true;
+            pa_flips_ = phone_ ? phone_->img_flips() : 0;
+        } else {
+            done();
+        }
+        return;
+    }
+    if (a.kind != LinkAnswer::Reply)
+        return;
+    uint32_t off = (uint32_t)a.body.u("offset");
+    if (off == 0) {
+        pa_total_ = (uint32_t)a.body.u("total");
+        pa_crc_ = (uint32_t)a.body.u("crc");
+        pa_buf_.clear();
+        if (!pa_total_ || pa_total_ > kPhoneArtMax) {
+            log_info("funeos: phone art %s total %u, not asked again\n", pa_key_.c_str(), pa_total_);
+            return done();
+        }
+    }
+    const LinkField* d = a.body.get("data");
+    if (off != pa_buf_.size() || !d || pa_buf_.size() + d->s.size() > pa_total_)
+        return done();
+    pa_buf_.insert(pa_buf_.end(), d->s.begin(), d->s.end());
+    if (pa_buf_.size() < pa_total_) {
+        Peer* owner = peer(pa_gen_);
+        namespace t = proto::tag::PHONE_ART;
+        LinkWriter w;
+        w.str(t::art, pa_key_).u16(t::px, (uint16_t)kThumbMax).u32(t::offset, (uint32_t)pa_buf_.size()).u32(t::have, pa_crc_);
+        pa_open_ = owner && ask_on(*owner, proto::msg::PHONE_ART, w, pa_key_, now);
+        if (!pa_open_)
+            std::vector<uint8_t>().swap(pa_buf_);
+        return;
+    }
+    std::string path = phone_art_path(phone_card_ ? phone_card_() : app_.card_dir(), pa_addr_, pa_key_);
+    bool off_card = !nophonecard_.empty() && access(nophonecard_.c_str(), F_OK) == 0;
+    if (phone_put_ && !path.empty() && !off_card) {
+        phone_put_(path, std::move(pa_buf_));
+        return done();
+    }
+#if FD_NET
+    if (art_ && !path.empty() && !off_card) {
+        CardPut j;
+        j.path = path;
+        j.bytes = std::move(pa_buf_);
+        j.put = [](const std::string& p, const std::vector<uint8_t>& b) {
+            int64_t mt = 0;
+            return svc_art_put(p, b, (int64_t)time(nullptr), mt);
+        };
+        art_->card_put(std::move(j));
+    }
+#else
+    (void)off_card;
+#endif
+    done();
+}
+
 bool LinkServer::phone_take(Peer& p, int64_t now)
 {
     bool took = false;
@@ -841,6 +988,35 @@ void LinkServer::phone_poll(int64_t now)
         }
     }
     phone_->tick(now);
+    if (phone_->img_flips() != img_seen_) {
+        img_seen_ = phone_->img_flips();
+        next_at_ = now;
+        if (phone_->img_hold())
+            for (auto& p : peers_)
+                if (p->push && p->phone && p->s->app_bit(proto::feature::phoneFiles)) {
+                    log_info("funeos: companion push %u aborted, phone imgHold\n", p->push);
+                    p->s->abort_image(proto::val::ABORT_CODE::busy, now);
+                    p->push = 0;
+                }
+    }
+    for (size_t i = 0; i < page_waits_.size();) {
+        if (phone_->img_hold() && now < page_waits_[i].until) {
+            i++;
+            continue;
+        }
+        PageWait w = std::move(page_waits_[i]);
+        page_waits_.erase(page_waits_.begin() + (long)i);
+        Peer* p = peer(w.gen);
+        if (!p || !p->s->open())
+            continue;
+        page_now_ = true;
+        library(*p, w.c, now);
+        page_now_ = false;
+    }
+    for (const PageWait& w : page_waits_)
+        if (next_at_ < 0 || w.until < next_at_)
+            next_at_ = w.until;
+    phone_art(now);
     bool more = false;
     for (auto& p : peers_)
         if (p->port) {
@@ -1216,6 +1392,12 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     if (!name)
         return false;
     uint64_t qcmd = c.body.u("cmd", 255);
+    bool page = c.type == m::LIB_GET || (c.type == m::QUEUE_OP && qcmd == proto::val::QUEUE_CMD::page);
+    if (page && !page_now_ && c.want() && !p.refused && phone_ && phone_->img_hold()) {
+        c.deferred = true;
+        page_waits_.push_back({p.gen, c, now + kLinkPageWaitMs});
+        return true;
+    }
     bool qp = c.type == m::QP_GET || c.type == m::QP_PIN;
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);

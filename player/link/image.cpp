@@ -76,6 +76,11 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
                       p.refused ? "refused" : "busy", now);
         return;
     }
+    if (c.type == m::IMG_BEGIN && phone_ && phone_->img_hold()) {
+        p.push = 0;
+        p.s->fail(c, proto::err::busy, "busy", now);
+        return;
+    }
     if (c.type != m::IMG_LIST && card_cause()) {
         if (c.type == m::IMG_DATA) {
             if (p.push && c.body.get("data")) {

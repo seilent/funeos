@@ -45,6 +45,8 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
     uint32_t t = kNone;
     if (p.refused) {
         code = proto::err::refused;
+    } else if (phone_ && phone_->img_hold()) {
+        code = proto::err::busy;
     } else if (c.body.has("track") && c.body.u("track") == 0) {
         const PhoneArt* a = app_.link_phone_art();
         if (!c.body.has("px"))

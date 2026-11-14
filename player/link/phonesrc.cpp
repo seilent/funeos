@@ -1142,6 +1142,7 @@ void PhoneHub::tick(int64_t now)
         side_p_ = nullptr;
         side_held_ = false;
     }
+    holds();
     uint32_t peak = pool_.locked_peak();
     if (peak > locked_told_) {
         locked_told_ = peak;
@@ -1166,6 +1167,53 @@ std::shared_ptr<PhoneHub> phone_hub_start(fa::ChunkPool& pool)
 }
 
 void phone_hub_stop() { fa::unregister_stream("phone:"); }
+
+void PhoneHub::holds()
+{
+    std::shared_ptr<PhoneSeg> cur;
+    for (const std::shared_ptr<PhoneSeg>& s : snapshot()) {
+        std::lock_guard<std::mutex> g(s->mu);
+        if (s->failed || s->closed || !s->claimed)
+            continue;
+        if (s->role == fa::StreamRole::FadeIn || (s->role == fa::StreamRole::Current && !cur))
+            cur = s;
+    }
+    bool on = img_hold_;
+    cur_id_ = 0;
+    cur_done_ = false;
+    cur_address_.clear();
+    cur_art_.clear();
+    if (cur) {
+        std::lock_guard<std::mutex> g(cur->mu);
+        PhoneMarks m = phone_marks(cur->cap, cur->byte_rate(), want_);
+        bool end = cur->hi >= cur->size;
+        int64_t ahead = (cur->hi - std::max(cur->read_hi, cur->lo)) * 1000 / cur->byte_rate();
+        if (!img_hold_ && !end && ahead < m.hold_on)
+            on = true;
+        else if (img_hold_ && (end || ahead >= m.hold_off))
+            on = false;
+        cur_id_ = cur->id;
+        cur_done_ = end || cur->topped || ahead >= m.hold_off;
+        cur_address_ = cur->address;
+        cur_art_ = cur->item.art;
+    } else {
+        on = false;
+    }
+    if (on != img_hold_) {
+        img_hold_ = on;
+        img_flips_++;
+        log_info("funeos: phone imgHold %s\n", on ? "on" : "off");
+    }
+}
+
+bool PhoneHub::art_ready(std::string& address, std::string& art) const
+{
+    if (!cur_id_ || img_hold_ || !cur_done_ || cur_art_.empty())
+        return false;
+    address = cur_address_;
+    art = cur_art_;
+    return true;
+}
 
 LinkSource::LinkSource(std::shared_ptr<PhoneHub> hub, std::shared_ptr<PhoneSeg> seg, bool claim)
     : hub_(std::move(hub)), seg_(std::move(seg)), claim_(claim)

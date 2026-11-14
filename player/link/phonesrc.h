@@ -32,6 +32,7 @@ constexpr int64_t kPhoneBusyMs = 1000;
 constexpr int kPhoneTries = 2;
 constexpr int64_t kPhoneMissGap = 64 << 10;
 constexpr int64_t kPhoneRateMs = 10000;
+constexpr uint32_t kPhoneArtMax = 256 << 10;
 
 struct PhoneMarks {
     int64_t refill_at = 20000, hold_on = 10000, hold_off = 20000;
@@ -149,6 +150,9 @@ public:
     uint32_t next_cap() const { return next_cap_; }
     uint32_t current_cap() const { return current_cap_; }
     const PhoneMarks& want_marks() const { return want_; }
+    bool img_hold() const { return img_hold_; }
+    uint32_t img_flips() const { return img_flips_; }
+    bool art_ready(std::string& address, std::string& art) const;
 
 private:
     friend class LinkSource;
@@ -188,6 +192,7 @@ private:
     void yield_main(PhonePort& port, const std::vector<uint32_t>& spare, int64_t now);
     bool send(PhonePort& port, PhoneSeg& s, int64_t off, uint32_t len, bool side, int tries, int64_t now);
     void retries(PhonePort& port, const std::string& address, const std::vector<uint32_t>* hold, int64_t now);
+    void holds();
     void commit(PhoneSeg& s, const Issued& is, const LinkRead& r, int64_t now);
     void toast(const char* t)
     {
@@ -209,8 +214,9 @@ private:
     uint8_t* side_p_ = nullptr;
     uint32_t side_owner_ = 0, side_epoch_ = 0;
     bool side_held_ = false;
-    bool paused_ = false;
-    uint32_t locked_told_ = 0;
+    bool paused_ = false, img_hold_ = false, cur_done_ = false;
+    uint32_t locked_told_ = 0, img_flips_ = 0, cur_id_ = 0;
+    std::string cur_address_, cur_art_;
     std::function<void(const char*)> toast_;
     PhoneStat stat_;
 };

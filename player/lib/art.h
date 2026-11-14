@@ -34,11 +34,9 @@ class Persist;
 class Snapshot;
 
 constexpr int kArtMaxWidth = 8192;
-constexpr fx kQpTile = landscape() ? tok::qpTileLand : tok::qpTile;
-constexpr fx kNpArt = landscape() ? tok::npArtLand : tok::npArt;
-constexpr fx kGridTile = landscape() ? tok::gridTileLand : tok::gridTile;
-constexpr int kThumbSizes[] = {std_px(tok::tileL),    std_px(kQpTile),       std_px(kNpArt),
-                               std_px(tok::saverArt), std_px(tok::rowThumb), std_px(kGridTile)};
+constexpr uint64_t kCardPutMargin = 1 << 20;
+constexpr int kThumbSizes[] = {std_px(tok::tileL),    std_px(tok::qpTile),   std_px(tok::npArt),
+                               std_px(tok::saverArt), std_px(tok::rowThumb), std_px(tok::gridTile)};
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
 constexpr int kThumbMax = *std::max_element(std::begin(kThumbSizes), std::end(kThumbSizes));
 constexpr size_t thumb_pixels(int px)
@@ -192,6 +190,12 @@ struct LrcDone {
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
     bool same = false;
+};
+
+struct CardPut {
+    std::string path;
+    std::vector<uint8_t> bytes;
+    std::function<bool(const std::string&, const std::vector<uint8_t>&)> put;
 };
 
 struct GetJob {
@@ -407,6 +411,8 @@ public:
     uint32_t update_verifies() const { return upd_verifies_.load(); }
     void art_get(GetJob j);
     bool take_get(GetDone& out);
+    void card_put(CardPut j);
+    uint32_t card_puts() const { return card_puts_.load(); }
     void boot_logo(BootJob j);
     bool take_boot(BootDone& out);
     void boot_stop() { boot_stop_ = true; }
@@ -746,6 +752,9 @@ private:
     uint64_t upd_reserve_ = kUpdReserve;
     int64_t upd_free_ = -1;
     std::deque<GetJob> gets_;
+    std::deque<CardPut> puts_;
+    std::atomic<uint32_t> card_puts_{0};
+    void put_job(CardPut& j);
     std::deque<GetDone> get_done_;
     std::deque<BootJob> boots_;
     std::deque<BootDone> boot_done_;

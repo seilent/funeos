@@ -9860,6 +9860,7 @@ int main(int argc, char** argv)
                        fa::kLpaWakeJumpNs;
         });
     companion.set_pull(dev_dir + "/pull");
+    companion.set_nophonecard(dev_dir + "/nophonecard");
     std::shared_ptr<PhoneHub> phone_hub = phone_hub_start(stream_pool);
     if (phone_hub) {
         phone_hub->set_toast([&app](const char* t) { app.host_toast(t, now_ns() / 1000000); });

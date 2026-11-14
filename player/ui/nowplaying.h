@@ -1116,7 +1116,7 @@ private:
     struct RestLook {
         fx back = 0, mark = 0, idle = 0;
         bool mark_on = false;
-        int n = 0, size = 0;
+        int n = 0, size = 0, ring_y = 0;
         RingLook ring[3];
     };
     RestLook rest_look(int64_t now);

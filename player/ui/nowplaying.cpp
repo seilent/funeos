@@ -2942,6 +2942,7 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
     l.mark = press_[kMarkPress].draw(now);
     l.mark_on = mark_on_;
     l.size = px(tok::npRing);
+    l.ring_y = px(ring_y());
     l.idle = idle_alpha(now);
     bool on[3];
     const char* names[3];
@@ -2961,7 +2962,7 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
 Rect NowPlaying::rest_damage(const RestLook& a, const RestLook& b) const
 {
     Scope scope(Fit::Kept, "np");
-    if (a.size != b.size || a.n != b.n)
+    if (a.size != b.size || a.n != b.n || a.ring_y != b.ring_y)
         return kScreen;
     int ring = px(tok::npRing), grow = px(tok::ringStrokeFocused) + px(tok::npRepeatOne) + 4;
     Rect d;

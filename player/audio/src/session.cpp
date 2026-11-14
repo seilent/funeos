@@ -5,7 +5,7 @@
 
 namespace fa {
 
-void Session::feed(bool fresh, uint64_t frame, uint32_t rate, int64_t calm_until)
+void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
 {
     if (q_->empty())
         return;
@@ -32,7 +32,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, int64_t calm_until
         held_old_ = false;
         stop_count_ = q_->count();
         floor_gen_ = eng_->written_gen();
-        eng_->play(entries, 0, frame, &keys, rate, calm_until);
+        eng_->play(entries, 0, frame, &keys, rate);
         expecting_ = true;
         pos_valid_ = false;
         start_pos_ = frame;
@@ -96,8 +96,7 @@ bool Session::fed_changed() const
     return false;
 }
 
-void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate, int64_t calm_until,
-                        bool postpone)
+void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate, bool postpone)
 {
     guard();
     if (!q_->select_slot(slot))
@@ -142,12 +141,32 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     if (paused && !eng_->paused())
         eng_->pause();
     status_ = paused ? Status::Paused : Status::Playing;
-    feed(true, frame, rate, calm_until);
+    feed(true, frame, rate);
     if (!paused && eng_->paused())
         eng_->resume();
 }
 
-bool Session::release(int64_t calm_until)
+void Session::drop(bool stop)
+{
+    if (post_.on) {
+        held_old_ = true;
+        held_cur_ = post_.old_cur;
+        held_dec_ = post_.old_dec;
+    }
+    post_ = {};
+    if (stop)
+        stop_all();
+}
+
+void Session::guard()
+{
+    if (!post_.on)
+        return;
+    drop();
+    guards_++;
+}
+
+bool Session::release()
 {
     if (!post_.on)
         return false;
@@ -158,7 +177,7 @@ bool Session::release(int64_t calm_until)
         return false;
     }
     uint32_t fed = feeds_;
-    play_slot(q_->current_slot(), p.frame, p.paused, p.rate, calm_until);
+    play_slot(q_->current_slot(), p.frame, p.paused, p.rate, false);
     return feeds_ != fed;
 }
 

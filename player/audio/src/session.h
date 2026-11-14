@@ -18,9 +18,8 @@ public:
 
     Session(Engine* eng, PlayQueue* q) : eng_(eng), q_(q) {}
 
-    void play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate = 0, int64_t calm_until = 0,
-                   bool postpone = false);
-    bool release(int64_t calm_until);
+    void play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate = 0, bool postpone = false);
+    bool release();
     void drop(bool stop = false);
     bool postponed() const { return post_.on; }
     bool release_due() const { return post_.due; }
@@ -65,7 +64,7 @@ public:
     uint32_t decoding_key() const { return decoding_key_; }
 
 private:
-    void feed(bool fresh, uint64_t frame, uint32_t rate = 0, int64_t calm_until = 0);
+    void feed(bool fresh, uint64_t frame, uint32_t rate = 0);
     void top_up();
     void stop_all();
     void guard();

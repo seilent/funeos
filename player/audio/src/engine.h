@@ -267,7 +267,6 @@ struct DecodeCmd {
     uint32_t gen = 0;
     uint32_t start = 0;
     uint32_t req = 0;
-    int64_t calm_until = 0;
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
@@ -329,7 +328,7 @@ public:
     bool down() const { return down_; }
 
     void play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame = 0,
-              const std::vector<uint32_t>* keys = nullptr, uint32_t rate = 0, int64_t calm_until = 0);
+              const std::vector<uint32_t>* keys = nullptr, uint32_t rate = 0);
     void edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys = nullptr);
     void extend(const std::vector<QueueEntry>& more, const std::vector<uint32_t>* keys = nullptr);
     void seek(uint64_t frame);
@@ -419,7 +418,6 @@ public:
     uint32_t ring_ms() const;
     int64_t rt_cpu() const;
     void set_start_pace(bool on) { start_on_ = on; }
-    void set_start_calm(bool on) { calm_on_ = on; }
     void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
     void set_full_gen(bool on) { full_gen_.store(on, std::memory_order_relaxed); }
     void set_codec_ramp(const char* szc_param, int pcm_ms, int ramp_ms)
@@ -622,7 +620,6 @@ private:
     std::atomic<uint32_t> ring_took_{0};
     uint32_t ring_put_ = 0;
     std::atomic<bool> start_on_{fd::board::kStartPace};
-    std::atomic<bool> calm_on_{fd::board::kStartCalm};
     std::atomic<bool> rate_drop_{false};
     std::atomic<bool> full_gen_{true};
     std::atomic<int> drop_wait_ms_{0};
@@ -631,7 +628,6 @@ private:
     std::atomic<bool> out_pace_{false};
     std::atomic<uint32_t> out_paces_{0};
     std::atomic<uint32_t> out_arms_{0};
-    std::atomic<uint32_t> out_fill_{0};
     std::atomic<uint32_t> hold_ms_{0};
     std::atomic<uint32_t> starts_{0};
     std::atomic<uint32_t> start_hz_{0};

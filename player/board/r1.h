@@ -128,7 +128,6 @@ constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0, kLp
 constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 352800;
 constexpr bool kStartPace = true;
-constexpr bool kStartCalm = false;
 constexpr bool kStartPostpone = true;
 constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};

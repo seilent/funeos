@@ -153,18 +153,16 @@ public:
     int start_up_commit() const { return start_up_[0]; }
     int start_up_sample() const { return start_up_[1]; }
     int start_held() const { return start_up_[2]; }
-    void start_from(int64_t up_us, int64_t calm_until = 0, bool postpone = false)
+    void start_from(int64_t up_us, bool postpone = false)
     {
         start_up_us_ = up_us;
-        start_calm_ = calm_until;
         start_post_ = postpone;
     }
     bool postponed() const { return eng_ && session_.postponed(); }
-    Commit start_release(int64_t calm_until, const char* why);
+    Commit start_release(const char* why);
     void start_drop(const char* why, bool stop = false);
     bool take_refused() { return std::exchange(post_refused_, false); }
-    int64_t start_calm() const { return start_calm_; }
-    int start_last() const { return start_n_ ? start_ms_[(start_n_ - 1) % 8] : -1; }
+    const char* start_why() const { return post_why_; }
 #ifndef FD_ALSA
     void note_start(int ms) { start_ms_[start_n_++ % 8] = ms; }
     int start_allow() const { return start_allow_; }
@@ -213,7 +211,7 @@ public:
     {
         if (!eng_)
             return;
-        if (off && start_release(0, "off") == Commit::Card)
+        if (off && start_release("off") == Commit::Card)
             post_refused_ = true;
         eng_->set_refill_batch(off);
         eng_->set_long_buffer(off);
@@ -393,7 +391,7 @@ private:
     std::vector<Held> drop_build();
     std::vector<Held> unheld(Build& b);
     static bool runs(const std::vector<Held>& list);
-    void push_start(uint32_t slot, bool paused, int64_t up, int64_t calm, bool post);
+    void push_start(uint32_t slot, bool paused, int64_t up, bool post);
     void requeue();
     void readopt();
     static void build(Build& b);
@@ -522,7 +520,7 @@ private:
     int art_restoring_ = 0;
     bool art_on_ = false, art_keep_ = false;
     int64_t art_keep_at_ = -1, start_push_us_ = -1, start_open_us_ = -1, start_up_us_ = -1, start_pushed_up_us_ = -1;
-    int64_t start_calm_ = 0, start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
+    int64_t start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
     bool start_post_ = false, post_due_ = false, post_refused_ = false;
     uint32_t guards_seen_ = 0;
     const char* post_why_ = "";

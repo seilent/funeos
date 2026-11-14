@@ -368,8 +368,6 @@ public:
     bool movecheck() const { return movecheck_; }
     void set_warptally(bool on) { warptally_ = on; }
     bool warptally() const { return warptally_; }
-    void set_calm(bool on) { calm_ = on; }
-    bool calm() const { return calm_; }
     void set_postpone(bool on) { postpone_ = on; }
     bool postpone() const { return postpone_; }
     void set_mem_probe(std::function<long()> f) { mem_probe_ = std::move(f); }
@@ -777,7 +775,6 @@ public:
     }
     bool leave_warm() const { return leave_.on; }
     bool shot_np_target() const { return np_target(); }
-    int64_t shot_calm_until(int64_t at) const { return calm_until(at); }
     int shot_leave_form() const { return leave_.form; }
     bool leave_ready() const { return leave_kept() && leave_.whole && leave_.owed.empty() && leave_.glyph_r.empty(); }
     uint32_t leave_hits() const { return leave_.hits; }
@@ -2285,7 +2282,6 @@ private:
     void np_end();
     void playing_rows();
     bool np_commit_due(int64_t now) const;
-    int64_t calm_until(int64_t at) const;
     bool postpone_now() const;
     int64_t period_ms() const { return (period_ns_ + 999999) / 1000000; }
     bool post_shown() const { return pres_ && pres_->pan_records() && int32_t(pan_seq_ - post_seq_) >= 0; }
@@ -3730,7 +3726,7 @@ private:
     };
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
-    bool movecheck_ = false, warptally_ = false, calm_ = true, postpone_ = true;
+    bool movecheck_ = false, warptally_ = false, postpone_ = true;
     uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
     int np_setup_ = 0;
     Rect np_marked_;

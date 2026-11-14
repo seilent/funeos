@@ -128,7 +128,6 @@ constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0, kLp
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
 constexpr bool kStartPace = false;
-constexpr bool kStartCalm = false;
 constexpr bool kStartPostpone = false;
 constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",    "min slow",

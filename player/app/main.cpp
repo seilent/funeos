@@ -9739,8 +9739,6 @@ int main(int argc, char** argv)
     st.all.set(access((dev_dir + "/profall").c_str(), F_OK) == 0);
     st.all.set_labels(log_info_on() ? read_small(dev_dir + "/proflabels") : std::string());
     app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
-    if constexpr (board::kStartCalm)
-        app.set_calm(access((dev_dir + "/nocalm").c_str(), F_OK) != 0);
     if constexpr (board::kStartPostpone) {
         app.set_postpone(access((dev_dir + "/nopostpone").c_str(), F_OK) != 0);
         log_info("funeos: nopostpone %d\n", !app.postpone());
@@ -10481,13 +10479,6 @@ int main(int argc, char** argv)
                         if (warm != app.leave_warm()) {
                             app.set_leave_warm(warm);
                             log_info("funeos: leave warm %s\n", warm ? "on" : "off");
-                        }
-                        if constexpr (board::kStartCalm) {
-                            bool calm = access((dev_dir + "/nocalm").c_str(), F_OK) != 0;
-                            if (calm != app.calm()) {
-                                app.set_calm(calm);
-                                log_info("funeos: decode calm %s\n", calm ? "on" : "off");
-                            }
                         }
                         if constexpr (board::kStartPostpone) {
                             bool on = access((dev_dir + "/nopostpone").c_str(), F_OK) != 0;

@@ -1109,11 +1109,10 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     paths_of(tracks, paths, spans, rows_);
     q_.set(std::move(paths), (int)start, shuffle || q_.shuffle(), spans, origin);
     if (eng_) {
-        int64_t calm = start_up_us_ >= 0 ? start_calm_ : 0;
         bool post = start_up_us_ >= 0 && start_post_;
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
-        push_start(q_.current_slot(), false, std::exchange(start_up_us_, -1), calm, post);
+        push_start(q_.current_slot(), false, std::exchange(start_up_us_, -1), post);
     } else {
         shown_ = fa::Session::Status::Playing;
     }
@@ -1422,11 +1421,10 @@ Commit Player::finish()
     art_keep_ = b->hold_art;
     art_keep_at_ = now_;
     if (eng_) {
-        int64_t calm = start_up_us_ >= 0 ? start_calm_ : 0;
         bool post = start_up_us_ >= 0 && start_post_;
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
-        push_start(q_.current_slot(), !run, std::exchange(start_up_us_, -1), calm, post);
+        push_start(q_.current_slot(), !run, std::exchange(start_up_us_, -1), post);
     } else {
         shown_ = run ? fa::Session::Status::Playing : fa::Session::Status::Paused;
     }
@@ -1862,7 +1860,6 @@ void Player::play_at(uint32_t slot)
 bool Player::play_entry(uint32_t key)
 {
     supersede();
-    int64_t calm = start_up_us_ >= 0 ? start_calm_ : 0;
     bool post = start_up_us_ >= 0 && start_post_;
     int64_t up = std::exchange(start_up_us_, -1);
     int s = slot_of_key(key);
@@ -1870,7 +1867,7 @@ bool Player::play_entry(uint32_t key)
     if (ok) {
         if (eng_) {
             start_key_ = key;
-            push_start((uint32_t)s, false, up, calm, post);
+            push_start((uint32_t)s, false, up, post);
         } else {
             q_.select_slot((uint32_t)s);
             shown_ = fa::Session::Status::Playing;
@@ -2265,7 +2262,7 @@ bool Player::tick(int64_t now)
     }
     if (postponed() && (post_due_ || session_.release_due() || now >= post_cap_)) {
         bool turn = post_due_ || session_.release_due();
-        if (start_release(0, turn ? "turn" : "cap") == Commit::Card)
+        if (start_release(turn ? "turn" : "cap") == Commit::Card)
             post_refused_ = true;
     }
     if (append_ && append_->ready)
@@ -2347,11 +2344,11 @@ void Player::requeue()
     session_.requeue();
 }
 
-void Player::push_start(uint32_t slot, bool paused, int64_t up, int64_t calm, bool post)
+void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post)
 {
     int64_t us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
     start_drop("new");
-    session_.play_slot(slot, 0, paused, 0, calm, post);
+    session_.play_slot(slot, 0, paused, 0, post);
     if (session_.postponed()) {
         post_up_us_ = up;
         post_bind_us_ = us;
@@ -2364,7 +2361,7 @@ void Player::push_start(uint32_t slot, bool paused, int64_t up, int64_t calm, bo
     start_pushed_up_us_ = up;
 }
 
-Commit Player::start_release(int64_t calm_until, const char* why)
+Commit Player::start_release(const char* why)
 {
     if (!postponed())
         return Commit::None;
@@ -2376,7 +2373,7 @@ Commit Player::start_release(int64_t calm_until, const char* why)
     int64_t us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
     post_why_ = why;
     log_info("funeos: start postpone %lld ms, %s\n", (long long)((us - post_bind_us_) / 1000), why);
-    if (!session_.release(calm_until))
+    if (!session_.release())
         return Commit::None;
     start_push_us_ = us;
     start_open_us_ = -1;

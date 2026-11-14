@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 19
+const minor 20
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -95,6 +95,7 @@ feature imgSource 28
 feature eqStages 29
 feature liveRows 30
 feature svcLogin 32
+feature libSections 34
 feature svcAccount 35
 feature imgFocusX 36
 feature appPkg 37
@@ -104,6 +105,9 @@ feature libDelete 41
 feature cardLog 42
 feature scrobWifi 43
 feature quickplay 44
+feature playlistEdit 45
+feature trackInfo 46
+feature artistSongs 47
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -160,6 +164,7 @@ enum VIEW 8 searchArtists
 enum VIEW 9 searchAlbums
 enum VIEW 10 searchSongs
 enum VIEW 11 genres
+enum VIEW 12 artistSongs
 enum TRANSPORT_CMD 0 toggle
 enum TRANSPORT_CMD 1 play
 enum TRANSPORT_CMD 2 pause
@@ -220,6 +225,11 @@ enum QP_KIND 0 song
 enum QP_KIND 1 album
 enum QP_KIND 2 artist
 enum QP_KIND 3 service
+enum PL_OP 0 add
+enum PL_OP 1 create
+enum PL_OP 2 remove
+enum PL_OP 3 move
+enum PL_OP 4 drop
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -312,6 +322,7 @@ tag STATE 53 cardLogSeq u32 one
 tag STATE 54 scrobAuthRev u32 one
 tag STATE 55 scrobRefused u8 one
 tag STATE 56 qpRev u32 one
+tag STATE 57 scanFound u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -357,6 +368,7 @@ tag LIB 5 total u32 one
 tag LIB 6 more bool one
 tag LIB 7 row LibRow list
 tag LIB 8 snapRev u32 one
+tag LIB 9 section LibSection list
 msg LIVE 0x16 dev push
 tag LIVE 1 rev u32 one
 tag LIVE 2 text str one
@@ -676,6 +688,30 @@ tag QP_PIN 2 key str one
 tag QP_PIN 3 on bool one
 tag QP_PIN 4 snapRev u32 one
 tag QP_PIN.reply 1 rev u32 one
+msg PL_EDIT 0x55 app req
+tag PL_EDIT 1 op PL_OP one
+tag PL_EDIT 2 source str one
+tag PL_EDIT 3 favorites bool one
+tag PL_EDIT 4 track u64 list
+tag PL_EDIT 5 view VIEW one
+tag PL_EDIT 6 parent str one
+tag PL_EDIT 7 libRev u32 one
+tag PL_EDIT 8 snapRev u32 one
+tag PL_EDIT 9 row u32 one
+tag PL_EDIT 10 step i32 one
+tag PL_EDIT 11 bindToken bytes one
+tag PL_EDIT 12 bootId u64 one
+tag PL_EDIT.reply 1 added u32 one
+tag PL_EDIT.reply 2 name str one
+tag PL_EDIT.reply 3 source str one
+tag PL_EDIT.reply 4 row u32 one
+tag PL_EDIT.reply 5 libRev u32 one
+msg TRACK_INFO 0x56 app req
+tag TRACK_INFO 1 track u64 one
+tag TRACK_INFO 2 snapRev u32 one
+tag TRACK_INFO.reply 1 line str list
+tag TRACK_INFO.reply 2 pathRow u32 one
+tag TRACK_INFO.reply 3 snapRev u32 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -717,6 +753,10 @@ tag LibRow 4 key str one
 tag LibRow 5 mbid str one
 tag LibRow 6 artist str one
 tag LibRow 9 noDelete bool one
+tag LibRow 10 album str one
+tag LibRow 11 albumKey str one
+tag LibRow 12 albumArtist str one
+tag LibRow 13 writable bool one
 tag ImgEntry 1 name str one
 tag ImgEntry 2 mbid str one
 tag ImgEntry 3 origin IMG_ORIGIN list
@@ -793,3 +833,5 @@ tag QpItem 6 count u32 one
 tag QpItem 7 artist str one
 tag QpItem 8 service str one
 tag QpItem 9 serviceKey u64 one
+tag LibSection 1 letter str one
+tag LibSection 2 rows u32 one

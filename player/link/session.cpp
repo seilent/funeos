@@ -100,6 +100,10 @@ int group_of(uint8_t type)
     case m::QP_GET:
     case m::QP_PIN:
         return proto::feature::quickplay;
+    case m::PL_EDIT:
+        return proto::feature::playlistEdit;
+    case m::TRACK_INFO:
+        return proto::feature::trackInfo;
     default:
         return -1;
     }

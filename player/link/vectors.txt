@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020013000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020014000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 19
+dec hello_reply 0.body.minor 20
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -7016,3 +7016,424 @@ dec state_qp_rev 0.body.positionMs 1500
 dec state_qp_rev 0.body.playing true
 dec state_qp_rev 0.body.qpRev 7
 act state_qp_rev accept
+vec hello_bit47 app
+hex hello_bit47 2400010401000104004644435002020001000302001400040500302e312e300508000000040004e00000
+dec hello_bit47 0.len 36
+dec hello_bit47 0.type HELLO
+dec hello_bit47 0.flags 0x04
+dec hello_bit47 0.seq 1
+dec hello_bit47 0.body.magic 1346585670
+dec hello_bit47 0.body.major 1
+dec hello_bit47 0.body.minor 20
+dec hello_bit47 0.body.appVersion 0.1.0
+dec hello_bit47 0.body.features 246307784753152
+act hello_bit47 accept
+vec hello_reply_bit47 dev
+hex hello_reply_bit47 3e00010101000104004644435002020001000302001400040200723105060076302e362e30060200e0010702002003080200000209020020030d0800ffffff7f
+hex hello_reply_bit47 bdff0000
+re hello_reply_bit47 hello
+dec hello_reply_bit47 0.len 62
+dec hello_reply_bit47 0.type HELLO
+dec hello_reply_bit47 0.flags 0x01
+dec hello_reply_bit47 0.seq 1
+dec hello_reply_bit47 0.body.magic 1346585670
+dec hello_reply_bit47 0.body.major 1
+dec hello_reply_bit47 0.body.minor 20
+dec hello_reply_bit47 0.body.board r1
+dec hello_reply_bit47 0.body.version v0.6.0
+dec hello_reply_bit47 0.body.screenW 480
+dec hello_reply_bit47 0.body.screenH 800
+dec hello_reply_bit47 0.body.backdropW 512
+dec hello_reply_bit47 0.body.backdropH 800
+dec hello_reply_bit47 0.body.features 281189361385471
+act hello_reply_bit47 accept
+vec pl_edit_add app
+hex pl_edit_add 2f005504780001010000021200506c61796c697374732f6d69782e6d337538040800c900000000000000040800ca00000000000000
+dec pl_edit_add 0.len 47
+dec pl_edit_add 0.type PL_EDIT
+dec pl_edit_add 0.flags 0x04
+dec pl_edit_add 0.seq 120
+dec pl_edit_add 0.body.op add
+dec pl_edit_add 0.body.source Playlists/mix.m3u8
+dec pl_edit_add 0.body.track[0] 201
+dec pl_edit_add 0.body.track[1] 202
+act pl_edit_add accept
+vec pl_edit_add_reply dev
+hex pl_edit_add_reply 140055017800010400020000000203006d697805040008000000
+re pl_edit_add_reply pl_edit_add
+dec pl_edit_add_reply 0.len 20
+dec pl_edit_add_reply 0.type PL_EDIT
+dec pl_edit_add_reply 0.flags 0x01
+dec pl_edit_add_reply 0.seq 120
+dec pl_edit_add_reply 0.body.added 2
+dec pl_edit_add_reply 0.body.name mix
+dec pl_edit_add_reply 0.body.libRev 8
+act pl_edit_add_reply accept
+vec pl_edit_fav app
+hex pl_edit_fav 2000550479000101000003010001050100040603003230310704000700000008040004000000
+dec pl_edit_fav 0.len 32
+dec pl_edit_fav 0.type PL_EDIT
+dec pl_edit_fav 0.flags 0x04
+dec pl_edit_fav 0.seq 121
+dec pl_edit_fav 0.body.op add
+dec pl_edit_fav 0.body.favorites true
+dec pl_edit_fav 0.body.view albumTracks
+dec pl_edit_fav 0.body.parent 201
+dec pl_edit_fav 0.body.libRev 7
+dec pl_edit_fav 0.body.snapRev 4
+act pl_edit_fav accept
+vec pl_edit_fav_reply dev
+hex pl_edit_fav_reply 1a00550179000104000c0000000209006661766f726974657305040008000000
+re pl_edit_fav_reply pl_edit_fav
+dec pl_edit_fav_reply 0.len 26
+dec pl_edit_fav_reply 0.type PL_EDIT
+dec pl_edit_fav_reply 0.flags 0x01
+dec pl_edit_fav_reply 0.seq 121
+dec pl_edit_fav_reply 0.body.added 12
+dec pl_edit_fav_reply 0.body.name favorites
+dec pl_edit_fav_reply 0.body.libRev 8
+act pl_edit_fav_reply accept
+vec pl_edit_create app
+hex pl_edit_create 250055047a00010100010501000c060c004b697269652048616e616e6f0704000700000008040004000000
+dec pl_edit_create 0.len 37
+dec pl_edit_create 0.type PL_EDIT
+dec pl_edit_create 0.flags 0x04
+dec pl_edit_create 0.seq 122
+dec pl_edit_create 0.body.op create
+dec pl_edit_create 0.body.view artistSongs
+dec pl_edit_create 0.body.parent Kirie Hanano
+dec pl_edit_create 0.body.libRev 7
+dec pl_edit_create 0.body.snapRev 4
+act pl_edit_create accept
+vec pl_edit_create_reply dev
+hex pl_edit_create_reply 370055017a000104001e000000020a00706c61796c6973742031031900506c61796c697374732f706c61796c69737420312e6d33753805040008000000
+re pl_edit_create_reply pl_edit_create
+dec pl_edit_create_reply 0.len 55
+dec pl_edit_create_reply 0.type PL_EDIT
+dec pl_edit_create_reply 0.flags 0x01
+dec pl_edit_create_reply 0.seq 122
+dec pl_edit_create_reply 0.body.added 30
+dec pl_edit_create_reply 0.body.name playlist 1
+dec pl_edit_create_reply 0.body.source Playlists/playlist 1.m3u8
+dec pl_edit_create_reply 0.body.libRev 8
+act pl_edit_create_reply accept
+vec pl_edit_remove app
+hex pl_edit_remove 320055047b0001010002021200506c61796c697374732f6d69782e6d337538040800ca000000000000000704000800000009040001000000
+dec pl_edit_remove 0.len 50
+dec pl_edit_remove 0.type PL_EDIT
+dec pl_edit_remove 0.flags 0x04
+dec pl_edit_remove 0.seq 123
+dec pl_edit_remove 0.body.op remove
+dec pl_edit_remove 0.body.source Playlists/mix.m3u8
+dec pl_edit_remove 0.body.track[0] 202
+dec pl_edit_remove 0.body.libRev 8
+dec pl_edit_remove 0.body.row 1
+act pl_edit_remove accept
+vec pl_edit_remove_reply dev
+hex pl_edit_remove_reply 070055017b0005040009000000
+re pl_edit_remove_reply pl_edit_remove
+dec pl_edit_remove_reply 0.len 7
+dec pl_edit_remove_reply 0.type PL_EDIT
+dec pl_edit_remove_reply 0.flags 0x01
+dec pl_edit_remove_reply 0.seq 123
+dec pl_edit_remove_reply 0.body.libRev 9
+act pl_edit_remove_reply accept
+vec pl_edit_move app
+hex pl_edit_move 280055047c000101000303010001040800c90000000000000007040009000000090400000000000a040001000000
+dec pl_edit_move 0.len 40
+dec pl_edit_move 0.type PL_EDIT
+dec pl_edit_move 0.flags 0x04
+dec pl_edit_move 0.seq 124
+dec pl_edit_move 0.body.op move
+dec pl_edit_move 0.body.favorites true
+dec pl_edit_move 0.body.track[0] 201
+dec pl_edit_move 0.body.libRev 9
+dec pl_edit_move 0.body.row 0
+dec pl_edit_move 0.body.step 1
+act pl_edit_move accept
+vec pl_edit_move_reply dev
+hex pl_edit_move_reply 0e0055017c00040400010000000504000a000000
+re pl_edit_move_reply pl_edit_move
+dec pl_edit_move_reply 0.len 14
+dec pl_edit_move_reply 0.type PL_EDIT
+dec pl_edit_move_reply 0.flags 0x01
+dec pl_edit_move_reply 0.seq 124
+dec pl_edit_move_reply 0.body.row 1
+dec pl_edit_move_reply 0.body.libRev 10
+act pl_edit_move_reply accept
+vec pl_edit_drop app
+hex pl_edit_drop 3e0055047d0001010004021200506c61796c697374732f6d69782e6d3375380704000a0000000b1000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0c080007b0ed5e
+hex pl_edit_drop 07b0ed5e
+dec pl_edit_drop 0.len 62
+dec pl_edit_drop 0.type PL_EDIT
+dec pl_edit_drop 0.flags 0x04
+dec pl_edit_drop 0.seq 125
+dec pl_edit_drop 0.body.op drop
+dec pl_edit_drop 0.body.source Playlists/mix.m3u8
+dec pl_edit_drop 0.body.libRev 10
+dec pl_edit_drop 0.body.bindToken a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+dec pl_edit_drop 0.body.bootId 6840316954749546503
+act pl_edit_drop accept
+vec pl_edit_drop_reply dev
+hex pl_edit_drop_reply 070055017d000504000b000000
+re pl_edit_drop_reply pl_edit_drop
+dec pl_edit_drop_reply 0.len 7
+dec pl_edit_drop_reply 0.type PL_EDIT
+dec pl_edit_drop_reply 0.flags 0x01
+dec pl_edit_drop_reply 0.seq 125
+dec pl_edit_drop_reply 0.body.libRev 11
+act pl_edit_drop_reply accept
+vec pl_edit_stale dev
+hex pl_edit_stale 0f0055037b00010100070208007374616c65526576
+re pl_edit_stale pl_edit_remove
+dec pl_edit_stale 0.len 15
+dec pl_edit_stale 0.type PL_EDIT
+dec pl_edit_stale 0.flags 0x03
+dec pl_edit_stale 0.seq 123
+dec pl_edit_stale 0.body.code 7
+dec pl_edit_stale 0.body.text staleRev
+act pl_edit_stale accept
+vec pl_edit_m3u dev
+hex pl_edit_m3u 0e00550378000101000402070072656675736564
+re pl_edit_m3u pl_edit_add
+dec pl_edit_m3u 0.len 14
+dec pl_edit_m3u 0.type PL_EDIT
+dec pl_edit_m3u 0.flags 0x03
+dec pl_edit_m3u 0.seq 120
+dec pl_edit_m3u 0.body.code 4
+dec pl_edit_m3u 0.body.text refused
+act pl_edit_m3u accept
+vec pl_edit_token dev
+hex pl_edit_token 120055037d0001010004020b006e6f7420616c6c6f776564
+re pl_edit_token pl_edit_drop
+dec pl_edit_token 0.len 18
+dec pl_edit_token 0.type PL_EDIT
+dec pl_edit_token 0.flags 0x03
+dec pl_edit_token 0.seq 125
+dec pl_edit_token 0.body.code 4
+dec pl_edit_token 0.body.text not allowed
+act pl_edit_token accept
+vec pl_edit_ro dev
+hex pl_edit_ro 1500550378000101000b020e00636172642072656164206f6e6c79
+re pl_edit_ro pl_edit_add
+dec pl_edit_ro 0.len 21
+dec pl_edit_ro 0.type PL_EDIT
+dec pl_edit_ro 0.flags 0x03
+dec pl_edit_ro 0.seq 120
+dec pl_edit_ro 0.body.code 11
+dec pl_edit_ro 0.body.text card read only
+act pl_edit_ro accept
+vec pl_edit_big dev
+hex pl_edit_big 0d005503790001010005020600746f6f426967
+re pl_edit_big pl_edit_fav
+dec pl_edit_big 0.len 13
+dec pl_edit_big 0.type PL_EDIT
+dec pl_edit_big 0.flags 0x03
+dec pl_edit_big 0.seq 121
+dec pl_edit_big 0.body.code 5
+dec pl_edit_big 0.body.text tooBig
+act pl_edit_big accept
+vec pl_edit_waiting dev
+hex pl_edit_waiting 13005503790001010003020c00656469742077616974696e67
+re pl_edit_waiting pl_edit_fav
+dec pl_edit_waiting 0.len 19
+dec pl_edit_waiting 0.type PL_EDIT
+dec pl_edit_waiting 0.flags 0x03
+dec pl_edit_waiting 0.seq 121
+dec pl_edit_waiting 0.body.code 3
+dec pl_edit_waiting 0.body.text edit waiting
+act pl_edit_waiting accept
+vec pl_edit_card dev
+hex pl_edit_card 190055037a000101000e02120063617264206e6f7420617661696c61626c65
+re pl_edit_card pl_edit_create
+dec pl_edit_card 0.len 25
+dec pl_edit_card 0.type PL_EDIT
+dec pl_edit_card 0.flags 0x03
+dec pl_edit_card 0.seq 122
+dec pl_edit_card 0.body.code 14
+dec pl_edit_card 0.body.text card not available
+act pl_edit_card accept
+vec pl_edit_nobit dev
+hex pl_edit_nobit 0e005503780001010001020700756e6b6e6f776e
+re pl_edit_nobit pl_edit_add
+dec pl_edit_nobit 0.len 14
+dec pl_edit_nobit 0.type PL_EDIT
+dec pl_edit_nobit 0.flags 0x03
+dec pl_edit_nobit 0.seq 120
+dec pl_edit_nobit 0.body.code 1
+dec pl_edit_nobit 0.body.text unknown
+act pl_edit_nobit accept
+vec track_info app
+hex track_info 120056047e00010800c90000000000000002040004000000
+dec track_info 0.len 18
+dec track_info 0.type TRACK_INFO
+dec track_info 0.flags 0x04
+dec track_info 0.seq 126
+dec track_info 0.body.track 201
+dec track_info 0.body.snapRev 4
+act track_info accept
+vec track_info_reply dev
+hex track_info_reply 9b0056017e00010a00476c61737320426972640105004a2d506f7001040031393939010400464c414301080034342e31206b487a010600313620626974010600
+hex track_info_reply 73746572656f01090031303030206b627073010400343a323701070033332e34204d42012d004b697269652048616e616e6f202f20476c617373204269726420
+hex track_info_reply 2f203031204c616d706c696768742e666c61630204000a00000003040004000000
+re track_info_reply track_info
+dec track_info_reply 0.len 155
+dec track_info_reply 0.type TRACK_INFO
+dec track_info_reply 0.flags 0x01
+dec track_info_reply 0.seq 126
+dec track_info_reply 0.body.line[0] Glass Bird
+dec track_info_reply 0.body.line[1] J-Pop
+dec track_info_reply 0.body.line[2] 1999
+dec track_info_reply 0.body.line[3] FLAC
+dec track_info_reply 0.body.line[4] 44.1 kHz
+dec track_info_reply 0.body.line[5] 16 bit
+dec track_info_reply 0.body.line[6] stereo
+dec track_info_reply 0.body.line[7] 1000 kbps
+dec track_info_reply 0.body.line[8] 4:27
+dec track_info_reply 0.body.line[9] 33.4 MB
+dec track_info_reply 0.body.line[10] Kirie Hanano / Glass Bird / 01 Lamplight.flac
+dec track_info_reply 0.body.pathRow 10
+dec track_info_reply 0.body.snapRev 4
+act track_info_reply accept
+vec track_info_gone dev
+hex track_info_gone 0f0056037e00010100070208007374616c65526576
+re track_info_gone track_info
+dec track_info_gone 0.len 15
+dec track_info_gone 0.type TRACK_INFO
+dec track_info_gone 0.flags 0x03
+dec track_info_gone 0.seq 126
+dec track_info_gone 0.body.code 7
+dec track_info_gone 0.body.text staleRev
+act track_info_gone accept
+vec lib_get_artist_songs app
+hex lib_get_artist_songs 280027047f000101000c020c004b697269652048616e616e6f030400000000000404000200000005040007000000
+dec lib_get_artist_songs 0.len 40
+dec lib_get_artist_songs 0.type LIB_GET
+dec lib_get_artist_songs 0.flags 0x04
+dec lib_get_artist_songs 0.seq 127
+dec lib_get_artist_songs 0.body.view artistSongs
+dec lib_get_artist_songs 0.body.parent Kirie Hanano
+dec lib_get_artist_songs 0.body.offset 0
+dec lib_get_artist_songs 0.body.count 2
+dec lib_get_artist_songs 0.body.libRev 7
+act lib_get_artist_songs accept
+vec lib_artist_songs dev
+hex lib_artist_songs eb0015000c00010400070000000201000c030c004b697269652048616e616e6f08040004000000040400000000000504001e000000060100010755000109004c
+hex lib_artist_songs 616d706c6967687402040001000000030800c900000000000000040300323031060c004b697269652048616e616e6f0a0a00476c61737320426972640b030032
+hex lib_artist_songs 30310c0c004b697269652048616e616e6f075d00010e00536561736f6e204f66205261696e020400010000000308002d01000000000000040300333031060c00
+hex lib_artist_songs 4b697269652048616e616e6f0a0d00456d626572204c616e7465726e0b03003330310c0c004b697269652048616e616e6f
+dec lib_artist_songs 0.len 235
+dec lib_artist_songs 0.type LIB
+dec lib_artist_songs 0.flags 0x00
+dec lib_artist_songs 0.seq 12
+dec lib_artist_songs 0.body.libRev 7
+dec lib_artist_songs 0.body.view artistSongs
+dec lib_artist_songs 0.body.parent Kirie Hanano
+dec lib_artist_songs 0.body.snapRev 4
+dec lib_artist_songs 0.body.offset 0
+dec lib_artist_songs 0.body.total 30
+dec lib_artist_songs 0.body.more true
+dec lib_artist_songs 0.body.row[0].name Lamplight
+dec lib_artist_songs 0.body.row[0].count 1
+dec lib_artist_songs 0.body.row[0].first 201
+dec lib_artist_songs 0.body.row[0].key 201
+dec lib_artist_songs 0.body.row[0].artist Kirie Hanano
+dec lib_artist_songs 0.body.row[0].album Glass Bird
+dec lib_artist_songs 0.body.row[0].albumKey 201
+dec lib_artist_songs 0.body.row[0].albumArtist Kirie Hanano
+dec lib_artist_songs 0.body.row[1].name Season Of Rain
+dec lib_artist_songs 0.body.row[1].count 1
+dec lib_artist_songs 0.body.row[1].first 301
+dec lib_artist_songs 0.body.row[1].key 301
+dec lib_artist_songs 0.body.row[1].artist Kirie Hanano
+dec lib_artist_songs 0.body.row[1].album Ember Lantern
+dec lib_artist_songs 0.body.row[1].albumKey 301
+dec lib_artist_songs 0.body.row[1].albumArtist Kirie Hanano
+act lib_artist_songs accept
+vec lib_playlists_writable dev
+hex lib_playlists_writable 8a0015000d000104000700000002010005030000080400040000000404000000000005040002000000060100000731000103006d697802040003000000030800
+hex lib_playlists_writable c900000000000000041200506c61796c697374732f6d69782e6d3375380d010001072c000103006f6c64020400010000000308002d0100000000000004110050
+hex lib_playlists_writable 6c61796c697374732f6f6c642e6d3375
+dec lib_playlists_writable 0.len 138
+dec lib_playlists_writable 0.type LIB
+dec lib_playlists_writable 0.flags 0x00
+dec lib_playlists_writable 0.seq 13
+dec lib_playlists_writable 0.body.libRev 7
+dec lib_playlists_writable 0.body.view playlists
+dec lib_playlists_writable 0.body.parent
+dec lib_playlists_writable 0.body.snapRev 4
+dec lib_playlists_writable 0.body.offset 0
+dec lib_playlists_writable 0.body.total 2
+dec lib_playlists_writable 0.body.more false
+dec lib_playlists_writable 0.body.row[0].name mix
+dec lib_playlists_writable 0.body.row[0].count 3
+dec lib_playlists_writable 0.body.row[0].first 201
+dec lib_playlists_writable 0.body.row[0].key Playlists/mix.m3u8
+dec lib_playlists_writable 0.body.row[0].writable true
+dec lib_playlists_writable 0.body.row[1].name old
+dec lib_playlists_writable 0.body.row[1].count 1
+dec lib_playlists_writable 0.body.row[1].first 301
+dec lib_playlists_writable 0.body.row[1].key Playlists/old.m3u
+act lib_playlists_writable accept
+vec lib_sections dev
+hex lib_sections ed0015000e00010400070000000201000003000008040004000000090b000101002302040001000000090b000101004102040002000000090b000101004b0204
+hex lib_sections 0001000000040400000000000504000400000006010000072000010400334b6179020400010000000308006500000000000000040400334b6179072200010500
+hex lib_sections 416c6f7261020400020000000308006f00000000000000040500416c6f7261071e00010300417269020400030000000308007900000000000000040300417269
+hex lib_sections 073000010c004b697269652048616e616e6f0204001e000000030800c900000000000000040c004b697269652048616e616e6f
+dec lib_sections 0.len 237
+dec lib_sections 0.type LIB
+dec lib_sections 0.flags 0x00
+dec lib_sections 0.seq 14
+dec lib_sections 0.body.libRev 7
+dec lib_sections 0.body.view artists
+dec lib_sections 0.body.parent
+dec lib_sections 0.body.snapRev 4
+dec lib_sections 0.body.section[0].letter #
+dec lib_sections 0.body.section[0].rows 1
+dec lib_sections 0.body.section[1].letter A
+dec lib_sections 0.body.section[1].rows 2
+dec lib_sections 0.body.section[2].letter K
+dec lib_sections 0.body.section[2].rows 1
+dec lib_sections 0.body.offset 0
+dec lib_sections 0.body.total 4
+dec lib_sections 0.body.more false
+dec lib_sections 0.body.row[0].name 3Kay
+dec lib_sections 0.body.row[0].count 1
+dec lib_sections 0.body.row[0].first 101
+dec lib_sections 0.body.row[0].key 3Kay
+dec lib_sections 0.body.row[1].name Alora
+dec lib_sections 0.body.row[1].count 2
+dec lib_sections 0.body.row[1].first 111
+dec lib_sections 0.body.row[1].key Alora
+dec lib_sections 0.body.row[2].name Ari
+dec lib_sections 0.body.row[2].count 3
+dec lib_sections 0.body.row[2].first 121
+dec lib_sections 0.body.row[2].key Ari
+dec lib_sections 0.body.row[3].name Kirie Hanano
+dec lib_sections 0.body.row[3].count 30
+dec lib_sections 0.body.row[3].first 201
+dec lib_sections 0.body.row[3].key Kirie Hanano
+act lib_sections accept
+vec state_scan_found dev
+hex state_scan_found 1a0010000f0001010000020100000c01000015040001000000390400d8040000
+dec state_scan_found 0.len 26
+dec state_scan_found 0.type STATE
+dec state_scan_found 0.flags 0x00
+dec state_scan_found 0.seq 15
+dec state_scan_found 0.body.source local
+dec state_scan_found 0.body.output wired
+dec state_scan_found 0.body.playing false
+dec state_scan_found 0.body.libRev 1
+dec state_scan_found 0.body.scanFound 1240
+act state_scan_found accept
+vec state_usb_dac dev
+hex state_usb_dac 13001000100001010000020100040c01000115040007000000
+dec state_usb_dac 0.len 19
+dec state_usb_dac 0.type STATE
+dec state_usb_dac 0.flags 0x00
+dec state_usb_dac 0.seq 16
+dec state_usb_dac 0.body.source local
+dec state_usb_dac 0.body.output usbDac
+dec state_usb_dac 0.body.playing true
+dec state_usb_dac 0.body.libRev 7
+act state_usb_dac accept

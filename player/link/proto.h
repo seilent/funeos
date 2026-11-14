@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "19"},
+    {"minor", "20"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -145,6 +145,7 @@ inline constexpr Code kFeatures[] = {
     {"eqStages", 29},
     {"liveRows", 30},
     {"svcLogin", 32},
+    {"libSections", 34},
     {"svcAccount", 35},
     {"imgFocusX", 36},
     {"appPkg", 37},
@@ -154,8 +155,11 @@ inline constexpr Code kFeatures[] = {
     {"cardLog", 42},
     {"scrobWifi", 43},
     {"quickplay", 44},
+    {"playlistEdit", 45},
+    {"trackInfo", 46},
+    {"artistSongs", 47},
 };
-inline constexpr int kFeatureCount = 41;
+inline constexpr int kFeatureCount = 45;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -214,6 +218,7 @@ inline constexpr EnumValue kEnums[] = {
     {"VIEW", 9, "searchAlbums"},
     {"VIEW", 10, "searchSongs"},
     {"VIEW", 11, "genres"},
+    {"VIEW", 12, "artistSongs"},
     {"TRANSPORT_CMD", 0, "toggle"},
     {"TRANSPORT_CMD", 1, "play"},
     {"TRANSPORT_CMD", 2, "pause"},
@@ -274,8 +279,13 @@ inline constexpr EnumValue kEnums[] = {
     {"QP_KIND", 1, "album"},
     {"QP_KIND", 2, "artist"},
     {"QP_KIND", 3, "service"},
+    {"PL_OP", 0, "add"},
+    {"PL_OP", 1, "create"},
+    {"PL_OP", 2, "remove"},
+    {"PL_OP", 3, "move"},
+    {"PL_OP", 4, "drop"},
 };
-inline constexpr int kEnumCount = 116;
+inline constexpr int kEnumCount = 122;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -339,8 +349,10 @@ inline constexpr Msg kMsgs[] = {
     {"SCROB_AUTH", 0x52, "app", "req"},
     {"QP_GET", 0x53, "app", "req"},
     {"QP_PIN", 0x54, "app", "req"},
+    {"PL_EDIT", 0x55, "app", "req"},
+    {"TRACK_INFO", 0x56, "app", "req"},
 };
-inline constexpr int kMsgCount = 61;
+inline constexpr int kMsgCount = 63;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -431,6 +443,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 54, "scrobAuthRev", "u32", Kind::U32, false},
     {"STATE", 55, "scrobRefused", "u8", Kind::U8, false},
     {"STATE", 56, "qpRev", "u32", Kind::U32, false},
+    {"STATE", 57, "scanFound", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -471,6 +484,7 @@ inline constexpr Tag kTags[] = {
     {"LIB", 6, "more", "bool", Kind::Bool, false},
     {"LIB", 7, "row", "LibRow", Kind::Rec, true},
     {"LIB", 8, "snapRev", "u32", Kind::U32, false},
+    {"LIB", 9, "section", "LibSection", Kind::Rec, true},
     {"LIVE", 1, "rev", "u32", Kind::U32, false},
     {"LIVE", 2, "text", "str", Kind::Str, false},
     {"TRANSPORT", 1, "cmd", "TRANSPORT_CMD", Kind::Enum, false},
@@ -738,6 +752,28 @@ inline constexpr Tag kTags[] = {
     {"QP_PIN", 3, "on", "bool", Kind::Bool, false},
     {"QP_PIN", 4, "snapRev", "u32", Kind::U32, false},
     {"QP_PIN.reply", 1, "rev", "u32", Kind::U32, false},
+    {"PL_EDIT", 1, "op", "PL_OP", Kind::Enum, false},
+    {"PL_EDIT", 2, "source", "str", Kind::Str, false},
+    {"PL_EDIT", 3, "favorites", "bool", Kind::Bool, false},
+    {"PL_EDIT", 4, "track", "u64", Kind::U64, true},
+    {"PL_EDIT", 5, "view", "VIEW", Kind::Enum, false},
+    {"PL_EDIT", 6, "parent", "str", Kind::Str, false},
+    {"PL_EDIT", 7, "libRev", "u32", Kind::U32, false},
+    {"PL_EDIT", 8, "snapRev", "u32", Kind::U32, false},
+    {"PL_EDIT", 9, "row", "u32", Kind::U32, false},
+    {"PL_EDIT", 10, "step", "i32", Kind::I32, false},
+    {"PL_EDIT", 11, "bindToken", "bytes", Kind::Bytes, false},
+    {"PL_EDIT", 12, "bootId", "u64", Kind::U64, false},
+    {"PL_EDIT.reply", 1, "added", "u32", Kind::U32, false},
+    {"PL_EDIT.reply", 2, "name", "str", Kind::Str, false},
+    {"PL_EDIT.reply", 3, "source", "str", Kind::Str, false},
+    {"PL_EDIT.reply", 4, "row", "u32", Kind::U32, false},
+    {"PL_EDIT.reply", 5, "libRev", "u32", Kind::U32, false},
+    {"TRACK_INFO", 1, "track", "u64", Kind::U64, false},
+    {"TRACK_INFO", 2, "snapRev", "u32", Kind::U32, false},
+    {"TRACK_INFO.reply", 1, "line", "str", Kind::Str, true},
+    {"TRACK_INFO.reply", 2, "pathRow", "u32", Kind::U32, false},
+    {"TRACK_INFO.reply", 3, "snapRev", "u32", Kind::U32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -779,6 +815,10 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 5, "mbid", "str", Kind::Str, false},
     {"LibRow", 6, "artist", "str", Kind::Str, false},
     {"LibRow", 9, "noDelete", "bool", Kind::Bool, false},
+    {"LibRow", 10, "album", "str", Kind::Str, false},
+    {"LibRow", 11, "albumKey", "str", Kind::Str, false},
+    {"LibRow", 12, "albumArtist", "str", Kind::Str, false},
+    {"LibRow", 13, "writable", "bool", Kind::Bool, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
@@ -855,13 +895,15 @@ inline constexpr Tag kTags[] = {
     {"QpItem", 7, "artist", "str", Kind::Str, false},
     {"QpItem", 8, "service", "str", Kind::Str, false},
     {"QpItem", 9, "serviceKey", "u64", Kind::U64, false},
+    {"LibSection", 1, "letter", "str", Kind::Str, false},
+    {"LibSection", 2, "rows", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 512;
+inline constexpr int kTagCount = 542;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 19;
+inline constexpr int64_t minor = 20;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -960,6 +1002,7 @@ inline constexpr int imgSource = 28;
 inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
 inline constexpr int svcLogin = 32;
+inline constexpr int libSections = 34;
 inline constexpr int svcAccount = 35;
 inline constexpr int imgFocusX = 36;
 inline constexpr int appPkg = 37;
@@ -969,6 +1012,9 @@ inline constexpr int libDelete = 41;
 inline constexpr int cardLog = 42;
 inline constexpr int scrobWifi = 43;
 inline constexpr int quickplay = 44;
+inline constexpr int playlistEdit = 45;
+inline constexpr int trackInfo = 46;
+inline constexpr int artistSongs = 47;
 }
 
 namespace msg {
@@ -1033,6 +1079,8 @@ inline constexpr uint8_t BIND_ASK = 0x51;
 inline constexpr uint8_t SCROB_AUTH = 0x52;
 inline constexpr uint8_t QP_GET = 0x53;
 inline constexpr uint8_t QP_PIN = 0x54;
+inline constexpr uint8_t PL_EDIT = 0x55;
+inline constexpr uint8_t TRACK_INFO = 0x56;
 }
 
 namespace val {
@@ -1113,6 +1161,7 @@ inline constexpr uint8_t searchArtists = 8;
 inline constexpr uint8_t searchAlbums = 9;
 inline constexpr uint8_t searchSongs = 10;
 inline constexpr uint8_t genres = 11;
+inline constexpr uint8_t artistSongs = 12;
 }
 namespace TRANSPORT_CMD {
 inline constexpr uint8_t toggle = 0;
@@ -1207,6 +1256,13 @@ inline constexpr uint8_t song = 0;
 inline constexpr uint8_t album = 1;
 inline constexpr uint8_t artist = 2;
 inline constexpr uint8_t service = 3;
+}
+namespace PL_OP {
+inline constexpr uint8_t add = 0;
+inline constexpr uint8_t create = 1;
+inline constexpr uint8_t remove = 2;
+inline constexpr uint8_t move = 3;
+inline constexpr uint8_t drop = 4;
 }
 }
 
@@ -1306,6 +1362,7 @@ inline constexpr uint8_t cardLogSeq = 53;
 inline constexpr uint8_t scrobAuthRev = 54;
 inline constexpr uint8_t scrobRefused = 55;
 inline constexpr uint8_t qpRev = 56;
+inline constexpr uint8_t scanFound = 57;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1356,6 +1413,7 @@ inline constexpr uint8_t total = 5;
 inline constexpr uint8_t more = 6;
 inline constexpr uint8_t row = 7;
 inline constexpr uint8_t snapRev = 8;
+inline constexpr uint8_t section = 9;
 }
 namespace LIVE {
 inline constexpr uint8_t rev = 1;
@@ -1774,6 +1832,36 @@ inline constexpr uint8_t snapRev = 4;
 namespace QP_PIN_reply {
 inline constexpr uint8_t rev = 1;
 }
+namespace PL_EDIT {
+inline constexpr uint8_t op = 1;
+inline constexpr uint8_t source = 2;
+inline constexpr uint8_t favorites = 3;
+inline constexpr uint8_t track = 4;
+inline constexpr uint8_t view = 5;
+inline constexpr uint8_t parent = 6;
+inline constexpr uint8_t libRev = 7;
+inline constexpr uint8_t snapRev = 8;
+inline constexpr uint8_t row = 9;
+inline constexpr uint8_t step = 10;
+inline constexpr uint8_t bindToken = 11;
+inline constexpr uint8_t bootId = 12;
+}
+namespace PL_EDIT_reply {
+inline constexpr uint8_t added = 1;
+inline constexpr uint8_t name = 2;
+inline constexpr uint8_t source = 3;
+inline constexpr uint8_t row = 4;
+inline constexpr uint8_t libRev = 5;
+}
+namespace TRACK_INFO {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t snapRev = 2;
+}
+namespace TRACK_INFO_reply {
+inline constexpr uint8_t line = 1;
+inline constexpr uint8_t pathRow = 2;
+inline constexpr uint8_t snapRev = 3;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1828,6 +1916,10 @@ inline constexpr uint8_t key = 4;
 inline constexpr uint8_t mbid = 5;
 inline constexpr uint8_t artist = 6;
 inline constexpr uint8_t noDelete = 9;
+inline constexpr uint8_t album = 10;
+inline constexpr uint8_t albumKey = 11;
+inline constexpr uint8_t albumArtist = 12;
+inline constexpr uint8_t writable = 13;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;
@@ -1928,6 +2020,10 @@ inline constexpr uint8_t count = 6;
 inline constexpr uint8_t artist = 7;
 inline constexpr uint8_t service = 8;
 inline constexpr uint8_t serviceKey = 9;
+}
+namespace LibSection {
+inline constexpr uint8_t letter = 1;
+inline constexpr uint8_t rows = 2;
 }
 }
 

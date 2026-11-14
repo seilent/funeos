@@ -470,6 +470,8 @@ void App::start(int64_t now)
     now_ = now;
     last_input_ = now;
     input_by_ = "start";
+    if constexpr (!board::kMoveMaskResident)
+        content_mask_drop();
     fonts_.input();
     set_content_bottom(nav_bottom());
     nav_.set_order(prefs().nav_order);

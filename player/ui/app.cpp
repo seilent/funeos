@@ -25561,6 +25561,7 @@ App::PrepStamp App::twin_key(PageId id)
     s.gen = chrome_gen_;
     if (hub_page(id)) {
         Scope scope(page_fit(id), "twin_key");
+        prof::Scope pt(prof::TwinThumbs);
         s.warm.art = hub_at(id).thumb_stamp();
     }
     return s;

@@ -80,6 +80,8 @@ public:
     int tick(int64_t now);
     bool want_write() const { return !out_.empty(); }
     bool reading() const { return !read_held_; }
+    size_t staged() const { return staged_; }
+    const std::vector<uint8_t>& stage_buf() const { return stage_; }
     void hold_read(bool held, int64_t now);
     void pause_reads(bool paused, int64_t now);
     bool open() const { return open_ && !closing_ && fd_ >= 0; }
@@ -143,6 +145,9 @@ private:
     };
 
     void read(int64_t now);
+    bool feed(const uint8_t* p, size_t n, int64_t now);
+    void stage(int64_t now);
+    void unstage();
     void write(int64_t now);
     void timers(int64_t now);
     void frame(LinkFrame& f, int64_t now);
@@ -172,6 +177,8 @@ private:
     std::deque<LinkAnswer> answers_;
     std::vector<Read> reads_;
     std::deque<LinkRead> reads_done_;
+    std::vector<uint8_t> stage_;
+    size_t staged_ = 0;
     uint64_t app_features_ = 0, landed_ = 0;
     uint16_t app_minor_ = 0;
     Image img_;

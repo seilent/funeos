@@ -56,6 +56,7 @@
 #include "keep.h"
 #endif
 #include "../audio/src/chunks.h"
+#include "../link/phonesrc.h"
 #include "../link/server.h"
 #include "../net/net.h"
 #include "../net/wifi.h"
@@ -9007,8 +9008,7 @@ int main(int argc, char** argv)
 #else
     const uint32_t svc_chunks = 0;
 #endif
-    fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks,
-                              board::kPhoneRingKb > 0 ? uint32_t(board::kPhoneRingKb) / 64 : 0);
+    fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks, kPhoneChunks);
     fa::set_chunk_pool(&stream_pool);
     auto debug_log = [] {
         log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
@@ -9860,6 +9860,12 @@ int main(int argc, char** argv)
                        fa::kLpaWakeJumpNs;
         });
     companion.set_pull(dev_dir + "/pull");
+    std::shared_ptr<PhoneHub> phone_hub = phone_hub_start(stream_pool);
+    if (phone_hub) {
+        phone_hub->set_toast([&app](const char* t) { app.host_toast(t, now_ns() / 1000000); });
+        watch(phone_hub->fd());
+        companion.set_phone(phone_hub.get());
+    }
 #if FD_NET
     if (svc)
         companion.set_svc(&link_svc);
@@ -10958,6 +10964,8 @@ int main(int argc, char** argv)
             art.set_screen(app.screen_on());
         prof::src_end(ps);
         ps = prof::src_begin(prof::Link);
+        if (phone_hub)
+            phone_hub->set_paused(!player.playing() && !player.buffering(), nms);
         companion.poll(nms);
 #if FD_NET
         if (scrob && (scrob_woke || nms >= scrob_next)) {

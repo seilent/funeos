@@ -24,6 +24,23 @@ namespace fd {
 
 namespace {
 
+class PeerPort : public PhonePort {
+public:
+    explicit PeerPort(LinkSession& s) : s_(s) {}
+    uint16_t read(uint64_t file, uint64_t rev, uint64_t off, uint32_t len, int64_t now) override
+    {
+        return s_.read(file, rev, off, len, now);
+    }
+    void cancel(const std::vector<uint16_t>& seqs, int64_t now) override { s_.cancel(seqs, now); }
+    size_t reads_open() const override { return s_.reads_open(); }
+    bool held() const override { return !s_.reading(); }
+    void pause(bool on, int64_t now) override { s_.pause_reads(on, now); }
+    void close(const std::string& why) override { s_.close(why); }
+
+private:
+    LinkSession& s_;
+};
+
 std::string pivot_sig(const std::vector<LinkPivot>& pivots)
 {
     std::string sig;
@@ -92,7 +109,7 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
     uint64_t bit = 1ull << proto::feature::phoneFiles;
     p->phone = board::kPhoneRingKb > 0 && !pull_flag_.empty() && access(pull_flag_.c_str(), F_OK) == 0;
     hello_.features = p->phone ? hello_.features | bit : hello_.features & ~bit;
-    hello_.phone_mime.assign(std::begin(kPhoneMime), std::end(kPhoneMime));
+    hello_.phone_mime = phone_mime();
     hello_.phone_max_rate = kPhoneMaxRate;
     hello_.phone_max_bits = kPhoneMaxBits;
     if constexpr (board::kBtRidesSleep)
@@ -130,6 +147,8 @@ void LinkServer::bye(uint8_t reason, int64_t now)
 
 bool LinkServer::owns(int fd) const
 {
+    if (phone_ && fd == phone_->fd())
+        return true;
     for (auto& p : peers_)
         if (p->fd == fd && !p->s->closed())
             return true;
@@ -417,6 +436,8 @@ void LinkServer::poll(int64_t now)
     for (auto it = peers_.begin(); it != peers_.end();) {
         if ((*it)->s->closed()) {
             log_info("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
+            if (phone_ && (*it)->port)
+                phone_->detach((*it)->port.get(), now);
             it = peers_.erase(it);
             if (peers_.empty()) {
                 app_.link_queue_served(0, 0);
@@ -685,6 +706,9 @@ void LinkServer::phone_list(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     p.s->reply(c, LinkWriter(), now);
+    std::string address = phone_address(p.device);
+    if (p.stage.complete() && phone_ && p.phone && p.s->app_bit(proto::feature::phoneFiles) && !address.empty())
+        phone_->offer(address, p.stage.items());
     if (p.stage.complete() && !pull_flag_.empty()) {
         pull_list_ = p.stage.items();
         pull_list_gen_ = p.gen;
@@ -754,12 +778,8 @@ void LinkServer::pull_poll(int64_t now)
     bool watch = false;
     for (const auto& p : peers_)
         watch |= p->phone && p->hello && !p->refused && p->s->open();
-    for (auto& p : peers_) {
-        LinkRead r;
-        while (p->s->take_read(r))
-            if (p->gen == pull_gen_ || r.cancelled)
-                pull_.reply(*p->s, r, now);
-    }
+    for (auto& p : peers_)
+        phone_take(*p, now);
     if (pull_list_gen_ && !peer(pull_list_gen_)) {
         std::vector<PhoneItem>().swap(pull_list_);
         pull_list_gen_ = 0;
@@ -776,18 +796,58 @@ void LinkServer::pull_poll(int64_t now)
         pull_.fill(*pp->s, now);
         pull_.tick(now);
         tick(*pp, now);
-        bool more = false;
-        LinkRead r;
-        while (pp->s->take_read(r)) {
-            pull_.reply(*pp->s, r, now);
-            more = true;
-        }
+        bool more = pp->s->read_ready();
+        phone_take(*pp, now);
         if (pp->s->closed())
             pull_stop(now);
         t = more ? now : pull_.next_at();
     }
     if (watch && !pull_flag_.empty() && (t < 0 || pull_at_ + 1000 < t))
         t = pull_at_ + 1000;
+    if (t >= 0 && (next_at_ < 0 || t < next_at_))
+        next_at_ = t;
+    phone_poll(now);
+}
+
+bool LinkServer::phone_take(Peer& p, int64_t now)
+{
+    bool took = false;
+    LinkRead r;
+    while (p.s->take_read(r)) {
+        if (phone_ && p.port && phone_->reply(p.port.get(), r, now)) {
+            took = true;
+            continue;
+        }
+        if (p.gen == pull_gen_ || r.cancelled)
+            pull_.reply(*p.s, r, now);
+    }
+    return took;
+}
+
+void LinkServer::phone_poll(int64_t now)
+{
+    if (!phone_)
+        return;
+    for (auto& p : peers_) {
+        std::string address = phone_address(p->device);
+        bool live = p->phone && p->hello && !p->refused && p->s->open() &&
+                    p->s->app_bit(proto::feature::phoneFiles) && !address.empty();
+        if (live && !p->port) {
+            p->port = std::make_unique<PeerPort>(*p->s);
+            phone_->attach(address, p->port.get(), now);
+        } else if (!live && p->port) {
+            phone_->detach(p->port.get(), now);
+            p->port.reset();
+        }
+    }
+    phone_->tick(now);
+    bool more = false;
+    for (auto& p : peers_)
+        if (p->port) {
+            tick(*p, now);
+            more |= phone_take(*p, now);
+        }
+    int64_t t = more ? now : phone_->next_at();
     if (t >= 0 && (next_at_ < 0 || t < next_at_))
         next_at_ = t;
 }

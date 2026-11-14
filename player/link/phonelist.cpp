@@ -80,13 +80,13 @@ void LinkPull::start(LinkSession& s, const PhoneItem& item, int window, int64_t 
     window_ = std::max(1, std::min(window, (int)proto::streamWindowMax));
     on_ = true;
     done_ = false;
-    next_ = got_ = sec_bytes_ = ten_bytes_ = 0;
+    next_ = got_ = landed_ = late_ = cancelled_ = sec_bytes_ = ten_bytes_ = 0;
     open_.clear();
     retry_.clear();
     lat_.clear();
     start_ = sec_at_ = ten_at_ = now;
     head_ms_ = -1;
-    peak_ = 0;
+    peak_ = short_ = 0;
     loop_us_ = loop_max_ = 0;
     replies_ = 0;
     printf("funeos: dev pull file %llu size %llu window %d\n", (unsigned long long)item_.file,

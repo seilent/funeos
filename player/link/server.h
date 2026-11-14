@@ -12,6 +12,7 @@
 #include "../core/rand.h"
 #include "../lib/art.h"
 #include "phonelist.h"
+#include "phonesrc.h"
 #include "session.h"
 #include "svclink.h"
 
@@ -155,6 +156,7 @@ public:
     uint32_t pull_session() const { return pull_gen_; }
     size_t pull_items() const { return pull_list_.size(); }
     void set_stream_owner(std::function<std::string()> f) { stream_owner_ = std::move(f); }
+    void set_phone(PhoneHub* h) { phone_ = h; }
     void set_lpa_fresh(std::function<bool()> f) { lpa_fresh_ = std::move(f); }
     void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
@@ -203,6 +205,7 @@ private:
         std::set<uint64_t> card_lost;
         std::string eq[4];
         EqPush eq_push[4];
+        std::unique_ptr<PhonePort> port;
     };
 
     void tick(Peer& p, int64_t now);
@@ -211,6 +214,8 @@ private:
     void pull_poll(int64_t now);
     void pull_check(int64_t now);
     void pull_stop(int64_t now);
+    void phone_poll(int64_t now);
+    bool phone_take(Peer& p, int64_t now);
     void watch(Peer& p);
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
@@ -415,6 +420,7 @@ private:
     int64_t art_from_ = -1;
     std::string pull_flag_, pull_spec_, pull_key_;
     LinkPull pull_;
+    PhoneHub* phone_ = nullptr;
     std::vector<PhoneItem> pull_list_;
     uint32_t pull_gen_ = 0, pull_list_gen_ = 0, pull_list_id_ = 0;
     int64_t pull_at_ = -1;

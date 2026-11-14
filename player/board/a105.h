@@ -195,6 +195,7 @@ constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 0;
 constexpr uint32_t kStreamPoolChunks = 512;
 constexpr uint32_t kPhoneNextChunks = 128;
+constexpr bool kPhoneWav = true;
 constexpr bool kExfatReadOnly = true;
 constexpr bool kExfatTreePass = false;
 constexpr bool kExfatUtf8Charset = true;

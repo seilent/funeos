@@ -152,6 +152,15 @@ void LinkSession::close(const std::string& why)
     end_reads();
     queued_ = 0;
     img_ = Image{};
+    unstage();
+    std::vector<uint8_t>().swap(stage_);
+}
+
+void LinkSession::unstage()
+{
+    if (!stage_.empty())
+        link_wipe(stage_.data(), stage_.size());
+    staged_ = 0;
 }
 
 uint16_t LinkSession::next_seq()
@@ -283,6 +292,8 @@ bool LinkSession::cancel(const std::vector<uint16_t>& seqs, int64_t now)
 
 void LinkSession::hold_read(bool held, int64_t now)
 {
+    if (read_held_ && !held)
+        anchor_ = now;
     read_held_ = held;
     freeze(now);
 }
@@ -351,8 +362,8 @@ int LinkSession::tick(int64_t now)
     int64_t iv = interval(now);
     int64_t t = INT64_MAX;
     if (open())
-        t = std::max(last_rx_, last_ping_) + iv;
-    if (!closing_)
+        t = (read_held_ ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) + iv;
+    if (!closing_ && !(read_held_ && staged_ >= kLinkReadBytes))
         t = std::min(t, std::max(last_rx_, anchor_) + proto::deadIntervals * iv);
     if (!open_ && !closing_)
         t = std::min(t, start_ + proto::helloTimeoutMs);
@@ -377,36 +388,22 @@ void LinkSession::read(int64_t now)
 {
     if (closing_)
         return;
-    if (read_held_) {
-        char b;
-        ssize_t r = ::recv(fd_, &b, 1, MSG_PEEK | MSG_DONTWAIT);
-        if (r == 0)
-            close("eof");
-        else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
-            close("read error");
-        return;
+    if (read_held_)
+        return stage(now);
+    size_t total = 0;
+    if (staged_) {
+        total = staged_;
+        feed(stage_.data(), staged_, now);
+        unstage();
     }
     uint8_t buf[4096];
-    size_t total = 0;
     bool secret = false;
     while (fd_ >= 0 && !closing_ && total < kLinkReadBytes) {
         ssize_t r = ::read(fd_, buf, sizeof buf);
         if (r > 0) {
             last_rx_ = now;
             total += (size_t)r;
-            reader_.feed(buf, (size_t)r);
-            LinkFrame f;
-            while (fd_ >= 0 && !closing_ && reader_.next(f) == 1) {
-                frame(f, now);
-                if (f.type == proto::msg::SVC_KEYS || f.type == proto::msg::SCROB_AUTH) {
-                    link_wipe(f.body.data(), f.body.size());
-                    secret = true;
-                }
-                if (framed_)
-                    framed_(f);
-            }
-            if (fd_ >= 0 && reader_.fault() != LinkFault::None)
-                close(link_fault_name(reader_.fault()));
+            secret |= feed(buf, (size_t)r, now);
         } else if (r == 0) {
             close("eof");
         } else if (errno == EINTR) {
@@ -419,6 +416,46 @@ void LinkSession::read(int64_t now)
     }
     if (secret)
         link_wipe(buf, sizeof buf);
+}
+
+void LinkSession::stage(int64_t now)
+{
+    if (stage_.empty())
+        stage_.resize(kLinkReadBytes);
+    while (fd_ >= 0 && staged_ < stage_.size()) {
+        ssize_t r = ::read(fd_, stage_.data() + staged_, stage_.size() - staged_);
+        if (r > 0) {
+            last_rx_ = now;
+            staged_ += (size_t)r;
+        } else if (r == 0) {
+            close("eof");
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            break;
+        } else {
+            close("read error");
+        }
+    }
+}
+
+bool LinkSession::feed(const uint8_t* p, size_t n, int64_t now)
+{
+    bool secret = false;
+    reader_.feed(p, n);
+    LinkFrame f;
+    while (fd_ >= 0 && !closing_ && reader_.next(f) == 1) {
+        frame(f, now);
+        if (f.type == proto::msg::SVC_KEYS || f.type == proto::msg::SCROB_AUTH) {
+            link_wipe(f.body.data(), f.body.size());
+            secret = true;
+        }
+        if (framed_)
+            framed_(f);
+    }
+    if (fd_ >= 0 && reader_.fault() != LinkFault::None)
+        close(link_fault_name(reader_.fault()));
+    return secret;
 }
 
 void LinkSession::write(int64_t now)
@@ -460,7 +497,8 @@ void LinkSession::timers(int64_t now)
     int64_t iv = interval(now);
     if (!open_ && !closing_ && now - start_ >= proto::helloTimeoutMs)
         return close("hello timeout");
-    if (!closing_ && now - std::max(last_rx_, anchor_) >= proto::deadIntervals * iv)
+    if (!closing_ && !(read_held_ && staged_ >= kLinkReadBytes) &&
+        now - std::max(last_rx_, anchor_) >= proto::deadIntervals * iv)
         return close("dead");
     if (!out_.empty() && now - std::max(last_tx_, anchor_) >= proto::deadIntervals * iv)
         return close("stalled");
@@ -493,7 +531,7 @@ void LinkSession::timers(int64_t now)
             k++;
         }
     }
-    if (open() && now - std::max(last_rx_, last_ping_) >= iv) {
+    if (open() && now - (read_held_ ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) >= iv) {
         last_ping_ = now;
         send(proto::msg::PING, proto::flagWant, next_seq(), {}, now);
         write(now);

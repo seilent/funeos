@@ -2633,8 +2633,18 @@ t5p_hub() {
 }
 
 t3c_open() {
+    while [ $(($1 / 3 - t3top)) -gt 2 ]; do
+        alb_down 360 1100
+        alb_to 360 1022 4
+        alb_to 360 719 50
+        nap 300
+        alb_up
+        nap 600
+        t3top=$((t3top + 1))
+        shot "t3c-scroll-$t3top" hub none 0
+    done
     cx=$(((3950 + ($1 % 3) * 8050) * 3 / 100))
-    cy=$(((15250 + ($1 / 3) * 8050) * 3 / 100))
+    cy=$((457 + ($1 / 3 - t3top) * 303))
     lg=$(logsize)
     hold "$cx" "$cy" "$2"
     nap 1200
@@ -2682,10 +2692,11 @@ t3cold_route() {
     tap 400 "$(row music)"
     shot t3c-hub hub none 0
     tc=1
+    t3top=0
     for dw in 300 42; do
         tf=0
         while [ $tf -lt 3 ]; do
-            [ $tc -ge 12 ] && { say "WALK_STOP t3c: the first 12 grid cells hold no more albums for the $dw ms leg ($tf of 3)"; exit 4; }
+            [ $tc -ge 24 ] && { say "WALK_STOP t3c: the first 24 grid cells hold no more albums for the $dw ms leg ($tf of 3)"; exit 4; }
             t3c_open "$tc" "$dw" && tf=$((tf + 1))
             tc=$((tc + 1))
         done

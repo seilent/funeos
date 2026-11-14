@@ -902,6 +902,39 @@ void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x6
         retry_ = true;
 }
 
+template <class F> void Hub::each_row_thumb(const Row& r, F&& f)
+{
+    int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), right = px(canvas_w() - tok::edge);
+    int x = row_thumbs_x(fonts_, r);
+    for (uint32_t album : *r.thumbs) {
+        if (x + side > right)
+            break;
+        f(album, x, side);
+        x += side + gap;
+    }
+}
+
+template <class F> void Hub::each_art(F&& f)
+{
+    ListView& pane = panes_[pivot_];
+    if ((!status_.empty() && set_ != HubSet::Search) || !pane.model() || scan_shown() || pane.model()->count() <= 0)
+        return;
+    bool grid = grid_pivot(pivot_);
+    int first = pane.first_visible();
+    for (int r = pane.first_drawn(); r <= pane.last_visible(); r++) {
+        Row& row = pane.slot(r);
+        if (grid_row(r, grid)) {
+            Scope scope(Fit::Std, "hub.grid");
+            int tile = std_px(tok::gridTile);
+            for (int i = 0; i < row.ncells; i++)
+                if (grid_art(row.cells[i], r >= first))
+                    f(row.cells[i].album, tile);
+        } else if (thumbs_row(row, grid)) {
+            each_row_thumb(row, [&](uint32_t album, int, int side) { f(album, side); });
+        }
+    }
+}
+
 void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank,
                         uint32_t hidden)
 {
@@ -929,7 +962,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         }
         CoverTile cover = CoverTile::Wait;
         const Image* img =
-            cell.album != kNone && rank >= 0 ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
+            grid_art(cell, rank >= 0) ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
         if (rank >= 0 && cell.album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t,
                                                    focused ? px(tok::focus_border) : 0, framed,
                                                    kept_text(role::boxCaptionLib), tok::boxLines >> kFxBits, ring_a))
@@ -994,39 +1027,33 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
     if (rw.kind != Row::Item || !rw.thumbs || rw.thumbs->empty())
         return false;
     pos64 top = (pos64)tok::page_contentTop + (pos64)row * pane.pitch() - pane.offset();
-    int side = std_px(tok::rowThumb), x = row_thumbs_x(fonts_, rw), y = row_thumbs_top(rw, px64(top));
-    r = Rect{x, y, x + side, y + side};
-    album = rw.thumbs->front();
-    return y >= px(clip_top()) && r.y1 <= px(content_bottom());
+    int y = row_thumbs_top(rw, px64(top));
+    bool any = false;
+    each_row_thumb(rw, [&](uint32_t al, int x, int side) {
+        if (any)
+            return;
+        any = true;
+        r = Rect{x, y, x + side, y + side};
+        album = al;
+    });
+    return any && y >= px(clip_top()) && r.y1 <= px(content_bottom());
 }
 
 uint64_t Hub::thumb_stamp()
 {
-    ListView& pane = panes_[pivot_];
     uint64_t h = stamp_mix({(uint64_t)pivot_, hidden_});
-    if (!pane.model() || scan_shown())
-        return h;
-    bool grid = grid_pivot(pivot_);
-    int tile = std_px(grid ? tok::gridTile : tok::rowThumb), gap = std_px(tok::rowThumbGap);
-    int right = px(canvas_w() - tok::edge), first = pane.first_visible();
-    for (int r = grid ? first : pane.first_drawn(); r <= pane.last_visible(); r++) {
-        Row& row = pane.slot(r);
-        if (grid && !query_row(r)) {
-            for (int i = 0; i < row.ncells; i++)
-                if (!row.cells[i].letter && row.cells[i].album != kNone)
-                    h = stamp_mix({h, row.cells[i].album, (uint64_t)tiles_.album_cover(row.cells[i].album, tile)});
-        } else if (!grid && row.kind == Row::Item && row.thumbs) {
-            int x = row_thumbs_x(fonts_, row);
-            for (uint32_t album : *row.thumbs) {
-                if (x + tile > right)
-                    break;
-                h = stamp_mix({h, album, (uint64_t)tiles_.album_cover(album, tile)});
-                x += tile + gap;
-            }
-        }
-    }
+    each_art([&](uint32_t album, int px) { h = stamp_mix({h, album, (uint64_t)tiles_.album_cover(album, px)}); });
     return h;
 }
+
+#ifndef FD_ALSA
+std::vector<uint32_t> Hub::shot_art_albums()
+{
+    std::vector<uint32_t> out;
+    each_art([&](uint32_t album, int) { out.push_back(album); });
+    return out;
+}
+#endif
 
 bool Hub::letter_tile(int row, Rect& r)
 {
@@ -1043,18 +1070,14 @@ bool Hub::letter_tile(int row, Rect& r)
 
 void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press)
 {
-    int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), h = px(tok::rowCollection);
-    int x = row_thumbs_x(fonts_, r), y = row_thumbs_top(r, top), right = px(canvas_w() - tok::edge);
+    int h = px(tok::rowCollection), y = row_thumbs_top(r, top);
     Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
     ListView& pane = panes_[pivot_];
-    for (uint32_t album : *r.thumbs) {
-        if (x + side > right)
-            break;
+    each_row_thumb(r, [&](uint32_t album, int x, int side) {
         const Image* img = tiles_.get_list(album, side, &pane, now, rank++);
         if (img && album != hidden_)
             draw_art_tile(c, img, Rect{x, y, x + side, y + side}, 0, z);
-        x += side + gap;
-    }
+    });
 }
 
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
@@ -1102,7 +1125,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                                    pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
                                    !hide_focus && r == pane.focus_row(), pane.glow(r, now), now))
                     retry_ = true;
-            } else if (grid) {
+            } else if (grid_row(r, grid)) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
                 draw_grid_row(c, row, px64(top), r, hide_focus, now,
                               r < first ? -1 : (down ? last - r : r - first) * cols, hidden_);
@@ -1118,7 +1141,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                                     !hide_focus && r == pane.focus_row(), pane.glow(r, now),
                                     now, !hide_focus && !covered))
                 retry_ = true;
-            if (!grid && row.kind == Row::Item && row.thumbs)
+            if (thumbs_row(row, grid))
                 draw_row_thumbs(c, row, px64(top), now, r < first ? band_rank : thumb_rank, pane.press_draw(r, 0, now));
         }
         if (grid && pane.slow()) {

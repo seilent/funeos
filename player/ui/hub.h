@@ -148,6 +148,9 @@ public:
     static Rect content_area();
     bool row_thumb(int row, Rect& r, uint32_t& album);
     uint64_t thumb_stamp();
+#ifndef FD_ALSA
+    std::vector<uint32_t> shot_art_albums();
+#endif
     bool letter_tile(int row, Rect& r);
     void switch_pivot(int p, int64_t now);
     void pivot_prepare(int64_t now);
@@ -322,6 +325,11 @@ private:
                        uint32_t hidden);
     bool grid_pivot(int p) const { return p == album_pivot(); }
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
+    bool grid_row(int r, bool grid) const { return grid && !query_row(r); }
+    static bool thumbs_row(const Row& r, bool grid) { return !grid && r.kind == Row::Item && r.thumbs; }
+    static bool grid_art(const Cell& c, bool ranked) { return ranked && !c.letter && c.album != kNone; }
+    template <class F> void each_row_thumb(const Row& r, F&& f);
+    template <class F> void each_art(F&& f);
     std::string label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                    const Zoom& z, uint32_t color);

@@ -5004,6 +5004,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"chargespeed", K::ChargeSpeed}, {"hold", K::Hold},             {"swapkeys", K::SwapKeys},
                 {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
                 {"dsdoutput", K::DsdOutput},     {"crossfeed", K::Crossfeed},   {"tube", K::Tube},
+                {"width", K::Width},
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},
                 {"quickplay", K::Quickplay},
                 {"artistphoto", K::ArtistPhoto}, {"lockknob", K::LockKnob},     {"offkeys", K::OffKeys},

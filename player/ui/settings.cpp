@@ -42,6 +42,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::EarEq: return "headphone correction before EQ";
     case K::Crossfeed: return "blends left and right on the jack";
     case K::Tube: return "adds tube harmonics on the jack";
+    case K::Width: return "widens or narrows stereo on the jack";
     case K::Replaygain: return "plays at the ReplayGain tag level";
     case K::Format: return "erases everything on the card";
     case K::PlayThrough: return "what plays when the queue ends";

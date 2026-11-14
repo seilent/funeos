@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../board/board.h"
 #include "accent.h"
 #include "size.h"
 
@@ -9,8 +10,11 @@ namespace fd {
 
 void EqPage::start()
 {
-    chromes_[0].measure(fonts_, "eq", {"headphones", "bluetooth"});
-    chromes_[1].measure(fonts_, "correction eq", {"headphones", "bluetooth"});
+    std::vector<const char*> pv = {"headphones"};
+    if (!board::kHosted)
+        pv.push_back("bluetooth");
+    chromes_[0].measure(fonts_, "eq", pv);
+    chromes_[1].measure(fonts_, "correction eq", pv);
     for (Chrome& c : chromes_)
         c.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     for (EqPane& q : panes_)
@@ -24,7 +28,7 @@ void EqPage::open(EqStore* store, int pivot, int64_t now, int stage)
     stage_ = stage ? 1 : 0;
     for (int p = 0; p < kEqOutputs; p++)
         panes_[p].open(store, stage_ ? eq_correction_slot(p) : p, now);
-    pivot_ = std::clamp(pivot, 0, kEqOutputs - 1);
+    pivot_ = std::clamp(pivot, 0, pivots() - 1);
     motion_.end();
     chrome().set_active(pivot_);
     cancel_touch();
@@ -60,7 +64,7 @@ void EqPage::land()
 
 void EqPage::switch_pivot(int p, int64_t now)
 {
-    p = std::clamp(p, 0, kEqOutputs - 1);
+    p = std::clamp(p, 0, pivots() - 1);
     if (p == pivot_)
         return;
     fx from = motion_.dragging() ? motion_.offset() : 0;

@@ -80,6 +80,7 @@ public:
     bool editing() const { return eq_pane().editing(); }
     bool stale() const { return panes_[0].stale() || panes_[1].stale(); }
     int pivot() const { return pivot_; }
+    int pivots() const { return chrome().pivots(); }
     void switch_pivot(int p, int64_t now);
     EqPane& eq_pane() { return panes_[pivot_]; }
     const EqPane& eq_pane() const { return panes_[pivot_]; }

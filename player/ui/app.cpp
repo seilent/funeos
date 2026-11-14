@@ -34973,7 +34973,7 @@ bool App::swipe_can_act(Swipe s) const
         break;
     case PageId::Eq:
         p = eq_.pivot();
-        n = kEqOutputs;
+        n = eq_.pivots();
         break;
     case PageId::Bt:
         p = bt_page_.pivot();

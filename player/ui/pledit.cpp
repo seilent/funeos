@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <unordered_set>
 
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -21,6 +23,131 @@ bool taken(const std::string& path)
 
 }
 
+size_t m3u_size(const M3u& m)
+{
+    size_t n = m.bom.size();
+    for (const M3uItem& it : m.items)
+        n += it.text.size();
+    return n;
+}
+
+size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique)
+{
+    std::unordered_set<uint32_t> have;
+    if (unique)
+        have.insert(d.list.tracks.begin(), d.list.tracks.end());
+    M3u scratch;
+    scratch.eol = d.doc.eol;
+    PathRec rec;
+    size_t n = 0;
+    for (uint32_t t : tracks) {
+        if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
+            continue;
+        m3u_insert(scratch, top ? (size_t)n : SIZE_MAX, rec.path, d.dir, s.track(t).sub);
+        n++;
+    }
+    if (!n)
+        return 0;
+    size_t bytes = 0;
+    for (const M3uItem& it : scratch.items)
+        if (it.entry)
+            bytes += it.text.size();
+    bool entries = std::any_of(d.doc.items.begin(), d.doc.items.end(), [](const M3uItem& it) { return it.entry; });
+    if (d.doc.items.empty() && d.doc.bom.empty())
+        bytes += strlen("#EXTM3U") + d.doc.eol.size();
+    else if ((!top || !entries) && !d.doc.items.empty() && !d.doc.items.back().text.empty() &&
+             d.doc.items.back().text.back() != '\n')
+        bytes += d.doc.eol.size();
+    return bytes;
+}
+
+void ListWaits::set_card(const std::string& id, uint32_t gen)
+{
+    card_ = id;
+    gen_ = gen;
+    carded_ = true;
+}
+
+void ListWaits::clear()
+{
+    waits_.clear();
+    failed_.clear();
+    card_.clear();
+    gen_ = 0;
+    carded_ = false;
+}
+
+void ListWaits::add(uint64_t seq, const std::string& source, std::shared_ptr<ListWait::Errno> drop)
+{
+    ListWait w;
+    w.seq = seq;
+    w.source = source;
+    w.card = card_;
+    w.gen = gen_;
+    w.carded = carded_;
+    w.drop = std::move(drop);
+    waits_.push_back(std::move(w));
+}
+
+bool ListWaits::waiting(const std::string& source) const
+{
+    return std::any_of(waits_.begin(), waits_.end(), [&source](const ListWait& w) { return w.source == source; });
+}
+
+std::vector<std::string> ListWaits::poll(Persist* p, const std::string& card, uint32_t gen, bool holding, bool ready)
+{
+    std::vector<std::string> out;
+    if (!pending())
+        return out;
+    bool lost = holding;
+    for (ListWait& w : waits_) {
+        if (!w.carded) {
+            w.card = card;
+            w.gen = gen;
+            w.carded = true;
+        }
+        lost = lost || w.card != card || w.gen != gen;
+    }
+    if (lost)
+        for (const ListWait& w : waits_)
+            failed_.insert(w.source);
+    if (p && !waits_.empty()) {
+        uint64_t low = p->done_below();
+        if (hook_)
+            hook_();
+        std::vector<uint64_t> seqs;
+        for (const ListWait& w : waits_)
+            seqs.push_back(w.seq);
+        std::vector<uint64_t> bad = p->take_failed(seqs);
+        for (auto it = waits_.begin(); it != waits_.end();) {
+            bool fail = std::find(bad.begin(), bad.end(), it->seq) != bad.end();
+            if (!fail && it->seq >= low) {
+                ++it;
+                continue;
+            }
+            if (!fail && it->drop) {
+                std::lock_guard<std::mutex> l(it->drop->mu);
+                fail = it->drop->err != 0;
+            }
+            if (fail)
+                failed_.insert(it->source);
+            it = waits_.erase(it);
+        }
+    }
+    if (!ready)
+        return out;
+    for (auto it = failed_.begin(); it != failed_.end();) {
+        const std::string& src = *it;
+        if (std::any_of(waits_.begin(), waits_.end(), [&src](const ListWait& w) { return w.source == src; })) {
+            ++it;
+            continue;
+        }
+        out.push_back(src);
+        it = failed_.erase(it);
+    }
+    return out;
+}
+
 void PlaylistEdits::attach(Persist* p, const std::string& root, const std::string& data_dir)
 {
     persist_ = p;
@@ -32,6 +159,7 @@ void PlaylistEdits::attach_card(const std::string& dir)
 {
     data_ = dir;
     edits_.clear();
+    waits_.clear();
     rev_++;
 }
 
@@ -87,7 +215,7 @@ bool PlaylistEdits::fill(Edit& e)
 {
     const std::string& source = e.d.list.source;
     std::vector<uint8_t> raw;
-    int status = read_or_tmp(root_ + "/" + source, raw, 1u << 20);
+    int status = read_or_tmp(root_ + "/" + source, raw, kListReadMax);
     if (status < 0) {
         fprintf(stderr, "funeos: playlist %s: %s\n", source.c_str(), strerror(-status));
         return false;
@@ -117,18 +245,45 @@ PlaylistEdits::Edit* PlaylistEdits::load(const std::string& source)
     return &(edits_[m3u_fold(source)] = std::move(e));
 }
 
-void PlaylistEdits::save(Edit& e)
+uint64_t PlaylistEdits::save(Edit& e)
 {
     rev_++;
     if (!persist_)
-        return;
+        return 0;
     std::string file = root_ + "/" + e.d.list.source;
-    persist_->write(file, m3u_bytes(e.d.doc), e.adopted ? file + ".new" : "");
+    uint64_t seq = persist_->write(file, m3u_bytes(e.d.doc), e.adopted ? file + ".new" : "");
+    waits_.add(seq, m3u_fold(e.d.list.source));
     if (e.adopted) {
         persist_->remove(file + ".tmp", file);
         persist_->remove(file + ".new", file);
         e.adopted = false;
     }
+    return seq;
+}
+
+const Playlist* PlaylistEdits::list(const std::string& source)
+{
+    Edit* e = load(source);
+    return e ? &e->d.list : nullptr;
+}
+
+size_t PlaylistEdits::bytes(const std::string& source)
+{
+    Edit* e = load(source);
+    return e ? m3u_size(e->d.doc) : 0;
+}
+
+size_t PlaylistEdits::add_bytes(const std::string& source, const std::vector<uint32_t>& tracks)
+{
+    if (!snap_)
+        return 0;
+    if (source.empty()) {
+        ListDoc d;
+        d.dir = dir_of(kFavoritesFile);
+        return list_add_bytes(d, *snap_, tracks, false, false);
+    }
+    Edit* e = load(source);
+    return e ? list_add_bytes(e->d, *snap_, tracks, false, false) : 0;
 }
 
 int PlaylistEdits::add(const std::string& source, const std::vector<uint32_t>& tracks)
@@ -146,11 +301,15 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
 {
     if (!snap_)
         return -1;
+    PathRec rec;
+    if (std::none_of(tracks.begin(), tracks.end(),
+                     [&](uint32_t t) { return t < snap_->tracks() && snap_->path(t, rec); }))
+        return -1;
     std::string dir = dir_of(kFavoritesFile);
     for (int n = 1; n < 10000; n++) {
         std::string nm = "playlist " + std::to_string(n), source = dir + "/" + nm + ".m3u8";
         auto it = edits_.find(m3u_fold(source));
-        bool used = it != edits_.end() && !it->second.gone;
+        bool used = (it != edits_.end() && !it->second.gone) || waits_.waiting(m3u_fold(source));
         if (shown)
             for (const Playlist& p : shown->lists)
                 used = used || m3u_fold(p.source) == m3u_fold(source) || m3u_fold(p.name) == m3u_fold(nm);
@@ -167,7 +326,7 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
         save(edits_[m3u_fold(source)] = std::move(e));
         return added;
     }
-    return -1;
+    return -2;
 }
 
 bool PlaylistEdits::remove_row(const std::string& source, size_t row, uint32_t track)
@@ -202,10 +361,33 @@ bool PlaylistEdits::drop(const std::string& source)
     rev_++;
     if (persist_) {
         std::string file = root_ + "/" + e.d.list.source;
-        persist_->remove(file, dir_of(file));
-        persist_->remove(file + ".tmp", dir_of(file));
+        auto rec = std::make_shared<ListWait::Errno>();
+        uint64_t seq = persist_->call(file, [rec, file] {
+            int err = 0;
+            for (const std::string& f : {file + ".tmp", file})
+                if (!err && ::unlink(f.c_str()) != 0 && errno != ENOENT)
+                    err = errno;
+            if (!err)
+                fsync_dir(dir_of(file));
+            std::lock_guard<std::mutex> l(rec->mu);
+            rec->err = err;
+        }, {});
+        waits_.add(seq, m3u_fold(e.d.list.source), rec);
     }
     return true;
+}
+
+void PlaylistEdits::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
+{
+    for (const std::string& key : waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest)) {
+        auto it = edits_.find(key);
+        if (it == edits_.end())
+            continue;
+        fprintf(stderr, "funeos: playlist write failed, reread from the card\n");
+        if (!fill(it->second))
+            edits_.erase(it);
+        rev_++;
+    }
 }
 
 }

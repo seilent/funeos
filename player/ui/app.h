@@ -93,6 +93,7 @@ struct WordPath {
 bool card_rel(const std::string& rel);
 
 enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path };
+enum class ListEdit : uint8_t { Ok, Card, ReadOnly, FavsUnreadable, Unreadable, TooBig, NoSongs, Failed, Gone, End };
 
 struct StackEntry {
     PageId id = PageId::Hub;
@@ -460,6 +461,11 @@ public:
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
     void link_queue_served(uint32_t from, uint32_t to);
     LinkResult link_action(const LinkCommand& c, int64_t now);
+    bool link_at_rest() const;
+    void link_lists_current(int64_t now);
+    LinkResult link_favs_ready();
+    LinkResult link_list_edit(LinkListEdit& e, int64_t now);
+    uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row) const;
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
@@ -2058,7 +2064,15 @@ private:
     bool card_writable(int64_t now);
     void open_picker(int64_t now);
     void open_info(int64_t now);
+    static std::vector<std::string> info_text(const Snapshot& lib, uint32_t track, int& path_row);
     std::vector<std::string> info_lines(const Snapshot& lib, uint32_t track, int& path_row);
+    void list_stamp();
+    ListEdit list_check(const std::string& src);
+    ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
+                      int& added);
+    ListEdit list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to);
+    ListEdit list_drop(const std::string& src);
+    bool list_refused(ListEdit w, const std::string& name, int64_t now);
     void run_pick(int i, int64_t now);
     void run_entry_verb(const std::string& verb, int64_t now);
     void eq_changed(int64_t now);

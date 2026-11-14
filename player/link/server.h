@@ -34,6 +34,7 @@ constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kScrobPhoneGraceMs = 120000;
 constexpr int64_t kLinkPageWaitMs = 5000;
 constexpr size_t kQpPinMax = 4096;
+constexpr size_t kLinkInfoLineMax = 4096;
 
 class App;
 class ArtService;
@@ -108,6 +109,16 @@ struct LinkResult {
     const char* text = nullptr;
 
     explicit LinkResult(uint8_t c = 0, const char* t = nullptr) : code(c), text(t) {}
+};
+
+struct LinkListEdit {
+    uint8_t op = 0;
+    std::string source;
+    bool favorites = false;
+    std::vector<uint32_t> tracks;
+    uint32_t row = 0, track = 0, added = 0, to = 0;
+    int step = 0;
+    std::string name, made;
 };
 
 struct LinkQueueItem {

@@ -7881,6 +7881,8 @@ void App::toggle_favorite(int64_t now)
         favs_->retry();
         return;
     }
+    if (!storage_ && (!sys_ || sys_->mounted()))
+        list_stamp();
     if (storage_ || (sys_ && !sys_->mounted()) || !favs_->toggle(t, on)) {
         toast_.show(now, kCardUnavailable, "");
         return;
@@ -8637,11 +8639,8 @@ void App::dialog_accept(int64_t now)
         if (card_writable(now) && !eqs_.read_backup(backup_pick_))
             toast_.show(now, kCardUnavailable, "");
     } else if (item == "delete playlist") {
-        if (card_writable(now) && pled_.drop(sheet_.source)) {
-            if (player_)
-                player_->clear_origin(sheet_.source);
+        if (!list_refused(list_drop(sheet_.source), "", now))
             show_lists(now);
-        }
     } else if (item == "delete song") {
         delete_song(now);
     } else if (item == "delete album" && dialog_ == DialogKind::DeleteAlbum) {
@@ -15462,7 +15461,7 @@ bool App::card_writable(int64_t now)
     return false;
 }
 
-std::vector<std::string> App::info_lines(const Snapshot& lib, uint32_t track, int& path_row)
+std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int& path_row)
 {
     std::string path;
     std::vector<std::string> lines = track_info(lib, track, path);
@@ -15474,11 +15473,21 @@ std::vector<std::string> App::info_lines(const Snapshot& lib, uint32_t track, in
         slash = std::min(path.find('/', at), path.size());
         shown += (shown.empty() ? "" : " / ") + path.substr(at, slash - at);
     }
+    path_row = (int)lines.size();
+    lines.push_back(shown);
+    return lines;
+}
+
+std::vector<std::string> App::info_lines(const Snapshot& lib, uint32_t track, int& path_row)
+{
+    std::vector<std::string> lines = info_text(lib, track, path_row);
+    if (path_row < 0)
+        return lines;
     TextStyle is = sz().dialogItem.style();
     is.tcase = Case::Mixed;
-    path_row = (int)lines.size();
-    lines.push_back(fit_path(shown, to64(canvas_w() - tok::edge) - to64(tok::edge), "...",
-                             [&](const std::string& x) { return fonts_.width64(is, x.c_str()); }));
+    std::string& shown = lines[(size_t)path_row];
+    shown = fit_path(shown, to64(canvas_w() - tok::edge) - to64(tok::edge), "...",
+                     [&](const std::string& x) { return fonts_.width64(is, x.c_str()); });
     return lines;
 }
 
@@ -15521,63 +15530,127 @@ void App::open_picker(int64_t now)
     motion_begin(now);
 }
 
+void App::list_stamp()
+{
+    std::string id = sys_ ? sys_->card_id() : "";
+    uint32_t gen = card_gen_ ? card_gen_() : 0;
+    pled_.set_card(id, gen);
+    if (favs_)
+        favs_->set_card(id, gen);
+}
+
+ListEdit App::list_check(const std::string& src)
+{
+    if (!card_ok() || (persist_ && persist_->holding()))
+        return ListEdit::Card;
+    errno = 0;
+    int w = root_access_ ? root_access_(root_.c_str(), W_OK) : ::access(root_.c_str(), W_OK);
+    if (w != 0 && errno == EROFS)
+        return ListEdit::ReadOnly;
+    list_stamp();
+    if (favs_ && src == favs_->list().source) {
+        if (favs_->failed()) {
+            favs_->retry();
+            return ListEdit::FavsUnreadable;
+        }
+        if (!favs_->ready())
+            return ListEdit::Card;
+    } else if (!src.empty() && !pled_.open(src)) {
+        return ListEdit::Unreadable;
+    }
+    return ListEdit::Ok;
+}
+
+ListEdit App::list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
+                       int& added)
+{
+    added = 0;
+    ListEdit w = list_check(src);
+    if (w != ListEdit::Ok)
+        return w;
+    if (src.empty()) {
+        if (cap && pled_.add_bytes("", tracks) > cap)
+            return ListEdit::TooBig;
+        added = pled_.create(shown_lists_.get(), tracks, name);
+        return added == -1 ? ListEdit::NoSongs : added < 0 ? ListEdit::Failed : ListEdit::Ok;
+    }
+    if (favs_ && src == favs_->list().source) {
+        if (cap && favs_->bytes() + favs_->add_bytes(tracks) > cap)
+            return ListEdit::TooBig;
+        return favs_->add(tracks, added) ? ListEdit::Ok : ListEdit::Card;
+    }
+    if (cap && pled_.bytes(src) + pled_.add_bytes(src, tracks) > cap)
+        return ListEdit::TooBig;
+    added = pled_.add(src, tracks);
+    return added < 0 ? ListEdit::Failed : ListEdit::Ok;
+}
+
+ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to)
+{
+    ListEdit w = list_check(src);
+    if (w != ListEdit::Ok)
+        return w;
+    bool fav = favs_ && src == favs_->list().source;
+    if (exact) {
+        const Playlist* l = fav ? &favs_->list() : pled_.list(src);
+        if (!l || row >= l->tracks.size() || l->tracks[row] != track)
+            return ListEdit::Gone;
+        if ((d < 0 && row == 0) || (d > 0 && row + 1 >= l->tracks.size()))
+            return ListEdit::End;
+    }
+    to = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(src, row, track, d))
+           : ((fav ? favs_->remove_row(row, track) : pled_.remove_row(src, row, track)) ? 0 : -1);
+    return to < 0 ? ListEdit::Failed : ListEdit::Ok;
+}
+
+ListEdit App::list_drop(const std::string& src)
+{
+    ListEdit w = list_check("");
+    if (w != ListEdit::Ok)
+        return w;
+    if (!pled_.drop(src))
+        return ListEdit::Failed;
+    if (player_)
+        player_->clear_origin(src);
+    return ListEdit::Ok;
+}
+
+bool App::list_refused(ListEdit w, const std::string& name, int64_t now)
+{
+    if (w == ListEdit::Card)
+        toast_.show(now, kCardUnavailable, "");
+    else if (w == ListEdit::ReadOnly)
+        toast_.show(now, "card read only", "check it on a computer");
+    else if (w == ListEdit::FavsUnreadable)
+        toast_.show(now, kFavsUnreadable, "");
+    else if (w == ListEdit::Unreadable)
+        toast_.show(now, "playlist not readable", name);
+    return w != ListEdit::Ok;
+}
+
 void App::run_pick(int i, int64_t now)
 {
     snapshot_page(now, false, true);
-    if (i < 0 || i >= (int)pick_sources_.size() || sheet_.tracks.empty() || !card_writable(now))
+    if (i < 0 || i >= (int)pick_sources_.size() || sheet_.tracks.empty())
         return;
     std::vector<uint32_t> tracks = sheet_.tracks;
     if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < tracks.size())
         tracks = {tracks[sheet_.start]};
-    const std::string& src = pick_sources_[(size_t)i];
     std::string name = sheet_verbs_[(size_t)i];
     int n = 0;
-    if (src.empty()) {
-        if (pled_.create(shown_lists_.get(), tracks, name) < 0)
-            return;
-    } else if (favs_ && src == favs_->list().source) {
-        if (favs_->failed()) {
-            toast_.show(now, kFavsUnreadable, "");
-            favs_->retry();
-            return;
-        }
-        if (!favs_->add(tracks, n)) {
-            toast_.show(now, kCardUnavailable, "");
-            return;
-        }
-    } else if (!pled_.open(src)) {
-        toast_.show(now, "playlist not readable", name);
+    if (list_refused(list_add(pick_sources_[(size_t)i], tracks, 0, name, n), name, now))
         return;
-    } else if (pled_.add(src, tracks) < 0) {
-        return;
-    }
     show_lists(now);
     toast_.show(now, "added to " + name, sheet_.title);
 }
 
 void App::run_entry_verb(const std::string& verb, int64_t now)
 {
-    if (!card_writable(now))
-        return;
-    bool fav = favs_ && sheet_.source == favs_->list().source;
     int d = verb == "move up" ? -1 : verb == "move down" ? 1 : 0;
     if (verb != "remove" && !d)
         return;
-    if (fav && !favs_->ready()) {
-        toast_.show(now, favs_->failed() ? kFavsUnreadable : kCardUnavailable, "");
-        if (favs_->failed())
-            favs_->retry();
-        return;
-    }
-    if (!fav && !pled_.open(sheet_.source)) {
-        toast_.show(now, "playlist not readable", list_page_.name());
-        return;
-    }
-    size_t row = sheet_.slot;
-    uint32_t track = sheet_.index;
-    long to = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(sheet_.source, row, track, d))
-                : ((fav ? favs_->remove_row(row, track) : pled_.remove_row(sheet_.source, row, track)) ? 0 : -1);
-    if (to < 0)
+    long to = 0;
+    if (list_refused(list_row(sheet_.source, sheet_.slot, sheet_.index, d, false, to), list_page_.name(), now))
         return;
     show_lists(now);
     ListView& l = list_page_.pane();
@@ -19509,6 +19582,14 @@ void App::tick_at(int64_t now)
         eqs_.settle();
         eq_changed(now);
     }
+    if (pled_.pending() || (favs_ && favs_->pending())) {
+        std::string card = sys_ ? sys_->card_id() : "";
+        uint32_t gen = card_gen_ ? card_gen_() : 0;
+        bool hold = persist_ && persist_->holding(), rest = link_at_rest();
+        pled_.poll(card, gen, hold, rest, card_ok());
+        if (favs_)
+            favs_->poll(card, gen, hold, rest, card_ok());
+    }
     EqBackupRead backup;
     if (eqs_.take_backup(backup))
         apply_backup(backup, now);
@@ -19884,7 +19965,8 @@ int64_t App::wake_step() const
     take(eqs_.due());
     take(rescan_at_);
     take(lyr_save_at_);
-    if (!del_batches_.empty())
+    bool drain = card_ok() && !(persist_ && persist_->holding());
+    if (!del_batches_.empty() || pled_.wake(drain) || (favs_ && favs_->wake(drain)))
         take(now_ + 50);
     if (bind_asked_)
         take(bind_until_);
@@ -21954,6 +22036,12 @@ void App::wake(int64_t now)
             snapshot_page(now, false, false);
     }
     log_info("funeos: screen on at %lld\n", (long long)now);
+}
+
+bool App::link_at_rest() const
+{
+    return (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np) && !move_.live() && !pan_moving_ &&
+           presses_rest(now_) && !overlay_moving() && var_at_ < 0 && !np_.touching();
 }
 
 bool App::animating(bool pan) const

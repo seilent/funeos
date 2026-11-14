@@ -6,6 +6,7 @@
 
 #include "../lib/m3u.h"
 #include "../lib/playlists.h"
+#include "pledit.h"
 
 namespace fd {
 
@@ -15,7 +16,11 @@ class Persist;
 class Favorites {
 public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
-    void attach_card(const std::string& dir) { data_ = dir; }
+    void attach_card(const std::string& dir)
+    {
+        data_ = dir;
+        waits_.clear();
+    }
     std::string file() const { return root_ + "/" + kFavoritesFile; }
     void reread(ArtService* art);
     void retry() { reread(art_); }
@@ -32,11 +37,18 @@ public:
     long move_row(size_t row, uint32_t track, int d);
     const Playlist& list() const { return d_.list; }
     uint32_t rev() const { return rev_; }
+    size_t bytes() const { return m3u_size(d_.doc); }
+    size_t add_bytes(const std::vector<uint32_t>& tracks) const;
+    void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
+    void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
+    bool pending() const { return waits_.pending(); }
+    bool wake(bool drain) const { return waits_.wake(drain); }
+    ListWaits& waits() { return waits_; }
 
 private:
     void resolve();
     void index();
-    void save();
+    uint64_t save();
 
     Persist* persist_ = nullptr;
     ArtService* art_ = nullptr;
@@ -44,6 +56,7 @@ private:
     std::shared_ptr<const Snapshot> snap_;
     ListDoc d_;
     std::vector<uint32_t> sorted_;
+    ListWaits waits_;
     bool ready_ = false, failed_ = false, adopted_ = false;
     int waiting_ = 0;
     uint32_t rev_ = 1;

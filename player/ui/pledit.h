@@ -1,7 +1,10 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -10,6 +13,43 @@
 namespace fd {
 
 class Persist;
+
+constexpr size_t kListReadMax = 1048576;
+
+size_t m3u_size(const M3u& m);
+size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
+
+struct ListWait {
+    struct Errno {
+        std::mutex mu;
+        int err = 0;
+    };
+    uint64_t seq = 0;
+    std::string source, card;
+    uint32_t gen = 0;
+    bool carded = false;
+    std::shared_ptr<Errno> drop;
+};
+
+class ListWaits {
+public:
+    void set_card(const std::string& id, uint32_t gen);
+    void clear();
+    void add(uint64_t seq, const std::string& source, std::shared_ptr<ListWait::Errno> drop = nullptr);
+    std::vector<std::string> poll(Persist* p, const std::string& card, uint32_t gen, bool holding, bool ready);
+    bool pending() const { return !waits_.empty() || !failed_.empty(); }
+    bool wake(bool drain) const { return !waits_.empty() || (drain && !failed_.empty()); }
+    bool waiting(const std::string& source) const;
+    void set_hook(std::function<void()> f) { hook_ = std::move(f); }
+
+private:
+    std::vector<ListWait> waits_;
+    std::function<void()> hook_;
+    std::set<std::string> failed_;
+    std::string card_;
+    uint32_t gen_ = 0;
+    bool carded_ = false;
+};
 
 class PlaylistEdits {
 public:
@@ -20,11 +60,19 @@ public:
     uint32_t rev() const { return rev_; }
     std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned) const;
     bool open(const std::string& source) { return load(source) != nullptr; }
+    const Playlist* list(const std::string& source);
+    size_t bytes(const std::string& source);
+    size_t add_bytes(const std::string& source, const std::vector<uint32_t>& tracks);
     int add(const std::string& source, const std::vector<uint32_t>& tracks);
     int create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name);
     bool remove_row(const std::string& source, size_t row, uint32_t track);
     long move_row(const std::string& source, size_t row, uint32_t track, int d);
     bool drop(const std::string& source);
+    void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
+    void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
+    bool pending() const { return waits_.pending(); }
+    bool wake(bool drain) const { return waits_.wake(drain); }
+    ListWaits& waits() { return waits_; }
 
 private:
     struct Edit {
@@ -34,12 +82,13 @@ private:
     void init(Edit& e, const std::string& source) const;
     Edit* load(const std::string& source);
     bool fill(Edit& e);
-    void save(Edit& e);
+    uint64_t save(Edit& e);
 
     Persist* persist_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
     std::map<std::string, Edit> edits_;
+    ListWaits waits_;
     uint32_t rev_ = 1;
 };
 

@@ -461,6 +461,95 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
     return true;
 }
 
+void App::link_lists_current(int64_t now)
+{
+    if (pled_.rev() != pled_rev_)
+        show_lists(now);
+}
+
+LinkResult App::link_favs_ready()
+{
+    if (favs_ && favs_->failed()) {
+        favs_->retry();
+        return LinkResult(proto::err::busy, kFavsUnreadable);
+    }
+    if (!favs_ || !favs_->ready())
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    return LinkResult();
+}
+
+LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
+{
+    namespace op = proto::val::PL_OP;
+    now = step_time(now);
+    idle_from_ = std::max(idle_from_, now);
+    if (e.favorites && !favs_)
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    std::string src = e.favorites && favs_ ? favs_->list().source : e.source;
+    const Playlist* shown = e.favorites ? nullptr : shown_list(src);
+    e.name = e.favorites ? std::string(favs_ ? favs_->list().name : "") : shown ? shown->name : std::string();
+    ListEdit w = ListEdit::Failed;
+    int added = 0;
+    long to = 0;
+    if (e.op == op::add || e.op == op::create)
+        w = list_add(e.op == op::create ? std::string() : src, e.tracks, kListReadMax, e.name, added);
+    else if (e.op == op::remove || e.op == op::move)
+        w = list_row(src, e.row, e.track, e.op == op::move ? e.step : 0, true, to);
+    else if (e.op == op::drop)
+        w = list_drop(src);
+    if (pled_.rev() != pled_rev_)
+        show_lists(now);
+    if (w == ListEdit::Ok && e.op == op::create && shown_lists_)
+        for (const Playlist& l : shown_lists_->lists)
+            if (l.name == e.name)
+                e.made = l.source;
+    e.added = (uint32_t)std::max(added, 0);
+    e.to = (uint32_t)std::max(to, 0l);
+    switch (w) {
+    case ListEdit::Ok:
+        return LinkResult();
+    case ListEdit::Card:
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    case ListEdit::ReadOnly:
+        return LinkResult(proto::err::readOnly, "card read only");
+    case ListEdit::FavsUnreadable:
+        return LinkResult(proto::err::busy, kFavsUnreadable);
+    case ListEdit::Unreadable:
+        return LinkResult(proto::err::busy, "playlist not readable");
+    case ListEdit::TooBig:
+        return LinkResult(proto::err::tooBig);
+    case ListEdit::NoSongs:
+    case ListEdit::End:
+        return LinkResult(proto::err::badValue);
+    case ListEdit::Gone:
+        return LinkResult(proto::err::staleRev);
+    case ListEdit::Failed:
+        break;
+    }
+    return LinkResult(proto::err::busy);
+}
+
+uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row) const
+{
+    std::shared_ptr<const Snapshot> s = link_library();
+    if (!s)
+        return proto::err::noLibrary;
+    uint32_t t = link_tracks(*s, {id})[0];
+    if (t == kNone)
+        return proto::err::staleRev;
+    int row = -1;
+    lines = info_text(*s, t, row);
+    for (std::string& l : lines)
+        if (l.size() > kLinkInfoLineMax) {
+            size_t n = kLinkInfoLineMax;
+            while (n > 0 && ((unsigned char)l[n] & 0xC0) == 0x80)
+                n--;
+            l.resize(n);
+        }
+    path_row = row < 0 ? UINT32_MAX : (uint32_t)row;
+    return 0;
+}
+
 LinkResult App::link_action(const LinkCommand& c, int64_t now)
 {
     now = step_time(now);
@@ -508,6 +597,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
             return LinkResult{proto::err::busy, kFavsUnreadable};
         }
         bool on = false;
+        list_stamp();
         if (!favs_->toggle(t, on))
             return LinkResult{proto::err::busy, kCardUnavailable};
         if (t == np_.shown_track())

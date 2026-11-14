@@ -31,7 +31,7 @@ void Favorites::reread(ArtService* art)
         return;
     }
     std::vector<uint8_t> raw;
-    loaded(read_or_tmp(file(), raw, 1u << 20), raw, leftovers(file()));
+    loaded(read_or_tmp(file(), raw, kListReadMax), raw, leftovers(file()));
 }
 
 void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned left)
@@ -61,10 +61,26 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     resolve();
 }
 
-void Favorites::save()
+uint64_t Favorites::save()
 {
-    if (persist_)
-        persist_->write(file(), m3u_bytes(d_.doc), adopted_ ? file() + ".new" : "");
+    if (!persist_)
+        return 0;
+    uint64_t seq = persist_->write(file(), m3u_bytes(d_.doc), adopted_ ? file() + ".new" : "");
+    waits_.add(seq, kFavoritesFile);
+    return seq;
+}
+
+size_t Favorites::add_bytes(const std::vector<uint32_t>& tracks) const
+{
+    return snap_ ? list_add_bytes(d_, *snap_, tracks, true, true) : 0;
+}
+
+void Favorites::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
+{
+    if (waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest).empty())
+        return;
+    fprintf(stderr, "funeos: favorites write failed, reread from the card\n");
+    retry();
 }
 
 void Favorites::set_library(std::shared_ptr<const Snapshot> s)

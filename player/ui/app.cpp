@@ -37976,7 +37976,7 @@ bool App::phone_key(const Event& e)
         if (!rx)
             return keys;
         if (!off_)
-            toast_.show(now_, phone_.connected ? phone_.name : "bluetooth", "connect from your phone");
+            toast_.show(now_, phone_.connected ? phone_.name : "bluetooth", "connect from your device");
         return true;
     }
     if (bt_.switching) {
@@ -38418,13 +38418,13 @@ void App::bt_event(const BtEvent& e, int64_t now)
     const BtDevice* d = bt_device(bt_, e.path);
     std::string name = d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path);
     if (e.type == BtEvent::PhoneWaits)
-        toast_.show(now, name, "connect from your phone");
+        toast_.show(now, name, "connect from your device");
     else if (e.type == BtEvent::CodeNeeded)
         toast_.show(now, name, "use pair phone app");
     else if (e.type == BtEvent::PickAgain)
         toast_.show(now, name, e.value + " still playing");
     else
-        toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
+        toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the transmitter pivot" : "use the receiver pivot");
 }
 
 void App::pair_link(int64_t now)

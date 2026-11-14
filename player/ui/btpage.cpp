@@ -71,9 +71,9 @@ bool BtPage::Rows::find(uint64_t k, int& row, int& col) const
 void BtPage::start()
 {
     if (board::kHosted)
-        chrome_.measure(fonts_, "bluetooth", {"headphones"});
+        chrome_.measure(fonts_, "bluetooth", {"transmitter"});
     else
-        chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq", "settings"});
+        chrome_.measure(fonts_, "bluetooth", {"receiver", "pairing", "transmitter", "eq", "settings"});
     list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
     phones_list_.attach(&phones_, sz().rowHeight, phones_top(), content_bottom());
@@ -683,7 +683,7 @@ std::string BtPage::hint() const
         return "bluetooth unavailable";
     std::string h;
     if (m_.window == BtWindow::Receiver)
-        h = "pair from your phone or headphones, tap bluetooth to stop. ";
+        h = "pair from your device, tap bluetooth to stop. ";
     else if (!bond_pending())
         h = "tap the ring to make this device discoverable. ";
     return h + (m_.companion ? "pair the phone app from settings > system"
@@ -707,7 +707,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     fx na = phone_focus_ == 0 ? role::npArtist.alpha : tok::type_listPrimary_alphaDim;
     bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase), alpha256(na), clip);
     if (name_.empty() && phones_.v.empty() && !phone_.active && !down_ && !starting() && !m_.switching)
-        ok = text(c, role::quickplayHint.style(), "no phones", to64(tok::hubEdge),
+        ok = text(c, role::quickplayHint.style(), "no devices", to64(tok::hubEdge),
                   px(tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), clip) && ok;
     ok = text(c, sz().listCount.style(), state_, to64(tok::hubEdge), px(state_base()),
               alpha256(sz().listCount.alpha), Rect{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}) && ok;

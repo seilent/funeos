@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "18"},
+    {"minor", "19"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -153,8 +153,9 @@ inline constexpr Code kFeatures[] = {
     {"libDelete", 41},
     {"cardLog", 42},
     {"scrobWifi", 43},
+    {"quickplay", 44},
 };
-inline constexpr int kFeatureCount = 40;
+inline constexpr int kFeatureCount = 41;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -266,8 +267,15 @@ inline constexpr EnumValue kEnums[] = {
     {"APP_RESULT", 3, "updatePending"},
     {"SCROB_SERVICE", 1, "lastfm"},
     {"SCROB_SERVICE", 2, "listenbrainz"},
+    {"QP_SECTION", 0, "pins"},
+    {"QP_SECTION", 1, "history"},
+    {"QP_SECTION", 2, "newAlbums"},
+    {"QP_KIND", 0, "song"},
+    {"QP_KIND", 1, "album"},
+    {"QP_KIND", 2, "artist"},
+    {"QP_KIND", 3, "service"},
 };
-inline constexpr int kEnumCount = 109;
+inline constexpr int kEnumCount = 116;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -329,8 +337,10 @@ inline constexpr Msg kMsgs[] = {
     {"LIB_DELETE", 0x50, "app", "req"},
     {"BIND_ASK", 0x51, "app", "req"},
     {"SCROB_AUTH", 0x52, "app", "req"},
+    {"QP_GET", 0x53, "app", "req"},
+    {"QP_PIN", 0x54, "app", "req"},
 };
-inline constexpr int kMsgCount = 59;
+inline constexpr int kMsgCount = 61;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -420,6 +430,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 53, "cardLogSeq", "u32", Kind::U32, false},
     {"STATE", 54, "scrobAuthRev", "u32", Kind::U32, false},
     {"STATE", 55, "scrobRefused", "u8", Kind::U8, false},
+    {"STATE", 56, "qpRev", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -498,6 +509,8 @@ inline constexpr Tag kTags[] = {
     {"PLAY", 6, "track", "u64", Kind::U64, true},
     {"PLAY", 7, "snapRev", "u32", Kind::U32, false},
     {"PLAY", 8, "phoneList", "u32", Kind::U32, false},
+    {"PLAY", 9, "service", "str", Kind::Str, false},
+    {"PLAY", 10, "serviceKey", "u64", Kind::U64, false},
     {"QUEUE_OP", 1, "cmd", "QUEUE_CMD", Kind::Enum, false},
     {"QUEUE_OP", 2, "rev", "u32", Kind::U32, false},
     {"QUEUE_OP", 3, "offset", "u32", Kind::U32, false},
@@ -709,6 +722,22 @@ inline constexpr Tag kTags[] = {
     {"SCROB_AUTH", 2, "enabled", "u8", Kind::U8, false},
     {"SCROB_AUTH", 3, "auth", "ScrobAuth", Kind::Rec, true},
     {"SCROB_AUTH", 4, "bindToken", "bytes", Kind::Bytes, false},
+    {"QP_GET", 1, "offset", "u32", Kind::U32, false},
+    {"QP_GET", 2, "count", "u32", Kind::U32, false},
+    {"QP_GET", 3, "rev", "u32", Kind::U32, false},
+    {"QP_GET.reply", 1, "rev", "u32", Kind::U32, false},
+    {"QP_GET.reply", 2, "snapRev", "u32", Kind::U32, false},
+    {"QP_GET.reply", 3, "offset", "u32", Kind::U32, false},
+    {"QP_GET.reply", 4, "total", "u32", Kind::U32, false},
+    {"QP_GET.reply", 5, "more", "bool", Kind::Bool, false},
+    {"QP_GET.reply", 6, "item", "QpItem", Kind::Rec, true},
+    {"QP_GET.reply", 7, "waiting", "bool", Kind::Bool, false},
+    {"QP_GET.reply", 8, "counts", "u32", Kind::U32, true},
+    {"QP_PIN", 1, "kind", "QP_KIND", Kind::Enum, false},
+    {"QP_PIN", 2, "key", "str", Kind::Str, false},
+    {"QP_PIN", 3, "on", "bool", Kind::Bool, false},
+    {"QP_PIN", 4, "snapRev", "u32", Kind::U32, false},
+    {"QP_PIN.reply", 1, "rev", "u32", Kind::U32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -817,13 +846,22 @@ inline constexpr Tag kTags[] = {
     {"ScrobDone", 3, "artist", "str", Kind::Str, false},
     {"ScrobDone", 4, "title", "str", Kind::Str, false},
     {"ScrobDone", 5, "sentTo", "u8", Kind::U8, false},
+    {"QpItem", 1, "section", "QP_SECTION", Kind::Enum, false},
+    {"QpItem", 2, "kind", "QP_KIND", Kind::Enum, false},
+    {"QpItem", 3, "name", "str", Kind::Str, false},
+    {"QpItem", 4, "key", "str", Kind::Str, false},
+    {"QpItem", 5, "first", "u64", Kind::U64, false},
+    {"QpItem", 6, "count", "u32", Kind::U32, false},
+    {"QpItem", 7, "artist", "str", Kind::Str, false},
+    {"QpItem", 8, "service", "str", Kind::Str, false},
+    {"QpItem", 9, "serviceKey", "u64", Kind::U64, false},
 };
-inline constexpr int kTagCount = 484;
+inline constexpr int kTagCount = 512;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 18;
+inline constexpr int64_t minor = 19;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -930,6 +968,7 @@ inline constexpr int libNext = 40;
 inline constexpr int libDelete = 41;
 inline constexpr int cardLog = 42;
 inline constexpr int scrobWifi = 43;
+inline constexpr int quickplay = 44;
 }
 
 namespace msg {
@@ -992,6 +1031,8 @@ inline constexpr uint8_t APP_STATE = 0x4f;
 inline constexpr uint8_t LIB_DELETE = 0x50;
 inline constexpr uint8_t BIND_ASK = 0x51;
 inline constexpr uint8_t SCROB_AUTH = 0x52;
+inline constexpr uint8_t QP_GET = 0x53;
+inline constexpr uint8_t QP_PIN = 0x54;
 }
 
 namespace val {
@@ -1156,6 +1197,17 @@ namespace SCROB_SERVICE {
 inline constexpr uint8_t lastfm = 1;
 inline constexpr uint8_t listenbrainz = 2;
 }
+namespace QP_SECTION {
+inline constexpr uint8_t pins = 0;
+inline constexpr uint8_t history = 1;
+inline constexpr uint8_t newAlbums = 2;
+}
+namespace QP_KIND {
+inline constexpr uint8_t song = 0;
+inline constexpr uint8_t album = 1;
+inline constexpr uint8_t artist = 2;
+inline constexpr uint8_t service = 3;
+}
 }
 
 namespace tag {
@@ -1253,6 +1305,7 @@ inline constexpr uint8_t serviceKey = 52;
 inline constexpr uint8_t cardLogSeq = 53;
 inline constexpr uint8_t scrobAuthRev = 54;
 inline constexpr uint8_t scrobRefused = 55;
+inline constexpr uint8_t qpRev = 56;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1359,6 +1412,8 @@ inline constexpr uint8_t shuffle = 5;
 inline constexpr uint8_t track = 6;
 inline constexpr uint8_t snapRev = 7;
 inline constexpr uint8_t phoneList = 8;
+inline constexpr uint8_t service = 9;
+inline constexpr uint8_t serviceKey = 10;
 }
 namespace QUEUE_OP {
 inline constexpr uint8_t cmd = 1;
@@ -1695,6 +1750,30 @@ inline constexpr uint8_t enabled = 2;
 inline constexpr uint8_t auth = 3;
 inline constexpr uint8_t bindToken = 4;
 }
+namespace QP_GET {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t count = 2;
+inline constexpr uint8_t rev = 3;
+}
+namespace QP_GET_reply {
+inline constexpr uint8_t rev = 1;
+inline constexpr uint8_t snapRev = 2;
+inline constexpr uint8_t offset = 3;
+inline constexpr uint8_t total = 4;
+inline constexpr uint8_t more = 5;
+inline constexpr uint8_t item = 6;
+inline constexpr uint8_t waiting = 7;
+inline constexpr uint8_t counts = 8;
+}
+namespace QP_PIN {
+inline constexpr uint8_t kind = 1;
+inline constexpr uint8_t key = 2;
+inline constexpr uint8_t on = 3;
+inline constexpr uint8_t snapRev = 4;
+}
+namespace QP_PIN_reply {
+inline constexpr uint8_t rev = 1;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1838,6 +1917,17 @@ inline constexpr uint8_t startS = 2;
 inline constexpr uint8_t artist = 3;
 inline constexpr uint8_t title = 4;
 inline constexpr uint8_t sentTo = 5;
+}
+namespace QpItem {
+inline constexpr uint8_t section = 1;
+inline constexpr uint8_t kind = 2;
+inline constexpr uint8_t name = 3;
+inline constexpr uint8_t key = 4;
+inline constexpr uint8_t first = 5;
+inline constexpr uint8_t count = 6;
+inline constexpr uint8_t artist = 7;
+inline constexpr uint8_t service = 8;
+inline constexpr uint8_t serviceKey = 9;
 }
 }
 

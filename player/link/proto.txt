@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 18
+const minor 19
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -103,6 +103,7 @@ feature libNext 40
 feature libDelete 41
 feature cardLog 42
 feature scrobWifi 43
+feature quickplay 44
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -212,6 +213,13 @@ enum APP_RESULT 2 refused
 enum APP_RESULT 3 updatePending
 enum SCROB_SERVICE 1 lastfm
 enum SCROB_SERVICE 2 listenbrainz
+enum QP_SECTION 0 pins
+enum QP_SECTION 1 history
+enum QP_SECTION 2 newAlbums
+enum QP_KIND 0 song
+enum QP_KIND 1 album
+enum QP_KIND 2 artist
+enum QP_KIND 3 service
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -303,6 +311,7 @@ tag STATE 52 serviceKey u64 one
 tag STATE 53 cardLogSeq u32 one
 tag STATE 54 scrobAuthRev u32 one
 tag STATE 55 scrobRefused u8 one
+tag STATE 56 qpRev u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -393,6 +402,8 @@ tag PLAY 5 shuffle bool one
 tag PLAY 6 track u64 list
 tag PLAY 7 snapRev u32 one
 tag PLAY 8 phoneList u32 one
+tag PLAY 9 service str one
+tag PLAY 10 serviceKey u64 one
 msg QUEUE_OP 0x26 app req
 tag QUEUE_OP 1 cmd QUEUE_CMD one
 tag QUEUE_OP 2 rev u32 one
@@ -647,6 +658,24 @@ tag SCROB_AUTH 1 rev u32 one
 tag SCROB_AUTH 2 enabled u8 one
 tag SCROB_AUTH 3 auth ScrobAuth list
 tag SCROB_AUTH 4 bindToken bytes one
+msg QP_GET 0x53 app req
+tag QP_GET 1 offset u32 one
+tag QP_GET 2 count u32 one
+tag QP_GET 3 rev u32 one
+tag QP_GET.reply 1 rev u32 one
+tag QP_GET.reply 2 snapRev u32 one
+tag QP_GET.reply 3 offset u32 one
+tag QP_GET.reply 4 total u32 one
+tag QP_GET.reply 5 more bool one
+tag QP_GET.reply 6 item QpItem list
+tag QP_GET.reply 7 waiting bool one
+tag QP_GET.reply 8 counts u32 list
+msg QP_PIN 0x54 app req
+tag QP_PIN 1 kind QP_KIND one
+tag QP_PIN 2 key str one
+tag QP_PIN 3 on bool one
+tag QP_PIN 4 snapRev u32 one
+tag QP_PIN.reply 1 rev u32 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -755,3 +784,12 @@ tag ScrobDone 2 startS i64 one
 tag ScrobDone 3 artist str one
 tag ScrobDone 4 title str one
 tag ScrobDone 5 sentTo u8 one
+tag QpItem 1 section QP_SECTION one
+tag QpItem 2 kind QP_KIND one
+tag QpItem 3 name str one
+tag QpItem 4 key str one
+tag QpItem 5 first u64 one
+tag QpItem 6 count u32 one
+tag QpItem 7 artist str one
+tag QpItem 8 service str one
+tag QpItem 9 serviceKey u64 one

@@ -97,6 +97,9 @@ int group_of(uint8_t type)
         return proto::feature::libDelete;
     case m::SCROB_AUTH:
         return proto::feature::scrobWifi;
+    case m::QP_GET:
+    case m::QP_PIN:
+        return proto::feature::quickplay;
     default:
         return -1;
     }

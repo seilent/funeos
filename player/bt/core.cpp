@@ -230,6 +230,8 @@ bool BtCore::keep(Kept k, const std::string& path)
 {
     if (!source_busy())
         return false;
+    if (k == Kept::Connect)
+        redo_target_.clear();
     kept_ = k;
     kept_path_ = path;
     dirty_ = true;
@@ -1170,6 +1172,7 @@ void BtCore::start(bool safe, int64_t now)
 
 void BtCore::drop_stack(bool lost)
 {
+    redo_target_.clear();
     agent_on_ = false;
     agent_call_ = 0;
     own_pairs_.clear();
@@ -1274,15 +1277,29 @@ void BtCore::fail(BtRow row, int64_t now)
     fails_++;
 }
 
+void BtCore::switch_fail(int64_t now)
+{
+    redo_target_ = sw_.role == BtRole::Headphones ? sw_.target : std::string();
+    sw_ = Switch();
+    m_.switching = m_.role_switch = false;
+    m_.pending = BtWindow::None;
+    fail(BtRow::Bluealsad, now);
+}
+
 void BtCore::redo(int64_t now)
 {
     redo_at_ = -1;
+    std::string t = redo_target_;
+    redo_target_.clear();
     if (suspended_ || gated())
         return;
     restarts_.push_back(now);
     if (row_ == BtRow::Bluealsad) {
+        const BtDevice* d = t.empty() ? nullptr : dev(t);
         if (none_role())
             go_none(now);
+        else if (d && d->paired && !removing_.count(t))
+            begin_switch(m_.role, t, false, now);
         else
             begin_switch(m_.role, "", true, now);
         return;
@@ -2162,10 +2179,7 @@ void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_
     if (!wanted(now))
         return;
     if (rc != 0) {
-        sw_ = Switch();
-        m_.switching = m_.role_switch = false;
-        m_.pending = BtWindow::None;
-        fail(BtRow::Bluealsad, now);
+        switch_fail(now);
         return;
     }
     sw_.deadline = now + kBtSwitchMs;
@@ -2953,6 +2967,7 @@ void BtCore::stack_ready(int64_t now)
 
 void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
 {
+    redo_target_.clear();
     if (hosted_)
         return;
     if ((!ready_ && !sw_.active) || refused("role", r))
@@ -4357,10 +4372,7 @@ void BtCore::tick(int64_t now)
         if (sw_.phase == 4 && now >= sw_.settle_at)
             switch_done(now);
         else if (sw_.deadline && now >= sw_.deadline) {
-            sw_ = Switch();
-            m_.switching = m_.role_switch = false;
-            m_.pending = BtWindow::None;
-            fail(BtRow::Bluealsad, now);
+            switch_fail(now);
             return;
         }
     }

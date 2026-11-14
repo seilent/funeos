@@ -404,6 +404,7 @@ private:
     void fast(bool on, int64_t now);
     void stack_ready(int64_t now);
     void fail(BtRow row, int64_t now);
+    void switch_fail(int64_t now);
     void redo(int64_t now);
     void drop_stack(bool lost = true);
     void open_companion(int64_t now);
@@ -540,7 +541,7 @@ private:
     int64_t want_at_ = -1, fast_until_ = -1, wake_at_ = -1;
     bool entry_ = false, rx_a2dp_ = false;
     bool fast_ = false, fast_ok_ = true;
-    std::string allowed_headset_, search_resume_, phone_held_;
+    std::string allowed_headset_, search_resume_, phone_held_, redo_target_;
     std::function<int64_t(int64_t)> jitter_;
     std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
     bool hosted_ = false, trust_own_ = false, agent_on_ = false, user_ = false;

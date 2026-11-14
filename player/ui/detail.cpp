@@ -1473,14 +1473,15 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     return q;
 }
 
-bool AlbumPage::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown)
+bool AlbumPage::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown, bool rings_off)
 {
-    fx a = rings_.on ? tok::type_listPrimary_alphaDim
-                     : list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-    return draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, focus_shown && !rings_.on);
+    bool rings = rings_.on && !rings_off;
+    fx a = rings ? tok::type_listPrimary_alphaDim
+                 : list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+    return draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, focus_shown && !rings);
 }
 
-bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown)
+bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown, bool rings_off)
 {
     int n = rows_.count();
     if (n == 0)
@@ -1494,7 +1495,7 @@ bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool 
             break;
         if (px64((pos64)(r + 1) * list_.pitch()) <= y0)
             continue;
-        ok = paint_row(c, r, at + top - y0, now, focus_shown) && ok;
+        ok = paint_row(c, r, at + top - y0, now, focus_shown, rings_off) && ok;
     }
     c.set_clip(keep);
     return ok;

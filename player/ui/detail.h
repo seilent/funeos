@@ -513,7 +513,7 @@ public:
     void raster_size(AlbumRaster r, int& w, int& h);
     bool paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring = -1, bool focused = false);
     AlbumQuads quads(int64_t now, bool hide_focus = false, bool covered = false);
-    bool paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown = true);
+    bool paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown = true, bool rings_off = false);
     int fade_rows(int64_t now, int* rows, int cap);
     Thumb album_thumb(int64_t now) { return thumb_step(now); }
     int rows_reach() const;
@@ -576,7 +576,7 @@ private:
     Rect ring_area() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     int lines_top() const;
-    bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown);
+    bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown, bool rings_off = false);
     void fade_focus();
     Act ring_act();
     void draw_art(Canvas& c);

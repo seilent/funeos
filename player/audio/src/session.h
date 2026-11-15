@@ -34,6 +34,10 @@ public:
     void requeue();
     void regain();
     void respeed();
+    void stop_after(uint32_t key);
+    uint32_t stop_key() const { return stop_key_; }
+    bool take_stop() { return std::exchange(stop_hit_, false); }
+    bool stop_hit() const { return stop_hit_; }
     void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
     void set_speed(std::function<uint32_t(uint32_t)> f) { speed_ = std::move(f); }
     void set_tube(std::function<int8_t(uint32_t)> f) { tube_ = std::move(f); }
@@ -74,6 +78,7 @@ private:
     void feed(bool fresh, uint64_t frame, uint32_t rate = 0);
     void top_up();
     void stop_all();
+    void follow_stop(uint32_t slot);
     void guard();
     bool run_stops(uint32_t run, uint32_t key);
     bool live_held() const { return yielded_ || eng_->live_owner() != 0; }
@@ -129,8 +134,8 @@ private:
     mutable uint64_t pos_last_ = 0;
     mutable uint32_t pos_speed_ = kStretchUnity;
     uint32_t cur_speed_ = kStretchUnity;
-    uint32_t stop_count_ = 0;
-    bool stale_started_ = false;
+    uint32_t stop_count_ = 0, stop_key_ = 0;
+    bool stale_started_ = false, stop_hit_ = false;
     uint32_t took_live_ = 0, guards_ = 0, held_cur_ = 0, held_dec_ = 0;
     bool held_old_ = false;
     struct Postpone {

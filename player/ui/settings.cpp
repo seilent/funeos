@@ -392,8 +392,11 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     pv = Pivot::Power;
     if (!host)
         row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
-    std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
-    row(Key::Sleep, "sleep timer", editing_ && edit_key_ == Key::Sleep ? off_or(sleep_draft_, "min") : sv, false);
+    std::string sv = info_.sleep_end         ? "end of track"
+                     : info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left"
+                                            : "off";
+    std::string sd = sleep_draft_ == kSleepEnd ? "end of track" : off_or(sleep_draft_, "min");
+    row(Key::Sleep, "sleep timer", editing_ && edit_key_ == Key::Sleep ? sd : sv, false);
     if (!host)
         row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
     if (!host && board::kSleep && info_.sleep)
@@ -805,7 +808,7 @@ void SettingsPage::begin_edit(int64_t now, Key k)
     size_draft_ = prefs_.size;
     codec_draft_ = active_codec();
     gain_draft_ = prefs_.output_gain;
-    sleep_draft_ = step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
+    sleep_draft_ = info_.sleep_end ? kSleepEnd : step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
     edit_key_ = k == Key::None ? focus_key() : k;
     editing_ = true;
     build(now);
@@ -945,6 +948,8 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
 std::vector<int> SettingsPage::codes(Key k) const
 {
     std::vector<int> c = row_steps(k);
+    if (k == Key::Sleep && info_.end_track)
+        c.insert(c.begin(), kSleepEnd);
     if (!c.empty())
         return c;
     int n = 0;
@@ -1106,7 +1111,7 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::DsdOutput:
         return (int)p.dsd_output;
     case Key::Sleep:
-        return info_.sleep_left;
+        return info_.sleep_end ? kSleepEnd : info_.sleep_left;
     case Key::Companion:
         return p.companion;
     case Key::Streaming:
@@ -1331,6 +1336,8 @@ SettingsPage::Values SettingsPage::values(Key k) const
     Values out;
     std::vector<int> c = codes(k);
     std::vector<std::string> w = row_desc(k == Key::LedLevel ? Key::Led : k, info_.bt_role).words;
+    if (k == Key::Sleep && info_.end_track)
+        w.insert(w.begin(), "END OF TRACK");
     if (k == Key::Accent)
         for (int h : c)
             w.push_back(h == kAccentOff ? "off" : std::to_string(h));
@@ -1450,7 +1457,7 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
         prefs_.size = size_draft_;
     bool codec = k == Key::BtCodec && codec_draft_ != active_codec();
     bool gain = k == Key::Gain && gain_draft_ != prefs_.output_gain;
-    bool sleep = k == Key::Sleep && (sleep_draft_ > 0 || info_.sleep_left > 0);
+    bool sleep = k == Key::Sleep && (sleep_draft_ != 0 || info_.sleep_left > 0 || info_.sleep_end);
     bool picture = k == Key::BootLogo && boot_draft_ == kBootPicture;
     bool playlist = k == Key::PlayThrough && through_draft_ == (int)PlayThrough::Playlist;
     bool jack = k == Key::OutputPriority && !info_.jack_detect && prefs_.output_priority == OutputPriority::Headphones;

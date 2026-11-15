@@ -21,6 +21,8 @@ struct SettingsService {
     bool operator==(const SettingsService& o) const { return id == o.id && name == o.name && value == o.value; }
 };
 
+constexpr int kSleepEnd = -1;
+
 struct SettingsInfo {
     bool usb_offered = false, dock_file = false, card_out = false, updating = false, sys = false;
     bool jack_detect = board::kJackKind != board::JackKind::None;
@@ -33,6 +35,7 @@ struct SettingsInfo {
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, codec_pending = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
     int sleep_left = 0;
+    bool sleep_end = false, end_track = false;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
     bool usb_debug_held = false;
     std::vector<SettingsService> services;
@@ -51,7 +54,8 @@ struct SettingsInfo {
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset &&
                codec_pending == o.codec_pending && nos == o.nos &&
-               full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
+               full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
+               end_track == o.end_track && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy &&
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && services == o.services

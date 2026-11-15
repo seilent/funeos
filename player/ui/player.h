@@ -272,6 +272,10 @@ public:
     uint32_t applied_speed() const;
     bool set_book_speed(uint32_t pct);
     void save_spot() { write_spot(-1, true); }
+    void arm_end(bool on);
+    bool end_armed() const { return eng_ && session_.stop_key() != 0; }
+    uint32_t end_key() const { return eng_ ? session_.stop_key() : 0; }
+    bool take_end() { return eng_ && session_.take_stop(); }
     int64_t duration_ms() const;
     bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
     void shot_output(uint32_t rate, fa::OutFormat format, bool dop = false)
@@ -407,7 +411,7 @@ private:
         std::vector<std::string> origins;
     };
     struct Build {
-        uint32_t gen = 0;
+        uint32_t gen = 0, arm_gen = 0;
         bool valid = false, shuffle = false, hold_art = false;
         fa::Repeat repeat = fa::Repeat::Off;
         int kept = -1;
@@ -521,6 +525,8 @@ private:
     bool idle_restore() const { return idle_key_ && idle_key_ == current_key(); }
     bool spot_ahead() const;
     void skip_to(uint32_t slot, int64_t ms);
+    void drain();
+    void end_clear();
     void save_state();
     uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
@@ -628,7 +634,7 @@ private:
     fa::PlayState frozen_;
     uint32_t kept_rev_ = 0;
     std::vector<Held> adds_;
-    uint32_t gen_ = 0, done_gen_ = 0;
+    uint32_t gen_ = 0, done_gen_ = 0, arm_gen_ = 0;
     Commit done_ = Commit::Dropped;
     bool want_ = false, batch_ = false, adopt_ = false;
     int build_fd_ = -1;

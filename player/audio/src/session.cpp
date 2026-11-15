@@ -16,7 +16,19 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
     entries.push_back(entry(row));
     keys.push_back(q_->key(row));
     last_slot_ = slot;
-    for (uint32_t s : q_->follow(slot, kFeedAhead)) {
+    std::vector<uint32_t> ahead = q_->follow(slot, kFeedAhead);
+    if (stop_key_ && stop_key_ != keys[0]) {
+        size_t n = 0;
+        while (n < ahead.size() && q_->key(q_->row_at(ahead[n])) != stop_key_)
+            n++;
+        if (n < ahead.size())
+            ahead.resize(n + 1);
+        else
+            stop_key_ = keys[0];
+    }
+    if (stop_key_ == keys[0])
+        ahead.clear();
+    for (uint32_t s : ahead) {
         uint32_t r = q_->row_at(s);
         entries.push_back(entry(r, row));
         keys.push_back(q_->key(r));
@@ -46,7 +58,8 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
 
 void Session::top_up()
 {
-    if (status_ == Status::Stopped || q_->empty() || live_held() || post_.on)
+    if (status_ == Status::Stopped || q_->empty() || live_held() || post_.on ||
+        (stop_key_ && last_slot_ < q_->count() && q_->key(q_->row_at(last_slot_)) == stop_key_))
         return;
     uint32_t ahead = eng_->queued_ahead();
     if (ahead >= kFeedAhead / 2)
@@ -60,6 +73,8 @@ void Session::top_up()
         keys.push_back(q_->key(r));
         last_slot_ = s;
         prev = r;
+        if (stop_key_ && keys.back() == stop_key_)
+            break;
     }
     if (!entries.empty()) {
         std::set<uint32_t> ahead;
@@ -98,11 +113,20 @@ bool Session::fed_changed() const
     return false;
 }
 
+void Session::follow_stop(uint32_t slot)
+{
+    if (stop_key_ && slot < q_->count())
+        stop_key_ = q_->key(q_->row_at(slot));
+}
+
 void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate, bool postpone)
 {
     guard();
+    uint32_t was = q_->current_slot();
     if (!q_->select_slot(slot))
         return;
+    if (slot != was)
+        follow_stop(slot);
     ended_ = false;
     if (paused && live_held()) {
         status_ = Status::Paused;
@@ -262,6 +286,7 @@ bool Session::next()
         return false;
     if (yielded_) {
         q_->select_slot(uint32_t(s));
+        follow_stop(uint32_t(s));
         start_pos_ = 0;
         start_pos_rate_ = 0;
         return true;
@@ -277,6 +302,7 @@ void Session::prev()
         seek(0);
     } else if (yielded_) {
         q_->select_slot(uint32_t(s));
+        follow_stop(uint32_t(s));
         start_pos_ = 0;
         start_pos_rate_ = 0;
     } else {
@@ -345,9 +371,31 @@ void Session::respeed()
     seek(at, rate);
 }
 
+void Session::stop_after(uint32_t key)
+{
+    if (key == stop_key_)
+        return;
+    stop_key_ = key;
+    if (status_ == Status::Stopped || live_held() || post_.on || q_->empty() || q_->row_of_key(cur_key_) < 0)
+        return;
+    if (status_ == Status::Paused) {
+        play_slot(q_->current_slot(), position(), true, position_rate());
+        return;
+    }
+    if (pos_valid_) {
+        feed(false, 0);
+        return;
+    }
+    uint64_t at = position();
+    uint32_t rate = position_rate();
+    feed(false, 0);
+    seek(at, rate);
+}
+
 void Session::stop_all()
 {
     held_old_ = false;
+    stop_key_ = 0;
     if (!live_held())
         eng_->play({}, 0);
     status_ = Status::Stopped;
@@ -419,7 +467,18 @@ bool Session::handle(const EngineEvent& ev)
     } else if (ev.type == EngineEvent::Ended) {
         if (!eng_->final_end(ev.gen))
             return false;
-        if (q_->follow(last_slot_, 1).empty()) {
+        if (stop_key_ && last_slot_ < q_->count() && q_->key(q_->row_at(last_slot_)) == stop_key_) {
+            std::vector<uint32_t> nx = q_->follow(last_slot_, 1);
+            if (!nx.empty() && q_->select_slot(nx[0]))
+                cur_key_ = q_->key(q_->row_at(nx[0]));
+            stop_key_ = 0;
+            stop_hit_ = true;
+            status_ = Status::Stopped;
+            ended_ = nx.empty();
+            pos_valid_ = false;
+            start_pos_ = 0;
+            start_pos_rate_ = 0;
+        } else if (q_->follow(last_slot_, 1).empty()) {
             status_ = Status::Stopped;
             ended_ = true;
             pos_valid_ = false;

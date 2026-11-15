@@ -821,6 +821,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
             bool from_book = book_queue();
             retire(kHeadMin);
             q_.set({}, 0, false);
+            end_clear();
             if (from_book)
                 q_.set_repeat(music());
             rows_.clear();
@@ -1202,6 +1203,7 @@ void Player::insert(const Held& a)
         } else if (from_book) {
             q_.set_repeat(music());
         }
+        end_clear();
         if (eng_) {
             start_drop("new");
             session_.play_slot(q_.current_slot(), 0, true);
@@ -1252,6 +1254,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     missing_.clear();
     paths_of(list, paths, spans, rows_);
     q_.set(std::move(paths), (int)start, !book && (shuffle || q_.shuffle()), spans, origin);
+    end_clear();
     if (book) {
         if (!from_book)
             keep_music(was);
@@ -1287,6 +1290,7 @@ uint32_t Player::request(PlayReq r)
     if (!++gen_)
         gen_++;
     b->gen = gen_;
+    b->arm_gen = arm_gen_;
     bool on = was ? was->shuffle : q_.shuffle();
     fa::Repeat rep = was ? was->repeat : q_.repeat();
     if (was) {
@@ -1740,6 +1744,8 @@ Commit Player::finish()
         art_hold();
         return done_;
     }
+    if (b->arm_gen == arm_gen_)
+        end_clear();
     uint32_t rev = std::max(b->rev, q_.rev() + 1);
     write_spot(-1, true);
     if (b->kept >= 0)
@@ -1891,6 +1897,7 @@ bool Player::play_file(const std::string& path)
     if (!++gen_)
         gen_++;
     b->gen = gen_;
+    b->arm_gen = arm_gen_;
     b->valid = true;
     b->snap = snap_;
     b->rows.assign(files.size(), kUnresolved);
@@ -1989,6 +1996,7 @@ void Player::yield_to_live()
 {
     if (!eng_)
         return;
+    end_clear();
     hold({Held::Yield});
     start_drop("yield");
     session_.yield();
@@ -2359,6 +2367,7 @@ void Player::clear()
     q_.set({}, 0, false);
     if (from_book)
         q_.set_repeat(music());
+    end_clear();
     rows_.clear();
     missing_.clear();
     if (eng_)
@@ -2850,6 +2859,23 @@ bool Player::skip_ms(int64_t ms)
     return true;
 }
 
+void Player::arm_end(bool on)
+{
+    if (!eng_ || (!on && !session_.stop_key()))
+        return;
+    if (on) {
+        drain();
+        arm_gen_++;
+    }
+    session_.stop_after(on ? current_key() : 0);
+}
+
+void Player::end_clear()
+{
+    if (eng_ && session_.stop_key())
+        session_.stop_after(0);
+}
+
 bool Player::output(uint32_t& rate, fa::OutFormat& format, bool& dop) const
 {
     if (!rate_ || rate_key_ != current_key())
@@ -2918,6 +2944,121 @@ uint32_t Player::rate_of(uint32_t t) const
     return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate) : fa::dsd_pcm_rate(lt.rate);
 }
 
+void Player::drain()
+{
+    fa::EngineEvent ev;
+    while (eng_->poll(ev)) {
+        if (ev.type == fa::EngineEvent::LiveDelay) {
+            live_tok_ = ev.token;
+            live_frames_ = ev.delay;
+            continue;
+        }
+        if (ev.type == fa::EngineEvent::LiveEnded)
+            live_ended_ = ev.token;
+        if (ev.type == fa::EngineEvent::Opened && start_push_us_ >= 0 && start_open_us_ < 0 &&
+            ev.at_us >= start_push_us_ && ev.track == start_key_)
+            start_open_us_ = ev.at_us;
+        bool going = session_.status() != fa::Session::Status::Stopped;
+        bool took = session_.handle(ev);
+        if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
+            edge(PlayEdge::Ended, current_key(), duration_ms());
+        if (ev.type == fa::EngineEvent::Started) {
+            if (current_key() == ev.track && (ev.fresh || took) && !session_.stale_started()) {
+                int64_t start = ev.fmt.rate ? int64_t(ev.frame * 1000 / ev.fmt.rate) : position_ms();
+                int64_t back = took ? std::max<int64_t>(0, position_ms() - start) : 0;
+                edge(PlayEdge::Started, ev.track, start, ev.stream, ev.fresh, back);
+                starts_ += ev.fresh;
+            }
+            rate_ = ev.fmt.rate;
+            rate_key_ = ev.track;
+            out_format_ = ev.sink.format;
+            out_dop_ = (ev.fmt.pad & fa::kDopFlag) != 0;
+            log_info("funeos: engine started %u at %u Hz, out %d bit %u ch%s\n", ev.track, ev.fmt.rate,
+                     ev.sink.format == fa::OutFormat::S16 ? 16 : ev.sink.format == fa::OutFormat::S24 ? 24 : 32,
+                     ev.sink.channels, out_dop_ ? " dop" : "");
+            if (start_push_us_ >= 0 && ev.fresh && ev.at_us >= start_push_us_ && ev.track == start_key_) {
+                int open = start_open_us_ >= 0 ? (int)((start_open_us_ - start_push_us_) / 1000) : -1;
+                int sample = (int)((ev.at_us - start_push_us_) / 1000);
+                int64_t up = start_pushed_up_us_;
+                int up_commit = up >= 0 ? (int)((start_bind_us_ - up) / 1000) : -1;
+                int held = (int)((start_push_us_ - start_bind_us_) / 1000);
+                int up_sample = up >= 0 ? (int)((ev.at_us - up) / 1000) : -1;
+                int ks = slot_of_key(ev.track);
+                bool opened = start_open_us_ >= 0, remote = ks >= 0 && !owed(q_.row_at((uint32_t)ks)) &&
+                                                             !in_root(q_.path(q_.row_at((uint32_t)ks)));
+                if (!opened && !remote)
+                    start_ms_[start_n_++ % 8] = sample;
+                start_opened_ = opened;
+                start_lines_++;
+                start_up_[0] = up_commit;
+                start_up_[1] = up_sample;
+                start_up_[2] = held;
+                start_push_us_ = start_pushed_up_us_ = -1;
+                if (log_info_on()) {
+                    char bind[24], boost[24];
+                    boot_secs(start_stamp_.at, bind, sizeof bind);
+                    boot_secs(start_stamp_.boost, boost, sizeof boost);
+                    log_info("funeos: track start %u up_commit %d open %d sample %d up_sample %d allow %d "
+                             "opened %d rate %u held %d bind_at %s boost_at %s ready %d build_cpu %d\n",
+                             ev.track, up_commit, open, sample, up_sample, start_allow_, opened, ev.fmt.rate, held,
+                             bind, boost, start_stamp_.ready, start_stamp_.cpu);
+                }
+            }
+        } else if (ev.type == fa::EngineEvent::SinkLost) {
+            log_info("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
+            if (ev.token != fa::LostPipe && playing() && eng_->paused())
+                lost_pause(fa::lost_why_name(ev.token));
+        } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
+            log_info("%s\n", line);
+        } else if (ev.type == fa::EngineEvent::LpaFallback && ev.token == fa::LpaRefused) {
+            fprintf(stderr, "funeos: lpa open refused at %u Hz\n", ev.fmt.rate);
+        } else if (ev.type == fa::EngineEvent::LpaFallback) {
+            fprintf(stderr, "funeos: lpa %s, %u xruns at %llu\n", fa::lpa_why_name(ev.token), ev.delay,
+                    (unsigned long long)ev.frame);
+        } else if (ev.type == fa::EngineEvent::LpaWake) {
+            log_info("funeos: lpa wake after %u ms asleep, first step %u ms later, hw +%llu, %u queued\n", ev.token,
+                     ev.delay, (unsigned long long)ev.frame, ev.track);
+        } else if (ev.type == fa::EngineEvent::LpaGuard) {
+            log_info("funeos: lpa guard window, %u rebases, closed by %s after %u ms, lead %lld ms, main %u ms\n",
+                     ev.token, ev.fresh ? "hw" : "time", ev.ms, (long long)int64_t(ev.frame), ev.delay);
+        } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
+            int row = q_.row_of_key(ev.track);
+            fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
+                    row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+        } else if (ev.type == fa::EngineEvent::Buffering) {
+            buffering_ = true;
+        } else if (ev.type == fa::EngineEvent::BufferingEnd) {
+            buffering_ = false;
+        } else if (ev.type == fa::EngineEvent::StallTimeout) {
+            if (session_.postponed()) {
+                fprintf(stderr, "funeos: stream stalled inside a start postpone, the start released\n");
+                post_due_ = true;
+            } else {
+                fprintf(stderr, "funeos: stream stalled, paused at %lld ms\n", (long long)position_ms());
+                if (playing()) {
+                    session_.pause();
+                    save_state();
+                }
+            }
+        } else if (ev.type == fa::EngineEvent::Parked) {
+            buffering_ = false;
+            int row = q_.row_of_key(ev.track);
+            fprintf(stderr, "funeos: stream failed twice, parked at %s\n",
+                    row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+            if (session_.postponed()) {
+                post_due_ = true;
+            } else {
+                session_.park(ev.track);
+                save_state();
+            }
+        } else if (ev.type == fa::EngineEvent::OpenFailed) {
+            int row = ev.gen ? q_.row_of_key(ev.track) : -1;
+            fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
+                    row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+        }
+    }
+}
+
 bool Player::tick(int64_t now)
 {
     now_ = now;
@@ -2955,117 +3096,9 @@ bool Player::tick(int64_t now)
                 eng_->set_eq(sets[o], fa::EqOut(o));
                 eq_applied_++;
             }
-        fa::EngineEvent ev;
-        while (eng_->poll(ev)) {
-            if (ev.type == fa::EngineEvent::LiveDelay) {
-                live_tok_ = ev.token;
-                live_frames_ = ev.delay;
-                continue;
-            }
-            if (ev.type == fa::EngineEvent::LiveEnded)
-                live_ended_ = ev.token;
-            if (ev.type == fa::EngineEvent::Opened && start_push_us_ >= 0 && start_open_us_ < 0 &&
-                ev.at_us >= start_push_us_ && ev.track == start_key_)
-                start_open_us_ = ev.at_us;
-            bool going = session_.status() != fa::Session::Status::Stopped;
-            bool took = session_.handle(ev);
-            if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
-                edge(PlayEdge::Ended, current_key(), duration_ms());
-            if (ev.type == fa::EngineEvent::Started) {
-                if (current_key() == ev.track && (ev.fresh || took) && !session_.stale_started()) {
-                    int64_t start = ev.fmt.rate ? int64_t(ev.frame * 1000 / ev.fmt.rate) : position_ms();
-                    int64_t back = took ? std::max<int64_t>(0, position_ms() - start) : 0;
-                    edge(PlayEdge::Started, ev.track, start, ev.stream, ev.fresh, back);
-                    starts_ += ev.fresh;
-                }
-                rate_ = ev.fmt.rate;
-                rate_key_ = ev.track;
-                out_format_ = ev.sink.format;
-                out_dop_ = (ev.fmt.pad & fa::kDopFlag) != 0;
-                log_info("funeos: engine started %u at %u Hz, out %d bit %u ch%s\n", ev.track, ev.fmt.rate,
-                         ev.sink.format == fa::OutFormat::S16 ? 16 : ev.sink.format == fa::OutFormat::S24 ? 24 : 32,
-                         ev.sink.channels, out_dop_ ? " dop" : "");
-                if (start_push_us_ >= 0 && ev.fresh && ev.at_us >= start_push_us_ && ev.track == start_key_) {
-                    int open = start_open_us_ >= 0 ? (int)((start_open_us_ - start_push_us_) / 1000) : -1;
-                    int sample = (int)((ev.at_us - start_push_us_) / 1000);
-                    int64_t up = start_pushed_up_us_;
-                    int up_commit = up >= 0 ? (int)((start_bind_us_ - up) / 1000) : -1;
-                    int held = (int)((start_push_us_ - start_bind_us_) / 1000);
-                    int up_sample = up >= 0 ? (int)((ev.at_us - up) / 1000) : -1;
-                    int ks = slot_of_key(ev.track);
-                    bool opened = start_open_us_ >= 0, remote = ks >= 0 && !owed(q_.row_at((uint32_t)ks)) &&
-                                                                 !in_root(q_.path(q_.row_at((uint32_t)ks)));
-                    if (!opened && !remote)
-                        start_ms_[start_n_++ % 8] = sample;
-                    start_opened_ = opened;
-                    start_lines_++;
-                    start_up_[0] = up_commit;
-                    start_up_[1] = up_sample;
-                    start_up_[2] = held;
-                    start_push_us_ = start_pushed_up_us_ = -1;
-                    if (log_info_on()) {
-                        char bind[24], boost[24];
-                        boot_secs(start_stamp_.at, bind, sizeof bind);
-                        boot_secs(start_stamp_.boost, boost, sizeof boost);
-                        log_info("funeos: track start %u up_commit %d open %d sample %d up_sample %d allow %d "
-                                 "opened %d rate %u held %d bind_at %s boost_at %s ready %d build_cpu %d\n",
-                                 ev.track, up_commit, open, sample, up_sample, start_allow_, opened, ev.fmt.rate, held,
-                                 bind, boost, start_stamp_.ready, start_stamp_.cpu);
-                    }
-                }
-            } else if (ev.type == fa::EngineEvent::SinkLost) {
-                log_info("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
-                if (ev.token != fa::LostPipe && playing() && eng_->paused())
-                    lost_pause(fa::lost_why_name(ev.token));
-            } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
-                log_info("%s\n", line);
-            } else if (ev.type == fa::EngineEvent::LpaFallback && ev.token == fa::LpaRefused) {
-                fprintf(stderr, "funeos: lpa open refused at %u Hz\n", ev.fmt.rate);
-            } else if (ev.type == fa::EngineEvent::LpaFallback) {
-                fprintf(stderr, "funeos: lpa %s, %u xruns at %llu\n", fa::lpa_why_name(ev.token), ev.delay,
-                        (unsigned long long)ev.frame);
-            } else if (ev.type == fa::EngineEvent::LpaWake) {
-                log_info("funeos: lpa wake after %u ms asleep, first step %u ms later, hw +%llu, %u queued\n", ev.token,
-                         ev.delay, (unsigned long long)ev.frame, ev.track);
-            } else if (ev.type == fa::EngineEvent::LpaGuard) {
-                log_info("funeos: lpa guard window, %u rebases, closed by %s after %u ms, lead %lld ms, main %u ms\n",
-                         ev.token, ev.fresh ? "hw" : "time", ev.ms, (long long)int64_t(ev.frame), ev.delay);
-            } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
-                int row = q_.row_of_key(ev.track);
-                fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
-                        row < 0 ? "?" : q_.path((uint32_t)row).c_str());
-            } else if (ev.type == fa::EngineEvent::Buffering) {
-                buffering_ = true;
-            } else if (ev.type == fa::EngineEvent::BufferingEnd) {
-                buffering_ = false;
-            } else if (ev.type == fa::EngineEvent::StallTimeout) {
-                if (session_.postponed()) {
-                    fprintf(stderr, "funeos: stream stalled inside a start postpone, the start released\n");
-                    post_due_ = true;
-                } else {
-                    fprintf(stderr, "funeos: stream stalled, paused at %lld ms\n", (long long)position_ms());
-                    if (playing()) {
-                        session_.pause();
-                        save_state();
-                    }
-                }
-            } else if (ev.type == fa::EngineEvent::Parked) {
-                buffering_ = false;
-                int row = q_.row_of_key(ev.track);
-                fprintf(stderr, "funeos: stream failed twice, parked at %s\n",
-                        row < 0 ? "?" : q_.path((uint32_t)row).c_str());
-                if (session_.postponed()) {
-                    post_due_ = true;
-                } else {
-                    session_.park(ev.track);
-                    save_state();
-                }
-            } else if (ev.type == fa::EngineEvent::OpenFailed) {
-                int row = ev.gen ? q_.row_of_key(ev.track) : -1;
-                fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
-                        row < 0 ? "?" : q_.path((uint32_t)row).c_str());
-            }
-        }
+        drain();
+        if (session_.stop_hit())
+            cancel_append();
         take_indexes();
         if (!playing() || !eng_->paused() || eng_->output_held() || session_.postponed())
             lost_at_ = -1;

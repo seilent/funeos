@@ -1689,6 +1689,7 @@ public:
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
     void start_sleep(int minutes, int64_t now);
+    bool end_track_ok() const;
     bool off_key(Ev k) const;
     void open_now_playing(int64_t now);
     void close_now_playing(int64_t now);

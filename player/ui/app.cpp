@@ -12186,6 +12186,8 @@ SettingsInfo App::settings_info() const
     i.restorable = (bool)restore_;
 #endif
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
+    i.sleep_end = player_ && player_->end_armed();
+    i.end_track = end_track_ok();
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
                               v.signed_in != 1 ? "not signed in" : v.account.empty() ? "signed in" : v.account});
@@ -12495,9 +12497,12 @@ void App::value_menu(int keep, int64_t now)
     SettingsPage::Values v = settings_.values(settings_.edit_key());
     if (keep < 0)
         sheet_.mark = v.mark;
-    int left = settings_.edit_key() == SettingsPage::Key::Sleep ? settings_info().sleep_left : 0;
+    bool sleep = settings_.edit_key() == SettingsPage::Key::Sleep;
+    int left = sleep ? settings_info().sleep_left : 0;
     sheet_verbs_.clear();
-    if (left > 0)
+    if (sleep && player_ && player_->end_armed())
+        sheet_verbs_.push_back("end of track");
+    else if (left > 0)
         sheet_verbs_.push_back(std::to_string(left) + " min left");
     sheet_.lead = (int)sheet_verbs_.size();
     sheet_verbs_.insert(sheet_verbs_.end(), v.words.begin(), v.words.end());
@@ -12540,7 +12545,9 @@ void App::value_tick(int64_t now)
     if (settings_.edit_key() != SettingsPage::Key::Sleep)
         return;
     int left = settings_info().sleep_left;
-    std::string want = left > 0 ? std::to_string(left) + " min left" : "";
+    std::string want = player_ && player_->end_armed() ? "end of track"
+                       : left > 0                     ? std::to_string(left) + " min left"
+                                                      : "";
     if (want == (sheet_.lead ? sheet_verbs_[0] : ""))
         return;
     value_menu(menu_.focus() - sheet_.lead, now);
@@ -13321,9 +13328,18 @@ bool App::clock_busy() const
 
 void App::start_sleep(int minutes, int64_t now)
 {
+    if (minutes == kSleepEnd && !end_track_ok())
+        return;
+    if (player_)
+        player_->arm_end(minutes == kSleepEnd);
     sleep_at_ = minutes > 0 ? now + (int64_t)minutes * 60000 : -1;
     sleep_off_at_ = -1;
     settings_.set_info(settings_info(), now);
+}
+
+bool App::end_track_ok() const
+{
+    return books_on() && player_ && !player_->empty() && !phone_track() && !receiver_hold() && !dac_held();
 }
 
 void App::apply_clock(int64_t now)
@@ -16603,6 +16619,16 @@ void App::power_tick(int64_t now)
             player_->pause();
         if (!board::kHosted)
             sleep_off_at_ = now + kSleepFadeMs;
+    }
+    if (player_ && player_->end_armed() && !end_track_ok()) {
+        player_->arm_end(false);
+        settings_.set_info(settings_info(), now);
+    }
+    if (player_ && player_->take_end()) {
+        log_info("funeos: sleep timer end of track\n");
+        if (!board::kHosted)
+            sleep_off_at_ = now + kSleepFadeMs;
+        settings_.set_info(settings_info(), now);
     }
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
         (sys_ && (sys_->formatting() || sys_->card_changing() || sys_->card_run())))
@@ -22222,7 +22248,9 @@ PullDown::Info App::pulldown_info(int64_t now) const
     i.wifi = wifi_glyph_;
     if (board::kHasFullScale && player_ && player_->has_full_scale())
         i.gain = gain_word(prefs().output_gain);
-    if (sleep_at_ >= 0) {
+    if (player_ && player_->end_armed()) {
+        i.sleep = "end";
+    } else if (sleep_at_ >= 0) {
         int64_t s = (std::max<int64_t>(0, sleep_at_ - now) + 999) / 1000;
         i.sleep = std::to_string(s / 60) + (s % 60 < 10 ? ":0" : ":") + std::to_string(s % 60);
     } else {

@@ -139,15 +139,19 @@ void EqPane::build(int64_t now, uint64_t focus)
         uint32_t cap = store_->cap(base), level = cap & 3;
         bool off = level == 2 || (level == 1 && p < kEqOutputs);
         EqLevels lv = store_->levels(base), one = store_->levels(base, true);
-        headed = off || level == 1 || (store_->on(c) && store_->active(c));
+        bool dop = store_->dop(base);
+        headed = off || level == 1 || (store_->on(c) && store_->active(c)) ||
+                 (dop && store_->on(p) && store_->active(p));
         if (off)
             head.value = "eq off at " + eq_cap_text(cap);
+        else if (dop && headed)
+            head.value = "eq off for dop";
         else if (level == 1)
             head.value = eq_gain_text(store_->shown(c).preamp10, false);
         else if (headed && lv.has_preamp)
             head.value = eq_gain_text(lv.preamp10, false);
         peaked = !graphic && store_->on(p) && store_->listed(p);
-        bool dop = store_->dop(base), known = level == 1 ? one.has_peak : dop || lv.has_peak;
+        bool known = level == 1 ? one.has_peak : dop || lv.has_peak;
         if (level == 2)
             peak.value = eq_gain_text(0, true);
         else if (known)

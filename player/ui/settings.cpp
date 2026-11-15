@@ -38,7 +38,7 @@ const char* key_sub(SettingsPage::Key k)
     switch (k) {
     case K::OutputPriority: return "jack or headset when both connect";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
-    case K::DsdOutput: return "DoP sends DSD, PCM converts it";
+    case K::DsdOutput: return "DoP skips EQ, crossfeed, tube, width";
     case K::EarEq: return "headphone correction before EQ";
     case K::Crossfeed: return "blends left and right on the jack";
     case K::Tube: return "adds tube harmonics on the jack";

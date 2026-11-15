@@ -5608,6 +5608,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                 player.shot_eq_cap(fa::eq_cap(2, 352800, 3));
                             }});
         }
+        if ((how == "headroom" || corr) && f.size() > 3 && f[3] == "dop") {
+            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({700, [&player](int) {
+                                player.shot_output(176400, fa::OutFormat::S24, true);
+                                player.shot_dop_trim(1);
+                            }});
+        }
         acts.push_back({at, [&app, corr](int t) {
                             app.settings_page().focus_on(corr ? SettingsPage::Key::EarEq : SettingsPage::Key::Eq, t);
                         }});

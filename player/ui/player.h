@@ -240,7 +240,7 @@ public:
     void wait_dac_eq(bool on);
     bool dac_eq_waiting() const { return eng_ && eng_->dac_eq_gated(); }
     uint32_t eq_capped() const { return shot_eq_cap_ ? shot_eq_cap_ : eng_ ? eng_->eq_capped() : 0; }
-    int dop_trim() const { return eng_ && out_dop_ ? eng_->dop_stream_trim() : 0; }
+    int dop_trim() const { return shot_dop_trim_ ? shot_dop_trim_ : eng_ && out_dop_ ? eng_->dop_stream_trim() : 0; }
     bool dac_playing() const;
     void lower_volume_now(int v, int64_t now);
     uint32_t eq_applied() const { return eq_applied_; }
@@ -263,6 +263,7 @@ public:
     }
     void shot_buffering(bool on) { buffering_ = on; }
     void shot_eq_cap(uint32_t cap) { shot_eq_cap_ = cap; }
+    void shot_dop_trim(int trim) { shot_dop_trim_ = trim; }
 
     bool tick(int64_t now);
     int64_t due() const;
@@ -541,6 +542,7 @@ private:
     std::atomic<uint32_t> eq_gen_[fa::kEqOuts] = {};
     uint32_t eq_applied_ = 0;
     uint32_t shot_eq_cap_ = 0;
+    int shot_dop_trim_ = 0;
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
     uint32_t live_tok_ = 0, live_frames_ = 0, live_ended_ = 0;

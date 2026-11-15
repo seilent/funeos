@@ -58,6 +58,14 @@ public:
     struct Break {
         int copy = 0, keep = 0, add = 0;
     };
+    struct CopySeg {
+        int copy = -1;
+        int64_t a = 0, b = 0;
+    };
+    struct Spans {
+        double u0 = 0, u1 = 0, v0 = 0, v1 = 0, ox = 0, oy = 0;
+        std::vector<CopySeg> all, each;
+    };
     struct Cross {
         int x = -1, m = -1;
         double ry0 = 0, ry1 = 0, rk0 = 0, rk1 = 0;
@@ -232,6 +240,7 @@ public:
     int lane_pick_cut(int i, int most, int least) const;
     bool lane_kept_letter(int i, int g0, int g1) const { return has(i) && kept_letter(lanes_[(size_t)i], g0, g1); }
     int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(lanes_[(size_t)i], c) : 0; }
+    bool lane_spans(int y, int k, Spans& out) const;
     bool try_break(int i, int copy, int keep, int add);
     void undo_break(int i);
     int64_t cut_by(int i) const { return has(i) ? lanes_[(size_t)i].cut_by : -1; }
@@ -490,7 +499,6 @@ private:
     int alpha(const Lane& l, int64_t now) const;
     Pt origin(const Lane& l, Pt pen, const G& g, int copy) const;
     Rect glyph_rect(const Lane& l, Pt pen, const G& g, int copy) const;
-    void copies(const Lane& l, int64_t t, int& c0, int& c1) const;
     bool moved(const Lane& l, int64_t now) const;
     static uint64_t held_key(uint16_t face, uint32_t gid, int px, int angle, int code);
     void reindex();

@@ -1390,8 +1390,8 @@ int64_t Saver::second_at(const Lane& l) const
 {
     int s = l.spec->speed >= 0 ? 1 : -1;
     double lead = l.two  ? (s > 0 ? l.t.ink1a : l.t.ink0b)
-                  : s > 0 ? l.t.ink1 - (double)l.period
-                          : l.t.ink0 + (double)l.period;
+                  : s > 0 ? l.t.ink1 - (double)lane_copy_off(l, 1)
+                          : l.t.ink0 + (double)lane_copy_off(l, 1);
     return reach(l, s > 0 ? l.umin / 65536.0 - lead : lead - l.umax / 65536.0, true);
 }
 
@@ -1450,7 +1450,13 @@ void Saver::cull(Lane& l)
                 return x0 < u1 + m && x1 > u0 - m;
             double a = s > 0 ? (x0 - u1 - m) / per : (u0 - m - x1) / per;
             double b = s > 0 ? (x1 - u0 + m) / per : (u1 + m - x0) / per;
-            return std::max(0.0, std::floor(a) + 1) <= std::min(top, std::ceil(b) - 1);
+            auto any = [&](double d, double c0, double c1) {
+                return std::max(c0, std::floor(a - d) + 1) <= std::min(c1, std::ceil(b - d) - 1);
+            };
+            if (!l.brk_copy)
+                return any(0, 0, top);
+            double d = (lane_copy_off(l, l.brk_copy) - lane_copy_off(l, l.brk_copy - 1)) / per - 1;
+            return any(0, 0, std::min(top, l.brk_copy - 1.0)) || any(d, l.brk_copy, top);
         };
         for (int p = 0; p < 2; p++) {
             Verse& w = l.w[p];
@@ -1597,7 +1603,7 @@ void Saver::extent(const Lane& l, int c, double& e0, double& e1) const
         a = std::min(a, l.t.tm0);
         b = std::max(b, l.t.tm1) + l.grow;
     }
-    double off = -s * (double)c * l.period;
+    double off = -s * (double)lane_copy_off(l, c);
     e0 = a + off;
     e1 = b + off;
 }
@@ -1668,13 +1674,13 @@ int Saver::band_foot(const Lane& u, const Lane& d) const
     std::vector<Seg> on;
     for (int c = 0; c < n && !tails.empty(); c++) {
         size_t g0 = 0, g1 = 0;
-        glyphs_of(u, c, t.g, g0, g1);
+        lane_copy_glyphs(u, c, t.g, g0, g1);
         bool seen = false;
         for (size_t k : tails) {
             if (k < g0 || k >= g1)
                 continue;
             const G& g = t.g[k];
-            double off = -s * (double)c * u.period, e0 = g.ox + g.box.x0 + off, e1 = g.ox + g.box.x1 + off;
+            double off = -s * (double)lane_copy_off(u, c), e0 = g.ox + g.box.x0 + off, e1 = g.ox + g.box.x1 + off;
             int64_t x = reach(u, s > 0 ? lo - e1 : e0 - hi, true);
             if (x == kNever)
                 continue;
@@ -1685,7 +1691,7 @@ int Saver::band_foot(const Lane& u, const Lane& d) const
             if (y > x)
                 on.push_back({x, y});
         }
-        if (!seen)
+        if (!seen && c != u.brk_copy - 1)
             break;
     }
     std::sort(on.begin(), on.end(), [](const Seg& p, const Seg& q) { return p.a < q.a; });
@@ -1700,14 +1706,14 @@ int Saver::band_foot(const Lane& u, const Lane& d) const
 void Saver::runs_of(const Lane& l, int c, double v0, double v1, std::vector<std::pair<double, double>>& out) const
 {
     out.clear();
-    double off = -(l.spec->speed >= 0 ? 1 : -1) * (double)c * l.period;
+    double off = -(l.spec->speed >= 0 ? 1 : -1) * (double)lane_copy_off(l, c);
     if (l.spec->src == Src::Art) {
         if (l.t.bottom > v0 && l.t.top < v1)
             out.push_back({off, l.t.ink1 + off});
         return;
     }
     size_t g0, g1;
-    glyphs_of(l, c, l.t.g, g0, g1);
+    lane_copy_glyphs(l, c, l.t.g, g0, g1);
     bool open = false;
     double a = 0, b = 0;
     for (size_t k = g0; k < g1; k++) {
@@ -1774,7 +1780,7 @@ bool Saver::copy_occupy(const Lane& l, int c, double r0, double r1, double v0, d
         if (b > a)
             out.push_back({a, b});
     }
-    return any;
+    return any || (runs.empty() && c == l.brk_copy - 1);
 }
 
 bool Saver::region(const Lane& a, const Lane& b, Need& v) const
@@ -1823,9 +1829,9 @@ bool Saver::fast(const Lane& a, const Lane& b) const
 {
     if ((a.spec->speed >= 0) == (b.spec->speed >= 0))
         return false;
-    auto len = [](const Lane& l, double v) {
+    auto len = [this](const Lane& l, double v) {
         double w = l.t.ink1 - l.t.ink0;
-        return l.count ? w + (l.count - 1) * (double)l.period : l.period ? w + v * (l.out - l.t0) / 1000.0 : w;
+        return l.count ? w + (double)lane_copy_off(l, l.count - 1) : l.period ? w + v * (l.out - l.t0) / 1000.0 : w;
     };
     double va = std::abs(px_of(a.spec->speed)), vb = std::abs(px_of(b.spec->speed));
     double chord = (a.umax - a.umin) / 65536.0;
@@ -1838,7 +1844,7 @@ int Saver::clears(const Lane& k, double r0, double r1, double v0, double v1, int
     if (k.spec->src == Src::Art || (k.period && !k.count))
         return 0;
     int s = k.spec->speed >= 0 ? 1 : -1, n = (int)k.t.g.size(), keep = 0, x0 = INT32_MAX, x1 = INT32_MIN;
-    double gap = px_of(tok::saverCrossGap), off = -s * (double)std::max(k.count - 1, 0) * k.period;
+    double gap = px_of(tok::saverCrossGap), off = -s * (double)lane_copy_off(k, std::max(k.count - 1, 0));
     for (int i = 0; i < n; i++) {
         const G& g = k.t.g[(size_t)(s > 0 ? n - 1 - i : i)];
         if (!g.box.empty()) {
@@ -2076,14 +2082,56 @@ bool Saver::lane_spans(int y, int k, std::vector<std::pair<int64_t, int64_t>>& y
     return true;
 }
 
-int64_t Saver::lane_copy_off(const Lane& l, int c) const { return (int64_t)c * l.period; }
+int64_t Saver::lane_copy_off(const Lane& l, int c) const
+{
+    return l.brk_copy && c >= l.brk_copy ? l.brk_start + (int64_t)(c - l.brk_copy) * l.period : (int64_t)c * l.period;
+}
 
 void Saver::lane_copy_glyphs(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const
 {
     glyphs_of(l, c, v, g0, g1);
+    if (!l.brk_copy || c != l.brk_copy - 1 || &v != &l.t.g)
+        return;
+    size_t keep = std::min(v.size(), (size_t)std::max(l.brk_keep, 0));
+    if (l.spec->speed >= 0)
+        g0 = std::max(g0, v.size() - keep);
+    else
+        g1 = std::min(g1, keep);
+    g1 = std::max(g0, g1);
 }
 
-void Saver::lane_copy_range(const Lane& l, int64_t t, int& c0, int& c1) const { copies(l, t, c0, c1); }
+void Saver::lane_copy_range(const Lane& l, int64_t t, int& c0, int& c1) const
+{
+    c0 = c1 = 0;
+    if (!l.period)
+        return;
+    int64_t pu = along(l, t), per = (int64_t)l.period * kOne;
+    bool fwd = l.spec->speed >= 0;
+    int64_t lo = fwd ? pu + ((int64_t)l.t.ink0 * kOne) - l.umax : l.umin - pu - ((int64_t)l.t.ink1 * kOne);
+    int64_t hi = fwd ? pu + ((int64_t)l.t.ink1 * kOne) - l.umin : l.umax - pu - ((int64_t)l.t.ink0 * kOne);
+    auto span = [&](int64_t d, int& a, int& b) {
+        a = (int)std::max<int64_t>(0, (lo - d) / per);
+        b = (int)std::max<int64_t>(a, std::min<int64_t>((hi - d) / per + 1, a + 255));
+    };
+    span(0, c0, c1);
+    int k = l.brk_copy;
+    int64_t add = brk_add(l);
+    if (k && add && (c1 >= k || add < 0)) {
+        int s0, s1;
+        span(add * kOne, s0, s1);
+        s0 = std::max(s0, k);
+        c1 = std::min(c1, k - 1);
+        if (c0 > c1 && s0 > s1) {
+            c0 = k - 1;
+            c1 = k;
+        } else if (s0 <= s1) {
+            c0 = c0 <= c1 ? c0 : s0;
+            c1 = s1;
+        }
+    }
+    if (l.count)
+        c1 = std::min(c1, l.count - 1);
+}
 
 bool Saver::kept_letter(const Lane& l, int g0, int g1) const
 {
@@ -2141,6 +2189,42 @@ void Saver::carry_break(Lane& l, int copy, int64_t edge, int64_t start)
     l.brk_keep = keep;
     l.brk_edge = edge;
     l.brk_start = start;
+}
+
+bool Saver::lane_spans(int y, int k, Spans& out) const
+{
+    out = Spans{};
+    if (!has(y) || !has(k) || y == k)
+        return false;
+    const Lane& K = lanes_[(size_t)k];
+    Need nd;
+    nd.k = k;
+    nd.kind = kP2;
+    if (!region(lanes_[(size_t)y], K, nd))
+        return false;
+    out.u0 = nd.rk0;
+    out.u1 = nd.rk1;
+    out.v0 = nd.rkv0;
+    out.v1 = nd.rkv1;
+    out.ox = K.ox / 65536.0;
+    out.oy = K.oy / 65536.0;
+    std::vector<Seg> ys, ks;
+    spans_of(y, nd, ys, ks);
+    for (const Seg& g : ks)
+        out.all.push_back({-1, g.a, g.b});
+    if (K.skip || (K.spec->src != Src::Art && K.t.g.empty()))
+        return true;
+    int n = K.count ? K.count : K.period ? 255 : 1;
+    std::vector<std::pair<double, double>> runs;
+    for (int c = 0; c < n; c++) {
+        ks.clear();
+        bool more = copy_occupy(K, c, nd.rk0, nd.rk1, nd.rkv0, nd.rkv1, runs, ks);
+        for (const Seg& g : ks)
+            out.each.push_back({c, g.a, g.b});
+        if (!more)
+            break;
+    }
+    return true;
 }
 
 Saver::Break Saver::lane_break(int i) const
@@ -3225,7 +3309,7 @@ bool Saver::lane_in(const Lane& l, int64_t now) const
     if (l.period && !l.count)
         return true;
     int s = l.spec->speed >= 0 ? 1 : -1;
-    int64_t u = along(l, now) - s * (int64_t)std::max(l.count - 1, 0) * l.period * kOne;
+    int64_t u = along(l, now) - s * lane_copy_off(l, std::max(l.count - 1, 0)) * kOne;
     int e0 = l.half && s > 0 ? l.t.ink0b : l.t.ink0, e1 = l.half && s < 0 ? l.t.ink1a : l.t.ink1;
     return s > 0 ? u + ((int64_t)e0 * kOne) < l.umax : u + ((int64_t)e1 * kOne) > l.umin;
 }
@@ -3278,10 +3362,10 @@ bool Saver::phases_ready(int i, int64_t at)
     if (p.x == kNoPen || l.spec->src == Src::Art)
         return true;
     int c0, c1;
-    copies(l, at, c0, c1);
+    lane_copy_range(l, at, c0, c1);
     for (int c = c0; c <= c1; c++) {
         size_t g0, g1;
-        glyphs_of(l, c, l.t.g, g0, g1);
+        lane_copy_glyphs(l, c, l.t.g, g0, g1);
         for (size_t k = g0; k < g1; k++) {
             const G& g = l.t.g[k];
             if (!g.box.empty() && !glyph_rect(l, p, g, c).intersect(kScreen).empty())
@@ -3357,7 +3441,7 @@ int Saver::alpha(const Lane& l, int64_t now) const
 
 Saver::Pt Saver::origin(const Lane& l, Pt p, const G& g, int copy) const
 {
-    int u = g.ox - (l.spec->speed >= 0 ? 1 : -1) * copy * l.period, v = g.oy;
+    int u = g.ox - (l.spec->speed >= 0 ? 1 : -1) * (int)lane_copy_off(l, copy), v = g.oy;
     switch (l.spec->angle) {
     case 0:
         return {p.x + u, p.y + v};
@@ -3385,21 +3469,6 @@ Rect Saver::glyph_rect(const Lane& l, Pt p, const G& g, int copy) const
         r = {std::min(r.x0, x), std::min(r.y0, y), std::max(r.x1, x), std::max(r.y1, y)};
     }
     return {o.x + r.x0 - 1, o.y + r.y0 - 1, o.x + r.x1 + 1, o.y + r.y1 + 1};
-}
-
-void Saver::copies(const Lane& l, int64_t t, int& c0, int& c1) const
-{
-    c0 = c1 = 0;
-    if (!l.period)
-        return;
-    int64_t pu = along(l, t), per = (int64_t)l.period * kOne;
-    bool fwd = l.spec->speed >= 0;
-    int64_t lo = fwd ? pu + ((int64_t)l.t.ink0 * kOne) - l.umax : l.umin - pu - ((int64_t)l.t.ink1 * kOne);
-    int64_t hi = fwd ? pu + ((int64_t)l.t.ink1 * kOne) - l.umin : l.umax - pu - ((int64_t)l.t.ink0 * kOne);
-    c0 = (int)std::max<int64_t>(0, lo / per);
-    c1 = (int)std::max<int64_t>(c0, std::min<int64_t>(hi / per + 1, c0 + 255));
-    if (l.count)
-        c1 = std::min(c1, l.count - 1);
 }
 
 void Saver::glyphs_of(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const
@@ -3435,7 +3504,7 @@ void Saver::copy_range(int i, int64_t now, int& c0, int& c1) const
     if (!lane_live(i, now))
         return;
     const Lane& l = lanes_[(size_t)i];
-    copies(l, now, c0, c1);
+    lane_copy_range(l, now, c0, c1);
 }
 
 int Saver::pieces_drawn(int i) const
@@ -3452,7 +3521,7 @@ int Saver::pieces_drawn(int i) const
                 return n;
             int part = l.two && s > 0 ? 1 - k : k;
             double lead = s > 0 ? (part || !l.two ? l.t.ink1 : l.t.ink1a) : (part ? l.t.ink0b : l.t.ink0);
-            lead -= s * (double)c * l.period;
+            lead -= s * (double)lane_copy_off(l, c);
             if (reach(l, s > 0 ? l.umin / 65536.0 - lead : lead - l.umax / 65536.0, true) == kNever)
                 return n;
             n++;
@@ -3486,7 +3555,7 @@ int Saver::copy_glyphs(int i, int c, int& g0, int& g1) const
         return 0;
     const Lane& l = lanes_[(size_t)i];
     size_t a = 0, b = 0;
-    glyphs_of(l, c, l.t.g, a, b);
+    lane_copy_glyphs(l, c, l.t.g, a, b);
     g0 = (int)a;
     g1 = (int)b;
     return g1 - g0;
@@ -3522,10 +3591,10 @@ void Saver::quads_of(const Lane& l, int64_t now, std::vector<Quad>& out) const
         return;
     }
     int c0, c1;
-    copies(l, now, c0, c1);
+    lane_copy_range(l, now, c0, c1);
     for (int c = c0; c <= c1; c++) {
         size_t g0, g1;
-        glyphs_of(l, c, l.t.g, g0, g1);
+        lane_copy_glyphs(l, c, l.t.g, g0, g1);
         for (size_t k = g0; k < g1; k++)
             if (!l.t.g[k].box.empty())
                 put(origin(l, p, l.t.g[k], c), l.t.g[k].box, (int)k, c, (int)k >= l.t.cut ? 1 : 0);
@@ -3700,7 +3769,7 @@ void Saver::ask_at(Lane& l, int64_t at)
     if (p.x == kNoPen)
         return;
     int c0, c1;
-    copies(l, at, c0, c1);
+    lane_copy_range(l, at, c0, c1);
     asks_.clear();
     for (const std::vector<G>* v : {&l.t.g, &l.ahead})
         for (size_t k = 0; k < v->size(); k++) {
@@ -3708,7 +3777,7 @@ void Saver::ask_at(Lane& l, int64_t at)
             bool in = false;
             for (int c = c0; c <= c1 && !in; c++) {
                 size_t g0, g1;
-                glyphs_of(l, c, *v, g0, g1);
+                lane_copy_glyphs(l, c, *v, g0, g1);
                 in = k >= g0 && k < g1 && !g.box.empty() && !glyph_rect(l, p, g, c).intersect(kScreen).empty();
             }
             if (in)
@@ -3784,15 +3853,15 @@ void Saver::want(Lane& l, int64_t now)
     };
     Pt pa = raw(a), pb = raw(b);
     int a0, a1, b0, b1;
-    copies(l, a, a0, a1);
-    copies(l, b, b0, b1);
+    lane_copy_range(l, a, a0, a1);
+    lane_copy_range(l, b, b0, b1);
     asks_.clear();
     for (size_t k = 0; k < l.t.g.size(); k++) {
         const G& g = l.t.g[k];
         bool seen = false;
         for (int c = std::min(a0, b0); c <= std::max(a1, b1) && !seen; c++) {
             size_t g0, g1;
-            glyphs_of(l, c, l.t.g, g0, g1);
+            lane_copy_glyphs(l, c, l.t.g, g0, g1);
             seen = k >= g0 && k < g1 && !g.box.empty() &&
                    !glyph_rect(l, pa, g, c).unite(glyph_rect(l, pb, g, c)).intersect(kScreen).empty();
         }
@@ -4095,7 +4164,7 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
         return true;
     }
     int c0, c1;
-    copies(l, now, c0, c1);
+    lane_copy_range(l, now, c0, c1);
     auto in_r = [&](const G& g, int k) { return !g.box.empty() && !glyph_rect(l, p, g, k).intersect(r).empty(); };
     auto put = [&](const G& g, int k, const GlyphRaster* gr, bool down) {
         Pt o = origin(l, p, g, k);
@@ -4111,7 +4180,7 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
     if (now >= l.out) {
         for (int k = c0; k <= c1; k++) {
             size_t g0, g1;
-            glyphs_of(l, k, l.t.g, g0, g1);
+            lane_copy_glyphs(l, k, l.t.g, g0, g1);
             for (size_t i = g0; i < g1; i++) {
                 const G& g = l.t.g[fwd ? g1 - 1 - (i - g0) : i];
                 if (!in_r(g, k))
@@ -4128,7 +4197,7 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
     }
     for (int k = c0; k <= c1; k++) {
         size_t g0, g1;
-        glyphs_of(l, k, l.t.g, g0, g1);
+        lane_copy_glyphs(l, k, l.t.g, g0, g1);
         for (size_t i = g0; i < g1; i++) {
             const G& g = l.t.g[i];
             if (!in_r(g, k))

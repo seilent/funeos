@@ -1488,8 +1488,8 @@ saverE1Across 308.4 u
 saverE2Across 345.8 u
 saverE3Across 108 u
 saverE5Across 90.6 u
-saverF1Across -36.3 u
-saverF2Across 51.7 u
+saverF1Across -40.1 u
+saverF2Across 46.8 u
 saverF3Across 206.4 u
 saverF4Across 129.2 u
 saverF5Across 67.1 u

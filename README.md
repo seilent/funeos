@@ -141,7 +141,7 @@ TempoTec V1 and Hidizs AP80:
 | Input | Action |
 |---|---|
 | Previous / next | Move focus. Previous or next track on now playing |
-| Previous / next hold | Keep moving focus. As above on now playing |
+| Previous / next hold | Keep moving focus. On now playing previous hold shuffles, next hold adds or removes the favorite |
 | Play | Select. Play/pause on now playing |
 | Play double press | Back. Closes menus, lyrics mode and now playing, restores a value being adjusted. Shuffles the library on home with music focused |
 | Play hold | Menu for the focused row. Quickplay on home. On now playing a menu: repeat and shuffle (play steps them), add to or remove from favorites, queue, track info, the backdrop's block image and wrong artist, lyrics offset |
@@ -165,6 +165,7 @@ Touch, on every device:
 | Tap | Select |
 | Finger on a dim title, pivot label or item | Lit white while held, a home item also turns bold |
 | Finger on a row, menu item or home item | Its title glows while held |
+| Title on now playing | Queue |
 | Swipe left or right on now playing | Next or previous track |
 | Swipe left or right on a page with pivots | Next or previous pivot, also right after a scroll without lifting |
 | Tap on the active pivot label | Scroll to the top |
@@ -206,6 +207,35 @@ With a phone connected, back on the Bluetooth page asks to hold play or the scre
 closes it. The USB DAC page does the same with a host connected.
 
 Volume with the screen off (Settings > Power > Lock volume).
+
+Sony NW-A105:
+
+| Input | Action |
+|---|---|
+| Previous | Previous track |
+| Previous hold | Seek back |
+| Play | Play/pause |
+| Next | Next track |
+| Next hold | Seek forward |
+| Volume up / down | Volume |
+| Power | Screen off and on |
+| Power hold 0.5 s on now playing | Lyrics mode on and off |
+| Power double press | Play/pause |
+| Power hold 2 s | Power menu |
+| HOLD switch | Drops touch, the keys or both while on. Settings > Power > Hold |
+
+Pocket Block:
+
+| Input | Action |
+|---|---|
+| D-pad up / down | Move focus. Volume on now playing |
+| D-pad left / right | Previous or next pivot |
+| A | Select |
+| B | Back |
+| Y | Play/pause |
+| L1 / R1 | Previous or next track |
+
+With the mini player up, A is play/pause, left and right the tracks and up and down the volume.
 
 ## To Do
 

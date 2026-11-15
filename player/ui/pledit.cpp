@@ -530,6 +530,10 @@ void PlaylistEdits::poll(const std::string& card_id, uint32_t card_gen, bool hol
         auto it = edits_.find(key);
         if (it == edits_.end())
             continue;
+        if (it->second.moving || renaming(key)) {
+            reread_owed_ = true;
+            continue;
+        }
         fprintf(stderr, "funeos: playlist write failed, reread from the card\n");
         if (!fill(it->second))
             edits_.erase(it);

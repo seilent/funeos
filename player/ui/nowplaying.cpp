@@ -491,11 +491,12 @@ void NowPlaying::draw_text(Canvas& c, const TextStyle& st, const std::string& s,
     c.set_clip(keep);
 }
 
-void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap)
+void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap, int y0,
+                          int y1)
 {
     clip.x1 = std::max(clip.x1, std::min(cap, clip.x1 + ((r.ink_right64 + 63) >> 6)));
-    row_draws_.push_back(
-        {line, x64, r.width64, base, clip, r.is_plain, r.st.px, (r.ink_top64 + 63) >> 6, (r.ink_bottom64 + 63) >> 6});
+    row_draws_.push_back({line, x64, r.width64, base, clip, r.is_plain, r.st.px, (r.ink_top64 + 63) >> 6,
+                          (r.ink_bottom64 + 63) >> 6, y0, y1});
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !fonts_.draw(c, r, x64, base, kWhite, a * parts_.content >> 8))
@@ -842,7 +843,7 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p)
         fx slot = top;
         for (size_t i = 0; i < rows(k); i++) {
             int x = rtl && k.line >= 0 ? right64 - w[i].width64 : x64;
-            draw_row(c, k.line, w[i], x, baseline(k, slot), a8, clip, cap);
+            draw_row(c, k.line, w[i], x, baseline(k, slot), a8, clip, cap, px(slot), px(slot + k.pitch));
             slot += k.pitch;
         }
     };
@@ -998,7 +999,7 @@ void NowPlaying::draw_plain(Canvas& c, int64_t now)
         Rect rc = clip;
         if (end && i + 1 == plain_lines_.size())
             rc.y1 = std::max(rc.y1, std::min(room_y1, base + ((w.ink_bottom64 + 63) >> 6)));
-        draw_row(c, (int)i, w, rtl ? right64 - w.width64 : x64, base, a, rc, cap);
+        draw_row(c, (int)i, w, rtl ? right64 - w.width64 : x64, base, a, rc, cap, px((fx)slot), px((fx)slot + pitch));
     }
     plain_bar_ = thumb_of(plain_scroll_, top, bottom);
     plain_fade_.track(plain_bar_.on(), plain_scroll_.moving() || plain_drag_, now);
@@ -1758,11 +1759,22 @@ void NowPlaying::cut_rows(std::vector<Rect>& out) const
         if (!r.empty())
             out.push_back(r);
     for (const RowDraw& d : row_draws_) {
-        int up = std::max(fonts_.ink_ascent(d.px), d.up), down = std::max(fonts_.ink_descent(d.px), d.down);
-        Rect r{t.x0, std::max(top, d.base - up), t.x1, std::min(bottom, d.base + down)};
+        Rect r{t.x0, std::max(top, std::min(d.y0, d.base - d.up)), t.x1,
+               std::min(bottom, std::max(d.y1, d.base + d.down))};
         if (!r.empty())
             out.push_back(r);
     }
+}
+
+void NowPlaying::lay_lyrics(Canvas& c, int64_t now)
+{
+    Scope scope(Fit::Kept, "np");
+    if (!lyrics_shown())
+        return;
+    Rect keep = c.clip();
+    c.set_clip({});
+    draw_lyrics(c, now);
+    c.set_clip(keep);
 }
 
 void NowPlaying::render_ticks(Canvas& c, int64_t now, int oy)

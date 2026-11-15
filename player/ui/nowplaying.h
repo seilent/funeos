@@ -278,6 +278,7 @@ public:
     void wake_bands(Rect* out) const;
     void part_rects(Rect* out) const;
     void cut_rows(std::vector<Rect>& out) const;
+    void lay_lyrics(Canvas& c, int64_t now);
     Rect art_rect() const;
     bool art_split_ok() const { return !variant_ && !lyrics_mode_ && !drag_.live && drag_.d == 0 && !slide_busy(); }
     void set_art_skip(bool on) { art_skip_ = on; }
@@ -761,7 +762,7 @@ public:
         int line, x64, width64, base;
         Rect clip;
         bool plain;
-        int px, up, down;
+        int px, up, down, y0, y1;
     };
     const std::vector<RowDraw>& row_draws() const { return row_draws_; }
     fx column_bottom() const { return col_bottom_; }
@@ -873,7 +874,7 @@ private:
         return variant_ || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
     }
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
-    void draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap);
+    void draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap, int y0, int y1);
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     void step_lyrics(int64_t now);

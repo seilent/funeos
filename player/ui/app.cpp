@@ -30762,6 +30762,10 @@ void App::np_glyph_tick()
     bool home = m.np_glyph_home, t8 = move_.kind() == MoveKind::T8;
     if ((std::exchange(m.np_glyph_due, false) || faces) && owed) {
         m.np_faces.clear();
+        if (faces && !m.np_leave_r.empty()) {
+            Canvas c = layer_canvas(content_);
+            np_.lay_lyrics(c, m.np_leave_at);
+        }
         std::vector<Rect> rows;
         np_.cut_rows(rows);
         auto split = [&](Rect r, std::vector<Rect> cut, std::vector<Rect>& q) {

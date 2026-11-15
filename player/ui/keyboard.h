@@ -14,7 +14,7 @@ namespace fd {
 enum class KbDir : uint8_t { Tap, Left, Up, Right, Down };
 enum class KbPad : uint8_t { Up, Down, Left, Right, Accept, Back, Context, Start };
 enum class KbKind : uint8_t { Text, Password, Number };
-enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, ClockField, Search, LyricsOffset, Balance, SvcSearch };
+enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, ClockField, Search, LyricsOffset, Balance, SvcSearch, BtPin };
 
 struct KbRequest {
     KbTarget target = KbTarget::DevEcho;
@@ -68,6 +68,7 @@ public:
     void cancel_touch();
     void render(Canvas& c, Fonts& f, bool under = false, bool toast = false);
     bool secret(Rect& r) const;
+    bool secret_text() const { return password() || req_.target == KbTarget::BtPin; }
 
     struct Cell {
         Key k;

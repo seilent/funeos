@@ -229,7 +229,10 @@ void BtPage::build(int64_t now)
         h.path = d.path;
         h.name = d.alias.empty() ? d.address : d.alias;
         h.found = true;
-        h.state = d.path == m_.pair_target ? "pairing" : d.path == m_.pair_failed ? "pair failed" : "not paired";
+        h.state = d.path == m_.pair_target       ? "pairing"
+                  : m_.pin_needed.count(d.path) ? "pin needed"
+                  : d.path == m_.pair_failed    ? "pair failed"
+                                                : "not paired";
         found.push_back(h);
     }
     std::stable_sort(found.begin(), found.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });

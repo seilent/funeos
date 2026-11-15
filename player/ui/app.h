@@ -3286,7 +3286,12 @@ private:
     void apply_bt_prefs(int64_t now);
     void pair_confirm(const BtEvent& e, int64_t now);
     void pair_answer(bool yes);
+    void open_pair_ask(int64_t now);
     void open_pair_code(int64_t now);
+    void open_pin_entry(int64_t now);
+    void open_pin_show(int64_t now);
+    void pin_close(int64_t now);
+    void pin_show_end(int64_t now);
     void pair_link(int64_t now);
     bool headset_streams() const;
     void pair_window(bool ring, int64_t now);
@@ -4484,8 +4489,9 @@ private:
     std::vector<std::string> page_ids_;
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
-    bool pair_code_ = true, pair_ask_ring_ = false, pair_receiver_ = false;
-    std::string pair_name_, pair_watch_;
+    bool pair_code_ = true, pair_ask_ring_ = false, pair_receiver_ = false, pair_source_ = false, pair_show_ = false;
+    BtAsk pair_kind_ = BtAsk::Code;
+    std::string pair_name_, pair_watch_, pair_path_;
     bool pair_wait_ = false, pair_yes_ = false, pair_cancel_ = false;
     bool pair_due_ = false, pair_held_ = false, pair_shut_ = false;
     int pair_np_ = -1, np_keep_ = -1;

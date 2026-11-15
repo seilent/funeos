@@ -158,7 +158,7 @@ void Keyboard::open(KbRequest r)
         canvas_h_ = canvas_h();
     }
     req_ = std::move(r);
-    if (password())
+    if (secret_text())
         text_.reserve(req_.max + 4);
     text_ = req_.initial;
     while (text_.size() > req_.max)
@@ -184,7 +184,7 @@ void Keyboard::close(bool held)
     Scope scope(Fit::Kept, "kbd");
     open_ = false;
     cancel_touch();
-    if (!held && password())
+    if (!held && secret_text())
         wipe();
 }
 
@@ -798,7 +798,7 @@ void Keyboard::set_bottom(fx b, fx at)
 bool Keyboard::secret(Rect& r) const
 {
     Scope scope(Fit::Kept, "kbd");
-    if (!password() || hidden_)
+    if (!secret_text() || hidden_)
         return false;
     r = px_rect(field_key());
     return true;

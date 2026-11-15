@@ -82,6 +82,7 @@ Captured on the Sony NW-A105.
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Headsets and cars get the track info, position, repeat and shuffle. Off with Bluetooth > Settings > Bluetooth
 - A device that both sends and takes audio, like a Linux handheld, is under Bluetooth > Phone and Bluetooth > Headphones. A pick under one switches to that role
 - Headphones and cars pair from Bluetooth > Headphones > Search, or from their own screen while Bluetooth > Pairing or Settings > System > Pair phone app is open. A car that also sends audio, paired while Bluetooth > Pairing is open, is a phone
+- A headset or car that wants a PIN other than 0000 asks for it on Search, a car on its second tap (wait a few seconds after the first). A car with a screen shows its code to confirm, a keypad device the code to type on it
 - Plugged in headphones take over from a Bluetooth headset and turn Bluetooth off, or the last plugged or connected plays, or the headset stays. Settings > Output > Priority
 - The TempoTec V1 has no headphone detect: Jack plays on the jack, Bluetooth on a connected headset. A headset picked on the Bluetooth page stays the output under Jack until the jack or another headset is picked
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ

@@ -14479,7 +14479,7 @@ bool App::overlay_settle(int64_t now)
         over_ = Over::None;
         over_closing_ = rise_tag_ = lift_owed_ = hold_drawn_ = false;
         lift_band_ = {};
-        if (kbd && !kbd_.active() && kbd_.request().kind == KbKind::Password) {
+        if (kbd && !kbd_.active() && kbd_.secret_text()) {
             kbd_.wipe();
             layer1_gen_++;
             Canvas lc = layer_canvas(layer_[1]);
@@ -14569,7 +14569,7 @@ bool App::secret(Rect& r) const
 
 bool App::password_up() const
 {
-    return kbd_.request().kind == KbKind::Password && (kbd_.active() || over_ == Over::Keyboard);
+    return kbd_.secret_text() && (kbd_.active() || over_ == Over::Keyboard);
 }
 
 bool App::pad_keyboard() const
@@ -14625,6 +14625,20 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         KbTarget target = kbd_.request().target;
         std::string text = kbd_.text(), title = kbd_.request().title;
         bool edited = kbd_.edited();
+        if (target == KbTarget::BtPin) {
+            if (pair_token_ && bt_send_) {
+                BtCommand c;
+                c.type = BtCommand::PairPin;
+                c.value = std::to_string(pair_token_);
+                c.pin = text;
+                bt_send_->post(c);
+                std::fill(c.pin.begin(), c.pin.end(), '\0');
+            }
+            std::fill(text.begin(), text.end(), '\0');
+            pair_token_ = 0;
+            close_keyboard(now);
+            return;
+        }
         if (target == KbTarget::SvcSearch) {
             close_keyboard(now);
             if (top() == PageId::Service)
@@ -19281,6 +19295,9 @@ void App::tick_at(int64_t now)
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
     words_rest(now);
+    if (pair_token_ && pair_kind_ == BtAsk::Pin && !pair_wait_ &&
+        !(kbd_.active() && kbd_.request().target == KbTarget::BtPin))
+        pair_answer(false);
     if (finger_)
         edge_arm(now);
     prep_tick();
@@ -32576,7 +32593,7 @@ void App::frame_at(int64_t now, Presenter& p)
         upd_art_->set_update_hold(upd_art_on_);
     }
     if (pair_wait_ && over_ == Over::None && page_settled())
-        open_pair_code(now);
+        open_pair_ask(now);
     if (bind_wait_ && !off_ && over_ == Over::None && page_settled())
         open_bind_ask(now);
     if (phase_ == Phase::Page && top() == PageId::Queue)
@@ -35525,6 +35542,8 @@ void App::bt_event(const BtEvent& e, int64_t now)
     }
     if (e.type == BtEvent::PairFailed)
         pair_yes_ = false;
+    if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && pair_show_ && e.path == pair_path_)
+        pin_show_end(now);
     auto pair_name = [&] {
         const BtDevice* d = bt_device(bt_, e.path);
         return printable(d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path));
@@ -35533,7 +35552,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
         !in_stack(PageId::CompanionPair)) {
         bool paired = e.type == BtEvent::Paired;
         if (!off_)
-            toast_.show(now, pair_name(), paired ? "paired" : "pair failed");
+            toast_.show(now, pair_name(), paired ? "paired" : e.value == "pin needed" ? "pin needed" : "pair failed");
         if (paired || pair_watch_ == e.path)
             pair_watch_ = paired ? e.path : "";
         if (paired && e.headset)
@@ -35619,38 +35638,52 @@ void App::pair_link(int64_t now)
 void App::pair_confirm(const BtEvent& e, int64_t now)
 {
     if (e.type == BtEvent::ConfirmEnd) {
+        if (e.ask == BtAsk::Show) {
+            if (pair_show_ && e.path == pair_path_)
+                pin_show_end(now);
+            return;
+        }
         if (e.token == 0 && e.value == "cancelled") {
             pair_yes_ = false;
             pair_cancel_ = true;
         }
         if (e.token == 0 || e.token != pair_token_)
             return;
+        bool waiting = pair_wait_ && pair_kind_ == BtAsk::Pin;
         pair_token_ = 0;
         pair_wait_ = false;
-        if (pair_code_open())
+        if (pair_kind_ == BtAsk::Pin)
+            pin_close(now);
+        else if (pair_code_open())
             close_overlay(now);
-        if (e.value == "cancelled" && !off_)
+        if ((e.value == "cancelled" || waiting) && !off_)
             toast_.show(now, pair_name_.empty() ? bt_address(e.path) : pair_name_, "pair failed");
         return;
     }
     pair_cancel_ = false;
     bool busy = over_ == Over::Dialog && dialog_ != DialogKind::Power &&
                 !(dialog_ == DialogKind::PairCode && over_closing_);
-    if (storage_ || busy) {
+    if (storage_ || busy || (e.ask == BtAsk::Pin && kbd_.active())) {
         BtCommand c;
         c.type = BtCommand::PairConfirm;
         c.n = 0;
         c.value = std::to_string(e.token);
+        if (e.ask == BtAsk::Show)
+            c.path = e.path;
         if (bt_send_)
             bt_send_->post(c);
         if (!off_)
-            toast_.show(now, e.window == BtWindow::Receiver ? "bluetooth" : "phone app", "pairing refused");
+            toast_.show(now, e.window == BtWindow::Companion ? "phone app" : "bluetooth", "pairing refused");
         return;
     }
     pair_token_ = e.token;
     pair_passkey_ = e.passkey;
+    pair_kind_ = e.ask;
+    pair_path_ = e.path;
+    pair_show_ = e.ask == BtAsk::Show;
     pair_code_ = e.code || e.window != BtWindow::Receiver;
     pair_receiver_ = e.window == BtWindow::Receiver;
+    pair_source_ = e.window == BtWindow::Source;
     pair_name_ = printable(e.value);
     pair_wait_ = true;
     if (off_)
@@ -35671,7 +35704,78 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         full_redraw("pair_confirm");
     }
     if (page_settled())
+        open_pair_ask(now);
+}
+
+void App::open_pair_ask(int64_t now)
+{
+    if (pair_kind_ == BtAsk::Pin)
+        open_pin_entry(now);
+    else if (pair_kind_ == BtAsk::Show)
+        open_pin_show(now);
+    else
         open_pair_code(now);
+}
+
+void App::open_pin_entry(int64_t now)
+{
+    pair_wait_ = false;
+    if (!pair_token_)
+        return;
+    if (storage_) {
+        pair_answer(false);
+        if (!off_)
+            toast_.show(now, "bluetooth", "pairing refused");
+        return;
+    }
+    KbRequest r;
+    r.target = KbTarget::BtPin;
+    r.kind = KbKind::Number;
+    r.title = "pin for " + pair_name_;
+    r.min = 1;
+    r.max = 16;
+    if (lock_shown_) {
+        kbd_.open(std::move(r));
+        return;
+    }
+    open_keyboard(std::move(r), now);
+}
+
+void App::open_pin_show(int64_t now)
+{
+    pair_wait_ = false;
+    if (!pair_show_)
+        return;
+    char t[32];
+    snprintf(t, sizeof t, "code %06u", pair_passkey_);
+    pair_title_ = t;
+    if (pair_name_.empty())
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {"keep unpaired"}, 0, now);
+    else
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, "keep unpaired"}, 1, now, 1);
+}
+
+void App::pin_close(int64_t now)
+{
+    if (!kbd_.active() || kbd_.request().target != KbTarget::BtPin)
+        return;
+    if (over_ == Over::Keyboard) {
+        close_keyboard(now);
+        return;
+    }
+    kbd_.close();
+    if (over_ == Over::Dialog && dialog_ == DialogKind::Discard)
+        close_overlay(now);
+}
+
+void App::pin_show_end(int64_t now)
+{
+    if (!pair_show_)
+        return;
+    pair_show_ = false;
+    pair_wait_ = false;
+    if (pair_code_open())
+        close_overlay(now);
 }
 
 bool App::headset_streams() const
@@ -35719,7 +35823,7 @@ void App::open_pair_code(int64_t now)
     char t[32];
     snprintf(t, sizeof t, "code %06u", pair_passkey_);
     pair_title_ = pair_code_ || pair_name_.empty() ? t : pair_name_;
-    const char* yes = pair_receiver_ ? "pair" : "pair phone";
+    const char* yes = pair_receiver_ || pair_source_ ? "pair" : "pair phone";
     if (pair_code_ && !pair_name_.empty())
         open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, yes, "keep unpaired"}, 2, now, 1);
     else
@@ -35771,21 +35875,29 @@ void App::open_bind_ask(int64_t now)
 
 void App::pair_answer(bool yes)
 {
-    if (!pair_token_)
-        return;
     BtCommand c;
     c.type = BtCommand::PairConfirm;
+    if (pair_show_) {
+        pair_show_ = false;
+        c.value = "0";
+        c.path = pair_path_;
+        if (bt_send_)
+            bt_send_->post(c);
+        return;
+    }
+    if (!pair_token_)
+        return;
     c.n = yes ? 1 : 0;
     c.value = std::to_string(pair_token_);
     pair_token_ = 0;
-    pair_yes_ = yes;
+    pair_yes_ = yes && !pair_source_;
     if (bt_send_)
         bt_send_->post(c);
 }
 
 bool App::pair_busy() const
 {
-    return pair_token_ || pair_wait_ || pair_yes_ || (!bt_.approved.empty() && !pair_cancel_);
+    return pair_token_ || pair_wait_ || pair_show_ || pair_yes_ || (!bt_.approved.empty() && !pair_cancel_);
 }
 
 int64_t App::pair_leave_at(int64_t now) const

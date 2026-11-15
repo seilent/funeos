@@ -100,6 +100,7 @@ inline constexpr Role npCount = FD_ROLE(npCount, tok::tracking);
 inline constexpr Role time = FD_ROLE(time, tok::tracking);
 inline constexpr Role toastArtist = FD_ROLE(toastArtist, tok::tracking);
 inline constexpr Role toastTitle = FD_ROLE(toastTitle, tok::tracking);
+inline constexpr Role toastLine = FD_ROLE(toastLine, tok::tracking);
 inline constexpr Role volArtist = FD_ROLE(volArtist, tok::tracking);
 inline constexpr Role volTitle = FD_ROLE(volTitle, tok::tracking);
 inline constexpr Role volSeek = FD_ROLE(volSeek, tok::tracking);

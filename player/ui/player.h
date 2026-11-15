@@ -288,6 +288,7 @@ public:
     void shot_buffering(bool on) { buffering_ = on; }
     void shot_held(bool on) { held_shot_ = on; }
     void shot_edge(PlayEdge::Kind k, bool fresh) { edge(k, current_key(), position_ms(), 0, fresh); }
+    void shot_fail(uint32_t slot) { count_fail(q_.row_at(slot)); }
     void shot_eq_cap(uint32_t cap) { shot_eq_cap_ = cap; }
     void shot_dop_trim(int trim) { shot_dop_trim_ = trim; }
     void shot_clock(std::function<int64_t()> now, std::vector<int64_t> durs)
@@ -301,6 +302,12 @@ public:
     int64_t due() const;
     std::vector<PlayEdge> take_edges() { return std::exchange(edges_, {}); }
     uint32_t starts() const { return starts_; }
+    struct Fails {
+        uint32_t seq = 0, card_seq = 0, run = 0, run_n = 0;
+        std::string title;
+        bool card = false;
+    };
+    const Fails& fails() const { return fails_; }
     void set_boot_clock(std::function<int64_t()> f)
     {
         boot_ = std::move(f);
@@ -541,6 +548,7 @@ private:
     void play_through();
     void through_add(Append& a);
     void edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream = 0, bool fresh = false, int64_t back = 0);
+    void count_fail(uint32_t row);
     std::shared_ptr<const fa::Mp3Index> seek_index(uint32_t row);
     void keep_index(std::shared_ptr<const fa::Mp3Index> x);
     void take_indexes();
@@ -653,6 +661,9 @@ private:
     int art_restoring_ = 0;
     bool art_on_ = false, art_keep_ = false;
     int64_t art_keep_at_ = -1, start_push_us_ = -1, start_open_us_ = -1, start_up_us_ = -1, start_pushed_up_us_ = -1;
+    uint32_t start_asked_ = 0;
+    bool asking_ = false;
+    std::vector<fa::EngineEvent> held_fails_;
     int64_t start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
     BindStamp start_stamp_, post_stamp_;
     bool start_post_ = false, post_due_ = false, post_refused_ = false;
@@ -676,6 +687,8 @@ private:
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     std::vector<PlayEdge> edges_;
     uint32_t starts_ = 0;
+    Fails fails_;
+    bool fail_edge_ = true;
     std::function<int64_t()> boot_;
     int64_t edge_at_ = 0;
     std::function<void()> eq_hook_, eq_scan_hook_;

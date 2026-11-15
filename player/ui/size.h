@@ -11,8 +11,9 @@ struct SizeTable {
     fx rowHeight, rowTextInset, rowRing, songIndent;
     fx settingsPitch, settingsLabelBaselineInset, btStateDrop, btRowDrop, settingsTitlePitch;
     fx toastHeight, toastArtistBaseline, toastTitleBaseline, toastTravel;
+    fx toastLineHeight, toastLineBaseline, toastLineX, toastLineEnd;
     Role listPrimary, listPlaylist, listSecondary, listCount;
-    Role settingsItem, settingsValue, settingsSub, dialogItem, toastArtist, toastTitle;
+    Role settingsItem, settingsValue, settingsSub, dialogItem, toastArtist, toastTitle, toastLine;
     Role npLyric, npLyricNext, npPlainAlbum;
     fx npLyricPitch, npNextPitch, npAlbumPitch;
 };

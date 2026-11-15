@@ -2060,6 +2060,29 @@ void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream, 
         edges_.erase(edges_.begin());
     edge_at_ = std::max((boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME)) - back, edge_at_);
     edges_.push_back({k, key, pos, edge_at_, stream, fresh});
+    if (k == PlayEdge::Started)
+        fail_edge_ = true;
+}
+
+void Player::count_fail(uint32_t row)
+{
+    const std::string& p = q_.path(row);
+    bool card = in_root(p);
+    uint32_t t = track_of_row(row);
+    TrackView v = t == kNone ? TrackView() : info(t);
+    std::string name = p.substr(p.rfind('/') + 1);
+    size_t dot = name.rfind('.');
+    if (dot != std::string::npos && dot > 0)
+        name.resize(dot);
+    fails_.title = v.valid ? v.title : card ? name : "";
+    fails_.card = card;
+    fails_.seq++;
+    fails_.card_seq += card;
+    if (std::exchange(fail_edge_, false)) {
+        fails_.run++;
+        fails_.run_n = 0;
+    }
+    fails_.run_n++;
 }
 
 void Player::prev()
@@ -2969,6 +2992,18 @@ void Player::drain()
             ev.at_us >= start_push_us_ && ev.track == start_key_)
             start_open_us_ = ev.at_us;
         bool going = session_.status() != fa::Session::Status::Stopped;
+        bool failure = ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed;
+        if (asking_ && (session_.status() == fa::Session::Status::Stopped || current_key() != start_asked_))
+            asking_ = false;
+        bool failed = failure && !eng_->stale(ev.token);
+        if (failed && asking_ && ev.track != start_asked_) {
+            held_fails_.push_back(ev);
+            failed = false;
+        }
+        if (asking_ && ev.track == start_asked_ &&
+            (failure || ev.type == fa::EngineEvent::Opened || ev.type == fa::EngineEvent::Started ||
+             ev.type == fa::EngineEvent::OpenFailed || ev.type == fa::EngineEvent::Parked))
+            asking_ = false;
         bool took = session_.handle(ev);
         if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
             edge(PlayEdge::Ended, current_key(), duration_ms());
@@ -3035,6 +3070,8 @@ void Player::drain()
             int row = q_.row_of_key(ev.track);
             fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
                     row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+            if (row >= 0 && failed)
+                count_fail((uint32_t)row);
         } else if (ev.type == fa::EngineEvent::Buffering) {
             buffering_ = true;
         } else if (ev.type == fa::EngineEvent::BufferingEnd) {
@@ -3066,6 +3103,12 @@ void Player::drain()
             fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
                     row < 0 ? "?" : q_.path((uint32_t)row).c_str());
         }
+        if (!asking_ && !held_fails_.empty())
+            for (const fa::EngineEvent& h : std::exchange(held_fails_, {})) {
+                int row = q_.row_of_key(h.track);
+                if (row >= 0 && !eng_->stale(h.token))
+                    count_fail((uint32_t)row);
+            }
     }
 }
 
@@ -3236,6 +3279,9 @@ void Player::requeue()
 void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b, uint32_t ms)
 {
     int64_t us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
+    start_asked_ = key_at(slot);
+    asking_ = true;
+    held_fails_.clear();
     BindStamp st;
     st.at = fa::Engine::clock_ns(CLOCK_BOOTTIME) / 1000;
     if (b && b->ready_us >= 0) {

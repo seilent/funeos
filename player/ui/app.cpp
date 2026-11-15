@@ -5810,7 +5810,7 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
     std::vector<uint32_t> q = svc_queue(pg.id(), rows);
     std::string origin = pg.id() + ":" + pg.feed().node();
     if (a == DetailPage::Act::Add) {
-        add_tracks(q, false, pg.title(), now, origin);
+        add_tracks(q, false, now, origin);
         return;
     }
     bool shuffle = a == DetailPage::Act::Shuffle;
@@ -5868,7 +5868,7 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
         rows = {svc_row_};
         start = 0;
     }
-    svc_row_play(svc_target_, rows, start, verb, sheet_.title, pg->id() + ":" + pg->feed().node(), true, now);
+    svc_row_play(svc_target_, rows, start, verb, pg->id() + ":" + pg->feed().node(), true, now);
 }
 
 bool App::svc_row_fetches(const std::string& verb) const
@@ -5877,14 +5877,14 @@ bool App::svc_row_fetches(const std::string& verb) const
 }
 
 void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
-                       const std::string& title, const std::string& origin, bool open, int64_t now)
+                       const std::string& origin, bool open, int64_t now)
 {
     bool add = verb == "play next" || verb == "add to now playing", shuffle = verb == "shuffle";
     if (rows.empty() || (!add && !shuffle && verb != "play"))
         return;
     std::vector<uint32_t> q = svc_queue(id, rows);
     if (add) {
-        add_tracks(q, verb == "play next", title, now, origin);
+        add_tracks(q, verb == "play next", now, origin);
         return;
     }
     auto play = [this, q, start, shuffle, origin](int64_t at) {
@@ -6032,7 +6032,7 @@ bool App::svc_fetch_reply(const SvcPageReply& r, int64_t now)
     bool open = last_input_ <= svc_verb_at_ && !saver_.shown();
     if (open && (done.verb == "play" || done.verb == "shuffle") && over_closing_ && over_motion())
         overlay_land(now);
-    svc_row_play(done.id, rows, 0, done.verb, done.title, done.origin, open, now);
+    svc_row_play(done.id, rows, 0, done.verb, done.origin, open, now);
     play_via_ = nullptr;
     if (player_)
         player_->release_art();
@@ -8039,15 +8039,14 @@ void App::toggle_favorite(int64_t now)
     toast_.show(now, on ? "added to favorites" : "removed from favorites", lib->str(lib->track(t).title));
 }
 
-void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now,
-                     const std::string& origin)
+void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, int64_t now, const std::string& origin)
 {
     svc_fetch_ = SvcFetch();
     int n = player_ ? player_->add(tracks, next, origin) : 0;
     if (n <= 0)
         return;
     poll_player(now);
-    toast_.show(now, n == 1 ? "song added to now playing" : "songs added to now playing", source);
+    toast_.show(now, next ? kPlayNextToast : kAddToast, "", false, true);
 }
 
 void App::open_queue(int64_t now)
@@ -8169,7 +8168,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         return;
     case DetailPage::Act::Add:
         if (artist_.all_tracks(tracks) && lib && artist_.artist() < lib->artists())
-            add_tracks(tracks, false, lib->str(lib->artist(artist_.artist()).name), now);
+            add_tracks(tracks, false, now);
         return;
     case DetailPage::Act::PlayAlbum: {
         SheetTarget t;
@@ -10157,10 +10156,13 @@ Painted App::ToastSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     if ((id != kTailToast && !glow) || !app->toast_on_ || v != (glow ? app->toast_glow_ver_ : app->toast_ver_))
         return Painted::Gone;
     const Toast::Look& l = app->toast_look_;
-    Rect clip{l.clip.x0 + ox, l.clip.y0 - l.y + oy, l.clip.x1 + ox, l.clip.y1 - l.y + oy};
+    Rect clip{l.clip.x0 + ox, oy, l.clip.x1 + ox, l.h + oy};
     fx fa = a >= 256 ? kOne : (fx)((int64_t)a * kOne / 256);
+    uint32_t misses = app->fonts_.fallback_misses();
     bool done = glow ? app->toast_.glow_at(c, app->fonts_, oy, clip, fa, l.lit)
                      : app->toast_.lines_at(c, app->fonts_, oy, clip, fa);
+    if (app->fonts_.fallback_misses() != misses)
+        app->toast_missed_ = true;
     return done ? Painted::Done : Painted::Owed;
 }
 
@@ -14589,7 +14591,10 @@ bool App::sheet_target(SheetTarget& t)
         if (!q || q->section == kPlayingSection || !marks_ || !library_sheet(q->kind, q->index, t))
             return false;
         t.qp = true;
-        sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay", "play next", "add to now playing"};
+        bool pinned = marks_->pinned(q->kind, mark_key(*hub_.library(), q->kind, q->index));
+        sheet_verbs_ = {"play next", "add to now playing"};
+        if (prefs().quickplay)
+            sheet_verbs_.insert(sheet_verbs_.begin(), pinned ? "unpin" : "pin to quickplay");
         return true;
     }
     if (phase_ == Phase::Np) {
@@ -14778,7 +14783,7 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_.push_back("shuffle");
     if (!t.tracks.empty())
         sheet_verbs_.push_back("add to playlist");
-    if (marks_)
+    if (marks_ && prefs().quickplay)
         sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
     if (t.kind == Kind::Song) {
         sheet_verbs_.push_back("info");
@@ -15074,16 +15079,18 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
     if (verb == "play") {
         play_open({sheet_.tracks, sheet_.start, false, !sheet_.startable, whole}, then, now);
     } else if (verb == "play next" || verb == "add to now playing") {
-        add_tracks(one, verb == "play next", sheet_.title, now, sheet_.source);
+        add_tracks(one, verb == "play next", now, sheet_.source);
     } else if (verb == "shuffle") {
         play_open({sheet_.tracks, 0, true, true, whole}, then, now);
     } else if (marks_ && hub_.library()) {
         const Snapshot& lib = *hub_.library();
         uint64_t key = mark_key(lib, sheet_.kind, sheet_.index);
+        bool on = verb == "pin to quickplay";
         if (books_on() && sheet_.kind == Kind::Album && sheet_.index < lib.albums() && lib.book_album(sheet_.index))
-            marks_->pin_book(key, book_name(lib, sheet_.index), verb == "pin to quickplay");
+            marks_->pin_book(key, book_name(lib, sheet_.index), on);
         else
-            marks_->pin(sheet_.kind, key, verb == "pin to quickplay");
+            marks_->pin(sheet_.kind, key, on);
+        toast_.show(now, on ? kPinToast : kUnpinToast, "", false, true);
     }
 }
 
@@ -16209,7 +16216,7 @@ bool App::pad_page(const Event& e, int64_t now)
     if (k == PadKey::Y) {
         SheetTarget t;
         if (id == PageId::Album && page_settled() && library_sheet(Kind::Album, album_.album(), t))
-            add_tracks(t.tracks, false, t.title, now, t.source);
+            add_tracks(t.tracks, false, now, t.source);
         else if (id == PageId::Artist && artist_.on_rings())
             detail_act(artist_, DetailPage::Act::Shuffle, now);
         else
@@ -20354,7 +20361,7 @@ void App::post_holds()
     fonts_.unhold();
     hold_posted_ = true;
     fonts_.set_src(Fonts::SrcHold);
-    for (TextHold* h : {&toast_hold_, &np_hold_, &pd_hold_, &auto_hold_, &play_hold_})
+    for (TextHold* h : {&toast_hold_, &np_hold_, &pd_hold_, &auto_hold_, &play_hold_, &fail_hold_})
         for (size_t i = 0; h->on && i < h->text.size(); i++) {
             const WarmText& t = h->text[i];
             bool ok = t.run ? fonts_.warm(t.st, std::string_view(t.s), t.dir, Need::Hold, t.bucket)
@@ -20366,8 +20373,15 @@ void App::post_holds()
         fonts_.preload();
 }
 
-void App::track_toast(int64_t now, const std::string& artist, const std::string& title)
+void App::track_toast(int64_t now, const std::string& artist, const std::string& title, bool phone)
 {
+    if (fail_busy(now)) {
+        track_toast_owed_ = true;
+        track_owed_phone_ = phone;
+        track_owed_artist_ = artist;
+        track_owed_title_ = title;
+        return;
+    }
     if (!holds()) {
         toast_.show(now, artist, title, true);
         return;
@@ -20424,13 +20438,218 @@ void App::hold_tick(int64_t now)
             np_changed(now);
         np_hold_next_ = false;
     }
-    if (!toast_hold_.on && !np_hold_.on && !pd_hold_.on && !auto_hold_.on && !play_hold_.on) {
+    if (!toast_hold_.on && !np_hold_.on && !pd_hold_.on && !auto_hold_.on && !play_hold_.on && !fail_hold_.on) {
         hold_at_ = -1;
         hold_posted_ = true;
         fonts_.unhold();
     } else if (!hold_posted_) {
         post_holds();
     }
+}
+
+namespace {
+
+bool ends_in(const std::string& s, const char* m)
+{
+    size_t n = strlen(m);
+    return s.size() >= n && s.compare(s.size() - n, n, m) == 0;
+}
+
+bool sentence_end(std::string s)
+{
+    static const char* const kClose[] = {"\"", "'", ")", "]", "}", "\xE2\x80\x99", "\xE2\x80\x9D", "\xC2\xBB",
+                                         "\xE2\x80\xBA", "\xE3\x80\x8D", "\xE3\x80\x8F", "\xE3\x80\x91",
+                                         "\xE3\x80\x95", "\xE3\x80\x89", "\xE3\x80\x8B", "\xEF\xBC\x89",
+                                         "\xEF\xBC\xBD", "\xEF\xBD\x9D", "\xEF\xBC\x82", "\xEF\xBC\x87"};
+    static const char* const kEnd[] = {".", "!", "?", "\xE2\x80\xA6", "\xE3\x80\x82", "\xEF\xBC\x81", "\xEF\xBC\x9F"};
+    for (bool cut = true; cut;) {
+        cut = false;
+        for (const char* c : kClose)
+            if (ends_in(s, c)) {
+                s.resize(s.size() - strlen(c));
+                cut = true;
+                break;
+            }
+    }
+    for (const char* e : kEnd)
+        if (ends_in(s, e))
+            return true;
+    return false;
+}
+
+std::string fail_text(uint32_t n, const std::string& title)
+{
+    if (n == 1 && !title.empty())
+        return "Can't play " + title + (sentence_end(title) ? "" : ".");
+    return "Can't play " + std::to_string(n) + (n == 1 ? " song." : " songs.");
+}
+
+}
+
+void App::fail_read(int64_t now)
+{
+    const Player::Fails& f = player_->fails();
+    uint32_t n = f.seq - fail_.seen, card = f.card_seq - fail_.card_seen;
+    fail_.seen = f.seq;
+    fail_.card_seen = f.card_seq;
+    bool mounted = !sys_ || sys_->mounted();
+    if (!mounted)
+        n -= card;
+    if (!n)
+        return;
+    FailWords w{n, f.run, sys_ ? sys_->mounts() : 0, mounted || !f.card ? f.title : ""};
+    if (fail_.up && toast_.shows() == fail_.shows && toast_.showing(now)) {
+        FailWords up = fail_.swap ? fail_.held : fail_.shown;
+        if (f.run == up.run) {
+            up.n += n;
+        } else {
+            if (n > f.run_n)
+                fail_owe({n - f.run_n, up.run, w.mounts, ""});
+            up = {f.run_n, f.run, w.mounts, w.title};
+        }
+        fail_.added += n;
+        fail_.swap = true;
+        fail_hold(up, now);
+        return;
+    }
+    fail_owe(w);
+    if (fail_.wait && !fail_.swap)
+        fail_hold(fail_.owed, now);
+}
+
+void App::fail_owe(const FailWords& w)
+{
+    if (!fail_.owed.n)
+        fail_.owed.mounts = w.mounts;
+    fail_.owed.n += w.n;
+    fail_.owed.run = w.run;
+    fail_.owed.title = w.title;
+}
+
+void App::fail_hold(const FailWords& w, int64_t now)
+{
+    fail_.held = w;
+    fail_.wait = true;
+    if (!holds())
+        return;
+    std::vector<WarmText> l;
+    Toast::warm(fail_text(w.n, w.title), "", l, true);
+    hold_text(fail_hold_, std::move(l), now);
+}
+
+void App::fail_show(const FailWords& w, int64_t now)
+{
+    std::string s = fail_text(w.n, w.title);
+    if (w.n == 1 && !w.title.empty() && !sentence_end(w.title) && !Toast::line_fits(fonts_, s))
+        s.pop_back();
+    toast_.show(now, s, "", false, true);
+    fail_.shown = w;
+    fail_.shows = toast_.shows();
+    fail_.end = toast_.hold_end();
+    fail_.up = true;
+}
+
+bool App::fail_blocked() const
+{
+    return over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Jump || over_ == Over::PullDown ||
+           (over_ == Over::Volume && !mini_) || storage_ || po_ || off_;
+}
+
+bool App::fail_can_draw() const
+{
+    return !fail_blocked() && (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np) &&
+           !move_.live() && !pan_moving_ && !pan_drag_;
+}
+
+bool App::fail_free(int64_t now) const { return !toast_.visible(now) && !toast_hold_.on; }
+
+bool App::fail_busy(int64_t now) const
+{
+    return (fail_.shows && toast_.shows() == fail_.shows && toast_.visible(now)) || fail_.owed.n || fail_.wait;
+}
+
+void App::fail_tick(int64_t now)
+{
+    if (fail_.up) {
+        bool ours = toast_.shows() == fail_.shows && toast_.visible(now);
+        if (!ours || fail_blocked()) {
+            if (ours)
+                toast_.hide();
+            fail_.up = false;
+            if (now < fail_.end)
+                fail_owe(fail_.shown);
+        } else if (!toast_.showing(now)) {
+            fail_.up = false;
+        } else {
+            fail_.end = toast_.hold_end();
+        }
+    }
+    if (fail_.owed.n && !fail_.wait) {
+        if (sys_ && sys_->mounts() != fail_.owed.mounts)
+            fail_.owed = {};
+        else if (fail_can_draw() && fail_free(now))
+            fail_hold(fail_.owed, now);
+    }
+    if (!fail_.wait || (fail_hold_.on && now < hold_at_ + kHoldCapMs && !text_ready(fail_hold_.text)))
+        return;
+    if (fail_hold_.on) {
+        fail_hold_.on = false;
+        hold_posted_ = false;
+    }
+    fail_.wait = false;
+    bool moved = sys_ && sys_->mounts() != fail_.held.mounts;
+    if (fail_.swap) {
+        uint32_t added = std::exchange(fail_.added, 0);
+        fail_.swap = false;
+        if (moved)
+            return;
+        if (fail_.up && toast_.shows() == fail_.shows && toast_.showing(now))
+            fail_show(fail_.held, now);
+        else
+            fail_owe({added, fail_.held.run, fail_.held.mounts, fail_.held.title});
+        return;
+    }
+    if (moved) {
+        fail_.owed = {};
+    } else if (fail_can_draw() && fail_free(now)) {
+        fail_show(fail_.owed, now);
+        fail_.owed = {};
+    }
+}
+
+void App::fail_card_out(int64_t now)
+{
+    fail_.owed = {};
+    fail_.wait = fail_.swap = false;
+    fail_.added = 0;
+    if (fail_hold_.on) {
+        fail_hold_.on = false;
+        hold_posted_ = false;
+    }
+    if (fail_.shows && toast_.shows() == fail_.shows && toast_.visible(now))
+        toast_.hide();
+    fail_.up = false;
+}
+
+void App::track_toast_tick(int64_t now)
+{
+    if (!track_toast_owed_)
+        return;
+    bool bt = phase_ == Phase::Page && !stack_.empty() && top() == PageId::Bt;
+    if ((phase_ != Phase::Home && phase_ != Phase::Page) || (track_owed_phone_ && (!phone_track_ || bt))) {
+        track_toast_owed_ = false;
+        return;
+    }
+    if (off_ || fail_busy(now) || toast_.visible(now))
+        return;
+    track_toast_owed_ = false;
+    if (track_owed_phone_) {
+        track_toast(now, track_owed_artist_, track_owed_title_, true);
+        return;
+    }
+    TrackView v = player_ ? player_->info(player_->track()) : TrackView();
+    if (v.valid)
+        track_toast(now, v.artist, v.title);
 }
 
 void App::fonts_ready()
@@ -20458,6 +20677,10 @@ void App::fonts_ready()
     }
     if (over_ != Over::None)
         over_dirty_ = true;
+    if (std::exchange(toast_missed_, false)) {
+        toast_ver_++;
+        toast_glow_ver_++;
+    }
     vol_owed_ = vol_owed_ || over_ != Over::Volume;
     full_redraw("fonts_ready");
 }
@@ -20629,6 +20852,7 @@ void App::poll_player(int64_t now)
     if (play_then_ && dac_held())
         play_veto(play_gen_, LinkResult(proto::err::refused, kLinkUsbDac));
     bool changed = player_->tick(now);
+    fail_read(now);
     if (play_then_)
         play_end(play_gen_, player_->outcome(play_gen_));
     if (player_->take_refused())
@@ -21065,6 +21289,9 @@ void App::tick_at(int64_t now)
         gone_pop_ = !status.empty();
     }
     bool mounted = !sys_ || sys_->mounted();
+    if (fail_.mounted && !mounted)
+        fail_card_out(now);
+    fail_.mounted = mounted;
     bool wait = sys_ && (sys_->mounted() || sys_->card_changing()) && !lib_ready_;
     if (wait != idx_wait_) {
         idx_wait_ = wait;
@@ -21333,6 +21560,8 @@ void App::tick_at(int64_t now)
     }
     warm_tick(now);
     block_rest(now);
+    fail_tick(now);
+    track_toast_tick(now);
     hold_tick(now);
     svc_fav_tick();
     warm_pass(warm_now_, false);
@@ -32877,6 +33106,12 @@ void App::draw_move(int64_t at, Presenter& p)
     uint32_t g2 = fonts_.rasters();
     move_tables();
     move_ops(move_fr_, at);
+#ifndef FD_ROT
+    if (mv_.np) {
+        toast_step(wall);
+        toast_ops(move_fr_, kOverToast, kOverToastQuad, kOverToastGlow);
+    }
+#endif
     WarpTally wt = fs.warps;
     fs.tally = mv_.np && log_info_on();
     fs.zeros = fs.tally && warptally_;
@@ -32896,7 +33131,7 @@ void App::draw_move(int64_t at, Presenter& p)
 #if defined(FD_BOARD_A105) && !defined(FD_ALSA)
     if (shot_land_ && o.land) {
         Canvas c(shot_land_->surface());
-        frame_draw(move_fr_, c, move_src_, backend_.scratch());
+        frame_draw(move_fr_, c, AppSrc(*this, move_src_), backend_.scratch());
     }
 #endif
     fd::Shown shown = fd::Shown::None;
@@ -33080,6 +33315,8 @@ Rect App::np_show(int64_t now, Presenter& p)
         prof::Scope po(prof::NpOps);
         np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
     }
+    toast_step(now);
+    toast_ops(f, kOverToast, kOverToastQuad, kOverToastGlow);
     backend_.direct(toast_owed_);
     struct NpHooks : FrameHooks {
         const NowPlaying* np = nullptr;
@@ -33101,6 +33338,7 @@ Rect App::np_show(int64_t now, Presenter& p)
     fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
+    toast_tailed_ = true;
     return sh == fd::Shown::Cpu ? f.damage : Rect{};
 }
 #endif
@@ -33814,21 +34052,16 @@ void App::adjust_ops(int64_t now, Presenter& p)
         fonts_.begin_frame(-1);
         adjust_frame(over_fr_, now);
         bool drawn = toast_.visible(now);
+        toast_step(now);
+        toast_ops(over_fr_, kOverToast, kOverToastQuad, kOverToastGlow);
         over_fr_.flags |= kFrameFull;
         over_fr_.damage = kScreen;
         HudHooks h(*this, true);
-        ShowOpts o;
-        o.cpu = drawn;
-        fd::Shown shown = show(over_fr_, hud_src(true), p, now, h, o);
+        fd::Shown shown = show(over_fr_, hud_src(true), p, now, h);
         if (shown != fd::Shown::Held)
             toast_drawn_ = drawn;
-        if (shown == fd::Shown::Cpu) {
-            if (drawn) {
-                Canvas c(p.draw_target());
-                toast_.draw(c, fonts_, now);
-            }
+        if (shown == fd::Shown::Cpu)
             p.present(kScreen);
-        }
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = shown == fd::Shown::Held;
     }
@@ -35930,7 +36163,7 @@ void App::pane_bind(int k)
 void App::shot_move_cpu(const Surface& dst)
 {
     Canvas c(dst);
-    frame_draw(move_fr_, c, move_src_, backend_.scratch());
+    frame_draw(move_fr_, c, AppSrc(*this, move_src_), backend_.scratch());
 }
 #endif
 
@@ -37413,7 +37646,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     } else if (phone_.active && phone_view_.title != toast_title_) {
         toast_title_ = phone_view_.title;
         if (!off_ && page)
-            track_toast(now, "from " + phone_view_.name, phone_view_.title);
+            track_toast(now, "from " + phone_view_.name, phone_view_.title, true);
     }
     if (phase_ == Phase::NpEnter && move_.live() && !np_wait_ && np_.want_variant() != np_.variant())
         turn_land(now);

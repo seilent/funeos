@@ -222,6 +222,10 @@ type.toastTitle.size 14 u
 type.toastTitle.style Light style
 type.toastTitle.case mixed case
 type.toastTitle.alpha 1.0 alpha
+type.toastLine.size 14.85 u
+type.toastLine.style Light style
+type.toastLine.case mixed case
+type.toastLine.alpha 1.0 alpha
 type.volArtist.size 14.5 u
 type.volArtist.style Bold style
 type.volArtist.case upper case
@@ -611,6 +615,10 @@ overlayGlyphOffset 80 u
 toastHeight 40 u
 toastArtistBaseline 16 u
 toastTitleBaseline 34 u
+toastLineHeight 36.3 u
+toastLineBaseline 20.8 u
+toastLineX 7.10 u
+toastLineEnd 7.9 u
 jumpCols 4 count
 jumpGap 4.24 u
 jumpLeft 10.01 u

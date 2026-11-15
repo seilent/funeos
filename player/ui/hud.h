@@ -401,7 +401,7 @@ public:
         int y = 0, h = 0, scrim = 0;
         fx a = 0, lit = 0;
     };
-    void show(int64_t now, const std::string& artist, const std::string& title, bool track = false);
+    void show(int64_t now, const std::string& artist, const std::string& title, bool track = false, bool typed = false);
     bool placed() const { return placed_; }
     bool bottom() const { return placed_ && place_ == Bottom; }
     void set_place(Place p, int64_t now);
@@ -428,6 +428,7 @@ public:
     const std::string& title() const { return title_; }
     bool track() const { return track_; }
     uint32_t shows() const { return shows_; }
+    int64_t hold_end() const;
     bool hit(int64_t now, fx x, fx y) const;
     bool target() const { return target_; }
     bool pressed() const { return press_.held(); }
@@ -464,7 +465,9 @@ public:
     bool glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit);
     bool lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a);
     static int height_max();
-    static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
+    static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out,
+                     bool typed = false);
+    static bool line_fits(Fonts& f, const std::string& s);
     static int out_ms();
 
 private:
@@ -476,6 +479,7 @@ private:
     fx surface() const;
     int surface_px() const;
     int strip_y(fx e) const;
+    fx height() const;
 
     Phase phase_ = Hidden;
     fx drawn_e_ = -1, drawn_f_ = -1;
@@ -484,7 +488,7 @@ private:
     fx in_from_ = 0, fade_from_ = 0;
     int64_t hold_at_ = 0;
     std::string artist_, title_;
-    bool track_ = false, target_ = false, changed_ = false;
+    bool track_ = false, target_ = false, changed_ = false, typed_ = false;
     bool placed_ = false, nav_ = false;
     Place place_ = Top;
     uint32_t shows_ = 0;

@@ -156,6 +156,10 @@ constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr const char* kFavsUnchanged = "favorites not changed";
 constexpr const char* kQueueUnchanged = "queue not changed";
+constexpr const char* kAddToast = "Songs added to now playing.";
+constexpr const char* kPlayNextToast = "Songs will play next.";
+constexpr const char* kPinToast = "Pinned to Quickplay.";
+constexpr const char* kUnpinToast = "Unpinned from Quickplay.";
 constexpr const char* kDownloadsUnchanged = "downloads not changed";
 constexpr const char* kSignOutNotDone = "sign out not done";
 constexpr int64_t kBootAnswerMs = 150;
@@ -772,6 +776,12 @@ public:
                               kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3,
                               kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4;
     static_assert(op_ids(OpFamily::Overlay).has(kOverToastGlow), "the overlay toast ops fit the overlay op block");
+    static_assert(op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Np)) &&
+                      op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Move)) &&
+                      op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveBands)) &&
+                      op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveLeaveBands)) &&
+                      op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveRows)),
+                  "the overlay toast ops are free in the now playing rest and move frames");
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_reglyphs() const { return move_reglyphs_; }
     uint32_t shows() const { return shows_; }
@@ -1179,6 +1189,7 @@ public:
     }
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
+    void shot_typed(int64_t now, const std::string& text) { toast_.show(now, text, "", false, true); }
     NowPlaying& shot_now_playing() { return np_; }
     void shot_saver_scene(int scene, int64_t now)
     {
@@ -1484,6 +1495,12 @@ public:
     const MipView& shot_ring_view() const { return gpu_ring_.v; }
     Rect shot_toast_rect() const { return toast_.rect(); }
     const Toast::Look& shot_toast_look() const { return toast_look_; }
+    bool shot_toast_on() const { return toast_on_ && toast_seq_ == frame_seq_; }
+    bool shot_toast_now(Toast::Look& l) const
+    {
+        Toast t = toast_;
+        return t.visible(now_) && t.look(now_, l);
+    }
     int shot_move_role(uint16_t id) const { return move_role(id); }
     const GpuLayer* shot_twin(uint16_t id) { return twins_.twin(id); }
     Surface shot_leave_twin() { return leave_twin_.surface(); }
@@ -1934,7 +1951,7 @@ private:
     void svc_row_verb(const std::string& verb, int64_t now);
     bool svc_row_fetches(const std::string& verb) const;
     void svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
-                      const std::string& title, const std::string& origin, bool open, int64_t now);
+                      const std::string& origin, bool open, int64_t now);
     bool svc_fetch_shown();
     void page_hold_tick(int64_t now);
     void svc_fetch_tick(int64_t now);
@@ -2483,8 +2500,7 @@ private:
     void reset_presses();
     void select_edge(bool down, int64_t now);
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
-    void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now,
-                    const std::string& origin = {});
+    void add_tracks(const std::vector<uint32_t>& tracks, bool next, int64_t now, const std::string& origin = {});
     std::string list_origin(const DetailPage& pg) const;
     void toggle_favorite(int64_t now);
     void svc_favorite(int64_t now);
@@ -3268,7 +3284,22 @@ private:
     void hold_np(int64_t now);
     void post_holds();
     void hold_tick(int64_t now);
-    void track_toast(int64_t now, const std::string& artist, const std::string& title);
+    void track_toast(int64_t now, const std::string& artist, const std::string& title, bool phone = false);
+    struct FailWords {
+        uint32_t n = 0, run = 0, mounts = 0;
+        std::string title;
+    };
+    void fail_read(int64_t now);
+    void fail_owe(const FailWords& w);
+    void fail_hold(const FailWords& w, int64_t now);
+    void fail_show(const FailWords& w, int64_t now);
+    void fail_tick(int64_t now);
+    void fail_card_out(int64_t now);
+    bool fail_blocked() const;
+    bool fail_can_draw() const;
+    bool fail_free(int64_t now) const;
+    bool fail_busy(int64_t now) const;
+    void track_toast_tick(int64_t now);
     void hide_toast()
     {
         toast_.hide();
@@ -4180,7 +4211,16 @@ private:
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;
-    TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_, play_hold_;
+    TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_, play_hold_, fail_hold_;
+    struct FailToast {
+        uint32_t seen = 0, card_seen = 0, shows = 0, added = 0;
+        FailWords owed, held, shown;
+        int64_t end = -1;
+        bool up = false, wait = false, swap = false, mounted = false;
+    };
+    FailToast fail_;
+    bool track_toast_owed_ = false, track_owed_phone_ = false;
+    std::string track_owed_artist_, track_owed_title_;
     bool np_hold_next_ = false;
     std::string hold_artist_, hold_title_, pd_held_, warm_pd_, warm_phone_;
     size_t warm_lyr_n_ = 0;
@@ -4427,7 +4467,7 @@ private:
     ToastKey toast_key_;
     uint32_t toast_ver_ = 0, toast_glow_ver_ = 0, toast_gen_ = 0;
     uint64_t toast_seq_ = 0;
-    bool toast_on_ = false;
+    bool toast_on_ = false, toast_missed_ = false;
     void toast_step(int64_t t);
     void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;
     Backend backend_;

@@ -57,6 +57,8 @@ const Role& toast_artist() { return sz().toastArtist; }
 
 const Role& toast_title() { return sz().toastTitle; }
 
+const Role& toast_line() { return sz().toastLine; }
+
 const Role& hud_artist() { return role::volArtist; }
 
 const Role& hud_title() { return role::volTitle; }
@@ -1910,11 +1912,12 @@ void AdjustHud::ops(Frame& fr, int64_t now, uint16_t first) const
     }
 }
 
-void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track)
+void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track, bool typed)
 {
     Scope scope(Fit::Page, "toast");
     shows_++;
     Phase p = phase(now);
+    typed_ = typed;
     if (p == In || p == Hold) {
         artist_ = artist;
         title_ = title;
@@ -1967,6 +1970,8 @@ void Toast::to_top(int64_t now)
 
 int Toast::in_ms() const { return ms(tok::motion_toastRise); }
 
+int64_t Toast::hold_end() const { return hold_at_ + ms(tok::motion_toastHold); }
+
 int Toast::out_ms()
 {
     return std::max(ms(tok::motion_toastOutAt) + ms(tok::motion_toastOut),
@@ -1980,9 +1985,11 @@ int Toast::surface_px() const { return nav_ ? NavBar::band().y0 : kPortraitH; }
 int Toast::strip_y(fx e) const
 {
     if (bottom())
-        return surface_px() - px(sz().toastHeight) + fx_round(to_px(fx_mul(sz().toastTravel, kOne - e)));
+        return surface_px() - px(height()) + fx_round(to_px(fx_mul(sz().toastTravel, kOne - e)));
     return fx_round(to_px(fx_mul(-sz().toastTravel, kOne - e)));
 }
+
+fx Toast::height() const { return typed_ ? sz().toastLineHeight : sz().toastHeight; }
 
 Toast::Phase Toast::phase(int64_t now) const
 {
@@ -2059,11 +2066,11 @@ bool Toast::hit(int64_t now, fx x, fx y) const
     if (e <= 0 || !track())
         return false;
     if (bottom()) {
-        fx s = surface(), top = s - sz().toastHeight + fx_mul(sz().toastTravel, kOne - e);
+        fx s = surface(), top = s - height() + fx_mul(sz().toastTravel, kOne - e);
         return x >= 0 && x < canvas_w() && y >= top && y < s;
     }
     fx top = fx_mul(-sz().toastTravel, kOne - e);
-    return x >= 0 && x < canvas_w() && y >= top && y < top + sz().toastHeight;
+    return x >= 0 && x < canvas_w() && y >= top && y < top + height();
 }
 
 Rect Toast::rect() const
@@ -2071,9 +2078,9 @@ Rect Toast::rect() const
     Scope scope(Fit::Page, "toast");
     if (bottom()) {
         int b = surface_px();
-        return {0, b - px(sz().toastHeight), kPortraitW, b};
+        return {0, b - px(height()), kPortraitW, b};
     }
-    return {0, 0, kPortraitW, px(sz().toastHeight)};
+    return {0, 0, kPortraitW, px(height())};
 }
 
 bool Toast::covers(int64_t now) const
@@ -2093,12 +2100,15 @@ bool Toast::look(int64_t now, Look& l)
     if (e <= 0 || a <= 0)
         return false;
     l.y = strip_y(e);
-    l.h = px(sz().toastHeight);
+    l.h = px(height());
     l.strip = Rect{0, l.y, kPortraitW, l.y + l.h};
     if (bottom())
         l.strip.y1 = std::min(l.strip.y1, surface_px());
     l.scrim = (int)(((int64_t)alpha256(a) * follow_strip_) >> kFxBits);
-    l.clip = Rect{px(tok::edge), l.y, px(canvas_w() - tok::edge), l.strip.y1};
+    if (typed_)
+        l.clip = Rect{px(sz().toastLineX), l.y, px(canvas_w() - sz().toastLineEnd), l.strip.y1};
+    else
+        l.clip = Rect{px(tok::edge), l.y, px(canvas_w() - tok::edge), l.strip.y1};
     l.a = fx_mul(a, follow_text_);
     l.lit = press_.look(now);
     return true;
@@ -2113,8 +2123,12 @@ bool Toast::text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
 bool Toast::glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
 {
     Scope scope(Fit::Page, "toast");
-    int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
     PressGlow* g = glow_.follow(0, fx_mul(lit, a), lit > 0);
+    if (typed_)
+        return !g || g->draw(c, f, {{toast_line().style(), artist_, to64(sz().toastLineX),
+                                     y + px(sz().toastLineBaseline)}},
+                             clip, {}, 0);
+    int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
     return !g || g->draw(c, f,
                          {{toast_artist().style(), artist_, to64(tok::edge), ab},
                           {toast_title().style(), title_, to64(tok::edge), tb}},
@@ -2124,6 +2138,9 @@ bool Toast::glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
 bool Toast::lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a)
 {
     Scope scope(Fit::Page, "toast");
+    if (typed_)
+        return text(c, f, toast_line(), artist_, to64(sz().toastLineX), y + px(sz().toastLineBaseline),
+                    mul_a(a, toast_line().alpha), clip);
     int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
     bool ok = text(c, f, toast_artist(), artist_, to64(tok::edge), ab, mul_a(a, toast_artist().alpha), clip);
     return text(c, f, toast_title(), title_, to64(tok::edge), tb, mul_a(a, toast_title().alpha), clip) && ok;
@@ -2132,7 +2149,15 @@ bool Toast::lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a)
 int Toast::height_max()
 {
     Scope scope(Fit::Std, "toast max");
-    return std::max(px(tok::toastHeight), fx_round(fx_mul(tok::toastHeight, large_ppu())));
+    fx h = std::max(tok::toastHeight, tok::toastLineHeight);
+    return std::max(px(h), fx_round(fx_mul(h, large_ppu())));
+}
+
+bool Toast::line_fits(Fonts& f, const std::string& s)
+{
+    Scope scope(Fit::Page, "toast");
+    int room64 = to64(canvas_w() - sz().toastLineEnd) - to64(sz().toastLineX);
+    return f.width64(toast_line().style(), s.c_str()) <= room64;
 }
 
 void Toast::draw(Canvas& c, Fonts& f, int64_t now)
@@ -2147,9 +2172,13 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     c.set_clip(keep);
 }
 
-void Toast::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)
+void Toast::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out, bool typed)
 {
     Scope scope(Fit::Page, "toast");
+    if (typed) {
+        warm_add(out, toast_line().style(), artist);
+        return;
+    }
     warm_add(out, toast_artist().style(), artist);
     warm_add(out, toast_title().style(), title);
 }

@@ -340,7 +340,9 @@ bool decode_queue(const std::string& d, PlayState& st)
 
 std::string encode_state(const PlayState& st)
 {
-    char buf[256], vol[48] = "", num[32] = "", rate[32] = "";
+    char buf[288], vol[48] = "", num[32] = "", rate[32] = "", save[32] = "";
+    if (st.save)
+        snprintf(save, sizeof save, ",\"save\":%u", st.save);
     if (st.volume >= 0 && st.gain >= 0)
         snprintf(vol, sizeof vol, ",\"volume\":%d,\"gain\":%d", st.volume, st.gain);
     else if (st.volume >= 0)
@@ -350,9 +352,9 @@ std::string encode_state(const PlayState& st)
     if (st.rate)
         snprintf(rate, sizeof rate, ",\"rate\":%u", st.rate);
     snprintf(buf, sizeof buf,
-             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s%s}\n",
+             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s%s%s}\n",
              st.index, (unsigned long long)st.position, rate, st.shuffle ? "true" : "false", repeat_name(st.repeat),
-             st.playing ? "playing" : "paused", st.rev, vol, num);
+             st.playing ? "playing" : "paused", st.rev, vol, num, save);
     return buf;
 }
 
@@ -373,7 +375,9 @@ bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
     uint64_t gain, num;
     st.gain = find_number(t, "gain", gain) && (gain == 0 || gain == 1 || gain == 3) ? int(gain) : -1;
     st.number = find_number(t, "volumeNumber", num) && num <= 100 ? int(num) : -1;
-    st.rate = find_number(t, "rate", rate) && rate >= 8000 && rate <= 768000 ? uint32_t(rate) : 0;
+    st.rate = find_number(t, "rate", rate) && (rate == 1000 || (rate >= 8000 && rate <= 768000)) ? uint32_t(rate) : 0;
+    uint64_t save;
+    st.save = find_number(t, "save", save) ? uint32_t(std::min<uint64_t>(save, 0x7fffffff)) : 0;
     queue_rev = uint32_t(rev);
     return true;
 }
@@ -414,6 +418,7 @@ bool load_state(const std::string& dir, PlayState& st, const char* name)
     st.volume = fs.volume;
     st.gain = fs.gain;
     st.number = fs.number;
+    st.save = fs.save;
     if (qrev != rev || fs.index >= count)
         return true;
     st.index = fs.index;

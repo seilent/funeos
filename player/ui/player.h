@@ -32,6 +32,8 @@
 namespace fd {
 
 class Persist;
+class Marks;
+struct BookSpot;
 
 constexpr int kVolumeSpan = -board::kVolumeFloorDb2;
 static_assert(!board::kVolumeCurve || (99 <= kVolumeSpan && kVolumeSpan <= 198), "step 1 sits from -49.5 to -99 dB");
@@ -93,6 +95,8 @@ int tube_offset(const LibTrack& t, ReplayGain mode);
 int tube_offset(const TrackView& t, ReplayGain mode);
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
+bool wall_year_ok(int64_t wall);
+
 struct PlayReq {
     std::vector<uint32_t> tracks;
     uint32_t start = 0;
@@ -100,6 +104,8 @@ struct PlayReq {
     bool whole = false;
     std::string origin;
     bool hold_art = false;
+    uint32_t start_ms = 0;
+    bool from_start = false;
 };
 
 enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
@@ -116,6 +122,8 @@ public:
     explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
     ~Player();
     void attach(Persist* persist, const std::string& data_dir, const std::string& root);
+    void set_marks(Marks* m) { marks_ = m; }
+    void set_wall(std::function<int64_t()> f) { wall_ = std::move(f); }
     void use_cards() { cards_ = true; }
     void attach_card(const std::string& dir, bool adopted);
     void set_card_ready(bool on);
@@ -255,7 +263,14 @@ public:
     const std::string& eq_owner(int out) const { return eq_owner_[out]; }
     void set_eq_hook(std::function<void()> f) { eq_hook_ = std::move(f); }
     void set_eq_scan_hook(std::function<void()> f) { eq_scan_hook_ = std::move(f); }
-    void seek_ms(int64_t ms);
+    void seek_ms(int64_t ms, bool follow = false);
+    bool skip_ms(int64_t ms);
+    bool book() const;
+    bool book_queue() const;
+    bool stretches() const;
+    uint32_t book_speed() const;
+    bool set_book_speed(uint32_t pct);
+    void save_spot() { write_spot(-1, true); }
     int64_t duration_ms() const;
     bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
     void shot_output(uint32_t rate, fa::OutFormat format, bool dop = false)
@@ -394,8 +409,9 @@ private:
         uint32_t gen = 0;
         bool valid = false, shuffle = false, hold_art = false;
         fa::Repeat repeat = fa::Repeat::Off;
+        int kept = -1;
         std::vector<uint32_t> tracks;
-        uint32_t start = 0, track = kNone;
+        uint32_t start = 0, track = kNone, start_ms = 0;
         std::string origin, root;
         std::shared_ptr<const Snapshot> snap;
         std::unordered_map<uint32_t, TrackView> remote;
@@ -449,7 +465,7 @@ private:
     std::vector<Held> drop_build();
     std::vector<Held> unheld(Build& b);
     static bool runs(const std::vector<Held>& list);
-    void push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b = nullptr);
+    void push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b = nullptr, uint32_t ms = 0);
     void requeue();
     void readopt();
     static void build(Build& b);
@@ -485,6 +501,25 @@ private:
     void link_rev_up();
     uint32_t current_key() const;
     uint32_t file_rate() const;
+    uint32_t rate_of(uint32_t t) const;
+    int64_t wall() const { return wall_ ? wall_() : (int64_t)time(nullptr); }
+    uint32_t speed_of(uint32_t row);
+    bool chapter_of(uint32_t t, uint32_t& album) const;
+    bool spot_of(uint32_t t, int64_t pos_ms, BookSpot& out) const;
+    void write_spot(int64_t pos_ms, bool leave);
+    bool book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t& ms, bool from_start = false);
+    bool locate(const std::vector<uint32_t>& all, const BookSpot& b, uint32_t& index, uint32_t& ms,
+                bool* unread = nullptr) const;
+    uint32_t stepped(const BookSpot& b, uint32_t ms) const;
+    int64_t boot_ms() const;
+    void step_back();
+    bool restore_book(uint32_t saved);
+    void keep_music(fa::Repeat r);
+    fa::Repeat music() const;
+    void book_end(uint32_t t);
+    bool idle_restore() const { return idle_key_ && idle_key_ == current_key(); }
+    bool spot_ahead() const;
+    void skip_to(uint32_t slot, int64_t ms);
     void save_state();
     uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
@@ -505,6 +540,12 @@ private:
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
+    Marks* marks_ = nullptr;
+    std::function<int64_t()> wall_;
+    uint32_t save_ = 0;
+    int music_ = -1;
+    uint32_t idle_key_ = 0;
+    std::unordered_map<uint64_t, int64_t> paused_at_;
     std::string dir_, root_, card_;
     fa::PlayQueue q_;
     fa::Session session_;
@@ -584,6 +625,7 @@ private:
     uint32_t rows_rev_ = 0;
     int64_t paths_bind_ = -1, paths_bind_us_ = -1;
     fa::PlayState frozen_;
+    uint32_t kept_rev_ = 0;
     std::vector<Held> adds_;
     uint32_t gen_ = 0, done_gen_ = 0;
     Commit done_ = Commit::Dropped;

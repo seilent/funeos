@@ -23,6 +23,7 @@ struct PlayState {
     int volume = -1;
     int gain = -1;
     int number = -1;
+    uint32_t save = 0;
 };
 
 uint32_t crc32(const void* data, size_t n);

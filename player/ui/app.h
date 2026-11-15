@@ -932,6 +932,8 @@ public:
     {
         marks_ = m;
         marks_gen_++;
+        if (player_)
+            player_->set_marks(m);
     }
     void set_play_log(PlayLog* l) { playlog_ = l; }
     void set_card_log(CardLog* l) { cardlog_ = l; }
@@ -1230,6 +1232,8 @@ public:
     {
         wall_ = std::move(wall);
         set_clock_ = std::move(set);
+        if (player_)
+            player_->set_wall(wall_);
     }
     void set_zone_of(std::function<int32_t(int64_t)> f) { zone_of_ = std::move(f); }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
@@ -3119,6 +3123,7 @@ private:
     bool quickplay_touch(const Event& e, int64_t now);
     void play_tile(int64_t now);
     void qp_request();
+    PlayReq qp_play_req(const QpTile& t, std::vector<uint32_t> tracks) const;
     void qp_veto();
     DetailPage* row_page(PageId id);
     int row_press();

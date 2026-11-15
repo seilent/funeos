@@ -20,6 +20,7 @@
 #include "../gfx/wrap.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
+#include "../lib/playlists.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "../svc/proto.h"
@@ -50,14 +51,6 @@ constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
 constexpr const char* kOsName = "fune";
-
-bool wall_year_ok(int64_t wall)
-{
-    std::tm w{};
-    time_t ws = (time_t)wall;
-    gmtime_r(&ws, &w);
-    return w.tm_year + 1900 >= (tok::settings_clockYearMin >> kFxBits);
-}
 
 struct RowCase {
     PageId id;
@@ -4276,7 +4269,7 @@ void App::play_tile(int64_t now)
         };
     } else {
         if (!req) {
-            req = player_->request({std::move(tracks), 0, false, true, {}, true});
+            req = player_->request(qp_play_req(*t, std::move(tracks)));
             fonts_.set_copy_hold(copy_hold());
         }
         np_commit_ = [this, req](int64_t at) {
@@ -4419,11 +4412,18 @@ void App::qp_request()
         player_->building() || player_->appending() || !player_->card_ready() || !qp_.tracks(*t, tracks))
         return;
     play_unhold();
-    qp_req_ = player_->request({std::move(tracks), 0, false, true, {}, true});
+    qp_req_ = player_->request(qp_play_req(*t, std::move(tracks)));
     qp_req_tile_ = qp_.focus();
     qp_req_seq_ = frame_seq_;
     qp_warm_ = qp_text_ = false;
     fonts_.set_copy_hold(copy_hold());
+}
+
+PlayReq App::qp_play_req(const QpTile& t, std::vector<uint32_t> tracks) const
+{
+    const Snapshot* lib = qp_lists_.snap.get();
+    bool book = books_on() && t.kind == Kind::Album && lib && t.index < lib->albums() && lib->book_album(t.index);
+    return {std::move(tracks), 0, false, !book, book ? book_origin(album_key(*lib, t.index)) : std::string(), true};
 }
 
 void App::play_unhold()
@@ -4553,6 +4553,10 @@ bool App::qp_same(const QpTile& t) const
     if (phone_track_ || !player_ || player_->empty())
         return false;
     uint32_t cur = player_->track();
+    const Snapshot* lib = qp_lists_.snap.get();
+    if (!t.svc && t.kind == Kind::Album)
+        return books_on() && lib && t.index < lib->albums() && lib->book_album(t.index) && player_->book_queue() &&
+               cur < lib->tracks() && lib->track(cur).album == t.index;
     if (!t.svc)
         return t.kind == Kind::Song && t.index == cur;
     const TrackView* v = player_->remote().get(cur);
@@ -4708,7 +4712,7 @@ void App::track_play()
     s.boot_ms = boot_now();
     s.key = player_->key();
     s.track = v ? svc_history_id(svc_track_path(v->service, key))
-                : lib && t < lib->tracks() ? lib->track(t).id : 0;
+                : lib && t < lib->tracks() && !(books_on() && lib->track(t).kind) ? lib->track(t).id : 0;
     s.pos_ms = player_->position_ms();
     s.dur_ms = player_->duration_ms();
     s.playing = player_->playing();
@@ -19246,6 +19250,9 @@ void App::set_player(Player* p)
     list_page_.set_player(p);
     history_.set_player(p);
     if (p) {
+        p->set_marks(marks_);
+        if (wall_)
+            p->set_wall(wall_);
         p->set_folders(hub_.folders());
         p->set_screen_off(off_);
         p->set_art_hold([w = std::weak_ptr<const App*>(self_)](bool on) {
@@ -33131,6 +33138,8 @@ void App::apply_library(int64_t now)
     albcol_remap();
     warm_cur_ = warm_next_ = kNone;
     prewarmed_ = false;
+    if (player_ && pending_card_.gen && pending_card_.dir != card_dir_)
+        player_->save_spot();
     if (player_)
         player_->set_library(pending_);
     hub_.set_library(pending_, now, std::move(pending_folders_));

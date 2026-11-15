@@ -529,10 +529,11 @@ public:
     const Press& ring_press(int i) const { return rings_.press[i]; }
     bool step(int64_t now) override;
     bool pressed_item() const override { return rings_.touch >= 0 || head_touch_ || DetailPage::pressed_item(); }
-    bool head_pressed() const { return head_touch_; }
+    bool head_pressed() const { return head_touch_ || head_sheet_; }
     void cancel_touch() override
     {
         rings_.drop();
+        head_sheet_ = head_sheet_ || head_touch_;
         head_touch_ = false;
         DetailPage::cancel_touch();
     }
@@ -588,7 +589,7 @@ private:
 
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
-    bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false;
+    bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false, head_sheet_ = false;
     uint64_t key_ = 0;
     TrackRows rows_;
     ListView list_;

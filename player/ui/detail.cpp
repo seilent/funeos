@@ -1593,6 +1593,7 @@ void AlbumPage::fade_focus()
 
 bool AlbumPage::step(int64_t now)
 {
+    head_sheet_ = false;
     bool moved = list_.step(now);
     fade_focus();
     return moved;
@@ -1601,6 +1602,7 @@ bool AlbumPage::step(int64_t now)
 void AlbumPage::key_down(int64_t now)
 {
     key_held_ = true;
+    head_sheet_ = false;
     if (rings_.on)
         rings_.press[rings_.ring].down(now);
     else
@@ -1721,6 +1723,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         touch_list_ = (pos64)e.y >= rows_top();
         rings_.touch = ring_hit(e.x, e.y);
         head_touch_ = !touch_list_ && rings_.touch < 0 && head_hit(e.x, e.y);
+        head_sheet_ = false;
         if (rings_.touch >= 0) {
             rings_.on = true;
             rings_.ring = rings_.touch;

@@ -1953,7 +1953,10 @@ void Saver::open_cut(int64_t from)
         int fcut = V.t.cut, n = (int)full.size();
         Span base[2] = {V.span[0], V.span[1]};
         std::vector<int> at;
-        for (int k = 1; k < n; k++)
+        int i0 = 0;
+        while (i0 < n && !kept_letter(V, i0, i0 + 1))
+            i0++;
+        for (int k = i0 + 1; k < n; k++)
             if (boundary(V, full, fcut, k, true))
                 at.push_back(k);
         int lo = -1, hi = (int)at.size();

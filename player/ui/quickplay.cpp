@@ -209,7 +209,7 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
                 t.title = snap_->str(snap_->album(index).title);
             } else {
                 const LibArtist& a = snap_->artist(index);
-                t.album = a.count ? snap_->track(snap_->artist_track(a.first)).album : kNone;
+                t.album = snap_->artist_music(index) ? snap_->track(snap_->artist_track(a.first)).album : kNone;
                 t.title = snap_->str(a.name);
             }
             if (t.album >= snap_->albums())
@@ -903,7 +903,7 @@ bool Quickplay::tracks(const QpTile& t, std::vector<uint32_t>& out) const
             out.push_back(snap_->album_track(a.first + k));
     } else {
         const LibArtist& a = snap_->artist(t.index);
-        for (uint32_t k = 0; k < a.count; k++)
+        for (uint32_t k = 0, n = snap_->artist_music(t.index); k < n; k++)
             out.push_back(snap_->artist_track(a.first + k));
     }
     return !out.empty();

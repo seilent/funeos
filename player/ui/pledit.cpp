@@ -43,7 +43,7 @@ size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uin
     for (uint32_t t : tracks) {
         if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
             continue;
-        m3u_insert(scratch, top ? (size_t)n : SIZE_MAX, rec.path, d.dir, s.track(t).sub);
+        m3u_insert(scratch, top ? (size_t)n : SIZE_MAX, rec.path, d.dir, track_sub(s.track(t)));
         n++;
     }
     if (!n)

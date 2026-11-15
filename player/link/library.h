@@ -46,6 +46,7 @@ public:
     uint32_t total() const { return total_; }
     void row(uint32_t i, LinkRow& out) const;
     uint32_t album_at(uint32_t i) const;
+    uint32_t book() const;
     std::vector<uint32_t> tracks() const;
     bool sections(std::vector<LinkSection>& out) const;
 

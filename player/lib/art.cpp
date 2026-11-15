@@ -2896,7 +2896,7 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
     };
     std::vector<uint8_t> b;
     PathRec pr;
-    if (t < s.tracks() && s.track(t).sub) {
+    if (t < s.tracks() && track_sub(s.track(t))) {
         const LibTrack& tr = s.track(t);
         std::vector<std::string> plain;
         std::vector<LrcLine> lines;
@@ -2908,7 +2908,7 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
             return {std::move(lines), {}, LrcSource::Beside, true};
         if (!plain.empty())
             found = {{}, std::move(plain), LrcSource::Beside, true};
-        if (s.path(t, pr) && read_file(lrc_store_path(card_dir_, track_key(pr.path, tr.sub)), b, kLrcCap))
+        if (s.path(t, pr) && read_file(lrc_store_path(card_dir_, track_key(pr.path, track_sub(tr))), b, kLrcCap))
             take(b.data(), b.size(), LrcSource::Store);
         return found;
     }
@@ -2983,14 +2983,15 @@ void ArtService::lrc_job(LrcJob& j)
         }
         if (j.kind == LrcJob::Put) {
             std::vector<uint8_t> was;
-            d.same = read_file(lrc_store_path(card_dir_, track_key(pr.path, tr.sub)), was, kLrcCap) &&
+            d.same = read_file(lrc_store_path(card_dir_, track_key(pr.path, track_sub(tr))), was, kLrcCap) &&
                      was.size() == j.text.size() && std::equal(was.begin(), was.end(), j.text.begin(),
                                                                 [](uint8_t a, char b) { return a == (uint8_t)b; });
         }
         if (j.kind == LrcJob::Put)
-            d.code = lrc_store_put(card_dir_, track_key(pr.path, tr.sub), j.text, kLrcStoreCap, (int64_t)time(nullptr));
+            d.code = lrc_store_put(card_dir_, track_key(pr.path, track_sub(tr)), j.text, kLrcStoreCap,
+                                   (int64_t)time(nullptr));
         else if (j.kind == LrcJob::Del)
-            d.code = lrc_store_del(card_dir_, track_key(pr.path, tr.sub));
+            d.code = lrc_store_del(card_dir_, track_key(pr.path, track_sub(tr)));
         if (write && d.code != LrcCode::Ok)
             continue;
         LyricsFound f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));

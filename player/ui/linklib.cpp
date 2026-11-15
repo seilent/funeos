@@ -28,7 +28,7 @@ LinkLib App::link_lib() const
     if (snap) {
         l.album_span = [this, snap](const std::vector<uint32_t>& albums) { album_span(snap, albums); };
         l.album_deletable = [this, snap](uint32_t album) {
-            if (album >= snap->albums())
+            if (album >= snap->albums() || snap->book_album(album))
                 return false;
             const LibAlbum& a = snap->album(album);
             std::vector<uint32_t> tracks;
@@ -581,7 +581,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
             return LinkResult{proto::err::refused, kLinkReceiver};
         if (dac_held())
             return LinkResult{proto::err::refused, kLinkUsbDac};
-        if (!lib || !lib->tracks())
+        if (!lib || !lib->music_tracks())
             return LinkResult{proto::err::noLibrary};
         if (!player_->card_ready())
             return LinkResult{proto::err::busy, kCardUnavailable};

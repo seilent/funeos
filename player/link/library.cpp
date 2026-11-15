@@ -165,19 +165,19 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
     const Snapshot& s = *s_;
     switch (view) {
     case v::artists:
-        total_ = s.artists();
+        total_ = s.music_artists();
         return parent.empty() ? 0 : proto::err::badValue;
     case v::albums:
-        total_ = s.albums();
+        total_ = s.music_albums();
         return parent.empty() ? 0 : proto::err::badValue;
     case v::songs:
-        total_ = s.tracks();
+        total_ = s.music_tracks();
         return parent.empty() ? 0 : proto::err::badValue;
     case v::artistAlbums:
         item_ = link_artist_of(s, parent);
         if (item_ == kNone)
             return proto::err::staleRev;
-        for (uint32_t k = 0; k < s.artist(item_).count; k++) {
+        for (uint32_t k = 0, n = s.artist_music(item_); k < n; k++) {
             uint32_t t = s.artist_track(s.artist(item_).first + k);
             tracks_.push_back(t);
             uint32_t al = s.track(t).album;
@@ -192,7 +192,7 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         item_ = link_artist_of(s, parent);
         if (item_ == kNone)
             return proto::err::staleRev;
-        for (uint32_t k = 0; k < s.artist(item_).count; k++)
+        for (uint32_t k = 0, n = s.artist_music(item_); k < n; k++)
             tracks_.push_back(s.artist_track(s.artist(item_).first + k));
         total_ = (uint32_t)tracks_.size();
         return 0;
@@ -256,7 +256,7 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
                 at.emplace(rows[i].name, i);
             genre_first_.assign(rows.size(), 0);
             size_t left = rows.size();
-            for (uint32_t i = 0; i < s.tracks() && left; i++) {
+            for (uint32_t i = 0; i < s.music_tracks() && left; i++) {
                 const LibTrack& tr = s.track(s.song_order(i));
                 auto it = tr.genre ? at.find(tr.genre) : at.end();
                 if (it != at.end() && !genre_first_[it->second]) {
@@ -320,8 +320,8 @@ void link_artist_row(const Snapshot& s, uint32_t ai, LinkRow& out)
 {
     const LibArtist& a = s.artist(ai);
     out.name = out.key = s.str(a.name);
-    out.count = a.count;
-    out.has_first = a.count > 0;
+    out.count = s.artist_music(ai);
+    out.has_first = out.count > 0;
     out.first = out.has_first ? s.track(s.artist_track(a.first)).id : 0;
     if (out.has_first) {
         std::vector<std::string> names, mbids;
@@ -348,6 +348,11 @@ void LinkView::group_row(const std::string& name, const std::string& key, const 
             }
             out.count++;
         }
+}
+
+uint32_t LinkView::book() const
+{
+    return view_ == v::albumTracks && s_ && item_ != kNone && s_->book_album(item_) ? item_ : kNone;
 }
 
 uint32_t LinkView::album_at(uint32_t i) const
@@ -493,22 +498,22 @@ std::vector<uint32_t> LinkView::tracks() const
     std::vector<uint32_t> out;
     switch (view_) {
     case v::artists:
-        for (uint32_t i = 0; i < s.artists(); i++) {
-            const LibArtist& a = s.artist(s.artist_order(i));
-            for (uint32_t k = 0; k < a.count; k++)
-                out.push_back(s.artist_track(a.first + k));
+        for (uint32_t i = 0; i < s.music_artists(); i++) {
+            uint32_t ai = s.artist_order(i);
+            for (uint32_t k = 0, n = s.artist_music(ai); k < n; k++)
+                out.push_back(s.artist_track(s.artist(ai).first + k));
         }
         return out;
     case v::albums:
-        for (uint32_t i = 0; i < s.albums(); i++) {
+        for (uint32_t i = 0; i < s.music_albums(); i++) {
             const LibAlbum& a = s.album(s.album_order(i));
             for (uint32_t k = 0; k < a.count; k++)
                 out.push_back(s.album_track(a.first + k));
         }
         return out;
     case v::songs:
-        out.resize(s.tracks());
-        for (uint32_t i = 0; i < s.tracks(); i++)
+        out.resize(s.music_tracks());
+        for (uint32_t i = 0; i < s.music_tracks(); i++)
             out[i] = s.song_order(i);
         return out;
     case v::folders:
@@ -516,7 +521,7 @@ std::vector<uint32_t> LinkView::tracks() const
     case v::searchArtists:
         for (uint32_t ai : hits_->artists) {
             const LibArtist& a = s.artist(ai);
-            for (uint32_t k = 0; k < a.count; k++)
+            for (uint32_t k = 0, n = s.artist_music(ai); k < n; k++)
                 out.push_back(s.artist_track(a.first + k));
         }
         return out;

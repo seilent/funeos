@@ -4,9 +4,12 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <strings.h>
 #include <unistd.h>
+#include <unordered_map>
 
+#include "index.h"
 #include "lrc.h"
 #include "ogg.h"
 #include "util.h"
@@ -16,6 +19,7 @@ namespace fd {
 namespace {
 
 constexpr size_t kTextCap = 256 * 1024;
+constexpr size_t kChapIdCap = 64, kTocCap = 64, kChapHead = 1024;
 constexpr uint64_t kSyncScan = 64 * 1024;
 
 const char* kGenres[] = {"Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz",
@@ -141,6 +145,22 @@ std::string genre_name(const std::string& g)
     return s;
 }
 
+struct IdChap {
+    std::string id, title;
+    uint32_t start = 0;
+};
+
+struct IdToc {
+    std::string id;
+    bool top = false;
+    std::vector<std::string> entries;
+};
+
+struct VChap {
+    int64_t start = -1;
+    std::string title;
+};
+
 struct Fields {
     bool lyrics_on = false;
     std::string title, album, album_artist, genre, track, disc, date, compilation;
@@ -148,7 +168,114 @@ struct Fields {
     std::string gain[4], r128[2], cuesheet;
     std::vector<std::string> lyrics[2];
     bool opus = false;
+    std::vector<IdChap> chaps;
+    std::vector<IdToc> tocs;
+    size_t toc_entries = 0;
+    std::map<int, VChap> vchaps;
 };
+
+std::string chapter_title(std::string s)
+{
+    if (s.size() > kChapterTitleCap) {
+        size_t n = kChapterTitleCap;
+        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80)
+            n--;
+        s.resize(n);
+    }
+    return s;
+}
+
+bool chapter_stamp(const std::string& s, uint32_t& ms)
+{
+    uint32_t part[3] = {}, frac = 0, mult = 100;
+    size_t i = 0;
+    for (int k = 0; k < 3; k++) {
+        size_t from = i;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9' && i - from < (k ? 2u : 3u))
+            part[k] = part[k] * 10 + (uint32_t)(s[i++] - '0');
+        if (i == from || (k && i - from != 2) || (k < 2 && (i >= s.size() || s[i++] != ':')))
+            return false;
+    }
+    if (part[1] >= 60 || part[2] >= 60)
+        return false;
+    if (i < s.size() && s[i] == '.')
+        for (i++; i < s.size() && s[i] >= '0' && s[i] <= '9'; i++, mult /= 10)
+            frac += (uint32_t)(s[i] - '0') * mult;
+    if (i != s.size())
+        return false;
+    ms = ((part[0] * 60 + part[1]) * 60 + part[2]) * 1000 + frac;
+    return true;
+}
+
+void vorbis_chapter(Fields& f, const std::string& k, const std::string& v)
+{
+    size_t i = 7;
+    int n = 0;
+    while (i < k.size() && i < 11 && k[i] >= '0' && k[i] <= '9')
+        n = n * 10 + (k[i++] - '0');
+    if (i == 7 || (i != k.size() && k.compare(i, std::string::npos, "NAME") != 0))
+        return;
+    auto it = f.vchaps.find(n);
+    if (it == f.vchaps.end()) {
+        if (f.vchaps.size() >= kChapterCap)
+            return;
+        it = f.vchaps.emplace(n, VChap{}).first;
+    }
+    uint32_t ms;
+    if (i == k.size() && it->second.start < 0 && chapter_stamp(v, ms))
+        it->second.start = ms;
+    else if (i != k.size() && it->second.title.empty())
+        it->second.title = chapter_title(v);
+}
+
+void chapter_list(Fields& f, Tags& t)
+{
+    if (!t.chapters.empty())
+        return;
+    std::vector<Chapter> out;
+    std::unordered_map<std::string, size_t> chap, toc;
+    for (size_t i = 0; i < f.chaps.size(); i++)
+        chap.emplace(f.chaps[i].id, i);
+    for (size_t i = 0; i < f.tocs.size(); i++)
+        toc.emplace(f.tocs[i].id, i);
+    std::vector<uint8_t> reached(f.chaps.size()), seen(f.tocs.size());
+    std::vector<size_t> walk;
+    size_t hits = 0;
+    for (size_t i = 0; i < f.tocs.size() && walk.empty(); i++)
+        if (f.tocs[i].top)
+            walk.push_back(i);
+    while (!walk.empty()) {
+        size_t k = walk.back();
+        walk.pop_back();
+        if (seen[k])
+            continue;
+        seen[k] = 1;
+        for (const std::string& e : f.tocs[k].entries) {
+            auto c = chap.find(e);
+            if (c != chap.end()) {
+                if (!reached[c->second]) {
+                    reached[c->second] = 1;
+                    hits++;
+                }
+                continue;
+            }
+            auto s = toc.find(e);
+            if (s != toc.end())
+                walk.push_back(s->second);
+        }
+    }
+    for (size_t i = 0; i < f.chaps.size(); i++)
+        if (!hits || reached[i])
+            out.push_back({f.chaps[i].start, std::move(f.chaps[i].title)});
+    for (auto& v : f.vchaps)
+        if (v.second.start >= 0)
+            out.push_back({(uint32_t)v.second.start, std::move(v.second.title)});
+    std::stable_sort(out.begin(), out.end(),
+                     [](const Chapter& a, const Chapter& b) { return a.start_ms < b.start_ms; });
+    if (out.size() > kChapterCap)
+        out.resize(kChapterCap);
+    t.chapters = std::move(out);
+}
 
 constexpr size_t kLyricRaw = kLrcCap + 512;
 constexpr size_t kLyricBytes = 4 * kLrcCap;
@@ -300,6 +427,8 @@ void comment(Fields& f, const std::string& kv)
         set_if_empty(f.date, v);
     else if (k == "CUESHEET")
         set_if_empty(f.cuesheet, v);
+    else if (k.compare(0, 7, "CHAPTER") == 0)
+        vorbis_chapter(f, k, v);
     else if (k == "LYRICS")
         lyric(f, 0, v);
     else if (k == "UNSYNCEDLYRICS")
@@ -363,6 +492,7 @@ void finish(Fields& f, Tags& t)
     t.cue_text = f.cuesheet;
     t.lyrics = std::move(f.lyrics[0]);
     t.lyrics.insert(t.lyrics.end(), f.lyrics[1].begin(), f.lyrics[1].end());
+    chapter_list(f, t);
 }
 
 void picture(Tags& t, ArtKind k, uint64_t off, uint64_t len, int type, int& best)
@@ -435,6 +565,54 @@ std::vector<std::string> id3_values(const uint8_t* p, size_t n)
     return out;
 }
 
+void id3_chapter(Fields& f, const std::string& id, const std::vector<uint8_t>& b, int ver)
+{
+    const uint8_t* z = (const uint8_t*)memchr(b.data(), 0, b.size());
+    if (!z)
+        return;
+    size_t at = (size_t)(z - b.data()) + 1;
+    if (at - 1 > kChapIdCap)
+        return;
+    if (id == "CTOC") {
+        if (f.tocs.size() >= kTocCap || b.size() < at + 2)
+            return;
+        IdToc toc;
+        toc.id.assign((const char*)b.data(), at - 1);
+        toc.top = b[at] & 2;
+        for (at += 2; at < b.size() && f.toc_entries < 2 * kChapterCap;) {
+            const uint8_t* e = (const uint8_t*)memchr(b.data() + at, 0, b.size() - at);
+            if (!e)
+                break;
+            size_t n = (size_t)(e - (b.data() + at));
+            if (n && n <= kChapIdCap) {
+                toc.entries.emplace_back((const char*)b.data() + at, n);
+                f.toc_entries++;
+            }
+            at += n + 1;
+        }
+        f.tocs.push_back(std::move(toc));
+        return;
+    }
+    if (b.size() < at + 16 || f.chaps.size() >= kChapterCap)
+        return;
+    IdChap c;
+    c.id.assign((const char*)b.data(), at - 1);
+    c.start = be32(b.data() + at);
+    for (at += 16; at + 10 <= b.size() && c.title.empty();) {
+        const uint8_t* fh = b.data() + at;
+        uint32_t len = ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
+        if (fh[0] == 0 || len == 0 || len > b.size() - at - 10)
+            break;
+        if (memcmp(fh, "TIT2", 4) == 0) {
+            std::vector<std::string> v = id3_values(fh + 10, len);
+            if (!v.empty())
+                c.title = chapter_title(v[0]);
+        }
+        at += 10 + len;
+    }
+    f.chaps.push_back(std::move(c));
+}
+
 void id3_txxx(Fields& f, const std::vector<uint8_t>& b)
 {
     if (b.size() < 2)
@@ -494,6 +672,10 @@ void id3_frame(Fields& f, const std::string& id, std::vector<uint8_t>& b, int ve
     b.erase(b.begin(), b.begin() + (long)at);
     if (id == "TXXX" || id == "TXX") {
         id3_txxx(f, b);
+        return;
+    }
+    if (id == "CHAP" || id == "CTOC") {
+        id3_chapter(f, id, b, ver);
         return;
     }
     std::vector<std::string> v = id3_values(b.data(), b.size());
@@ -595,15 +777,18 @@ void id3_unsync_frames(const Reader& r, uint64_t pos, uint64_t end, int ver, boo
         if (len == 0)
             return;
         size_t extra = id3_extra(ver, flags);
-        bool want = r.lyrics ? id == "USLT" || id == "ULT" : id[0] == 'T' && len <= kTextCap;
+        bool chap = !r.lyrics && id == "CHAP";
+        bool want = r.lyrics ? id == "USLT" || id == "ULT"
+                             : chap || ((id[0] == 'T' || id == "CTOC") && len <= kTextCap);
         if (!want || (flags & 0xC0) || len <= extra) {
             if (!u.skip(len))
                 return;
             continue;
         }
         if (!r.lyrics) {
-            buf.resize(len);
-            if (!u.read(buf.data(), len))
+            size_t n = chap ? std::min<size_t>(len, kChapHead) : len;
+            buf.resize(n);
+            if (!u.read(buf.data(), n) || !u.skip(len - n))
                 return;
             id3_frame(f, id, buf, ver, flags, false);
             continue;
@@ -700,9 +885,10 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
             picture(t, sniff(r, data + p), data + p, len - p, type, best);
             continue;
         }
-        if (id[0] != 'T' || len > kTextCap)
+        bool chap = id == "CHAP";
+        if ((id[0] != 'T' && !chap && id != "CTOC") || (!chap && len > kTextCap))
             continue;
-        if (!r.block(data, len, buf))
+        if (!r.block(data, chap ? std::min<size_t>(len, kChapHead) : len, buf))
             break;
         id3_frame(f, id, buf, ver, flags, h[5] & 0x80);
     }
@@ -1141,6 +1327,12 @@ struct Mp4 {
                     set_if_empty(f.compilation, d ? "1" : "0");
                 return;
             }
+            if (strcmp(type, "stik") == 0 && n >= 1) {
+                uint8_t d;
+                if (r.get(v + n - 1, &d, 1))
+                    t.stik2 = d == 2;
+                return;
+            }
             std::vector<uint8_t> buf;
             bool skip = r.lyrics && (strcmp(type, "\xA9lyr") != 0 || n > kLyricRaw);
             if (kind != 1 || skip || !r.block(v, (size_t)n, buf))
@@ -1327,6 +1519,163 @@ struct Mp4 {
         return kConfig[config];
     }
 
+    struct Trak {
+        uint32_t id = 0, chap = 0, scale = 0;
+        char handler[5] = {};
+        uint64_t box[5][2] = {};
+    };
+
+    std::vector<Chapter> chpl_;
+    uint64_t moov_ = 0, moov_end_ = 0;
+    bool chap_ = false;
+
+    static uint32_t ms_of(uint64_t v, uint64_t scale) { return (uint32_t)std::min<uint64_t>(v / scale, UINT32_MAX); }
+
+    void chpl(uint64_t body, uint64_t end)
+    {
+        uint8_t h[9];
+        if (!chpl_.empty() || end - body < 9 || !r.get(body, h, 9))
+            return;
+        uint64_t at = body + (h[0] == 1 ? 9 : 5);
+        uint32_t n = h[0] == 1 ? be32(h + 5) : h[4];
+        char title[256];
+        for (uint32_t i = 0; i < n && at + 9 <= end && chpl_.size() < kChapterCap; i++) {
+            uint8_t e[9];
+            if (!r.get(at, e, 9))
+                break;
+            size_t len = e[8];
+            if (len > end - at - 9 || !r.get(at + 9, title, len))
+                break;
+            chpl_.push_back({ms_of(be64(e), 10000), chapter_title(text8(title, len))});
+            at += 9 + len;
+        }
+    }
+
+    void trak(uint64_t pos, uint64_t end, Trak& k, int depth) const
+    {
+        static const char* const kTables[5] = {"stts", "stsc", "stsz", "stco", "co64"};
+        uint64_t b, next;
+        char ty[5];
+        uint8_t h[24];
+        for (int guard = 0; guard < 256 && depth < 4 && atom(pos, end, b, next, ty); guard++, pos = next) {
+            if (strcmp(ty, "mdia") == 0 || strcmp(ty, "minf") == 0 || strcmp(ty, "stbl") == 0 ||
+                strcmp(ty, "tref") == 0)
+                trak(b, next, k, depth + 1);
+            else if (strcmp(ty, "tkhd") == 0 && next - b >= 24 && r.get(b, h, 24))
+                k.id = be32(h + (h[0] == 1 ? 20 : 12));
+            else if (strcmp(ty, "mdhd") == 0 && next - b >= 24 && r.get(b, h, 24))
+                k.scale = be32(h + (h[0] == 1 ? 20 : 12));
+            else if (strcmp(ty, "hdlr") == 0 && !k.handler[0] && next - b >= 12 && r.get(b, h, 12))
+                memcpy(k.handler, h + 8, 4);
+            else if (strcmp(ty, "chap") == 0 && !k.chap && next - b >= 4 && r.get(b, h, 4))
+                k.chap = be32(h);
+            for (int i = 0; i < 5; i++)
+                if (strcmp(ty, kTables[i]) == 0 && !k.box[i][0]) {
+                    k.box[i][0] = b;
+                    k.box[i][1] = next;
+                }
+        }
+    }
+
+    bool rows(const uint64_t box[2], size_t skip, size_t width, std::vector<uint8_t>& out, uint32_t& n) const
+    {
+        uint8_t c[4];
+        if (!box[0] || box[1] - box[0] < skip || !r.get(box[0] + skip - 4, c, 4))
+            return false;
+        n = std::min<uint32_t>(be32(c), (uint32_t)kChapterCap);
+        if ((uint64_t)n * width > box[1] - box[0] - skip)
+            return false;
+        out.resize((size_t)n * width);
+        return out.empty() || r.get(box[0] + skip, out.data(), out.size());
+    }
+
+    std::vector<Chapter> text_track() const
+    {
+        std::vector<Chapter> out;
+        std::vector<Trak> traks;
+        uint64_t b, next, p = moov_;
+        char ty[5];
+        for (int guard = 0; guard < 4096 && moov_end_ && traks.size() < 64 && atom(p, moov_end_, b, next, ty);
+             guard++, p = next)
+            if (strcmp(ty, "trak") == 0) {
+                traks.emplace_back();
+                trak(b, next, traks.back(), 0);
+            }
+        const Trak *snd = nullptr, *tx = nullptr;
+        for (const Trak& k : traks)
+            if (!snd && strcmp(k.handler, "soun") == 0)
+                snd = &k;
+        for (const Trak& k : traks)
+            if (snd && snd->chap && k.id == snd->chap &&
+                (strcmp(k.handler, "text") == 0 || strcmp(k.handler, "sbtl") == 0))
+                tx = &k;
+        if (!tx || !tx->scale)
+            return out;
+        bool wide = tx->box[4][0] != 0;
+        std::vector<uint8_t> tts, tsc, tsz, tco;
+        uint32_t ntts, ntsc, nsz, nco;
+        uint8_t fixed[4];
+        if (!rows(tx->box[0], 8, 8, tts, ntts) || !rows(tx->box[1], 8, 12, tsc, ntsc) ||
+            !rows(tx->box[wide ? 4 : 3], 8, wide ? 8 : 4, tco, nco) || !tx->box[2][0] ||
+            tx->box[2][1] - tx->box[2][0] < 12 || !r.get(tx->box[2][0] + 4, fixed, 4))
+            return out;
+        uint32_t size = be32(fixed);
+        if (size) {
+            uint8_t c[4];
+            if (!r.get(tx->box[2][0] + 8, c, 4))
+                return out;
+            nsz = std::min<uint32_t>(be32(c), (uint32_t)kChapterCap);
+        } else if (!rows(tx->box[2], 12, 4, tsz, nsz)) {
+            return out;
+        }
+        if (!ntsc || !nco)
+            return out;
+        uint64_t time = 0, off = wide ? be64(tco.data()) : be32(tco.data());
+        uint32_t ts = 0, ts_left = ntts ? be32(tts.data()) : 0, sc = 0, chunk = 1, in_chunk = 0;
+        uint8_t buf[2 + kChapterTitleCap];
+        for (uint32_t i = 0; i < nsz; i++) {
+            while (!ts_left && ++ts < ntts)
+                ts_left = be32(tts.data() + ts * 8);
+            if (!ts_left)
+                break;
+            uint32_t len = size ? size : be32(tsz.data() + i * 4);
+            size_t want = std::min<size_t>(len, sizeof buf);
+            std::string title;
+            if (want >= 2 && r.get(off, buf, want)) {
+                size_t n = std::min<size_t>(be16(buf), want - 2);
+                if (n >= 2 && buf[2] == 0xFE && buf[3] == 0xFF)
+                    title = utf16_to_utf8(buf + 4, n - 2, true);
+                else if (n >= 2 && buf[2] == 0xFF && buf[3] == 0xFE)
+                    title = utf16_to_utf8(buf + 4, n - 2, false);
+                else
+                    title = text8((const char*)buf + 2, n);
+            }
+            out.push_back({ms_of(time * 1000, tx->scale), chapter_title(trim(title))});
+            time += be32(tts.data() + ts * 8 + 4);
+            ts_left--;
+            off += len;
+            while (sc + 1 < ntsc && be32(tsc.data() + (sc + 1) * 12) <= chunk)
+                sc++;
+            if (++in_chunk < be32(tsc.data() + sc * 12 + 4))
+                continue;
+            in_chunk = 0;
+            if (++chunk > nco)
+                break;
+            off = wide ? be64(tco.data() + (chunk - 1) * 8) : be32(tco.data() + (chunk - 1) * 4);
+            while (sc + 1 < ntsc && be32(tsc.data() + (sc + 1) * 12) <= chunk)
+                sc++;
+        }
+        return out;
+    }
+
+    void chapters()
+    {
+        std::vector<Chapter> qt = chap_ ? text_track() : std::vector<Chapter>();
+        t.chapters = qt.size() > chpl_.size() ? std::move(qt) : std::move(chpl_);
+        std::stable_sort(t.chapters.begin(), t.chapters.end(),
+                         [](const Chapter& a, const Chapter& b) { return a.start_ms < b.start_ms; });
+    }
+
     void walk(uint64_t pos, uint64_t end, int depth)
     {
         uint64_t b, next;
@@ -1334,9 +1683,18 @@ struct Mp4 {
         for (int guard = 0; guard < 4096 && atom(pos, end, b, next, ty); guard++, pos = next) {
             if (depth > 8)
                 return;
+            if (strcmp(ty, "moov") == 0 && !moov_end_) {
+                moov_ = b;
+                moov_end_ = next;
+            }
             if (strcmp(ty, "moov") == 0 || strcmp(ty, "udta") == 0 || strcmp(ty, "trak") == 0 ||
-                strcmp(ty, "mdia") == 0 || strcmp(ty, "minf") == 0 || strcmp(ty, "stbl") == 0) {
+                strcmp(ty, "mdia") == 0 || strcmp(ty, "minf") == 0 || strcmp(ty, "stbl") == 0 ||
+                strcmp(ty, "tref") == 0) {
                 walk(b, next, depth + 1);
+            } else if (strcmp(ty, "chap") == 0) {
+                chap_ = true;
+            } else if (strcmp(ty, "chpl") == 0 && !r.lyrics) {
+                chpl(b, next);
             } else if (strcmp(ty, "meta") == 0) {
                 walk(b + 4, next, depth + 1);
             } else if (strcmp(ty, "ilst") == 0) {
@@ -1372,6 +1730,8 @@ bool mp4(const Reader& r, Tags& t)
     m.walk(0, r.size, 0);
     if (m.timescale)
         t.dur_ms = (uint32_t)(m.duration * 1000 / m.timescale);
+    if (!r.lyrics)
+        m.chapters();
     finish(m.f, t);
     return true;
 }
@@ -1767,7 +2127,7 @@ Format format_of(const char* name)
         return Format::Flac;
     if (strcasecmp(dot, "mp3") == 0)
         return Format::Mp3;
-    if (strcasecmp(dot, "m4a") == 0 || strcasecmp(dot, "mp4") == 0)
+    if (strcasecmp(dot, "m4a") == 0 || strcasecmp(dot, "mp4") == 0 || (strcasecmp(dot, "m4b") == 0 && books_on()))
         return Format::Mp4;
     if (strcasecmp(dot, "wav") == 0)
         return Format::Wav;

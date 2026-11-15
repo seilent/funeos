@@ -101,7 +101,7 @@ public:
                                          std::shared_ptr<const Folders>* folders = nullptr,
                                          AlbumMoves* moves = nullptr,
                                          std::shared_ptr<const SearchIndex>* search = nullptr,
-                                         CardView* card = nullptr);
+                                         CardView* card = nullptr, IdMoves* ids = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
@@ -129,6 +129,7 @@ private:
     std::shared_ptr<const Folders> folders_;
     std::shared_ptr<const SearchIndex> search_;
     AlbumMoves moves_;
+    IdMoves id_moves_;
     std::shared_ptr<const PlaylistSet> lists_;
     std::shared_ptr<const std::vector<std::string>> eq_;
     ScanStats last_;

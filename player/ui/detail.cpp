@@ -347,7 +347,7 @@ void ArtistPage::load(uint32_t artist)
     songs_.tracks.clear();
     if (snap_ && artist < snap_->artists()) {
         const LibArtist& a = snap_->artist(artist);
-        for (uint32_t k = 0; k < a.count; k++) {
+        for (uint32_t k = 0, n = snap_->artist_music(artist); k < n; k++) {
             uint32_t t = snap_->artist_track(a.first + k);
             songs_.tracks.push_back(t);
             uint32_t al = snap_->track(t).album;

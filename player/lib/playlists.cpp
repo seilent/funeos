@@ -175,6 +175,15 @@ bool own_list(const std::string& source)
 
 bool is_playlist(const char* name) { return ends_with_ci(name, ".m3u") || ends_with_ci(name, ".m3u8"); }
 
+std::string book_origin(uint64_t key)
+{
+    char hex[17];
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)key);
+    return kBookOrigin + std::string(hex);
+}
+
+bool is_book_origin(const std::string& origin) { return origin.compare(0, strlen(kBookOrigin), kBookOrigin) == 0; }
+
 std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8)
 {
     size_t skip = raw.size() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
@@ -274,10 +283,10 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         Playlist& pl = set.lists[i];
         auto add = [&](uint32_t k, int cue) {
             uint32_t off = at[k].first;
-            bool whole = s.track(at[k].second).sub == 0;
+            bool whole = track_sub(s.track(at[k].second)) == 0;
             size_t was = pl.tracks.size();
             for (; k < at.size() && at[k].first == off; k++)
-                if (whole || !cue || s.track(at[k].second).sub == cue)
+                if (whole || !cue || track_sub(s.track(at[k].second)) == cue)
                     pl.tracks.push_back(at[k].second);
             return pl.tracks.size() > was;
         };
@@ -404,15 +413,15 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
                     break;
                 read = true;
                 if ((rec.path == doc.items[i].rel || rec.path == alias(doc.items[i])) &&
-                    snap->track(t).sub == doc.items[i].cue)
+                    track_sub(snap->track(t)) == doc.items[i].cue)
                     doc.items[i].ref = t;
             }
     }
     auto pick = [snap](uint32_t first, int cue) {
-        if (!cue || !snap->track(first).sub)
+        if (!cue || !track_sub(snap->track(first)))
             return first;
         for (uint32_t t = first; t < snap->tracks() && snap->track(t).path == snap->track(first).path; t++)
-            if (snap->track(t).sub == cue)
+            if (track_sub(snap->track(t)) == cue)
                 return t;
         return kNone;
     };
@@ -491,7 +500,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
         }
     }
     for (M3uItem& it : doc.items)
-        if (expand && snap && it.entry && !it.cue && it.ref != kNone && snap->track(it.ref).sub)
+        if (expand && snap && it.entry && !it.cue && it.ref != kNone && track_sub(snap->track(it.ref)))
             while (it.ref + it.run < snap->tracks() && snap->track(it.ref + it.run).path == snap->track(it.ref).path)
                 it.run++;
     index();
@@ -520,7 +529,7 @@ int ListDoc::add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool to
     for (uint32_t t : tracks) {
         if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
             continue;
-        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rec.path, dir, s.track(t).sub)].ref = t;
+        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rec.path, dir, track_sub(s.track(t)))].ref = t;
         n++;
     }
     if (n)
@@ -558,7 +567,7 @@ long ListDoc::unfold(long i, uint32_t track)
     uint32_t ref = it.ref, run = it.run;
     std::vector<int> cues;
     for (uint32_t k = 0; k < run; k++)
-        cues.push_back(snap_->track(ref + k).sub);
+        cues.push_back(track_sub(snap_->track(ref + k)));
     m3u_split(doc, (size_t)i, cues);
     for (uint32_t k = 0; k < run; k++)
         doc.items[(size_t)i + k].ref = ref + k;

@@ -508,15 +508,15 @@ int pivot_of(const std::string& name)
 
 uint32_t lit_track(const std::shared_ptr<const Snapshot>& s, int pivot)
 {
-    if (!s || !s->tracks())
+    if (!s || !s->music_tracks())
         return kNone;
     for (uint32_t i = 0; pivot == kAlbumPivot && i < s->tracks(); i++)
-        if (s->track(i).sub)
+        if (track_sub(s->track(i)) && !s->track(i).kind)
             return i;
     if (pivot == kArtistPivot)
-        return s->artists() ? s->artist_track(s->artist(s->artist_order(0)).first) : kNone;
+        return s->music_artists() ? s->artist_track(s->artist(s->artist_order(0)).first) : kNone;
     if (pivot == kAlbumPivot)
-        return s->albums() ? s->album_track(s->album(s->album_order(0)).first) : kNone;
+        return s->music_albums() ? s->album_track(s->album(s->album_order(0)).first) : kNone;
     if (pivot == kGenrePivot) {
         std::shared_ptr<const GenreList> g = genre_list(s);
         std::vector<uint32_t> tr = g->rows.empty() ? std::vector<uint32_t>{} : genre_tracks(*s, g->rows[0].name);
@@ -525,7 +525,7 @@ uint32_t lit_track(const std::shared_ptr<const Snapshot>& s, int pivot)
     uint32_t deep = kNone;
     long most = 0;
     PathRec rec;
-    for (uint32_t i = 0; i < s->tracks(); i++) {
+    for (uint32_t i = 0; i < s->music_tracks(); i++) {
         uint32_t t = s->song_order(i);
         long n = s->path(t, rec) ? std::count(rec.path.begin(), rec.path.end(), '/') : 0;
         if (n > most) {
@@ -4209,9 +4209,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else if (kind == "qp" || kind == "qpx") {
         seed(f.size() > 2 ? f[2] : "full");
         bool qp_play = f.size() > 4 && f[4] == "play";
-        if (qp_play && snap && snap->albums())
+        if (qp_play && snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
-                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
                                 player.play({snap->album_track(snap->album(a).first)}, 0);
                             }});
         std_tap(1000, peek_x, peek_y);
@@ -4301,9 +4301,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         end = at + num(1, 0);
     } else if (kind == "qpnp" || kind == "t8qp") {
         seed("full");
-        if (snap && snap->albums())
+        if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
-                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
                                 player.play({snap->album_track(snap->album(a).first)}, 0);
                             }});
         std_tap(1000, peek_x, peek_y);
@@ -4344,9 +4344,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         seed("full");
         if (snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
-        if (snap && snap->albums())
+        if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
-                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
                                 player.play({snap->album_track(snap->album(a).first)}, 0);
                             }});
         std_tap(1000, peek_x, peek_y);
@@ -4375,9 +4375,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             !shot_glyph_hold(fonts, app, broken, acts, 2599, 2650 + 3 * kStep, flag("glyph")))
             return 1;
         int section = which == "pin" ? 0 : which == "history" ? 1 : 2;
-        if (snap && snap->albums())
+        if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
-                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
                                 player.play({snap->album_track(snap->album(a).first)}, 0);
                             }});
         std_tap(1000, peek_x, peek_y);
@@ -4461,9 +4461,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         end = 2650 + num(1, 0);
     } else if (kind == "qpknob") {
         seed("full");
-        if (snap && snap->albums())
+        if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
-                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
                                 player.play({snap->album_track(snap->album(a).first)}, 0);
                             }});
         std_tap(1000, peek_x, peek_y);
@@ -6300,9 +6300,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             }
         } else if (how == "follow" || how == "followback") {
             seed("full");
-            if (f.size() > 3 && f[3] == "play" && snap && snap->albums())
+            if (f.size() > 3 && f[3] == "play" && snap && snap->music_albums())
                 acts.push_back({500, [&player, snap](int) {
-                                    uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                    uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
                                     player.play({snap->album_track(snap->album(a).first)}, 0);
                                 }});
             at = 1008;
@@ -6317,9 +6317,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         } else if (how == "closedrag" || how == "closeback" || how == "closescrolled" || how == "turn" ||
                    how == "openscrolled") {
             seed("full");
-            if (f.size() > 3 && f[3] == "play" && snap && snap->albums())
+            if (f.size() > 3 && f[3] == "play" && snap && snap->music_albums())
                 acts.push_back({500, [&player, snap](int) {
-                                    uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                    uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
                                     player.play({snap->album_track(snap->album(a).first)}, 0);
                                 }});
             bool back = how != "turn" && how != "openscrolled";
@@ -6893,7 +6893,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
         std::vector<uint32_t> q;
         for (uint32_t i = 0; snap && i < snap->tracks() && q.size() < 4; i++)
-            if (!snap->track(i).sub)
+            if (!track_sub(snap->track(i)))
                 q.push_back(i);
         auto lrc = [&snap, &dirs](uint32_t track, const Lyrics& l) {
             PathRec rec;
@@ -6976,7 +6976,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({500, [&player, &snap](int) {
                                 std::vector<uint32_t> q;
                                 for (uint32_t i = 0; snap && i < snap->tracks(); i++)
-                                    if (snap->track(i).sub)
+                                    if (track_sub(snap->track(i)))
                                         q.push_back(i);
                                 if (q.size() > 2)
                                     player.play(q, 2);
@@ -7003,7 +7003,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         acts.push_back({500, [&player, &snap, start](int) {
                             std::vector<uint32_t> cue;
                             for (uint32_t i = 0; snap && i < snap->tracks(); i++)
-                                if (snap->track(i).sub)
+                                if (track_sub(snap->track(i)))
                                     cue.push_back(i);
                             if (start < cue.size())
                                 player.play(cue, start);
@@ -8951,16 +8951,17 @@ int run_scan(int argc, char** argv)
         auto cpu_ms = [](const timeval& a, const timeval& b) {
             return (long long)(b.tv_sec - a.tv_sec) * 1000 + (b.tv_usec - a.tv_usec) / 1000;
         };
-        printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, parsed %u, reused %u, removed %u, skipped %u, "
-               "kept paths %u, kept tracks %u, dropped %u, dirs %u, raw %lld ms, syncfs %lld ms, changed dirs %u, "
-               "tree.sum %s%s%s, %lld ms, user %lld ms, sys %lld ms, peak anon %ld kB, VmHWM %ld kB, "
-               "library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
+        printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, %u books, %u book tracks, %u to split, "
+               "parsed %u, reused %u, removed %u, skipped %u, kept paths %u, kept tracks %u, dropped %u, dirs %u, "
+               "raw %lld ms, syncfs %lld ms, changed dirs %u, tree.sum %s%s%s, %lld ms, user %lld ms, sys %lld ms, "
+               "peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
                pass + 1,
                st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                : st.confirmed                ? "unchanged (confirmed)"
                : st.unchanged                ? "unchanged"
                                              : "done",
-               st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, st.parsed, st.reused, st.removed, st.skipped,
+               st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, s ? s->albums() - s->music_albums() : 0,
+               s ? s->tracks() - s->music_tracks() : 0, st.reparse, st.parsed, st.reused, st.removed, st.skipped,
                st.kept_paths, st.kept_tracks, st.dropped, st.dirs, (long long)st.raw_ms, (long long)st.raw_sync_ms,
                st.changed_dirs, st.sum_written ? "written" : "kept", st.sum_why.empty() ? "" : ": ",
                st.sum_why.c_str(), (long long)st.ms,
@@ -9018,6 +9019,7 @@ int main(int argc, char** argv)
     debug_log();
     if (paths().inside)
         return 1;
+    books_init(sig::test_image(), paths().dev);
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
         return run_scan(argc, argv);
 
@@ -10707,15 +10709,16 @@ int main(int argc, char** argv)
                 std::vector<uint32_t> newest;
                 std::shared_ptr<const Folders> folders;
                 AlbumMoves moves;
+                IdMoves ids;
                 std::shared_ptr<const SearchIndex> search;
                 CardView cv;
-                std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves, &search, &cv);
+                std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves, &search, &cv, &ids);
                 if (snap && cv.gen == cv.latest) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
                              snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),
                              (long long)nms);
                     fonts.set_copy_card(cv.dir);
-                    app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv);
+                    app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv, ids);
                 } else if (snap) {
                     log_info("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);
                 } else if (search) {

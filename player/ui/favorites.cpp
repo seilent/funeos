@@ -111,7 +111,7 @@ bool Favorites::toggle(uint32_t track, bool& on)
         return false;
     on = !has(track);
     if (on) {
-        d_.doc.items[m3u_insert(d_.doc, 0, rec.path, d_.dir, snap_->track(track).sub)].ref = track;
+        d_.doc.items[m3u_insert(d_.doc, 0, rec.path, d_.dir, track_sub(snap_->track(track)))].ref = track;
     } else {
         for (size_t i = d_.doc.items.size(); i-- > 0;)
             if (d_.doc.items[i].entry && d_.doc.items[i].ref == track) {

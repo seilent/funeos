@@ -43,9 +43,11 @@ std::shared_ptr<const Folders> Folders::build(const Snapshot& s, const std::stri
 {
     std::shared_ptr<Folders> f(new Folders);
     f->stamp_ = s.head().paths_stamp;
-    std::vector<std::pair<uint32_t, uint32_t>> at(s.tracks());
+    std::vector<std::pair<uint32_t, uint32_t>> at;
+    at.reserve(s.music_tracks());
     for (uint32_t i = 0; i < s.tracks(); i++)
-        at[i] = {s.track(i).path, i};
+        if (!s.track(i).kind || s.music_tracks() == s.tracks())
+            at.push_back({s.track(i).path, i});
     std::sort(at.begin(), at.end());
     std::vector<Node> nodes(1);
     nodes[0].name = 0;

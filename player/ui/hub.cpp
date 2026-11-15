@@ -123,7 +123,7 @@ public:
         : Sectioned(std::move(s)), lit_(np)
     {
         int prev = -1;
-        uint32_t n = h ? (uint32_t)h->artists.size() : s_->artists();
+        uint32_t n = h ? (uint32_t)h->artists.size() : s_->music_artists();
         for (uint32_t i = 0; i < n; i++) {
             uint32_t a = h ? h->artists[i] : s_->artist_order(i);
             push(s_->artist(a).section, a, prev);
@@ -152,7 +152,7 @@ public:
         if (row < 0 || row >= count() || rows_[row].div)
             return false;
         const LibArtist& a = s_->artist(rows_[row].v);
-        for (uint32_t k = 0; k < a.count; k++)
+        for (uint32_t k = 0, n = s_->artist_music(rows_[row].v); k < n; k++)
             out.push_back(s_->artist_track(a.first + k));
         start = 0;
         return !out.empty();
@@ -197,7 +197,7 @@ public:
         : Sectioned(std::move(s)), player_(p), hits_(std::move(h))
     {
         int prev = -1;
-        uint32_t n = hits_ ? (uint32_t)hits_->songs.size() : s_->tracks();
+        uint32_t n = hits_ ? (uint32_t)hits_->songs.size() : s_->music_tracks();
         for (uint32_t i = 0; i < n; i++)
             push(s_->track(at(i)).section, i, prev);
     }
@@ -247,8 +247,8 @@ public:
         if (hits_) {
             out = hits_->songs;
         } else {
-            out.resize(s_->tracks());
-            for (uint32_t i = 0; i < s_->tracks(); i++)
+            out.resize(s_->music_tracks());
+            for (uint32_t i = 0; i < s_->music_tracks(); i++)
                 out[i] = s_->song_order(i);
         }
         start = rows_[row].v;
@@ -269,7 +269,7 @@ public:
     {
         std::fill(first_, first_ + kSectionCount, -1);
         int prev = -1;
-        uint32_t n = h ? (uint32_t)h->albums.size() : s_->albums();
+        uint32_t n = h ? (uint32_t)h->albums.size() : s_->music_albums();
         for (uint32_t i = 0; i < n; i++) {
             uint32_t a = h ? h->albums[i] : s_->album_order(i);
             int sec = s_->album(a).section;
@@ -991,7 +991,7 @@ std::string Hub::line(int p) const
     if (!status_.empty() || set_ != HubSet::Music || !ready_ || !snap_ || p == kListPivot)
         return "";
     int n = panes_[p].model() ? panes_[p].model()->count() : 0;
-    if (n || (p != kGenrePivot && snap_->tracks()))
+    if (n || (p != kGenrePivot && snap_->music_tracks()))
         return "";
     return std::string("no ") + kPivotNames[p];
 }

@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -168,6 +171,54 @@ void Marks::move_albums(const AlbumMoves& moves)
     pins_.swap(kept);
     rev_++;
     save_pins();
+}
+
+void Marks::move_ids(const IdMoves& moves)
+{
+    if (moves.empty())
+        return;
+    std::unordered_map<uint64_t, uint64_t> moved(moves.begin(), moves.end());
+    auto to = [&](uint64_t id) {
+        auto it = moved.find(id);
+        return it == moved.end() ? id : it->second;
+    };
+    std::unordered_set<uint64_t> seen;
+    std::vector<uint64_t> history;
+    for (uint64_t was : history_) {
+        uint64_t id = to(was);
+        if (seen.insert(id).second)
+            history.push_back(id);
+    }
+    std::set<std::pair<int, uint64_t>> held;
+    std::vector<Pin> pins;
+    for (Pin p : pins_) {
+        if (p.kind == Kind::Song)
+            p.key = to(p.key);
+        if (held.insert({(int)p.kind, p.key}).second)
+            pins.push_back(p);
+    }
+    seen.clear();
+    std::vector<std::pair<uint64_t, int32_t>> offsets;
+    for (const auto& e : offsets_) {
+        uint64_t id = to(e.first);
+        if (seen.insert(id).second)
+            offsets.push_back({id, e.second});
+    }
+    if (history != history_) {
+        history_.swap(history);
+        rev_++;
+        save_history();
+    }
+    if (pins != pins_) {
+        pins_.swap(pins);
+        rev_++;
+        save_pins();
+    }
+    if (offsets != offsets_) {
+        offsets_.swap(offsets);
+        off_rev_++;
+        save_offsets();
+    }
 }
 
 void Marks::clear()

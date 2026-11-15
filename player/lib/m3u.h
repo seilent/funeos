@@ -9,7 +9,7 @@ struct M3uItem {
     std::string text, rel;
     bool entry = false;
     uint32_t ref = 0xFFFFFFFFu;
-    uint8_t cue = 0;
+    uint16_t cue = 0;
     uint32_t run = 1;
 };
 

@@ -854,6 +854,11 @@ void Player::play_through()
     std::string origin;
     uint32_t t = kNone;
     PathRec rec;
+    uint32_t end = books_on() ? track_of_row(last) : kNone;
+    if (end < snap_->tracks() && snap_->track(end).kind) {
+        through_key_ = tail;
+        return;
+    }
     if (through_ == PlayThrough::Playlist) {
         ThroughList l = through_list_ ? through_list_() : ThroughList{};
         if (l.state == ThroughList::Wait)
@@ -878,8 +883,8 @@ void Player::play_through()
             through_key_ = tail;
             return;
         }
-        more.resize(snap_->tracks());
-        for (uint32_t i = 0; i < snap_->tracks(); i++)
+        more.resize(snap_->music_tracks());
+        for (uint32_t i = 0; i < snap_->music_tracks(); i++)
             more[i] = snap_->song_order(i);
         origin = kLibraryOrigin;
     } else if (q_.origin(last) == kLibraryOrigin) {
@@ -898,9 +903,9 @@ void Player::play_through()
     }
     if (through_ == PlayThrough::Albums) {
         uint32_t i = 0;
-        while (i < snap_->albums() && snap_->album_order(i) != snap_->track(t).album)
+        while (i < snap_->music_albums() && snap_->album_order(i) != snap_->track(t).album)
             i++;
-        while (++i < snap_->albums() && more.empty()) {
+        while (++i < snap_->music_albums() && more.empty()) {
             const LibAlbum& a = snap_->album(snap_->album_order(i));
             for (uint32_t k = 0; k < a.count; k++)
                 more.push_back(snap_->album_track(a.first + k));
@@ -1163,6 +1168,8 @@ uint32_t Player::request(PlayReq r)
     }
     b->hold_art = r.hold_art;
     bool ok = !r.tracks.empty() && card_ready();
+    if (is_book_origin(r.origin))
+        on = r.shuffle = r.whole = false;
     if (ok && r.whole) {
         r.start = 0;
         if (r.shuffle || on) {
@@ -2559,24 +2566,32 @@ uint32_t Player::resolve(uint32_t row) const
     }
     fa::Span sp = q_.span(row);
     PathRec rec;
-    auto find = [&](const std::string& name, uint32_t sub) {
+    auto find = [&](const std::string& name, uint32_t sub, bool begin) {
         for (uint64_t s = 0; s < 4; s++) {
             uint64_t h = hash64(name, s);
             auto it = std::lower_bound(by_id_.begin(), by_id_.end(), h,
                                        [this](uint32_t i, uint64_t id) { return snap_->track(i).id < id; });
             for (; it != by_id_.end() && snap_->track(*it).id == h; ++it) {
                 const LibTrack& t = snap_->track(*it);
-                if (t.sub == sub && t.begin_ms == sp.begin_ms && snap_->path(*it, rec) && rec.path == rel)
+                if (track_sub(t) == sub && (!begin || t.begin_ms == sp.begin_ms) && snap_->path(*it, rec) &&
+                    rec.path == rel)
                     return *it;
             }
         }
         return kNone;
     };
     bool whole = !sp.begin_ms && !sp.end_ms;
-    uint32_t hit = whole ? find(rel, 0) : kNone;
-    for (uint32_t nn = 1; hit == kNone && nn <= 99; nn++)
-        hit = find(rel + "#" + std::to_string(nn), nn);
-    if (whole && hit != kNone && snap_->track(hit).sub)
+    uint32_t hit = whole ? find(rel, 0, true) : kNone;
+    uint32_t first = hit == kNone ? find(rel + "#1", 1, false) : kNone;
+    while (first != kNone && first && snap_->track(first - 1).path == snap_->track(first).path)
+        first--;
+    for (uint32_t t = first; hit == kNone && t < snap_->tracks() && snap_->track(t).path == snap_->track(first).path;
+         t++)
+        if (snap_->track(t).begin_ms == sp.begin_ms)
+            hit = t;
+    for (uint32_t nn = 2; hit == kNone && first == kNone && nn <= 99; nn++)
+        hit = find(rel + "#" + std::to_string(nn), nn, true);
+    if (whole && hit != kNone && track_sub(snap_->track(hit)))
         respan_.push_back({q_.key(row), fa::Span{snap_->track(hit).begin_ms, snap_->track(hit).end_ms}});
     return hit;
 }

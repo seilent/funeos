@@ -18,9 +18,10 @@
 
 namespace fd {
 
-const char* const kCardFiles[12] = {"library.bin", "playlists.bin", "scan.inflight", "scan.skip",
+const char* const kCardFiles[13] = {"library.bin", "playlists.bin", "scan.inflight", "scan.skip",
                                     "history.bin", "pins.bin",      "queue.bin",     kSpotFile,
-                                    "paths.bin",   kTreeFile,       kArtSumFile,     kEqFilesFile};
+                                    "paths.bin",   kTreeFile,       kArtSumFile,     kEqFilesFile,
+                                    kReparseFile};
 
 namespace {
 

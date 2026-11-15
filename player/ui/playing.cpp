@@ -33,7 +33,7 @@ bool Playing::update(const Player* p, const std::shared_ptr<const Snapshot>& s, 
         t = kNone;
         for (uint32_t i = 0; i < s->tracks() && t == kNone; i++) {
             const LibTrack& x = s->track(i);
-            if (x.id == want.id && x.sub == want.sub && x.begin_ms == want.begin_ms)
+            if (x.id == want.id && track_sub(x) == track_sub(want) && x.begin_ms == want.begin_ms)
                 t = i;
         }
         if (t == kNone)

@@ -661,7 +661,8 @@ public:
     void back(int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
                      std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {},
-                     std::shared_ptr<const SearchIndex> search = nullptr, const CardView& card = {});
+                     std::shared_ptr<const SearchIndex> search = nullptr, const CardView& card = {},
+                     const IdMoves& ids = {});
     bool library_pending() const { return pending_ != nullptr; }
     void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
@@ -3670,6 +3671,7 @@ private:
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;
     AlbumMoves pending_moves_;
+    IdMoves pending_ids_;
     int albcol_pending_ = -1;
     bool albcol_due_ = false;
     uint64_t last_played_ = 0;

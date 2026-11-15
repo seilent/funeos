@@ -199,4 +199,24 @@ bool parse_cue_block(const uint8_t* p, size_t n, uint32_t rate, CueSheet& out)
     return settle(raw, out);
 }
 
+bool chapter_cue(const std::vector<Chapter>& chapters, uint32_t dur_ms, CueSheet& out)
+{
+    out = CueSheet{};
+    out.files = 1;
+    uint32_t last = 0;
+    for (const Chapter& c : chapters) {
+        if ((dur_ms && c.start_ms >= dur_ms) || (!out.tracks.empty() && c.start_ms <= last))
+            continue;
+        if (!out.tracks.empty())
+            out.tracks.back().end_ms = c.start_ms;
+        CueTrack t;
+        t.number = (int)out.tracks.size() + 1;
+        t.begin_ms = out.tracks.empty() ? 0 : c.start_ms;
+        t.title = c.title;
+        out.tracks.push_back(std::move(t));
+        last = c.start_ms;
+    }
+    return out.tracks.size() >= 2;
+}
+
 }

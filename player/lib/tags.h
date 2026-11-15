@@ -19,6 +19,14 @@ struct ArtRef {
     uint32_t len = 0;
 };
 
+constexpr size_t kChapterCap = 1024;
+constexpr size_t kChapterTitleCap = 256;
+
+struct Chapter {
+    uint32_t start_ms = 0;
+    std::string title;
+};
+
 struct Tags {
     std::string title, album, album_artist, genre;
     std::vector<std::string> artists, mbids;
@@ -33,6 +41,8 @@ struct Tags {
     std::string cue_text;
     std::vector<uint8_t> cue_block;
     std::vector<std::string> lyrics;
+    std::vector<Chapter> chapters;
+    bool stik2 = false;
 };
 
 Format format_of(const char* name);

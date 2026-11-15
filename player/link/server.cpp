@@ -1492,7 +1492,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
 }
 
 uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                           bool edit)
+                           bool edit, bool play)
 {
     namespace v = proto::val::VIEW;
     origin.clear();
@@ -1509,6 +1509,12 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         tracks = link_tracks(*lib.snap, want);
         if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end())
             return proto::err::staleRev;
+        uint32_t al = tracks.empty() ? kNone : lib.snap->track(tracks[0]).album;
+        bool book = play && al < lib.snap->albums() && lib.snap->book_album(al);
+        for (uint32_t t : tracks)
+            book = book && lib.snap->track(t).album == al;
+        if (book)
+            origin = book_origin(album_key(*lib.snap, al));
         return 0;
     }
     if (!c.body.has("view"))
@@ -1531,6 +1537,8 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         origin = parent;
     else if (view == proto::val::VIEW::songs)
         origin = kLibraryOrigin;
+    else if (play && lv.book() != kNone)
+        origin = book_origin(album_key(*lib.snap, lv.book()));
     return 0;
 }
 
@@ -2084,18 +2092,21 @@ LinkResult LinkServer::play(const Peer& p, const LinkCommand& c, int64_t now)
     }
     std::vector<uint32_t> tracks;
     std::string origin;
-    if (uint8_t e = source(c, tracks, origin, songs_bit(p)))
+    if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, true))
         return LinkResult(e);
     uint64_t start = c.body.u("start");
     if (tracks.empty() || start >= tracks.size())
         return LinkResult(proto::err::badValue);
+    bool book = is_book_origin(origin);
+    if (book)
+        start = 0;
     if (log_info_on()) {
         PathRec pr;
         app_.link_lib().snap->path(tracks[start], pr);
         log_info("funeos: companion PLAY %zu tracks, start %llu %s\n", tracks.size(), (unsigned long long)start,
                  pr.path.c_str());
     }
-    return app_.link_play(std::move(tracks), (uint32_t)start, c.body.u("shuffle") != 0, now, origin);
+    return app_.link_play(std::move(tracks), (uint32_t)start, !book && c.body.u("shuffle") != 0, now, origin);
 }
 
 uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)

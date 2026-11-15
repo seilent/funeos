@@ -4,6 +4,8 @@
 #include <cstring>
 #include <string_view>
 
+#include "tags.h"
+
 namespace fd {
 
 namespace {
@@ -62,9 +64,10 @@ int m3u_cue(const std::string& line)
         if (line.size() <= n || m3u_fold(line.substr(0, n)) != m3u_fold(d))
             continue;
         std::string v = trim(std::string_view(line).substr(n));
-        if (v.empty() || v.size() > 2 || !std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        if (v.empty() || v.size() > 4 || !std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; }))
             return 0;
-        return std::stoi(v);
+        int c = std::stoi(v);
+        return c <= (int)kChapterCap ? c : 0;
     }
     return 0;
 }
@@ -171,7 +174,7 @@ M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std
                 cue = c;
         } else {
             m.items.push_back({group + raw_line, m3u_rel(line, dir, root), true, 0xFFFFFFFFu});
-            m.items.back().cue = (uint8_t)cue;
+            m.items.back().cue = (uint16_t)cue;
             cue = 0;
             group.clear();
         }
@@ -235,7 +238,7 @@ size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::stri
     it.text = (cue ? kCueDirective + std::to_string(cue) + m.eol : "") + m3u_relative(rel, dir) + m.eol;
     it.rel = rel;
     it.entry = true;
-    it.cue = (uint8_t)cue;
+    it.cue = (uint16_t)cue;
     m.items.insert(m.items.begin() + (long)at, it);
     return at;
 }
@@ -303,7 +306,7 @@ void m3u_split(M3u& m, size_t i, const std::vector<int>& cues)
         if (k + 1 < cues.size() && path.back() != '\n')
             path += m.eol;
         n.text = (k ? "" : keep) + kCueDirective + std::to_string(cues[k]) + m.eol + path;
-        n.cue = (uint8_t)cues[k];
+        n.cue = (uint16_t)cues[k];
         n.run = 1;
         out.push_back(n);
     }

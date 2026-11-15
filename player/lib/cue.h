@@ -27,5 +27,6 @@ struct CueSheet {
 
 bool parse_cue(const uint8_t* p, size_t n, CueSheet& out);
 bool parse_cue_block(const uint8_t* p, size_t n, uint32_t rate, CueSheet& out);
+bool chapter_cue(const std::vector<Chapter>& chapters, uint32_t dur_ms, CueSheet& out);
 
 }

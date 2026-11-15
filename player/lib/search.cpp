@@ -371,13 +371,13 @@ std::shared_ptr<const SearchHits> SearchIndex::run(const Snapshot& s, const std:
         for (uint32_t b = 0; b < albums_; b++)
             album_ok[b] &= bm[b];
     }
-    for (uint32_t i = 0; i < artists_; i++)
+    for (uint32_t i = 0; i < s.music_artists(); i++)
         if (artist_ok[s.artist_order(i)])
             hits->artists.push_back(s.artist_order(i));
-    for (uint32_t i = 0; i < albums_; i++)
+    for (uint32_t i = 0; i < s.music_albums(); i++)
         if (album_ok[s.album_order(i)])
             hits->albums.push_back(s.album_order(i));
-    for (uint32_t i = 0; i < tracks_; i++)
+    for (uint32_t i = 0; i < s.music_tracks(); i++)
         if (song_ok[s.song_order(i)])
             hits->songs.push_back(s.song_order(i));
     return hits;

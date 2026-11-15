@@ -16,6 +16,7 @@ namespace fd {
 
 static_assert(sizeof(LibTrack) == 88, "LibTrack layout");
 static_assert(offsetof(LibTrack, channels) == 80, "LibTrack v7 prefix");
+static_assert(offsetof(LibTrack, kind) == 81 && offsetof(LibTrack, sub_hi) == 82, "LibTrack v9 fields");
 static_assert(sizeof(LibAlbum) == 56, "LibAlbum layout");
 static_assert(sizeof(LibArtist) == 20, "LibArtist layout");
 static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
@@ -83,6 +84,8 @@ int open_paths(const std::string& dir, uint64_t stamp, std::string* err)
     return fd;
 }
 
+std::atomic<bool> books{kBooksDefault};
+
 void put_rec(std::vector<uint8_t>& b, const PathRec& r)
 {
     uint16_t len = (uint16_t)r.path.size();
@@ -98,6 +101,15 @@ void put_rec(std::vector<uint8_t>& b, const PathRec& r)
     memcpy(p + kRecHead, r.path.data(), len);
 }
 
+}
+
+bool books_on() { return books.load(std::memory_order_relaxed); }
+
+void set_books_on(bool on) { books.store(on, std::memory_order_relaxed); }
+
+void books_init(bool test_key, const std::string& dev_dir)
+{
+    set_books_on(kBooksDefault || (test_key && access((dev_dir + "/books").c_str(), F_OK) == 0));
 }
 
 Snapshot::Snapshot()
@@ -180,6 +192,7 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     for (uint32_t i = 0; i < h.n_links; i++)
         if (s->artist_tracks_[i] >= h.n_tracks || s->track_artists_[i] >= h.n_artists)
             return fail("link");
+    s->music();
     return s;
 }
 
@@ -210,6 +223,48 @@ void Snapshot::point()
     album_ord_ = (const uint32_t*)(b + h.off_album_order);
     artist_ord_ = (const uint32_t*)(b + h.off_artist_order);
     track_artists_ = (const uint32_t*)(b + h.off_track_artists);
+}
+
+void Snapshot::music()
+{
+    books_ = books_on();
+    music_[0] = tracks();
+    music_[1] = albums();
+    music_[2] = artists();
+    if (!books_)
+        return;
+    auto cut = [](uint32_t n, const auto& music) {
+        uint32_t lo = 0, hi = n;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (music(mid))
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo;
+    };
+    music_[0] = cut(tracks(), [this](uint32_t i) { return !tracks_[songs_[i]].kind; });
+    music_[1] = cut(albums(), [this](uint32_t i) { return !book_album(album_ord_[i]); });
+    music_[2] = cut(artists(), [this](uint32_t i) {
+        return !artists_[artist_ord_[i]].count || artist_music(artist_ord_[i]) > 0;
+    });
+}
+
+uint32_t Snapshot::artist_music(uint32_t artist) const
+{
+    const LibArtist& a = artists_[artist];
+    if (!books_)
+        return a.count;
+    const uint32_t* from = artist_tracks_ + a.first;
+    auto music = [this](uint32_t t) { return !tracks_[t].kind; };
+    return (uint32_t)(std::partition_point(from, from + a.count, music) - from);
+}
+
+bool Snapshot::book_album(uint32_t album) const
+{
+    const LibAlbum& a = albums_[album];
+    return a.count && tracks_[album_tracks_[a.first]].kind;
 }
 
 std::vector<Segment> Snapshot::segments() const
@@ -306,6 +361,7 @@ std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, 
         crc = crc32(segs[i].p, segs[i].n, crc);
     h.crc = crc;
     s->point();
+    s->music();
     return s;
 }
 
@@ -373,7 +429,7 @@ bool Snapshot::probe(const std::string& dir, std::string* err)
     return true;
 }
 
-std::string track_key(const std::string& rel, uint8_t sub)
+std::string track_key(const std::string& rel, uint16_t sub)
 {
     return sub ? rel + "#" + std::to_string(sub) : rel;
 }
@@ -399,7 +455,7 @@ bool Snapshot::path(uint32_t i, PathRec& out) const
     if (i >= tracks() || !read_path_rec(paths_fd_, tracks_[i].path, out))
         return false;
     uint32_t first = i;
-    while (first && tracks_[first].sub && tracks_[first - 1].path == tracks_[i].path)
+    while (first && track_sub(tracks_[first]) && tracks_[first - 1].path == tracks_[i].path)
         first--;
     return out.id == tracks_[first].id;
 }
@@ -468,7 +524,7 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
             if (!has(off, kRecHead + len))
                 continue;
             uint32_t i = order[k], t = tracks[i], first = t;
-            while (first && tracks_[first].sub && tracks_[first - 1].path == tracks_[t].path)
+            while (first && track_sub(tracks_[first]) && tracks_[first - 1].path == tracks_[t].path)
                 first--;
             uint64_t id;
             memcpy(&id, buf.data() + (off - base), 8);

@@ -29,6 +29,7 @@ public:
     bool pinned(Kind k, uint64_t key) const;
     void pin(Kind k, uint64_t key, bool on);
     void move_albums(const AlbumMoves& moves);
+    void move_ids(const IdMoves& moves);
     void clear();
     int32_t lyric_offset(uint64_t id) const;
     bool set_lyric_offset(uint64_t id, int32_t ms, bool save = true);

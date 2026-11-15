@@ -9,8 +9,9 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 8;
+constexpr uint32_t kLibVersion = 9;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
+constexpr bool kBooksDefault = false;
 
 constexpr const char* kUnknownAlbum = "unknown album";
 constexpr const char* kUnknownArtist = "unknown artist";
@@ -18,6 +19,10 @@ constexpr const char* kVariousArtists = "various artists";
 
 constexpr uint8_t kAlbumFixed = 1;
 constexpr uint8_t kCompilation = 2;
+constexpr uint8_t kStik2 = 4;
+constexpr uint8_t kChaptered = 8;
+constexpr uint8_t kChapterSplit = 16;
+constexpr uint8_t kNoAlbumTag = 32;
 
 struct LibTrack {
     uint64_t id;
@@ -33,8 +38,21 @@ struct LibTrack {
     uint8_t depth, section, art_kind, codec, sub, flags;
     uint32_t artist_first;
     uint8_t channels;
-    uint8_t pad[7];
+    uint8_t kind, sub_hi;
+    uint8_t pad[5];
 };
+
+inline uint16_t track_sub(const LibTrack& t) { return (uint16_t)(t.sub | t.sub_hi << 8); }
+
+inline void set_track_sub(LibTrack& t, uint16_t n)
+{
+    t.sub = (uint8_t)n;
+    t.sub_hi = (uint8_t)(n >> 8);
+}
+
+bool books_on();
+void set_books_on(bool on);
+void books_init(bool test_key, const std::string& dev_dir);
 
 struct LibAlbum {
     uint32_t title, artist;
@@ -111,6 +129,11 @@ public:
     {
         return track + 1 < tracks() ? tracks_[track + 1].artist_first : head().n_links;
     }
+    uint32_t music_tracks() const { return music_[0]; }
+    uint32_t music_albums() const { return music_[1]; }
+    uint32_t music_artists() const { return music_[2]; }
+    uint32_t artist_music(uint32_t artist) const;
+    bool book_album(uint32_t album) const;
     std::vector<Segment> segments() const;
     std::vector<uint8_t> serialize() const;
 
@@ -123,8 +146,11 @@ public:
 private:
     Snapshot();
     void point();
+    void music();
 
     uint32_t gen_;
+    uint32_t music_[3] = {};
+    bool books_ = false;
     LibHeader head_{};
     std::vector<uint8_t> bytes_;
     std::unique_ptr<LibParts> parts_;
@@ -180,7 +206,7 @@ private:
 };
 
 bool read_path_rec(int fd, uint32_t off, PathRec& out);
-std::string track_key(const std::string& rel, uint8_t sub);
+std::string track_key(const std::string& rel, uint16_t sub);
 constexpr const char* kLibFile = "library.bin";
 constexpr const char* kPathsFile = "paths.bin";
 

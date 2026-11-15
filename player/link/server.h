@@ -372,7 +372,7 @@ private:
     void bind_poll(int64_t now);
     LinkResult play(const Peer& p, const LinkCommand& c, int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                   bool edit = false);
+                   bool edit = false, bool play = false);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,

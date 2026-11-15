@@ -574,11 +574,12 @@ void App::start(int64_t now)
 
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
                       std::shared_ptr<const Folders> folders, const AlbumMoves& moves,
-                      std::shared_ptr<const SearchIndex> search, const CardView& card)
+                      std::shared_ptr<const SearchIndex> search, const CardView& card, const IdMoves& ids)
 {
     pending_card_ = card;
     pending_search_ = std::move(search);
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
+    pending_ids_.insert(pending_ids_.end(), ids.begin(), ids.end());
     pending_ = std::move(s);
     pending_newest_ = std::move(newest);
     pending_folders_ = std::move(folders);
@@ -7350,7 +7351,7 @@ void App::want_lyrics()
     }
     std::vector<uint8_t> raw;
     std::shared_ptr<const Snapshot> lib = player_->library();
-    lyrics_.span = lib && t < lib->tracks() && lib->track(t).sub;
+    lyrics_.span = lib && t < lib->tracks() && track_sub(lib->track(t));
     lyrics_.unread = storage_ || (sys_ && !sys_->mounted());
     if (!lyrics_.unread && read_file(lyrics_.path, raw, kLrcCap))
         lyrics_.src = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
@@ -11932,7 +11933,7 @@ SettingsInfo App::settings_info() const
     i.jack_detect = jack_detect_;
     i.sleep = sleep_facts_.flag;
     std::shared_ptr<const Snapshot> lib = hub_.library();
-    i.songs = lib ? (int)lib->tracks() : 0;
+    i.songs = lib ? (int)lib->music_tracks() : 0;
     i.scanning = hub_.scanning();
     if (player_) {
         fa::OutFormat f;
@@ -13435,7 +13436,7 @@ bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
         if (index >= lib->artists())
             return false;
         const LibArtist& a = lib->artist(index);
-        for (uint32_t i = 0; i < a.count; i++)
+        for (uint32_t i = 0, n = lib->artist_music(index); i < n; i++)
             t.tracks.push_back(lib->artist_track(a.first + i));
         t.title = lib->str(a.name);
     }
@@ -15343,7 +15344,9 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
     } else {
         return DelWhy::Missing;
     }
-    if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return lib->track(t).sub != 0; }))
+    if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) {
+            return track_sub(lib->track(t)) != 0 || (o == DelOrigin::Link && lib->track(t).kind);
+        }))
         return DelWhy::Cue;
     std::vector<std::string> rel, paths, dirs;
     std::vector<uint8_t> ok;
@@ -16245,10 +16248,10 @@ void App::hub_play(int64_t now)
 void App::shuffle_library(int64_t now, bool open)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
-    if (storage_ || !player_ || !lib || !lib->tracks())
+    if (storage_ || !player_ || !lib || !lib->music_tracks())
         return;
-    std::vector<uint32_t> tracks(lib->tracks());
-    for (uint32_t i = 0; i < lib->tracks(); i++)
+    std::vector<uint32_t> tracks(lib->music_tracks());
+    for (uint32_t i = 0; i < lib->music_tracks(); i++)
         tracks[i] = lib->song_order(i);
     PlayReq req{std::move(tracks), 0, true, true, kLibraryOrigin};
     auto then = [this](bool ok, int64_t at) {
@@ -32276,9 +32279,12 @@ void App::apply_library(int64_t now)
     lib_gen_ = pending_card_.gen;
     lib_card_ = sys_ ? sys_->card_id() : "";
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
-    if (marks_)
+    if (marks_) {
         marks_->move_albums(pending_moves_);
+        marks_->move_ids(pending_ids_);
+    }
     pending_moves_.clear();
+    pending_ids_.clear();
     queue_.set_library(pending_, now);
     playlists_.set_library(pending_, now);
     list_page_.set_library(pending_, now);

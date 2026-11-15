@@ -312,6 +312,7 @@ void Library::card(const CardReq& r)
         ready_.reset();
         search_.reset();
         moves_.clear();
+        id_moves_.clear();
         lists_.reset();
         eq_.reset();
         done_ = ArtistKeys{};
@@ -369,7 +370,7 @@ bool Library::take_done(ArtistKeys& out)
 
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
                                               AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search,
-                                              CardView* card)
+                                              CardView* card, IdMoves* ids)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -389,9 +390,12 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
         folders->swap(folders_);
     if (moves)
         moves->swap(moves_);
+    if (ids)
+        ids->swap(id_moves_);
     if (search)
         search->swap(search_);
     moves_.clear();
+    id_moves_.clear();
     search_.reset();
     return s;
 }
@@ -656,9 +660,12 @@ void Library::run()
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         AlbumMoves moves;
         moves.swap(st.moves);
+        IdMoves ids;
+        ids.swap(st.ids);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
         log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u kept paths, %u kept tracks, %u "
-                 "dropped in %lld ms, raw %lld ms, %u changed dirs, peak anon %ld kB%s%s%s%s%s%s%s\n",
+                 "dropped in %lld ms, raw %lld ms, %u changed dirs, peak anon %ld kB, %u books, %u to split"
+                 "%s%s%s%s%s%s%s\n",
                 of.c_str(),
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.confirmed                ? "unchanged (confirmed)"
@@ -666,6 +673,7 @@ void Library::run()
                                               : "done",
                 st.tracks, st.parsed, st.reused, st.removed, st.kept_paths, st.kept_tracks, st.dropped,
                 (long long)st.ms, (long long)st.raw_ms, st.changed_dirs, st.peak_anon_kb,
+                next ? next->albums() - next->music_albums() : 0, st.reparse,
                 st.sum_written ? ", tree.sum written" : "", st.sum_why.empty() ? "" : ", tree.sum not written: ",
                 st.sum_why.c_str(), st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(),
                 st.error.empty() ? "" : ", ", st.error.c_str());
@@ -719,6 +727,7 @@ void Library::run()
                 folders_ = std::move(fs);
                 search_.reset();
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
+                id_moves_.insert(id_moves_.end(), ids.begin(), ids.end());
             }
             bool again = st.error == "cancelled" && now_card;
             if (mseq_.scan_open && gen == mseq_.gen && !again) {
@@ -859,8 +868,9 @@ std::vector<Genre> genres(const Snapshot& s)
 {
     std::vector<uint32_t> names;
     names.reserve(s.tracks());
+    bool all = s.music_tracks() == s.tracks();
     for (uint32_t i = 0; i < s.tracks(); i++)
-        if (s.track(i).genre)
+        if (s.track(i).genre && (all || !s.track(i).kind))
             names.push_back(s.track(i).genre);
     std::sort(names.begin(), names.end());
     std::vector<Genre> out;
@@ -901,7 +911,7 @@ std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot
     std::unordered_map<uint32_t, size_t> at;
     for (size_t i = 0; i < l->rows.size(); i++)
         at[l->rows[i].name] = i;
-    for (uint32_t i = 0; i < s->albums(); i++) {
+    for (uint32_t i = 0; i < s->music_albums(); i++) {
         uint32_t a = s->album_order(i);
         const LibAlbum& al = s->album(a);
         for (uint32_t k = 0; k < al.count; k++) {
@@ -930,7 +940,7 @@ std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name)
     std::vector<uint32_t> out;
     if (name == 0)
         return out;
-    for (uint32_t i = 0; i < s.tracks(); i++) {
+    for (uint32_t i = 0; i < s.music_tracks(); i++) {
         uint32_t t = s.song_order(i);
         if (s.track(t).genre == name)
             out.push_back(t);
@@ -944,7 +954,7 @@ std::vector<uint32_t> artist_albums(const Snapshot& s, uint32_t artist)
     if (artist >= s.artists())
         return out;
     const LibArtist& a = s.artist(artist);
-    for (uint32_t k = 0; k < a.count; k++) {
+    for (uint32_t k = 0, n = s.artist_music(artist); k < n; k++) {
         uint32_t al = s.track(s.artist_track(a.first + k)).album;
         if (al < s.albums() && std::find(out.begin(), out.end(), al) == out.end())
             out.push_back(al);
@@ -983,7 +993,7 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
     if (!s.path(track, rec))
         return out;
     uint64_t file_ms = (uint64_t)t.begin_ms + t.dur_ms;
-    if (t.sub)
+    if (track_sub(t))
         for (uint32_t i = 0; i < s.tracks() && file_ms; i++) {
             const LibTrack& o = s.track(i);
             if (o.path == t.path)

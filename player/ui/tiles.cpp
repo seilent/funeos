@@ -957,7 +957,7 @@ void TileCache::set_preload(bool ok, uint32_t top, int gap_ms)
     }
     if (pre_from_ == kNone) {
         pre_from_ = 0;
-        for (uint32_t i = 0; top != kNone && i < snap_->albums(); i++)
+        for (uint32_t i = 0; top != kNone && i < snap_->music_albums(); i++)
             if (snap_->album_order(i) == top) {
                 pre_from_ = i;
                 break;
@@ -989,7 +989,7 @@ size_t TileCache::preloaded() const
 
 uint32_t TileCache::pre_album(uint32_t pos) const
 {
-    uint32_t n = snap_->albums(), from = pre_from_ < n ? pre_from_ : 0;
+    uint32_t n = snap_->music_albums(), from = pre_from_ < n ? pre_from_ : 0;
     return snap_->album_order(pos < n - from ? from + pos : from - 1 - (pos - (n - from)));
 }
 
@@ -997,8 +997,8 @@ void TileCache::feed()
 {
     if (!pre_on_ || !svc_ || !snap_)
         return;
-    uint32_t n = snap_->albums();
-    int tile = std_px(kGridTile);
+    uint32_t n = snap_->music_albums();
+    int tile = std_px(tok::gridTile);
     size_t q = svc_->preloads();
     while (q < kPreloadWindow && pre_i_ < n) {
         if (bytes_ + kGridCost > kPreloadShare) {

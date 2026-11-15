@@ -47,13 +47,14 @@ int art_rank(const char* n);
 int eq_file_kind(const char* name);
 
 using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
+using IdMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 
 struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
     uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0;
     uint32_t kept_paths = 0, kept_tracks = 0, dropped = 0;
     bool unchanged = false, partial = false, confirmed = false, sum_written = false;
-    uint32_t changed_dirs = 0;
+    uint32_t changed_dirs = 0, reparse = 0;
     int64_t raw_ms = 0, raw_sync_ms = 0;
     std::string raw_why, sum_why;
     int64_t ms = 0;
@@ -61,9 +62,11 @@ struct ScanStats {
     std::string error;
     std::vector<std::string> playlists, eq_files;
     AlbumMoves moves;
+    IdMoves ids;
 };
 
 constexpr const char* kTreeFile = "tree.sum";
+constexpr const char* kReparseFile = "scan.reparse";
 constexpr const char* kEqFilesFile = "eqfiles.bin";
 
 const char* scan_rules();

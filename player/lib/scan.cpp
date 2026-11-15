@@ -38,6 +38,7 @@ std::string lone_tmp(const std::string& n)
 }
 
 constexpr uint64_t kKey2Salt = 0x5bd1e995;
+constexpr uint32_t kKey2Sub = 0xFFFFu;
 constexpr uint32_t kReparsed = 0x80000000u;
 
 struct Pool {
@@ -135,9 +136,9 @@ struct OldTable {
         size_t mask = slots.size() - 1;
         for (size_t i = key & mask; slots[i] != kNone; i = (i + 1) & mask) {
             const OldRec& r = recs[slots[i]];
-            if (r.key != key || (r.key2 & ~0xFFu) != key2)
+            if (r.key != key || (r.key2 & ~kKey2Sub) != key2)
                 continue;
-            if (sub >= 0 && (int)(r.key2 & 0xFF) == sub)
+            if (sub >= 0 && (int)(r.key2 & kKey2Sub) == sub)
                 return &r;
             if (sub < 0 && (!first || r.track < first->track))
                 first = &r;
@@ -198,6 +199,7 @@ struct Dir {
     DirArt art;
     uint32_t scope = 0;
     uint16_t disc = 0;
+    bool books = false;
 };
 
 struct Pend {
@@ -216,12 +218,12 @@ struct Sheet {
 };
 
 constexpr char kTreeMagic[8] = {'F', 'D', 'T', 'R', 'E', 'E', 'S', '2'};
-constexpr uint32_t kTreeVersion = 3;
+constexpr uint32_t kTreeVersion = 4;
 constexpr size_t kTreeCap = 8u << 20;
 
 struct TreeSum {
     uint64_t stamp = 0, mask = 0;
-    uint32_t lib = 0, dirs = 0;
+    uint32_t lib = 0, books = 0, dirs = 0;
     std::string rules, env;
     std::vector<std::pair<uint64_t, uint64_t>> keys;
     std::vector<std::string> playlists;
@@ -265,6 +267,7 @@ std::vector<uint8_t> tree_bytes(const TreeSum& t)
     put_u32(b, (uint32_t)t.eq_files.size());
     for (const std::string& p : t.eq_files)
         put_str(b, p);
+    put_u32(b, t.books);
     put_u32(b, crc32(b.data(), b.size()));
     return b;
 }
@@ -326,7 +329,7 @@ bool tree_parse(const std::vector<uint8_t>& b, TreeSum& t)
     for (std::string& p : t.eq_files)
         if (!str(p))
             return false;
-    return at == end;
+    return u32(t.books) && at == end;
 }
 
 std::vector<std::string> dir_names(const std::string& abs, bool& ok)
@@ -559,6 +562,7 @@ struct Put {
     int64_t mtime, size, cue_mtime, cue_size;
     uint32_t dir;
     bool poison = false, first = true;
+    int8_t book = -1;
 };
 
 class Scan {
@@ -609,9 +613,14 @@ private:
     bool carry_path(const std::string& rel, uint32_t dir, bool cued_only, bool& carried);
     uint32_t make_dir(const std::string& rel, uint32_t up);
     bool keep_dir(const std::string& rel, uint32_t parent);
+    bool book_file(const std::string& rel, uint32_t dir, uint32_t genre, uint8_t flags) const;
     void group();
     void assign();
+    void read_splits();
+    void list_splits();
+    void write_splits(Persist* persist);
     void album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
+    void id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     uint32_t album_of(uint32_t title, uint32_t artist, uint32_t scope);
     uint32_t artist_of(uint32_t name);
     LibParts serialize();
@@ -660,6 +669,9 @@ private:
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
     std::vector<std::pair<int64_t, int64_t>> old_stat_;
+    std::unordered_map<std::string, bool> splits_;
+    std::vector<std::pair<uint32_t, std::string>> chaptered_;
+    std::string splits_out_;
 };
 
 bool Scan::load_old()
@@ -682,10 +694,10 @@ bool Scan::load_old()
             return false;
         }
         uint64_t key = hash64(rec.path);
-        uint32_t key2 = (uint32_t)hash64(rec.path, kKey2Salt) & ~0xFFu;
+        uint32_t key2 = (uint32_t)hash64(rec.path, kKey2Salt) & ~kKey2Sub;
         uint32_t stamp = (uint32_t)rec.mtime ^ cue_stamp(rec.cue_mtime, rec.cue_size);
         for (; i < old_->tracks() && old_->track(i).path == off; i++) {
-            oldt_.recs.push_back({key, key2 | old_->track(i).sub, stamp, (uint32_t)rec.size, i});
+            oldt_.recs.push_back({key, key2 | track_sub(old_->track(i)), stamp, (uint32_t)rec.size, i});
             if (o_.partial)
                 old_stat_.push_back({rec.mtime, rec.size});
         }
@@ -773,7 +785,7 @@ bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t alb
             for (uint32_t i = 0; old_ && i < old_->tracks(); i++)
                 ids_.insert(old_->track(i).id & o_.id_mask);
         }
-        std::string name_key = track_key(p.rel, t.sub);
+        std::string name_key = track_key(p.rel, track_sub(t));
         for (uint64_t salt = 0;; salt++) {
             t.id = hash64(name_key, salt) & o_.id_mask;
             if (t.id == 0)
@@ -790,7 +802,12 @@ bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t alb
         art = (uint32_t)pend_art_.size();
         pend_art_.push_back({p.mtime, p.size});
     }
+    if (p.book < 0)
+        p.book = book_file(p.rel, p.dir, t.genre, t.flags);
+    t.kind = (uint8_t)p.book;
     pend_.push_back({album_title, (t.flags & kAlbumFixed) ? album_artist_off : t.artist, p.dir, art, 0});
+    if (p.first && ((t.flags & kChapterSplit) || (books_on() && (t.flags & kChaptered))))
+        chaptered_.push_back({idx, p.rel});
     track_link_first_.push_back((uint32_t)links_.size());
     for (const std::string& n : artist_names) {
         uint32_t a = artist_of(pool_.add(n));
@@ -827,7 +844,7 @@ bool Scan::reuse(Put& p, uint32_t j0, uint32_t& n)
         t.artist = pool_.add(old_->str(ot.artist));
         t.genre = pool_.add(old_->str(ot.genre));
         t.mbid = pool_.add(old_->str(ot.mbid));
-        uint32_t album_title = pool_.add(old_->str(oa.title));
+        uint32_t album_title = pool_.add((ot.flags & kNoAlbumTag) ? kUnknownAlbum : old_->str(oa.title));
         std::vector<std::string> names;
         for (uint32_t k = ot.artist_first; k < old_->track_artists_end(j); k++)
             names.push_back(old_->str(old_->artist(old_->track_artist(k)).name));
@@ -859,11 +876,13 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
 {
     Format fmt = format_of(name);
     uint64_t key = hash64(rel);
-    uint32_t key2 = (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu;
+    uint32_t key2 = (uint32_t)hash64(rel, kKey2Salt) & ~kKey2Sub;
     Put p{rel, mtime, size, sheet ? sheet->mtime : 0, sheet ? sheet->size : 0, dir};
     bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
+    auto want = splits_.find(rel);
+    bool fresh = o_.reparse || want != splits_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
-    const OldRec* old = old_version == kLibVersion && (!o_.reparse || skip) ? oldt_.find(key, key2, -1) : nullptr;
+    const OldRec* old = old_version == kLibVersion && (!fresh || skip) ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size)
         return reuse(p, old->track, st_.reused);
 
@@ -949,14 +968,42 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
         t.art_off = (uint32_t)tags.art.off;
         t.art_len = tags.art.len;
     }
+    CueSheet chs;
+    if (tags.stik2)
+        t.flags |= kStik2;
+    if (chapter_cue(tags.chapters, tags.dur_ms, chs))
+        t.flags |= kChaptered;
+    const OldRec* was = oldt_.find(key, key2, -1);
+    bool hint = want != splits_.end() ? want->second
+                                      : book_file(rel, dir, t.genre, t.flags) || (was && old_->track(was->track).kind);
+    bool split = !cued && (t.flags & kChaptered) && books_on() && hint;
+    if (split) {
+        cs = std::move(chs);
+        cued = true;
+        for (CueTrack& k : cs.tracks) {
+            k.gain = tags.track_gain;
+            k.peak = tags.track_peak;
+        }
+    }
+    if (tags.album.empty() && (!cued || cs.title.empty()))
+        t.flags |= kNoAlbumTag;
+    auto link = [&](uint32_t j) {
+        if (oldt_.new_of[j] == kNone)
+            oldt_.new_of[j] = ((uint32_t)tracks_.size() - 1) | kReparsed;
+    };
     if (!cued) {
         t.title = pool_.append(tags.title.empty() ? stem(name) : tags.title);
         t.artist = pool_.add(join(artist_names));
         uint32_t album_title = pool_.add(album);
         const OldRec* o = oldt_.find(key, key2, 0);
-        return add(p, t, o ? o->track : kNone, false, album_title, pool_.add(album_artist), artist_names);
+        if (!add(p, t, o ? o->track : kNone, false, album_title, pool_.add(album_artist), artist_names))
+            return false;
+        if (!o && was && (old_->track(was->track).flags & kChapterSplit))
+            link(was->track);
+        return true;
     }
-    t.flags |= kAlbumFixed;
+    if (!split)
+        t.flags |= kAlbumFixed;
     std::string album_tag = !cs.performer.empty() ? cs.performer : tags.album_artist;
     if (!cs.performer.empty())
         album_artist = cs.performer;
@@ -975,16 +1022,19 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     for (const CueTrack& k : cs.tracks) {
         LibTrack c = t;
         char num[16];
-        snprintf(num, sizeof num, "track %02d", k.number);
-        std::vector<std::string> names = !k.performer.empty()        ? split_artists({k.performer}, album_tag)
+        snprintf(num, sizeof num, "%s %02d", split ? "chapter" : "track", k.number);
+        std::vector<std::string> names = split                       ? artist_names
+                                         : !k.performer.empty()       ? split_artists({k.performer}, album_tag)
                                          : !cs.performer.empty()      ? split_artists({cs.performer}, album_tag)
                                          : !tags.album_artist.empty() ? std::vector<std::string>{tags.album_artist}
                                                                       : artist_names;
         c.title = pool_.append(k.title.empty() ? std::string(num) : k.title);
         c.artist = pool_.add(join(names));
         c.mbid = names == artist_names ? t.mbid : 0;
-        c.track_no = (uint16_t)k.number;
-        c.sub = (uint8_t)k.number;
+        c.track_no = split ? t.track_no : (uint16_t)k.number;
+        set_track_sub(c, (uint16_t)k.number);
+        if (split)
+            c.flags |= kChapterSplit;
         c.begin_ms = k.begin_ms;
         c.end_ms = k.end_ms;
         c.dur_ms = k.end_ms ? k.end_ms - k.begin_ms : tags.dur_ms > k.begin_ms ? tags.dur_ms - k.begin_ms : 0;
@@ -993,6 +1043,8 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
         const OldRec* o = oldt_.find(key, key2, k.number);
         if (!add(p, c, o ? o->track : kNone, false, album_title, album_artist_off, names))
             return false;
+        if (split && !o && k.number == 1 && was && !track_sub(old_->track(was->track)))
+            link(was->track);
     }
     return true;
 }
@@ -1016,6 +1068,12 @@ void Scan::group()
         std::unordered_map<uint64_t, uint32_t> groups;
         for (uint32_t i = 0; i < nt; i++) {
             uint32_t ft = fold(pend_[i].title);
+            if (ft == unknown && tracks_[i].kind) {
+                const std::string& rel = dirs_[dirs_[pend_[i].dir].scope].rel;
+                if (!rel.empty() && (tracks_[i].flags & kNoAlbumTag))
+                    pend_[i].title = pool_.add(rel.substr(rel.rfind('/') + 1));
+                pend_[i].scope = pool_.add("/" + rel);
+            }
             if (ft == unknown)
                 continue;
             uint64_t k = (uint64_t)dirs_[pend_[i].dir].scope << 32 | ft;
@@ -1040,13 +1098,32 @@ void Scan::group()
     std::vector<uint8_t> hit;
     std::unordered_map<uint32_t, uint32_t> taken;
     std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> votes;
+    auto lead = [&](uint32_t i) {
+        uint16_t n = track_sub(tracks_[i]);
+        return (tracks_[i].flags & kChapterSplit) && n > 1 && n <= i + 1 ? i + 1 - n : i;
+    };
     for (size_t g = 0; g + 1 < start.size(); g++) {
         members.clear();
         fixed.clear();
-        for (uint32_t k = start[g]; k < start[g + 1]; k++)
-            (tracks_[order[k]].flags & kAlbumFixed ? fixed : members).push_back(order[k]);
-        if (members.empty())
+        bool book = false, va = false;
+        for (uint32_t k = start[g]; k < start[g + 1]; k++) {
+            uint32_t i = order[k];
+            book = book || tracks_[i].kind;
+            if (lead(i) == i)
+                (tracks_[i].flags & kAlbumFixed ? fixed : members).push_back(i);
+        }
+        uint32_t folder = book ? pool_.add("/" + dirs_[dirs_[pend_[order[start[g]]].dir].scope].rel) : 0;
+        auto spread = [&] {
+            for (uint32_t k = start[g]; k < start[g + 1]; k++) {
+                tracks_[order[k]].kind = 1;
+                pend_[order[k]].scope = folder;
+            }
+        };
+        if (members.empty()) {
+            if (book)
+                spread();
             continue;
+        }
         nums.clear();
         auto number = [&](uint32_t i, uint32_t j) {
             const LibTrack& t = tracks_[i];
@@ -1079,8 +1156,11 @@ void Scan::group()
             else
                 rest.push_back(members[j]);
         }
-        if (rest.empty())
+        if (rest.empty()) {
+            if (book)
+                spread();
             continue;
+        }
         uint32_t tag = kNone;
         bool one_tag = !fixed.empty();
         for (uint32_t f : fixed) {
@@ -1117,13 +1197,30 @@ void Scan::group()
                     various = pool_.add(kVariousArtists);
                 artist = various;
                 scope = pool_.add("/" + dirs_[dirs_[pend_[rest[0]].dir].scope].rel);
+                va = true;
             }
         }
         for (uint32_t r : rest) {
+            if (va && tracks_[r].kind)
+                continue;
             pend_[r].title = title;
             pend_[r].tag = artist;
             pend_[r].scope = scope;
         }
+        if (book && !va)
+            spread();
+        for (uint32_t k = start[g]; book && va && k < start[g + 1]; k++)
+            if (tracks_[order[k]].kind)
+                pend_[order[k]].scope = folder;
+    }
+    for (uint32_t i = 0; i < nt; i++) {
+        uint32_t l = lead(i);
+        if (l == i)
+            continue;
+        pend_[i].title = pend_[l].title;
+        pend_[i].tag = pend_[l].tag;
+        pend_[i].scope = pend_[l].scope;
+        tracks_[i].kind = tracks_[l].kind;
     }
 }
 
@@ -1181,8 +1278,8 @@ bool Scan::read_sum(const std::string& env, TreeSum& t) const
     char rules[17] = {};
     strncpy(rules, scan_rules(), 16);
     return read_file(o_.data_dir + "/" + kTreeFile, b, kTreeCap) && tree_parse(b, t) && t.lib == kLibVersion &&
-           old_->head().version == kLibVersion && t.stamp == old_->head().paths_stamp && t.mask == o_.id_mask &&
-           t.rules == rules && t.env == env;
+           t.books == (uint32_t)books_on() && splits_.empty() && old_->head().version == kLibVersion &&
+           t.stamp == old_->head().paths_stamp && t.mask == o_.id_mask && t.rules == rules && t.env == env;
 }
 
 int Scan::raw_changed(const TreeSum& t, std::vector<std::string>& touched)
@@ -1278,6 +1375,7 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     t.stamp = stamp;
     t.mask = o_.id_mask;
     t.lib = kLibVersion;
+    t.books = books_on();
     t.rules = rules;
     t.env = pass_a_.env;
     for (const TreeDir& d : pass_a_.dirs)
@@ -1311,7 +1409,7 @@ bool Scan::known(const std::string& rel, int64_t& mtime, int64_t& size) const
 {
     if (old_stat_.empty())
         return false;
-    const OldRec* r = oldt_.find(hash64(rel), (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu, -1);
+    const OldRec* r = oldt_.find(hash64(rel), (uint32_t)hash64(rel, kKey2Salt) & ~kKey2Sub, -1);
     if (!r || r->track >= old_stat_.size())
         return false;
     mtime = old_stat_[r->track].first;
@@ -1400,7 +1498,7 @@ uint32_t Scan::find_old(const std::string& rel)
     if (!old_ || !old_->tracks())
         return kNone;
     if (!oldt_.slots.empty()) {
-        const OldRec* o = oldt_.find(hash64(rel), (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu, -1);
+        const OldRec* o = oldt_.find(hash64(rel), (uint32_t)hash64(rel, kKey2Salt) & ~kKey2Sub, -1);
         return o ? o->track : kNone;
     }
     PathRec r;
@@ -1458,8 +1556,23 @@ uint32_t Scan::make_dir(const std::string& rel, uint32_t up)
     Dir dr;
     dr.rel = rel;
     dr.scope = up != kNone && disc_dir(rel, dr.disc) ? up : di;
+    if (books_on()) {
+        std::string name = fold_lower(rel.substr(rel.rfind('/') + 1));
+        dr.books = (up != kNone && dirs_[up].books) || name == "audiobooks" || name == "audio books";
+    }
     dirs_.push_back(std::move(dr));
     return di;
+}
+
+bool Scan::book_file(const std::string& rel, uint32_t dir, uint32_t genre, uint8_t flags) const
+{
+    if (!books_on())
+        return false;
+    bool m4b = rel.size() > 4 && strcasecmp(rel.c_str() + rel.size() - 4, ".m4b") == 0;
+    if (dirs_[dir].books || (flags & kStik2) || m4b)
+        return true;
+    std::string g = fold_lower(trim(pool_.at(genre)));
+    return g == "audiobook" || g == "audiobooks" || g == "audio book" || g == "audio books";
 }
 
 bool Scan::keep_dir(const std::string& rel, uint32_t parent)
@@ -1762,6 +1875,8 @@ LibParts Scan::serialize()
             return p.first < q.first;
         const LibTrack& x = tracks_[p.second];
         const LibTrack& y = tracks_[q.second];
+        if (x.kind != y.kind)
+            return x.kind < y.kind;
         uint16_t xy = albums_[x.album].year, yy = albums_[y.album].year;
         if (xy != yy)
             return xy < yy;
@@ -1789,12 +1904,15 @@ LibParts Scan::serialize()
     std::vector<std::pair<uint32_t, uint32_t>>().swap(pairs);
 
     std::vector<uint32_t> songs, album_ord, artist_ord;
+    bool books = books_on();
     {
         Keys k;
         k.off.reserve(nt);
         for (LibTrack& t : tracks_)
             t.section = k.add(pool_.at(t.title), false);
         songs = k.order();
+        if (books)
+            std::stable_partition(songs.begin(), songs.end(), [&](uint32_t t) { return !tracks_[t].kind; });
         sample();
     }
     {
@@ -1802,6 +1920,10 @@ LibParts Scan::serialize()
         for (uint32_t i = 0; i < na; i++)
             albums[i].section = k.add(pool_.at(albums_[i].title), false);
         album_ord = k.order();
+        if (books)
+            std::stable_partition(album_ord.begin(), album_ord.end(), [&](uint32_t a) {
+                return !albums[a].count || !tracks_[album_tracks[albums[a].first]].kind;
+            });
     }
     {
         Keys k;
@@ -1810,6 +1932,10 @@ LibParts Scan::serialize()
             artists[i].section = k.add(pool_.at(artist_names_[i]), true);
         }
         artist_ord = k.order();
+        if (books)
+            std::stable_partition(artist_ord.begin(), artist_ord.end(), [&](uint32_t a) {
+                return !artists[a].count || !tracks_[artist_tracks[artists[a].first]].kind;
+            });
     }
     for (uint32_t i = 0; i < na; i++) {
         LibAlbum& a = albums[i];
@@ -1871,7 +1997,7 @@ bool Scan::unchanged() const
         albums_.size() != old_->albums() || oldt_.new_of.size() != tracks_.size())
         return false;
     for (uint32_t i = 0; i < oldt_.new_of.size(); i++)
-        if (oldt_.new_of[i] != i)
+        if (oldt_.new_of[i] != i || tracks_[i].kind != old_->track(i).kind)
             return false;
     for (uint32_t i = 0; i < albums_.size(); i++) {
         const LibAlbum& o = old_->album(i);
@@ -1909,6 +2035,52 @@ void Scan::album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of
             break;
         }
     }
+}
+
+void Scan::id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
+{
+    if (!old_ || new_of.size() != old_->tracks())
+        return;
+    for (uint32_t j = 0; j < new_of.size(); j++)
+        if (new_of[j] != kNone && old_->track(j).id != next.track(new_of[j] & ~kReparsed).id)
+            st_.ids.push_back({old_->track(j).id, next.track(new_of[j] & ~kReparsed).id});
+}
+
+void Scan::read_splits()
+{
+    std::vector<std::string> lines;
+    read_lines(o_.data_dir + "/" + kReparseFile, lines);
+    for (const std::string& l : lines)
+        if (l.size() > 2 && (l[0] == '0' || l[0] == '1') && l[1] == '\t')
+            splits_[l.substr(2)] = l[0] == '1';
+}
+
+void Scan::list_splits()
+{
+    for (const auto& c : chaptered_) {
+        const LibTrack& t = tracks_[c.first];
+        bool chapters = t.flags & kChapterSplit;
+        bool want = t.kind && (t.flags & kChaptered) && (chapters || !track_sub(t));
+        if (want == chapters || c.second.find('\n') != std::string::npos)
+            continue;
+        splits_out_ += (want ? "1\t" : "0\t") + c.second + "\n";
+        st_.reparse++;
+    }
+}
+
+void Scan::write_splits(Persist* persist)
+{
+    std::string path = o_.data_dir + "/" + kReparseFile;
+    if (splits_out_.empty() && splits_.empty() && access(path.c_str(), F_OK) != 0)
+        return;
+    if (splits_out_.empty() && persist)
+        persist->remove(path, o_.data_dir);
+    else if (splits_out_.empty())
+        unlink(path.c_str());
+    else if (persist)
+        persist->write(path, std::vector<uint8_t>(splits_out_.begin(), splits_out_.end()));
+    else if (!write_atomic(path, splits_out_.data(), splits_out_.size()))
+        fprintf(stderr, "funeos: scan: %s not written\n", path.c_str());
 }
 
 void Scan::sample()
@@ -1953,6 +2125,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         return nullptr;
     }
     marker_.recover(skip_, strikes_);
+    read_splits();
     int loaded = -1;
     if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial && skip_.empty()) {
         gen0_ = card_gen();
@@ -2014,6 +2187,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     group();
     assign();
+    list_splits();
     sample();
     st_.tracks = (uint32_t)tracks_.size();
     for (uint32_t v : oldt_.new_of)
@@ -2023,6 +2197,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         st_.removed = old_->tracks() > st_.reused + st_.kept_tracks ? old_->tracks() - st_.reused - st_.kept_tracks : 0;
     if (!writing_ && unchanged()) {
         st_.unchanged = true;
+        write_splits(persist);
         close_window(old_->head().paths_stamp, persist);
         done(ScanStatus::Done);
         return old_;
@@ -2058,8 +2233,10 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         persist->write(lib_path, snap, snap->segments());
     else if (!write_atomic(lib_path, snap->segments()))
         st_.error = lib_path + ": write failed";
+    write_splits(persist);
     close_window(snap->head().paths_stamp, persist);
     album_moves(*snap, new_of);
+    id_moves(*snap, new_of);
     done(ScanStatus::Done);
     return snap;
 }

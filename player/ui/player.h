@@ -276,8 +276,17 @@ public:
     uint32_t key() const { return current_key(); }
     bool track_moved() const { return current_key() != last_key_; }
     bool event_wakes() const { return eng_ && eng_->event_fd() >= 0; }
-    void save_now();
+    void save_now(bool wait = false);
     bool state_dirty() const;
+    void let_tail();
+    bool paths_owed() const { return paths_ != nullptr; }
+    bool paths_posted() const { return paths_ && paths_posted_; }
+    bool owed(uint32_t row) const
+    {
+        return paths_ && row < q_.count() && q_.path(row).empty() && q_.key(row) - paths_->in->k0 < paths_->in->n;
+    }
+    void set_head(bool on) { head_ = on; }
+    bool head() const { return head_; }
 
     bool empty() const { return q_.empty(); }
     uint32_t slots() const { return q_.count(); }
@@ -314,7 +323,7 @@ public:
     int64_t position_ms() const;
     bool position_held() const;
     int64_t file_ms() const;
-    std::string path() const { return q_.empty() ? std::string() : q_.path(q_.current_row()); }
+    std::string path() const;
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     uint32_t resolves() const { return resolves_; }
     uint32_t track_rate() const;
@@ -326,6 +335,7 @@ public:
     uint64_t remote_key_at(uint32_t slot) const;
     void remote_changed();
     uint32_t remote_rev() const { return remote_rev_; }
+    uint32_t rows_rev() const { return rows_rev_; }
     bool restore_only() const { return restore_only_; }
     std::vector<std::string> remote_paths() const;
     bool buffering() const { return buffering_; }
@@ -356,6 +366,17 @@ private:
         bool transport() const { return kind == Pause || kind == Resume || kind == Yield; }
         bool edit() const { return kind == Drop || kind == Unorigin; }
     };
+    struct PathsIn {
+        std::vector<uint32_t> tracks;
+        std::string root;
+        std::shared_ptr<const Snapshot> snap;
+        uint32_t k0 = 0, n = 0, rev = 0, index = 0;
+        bool bytes_off = false, library = false, hold_art = false;
+        std::vector<uint32_t> order;
+        std::vector<fa::Span> spans;
+        std::vector<uint16_t> entry_origin;
+        std::vector<std::string> origins;
+    };
     struct Build {
         uint32_t gen = 0;
         bool valid = false, shuffle = false, hold_art = false;
@@ -371,7 +392,19 @@ private:
         uint32_t rev = 0;
         std::function<void()> encode;
         std::vector<Held> held, carry;
-        int64_t req_us = -1, ready_us = -1, cpu_ns = -1, boost_at = -1;
+        int64_t req_us = -1, ready_us = -1, cpu_ns = -1, boost_at = -1, paths_ns = -1, encode_ns = -1;
+        int64_t sys_us = -1, minflt = -1;
+        bool skeleton = false;
+        int window = 0;
+        std::shared_ptr<PathsIn> paths_in;
+        std::atomic<bool> cancel{false}, boost{false}, ready{false};
+    };
+    struct PathsJob {
+        std::shared_ptr<PathsIn> in;
+        std::vector<std::string> paths;
+        std::vector<uint8_t> ok, bytes;
+        bool complete = false;
+        int64_t post_us = -1, cpu_ns = -1, paths_ns = -1, encode_ns = -1, sys_us = -1, minflt = -1;
         std::atomic<bool> cancel{false}, boost{false}, ready{false};
     };
     struct BindStamp {
@@ -381,6 +414,7 @@ private:
     struct Garbage {
         fa::PlayQueue q;
         std::vector<uint32_t> rows;
+        std::shared_ptr<PathsJob> job;
     };
     struct Append {
         PlayThrough mode = PlayThrough::Off;
@@ -406,6 +440,14 @@ private:
     void requeue();
     void readopt();
     static void build(Build& b);
+    static void build_skeleton(Build& b);
+    static void run_paths(PathsJob& j);
+    void drop_paths();
+    void post_paths();
+    void paths_tick();
+    void land_paths();
+    void resolve_owed(uint32_t row);
+    void discard(std::shared_ptr<PathsJob> j);
     static void build_append(Append& a);
     void cancel_append();
     void land_append();
@@ -516,6 +558,13 @@ private:
     std::shared_ptr<Append> append_, append_job_;
     std::vector<Garbage> garbage_;
     std::atomic<uint32_t> freed_{0};
+    std::shared_ptr<PathsJob> paths_, paths_job_;
+    std::condition_variable paths_cv_;
+    std::vector<std::string> drops_;
+    bool paths_posted_ = false, paths_let_ = false, head_ = true;
+    uint32_t rows_rev_ = 0;
+    int64_t paths_bind_ = -1, paths_bind_us_ = -1;
+    fa::PlayState frozen_;
     std::vector<Held> adds_;
     uint32_t gen_ = 0, done_gen_ = 0;
     Commit done_ = Commit::Dropped;

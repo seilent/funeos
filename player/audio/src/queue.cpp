@@ -141,6 +141,29 @@ void PlayQueue::set(std::vector<std::string>&& paths, int start, bool shuffle, c
     arrange(start, shuffle);
 }
 
+uint32_t PlayQueue::set_blank(uint32_t n, int start, bool shuffle, const std::vector<Span>& spans,
+                              const std::string& origin)
+{
+    uint16_t o = clear_for(n, origin);
+    uint32_t k0 = next_key_;
+    for (uint32_t i = 0; i < n; i++)
+        entries_.push_back(make(std::string(), spans, i, o));
+    arrange(start, shuffle);
+    return k0;
+}
+
+void PlayQueue::fill_by_key(uint32_t k0, uint32_t n, std::vector<std::string>& paths, const std::vector<uint8_t>& ok)
+{
+    for (Entry& e : entries_) {
+        uint32_t i = e.key - k0;
+        if (i >= n || i >= paths.size() || !e.path.empty())
+            continue;
+        e.path = std::move(paths[i]);
+        if (i >= ok.size() || !ok[i])
+            e.span = Span{};
+    }
+}
+
 void PlayQueue::arrange(int start, bool shuffle)
 {
     shuffle_ = shuffle;

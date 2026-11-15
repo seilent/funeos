@@ -7179,6 +7179,8 @@ void App::np_bind_tick(int64_t now)
     }
     if (!off_ && !(art_ask_ns_ && art_ask_track_ == player_->track()))
         ask_art();
+    if (!art_ask_ns_)
+        player_->let_tail();
 }
 
 bool App::np_ready() const
@@ -7189,6 +7191,8 @@ bool App::np_ready() const
 
 void App::np_cut()
 {
+    if (player_)
+        player_->let_tail();
     move_.land(Part::NpLeave);
     move_.land(Part::NpPeek);
     for (Part p : mv_.np_lparts)
@@ -7214,6 +7218,8 @@ void App::np_release(int64_t at)
 
 void App::np_return(int64_t now)
 {
+    if (player_)
+        player_->let_tail();
     np_wait_ = np_pend_ = np_owed_ = false;
     play_request();
     np_gen_ = 0;
@@ -19134,8 +19140,10 @@ void App::drop_art_ask()
 {
     if (!art_ask_ns_)
         return;
-    if (player_)
+    if (player_) {
         player_->hold_fill(0);
+        player_->let_tail();
+    }
     art_ask_ns_ = 0;
 }
 
@@ -19148,6 +19156,8 @@ void App::first_art()
     log_info("funeos: art first in %.1f ms%s\n", (double)(prof::mono_ns() - art_ask_ns_) / 1e6,
              np_.shown_track() == art_ask_track_ ? ", after the in leg start" : "");
     art_ask_ns_ = 0;
+    if (player_)
+        player_->let_tail();
 }
 
 void App::poll_player(int64_t now)

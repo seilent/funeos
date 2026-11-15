@@ -35,6 +35,7 @@ public:
     void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
     void set_tube(std::function<int8_t(uint32_t)> f) { tube_ = std::move(f); }
     void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
+    void set_resolve(std::function<void(uint32_t)> f) { resolve_ = std::move(f); }
     void yield();
     void park(uint32_t key);
     bool yielded() const { return yielded_; }
@@ -72,6 +73,8 @@ private:
     bool live_held() const { return yielded_ || eng_->live_owner() != 0; }
     QueueEntry entry(uint32_t row, int64_t prev = -1) const
     {
+        if (resolve_)
+            resolve_(row);
         QueueEntry e(q_->path(row), gain_ ? gain_(row) : 0);
         if (tube_)
             e.tube = tube_(row);
@@ -86,6 +89,7 @@ private:
     std::function<int32_t(uint32_t)> gain_;
     std::function<int8_t(uint32_t)> tube_;
     std::function<bool(uint32_t, uint32_t)> gapless_;
+    std::function<void(uint32_t)> resolve_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 
     struct Fed {

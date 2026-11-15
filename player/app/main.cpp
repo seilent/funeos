@@ -9766,6 +9766,8 @@ int main(int argc, char** argv)
         app.set_postpone(access((dev_dir + "/nopostpone").c_str(), F_OK) != 0);
         log_info("funeos: nopostpone %d\n", !app.postpone());
     }
+    player.set_head(access((dev_dir + "/nohead").c_str(), F_OK) != 0);
+    log_info("funeos: nohead %d\n", !player.head());
     MemRes memres;
     memres.set_on(log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0);
     app.set_input_waiting([&in] {
@@ -10128,7 +10130,7 @@ int main(int argc, char** argv)
         printf("funeos: power off\n");
         p.flush();
         player.pause();
-        player.save_now();
+        player.save_now(true);
         rd.stopped = true;
         relay.stop();
         if (engine)
@@ -10531,6 +10533,11 @@ int main(int argc, char** argv)
                                 app.set_postpone(on);
                                 log_info("funeos: nopostpone %d\n", !on);
                             }
+                        }
+                        bool head = access((dev_dir + "/nohead").c_str(), F_OK) != 0;
+                        if (head != player.head()) {
+                            player.set_head(head);
+                            log_info("funeos: nohead %d\n", !head);
                         }
                         bool res = log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0;
                         if (res != memres.on()) {
@@ -11433,7 +11440,7 @@ int main(int argc, char** argv)
             svc->shutdown(1000);
         }
 #endif
-        player.save_now();
+        player.save_now(true);
         if (engine)
             engine->stop();
         art.stop();

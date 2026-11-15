@@ -27,6 +27,15 @@ public:
              const std::string& origin = {});
     void set(std::vector<std::string>&& paths, int start, bool shuffle, const std::vector<Span>& spans = {},
              const std::string& origin = {});
+    uint32_t set_blank(uint32_t n, int start, bool shuffle, const std::vector<Span>& spans = {},
+                       const std::string& origin = {});
+    void fill_row(uint32_t row, std::string&& path, bool ok)
+    {
+        entries_[row].path = std::move(path);
+        if (!ok)
+            entries_[row].span = Span{};
+    }
+    void fill_by_key(uint32_t k0, uint32_t n, std::vector<std::string>& paths, const std::vector<uint8_t>& ok);
     void set_shuffle(bool on);
     void set_repeat(Repeat r) { repeat_ = r; }
     bool set_order(const std::vector<uint32_t>& order);

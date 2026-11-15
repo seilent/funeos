@@ -1357,7 +1357,7 @@ cmd_usbdebug() {
     "$r/usr/bin/funeos.sh" stop < /dev/null > /dev/null 2>&1
     [ -z "$(players)" ] || { say "funeos still runs after the stop"; return 1; }
     if [ -f "$f" ]; then
-        if ! cp -p "$f" "$b"; then
+        if ! (umask 077 && cp -p "$f" "$b"); then
             vol0
             sync
             "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1
@@ -1369,10 +1369,10 @@ cmd_usbdebug() {
     w=$(usb_word "$f")
     if [ "$w" != on ] && [ "$w" != off ]; then
         if [ $had = 1 ]; then
-            cat "$f" > "$f.tmp" && echo >> "$f.tmp"
+            ( umask 077 && cat "$f" > "$f.tmp" ) && echo >> "$f.tmp"
         else
-            true > "$f.tmp"
-        fi 2> /dev/null && echo usbDebug=on 2> /dev/null >> "$f.tmp" && mv -f "$f.tmp" "$f" && sync
+            ( umask 077 && true > "$f.tmp" )
+        fi 2> /dev/null && echo usbDebug=on 2> /dev/null >> "$f.tmp" && chmod 600 "$f.tmp" && mv -f "$f.tmp" "$f" && sync
         rm -f "$f.tmp" 2> /dev/null
     fi
     w=$(usb_word "$f")

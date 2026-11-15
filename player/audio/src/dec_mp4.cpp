@@ -131,8 +131,14 @@ public:
         if (idx >= samples_.count() || !samples_.seek(idx))
             return false;
         pend_frames_ = pend_pos_ = 0;
-        if (aac_)
+        if (aac_ && idx == 0) {
+            std::unique_ptr<AacCore> fresh = make_aac_core();
+            if (fresh->open_asc(info_.config.data(), uint32_t(info_.config.size())) != AacStep::Ok)
+                return false;
+            aac_ = std::move(fresh);
+        } else if (aac_) {
             aac_->flush();
+        }
         uint64_t skip = (frame + skip_total_);
         uint64_t start_frames = start_time;
         if (info_.timescale && info_.timescale != fmt_.rate)

@@ -203,7 +203,7 @@ void App::link_cancel(int64_t now)
         any = true;
         close_keyboard(now);
     }
-    if (link_draft_open() || (eq_delete_open() && !over_closing_)) {
+    if (link_draft_open() || (eq_confirm_open() && !over_closing_)) {
         any = true;
         dialog_dismiss(now);
     }
@@ -478,12 +478,14 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
     if (ints) {
         snap.key = "custom";
         snap.custom = p;
+        snap.origin.clear();
     }
     if (has_key)
         snap.key = key;
     if (gains) {
         std::copy(g, g + fa::kEqStageBands, snap.gains);
         snap.preset = "custom";
+        snap.gorigin.clear();
     }
     if (has_gkey)
         snap.preset = gkey;

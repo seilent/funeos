@@ -343,9 +343,12 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         EqSnap& es = snaps[o];
         es = eqs_.snapshot(o);
         EqProfileI c;
-        if (eq_parse_custom(file(std::string("eq-") + eq_output_key(o) + ".ini"), c))
+        if (eq_parse_custom(file(std::string("eq-") + eq_output_key(o) + ".ini"), c)) {
             es.custom = c;
-        eq_parse_graphic(file(std::string("eq-graphic-") + eq_output_key(o) + ".ini"), es.gains);
+            es.origin.clear();
+        }
+        if (eq_parse_graphic(file(std::string("eq-graphic-") + eq_output_key(o) + ".ini"), es.gains))
+            es.gorigin.clear();
         if (line.count(kMode[o]))
             es.graphic = line[kMode[o]] == "graphic";
         bool by_key = line.count(kKey[o]) && line[kKey[o]] != "off" && line[kKey[o]] != "custom";

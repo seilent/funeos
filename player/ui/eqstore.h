@@ -104,7 +104,7 @@ enum class EqField { Type, Freq, Gain, Q };
 enum class EqRefusal { None, Busy, Name, Profile, Exists, Full, NotFound, ReadOnly };
 
 struct EqSnap {
-    std::string key, preset;
+    std::string key, preset, origin, gorigin;
     EqProfileI custom;
     bool graphic = false, on = true, follow = false;
     int gains[fa::kEqStageBands] = {};
@@ -294,6 +294,8 @@ public:
     const std::vector<EqSource>& sources() const { return sources_; }
     uint32_t rev() const { return rev_; }
     bool listed_once() const { return listed_once_; }
+    std::string origin(int out) const;
+    bool update_preset(int out, bool graphic, const std::string& path, const std::string& name, int64_t now);
     bool keep_custom(int out, bool graphic, int64_t now);
     bool keep_pair(int out, int64_t now);
     void keep_stamp(int out);
@@ -314,7 +316,7 @@ private:
         std::shared_ptr<const Pending> prior;
         int keep_slot = -1;
         uint32_t keep_fork = 0;
-        std::string keep_from, keep_id;
+        std::string keep_from, keep_origin, keep_id;
         EqEar keep_ear;
         EqProfileI keep_profile;
         int keep_gains[fa::kEqStageBands] = {};
@@ -324,7 +326,7 @@ private:
         int out = 0;
         bool graphic = false;
         uint32_t fork = 0;
-        std::string from;
+        std::string from, origin;
         EqProfileI profile;
         int gains[fa::kEqStageBands] = {};
     };
@@ -356,9 +358,9 @@ private:
     void load_ear();
     bool unsaved(int out, bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands]) const;
     bool keep_curve(int out, bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands],
-                    const std::string& from, uint32_t fork, int64_t now);
+                    const std::string& from, const std::string& origin, uint32_t fork, int64_t now);
     void undo_fork(int out, bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands],
-                   const std::string& from, int64_t now);
+                   const std::string& from, const std::string& origin, int64_t now);
     uint64_t keep_seq(int out, bool graphic) const;
     bool stashed(int out, bool graphic) const;
     bool store_held(int out, bool graphic) const;
@@ -382,6 +384,7 @@ private:
     Persist* persist_ = nullptr;
     std::string dir_, root_;
     std::string keys_[kEqSlots] = {"off", "off", "off", "off"};
+    std::string origin_[kEqSlots], gorigin_[kEqSlots];
     EqProfileI custom_[kEqSlots];
     bool graphic_[kEqSlots] = {};
     std::string presets_[kEqSlots] = {"off", "off", "off", "off"};

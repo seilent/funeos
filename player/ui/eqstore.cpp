@@ -818,6 +818,8 @@ void EqStore::put_ear(int out, const EqEar& e)
     on_[out] = e.on;
     custom_[out] = e.custom;
     std::copy(e.gains, e.gains + fa::kEqStageBands, gains_[out]);
+    origin_[out].clear();
+    gorigin_[out].clear();
     dirty_[out] = gdirty_[out] = false;
     forks_[out]++;
     regraph(out);
@@ -1021,6 +1023,8 @@ void EqStore::load(const std::string keys[kEqOutputs], const bool graphic[kEqOut
     for (int o = 0; o < kEqOutputs; o++) {
         on_[o] = !on || on[o];
         keys_[o] = keys[o].empty() ? "off" : keys[o];
+        origin_[o].clear();
+        gorigin_[o].clear();
         std::vector<uint8_t> in;
         if (!read_file(store_path(o), in, 1u << 16) || !eq_parse_custom(std::string(in.begin(), in.end()), custom_[o]))
             custom_[o] = eq_fresh();
@@ -1627,9 +1631,9 @@ void EqStore::land(EqListing l)
     stash.swap(stash_);
     for (const Stash& k : stash) {
         bool need = unsaved(k.out, k.graphic, k.profile, k.gains);
-        bool kept = need && keep_curve(k.out, k.graphic, k.profile, k.gains, k.from, k.fork, 0);
+        bool kept = need && keep_curve(k.out, k.graphic, k.profile, k.gains, k.from, k.origin, k.fork, 0);
         if (need && !kept && forks_[k.out] == k.fork)
-            undo_fork(k.out, k.graphic, k.profile, k.gains, k.from, 0);
+            undo_fork(k.out, k.graphic, k.profile, k.gains, k.from, k.origin, 0);
         uint64_t seq = kept ? keep_seq(k.out, k.graphic) : 0;
         for (auto h = parked_.begin(); h != parked_.end();) {
             if (!h->stash || h->out != k.out || h->graphic != k.graphic) {
@@ -2065,6 +2069,10 @@ bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why
             presets_[o] = "off";
             stale_[o] = true;
         }
+        if (origin_[o] == path)
+            origin_[o].clear();
+        if (gorigin_[o] == path)
+            gorigin_[o].clear();
         changed(o, false, now);
     }
     repath(path, "off", g);
@@ -2324,6 +2332,10 @@ bool EqStore::rename_preset(const std::string& path, const std::string& name, in
             presets_[o] = to;
             stale_[o] = true;
         }
+        if (origin_[o] == path)
+            origin_[o] = to;
+        if (gorigin_[o] == path)
+            gorigin_[o] = to;
         changed(o, false, now);
     }
     repath(path, to, g);
@@ -2398,7 +2410,7 @@ bool EqStore::unsaved(int out, bool g, const EqProfileI& p, const int gains[fa::
 }
 
 bool EqStore::keep_curve(int out, bool g, const EqProfileI& p, const int gains[fa::kEqStageBands],
-                         const std::string& from, uint32_t fork, int64_t now)
+                         const std::string& from, const std::string& origin, uint32_t fork, int64_t now)
 {
     if (presets_full(g)) {
         notes_.push_back({"too many presets", ""});
@@ -2412,6 +2424,7 @@ bool EqStore::keep_curve(int out, bool g, const EqProfileI& p, const int gains[f
     if (!fork)
         kept_now_.push_back(path);
     e.keep_from = from;
+    e.keep_origin = origin;
     e.keep_profile = p;
     std::copy(gains, gains + fa::kEqStageBands, e.keep_gains);
     notes_.push_back({"custom saved", name});
@@ -2422,14 +2435,15 @@ bool EqStore::keep_custom(int out, bool g, int64_t now)
 {
     if (!unsaved(out, g, custom_[out], gains_[out]))
         return true;
-    std::string from = g ? presets_[out] : keys_[out];
+    std::string from = g ? presets_[out] : keys_[out], origin = g ? gorigin_[out] : origin_[out];
     if (listed_once_)
-        return keep_curve(out, g, custom_[out], gains_[out], from, 0, now);
+        return keep_curve(out, g, custom_[out], gains_[out], from, origin, 0, now);
     Stash k;
     k.out = out;
     k.graphic = g;
     k.fork = ++forks_[out];
     k.from = from;
+    k.origin = origin;
     k.profile = custom_[out];
     std::copy(gains_[out], gains_[out] + fa::kEqStageBands, k.gains);
     stash_now_.push_back(stash_.size());
@@ -2485,11 +2499,12 @@ bool EqStore::pick_default(int out, int64_t now)
 }
 
 void EqStore::undo_fork(int out, bool g, const EqProfileI& p, const int gains[fa::kEqStageBands],
-                        const std::string& from, int64_t now)
+                        const std::string& from, const std::string& origin, int64_t now)
 {
     if (g) {
         std::copy(gains, gains + fa::kEqStageBands, gains_[out]);
         presets_[out] = from;
+        gorigin_[out] = origin;
         stale_[out] = true;
         gdirty_[out] = true;
         gchanged_[out] = now;
@@ -2497,8 +2512,28 @@ void EqStore::undo_fork(int out, bool g, const EqProfileI& p, const int gains[fa
     } else {
         custom_[out] = p;
         keys_[out] = from;
+        origin_[out] = origin;
         changed(out, true, now);
     }
+}
+
+std::string EqStore::origin(int out) const
+{
+    bool g = graphic_[out];
+    const std::string& o = g ? gorigin_[out] : origin_[out];
+    if (!listed_once_ || (g ? presets_[out] : keys_[out]) != "custom" || o.empty() || !device(o))
+        return "";
+    return (g ? graphic_source(o) != nullptr : source(o) != nullptr) ? o : "";
+}
+
+bool EqStore::update_preset(int out, bool g, const std::string& path, const std::string& name, int64_t now)
+{
+    bool ok = graphic_[out] == g && !path.empty() && origin(out) == path && preset_name(path) == name &&
+              preset_taken(g, name, "") == path &&
+              (g ? save_graphic(out, gains_[out], name, true, now) : save_preset(out, custom_[out], name, true, now));
+    if (!ok)
+        notes_.push_back({"preset not saved", name});
+    return ok;
 }
 
 uint64_t EqStore::keep_seq(int out, bool g) const
@@ -2615,6 +2650,7 @@ EqProfileI* EqStore::editable(int out, int64_t now)
     keep_stamp(out);
     touch(out, now);
     if (keys_[out] != "custom") {
+        origin_[out] = device(keys_[out]) && source(keys_[out]) ? keys_[out] : "";
         if (const EqSource* s = source(keys_[out])) {
             custom_[out] = s->profile;
             custom_[out].auto_preamp = false;
@@ -2759,6 +2795,7 @@ bool EqStore::set_gain(int out, int band, int gain10, int64_t now)
     keep_stamp(out);
     touch(out, now);
     if (presets_[out] != "custom") {
+        gorigin_[out] = device(presets_[out]) && graphic_source(presets_[out]) ? presets_[out] : "";
         int base[fa::kEqStageBands];
         for (int i = 0; i < fa::kEqStageBands; i++)
             base[i] = gain(out, i);
@@ -2778,6 +2815,8 @@ EqSnap EqStore::snapshot(int out) const
     EqSnap s;
     s.key = keys_[out];
     s.preset = presets_[out];
+    s.origin = origin_[out];
+    s.gorigin = gorigin_[out];
     s.custom = custom_[out];
     s.graphic = graphic_[out];
     s.on = on_[out];
@@ -2800,6 +2839,8 @@ void EqStore::restore(int out, const EqSnap& s, int64_t now)
     custom_[out] = s.custom;
     graphic_[out] = s.graphic;
     presets_[out] = s.preset;
+    origin_[out] = s.origin;
+    gorigin_[out] = s.gorigin;
     std::copy(s.gains, s.gains + fa::kEqStageBands, gains_[out]);
     stale_[out] = true;
     forks_[out]++;
@@ -2890,6 +2931,10 @@ bool EqStore::tick(int64_t now)
                     presets_[o] = old_path;
                     stale_[o] = true;
                 }
+                if (origin_[o] == new_path)
+                    origin_[o] = old_path;
+                if (gorigin_[o] == new_path)
+                    gorigin_[o] = old_path;
             }
             repath(new_path, old_path, graphic_dir(old_path));
             notes_.push_back({"preset not renamed", old_name});
@@ -2901,10 +2946,11 @@ bool EqStore::tick(int64_t now)
                                          [&](const Parked& h) { return h.unlink && h.seq == p.seq; }),
                           parked_.end());
             if (forks_[p.keep_slot] == p.keep_fork && p.keep_id.empty()) {
-                undo_fork(p.keep_slot, p.graphic, p.keep_profile, p.keep_gains, p.keep_from, now);
+                undo_fork(p.keep_slot, p.graphic, p.keep_profile, p.keep_gains, p.keep_from, p.keep_origin, now);
             } else if (forks_[p.keep_slot] == p.keep_fork && p.keep_id == headset_) {
                 follow_ = false;
                 put_ear(p.keep_slot, p.keep_ear);
+                (p.graphic ? gorigin_ : origin_)[p.keep_slot] = p.keep_origin;
                 dirty_[p.keep_slot] = gdirty_[p.keep_slot] = true;
                 changed_[p.keep_slot] = gchanged_[p.keep_slot] = now;
                 ear_changed(now);
@@ -2918,10 +2964,20 @@ bool EqStore::tick(int64_t now)
                                                           [&](const EqSource& e) { return e.path == path; })));
         if (p.save && !stays)
             repath(it->first, to, p.graphic);
+        for (int o = 0; o < kEqSlots && !p.from.empty(); o++) {
+            if (origin_[o] == it->first)
+                origin_[o] = p.from;
+            if (gorigin_[o] == it->first)
+                gorigin_[o] = p.from;
+        }
         for (int o = 0; o < kEqSlots && p.save; o++) {
             if (((p.kept >> o) & 1) || (stays && o != p.saver))
                 continue;
             bool moved = keys_[o] == it->first || presets_[o] == it->first;
+            if (moved && !stays && (to == "custom" || to == "off")) {
+                origin_[o].clear();
+                gorigin_[o].clear();
+            }
             if (keys_[o] == it->first)
                 keys_[o] = to;
             if (presets_[o] == it->first) {

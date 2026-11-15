@@ -1446,6 +1446,10 @@ public:
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
     bool delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Delete; }
     bool eq_delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::EqDelete; }
+    bool eq_confirm_open() const
+    {
+        return over_ == Over::Dialog && (dialog_ == DialogKind::EqDelete || dialog_ == DialogKind::EqUpdate);
+    }
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
     bool check_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Check; }
@@ -1747,7 +1751,7 @@ private:
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped, AppAsk,
-        AppClear, Keep, DeleteAlbum, BindAsk,
+        AppClear, Keep, DeleteAlbum, BindAsk, EqUpdate,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -1924,6 +1928,7 @@ private:
     void dialog_cancel(int64_t now);
     void dialog_dismiss(int64_t now);
     void open_eq_delete(int64_t now);
+    void open_eq_update(int64_t now);
     void eq_export(int64_t now);
     void open_eq_rename(int64_t now);
     void open_eq_value(int64_t now);
@@ -4337,6 +4342,10 @@ private:
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
     std::string eq_delete_, eq_rename_, backup_pick_, backup_ask_;
+    std::string eq_update_, eq_update_name_;
+    int eq_update_out_ = 0;
+    bool eq_update_mode_ = false;
+    uint32_t eq_update_fork_ = 0;
     Image boot_preview_, boot_ready_;
     std::vector<std::string> boot_names_;
     bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false;

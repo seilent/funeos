@@ -8397,6 +8397,18 @@ void App::open_eq_delete(int64_t now)
         open_dialog(DialogKind::EqDelete, "delete preset?", {"delete preset", "keep preset"}, 1, now);
 }
 
+void App::open_eq_update(int64_t now)
+{
+    EqPane* q = eq_pane();
+    eq_update_out_ = q ? q->output() : 0;
+    eq_update_mode_ = eqs_.graphic(eq_update_out_);
+    eq_update_fork_ = eqs_.forks(eq_update_out_);
+    eq_update_ = q ? eqs_.origin(eq_update_out_) : "";
+    eq_update_name_ = eqs_.preset_name(eq_update_);
+    if (!eq_update_.empty())
+        svc_name_ask(DialogKind::EqUpdate, "update preset?", eq_update_name_, "update preset", "keep preset", now);
+}
+
 void App::eq_export(int64_t now)
 {
     EqPane* q = eq_pane();
@@ -8480,6 +8492,7 @@ bool App::confirm_dialog() const
     case DialogKind::Format:
     case DialogKind::Check:
     case DialogKind::EqDelete:
+    case DialogKind::EqUpdate:
     case DialogKind::Discard:
     case DialogKind::BootLogo:
     case DialogKind::Rebuild:
@@ -8653,6 +8666,11 @@ void App::dialog_accept(int64_t now)
         }
     } else if (item == "delete preset") {
         if (eqs_.delete_preset(eq_delete_, now))
+            eq_changed(now);
+    } else if (item == "update preset") {
+        if (eqs_.forks(eq_update_out_) != eq_update_fork_)
+            toast_.show(now, "preset not saved", eq_update_name_);
+        else if (eqs_.update_preset(eq_update_out_, eq_update_mode_, eq_update_, eq_update_name_, now))
             eq_changed(now);
     } else if (item == "import settings") {
         if (card_writable(now) && !eqs_.read_backup(backup_pick_))
@@ -11902,6 +11920,9 @@ void App::usb_dac_act(UsbDacPage::Act a, int64_t now)
         return;
     case UsbDacPage::Act::EqDelete:
         open_eq_delete(now);
+        return;
+    case UsbDacPage::Act::EqUpdate:
+        open_eq_update(now);
         return;
     case UsbDacPage::Act::EqRename:
         open_eq_rename(now);
@@ -18386,6 +18407,9 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::EqDelete:
             open_eq_delete(now);
             break;
+        case BtPage::Act::EqUpdate:
+            open_eq_update(now);
+            break;
         case BtPage::Act::EqRename:
             open_eq_rename(now);
             break;
@@ -18449,6 +18473,9 @@ void App::handle(Event e, int64_t now)
             break;
         case EqPage::Act::Delete:
             open_eq_delete(now);
+            break;
+        case EqPage::Act::Update:
+            open_eq_update(now);
             break;
         case EqPage::Act::Rename:
             open_eq_rename(now);

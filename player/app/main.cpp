@@ -5689,6 +5689,36 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 key(at, Ev::KnobSelect);
             how.clear();
         }
+        if (how == "update" || how == "updatelong" || how == "updateconfirm" || how == "gupdate") {
+            bool g = how == "gupdate";
+            std::string name = how == "updatelong" ? std::string(64, 'W') : "Bass";
+            acts.push_back({at, [&app, g, name](int t) {
+                                EqStore& st = app.eq_store();
+                                int o = app.eq_page().eq_pane().output();
+                                int gains[fa::kEqStageBands] = {30, 20, 10, 0, 0, 0, 0, 10, 20, 30};
+                                EqProfileI p = eq_fresh();
+                                p.bands[0].gain10 = 30;
+                                if (g ? st.save_graphic(o, gains, name, false, t) : st.save_preset(o, p, name, false, t)) {
+                                    if (g)
+                                        st.step_gain(o, 0, 1, false, t);
+                                    else
+                                        st.step_preamp(o, 1, false, t);
+                                }
+                                app.eq_page().invalidate();
+                            }});
+            at += 600;
+            if (how == "updateconfirm") {
+                acts.push_back({at, [&app](int t) {
+                                    EqPane& q = app.eq_page().eq_pane();
+                                    for (int i = 0; i < (int)q.rows().size(); i++)
+                                        if (q.rows()[(size_t)i].kind == EqPane::ERow::UpdatePreset)
+                                            q.list().set_focus(i, 0, t, false);
+                                }});
+                key(at + 20, Ev::KnobSelect);
+                at += 600;
+            }
+            how.clear();
+        }
         if (how == "import" || how == "importing" || how == "imported") {
             fa::EqProfile g;
             g.bands[0] = {fa::BandType::LowShelf, 105, 5, 0.7};

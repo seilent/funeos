@@ -115,7 +115,7 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
     };
     uint32_t lc = 0, l1 = 0, l2 = 0, lw = word(0, 0, 0);
     int pairs = (n - i) / 2;
-    if constexpr (C && N == 1) {
+    if constexpr (C && N == 1 && !K) {
         volatile PixPair* dq = (volatile PixPair*)(d + i);
         const PixPair* cq = (const PixPair*)(c + i);
         const PixPair* sq = (const PixPair*)(s0 + i);
@@ -124,10 +124,6 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
             bool na = ca != lc || sa != l1, nb = cb != ca || sb != sa;
             if (na && nb) {
                 lr0.pair2(ca, sa, cb, sb, ra, rb);
-                if constexpr (K) {
-                    ra = dim.pair(ra);
-                    rb = dim.pair(rb);
-                }
             } else {
                 ra = na ? word(ca, sa, 0) : lw;
                 rb = nb ? word(cb, sb, 0) : ra;

@@ -94,7 +94,7 @@ Selawik faces (Fonts) come beside the binary in `fonts/` with `OFL.txt`.
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| bluez-alsa | 5.0.0 | MIT | https://github.com/arkq/bluez-alsa | `bluez-alsa-5.0.0.tar.gz` |
+| bluez-alsa | 5.0.0, `a2dp-ldac.c` and `ba-transport-pcm.c` patched by `player/bt/build.sh`, `codec-aptx.c` and `shared/rt.c` by the files in `player/bt/patches/` | MIT | https://github.com/arkq/bluez-alsa | `bluez-alsa-5.0.0.tar.gz` |
 | libbluetooth (BlueZ) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
 | GLib (glib, gio, gobject, gmodule) | 2.88.4 | LGPL-2.1-or-later | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
 | PCRE2 | 10.49 | BSD-3-Clause with the PCRE2 exception | https://github.com/PCRE2Project/pcre2 | `pcre2-10.49.tar.bz2` |

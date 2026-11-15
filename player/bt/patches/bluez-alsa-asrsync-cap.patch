@@ -1,0 +1,20 @@
+--- a/src/shared/rt.c
++++ b/src/shared/rt.c
+@@ -9,6 +9,8 @@
+ #include <stdlib.h>
+ #include <sys/time.h>
+ 
++static const struct timespec asrsync_debt_max = { .tv_sec = 0, .tv_nsec = 500000000L };
++
+ /**
+  * Initialize rate synchronization.
+  *
+@@ -53,6 +55,8 @@
+ 		nanosleep(&asrs->ts_idle, NULL);
+ 		asrs->synced = true;
+ 	}
++	else if (difftimespec(&asrsync_debt_max, &asrs->ts_idle, &ts) > 0)
++		timespecadd(&asrs->ts0, &ts, &asrs->ts0);
+ 
+ 	gettimestamp(&asrs->ts);
+ 

@@ -82,7 +82,7 @@ Captured on the Sony NW-A105.
 - Stereo width, 50% to 200%, off by default. Settings > Effects > Stereo width
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1, HiBy R1, Sony NW-A105). When the player connects the phone it uses the codec set in Bluetooth > Settings > Codec, else the best one the phone has. A phone that connects on its own keeps its codec
 - The Bluetooth page connects the last used phone. Some phones stop a stream the player starts; the player then waits for the phone to connect. A stream the player starts runs at 48 kHz or lower
-- Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Headsets and cars get the track info, position, repeat and shuffle. Off with Bluetooth > Settings > Bluetooth
+- Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. After a stall the headphones pick up at normal speed. Headsets and cars get the track info, position, repeat and shuffle. Off with Bluetooth > Settings > Bluetooth
 - A device that both sends and takes audio, like a Linux handheld, is under Bluetooth > Phone and Bluetooth > Headphones. A pick under one switches to that role
 - Headphones and cars pair from Bluetooth > Headphones > Search, or from their own screen while Bluetooth > Pairing or Settings > System > Pair phone app is open. A car that also sends audio, paired while Bluetooth > Pairing is open, is a phone
 - A headset or car that wants a PIN other than 0000 asks for it on Search, a car on its second tap (wait a few seconds after the first). A car with a screen shows its code to confirm, a keypad device the code to type on it

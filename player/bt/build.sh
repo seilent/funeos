@@ -402,11 +402,14 @@ s/ffb_init_uint8_t(&bt, t->mtu_read)/ffb_init_uint8_t(\&bt, t->mtu_read + 1026)/
     [[ $(grep -c "^	if (value <= 0)$" "$v") == 1 ]] || { echo "bt/build.sh: ba-transport-pcm.c patch did not apply" >&2; exit 1; }
     local p
     for p in "$here"/patches/*.patch; do
-        patch -d "$S/bluez-alsa-5.0.0" -p1 -s --no-backup-if-mismatch < "$p" || { echo "bt/build.sh: $p does not apply" >&2; exit 1; }
+        patch -d "$S/bluez-alsa-5.0.0" -p1 -s --fuzz=0 --no-backup-if-mismatch < "$p" || { echo "bt/build.sh: $p does not apply" >&2; exit 1; }
     done
     local a=$S/bluez-alsa-5.0.0/src/codec-aptx.c
     [[ $(grep -c "APTXDEC_RESYNC_CODEWORDS" "$a") == 2 && $(grep -c "= aptxdec_step(handle, input, [46], " "$a") == 2 &&
         $(grep -c "aptx_decode_sync(" "$a") == 0 ]] || { echo "bt/build.sh: codec-aptx.c patch did not apply" >&2; exit 1; }
+    local r=$S/bluez-alsa-5.0.0/src/shared/rt.c
+    [[ $(grep -c "asrsync_debt_max" "$r") == 2 && $(grep -c "^		timespecadd(&asrs->ts0, &ts, &asrs->ts0);$" "$r") == 1 ]] ||
+        { echo "bt/build.sh: rt.c patch did not apply" >&2; exit 1; }
     (cd "$S/bluez-alsa-5.0.0" && autoreconf -fi)
     rm -rf "$B/bluealsa" "$out/stage/bluealsa" && mkdir -p "$B/bluealsa" && cd "$B/bluealsa"
     "$S/bluez-alsa-5.0.0/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt \
@@ -481,15 +484,36 @@ st_aptxrt() {
     echo "aptxrt: passed in $((SECONDS - t0)) s"
 }
 
-stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt aptxrt host)
+st_asrsrt() {
+    local t0=$SECONDS h=$B/asrsrt a=$S/bluez-alsa-5.0.0/src r=0
+    local def=(-Dclock_gettime=asrsrt_clock_gettime -Dnanosleep=asrsrt_nanosleep)
+    local san=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g
+        -ffile-prefix-map="$here"=bt -ffile-prefix-map="$root"=. -ffile-prefix-map="$cache"=cache)
+    rm -rf "$h" && mkdir -p "$h/stock" && cd "$here"
+    tar -C "$h/stock" --strip-components=1 -xzf "$cache/bluez-alsa-5.0.0.tar.gz" \
+        bluez-alsa-5.0.0/src/shared/rt.c bluez-alsa-5.0.0/src/shared/rt.h
+    cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$a" -o "$h/asrsrt" tools/asrsrt.c "$a/shared/rt.c" || exit 1
+    cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$h/stock/src" -o "$h/asrsrt-stock" tools/asrsrt.c \
+        "$h/stock/src/shared/rt.c" || exit 1
+    "$h/asrsrt" || exit 1
+    "$h/asrsrt-stock" > "$h/stock.log" 2>&1 || r=$?
+    ((r == 1)) && grep -qx "asrsrt: case 2: debt after the stall 3000000000 ns, want 500000000 ns" "$h/stock.log" &&
+        ! grep -v "^asrsrt: case 2: " "$h/stock.log" > /dev/null ||
+        { cat "$h/stock.log"; echo "asrsrt: stock rt.c does not fail case 2 alone (exit $r)" >&2; exit 1; }
+    echo "asrsrt: stock rt.c fails case 2 as expected"
+    echo "asrsrt: passed in $((SECONDS - t0)) s"
+}
+
+stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt aptxrt asrsrt host)
 
 key() {
     { cd "$here" && sha256sum build.sh ldacdec.h && echo "$fdk_type"
         [[ $bt_arch == mips ]] || echo "$tc_sha ${tc_cpu[*]}"
         [[ $1 != ldacrt ]] || sha256sum tools/ldacrt.c
-        [[ $1 != bluealsa && $1 != aptxrt ]] || sha256sum patches/*.patch
+        [[ $1 != bluealsa && $1 != aptxrt && $1 != asrsrt ]] || sha256sum patches/*.patch
         [[ $1 != bluez ]] || sha256sum bluez/*.patch
         [[ $1 != aptxrt ]] || sha256sum tools/aptxrt.c
+        [[ $1 != asrsrt ]] || sha256sum tools/asrsrt.c
         [[ $1 != out ]] || sha256sum tools/*.c patches/*.patch bluez/*.patch; } | sha256sum | cut -c1-16
 }
 
@@ -664,6 +688,7 @@ all() {
     grep "^bt/build.sh: bluez " "$out/log/bluez.log"
     grep "^ldacrt: " "$out/log/ldacrt.log"
     grep "^aptxrt: " "$out/log/aptxrt.log"
+    grep "^asrsrt: " "$out/log/asrsrt.log"
     collect
     tools
     repro

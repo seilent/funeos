@@ -435,7 +435,7 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANE(J, J4, -45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
         FD_LANE(J, J5, -45, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(J, J6, 45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
-        FD_LANX(L, L1, -45, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0,
+        FD_LANX(L, L1, -45, Album, Time, kBold, kSemi, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0,
                 tok::saverF1Gap, tok::saverA1Shift, tok::motion_saverA1Entry),
         FD_LANE(L, L2, -45, Artist, Title, kReg, kReg, tok::saverRow, true, Plain),
         FD_LANE(L, L3, -45, Album, None, kSemi, kSemi, tok::saverSmall, false, Plain),
@@ -2010,8 +2010,9 @@ void Saver::pack(int64_t from)
         b = base + (int64_t)L.t.bottom * kOne;
         if (!text(i))
             return;
-        TextStyle st = part_style(*L.spec, 0, cjk_);
-        GlyphRun h = fonts_.run(st, L.spec->src == Src::Time ? "0" : "H", Dir::Auto);
+        bool digits = L.spec->size == tok::saverDigits || L.spec->size == tok::saverGiantDigits;
+        TextStyle st = part_style(*L.spec, digits && L.spec->src2 == Src::Time ? 1 : 0, cjk_);
+        GlyphRun h = fonts_.run(st, digits || L.spec->src == Src::Time ? "0" : "H", Dir::Auto);
         int y0 = 0, y1 = 0;
         if (!h.g.empty() && fonts_.glyph_vbox(h.g[0].face, st.px, (int)h.g[0].gid, y0, y1))
             t = base + (int64_t)y0 * 1024;

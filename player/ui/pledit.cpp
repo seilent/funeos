@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "../lib/persist.h"
+#include "../lib/section.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -230,7 +231,7 @@ std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<co
         if (!e.second.gone)
             out->lists.push_back(e.second.d.list);
     std::sort(out->lists.begin(), out->lists.end(), [](const Playlist& x, const Playlist& y) {
-        std::string a = m3u_fold(x.name), b = m3u_fold(y.name);
+        std::string a = section_key(x.name, false).sort, b = section_key(y.name, false).sort;
         return a != b ? a < b : x.source < y.source;
     });
     return out;

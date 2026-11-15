@@ -1,5 +1,6 @@
 #include "section.h"
 
+#include <algorithm>
 #include <vector>
 
 #include "kana.h"
@@ -83,6 +84,78 @@ std::string encode(const std::vector<uint32_t>& v, size_t from)
     return out;
 }
 
+constexpr char kFoldLatin1[] = "aaaaaa*ceeeeiiiidnooooo.ouuuuy**aaaaaa*ceeeeiiiidnooooo.ouuuuy*y";
+constexpr char kFoldExtA[] = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii**jjkkkllllllllllnnnnnnnnnoooooo**rrrrrrss"
+                             "ssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+constexpr char kFoldExtAdd[] = "aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppp"
+                               "rrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwy.sss*daaaaaaaaaaaaaa"
+                               "aaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy**vvyy";
+
+bool latin_fold(uint32_t c, std::string& out)
+{
+    const char* t = c >= 0xC0 && c <= 0xFF       ? kFoldLatin1 + (c - 0xC0)
+                    : c >= 0x100 && c <= 0x17F   ? kFoldExtA + (c - 0x100)
+                    : c >= 0x1E00 && c <= 0x1EFF ? kFoldExtAdd + (c - 0x1E00)
+                                                 : nullptr;
+    if (!t || *t == '.')
+        return false;
+    if (*t != '*') {
+        out += *t;
+        return true;
+    }
+    switch (c) {
+    case 0xC6:
+    case 0xE6:
+        out += "ae";
+        break;
+    case 0xDE:
+    case 0xFE:
+        out += "th";
+        break;
+    case 0x132:
+    case 0x133:
+        out += "ij";
+        break;
+    case 0x152:
+    case 0x153:
+        out += "oe";
+        break;
+    case 0x1EFA:
+    case 0x1EFB:
+        out += "ll";
+        break;
+    default:
+        out += "ss";
+        break;
+    }
+    return true;
+}
+
+std::string sort_form(std::string_view key)
+{
+    std::string out;
+    const char* p = key.data();
+    const char* end = p + key.size();
+    while (p < end) {
+        if (*p >= '0' && *p <= '9') {
+            const char* q = p;
+            while (q < end && *q >= '0' && *q <= '9')
+                q++;
+            const char* d = p;
+            while (d + 1 < q && *d == '0')
+                d++;
+            out += (char)('0' + std::min<long>(q - d, 9));
+            out.append(d, q);
+            p = q;
+            continue;
+        }
+        uint32_t c = utf8_next(p, end);
+        if (!latin_fold(c, out))
+            utf8_put(out, c);
+    }
+    return out;
+}
+
 }
 
 uint32_t lower(uint32_t c)
@@ -148,11 +221,14 @@ SectionKey section_key(std::string_view title, bool ignore_the)
     std::string key = fold_lower(trim(title));
     if (ignore_the && key.compare(0, 4, "the ") == 0)
         key = trim(std::string_view(key).substr(4));
-    unsigned char first = key.empty() ? 0 : (unsigned char)key[0];
+    std::string form = sort_form(key);
+    if (form != key)
+        form += '\x01' + key;
+    unsigned char first = form.empty() ? 0 : (unsigned char)form[0];
     if (first >= 'a' && first <= 'z')
-        return {1 + (first - 'a'), std::string(1, (char)(kLatinRank + (first - 'a'))) + key};
+        return {1 + (first - 'a'), std::string(1, (char)(kLatinRank + (first - 'a'))) + form};
     if (first < 0x80)
-        return {0, std::string(1, (char)kHashRank) + key};
+        return {0, std::string(1, (char)kHashRank) + form};
     std::vector<uint32_t> n = decode(key);
     for (uint32_t& c : n)
         c = lower(nfkc(c));
@@ -179,7 +255,7 @@ SectionKey section_key(std::string_view title, bool ignore_the)
         if (han(c))
             return {37, std::string(1, (char)kKanjiRank) + encode(n, i)};
     }
-    return {0, std::string(1, (char)kHashRank) + key};
+    return {0, std::string(1, (char)kHashRank) + form};
 }
 
 }

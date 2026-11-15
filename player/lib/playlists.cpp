@@ -9,6 +9,7 @@
 
 #include "../core/log.h"
 #include "scan.h"
+#include "section.h"
 #include "treefs.h"
 #include "util.h"
 
@@ -333,7 +334,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
                                        [](const Playlist& pl) { return pl.tracks.empty() && !own_list(pl.source); }),
                         set.lists.end());
     std::sort(set.lists.begin(), set.lists.end(), [](const Playlist& x, const Playlist& y) {
-        std::string a = m3u_fold(x.name), b = m3u_fold(y.name);
+        std::string a = section_key(x.name, false).sort, b = section_key(y.name, false).sort;
         return a != b ? a < b : x.source < y.source;
     });
     return set;

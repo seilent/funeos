@@ -622,6 +622,7 @@ private:
     std::vector<uint32_t> artist_names_, artist_keys_;
     std::vector<std::vector<std::pair<uint32_t, uint32_t>>> artist_spells_;
     std::vector<uint32_t> album_rows_;
+    bool rules_moved_ = false;
     Pool artist_folds_;
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
@@ -1905,8 +1906,8 @@ bool Scan::start_paths(uint32_t upto)
 
 bool Scan::unchanged() const
 {
-    if (!old_ || old_->head().version != kLibVersion || st_.parsed || st_.removed || tracks_.size() != old_->tracks() ||
-        albums_.size() != old_->albums() || oldt_.new_of.size() != tracks_.size() ||
+    if (!old_ || rules_moved_ || old_->head().version != kLibVersion || st_.parsed || st_.removed ||
+        tracks_.size() != old_->tracks() || albums_.size() != old_->albums() || oldt_.new_of.size() != tracks_.size() ||
         artist_names_.size() != old_->artists())
         return false;
     for (uint32_t i = 0; i < artist_names_.size(); i++)
@@ -2076,6 +2077,12 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     read_splits();
     int loaded = -1;
+    {
+        std::vector<uint8_t> sum;
+        TreeSum was;
+        rules_moved_ = old_ && read_file(o_.data_dir + "/" + kTreeFile, sum, kTreeCap) && tree_parse(sum, was) &&
+                       was.rules != std::string(scan_rules()).substr(0, 16);
+    }
     st_.raw_fails = o_.raw_fails;
     if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {
         gen0_ = card_gen();

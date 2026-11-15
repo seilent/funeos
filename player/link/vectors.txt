@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020014000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020015000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 20
+dec hello_reply 0.body.minor 21
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -710,12 +710,12 @@ dec img_del_reply 0.flags 0x01
 dec img_del_reply 0.seq 19
 act img_del_reply accept
 vec transport_unknown_enum app
-hex transport_unknown_enum 04002004140001010009
+hex transport_unknown_enum 040020041400010100ff
 dec transport_unknown_enum 0.len 4
 dec transport_unknown_enum 0.type TRANSPORT
 dec transport_unknown_enum 0.flags 0x04
 dec transport_unknown_enum 0.seq 20
-dec transport_unknown_enum 0.body.cmd 9
+dec transport_unknown_enum 0.body.cmd 255
 act transport_unknown_enum reply
 vec transport_unknown_enum_error dev
 hex transport_unknown_enum_error 100020031400010100020209006261642076616c7565
@@ -7437,3 +7437,196 @@ dec state_usb_dac 0.body.output usbDac
 dec state_usb_dac 0.body.playing true
 dec state_usb_dac 0.body.libRev 7
 act state_usb_dac accept
+vec hello_bit48 app
+hex hello_bit48 2400010401000104004644435002020001000302001500040500302e312e300508000000000000000100
+dec hello_bit48 0.len 36
+dec hello_bit48 0.type HELLO
+dec hello_bit48 0.flags 0x04
+dec hello_bit48 0.seq 1
+dec hello_bit48 0.body.magic 1346585670
+dec hello_bit48 0.body.major 1
+dec hello_bit48 0.body.minor 21
+dec hello_bit48 0.body.appVersion 0.1.0
+dec hello_bit48 0.body.features 281474976710656
+act hello_bit48 accept
+vec hello_reply_bit48 dev
+hex hello_reply_bit48 3e00010101000104004644435002020001000302001500040200723105060076302e372e30060200e0010702002003080200000209020020030d0800ffffff7f
+hex hello_reply_bit48 bdff0100
+re hello_reply_bit48 hello
+dec hello_reply_bit48 0.len 62
+dec hello_reply_bit48 0.type HELLO
+dec hello_reply_bit48 0.flags 0x01
+dec hello_reply_bit48 0.seq 1
+dec hello_reply_bit48 0.body.magic 1346585670
+dec hello_reply_bit48 0.body.major 1
+dec hello_reply_bit48 0.body.minor 21
+dec hello_reply_bit48 0.body.board r1
+dec hello_reply_bit48 0.body.version v0.7.0
+dec hello_reply_bit48 0.body.screenW 480
+dec hello_reply_bit48 0.body.screenH 800
+dec hello_reply_bit48 0.body.backdropW 512
+dec hello_reply_bit48 0.body.backdropH 800
+dec hello_reply_bit48 0.body.features 562664338096127
+act hello_reply_bit48 accept
+vec transport_skip app
+hex transport_skip 0b002004820001010008050400d08affff
+dec transport_skip 0.len 11
+dec transport_skip 0.type TRANSPORT
+dec transport_skip 0.flags 0x04
+dec transport_skip 0.seq 130
+dec transport_skip 0.body.cmd skip
+dec transport_skip 0.body.skipMs -30000
+act transport_skip accept
+vec transport_skip_reply dev
+hex transport_skip_reply 000020018200
+re transport_skip_reply transport_skip
+dec transport_skip_reply 0.len 0
+dec transport_skip_reply 0.type TRANSPORT
+dec transport_skip_reply 0.flags 0x01
+dec transport_skip_reply 0.seq 130
+act transport_skip_reply accept
+vec transport_skip_refused dev
+hex transport_skip_refused 0e00200382000101000402070072656675736564
+re transport_skip_refused transport_skip
+dec transport_skip_refused 0.len 14
+dec transport_skip_refused 0.type TRANSPORT
+dec transport_skip_refused 0.flags 0x03
+dec transport_skip_refused 0.seq 130
+dec transport_skip_refused 0.body.code 4
+dec transport_skip_refused 0.body.text refused
+act transport_skip_refused accept
+vec transport_speed app
+hex transport_speed 090020048300010100090602009600
+dec transport_speed 0.len 9
+dec transport_speed 0.type TRANSPORT
+dec transport_speed 0.flags 0x04
+dec transport_speed 0.seq 131
+dec transport_speed 0.body.cmd speed
+dec transport_speed 0.body.speedPct 150
+act transport_speed accept
+vec transport_speed_reply dev
+hex transport_speed_reply 000020018300
+re transport_speed_reply transport_speed
+dec transport_speed_reply 0.len 0
+dec transport_speed_reply 0.type TRANSPORT
+dec transport_speed_reply 0.flags 0x01
+dec transport_speed_reply 0.seq 131
+act transport_speed_reply accept
+vec transport_speed_refused dev
+hex transport_speed_refused 0e00200383000101000402070072656675736564
+re transport_speed_refused transport_speed
+dec transport_speed_refused 0.len 14
+dec transport_speed_refused 0.type TRANSPORT
+dec transport_speed_refused 0.flags 0x03
+dec transport_speed_refused 0.seq 131
+dec transport_speed_refused 0.body.code 4
+dec transport_speed_refused 0.body.text refused
+act transport_speed_refused accept
+vec transport_speed_step app
+hex transport_speed_step 090020048400010100090602006e00
+dec transport_speed_step 0.len 9
+dec transport_speed_step 0.type TRANSPORT
+dec transport_speed_step 0.flags 0x04
+dec transport_speed_step 0.seq 132
+dec transport_speed_step 0.body.cmd speed
+dec transport_speed_step 0.body.speedPct 110
+act transport_speed_step accept
+vec transport_speed_step_error dev
+hex transport_speed_step_error 100020038400010100020209006261642076616c7565
+re transport_speed_step_error transport_speed_step
+dec transport_speed_step_error 0.len 16
+dec transport_speed_step_error 0.type TRANSPORT
+dec transport_speed_step_error 0.flags 0x03
+dec transport_speed_step_error 0.seq 132
+dec transport_speed_step_error 0.body.code 2
+dec transport_speed_step_error 0.body.text bad value
+act transport_speed_step_error accept
+vec draft_sleep_end app
+hex draft_sleep_end 0800230485000101000208010001
+dec draft_sleep_end 0.len 8
+dec draft_sleep_end 0.type DRAFT
+dec draft_sleep_end 0.flags 0x04
+dec draft_sleep_end 0.seq 133
+dec draft_sleep_end 0.body.kind sleep
+dec draft_sleep_end 0.body.sleepEnd true
+act draft_sleep_end accept
+vec draft_sleep_end_reply dev
+hex draft_sleep_end_reply 04002301850001010000
+re draft_sleep_end_reply draft_sleep_end
+dec draft_sleep_end_reply 0.len 4
+dec draft_sleep_end_reply 0.type DRAFT
+dec draft_sleep_end_reply 0.flags 0x01
+dec draft_sleep_end_reply 0.seq 133
+dec draft_sleep_end_reply 0.body.status done
+act draft_sleep_end_reply accept
+vec draft_sleep_end_refused dev
+hex draft_sleep_end_refused 0e00230385000101000402070072656675736564
+re draft_sleep_end_refused draft_sleep_end
+dec draft_sleep_end_refused 0.len 14
+dec draft_sleep_end_refused 0.type DRAFT
+dec draft_sleep_end_refused 0.flags 0x03
+dec draft_sleep_end_refused 0.seq 133
+dec draft_sleep_end_refused 0.body.code 4
+dec draft_sleep_end_refused 0.body.text refused
+act draft_sleep_end_refused accept
+vec draft_sleep_end_minutes app
+hex draft_sleep_end_minutes 0f0023048600010100020404001e00000008010001
+dec draft_sleep_end_minutes 0.len 15
+dec draft_sleep_end_minutes 0.type DRAFT
+dec draft_sleep_end_minutes 0.flags 0x04
+dec draft_sleep_end_minutes 0.seq 134
+dec draft_sleep_end_minutes 0.body.kind sleep
+dec draft_sleep_end_minutes 0.body.minutes 30
+dec draft_sleep_end_minutes 0.body.sleepEnd true
+act draft_sleep_end_minutes accept
+vec draft_sleep_end_minutes_error dev
+hex draft_sleep_end_minutes_error 100023038600010100020209006261642076616c7565
+re draft_sleep_end_minutes_error draft_sleep_end_minutes
+dec draft_sleep_end_minutes_error 0.len 16
+dec draft_sleep_end_minutes_error 0.type DRAFT
+dec draft_sleep_end_minutes_error 0.flags 0x03
+dec draft_sleep_end_minutes_error 0.seq 134
+dec draft_sleep_end_minutes_error 0.body.code 2
+dec draft_sleep_end_minutes_error 0.body.text bad value
+act draft_sleep_end_minutes_error accept
+vec state_book dev
+hex state_book 3900100011000101000002010000030800910100000000000008040040771b00090400a0bb0d000c010001170400580200003a0100013b020096003c010001
+dec state_book 0.len 57
+dec state_book 0.type STATE
+dec state_book 0.flags 0x00
+dec state_book 0.seq 17
+dec state_book 0.body.source local
+dec state_book 0.body.output wired
+dec state_book 0.body.track 401
+dec state_book 0.body.durationMs 1800000
+dec state_book 0.body.positionMs 900000
+dec state_book 0.body.playing true
+dec state_book 0.body.sleepLeftS 600
+dec state_book 0.body.book true
+dec state_book 0.body.speedPct 150
+dec state_book 0.body.sleepEnd true
+act state_book accept
+vec queue_book dev
+hex queue_book 9500140012000104000f000000020400000000000304000200000004010000053c000108009101000000000000020900436861707465722033030e0048617961
+hex queue_book 6d65204b6f7461726f750506004b617a616e6506040040771b000c010001053a00010800c9000000000000000209004c616d706c69676874030c004b69726965
+hex queue_book 2048616e616e6f050a00476c617373204269726406040030da0400
+dec queue_book 0.len 149
+dec queue_book 0.type QUEUE
+dec queue_book 0.flags 0x00
+dec queue_book 0.seq 18
+dec queue_book 0.body.rev 15
+dec queue_book 0.body.offset 0
+dec queue_book 0.body.total 2
+dec queue_book 0.body.more false
+dec queue_book 0.body.item[0].track 401
+dec queue_book 0.body.item[0].title Chapter 3
+dec queue_book 0.body.item[0].artists[0] Hayame Kotarou
+dec queue_book 0.body.item[0].album Kazane
+dec queue_book 0.body.item[0].durationMs 1800000
+dec queue_book 0.body.item[0].book true
+dec queue_book 0.body.item[1].track 201
+dec queue_book 0.body.item[1].title Lamplight
+dec queue_book 0.body.item[1].artists[0] Kirie Hanano
+dec queue_book 0.body.item[1].album Glass Bird
+dec queue_book 0.body.item[1].durationMs 318000
+act queue_book accept

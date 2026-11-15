@@ -688,7 +688,9 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return image(*p, c, now);
     if (c.type != m::TRANSPORT && c.type != m::VOLUME)
         return;
-    LinkResult r = p->refused ? LinkResult(proto::err::refused) : app_.link_command(c, now);
+    uint64_t cmd = c.type == m::TRANSPORT ? c.body.u("cmd") : 0;
+    bool book = cmd == proto::val::TRANSPORT_CMD::skip || cmd == proto::val::TRANSPORT_CMD::speed;
+    LinkResult r = p->refused || (book && !books_bit(*p)) ? LinkResult(proto::err::refused) : app_.link_command(c, now);
     const char* name = c.type == m::TRANSPORT ? "TRANSPORT" : "VOLUME";
     if (r.text == kLinkReceiver || r.text == kLinkUsbDac)
         printf("funeos: companion %s refused, %s\n", name, r.text);
@@ -1337,11 +1339,12 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     std::vector<std::string> kept, refused;
     std::string key;
     bool pending = false;
+    bool sleep_end = c.body.has("sleepEnd") && c.body.u("kind", 255) == proto::val::DRAFT_KIND::sleep;
     uint8_t code = proto::err::refused;
     if (!p.refused && c.type == m::SET)
         code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now) : (uint8_t)proto::err::badValue;
     else if (!p.refused && c.type == m::DRAFT)
-        code = app_.link_draft(c.body, pending, now);
+        code = sleep_end && !books_bit(p) ? (uint8_t)proto::err::refused : app_.link_draft(c.body, pending, now);
     else if (!p.refused && (c.type == m::EQ_SET || c.type == m::EQ_PRESET) && eq_out(p, c.body) >= 0 &&
              eq_slots(p) > 2 && c.body.has("target") && c.body.u("target") != app_.link_eq_target(eq_out(p, c.body)))
         code = proto::err::staleRev;

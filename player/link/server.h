@@ -345,6 +345,10 @@ private:
     {
         return feature(proto::feature::outputKinds) && p.s->app_bit(proto::feature::outputKinds);
     }
+    bool books_bit(const Peer& p) const
+    {
+        return feature(proto::feature::books) && p.s->app_bit(proto::feature::books);
+    }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult qp_pin(Peer& p, const LinkCommand& c, int64_t now);

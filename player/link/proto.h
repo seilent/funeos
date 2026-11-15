@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "20"},
+    {"minor", "21"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -158,8 +158,9 @@ inline constexpr Code kFeatures[] = {
     {"playlistEdit", 45},
     {"trackInfo", 46},
     {"artistSongs", 47},
+    {"books", 48},
 };
-inline constexpr int kFeatureCount = 45;
+inline constexpr int kFeatureCount = 46;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -227,6 +228,8 @@ inline constexpr EnumValue kEnums[] = {
     {"TRANSPORT_CMD", 5, "seek"},
     {"TRANSPORT_CMD", 6, "shuffle"},
     {"TRANSPORT_CMD", 7, "repeat"},
+    {"TRANSPORT_CMD", 8, "skip"},
+    {"TRANSPORT_CMD", 9, "speed"},
     {"DRAFT_KIND", 0, "usbMode"},
     {"DRAFT_KIND", 1, "btCodec"},
     {"DRAFT_KIND", 2, "sleep"},
@@ -285,7 +288,7 @@ inline constexpr EnumValue kEnums[] = {
     {"PL_OP", 3, "move"},
     {"PL_OP", 4, "drop"},
 };
-inline constexpr int kEnumCount = 122;
+inline constexpr int kEnumCount = 124;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -444,6 +447,9 @@ inline constexpr Tag kTags[] = {
     {"STATE", 55, "scrobRefused", "u8", Kind::U8, false},
     {"STATE", 56, "qpRev", "u32", Kind::U32, false},
     {"STATE", 57, "scanFound", "u32", Kind::U32, false},
+    {"STATE", 58, "book", "bool", Kind::Bool, false},
+    {"STATE", 59, "speedPct", "u16", Kind::U16, false},
+    {"STATE", 60, "sleepEnd", "bool", Kind::Bool, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -491,6 +497,8 @@ inline constexpr Tag kTags[] = {
     {"TRANSPORT", 2, "seekMs", "u32", Kind::U32, false},
     {"TRANSPORT", 3, "on", "bool", Kind::Bool, false},
     {"TRANSPORT", 4, "repeat", "REPEAT", Kind::Enum, false},
+    {"TRANSPORT", 5, "skipMs", "i32", Kind::I32, false},
+    {"TRANSPORT", 6, "speedPct", "u16", Kind::U16, false},
     {"VOLUME", 1, "set", "u16", Kind::U16, false},
     {"VOLUME", 2, "step", "i32", Kind::I32, false},
     {"VOLUME", 3, "percent", "u8", Kind::U8, false},
@@ -505,6 +513,7 @@ inline constexpr Tag kTags[] = {
     {"DRAFT", 5, "unixS", "i64", Kind::I64, false},
     {"DRAFT", 6, "zoneS", "i32", Kind::I32, false},
     {"DRAFT", 7, "automatic", "bool", Kind::Bool, false},
+    {"DRAFT", 8, "sleepEnd", "bool", Kind::Bool, false},
     {"DRAFT.reply", 1, "status", "DRAFT_STATUS", Kind::Enum, false},
     {"EQ_SET", 1, "output", "EQ_OUTPUT", Kind::Enum, false},
     {"EQ_SET", 2, "key", "str", Kind::Str, false},
@@ -808,6 +817,7 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 9, "phoneFile", "u64", Kind::U64, false},
     {"QueueItem", 10, "service", "str", Kind::Str, false},
     {"QueueItem", 11, "serviceKey", "u64", Kind::U64, false},
+    {"QueueItem", 12, "book", "bool", Kind::Bool, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -898,12 +908,12 @@ inline constexpr Tag kTags[] = {
     {"LibSection", 1, "letter", "str", Kind::Str, false},
     {"LibSection", 2, "rows", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 542;
+inline constexpr int kTagCount = 549;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 20;
+inline constexpr int64_t minor = 21;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1015,6 +1025,7 @@ inline constexpr int quickplay = 44;
 inline constexpr int playlistEdit = 45;
 inline constexpr int trackInfo = 46;
 inline constexpr int artistSongs = 47;
+inline constexpr int books = 48;
 }
 
 namespace msg {
@@ -1172,6 +1183,8 @@ inline constexpr uint8_t prev = 4;
 inline constexpr uint8_t seek = 5;
 inline constexpr uint8_t shuffle = 6;
 inline constexpr uint8_t repeat = 7;
+inline constexpr uint8_t skip = 8;
+inline constexpr uint8_t speed = 9;
 }
 namespace DRAFT_KIND {
 inline constexpr uint8_t usbMode = 0;
@@ -1363,6 +1376,9 @@ inline constexpr uint8_t scrobAuthRev = 54;
 inline constexpr uint8_t scrobRefused = 55;
 inline constexpr uint8_t qpRev = 56;
 inline constexpr uint8_t scanFound = 57;
+inline constexpr uint8_t book = 58;
+inline constexpr uint8_t speedPct = 59;
+inline constexpr uint8_t sleepEnd = 60;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1424,6 +1440,8 @@ inline constexpr uint8_t cmd = 1;
 inline constexpr uint8_t seekMs = 2;
 inline constexpr uint8_t on = 3;
 inline constexpr uint8_t repeat = 4;
+inline constexpr uint8_t skipMs = 5;
+inline constexpr uint8_t speedPct = 6;
 }
 namespace VOLUME {
 inline constexpr uint8_t set = 1;
@@ -1446,6 +1464,7 @@ inline constexpr uint8_t minutes = 4;
 inline constexpr uint8_t unixS = 5;
 inline constexpr uint8_t zoneS = 6;
 inline constexpr uint8_t automatic = 7;
+inline constexpr uint8_t sleepEnd = 8;
 }
 namespace DRAFT_reply {
 inline constexpr uint8_t status = 1;
@@ -1907,6 +1926,7 @@ inline constexpr uint8_t lyricsPlain = 8;
 inline constexpr uint8_t phoneFile = 9;
 inline constexpr uint8_t service = 10;
 inline constexpr uint8_t serviceKey = 11;
+inline constexpr uint8_t book = 12;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;

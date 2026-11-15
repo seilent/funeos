@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "folders.h"
@@ -39,6 +40,7 @@ struct GenreList {
     std::weak_ptr<const Snapshot> snap;
     std::vector<Genre> rows;
     std::vector<std::vector<uint32_t>> albums;
+    std::unordered_map<uint32_t, size_t> of;
 };
 
 std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot>& s);

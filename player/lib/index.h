@@ -9,7 +9,7 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 9;
+constexpr uint32_t kLibVersion = 10;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 constexpr bool kBooksDefault = false;
 
@@ -81,6 +81,7 @@ struct LibHeader {
     uint32_t off_album_tracks, off_artist_tracks;
     uint32_t off_song_order, off_album_order, off_artist_order;
     uint32_t off_track_artists;
+    uint32_t n_artist_links;
 };
 
 struct LibParts {

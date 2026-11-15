@@ -577,6 +577,10 @@ private:
     void id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     uint32_t album_of(uint32_t title, uint32_t artist, uint32_t scope);
     uint32_t artist_of(uint32_t name);
+    void spell(uint32_t row, uint32_t name);
+    uint32_t shown_name(uint32_t row) const;
+    void artist_rows();
+    bool fills_artist(uint32_t j) const;
     LibParts serialize();
     void sample();
     bool unchanged() const;
@@ -615,7 +619,10 @@ private:
     std::vector<Dir> dirs_;
     std::vector<Pend> pend_;
     std::vector<std::pair<int64_t, int64_t>> pend_art_;
-    std::vector<uint32_t> artist_names_;
+    std::vector<uint32_t> artist_names_, artist_keys_;
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> artist_spells_;
+    std::vector<uint32_t> album_rows_;
+    Pool artist_folds_;
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
     std::vector<std::pair<int64_t, int64_t>> old_stat_;
@@ -699,27 +706,89 @@ uint32_t Scan::album_of(uint32_t title, uint32_t artist, uint32_t scope)
 
 uint32_t Scan::artist_of(uint32_t name)
 {
-    if ((artist_names_.size() + 1) * 2 > artist_slots_.size()) {
+    uint32_t key = artist_folds_.add(fold_lower(trim(pool_.at(name))));
+    if ((artist_keys_.size() + 1) * 2 > artist_slots_.size()) {
         artist_slots_.assign(std::max<size_t>(256, artist_slots_.size() * 2), kNone);
         size_t mask = artist_slots_.size() - 1;
-        for (uint32_t a = 0; a < artist_names_.size(); a++)
-            for (size_t i = (artist_names_[a] * 2654435761u) & mask;; i = (i + 1) & mask)
+        for (uint32_t a = 0; a < artist_keys_.size(); a++)
+            for (size_t i = (artist_keys_[a] * 2654435761u) & mask;; i = (i + 1) & mask)
                 if (artist_slots_[i] == kNone) {
                     artist_slots_[i] = a;
                     break;
                 }
     }
     size_t mask = artist_slots_.size() - 1;
-    for (size_t i = (name * 2654435761u) & mask;; i = (i + 1) & mask) {
+    for (size_t i = (key * 2654435761u) & mask;; i = (i + 1) & mask) {
         uint32_t v = artist_slots_[i];
         if (v == kNone) {
             artist_names_.push_back(name);
-            artist_slots_[i] = (uint32_t)artist_names_.size() - 1;
+            artist_keys_.push_back(key);
+            artist_spells_.emplace_back();
+            artist_slots_[i] = (uint32_t)artist_keys_.size() - 1;
             return artist_slots_[i];
         }
-        if (artist_names_[v] == name)
+        if (artist_keys_[v] == key)
             return v;
     }
+}
+
+void Scan::spell(uint32_t row, uint32_t name)
+{
+    for (auto& n : artist_spells_[row])
+        if (n.first == name) {
+            n.second++;
+            return;
+        }
+    artist_spells_[row].push_back({name, 1});
+}
+
+uint32_t Scan::shown_name(uint32_t row) const
+{
+    uint32_t best = artist_names_[row], held = 0;
+    for (const auto& n : artist_spells_[row])
+        if (n.second > held || (n.second == held && strcmp(pool_.at(n.first), pool_.at(best)) < 0)) {
+            best = n.first;
+            held = n.second;
+        }
+    return best;
+}
+
+void Scan::artist_rows()
+{
+    uint32_t nt = (uint32_t)tracks_.size(), na = (uint32_t)albums_.size();
+    uint32_t various = artist_folds_.add(fold_lower(kVariousArtists)), unknown = artist_folds_.add(kUnknownArtist);
+    std::vector<uint32_t> keys(na);
+    for (uint32_t a = 0; a < na; a++)
+        keys[a] = artist_folds_.add(fold_lower(trim(pool_.at(albums_[a].artist))));
+    std::vector<uint8_t> sung(na, 0), fixed(na, 0);
+    for (uint32_t t = 0; t < nt; t++) {
+        uint32_t end = t + 1 < nt ? track_link_first_[t + 1] : (uint32_t)links_.size();
+        fixed[tracks_[t].album] |= (tracks_[t].flags & kAlbumFixed) != 0;
+        for (uint32_t k = track_link_first_[t]; k < end; k++)
+            sung[tracks_[t].album] |= artist_keys_[links_[k]] == keys[tracks_[t].album];
+        auto aa = pool_.at(albums_[tracks_[t].album].artist);
+        if (tracks_[t].sub && end - track_link_first_[t] > 1 &&
+            fold_lower(trim(pool_.at(tracks_[t].artist))) == fold_lower(trim(aa)))
+            sung[tracks_[t].album] = 1;
+    }
+    album_rows_.assign(na, kNone);
+    for (uint32_t a = 0; a < na; a++)
+        if (fixed[a] && !sung[a] && keys[a] != various && keys[a] != unknown && albums_[a].artist)
+            album_rows_[a] = artist_of(albums_[a].artist);
+    for (uint32_t t = 0; t < nt; t++)
+        if (album_rows_[tracks_[t].album] != kNone)
+            spell(album_rows_[tracks_[t].album], albums_[tracks_[t].album].artist);
+}
+
+bool Scan::fills_artist(uint32_t j) const
+{
+    if (old_->head().version != 9)
+        return false;
+    const LibTrack& ot = old_->track(j);
+    if (ot.sub || !(ot.flags & kAlbumFixed) || strcmp(old_->str(ot.artist), kUnknownArtist) != 0)
+        return false;
+    std::string aa = fold_lower(trim(old_->str(old_->album(ot.album).artist)));
+    return aa != kUnknownArtist && aa != kVariousArtists;
 }
 
 bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
@@ -760,9 +829,11 @@ bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t alb
         chaptered_.push_back({idx, p.rel});
     track_link_first_.push_back((uint32_t)links_.size());
     for (const std::string& n : artist_names) {
-        uint32_t a = artist_of(pool_.add(n));
-        if (std::find(links_.begin() + track_link_first_.back(), links_.end(), a) == links_.end())
+        uint32_t name = pool_.add(n), a = artist_of(name);
+        if (std::find(links_.begin() + track_link_first_.back(), links_.end(), a) == links_.end()) {
             links_.push_back(a);
+            spell(a, name);
+        }
     }
     bool same_slot = reuse && old_track == idx;
     if (!writing_ && !same_slot && !start_paths(idx))
@@ -796,8 +867,11 @@ bool Scan::reuse(Put& p, uint32_t j0, uint32_t& n)
         t.mbid = pool_.add(old_->str(ot.mbid));
         uint32_t album_title = pool_.add((ot.flags & kNoAlbumTag) ? kUnknownAlbum : old_->str(oa.title));
         std::vector<std::string> names;
-        for (uint32_t k = ot.artist_first; k < old_->track_artists_end(j); k++)
-            names.push_back(old_->str(old_->artist(old_->track_artist(k)).name));
+        if (old_->track_artists_end(j) == ot.artist_first + 1)
+            names.push_back(old_->str(ot.artist));
+        else
+            for (uint32_t k = ot.artist_first; k < old_->track_artists_end(j); k++)
+                names.push_back(old_->str(old_->artist(old_->track_artist(k)).name));
         n++;
         if (!add(p, t, j, true, album_title, (ot.flags & kAlbumFixed) ? pool_.add(old_->str(oa.artist)) : 0, names))
             return false;
@@ -833,8 +907,10 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     auto want = splits_.find(rel);
     bool fresh = o_.reparse || want != splits_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
-    const OldRec* old = old_version == kLibVersion && !fresh ? oldt_.find(key, key2, -1) : nullptr;
-    if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size)
+    bool kept = old_version == 9 || old_version == kLibVersion;
+    const OldRec* old = kept && !fresh ? oldt_.find(key, key2, -1) : nullptr;
+    if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size &&
+        !fills_artist(old->track))
         return reuse(p, old->track, st_.reused);
 
     Tags tags;
@@ -894,6 +970,9 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
         cued = !cs.tracks.empty();
     }
     std::vector<std::string> artist_names = tags.artists;
+    if (artist_names.empty() && !tags.album_artist.empty() &&
+        fold_lower(trim(tags.album_artist)) != kVariousArtists)
+        artist_names.push_back(tags.album_artist);
     if (artist_names.empty())
         artist_names.push_back(kUnknownArtist);
     auto join = [](const std::vector<std::string>& v) {
@@ -1238,8 +1317,9 @@ bool Scan::read_sum(const std::string& env, TreeSum& t) const
     char rules[17] = {};
     strncpy(rules, scan_rules(), 16);
     return read_file(o_.data_dir + "/" + kTreeFile, b, kTreeCap) && tree_parse(b, t) && t.lib == kLibVersion &&
-           t.books == (uint32_t)books_on() && splits_.empty() && old_->head().version == kLibVersion &&
-           t.stamp == old_->head().paths_stamp && t.mask == o_.id_mask && t.rules == rules && t.env == env;
+           t.books == (uint32_t)books_on() && splits_.empty() &&
+           (old_->head().version == 9 || old_->head().version == kLibVersion) && t.stamp == old_->head().paths_stamp &&
+           t.mask == o_.id_mask && t.rules == rules && t.env == env;
 }
 
 int Scan::raw_changed(const TreeSum& t, std::vector<std::string>& touched)
@@ -1695,7 +1775,10 @@ LibParts Scan::serialize()
         tracks_[t].artist_first = track_link_first_[t];
         for (uint32_t k = track_link_first_[t]; k < track_link_first_[t + 1]; k++)
             pairs.push_back({links_[k], t});
+        if (album_rows_[tracks_[t].album] != kNone)
+            pairs.push_back({album_rows_[tracks_[t].album], t});
     }
+    std::vector<uint32_t>().swap(album_rows_);
     std::vector<uint32_t> track_artists;
     track_artists.swap(links_);
     std::vector<uint32_t>().swap(track_link_first_);
@@ -1757,8 +1840,8 @@ LibParts Scan::serialize()
     {
         Keys k;
         for (uint32_t i = 0; i < nr; i++) {
-            artists[i].name = artist_names_[i];
-            artists[i].section = k.add(pool_.at(artist_names_[i]), true);
+            artists[i].name = shown_name(i);
+            artists[i].section = k.add(pool_.at(artists[i].name), true);
         }
         artist_ord = k.order();
         if (books)
@@ -1822,9 +1905,13 @@ bool Scan::start_paths(uint32_t upto)
 
 bool Scan::unchanged() const
 {
-    if (!old_ || st_.parsed || st_.removed || tracks_.size() != old_->tracks() ||
-        albums_.size() != old_->albums() || oldt_.new_of.size() != tracks_.size())
+    if (!old_ || old_->head().version != kLibVersion || st_.parsed || st_.removed || tracks_.size() != old_->tracks() ||
+        albums_.size() != old_->albums() || oldt_.new_of.size() != tracks_.size() ||
+        artist_names_.size() != old_->artists())
         return false;
+    for (uint32_t i = 0; i < artist_names_.size(); i++)
+        if (strcmp(pool_.at(shown_name(i)), old_->str(old_->artist(i).name)) != 0)
+            return false;
     for (uint32_t i = 0; i < oldt_.new_of.size(); i++)
         if (oldt_.new_of[i] != i || tracks_[i].kind != old_->track(i).kind)
             return false;
@@ -2057,6 +2144,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     group();
     assign();
     list_splits();
+    artist_rows();
     sample();
     st_.tracks = (uint32_t)tracks_.size();
     count_not_read();

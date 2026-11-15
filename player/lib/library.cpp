@@ -917,14 +917,30 @@ std::vector<Genre> genres(const Snapshot& s)
             names.push_back(s.track(i).genre);
     std::sort(names.begin(), names.end());
     std::vector<Genre> out;
-    std::vector<std::string> keys;
-    for (size_t i = 0; i < names.size(); i++) {
-        if (i && names[i] == names[i - 1]) {
-            out.back().count++;
+    std::vector<uint32_t> held;
+    std::unordered_map<uint64_t, size_t> at;
+    for (size_t i = 0, j = 0; i < names.size(); i = j) {
+        while (j < names.size() && names[j] == names[i])
+            j++;
+        uint32_t n = (uint32_t)(j - i);
+        auto it = at.emplace(artist_key(s.str(names[i])), out.size());
+        if (it.second) {
+            out.push_back({names[i], n, 0});
+            held.push_back(n);
             continue;
         }
-        SectionKey k = section_key(s.str(names[i]), false);
-        out.push_back({names[i], 1, (uint8_t)k.letter});
+        Genre& g = out[it.first->second];
+        uint32_t& h = held[it.first->second];
+        g.count += n;
+        if (n > h || (n == h && strcmp(s.str(names[i]), s.str(g.name)) < 0)) {
+            g.name = names[i];
+            h = n;
+        }
+    }
+    std::vector<std::string> keys;
+    for (Genre& g : out) {
+        SectionKey k = section_key(s.str(g.name), false);
+        g.section = (uint8_t)k.letter;
         keys.push_back(std::move(k.sort));
     }
     std::vector<uint32_t> order(out.size());
@@ -951,15 +967,23 @@ std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot
         return l;
     l->rows = genres(*s);
     l->albums.resize(l->rows.size());
-    std::unordered_map<uint32_t, size_t> at;
+    std::unordered_map<uint64_t, size_t> at;
     for (size_t i = 0; i < l->rows.size(); i++)
-        at[l->rows[i].name] = i;
+        at[artist_key(s->str(l->rows[i].name))] = i;
+    for (uint32_t i = 0; i < s->tracks(); i++) {
+        uint32_t g = s->track(i).genre;
+        if (g && !l->of.count(g)) {
+            auto it = at.find(artist_key(s->str(g)));
+            if (it != at.end())
+                l->of[g] = it->second;
+        }
+    }
     for (uint32_t i = 0; i < s->music_albums(); i++) {
         uint32_t a = s->album_order(i);
         const LibAlbum& al = s->album(a);
         for (uint32_t k = 0; k < al.count; k++) {
-            auto it = at.find(s->track(s->album_track(al.first + k)).genre);
-            if (it == at.end())
+            auto it = l->of.find(s->track(s->album_track(al.first + k)).genre);
+            if (it == l->of.end())
                 continue;
             std::vector<uint32_t>& v = l->albums[it->second];
             if (v.empty() || v.back() != a)
@@ -1006,9 +1030,16 @@ std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name)
     std::vector<uint32_t> out;
     if (name == 0)
         return out;
+    uint64_t want = artist_key(s.str(name));
+    std::unordered_map<uint32_t, bool> same;
     for (uint32_t i = 0; i < s.music_tracks(); i++) {
-        uint32_t t = s.song_order(i);
-        if (s.track(t).genre == name)
+        uint32_t t = s.song_order(i), g = s.track(t).genre;
+        if (!g)
+            continue;
+        auto it = same.find(g);
+        if (it == same.end())
+            it = same.emplace(g, artist_key(s.str(g)) == want).first;
+        if (it->second)
             out.push_back(t);
     }
     return out;

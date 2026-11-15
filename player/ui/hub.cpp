@@ -391,7 +391,7 @@ public:
         out.ring = true;
         out.primary = s_->str(list_->rows[v].name);
         out.thumbs = v < list_->albums.size() ? &list_->albums[v] : nullptr;
-        out.accent = lit_ && lit_->genre(list_->rows[v].name);
+        out.accent = lit_ && lit_->genre(s_->str(list_->rows[v].name));
     }
     bool collection() const override { return true; }
     uint64_t key(int row, int) const override { return hash64(s_->str(list_->rows[rows_[row].v].name)) >> 1; }

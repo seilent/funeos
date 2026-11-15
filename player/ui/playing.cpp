@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../lib/section.h"
 #include "player.h"
 
 namespace fd {
@@ -42,9 +43,27 @@ bool Playing::update(const Player* p, const std::shared_ptr<const Snapshot>& s, 
     const LibTrack& tr = s->track(t);
     track_ = t;
     album_ = tr.album;
-    genre_ = tr.genre;
+    genre_ = tr.genre ? artist_key(s->str(tr.genre)) : 0;
     for (uint32_t k = tr.artist_first; k < s->track_artists_end(t); k++)
         artists_.push_back(s->track_artist(k));
+    std::string aa = tr.album < s->albums() ? fold_lower(trim(s->str(s->album(tr.album).artist))) : "";
+    if (aa != kVariousArtists && aa != kUnknownArtist) {
+        if (rows_gen_ != s->gen()) {
+            rows_.clear();
+            for (uint32_t a = 0; a < s->artists(); a++)
+                rows_.emplace(artist_key(s->str(s->artist(a).name)), a);
+            rows_gen_ = s->gen();
+        }
+        auto it = rows_.find(hash64(aa));
+        bool holds = false;
+        if (it != rows_.end()) {
+            const LibArtist& row = s->artist(it->second);
+            for (uint32_t k = row.first; k < row.first + row.count && !holds; k++)
+                holds = s->artist_track(k) == t;
+        }
+        if (holds && std::find(artists_.begin(), artists_.end(), it->second) == artists_.end())
+            artists_.push_back(it->second);
+    }
     PathRec rec;
     if (!f || f->stamp() != s->head().paths_stamp)
         return true;
@@ -65,6 +84,8 @@ bool Playing::artist(uint32_t a) const
 {
     return std::find(artists_.begin(), artists_.end(), a) != artists_.end();
 }
+
+bool Playing::genre(std::string_view name) const { return track_ != kNone && genre_ && artist_key(name) == genre_; }
 
 bool Playing::folder(uint32_t d) const
 {

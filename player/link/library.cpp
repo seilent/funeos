@@ -88,8 +88,9 @@ uint32_t link_album_from(const Snapshot& s, const KeyTable* keys, const std::str
 
 uint32_t link_artist_of(const Snapshot& s, const std::string& name)
 {
+    uint64_t key = artist_key(name);
     for (uint32_t a = 0; a < s.artists(); a++)
-        if (name == s.str(s.artist(a).name))
+        if (key == artist_key(s.str(s.artist(a).name)))
             return a;
     return kNone;
 }
@@ -276,9 +277,7 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         genres_ = lib.genres && lib.genres->snap.lock() == lib.snap ? lib.genres : genre_list(lib.snap);
         const std::vector<Genre>& rows = genres_->rows;
         if (parent.empty()) {
-            std::unordered_map<uint32_t, size_t> at;
-            for (size_t i = 0; i < rows.size(); i++)
-                at.emplace(rows[i].name, i);
+            const std::unordered_map<uint32_t, size_t>& at = genres_->of;
             genre_first_.assign(rows.size(), 0);
             size_t left = rows.size();
             for (uint32_t i = 0; i < s.music_tracks() && left; i++) {
@@ -292,8 +291,9 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
             total_ = (uint32_t)rows.size();
             return 0;
         }
+        uint64_t key = artist_key(parent);
         for (uint32_t g = 0; g < rows.size() && item_ == kNone; g++)
-            if (parent == s.str(rows[g].name))
+            if (key == artist_key(s.str(rows[g].name)))
                 item_ = g;
         if (item_ == kNone)
             return proto::err::staleRev;

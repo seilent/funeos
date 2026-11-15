@@ -2409,6 +2409,14 @@ void NowPlaying::shuffle_key(int64_t now)
     toggle_ring(variant_ ? 1 : 0);
 }
 
+const char* NowPlaying::repeat_word() const
+{
+    if (variant_ && phone_)
+        return phone_->repeat == "off" ? "off" : phone_->repeat == "singletrack" ? "one" : "all";
+    fa::Repeat r = player_ ? player_->repeat() : fa::Repeat::Off;
+    return r == fa::Repeat::All ? "all" : r == fa::Repeat::One ? "one" : "off";
+}
+
 void NowPlaying::repeat_key(int64_t now)
 {
     Scope scope(Fit::Kept, "np");

@@ -599,6 +599,7 @@ public:
     int64_t seek_target() const;
     void shuffle_key(int64_t now);
     void repeat_key(int64_t now);
+    const char* repeat_word() const;
     void touched(int64_t now);
     void unidle(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }

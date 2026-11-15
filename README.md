@@ -144,7 +144,7 @@ TempoTec V1 and Hidizs AP80:
 | Previous / next hold | Keep moving focus. As above on now playing |
 | Play | Select. Play/pause on now playing |
 | Play double press | Back. Closes menus, lyrics mode and now playing, restores a value being adjusted. Shuffles the library on home with music focused |
-| Play hold | Menu for the focused row. Quickplay on home. Repeat on now playing |
+| Play hold | Menu for the focused row. Quickplay on home. On now playing a menu: repeat (play steps it), queue, track info, the backdrop's block image and wrong artist, lyrics offset |
 | Volume up / down | Previous or next pivot on pages with pivots, hold for the volume overlay. Volume elsewhere |
 | Power | Screen off and on |
 | Power hold 0.5 s on now playing | Lyrics mode on and off |

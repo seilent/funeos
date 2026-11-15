@@ -7491,6 +7491,11 @@ void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now)
         lyrics_offset_changed();
 }
 
+bool App::lyrics_sheet_can() const
+{
+    return np_.lyrics_shown() && lyrics_read() && !lyr_hidden_ && !lyrics_.src.empty() && lyrics_id();
+}
+
 void App::open_lyrics_sheet(int64_t now)
 {
     uint64_t id = lyrics_id();
@@ -7498,7 +7503,7 @@ void App::open_lyrics_sheet(int64_t now)
         return;
     if (var_at_ >= 0)
         land_np_fade();
-    if (!np_.lyrics_shown() || !lyrics_read() || lyr_hidden_ || lyrics_.src.empty() || !id)
+    if (!lyrics_sheet_can())
         return;
     sheet_ = SheetTarget{};
     sheet_.lyrics = true;
@@ -15149,6 +15154,10 @@ void App::accept_menu(int64_t now)
             return;
     } else if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
         const std::string& verb = sheet_verbs_[(size_t)i];
+        if (sheet_.np_keys) {
+            np_key_verb(verb, now);
+            return;
+        }
         if (verb == "add to playlist") {
             open_picker(now);
             return;
@@ -16424,12 +16433,67 @@ bool App::np_hold(const Event& e, int64_t now)
             toggle_favorite(now);
         return true;
     case Ev::PlayHold:
-        if (over_ == Over::None || over_ == Over::Volume)
+        if (board::kKeyMap == board::KeyMap::Nav && !board::kHosted)
+            open_np_keys(now);
+        else if (over_ == Over::None || over_ == Over::Volume)
             np_.repeat_key(now);
         return true;
     default:
         return false;
     }
+}
+
+void App::open_np_keys(int64_t now)
+{
+    if (phase_ != Phase::Np || !page_settled() || over_ != Over::None || !player_)
+        return;
+    std::vector<std::string> art;
+    SheetTarget a;
+    if (art_sheet(a))
+        for (const std::string& v : sheet_verbs_)
+            if (v == "block image" || v == "wrong artist")
+                art.push_back(v);
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    uint32_t track = np_.shown_track();
+    bool local = lib && track < lib->tracks();
+    sheet_ = SheetTarget{};
+    sheet_.np_keys = true;
+    sheet_.title = local                                       ? lib->str(lib->track(track).title)
+                   : np_.variant() || np_.shown_title().empty() ? "now playing"
+                                                                : np_.shown_title();
+    sheet_verbs_ = {std::string("repeat ") + np_.repeat_word(), "queue"};
+    if (local)
+        sheet_verbs_.push_back("info");
+    sheet_verbs_.insert(sheet_verbs_.end(), art.begin(), art.end());
+    if (lyrics_sheet_can())
+        sheet_verbs_.push_back("lyrics offset");
+    np_.cancel_touch();
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::np_key_verb(const std::string& verb, int64_t now)
+{
+    if (verb.rfind("repeat ", 0) == 0) {
+        np_.repeat_key(now);
+        close_overlay(now);
+        return;
+    }
+    if (verb == "block image" || verb == "wrong artist") {
+        sheet_.art = true;
+        run_sheet_verb(verb, now);
+        close_overlay(now);
+        return;
+    }
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw("np_key_verb");
+    if (verb == "queue")
+        open_queue(now);
+    else if (verb == "info")
+        open_sheet(now);
+    else if (verb == "lyrics offset")
+        open_lyrics_sheet(now);
 }
 
 void App::end_hold(int hb)

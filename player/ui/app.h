@@ -1766,7 +1766,7 @@ private:
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
-             album = false;
+             album = false, np_keys = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2377,6 +2377,9 @@ private:
     PlayReq detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint32_t start) const;
     void shuffle_library(int64_t now, bool open = true);
     bool np_hold(const Event& e, int64_t now);
+    void open_np_keys(int64_t now);
+    void np_key_verb(const std::string& verb, int64_t now);
+    bool lyrics_sheet_can() const;
     void end_hold(int hb);
     void knob_back(int64_t now);
     enum class Adj : uint8_t { None, Balance, Eq, Field };

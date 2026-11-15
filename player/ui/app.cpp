@@ -17417,6 +17417,10 @@ bool App::hold_event(const Event& e, int64_t now)
             if (held_.empty())
                 np_cut();
             held_.push_back({e});
+            last_input_ = now;
+            input_by_ = "held";
+            if (auto_hold_.on)
+                np_hold_since_ = -1;
         }
         return true;
     }

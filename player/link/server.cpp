@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
@@ -2405,8 +2406,10 @@ uint64_t link_features(bool art)
 int link_listen(const std::string& path)
 {
     sockaddr_un sa{};
+    if (path.size() >= sizeof sa.sun_path)
+        return -1;
     sa.sun_family = AF_UNIX;
-    snprintf(sa.sun_path, sizeof sa.sun_path, "%s", path.c_str());
+    memcpy(sa.sun_path, path.c_str(), path.size() + 1);
     unlink(path.c_str());
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd >= 0 && (bind(fd, (sockaddr*)&sa, sizeof sa) != 0 || chmod(path.c_str(), 0600) != 0 || listen(fd, 2) != 0)) {

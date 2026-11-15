@@ -273,6 +273,8 @@ public:
     void set_cjk(bool on) { cjk_ = on; }
     void set_time_keep(bool on) { time_keep_ = on; }
     void set_give(bool on) { give_ = on; }
+    void set_entry_hold(bool on) { entry_ = on; }
+    static bool derived(int scene) { return scene == J || scene == L; }
     bool lane_gave(int i) const { return has(i) && lanes_[(size_t)i].gave; }
     int arrange_most() const { return most_; }
     void set_redo(bool on, bool keep = true)
@@ -561,7 +563,8 @@ private:
     int start_ = -1;
     int64_t start_pos_ = -1;
     uint32_t word_shapes_ = 0;
-    bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true;
+    bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true,
+         entry_ = true;
     std::function<const Image*()> art_;
     uint32_t seed_ = 1;
     std::mt19937 rng_;

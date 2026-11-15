@@ -6997,6 +6997,12 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else if (nocard) {
         app.set_sys(&shot_sys);
         bool* state = kind == "nocard" ? &shot_sys.out : &shot_sys.unread;
+        bool t5 = f.size() > 3 && f[3] == "t5";
+        if (t5 && (target == "qp" || target == "plpage" || target == "queue")) {
+            fprintf(stderr, "funeos: %s:MS:%s takes no t5, only a hub pivot or history does\n", kind.c_str(),
+                    target.c_str());
+            return 2;
+        }
         if (target == "queue") {
             int at = now_playing(kAlbumPivot, 2) + 1000;
             std_tap(at, np_lay().text_x + fx_int(46), np_lay().title_y + fx_int(2));
@@ -7014,11 +7020,21 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             } else if (target == "plpage" || target == "history") {
                 int at = knob(1000, target == "history" ? 3 : 2) + 120;
                 key(at, Ev::KnobSelect);
+                if (t5 && target == "history")
+                    acts.push_back({at + 1800, [&app](int t) { app.history_page().switch_pivot(1, t); }});
                 end = at + 1800 + num(1, 500);
             } else {
                 int pivot = pivot_of(target);
-                enter_hub(pivot < 0 ? kArtistPivot : pivot);
-                end = 2600 + num(1, 500);
+                pivot = pivot < 0 ? kArtistPivot : pivot;
+                enter_hub(pivot);
+                if (t5) {
+                    int to = f.size() > 4 ? pivot_of(f[4]) : -1;
+                    to = to < 0 ? (pivot == kArtistPivot ? kAlbumPivot : kArtistPivot) : to;
+                    acts.push_back({2800, [&app, to](int t) { app.hub().switch_pivot(to, t); }});
+                    end = 2800 + num(1, 0);
+                } else {
+                    end = 2600 + num(1, 500);
+                }
             }
         }
     } else if (kind == "scan") {

@@ -364,7 +364,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     pv = Pivot::Library;
-    row(Key::Folders, "library folders", "1 on", true);
+    row(Key::Folders, "library folders", "", true);
     std::string unread = std::to_string(info_.not_read) + " not read";
     row(Key::Rescan, "rescan library",
         info_.scanning   ? "scanning"
@@ -1587,7 +1587,8 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
     std::vector<Item> out;
     switch (opener) {
     case Key::Folders:
-        out.push_back({Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "on", true, true});
+        out.push_back({Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "", true, true});
+        out.push_back({Key::None, "folders starting with . are left out", "", true, true});
         break;
     case Key::About:
         out.push_back({Key::Version, "fune " + info_.version, "", true, true});

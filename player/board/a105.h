@@ -100,6 +100,7 @@ constexpr bool kBootLogo = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;
 constexpr bool kHasWifi = true;
+constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 20000;
 constexpr int kWebPeers = 4;
 constexpr bool kSleep = true;

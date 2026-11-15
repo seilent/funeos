@@ -97,6 +97,7 @@ trait kBootLogo 1
 trait kRescue 1
 trait kRescueKey 164
 trait kHasWifi 1
+trait kWifi24Only 1
 trait kWifiHelperMs 10000
 trait kWebPeers 2
 trait kSleep 1

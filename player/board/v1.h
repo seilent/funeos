@@ -95,6 +95,7 @@ constexpr bool kBootLogo = true;
 constexpr bool kRescue = true;
 constexpr int kRescueKey = KEY_PLAYPAUSE;
 constexpr bool kHasWifi = true;
+constexpr bool kWifi24Only = true;
 constexpr int kWifiHelperMs = 10000;
 constexpr int kWebPeers = 2;
 constexpr bool kSleep = true;

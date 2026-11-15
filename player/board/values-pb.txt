@@ -95,6 +95,7 @@ trait kBootLogo 0
 trait kRescue 0
 trait kRescueKey -1
 trait kHasWifi 0
+trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kWebPeers 0
 trait kSleep 0

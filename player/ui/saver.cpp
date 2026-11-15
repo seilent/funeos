@@ -356,7 +356,7 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANE(D, D2, 45, Artist, Album, kReg, kReg, tok::saverRow, true, Plain),
         FD_LANX(D, D3, 45, Album, Title, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, 0, 0, 0, tok::saverD3Gap,
                 0, 0, 0, 0, false, false, false, tok::saverD3Split),
-        FD_LANE(D, D4, 45, Title, None, kSemi, kSemi, tok::saverGiant, false, Plain),
+        FD_LANE(D, D4, 45, Title, None, kSemi, kSemi, tok::saverD4Size, false, Plain),
         FD_LANE(D, D5, 45, Art, None, kSemi, kSemi, tok::saverTileD5, false, Plain),
         FD_LANE(D, D6, -45, Art, None, kSemi, kSemi, tok::saverTileD6, false, Plain),
         FD_LANX(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,

@@ -5768,7 +5768,7 @@ void saver_forms()
     const stbtt_fontinfo& big = has_cjk ? fc : fs;
     std::vector<SaverGlyph> d;
     saver_lane(fs, "0:15", tok::saverGiantDigits, tok::saverD1Across, 45, d);
-    saver_lane(fs, "VENEEN", tok::saverGiant, tok::saverD4Across, 45, d);
+    saver_lane(fs, "VENEEN", tok::saverD4Size, tok::saverD4Across, 45, d);
     saver_lane(fs, "VENEEN FIELDWORK VENEEN", tok::saverRow, tok::saverD2Across, 45, d);
     saver_lane(fs, "WE RODE AT NIGHT", tok::saverSmall, tok::saverD3Across, 45, d);
     if (has_cjk) {

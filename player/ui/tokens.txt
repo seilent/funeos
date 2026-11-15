@@ -1051,6 +1051,7 @@ saverRowE 38 u
 saverSmall 19 u
 saverSmallE 19.7 u
 saverB1Size 170.7 u
+saverD4Size 206.7 u
 saverF2Size 88.5 u
 saverS1Size 33.3 u
 saverS4Size 79.1 u
@@ -1480,7 +1481,7 @@ saverB7Across 168.1 u
 saverD1Across 86.1 u
 saverD2Across -25.9 u
 saverD3Across -12.5 u
-saverD4Across -47.7 u
+saverD4Across -53.3 u
 saverD5Across 188.8 u
 saverD6Across 156.1 u
 saverE1Across 231.3 u

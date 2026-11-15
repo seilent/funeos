@@ -359,11 +359,13 @@ void Engine::output_loop()
         uint32_t gen, track;
         PcmFormat fmt;
         uint32_t stream;
+        uint16_t speed = kStretchUnity;
         bool fresh;
     } bounds[kMaxBounds];
     uint32_t nb = 0;
     Bound playing{};
     bool have_playing = false;
+    auto source_at = [](const Bound& b, uint64_t hw) { return b.start_frame + (hw - b.pos) * b.speed / kStretchUnity; };
 
     bool open = false, user_flush = false;
     bool port_on = false;
@@ -613,6 +615,7 @@ void Engine::output_loop()
         pos_lo_.store(uint32_t(v), std::memory_order_relaxed);
         pos_hi_.store(uint32_t(v >> 32), std::memory_order_relaxed);
         pos_gen_.store(playing.gen, std::memory_order_relaxed);
+        pos_speed_.store(playing.speed, std::memory_order_relaxed);
         pos_t_lo_.store(uint32_t(uint64_t(t)), std::memory_order_relaxed);
         pos_t_hi_.store(uint32_t(uint64_t(t) >> 32), std::memory_order_relaxed);
         pos_cap_.store(cap, std::memory_order_relaxed);
@@ -991,6 +994,7 @@ void Engine::output_loop()
             ev.sink = info;
             ev.stream = playing.stream;
             ev.fresh = playing.fresh;
+            ev.speed = playing.speed;
             ev.frame = playing.start_frame;
             if (playing.track == kLiveTrack)
                 continue;
@@ -1013,11 +1017,12 @@ void Engine::output_loop()
                 fn();
         if (have_playing && hw >= playing.pos && lng && open && lp_steps) {
             uint64_t lim = std::min(written, nb ? bounds[0].pos : written);
-            uint64_t cap = lim > hw ? lim - hw : 0;
-            publish_pos(playing.start_frame + (hw - playing.pos), Engine::clock_ns(CLOCK_BOOTTIME),
-                        uint32_t(std::min<uint64_t>(cap, UINT32_MAX)), fmt.rate);
+            uint64_t cap = (lim > hw ? lim - hw : 0) * playing.speed / kStretchUnity;
+            publish_pos(source_at(playing, hw), Engine::clock_ns(CLOCK_BOOTTIME),
+                        uint32_t(std::min<uint64_t>(cap, UINT32_MAX)),
+                        uint32_t(uint64_t(fmt.rate) * playing.speed / kStretchUnity));
         } else if (have_playing && hw >= playing.pos) {
-            publish_pos(playing.start_frame + (hw - playing.pos));
+            publish_pos(source_at(playing, hw));
         }
         if (started)
             note_event();
@@ -1919,7 +1924,7 @@ void Engine::output_loop()
         uint64_t est = lng ? lp_est() : hw_frames();
         advance_to(est);
         bool have = have_playing && est >= playing.pos && playing.track != kLiveTrack;
-        uint64_t frame = have ? playing.start_frame + (est - playing.pos) : 0;
+        uint64_t frame = have ? source_at(playing, est) : 0;
         uint32_t w[7] = {uint32_t(frame), uint32_t(frame >> 32), playing.track, playing.fmt.rate, why, playing.gen,
                          sink_->xruns() - lp_xr};
         if (have)
@@ -2769,8 +2774,8 @@ void Engine::output_loop()
                 memmove(&bounds[0], &bounds[1], sizeof(Bound) * (kMaxBounds - 1));
                 nb--;
             }
-            bounds[nb++] = Bound{written + fill, r->start_frame + consumed, r->gen, r->track, r->fmt, r->stream,
-                                 r->fresh != 0};
+            bounds[nb++] = Bound{written + fill, r->start_frame + uint64_t(consumed) * r->speed / kStretchUnity, r->gen,
+                                 r->track, r->fmt, r->stream, r->speed, r->fresh != 0};
             last_gen = r->gen;
             written_gen_ = r->gen;
         }

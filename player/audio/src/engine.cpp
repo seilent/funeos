@@ -839,6 +839,7 @@ PlayPos Engine::play_pos() const
         uint32_t lo = pos_lo_.load(std::memory_order_relaxed);
         uint32_t hi = pos_hi_.load(std::memory_order_relaxed);
         uint32_t gen = pos_gen_.load(std::memory_order_relaxed);
+        uint32_t speed = pos_speed_.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         uint32_t tlo = pos_t_lo_.load(std::memory_order_relaxed);
         uint32_t thi = pos_t_hi_.load(std::memory_order_relaxed);
@@ -854,7 +855,7 @@ PlayPos Engine::play_pos() const
             if (el > 0)
                 v += std::min<uint64_t>(cap, uint64_t(el) * rate / 1000000000);
         }
-        return PlayPos{v, gen};
+        return PlayPos{v, gen, speed};
     }
 }
 
@@ -915,13 +916,14 @@ uint32_t Engine::refill_mark(uint64_t rate, bool raised) const
     return uint32_t(std::clamp(cap - keep, lo, cap / 2));
 }
 
-uint32_t Engine::start_high(uint64_t rate) const
+uint32_t Engine::start_high(uint64_t rate, uint32_t speed) const
 {
     uint32_t mark = refill_mark(rate, false);
     int64_t keep = refill_keep(rate, false);
-    if (!mark || int64_t(ring_.capacity()) - mark - keep < int64_t(PcmRing::record_size(kChunkBytes)))
+    int64_t room = int64_t(ring_.capacity()) - mark - int64_t(PcmRing::record_size(kChunkBytes));
+    if (!mark || keep > room)
         return 0;
-    return uint32_t(keep);
+    return uint32_t(std::min(keep * speed / kStretchUnity, room));
 }
 
 void Engine::hold_fill(int64_t until_ns)
@@ -1296,6 +1298,11 @@ void Engine::decode_loop()
     uint32_t next_gen = 1;
     uint32_t end_gen = 0;
     uint64_t frame = 0;
+    Stretch stage;
+    uint32_t speed = kStretchUnity;
+    uint64_t stage_at = 0;
+    bool stage_eof = false;
+    int64_t stage_n = 0;
     std::string next_path;
     bool end_pending = false;
     uint32_t floor_gen = 1;
@@ -1490,6 +1497,7 @@ void Engine::decode_loop()
         r->start_frame = 0;
         r->stream = 0;
         r->fresh = 0;
+        r->speed = kStretchUnity;
         put(r);
         if (dec) {
             gen = next_gen++;
@@ -1590,6 +1598,8 @@ void Engine::decode_loop()
         dry = 0;
         end_pending = false;
         end_gen = 0;
+        stage.reset();
+        stage_eof = false;
     };
     auto written = [&]() {
         uint32_t w = written_gen_.load();
@@ -1734,6 +1744,7 @@ void Engine::decode_loop()
             r->start_frame = frame;
             r->stream = 0;
             r->fresh = 0;
+            r->speed = kStretchUnity;
             live_put_.store(live_put_.load(std::memory_order_relaxed) + whole, std::memory_order_release);
             put(r);
             frame += whole;
@@ -1763,6 +1774,11 @@ void Engine::decode_loop()
         if (!dry++)
             dry_key = key;
     };
+    auto stage_open = [&](uint32_t i, uint64_t at) {
+        speed = dec && stage.open(dec->format(), queue[i].speed) ? queue[i].speed : kStretchUnity;
+        stage_at = at;
+        stage_eof = false;
+    };
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
         wrote = false;
@@ -1776,6 +1792,7 @@ void Engine::decode_loop()
         hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0};
         frame = at;
         stall_key = key_of(i);
+        stage_open(i, at);
     };
     auto slot_for = [&](ReadAhead* r, const QueueEntry& e) -> SeekData* {
         FileKey k;
@@ -2364,6 +2381,7 @@ void Engine::decode_loop()
                     post_index(dec_sd, cur);
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate};
                     frame = at;
+                    stage_open(cur, at);
                     if (deferred)
                         preload_next();
                 } else if (here && cs && cs->ready(1) == Ready::Failed) {
@@ -2406,7 +2424,7 @@ void Engine::decode_loop()
             reopen_cur = false;
             StreamSource* cs = ra->current_stream();
             if (dec && cs && cs->aborted()) {
-                open_track(cur, frame, dec->format().rate, false);
+                open_track(cur, speed == kStretchUnity ? frame : stage_at + stage.source(), dec->format().rate, false);
                 continue;
             }
         }
@@ -2446,6 +2464,7 @@ void Engine::decode_loop()
             r->start_frame = 0;
             r->stream = 0;
             r->fresh = 0;
+            r->speed = kStretchUnity;
             put(r);
             live_end_pending = false;
             live_ended();
@@ -2470,6 +2489,7 @@ void Engine::decode_loop()
             r->start_frame = 0;
             r->stream = 0;
             r->fresh = 0;
+            r->speed = kStretchUnity;
             put(r);
             end_pending = false;
             continue;
@@ -2498,9 +2518,10 @@ void Engine::decode_loop()
         const PcmFormat& f = dec->format();
         uint32_t fb = frame_bytes(f);
         uint32_t frames = kChunkBytes / fb;
+        bool st = speed != kStretchUnity, ending = st && stage_eof;
         if (queue[cur].end_ms) {
             uint64_t from = at_ms(queue[cur].begin_ms) + frame, to = at_ms(queue[cur].end_ms);
-            if (from >= to) {
+            if (from >= to && !st) {
                 if (!wrote)
                     dry_up(key_of(cur));
                 if (joins(cur)) {
@@ -2512,15 +2533,18 @@ void Engine::decode_loop()
                 }
                 continue;
             }
-            frames = uint32_t(std::min<uint64_t>(frames, to - from));
+            if (from >= to)
+                ending = true;
+            else
+                frames = uint32_t(std::min<uint64_t>(frames, to - from));
         }
         if (tail) {
             frames = uint32_t(std::min<uint64_t>(frames, x_len - x_done));
         } else if (gen != x_skip) {
             uint64_t len = range_len(*dec, queue[cur]);
             uint64_t xl = uint64_t(xfade_ms_.load()) * f.rate / 1000;
-            if (xl && !dec->dsd() && cur + 1 < queue.size() && !joins(cur) && !queue[cur + 1].gapless &&
-                len >= 2 * xl && frame <= len - xl) {
+            if (xl && !dec->dsd() && cur + 1 < queue.size() && !joins(cur) && !queue[cur + 1].gapless && !st &&
+                !Stretch::fits(f, queue[cur + 1].speed) && len >= 2 * xl && frame <= len - xl) {
                 if (frame < len - xl) {
                     frames = uint32_t(std::min<uint64_t>(frames, len - xl - frame));
                 } else {
@@ -2538,18 +2562,21 @@ void Engine::decode_loop()
                 }
             }
         }
+        bool scaled = st && stretch_start_.load(std::memory_order_relaxed);
+        uint32_t rec = st ? (scaled ? kChunkBytes * kStretchUnity / speed : kChunkBytes) / fb : frames;
         StreamSource* cs = ra->current_stream();
-        if (cs) {
+        if (cs && !ending) {
             uint64_t len = dec->length();
             int64_t sz = cs->size();
-            int64_t need_b = len && sz > 0 ? int64_t(uint64_t(frames) * uint64_t(sz) / len) + kGateSlack : kGateSlack;
+            uint64_t want = std::max<uint64_t>(frames, uint64_t(rec) * speed / kStretchUnity);
+            int64_t need_b = len && sz > 0 ? int64_t(want * uint64_t(sz) / len) + kGateSlack : kGateSlack;
             Ready rd = cs->ready(need_b);
             if (stalled && rd != Ready::Wait && rd != Ready::Moved && rd != Ready::Changed) {
                 uint64_t br = sz > 0 && len && f.rate ? uint64_t(sz) * f.rate / len : 0;
                 uint64_t held_ms = ring_ms() + (br ? cs->ahead() * 1000 / br : 0);
                 bool end = sz >= 0 && cs->tell() + int64_t(cs->ahead()) >= sz;
                 bool under = br && cs->rate() && cs->rate() < br;
-                bool more = !cs->full() || ring_.has_room(ring_.room_need(frames * fb));
+                bool more = !cs->full() || ring_.has_room(ring_.room_need(rec * fb));
                 if ((end || !more || (held_ms >= kUnstallMs && !under)) && tail_holds())
                     unstall();
                 else
@@ -2568,7 +2595,7 @@ void Engine::decode_loop()
         bool turned = rate == ring_rate && ring_.passed(turn_at);
         uint64_t nice_rate = turned ? rate : std::max(rate, rate != ring_rate ? ring_rate : turn_from);
         uint32_t nice_mark = refill_mark(nice_rate);
-        uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate);
+        uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate, scaled ? speed : kStretchUnity);
         if (!high || !slow_ok)
             pace.arm(false);
         uint32_t put_new = ring_put_ - pace.put;
@@ -2610,7 +2637,7 @@ void Engine::decode_loop()
             continue;
         }
         bool batch = batch_on();
-        uint32_t need = std::max(batch && turned ? mark : 0u, ring_.room_need(frames * fb));
+        uint32_t need = std::max(batch && turned ? mark : 0u, ring_.room_need(rec * fb));
         if (!refill && !ring_.has_room(need)) {
             if (ra->pump())
                 dec_w_.worked();
@@ -2619,7 +2646,7 @@ void Engine::decode_loop()
             continue;
         }
         refill = true;
-        RecHeader* r = ring_.reserve(frames * fb);
+        RecHeader* r = ring_.reserve(rec * fb);
         if (!r) {
             if (ra->pump()) {
                 dec_w_.worked();
@@ -2671,7 +2698,85 @@ void Engine::decode_loop()
         }
         if (pace.measuring() && pace.from < 0)
             pace.from = cpu_now();
-        int64_t n = dec->read(rec_payload(r), frames);
+        int64_t n = 0;
+        if (st) {
+            uint64_t at = stage_at + stage.source();
+            uint64_t span = UINT64_MAX;
+            if (queue[cur].end_ms)
+                span = at_ms(queue[cur].end_ms) - std::min(at_ms(queue[cur].begin_ms), at_ms(queue[cur].end_ms));
+            uint8_t* out = rec_payload(r);
+            uint32_t m = 0;
+            bool gone = false;
+            while (m < rec) {
+                if (m && cmd_ready())
+                    break;
+                uint32_t got = 0;
+                if (frame >= span)
+                    ending = true;
+                if (ending) {
+                    got = stage.drain(out + size_t(m) * fb, rec - m);
+                    if (!got)
+                        break;
+                } else {
+                    uint32_t room = 0;
+                    uint8_t* in = stage.input(room);
+                    uint32_t k = uint32_t(std::min<uint64_t>(std::min(frames, room), span - frame));
+                    n = k ? dec->read(in, k) : 0;
+                    if (n == kReadAgain)
+                        break;
+                    if (k && n <= 0) {
+                        if (cs && cs->aborted()) {
+                            gone = true;
+                            break;
+                        }
+                        stage_eof = true;
+                        stage_n = n;
+                        ending = true;
+                        continue;
+                    }
+                    got = stage.run(uint32_t(n), out + size_t(m) * fb, rec - m);
+                    frame += uint64_t(n);
+                    if (!got && !k)
+                        break;
+                }
+                m += got;
+            }
+            if (m) {
+                r->kind = REC_DATA;
+                r->gen = gen;
+                r->track = key_of(cur);
+                r->fmt = f;
+                r->frames = m;
+                r->gain_q = gain_q;
+                r->tube = tube_k;
+                r->start_frame = at;
+                r->stream = gen_stream;
+                r->fresh = gen_fresh;
+                r->speed = uint16_t(speed);
+                put(r);
+                if (pace.measuring())
+                    pace.committed(ring_.head() - r->size, ring_put_ - m * fb, cpu_now() - pace.from,
+                                   int64_t(m) * 1000000000 / f.rate * (scaled ? speed : kStretchUnity) / kStretchUnity);
+                pace.from = -1;
+                fresh = false;
+                gap_end = false;
+                stream_fails = 0;
+            }
+            if (gone) {
+                pace.from = -1;
+                reopen_cur = true;
+                continue;
+            }
+            if (m || !ending)
+                continue;
+            speed = kStretchUnity;
+            if (!stage_eof)
+                continue;
+            stage_eof = false;
+            n = stage_n;
+        } else {
+            n = dec->read(rec_payload(r), frames);
+        }
         if (n == kReadAgain)
             continue;
         if (n <= 0)
@@ -2712,6 +2817,7 @@ void Engine::decode_loop()
                 r->start_frame = frame;
                 r->stream = gen_stream;
                 r->fresh = gen_fresh;
+                r->speed = kStretchUnity;
                 put(r);
                 frame += m;
             }
@@ -2731,6 +2837,7 @@ void Engine::decode_loop()
         r->start_frame = frame;
         r->stream = gen_stream;
         r->fresh = gen_fresh;
+        r->speed = kStretchUnity;
         put(r);
         if (pace.measuring())
             pace.committed(ring_.head() - r->size, ring_put_ - uint32_t(n) * fb, cpu_now() - pace.from,

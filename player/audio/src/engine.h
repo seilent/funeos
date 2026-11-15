@@ -18,6 +18,7 @@
 #include "resample.h"
 #include "ring.h"
 #include "sink.h"
+#include "stretch.h"
 #include "source.h"
 #include "startpace.h"
 #include "waker.h"
@@ -61,6 +62,7 @@ struct EngineEvent {
     uint32_t ms = 0;
     uint32_t stream = 0;
     bool fresh = false;
+    uint16_t speed = kStretchUnity;
     uint64_t frame = 0;
     int64_t at_us = 0;
     PcmFormat fmt;
@@ -194,6 +196,7 @@ struct StartStat {
 struct PlayPos {
     uint64_t frame = 0;
     uint32_t gen = 0;
+    uint32_t speed = kStretchUnity;
 };
 
 struct LiveGap {
@@ -250,6 +253,7 @@ struct QueueEntry {
     int8_t tube = kTubeUntagged;
     bool gapless = false;
     bool exact = false;
+    uint32_t speed = kStretchUnity;
     std::shared_ptr<const Mp3Index> index;
 
     QueueEntry() = default;
@@ -418,6 +422,7 @@ public:
     void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
     void set_full_gen(bool on) { full_gen_.store(on, std::memory_order_relaxed); }
     void set_prep_cut(bool on) { prep_cut_.store(on, std::memory_order_relaxed); }
+    void set_stretch_start(bool on) { stretch_start_.store(on, std::memory_order_relaxed); }
     void set_codec_ramp(const char* szc_param, int pcm_ms, int ramp_ms)
     {
         szc_param_ = szc_param;
@@ -552,7 +557,7 @@ private:
     int64_t room_backstop(uint32_t need, uint64_t rate) const;
     int64_t refill_keep(uint64_t rate, bool raised = true) const;
     uint32_t refill_mark(uint64_t rate, bool raised = true) const;
-    uint32_t start_high(uint64_t rate) const;
+    uint32_t start_high(uint64_t rate, uint32_t speed = kStretchUnity) const;
     bool batch_on() const { return screen_off_.load() && dac_route_.load(); }
 
     void post(const EngineEvent& ev);
@@ -631,6 +636,7 @@ private:
     std::atomic<bool> rate_drop_{false};
     std::atomic<bool> full_gen_{true};
     std::atomic<bool> prep_cut_{true};
+    std::atomic<bool> stretch_start_{false};
     std::atomic<int> drop_wait_ms_{0};
     const char* szc_param_ = "";
     int szc_fd_ = -1, pcm_mute_ms_ = 0, ramp_mute_ms_ = 0;
@@ -741,6 +747,7 @@ private:
     std::atomic<uint32_t> pos_hi_{0};
     std::atomic<uint32_t> pos_seq_{0};
     std::atomic<uint32_t> pos_gen_{0};
+    std::atomic<uint32_t> pos_speed_{kStretchUnity};
     std::atomic<uint32_t> written_gen_{0};
     std::atomic<uint32_t> read_kib_{0};
     std::atomic<uint32_t> read_calls_{0};

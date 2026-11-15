@@ -53,6 +53,7 @@ struct RecHeader {
     uint64_t start_frame;
     uint32_t stream;
     uint8_t fresh;
+    uint16_t speed;
 };
 
 static_assert(sizeof(RecHeader) <= 64, "record header fits the record alignment");

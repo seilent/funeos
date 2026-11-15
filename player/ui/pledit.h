@@ -110,6 +110,7 @@ private:
     ListWaits waits_;
     std::vector<Move> moves_;
     uint32_t rev_ = 1, card_ = 0;
+    bool reread_owed_ = false;
 };
 
 }

@@ -198,13 +198,11 @@ void PlaylistEdits::reread()
 {
     if (edits_.empty())
         return;
-    auto moving = [this](const std::string& key, const Edit& e) {
-        return e.moving || std::any_of(moves_.begin(), moves_.end(), [&](const Move& m) {
-                   return m.card == card_ && (m3u_fold(m.from) == key || m3u_fold(m.to) == key);
-               });
-    };
-    for (auto it = edits_.begin(); it != edits_.end();)
-        it = moving(it->first, it->second) || fill(it->second) ? std::next(it) : edits_.erase(it);
+    for (auto it = edits_.begin(); it != edits_.end();) {
+        bool moving = it->second.moving || renaming(it->first);
+        reread_owed_ = reread_owed_ || moving;
+        it = moving || fill(it->second) ? std::next(it) : edits_.erase(it);
+    }
     rev_++;
 }
 
@@ -495,6 +493,8 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
         Edit& d = e->second;
         d.moving = 0;
         PlRenamed r{m.from, m.to, m.name, b.at != MoveAt::Old, d.gone};
+        bool fresh = reread_owed_ && !d.dirty && !d.gone;
+        std::string at = m3u_fold(r.ok ? m.to : m.from), left = m3u_fold(r.ok ? m.from : m.to);
         if (r.ok) {
             d.adopted = b.at == MoveAt::Tmp;
             settle(d);
@@ -504,11 +504,23 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
             back.d.list.source = m.from;
             back.d.list.name = m.name;
             back.adopted = m.adopted;
-            settle(edits_[m3u_fold(m.from)] = std::move(back));
+            settle(edits_[at] = std::move(back));
+        }
+        auto refill = [this](const std::string& k, bool tomb) {
+            auto f = edits_.find(k);
+            if (f != edits_.end() && (!tomb || f->second.gone) && !fill(f->second))
+                edits_.erase(f);
+        };
+        if (fresh) {
+            refill(at, false);
+            if (left != at)
+                refill(left, true);
         }
         rev_++;
         out.push_back(std::move(r));
     }
+    if (std::none_of(moves_.begin(), moves_.end(), [this](const Move& m) { return m.card == card_; }))
+        reread_owed_ = false;
     return out;
 }
 

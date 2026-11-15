@@ -5381,6 +5381,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         };
         const Strings sets[] = {{"qm4", "黄 knish to,", "DOE*72 FACET. ねぴ", "叙情書簡論"},
                                 {"3em", "期間全体の回想", "KOVEX MUX", "POSTCARD CONVEX OXIDE [LAMP 2]"},
+                                {"cjk3", "夜明けの街で君を待つ朝歌", "星降る夜に君と見た遠い海",
+                                 "東京の空に消えた夏の思出"},
                                 {"long", "The Long Road Home Through Winter Rains.",
                                  "The Midnight Orchestra Of Northern Skies",
                                  "Collected Recordings From A Lost Decade."}};

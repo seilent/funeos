@@ -335,7 +335,7 @@ bool mp4_parse(Source* src, Mp4Info& info, std::string& err)
     int64_t fsize = src->size();
     std::vector<uint8_t> moov;
     while (pos + 8 <= fsize) {
-        uint8_t h[16];
+        uint8_t h[16] = {};
         if (src->pread(h, 16, pos) < 8)
             break;
         uint64_t size = be32(h);
@@ -347,7 +347,7 @@ bool mp4_parse(Source* src, Mp4Info& info, std::string& err)
         } else if (size == 0) {
             size = uint64_t(fsize - pos);
         }
-        if (size < hdr)
+        if (size < hdr || size > uint64_t(fsize - pos))
             break;
         if (type == fourcc("moov")) {
             if (size > kMaxMoov) {

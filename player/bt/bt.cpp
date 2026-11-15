@@ -325,7 +325,13 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.companion_pairing(c.n != 0, now);
         break;
     case BtCommand::PairConfirm:
-        core_.pair_confirm((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.n != 0, now);
+        if (c.value == "0" && !c.path.empty())
+            core_.show_cancel(c.path);
+        else
+            core_.pair_confirm((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.n != 0, now);
+        break;
+    case BtCommand::PairPin:
+        core_.pair_pin((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.pin, now);
         break;
     case BtCommand::Suspend: {
         bool ok = core_.suspend(now);
@@ -421,8 +427,11 @@ void Bt::loop()
         now = bt_now_ms();
         dbus_.pump();
         deliver(now);
-        for (auto& c : cmds)
+        for (auto& c : cmds) {
             command(c, bt_now_ms());
+            std::fill(c.pin.begin(), c.pin.end(), '\0');
+            c.pin.clear();
+        }
         con_.tick(bt_now_ms());
         core_.set_arm(con_.arm(), bt_now_ms());
         core_.set_con_live(con_.live(), bt_now_ms());

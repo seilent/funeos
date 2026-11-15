@@ -17,11 +17,11 @@ struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
         Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want,
-        Output, PhoneSelect, PhoneWake, Background
+        Output, PhoneSelect, PhoneWake, Background, PairPin
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
-    std::string path, value;
+    std::string path, value, pin;
     int n = 0, cap = 0, num = 0;
     bool reopen = false;
     BtTrack track;

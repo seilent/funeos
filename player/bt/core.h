@@ -17,6 +17,7 @@ namespace fd {
 enum class BtRole { Receiver, Headphones };
 enum class BtCodec { Auto, Ldac, Aptx, Aac, Sbc };
 enum class BtWindow { None, Receiver, Source, Companion };
+enum class BtAsk { Code, Pin, Show };
 enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init, Policy };
 
 constexpr int64_t kBtWindowMs = 120000;
@@ -44,6 +45,8 @@ constexpr int64_t kBtRxSuspendMs = 500;
 constexpr int64_t kBtRxStallMs = 3000;
 constexpr int64_t kBtRxStatusMs = 1000;
 constexpr int64_t kBtHandoffMs = 3000;
+constexpr int64_t kBtAgentMs = 55000;
+constexpr int64_t kBtPairMs = 90000;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -76,6 +79,7 @@ bool bt_source(const BtDevice& d);
 bool bt_sink(const BtDevice& d);
 bool bt_sink_only(const BtDevice& d);
 bool bt_role_peer(BtRole r, const BtDevice& d);
+bool bt_pin_guessed(const BtDevice& d);
 
 struct BtConDevice {
     std::string path, address;
@@ -121,6 +125,7 @@ struct BtModel {
     std::vector<std::string> allow;
     uint32_t trust_writes = 0, pair_confirms = 0;
     std::vector<std::string> phones_a2dp;
+    std::set<std::string> pin_needed;
 };
 
 struct BtEvent {
@@ -136,6 +141,7 @@ struct BtEvent {
     uint32_t format = 0, rate = 0, channels = 0;
     bool sink = false, code = false, headset = false;
     BtWindow window = BtWindow::None;
+    BtAsk ask = BtAsk::Code;
 };
 
 struct BtSettings {
@@ -196,6 +202,8 @@ public:
     void set_companion(bool on, const std::string& phone, int64_t now);
     void companion_pairing(bool open, int64_t now);
     void pair_confirm(uint32_t token, bool yes, int64_t now);
+    void pair_pin(uint32_t token, const std::string& pin, int64_t now);
+    void show_cancel(const std::string& path);
     void tick(int64_t now);
     int64_t next_at() const;
     void hold_model();
@@ -413,6 +421,13 @@ private:
     void end_bonding();
     void refuse_held();
     void drop_held();
+    void held_reset();
+    bool source_held() const;
+    bool pair_held() const;
+    void held_tick(int64_t now);
+    void source_end(int64_t now);
+    void end_shown();
+    void source_ended(const std::string& path, int64_t now);
     bool kept(const std::string& path) const;
     void remove_device(const std::string& path, const char* why);
     bool companion_bond(BtDevice& d, int64_t now);
@@ -557,6 +572,11 @@ private:
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
     uint32_t held_ = 0;
+    BtWindow held_win_ = BtWindow::None;
+    BtAsk held_ask_ = BtAsk::Code;
+    int64_t held_by_ = -1, pair_by_ = -1;
+    std::string shown_;
+    std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
     std::set<std::string> bonded_at_open_, removing_;

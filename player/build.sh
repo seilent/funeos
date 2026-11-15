@@ -971,9 +971,11 @@ compile() {
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
     pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
         "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
-    pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
+    pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,lib_util}.cpp.o \
+        "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
-        pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
+        pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,lib_util}.cpp.o \
+            "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
     [[ $dir == "$host" ]] && pool binary "$dir/funeos-fb2png" "$cxx" "$@" "$ob/tools_fb2png.cpp.o" "$ob/gfx_png.cpp.o"

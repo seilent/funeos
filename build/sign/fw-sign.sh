@@ -15,7 +15,8 @@ tag=$1 board=$2 a=$(cd "$3" && pwd) b=$(cd "$4" && pwd)
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$tag is not an exact vX.Y.Z tag"
 . "$repo/player/dev/boards.sh"
 board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 &&
-    name=$("$repo/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] ||
+    name=$("$repo/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
+    kind=$("$repo/build/lib/trait.sh" "$board" kUpdateKind) ||
     die "board $board, want a board of player/board/boards.txt with an update file"
 [[ $a != "$b" ]] || die "the two mirrors are one dir"
 seq=$("$repo/build/sign/fwseq.sh" "$tag")
@@ -32,6 +33,13 @@ img=$a/work/out/$name
 sa=$(sha256sum < "$img" | cut -c1-64)
 sb=$(sha256sum < "$b/work/out/$name" | cut -c1-64)
 [[ $sa == "$sb" ]] || die "the mirrors' images differ: $sa and $sb"
+st=("$repo/build/sign/fwstate.py")
+if [[ $kind == V1Ota ]]; then
+    id=$(python3 "${st[@]}" id --image "$img") || die "no funeos.id in $img"
+    idf() { awk -v k="$1" '$1 == k {print $2}' <<< "$id"; }
+    [[ $(idf board) == "$board" && $(idf version) == "$tag" && $(idf seq) == "$seq" ]] ||
+        die "$img funeos.id names $(idf board) $(idf version) seq $(idf seq), not $board $tag seq $seq"
+fi
 [[ -r $key ]] || die "no key $key"
 pubs() {
     [[ -d $1/build/sign/$2 ]] || return 0
@@ -85,15 +93,39 @@ fi
 read -r kid point < <(python3 "$repo/build/sign/fwstate.py" pub --key "$key")
 [[ -f $a/build/sign/fw-keys/$kid.pub && $(cat "$a/build/sign/fw-keys/$kid.pub") == "$point" ]] ||
     die "the key $kid is not in $a/build/sign/fw-keys"
-sig=$img.sig
-python3 "$repo/build/sign/fwstate.py" sign --key "$key" --board "$board" --version "$tag" --seq "$seq" --image "$img" \
-    --out "$sig"
 fwsig=${FUNEOS_FWSIG:-$a/$board_outdir/host/funeos-fwsig}
-"$fwsig" "$img" "$sig" "$seq" || die "$fwsig refuses $sig"
-cp "$sig" "$b/work/out/$name.sig"
-ss=$(sha256sum < "$sig" | cut -c1-64)
+sign() { python3 "${st[@]}" sign --key "$key" --board "$board" --version "$tag" --seq "$seq" --image "$1" --out "$2"; }
 mkdir -p "$review/$tag"
-printf '%s  %s\n%s  %s.sig\nkey %s\nrev %s\nseq %s\n' "$sa" "$name" "$ss" "$name" "$kid" "$(field "$a" rev)" "$seq" |
-    tee "$review/$tag/sums-$board.txt"
-echo "$tag $board $seq $kid $ss $kt" >> "$ledger"
-echo "fw-sign: $sig"
+if [[ $kind != V1Ota ]]; then
+    sig=$img.sig
+    sign "$img" "$sig"
+    "$fwsig" "$img" "$sig" "$seq" || die "$fwsig refuses $sig"
+    cp "$sig" "$b/work/out/$name.sig"
+    ss=$(sha256sum < "$sig" | cut -c1-64)
+    printf '%s  %s\n%s  %s.sig\nkey %s\nrev %s\nseq %s\n' "$sa" "$name" "$ss" "$name" "$kid" "$(field "$a" rev)" "$seq" |
+        tee "$review/$tag/sums-$board.txt"
+    echo "$tag $board $seq $kid $ss $kt" >> "$ledger"
+    echo "fw-sign: $sig"
+    exit 0
+fi
+rel=$a/work/out/release
+out=$rel/$name
+mkdir -p "$rel" "$b/work/out/release"
+sign "$img" "$out.s1"
+"$fwsig" "$img" "$out.s1" "$seq" || die "$fwsig refuses S1 over $img"
+python3 "${st[@]}" embed --image "$img" --statement "$out.s1" --out "$out"
+sign "$out" "$out.sig"
+"$fwsig" "$out" /dev/null "$seq" || die "$fwsig refuses the trailer of $out"
+"$fwsig" --sidecar "$out" "$out.sig" "$seq" || die "$fwsig --sidecar refuses S2 over $out"
+python3 "${st[@]}" same "$out.s1" "$out.sig" || die "S1 and S2 name another key, board, version or seq"
+python3 "${st[@]}" strip --image "$out" --out "$out.iso" > /dev/null && cmp -s "$out.iso" "$img" ||
+    die "strip of $out does not give back $img"
+rm -f "$out.iso" "$out.s1"
+se=$(sha256sum < "$out" | cut -c1-64)
+ss=$(sha256sum < "$out.sig" | cut -c1-64)
+printf '%s  %s\n' "$se" "$name" > "$out.sha256"
+cp "$out" "$out.sig" "$out.sha256" "$b/work/out/release/"
+printf '%s  %s\n%s  %s.sig\niso %s\nkey %s\nrev %s\nseq %s\n' "$se" "$name" "$ss" "$name" "$sa" "$kid" "$(field "$a" rev)" \
+    "$seq" | tee "$review/$tag/sums-$board.txt"
+echo "$tag $board $seq $kid $ss $kt $se $sa" >> "$ledger"
+echo "fw-sign: $out $out.sig"

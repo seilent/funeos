@@ -1,7 +1,14 @@
 #include "sig.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "mbedtls/bignum.h"
 #include "mbedtls/ecdsa.h"
@@ -16,6 +23,7 @@ namespace {
 
 constexpr char kFwMagic[] = "FNFWSIG1";
 constexpr char kSvcMagic[] = "FNSVCST2";
+constexpr char kFwEnd[] = "FNFWEND1";
 constexpr size_t kMagicLen = 8;
 
 struct Table {
@@ -325,5 +333,91 @@ const char* fw_reason(FwCheck c)
     }
     return "signature";
 }
+
+#ifndef _WIN32
+
+namespace {
+
+FwCheck checked(const FwStatement& st, const char* board, uint64_t size)
+{
+    FwCheck c = check_fw(st, board, size);
+    return c == FwCheck::Ok ? verify_fw(st) : c;
+}
+
+bool read_tail(int fd, uint64_t off, uint8_t* dst, size_t n)
+{
+    while (n > 0) {
+        ssize_t r = pread(fd, dst, n, (off_t)off);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        dst += r;
+        off += (uint64_t)r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+ssize_t read_sidecar(const char* path, uint8_t* buf, size_t cap)
+{
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    struct stat st;
+    ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
+    while (n >= 0 && (size_t)n < cap) {
+        ssize_t r = read(fd, buf + n, cap - (size_t)n);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0) {
+            n = r < 0 ? -1 : n;
+            break;
+        }
+        n += r;
+    }
+    close(fd);
+    return n;
+}
+
+}
+
+FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, FwStatement& st, uint64_t& image_size,
+                FwForm& form, bool trailer)
+{
+    st = FwStatement();
+    image_size = size;
+    form = FwForm::None;
+    uint8_t tail[kFwStatementMax + kFwTrailerTail];
+    size_t n = (size_t)std::min<uint64_t>(size, sizeof tail);
+    if (trailer && n >= kFwTrailerTail) {
+        bool got = read_tail(fd, size - n, tail, n);
+        if (!got || memcmp(tail + n - kMagicLen, kFwEnd, kMagicLen) == 0) {
+            form = FwForm::Damaged;
+            uint32_t len = 0;
+            Reader r{tail + n - kFwTrailerTail, 4};
+            if (!got || !r.le(len) || len > kFwStatementMax || len > n - kFwTrailerTail)
+                return FwCheck::Layout;
+            FwStatement s;
+            uint64_t body = size - kFwTrailerTail - len;
+            if (!parse_fw(tail + n - kFwTrailerTail - len, len, s) || s.size != body || body % 2048 != 0)
+                return FwCheck::Layout;
+            form = FwForm::Trailer;
+            st = s;
+            image_size = body;
+            return checked(st, board, body);
+        }
+    }
+    uint8_t buf[kFwStatementMax + 1];
+    ssize_t got = sidecar ? read_sidecar(sidecar, buf, sizeof buf) : -1;
+    if (got < 0)
+        return FwCheck::Layout;
+    form = FwForm::Sidecar;
+    if (!parse_fw(buf, (size_t)got, st))
+        return FwCheck::Layout;
+    return checked(st, board, size);
+}
+
+#endif
 
 }

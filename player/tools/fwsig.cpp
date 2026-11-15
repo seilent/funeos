@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 
 #include "../board/board.h"
 #include "../sig/sig.h"
+#include "../sys/uptread.h"
 
 using namespace fd::sig;
 
@@ -58,13 +60,16 @@ int exit_for(FwCheck c)
 
 int main(int argc, char** argv)
 {
-    bool statement = argc > 1 && strcmp(argv[1], "--statement") == 0;
-    if (statement) {
+    const char* mode = argc > 1 ? argv[1] : "";
+    bool statement = strcmp(mode, "--statement") == 0, sidecar = strcmp(mode, "--sidecar") == 0,
+         check = strcmp(mode, "--check") == 0;
+    if (statement || sidecar || check) {
         argv++;
         argc--;
     }
-    if (argc < 3 || argc > 4) {
-        fprintf(stderr, "usage: funeos-fwsig [--statement] IMAGE SIG [SEQ]\n");
+    if (check ? argc != 2 : argc < 3 || argc > 4) {
+        fprintf(stderr, "usage: funeos-fwsig [--statement | --sidecar] IMAGE SIG [SEQ]\n"
+                        "       funeos-fwsig --check IMAGE\n");
         return kUsage;
     }
     uint32_t floor = 0;
@@ -80,34 +85,28 @@ int main(int argc, char** argv)
         }
         floor = (uint32_t)v;
     }
-    struct stat ist, sst;
-    int sfd = open_regular(argv[2], &sst);
-    if (sfd < 0)
-        return done(kUnsigned, "unsigned");
-    uint8_t buf[kFwStatementMax + 1];
-    size_t n = 0;
-    while (n < sizeof buf) {
-        ssize_t r = read(sfd, buf + n, sizeof buf - n);
-        if (r < 0 && errno == EINTR)
-            continue;
-        if (r < 0) {
-            close(sfd);
-            return done(kUnsigned, "unsigned");
-        }
-        if (r == 0)
-            break;
-        n += (size_t)r;
-    }
-    close(sfd);
-    FwStatement st;
-    if (!parse_fw(buf, n, st))
-        return done(kSignature, "signature");
+    struct stat ist;
     int ifd = open_regular(argv[1], &ist);
     if (ifd < 0)
         return done(kImage, "image");
-    FwCheck c = check_fw(st, fd::board::kName, (uint64_t)ist.st_size);
-    if (c == FwCheck::Ok)
-        c = verify_fw(st);
+    if (check) {
+        if (fd::board::kUpdateKind != fd::board::UpdateKind::V1Ota) {
+            close(ifd);
+            fprintf(stderr, "funeos-fwsig: no chain check for %s\n", fd::board::kName);
+            return kUsage;
+        }
+        fd::UptCheck r = fd::check_v1(ifd, nullptr);
+        close(ifd);
+        return r == fd::UptCheck::Ok ? done(kOk, "chain") : done(kSignature, "damaged");
+    }
+    FwStatement st;
+    uint64_t body = 0;
+    FwForm form;
+    FwCheck c = fw_read(ifd, (uint64_t)ist.st_size, argv[2], fd::board::kName, st, body, form, !sidecar);
+    if (form == FwForm::None || form == FwForm::Damaged) {
+        close(ifd);
+        return done(kUnsigned, "unsigned");
+    }
     if (c != FwCheck::Ok) {
         close(ifd);
         return done(exit_for(c), fw_reason(c));
@@ -122,8 +121,8 @@ int main(int argc, char** argv)
     Sha256 h;
     static uint8_t chunk[1 << 16];
     uint64_t total = 0;
-    for (;;) {
-        ssize_t r = read(ifd, chunk, sizeof chunk);
+    while (total < body) {
+        ssize_t r = pread(ifd, chunk, (size_t)std::min<uint64_t>(sizeof chunk, body - total), (off_t)total);
         if (r < 0 && errno == EINTR)
             continue;
         if (r < 0) {

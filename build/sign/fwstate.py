@@ -11,6 +11,8 @@ import tempfile
 TAG = b"funeos-fw-v1"
 SVC_TAG = b"funeos-svc-v1"
 P256_DER = bytes.fromhex("06082a8648ce3d030107")
+END = b"FNFWEND1"
+STATEMENT_MAX = 512
 
 
 def fail(msg):
@@ -108,6 +110,157 @@ def sign(a):
           f"sha256 {sha.hex()}")
 
 
+def statement(b, what):
+    if not 8 + 8 + 2 + 12 + 32 + 64 <= len(b) <= STATEMENT_MAX or b[:8] != b"FNFWSIG1":
+        fail(f"{what} is not an FNFWSIG1 statement")
+    at = 16
+    f = {"key": b[8:16].hex()}
+    for k in ("board", "version"):
+        if at >= len(b) or at + 1 + b[at] > len(b):
+            fail(f"{what} is not an FNFWSIG1 statement")
+        n = b[at]
+        f[k] = b[at + 1 : at + 1 + n].decode(errors="replace")
+        at += 1 + n
+    if len(b) != at + 12 + 32 + 64:
+        fail(f"{what} is not an FNFWSIG1 statement")
+    f["seq"], f["size"] = struct.unpack_from("<IQ", b, at)
+    f["sha"] = b[at + 12 : at + 44]
+    return f
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def write(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def embed(a):
+    if os.path.realpath(a.out) == os.path.realpath(a.image):
+        fail(f"embed writes a new file, never over {a.image}")
+    size, sha = sha256_file(a.image)
+    s1 = read(a.statement)
+    f = statement(s1, a.statement)
+    if size % 2048 or f["size"] != size or f["sha"] != sha:
+        fail(f"{a.statement} is not a statement over the {size} bytes of {a.image}")
+    with open(a.image, "rb") as i:
+        iso = i.read()
+    write(a.out, iso + s1 + struct.pack("<I", len(s1)) + END)
+    print(f"fwstate.py: {a.out} {a.image} with its statement, {size + len(s1) + 12} bytes")
+
+
+def trailer(data, what):
+    if len(data) < 12 or data[-8:] != END:
+        fail(f"{what} has no trailer")
+    n = struct.unpack("<I", data[-12:-8])[0]
+    if n > STATEMENT_MAX or len(data) < 12 + n:
+        fail(f"{what} has a damaged trailer")
+    f = statement(data[-12 - n : -12], what + " trailer")
+    body = len(data) - 12 - n
+    if f["size"] != body or body % 2048:
+        fail(f"{what} has a damaged trailer")
+    return f, body
+
+
+def strip(a):
+    data = read(a.image)
+    _, body = trailer(data, a.image)
+    if os.path.realpath(a.out) == os.path.realpath(a.image):
+        fail(f"strip writes a new file, never over {a.image}")
+    write(a.out, data[:body])
+    print(f"fwstate.py: {a.out} the {body} ISO bytes of {a.image}")
+
+
+def same(a):
+    x, y = statement(read(a.a), a.a), statement(read(a.b), a.b)
+    for k in ("key", "board", "version", "seq"):
+        if x[k] != y[k]:
+            fail(f"{a.a} {k} {x[k]}, {a.b} {k} {y[k]}")
+
+
+def der_int(v):
+    b = v.to_bytes(32, "big").lstrip(b"\0") or b"\0"
+    if b[0] & 0x80:
+        b = b"\0" + b
+    return b"\x02" + bytes([len(b)]) + b
+
+
+def check(a):
+    st = read(a.statement)
+    f = statement(st, a.statement)
+    size, sha = sha256_file(a.image)
+    if f["board"] != a.board or f["size"] != size or f["sha"] != sha:
+        fail(f"{a.statement} is not a {a.board} statement over the {size} bytes of {a.image}")
+    keys = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw-keys")
+    dirs = [keys, os.path.join(keys, "test")] if a.testkey else [keys]
+    pub = [p for p in (os.path.join(d, f["key"] + ".pub") for d in dirs) if os.path.isfile(p) and not os.path.islink(p)]
+    if not pub:
+        fail(f"{a.statement} key {f['key']} is in no build/sign/fw-keys table{' or its test table' if a.testkey else ''}")
+    point = bytes.fromhex(open(pub[0]).read().strip())
+    spki = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200") + point
+    r, s = int.from_bytes(st[-64:-32], "big"), int.from_bytes(st[-32:], "big")
+    seq = der_int(r) + der_int(s)
+    with tempfile.TemporaryDirectory() as d:
+        paths = {k: os.path.join(d, k) for k in ("msg", "pub.der", "sig.der")}
+        for k, v in (("msg", TAG + b"\0" + st[:-64]), ("pub.der", spki), ("sig.der", b"\x30" + bytes([len(seq)]) + seq)):
+            with open(paths[k], "wb") as o:
+                o.write(v)
+        pem = openssl("pkey", "-pubin", "-inform", "DER", "-in", paths["pub.der"])
+        with open(os.path.join(d, "pub.pem"), "wb") as o:
+            o.write(pem)
+        r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", os.path.join(d, "pub.pem"), "-signature",
+                            paths["sig.der"], paths["msg"]], capture_output=True)
+    if r.returncode != 0:
+        fail(f"{a.statement} signature does not verify")
+    print(f"fwstate.py: {a.statement} checks over {a.image}, key {f['key']} version {f['version']} seq {f['seq']}")
+
+
+def iso_id(a):
+    with open(a.image, "rb") as f:
+        def at(sector, n):
+            f.seek(sector * 2048)
+            b = f.read(n)
+            if len(b) != n:
+                fail(f"{a.image} ends inside sector {sector}")
+            return b
+
+        root = None
+        for s in range(16, 32):
+            vd = at(s, 2048)
+            if vd[1:6] != b"CD001" or vd[0] == 255:
+                break
+            if vd[0] == 2 and vd[88:90] == b"%/" and vd[90] in b"@CE":
+                root = struct.unpack_from("<I", vd, 158)[0], struct.unpack_from("<I", vd, 166)[0]
+                break
+        if not root or not 0 < root[1] <= 1 << 16:
+            fail(f"{a.image} has no Joliet root")
+        d = at(root[0], root[1])
+        i = 0
+        while i < len(d):
+            n = d[i]
+            if n == 0:
+                i = (i // 2048 + 1) * 2048
+                continue
+            if n < 34 or i + n > len(d) or i % 2048 + n > 2048:
+                fail(f"{a.image} has a bad root record")
+            name = d[i + 33 : i + 33 + min(d[i + 32], n - 33)].decode("utf-16-be", errors="replace").split(";")[0]
+            lba, size = struct.unpack_from("<I", d, i + 2)[0], struct.unpack_from("<I", d, i + 10)[0]
+            if name == "funeos.id" and not d[i + 25] & 2:
+                if size > 4096:
+                    fail(f"{a.image} funeos.id over 4096 bytes")
+                sys.stdout.write(at(lba, size).decode(errors="replace"))
+                return
+            i += n
+    fail(f"{a.image} has no funeos.id")
+
+
 def raw(a):
     with open(a.body, "rb") as f:
         body = f.read()
@@ -173,9 +326,36 @@ def main():
     r.add_argument("--key", required=True)
     r.add_argument("--body", required=True)
     r.add_argument("--out", required=True)
+    e = sub.add_parser("embed")
+    e.add_argument("--image", required=True)
+    e.add_argument("--statement", required=True)
+    e.add_argument("--out", required=True)
+    x = sub.add_parser("strip")
+    x.add_argument("--image", required=True)
+    x.add_argument("--out", required=True)
+    m = sub.add_parser("same")
+    m.add_argument("a")
+    m.add_argument("b")
+    i = sub.add_parser("id")
+    i.add_argument("--image", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("--image", required=True)
+    c.add_argument("--statement", required=True)
+    c.add_argument("--board", required=True)
+    c.add_argument("--testkey", action="store_true")
     a = p.parse_args()
     if a.cmd == "sign":
         sign(a)
+    elif a.cmd == "embed":
+        embed(a)
+    elif a.cmd == "strip":
+        strip(a)
+    elif a.cmd == "same":
+        same(a)
+    elif a.cmd == "id":
+        iso_id(a)
+    elif a.cmd == "check":
+        check(a)
     elif a.cmd == "raw":
         raw(a)
     elif a.cmd == "test-key":

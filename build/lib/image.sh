@@ -75,6 +75,26 @@ testkey_mark() {
     [[ $t == 1 || $f == 1 ]] && echo 1 || echo 0
 }
 
+tag_of() {
+    strings -n 8 "$1" | sed -n 's/^FUNEOS_VERSION //p' | LC_ALL=C sort -u
+}
+
+id_of() {
+    printf 'format 1\nboard %s\nversion %s\nseq %s\nbuild %s\ncardfw %s\nrescue %s\n' "$@"
+}
+
+id_root() {
+    local r=$1 cf=no rs=no
+    sudo -n test -f "$r/usr/libexec/funeos-cardfw" && cf=yes
+    sudo -n test -f "$r/usr/bin/funeos-rescue" && rs=yes
+    id_of "$(sudo -n cat "$r/etc/funeos/board")" "$(sudo -n cat "$r/etc/funeos/version")" "$(sudo -n cat "$r/etc/funeos/seq")" \
+        "$(sudo -n cat "$r/etc/funeos/build")" "$cf" "$rs"
+}
+
+trailer_of() {
+    [[ $(tail -c 8 "$1" | tr -c 'A-Z0-9' '.') == FNFWEND1 ]]
+}
+
 mtp_id() {
     "$repo/build/lib/trait.sh" "$b" kMtpId || true
 }
@@ -190,7 +210,7 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
-    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb ver
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
         "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
@@ -236,6 +256,10 @@ player_files() {
     install -m 664 "$o/datatable" "$g/etc/funeos/datatable"
     md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
     chmod 664 "$g/etc/funeos/build"
+    ver=$(tag_of "$o/$arch/funeos")
+    [[ $ver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$o/$arch/funeos carries no single FUNEOS_VERSION tag"
+    echo "$ver" > "$g/etc/funeos/version"
+    chmod 664 "$g/etc/funeos/version"
     "$repo/build/lib/vfatopts.sh" "$b" group > "$g/etc/funeos/card.opts"
     install -m 664 "$u/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
@@ -373,6 +397,7 @@ cmd_pack() {
     } > "$iso/ota_v0/ota_update.in"
     cp "$u/iso/ota_v0/ota_v0.ok" "$iso/ota_v0/ota_v0.ok"
     cp "$u/iso/ota_config.in" "$iso/ota_config.in"
+    id_root "$stage" > "$iso/funeos.id"
     mkdir -p "$(dirname "$out")"
     rm -f "$dir/$b.iso"
     find "$iso" -exec touch -h -d "@$epoch" {} +
@@ -400,7 +425,7 @@ cmd_verify() {
     trap 'release "$dir"' EXIT
     iso_mount "$out" "$t/iso"
     files() { (cd "$1" && find . -type f | sed -E 's/\.[0-9a-f]{32}$//; s/\.[0-9]{4}$/.N/' | LC_ALL=C sort -u); }
-    diff <(files "$u/iso") <(files "$t/iso") || die "iso file set differs from stock"
+    diff <({ files "$u/iso"; echo ./funeos.id; } | LC_ALL=C sort -u) <(files "$t/iso") || die "iso file set differs from stock and funeos.id"
     cmp -s "$u/iso/ota_config.in" "$t/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$t/iso/ota_v0/ota_v0.ok" ||
         die "ota_config.in or ota_v0.ok differs from stock"
     mask() {
@@ -412,7 +437,7 @@ cmd_verify() {
     }
     diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$t/iso/ota_v0/ota_update.in") ||
         die "ota_update.in differs from stock beyond the rootfs and kernel size and md5"
-    echo "fw-$b: iso file set, ota_config.in, ota_v0.ok and ota_update.in as stock"
+    echo "fw-$b: iso file set as stock with funeos.id, ota_config.in, ota_v0.ok and ota_update.in as stock"
     walk "$t/iso/ota_v0" xImage "$t/xImage"
     walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
     cmp -s "$t/xImage" "$(hook_kernel ximage)" || die "xImage differs from $(hook_kernel ximage)"
@@ -566,13 +591,19 @@ cmd_verify() {
             die "$nvram does not hold exactly one $f"
     done
     echo "fw-$b: $nvram holds ${coex[*]}"
+    f=$(tag_of <(sudo -n cat "$t/rn/usr/bin/funeos"))
+    [[ -n $f && $(sudo -n cat "$t/rn/etc/funeos/version") == "$f" ]] ||
+        die "/etc/funeos/version is not the FUNEOS_VERSION ${f:-none} of usr/bin/funeos"
+    bad=$(diff <(id_root "$t/rn") "$t/iso/funeos.id" | grep '^[<>]' | tr '\n' ' ')
+    [[ -z $bad ]] || die "funeos.id differs from the rootfs: $bad"
+    echo "fw-$b: funeos.id names the rootfs: $(tr '\n' ' ' < "$t/iso/funeos.id")"
     hook_kernel verify
     hook_verify_extra
     echo "fw-$b: verify ok $out md5 $(md5sum < "$out" | cut -c1-32)"
 }
 
 cmd_info() {
-    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag tk
+    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag tk id=no tr=no bad
     [[ -f $img ]] || die "info: no image ${img:-given}"
     [[ -f $u/iso/ota_config.in && -f $u/iso/ota_v0/ota_update.in ]] || die "info: no stock iso in $u/iso, run build/$b/fw.sh unpack"
     it=$(mktemp -d "${TMPDIR:-$work}/fwinfo.XXXXXX")
@@ -580,7 +611,9 @@ cmd_info() {
     mkdir "$it/iso"
     sudo -n mount -o loop,ro "$img" "$it/iso" || die "info: $img does not mount"
     files() { (cd "$1" && find . -type f | sed -E 's/\.[0-9a-f]{32}$//; s/\.[0-9]{4}$/.N/' | LC_ALL=C sort -u); }
-    diff <(files "$u/iso") <(files "$it/iso") > /dev/null || die "info: $img iso file set differs from stock"
+    [[ -f $it/iso/funeos.id ]] && id=yes
+    diff <(files "$u/iso") <(files "$it/iso" | grep -vxF ./funeos.id) > /dev/null ||
+        die "info: $img iso file set differs from stock and funeos.id"
     cmp -s "$u/iso/ota_config.in" "$it/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$it/iso/ota_v0/ota_v0.ok" ||
         die "info: $img ota_config.in or ota_v0.ok differs from stock"
     mask() { sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"; }
@@ -599,7 +632,8 @@ cmd_info() {
     ib=$(cat "$it/rn/etc/funeos/board")
     bld=$(cat "$it/rn/etc/funeos/build")
     seq=$(cat "$it/rn/etc/funeos/seq")
-    unsquashfs -q -d "$it/rk" "$it/rootfs.squashfs" etc/funeos/testkey > /dev/null 2>&1 || true
+    unsquashfs -q -d "$it/rk" "$it/rootfs.squashfs" etc/funeos/testkey etc/funeos/version etc/funeos/board etc/funeos/build \
+        etc/funeos/seq usr/libexec/funeos-cardfw usr/bin/funeos-rescue > /dev/null 2>&1 || true
     tk=$(cat "$it/rk/etc/funeos/testkey" 2> /dev/null) || tk=none
     bin=$(md5sum < "$it/rn/usr/bin/funeos" | cut -c1-32)
     [[ $ib == "$b" ]] || die "info: $img is for board '$ib', not $b"
@@ -616,6 +650,13 @@ cmd_info() {
             ver=$want
         fi
     fi
+    if [[ $id == yes ]]; then
+        [[ $tag == yes && $(cat "$it/rk/etc/funeos/version" 2> /dev/null) == "$ver" ]] ||
+            die "info: $img has a funeos.id, its etc/funeos/version is not the FUNEOS_VERSION ${ver:-none} of usr/bin/funeos"
+        bad=$(diff <(id_root "$it/rk") "$it/iso/funeos.id" | grep '^[<>]' | tr '\n' ' ')
+        [[ -z $bad ]] || die "info: $img funeos.id differs from its rootfs: $bad"
+    fi
+    trailer_of "$img" && tr=yes
     echo "board $ib"
     echo "build $bld"
     echo "seq $seq"
@@ -624,6 +665,8 @@ cmd_info() {
     echo "tag $tag"
     echo "md5 $m"
     echo "size $(stat -c %s "$img")"
+    echo "id $id"
+    echo "trailer $tr"
 }
 
 stage_inputs() {

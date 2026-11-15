@@ -43,7 +43,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] unmark [stale]
        funeos-cardfw flashed TWIN MD5 BUILD
        funeos-cardfw [-c CARD] [-w SECS] backup | logs
-       funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD | flash BOARD PATH
+       funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD | flash BOARD PATH [--unsigned]
        funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | kboot clear | dock on NAME | dock off
        funeos-cardfw usbdebug pin
 EOF
@@ -677,6 +677,16 @@ copy_of() {
     return 1
 }
 
+sidecar_ok() {
+    local rc=0
+    "$r/usr/bin/funeos-fwsig" --sidecar "$1" "$2" 0 > /dev/null 2>&1 || rc=$?
+    if [ $rc = 64 ]; then
+        rc=0
+        "$r/usr/bin/funeos-fwsig" "$1" "$2" 0 > /dev/null 2>&1 || rc=$?
+    fi
+    [ $rc = 0 ]
+}
+
 lone() {
     local b=$1 f=$2 m=$3 p=$4 s d
     m=$(echo "$m" | cut -c1-8)
@@ -689,7 +699,7 @@ lone() {
             *.bad)
                 case ${d##*/} in "$b-$m.upt" | "$b-$m"-[0-9]*.upt) ;; *) continue ;; esac
                 ;;
-            *) "$r/usr/bin/funeos-fwsig" "$f" "$s" 0 > /dev/null 2>&1 || continue ;;
+            *) sidecar_ok "$f" "$s" || continue ;;
         esac
         echo "$d"
         return 0
@@ -714,13 +724,13 @@ cmd_keeproot() {
         return 0
     fi
     v=
+    if w=$("$r/usr/bin/funeos-fwsig" "$f" "$f.sig" 0 2> /dev/null); then
+        v=${w#signed }
+        v=${v% test}
+    fi
     if [ -f "$f.sig" ] && [ ! -L "$f.sig" ]; then
         g=bad
-        if w=$("$r/usr/bin/funeos-fwsig" "$f" "$f.sig" 0 2> /dev/null); then
-            g=sig
-            v=${w#signed }
-            v=${v% test}
-        fi
+        sidecar_ok "$f" "$f.sig" && g=sig
     fi
     name_ok "$v" || v=$(echo "$m" | cut -c1-8)
     p=$c/funeos-firmware
@@ -758,13 +768,9 @@ cmd_keeproot() {
 }
 
 cmd_flash() {
-    local b=${1:-} rel f n m size ch need free fl w rc x= v bd= bl= sq= cf=no rs=no
-    [ $# -ge 2 ] && board_ok "$b" || usage
-    if [ "${3:-}" = --unsigned ]; then
-        say "--unsigned refused, funeos-fwsig has no --check"
-        return 1
-    fi
-    [ $# = 2 ] || usage
+    local b=${1:-} rel f n m size ch need free fl w rc x= v bd= bl= sq= cf=no rs=no us=
+    [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --unsigned ] && us=1; } || usage
+    board_ok "$b" || usage
     rel=$(card_rel "$2") || { say "image path $2 refused"; return 1; }
     n=${rel##*/}
     f=$c/$rel
@@ -800,7 +806,7 @@ cmd_flash() {
         say "$n not installed: copy to the card failed"
         return 1
     fi
-    if [ -f "$f.sig" ] && [ ! -L "$f.sig" ] && ! cp "$f.sig" "$fs" 2> /dev/null; then
+    if [ -z "$us" ] && [ -f "$f.sig" ] && [ ! -L "$f.sig" ] && ! cp "$f.sig" "$fs" 2> /dev/null; then
         say "$n not installed: copy to the card failed"
         return 1
     fi
@@ -811,15 +817,24 @@ cmd_flash() {
         return 1
     fi
     rc=0
-    w=$("$r/usr/bin/funeos-fwsig" "$fp" "$fs" 0 2> /dev/null) || rc=$?
+    if [ -n "$us" ]; then
+        w=$("$r/usr/bin/funeos-fwsig" --check "$fp" 2> /dev/null) || rc=$?
+    else
+        w=$("$r/usr/bin/funeos-fwsig" "$fp" "$fs" 0 2> /dev/null) || rc=$?
+    fi
     case $rc in
         0) ;;
         4) say "$n not installed: not for this player"; return 1 ;;
         2 | 7) say "$n not installed: file damaged"; return 1 ;;
         *) say "funeos-fwsig on the copy: $rc ${w:-}"; say "$n not installed: the file changed since it was picked"; return 1 ;;
     esac
+    if [ -f "$fs" ] && ! sidecar_ok "$fp" "$fs"; then
+        rm -f "${fs:?}"
+        say "the .sig beside $n does not verify over it, not kept"
+    fi
     v=${w#signed }
     v=${v% test}
+    [ -z "$us" ] || v=$n
     name_ok "$v" || v=$n
     m=$(md5of "$fp") || { say "$v not installed: file damaged"; return 1; }
     [ "$m" != "$kmd5" ] || { say "$v not installed: same as the known good copy"; return 1; }

@@ -29,7 +29,7 @@ R='${FUNEOS_ROOT:-}'
 lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
-board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= k_line= opt= x_left= parked=
+board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= opt= x_left= parked=
 
 usage() {
     cat >&2 << EOF
@@ -272,6 +272,7 @@ info() {
     x_build=$(awk '$1 == "build" {print $2}' <<< "$out")
     x_size=$(awk '$1 == "size" {print $2}' <<< "$out")
     x_testkey=$(awk '$1 == "testkey" {print $2}' <<< "$out")
+    x_trailer=$(awk '$1 == "trailer" {print $2}' <<< "$out")
     [[ $x_md5 =~ ^[0-9a-f]{32}$ && $x_build =~ ^[0-9a-f]{32}$ && $x_size =~ ^[0-9]+$ ]] || die "fw.sh info $1: $out"
     x_twin=$board.upt.$2-${x_md5:0:8}.bak
     [[ $x_twin =~ ^$board\.upt\.[A-Za-z0-9._+-]+\.bak$ ]] || die "twin name $x_twin"
@@ -722,7 +723,7 @@ cmd_flash() {
 }
 
 cmd_promote() {
-    local img=$1 desc=$2
+    local img=$1 desc=$2 rc
     info "$img" "$desc"
     pre
     D "sh $H unmark stale" | sed 's/^/  /'
@@ -731,6 +732,13 @@ cmd_promote() {
     [[ $(fact marker) == none && $(fact restoring) == none && $(fact cardlock) != [0-9]* ]] ||
         die "a restore marker, a running restore or a card writer on the unit (marker $(fact marker), restore $(fact restoring), card lock $(fact cardlock)), not promoted"
     [[ $(fact flashed_twin) == "$x_twin $x_md5 $x_build" ]] || die "cardfw.flashed names $(fact flashed_twin), not $x_twin"
+    if [[ $x_trailer == yes ]]; then
+        [[ $(D "[ -f $R$card/$x_twin.sig ] && echo yes; true") == yes ]] ||
+            die "$x_twin carries its statement in the file and the card has no $x_twin.sig, not promoted: K keeps S2 beside it"
+        rc=$(D "f=$R$card/$x_twin s=$R/usr/bin/funeos-fwsig; \$s --sidecar \$f \$f.sig 0 > /dev/null 2>&1; r=\$?; [ \$r != 64 ] || { \$s \$f \$f.sig 0 > /dev/null 2>&1; r=\$?; }; echo \$r")
+        [[ $rc == 0 ]] ||
+            die "$x_twin.sig on the card does not verify over $x_twin (funeos-fwsig --sidecar ${rc:-none}), not promoted: K keeps a good S2 beside it"
+    fi
     job place "$board" K "$x_twin" "$x_md5" "$x_build" || die "place K of $x_twin failed, see the lines above for where $board.upt and its record stand"
     map_image "$x_build"
     say "K is $x_twin"
@@ -755,12 +763,18 @@ cmd_place_k() {
 }
 
 cmd_first() {
-    local twin=$1 img=$2 desc=$3
+    local twin=$1 img=$2 desc=$3 tk=
     info "$img" "$desc" untagged
     [[ $twin =~ ^$board\.upt\.[A-Za-z0-9._+-]+-${x_md5:0:8}\.bak$ ]] || die "$twin does not end in $img's md5 ${x_md5:0:8}"
     pre
     [[ -z $k_line ]] || die "the card has a $board record: $k_line"
     [[ $(fact card) == rw ]] || die "card $(fact card), want rw"
+    [[ $x_testkey == 1 ]] && tk=1
+    if [[ $x_trailer == yes ]]; then
+        S "test -f $(printf '%q' "$img.sig")" || die "$img carries its statement in the file and has no $img.sig: K keeps S2 beside it"
+        S "cd $tree && python3 build/sign/fwstate.py check --image $(printf '%q' "$img") --statement $(printf '%q' "$img.sig") --board $board${tk:+ --testkey}" ||
+            die "$img.sig does not verify over $img as a whole file statement: K keeps a good S2 beside it"
+    fi
     push_twin "$img" "$twin" "$x_md5"
     job place "$board" K --first "$twin" "$x_md5" "$x_build" || die "first record not written"
     say "first record $(D "cat $R$card/$board.upt.k")"

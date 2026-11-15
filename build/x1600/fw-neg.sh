@@ -226,10 +226,11 @@ squash() {
 }
 
 mkiso() {
-    local c=$1 x=$2 r=$3 s=$4 o=$5
+    local c=$1 x=$2 r=$3 s=$4 o=$5 id=${6:-$d/isotree/funeos.id}
     rm -rf "${c:?}/isotree"
     ota "$c/isotree" "$x" "$r"
-    cp "$s/ota_v0/ota_v0.ok" "$c/isotree/ota_v0/ota_v0.ok" && cp "$s/ota_config.in" "$c/isotree/ota_config.in" &&
+    { [[ ! -f $id ]] || cp "$id" "$c/isotree/funeos.id"; } &&
+        cp "$s/ota_v0/ota_v0.ok" "$c/isotree/ota_v0/ota_v0.ok" && cp "$s/ota_config.in" "$c/isotree/ota_config.in" &&
         "${pm[@]}" run --rm --network none -v "$c:/w" "$image" xorriso -as mkisofs -quiet -J -r -V CDROM -sysid LINUX \
             -o /w/neg.iso /w/isotree && mkdir -p "$(dirname "$o")" && mv "$c/neg.iso" "$o"
 }
@@ -314,6 +315,17 @@ builtcases() {
         sudo -n rm -rf "${c:?}"
     fi
 
+    for m in "version v0.0.0-neg" "cardfw no"; do
+        c=$k/$b-id-${m%% *}
+        place "$b" "$c" || missing "$c not placed"
+        [[ -f $d/isotree/funeos.id ]] && awk -v m="$m" 'index($0, substr(m, 1, index(m, " "))) == 1 {$0 = m} {print}' \
+            "$d/isotree/funeos.id" > "$c/funeos.id" && ! cmp -s "$c/funeos.id" "$d/isotree/funeos.id" &&
+            mkiso "$c" "$x" "$d/rootfs.new" "$u/iso" "$c/w/out/$b.upt" "$c/funeos.id" || missing "$c image not made"
+        run "$b funeos.id ${m%% *} line differs" "fw-$b: funeos.id differs from the rootfs: " "${nargs[@]}" verify
+        run "$b info, funeos.id ${m%% *} line differs" "funeos.id differs from its rootfs: " "${nargs[@]}" info "$c/w/out/$b.upt"
+        sudo -n rm -rf "${c:?}"
+    done
+
     c=$k/$b-con
     place "$b" "$c" || missing "$c not placed"
     sudo -n cp -a "$d/stage" "$c/stage" && sudo -n install -m 775 -o 0 -g 0 "$d/gen/usr/bin/funeos-fbmsg" "$c/stage/usr/bin/funeos-con" &&
@@ -321,6 +333,47 @@ builtcases() {
         echo 7 > "$nd/gen/etc/funeos/seq" && echo "./usr/bin/funeos-con f 775 build" >> "$nd/$b.overlay" &&
         squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
     run "$b release image with funeos-con" "fw-$b: release image (seq 7) packs usr/bin/funeos-con" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-version
+    place "$b" "$c" || missing "$c not placed"
+    sudo -n cp -a "$d/stage" "$c/stage" && echo v0.0.0-neg | sudo -n tee "$c/stage/etc/funeos/version" > /dev/null &&
+        echo v0.0.0-neg > "$nd/gen/etc/funeos/version" &&
+        squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b etc/funeos/version other than the binary's tag" "fw-$b: /etc/funeos/version is not the FUNEOS_VERSION" \
+        "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-tarrows
+    place "$b" "$c" || missing "$c not placed"
+    po=${FUNEOS_PLAYER_OUT:-$tree/player/out}/$b
+    mkdir -p "$c/po/$b" || missing "$c/po not made"
+    for f in "$po"/*; do
+        [[ ${f##*/} == datatable ]] || ln -s "$f" "$c/po/$b/" || missing "$c/po not made"
+    done
+    grep -vxF 'path secret scrob/auth*' "$po/datatable" > "$c/po/$b/datatable" && ! cmp -s "$po/datatable" "$c/po/$b/datatable" &&
+        sudo -n cp -a "$d/stage" "$c/stage" && sudo -n cp "$c/po/$b/datatable" "$c/stage/etc/funeos/datatable" &&
+        cp "$c/po/$b/datatable" "$nd/gen/etc/funeos/datatable" &&
+        squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b datatable without the scrobble login tar row" \
+        "fw-$b: etc/funeos/datatable has no tar row path secret scrob/auth*, so funeos-cardfw tars it" \
+        FUNEOS_PLAYER_OUT="$c/po" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-tags
+    place "$b" "$c" || missing "$c not placed"
+    po=${FUNEOS_PLAYER_OUT:-$tree/player/out}/$b
+    mkdir -p "$c/po/$b/mips" || missing "$c/po not made"
+    for f in "$po"/*; do
+        [[ ${f##*/} == mips ]] || ln -s "$f" "$c/po/$b/" || missing "$c/po not made"
+    done
+    for f in "$po"/mips/*; do
+        [[ ${f##*/} == funeos ]] || ln -s "$f" "$c/po/$b/mips/" || missing "$c/po not made"
+    done
+    cp "$po/mips/funeos" "$c/po/$b/mips/funeos" && printf '\nFUNEOS_VERSION neg-second\n' >> "$c/po/$b/mips/funeos" ||
+        missing "$c/po not made"
+    run "$b pack of a player with two version tags" "fw-$b: $c/po/$b/mips/funeos carries no single FUNEOS_VERSION tag" \
+        FUNEOS_PLAYER_OUT="$c/po" "${nargs[@]}" pack
     sudo -n rm -rf "${c:?}"
 
     c=$k/$b-marker

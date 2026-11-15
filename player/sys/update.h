@@ -6,10 +6,10 @@
 #include <vector>
 
 #include "../ui/tokens.h"
+#include "uptread.h"
 
 namespace fd {
 
-enum class UptCheck { Ok, Missing, Bad, Cancelled, Other };
 enum class UptSign { Unsigned, Signed, TestSigned, Older };
 
 struct UptStamp {

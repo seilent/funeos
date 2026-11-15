@@ -15,6 +15,7 @@ constexpr size_t kSigLen = 64;
 constexpr size_t kShaLen = 32;
 constexpr size_t kVersionMax = 64;
 constexpr size_t kFwStatementMax = 512;
+constexpr size_t kFwTrailerTail = 12;
 constexpr size_t kSvcIdMax = 12;
 constexpr size_t kSvcBoardsMax = 3;
 
@@ -58,6 +59,7 @@ struct FwStatement {
 };
 
 enum class FwCheck { Ok, Layout, Key, Board, Size, Older, Signature };
+enum class FwForm { None, Trailer, Damaged, Sidecar };
 
 bool parse_fw(const uint8_t* p, size_t n, FwStatement& st);
 FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size);
@@ -66,6 +68,8 @@ FwCheck check_seq(const FwStatement& st, uint32_t floor);
 const char* fw_reason(FwCheck c);
 std::string fw_problem(const uint8_t* p, size_t n, const char* board, uint64_t size, const uint8_t* sha,
                        FwStatement& st);
+FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, FwStatement& st, uint64_t& image_size,
+                FwForm& form, bool trailer = true);
 
 struct SvcStatement {
     uint8_t id[kIdLen] = {};

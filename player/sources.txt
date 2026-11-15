@@ -96,6 +96,8 @@ lib ui/linklib.cpp
 lib sys/uaclink.cpp
 lib sys/uevent.cpp
 lib sys/update.cpp
+lib sys/isoread.cpp
+lib sys/uptread.cpp
 lib sys/usb.cpp
 lib ui/accent.cpp
 lib ui/palette.cpp
@@ -269,6 +271,7 @@ tests tests/ptbench.cpp
 tests tests/bidi_test.cpp
 tests tests/shape_test.cpp
 tests tests/con_test.cpp
+tests tests/uptfuzz_test.cpp
 tests tests/light_test.cpp
 tests ui/gllower.cpp !gl
 tests tests/drm_test.cpp drm_presenter

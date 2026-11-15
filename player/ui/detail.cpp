@@ -180,7 +180,7 @@ void TrackRows::fill(int row, Row& out) const
     out.song = mode == Mode::Artist;
     out.lib_sub = !out.song;
     if (!out.song)
-        out.number = std::to_string(row + 1);
+        out.number = std::to_string(mode == Mode::Album && t.track_no ? t.track_no : row + 1);
     out.primary = s->str(t.title);
     if (mode == Mode::Album) {
         if (t.dur_ms > 0)

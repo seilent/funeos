@@ -266,6 +266,7 @@ public:
     size_t words_bytes() const;
     int lane_glyphs(int i) const { return has(i) ? (int)lanes_[(size_t)i].t.g.size() : 0; }
     uint32_t lane_glyph_cp(int i, int g) const;
+    int lane_cut(int i) const { return has(i) ? lanes_[(size_t)i].t.cut : 0; }
     Rect lane_glyph_box(int i, int g) const;
     int pieces_drawn(int i) const;
     void set_trim(bool on) { trim_ = on; }

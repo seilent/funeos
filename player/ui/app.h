@@ -1860,7 +1860,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep, WebPair,
-        WebForgetAll, WebDrop,
+        WebForgetAll, WebDrop, SvcSignOut,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -1970,6 +1970,7 @@ private:
     void svc_act_send(const std::string& id, const std::string& node, uint64_t key, uint8_t verb,
                       const std::string& title, int64_t now);
     void svc_logout_toast(SvcLogout r, const std::string& word, int64_t now);
+    void svc_sign_out(const std::string& id, int64_t now);
     bool svc_take_due() const;
     void svc_phone_take(int64_t now);
     void keys_tick(int64_t now);
@@ -4737,7 +4738,7 @@ private:
     SvcFav np_fav_;
     std::map<uint32_t, SvcFavWrite> fav_writes_;
     std::map<uint32_t, SvcActWrite> act_writes_;
-    std::string svc_target_, svc_take_;
+    std::string svc_target_, svc_take_, signout_card_;
     bool svc_take_phone_ = false;
     SvcRow svc_row_;
     int svc_item_ = -1;

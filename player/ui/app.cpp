@@ -5378,6 +5378,10 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
     }
     if (over_ == Over::Dialog && dialog_ == DialogKind::SvcRemove && !over_closing_ && !svc_view(svc_target_))
         close_overlay(now);
+    if (const SvcView* sv = svc_view(svc_target_);
+        over_ == Over::Dialog && dialog_ == DialogKind::SvcSignOut && !over_closing_ &&
+        (!sv || sv->signed_in != 1 || sv->logging_out))
+        close_overlay(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
 }
@@ -5577,6 +5581,12 @@ void App::svc_logout_toast(SvcLogout r, const std::string& word, int64_t now)
         toast_.show(now, kSignOutNotDone, word);
 }
 
+void App::svc_sign_out(const std::string& id, int64_t now)
+{
+    SvcLogout r = svc_send_ ? svc_send_->logout(id) : SvcLogout::Off;
+    svc_logout_toast(r, r == SvcLogout::Stopped ? "stopped" : r == SvcLogout::Refused ? "broken" : "clearing", now);
+}
+
 bool App::svc_gone(const std::string& id) const
 {
     const SvcView* v = svc_view(id);
@@ -5701,6 +5711,9 @@ void App::svc_tick(int64_t now)
     svc_fetch_tick(now);
     if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && prefs().streaming)
         svc_sheet_tick(now);
+    if (over_ == Over::Dialog && dialog_ == DialogKind::SvcSignOut && !over_closing_ &&
+        (svc_gone(svc_target_) || (sys_ ? sys_->card_id() : "") != signout_card_))
+        close_overlay(now);
     if (!prefs().streaming) {
         if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value || sheet_.svc_row) && !over_closing_) {
             cancel_touch();
@@ -6142,9 +6155,18 @@ void App::svc_sheet_pick(int i, int64_t now)
     const std::string verb = sheet_verbs_[(size_t)i];
     const std::string key = i < (int)svc_keys_.size() ? svc_keys_[(size_t)i] : "";
     if (key.empty() && verb == "sign out") {
-        SvcLogout r = svc_send_ ? svc_send_->logout(v->id) : SvcLogout::Off;
+        if (card_mounted() && (svc_dl_row(*v) || (v->download && !v->counted))) {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("svc_sheet_pick");
+            signout_card_ = sys_ ? sys_->card_id() : "";
+            apps_ask("sign out?", {"downloads on this card are removed"}, "sign out", "cancel", DialogKind::SvcSignOut,
+                     false, now);
+            return;
+        }
+        const std::string id = v->id;
         close_overlay(now);
-        svc_logout_toast(r, r == SvcLogout::Stopped ? "stopped" : r == SvcLogout::Refused ? "broken" : "clearing", now);
+        svc_sign_out(id, now);
         return;
     }
     if (key.empty() && (verb == "sign in" || verb == "sign in on phone" || verb == "clear data" ||
@@ -8719,6 +8741,7 @@ bool App::confirm_dialog() const
     case DialogKind::WebPair:
     case DialogKind::WebForgetAll:
     case DialogKind::WebDrop:
+    case DialogKind::SvcSignOut:
         return true;
     default:
         return false;
@@ -8863,6 +8886,12 @@ void App::dialog_accept(int64_t now)
         const SvcView* v = svc_view(svc_target_);
         if (item == "remove all" && v && prefs().streaming)
             svc_act_send(v->id, "downloads", 0, svcproto::val::VERB::remove, v->name, now);
+        return;
+    }
+    if (dialog_ == DialogKind::SvcSignOut) {
+        const SvcView* v = svc_view(svc_target_);
+        if (item == "sign out" && v && prefs().streaming && v->signed_in == 1 && !v->logging_out)
+            svc_sign_out(v->id, now);
         return;
     }
     if (item == "screen off") {

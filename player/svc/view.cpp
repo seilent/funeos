@@ -492,6 +492,7 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
         v.removing = i.removing;
         v.logging_out = i.logging_out;
         v.prefs_bad = i.refused && i.why == "prefs" && !i.clearing;
+        v.counted = i.counted;
         v.online = svc.link_up();
         v.pivots = sh.pivots;
         v.settings = sh.settings;

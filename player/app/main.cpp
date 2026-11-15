@@ -9634,6 +9634,15 @@ int main(int argc, char** argv)
         engine->set_prep_cut(on);
     };
     prep_cut();
+    auto stretch_start = [&] {
+        if (!engine)
+            return;
+        bool on = access((dev_dir + "/stretchstart").c_str(), F_OK) == 0;
+        if (on)
+            log_info("funeos: decode start state scaled by the speed (dev/stretchstart)\n");
+        engine->set_stretch_start(on);
+    };
+    stretch_start();
     Player player(engine.get());
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
     if (host_vol) {
@@ -10717,6 +10726,7 @@ int main(int argc, char** argv)
                         rate_drop();
                         full_gen();
                         prep_cut();
+                        stretch_start();
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);

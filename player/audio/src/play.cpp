@@ -86,7 +86,7 @@ void usage()
 {
     fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--correction FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
                     "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
-                    "       [--period N] [--periods C] [--at PCT] [--skip S]\n");
+                    "       [--period N] [--periods C] [--at PCT] [--skip S] [--speed PCT]\n");
 }
 
 }
@@ -102,6 +102,7 @@ int main(int argc, char** argv)
     const char* jack = extcon_jack ? fd::board::kJackExtcon : fd::board::kJackSwitch;
     double seconds = 0;
     double at_pct = -1, skip_s = 0;
+    uint32_t speed = kStretchUnity;
     uint32_t crossfade = 0;
     SinkRequest req;
     bool params = false;
@@ -125,7 +126,13 @@ int main(int argc, char** argv)
             at_pct = atof(argv[++i]);
         else if (!strcmp(argv[i], "--skip") && i + 1 < argc)
             skip_s = atof(argv[++i]);
-        else if (!strcmp(argv[i], "--state") && i + 1 < argc)
+        else if (!strcmp(argv[i], "--speed") && i + 1 < argc) {
+            speed = uint32_t(atoi(argv[++i]));
+            if (speed < kStretchMin || speed > kStretchMax) {
+                usage();
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "--state") && i + 1 < argc)
             statedir = argv[++i];
         else if (!strcmp(argv[i], "--jack") && i + 1 < argc)
             jack = argv[++i];
@@ -265,6 +272,7 @@ int main(int argc, char** argv)
     double t0 = now_sec();
     PlayQueue queue(seed);
     Session session(&eng, &queue);
+    session.set_speed([speed](uint32_t) { return speed; });
     uint64_t at_frame = 0;
     uint32_t at_rate = 0;
     if (at_pct >= 0 && !files.empty()) {
@@ -331,6 +339,8 @@ int main(int argc, char** argv)
             case EngineEvent::Started:
                 cur_rate = ev.fmt.rate;
                 printf("track %u %s at %.3f s\n", queue.current_slot(), path_of(ev.track).c_str(), now_sec() - t0);
+                if (speed != kStretchUnity)
+                    printf("applied speed %u\n", ev.speed);
                 if (seek_t >= 0) {
                     printf("seek %.0f ms to first frame\n", (now_sec() - seek_t) * 1000);
                     seek_t = -1;

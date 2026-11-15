@@ -119,7 +119,7 @@ struct RingRow {
 
 class DetailPage {
 public:
-    enum class Act { None, Back, Open, Play, Add, Shuffle, Jump };
+    enum class Act { None, Back, Open, Play, Add, Shuffle, Jump, PlayAlbum };
 
     DetailPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     virtual ~DetailPage() = default;
@@ -425,7 +425,7 @@ private:
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void block_rings(Canvas& c, int dy, bool focused);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, fx frame,
-                        fx ring_a, uint32_t hidden);
+                        fx ring_a, uint32_t hidden, fx ring_lit);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
     void pivot_band(int64_t now);

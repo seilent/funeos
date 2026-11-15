@@ -234,13 +234,15 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     Rect art{0, top, side, top + side};
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(cell.album, side, &list_, now, rank, &cover);
-    fx frame = list_.press_frame(row, 0, now), ring_a = list_.press_ring(row, 0, now);
+    bool lit = row == list_.ring_row();
+    fx frame = lit ? 0 : list_.press_frame(row, 0, now), ring_a = lit ? 0 : list_.press_ring(row, 0, now);
     if (cell.album != hidden_ && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, frame,
                                                 role::boxCaptionLib, tok::boxLines >> kFxBits, ring_a))
         retry_ = true;
     int ring = px(tok::albcolRing);
     if (cell.album != hidden_)
-        draw_ring(c, "play", side - px(tok::albcolRingInset), top + px(tok::albcolRingDrop), ring, focused);
+        draw_ring(c, "play", side - px(tok::albcolRingInset), top + px(tok::albcolRingDrop), ring, focused,
+                  lit ? list_.press_look(row, 0, now) : 0);
     if (!snap_ || cell.album >= snap_->albums())
         return;
     int tx = side + px(tok::albcolTextGap), right = px(canvas_w() - tok::edge);
@@ -340,7 +342,10 @@ DetailPage::Act AlbumColPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= list_.top();
         if (touch_list_) {
-            int row;
+            int row, ring = std_px(tok::albcolRing);
+            list_.ring_x = std_px(tok::tileL) - std_px(tok::albcolRingInset);
+            list_.ring_y = std_px(tok::albcolRingDrop);
+            list_.ring_r = ring / 2 + std_px((tok::rowPlayRing - tok::rowRing) / 2);
             list_touch(e, now, row);
         }
         return Act::None;
@@ -362,6 +367,10 @@ DetailPage::Act AlbumColPage::event(const Event& e, int64_t now)
             if (row < 0)
                 return Act::None;
             list_.set_focus(row, 0, now, false);
+            if (row == list_.ring_row() && !list_.slot(row).cells[0].letter && album_at(row) != kNone) {
+                target_ = album_at(row);
+                return Act::PlayAlbum;
+            }
             return activate(row);
         }
         if (touch_tap(touch_x_, touch_y_, e.x, e.y) && header_hit(touch_x_, touch_y_))

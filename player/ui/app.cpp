@@ -5950,6 +5950,7 @@ void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now)
     switch (a) {
     case DetailPage::Act::None:
     case DetailPage::Act::Jump:
+    case DetailPage::Act::PlayAlbum:
         return;
     case DetailPage::Act::Back:
         pop_page(now);
@@ -8028,6 +8029,17 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         if (artist_.all_tracks(tracks) && lib && artist_.artist() < lib->artists())
             add_tracks(tracks, false, lib->str(lib->artist(artist_.artist()).name), now);
         return;
+    case DetailPage::Act::PlayAlbum: {
+        SheetTarget t;
+        if (!player_ || !library_sheet(Kind::Album, pg.target(), t))
+            return;
+        play_open({std::move(t.tracks), 0, false, true}, [this](bool ok, int64_t at) {
+            if (!ok)
+                log_info("funeos: nothing to play\n");
+            poll_player(at);
+        }, now);
+        return;
+    }
     }
 }
 

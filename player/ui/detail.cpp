@@ -588,7 +588,7 @@ Rect ArtistPage::content_rect() const
 }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
-                                fx frame, fx ring_a, uint32_t hidden)
+                                fx frame, fx ring_a, uint32_t hidden, fx ring_lit)
 {
     Scope scope(Fit::Std, "artist.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x);
@@ -602,7 +602,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     int ring = px(tok::detailRing);
     if (album != hidden || hidden_ring_)
         draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
-                  ring, focused);
+                  ring, focused, ring_lit);
     TextStyle ts = kept_text(role::detailTitle).style();
     int tx = px(tok::detailTextX + kArtist.list_x), right = px(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (right - tx) * 64,
@@ -648,8 +648,10 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
     for (int r = first; r <= last; r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         if (pivot_ == 0) {
+            bool ring = r == p.ring_row();
             draw_album_row(c, albums_.albums[r], top, r, now, focus_shown && r == p.focus_row(),
-                           down ? last - r : r - first, p.press_frame(r, 0, now), p.press_ring(r, 0, now), hidden_);
+                           down ? last - r : r - first, ring ? 0 : p.press_frame(r, 0, now),
+                           ring ? 0 : p.press_ring(r, 0, now), hidden_, ring ? p.press_look(r, 0, now) : 0);
         } else {
             Row& row = p.slot(r);
             fx a = rings_.on ? tok::type_listPrimary_alphaDim
@@ -1014,7 +1016,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             rings_.press[rings_.ring].down(now);
             dirty_ = true;
         } else if (touch_list_) {
-            int row;
+            int row, ring = std_px(tok::detailRing);
+            panes_[0].ring_x = std_px(tok::hubEdge) + std_px(tok::tileL) - std_px(tok::detailRingInset) - ring / 2;
+            panes_[0].ring_y = std_px(tok::detailRingInset) + ring / 2;
+            panes_[0].ring_r = ring / 2 + std_px((tok::rowPlayRing - tok::rowRing) / 2);
             list_touch(e, now, row);
             if (p.pressed() && rings_.on) {
                 rings_.on = false;
@@ -1045,6 +1050,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             touch_list_ = false;
             int row;
             list_touch(e, now, row);
+            if (row >= 0 && pivot_ == 0 && row == p.ring_row()) {
+                target_ = albums_.albums[row];
+                return Act::PlayAlbum;
+            }
             return row >= 0 ? activate() : Act::None;
         }
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y))

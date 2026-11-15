@@ -173,6 +173,7 @@ Touch, on every device:
 | Swipe up on the lock screen | Unlock, past halfway or with a flick |
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library and open now playing |
+| Play ring on an album (artist page, album column page) | Play the album and open now playing |
 | Heart on now playing | Add or remove the favorite |
 | Cover on now playing | Volume overlay |
 | Long press on a row or tile | Menu: play next, add to now playing, add to playlist, pin to Quickplay; on songs track info, go to album, delete. On a Quickplay tile: pin or unpin, play next, add to now playing |

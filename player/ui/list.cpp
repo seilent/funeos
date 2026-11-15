@@ -305,6 +305,10 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
     down_col_ = col;
     const Row& hit = slot(r);
     ring_down_ = hit.collection && hit.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
+    if (ring_r > 0) {
+        int64_t dx = px(x) - ring_x, dy = px(y) - px64((pos64)top_ + (pos64)r * pitch_ - scroll_.pos()) - ring_y;
+        ring_down_ = ring_down_ || dx * dx + dy * dy <= (int64_t)ring_r * ring_r;
+    }
     int wr = row_, wc = col_;
     set_focus(r, col, now, true);
     was_row_ = wr;

@@ -187,6 +187,7 @@ public:
     bool pressed() const { return down_; }
     int pressed_row() const { return down_ && !drag_ ? down_row_ : -1; }
     bool ring_down() const { return ring_down_; }
+    int ring_row() const { return ring_down_ ? down_row_ : -1; }
     int pressed_col() const { return down_col_; }
     void cancel()
     {
@@ -199,6 +200,7 @@ public:
     }
 
     bool press_rows = false, first_docks = false;
+    int ring_x = 0, ring_y = 0, ring_r = 0;
     fx press_draw(int row, int col, int64_t now)
     {
         fx l = press_.look(item(row, col), now);
@@ -212,6 +214,7 @@ public:
         return press_.ring(item(row, col), now) > 0 ? std::max<fx>(1, l) : 0;
     }
     fx press_ring(int row, int col, int64_t now) const { return press_.ring(item(row, col), now); }
+    fx press_look(int row, int col, int64_t now) { return press_.look(item(row, col), now); }
     bool press_stale(int64_t now) const;
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void hold_presses(int64_t now)

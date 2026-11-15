@@ -19,6 +19,7 @@ struct SetSpec {
     const char* law_key = nullptr;
     const char* law_value = nullptr;
     std::vector<const char*> covered;
+    bool wrap = false;
 };
 
 struct SetRead {

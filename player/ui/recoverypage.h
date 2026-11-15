@@ -15,7 +15,7 @@ namespace fd {
 
 class RecoveryPage {
 public:
-    enum class Act : uint8_t { None, Funeos, Android, Fastboot, PowerOff, Blockie, Wipe, Install, Skip, Row };
+    enum class Act : uint8_t { None, Funeos, Android, Fastboot, PowerOff, Blockie, Wipe, Install, Skip, Row, Pick, Back };
     struct Row {
         const char* id;
         std::string title;
@@ -33,6 +33,14 @@ public:
     void set_row(int row, const std::string& value, std::vector<std::string> asks);
     void redraw() { dirty_ = true; }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
+    void menu(const std::string& title, const std::string& line, const std::vector<Row>& rows, int focus);
+    void open_values(const std::string& title, const std::vector<std::string>& items, int mark, bool wrap, int64_t now);
+    void open_list(const std::string& title, const std::vector<std::string>& items, int focus, int64_t now);
+    int picked() const { return picked_; }
+    bool sheet_open() const { return over_ && !closing_ && over_kind_ == Over::Values; }
+    bool list_open() const { return (over_ && !closing_ && over_kind_ == Over::List) || list_next_; }
+    bool list_waiting() const { return list_next_; }
+    void dismiss(int64_t now) { close(now); }
     void working(const std::string& line);
     void status_page(const std::string& title, const std::string& line,
                      const std::vector<std::pair<std::string, std::string>>& rows);
@@ -59,6 +67,7 @@ public:
 
 private:
     enum class Form : uint8_t { Menu, Working };
+    enum class Over : uint8_t { Ask, List, Values };
 
     void close(int64_t now);
     void open_ask(int row, int at, int64_t now);
@@ -80,7 +89,12 @@ private:
     std::vector<std::pair<std::string, std::string>> info_;
     std::vector<std::string> items_;
     std::vector<Row> rows_;
-    int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1, ask_row_ = 0, ask_at_ = 0, ask_lead_ = 0;
+    int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1, ask_row_ = 0, ask_at_ = 0, ask_lead_ = 0, picked_ = -1;
+    Over over_kind_ = Over::Ask;
+    bool list_next_ = false;
+    std::string next_title_;
+    std::vector<std::string> next_items_;
+    int next_focus_ = 0;
     bool ask_next_ = false;
     Tween mix_;
     Menu menu_;

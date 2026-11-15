@@ -10,6 +10,7 @@
 #include "../gfx/font.h"
 #include "../ui/recoverypage.h"
 #include "../ui/rescuerows.h"
+#include "../ui/rescueset.h"
 #include "rescuerun.h"
 
 namespace fd {
@@ -21,6 +22,8 @@ constexpr int64_t kImageBudgetMs = 5000;
 constexpr int64_t kCardPollMs = 2000;
 constexpr const char* kSettingsBack = "unknown settings go back to defaults";
 constexpr const char* kImageTest = "installs only if it has a recovery menu";
+constexpr const char* kDataRepair = "funeOS data is being repaired, reboot to finish";
+constexpr const char* kSettingsLine = "applied at the next start\nmax volume only goes lower here";
 
 using RescueClock = int64_t (*)();
 using RescueIoctl = int (*)(int fd, unsigned long req, void* arg);
@@ -60,6 +63,12 @@ struct ImageRow {
 };
 
 std::string rescue_line(const RescueArgs& a);
+std::string rescue_key_hint();
+std::string rescue_top_line(const RescueArgs& a, bool start, bool held);
+std::string backup_name(const std::string& file);
+int rescue_sheet(const SetSpec& s, int cur, std::vector<std::string>& items, std::vector<int>& vals);
+bool rescue_toast(const std::string& id, const std::string& title, const VerbDone& d, std::string& line,
+                  std::string& sub);
 std::string verb_line(const std::string& out);
 std::string usb_debug_value(const std::string& settings, bool marker);
 RescueCard read_card(const RescueEnv& e);
@@ -115,7 +124,7 @@ public:
     void quit();
 
 private:
-    enum class Job : uint8_t { None, Resolve, Check, KSig, Statements, FlashK, KeepRoot, Flash, Write, RestoreK, Read };
+    enum class Job : uint8_t { None, Resolve, Check, KSig, Statements, FlashK, KeepRoot, Flash, Write, RestoreK, Read, Set };
 
     void refresh();
     void show(RescuePage p, int focus = 0);
@@ -125,6 +134,8 @@ private:
     void working(int64_t now);
     void done_verb(const VerbDone& d, int64_t now);
     void firmware(int64_t now);
+    void power_hold(int64_t now);
+    int row_index(RescuePage p, const std::string& id) const;
     void firmware_shown(int64_t now);
     void next_statement(int64_t now);
     void check_read(const VerbDone& d);
@@ -145,10 +156,14 @@ private:
     RescuePage at_ = RescuePage::Top;
     Job job_ = Job::None;
     std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, pend_line_, pend_sub_, toasted_;
+    std::string verb_id_, sheet_key_, set_key_, set_value_;
+    std::vector<int> sheet_vals_;
+    std::vector<std::pair<std::string, SetRead>> sets_;
+    bool power_open_ = false;
     std::vector<ImageRow> imgs_;
     std::vector<std::string> cand_, backups_, paths_;
     bool capped_ = false, timed_ = false, update_upt_ = false, dark_ = false, card_was_ = false, card_new_ = false;
-    int exit_ = -1, list_at_ = 0, not_listed_ = 0, next_cand_ = 0;
+    int exit_ = -1, list_at_ = 0, not_listed_ = 0, next_cand_ = 0, verb_focus_ = 0;
     int64_t beat_at_ = -1, input_at_ = 0, poll_at_ = 0, shown_at_ = -1, toast_at_ = -1;
 };
 

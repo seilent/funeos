@@ -4,8 +4,8 @@ A music player firmware for the TempoTec V1 and the HiBy R1, in place of the sto
 
 USB debugging (adb) is off on release images: Settings > connect > usb debugging.
 
-Recovery on the V1 and R1: backup and restore to the card, settings and factory reset, USB storage, a log copy and
-firmware flashing from the card. Power menu > recovery.
+Recovery on the V1 and R1: start safe, brightness, screen off and max volume, backup and restore to the card,
+settings and factory reset, USB storage, a log copy and firmware flashing from the card. Power menu > recovery.
 Or hold Play while it boots.
 
 Initially developed with the AP80 in mind, but I bought a TempoTec V1 and it's simply the better device. AP80 images

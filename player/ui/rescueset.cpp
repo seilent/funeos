@@ -17,6 +17,7 @@ const std::vector<SetSpec>& rescueset_specs()
                      (int)(tok::settings_brightnessDefault >> kFxBits), SetRule::Any, SetWords::Percent});
         v.push_back({"screenOffSeconds", "screen off after", tok::settings_screenOffSteps,
                      (int)(tok::settings_screenOffDefault >> kFxBits), SetRule::Any, SetWords::Minutes});
+        v.back().wrap = true;
         SetSpec m{"maxVolume", "max volume", tok::settings_maxVolumeSteps,
                   (int)(tok::settings_maxVolumeDefault >> kFxBits), SetRule::Lower, SetWords::Number};
         if (board::kVolumeCurve) {

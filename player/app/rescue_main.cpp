@@ -190,21 +190,27 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     v.images = 3;
     v.k = RescueK::Flash;
     v.k_version = "v0.5.0";
+    for (const SetSpec& sp : rescueset_specs())
+        v.set_values.push_back({sp.key, rescueset_word(sp, sp.def)});
     std::string form = name, line;
     size_t dash = name.find('-');
     std::string head = name.substr(0, dash), tail = dash == std::string::npos ? "" : name.substr(dash + 1);
     const RescueRow* ask = head == "confirm" ? rescue_row(tail.c_str()) : nullptr;
-    if (head == "confirm" && !ask) {
+    const SetSpec* sheet = head == "sheet" ? rescueset_spec(tail) : nullptr;
+    if ((head == "confirm" && !ask) || (head == "sheet" && !sheet)) {
         fprintf(stderr, "funeos-rescue: shot %s names no row\n", name.c_str());
         return 2;
     }
     if (ask)
-        head = ask->page == RescuePage::Data      ? "data"
-               : ask->page == RescuePage::Reset   ? "reset"
+        head = ask->page == RescuePage::Data       ? "data"
+               : ask->page == RescuePage::Settings ? "settings"
+               : ask->page == RescuePage::Reset    ? "reset"
                : ask->page == RescuePage::Usb     ? "usb"
                : ask->page == RescuePage::Backups ? "backups"
                                                   : "top";
-    RescuePage at = head == "power"      ? RescuePage::Power
+    if (sheet)
+        head = "settings";
+    RescuePage at = head == "settings"   ? RescuePage::Settings
                     : head == "data"     ? RescuePage::Data
                     : head == "reset"    ? RescuePage::Reset
                     : head == "usb"      ? RescuePage::Usb
@@ -215,7 +221,9 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                                          : RescuePage::Top;
     RescueArgs a;
     if (head == "top")
-        a.entry = tail.empty() ? "menu" : tail;
+        a.entry = tail.empty() || tail == "nostart" ? "key" : tail;
+    if (tail == "nostart")
+        v.start = false;
     if (tail == "gate")
         a.why = "v1.upt does not check";
     if (tail == "keepold")
@@ -251,10 +259,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             }
             line = "2 not listed";
         } else {
-            for (const char* n : {"v1-20261114-101500", "v1-20261101-213000"}) {
+            for (const char* n : {"v1-20261114-101500.tar", "v1-20261101-213000.tar"}) {
                 RecoveryPage::Row r = rescue_page_row(*rescue_row("restoretar"));
                 r.id = "backuptar";
-                r.title = n;
+                r.title = backup_name(n);
                 r.body = r.title;
                 items.push_back(r);
             }
@@ -265,17 +273,26 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     } else {
         rows = rescue_rows(at, v);
         if (at == RescuePage::Top)
-            line = rescue_line(a);
+            line = rescue_top_line(a, v.start, false);
         if (at == RescuePage::Storage)
-            line = "usb storage on";
+            line = "usb storage on. eject the card on the computer, then stop";
+        if (at == RescuePage::Settings)
+            line = kSettingsLine;
+        if (at == RescuePage::Data && v.kept_two)
+            line = "a restore or reset was cut off. two copies are kept";
         if (tail == "nocard")
             line = card_line({"ro", "card has errors, START FUNEOS repairs it"});
         if (tail == "nodata")
-            line = "data not mounted";
+            line = "internal storage not ready";
         if (at == RescuePage::Firmware && v.k == RescueK::Stock)
             line = "no K for v1";
     }
-    page.menu(line, rows, 0);
+    int focus = 0;
+    if (at == RescuePage::Top && (tail == "crash" || tail == "gate"))
+        for (int i = 0; i < (int)rows.size(); i++)
+            if (strcmp(rows[(size_t)i].id, "safe") == 0)
+                focus = i;
+    page.menu(rescue_page_header(at), line, rows, focus);
     if (tail == "confirm" || ask) {
         std::string want = ask && std::string(ask->id) == "restoretar" ? "backuptar" : ask ? ask->id : "";
         for (int i = 0; i < (int)rows.size(); i++)
@@ -287,7 +304,23 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         page.status_page("recovery", tail == "still" ? "still working 12 s" : "working",
                          {{"backup to card", "funeos/eq/custom.ini"}});
     } else if (head == "toast") {
-        page.toast("backup to card done", "v1-20261114-101500.tar", 0);
+        VerbDone d;
+        d.rc = tail == "fail" ? 1 : 0;
+        d.out = tail == "fail" ? "datafw: data dir busy\n"
+                               : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
+        std::string l, sub;
+        rescue_toast("backup", "backup to card", d, l, sub);
+        page.toast(l, sub, 0);
+    } else if (head == "powerdialog") {
+        page.open_list("power", {"screen off", "power off", "reboot"}, 0, 0);
+    } else if (sheet) {
+        for (int i = 0; i < (int)rows.size(); i++)
+            if (rows[(size_t)i].id == std::string(sheet->key))
+                page.menu(rescue_page_header(at), line, rows, i);
+        std::vector<std::string> items;
+        std::vector<int> vals;
+        int mark = rescue_sheet(*sheet, sheet->def, items, vals);
+        page.open_values(sheet->title, items, mark, sheet->wrap, 0);
     }
     for (int t = 0;; t = std::min(t + 16, 500)) {
         if (page.animating(t) || t >= 500) {

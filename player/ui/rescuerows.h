@@ -8,12 +8,13 @@
 
 namespace fd {
 
-enum class RescuePage : uint8_t { Top, Power, Data, Reset, Usb, Firmware, Images, Backups, Storage, None };
-enum class RescueKind : uint8_t { Exit, Read, Write, Page, Back, More, Boot };
+enum class RescuePage : uint8_t { Top, Settings, Data, Reset, Usb, Firmware, Images, Backups, Storage, None };
+enum class RescueKind : uint8_t { Exit, Read, Write, Page, Back, More, Boot, Set };
 enum class RescueShow : uint8_t {
     Always,
     Never,
     Start,
+    NoStart,
     Card,
     CardRw,
     Data,
@@ -21,7 +22,6 @@ enum class RescueShow : uint8_t {
     Restore,
     KeepOld,
     Factory,
-    UsbDebug,
     FlashK,
     RestoreK,
     Stock,
@@ -61,8 +61,11 @@ struct RescueView {
     int backups = 0, images = -1;
     RescueK k = RescueK::None;
     std::string k_version;
+    std::vector<std::pair<std::string, std::string>> set_values;
 };
 
+const char* rescue_page_name(RescuePage p);
+const char* rescue_page_header(RescuePage p);
 uint8_t rescue_board();
 const std::vector<RescueRow>& rescue_table();
 const RescueRow* rescue_row(const char* id);
@@ -73,6 +76,7 @@ std::vector<std::string> rescue_argv(const RescueRow& r, const std::vector<std::
 int rescue_fit();
 int rescue_per_list();
 int rescue_list_pages(int items);
+std::string rescue_list_line(int items, int at);
 std::vector<RecoveryPage::Row> rescue_list(const std::vector<RecoveryPage::Row>& items, int at);
 std::vector<RecoveryPage::Row> recovery_rows(int confirm_row);
 

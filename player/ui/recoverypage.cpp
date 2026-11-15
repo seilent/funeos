@@ -28,6 +28,52 @@ void RecoveryPage::menu(const std::string& line, int confirm_row)
     confirm_row_ = confirm_row;
 }
 
+void RecoveryPage::menu(const std::string& title, const std::string& line, const std::vector<Row>& rows, int focus)
+{
+    menu(line, rows, focus);
+    title_ = title;
+}
+
+void RecoveryPage::open_values(const std::string& title, const std::vector<std::string>& items, int mark, bool wrap,
+                               int64_t now)
+{
+    over_ = true;
+    closing_ = false;
+    over_at_ = now;
+    over_kind_ = Over::Values;
+    ask_next_ = false;
+    picked_ = -1;
+    items_ = items;
+    menu_.open(Menu::Sheet, title, items_, now);
+    menu_.set_frame(0, kPortraitH);
+    menu_.value(mark, mark, wrap, now);
+    down_ = false;
+    dirty_ = true;
+}
+
+void RecoveryPage::open_list(const std::string& title, const std::vector<std::string>& items, int focus, int64_t now)
+{
+    if (over_ && closing_) {
+        list_next_ = true;
+        next_title_ = title;
+        next_items_ = items;
+        next_focus_ = focus;
+        return;
+    }
+    list_next_ = false;
+    over_ = true;
+    closing_ = false;
+    over_at_ = now;
+    over_kind_ = Over::List;
+    ask_next_ = false;
+    picked_ = -1;
+    items_ = items;
+    menu_.open(Menu::Dialog, title, items_, now, false, -1, false, 0);
+    menu_.list().set_focus(focus, 0, now, false);
+    down_ = false;
+    dirty_ = true;
+}
+
 void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, int focus)
 {
     form_ = Form::Menu;
@@ -40,7 +86,7 @@ void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, i
     prev_focus_ = -1;
     mix_.set(kOne);
     over_ = false;
-    ask_next_ = false;
+    ask_next_ = list_next_ = false;
     dirty_ = true;
 }
 
@@ -59,7 +105,7 @@ void RecoveryPage::working(const std::string& line)
     line_ = line;
     title_ = "recovery";
     info_.clear();
-    over_ = false;
+    over_ = list_next_ = false;
     toast_.hide();
     dirty_ = true;
 }
@@ -106,6 +152,7 @@ bool RecoveryPage::body_fits(Fonts& f, const std::string& body)
 
 void RecoveryPage::open_ask(int row, int at, int64_t now)
 {
+    over_kind_ = Over::Ask;
     over_ = true;
     closing_ = false;
     over_at_ = now;
@@ -146,6 +193,8 @@ void RecoveryPage::settle(int64_t now)
     over_ = false;
     if (ask_next_)
         open_ask(ask_row_, ask_at_ + 1, now);
+    else if (list_next_)
+        open_list(next_title_, next_items_, next_focus_, now);
 }
 
 void RecoveryPage::toast(const std::string& line, const std::string& sub, int64_t now)
@@ -158,6 +207,7 @@ void RecoveryPage::toast(const std::string& line, const std::string& sub, int64_
 void RecoveryPage::close(int64_t now)
 {
     ask_next_ = false;
+    list_next_ = false;
     if (!over_ || closing_)
         return;
     closing_ = true;
@@ -165,7 +215,12 @@ void RecoveryPage::close(int64_t now)
     dirty_ = true;
 }
 
-int RecoveryPage::duration() const { return ms(closing_ ? tok::motion_dialogHide : tok::motion_dialog); }
+int RecoveryPage::duration() const
+{
+    if (over_kind_ == Over::Values)
+        return closing_ ? sheet_out_ms() : sheet_in_ms();
+    return ms(closing_ ? tok::motion_dialogHide : tok::motion_dialog);
+}
 
 bool RecoveryPage::moving(int64_t now) const { return over_ && now - over_at_ < duration(); }
 
@@ -212,6 +267,7 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
     bool up = e.kind == Ev::Prev || e.kind == Ev::VolUp || e.kind == Ev::KnobCcw;
     bool down = e.kind == Ev::Next || e.kind == Ev::VolDown || e.kind == Ev::KnobCw;
     bool select = e.kind == Ev::PowerTap || e.kind == Ev::KnobSelect;
+    bool back = e.kind == Ev::PlayDouble || e.kind == Ev::PowerDouble || e.kind == Ev::KnobDouble;
     if (e.kind == Ev::TouchDown) {
         down_ = true;
         down_x_ = e.x;
@@ -223,6 +279,29 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
     bool tap = e.kind == Ev::TouchUp && down_ && touch_tap(down_x_, down_y_, e.x, e.y);
     if (e.kind == Ev::TouchUp)
         down_ = false;
+    if ((!over_ || over_kind_ == Over::Values) && tap && down_y_ < tok::headerBand)
+        back = true;
+    if (over_ && back) {
+        close(now);
+        return Act::None;
+    }
+    if (!over_ && back)
+        return Act::Back;
+    if (over_ && over_kind_ != Over::Ask) {
+        if (up || down) {
+            if (menu_.step(up ? -1 : 1, now))
+                dirty_ = true;
+            return Act::None;
+        }
+        int item = select ? menu_.focus() : tap ? menu_.hit(down_y_) : -1;
+        if (tap && item < 0 && !menu_.title_hit(down_x_, down_y_))
+            close(now);
+        if (item < 0)
+            return Act::None;
+        picked_ = item;
+        close(now);
+        return Act::Pick;
+    }
     if (over_) {
         if (up || down) {
             if (menu_.step(up ? -1 : 1, now))
@@ -293,7 +372,16 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     if (!line_.empty()) {
         TextStyle ts = role::listCount.style();
         fx right = canvas_w() - tok::hubEdge;
-        std::vector<std::string> ls = wrap_lines(fonts_, ts, line_, to64(right) - to64(tok::hubEdge), 2);
+        size_t nl = line_.find('\n');
+        std::vector<std::string> ls;
+        if (nl == std::string::npos)
+            ls = wrap_lines(fonts_, ts, line_, to64(right) - to64(tok::hubEdge), 2);
+        else
+            for (const std::string& part : {line_.substr(0, nl), line_.substr(nl + 1)}) {
+                std::vector<std::string> one = wrap_lines(fonts_, ts, part, to64(right) - to64(tok::hubEdge), 1);
+                if (!one.empty())
+                    ls.push_back(one[0]);
+            }
         int pitch = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
         c.set_clip({0, 0, px(right), kPortraitH});
         for (size_t i = 0; i < ls.size(); i++)
@@ -330,6 +418,19 @@ void RecoveryPage::frame(int64_t now, Presenter& p)
         lc.set_clip(kScreen);
         lc.fill(kScreen, tok::color_black);
         bounds_ = menu_.render(lc, fonts_, now);
+        if (over_kind_ == Over::Values) {
+            int64_t e = now - over_at_;
+            SheetLook l = closing_ ? sheet_out(e) : sheet_in(e);
+            int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h)));
+            scrim_shifted(page_.surface(), layer_.surface(), dst, tok::color_bg,
+                          alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)),
+                          {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(l.alpha), e < duration());
+            c.set_clip(kScreen);
+            toast_.draw(c, fonts_, now);
+            p.present(kScreen);
+            dirty_ = false;
+            return;
+        }
         fx t = progress(now - over_at_, duration());
         fx pop = curve(Curve::Pop, t);
         fx o = closing_ ? kOne - pop : pop;

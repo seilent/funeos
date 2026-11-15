@@ -634,7 +634,7 @@ src_take rescue_src
 rescue_src=("${took[@]}")
 src_set rescue_lib
 rescue_lib=("${took[@]}")
-rescue_cap=1527899
+rescue_cap=1933046
 if [[ $board == a105 ]] && ((lsmode == 0)); then
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \

@@ -2272,9 +2272,11 @@ private:
     void long_press(int64_t now);
     void seek_tick(int64_t now);
     void seek_hold(const Event& e, int64_t now);
+    void seek_start(int dir, int hb, int64_t at, int64_t now);
+    bool vol_glyph_hold(int dir, int64_t now);
     void seek_follow(int64_t now);
     void seek_edge(const PlayEdge& e);
-    void seek_end(bool final);
+    void seek_end(bool final, int64_t now);
     int64_t seek_wake() const;
     bool pressed_item() const;
     void take_touch(bool np = true);
@@ -4712,7 +4714,8 @@ private:
     KeySeek key_seek_;
     SeekEdge seek_edge_ = SeekEdge::None;
     Skip seek_skip_ = Skip::Refused;
-    bool seek_open_ = false;
+    static constexpr int kGlyphHoldBit = 16;
+    bool seek_open_ = false, seek_opened_ = false;
     uint32_t seek_track_ = kNone, seek_key_ = 0, seek_own_ = 0;
     int64_t seek_followed_ = -1, seek_follow_at_ = -1, seek_caught_at_ = -1, seek_ask_at_ = -1, seek_landed_ms_ = -1, seek_open_ms_ = -1;
     int seek_follows_ = 0, seek_runins_ = 0;

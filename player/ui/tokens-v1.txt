@@ -224,6 +224,10 @@ type.volTitle.size 21.4 u
 type.volTitle.style Regular style
 type.volTitle.case mixed case
 type.volTitle.alpha 1.0 alpha
+type.volSeek.size 20.6 u
+type.volSeek.style Bold style
+type.volSeek.case mixed case
+type.volSeek.alpha 1.0 alpha
 type.saverClock.size 50 u
 type.saverClock.style Light style
 type.saverClock.alpha 1.0 alpha
@@ -565,6 +569,7 @@ seekRampMs 48 ms
 seekStageMs 710 ms
 seekStepMaxMs 4000 ms
 seekRunInMs 2000 ms
+seekReadoutHold 960 ms
 statusHeight 12 u
 statusTop 10 u
 statusGap 8 u
@@ -674,6 +679,9 @@ vol.textY 290.8 u
 vol.textGap 16.45 u
 vol.textPitch 18.6 u
 vol.textClip 0.8 u
+vol.seekX 8.9 u
+vol.seekRight 9.9 u
+vol.seekDrop 3.1 u
 batteryLowPercent 10 pct
 qpEdge 33.7 u
 qpTile 74.1 u
@@ -1009,6 +1017,7 @@ motion.volumeTouchClose 70 ms
 motion.volumeTouchScrim 91 ms
 motion.volumeTouchScrimLead 20 ms
 motion.volumePressOff 100 ms
+motion.seekReadoutIn 214 ms
 motion.volumeTiltHold 200 ms
 motion.volumeTiltReturn 100 ms
 motion.volumeTiltTapLevel 0.83 ratio

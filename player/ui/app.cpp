@@ -3307,7 +3307,7 @@ constexpr int64_t kHudLaneCost = 7;
 constexpr int hud_cells(int shown, int rewritten) { return shown + rewritten * kHudCellDepth + 1; }
 
 static_assert(HudPut::kN <= 32 && VolumeHud::kParts <= HudPut::kN && AdjustHud::kAdjParts <= HudPut::kN &&
-                  hud_cells(5, 5) + hud_cells(1, 1) + 2 * hud_cells(2, 1) <= HudPut::kN &&
+                  hud_cells(5, 5) + 3 * hud_cells(2, 1) <= HudPut::kN &&
                   hud_cells(2, 2) + hud_cells(1, 1) <= HudPut::kN,
               "every part and lines cell fits HudPut and the 32 bit used mask");
 
@@ -3417,7 +3417,7 @@ HudLayout hud_vol_layout()
     const int numbers[] = {V::PNumber, V::PNumLo, V::PNumHi, V::PNumLo2, V::PNumHi2};
     for (int i : numbers)
         l.group[i] = 0;
-    l.group[V::PReadout] = 1;
+    l.group[V::PReadout] = l.group[V::PSeek] = 1;
     l.group[V::PArtist] = l.group[V::POldArtist] = 2;
     l.group[V::PTitle] = l.group[V::POldTitle] = 3;
     for (int i = 0; i < V::kParts; i++)
@@ -3427,10 +3427,11 @@ HudLayout hud_vol_layout()
     l.atlas[0] = hud_pack(w, h, V::kParts, none);
     int line = px(tok::canvasW - tok::edge) + px(tok::motion_volumeTextOutShift);
     const int gw[] = {room, kPortraitW, line, line};
-    const int gh[] = {hud_digits_h(role::volNumber), hud_digits_h(role::overlayNumber), hud_text_h(role::volArtist),
+    const int gh[] = {hud_digits_h(role::volNumber),
+                      std::max(hud_digits_h(role::overlayNumber), hud_digits_h(role::volSeek)), hud_text_h(role::volArtist),
                       hud_text_h(role::volTitle)};
     const bool glast[] = {false, false, true, true};
-    const int8_t count[] = {hud_cells(5, 5), hud_cells(1, 1), hud_cells(2, 1), hud_cells(2, 1)};
+    const int8_t count[] = {hud_cells(5, 5), hud_cells(2, 1), hud_cells(2, 1), hud_cells(2, 1)};
     return hud_lines(l, 4, gw, gh, glast, count);
 }
 
@@ -14444,16 +14445,35 @@ void App::select_edge(bool down, int64_t now)
 
 void App::seek_hold(const Event& e, int64_t now)
 {
+    seek_start(e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1, hold_bit(e.kind), e.ms, now);
+}
+
+bool App::vol_glyph_hold(int dir, int64_t now)
+{
+    if (!player_ || phone_track_ || in_stack(PageId::UsbDac) || player_->track() == kNone || player_->duration_ms() <= 0)
+        return hold_phone();
+    seek_start(dir, kGlyphHoldBit, now, now);
+    over_dirty_ = true;
+    return hold_phone() || (seek_holds_ & kGlyphHoldBit);
+}
+
+void App::seek_start(int dir, int hb, int64_t at, int64_t now)
+{
     if (hold_phone() || !player_ || player_->empty() || dac_held() || !card_queue_ok())
         return;
-    int dir = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
     if (ramp_.on()) {
-        ramp_.join(dir, e.ms);
+        ramp_.join(dir, at);
     } else {
         int64_t dur = player_->duration_ms();
         if (dir > 0 && dur <= 0)
             return;
-        ramp_.start(dir, e.ms, player_->position_ms(), dur);
+        bool open = hb != kGlyphHoldBit && phase_ == Phase::Np && page_settled() && !np_moving() && var_at_ < 0 &&
+                    (over_ == Over::None || over_ == Over::Volume) && !saver_.shown() && !lock_shown_ && !off_ &&
+                    !storage_;
+        seek_opened_ = open && over_ == Over::None;
+        if (open)
+            open_volume(now);
+        ramp_.start(dir, at, player_->position_ms(), dur);
         seek_edge_ = SeekEdge::None;
         seek_skip_ = Skip::Refused;
         seek_open_ = false;
@@ -14463,7 +14483,7 @@ void App::seek_hold(const Event& e, int64_t now)
         seek_follow_at_ = seek_caught_at_ = seek_ask_at_ = seek_landed_ms_ = seek_open_ms_ = -1;
         seek_follows_ = seek_runins_ = 0;
     }
-    seek_holds_ |= hold_bit(e.kind);
+    seek_holds_ |= hb;
     key_seek_.dir = dir;
     seek_tick(now);
 }
@@ -14474,12 +14494,13 @@ void App::seek_tick(int64_t now)
         return;
     if (hold_phone() || !player_ || seek_edge_ == SeekEdge::End ||
         (!ramp_.waiting() && player_->track() != seek_track_)) {
-        seek_end(false);
+        seek_end(false, now);
         return;
     }
-    if (!(holds_ & seek_holds_) && seek_holds_ && !ramp_.released()) {
-        seek_holds_ = 0;
-        ramp_.release(now);
+    if (int keys = seek_holds_ & ~kGlyphHoldBit; keys && !(holds_ & keys)) {
+        seek_holds_ &= ~keys;
+        if (!seek_holds_ && !ramp_.released())
+            ramp_.release(now);
     }
     if (seek_open_ && !player_->position_held()) {
         seek_open_ = false;
@@ -14493,15 +14514,15 @@ void App::seek_tick(int64_t now)
             seek_own_ = player_->key();
             seek_followed_ = player_->position_ms();
             if (player_->duration_ms() <= 0) {
-                seek_end(false);
+                seek_end(false, now);
                 return;
             }
             if (ramp_.land(now, player_->duration_ms())) {
-                seek_end(true);
+                seek_end(true, now);
                 return;
             }
         } else if (now >= ramp_.wait_end()) {
-            seek_end(false);
+            seek_end(false, now);
             return;
         } else {
             return;
@@ -14510,7 +14531,7 @@ void App::seek_tick(int64_t now)
     if (ramp_.final_due() >= 0) {
         if (now >= ramp_.final_due()) {
             ramp_.final_step();
-            seek_end(true);
+            seek_end(true, now);
         }
         return;
     }
@@ -14526,7 +14547,7 @@ void App::seek_tick(int64_t now)
             bool paused = !player_->playing();
             seek_skip_ = player_->next();
             if (seek_skip_ == Skip::Refused || paused) {
-                seek_end(false);
+                seek_end(false, now);
                 return;
             }
             seek_ask_at_ = now;
@@ -14537,7 +14558,13 @@ void App::seek_tick(int64_t now)
         key_seek_.pos = ramp_.target();
         key_seek_.dur = ramp_.dur();
         np_.key_seek_moved();
+        over_dirty_ = over_dirty_ || over_ == Over::Volume || mini_;
     }
+    if ((over_ == Over::Volume || mini_) && vol_.visible(now)) {
+        vol_.seek_show(ramp_.dir(), ramp_.target(), ramp_.dur(), now, seek_opened_);
+        vol_.key_hold((seek_holds_ & ~kGlyphHoldBit) != 0, now);
+    }
+    seek_opened_ = false;
     seek_follow(now);
 }
 
@@ -14565,7 +14592,7 @@ void App::seek_edge(const PlayEdge& e)
         seek_edge_ = SeekEdge::End;
 }
 
-void App::seek_end(bool final)
+void App::seek_end(bool final, int64_t now)
 {
     if (final && player_ && ramp_.target() != seek_followed_) {
         player_->seek_ms(ramp_.target());
@@ -14576,8 +14603,14 @@ void App::seek_end(bool final)
     ramp_.stop();
     key_seek_ = KeySeek();
     seek_edge_ = SeekEdge::None;
-    seek_open_ = false;
+    seek_open_ = seek_opened_ = false;
     np_.key_seek_moved();
+    vol_.key_hold(false, now);
+    if (final)
+        vol_.seek_final(now);
+    else
+        vol_.seek_drop(now);
+    over_dirty_ = over_dirty_ || over_ == Over::Volume || mini_;
 }
 
 int64_t App::seek_wake() const
@@ -16219,6 +16252,10 @@ void App::vol_touch(const Event& e, int64_t now)
         over_dirty_ = true;
         break;
     case VolumeHud::Act::Draw:
+        over_dirty_ = true;
+        break;
+    case VolumeHud::Act::SeekEnd:
+        end_hold(kGlyphHoldBit, now);
         over_dirty_ = true;
         break;
     case VolumeHud::Act::None:
@@ -19829,7 +19866,14 @@ void App::tick_at(int64_t now)
     }
     if (over_ == Over::Volume && player_ && vol_.playing() != (phone_track_ ? phone_view_.playing() : player_->playing()))
         over_dirty_ = true;
+    if (over_ == Over::Volume || mini_)
+        if (int d = vol_.hold_due(now); d && !vol_glyph_hold(d, now))
+            vol_.hold_refuse();
+    if ((seek_holds_ & kGlyphHoldBit) && !vol_.holding())
+        end_hold(kGlyphHoldBit, now);
     seek_tick(now);
+    if (player_ && vol_.lingering(now) && vol_.seek_count(player_->position_ms()))
+        over_dirty_ = true;
     if (over_ == Over::Keyboard && !off_ && kbd_.tick(now))
         over_dirty_ = true;
     search_tick(now);
@@ -20464,6 +20508,8 @@ int64_t App::wake_step() const
     } else if (vol_owed_ && player_ && !off_ && !vol_.visible(now_) && page_settled() && !animating(false)) {
         take(now_ + 1);
     }
+    if ((over_ == Over::Volume || mini_) && player_ && player_->playing() && vol_.lingering(now_))
+        take(now_ + 1000 - player_->position_ms() % 1000);
     if (over_ == Over::Keyboard) {
         take(kbd_.wake_at());
         take(toast_.wake_at(now_));

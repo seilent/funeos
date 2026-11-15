@@ -8533,6 +8533,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         end = at + num(1, 500);
     } else if (kind == "vol") {
         bool home = f.size() > 2 && f[2] == "home";
+        std::string hold = f.size() > 2 ? f[2] : "";
+        bool keyhold = hold == "holdkey" || hold == "holdlinger" || hold == "lingervol";
         int at = home ? 1000 : now_playing(kAlbumPivot, f.size() > 2 && f[2] == "next" ? 4 : 1) + 1000;
         if (f.size() > 2 && f[2] == "full")
             player.set_number(100, 0);
@@ -8548,14 +8550,29 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             Ev up = board::kCwLouder ? Ev::KnobCw : Ev::KnobCcw;
             for (int i = 0; i < 2; i++)
                 acts.push_back({at + 200 + i * 120, [&app, up](int t) { app.event({up, t}, t); }});
-        } else {
+        } else if (!keyhold) {
             knob(at + 200, 2);
+        }
+        if (keyhold) {
+            key(at + 200, Ev::NextHold);
+            end = at + 200;
+            if (hold != "holdkey") {
+                key(at + 1200, Ev::NextHoldEnd);
+                end = at + 1300;
+            }
+            if (hold == "lingervol") {
+                knob(at + 1600, 1);
+                end = at + 1600;
+            }
+        } else if (hold == "holdglyph") {
+            std_ev(at + 1200, Ev::TouchDown, tok::canvasW / 2 + tok::vol_skipX, tok::vol_ringY);
+            end = at + 1200;
         }
 #ifndef FD_ALSA
         if (f.size() > 2 && f[2] == "seek")
             acts.push_back({at + 200, [&app](int) { app.shot_vol_seek(3723000, 3723000); }});
 #endif
-        end = at + 200 + num(1, 0);
+        end = (keyhold || hold == "holdglyph" ? end : at + 200) + num(1, 0);
         if (f.size() > 2 && (f[2] == "next" || f[2] == "close")) {
             bool next = f[2] == "next";
             fx x = tok::canvasW / 2 + (next ? tok::vol_skipX : tok::vol_skipX / 2);

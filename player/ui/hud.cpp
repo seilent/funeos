@@ -160,10 +160,11 @@ template <class P, class D> void paint_part(P& p, Rect r, uint32_t ver, D draw)
 }
 
 constexpr int kPlateOrder[] = {VolumeHud::PGlowPrev, VolumeHud::PGlowRing,  VolumeHud::PGlowNext, VolumeHud::PGlowPlus,
-                               VolumeHud::PGlowMinus, VolumeHud::PDisc,     VolumeHud::PReadout,  VolumeHud::PPrev,
-                               VolumeHud::PNext,      VolumeHud::PRing,     VolumeHud::PPlay,     VolumeHud::PPause,
-                               VolumeHud::PPlus,      VolumeHud::PMinus,    VolumeHud::PLabel,    VolumeHud::PNumber};
-static_assert(std::size(kPlateOrder) == VolumeHud::kPlateParts, "every plate part draws once");
+                               VolumeHud::PGlowMinus, VolumeHud::PDisc,     VolumeHud::PReadout,  VolumeHud::PSeek,
+                               VolumeHud::PPrev,      VolumeHud::PNext,     VolumeHud::PRing,     VolumeHud::PPlay,
+                               VolumeHud::PPause,     VolumeHud::PPlus,     VolumeHud::PMinus,    VolumeHud::PLabel,
+                               VolumeHud::PNumber};
+static_assert(std::size(kPlateOrder) == VolumeHud::kPlateParts + 1, "every plate part and the seek readout draw once");
 
 }
 
@@ -183,17 +184,22 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
         at_rest_ = false;
         tilt_ = false;
         up_at_ = -1;
+        seek_in_ = seek_end_ = seek_out_ = num_cut_ = -1;
+        seek_dir_ = 0;
         artist_ = artist;
         title_ = title;
     } else {
         if (closing(now) || (fade_at_ >= 0 && now >= fade_at_))
             revive(now);
-        if (percent != percent_) {
+        if (percent != percent_ && !seek_dir_) {
             num_from_ = number_k(now);
             chg_at_ = now;
             num_shift_ = 0;
-            if (held_)
+            if (held_ && seek_in_ < 0)
                 held_at_ = now;
+            num_cut_ = -1;
+            if (seek_in_ >= 0 && seek_out_ < 0)
+                seek_out_ = now;
         }
         set_track(playing, artist, title, now);
     }
@@ -293,10 +299,27 @@ fx VolumeHud::number_k(int64_t now) const
     if (!shown_)
         return 0;
     int64_t t = held_ && held_at_ >= 0 ? std::min(now, held_at_) : now, h = number_at();
-    fx own = t < h ? kOne : kOne - curve(Curve::EaseIn, progress(t - h, ms(tok::motion_volumeNumberFade)));
+    int fade = ms(tok::motion_volumeNumberFade);
+    fx own = t < h ? kOne : kOne - curve(Curve::EaseIn, progress(t - h, fade));
+    if (num_cut_ >= 0)
+        own = std::min<fx>(own, kOne - curve(Curve::EaseIn, progress(now - num_cut_, fade)));
     if (chg_at_ >= 0 && num_from_ < kOne)
         own = std::min<fx>(own, num_from_ + progress(now - chg_at_, ms(tok::motion_volumeNumberBack)));
     return own;
+}
+
+fx VolumeHud::seek_k(int64_t now) const
+{
+    if (seek_in_ < 0)
+        return 0;
+    int in = ms(tok::motion_seekReadoutIn);
+    fx k = progress(now - seek_in_, in);
+    if (seek_out_ >= 0)
+        k = std::min<fx>(k, kOne - progress(now - seek_out_, in));
+    else if (seek_end_ >= 0 && now >= seek_end_ + ms(tok::seekReadoutHold))
+        k = std::min<fx>(k, kOne - curve(Curve::EaseIn, progress(now - seek_end_ - ms(tok::seekReadoutHold),
+                                                                  ms(tok::motion_volumeNumberFade))));
+    return k;
 }
 
 VolumeHud::Look VolumeHud::look(int64_t now) const
@@ -345,6 +368,7 @@ VolumeHud::Look VolumeHud::look(int64_t now) const
     l.exit_glow = exit_press_.lit(now);
     l.press = press_k(now);
     l.scrim = scrim_k(now);
+    l.seek = fx_mul(seek_k(now), r);
     return l;
 }
 
@@ -366,7 +390,10 @@ void VolumeHud::drop_touch()
 {
     if (tilt_ && up_at_ < 0)
         tilt_ = false;
-    held_ = seeking_ = false;
+    held_ = seeking_ = hold_touch_ = false;
+    glyph_ = None;
+    holding_ = 0;
+    glyph_at_ = -1;
     drag_ = Drag::Tap;
     if (own_) {
         own_ = false;
@@ -436,7 +463,6 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         if (fade_at_ >= 0 && now >= fade_at_)
             revive(now);
         own_ = held_ = true;
-        held_at_ = now;
         drop_ = seeking_ = false;
         fade_at_ = -1;
         drag_ = Drag::Tap;
@@ -445,6 +471,11 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         press_ = hit_ == Exit ? None : hit_;
         press_up_ = -1;
         press_end_ = Up::Held;
+        glyph_ = hit_ == Prev || hit_ == Next ? hit_ : None;
+        glyph_at_ = glyph_ != None ? now : -1;
+        held_at_ = glyph_ != None ? -1 : now;
+        holding_ = 0;
+        hold_touch_ = false;
         exit_lit_ = hit_ == Exit;
         if (exit_lit_)
             exit_press_.down(now);
@@ -461,8 +492,40 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
     }
     if (!own_)
         return Act::None;
+    if (e.kind == Ev::TouchMove && hold_touch_) {
+        if (tilt_)
+            tilt_at(e.x, e.y);
+        bool far = std::max(std::abs(e.x - drawn_tx_), std::abs(e.y - drawn_ty_)) >= fx_int(1);
+        plate_moved_ = tilt_ && far && corners_moved();
+        int g = glyph_hit(e.x, e.y), was = holding_, from = glyph_, lit = press_up_ < 0 ? press_ : None;
+        if (holding_ && g != (holding_ > 0 ? Next : Prev)) {
+            holding_ = 0;
+            press_up_ = now;
+            press_end_ = Up::Cancelled;
+        }
+        if (!holding_ && g != glyph_) {
+            glyph_ = g;
+            glyph_at_ = g != None ? now : -1;
+            if (g != None) {
+                press_ = g;
+                press_up_ = -1;
+                press_end_ = Up::Held;
+            }
+        }
+        if (was && !holding_)
+            return Act::SeekEnd;
+        return plate_moved_ || glyph_ != from || (press_up_ < 0 ? press_ : None) != lit ? Act::Draw : Act::None;
+    }
     if (e.kind == Ev::TouchMove) {
+        if (glyph_ != None && !touch_tap(x0_, y0_, e.x, e.y)) {
+            glyph_ = None;
+            glyph_at_ = -1;
+            held_at_ = now;
+        }
+        bool slid = seeking_;
         Act a = slide(e, percent, at);
+        if (seeking_ && !slid && !seek_dir_ && seek_in_ >= 0 && seek_out_ < 0)
+            seek_out_ = now;
         if (drag_ != Drag::Tap && (!tilt_ || up_at_ >= 0)) {
             tilt_ = true;
             up_at_ = -1;
@@ -484,6 +547,23 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
     }
     if (e.kind != Ev::TouchUp)
         return Act::None;
+    if (hold_touch_) {
+        bool was = holding_ != 0;
+        tilt_up(now, touch_tap(x0_, y0_, e.x, e.y));
+        hold_end(now);
+        if (press_ != None && press_up_ < 0) {
+            press_up_ = now;
+            press_end_ = Up::Cancelled;
+        }
+        own_ = held_ = hold_touch_ = false;
+        holding_ = 0;
+        glyph_ = None;
+        glyph_at_ = -1;
+        rest_from(now);
+        return was ? Act::SeekEnd : Act::Draw;
+    }
+    glyph_ = None;
+    glyph_at_ = -1;
     bool tap = drag_ == Drag::Tap && touch_tap(x0_, y0_, e.x, e.y);
     tilt_up(now, tap);
     hold_end(now);
@@ -520,6 +600,91 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         exit_press_.reset();
         hide(now);
         return Act::None;
+    }
+}
+
+int VolumeHud::glyph_hit(fx x, fx y) const
+{
+    int h = hit(x, y);
+    return h == Prev || h == Next ? h : None;
+}
+
+int VolumeHud::hold_due(int64_t now)
+{
+    if (!own_ || holding_ || glyph_ == None || glyph_at_ < 0 || drag_ != Drag::Tap ||
+        now < glyph_at_ + ms(tok::seekHoldMs))
+        return 0;
+    holding_ = glyph_ == Next ? 1 : -1;
+    hold_touch_ = true;
+    glyph_at_ = -1;
+    return holding_;
+}
+
+void VolumeHud::seek_text_set(int64_t pos)
+{
+    int64_t t = std::clamp<int64_t>(pos, 0, std::max<int64_t>(0, seek_dur_));
+    seek_left_ = seek_text(t, seek_dur_);
+    seek_right_ = "-" + seek_text(seek_dur_ - t, seek_dur_);
+}
+
+void VolumeHud::seek_show(int dir, int64_t pos, int64_t dur, int64_t now, bool opened)
+{
+    if (dir == seek_dir_ && pos == seek_pos_ && dur == seek_dur_)
+        return;
+    if (!seek_dir_) {
+        seek_in_ = now - (int64_t)seek_k(now) * ms(tok::motion_seekReadoutIn) / kOne;
+        if (opened)
+            num_cut_ = now - ms(tok::motion_volumeNumberFade);
+        else if (number_k(now) >= kOne && chg_at_ >= 0)
+            num_cut_ = now;
+        if (held_at_ >= 0) {
+            num_shift_ += now - held_at_;
+            held_at_ = -1;
+        }
+        seeking_ = false;
+    }
+    seek_dir_ = dir;
+    seek_end_ = seek_out_ = -1;
+    seek_dur_ = dur;
+    seek_pos_ = pos;
+    seek_text_set(pos);
+}
+
+void VolumeHud::seek_final(int64_t now)
+{
+    if (!seek_dir_)
+        return;
+    seek_dir_ = 0;
+    seek_end_ = now;
+}
+
+void VolumeHud::seek_drop(int64_t now)
+{
+    if (!seek_dir_)
+        return;
+    seek_dir_ = 0;
+    if (seek_in_ >= 0 && seek_out_ < 0)
+        seek_out_ = now;
+}
+
+bool VolumeHud::seek_count(int64_t pos)
+{
+    std::string l = seek_left_, r = seek_right_;
+    seek_text_set(pos);
+    return l != seek_left_ || r != seek_right_;
+}
+
+void VolumeHud::key_hold(bool on, int64_t now)
+{
+    if (on == key_held_)
+        return;
+    key_held_ = on;
+    if (on) {
+        if (fade_at_ >= 0 && now >= fade_at_)
+            revive(now);
+        fade_at_ = -1;
+    } else {
+        rest_from(now);
     }
 }
 
@@ -625,7 +790,7 @@ Rect VolumeHud::box(int i) const
     case BExit:
         return part_[PExit].r;
     case BNumber:
-        return part_[PNumber].r;
+        return seek_in_ >= 0 ? part_[PNumber].r.unite(part_[PSeek].r) : part_[PNumber].r;
     case BPlus:
         return part_[PPlus].r;
     case BRow: {
@@ -677,8 +842,10 @@ int64_t VolumeHud::wake_at(int64_t now) const
     int64_t fast = fade_at_ >= 0 ? fade_at_ + ms(tok::motion_volumeRestSlow) : -1;
     int64_t gone = fade_at_ >= 0 ? fast + ms(tok::motion_volumeScrimOut) : -1;
     int64_t cross = cross_at_ >= 0 ? cross_at_ + cross_ms() : -1;
+    int64_t glyph = own_ && glyph_at_ >= 0 ? glyph_at_ + ms(tok::seekHoldMs) : -1;
+    int64_t linger = seek_end_ >= 0 ? seek_end_ + ms(tok::seekReadoutHold) : -1;
     for (int64_t c : {r, end_at(), shown_ && !held_ ? number_at() : -1, fade_at_, fast, gone, cross, press_end(),
-                      exit_press_.due(now)})
+                      exit_press_.due(now), glyph, linger})
         if (c > now && (w <= now || c < w))
             w = c;
     return w;
@@ -726,7 +893,8 @@ void VolumeHud::look_key(const Look& l, int* out) const
                                l.cross ? alpha256(l.old[1].a) : 0,
                                l.cross ? fx_round(to_px(l.old[1].dx)) : 0,
                                alpha256(l.exit_glow),
-                               alpha256(l.press)};
+                               alpha256(l.press),
+                               alpha256(l.seek)};
     std::copy(key, key + kLookKey, out);
 }
 
@@ -744,7 +912,12 @@ bool VolumeHud::moving(int64_t now) const
                 (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + out) ||
                 (!held_ && now >= number_at() && now < number_at() + ms(tok::motion_volumeNumberFade)) ||
                 (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + back) ||
-                (back_at_ >= 0 && now < back_at_ + back) || (press_end_ == Up::Cancelled && now < press_end());
+                (back_at_ >= 0 && now < back_at_ + back) || (press_end_ == Up::Cancelled && now < press_end()) ||
+                (num_cut_ >= 0 && now < num_cut_ + ms(tok::motion_volumeNumberFade)) ||
+                (seek_in_ >= 0 && seek_k(now) > 0 &&
+                 (now < seek_in_ + ms(tok::motion_seekReadoutIn) ||
+                  (seek_out_ >= 0 && now < seek_out_ + ms(tok::motion_seekReadoutIn)) ||
+                  (seek_end_ >= 0 && now >= seek_end_ + ms(tok::seekReadoutHold))));
     return now < end_at() || legs || !std::equal(key, key + kLookKey, drawn_look_) || !exit_press_.g.done(now) ||
            (cross_at_ >= 0 && now < cross_at_ + cross_ms()) || tilt_k(now) != drawn_k_ ||
            (tilt_ && up_at_ >= 0 && now >= up_at_ + tilt_hold() && drawn_k_ != 0);
@@ -935,6 +1108,25 @@ void VolumeHud::build_readout(Fonts& f)
     part_readout_ = readout_;
 }
 
+void VolumeHud::build_seek(Fonts& f)
+{
+    TextStyle rs = role::volSeek.style();
+    int base = px(tok::vol_plusY + tok::vol_seekDrop) + cap_mid(rs.px);
+    int ll, lr, rl, rr;
+    f.ink64(rs, seek_left_.c_str(), ll, lr);
+    f.ink64(rs, seek_right_.c_str(), rl, rr);
+    int lx = to64(tok::vol_seekX) - ll, rx = to64(tok::canvasW - tok::vol_seekRight) - rr;
+    Rect r = ink_box(f, rs, seek_left_, lx, base).unite(ink_box(f, rs, seek_right_, rx, base)).intersect(kScreen);
+    bool owed = false;
+    build_part(PSeek, r, [&](Canvas& c) {
+        owed = !f.draw(c, rs, seek_left_.c_str(), lx - r.x0 * 64, base - r.y0, kWhite, 256);
+        owed = !f.draw(c, rs, seek_right_.c_str(), rx - r.x0 * 64, base - r.y0, kWhite, 256) || owed;
+    });
+    part_[PSeek].owed = owed;
+    part_seek_l_ = seek_left_;
+    part_seek_r_ = seek_right_;
+}
+
 void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
 {
     Scope scope(Fit::Kept, "vol");
@@ -980,6 +1172,8 @@ void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
     numbers(f, spare);
     if (seeking_ && (part_readout_ != readout_ || part_[PReadout].owed))
         build_readout(f);
+    if (seek_in_ >= 0 && (part_seek_l_ != seek_left_ || part_seek_r_ != seek_right_ || part_[PSeek].owed))
+        build_seek(f);
     if (cross_swap_) {
         std::swap(part_[POldArtist], part_[PArtist]);
         std::swap(part_[POldTitle], part_[PTitle]);
@@ -1033,6 +1227,8 @@ void VolumeHud::prepare(Fonts& f, GlyphCache& g, int percent, bool playing, cons
     cross_at_ = -1;
     cross_swap_ = false;
     seeking_ = false;
+    seek_in_ = seek_end_ = seek_out_ = num_cut_ = -1;
+    seek_dir_ = 0;
     release();
     build(f, g, true);
 }
@@ -1045,6 +1241,9 @@ void VolumeHud::step(Fonts& f, GlyphCache& g, int64_t now)
         cross_swap_ = false;
         release();
     }
+    int64_t in = ms(tok::motion_seekReadoutIn), after = ms(tok::seekReadoutHold) + ms(tok::motion_volumeNumberFade);
+    if (!seek_dir_ && ((seek_out_ >= 0 && now >= seek_out_ + in) || (seek_end_ >= 0 && now >= seek_end_ + after)))
+        seek_in_ = seek_end_ = seek_out_ = -1;
     if (tilt_ && up_from_ >= 0 && !tilt_k(now)) {
         tilt_ = false;
         up_at_ = -1;
@@ -1090,7 +1289,9 @@ int VolumeHud::part_alpha(int i, const Look& l, fx pk) const
     case PPause:
         return playing_ ? lit : 0;
     case PReadout:
-        return seeking_ ? mul_a(l.group, tok::overlayDim) : 0;
+        return seeking_ && !l.seek ? mul_a(l.group, tok::overlayDim) : 0;
+    case PSeek:
+        return mul_a(l.seek, tok::overlayLit);
     case PGlowPrev:
     case PGlowRing:
     case PGlowNext:
@@ -1400,6 +1601,7 @@ void VolumeHud::warm(const std::string& artist, const std::string& title, std::v
     warm_add(out, hud_title().style(), title);
     warm_add(out, hud_artist().style(), artist);
     warm_add(out, role::volNumber.style(), "0123456789");
+    warm_add(out, role::volSeek.style(), "0123456789:-");
     warm_add(out, role::volLabel.style(), "volume");
     warm_add(out, role::volExit.style(), "exit");
 }

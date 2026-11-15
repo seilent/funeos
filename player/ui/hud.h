@@ -32,7 +32,7 @@ constexpr VolLay vol_lay()
 class VolumeHud {
 public:
     enum Hit { None = -1, Exit, Plus, Minus, Prev, Ring, Next };
-    enum class Act : uint8_t { None, Pass, Plus, Minus, Prev, Ring, Next, Volume, Seek, Draw };
+    enum class Act : uint8_t { None, Pass, Plus, Minus, Prev, Ring, Next, Volume, Seek, Draw, SeekEnd };
     struct Pos {
         bool on = false;
         int64_t ms = 0, dur = 0;
@@ -42,7 +42,8 @@ public:
         fx a = 0, dx = 0;
     };
     struct Look {
-        fx group = kOne, k = kOne, size = kOne, number = kOne, exit = kOne, text = kOne, text_dx = 0, scrim = kOne;
+        fx group = kOne, k = kOne, size = kOne, number = kOne, exit = kOne, text = kOne, text_dx = 0, scrim = kOne,
+           seek = 0;
         fx exit_glow = 0, press = 0;
         Line line[2], old[2];
         bool cross = false;
@@ -74,6 +75,7 @@ public:
         PNumHi,
         PNumLo2,
         PNumHi2,
+        PSeek,
         kParts
     };
     static constexpr int kPlateParts = PExit;
@@ -88,6 +90,9 @@ public:
         shown_ = false;
         tilt_ = false;
         up_at_ = -1;
+        seek_in_ = seek_end_ = seek_out_ = num_cut_ = -1;
+        seek_dir_ = 0;
+        key_held_ = false;
         drop_touch();
     }
     bool set_track(bool playing, const std::string& artist, const std::string& title, int64_t now = -1);
@@ -145,6 +150,21 @@ public:
     const std::string& readout() const { return readout_; }
     int label_px() const { return label_px_; }
     bool held() const { return held_; }
+    int hold_due(int64_t now);
+    bool holding() const { return holding_ != 0; }
+    void hold_refuse()
+    {
+        holding_ = 0;
+        hold_touch_ = false;
+    }
+    void seek_show(int dir, int64_t pos, int64_t dur, int64_t now, bool opened);
+    void seek_final(int64_t now);
+    void seek_drop(int64_t now);
+    bool seek_count(int64_t pos);
+    bool lingering(int64_t now) const { return seek_end_ >= 0 && seek_k(now) > 0; }
+    void key_hold(bool on, int64_t now);
+    const std::string& seek_left() const { return seek_left_; }
+    const std::string& seek_right() const { return seek_right_; }
     void release()
     {
         part_[POldArtist] = PartBuf{};
@@ -211,7 +231,7 @@ private:
     }
     void rest_from(int64_t now)
     {
-        fade_at_ = held_ ? -1 : std::max(end_at(), now) + ms_of(tok::motion_volumeRestHold);
+        fade_at_ = held_ || key_held_ ? -1 : std::max(end_at(), now) + ms_of(tok::motion_volumeRestHold);
     }
     void hold_end(int64_t now)
     {
@@ -222,6 +242,10 @@ private:
     fx rest(int64_t now) const;
     fx scrim_k(int64_t now) const;
     fx number_k(int64_t now) const;
+    fx seek_k(int64_t now) const;
+    int glyph_hit(fx x, fx y) const;
+    void seek_text_set(int64_t pos);
+    void build_seek(Fonts& f);
     void revive(int64_t now);
     static int number_room64();
     static TextStyle number_style(Fonts& f, const std::string& num);
@@ -275,7 +299,7 @@ private:
     fx back_from_ = kOne, scrim_from_ = kOne, close_from_ = kOne, close_scrim_ = kOne, num_from_ = kOne, close_k_ = kOne,
        close_size_ = kOne;
     bool at_rest_ = false, cross_swap_ = false;
-    static constexpr int kLookKey = 18;
+    static constexpr int kLookKey = 19;
     int drawn_look_[kLookKey] = {};
     Line out_from_[2] = {{kOne, 0}, {kOne, 0}};
     bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false;
@@ -301,6 +325,10 @@ private:
     bool lift_set_ = false, lift_ready_ = false;
     std::string lift_for_, lift_artist_;
     std::string part_readout_, part_artist_, part_title_;
+    int glyph_ = None, holding_ = 0, seek_dir_ = 0;
+    bool hold_touch_ = false, key_held_ = false;
+    int64_t glyph_at_ = -1, seek_in_ = -1, seek_end_ = -1, seek_out_ = -1, num_cut_ = -1, seek_dur_ = 0, seek_pos_ = -1;
+    std::string seek_left_, seek_right_, part_seek_l_, part_seek_r_;
 };
 
 class AdjustHud {

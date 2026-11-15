@@ -5373,7 +5373,7 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
     svc_views_ = v;
     svc_phone_take(now);
     if (const SvcView* lv = svc_login_.id().empty() ? nullptr : svc_view(svc_login_.id()))
-        svc_login_.set_login(lv->login, now);
+        svc_login_.set_login(lv->login, lv->online, now);
     if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && !svc_view(svc_target_)) {
         cancel_touch();
         close_overlay(now);
@@ -5556,7 +5556,7 @@ void App::svc_phone_take(int64_t now)
     if (swap)
         replace_page(PageId::SvcLogin, now);
     svc_login_.open(*v, now, phone, false);
-    svc_login_.set_login(v->login, now);
+    svc_login_.set_login(v->login, v->online, now);
     if (!here && phase_ == Phase::Home)
         leave_home(PageId::SvcLogin, now);
     else if (!here)

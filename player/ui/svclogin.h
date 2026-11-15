@@ -15,7 +15,8 @@ enum class SvcLoginShown : uint8_t { Starting, Pending, Expired, Done, Failed, C
 SvcLoginShown svc_login_shown(const SvcLogin& l, int64_t now);
 int svc_login_left(const SvcLogin& l, int64_t now);
 std::string svc_login_count(const SvcLogin& l, int64_t now);
-std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now, bool phone = false);
+std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now, bool phone = false,
+                           bool online = true);
 std::string svc_login_address(const std::string& uri);
 
 class SvcLoginPage : public DetailPage {
@@ -28,12 +29,13 @@ public:
     void set_phone_ok(bool on) { phone_ok_ = on; }
     void open(const SvcView& v, int64_t now, bool phone = false, bool start = true);
     void ask_login();
-    void set_login(const SvcLogin& l, int64_t now);
+    void set_login(const SvcLogin& l, bool online, int64_t now);
     void leave();
     const std::string& id() const { return id_; }
     bool phone() const { return phone_; }
     const SvcLogin& login() const { return login_; }
     SvcLoginShown shown(int64_t now) const { return svc_login_shown(login_, now); }
+    std::string hint(int64_t now) const { return svc_login_hint(login_, name_, now, phone_, online_); }
     const QrGrid& qr() const { return qr_; }
     Rect qr_box() const;
     int64_t wake_at(int64_t now) const;
@@ -79,7 +81,7 @@ private:
     Chrome chrome_;
     SvcLogin login_;
     QrGrid qr_;
-    bool code_fits_ = true, phone_ = false, phone_ok_ = true;
+    bool code_fits_ = true, phone_ = false, phone_ok_ = true, online_ = true;
     std::vector<std::string> code_lines_;
     int drawn_left_ = -1;
     SvcLoginShown drawn_shown_ = SvcLoginShown::Starting;

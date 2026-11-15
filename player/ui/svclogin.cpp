@@ -81,7 +81,7 @@ std::string svc_login_count(const SvcLogin& l, int64_t now)
     return "";
 }
 
-std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now, bool phone)
+std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now, bool phone, bool online)
 {
     switch (svc_login_shown(l, now)) {
     case SvcLoginShown::Starting:
@@ -93,6 +93,12 @@ std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t n
     case SvcLoginShown::Done:
         return "tap to open " + ascii_lower(name);
     case SvcLoginShown::Failed:
+        if (l.reason == "no network" || (l.reason == "timeout" && !online))
+            return "no network, tap to try again";
+        if (l.reason == "retry later" || l.reason == "busy" || l.reason == "memory")
+            return "busy, tap to try again";
+        if (l.reason == "keys refused")
+            return "keys refused, tap to try again";
         return "sign in failed, tap to try again";
     case SvcLoginShown::Cancelled:
         return phone ? "tap to try again" : "tap to get a new code";
@@ -122,7 +128,7 @@ void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone, bool start)
     touch_down_ = false;
     if (start)
         ask_login();
-    set_login(login_, now);
+    set_login(login_, v.online, now);
     dirty_ = true;
 }
 
@@ -134,13 +140,15 @@ void SvcLoginPage::ask_login()
         send_->login_start(id_);
 }
 
-void SvcLoginPage::set_login(const SvcLogin& l, int64_t now)
+void SvcLoginPage::set_login(const SvcLogin& l, bool online, int64_t now)
 {
     (void)now;
     if (l.status == SvcLoginStatus::None)
         return;
     if (l != login_)
         dirty_ = true;
+    if (l.status == SvcLoginStatus::Failed && login_.status != SvcLoginStatus::Failed)
+        online_ = online;
     login_ = l;
     if (login_.uri != qr_for_) {
         qr_for_ = login_.uri;
@@ -264,7 +272,7 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     };
     TextStyle hs = role::listCount.style();
     int center64 = to64(canvas_w() / 2), limit = to64(canvas_w() - 2 * tok::hubEdge);
-    std::vector<std::string> hints = hint_lines(svc_login_hint(login_, name_, now, phone_));
+    std::vector<std::string> hints = hint_lines(hint(now));
     fx first = url_base(hints.size()) + tok::qpHintPitch;
     for (size_t i = 0; i < hints.size(); i++) {
         int w = fonts_.width64(hs, hints[i].c_str());
@@ -326,7 +334,7 @@ DetailPage::Act SvcLoginPage::act(int64_t now)
         send_->login_start(id_);
     SvcLogin l;
     l.status = SvcLoginStatus::Starting;
-    set_login(l, now);
+    set_login(l, online_, now);
     return Act::None;
 }
 

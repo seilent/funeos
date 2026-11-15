@@ -253,6 +253,8 @@ public:
     int64_t hold_p2_total(int i) const { return has(i) ? lanes_[(size_t)i].p2total : 0; }
     bool hold_capped(int i) const { return has(i) && lanes_[(size_t)i].capped; }
     bool lane_unfit(int i) const { return has(i) && lanes_[(size_t)i].unfit; }
+    bool lane_redone(int i) const { return has(i) && lanes_[(size_t)i].redone; }
+    int lane_redo_cut(int i) const { return has(i) ? lanes_[(size_t)i].redo_cut : -1; }
     int64_t lane_bound(int i) const { return has(i) ? bound(lanes_[(size_t)i]) : -1; }
     bool words() const { return worded_ && !lanes_.empty(); }
     int lane_word(int i, int part) const
@@ -268,6 +270,11 @@ public:
     int pieces_drawn(int i) const;
     void set_trim(bool on) { trim_ = on; }
     void set_cjk(bool on) { cjk_ = on; }
+    void set_redo(bool on, bool keep = true)
+    {
+        redo_ = on;
+        redo_keep_ = keep;
+    }
     void render_lane(Canvas& c, int i, int64_t now, Rect r);
     int lane_alpha(int i, int64_t now) const { return has(i) ? alpha(lanes_[(size_t)i], now) : 0; }
     Pt pen(int i, int64_t now) const;
@@ -416,6 +423,7 @@ private:
         int brk_copy = 0, brk_keep = 0;
         int64_t brk_edge = 0, brk_start = 0;
         bool redone = false;
+        int redo_cut = -1;
     };
     void lay(Lane& l);
     void reshape(Lane& l, int part);
@@ -444,7 +452,7 @@ private:
     void schedule(int64_t from);
     void hold(int y, const std::vector<Need>& v, int64_t from);
     int64_t settle(int y, const std::vector<Need>& v, int64_t cap, bool glyphs, Probe* pr = nullptr);
-    int64_t cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least);
+    int64_t cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least, bool search = false);
     bool leads(int y, int skip) const;
     Blocker blame(int y, const std::vector<Need>& v, int64_t by);
     bool touches_ok(int y, const Need& n, Probe* pr = nullptr) const;
@@ -529,7 +537,7 @@ private:
     std::string title_, artist_, album_, want_title_, want_artist_, want_album_;
     bool want_bluetooth_ = false;
     std::vector<Lane> lanes_;
-    int cross_left_ = 0, pack_passes_ = 0, glyph_steps_ = 0;
+    int cross_left_ = 0, pack_passes_ = 0, glyph_steps_ = 0, redo_steps_ = 0;
     mutable int64_t occupy_ns_ = 0;
     mutable uint32_t occupy_calls_ = 0, occupy_copies_ = 0;
     std::vector<Cross> crosses_;
@@ -546,7 +554,7 @@ private:
     int start_ = -1;
     int64_t start_pos_ = -1;
     uint32_t word_shapes_ = 0;
-    bool worded_ = false, trim_ = true, cjk_ = true;
+    bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true;
     std::function<const Image*()> art_;
     uint32_t seed_ = 1;
     std::mt19937 rng_;

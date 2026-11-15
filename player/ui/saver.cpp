@@ -1521,8 +1521,10 @@ void Saver::arrange(int64_t from)
     int passes = 0;
     int64_t p = pos_ ? pos_() : -1, len = scene_end() - scene_at_;
     cross_left_ = 0;
-    for (Lane& l : lanes_)
+    for (Lane& l : lanes_) {
         l.redone = false;
+        l.redo_cut = -1;
+    }
     for (Lane& l : lanes_) {
         if (l.t0 <= from)
             continue;
@@ -1561,8 +1563,8 @@ void Saver::arrange(int64_t from)
                 place(l);
         open_cut(from);
         schedule(from);
-        steps += glyph_steps_;
-        most = std::max<int64_t>(most, glyph_steps_);
+        steps += glyph_steps_ + redo_steps_;
+        most = std::max<int64_t>(most, glyph_steps_ + redo_steps_);
         passes++;
         bool cut = false;
         for (size_t i = 0; i < lanes_.size(); i++)
@@ -2427,7 +2429,7 @@ int Saver::lane_pick_cut(int i, int most, int least) const
     return has(i) ? pick_cut(lanes_[(size_t)i], lanes_[(size_t)i].t.g, lanes_[(size_t)i].t.cut, most, least) : 0;
 }
 
-int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least)
+int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least, bool search)
 {
     Lane& Y = lanes_[(size_t)y];
     Y.block = blame(y, v, scene_at_ + secs_ms(Y.spec->in));
@@ -2442,7 +2444,8 @@ int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64
     bool fwd = K.spec->speed >= 0;
     auto keep = [&](int k) { keep_glyphs(K, full, fcut, base, fwd ? n - k : 0, fwd ? n : k); };
     auto choose = [&](int most, int least) { return pick_cut(K, full, fcut, most, least); };
-    int pick = choose(Y.block.keep, least);
+    search = search && cap > 0;
+    int pick = search ? 0 : choose(Y.block.keep, least);
     int64_t chose = -1;
     bool fell = false;
     if (!pick && cap > 0) {
@@ -2482,6 +2485,8 @@ int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64
             by = lo;
             kk = keep_by(by);
         }
+        if (!pick && search)
+            pick = choose(Y.block.keep, least);
         for (int p = 1; !pick && p < n; p++)
             if (choose(p, 1) == p && works(p, false)) {
                 pick = p;
@@ -2857,7 +2862,7 @@ void Saver::schedule(int64_t from)
 {
     size_t n = lanes_.size();
     crosses_.clear();
-    glyph_steps_ = 0;
+    glyph_steps_ = redo_steps_ = 0;
     for (Lane& l : lanes_) {
         l.hold_region = l.hold_glyph = l.contact = -1;
         l.p2thick = 0;
@@ -2912,34 +2917,83 @@ void Saver::schedule(int64_t from)
                 mains.push_back(m);
         }
         std::vector<char> first(mains.size(), 0);
-        for (size_t round = 0; round <= mains.size() && !lanes_[x].skip; round++) {
-            bool more = false;
-            for (size_t j = 0; j < mains.size(); j++) {
-                Need v;
-                if (first[j] || !region(lanes_[x], lanes_[mains[j]], v))
-                    continue;
-                std::vector<Seg> sx, sm;
-                occupy(lanes_[x], v.ry0, v.ry1, v.ryv0, v.ryv1, sx);
-                occupy(lanes_[mains[j]], v.rk0, v.rk1, v.rkv0, v.rkv1, sm);
-                Cross r{(int)x, (int)mains[j], v.ry0, v.ry1, v.rk0, v.rk1,
-                        sx.empty() ? -1 : sx[0].a - scene_at_, sm.empty() ? -1 : sm[0].a - scene_at_, false};
-                bool tx = text(x) || started(x), tm = text(mains[j]) || started(mains[j]);
-                r.kept = !sx.empty() && !sm.empty() && (tx != tm ? tx : keeps(x, mains[j], sx[0].a, sm[0].a));
-                auto at = std::find_if(crosses_.begin(), crosses_.end(),
-                                       [&](const Cross& c) { return c.x == r.x && c.m == r.m; });
-                if (at == crosses_.end())
-                    crosses_.push_back(r);
-                else
-                    *at = r;
-                if (sx.empty() || sm.empty() || r.kept)
-                    continue;
-                first[j] = 1;
-                more = true;
-                pair(x, mains[j], kP2);
+        bool redo = redo_ && text(x) && !lanes_[x].redone;
+        std::vector<Lane> pre;
+        std::vector<Cross> pc;
+        int64_t t0 = lanes_[x].t0;
+        int g0 = glyph_steps_;
+        size_t nv = need[x].size();
+        Blocker held;
+        auto rounds = [&] {
+            for (size_t round = 0; round <= mains.size() && !lanes_[x].skip; round++) {
+                bool more = false;
+                for (size_t j = 0; j < mains.size(); j++) {
+                    Need v;
+                    if (first[j] || !region(lanes_[x], lanes_[mains[j]], v))
+                        continue;
+                    std::vector<Seg> sx, sm;
+                    occupy(lanes_[x], v.ry0, v.ry1, v.ryv0, v.ryv1, sx);
+                    occupy(lanes_[mains[j]], v.rk0, v.rk1, v.rkv0, v.rkv1, sm);
+                    Cross r{(int)x, (int)mains[j], v.ry0, v.ry1, v.rk0, v.rk1,
+                            sx.empty() ? -1 : sx[0].a - scene_at_, sm.empty() ? -1 : sm[0].a - scene_at_, false};
+                    bool tx = text(x) || started(x), tm = text(mains[j]) || started(mains[j]);
+                    r.kept = !sx.empty() && !sm.empty() && (tx != tm ? tx : keeps(x, mains[j], sx[0].a, sm[0].a));
+                    auto at = std::find_if(crosses_.begin(), crosses_.end(),
+                                           [&](const Cross& c) { return c.x == r.x && c.m == r.m; });
+                    if (at == crosses_.end())
+                        crosses_.push_back(r);
+                    else
+                        *at = r;
+                    if (sx.empty() || sm.empty() || r.kept)
+                        continue;
+                    first[j] = 1;
+                    more = true;
+                    pair(x, mains[j], kP2);
+                }
+                if (!more)
+                    break;
+                if (redo && pre.empty()) {
+                    pre = lanes_;
+                    pc = crosses_;
+                }
+                hold((int)x, need[x], from);
+                if (held.lane < 0 && !lanes_[x].unfit && lanes_[x].t0 > t0)
+                    held = lanes_[x].block;
             }
-            if (!more)
-                break;
-            hold((int)x, need[x], from);
+        };
+        rounds();
+        if (redo && !pre.empty() && lanes_[x].unfit && held.lane >= 0) {
+            std::vector<Lane> snap = lanes_;
+            std::vector<Cross> cs = crosses_;
+            std::vector<Need> nx = need[x], v;
+            std::vector<char> fs = first;
+            int g1 = glyph_steps_;
+            lanes_ = pre;
+            crosses_ = pc;
+            glyph_steps_ = g0;
+            need[x].resize(nv);
+            std::fill(first.begin(), first.end(), 0);
+            for (const Need& nd : nx)
+                if (nd.k == held.lane)
+                    v.push_back(nd);
+            Lane& X = lanes_[x];
+            int64_t cap = std::min<int64_t>(bound(X), secs_ms(tok::motion_saverPass));
+            bool cut = !v.empty() && cut_blocker((int)x, v, cap, from, 1, true) != kNever;
+            X.block = pre[x].block;
+            if (cut)
+                rounds();
+            if (!cut || lanes_[x].unfit || !redo_keep_) {
+                redo_steps_ += glyph_steps_ - g0;
+                lanes_ = snap;
+                crosses_ = cs;
+                need[x] = nx;
+                first = fs;
+                glyph_steps_ = g1;
+            } else {
+                redo_steps_ += g1 - g0;
+                lanes_[x].redo_cut = held.lane;
+            }
+            lanes_[x].redone = true;
         }
         for (size_t j = 0; j < mains.size() && !lanes_[x].skip; j++)
             if (!first[j]) {

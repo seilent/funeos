@@ -86,7 +86,7 @@ void usage()
 {
     fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--correction FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
                     "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
-                    "       [--period N] [--periods C] [--at PCT] [--skip S] [--speed PCT]\n");
+                    "       [--period N] [--periods C] [--at PCT] [--skip S] [--speed PCT] [--exact]\n");
 }
 
 }
@@ -110,6 +110,7 @@ int main(int argc, char** argv)
     bool tap = false;
     bool dop = false;
     bool batch = false;
+    bool exact = false;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -159,6 +160,8 @@ int main(int argc, char** argv)
             dop = true;
         else if (!strcmp(argv[i], "--batch"))
             batch = true;
+        else if (!strcmp(argv[i], "--exact"))
+            exact = true;
         else if (argv[i][0] == '-') {
             usage();
             return 2;
@@ -293,10 +296,14 @@ int main(int argc, char** argv)
     double seek_t = -1, skip_t = -1, skip_due = -1;
     bool skipped = false;
     if (have_state) {
-        session.restore(restored, false);
+        session.restore(restored, exact);
+        session.set_exact([exact](uint32_t) { return exact; });
+        if (exact)
+            session.play_slot(queue.current_slot(), session.position(), false, session.position_rate());
     } else {
         queue.set(files, 0, shuffle);
         queue.set_repeat(repeat);
+        session.set_exact([exact](uint32_t) { return exact; });
         seek_t = at_pct >= 0 ? now_sec() : -1;
         session.play_slot(0, at_frame, false, at_rate);
     }

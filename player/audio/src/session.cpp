@@ -25,6 +25,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
     }
     cur_key_ = keys[0];
     decoding_key_ = keys[0];
+    cur_speed_ = entries[0].speed;
     fed_.clear();
     mark_fed(entries, keys, 1);
     feeds_++;
@@ -265,7 +266,7 @@ bool Session::next()
         start_pos_rate_ = 0;
         return true;
     }
-    play_slot(uint32_t(s), 0, status_ == Status::Paused);
+    play_slot(uint32_t(s), 0, status_ == Status::Paused, 1000);
     return true;
 }
 
@@ -279,7 +280,7 @@ void Session::prev()
         start_pos_ = 0;
         start_pos_rate_ = 0;
     } else {
-        play_slot(uint32_t(s), 0, status_ == Status::Paused);
+        play_slot(uint32_t(s), 0, status_ == Status::Paused, 1000);
     }
 }
 
@@ -313,7 +314,7 @@ void Session::requeue()
     if (post_.on)
         return;
     if (q_->row_of_key(cur_key_) < 0)
-        play_slot(q_->current_slot(), 0, status_ == Status::Paused);
+        play_slot(q_->current_slot(), 0, status_ == Status::Paused, 1000);
     else
         feed(false, 0);
 }
@@ -395,6 +396,7 @@ bool Session::handle(const EngineEvent& ev)
         stream_rate_ = ev.fmt.rate;
         pos_gen_ = ev.gen;
         pos_last_ = ev.frame;
+        pos_speed_ = ev.speed;
         if (q_->select_key(ev.track))
             cur_key_ = ev.track;
         top_up();
@@ -428,6 +430,16 @@ bool Session::handle(const EngineEvent& ev)
         }
     }
     return false;
+}
+
+uint32_t Session::speed() const
+{
+    if (!pos_valid_)
+        return cur_speed_;
+    PlayPos p = eng_->play_pos();
+    if (p.gen == pos_gen_)
+        pos_speed_ = p.speed;
+    return pos_speed_;
 }
 
 uint64_t Session::position() const

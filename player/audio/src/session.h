@@ -40,6 +40,7 @@ public:
     void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
     void set_resolve(std::function<void(uint32_t)> f) { resolve_ = std::move(f); }
     void set_index(std::function<std::shared_ptr<const Mp3Index>(uint32_t)> f) { index_ = std::move(f); }
+    void set_exact(std::function<bool(uint32_t)> f) { exact_ = std::move(f); }
     void yield();
     void park(uint32_t key);
     bool yielded() const { return yielded_; }
@@ -54,6 +55,7 @@ public:
     Status status() const { return status_; }
     uint64_t position() const;
     uint32_t position_rate() const { return pos_valid_ ? stream_rate_ : start_pos_rate_; }
+    uint32_t speed() const;
     bool pos_valid() const { return pos_valid_; }
     uint32_t current_key() const { return cur_key_; }
     bool fed_changed() const;
@@ -85,7 +87,7 @@ private:
         e.begin_ms = q_->span(row).begin_ms;
         e.end_ms = q_->span(row).end_ms;
         e.gapless = prev >= 0 && gapless_ && gapless_(uint32_t(prev), row);
-        e.exact = e.begin_ms || e.end_ms;
+        e.exact = e.begin_ms || e.end_ms || (exact_ && exact_(row));
         if (e.exact && index_)
             e.index = index_(row);
         if (speed_)
@@ -101,6 +103,7 @@ private:
     std::function<bool(uint32_t, uint32_t)> gapless_;
     std::function<void(uint32_t)> resolve_;
     std::function<std::shared_ptr<const Mp3Index>(uint32_t)> index_;
+    std::function<bool(uint32_t)> exact_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 
     struct Fed {
@@ -124,6 +127,8 @@ private:
     uint32_t pos_gen_ = 0;
     uint32_t floor_gen_ = 0;
     mutable uint64_t pos_last_ = 0;
+    mutable uint32_t pos_speed_ = kStretchUnity;
+    uint32_t cur_speed_ = kStretchUnity;
     uint32_t stop_count_ = 0;
     bool stale_started_ = false;
     uint32_t took_live_ = 0, guards_ = 0, held_cur_ = 0, held_dec_ = 0;

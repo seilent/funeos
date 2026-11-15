@@ -225,6 +225,10 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
     session_.set_speed([this](uint32_t row) { return speed_of(row); });
     session_.set_resolve([this](uint32_t row) { resolve_owed(row); });
     session_.set_index([this](uint32_t row) { return seek_index(row); });
+    session_.set_exact([this](uint32_t row) {
+        uint32_t a;
+        return books_on() && chapter_of(track_of_row(row), a);
+    });
     remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
     if (eng_)
         build_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -2489,9 +2493,12 @@ uint32_t Player::book_speed() const
 uint32_t Player::speed_of(uint32_t row)
 {
     uint32_t a;
-    const BookSpot* b = marks_ && chapter_of(track_of_row(row), a) ? marks_->book(album_key(*snap_, a)) : nullptr;
+    bool chapter = books_on() && chapter_of(track_of_row(row), a);
+    const BookSpot* b = marks_ && chapter ? marks_->book(album_key(*snap_, a)) : nullptr;
     return b ? b->speed : fa::kStretchUnity;
 }
+
+uint32_t Player::applied_speed() const { return eng_ ? session_.speed() : book_speed(); }
 
 bool Player::set_book_speed(uint32_t pct)
 {

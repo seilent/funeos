@@ -269,6 +269,7 @@ public:
     bool book_queue() const;
     bool stretches() const;
     uint32_t book_speed() const;
+    uint32_t applied_speed() const;
     bool set_book_speed(uint32_t pct);
     void save_spot() { write_spot(-1, true); }
     int64_t duration_ms() const;

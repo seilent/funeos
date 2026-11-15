@@ -213,7 +213,9 @@ bool svc_dl_row(const SvcView& v) { return v.download && (v.downloads || v.queue
 std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 {
     std::vector<std::string> out;
-    if (!v.logging_out && !v.prefs_bad)
+    if (v.stopped && !v.prefs_bad)
+        out.push_back("restart service");
+    else if (!v.logging_out && !v.prefs_bad)
         out.push_back(v.signed_in == 1 ? "sign out" : "sign in");
     if (phone && !v.prefs_bad)
         out.push_back("sign in on phone");
@@ -230,7 +232,7 @@ std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 
 std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out(v.prefs_bad ? 0 : (v.logging_out ? 0 : 1) + (phone ? 1 : 0));
+    std::vector<std::string> out(v.prefs_bad ? 0 : (v.stopped || !v.logging_out ? 1 : 0) + (phone ? 1 : 0));
     if (!v.prefs_bad)
         for (const SvcSettingView& st : v.settings)
             out.push_back(st.key);
@@ -244,7 +246,7 @@ std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 
 std::vector<std::string> svc_sheet_cells(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out(v.prefs_bad ? 0 : (v.logging_out ? 0 : 1) + (phone ? 1 : 0));
+    std::vector<std::string> out(v.prefs_bad ? 0 : (v.stopped || !v.logging_out ? 1 : 0) + (phone ? 1 : 0));
     if (!v.prefs_bad)
         for (const SvcSettingView& st : v.settings)
             out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
@@ -5219,7 +5221,7 @@ void App::apps_open(const AppsRow& r, int64_t now)
     }
     if (r.word == "stopped") {
         apps_target_ = r.id;
-        apps_ask("app stopped", {r.name}, "close", "", DialogKind::AppStopped, true, now);
+        apps_ask("app stopped", {r.name}, "restart app", "close", DialogKind::AppStopped, true, now);
         return;
     }
     if (r.prefs_bad) {
@@ -5765,6 +5767,11 @@ void App::svc_open(const std::string& id, int64_t now)
     const SvcView* v = svc_view(id);
     if (!v || svc_gone(id) || phase_ != Phase::Page || over_ != Over::None)
         return;
+    if (v->stopped) {
+        apps_target_ = id;
+        apps_ask("app stopped", {v->name}, "restart app", "close", DialogKind::AppStopped, true, now);
+        return;
+    }
     int key = svc_key(id);
     if (v->signed_in == 0) {
         push_row_ = -1;
@@ -6124,7 +6131,7 @@ void App::open_svc_sheet(const std::string& id, int64_t now)
 
 bool App::svc_sheet_phone(const SvcView& v) const
 {
-    return !v.logging_out && v.signed_in != 1 && v.phone && link_ && link_->svc_phone();
+    return !v.stopped && !v.logging_out && v.signed_in != 1 && v.phone && link_ && link_->svc_phone();
 }
 
 void App::svc_sheet_menu(const SvcView& v, int64_t now)
@@ -6154,6 +6161,12 @@ void App::svc_sheet_pick(int i, int64_t now)
     }
     const std::string verb = sheet_verbs_[(size_t)i];
     const std::string key = i < (int)svc_keys_.size() ? svc_keys_[(size_t)i] : "";
+    if (key.empty() && verb == "restart service") {
+        if (apps_send_)
+            apps_send_->restart(v->id);
+        close_overlay(now);
+        return;
+    }
     if (key.empty() && verb == "sign out") {
         if (card_mounted() && (svc_dl_row(*v) || (v->download && !v->counted))) {
             over_ = Over::None;
@@ -8862,7 +8875,12 @@ void App::dialog_accept(int64_t now)
             stream_send_->reset_prefs(apps_target_);
         return;
     }
-    if (dialog_ == DialogKind::AppError || dialog_ == DialogKind::AppStopped)
+    if (dialog_ == DialogKind::AppStopped) {
+        if (item == "restart app" && apps_send_ && !apps_target_.empty())
+            apps_send_->restart(apps_target_);
+        return;
+    }
+    if (dialog_ == DialogKind::AppError)
         return;
     if (dialog_ == DialogKind::SvcClear) {
         if (item == "clear data" && stream_send_ && prefs().streaming) {

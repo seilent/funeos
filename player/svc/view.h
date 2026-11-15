@@ -40,6 +40,7 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory, AppsSend {
     std::map<std::string, Shape> shapes;
     void clear(const std::string& id) override;
     void reset_prefs(const std::string& id) override;
+    void restart(const std::string& id) override;
     void keys_shown(const std::string& id) override;
     void keys_confirm(const std::string& id, bool yes) override;
     uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
@@ -70,6 +71,7 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory, AppsSend {
     uint32_t history_rev() const override { return m ? m->history_rev() : 0; }
 };
 
+bool svc_view_stopped(const SvcInfo& i);
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send);
 
 struct SvcLink : LinkSvc {

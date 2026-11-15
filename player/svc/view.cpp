@@ -306,6 +306,12 @@ void SvcStream::remove(const std::string& id)
         m->remove_app(id, false, clock());
 }
 
+void SvcStream::restart(const std::string& id)
+{
+    if (m)
+        m->restart(id);
+}
+
 void SvcStream::clear(const std::string& id)
 {
     if (m)
@@ -450,6 +456,8 @@ void svc_keep(SvcManager& m, const Player& player, const Marks& marks)
                   std::vector<uint64_t>(h.begin(), h.begin() + (long)std::min(h.size(), kSvcHistoryIds)));
 }
 
+bool svc_view_stopped(const SvcInfo& i) { return i.stopped && !i.refused; }
+
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
 {
     std::vector<SvcView> out;
@@ -493,6 +501,7 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
         v.logging_out = i.logging_out;
         v.prefs_bad = i.refused && i.why == "prefs" && !i.clearing;
         v.counted = i.counted;
+        v.stopped = svc_view_stopped(i);
         v.online = svc.link_up();
         v.pivots = sh.pivots;
         v.settings = sh.settings;

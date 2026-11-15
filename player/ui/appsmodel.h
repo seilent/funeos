@@ -60,6 +60,7 @@ public:
     virtual std::string install(const std::string& file) = 0;
     virtual void confirm(const std::string& id, const std::vector<uint8_t>& sha, bool yes) = 0;
     virtual void remove(const std::string& id) = 0;
+    virtual void restart(const std::string&) {}
 };
 
 std::string apps_home_sub(const std::vector<AppsRow>& rows, int max64,

@@ -1777,6 +1777,38 @@ void SvcManager::reset(const std::string& id)
         verify_gen_++;
 }
 
+bool svc_restartable(const SvcRestartFacts& f)
+{
+    return f.stopped && !f.refused && !f.list_refused && !f.clearing && !f.forgetting && !f.held && !f.running &&
+           !f.removing;
+}
+
+SvcRestartFacts SvcManager::restart_facts(const std::string& id) const
+{
+    SvcRestartFacts f;
+    auto it = slots_.find(id);
+    if (it == slots_.end())
+        return f;
+    const Slot& s = it->second;
+    f.stopped = s.stopped;
+    f.refused = s.refused;
+    f.list_refused = s.list_refused;
+    f.clearing = s.clearing;
+    f.forgetting = s.forgetting;
+    f.held = update_holds(id);
+    f.running = run_of(id) != nullptr;
+    f.removing = removing_.count(id) > 0;
+    return f;
+}
+
+bool SvcManager::restart(const std::string& id)
+{
+    if (!svc_restartable(restart_facts(id)))
+        return false;
+    reset(id);
+    return true;
+}
+
 bool SvcManager::forget(const std::string& id)
 {
     if (!started_ || down_ || !svc_id_ok(id) || run_of(id))

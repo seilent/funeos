@@ -285,6 +285,13 @@ struct SvcKeysAsk {
 
 const char* svc_phase_name(SvcPhase p);
 
+struct SvcRestartFacts {
+    bool stopped = false, refused = false, list_refused = false, clearing = false, forgetting = false, held = false,
+         running = false, removing = false;
+};
+
+bool svc_restartable(const SvcRestartFacts& f);
+
 class SvcManager : public CardUser {
 public:
     explicit SvcManager(const SvcOptions& o);
@@ -332,6 +339,8 @@ public:
     std::vector<std::pair<std::string, std::string>> prefs(const std::string& id) const;
     std::vector<std::string> prefs_ids() const;
     void reset(const std::string& id);
+    bool restart(const std::string& id);
+    SvcRestartFacts restart_facts(const std::string& id) const;
     bool forget(const std::string& id);
     bool forgotten(const std::string& id) const;
     SvcInfo info(const std::string& id) const;

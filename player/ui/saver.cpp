@@ -2535,31 +2535,285 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
 {
     if (lanes_[(size_t)y].skip || v.empty())
         return;
-    int64_t cap = bound(lanes_[(size_t)y]);
-    int64_t d = settle(y, v, cap, false);
-    if (d > 0 && d != kNever) {
-        Lane& L = lanes_[(size_t)y];
+    Lane& Y = lanes_[(size_t)y];
+    bool cut = false, tile = Y.spec->src == Src::Art;
+    size_t m = v.size();
+    for (size_t j = 0; tile && j < m; j++)
+        if (v[j].kind == kP2 && lanes_[(size_t)v[j].k].brk_copy && lanes_[(size_t)v[j].k].t0 > from)
+            undo_break(v[j].k);
+    int64_t cap = bound(Y);
+    auto wait_of = [&]() {
+        int64_t d = settle(y, v, cap, false);
+        if (d > 0 && d != kNever) {
+            Probe pr;
+            pr.left = kGlyphSteps - glyph_steps_;
+            int64_t g = pr.left > 0 ? settle(y, v, d - 1, true, &pr) : kNever;
+            glyph_steps_ += pr.steps;
+            Y.capped = pr.left <= 0 || pr.capped;
+            Y.hold_region = d;
+            d = g == kNever ? d : g;
+            Y.hold_glyph = d;
+            Y.contact = pr.contact;
+            Y.p2thick = pr.thick;
+            Y.p2run = pr.run;
+            Y.p2total = pr.total;
+        }
+        if (d == kNever)
+            d = settle(y, v, cap, true);
+        return d;
+    };
+    struct Fix {
+        int k = -1, copy = 0, keep = 0, add = 0;
+        int64_t dt = 0;
+    };
+    auto way = [&](int64_t wait) {
+        int64_t t0 = Y.t0;
+        std::vector<char> rep(m, 0);
+        std::vector<std::vector<Seg>> ys(m), kall(m);
+        std::vector<std::vector<std::vector<Seg>>> ks(m);
+        std::vector<std::pair<double, double>> runs;
+        for (size_t j = 0; j < m; j++) {
+            const Lane& K = lanes_[(size_t)v[j].k];
+            rep[j] = v[j].kind == kP2 && K.spec->src != Src::Art && K.period && !K.count && !K.brk_copy &&
+                     !K.t.g.empty() && px_of(K.spec->speed) != 0;
+            spans_of(y, v[j], ys[j], kall[j]);
+            for (int c = 0; rep[j] && c < 255; c++) {
+                std::vector<Seg> s;
+                if (!copy_occupy(K, c, v[j].rk0, v[j].rk1, v[j].rkv0, v[j].rkv1, runs, s))
+                    break;
+                ks[j].push_back(std::move(s));
+            }
+        }
         Probe pr;
         pr.left = kGlyphSteps - glyph_steps_;
-        int64_t g = pr.left > 0 ? settle(y, v, d - 1, true, &pr) : kNever;
-        glyph_steps_ += pr.steps;
-        L.capped = pr.left <= 0 || pr.capped;
-        L.hold_region = d;
-        d = g == kNever ? d : g;
-        L.hold_glyph = d;
-        L.contact = pr.contact;
-        L.p2thick = pr.thick;
-        L.p2run = pr.run;
-        L.p2total = pr.total;
+        auto hit = [&](size_t j, int64_t d, const std::vector<Seg>& on, int64_t dt) {
+            int64_t out = lanes_[(size_t)v[j].k].out;
+            for (const Seg& s : ys[j]) {
+                int64_t a = s.a + d, b = std::min(s.b + d, Y.out);
+                for (const Seg& k : on) {
+                    int64_t ka = k.a + dt, kb = dt ? std::min(k.b + dt, out) : k.b;
+                    if (a < b && a < kb && ka < b)
+                        return true;
+                }
+            }
+            return false;
+        };
+        auto clear = [&](size_t j, int64_t d, const Fix& f) {
+            bool ok = true;
+            if (!rep[j])
+                ok = !hit(j, d, kall[j], 0);
+            for (size_t c = 0; rep[j] && ok && c < ks[j].size(); c++)
+                if (f.k < 0 || (int)c != f.copy - 1 || f.keep >= (int)lanes_[(size_t)f.k].t.g.size())
+                    ok = !hit(j, d, ks[j][c], f.k >= 0 && (int)c >= f.copy ? f.dt : 0);
+            if (ok || f.k >= 0)
+                return ok;
+            Y.t0 = t0 + d;
+            ok = touches_ok(y, v[j], &pr);
+            Y.t0 = t0;
+            return ok;
+        };
+        auto shift_for = [&](size_t j, int64_t d, int copy, int keep, Fix& f) {
+            const Lane& K = lanes_[(size_t)v[j].k];
+            double sp = std::abs(px_of(K.spec->speed));
+            std::vector<int64_t> dts{0};
+            for (size_t c = (size_t)copy; c < ks[j].size(); c++)
+                for (const Seg& k : ks[j][c])
+                    for (const Seg& s : ys[j])
+                        if (s.b + d > k.a)
+                            dts.push_back(s.b + d - k.a);
+            std::sort(dts.begin(), dts.end());
+            dts.erase(std::unique(dts.begin(), dts.end()), dts.end());
+            for (int64_t dt : dts) {
+                int add = (int)std::ceil(dt * sp / 1000);
+                if (add > K.period)
+                    break;
+                Fix g{v[j].k, copy, keep, add, (int64_t)std::ceil(add * 1000 / sp)};
+                if ((dt || keep < (int)K.t.g.size()) && clear(j, d, g) && try_break(g.k, g.copy, g.keep, g.add)) {
+                    undo_break(g.k);
+                    f = g;
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto kept_by = [&](size_t j, int c, int64_t by) {
+            const Lane& K = lanes_[(size_t)v[j].k];
+            const Need& nd = v[j];
+            int s = K.spec->speed >= 0 ? 1 : -1, n = (int)K.t.g.size(), keep = 0;
+            double gap = px_of(tok::saverCrossGap), off = -s * (double)lane_copy_off(K, c);
+            for (int i = 0; i < n; i++) {
+                const G& g = K.t.g[(size_t)(s > 0 ? n - 1 - i : i)];
+                double at = s > 0 ? nd.rk1 + gap - (g.ox + g.box.x0 + off) : g.ox + g.box.x1 + off - nd.rk0 + gap;
+                if (!g.box.empty() && g.oy + g.box.y1 > nd.rkv0 - gap && g.oy + g.box.y0 < nd.rkv1 + gap &&
+                    reach(K, at, false) > by)
+                    break;
+                keep++;
+            }
+            return keep;
+        };
+        auto fix = [&](size_t j, int64_t d, bool brk, Fix& f) {
+            f = Fix{};
+            if (clear(j, d, f))
+                return true;
+            int c = 0, n = (int)lanes_[(size_t)v[j].k].t.g.size();
+            while (rep[j] && c < (int)ks[j].size() && !hit(j, d, ks[j][(size_t)c], 0))
+                c++;
+            if (!rep[j] || c == (int)ks[j].size())
+                return false;
+            if (c >= 1 && shift_for(j, d, c, n, f))
+                return true;
+            if (!brk)
+                return false;
+            int64_t by = kNever;
+            for (const Seg& s : ys[j])
+                by = std::min(by, s.a + d);
+            for (int k = std::min(kept_by(j, c, by), n - 1); k >= 1; k--)
+                if (try_break(v[j].k, c + 1, k, 0)) {
+                    undo_break(v[j].k);
+                    return shift_for(j, d, c + 1, k, f);
+                }
+            return false;
+        };
+        auto solve = [&](int64_t d, bool brk, std::vector<Fix>& fs, int64_t& sh) {
+            fs.clear();
+            sh = d;
+            for (size_t j = 0; j < m; j++) {
+                Fix f;
+                if (!fix(j, d, brk, f))
+                    return false;
+                if (f.k >= 0) {
+                    fs.push_back(f);
+                    sh = std::max(sh, f.dt);
+                }
+            }
+            return true;
+        };
+        auto others_ok = [&](int kk) {
+            const Lane& K = lanes_[(size_t)kk];
+            for (size_t o = 0; o < lanes_.size(); o++) {
+                const Lane& O = lanes_[o];
+                int a = O.spec->angle;
+                bool cross = a == 90 ? K.spec->angle != 90 : turned(a) && a == -K.spec->angle;
+                Need nd;
+                nd.k = (int)o;
+                nd.kind = a == 90 ? kP1 : kP2;
+                if ((int)o == y || (int)o == kk || !cross || O.skip || (O.spec->src != Src::Art && O.t.g.empty()) ||
+                    !region(K, O, nd) || touches_ok(kk, nd, &pr))
+                    continue;
+                Break b = lane_break(kk);
+                undo_break(kk);
+                bool was = !pr.capped && touches_ok(kk, nd, &pr);
+                try_break(kk, b.copy, b.keep, b.add);
+                if (was || pr.capped)
+                    return false;
+            }
+            return true;
+        };
+        auto apply = [&](const std::vector<Fix>& fs) {
+            size_t a = 0;
+            while (a < fs.size() && try_break(fs[a].k, fs[a].copy, fs[a].keep, fs[a].add))
+                a++;
+            bool ok = a == fs.size();
+            for (size_t i = 0; ok && i < fs.size(); i++)
+                ok = others_ok(fs[i].k);
+            for (size_t i = 0; !ok && i < a; i++)
+                undo_break(fs[i].k);
+            return ok;
+        };
+        auto done = [&](int64_t d) {
+            Y.t0 = t0;
+            glyph_steps_ += pr.steps;
+            Y.capped = Y.capped || pr.capped;
+            return d;
+        };
+        bool first = false, late = wait == kNever;
+        if (!late) {
+            Y.t0 = t0 + wait;
+            late = lane_in(Y, scene_end());
+            Y.t0 = t0;
+        }
+        for (size_t j = 0; j < m && !first; j++) {
+            Fix none;
+            if (!rep[j] || ks[j].empty() || !hit(j, 0, ks[j][0], 0) || clear(j, 0, none))
+                continue;
+            const Lane& K = lanes_[(size_t)v[j].k];
+            first = late || wait > K.period * 1000 / std::abs(px_of(K.spec->speed));
+        }
+        std::vector<Fix> fs, best;
+        int64_t sh = 0;
+        if (first && solve(0, true, fs, sh) && apply(fs))
+            return done(0);
+        std::vector<int64_t> cand{0};
+        for (size_t j = 0; j < m; j++)
+            for (const Seg& k : kall[j])
+                for (const Seg& s : ys[j])
+                    if (k.b > s.a && k.b - s.a <= cap)
+                        cand.push_back(k.b - s.a);
+        std::sort(cand.begin(), cand.end());
+        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+        for (bool brk : {false, true}) {
+            int64_t bd = brk ? kNever : wait, bs = bd;
+            best.clear();
+            for (int64_t d : cand) {
+                if (bs != kNever && d >= bs)
+                    break;
+                if (solve(d, brk, fs, sh) && (bs == kNever || sh < bs || (sh == bs && d < bd))) {
+                    bd = d;
+                    bs = sh;
+                    best = fs;
+                }
+            }
+            if (!best.empty() && !apply(best))
+                bd = brk ? kNever : wait;
+            if (bd != kNever)
+                return done(bd);
+        }
+        return done(kNever);
+    };
+    int64_t d = wait_of();
+    if (tile && d != 0) {
+        Y.hold_glyph = d == kNever ? Y.hold_glyph : d;
+        d = way(d);
     }
-    if (d == kNever)
-        d = settle(y, v, cap, true);
-    bool cut = false, tile = lanes_[(size_t)y].spec->src == Src::Art;
+    if (d == kNever && tile) {
+        std::vector<Need> once;
+        for (const Need& nd : v) {
+            const Lane& K = lanes_[(size_t)nd.k];
+            if (nd.kind == kP2 && K.spec->src != Src::Art && !(K.period && !K.count))
+                once.push_back(nd);
+        }
+        struct Was {
+            std::vector<G> g;
+            int cut = 0, kept = -1;
+            Span span[2];
+            int64_t by = -1;
+            bool fell = false;
+        };
+        std::vector<Was> was;
+        for (const Need& nd : once) {
+            const Lane& K = lanes_[(size_t)nd.k];
+            was.push_back(Was{K.t.g, K.t.cut, K.kept, {K.span[0], K.span[1]}, K.cut_by, K.cut_fell});
+        }
+        if (!once.empty() && cut_blocker(y, once, cap, from, 1) != kNever) {
+            d = wait_of();
+            if (d != 0)
+                d = way(d);
+            cut = d != kNever;
+            for (size_t j = 0; !cut && j < once.size(); j++) {
+                Lane& K = lanes_[(size_t)once[j].k];
+                if (K.kept == was[j].kept)
+                    continue;
+                keep_glyphs(K, was[j].g, was[j].cut, was[j].span, 0, (int)was[j].g.size());
+                K.kept = was[j].kept;
+                K.cut_by = was[j].by;
+                K.cut_fell = was[j].fell;
+            }
+        }
+    }
     if (d == kNever && !tile) {
         d = cut_blocker(y, v, cap, from, 0);
         cut = d != kNever;
     }
-    Lane& Y = lanes_[(size_t)y];
     if (d == kNever && tile) {
         Y.block = blame(y, v, scene_at_ + secs_ms(Y.spec->in));
         Y.unfit = true;

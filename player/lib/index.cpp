@@ -475,15 +475,13 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
     constexpr uint64_t kWindow = 64 * 1024, kSlack = 1024;
     out.assign(tracks.size(), std::string());
     ok.assign(tracks.size(), 0);
-    std::vector<uint32_t> order;
-    order.reserve(tracks.size());
+    std::vector<uint64_t> keys;
+    keys.reserve(tracks.size());
     for (uint32_t i = 0; i < (uint32_t)tracks.size(); i++)
         if (tracks[i] < this->tracks())
-            order.push_back(i);
-    auto at = [&](uint32_t k) -> uint64_t { return tracks_[tracks[order[k]]].path; };
-    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-        return tracks_[tracks[a]].path < tracks_[tracks[b]].path;
-    });
+            keys.push_back((uint64_t)tracks_[tracks[i]].path << 32 | i);
+    auto at = [&](uint32_t k) -> uint64_t { return keys[k] >> 32; };
+    std::sort(keys.begin(), keys.end());
     std::vector<uint8_t> buf;
     uint64_t base = 0;
     auto load = [&](uint64_t off, uint64_t n) {
@@ -505,13 +503,13 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
     auto walk = [&](bool fill) {
         buf.clear();
         base = 0;
-        for (uint32_t k = 0; k < (uint32_t)order.size(); k++) {
+        for (uint32_t k = 0; k < (uint32_t)keys.size(); k++) {
             if (cancel && !(k & 255) && cancel->load(std::memory_order_relaxed))
                 return false;
             uint64_t off = at(k);
             if (!has(off, kRecHead)) {
                 uint32_t j = k;
-                while (j + 1 < order.size() && at(j + 1) < off + kWindow)
+                while (j + 1 < keys.size() && at(j + 1) < off + kWindow)
                     j++;
                 load(off, at(j) - off + kRecHead + kSlack);
             }
@@ -523,7 +521,7 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
                 load(off, kRecHead + len);
             if (!has(off, kRecHead + len))
                 continue;
-            uint32_t i = order[k], t = tracks[i], first = t;
+            uint32_t i = (uint32_t)keys[k], t = tracks[i], first = t;
             while (first && track_sub(tracks_[first]) && tracks_[first - 1].path == tracks_[t].path)
                 first--;
             uint64_t id;

@@ -142,6 +142,7 @@ public:
     bool build_ready() const { return build_ && build_->ready; }
     uint32_t build_track() const { return build_ ? build_->track : kNone; }
     int build_fd() const { return build_fd_; }
+    uint32_t garbage_freed() const { return freed_.load(); }
     bool build_clock(clockid_t& id);
     void set_build_hook(std::function<void()> f);
     void hold_builds(bool on);
@@ -377,6 +378,10 @@ private:
         int64_t at = -1, boost = -1;
         int ready = -1, cpu = -1;
     };
+    struct Garbage {
+        fa::PlayQueue q;
+        std::vector<uint32_t> rows;
+    };
     struct Append {
         PlayThrough mode = PlayThrough::Off;
         uint32_t tail = 0, anchor = 0;
@@ -405,6 +410,7 @@ private:
     void cancel_append();
     void land_append();
     void queue_run();
+    void retire(uint32_t min);
     Commit finish();
     void insert(const Held& a);
     bool apply_dop();
@@ -508,6 +514,8 @@ private:
     bool queue_saved_ = false;
     std::shared_ptr<Build> build_, job_;
     std::shared_ptr<Append> append_, append_job_;
+    std::vector<Garbage> garbage_;
+    std::atomic<uint32_t> freed_{0};
     std::vector<Held> adds_;
     uint32_t gen_ = 0, done_gen_ = 0;
     Commit done_ = Commit::Dropped;

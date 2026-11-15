@@ -18,12 +18,6 @@ const char kQueueMagic2[4] = {'F', 'D', 'Q', '2'};
 const char kQueueMagic1[4] = {'F', 'D', 'Q', '1'};
 constexpr off_t kQueueFileMax = off_t(64) << 20;
 
-void put32(std::vector<uint8_t>& s, uint32_t v)
-{
-    const uint8_t* b = reinterpret_cast<const uint8_t*>(&v);
-    s.insert(s.end(), b, b + 4);
-}
-
 bool get32(const std::string& s, size_t end, size_t& at, uint32_t& v)
 {
     if (end < 4 || at > end - 4)
@@ -31,12 +25,6 @@ bool get32(const std::string& s, size_t end, size_t& at, uint32_t& v)
     memcpy(&v, s.data() + at, 4);
     at += 4;
     return true;
-}
-
-void put16(std::vector<uint8_t>& s, uint16_t v)
-{
-    const uint8_t* b = reinterpret_cast<const uint8_t*>(&v);
-    s.insert(s.end(), b, b + 2);
 }
 
 bool read_all(const std::string& path, std::string& out)
@@ -96,19 +84,28 @@ const char* repeat_name(Repeat r)
     return r == Repeat::All ? "all" : r == Repeat::One ? "one" : "off";
 }
 
-constexpr std::array<uint32_t, 256> crc_table()
+constexpr std::array<std::array<uint32_t, 256>, 4> crc_table()
 {
-    std::array<uint32_t, 256> t{};
+    std::array<std::array<uint32_t, 256>, 4> t{};
     for (uint32_t i = 0; i < 256; i++) {
         uint32_t c = i;
         for (int k = 0; k < 8; k++)
             c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
-        t[i] = c;
+        t[0][i] = c;
     }
+    for (int k = 1; k < 4; k++)
+        for (uint32_t i = 0; i < 256; i++)
+            t[k][i] = t[0][t[k - 1][i] & 0xff] ^ (t[k - 1][i] >> 8);
     return t;
 }
 
-constexpr std::array<uint32_t, 256> kCrc = crc_table();
+constexpr std::array<std::array<uint32_t, 256>, 4> kCrc = crc_table();
+
+void put32_at(uint8_t*& w, uint32_t v)
+{
+    memcpy(w, &v, 4);
+    w += 4;
+}
 
 template <class Path, class SpanAt, class OriginAt>
 std::vector<uint8_t> encode(uint32_t rev, uint32_t index, size_t count, Path path, SpanAt span, OriginAt origin,
@@ -127,33 +124,39 @@ std::vector<uint8_t> encode(uint32_t rev, uint32_t index, size_t count, Path pat
     }
     for (const std::string* t : table)
         size += 4 + t->size();
-    std::vector<uint8_t> s;
-    s.reserve(size);
-    s.insert(s.end(), kQueueMagic, kQueueMagic + 4);
-    put32(s, rev);
-    put32(s, index);
-    put32(s, uint32_t(count));
+    std::vector<uint8_t> s(size);
+    uint8_t* w = s.data();
+    memcpy(w, kQueueMagic, 4);
+    w += 4;
+    put32_at(w, rev);
+    put32_at(w, index);
+    put32_at(w, uint32_t(count));
     for (size_t i = 0; i < count; i++) {
         const std::string& p = path(i);
         Span sp = span(i);
-        put32(s, uint32_t(p.size()));
-        s.insert(s.end(), p.begin(), p.end());
-        put32(s, sp.begin_ms);
-        put32(s, sp.end_ms);
+        put32_at(w, uint32_t(p.size()));
+        memcpy(w, p.data(), p.size());
+        w += p.size();
+        put32_at(w, sp.begin_ms);
+        put32_at(w, sp.end_ms);
     }
-    put32(s, uint32_t(order.size()));
-    for (uint32_t v : order)
-        put32(s, v);
-    put32(s, uint32_t(table.size()));
+    put32_at(w, uint32_t(order.size()));
+    if (!order.empty())
+        memcpy(w, order.data(), order.size() * 4);
+    w += order.size() * 4;
+    put32_at(w, uint32_t(table.size()));
     for (const std::string* t : table) {
-        put32(s, uint32_t(t->size()));
-        s.insert(s.end(), t->begin(), t->end());
+        put32_at(w, uint32_t(t->size()));
+        memcpy(w, t->data(), t->size());
+        w += t->size();
     }
     for (size_t i = 0; i < count; i++) {
         uint16_t o = origin(i);
-        put16(s, o < remap.size() ? remap[o] : kNoOrigin);
+        uint16_t v = o < remap.size() ? remap[o] : kNoOrigin;
+        memcpy(w, &v, 2);
+        w += 2;
     }
-    put32(s, crc32(s.data(), s.size()));
+    put32_at(w, crc32(s.data(), size - 4));
     return s;
 }
 
@@ -163,8 +166,12 @@ uint32_t crc32(const void* data, size_t n)
 {
     const uint8_t* p = static_cast<const uint8_t*>(data);
     uint32_t c = 0xffffffffu;
-    for (size_t i = 0; i < n; i++)
-        c = kCrc[(c ^ p[i]) & 0xff] ^ (c >> 8);
+    for (; n >= 4; n -= 4, p += 4) {
+        c ^= uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+        c = kCrc[3][c & 0xff] ^ kCrc[2][(c >> 8) & 0xff] ^ kCrc[1][(c >> 16) & 0xff] ^ kCrc[0][c >> 24];
+    }
+    for (; n; n--, p++)
+        c = kCrc[0][(c ^ *p) & 0xff] ^ (c >> 8);
     return ~c;
 }
 

@@ -37,6 +37,7 @@ constexpr int64_t kSaveEveryMs = 10000;
 constexpr int64_t kVolumeSaveMs = 500;
 constexpr size_t kEdgesKept = 16;
 constexpr int kBuildNice = 10;
+constexpr uint32_t kHeadMin = 512;
 constexpr int64_t kArtDrainMs = 100;
 constexpr int64_t kLostPauseMs = 3000;
 constexpr int64_t kStartCapMs = 1500;
@@ -711,6 +712,7 @@ bool Player::restore(Resume mode)
         st.position = 0;
     if (!st.rate && st.position && st.index < st.paths.size())
         st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
+    retire(kHeadMin);
     rows_.assign(st.paths.size(), kUnresolved);
     missing_.clear();
     uint64_t pos = st.position;
@@ -746,6 +748,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         }
         stashed_ = false;
         if (!q_.empty()) {
+            retire(kHeadMin);
             q_.set({}, 0, false);
             rows_.clear();
             missing_.clear();
@@ -802,6 +805,7 @@ void Player::restore_spot(fa::PlayState st)
     st.playing = false;
     if (!st.rate && st.position && st.index < st.paths.size())
         st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
+    retire(kHeadMin);
     rows_.assign(st.paths.size(), kUnresolved);
     missing_.clear();
     uint64_t pos = st.position;
@@ -1117,6 +1121,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     cancel_append();
     std::vector<std::string> paths;
     std::vector<fa::Span> spans;
+    retire(kHeadMin);
     rows_.clear();
     missing_.clear();
     paths_of(tracks, paths, spans, rows_);
@@ -1246,10 +1251,21 @@ void Player::queue_run()
     build_tid_ = tid;
     std::unique_lock<std::mutex> l(build_mu_);
     for (;;) {
-        build_cv_.wait(l, [this] { return build_quit_ || job_ || append_job_; });
+        build_cv_.wait(l, [this] { return build_quit_ || job_ || !garbage_.empty() || append_job_; });
         if (build_quit_)
             return;
         uint64_t one = 1;
+        if (!job_ && !garbage_.empty()) {
+            std::vector<Garbage> g;
+            g.swap(garbage_);
+            l.unlock();
+            setpriority(PRIO_PROCESS, (id_t)tid, kBuildNice);
+            uint32_t n = (uint32_t)g.size();
+            std::vector<Garbage>().swap(g);
+            freed_ += n;
+            l.lock();
+            continue;
+        }
         if (!job_) {
             std::shared_ptr<Append> a = std::move(append_job_);
             std::function<void(const std::atomic<bool>&)> hook = append_hook_;
@@ -1288,6 +1304,20 @@ void Player::queue_run()
         b.reset();
         l.lock();
     }
+}
+
+void Player::retire(uint32_t min)
+{
+    if (q_.empty() || q_.count() < min || !build_th_.joinable())
+        return;
+    Garbage g{q_.blank(), {}};
+    std::swap(g.q, q_);
+    g.rows.swap(rows_);
+    {
+        std::lock_guard<std::mutex> l(build_mu_);
+        garbage_.push_back(std::move(g));
+    }
+    build_cv_.notify_all();
 }
 
 std::shared_ptr<Player::Build> Player::take_build()
@@ -1437,6 +1467,7 @@ Commit Player::finish()
         return done_;
     }
     uint32_t rev = std::max(b->rev, q_.rev() + 1);
+    retire(0);
     q_ = std::move(b->q);
     q_.set_rev(rev);
     rows_ = std::move(b->rows);

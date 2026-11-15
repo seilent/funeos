@@ -492,6 +492,7 @@ public:
                 key_ = m.second;
     }
     bool header_hit(fx x, fx y) const;
+    bool head_hit(fx x, fx y) const;
     Rect art_rect() const;
     const Image* art_image() const;
     void hide_art(bool on) { no_art_ = on; }
@@ -527,10 +528,12 @@ public:
     int ring() const { return rings_.ring; }
     const Press& ring_press(int i) const { return rings_.press[i]; }
     bool step(int64_t now) override;
-    bool pressed_item() const override { return rings_.touch >= 0 || DetailPage::pressed_item(); }
+    bool pressed_item() const override { return rings_.touch >= 0 || head_touch_ || DetailPage::pressed_item(); }
+    bool head_pressed() const { return head_touch_; }
     void cancel_touch() override
     {
         rings_.drop();
+        head_touch_ = false;
         DetailPage::cancel_touch();
     }
     bool pressing(int64_t now) const override { return rings_.pressing(now); }
@@ -585,7 +588,7 @@ private:
 
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
-    bool bare_ = false, no_art_ = false, key_held_ = false;
+    bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false;
     uint64_t key_ = 0;
     TrackRows rows_;
     ListView list_;

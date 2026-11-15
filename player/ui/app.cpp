@@ -13635,11 +13635,16 @@ bool App::sheet_target(SheetTarget& t)
     } else if (top() == PageId::Album) {
         std::vector<uint32_t> rows;
         uint32_t start = 0;
-        if (album_.on_rings() || !album_.selection(rows, start) || !library_sheet(Kind::Song, rows[start], t))
-            return false;
-        t.tracks = rows;
-        t.start = start;
-        t.startable = true;
+        if (album_.on_rings() || album_.head_pressed()) {
+            if (!library_sheet(Kind::Album, album_.album(), t))
+                return false;
+        } else {
+            if (!album_.selection(rows, start) || !library_sheet(Kind::Song, rows[start], t))
+                return false;
+            t.tracks = rows;
+            t.start = start;
+            t.startable = true;
+        }
     } else {
         return false;
     }

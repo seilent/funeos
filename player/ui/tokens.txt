@@ -1284,7 +1284,7 @@ motion.saverJ5Speed 22.4 u_per_s
 motion.saverJ5In 20.47 s
 motion.saverJ5Whoosh 580.0 u_per_s
 motion.saverJ6Speed 12.9 u_per_s
-motion.saverJ6In 44.2 s
+motion.saverJ6In 33.73 s
 motion.saverJ6Whoosh 580.0 u_per_s
 motion.saverL1Speed 15.1 u_per_s
 motion.saverL1In 0.00 s
@@ -1299,7 +1299,7 @@ motion.saverL4Speed 17.0 u_per_s
 motion.saverL4In 15.85 s
 motion.saverL4Whoosh 580.0 u_per_s
 motion.saverL5Speed 24.5 u_per_s
-motion.saverL5In 18.5 s
+motion.saverL5In 12.63 s
 motion.saverL5Whoosh 580.0 u_per_s
 motion.saverM1Speed -30.3 u_per_s
 motion.saverM1In 0.00 s

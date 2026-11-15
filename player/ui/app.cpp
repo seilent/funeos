@@ -5230,7 +5230,7 @@ void App::apps_open(const AppsRow& r, int64_t now)
         return;
     }
     if (r.pages && !prefs().streaming) {
-        toast_.show(now, "streaming is off", "settings > streaming");
+        toast_.show(now, "streaming is off", "connect > streaming");
         return;
     }
     if (r.pages) {
@@ -7972,7 +7972,7 @@ int64_t App::saver_line_due() const
 void App::link_update_ready(int64_t now)
 {
     now = step_time(now);
-    toast_.show(now, "firmware ready", "settings > about > update firmware");
+    toast_.show(now, "firmware ready", "settings > system > about");
 }
 
 void App::link_lyrics_changed(uint64_t id)
@@ -16549,7 +16549,7 @@ void App::accept_menu(int64_t now)
         }
         if (sheet_.apps && verb == "clear data" && !prefs().streaming) {
             close_overlay(now);
-            toast_.show(now, "streaming is off", "settings > streaming");
+            toast_.show(now, "streaming is off", "connect > streaming");
             return;
         }
         if (sheet_.apps && (verb == "clear data" || verb == "remove app" || verb == "reset settings")) {

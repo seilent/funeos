@@ -8685,6 +8685,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                     acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
                 else if (how != "other")
                     key(at, Ev::KnobSelect);
+                if (how == "info") {
+                    at += 800;
+                    key(at, Ev::KnobSelect);
+                }
                 at += 800;
             }
             if (how == "security") {

@@ -8755,6 +8755,7 @@ bool App::confirm_dialog() const
     case DialogKind::WebForgetAll:
     case DialogKind::WebDrop:
     case DialogKind::SvcSignOut:
+    case DialogKind::WifiForget:
         return true;
     default:
         return false;
@@ -8904,6 +8905,11 @@ void App::dialog_accept(int64_t now)
         const SvcView* v = svc_view(svc_target_);
         if (item == "remove all" && v && prefs().streaming)
             svc_act_send(v->id, "downloads", 0, svcproto::val::VERB::remove, v->name, now);
+        return;
+    }
+    if (dialog_ == DialogKind::WifiForget) {
+        if (item == "forget network" && in_stack(PageId::Wifi) && wifi_page_.forget_ready())
+            wifi_page_.sheet_verb("forget");
         return;
     }
     if (dialog_ == DialogKind::SvcSignOut) {
@@ -16366,8 +16372,8 @@ void App::wifi_act(WifiPage::Act a, int64_t now)
     case WifiPage::Act::Back:
         pop_page(now);
         return;
-    case WifiPage::Act::Info:
-        open_wifi_info(now);
+    case WifiPage::Act::Sheet:
+        open_wifi_sheet(now);
         return;
     case WifiPage::Act::Keyboard:
         open_keyboard(wifi_page_.keyboard(), now);
@@ -16397,6 +16403,18 @@ void App::open_wifi_info(int64_t now)
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
     motion_begin(now);
+}
+
+void App::open_wifi_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.wifi = true;
+    if (!wifi_page_.target_sheet(sheet_.title, sheet_verbs_))
+        return;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, true);
+    begin_overlay(Over::Sheet, now);
 }
 
 void App::open_wifi_security(int64_t now)
@@ -16478,6 +16496,15 @@ void App::accept_menu(int64_t now)
                 open_web_info(now);
             else
                 open_info(now);
+            return;
+        }
+        if (sheet_.wifi && verb == "forget") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("accept_menu_wifi");
+            if (wifi_page_.forget_ready())
+                svc_name_ask(DialogKind::WifiForget, "forget network?", wifi_shown(wifi_page_.target_ssid()),
+                             "forget network", "keep network", now);
             return;
         }
         if (sheet_.wifi && (verb == "open" || verb == "password")) {
@@ -21216,6 +21243,9 @@ void App::tick_at(int64_t now)
         wifi_send_->post(c);
     }
     page_hold_tick(now);
+    if (over_ == Over::Dialog && dialog_ == DialogKind::WifiForget && !over_closing_ &&
+        (!in_stack(PageId::Wifi) || wifi_page_.forget_held()))
+        close_overlay(now);
     if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
                                               (rebuild_open() && rebuild_stale())))
         close_overlay(now);

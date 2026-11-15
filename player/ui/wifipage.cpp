@@ -345,7 +345,7 @@ WifiPage::Act WifiPage::row_action(int row)
         return Act::Keyboard;
     }
     if (w.connected)
-        return Act::Info;
+        return Act::Sheet;
     if (pivot_ == Saved) {
         if (w.state != "in range")
             return Act::None;
@@ -449,15 +449,30 @@ bool WifiPage::sheet_target(std::string& title, std::vector<std::string>& verbs)
     if (w.scan || w.other)
         return false;
     target_ = w;
-    title = wifi_shown(w.ssid);
+    return target_sheet(title, verbs);
+}
+
+bool WifiPage::target_sheet(std::string& title, std::vector<std::string>& verbs) const
+{
+    title = wifi_shown(target_.ssid);
     verbs.clear();
-    if (pivot_ == Networks)
+    if (pivot_ == Networks || target_.connected)
         verbs.push_back("info");
-    if (w.connected)
+    if (target_.connected)
         verbs.push_back("disconnect");
-    if (w.saved >= 0)
+    if (target_.saved >= 0)
         verbs.push_back("forget");
     return !verbs.empty();
+}
+
+bool WifiPage::forget_ready() const
+{
+    if (target_.saved < 0 || forget_held())
+        return false;
+    for (const WpaNet& s : m_.saved)
+        if (s.id == target_.saved)
+            return s.ssid == target_.ssid && s.sec == target_.sec;
+    return false;
 }
 
 void WifiPage::sheet_verb(const std::string& verb)

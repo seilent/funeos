@@ -1860,7 +1860,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep, WebPair,
-        WebForgetAll, WebDrop, SvcSignOut,
+        WebForgetAll, WebDrop, SvcSignOut, WifiForget,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -2884,6 +2884,7 @@ private:
     void keyboard_act(Keyboard::Act a, int64_t now);
     void wifi_act(WifiPage::Act a, int64_t now);
     void open_wifi_info(int64_t now);
+    void open_wifi_sheet(int64_t now);
     void open_wifi_security(int64_t now);
     void close_keyboard(int64_t now);
     void resume_keyboard();

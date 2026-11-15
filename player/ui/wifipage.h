@@ -17,7 +17,7 @@ int wifi_level(int dbm);
 
 class WifiPage {
 public:
-    enum class Act { None, Back, Info, Keyboard, Security };
+    enum class Act { None, Back, Keyboard, Security, Sheet };
     enum Pivot { Networks, Saved };
     struct WRow {
         std::string ssid, state;
@@ -100,7 +100,11 @@ public:
     int focus_row() const { return list_.focus_row(); }
     std::string scan_state() const;
     bool sheet_target(std::string& title, std::vector<std::string>& verbs);
+    bool target_sheet(std::string& title, std::vector<std::string>& verbs) const;
     void sheet_verb(const std::string& verb);
+    const std::string& target_ssid() const { return target_.ssid; }
+    bool forget_held() const { return m_.lost || m_.join == WifiJoin::Connecting; }
+    bool forget_ready() const;
     void info(std::string& title, std::vector<std::string>& lines, int& mixed_row) const;
     KbRequest keyboard() const;
     Act typed(KbTarget t, const std::string& text);

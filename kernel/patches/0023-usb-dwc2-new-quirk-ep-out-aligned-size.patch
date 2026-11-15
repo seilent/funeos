@@ -1,0 +1,56 @@
+From: seilent <github@seilent.net>
+Date: Sun, 15 Nov 2026 17:43:03 +0900
+Subject: [PATCH] usb: dwc2 set quirk_ep_out_aligned_size and clamp req->actual in handle_outdone
+
+dwc2_new sets quirk_ep_out_aligned_size, so f_fs rounds each OUT read buffer
+up to the endpoint max packet. dwc2_hsotg_ep_queue warns once and logs rate
+limited when a non ep0 OUT request's length is not a multiple of the endpoint
+max packet. dwc2_hsotg_handle_outdone warns once, logs rate limited, and
+clamps req->actual to req->length when an OUT request reports more than its
+length.
+
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -1418,6 +1418,16 @@
+ 	req->actual = 0;
+ 	req->status = -EINPROGRESS;
+ 
++	if (hs_ep->index && !hs_ep->dir_in &&
++	    req->length % hs_ep->ep.maxpacket) {
++		WARN_ONCE(1, "dwc2 %s: %s length %u not a multiple of maxpacket %u\n",
++			  __func__, ep->name, req->length, hs_ep->ep.maxpacket);
++		dev_warn_ratelimited(hs->dev,
++				     "%s length %u not a multiple of maxpacket %u\n",
++				     ep->name, req->length,
++				     hs_ep->ep.maxpacket);
++	}
++
+ 	/* Don't queue ISOC request if length greater than mps*mc */
+ 	if (hs_ep->isochronous &&
+ 	    req->length > (hs_ep->mc * hs_ep->ep.maxpacket)) {
+@@ -2447,6 +2457,17 @@
+ 		size_done += hs_ep->last_load;
+ 
+ 		req->actual = size_done;
++
++		if (!hs_ep->dir_in && req->actual > req->length) {
++			WARN_ONCE(1, "dwc2 %s: ep%d out wrote %u > %u (loaded %u)\n",
++				  __func__, hs_ep->index, req->actual, req->length,
++				  hs_ep->size_loaded);
++			dev_err_ratelimited(hsotg->dev,
++					    "ep%d out wrote %u > %u (loaded %u)\n",
++					    hs_ep->index, req->actual, req->length,
++					    hs_ep->size_loaded);
++			req->actual = req->length;
++		}
+ 	}
+ 
+ 	/* if there is more request to do, schedule new transfer */
+@@ -5128,6 +5149,7 @@
+ 	hsotg->gadget.ops = &dwc2_hsotg_gadget_ops;
+ 	hsotg->gadget.name = dev_name(dev);
+ 	hsotg->gadget.otg_caps = &hsotg->params.otg_caps;
++	hsotg->gadget.quirk_ep_out_aligned_size = 1;
+ 	hsotg->remote_wakeup_allowed = 0;
+ 
+ 	if (hsotg->dr_mode == USB_DR_MODE_OTG)

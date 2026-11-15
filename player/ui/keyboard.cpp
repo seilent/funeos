@@ -184,8 +184,11 @@ void Keyboard::close(bool held)
     Scope scope(Fit::Kept, "kbd");
     open_ = false;
     cancel_touch();
-    if (!held && secret_text())
+    if (held)
+        return;
+    if (secret_text())
         wipe();
+    req_.target = KbTarget::DevEcho;
 }
 
 void Keyboard::wipe()

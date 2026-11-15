@@ -1014,6 +1014,8 @@ void App::move_peek(int64_t now)
 {
     if (lock_shown_ || !prefs().quickplay)
         return;
+    if (qp_rebuild_due())
+        rebuild_quickplay();
     peek_swap(now, true);
     peek_finish(now);
     if (peek_stale_ && peek_holds(now)) {
@@ -5556,6 +5558,11 @@ QpNow App::qp_now() const
 bool App::qp_stale() const
 {
     return marks_ && (qp_keys() != qp_.built_keys() || qp_now_key() != qp_.built_now());
+}
+
+bool App::qp_rebuild_due() const
+{
+    return qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed());
 }
 
 uint32_t App::recent_row(uint64_t id, std::string& origin)
@@ -25618,6 +25625,7 @@ namespace {
 constexpr int kTwinBand = 160, kTwinBands = (kPortraitH + kTwinBand - 1) / kTwinBand, kTwinKeep = 4, kTwinDebtTries = 8;
 constexpr uint32_t kTwinAll = (1u << kTwinBands) - 1;
 constexpr int kTwinRetries = 3;
+constexpr int kFocusCols = 256;
 
 int floor64(int v) { return v >= 0 ? v / 64 : -((-v + 63) / 64); }
 
@@ -26312,9 +26320,9 @@ bool App::twin_current(PageId id, bool press)
 int App::page_focus(PageId id)
 {
     if (id == PageId::Settings)
-        return settings_.focus_row();
+        return settings_.focus_row() * kFocusCols;
     ListView* v = list_view(id);
-    return v ? v->focus_row() : -1;
+    return v ? v->focus_row() * kFocusCols + v->focus_col() : -1;
 }
 
 bool App::twin_ready() const
@@ -26549,7 +26557,8 @@ void App::twin_press(PageId id, int row)
     Rect a = press_rows(id, row);
     if (a.empty())
         return;
-    Rect b = twin_focus_ >= 0 && twin_focus_ != row ? press_rows(id, twin_focus_) : Rect{};
+    int focus = twin_focus_ >= 0 ? twin_focus_ / kFocusCols : -1;
+    Rect b = focus >= 0 && focus != row ? press_rows(id, focus) : Rect{};
     auto add = [&](Rect r) {
         for (int k = r.y0 / kTwinBand; !r.empty() && k <= (r.y1 - 1) / kTwinBand && k < kTwinBands; k++)
             if (std::find(twin_bands_.begin(), twin_bands_.end(), k) == twin_bands_.end())
@@ -26561,6 +26570,26 @@ void App::twin_press(PageId id, int row)
     prep_band_ = -1;
     prep_owed_ = false;
 }
+
+#ifndef FD_ALSA
+std::vector<int> App::shot_twin_press(PageId id, int row)
+{
+    twin_press(id, row);
+    std::vector<int> b = twin_bands_;
+    twin_bands_.clear();
+    twin_next_ = twin_need_ = 0;
+    return b;
+}
+
+std::vector<int> App::shot_press_bands(PageId id, int row)
+{
+    std::vector<int> b;
+    Rect r = press_rows(id, row);
+    for (int k = r.y0 / kTwinBand; !r.empty() && k <= (r.y1 - 1) / kTwinBand && k < kTwinBands; k++)
+        b.push_back(k);
+    return b;
+}
+#endif
 
 void App::gpu_move_prep(PageId target, int item, int64_t now)
 {
@@ -27624,6 +27653,8 @@ App::PrepStamp App::prep_stamp(PageId id)
     s.lib = lib_seq_;
     s.role = (int)bt_.role;
     s.eq = eq_output();
+    if (hub_page(id))
+        s.pivot = hub_at(id).pivot();
     return s;
 }
 
@@ -33012,7 +33043,7 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     toast_.set_nav(nav_here() && !mini_);
     toast_.set_place(toast_place(now), now);
-    if (qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed()))
+    if (qp_rebuild_due())
         rebuild_quickplay();
     bool wanted = storage_wanted();
     bool first = !framed_;

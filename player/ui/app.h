@@ -1309,6 +1309,9 @@ public:
     uint32_t shot_np_page_renders() const { return np_page_renders_; }
     void shot_under_stamp(uint32_t s) { gpu_mv_[gl::Under - gl::MvB0].stamp = s; }
     void shot_page_thumb(int64_t now);
+    std::vector<int> shot_twin_press(PageId id, int row);
+    std::vector<int> shot_press_bands(PageId id, int row);
+    int shot_np_page_thumb() const { return np_page_thumb_; }
     Surface shot_layer0() { return layer_[0].surface(); }
     void shot_page_oracle(const Surface& dst, int64_t now)
     {
@@ -1839,6 +1842,7 @@ private:
     uint64_t qp_now_key() const;
     QpNow qp_now() const;
     bool qp_stale() const;
+    bool qp_rebuild_due() const;
     QpKeys qp_keys() const;
     const QpLists& qp_lists(bool link = false);
     uint32_t recent_row(uint64_t id, std::string& origin);
@@ -3775,11 +3779,11 @@ private:
         PageId page = PageId::Hub;
         pos64 scroll = 0;
         uint32_t rev = 0, gen = 0, lib = 0;
-        int role = 0, eq = 0;
+        int role = 0, eq = 0, pivot = -1;
         bool operator==(const PrepStamp& o) const
         {
             return warm == o.warm && page == o.page && scroll == o.scroll && rev == o.rev && gen == o.gen &&
-                   lib == o.lib && role == o.role && eq == o.eq;
+                   lib == o.lib && role == o.role && eq == o.eq && pivot == o.pivot;
         }
     };
     PrepStamp prep_stamp(PageId id);

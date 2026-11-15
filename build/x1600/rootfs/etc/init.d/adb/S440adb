@@ -14,7 +14,7 @@ serial() {
 
 running() { [ -n "$(pidof adbserver.sh adbd)" ]; }
 
-mounted() { grep -q " $ffs/adb functionfs " "$r/proc/mounts" 2> /dev/null; }
+gone() { grep -q " $ffs/adb functionfs " "$r/proc/mounts" 2> /dev/null; [ $? = 1 ]; }
 
 halt() {
     local i=0
@@ -32,6 +32,22 @@ halt() {
         i=$((i + 1))
     done
     ! running
+}
+
+settle() {
+    local i=0 n=0
+    while [ $i -lt 10 ]; do
+        grep -qs 'usb-ffs/ad[b]' "$r"/proc/[0-9]*/cmdline
+        if [ $? = 1 ]; then
+            n=$((n + 1))
+            [ $n -lt 2 ] || return 0
+        else
+            n=0
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+    return 1
 }
 
 gadget() {
@@ -79,8 +95,12 @@ off() {
         echo 2> /dev/null > "$g/UDC"
         rm -f "$g/configs/c.1/ffs.adb"
     fi
-    mounted && umount "$ffs/adb"
-    if mounted; then
+    if ! settle; then
+        echo "S440adb: adb function kept"
+        return 1
+    fi
+    gone || umount "$ffs/adb"
+    if ! gone; then
         echo "S440adb: adb function kept"
         return 1
     fi
@@ -93,12 +113,22 @@ off() {
 }
 
 adb_stop() {
+    local k=1
     cd "$g" || return 1
     echo none > UDC
     halt
     rm configs/c.1/ffs.adb
-    mounted && umount "$ffs/adb"
-    mounted || rmdir functions/ffs.adb
+    if settle; then
+        gone || umount "$ffs/adb"
+        gone && k=0
+    fi
+    if [ $k = 1 ]; then
+        echo "S440adb: adb function kept"
+        cd /
+        umount "$c"
+        return 1
+    fi
+    rmdir functions/ffs.adb
     rmdir configs/c.1/strings/0x409
     rmdir configs/c.1
     rmdir strings/0x409

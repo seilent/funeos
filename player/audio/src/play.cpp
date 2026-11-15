@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <vector>
 #include "alsa.h"
+#include "decoder.h"
 #include "engine.h"
 #include "jack.h"
 #include "jackext.h"
@@ -85,7 +86,7 @@ void usage()
 {
     fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--correction FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
                     "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
-                    "       [--period N] [--periods C]\n");
+                    "       [--period N] [--periods C] [--at PCT] [--skip S]\n");
 }
 
 }
@@ -100,6 +101,7 @@ int main(int argc, char** argv)
     constexpr bool extcon_jack = fd::board::kJackKind == fd::board::JackKind::Extcon;
     const char* jack = extcon_jack ? fd::board::kJackExtcon : fd::board::kJackSwitch;
     double seconds = 0;
+    double at_pct = -1, skip_s = 0;
     uint32_t crossfade = 0;
     SinkRequest req;
     bool params = false;
@@ -119,6 +121,10 @@ int main(int argc, char** argv)
             earfile = argv[++i];
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc)
             seconds = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--at") && i + 1 < argc)
+            at_pct = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--skip") && i + 1 < argc)
+            skip_s = atof(argv[++i]);
         else if (!strcmp(argv[i], "--state") && i + 1 < argc)
             statedir = argv[++i];
         else if (!strcmp(argv[i], "--jack") && i + 1 < argc)
@@ -259,12 +265,32 @@ int main(int argc, char** argv)
     double t0 = now_sec();
     PlayQueue queue(seed);
     Session session(&eng, &queue);
+    uint64_t at_frame = 0;
+    uint32_t at_rate = 0;
+    if (at_pct >= 0 && !files.empty()) {
+        double o0 = now_sec();
+        ReadAhead ra;
+        std::string err;
+        std::unique_ptr<Decoder> d = ra.open_current(files[0]) ? make_decoder(ra.current(), err) : nullptr;
+        if (!d) {
+            fprintf(stderr, "funeos-play: %s: %s\n", files[0].c_str(), err.empty() ? "open failed" : err.c_str());
+            eng.stop();
+            return 1;
+        }
+        at_rate = d->format().rate;
+        at_frame = uint64_t(double(d->length()) * std::min(at_pct, 100.0) / 100.0);
+        printf("open %.1f ms, length %llu at %u Hz, start at %llu\n", (now_sec() - o0) * 1000,
+               (unsigned long long)d->length(), at_rate, (unsigned long long)at_frame);
+    }
+    double seek_t = -1, skip_t = -1, skip_due = -1;
+    bool skipped = false;
     if (have_state) {
         session.restore(restored, false);
     } else {
         queue.set(files, 0, shuffle);
         queue.set_repeat(repeat);
-        session.play_slot(0, 0, false);
+        seek_t = at_pct >= 0 ? now_sec() : -1;
+        session.play_slot(0, at_frame, false, at_rate);
     }
 
     uint32_t saved_rev = queue.rev() - 1;
@@ -305,6 +331,16 @@ int main(int argc, char** argv)
             case EngineEvent::Started:
                 cur_rate = ev.fmt.rate;
                 printf("track %u %s at %.3f s\n", queue.current_slot(), path_of(ev.track).c_str(), now_sec() - t0);
+                if (seek_t >= 0) {
+                    printf("seek %.0f ms to first frame\n", (now_sec() - seek_t) * 1000);
+                    seek_t = -1;
+                }
+                if (skip_t >= 0) {
+                    printf("skip %.0f ms to first frame\n", (now_sec() - skip_t) * 1000);
+                    skip_t = -1;
+                } else if (skip_s > 0 && !skipped && skip_due < 0) {
+                    skip_due = now_sec() + 2;
+                }
                 save();
                 break;
             case EngineEvent::Ended:
@@ -372,6 +408,11 @@ int main(int argc, char** argv)
                 printf("paused on unplug\n");
                 save();
             }
+        }
+        if (!skipped && skip_due >= 0 && t >= skip_due && session.status() == Session::Status::Playing) {
+            skipped = true;
+            skip_t = now_sec();
+            session.seek(session.position() + uint64_t(skip_s * cur_rate), cur_rate);
         }
         if (seconds > 0 && t - t0 >= seconds)
             break;

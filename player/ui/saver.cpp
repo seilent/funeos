@@ -2170,6 +2170,7 @@ void Saver::carry_break(Lane& l, int copy, int64_t edge, int64_t start)
     if (copy < 1 || l.skip || l.spec->src == Src::Art || !l.period || l.count || !n)
         return;
     bool fwd = l.spec->speed >= 0;
+    start = std::max(start, (int64_t)(copy - 1) * l.period);
     int64_t gap = std::max(0, l.period - (l.t.ink1 - l.t.ink0)), lead = fwd ? l.t.ink1 - start : l.t.ink0 + start;
     edge = fwd ? std::max(edge, lead + gap) : std::min(edge, lead - gap);
     std::string s[2] = {src_text(l, 0, l.time), src_text(l, 1, l.time)};

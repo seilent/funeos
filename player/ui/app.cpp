@@ -30312,7 +30312,13 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         home_recs(now_, recs);
         for (const Rec& r : recs)
             m.np_cut.push_back(r.r);
-        m.np_cut.push_back(home_ring_rect(home_off()));
+        std::sort(m.np_cut.begin(), m.np_cut.end(), [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
+        for (size_t i = 1; i < m.np_cut.size(); i++) {
+            Rect& a = m.np_cut[i - 1];
+            Rect& b = m.np_cut[i];
+            if (a.y0 < b.y0 && b.y0 < a.y1 && a.y1 < b.y1)
+                a.y1 = b.y0 = (b.y0 + a.y1) / 2;
+        }
         Rect w = watermark_rect();
         if (w.y1 - w.y0 <= kPortraitH / std::max(1, m.np_slices))
             m.np_cut.push_back(w);

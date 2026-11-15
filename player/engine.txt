@@ -50,6 +50,8 @@ audio/src/source.h
 audio/src/startpace.h
 audio/src/state.cpp
 audio/src/state.h
+audio/src/stretch.cpp
+audio/src/stretch.h
 audio/src/thread.h
 audio/src/tube.cpp
 audio/src/tube.h

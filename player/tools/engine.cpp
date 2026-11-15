@@ -25,6 +25,7 @@
 #include "../audio/src/source.h"
 #include "../audio/src/startpace.h"
 #include "../audio/src/state.h"
+#include "../audio/src/stretch.h"
 #include "../audio/src/thread.h"
 #include "../audio/src/tube.h"
 #include "../audio/src/waker.h"

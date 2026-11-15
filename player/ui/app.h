@@ -600,7 +600,7 @@ public:
     {
         int form = stack_.empty() ? (qp_front_ ? 2 : 1) : 0;
         return (leave_.form == form) | (leave_.turns == turns_) << 1 | (leave_.depth == stack_.size()) << 2 |
-               (form || leave_.page == top()) << 3 | (leave_.ver == layer0_gen_) << 4 | leave_.whole << 5 |
+               (form || leave_.page == top()) << 3 | (leave_.ver == leave_ver()) << 4 | leave_.whole << 5 |
                leave_.owed.empty() << 6 | leave_.glyph_r.empty() << 7 | leave_.on << 8;
     }
     bool shot_shown_gpu() const { return shown_gpu_; }
@@ -809,6 +809,7 @@ public:
     int shot_leave_form() const { return leave_.form; }
     bool leave_ready() const { return leave_kept() && leave_.whole && leave_.owed.empty() && leave_.glyph_r.empty(); }
     uint32_t leave_hits() const { return leave_.hits; }
+    size_t shot_leave_page_px() const;
     uint32_t leave_misses() const { return leave_.misses; }
     size_t leave_owed() const { return leave_.owed.size(); }
     int leave_took_rects() const { return leave_.took_rects; }
@@ -2604,6 +2605,11 @@ private:
     bool leave_rest() const;
     bool leave_on_screen() const;
     bool leave_kept() const;
+    bool leave_split() const { return leave_here() && !stack_.empty() && block_page(top()); }
+    uint32_t leave_ver() const { return leave_split() ? leave_page_gen_ : layer0_gen_; }
+    LayerBuf& leave_buf();
+    void leave_keep_l0();
+    void leave_page_free();
     bool leave_pivoting();
     void press_lat(int64_t now);
     void leave_drop();
@@ -3187,14 +3193,15 @@ private:
             return false;
         }
     }
+    static bool block_page(PageId id) { return id == PageId::Artist || id == PageId::SvcArtist; }
     template <class F> bool with_block(PageId id, F&& f)
     {
+        if (!block_page(id))
+            return false;
         if (id == PageId::Artist)
             f(artist_);
-        else if (id == PageId::SvcArtist)
-            f(svc_artist_);
         else
-            return false;
+            f(svc_artist_);
         return true;
     }
     void pivot_tap_down(const Event& e, int64_t now);
@@ -3364,6 +3371,8 @@ private:
     bool popping_ = false;
     std::vector<Rec> drawn_;
     LayerBuf layer_[2];
+    LayerBuf leave_page_{1, 1};
+    uint32_t leave_page_gen_ = 0;
     LayerBuf qpl_{board::kMipPan ? kPortraitW : 1, board::kMipPan ? kPortraitH : 1};
     struct QpBuilt {
         bool ok = false, active = false;

@@ -21423,7 +21423,39 @@ bool App::leave_on_screen() const
            (form || leave_.page == top());
 }
 
-bool App::leave_kept() const { return leave_on_screen() && leave_.ver == layer0_gen_; }
+bool App::leave_kept() const { return leave_on_screen() && leave_.ver == leave_ver(); }
+
+App::LayerBuf& App::leave_buf()
+{
+    if (!leave_split())
+        return layer_[0];
+    if (pix_of(leave_page_).size() != pix_of(layer_[0]).size()) {
+        leave_page_ = LayerBuf{};
+        leave_page_gen_++;
+    }
+    return leave_page_;
+}
+
+void App::leave_keep_l0()
+{
+    if (!leave_split())
+        return;
+    LayerBuf& b = leave_buf();
+    layer_copy(b, layer_[0]);
+    if (size_t n = mask_size(b))
+        std::copy_n(mask_of(layer_[0]), n, mask_of(b));
+    leave_.ver = ++leave_page_gen_;
+}
+
+size_t App::shot_leave_page_px() const { return pix_of(const_cast<LayerBuf&>(leave_page_)).size(); }
+
+void App::leave_page_free()
+{
+    if (pix_of(leave_page_).size() <= 1 || in_stack(PageId::Artist) || in_stack(PageId::SvcArtist))
+        return;
+    leave_page_ = LayerBuf{1, 1};
+    leave_page_gen_++;
+}
 
 void App::leave_drop()
 {
@@ -21442,7 +21474,7 @@ void App::leave_restart()
     leave_.page = stack_.empty() ? PageId::Hub : top();
     leave_.depth = stack_.size();
     leave_.turns = turns_;
-    leave_.ver = layer0_gen_;
+    leave_.ver = leave_ver();
     leave_.retries = 0;
     leave_.rows[0] = leave_.rows[1] = 16;
     leave_.take_rects = leave_.land_cols = 0;
@@ -21492,7 +21524,9 @@ bool App::leave_paint(Rect r, int64_t at)
     if (r.empty())
         return true;
     prof::Scope pl(prof::Leave);
-    uint32_t was = layer0_gen_;
+    LayerBuf& lb = leave_buf();
+    uint32_t& gen = buf_gen(lb);
+    uint32_t was = gen;
     bool owed = false;
     {
         DrawMarks keep(*this);
@@ -21501,12 +21535,12 @@ bool App::leave_paint(Rect r, int64_t at)
             np_home_layer(at, layer_[0], r);
         } else {
             uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
-            layer0_gen_++;
+            gen++;
             fonts_.begin_frame(kWarmGlyphs);
             fonts_.set_need(Need::Predicted);
             {
                 Owed ow(fonts_, owed);
-                Canvas c = layer_canvas(layer_[0]);
+                Canvas c = layer_canvas(lb);
                 c.set_bound(r);
                 c.set_clip(r);
                 render_page(top(), c, at, false, false, false);
@@ -21516,8 +21550,8 @@ bool App::leave_paint(Rect r, int64_t at)
             owed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
         }
     }
-    bool clean = layer0_gen_ == was + 1;
-    leave_.ver = layer0_gen_;
+    bool clean = gen == was + 1;
+    leave_.ver = gen;
     const Rect& g = leave_.glyph_r;
     if (owed) {
         leave_.glyph_r = g.unite(r);
@@ -21608,6 +21642,7 @@ void App::leave_items(bool whole, bool capped)
 
 void App::leave_tick(int64_t now)
 {
+    leave_page_free();
     if (over_ != Over::None || !leave_screen()) {
         if (over_ != Over::PullDown || !leave_.pd)
             leave_drop();
@@ -21631,12 +21666,13 @@ void App::leave_tick(int64_t now)
 
 LayerRef App::leave_layer()
 {
+    LayerBuf& b = leave_buf();
     LayerRef r;
-    r.s = layer_[0].surface();
-    r.mask = mask_of(layer_[0]);
+    r.s = b.surface();
+    r.mask = mask_of(b);
     r.key = tok::color_bg;
     r.fmt = LayerFmt::Masked;
-    r.gen = buf_gen(layer_[0]);
+    r.gen = buf_gen(b);
     return r;
 }
 
@@ -21668,7 +21704,16 @@ bool App::leave_take()
     int64_t t0 = prof::mono_ns();
     leave_items(false, false);
     leave_.take_ns += prof::mono_ns() - t0;
-    return leave_kept() && leave_.whole && leave_.owed.empty() && leave_.glyph_r.empty();
+    if (!leave_kept() || !leave_.whole || !leave_.owed.empty() || !leave_.glyph_r.empty())
+        return false;
+    if (leave_split()) {
+        LayerBuf& b = leave_buf();
+        layer_copy(layer_[0], b);
+        if (size_t n = mask_size(layer_[0]))
+            std::copy_n(mask_of(b), n, mask_of(layer_[0]));
+        layer0_gen_++;
+    }
+    return true;
 }
 
 void App::leave_whole(int64_t at)
@@ -21756,6 +21801,7 @@ void App::leave_freeze(int64_t now)
     leave_whole(at);
     leave_.whole = leave_.cold = true;
     leave_.ver = layer0_gen_;
+    leave_keep_l0();
     leave_.shown_at = leave_.at = at;
     if (snap_owed_) {
         leave_.glyph_r = kScreen;
@@ -21934,6 +21980,7 @@ void App::mem_regions(std::vector<MemRegion>& out) const
     layer("layer1", layer_[1]);
     layer("qpl", qpl_);
     layer("content", content_);
+    layer("leave_page", leave_page_);
     if (qp_loan_)
         mem_region(out, "qpl", qp_loan_->mem);
     mem_region(out, "menu1", menu1_.v);
@@ -22053,6 +22100,7 @@ void App::open_pulldown(int64_t now)
         snapshot_page(now, false, false);
     if (leave_.on && leave_here()) {
         leave_restart();
+        leave_keep_l0();
         leave_.whole = leave_.pd = true;
         leave_.shown_at = now;
         if (snap_owed_) {
@@ -27249,6 +27297,8 @@ uint32_t& App::buf_gen(LayerBuf& b)
     if (&b == &leave_twin_)
         return leave_gen_;
 #endif
+    if (&b == &leave_page_)
+        return leave_page_gen_;
     return &b == &content_ ? content_gen_ : layer0_gen_;
 }
 

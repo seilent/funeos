@@ -5926,8 +5926,10 @@ bool App::svc_fetch_reply(const SvcPageReply& r, int64_t now)
     SvcFetch done = std::move(f);
     f = SvcFetch();
     play_via_ = "fetch";
-    svc_row_play(done.id, rows, 0, done.verb, done.title, done.origin, last_input_ <= svc_verb_at_ && !saver_.shown(),
-                 now);
+    bool open = last_input_ <= svc_verb_at_ && !saver_.shown();
+    if (open && (done.verb == "play" || done.verb == "shuffle") && over_closing_ && over_motion())
+        overlay_land(now);
+    svc_row_play(done.id, rows, 0, done.verb, done.title, done.origin, open, now);
     play_via_ = nullptr;
     if (player_)
         player_->release_art();

@@ -45,6 +45,7 @@ constexpr int64_t kStartCapMs = 1500;
 constexpr int64_t kArtKeepMs = 1000;
 constexpr int64_t kTailWaitMs = 1000;
 constexpr int64_t kSaveWaitMs = 300;
+constexpr size_t kIdxKept = 17;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 int64_t thread_ns() { return fa::Engine::clock_ns(CLOCK_THREAD_CPUTIME_ID); }
@@ -201,6 +202,7 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
     session_.set_tube([this](uint32_t row) { return tube_of(row); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });
     session_.set_resolve([this](uint32_t row) { resolve_owed(row); });
+    session_.set_index([this](uint32_t row) { return seek_index(row); });
     remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
     if (eng_)
         build_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -786,6 +788,12 @@ void Player::attach_card(const std::string& dir, bool adopted)
             else
                 shown_ = fa::Session::Status::Stopped;
         }
+        if (!idx_new_.empty() && persist_ && !card_.empty())
+            write_indexes(card_);
+        idx_.clear();
+        idx_new_.clear();
+        idx_used_.clear();
+        idx_miss_.clear();
         card_ = dir;
         queue_saved_ = false;
     }
@@ -2510,6 +2518,7 @@ bool Player::tick(int64_t now)
                         row < 0 ? "?" : q_.path((uint32_t)row).c_str());
             }
         }
+        take_indexes();
         if (!playing() || !eng_->paused() || eng_->output_held() || session_.postponed())
             lost_at_ = -1;
         else if (lost_at_ < 0)
@@ -3066,6 +3075,72 @@ std::vector<std::string> Player::remote_paths() const
         if (!owed(r) && !in_root(q_.path(r)))
             out.push_back(q_.path(r));
     return out;
+}
+
+std::shared_ptr<const fa::Mp3Index> Player::seek_index(uint32_t row)
+{
+    const std::string& p = q_.path(row);
+    const std::string& qd = cards_ ? card_ : dir_;
+    fa::FileKey k;
+    if (qd.empty() || !in_root(p) || format_of(p.c_str()) != Format::Mp3 || !fa::file_key(p, k))
+        return nullptr;
+    for (size_t i = 0; i < idx_.size(); i++)
+        if (idx_[i]->key == k) {
+            std::shared_ptr<const fa::Mp3Index> x = idx_[i];
+            idx_.erase(idx_.begin() + long(i));
+            idx_.push_back(x);
+            return x;
+        }
+    if (std::find(idx_miss_.begin(), idx_miss_.end(), k) != idx_miss_.end())
+        return nullptr;
+    fa::FileKey rel = k;
+    rel.path = p.substr(root_.size() + 1);
+    fa::Mp3Index got;
+    if (!fa::seekidx_get(qd + "/" + fa::kSeekIdxFile, rel, got)) {
+        idx_miss_.push_back(k);
+        return nullptr;
+    }
+    got.key = k;
+    auto x = std::make_shared<const fa::Mp3Index>(std::move(got));
+    keep_index(x);
+    idx_used_.push_back(rel);
+    return x;
+}
+
+void Player::keep_index(std::shared_ptr<const fa::Mp3Index> x)
+{
+    idx_.erase(std::remove_if(idx_.begin(), idx_.end(), [&](const auto& y) { return y->key.path == x->key.path; }),
+               idx_.end());
+    idx_.push_back(std::move(x));
+    if (idx_.size() > kIdxKept)
+        idx_.erase(idx_.begin(), idx_.begin() + long(idx_.size() - kIdxKept));
+}
+
+void Player::write_indexes(const std::string& qd)
+{
+    idx_job_ = persist_->call([path = qd + "/" + fa::kSeekIdxFile, add = std::move(idx_new_),
+                               used = std::move(idx_used_)] { fa::seekidx_put(path, add, used); });
+    idx_new_.clear();
+    idx_used_.clear();
+}
+
+void Player::take_indexes()
+{
+    while (fa::Mp3Index* raw = eng_->take_index()) {
+        std::unique_ptr<fa::Mp3Index> x(raw);
+        idx_miss_.erase(std::remove(idx_miss_.begin(), idx_miss_.end(), x->key), idx_miss_.end());
+        if (in_root(x->key.path)) {
+            fa::Mp3Index rel = *x;
+            rel.key.path = x->key.path.substr(root_.size() + 1);
+            idx_new_.push_back(std::move(rel));
+        }
+        keep_index(std::make_shared<const fa::Mp3Index>(std::move(*x)));
+    }
+    if (idx_job_ && persist_ && persist_->done_below() > idx_job_)
+        idx_job_ = 0;
+    const std::string& qd = cards_ ? card_ : dir_;
+    if (!idx_job_ && !idx_new_.empty() && persist_ && !qd.empty())
+        write_indexes(qd);
 }
 
 bool Player::in_root(const std::string& p) const

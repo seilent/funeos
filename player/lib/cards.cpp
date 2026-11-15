@@ -18,10 +18,10 @@
 
 namespace fd {
 
-const char* const kCardFiles[13] = {"library.bin", "playlists.bin", "scan.inflight", "scan.skip",
+const char* const kCardFiles[14] = {"library.bin", "playlists.bin", "scan.inflight", "scan.skip",
                                     "history.bin", "pins.bin",      "queue.bin",     kSpotFile,
                                     "paths.bin",   kTreeFile,       kArtSumFile,     kEqFilesFile,
-                                    kReparseFile};
+                                    kReparseFile,  "seekidx.bin"};
 
 namespace {
 
@@ -191,7 +191,7 @@ int card_sample(const std::string& dir, const std::string& card_root)
 uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin)
 {
     return std::max(floor, size_of(dir + "/" + kLibFile) + size_of(dir + "/" + kPathsFile) +
-                               size_of(dir + "/queue.bin") + margin);
+                               size_of(dir + "/queue.bin") + size_of(dir + "/seekidx.bin") + margin);
 }
 
 void CardStore::attach(const std::string& data_dir, Persist* p)

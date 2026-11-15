@@ -17,6 +17,7 @@
 
 #include "../audio/src/engine.h"
 #include "../audio/src/queue.h"
+#include "../audio/src/seekidx.h"
 #include "../audio/src/session.h"
 #include "../board/board.h"
 #include "../core/fx.h"
@@ -486,6 +487,10 @@ private:
     void play_through();
     void through_add(Append& a);
     void edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream = 0, bool fresh = false, int64_t back = 0);
+    std::shared_ptr<const fa::Mp3Index> seek_index(uint32_t row);
+    void keep_index(std::shared_ptr<const fa::Mp3Index> x);
+    void take_indexes();
+    void write_indexes(const std::string& qd);
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -611,6 +616,10 @@ private:
     std::function<void()> eq_hook_, eq_scan_hook_;
     std::string eq_owner_[fa::kEqOuts];
     bool eq_owned_ = false;
+    std::vector<std::shared_ptr<const fa::Mp3Index>> idx_;
+    std::vector<fa::Mp3Index> idx_new_;
+    std::vector<fa::FileKey> idx_miss_, idx_used_;
+    uint64_t idx_job_ = 0;
 };
 
 }

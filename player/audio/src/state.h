@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "queue.h"
+#include "seekidx.h"
 
 namespace fa {
 
@@ -37,5 +38,10 @@ bool save_queue(const std::string& dir, const PlayState& st);
 bool save_state(const std::string& dir, const PlayState& st, const char* name = "state.json");
 bool load_state(const std::string& dir, PlayState& st, const char* name = "state.json");
 bool load_volume(const std::string& dir, int& volume, int& gain, int* number = nullptr);
+bool file_key(const std::string& path, FileKey& key);
+bool seekidx_get(const std::string& path, const FileKey& key, Mp3Index& out);
+bool seekidx_put(const std::string& path, const std::vector<Mp3Index>& add, const std::vector<FileKey>& used,
+                 uint64_t cap = kSeekIdxMax);
+bool seekidx_list(const std::string& path, std::vector<Mp3Index>& out);
 
 }

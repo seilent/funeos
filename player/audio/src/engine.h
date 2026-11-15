@@ -241,6 +241,8 @@ struct StartWait {
     }
 };
 
+struct Mp3Index;
+
 struct QueueEntry {
     std::string path;
     uint32_t begin_ms = 0, end_ms = 0;
@@ -248,6 +250,7 @@ struct QueueEntry {
     int8_t tube = kTubeUntagged;
     bool gapless = false;
     bool exact = false;
+    std::shared_ptr<const Mp3Index> index;
 
     QueueEntry() = default;
     QueueEntry(std::string p, int32_t g = 0) : path(std::move(p)), gain(g) {}
@@ -516,6 +519,11 @@ public:
     }
     uint32_t live_pipe() const { return live_pipe_.load(); }
     bool take_live_gap(LiveGap& g) { return live_gaps_.pop(g); }
+    Mp3Index* take_index()
+    {
+        Mp3Index* x = nullptr;
+        return built_.pop(x) ? x : nullptr;
+    }
     size_t rt_bytes() const { return rt_bytes_; }
     size_t locked_bytes() const { return locked_bytes_; }
 
@@ -653,6 +661,7 @@ private:
     StartCost last_cost_;
     SpscQueue<EngineEvent, 64> events_dec_;
     SpscQueue<LiveGap, 64> live_gaps_;
+    SpscQueue<Mp3Index*, 16> built_;
     SpscQueue<EqSet*, 16> retired_;
     std::atomic<EqSet*> eq_next_[kEqOuts] = {};
     EqSet* eq_out_[kEqOuts] = {};

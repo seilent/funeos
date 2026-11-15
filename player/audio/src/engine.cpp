@@ -154,6 +154,8 @@ Engine::~Engine()
         delete c.queue;
         delete c.keys;
     }
+    while (Mp3Index* x = take_index())
+        delete x;
     cancel_start();
     if (ev_fd_ >= 0)
         close(ev_fd_);
@@ -1793,7 +1795,32 @@ void Engine::decode_loop()
             hit->data.mp3.key = k;
         }
         hit->used = ++file_use;
+        if (e.index && e.index->key == k && e.index->frames > hit->data.mp3.frames) {
+            try {
+                hit->data.mp3 = *e.index;
+                hit->data.mp3_posted = hit->data.mp3.frames;
+            } catch (const std::bad_alloc&) {
+                hit->data.mp3 = Mp3Index{};
+                hit->data.mp3.key = k;
+            }
+        }
         return &hit->data;
+    };
+    auto post_index = [&](SeekData* sd, uint32_t i) {
+        if (!sd || i >= queue.size() || !queue[i].exact || sd->mp3.frames <= sd->mp3_posted)
+            return;
+        Mp3Index* x = nullptr;
+        try {
+            x = new Mp3Index(sd->mp3);
+        } catch (const std::bad_alloc&) {
+            return;
+        }
+        if (!built_.push(x)) {
+            delete x;
+            return;
+        }
+        sd->mp3_posted = sd->mp3.frames;
+        note_event();
     };
     auto prepare_next = [&](uint32_t i, StreamSource* replaces = nullptr) {
         next_path.clear();
@@ -1948,6 +1975,7 @@ void Engine::decode_loop()
         if (StreamSource* f = ra->current_stream())
             f->set_role(StreamRole::FadeIn);
         begin_track(cur + 1, 0, true);
+        post_index(dec_sd, cur);
         event(EngineEvent::Decoding, key_of(cur));
         bool budget = false;
         for (ReadAhead* r : {tail_ra, ra})
@@ -2145,6 +2173,7 @@ void Engine::decode_loop()
                 continue;
             }
             begin_track(i, want, announce);
+            post_index(sd, i);
             if (announce)
                 event(EngineEvent::Decoding, key_of(i));
             return;
@@ -2332,6 +2361,7 @@ void Engine::decode_loop()
                 if (here && dec->seek(at_ms(queue[cur].begin_ms) + at)) {
                     gen = next_gen++;
                     gen_fresh = false;
+                    post_index(dec_sd, cur);
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate};
                     frame = at;
                     if (deferred)

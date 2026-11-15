@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 #include "engine.h"
@@ -36,6 +37,7 @@ public:
     void set_tube(std::function<int8_t(uint32_t)> f) { tube_ = std::move(f); }
     void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
     void set_resolve(std::function<void(uint32_t)> f) { resolve_ = std::move(f); }
+    void set_index(std::function<std::shared_ptr<const Mp3Index>(uint32_t)> f) { index_ = std::move(f); }
     void yield();
     void park(uint32_t key);
     bool yielded() const { return yielded_; }
@@ -82,6 +84,8 @@ private:
         e.end_ms = q_->span(row).end_ms;
         e.gapless = prev >= 0 && gapless_ && gapless_(uint32_t(prev), row);
         e.exact = e.begin_ms || e.end_ms;
+        if (e.exact && index_)
+            e.index = index_(row);
         return e;
     }
 
@@ -91,6 +95,7 @@ private:
     std::function<int8_t(uint32_t)> tube_;
     std::function<bool(uint32_t, uint32_t)> gapless_;
     std::function<void(uint32_t)> resolve_;
+    std::function<std::shared_ptr<const Mp3Index>(uint32_t)> index_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 
     struct Fed {

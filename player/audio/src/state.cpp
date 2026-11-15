@@ -1,4 +1,5 @@
 #include "state.h"
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdio>
@@ -434,6 +435,275 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number)
     if (number)
         *number = st.number;
     return true;
+}
+
+namespace {
+
+const char kIdxMagic[4] = {'F', 'D', 'S', 'I'};
+constexpr uint32_t kIdxVersion = 1;
+constexpr uint32_t kIdxHead = 20;
+constexpr size_t kPathMax = 4096;
+constexpr uint64_t kPointsMax = 1u << 17;
+
+struct Rec {
+    Mp3Index idx;
+    uint32_t stamp = 0;
+};
+
+void put_n(std::string& s, uint64_t v, int n)
+{
+    for (int i = 0; i < n; i++)
+        s.push_back(char(v >> (8 * i)));
+}
+
+uint64_t get_n(const uint8_t* p, int n)
+{
+    uint64_t v = 0;
+    for (int i = n - 1; i >= 0; i--)
+        v = v << 8 | p[i];
+    return v;
+}
+
+size_t dir_bytes(const Mp3Index& x)
+{
+    return 2 + x.key.path.size() + 8 + 8 + 4 + 8 + 1 + 4 + 4 + 4;
+}
+
+size_t rec_bytes(const Mp3Index& x)
+{
+    return dir_bytes(x) + x.at.size() * 8;
+}
+
+bool sane(const Mp3Index& x)
+{
+    if (x.key.path.empty() || x.key.path.size() > kPathMax || x.at.size() > kPointsMax)
+        return false;
+    if (x.at.size() != (x.frames + kMp3IndexEvery - 1) / kMp3IndexEvery)
+        return false;
+    for (size_t i = 1; i < x.at.size(); i++)
+        if (x.at[i] <= x.at[i - 1])
+            return false;
+    return true;
+}
+
+bool pread_all(int fd, void* dst, size_t n, off_t off)
+{
+    uint8_t* p = static_cast<uint8_t*>(dst);
+    size_t done = 0;
+    while (done < n) {
+        ssize_t r = ::pread(fd, p + done, n - done, off + off_t(done));
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        done += size_t(r);
+    }
+    return true;
+}
+
+struct Entry {
+    FileKey key;
+    uint32_t stamp = 0;
+    uint64_t frames = 0;
+    bool whole = false;
+    uint32_t n = 0, off = 0, crc = 0;
+};
+
+bool read_dir(int fd, uint64_t size, std::vector<Entry>& out)
+{
+    uint8_t h[kIdxHead];
+    if (size < kIdxHead || size > kSeekIdxMax || !pread_all(fd, h, kIdxHead, 0) || memcmp(h, kIdxMagic, 4) ||
+        get_n(h + 4, 4) != kIdxVersion)
+        return false;
+    uint32_t count = uint32_t(get_n(h + 8, 4)), len = uint32_t(get_n(h + 12, 4));
+    if (len > size - kIdxHead)
+        return false;
+    std::vector<uint8_t> d(len);
+    if (!pread_all(fd, d.data(), len, kIdxHead) || crc32(d.data(), len) != uint32_t(get_n(h + 16, 4)))
+        return false;
+    size_t at = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if (len - at < 2)
+            return false;
+        size_t pl = size_t(get_n(&d[at], 2));
+        if (pl > kPathMax || len - at < 2 + pl + 41)
+            return false;
+        Entry e;
+        e.key.path.assign(reinterpret_cast<const char*>(&d[at + 2]), pl);
+        const uint8_t* p = &d[at + 2 + pl];
+        e.key.size = int64_t(get_n(p, 8));
+        e.key.mtime = int64_t(get_n(p + 8, 8));
+        e.stamp = uint32_t(get_n(p + 16, 4));
+        e.frames = get_n(p + 20, 8);
+        e.whole = p[28] != 0;
+        e.n = uint32_t(get_n(p + 29, 4));
+        e.off = uint32_t(get_n(p + 33, 4));
+        e.crc = uint32_t(get_n(p + 37, 4));
+        at += 2 + pl + 41;
+        if (e.n > kPointsMax || uint64_t(e.off) + uint64_t(e.n) * 8 > size || e.off < kIdxHead + len)
+            return false;
+        out.push_back(std::move(e));
+    }
+    return true;
+}
+
+bool read_body(int fd, const Entry& e, Mp3Index& x)
+{
+    std::vector<uint8_t> b(size_t(e.n) * 8);
+    if (!pread_all(fd, b.data(), b.size(), off_t(e.off)) || crc32(b.data(), b.size()) != e.crc)
+        return false;
+    x.key = e.key;
+    x.frames = e.frames;
+    x.whole = e.whole;
+    x.at.resize(e.n);
+    for (uint32_t i = 0; i < e.n; i++)
+        x.at[i] = get_n(&b[size_t(i) * 8], 8);
+    return sane(x);
+}
+
+int open_ro(const std::string& path, uint64_t& size)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(fd);
+        return -1;
+    }
+    size = uint64_t(st.st_size);
+    return fd;
+}
+
+bool read_idx(const std::string& path, std::vector<Rec>& out)
+{
+    uint64_t size = 0;
+    int fd = open_ro(path, size);
+    if (fd < 0)
+        return false;
+    std::vector<Entry> dir;
+    bool ok = read_dir(fd, size, dir);
+    for (size_t i = 0; ok && i < dir.size(); i++) {
+        Rec r;
+        if (read_body(fd, dir[i], r.idx)) {
+            r.stamp = dir[i].stamp;
+            out.push_back(std::move(r));
+        }
+    }
+    ::close(fd);
+    return ok;
+}
+
+std::string encode_idx(const std::vector<Rec>& recs)
+{
+    std::string dir, body;
+    size_t dlen = 0;
+    for (const Rec& r : recs)
+        dlen += dir_bytes(r.idx);
+    for (const Rec& r : recs) {
+        const Mp3Index& x = r.idx;
+        std::string b;
+        for (uint64_t v : x.at)
+            put_n(b, v, 8);
+        put_n(dir, x.key.path.size(), 2);
+        dir += x.key.path;
+        put_n(dir, uint64_t(x.key.size), 8);
+        put_n(dir, uint64_t(x.key.mtime), 8);
+        put_n(dir, r.stamp, 4);
+        put_n(dir, x.frames, 8);
+        put_n(dir, x.whole ? 1 : 0, 1);
+        put_n(dir, x.at.size(), 4);
+        put_n(dir, kIdxHead + dlen + body.size(), 4);
+        put_n(dir, crc32(b.data(), b.size()), 4);
+        body += b;
+    }
+    std::string out(kIdxMagic, 4);
+    put_n(out, kIdxVersion, 4);
+    put_n(out, recs.size(), 4);
+    put_n(out, dir.size(), 4);
+    put_n(out, crc32(dir.data(), dir.size()), 4);
+    return out + dir + body;
+}
+
+}
+
+bool file_key(const std::string& path, FileKey& key)
+{
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        return false;
+    key.path = path;
+    key.size = int64_t(st.st_size);
+    key.mtime = int64_t(st.st_mtim.tv_sec);
+    return true;
+}
+
+bool seekidx_get(const std::string& path, const FileKey& key, Mp3Index& out)
+{
+    uint64_t size = 0;
+    int fd = open_ro(path, size);
+    if (fd < 0)
+        return false;
+    std::vector<Entry> dir;
+    bool ok = read_dir(fd, size, dir);
+    bool found = false;
+    for (size_t i = 0; ok && i < dir.size() && !found; i++)
+        if (dir[i].key == key)
+            found = read_body(fd, dir[i], out);
+    ::close(fd);
+    return found;
+}
+
+bool seekidx_list(const std::string& path, std::vector<Mp3Index>& out)
+{
+    std::vector<Rec> recs;
+    if (!read_idx(path, recs))
+        return false;
+    for (Rec& r : recs)
+        out.push_back(std::move(r.idx));
+    return true;
+}
+
+bool seekidx_put(const std::string& path, const std::vector<Mp3Index>& add, const std::vector<FileKey>& used,
+                 uint64_t cap)
+{
+    if (add.empty() && used.empty())
+        return true;
+    std::vector<Rec> recs;
+    read_idx(path, recs);
+    uint32_t stamp = 0;
+    for (const Rec& r : recs)
+        stamp = std::max(stamp, r.stamp);
+    bool changed = false;
+    for (const FileKey& k : used)
+        for (Rec& r : recs)
+            if (r.idx.key == k) {
+                r.stamp = ++stamp;
+                changed = true;
+            }
+    for (const Mp3Index& x : add) {
+        if (!sane(x))
+            continue;
+        auto it = std::find_if(recs.begin(), recs.end(), [&](const Rec& r) { return r.idx.key.path == x.key.path; });
+        if (it != recs.end() && it->idx.key == x.key && it->idx.frames >= x.frames) {
+            it->stamp = ++stamp;
+            changed = true;
+            continue;
+        }
+        if (it != recs.end())
+            recs.erase(it);
+        recs.push_back(Rec{x, ++stamp});
+        changed = true;
+    }
+    if (!changed)
+        return true;
+    std::sort(recs.begin(), recs.end(), [](const Rec& a, const Rec& b) { return a.stamp > b.stamp; });
+    uint64_t total = kIdxHead;
+    size_t keep = 0;
+    while (keep < recs.size() && total + rec_bytes(recs[keep].idx) <= cap)
+        total += rec_bytes(recs[keep++].idx);
+    recs.resize(keep);
+    return write_atomic(path, encode_idx(recs));
 }
 
 }

@@ -385,6 +385,14 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
         return 0;
     }
     case dk::sleep: {
+        if (b.has("sleepEnd")) {
+            if (b.has("minutes") || !b.u("sleepEnd"))
+                return proto::err::badValue;
+            if (!end_track_ok())
+                return proto::err::refused;
+            start_sleep(kSleepEnd, now);
+            return 0;
+        }
         if (!b.has("minutes"))
             return proto::err::badValue;
         RowDesc d = row_desc(K::Sleep, bt_.role);

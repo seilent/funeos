@@ -37086,6 +37086,8 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     uint32_t i = player_->track();
     if (lib && i < lib->tracks()) {
         s.track = lib->track(i).id;
+        s.book = books_on() && lib->track(i).kind != 0;
+        s.stretch = s.book && player_->stretches();
         LrcHave have = lyrics_.timed ? LrcHave::Synced : lrc_have({}, lyrics_.plain);
         if (lyrics_.track == i && !lyrics_.pending && !lyrics_.unread)
             s.lyrics = (int)have;
@@ -37101,11 +37103,13 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.shuffle = player_->shuffle();
     s.repeat = (int)player_->repeat();
     s.position = player_->position_ms();
+    s.speed = player_->applied_speed();
+    s.sleep_end = player_->end_armed();
     return s;
 }
 
 LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc,
-                        bool kinds) const
+                        bool kinds, bool books) const
 {
     namespace t = proto::tag::STATE;
     namespace o = proto::val::OUTPUT;
@@ -37172,12 +37176,25 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
                 w.str(t::album, v->album);
         }
     }
-    w.u32(t::sleepLeftS, sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0);
-    if (s.lyrics >= 0)
+    uint32_t left = sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0;
+    if (s.sleep_end && player_) {
+        int64_t ms = std::max<int64_t>(0, player_->duration_ms() - player_->position_ms());
+        left = (uint32_t)((ms * 100 / std::max<uint32_t>(s.speed, 1) + 999) / 1000);
+    }
+    w.u32(t::sleepLeftS, left);
+    bool chapter = books && s.book;
+    if (chapter) {
+        w.flag(t::book, true);
+        if (s.stretch)
+            w.u16(t::speedPct, (uint16_t)s.speed);
+    }
+    if (books && s.sleep_end)
+        w.flag(t::sleepEnd, true);
+    if (!chapter && s.lyrics >= 0)
         w.flag(t::lyrics, s.lyrics == (int)LrcHave::Synced).flag(t::lyricsPlain, s.lyrics == (int)LrcHave::Plain);
-    if (s.lyrics > (int)LrcHave::None)
+    if (!chapter && s.lyrics > (int)LrcHave::None)
         w.u32(t::lyricsCrc, s.lyrics_crc);
-    if (s.lyrics_offset)
+    if (!chapter && s.lyrics_offset)
         w.i32(t::lyricsOffsetMs, s.lyrics_offset);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);
@@ -37195,6 +37212,9 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
     namespace v = proto::val;
     if (!player_)
         return LinkResult(proto::err::busy);
+    if (c.type == m::TRANSPORT && c.body.has("cmd") &&
+        (c.body.u("cmd") == v::TRANSPORT_CMD::skip || c.body.u("cmd") == v::TRANSPORT_CMD::speed))
+        return link_book(c, now);
     idle_from_ = std::max(idle_from_, now);
     if (c.type == m::VOLUME) {
         if (c.body.has("set")) {
@@ -37289,6 +37309,8 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         }
         if ((link_card_busy() || !card_queue_ok()))
             return LinkResult(proto::err::busy, kCardUnavailable);
+        if (player_->book_queue())
+            return LinkResult(proto::err::refused);
         player_->set_shuffle(c.body.u("on") != 0);
         break;
     case v::TRANSPORT_CMD::repeat: {
@@ -37302,6 +37324,8 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
                 phone_set("Repeat", want == 0 ? "off" : want == 1 ? "alltracks" : "singletrack");
             return LinkResult();
         }
+        if (player_->book_queue())
+            return LinkResult(proto::err::refused);
         player_->set_repeat((fa::Repeat)want);
         break;
     }
@@ -37310,6 +37334,31 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
     }
     poll_player(now);
     np_.invalidate("link_command");
+    return LinkResult();
+}
+
+LinkResult App::link_book(const LinkCommand& c, int64_t now)
+{
+    namespace v = proto::val;
+    bool skip = c.body.u("cmd") == v::TRANSPORT_CMD::skip;
+    const char* tag = skip ? "skipMs" : "speedPct";
+    if (!c.body.has(tag))
+        return LinkResult(proto::err::badValue);
+    int64_t ms = skip ? c.body.i(tag) : 0;
+    uint64_t pct = skip ? 0 : c.body.u(tag);
+    if (skip ? ms < -3600000 || ms > 3600000 : pct < 75 || pct > 200 || pct % 25)
+        return LinkResult(proto::err::badValue);
+    if (dac_held())
+        return LinkResult(proto::err::refused, kLinkUsbDac);
+    if (player_->empty() || phone_track() || !player_->book() || (!skip && !player_->stretches()))
+        return LinkResult(proto::err::refused);
+    if (link_card_busy() || !card_queue_ok())
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    if (skip ? !player_->skip_ms(ms) : !player_->set_book_speed((uint32_t)pct))
+        return LinkResult(proto::err::refused);
+    idle_from_ = std::max(idle_from_, now);
+    poll_player(now);
+    np_.invalidate("link_book");
     return LinkResult();
 }
 

@@ -71,6 +71,8 @@ struct LinkSig {
     bool img_hold = false, upd_hold = false, buffering = false;
     uint64_t phone_file = 0;
     uint32_t ahead_ms = 0;
+    bool book = false, stretch = false, sleep_end = false;
+    uint32_t speed = 100;
 
     bool same(const LinkSig& o) const
     {
@@ -85,7 +87,8 @@ struct LinkSig {
                lyrics_offset == o.lyrics_offset && eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
-               upd_hold == o.upd_hold && buffering == o.buffering;
+               upd_hold == o.upd_hold && buffering == o.buffering && book == o.book && stretch == o.stretch &&
+               sleep_end == o.sleep_end && speed == o.speed;
     }
 };
 
@@ -128,6 +131,7 @@ struct LinkQueueItem {
     std::vector<std::string> artists, mbids;
     uint32_t dur_ms = 0;
     uint64_t service_key = 0;
+    bool book = false;
 };
 
 struct LinkPivot {

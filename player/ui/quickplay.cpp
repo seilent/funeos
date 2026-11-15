@@ -105,11 +105,20 @@ void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved
         out.pins.push_back(e);
     }
     const std::vector<uint64_t>& ids = m->history();
+    std::vector<uint32_t> books;
     for (size_t at = 0; at < ids.size() && at < r.history.size(); at++) {
         if (out.history.size() >= kTiles && out.local.size() >= kTiles)
             break;
         QpEntry e;
         e.index = r.history[at];
+        if (e.index != kNone && books_on() && snap.track(e.index).kind && snap.track(e.index).album < snap.albums()) {
+            uint32_t a = snap.track(e.index).album;
+            if (std::find(books.begin(), books.end(), a) != books.end())
+                continue;
+            books.push_back(a);
+            e.kind = Kind::Album;
+            e.index = a;
+        }
         if (e.index != kNone) {
             if (out.history.size() < kTiles)
                 out.history.push_back(e);
@@ -221,7 +230,7 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
             add(e.kind, e.index, 0);
         for (const QpEntry& e : l.history) {
             if (!e.svc) {
-                add(Kind::Song, e.index, 1);
+                add(e.kind, e.index, 1);
                 continue;
             }
             QpTile t;

@@ -426,7 +426,8 @@ public:
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc,
-                       bool kinds) const;
+                       bool kinds, bool books) const;
+    LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::shared_ptr<const Snapshot> link_library() const;
     LinkQpSig link_qp_sig() const;

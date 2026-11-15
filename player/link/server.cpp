@@ -17,6 +17,7 @@
 #include "../core/log.h"
 #include "../core/rand.h"
 #include "../lib/art.h"
+#include "../lib/index.h"
 #include "../lib/section.h"
 #include "../lib/util.h"
 #if FD_NET
@@ -353,7 +354,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         return false;
     LinkTime at = clock_();
     LinkWriter w;
-    LinkSig s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p));
+    LinkSig s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p), books_bit(p));
     if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
         w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
     if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
@@ -415,7 +416,7 @@ bool LinkServer::drifted(int64_t position, int64_t now)
         woke_at_ = -1;
         ran += off - sent_off_;
     }
-    int64_t expect = sent_.position + (sent_.playing ? ran : 0);
+    int64_t expect = sent_.position + (sent_.playing ? ran * (int64_t)sent_.speed / 100 : 0);
     return std::llabs(position - expect) > 2000;
 }
 
@@ -2129,7 +2130,7 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     head.u32(t::rev, sig.queue_rev);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
     LinkQueueItem it;
-    bool fresh = lyr_rev_ == snap_rev();
+    bool fresh = lyr_rev_ == snap_rev(), books = books_bit(p);
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
         app_.link_queue_item(i, it);
@@ -2146,9 +2147,11 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.u32(q::durationMs, it.dur_ms);
         if (!it.service.empty())
             w.str(q::service, it.service).u64(q::serviceKey, it.service_key);
-        auto lf = fresh && it.service.empty() ? lyr_.find(it.id) : lyr_.end();
+        auto lf = fresh && it.service.empty() && !(it.book && books) ? lyr_.find(it.id) : lyr_.end();
         if (lf != lyr_.end())
             w.flag(q::lyrics, lf->second == LrcHave::Synced).flag(q::lyricsPlain, lf->second == LrcHave::Plain);
+        if (it.book && books)
+            w.flag(q::book, true);
     }, now);
     if (at > (uint32_t)offset)
         app_.link_queue_served((uint32_t)offset, at);
@@ -2400,6 +2403,8 @@ uint64_t link_features(bool art)
              1ull << f::lyricsOffset | 1ull << f::imgSource | 1ull << f::imgFocusX;
     if (board::kUpdateKind == board::UpdateKind::None)
         m &= ~(1ull << f::update | 1ull << f::updSig);
+    if (books_on())
+        m |= 1ull << f::books;
     return m;
 }
 

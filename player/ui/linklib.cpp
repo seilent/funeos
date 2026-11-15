@@ -460,6 +460,7 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
     if (tr.album < lib->albums())
         out.album = lib->str(lib->album(tr.album).title);
     out.dur_ms = tr.dur_ms;
+    out.book = books_on() && tr.kind != 0;
     link_item_artists(*lib, t, out.artists, out.mbids);
     return true;
 }
@@ -599,6 +600,8 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
         uint32_t t = link_tracks(*lib, {c.body.u("track")})[0];
         if (t == kNone)
             return LinkResult{proto::err::staleRev};
+        if (books_on() && lib->track(t).kind)
+            return LinkResult{proto::err::refused};
         if (!favs_)
             return LinkResult{proto::err::busy};
         if (sys_ && !sys_->mounted())

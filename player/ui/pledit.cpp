@@ -114,6 +114,15 @@ bool ListWaits::waiting(const std::string& source) const
     return std::any_of(waits_.begin(), waits_.end(), [&source](const ListWait& w) { return w.source == source; });
 }
 
+void ListWaits::rekey(const std::string& from, const std::string& to)
+{
+    for (ListWait& w : waits_)
+        if (w.source == from)
+            w.source = to;
+    if (failed_.erase(from))
+        failed_.insert(to);
+}
+
 std::vector<std::string> ListWaits::poll(Persist* p, const std::string& card, uint32_t gen, bool holding, bool ready)
 {
     std::vector<std::string> out;
@@ -337,7 +346,7 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
         auto it = edits_.find(m3u_fold(source));
         bool used = (it != edits_.end() && !it->second.gone) || waits_.waiting(m3u_fold(source));
         for (const Move& m : moves_)
-            used = used || m3u_fold(m.from) == m3u_fold(source) || m3u_fold(m.to) == m3u_fold(source);
+            used = used || (m.card == card_ && (m3u_fold(m.from) == m3u_fold(source) || m3u_fold(m.to) == m3u_fold(source)));
         if (shown)
             for (const Playlist& p : shown->lists)
                 used = used || m3u_fold(p.source) == m3u_fold(source) || m3u_fold(p.name) == m3u_fold(nm);
@@ -497,6 +506,8 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
         std::string at = m3u_fold(r.ok ? m.to : m.from), left = m3u_fold(r.ok ? m.from : m.to);
         if (r.ok) {
             d.adopted = b.at == MoveAt::Tmp;
+            if (left != at)
+                waits_.rekey(left, at);
             settle(d);
         } else {
             Edit back = std::move(d);

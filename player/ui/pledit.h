@@ -40,6 +40,7 @@ public:
     bool pending() const { return !waits_.empty() || !failed_.empty(); }
     bool wake(bool drain) const { return !waits_.empty() || (drain && !failed_.empty()); }
     bool waiting(const std::string& source) const;
+    void rekey(const std::string& from, const std::string& to);
     void set_hook(std::function<void()> f) { hook_ = std::move(f); }
 
 private:

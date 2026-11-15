@@ -1220,6 +1220,7 @@ void App::peek_slices(int64_t now, bool all)
                 if (r.row == 0)
                     peek_side_on_ = phase_ == Phase::Home && stack_.empty() && !qp_front_ &&
                                     !peek_sprite_.px.empty() &&
+                                    (now < peek_land_at_ + 3 * period_ms() || !presses_rest(now)) &&
                                     gate_room() > (long)(peek_sprite_.px.size() * sizeof(uint32_t) / 1024);
                 Sprite& out = peek_side_on_ ? peek_side_ : peek_sprite_;
 #ifdef FD_BOARD_A105
@@ -6924,7 +6925,10 @@ void App::land_pages()
 void App::settle_phase()
 {
     fonts_.settle_mark();
+    bool closed = phase_ == Phase::NpExit;
     phase_ = stack_.empty() ? Phase::Home : top() == PageId::Np ? Phase::Np : Phase::Page;
+    if (closed && phase_ == Phase::Home)
+        peek_land_at_ = now_;
     if (phase_ == Phase::Np)
         np_.touched(now_);
     motion_end(now_);

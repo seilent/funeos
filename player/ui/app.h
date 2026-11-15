@@ -4321,6 +4321,7 @@ private:
     int64_t tick_ns_ = 0, sprite_wake_ = -1;
     int peek_decays_ = 0, peek_hold_ticks_ = 0;
     pos64 peek_held_off_ = -1;
+    int64_t peek_land_at_ = -1;
     bool peek_side_on_ = false, peek_held_ = false;
     int64_t peek_cost_was_ = 0;
     bool peek_fallback_ = false, stamp_off_ = false;

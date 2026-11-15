@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 #include <utility>
 #include "decoder.h"
+#include "seekidx.h"
 #include "thread.h"
 
 extern "C" {
@@ -1274,6 +1275,13 @@ void Engine::decode_loop()
     std::vector<QueueEntry> queue;
     std::vector<uint32_t> keys;
     std::unique_ptr<Decoder> dec;
+    struct FileSlot {
+        FileKey key;
+        SeekData data;
+        uint32_t used = 0;
+    } files[2];
+    uint32_t file_use = 0;
+    SeekData* dec_sd = nullptr;
     std::unique_ptr<Decoder> keep_dec;
     StreamSource* keep_src = nullptr;
     uint32_t keep_key = 0;
@@ -1767,6 +1775,26 @@ void Engine::decode_loop()
         frame = at;
         stall_key = key_of(i);
     };
+    auto slot_for = [&](ReadAhead* r, const QueueEntry& e) -> SeekData* {
+        FileKey k;
+        if (!r->current_id(k.size, k.mtime))
+            return nullptr;
+        k.path = e.path;
+        FileSlot* hit = nullptr;
+        for (FileSlot& f : files)
+            if (f.key == k)
+                hit = &f;
+        if (!hit) {
+            for (FileSlot& f : files)
+                if (&f.data != dec_sd && (!hit || f.used < hit->used))
+                    hit = &f;
+            *hit = FileSlot{};
+            hit->key = k;
+            hit->data.mp3.key = k;
+        }
+        hit->used = ++file_use;
+        return &hit->data;
+    };
     auto prepare_next = [&](uint32_t i, StreamSource* replaces = nullptr) {
         next_path.clear();
         if (i + 1 >= queue.size() || joins(i)) {
@@ -1833,6 +1861,7 @@ void Engine::decode_loop()
         const QueueEntry& e = queue[cur + 1];
         ReadAhead* o = nullptr;
         std::unique_ptr<Decoder> d;
+        SeekData* fade_sd = nullptr;
         if (stream_held(e.path) || stream_gone(e.path))
             return false;
         if (stream_claimed(e.path)) {
@@ -1881,8 +1910,10 @@ void Engine::decode_loop()
                     o = ra == &ra_ ? spare.get() : &ra_;
                     x_buf.resize(kChunkBytes);
                     std::string err;
-                    if (o->open_current(e.path))
-                        d = make_decoder(o->current(), err, dop_.load());
+                    if (o->open_current(e.path)) {
+                        fade_sd = slot_for(o, e);
+                        d = make_decoder(o->current(), err, dop_.load(), fade_sd, e.exact);
+                    }
                     if (d && e.begin_ms && !d->seek(uint64_t(e.begin_ms) * d->format().rate / 1000))
                         d.reset();
                 }
@@ -1903,6 +1934,7 @@ void Engine::decode_loop()
         tail_gain = gain_q;
         tail_tube = tube_k;
         dec = std::move(d);
+        dec_sd = fade_sd;
         ra = o;
         x_len = len;
         x_done = 0;
@@ -2068,9 +2100,11 @@ void Engine::decode_loop()
             gap_end = false;
             std::string err;
             bool primed = handed != nullptr;
+            SeekData* sd = primed || reuse ? nullptr : slot_for(ra, queue[i]);
             dec = primed  ? std::move(handed)
                   : reuse ? std::move(keep_dec)
-                          : make_decoder(ra->current(), err, dop_.load());
+                          : make_decoder(ra->current(), err, dop_.load(), sd, queue[i].exact);
+            dec_sd = sd;
             auto stop_here = [&]() {
                 if (dec && cs && cs->timed()) {
                     keep_dec = std::move(dec);

@@ -20,6 +20,7 @@
 #include "../audio/src/ratestage.h"
 #include "../audio/src/resample.h"
 #include "../audio/src/ring.h"
+#include "../audio/src/seekidx.h"
 #include "../audio/src/session.h"
 #include "../audio/src/sink.h"
 #include "../audio/src/source.h"

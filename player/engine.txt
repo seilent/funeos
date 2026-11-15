@@ -42,6 +42,7 @@ audio/src/ratestage.h
 audio/src/resample.cpp
 audio/src/resample.h
 audio/src/ring.h
+audio/src/seekidx.h
 audio/src/session.cpp
 audio/src/session.h
 audio/src/sink.h

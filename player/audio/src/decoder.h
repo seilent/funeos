@@ -13,6 +13,8 @@ constexpr uint32_t kMaxRate = 768000;
 constexpr uint32_t kTimedSlackMs = 10000;
 inline constexpr char kTimedChanged[] = "timed seek changed the stream";
 
+struct SeekData;
+
 class Decoder {
 public:
     virtual ~Decoder() {}
@@ -24,15 +26,23 @@ public:
     virtual const std::string& error() const { return err_; }
     virtual uint64_t end_slack() const { return 0; }
     bool dsd() const { return dsd_; }
+    void set_seek(SeekData* data, bool exact)
+    {
+        seek_ = data;
+        exact_ = exact;
+    }
 
 protected:
     PcmFormat fmt_;
     uint64_t length_ = 0;
     bool dsd_ = false;
     std::string err_;
+    SeekData* seek_ = nullptr;
+    bool exact_ = false;
 };
 
-std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop = false);
+std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop = false, SeekData* seek = nullptr,
+                                      bool exact = false);
 bool dop_file(const std::string& path);
 uint32_t dsd_pcm_file_rate(const std::string& path);
 

@@ -194,6 +194,7 @@ constexpr const char* kInternalCardId = "imxaudiocxd3778";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 32768;
 constexpr uint32_t kStreamPoolChunks = 512;
+constexpr uint32_t kStreamMoovKb = 16384;
 constexpr uint32_t kPhoneNextChunks = 128;
 constexpr bool kPhoneWav = true;
 constexpr bool kExfatReadOnly = true;

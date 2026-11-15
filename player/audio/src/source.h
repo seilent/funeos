@@ -62,6 +62,7 @@ public:
     virtual bool budgeted() const { return false; }
     virtual uint32_t stream_id() const { return 0; }
     virtual bool failed() const { return false; }
+    virtual void refuse() const {}
 
     Ready ready(int64_t n) { return ready_at(pos_, n); }
     void set_waiter(StreamWaiter* w) { waiter_ = w; }
@@ -112,12 +113,15 @@ public:
     const std::string& current_path() const { return slot_[0].path; }
     uint64_t bytes_read() const { return bytes_read_; }
     uint64_t reads() const { return reads_; }
+    bool current_id(int64_t& size, int64_t& mtime) const;
 
 private:
     struct Slot {
         enum class Kind : uint8_t { None, File, Stream } kind = Kind::None;
         int fd = -1;
         int64_t size = 0;
+        int64_t bytes = 0;
+        int64_t mtime = 0;
         int64_t pos = 0;
         int64_t file_lo = 0;
         int64_t file_hi = 0;

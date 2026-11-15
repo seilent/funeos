@@ -11,6 +11,7 @@ namespace fa {
 namespace {
 
 constexpr uint32_t kAacOpenUnits = 4;
+constexpr uint32_t kMaxSample = 1u << 20;
 
 class Mp4Decoder : public Decoder {
 public:
@@ -23,18 +24,17 @@ public:
     bool open(Source* src, std::string& err) override
     {
         src_ = src;
-        if (!mp4_parse(src, info_, err))
+        if (!mp4_parse(src, info_, err) || !samples_.open(src, info_, seek_ ? &seek_->mp4 : &own_, err))
             return false;
-        if (info_.sizes.empty()) {
+        if (!samples_.count()) {
             err = "no samples";
             return false;
         }
-        uint32_t maxsz = *std::max_element(info_.sizes.begin(), info_.sizes.end());
-        if (maxsz > (8u << 20)) {
-            err = "sample too large";
+        if (!samples_.seek(0)) {
+            err = "bad sample table";
             return false;
         }
-        packet_.resize(maxsz + 8);
+        info_.total = samples_.total();
         mp4_trim(info_, skip_total_, length_);
         if (info_.codec == fourcc("mp4a")) {
             aac_ = make_aac_core();
@@ -122,24 +122,14 @@ public:
             t = t * info_.timescale / fmt_.rate;
         uint64_t start_time = 0;
         uint32_t idx = 0;
-        for (const auto& e : info_.stts) {
-            uint64_t span = uint64_t(e.first) * e.second;
-            if (e.second && t < start_time + span) {
-                uint32_t k = uint32_t((t - start_time) / e.second);
-                idx += k;
-                start_time += uint64_t(k) * e.second;
-                break;
-            }
-            idx += e.first;
-            start_time += span;
-        }
+        if (!samples_.sample_at(t, idx, start_time))
+            return false;
         if (aac_ && idx > 0) {
             idx--;
-            start_time -= packet_duration(idx);
+            start_time -= samples_.delta_of(idx);
         }
-        if (idx >= info_.sizes.size())
+        if (idx >= samples_.count() || !samples_.seek(idx))
             return false;
-        next_ = idx;
         pend_frames_ = pend_pos_ = 0;
         if (aac_)
             aac_->flush();
@@ -153,28 +143,20 @@ public:
     }
 
 private:
-    uint64_t packet_duration(uint32_t idx) const
-    {
-        uint32_t i = 0;
-        for (const auto& e : info_.stts) {
-            if (idx < i + e.first)
-                return e.second;
-            i += e.first;
-        }
-        return 0;
-    }
-
     bool read_packet(uint32_t& size)
     {
-        if (next_ >= info_.sizes.size())
+        uint64_t off;
+        if (!samples_.next(off, size))
             return false;
-        size = info_.sizes[next_];
-        if (!src_->seek(int64_t(info_.offsets[next_])))
+        if (size > kMaxSample) {
+            err_ = "sample too large";
             return false;
-        if (src_->read(packet_.data(), size) != int64_t(size))
+        }
+        if (packet_.size() < size_t(size) + 8)
+            packet_.resize(size_t(size) + 8);
+        if (!src_->seek(int64_t(off)))
             return false;
-        next_++;
-        return true;
+        return src_->read(packet_.data(), size) == int64_t(size);
     }
 
     bool decode_packet()
@@ -199,7 +181,7 @@ private:
         for (;;) {
             uint32_t frames = 0, size;
             AacStep s;
-            if (next_ < info_.sizes.size()) {
+            if (samples_.pos() < samples_.count()) {
                 if (fed == units || !read_packet(size))
                     return false;
                 fed++;
@@ -224,6 +206,8 @@ private:
 
     Source* src_ = nullptr;
     Mp4Info info_;
+    Mp4Points own_;
+    Mp4Samples samples_;
     std::unique_ptr<AacCore> aac_;
     AlacCtx* alac_ = nullptr;
     AlacConfig alac_cfg_{};
@@ -232,7 +216,6 @@ private:
     const uint8_t* pend_ = nullptr;
     uint32_t pend_frames_ = 0;
     uint32_t pend_pos_ = 0;
-    uint32_t next_ = 0;
     uint64_t skip_total_ = 0;
     uint64_t skip_left_ = 0;
     uint64_t out_left_ = 0;

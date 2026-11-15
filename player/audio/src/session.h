@@ -81,6 +81,7 @@ private:
         e.begin_ms = q_->span(row).begin_ms;
         e.end_ms = q_->span(row).end_ms;
         e.gapless = prev >= 0 && gapless_ && gapless_(uint32_t(prev), row);
+        e.exact = e.begin_ms || e.end_ms;
         return e;
     }
 

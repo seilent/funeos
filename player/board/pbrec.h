@@ -181,6 +181,7 @@ constexpr const char* kInternalCardId = "";
 constexpr bool kCompanionCleared = false;
 constexpr int kPhoneRingKb = 0;
 constexpr uint32_t kStreamPoolChunks = 80;
+constexpr uint32_t kStreamMoovKb = 16384;
 constexpr uint32_t kPhoneNextChunks = 16;
 constexpr bool kPhoneWav = false;
 constexpr bool kExfatReadOnly = false;

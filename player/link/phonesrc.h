@@ -254,6 +254,7 @@ public:
     void set_role(fa::StreamRole r) override;
     bool container_ok(fa::Container c) const override;
     bool format_ok(const fa::PcmFormat& f, fa::Container c) const override;
+    void refuse() const override;
     bool budgeted() const override { return true; }
     uint32_t stream_id() const override { return seg_->id; }
     bool failed() const override;

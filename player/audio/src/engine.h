@@ -247,6 +247,7 @@ struct QueueEntry {
     int32_t gain = 0;
     int8_t tube = kTubeUntagged;
     bool gapless = false;
+    bool exact = false;
 
     QueueEntry() = default;
     QueueEntry(std::string p, int32_t g = 0) : path(std::move(p)), gain(g) {}

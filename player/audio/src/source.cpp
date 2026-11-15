@@ -231,7 +231,7 @@ void ReadAhead::close_all()
     }
 }
 
-static int open_file(const std::string& path, int64_t& size)
+static int open_file(const std::string& path, int64_t& size, int64_t& mtime)
 {
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -242,7 +242,18 @@ static int open_file(const std::string& path, int64_t& size)
         return -1;
     }
     size = st.st_size;
+    mtime = st.st_mtim.tv_sec;
     return fd;
+}
+
+bool ReadAhead::current_id(int64_t& size, int64_t& mtime) const
+{
+    const Slot& s = slot_[0];
+    if (s.kind != Slot::Kind::File)
+        return false;
+    size = s.bytes;
+    mtime = s.mtime;
+    return true;
 }
 
 bool ReadAhead::open_current(const std::string& path, bool carry)
@@ -267,9 +278,10 @@ bool ReadAhead::open_current(const std::string& path, bool carry)
         s.stream->set_role(StreamRole::Current);
         return true;
     }
-    s.fd = open_file(path, s.size);
+    s.fd = open_file(path, s.size, s.mtime);
     if (s.fd < 0)
         return false;
+    s.bytes = s.size;
     s.kind = Slot::Kind::File;
     s.path = path;
     s.started = true;
@@ -299,9 +311,10 @@ bool ReadAhead::open_next(const std::string& path)
     if (stream_claimed(path))
         return false;
     Slot& s = slot_[1];
-    s.fd = open_file(path, s.size);
+    s.fd = open_file(path, s.size, s.mtime);
     if (s.fd < 0)
         return false;
+    s.bytes = s.size;
     s.kind = Slot::Kind::File;
     s.path = path;
     if constexpr (fd::board::kMem.prefetch > 0)

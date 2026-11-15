@@ -1357,12 +1357,7 @@ bool LinkSource::container_ok(fa::Container c) const
 {
     if (advertised(c))
         return true;
-    {
-        std::lock_guard<std::mutex> g(seg_->mu);
-        seg_->format_bad = true;
-        seg_->failed = true;
-    }
-    hub_->poke();
+    refuse();
     return false;
 }
 
@@ -1371,13 +1366,18 @@ bool LinkSource::format_ok(const fa::PcmFormat& f, fa::Container c) const
     bool depth = c == fa::Container::Flac || c == fa::Container::Wav || c == fa::Container::Mp4;
     if (f.rate <= kPhoneMaxRate && (!depth || f.bits <= kPhoneMaxBits))
         return true;
+    refuse();
+    return false;
+}
+
+void LinkSource::refuse() const
+{
     {
         std::lock_guard<std::mutex> g(seg_->mu);
         seg_->format_bad = true;
         seg_->failed = true;
     }
     hub_->poke();
-    return false;
 }
 
 bool LinkSource::failed() const

@@ -89,7 +89,8 @@ uint32_t dsd_pcm_file_rate(const std::string& path)
     return d ? d->format().rate : 0;
 }
 
-static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool dop)
+static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool dop, SeekData* seek = nullptr,
+                                            bool exact = false)
 {
     uint8_t h[64] = {};
     if (src->pread(h, sizeof h, 0) < 4) {
@@ -154,6 +155,7 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
         return nullptr;
     }
     src->seek(0);
+    d->set_seek(ss ? nullptr : seek, exact);
     if (!d->open(src, err))
         return nullptr;
     const PcmFormat& f = d->format();
@@ -273,9 +275,9 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
+std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop, SeekData* seek, bool exact)
 {
-    std::unique_ptr<Decoder> d = make_format(src, err, dop);
+    std::unique_ptr<Decoder> d = make_format(src, err, dop, seek, exact);
     StreamSource* s = d ? dynamic_cast<StreamSource*>(src) : nullptr;
     if (!s || !s->timed())
         return d;

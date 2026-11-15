@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -401,6 +402,19 @@ std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::stri
     int fd = open_paths(dir, h.paths_stamp, err);
     if (fd < 0)
         return nullptr;
+    PathsReader r;
+    PathRec rec;
+    uint32_t off;
+    if (r.open(dir + "/" + kPathsFile, h.paths_stamp))
+        while (r.next(rec, off)) {
+        }
+    if (!r.verified()) {
+        ::close(fd);
+        fprintf(stderr, "funeos: %s/%s fails its count or crc, not loaded\n", dir.c_str(), kPathsFile);
+        if (err)
+            *err = "paths bad";
+        return nullptr;
+    }
     return from(std::move(bytes), fd, err);
 }
 

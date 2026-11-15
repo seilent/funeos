@@ -13,12 +13,13 @@ constexpr const char* kCardDir = ".funeos";
 constexpr const char* kOldCardDir = ".flatdap";
 constexpr const char* kCardIdFile = "card.id";
 constexpr const char* kSpotFile = "spot.json";
+constexpr const char* kBooksFile = "books.bin";
 constexpr const char* kLegacySpot = "legacy.spot";
 constexpr const char* kArtSumFile = "art.sum";
 constexpr size_t kCardSample = 16, kCardSampleHits = 12;
 constexpr uint64_t kCardFloor = 4u << 20, kCardMargin = 2u << 20;
 
-extern const char* const kCardFiles[14];
+extern const char* const kCardFiles[15];
 
 struct CardId {
     std::string fs, label, cid, names;

@@ -14301,7 +14301,12 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
     } else if (verb == "shuffle") {
         play_open({sheet_.tracks, 0, true, true, whole}, then, now);
     } else if (marks_ && hub_.library()) {
-        marks_->pin(sheet_.kind, mark_key(*hub_.library(), sheet_.kind, sheet_.index), verb == "pin to quickplay");
+        const Snapshot& lib = *hub_.library();
+        uint64_t key = mark_key(lib, sheet_.kind, sheet_.index);
+        if (books_on() && sheet_.kind == Kind::Album && sheet_.index < lib.albums() && lib.book_album(sheet_.index))
+            marks_->pin_book(key, book_name(lib, sheet_.index), verb == "pin to quickplay");
+        else
+            marks_->pin(sheet_.kind, key, verb == "pin to quickplay");
     }
 }
 
@@ -33174,6 +33179,9 @@ void App::apply_library(int64_t now)
     if (marks_) {
         marks_->move_albums(pending_moves_);
         marks_->move_ids(pending_ids_);
+        if (!pending_card_.gen || pending_card_.scanned)
+            marks_->rekey_books(*pending_);
+        marks_->repin_books(*pending_, kQpPinMax);
     }
     pending_moves_.clear();
     pending_ids_.clear();

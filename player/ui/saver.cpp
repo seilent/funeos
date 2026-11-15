@@ -2090,6 +2090,8 @@ int64_t Saver::break_edge(const Lane& l, int copy, int keep) const
     return e;
 }
 
+bool Saver::kept_cp(uint32_t c) { return letter_cp(c); }
+
 int64_t Saver::brk_add(const Lane& l) const { return l.brk_copy ? l.brk_start - (int64_t)l.brk_copy * l.period : 0; }
 
 void Saver::carry_break(Lane& l, int copy, int64_t edge, int64_t start)

@@ -226,6 +226,7 @@ public:
     int glyph_steps() const { return glyph_steps_; }
     int cut_glyphs(int i) const { return has(i) ? lanes_[(size_t)i].kept : -1; }
     Break lane_break(int i) const;
+    static bool kept_cp(uint32_t c);
     int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(lanes_[(size_t)i], c) : 0; }
     bool try_break(int i, int copy, int keep, int add);
     void undo_break(int i);

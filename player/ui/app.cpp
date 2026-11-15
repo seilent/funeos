@@ -34186,6 +34186,10 @@ void App::pane_check(PageId id, const PaneMark* out)
                 stamp(*o, *out);
         }
     if (now.in != was.in && in) {
+#ifdef FD_BOARD_A105
+        if (slot(*in) == 0 && !band.empty() && band.y0 == area.y0 && !with_block(id, [](auto&) {}))
+            piv_log_[0].base = DamageLog::Base{0, piv_lver_[0], area, true};
+#endif
         if (slot(*in) >= 0)
             log(*in, band.empty() ? kScreen : band);
         else
@@ -34283,6 +34287,9 @@ void App::drop_unpress()
 
 void App::pivot_settle(PageId id, int64_t now)
 {
+#ifdef FD_BOARD_A105
+    piv_log_[0].base = {};
+#endif
     pane_seen(now);
     with_pivot_page(id, [&](auto& pg) {
         pg.unpress_focus(now);
@@ -34526,6 +34533,23 @@ void App::pivot_bind(const Frame& f, uint16_t in)
     }
 }
 
+#ifndef FD_ALSA
+uint16_t App::shot_pivot_in()
+{
+    uint16_t in = 0;
+    if (!stack_.empty())
+        with_pivot_page(top(), [&](auto& pg) { in = pane_layer(pg.pivot_motion().in().px); });
+    return in;
+}
+
+bool App::shot_pane_a_held() const
+{
+    GpuLayer t;
+    t.gen = piv_lgen_[0];
+    return backend_.pane_held(gl::PaneA, gpu_key(gl::PaneA, t), piv_lver_[0]);
+}
+#endif
+
 void App::pane_bind(int k)
 {
     LayerBuf& b = k ? content_ : layer_[0];
@@ -34541,6 +34565,10 @@ void App::pane_bind(int k)
     l.at = l.v.r;
     l.ver = piv_lver_[k];
     l.gen = piv_lgen_[k];
+    if (DamageLog::Base& base = piv_log_[k].base; base.open) {
+        base.id = gpu_key((uint16_t)role, l);
+        base.open = false;
+    }
     l.opaque = true;
     l.band = false;
     l.stamp = 0;
@@ -34736,6 +34764,8 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
         GpuSpan sp{&a.piv_log_[k], kScreen, Rect{0, 0, l.t.w, l.t.h}};
         SlotDamage d = sp.damage();
         a.backend_.upload(role, l, budget, false, &d);
+        if (a.backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
+            l.rows = l.t.h;
     }
 }
 
@@ -35051,8 +35081,12 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
     PageId id = top();
     bool on = false;
     with_pivot_page(id, [&](auto& pg) { on = pg.pivot_motion().active(now); });
-    if (!on)
+    if (!on) {
+#ifdef FD_BOARD_A105
+        piv_log_[0].base = {};
+#endif
         return false;
+    }
     ShowOpts o;
     pivot_lead(id, now, o);
     {

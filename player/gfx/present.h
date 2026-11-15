@@ -405,6 +405,7 @@ struct SlotDamage {
     const void* ctx = nullptr;
     bool (*span)(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out) = nullptr;
     int (*bands)(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap) = nullptr;
+    bool (*base)(const void* ctx, uint32_t layer, Rect& out, uint32_t& version) = nullptr;
 };
 
 class SlotTable {
@@ -448,14 +449,14 @@ private:
         bool dirty = false, whole = false;
         uint32_t layer = 0, version = 0;
         int rows = 0;
-        Rect owed;
+        Rect owed, wait;
     };
     struct Slot {
         Rec b[2];
         int n = 2, cur = -1, writing = -1, band = -1;
         bool both = false, on = false;
         uint32_t wlayer = 0, wversion = 0;
-        Rect wbase[2];
+        Rect wbase[2], wwait[2];
         bool wspan[2] = {};
     };
 

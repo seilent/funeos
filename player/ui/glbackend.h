@@ -274,7 +274,8 @@ struct GpuSpan {
     Rect at, slot;
     static bool span(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out);
     static int bands(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap);
-    SlotDamage damage() const { return SlotDamage{this, span, bands}; }
+    static bool base(const void* ctx, uint32_t layer, Rect& out, uint32_t& version);
+    SlotDamage damage() const { return SlotDamage{this, span, bands, base}; }
 };
 
 struct GpuMix {

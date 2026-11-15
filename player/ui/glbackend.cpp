@@ -106,6 +106,16 @@ bool GpuSpan::span(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect& ou
     return true;
 }
 
+bool GpuSpan::base(const void* ctx, uint32_t layer, Rect& out, uint32_t& version)
+{
+    const GpuSpan& t = *static_cast<const GpuSpan*>(ctx);
+    if (!t.log || t.log->base.open || !t.log->base.id || t.log->base.id != layer)
+        return false;
+    out = span_place(t, t.log->base.r);
+    version = t.log->base.v;
+    return !out.empty();
+}
+
 int GpuSpan::bands(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect* out, int cap)
 {
     const GpuSpan& t = *static_cast<const GpuSpan*>(ctx);

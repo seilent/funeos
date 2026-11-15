@@ -1366,6 +1366,10 @@ public:
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
     int shot_word_views();
     uint32_t shot_twin_ver() const { return leave_ver_; }
+    uint16_t shot_pivot_in();
+    bool shot_pane_a_held() const;
+    DamageLog::Base shot_pane_base() const { return piv_log_[0].base; }
+    void shot_pane_a_cold() { buf_gen(layer_[0])++; }
     void shot_pivot_strips_drop(int keep = -1, bool forget = false)
     {
         for (int k = 0; k < 6; k++)

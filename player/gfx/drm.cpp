@@ -1364,10 +1364,28 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     auto sampled = [&](const Rec& b) {
         return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
     };
-    auto owed = [&](const Rec& b, bool& span, Rect* bs, int& nb) {
-        Rect all{0, 0, b.w, b.h}, r;
+    auto owed = [&](const Rec& b, bool& span, Rect* bs, int& nb, Rect& wait) {
+        Rect all{0, 0, b.w, b.h}, r, base;
+        uint32_t from = 0;
         span = false;
         nb = 0;
+        wait = b.layer == layer ? b.wait : Rect{};
+        if (d && d->base && d->base(d->ctx, layer, base, from) &&
+            (b.layer != layer || (int32_t)(b.version - from) <= 0)) {
+            wait = base.intersect(all);
+            if (version == from)
+                return Rect{};
+            if (!d->span || !d->span(d->ctx, layer, from, version, r)) {
+                wait = {};
+                return all;
+            }
+            span = true;
+            int got = d->bands ? d->bands(d->ctx, layer, from, version, bs, kGpuBands - 1) : -1;
+            for (int i = 0; i < got; i++)
+                if (Rect c = bs[i].intersect(all); !c.empty())
+                    bs[nb++] = c;
+            return r.intersect(all);
+        }
         if (b.layer != layer)
             return all;
         if (b.version == version)
@@ -1406,7 +1424,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     for (int j = 0; j < w.n; j++) {
         int m = both ? j : k;
         w.px[j] = sl.b[m].px;
-        w.owed[j] = sl.wbase[m] = owed(sl.b[m], sl.wspan[m], w.band[j], w.bands[j]);
+        w.owed[j] = sl.wbase[m] = owed(sl.b[m], sl.wspan[m], w.band[j], w.bands[j], sl.wwait[m]);
     }
     w.stride = sl.b[0].stride;
     sl.writing = both ? 0 : k;
@@ -1436,7 +1454,8 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
     };
     bool kept = whole;
     for (int j = 0; j < sl.n && kept; j++)
-        if ((sl.both || j == sl.writing) && !minus(sl.wbase[j], paid ? *paid : dirty).empty())
+        if ((sl.both || j == sl.writing) &&
+            (!minus(sl.wbase[j], paid ? *paid : dirty).empty() || !minus(sl.wwait[j], dirty).empty()))
             kept = false;
     guard_ += whole && !kept;
     whole = kept;
@@ -1444,7 +1463,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
         Rec& b = sl.b[j];
         if (sl.both || j == sl.writing) {
             bool same = b.layer == sl.wlayer && b.version == sl.wversion;
-            Rect left = minus(sl.wbase[j], paid ? *paid : dirty);
+            Rect left = minus(sl.wbase[j], paid ? *paid : dirty), wait = minus(sl.wwait[j], dirty);
             if (whole)
                 b.rows = b.h;
             else if (!same && sl.wspan[j])
@@ -1453,7 +1472,10 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
                 b.rows = dirty.y0 <= 0 ? dirty.y1 : 0;
             else if (dirty.y0 <= b.rows)
                 b.rows = std::max(b.rows, dirty.y1);
+            if (!wait.empty())
+                b.rows = std::min(b.rows, wait.y0);
             b.owed = left;
+            b.wait = wait;
             b.layer = sl.wlayer;
             b.version = sl.wversion;
             b.whole = whole;
@@ -1545,7 +1567,7 @@ void SlotTable::flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t ver
     b.layer = layer;
     b.version = version;
     b.rows = b.h;
-    b.owed = {};
+    b.owed = b.wait = {};
 }
 
 void SlotTable::ring(int slot, int j, int w, int h)

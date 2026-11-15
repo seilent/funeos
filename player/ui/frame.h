@@ -212,12 +212,22 @@ struct DamageLog {
         uint32_t from = 0, to = 0;
         Rect r;
     };
+    struct Base {
+        uint32_t id = 0, v = 0;
+        Rect r;
+        bool open = false;
+    };
     Step steps[kDepth];
+    Base base;
     int n = 0, at = 0;
     void add(uint32_t from, uint32_t to, Rect r);
     bool span(uint32_t v0, uint32_t v1, Rect& out) const;
     int bands(uint32_t v0, uint32_t v1, Rect* out, int cap) const;
-    void clear() { n = 0; }
+    void clear()
+    {
+        n = 0;
+        base = {};
+    }
 };
 
 struct FrameSources {

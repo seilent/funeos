@@ -280,6 +280,9 @@ public:
     uint32_t sync_rasters() const { return sync_rasters_; }
     uint32_t ground_builds() const { return builds_; }
     uint32_t time_lays() const { return time_lays_; }
+    int64_t occupy_ns() const { return occupy_ns_; }
+    uint32_t occupy_calls() const { return occupy_calls_; }
+    uint32_t occupy_copies() const { return occupy_copies_; }
     int grounds() const { return !!ground_ + !!whole_ + !!frame_; }
     size_t spare_bytes() const { return spare_ ? spare_->mem.size() * sizeof(Pix) : 0; }
     template <class T> bool latched(const std::shared_ptr<const T>& b) const
@@ -508,6 +511,8 @@ private:
     bool want_bluetooth_ = false;
     std::vector<Lane> lanes_;
     int cross_left_ = 0, pack_passes_ = 0, glyph_steps_ = 0;
+    mutable int64_t occupy_ns_ = 0;
+    mutable uint32_t occupy_calls_ = 0, occupy_copies_ = 0;
     std::vector<Cross> crosses_;
     int64_t step_at_ = -1;
     std::vector<Held> window_;

@@ -1736,6 +1736,7 @@ void Saver::occupy(const Lane& l, double r0, double r1, double v0, double v1, st
     out.clear();
     if (l.skip || (l.spec->src != Src::Art && l.t.g.empty()))
         return;
+    int64_t ns = prof::mono_ns();
     int n = l.count ? l.count : l.period ? 255 : 1;
     std::vector<std::pair<double, double>> runs;
     std::vector<Seg> segs;
@@ -1749,6 +1750,8 @@ void Saver::occupy(const Lane& l, double r0, double r1, double v0, double v1, st
         else
             out.push_back(g);
     }
+    occupy_ns_ += prof::mono_ns() - ns;
+    occupy_calls_++;
 }
 
 bool Saver::copy_occupy(const Lane& l, int c, double r0, double r1, double v0, double v1,
@@ -1756,6 +1759,7 @@ bool Saver::copy_occupy(const Lane& l, int c, double r0, double r1, double v0, d
 {
     int s = l.spec->speed >= 0 ? 1 : -1;
     double gap = px_of(tok::saverCrossGap);
+    occupy_copies_++;
     runs_of(l, c, v0 - gap, v1 + gap, runs);
     bool any = false;
     for (const std::pair<double, double>& e : runs) {

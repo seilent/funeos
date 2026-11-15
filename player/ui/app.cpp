@@ -7551,8 +7551,11 @@ void App::hub_select(int64_t now)
     if (!lib || hub.enter(now))
         return;
     if (!hub.target(k, idx)) {
+        const Playlist* pl = hub.focused_list();
         if (hub.on_now_playing())
             open_now_playing(now);
+        else if (pl && pl->tracks.empty())
+            open_list(*pl, hub.pane().focus_row(), now);
         else
             hub_play(now);
         return;
@@ -8254,6 +8257,10 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
                 poll_player(at);
                 return ok;
             }, now, player_->info(row));
+            return;
+        }
+        if (&pg == &playlists_ && playlists_.focused() && playlists_.focused()->tracks.empty()) {
+            open_list(*playlists_.focused(), playlists_.pane().focus_row(), now);
             return;
         }
         if (!player_ || !pg.selection(tracks, start))
@@ -30436,6 +30443,19 @@ bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
     return false;
 }
 
+void App::load_list(const Playlist& pl, int64_t now)
+{
+    list_favs_rev_ = favs_ ? favs_->rev() : 0;
+    list_page_.open(hub_.library(), pl, now);
+}
+
+void App::open_list(const Playlist& pl, int row, int64_t now)
+{
+    load_list(pl, now);
+    push_row_ = row;
+    push_page(PageId::List, now);
+}
+
 void App::sheet_open(PageId to, uint32_t idx, int64_t now)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -30444,8 +30464,7 @@ void App::sheet_open(PageId to, uint32_t idx, int64_t now)
     } else if (to == PageId::Album) {
         album_.open(lib, idx, player_, now, sheet_.kind == Kind::Song ? sheet_.index : kNone);
     } else if (const Playlist* pl = shown_list(sheet_.source)) {
-        list_favs_rev_ = favs_ ? favs_->rev() : 0;
-        list_page_.open(lib, *pl, now);
+        load_list(*pl, now);
     }
 }
 

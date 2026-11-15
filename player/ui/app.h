@@ -2634,6 +2634,8 @@ private:
     void item_open(PageId id, int64_t now);
     bool sheet_push(int item, PageId& to, uint32_t& idx) const;
     void sheet_open(PageId to, uint32_t idx, int64_t now);
+    void load_list(const Playlist& pl, int64_t now);
+    void open_list(const Playlist& pl, int row, int64_t now);
     static bool pull_jump(int item, PageId& to);
     static int svc_key(const std::string& id);
     DetailPage* press_page(PageId id);

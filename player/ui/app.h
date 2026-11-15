@@ -2097,6 +2097,7 @@ private:
     void show_value_sheet(int64_t now, const std::string& title = "");
     void open_codec_sheet(int64_t now);
     void open_audio_sheet(int64_t now);
+    void about_card(int64_t now);
     std::string codec_value() const;
     void value_menu(int keep, int64_t now);
     void value_step(int d, bool hold, int64_t now);
@@ -4796,6 +4797,7 @@ private:
     mutable LinkMemo link_memo_;
     mutable uint32_t link_sigs_ = 0;
     ArtService* bd_src_ = nullptr;
+    int64_t card_free_mib_ = -1, card_total_mib_ = -1, card_read_at_ = -1;
     std::shared_ptr<Image> qp_loan_, a1_frame_, copy_dst_;
     std::shared_ptr<const Image> cut_own_;
     std::unique_ptr<Image> copy_own_;

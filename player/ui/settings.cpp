@@ -1573,6 +1573,15 @@ bool SettingsPage::set_balance(int b, int64_t now)
     return true;
 }
 
+std::string card_size_word(uint64_t mib)
+{
+    uint64_t b = mib * 1048576, mb = (b + 500000) / 1000000;
+    if (mb < 1000)
+        return std::to_string(mb) + " mb";
+    uint64_t tenths = (b + 50000000) / 100000000;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " gb";
+}
+
 std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
 {
     std::vector<Item> out;
@@ -1584,6 +1593,15 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         out.push_back({Key::Version, "fune " + info_.version, "", true, true});
         out.push_back({Key::Credit, "seilent", "", true, true});
         out.push_back({Key::Binary, info_.binary, "", true, true});
+        if (info_.card && info_.card_free >= 0 && info_.card_total > 0) {
+            std::string left = card_size_word((uint64_t)info_.card_free);
+            std::string v = left + " free of " + card_size_word((uint64_t)info_.card_total);
+            if (to64(tok::edge) + fonts_.width64(sz().dialogItem.style(), "card") + to64(tok::gutter) +
+                    fonts_.width64(sz().settingsValue.style(), v.c_str()) >
+                to64(canvas_w() - tok::edge))
+                v = left + " free";
+            out.push_back({Key::CardSpace, "card", v, true});
+        }
         if (info_.pcm_rate && !info_.pcm_format.empty())
             out.push_back({Key::Pcm, "output", std::to_string(info_.pcm_rate) + " " + info_.pcm_format, true});
 #ifdef FD_BOARD_A105

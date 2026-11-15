@@ -12990,6 +12990,8 @@ SettingsInfo App::settings_info() const
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.web = web_send_ != nullptr;
     i.card = !storage_ && card_mounted();
+    i.card_free = i.card ? card_free_mib_ : -1;
+    i.card_total = i.card ? card_total_mib_ : -1;
     i.backups = !eqs_.backups().empty();
     i.boot_busy = boot_listing_ || boot_converting_;
 #ifdef FD_BOARD_A105
@@ -13005,6 +13007,15 @@ SettingsInfo App::settings_info() const
                               : v.account.empty() ? "signed in"
                                                   : v.account});
     return i;
+}
+
+void App::about_card(int64_t now)
+{
+    uint32_t f = 0, t = 0;
+    bool known = bd_src_ && bd_src_->card(f, t);
+    card_read_at_ = now;
+    card_free_mib_ = known ? (int64_t)f : -1;
+    card_total_mib_ = known ? (int64_t)t : -1;
 }
 
 std::string App::codec_value() const
@@ -13214,6 +13225,11 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_value_sheet(now);
         return;
     case SettingsPage::Act::RowSheet:
+        if (settings_.focus_key() == SettingsPage::Key::About && bd_src_) {
+            bd_src_->card_stat();
+            about_card(now);
+            settings_.set_info(settings_info(), now);
+        }
         open_row_sheet(settings_.focus_key(), SettingsPage::Key::None, now);
         return;
     case SettingsPage::Act::BootPicture:
@@ -21620,6 +21636,9 @@ void App::tick_at(int64_t now)
     int64_t off_ms = (int64_t)off_after_s() * 1000;
     if (!off_ && !po_ && off_ms > 0 && now - screen_off_from() >= off_ms && !screen_hold(now))
         screen_off(now);
+    if (over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About && !over_closing_ &&
+        now - card_read_at_ >= 1000)
+        about_card(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
     power_tick(now);

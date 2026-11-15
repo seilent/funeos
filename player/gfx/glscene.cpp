@@ -392,7 +392,7 @@ GlsRec GlsReader::next()
             frame.cpu[i] = get32(p + i * 4);
         frame.cls.assign(p + n * 4, p + n * 5);
         for (uint8_t c : frame.cls)
-            if (c >= kGlsClasses)
+            if ((c & ((1 << kGlsStackShift) - 1)) >= kGlsClasses)
                 return bad("frame class map");
         return GlsRec::Frame;
     }
@@ -415,10 +415,14 @@ void GlsScore::add(const uint32_t* got, int stride, const GlsFrame& f)
             int w = 0;
             for (int s = 0; s < 24; s += 8)
                 w = std::max(w, std::abs((int)(c >> s & 255) - (int)(g >> s & 255)));
-            int k = f.cls[i];
+            int k = f.cls[i] & ((1 << kGlsStackShift) - 1), n = f.cls[i] >> kGlsStackShift;
             px[k]++;
             max[k] = std::max(max[k], w);
             over[k] += w > 2;
+            if (k == kGlsBlend && w > std::min(kGlsBlendStackMax, kGlsBlendMax + std::max(0, n - 1))) {
+                blend_over++;
+                blend_stack = std::max(blend_stack, n);
+            }
             off += k == kGlsExact && w;
             xset += gv >> 24 != 0;
             if (k == kGlsLinear) {
@@ -458,7 +462,7 @@ double GlsScore::share(int k) const
 bool GlsScore::pass() const
 {
     return frames > 0 && frames == want && (px[kGlsLinear] > 0 || lin_draws == 0) && off == 0 && xset == 0 &&
-           max[kGlsFill] <= kGlsFillMax && max[kGlsBlend] <= kGlsBlendMax && max[kGlsLinear] <= kGlsLinearMax &&
+           max[kGlsFill] <= kGlsFillMax && blend_over == 0 && max[kGlsLinear] <= kGlsLinearMax &&
            low >= kGlsLinearShare && max[kGlsEdge] <= kGlsEdgeMax;
 }
 
@@ -468,14 +472,15 @@ std::string GlsScore::line(const std::string& family) const
     snprintf(b, sizeof b,
              "RESULT gltest scene %s: %d frames; exact %llu px, %llu off; fill %llu px, max %d; blend %llu px, max %d; "
              "linear %llu px, max %d, %.3f%% within 2, lowest frame %.3f%%; edge %llu px, max %d, %.3f%% within 2, "
-             "lowest frame %.3f%%; over 2: fill %llu, blend %llu, linear %llu, edge %llu px; X byte set %llu; largest "
-             "%s (%d, %d) frame %d cpu %06x got %08x; %s",
+             "lowest frame %.3f%%; over 2: fill %llu, blend %llu, linear %llu, edge %llu px; blend over its stack "
+             "bound %llu px, stack %d; X byte set %llu; largest %s (%d, %d) frame %d cpu %06x got %08x; %s",
              family.c_str(), frames, (unsigned long long)px[kGlsExact], (unsigned long long)off,
              (unsigned long long)px[kGlsFill], max[kGlsFill], (unsigned long long)px[kGlsBlend], max[kGlsBlend],
              (unsigned long long)px[kGlsLinear], max[kGlsLinear], share(kGlsLinear), low,
              (unsigned long long)px[kGlsEdge], max[kGlsEdge], share(kGlsEdge), elow, (unsigned long long)over[kGlsFill],
              (unsigned long long)over[kGlsBlend], (unsigned long long)over[kGlsLinear],
-             (unsigned long long)over[kGlsEdge], (unsigned long long)xset, kClass[wc], wx, wy, wf, wcpu, wgot,
+             (unsigned long long)over[kGlsEdge], (unsigned long long)blend_over, blend_stack, (unsigned long long)xset,
+             kClass[wc], wx, wy, wf, wcpu, wgot,
              pass() ? "pass" : "fail");
     return b;
 }

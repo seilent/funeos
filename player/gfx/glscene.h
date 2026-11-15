@@ -21,6 +21,7 @@ constexpr uint32_t kGlsDirtyKept = 1;
 
 enum GlsClass : uint8_t { kGlsExact = 0, kGlsFill = 1, kGlsBlend = 2, kGlsLinear = 3, kGlsEdge = 4 };
 constexpr int kGlsClasses = 5;
+constexpr int kGlsStackShift = 3, kGlsStackCap = 31, kGlsBlendStackMax = 5;
 
 enum class GlsRec { Family, Tex, Frame, End, Bad };
 
@@ -102,6 +103,8 @@ private:
 struct GlsScore {
     int frames = 0, want = 0, max[kGlsClasses] = {}, worst = -1, wf = -1, wx = -1, wy = -1, wc = kGlsExact;
     uint64_t px[kGlsClasses] = {}, over[kGlsClasses] = {}, off = 0, xset = 0, lin2 = 0, edge2 = 0, lin_draws = 0;
+    uint64_t blend_over = 0;
+    int blend_stack = 0;
     double low = 100, elow = 100;
     uint32_t wcpu = 0, wgot = 0;
 

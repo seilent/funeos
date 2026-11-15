@@ -272,11 +272,11 @@ std::string bounded(std::string_view v, bool head)
 
 bool saver_cjk(const Saver::Spec& sp) { return sp.src != Saver::Src::First && !sp.top; }
 
-TextStyle part_style(const Saver::Spec& sp, int part)
+TextStyle part_style(const Saver::Spec& sp, int part, bool cjk)
 {
     TextStyle st = Role{sp.size, sp.w, Case::Upper, kOne, tok::tracking}.style();
     st.weight = part ? sp.w2 : sp.w;
-    st.saver = saver_cjk(sp);
+    st.saver = cjk && saver_cjk(sp);
     return st;
 }
 
@@ -849,7 +849,7 @@ void Saver::lay(Lane& l)
 void Saver::reshape(Lane& l, int part)
 {
     Verse& w = l.w[part];
-    TextStyle st = part_style(*l.spec, part);
+    TextStyle st = part_style(*l.spec, part, cjk_);
     uint32_t n = (uint32_t)w.s.size(), b0 = std::min(l.span[part].b0, n), b1 = std::min(l.span[part].b1, n);
     w.run = b1 > b0 ? fonts_.run(st, *w.lay, b0, b1) : GlyphRun{};
     w.box.assign(w.run.g.size(), Rect{});
@@ -880,7 +880,7 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
     const Spec& sp = *l.spec;
     t = Text{};
     t.st = Role{sp.size, sp.w, Case::Upper, kOne, tok::tracking}.style();
-    t.st.saver = saver_cjk(sp);
+    t.st.saver = cjk_ && saver_cjk(sp);
     int pen64 = 0, cut = -1, laid[2] = {0, 0};
     bool any = false, any0 = false, any1 = false;
     auto add = [&](int x0, int x1, int y0, int y1, int part) {
@@ -1172,7 +1172,7 @@ bool Saver::ink_run(const GlyphRun& r, int px)
 
 bool Saver::shape_word(Verse& w, const Spec& sp, int part, std::string s, int line)
 {
-    TextStyle st = part_style(sp, part);
+    TextStyle st = part_style(sp, part, cjk_);
     word_shapes_++;
     w = Verse{};
     w.lay = fonts_.layout(st, s, Dir::Auto, 0);
@@ -1317,7 +1317,7 @@ void Saver::assign()
         if (!got)
             continue;
         worded_ = true;
-        TextStyle st = part_style(sp, sl.part);
+        TextStyle st = part_style(sp, sl.part, cjk_);
         uint32_t len = (uint32_t)wd.s.size();
         if (sp.angle != 90 || ink_len(wd, st, 0, len) <= kPortraitH)
             continue;
@@ -1346,7 +1346,7 @@ void Saver::assign()
                     near = d;
                 }
             }
-        std::string c = echo && echo->line >= 0 ? initial(echo->s, part_style(*l.spec, 0)) : std::string();
+        std::string c = echo && echo->line >= 0 ? initial(echo->s, part_style(*l.spec, 0, cjk_)) : std::string();
         if (c.empty())
             continue;
         l.w[0].line = echo->line;
@@ -1386,7 +1386,7 @@ bool Saver::piece_cut(Lane& l)
     if (l.pieced || l.skip || !w.lay || (sp.pieces < 2 && !alt && !once) || second_at(l) != kNever)
         return false;
     l.pieced = true;
-    TextStyle st = part_style(sp, part);
+    TextStyle st = part_style(sp, part, cjk_);
     uint32_t n = (uint32_t)w.s.size(), b0 = std::min(l.span[part].b0, n), b1 = std::min(l.span[part].b1, n);
     bool head = (s < 0) != rtl(w.s);
     auto keep = [&](uint32_t b, uint32_t e) {
@@ -1971,7 +1971,7 @@ void Saver::pack(int64_t from)
         b = base + (int64_t)L.t.bottom * kOne;
         if (!text(i))
             return;
-        TextStyle st = part_style(*L.spec, 0);
+        TextStyle st = part_style(*L.spec, 0, cjk_);
         GlyphRun h = fonts_.run(st, L.spec->src == Src::Time ? "0" : "H", Dir::Auto);
         int y0 = 0, y1 = 0;
         if (!h.g.empty() && fonts_.glyph_vbox(h.g[0].face, st.px, (int)h.g[0].gid, y0, y1))

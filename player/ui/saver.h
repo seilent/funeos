@@ -243,6 +243,7 @@ public:
     Rect lane_glyph_box(int i, int g) const;
     int pieces_drawn(int i) const;
     void set_trim(bool on) { trim_ = on; }
+    void set_cjk(bool on) { cjk_ = on; }
     void render_lane(Canvas& c, int i, int64_t now, Rect r);
     int lane_alpha(int i, int64_t now) const { return has(i) ? alpha(lanes_[(size_t)i], now) : 0; }
     Pt pen(int i, int64_t now) const;
@@ -502,7 +503,7 @@ private:
     int start_ = -1;
     int64_t start_pos_ = -1;
     uint32_t word_shapes_ = 0;
-    bool worded_ = false, trim_ = true;
+    bool worded_ = false, trim_ = true, cjk_ = true;
     std::function<const Image*()> art_;
     uint32_t seed_ = 1;
     std::mt19937 rng_;

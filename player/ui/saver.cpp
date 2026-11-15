@@ -119,12 +119,6 @@ int64_t triangular(std::mt19937& rng, fx lo, fx mode, fx hi)
 
 enum Kind { kP1, kP2, kP3, kP3Tile };
 
-bool cjk_cp(uint32_t c)
-{
-    return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) ||
-           (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF);
-}
-
 bool blank_cp(uint32_t c) { return c == ' ' || c == '\t' || c == 0x3000; }
 
 bool mark_cp(uint32_t c)
@@ -276,10 +270,13 @@ std::string bounded(std::string_view v, bool head)
     return std::string(v.substr(b));
 }
 
+bool saver_cjk(const Saver::Spec& sp) { return sp.src != Saver::Src::First && !sp.top; }
+
 TextStyle part_style(const Saver::Spec& sp, int part)
 {
     TextStyle st = Role{sp.size, sp.w, Case::Upper, kOne, tok::tracking}.style();
     st.weight = part ? sp.w2 : sp.w;
+    st.saver = saver_cjk(sp);
     return st;
 }
 
@@ -883,6 +880,7 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
     const Spec& sp = *l.spec;
     t = Text{};
     t.st = Role{sp.size, sp.w, Case::Upper, kOne, tok::tracking}.style();
+    t.st.saver = saver_cjk(sp);
     int pen64 = 0, cut = -1, laid[2] = {0, 0};
     bool any = false, any0 = false, any1 = false;
     auto add = [&](int x0, int x1, int y0, int y1, int part) {
@@ -3346,6 +3344,14 @@ uint32_t Saver::lane_glyph_cp(int i, int g) const
         return 0;
     const Lane& l = lanes_[(size_t)i];
     return cp_at(src_text(l, g >= l.t.cut ? 1 : 0, l.time), l.t.g[(size_t)g].byte);
+}
+
+bool Saver::lane_cjk(int i) const
+{
+    for (int g = 0; g < lane_glyphs(i); g++)
+        if (cjk_cp(lane_glyph_cp(i, g)))
+            return true;
+    return false;
 }
 
 Rect Saver::lane_glyph_box(int i, int g) const

@@ -112,7 +112,8 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
     const BidiPara& p = l->para;
     size_t n = p.cp.size();
     auto pick = [&](size_t i, int& fi, int& gid) {
-        bool ok = ready ? resolve_ready(st.weight, p.cp[i], fi, gid, true) : resolve(st.weight, p.cp[i], fi, gid, true);
+        bool ok = ready ? resolve_ready(st.weight, p.cp[i], fi, gid, true, st.saver)
+                        : resolve(st.weight, p.cp[i], fi, gid, true, st.saver);
         if (!ok && (ready || band_))
             l->complete = false;
         return ok || (!ready && !band_);
@@ -183,11 +184,12 @@ std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::s
 {
     if (s.size() > kBidiParaMax)
         s = bidi_pieces(s)[0];
-    uint64_t h = hash64(s, (uint64_t)st.weight | (uint64_t)st.tcase << 8 | (uint64_t)d << 16);
+    uint64_t h =
+        hash64(s, (uint64_t)st.weight | (uint64_t)st.tcase << 8 | (uint64_t)d << 16 | (uint64_t)st.saver << 24);
     auto hit = lru_map_.find(h);
     if (hit != lru_map_.end())
         for (std::list<Layout>::iterator e : hit->second)
-            if (e->text == s && e->weight == st.weight && e->tcase == st.tcase && e->dir == d) {
+            if (e->text == s && e->weight == st.weight && e->tcase == st.tcase && e->dir == d && e->saver == st.saver) {
                 if (keep == 1)
                     lru_.splice(lru_.begin(), lru_, e);
                 return e->l;
@@ -195,7 +197,7 @@ std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::s
     std::shared_ptr<const TextLayout> l = lay(st, s, d, ready);
     if (keep == 0 || !l->complete)
         return l;
-    Layout e{std::string(s), st.weight, st.tcase, d, l->bytes() + s.size(), l};
+    Layout e{std::string(s), st.weight, st.tcase, d, st.saver, l->bytes() + s.size(), l};
     std::list<Layout>::iterator at = lru_.insert(keep == 1 ? lru_.begin() : lru_.end(), std::move(e));
     lru_map_[h].push_back(at);
     lru_bytes_ += at->bytes;
@@ -203,7 +205,8 @@ std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::s
         std::list<Layout>::iterator old = std::prev(lru_.end());
         if (old == at)
             old = std::prev(old);
-        uint64_t oh = hash64(old->text, (uint64_t)old->weight | (uint64_t)old->tcase << 8 | (uint64_t)old->dir << 16);
+        uint64_t oh = hash64(old->text, (uint64_t)old->weight | (uint64_t)old->tcase << 8 | (uint64_t)old->dir << 16 |
+                                         (uint64_t)old->saver << 24);
         std::vector<std::list<Layout>::iterator>& v = lru_map_[oh];
         v.erase(std::find(v.begin(), v.end(), old));
         if (v.empty())

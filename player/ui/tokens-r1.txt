@@ -7,6 +7,11 @@ textCoverGamma 1.0 ratio
 fontHanEm 0.958 ratio
 fontHanRise 0.026 em
 fontHanMinPx 0 px
+saverCjkEm 0.80 ratio
+saverCjkRise 0.028 em
+saverHalfRise 0.037 em
+saverHangulEm 0.74 ratio
+saverHangulRise 0.103 em
 capHeight 0.70 em
 xHeight 0.476 em
 tracking -0.5 u
@@ -1108,7 +1113,7 @@ motion.saverB2Speed -19.6 u_per_s
 motion.saverB2In 7.357 s
 motion.saverB2Whoosh 878.8 u_per_s
 motion.saverB3Speed 26.8 u_per_s
-motion.saverB3In 57.47 s
+motion.saverB3In 57.603 s
 motion.saverB3Whoosh 878.8 u_per_s
 motion.saverB4Speed -17.7 u_per_s
 motion.saverB4In 29.357 s
@@ -1129,7 +1134,7 @@ motion.saverD2Speed -37.1 u_per_s
 motion.saverD2In 32.441 s
 motion.saverD2Whoosh 1148.8 u_per_s
 motion.saverD3Speed 33.1 u_per_s
-motion.saverD3In 18.268 s
+motion.saverD3In 18.321 s
 motion.saverD3Whoosh 913.8 u_per_s
 motion.saverD4Speed 25.1 u_per_s
 motion.saverD4In 41.441 s
@@ -1170,7 +1175,7 @@ motion.saverF4Speed 21.1 u_per_s
 motion.saverF4In 27.45 s
 motion.saverF4Whoosh 2023.1 u_per_s
 motion.saverF5Speed 29.0 u_per_s
-motion.saverF5In 35.11 s
+motion.saverF5In 35.232 s
 motion.saverF5Whoosh 2023.1 u_per_s
 motion.saverH1Speed -27.7 u_per_s
 motion.saverH1In 0 s
@@ -1399,6 +1404,7 @@ saverTouch 3.3 u
 saverE4Touch 12.5 u
 saverTileTouch 3.3 u
 saverInkCap 28.3 u
+saverInkCapCjk 4.2 u
 saverF2FootGlyph ] glyph
 saverPackGap 0.31 u
 saverF1Trail -1107.8 u

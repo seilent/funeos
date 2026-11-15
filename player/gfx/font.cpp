@@ -60,6 +60,60 @@ const std::pair<uint32_t, uint32_t> kHanRanges[] = {{0x3400, 0x4DBF},   {0x4E00,
                                                     {0x20000, 0x3134F}, {0x2F800, 0x2FA1F}, {0x3005, 0x3007},
                                                     {0x3021, 0x3029},   {0x303B, 0x303B}};
 
+const std::pair<uint32_t, uint32_t> kHalfKanaRanges[] = {{0xFF61, 0xFF9F}};
+
+const std::pair<uint32_t, uint32_t> kHangulRanges[] = {{0x1100, 0x11FF}, {0xAC00, 0xD7AF}};
+
+enum SaverSet { kSaverHan, kSaverOther, kSaverHalf, kSaverHangul };
+
+struct SaverFace {
+    const char* file;
+    fx em, rise;
+    SaverSet set;
+};
+
+const SaverFace kSaverFaces[] = {
+    {"default.otf", fx_mul(tok::fontHanEm, tok::saverCjkEm),
+     fx_mul(tok::fontHanRise, tok::saverCjkEm) + tok::saverCjkRise, kSaverHan},
+    {"default.otf", tok::saverCjkEm, tok::saverCjkRise, kSaverOther},
+    {"default.otf", tok::saverCjkEm, tok::saverHalfRise, kSaverHalf},
+    {"Korean.ttf", tok::saverHangulEm, tok::saverHangulRise, kSaverHangul}};
+
+template <size_t N>
+std::vector<std::pair<uint32_t, uint32_t>> cut_ranges(std::vector<std::pair<uint32_t, uint32_t>> v,
+                                                      const std::pair<uint32_t, uint32_t> (&cut)[N])
+{
+    for (const std::pair<uint32_t, uint32_t>& c : cut) {
+        std::vector<std::pair<uint32_t, uint32_t>> out;
+        for (const std::pair<uint32_t, uint32_t>& r : v) {
+            if (c.second < r.first || c.first > r.second) {
+                out.push_back(r);
+                continue;
+            }
+            if (r.first < c.first)
+                out.push_back({r.first, c.first - 1});
+            if (r.second > c.second)
+                out.push_back({c.second + 1, r.second});
+        }
+        v = std::move(out);
+    }
+    return v;
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> saver_ranges(SaverSet set)
+{
+    switch (set) {
+    case kSaverHan:
+        return {std::begin(kHanRanges), std::end(kHanRanges)};
+    case kSaverHalf:
+        return {std::begin(kHalfKanaRanges), std::end(kHalfKanaRanges)};
+    case kSaverHangul:
+        return {std::begin(kHangulRanges), std::end(kHangulRanges)};
+    default:
+        return cut_ranges(cut_ranges({std::begin(kCjkRanges), std::end(kCjkRanges)}, kHanRanges), kHalfKanaRanges);
+    }
+}
+
 uint32_t next_cp(const char*& s)
 {
     const unsigned char* p = (const unsigned char*)s;
@@ -377,6 +431,35 @@ void Fonts::lock_face(Face& f)
 
 bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallback)
 {
+    bool ok = open_faces(dir, fallback);
+    add_saver_views();
+    return ok;
+}
+
+void Fonts::add_saver_views()
+{
+    saver_at_ = fall_.size();
+    for (size_t i = 0; i < saver_at_; i++) {
+        if (fall_[i].limited || fall_[i].ranged)
+            continue;
+        for (const auto& h : kSaverFaces) {
+            if (base_of(fall_[i].path) != h.file)
+                continue;
+            fall_.emplace_back();
+            Face& v = fall_.back();
+            v.path = fall_[i].path;
+            v.ranges = saver_ranges(h.set);
+            v.limited = true;
+            v.saver = true;
+            v.owner = (int)i;
+            v.han_em = h.em;
+            v.han_rise = h.rise;
+        }
+    }
+}
+
+bool Fonts::open_faces(const std::string& dir, const std::vector<std::string>& fallback)
+{
     bool ok = true;
     for (int i = 0; i < kPrimFaces; i++) {
         prim_[i].path = dir + "/" + kFaceFiles[i];
@@ -413,7 +496,7 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
 
 bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged)
 {
-    bool ok = open(dir, fallback);
+    bool ok = open_faces(dir, fallback);
     for (const RangedFace& r : ranged) {
         if (access(r.path.c_str(), F_OK) != 0)
             continue;
@@ -435,6 +518,7 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
         f.ranged = true;
         f.joined = r.joined;
     }
+    add_saver_views();
     return ok;
 }
 
@@ -579,10 +663,10 @@ bool Fonts::cpu_clock(clockid_t& id) { return th_.joinable() && pthread_getcpucl
 
 Fonts::Face& Fonts::face(int i) { return i < kPrimFaces ? prim_[i] : fall_[(size_t)(i - kPrimFaces)]; }
 
-bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
+bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver)
 {
     if (band_)
-        return resolve_ready(w, cp, fi, gid, ranged);
+        return resolve_ready(w, cp, fi, gid, ranged, saver);
     int p = prim_at_[(int)w];
     if (prim_[p].state.load(std::memory_order_acquire) == 1) {
         gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
@@ -591,10 +675,8 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
             return true;
         }
     }
-    for (size_t i = 0; i < fall_.size(); i++) {
+    auto take = [&](size_t i) {
         Face& f = fall_[i];
-        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
-            continue;
         int s = f.state.load(std::memory_order_acquire);
         if (s == 0) {
             load_face(f, false);
@@ -605,19 +687,31 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
             s = f.state.load(std::memory_order_acquire);
         }
         if (s != 1)
-            continue;
+            return false;
         gid = stbtt_FindGlyphIndex(f.info, (int)cp);
-        if (gid) {
-            fi = kPrimFaces + (int)i;
+        if (!gid)
+            return false;
+        fi = kPrimFaces + (int)i;
+        return true;
+    };
+    for (size_t i = 0; i < fall_.size(); i++) {
+        Face& f = fall_[i];
+        if (f.saver || (saver && f.limited))
+            continue;
+        for (size_t v = saver ? saver_at_ : fall_.size(); v < fall_.size(); v++)
+            if (fall_[v].owner == (int)i && in_ranges(fall_[v], cp) && take(v))
+                return true;
+        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
+            continue;
+        if (take(i))
             return true;
-        }
     }
     fi = prim_[p].state.load(std::memory_order_acquire) == 1 ? p : -1;
     gid = 0;
     return false;
 }
 
-bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
+bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver)
 {
     int p = prim_at_[(int)w];
     fi = -1;
@@ -633,25 +727,40 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
             return true;
         }
     }
-    for (size_t i = 0; i < fall_.size(); i++) {
+    auto take = [&](size_t i) {
         Face& f = fall_[i];
-        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
-            continue;
         int s = f.state.load(std::memory_order_acquire);
         if (band_ && face_hold_ == 1 && s == 1)
             s = 2;
         if (s == 0 || s == 2) {
             if (band_)
                 band_face(kPrimFaces + (int)i, s);
-            return false;
+            return -1;
         }
         if (s != 1)
-            continue;
+            return 0;
         gid = stbtt_FindGlyphIndex(f.info, (int)cp);
-        if (gid) {
-            fi = kPrimFaces + (int)i;
-            return true;
+        if (!gid)
+            return 0;
+        fi = kPrimFaces + (int)i;
+        return 1;
+    };
+    for (size_t i = 0; i < fall_.size(); i++) {
+        Face& f = fall_[i];
+        if (f.saver || (saver && f.limited))
+            continue;
+        for (size_t v = saver ? saver_at_ : fall_.size(); v < fall_.size(); v++) {
+            if (fall_[v].owner != (int)i || !in_ranges(fall_[v], cp))
+                continue;
+            int t = take(v);
+            if (t)
+                return t > 0;
         }
+        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
+            continue;
+        int t = take(i);
+        if (t)
+            return t > 0;
     }
     fi = prim_[p].state.load(std::memory_order_acquire) == 1 ? p : -1;
     gid = 0;
@@ -1207,7 +1316,7 @@ int Fonts::width64(const TextStyle& st, const char* s)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid);
+        resolve(st.weight, cp, fi, gid, false, st.saver);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1239,7 +1348,7 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid);
+        resolve(st.weight, cp, fi, gid, false, st.saver);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1278,7 +1387,7 @@ void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid);
+        resolve(st.weight, cp, fi, gid, false, st.saver);
         if (fi < 0)
             continue;
         Rect r;
@@ -1319,7 +1428,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid);
+        resolve(st.weight, cp, fi, gid, false, st.saver);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1383,7 +1492,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid);
+        resolve(st.weight, cp, fi, gid, false, st.saver);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1720,7 +1829,7 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        if (!resolve_ready(st.weight, cp, fi, gid)) {
+        if (!resolve_ready(st.weight, cp, fi, gid, false, st.saver)) {
             all = false;
             continue;
         }
@@ -1746,7 +1855,7 @@ bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        if (!resolve_ready(st.weight, cp, fi, gid))
+        if (!resolve_ready(st.weight, cp, fi, gid, false, st.saver))
             return false;
         if (fi >= 0 && !(bucket ? scaled_ : plain_).map.count(key_of(bucket, fi, st.px, gid)))
             return false;
@@ -1777,7 +1886,7 @@ void Fonts::preload()
         return;
     std::lock_guard<std::mutex> lk(mu_);
     for (size_t i = 0; i < fall_.size(); i++)
-        if (fall_[i].state.load(std::memory_order_acquire) == 0 &&
+        if (!fall_[i].saver && fall_[i].state.load(std::memory_order_acquire) == 0 &&
             std::find(loads_.begin(), loads_.end(), kPrimFaces + (int)i) == loads_.end())
             loads_.push_back(kPrimFaces + (int)i);
     cv_.notify_one();

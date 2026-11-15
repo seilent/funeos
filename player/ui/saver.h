@@ -206,6 +206,8 @@ public:
     int64_t lane_hold(int i) const;
     int64_t lane_latest(int i) const { return has(i) ? latest(lanes_[(size_t)i]) - scene_at_ : 0; }
     int64_t lane_across(int i) const { return has(i) ? lanes_[(size_t)i].across : 0; }
+    bool lane_cjk(int i) const;
+    TextStyle lane_style(int i) const { return has(i) ? lanes_[(size_t)i].t.st : TextStyle{}; }
     void copy_range(int i, int64_t now, int& c0, int& c1) const;
     int copy_glyphs(int i, int c, int& g0, int& g1) const;
     void glyph_quads(int i, int64_t now, std::vector<Quad>& out) const;

@@ -39,7 +39,19 @@ struct TextStyle {
     int px = 12;
     int track64 = 0;
     Case tcase = Case::Mixed;
+    bool saver = false;
 };
+
+inline constexpr std::pair<uint32_t, uint32_t> kCjkRanges[] = {{0x1100, 0x11FF}, {0x2E80, 0x9FFF}, {0xAC00, 0xD7AF},
+                                                               {0xF900, 0xFAFF}, {0xFF00, 0xFFEF}, {0x20000, 0x3FFFF}};
+
+inline bool cjk_cp(uint32_t c)
+{
+    for (const std::pair<uint32_t, uint32_t>& r : kCjkRanges)
+        if (c >= r.first && c <= r.second)
+            return true;
+    return false;
+}
 
 constexpr int64_t kWarmPassNs = 4000000;
 
@@ -297,7 +309,7 @@ private:
         std::vector<std::pair<size_t, size_t>> draw;
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
         uint32_t script = 0;
-        bool ranged = false, joined = false, limited = false;
+        bool ranged = false, joined = false, limited = false, saver = false;
         std::vector<int16_t> box;
         hb_blob_t* blob = nullptr;
         hb_face_t* hface = nullptr;
@@ -309,6 +321,7 @@ private:
         Weight weight = Weight::Regular;
         Case tcase = Case::Mixed;
         Dir dir = Dir::Auto;
+        bool saver = false;
         size_t bytes = 0;
         std::shared_ptr<const TextLayout> l;
     };
@@ -354,8 +367,10 @@ private:
     int64_t copy_at(int64_t now);
     void copy_item();
     void copy_end();
-    bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
-    bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
+    bool open_faces(const std::string& dir, const std::vector<std::string>& fallback);
+    void add_saver_views();
+    bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false, bool saver = false);
+    bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false, bool saver = false);
     void band_face(int fi, int state);
     static bool in_ranges(const Face& f, uint32_t cp);
     static bool han_on(const Face& f, int px);
@@ -397,6 +412,7 @@ private:
     Face prim_[kPrimFaces];
     int prim_at_[kPrimFaces] = {0, 1, 2, 3};
     std::deque<Face> fall_;
+    size_t saver_at_ = 0;
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;
     uint32_t deferrals_ = 0;

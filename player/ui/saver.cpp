@@ -1744,7 +1744,6 @@ void Saver::occupy(const Lane& l, double r0, double r1, double v0, double v1, st
     out.clear();
     if (l.skip || (l.spec->src != Src::Art && l.t.g.empty()))
         return;
-    int64_t ns = prof::mono_ns();
     int n = l.count ? l.count : l.period ? 255 : 1;
     std::vector<std::pair<double, double>> runs;
     std::vector<Seg> segs;
@@ -1758,7 +1757,6 @@ void Saver::occupy(const Lane& l, double r0, double r1, double v0, double v1, st
         else
             out.push_back(g);
     }
-    occupy_ns_ += prof::mono_ns() - ns;
     occupy_calls_++;
 }
 
@@ -2172,6 +2170,8 @@ void Saver::carry_break(Lane& l, int copy, int64_t edge, int64_t start)
     if (copy < 1 || l.skip || l.spec->src == Src::Art || !l.period || l.count || !n)
         return;
     bool fwd = l.spec->speed >= 0;
+    int64_t gap = std::max(0, l.period - (l.t.ink1 - l.t.ink0)), lead = fwd ? l.t.ink1 - start : l.t.ink0 + start;
+    edge = fwd ? std::max(edge, lead + gap) : std::min(edge, lead - gap);
     std::string s[2] = {src_text(l, 0, l.time), src_text(l, 1, l.time)};
     int64_t off = (fwd ? -1 : 1) * lane_copy_off(l, copy - 1), e = fwd ? INT64_MAX : INT64_MIN;
     int keep = 0;
@@ -2346,7 +2346,8 @@ bool Saver::touches_ok(int y, const Need& nd, Probe* pr) const
     return true;
 }
 
-int64_t Saver::settle(int y, const std::vector<Need>& v, int64_t cap, bool glyphs, Probe* pr)
+int64_t Saver::settle(int y, const std::vector<Need>& v, int64_t cap, bool glyphs, Probe* pr,
+                      std::unordered_map<uint64_t, bool>* seen)
 {
     Lane& Y = lanes_[(size_t)y];
     size_t m = v.size();
@@ -2372,11 +2373,19 @@ int64_t Saver::settle(int y, const std::vector<Need>& v, int64_t cap, bool glyph
                     clear = clear && !(a < b && a < k.b && k.a < b);
             }
             if (!clear && glyphs) {
-                Y.t0 = t0 + d;
-                if (pr)
-                    pr->at0 = d == 0;
-                clear = touches_ok(y, v[j], pr);
-                Y.t0 = t0;
+                uint64_t key = (uint64_t)j << 32 | (uint32_t)d;
+                auto at = seen ? seen->find(key) : std::unordered_map<uint64_t, bool>::iterator{};
+                if (seen && at != seen->end()) {
+                    clear = at->second;
+                } else {
+                    Y.t0 = t0 + d;
+                    if (pr)
+                        pr->at0 = d == 0;
+                    clear = touches_ok(y, v[j], pr);
+                    Y.t0 = t0;
+                    if (seen && !(pr && pr->capped))
+                        (*seen)[key] = clear;
+                }
             }
             ok = clear;
         }
@@ -2547,12 +2556,13 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         if (v[j].kind == kP2 && lanes_[(size_t)v[j].k].brk_copy && lanes_[(size_t)v[j].k].t0 > from)
             undo_break(v[j].k);
     int64_t cap = bound(Y);
+    std::unordered_map<uint64_t, bool> seen;
     auto wait_of = [&]() {
         int64_t d = settle(y, v, cap, false);
         if (d > 0 && d != kNever) {
             Probe pr;
             pr.left = kGlyphSteps - glyph_steps_;
-            int64_t g = pr.left > 0 ? settle(y, v, d - 1, true, &pr) : kNever;
+            int64_t g = pr.left > 0 ? settle(y, v, d - 1, true, &pr, &seen) : kNever;
             glyph_steps_ += pr.steps;
             Y.capped = pr.left <= 0 || pr.capped;
             Y.hold_region = d;
@@ -2564,7 +2574,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             Y.p2total = pr.total;
         }
         if (d == kNever)
-            d = settle(y, v, cap, true);
+            d = settle(y, v, cap, true, nullptr, &seen);
         return d;
     };
     struct Fix {
@@ -2612,9 +2622,15 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                     ok = !hit(j, d, ks[j][c], f.k >= 0 && (int)c >= f.copy ? f.dt : 0);
             if (ok || f.k >= 0)
                 return ok;
+            uint64_t key = (uint64_t)j << 32 | (uint32_t)d;
+            auto at = seen.find(key);
+            if (at != seen.end())
+                return at->second;
             Y.t0 = t0 + d;
             ok = touches_ok(y, v[j], &pr);
             Y.t0 = t0;
+            if (!pr.capped)
+                seen[key] = ok;
             return ok;
         };
         auto shift_for = [&](size_t j, int64_t d, int copy, int keep, Fix& f) {
@@ -2672,12 +2688,25 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             int64_t by = kNever;
             for (const Seg& s : ys[j])
                 by = std::min(by, s.a + d);
-            for (int k = std::min(kept_by(j, c, by), n - 1); k >= 1; k--)
-                if (try_break(v[j].k, c + 1, k, 0)) {
-                    undo_break(v[j].k);
-                    return shift_for(j, d, c + 1, k, f);
-                }
-            return false;
+            const Lane& K = lanes_[(size_t)v[j].k];
+            bool fwd = K.spec->speed >= 0, letter = false;
+            std::string txt[2] = {src_text(K, 0, K.time), src_text(K, 1, K.time)};
+            int most = std::min(kept_by(j, c, by), n - 1), pick = 0;
+            for (int k = 1; k <= most; k++) {
+                int at = fwd ? n - k : k - 1, p = fwd ? n - k : k;
+                const G& g = K.t.g[(size_t)at];
+                letter = letter || letter_cp(cp_at(txt[at >= K.t.cut], g.byte));
+                uint32_t ca = cp_at(txt[p - 1 >= K.t.cut], K.t.g[(size_t)p - 1].byte),
+                         cb = cp_at(txt[p >= K.t.cut], K.t.g[(size_t)p].byte);
+                if (letter && !g.box.empty() &&
+                    (p == K.t.cut || blank_cp(ca) || blank_cp(cb) || (cjk_cp(ca) && cjk_cp(cb))) &&
+                    boundary(K, K.t.g, K.t.cut, p, true))
+                    pick = k;
+            }
+            if (!pick || !try_break(v[j].k, c + 1, pick, 0))
+                return false;
+            undo_break(v[j].k);
+            return shift_for(j, d, c + 1, pick, f);
         };
         auto solve = [&](int64_t d, bool brk, std::vector<Fix>& fs, int64_t& sh) {
             fs.clear();
@@ -2708,8 +2737,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                 Break b = lane_break(kk);
                 undo_break(kk);
                 bool was = !pr.capped && touches_ok(kk, nd, &pr);
-                try_break(kk, b.copy, b.keep, b.add);
-                if (was || pr.capped)
+                if (!try_break(kk, b.copy, b.keep, b.add) || was || pr.capped)
                     return false;
             }
             return true;
@@ -2800,6 +2828,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             was.push_back(Was{K.t.g, K.t.cut, K.kept, {K.span[0], K.span[1]}, K.cut_by, K.cut_fell});
         }
         if (!once.empty() && cut_blocker(y, once, cap, from, 1) != kNever) {
+            seen.clear();
             d = wait_of();
             if (d != 0)
                 d = way(d);

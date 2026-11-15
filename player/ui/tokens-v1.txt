@@ -506,6 +506,7 @@ albumRowsGap 12 u
 albumRowsTop 252 u
 albumRingCx0 29.7 u
 albumRingCx1 118.5 u
+albumRingCx2 207.5 u
 albumRingFade 63 u
 settingsPitch 43 u
 settingsLabelBaselineInset 8 u

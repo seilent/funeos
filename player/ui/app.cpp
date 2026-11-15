@@ -8196,6 +8196,12 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         }
         return;
     case DetailPage::Act::Add:
+        if (&pg == &album_) {
+            SheetTarget t;
+            if (library_sheet(Kind::Album, album_.album(), t))
+                add_tracks(t.tracks, false, now, t.source);
+            return;
+        }
         if (artist_.all_tracks(tracks) && lib && artist_.artist() < lib->artists())
             add_tracks(tracks, false, now);
         return;
@@ -37559,7 +37565,7 @@ bool App::album_w7(AlbumPage& ap)
     bool ok = true;
     Rect all;
     for (AlbumRaster r : {AlbumRaster::StrokeIdle, AlbumRaster::StrokeFocused, AlbumRaster::GlyphPlay,
-                          AlbumRaster::GlyphShuffle, AlbumRaster::Lines}) {
+                          AlbumRaster::GlyphPlus, AlbumRaster::GlyphShuffle, AlbumRaster::Lines}) {
         Rect at = alb_at_[(int)r];
         c.set_clip(at);
         c.fill(at, tok::color_bg);
@@ -37655,7 +37661,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
     if (alb_ahead_live_) {
         Rect s = alb_ahead_at_;
         int row = px64((pos64)alb_ahead_row_ * ap.pane().pitch()) + alb_ahead_d0_;
-        quad(19, s, 0, q.pane_y + row - s.y0, q.rows_clip, 256);
+        quad(21, s, 0, q.pane_y + row - s.y0, q.rows_clip, 256);
     }
     Rect la = alb_at_[(int)AlbumRaster::Lines];
     quad(12, la, q.lines_x - la.x0, q.lines_y - la.y0, q.lines_clip, 256);
@@ -37678,7 +37684,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
             o->a = 256;
         }
     }
-    for (int i = 0; i < 2 && q.ring_a > 0; i++) {
+    for (int i = 0; i < 3 && q.ring_a > 0; i++) {
         Rect rs[2] = {alb_at_[(int)(q.focused == i ? AlbumRaster::StrokeFocused : AlbumRaster::StrokeIdle)],
                       alb_at_[(int)AlbumRaster::GlyphPlay + i]};
         int as[2] = {q.ring_a, q.glyph_a[i]};
@@ -37689,7 +37695,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
     }
     if (q.press_ring >= 0 && q.press_a > 0 && q.ring_a >= 256) {
         Rect r = alb_at_[(int)AlbumRaster::PressComposite];
-        quad(18, r, q.ring_cx[q.press_ring] - (r.x1 - r.x0) / 2 - r.x0, q.ring_cy - (r.y1 - r.y0) / 2 - r.y0,
+        quad(20, r, q.ring_cx[q.press_ring] - (r.x1 - r.x0) / 2 - r.x0, q.ring_cy - (r.y1 - r.y0) / 2 - r.y0,
              q.press_clip, q.press_a);
     }
     Thumb th = ap.album_thumb(now);

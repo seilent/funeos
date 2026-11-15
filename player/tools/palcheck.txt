@@ -202,7 +202,7 @@ ui/detail.cpp|c.fill(r, tok::color_bg);|1
 ui/detail.cpp|c.fill(bs[i], tok::color_bg);|1
 ui/detail.cpp|px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)) &&|1
 ui/detail.cpp|draw_centered(c, glyphs_.ring(d, px(f ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite,|1
-ui/detail.cpp|draw_centered(c, glyphs_.glyph(kAlbumRingGlyphs[r == AlbumRaster::GlyphShuffle], d / 2), cx, cy, kWhite, 256);|1
+ui/detail.cpp|draw_centered(c, glyphs_.glyph(kAlbumRingGlyphs[(int)r - (int)AlbumRaster::GlyphPlay], d / 2), cx, cy, kWhite,|1
 ui/detail.cpp|at.y0 + px(tok::npTextTop) - top, alpha256(role::npArtist.alpha), at, {}, kWhite) &&|1
 ui/detail.cpp|at.y0 + px(tok::npAlbumBaseline) - top, alpha256(role::npAlbum.alpha), at, {}, kWhite);|1
 ui/eqpane.cpp|ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;|1

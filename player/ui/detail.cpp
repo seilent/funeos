@@ -24,8 +24,8 @@ constexpr AlbumLay kAlbum = album_lay();
 
 const char* const kArtistRingGlyphs[3] = {"play", "plus", "shuffle"};
 const fx kArtistRingX[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
-const char* const kAlbumRingGlyphs[2] = {"play", "shuffle"};
-const fx kAlbumRingX[2] = {tok::albumRingCx0, tok::albumRingCx1};
+const char* const kAlbumRingGlyphs[3] = {"play", "plus", "shuffle"};
+const fx kAlbumRingX[3] = {tok::albumRingCx0, tok::albumRingCx1, tok::albumRingCx2};
 
 void draw_detail_ring(Canvas& c, GlyphCache& g, const char* glyph, int cx, int cy, int size, bool focused, fx lit,
                       int alpha)
@@ -1405,8 +1405,9 @@ void AlbumPage::raster_size(AlbumRaster r, int& w, int& h)
         cv = &glyphs_.ring(d, sf);
         break;
     case AlbumRaster::GlyphPlay:
+    case AlbumRaster::GlyphPlus:
     case AlbumRaster::GlyphShuffle:
-        cv = &glyphs_.glyph(kAlbumRingGlyphs[r == AlbumRaster::GlyphShuffle], d / 2);
+        cv = &glyphs_.glyph(kAlbumRingGlyphs[(int)r - (int)AlbumRaster::GlyphPlay], d / 2);
         break;
     case AlbumRaster::PressComposite:
         cv = &glyphs_.halo(d, sf, ring_halo(d));
@@ -1437,11 +1438,13 @@ bool AlbumPage::paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring, bool f
         break;
     }
     case AlbumRaster::GlyphPlay:
+    case AlbumRaster::GlyphPlus:
     case AlbumRaster::GlyphShuffle:
-        draw_centered(c, glyphs_.glyph(kAlbumRingGlyphs[r == AlbumRaster::GlyphShuffle], d / 2), cx, cy, kWhite, 256);
+        draw_centered(c, glyphs_.glyph(kAlbumRingGlyphs[(int)r - (int)AlbumRaster::GlyphPlay], d / 2), cx, cy, kWhite,
+                      256);
         break;
     case AlbumRaster::PressComposite:
-        if (ring >= 0 && ring < 2)
+        if (ring >= 0 && ring < 3)
             draw_detail_ring(c, glyphs_, kAlbumRingGlyphs[ring], cx, cy, d, focused, kOne);
         break;
     default:
@@ -1478,7 +1481,7 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     int d = px(tok::detailBlockRing);
     q.ring_cy = top + d / 2;
     q.lines_clip = {tx, 0, px(canvas_w() - tok::edge), px(tok::npAlbumBaseline) + fonts_.descent(role::npAlbum.style().px)};
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         q.ring_cx[i] = rings_.cx(i, d);
         q.glyph_a[i] = alpha256(q.focused == i ? tok::alpha_full : tok::alpha_mid) * q.ring_a >> 8;
         fx l = q.ring_a == 256 ? rings_.press[i].look(now) : 0;
@@ -1616,7 +1619,7 @@ void AlbumPage::key_up(int64_t now)
 DetailPage::Act AlbumPage::ring_act()
 {
     dirty_ = true;
-    return rings_.ring == 0 ? Act::Play : Act::Shuffle;
+    return rings_.ring == 0 ? Act::Play : rings_.ring == 1 ? Act::Add : Act::Shuffle;
 }
 
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
@@ -1672,7 +1675,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
 {
     switch (e.kind) {
     case Ev::KnobCw:
-        if (rings_.on && rings_.ring < 1) {
+        if (rings_.on && rings_.ring < 2) {
             rings_.ring++;
             list_.to_top(now);
         } else if (rings_.on) {
@@ -1692,7 +1695,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
     case Ev::KnobCcw:
         if (!rings_.on && has_rings() && list_.focus_row() == 0) {
             rings_.on = true;
-            rings_.ring = 1;
+            rings_.ring = 2;
             list_.to_top(now);
             if (key_held_) {
                 list_.key_up(now);

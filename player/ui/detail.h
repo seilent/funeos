@@ -89,8 +89,8 @@ public:
 
 extern const char* const kArtistRingGlyphs[3];
 extern const fx kArtistRingX[3];
-extern const char* const kAlbumRingGlyphs[2];
-extern const fx kAlbumRingX[2];
+extern const char* const kAlbumRingGlyphs[3];
+extern const fx kAlbumRingX[3];
 
 void draw_detail_ring(Canvas& c, GlyphCache& g, const char* glyph, int cx, int cy, int size, bool focused, fx lit,
                       int alpha = 256);
@@ -451,12 +451,21 @@ private:
     bool rows_up_ = false;
 };
 
-enum class AlbumRaster : uint8_t { StrokeIdle, StrokeFocused, GlyphPlay, GlyphShuffle, PressComposite, Lines, Count };
+enum class AlbumRaster : uint8_t {
+    StrokeIdle,
+    StrokeFocused,
+    GlyphPlay,
+    GlyphPlus,
+    GlyphShuffle,
+    PressComposite,
+    Lines,
+    Count
+};
 
 struct AlbumQuads {
     int pane_y = 0;
     Rect rows_clip, press_clip;
-    int ring_a = 0, ring_cy = 0, ring_cx[2] = {}, focused = -1, glyph_a[2] = {};
+    int ring_a = 0, ring_cy = 0, ring_cx[3] = {}, focused = -1, glyph_a[3] = {};
     int press_ring = -1, press_a = 0;
     bool press_focused = false, rows_focus = true;
     Rect art;
@@ -595,7 +604,7 @@ private:
     uint64_t key_ = 0;
     TrackRows rows_;
     ListView list_;
-    RingRow rings_{kAlbumRingGlyphs, kAlbumRingX, 2, false};
+    RingRow rings_{kAlbumRingGlyphs, kAlbumRingX, 3, false};
 };
 
 class QueueRows : public ListModel {

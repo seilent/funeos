@@ -4362,6 +4362,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                             }});
             at += 50;
         } else if (album || artist) {
+            if (album)
+                knob(2400, 1);
             key(2600, Ev::KnobSelect);
             if (from == "artist-row") {
                 acts.push_back({3400, [&app](int t) { app.artist_page().switch_pivot(1, t); }});
@@ -4670,9 +4672,14 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             if (f.size() > 4 && f[4] == "songs")
                 acts.push_back({at + 1000, [&](int) { app.artist_page().set_pivot(1); }});
             DetailPage* page = art ? (DetailPage*)&app.artist_page() : &app.album_page();
+            auto flag = [&](const char* x) {
+                return f.size() > 3 && std::find(f.begin() + 3, f.end(), x) != f.end();
+            };
+            bool press = flag("press0") || flag("press1") || flag("press2");
+            bool word = f.size() > 3 && (f[3] == "addfocus" || f[3] == "sheet" || f[3].rfind("press", 0) == 0);
             bool rings = art && f.size() > 3 && !f[3].empty() && f[3][0] == '@';
-            bool album_rows = !art && f.size() > 3 && !f[3].empty() && f[3] != "0";
-            int k = move(rings ? knob(at + 1100, 3) : album_rows ? knob(at + 1100, 2) : at + 1100, 3, [page]() -> ListView& { return page->pane(); },
+            bool album_rows = !art && f.size() > 3 && !f[3].empty() && f[3] != "0" && !word;
+            int k = move(rings || album_rows ? knob(at + 1100, 3) : at + 1100, 3, [page]() -> ListView& { return page->pane(); },
                          [page] { page->invalidate(); });
             if ((f.size() > 4 && f[4] == "play") || (f.size() > 5 && f[5] == "play"))
                 key(k + 100, Ev::KnobSelect);
@@ -4684,6 +4691,21 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     app.album_page().pane().scroll().set(kept_u(fx_int(off)));
                                     app.album_page().invalidate();
                                 }});
+            if (!art && flag("addfocus"))
+                key(k + 500, Ev::KnobCw);
+            if (!art && flag("sheet"))
+                acts.push_back({k + 500, [&app](int t) { app.open_sheet(t); }});
+            for (int r = 0; !art && r < 3; r++)
+                if (flag(r == 0 ? "press0" : r == 1 ? "press1" : "press2")) {
+                    const fx ring_x[3] = {tok::albumRingCx0, tok::albumRingCx1, tok::albumRingCx2};
+                    acts.push_back({k + 500, [&app, x = ring_x[r]](int t) {
+                                        fx y = (fx)((pos64)tok::albumRowsTop + tok::detailBlockRing / 2 -
+                                                    app.album_page().pane().offset());
+                                        app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                    }});
+                }
+            if (!art && press)
+                end = k + 700;
         }
 #ifdef FD_BOARD_PB
     } else if (kind == "keep" || kind == "mini") {
@@ -9111,7 +9133,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked]|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play[:OFF|tap:MS]]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "

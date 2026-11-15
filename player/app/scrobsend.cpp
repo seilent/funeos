@@ -437,6 +437,7 @@ void ScrobSend::poll_jobs()
             set_ = std::move(pending_);
             pending_ = ScrobAuthSet();
             dirty_ = true;
+            first_rise_ = true;
         }
         disk_confirmed_ = set_.confirmed_s;
         auth_code_ = 0;

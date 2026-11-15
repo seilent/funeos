@@ -271,6 +271,10 @@ public:
     int pieces_drawn(int i) const;
     void set_trim(bool on) { trim_ = on; }
     void set_cjk(bool on) { cjk_ = on; }
+    void set_time_keep(bool on) { time_keep_ = on; }
+    void set_give(bool on) { give_ = on; }
+    bool lane_gave(int i) const { return has(i) && lanes_[(size_t)i].gave; }
+    int arrange_most() const { return most_; }
     void set_redo(bool on, bool keep = true)
     {
         redo_ = on;
@@ -420,6 +424,7 @@ private:
         Blocker block;
         Verse w[2];
         bool pieced = false;
+        bool gave = false;
         int brk_copy = 0, brk_keep = 0;
         int64_t brk_edge = 0, brk_start = 0;
         bool redone = false;
@@ -470,7 +475,9 @@ private:
     int pick_cut(const Lane& K, const std::vector<G>& full, int fcut, int most, int least) const;
     int64_t break_edge(const Lane& l, int copy, int keep) const;
     int64_t brk_add(const Lane& l) const;
-    void carry_break(Lane& l, int copy, int64_t edge, int64_t start);
+    void carry_break(Lane& l, int copy, int keep, int n0, int64_t edge, int64_t start);
+    bool time_kept(const Lane& l, int k0, int k1, int n = -1, int cut = -1) const;
+    void glyph_span(const Lane& l, int k, int& x0, int& x1) const;
     void window(const Lane& l, int64_t& a, int64_t& b) const;
     void ref_window(const Lane& l, int64_t& a, int64_t& b) const;
     int band_foot(const Lane& u, const Lane& d) const;
@@ -538,7 +545,7 @@ private:
     std::string title_, artist_, album_, want_title_, want_artist_, want_album_;
     bool want_bluetooth_ = false;
     std::vector<Lane> lanes_;
-    int cross_left_ = 0, pack_passes_ = 0, glyph_steps_ = 0, redo_steps_ = 0;
+    int cross_left_ = 0, pack_passes_ = 0, glyph_steps_ = 0, redo_steps_ = 0, most_ = 0;
     mutable uint32_t occupy_calls_ = 0, occupy_copies_ = 0;
     std::vector<Cross> crosses_;
     int64_t step_at_ = -1;
@@ -554,7 +561,7 @@ private:
     int start_ = -1;
     int64_t start_pos_ = -1;
     uint32_t word_shapes_ = 0;
-    bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true;
+    bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true;
     std::function<const Image*()> art_;
     uint32_t seed_ = 1;
     std::mt19937 rng_;

@@ -820,7 +820,7 @@ std::string Saver::time_text() const
 void Saver::lay(Lane& l)
 {
     const Spec& sp = *l.spec;
-    int copy = l.brk_copy;
+    int copy = l.brk_copy, keep = l.brk_keep, n0 = (int)l.t.g.size();
     int64_t edge = l.brk_edge, start = l.brk_start;
     l.brk_copy = l.brk_keep = 0;
     l.brk_edge = l.brk_start = 0;
@@ -853,7 +853,7 @@ void Saver::lay(Lane& l)
         }
     }
     if (tm.empty()) {
-        carry_break(l, copy, edge, start);
+        carry_break(l, copy, keep, n0, edge, start);
         return;
     }
     l.time = tm;
@@ -861,7 +861,7 @@ void Saver::lay(Lane& l)
     compose(l, format_time((pos_() / 1000 + 1) * 1000), next);
     l.ahead_cut = next.cut;
     l.ahead = std::move(next.g);
-    carry_break(l, copy, edge, start);
+    carry_break(l, copy, keep, n0, edge, start);
 }
 
 void Saver::reshape(Lane& l, int part)
@@ -1529,6 +1529,10 @@ void Saver::arrange(int64_t from)
         if (l.t0 <= from)
             continue;
         const Spec& sp = *l.spec;
+        if (l.gave) {
+            l.gave = false;
+            l.skip = sp.src != Src::Art && l.t.g.empty();
+        }
         if (from > -kNever) {
             l.t0 = scene_at_ + secs_ms(sp.in);
             l.across = to_px(sp.across);
@@ -1553,10 +1557,17 @@ void Saver::arrange(int64_t from)
             l.grow = (grow64 + 63) >> 6;
         }
     }
+    auto gaves = [&] {
+        int g = 0;
+        for (const Lane& l : lanes_)
+            g += l.gave;
+        return g;
+    };
     for (int pass = 0; pass < 7; pass++) {
         std::vector<int> kept;
         for (const Lane& l : lanes_)
             kept.push_back(l.kept);
+        int gave = gaves();
         pack(from);
         for (Lane& l : lanes_)
             if (l.t0 > from && !l.skip)
@@ -1569,7 +1580,7 @@ void Saver::arrange(int64_t from)
         bool cut = false;
         for (size_t i = 0; i < lanes_.size(); i++)
             cut = cut || lanes_[i].kept != kept[i];
-        if (!cut || pass == 6)
+        if ((!cut && gaves() == gave) || pass == 6)
             break;
         cross_left_ = 0;
         for (Lane& l : lanes_) {
@@ -1577,12 +1588,13 @@ void Saver::arrange(int64_t from)
                 continue;
             l.t0 = scene_at_ + secs_ms(l.spec->in);
             l.across = to_px(l.spec->across);
-            l.block = Blocker{};
-            l.skip = l.spec->src != Src::Art && l.t.g.empty();
+            l.block = l.gave ? l.block : Blocker{};
+            l.skip = (l.spec->src != Src::Art && l.t.g.empty()) || l.gave;
             if (!l.skip)
                 place(l);
         }
     }
+    most_ = (int)most;
     if (!log_info_on())
         return;
     int held = 0, unfit = 0;
@@ -1591,8 +1603,8 @@ void Saver::arrange(int64_t from)
         unfit += lanes_[i].unfit;
     }
     log_info("funeos: saver arrange %s glyph steps %lld in %d passes, cap %d per pass, max pass %lld, holds %d, "
-             "unfit %d, %.1f ms\n",
-             name(scene_), (long long)steps, passes, kGlyphSteps, (long long)most, held, unfit,
+             "unfit %d, gave %d, %.1f ms\n",
+             name(scene_), (long long)steps, passes, kGlyphSteps, (long long)most, held, unfit, gaves(),
              (prof::mono_ns() - ns) / 1e6);
 }
 
@@ -1963,7 +1975,7 @@ void Saver::open_cut(int64_t from)
         while (i0 < n && !kept_letter(V, i0, i0 + 1))
             i0++;
         for (int k = i0 + 1; k < n; k++)
-            if (boundary(V, full, fcut, k, true))
+            if (boundary(V, full, fcut, k, true) && time_kept(V, 0, k, n, fcut))
                 at.push_back(k);
         int lo = -1, hi = (int)at.size();
         while (hi - lo > 1) {
@@ -2154,40 +2166,74 @@ int64_t Saver::break_edge(const Lane& l, int copy, int keep) const
     bool fwd = l.spec->speed >= 0;
     int64_t off = (fwd ? -1 : 1) * lane_copy_off(l, copy - 1), e = fwd ? INT64_MAX : INT64_MIN;
     for (int k = fwd ? n - keep : 0; k < (fwd ? n : keep); k++) {
-        const G& g = l.t.g[(size_t)k];
-        if (!g.box.empty())
-            e = fwd ? std::min<int64_t>(e, g.ox + g.box.x0 + off) : std::max<int64_t>(e, g.ox + g.box.x1 + off);
+        int x0 = 0, x1 = 0;
+        glyph_span(l, k, x0, x1);
+        if (!l.t.g[(size_t)k].box.empty())
+            e = fwd ? std::min<int64_t>(e, x0 + off) : std::max<int64_t>(e, x1 + off);
     }
     return e;
+}
+
+void Saver::glyph_span(const Lane& l, int k, int& x0, int& x1) const
+{
+    const G& g = l.t.g[(size_t)k];
+    x0 = g.ox + g.box.x0;
+    x1 = g.ox + g.box.x1;
+    if ((k >= l.t.cut ? l.spec->src2 : l.spec->src) == Src::Time) {
+        x0 = std::min(x0, l.t.tm0);
+        x1 = std::max(x1, l.t.tm1 + l.grow);
+    }
+}
+
+bool Saver::time_kept(const Lane& l, int k0, int k1, int n, int cut) const
+{
+    n = n < 0 ? (int)l.t.g.size() : n;
+    cut = cut < 0 ? l.t.cut : cut;
+    bool t0 = l.spec->src == Src::Time, t1 = l.spec->src2 == Src::Time;
+    int a = t0 ? 0 : cut, b = t0 ? cut : n;
+    return !time_keep_ || (!t0 && !t1) || a >= b || (k0 <= a && b <= k1);
 }
 
 bool Saver::kept_cp(uint32_t c) { return letter_cp(c); }
 
 int64_t Saver::brk_add(const Lane& l) const { return l.brk_copy ? l.brk_start - (int64_t)l.brk_copy * l.period : 0; }
 
-void Saver::carry_break(Lane& l, int copy, int64_t edge, int64_t start)
+void Saver::carry_break(Lane& l, int copy, int keep, int n0, int64_t edge, int64_t start)
 {
     int n = (int)l.t.g.size();
     if (copy < 1 || l.skip || l.spec->src == Src::Art || !l.period || l.count || !n)
         return;
-    bool fwd = l.spec->speed >= 0;
-    start = std::max(start, (int64_t)(copy - 1) * l.period);
-    int64_t gap = std::max(0, l.period - (l.t.ink1 - l.t.ink0)), lead = fwd ? l.t.ink1 - start : l.t.ink0 + start;
-    edge = fwd ? std::max(edge, lead + gap) : std::min(edge, lead - gap);
-    std::string s[2] = {src_text(l, 0, l.time), src_text(l, 1, l.time)};
-    int64_t off = (fwd ? -1 : 1) * lane_copy_off(l, copy - 1), e = fwd ? INT64_MAX : INT64_MIN;
-    int keep = 0;
-    bool letter = false;
-    for (int k = 1; k <= n; k++) {
-        int at = fwd ? n - k : k - 1;
-        const G& g = l.t.g[(size_t)at];
-        if (!g.box.empty())
-            e = fwd ? std::min<int64_t>(e, g.ox + g.box.x0 + off) : std::max<int64_t>(e, g.ox + g.box.x1 + off);
-        if (fwd ? e < edge : e > edge)
-            break;
-        letter = letter || letter_cp(cp_at(s[at >= l.t.cut], g.byte));
-        if (k == n || (letter && !g.box.empty() && boundary(l, l.t.g, l.t.cut, fwd ? n - k : k, true)))
-            keep = k;
+    bool fwd = l.spec->speed >= 0, t0 = l.spec->src == Src::Time, timed = t0 || l.spec->src2 == Src::Time;
+    int a = t0 ? 0 : l.t.cut, b = t0 ? l.t.cut : n, least = !time_keep_ || !timed || a >= b ? 0 : fwd ? n - a : b;
+    int64_t gap = std::max(0, l.period - (l.t.ink1 - l.t.ink0));
+    start = std::max(start, (int64_t)(keep >= n0 ? copy : copy - 1) * l.period);
+    if (keep >= n0) {
+        keep = n;
+    } else {
+        int64_t lead = fwd ? l.t.ink1 - start : l.t.ink0 + start;
+        edge = fwd ? std::max(edge, lead + gap) : std::min(edge, lead - gap);
+        std::string s[2] = {src_text(l, 0, l.time), src_text(l, 1, l.time)};
+        int64_t off = (fwd ? -1 : 1) * lane_copy_off(l, copy - 1), e = fwd ? INT64_MAX : INT64_MIN;
+        bool letter = false;
+        keep = 0;
+        for (int k = 1; k <= n; k++) {
+            int at = fwd ? n - k : k - 1, x0 = 0, x1 = 0;
+            const G& g = l.t.g[(size_t)at];
+            glyph_span(l, at, x0, x1);
+            if (!g.box.empty())
+                e = fwd ? std::min<int64_t>(e, x0 + off) : std::max<int64_t>(e, x1 + off);
+            if (fwd ? e < edge : e > edge)
+                break;
+            letter = letter || letter_cp(cp_at(s[at >= l.t.cut], g.byte));
+            if (k >= least &&
+                (k == n || (letter && !g.box.empty() && boundary(l, l.t.g, l.t.cut, fwd ? n - k : k, true))))
+                keep = k;
+        }
+        if (keep < least) {
+            keep = least;
+            int64_t kept = break_edge(l, copy, keep);
+            start = std::max(start, fwd ? l.t.ink1 + gap - kept : kept + gap - l.t.ink0);
+        }
     }
     l.brk_copy = copy;
     l.brk_keep = keep;
@@ -2252,6 +2298,7 @@ bool Saver::try_break(int i, int copy, int keep, int add)
     if (keep < n && (fwd ? l.t.g[(size_t)(n - keep)] : l.t.g[(size_t)keep - 1]).box.empty())
         return false;
     if (keep < n && (!kept_letter(l, fwd ? n - keep : 0, fwd ? n : keep) ||
+                     !time_kept(l, fwd ? n - keep : 0, fwd ? n : keep) ||
                      !boundary(l, l.t.g, l.t.cut, fwd ? n - keep : keep, true)))
         return false;
     if (lane_in(l, step_at_)) {
@@ -2426,11 +2473,13 @@ int Saver::pick_cut(const Lane& K, const std::vector<G>& full, int fcut, int mos
     int pick = 0;
     for (int word = 1; word >= least && !pick; word--)
         for (int k = std::min(most, n - 1); k >= 1 && !pick; k--)
-            if (boundary(K, full, fcut, fwd ? n - k : k, word) && kept_letter(K, fwd ? n - k : 0, fwd ? n : k))
+            if (boundary(K, full, fcut, fwd ? n - k : k, word) && kept_letter(K, fwd ? n - k : 0, fwd ? n : k) &&
+                time_kept(K, fwd ? n - k : 0, fwd ? n : k, n, fcut))
                 pick = k;
     while (pick > 0 && full[(size_t)(fwd ? n - pick : pick - 1)].box.empty())
         pick--;
-    if (pick && !kept_letter(K, fwd ? n - pick : 0, fwd ? n : pick))
+    if (pick && (!kept_letter(K, fwd ? n - pick : 0, fwd ? n : pick) ||
+                 !time_kept(K, fwd ? n - pick : 0, fwd ? n : pick, n, fcut)))
         pick = 0;
     return pick;
 }
@@ -2702,7 +2751,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                          cb = cp_at(txt[p >= K.t.cut], K.t.g[(size_t)p].byte);
                 if (letter && !g.box.empty() &&
                     (p == K.t.cut || blank_cp(ca) || blank_cp(cb) || (cjk_cp(ca) && cjk_cp(cb))) &&
-                    boundary(K, K.t.g, K.t.cut, p, true))
+                    time_kept(K, fwd ? n - k : 0, fwd ? n : k) && boundary(K, K.t.g, K.t.cut, p, true))
                     pick = k;
             }
             if (!pick || !try_break(v[j].k, c + 1, pick, 0))
@@ -2852,7 +2901,9 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
     }
     if (d == kNever && tile) {
         Y.block = blame(y, v, scene_at_ + secs_ms(Y.spec->in));
-        Y.unfit = true;
+        Y.unfit = !give_;
+        Y.gave = give_;
+        Y.skip = Y.skip || give_;
         Y.t0 = scene_at_ + secs_ms(Y.spec->in);
         return;
     }
@@ -3207,13 +3258,13 @@ void Saver::step(int64_t now)
         }
         if (!tm.empty() && tm != l.time) {
             int period = l.period, count = l.count;
-            int copy = l.brk_copy;
+            int copy = l.brk_copy, keep = l.brk_keep, n0 = (int)l.t.g.size();
             int64_t edge = l.brk_edge, start = l.brk_start;
             lay(l);
             if (period && l.period) {
                 l.period = std::max(l.period, period);
                 l.count = count;
-                carry_break(l, copy, edge, start);
+                carry_break(l, copy, keep, n0, edge, start);
             }
             time_lays_++;
         }

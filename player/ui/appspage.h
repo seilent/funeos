@@ -30,6 +30,7 @@ public:
     const std::vector<AppsRow>& rows() const { return rows_.v; }
     const AppsRow* focused() const;
     const AppsRow* picked() const;
+    std::vector<std::string> empty_lines() const;
     bool has_icon(const std::string& id) const;
     void prepare();
     void drop_icons();

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <iterator>
 
+#include "../board/board.h"
 #include "../core/gesture.h"
 #include "../gfx/wrap.h"
 #include "../lib/arena.h"
@@ -211,12 +212,25 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     }
 }
 
+std::vector<std::string> AppsPage::empty_lines() const
+{
+    std::vector<std::string> out = {"no apps"};
+    if (board::kHosted)
+        return out;
+    int w64 = px(canvas_w() - 2 * tok::hubEdge) * 64;
+    for (const std::string& l : wrap_lines(fonts_, role::quickplayHint.style(), "put apps in the apps folder", w64, 2))
+        out.push_back(l);
+    return out;
+}
+
 void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     (void)hide_focus;
     page_ground(c, content_rect(), ui_scheme());
     if (!rows_.count()) {
-        draw_line(c, (pos64)list_.top() - list_.offset(), "no apps");
+        std::vector<std::string> lines = empty_lines();
+        for (size_t i = 0; i < lines.size(); i++)
+            draw_line(c, (pos64)list_.top() - list_.offset() + (pos64)i * tok::qpHintPitch, lines[i]);
         return;
     }
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {

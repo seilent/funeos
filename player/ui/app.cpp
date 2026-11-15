@@ -13432,8 +13432,11 @@ std::vector<App::RowItem> App::row_group()
     if (sheet_.pictures) {
         for (const std::string& n : boot_names_)
             out.push_back({SettingsPage::Key::None, EqField::Type, n, "", n, false, true});
-        if (boot_names_.empty())
+        if (boot_names_.empty()) {
             out.push_back({SettingsPage::Key::None, EqField::Type, "no pictures", "", "", true});
+            out.push_back({SettingsPage::Key::None, EqField::Type, "put pictures in the Pictures folder", "", "", true,
+                           true});
+        }
         return out;
     }
     if (sheet_.playlists) {

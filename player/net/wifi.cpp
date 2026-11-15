@@ -88,7 +88,7 @@ bool same(const WifiModel& a, const WifiModel& b)
            a.no_address == b.no_address && a.scan == b.scan && a.nets == b.nets && nets(a.saved, b.saved) &&
            a.saved_count == b.saved_count && a.current == b.current && a.freq == b.freq && a.signal == b.signal &&
            a.ssid == b.ssid && a.ip == b.ip && a.join == b.join && a.join_ssid == b.join_ssid &&
-           a.join_sec == b.join_sec && a.txt_seq == b.txt_seq;
+           a.join_sec == b.join_sec && a.join_seq == b.join_seq && a.txt_seq == b.txt_seq;
 }
 
 }
@@ -594,6 +594,7 @@ void Wifi::join(const WifiCommand& c)
 {
     if (join_.on)
         return;
+    m_.join_seq++;
     if (!attached_) {
         line("join refused: not attached");
         m_.join = WifiJoin::Failed;

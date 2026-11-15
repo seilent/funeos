@@ -110,6 +110,7 @@ public:
     Act typed(KbTarget t, const std::string& text);
     Act security(bool open);
     const std::string& typed_ssid() const { return ssid_; }
+    bool take_hidden(std::string& word, std::string& ssid);
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
     void set_draw_mark(const DrawMark& m)
     {
@@ -140,6 +141,8 @@ private:
     Thumb thumb(int64_t now);
     Rect content_rect() const;
     std::string state_of(const WifiNet& n) const;
+    void hidden_tick();
+    void hidden_post(const WifiCommand& c);
 
     Fonts& fonts_;
     GlyphCache& glyphs_;
@@ -154,7 +157,11 @@ private:
     ListView list_;
     WRow target_;
     KbTarget kb_ = KbTarget::WifiPassword;
-    std::string ssid_, typed_, typed_for_;
+    std::string ssid_, typed_, typed_for_, hid_ssid_, hid_word_;
+    WifiSec hid_sec_ = WifiSec::Open;
+    uint32_t hid_seq_ = 0;
+    int hid_ = 0;
+    bool hid_here_ = false;
     bool hidden_ = false, scanned_ = false, scanning_ = false;
     bool dirty_ = true, retry_ = false, twin_ = false;
     int64_t drawn_at_ = -1;

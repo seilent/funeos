@@ -21072,6 +21072,9 @@ void App::wifi_model(const WifiModel& m, int64_t now)
     now = step_time(now);
     int was = wifi_page_.model().saved_count;
     wifi_page_.set_model(m, now);
+    std::string hw, hs;
+    if (wifi_page_.take_hidden(hw, hs) && phase_ == Phase::Page && top() == PageId::Wifi)
+        toast_.show(now, hw, wifi_shown(hs));
     int g = m.connected ? wifi_level(m.signal) : -1;
     if (g != wifi_glyph_) {
         wifi_glyph_ = g;

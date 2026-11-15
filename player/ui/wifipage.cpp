@@ -126,7 +126,59 @@ void WifiPage::set_model(const WifiModel& m, int64_t now)
         typed_for_.clear();
     }
     m_ = m;
+    hidden_tick();
     build(now);
+}
+
+void WifiPage::hidden_post(const WifiCommand& c)
+{
+    hid_ssid_ = c.ssid;
+    hid_sec_ = c.sec;
+    hid_word_.clear();
+    hid_seq_ = m_.join_seq;
+    hid_here_ = false;
+    hid_ = 1;
+}
+
+void WifiPage::hidden_tick()
+{
+    if (!hid_ || m_.join_ssid != hid_ssid_ || m_.join_sec != hid_sec_)
+        return;
+    if (m_.join == WifiJoin::Connecting) {
+        hid_ = 2;
+        return;
+    }
+    bool ended = m_.join == WifiJoin::WrongKey || m_.join == WifiJoin::Failed;
+    if (hid_ != 2 && !(ended && m_.join_seq != hid_seq_))
+        return;
+    for (const WifiNet& n : m_.nets)
+        if (n.ssid == hid_ssid_ && n.sec == hid_sec_) {
+            hid_ = 0;
+            return;
+        }
+    bool here = m_.connected && m_.ssid == hid_ssid_;
+    if (!here && hid_here_ && !ended) {
+        hid_ = 0;
+        return;
+    }
+    hid_here_ = hid_here_ || here;
+    hid_word_ = m_.join == WifiJoin::WrongKey ? "wrong password"
+                : m_.join == WifiJoin::Failed ? "not connected"
+                : here && !m_.ip.empty()      ? "connected"
+                : here && m_.no_address       ? "no address"
+                                              : "";
+    if (!hid_word_.empty())
+        hid_ = 0;
+}
+
+bool WifiPage::take_hidden(std::string& word, std::string& ssid)
+{
+    if (hid_word_.empty())
+        return false;
+    word = hid_word_;
+    ssid = hid_ssid_;
+    hid_word_.clear();
+    return true;
 }
 
 std::string WifiPage::scan_state() const
@@ -413,6 +465,8 @@ WifiPage::Act WifiPage::typed(KbTarget t, const std::string& text)
     c.psk = text;
     c.hidden = hidden_;
     c.replace = target_.saved;
+    if (hidden_)
+        hidden_post(c);
     post(c);
     return Act::None;
 }
@@ -436,6 +490,7 @@ WifiPage::Act WifiPage::security(bool open)
     c.ssid = ssid_;
     c.sec = WifiSec::Open;
     c.hidden = true;
+    hidden_post(c);
     post(c);
     return Act::None;
 }

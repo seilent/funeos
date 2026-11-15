@@ -37,6 +37,7 @@ struct WifiModel {
     WifiJoin join = WifiJoin::None;
     std::string join_ssid;
     WifiSec join_sec = WifiSec::Open;
+    uint32_t join_seq = 0;
     WifiImport txt = WifiImport::None;
     int txt_seq = 0, txt_n = 0;
 };

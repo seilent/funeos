@@ -947,6 +947,7 @@ void ScrobSend::backoff(int s, int64_t wall, int64_t wait_s)
     ScrobSvcState& v = st_.svc[s];
     v.backoff = v.backoff ? std::min(v.backoff * 2, kScrobBackoffMaxS) : kScrobBackoffS;
     v.retry_at = wall + std::max(v.backoff, wait_s);
+    first_rise_ = true;
 }
 
 void ScrobSend::mark_unsure(int64_t wall)
@@ -1229,6 +1230,7 @@ void ScrobSend::next_segment(int64_t now, const ScrobFacts& f)
         own_doubt();
         if (own_failed_->load() != win_.own_fails) {
             st_.svc[s].retry_at = std::max(st_.svc[s].retry_at, f.wall + kScrobBackoffS);
+            first_rise_ = true;
             close_window(now, false);
             save_state();
             return;

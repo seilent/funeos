@@ -6,6 +6,7 @@ T=/tmp/funeos
 G=$T/funeos.log
 I=/etc/init.d/S92_03_start_music_player
 O=${WALK_OWNER:-a105-walk}
+LT=${WALK_LENT:-}
 S=$W/save
 R=$W/run
 C=/mnt/sd_0/.funeos
@@ -194,7 +195,7 @@ files() {
         [ -d "$cd" ] || continue
         c=${cd#"$D"/cards/}
         c=${c%/}
-        for f in queue.bin history.bin spot.json pins.bin; do
+        for f in queue.bin history.bin spot.json pins.bin books.bin seekidx.bin; do
             echo "cards/$c/$f"
         done
     done
@@ -294,7 +295,7 @@ save() {
         c=${cd#"$D"/cards/}
         c=${c%/}
         mkdir -p "$S/f/cards/$c"
-        for f in queue.bin history.bin spot.json pins.bin; do
+        for f in queue.bin history.bin spot.json pins.bin books.bin seekidx.bin; do
             if [ -e "$cd$f" ]; then
                 cp -p "$cd$f" "$S/f/cards/$c/$f" || return 1
             else
@@ -518,7 +519,7 @@ changed() {
 
 person() {
     case $1 in */history.bin) [ -e "$S/real" ] && return 1 ;; esac
-    case $1 in settings.ini | */pins.bin | */history.bin | */queue.bin) return 0 ;; esac
+    case $1 in settings.ini | */pins.bin | */history.bin | */queue.bin | */books.bin) return 0 ;; esac
     return 1
 }
 
@@ -703,6 +704,49 @@ walk_alive() {
     [ "$1" != $$ ] && [ -r "/proc/$1/cmdline" ] && tr '\0' ' ' < "/proc/$1/cmdline" | grep -q 'a105-walk\.sh'
 }
 
+take_lock() {
+    shared=0
+    mkdir "$LK" 2> /dev/null && return 0
+    lo=$(cat "$LK/owner" 2> /dev/null)
+    lp=$(cat "$LK/pid" 2> /dev/null)
+    ll=$(cat "$LK/lent" 2> /dev/null)
+    if [ "$mode" != restore ] && [ "$lo" = "$O" ] && [ -z "$lp" ] && { [ -e "$LK/held" ] || [ -e "$LK/busy" ]; }; then
+        say "WALK_LOCK_HELD $O: another walk's state or run is marked in $LK"
+        echo WALKDONE
+        return 75
+    elif [ "$mode" != restore ] && [ "$lo" = "$O" ] && [ -z "$lp" ] && [ -n "$LT" ] && [ "$ll" = "$LT" ]; then
+        shared=1
+        say "WALK_LOCK_SHARED $LK is lent to $O, the walk leaves it held"
+    elif [ "$mode" != restore ] && [ "$lo" = "$O" ] && [ -z "$lp" ]; then
+        say "WALK_LOCK_HELD $O: $LK is not lent to this walk"
+        echo WALKDONE
+        return 75
+    elif [ "$mode" = restore ] && [ "$lo" = "$O" ] && [ -z "$lp" ] && { [ -e "$LK/held" ] || [ -e "$LK/busy" ]; }; then
+        shared=1
+        say "WALK_RESTORE in the shared lock $LK its walk held"
+    else
+        if [ "$mode" != restore ] || [ "$lo" != "$O" ]; then
+            say "WALK_LOCK_HELD $lo"
+            echo WALKDONE
+            return 75
+        fi
+        case $lp in
+        '' | *[!0-9]*)
+            say "WALK_LOCK_HELD $O with no walk pid in $LK"
+            echo WALKDONE
+            return 75
+            ;;
+        esac
+        if walk_alive "$lp"; then
+            say "WALK_LOCK_HELD $O: the walk $lp is alive and restores by itself"
+            echo WALKDONE
+            return 75
+        fi
+        say "WALK_RESTORE takes over the lock its walk left, pid $lp is gone"
+    fi
+    return 0
+}
+
 deadman() {
     while walk_alive "$1" && [ ! -e "$S/deadman.off" ]; do
         nap 1000
@@ -759,6 +803,7 @@ fin() {
     exec 3>&- 4>&- 5>&-
     fds=0
     hold_lock=0
+    unmarked=0
     if [ $own = 1 ]; then
         [ "$mode" = walk ] && [ -d "$R" ] && frames "" "$R/zz-end.log" > /dev/null
         crash_new
@@ -785,6 +830,9 @@ fin() {
         fi
         if [ $hold_lock = 1 ]; then
             say "WALK_LOCKED $LK stays with owner $O while walk state is on the unit"
+            [ $shared = 0 ] || echo "$O" > "$LK/held" || { say "WALK_LOCKED cannot mark $LK/held"; unmarked=1; }
+        elif [ $shared = 1 ]; then
+            rm -f "$LK/busy" "$LK/held"
         elif [ "$(cat "$LK/owner" 2> /dev/null)" = "$O" ] && [ "$(cat "$LK/pid" 2> /dev/null)" = $$ ]; then
             rm -rf "${LK:?}"
         fi
@@ -793,6 +841,7 @@ fin() {
     verdict
     echo WALKDONE
     [ -n "$DONEFD" ] && { echo "$vline" >&8; echo WALKDONE >&8; }
+    [ $unmarked = 0 ] || exit 75
     return 0
 }
 
@@ -3022,30 +3071,13 @@ if [ "$mode" = deadman ]; then
     deadman "$2"
     exit 0
 fi
-if ! mkdir "$LK" 2> /dev/null; then
-    lo=$(cat "$LK/owner" 2> /dev/null)
-    lp=$(cat "$LK/pid" 2> /dev/null)
-    if [ "$mode" != restore ] || [ "$lo" != "$O" ]; then
-        say "WALK_LOCK_HELD $lo"
-        echo WALKDONE
-        exit 75
-    fi
-    case $lp in
-    '' | *[!0-9]*)
-        say "WALK_LOCK_HELD $O with no walk pid in $LK"
-        echo WALKDONE
-        exit 75
-        ;;
-    esac
-    if walk_alive "$lp"; then
-        say "WALK_LOCK_HELD $O: the walk $lp is alive and restores by itself"
-        echo WALKDONE
-        exit 75
-    fi
-    say "WALK_RESTORE takes over the lock its walk left, pid $lp is gone"
+take_lock || exit $?
+if [ $shared = 0 ]; then
+    echo $$ > "$LK/pid"
+    echo "$O" > "$LK/owner"
+else
+    echo "$O" > "$LK/busy" || { say "WALK_LOCKED cannot mark $LK/busy"; echo WALKDONE; exit 75; }
 fi
-echo $$ > "$LK/pid"
-echo "$O" > "$LK/owner"
 own=1
 trap fin EXIT
 trap 'exit 130' INT TERM HUP

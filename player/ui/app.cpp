@@ -48,7 +48,6 @@ int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits);
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
-constexpr int64_t kDeleteRescanMs = 2000;
 constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
@@ -4342,7 +4341,8 @@ bool App::play_open_start(int64_t now)
 
 void App::play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now)
 {
-    if (!player_)
+    drop_deleting(req.tracks, &req.start);
+    if (!player_ || req.tracks.empty())
         return;
     if (play_stays_ || np_pend_ || play_asked_ || np_commit_) {
         row_veto();
@@ -8164,10 +8164,37 @@ void App::toggle_favorite(int64_t now)
     toast_.show(now, on ? "added to favorites" : "removed from favorites", lib->str(lib->track(t).title));
 }
 
-void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, int64_t now, const std::string& origin)
+bool App::deleting(uint32_t track) const
+{
+    if (del_guard_.empty())
+        return false;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    return lib && track < lib->tracks() && del_guard_.count(lib->track(track).id);
+}
+
+void App::drop_deleting(std::vector<uint32_t>& tracks, uint32_t* start) const
+{
+    if (del_guard_.empty())
+        return;
+    std::vector<uint32_t> kept;
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < tracks.size(); i++) {
+        if (start && i == *start)
+            at = (uint32_t)kept.size();
+        if (!deleting(tracks[i]))
+            kept.push_back(tracks[i]);
+    }
+    tracks.swap(kept);
+    if (start)
+        *start = tracks.empty() ? 0 : std::min<uint32_t>(at, (uint32_t)tracks.size() - 1);
+}
+
+void App::add_tracks(const std::vector<uint32_t>& in, bool next, int64_t now, const std::string& origin)
 {
     svc_fetch_ = SvcFetch();
-    int n = player_ ? player_->add(tracks, next, origin) : 0;
+    std::vector<uint32_t> tracks = in;
+    drop_deleting(tracks);
+    int n = player_ && !tracks.empty() ? player_->add(tracks, next, origin) : 0;
     if (n <= 0)
         return;
     poll_player(now);
@@ -15046,6 +15073,9 @@ bool App::sheet_target(SheetTarget& t)
         return false;
     }
     std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (t.kind == Kind::Song ? deleting(t.index)
+                             : t.album && std::any_of(t.tracks.begin(), t.tracks.end(), [&](uint32_t x) { return deleting(x); }))
+        return false;
     bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*lib, t.kind, t.index));
     sheet_verbs_ = {"play", "play next", "add to now playing"};
     if (t.kind != Kind::Song)
@@ -16989,6 +17019,8 @@ bool App::delete_refused(const char* what, const std::string& title, DelWhy w, i
 {
     if (w == DelWhy::Ok)
         return false;
+    if (w == DelWhy::Running)
+        return true;
     if (w == DelWhy::Card && !card_ok())
         toast_.show(now, kCardUnavailable, "");
     else if (w == DelWhy::ReadOnly)
@@ -17019,6 +17051,8 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
     } else {
         return DelWhy::Missing;
     }
+    if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return deleting(t); }))
+        return DelWhy::Running;
     if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) {
             return track_sub(lib->track(t)) != 0 || (o == DelOrigin::Link && lib->track(t).kind);
         }))
@@ -17052,7 +17086,11 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
     std::string id = a.card;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
     token = persist_->remove_batch(root_, paths, dirs, [id, cid] { return !cid || cid() == id; });
-    DelBatch b{token, 0, 0, o, a.album, a.title, std::move(paths), std::move(dirs)};
+    DelBatch b{token, 0, 0, o, a.album, a.title, std::move(paths), std::move(dirs), {}};
+    for (uint32_t t : tracks) {
+        b.ids.push_back(lib->track(t).id);
+        del_guard_.insert(lib->track(t).id);
+    }
     if (a.album) {
         b.album = album_key(*lib, a.index);
         b.artist = hash64(lib->str(lib->album(a.index).artist));
@@ -17104,8 +17142,13 @@ void App::delete_tick(int64_t now)
             for (size_t d = 0; d < it->dirs.size() && d < b.dirs.size(); d++)
                 if (b.dirs[d] == 0)
                     deleted_.push_back(it->dirs[d]);
-            rescan_at_ = now + kDeleteRescanMs;
+            rescan_at_ = now;
         }
+        for (size_t i = 0; i < it->ids.size(); i++)
+            if (i < b.errs.size() && b.errs[i] == 0 && (it->is_album || !k))
+                del_fresh_.push_back(it->ids[i]);
+            else
+                del_guard_.erase(it->ids[i]);
         it = del_batches_.erase(it);
     }
 }
@@ -21520,6 +21563,10 @@ void App::tick_at(int64_t now)
         if (rescan_paths_)
             rescan_paths_(deleted_);
         deleted_.clear();
+        if (!del_fresh_.empty())
+            del_ask_ = scan_req_ + 1;
+        del_armed_.insert(del_armed_.end(), del_fresh_.begin(), del_fresh_.end());
+        del_fresh_.clear();
         delete_exits_.insert(delete_exits_.end(), delete_owed_.begin(), delete_owed_.end());
         delete_owed_.clear();
     }
@@ -35169,6 +35216,19 @@ std::vector<Pin> App::unpinned(const Snapshot* was)
 void App::apply_library(int64_t now)
 {
     std::shared_ptr<const Snapshot> was = hub_.library();
+    if (!del_armed_.empty()) {
+        std::unordered_set<uint64_t> held;
+        if (scan_done_ < del_ask_ && pending_)
+            for (uint32_t i = 0; i < pending_->tracks(); i++)
+                held.insert(pending_->track(i).id);
+        std::vector<uint64_t> keep;
+        for (uint64_t id : del_armed_)
+            if (held.count(id))
+                keep.push_back(id);
+            else
+                del_guard_.erase(id);
+        del_armed_ = std::move(keep);
+    }
     albcol_remap();
     warm_cur_ = warm_next_ = kNone;
     prewarmed_ = false;
@@ -35207,6 +35267,8 @@ void App::apply_library(int64_t now)
     }
     bool marks_load = false;
     if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
+        del_guard_.clear();
+        del_fresh_.clear();
         marks_load = true;
         card_dir_ = pending_card_.dir;
         fonts_.drop_warm();

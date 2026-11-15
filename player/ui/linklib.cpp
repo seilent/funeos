@@ -241,6 +241,10 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
                           const std::string& origin, uint32_t* gen)
 {
     now = step_time(now);
+    bool had = !tracks.empty();
+    drop_deleting(tracks, &start);
+    if (had && tracks.empty())
+        return LinkResult(proto::err::badValue);
     if (!player_)
         return LinkResult(proto::err::busy);
     if (dac_held())
@@ -480,11 +484,13 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
                 return LinkResult(proto::err::badValue);
             break;
         }
-        if (tracks->empty())
+        std::vector<uint32_t> kept = *tracks;
+        drop_deleting(kept);
+        if (kept.empty())
             return LinkResult(proto::err::badValue);
         if (!player_->card_ready())
             return LinkResult(proto::err::busy, kCardUnavailable);
-        int n = player_->add(*tracks, cmd == q::playNext, origin);
+        int n = player_->add(kept, cmd == q::playNext, origin);
         if (n <= 0)
             return LinkResult(proto::err::badValue);
         added = (uint32_t)n;

@@ -2171,6 +2171,8 @@ LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
         return LinkResult(proto::err::refused, "part of a cue image");
     case DelWhy::Path:
         return LinkResult(proto::err::refused);
+    case DelWhy::Running:
+        return LinkResult(proto::err::busy, "delete waiting");
     }
     del_.gen = p.gen;
     del_.token = token;

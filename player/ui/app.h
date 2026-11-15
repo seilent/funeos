@@ -94,7 +94,7 @@ struct WordPath {
 
 bool card_rel(const std::string& rel);
 
-enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path };
+enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path, Running };
 enum class ListEdit : uint8_t { Ok, Card, ReadOnly, FavsUnreadable, Unreadable, TooBig, NoSongs, Failed, Gone, End };
 
 struct StackEntry {
@@ -2534,6 +2534,8 @@ private:
     void select_edge(bool down, int64_t now);
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
     void add_tracks(const std::vector<uint32_t>& tracks, bool next, int64_t now, const std::string& origin = {});
+    bool deleting(uint32_t track) const;
+    void drop_deleting(std::vector<uint32_t>& tracks, uint32_t* start = nullptr) const;
     std::string list_origin(const DetailPage& pg) const;
     void toggle_favorite(int64_t now);
     void svc_favorite(int64_t now);
@@ -4680,6 +4682,7 @@ private:
         bool is_album = false;
         std::string title;
         std::vector<std::string> paths, dirs;
+        std::vector<uint64_t> ids;
     };
     struct LinkDel {
         uint64_t token = 0;
@@ -4692,6 +4695,9 @@ private:
         const char* text = nullptr;
     };
     std::vector<DelBatch> del_batches_;
+    std::set<uint64_t> del_guard_;
+    std::vector<uint64_t> del_fresh_, del_armed_;
+    uint32_t del_ask_ = 0;
     std::vector<LinkDel> link_dels_;
     std::vector<LinkPlay> link_plays_;
     std::string bind_file_, bind_token_, bind_addr_, token_phone_, bind_name_, bind_out_, bind_device_;

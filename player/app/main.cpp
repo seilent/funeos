@@ -9866,6 +9866,10 @@ int main(int argc, char** argv)
         phone_hub->set_toast([&app](const char* t) { app.host_toast(t, now_ns() / 1000000); });
         watch(phone_hub->fd());
         companion.set_phone(phone_hub.get());
+        if constexpr (board::kLpaSleep) {
+            phone_hub->set_engine(engine.get());
+            phone_hub->set_base_flag(dev_dir + "/phonebase");
+        }
     }
 #if FD_NET
     if (svc)
@@ -10965,8 +10969,10 @@ int main(int argc, char** argv)
             art.set_screen(app.screen_on());
         prof::src_end(ps);
         ps = prof::src_begin(prof::Link);
-        if (phone_hub)
+        if (phone_hub) {
             phone_hub->set_paused(!player.playing() && !player.buffering(), nms);
+            phone_hub->set_screen_off(!app.screen_on());
+        }
         companion.poll(nms);
 #if FD_NET
         if (scrob && (scrob_woke || nms >= scrob_next)) {

@@ -15,6 +15,10 @@
 #include "../board/board.h"
 #include "phonelist.h"
 
+namespace fa {
+class Engine;
+}
+
 namespace fd {
 
 constexpr uint32_t kPhoneChunks = board::kPhoneRingKb > 0 ? uint32_t(board::kPhoneRingKb) / 64 : 0;
@@ -32,7 +36,9 @@ constexpr int64_t kPhoneBusyMs = 1000;
 constexpr int kPhoneTries = 2;
 constexpr int64_t kPhoneMissGap = 64 << 10;
 constexpr int64_t kPhoneRateMs = 10000;
+constexpr int64_t kPhoneRateGapMs = 2000;
 constexpr uint32_t kPhoneArtMax = 256 << 10;
+constexpr int64_t kPhoneLongRefillMs = 60000;
 
 struct PhoneMarks {
     int64_t refill_at = 20000, hold_on = 10000, hold_off = 20000;
@@ -58,7 +64,7 @@ public:
 class LinkSource;
 
 struct PhoneSegStat {
-    int64_t lo = 0, hi = 0, read_hi = 0, side_lo = 0, side_hi = 0, side_req = 0, side_end = 0;
+    int64_t lo = 0, hi = 0, read_hi = 0, side_lo = 0, side_hi = 0, side_req = 0, side_end = 0, refill_at = 0;
     uint32_t id = 0, chunks = 0, cap = 0, gen = 0, sources = 0;
     fa::StreamRole role = fa::StreamRole::Next;
     bool claimed = false, closed = false, failed = false, topped = false, slow = false, side = false;
@@ -86,10 +92,10 @@ struct PhoneSeg {
     fa::StreamRole role = fa::StreamRole::Next;
     int sources = 0;
     bool claimed = false, closed = false, failed = false, format_bad = false, topped = false, told = false,
-         freed = false;
+         freed = false, base = false;
     uint8_t code = 0;
     uint32_t cap = 0;
-    int64_t lo = 0, hi = 0, read_hi = 0, max_hi = 0;
+    int64_t lo = 0, hi = 0, read_hi = 0, max_hi = 0, refill_at = 0;
     std::deque<Chunk> chunks;
     uint32_t gen = 1;
     int slow = 0;
@@ -142,6 +148,10 @@ public:
     void tick(int64_t now);
     int64_t next_at() const;
     void set_paused(bool on, int64_t now);
+    void set_screen_off(bool off);
+    void set_long(std::function<bool()> f) { long_ = std::move(f); }
+    void set_engine(const fa::Engine* e);
+    void set_base_flag(std::string path) { base_flag_ = std::move(path); }
     void set_toast(std::function<void(const char*)> f) { toast_ = std::move(f); }
     size_t segments() const;
     size_t items() const;
@@ -178,6 +188,7 @@ private:
     std::shared_ptr<PhoneSeg> find(uint32_t id) const;
     std::shared_ptr<PhoneSeg> make_locked(const std::string& path, const PhoneItem& item, const std::string& address);
     uint32_t cap_of(const PhoneSeg& s, uint32_t tail) const;
+    PhoneMarks want_of(const PhoneSeg& s, bool lng) const;
     bool lead(fa::StreamRole r) const;
     void close_seg(const std::shared_ptr<PhoneSeg>& s, int64_t now);
     void free_chunks_locked(PhoneSeg& s, size_t from);
@@ -214,10 +225,12 @@ private:
     uint8_t* side_p_ = nullptr;
     uint32_t side_owner_ = 0, side_epoch_ = 0;
     bool side_held_ = false;
-    bool paused_ = false, img_hold_ = false, cur_done_ = false;
+    bool paused_ = false, img_hold_ = false, cur_done_ = false, screen_off_ = false;
     uint32_t locked_told_ = 0, img_flips_ = 0, cur_id_ = 0;
     std::string cur_address_, cur_art_;
     std::function<void(const char*)> toast_;
+    std::function<bool()> long_;
+    std::string base_flag_;
     PhoneStat stat_;
 };
 

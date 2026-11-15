@@ -8,6 +8,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include "../audio/src/engine.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 #include "../ui/btstate.h"
@@ -231,6 +232,7 @@ std::shared_ptr<PhoneSeg> PhoneHub::make_locked(const std::string& path, const P
     s->item = item;
     s->size = (int64_t)item.size;
     s->cap = next_cap_;
+    s->base = !base_flag_.empty() && access(base_flag_.c_str(), F_OK) == 0;
     segs_.push_back(s);
     return s;
 }
@@ -375,6 +377,7 @@ std::vector<PhoneSegStat> PhoneHub::seg_stats() const
         t.side_end = s->side_end;
         t.chunks = (uint32_t)s->chunks.size();
         t.cap = s->cap;
+        t.refill_at = s->refill_at;
         t.gen = s->gen;
         t.sources = (uint32_t)s->sources;
         t.role = s->role;
@@ -465,6 +468,19 @@ void PhoneHub::set_paused(bool on, int64_t now)
         e.second->pause(on, now);
 }
 
+void PhoneHub::set_engine(const fa::Engine* e)
+{
+    long_ = [e] { return e && e->long_buffer(); };
+}
+
+void PhoneHub::set_screen_off(bool off)
+{
+    if (off == screen_off_)
+        return;
+    screen_off_ = off;
+    poke();
+}
+
 int64_t PhoneHub::next_at() const
 {
     int64_t t = -1;
@@ -486,6 +502,14 @@ uint32_t PhoneHub::cap_of(const PhoneSeg& s, uint32_t tail) const
     default:
         return next_cap_;
     }
+}
+
+PhoneMarks PhoneHub::want_of(const PhoneSeg& s, bool lng) const
+{
+    PhoneMarks w = want_;
+    if (lng && !s.base && (int64_t)s.measured * 5 >= s.byte_rate() * 6)
+        w.refill_at = kPhoneLongRefillMs;
+    return w;
 }
 
 void PhoneHub::cancel_seg(uint32_t id, bool side, bool window, int64_t now)
@@ -701,6 +725,9 @@ bool PhoneHub::send(PhonePort& port, PhoneSeg& s, int64_t off, uint32_t len, boo
     uint16_t seq = port.read(s.item.file, s.item.rev, (uint64_t)off, len, now);
     if (!seq)
         return false;
+    bool idle = std::none_of(issued_.begin(), issued_.end(), [&](const Issued& o) { return o.seg == s.id; });
+    if (idle && (s.fills.empty() || now - s.fills.back().first >= kPhoneRateGapMs))
+        s.fills.assign(1, {now, (int64_t)s.landed});
     Issued is;
     is.seq = seq;
     is.port = &port;
@@ -904,7 +931,7 @@ void PhoneHub::commit(PhoneSeg& s, const Issued& is, const LinkRead& r, int64_t 
         stat_.refetched += (uint64_t)std::max<int64_t>(0, std::min(s.max_hi, is.off + got) - is.off);
         s.advance_locked();
         s.max_hi = std::max(s.max_hi, s.hi);
-        if (s.fills.empty() || now - s.fills.back().first >= 100)
+        if (s.fills.size() < 2 || now - s.fills.back().first >= 100)
             s.fills.push_back({now, (int64_t)s.landed + got});
         else
             s.fills.back().second = (int64_t)s.landed + got;
@@ -1075,6 +1102,7 @@ void PhoneHub::tick(int64_t now)
     }
     if (fading && !tail_phone)
         tail = pool_.mapped(fa::ChunkOwner::Svc);
+    bool lng = screen_off_ && long_ && long_();
     segs = snapshot();
     for (const std::shared_ptr<PhoneSeg>& s : segs) {
         {
@@ -1083,12 +1111,15 @@ void PhoneHub::tick(int64_t now)
                 continue;
             s->cap = cap_of(*s, tail);
             trim_locked(*s);
+            PhoneMarks m = phone_marks(s->cap, s->byte_rate(), want_of(*s, lng));
+            s->refill_at = m.refill_at;
             if (s->topped) {
-                PhoneMarks m = phone_marks(s->cap, s->byte_rate(), want_);
                 int64_t ahead = (s->hi - std::max(s->read_hi, s->lo)) * 1000 / s->byte_rate();
                 if (ahead <= m.refill_at && !(s->hi >= s->size)) {
                     s->topped = false;
                     s->fills.clear();
+                    log_info("funeos: phone refill %u at %lld ms ahead, mark %lld\n", s->id, (long long)ahead,
+                             (long long)m.refill_at);
                 }
             }
         }

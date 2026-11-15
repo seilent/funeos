@@ -49,6 +49,7 @@ uint32_t dsd_pcm_file_rate(const std::string& path);
 std::unique_ptr<Decoder> make_flac();
 std::unique_ptr<Decoder> make_wav();
 std::unique_ptr<Decoder> make_mp3();
+void set_mp3_toc_floor(uint32_t bytes);
 std::unique_ptr<Decoder> make_mp4();
 std::unique_ptr<Decoder> make_adts();
 std::unique_ptr<Decoder> make_caf();

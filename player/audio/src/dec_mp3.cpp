@@ -1,7 +1,10 @@
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstring>
 #include <vector>
 #include "decoder.h"
+#include "seekidx.h"
 
 extern "C" {
 #include "global.h"
@@ -26,6 +29,19 @@ uint32_t be32(const uint8_t* p)
     return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
 }
 
+constexpr uint32_t kTocFloor = 32u << 20;
+constexpr double kLineSlack = 4;
+constexpr uint64_t kLineRun = 64;
+constexpr uint64_t kCbrBack = 4;
+constexpr int kSyncTries = 8;
+
+std::atomic<uint32_t> g_toc_floor{kTocFloor};
+
+uint32_t be16(const uint8_t* p)
+{
+    return uint32_t(p[0]) << 8 | p[1];
+}
+
 class Mp3Decoder : public Decoder {
 public:
     Mp3Decoder() : in_(kInBuf + MAD_BUFFER_GUARD) {}
@@ -41,6 +57,7 @@ public:
         }
         StreamSource* ss = dynamic_cast<StreamSource*>(src);
         place_ = ss && !ss->timed();
+        local_ = !ss;
         restart(data_start_);
         if (!next_frame(true)) {
             err = "no mp3 frame";
@@ -58,8 +75,11 @@ public:
         fmt_.bytes = 4;
         spf_ = (hd.flags & MAD_FLAG_LSF_EXT) ? 576 : 1152;
         xing_ = parse_xing();
+        if (!xing_ && parse_vbri())
+            xing_ = vbri_ = xvbr_ = true;
         if (xing_)
             xing_len_ = stream_.next_frame - stream_.this_frame;
+        br_ = xing_ ? peek_bitrate() : hd.bitrate;
         if (place_ && !toc_ok_) {
             measure();
             restart(first_at_);
@@ -86,7 +106,7 @@ public:
             }
         }
         skip_left_ = skip_total_;
-        out_left_ = length_ ? length_ : UINT64_MAX;
+        out_left_ = length_ ? length_ + (vbri_ ? spf_ : 0) : UINT64_MAX;
         return true;
     }
 
@@ -134,7 +154,7 @@ public:
         return !done && read_err_ ? -1 : int64_t(done);
     }
 
-    uint64_t end_slack() const override { return slack_; }
+    uint64_t end_slack() const override { return std::max<uint64_t>(slack_, vbri_ ? spf_ : 0); }
 
     bool seek(uint64_t frame) override
     {
@@ -144,50 +164,33 @@ public:
         uint64_t k = t / spf_;
         uint64_t start = k > 3 ? k - 3 : 0;
         slack_ = 0;
-        if (place_ && start > 0 && place(start, t, frame))
-            return true;
-        restart(data_start_);
-        if (!next_frame(true))
-            return false;
+        Mp3Index* x = index();
         uint64_t idx = 0;
-        if (!xing_) {
-            if (start == 0) {
-                mad_synth_frame(&synth_, &frame_);
-                have_synth_ = true;
-                synth_pos_ = 0;
-            }
-            idx = 1;
-        }
-        if (!length_) {
-            int64_t at[4] = {frame_at(), 0, 0, 0};
-            bool past = false;
-            while (idx <= k) {
-                if (!next_frame(false, true)) {
-                    if (!eof_ || read_err_ || !idx)
-                        return false;
-                    t = idx * spf_ - 1;
-                    k = idx - 1;
-                    past = true;
-                    break;
-                }
-                at[idx % 4] = frame_at();
-                idx++;
-            }
-            start = k > 3 ? k - 3 : 0;
-            restart(at[start % 4]);
-            clamped_ = past;
-            skip_left_ = t - start * spf_;
-            out_left_ = UINT64_MAX;
+        int64_t from = audio_at();
+        bool vbri_near = place_ && start > 0 && vbri_ && vbri_point(start, idx, from, walk_frames());
+        if (place_ && start > 0 && !vbri_near && place(start, t, frame))
             return true;
+        if (!place_ && start > 0 && !point(x, k, start, idx, from)) {
+            if (!exact_ && xvbr_ && toc_seek(start, t))
+                return true;
+            if (x && !x->at.empty()) {
+                uint64_t f = x->frames;
+                uint64_t lim = k < f ? start : std::min<uint64_t>(start, f >= 4 ? f - 4 : 0);
+                uint64_t p = std::min<uint64_t>(lim / kMp3IndexEvery, x->at.size() - 1);
+                int64_t at = int64_t(x->at[p]);
+                if (landed(at) && frame_at() == at) {
+                    idx = p * kMp3IndexEvery;
+                    from = at;
+                } else {
+                    x->at.clear();
+                    x->frames = 0;
+                    x->whole = false;
+                }
+            }
         }
-        while (idx < start) {
-            if (!next_frame(false, true))
-                return false;
-            idx++;
-        }
-        skip_left_ = t - start * spf_;
-        out_left_ = length_ ? length_ - frame : UINT64_MAX;
-        return true;
+        if (walk_to(x, idx, from, k, t, frame))
+            return true;
+        return idx && !read_err_ && walk_to(x, 0, audio_at(), k, t, frame);
     }
 
 private:
@@ -215,6 +218,8 @@ private:
     int64_t audio_at() const { return xing_ ? first_at_ + xing_len_ : first_at_; }
 
     uint32_t toc_slack() const { return std::max<uint32_t>(kTocSlack, frames_ / kTocSteps + 2); }
+
+    uint64_t walk_frames() const { return std::max<uint64_t>(1, 3ull * fmt_.rate / spf_); }
 
     bool measure()
     {
@@ -271,7 +276,7 @@ private:
     {
         if (!toc_ok_ && !measure())
             return false;
-        uint64_t walk = std::max<uint64_t>(1, 3ull * fmt_.rate / spf_);
+        uint64_t walk = walk_frames();
         uint64_t from = !toc_ok_ ? start : start > walk / 2 ? start - walk / 2 : 0;
         int64_t pos = 0;
         uint64_t idx = 0;
@@ -375,6 +380,227 @@ private:
         }
     }
 
+    Mp3Index* index()
+    {
+        if (!seek_ || !local_)
+            return nullptr;
+        Mp3Index& x = seek_->mp3;
+        if (!x.at.empty() && x.at[0] != uint64_t(audio_at())) {
+            x.at.clear();
+            x.frames = 0;
+            x.whole = false;
+        }
+        return &x;
+    }
+
+    void note(Mp3Index* x, uint64_t idx, int64_t at)
+    {
+        if (!x || x->whole || idx != x->frames)
+            return;
+        if (idx % kMp3IndexEvery == 0) {
+            if (x->at.size() != idx / kMp3IndexEvery)
+                return;
+            x->at.push_back(uint64_t(at));
+        }
+        x->frames = idx + 1;
+    }
+
+    bool same_kind() const
+    {
+        const mad_header& h = frame_.header;
+        return h.layer == MAD_LAYER_III && h.samplerate == fmt_.rate && MAD_NCHANNELS(&h) == fmt_.channels;
+    }
+
+    unsigned long peek_bitrate() const
+    {
+        mad_stream s = stream_;
+        mad_header h;
+        mad_header_init(&h);
+        return mad_header_decode(&h, &s) == 0 ? h.bitrate : 0;
+    }
+
+    void seat(int64_t at)
+    {
+        if (!stream_.buffer || at < in_base_ || at >= in_base_ + (stream_.bufend - in_.data())) {
+            restart(at);
+            return;
+        }
+        size_t off = size_t(at - in_base_);
+        size_t len = size_t(stream_.bufend - in_.data());
+        memmove(in_.data(), in_.data() + off, len - off);
+        finish();
+        mad_stream_init(&stream_);
+        mad_frame_init(&frame_);
+        mad_synth_init(&synth_);
+        inited_ = true;
+        in_base_ = at;
+        mad_stream_buffer(&stream_, in_.data(), len - off);
+        stream_.error = MAD_ERROR_NONE;
+        clamped_ = false;
+        have_synth_ = false;
+        synth_pos_ = 0;
+    }
+
+    bool landed(int64_t at)
+    {
+        restart(at);
+        for (int i = 0; i < kSyncTries; i++) {
+            if (!next_frame(false, true))
+                return false;
+            if (same_kind())
+                return true;
+        }
+        return false;
+    }
+
+    bool point(Mp3Index* x, uint64_t k, uint64_t start, uint64_t& idx, int64_t& from)
+    {
+        if (x && k < x->frames) {
+            uint64_t p = start / kMp3IndexEvery;
+            int64_t at = p < x->at.size() ? int64_t(x->at[p]) : -1;
+            if (at >= 0 && landed(at) && frame_at() == at) {
+                idx = p * kMp3IndexEvery;
+                from = at;
+                return true;
+            }
+            x->at.clear();
+            x->frames = 0;
+            x->whole = false;
+            return false;
+        }
+        if (exact_)
+            return false;
+        if (vbri_)
+            return vbri_point(start, idx, from);
+        return !xvbr_ && cbr_point(start, idx, from);
+    }
+
+    bool vbri_point(uint64_t start, uint64_t& idx, int64_t& from, uint64_t walk = UINT64_MAX)
+    {
+        if (vbri_toc_.size() < 2 || !vbri_every_)
+            return false;
+        uint64_t j = std::min<uint64_t>(start / vbri_every_, vbri_toc_.size() - 1);
+        int64_t at = audio_at() + int64_t(vbri_toc_[j]);
+        if (start - j * vbri_every_ > walk || !landed(at) || frame_at() != at)
+            return false;
+        idx = j * vbri_every_;
+        from = at;
+        return true;
+    }
+
+    bool on_line(uint64_t frame, double mean, uint64_t& n, int64_t& at)
+    {
+        int64_t a = audio_at();
+        if (!landed(a + int64_t(double(frame) * mean)) || frame_.header.bitrate != br_)
+            return false;
+        at = frame_at();
+        n = uint64_t(double(at - a) / mean + 0.5);
+        return std::fabs(double(at - a) - double(n) * mean) <= kLineSlack;
+    }
+
+    bool cbr_point(uint64_t start, uint64_t& idx, int64_t& from)
+    {
+        if (!br_ || !fmt_.rate || start < kCbrBack)
+            return false;
+        double mean = double(spf_) / 8 * double(br_) / fmt_.rate;
+        uint64_t n;
+        int64_t at;
+        if (!on_line((start - kCbrBack) * 3 / 7, mean, n, at) || !on_line(start - kCbrBack, mean, n, at) || n > start)
+            return false;
+        int64_t a = audio_at();
+        uint64_t j = n + 1;
+        for (; j <= n + kLineRun && next_frame(false, true); j++)
+            if (std::fabs(double(frame_at() - a) - double(j) * mean) > kLineSlack)
+                return false;
+        if (j <= n + kLineRun && (!eof_ || read_err_))
+            return false;
+        idx = n;
+        from = at;
+        return true;
+    }
+
+    bool toc_seek(uint64_t start, uint64_t t)
+    {
+        if (!toc_ok_)
+            return false;
+        int64_t at = byte_of(start);
+        if (at - audio_at() <= int64_t(g_toc_floor.load(std::memory_order_relaxed)) || !landed(at))
+            return false;
+        seat(frame_at());
+        slack_ = UINT64_MAX;
+        skip_left_ = t - start * spf_;
+        out_left_ = UINT64_MAX;
+        return true;
+    }
+
+    bool walk_to(Mp3Index* x, uint64_t idx, int64_t from, uint64_t k, uint64_t t, uint64_t frame)
+    {
+        uint64_t first = idx;
+        seat(from);
+        if (!length_) {
+            int64_t at[4] = {};
+            bool past = false;
+            while (idx <= k) {
+                if (!next_frame(false, true)) {
+                    if (!eof_ || read_err_ || !idx)
+                        return false;
+                    if (x && idx == x->frames)
+                        x->whole = true;
+                    t = idx * spf_ - 1;
+                    k = idx - 1;
+                    past = true;
+                    break;
+                }
+                at[idx % 4] = frame_at();
+                note(x, idx, frame_at());
+                idx++;
+            }
+            uint64_t start = k > 3 ? k - 3 : 0;
+            if (start < first)
+                return false;
+            seat(at[start % 4]);
+            clamped_ = past;
+            skip_left_ = t - start * spf_;
+            out_left_ = UINT64_MAX;
+            return true;
+        }
+        uint64_t start = k > 3 ? k - 3 : 0;
+        while (idx < start) {
+            if (!next_frame(false, true))
+                return false;
+            note(x, idx, frame_at());
+            idx++;
+        }
+        skip_left_ = t - start * spf_;
+        out_left_ = length_ - frame + (vbri_ ? spf_ : 0);
+        return true;
+    }
+
+    bool parse_vbri()
+    {
+        const uint8_t* end = stream_.next_frame;
+        const uint8_t* p = stream_.this_frame + 36;
+        if (p + 26 > end || memcmp(p, "VBRI", 4) || be16(p + 4) != 1)
+            return false;
+        bytes_ = be32(p + 10);
+        frames_ = be32(p + 14);
+        uint32_t n = be16(p + 18), scale = be16(p + 20), esz = be16(p + 22), every = be16(p + 24);
+        const uint8_t* q = p + 26;
+        if (!n || !scale || !every || esz < 1 || esz > 4 || q + size_t(n) * esz > end)
+            return true;
+        uint64_t sum = 0;
+        vbri_toc_.assign(1, 0);
+        for (uint32_t i = 0; i < n; i++, q += esz) {
+            uint32_t v = 0;
+            for (uint32_t b = 0; b < esz; b++)
+                v = v << 8 | q[b];
+            sum += uint64_t(v) * scale;
+            vbri_toc_.push_back(sum);
+        }
+        vbri_every_ = every;
+        return true;
+    }
+
     bool parse_xing()
     {
         const mad_header& hd = frame_.header;
@@ -446,6 +672,10 @@ private:
     uint32_t bytes_ = 0;
     uint8_t toc_[100] = {};
     double avg_ = 0;
+    bool local_ = false, vbri_ = false;
+    unsigned long br_ = 0;
+    uint32_t vbri_every_ = 0;
+    std::vector<uint64_t> vbri_toc_;
 };
 
 }
@@ -453,6 +683,11 @@ private:
 std::unique_ptr<Decoder> make_mp3()
 {
     return std::unique_ptr<Decoder>(new Mp3Decoder());
+}
+
+void set_mp3_toc_floor(uint32_t bytes)
+{
+    g_toc_floor.store(bytes, std::memory_order_relaxed);
 }
 
 }

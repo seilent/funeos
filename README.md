@@ -54,6 +54,7 @@ Captured on the Sony NW-A105.
 - CUE sheets, a `.cue` in the folder or embedded in FLAC. An `.lrc` beside the image is cut to each track
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, AIFF, CAF, APE, DSF, DFF. Gapless.
 - MP4 files of any length
+- Quick MP3 seeks in long files, sample exact in CUE images
 - DSD plays as DoP on the V1 and on the HiBy R1 with the `codec` set (up to DSD128 on the R1), or as PCM with EQ, at
   the PCM level with overs limited. Settings > Output > DSD output
 - Parametric EQ up to 10 bands, Reset custom starts over. Settings > Effects > EQ

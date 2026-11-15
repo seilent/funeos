@@ -782,6 +782,9 @@ public:
     Rect move_np_part(int i) const { return mv_.np_part[i]; }
     Rect move_np_col(int i) const { return i ? mv_.np_col2 : mv_.np_col1; }
     Rect move_np_src() const { return mv_.np_src; }
+    Rect move_np_pane_src() const { return mv_.np_pane_src; }
+    Rect move_np_reach() const { return mv_.np_reach; }
+    Rect move_np_peek_cut(int i) const { return mv_.np_peek_cut[i]; }
     Rect move_np_peek() const { return mv_.np_peek_r; }
     Rect move_np_music() const { return mv_.np_music; }
     int move_np_peek_eye() const { return mv_.np_peek_eye; }
@@ -3925,7 +3928,9 @@ private:
         int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,
             np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0, np_qp_hinge = 0, np_qp_d = 1, np_qp_eye = 0,
             np_qp_cx = 0, np_peek_hinge = 0, np_peek_d = 1, np_peek_eye = 0;
-        Rect np_pane, np_col1, np_col2, np_src, np_peek_r, np_music, np_ring, np_ticks, np_status;
+        Rect np_pane, np_col1, np_col2, np_src, np_pane_src, np_peek_r, np_music, np_ring, np_ticks, np_status,
+            np_reach;
+        Rect np_peek_cut[2];
         Rect np_part[NowPlaying::kParts];
         bool np_mask_owed = false, np_ring_owed = false, np_strips_owed = false, np_pct = false, np_art = false;
         bool np_glyph_due = false, np_glyph_home = false, np_strips_glyph = false;

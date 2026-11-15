@@ -4459,7 +4459,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                             }
                         }});
         end = 2650 + num(1, 0);
-    } else if (kind == "qpknob") {
+    } else if (kind == "qpknob" || kind == "qpknob2") {
+        bool right = kind == "qpknob2";
         seed("full");
         if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
@@ -4468,12 +4469,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                             }});
         std_tap(1000, peek_x, peek_y);
         auto want = std::make_shared<int>(-1);
-        acts.push_back({1700, [&app, &player, want](int) {
+        acts.push_back({1700, [&app, &player, want, right](int) {
                             Quickplay& qp = app.quickplay();
                             for (int i = 0; i < qp.count() && *want < 0; i++) {
                                 const QpTile* q = qp.tile(i);
                                 if (q && q->section == 2 && !q->svc &&
-                                    !(q->kind == Kind::Song && q->index == player.track()))
+                                    !(q->kind == Kind::Song && q->index == player.track()) &&
+                                    (!right || qp.tile_rect(i, qp.offset()).x1 >= qp.panel().x1 - 2))
                                     *want = i;
                             }
                         }});
@@ -8788,7 +8790,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, npopen:MS[:home|hub|back], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
-                        "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, "
+                        "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "

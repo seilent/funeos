@@ -30236,11 +30236,24 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.np_peek_hinge = x1 + whole(tok::motion_t8PeekHinge);
     m.np_peek_d = std::max(1, whole(tok::motion_t8PeekD));
     m.np_pane = qp_.panel();
+    m.np_pane_src = m.np_src;
+    m.np_reach = m.np_peek_cut[0] = m.np_peek_cut[1] = Rect{};
     if (m.np_form == NpForm::Front) {
         if (t8)
             qp_.hold_scroll();
         Rect r = menu_sprite_.r;
         m.np_peek_r = {std::max({r.x0, m.np_pane.x1, m.np_src.x1}), r.y0, r.x1, r.y1};
+        if (m.np_src.x1 > m.np_pane.x1) {
+            Rect band{m.np_pane.x1, 0, m.np_src.x1, kPortraitH};
+            Rect g = qp_.key_focus() && qp_.focus() >= 0 ? qp_.tile_rect(qp_.focus(), qp_.offset()).grow(reach)
+                                                          : Rect{};
+            m.np_reach = g.empty() || g.x1 <= band.x0 ? Rect{} : band.intersect(Rect{band.x0, g.y0, band.x1, g.y1});
+            int y0 = m.np_reach.empty() ? r.y1 : std::clamp(m.np_reach.y0, r.y0, r.y1),
+                y1 = m.np_reach.empty() ? r.y1 : std::clamp(m.np_reach.y1, r.y0, r.y1);
+            m.np_peek_cut[0] = band.intersect(Rect{band.x0, r.y0, band.x1, y0});
+            m.np_peek_cut[1] = band.intersect(Rect{band.x0, y1, band.x1, r.y1});
+            m.np_pane_src.x1 = m.np_pane.x1;
+        }
         m.np_peek_eye = (r.y0 + r.y1) / 2;
         if (!items_.empty()) {
             double pm[9];
@@ -31027,6 +31040,8 @@ bool App::np_ops(Frame& f, int64_t at)
             xf.eye = t8 ? m.np_peek_eye : (m.np_peek_r.y0 + m.np_peek_r.y1) / 2;
         }
         quad(layer, kMoveNpPeek, m.np_peek_r, xf, v.at(Part::NpPeek, Prop::A, at), true);
+        for (int i = 0; i < 2; i++)
+            quad(layer, kMoveNpPeek, m.np_peek_cut[i], xf, v.at(Part::NpPeek, Prop::A, at), true);
     };
     Xform plane;
     plane.d = m.np_d;
@@ -31040,8 +31055,8 @@ bool App::np_ops(Frame& f, int64_t at)
         Xform in = np_under_xf(at);
         if (m.np_form == NpForm::Front) {
             peek(pane_id(true));
-            quad(pane_id(true), kMoveNpPane, m.np_src, in,
-                 v.at(Part::NpUnder, Prop::A, at), true);
+            quad(pane_id(true), kMoveNpPane, m.np_pane_src, in, v.at(Part::NpUnder, Prop::A, at), true);
+            quad(pane_id(true), kMoveNpPane, m.np_reach, in, v.at(Part::NpUnder, Prop::A, at), true);
         } else if (m.to_home) {
             quad(pane_id(true), kMoveNpPane, kScreen, in, v.at(Part::NpUnder, Prop::A, at), true);
         } else {
@@ -31061,7 +31076,7 @@ bool App::np_ops(Frame& f, int64_t at)
             }
             return;
         }
-        Rect src = front ? m.np_src : kScreen;
+        Rect src = front ? m.np_pane_src : kScreen;
         Xform xf = np_cam(Part::NpLeave, m.np_paned, at);
         int n0 = f.n;
         if (xf.front())
@@ -31076,6 +31091,8 @@ bool App::np_ops(Frame& f, int64_t at)
                 met = !op_bounds(f.ops[j]).intersect(lb).empty();
             o.copy = !met;
         }
+        if (front && xf.front())
+            quad(pane_id(false), kMoveNpPane, m.np_reach, xf, v.at(Part::NpLeave, Prop::A, at), true);
         if (front)
             peek(pane_id(false));
     };

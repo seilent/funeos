@@ -3074,7 +3074,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         shot_hist.service = shot_fx.id;
         shot_art.dir = env("FUNEOS_SHOT_PICTURES", "");
         shot_art.art = &art;
-        shot_art.pictures = sf.size() > 2 && (sf[2] == "npphoto" || sf[2] == "artsheet");
+        shot_art.pictures = sf.size() > 2 && (sf[2] == "npphoto" || sf[2] == "artsheet" || sf[2] == "keysheet");
         app.set_svc_art(&shot_art);
         app.set_svc_history(&shot_hist);
     }
@@ -4140,7 +4140,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({at, [&app](int t) { app.svc_page().search("lanterns", t); }});
             at += 800;
         }
-        bool photo = how == "npphoto" || how == "artsheet";
+        bool photo = how == "npphoto" || how == "artsheet" || how == "keysheet";
         if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics" || heart || photo) {
             key(at, Ev::KnobSelect);
             acts.push_back({at + 300, [&player, &broken, how, kind, name = shot_fx.name](int) {
@@ -4169,9 +4169,18 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 at += 1000;
             }
 #ifndef FD_ALSA
-            if (how == "lyrics")
+            if (how == "lyrics" || how == "keysheet")
                 acts.push_back({at, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
 #endif
+            if (how == "keysheet") {
+                at += 1000;
+                key(at, Ev::PlayHold);
+                acts.push_back({at + 600, [&app](int t) {
+                                    for (size_t i = 1; i < app.sheet_verbs().size(); i++)
+                                        app.event({Ev::KnobCw, t}, t);
+                                }});
+                at += 1200;
+            }
             if (how == "artsheet") {
                 at += 1000;
                 std_ev(at, Ev::TouchDown, fx_int(200), fx_int(150));

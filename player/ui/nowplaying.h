@@ -600,6 +600,8 @@ public:
     void shuffle_key(int64_t now);
     void repeat_key(int64_t now);
     const char* repeat_word() const;
+    const char* shuffle_word() const;
+    const char* fav_verb() const;
     void touched(int64_t now);
     void unidle(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
@@ -870,6 +872,7 @@ private:
     {
         return svc_heart_ && svc_path_ && !svc_path_->empty() && shown_.path == *svc_path_ ? *svc_heart_ : -1;
     }
+    bool heart_on() const { return remote_track(shown_.track) ? svc_heart() == 1 : favs_ && favs_->has(shown_.track); }
     bool heart_shown() const
     {
         return variant_ || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));

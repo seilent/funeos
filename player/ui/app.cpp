@@ -16461,12 +16461,17 @@ void App::open_np_keys(int64_t now)
     sheet_.title = local                                       ? lib->str(lib->track(track).title)
                    : np_.variant() || np_.shown_title().empty() ? "now playing"
                                                                 : np_.shown_title();
-    sheet_verbs_ = {std::string("repeat ") + np_.repeat_word(), "queue"};
-    if (local)
-        sheet_verbs_.push_back("info");
-    sheet_verbs_.insert(sheet_verbs_.end(), art.begin(), art.end());
-    if (lyrics_sheet_can())
-        sheet_verbs_.push_back("lyrics offset");
+    sheet_verbs_ = {std::string("repeat ") + np_.repeat_word(), std::string("shuffle ") + np_.shuffle_word()};
+    if (!np_.variant()) {
+        if (const char* fav = np_.fav_verb())
+            sheet_verbs_.push_back(fav);
+        sheet_verbs_.push_back("queue");
+        if (local)
+            sheet_verbs_.push_back("info");
+        sheet_verbs_.insert(sheet_verbs_.end(), art.begin(), art.end());
+        if (lyrics_sheet_can())
+            sheet_verbs_.push_back("lyrics offset");
+    }
     np_.cancel_touch();
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
     begin_overlay(Over::Sheet, now);
@@ -16476,6 +16481,16 @@ void App::np_key_verb(const std::string& verb, int64_t now)
 {
     if (verb.rfind("repeat ", 0) == 0) {
         np_.repeat_key(now);
+        close_overlay(now);
+        return;
+    }
+    if (verb.rfind("shuffle ", 0) == 0) {
+        np_.shuffle_key(now);
+        close_overlay(now);
+        return;
+    }
+    if (verb == "add to favorites" || verb == "remove from favorites") {
+        toggle_favorite(now);
         close_overlay(now);
         return;
     }
@@ -17137,7 +17152,8 @@ bool App::guard_player_key(const Event& e, int64_t now)
         }
         return true;
     case Ev::PlayHold:
-        np_.repeat_key(now);
+        if (board::kKeyMap != board::KeyMap::Nav || board::kHosted)
+            np_.repeat_key(now);
         return true;
     case Ev::VolUp:
     case Ev::VolDown:

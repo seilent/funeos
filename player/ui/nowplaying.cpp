@@ -1410,10 +1410,9 @@ Rect NowPlaying::bar_rect() const
 
 void NowPlaying::ring_states(bool* on, const char** names) const
 {
-    int heart = svc_heart();
     on[0] = player_ && player_->shuffle();
     on[1] = player_ && player_->repeat() != fa::Repeat::Off;
-    on[2] = remote_track(shown_.track) ? heart == 1 : favs_ && favs_->has(shown_.track);
+    on[2] = heart_on();
     names[0] = "shuffle";
     names[1] = player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat";
     names[2] = "heart";
@@ -1901,7 +1900,7 @@ uint64_t NowPlaying::content_key(bool lines) const
     mix(mark_shown());
     for (bool on : {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off,
                     player_ && player_->repeat() == fa::Repeat::One,
-                    remote_track(shown_.track) ? svc_heart() == 1 : favs_ && favs_->has(shown_.track), heart_shown()})
+                    heart_on(), heart_shown()})
         mix(on);
     if (variant_ && phone_) {
         text(phone_->shuffle);
@@ -2415,6 +2414,20 @@ const char* NowPlaying::repeat_word() const
         return phone_->repeat == "off" ? "off" : phone_->repeat == "singletrack" ? "one" : "all";
     fa::Repeat r = player_ ? player_->repeat() : fa::Repeat::Off;
     return r == fa::Repeat::All ? "all" : r == fa::Repeat::One ? "one" : "off";
+}
+
+const char* NowPlaying::shuffle_word() const
+{
+    if (variant_ && phone_)
+        return phone_->shuffle == "off" ? "off" : "on";
+    return player_ && player_->shuffle() ? "on" : "off";
+}
+
+const char* NowPlaying::fav_verb() const
+{
+    if (variant_ || !heart_shown())
+        return nullptr;
+    return heart_on() ? "remove from favorites" : "add to favorites";
 }
 
 void NowPlaying::repeat_key(int64_t now)

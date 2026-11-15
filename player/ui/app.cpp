@@ -11010,6 +11010,27 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::Prev:
     case Ev::Next:
         return saver_skip(e, now);
+    case Ev::PrevHold:
+    case Ev::NextHold:
+    case Ev::RemoteRew:
+    case Ev::RemoteFf:
+        if (*board::kInputPad) {
+            hide_saver(now, Hide::Wake);
+            return e.kind == Ev::PrevHold || e.kind == Ev::NextHold;
+        }
+        if (!phone_key(e))
+            seek_hold(e, now);
+        return true;
+    case Ev::PrevHoldEnd:
+    case Ev::NextHoldEnd:
+    case Ev::RemoteRewEnd:
+    case Ev::RemoteFfEnd:
+        if ((seek_holds_ | phone_holds_) & hold_bit(e.kind)) {
+            end_hold(hold_bit(e.kind));
+            return true;
+        }
+        hide_saver(now, Hide::Wake);
+        return false;
     case Ev::PlayDouble:
         hide_saver(now, phase_ == Phase::Np ? Hide::Wake : Hide::Land);
         return phase_ == Phase::Np;
@@ -11020,12 +11041,6 @@ bool App::saver_event(const Event& e, int64_t now)
         return false;
     case Ev::Play:
     case Ev::PlayHold:
-    case Ev::PrevHoldEnd:
-    case Ev::NextHoldEnd:
-    case Ev::RemoteRew:
-    case Ev::RemoteFf:
-    case Ev::RemoteRewEnd:
-    case Ev::RemoteFfEnd:
         hide_saver(now, Hide::Wake);
         return false;
     default:
@@ -11354,7 +11369,7 @@ bool App::lock_event(const Event& e, int64_t now)
     bool hold_end = e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd || e.kind == Ev::RemoteRewEnd ||
                     e.kind == Ev::RemoteFfEnd;
     if (saver_event(e, now)) {
-        if (hb && !hold_end)
+        if (hb && !hold_end && !((seek_holds_ | phone_holds_) & hb))
             holds_ &= ~hb;
         return true;
     }
@@ -18256,6 +18271,13 @@ void App::handle(Event e, int64_t now)
             if (!in_stack(PageId::UsbDac))
                 transport(e, now);
             break;
+        case Ev::PrevHold:
+        case Ev::NextHold:
+        case Ev::RemoteRew:
+        case Ev::RemoteFf:
+            if (!in_stack(PageId::UsbDac))
+                seek_hold(e, now);
+            break;
         default:
             break;
         }
@@ -18287,7 +18309,7 @@ void App::handle(Event e, int64_t now)
         keys_held(now))
         return;
     if (saver_event(e, now)) {
-        if (hb && !hold_end)
+        if (hb && !hold_end && !((seek_holds_ | phone_holds_) & hb))
             holds_ &= ~hb;
         return;
     }

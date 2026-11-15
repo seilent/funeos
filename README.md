@@ -141,7 +141,7 @@ TempoTec V1 and Hidizs AP80:
 | Input | Action |
 |---|---|
 | Previous / next | Move focus. Previous or next track on now playing |
-| Previous / next hold | Keep moving focus. On now playing previous hold shuffles, next hold adds or removes the favorite |
+| Previous / next hold | Keep moving focus. On now playing previous hold shuffles, next hold adds or removes the favorite. With the screen off and under the saver they seek |
 | Play | Select. Play/pause on now playing |
 | Play double press | Back. Closes menus, lyrics mode and now playing, restores a value being adjusted. Shuffles the library on home with music focused |
 | Play hold | Menu for the focused row. Quickplay on home. On now playing a menu: repeat and shuffle (play steps them), add to or remove from favorites, queue, track info, the backdrop's block image and wrong artist, lyrics offset |
@@ -194,9 +194,9 @@ HiBy R1:
 | Input | Action |
 |---|---|
 | Previous (the previous icon key) | Previous track |
-| Previous hold | Seek back |
+| Previous hold | Seek back, also with the screen off and under the saver |
 | Next | Next track |
-| Next hold | Seek forward |
+| Next hold | Seek forward, also with the screen off and under the saver |
 | Volume up / down | Volume |
 | Power | Screen off and on |
 | Power hold 0.5 s on now playing | Lyrics mode on and off |
@@ -213,10 +213,10 @@ Sony NW-A105:
 | Input | Action |
 |---|---|
 | Previous | Previous track |
-| Previous hold | Seek back |
+| Previous hold | Seek back, also with the screen off and under the saver |
 | Play | Play/pause |
 | Next | Next track |
-| Next hold | Seek forward |
+| Next hold | Seek forward, also with the screen off and under the saver |
 | Volume up / down | Volume |
 | Power | Screen off and on |
 | Power hold 0.5 s on now playing | Lyrics mode on and off |

@@ -820,6 +820,10 @@ std::string Saver::time_text() const
 void Saver::lay(Lane& l)
 {
     const Spec& sp = *l.spec;
+    int copy = l.brk_copy;
+    int64_t edge = l.brk_edge, start = l.brk_start;
+    l.brk_copy = l.brk_keep = 0;
+    l.brk_edge = l.brk_start = 0;
     l.time.clear();
     l.period = l.count = 0;
     l.half = l.two = false;
@@ -848,13 +852,16 @@ void Saver::lay(Lane& l)
             l.half = l.two && sp.pieces % 2;
         }
     }
-    if (tm.empty())
+    if (tm.empty()) {
+        carry_break(l, copy, edge, start);
         return;
+    }
     l.time = tm;
     Text next;
     compose(l, format_time((pos_() / 1000 + 1) * 1000), next);
     l.ahead_cut = next.cut;
     l.ahead = std::move(next.g);
+    carry_break(l, copy, edge, start);
 }
 
 void Saver::reshape(Lane& l, int part)
@@ -2081,6 +2088,33 @@ int64_t Saver::break_edge(const Lane& l, int copy, int keep) const
 
 int64_t Saver::brk_add(const Lane& l) const { return l.brk_copy ? l.brk_start - (int64_t)l.brk_copy * l.period : 0; }
 
+void Saver::carry_break(Lane& l, int copy, int64_t edge, int64_t start)
+{
+    int n = (int)l.t.g.size();
+    if (copy < 1 || l.skip || l.spec->src == Src::Art || !l.period || l.count || !n)
+        return;
+    bool fwd = l.spec->speed >= 0;
+    std::string s[2] = {src_text(l, 0, l.time), src_text(l, 1, l.time)};
+    int64_t off = (fwd ? -1 : 1) * lane_copy_off(l, copy - 1), e = fwd ? INT64_MAX : INT64_MIN;
+    int keep = 0;
+    bool letter = false;
+    for (int k = 1; k <= n; k++) {
+        int at = fwd ? n - k : k - 1;
+        const G& g = l.t.g[(size_t)at];
+        if (!g.box.empty())
+            e = fwd ? std::min<int64_t>(e, g.ox + g.box.x0 + off) : std::max<int64_t>(e, g.ox + g.box.x1 + off);
+        if (fwd ? e < edge : e > edge)
+            break;
+        letter = letter || letter_cp(cp_at(s[at >= l.t.cut], g.byte));
+        if (k == n || (letter && !g.box.empty() && boundary(l, l.t.g, l.t.cut, fwd ? n - k : k, true)))
+            keep = k;
+    }
+    l.brk_copy = copy;
+    l.brk_keep = keep;
+    l.brk_edge = edge;
+    l.brk_start = start;
+}
+
 Saver::Break Saver::lane_break(int i) const
 {
     if (!has(i))
@@ -2440,6 +2474,10 @@ void Saver::schedule(int64_t from)
     for (Lane& l : lanes_) {
         l.hold_region = l.hold_glyph = l.contact = -1;
         l.capped = l.unfit = false;
+        if (l.t0 > from) {
+            l.brk_copy = l.brk_keep = 0;
+            l.brk_edge = l.brk_start = 0;
+        }
     }
     std::vector<std::vector<Need>> need(n);
     std::vector<int64_t> wa(n), wb(n);
@@ -2695,10 +2733,13 @@ void Saver::step(int64_t now)
         }
         if (!tm.empty() && tm != l.time) {
             int period = l.period, count = l.count;
+            int copy = l.brk_copy;
+            int64_t edge = l.brk_edge, start = l.brk_start;
             lay(l);
             if (period && l.period) {
                 l.period = std::max(l.period, period);
                 l.count = count;
+                carry_break(l, copy, edge, start);
             }
             time_lays_++;
         }

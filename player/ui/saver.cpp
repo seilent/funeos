@@ -3340,6 +3340,22 @@ void Saver::quads_of(const Lane& l, int64_t now, std::vector<Quad>& out) const
     }
 }
 
+uint32_t Saver::lane_glyph_cp(int i, int g) const
+{
+    if (g < 0 || g >= lane_glyphs(i))
+        return 0;
+    const Lane& l = lanes_[(size_t)i];
+    return cp_at(src_text(l, g >= l.t.cut ? 1 : 0, l.time), l.t.g[(size_t)g].byte);
+}
+
+Rect Saver::lane_glyph_box(int i, int g) const
+{
+    if (g < 0 || g >= lane_glyphs(i))
+        return {};
+    const G& x = lanes_[(size_t)i].t.g[(size_t)g];
+    return x.box.empty() ? Rect{} : Rect{x.ox + x.box.x0, x.oy + x.box.y0, x.ox + x.box.x1, x.oy + x.box.y1};
+}
+
 void Saver::glyph_quads(int i, int64_t now, std::vector<Quad>& out) const
 {
     out.clear();

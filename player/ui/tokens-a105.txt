@@ -1399,6 +1399,7 @@ saverTouch 3.6 u
 saverE4Touch 13.3 u
 saverTileTouch 3.6 u
 saverInkCap 30.2 u
+saverF2FootGlyph ] glyph
 saverPackGap 0.33 u
 saverF1Trail -1181.7 u
 saverF2Trail 920.5 u

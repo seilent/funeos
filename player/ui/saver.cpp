@@ -2054,6 +2054,25 @@ void Saver::spans_of(int y, const Need& nd, std::vector<Seg>& ys, std::vector<Se
     occupy(K, nd.rk0, nd.rk1, nd.rkv0, nd.rkv1, ks);
 }
 
+bool Saver::lane_spans(int y, int k, std::vector<std::pair<int64_t, int64_t>>& ys,
+                       std::vector<std::pair<int64_t, int64_t>>& ks) const
+{
+    ys.clear();
+    ks.clear();
+    Need nd;
+    nd.k = k;
+    nd.kind = kP2;
+    if (!has(y) || !has(k) || !region(lanes_[(size_t)y], lanes_[(size_t)k], nd))
+        return false;
+    std::vector<Seg> a, b;
+    spans_of(y, nd, a, b);
+    for (const Seg& s : a)
+        ys.push_back({s.a - scene_at_, s.b - scene_at_});
+    for (const Seg& s : b)
+        ks.push_back({s.a - scene_at_, s.b - scene_at_});
+    return true;
+}
+
 int64_t Saver::lane_copy_off(const Lane& l, int c) const { return (int64_t)c * l.period; }
 
 void Saver::lane_copy_glyphs(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const
@@ -2215,16 +2234,22 @@ bool Saver::touches_ok(int y, const Need& nd, Probe* pr) const
                 }
             if (shared && pr && pr->at0 && (pr->contact < 0 || t - scene_at_ < pr->contact))
                 pr->contact = t - scene_at_;
+            if (shared && pr && pr->at0 && nd.kind == kP2)
+                pr->thick = std::max(pr->thick, thick);
             if (nd.kind == kP1 && (shared || dist < gap))
                 return false;
             if (nd.kind == kP3Tile && shared)
                 return false;
             if (nd.kind == kP1 || nd.kind == kP3Tile)
                 continue;
-            if (shared && thick > touch - 1)
+            if (shared && thick > (tile ? touch : touch - 1))
                 return false;
             run = shared ? run + kGridMs : 0;
             total += shared ? kGridMs : 0;
+            if (pr && pr->at0 && nd.kind == kP2) {
+                pr->run = std::max(pr->run, run);
+                pr->total = std::max(pr->total, total);
+            }
             if (run > most || total > budget)
                 return false;
         }
@@ -2294,6 +2319,27 @@ Saver::Blocker Saver::blame(int y, const std::vector<Need>& v, int64_t by)
     return r;
 }
 
+int Saver::pick_cut(const Lane& K, const std::vector<G>& full, int fcut, int most, int least) const
+{
+    int n = (int)full.size();
+    bool fwd = K.spec->speed >= 0;
+    int pick = 0;
+    for (int word = 1; word >= least && !pick; word--)
+        for (int k = std::min(most, n - 1); k >= 1 && !pick; k--)
+            if (boundary(K, full, fcut, fwd ? n - k : k, word) && kept_letter(K, fwd ? n - k : 0, fwd ? n : k))
+                pick = k;
+    while (pick > 0 && full[(size_t)(fwd ? n - pick : pick - 1)].box.empty())
+        pick--;
+    if (pick && !kept_letter(K, fwd ? n - pick : 0, fwd ? n : pick))
+        pick = 0;
+    return pick;
+}
+
+int Saver::lane_pick_cut(int i, int most, int least) const
+{
+    return has(i) ? pick_cut(lanes_[(size_t)i], lanes_[(size_t)i].t.g, lanes_[(size_t)i].t.cut, most, least) : 0;
+}
+
 int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least)
 {
     Lane& Y = lanes_[(size_t)y];
@@ -2308,16 +2354,7 @@ int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64
     Span base[2] = {K.span[0], K.span[1]};
     bool fwd = K.spec->speed >= 0;
     auto keep = [&](int k) { keep_glyphs(K, full, fcut, base, fwd ? n - k : 0, fwd ? n : k); };
-    auto choose = [&](int most, int least) {
-        int pick = 0;
-        for (int word = 1; word >= least && !pick; word--)
-            for (int k = std::min(most, n - 1); k >= 1 && !pick; k--)
-                if (boundary(K, full, fcut, fwd ? n - k : k, word))
-                    pick = k;
-        while (pick > 0 && full[(size_t)(fwd ? n - pick : pick - 1)].box.empty())
-            pick--;
-        return pick;
-    };
+    auto choose = [&](int most, int least) { return pick_cut(K, full, fcut, most, least); };
     int pick = choose(Y.block.keep, least);
     int64_t chose = -1;
     bool fell = false;
@@ -2424,6 +2461,9 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         d = g == kNever ? d : g;
         L.hold_glyph = d;
         L.contact = pr.contact;
+        L.p2thick = pr.thick;
+        L.p2run = pr.run;
+        L.p2total = pr.total;
     }
     if (d == kNever)
         d = settle(y, v, cap, true);
@@ -2479,6 +2519,8 @@ void Saver::schedule(int64_t from)
     glyph_steps_ = 0;
     for (Lane& l : lanes_) {
         l.hold_region = l.hold_glyph = l.contact = -1;
+        l.p2thick = 0;
+        l.p2run = l.p2total = 0;
         l.capped = l.unfit = false;
         if (l.t0 > from) {
             l.brk_copy = l.brk_keep = 0;

@@ -212,6 +212,8 @@ public:
     bool lane_cjk(int i) const;
     TextStyle lane_style(int i) const { return has(i) ? lanes_[(size_t)i].t.st : TextStyle{}; }
     void copy_range(int i, int64_t now, int& c0, int& c1) const;
+    bool lane_spans(int y, int k, std::vector<std::pair<int64_t, int64_t>>& ys,
+                    std::vector<std::pair<int64_t, int64_t>>& ks) const;
     int copy_glyphs(int i, int c, int& g0, int& g1) const;
     void glyph_quads(int i, int64_t now, std::vector<Quad>& out) const;
     Blocker lane_blocker(int i) const { return has(i) ? lanes_[(size_t)i].block : Blocker{}; }
@@ -227,6 +229,8 @@ public:
     int cut_glyphs(int i) const { return has(i) ? lanes_[(size_t)i].kept : -1; }
     Break lane_break(int i) const;
     static bool kept_cp(uint32_t c);
+    int lane_pick_cut(int i, int most, int least) const;
+    bool lane_kept_letter(int i, int g0, int g1) const { return has(i) && kept_letter(lanes_[(size_t)i], g0, g1); }
     int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(lanes_[(size_t)i], c) : 0; }
     bool try_break(int i, int copy, int keep, int add);
     void undo_break(int i);
@@ -235,6 +239,9 @@ public:
     int64_t hold_region(int i) const { return has(i) ? lanes_[(size_t)i].hold_region : -1; }
     int64_t hold_glyph(int i) const { return has(i) ? lanes_[(size_t)i].hold_glyph : -1; }
     int64_t hold_contact(int i) const { return has(i) ? lanes_[(size_t)i].contact : -1; }
+    double hold_p2_thick(int i) const { return has(i) ? lanes_[(size_t)i].p2thick : 0; }
+    int64_t hold_p2_run(int i) const { return has(i) ? lanes_[(size_t)i].p2run : 0; }
+    int64_t hold_p2_total(int i) const { return has(i) ? lanes_[(size_t)i].p2total : 0; }
     bool hold_capped(int i) const { return has(i) && lanes_[(size_t)i].capped; }
     bool lane_unfit(int i) const { return has(i) && lanes_[(size_t)i].unfit; }
     int64_t lane_bound(int i) const { return has(i) ? bound(lanes_[(size_t)i]) : -1; }
@@ -330,7 +337,8 @@ private:
         double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
     };
     struct Probe {
-        int64_t contact = -1;
+        int64_t contact = -1, run = 0, total = 0;
+        double thick = 0;
         int steps = 0, left = 0;
         bool at0 = false, capped = false;
     };
@@ -389,7 +397,8 @@ private:
         int ahead_cut = 0, kept = -1, grow = 0;
         int64_t cut_by = -1;
         bool cut_fell = false;
-        int64_t hold_region = -1, hold_glyph = -1, contact = -1;
+        int64_t hold_region = -1, hold_glyph = -1, contact = -1, p2run = 0, p2total = 0;
+        double p2thick = 0;
         bool capped = false, unfit = false;
         Span span[2];
         Blocker block;
@@ -440,6 +449,7 @@ private:
     void lane_copy_glyphs(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
     void lane_copy_range(const Lane& l, int64_t t, int& c0, int& c1) const;
     bool kept_letter(const Lane& l, int g0, int g1) const;
+    int pick_cut(const Lane& K, const std::vector<G>& full, int fcut, int most, int least) const;
     int64_t break_edge(const Lane& l, int copy, int keep) const;
     int64_t brk_add(const Lane& l) const;
     void carry_break(Lane& l, int copy, int64_t edge, int64_t start);

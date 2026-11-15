@@ -197,6 +197,10 @@ private:
                 continue;
             if (fmt_.channels && aac_->info().channels != fmt_.channels)
                 return false;
+            if (fmt_.rate && aac_->info().rate != fmt_.rate) {
+                err_ = "aac rate changed";
+                return false;
+            }
             pend_ = pcm_.data();
             pend_frames_ = frames;
             pend_pos_ = 0;

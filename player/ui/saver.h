@@ -226,6 +226,7 @@ public:
     int glyph_steps() const { return glyph_steps_; }
     int cut_glyphs(int i) const { return has(i) ? lanes_[(size_t)i].kept : -1; }
     Break lane_break(int i) const;
+    int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(lanes_[(size_t)i], c) : 0; }
     bool try_break(int i, int copy, int keep, int add);
     void undo_break(int i);
     int64_t cut_by(int i) const { return has(i) ? lanes_[(size_t)i].cut_by : -1; }
@@ -390,8 +391,8 @@ private:
         Blocker block;
         Verse w[2];
         bool pieced = false;
-        int brk_copy = 0, brk_keep = 0, brk_add = 0;
-        int64_t brk_edge = 0;
+        int brk_copy = 0, brk_keep = 0;
+        int64_t brk_edge = 0, brk_start = 0;
         bool redone = false;
     };
     void lay(Lane& l);
@@ -436,7 +437,8 @@ private:
     void lane_copy_range(const Lane& l, int64_t t, int& c0, int& c1) const;
     bool kept_letter(const Lane& l, int g0, int g1) const;
     int64_t break_edge(const Lane& l, int copy, int keep) const;
-    void carry_break(Lane& l, Break b, int64_t edge);
+    int64_t brk_add(const Lane& l) const;
+    void carry_break(Lane& l, int copy, int64_t edge, int64_t start);
     void window(const Lane& l, int64_t& a, int64_t& b) const;
     void ref_window(const Lane& l, int64_t& a, int64_t& b) const;
     int band_foot(const Lane& u, const Lane& d) const;

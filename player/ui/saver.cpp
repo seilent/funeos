@@ -130,9 +130,12 @@ bool mark_cp(uint32_t c)
 
 bool letter_cp(uint32_t c)
 {
+    bool latin1 = c >= 0xA1 && c <= 0xBF && c != 0xAA && c != 0xB5 && c != 0xBA && c != 0xB9 && c != 0xB2 &&
+                  c != 0xB3 && c != 0xBC && c != 0xBD && c != 0xBE;
     return c && !blank_cp(c) && !mark_cp(c) && !(c >= 0x21 && c <= 0x2F) && !(c >= 0x3A && c <= 0x40) &&
-           !(c >= 0x5B && c <= 0x60) && !(c >= 0x7B && c <= 0x7E) && !(c >= 0x2000 && c <= 0x206F) &&
-           !(c >= 0x3000 && c <= 0x303F) && c != 0x30FB && !(c >= 0xFF01 && c <= 0xFF0F) &&
+           !(c >= 0x5B && c <= 0x60) && !(c >= 0x7B && c <= 0x7E) && !latin1 && c != 0xD7 && c != 0xF7 &&
+           !(c >= 0x2000 && c <= 0x206F) && !(c >= 0x3000 && c <= 0x303F) && c != 0x30FB &&
+           !(c >= 0xFE10 && c <= 0xFE19) && !(c >= 0xFE30 && c <= 0xFE6F) && !(c >= 0xFF01 && c <= 0xFF0F) &&
            !(c >= 0xFF1A && c <= 0xFF20) && !(c >= 0xFF3B && c <= 0xFF40) && !(c >= 0xFF5B && c <= 0xFF65);
 }
 
@@ -2076,12 +2079,14 @@ int64_t Saver::break_edge(const Lane& l, int copy, int keep) const
     return e;
 }
 
+int64_t Saver::brk_add(const Lane& l) const { return l.brk_copy ? l.brk_start - (int64_t)l.brk_copy * l.period : 0; }
+
 Saver::Break Saver::lane_break(int i) const
 {
     if (!has(i))
         return Break{};
     const Lane& l = lanes_[(size_t)i];
-    return Break{l.brk_copy, l.brk_keep, l.brk_add};
+    return Break{l.brk_copy, l.brk_keep, (int)brk_add(l)};
 }
 
 bool Saver::try_break(int i, int copy, int keep, int add)
@@ -2107,8 +2112,8 @@ bool Saver::try_break(int i, int copy, int keep, int add)
     }
     l.brk_copy = copy;
     l.brk_keep = keep;
-    l.brk_add = add;
     l.brk_edge = break_edge(l, copy, keep);
+    l.brk_start = (int64_t)copy * l.period + add;
     return true;
 }
 
@@ -2117,8 +2122,8 @@ void Saver::undo_break(int i)
     if (!has(i))
         return;
     Lane& l = lanes_[(size_t)i];
-    l.brk_copy = l.brk_keep = l.brk_add = 0;
-    l.brk_edge = 0;
+    l.brk_copy = l.brk_keep = 0;
+    l.brk_edge = l.brk_start = 0;
 }
 
 bool Saver::touches_ok(int y, const Need& nd, Probe* pr) const

@@ -306,7 +306,7 @@ bool frame_glow_build(int w, int h, Coverage& out);
 void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256 = 256);
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z, fx frame = 0, fx ring_a = kOne);
 
-enum class PlayState { None, Playing, Paused };
+enum class PlayState { None, Playing, Paused, SeekForward, SeekBack };
 struct StatusBox {
     fx top, height, right, gap, left, battery_w, battery_h, text, battery_nub = 0, battery_nub_h = 0;
 };

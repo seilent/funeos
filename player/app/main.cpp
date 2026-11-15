@@ -6838,13 +6838,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         std::string how = f.size() > 2 ? f[2] : "";
         if (how == "card")
             acts.push_back({at - 10, [&favs](int) { favs.reload(); }});
-        if (how == "tap")
-            std_tap(at, np_lay().ring_x[2], np_lay().ring_y);
-        else
-            key(at, Ev::NextHold);
+        std_tap(at, tok::npRingX2, tok::npRingY);
         if (how == "off") {
             at += 4000;
-            key(at, Ev::NextHold);
+            std_tap(at, tok::npRingX2, tok::npRingY);
         }
         end = at + num(1, 500);
     } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {

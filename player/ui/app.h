@@ -61,6 +61,7 @@
 #include "pulldown.h"
 #include "marks.h"
 #include "player.h"
+#include "seekramp.h"
 #include "prefs.h"
 #include "quickplay.h"
 #include "rowdesc.h"
@@ -641,9 +642,10 @@ public:
     bool bt_scope() const;
     bool receiver_hold() const;
     bool phone_track() const;
+    bool hold_phone() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
-    int seek_dir() const { return seek_dir_; }
+    int seek_dir() const { return key_seek_.dir; }
     EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
@@ -2270,6 +2272,10 @@ private:
     void long_press(int64_t now);
     void seek_tick(int64_t now);
     void seek_hold(const Event& e, int64_t now);
+    void seek_follow(int64_t now);
+    void seek_edge(const PlayEdge& e);
+    void seek_end(bool final);
+    int64_t seek_wake() const;
     bool pressed_item() const;
     void take_touch(bool np = true);
     void motion_begin(int64_t now, bool np = true);
@@ -2380,7 +2386,7 @@ private:
     void open_np_keys(int64_t now);
     void np_key_verb(const std::string& verb, int64_t now);
     bool lyrics_sheet_can() const;
-    void end_hold(int hb);
+    void end_hold(int hb, int64_t now);
     void knob_back(int64_t now);
     enum class Adj : uint8_t { None, Balance, Eq, Field };
     void adjust_check(int64_t now);
@@ -3547,7 +3553,7 @@ private:
     bool powered_was_ = false, host_powered_ = false;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
-    int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
+    int holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;
     struct Wake {
         int64_t t0 = -1, zoom_at = -1, light_at = -1, out_at = -1;
@@ -4701,11 +4707,15 @@ private:
     PageId guard_page_ = PageId::Bt;
     GuardGo guard_go_ = GuardGo::Leave;
     PageId guard_pass_ = PageId::Hub;
-    int seek_dir_ = 0;
-    uint32_t seek_track_ = kNone;
-    int64_t seek_pos_ = 0, seek_next_ = -1;
-    uint32_t pad_seek_track_ = kNone;
-    int64_t pad_seek_pos_ = 0;
+    enum class SeekEdge : uint8_t { None, Landed, End };
+    SeekRamp ramp_;
+    KeySeek key_seek_;
+    SeekEdge seek_edge_ = SeekEdge::None;
+    Skip seek_skip_ = Skip::Refused;
+    bool seek_open_ = false;
+    uint32_t seek_track_ = kNone, seek_key_ = 0, seek_own_ = 0;
+    int64_t seek_followed_ = -1, seek_follow_at_ = -1, seek_caught_at_ = -1, seek_ask_at_ = -1, seek_landed_ms_ = -1, seek_open_ms_ = -1;
+    int seek_follows_ = 0, seek_runins_ = 0;
     std::vector<uint64_t> link_served_;
     uint32_t link_served_rev_ = 0;
     std::shared_ptr<const App*> self_ = std::make_shared<const App*>(this);

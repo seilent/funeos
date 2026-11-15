@@ -529,7 +529,7 @@ void App::start(int64_t now)
     np_.set_fold_room([this] { return cover_room(now_, "keep", 0, kFoldKeepKb, nullptr, false); });
     np_.set_bluetooth(&bt_glyph_);
     np_.set_wifi(&wifi_glyph_);
-    np_.set_key_seek(&seek_dir_);
+    np_.set_key_seek(&key_seek_);
     np_.set_clock(&status_clock_, &status_percent_, &status_volume_);
     np_.set_phone(&phone_view_, bt_present_ ? &tap_ : nullptr);
     np_.set_art(&art_);
@@ -4677,6 +4677,8 @@ void App::track_play()
     if (!player_)
         return;
     std::vector<PlayEdge> edges = player_->take_edges();
+    for (const PlayEdge& e : edges)
+        seek_edge(e);
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
     const TrackView* v = player_->remote().get(t);
@@ -9024,7 +9026,7 @@ const char* App::saver_block() const
         return "lock";
     if (holds_ != 0)
         return "hold";
-    if (seek_dir_ != 0)
+    if (ramp_.on())
         return "seek";
     if (finger_)
         return "finger";
@@ -9041,7 +9043,7 @@ bool App::np_return_armed() const
     return (home || page) && np_return_at_ <= last_input_ && np_target() && !in_stack(PageId::UsbDac) && !off_ &&
            !po_ && over_ == Over::None && !over_moving_ && !storage_ && !lock_shown_ && !kbd_.active() &&
            !boot_logo_shown() && !saver_.visible(now_) && !screen_hold(now_) && !usb_pending_ && !update_pending_ &&
-           bt_.window == BtWindow::None && holds_ == 0 && seek_dir_ == 0 && !finger_;
+           bt_.window == BtWindow::None && holds_ == 0 && !ramp_.on() && !finger_;
 }
 
 int64_t App::code_end(int64_t now) const
@@ -11025,8 +11027,8 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::NextHoldEnd:
     case Ev::RemoteRewEnd:
     case Ev::RemoteFfEnd:
-        if ((seek_holds_ | phone_holds_) & hold_bit(e.kind)) {
-            end_hold(hold_bit(e.kind));
+        if (seek_holds_ & hold_bit(e.kind)) {
+            end_hold(hold_bit(e.kind), now);
             return true;
         }
         hide_saver(now, Hide::Wake);
@@ -11369,7 +11371,7 @@ bool App::lock_event(const Event& e, int64_t now)
     bool hold_end = e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd || e.kind == Ev::RemoteRewEnd ||
                     e.kind == Ev::RemoteFfEnd;
     if (saver_event(e, now)) {
-        if (hb && !hold_end && !((seek_holds_ | phone_holds_) & hb))
+        if (hb && !hold_end && !(seek_holds_ & hb))
             holds_ &= ~hb;
         return true;
     }
@@ -11414,7 +11416,7 @@ bool App::lock_event(const Event& e, int64_t now)
     case Ev::NextHoldEnd:
     case Ev::RemoteRewEnd:
     case Ev::RemoteFfEnd:
-        end_hold(hb);
+        end_hold(hb, now);
         return true;
     case Ev::PowerTap:
         screen_off(now);
@@ -14317,7 +14319,12 @@ bool App::presses_rest(int64_t now) const
            svc_page_.presses_rest(now) && svc_artist_.presses_rest(now) && svc_album_.presses_rest(now);
 }
 
-int App::play_state() const { return !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2; }
+int App::play_state() const
+{
+    if (key_seek_.dir)
+        return key_seek_.dir > 0 ? 3 : 4;
+    return !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
+}
 
 void App::reset_presses()
 {
@@ -14437,36 +14444,163 @@ void App::select_edge(bool down, int64_t now)
 
 void App::seek_hold(const Event& e, int64_t now)
 {
-    if (!player_ || player_->empty() || dac_held() || !card_queue_ok())
+    if (hold_phone() || !player_ || player_->empty() || dac_held() || !card_queue_ok())
         return;
+    int dir = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
+    if (ramp_.on()) {
+        ramp_.join(dir, e.ms);
+    } else {
+        int64_t dur = player_->duration_ms();
+        if (dir > 0 && dur <= 0)
+            return;
+        ramp_.start(dir, e.ms, player_->position_ms(), dur);
+        seek_edge_ = SeekEdge::None;
+        seek_skip_ = Skip::Refused;
+        seek_open_ = false;
+        seek_track_ = player_->track();
+        seek_own_ = player_->key();
+        seek_followed_ = player_->position_ms();
+        seek_follow_at_ = seek_caught_at_ = seek_ask_at_ = seek_landed_ms_ = seek_open_ms_ = -1;
+        seek_follows_ = seek_runins_ = 0;
+    }
     seek_holds_ |= hold_bit(e.kind);
-    seek_dir_ = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
-    seek_track_ = player_->track();
-    seek_pos_ = player_->position_ms();
-    seek_next_ = e.ms;
+    key_seek_.dir = dir;
     seek_tick(now);
 }
 
 void App::seek_tick(int64_t now)
 {
-    if (seek_dir_ && (!player_ || player_->track() != seek_track_))
-        seek_dir_ = 0;
-    while (seek_dir_ && now >= seek_next_) {
-        int64_t from = seek_pos_, dur = player_->duration_ms();
-        if (seek_dir_ > 0 && dur <= 0) {
-            seek_dir_ = 0;
-            break;
-        }
-        int64_t to = std::max<int64_t>(0, from + seek_dir_ * ms(tok::seekTickStepMs));
-        if (seek_dir_ > 0 && dur > 0)
-            to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
-        if (to != from) {
-            player_->seek_ms(to);
-            np_.invalidate("seek_tick");
-        }
-        seek_pos_ = to;
-        seek_next_ += ms(tok::seekTickMs);
+    if (!ramp_.on())
+        return;
+    if (hold_phone() || !player_ || seek_edge_ == SeekEdge::End ||
+        (!ramp_.waiting() && player_->track() != seek_track_)) {
+        seek_end(false);
+        return;
     }
+    if (!(holds_ & seek_holds_) && seek_holds_ && !ramp_.released()) {
+        seek_holds_ = 0;
+        ramp_.release(now);
+    }
+    if (seek_open_ && !player_->position_held()) {
+        seek_open_ = false;
+        seek_landed_ms_ = now - seek_follow_at_;
+    }
+    if (ramp_.waiting()) {
+        if (seek_edge_ == SeekEdge::Landed) {
+            seek_edge_ = SeekEdge::None;
+            seek_open_ms_ = now - seek_ask_at_;
+            seek_track_ = player_->track();
+            seek_own_ = player_->key();
+            seek_followed_ = player_->position_ms();
+            if (player_->duration_ms() <= 0) {
+                seek_end(false);
+                return;
+            }
+            if (ramp_.land(now, player_->duration_ms())) {
+                seek_end(true);
+                return;
+            }
+        } else if (now >= ramp_.wait_end()) {
+            seek_end(false);
+            return;
+        } else {
+            return;
+        }
+    }
+    if (ramp_.final_due() >= 0) {
+        if (now >= ramp_.final_due()) {
+            ramp_.final_step();
+            seek_end(true);
+        }
+        return;
+    }
+    bool due = !off_ || seek_caught_at_ < 0 || now - seek_caught_at_ >= ms(tok::seekTickMs);
+    if (off_ && due)
+        seek_caught_at_ = now;
+    SeekRamp::Step st = due ? ramp_.step(now) : SeekRamp::Step::None;
+    if (st == SeekRamp::Step::RunIn) {
+        seek_runins_++;
+        if (!player_->has_next()) {
+            ramp_.hold_edge();
+        } else {
+            bool paused = !player_->playing();
+            seek_skip_ = player_->next();
+            if (seek_skip_ == Skip::Refused || paused) {
+                seek_end(false);
+                return;
+            }
+            seek_ask_at_ = now;
+            seek_key_ = player_->key();
+        }
+    }
+    if (key_seek_.pos != ramp_.target() || key_seek_.dur != ramp_.dur()) {
+        key_seek_.pos = ramp_.target();
+        key_seek_.dur = ramp_.dur();
+        np_.key_seek_moved();
+    }
+    seek_follow(now);
+}
+
+void App::seek_follow(int64_t now)
+{
+    if (ramp_.waiting() || remote_track(player_->track()) || ramp_.target() == seek_followed_ ||
+        (seek_follow_at_ >= 0 && now - seek_follow_at_ < ms(tok::seekTickMs)) || player_->position_held())
+        return;
+    player_->seek_ms(ramp_.target());
+    seek_followed_ = ramp_.target();
+    seek_follow_at_ = now;
+    seek_open_ = true;
+    seek_follows_++;
+}
+
+void App::seek_edge(const PlayEdge& e)
+{
+    if (!ramp_.on() || seek_edge_ == SeekEdge::End)
+        return;
+    if (e.kind == PlayEdge::Ended)
+        seek_edge_ = SeekEdge::End;
+    else if (e.kind == PlayEdge::Started && e.fresh && ramp_.waiting() && seek_ask_at_ >= 0)
+        seek_edge_ = seek_skip_ == Skip::Deferred || e.key == seek_key_ ? SeekEdge::Landed : SeekEdge::End;
+    else if (e.kind == PlayEdge::Started && e.fresh && (e.key != seek_own_ || ramp_.edge_held()))
+        seek_edge_ = SeekEdge::End;
+}
+
+void App::seek_end(bool final)
+{
+    if (final && player_ && ramp_.target() != seek_followed_) {
+        player_->seek_ms(ramp_.target());
+        seek_follows_++;
+    }
+    log_info("funeos: seek hold %d steps %d follows %d landed %lld runin %d open %lld\n", ramp_.dir(), ramp_.steps(),
+             seek_follows_, (long long)seek_landed_ms_, seek_runins_, (long long)seek_open_ms_);
+    ramp_.stop();
+    key_seek_ = KeySeek();
+    seek_edge_ = SeekEdge::None;
+    seek_open_ = false;
+    np_.key_seek_moved();
+}
+
+int64_t App::seek_wake() const
+{
+    if (!ramp_.on())
+        return -1;
+    int64_t at = -1;
+    auto take = [&](int64_t t) {
+        if (t >= 0 && (at < 0 || t < at))
+            at = t;
+    };
+    int64_t tick = ms(tok::seekTickMs);
+    take(ramp_.final_due());
+    take(ramp_.wait_end());
+    if (ramp_.step_due() >= 0)
+        take(off_ && seek_caught_at_ >= 0 ? std::max(ramp_.step_due(), seek_caught_at_ + tick) : ramp_.step_due());
+    if (!ramp_.waiting() && ramp_.final_due() < 0 && ramp_.target() != seek_followed_ && player_ &&
+        !remote_track(player_->track())) {
+        int64_t f = seek_follow_at_ < 0 ? now_ : seek_follow_at_ + tick;
+        int64_t poll = off_ ? std::max(now_, seek_caught_at_) + tick : now_ + ms(tok::seekRampMs);
+        take(seek_open_ || f <= now_ ? std::max(f, poll) : f);
+    }
+    return at;
 }
 
 void App::long_press(int64_t now)
@@ -16436,26 +16570,13 @@ void App::shuffle_library(int64_t now, bool open)
 
 bool App::np_hold(const Event& e, int64_t now)
 {
-    if (!(np_phase(phase_) || np_phase(shown_at(e.pressed()).phase)) || storage_ ||
-        (board::kKeyMap == board::KeyMap::Icons && e.kind != Ev::PlayHold))
+    if (e.kind != Ev::PlayHold || !(np_phase(phase_) || np_phase(shown_at(e.pressed()).phase)) || storage_)
         return false;
-    switch (e.kind) {
-    case Ev::PrevHold:
-        np_.shuffle_key(now);
-        return true;
-    case Ev::NextHold:
-        if (!np_.variant())
-            toggle_favorite(now);
-        return true;
-    case Ev::PlayHold:
-        if (board::kKeyMap == board::KeyMap::Nav && !board::kHosted)
-            open_np_keys(now);
-        else if (over_ == Over::None || over_ == Over::Volume)
-            np_.repeat_key(now);
-        return true;
-    default:
-        return false;
-    }
+    if (board::kKeyMap == board::KeyMap::Nav && !board::kHosted)
+        open_np_keys(now);
+    else if (over_ == Over::None || over_ == Over::Volume)
+        np_.repeat_key(now);
+    return true;
 }
 
 void App::open_np_keys(int64_t now)
@@ -16526,18 +16647,15 @@ void App::np_key_verb(const std::string& verb, int64_t now)
         open_lyrics_sheet(now);
 }
 
-void App::end_hold(int hb)
+void App::end_hold(int hb, int64_t now)
 {
     if (nav_rep_bit_ & hb)
         nav_rep_ = nav_rep_bit_ = 0;
-    if (phone_holds_ & hb)
-        bt_post(BtCommand::Player, "", "Play");
-    phone_holds_ &= ~hb;
     if (!(seek_holds_ & hb))
         return;
     seek_holds_ &= ~hb;
-    if (!seek_holds_)
-        seek_dir_ = 0;
+    if (!seek_holds_ && ramp_.on())
+        ramp_.release(now);
 }
 
 void App::overlay_back(int64_t now)
@@ -17074,7 +17192,7 @@ void App::guard_event(const Event& e, int64_t now)
     case Ev::NextHoldEnd:
     case Ev::RemoteRewEnd:
     case Ev::RemoteFfEnd:
-        end_hold(hold_bit(e.kind));
+        end_hold(hold_bit(e.kind), now);
         return;
     case Ev::VolUpHold:
     case Ev::VolDownHold:
@@ -17157,14 +17275,8 @@ bool App::guard_player_key(const Event& e, int64_t now)
         return true;
     case Ev::PrevHold:
     case Ev::NextHold:
-        if (board::kKeyMap == board::KeyMap::Icons) {
-            if (!phone_key(e))
-                seek_hold(e, now);
-        } else if (e.kind == Ev::PrevHold) {
-            np_.shuffle_key(now);
-        } else if (!np_.variant()) {
-            toggle_favorite(now);
-        }
+        if (!phone_key(e))
+            seek_hold(e, now);
         return true;
     case Ev::PlayHold:
         if (board::kKeyMap != board::KeyMap::Nav || board::kHosted)
@@ -17707,7 +17819,7 @@ void App::end_arrives(const Event& e, int64_t now)
         int hb = hold_bit(e.kind);
         if (holds_ & hb) {
             holds_ &= ~hb;
-            end_hold(hb);
+            end_hold(hb, now);
         }
         return;
     }
@@ -18113,6 +18225,8 @@ bool App::nav_event(Event& e, int64_t now)
         return true;
     }
     bool menu = over_ != Over::None && over_ != Over::Volume && over_ != Over::PullDown;
+    if (!menu && !storage_ && saver_.shown() && (e.kind == Ev::PrevHold || e.kind == Ev::NextHold))
+        return false;
     bool acts = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::Play || e.kind == Ev::PlayDouble ||
                 e.kind == Ev::PlayHold || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                 e.kind == Ev::PowerDouble;
@@ -18247,7 +18361,7 @@ void App::handle(Event e, int64_t now)
         return;
     if (off_) {
         if (hold_end) {
-            end_hold(hb);
+            end_hold(hb, now);
             return;
         }
         if (phone_key(e))
@@ -18309,12 +18423,12 @@ void App::handle(Event e, int64_t now)
         keys_held(now))
         return;
     if (saver_event(e, now)) {
-        if (hb && !hold_end && !((seek_holds_ | phone_holds_) & hb))
+        if (hb && !hold_end && !(seek_holds_ & hb))
             holds_ &= ~hb;
         return;
     }
     if (hold_end) {
-        end_hold(hb);
+        end_hold(hb, now);
         return;
     }
     if (e.kind == Ev::PowerHoldShort) {
@@ -20185,8 +20299,7 @@ int64_t App::wake_step() const
         take(playlog_->due(now_));
     if (cardlog_)
         take(cardlog_->due(now_));
-    if (seek_dir_)
-        take(seek_next_);
+    take(seek_wake());
     if (nav_rep_ && !off_)
         take(nav_rep_at_);
     if (!off_ && !po_ && off_after_s() > 0 && !screen_hold(now_))
@@ -22283,7 +22396,9 @@ void App::screen_off(int64_t now)
     eq_.confirm();
     bt_page_.eq_pane().confirm();
     usb_dac_page_.eq_pane().confirm();
-    seek_dir_ = 0;
+    if (ramp_.on() && seek_holds_)
+        ramp_.release(now);
+    seek_holds_ = 0;
     off_ = true;
     off_at_ = sleep_from_ = now;
     sleep_logged_ = false;
@@ -33133,6 +33248,11 @@ void App::set_bt(BtSend* s, bool page)
 
 bool App::receiver_hold() const { return bt_present_ && bt_.role == BtRole::Receiver && bt_scope(); }
 
+bool App::hold_phone() const
+{
+    return phone_track() || (receiver_hold() && !(player_ && player_->playing()) && !(np_phase(phase_) && !np_.variant()));
+}
+
 bool App::phone_track() const
 {
     return phone_.active || (receiver_hold() && phone_.player && !phone_.title.empty() && !(player_ && player_->playing()));
@@ -35467,13 +35587,14 @@ void App::key_pan(bool front, int64_t now)
 bool App::phone_key(const Event& e)
 {
     switch (e.kind) {
-    case Ev::Play:
-    case Ev::Prev:
-    case Ev::Next:
     case Ev::PrevHold:
     case Ev::NextHold:
     case Ev::RemoteRew:
     case Ev::RemoteFf:
+        return hold_phone();
+    case Ev::Play:
+    case Ev::Prev:
+    case Ev::Next:
         break;
     default:
         return false;
@@ -35487,7 +35608,6 @@ bool App::phone_key(const Event& e)
     }
     if (const char* m = phone_method(e.kind, phone_.playing()))
         bt_post(BtCommand::Player, "", m);
-    phone_holds_ |= hold_bit(e.kind);
     return true;
 }
 

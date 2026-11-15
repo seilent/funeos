@@ -46,12 +46,6 @@ inline const char* phone_method(Ev e, bool playing)
         return "Next";
     case Ev::Prev:
         return "Previous";
-    case Ev::NextHold:
-    case Ev::RemoteFf:
-        return "FastForward";
-    case Ev::PrevHold:
-    case Ev::RemoteRew:
-        return "Rewind";
     default:
         return nullptr;
     }

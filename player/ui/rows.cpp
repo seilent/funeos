@@ -18,6 +18,7 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 int whole64(int v) { return (v + 32) & ~63; }
 constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
+constexpr int kSeekInkDx = 2;
 
 const Role& primary_role(const Row& r)
 {
@@ -1267,8 +1268,13 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
         right -= size + gap;
     }
     if (st != PlayState::None) {
-        draw_centered(c, g.glyph(st == PlayState::Playing ? "play" : "pause", size), right - size / 2, top + size / 2,
-                      kWhite, a);
+        bool seek = st == PlayState::SeekForward || st == PlayState::SeekBack;
+        const char* name = st == PlayState::Playing  ? "play"
+                           : st == PlayState::Paused ? "pause"
+                           : st == PlayState::SeekForward ? "seekForward"
+                                                          : "seekBack";
+        int dx = seek ? size * kSeekInkDx / fx_round(tok::glyphBox) : 0;
+        draw_centered(c, g.glyph(name, size), right - size / 2 + dx, top + size / 2, kWhite, a);
         right -= size + gap;
     }
     if (wifi >= 0) {
@@ -1295,7 +1301,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
 void status_icons(std::vector<Icon>& out, const StatusBox& box)
 {
     int size = px(box.height);
-    for (const char* n : {"battery", "bluetooth", "play", "pause", "speaker", "speakerWaves"})
+    for (const char* n : {"battery", "bluetooth", "play", "pause", "seekForward", "seekBack", "speaker", "speakerWaves"})
         out.push_back({n, size});
     wifi_icons(out, size);
 }

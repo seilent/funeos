@@ -561,6 +561,10 @@ seekHoldMs 400 ms
 seekTickMs 250 ms
 seekTickStepMs 1000 ms
 seekEndMarginMs 1000 ms
+seekRampMs 48 ms
+seekStageMs 710 ms
+seekStepMaxMs 4000 ms
+seekRunInMs 2000 ms
 statusHeight 12 u
 statusTop 10 u
 statusGap 8 u

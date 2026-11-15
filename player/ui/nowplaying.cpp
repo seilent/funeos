@@ -1347,9 +1347,10 @@ NowPlaying::Ticks NowPlaying::ticks_at(int64_t now) const
     Ticks k;
     int64_t pos = variant_ && phone_ ? phone_->position_ms(now)
                   : seeking_         ? seek_target()
+                  : key_seeking()    ? key_seek_->pos
                   : player_          ? player_->position_ms()
                                      : 0;
-    int64_t dur = shown_.dur;
+    int64_t dur = key_seeking() && !seeking_ ? key_seek_->dur : shown_.dur;
     bool held = held_times(now, pos, dur);
     if (variant_ && dur <= 0)
         return k;
@@ -1810,6 +1811,8 @@ PlayState NowPlaying::status_play() const
 {
     if (variant_ && phone_)
         return phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
+    if (key_seeking())
+        return key_seek_->dir > 0 ? PlayState::SeekForward : PlayState::SeekBack;
     return !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
 }
 

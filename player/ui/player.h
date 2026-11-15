@@ -103,6 +103,7 @@ struct PlayReq {
 };
 
 enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
+enum class Skip : uint8_t { Moved, Deferred, Refused };
 
 struct ThroughList {
     enum State : uint8_t { None, Wait, Gone, Ready } state = None;
@@ -141,6 +142,7 @@ public:
     bool will_play() const;
     uint32_t building() const { return build_ ? build_->gen : 0; }
     bool build_ready() const { return build_ && build_->ready; }
+    bool has_next() const { return build_ || (!q_.empty() && q_.next_slot() >= 0); }
     uint32_t build_track() const { return build_ ? build_->track : kNone; }
     int build_fd() const { return build_fd_; }
     uint32_t garbage_freed() const { return freed_.load(); }
@@ -183,7 +185,7 @@ public:
     void pause();
     void resume();
     void yield_to_live();
-    void next();
+    Skip next();
     void prev();
     void toggle_shuffle();
     void set_shuffle(bool on);
@@ -264,6 +266,8 @@ public:
         rate_key_ = current_key();
     }
     void shot_buffering(bool on) { buffering_ = on; }
+    void shot_held(bool on) { held_shot_ = on; }
+    void shot_edge(PlayEdge::Kind k, bool fresh) { edge(k, current_key(), position_ms(), 0, fresh); }
     void shot_eq_cap(uint32_t cap) { shot_eq_cap_ = cap; }
     void shot_dop_trim(int trim) { shot_dop_trim_ = trim; }
 
@@ -549,6 +553,7 @@ private:
     uint32_t eq_applied_ = 0;
     uint32_t shot_eq_cap_ = 0;
     int shot_dop_trim_ = 0;
+    bool held_shot_ = false;
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
     uint32_t live_tok_ = 0, live_frames_ = 0, live_ended_ = 0;

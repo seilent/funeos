@@ -36,6 +36,11 @@ Dir lyric_dir(const Lyrics& l, uint32_t* first = nullptr);
 Dir lyric_line_dir(std::string_view line, Dir lyric);
 std::unique_ptr<Image> screen_frame();
 
+struct KeySeek {
+    int dir = 0;
+    int64_t pos = -1, dur = 0;
+};
+
 struct NpParts {
     int content = 256, back = 256, rings = 256, status = 256, title = 256, top = 256;
     fx top_dy = 0;
@@ -482,6 +487,7 @@ public:
     const Image* shot_mix() const { return mix_.get(); }
     std::string shot_ticks_left(int64_t now) const { return ticks_at(now).left; }
     int shot_ticks_fill(int64_t now) const { return ticks_at(now).fill; }
+    PlayState shot_status_play() const { return status_play(); }
 #ifndef FD_ALSA
     void shot_land_next() { land_next_ = true; }
 #endif
@@ -607,7 +613,8 @@ public:
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }
-    void set_key_seek(const int* dir) { key_seek_ = dir; }
+    void set_key_seek(const KeySeek* k) { key_seek_ = k; }
+    void key_seek_moved() { seek_dirty_ = true; }
     void set_clock(const std::string* clock, const bool* percent, const int* volume = nullptr)
     {
         clock_ = clock;
@@ -854,7 +861,7 @@ private:
     bool held_times(int64_t now, int64_t& pos, int64_t& dur) const;
     bool buffering_shown() const
     {
-        return !variant_ && !seeking_ && !(key_seek_ && *key_seek_) && player_ && player_->buffering() &&
+        return !variant_ && !seeking_ && !key_seeking() && player_ && player_->buffering() &&
                player_->playing();
     }
     Rect bar_rect() const;
@@ -958,7 +965,8 @@ private:
     bool bt_drawn_ = false;
     const int* wifi_glyph_ = nullptr;
     int wifi_drawn_ = -1;
-    const int* key_seek_ = nullptr;
+    const KeySeek* key_seek_ = nullptr;
+    bool key_seeking() const { return key_seek_ && key_seek_->dir && !variant_; }
     const std::string* clock_ = nullptr;
     const bool* percent_ = nullptr;
     const int* volume_ = nullptr;

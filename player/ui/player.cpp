@@ -1920,19 +1920,22 @@ void Player::resume()
         toggle();
 }
 
-void Player::next()
+Skip Player::next()
 {
-    if (hold({Held::Next}) || q_.empty() || !card_ready())
-        return;
+    if (hold({Held::Next}))
+        return Skip::Deferred;
+    if (q_.empty() || !card_ready())
+        return Skip::Refused;
     if (eng_) {
         if (q_.next_slot() >= 0)
             start_drop("new");
-        session_.next();
-    } else {
-        int s = q_.next_slot();
-        if (s >= 0)
-            q_.select_slot((uint32_t)s);
+        return session_.next() ? Skip::Moved : Skip::Refused;
     }
+    int s = q_.next_slot();
+    if (s < 0)
+        return Skip::Refused;
+    q_.select_slot((uint32_t)s);
+    return Skip::Moved;
 }
 
 void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream, bool fresh, int64_t back)
@@ -3257,7 +3260,7 @@ int64_t Player::position_ms() const
 
 bool Player::position_held() const
 {
-    return eng_ && playing() && !session_.pos_valid();
+    return held_shot_ || (eng_ && playing() && !session_.pos_valid());
 }
 
 int64_t Player::file_ms() const

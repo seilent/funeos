@@ -2016,6 +2016,7 @@ private:
     void run_search(int64_t now);
     void search_tick(int64_t now);
     std::string search_word(const SearchHits& h) const;
+    std::vector<uint32_t> go_targets(const Snapshot& lib, uint32_t track) const;
     void open_track_artists(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
@@ -2729,7 +2730,7 @@ private:
         Kind kind = Kind::Header;
     };
     MorphSide hold_side_;
-    bool hold_side_on_ = false;
+    bool hold_side_on_ = false, hold_next_ = false;
     bool morph_side(PageId id, bool pivot, MorphSide& s);
     bool leave_side(PageId id, bool pivot, MorphSide& s);
     bool row_side(PageId id, const StackEntry& e, MorphSide& s);

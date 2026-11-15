@@ -6905,6 +6905,7 @@ void App::push_page(PageId id, int64_t now)
 {
     int row = push_row_;
     push_row_ = -1;
+    bool held = std::exchange(hold_next_, false);
     if ((phase_ != Phase::Page && phase_ != Phase::Np) || over_ != Over::None)
         return;
     turns_++;
@@ -6916,6 +6917,7 @@ void App::push_page(PageId id, int64_t now)
     MoveCtx req;
     req.from = from;
     req.to = id;
+    req.leave_held = held;
     MoveKind k = push_kind(from, id, req, now);
     land_pages();
     hold_presses(now);
@@ -14953,14 +14955,23 @@ bool App::sheet_target(SheetTarget& t)
         if (!list_page_.row_target(row, track) || !lib || track >= lib->tracks())
             return false;
         int n = list_page_.rows();
+        sheet_verbs_ = {"play", "play next", "add to now playing", "add to playlist"};
+        if (marks_ && prefs().quickplay)
+            sheet_verbs_.push_back(marks_->pinned(Kind::Song, mark_key(*lib, Kind::Song, track)) ? "unpin from quickplay"
+                                                                                              : "pin to quickplay");
         if (list_page_.writable()) {
-            sheet_verbs_ = {"remove"};
+            sheet_verbs_.push_back("remove");
             if (row > 0)
                 sheet_verbs_.push_back("move up");
             if ((int)row < n - 1)
                 sheet_verbs_.push_back("move down");
         }
         sheet_verbs_.push_back("info");
+        if (lib->track(track).album < lib->albums())
+            sheet_verbs_.push_back("go to album");
+        sheet_verbs_.push_back("go to artist");
+        list_page_.selection(t.tracks, t.start);
+        t.startable = true;
         t.title = lib->str(lib->track(track).title);
         t.entry = true;
         t.slot = row;
@@ -14979,10 +14990,7 @@ bool App::sheet_target(SheetTarget& t)
             return false;
         t.kind = Kind::Album;
         t.title = hub.pane().slot(hub.pane().focus_row()).primary;
-        if (hub.pivot() == kGenrePivot)
-            sheet_verbs_ = {"play", "play next", "add to now playing"};
-        else
-            sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
+        sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
         sheet_verbs_.push_back("add to playlist");
         return true;
     }
@@ -15035,6 +15043,8 @@ bool App::sheet_target(SheetTarget& t)
     sheet_verbs_ = {"play", "play next", "add to now playing"};
     if (t.kind != Kind::Song)
         sheet_verbs_.push_back("shuffle");
+    if (top() == PageId::History && t.kind == Kind::Album)
+        sheet_verbs_.push_back("open album");
     if (!t.tracks.empty())
         sheet_verbs_.push_back("add to playlist");
     if (marks_ && prefs().quickplay)
@@ -15043,7 +15053,7 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_.push_back("info");
         if (top() != PageId::Album)
             sheet_verbs_.push_back("go to album");
-        if (top() == PageId::Search)
+        if (!go_targets(*lib, t.index).empty())
             sheet_verbs_.push_back("go to artist");
         sheet_verbs_.push_back("delete");
     } else if (t.album && album_deletable(lib, t.index, t.tracks)) {
@@ -15249,7 +15259,7 @@ bool App::list_sheet(const Playlist* pl, SheetTarget& t)
     t.title = pl->name;
     t.source = pl->source;
     if (!pl->tracks.empty())
-        sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
+        sheet_verbs_ = {"play", "play next", "add to now playing", "add to playlist", "shuffle"};
     sheet_verbs_.push_back("open playlist");
     if (writable_list(pl->source) && !pled_.renaming(pl->source))
         sheet_verbs_.push_back("rename playlist");
@@ -15320,7 +15330,7 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         bt_post(BtCommand::Forget, sheet_bt_path_);
         return;
     }
-    if (sheet_.entry) {
+    if (sheet_.entry && (verb == "remove" || verb == "move up" || verb == "move down")) {
         run_entry_verb(verb, now);
         return;
     }
@@ -16604,8 +16614,13 @@ void App::accept_menu(int64_t now)
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw("accept_menu");
-        if (!press_take(to, (int)idx))
+        if (to == PageId::Artist && top() == to) {
+            hold_leave(true);
+            hold_next_ = true;
             sheet_open(to, idx, now);
+        } else if (!press_take(to, (int)idx)) {
+            sheet_open(to, idx, now);
+        }
         if (ListView* v = to == PageId::List && (top() == PageId::Playlists || hub_page(top())) ? list_view(top())
                                                                                               : nullptr)
             push_row_ = v->focus_row();
@@ -16745,7 +16760,7 @@ void App::accept_menu(int64_t now)
             open_list_rename(now);
             return;
         }
-        bool lib = !sheet_.art && !sheet_.wifi && !sheet_.entry && !sheet_.queue;
+        bool lib = !sheet_.art && !sheet_.wifi && !sheet_.queue;
         bool plays = (verb == "play" || verb == "shuffle") && (sheet_.svc_row ? !svc_row_fetches(verb) : lib);
         if (verb == "open playlist" || verb == "delete playlist" || plays) {
             int64_t a0 = prof::mono_ns();
@@ -16768,18 +16783,25 @@ void App::accept_menu(int64_t now)
     close_overlay(now);
 }
 
+std::vector<uint32_t> App::go_targets(const Snapshot& lib, uint32_t track) const
+{
+    std::vector<uint32_t> out;
+    for (uint32_t k = lib.track(track).artist_first; k < lib.track_artists_end(track); k++)
+        if (top() != PageId::Artist || lib.track_artist(k) != artist_.artist())
+            out.push_back(lib.track_artist(k));
+    return out;
+}
+
 void App::open_track_artists(int64_t now)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
     uint32_t track = sheet_.index;
     if (!lib || track >= lib->tracks())
         return;
-    go_artists_.clear();
+    go_artists_ = go_targets(*lib, track);
     std::vector<std::string> names;
-    for (uint32_t k = lib->track(track).artist_first; k < lib->track_artists_end(track); k++) {
-        go_artists_.push_back(lib->track_artist(k));
-        names.push_back(lib->str(lib->artist(lib->track_artist(k)).name));
-    }
+    for (uint32_t a : go_artists_)
+        names.push_back(lib->str(lib->artist(a).name));
     if (go_artists_.size() < 2)
         return;
     sheet_.go_artist = true;
@@ -17174,13 +17196,13 @@ void App::open_picker(int64_t now)
 {
     std::vector<std::string> items = {"new playlist"};
     pick_sources_ = {""};
-    if (favs_) {
+    if (favs_ && favs_->list().source != sheet_.source) {
         items.push_back(favs_->list().name);
         pick_sources_.push_back(favs_->list().source);
     }
     if (shown_lists_)
         for (const Playlist& p : shown_lists_->lists)
-            if (writable_list(p.source)) {
+            if (writable_list(p.source) && p.source != sheet_.source) {
                 items.push_back(p.name);
                 pick_sources_.push_back(p.source);
             }
@@ -30393,14 +30415,22 @@ bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
         idx = lib->track(track).album;
         return true;
     }
-    if (verb == "go to artist" && song && lib->track_artists_end(track) == lib->track(track).artist_first + 1) {
-        to = PageId::Artist;
-        idx = lib->track_artist(lib->track(track).artist_first);
-        return true;
+    if (verb == "go to artist" && song) {
+        std::vector<uint32_t> go = go_targets(*lib, track);
+        if (go.size() == 1) {
+            to = PageId::Artist;
+            idx = go[0];
+            return true;
+        }
     }
     if (verb == "open playlist" && shown_list(sheet_.source)) {
         to = PageId::List;
         idx = 0;
+        return true;
+    }
+    if (verb == "open album" && sheet_.kind == Kind::Album && sheet_.index < lib->albums()) {
+        to = PageId::Album;
+        idx = sheet_.index;
         return true;
     }
     return false;
@@ -30412,7 +30442,7 @@ void App::sheet_open(PageId to, uint32_t idx, int64_t now)
     if (to == PageId::Artist) {
         artist_.open(lib, idx, now);
     } else if (to == PageId::Album) {
-        album_.open(lib, idx, player_, now, sheet_.index);
+        album_.open(lib, idx, player_, now, sheet_.kind == Kind::Song ? sheet_.index : kNone);
     } else if (const Playlist* pl = shown_list(sheet_.source)) {
         list_favs_rev_ = favs_ ? favs_->rev() : 0;
         list_page_.open(lib, *pl, now);

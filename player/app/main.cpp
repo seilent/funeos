@@ -8534,7 +8534,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else if (kind == "vol") {
         bool home = f.size() > 2 && f[2] == "home";
         std::string hold = f.size() > 2 ? f[2] : "";
-        bool keyhold = hold == "holdkey" || hold == "holdlinger" || hold == "lingervol";
+        bool keyhold = hold == "holdkey" || hold == "holdlinger" || hold == "lingervol" || hold == "holdfull" ||
+                       hold == "holdprev" || hold == "holdrunin";
         int at = home ? 1000 : now_playing(kAlbumPivot, f.size() > 2 && f[2] == "next" ? 4 : 1) + 1000;
         if (f.size() > 2 && f[2] == "full")
             player.set_number(100, 0);
@@ -8554,11 +8555,24 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             knob(at + 200, 2);
         }
         if (keyhold) {
-            key(at + 200, Ev::NextHold);
-            end = at + 200;
-            if (hold != "holdkey") {
-                key(at + 1200, Ev::NextHoldEnd);
-                end = at + 1300;
+            bool prev = hold == "holdprev";
+            int down = at + 200, up = at + 1200;
+            if (hold == "holdfull") {
+                knob(at + 200, 2);
+                down = at + 600;
+            } else if (prev) {
+                acts.push_back({at + 100, [&player](int) { player.seek_ms(player.duration_ms() / 2); }});
+                up = down + 1500;
+            } else if (hold == "holdrunin") {
+                acts.push_back(
+                    {at + 100, [&player](int) { player.seek_ms(std::max<int64_t>(0, player.duration_ms() - 8000)); }});
+                up = down + 3000;
+            }
+            key(down, prev ? Ev::PrevHold : Ev::NextHold);
+            end = down;
+            if (hold != "holdkey" && hold != "holdfull") {
+                key(up, prev ? Ev::PrevHoldEnd : Ev::NextHoldEnd);
+                end = up + 100;
             }
             if (hold == "lingervol") {
                 knob(at + 1600, 1);
@@ -8817,7 +8831,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");

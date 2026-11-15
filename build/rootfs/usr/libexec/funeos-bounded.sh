@@ -15,3 +15,26 @@ bounded_run() {
     done
     wait "$p"
 }
+
+funeos_players() {
+    local w="$1/usr/bin/funeos $2/dev/funeos" at=$3 b=$4 f a p x
+    for f in "$at"/[0-9]*/cmdline; do
+        a=$(tr '\0' ' ' 2> /dev/null < "$f")
+        set -f
+        set -- $a
+        set +f
+        if [ "$b" = a105 ]; then
+            x=
+            for p in "$@"; do
+                [ "$p" != --recovery ] || x=1
+            done
+            [ -z "$x" ] || continue
+        fi
+        for p in $w; do
+            [ "${1:-}" = "$p" ] || [ "${2:-}" = "$p" ] || continue
+            a=${f%/cmdline}
+            echo "${a##*/}"
+            break
+        done
+    done
+}

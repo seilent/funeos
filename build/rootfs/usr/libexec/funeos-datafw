@@ -31,7 +31,7 @@ usage() {
     cat >&2 << EOF
 usage: funeos-datafw journal [mark]
        funeos-datafw backup DIR | logs DIR | restore TAR | takeold | reset device|user | factory | battery
-       funeos-datafw usbdebug on
+       funeos-datafw usbdebug on | set KEY VALUE
 EOF
     exit 1
 }
@@ -812,6 +812,7 @@ cmd_usbdebug() {
     begin
     [ $? != 1 ] || return 1
     real "$d" || { say "no data dir"; return 1; }
+    rm -f "$f.tmp"
     if [ -f "$f" ]; then
         ( umask 077 && awk '!/^[[:space:]]*usbDebug[[:space:]]*=/' "$f" > "$f.tmp" ) ||
             { rm -f "$f.tmp"; say "settings.ini not read"; return 1; }
@@ -822,6 +823,154 @@ cmd_usbdebug() {
     [ "$(usb_word "$f.tmp")" = on ] || { rm -f "$f.tmp"; say "usbDebug does not read back on"; return 1; }
     sync && mv -f "$f.tmp" "$f" && sync || { rm -f "$f.tmp"; say "settings.ini not written"; return 1; }
     say "usbDebug on, adb at the next start"
+}
+
+set_read() {
+    K=$1 ST=$2 DEF=$3 LK=$4 LV=$5 CV=$6 awk '
+        function t(s) {
+            sub("^[" c "- ]+", "", s)
+            sub("[" c "- ]+$", "", s)
+            return s
+        }
+        function a(x) { return x < 0 ? -x : x }
+        BEGIN {
+            c = sprintf("%c", 1)
+            k = ENVIRON["K"]
+            lk = ENVIRON["LK"]
+            nc = split(ENVIRON["CV"], cv, " ")
+            ns = split(ENVIRON["ST"], st, ",")
+            law = lk == "" ? "none" : "old"
+        }
+        {
+            i = index($0, "=")
+            if (!i)
+                next
+            key = t(substr($0, 1, i - 1))
+            val = t(substr($0, i + 1))
+            if (key == k && val ~ /^[+-]?[0-9]+$/ && length(val) <= 9) {
+                has = 1
+                n = val
+                g = sub(/^-/, "", n) ? -1 : 1
+                sub(/^\+/, "", n)
+                sub(/^0+/, "", n)
+                last = g * (n == "" ? 0 : n + 0)
+            }
+            if (lk != "" && key == lk)
+                law = val == ENVIRON["LV"] ? "ok" : "old"
+            for (j = 1; j <= nc; j++)
+                if (key == cv[j])
+                    cov = 1
+        }
+        END {
+            v = ENVIRON["DEF"] + 0
+            if (has) {
+                v = st[1] + 0
+                for (j = 2; j <= ns; j++)
+                    if (a(st[j] - last) < a(v - last))
+                        v = st[j] + 0
+            }
+            print v, law, cov + 0
+        }' "$7"
+}
+
+set_write() {
+    K=$1 V=$2 LK=$3 LV=$4 DROP=$5 awk '
+        function t(s) {
+            sub("^[" c "- ]+", "", s)
+            sub("[" c "- ]+$", "", s)
+            return s
+        }
+        BEGIN {
+            c = sprintf("%c", 1)
+            k = ENVIRON["K"]
+            lk = ENVIRON["LK"]
+            drop = ENVIRON["DROP"] == 1
+        }
+        {
+            i = index($0, "=")
+            if (i) {
+                key = t(substr($0, 1, i - 1))
+                if (key == k || (drop && key == lk))
+                    next
+            }
+            print
+        }
+        END {
+            print k "=" ENVIRON["V"]
+            if (drop)
+                print lk "=" ENVIRON["LV"]
+        }' "$6"
+}
+
+cmd_set() {
+    local f=$d/settings.ini src key value line rule def list lawk= lawv= cv= x cur law cov drop=0 sz
+    [ $# = 2 ] || { say "set: want KEY VALUE"; return 1; }
+    key=$1 value=$2
+    case $key in '' | *[!A-Za-z]*) say "set: key $key is not a name"; return 1 ;; esac
+    case $value in '' | *[!0-9]*) say "set: value $value is not a number"; return 1 ;; esac
+    [ -z "$(funeos_players "$r" "$d" "$pr" "$board")" ] ||
+        { say "set: funeos is running, change it in settings"; return 1; }
+    if [ "$board" = a105 ]; then
+        awk '$2 == "/data" && $3 == "ext4" { f = 1 } END { exit !f }' "$pr/mounts" 2> /dev/null ||
+            { say "set: data not mounted"; return 1; }
+    fi
+    begin
+    [ $? != 1 ] || return 1
+    table_ok || return 1
+    real "$d" || { say "set: no data dir"; return 1; }
+    line=$(K=$key awk '$1 == "set" && ("" $2) == ("" ENVIRON["K"]) { print; exit }' "$tab")
+    [ -n "$line" ] || { say "set: not settable: $key"; return 1; }
+    set -f
+    set -- $line
+    set +f
+    rule=$3 def=$4 list=$5
+    if [ "${6:-}" = law ]; then
+        [ $# -ge 8 ] || { say "set: table line not read: $key"; return 1; }
+        lawk=${7%%=*} lawv=${7#*=} cv=${line#* law "$7" }
+    fi
+    V=$value L=$list awk 'BEGIN {
+        n = split(ENVIRON["L"], s, ",")
+        for (i = 1; i <= n; i++)
+            if (("" s[i]) == ("" ENVIRON["V"]))
+                exit 0
+        exit 1
+    }' || { say "set: $value is not a $key step"; return 1; }
+    src=/dev/null
+    if [ -f "$f" ]; then
+        src=$f
+        sz=$(wc -c < "$f")
+        [ $sz -le 65536 ] || { say "set: settings.ini too big"; return 1; }
+        [ "$(tr -d '\0' < "$f" | wc -c)" -eq $sz ] || { say "set: settings.ini holds a NUL byte"; return 1; }
+    fi
+    x=$(set_read "$key" "$list" "$def" "$lawk" "$lawv" "$cv" "$src") || { say "set: settings.ini not read"; return 1; }
+    set -- $x
+    cur=$1 law=$2 cov=$3
+    if [ "$rule" = lower ] && [ "$value" -gt "$cur" ]; then
+        say "set: $value is above $key $cur"
+        return 1
+    fi
+    if [ -n "$lawk" ]; then
+        if [ "$cov" = 1 ]; then
+            [ "$law" = ok ] || { say "set: settings from an older firmware, start funeos once"; return 1; }
+        else
+            drop=1
+        fi
+    fi
+    rm -f "$f.tmp"
+    ( umask 077 && set_write "$key" "$value" "$lawk" "$lawv" "$drop" "$src" > "$f.tmp" ) ||
+        { rm -f "$f.tmp"; say "set: settings.ini not written"; return 1; }
+    x=$(set_read "$key" "$list" "$def" "$lawk" "$lawv" "$cv" "$f.tmp")
+    set -- $x
+    if [ "${1:-}" != "$value" ] || { [ -n "$lawk" ] && [ "${2:-}" != ok ]; }; then
+        rm -f "$f.tmp"
+        say "set: settings.ini.tmp does not read back $key=$value"
+        return 1
+    fi
+    chmod 600 "$f.tmp" && sync && mv -f "$f.tmp" "$f" && sync ||
+        { rm -f "$f.tmp"; say "set: settings.ini not written"; return 1; }
+    [ -z "$(funeos_players "$r" "$d" "$pr" "$board")" ] ||
+        { say "set: funeos started, the change may be lost"; return 1; }
+    say "set: $key $cur to $value, at the next start"
 }
 
 on_exit() {
@@ -855,7 +1004,7 @@ case $v in
         journal
         exit $?
         ;;
-    backup | logs | restore | takeold | reset | factory | usbdebug) ;;
+    backup | logs | restore | takeold | reset | factory | usbdebug | set) ;;
     *) usage ;;
 esac
 trap on_exit EXIT
@@ -868,4 +1017,5 @@ case $v in
     reset) cmd_reset "$@" ;;
     factory) cmd_factory "$@" ;;
     usbdebug) cmd_usbdebug "$@" ;;
+    set) cmd_set "$@" ;;
 esac

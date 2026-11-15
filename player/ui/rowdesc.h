@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "settings.h"
+#include "steps.h"
 
 namespace fd {
 
@@ -27,7 +28,5 @@ struct LiveRow {
 
 RowDesc row_desc(SettingsPage::Key k, BtRole role);
 std::vector<int> row_steps(SettingsPage::Key k);
-std::string row_upper(std::string s);
-std::string row_minutes(int s);
 
 }

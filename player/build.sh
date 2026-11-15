@@ -424,7 +424,8 @@ wl_gen() {
 table_out() {
     mkdir -p "$out/gen"
     g++ -std=c++17 -O2 -Wall -Wextra "${board_flags[@]}" -o "$out/gen/funeos-datatable" "$here/tools/datatable.cpp" \
-        "$here/ui/datatable.cpp" && "$out/gen/funeos-datatable" > "$out/datatable.tmp" &&
+        "$here/ui/datatable.cpp" "$here/ui/rescueset.cpp" "$here/ui/steps.cpp" "$here/lib/util.cpp" &&
+        "$out/gen/funeos-datatable" > "$out/datatable.tmp" &&
         mv -f "$out/datatable.tmp" "$out/datatable" || { echo "build.sh: $out/datatable not written" >&2; exit 1; }
 }
 
@@ -633,7 +634,7 @@ src_take rescue_src
 rescue_src=("${took[@]}")
 src_set rescue_lib
 rescue_lib=("${took[@]}")
-rescue_cap=1519707
+rescue_cap=1527899
 if [[ $board == a105 ]] && ((lsmode == 0)); then
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \

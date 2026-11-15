@@ -152,6 +152,8 @@ lib ui/bootlogo.cpp
 lib ui/busydots.cpp
 lib ui/frame.cpp
 lib ui/cpubackend.cpp
+lib ui/rescueset.cpp
+lib ui/steps.cpp
 lib con/proto.cpp
 lib con/trust.cpp
 lib gfx/drm.cpp drm_presenter
@@ -492,6 +494,8 @@ rescue_lib ui/hud.cpp
 rescue_lib ui/list.cpp
 rescue_lib ui/navbar.cpp
 rescue_lib ui/overlay.cpp
+rescue_lib ui/rescueset.cpp
 rescue_lib ui/rows.cpp
 rescue_lib ui/scrollbar.cpp
 rescue_lib ui/size.cpp
+rescue_lib ui/steps.cpp

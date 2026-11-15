@@ -3,6 +3,7 @@
 #include <fnmatch.h>
 
 #include "../sys/update.h"
+#include "rescueset.h"
 
 namespace fd {
 
@@ -321,6 +322,8 @@ std::string data_table_text()
              (p.tar ? " tar" : "") + "\n";
     for (const char* n : data_never())
         o += std::string("never ") + n + "\n";
+    for (const SetSpec& s : rescueset_specs())
+        o += rescueset_line(s) + "\n";
     return o;
 }
 

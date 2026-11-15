@@ -87,62 +87,6 @@ bool address(const std::string& v)
     return true;
 }
 
-bool parse_int(const std::string& s, int& out)
-{
-    if (s.empty() || s.size() > 9)
-        return false;
-    char* end = nullptr;
-    long v = strtol(s.c_str(), &end, 10);
-    if (*end)
-        return false;
-    out = (int)v;
-    return true;
-}
-
-int nearest(const std::vector<int>& steps, int v)
-{
-    int best = steps.empty() ? v : steps[0];
-    for (int s : steps)
-        if (std::abs(s - v) < std::abs(best - v))
-            best = s;
-    return best;
-}
-
-}
-
-std::vector<int> token_steps(const char* list)
-{
-    std::vector<int> out;
-    const char* p = list;
-    while (*p) {
-        out.push_back(atoi(p));
-        while (*p && *p != ',')
-            p++;
-        if (*p)
-            p++;
-    }
-    return out;
-}
-
-int step_in(const std::vector<int>& steps, int value, int delta, bool wrap)
-{
-    int n = (int)steps.size();
-    if (n == 0)
-        return value;
-    int i = -1;
-    for (int k = 0; k < n; k++)
-        if (steps[(size_t)k] == value)
-            i = k;
-    if (i < 0) {
-        int v = nearest(steps, value);
-        for (int k = 0; k < n; k++)
-            if (steps[(size_t)k] == v)
-                i = k;
-    }
-    i += delta;
-    if (wrap)
-        i = (i % n + n) % n;
-    return steps[(size_t)(i < 0 ? 0 : i >= n ? n - 1 : i)];
 }
 
 int balance_limit() { return (int)(tok::settings_balanceMax / tok::settings_balanceStep); }
@@ -763,18 +707,18 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (!parse_int(v, n)) {
             continue;
         } else if (k == "volumeStep") {
-            p.volume_step = nearest(token_steps(tok::settings_volumeSteps), n);
+            p.volume_step = step_nearest(token_steps(tok::settings_volumeSteps), n);
         } else if (k == "accentHue") {
             p.accent_hue = hue_on_grid(n);
         } else if (k == "brightness") {
-            p.brightness = nearest(token_steps(tok::settings_brightnessSteps), n);
+            p.brightness = step_nearest(token_steps(tok::settings_brightnessSteps), n);
         } else if (k == "saverSeconds") {
             has_seconds = true;
-            seconds_in = nearest(token_steps(tok::settings_saverSteps), n);
+            seconds_in = step_nearest(token_steps(tok::settings_saverSteps), n);
         } else if (k == "screenOffSeconds") {
-            p.screen_off_s = nearest(token_steps(tok::settings_screenOffSteps), n);
+            p.screen_off_s = step_nearest(token_steps(tok::settings_screenOffSteps), n);
         } else if (k == "idleShutdownMinutes") {
-            p.idle_min = nearest(token_steps(tok::settings_idleSteps), n);
+            p.idle_min = step_nearest(token_steps(tok::settings_idleSteps), n);
         } else if (k == "digitalFilter") {
             if (n >= 0 && n < (int)(tok::settings_filterCount >> kFxBits))
                 p.filter = n;
@@ -792,18 +736,18 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             scale_in = n;
             scale_last = true;
         } else if (k == "crossfade") {
-            p.crossfade_s = nearest(token_steps(tok::settings_crossfadeSteps), n);
+            p.crossfade_s = step_nearest(token_steps(tok::settings_crossfadeSteps), n);
         }
     }
     auto volume_in = [&](const char* list, int v) {
         std::vector<int> l = token_steps(list);
         if (!board::kVolumeCurve || steps)
-            return nearest(l, v);
+            return step_nearest(l, v);
         int old = (std::clamp(v, 0, 100) * fa::kMaxVolume + 50) / 100, best = -1;
         for (int s : l)
             if ((s > 0 || v <= 0) && (best < 0 || std::abs(percent_volume(s) - old) < std::abs(percent_volume(best) - old)))
                 best = s;
-        return best < 0 ? nearest(l, v) : best;
+        return best < 0 ? step_nearest(l, v) : best;
     };
     if (!r.saver_mode && has_seconds)
         p.saver_mode = seconds_in > 0 ? SaverMode::On : SaverMode::Off;
@@ -814,7 +758,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     if (has_max)
         p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);
     if (has_scale && scale_last) {
-        p.power_on_volume = nearest(token_steps(tok::settings_powerOnSteps), scale_in);
+        p.power_on_volume = step_nearest(token_steps(tok::settings_powerOnSteps), scale_in);
     } else if (has_power) {
         int s = volume_in(tok::settings_powerOnSteps, power_in);
         p.power_on_volume = s > 0 && board::kVolumeCurve
@@ -856,8 +800,8 @@ std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now
             left.erase(k);
         } else if (eq != std::string::npos && parse_int(trim(std::string_view(line).substr(eq + 1)), n)) {
             for (const auto& [key, list] : steps)
-                if (k == key && nearest(token_steps(list), n) != n)
-                    line = k + "=" + std::to_string(nearest(token_steps(list), n));
+                if (k == key && step_nearest(token_steps(list), n) != n)
+                    line = k + "=" + std::to_string(step_nearest(token_steps(list), n));
         }
         out += line;
         if (nl != std::string::npos)

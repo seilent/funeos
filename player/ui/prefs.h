@@ -13,6 +13,7 @@
 #include "../sys/ledstate.h"
 #include "../sys/usb.h"
 #include "navkind.h"
+#include "steps.h"
 #include "tokens.h"
 
 namespace fd {
@@ -130,9 +131,7 @@ struct Prefs {
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };
 
-std::vector<int> token_steps(const char* list);
 int balance_limit();
-int step_in(const std::vector<int>& steps, int value, int delta, bool wrap = false);
 std::string prefs_text(const Prefs& p);
 std::string prefs_backup_text(const Prefs& p);
 std::map<std::string, std::string> ini_map(const std::string& text);

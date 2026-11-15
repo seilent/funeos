@@ -1,7 +1,6 @@
 #include "rowdesc.h"
 
 #include <algorithm>
-#include <cctype>
 
 #include "../board/board.h"
 #include "../link/proto.h"
@@ -61,18 +60,6 @@ RowDesc range(const char* id, int lo, int hi, int step)
     return d;
 }
 
-}
-
-std::string row_upper(std::string s)
-{
-    for (char& c : s)
-        c = (char)std::toupper((unsigned char)c);
-    return s;
-}
-
-std::string row_minutes(int s)
-{
-    return s <= 0 ? "off" : s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min";
 }
 
 bool RowDesc::has(uint8_t f) const { return std::find(flags.begin(), flags.end(), f) != flags.end(); }
@@ -208,7 +195,7 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     case K::AccentOff:
         return words("accentOff", kind::toggle, true, toggle, toggle_words);
     case K::Brightness:
-        return steps("brightness", k, [](int v) { return std::to_string(v) + "%"; });
+        return steps("brightness", k, percent_word);
     case K::Scale:
         return fixed("scale", kind::info, {flag::readOnly});
     case K::Size: {

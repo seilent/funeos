@@ -11,16 +11,21 @@ namespace fd {
 
 void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
 {
-    if (done_ || a == RecoveryPage::Act::None || a == RecoveryPage::Act::Blockie || a == RecoveryPage::Act::Wipe ||
-        a == RecoveryPage::Act::Install || a == RecoveryPage::Act::Skip || a == RecoveryPage::Act::Row)
+    if (done_)
         return;
     if (a == RecoveryPage::Act::PowerOff) {
         done_ = "funeos.poweroff";
         return;
     }
-    BootTarget t = a == RecoveryPage::Act::Funeos    ? BootTarget::Funeos
-                   : a == RecoveryPage::Act::Android ? BootTarget::Android
-                                                     : BootTarget::Fastboot;
+    BootTarget t;
+    if (a == RecoveryPage::Act::Funeos)
+        t = BootTarget::Funeos;
+    else if (a == RecoveryPage::Act::Android)
+        t = BootTarget::Android;
+    else if (a == RecoveryPage::Act::Fastboot)
+        t = BootTarget::Fastboot;
+    else
+        return;
     std::string why = write_(t);
     if (why.empty()) {
         page_.working("restarting");

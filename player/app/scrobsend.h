@@ -263,7 +263,7 @@ private:
     Req req_;
     Bring bring_;
     int64_t hour_s_ = 0, next_at_[kScrobSvcs] = {0, 0}, walk_at_ = 0, up_since_ = -1, head_at_ = -1,
-            edge_at_ = -1, wall_ = 0;
+            edge_at_ = -1, wall_ = 0, again_at_ = 0;
     uint32_t head_seq_ = 0, epoch_ = 0, newest_ = 0, win_gen_ = 0;
     bool first_rise_ = true, dirty_ = true, reader_ = false, was_up_ = false, mtp_ = false, probe_sent_ = false;
     bool timed_ = false, stamp_owed_ = false, clamp_owed_ = false;

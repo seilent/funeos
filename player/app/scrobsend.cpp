@@ -983,7 +983,8 @@ bool ScrobSend::may_request(int64_t now, const ScrobFacts& f) const
 
 bool ScrobSend::path1_due(int64_t now, const ScrobFacts& f) const
 {
-    if (!f.up || up_since_ < 0 || now - up_since_ < kScrobSettleMs || !f.idle || f.defer || quiet_)
+    if (!f.up || up_since_ < 0 || now - up_since_ < kScrobSettleMs || now < again_at_ || !f.idle || f.defer ||
+        quiet_)
         return false;
     if (!o_.net || !o_.net->up() || o_.net->down() || f.netoff)
         return false;
@@ -1353,6 +1354,8 @@ void ScrobSend::got_post(int64_t now, const ScrobFacts& f, const NetDone& d, con
         return;
     case ScrobSent::NotSent:
         log_info("funeos: scrobble %s not sent\n", kSvcName[s]);
+        again_at_ = now + kScrobBackoffS * 1000;
+        first_rise_ = true;
         break;
     case ScrobSent::Retry:
         backoff(s, f.wall, out.wait_s);
@@ -1498,6 +1501,8 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
         o_.net->cancel(req_.id);
         req_.cancelled = true;
         req_.orphan = now + kScrobOrphanMs;
+        again_at_ = now + kScrobBackoffS * 1000;
+        first_rise_ = true;
         mark_unsure(f.wall);
         fprintf(stderr, "funeos: scrobble %s request past its deadline, cancelled\n", kSvcName[req_.svc]);
         if (bring_.on)
@@ -1529,6 +1534,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     if (f.up && !was_up_) {
         up_since_ = now;
         first_rise_ = true;
+        again_at_ = 0;
         if (bring_.on)
             bring_.linked = true;
         if (st_.fails) {
@@ -1645,6 +1651,7 @@ int64_t ScrobSend::due(int64_t now) const
         if (sendable_) {
             if (up_since_ >= 0)
                 take(up_since_ + kScrobSettleMs);
+            take(again_at_);
             if (head_at_ >= 0)
                 take(head_at_ + kScrobWaitMs);
             int64_t gap = hour_s_ > 0 ? hour_s_ : st_.fails >= kScrobBringupFails ? kScrobBringupSlowS : kScrobBringupS;

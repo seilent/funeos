@@ -1592,6 +1592,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     if (!creds) {
         win_cand_.clear();
         sendable_ = 0;
+        dirty_ = true;
     }
     if (bring_.on && bring_.linked && !creds) {
         bringup_end(now, true);

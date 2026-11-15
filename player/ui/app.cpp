@@ -25069,6 +25069,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         bind(f.ops[i].layer, f.ops[i].kind);
     if (t8 || (mv_.turn && mv_.home_slice > 0))
         bind(pane_id(true), OpKind::Quad);
+    if (kind == MoveKind::T7)
+        bind(kMvNpRing, OpKind::Quad);
     for (int role : {(int)gl::MvB0, (int)gl::MvB1, (int)gl::Np, (int)gl::Under}) {
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
         bool drawn = std::any_of(f.ops, f.ops + f.n,
@@ -25092,6 +25094,10 @@ int App::MoveHooks::land(uint16_t* keys, int cap)
 
 int App::MoveHooks::warm(uint16_t* ids, int cap)
 {
+    if (cap >= 1 && a.move_.kind() == MoveKind::T7) {
+        ids[0] = kMvNpRing;
+        return 1;
+    }
     if (cap < 1 || (a.move_.kind() != MoveKind::T8 && !(a.mv_.turn && a.mv_.home_slice > 0)))
         return 0;
     ids[0] = a.pane_id(true);

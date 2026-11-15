@@ -129,8 +129,6 @@ Rect PullDown::dirty(int64_t now) const
     for (int i = 0; i < kItems; i++)
         if (has(i) && (press_.lit(i, now) != drawn_lit_[i] || value_changed(i)))
             d = d.unite(box_of(i));
-    if (drawn_.brightness != info_.brightness)
-        d = d.unite(value_box());
     return d;
 }
 
@@ -160,6 +158,8 @@ bool PullDown::value_changed(int item) const
         return drawn_.dimmer != info_.dimmer;
     case Brighter:
         return drawn_.brighter != info_.brighter;
+    case Brightness:
+        return drawn_.brightness != info_.brightness;
     case Play:
         return drawn_.playing != info_.playing;
     default:
@@ -176,6 +176,7 @@ bool PullDown::has(int item) const
         return board::kHasWifi;
     case Dimmer:
     case Brighter:
+    case Brightness:
         return info_.has_light;
     case Gain:
         return !info_.gain.empty();
@@ -214,6 +215,8 @@ Rect PullDown::cell(int item) const
         return box(col_x(0), row2, col_x(0) + w, row2 + w);
     case Brighter:
         return box(col_x(kCols - 1), row2, col_x(kCols - 1) + w, row2 + w);
+    case Brightness:
+        return value_box();
     case Track: {
         fx y1 = ring_y() - tok::overlayRing / 2 - tok::gutter;
         return box(tok::edge, y1 - tok::overlayTextPitch - role::toastTitle.size, canvas_w() - tok::edge, y1);
@@ -423,10 +426,15 @@ void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d)
         if (has(i) && clip(c, box_of(i), d))
             draw_tile(c, f, g, i, now);
     Rect v = value_box();
-    if (clip(c, v, d)) {
+    if (has(Brightness) && clip(c, v, d)) {
         c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, 256);
+        fx lit = press_.look(Brightness, now);
+        PressGlow* glow = Brightness == press_.on.item ? glow_.follow(Brightness, lit, press_.framed(Brightness, now))
+                          : Brightness == press_.back.item
+                              ? back_glow_.follow(Brightness, lit, press_.framed(Brightness, now))
+                              : nullptr;
         std::string pct = std::to_string(info_.brightness) + "%";
-        centered(c, f, pct.c_str(), v, alpha256(role::listPrimary.alpha), nullptr);
+        centered(c, f, pct.c_str(), v, alpha256(role::listPrimary.alpha), glow);
         corner(c, f, "brightness", v, 256);
     }
     draw_player(c, f, g, now, d);

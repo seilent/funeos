@@ -2242,7 +2242,7 @@ private:
     void open_web_pair(int64_t now);
     std::string web_card_value() const;
     enum class GuardGo : uint8_t {
-        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Search, Wifi, UsbDac, UsbAnswer
+        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Brightness, Search, Wifi, UsbDac, UsbAnswer
     };
     void guard_toast(PageId id, int64_t now);
     void open_guard(PageId mode, GuardGo go, int64_t now);

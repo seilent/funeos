@@ -9180,7 +9180,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool series = how == "close" && item == "series";
         at += 60 + (series ? 500 : num(1, 500));
         if (how == "press" || how == "cancel" || how == "tap") {
-            static const char* const names[] = {"bt", "wifi", "gain", "sleep", "dim", "bright", "prev", "play", "next", "track"};
+            static const char* const names[] = {"bt",         "wifi", "gain", "sleep", "dim", "bright",
+                                                "brightness", "prev", "play", "next",  "track"};
+            static_assert(sizeof names / sizeof *names == PullDown::kItems, "a name per pull down item");
             int it = -1;
             for (int i = 0; i < PullDown::kItems; i++)
                 if (item == names[i])

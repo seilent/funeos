@@ -19674,8 +19674,11 @@ void App::leave_held(int64_t now)
         break;
     case GuardGo::Gain:
     case GuardGo::Sleep:
+    case GuardGo::Brightness:
         open_settings_page(now);
-        pd_value_ = go == GuardGo::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Sleep;
+        pd_value_ = go == GuardGo::Gain    ? SettingsPage::Key::Gain
+                    : go == GuardGo::Sleep ? SettingsPage::Key::Sleep
+                                           : SettingsPage::Key::Brightness;
         break;
     case GuardGo::Search:
         open_search_page(now);
@@ -25171,10 +25174,11 @@ void App::pulldown_act(int item, int64_t now)
     if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to)) && (item != PullDown::Wifi || wifi_send_)) {
         drop_pulldown();
         if (item != PullDown::Gain || !dac) {
-            GuardGo go = item == PullDown::Bluetooth ? GuardGo::Bluetooth
-                         : item == PullDown::Wifi    ? GuardGo::Wifi
-                         : item == PullDown::Gain    ? GuardGo::Gain
-                                                     : GuardGo::Sleep;
+            GuardGo go = item == PullDown::Bluetooth  ? GuardGo::Bluetooth
+                         : item == PullDown::Wifi       ? GuardGo::Wifi
+                         : item == PullDown::Gain       ? GuardGo::Gain
+                         : item == PullDown::Brightness ? GuardGo::Brightness
+                                                        : GuardGo::Sleep;
             guard_leave(mode, go, now);
             return;
         }
@@ -25202,9 +25206,12 @@ void App::pulldown_act(int item, int64_t now)
         return;
     case PullDown::Gain:
     case PullDown::Sleep:
+    case PullDown::Brightness:
         drop_pulldown();
         open_settings_page(now);
-        pd_value_ = item == PullDown::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Sleep;
+        pd_value_ = item == PullDown::Gain    ? SettingsPage::Key::Gain
+                    : item == PullDown::Sleep ? SettingsPage::Key::Sleep
+                                              : SettingsPage::Key::Brightness;
         return;
     case PullDown::Dimmer:
     case PullDown::Brighter: {
@@ -31718,7 +31725,8 @@ int App::svc_key(const std::string& id) { return (int)(std::hash<std::string>{}(
 bool App::pull_jump(int item, PageId& to)
 {
     to = item == PullDown::Bluetooth ? PageId::Bt : item == PullDown::Wifi ? PageId::Wifi : PageId::Settings;
-    return item == PullDown::Bluetooth || item == PullDown::Wifi || item == PullDown::Gain || item == PullDown::Sleep;
+    return item == PullDown::Bluetooth || item == PullDown::Wifi || item == PullDown::Gain || item == PullDown::Sleep ||
+           item == PullDown::Brightness;
 }
 
 bool App::sheet_push(int item, PageId& to, uint32_t& idx) const

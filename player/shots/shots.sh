@@ -308,7 +308,7 @@ for r in header pivot home setting eq dialog volexit; do
     for ph in down held up; do press_list+=("press:0:$r:$ph"); done
 done
 shot_list+=("${press_list[@]}")
-pd_items=(bt sleep dim bright prev play next track)
+pd_items=(bt sleep dim bright brightness prev play next track)
 [[ $board == v1 ]] && pd_items+=(wifi gain)
 [[ $board == r1 || $board == a105 ]] && pd_items+=(wifi)
 pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:bt pulldown:500:sleep)

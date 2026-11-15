@@ -21,7 +21,7 @@ int panel_close_ms();
 
 class PullDown {
 public:
-    enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Prev, Play, Next, Track, kItems };
+    enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Brightness, Prev, Play, Next, Track, kItems };
 
     struct Info {
         bool bt = false;

@@ -74,7 +74,7 @@ void Session::top_up()
 void Session::mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from)
 {
     for (size_t i = from; i < entries.size() && i < keys.size(); i++)
-        fed_[keys[i]] = {entries[i].gain, entries[i].tube, entries[i].gapless};
+        fed_[keys[i]] = {entries[i].gain, entries[i].tube, entries[i].gapless, entries[i].speed};
 }
 
 bool Session::fed_changed() const
@@ -88,7 +88,8 @@ bool Session::fed_changed() const
         auto it = fed_.find(q_->key(r));
         if (it != fed_.end() && it->first != decoding_key_) {
             QueueEntry e = entry(r, prev);
-            if (e.gain != it->second.gain || e.tube != it->second.tube || e.gapless != it->second.gapless)
+            if (e.gain != it->second.gain || e.tube != it->second.tube || e.gapless != it->second.gapless ||
+                e.speed != it->second.speed)
                 return true;
         }
         prev = r;
@@ -325,6 +326,22 @@ void Session::regain()
         play_slot(q_->current_slot(), position(), true, position_rate());
     else
         requeue();
+}
+
+void Session::respeed()
+{
+    if (status_ == Status::Stopped || live_held() || post_.on || q_->empty() || q_->row_of_key(cur_key_) < 0) {
+        requeue();
+        return;
+    }
+    uint64_t at = position();
+    uint32_t rate = position_rate();
+    if (status_ == Status::Paused) {
+        play_slot(q_->current_slot(), at, true, rate);
+        return;
+    }
+    feed(false, 0);
+    seek(at, rate);
 }
 
 void Session::stop_all()

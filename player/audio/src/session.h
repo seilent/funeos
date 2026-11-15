@@ -33,7 +33,9 @@ public:
     void seek(uint64_t frame, uint32_t rate = 0);
     void requeue();
     void regain();
+    void respeed();
     void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
+    void set_speed(std::function<uint32_t(uint32_t)> f) { speed_ = std::move(f); }
     void set_tube(std::function<int8_t(uint32_t)> f) { tube_ = std::move(f); }
     void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
     void set_resolve(std::function<void(uint32_t)> f) { resolve_ = std::move(f); }
@@ -86,12 +88,15 @@ private:
         e.exact = e.begin_ms || e.end_ms;
         if (e.exact && index_)
             e.index = index_(row);
+        if (speed_)
+            e.speed = speed_(row);
         return e;
     }
 
     Engine* eng_;
     PlayQueue* q_;
     std::function<int32_t(uint32_t)> gain_;
+    std::function<uint32_t(uint32_t)> speed_;
     std::function<int8_t(uint32_t)> tube_;
     std::function<bool(uint32_t, uint32_t)> gapless_;
     std::function<void(uint32_t)> resolve_;
@@ -102,6 +107,7 @@ private:
         int32_t gain;
         int8_t tube;
         bool gapless;
+        uint32_t speed;
     };
     std::map<uint32_t, Fed> fed_;
     uint32_t feeds_ = 0, decoding_key_ = 0;

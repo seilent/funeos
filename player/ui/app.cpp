@@ -20415,7 +20415,7 @@ bool App::cover_view() const
         return false;
     if (saver_.shown() && !bd_want_)
         return !saver_dropped_;
-    if (lock_shown_ && !bd_want_)
+    if ((lock_shown_ || (off_ && lock_armed_ && cover_shown_ && !storage_ && !board::kSaverGroundCut)) && !bd_want_)
         return true;
     if (phase_ == Phase::Np || phase_ == Phase::NpEnter)
         return np_.lyrics_shown();

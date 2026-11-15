@@ -243,9 +243,12 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         std::vector<RecoveryPage::Row> items;
         if (at == RescuePage::Images) {
             items.push_back({"update", "update.upt", RecoveryPage::Act::None, {}, "remove on a computer"});
-            for (const ImageRow& m : imgs)
-                items.push_back({"image", m.name, RecoveryPage::Act::Row, {image_title(m), kTwinBody}, image_value(m),
-                                 {}, "update firmware", "keep firmware"});
+            for (const ImageRow& m : imgs) {
+                items.push_back({"image", m.name, RecoveryPage::Act::Row, {image_title(m)}, image_value(m), {},
+                                 "update firmware", "keep firmware", image_body(fonts, m, v.k_version)});
+                if (m.rc == 6 || m.test)
+                    items.back().sub = kSettingsBack;
+            }
             line = "2 not listed";
         } else {
             for (const char* n : {"v1-20261114-101500", "v1-20261101-213000"}) {

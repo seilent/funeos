@@ -85,6 +85,25 @@ std::vector<std::string> RecoveryPage::body_lines(Fonts& f, const std::string& b
     return wrap_lines(f, ms, body, to64(canvas_w() - tok::edge) - to64(tok::edge), 8);
 }
 
+bool RecoveryPage::body_fits(Fonts& f, const std::string& body)
+{
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    std::vector<std::string> lines = body_lines(f, body);
+    std::string got, want;
+    for (const std::string& l : lines) {
+        if (f.width64(ms, l.c_str()) > max64)
+            return false;
+        got += l;
+    }
+    for (char ch : body)
+        if (ch != ' ')
+            want += ch;
+    got.erase(std::remove(got.begin(), got.end(), ' '), got.end());
+    return lines.size() <= 2 && got == want;
+}
+
 void RecoveryPage::open_ask(int row, int at, int64_t now)
 {
     over_ = true;

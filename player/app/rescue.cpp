@@ -384,21 +384,12 @@ std::string image_title(const ImageRow& r)
     return r.rc == 6 ? "older " + r.version : r.test ? "test signed " + r.version : "update " + r.version;
 }
 
-ProbeInfo probe_read(const std::string& out)
+std::string image_body(Fonts& f, const ImageRow& m, const std::string& k)
 {
-    ProbeInfo p;
-    for (const std::string& l : lines(out)) {
-        std::vector<std::string> w = words(untag(trim(l)));
-        if (w.size() != 2)
-            continue;
-        if (w[0] == "md5")
-            p.md5 = w[1];
-        else if (w[0] == "build")
-            p.build = w[1];
-        else if (w[0] == "cardfw")
-            p.cardfw = w[1] == "yes";
-    }
-    return p;
+    if (m.test)
+        return kImageTest;
+    std::string b = "restarts to install. " + k + " stays as known good";
+    return !k.empty() && RecoveryPage::body_fits(f, b) ? b : "restarts to install. K stays as known good";
 }
 
 std::vector<int> keys_down(int fd, RescueIoctl io)
@@ -499,9 +490,8 @@ int run_held(const HeldEnv& e)
 }
 
 Rescue::Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock)
-    : env_(std::move(env)), args_(std::move(a)), clock_(clock), page_(f), run_(env_.run)
+    : fonts_(f), env_(std::move(env)), args_(std::move(a)), clock_(clock), page_(f), run_(env_.run)
 {
-    build_ = trim(read_small(path("/etc/funeos/build")));
     seq_ = trim(read_small(path("/etc/funeos/seq")));
     if (seq_.empty() || seq_.size() > 10 || seq_.find_first_not_of("0123456789") != std::string::npos)
         seq_ = "0";
@@ -577,16 +567,11 @@ void Rescue::show(RescuePage p, int focus)
             if (update_upt_)
                 items.push_back({"update", "update.upt", RecoveryPage::Act::None, {}, "remove on a computer"});
             for (const ImageRow& m : imgs_) {
-                RecoveryPage::Row r{"image", m.name, RecoveryPage::Act::Row, {}, image_value(m), {}, "update firmware",
-                                    "keep firmware"};
-                if (m.path == probed_) {
-                    r.asks.push_back(image_title(m));
-                    r.asks.push_back(kTwinBody);
-                    if (!build_.empty() && probe_.build == build_)
-                        r.asks.push_back("same as the running firmware");
-                    r.asks.push_back(probe_.cardfw ? "if it does not start, put K back on a computer"
-                                                   : "only a computer rename brings K back");
-                }
+                RecoveryPage::Row r{"image", m.name, RecoveryPage::Act::Row, {image_title(m)}, image_value(m), {},
+                                    "update firmware", "keep firmware"};
+                r.body = image_body(fonts_, m, k_name_);
+                if (m.rc == 6 || m.test)
+                    r.sub = kSettingsBack;
                 items.push_back(r);
             }
         } else {
@@ -674,8 +659,9 @@ void Rescue::firmware(int64_t now)
     view_.k_version.clear();
     view_.images = -1;
     k_twin_.clear();
+    k_name_.clear();
     k_line_.clear();
-    probed_.clear();
+    then_.clear();
     list_at_ = 0;
     refresh();
     if (!view_.card_rw || !verb(Job::Resolve, rescue_row("resolve"), {}, "firmware", now))
@@ -719,13 +705,15 @@ void Rescue::check_read(const VerbDone& d)
     else if (d.rc != 0 && !k_twin_.empty() && upt_bad && !twin_bad)
         view_.k = RescueK::Restore;
     k_line_ = view_.k == RescueK::None ? (first.empty() ? verb_line(d.out) : first) : "";
-    if (view_.k == RescueK::Flash) {
+    if (!k_twin_.empty()) {
         std::string v = k_twin_.substr(std::min(k_twin_.size(), b.size() + 5));
         if (ends(v, ".bak"))
             v = v.substr(0, v.size() - 4);
         size_t dash = v.rfind('-');
-        view_.k_version = dash == std::string::npos ? v : v.substr(0, dash);
+        k_name_ = dash == std::string::npos ? v : v.substr(0, dash);
     }
+    if (view_.k == RescueK::Flash)
+        view_.k_version = k_name_;
 }
 
 void Rescue::next_statement(int64_t now)
@@ -760,8 +748,10 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
                 return;
         } else {
             ImageRow k;
-            if (statement_read(d.out, d.rc, k))
+            if (statement_read(d.out, d.rc, k)) {
                 view_.k_version = image_value(k);
+                k_name_ = k.version;
+            }
         }
         ImageList L = search_images(env_.card, board::kName, kImageEntries, kImageBudgetMs, clock_);
         cand_ = L.paths;
@@ -791,30 +781,13 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         show(RescuePage::Firmware);
         toast("flash K failed", last, now);
         return;
-    case Job::Probe: {
-        ProbeInfo got = probe_read(d.out);
-        probed_.clear();
-        if (d.rc == 0 && (got.md5.empty() || got.build.empty())) {
-            show(RescuePage::Images, page_.focus());
-            toast(title_ + " failed", "the probe gave no md5 or build", now);
+    case Job::KeepRoot:
+        if (d.rc == 0 && verb(Job::RestoreK, rescue_row("restorek"), {}, title_, now))
             return;
-        }
-        if (d.rc == 0) {
-            probe_ = got;
-            probed_ = probing_;
-            int row = -1;
-            show(RescuePage::Images, page_.focus());
-            for (size_t i = 0; i < paths_.size(); i++)
-                if (paths_[i] == probed_)
-                    row = (int)i;
-            if (row >= 0)
-                page_.tap_row(row, now);
-            return;
-        }
-        show(RescuePage::Images, page_.focus());
-        toast(title_ + " failed", last, now);
+        pend_line_ = title_ + " failed";
+        pend_sub_ = last;
+        firmware(now);
         return;
-    }
     case Job::Flash:
         if (d.rc == 0) {
             exit_ = kRescueFlash;
@@ -825,6 +798,16 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         firmware(now);
         return;
     case Job::RestoreK:
+        if (!then_.empty()) {
+            std::string p = then_;
+            then_.clear();
+            if (d.rc == 0 && verb(Job::Flash, rescue_row("flash"), {p}, then_title_, now))
+                return;
+            pend_line_ = then_title_ + " failed";
+            pend_sub_ = last;
+            firmware(now);
+            return;
+        }
         pend_line_ = d.rc == 0 ? "restore K done" : "restore K failed";
         pend_sub_ = last;
         firmware(now);
@@ -850,12 +833,13 @@ void Rescue::pick(const std::string& id, int64_t now)
         auto m = std::find_if(imgs_.begin(), imgs_.end(), [&](const ImageRow& r) { return r.path == p; });
         if (m == imgs_.end())
             return;
-        if (p == probed_) {
-            verb(Job::Flash, rescue_row("flash"), {p, probe_.md5, probe_.build}, m->name, now);
+        if (view_.k == RescueK::Restore) {
+            then_ = p;
+            then_title_ = m->name;
+            if (!verb(Job::KeepRoot, rescue_row("keeproot"), {}, m->name, now))
+                then_.clear();
         } else {
-            probing_ = p;
-            probed_.clear();
-            verb(Job::Probe, rescue_row("probe"), {p}, m->name, now);
+            verb(Job::Flash, rescue_row("flash"), {p}, m->name, now);
         }
         return;
     }
@@ -898,7 +882,10 @@ void Rescue::pick(const std::string& id, int64_t now)
         show(at_, 0);
         return;
     case RescueKind::Write:
-        verb(strcmp(r->id, "restorek") == 0 ? Job::RestoreK : Job::Write, r, {}, r->title, now);
+        if (strcmp(r->id, "restorek") == 0)
+            verb(Job::KeepRoot, rescue_row("keeproot"), {}, r->title, now);
+        else
+            verb(Job::Write, r, {}, r->title, now);
         return;
     case RescueKind::Read:
         verb(Job::FlashK, r, {}, r->title, now);

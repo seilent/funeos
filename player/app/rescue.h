@@ -19,7 +19,8 @@ constexpr int kRescueStart = 0, kRescueSafe = 10, kRescueReboot = 11, kRescuePow
 constexpr int kImageEntries = 4096;
 constexpr int64_t kImageBudgetMs = 5000;
 constexpr int64_t kCardPollMs = 2000;
-constexpr const char* kTwinBody = "the file moves to the card root as a K twin and its .sig is removed";
+constexpr const char* kSettingsBack = "unknown settings go back to defaults";
+constexpr const char* kImageTest = "installs only if it has a recovery menu";
 
 using RescueClock = int64_t (*)();
 using RescueIoctl = int (*)(int fd, unsigned long req, void* arg);
@@ -58,11 +59,6 @@ struct ImageRow {
     bool test = false;
 };
 
-struct ProbeInfo {
-    std::string md5, build;
-    bool cardfw = false;
-};
-
 std::string rescue_line(const RescueArgs& a);
 std::string verb_line(const std::string& out);
 std::string usb_debug_value(const std::string& settings, bool marker);
@@ -75,7 +71,7 @@ std::vector<std::string> list_backups(const std::string& card, const char* board
 bool statement_read(const std::string& out, int rc, ImageRow& row);
 std::string image_value(const ImageRow& r);
 std::string image_title(const ImageRow& r);
-ProbeInfo probe_read(const std::string& out);
+std::string image_body(Fonts& f, const ImageRow& m, const std::string& k);
 std::vector<int> keys_down(int fd, RescueIoctl io);
 void ignore_held(Input& in, const std::vector<int>& codes, int64_t now);
 
@@ -119,7 +115,7 @@ public:
     void quit();
 
 private:
-    enum class Job : uint8_t { None, Resolve, Check, KSig, Statements, FlashK, Probe, Flash, Write, RestoreK, Read };
+    enum class Job : uint8_t { None, Resolve, Check, KSig, Statements, FlashK, KeepRoot, Flash, Write, RestoreK, Read };
 
     void refresh();
     void show(RescuePage p, int focus = 0);
@@ -136,6 +132,7 @@ private:
     std::string path(const std::string& p) const { return env_.root + p; }
     bool charger() const;
 
+    Fonts& fonts_;
     RescueEnv env_;
     RescueArgs args_;
     RescueClock clock_;
@@ -147,10 +144,9 @@ private:
     DataState data_;
     RescuePage at_ = RescuePage::Top;
     Job job_ = Job::None;
-    std::string title_, k_twin_, k_line_, probed_, probing_, build_, seq_, pend_line_, pend_sub_, toasted_;
+    std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, pend_line_, pend_sub_, toasted_;
     std::vector<ImageRow> imgs_;
     std::vector<std::string> cand_, backups_, paths_;
-    ProbeInfo probe_;
     bool capped_ = false, timed_ = false, update_upt_ = false, dark_ = false, card_was_ = false, card_new_ = false;
     int exit_ = -1, list_at_ = 0, not_listed_ = 0, next_cand_ = 0;
     int64_t beat_at_ = -1, input_at_ = 0, poll_at_ = 0, shown_at_ = -1, toast_at_ = -1;

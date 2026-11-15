@@ -52,6 +52,7 @@ public:
     const std::vector<std::pair<std::string, std::string>>& info() const { return info_; }
     const Menu& dialog() const { return menu_; }
     static std::vector<std::string> body_lines(Fonts& f, const std::string& body);
+    static bool body_fits(Fonts& f, const std::string& body);
     void frame(int64_t now, Presenter& p);
     bool animating(int64_t now) const;
     int64_t wake_at(int64_t now) const;

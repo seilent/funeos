@@ -21,6 +21,8 @@ tw=
 pm=
 pm2=
 pp=
+fp=
+fs=
 kb= kid= ktwin= kmd5= kbuild= kx= kline=
 
 say() {
@@ -41,7 +43,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] unmark [stale]
        funeos-cardfw flashed TWIN MD5 BUILD
        funeos-cardfw [-c CARD] [-w SECS] backup | logs
-       funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | probe BOARD PATH | flash BOARD PATH MD5 BUILD
+       funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD | flash BOARD PATH
        funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | kboot clear | dock on NAME | dock off
        funeos-cardfw usbdebug pin
 EOF
@@ -544,13 +546,18 @@ picked() {
 }
 
 pick_clean() {
-    local f n x
+    local f n p
     f=$(picked "$kb")
     [ -f "$f" ] && [ ! -L "$f" ] || return 0
     lock || return 0
-    read -r n x 2> /dev/null < "$f"
+    read -r n p 2> /dev/null < "$f"
     if twin_ok "$kb" "$n" && [ "$n" != "$ktwin" ] && [ -f "$c/$n" ] && [ ! -L "$c/$n" ]; then
-        rm -f "${c:?}/$n" && say "picked twin $n removed"
+        if p=$(card_rel "$p") && case $p in */*/*) false ;; esac && [ ! -e "$c/$p" ] && [ ! -L "$c/$p" ] && [ -d "$(dirname "$c/$p")" ] &&
+            [ ! -L "$(dirname "$c/$p")" ] && mv "$c/$n" "$c/$p" && sync; then
+            say "picked twin $n back to $p"
+        else
+            say "picked twin $n kept"
+        fi
     fi
     rm -f "${f:?}"
     sync
@@ -612,7 +619,7 @@ cmd_resolve() {
     say "resolved"
 }
 
-unprobe() {
+unloop() {
     if [ -n "$pm2" ]; then
         "$r/bin/umount" -d "$pm2" 2> /dev/null
         rmdir "$pm2" 2> /dev/null
@@ -625,96 +632,260 @@ unprobe() {
     fi
     [ -z "$pp" ] || rm -f "${pp:?}"
     pp=
+    [ -z "$fp" ] || rm -f "${fp:?}"
+    [ -z "$fs" ] || rm -f "${fs:?}"
+    fp= fs=
 }
 
-cmd_probe() {
-    local b=${1:-} rel f m size ch rk=0 need free bd= bl= sq= cf=no
-    [ $# = 2 ] && board_ok "$b" || usage
-    rel=$(card_rel "$2") || { say "image path $2 refused"; return 1; }
-    f=$c/$rel
-    [ -f "$f" ] && [ ! -L "$f" ] || { say "no image $rel"; return 1; }
-    writable || return 1
-    "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" 0 || { say "$rel is not a signed $b image"; return 1; }
-    cmd_check "$b" || { say "K on the card does not check, no image is flashed"; return 1; }
-    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b"; return 1; }
-    m=$(md5of "$f") || { say "$rel unreadable"; return 1; }
-    [ "$m" != "$kmd5" ] || { say "$rel is K"; return 1; }
-    size=$(wc -c < "$f")
-    sh "$r/usr/libexec/funeos-datafw" battery || { say "battery low, no image is flashed"; return 1; }
-    pm=$r/tmp/cardfw.iso.$$
-    mkdir "$pm" || { pm=; say "no mount dir"; return 1; }
-    "$r/bin/mount" -t iso9660 -o loop,ro "$f" "$pm" || { say "$rel does not mount"; return 1; }
-    set --
-    for ch in "$pm"/ota_v0/rootfs.squashfs.[0-9][0-9][0-9][0-9].*; do
-        [ -f "$ch" ] || continue
-        set -- "$@" "$ch"
-        rk=$((rk + $(wc -c < "$ch") / 1024 + 1))
+name_ok() {
+    case $1 in '' | .* | -* | *..* | *[!A-Za-z0-9._+-]*) return 1 ;; esac
+}
+
+lower() {
+    printf '%s' "$1" | tr 'A-Z' 'a-z'
+}
+
+pick_rel() {
+    local b=$1 p=$2 n s
+    n=${p##*/}
+    case $p in */*/*) return 1 ;; esac
+    case $n in .* | *.part.*) return 1 ;; esac
+    case $(lower "$n") in *.upt) ;; *) return 1 ;; esac
+    if [ "$n" = "$p" ]; then
+        case $(lower "$n") in "$b.upt" | update.upt) return 1 ;; esac
+    else
+        s=${p%/*}
+        case $s in .*) return 1 ;; esac
+        case $(lower "$s") in funeos-backup | funeos-logs) return 1 ;; esac
+        [ -d "$c/$s" ] && [ ! -L "$c/$s" ] || return 1
+    fi
+    [ -f "$c/$p" ] && [ ! -L "$c/$p" ]
+}
+
+copy_of() {
+    local b=$1 m=$2 sz=$3 f p
+    for f in "$c"/*.[uU][pP][tT] "$c"/*/*.[uU][pP][tT]; do
+        p=${f#"$c"/}
+        pick_rel "$b" "$p" || continue
+        [ "$(wc -c < "$f")" = "$sz" ] && [ "$(md5of "$f")" = "$m" ] || continue
+        if [ -e "$c/$b.upt.sig" ] || [ -L "$c/$b.upt.sig" ]; then
+            [ -f "$f.sig" ] && [ ! -L "$f.sig" ] && cmp -s "$c/$b.upt.sig" "$f.sig" || continue
+        fi
+        echo "$p"
+        return 0
     done
-    [ $# -gt 0 ] || { say "$rel holds no rootfs"; return 1; }
-    need=$((size / 512 + 65536 + rk))
+    return 1
+}
+
+lone() {
+    local b=$1 f=$2 m=$3 p=$4 s d
+    m=$(echo "$m" | cut -c1-8)
+    for s in "$p/$b"-*.upt.sig "$p/$b"-*.upt.sig.bad; do
+        [ -f "$s" ] && [ ! -L "$s" ] || continue
+        d=${s%.bad}
+        d=${d%.sig}
+        [ ! -e "$d" ] && [ ! -L "$d" ] && card_rel "$d" > /dev/null || continue
+        case $s in
+            *.bad)
+                case ${d##*/} in "$b-$m.upt" | "$b-$m"-[0-9]*.upt) ;; *) continue ;; esac
+                ;;
+            *) "$r/usr/bin/funeos-fwsig" "$f" "$s" 0 > /dev/null 2>&1 || continue ;;
+        esac
+        echo "$d"
+        return 0
+    done
+    return 1
+}
+
+cmd_keeproot() {
+    local b=${1:-} f m v w n i dst p g=
+    [ $# = 1 ] && board_ok "$b" || usage
+    writable || return 1
+    f=$c/$b.upt
+    kmd5=
+    if [ -e "$c/$b.upt.k" ] || [ -L "$c/$b.upt.k" ]; then
+        rec_read "$c/$b.upt.k" "$b" 5 || { say "$b.upt.k fails its checks, $b.upt kept"; return 1; }
+    fi
+    [ -f "$f" ] && [ ! -L "$f" ] || { say "no $b.upt to keep"; return 0; }
+    m=$(md5of "$f") || { say "$b.upt unreadable"; return 1; }
+    [ "$m" != "$kmd5" ] || { say "$b.upt is K"; return 0; }
+    if p=$(copy_of "$b" "$m" "$(wc -c < "$f")"); then
+        say "$b.upt is a copy of $p, not moved"
+        return 0
+    fi
+    v=
+    if [ -f "$f.sig" ] && [ ! -L "$f.sig" ]; then
+        g=bad
+        if w=$("$r/usr/bin/funeos-fwsig" "$f" "$f.sig" 0 2> /dev/null); then
+            g=sig
+            v=${w#signed }
+            v=${v% test}
+        fi
+    fi
+    name_ok "$v" || v=$(echo "$m" | cut -c1-8)
+    p=$c/funeos-firmware
+    if [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; then
+        say "funeos-firmware on the card is not a folder, $b.upt kept"
+        return 1
+    fi
+    [ -d "$p" ] || mkdir "$p" || { say "funeos-firmware not made, $b.upt kept"; return 1; }
+    if [ -z "$g" ] && dst=$(lone "$b" "$f" "$m" "$p"); then
+        mv "$f" "$dst" && sync || { say "$b.upt not moved"; return 1; }
+        say "$b.upt moved to funeos-firmware/${dst##*/}, beside its sidecar"
+        return 0
+    fi
+    n=$b-$v
+    i=1
+    while :; do
+        dst=$p/$n.upt
+        [ $i = 1 ] || dst=$p/$n-$i.upt
+        card_rel "$dst" > /dev/null || { say "${dst##*/} refused"; return 1; }
+        if [ -L "$dst" ] || [ -L "$dst.sig" ] || [ -L "$dst.sig.bad" ]; then
+            say "funeos-firmware/${dst##*/} is a link, $b.upt kept"
+            return 1
+        fi
+        [ -e "$dst" ] || [ -e "$dst.sig" ] || [ -e "$dst.sig.bad" ] || break
+        i=$((i + 1))
+        [ $i -le 99 ] || { say "no free name for $n in funeos-firmware, $b.upt kept"; return 1; }
+    done
+    if [ "$g" = sig ]; then
+        mv "$f.sig" "$dst.sig" && sync || { say "$b.upt.sig not moved"; return 1; }
+    elif [ "$g" = bad ]; then
+        mv "$f.sig" "$dst.sig.bad" && sync || { say "$b.upt.sig not moved"; return 1; }
+    fi
+    mv "$f" "$dst" && sync || { say "$b.upt not moved"; return 1; }
+    say "$b.upt moved to funeos-firmware/${dst##*/}"
+}
+
+cmd_flash() {
+    local b=${1:-} rel f n m size ch need free fl w rc x= v bd= bl= sq= cf=no rs=no
+    [ $# -ge 2 ] && board_ok "$b" || usage
+    if [ "${3:-}" = --unsigned ]; then
+        say "--unsigned refused, funeos-fwsig has no --check"
+        return 1
+    fi
+    [ $# = 2 ] || usage
+    rel=$(card_rel "$2") || { say "image path $2 refused"; return 1; }
+    n=${rel##*/}
+    f=$c/$rel
+    pick_rel "$b" "$rel" || { say "$n not installed: not a listed image"; return 1; }
+    writable || return 1
+    resolve "$b" || { say "$n not installed: known good copy damaged"; return 1; }
+    if [ -e "$c/update.upt" ] || [ -L "$c/update.upt" ]; then
+        say "$n not installed: update.upt blocks flashing. remove it on a computer"
+        return 1
+    fi
+    if [ ! -e "$c/$b.upt.k" ] && [ ! -L "$c/$b.upt.k" ]; then
+        say "$n not installed: no known good version on this card"
+        return 1
+    fi
+    cmd_check "$b" || { say "$n not installed: known good copy damaged"; return 1; }
+    rec_read "$c/$b.upt.k" "$b" 5 || { say "$n not installed: known good copy damaged"; return 1; }
+    if ! sh "$r/usr/libexec/funeos-datafw" battery; then
+        fl=$(awk '$1 == "battery" {print $2; exit}' "$r/etc/funeos/datatable" 2> /dev/null)
+        say "$n not installed: battery under ${fl:-the floor}%, charge or plug in first"
+        return 1
+    fi
+    size=$(wc -c < "$f")
+    need=$((size / 512 + 65536))
     free=$(df -k "$c" 2> /dev/null | awk 'NR == 2 {print $4}')
     case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
     if [ "$free" -lt "$need" ]; then
         say "card free $free KB, the flash needs $need KB"
+        say "$n not installed: card full, needs $(((need + 1023) / 1024)) MB"
         return 1
     fi
+    fp=$c/$b.upt.part.$$ fs=$c/$b.upt.sig.part.$$
+    if ! cp "$f" "$fp" 2> /dev/null; then
+        say "$n not installed: copy to the card failed"
+        return 1
+    fi
+    if [ -f "$f.sig" ] && [ ! -L "$f.sig" ] && ! cp "$f.sig" "$fs" 2> /dev/null; then
+        say "$n not installed: copy to the card failed"
+        return 1
+    fi
+    sync
+    if ! echo 3 2> /dev/null > "$r/proc/sys/vm/drop_caches"; then
+        say "page cache not dropped, the copy not read back from the card"
+        say "$n not installed: copy to the card failed"
+        return 1
+    fi
+    rc=0
+    w=$("$r/usr/bin/funeos-fwsig" "$fp" "$fs" 0 2> /dev/null) || rc=$?
+    case $rc in
+        0) ;;
+        4) say "$n not installed: not for this player"; return 1 ;;
+        2 | 7) say "$n not installed: file damaged"; return 1 ;;
+        *) say "funeos-fwsig on the copy: $rc ${w:-}"; say "$n not installed: the file changed since it was picked"; return 1 ;;
+    esac
+    v=${w#signed }
+    v=${v% test}
+    name_ok "$v" || v=$n
+    m=$(md5of "$fp") || { say "$v not installed: file damaged"; return 1; }
+    [ "$m" != "$kmd5" ] || { say "$v not installed: same as the known good copy"; return 1; }
+    pm=$r/tmp/cardfw.iso.$$
+    mkdir "$pm" || { pm=; say "no mount dir"; return 1; }
+    "$r/bin/mount" -t iso9660 -o loop,ro "$fp" "$pm" || { say "$v not installed: file damaged"; return 1; }
+    set --
+    for ch in "$pm"/ota_v0/rootfs.squashfs.[0-9][0-9][0-9][0-9].*; do
+        [ -f "$ch" ] || continue
+        set -- "$@" "$ch"
+    done
+    [ $# -gt 0 ] || { say "$rel holds no rootfs"; say "$v not installed: file damaged"; return 1; }
     mkdir -p "$c/.funeos/rescue" || { say "no .funeos/rescue on the card"; return 1; }
     pp=$c/.funeos/rescue/$b.upt.rootfs.part.$$
-    cat "$@" > "$pp" || { say "rootfs not read"; return 1; }
+    cat "$@" > "$pp" || { say "$v not installed: file damaged"; return 1; }
     pm2=$r/tmp/cardfw.rootfs.$$
     mkdir "$pm2" || { pm2=; say "no mount dir"; return 1; }
-    "$r/bin/mount" -t squashfs -o loop,ro "$pp" "$pm2" || { say "the rootfs in $rel does not mount"; return 1; }
+    "$r/bin/mount" -t squashfs -o loop,ro "$pp" "$pm2" || { say "$v not installed: file damaged"; return 1; }
     read -r bd 2> /dev/null < "$pm2/etc/funeos/board"
     read -r bl 2> /dev/null < "$pm2/etc/funeos/build"
     read -r sq 2> /dev/null < "$pm2/etc/funeos/seq"
+    read -r x 2> /dev/null < "$pm2/etc/funeos/version"
     [ -f "$pm2/usr/libexec/funeos-cardfw" ] && cf=yes
-    unprobe
-    [ "$bd" = "$b" ] || { say "$rel holds a ${bd:-unknown} rootfs"; return 1; }
-    hex32 "$bl" || { say "$rel names no build"; return 1; }
+    [ -f "$pm2/usr/bin/funeos-rescue" ] && rs=yes
+    "$r/bin/umount" -d "$pm2" 2> /dev/null
+    rmdir "$pm2" 2> /dev/null
+    pm2=
+    "$r/bin/umount" -d "$pm" 2> /dev/null
+    rmdir "$pm" 2> /dev/null
+    pm=
+    rm -f "${pp:?}"
+    pp=
     say "md5 $m"
-    say "build $bl"
+    say "build ${bl:-none}"
     say "seq ${sq:-none}"
+    say "version ${x:-none}"
     say "cardfw $cf"
-}
-
-cmd_flash() {
-    local b=${1:-} m=${3:-} x=${4:-} rel f n st tw pk got
-    [ $# = 4 ] && board_ok "$b" && hex32 "$m" && hex32 "$x" || usage
-    rel=$(card_rel "$2") || { say "image path $2 refused"; return 1; }
-    f=$c/$rel
-    writable || return 1
-    resolve "$b" || return 1
-    [ -f "$f" ] && [ ! -L "$f" ] || { say "no image $rel"; return 1; }
-    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b"; return 1; }
-    [ "$m" != "$kmd5" ] || { say "$rel is K"; return 1; }
-    got=$(md5of "$f")
-    [ "$got" = "$m" ] || { say "$rel md5 ${got:-unreadable}, the probe read $m"; return 1; }
-    n=${rel##*/}
-    case $n in *.[uU][pP][tT]) n=${n%????} ;; esac
-    st=$(printf '%s' "$n" | tr -cd 'A-Za-z0-9._+-')
-    [ -n "$st" ] || st=image
-    tw=$b.upt.$st-$(echo "$m" | cut -c1-8).bak
-    twin_ok "$b" "$tw" || { say "twin name $tw refused"; return 1; }
-    if [ -e "$c/$tw" ] || [ -L "$c/$tw" ]; then
-        got=$(md5of "$c/$tw")
-        [ "$got" = "$m" ] || { say "$tw exists with md5 ${got:-unreadable}, not replaced"; return 1; }
-    fi
-    pk=$(picked "$b")
-    if ! mkdir -p "$c/.funeos/rescue" || ! printf '%s %s\n' "$tw" "$rel" > "$pk.part.$$" || ! sync ||
-        ! mv -f "$pk.part.$$" "$pk"; then
-        rm -f "${pk:?}.part.$$"
-        say "pick record not written"
+    say "rescue $rs"
+    [ "$bd" = "$b" ] || { say "$rel holds a ${bd:-unknown} rootfs"; say "$v not installed: not for this player"; return 1; }
+    hex32 "$bl" || { say "$rel names no build"; say "$v not installed: file damaged"; return 1; }
+    [ $cf = yes ] || { say "$v has no recovery menu"; return 1; }
+    cmd_mark "$b" "$bl" || return 1
+    trap '' HUP INT TERM
+    rm -f "${c:?}/$b.upt.sig"
+    sync
+    if ! mv -f "$fp" "$c/$b.upt"; then
+        trap 'exit 1' HUP INT TERM
+        say "rename onto $b.upt failed"
         return 1
     fi
+    fp=
     sync
-    mv "$f" "$c/$tw.push" && sync || { say "$rel not moved to $tw.push"; return 1; }
-    rm -f "${f:?}.sig"
-    sync
-    cmd_twin "$b" "$tw" "$m" || return 1
-    cmd_mark "$b" "$x" || return 1
-    cmd_place "$b" X "$tw" "$m" || return 1
+    if [ -f "$fs" ]; then
+        mv -f "$fs" "$c/$b.upt.sig" || { trap 'exit 1' HUP INT TERM; say "rename onto $b.upt.sig failed"; return 1; }
+        sync
+    fi
+    fs=
+    trap 'exit 1' HUP INT TERM
+    if ! echo 3 2> /dev/null > "$r/proc/sys/vm/drop_caches"; then
+        say "page cache not dropped, $b.upt not read back from the card"
+        return 1
+    fi
+    x=$(md5of "$c/$b.upt")
+    [ "$x" = "$m" ] || { say "$b.upt reads md5 ${x:-none} after the rename, want $m"; return 1; }
     cmd_boot Recovery || return 1
-    say "$b.upt is $tw, stock recovery flashes it at the next boot"
+    say "$b.upt is $v, stock recovery flashes it at the next boot"
 }
 
 mtd5() {
@@ -857,7 +1028,7 @@ unpark() {
 }
 
 on_exit() {
-    unprobe
+    unloop
     [ -z "$mnt" ] || unpark
     unlock
 }
@@ -1180,7 +1351,7 @@ case $v in
     kept) cmd_kept "$@"; exit $? ;;
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
-    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug | resolve | probe | flash) ;;
+    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug | resolve | keeproot | flash) ;;
     backup | logs)
         trap on_exit EXIT
         trap 'term=1' HUP INT TERM
@@ -1208,7 +1379,7 @@ case $v in
     dock) cmd_dock "$@" || rc=$? ;;
     usbdebug) cmd_usbdebug "$@" || rc=$? ;;
     resolve) cmd_resolve "$@" || rc=$? ;;
-    probe) cmd_probe "$@" || rc=$? ;;
+    keeproot) cmd_keeproot "$@" || rc=$? ;;
     flash) cmd_flash "$@" || rc=$? ;;
 esac
 on_exit

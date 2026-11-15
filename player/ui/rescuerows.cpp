@@ -78,9 +78,9 @@ const std::vector<RescueRow> kTable = {
 
     {"resolve", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw, {"resolve", "<board>"},
      60, {}, A::Row},
+    {"keeproot", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw,
+     {"keeproot", "<board>"}, 300, {}, A::Row},
     {"statement", "images", kRescueVR, P::Images, S::Never, K::Read, 0, P::None, kFwsig, {"--statement"}, 10, {},
-     A::Row},
-    {"probe", "images", kRescueVR, P::Images, S::Never, K::Read, 0, P::None, kCardfw, {"probe", "<board>"}, 120, {},
      A::Row},
     {"flash", "images", kRescueVR, P::Images, S::Never, K::Write, 13, P::None, kCardfw, {"flash", "<board>"}, 300, {},
      A::Row},

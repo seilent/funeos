@@ -282,7 +282,8 @@ A freeze where fune waits on the card does not count toward the recovery flash. 
 
 A player crash leaves its fault record in `/data/funeos/crash.log`.
 
-After a kernel freeze or panic the V1 restarts by itself and keeps the kernel log in `/data/funeos/kcrash/`.
+After a kernel freeze or panic the V1 restarts by itself and keeps the kernel log in `/data/funeos/kcrash/`. After a
+kernel fault the V1 or the R1 reboots once, at most every 30 minutes, and the next start shows a notice.
 
 ## Build
 

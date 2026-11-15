@@ -61,6 +61,7 @@ child=
 nodev=0
 devsaid=0
 hung=0
+tainted_seen=0
 bleft=
 asked=0
 refilled=0
@@ -322,18 +323,24 @@ wdt_stop() {
     done
 }
 
+reboot_hold_ok() {
+    local x
+    hold_last=0
+    hold_now=$(date +%s 2> /dev/null)
+    read -r hold_last x 2> /dev/null < "$1"
+    case $hold_last in ''|*[!0-9]*) hold_last=0 ;; esac
+    [ -n "$hold_now" ] && [ $hold_last -le $hold_now ] && [ $((hold_now - hold_last)) -ge 1800 ]
+}
+
 dreboot() {
-    local now last=0 x p why=${1:-in D}
-    now=$(date +%s 2> /dev/null)
-    read -r last x 2> /dev/null < "$d/dreboot"
-    case $last in ''|*[!0-9]*) last=0 ;; esac
-    if [ -z "$now" ] || [ $last -gt $now ] || [ $((now - last)) -lt 1800 ]; then
-        say "child $child $why, reboot held off (last $last, now ${now:-?})"
+    local x p why=${1:-in D}
+    if ! reboot_hold_ok "$d/dreboot"; then
+        say "child $child $why, reboot held off (last $hold_last, now ${hold_now:-?})"
         return 1
     fi
     x=
     read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
-    put "$d/dreboot" "$now${x:+ $x}"
+    put "$d/dreboot" "$hold_now${x:+ $x}"
     if [ "$why" = "kill pending" ]; then
         tefail_add
         true > "$d/tefail.boot"
@@ -356,10 +363,57 @@ dreboot() {
     return 0
 }
 
+taint_check() {
+    local tv
+    [ $fam = x1600 ] || return 0
+    [ "$tainted_seen" = 1 ] && return 0
+    [ -r "$r/proc/sys/kernel/tainted" ] || return 0
+    tv=$(cat "$r/proc/sys/kernel/tainted" 2> /dev/null)
+    case $tv in ''|*[!0-9]*) return 0 ;; esac
+    [ $((tv & 128)) -ne 0 ] || return 0
+    tainted_seen=1
+    taint_reboot "$tv"
+}
+
+taint_reboot() {
+    local x p tv=$1
+    if ! reboot_hold_ok "$d/taintreboot"; then
+        say "kernel tainted $tv, reboot held off (last $hold_last, now ${hold_now:-?})"
+        return 1
+    fi
+    x=
+    read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    put "$d/taintreboot" "$hold_now${x:+ $x}" ||
+        { say "kernel tainted $tv, stamp not written, no reboot"; return 1; }
+    say "kernel tainted $tv, rebooting"
+    p=$(wdt_pid) && kill -9 "$p"
+    [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
+    "$r/bin/dmesg" < /dev/null >> "$d/hang.log" 2> /dev/null
+    "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
+    "$r/sbin/reboot" -n -f
+    return 0
+}
+
+taint_notice() {
+    local last bid x cur
+    [ $fam = x1600 ] || return 0
+    [ -e "$t/funeos.taintnotice" ] && return 0
+    read -r last bid x 2> /dev/null < "$d/taintreboot"
+    [ -n "$bid" ] || return 0
+    read -r cur 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    [ -n "$cur" ] && [ "$bid" != "$cur" ] || return 0
+    true > "$t/funeos.taintnotice"
+    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarted after a kernel fault" \
+            < /dev/null >> "$log" 2>&1
+    put "$d/taintreboot" "$last"
+}
+
 group_wait() {
     local i=0 next=10 w pw= since=0 kp=0
     while group; do
         sleep 1
+        taint_check
         i=$((i + 1))
         w=$(d_wchan)
         if [ -n "$w" ] && [ "$w" = "$pw" ]; then
@@ -1457,6 +1511,7 @@ watch() {
     while alive_child "$child"; do
         poll
         rc=$?
+        taint_check
         marks
         [ $asked = 1 ] || on_req
         [ $rc = 1 ] || continue
@@ -1610,6 +1665,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         [ $rc = 11 ] && chargewait
     fi
     crash_take left
+    taint_notice
     while :; do
         [ -e "$lock/stop" ] && quit stopped
         if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
@@ -1617,6 +1673,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             put_n 0
             put "$crashes" 0
         fi
+        taint_check
         n=$(num "$runs")
         c=$(num "$crashes")
         if [ $n -ge 3 ] && [ $fam = x1600 ]; then
@@ -1701,6 +1758,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         watch
         rm -f "$lock/child"
         child=
+        taint_check
         crash_take "$status" $((n + 1)) "$c"
         cpu_floor
         [ $fam != ap80 ] && svc_strays

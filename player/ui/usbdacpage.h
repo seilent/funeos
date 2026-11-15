@@ -28,7 +28,7 @@ constexpr int64_t kUsbDacSwitchMs = 3000;
 class UsbDacPage {
 public:
     enum class Act {
-        None, Back, EqChanged, EqDelete, EqRename, EqBand, EqBandAdded, EqImport, EqPick, EqExport, Gain, Feedback, Output, EqUpdate
+        None, Back, EqChanged, EqDelete, EqRename, EqBand, EqBandAdded, EqImport, EqPick, EqExport, Gain, Feedback, Output, EqUpdate, EqReset
     };
     enum Pivot { Host, Eq, Settings };
     struct SRow {

@@ -3444,7 +3444,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                 st.restore(output(), s, t);
                                 app.shot_eq_changed(t);
                             }});
-            at = knob(at + 600, 3);
+            at = knob(at + 600, 4);
             key(at, Ev::KnobSelect);
         }
         if (fit) {
@@ -3485,7 +3485,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += 600;
         }
         if (how == "bands" || how == "addband")
-            at = knob(at + 600, 4);
+            at = knob(at + 600, 5);
         if (how == "addband")
             key(at, Ev::KnobSelect);
         if (how == "save" || how == "saved" || how == "delete" || rename)
@@ -3511,7 +3511,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     app.eq_store().add_band(output(), t);
                                 app.shot_eq_changed(t);
                             }});
-            at = knob(at + 720, 13);
+            at = knob(at + 720, 14);
         }
         if (how == "edit") {
             at = knob(at + 600, 2);
@@ -5681,12 +5681,41 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         }
         if (corr || how == "headroom") {
             how.clear();
-            at = f.size() > 3 && f[3] == "top" ? at + 600 : knob(at, 5) + 600;
+            at = f.size() > 3 && f[3] == "top" ? at + 600 : knob(at, 6) + 600;
         }
         if (peak) {
-            at = knob(at, how == "peakedit" ? 4 : 5) + 600;
+            at = knob(at, how == "peakedit" ? 5 : 6) + 600;
             if (how == "peakedit")
                 key(at, Ev::KnobSelect);
+            how.clear();
+        }
+        if (how == "reset" || how == "resetconfirm") {
+            acts.push_back({at, [&app](int t) {
+                                EqStore& st = app.eq_store();
+                                int o = app.eq_page().eq_pane().output();
+                                EqSnap s = st.snapshot(o);
+                                s.graphic = false;
+                                s.key = "custom";
+                                s.custom = eq_fresh();
+                                s.custom.count = 3;
+                                for (int i = 0; i < 3; i++) {
+                                    s.custom.bands[i].grid = 10 + 12 * i;
+                                    s.custom.bands[i].milli_hz = eq_grid_milli_hz(10 + 12 * i);
+                                    s.custom.bands[i].gain10 = 20 - 20 * i;
+                                }
+                                st.restore(o, s, t);
+                                EqPane& q = app.eq_page().eq_pane();
+                                q.sync(t);
+                                for (int i = 0; i < (int)q.rows().size(); i++)
+                                    if (q.rows()[(size_t)i].kind == EqPane::ERow::ResetCustom)
+                                        q.list().set_focus(i, 0, t, false);
+                                app.eq_page().invalidate();
+                            }});
+            at += 600;
+            if (how == "resetconfirm") {
+                key(at, Ev::KnobSelect);
+                at += 600;
+            }
             how.clear();
         }
         if (how == "update" || how == "updatelong" || how == "updateconfirm" || how == "gupdate") {

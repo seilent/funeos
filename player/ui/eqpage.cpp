@@ -311,6 +311,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
                : a == EqPane::Act::Pick   ? Act::Pick
                : a == EqPane::Act::Export ? Act::Export
                : a == EqPane::Act::Update ? Act::Update
+               : a == EqPane::Act::Reset  ? Act::Reset
                                           : Act::None;
     fx x = q.touch_x(), y = q.touch_y();
     int pv = chrome().pivot_hit(x, y);

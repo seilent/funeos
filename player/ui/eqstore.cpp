@@ -2526,6 +2526,18 @@ std::string EqStore::origin(int out) const
     return (g ? graphic_source(o) != nullptr : source(o) != nullptr) ? o : "";
 }
 
+bool EqStore::reset_custom(int out, int64_t now)
+{
+    if (graphic_[out] || keys_[out] != "custom")
+        return false;
+    touch(out, now);
+    custom_[out] = eq_fresh();
+    origin_[out].clear();
+    forks_[out]++;
+    changed(out, true, now);
+    return true;
+}
+
 bool EqStore::update_preset(int out, bool g, const std::string& path, const std::string& name, int64_t now)
 {
     bool ok = graphic_[out] == g && !path.empty() && origin(out) == path && preset_name(path) == name &&

@@ -296,6 +296,7 @@ public:
     bool listed_once() const { return listed_once_; }
     std::string origin(int out) const;
     bool update_preset(int out, bool graphic, const std::string& path, const std::string& name, int64_t now);
+    bool reset_custom(int out, int64_t now);
     bool keep_custom(int out, bool graphic, int64_t now);
     bool keep_pair(int out, int64_t now);
     void keep_stamp(int out);

@@ -168,6 +168,8 @@ void EqPane::build(int64_t now, uint64_t focus)
         std::string from = store_->origin(p);
         if (!from.empty())
             out.push_back({ERow::UpdatePreset, -1, EqField::Type, "update preset", store_->preset_name(from)});
+        if (!graphic)
+            out.push_back({ERow::ResetCustom, -1, EqField::Type, "reset custom", ""});
     } else if (store_ && store_->device_preset(p)) {
         out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
         out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
@@ -225,7 +227,8 @@ void EqPane::begin_edit()
     const ERow& r = rows()[(size_t)list_.focus_row()];
     if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto || r.kind == ERow::AddBand || r.kind == ERow::RemoveBand ||
         r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset || r.kind == ERow::RenamePreset ||
-        r.kind == ERow::Import || r.kind == ERow::ExportPreset || r.kind == ERow::UpdatePreset)
+        r.kind == ERow::Import || r.kind == ERow::ExportPreset || r.kind == ERow::UpdatePreset ||
+        r.kind == ERow::ResetCustom)
         return;
     edit_key_ = row_key(r);
     edit_ = store_->snapshot(output_);
@@ -534,6 +537,8 @@ EqPane::Act EqPane::activate(int64_t now)
         return Act::Rename;
     if (r.kind == ERow::UpdatePreset)
         return Act::Update;
+    if (r.kind == ERow::ResetCustom)
+        return Act::Reset;
     if (r.kind == ERow::ExportPreset)
         return Act::Export;
     if (r.kind == ERow::SavePreset) {

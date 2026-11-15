@@ -13,9 +13,9 @@ namespace fd {
 
 class EqPane {
 public:
-    enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import, Pick, Export, Update };
+    enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import, Pick, Export, Update, Reset };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset, Output, EarStage, UserStage, On, Headroom, Peak, UpdatePreset } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset, Output, EarStage, UserStage, On, Headroom, Peak, UpdatePreset, ResetCustom } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value, path;

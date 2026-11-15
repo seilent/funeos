@@ -21147,6 +21147,86 @@ void App::open_now_playing(int64_t now)
         (counted ? leave_.hits : leave_.misses)++;
     if (phase_ == Phase::Page && top() == PageId::Bt)
         bt_page_.eq_pane().confirm();
+#ifdef FD_BOARD_A105
+    int64_t leave_ns = 0, p0 = prof::mono_ns(), p1 = p0, p2 = p0;
+    np_under_ = Layer(0, 0);
+    np_delta_ok_ = home_delta_ok_ = false;
+    PrepStamp under;
+    bool warm = false;
+    Rect pband;
+    if (phase_ == Phase::Page) {
+        int64_t r0 = prof::mono_ns();
+        land_pages();
+        hold_presses(now);
+        under = prep_stamp(top());
+        under.gen = 0;
+        const GpuLayer& ul = gpu_mv_[gl::Under - gl::MvB0];
+        bool key = np_page_stamp_ == np_page_key(top());
+        bool rest = presses_rest(now);
+        ListView* pane = list_view(top());
+        int64_t shown = rest ? now : std::min(at, now - 1);
+        bool lone = false;
+        switch (top()) {
+        case PageId::Hub:
+        case PageId::Search:
+        case PageId::History:
+        case PageId::Queue:
+        case PageId::Playlists:
+        case PageId::List:
+        case PageId::Artist:
+        case PageId::SvcArtist:
+            lone = pane != nullptr;
+            break;
+        default:
+            break;
+        }
+        warm = np_page_on_ && key && (rest || lone) && thumb_key(top()) == np_page_thumb_ && ul.painted && !ul.over &&
+               ul.stamp == np_page_fit() && ul.rows >= ul.t.h;
+        Rect fband;
+        if (warm && page_focus(top()) != np_page_focus_) {
+            Buffer fresh(kPortraitW, kPortraitH);
+            render_snapshot(fresh.surface(), shown, false, false, false);
+            fonts_.begin_frame(kGlyphCap);
+            Surface fs = fresh.surface(), ws = np_page_.surface();
+            for (int y = 0; y < kPortraitH; y++) {
+                if (std::equal(fs.row(y), fs.row(y) + kPortraitW, ws.row(y)))
+                    continue;
+                for (int x = 0; x < kPortraitW; x++)
+                    if ((fs.row(y)[x] ^ ws.row(y)[x]) & 0xFFFFFF)
+                        fband = fband.unite(Rect{x, y, x + 1, y + 1});
+            }
+            if (!fband.empty())
+                for (int y = fband.y0; y < fband.y1; y++)
+                    std::copy(fs.row(y) + fband.x0, fs.row(y) + fband.x1, ws.row(y) + fband.x0);
+            np_page_focus_ = page_focus(top());
+        }
+        if (log_info_on())
+            np_page_say(warm, key, now);
+        np_rest_on_ = false;
+        np_page_warm_ = warm;
+        if (warm) {
+            layer_copy(layer_[0], np_page_);
+            layer0_gen_++;
+            pband = fband;
+            if (!rest) {
+                HeldRows rows;
+                pane->touch_rows(rows, shown);
+                for (const Rect& r : rows)
+                    pband = pband.unite(r);
+                if (!pband.empty()) {
+                    Canvas c = layer_canvas(layer_[0]);
+                    DrawMarks keep(*this);
+                    c.fill(pband, tok::color_bg);
+                    render_snapshot(layer_[0].surface(), shown, false, false, false, false, pband);
+                }
+            }
+        } else {
+            snapshot_page(shown, false, false, false);
+        }
+        leave_ns = prof::mono_ns() - r0;
+        p1 = p2 = prof::mono_ns();
+    }
+#endif
     turns_++;
     hide_toast();
     strip_.drop();
@@ -21155,11 +21235,6 @@ void App::open_now_playing(int64_t now)
     bool home = phase_ == Phase::Home;
     np_req_ = !home ? NpForm::Page : qp_front_ ? NpForm::Front : NpForm::Ring;
     np_owed_ = false;
-#ifdef FD_BOARD_A105
-    int64_t leave_ns = 0, p0 = prof::mono_ns(), p1 = p0, p2 = p0;
-    np_under_ = Layer(0, 0);
-    np_delta_ok_ = home_delta_ok_ = false;
-#endif
     if (home) {
         land_pages();
         hold_presses(now);
@@ -21175,33 +21250,8 @@ void App::open_now_playing(int64_t now)
         p2 = prof::mono_ns();
 #endif
     } else {
-#ifdef FD_BOARD_A105
-        int64_t r0 = prof::mono_ns();
         land_pages();
         hold_presses(now);
-        PrepStamp under = prep_stamp(top());
-        under.gen = 0;
-        const GpuLayer& ul = gpu_mv_[gl::Under - gl::MvB0];
-        bool key = np_page_stamp_ == np_page_key(top());
-        bool warm = np_page_on_ && key && presses_rest(now) && page_focus(top()) == np_page_focus_ &&
-                    thumb_key(top()) == np_page_thumb_ && ul.painted && !ul.over && ul.stamp == np_page_fit() &&
-                    ul.rows >= ul.t.h;
-        if (log_info_on())
-            np_page_say(warm, key, now);
-        np_rest_on_ = false;
-        np_page_warm_ = warm;
-        if (warm) {
-            layer_copy(layer_[0], np_page_);
-            layer0_gen_++;
-        } else {
-            snapshot_page(now, false, false, false);
-        }
-        leave_ns = prof::mono_ns() - r0;
-        p1 = p2 = prof::mono_ns();
-#else
-        land_pages();
-        hold_presses(now);
-#endif
         leave_tiles(top());
 #ifdef FD_BOARD_A105
         np_under_.buf = layer_[0].buf;
@@ -21217,10 +21267,13 @@ void App::open_now_playing(int64_t now)
         else if (top() == PageId::SvcArtist)
             pressed = svc_on(top());
         Rect band;
+#ifdef FD_BOARD_A105
+        band = pband;
+#endif
         if (pressed) {
             Canvas c = layer_canvas(layer_[0]);
             DrawMarks keep(*this);
-            band = pressed->act_press(c, now);
+            band = band.unite(pressed->act_press(c, now));
         }
         if (!band.empty()) {
             layer0_gen_++;

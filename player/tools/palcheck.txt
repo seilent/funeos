@@ -418,3 +418,4 @@ ui/app.cpp|o->rgb = tok::color_tile;|1
 ui/app.cpp|(unsigned)tok::color_bg, m.leave_opaque ? "Opaque" : "Masked", np_.backdrop_ref() != nullptr,|1
 ui/app.cpp|bc.fill(Rect{0, 0, kPortraitW, 2 * n}, tok::color_bg);|1
 ui/app.cpp|c.fill(alb_ahead_at_, tok::color_bg);|1
+ui/app.cpp|c.fill(pband, tok::color_bg);|1

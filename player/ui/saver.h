@@ -55,6 +55,9 @@ public:
         int keep = 0;
         int64_t len64 = 0;
     };
+    struct Break {
+        int copy = 0, keep = 0, add = 0;
+    };
     struct Cross {
         int x = -1, m = -1;
         double ry0 = 0, ry1 = 0, rk0 = 0, rk1 = 0;
@@ -222,6 +225,9 @@ public:
     int pack_passes() const { return pack_passes_; }
     int glyph_steps() const { return glyph_steps_; }
     int cut_glyphs(int i) const { return has(i) ? lanes_[(size_t)i].kept : -1; }
+    Break lane_break(int i) const;
+    bool try_break(int i, int copy, int keep, int add);
+    void undo_break(int i);
     int64_t cut_by(int i) const { return has(i) ? lanes_[(size_t)i].cut_by : -1; }
     bool cut_fell(int i) const { return has(i) && lanes_[(size_t)i].cut_fell; }
     int64_t hold_region(int i) const { return has(i) ? lanes_[(size_t)i].hold_region : -1; }
@@ -384,6 +390,9 @@ private:
         Blocker block;
         Verse w[2];
         bool pieced = false;
+        int brk_copy = 0, brk_keep = 0, brk_add = 0;
+        int64_t brk_edge = 0;
+        bool redone = false;
     };
     void lay(Lane& l);
     void reshape(Lane& l, int part);
@@ -412,7 +421,7 @@ private:
     void schedule(int64_t from);
     void hold(int y, const std::vector<Need>& v, int64_t from);
     int64_t settle(int y, const std::vector<Need>& v, int64_t cap, bool glyphs, Probe* pr = nullptr);
-    int64_t cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from);
+    int64_t cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least);
     bool leads(int y, int skip) const;
     Blocker blame(int y, const std::vector<Need>& v, int64_t by);
     bool touches_ok(int y, const Need& n, Probe* pr = nullptr) const;
@@ -420,6 +429,14 @@ private:
     bool region(const Lane& a, const Lane& b, Need& v) const;
     void runs_of(const Lane& l, int c, double v0, double v1, std::vector<std::pair<double, double>>& out) const;
     void occupy(const Lane& l, double r0, double r1, double v0, double v1, std::vector<Seg>& out) const;
+    bool copy_occupy(const Lane& l, int c, double r0, double r1, double v0, double v1,
+                     std::vector<std::pair<double, double>>& runs, std::vector<Seg>& out) const;
+    int64_t lane_copy_off(const Lane& l, int c) const;
+    void lane_copy_glyphs(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
+    void lane_copy_range(const Lane& l, int64_t t, int& c0, int& c1) const;
+    bool kept_letter(const Lane& l, int g0, int g1) const;
+    int64_t break_edge(const Lane& l, int copy, int keep) const;
+    void carry_break(Lane& l, Break b, int64_t edge);
     void window(const Lane& l, int64_t& a, int64_t& b) const;
     void ref_window(const Lane& l, int64_t& a, int64_t& b) const;
     int band_foot(const Lane& u, const Lane& d) const;

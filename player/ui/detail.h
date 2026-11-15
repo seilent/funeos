@@ -289,6 +289,7 @@ public:
     int pivot() const { return pivot_; }
     bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
+    void restore(int pivot, pos64 off, int focus, int64_t now);
     void switch_pivot(int p, int64_t now);
     void land();
     void leave_tiles()
@@ -485,6 +486,7 @@ public:
         list_.press_rows = true;
     }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
+    void restore(pos64 off, int focus, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;

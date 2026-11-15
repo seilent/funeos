@@ -6996,6 +6996,9 @@ void App::pop_page(int64_t now, bool morph)
     mv_ = MoveCtx{};
     mv_.from = top();
     MoveKind k = MoveKind::T4;
+    uint32_t at = kNone;
+    while (stack_.size() > 1 && !entry_found(stack_[stack_.size() - 2], at))
+        stack_erase(stack_.size() - 2, stack_.size() - 1);
     if (stack_.size() == 1) {
         mv_.to_home = true;
         int item = morph ? home_word(header_word(top())) : -1;
@@ -7007,6 +7010,11 @@ void App::pop_page(int64_t now, bool morph)
     } else {
         PageId under = stack_[stack_.size() - 2].id;
         mv_.to = under;
+        if (under == top() && at != kNone && !retargeting_) {
+            hold_leave(false);
+            mv_.leave_held = true;
+        }
+        reopen_entry(stack_[stack_.size() - 2], at, now);
         k = pop_kind(top(), under, stack_.back());
     }
     move_start(k, now);
@@ -7101,8 +7109,49 @@ void App::stack_root(PageId id)
     stack_.assign(1, e);
 }
 
+void App::hold_leave(bool push)
+{
+    PageId id = top();
+    stack_view();
+    hold_side_on_ = forms_.word_morph && morph_side(id, push, hold_side_);
+    Chrome* ch = hold_side_on_ ? chrome_of(id) : nullptr;
+    if (ch && hold_side_.kind == MorphSide::Kind::Pivot)
+        ch->set_pivot_part(hold_side_.pivot, ChromePart{0, 0, kOne, true});
+    else if (ch)
+        ch->set_header_part(ChromePart{0, 0, kOne, true});
+#ifdef FD_BOARD_A105
+    LayerBuf& b = leave_twin_;
+#else
+    LayerBuf& b = layer_[0];
+#endif
+    bool owed = false;
+    move_render(id, b, kScreen, owed, true, false, true);
+    if (ch)
+        ch->clear_parts();
+#ifdef FD_BOARD_A105
+    twin_on_ = false;
+#endif
+    leave_tiles(id);
+}
+
+void App::stack_view()
+{
+    if (stack_.empty() || stack_.back().key != page_key(top()))
+        return;
+    StackEntry& c = stack_.back();
+    if (c.id == PageId::Artist) {
+        c.view_pivot = artist_.pivot();
+        c.view_off = artist_.pane().offset();
+        c.view_focus = artist_.on_rings() ? -1 : artist_.pane().focus_row();
+    } else if (c.id == PageId::Album) {
+        c.view_off = album_.pane().offset();
+        c.view_focus = album_.on_rings() ? -1 : album_.pane().focus_row();
+    }
+}
+
 StackEntry App::stack_entry_for(PageId id, PageId src)
 {
+    stack_view();
     StackEntry e{id};
     if (!stack_.empty() && top() == src) {
         e.from = true;
@@ -7124,26 +7173,68 @@ StackEntry App::stack_entry_for(PageId id, PageId src)
 
 void App::stack_push(PageId id, PageId src) { stack_.push_back(stack_entry_for(id, src)); }
 
+uint32_t App::entry_index(const StackEntry& e) const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    bool artist = e.id == PageId::Artist;
+    for (uint32_t i = 0; lib && i < (artist ? lib->artists() : lib->albums()); i++)
+        if ((artist ? artist_key(*lib, i) : album_key(*lib, i)) == e.key)
+            return i;
+    return kNone;
+}
+
+bool App::entry_found(const StackEntry& e, uint32_t& i) const
+{
+    i = kNone;
+    if (e.id != PageId::Artist && e.id != PageId::Album)
+        return true;
+    if (e.key == page_key(e.id))
+        return e.id == PageId::Artist ? artist_.artist() != kNone : album_.album() != kNone;
+    i = entry_index(e);
+    return i != kNone;
+}
+
+void App::reopen_entry(const StackEntry& e, uint32_t i, int64_t now)
+{
+    if (i == kNone)
+        return;
+    if (e.id == PageId::Artist) {
+        artist_.open(hub_.library(), i, now);
+        artist_.restore(e.view_pivot, e.view_off, e.view_focus, now);
+    } else {
+        album_.open(hub_.library(), i, player_, now);
+        album_.restore(e.view_off, e.view_focus, now);
+    }
+}
+
 void App::stack_pop() { stack_.pop_back(); }
+
+namespace {
+
+StackEntry unlinked(const StackEntry& o)
+{
+    StackEntry e{o.id};
+    e.key = o.key;
+    e.view_pivot = o.view_pivot;
+    e.view_focus = o.view_focus;
+    e.view_off = o.view_off;
+    return e;
+}
+
+}
 
 void App::stack_erase(size_t from, size_t to)
 {
-    if (from < to && to < stack_.size()) {
-        uint64_t key = stack_[to].key;
-        stack_[to] = StackEntry{stack_[to].id};
-        stack_[to].key = key;
-    }
+    if (from < to && to < stack_.size())
+        stack_[to] = unlinked(stack_[to]);
     stack_.erase(stack_.begin() + from, stack_.begin() + to);
 }
 
 void App::stack_remove(PageId id)
 {
     for (size_t i = 1; i < stack_.size(); i++)
-        if (stack_[i - 1].id == id) {
-            uint64_t key = stack_[i].key;
-            stack_[i] = StackEntry{stack_[i].id};
-            stack_[i].key = key;
-        }
+        if (stack_[i - 1].id == id)
+            stack_[i] = unlinked(stack_[i]);
     stack_.erase(std::remove_if(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; }),
                  stack_.end());
 }
@@ -27652,7 +27743,7 @@ void App::move_chrome_ahead(int64_t& budget)
 {
     uint16_t ls[8];
     int n = 0;
-    if (!mv_.from_home && !mv_.turn)
+    if (!mv_.from_home && !mv_.turn && !mv_.leave_held)
         n += chrome_layers(mv_.from, ls, 4);
     if (!mv_.to_home)
         n += chrome_layers(mv_.to, ls + n, 4);
@@ -29359,6 +29450,10 @@ void App::move_leave()
     HeldRows held = std::move(edge_held_), skip = std::move(edge_skip_);
     edge_held_.clear();
     edge_skip_.clear();
+    if (mv_.leave_held) {
+        mv_.leave_drawn = true;
+        return;
+    }
     if (mv_.from_home || mv_.np)
         return;
     bool seen = move_.reversed() || move_.at(Part::Leave, Prop::A, move_.t0()) > 0;
@@ -30378,6 +30473,14 @@ bool App::morph_side(PageId id, bool pivot, MorphSide& s)
     return true;
 }
 
+bool App::leave_side(PageId id, bool pivot, MorphSide& s)
+{
+    if (!mv_.leave_held)
+        return morph_side(id, pivot, s);
+    s = hold_side_;
+    return hold_side_on_;
+}
+
 bool App::row_side(PageId id, const StackEntry& e, MorphSide& s)
 {
     if (!e.from || e.src != id || e.row < 0 || e.row_word.empty())
@@ -30403,11 +30506,12 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
 {
     MorphSide& rs = push ? a : b;
     MorphSide& hs = push ? b : a;
-    bool rows = row && row_side(push ? from : to, *row, rs) && morph_side(push ? to : from, false, hs) &&
+    bool rows = row && row_side(push ? from : to, *row, rs) &&
+                (push ? morph_side(to, false, hs) : leave_side(from, false, hs)) &&
                 hs.kind == MorphSide::Kind::Header && fold_word(rs.text) == fold_word(hs.text);
     if (!rows) {
         a = b = MorphSide{};
-        if (!morph_side(from, push, a) || !morph_side(to, !push, b) || (a.text == b.text && a.kind == b.kind))
+        if (!leave_side(from, push, a) || !morph_side(to, !push, b) || (a.text == b.text && a.kind == b.kind))
             return false;
     }
     int hpx = std::max(a.kind == MorphSide::Kind::Header ? a.st.px : 0, b.kind == MorphSide::Kind::Header ? b.st.px : 0);
@@ -30685,6 +30789,7 @@ void App::move_start(MoveKind k, int64_t now)
     m.from_home = req.from_home;
     m.to_home = req.to_home;
     m.item = req.item;
+    m.leave_held = req.leave_held;
     m.turn = req.turn && k == MoveKind::T4n;
     m.tile_rect = req.tile_rect;
     m.tile = std::move(req.tile);
@@ -31555,7 +31660,7 @@ void App::move_ops(Frame& f, int64_t at)
                   fx_int(fx_round(v.at(Part::LeavePivots, Prop::Y, at))) + m.leave_oy);
         }
     int chrome_op = -1, home_op = -1;
-    if (!m.from_home && !m.turn && f.add(OpKind::Paint, kMoveLeaveChrome))
+    if (!m.from_home && !m.turn && !m.leave_held && f.add(OpKind::Paint, kMoveLeaveChrome))
         chrome_op = f.n - 1;
     Xform hx;
     if (m.turn) {
@@ -31981,7 +32086,8 @@ void App::move_retarget(int64_t now)
     bool tile = mv_.tile_on && cur(Part::Tile, Prop::A) > 0;
     int old_leave = mv_.leave, old_arrive = mv_.arrive;
     bool under_ok =
-        mv_.leave_drawn && mv_.leave_stamp == page_warm(mv_.from) && !mv_.from_home && mv_.leave_owed == false;
+        mv_.leave_drawn && !mv_.leave_held && mv_.leave_stamp == page_warm(mv_.from) && !mv_.from_home &&
+        mv_.leave_owed == false;
     bool arrive_on = mv_.arrive_on;
     std::string zoom = mv_.zoom;
     TextStyle zoom_st = mv_.zoom_st;
@@ -35032,6 +35138,11 @@ void App::apply_library(int64_t now)
         artist_.set_library(pending_, now);
     else
         artist_.release(now);
+    for (StackEntry& e : stack_)
+        if (e.id == PageId::Album)
+            for (const auto& m : pending_moves_)
+                if (e.key == m.first)
+                    e.key = m.second;
     if (in_stack(PageId::Album)) {
         album_.move_key(pending_moves_);
         album_.set_library(pending_, now);

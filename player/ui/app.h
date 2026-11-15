@@ -108,6 +108,8 @@ struct StackEntry {
     uint32_t album = kNone;
     bool tile = false;
     uint64_t key = 0;
+    int view_pivot = 0, view_focus = -1;
+    pos64 view_off = 0;
 };
 
 struct BandStep {
@@ -2497,6 +2499,11 @@ private:
         return id == PageId::Album ? album_.key() : id == PageId::Artist ? artist_.key() : 0;
     }
     StackEntry stack_entry_for(PageId id, PageId src);
+    uint32_t entry_index(const StackEntry& e) const;
+    bool entry_found(const StackEntry& e, uint32_t& i) const;
+    void reopen_entry(const StackEntry& e, uint32_t i, int64_t now);
+    void stack_view();
+    void hold_leave(bool push);
     void stack_push(PageId id, PageId src);
     void stack_pop();
     void stack_erase(size_t from, size_t to);
@@ -2721,7 +2728,10 @@ private:
         int pivot = -1, row = -1;
         Kind kind = Kind::Header;
     };
+    MorphSide hold_side_;
+    bool hold_side_on_ = false;
     bool morph_side(PageId id, bool pivot, MorphSide& s);
+    bool leave_side(PageId id, bool pivot, MorphSide& s);
     bool row_side(PageId id, const StackEntry& e, MorphSide& s);
     bool morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide& b, WordPath& path,
                     const StackEntry* row = nullptr);
@@ -4094,7 +4104,7 @@ private:
         int item = -1, leave = 0, arrive = 1, slice = 0, slices = 2;
         uint32_t seq = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
-        bool swapped = false, held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
+        bool swapped = false, held = false, leave_held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0;
         int np_afters = 0;
         std::string word, zoom, leave_word;

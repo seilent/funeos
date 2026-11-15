@@ -584,6 +584,18 @@ void ArtistPage::set_pivot(int p)
     dirty_ = true;
 }
 
+void ArtistPage::restore(int pivot, pos64 off, int focus, int64_t now)
+{
+    set_pivot(pivot);
+    ListView& p = pane();
+    if (focus >= 0 && focus < p.model()->count()) {
+        rings_.on = false;
+        p.set_focus(focus, 0, now, false);
+    }
+    p.scroll().set(off);
+    dirty_ = true;
+}
+
 Rect ArtistPage::content_rect() const
 {
     return {std_px(kArtist.list_x), std_px(kArtist.rows_top), kPortraitW, px(content_bottom())};
@@ -1118,6 +1130,16 @@ void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Pl
         list_.set_focus((int)(at - rows_.tracks.begin()), 0, now, false);
         list_.ensure_visible(now);
     }
+    dirty_ = true;
+}
+
+void AlbumPage::restore(pos64 off, int focus, int64_t now)
+{
+    if (focus >= 0 && focus < rows_.count()) {
+        rings_.on = false;
+        list_.set_focus(focus, 0, now, false);
+    }
+    list_.scroll().set(off);
     dirty_ = true;
 }
 

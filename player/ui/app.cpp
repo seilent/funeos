@@ -14198,8 +14198,10 @@ bool App::end_track_ok() const
 void App::apply_clock(int64_t now)
 {
     int64_t s = wall_secs(settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr)));
-    if (s == -1 || (set_clock_ && !clock_to(s, false, 0)))
+    if (s == -1 || (set_clock_ && !clock_to(s, false, 0))) {
         fprintf(stderr, "funeos: set clock failed\n");
+        toast_.show(now, "clock not set", "");
+    }
     settings_.set_info(settings_info(), now);
 }
 

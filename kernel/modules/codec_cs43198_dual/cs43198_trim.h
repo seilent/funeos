@@ -25,6 +25,8 @@ enum {
 	CS43198_R_FAM,
 	CS43198_R_RATE,
 	CS43198_R_SPEED,
+	CS43198_R_STRIP,
+	CS43198_R_STEP,
 	CS43198_R_DONE,
 	CS43198_R_RET,
 	CS43198_R_CLOCKED,
@@ -47,14 +49,31 @@ static int cs43198_mut;
 #define CS43198_VOL_MUTE	0xff
 #define CS43198_TRIM_AGE	30
 
-#define CS43198_SET_CLK		0x01
-#define CS43198_SET_DEFAULT	0x02
-#define CS43198_SET_POWER	0x04
-#define CS43198_SET_TAIL	0x08
-#define CS43198_SET_PAGE	0x10
-#define CS43198_SET_DRE		0x20
-#define CS43198_SET_PATH	0x40
-#define CS43198_SET_SPEED	0x80
+enum {
+	CS43198_STEP_CLK,
+	CS43198_STEP_DEFAULT,
+	CS43198_STEP_POWER,
+	CS43198_STEP_TAIL,
+	CS43198_STEP_PAGE,
+	CS43198_STEP_DRE,
+	CS43198_STEP_PATH,
+	CS43198_STEP_SPEED,
+	CS43198_STEPS,
+};
+
+#define CS43198_SET_CLK		(1u << CS43198_STEP_CLK)
+#define CS43198_SET_DEFAULT	(1u << CS43198_STEP_DEFAULT)
+#define CS43198_SET_POWER	(1u << CS43198_STEP_POWER)
+#define CS43198_SET_TAIL	(1u << CS43198_STEP_TAIL)
+#define CS43198_SET_PAGE	(1u << CS43198_STEP_PAGE)
+#define CS43198_SET_DRE		(1u << CS43198_STEP_DRE)
+#define CS43198_SET_PATH	(1u << CS43198_STEP_PATH)
+#define CS43198_SET_SPEED	(1u << CS43198_STEP_SPEED)
+
+static const unsigned char cs43198_trim_order[CS43198_STEPS] = {
+	CS43198_STEP_CLK, CS43198_STEP_DEFAULT, CS43198_STEP_POWER, CS43198_STEP_TAIL,
+	CS43198_STEP_PAGE, CS43198_STEP_DRE, CS43198_STEP_PATH, CS43198_STEP_SPEED,
+};
 
 enum {
 	CS43198_WHY_TRIM,
@@ -183,7 +202,7 @@ static inline int cs43198_trim_pick(const struct cs43198_rec *r, const struct cs
 			s |= cs43198_floor_sets[i];
 	if (CS43198_RULE(SPEED) && (s & CS43198_SET_DEFAULT))
 		s |= CS43198_SET_SPEED;
-	if (s & CS43198_SET_DEFAULT)
+	if (CS43198_RULE(STRIP) && (s & CS43198_SET_DEFAULT))
 		s &= ~CS43198_SET_CLK;
 	*sets = s;
 	return CS43198_WHY_TRIM;
@@ -195,6 +214,18 @@ static inline void cs43198_trim_done(struct cs43198_rec *r, const struct cs43198
 		return;
 	r->speed = cs43198_pcm_speed(in->rate);
 	r->fam = cs43198_fam(in->rate);
+}
+
+static inline int cs43198_trim_load(struct cs43198_rec *r, const struct cs43198_trim_in *in, unsigned int sets,
+				    const unsigned char *order, int (*step)(int id, unsigned int rate))
+{
+	unsigned int i;
+
+	for (i = 0; i < CS43198_STEPS; i++)
+		if ((sets & (1u << order[i])) && step(order[i], in->rate) && CS43198_RULE(STEP))
+			return CS43198_WHY_WRITE;
+	cs43198_trim_done(r, in);
+	return CS43198_WHY_TRIM;
 }
 
 static inline int cs43198_trim_drop(struct cs43198_rec *r)

@@ -7,6 +7,15 @@ static int cases, failed, mutants, red;
 static struct cs43198_rec rec;
 static struct cs43198_trim_in in;
 static unsigned int sets;
+static const unsigned char *order = cs43198_trim_order;
+static unsigned char swapped[CS43198_STEPS];
+static unsigned char wrote[CS43198_STEPS];
+static unsigned int nwrote, speed_wrote;
+static int fail_at = -1;
+static const int at[CS43198_STEPS] = {
+	[CS43198_STEP_CLK] = 0, [CS43198_STEP_DEFAULT] = 0, [CS43198_STEP_POWER] = 1, [CS43198_STEP_TAIL] = 2,
+	[CS43198_STEP_PAGE] = 3, [CS43198_STEP_DRE] = 4, [CS43198_STEP_PATH] = 5, [CS43198_STEP_SPEED] = 6,
+};
 
 static void expect(const char *name, int got, int want)
 {
@@ -68,6 +77,54 @@ static int picks(int why, unsigned int want)
 	return 0;
 }
 
+static int step(int id, unsigned int rate)
+{
+	int err = id == fail_at ? -EIO : 0;
+
+	if (nwrote < CS43198_STEPS)
+		wrote[nwrote++] = id;
+	if (id == CS43198_STEP_SPEED)
+		speed_wrote = cs43198_pcm_speed(rate);
+	cs43198_trim_write(&rec, err);
+	return err;
+}
+
+static int load(void)
+{
+	int why = pick();
+
+	nwrote = 0;
+	speed_wrote = 99;
+	if (why != CS43198_WHY_TRIM)
+		return why;
+	cs43198_trim_enter(&rec);
+	why = cs43198_trim_load(&rec, &in, sets, order, step);
+	cs43198_trim_leave(&rec);
+	return why;
+}
+
+static int wrote_is(const unsigned char *want, unsigned int n)
+{
+	unsigned int i;
+
+	if (nwrote != n)
+		return 0;
+	for (i = 0; i < n; i++)
+		if (wrote[i] != want[i])
+			return 0;
+	return 1;
+}
+
+static int in_order(void)
+{
+	unsigned int i;
+
+	for (i = 1; i < nwrote; i++)
+		if (at[wrote[i]] <= at[wrote[i - 1]])
+			return 0;
+	return 1;
+}
+
 static int cold_start(void)
 {
 	cold(96000);
@@ -105,9 +162,8 @@ static int turn_back(unsigned int rate, unsigned int want)
 {
 	filled(96000);
 	in.rate = rate;
-	if (!picks(CS43198_WHY_TRIM, want))
+	if (!picks(CS43198_WHY_TRIM, want) || load() != CS43198_WHY_TRIM)
 		return 0;
-	cs43198_trim_done(&rec, &in);
 	if (!picks(CS43198_WHY_TRIM, 0))
 		return 0;
 	in.rate = 96000;
@@ -122,6 +178,98 @@ static int back_in_family(void)
 static int back_across(void)
 {
 	return turn_back(44100, CS43198_SET_CLK | CS43198_SET_DRE | CS43198_SET_SPEED);
+}
+
+static int rate_order(void)
+{
+	static const unsigned char want[] = { CS43198_STEP_DRE, CS43198_STEP_SPEED };
+
+	filled(96000);
+	in.rate = 48000;
+	return load() == CS43198_WHY_TRIM && wrote_is(want, sizeof(want)) && speed_wrote == 2;
+}
+
+static int family_order(void)
+{
+	static const unsigned char want[] = { CS43198_STEP_CLK, CS43198_STEP_DRE, CS43198_STEP_SPEED };
+
+	filled(96000);
+	in.rate = 44100;
+	return load() == CS43198_WHY_TRIM && wrote_is(want, sizeof(want)) && speed_wrote == 1;
+}
+
+static int full_order(void)
+{
+	static const unsigned char want[] = { CS43198_STEP_DEFAULT, CS43198_STEP_POWER, CS43198_STEP_TAIL,
+					      CS43198_STEP_PAGE, CS43198_STEP_DRE, CS43198_STEP_PATH,
+					      CS43198_STEP_SPEED };
+
+	filled(96000);
+	in.floor = 0x1f;
+	return load() == CS43198_WHY_TRIM && wrote_is(want, sizeof(want)) && speed_wrote == 4;
+}
+
+static int order_sweep(void)
+{
+	static const unsigned int rates[] = { 96000, 48000, 44100 };
+	unsigned int f, i;
+
+	for (f = 0; f < 32; f++)
+		for (i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+			filled(96000);
+			in.floor = f;
+			in.rate = rates[i];
+			if (load() != CS43198_WHY_TRIM || !in_order())
+				return 0;
+			if ((sets & CS43198_SET_SPEED) && speed_wrote != cs43198_pcm_speed(rates[i]))
+				return 0;
+		}
+	return 1;
+}
+
+static int fall_through(void)
+{
+	static const unsigned char want[] = { CS43198_STEP_DRE };
+	int why;
+
+	filled(96000);
+	in.rate = 48000;
+	fail_at = CS43198_STEP_DRE;
+	why = load();
+	fail_at = -1;
+	if (why != CS43198_WHY_WRITE || !wrote_is(want, sizeof(want)) || rec.valid || rec.speed != 4)
+		return 0;
+	cs43198_trim_start(&rec);
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	return rec.valid && rec.speed == 2 && picks(CS43198_WHY_TRIM, 0);
+}
+
+static int with_swap(int a, int b, int (*fn)(void))
+{
+	unsigned int i;
+	int ok;
+
+	for (i = 0; i < CS43198_STEPS; i++)
+		swapped[i] = cs43198_trim_order[i] == a ? b : cs43198_trim_order[i] == b ? a : cs43198_trim_order[i];
+	order = swapped;
+	ok = fn();
+	order = cs43198_trim_order;
+	return ok;
+}
+
+static int swap_dre_speed(void)
+{
+	return with_swap(CS43198_STEP_DRE, CS43198_STEP_SPEED, rate_order);
+}
+
+static int swap_clk_dre(void)
+{
+	return with_swap(CS43198_STEP_CLK, CS43198_STEP_DRE, family_order);
+}
+
+static int swap_path_speed(void)
+{
+	return with_swap(CS43198_STEP_PATH, CS43198_STEP_SPEED, full_order);
 }
 
 static int floor_bit(unsigned int bit, unsigned int want)
@@ -517,6 +665,11 @@ static const struct {
 	{ "trim_floor bit 4 adds the 0x18 page set", floor4 },
 	{ "trim_floor 0x1f picks the array, 0x020000, tail, 0x18 page, DRE, 0x090004 and 0x070004, and 0x01000B sets, no lone 0x010006", floor_all },
 	{ "every mask at every rate turn holds the 0x01000B set with 0x010006 or the array, and never both of those", floor_sweep },
+	{ "a rate change in a family writes DRE, then 0x01000B at 48 kHz's speed", rate_order },
+	{ "a family change writes 0x010006, then DRE, then 0x01000B at 44.1 kHz's speed", family_order },
+	{ "trim_floor 0x1f writes the full load's order, 0x01000B last at 96 kHz's speed", full_order },
+	{ "every mask at every rate turn writes in the full load's order, 0x01000B last at the stream's speed", order_sweep },
+	{ "a failed write in the trimmed load falls through: why write, nothing after it, the record dropped with its rate kept, and the full load fills it again", fall_through },
 	{ "a filter put that writes keeps the record with the new value", put_filter_ok },
 	{ "a filter put that fails drops the record", put_filter_fail },
 	{ "a DRE put that writes keeps the record with the new value", put_dre_ok },
@@ -573,6 +726,11 @@ static const struct {
 	{ CS43198_R_FAM, "no family check: a family change drops the 0x010006 set", across },
 	{ CS43198_R_RATE, "no rate check: a rate change picks no set", in_family },
 	{ CS43198_R_SPEED, "no 0x01000B set with the array: trim_floor bit 3 picks the arrays alone", floor3 },
+	{ CS43198_R_STRIP, "no 0x010006 strip under the array: trim_floor 0x1f picks 0x010006 alone too", floor_all },
+	{ CS43198_R_STEP, "no stop at a failed step: the trimmed load goes on and trims", fall_through },
+	{ CS43198_R_NONE, "0x01000B and DRE swapped in the table: a rate change writes 0x01000B first", swap_dre_speed },
+	{ CS43198_R_NONE, "0x010006 and DRE swapped in the table: a family change writes DRE first", swap_clk_dre },
+	{ CS43198_R_NONE, "0x01000B and the 0x090004 and 0x070004 step swapped: trim_floor 0x1f ends on the path writes", swap_path_speed },
 	{ CS43198_R_DONE, "no record of a trimmed rate change: the same rate again picks the DRE and 0x01000B sets", back_in_family },
 	{ CS43198_R_DONE, "no record of a trimmed family change: the same rate again picks the family sets", back_across },
 	{ CS43198_R_RET, "no write check: a failed load fills", fill_failed },

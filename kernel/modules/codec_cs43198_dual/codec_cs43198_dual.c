@@ -52,7 +52,11 @@ extern struct i2c_client *i2c_register_device(struct i2c_board_info *info, int b
 #define CS43198_ADDR_RIGHT	0x30
 #define CS43198_ADDR_LEFT	0x33
 
+#define CS43198_CLK_CTL		0x010006
+#define CS43198_ASP_RATE	0x01000b
 #define CS43198_POWER		0x020000
+#define CS43198_DSD_PATH_2	0x070004
+#define CS43198_PCM_PATH_2	0x090004
 #define CS43198_DSD_VOL_B	0x070000
 #define CS43198_DSD_VOL_A	0x070001
 #define CS43198_PCM_FILTER	0x090000
@@ -165,6 +169,9 @@ module_param_cb(loads, &cs43198_count_ops, &loads, 0444);
 module_param_cb(drops, &cs43198_count_ops, &drops, 0444);
 
 #ifdef CS43198_DEV
+static DEFINE_MUTEX(cs43198_dev_mutex);
+#define cs43198_dev_lock()	mutex_lock(&cs43198_dev_mutex)
+#define cs43198_dev_unlock()	mutex_unlock(&cs43198_dev_mutex)
 static int trim_floor;
 static int trim_age = CS43198_TRIM_AGE;
 static int codec_trace;
@@ -175,14 +182,17 @@ static u32 prep_wall, prep_max;
 
 static int cs43198_dev_set(const char *val, const struct kernel_param *kp)
 {
-	struct cs43198_priv *c = g_cs43198;
+	struct cs43198_priv *c;
 	int ret;
 
-	if (!c)
-		return param_set_int(val, kp);
-	mutex_lock(&c->reg_mutex);
+	cs43198_dev_lock();
+	c = g_cs43198;
+	if (c)
+		mutex_lock(&c->reg_mutex);
 	ret = param_set_int(val, kp);
-	mutex_unlock(&c->reg_mutex);
+	if (c)
+		mutex_unlock(&c->reg_mutex);
+	cs43198_dev_unlock();
 	return ret;
 }
 
@@ -246,6 +256,8 @@ static void cs43198_trace_prepare(int why)
 	prep_on = 0;
 }
 #else
+#define cs43198_dev_lock()		do { } while (0)
+#define cs43198_dev_unlock()		do { } while (0)
 #define cs43198_trim_floor()		0
 #define cs43198_trim_age()		CS43198_TRIM_AGE
 #define cs43198_xfer			i2c_transfer
@@ -820,34 +832,38 @@ static int cs43198_dai_hw_params(struct snd_pcm_substream *substream, struct snd
 	return 0;
 }
 
-static int __cs43198_trim_load(unsigned int sets, unsigned int rate)
+static int __cs43198_write_path(void)
 {
-	int ret = 0;
+	int ret = __cs43198_write_both(CS43198_PCM_PATH_2, 0);
 
-	if (sets & CS43198_SET_CLK)
-		ret = __cs43198_write_both(cs43198_default_regs[0].reg, cs43198_default_regs[0].val);
-	if (sets & CS43198_SET_DEFAULT)
-		ret = ret ?: __cs43198_write_array(cs43198_default_regs);
-	if (sets & CS43198_SET_POWER)
-		ret = ret ?: __cs43198_write_both(CS43198_POWER, CS43198_PWR_LIVE);
-	if (sets & CS43198_SET_TAIL)
-		ret = ret ?: __cs43198_write_array(cs43198_default_tail_regs);
-	if (sets & CS43198_SET_PAGE)
-		ret = ret ?: __cs43198_write_array(cs43198_pcm_regs);
-	if (sets & CS43198_SET_DRE)
-		ret = ret ?: __cs43198_dre_enable(dre_enable);
-	if (sets & CS43198_SET_PATH) {
-		ret = ret ?: __cs43198_write_both(0x090004, 0);
-		ret = ret ?: __cs43198_write_both(0x070004, 0x02);
+	return ret ?: __cs43198_write_both(CS43198_DSD_PATH_2, 0x02);
+}
+
+static int __cs43198_trim_step(int id, unsigned int rate)
+{
+	switch (id) {
+	case CS43198_STEP_CLK:
+		return __cs43198_write_both(CS43198_CLK_CTL, cs43198_default_val(CS43198_CLK_CTL));
+	case CS43198_STEP_DEFAULT:
+		return __cs43198_write_array(cs43198_default_regs);
+	case CS43198_STEP_POWER:
+		return __cs43198_write_both(CS43198_POWER, CS43198_PWR_LIVE);
+	case CS43198_STEP_TAIL:
+		return __cs43198_write_array(cs43198_default_tail_regs);
+	case CS43198_STEP_PAGE:
+		return __cs43198_write_array(cs43198_pcm_regs);
+	case CS43198_STEP_DRE:
+		return __cs43198_dre_enable(dre_enable);
+	case CS43198_STEP_PATH:
+		return __cs43198_write_path();
+	case CS43198_STEP_SPEED:
+		return __cs43198_write_both(CS43198_ASP_RATE, cs43198_pcm_speed(rate));
 	}
-	if (sets & CS43198_SET_SPEED)
-		ret = ret ?: __cs43198_write_both(0x01000b, cs43198_pcm_speed(rate));
-	return ret;
+	return -EINVAL;
 }
 
 #ifdef CS43198_DEV
-#define CS43198_VREGS	(ARRAY_SIZE(cs43198_default_regs) + ARRAY_SIZE(cs43198_default_tail_regs) + \
-			 ARRAY_SIZE(cs43198_pcm_regs) + 2)
+#define CS43198_VREGS	51
 
 static unsigned int cs43198_vreg[CS43198_VREGS];
 static int cs43198_vwant[ARRAY_SIZE(cs43198_addrs)][CS43198_VREGS];
@@ -868,6 +884,8 @@ static int cs43198_is_vol(unsigned int reg)
 
 static void cs43198_vadd(unsigned int reg, int right, int left)
 {
+	if (cs43198_vn >= CS43198_VREGS)
+		return;
 	cs43198_vreg[cs43198_vn] = reg;
 	cs43198_vwant[0][cs43198_vn] = right;
 	cs43198_vwant[1][cs43198_vn++] = left;
@@ -878,9 +896,11 @@ static void cs43198_vlist(unsigned int rate)
 	const struct cs43198_reg *r;
 	int v;
 
+	BUILD_BUG_ON(ARRAY_SIZE(cs43198_default_regs) - 1 + 1 + ARRAY_SIZE(cs43198_default_tail_regs) - 1 +
+		     ARRAY_SIZE(cs43198_pcm_regs) - 1 + 4 != CS43198_VREGS);
 	cs43198_vn = 0;
 	for (r = cs43198_default_regs; r->reg != CS43198_REG_END; r++) {
-		v = r->reg == 0x01000b ? cs43198_pcm_speed(rate) : r->val;
+		v = r->reg == CS43198_ASP_RATE ? cs43198_pcm_speed(rate) : r->val;
 		if (cs43198_is_vol(r->reg))
 			cs43198_vadd(r->reg, user_volume_right, user_volume_left);
 		else
@@ -946,17 +966,22 @@ static void cs43198_verify(const struct cs43198_trim_in *in, int post)
 static int cs43198_status_set(const char *val, const struct kernel_param *kp)
 {
 	static const unsigned int regs[] = { CS43198_INT_STATUS, CS43198_ASP_STATUS, CS43198_DSD_STATUS };
-	struct cs43198_priv *c = g_cs43198;
+	struct cs43198_priv *c;
 	u8 v[ARRAY_SIZE(cs43198_addrs)][ARRAY_SIZE(regs)];
 	int i, j, ret = 0;
 
-	if (!c)
+	cs43198_dev_lock();
+	c = g_cs43198;
+	if (!c) {
+		cs43198_dev_unlock();
 		return -ENODEV;
+	}
 	mutex_lock(&c->reg_mutex);
 	for (i = 0; i < ARRAY_SIZE(cs43198_addrs) && !ret; i++)
 		for (j = 0; j < ARRAY_SIZE(regs) && !ret; j++)
 			ret = __cs43198_read_reg(cs43198_addrs[i], regs[j], &v[i][j]);
 	mutex_unlock(&c->reg_mutex);
+	cs43198_dev_unlock();
 	if (ret)
 		return ret;
 	pr_info("cs43198: status %#x %02x %02x %02x, %#x %02x %02x %02x\n", cs43198_addrs[0], v[0][0], v[0][1],
@@ -971,20 +996,25 @@ module_param_cb(status_read, &cs43198_status_ops, NULL, 0200);
 
 static int cs43198_poke_set(const char *val, const struct kernel_param *kp)
 {
-	struct cs43198_priv *c = g_cs43198;
+	struct cs43198_priv *c;
 	unsigned int reg;
 	u8 v;
 	int ret;
 
-	if (!c)
-		return -ENODEV;
 	if (sscanf(val, "%x %hhx", &reg, &v) != 2)
 		return -EINVAL;
+	cs43198_dev_lock();
+	c = g_cs43198;
+	if (!c) {
+		cs43198_dev_unlock();
+		return -ENODEV;
+	}
 	mutex_lock(&c->reg_mutex);
 	cs43198_take(c);
 	ret = __cs43198_write_both(reg, v);
 	cs43198_give(c, NULL);
 	mutex_unlock(&c->reg_mutex);
+	cs43198_dev_unlock();
 	return ret;
 }
 
@@ -1041,15 +1071,13 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
 			in.err[i] = __cs43198_read_reg(cs43198_addrs[i], CS43198_POWER, &in.pwr[i]);
 	why = cs43198_trim_pick(&cs43198->rec, &in, &sets);
+	if (why == CS43198_WHY_TRIM)
+		why = cs43198_trim_load(&cs43198->rec, &in, sets, cs43198_trim_order, __cs43198_trim_step);
 	if (why == CS43198_WHY_TRIM) {
-		if (!__cs43198_trim_load(sets, rate)) {
-			printk("cs43198_dai_prepare pcm trimmed\n");
-			cs43198_trim_done(&cs43198->rec, &in);
-			trims++;
-			cs43198->loaded = 1;
-			goto done;
-		}
-		why = CS43198_WHY_WRITE;
+		printk("cs43198_dai_prepare pcm trimmed\n");
+		trims++;
+		cs43198->loaded = 1;
+		goto done;
 	}
 
 	if (cs43198->card_rail) {
@@ -1104,10 +1132,8 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		printk("cs43198_dai_prepare pcm %s\n", cs43198_whys[why]);
 		ret = ret ?: __cs43198_write_array(cs43198_pcm_regs);
 		ret = ret ?: __cs43198_dre_enable(dre_enable);
-		ret = ret ?: __cs43198_write_both(0x090004, 0);
-		speed = cs43198_pcm_speed(rate);
-		ret = ret ?: __cs43198_write_both(0x070004, 0x02);
-		ret = ret ?: __cs43198_write_both(0x01000b, speed);
+		ret = ret ?: __cs43198_write_path();
+		ret = ret ?: __cs43198_write_both(CS43198_ASP_RATE, cs43198_pcm_speed(rate));
 	}
 
 	if (!ret)
@@ -1429,7 +1455,9 @@ static int cs43198_i2c_remove(struct i2c_client *client)
 	snd_soc_unregister_codec(&client->dev);
 	sysfs_remove_group(&client->dev.kobj, &sys_codec_group);
 	cs43198_free_gpios(cs43198->pdata);
+	cs43198_dev_lock();
 	g_cs43198 = NULL;
+	cs43198_dev_unlock();
 	devm_kfree(&client->dev, cs43198);
 	i2c_set_clientdata(client, NULL);
 	this_i2c = NULL;

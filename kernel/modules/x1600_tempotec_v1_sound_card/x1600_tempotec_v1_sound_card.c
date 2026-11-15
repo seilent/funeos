@@ -189,16 +189,22 @@ static int codec_board_i2s_hw_params(struct snd_pcm_substream *substream, struct
 	ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_CBM_CFM);
 	if (ret)
 		return ret;
-	hbc3000_start();
-	cs43198_clk_start();
+	mutex_lock(&out_lock);
+	if (!out_shutdown) {
+		hbc3000_start();
+		cs43198_clk_start();
+	}
+	mutex_unlock(&out_lock);
 	return 0;
 }
 
 static int codec_board_i2s_prepare(struct snd_pcm_substream *substream)
 {
 	mutex_lock(&out_lock);
-	hbc3000_start();
-	cs43198_clk_start();
+	if (!out_shutdown) {
+		hbc3000_start();
+		cs43198_clk_start();
+	}
 	mutex_unlock(&out_lock);
 	return 0;
 }
@@ -294,22 +300,28 @@ static void snd_card_work_schedule(struct work_struct *work)
 
 static void aic_trigger_start(void *data)
 {
-	if (dop_en)
-		mdelay(10);
-	hbc3000_start();
-	cs43198_clk_start();
-	cancel_delayed_work_sync(&snd_card_delay_work);
-	queue_delayed_work(snd_card_wq, &snd_card_delay_work, HZ);
+	mutex_lock(&out_lock);
+	if (!out_shutdown) {
+		if (dop_en)
+			mdelay(10);
+		hbc3000_start();
+		cs43198_clk_start();
+		cancel_delayed_work_sync(&snd_card_delay_work);
+		queue_delayed_work(snd_card_wq, &snd_card_delay_work, HZ);
+	}
+	mutex_unlock(&out_lock);
 }
 
 static void aic_trigger_stop(void *data)
 {
+	mutex_lock(&out_lock);
 	cs43198_clk_stop();
 	cancel_delayed_work_sync(&snd_card_delay_work);
 	hbc3000_set_power_down(playback_xtal(), 0);
 	if (dop_en)
 		mdelay(10);
 	hbc3000_stop();
+	mutex_unlock(&out_lock);
 }
 
 static int codec_board_probe(struct platform_device *pdev)

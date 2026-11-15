@@ -291,7 +291,7 @@ ago() {
 }
 
 promo() {
-    local bad=0 st rest f
+    local bad=0 st rest f x fl
     st=$(fact start)
     if [[ ${st%% *} == */usr/bin/funeos && $st != *--safe* && $(fact healthy) == yes && $(ago) -gt 600 ]]; then
         say "promote: last start $st, healthy, up $(ago) s: ok"
@@ -300,8 +300,15 @@ promo() {
         bad=1
     fi
     rest=$board_flash_rest
-    f=$(fact devflags)
-    f=${f%% }
+    read -r -a fl <<< "$(fact devflags)"
+    f=
+    for x in "${fl[@]}"; do
+        if [[ $x == nowarmtrim ]]; then
+            say "promote: dev/ holds 'nowarmtrim', the trim off switch: ok"
+        else
+            f+=${f:+ }$x
+        fi
+    done
     if [[ $(fact devbin) == no && ( -z $f || $f == "$rest" ) ]]; then
         say "promote: no dev binary, dev/ holds '${f}': ok"
     else

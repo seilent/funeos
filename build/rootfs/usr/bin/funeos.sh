@@ -410,6 +410,17 @@ cpu_floor() {
     say "cpufreq floor reset failed"
 }
 
+codec_trim() {
+    local p=$r/sys/module/codec_cs43198_dual/parameters/warm_trim v=1
+    [ -e "$p" ] || return 0
+    [ -e "$d/dev/nowarmtrim" ] && v=0
+    if echo $v 2> /dev/null > "$p"; then
+        [ $v = 1 ] || say "codec warm trim off, dev/nowarmtrim"
+    else
+        say "codec warm trim write failed"
+    fi
+}
+
 wd_release() {
     [ $fam = a105 ] || return 0
     [ -e "$lock/down" ] || wdt_stop
@@ -1662,6 +1673,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
         if true >> "$log"; then [ "$log" = /dev/null ] || chmod 600 "$log" 2> /dev/null; else log=/dev/null; fi
         cpu_floor
+        codec_trim
         (
             echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
             FUNEOS_SYS=1

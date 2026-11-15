@@ -117,6 +117,36 @@ for d in "$k"/modules/*/; do
     "${MK[@]}" M="$o/ext/$m" modules
     cp "$o/ext/$m"/*.ko "$mods/"
 done
+if [[ $level == all ]]; then
+    m=codec_cs43198_dual
+    cp -r "$k/modules/$m" "$o/ext/$m-dev"
+    echo 'ccflags-y += -DCS43198_DEV' >> "$o/ext/$m-dev/Makefile"
+    "${MK[@]}" M="$o/ext/$m-dev" modules
+    mkdir -p "$mods/dev"
+    cp "$o/ext/$m-dev/$m.ko" "$mods/dev/"
+    for f in "$mods/$m.ko" "$mods/dev/$m.ko"; do
+        syms=$(mips-linux-gnu-objdump -t "$f" |
+            awk '$NF ~ /^__param_(warm_trim|trims|loads|drops|trim_floor|trim_age|codec_trace|trim_verify|fail_next|status_read|poke)$/ {print $NF}' |
+            LC_ALL=C sort | tr '\n' ' ')
+        lit=$(strings -a "$f" | awk '$0 == "cs43198_dai_prepare pcm trimmed" {n++} END {print n + 0}')
+        tr_n=$(strings -a "$f" | awk '/xfers, wall/ {n++} END {print n + 0}')
+        want='__param_drops __param_loads __param_trims __param_warm_trim ' tw=0
+        if [[ $f == */dev/* ]]; then
+            want='__param_codec_trace __param_drops __param_fail_next __param_loads __param_poke __param_status_read '
+            want+='__param_trim_age __param_trim_floor __param_trim_verify __param_trims __param_warm_trim ' tw=1
+        fi
+        [[ $lit -ge 1 && $syms == "$want" && $((tr_n > 0)) == "$tw" ]] ||
+            { echo "kernel: ${f#"$mods"/}: trimmed line $lit, params '$syms', trace $tr_n" >&2; exit 1; }
+        echo "check: ${f#"$mods"/}: the trimmed line, params ${syms% }, prepare trace $tr_n"
+    done
+    dev_need=$(comm -13 <(mips-linux-gnu-nm -u "$mods/$m.ko" | awk '{print $NF}' | sort -u) \
+        <(mips-linux-gnu-nm -u "$mods/dev/$m.ko" | awk '{print $NF}' | sort -u) | tr '\n' ' ')
+    for s in $dev_need; do
+        grep -q " __ksymtab_$s\$" System.map ||
+            { echo "kernel: dev/$m.ko imports $s, which the kernel does not export" >&2; exit 1; }
+    done
+    echo "check: dev/$m.ko extra imports, all kernel exports: ${dev_need:-none}"
+fi
 r1mods=$o/r1-modules.new
 rm -rf "$r1mods"
 if [[ $level == all ]]; then
@@ -184,6 +214,9 @@ echo "kernel: $(tail -n 1 "$o/period_test.txt")"
 gcc -O2 -Wall -Wextra -Werror -I"$k/modules/sa_sound_hbc3000" "$k/modules/sa_sound_hbc3000/rates_test.c" -o "$o/rates_test"
 "$o/rates_test" > "$o/rates_test.txt" || { grep FAIL "$o/rates_test.txt"; echo "kernel: rates_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/rates_test.txt")"
+gcc -O2 -Wall -Wextra -Werror -I"$k/modules/codec_cs43198_dual" "$k/modules/codec_cs43198_dual/trim_test.c" -o "$o/trim_test"
+"$o/trim_test" > "$o/trim_test.txt" || { grep FAIL "$o/trim_test.txt"; echo "kernel: trim_test failed" >&2; exit 1; }
+echo "kernel: $(tail -n 1 "$o/trim_test.txt")"
 if [[ $level == all ]]; then
     python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
@@ -260,10 +293,12 @@ mv "$o/xImage.new" "$o/xImage"
     echo "xImage $(stat -c %s "$o/xImage") $(md5sum < "$o/xImage" | cut -c1-32)"
     echo "$(tail -n 1 "$o/period_test.txt" | sed 's/^period_test: /period_test /')"
     echo "$(tail -n 1 "$o/rates_test.txt" | sed 's/^rates_test: /rates_test /')"
+    echo "$(tail -n 1 "$o/trim_test.txt" | sed 's/^trim_test: /trim_test /')"
     [[ $level != all ]] || sed -n 's/^check: //p' "$o/dtcheck.txt"
     for m in "$o"/modules/*.ko; do
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
     done
+    [[ $level != all ]] || echo "dev codec_cs43198_dual.ko $(md5sum < "$o/modules/dev/codec_cs43198_dual.ko" | cut -c1-32)"
 } > "$o/report.txt"
 if [[ $level == all ]]; then
     {

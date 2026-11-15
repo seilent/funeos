@@ -50,6 +50,17 @@ put() {
     } > "$t/$1.tmp" && mv -f "$t/$1.tmp" "$t/$1"
 }
 
+warm_rule() {
+    local p=$r/sys/module/codec_cs43198_dual/parameters/warm_trim v=1
+    [ "$1" = codec_cs43198_dual.sh ] && [ -e "$p" ] || return 0
+    [ -e "$r/usr/data/funeos/dev/nowarmtrim" ] && v=0
+    if echo $v 2> /dev/null > "$p"; then
+        [ $v = 1 ] || kmsg "codec warm trim off, dev/nowarmtrim"
+    else
+        kmsg "codec warm trim write failed"
+    fi
+}
+
 sound() {
     local i=0 id
     while [ $i -lt 50 ]; do
@@ -68,7 +79,10 @@ audio_row() {
         return 0
     fi
     item "$1" sh "$1"
-    [ $hit = 0 ] && return 0
+    if [ $hit = 0 ]; then
+        warm_rule "$1"
+        return 0
+    fi
     aud=$1
     aud_pid=$bounded_pid
 }
@@ -90,9 +104,12 @@ audio_end() {
     rec "$aud end $rc"
     rows="$rows$aud-end $rc
 "
+    warm_rule "$aud"
     aud=
     for f in $left; do
         item "$f" sh "$f"
+        [ $hit = 0 ] || [ "$f" != codec_cs43198_dual.sh ] || wait "$bounded_pid"
+        warm_rule "$f"
     done
     left=
     audio_up

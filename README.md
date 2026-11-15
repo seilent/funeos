@@ -305,6 +305,8 @@ puts that kernel in the image with every module set of `kernel/modules.tsv`. `FU
 output, `FUNEOS_V1_SETS` the sets (the needs between them are in `sets-need.txt` of the kernel output, empty for the
 kernel set only).
 `FUNEOS_V1_KERNEL=stock` keeps the stock kernel and modules.
+The V1 codec module rewrites only what changed since its last full load when a stream starts muted.
+`/usr/data/funeos/dev/nowarmtrim` turns that off at the next boot or player start.
 `kernel/build.sh all` also needs the stock R1 unpack in `work/hiby-r1` (`build/r1/fw.sh unpack`, below).
 
 R1, with the stock v1.6 `r1.upt` in `work/r1/stock-v1.6-r1.upt`:

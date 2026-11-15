@@ -1,0 +1,606 @@
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include "cs43198_trim.h"
+
+static int cases, failed, mutants, red;
+static struct cs43198_rec rec;
+static struct cs43198_trim_in in;
+static unsigned int sets;
+
+static void expect(const char *name, int got, int want)
+{
+	if (want)
+		cases++;
+	else
+		mutants++;
+	if (got != want) {
+		failed++;
+		printf("trim_test: FAIL %s %s\n", want ? "case" : "mutant passes:", name);
+		return;
+	}
+	if (!want)
+		red++;
+	printf("trim_test: %s %s\n", want ? "ok" : "mutant red", name);
+}
+
+static void base(unsigned int rate)
+{
+	memset(&in, 0, sizeof(in));
+	in.on = 1;
+	in.card_rail = 1;
+	in.rail = 1;
+	in.clocked = 1;
+	in.pwr[0] = in.pwr[1] = CS43198_PWR_LIVE;
+	in.vol[0] = in.vol[1] = CS43198_VOL_MUTE;
+	in.fs = 0x31;
+	in.filter = 0x02;
+	in.dre = 1;
+	in.rate = rate;
+	in.now = 600000;
+	in.cap = (s64)CS43198_TRIM_AGE * 60000;
+}
+
+static void cold(unsigned int rate)
+{
+	memset(&rec, 0, sizeof(rec));
+	base(rate);
+}
+
+static void filled(unsigned int rate)
+{
+	cold(rate);
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+}
+
+static int pick(void)
+{
+	return cs43198_trim_pick(&rec, &in, &sets);
+}
+
+static int picks(int why, unsigned int want)
+{
+	int got = pick();
+
+	if (got == why && sets == want)
+		return 1;
+	printf("trim_test: picked %s sets %#x, want %s sets %#x\n", cs43198_whys[got], sets, cs43198_whys[why], want);
+	return 0;
+}
+
+static int cold_start(void)
+{
+	cold(96000);
+	return picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int dropped(void)
+{
+	filled(96000);
+	cs43198_trim_drop(&rec);
+	return picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int same_rate(void)
+{
+	filled(96000);
+	return picks(CS43198_WHY_TRIM, 0);
+}
+
+static int in_family(void)
+{
+	filled(96000);
+	in.rate = 48000;
+	return picks(CS43198_WHY_TRIM, CS43198_SET_DRE | CS43198_SET_SPEED);
+}
+
+static int across(void)
+{
+	filled(96000);
+	in.rate = 44100;
+	return picks(CS43198_WHY_TRIM, CS43198_SET_CLK | CS43198_SET_DRE | CS43198_SET_SPEED);
+}
+
+static int turn_back(unsigned int rate, unsigned int want)
+{
+	filled(96000);
+	in.rate = rate;
+	if (!picks(CS43198_WHY_TRIM, want))
+		return 0;
+	cs43198_trim_done(&rec, &in);
+	if (!picks(CS43198_WHY_TRIM, 0))
+		return 0;
+	in.rate = 96000;
+	return picks(CS43198_WHY_TRIM, want) && rec.speed == cs43198_pcm_speed(rate) && rec.fam == cs43198_fam(rate);
+}
+
+static int back_in_family(void)
+{
+	return turn_back(48000, CS43198_SET_DRE | CS43198_SET_SPEED);
+}
+
+static int back_across(void)
+{
+	return turn_back(44100, CS43198_SET_CLK | CS43198_SET_DRE | CS43198_SET_SPEED);
+}
+
+static int floor_bit(unsigned int bit, unsigned int want)
+{
+	filled(96000);
+	in.floor = bit;
+	return picks(CS43198_WHY_TRIM, want);
+}
+
+static int floor0(void)
+{
+	return floor_bit(0x01, CS43198_SET_CLK | CS43198_SET_SPEED);
+}
+
+static int floor1(void)
+{
+	return floor_bit(0x02, CS43198_SET_POWER);
+}
+
+static int floor2(void)
+{
+	return floor_bit(0x04, CS43198_SET_DRE | CS43198_SET_PATH);
+}
+
+static int floor3(void)
+{
+	return floor_bit(0x08, CS43198_SET_DEFAULT | CS43198_SET_TAIL | CS43198_SET_SPEED);
+}
+
+static int floor4(void)
+{
+	return floor_bit(0x10, CS43198_SET_PAGE);
+}
+
+static int floor_all(void)
+{
+	return floor_bit(0x1f, CS43198_SET_DEFAULT | CS43198_SET_POWER | CS43198_SET_TAIL | CS43198_SET_PAGE |
+				       CS43198_SET_DRE | CS43198_SET_PATH | CS43198_SET_SPEED);
+}
+
+static int speeds(void)
+{
+	static const unsigned int rate[] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 64000,
+					     705600, 768000 };
+	static const unsigned int want[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 1 };
+	unsigned int i;
+
+	for (i = 0; i < sizeof(rate) / sizeof(rate[0]); i++)
+		if (cs43198_pcm_speed(rate[i]) != want[i])
+			return 0;
+	return 1;
+}
+
+static int floor_sweep(void)
+{
+	static const unsigned int rates[] = { 96000, 48000, 44100 };
+	unsigned int f, i;
+
+	for (f = 0; f < 32; f++)
+		for (i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+			filled(96000);
+			in.floor = f;
+			in.rate = rates[i];
+			if (pick() != CS43198_WHY_TRIM)
+				return 0;
+			if ((sets & (CS43198_SET_CLK | CS43198_SET_DEFAULT)) && !(sets & CS43198_SET_SPEED))
+				return 0;
+			if ((sets & CS43198_SET_CLK) && (sets & CS43198_SET_DEFAULT))
+				return 0;
+		}
+	return 1;
+}
+
+static int put(int *field, int v, int err)
+{
+	if (cs43198_trim_enter(&rec))
+		return 0;
+	if (cs43198_trim_skip(&rec, 1, *field == v, in.now, in.cap))
+		return 0;
+	cs43198_trim_write(&rec, err);
+	cs43198_trim_put(field, v, err);
+	cs43198_trim_leave(&rec);
+	return rec.keep == 0;
+}
+
+static int put_filter(int err)
+{
+	filled(96000);
+	if (!put(&rec.filter, 0x42, err))
+		return 0;
+	in.filter = 0x42;
+	if (err)
+		return !rec.valid && picks(CS43198_WHY_NOCACHE, 0);
+	return rec.valid && rec.filter == 0x42 && picks(CS43198_WHY_TRIM, 0);
+}
+
+static int put_filter_ok(void)
+{
+	return put_filter(0);
+}
+
+static int put_filter_fail(void)
+{
+	return put_filter(-EIO);
+}
+
+static int put_dre(int err)
+{
+	filled(96000);
+	if (!put(&rec.dre, 0, err))
+		return 0;
+	in.dre = 0;
+	if (err)
+		return !rec.valid && picks(CS43198_WHY_NOCACHE, 0);
+	return rec.valid && rec.dre == 0 && picks(CS43198_WHY_TRIM, 0);
+}
+
+static int put_dre_ok(void)
+{
+	return put_dre(0);
+}
+
+static int put_dre_fail(void)
+{
+	return put_dre(-EIO);
+}
+
+static int other_filter(void)
+{
+	filled(96000);
+	in.filter = 0x42;
+	return picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int other_dre(void)
+{
+	filled(96000);
+	in.dre = 0;
+	return picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int pin(void)
+{
+	filled(96000);
+	in.gpio = 1;
+	return picks(CS43198_WHY_GPIO, 0);
+}
+
+static int pin_fill(void)
+{
+	cold(96000);
+	in.gpio = 1;
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	return !rec.valid;
+}
+
+static int dop(void)
+{
+	filled(96000);
+	in.dsd = 1;
+	if (!picks(CS43198_WHY_DSD, 0))
+		return 0;
+	cs43198_trim_start(&rec);
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	in.dsd = 0;
+	return !rec.valid && picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int power_reads(void)
+{
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		filled(96000);
+		in.err[i] = -EIO;
+		if (!picks(CS43198_WHY_POWER, 0))
+			return 0;
+	}
+	return 1;
+}
+
+static int power_values(void)
+{
+	static const u8 bad[] = { 0xfe, 0xbe, 0xce, 0xaf };
+	unsigned int i, c;
+
+	for (c = 0; c < 2; c++)
+		for (i = 0; i < sizeof(bad); i++) {
+			filled(96000);
+			in.pwr[c] = bad[i];
+			if (!picks(CS43198_WHY_POWER, 0))
+				return 0;
+		}
+	return 1;
+}
+
+static int fs_change(void)
+{
+	filled(96000);
+	in.fs = 0x10;
+	return picks(CS43198_WHY_FS, 0);
+}
+
+static int levels(void)
+{
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		filled(96000);
+		in.vol[i] = 0x80;
+		if (!picks(CS43198_WHY_LEVEL, 0))
+			return 0;
+	}
+	return 1;
+}
+
+static int aged(void)
+{
+	filled(96000);
+	in.now += in.cap;
+	if (!picks(CS43198_WHY_TRIM, 0))
+		return 0;
+	in.now++;
+	return picks(CS43198_WHY_AGE, 0);
+}
+
+static int put_aged(void)
+{
+	filled(96000);
+	return cs43198_trim_skip(&rec, 1, 1, in.now + in.cap, in.cap) &&
+	       !cs43198_trim_skip(&rec, 1, 1, in.now + in.cap + 1, in.cap);
+}
+
+static int put_dropped(void)
+{
+	filled(96000);
+	cs43198_trim_drop(&rec);
+	return !cs43198_trim_skip(&rec, 1, 1, in.now, in.cap);
+}
+
+static int put_off(void)
+{
+	filled(96000);
+	return !cs43198_trim_skip(&rec, 0, 1, in.now, in.cap);
+}
+
+static int put_new(void)
+{
+	filled(96000);
+	return !cs43198_trim_skip(&rec, 1, 0, in.now, in.cap);
+}
+
+static int put_same(void)
+{
+	filled(96000);
+	return cs43198_trim_skip(&rec, 1, 1, in.now, in.cap);
+}
+
+static int unclocked(void)
+{
+	cold(96000);
+	in.clocked = 0;
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	return !rec.valid && picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int held_stopped(void)
+{
+	filled(96000);
+	in.pwr[0] = in.pwr[1] = 0xfe;
+	in.clocked = 0;
+	if (!picks(CS43198_WHY_POWER, 0))
+		return 0;
+	cs43198_trim_start(&rec);
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	return !rec.valid;
+}
+
+static int fill_failed(void)
+{
+	cold(96000);
+	cs43198_trim_fill(&rec, &in, -EIO, in.now);
+	return !rec.valid;
+}
+
+static int fill_norail(void)
+{
+	cold(96000);
+	in.card_rail = 0;
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	if (rec.valid)
+		return 0;
+	cold(96000);
+	in.rail = 0;
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	return !rec.valid;
+}
+
+static int fill_fields(void)
+{
+	filled(44100);
+	return rec.valid && rec.speed == 1 && rec.fam == 2 && rec.filter == 0x02 && rec.fs == 0x31 && rec.dre == 1 &&
+	       rec.born == in.now;
+}
+
+static int rail_edge(void)
+{
+	filled(96000);
+	return cs43198_trim_drop(&rec) == 1 && !rec.valid && cs43198_trim_drop(&rec) == 0;
+}
+
+static int raw_write(void)
+{
+	filled(96000);
+	return (cs43198_trim_drop(&rec) + cs43198_trim_write(&rec, 0)) == 1 && !rec.valid &&
+	       picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int failed_write(void)
+{
+	filled(96000);
+	rec.keep = 1;
+	if (cs43198_trim_write(&rec, 0) || !rec.valid)
+		return 0;
+	return cs43198_trim_write(&rec, -EIO) == 1 && !rec.valid;
+}
+
+static int keep0_write(void)
+{
+	filled(96000);
+	return cs43198_trim_write(&rec, 0) == 1 && !rec.valid && picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int load_start(void)
+{
+	filled(96000);
+	rec.keep = 1;
+	cs43198_trim_start(&rec);
+	return !rec.valid && cs43198_trim_write(&rec, 0) == 0 && cs43198_trim_drop(&rec) == 0;
+}
+
+static int leak(void)
+{
+	filled(96000);
+	rec.keep = 2;
+	return cs43198_trim_enter(&rec) == 1 && rec.keep == 1 && !rec.valid && picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int no_leak(void)
+{
+	filled(96000);
+	if (cs43198_trim_enter(&rec) || rec.keep != 1 || !rec.valid)
+		return 0;
+	cs43198_trim_leave(&rec);
+	return rec.keep == 0 && rec.valid;
+}
+
+static int off(void)
+{
+	filled(96000);
+	in.on = 0;
+	return picks(CS43198_WHY_OFF, 0);
+}
+
+static int off_fills(void)
+{
+	cold(96000);
+	in.on = 0;
+	if (!picks(CS43198_WHY_OFF, 0))
+		return 0;
+	cs43198_trim_start(&rec);
+	cs43198_trim_fill(&rec, &in, 0, in.now);
+	in.on = 1;
+	return picks(CS43198_WHY_TRIM, 0);
+}
+
+static const struct {
+	const char *name;
+	int (*fn)(void);
+} all[] = {
+	{ "a cold start is full nocache", cold_start },
+	{ "a dropped record is full nocache", dropped },
+	{ "the same rate is trimmed with no set", same_rate },
+	{ "a rate change in a family picks the DRE and 0x01000B sets", in_family },
+	{ "a family change picks the 0x010006, DRE and 0x01000B sets", across },
+	{ "a trimmed rate change records its rate: the same rate again picks no set, the turn back the DRE and 0x01000B sets", back_in_family },
+	{ "a trimmed family change records its family: the same rate again picks no set, the turn back the 0x010006, DRE and 0x01000B sets", back_across },
+	{ "the speed table: 32, 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz give 0 to 8, 64, 705.6 and 768 kHz give 1", speeds },
+	{ "trim_floor bit 0 adds the 0x010006 and 0x01000B sets", floor0 },
+	{ "trim_floor bit 1 adds the 0x020000 set", floor1 },
+	{ "trim_floor bit 2 adds the DRE set and the 0x090004 and 0x070004 set", floor2 },
+	{ "trim_floor bit 3 adds the default array, tail and 0x01000B sets", floor3 },
+	{ "trim_floor bit 4 adds the 0x18 page set", floor4 },
+	{ "trim_floor 0x1f picks the array, 0x020000, tail, 0x18 page, DRE, 0x090004 and 0x070004, and 0x01000B sets, no lone 0x010006", floor_all },
+	{ "every mask at every rate turn holds the 0x01000B set with 0x010006 or the array, and never both of those", floor_sweep },
+	{ "a filter put that writes keeps the record with the new value", put_filter_ok },
+	{ "a filter put that fails drops the record", put_filter_fail },
+	{ "a DRE put that writes keeps the record with the new value", put_dre_ok },
+	{ "a DRE put that fails drops the record", put_dre_fail },
+	{ "a record whose filter disagrees is full nocache", other_filter },
+	{ "a record whose DRE disagrees is full nocache", other_dre },
+	{ "a valid pin is full gpio", pin },
+	{ "a load with a valid pin fills nothing", pin_fill },
+	{ "DoP is full dsd and the PCM prepare after it full nocache", dop },
+	{ "a 0x020000 read error on either chip is full power", power_reads },
+	{ "0x020000 at 0xfe, 0xbe, 0xce or 0xaf on either chip is full power", power_values },
+	{ "a full scale change is full fs", fs_change },
+	{ "a side not muted is full level", levels },
+	{ "a record older than the cap is full age, at the cap trimmed", aged },
+	{ "a put on an aged record writes", put_aged },
+	{ "a put on a dropped record writes", put_dropped },
+	{ "a put with the trim off writes", put_off },
+	{ "a put of a new value writes", put_new },
+	{ "a put of the recorded value on a valid record writes nothing", put_same },
+	{ "a complete load with the clocks stopped fills nothing", unclocked },
+	{ "a held load with the clocks stopped fills nothing", held_stopped },
+	{ "a failed load fills nothing", fill_failed },
+	{ "a load with no card rail or the rail down fills nothing", fill_norail },
+	{ "a complete clocked PCM load records its speed, family, filter, fs, DRE and time", fill_fields },
+	{ "a rail edge drops a valid record and counts it once", rail_edge },
+	{ "a raw write drops the record", raw_write },
+	{ "a failed write drops the record, a good one at a raised keep keeps it", failed_write },
+	{ "a write at keep 0 drops the record", keep0_write },
+	{ "a full load's own start drop is not counted", load_start },
+	{ "a raised keep found on taking the mutex is reset, counted and drops the record", leak },
+	{ "keep raised and lowered with no leak keeps the record", no_leak },
+	{ "the flag off is full off", off },
+	{ "a full off load fills, so a 0 to 1 flip trims at once", off_fills },
+};
+
+static const struct {
+	int rule;
+	const char *name;
+	int (*fn)(void);
+} muts[] = {
+	{ CS43198_R_OFF, "no flag check: the flag off trims", off },
+	{ CS43198_R_GPIO, "no pin check: a valid pin trims", pin },
+	{ CS43198_R_VALID, "no valid check: a dropped record trims", dropped },
+	{ CS43198_R_VALID, "no valid check: a put on a dropped record writes nothing", put_dropped },
+	{ CS43198_R_FILTER, "no filter check: a disagreeing filter trims", other_filter },
+	{ CS43198_R_DRE, "no DRE check: a disagreeing DRE trims", other_dre },
+	{ CS43198_R_DSD, "no dsd check: DoP trims", dop },
+	{ CS43198_R_READ, "no read check: a read error trims", power_reads },
+	{ CS43198_R_POWER, "no power check: a reset chip trims", power_values },
+	{ CS43198_R_FS, "no fs check: a full scale change trims", fs_change },
+	{ CS43198_R_LEVEL, "no level check: a playing volume trims", levels },
+	{ CS43198_R_AGE, "no age check: an aged record trims", aged },
+	{ CS43198_R_AGE, "no age check: a put on an aged record writes nothing", put_aged },
+	{ CS43198_R_FAM, "no family check: a family change drops the 0x010006 set", across },
+	{ CS43198_R_RATE, "no rate check: a rate change picks no set", in_family },
+	{ CS43198_R_SPEED, "no 0x01000B set with the array: trim_floor bit 3 picks the arrays alone", floor3 },
+	{ CS43198_R_DONE, "no record of a trimmed rate change: the same rate again picks the DRE and 0x01000B sets", back_in_family },
+	{ CS43198_R_DONE, "no record of a trimmed family change: the same rate again picks the family sets", back_across },
+	{ CS43198_R_RET, "no write check: a failed load fills", fill_failed },
+	{ CS43198_R_CLOCKED, "no clock check: a load with the clocks stopped fills", unclocked },
+	{ CS43198_R_CLOCKED, "no clock check: a held load with the clocks stopped fills", held_stopped },
+	{ CS43198_R_RAIL, "no rail check: a load with no card rail fills", fill_norail },
+	{ CS43198_R_PIN, "no pin check at the fill: a load with a valid pin fills", pin_fill },
+	{ CS43198_R_PCM, "no PCM check at the fill: the DoP load fills", dop },
+	{ CS43198_R_KEEP, "no keep check: a write at keep 0 keeps the record", keep0_write },
+	{ CS43198_R_FAIL, "no failure check: a failed write keeps the record", failed_write },
+	{ CS43198_R_LEAK, "no leak reset: a raised keep stays and the record kept", leak },
+	{ CS43198_R_PUTOFF, "no flag check in a put: a put with the trim off writes nothing", put_off },
+	{ CS43198_R_SAME, "no value check in a put: a new value writes nothing", put_new },
+	{ CS43198_R_PUT, "no record update in a put: a filter put leaves the record behind", put_filter_ok },
+	{ CS43198_R_PUT, "no record update in a put: a DRE put leaves the record behind", put_dre_ok },
+};
+
+int main(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < sizeof(all) / sizeof(all[0]); i++)
+		expect(all[i].name, all[i].fn(), 1);
+	for (i = 0; i < sizeof(muts) / sizeof(muts[0]); i++) {
+		cs43198_mut = muts[i].rule;
+		expect(muts[i].name, muts[i].fn(), 0);
+		cs43198_mut = CS43198_R_NONE;
+	}
+	printf("trim_test: %d cases, %d of %d mutants red, %d failed\n", cases, red, mutants, failed);
+	return failed ? 1 : 0;
+}

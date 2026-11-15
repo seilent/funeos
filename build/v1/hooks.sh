@@ -9,8 +9,10 @@ hook_kernel() {
             fi
             ;;
         check)
+            [[ -z $codec || $codec == dev ]] || die "FUNEOS_V1_CODEC '$codec', want dev or nothing"
             if [[ $kernel == stock ]]; then
                 [[ -z $ksets ]] || die "FUNEOS_V1_SETS needs a built kernel, not FUNEOS_V1_KERNEL=stock"
+                [[ -z $codec ]] || die "FUNEOS_V1_CODEC needs a built kernel, not FUNEOS_V1_KERNEL=stock"
                 return
             fi
             [[ -f $kernel/xImage && -f $kernel/report.txt ]] ||
@@ -54,6 +56,7 @@ hook_kernel() {
                         kernel/*) from=$repo/$src ;;
                         *) die "modules.tsv $file: source $src" ;;
                     esac
+                    [[ $codec == dev && $module == codec_cs43198_dual ]] && from=${from%/*}/dev/${from##*/}
                     [[ -f $from ]] || die "modules.tsv $file: no $from"
                     install -D -m "$( [[ -x $from ]] && echo 775 || echo 664)" "$from" "$g/$file"
                     if [[ $vendor != - ]]; then
@@ -65,6 +68,8 @@ hook_kernel() {
                 {
                     awk '$1 == "tree" || $1 == "uname"' "$kernel/report.txt"
                     echo "xImage $(md5sum < "$kernel/xImage" | cut -c1-32)"
+                    [[ $codec != dev || ! -f $g/module_driver/codec_cs43198_dual.ko ]] ||
+                        echo "module codec_cs43198_dual.ko $(md5sum < "$g/module_driver/codec_cs43198_dual.ko" | cut -c1-32) dev"
                     sets=${ksets//,/ }
                     echo "sets ${sets:-none}"
                     hook_kernel rows |

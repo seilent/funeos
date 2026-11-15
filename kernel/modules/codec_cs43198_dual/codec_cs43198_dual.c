@@ -43,6 +43,7 @@
 #include <linux/string.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
+#include "cs43198_trim.h"
 
 // Exported by utils.ko.
 extern const struct kernel_param_ops param_gpio_ops;
@@ -89,6 +90,7 @@ struct cs43198_priv {
 	int rail;
 	int loaded;
 	int clocked;
+	struct cs43198_rec rec;
 };
 
 static int cs43198_i2c_bus_num = -1;
@@ -142,6 +144,116 @@ static int vol_dirty_left;
 static int vol_dirty_right;
 static int fs_set = 3;
 static int fs_latched = 3;
+static int warm_trim = 1;
+static int trims;
+static int loads;
+static int drops;
+
+module_param(warm_trim, int, 0644);
+
+static int cs43198_count_set(const char *val, const struct kernel_param *kp)
+{
+	return -EPERM;
+}
+
+static const struct kernel_param_ops cs43198_count_ops = {
+	.set = cs43198_count_set,
+	.get = param_get_int,
+};
+module_param_cb(trims, &cs43198_count_ops, &trims, 0444);
+module_param_cb(loads, &cs43198_count_ops, &loads, 0444);
+module_param_cb(drops, &cs43198_count_ops, &drops, 0444);
+
+#ifdef CS43198_DEV
+static int trim_floor;
+static int trim_age = CS43198_TRIM_AGE;
+static int codec_trace;
+static int trim_verify;
+static int fail_next;
+static int prep_on, prep_n;
+static u32 prep_wall, prep_max;
+
+static int cs43198_dev_set(const char *val, const struct kernel_param *kp)
+{
+	struct cs43198_priv *c = g_cs43198;
+	int ret;
+
+	if (!c)
+		return param_set_int(val, kp);
+	mutex_lock(&c->reg_mutex);
+	ret = param_set_int(val, kp);
+	mutex_unlock(&c->reg_mutex);
+	return ret;
+}
+
+static const struct kernel_param_ops cs43198_dev_ops = {
+	.set = cs43198_dev_set,
+	.get = param_get_int,
+};
+module_param_cb(trim_floor, &cs43198_dev_ops, &trim_floor, 0644);
+module_param_cb(trim_age, &cs43198_dev_ops, &trim_age, 0644);
+module_param_cb(codec_trace, &cs43198_dev_ops, &codec_trace, 0644);
+module_param_cb(trim_verify, &cs43198_dev_ops, &trim_verify, 0644);
+module_param_cb(fail_next, &cs43198_dev_ops, &fail_next, 0644);
+#define cs43198_trim_floor()	READ_ONCE(trim_floor)
+#define cs43198_trim_age()	READ_ONCE(trim_age)
+
+static int cs43198_xfer(struct i2c_adapter *a, struct i2c_msg *m, int n)
+{
+	ktime_t t0;
+	u32 w;
+	int ret;
+
+	if (!prep_on)
+		return i2c_transfer(a, m, n);
+	t0 = ktime_get();
+	ret = i2c_transfer(a, m, n);
+	w = ktime_us_delta(ktime_get(), t0);
+	prep_n++;
+	prep_wall += w;
+	if (w > prep_max)
+		prep_max = w;
+	return ret;
+}
+
+static int cs43198_fail(void)
+{
+	if (fail_next <= 0)
+		return 0;
+	fail_next--;
+	return 1;
+}
+
+static void cs43198_trace_begin(void)
+{
+	prep_on = READ_ONCE(codec_trace);
+	prep_n = 0;
+	prep_wall = prep_max = 0;
+}
+
+static void cs43198_trace_put(const char *name)
+{
+	if (prep_on && name)
+		pr_info("cs43198: put %s, %d xfers, wall %u us\n", name, prep_n, prep_wall);
+	prep_on = 0;
+}
+
+static void cs43198_trace_prepare(int why)
+{
+	if (prep_on)
+		pr_info("cs43198: prepare %s%s, %d xfers, wall %u us, max %u us\n", why ? "full " : "",
+			cs43198_whys[why], prep_n, prep_wall, prep_max);
+	prep_on = 0;
+}
+#else
+#define cs43198_trim_floor()		0
+#define cs43198_trim_age()		CS43198_TRIM_AGE
+#define cs43198_xfer			i2c_transfer
+#define cs43198_fail()			0
+#define cs43198_trace_begin()		do { } while (0)
+#define cs43198_trace_put(name)		do { } while (0)
+#define cs43198_trace_prepare(why)	do { } while (0)
+#endif
 
 static struct cs43198_reg cs43198_default_regs[] = {
 	{ 0x010006, 0x04 }, { 0x020052, 0x06 }, { 0x01000b, 0x01 },
@@ -188,9 +300,45 @@ static int cs43198_live(struct cs43198_priv *c)
 	return c->card_rail ? c->rail : c->powered;
 }
 
+static s64 cs43198_now(void)
+{
+	return ktime_to_ms(ktime_get());
+}
+
+static s64 cs43198_cap(void)
+{
+	return (s64)cs43198_trim_age() * 60000;
+}
+
+static u8 cs43198_default_val(unsigned int reg)
+{
+	const struct cs43198_reg *r;
+
+	for (r = cs43198_default_regs; r->reg != CS43198_REG_END; r++)
+		if (r->reg == reg)
+			break;
+	return r->val;
+}
+
+static void cs43198_take(struct cs43198_priv *c)
+{
+	if (cs43198_trim_enter(&c->rec)) {
+		drops++;
+		WARN_ONCE(1, "[CS43198_DUAL] record keep found raised, reset and the record dropped\n");
+	}
+	cs43198_trace_begin();
+}
+
+static void cs43198_give(struct cs43198_priv *c, const char *put)
+{
+	cs43198_trace_put(put);
+	cs43198_trim_leave(&c->rec);
+}
+
 static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val)
 {
 	struct i2c_client *client = this_i2c;
+	struct cs43198_priv *c = g_cs43198;
 	u8 buf[5];
 	struct i2c_msg msg = {
 		.addr = addr,
@@ -200,19 +348,23 @@ static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val)
 	};
 	int ret;
 
-	if (!client || !g_cs43198 || !cs43198_live(g_cs43198))
+	if (!c)
 		return -ENODEV;
+	if (!client || !cs43198_live(c)) {
+		drops += cs43198_trim_write(&c->rec, -ENODEV);
+		return -ENODEV;
+	}
 
 	buf[0] = reg >> 16;
 	buf[1] = reg >> 8;
 	buf[2] = reg;
 	buf[3] = 0;
 	buf[4] = val;
-	ret = i2c_transfer(client->adapter, &msg, 1);
-	if (ret == 1)
-		return 0;
-	ret = ret < 0 ? ret : -EIO;
-	printk(KERN_ERR "[CS43198_DUAL] write %#x = %#x at %#x failed: %d\n", reg, val, addr, ret);
+	ret = cs43198_fail() ? -EIO : cs43198_xfer(client->adapter, &msg, 1);
+	ret = ret == 1 ? 0 : ret < 0 ? ret : -EIO;
+	drops += cs43198_trim_write(&c->rec, ret);
+	if (ret)
+		printk(KERN_ERR "[CS43198_DUAL] write %#x = %#x at %#x failed: %d\n", reg, val, addr, ret);
 	return ret;
 }
 
@@ -232,7 +384,7 @@ static int __cs43198_read_reg(u16 addr, unsigned int reg, u8 *val)
 	buf[0] = reg >> 16;
 	buf[1] = reg >> 8;
 	buf[2] = reg;
-	ret = i2c_transfer(client->adapter, msgs, 2);
+	ret = cs43198_xfer(client->adapter, msgs, 2);
 	if (ret == 2)
 		return 0;
 	ret = ret < 0 ? ret : -EIO;
@@ -253,6 +405,7 @@ static int cs43198_write_reg_both(unsigned int reg, u8 val)
 	int ret;
 
 	mutex_lock(&g_cs43198->reg_mutex);
+	drops += cs43198_trim_drop(&g_cs43198->rec);
 	ret = __cs43198_write_both(reg, val);
 	mutex_unlock(&g_cs43198->reg_mutex);
 	return ret;
@@ -267,14 +420,20 @@ static int __cs43198_write_array(const struct cs43198_reg *r)
 	return ret;
 }
 
-static void __cs43198_set_pcm_filter(u8 val)
+static int __cs43198_set_pcm_filter(u8 val)
 {
+	struct cs43198_rec *rec = &g_cs43198->rec;
 	struct cs43198_reg *r;
+	int ret;
 
 	for (r = cs43198_default_regs; r->reg != CS43198_REG_END; r++)
 		if (r->reg == CS43198_PCM_FILTER)
 			r->val = val;
-	__cs43198_write_both(CS43198_PCM_FILTER, val);
+	if (cs43198_trim_skip(rec, READ_ONCE(warm_trim), rec->filter == val, cs43198_now(), cs43198_cap()))
+		return 0;
+	ret = __cs43198_write_both(CS43198_PCM_FILTER, val);
+	cs43198_trim_put(&rec->filter, val, ret);
+	return ret;
 }
 
 static u8 cs43198_fs_byte(int v)
@@ -367,6 +526,8 @@ void cs43198_clk_stop(void)
 		return;
 	mutex_lock(&c->reg_mutex);
 	c->clocked = 0;
+	if (antipop_trace)
+		printk(KERN_INFO "[CS43198_DUAL] clk stop\n");
 	mutex_unlock(&c->reg_mutex);
 }
 EXPORT_SYMBOL(cs43198_clk_stop);
@@ -449,6 +610,7 @@ void cs43198_rail_on(void)
 	if (!c)
 		return;
 	mutex_lock(&c->reg_mutex);
+	drops += cs43198_trim_drop(&c->rec);
 	c->card_rail = 1;
 	c->rail = 1;
 	mutex_unlock(&c->reg_mutex);
@@ -462,6 +624,7 @@ void cs43198_rail_off(void)
 	if (!c)
 		return;
 	mutex_lock(&c->reg_mutex);
+	drops += cs43198_trim_drop(&c->rec);
 	c->card_rail = 1;
 	c->loaded = 0;
 	c->rail = 0;
@@ -481,10 +644,12 @@ static int cs43198_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_el
 	long v = ucontrol->value.integer.value[0];
 
 	mutex_lock(&g_cs43198->reg_mutex);
+	cs43198_take(g_cs43198);
 	if (v != user_volume_left || vol_dirty_left) {
 		user_volume_left = v;
 		vol_dirty_left = !!__cs43198_write_vol(CS43198_ADDR_LEFT, v);
 	}
+	cs43198_give(g_cs43198, "left");
 	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
@@ -494,10 +659,12 @@ static int cs43198_vol_right_put(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 	long v = ucontrol->value.integer.value[0];
 
 	mutex_lock(&g_cs43198->reg_mutex);
+	cs43198_take(g_cs43198);
 	if (v != user_volume_right || vol_dirty_right) {
 		user_volume_right = v;
 		vol_dirty_right = !!__cs43198_write_vol(CS43198_ADDR_RIGHT, v);
 	}
+	cs43198_give(g_cs43198, "right");
 	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
@@ -514,9 +681,11 @@ static int cs43198_digital_filter_put(struct snd_kcontrol *kcontrol, struct snd_
 	if (v >= 4)
 		v = 0;
 	mutex_lock(&g_cs43198->reg_mutex);
+	cs43198_take(g_cs43198);
 	filter_value = (v << 6) | 0x02;
 	if (!nos_enable)
 		__cs43198_set_pcm_filter(filter_value);
+	cs43198_give(g_cs43198, "filter");
 	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
@@ -539,8 +708,10 @@ static int cs43198_nos_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 	if (v >= 2)
 		v = 0;
 	mutex_lock(&g_cs43198->reg_mutex);
+	cs43198_take(g_cs43198);
 	__cs43198_set_pcm_filter(v ? 0x22 : filter_value);
 	nos_enable = v;
+	cs43198_give(g_cs43198, "nos");
 	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
@@ -548,13 +719,20 @@ static int cs43198_nos_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 static int cs43198_dre_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	unsigned long v = ucontrol->value.integer.value[0];
+	struct cs43198_rec *rec = &g_cs43198->rec;
+	int ret;
 
 	if (v >= 2)
 		v = 0;
 	mutex_lock(&g_cs43198->reg_mutex);
-	__cs43198_dre_enable(v);
-	mutex_unlock(&g_cs43198->reg_mutex);
+	cs43198_take(g_cs43198);
+	if (!cs43198_trim_skip(rec, READ_ONCE(warm_trim), rec->dre == v, cs43198_now(), cs43198_cap())) {
+		ret = __cs43198_dre_enable(v);
+		cs43198_trim_put(&rec->dre, v, ret);
+	}
 	dre_enable = v;
+	cs43198_give(g_cs43198, "dre");
+	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
 
@@ -613,6 +791,8 @@ static int cs43198_dai_startup(struct snd_pcm_substream *substream, struct snd_s
 		mdelay(20);
 	}
 	mutex_lock(&cs43198->reg_mutex);
+	if (gpio_is_valid(pdata->reset_gpio) || gpio_is_valid(pdata->power_gpio))
+		drops += cs43198_trim_drop(&cs43198->rec);
 	__cs43198_latch_fs();
 	cs43198->powered = 1;
 	mutex_unlock(&cs43198->reg_mutex);
@@ -640,84 +820,272 @@ static int cs43198_dai_hw_params(struct snd_pcm_substream *substream, struct snd
 	return 0;
 }
 
-// The speed setting for a PCM rate.
-static unsigned int cs43198_pcm_speed(unsigned int rate)
+static int __cs43198_trim_load(unsigned int sets, unsigned int rate)
 {
-	switch (rate) {
-	case 32000:
-		return 0;
-	case 48000:
-		return 2;
-	case 88200:
-		return 3;
-	case 96000:
-		return 4;
-	case 176400:
-		return 5;
-	case 192000:
-		return 6;
-	case 352800:
-		return 7;
-	case 384000:
-		return 8;
-	default:
-		return 1;
+	int ret = 0;
+
+	if (sets & CS43198_SET_CLK)
+		ret = __cs43198_write_both(cs43198_default_regs[0].reg, cs43198_default_regs[0].val);
+	if (sets & CS43198_SET_DEFAULT)
+		ret = ret ?: __cs43198_write_array(cs43198_default_regs);
+	if (sets & CS43198_SET_POWER)
+		ret = ret ?: __cs43198_write_both(CS43198_POWER, CS43198_PWR_LIVE);
+	if (sets & CS43198_SET_TAIL)
+		ret = ret ?: __cs43198_write_array(cs43198_default_tail_regs);
+	if (sets & CS43198_SET_PAGE)
+		ret = ret ?: __cs43198_write_array(cs43198_pcm_regs);
+	if (sets & CS43198_SET_DRE)
+		ret = ret ?: __cs43198_dre_enable(dre_enable);
+	if (sets & CS43198_SET_PATH) {
+		ret = ret ?: __cs43198_write_both(0x090004, 0);
+		ret = ret ?: __cs43198_write_both(0x070004, 0x02);
 	}
+	if (sets & CS43198_SET_SPEED)
+		ret = ret ?: __cs43198_write_both(0x01000b, cs43198_pcm_speed(rate));
+	return ret;
 }
+
+#ifdef CS43198_DEV
+#define CS43198_VREGS	(ARRAY_SIZE(cs43198_default_regs) + ARRAY_SIZE(cs43198_default_tail_regs) + \
+			 ARRAY_SIZE(cs43198_pcm_regs) + 2)
+
+static unsigned int cs43198_vreg[CS43198_VREGS];
+static int cs43198_vwant[ARRAY_SIZE(cs43198_addrs)][CS43198_VREGS];
+static int cs43198_vpre[ARRAY_SIZE(cs43198_addrs)][CS43198_VREGS];
+static int cs43198_vpost[ARRAY_SIZE(cs43198_addrs)][CS43198_VREGS];
+static char cs43198_vline[3][2 * CS43198_VREGS + 1];
+static int cs43198_vn;
+
+static int cs43198_is_vol(unsigned int reg)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(cs43198_vol_regs); i++)
+		if (cs43198_vol_regs[i] == reg)
+			return 1;
+	return 0;
+}
+
+static void cs43198_vadd(unsigned int reg, int right, int left)
+{
+	cs43198_vreg[cs43198_vn] = reg;
+	cs43198_vwant[0][cs43198_vn] = right;
+	cs43198_vwant[1][cs43198_vn++] = left;
+}
+
+static void cs43198_vlist(unsigned int rate)
+{
+	const struct cs43198_reg *r;
+	int v;
+
+	cs43198_vn = 0;
+	for (r = cs43198_default_regs; r->reg != CS43198_REG_END; r++) {
+		v = r->reg == 0x01000b ? cs43198_pcm_speed(rate) : r->val;
+		if (cs43198_is_vol(r->reg))
+			cs43198_vadd(r->reg, user_volume_right, user_volume_left);
+		else
+			cs43198_vadd(r->reg, v, v);
+	}
+	cs43198_vadd(CS43198_POWER, CS43198_PWR_LIVE, CS43198_PWR_LIVE);
+	for (r = cs43198_default_tail_regs; r->reg != CS43198_REG_END; r++)
+		cs43198_vadd(r->reg, r->val, r->val);
+	for (r = cs43198_pcm_regs; r->reg != CS43198_REG_END; r++)
+		cs43198_vadd(r->reg, r->val, r->val);
+	cs43198_vadd(0x0c0001, dre_enable, dre_enable);
+	v = dre_enable ? 0x0f : -1;
+	cs43198_vadd(0x0c0056, v, v);
+	cs43198_vadd(0x010010, 0, 0);
+	cs43198_vadd(0x080032, 0, 0);
+}
+
+static void cs43198_vread(int (*v)[CS43198_VREGS])
+{
+	int i, j, on = prep_on;
+	u8 b;
+
+	prep_on = 0;
+	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+		for (j = 0; j < cs43198_vn; j++)
+			v[i][j] = __cs43198_read_reg(cs43198_addrs[i], cs43198_vreg[j], &b) ? -1 : b;
+	prep_on = on;
+}
+
+static char *cs43198_vhex(char *p, const int *v)
+{
+	char *s = p;
+	int j;
+
+	for (j = 0; j < cs43198_vn; j++, p += 2) {
+		if (v[j] < 0)
+			memcpy(p, "--", 2);
+		else
+			sprintf(p, "%02x", v[j]);
+	}
+	*p = 0;
+	return s;
+}
+
+static void cs43198_verify(const struct cs43198_trim_in *in, int post)
+{
+	int i;
+
+	if (!READ_ONCE(trim_verify) || in->dsd)
+		return;
+	if (!post) {
+		cs43198_vlist(in->rate);
+		cs43198_vread(cs43198_vpre);
+		return;
+	}
+	cs43198_vread(cs43198_vpost);
+	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+		pr_info("cs43198: verify %#x want %s pre %s post %s\n", cs43198_addrs[i],
+			cs43198_vhex(cs43198_vline[0], cs43198_vwant[i]), cs43198_vhex(cs43198_vline[1], cs43198_vpre[i]),
+			cs43198_vhex(cs43198_vline[2], cs43198_vpost[i]));
+}
+
+static int cs43198_status_set(const char *val, const struct kernel_param *kp)
+{
+	static const unsigned int regs[] = { CS43198_INT_STATUS, CS43198_ASP_STATUS, CS43198_DSD_STATUS };
+	struct cs43198_priv *c = g_cs43198;
+	u8 v[ARRAY_SIZE(cs43198_addrs)][ARRAY_SIZE(regs)];
+	int i, j, ret = 0;
+
+	if (!c)
+		return -ENODEV;
+	mutex_lock(&c->reg_mutex);
+	for (i = 0; i < ARRAY_SIZE(cs43198_addrs) && !ret; i++)
+		for (j = 0; j < ARRAY_SIZE(regs) && !ret; j++)
+			ret = __cs43198_read_reg(cs43198_addrs[i], regs[j], &v[i][j]);
+	mutex_unlock(&c->reg_mutex);
+	if (ret)
+		return ret;
+	pr_info("cs43198: status %#x %02x %02x %02x, %#x %02x %02x %02x\n", cs43198_addrs[0], v[0][0], v[0][1],
+		v[0][2], cs43198_addrs[1], v[1][0], v[1][1], v[1][2]);
+	return 0;
+}
+
+static const struct kernel_param_ops cs43198_status_ops = {
+	.set = cs43198_status_set,
+};
+module_param_cb(status_read, &cs43198_status_ops, NULL, 0200);
+
+static int cs43198_poke_set(const char *val, const struct kernel_param *kp)
+{
+	struct cs43198_priv *c = g_cs43198;
+	unsigned int reg;
+	u8 v;
+	int ret;
+
+	if (!c)
+		return -ENODEV;
+	if (sscanf(val, "%x %hhx", &reg, &v) != 2)
+		return -EINVAL;
+	mutex_lock(&c->reg_mutex);
+	cs43198_take(c);
+	ret = __cs43198_write_both(reg, v);
+	cs43198_give(c, NULL);
+	mutex_unlock(&c->reg_mutex);
+	return ret;
+}
+
+static const struct kernel_param_ops cs43198_poke_ops = {
+	.set = cs43198_poke_set,
+};
+module_param_cb(poke, &cs43198_poke_ops, NULL, 0200);
+#else
+#define cs43198_verify(in, post)	do { } while (0)
+#endif
 
 static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
 {
 	struct cs43198_priv *cs43198 = g_cs43198;
+	struct cs43198_pdata *pdata = cs43198->pdata;
+	struct cs43198_trim_in in = { .err = { -ENODEV, -ENODEV } };
 	unsigned int rate = params_rate(&cs43198->params);
-	unsigned int speed;
-	u8 pwr[ARRAY_SIZE(cs43198_addrs)], fs, target, held = 0xfe;
+	unsigned int speed, sets;
+	u8 fs, held = 0xfe;
 	s64 us[ARRAY_SIZE(cs43198_addrs)] = { -1, -1 };
-	int i, ret, hold = 0, change = 0, failed = 0;
+	int i, ret, why, hold = 0, change = 0, failed = 0;
 
-	if (gpio_is_valid(cs43198->pdata->reset_gpio)) {
-		gpio_set_value(cs43198->pdata->reset_gpio, 0);
+	if (gpio_is_valid(pdata->reset_gpio)) {
+		gpio_set_value(pdata->reset_gpio, 0);
 		udelay(5000);
-		gpio_set_value(cs43198->pdata->reset_gpio, 1);
+		gpio_set_value(pdata->reset_gpio, 1);
 		mdelay(20);
 	}
 
 	mutex_lock(&cs43198->reg_mutex);
+	cs43198_take(cs43198);
+	if (gpio_is_valid(pdata->reset_gpio))
+		drops += cs43198_trim_drop(&cs43198->rec);
 	cs43198->loaded = 0;
+	if (cs43198->card_rail && !cs43198->rail)
+		goto out;
+	in.on = READ_ONCE(warm_trim);
+	in.gpio = gpio_is_valid(pdata->reset_gpio) || gpio_is_valid(pdata->power_gpio);
+	in.dsd = cs43198->dsd_en;
+	in.card_rail = cs43198->card_rail;
+	in.rail = cs43198->rail;
+	in.clocked = cs43198->clocked;
+	in.vol[0] = user_volume_left;
+	in.vol[1] = user_volume_right;
+	in.fs = cs43198_fs_byte(fs_latched);
+	in.filter = cs43198_default_val(CS43198_PCM_FILTER);
+	in.dre = dre_enable;
+	in.rate = rate;
+	in.floor = cs43198_trim_floor();
+	in.now = cs43198_now();
+	in.cap = cs43198_cap();
+	cs43198_verify(&in, 0);
+	if (cs43198->card_rail)
+		for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+			in.err[i] = __cs43198_read_reg(cs43198_addrs[i], CS43198_POWER, &in.pwr[i]);
+	why = cs43198_trim_pick(&cs43198->rec, &in, &sets);
+	if (why == CS43198_WHY_TRIM) {
+		if (!__cs43198_trim_load(sets, rate)) {
+			printk("cs43198_dai_prepare pcm trimmed\n");
+			cs43198_trim_done(&cs43198->rec, &in);
+			trims++;
+			cs43198->loaded = 1;
+			goto done;
+		}
+		why = CS43198_WHY_WRITE;
+	}
+
 	if (cs43198->card_rail) {
-		if (!cs43198->rail)
-			goto out;
 		hold = 1;
-		target = cs43198_fs_byte(fs_latched);
 		for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++) {
-			if (__cs43198_read_reg(cs43198_addrs[i], CS43198_POWER, &pwr[i])) {
+			if (in.err[i]) {
 				failed = 1;
 				hold = 0;
-			} else if (!(pwr[i] & CS43198_PDN_HP)) {
+			} else if (!(in.pwr[i] & CS43198_PDN_HP)) {
 				hold = 0;
-				if (__cs43198_read_reg(cs43198_addrs[i], CS43198_HP_CTL, &fs) || fs != target)
+				if (__cs43198_read_reg(cs43198_addrs[i], CS43198_HP_CTL, &fs) || fs != in.fs)
 					change |= 1 << i;
 			}
 		}
-		if (!hold && change && !failed && !cs43198->clocked)
+		if (!hold && change && !failed && !in.clocked)
 			printk(KERN_ERR "[CS43198_DUAL] full scale change with the clocks stopped\n");
 		else if (!hold && change && !failed) {
 			for (i = 0, change = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
-				if (!(pwr[i] & CS43198_PDN_HP))
+				if (!(in.pwr[i] & CS43198_PDN_HP))
 					change |= 1 << i;
-			__cs43198_hp_off(pwr, change, &failed, us);
+			__cs43198_hp_off(in.pwr, change, &failed, us);
 			if (antipop_trace)
 				printk(KERN_INFO "[CS43198_DUAL] full scale %#x in prepare: %#x %lld us, %#x %lld us, failed %#x\n",
-				       target, cs43198_addrs[0], us[0], cs43198_addrs[1], us[1], failed);
+				       in.fs, cs43198_addrs[0], us[0], cs43198_addrs[1], us[1], failed);
 			hold = 1;
-			held = cs43198->dsd_en ? 0xde : 0xbe;
+			held = in.dsd ? 0xde : 0xbe;
 		}
 	}
 
+	cs43198_trim_start(&cs43198->rec);
+	loads++;
 	ret = __cs43198_write_array(cs43198_default_regs);
 	ret = ret ?: __cs43198_write_both(CS43198_POWER, hold ? held : 0xae);
 	ret = ret ?: __cs43198_write_array(cs43198_default_tail_regs);
 
-	if (cs43198->dsd_en) {
+	if (in.dsd) {
 		printk("cs43198_dai_prepare dsd\n");
 		ret = ret ?: __cs43198_write_array(cs43198_dsd_regs);
 		ret = ret ?: __cs43198_dre_enable(dre_enable);
@@ -733,7 +1101,7 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		if (!hold)
 			ret = ret ?: __cs43198_write_both(CS43198_POWER, 0xce);
 	} else {
-		printk("cs43198_dai_prepare pcm\n");
+		printk("cs43198_dai_prepare pcm %s\n", cs43198_whys[why]);
 		ret = ret ?: __cs43198_write_array(cs43198_pcm_regs);
 		ret = ret ?: __cs43198_dre_enable(dre_enable);
 		ret = ret ?: __cs43198_write_both(0x090004, 0);
@@ -748,12 +1116,17 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	if (!ret)
 		ret = __cs43198_write_vol(CS43198_ADDR_RIGHT, user_volume_right);
 	vol_dirty_right = !!ret;
-	if (hold && !ret && !cs43198->clocked)
+	if (hold && !ret && !in.clocked)
 		printk(KERN_ERR "[CS43198_DUAL] held load with the clocks stopped\n");
 	else if (hold && !ret)
-		ret = __cs43198_hp_up(cs43198->dsd_en);
+		ret = __cs43198_hp_up(in.dsd);
 	cs43198->loaded = !ret;
+	cs43198_trim_fill(&cs43198->rec, &in, ret, cs43198_now());
+done:
+	cs43198_verify(&in, 1);
+	cs43198_trace_prepare(why);
 out:
+	cs43198_give(cs43198, NULL);
 	mutex_unlock(&cs43198->reg_mutex);
 	return 0;
 }
@@ -812,7 +1185,6 @@ static struct snd_soc_dai_driver cs43198_dai_drv = {
 
 // --- codec ------------------------------------------------------------------
 
-// The registers are loaded per stream; the codec callbacks have nothing to do.
 static int cs43198_codec_probe(struct snd_soc_codec *codec)
 {
 	return 0;

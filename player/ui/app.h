@@ -4201,7 +4201,7 @@ private:
         int h = 1;
     };
     PivotSrc pivot_src_;
-    PivStrip piv_strip_[4];
+    PivStrip piv_strip_[6];
     uint16_t piv_strip_gen_[6] = {};
     struct PivHead {
         uint64_t key = 0;
@@ -4276,8 +4276,8 @@ private:
     struct ChromeRest {
         PageId page = PageId::Np;
         int act = -1, n = 0;
-        uint16_t ls[5] = {};
-        uint32_t ver[5] = {};
+        uint16_t ls[7] = {};
+        uint32_t ver[7] = {};
     };
     ChromeRest chrome_rest_;
     int chrome_layers(PageId id, uint16_t* ls, int cap);

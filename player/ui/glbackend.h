@@ -180,6 +180,10 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripC};
     case gl::PivStripD:
         return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripD};
+    case gl::PivStripE:
+        return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripE};
+    case gl::PivStripF:
+        return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripF};
     case gl::PivHeadArrive:
         return {kClsHead, 1, true, GpuKind::Scratch, kPivHeadArrive};
     case gl::NpRest:

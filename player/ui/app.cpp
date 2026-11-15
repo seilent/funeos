@@ -3753,6 +3753,9 @@ fd::Shown App::shot_hud_show(Frame& f, Presenter& p, int64_t now, bool adjust)
 }
 #endif
 
+constexpr int kPivStripKeys[6] = {gl::PivStripA, gl::PivStripB, gl::PivStripC,
+                                  gl::PivStripD, gl::PivStripE, gl::PivStripF};
+
 int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
 {
     int n = 0;
@@ -3765,7 +3768,7 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
         if (piv_rest_head_ >= 0)
             add(piv_rest_head_ ? gl::PivHeadArrive : gl::PivHead);
         if (piv_rest_slot_ >= 0)
-            add(gl::PivStripA + piv_rest_slot_);
+            add(kPivStripKeys[piv_rest_slot_]);
         App& a = const_cast<App&>(*this);
         if (!stack_.empty() && (a.block_need(top(), 0) || a.block_need(top(), 1))) {
             add(gl::PaneA);
@@ -24735,12 +24738,15 @@ static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move,
                   layer_in(LayerBlock::Move, kMvUnderArrive),
               "the move layer ids sit in the Move block");
 
-constexpr uint16_t kPivStrips[4] = {kPivStripA, kPivStripB, kPivStripC, kPivStripD};
+constexpr uint16_t kPivStrips[6] = {kPivStripA, kPivStripB, kPivStripC, kPivStripD, kPivStripE, kPivStripF};
 constexpr uint16_t kPivHeads[2] = {kPivHead, kPivHeadArrive};
 
 int piv_slot(uint16_t id)
 {
-    return id == kPivStripA ? 0 : id == kPivStripB ? 1 : id == kPivStripC ? 2 : id == kPivStripD ? 3 : -1;
+    for (int k = 0; k < 6; k++)
+        if (id == kPivStrips[k])
+            return k;
+    return -1;
 }
 
 int piv_head(uint16_t id) { return id == kPivHead ? 0 : id == kPivHeadArrive ? 1 : -1; }
@@ -34642,7 +34648,7 @@ void App::pivot_declare(PageId id, int target)
         return;
     uint16_t leave = 0;
     with_pivot_page(id, [&](auto& pg) { leave = pane_layer(pg.pivot_motion().out().px); });
-    uint16_t keys[3] = {(uint16_t)(gl::PivStripA + k), (uint16_t)gl::PaneA, 0};
+    uint16_t keys[3] = {(uint16_t)kPivStripKeys[k], (uint16_t)gl::PaneA, 0};
     int n = 2;
     if (int r = pivot_role(leave); r > 0 && r != gl::PaneA)
         keys[n++] = (uint16_t)r;
@@ -34658,7 +34664,7 @@ bool App::pivot_rest(int64_t& budget)
     if (stack_.empty() || nav_on())
         return true;
     PageId id = top();
-    uint16_t ls[5];
+    uint16_t ls[7];
     int n = chrome_layers(id, ls, 3), own = n;
     if (!n) {
         chrome_rest_ = ChromeRest{id, -1, 0, {}, {}};
@@ -34668,9 +34674,14 @@ bool App::pivot_rest(int64_t& budget)
     if (n > 1)
         piv_rest_slot_ = piv_slot(ls[1]);
     if (const Chrome* ch = chrome_of(id); ch && pivot_scene(id))
-        for (int nb : {ch->active() + 1, ch->active() - 1})
-            if (int k = pivot_target(id, nb); k >= 0 && k != piv_rest_slot_)
-                ls[n++] = kPivStrips[k];
+        for (int nb : {ch->active() + 1, ch->active() - 1}) {
+            if (pivot_target(id, nb) < 0)
+                continue;
+            int travel = ch->travel(ch->active(), nb);
+            for (int r = 0; r < ch->strip_rows(nb, travel) && r < 2 && n < 7; r++)
+                if (int k = strip_slot(id, *ch, nb, travel, r); k != piv_rest_slot_)
+                    ls[n++] = kPivStrips[k];
+        }
     backend_.paint_ahead(pivot_src_, ls, n, budget);
     const Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
     chrome_rest_ = ChromeRest{id, ch ? ch->active() : -1, n, {}, {}};
@@ -34986,7 +34997,7 @@ int App::strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row
     uint64_t key = stamp_mix({(uint64_t)id, ch.strip_stamp(layout, travel), (uint64_t)row, (uint64_t)size_large(),
                               (uint64_t)accent(ui_scheme())});
     int pick = 0;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 6; k++) {
         PivStrip& s = piv_strip_[k];
         if (s.layout >= 0 && s.key == key) {
             s.used = ++piv_use_;

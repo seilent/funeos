@@ -1944,8 +1944,32 @@ void QueuePage::start()
 
 std::string QueuePage::count_text() const
 {
-    uint32_t n = rows_.player ? rows_.player->slots() : 0;
-    return std::to_string(n ? rows_.player->slot() + 1 : 0) + " of " + std::to_string(n);
+    const Player* p = rows_.player;
+    uint32_t n = p ? p->slots() : 0;
+    std::string count = std::to_string(n ? p->slot() + 1 : 0) + " of " + std::to_string(n);
+    if (!n || !rows_.s || !p->book_queue())
+        return count;
+    int64_t left = left_ms_ - std::clamp<int64_t>(p->position_ms(), 0, left_ms_);
+    int64_t m = (left + 59999) / 60000;
+    std::string words = m < 60 || m % 60 ? std::to_string(m % 60) + " min left" : "left";
+    return count + ", " + (m >= 60 ? std::to_string(m / 60) + " h " : "") + words;
+}
+
+void QueuePage::sum_left()
+{
+    const Player* p = rows_.player;
+    left_ms_ = 0;
+    if (!p || !rows_.s || !p->book_queue())
+        return;
+    const Snapshot& s = *rows_.s;
+    uint32_t album = kNone;
+    for (uint32_t i = p->slot(); i < p->slots(); i++) {
+        uint32_t t = p->track_at(i);
+        if (t >= s.tracks() || !s.track(t).kind || (album != kNone && s.track(t).album != album))
+            break;
+        album = s.track(t).album;
+        left_ms_ += s.track(t).dur_ms;
+    }
 }
 
 void QueuePage::open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t now)
@@ -1964,6 +1988,7 @@ void QueuePage::open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t
     slots_ = p ? p->slots() : 0;
     remote_rev_ = p ? p->remote_rev() : 0;
     rows_rev_ = p ? p->rows_rev() : 0;
+    sum_left();
     shown_count_ = count_text();
     dirty_ = true;
 }
@@ -1973,6 +1998,7 @@ void QueuePage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     snap_ = s;
     rows_.s = std::move(s);
     list_.reset_model(&rows_, now);
+    sum_left();
     dirty_ = true;
 }
 
@@ -1981,12 +2007,17 @@ void QueuePage::sync(int64_t now)
     const Player* p = rows_.player;
     if (!stale())
         return;
+    bool rows = p->queue_rev() != rev_ || p->slot() != slot_ || p->slots() != slots_ ||
+                p->remote_rev() != remote_rev_ || p->rows_rev() != rows_rev_;
     rev_ = p->queue_rev();
     slot_ = p->slot();
     slots_ = p->slots();
     remote_rev_ = p->remote_rev();
     rows_rev_ = p->rows_rev();
-    list_.reset_model(&rows_, now);
+    if (rows) {
+        list_.reset_model(&rows_, now);
+        sum_left();
+    }
     shown_count_ = count_text();
     dirty_ = true;
 }

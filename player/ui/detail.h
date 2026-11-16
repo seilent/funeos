@@ -649,7 +649,8 @@ public:
     {
         const Player* p = rows_.player;
         return p && (p->queue_rev() != rev_ || p->slot() != slot_ || p->slots() != slots_ ||
-                     p->remote_rev() != remote_rev_ || p->rows_rev() != rows_rev_);
+                     p->remote_rev() != remote_rev_ || p->rows_rev() != rows_rev_ ||
+                     (p->book_queue() && count_text() != shown_count_));
     }
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     Act event(const Event& e, int64_t now) override;
@@ -663,12 +664,14 @@ protected:
 
 private:
     std::string count_text() const;
+    void sum_left();
     void draw_count(Canvas& c);
 
     Chrome chrome_;
     QueueRows rows_;
     ListView list_;
     uint32_t rev_ = 0, slot_ = 0, slots_ = 0, remote_rev_ = 0, rows_rev_ = 0;
+    int64_t left_ms_ = 0;
     std::string shown_count_;
 };
 

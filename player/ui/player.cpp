@@ -1935,6 +1935,11 @@ Skip Player::next()
     if (s < 0)
         return Skip::Refused;
     q_.select_slot((uint32_t)s);
+    if (shot_now_) {
+        idle_pos_ = 0;
+        idle_at_ = shot_now_();
+        edge(PlayEdge::Started, current_key(), 0, 0, true);
+    }
     return Skip::Moved;
 }
 
@@ -2315,6 +2320,8 @@ bool Player::play_next_at(uint32_t slot)
 
 int64_t Player::duration_ms() const
 {
+    if (!shot_durs_.empty())
+        return q_.empty() ? 0 : shot_durs_[slot() % shot_durs_.size()];
     uint32_t t = track();
     if (const TrackView* v = remote_.get(t))
         return v->dur_ms;
@@ -2323,8 +2330,10 @@ int64_t Player::duration_ms() const
 
 void Player::seek_ms(int64_t ms)
 {
-    if (!eng_ && !q_.empty())
+    if (!eng_ && !q_.empty()) {
         idle_pos_ = std::max<int64_t>(0, ms);
+        idle_at_ = shot_now_ ? shot_now_() : 0;
+    }
     if (!eng_ || q_.empty() || session_.status() == fa::Session::Status::Stopped)
         return;
     uint32_t rate = session_.position_rate();
@@ -2584,8 +2593,10 @@ bool Player::tick(int64_t now)
     restore_only_ = restored && !moved;
     bool changed = moved || restored;
     last_key_ = current_key();
-    if (changed)
+    if (changed) {
         idle_pos_ = 0;
+        idle_at_ = shot_now_ ? shot_now_() : 0;
+    }
     if (moved && !eng_)
         starts_++;
     if (eng_) {
@@ -3250,8 +3261,13 @@ uint32_t Player::upcoming_track(uint32_t n) const
 
 int64_t Player::position_ms() const
 {
-    if (!eng_ || q_.empty())
-        return q_.empty() ? 0 : idle_pos_;
+    if (!eng_ || q_.empty()) {
+        if (q_.empty())
+            return 0;
+        if (shot_now_ && playing())
+            return std::min<int64_t>(idle_pos_ + shot_now_() - idle_at_, duration_ms());
+        return idle_pos_;
+    }
     uint32_t rate = session_.position_rate();
     if (!rate)
         rate = file_rate();

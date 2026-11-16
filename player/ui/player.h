@@ -270,6 +270,12 @@ public:
     void shot_edge(PlayEdge::Kind k, bool fresh) { edge(k, current_key(), position_ms(), 0, fresh); }
     void shot_eq_cap(uint32_t cap) { shot_eq_cap_ = cap; }
     void shot_dop_trim(int trim) { shot_dop_trim_ = trim; }
+    void shot_clock(std::function<int64_t()> now, std::vector<int64_t> durs)
+    {
+        shot_now_ = std::move(now);
+        shot_durs_ = std::move(durs);
+        idle_at_ = shot_now_ ? shot_now_() : 0;
+    }
 
     bool tick(int64_t now);
     int64_t due() const;
@@ -613,7 +619,9 @@ private:
     bool restore_open_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;
-    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, lost_at_ = -1;
+    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, idle_at_ = 0, lost_at_ = -1;
+    std::function<int64_t()> shot_now_;
+    std::vector<int64_t> shot_durs_;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     std::vector<PlayEdge> edges_;
     uint32_t starts_ = 0;

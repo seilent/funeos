@@ -8551,14 +8551,25 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             Ev up = board::kCwLouder ? Ev::KnobCw : Ev::KnobCcw;
             for (int i = 0; i < 2; i++)
                 acts.push_back({at + 200 + i * 120, [&app, up](int t) { app.event({up, t}, t); }});
-        } else if (!keyhold) {
-            knob(at + 200, 2);
         }
+        Ev loud = board::kCwLouder ? Ev::KnobCw : Ev::KnobCcw;
+        auto louder = [&](int from, int n) {
+            for (int i = 0; i < n; i++)
+                acts.push_back({from + i * 120, [&app, loud](int t) { app.event({loud, t}, t); }});
+        };
+        if (keyhold || hold == "holdglyph") {
+            player.shot_clock([&link_t] { return link_t; }, {377000, 216000});
+            player.set_number(40, 0);
+        }
+        if (hold == "holdglyph")
+            louder(at + 200, 2);
+        else if (!max30 && !(f.size() > 2 && f[2] == "full") && !keyhold)
+            knob(at + 200, 2);
         if (keyhold) {
             bool prev = hold == "holdprev";
             int down = at + 200, up = at + 1200;
             if (hold == "holdfull") {
-                knob(at + 200, 2);
+                louder(at + 200, 2);
                 down = at + 600;
             } else if (prev) {
                 acts.push_back({at + 100, [&player](int) { player.seek_ms(player.duration_ms() / 2); }});
@@ -8575,7 +8586,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 end = up + 100;
             }
             if (hold == "lingervol") {
-                knob(at + 1600, 1);
+                louder(at + 1600, 1);
                 end = at + 1600;
             }
         } else if (hold == "holdglyph") {

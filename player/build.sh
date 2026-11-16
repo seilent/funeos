@@ -1649,6 +1649,27 @@ run_tests() {
     fi
 }
 
+record() {
+    local s rc=0 n f=$out/scene-record.txt parts=()
+    [[ -z $only ]] || { echo "build.sh: record runs its own suites, unset FUNEOS_TEST_SUITE" >&2; return 2; }
+    picks=(scenenav scenesys scene)
+    rm -f "${f:?}"
+    export FUNEOS_SCENE_RECORD=1
+    (run_tests) &
+    wait "$!" || rc=$?
+    for s in "${picks[@]}"; do
+        parts+=("$tests_dir/$s/$s-$board.txt")
+        [[ -f ${parts[-1]} ]] || { echo "build.sh: suite $s wrote no $s-$board.txt, no record" >&2; return 1; }
+        grep -qE '^(PASS|FAIL): [0-9]+ checks, [0-9]+ failed$' "$tests_dir/$s.log" ||
+            { echo "build.sh: suite $s ended with no summary line, no record" >&2; return 1; }
+    done
+    cat "${parts[@]}" > "$f.tmp"
+    mv "$f.tmp" "$f"
+    n=$(grep -c '^family ' "$f") || true
+    echo "build.sh: scene record $f, $n families, rc $rc"
+    return "$rc"
+}
+
 demo() {
     rm -rf "$out/demo"
     mkdir -p "$out/demo"
@@ -1951,6 +1972,7 @@ case $what in
             { tail -n 20 "$out/audio-$what.log" >&2; exit 1; } ;;
     probe) probe ;;
     test) run_tests ;;
+    record) record ;;
     shots) shots ;;
     shotlist)
         todo=()
@@ -1981,5 +2003,5 @@ case $what in
         wait "$tests_pid"
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|test|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|test|record|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
 esac

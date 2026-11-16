@@ -2835,6 +2835,22 @@ std::string NowPlaying::text_key() const
     return k + '\x1f' + std::to_string(px(tok::npTitleY));
 }
 
+void NowPlaying::status_step(int64_t now, bool first)
+{
+    bool fade = !idle_fade_.done(now);
+    int sa = alpha256(idle_alpha(now));
+    status_a_ = fade ? sa : 256;
+    fx sidle = fade ? kOne : idle_alpha(now);
+    StatusSeen live = status_live();
+    if (first || !(live == status_seen_) || fade != status_fade_ || sidle != status_idle_) {
+        status_ver_++;
+        ops_gen_++;
+    }
+    status_seen_ = std::move(live);
+    status_fade_ = fade;
+    status_idle_ = sidle;
+}
+
 void NowPlaying::step(int64_t now)
 {
     ops_gen_++;
@@ -2955,16 +2971,7 @@ void NowPlaying::step(int64_t now)
     if (first || glow || title_glow_.key() != glow_key_)
         glow_ver_++;
     glow_key_ = title_glow_.key();
-    bool fade = !idle_fade_.done(now);
-    int sa = alpha256(idle_alpha(now));
-    status_a_ = fade ? sa : 256;
-    fx sidle = fade ? kOne : idle_alpha(now);
-    StatusSeen live = status_live();
-    if (first || !(live == status_seen_) || fade != status_fade_ || sidle != status_idle_)
-        status_ver_++;
-    status_seen_ = std::move(live);
-    status_fade_ = fade;
-    status_idle_ = sidle;
+    status_step(now, first);
     RestLook l = rest_look(now);
     Rect d = first ? kScreen : rest_damage(rest_look_, l);
     rest_look_ = l;

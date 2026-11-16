@@ -9381,7 +9381,8 @@ bool App::vol_track(int64_t now)
     return vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
 }
 
-static_assert(2 + VolumeHud::kParts <= op_ids(OpFamily::Hud).count, "the volume overlay parts fit the hud op ids");
+static_assert(3 + VolumeHud::kParts <= op_ids(OpFamily::Hud).count,
+              "the volume overlay parts and the status strip fit the hud op ids");
 static_assert(2 + AdjustHud::kAdjParts <= op_ids(OpFamily::Adjust).count,
               "the adjust overlay parts fit the adjust op ids");
 
@@ -9391,9 +9392,19 @@ void App::vol_frame(Frame& f, int64_t now, bool track)
         vol_track(now);
     vol_.tilt_frame(now);
     vol_.step(fonts_, glyphs_, now);
-    hud_page(f, "vol", op_ids(OpFamily::Hud).first);
-    vol_.ops(f, now, op_ids(OpFamily::Hud).first);
+    uint16_t first = op_ids(OpFamily::Hud).first;
+    hud_page(f, "vol", first);
+    vol_.ops(f, now, first);
     vol_.drawn(now);
+    if (mini_ || !np_behind())
+        return;
+    np_.status_step(now);
+    if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + 2 + VolumeHud::kParts))) {
+        o->layer = kTailNpStatus;
+        o->version = np_.status_ver();
+        o->src = np_.status_box();
+        o->a = np_.status_alpha();
+    }
 }
 
 void App::adjust_frame(Frame& f, int64_t now)
@@ -14516,6 +14527,8 @@ void App::seek_tick(int64_t now)
         seek_end(false, now);
         return;
     }
+    if (phase_ == Phase::Np)
+        np_.touched(now);
     if (int keys = seek_holds_ & ~kGlyphHoldBit; keys && !(holds_ & keys)) {
         seek_holds_ &= ~keys;
         if (!seek_holds_ && !ramp_.released())
@@ -16044,6 +16057,8 @@ void App::overlay_event(const Event& e, int64_t now)
     }
     if (over_ == Over::Volume) {
         if (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) {
+            if (phase_ == Phase::Np)
+                np_.touched(now);
             player_->step_volume(vol_dir(e.kind), now);
             vol_.anchor(player_->percent());
             open_volume(now);
@@ -16224,6 +16239,8 @@ void App::vol_touch(const Event& e, int64_t now)
         mini_close_ = mini_close_ || (in && e.kind == Ev::TouchUp);
         return;
     }
+    if (phase_ == Phase::Np)
+        np_.touched(now);
     vol_.set_step(player_->volume_step_pct());
     switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->percent(), at)) {
     case VolumeHud::Act::Pass:

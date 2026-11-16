@@ -249,6 +249,9 @@ public:
                 NpParts parts = {}, Rect band = kScreen);
     enum class OpsMode : uint8_t { Shown, Covered };
     void step(int64_t now);
+    void status_step(int64_t now, bool first = false);
+    uint32_t status_ver() const { return status_ver_; }
+    int status_alpha() const { return status_a_; }
     bool at_rest(int64_t now) const;
     bool interacting(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }

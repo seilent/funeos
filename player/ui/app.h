@@ -1272,6 +1272,7 @@ public:
     bool shot_gpu_lag() const { return gpu_lag(); }
     int64_t shot_gpu_ahead_wake() const { return gpu_ahead_wake(); }
 #ifndef FD_ALSA
+    static inline void (*shot_rig)(App& app, Presenter& p, Presenter* gpu) = nullptr;
     uint32_t shot_mv_ver(int role) const { return gpu_mv_[role - gl::MvB0].ver; }
     bool shot_mv_whole(int role) const
     {

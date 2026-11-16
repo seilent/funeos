@@ -834,6 +834,21 @@ std::string DrmPresenter::describe() const
 
 DrmPresenter::S DrmPresenter::screen() const
 {
+#ifndef FD_ALSA
+    if (shot_screen) {
+        S s{};
+        uint32_t seq = 0;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (front_ < 2 || !gbuf_[front_ - 2].px)
+                return mem_.screen();
+            s = S{gbuf_[front_ - 2].px, (int)(gbuf_[front_ - 2].pitch / 4)};
+            seq = front_seq_;
+        }
+        shot_screen(*this, seq, s.px, s.stride);
+        return s;
+    }
+#endif
     std::lock_guard<std::mutex> lk(mu_);
     if (front_ >= 2 && gbuf_[front_ - 2].px)
         return S{gbuf_[front_ - 2].px, (int)(gbuf_[front_ - 2].pitch / 4)};

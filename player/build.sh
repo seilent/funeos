@@ -64,6 +64,20 @@ if [[ -n ${FUNEOS_TEST_SUITES+x} ]]; then
     done
     mapfile -t picks < <(printf '%s\n' "${picks[@]}" | awk '!seen[$0]++')
 fi
+tcases=()
+if [[ -n ${FUNEOS_TEST_CASES+x} ]]; then
+    [[ $FUNEOS_TEST_CASES != *$'\n'* ]] || { echo "build.sh: FUNEOS_TEST_CASES has a newline, want names on one line" >&2; exit 2; }
+    read -r -a tcases <<< "$FUNEOS_TEST_CASES"
+    ((${#tcases[@]})) || { echo "build.sh: FUNEOS_TEST_CASES is empty, want all or suite:case names" >&2; exit 2; }
+    if [[ ${tcases[*]} != all ]]; then
+        for t in "${tcases[@]}"; do
+            [[ $t =~ ^[a-z0-9]+:[A-Za-z0-9_.]+$ ]] || { echo "build.sh: FUNEOS_TEST_CASES $t, want all or suite:case" >&2; exit 2; }
+        done
+    fi
+fi
+rig=${FUNEOS_TEST_A105:-none}
+[[ $rig == none || $rig == gpu || $rig == cpu ]] || { echo "build.sh: FUNEOS_TEST_A105 $rig, want none, gpu or cpu" >&2; exit 2; }
+[[ $rig == none || $board == a105 ]] || { echo "build.sh: FUNEOS_TEST_A105 $rig on board $board, want none" >&2; exit 2; }
 shots_on=${FUNEOS_SHOTS:-1}
 [[ $shots_on == 0 || $shots_on == 1 ]] || { echo "build.sh: FUNEOS_SHOTS $shots_on, want 0 or 1" >&2; exit 2; }
 shot_only=()
@@ -1554,13 +1568,29 @@ run_tests() {
     "$here/tests/palcheck.sh"
     ((net)) && "$here/tests/scroblog.sh"
     "$here/tests/hwname.sh"
-    local names t sum list rc n=0 f=0 bad=()
+    python3 "$here/tools/cases.py" check "$here"
+    local names t sum list rc n=0 f=0 bad=() want=() s
     guard
     [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }
     list=$(env "${senv[@]}" FUNEOS_TEST_SUITE=list "$host/funeos-test") ||
         { echo "build.sh: funeos-test list failed" >&2; return 1; }
     [[ -n $list ]] || { echo "build.sh: funeos-test lists no suites" >&2; return 1; }
     mapfile -t names <<<"$list"
+    if ((${#tcases[@]})) && [[ ${tcases[*]} != all ]]; then
+        for t in "${tcases[@]}"; do
+            s=${t%%:*}
+            [[ $s == audio ]] && continue
+            if [[ " ${names[*]} " != *" $s "* ]]; then
+                bad+=("$t")
+                continue
+            fi
+            [[ " ${want[*]} " == *" $s "* ]] || want+=("$s")
+        done
+        ((${#bad[@]} == 0)) || echo "build.sh: FUNEOS_TEST_CASES ${bad[*]}, no such suite on $board"
+        bad=()
+        [[ -n $only ]] || ((${#picks[@]} || ${#want[@]})) ||
+            { echo "build.sh: FUNEOS_TEST_CASES names no suite of $board" >&2; return 1; }
+    fi
     if [[ -n $only ]]; then
         [[ $only == list ]] && { printf '%s\n' "${names[@]}"; return 0; }
         [[ " ${names[*]} " == *" $only "* ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only names no suite" >&2; return 1; }
@@ -1574,13 +1604,20 @@ run_tests() {
         ((${#bad[@]} == 0)) || { echo "build.sh: FUNEOS_TEST_SUITES ${bad[*]} names no suite" >&2; return 1; }
         names=("${picks[@]}")
     fi
+    if ((${#want[@]})) && [[ -z $only ]] && ((${#picks[@]} == 0)); then
+        mapfile -t names < <(for t in "${names[@]}"; do [[ " ${want[*]} " == *" $t "* ]] && echo "$t"; done)
+    fi
+    [[ $rig == none ]] || echo "build.sh: FUNEOS_TEST_A105 $rig"
     rm -rf "$tests_dir"
-    [[ -n $scene_set && " ${names[*]} " == *" scene "* ]] && rm -f "$scene_set"
+    local gls=0
+    [[ -n $scene_set && " ${names[*]} " == *" scene "* ]] && gls=1
+    [[ " ${tcases[*]} " == *" scene:"* && " ${tcases[*]} " != *" scene:scene_gpu_pan "* ]] && gls=0
+    ((gls)) && rm -f "$scene_set"
     for t in "${names[@]}"; do
         pool suite "$t"
     done
     drain
-    if [[ -n $scene_set && " ${names[*]} " == *" scene "* ]]; then
+    if ((gls)); then
         if [[ $(cat "$tests_dir/scene.rc") != 0 ]]; then
             rm -f "$scene_set" "$scene_set.tmp"
         elif [[ -f $scene_set ]]; then

@@ -33055,6 +33055,10 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #else
     (void)motion;
 #endif
+#if defined(FD_GL) && !defined(FD_ALSA)
+    if (shot_rig)
+        shot_rig(*this, p, gpu_p_);
+#endif
     period_ns_ = std::max<int64_t>(1, (int64_t)p.period_us()) * 1000;
     PivotMotion::set_period(period_ns_);
     if (ink_owed_ && (phase_ == Phase::Np || (phase_ == Phase::NpEnter && move_.live() &&

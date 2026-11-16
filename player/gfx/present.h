@@ -568,6 +568,7 @@ public:
 #ifndef FD_ALSA
     void gpu_keep_posted(bool on) { keep_posted_ = on; }
     bool gpu_posted(GlFrameCmd& out) const;
+    static inline void (*shot_screen)(const DrmPresenter& p, uint32_t seq, uint32_t* px, int stride) = nullptr;
 #endif
     GpuStats gpu_stats() const;
     int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }

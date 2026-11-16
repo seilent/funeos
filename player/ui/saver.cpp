@@ -2235,6 +2235,8 @@ void Saver::carry_break(Lane& l, int copy, int keep, int n0, int64_t edge, int64
             keep = least;
             int64_t kept = break_edge(l, copy, keep);
             start = std::max(start, fwd ? l.t.ink1 + gap - kept : kept + gap - l.t.ink0);
+            if (start - (int64_t)copy * l.period > l.period)
+                return;
         }
     }
     l.brk_copy = copy;
@@ -2745,7 +2747,11 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                 pr.capped = pr.capped || q.capped;
                 dr = g == kNever ? dr : g;
             } else if (dr == kNever) {
-                dr = settle(k, {nd}, c2, true);
+                Probe q;
+                q.left = pr.left - pr.steps;
+                dr = q.left > 0 ? settle(k, {nd}, c2, true, &q) : kNever;
+                pr.steps += q.steps;
+                pr.capped = pr.capped || q.capped;
             }
             Y.t0 = t0;
             if (dr == kNever || dr <= 0)
@@ -2894,7 +2900,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                     ya = std::min(ya, q.a);
                 for (size_t c = 0; c < ks[j].size(); c++) {
                     double off = -s * (double)lane_copy_off(K, (int)c);
-                    int64_t gone = 0;
+                    int64_t gone = INT64_MIN;
                     for (int k = 1; k < n; k++) {
                         int at = s > 0 ? n - k : k - 1, x0 = 0, x1 = 0;
                         const G& g = K.t.g[(size_t)at];
@@ -2905,7 +2911,8 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                                 break;
                             gone = std::max(gone, r);
                         }
-                        if (gone > ya && gone - ya <= cap && time_kept(K, s > 0 ? n - k : 0, s > 0 ? n : k) &&
+                        if (gone != INT64_MIN && gone > ya && gone - ya <= cap &&
+                            time_kept(K, s > 0 ? n - k : 0, s > 0 ? n : k) &&
                             boundary(K, K.t.g, K.t.cut, s > 0 ? n - k : k, true))
                             cand.push_back(gone - ya);
                     }
@@ -3082,7 +3089,8 @@ void Saver::schedule(int64_t from)
         l.hold_region = l.hold_glyph = l.contact = -1;
         l.p2thick = 0;
         l.p2run = l.p2total = 0;
-        l.capped = l.unfit = false;
+        l.capped = l.gave && l.capped;
+        l.unfit = false;
         if (l.t0 > from) {
             l.brk_copy = l.brk_keep = 0;
             l.brk_edge = l.brk_start = 0;

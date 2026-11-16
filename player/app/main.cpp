@@ -7254,6 +7254,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool busy = how == "enter" || how == "leave" || how == "off" || how == "bt";
         int at = lybg_play(how == "t10" ? std::vector<std::string>{"bright", "busy"}
                                         : std::vector<std::string>{plain ? "plain" : busy ? "busy" : how});
+        if (how == "artist")
+            at += (int)(tok::motion_backdropFade >> kFxBits);
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
         acts.push_back({at + 100, [&app, how](int) { app.shot_lyrics(shot_lyric("short"), how != "enter"); }});
         at += 100;

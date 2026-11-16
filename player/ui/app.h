@@ -1304,7 +1304,7 @@ public:
     bool shot_np_page_held()
     {
         const GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
-        return np_page_on_ && !stack_.empty() && np_page_stamp_ == np_page_key(top()) && !np_page_thumb_due() &&
+        return np_page_on_ && !stack_.empty() && np_page_stamp_ == np_page_key(top()) && !np_page_due() &&
                np_under_owed_.empty() && l.painted && l.stamp == np_page_fit() && l.rows >= l.t.h;
     }
     uint32_t shot_prep_rev(PageId id) { return prep_stamp(id).rev; }
@@ -2918,6 +2918,8 @@ private:
     bool np_page_ready() const;
     bool np_page_lag() const;
     bool np_page_thumb_due() const;
+    bool np_page_focus_due() const;
+    bool np_page_due() const;
     void np_page_step(Presenter& p);
     bool move_retained(const Op& o, RetainedOps& out);
     bool move_home_ops(RetainedOps& out);

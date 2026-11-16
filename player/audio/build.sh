@@ -5,6 +5,10 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 what=${1:-all}
+lsmode=0
+[[ $what == lists ]] && lsmode=2
+[[ $what == lists-one ]] && lsmode=1 what=${FUNEOS_LISTS_TARGET:-}
+((lsmode != 1)) || exec {lsfd}>&1 1>&2
 board=${BOARD:-ap80}
 case $board in
     ap80) board_flags=(-DFD_NET=0) out=${2:-$here/out} arch=mips ;;
@@ -86,41 +90,9 @@ unpack() {
     rmdir "$cache/src/$name.part"
 }
 
-mkdir -p "$cache/inc" "$cache/src" "$out"
-for d in "${headers[@]}"; do
-    read -r name url sha <<<"$d"
-    fetch "$url" "$cache/inc/$name" "$sha"
-done
 demac=$cache/src/demac-$demac_rev
-mkdir -p "$demac"
-for d in "${demac_files[@]}"; do
-    read -r name sha <<<"$d"
-    fetch "$demac_url/$name" "$demac/$name" "$sha"
-done
-fetch "$demac_copying_url" "$demac/COPYING" "$demac_copying_sha"
-for d in "${tarballs[@]}"; do
-    read -r name url sha <<<"$d"
-    [[ $board == pb && $name == tinyalsa-* ]] && continue
-    fetch "$url" "$cache/src/$name.tar.gz" "$sha"
-    unpack "$name" "$cache/src/$name.tar.gz"
-done
-
-fetch "$mad_deb_url" "$cache/src/$mad_deb" "$mad_deb_sha"
 mad_key=$(echo "$mad_deb_sha ${mad_patches[*]}" | sha256sum | cut -c1-12)
 mad=$cache/src/libmad-0.15.1b-$mad_key
-if [[ ! -d $mad ]]; then
-    rm -rf "$mad.part"
-    cp -a "$cache/src/libmad-0.15.1b" "$mad.part"
-    mkdir "$mad.part/debian.part"
-    tar -C "$mad.part/debian.part" -xJf "$cache/src/$mad_deb"
-    for p in "${mad_patches[@]}"; do
-        patch -d "$mad.part" -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch -s < "$mad.part/debian.part/debian/patches/$p" ||
-            { echo "build.sh: libmad $p does not apply" >&2; exit 1; }
-    done
-    rm -rf "$mad.part/debian.part"
-    mv "$mad.part" "$mad"
-fi
-
 tinyalsa=$cache/src/tinyalsa-2.0.0
 fdk=$cache/src/fdk-aac-2.0.3
 alac=$cache/src/alac-c38887c5c5e64a4b31108733bd79ca9b2496d987/codec
@@ -128,22 +100,56 @@ ogg=$cache/src/libogg-1.3.5
 tremor=$cache/src/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad
 opus=$cache/src/opus-1.5.2
 opusfile=$cache/src/opusfile-0.12
-
 lic=$out/licenses
-rm -rf "$lic"
-mkdir -p "$lic"
-cp "$mad/COPYING" "$lic/libmad.txt"
-cp "$demac/COPYING" "$lic/libdemac.txt"
-cp "$fdk/NOTICE" "$lic/fdk-aac.txt"
-cp "$alac/../LICENSE" "$lic/alac.txt"
-cp "$ogg/COPYING" "$lic/libogg.txt"
-cp "$tremor/COPYING" "$lic/tremor.txt"
-cp "$opus/COPYING" "$lic/opus.txt"
-cp "$opusfile/COPYING" "$lic/opusfile.txt"
-[[ $board == pb ]] || cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
-sed -n '/^This software is available as a choice/,$p' "$cache/inc/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
+if ((lsmode == 0)); then
+    mkdir -p "$cache/inc" "$cache/src" "$out"
+    for d in "${headers[@]}"; do
+        read -r name url sha <<<"$d"
+        fetch "$url" "$cache/inc/$name" "$sha"
+    done
+    mkdir -p "$demac"
+    for d in "${demac_files[@]}"; do
+        read -r name sha <<<"$d"
+        fetch "$demac_url/$name" "$demac/$name" "$sha"
+    done
+    fetch "$demac_copying_url" "$demac/COPYING" "$demac_copying_sha"
+    for d in "${tarballs[@]}"; do
+        read -r name url sha <<<"$d"
+        [[ $board == pb && $name == tinyalsa-* ]] && continue
+        fetch "$url" "$cache/src/$name.tar.gz" "$sha"
+        unpack "$name" "$cache/src/$name.tar.gz"
+    done
+
+    fetch "$mad_deb_url" "$cache/src/$mad_deb" "$mad_deb_sha"
+    if [[ ! -d $mad ]]; then
+        rm -rf "$mad.part"
+        cp -a "$cache/src/libmad-0.15.1b" "$mad.part"
+        mkdir "$mad.part/debian.part"
+        tar -C "$mad.part/debian.part" -xJf "$cache/src/$mad_deb"
+        for p in "${mad_patches[@]}"; do
+            patch -d "$mad.part" -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch -s < "$mad.part/debian.part/debian/patches/$p" ||
+                { echo "build.sh: libmad $p does not apply" >&2; exit 1; }
+        done
+        rm -rf "$mad.part/debian.part"
+        mv "$mad.part" "$mad"
+    fi
+
+    rm -rf "$lic"
+    mkdir -p "$lic"
+    cp "$mad/COPYING" "$lic/libmad.txt"
+    cp "$demac/COPYING" "$lic/libdemac.txt"
+    cp "$fdk/NOTICE" "$lic/fdk-aac.txt"
+    cp "$alac/../LICENSE" "$lic/alac.txt"
+    cp "$ogg/COPYING" "$lic/libogg.txt"
+    cp "$tremor/COPYING" "$lic/tremor.txt"
+    cp "$opus/COPYING" "$lic/opus.txt"
+    cp "$opusfile/COPYING" "$lic/opusfile.txt"
+    [[ $board == pb ]] || cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
+    sed -n '/^This software is available as a choice/,$p' "$cache/inc/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
+fi
 
 mk_list() {
+    ((lsmode == 0)) || { echo "@$2.c"; return 0; }
     sed -n "/^$2 = /,/^\$/p" "$1" | grep -o '[A-Za-z0-9_/]*\.c'
 }
 
@@ -165,15 +171,31 @@ compile() {
     object "$o" "$@"
 }
 
+linkto() {
+    local o=$1
+    shift
+    if ((lsmode)); then
+        lsput binary "$o" "$@"
+    else
+        "$@" -o "$o"
+    fi
+}
+
 tubegen() {
     local g=$out/gen ver
-    ver=$(g++ --version | head -n 1)
-    mkdir -p "$g/obj"
+    lconf=audio-$board-gen
+    if ((lsmode == 0)); then
+        ver=$(g++ --version | head -n 1)
+        mkdir -p "$g/obj"
+    fi
     object "$g/obj/tubegen.o" g++ -std=c++17 -O2 -Wall -Wextra -I"$here/src" -c "$here/tools/tubegen.cpp"
     object "$g/obj/eq.o" g++ -std=c++17 -O2 -Wall -fno-exceptions -c "$here/src/eq.cpp"
-    [[ -f $g/tube_tables.h && -f $g/tubegen.stamp && ! $g/obj/tubegen.o -nt $g/tubegen.stamp &&
-        ! $g/obj/eq.o -nt $g/tubegen.stamp ]] && return
-    g++ -o "$g/tubegen" "$g/obj/tubegen.o" "$g/obj/eq.o"
+    if ((lsmode == 0)) && [[ -f $g/tube_tables.h && -f $g/tubegen.stamp && ! $g/obj/tubegen.o -nt $g/tubegen.stamp &&
+        ! $g/obj/eq.o -nt $g/tubegen.stamp ]]; then
+        return
+    fi
+    linkto "$g/tubegen" g++ "$g/obj/tubegen.o" "$g/obj/eq.o"
+    ((lsmode == 0)) || return 0
     "$g/tubegen" > "$g/tube_tables.h.tmp"
     cmp -s "$g/tube_tables.h.tmp" "$g/tube_tables.h" 2>/dev/null && rm "$g/tube_tables.h.tmp" ||
         mv "$g/tube_tables.h.tmp" "$g/tube_tables.h"
@@ -189,8 +211,9 @@ build() {
     local base=(-O2 -Wall -ffunction-sections -fdata-sections $arch_flags "${board_flags[@]}")
     local list=()
     local s
-    mkdir -p "$obj"
-    if [[ $(cat "$obj/mad/key" 2>/dev/null) != "$mad_key" ]]; then
+    lconf=audio-$board-$target
+    ((lsmode)) || mkdir -p "$obj"
+    if ((lsmode == 0)) && [[ $(cat "$obj/mad/key" 2>/dev/null) != "$mad_key" ]]; then
         rm -rf "$obj/mad"
         mkdir -p "$obj/mad"
         echo "$mad_key" > "$obj/mad/key"
@@ -203,48 +226,56 @@ build() {
         list+=("$cc|$mad/$s.c|$obj/mad/$s.o|-w -include stdlib.h -DFPM_64BIT -DOPT_ACCURACY -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 -I$mad")
     done
     local agen=$out/$target/gen/alac
-    mkdir -p "$agen"
-    sed -e 's/numSamples |= BitBufferRead( bits, 16 );/&\n\t\t\t\t\tRequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );/' \
-        "$alac/ALACDecoder.cpp" > "$agen/ALACDecoder.cpp.tmp"
-    [[ $(grep -c 'RequireAction( numSamples <= mConfig.frameLength' "$agen/ALACDecoder.cpp.tmp") == 2 ]] ||
-        { echo "build.sh: ALACDecoder.cpp patch failed" >&2; exit 1; }
-    cmp -s "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp" 2>/dev/null && rm "$agen/ALACDecoder.cpp.tmp" ||
-        mv "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp"
+    if ((lsmode == 0)); then
+        mkdir -p "$agen"
+        sed -e 's/numSamples |= BitBufferRead( bits, 16 );/&\n\t\t\t\t\tRequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );/' \
+            "$alac/ALACDecoder.cpp" > "$agen/ALACDecoder.cpp.tmp"
+        [[ $(grep -c 'RequireAction( numSamples <= mConfig.frameLength' "$agen/ALACDecoder.cpp.tmp") == 2 ]] ||
+            { echo "build.sh: ALACDecoder.cpp patch failed" >&2; exit 1; }
+        cmp -s "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp" 2>/dev/null && rm "$agen/ALACDecoder.cpp.tmp" ||
+            mv "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp"
+    fi
     list+=("$cxx|$agen/ALACDecoder.cpp|$obj/alac/ALACDecoder.cpp.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     for s in ALACBitUtilities.c ag_dec.c dp_dec.c matrix_dec.c EndianPortable.c; do
         list+=("$cc|$alac/$s|$obj/alac/$s.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     done
     local dgen=$out/$target/gen/demac
-    mkdir -p "$dgen"
-    sed -e 's/for (symbol = 0; (uint32_t)counts\[symbol+1\] \* rc->help <= rc->low;/for (symbol = 0; symbol < MODEL_ELEMENTS - 1 \&\& (uint32_t)counts[symbol+1] * rc->help <= rc->low;/' \
-        -e 's/uint32_t lim = 1 << (rice->k + 4);/uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;/' \
-        "$demac/entropy.c" > "$dgen/entropy.c.tmp"
-    grep -q 'symbol < MODEL_ELEMENTS - 1 && (uint32_t)counts\[symbol+1\]' "$dgen/entropy.c.tmp" &&
-        grep -q 'uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;' "$dgen/entropy.c.tmp" ||
-        { echo "build.sh: entropy.c patch failed" >&2; exit 1; }
-    cmp -s "$dgen/entropy.c.tmp" "$dgen/entropy.c" 2>/dev/null && rm "$dgen/entropy.c.tmp" || mv "$dgen/entropy.c.tmp" "$dgen/entropy.c"
+    if ((lsmode == 0)); then
+        mkdir -p "$dgen"
+        sed -e 's/for (symbol = 0; (uint32_t)counts\[symbol+1\] \* rc->help <= rc->low;/for (symbol = 0; symbol < MODEL_ELEMENTS - 1 \&\& (uint32_t)counts[symbol+1] * rc->help <= rc->low;/' \
+            -e 's/uint32_t lim = 1 << (rice->k + 4);/uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;/' \
+            "$demac/entropy.c" > "$dgen/entropy.c.tmp"
+        grep -q 'symbol < MODEL_ELEMENTS - 1 && (uint32_t)counts\[symbol+1\]' "$dgen/entropy.c.tmp" &&
+            grep -q 'uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;' "$dgen/entropy.c.tmp" ||
+            { echo "build.sh: entropy.c patch failed" >&2; exit 1; }
+        cmp -s "$dgen/entropy.c.tmp" "$dgen/entropy.c" 2>/dev/null && rm "$dgen/entropy.c.tmp" || mv "$dgen/entropy.c.tmp" "$dgen/entropy.c"
+    fi
     list+=("$cc|$dgen/entropy.c|$obj/demac/entropy.o|-w -fwrapv -I$demac")
     for s in crc decoder filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11 parser predictor; do
         list+=("$cc|$demac/$s.c|$obj/demac/$s.o|-w -fwrapv -I$demac")
     done
     local ogen=$out/$target/gen/ogg
-    mkdir -p "$ogen/ogg"
-    sed -e 's/@INCLUDE_INTTYPES_H@/0/; s/@INCLUDE_STDINT_H@/1/; s/@INCLUDE_SYS_TYPES_H@/1/' \
-        -e 's/@SIZE16@/short/; s/@USIZE16@/unsigned short/; s/@SIZE32@/int/; s/@USIZE32@/unsigned int/' \
-        -e 's/@SIZE64@/long long/; s/@USIZE64@/unsigned long long/' \
-        "$ogg/include/ogg/config_types.h.in" > "$ogen/ogg/config_types.h.tmp"
-    cmp -s "$ogen/ogg/config_types.h.tmp" "$ogen/ogg/config_types.h" 2>/dev/null && rm "$ogen/ogg/config_types.h.tmp" ||
-        mv "$ogen/ogg/config_types.h.tmp" "$ogen/ogg/config_types.h"
+    if ((lsmode == 0)); then
+        mkdir -p "$ogen/ogg"
+        sed -e 's/@INCLUDE_INTTYPES_H@/0/; s/@INCLUDE_STDINT_H@/1/; s/@INCLUDE_SYS_TYPES_H@/1/' \
+            -e 's/@SIZE16@/short/; s/@USIZE16@/unsigned short/; s/@SIZE32@/int/; s/@USIZE32@/unsigned int/' \
+            -e 's/@SIZE64@/long long/; s/@USIZE64@/unsigned long long/' \
+            "$ogg/include/ogg/config_types.h.in" > "$ogen/ogg/config_types.h.tmp"
+        cmp -s "$ogen/ogg/config_types.h.tmp" "$ogen/ogg/config_types.h" 2>/dev/null && rm "$ogen/ogg/config_types.h.tmp" ||
+            mv "$ogen/ogg/config_types.h.tmp" "$ogen/ogg/config_types.h"
+    fi
     local ogginc="-I$ogen -I$ogg/include"
     for s in bitwise framing; do
         list+=("$cc|$ogg/src/$s.c|$obj/ogg/$s.o|-w $ogginc")
     done
     local tgen=$out/$target/gen/tremor
-    mkdir -p "$tgen"
-    patch --fuzz=0 --batch --forward --no-backup-if-mismatch -s -r - -o "$tgen/vorbisfile.c.tmp" "$tremor/vorbisfile.c" \
-        < "$here/patches/tremor-rescale64.patch" || { echo "build.sh: tremor-rescale64.patch does not apply" >&2; exit 1; }
-    cmp -s "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c" 2>/dev/null && rm "$tgen/vorbisfile.c.tmp" ||
-        mv "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c"
+    if ((lsmode == 0)); then
+        mkdir -p "$tgen"
+        patch --fuzz=0 --batch --forward --no-backup-if-mismatch -s -r - -o "$tgen/vorbisfile.c.tmp" "$tremor/vorbisfile.c" \
+            < "$here/patches/tremor-rescale64.patch" || { echo "build.sh: tremor-rescale64.patch does not apply" >&2; exit 1; }
+        cmp -s "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c" 2>/dev/null && rm "$tgen/vorbisfile.c.tmp" ||
+            mv "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c"
+    fi
     list+=("$cc|$tgen/vorbisfile.c|$obj/tremor/vorbisfile.o|-w -I$tremor $ogginc")
     for s in mdct block window synthesis info floor1 floor0 res012 mapping0 registry codebook sharedbook; do
         list+=("$cc|$tremor/$s.c|$obj/tremor/$s.o|-w -I$tremor $ogginc")
@@ -260,9 +291,11 @@ build() {
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     local fadef="-DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8" faf
     read -r -a faf <<<"$fadef $inc"
-    printf '%s\n' "${faf[@]}" > "$out/$target/fa.flags.tmp"
-    cmp -s "$out/$target/fa.flags.tmp" "$out/$target/fa.flags" 2>/dev/null && rm "$out/$target/fa.flags.tmp" ||
-        mv "$out/$target/fa.flags.tmp" "$out/$target/fa.flags"
+    if ((lsmode == 0)); then
+        printf '%s\n' "${faf[@]}" > "$out/$target/fa.flags.tmp"
+        cmp -s "$out/$target/fa.flags.tmp" "$out/$target/fa.flags" 2>/dev/null && rm "$out/$target/fa.flags.tmp" ||
+            mv "$out/$target/fa.flags.tmp" "$out/$target/fa.flags"
+    fi
     for s in "${fa_srcs[@]}"; do
         local x=""
         [[ $s == output || $s == pipesink || $s == resample || $s == ratestage || $s == xfeed || $s == width || $s == tube ||
@@ -283,23 +316,25 @@ build() {
 
     if ((!pb)); then
         local gen=$out/$target/gen
-        local psed=(-e 's/int err = pcm_sync_ptr(pcm, 0);/int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);/')
-        if [[ $target == mips ]]; then
-            mkdir -p "$gen/inc/sound"
-            local sysroot
-            sysroot=$("$cc" -print-sysroot)
-            sed 's/^#define __snd_timespec\t\t\ttimespec$/struct __snd_timespec { __s32 tv_sec; __s32 tv_nsec; };/' \
-                "$sysroot/usr/include/sound/asound.h" > "$gen/inc/sound/asound.h.tmp"
-            grep -q 'struct __snd_timespec { __s32' "$gen/inc/sound/asound.h.tmp" || { echo "build.sh: asound.h patch failed" >&2; exit 1; }
-            mv "$gen/inc/sound/asound.h.tmp" "$gen/inc/sound/asound.h"
-            psed+=(-e 's/\*tstamp = pcm->mmap_status->tstamp;/tstamp->tv_sec = pcm->mmap_status->tstamp.tv_sec; tstamp->tv_nsec = pcm->mmap_status->tstamp.tv_nsec;/')
+        if ((lsmode == 0)); then
+            local psed=(-e 's/int err = pcm_sync_ptr(pcm, 0);/int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);/')
+            if [[ $target == mips ]]; then
+                mkdir -p "$gen/inc/sound"
+                local sysroot
+                sysroot=$("$cc" -print-sysroot)
+                sed 's/^#define __snd_timespec\t\t\ttimespec$/struct __snd_timespec { __s32 tv_sec; __s32 tv_nsec; };/' \
+                    "$sysroot/usr/include/sound/asound.h" > "$gen/inc/sound/asound.h.tmp"
+                grep -q 'struct __snd_timespec { __s32' "$gen/inc/sound/asound.h.tmp" || { echo "build.sh: asound.h patch failed" >&2; exit 1; }
+                mv "$gen/inc/sound/asound.h.tmp" "$gen/inc/sound/asound.h"
+                psed+=(-e 's/\*tstamp = pcm->mmap_status->tstamp;/tstamp->tv_sec = pcm->mmap_status->tstamp.tv_sec; tstamp->tv_nsec = pcm->mmap_status->tstamp.tv_nsec;/')
+            fi
+            mkdir -p "$gen"
+            sed "${psed[@]}" "$tinyalsa/src/pcm.c" > "$gen/pcm.c.tmp"
+            [[ $(grep -c 'pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN)' "$gen/pcm.c.tmp") == 1 ]] &&
+                [[ $target != mips || $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] ||
+                { echo "build.sh: pcm.c patch failed" >&2; exit 1; }
+            cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
         fi
-        mkdir -p "$gen"
-        sed "${psed[@]}" "$tinyalsa/src/pcm.c" > "$gen/pcm.c.tmp"
-        [[ $(grep -c 'pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN)' "$gen/pcm.c.tmp") == 1 ]] &&
-            [[ $target != mips || $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] ||
-            { echo "build.sh: pcm.c patch failed" >&2; exit 1; }
-        cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
         local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
         list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-w $tinc")
         list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-Wextra -Wno-unused-parameter $tinc")
@@ -315,7 +350,7 @@ build() {
     fi
 
     local item c src o flags ver
-    ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1) sde=$SOURCE_DATE_EPOCH"
+    ((lsmode)) || ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1) sde=$SOURCE_DATE_EPOCH"
     for item in "${list[@]}"; do
         IFS='|' read -r c src o flags <<<"$item"
         read -r -a fl <<<"$flags"
@@ -323,9 +358,9 @@ build() {
     done
     drain
 
-    local libobjs fa_objs
-    mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" \
-        "$obj/demac" -name '*.o' | sort)
+    local libobjs=("$obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac") fa_objs
+    ((lsmode)) || mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" \
+        "$obj/opusfile" "$obj/demac" -name '*.o' | sort)
     fa_objs=()
     for s in "${fa_srcs[@]}"; do
         fa_objs+=("$obj/fa/$s.o")
@@ -334,15 +369,16 @@ build() {
     ((dev)) && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
     if ((pb)); then
         if ((!dev)); then
-            "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
+            linkto "$out/$target/audio-tests" "$cxx" $arch_flags "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
                 "$obj/tests/m3u.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
             local t=$out/$target/audio-tests
-            if grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <(nm -a "$t" | awk '{print $NF}') ||
-                "$here/../tools/hwname.sh" "$t" > /dev/null; then
+            if ((lsmode == 0)) && { grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <(nm -a "$t" | awk '{print $NF}') ||
+                "$here/../tools/hwname.sh" "$t" > /dev/null; }; then
                 echo "build.sh: $out/$target/audio-tests has a tinyalsa symbol or a hw: name" >&2
                 exit 1
             fi
         fi
+        ((lsmode == 0)) || return 0
         local o nm=${strip%strip}nm
         for o in "${fa_objs[@]}" "${libobjs[@]}" "$obj/tests/memsink.o"; do
             ! grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <("$nm" -a "$o" | awk '{print $NF}') ||
@@ -351,7 +387,7 @@ build() {
         echo "build.sh: $out/$target"
         return 0
     fi
-    "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
+    linkto "$out/$target/audio-tests" "$cxx" $arch_flags "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
         "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     if ((hold)); then
         local hobjs=()
@@ -359,25 +395,29 @@ build() {
             [[ $o == */fa/aac_core.o ]] && o=$obj/tests/aac_hold.o
             hobjs+=("$o")
         done
-        "$cxx" $arch_flags -o "$out/$target/audio-tests-hold" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
+        linkto "$out/$target/audio-tests-hold" "$cxx" $arch_flags "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
             "$obj/tests/m3u.o" "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" \
             "$obj/fa/alsamixer.o" "${hobjs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     fi
     if ((dev)); then
-        local tobjs
-        mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)
+        local tobjs=("$obj/@find:tinyalsa")
+        ((lsmode)) || mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)
         local play_objs=("$obj/fa/play.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
-        "$cxx" $arch_flags -o "$out/$target/funeos-play" "${play_objs[@]}" "${ldflags[@]}" \
+        linkto "$out/$target/funeos-play" "$cxx" $arch_flags "${play_objs[@]}" "${ldflags[@]}" \
             -Wl,-Map,"$out/$target/funeos-play.map"
-        local roots=() sym
-        while read -r sym; do
-            roots+=("-Wl,-u,$sym")
-        done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" "$obj/fa/pipesink.o" |
-            awk -v r="$tc_reloc" '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/} v && $2 == r {print $3}' |
-            grep -vE 'D[012]Ev')
-        "$cxx" $arch_flags -static -nostdlib -o "$out/$target/rt-probe" -Wl,--gc-sections \
+        local roots=(-Wl,-u,@roots) sym
+        if ((lsmode == 0)); then
+            roots=()
+            while read -r sym; do
+                roots+=("-Wl,-u,$sym")
+            done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" "$obj/fa/pipesink.o" |
+                awk -v r="$tc_reloc" '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/} v && $2 == r {print $3}' |
+                grep -vE 'D[012]Ev')
+        fi
+        linkto "$out/$target/rt-probe" "$cxx" $arch_flags -static -nostdlib -Wl,--gc-sections \
             -Wl,-e,_ZN2fa6Engine11output_mainEPv "${roots[@]}" "${play_objs[@]}" \
             -Wl,--start-group -lc -lgcc -Wl,--end-group -Wl,-Map,"$out/$target/rt-probe.map"
+        ((lsmode == 0)) || return 0
         python3 "$here/tests/rtcheck.py" "$out/$target/rt-probe.map" "$out/$target/funeos-play.map" || exit 1
         "$strip" "$out/$target/funeos-play" "$out/$target/audio-tests"
         repro_check "$repo" "$cache" "$out" -- "$out/$target/funeos-play" "$out/$target/audio-tests"
@@ -387,10 +427,40 @@ build() {
     echo "build.sh: $out/$target"
 }
 
+lists_all() {
+    local t
+    lsdir=$(mktemp -d)
+    trap 'rm -rf "${lsdir:?}"' EXIT
+    for t in host asan tsan "$arch"; do
+        env FUNEOS_LISTS_TARGET="$t" "$BASH" "$here/build.sh" lists-one > "$lsdir/$t" 2> "$lsdir/$t.err" ||
+            { cat "$lsdir/$t.err" >&2; echo "build.sh: lists for audio $board $t failed" >&2; exit 1; }
+    done
+    {
+        cat "$lsdir/host"
+        for t in asan tsan "$arch"; do
+            awk -v g="audio-$board-gen" '$1 != g' "$lsdir/$t"
+        done
+    } | lsnorm "$out" @aout "$cache" @cache "$repo" @repo > "$lsdir/all"
+    lsfold "$lsdir/all"
+}
+
+if ((lsmode == 2)); then
+    lists_all
+    exit 0
+fi
+if ((lsmode == 0)); then
+    cmp -s <("$BASH" "$here/build.sh" lists) <(awk -v b="audio-$board-" 'index($1, b) == 1' "$here/../board/configs.txt") ||
+        { echo "build.sh: player/board/configs.txt does not hold what audio/build.sh lists for $board," \
+            "run player/tools/configs.sh --lists (no compile, any host)" >&2
+            exit 1; }
+fi
+((lsmode == 0)) || set -f
 tubegen
 if [[ $what == "$arch" || $what == all ]]; then
-    fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-    tc_unpack
+    if ((lsmode == 0)); then
+        fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
+        tc_unpack
+    fi
     bin=$cache/$tc_name/bin
     root=
     if [[ $arch == a64g ]]; then

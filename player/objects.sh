@@ -65,6 +65,7 @@ sysroot_unpack() {
     [[ -n $name && -n $rel && -n $arc ]] || { echo "build.sh: $f wants name, releases and archives lines" >&2; exit 1; }
     key=$(sha256sum < "$f" | cut -c1-16)
     sysroot=$cache/$name-$key
+    ((${lsmode:-0} == 0)) || return 0
     mkdir -p "$cache/rpm"
     exec {lk}> "$sysroot.lock"
     flock "$lk"
@@ -107,7 +108,57 @@ sums() {
     md5sum "${deps[@]}" 2>/dev/null
 }
 
+lsput() {
+    local k=$1 a
+    shift
+    case $k in
+        object | compile) k=o ;;
+        binary) k=l ;;
+        *) return 0 ;;
+    esac
+    for a in "$@"; do
+        [[ $a =~ ^[^[:space:]]+$ ]] || { echo "build.sh: lists: '$a' is empty or holds a space" >&2; exit 1; }
+    done
+    printf '%s %s %s\n' "$lconf" "$k" "$*" >&"${lsfd:-1}"
+}
+
+lsnorm() {
+    local e=() p
+    while (($#)); do
+        p=$(sed 's/[][\/.^$*]/\\&/g' <<< "$1")
+        e+=(-e "s/$p/$2/g")
+        shift 2
+    done
+    sed "${e[@]}"
+}
+
+lsfold() {
+    awk '
+        function pre(  i, p) {
+            p = ""
+            for (i = 4; i <= NF && $i != "-c"; i++) p = p " " $i
+            return i <= NF ? substr(p, 2) : ""
+        }
+        NR == FNR {
+            if ($2 == "o" && (k = pre()) != "") {
+                n[$1, k]++
+                if (n[$1, k] > best[$1] || !($1 in best)) { best[$1] = n[$1, k]; bk[$1] = k }
+            }
+            next
+        }
+        !($1 in done) && ($1 in bk) { print $1, "f", bk[$1]; done[$1] = 1 }
+        $2 == "o" && ($1 in bk) && index(pre() " ", bk[$1] " ") == 1 {
+            r = $0
+            sub("^[^ ]+ o [^ ]+ ", "", r)
+            print $1, "o", $3, "=" substr(r, length(bk[$1]) + 1)
+            next
+        }
+        { print }
+    ' "$1" "$1"
+}
+
 object() {
+    ((${lsmode:-0} == 0)) || { lsput object "$@"; return 0; }
     local o=$1
     shift
     local key="$ver $*" t=$o.$BASHPID.tmp pre post files
@@ -157,6 +208,7 @@ wait_one() {
 }
 
 pool() {
+    ((${lsmode:-0} == 0)) || { lsput "$@"; return 0; }
     ((${#pooled[@]} < jobs)) || wait_one
     slot "$@"
     pooled+=("$!")

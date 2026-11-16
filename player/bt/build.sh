@@ -11,6 +11,8 @@ case ${BOARD:-} in
 esac
 out=${FUNEOS_BT_OUT:-$out}
 what=${1:-all}
+lsmode=0
+[[ $what == lists ]] && lsmode=1
 export SOURCE_DATE_EPOCH=1703156807
 root=/mnt/funeos-bt
 . "$here/../objects.sh"
@@ -443,24 +445,61 @@ st_host() {
     cp -a "$out/stage/host-dbus$h/." "$h/"
 }
 
+btcc() {
+    if ((lsmode == 0)); then
+        $ccache "$@"
+        return
+    fi
+    local a o= cfg=bt-$bt_arch-host args=() srcs=()
+    [[ $1 == cc ]] || cfg=bt-$bt_arch
+    while (($#)); do
+        a=$1
+        shift
+        if [[ $a == -o ]]; then
+            o=$1
+            shift
+        elif [[ $a == *.c ]]; then
+            [[ $a == /* ]] || a=$PWD/$a
+            [[ $a == "$here"/* ]] && srcs+=("$a") || args+=("$a")
+        else
+            args+=("$a")
+        fi
+    done
+    [[ $o == /* ]] || o=$PWD/$o
+    for a in "${srcs[@]}"; do
+        printf '%s o %s %s -c %s\n' "$cfg" "$o" "${args[*]}" "$a"
+    done
+}
+
+ldac_cu() {
+    if ((lsmode)); then
+        echo @cu
+        return
+    fi
+    awk '$1 == "#define" && $2 == "LDACBT_ERR_DEC_CONFIG_UPDATED" {print $3}' "$V/inc/ldacBT.h"
+}
+
 st_ldacrt() {
     local t0=$SECONDS h=$B/ldacrt r=0 seed=${FUNEOS_LDACRT_SEED:-1792322102} cu
     [[ $seed != random ]] || seed=$(date +%s)
-    cu=$(awk '$1 == "#define" && $2 == "LDACBT_ERR_DEC_CONFIG_UPDATED" {print $3}' "$V/inc/ldacBT.h")
+    cu=$(ldac_cu)
     [[ -n $cu ]] || { echo "ldacrt: no LDACBT_ERR_DEC_CONFIG_UPDATED in $V/inc/ldacBT.h" >&2; exit 1; }
     local inc=(-I"$cache/ldacBT-2.0.2.6/libldac/inc" -I"$here" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu")
     local san=(-fsanitize=address,undefined -fno-sanitize=shift,signed-integer-overflow -fno-sanitize-recover=all
         -fno-omit-frame-pointer -g -ffile-prefix-map="$here"=bt -ffile-prefix-map="$root"=. -ffile-prefix-map="$cache"=cache)
-    rm -rf "$h"
     cd "$here"
-    dec_lib cc "" "$h/plain" -O2
-    enc_lib cc "$h/plain" -O2
-    dec_lib cc "" "$h/san" -O1 "${san[@]}"
-    enc_lib cc "$h/san" -O1 "${san[@]}"
-    cc -O2 -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-plain" tools/ldacrt.c "$h/plain/libldacBT_dec.a" \
+    if ((lsmode == 0)); then
+        rm -rf "$h"
+        dec_lib cc "" "$h/plain" -O2
+        enc_lib cc "$h/plain" -O2
+        dec_lib cc "" "$h/san" -O1 "${san[@]}"
+        enc_lib cc "$h/san" -O1 "${san[@]}"
+    fi
+    btcc cc -O2 -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-plain" tools/ldacrt.c "$h/plain/libldacBT_dec.a" \
         "$h/plain/libldacBT_enc.a" -lm || exit 1
-    cc -O1 "${san[@]}" -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-san" tools/ldacrt.c "$h/san/libldacBT_dec.a" \
+    btcc cc -O1 "${san[@]}" -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-san" tools/ldacrt.c "$h/san/libldacBT_dec.a" \
         "$h/san/libldacBT_enc.a" -lm || exit 1
+    ((lsmode == 0)) || return 0
     export ASAN_OPTIONS=detect_leaks=0
     "$h/ldacrt-plain" snr || exit 1
     "$h/ldacrt-san" corrupt "$seed" || exit 1
@@ -477,9 +516,11 @@ st_aptxrt() {
     local def=(-DENABLE_APTX=1 -DHAVE_APTX_DECODE=1 -DENABLE_APTX_HD=1 -DHAVE_APTX_HD_DECODE=1 -DWITH_LIBOPENAPTX=1)
     local san=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g
         -ffile-prefix-map="$here"=bt -ffile-prefix-map="$root"=. -ffile-prefix-map="$cache"=cache)
-    rm -rf "$h" && mkdir -p "$h" && cd "$here"
-    cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$S/libopenaptx-0.2.1" -I"$a" -o "$h/aptxrt" \
+    ((lsmode)) || { rm -rf "$h" && mkdir -p "$h"; }
+    cd "$here"
+    btcc cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$S/libopenaptx-0.2.1" -I"$a" -o "$h/aptxrt" \
         tools/aptxrt.c "$a/codec-aptx.c" "$S/libopenaptx-0.2.1/openaptx.c" -lm || exit 1
+    ((lsmode == 0)) || return 0
     ASAN_OPTIONS=detect_leaks=0 "$h/aptxrt" || exit 1
     echo "aptxrt: passed in $((SECONDS - t0)) s"
 }
@@ -489,12 +530,16 @@ st_asrsrt() {
     local def=(-Dclock_gettime=asrsrt_clock_gettime -Dnanosleep=asrsrt_nanosleep)
     local san=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g
         -ffile-prefix-map="$here"=bt -ffile-prefix-map="$root"=. -ffile-prefix-map="$cache"=cache)
-    rm -rf "$h" && mkdir -p "$h/stock" && cd "$here"
-    tar -C "$h/stock" --strip-components=1 -xzf "$cache/bluez-alsa-5.0.0.tar.gz" \
-        bluez-alsa-5.0.0/src/shared/rt.c bluez-alsa-5.0.0/src/shared/rt.h
-    cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$a" -o "$h/asrsrt" tools/asrsrt.c "$a/shared/rt.c" || exit 1
-    cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$h/stock/src" -o "$h/asrsrt-stock" tools/asrsrt.c \
+    if ((lsmode == 0)); then
+        rm -rf "$h" && mkdir -p "$h/stock"
+        tar -C "$h/stock" --strip-components=1 -xzf "$cache/bluez-alsa-5.0.0.tar.gz" \
+            bluez-alsa-5.0.0/src/shared/rt.c bluez-alsa-5.0.0/src/shared/rt.h
+    fi
+    cd "$here"
+    btcc cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$a" -o "$h/asrsrt" tools/asrsrt.c "$a/shared/rt.c" || exit 1
+    btcc cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$h/stock/src" -o "$h/asrsrt-stock" tools/asrsrt.c \
         "$h/stock/src/shared/rt.c" || exit 1
+    ((lsmode == 0)) || return 0
     "$h/asrsrt" || exit 1
     "$h/asrsrt-stock" > "$h/stock.log" 2>&1 || r=$?
     ((r == 1)) && grep -qx "asrsrt: case 2: debt after the stall 3000000000 ns, want 500000000 ns" "$h/stock.log" &&
@@ -550,21 +595,34 @@ stage() {
 
 tools() {
     local cc=$T/bin/$H-gcc cxx=$T/bin/$H-g++ dbusinc=(-I"$P/usr/include/dbus-1.0" -I"$P/usr/lib/dbus-1.0/include") t cu
-    mkdir -p "$out/sd"
-    "$cc" $fast $arch -static -Wall -Wextra "${dbusinc[@]}" -o "$out/sd/bt-fdprobe" "$here/tools/fdprobe.c" \
+    ((lsmode)) || mkdir -p "$out/sd"
+    btcc "$cc" $fast $arch -static -Wall -Wextra "${dbusinc[@]}" -o "$out/sd/bt-fdprobe" "$here/tools/fdprobe.c" \
         -L"$P/usr/lib" -ldbus-1 -Wl,--gc-sections
     for t in Release MinSizeRel; do
-        "$cc" $fast $arch -Wall -Wextra -isystem "$out/fdk-$t/usr/include" -c -o "$out/tmp/aacbench-$t.o" "$here/tools/aacbench.c"
-        "$cxx" $arch -static -o "$out/sd/bt-aacbench-$t" "$out/tmp/aacbench-$t.o" -L"$out/fdk-$t/usr/lib" -lfdk-aac \
+        btcc "$cc" $fast $arch -Wall -Wextra -isystem "$out/fdk-$t/usr/include" -c -o "$out/tmp/aacbench-$t.o" \
+            "$here/tools/aacbench.c"
+        btcc "$cxx" $arch -static -o "$out/sd/bt-aacbench-$t" "$out/tmp/aacbench-$t.o" -L"$out/fdk-$t/usr/lib" -lfdk-aac \
             -Wl,--gc-sections
     done
-    cu=$(awk '$1 == "#define" && $2 == "LDACBT_ERR_DEC_CONFIG_UPDATED" {print $3}' "$V/inc/ldacBT.h")
-    "$cc" $fast $arch -static -Wall -Wextra -I"$P/usr/include/ldac" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu" \
+    cu=$(ldac_cu)
+    btcc "$cc" $fast $arch -static -Wall -Wextra -I"$P/usr/include/ldac" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu" \
         -o "$out/sd/bt-ldacrt" "$here/tools/ldacrt.c" \
         -L"$P/usr/lib" -lldacBT_dec -lldacBT_enc -lm -Wl,--gc-sections
-    "$T/bin/$H-strip" "$out/sd/bt-fdprobe" "$out/sd"/bt-aacbench-* "$out/sd/bt-ldacrt"
-    cc -O2 -Wall -Wextra -I"$out/host/include/dbus-1.0" -I"$out/host/lib/dbus-1.0/include" \
+    ((lsmode)) || "$T/bin/$H-strip" "$out/sd/bt-fdprobe" "$out/sd"/bt-aacbench-* "$out/sd/bt-ldacrt"
+    btcc cc -O2 -Wall -Wextra -I"$out/host/include/dbus-1.0" -I"$out/host/lib/dbus-1.0/include" \
         -o "$out/host/bt-fdprobe" "$here/tools/fdprobe.c" -L"$out/host/lib" -ldbus-1 -lpthread
+}
+
+bt_lists() {
+    lsdir=$(mktemp -d)
+    trap 'rm -rf "${lsdir:?}"' EXIT
+    if [[ $bt_arch != a64g ]]; then
+        (st_ldacrt && st_aptxrt && st_asrsrt && tools) > "$lsdir/raw"
+    else
+        : > "$lsdir/raw"
+    fi
+    lsnorm "$out" @btout "$cache" @cache "$(cd "$here/../.." && pwd)" @repo < "$lsdir/raw" > "$lsdir/norm"
+    lsfold "$lsdir/norm"
 }
 
 collect() {
@@ -652,6 +710,10 @@ list() {
 
 all() {
     if [[ ${FUNEOS_BT_OUT:-} != "$root" ]]; then
+        cmp -s <("$BASH" "$here/build.sh" lists) \
+            <(awk -v b="bt-$bt_arch" '$1 == b || index($1, b "-") == 1' "$here/../board/configs.txt") ||
+            { echo "bt/build.sh: player/board/configs.txt does not hold what bt/build.sh lists," \
+                "run player/tools/configs.sh --lists (no compile, any host)" >&2; exit 1; }
         unshare -rm true 2> /dev/null ||
             { echo "bt/build.sh: all needs unprivileged user and mount namespaces (unshare -rm)" >&2; exit 1; }
         local rc=0
@@ -763,10 +825,11 @@ source_assets() {
 }
 
 case $what in
+    lists) bt_lists ;;
     all) all ;;
     deps) deps ;;
     check) check ;;
     sd) sd "${2:-ap80}" ;;
     source) source_assets "${2:-}" ;;
-    *) echo "usage: bt/build.sh [all|check|deps|sd [BOARD]|source DIR]" >&2; exit 2 ;;
+    *) echo "usage: bt/build.sh [all|check|deps|lists|sd [BOARD]|source DIR]" >&2; exit 2 ;;
 esac

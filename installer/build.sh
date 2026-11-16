@@ -7,7 +7,10 @@ repo=$(cd "$here/.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_INSTALLER_OUT:-$here/out}
 tmp=${TMPDIR:-/tmp}/funeos-installer.$$
-passed=0 failed=0 inner=0
+passed=0 failed=0 inner=0 lsmode=0
+[[ ${1:-} == lists ]] && lsmode=2 inner=1
+[[ ${1:-} == lists-one ]] && lsmode=1 inner=1
+((lsmode != 1)) || exec {lsfd}>&1 1>&2
 
 finish() {
     local rc=$?
@@ -34,6 +37,7 @@ usage: installer/build.sh TARGET...
   asan     the same under ASan and UBSan
   wintest  the host unit tests for Windows, out/wintest/installer-test.exe (built, not run)
   release  the release archives
+  lists    the compile and link lines of every target, as player/board/configs.txt holds them
 Output: \$FUNEOS_INSTALLER_OUT (default installer/out). The last line is "installer: N passed, M failed".
 EOF
 }
@@ -54,6 +58,7 @@ known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32
 winsrc=()
 tool_ver=${FUNEOS_INSTALL_VERSION:-$(git -C "$repo" describe --tags --always --dirty 2> /dev/null || echo dev)}
 [[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] || tool_ver=dev
+((lsmode == 0)) || tool_ver=@version
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -179,8 +184,10 @@ objects() {
     local flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
         -ffile-prefix-map="$repo"=. -I"$dir/gen" -DFUNEOS_SEQ=0 -DFD_SIG_FWTEST "${mflags[@]}" "$@")
     local c s o
-    ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1)"
-    mkdir -p "$dir/obj"
+    if ((lsmode == 0)); then
+        ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1)"
+        mkdir -p "$dir/obj"
+    fi
     objs=() fobjs=() tobjs=()
     for c in "$mbt_dir"/library/*.c; do
         o=$dir/obj/mbt_$(basename "$c" .c).o
@@ -222,23 +229,34 @@ objects() {
     drain
 }
 
+linkto() {
+    local o=$1
+    shift
+    if ((lsmode)); then
+        lsput binary "$o" "$@"
+    else
+        "$@" -o "$o.$$"
+        mv "$o.$$" "$o"
+    fi
+}
+
 tests_build() {
     local dir=$1
     shift
-    sources
-    gen "$dir"
+    if ((lsmode == 0)); then
+        sources
+        gen "$dir"
+    fi
     objects "$dir" g++ gcc host "$@"
-    g++ "$@" -o "$dir/installer-test.$$" "${tobjs[@]}" "${objs[@]}" -Wl,--gc-sections
-    mv "$dir/installer-test.$$" "$dir/installer-test"
+    linkto "$dir/installer-test" g++ "$@" "${tobjs[@]}" "${objs[@]}" -Wl,--gc-sections
 }
 
 linux_in() {
-    local dir=/out
-    libusb "$dir" "" gcc --disable-udev
+    local dir=${1:-/out}
+    ((lsmode)) || libusb "$dir" "" gcc --disable-udev
     objects "$dir" g++ gcc usb
-    g++ -static -s -o "$dir/funeos-install.$$" "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
+    linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
         -Wl,--gc-sections
-    mv "$dir/funeos-install.$$" "$dir/funeos-install"
 }
 
 linux_build() {
@@ -268,18 +286,22 @@ win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
     local dir=$out/win64 winflags winsrc=(route drivers wizard)
-    sources
-    gen "$dir"
-    libusb "$dir" "$mingw" "$mingw-gcc"
-    libwdi "$dir"
+    if ((lsmode == 0)); then
+        sources
+        gen "$dir"
+        libusb "$dir" "$mingw" "$mingw-gcc"
+        libwdi "$dir"
+    fi
     win_flags
     objects "$dir" "$mingw-g++" "$mingw-gcc" usb "${winflags[@]}"
-    (cd "$here/win" && "$mingw-windres" -O coff -o "$dir/obj/pages.o.$$" pages.rc)
-    mv "$dir/obj/pages.o.$$" "$dir/obj/pages.o"
-    "$mingw-g++" -static -static-libgcc -static-libstdc++ -municode -mwindows -s -o "$dir/funeos-install.exe.$$" \
+    if ((lsmode == 0)); then
+        (cd "$here/win" && "$mingw-windres" -O coff -o "$dir/obj/pages.o.$$" pages.rc)
+        mv "$dir/obj/pages.o.$$" "$dir/obj/pages.o"
+    fi
+    linkto "$dir/funeos-install.exe" "$mingw-g++" -static -static-libgcc -static-libstdc++ -municode -mwindows -s \
         "${fobjs[@]}" "$dir/obj/pages.o" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" "$dir/libwdi/libwdi.a" \
         "${win_libs[@]}" -Wl,--gc-sections
-    mv "$dir/funeos-install.exe.$$" "$dir/funeos-install.exe"
+    ((lsmode == 0)) || return 0
     local bin=$dir/funeos-install.exe
     echo "installer: win64 $bin $(stat -c %s "$bin") bytes, $(file -b "$bin")"
     echo "installer: win64 imports $("$mingw-objdump" -p "$bin" | sed -n 's/^\tDLL Name: //p' | tr '\n' ' ')"
@@ -288,15 +310,17 @@ win64_build() {
 
 wintest_build() {
     local dir=$out/win64 to=$out/wintest winflags
-    sources
-    gen "$dir"
-    libwdi "$dir"
+    if ((lsmode == 0)); then
+        sources
+        gen "$dir"
+        libwdi "$dir"
+    fi
     win_flags
     objects "$dir" "$mingw-g++" "$mingw-gcc" host "${winflags[@]}"
-    mkdir -p "$to"
-    "$mingw-g++" -static -static-libgcc -static-libstdc++ -s -o "$to/installer-test.exe.$$" "${tobjs[@]}" "${objs[@]}" \
+    ((lsmode)) || mkdir -p "$to"
+    linkto "$to/installer-test.exe" "$mingw-g++" -static -static-libgcc -static-libstdc++ -s "${tobjs[@]}" "${objs[@]}" \
         "$dir/libwdi/libwdi.a" "${win_libs[@]}" -Wl,--gc-sections
-    mv "$to/installer-test.exe.$$" "$to/installer-test.exe"
+    ((lsmode == 0)) || return 0
     echo "installer: wintest $to/installer-test.exe $(stat -c %s "$to/installer-test.exe") bytes," \
         "$(file -b "$to/installer-test.exe")"
 }
@@ -371,9 +395,39 @@ if [[ ${1:-} == linux-in ]]; then
     exit 0
 fi
 
+lists_all() {
+    local t
+    lsdir=$(mktemp -d)
+    trap 'rm -rf "${lsdir:?}"' EXIT
+    for t in host asan linux win64 wintest; do
+        env FUNEOS_LISTS_TARGET="$t" "$BASH" "$here/build.sh" lists-one > "$lsdir/$t" 2> "$lsdir/$t.err" ||
+            { cat "$lsdir/$t.err" >&2; echo "installer: lists for $t failed" >&2; exit 1; }
+    done
+    (cd "$lsdir" && cat host asan linux win64 wintest) | lsnorm "$out" @iout "$cache" @cache "$repo" @repo > "$lsdir/all"
+    lsfold "$lsdir/all"
+}
+
+if ((lsmode)); then
+    . "$repo/player/objects.sh"
+    ((lsmode == 1)) || { lists_all; exit 0; }
+    set -f
+    lconf=installer-${FUNEOS_LISTS_TARGET:-}
+    case ${FUNEOS_LISTS_TARGET:-} in
+        host) tests_build "$out/host" ;;
+        asan) tests_build "$out/asan" -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
+        linux) linux_in "$out/linux" ;;
+        win64) win64_build ;;
+        wintest) wintest_build ;;
+        *) echo "installer: FUNEOS_LISTS_TARGET ${FUNEOS_LISTS_TARGET:-}, want host, asan, linux, win64 or wintest" >&2; exit 2 ;;
+    esac
+    exit 0
+fi
 (($#)) || { usage; failed=1; exit 2; }
 mkdir -p "$out" "$tmp"
 . "$repo/player/objects.sh"
+cmp -s <("$BASH" "$here/build.sh" lists) <(awk 'index($1, "installer-") == 1' "$repo/player/board/configs.txt") ||
+    { echo "installer: player/board/configs.txt does not hold what installer/build.sh lists," \
+        "run player/tools/configs.sh --lists (no compile, any host)" >&2; failed=1; exit 1; }
 for t in "$@"; do
     case $t in
         deps)

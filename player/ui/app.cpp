@@ -2718,6 +2718,7 @@ bool App::prebuild_runs() const
 
 void App::prebuild(int64_t now)
 {
+    PressGlow glow = home_glow_, back = home_back_glow_;
     if (menu_due()) {
         if (qp_front_)
             prebuild_menu(now);
@@ -2726,6 +2727,8 @@ void App::prebuild(int64_t now)
     } else if (menu_warm_due()) {
         menu_warm(now);
     }
+    home_glow_ = glow;
+    home_back_glow_ = back;
     if (!menu_run_.stage && !peek_run_.stage && (!qp_ready(!qp_front_) || qp_art_moved(now)) && !qp_.scrolling())
         qp_slices(now, !qp_front_);
 }

@@ -615,6 +615,7 @@ public:
     void set_wifi(const int* level) { wifi_glyph_ = level; }
     void set_key_seek(const KeySeek* k) { key_seek_ = k; }
     void key_seek_moved() { seek_dirty_ = true; }
+    bool key_seek_due() const { return seek_dirty_ && key_seeking(); }
     void set_clock(const std::string* clock, const bool* percent, const int* volume = nullptr)
     {
         clock_ = clock;

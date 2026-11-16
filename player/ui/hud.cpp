@@ -198,7 +198,9 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
             if (held_ && seek_in_ < 0)
                 held_at_ = now;
             num_cut_ = -1;
-            if (seek_in_ >= 0 && seek_out_ < 0)
+            if (seek_in_ >= 0 && seek_out_ < 0 && seek_end_ >= 0)
+                seek_end_ = std::min<int64_t>(seek_end_, now - ms(tok::seekReadoutHold));
+            else if (seek_in_ >= 0 && seek_out_ < 0)
                 seek_out_ = now;
         }
         set_track(playing, artist, title, now);
@@ -635,8 +637,9 @@ void VolumeHud::seek_show(int dir, int64_t pos, int64_t dur, int64_t now, bool o
         seek_in_ = now - (int64_t)seek_k(now) * ms(tok::motion_seekReadoutIn) / kOne;
         if (opened)
             num_cut_ = now - ms(tok::motion_volumeNumberFade);
-        else if (number_k(now) >= kOne ||
-                 (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + ms(tok::motion_volumeNumberBack)))
+        else if (number_k(now) >= kOne)
+            num_cut_ = now - (int64_t)tok::seekNumberJoin * ms(tok::motion_volumeNumberFade) / kOne;
+        else if (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + ms(tok::motion_volumeNumberBack))
             num_cut_ = now;
         if (held_at_ >= 0) {
             num_shift_ += now - held_at_;

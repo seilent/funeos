@@ -1273,7 +1273,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
                            : st == PlayState::Paused ? "pause"
                            : st == PlayState::SeekForward ? "seekForward"
                                                           : "seekBack";
-        int dx = seek ? size * kSeekInkDx / fx_round(tok::glyphBox) : 0;
+        int dx = seek ? (size * kSeekInkDx + fx_round(tok::glyphBox) / 2) / fx_round(tok::glyphBox) : 0;
         draw_centered(c, g.glyph(name, size), right - size / 2 + dx, top + size / 2, kWhite, a);
         right -= size + gap;
     }

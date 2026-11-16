@@ -8534,9 +8534,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else if (kind == "vol") {
         bool home = f.size() > 2 && f[2] == "home";
         std::string hold = f.size() > 2 ? f[2] : "";
-        bool keyhold = hold == "holdkey" || hold == "holdlinger" || hold == "lingervol" || hold == "holdfull" ||
-                       hold == "holdprev" || hold == "holdrunin";
-        int at = home ? 1000 : now_playing(kAlbumPivot, f.size() > 2 && f[2] == "next" ? 4 : 1) + 1000;
+        bool keyhold = hold == "holdkey" || hold == "holdlinger" || hold == "lingervol" || hold == "lingerhold" ||
+                       hold == "holdfull" || hold == "holdprev" || hold == "holdrunin";
+        int at = home ? 1000 : now_playing(kAlbumPivot, hold == "next" || hold == "holdrunin" ? 4 : 1) + 1000;
         if (f.size() > 2 && f[2] == "full")
             player.set_number(100, 0);
         if (home)
@@ -8578,6 +8578,20 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 acts.push_back(
                     {at + 100, [&player](int) { player.seek_ms(std::max<int64_t>(0, player.duration_ms() - 8000)); }});
                 up = down + 3000;
+                auto was = std::make_shared<uint32_t>(kNone);
+                acts.push_back({down - 50, [&player, &broken, was](int) {
+                                    *was = player.track();
+                                    if (!player.has_next() || player.duration_ms() != 377000) {
+                                        fprintf(stderr, "funeos: vol: holdrunin plays no 6:17 slot with a next\n");
+                                        broken = true;
+                                    }
+                                }});
+                acts.push_back({up + 50, [&player, &broken, was](int) {
+                                    if (player.track() == *was) {
+                                        fprintf(stderr, "funeos: vol: holdrunin ran into no next song\n");
+                                        broken = true;
+                                    }
+                                }});
             }
             key(down, prev ? Ev::PrevHold : Ev::NextHold);
             end = down;
@@ -8585,9 +8599,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 key(up, prev ? Ev::PrevHoldEnd : Ev::NextHoldEnd);
                 end = up + 100;
             }
-            if (hold == "lingervol") {
+            if (hold == "lingervol" || hold == "lingerhold") {
                 louder(at + 1600, 1);
                 end = at + 1600;
+            }
+            if (hold == "lingerhold") {
+                key(at + 1800, Ev::NextHold);
+                end = at + 1800;
             }
         } else if (hold == "holdglyph") {
             std_ev(at + 1200, Ev::TouchDown, tok::canvasW / 2 + tok::vol_skipX, tok::vol_ringY);
@@ -8842,7 +8860,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");

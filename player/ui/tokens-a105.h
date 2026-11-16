@@ -1694,62 +1694,9 @@ inline constexpr Token kTokens[] = {
     {"qpHintStepLarge", "12.0", "u", 786432},
     {"detailTitlePitchLarge", "18", "u", 1179648},
     {"detailSubPitchLarge", "15.6", "u", 1022362},
-    {"homeMenuXLand", "0", "u", 0},
-    {"homePitchLand", "0", "u", 0},
-    {"homeFirstBaselineLand", "0", "u", 0},
-    {"qpEdgeLand", "0", "u", 0},
-    {"qpTileLand", "0", "u", 0},
-    {"qpWLand", "0", "u", 0},
-    {"gridXLand", "0", "u", 0},
-    {"gridTileLand", "0", "u", 0},
-    {"gridGapLand", "0", "u", 0},
-    {"gridColsLand", "0", "count", 0},
-    {"tileCellHLand", "0", "u", 0},
-    {"jumpColsLand", "0", "count", 0},
-    {"jumpGapLand", "0", "u", 0},
-    {"jumpLeftLand", "0", "u", 0},
-    {"jumpPitchLand", "0", "u", 0},
-    {"jumpTopLand", "0", "u", 0},
-    {"detailNameWLand", "0", "u", 0},
-    {"detailRingTopLand", "0", "u", 0},
-    {"detailListXLand", "0", "u", 0},
-    {"detailLabelXLand", "0", "u", 0},
-    {"detailLabelBaselineLand", "0", "u", 0},
-    {"detailRowsTopLand", "0", "u", 0},
-    {"albumArtTopLand", "0", "u", 0},
-    {"albumTextXLand", "0", "u", 0},
-    {"albumArtistBaselineLand", "0", "u", 0},
-    {"albumTitleBaselineLand", "0", "u", 0},
-    {"albumRowsXLand", "0", "u", 0},
-    {"albumRowsTopLand", "0", "u", 0},
-    {"npArtLand", "0", "u", 0},
-    {"npArtXLand", "0", "u", 0},
-    {"npArtTopLand", "0", "u", 0},
-    {"npProgressYLand", "0", "u", 0},
-    {"npTimeBaselineLand", "0", "u", 0},
-    {"npTextXLand", "0", "u", 0},
-    {"npArtistYLand", "0", "u", 0},
-    {"npAlbumYLand", "0", "u", 0},
-    {"npTitleYLand", "0", "u", 0},
-    {"npNextBaselineLand", "0", "u", 0},
-    {"npNextIndentLand", "0", "u", 0},
-    {"npNextLinePitchLand", "0", "u", 0},
-    {"npNextCountLand", "0", "count", 0},
-    {"npRingYLand", "0", "u", 0},
-    {"npRingCx0Land", "0", "u", 0},
-    {"npRingCx1Land", "0", "u", 0},
-    {"npRingCx2Land", "0", "u", 0},
-    {"npLyricTopLand", "0", "u", 0},
-    {"npLyricBottomLand", "0", "u", 0},
-    {"vol.ringYLand", "0", "u", 0},
-    {"vol.minusYLand", "0", "u", 0},
-    {"homeWatermarkBaselineLand", "0", "u", 0},
-    {"npFromBaselineLand", "0", "u", 0},
-    {"npSeekBandX0Land", "0", "u", 0},
-    {"npSeekBandX1Land", "0", "u", 0},
-    {"npSeekBandBottomLand", "0", "u", 0},
+    {"seekNumberJoin", "0.53", "ratio", 34734},
 };
-inline constexpr int kTokenCount = 1681;
+inline constexpr int kTokenCount = 1682;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -3432,5 +3379,6 @@ inline constexpr int32_t qpHintBaseLarge = (int32_t)kTokens[1677].num;
 inline constexpr int32_t qpHintStepLarge = (int32_t)kTokens[1678].num;
 inline constexpr int32_t detailTitlePitchLarge = (int32_t)kTokens[1679].num;
 inline constexpr int32_t detailSubPitchLarge = (int32_t)kTokens[1680].num;
+inline constexpr int32_t seekNumberJoin = (int32_t)kTokens[1681].num;
 
 }

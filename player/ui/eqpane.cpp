@@ -297,7 +297,7 @@ bool EqPane::value_of(const ERow& r, int& value) const
     uint64_t k = row_key(r);
     bool listed = r.kind == ERow::Sub ? has_band(r.band) && r.field != EqField::Type
                                       : std::any_of(rows().begin(), rows().end(), [&](const ERow& w) { return row_key(w) == k; });
-    if (!store_ || !listed)
+    if (!store_ || !listed || (r.kind != ERow::Preamp && r.kind != ERow::Gain && r.kind != ERow::Sub))
         return false;
     const EqProfileI& p = store_->shown(output_);
     if (r.kind == ERow::Preamp)

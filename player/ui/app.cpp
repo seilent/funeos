@@ -9597,9 +9597,9 @@ void App::dialog_accept(int64_t now)
     } else if (item == "delete playlist") {
         if (!list_refused(list_drop(sheet_.source), "", now))
             show_lists(now);
-    } else if (item == "delete song") {
+    } else if (item == "delete song" || item == "delete file") {
         delete_song(now);
-    } else if (item == "delete album" && dialog_ == DialogKind::DeleteAlbum) {
+    } else if ((item == "delete album" || item == "delete book") && dialog_ == DialogKind::DeleteAlbum) {
         delete_album(now);
     } else if (item == "check card") {
         if (!check_stale()) {
@@ -16374,6 +16374,26 @@ bool App::sheet_target(SheetTarget& t)
     if (t.kind == Kind::Song ? deleting(t.index)
                              : t.album && std::any_of(t.tracks.begin(), t.tracks.end(), [&](uint32_t x) { return deleting(x); }))
         return false;
+    if (t.kind == Kind::Album && lib_book(lib.get(), t.index))
+        t.book = t.index;
+    else if (t.kind == Kind::Song && t.index < lib->tracks() && lib->track(t.index).kind &&
+             lib_book(lib.get(), lib->track(t.index).album))
+        t.book = lib->track(t.index).album;
+    if (t.book != kNone) {
+        bool pinned = marks_ && marks_->pinned(Kind::Album, album_key(*lib, t.book));
+        sheet_verbs_ = {"play"};
+        if (t.kind == Kind::Album)
+            sheet_verbs_.push_back("start over");
+        sheet_verbs_.push_back("play next");
+        sheet_verbs_.push_back("add to now playing");
+        if (top() == PageId::History && t.kind == Kind::Album)
+            sheet_verbs_.push_back("open book");
+        if (marks_ && prefs().quickplay)
+            sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
+        if (t.kind == Kind::Song || album_deletable(lib, t.index, t.tracks))
+            sheet_verbs_.push_back("delete");
+        return true;
+    }
     bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*lib, t.kind, t.index));
     sheet_verbs_ = {"play", "play next", "add to now playing"};
     if (t.kind != Kind::Song)
@@ -16682,18 +16702,28 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         if (ok)
             poll_player(at);
     };
-    if (verb == "play") {
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (sheet_.book != kNone && lib && sheet_.book < lib->albums() && (verb == "play" || verb == "start over")) {
+        PlayReq req{sheet_.kind == Kind::Song ? one : sheet_.tracks, 0, false, false,
+                    book_origin(album_key(*lib, sheet_.book))};
+        req.from_start = verb == "start over" || sheet_.kind == Kind::Song;
+        play_open(std::move(req), then, now);
+    } else if (verb == "play") {
         play_open({sheet_.tracks, sheet_.start, false, !sheet_.startable, whole}, then, now);
     } else if (verb == "play next" || verb == "add to now playing") {
         add_tracks(one, verb == "play next", now, sheet_.source);
     } else if (verb == "shuffle") {
         play_open({sheet_.tracks, 0, true, true, whole}, then, now);
-    } else if (marks_ && hub_.library()) {
-        const Snapshot& lib = *hub_.library();
-        uint64_t key = mark_key(lib, sheet_.kind, sheet_.index);
+    } else if (marks_ && lib && sheet_.book != kNone && sheet_.book < lib->albums() &&
+               (verb == "pin to quickplay" || verb == "unpin from quickplay")) {
         bool on = verb == "pin to quickplay";
-        if (books_on() && sheet_.kind == Kind::Album && sheet_.index < lib.albums() && lib.book_album(sheet_.index))
-            marks_->pin_book(key, book_name(lib, sheet_.index), on);
+        marks_->pin_book(album_key(*lib, sheet_.book), book_name(*lib, sheet_.book), on);
+        toast_.show(now, on ? kPinToast : kUnpinToast, "", false, true);
+    } else if (marks_ && lib && (verb == "pin to quickplay" || verb == "unpin from quickplay" || verb == "unpin")) {
+        uint64_t key = mark_key(*lib, sheet_.kind, sheet_.index);
+        bool on = verb == "pin to quickplay";
+        if (books_on() && sheet_.kind == Kind::Album && sheet_.index < lib->albums() && lib->book_album(sheet_.index))
+            marks_->pin_book(key, book_name(*lib, sheet_.index), on);
         else
             marks_->pin(sheet_.kind, key, on);
         toast_.show(now, on ? kPinToast : kUnpinToast, "", false, true);
@@ -18073,13 +18103,49 @@ void App::accept_menu(int64_t now)
                 delete_card_ = sys_ ? sys_->card_id() : "";
                 delete_gen_ = lib_gen_;
             }
-            if (verb == "delete" && sheet_.album) {
+            std::shared_ptr<const Snapshot> lib = hub_.library();
+            delete_book_ = delete_file_ = false;
+            if (verb == "delete" && sheet_.album && sheet_.book != kNone && lib) {
+                delete_key_ = sheet_.key;
+                delete_count_ = (uint32_t)sheet_.tracks.size();
+                delete_title_ = sheet_.title;
+                delete_book_ = true;
+                std::vector<uint32_t> files;
+                for (uint32_t t : sheet_.tracks)
+                    if (std::find(files.begin(), files.end(), lib->track(t).path) == files.end())
+                        files.push_back(lib->track(t).path);
+                std::string n = count_label((uint32_t)files.size(), "file", "files");
+                open_dialog(DialogKind::DeleteAlbum, "delete book?", {sheet_.title, n, "delete book", "keep book"}, 3,
+                            now, 2);
+            } else if (verb == "delete" && sheet_.album) {
                 delete_key_ = sheet_.key;
                 delete_count_ = (uint32_t)sheet_.tracks.size();
                 delete_title_ = sheet_.title;
                 std::string n = delete_count_ == 1 ? "1 song" : std::to_string(delete_count_) + " songs";
                 open_dialog(DialogKind::DeleteAlbum, "delete album?", {sheet_.title, n, "delete album", "keep album"}, 3,
                             now, 2);
+            } else if (verb == "delete" && sheet_.book != kNone && lib && sheet_.index < lib->tracks() &&
+                       sheet_.book < lib->albums()) {
+                PathRec rec;
+                if (!lib->path(sheet_.index, rec)) {
+                    toast_.show(now, "file not deleted", sheet_.title);
+                    return;
+                }
+                const LibTrack& f = lib->track(sheet_.index);
+                const LibAlbum& a = lib->album(sheet_.book);
+                uint32_t n = 0;
+                for (uint32_t i = 0; i < a.count; i++)
+                    n += lib->track(lib->album_track(a.first + i)).path == f.path;
+                delete_track_ = sheet_.index;
+                delete_count_ = n;
+                delete_file_ = true;
+                std::vector<std::string> items = {rec.path.substr(rec.path.rfind('/') + 1)};
+                if (n > 1)
+                    items.push_back(count_label(n, "chapter", "chapters"));
+                items.push_back("delete file");
+                items.push_back("keep file");
+                int keep = (int)items.size() - 1;
+                open_dialog(DialogKind::DeleteSong, "delete file?", std::move(items), keep, now, keep - 1);
             } else if (verb == "delete") {
                 delete_track_ = sheet_.index;
                 open_dialog(DialogKind::DeleteSong, "delete song?", {sheet_.title, "delete song", "keep song"}, 2, now, 1);
@@ -18133,7 +18199,8 @@ void App::accept_menu(int64_t now)
             return;
         }
         bool lib = !sheet_.art && !sheet_.wifi && !sheet_.queue;
-        bool plays = (verb == "play" || verb == "shuffle") && (sheet_.svc_row ? !svc_row_fetches(verb) : lib);
+        bool plays = (verb == "play" || verb == "shuffle" || verb == "start over") &&
+                     (sheet_.svc_row ? !svc_row_fetches(verb) : lib);
         if (verb == "open playlist" || verb == "delete playlist" || plays) {
             int64_t a0 = prof::mono_ns();
             over_ = Over::None;
@@ -18323,15 +18390,24 @@ void App::delete_song(int64_t now)
     std::shared_ptr<const Snapshot> lib = hub_.library();
     uint32_t track = delete_track_;
     delete_track_ = kNone;
-    PathRec rec;
-    if (!persist_ || !lib || track >= lib->tracks() || !lib->path(track, rec))
+    bool file = delete_file_;
+    delete_file_ = false;
+    if (!persist_ || !lib || track >= lib->tracks())
         return;
     std::string title = lib->str(lib->track(track).title);
-    if (delete_refused("song not deleted", title, delete_check(delete_card_, delete_gen_), now))
+    const char* what = file ? "file not deleted" : "song not deleted";
+    PathRec rec;
+    if (!lib->path(track, rec)) {
+        toast_.show(now, what, title);
+        return;
+    }
+    if (file)
+        title = rec.path.substr(rec.path.rfind('/') + 1);
+    if (delete_refused(what, title, delete_check(delete_card_, delete_gen_), now))
         return;
     uint64_t token = 0;
-    delete_refused("song not deleted", title,
-                   delete_run({lib, false, track, 1, delete_card_, title}, DelOrigin::Sheet, token), now);
+    DelAsk ask{lib, false, track, file ? delete_count_ : 1, delete_card_, title, file};
+    delete_refused(what, title, delete_run(ask, DelOrigin::Sheet, token), now);
 }
 
 bool card_rel(const std::string& rel)
@@ -18387,13 +18463,23 @@ DelWhy App::delete_paths(const DelAsk& a, DelOrigin o, std::vector<uint32_t>& tr
             tracks.push_back(lib->album_track(al.first + i));
     } else if (a.index < lib->tracks()) {
         tracks.push_back(a.index);
+        const LibTrack& f = lib->track(a.index);
+        for (uint32_t i = 0; a.file && f.album < lib->albums() && i < lib->album(f.album).count; i++) {
+            uint32_t t = lib->album_track(lib->album(f.album).first + i);
+            if (t != a.index && lib->track(t).path == f.path)
+                tracks.push_back(t);
+        }
+        if (a.file && tracks.size() != a.count)
+            return DelWhy::Count;
     } else {
         return DelWhy::Missing;
     }
     if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return deleting(t); }))
         return DelWhy::Running;
+    bool whole = (a.album || a.file) && o == DelOrigin::Sheet;
     if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) {
-            return track_sub(lib->track(t)) != 0 || (o == DelOrigin::Link && lib->track(t).kind);
+            bool book = books_on() && lib->track(t).kind;
+            return (track_sub(lib->track(t)) != 0 && !(book && whole)) || (o == DelOrigin::Link && lib->track(t).kind);
         }))
         return DelWhy::Cue;
     std::vector<uint8_t> ok;
@@ -18409,10 +18495,16 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
     std::shared_ptr<const Snapshot> lib = hub_.library();
     std::vector<uint32_t> tracks;
     std::vector<std::string> rel, paths, dirs;
+    std::vector<uint32_t> at;
     if (DelWhy w = delete_paths(a, o, tracks, rel); w != DelWhy::Ok)
         return w;
-    for (const std::string& r : rel)
-        paths.push_back(root_ + "/" + r);
+    for (const std::string& r : rel) {
+        std::string p = root_ + "/" + r;
+        auto f = std::find(paths.begin(), paths.end(), p);
+        at.push_back((uint32_t)(f - paths.begin()));
+        if (f == paths.end())
+            paths.push_back(p);
+    }
     for (size_t i = 0; a.album && i < rel.size(); i++) {
         const std::string& r = rel[i];
         size_t k = r.rfind('/');
@@ -18425,21 +18517,25 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
     std::stable_sort(dirs.begin(), dirs.end(), [](const std::string& x, const std::string& y) {
         return std::count(x.begin(), x.end(), '/') > std::count(y.begin(), y.end(), '/');
     });
-    if (player_ && a.album)
+    if (player_ && (a.album || tracks.size() > 1))
         player_->drop_tracks(tracks, paths);
     else if (player_)
         player_->drop_track(tracks[0], paths[0]);
     std::string id = a.card;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
     token = persist_->remove_batch(root_, paths, dirs, [id, cid] { return !cid || cid() == id; });
-    DelBatch b{token, 0, 0, o, a.album, a.title, std::move(paths), std::move(dirs), {}};
+    DelBatch b{token, 0, 0, o, a.album, a.title, std::move(paths), std::move(dirs), {}, std::move(at)};
     for (uint32_t t : tracks) {
         b.ids.push_back(lib->track(t).id);
         del_guard_.insert(lib->track(t).id);
     }
-    if (a.album) {
-        b.album = album_key(*lib, a.index);
-        b.artist = hash64(lib->str(lib->album(a.index).artist));
+    uint32_t album = a.album ? a.index : lib->track(a.index).album;
+    b.book = a.album && lib_book(lib.get(), a.index);
+    b.file = a.file;
+    b.whole = a.file && album < lib->albums() && tracks.size() == lib->album(album).count;
+    if (a.album || b.whole) {
+        b.album = album_key(*lib, album);
+        b.artist = hash64(lib->str(lib->album(album).artist));
     }
     del_batches_.push_back(std::move(b));
     return DelWhy::Ok;
@@ -18449,18 +18545,20 @@ void App::delete_album(int64_t now)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
     std::string title = delete_title_;
-    if (!persist_ || !lib || delete_refused("album not deleted", title, delete_check(delete_card_, delete_gen_), now))
+    const char* what = delete_book_ ? "book not deleted" : "album not deleted";
+    delete_book_ = false;
+    if (!persist_ || !lib || delete_refused(what, title, delete_check(delete_card_, delete_gen_), now))
         return;
     uint32_t album = kNone;
     for (uint32_t i = 0; i < lib->albums() && album == kNone; i++)
         if (album_key(*lib, i) == delete_key_)
             album = i;
     if (album == kNone) {
-        toast_.show(now, "album not deleted", title);
+        toast_.show(now, what, title);
         return;
     }
     uint64_t token = 0;
-    delete_refused("album not deleted", title,
+    delete_refused(what, title,
                    delete_run({lib, true, album, delete_count_, delete_card_, title}, DelOrigin::Sheet, token), now);
 }
 
@@ -18475,13 +18573,18 @@ void App::delete_tick(int64_t now)
             continue;
         }
         size_t k = (size_t)std::count_if(b.errs.begin(), b.errs.end(), [](int e) { return e != 0; });
+        const char* what = it->book       ? "book not deleted"
+                           : it->is_album ? "album not deleted"
+                           : it->file     ? "file not deleted"
+                                          : "song not deleted";
+        std::string some = count_label((uint32_t)k, it->book ? "file" : "song", it->book ? "files" : "songs");
         if (it->origin == DelOrigin::Link)
             link_dels_.push_back({it->seq, (uint32_t)(b.errs.size() - k), (uint32_t)k});
         else if (k && k == b.errs.size())
-            toast_.show(now, it->is_album ? "album not deleted" : "song not deleted", it->title);
+            toast_.show(now, what, it->title);
         else if (k)
-            toast_.show(now, k == 1 ? "1 song not deleted" : std::to_string(k) + " songs not deleted", it->title);
-        if (!k && it->is_album)
+            toast_.show(now, some + " not deleted", it->title);
+        if (!k && (it->is_album || it->whole))
             delete_owed_.push_back({it->album, it->artist});
         if (it->is_album || !k) {
             deleted_.insert(deleted_.end(), it->paths.begin(), it->paths.end());
@@ -18491,7 +18594,7 @@ void App::delete_tick(int64_t now)
             rescan_at_ = now;
         }
         for (size_t i = 0; i < it->ids.size(); i++)
-            if (i < b.errs.size() && b.errs[i] == 0 && (it->is_album || !k))
+            if (it->at[i] < b.errs.size() && b.errs[it->at[i]] == 0 && (it->is_album || !k))
                 del_fresh_.push_back(it->ids[i]);
             else
                 del_guard_.erase(it->ids[i]);
@@ -32083,6 +32186,8 @@ void App::sheet_prepare(int item, int64_t now)
     if (to == PageId::List) {
         if (const Playlist* pl = shown_list(sheet_.source))
             text = pl->name;
+    } else if (to == PageId::Album) {
+        text = lib_book(hub_.library().get(), idx) ? "books" : "albums";
     } else if (const char* hw = header_word(to)) {
         text = hw;
     }
@@ -32647,7 +32752,7 @@ bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
         idx = 0;
         return true;
     }
-    if (verb == "open album" && sheet_.kind == Kind::Album && sheet_.index < lib->albums()) {
+    if ((verb == "open album" || verb == "open book") && sheet_.kind == Kind::Album && sheet_.index < lib->albums()) {
         to = PageId::Album;
         idx = sheet_.index;
         return true;

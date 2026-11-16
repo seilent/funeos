@@ -1967,7 +1967,7 @@ private:
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
-        uint32_t index = kNone, slot = 0, start = 0;
+        uint32_t index = kNone, slot = 0, start = 0, book = kNone;
         uint64_t key = 0;
         int lead = 0, mark = -1;
         std::vector<uint32_t> tracks;
@@ -2117,6 +2117,7 @@ private:
         bool album = false;
         uint32_t index = kNone, count = 0;
         std::string card, title;
+        bool file = false;
     };
     void delete_song(int64_t now);
     void delete_album(int64_t now);
@@ -4987,6 +4988,7 @@ private:
     mutable std::vector<uint8_t> span_;
     uint32_t delete_track_ = kNone, delete_count_ = 0, delete_gen_ = 0;
     uint64_t delete_key_ = 0;
+    bool delete_book_ = false, delete_file_ = false;
     std::string delete_title_, delete_card_;
     struct DelBatch {
         uint64_t seq = 0, album = 0, artist = 0;
@@ -4995,6 +4997,8 @@ private:
         std::string title;
         std::vector<std::string> paths, dirs;
         std::vector<uint64_t> ids;
+        std::vector<uint32_t> at;
+        bool book = false, file = false, whole = false;
     };
     struct LinkDel {
         uint64_t token = 0;

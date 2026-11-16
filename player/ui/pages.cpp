@@ -420,7 +420,7 @@ void HistoryRows::fill(int row, Row& out) const
     }
     if (!s)
         return;
-    if (albums) {
+    if (album_at(row)) {
         out.primary = s->str(s->album(i).title);
         out.secondary = s->str(s->album(i).artist);
         out.accent = lit && lit->album(i);
@@ -436,7 +436,7 @@ uint64_t HistoryRows::key(int row, int) const
     uint32_t i = items[(size_t)row];
     if (remote_track(i))
         return svc[i - kRemoteBase].id >> 1;
-    return (albums ? album_key(*s, i) : s->track(i).id) >> 1;
+    return (album_at(row) ? album_key(*s, i) : s->track(i).id) >> 1;
 }
 
 bool HistoryRows::find(uint64_t k, int& row, int& col) const
@@ -454,7 +454,7 @@ void HistoryPage::start()
 {
     chrome_.measure(fonts_, "history", {"recent", "new"});
     rows_[1].albums = true;
-    rows_[1].lit = &lit_;
+    rows_[0].lit = rows_[1].lit = &lit_;
     for (int i = 0; i < 2; i++) {
         panes_[i].attach(&rows_[i], sz().rowHeight, tok::page_contentTop, content_bottom());
         panes_[i].press_rows = true;
@@ -470,6 +470,7 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest, cons
         r.s = snap_;
         r.items.clear();
         r.svc.clear();
+        r.book.clear();
     }
     if (!snap_)
         return;
@@ -482,19 +483,28 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest, cons
             ids_for_ = snap_.get();
         }
         size_t at = 0;
+        std::vector<uint32_t> books;
         for (uint64_t id : m->history()) {
             if (rows_[0].items.size() >= kRows)
                 break;
             bool near = at++ < kSvcHistoryIds;
             auto it = std::lower_bound(ids_.begin(), ids_.end(), std::make_pair(id, 0u));
             if (it != ids_.end() && it->first == id) {
-                rows_[0].items.push_back(it->second);
+                const LibTrack& t = snap_->track(it->second);
+                bool book = lib_book(snap_.get(), t.album);
+                if (book && std::find(books.begin(), books.end(), t.album) != books.end())
+                    continue;
+                if (book)
+                    books.push_back(t.album);
+                rows_[0].items.push_back(book ? t.album : it->second);
+                rows_[0].book.push_back(book);
                 continue;
             }
             const TrackView* v = near && svc.view ? svc.view(id) : nullptr;
             if (v) {
                 rows_[0].items.push_back(kRemoteBase + (uint32_t)rows_[0].svc.size());
                 rows_[0].svc.push_back({id, v->title, v->artist});
+                rows_[0].book.push_back(0);
             }
         }
     }
@@ -529,6 +539,7 @@ void HistoryPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
         rows_[i].s = snap_;
         rows_[i].items.clear();
         rows_[i].svc.clear();
+        rows_[i].book.clear();
         panes_[i].reset_model(&rows_[i], now);
     }
     rev_ = 0;
@@ -760,7 +771,7 @@ bool HistoryPage::row_target(Kind& k, uint32_t& index) const
     const ListView& p = panes_[pivot_];
     if (p.model()->count() == 0)
         return false;
-    k = pivot_ == 0 ? Kind::Song : Kind::Album;
+    k = rows_[pivot_].album_at(p.focus_row()) ? Kind::Album : Kind::Song;
     index = rows_[pivot_].items[(size_t)p.focus_row()];
     return !remote_track(index);
 }

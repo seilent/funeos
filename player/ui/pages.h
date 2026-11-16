@@ -120,7 +120,9 @@ public:
     std::shared_ptr<const Snapshot> s;
     std::vector<uint32_t> items;
     std::vector<HistorySvc> svc;
+    std::vector<uint8_t> book;
     bool albums = false;
+    bool album_at(int row) const { return albums || (row >= 0 && row < (int)book.size() && book[(size_t)row]); }
     const Player* player = nullptr;
     const Playing* lit = nullptr;
     int count() const override { return (int)items.size(); }

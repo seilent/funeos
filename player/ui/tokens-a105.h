@@ -1182,7 +1182,7 @@ inline constexpr Token kTokens[] = {
     {"motion.saverF2In", "0", "s", 0},
     {"motion.saverF2Whoosh", "2690.7", "u_per_s", 176337715},
     {"motion.saverF3Speed", "-18.7", "u_per_s", -1225523},
-    {"motion.saverF3In", "38.181", "s", 2502230},
+    {"motion.saverF3In", "38.026", "s", 2492072},
     {"motion.saverF3Whoosh", "2158.0", "u_per_s", 141426688},
     {"motion.saverF4Speed", "22.6", "u_per_s", 1481114},
     {"motion.saverF4In", "27.45", "s", 1798963},

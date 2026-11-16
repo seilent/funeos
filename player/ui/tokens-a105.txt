@@ -1169,7 +1169,7 @@ motion.saverF2Speed -25.4 u_per_s
 motion.saverF2In 0 s
 motion.saverF2Whoosh 2690.7 u_per_s
 motion.saverF3Speed -18.7 u_per_s
-motion.saverF3In 38.181 s
+motion.saverF3In 38.026 s
 motion.saverF3Whoosh 2158.0 u_per_s
 motion.saverF4Speed 22.6 u_per_s
 motion.saverF4In 27.45 s

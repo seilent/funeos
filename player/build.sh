@@ -533,61 +533,85 @@ toolchain() {
     tc_unpack
 }
 
-lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/mgmt.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
-    link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp link/phonelist.cpp link/phonesrc.cpp link/svclink.cpp
-    core/clock.cpp core/jpeg.cpp core/late.cpp core/log.cpp core/markers.cpp
-    core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/bidi.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/shape.cpp
-    gfx/mip.cpp gfx/warp.cpp gfx/wrap.cpp gfx/xform.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/render.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
-    lib/bootlogo.cpp lib/m3u.cpp lib/memres.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/svcplay.cpp lib/tags.cpp lib/util.cpp lib/watch.cpp
-    sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
-    sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp sys/uirt.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp app/sleeploop.cpp app/hosted.cpp
-    link/library.cpp ui/linklib.cpp
-    sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/palette.cpp ui/albcol.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
-    ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lock.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pagemove.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
-    ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/svcpage.cpp ui/svclogin.cpp ui/qr.cpp
-    ui/tiles.cpp ui/usbdacpage.cpp ui/ledpage.cpp ui/wifipage.cpp ui/appspage.cpp ui/appsmodel.cpp
-    ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/bootlogo.cpp ui/busydots.cpp ui/frame.cpp ui/cpubackend.cpp
-    con/proto.cpp con/trust.cpp)
-con_helper=(con/exec.cpp con/helper.cpp)
-tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
-    tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
-    tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
-    tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
-    tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
-    tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/pad_test.cpp tests/libwatch_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/phonesrc_test.cpp tests/svcpage_test.cpp tests/svclink_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
-    tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/memres_test.cpp tests/uirt_test.cpp tests/compose16_test.cpp tests/rotrows_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
-    tests/present16_test.cpp tests/mip16_test.cpp tests/mip32_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
-    tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/scene_test.cpp tests/lock_test.cpp tests/frame_test.cpp tests/backend_test.cpp tests/framestat_test.cpp tests/conform_test.cpp tests/font_test.cpp tests/glyph_test.cpp
-    tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp tests/con_test.cpp tests/light_test.cpp)
-tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
-    tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
-    tools/ptbench.cpp tools/generic.cpp
-    gfx/fblogo.cpp)
+declare -A pred=()
+while read -r k n v; do
+    [[ $k != pred ]] || pred[$n]=$v
+done < "$here/board/values-$board.txt"
+mapfile -t srcrows < "$here/sources.txt"
+declare -A srcnames=() srcrefs=()
+for sr in "${srcrows[@]}"; do
+    read -r ss sf _ <<< "$sr"
+    [[ -n $ss ]] || continue
+    srcnames[$ss]=1
+    [[ $sf != @* ]] || srcrefs[${sf#@}]=1
+done
+for ss in "${!srcnames[@]}"; do
+    case $ss in lib | con_helper | tests | tools | svc_link | svc.* | rec_lib | rec_tests | rec_deny) ;;
+        *) [[ -n ${srcrefs[$ss]:-} ]] ||
+            { echo "build.sh: player/sources.txt set $ss is read by no build step and no @$ss" >&2; exit 1; } ;;
+    esac
+done
+for ss in "${!srcrefs[@]}"; do
+    [[ -n ${srcnames[$ss]:-} ]] || { echo "build.sh: player/sources.txt names @$ss, a set with no rows" >&2; exit 1; }
+done
+srcstack=()
+
+src_pred() {
+    local t a terms=() atoms=() ok
+    IFS='|' read -r -a terms <<< "$1"
+    for t in "${terms[@]}"; do
+        IFS='&' read -r -a atoms <<< "$t"
+        ok=1
+        for a in "${atoms[@]}"; do
+            [[ -n ${pred[${a#!}]:-} ]] ||
+                { echo "build.sh: player/sources.txt names $a, player/board/values-$board.txt has no such pred" >&2; exit 1; }
+            [[ ($a == !* && ${pred[${a#!}]} == 0) || ($a != !* && ${pred[$a]} == 1) ]] || ok=0
+        done
+        ((ok)) && return 0
+    done
+    return 1
+}
+
+src_take() {
+    local r s f p
+    for r in "${srcrows[@]}"; do
+        read -r s f p <<< "$r"
+        [[ $s == "$1" ]] || continue
+        [[ -z $p ]] || src_pred "$p" || continue
+        if [[ $f == @* ]]; then
+            [[ " ${srcstack[*]} " != *" ${f#@} "* ]] ||
+                { echo "build.sh: player/sources.txt set ${f#@} takes itself through @${f#@}" >&2; exit 1; }
+            srcstack+=("$1")
+            src_take "${f#@}"
+            unset 'srcstack[-1]'
+        else
+            [[ " ${took[*]} " != *" $f "* ]] || { echo "build.sh: player/sources.txt puts $f in set $1 twice for $board" >&2; exit 1; }
+            took+=("$f")
+        fi
+    done
+}
+
+src_set() {
+    took=()
+    src_take "$1"
+    ((${#took[@]})) || { echo "build.sh: player/sources.txt has no file in set $1 for $board" >&2; exit 1; }
+}
+
+src_set lib
+lib=("${took[@]}")
+src_set con_helper
+con_helper=("${took[@]}")
+src_set tests
+tests=("${took[@]}")
+src_set tools
+tools=("${took[@]}")
 mapfile -t generic < "$here/generic.txt"
-[[ $board != v1 ]] || lib+=(sys/cpuboost.cpp)
-if [[ $board == a105 ]]; then
-    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/glpan.cpp gfx/glscene.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
-        sys/a105update.cpp ui/gllower.cpp ui/glbackend.cpp ui/recoverypage.cpp ui/recoveryrun.cpp ui/setuppage.cpp)
-    tests+=(tests/drm_test.cpp tests/fakedrm.cpp tests/cpuboost_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
-        tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp tests/glcomp_test.cpp tests/glpan_test.cpp
-        tests/glbind_test.cpp)
-    tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
-        tools/blitbench.cpp tools/galprobe.cpp tools/glesprobe.cpp tools/glcommon.cpp tools/glhelper.cpp gfx/bgal.cpp tools/gl.cpp
-        tools/gltest.cpp tools/glfake.cpp tools/glerr.cpp)
-    if ((lsmode == 0)); then
-        mkdir -p "$out/gen"
-        awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
-            > "$out/gen/a105-stock.inc.tmp"
-        cmp -s "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc" || mv "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc"
-        rm -f "$out/gen/a105-stock.inc.tmp"
-    fi
-fi
-[[ $board == a105 ]] || tests+=(ui/gllower.cpp)
-if [[ $board == pb ]]; then
-    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/wayland.cpp gfx/hostpresent.cpp app/ctl.cpp app/keep.cpp app/hostflow.cpp)
-    tools+=(tools/ctl.cpp)
-    tests+=(tests/drm_test.cpp tests/fakedrm.cpp tests/pbaudio_test.cpp tests/wayland_test.cpp tests/wlfake.cpp tests/hosted_test.cpp)
+if [[ $board == a105 ]] && ((lsmode == 0)); then
+    mkdir -p "$out/gen"
+    awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
+        > "$out/gen/a105-stock.inc.tmp"
+    cmp -s "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc" || mv "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc"
+    rm -f "$out/gen/a105-stock.inc.tmp"
 fi
 pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
     pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general
@@ -608,33 +632,19 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
 [[ $board == a105 ]] && flags+=(-I"$out/gen")
 [[ $board == pb ]] && flags+=(-I"$wl_dir")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
-net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
 fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1
     -DHAVE_STRINGIZE=1 -DHAVE_MEMMOVE=1 -DHAVE_MEMSET=1 -DHAVE_STRDUP=1 -DFRIBIDI_BUILD -DFRIBIDI_LIB_STATIC)
-((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/keystxt.cpp
-    svc/manager.cpp svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp svc/bundle.cpp svc/floor.cpp
-    svc/install.cpp svc/tidal/keys.cpp net/scrob.cpp app/scrobsend.cpp) &&
-    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp
-        tests/svcsig_test.cpp tests/svcsig_fuzz.cpp tests/svcsig_inst.cpp) &&
-    tools+=(tools/svcprobe.cpp tools/svcimage.cpp tools/svcpkg.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp
-        svc/canvastest/manifest.cpp svc/canvastest/write.cpp)
-tidal_src=(svc/tidal/creds.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
-    svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp svc/tidal/manifest.cpp
-    svc/tidal/fmp4.cpp svc/tidal/mp4idx.cpp svc/tidal/adts.cpp svc/tidal/flacseek.cpp svc/tidal/stream.cpp
-    svc/tidal/quality.cpp svc/tidal/art.cpp svc/tidal/report.cpp svc/tidal/lyrics.cpp svc/tidal/vault.cpp
-    svc/tidal/vaultio.cpp svc/tidal/dlindex.cpp svc/tidal/offline.cpp svc/tidal/vaultplay.cpp svc/tidal/download.cpp)
-((net)) && tests+=(tests/tidal_test.cpp tests/tidalstream_test.cpp tests/tidalvault_test.cpp tests/tidaldl_test.cpp
-    tests/scrob_test.cpp tests/scrobsend_test.cpp "${tidal_src[@]}") &&
-    tools+=(svc/tidal/main.cpp)
-svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.cpp)
-svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls.cpp core/jpeg.cpp core/json.cpp core/log.cpp
-    lib/util.cpp)
-declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp"
-    [canvastest]="svc/canvastest/manifest.cpp svc/canvastest/write.cpp"
-    [tidal]="svc/tidal/main.cpp svc/tidal/keys.cpp ${tidal_src[*]} ${svc_net[*]} lib/lrc.cpp")
+src_set svc_link
+svc_link=("${took[@]}")
+declare -A svc_src=()
+for sr in "${srcrows[@]}"; do
+    sr=${sr%% *}
+    [[ $sr == svc.* && -z ${svc_src[${sr#svc.}]+x} ]] || continue
+    src_set "$sr"
+    svc_src[${sr#svc.}]=${took[*]}
+done
 svc_tls=(tidal)
-((net)) || [[ $board == a105 || $board == pb ]] && lib+=(svc/spawn.cpp)
 if ((net)); then
     sflags=("${mflags[@]}")
 else
@@ -1326,15 +1336,12 @@ svc_out() {
     done
 }
 
-rec_lib=(core/clock.cpp core/curves.cpp core/gesture.cpp core/input.cpp core/log.cpp core/scroll.cpp gfx/bidi.cpp
-    gfx/canvas.cpp gfx/compose.cpp gfx/drm.cpp gfx/font.cpp gfx/glclient.cpp gfx/glyph.cpp gfx/present.cpp gfx/shape.cpp
-    gfx/stb.cpp gfx/warp.cpp gfx/wrap.cpp gfx/xform.cpp lib/section.cpp lib/util.cpp svc/spawn.cpp ui/accent.cpp
-    ui/palette.cpp ui/busydots.cpp ui/hud.cpp ui/list.cpp ui/navbar.cpp ui/overlay.cpp ui/pagemove.cpp ui/rows.cpp
-    ui/scrollbar.cpp ui/size.cpp rec/state.cpp rec/run.cpp rec/exec.cpp rec/engine.cpp rec/scan.cpp rec/files.cpp
-    rec/hub.cpp rec/flow.cpp)
-rec_tests=(tests/pbrec_main.cpp tests/pbrec_test.cpp tests/pbrecdrm_test.cpp tests/pbrecpage_test.cpp
-    tests/pbreceng_test.cpp tests/fakedrm.cpp)
-rec_deny=(sys/abdata.cpp sys/boottarget.cpp)
+src_set rec_lib
+rec_lib=("${took[@]}")
+src_set rec_tests
+rec_tests=("${took[@]}")
+src_set rec_deny
+rec_deny=("${took[@]}")
 rec_names=("fd::ab_write(" "fd::bcb_write(" "fd::boot_target(")
 rec_gz_max=1523754
 

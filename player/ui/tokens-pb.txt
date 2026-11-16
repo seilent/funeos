@@ -570,6 +570,7 @@ seekStageMs 710 ms
 seekStepMaxMs 4000 ms
 seekRunInMs 2000 ms
 seekReadoutHold 960 ms
+seekNumberJoin 0.53 ratio
 statusHeight 12 u
 statusTop 10 u
 statusGap 8 u
@@ -1681,4 +1682,3 @@ qpHintBaseLarge 13.44 u
 qpHintStepLarge 12.0 u
 detailTitlePitchLarge 18 u
 detailSubPitchLarge 15.6 u
-seekNumberJoin 0.53 ratio

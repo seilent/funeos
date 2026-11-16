@@ -1,5 +1,7 @@
 v1-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_V1
 v1-facts o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
+v1-values f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_FACTS_VALUES -DFD_BOARD_V1 -DFD_NET=1
+v1-values o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
 v1-host f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@repo/player/audio/tests -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_V1 -DFD_NET=1 -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include
 v1-host o @out/host/obj/jpeg_jaricom.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jaricom.c
 v1-host o @out/host/obj/jpeg_jcomapi.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jcomapi.c
@@ -1925,6 +1927,8 @@ v1-mips-testkey o @out/mips/obj/sig1_sig_sig.cpp.o = -c @repo/player/sig/sig.cpp
 v1-mips-testkey o @out/mips/obj/sig1_tests_sig_test.cpp.o = -c @repo/player/tests/sig_test.cpp
 r1-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_R1
 r1-facts o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
+r1-values f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_FACTS_VALUES -DFD_BOARD_R1 -DFD_NET=1
+r1-values o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
 r1-host f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@repo/player/audio/tests -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_R1 -DFD_NET=1 -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include
 r1-host o @out/host/obj/jpeg_jaricom.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jaricom.c
 r1-host o @out/host/obj/jpeg_jcomapi.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jcomapi.c
@@ -3713,6 +3717,8 @@ r1-mips-testkey o @out/mips/obj/sig1_sig_sig.cpp.o = -c @repo/player/sig/sig.cpp
 r1-mips-testkey o @out/mips/obj/sig1_tests_sig_test.cpp.o = -c @repo/player/tests/sig_test.cpp
 a105-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_A105
 a105-facts o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
+a105-values f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_FACTS_VALUES -DFD_BOARD_A105 -DFD_NET=1
+a105-values o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
 a105-host f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@repo/player/audio/tests -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A105 -DFD_NET=1 -I@out/gen -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include
 a105-host o @out/host/obj/jpeg_jaricom.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jaricom.c
 a105-host o @out/host/obj/jpeg_jcomapi.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jcomapi.c
@@ -5843,6 +5849,8 @@ a105-a64-testkey f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ 
 a105-a64-testkey o @out/a64/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
 pb-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_PB
 pb-facts o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
+pb-values f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_FACTS_VALUES -DFD_BOARD_PB -DFD_NET=0
+pb-values o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
 pb-host f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@repo/player/audio/tests -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_PB -DFD_NET=0 -I@cache/wl/wayland-1.23.1-xdg-1.41-wlr-1106a4a1-pt-1.41-expat-2.9.0 -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include
 pb-host o @out/host/obj/jpeg_jaricom.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jaricom.c
 pb-host o @out/host/obj/jpeg_jcomapi.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jcomapi.c
@@ -7342,6 +7350,8 @@ pb-a64g-testkey o @out/a64g/obj/sig1_sig_sig.cpp.o = -c @repo/player/sig/sig.cpp
 pb-a64g-testkey o @out/a64g/obj/sig1_tests_sig_test.cpp.o = -c @repo/player/tests/sig_test.cpp
 pbrec-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_PBREC
 pbrec-facts o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
+pbrec-values f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_FACTS_VALUES -DFD_BOARD_PBREC -DFD_NET=0
+pbrec-values o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
 pbrec-host f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections -I@cache/inc -DFD_BOARD_PBREC -DFD_NET=0
 pbrec-host o @out/host/obj/fb_*.o gcc -O2 -w -ffunction-sections -fdata-sections -I@cache/src/fribidi-1.0.16/lib -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1 -DHAVE_STRINGIZE=1 -DHAVE_MEMMOVE=1 -DHAVE_MEMSET=1 -DHAVE_STRDUP=1 -DFRIBIDI_BUILD -DFRIBIDI_LIB_STATIC -c @cache/src/fribidi-1.0.16/lib/*.c
 pbrec-host o @out/host/obj/harfbuzz.o g++ -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -c @cache/src/harfbuzz-14.3.0/src/harfbuzz.cc
@@ -7556,6 +7566,8 @@ pbrec-a64-rel f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -st
 pbrec-a64-rel o @out/a64/obj/rec_main.cpp.o = -c @repo/player/rec/main.cpp
 ap80-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch
 ap80-facts o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
+ap80-values f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_FACTS_VALUES -DFD_NET=0
+ap80-values o @tmp/funeos-facts = -c @repo/player/tools/facts.cpp
 ap80-host f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@repo/player/audio/tests -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_NET=0 -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include
 ap80-host o @out/host/obj/jpeg_jaricom.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jaricom.c
 ap80-host o @out/host/obj/jpeg_jcomapi.o gcc -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include -c @cache/src/libjpeg-turbo-2.1.5.1/jcomapi.c

@@ -1,0 +1,24 @@
+arch a64
+macro __ANDROID_API__ -
+macro __GLIBC_MINOR__ -
+macro __GLIBC__ -
+macro __SANITIZE_ADDRESS__ -
+macro __SANITIZE_THREAD__ -
+macro __SIZEOF_DOUBLE__ 8
+macro __SIZEOF_FLOAT__ 4
+macro __SIZEOF_INT128__ 16
+macro __SIZEOF_INT__ 4
+macro __SIZEOF_LONG_DOUBLE__ 16
+macro __SIZEOF_LONG_LONG__ 8
+macro __SIZEOF_LONG__ 8
+macro __SIZEOF_POINTER__ 8
+macro __SIZEOF_PTRDIFF_T__ 8
+macro __SIZEOF_SHORT__ 2
+macro __SIZEOF_SIZE_T__ 8
+macro __SIZEOF_WCHAR_T__ 4
+macro __SIZEOF_WINT_T__ 4
+macro __aarch64__ 1
+macro __cplusplus 201703L
+macro __linux__ 1
+macro __mips__ -
+macro __x86_64__ -

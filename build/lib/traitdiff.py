@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 if len(sys.argv) != 3:
-    sys.exit("usage: traitdiff.py BASE HEAD")
+    sys.exit("usage: traitdiff.py BASE HEAD | --names HEADER")
 repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 decl = re.compile(r"\b(k[A-Z][A-Za-z0-9_]*)\s*(\[[^\]]*\])?\s*(=|\{)")
 
@@ -58,6 +58,10 @@ def headers(rev):
     return {n: traits(git("show", f"{rev}:player/board/{n}")) for n in names if n.endswith(".h")}
 
 
+if sys.argv[1] == "--names":
+    with open(sys.argv[2]) as f:
+        print("\n".join(sorted(traits(f.read()))))
+    sys.exit(0)
 base, head = headers(sys.argv[1]), headers(sys.argv[2])
 for h in sorted(set(base) | set(head)):
     a, b = base.get(h, {}), head.get(h, {})

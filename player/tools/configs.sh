@@ -4,32 +4,50 @@ export LC_ALL=C
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$here/.." && pwd)
-f=$here/board/configs.txt
-check=0
+d=$here/board
+check=0 lists=0
 for a in "$@"; do
     case $a in
         --check) check=1 ;;
-        --lists) ;;
+        --lists) lists=1 ;;
         *) echo "usage: configs.sh [--check] [--lists]" >&2; exit 2 ;;
     esac
 done
 t=$(mktemp -d "${TMPDIR:-/tmp}/configs.XXXXXX")
 trap 'rm -rf "${t:?}"' EXIT
-mapfile -t boards < <(awk '{for (i = 1; i <= NF; i++) if ($i ~ /^name=/) print substr($i, 6)}' "$here/board/boards.txt")
+mapfile -t boards < <(awk '{for (i = 1; i <= NF; i++) if ($i ~ /^name=/) print substr($i, 6)}' "$d/boards.txt")
+for b in "${boards[@]}"; do
+    ((lists == 0)) || break
+    env BOARD="$b" "$here/build.sh" values > "$t/values-$b.txt" ||
+        { echo "configs.sh: player/build.sh values failed for $b" >&2; exit 1; }
+    if ((check == 0)) && ! cmp -s "$t/values-$b.txt" "$d/values-$b.txt" 2> /dev/null; then
+        cp "$t/values-$b.txt" "$d/values-$b.txt"
+        echo "configs.sh: wrote player/board/values-$b.txt"
+    fi
+done
+parts=()
+declare -A seen=() btseen=()
 for b in "${boards[@]}"; do
     env BOARD="$b" "$here/build.sh" lists > "$t/$b" || { echo "configs.sh: player/build.sh lists failed for $b" >&2; exit 1; }
+    parts+=("$b")
+    a=$(awk -v b="name=$b" '{n = 0; a = ""; for (i = 1; i <= NF; i++) {if ($i == b) n = 1; if ($i ~ /^arch=/) a = substr($i, 6)}}
+        n {print a; exit}' "$d/boards.txt")
+    [[ -n ${seen[$a]:-} || $lists == 1 ]] && continue
+    seen[$a]=1
+    env BOARD="$b" "$here/build.sh" arch dev > "$t/arch-$a.txt" ||
+        { echo "configs.sh: player/build.sh arch dev failed for $b" >&2; exit 1; }
 done
-parts=("${boards[@]}")
+((lists)) || env BOARD="${boards[0]}" "$here/build.sh" arch host > "$t/arch-host.txt" ||
+    { echo "configs.sh: player/build.sh arch host failed" >&2; exit 1; }
 for b in "${boards[@]}"; do
     grep -q ' @aout/' "$t/$b" || continue
     env BOARD="$b" "$here/audio/build.sh" lists > "$t/audio-$b" ||
         { echo "configs.sh: player/audio/build.sh lists failed for $b" >&2; exit 1; }
     parts+=("audio-$b")
 done
-declare -A btseen=()
 for b in "${boards[@]}"; do
     a=$(awk -v b="name=$b" '{n = 0; a = ""; for (i = 1; i <= NF; i++) {if ($i == b) n = 1; if ($i ~ /^arch=/) a = substr($i, 6)}}
-        n {print a; exit}' "$here/board/boards.txt")
+        n {print a; exit}' "$d/boards.txt")
     [[ $b != pbrec && -z ${btseen[$a]:-} ]] || continue
     btseen[$a]=1
     env BOARD="$b" "$here/bt/build.sh" lists > "$t/bt-$a" ||
@@ -50,7 +68,7 @@ while read -r f s; do
     [[ -f $repo/$f && -f $repo/$s ]] ||
         { echo "configs.sh: player/board/tools.txt row '$f $s' names a missing file" >&2; bad=1; }
     named[$f]=1
-done < "$here/board/tools.txt"
+done < "$d/tools.txt"
 while read -r f; do
     [[ -z ${named[$f]:-} ]] || continue
     for p in "${pats[@]}"; do
@@ -60,12 +78,26 @@ while read -r f; do
     bad=1
 done < <(cd "$repo" && find player installer \( -name out -o -name 'out-*' -o -name work -o -name __pycache__ \) -prune -o \
     -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) -print | sort)
-((bad == 0)) || exit 1
-f=$here/board/configs.txt
-if ((check)); then
-    cmp -s "$t/configs.txt" "$f" || { echo "configs.sh: player/board/configs.txt differs from the build lists, run player/tools/configs.sh" >&2; exit 1; }
-    echo "configs.sh: player/board/configs.txt holds the build lists, $(wc -l < "$f") lines"
-    exit 0
-fi
-cmp -s "$t/configs.txt" "$f" 2> /dev/null || cp "$t/configs.txt" "$f"
-echo "configs.sh: $f, $(wc -l < "$f") lines"
+for f in configs.txt values-*.txt arch-*.txt; do
+    for g in "$t"/$f; do
+        [[ -f $g ]] || continue
+        g=${g##*/}
+        cmp -s "$t/$g" "$d/$g" 2> /dev/null && continue
+        if ((check)); then
+            echo "configs.sh: player/board/$g differs from what the builds print" >&2
+            bad=1
+        else
+            cp "$t/$g" "$d/$g"
+            echo "configs.sh: wrote player/board/$g"
+        fi
+    done
+done
+for g in "$d"/values-*.txt "$d"/arch-*.txt; do
+    ((lists == 0)) || break
+    [[ -f $t/${g##*/} ]] || { echo "configs.sh: player/board/${g##*/} belongs to no board or compiler" >&2; bad=1; }
+done
+((bad == 0)) || { ((check)) && echo "configs.sh: run player/tools/configs.sh," \
+    "or with --lists when only configs.txt differs" >&2; exit 1; }
+((lists)) && echo "configs.sh: player/board/configs.txt $(wc -l < "$d/configs.txt") lines, lists only" ||
+    echo "configs.sh: player/board/configs.txt $(wc -l < "$d/configs.txt") lines, values for ${#boards[@]} boards," \
+        "${#seen[@]} cross compilers"

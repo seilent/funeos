@@ -31,7 +31,8 @@ if ((lsmode == 2)); then
         [[ $v == FUNEOS_PLAYER_OUT || $v == FUNEOS_CACHE || $v == FUNEOS_BT_OUT ]] || unset "$v"
     done
 fi
-if ((lsmode == 0)); then
+[[ $what != values ]] || { "$repo/build/lib/values.sh" "$board" "${board_flags[@]}"; exit 0; }
+if ((lsmode == 0)) && [[ $what != arch ]]; then
     "$repo/build/lib/facts.sh" "$board"
     "$here/tools/boardifs.sh" "$here"
 fi
@@ -279,6 +280,7 @@ lists_all() {
     [[ $arch != a64g ]] || lsone probe FUNEOS_LISTS_TARGET=probe
     {
         "$repo/build/lib/facts.sh" --lists "$board-facts" "$board"
+        "$repo/build/lib/values.sh" --lists "$board-values" "$board" "${board_flags[@]}"
         cat "$lsdir/host" "$lsdir/asan" "$lsdir/tsan"
         awk 'NR == FNR {seen[$0] = 1; next} !($0 in seen) {$1 = $1 "-con"; print}' "$lsdir/host" "$lsdir/hostcon"
         cat "$lsdir/dev"
@@ -290,10 +292,51 @@ lists_all() {
     lsfold "$lsdir/all"
 }
 
-lists_check() {
+tables_check() {
     cmp -s <("$BASH" "$here/build.sh" lists) <(awk -v b="$board-" 'index($1, b) == 1' "$here/board/configs.txt") ||
         { echo "build.sh: player/board/configs.txt does not hold what build.sh lists for $board," \
             "run player/tools/configs.sh --lists (no compile, any host)" >&2; exit 1; }
+    cmp -s <("$repo/build/lib/values.sh" "$board" "${board_flags[@]}") "$here/board/values-$board.txt" ||
+        { echo "build.sh: player/board/values-$board.txt is not what player/tools/facts.cpp prints," \
+            "run player/tools/configs.sh" >&2; exit 1; }
+    arch_check host
+}
+
+arch_table() {
+    local cxx=g++ cf=() n v names=() ver='^__(GNUC|VERSION)__$|_(MINOR|PATCHLEVEL|VERSION)__$'
+    if [[ $1 == dev ]]; then
+        cxx=$cache/$tc_name/bin/$tc_host-g++ cf=("${tc_cpu[@]}")
+        if [[ $arch == a64g ]]; then
+            sysroot_unpack
+            cf+=(--sysroot="$sysroot")
+        fi
+        echo "arch $arch"
+    else
+        echo "arch host"
+    fi
+    declare -A def=()
+    while read -r n v; do
+        def[$n]=$v
+    done < <(printf '#include <cstdio>\n' | "$cxx" "${cf[@]}" -std=c++17 -dM -E -x c++ - | sed -n 's/^#define \([^ (]*\) \(.*\)$/\1 \2/p')
+    mapfile -t names < <({
+        grep -rhE --exclude-dir=out --exclude-dir='out-*' --include='*.c' --include='*.cpp' --include='*.cc' --include='*.h' \
+            '^[[:space:]]*#[[:space:]]*(el)?if(n?def)?[[:space:]]' "$here" "$repo/installer" | grep -oE '\b__[A-Za-z0-9_]+' |
+            grep -vE '^__has_'
+        printf '%s\n' "${!def[@]}" | grep -E '^__SIZEOF_[A-Z0-9_]+__$'
+    } | sort -u)
+    for n in "${names[@]}"; do
+        v=${def[$n]--}
+        [[ $v == - || ! $n =~ $ver ]] || v=*
+        echo "macro $n $v"
+    done
+}
+
+arch_check() {
+    local f=$here/board/arch-host.txt
+    [[ $1 == host ]] || f=$here/board/arch-$arch.txt
+    cmp -s <(arch_table "$1") "$f" ||
+        { echo "build.sh: player/board/${f##*/} is not what the compiler defines," \
+            "run player/tools/configs.sh" >&2; exit 1; }
 }
 
 if ((lsmode == 0)); then
@@ -641,6 +684,11 @@ audio() {
 . "$here/objects.sh"
 tc_vars "$arch"
 [[ $what != lists ]] || { lists_all; exit 0; }
+if [[ $what == arch ]]; then
+    [[ ${2:-host} == host ]] || toolchain
+    arch_table "${2:-host}"
+    exit 0
+fi
 
 binary() {
     local b=$1
@@ -1168,7 +1216,10 @@ probe() {
 }
 
 build_dev() {
-    ((lsmode)) || toolchain
+    if ((lsmode == 0)); then
+        toolchain
+        arch_check dev
+    fi
     local bin=$cache/$tc_name/bin d=$out/$arch
     audio "$arch"
     if [[ $arch == a64g ]]; then
@@ -1405,7 +1456,10 @@ rec_guards() {
 }
 
 rec_dev() {
-    ((lsmode)) || toolchain
+    if ((lsmode == 0)); then
+        toolchain
+        arch_check dev
+    fi
     local bin=$cache/$tc_name/bin d=$out/$arch f=$out/$arch/funeos-pbrec size gz
     rec_compile "$bin/$tc_host-g++" "$d" "-Wl,-Map,$d/funeos-pbrec.map" dev "${tc_cpu[@]}" -static -DFD_ALSA \
         -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache
@@ -1795,7 +1849,7 @@ if ((lsmode)); then
     exit 0
 fi
 case $what in
-    host | dev | "$arch" | all) lists_check ;;
+    host | dev | "$arch" | all) tables_check ;;
 esac
 if [[ $board == pbrec ]]; then
     guard
@@ -1808,6 +1862,7 @@ if [[ $board == pbrec ]]; then
                 (rec_host)
             else
                 toolchain
+                arch_check dev
                 (rec_dev) &
                 dev_pid=$!
                 (rec_host)
@@ -1857,6 +1912,7 @@ case $what in
     all)
         deps
         toolchain
+        arch_check dev
         audio all
         audio_built=1
         fixtures

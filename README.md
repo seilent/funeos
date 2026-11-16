@@ -334,6 +334,8 @@ The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 i
 screenshots to `player/out/v1/shots/`. `player/dev/device-test.sh` runs the MIPS tests on the device over ADB.
 `FUNEOS_ASAN=1 player/build.sh` builds the host tests with ASan and UBSan in `player/out/v1/asan/` and runs them.
 `build/v1/fw.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt` and checks it against stock.
+The builds fail when `player/board/configs.txt` or the values and compiler tables there no longer match the build
+lists; `player/tools/configs.sh` rewrites them (`--lists` for `configs.txt` alone, no compiler run).
 
 The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a
 podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/v1/fw.sh`

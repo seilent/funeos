@@ -5,6 +5,24 @@
 
 #include "../board/board.h"
 
+#ifdef FD_FACTS_VALUES
+#include <array>
+#include <type_traits>
+
+#include "../ui/backend.h"
+#include "../ui/tokens.h"
+
+namespace fd::board {
+namespace absent {
+struct None {
+};
+constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{}, kGlId{}, kGpuCounts{},
+    kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{}, kSetupDisk{};
+}
+using namespace absent;
+}
+#endif
+
 using namespace fd;
 
 namespace {
@@ -97,10 +115,260 @@ template <size_t N> void list(const char* key, const char* const (&v)[N])
     text(key, s.c_str());
 }
 
+#ifdef FD_FACTS_VALUES
+#define FD_STR2(x) #x
+#define FD_STR(x) FD_STR2(x)
+#define FD_TRAIT(n) trait(#n, board::n);
+
+const char* name(board::VolumeLaw v)
+{
+    switch (v) {
+    case board::VolumeLaw::Attenuation:
+        return "Attenuation";
+    case board::VolumeLaw::Index:
+        return "Index";
+    }
+    return nullptr;
 }
 
-int main(int argc, char**)
+const char* name(board::KeyMap v)
 {
+    switch (v) {
+    case board::KeyMap::Nav:
+        return "Nav";
+    case board::KeyMap::Icons:
+        return "Icons";
+    }
+    return nullptr;
+}
+
+const char* name(board::Display v)
+{
+    switch (v) {
+    case board::Display::Fbdev:
+        return "Fbdev";
+    case board::Display::Drm:
+        return "Drm";
+    case board::Display::Wayland:
+        return "Wayland";
+    }
+    return nullptr;
+}
+
+const char* name(board::BackendKind v)
+{
+    switch (v) {
+    case board::BackendKind::Cpu:
+        return "Cpu";
+    case board::BackendKind::Gl:
+        return "Gl";
+    }
+    return nullptr;
+}
+
+const char* name(board::GateMode v)
+{
+    switch (v) {
+    case board::GateMode::Total:
+        return "Total";
+    case board::GateMode::Net:
+        return "Net";
+    }
+    return nullptr;
+}
+
+std::string fmt(const char* v)
+{
+    std::string s = "\"";
+    for (const char* p = v; *p; p++) {
+        if (*p == '"' || *p == '\\')
+            s += '\\';
+        if (*p == '\n')
+            fail("a value", "holds a newline");
+        s += *p;
+    }
+    return s + "\"";
+}
+
+std::string fmt(bool v)
+{
+    return v ? "1" : "0";
+}
+
+template <class T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>, int> = 0> std::string fmt(T v)
+{
+    if constexpr (std::is_signed_v<T>)
+        return std::to_string(static_cast<long long>(v));
+    else
+        return std::to_string(static_cast<unsigned long long>(v));
+}
+
+std::string fmt(double v)
+{
+    char b[32];
+    snprintf(b, sizeof b, "%.10g", v);
+    return b;
+}
+
+template <class T, std::enable_if_t<std::is_enum_v<T>, int> = 0> std::string fmt(T v)
+{
+    const char* n = name(v);
+    if (!n)
+        fail("an enum value", "has no name");
+    return n;
+}
+
+std::string fmt(const board::CodecTable& v)
+{
+    return "{" + fmt(v.file) + "," + fmt(v.port) + "," + fmt(v.bytes) + "}";
+}
+
+std::string fmt(const board::LedPwm& v)
+{
+    return "{" + fmt(v.red) + "," + fmt(v.blue) + "," + fmt(v.breathe) + "}";
+}
+
+std::string fmt(const board::LedPick& v)
+{
+    return "{" + fmt(v.key) + "," + fmt(v.word) + "," + fmt(v.id) + "}";
+}
+
+template <class T> std::string list(const T* v, size_t n)
+{
+    std::string s = "{";
+    for (size_t i = 0; i < n; i++)
+        s += (i ? "," : "") + fmt(v[i]);
+    return s + "}";
+}
+
+template <class T, size_t N> std::string fmt(const T (&v)[N])
+{
+    return list(v, N);
+}
+
+template <class T, size_t N> std::string fmt(const std::array<T, N>& v)
+{
+    return list(v.data(), N);
+}
+
+std::string fmt(const board::EqCost& v)
+{
+    return "{band=" + fmt(v.band) + ",pcm=" + fmt(v.pcm) + ",dsd=" + fmt(v.dsd) + ",out=" + fmt(v.out) + ",pipe=" +
+           fmt(v.pipe) + ",ldac=" + fmt(v.ldac) + ",budget=" + fmt(v.budget) + "}";
+}
+
+std::string fmt(const board::MemBudget& v)
+{
+    return "{gate=" + fmt(v.gate) + ",gate_total_kb=" + fmt(v.gate_total_kb) + ",gate_net_kb=" + fmt(v.gate_net_kb) +
+           ",ledger=" + fmt(v.ledger) + ",tiles=" + fmt(v.tiles) + ",glyphs=" + fmt(v.glyphs) + ",glyphs_scaled=" +
+           fmt(v.glyphs_scaled) + ",search=" + fmt(v.search) + ",search_bytes=" + fmt(v.search_bytes) + ",read_ahead=" +
+           fmt(v.read_ahead) + ",read_chunk=" + fmt(v.read_chunk) + ",prefetch=" + fmt(v.prefetch) + ",art_source=" +
+           fmt(v.art_source) + ",bt_art_source=" + fmt(v.bt_art_source) + ",ram_kb=" + fmt(v.ram_kb) + "}";
+}
+
+template <class T> void trait(const char* key, const T& v)
+{
+    if constexpr (!std::is_same_v<T, board::absent::None>)
+        printf("trait %s %s\n", key, fmt(v).c_str());
+}
+
+void macro(const char* key, const char* v)
+{
+    printf("macro %s %s\n", key, strcmp(key, v) ? v : "-");
+}
+
+template <class T> std::string type_name()
+{
+    std::string s = __PRETTY_FUNCTION__;
+    size_t a = s.find("T = ");
+    if (a == std::string::npos)
+        fail("type_name", "finds no T in __PRETTY_FUNCTION__");
+    a += 4;
+    return s.substr(a, s.find_first_of(";]", a) - a);
+}
+
+void pred(const char* key, bool v)
+{
+    printf("pred %s %d\n", key, v ? 1 : 0);
+}
+
+int values()
+{
+    printf("board %s\n", board::kName);
+    FD_TRAIT(kName) FD_TRAIT(kSvcBoard) FD_TRAIT(kScreenW) FD_TRAIT(kScreenH) FD_TRAIT(kBackdropW) FD_TRAIT(kBackdropH)
+    FD_TRAIT(kFbBpp) FD_TRAIT(kFbRed) FD_TRAIT(kFbGreen) FD_TRAIT(kFbBlue) FD_TRAIT(kFbRotated) FD_TRAIT(kFbFlip)
+    FD_TRAIT(kFbTe) FD_TRAIT(kDisplay) FD_TRAIT(kOutputW) FD_TRAIT(kOutputH) FD_TRAIT(kHosted) FD_TRAIT(kInputTouch)
+    FD_TRAIT(kInputKeys) FD_TRAIT(kInputKeyDevs) FD_TRAIT(kInputAdcKeys) FD_TRAIT(kInputRing) FD_TRAIT(kInputRemote)
+    FD_TRAIT(kJackSwitch) FD_TRAIT(kRemoteSw) FD_TRAIT(kRemoteOurs) FD_TRAIT(kInputPad) FD_TRAIT(kPadBus)
+    FD_TRAIT(kPadVendor) FD_TRAIT(kPadProduct) FD_TRAIT(kPadPhys) FD_TRAIT(kPadLink) FD_TRAIT(kJackKind)
+    FD_TRAIT(kJackExtcon) FD_TRAIT(kJackWakeCount) FD_TRAIT(kHoldSwitch) FD_TRAIT(kTouchAbsinfo) FD_TRAIT(kTouchRawW)
+    FD_TRAIT(kTouchRawH) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kKeyPrev) FD_TRAIT(kKeyPlay)
+    FD_TRAIT(kKeyNext) FD_TRAIT(kKeyPower) FD_TRAIT(kKeyVolUp) FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap)
+    FD_TRAIT(kPrevNextVol) FD_TRAIT(kCwLouder) FD_TRAIT(kAdcHoldMs) FD_TRAIT(kPcmCard) FD_TRAIT(kPcmDevice)
+    FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
+    FD_TRAIT(kCtlMute) FD_TRAIT(kCodecSzcParam) FD_TRAIT(kCodecPcmMuteMs) FD_TRAIT(kCodecRampMuteMs)
+    FD_TRAIT(kCodecDsdMuteMs) FD_TRAIT(kCtlPort) FD_TRAIT(kCodecTables) FD_TRAIT(kCtlFilter) FD_TRAIT(kCtlDop)
+    FD_TRAIT(kCtlDre) FD_TRAIT(kCtlNos) FD_TRAIT(kNosFilter) FD_TRAIT(kOpenCodecCtl) FD_TRAIT(kHasDre)
+    FD_TRAIT(kCtlFullScale) FD_TRAIT(kHasFullScale) FD_TRAIT(kCtlRouteKept) FD_TRAIT(kGainDefault)
+    FD_TRAIT(kPanNearMove) FD_TRAIT(kScrollNearMove) FD_TRAIT(kMipPan) FD_TRAIT(kWarpPrefetch) FD_TRAIT(kNpStartMs)
+    FD_TRAIT(kBackend) FD_TRAIT(kGlyphsAhead) FD_TRAIT(kFontCopyLock) FD_TRAIT(kCpuBoost) FD_TRAIT(kBoostMovesOnly)
+    FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
+    FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kHasSize)
+    FD_TRAIT(kKeptSheet) FD_TRAIT(kBootLogo) FD_TRAIT(kHasWifi) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kSleep)
+    FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
+    FD_TRAIT(kMixerStrict) FD_TRAIT(kMixerReadback) FD_TRAIT(kMuteByVolume) FD_TRAIT(kVolumeLaw)
+    FD_TRAIT(kVolumeIndexDb2) FD_TRAIT(kVolumeCurve) FD_TRAIT(kVolumeFloorDb2) FD_TRAIT(kEqCost) FD_TRAIT(kPcmCleared)
+    FD_TRAIT(kUsbCleared) FD_TRAIT(kUsbDac) FD_TRAIT(kOutputPortPcm) FD_TRAIT(kOutputPortDop) FD_TRAIT(kOutputPortOff)
+    FD_TRAIT(kPcmNeedsJack) FD_TRAIT(kRunAheadMs) FD_TRAIT(kJackDetectMs) FD_TRAIT(kLpaSleep) FD_TRAIT(kBtRidesSleep)
+    FD_TRAIT(kBtUart) FD_TRAIT(kWakeIrqRtc) FD_TRAIT(kWakeIrqBt) FD_TRAIT(kSleepWithRoute) FD_TRAIT(kLpaBufferMs)
+    FD_TRAIT(kLpaPeriodMs) FD_TRAIT(kLpaWakeMarginMs) FD_TRAIT(kLpaNoStepMs) FD_TRAIT(kDop) FD_TRAIT(kDopMaxRate)
+    FD_TRAIT(kStartPace) FD_TRAIT(kStartPostpone) FD_TRAIT(kStartCostPct) FD_TRAIT(kFilters) FD_TRAIT(kBacklight)
+    FD_TRAIT(kBacklightMax) FD_TRAIT(kBacklightTop) FD_TRAIT(kLed) FD_TRAIT(kLedKind) FD_TRAIT(kLedRed)
+    FD_TRAIT(kLedBlue) FD_TRAIT(kLedLampLevels) FD_TRAIT(kLedPwm) FD_TRAIT(kLedPicks) FD_TRAIT(kLedDefaults)
+    FD_TRAIT(kBatterySupply) FD_TRAIT(kAcOnline) FD_TRAIT(kUsbOnline) FD_TRAIT(kAxpReg) FD_TRAIT(kAxpVoltage)
+    FD_TRAIT(kChargeCurrent) FD_TRAIT(kChargeNormal) FD_TRAIT(kCardPresent) FD_TRAIT(kCardHost) FD_TRAIT(kGadget)
+    FD_TRAIT(kGadgetPath) FD_TRAIT(kGadgetLun) FD_TRAIT(kGadgetInquiry) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
+    FD_TRAIT(kMem) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb) FD_TRAIT(kAheadMarginKb)
+    FD_TRAIT(kArtAskedFirst) FD_TRAIT(kArtPreload) FD_TRAIT(kSaverGroundCut) FD_TRAIT(kBackdropRows) FD_TRAIT(kMixBands)
+    FD_TRAIT(kSaverPhases) FD_TRAIT(kBtCleared) FD_TRAIT(kReceiverPeriod) FD_TRAIT(kReceiverPeriods)
+    FD_TRAIT(kPcmRateMin) FD_TRAIT(kPcmRateMax) FD_TRAIT(kInternalCardId) FD_TRAIT(kCompanionCleared)
+    FD_TRAIT(kPhoneRingKb) FD_TRAIT(kStreamPoolChunks) FD_TRAIT(kStreamMoovKb) FD_TRAIT(kPhoneNextChunks)
+    FD_TRAIT(kPhoneWav) FD_TRAIT(kExfatReadOnly) FD_TRAIT(kExfatTreePass) FD_TRAIT(kExfatUtf8Charset) FD_TRAIT(kMount)
+    FD_TRAIT(kMountRoot) FD_TRAIT(kVfatData) FD_TRAIT(kCardGroup) FD_TRAIT(kCardMask) FD_TRAIT(kMtp) FD_TRAIT(kMtpId)
+    FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kUpdateKind)
+    FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
+    FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId) FD_TRAIT(kColumnW)
+    FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys)
+    macro("FD_DRM", FD_STR(FD_DRM));
+    macro("FD_GL", FD_STR(FD_GL));
+    macro("FD_NET", FD_STR(FD_NET));
+    macro("FD_PIX16", FD_STR(FD_PIX16));
+    macro("FD_PREFETCH", FD_STR(FD_PREFETCH));
+    macro("FD_ROT", FD_STR(FD_ROT));
+    printf("type Pix %zu\n", sizeof(Pix));
+    printf("type Presenter %s\n", type_name<Presenter>().c_str());
+    printf("type Backend %s\n", type_name<Backend>().c_str());
+    for (const tok::Token& t : tok::kTokens)
+        if (!strcmp(t.name, "u") || !strcmp(t.name, "size.largeScale"))
+            printf("tok %s %s\n", t.name, t.value);
+    pred("ab", board::kUpdateKind == board::UpdateKind::A105Ab);
+    pred("cpuboost", board::kCpuBoost);
+    pred("drm_presenter", board::kDisplay != board::Display::Fbdev);
+    pred("gl", board::kBackend == board::BackendKind::Gl);
+    pred("hosted", board::kHosted);
+    pred("net", !strcmp(FD_STR(FD_NET), "1"));
+    return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
+}
+#endif
+
+}
+
+int main(int argc, [[maybe_unused]] char** argv)
+{
+#ifdef FD_FACTS_VALUES
+    if (argc == 2 && !strcmp(argv[1], "values"))
+        return values();
+#endif
     if (argc != 1) {
         fprintf(stderr, "usage: funeos-facts\n");
         return 2;

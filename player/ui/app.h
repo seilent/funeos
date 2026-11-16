@@ -83,7 +83,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web, Books };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
@@ -783,6 +783,7 @@ public:
 #endif
         hub_.invalidate();
         search_hub_.invalidate();
+        books_hub_.invalidate();
         np_.invalidate("art_ready");
         artist_.invalidate();
         album_.invalidate();
@@ -1035,6 +1036,7 @@ public:
     int64_t warm_step_ns() const { return warm_step_ns_; }
     Hub& hub() { return hub_; }
     Hub& search_hub() { return search_hub_; }
+    Hub& books_hub() { return books_hub_; }
     const std::string& search_query() const { return search_query_; }
     void shot_query(const std::string& q) { search_query_ = q; }
     std::shared_ptr<const SearchIndex> search_index() const { return search_index_; }
@@ -1289,6 +1291,7 @@ public:
     {
         bool was = hub_.scanning();
         hub_.set_scan(scanning, found);
+        books_hub_.set_scan(scanning, found);
         if (scanning != was || hub_.scan_stale(now_))
             turn_bump(TurnSite::Scan);
         if (scanning && !was)
@@ -1540,7 +1543,7 @@ public:
     bool shot_scratch_bound()
     {
         Surface s = layer_[0].surface();
-        return hub_.scratch_on(s) && search_hub_.scratch_on(s);
+        return hub_.scratch_on(s) && search_hub_.scratch_on(s) && books_hub_.scratch_on(s);
     }
     uint32_t shot_gpu_ver(uint16_t layer) const
     {
@@ -2014,6 +2017,8 @@ private:
     void home_show(int item);
     void home_focus_after_scroll(int64_t now);
     void stream_tick(int64_t now);
+    void books_tick(int64_t now);
+    void home_item(const char* name, const char* sub, bool on, int64_t now, const char* by);
     void apps_tick(int64_t now);
     bool apps_waiting() const;
     bool apps_free() const;
@@ -2090,9 +2095,12 @@ private:
     void settle_phase();
     void hub_select(int64_t now);
     void hub_ring(int64_t now);
-    Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : hub_; }
-    const Hub& hub_at(PageId id) const { return id == PageId::Search ? search_hub_ : hub_; }
-    static bool hub_page(PageId id) { return id == PageId::Hub || id == PageId::Search; }
+    Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : id == PageId::Books ? books_hub_ : hub_; }
+    const Hub& hub_at(PageId id) const
+    {
+        return id == PageId::Search ? search_hub_ : id == PageId::Books ? books_hub_ : hub_;
+    }
+    static bool hub_page(PageId id) { return id == PageId::Hub || id == PageId::Search || id == PageId::Books; }
     void search_keyboard(int64_t now);
     void run_search(int64_t now);
     void search_tick(int64_t now);
@@ -2841,6 +2849,7 @@ private:
         return id == PageId::Album || id == PageId::SvcAlbum || id == PageId::AlbumCol;
     }
     const char* header_word(PageId id);
+    const char* album_word(PageId id) const;
     TextStyle header_style(PageId id) const;
     fx header_alpha(PageId id) const;
     void header_rest(PageId id, fx& x, fx& y);
@@ -3539,6 +3548,7 @@ private:
         bool hub = false;
         int pivot = -1;
         bool arm = false;
+        PageId page = PageId::Hub;
     };
     struct TextHold {
         bool on = false;
@@ -3591,6 +3601,7 @@ private:
         switch (id) {
         case PageId::Hub:
         case PageId::Search:
+        case PageId::Books:
             f(hub_at(id));
             return true;
         case PageId::Artist:
@@ -3774,6 +3785,7 @@ private:
     TileCache& tiles_;
     Hub hub_;
     Hub search_hub_;
+    Hub books_hub_;
     std::shared_ptr<const SearchIndex> search_index_, pending_search_;
     mutable SearchWorker search_worker_;
     mutable std::vector<std::pair<std::string, std::shared_ptr<const SearchHits>>> search_cache_;
@@ -3858,7 +3870,7 @@ private:
     PressSlots home_items_;
     Scroll home_scroll_{ScrollKind::List, ScrollEdge::Lead};
     Velocity home_vel_;
-    bool home_drag_ = false, stream_ = false, started_ = false;
+    bool home_drag_ = false, stream_ = false, books_item_ = false, started_ = false;
     pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
     int64_t touch_at_ = -1;
@@ -5085,7 +5097,7 @@ private:
     bool replacing_ = false;
     StreamSend* stream_send_ = nullptr;
     StreamModel stream_m_;
-    std::string stream_sub_, stream_target_;
+    std::string stream_sub_, stream_target_, books_sub_;
     StreamKeys keys_on_;
     std::string keys_done_;
     int64_t keys_at_ = -1;

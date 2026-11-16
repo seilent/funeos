@@ -9263,14 +9263,14 @@ void App::vol_behind(int64_t now)
     if (move_.live())
         return;
     int64_t sec = np_sec();
-    bool due = np_.redraw_due(now) || np_.key_seek_due() || sec != behind_sec_;
+    bool due = np_.redraw_due(now) || sec != behind_sec_, stepped = np_.key_seek_due();
     if (np_.in_motion(now)) {
         if (behind_ > 0)
             behind_ = 0;
         behind_again_ = false;
         return;
     }
-    if (behind_ < 0 && !due)
+    if (behind_ < 0 && !due && !stepped)
         return;
     behind_sec_ = sec;
     if (behind_ < 0 && !np_.stale(now)) {
@@ -9286,6 +9286,8 @@ void App::vol_behind(int64_t now)
             return;
         }
     }
+    if (behind_ < 0 && !due)
+        return;
     if (behind_ < 0)
         behind_ = 0;
     else if (due && behind_ > 0)

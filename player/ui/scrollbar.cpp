@@ -46,6 +46,13 @@ void ThumbFade::release(int64_t now)
     }
 }
 
+void ThumbFade::restore(const ThumbFade& kept)
+{
+    in_ = kept.in_;
+    seen_ = kept.seen_;
+    held_ = kept.held_;
+}
+
 int64_t ThumbFade::hold_end() const { return seen_ + kHold; }
 
 fx ThumbFade::at(int64_t now) const

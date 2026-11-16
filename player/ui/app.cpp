@@ -29314,6 +29314,10 @@ void App::move_slice(int64_t at, bool all)
 #endif
     int64_t sa = prof::mono_ns();
     int srows = 0;
+    ThumbFade* fade = page_fade(m.to);
+    ThumbFade kept = fade ? *fade : ThumbFade{};
+    if (fade)
+        fade->show(move_.swap_at());
     do {
         int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + 1) / n;
         move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image, m.glyphs);
@@ -29321,6 +29325,8 @@ void App::move_slice(int64_t at, bool all)
         move_slices_++;
         m.slice++;
     } while (all && m.slice < n);
+    if (fade)
+        fade->restore(kept);
     if (press_row_ns_ <= 0 && srows > 0)
         press_row_ns_ = (prof::mono_ns() - sa) / srows;
 #ifdef FD_BOARD_A105

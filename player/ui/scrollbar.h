@@ -28,6 +28,7 @@ public:
     void track(bool on, bool moving, int64_t now);
     fx at(int64_t now) const;
     void release(int64_t now);
+    void restore(const ThumbFade& kept);
     bool fading(int64_t now) const;
     int64_t wake_at(int64_t now) const;
 

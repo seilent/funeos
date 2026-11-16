@@ -21181,7 +21181,7 @@ void App::open_now_playing(int64_t now)
             break;
         }
         warm = np_page_on_ && key && (rest || lone) && thumb_key(top()) == np_page_thumb_ && ul.painted && !ul.over &&
-               ul.stamp == np_page_fit() && ul.rows >= ul.t.h;
+               ul.stamp == np_page_fit() && ul.rows >= ul.t.h && np_under_owed_.empty();
         Rect fband;
         if (warm && page_focus(top()) != np_page_focus_) {
             Buffer fresh(kPortraitW, kPortraitH);
@@ -25499,7 +25499,14 @@ bool App::np_page_lag() const
     App& a = *const_cast<App*>(this);
     PrepStamp s = a.np_page_key(top());
     const GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
-    return !np_page_on_ || !(np_page_stamp_ == s) || !l.painted || l.stamp != np_page_fit() || l.rows < l.t.h;
+    return !np_page_on_ || !(np_page_stamp_ == s) || np_page_thumb_due() || !np_under_owed_.empty() || !l.painted ||
+           l.stamp != np_page_fit() || l.rows < l.t.h;
+}
+
+bool App::np_page_thumb_due() const
+{
+    const ThumbFade* fade = page_fade(top());
+    return np_page_on_ && np_page_thumb_ != thumb_key(top()) && !(fade && fade->fading(now_));
 }
 
 uint32_t App::np_page_fit() const { return under_gen_ << 4 | 3u << 1 | 1u; }
@@ -25571,8 +25578,28 @@ void App::np_page_step(Presenter&)
         return;
     PrepStamp s = np_page_key(top());
     GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
-    bool same = np_page_on_ && np_page_stamp_ == s;
+    bool held = np_page_on_ && np_page_stamp_ == s && l.painted && l.stamp == np_page_fit() && l.rows >= l.t.h;
+    if (held && np_page_thumb_due()) {
+        int64_t r0 = prof::mono_ns();
+        Buffer fresh(kPortraitW, kPortraitH);
+        render_snapshot(fresh.surface(), now_, false, false, false);
+        fonts_.begin_frame(kGlyphCap);
+        Surface was = np_page_.surface(), now = fresh.surface();
+        np_diff(now, nullptr, was, nullptr, 0, kScreen, np_under_owed_);
+        for (int y = 0; y < kPortraitH; y++)
+            std::copy(now.row(y), now.row(y) + kPortraitW, was.row(y));
+        np_rest_step("thumb", prof::mono_ns() - r0, (int64_t)np_under_owed_.size());
+        np_page_renders_++;
+        np_page_thumb_ = thumb_key(top());
+    }
+    if (held && !np_under_owed_.empty()) {
+        int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
+        gpu_put_rects(gl::Under, l, np_under_owed_, budget, true);
+        return;
+    }
+    bool same = np_page_on_ && np_page_stamp_ == s && !np_page_thumb_due();
     if (!same || l.stamp != np_page_fit()) {
+        np_under_owed_.clear();
         if (!same) {
             int64_t r0 = prof::mono_ns();
             render_snapshot(np_page_.surface(), now_, false, false, false);

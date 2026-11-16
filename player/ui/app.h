@@ -1302,8 +1302,8 @@ public:
     bool shot_np_page_held()
     {
         const GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
-        return np_page_on_ && !stack_.empty() && np_page_stamp_ == np_page_key(top()) && l.painted &&
-               l.stamp == np_page_fit() && l.rows >= l.t.h;
+        return np_page_on_ && !stack_.empty() && np_page_stamp_ == np_page_key(top()) && !np_page_thumb_due() &&
+               np_under_owed_.empty() && l.painted && l.stamp == np_page_fit() && l.rows >= l.t.h;
     }
     uint32_t shot_prep_rev(PageId id) { return prep_stamp(id).rev; }
     bool shot_np_key_playing(PageId id) { return np_page_key(id).warm.playing; }
@@ -2915,6 +2915,7 @@ private:
     void np_home_step(Presenter& p);
     bool np_page_ready() const;
     bool np_page_lag() const;
+    bool np_page_thumb_due() const;
     void np_page_step(Presenter& p);
     bool move_retained(const Op& o, RetainedOps& out);
     bool move_home_ops(RetainedOps& out);
@@ -4093,6 +4094,7 @@ private:
     mutable uint32_t hud_used_[4] = {};
     uint64_t shot_hud_seq_ = 0;
     LayerBuf leave_twin_, np_page_;
+    std::vector<Rect> np_under_owed_;
     PrepStamp np_page_stamp_, np_rest_key_;
     bool np_page_on_ = false, np_page_warm_ = false, np_rest_on_ = false;
     int np_page_focus_ = -1, np_page_thumb_ = -1, np_rest_skip_ = -2;

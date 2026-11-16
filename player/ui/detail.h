@@ -500,6 +500,8 @@ public:
     const ListView& pane() const override { return list_; }
     uint32_t album() const { return album_; }
     uint64_t key() const { return key_; }
+    bool book() const { return book_; }
+    const char* word() const { return book_ ? "books" : "albums"; }
     void move_key(const AlbumMoves& moves)
     {
         for (const auto& m : moves)
@@ -605,7 +607,7 @@ private:
 
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
-    bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false, head_sheet_ = false;
+    bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false, head_sheet_ = false, book_ = false;
     bool art_touch_ = false;
     uint64_t key_ = 0;
     TrackRows rows_;
@@ -671,8 +673,9 @@ Rect back_ring_clip(const BackRing& r);
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
-bool draw_album_header(Canvas& c, Fonts& f, fx right = tok::canvasW);
-bool album_header_hit(Fonts& f, fx x, fx y, fx right = tok::canvasW);
+bool lib_book(const Snapshot* s, uint32_t album);
+bool draw_album_header(Canvas& c, Fonts& f, const char* word = "albums", fx right = tok::canvasW);
+bool album_header_hit(Fonts& f, fx x, fx y, const char* word = "albums", fx right = tok::canvasW);
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
                        std::vector<Rect>& r, std::vector<Part>& p);
 void detail_leave_bands(int rows, const ListView& list, int press_ring, bool press_row, std::vector<Rect>& r,

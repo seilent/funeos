@@ -161,21 +161,26 @@ void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r)
 
 bool back_ring_hit(fx x, fx y, const BackRing& r) { return to_std(x) < r.x + r.size && to_std(y) < r.y + r.size; }
 
-bool draw_album_header(Canvas& c, Fonts& f, fx right)
+bool lib_book(const Snapshot* s, uint32_t album)
+{
+    return books_on() && s && album < s->albums() && s->book_album(album);
+}
+
+bool draw_album_header(Canvas& c, Fonts& f, const char* word, fx right)
 {
     int band = std_px(tok::pivotTop);
     if (c.clip().y0 >= band)
         return true;
-    return draw_clipped(c, f, role::albumHeader.std_style(), "albums", std64(tok::page_albumHeaderX),
+    return draw_clipped(c, f, role::albumHeader.std_style(), word, std64(tok::page_albumHeaderX),
                         std_px(tok::page_headerBaseline), alpha256(role::albumHeader.alpha),
                         {0, 0, std::min(kPortraitW, std_px(right)), band}, {}, tok::color_pageHeader);
 }
 
-bool album_header_hit(Fonts& f, fx x, fx y, fx right)
+bool album_header_hit(Fonts& f, fx x, fx y, const char* word, fx right)
 {
     int64_t x64 = (int64_t)to_px(x) >> 10;
     int hx = std64(tok::page_albumHeaderX);
-    int end = std::min(hx + f.width64(role::albumHeader.std_style(), "albums"), std64(right));
+    int end = std::min(hx + f.width64(role::albumHeader.std_style(), word), std64(right));
     return y < kept_u(tok::headerBand) && x64 >= hx && x64 < end;
 }
 
@@ -1109,6 +1114,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 void AlbumPage::load(uint32_t album)
 {
     album_ = album;
+    book_ = lib_book(snap_.get(), album);
     rows_.s = snap_;
     rows_.mode = TrackRows::Mode::Album;
     rows_.tracks.clear();
@@ -1279,7 +1285,7 @@ void AlbumPage::draw_art(Canvas& c)
     c.set_clip(keep);
 }
 
-bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, kAlbum.header_right); }
+bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, word(), kAlbum.header_right); }
 
 bool AlbumPage::art_hit(fx x, fx y) const
 {
@@ -1666,7 +1672,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
 {
     {
         prof::Scope ps(prof::AlbHeader);
-        if (!bare_ && !draw_album_header(c, fonts_))
+        if (!bare_ && !draw_album_header(c, fonts_, word()))
             retry_ = true;
     }
     draw_header(c);

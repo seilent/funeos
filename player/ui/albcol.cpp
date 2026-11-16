@@ -96,6 +96,7 @@ void AlbumColPage::open(std::shared_ptr<const Snapshot> s, const Hub* hub, int s
 {
     snap_ = std::move(s);
     rows_.hub = hub;
+    books_ = hub && hub->set() == HubSet::Books;
     touch_down_ = touch_list_ = false;
     list_.reset_model(&rows_, now, 0);
     list_.set_focus(0, 0, now, false);
@@ -166,6 +167,7 @@ void AlbumColPage::release(int64_t now)
 {
     snap_.reset();
     rows_.hub = nullptr;
+    books_ = false;
     top_key_ = 0;
     top_section_ = -1;
     list_.reset_model(&rows_, now, 0);
@@ -317,7 +319,7 @@ void AlbumColPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bo
     retry_ = false;
     c.set_clip(kScreen);
     c.ground(kScreen, flat_ground(c, ui_scheme()));
-    if (!bare && !draw_album_header(c, fonts_))
+    if (!bare && !draw_album_header(c, fonts_, word()))
         retry_ = true;
     c.set_clip(content_rect());
     draw_content(c, now, hide_focus, covered);

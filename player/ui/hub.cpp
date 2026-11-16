@@ -30,6 +30,7 @@ constexpr int kBandRank = 1 << 20;
 
 const char* kPivotNames[kPivots] = {"albums", "artists", "playlists", "songs", "genres", "folders"};
 const char* kSearchNames[kSearchPivots] = {"artists", "albums", "songs"};
+const char* kBookNames[kBookPivots] = {"books"};
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
@@ -272,13 +273,15 @@ private:
 
 class AlbumModel : public SectionModel {
 public:
-    AlbumModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr)
+    AlbumModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr,
+               bool books = false)
         : s_(std::move(s)), lit_(np)
     {
         std::fill(first_, first_ + kSectionCount, -1);
         int prev = -1;
-        uint32_t n = h ? (uint32_t)h->albums.size() : s_->music_albums();
-        for (uint32_t i = 0; i < n; i++) {
+        uint32_t from = books ? s_->music_albums() : 0;
+        uint32_t n = h ? (uint32_t)h->albums.size() : books ? s_->albums() : s_->music_albums();
+        for (uint32_t i = from; i < n; i++) {
             uint32_t a = h ? h->albums[i] : s_->album_order(i);
             int sec = s_->album(a).section;
             if (sec != prev) {
@@ -615,8 +618,8 @@ Hub::~Hub() = default;
 
 void Hub::start()
 {
-    const char** names = set_ == HubSet::Search ? kSearchNames : kPivotNames;
-    chrome_.measure(fonts_, set_ == HubSet::Search ? "search" : "music",
+    const char** names = set_ == HubSet::Search ? kSearchNames : set_ == HubSet::Books ? kBookNames : kPivotNames;
+    chrome_.measure(fonts_, set_ == HubSet::Search ? "search" : set_ == HubSet::Books ? "audiobooks" : "music",
                     std::vector<const char*>(names, names + pivots()));
     chrome_.set_active(pivot_);
     if (!snap_)
@@ -693,6 +696,8 @@ void Hub::build(int64_t now, const uint64_t* keys)
         next[kSearchArtistPivot] = artist_model(h);
         next[kSearchAlbumPivot] = std::make_unique<QueryModel>(std::make_unique<AlbumModel>(snap_, &lit_, h), query_);
         next[kSearchSongPivot] = std::make_unique<QueryModel>(std::make_unique<SongModel>(snap_, playing_, h), query_);
+    } else if (set_ == HubSet::Books) {
+        next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_, nullptr, true);
     } else {
         next[kArtistPivot] = artist_model(nullptr);
         next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_);
@@ -1039,9 +1044,11 @@ std::string Hub::line(int p) const
 {
     if (scan_shown())
         return "scanning " + count_label((uint32_t)found_, "song", "songs");
-    if (!status_.empty() || set_ != HubSet::Music || !ready_ || !snap_ || p == kListPivot)
+    if (!status_.empty() || set_ == HubSet::Search || !ready_ || !snap_ || (set_ == HubSet::Music && p == kListPivot))
         return "";
     int n = panes_[p].model() ? panes_[p].model()->count() : 0;
+    if (set_ == HubSet::Books)
+        return n ? "" : "no books";
     if (n || (p != kGenrePivot && snap_->music_tracks()))
         return "";
     return std::string("no ") + kPivotNames[p];
@@ -1215,11 +1222,10 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         if (!grid && (thumb_rank > 0 || band_rank > kBandRank))
             tiles_.keep(&pane, kPivotNames[pivot_], now, pane.offset(), !pane.moving());
         if (grid) {
-            const char* name = set_ == HubSet::Search ? "search albums" : "albums";
-            tiles_.keep(&pane, name, now, pane.offset(), !pane.moving());
+            tiles_.keep(&pane, grid_name(), now, pane.offset(), !pane.moving());
             if (last == n - 1 && !bottom_said_ && !twin_ && log_info_on()) {
                 bottom_said_ = true;
-                log_info("funeos: %s grid bottom row %d shown\n", name, last);
+                log_info("funeos: %s grid bottom row %d shown\n", grid_name(), last);
             }
         }
         if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
@@ -1657,7 +1663,7 @@ void Hub::prewarm(int64_t now)
             if (m->item(r, c, k, album) && k == Kind::Album)
                 tiles_.ask(album, tile, rank++);
         }
-    tiles_.keep(&pane, "albums", now, pane.offset(), true);
+    tiles_.keep(&pane, grid_name(), now, pane.offset(), true);
 }
 
 void Hub::jump(int section, int64_t now)

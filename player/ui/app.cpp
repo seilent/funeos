@@ -37325,7 +37325,8 @@ std::string App::jgrid_key() const
     std::string k;
     for (int i = 0; i < kSectionCount; i++)
         k += jump_.has(i) ? '1' : '0';
-    k += ":" + std::to_string(surface_bottom()) + ":" + std::to_string(ppu()) + ":" + std::to_string(scheme_gen());
+    k += ":" + std::to_string(surface_bottom()) + ":" + std::to_string(ppu()) + ":" + std::to_string(scheme_gen()) +
+         (jump_.search() ? "" : ":nosearch");
     return k;
 }
 

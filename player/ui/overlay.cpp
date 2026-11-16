@@ -496,10 +496,11 @@ bool Menu::lead_hit(fx y) const
     return r >= 0 && r < lead_;
 }
 
-void JumpGrid::open(const bool avail[kSectionCount], int section)
+void JumpGrid::open(const bool avail[kSectionCount], int section, bool search)
 {
     Scope scope(Fit::Kept, "jump");
     std::copy(avail, avail + kSectionCount, avail_);
+    search_ = search;
     press_.reset();
     down_ = drag_ = caught_ = lifted_ = false;
     focus_ = has(section) ? section : -1;
@@ -551,7 +552,7 @@ bool JumpGrid::step_focus(int delta, int64_t now)
 {
     for (int s = slot_of(focus_) + delta; s >= 0 && s < kSlotCount; s += delta) {
         int i = item_of(s);
-        if (i == kExit || i == kSearch || avail_[i]) {
+        if (i == kExit || (i == kSearch ? search_ : avail_[i])) {
             set_focus(i, now);
             return true;
         }
@@ -592,7 +593,7 @@ void JumpGrid::focus_after_scroll(int64_t now)
         if (!in_band(s, off))
             continue;
         int i = item_of(s);
-        if (i == kExit || i == kSearch || avail_[i]) {
+        if (i == kExit || (i == kSearch ? search_ : avail_[i])) {
             if (i != focus_)
                 set_focus(i, now);
             return;
@@ -738,7 +739,7 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now, bool boxed)
     c.ground(kScreen, tok::key_layer);
     if (cell_rect(kExit).y1 > 0)
         draw_exit(c, f);
-    if (cell_rect(kSearch).y1 > 0)
+    if (search_ && cell_rect(kSearch).y1 > 0)
         draw_search(c, now);
     for (int i = 0; i < kSectionCount; i++) {
         Rect t = cell_rect(i);
@@ -774,7 +775,8 @@ int JumpGrid::decos(int out[kDecos]) const
 {
     int n = 0;
     auto add = [&](int i, bool exit) {
-        if (i < (exit ? kExit : 0) || i > kSearch || (i >= 0 && i < kSectionCount && !avail_[i]))
+        if (i < (exit ? kExit : 0) || i > kSearch || (i == kSearch && !search_) ||
+            (i >= 0 && i < kSectionCount && !avail_[i]))
             return;
         for (int k = 0; k < n; k++)
             if (out[k] == i)
@@ -896,7 +898,7 @@ int JumpGrid::hit(fx x, fx y) const
     if (col >= kSlots || slot >= kSlotCount)
         return -2;
     int i = item_of(slot);
-    return i == kExit || i == kSearch || avail_[i] ? i : -2;
+    return i == kExit || (i == kSearch ? search_ : avail_[i]) ? i : -2;
 }
 
 }

@@ -183,7 +183,8 @@ public:
     static constexpr int kExit = -1;
     static constexpr int kSearch = kSectionCount;
 
-    void open(const bool avail[kSectionCount], int section);
+    void open(const bool avail[kSectionCount], int section, bool search = true);
+    bool search() const { return search_; }
     void lift()
     {
         lifted_ = true;
@@ -248,6 +249,7 @@ private:
     GlyphCache* glyphs_ = nullptr;
     fx bottom_ = tok::canvasH;
     bool avail_[kSectionCount] = {};
+    bool search_ = true;
     int focus_ = -1;
     PressSlots press_;
     PressGlow glow_, back_glow_;

@@ -84,8 +84,9 @@ constexpr int kSearchPivots = 3;
 constexpr int kSearchArtistPivot = 0;
 constexpr int kSearchAlbumPivot = 1;
 constexpr int kSearchSongPivot = 2;
+constexpr int kBookPivots = 1;
 
-enum class HubSet : uint8_t { Music, Search };
+enum class HubSet : uint8_t { Music, Search, Books };
 
 class Favorites;
 class Player;
@@ -104,8 +105,12 @@ public:
     std::shared_ptr<const SearchHits> hits() const { return hits_; }
     bool on_query() const;
     int hit_pivot() const;
-    int pivots() const { return set_ == HubSet::Search ? kSearchPivots : kPivots; }
+    int pivots() const
+    {
+        return set_ == HubSet::Search ? kSearchPivots : set_ == HubSet::Books ? kBookPivots : kPivots;
+    }
     int album_pivot() const { return set_ == HubSet::Search ? kSearchAlbumPivot : kAlbumPivot; }
+    HubSet set() const { return set_; }
     std::shared_ptr<const Folders> folders() const { return folders_; }
     uint32_t folder() const { return folder_; }
     bool on_folder() const;
@@ -330,6 +335,10 @@ private:
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
     bool grid_pivot(int p) const { return p == album_pivot(); }
+    const char* grid_name() const
+    {
+        return set_ == HubSet::Search ? "search albums" : set_ == HubSet::Books ? "books" : "albums";
+    }
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
     bool grid_row(int r, bool grid) const { return grid && !query_row(r); }
     static bool thumbs_row(const Row& r, bool grid) { return !grid && r.kind == Row::Item && r.thumbs; }

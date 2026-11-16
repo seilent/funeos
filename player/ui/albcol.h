@@ -48,7 +48,9 @@ public:
     uint32_t album_at(int row) const { return rows_.album(row); }
     void move_key(const AlbumMoves& moves);
     void leave_tiles() { tiles_.leave(&list_); }
-    bool header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y); }
+    bool header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, word()); }
+    bool books() const { return books_; }
+    const char* word() const { return books_ ? "books" : "albums"; }
     void hide_album(uint32_t album)
     {
         if (album != hidden_)
@@ -74,6 +76,7 @@ private:
     uint64_t top_key_ = 0;
     int top_section_ = -1;
     uint32_t hidden_ = kNone;
+    bool books_ = false;
 };
 
 }

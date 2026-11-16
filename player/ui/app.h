@@ -1242,6 +1242,7 @@ public:
     static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = board::kGpuCounts,
                                                 bool fold = true);
     static const HudLayout& hud_layout(bool adjust);
+    static constexpr int kHudPad = 2;
     static bool hud_slot_src(int atlas, int slot, Rect r, GlSrc& s);
     static constexpr int kUpProbeSlot = kGpuProbeKey;
     void gpu_attach(Presenter* p)

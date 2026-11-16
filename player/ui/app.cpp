@@ -3312,6 +3312,7 @@ static_assert(HudPut::kN <= 32 && VolumeHud::kParts <= HudPut::kN && AdjustHud::
                   hud_cells(5, 5) + 3 * hud_cells(2, 1) <= HudPut::kN &&
                   hud_cells(2, 2) + hud_cells(1, 1) <= HudPut::kN,
               "every part and lines cell fits HudPut and the 32 bit used mask");
+static_assert(App::kHudPad >= 2, "a slot keeps one texel past its part's border for a tilted draw's bilinear reach");
 
 HudAtlas hud_lanes(const int* w, const int* h, int n, const bool* last, int wide)
 {
@@ -3328,7 +3329,7 @@ HudAtlas hud_lanes(const int* w, const int* h, int n, const bool* last, int wide
         order[i] = i;
     std::stable_sort(order, order + n, [&](int x, int y) { return last[x] != last[y] ? last[y] : h[x] > h[y]; });
     for (int k = 0; k < n; k++) {
-        int i = order[k], sw = w[i] + 2, shh = h[i] + 2, s = -1;
+        int i = order[k], sw = w[i] + 2 * App::kHudPad, shh = h[i] + 2 * App::kHudPad, s = -1;
         if (!w[i] || !h[i])
             continue;
         for (int lane = 0; lane < 4 && s < 0; lane++)
@@ -3353,7 +3354,7 @@ HudAtlas hud_pack(const int* w, const int* h, int n, const bool* last)
 {
     int widest = 0;
     for (int i = 0; i < n; i++)
-        widest = std::max(widest, w[i] + 2);
+        widest = std::max(widest, w[i] + 2 * App::kHudPad);
     HudAtlas best;
     for (int wide = (widest + 15) / 16 * 16; wide <= 2 * gl::kScreenSlotW; wide += 16) {
         HudAtlas a = hud_lanes(w, h, n, last, wide);
@@ -23302,9 +23303,10 @@ bool App::hud_slot_src(int atlas, int slot, Rect r, GlSrc& s)
         return false;
     Rect sl = a.slot[slot];
     int w = r.x1 - r.x0, h = r.y1 - r.y0;
-    if (w > sl.x1 - sl.x0 - 2 || h > sl.y1 - sl.y0 - 2)
+    if (w > sl.x1 - sl.x0 - 2 * kHudPad || h > sl.y1 - sl.y0 - 2 * kHudPad)
         return false;
-    s = GlSrc{(uint32_t)(gl::HudStatic + atlas), sl.x0, sl.y0, w + 2, h + 2, (double)r.x0 - 1, (double)r.y0 - 1, 1,
+    s = GlSrc{(uint32_t)(gl::HudStatic + atlas), sl.x0 + kHudPad - 1, sl.y0 + kHudPad - 1, w + 2, h + 2,
+              (double)r.x0 - 1, (double)r.y0 - 1, 1,
               gl_lane_fmt(a.lane[slot])};
     return true;
 }
@@ -23461,23 +23463,23 @@ int64_t App::hud_lane_put(GpuWrite& w, bool adjust, int i, Rect sl, int lane, Re
         return 0;
     int pw = r.x1 - r.x0, ph = r.y1 - r.y0;
     HudPut& h = hud_put_[(adjust ? 2 : 0) + (hud_layout(adjust).group[i] >= 0)];
-    if (pw > sl.x1 - sl.x0 - 2 || ph > sl.y1 - sl.y0 - 2) {
+    if (pw > sl.x1 - sl.x0 - 2 * kHudPad || ph > sl.y1 - sl.y0 - 2 * kHudPad) {
         if (!h.said[i])
             fprintf(stderr, "funeos: gl hud part %d%s is %dx%d, its atlas slot %dx%d\n", i, adjust ? " (adjust)" : "",
-                    pw, ph, sl.x1 - sl.x0 - 2, sl.y1 - sl.y0 - 2);
+                    pw, ph, sl.x1 - sl.x0 - 2 * kHudPad, sl.y1 - sl.y0 - 2 * kHudPad);
         h.said[i] = true;
         return 0;
     }
-    int y0 = std::max(band.y0, sl.y0), y1 = std::min(band.y1, sl.y0 + ph + 2);
+    int y0 = std::max(band.y0, sl.y0), y1 = std::min(band.y1, sl.y0 + ph + 2 * kHudPad);
     for (int y = y0; w.px[0] && y < y1; y++) {
         uint8_t* b = (uint8_t*)(w.px[0] + (size_t)y * w.stride + sl.x0) + gl_lane_byte(lane);
-        int j = y - sl.y0 - 1;
-        for (int x = 0; x < pw + 2; x++)
-            b[4 * x] = j >= 0 && j < ph && x >= 1 && x <= pw ? m[ps.index(x - 1, j)] : 0;
+        int j = y - sl.y0 - kHudPad;
+        for (int x = 0; x < pw + 2 * kHudPad; x++)
+            b[4 * x] = j >= 0 && j < ph && x >= kHudPad && x < pw + kHudPad ? m[ps.index(x - kHudPad, j)] : 0;
     }
     if (at && w.px[0])
         *at = r;
-    return (int64_t)std::max(0, y1 - y0) * (pw + 2) * kHudLaneCost;
+    return (int64_t)std::max(0, y1 - y0) * (pw + 2 * kHudPad) * kHudLaneCost;
 }
 
 bool App::hud_cells_put(int atlas, int64_t& budget)

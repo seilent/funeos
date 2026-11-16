@@ -157,6 +157,15 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
 [[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag)
 [[ $board == v1 ]] && shot_list+=(settings:500:about:adboff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet
+    bookhist:500:sheet:qpoff)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:1000:rows bookpage:1000:long:rows bookhist:1000:sheet:end
+    bookhist:1000:sheet:qpoff:end bookpage:1000:last bookpage:1000:rows:other bookhist:1000:sheet:pin
+    bookpage:2500:six bookpage:1000:six:last)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(bookhome:full bookhome:full:off bookpage:1000:long:delsheet
+    bookpage:1000:long:delfile songdel:1000:long:unread bookkeys:1000:long:speed)
+[[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
     hub:albums:play:accentoff album:2500:2:2:play:accentoff kb:500:petal:7:left:accentoff bt:500:pairing:open:accentoff

@@ -8022,6 +8022,58 @@ void App::open_lyrics_sheet(int64_t now)
     begin_rows({}, now);
 }
 
+void App::open_speed_sheet(int64_t now)
+{
+    if (phase_ != Phase::Np || over_ != Over::None || storage_ || off_ || np_.variant() || !player_ ||
+        !player_->book() || !player_->stretches())
+        return;
+    if (var_at_ >= 0)
+        land_np_fade();
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    uint32_t t = player_->track();
+    sheet_ = SheetTarget{};
+    sheet_.speed = true;
+    sheet_.book = lib && t < lib->tracks() ? lib->track(t).album : kNone;
+    sheet_.title = "speed";
+    sheet_verbs_.clear();
+    int mark = -1, focus = 0;
+    const char* nearest = speed_face(player_->book_speed());
+    for (int i = kSpeedSteps; i-- > 0;) {
+        if (kSpeedPct[i] == player_->book_speed())
+            mark = (int)sheet_verbs_.size();
+        if (kSpeedFace[i] == nearest)
+            focus = (int)sheet_verbs_.size();
+        sheet_verbs_.push_back(kSpeedFace[i]);
+    }
+    np_.cancel_touch();
+    np_.clear_title_focus();
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.value(focus, mark, true, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::speed_pick(int64_t now)
+{
+    int i = menu_.focus();
+    uint32_t book = sheet_.book;
+    bool asked = player_ && i >= 0 && i < kSpeedSteps;
+    bool set = asked && player_->set_book_speed(kSpeedPct[kSpeedSteps - 1 - i]);
+    if (set)
+        np_.invalidate("speed_pick");
+    close_overlay(now);
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (asked && !set)
+        toast_.show(now, "speed not changed", lib && book < lib->albums() ? lib->str(lib->album(book).title) : "");
+}
+
+void App::book_skip(int64_t ms, int64_t now)
+{
+    if (!player_ || dac_held() || np_.variant() || !player_->book() || !player_->skip_ms(ms))
+        return;
+    poll_player(now);
+    np_.invalidate("book_skip");
+}
+
 bool App::lyrics_sheet_ok() const
 {
     return phase_ == Phase::Np && np_.lyrics_shown() && !phone_.active && player_ &&
@@ -17774,19 +17826,28 @@ bool App::pad_event(Event& e, int64_t now)
         case PadKey::Down:
         case PadKey::Left:
         case PadKey::Right:
-        case PadKey::Accept:
+        case PadKey::Accept: {
             np_.set_slide_ok(!dac_held());
-            switch (np_.pad(k, now)) {
+            NowPlaying::Act np_act = np_.pad(k, now);
+            switch (np_act) {
             case NowPlaying::Act::Queue:
                 open_queue(now);
                 break;
             case NowPlaying::Act::Favorite:
                 toggle_favorite(now);
                 break;
+            case NowPlaying::Act::SkipBack:
+            case NowPlaying::Act::SkipAhead:
+                book_skip(np_act == NowPlaying::Act::SkipBack ? -30000 : 30000, now);
+                break;
+            case NowPlaying::Act::Speed:
+                open_speed_sheet(now);
+                break;
             default:
                 break;
             }
             return true;
+        }
         case PadKey::Context:
             transport({Ev::Play, e.ms, 0, 0, Src::Remote}, now);
             return true;
@@ -18007,6 +18068,10 @@ void App::accept_menu(int64_t now)
         return;
     if (over_ == Over::Sheet && sheet_.value) {
         value_pick(now);
+        return;
+    }
+    if (over_ == Over::Sheet && sheet_.speed) {
+        speed_pick(now);
         return;
     }
     int i = menu_.focus();
@@ -19480,6 +19545,8 @@ bool App::np_hold(const Event& e, int64_t now)
         return false;
     if (board::kKeyMap == board::KeyMap::Nav && !board::kHosted)
         open_np_keys(now);
+    else if (!np_.variant() && player_ && player_->book())
+        open_speed_sheet(now);
     else if (over_ == Over::None || over_ == Over::Volume)
         np_.repeat_key(now);
     return true;
@@ -19503,9 +19570,17 @@ void App::open_np_keys(int64_t now)
     bool word = !local && (np_.variant() || np_.shown_title().empty());
     sheet_.title = local ? lib->str(lib->track(track).title) : word ? "now playing" : np_.shown_title();
     sheet_.named = !word;
-    sheet_verbs_ = {std::string("repeat ") + np_.repeat_word(), std::string("shuffle ") + np_.shuffle_word()};
+    bool book = !np_.variant() && player_->book();
+    sheet_.np_book = book;
+    sheet_.np_speed = book && player_->stretches();
+    if (!book)
+        sheet_verbs_ = {std::string("repeat ") + np_.repeat_word(), std::string("shuffle ") + np_.shuffle_word()};
+    else if (player_->stretches())
+        sheet_verbs_ = {std::string("speed ") + speed_face(player_->applied_speed())};
+    else
+        sheet_verbs_.clear();
     if (!np_.variant()) {
-        if (const char* fav = np_.fav_verb())
+        if (const char* fav = book ? nullptr : np_.fav_verb())
             sheet_verbs_.push_back(fav);
         sheet_verbs_.push_back("queue");
         if (local)
@@ -19551,6 +19626,8 @@ void App::np_key_verb(const std::string& verb, int64_t now)
         open_sheet(now);
     else if (verb == "lyrics offset")
         open_lyrics_sheet(now);
+    else if (verb.rfind("speed ", 0) == 0)
+        open_speed_sheet(now);
 }
 
 void App::end_hold(int hb, int64_t now)
@@ -20186,7 +20263,8 @@ bool App::guard_player_key(const Event& e, int64_t now)
             seek_hold(e, now);
         return true;
     case Ev::PlayHold:
-        if (board::kKeyMap != board::KeyMap::Nav || board::kHosted)
+        if ((board::kKeyMap != board::KeyMap::Nav || board::kHosted) &&
+            (np_.variant() || !(player_ && player_->book())))
             np_.repeat_key(now);
         return true;
     case Ev::VolUp:
@@ -21504,7 +21582,8 @@ void App::handle(Event e, int64_t now)
         np_.set_mark_live(var_at_ < 0);
         np_.set_slide_ok(!dac_held());
         np_.set_bottom_band(nav_on() || gestures_on());
-        switch (np_.event(e, now)) {
+        NowPlaying::Act np_act = np_.event(e, now);
+        switch (np_act) {
         case NowPlaying::Act::Back:
             np_back(now);
             break;
@@ -21522,6 +21601,13 @@ void App::handle(Event e, int64_t now)
             break;
         case NowPlaying::Act::Controls:
             open_volume(now);
+            break;
+        case NowPlaying::Act::SkipBack:
+        case NowPlaying::Act::SkipAhead:
+            book_skip(np_act == NowPlaying::Act::SkipBack ? -30000 : 30000, now);
+            break;
+        case NowPlaying::Act::Speed:
+            open_speed_sheet(now);
             break;
         case NowPlaying::Act::None:
             break;
@@ -23109,6 +23195,11 @@ void App::tick_at(int64_t now)
         play_state_ = st;
         np_.invalidate("tick_at");
         album_.invalidate();
+    }
+    uint32_t speed = player_ && player_->book() ? player_->applied_speed() : 0;
+    if (speed != np_speed_) {
+        np_speed_ = speed;
+        np_.invalidate("book_speed");
     }
     if (over_ == Over::Volume && player_ && vol_.playing() != (phone_track_ ? phone_view_.playing() : player_->playing()))
         over_dirty_ = true;
@@ -38584,6 +38675,18 @@ void App::frame_at(int64_t now, Presenter& p)
             album_spot(now, false);
         }
     }
+    if (over_ == Over::Sheet && sheet_.speed && !over_closing_) {
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        uint32_t t = player_ ? player_->track() : kNone;
+        if (phase_ != Phase::Np || !player_ || !player_->book() || !player_->stretches() || !lib ||
+            t >= lib->tracks() || lib->track(t).album != sheet_.book)
+            close_overlay(now);
+    }
+    if (over_ == Over::Sheet && sheet_.np_keys && !over_closing_ && player_) {
+        bool book = !np_.variant() && player_->book();
+        if (book != sheet_.np_book || (book && player_->stretches() != sheet_.np_speed))
+            close_overlay(now);
+    }
     if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
         page_settled())
         show_lists(now);
@@ -42862,7 +42965,7 @@ LinkResult App::link_book(const LinkCommand& c, int64_t now)
         return LinkResult(proto::err::badValue);
     int64_t ms = skip ? c.body.i(tag) : 0;
     uint64_t pct = skip ? 0 : c.body.u(tag);
-    if (skip ? ms < -3600000 || ms > 3600000 : pct < 75 || pct > 200 || pct % 25)
+    if (skip ? ms < -3600000 || ms > 3600000 : !speed_step(pct))
         return LinkResult(proto::err::badValue);
     if (dac_held())
         return LinkResult(proto::err::refused, kLinkUsbDac);

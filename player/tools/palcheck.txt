@@ -141,6 +141,7 @@ ui/nowplaying.cpp|c.blend(bar, kWhite, alpha256(tok::npBarTrack) * parts_.conten
 ui/nowplaying.cpp|cx, cy, kWhite, alpha256(ra));|1
 ui/nowplaying.cpp|cy - (int)std::lround(r * std::cos(a)), kWhite, alpha256(ga));|1
 ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], size / 2), cx, cy, kWhite, alpha256(ga));|1
+ui/nowplaying.cpp|if (!fonts_.draw(c, st, text, cx * 64 - (l + r) / 2, cy - (top + bottom) / 2, kWhite, a))|1
 ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);|1
 ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|2
 ui/overlay.cpp|c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);|1

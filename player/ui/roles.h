@@ -97,6 +97,8 @@ inline constexpr Role npAlbum = FD_ROLE(npAlbum, tok::tracking);
 inline constexpr Role npTitle = FD_ROLE(npTitle, tok::tracking);
 inline constexpr Role npNext = FD_ROLE(npNext, tok::tracking);
 inline constexpr Role npCount = FD_ROLE(npCount, tok::tracking);
+inline constexpr Role npRingText{tok::type_npViewNext_size, weight_of(tok::type_npViewTime_style), Case::Mixed,
+                                 tok::alpha_full, tok::tracking};
 inline constexpr Role time = FD_ROLE(time, tok::tracking);
 inline constexpr Role toastArtist = FD_ROLE(toastArtist, tok::tracking);
 inline constexpr Role toastTitle = FD_ROLE(toastTitle, tok::tracking);

@@ -1119,6 +1119,7 @@ public:
     bool shot_over_banded() const { return over_banded_; }
     Rect shot_over_band() const { return over_band_; }
     uint32_t shot_toast_ver() const { return toast_ver_; }
+    bool shot_toast_shown() const { return toast_.visible(now_); }
     void shot_toast_step(int64_t t) { toast_step(t); }
     void shot_toast_ops(Frame& f) const { toast_ops(f, 10, 11, 12); }
     void shot_next_tick() { frame_seq_++; }
@@ -1963,7 +1964,8 @@ private:
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
-             album = false, np_keys = false, firmware = false, web = false, led = false, named = false;
+             album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
+             np_book = false, np_speed = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2699,6 +2701,9 @@ private:
     int32_t lyric_live(uint64_t id) const;
     uint64_t lyrics_id() const;
     void open_lyrics_sheet(int64_t now);
+    void open_speed_sheet(int64_t now);
+    void speed_pick(int64_t now);
+    void book_skip(int64_t ms, int64_t now);
     bool lyrics_sheet_ok() const;
     void lyrics_step(int d, bool coarse, int64_t now);
     void open_lyrics_keyboard(int64_t now);
@@ -4917,6 +4922,7 @@ private:
     int64_t battery_at_ = -1;
     std::function<int()> battery_src_;
     int play_state_ = -1;
+    uint32_t np_speed_ = 0;
     uint32_t np_rows_ = 0, np_rows_key_ = 0;
     bool np_rows_hold_ = false;
     Presenter* pres_ = nullptr;

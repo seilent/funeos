@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 
+#include "../audio/src/stretch.h"
 #include "../core/input.h"
 #include "../core/press.h"
 #include "../core/scroll.h"
@@ -32,6 +33,13 @@
 namespace fd {
 
 std::string format_time(int64_t ms);
+constexpr int kSpeedSteps = 6;
+constexpr uint16_t kSpeedPct[kSpeedSteps] = {75, 100, 125, 150, 175, 200};
+static_assert(kSpeedPct[0] == fa::kStretchMin && kSpeedPct[kSpeedSteps - 1] == fa::kStretchMax,
+              "the speed steps span the stretch range");
+extern const char* const kSpeedFace[kSpeedSteps];
+const char* speed_face(uint32_t pct);
+bool speed_step(uint64_t pct);
 Dir lyric_dir(const Lyrics& l, uint32_t* first = nullptr);
 Dir lyric_line_dir(std::string_view line, Dir lyric);
 std::unique_ptr<Image> screen_frame();
@@ -102,7 +110,7 @@ constexpr NpLay np_lay()
 
 class NowPlaying {
 public:
-    enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics, Controls };
+    enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics, Controls, SkipBack, SkipAhead, Speed };
     enum WakeBand { kWakeTop, kWakeText, kWakeArt, kWakeTimes, kWakeTitle, kWakeNext, kWakeRings, kWakeBands };
     enum NpPart {
         kPartStatus,
@@ -864,11 +872,13 @@ private:
         uint32_t key = 0;
         std::string artist, album_title, title, next, from, img, path, service, art;
         std::array<std::string, 2> later;
+        bool book = false, stretch = false;
         bool operator==(const Shown& o) const
         {
             return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
                    album_title == o.album_title && title == o.title && next == o.next && later == o.later &&
-                   from == o.from && img == o.img && path == o.path && service == o.service && art == o.art;
+                   from == o.from && img == o.img && path == o.path && service == o.service && art == o.art &&
+                   book == o.book && stretch == o.stretch;
         }
     };
     struct Slide {
@@ -926,6 +936,14 @@ private:
     {
         return variant_ || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
     }
+    bool book_rings() const { return !variant_ && shown_.book; }
+    bool ring_shown(int i) const { return book_rings() ? i != 1 || shown_.stretch : i < (heart_shown() ? 3 : 2); }
+    void fit_ring()
+    {
+        if (book_rings() && !ring_shown(ring_))
+            ring_ = 0;
+    }
+    void draw_face(Canvas& c, const char* text, int cx, int cy, int a);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     void draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap, int y0, int y1);
     int lyric_index() const;
@@ -1191,6 +1209,7 @@ private:
         bool focus = false, lit = false, one = false, q = false;
         int qa = 256;
         const char* name = nullptr;
+        bool shown = false, text = false;
     };
     struct RestLook {
         fx back = 0, mark = 0;
@@ -1216,7 +1235,7 @@ private:
     NavLook pend_;
     bool pend_on_ = false, rest_slot_ = false;
     uint32_t rest_next_ = 1, text_next_[2] = {1, 1};
-    void ring_states(bool* on, const char** names) const;
+    void ring_states(bool* on, const char** names, bool* text) const;
     std::string shown_key() const;
     RestLook rest_look_;
     DamageLog rest_log_, ticks_log_;

@@ -134,6 +134,23 @@ std::string format_time(int64_t t)
     return buf;
 }
 
+const char* const kSpeedFace[kSpeedSteps] = {"0.75", "1", "1.25", "1.5", "1.75", "2"};
+
+const char* speed_face(uint32_t pct)
+{
+    auto gap = [pct](int i) { return kSpeedPct[i] > pct ? kSpeedPct[i] - pct : pct - kSpeedPct[i]; };
+    int best = 0;
+    for (int i = 1; i < kSpeedSteps; i++)
+        if (gap(i) < gap(best))
+            best = i;
+    return kSpeedFace[best];
+}
+
+bool speed_step(uint64_t pct)
+{
+    return std::any_of(kSpeedPct, kSpeedPct + kSpeedSteps, [pct](uint64_t s) { return s == pct; });
+}
+
 NowPlaying::Shown NowPlaying::current() const
 {
     Shown s;
@@ -182,6 +199,8 @@ NowPlaying::Shown NowPlaying::current() const
     s.track = t;
     s.album = tr.album < lib->albums() ? tr.album : kNone;
     s.dur = tr.dur_ms;
+    s.book = player_->book();
+    s.stretch = s.book && player_->stretches();
     s.artist = lib->str(tr.artist);
     s.album_title = s.album != kNone ? lib->str(lib->album(s.album).title) : "";
     s.title = lib->str(tr.title);
@@ -231,6 +250,7 @@ void NowPlaying::sync(int64_t now)
     Scope scope(Fit::Kept, "np");
     note_next();
     shown_ = current();
+    fit_ring();
     mark_ = has_lyrics();
     if (drag_.target != kNone && shown_.track == drag_.target && drag_.shown_at < 0)
         drag_.shown_at = now;
@@ -248,6 +268,7 @@ void NowPlaying::track_changed(int64_t now)
     Shown n = current();
     if (drag_.target != kNone && n.track == drag_.target) {
         shown_ = n;
+        fit_ring();
         mark_ = has_lyrics();
         if (drag_.shown_at < 0)
             drag_.shown_at = now;
@@ -266,6 +287,7 @@ void NowPlaying::track_changed(int64_t now)
         drag_.start = drag_.next = drag_.prev = kNone;
     }
     shown_ = n;
+    fit_ring();
     mark_ = has_lyrics();
     mark(kSiteTrackLyrics);
 }
@@ -278,6 +300,7 @@ void NowPlaying::rows_changed()
     Shown n = current();
     if (n.key == shown_.key && !(n == shown_)) {
         shown_ = n;
+        fit_ring();
         mark_ = has_lyrics();
         mark(kSiteRowsChanged);
     }
@@ -1509,8 +1532,17 @@ Rect NowPlaying::bar_rect() const
     return {x0, y0, x0 + std_px(tok::npArt), y0 + px(tok::npBarHeight)};
 }
 
-void NowPlaying::ring_states(bool* on, const char** names) const
+void NowPlaying::ring_states(bool* on, const char** names, bool* text) const
 {
+    text[0] = text[1] = text[2] = false;
+    if (book_rings()) {
+        on[0] = on[1] = on[2] = false;
+        names[0] = "-30";
+        names[1] = speed_face(player_ ? player_->applied_speed() : kSpeedPct[1]);
+        names[2] = "+30";
+        text[0] = text[1] = text[2] = true;
+        return;
+    }
     on[0] = player_ && player_->shuffle();
     on[1] = player_ && player_->repeat() != fa::Repeat::Off;
     on[2] = heart_on();
@@ -1532,11 +1564,13 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
     prof::Scope pn(prof::NpRings);
     int size = px(tok::npRing), cy = px(ring_y());
     heart_drawn_ = svc_heart();
-    bool on[3];
+    bool on[3], text[3];
     const char* names[3];
-    ring_states(on, names);
+    ring_states(on, names, text);
     fx idle = kQuadDim ? alpha256(idle_alpha(now)) << 8 : idle_alpha(now);
-    for (int i = 0; i < (heart_shown() ? 3 : 2); i++) {
+    for (int i = 0; i < 3; i++) {
+        if (!ring_shown(i))
+            continue;
         Ink ink(c, InkRole::Row, i ? kPartRings : kPartShuffle);
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
@@ -1544,7 +1578,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
         fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
         int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
         draw_ring_press(c, glyphs_, size, stroke, cx, cy, press_[i].look(now), parts_.rings);
-        bool one = !strcmp(names[i], "repeatOne");
+        bool one = !text[i] && !strcmp(names[i], "repeatOne");
         draw_centered(c,
                       one ? glyphs_.arc(size, stroke, tok::ringArcStart >> kFxBits, tok::npRepeatOneSweep >> kFxBits)
                           : glyphs_.ring(size, stroke),
@@ -1555,8 +1589,21 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
             draw_centered(c, glyphs_.glyph("one", px(tok::npRepeatOne)), cx + (int)std::lround(r * std::sin(a)),
                           cy - (int)std::lround(r * std::cos(a)), kWhite, alpha256(ga));
         }
-        draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], size / 2), cx, cy, kWhite, alpha256(ga));
+        if (text[i])
+            draw_face(c, names[i], cx, cy, alpha256(ra));
+        else
+            draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], size / 2), cx, cy, kWhite, alpha256(ga));
     }
+}
+
+void NowPlaying::draw_face(Canvas& c, const char* text, int cx, int cy, int a)
+{
+    TextStyle st = role::npRingText.style();
+    int l = 0, r = 0, top = 0, bottom = 0;
+    fonts_.ink64(st, text, l, r);
+    fonts_.ink_rows(st, text, top, bottom);
+    if (!fonts_.draw(c, st, text, cx * 64 - (l + r) / 2, cy - (top + bottom) / 2, kWhite, a))
+        mark(kSiteDrawText);
 }
 
 void NowPlaying::icons(std::vector<Icon>& out)
@@ -1600,6 +1647,12 @@ void NowPlaying::warm_shown(std::vector<WarmText>& out) const
     for (int i = 1; i < next_lines(); i++)
         next.push_back(s.later[(size_t)i - 1]);
     warm(s.artist, s.album_title, s.title, next, out);
+    if (s.book && !variant_) {
+        for (const char* face : {"-30", "+30"})
+            warm_add(out, role::npRingText.style(), face);
+        for (const char* face : kSpeedFace)
+            warm_add(out, role::npRingText.style(), face);
+    }
 }
 
 void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out)
@@ -2042,6 +2095,9 @@ uint64_t NowPlaying::content_key(bool lines) const
         mix(phone_->playing());
     }
     mix((uint64_t)(int64_t)ring_);
+    mix(book_rings());
+    mix(shown_.stretch);
+    mix(book_rings() && player_ ? player_->applied_speed() : 0);
     mix(title_focus_);
     mix(nav_);
     mix(lyrics_shown());
@@ -2309,7 +2365,7 @@ int NowPlaying::ring_hit(fx x, fx y) const
     if (x < lo || x >= hi || y < top || y >= bottom)
         return -1;
     int i = x < (kRingX[0] + kRingX[1]) / 2 ? 0 : x < (kRingX[1] + kRingX[2]) / 2 ? 1 : 2;
-    return i < (heart_shown() ? 3 : 2) ? i : -1;
+    return ring_shown(i) ? i : -1;
 }
 
 void NowPlaying::press_down(fx x, fx y, int64_t now)
@@ -2488,6 +2544,10 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         if (i < 0)
             return Act::LyricsSheet;
         ring_ = i;
+        if (book_rings()) {
+            mark(kSiteLyricsTap);
+            return i == 1 ? Act::Speed : i == 0 ? Act::SkipBack : Act::SkipAhead;
+        }
         if (i == 2) {
             mark(kSiteLyricsTap);
             return Act::Favorite;
@@ -2605,13 +2665,16 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
     case PadKey::Left:
     case PadKey::Right:
         if (!title_focus_) {
-            ring_ = std::clamp(ring_ + (k == PadKey::Right ? 1 : -1), 0, last);
+            int d = k == PadKey::Right ? 1 : -1, r = std::clamp(ring_ + d, 0, last);
+            ring_ = ring_shown(r) ? r : std::clamp(r + d, 0, last);
             mark(kSitePadRing);
         }
         return Act::None;
     case PadKey::Accept:
         if (title_focus_)
             return Act::Queue;
+        if (book_rings())
+            return ring_ == 1 ? Act::Speed : ring_ == 0 ? Act::SkipBack : Act::SkipAhead;
         if (ring_ == 2 && !variant_)
             return Act::Favorite;
         toggle_ring(ring_);
@@ -2737,6 +2800,10 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         if (i >= 0) {
             ring_ = i;
             title_focus_ = false;
+            if (book_rings()) {
+                mark(kSiteEventTap);
+                return i == 1 ? Act::Speed : i == 0 ? Act::SkipBack : Act::SkipAhead;
+            }
             if (i == 2 && !variant_) {
                 mark(kSiteEventTap);
                 return Act::Favorite;
@@ -3266,20 +3333,22 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
     l.size = px(tok::npRing);
     l.ring_y = px(ring_y());
     fx idle = idle_alpha(now), idle_q = kQuadDim ? alpha256(idle) << 8 : idle;
-    bool on[3];
+    bool on[3], text[3];
     const char* names[3];
-    ring_states(on, names);
-    l.n = heart_shown() ? 3 : 2;
+    ring_states(on, names, text);
+    l.n = book_rings() || heart_shown() ? 3 : 2;
     for (int i = 0; i < l.n; i++) {
         RingLook& r = l.ring[i];
         r.look = press_[i].look(now);
         r.focus = !title_focus_ && ring_ == i;
         r.lit = on[i];
-        r.one = !strcmp(names[i], "repeatOne");
+        r.one = !text[i] && !strcmp(names[i], "repeatOne");
         r.name = names[i];
+        r.shown = ring_shown(i);
         r.q = quad_dim_ && !r.focus && r.look == 0;
-        r.ra = r.focus || r.q ? kOne : idle_q;
-        r.qa = r.q ? alpha256(idle) : 256;
+        r.ra = r.focus || r.q || !r.shown ? kOne : idle_q;
+        r.qa = r.q && r.shown ? alpha256(idle) : 256;
+        r.text = text[i];
     }
     return l;
 }
@@ -3308,7 +3377,7 @@ int NowPlaying::rest_damage(const RestLook& a, const RestLook& b, Rect* out) con
         const RingLook& x = a.ring[i];
         const RingLook& y = b.ring[i];
         if (x.look != y.look || x.focus != y.focus || x.lit != y.lit || x.one != y.one || x.name != y.name ||
-            x.ra != y.ra) {
+            x.ra != y.ra || x.shown != y.shown || x.text != y.text) {
             int cx = px(kRingX[i]), h = ring / 2 + 2 + (x.look > 0 || y.look > 0 ? ring_halo(ring) : 0);
             Rect r{cx - h, cy - h, cx + h, cy + h};
             if (x.one || y.one) {

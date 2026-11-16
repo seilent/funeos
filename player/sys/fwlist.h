@@ -1,0 +1,77 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fd {
+
+constexpr int kFwEntries = 4096;
+constexpr int kFwIdentify = 32;
+constexpr int64_t kFwBudgetMs = 5000;
+constexpr int64_t kFwWalkMs = 3000;
+constexpr const char* kSettingsBack = "unknown settings go back to defaults";
+constexpr const char* kImageTest = "installs only if it has a recovery menu";
+constexpr const char* kNoRecordBody = "no known good copy to fall back to";
+
+enum class FwClass : uint8_t { Signed, UnknownKey, Unsigned, Hidden, Unread };
+enum class FwHide : uint8_t { None, Old, NoCardfw, Board, NoForm, Disagree };
+
+struct FwImage {
+    std::string path, name, version, build, key, title, folder;
+    FwClass cls = FwClass::Unread;
+    FwHide hide = FwHide::None;
+    uint32_t seq = 0;
+    int64_t size = -1, mtime = -1;
+    bool older = false, test = false, id = false, cardfw = false, rescue = false;
+    bool root = false, known = false, running = false, damaged = false, update = false;
+};
+
+struct FwRecord {
+    std::string board, card, twin, md5, build;
+};
+
+struct FwWalk {
+    std::vector<FwImage> found;
+    std::string root, update_path;
+    int entries = 0;
+    bool capped = false, timed = false, update = false;
+};
+
+struct FwList {
+    std::vector<FwImage> rows;
+    FwImage recovery;
+    int not_listed = 0, not_read = 0;
+    bool capped = false, timed = false, walk_timed = false, cut = false, update = false, record = false;
+    bool recovery_row = false, recovery_hidden = false, update_ours = false, k_bad = false;
+};
+
+struct FwLineCtx {
+    std::string card, paged, running;
+    bool k_damaged = false;
+};
+
+using FwClock = int64_t (*)();
+
+bool fw_hex32(const std::string& s);
+std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5);
+std::string fw_shown(const std::string& claim, const std::string& build, const std::string& file);
+bool fw_record(const std::string& text, const std::string& board, FwRecord& out);
+FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int64_t budget_ms, FwClock now);
+void fw_newest(std::vector<FwImage>& found);
+std::string fw_list_line(const FwImage& m);
+bool fw_list_read(const std::string& line, FwImage& m);
+std::vector<FwImage> fw_order(std::vector<FwImage> imgs, const std::string& running, const FwRecord* k);
+const char* fw_word(const FwImage& m);
+std::string fw_value(const FwImage& m);
+std::string fw_title(const FwImage& m);
+std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string& k, bool record);
+bool fw_ours(const FwImage& m);
+std::vector<FwImage> fw_candidates(const std::string& card, const FwWalk& w, const FwRecord* k, bool root_k, FwList& L);
+void fw_collect(FwList& L, const std::vector<FwImage>& got, const FwRecord* k, const std::string& running, int64_t ksize);
+bool fw_own_player(const std::string& exe, bool safe);
+std::string fw_line(const FwList& L, const FwLineCtx& c);
+std::string fw_handoff(const FwImage& m);
+std::string fw_keep_handoff(const FwImage& m);
+
+}

@@ -8,6 +8,7 @@
 #include "../core/input.h"
 #include "../core/markers.h"
 #include "../gfx/font.h"
+#include "../sys/fwlist.h"
 #include "../ui/recoverypage.h"
 #include "../ui/rescuerows.h"
 #include "../ui/rescueset.h"
@@ -17,11 +18,7 @@ namespace fd {
 
 constexpr int kRescueStart = 0, kRescueSafe = 10, kRescueReboot = 11, kRescuePowerOff = 12, kRescueFlash = 13,
               kRescueCard = 14, kRescueStorage = 15;
-constexpr int kImageEntries = 4096;
-constexpr int64_t kImageBudgetMs = 5000;
 constexpr int64_t kCardPollMs = 2000;
-constexpr const char* kSettingsBack = "unknown settings go back to defaults";
-constexpr const char* kImageTest = "installs only if it has a recovery menu";
 constexpr const char* kDataRepair = "funeOS data is being repaired, reboot to finish";
 constexpr const char* kSettingsLine = "applied at the next start\nmax volume only goes lower here";
 
@@ -39,6 +36,7 @@ struct RescueEnv {
 struct RescueArgs {
     std::string entry, why;
     bool ums = false, logo = false;
+    std::string cls, version, seq, size, mtime, build, image, known;
 };
 
 struct RescueCard {
@@ -48,18 +46,6 @@ struct RescueCard {
 struct DataState {
     bool mounted = false, held = false, kept_two = false, start = true;
     std::string why;
-};
-
-struct ImageList {
-    std::vector<std::string> paths;
-    int entries = 0;
-    bool capped = false, timed = false, update = false;
-};
-
-struct ImageRow {
-    std::string path, name, version;
-    int rc = -1;
-    bool test = false;
 };
 
 std::string rescue_line(const RescueArgs& a);
@@ -74,13 +60,11 @@ std::string usb_debug_value(const std::string& settings, bool marker);
 RescueCard read_card(const RescueEnv& e);
 std::string card_line(const RescueCard& c);
 DataState read_data(const RescueEnv& e, pid_t own_group);
-ImageList search_images(const std::string& card, const char* board, int max_entries, int64_t budget_ms,
-                        RescueClock now);
 std::vector<std::string> list_backups(const std::string& card, const char* board);
-bool statement_read(const std::string& out, int rc, ImageRow& row);
-std::string image_value(const ImageRow& r);
-std::string image_title(const ImageRow& r);
-std::string image_body(Fonts& f, const ImageRow& m, const std::string& k);
+std::pair<std::string, std::string> image_body(Fonts& f, const FwImage& m, const std::string& k, bool record);
+std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const RescueView& v, const FwImage* asking,
+                                          bool k_bad, std::vector<std::string>& paths);
+bool rescue_hand(const RescueArgs& a, std::string& why);
 std::vector<int> keys_down(int fd, RescueIoctl io);
 void ignore_held(Input& in, const std::vector<int>& codes, int64_t now);
 
@@ -114,9 +98,11 @@ public:
     bool dark() const { return dark_; }
     RecoveryPage& page() { return page_; }
     RescuePage at() const { return at_; }
-    int not_listed() const { return not_listed_; }
+    int not_listed() const { return fw_.not_listed; }
+    const FwList& images() const { return fw_; }
     RescueRun& runner() { return run_; }
     const std::string& toasted() const { return toasted_; }
+    const std::string& toast_sub() const { return toast_sub_; }
     int64_t toast_at() const { return toast_at_; }
     int64_t worked_at() const { return shown_at_; }
     std::string state_line() const;
@@ -124,7 +110,23 @@ public:
     void quit();
 
 private:
-    enum class Job : uint8_t { None, Resolve, Check, KSig, Statements, FlashK, KeepRoot, Flash, Write, RestoreK, Read, Set };
+    enum class Job : uint8_t {
+        None,
+        Resolve,
+        Check,
+        List,
+        Verify,
+        Chain,
+        FlashK,
+        KeepRoot,
+        Flash,
+        KeepK,
+        MoveUpdate,
+        Write,
+        RestoreK,
+        Read,
+        Set
+    };
 
     void refresh();
     void show(RescuePage p, int focus = 0);
@@ -137,8 +139,15 @@ private:
     void power_hold(int64_t now);
     int row_index(RescuePage p, const std::string& id) const;
     void firmware_shown(int64_t now);
-    void next_statement(int64_t now);
+    void list_start(int64_t now);
+    void list_read(const VerbDone& d);
     void check_read(const VerbDone& d);
+    void image_pick(const FwImage& m, int64_t now);
+    void image_checked(int64_t now);
+    void image_go(int64_t now);
+    void hand_go(int64_t now);
+    void refuse(const std::string& line, const std::string& sub, int64_t now);
+    const FwImage* image_at(const std::string& path) const;
     void toast(const std::string& line, const std::string& sub, int64_t now);
     std::string path(const std::string& p) const { return env_.root + p; }
     bool charger() const;
@@ -155,16 +164,21 @@ private:
     DataState data_;
     RescuePage at_ = RescuePage::Top;
     Job job_ = Job::None;
-    std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, pend_line_, pend_sub_, toasted_;
+    std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, build_, version_, pend_line_, pend_sub_,
+        toasted_, toast_sub_, k_why_;
     std::string verb_id_, sheet_key_, set_key_, set_value_;
     std::vector<int> sheet_vals_;
     std::vector<std::pair<std::string, SetRead>> sets_;
     bool power_open_ = false;
-    std::vector<ImageRow> imgs_;
-    std::vector<std::string> cand_, backups_, paths_;
-    bool capped_ = false, timed_ = false, update_upt_ = false, dark_ = false, card_was_ = false, card_new_ = false;
-    int exit_ = -1, list_at_ = 0, not_listed_ = 0, next_cand_ = 0, verb_focus_ = 0;
-    int64_t beat_at_ = -1, input_at_ = 0, poll_at_ = 0, shown_at_ = -1, toast_at_ = -1;
+    FwList fw_;
+    FwRecord krec_;
+    FwImage pick_;
+    std::vector<FwImage> cand_;
+    std::vector<std::string> backups_, paths_;
+    bool dark_ = false, card_was_ = false, card_new_ = false, k_bad_ = false, upt_bad_ = false, hand_ = false,
+         asking_ = false;
+    int exit_ = -1, list_at_ = 0, verb_focus_ = 0;
+    int64_t beat_at_ = -1, input_at_ = 0, poll_at_ = 0, shown_at_ = -1, toast_at_ = -1, list_t0_ = 0;
 };
 
 bool rescue_frame(Rescue& r, Presenter& p, int64_t now);

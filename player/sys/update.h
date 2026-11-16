@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../ui/tokens.h"
+#include "fwlist.h"
 #include "uptread.h"
 
 namespace fd {
@@ -30,6 +31,32 @@ std::vector<std::string> recovery_pick(const std::string& card_root);
 const char* upt_sign_name(UptSign s);
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel = nullptr, UptStamp* stamp = nullptr,
                    UptInfo* info = nullptr, uint32_t floor = 0);
+
+UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std::atomic<bool>* cancel = nullptr);
+FwList fw_list(const std::string& card, const char* board, uint32_t floor, const std::string& running, FwClock now,
+               const std::atomic<bool>* cancel = nullptr, const char* old_key = nullptr);
+
+class FwLister {
+public:
+    ~FwLister();
+    bool list(const std::string& card, uint32_t floor, const std::string& running);
+    bool check(const std::string& card, const FwImage& m, uint32_t floor);
+    void cancel() { cancel_ = true; }
+    void stop();
+    bool running() const { return th_.joinable() && !done_.load(); }
+    bool busy() const { return th_.joinable(); }
+    bool take(FwList& list, FwImage& img, UptCheck& checked, bool& was_check);
+
+private:
+    bool begin();
+
+    std::thread th_;
+    std::atomic<bool> done_{false}, cancel_{false};
+    bool checking_ = false;
+    FwList list_;
+    FwImage img_;
+    UptCheck checked_ = UptCheck::Missing;
+};
 
 class UptChecker {
 public:

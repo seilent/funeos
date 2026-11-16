@@ -1,0 +1,528 @@
+#include "fwlist.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <sys/stat.h>
+
+namespace fd {
+
+namespace {
+
+std::string lower(std::string s)
+{
+    for (char& c : s)
+        c = (char)tolower((unsigned char)c);
+    return s;
+}
+
+bool ends(const std::string& s, const std::string& tail)
+{
+    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+bool name_char(char c) { return isalnum((unsigned char)c) || c == '.' || c == '_' || c == '+' || c == '-'; }
+
+bool name_ok(const std::string& s)
+{
+    if (s.empty() || s[0] == '.' || s[0] == '-' || s.find("..") != std::string::npos)
+        return false;
+    return std::all_of(s.begin(), s.end(), name_char);
+}
+
+bool plain(const std::string& s)
+{
+    return std::none_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; });
+}
+
+bool real_dir(const std::string& p)
+{
+    struct stat st;
+    return lstat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool twin_ok(const std::string& b, const std::string& n)
+{
+    std::string head = b + ".upt.";
+    if (n.size() <= head.size() + 4 || n.compare(0, head.size(), head) != 0 || !ends(n, ".bak"))
+        return false;
+    std::string m = n.substr(head.size(), n.size() - head.size() - 4);
+    return !m.empty() && std::all_of(m.begin(), m.end(), name_char);
+}
+
+bool digits(const std::string& s, size_t max)
+{
+    return !s.empty() && s.size() <= max && s.find_first_not_of("0123456789") == std::string::npos;
+}
+
+std::vector<std::string> fields(const std::string& s, size_t n, std::string& rest)
+{
+    std::vector<std::string> out;
+    size_t at = 0;
+    while (out.size() < n) {
+        size_t sp = s.find(' ', at);
+        if (sp == std::string::npos)
+            return {};
+        out.push_back(s.substr(at, sp - at));
+        at = sp + 1;
+    }
+    rest = s.substr(at);
+    return out;
+}
+
+std::string dev_short(const std::string& v)
+{
+    size_t g = v.rfind("-g");
+    if (g == std::string::npos || g == 0)
+        return "";
+    std::string h = v.substr(g + 2);
+    if (h.size() < 7 || h.size() > 40 || h.find_first_not_of("0123456789abcdef") != std::string::npos)
+        return "";
+    return v.substr(0, g);
+}
+
+bool signed_row(const FwImage& m) { return m.cls == FwClass::Signed && !m.damaged; }
+
+int group(const FwImage& m) { return signed_row(m) || m.known ? 0 : 1; }
+
+}
+
+bool fw_hex32(const std::string& s)
+{
+    return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5)
+{
+    if (name_ok(claim))
+        return claim;
+    if (fw_hex32(build))
+        return build.substr(0, 8);
+    if (fw_hex32(md5))
+        return md5.substr(0, 8);
+    return "";
+}
+
+std::string fw_shown(const std::string& claim, const std::string& build, const std::string& file)
+{
+    std::string n = fw_name(claim, build, "");
+    if (!n.empty())
+        return n;
+    std::string b = file.substr(file.rfind('/') == std::string::npos ? 0 : file.rfind('/') + 1);
+    if (ends(lower(b), ".upt"))
+        b = b.substr(0, b.size() - 4);
+    std::string kept;
+    for (char c : b)
+        if (name_char(c))
+            kept += c;
+    return name_ok(kept) ? kept : "unknown";
+}
+
+bool fw_record(const std::string& text, const std::string& board, FwRecord& out)
+{
+    if (text.size() >= 256 || text.empty() || text.back() != '\n' || text.find('\n') != text.size() - 1)
+        return false;
+    std::string rest;
+    std::vector<std::string> f = fields(text.substr(0, text.size() - 1), 4, rest);
+    if (f.size() != 4 || rest.find(' ') != std::string::npos)
+        return false;
+    if ((f[0] != "v1" && f[0] != "r1") || f[0] != board || !fw_hex32(f[1]) || !twin_ok(f[0], f[2]) || !fw_hex32(f[3]) ||
+        !fw_hex32(rest))
+        return false;
+    out = {f[0], f[1], f[2], f[3], rest};
+    return true;
+}
+
+FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int64_t budget_ms, FwClock now)
+{
+    FwWalk L;
+    int64_t t0 = now();
+    std::string own = lower(std::string(board) + ".upt");
+    std::vector<std::string> dirs = {card};
+    struct stat rs;
+    std::string rf = card + "/" + board + ".upt";
+    if (lstat(rf.c_str(), &rs) == 0 && S_ISREG(rs.st_mode)) {
+        FwImage m;
+        m.path = L.root = rf;
+        m.name = rf.substr(card.size() + 1);
+        m.size = (int64_t)rs.st_size;
+        m.mtime = (int64_t)rs.st_mtime;
+        m.root = true;
+        L.found.push_back(m);
+    }
+    for (size_t di = 0; di < dirs.size() && !L.capped; di++) {
+        bool top = di == 0;
+        DIR* d = opendir(dirs[di].c_str());
+        if (!d)
+            continue;
+        while (dirent* e = readdir(d)) {
+            L.timed = now() - t0 > budget_ms;
+            if (++L.entries > max_entries || L.timed) {
+                L.capped = true;
+                break;
+            }
+            std::string n = e->d_name;
+            if (n.empty() || n[0] == '.' || !plain(n))
+                continue;
+            std::string full = dirs[di] + "/" + n, ln = lower(n);
+            if (top && real_dir(full)) {
+                if (ln != "funeos-backup" && ln != "funeos-logs")
+                    dirs.push_back(full);
+                continue;
+            }
+            struct stat st;
+            if (!ends(ln, ".upt") || ln.find(".part.") != std::string::npos || (top && ln == own) ||
+                lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+                continue;
+            if (top && ln == "update.upt") {
+                L.update = true;
+                L.update_path = full;
+                continue;
+            }
+            FwImage m;
+            m.path = full;
+            m.name = full.substr(card.size() + 1);
+            m.size = (int64_t)st.st_size;
+            m.mtime = (int64_t)st.st_mtime;
+            L.found.push_back(m);
+        }
+        closedir(d);
+    }
+    return L;
+}
+
+void fw_newest(std::vector<FwImage>& found)
+{
+    std::stable_sort(found.begin(), found.end(), [](const FwImage& a, const FwImage& b) {
+        if (a.root != b.root)
+            return a.root;
+        return a.mtime != b.mtime ? a.mtime > b.mtime : a.path < b.path;
+    });
+}
+
+std::string fw_list_line(const FwImage& m)
+{
+    static const char* cls[] = {"signed", "unknownkey", "unsigned", "hidden", "unread"};
+    static const char* hide[] = {"none", "old", "nocardfw", "board", "noform", "disagree"};
+    auto dash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
+    return std::string(cls[(int)m.cls]) + " " + (m.older ? "1" : "0") + " " + (m.test ? "1" : "0") + " " +
+           (m.id ? "1" : "0") + " " + std::to_string(m.seq) + " " + dash(m.key) + " " + dash(m.build) + " " +
+           (m.cardfw ? "1" : "0") + " " + (m.rescue ? "1" : "0") + " " + hide[(int)m.hide] + " " + dash(m.version) +
+           " " + m.path;
+}
+
+bool fw_list_read(const std::string& line, FwImage& m)
+{
+    std::string rest;
+    std::vector<std::string> f = fields(line, 11, rest);
+    if (f.size() != 11 || rest.empty() || !plain(rest))
+        return false;
+    static const char* cls[] = {"signed", "unknownkey", "unsigned", "hidden", "unread"};
+    static const char* hide[] = {"none", "old", "nocardfw", "board", "noform", "disagree"};
+    int c = -1, h = -1;
+    for (int i = 0; i < 5; i++)
+        if (f[0] == cls[i])
+            c = i;
+    for (int i = 0; i < 6; i++)
+        if (f[9] == hide[i])
+            h = i;
+    auto bit = [](const std::string& s) { return s == "0" || s == "1"; };
+    if (c < 0 || h < 0 || !bit(f[1]) || !bit(f[2]) || !bit(f[3]) || !bit(f[7]) || !bit(f[8]) || !digits(f[4], 10) ||
+        strtoull(f[4].c_str(), nullptr, 10) > 0xffffffffull)
+        return false;
+    FwImage o;
+    o.cls = (FwClass)c;
+    o.hide = (FwHide)h;
+    o.older = f[1] == "1";
+    o.test = f[2] == "1";
+    o.id = f[3] == "1";
+    o.seq = (uint32_t)strtoull(f[4].c_str(), nullptr, 10);
+    o.key = f[5] == "-" ? "" : f[5];
+    o.build = f[6] == "-" ? "" : f[6];
+    o.cardfw = f[7] == "1";
+    o.rescue = f[8] == "1";
+    o.version = f[10] == "-" ? "" : f[10];
+    o.path = rest;
+    o.name = m.name;
+    o.size = m.size;
+    o.mtime = m.mtime;
+    o.root = m.root;
+    o.known = m.known;
+    o.update = m.update;
+    if (!fw_hex32(o.build))
+        o.build.clear();
+    m = o;
+    return true;
+}
+
+std::vector<FwImage> fw_order(std::vector<FwImage> imgs, const std::string& running, const FwRecord* k)
+{
+    std::vector<FwImage> out;
+    for (FwImage& m : imgs) {
+        if (!m.known && (m.cls == FwClass::Hidden || m.cls == FwClass::Unread))
+            continue;
+        if (!fw_hex32(m.build))
+            m.build.clear();
+        m.running = !m.damaged && (m.known ? k && k->build == running
+                                           : signed_row(m) && m.id && !m.build.empty() && m.build == running);
+        out.push_back(m);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const FwImage& a, const FwImage& b) {
+        if (group(a) != group(b))
+            return group(a) < group(b);
+        if (a.seq != b.seq)
+            return a.seq > b.seq;
+        if (group(a) == 0 && a.version != b.version)
+            return a.version > b.version;
+        return a.path < b.path;
+    });
+    std::vector<FwImage> rows;
+    for (const FwImage& m : out) {
+        bool merged = false;
+        if (signed_row(m) && m.id && !m.build.empty() && !m.known) {
+            if (k && m.build == k->build)
+                merged = true;
+            for (const FwImage& r : rows)
+                merged = merged || (signed_row(r) && r.id && !r.known && r.build == m.build);
+        }
+        if (!merged)
+            rows.push_back(m);
+    }
+    for (FwImage& m : rows)
+        m.title = fw_shown(m.version, m.build, m.name);
+    for (FwImage& m : rows) {
+        std::string s = dev_short(m.title);
+        bool clash = s.empty();
+        for (const FwImage& o : rows)
+            clash = clash || (&o != &m && (o.title == s || dev_short(o.title) == s));
+        if (!clash)
+            m.title = s;
+    }
+    for (FwImage& m : rows) {
+        int same = 0;
+        for (const FwImage& o : rows)
+            same += o.title == m.title;
+        if (same < 2)
+            continue;
+        size_t sl = m.name.rfind('/');
+        m.folder = sl == std::string::npos ? "card root" : fw_shown(m.name.substr(0, sl), "", m.name.substr(0, sl));
+    }
+    return rows;
+}
+
+const char* fw_word(const FwImage& m)
+{
+    if (m.cls == FwClass::UnknownKey)
+        return "unknownkey";
+    if (m.cls != FwClass::Signed || m.damaged)
+        return "unsigned";
+    return m.older ? "older" : m.test ? "test" : "signed";
+}
+
+std::string fw_value(const FwImage& m)
+{
+    std::vector<std::string> v;
+    if (m.running && (m.known || signed_row(m)))
+        v.push_back("running");
+    if (m.known) {
+        v.push_back("known good");
+    } else if (signed_row(m)) {
+        if (m.older)
+            v.push_back("older");
+        if (m.test)
+            v.push_back("test");
+    } else {
+        v.push_back("unsigned");
+    }
+    if (!m.folder.empty())
+        v.push_back(m.folder);
+    std::string s;
+    for (const std::string& w : v)
+        s += (s.empty() ? "" : ", ") + w;
+    return s;
+}
+
+std::string fw_title(const FwImage& m)
+{
+    std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
+    if (m.known && !signed_row(m))
+        return "known good " + v;
+    if (m.cls == FwClass::UnknownKey)
+        return "unknown key firmware";
+    if (!signed_row(m))
+        return "unsigned firmware";
+    if (m.running)
+        return "reinstall " + v;
+    return m.older ? "older " + v : m.test ? "test signed " + v : "update " + v;
+}
+
+std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string& k, bool record)
+{
+    std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
+    bool sg = signed_row(m);
+    std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to come back, hold volume up at power on" : "";
+    if (m.known)
+        return {"restarts to install the known good version", ""};
+    if (m.damaged)
+        return {"the file does not match its signature", kSettingsBack};
+    if (m.running && sg)
+        return {"same as the running firmware", ""};
+    if (!record)
+        return {kNoRecordBody, two};
+    if (!sg)
+        return {k.empty() ? std::string("not signed. if it fails, it needs a computer")
+                          : "says " + v + ", not signed. if it does not start, only a computer brings " + k + " back",
+                kSettingsBack};
+    if (!m.id)
+        return {kImageTest, kSettingsBack};
+    return {"restarts to install. " + (k.empty() ? std::string("K") : k) + " stays as known good", two};
+}
+
+bool fw_ours(const FwImage& m)
+{
+    if (m.cls == FwClass::Hidden)
+        return m.hide == FwHide::Old || m.hide == FwHide::NoCardfw || m.hide == FwHide::Disagree;
+    return m.cls == FwClass::Signed || m.cls == FwClass::UnknownKey || m.cls == FwClass::Unsigned;
+}
+
+std::vector<FwImage> fw_candidates(const std::string& card, const FwWalk& w, const FwRecord* k, bool root_k, FwList& L)
+{
+    std::vector<FwImage> out;
+    L.update = w.update;
+    L.capped = w.capped;
+    L.walk_timed = w.timed;
+    if (k && !k->twin.empty()) {
+        FwImage t;
+        t.path = card + "/" + k->twin;
+        t.name = k->twin;
+        t.known = true;
+        out.push_back(t);
+    }
+    std::vector<FwImage> found = w.found;
+    fw_newest(found);
+    for (const FwImage& f : found)
+        if (f.root && !root_k)
+            out.push_back(f);
+    if (!w.update_path.empty()) {
+        FwImage u;
+        u.path = w.update_path;
+        u.name = w.update_path.substr(card.size() + 1);
+        u.update = true;
+        out.push_back(u);
+    }
+    int n = 0;
+    for (const FwImage& f : found) {
+        if (f.root)
+            continue;
+        if (n++ < kFwIdentify) {
+            out.push_back(f);
+        } else {
+            L.not_read++;
+            L.cut = true;
+        }
+    }
+    return out;
+}
+
+void fw_collect(FwList& L, const std::vector<FwImage>& got, const FwRecord* k, const std::string& running, int64_t ksize)
+{
+    std::vector<FwImage> imgs;
+    bool root = std::any_of(got.begin(), got.end(), [](const FwImage& m) { return m.root; });
+    L.k_bad = L.k_bad || (L.record && !k);
+    auto too_old = [](const FwImage& m) {
+        return m.cls == FwClass::Hidden && (m.hide == FwHide::Old || m.hide == FwHide::NoCardfw);
+    };
+    for (FwImage m : got) {
+        if (m.known) {
+            if (!k)
+                continue;
+            m.build = k->build;
+            if (m.version.empty() && m.name.size() > k->board.size() + 9) {
+                std::string v = m.name.substr(k->board.size() + 5, m.name.size() - k->board.size() - 9);
+                m.version = v.substr(0, v.rfind('-'));
+            }
+            imgs.push_back(m);
+            continue;
+        }
+        if (m.cls == FwClass::Unread) {
+            L.not_read++;
+            L.timed = true;
+            continue;
+        }
+        if (m.update) {
+            if (!L.record && !root) {
+                L.recovery = m;
+                L.recovery_row = true;
+                L.recovery_hidden = too_old(m);
+            } else {
+                L.update_ours = fw_ours(m);
+            }
+            continue;
+        }
+        if (m.root && !L.record) {
+            L.recovery = m;
+            L.recovery_row = true;
+            L.recovery_hidden = too_old(m);
+            continue;
+        }
+        if (m.root && L.record && (!k || (m.id ? m.build == k->build : ksize >= 0 && m.size == ksize)))
+            continue;
+        if (m.cls == FwClass::Hidden || fw_name(m.version, "", "") != m.version) {
+            L.not_listed++;
+            continue;
+        }
+        imgs.push_back(m);
+    }
+    L.rows = fw_order(imgs, running, k);
+}
+
+bool fw_own_player(const std::string& exe, bool safe) { return exe == "/usr/bin/funeos" && !safe; }
+
+std::string fw_line(const FwList& L, const FwLineCtx& c)
+{
+    if (!c.card.empty())
+        return c.card;
+    if (L.update && L.record)
+        return L.update_ours ? "update.upt blocks flashing. pick it to move it aside"
+                             : "update.upt blocks flashing. remove it on a computer";
+    if (!L.record && L.recovery_hidden)
+        return L.recovery.name + " is too old to come back from";
+    if (!L.record)
+        return "no known good version on this card";
+    if (c.k_damaged || L.k_bad)
+        return "the known good copy on the card is damaged";
+    bool only_k = std::all_of(L.rows.begin(), L.rows.end(), [](const FwImage& m) { return m.known; });
+    if (only_k && L.not_listed == 0 && L.not_read == 0 && !L.capped)
+        return "copy a funeOS .upt into a folder on the card";
+    if (L.not_listed > 0)
+        return std::to_string(L.not_listed) + (L.not_listed == 1 ? " file" : " files") +
+               " not listed: too old to come back from, no signature, or not for this player";
+    if (L.not_read > 0)
+        return std::string(L.cut ? "stopped after 32 images, " : "stopped after 5 s, ") + std::to_string(L.not_read) +
+               (L.not_read == 1 ? " file" : " files") + " not read";
+    if (L.capped)
+        return L.walk_timed ? "stopped after 3 s, put images nearer the card root"
+                            : "stopped after 4096 files, put images nearer the card root";
+    if (!c.paged.empty())
+        return c.paged;
+    return c.running.empty() ? "" : "running " + c.running;
+}
+
+std::string fw_handoff(const FwImage& m)
+{
+    if (m.known)
+        return "firmware known-good " + m.build;
+    return std::string("firmware ") + fw_word(m) + " " + m.version + " " + std::to_string(m.seq) + " " +
+           std::to_string(m.size) + " " + std::to_string(m.mtime) + " " + (m.build.empty() ? "-" : m.build) + " " +
+           m.name;
+}
+
+std::string fw_keep_handoff(const FwImage& m)
+{
+    return "keepk " + m.version + " " + std::to_string(m.seq) + " " + std::to_string(m.size) + " " +
+           std::to_string(m.mtime) + " " + m.build + " " + m.name;
+}
+
+}

@@ -915,7 +915,7 @@ compile() {
         [[ $s == bt/core.cpp || $s == bt/conctl.cpp ]] && ((con)) && extra+=(-DFD_CON)
         [[ $s == con/proto.cpp ]] && extra=("${sflags[@]}" -I"$out/sig")
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/sig")
-        [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
+        [[ $s == tests/svcsig_* || $s == tests/fwlist_test.cpp || $s == tests/rescue_test.cpp ]] && extra=("${sflags[@]}")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
         [[ $s == app/rescue_main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == tools/gltest.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
@@ -972,10 +972,10 @@ compile() {
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
     pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
         "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
-    pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,lib_util}.cpp.o \
+    pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,sys_fwid,sys_fwlist,lib_util}.cpp.o \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
-        pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,lib_util}.cpp.o \
+        pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,sys_fwid,sys_fwlist,lib_util}.cpp.o \
             "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o

@@ -9917,8 +9917,10 @@ int main(int argc, char** argv)
     svc_app = &app;
 #endif
     app.set_marks(&marks);
-    if constexpr (board::kRescue)
+    if constexpr (board::kRescue) {
         app.set_rescue(access("/usr/bin/funeos-rescue", X_OK) == 0);
+        app.set_keepk(fw_own_player(exe_path(), safe), [&mk] { return mk.healthy(); });
+    }
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
     if (sys)
@@ -11352,7 +11354,8 @@ int main(int argc, char** argv)
             restarted = true;
         }
         if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
-            if (!write_atomic(dirs.run + "/funeos.rescue", "", 0))
+            std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n";
+            if (!write_atomic(dirs.run + "/funeos.rescue", hand.data(), hand.size()))
                 fprintf(stderr, "funeos: %s/funeos.rescue not written\n", dirs.run.c_str());
             running = false;
         }

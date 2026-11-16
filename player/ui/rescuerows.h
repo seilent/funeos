@@ -8,7 +8,7 @@
 
 namespace fd {
 
-enum class RescuePage : uint8_t { Top, Settings, Data, Reset, Usb, Firmware, Images, Backups, Storage, None };
+enum class RescuePage : uint8_t { Top, Settings, Data, Reset, Usb, Firmware, Backups, Storage, None };
 enum class RescueKind : uint8_t { Exit, Read, Write, Page, Back, More, Boot, Set };
 enum class RescueShow : uint8_t {
     Always,
@@ -16,13 +16,11 @@ enum class RescueShow : uint8_t {
     Start,
     NoStart,
     Card,
-    CardRw,
     Data,
     DataCard,
     Restore,
     KeepOld,
     Factory,
-    FlashK,
     RestoreK,
     Stock,
 };
@@ -58,9 +56,10 @@ struct RescueView {
     bool start = true;
     bool card = false, card_rw = false;
     bool data = false, kept_two = false, usb_on = false;
-    int backups = 0, images = -1;
+    int backups = 0;
     RescueK k = RescueK::None;
-    std::string k_version;
+    bool stock_old = false;
+    std::string k_version, root_version, stock_name;
     std::vector<std::pair<std::string, std::string>> set_values;
 };
 

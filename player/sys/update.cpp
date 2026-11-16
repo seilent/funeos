@@ -10,10 +10,12 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../core/clock.h"
 #include "../lib/md5.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
+#include "fwid.h"
 #include "isoread.h"
 
 namespace fd {
@@ -206,6 +208,127 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, Upt
         r = upt_sign(fd, path, (uint64_t)st.st_size, floor, cancel, *info);
     close(fd);
     return r;
+}
+
+UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std::atomic<bool>* cancel)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return UptCheck::Missing;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (int64_t)st.st_size != m.size ||
+        (int64_t)st.st_mtime != m.mtime) {
+        close(fd);
+        return UptCheck::Missing;
+    }
+    UptCheck r = UptCheck::Ok;
+    if (m.cls == FwClass::Signed && !m.damaged) {
+        UptInfo info;
+        r = upt_sign(fd, path, (uint64_t)st.st_size, floor, cancel, info);
+        if (r == UptCheck::Ok && info.sign == UptSign::Unsigned) {
+            m.damaged = true;
+            m.running = false;
+            r = m.id ? UptCheck::Ok : UptCheck::Bad;
+        } else if (r == UptCheck::Ok) {
+            close(fd);
+            return r;
+        }
+    }
+    if (r == UptCheck::Ok)
+        r = check_fd(fd, cancel);
+    close(fd);
+    return r;
+}
+
+FwList fw_list(const std::string& card, const char* board, uint32_t floor, const std::string& running, FwClock now,
+               const std::atomic<bool>* cancel, const char* old_key)
+{
+    FwList L;
+    int64_t t0 = now();
+    std::string b = board, rec = card + "/" + b + ".upt.k";
+    struct stat st;
+    L.record = lstat(rec.c_str(), &st) == 0;
+    FwRecord k;
+    bool kok = L.record && fw_record(read_small(rec), b, k);
+    int64_t ksize = kok && lstat((card + "/" + k.twin).c_str(), &st) == 0 ? (int64_t)st.st_size : -1;
+    FwWalk w = fw_walk(card, board, kFwEntries, kFwWalkMs, now);
+    std::vector<FwImage> cands = fw_candidates(card, w, kok ? &k : nullptr, false, L), got;
+    for (const FwImage& c : cands) {
+        FwImage m = c;
+        bool late = !c.known && !c.root && !c.update && now() - t0 > kFwBudgetMs;
+        if (!late && !(cancel && cancel->load())) {
+            m = fw_identify(c.path, board, floor, old_key ? old_key : kNoCardfwKey);
+            m.name = c.name;
+            m.size = c.size;
+            m.mtime = c.mtime;
+            m.root = c.root;
+            m.known = c.known;
+            m.update = c.update;
+        }
+        got.push_back(m);
+    }
+    fw_collect(L, got, kok ? &k : nullptr, running, ksize);
+    return L;
+}
+
+FwLister::~FwLister() { stop(); }
+
+void FwLister::stop()
+{
+    cancel_ = true;
+    if (th_.joinable())
+        th_.join();
+}
+
+bool FwLister::begin()
+{
+    if (th_.joinable() && !done_.load())
+        return false;
+    if (th_.joinable())
+        th_.join();
+    done_ = false;
+    cancel_ = false;
+    return true;
+}
+
+bool FwLister::list(const std::string& card, uint32_t floor, const std::string& running)
+{
+    if (!begin())
+        return false;
+    checking_ = false;
+    th_ = std::thread([this, card, floor, running] {
+        lower_priority(10, true);
+        list_ = fw_list(card, board::kName, floor, running, [] { return clock_ms(CLOCK_MONOTONIC); }, &cancel_);
+        checked_ = cancel_.load() ? UptCheck::Cancelled : UptCheck::Ok;
+        done_ = true;
+    });
+    return true;
+}
+
+bool FwLister::check(const std::string& card, const FwImage& m, uint32_t floor)
+{
+    if (!begin())
+        return false;
+    checking_ = true;
+    img_ = m;
+    th_ = std::thread([this, card, floor] {
+        lower_priority(10, true);
+        checked_ = fw_check(card + "/" + img_.name, floor, img_, &cancel_);
+        done_ = true;
+    });
+    return true;
+}
+
+bool FwLister::take(FwList& list, FwImage& img, UptCheck& checked, bool& was_check)
+{
+    if (!th_.joinable() || !done_.load())
+        return false;
+    th_.join();
+    was_check = checking_;
+    list = list_;
+    img = img_;
+    checked = checked_;
+    return true;
 }
 
 UptChecker::~UptChecker() { stop(); }

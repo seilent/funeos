@@ -98,6 +98,8 @@ lib sys/uevent.cpp
 lib sys/update.cpp
 lib sys/isoread.cpp
 lib sys/uptread.cpp
+lib sys/fwlist.cpp
+lib sys/fwid.cpp
 lib sys/usb.cpp
 lib ui/accent.cpp
 lib ui/palette.cpp
@@ -274,6 +276,7 @@ tests tests/bidi_test.cpp
 tests tests/shape_test.cpp
 tests tests/con_test.cpp
 tests tests/uptfuzz_test.cpp
+tests tests/fwlist_test.cpp
 tests tests/light_test.cpp
 tests ui/gllower.cpp !gl
 tests tests/drm_test.cpp drm_presenter
@@ -488,6 +491,7 @@ rescue_lib gfx/xform.cpp
 rescue_lib lib/section.cpp
 rescue_lib lib/util.cpp
 rescue_lib sys/backlight.cpp
+rescue_lib sys/fwlist.cpp
 rescue_lib ui/accent.cpp
 rescue_lib ui/palette.cpp
 rescue_lib ui/hud.cpp

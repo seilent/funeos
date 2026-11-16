@@ -1671,7 +1671,13 @@ public:
     void render_power(Canvas& c);
     bool restart_wanted() const { return restart_; }
     bool rescue_wanted() const { return rescue_; }
+    const std::string& rescue_line() const { return rescue_line_; }
     void set_rescue(bool on) { rescue_ok_ = on; }
+    void set_keepk(bool own, std::function<bool()> healthy)
+    {
+        keepk_own_ = own;
+        keepk_healthy_ = std::move(healthy);
+    }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t screen_off_from() const { return std::max(last_input_, unplug_at_); }
@@ -1772,7 +1778,7 @@ private:
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped, AppAsk,
-        AppClear, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset,
+        AppClear, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -1783,7 +1789,7 @@ private:
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
-             album = false, np_keys = false;
+             album = false, np_keys = false, firmware = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2021,12 +2027,20 @@ private:
             return true;
 #endif
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
-               sheet_.pictures || sheet_.playlists;
+               sheet_.pictures || sheet_.playlists || sheet_.firmware;
     }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
     void begin_rows(const RowItem& focus, int64_t now);
     void open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now);
+    void open_fw_sheet(int64_t now);
+    void fw_ask(const FwImage& m, bool keep, int64_t now);
+    void fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
+                   const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now);
+    void fw_go(bool keep, int64_t now);
+    bool fw_open() const;
+    bool update_start();
+    const FwImage* fw_keep_item() const;
     void open_band_sheet(int band, int out, EqField focus, int64_t now);
     void open_import_sheet(int64_t now);
     void open_backup_sheet(int64_t now);
@@ -3715,6 +3729,12 @@ private:
     bool upd_hold_ = false, upd_confirmed_ = false, upd_wait_ = false, upd_art_on_ = false;
     uint32_t upd_mark_ = 0;
     UptInfo upd_info_;
+    FwList fw_list_;
+    FwImage fw_pick_;
+    std::string fw_checking_, rescue_line_;
+    bool fw_pending_ = false, fw_asking_ = false, fw_keep_ = false, fw_recovery_ = false, fw_norec_ = false,
+         keepk_own_ = false;
+    std::function<bool()> keepk_healthy_;
     Lyrics lyrics_;
     Dir lyr_dir_ = Dir::Ltr;
     bool lyr_hidden_ = false;

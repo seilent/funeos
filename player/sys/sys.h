@@ -65,11 +65,14 @@ public:
 enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 
 struct SysEvent {
-    enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed } type;
+    enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady, FwChecked } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
     UptInfo upt;
+    FwList fw;
+    FwImage img;
+    bool ok = false;
 };
 
 enum class PowerOff { Started, NeedConfirm, Refused };
@@ -169,8 +172,13 @@ public:
     bool poweroff_wanted() const { return poweroff_; }
     bool power_pending() const { return power_wait_; }
     bool update_check();
-    bool update_checking() const { return upt_.running(); }
-    bool update_busy() const { return upt_.busy(); }
+    bool update_checking() const { return upt_.running() || fw_.running(); }
+    bool update_busy() const { return upt_.busy() || fw_.busy(); }
+    bool fw_list();
+    bool fw_check(const FwImage& m);
+    bool fw_hand(const FwImage& m, bool keep, std::string& line);
+    const std::string& fw_build() const { return fw_build_; }
+    const std::string& fw_version() const { return fw_version_; }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
 #ifdef FD_BOARD_A105
     void set_keep_io(const UptKeepIo& io) { keep_io_ = io; }
@@ -202,11 +210,12 @@ private:
     void hold(HoldKind k) override
     {
         upt_.cancel();
+        fw_.cancel();
         upt_ok_ = false;
         mtp_.hold(k, ops_.now_ms());
         r_.hold(k);
     }
-    bool held() override { return !upt_.running() && mtp_.held() && r_.held(); }
+    bool held() override { return !upt_.running() && !fw_.running() && mtp_.held() && r_.held(); }
     std::vector<SdTask> unheld() override;
     void resume(bool left) override;
     void rescan() override { r_.rescan(); }
@@ -255,6 +264,8 @@ private:
     std::string upt_root_, upt_path_, hold_path_;
     bool hold_ = false;
     UptChecker upt_;
+    FwLister fw_;
+    std::string fw_build_, fw_version_;
     UptStamp upt_stamp_;
     UptInfo upt_info_;
     uint32_t upt_floor_ = sig::running_seq();

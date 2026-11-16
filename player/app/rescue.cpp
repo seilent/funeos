@@ -42,13 +42,6 @@ bool regular(const std::string& p)
     return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
-std::string lower(std::string s)
-{
-    for (char& c : s)
-        c = (char)tolower((unsigned char)c);
-    return s;
-}
-
 bool ends(const std::string& s, const std::string& tail)
 {
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
@@ -292,6 +285,19 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
         sub = busy ? "try again in a minute" : "nothing changed";
     } else if (id == "usbdebug") {
         sub = busy ? "try again in a minute" : "not changed";
+    } else if (id == "flash" || id == "keepk") {
+        std::string tag = id == "flash" ? " not installed: " : " not kept: ";
+        size_t at = l.find(tag);
+        if (at != std::string::npos) {
+            line = l.substr(0, at + tag.size() - 2);
+            sub = l.substr(at + tag.size());
+        } else if (ends(l, " has no recovery menu")) {
+            line = l;
+            sub.clear();
+        } else {
+            line = title + (id == "flash" ? " not installed" : " not kept");
+            sub = busy ? "try again in a minute" : l;
+        }
     } else if (id == "set") {
         sub = busy                                        ? "try again in a minute"
               : head(l, "set: funeos is running")         ? "funeos is running"
@@ -422,49 +428,6 @@ DataState read_data(const RescueEnv& e, pid_t own_group)
     return s;
 }
 
-ImageList search_images(const std::string& card, const char* board, int max_entries, int64_t budget_ms,
-                        RescueClock now)
-{
-    ImageList L;
-    int64_t t0 = now();
-    std::string own = lower(std::string(board) + ".upt");
-    std::vector<std::string> dirs = {card}, subs;
-    for (size_t di = 0; di < dirs.size() && !L.capped; di++) {
-        bool top = di == 0;
-        DIR* d = opendir(dirs[di].c_str());
-        if (!d)
-            continue;
-        while (dirent* e = readdir(d)) {
-            L.timed = now() - t0 > budget_ms;
-            if (++L.entries > max_entries || L.timed) {
-                L.capped = true;
-                break;
-            }
-            std::string n = e->d_name;
-            if (n.empty() || n[0] == '.')
-                continue;
-            std::string full = dirs[di] + "/" + n, ln = lower(n);
-            if (top && real_dir(full)) {
-                if (ln != "funeos-backup" && ln != "funeos-logs")
-                    dirs.push_back(full);
-                continue;
-            }
-            if (!ends(ln, ".upt") || ln.find(".part.") != std::string::npos || !regular(full))
-                continue;
-            if (top && ln == own)
-                continue;
-            if (top && ln == "update.upt") {
-                L.update = true;
-                continue;
-            }
-            L.paths.push_back(full);
-        }
-        closedir(d);
-    }
-    std::sort(L.paths.begin(), L.paths.end());
-    return L;
-}
-
 std::vector<std::string> list_backups(const std::string& card, const char* board)
 {
     std::vector<std::string> out;
@@ -483,33 +446,80 @@ std::vector<std::string> list_backups(const std::string& card, const char* board
     return out;
 }
 
-bool statement_read(const std::string& out, int rc, ImageRow& row)
+std::pair<std::string, std::string> image_body(Fonts& f, const FwImage& m, const std::string& k, bool record)
 {
-    std::vector<std::string> w = words(last_line(out));
-    if ((rc != 0 && rc != 6) || w.size() < 2 || w[0] != (rc == 0 ? "signed" : "older"))
-        return false;
-    row.rc = rc;
-    row.version = w[1];
-    row.test = w.size() > 2 && w[2] == "test";
-    return true;
+    std::pair<std::string, std::string> b = fw_body(m, k, record);
+    return k.empty() || RecoveryPage::body_fits(f, b.first) ? b : fw_body(m, "", record);
 }
 
-std::string image_value(const ImageRow& r)
+std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const RescueView& v, const FwImage* asking,
+                                          bool k_bad, std::vector<std::string>& paths)
 {
-    return r.rc == 6 ? "older " + r.version : r.test ? "test " + r.version : r.version;
+    std::vector<RecoveryPage::Row> items;
+    for (const FwImage& m : L.rows) {
+        bool ask = m.known || (asking && m.path == asking->path);
+        const FwImage& w = ask && !m.known ? *asking : m;
+        RecoveryPage::Row r{m.known ? "known" : ask ? "imageyes" : "image", m.title, RecoveryPage::Act::Row, {},
+                            fw_value(m), {}, "update firmware", "keep firmware"};
+        if (ask && !k_bad) {
+            std::pair<std::string, std::string> b = image_body(f, w, v.k_version, L.record);
+            r.asks = {fw_title(w)};
+            r.body = b.first;
+            r.sub = b.second;
+        }
+        items.push_back(r);
+        paths.push_back(m.path);
+    }
+    for (const RecoveryPage::Row& r : rescue_rows(RescuePage::Firmware, v)) {
+        const RescueRow* t = rescue_row(r.id);
+        if (t && t->kind != RescueKind::Back) {
+            items.push_back(r);
+            paths.push_back("");
+        }
+    }
+    if (L.update && L.update_ours && !(L.recovery_row && L.recovery.update)) {
+        RecoveryPage::Row r{"updatemove", "update.upt", RecoveryPage::Act::Row, {"move update.upt?"}, "move aside",
+                            {}, "move", "cancel"};
+        r.body = "it joins the list in funeos-firmware";
+        if (!RecoveryPage::body_fits(f, r.body))
+            r.body = "it moves to funeos-firmware";
+        items.push_back(r);
+        paths.push_back("");
+    } else if (L.update && !(L.recovery_row && L.recovery.update)) {
+        items.push_back({"update", "update.upt", RecoveryPage::Act::Row, {}, "remove on a computer"});
+        paths.push_back("");
+    }
+    return items;
 }
 
-std::string image_title(const ImageRow& r)
+bool rescue_hand(const RescueArgs& a, std::string& why)
 {
-    return r.rc == 6 ? "older " + r.version : r.test ? "test signed " + r.version : "update " + r.version;
-}
-
-std::string image_body(Fonts& f, const ImageRow& m, const std::string& k)
-{
-    if (m.test)
-        return kImageTest;
-    std::string b = "restarts to install. " + k + " stays as known good";
-    return !k.empty() && RecoveryPage::body_fits(f, b) ? b : "restarts to install. K stays as known good";
+    auto num = [](const std::string& s) {
+        return !s.empty() && s.size() <= 19 && s.find_first_not_of("0123456789") == std::string::npos;
+    };
+    bool keep = a.entry == "keepk";
+    if (a.entry != "firmware" && !keep)
+        return true;
+    if (!keep && !a.known.empty() && a.cls.empty() && a.image.empty()) {
+        why = fw_hex32(a.known) ? "" : "known good build " + a.known;
+        return why.empty();
+    }
+    static const char* words[] = {"signed", "test", "older", "unsigned", "unknownkey"};
+    bool cls = keep ? a.cls.empty() : std::find(std::begin(words), std::end(words), a.cls) != std::end(words);
+    std::string img = "/" + a.image + "/";
+    if (!cls || !a.known.empty())
+        why = "class " + a.cls;
+    else if (fw_name(a.version, "", "") != a.version)
+        why = "version " + a.version;
+    else if (!num(a.seq) || a.seq.size() > 10 || strtoull(a.seq.c_str(), nullptr, 10) > 0xffffffffull || !num(a.size) ||
+             !num(a.mtime))
+        why = "seq, size or mtime";
+    else if (!(fw_hex32(a.build) || (!keep && a.build == "-")))
+        why = "build " + a.build;
+    else if (a.image.empty() || a.image[0] == '/' || img.find("/../") != std::string::npos ||
+             a.image.find('\n') != std::string::npos)
+        why = "image " + a.image;
+    return why.empty();
 }
 
 std::vector<int> keys_down(int fd, RescueIoctl io)
@@ -615,6 +625,22 @@ Rescue::Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock)
     seq_ = trim(read_small(path("/etc/funeos/seq")));
     if (seq_.empty() || seq_.size() > 10 || seq_.find_first_not_of("0123456789") != std::string::npos)
         seq_ = "0";
+    build_ = trim(read_small(path("/etc/funeos/build")));
+    if (!fw_hex32(build_))
+        build_.clear();
+    version_ = trim(read_small(path("/etc/funeos/version")));
+    version_ = version_.empty() ? "" : fw_shown(version_, build_, "");
+    std::string why;
+    hand_ = (args_.entry == "firmware" || args_.entry == "keepk") && rescue_hand(args_, why) &&
+            (!args_.image.empty() || !args_.known.empty());
+    bool entry = args_.entry == "firmware" || args_.entry == "keepk";
+    if (entry && !hand_) {
+        fprintf(stderr, "funeos-rescue: handoff refused, %s\n", why.empty() ? "no image" : why.c_str());
+        std::string v = args_.version.empty() || fw_name(args_.version, "", "") != args_.version ? "firmware"
+                                                                                                   : args_.version;
+        pend_line_ = v + (args_.entry == "keepk" ? " not kept" : " not installed");
+        pend_sub_ = "the request from settings did not check";
+    }
 }
 
 void Rescue::open(int64_t now)
@@ -634,6 +660,8 @@ void Rescue::open(int64_t now)
     }
     if (args_.ums)
         show(RescuePage::Storage);
+    else if (hand_ || !pend_line_.empty())
+        firmware(now);
     else
         show(RescuePage::Top, args_.entry == "crash" || args_.entry == "gate" ? row_index(RescuePage::Top, "safe") : 0);
 }
@@ -676,16 +704,6 @@ std::string Rescue::line_for(RescuePage p) const
         return view_.data ? "" : data_.why;
     case RescuePage::Usb:
         return view_.card ? "" : card_line(card_);
-    case RescuePage::Firmware:
-        return !view_.card_rw ? card_line(card_) : view_.k == RescueK::None ? k_line_ : "";
-    case RescuePage::Images: {
-        std::string l = not_listed_ > 0 ? std::to_string(not_listed_) + " not listed" : "";
-        std::string cap = timed_ ? "search stopped after " + std::to_string(kImageBudgetMs / 1000) + " s"
-                                 : "search stopped at " + std::to_string(kImageEntries) + " entries";
-        if (capped_)
-            l += (l.empty() ? "" : ", ") + cap;
-        return l;
-    }
     case RescuePage::Storage:
         return "usb storage on. eject the card on the computer, then stop";
     case RescuePage::Backups:
@@ -699,19 +717,11 @@ void Rescue::show(RescuePage p, int focus)
 {
     at_ = p;
     std::vector<RecoveryPage::Row> items, rows;
-    std::vector<std::string> paths;
-    if (p == RescuePage::Images || p == RescuePage::Backups) {
-        if (p == RescuePage::Images) {
-            if (update_upt_)
-                items.push_back({"update", "update.upt", RecoveryPage::Act::None, {}, "remove on a computer"});
-            for (const ImageRow& m : imgs_) {
-                RecoveryPage::Row r{"image", m.name, RecoveryPage::Act::Row, {image_title(m)}, image_value(m), {},
-                                    "update firmware", "keep firmware"};
-                r.body = image_body(fonts_, m, k_name_);
-                if (m.rc == 6 || m.test)
-                    r.sub = kSettingsBack;
-                items.push_back(r);
-            }
+    std::vector<std::string> paths, all;
+    std::string line;
+    if (p == RescuePage::Firmware || p == RescuePage::Backups) {
+        if (p == RescuePage::Firmware) {
+            items = image_rows(fonts_, fw_, view_, asking_ ? &pick_ : nullptr, k_bad_, all);
         } else {
             const RescueRow* t = rescue_row("restoretar");
             for (const std::string& b : backups_) {
@@ -725,36 +735,46 @@ void Rescue::show(RescuePage p, int focus)
                 }
                 items.push_back(r);
             }
-        }
-        std::vector<std::string> all;
-        if (p == RescuePage::Images && update_upt_)
-            all.push_back("");
-        if (p == RescuePage::Images)
-            for (const ImageRow& m : imgs_)
-                all.push_back(m.path);
-        else
             all = backups_;
+        }
         int pages = rescue_list_pages((int)items.size()), per = rescue_per_list();
         int from = pages == 1 ? 0 : (list_at_ % pages) * per;
         rows = rescue_list(items, list_at_);
         for (size_t i = 0; i < rows.size(); i++)
             paths.push_back(strcmp(rows[i].id, "more") == 0 ? "" : all[(size_t)from + i]);
         for (const RecoveryPage::Row& r : rescue_rows(p, view_)) {
-            rows.push_back(r);
-            paths.push_back("");
+            const RescueRow* t = rescue_row(r.id);
+            if (t && t->kind == RescueKind::Back) {
+                rows.push_back(r);
+                paths.push_back("");
+            }
+        }
+        if (p == RescuePage::Firmware) {
+            FwLineCtx c;
+            c.card = view_.card_rw ? "" : card_line(card_);
+            c.k_damaged = k_bad_;
+            if (c.card.empty())
+                c.card = k_why_;
+            c.running = version_;
+            c.paged = rescue_list_line((int)items.size(), list_at_);
+            line = fw_line(fw_, c);
+        } else {
+            line = line_for(p);
         }
     } else {
         rows = rescue_rows(p, view_);
         paths.assign(rows.size(), "");
+        line = line_for(p);
     }
     paths_ = paths;
-    page_.menu(rescue_page_header(p), line_for(p), rows, focus);
+    page_.menu(rescue_page_header(p), line, rows, focus);
 }
 
 void Rescue::toast(const std::string& line, const std::string& sub, int64_t now)
 {
     page_.toast(line, sub, now);
     toasted_ = line;
+    toast_sub_ = sub;
     toast_at_ = now;
 }
 
@@ -794,13 +814,15 @@ void Rescue::working(int64_t now)
 void Rescue::firmware(int64_t now)
 {
     at_ = RescuePage::Firmware;
-    imgs_.clear();
+    fw_ = FwList();
+    krec_ = FwRecord();
     cand_.clear();
-    not_listed_ = 0;
-    capped_ = timed_ = update_upt_ = false;
     view_.k = RescueK::None;
     view_.k_version.clear();
-    view_.images = -1;
+    view_.root_version.clear();
+    view_.stock_old = false;
+    k_bad_ = upt_bad_ = asking_ = false;
+    k_why_.clear();
     k_twin_.clear();
     k_name_.clear();
     k_line_.clear();
@@ -818,12 +840,15 @@ void Rescue::firmware_shown(int64_t now)
         toast(pend_line_, pend_sub_, now);
     pend_line_.clear();
     pend_sub_.clear();
+    if (hand_)
+        hand_go(now);
 }
 
 void Rescue::check_read(const VerbDone& d)
 {
     std::string b = board::kName;
-    bool no_k = false, upt_bad = false, twin_bad = false;
+    bool no_k = false, twin_bad = false;
+    upt_bad_ = false;
     std::string first;
     for (const std::string& raw : lines(d.out)) {
         std::string l = untag(trim(raw));
@@ -833,7 +858,7 @@ void Rescue::check_read(const VerbDone& d)
         else if (l == "no K for " + b)
             no_k = true;
         else if (l.compare(0, b.size() + 9, b + ".upt md5 ") == 0)
-            upt_bad = true;
+            upt_bad_ = true;
         else if (!k_twin_.empty() && l.compare(0, k_twin_.size() + 5, k_twin_ + " md5 ") == 0)
             twin_bad = true;
         if (first.empty() && !l.empty() && l.compare(0, 6, "K for ") != 0 && l.compare(0, 12, "check failed") != 0 &&
@@ -843,11 +868,17 @@ void Rescue::check_read(const VerbDone& d)
     view_.k = RescueK::None;
     if (d.rc == 0 && !k_twin_.empty())
         view_.k = RescueK::Flash;
-    else if (d.rc != 0 && no_k && regular(env_.card + "/" + b + ".upt"))
+    else if (d.rc != 0 && no_k && (regular(env_.card + "/" + b + ".upt") || regular(env_.card + "/update.upt")))
         view_.k = RescueK::Stock;
-    else if (d.rc != 0 && !k_twin_.empty() && upt_bad && !twin_bad)
+    else if (d.rc != 0 && !k_twin_.empty() && upt_bad_ && !twin_bad)
         view_.k = RescueK::Restore;
+    view_.stock_name = regular(env_.card + "/" + b + ".upt") ? b + ".upt" : "update.upt";
     k_line_ = view_.k == RescueK::None ? (first.empty() ? verb_line(d.out) : first) : "";
+    std::string rec = env_.card + "/" + b + ".upt.k";
+    fw_.record = exists(rec);
+    if (!fw_record(read_small(rec), b, krec_))
+        krec_ = FwRecord();
+    k_bad_ = fw_.record && (view_.k == RescueK::None || krec_.twin.empty());
     if (!k_twin_.empty()) {
         std::string v = k_twin_.substr(std::min(k_twin_.size(), b.size() + 5));
         if (ends(v, ".bak"))
@@ -855,20 +886,163 @@ void Rescue::check_read(const VerbDone& d)
         size_t dash = v.rfind('-');
         k_name_ = dash == std::string::npos ? v : v.substr(0, dash);
     }
-    if (view_.k == RescueK::Flash)
-        view_.k_version = k_name_;
 }
 
-void Rescue::next_statement(int64_t now)
+void Rescue::list_start(int64_t now)
 {
-    while (next_cand_ < (int)cand_.size()) {
-        const std::string& p = cand_[(size_t)next_cand_++];
-        if (verb(Job::Statements, rescue_row("statement"), {p, p + ".sig", seq_}, "images", now))
-            return;
-        not_listed_++;
+    list_t0_ = clock_();
+    FwWalk w = fw_walk(env_.card, board::kName, kFwEntries, kFwWalkMs, clock_);
+    bool root_k = fw_.record && !upt_bad_;
+    cand_ = fw_candidates(env_.card, w, krec_.twin.empty() ? nullptr : &krec_, root_k, fw_);
+    std::vector<std::string> more = {seq_};
+    for (const FwImage& m : cand_)
+        more.push_back(m.path);
+    const RescueRow* r = rescue_row("fwlist");
+    if (cand_.empty() || !r) {
+        list_read(VerbDone());
+        firmware_shown(now);
+        return;
     }
-    view_.images = (int)imgs_.size();
-    firmware_shown(now);
+    RescueRow b = *r;
+    int64_t left = kFwBudgetMs - (clock_() - list_t0_);
+    b.bound_s = (int)std::max<int64_t>(1, (left + 999) / 1000);
+    if (!verb(Job::List, &b, more, "firmware", now)) {
+        list_read(VerbDone());
+        firmware_shown(now);
+    }
+}
+
+void Rescue::list_read(const VerbDone& d)
+{
+    std::vector<std::string> ls;
+    for (const std::string& l : lines(d.out))
+        if (!trim(l).empty())
+            ls.push_back(trim(l));
+    std::vector<FwImage> got;
+    for (size_t i = 0; i < cand_.size(); i++) {
+        FwImage m = cand_[i];
+        if (!(i < ls.size() && fw_list_read(ls[i], m) && m.path == cand_[i].path))
+            m = cand_[i];
+        got.push_back(m);
+    }
+    struct stat ks;
+    std::string kt = env_.card + "/" + krec_.twin;
+    int64_t ksize = !krec_.twin.empty() && lstat(kt.c_str(), &ks) == 0 ? (int64_t)ks.st_size : -1;
+    fw_collect(fw_, got, krec_.twin.empty() ? nullptr : &krec_, build_, ksize);
+    for (const FwImage& m : fw_.rows) {
+        if (m.known)
+            view_.k_version = m.title;
+        if (m.root)
+            view_.root_version = m.title;
+    }
+    view_.stock_old = fw_.recovery_hidden;
+}
+
+const FwImage* Rescue::image_at(const std::string& p) const
+{
+    for (const FwImage& m : fw_.rows)
+        if (m.path == p)
+            return &m;
+    return nullptr;
+}
+
+void Rescue::refuse(const std::string& line, const std::string& sub, int64_t now)
+{
+    hand_ = asking_ = false;
+    pend_line_ = line;
+    pend_sub_ = sub;
+    firmware(now);
+}
+
+void Rescue::image_pick(const FwImage& m, int64_t now)
+{
+    pick_ = m;
+    std::string t = "checking " + m.title;
+    bool ok = m.cls == FwClass::Signed
+                  ? verb(Job::Verify, rescue_row("fwcheck"), {m.path, m.path + ".sig", seq_}, t, now)
+                  : verb(Job::Chain, rescue_row("fwchain"), {m.path}, t, now);
+    if (!ok)
+        hand_ = false;
+}
+
+void Rescue::image_checked(int64_t now)
+{
+    if (hand_) {
+        if (fw_word(pick_) != args_.cls) {
+            refuse(pick_.title + " not installed", "the file changed since it was picked", now);
+            return;
+        }
+        image_go(now);
+        return;
+    }
+    asking_ = true;
+    show(RescuePage::Firmware, verb_focus_);
+    page_.event({Ev::KnobSelect, now}, now);
+}
+
+void Rescue::image_go(int64_t now)
+{
+    hand_ = asking_ = false;
+    std::string t = "installing " + pick_.title;
+    if (view_.k == RescueK::Restore) {
+        then_ = pick_.path;
+        then_title_ = t;
+        if (!verb(Job::KeepRoot, rescue_row("keeproot"), {}, t, now))
+            then_.clear();
+        return;
+    }
+    std::vector<std::string> more = {pick_.path};
+    if (pick_.cls != FwClass::Signed || pick_.damaged)
+        more.push_back("--unsigned");
+    if (!fw_.record)
+        more.push_back("--nok");
+    verb(Job::Flash, rescue_row("flash"), more, t, now);
+}
+
+void Rescue::hand_go(int64_t now)
+{
+    std::string v = args_.version.empty() ? "known good" : args_.version;
+    if (!view_.card_rw) {
+        refuse(v + " not installed", card_line(card_), now);
+        return;
+    }
+    if (k_bad_) {
+        refuse(v + " not installed", "known good copy damaged", now);
+        return;
+    }
+    if (!args_.known.empty()) {
+        hand_ = false;
+        if (krec_.build != args_.known || view_.k != RescueK::Flash) {
+            refuse("known good not installed", "the card changed since it was picked", now);
+            return;
+        }
+        verb(Job::FlashK, rescue_row("flashk"), {}, "installing " + view_.k_version, now);
+        return;
+    }
+    const FwImage* m = nullptr;
+    for (const FwImage& r : fw_.rows)
+        if (!r.known && r.name == args_.image)
+            m = &r;
+    bool keep = args_.entry == "keepk";
+    if (!m && keep && fw_.recovery_row && fw_.recovery.name == args_.image)
+        m = &fw_.recovery;
+    if (!m || std::to_string(m->size) != args_.size || std::to_string(m->mtime) != args_.mtime ||
+        m->version != args_.version || std::to_string(m->seq) != args_.seq ||
+        (m->build.empty() ? "-" : m->build) != args_.build) {
+        refuse(v + (keep ? " not kept" : " not installed"), "the file changed since it was picked", now);
+        return;
+    }
+    if (keep) {
+        hand_ = false;
+        if (fw_.record || m->cls != FwClass::Signed || !m->id || m->build.empty() || m->build != build_) {
+            refuse(v + " not kept", "only a signed copy of the running firmware", now);
+            return;
+        }
+        pick_ = *m;
+        verb(Job::KeepK, rescue_row("keepk"), {m->path}, "keeping " + m->title, now);
+        return;
+    }
+    image_pick(*m, now);
 }
 
 void Rescue::done_verb(const VerbDone& d, int64_t now)
@@ -882,76 +1056,115 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             firmware_shown(now);
         return;
     case Job::Check:
-    case Job::KSig: {
-        if (j == Job::Check) {
-            check_read(d);
-            std::string sig = env_.card + "/" + k_twin_ + ".sig";
-            if (view_.k == RescueK::Flash && regular(sig) &&
-                verb(Job::KSig, rescue_row("statement"), {env_.card + "/" + k_twin_, sig, seq_}, "firmware", now))
-                return;
-        } else {
-            ImageRow k;
-            if (statement_read(d.out, d.rc, k)) {
-                view_.k_version = image_value(k);
-                k_name_ = k.version;
-            }
+        check_read(d);
+        if (d.bound) {
+            k_why_ = "the card check took too long. open firmware again";
+            k_bad_ = true;
+            view_.k = RescueK::None;
         }
-        ImageList L = search_images(env_.card, board::kName, kImageEntries, kImageBudgetMs, clock_);
-        cand_ = L.paths;
-        capped_ = L.capped;
-        timed_ = L.timed;
-        update_upt_ = L.update;
-        next_cand_ = 0;
-        next_statement(now);
+        list_start(now);
         return;
-    }
-    case Job::Statements: {
-        ImageRow m;
-        m.path = cand_[(size_t)next_cand_ - 1];
-        m.name = m.path.size() > env_.card.size() ? m.path.substr(env_.card.size() + 1) : m.path;
-        if (statement_read(d.out, d.rc, m))
-            imgs_.push_back(m);
+    case Job::List:
+        list_read(d);
+        firmware_shown(now);
+        return;
+    case Job::Verify:
+        if (d.bound) {
+            refuse(pick_.title + " not installed", "the check took too long", now);
+        } else if (d.known && (d.rc == 0 || d.rc == 6)) {
+            image_checked(now);
+        } else if (d.known && d.rc == 2 && pick_.id && !pick_.damaged) {
+            pick_.damaged = true;
+            pick_.running = false;
+            if (!verb(Job::Chain, rescue_row("fwchain"), {pick_.path}, title_, now))
+                refuse(pick_.title + " not installed", "file damaged", now);
+        } else {
+            refuse(pick_.title + " not installed", "file damaged", now);
+        }
+        return;
+    case Job::Chain:
+        if (d.bound)
+            refuse(pick_.title + " not installed", "the check took too long", now);
+        else if (d.known && d.rc == 0)
+            image_checked(now);
         else
-            not_listed_++;
-        next_statement(now);
+            refuse(pick_.title + " not installed", "file damaged", now);
         return;
-    }
     case Job::FlashK:
         if (d.rc == 0) {
             exit_ = kRescueFlash;
             return;
         }
-        show(RescuePage::Firmware);
-        toast("flash K failed", last, now);
+        refuse("known good not installed", last, now);
         return;
     case Job::KeepRoot:
+        if (d.rc == 0 && !then_.empty() && pick_.root && then_ == pick_.path) {
+            std::string to;
+            for (const std::string& raw : lines(d.out)) {
+                std::string l = untag(trim(raw)), head = std::string(board::kName) + ".upt moved to ";
+                if (l.compare(0, head.size(), head) == 0)
+                    to = l.substr(head.size(), l.find(", beside") == std::string::npos ? std::string::npos
+                                                                                        : l.find(", beside") - head.size());
+                head = std::string(board::kName) + ".upt is a copy of ";
+                if (l.compare(0, head.size(), head) == 0)
+                    to = l.substr(head.size(), l.size() - head.size() - strlen(", not moved"));
+            }
+            if (to.empty()) {
+                refuse(pick_.title + " not installed", "the file changed since it was picked", now);
+                return;
+            }
+            then_ = env_.card + "/" + to;
+            pick_.path = then_;
+            pick_.root = false;
+        }
         if (d.rc == 0 && verb(Job::RestoreK, rescue_row("restorek"), {}, title_, now))
             return;
-        pend_line_ = title_ + " failed";
-        pend_sub_ = last;
-        firmware(now);
+        refuse(then_.empty() ? "known good not put back"
+               : then_ == "known" ? "known good not installed"
+                                  : pick_.title + " not installed",
+               last, now);
+        then_.clear();
         return;
-    case Job::Flash:
+    case Job::Flash: {
         if (d.rc == 0) {
             exit_ = kRescueFlash;
             return;
         }
-        pend_line_ = title_ + " failed";
-        pend_sub_ = last;
+        std::string line, sub;
+        rescue_toast("flash", pick_.title, d, line, sub);
+        refuse(line, sub, now);
+        return;
+    }
+    case Job::MoveUpdate:
+        pend_line_ = d.rc == 0 ? "update.upt moved" : "update.upt not moved";
+        pend_sub_ = d.rc == 0 ? "it is on the list now" : last;
         firmware(now);
         return;
+    case Job::KeepK: {
+        if (d.rc == 0) {
+            exit_ = kRescueStart;
+            return;
+        }
+        std::string line, sub;
+        rescue_toast("keepk", pick_.title, d, line, sub);
+        refuse(line, sub, now);
+        return;
+    }
     case Job::RestoreK:
         if (!then_.empty()) {
             std::string p = then_;
             then_.clear();
-            if (d.rc == 0 && verb(Job::Flash, rescue_row("flash"), {p}, then_title_, now))
+            if (d.rc == 0 && p == "known" && verb(Job::FlashK, rescue_row("flashk"), {}, then_title_, now))
                 return;
-            pend_line_ = then_title_ + " failed";
-            pend_sub_ = last;
-            firmware(now);
+            std::vector<std::string> more = {p};
+            if (pick_.cls != FwClass::Signed || pick_.damaged)
+                more.push_back("--unsigned");
+            if (d.rc == 0 && p != "known" && verb(Job::Flash, rescue_row("flash"), more, then_title_, now))
+                return;
+            refuse(p == "known" ? "known good not installed" : pick_.title + " not installed", last, now);
             return;
         }
-        pend_line_ = d.rc == 0 ? "restore K done" : "restore K failed";
+        pend_line_ = d.rc == 0 ? "known good put back" : "known good not put back";
         pend_sub_ = last;
         firmware(now);
         return;
@@ -1003,17 +1216,33 @@ void Rescue::pick(const std::string& id, int64_t now)
 {
     int f = page_.focus();
     std::string p = f >= 0 && f < (int)paths_.size() ? paths_[(size_t)f] : "";
-    if (id == "image") {
-        auto m = std::find_if(imgs_.begin(), imgs_.end(), [&](const ImageRow& r) { return r.path == p; });
-        if (m == imgs_.end())
+    if (id == "update") {
+        toast("remove update.upt on a computer", "it blocks every flash", now);
+        return;
+    }
+    if (id == "updatemove") {
+        verb(Job::MoveUpdate, rescue_row("moveupdate"), {}, "moving update.upt", now);
+        return;
+    }
+    if (id == "image" || id == "imageyes" || id == "known") {
+        const FwImage* m = image_at(p);
+        if (k_bad_) {
+            toast(k_why_.empty() ? "the known good copy on the card is damaged" : k_why_, "", now);
             return;
-        if (view_.k == RescueK::Restore) {
-            then_ = p;
-            then_title_ = m->name;
-            if (!verb(Job::KeepRoot, rescue_row("keeproot"), {}, m->name, now))
+        }
+        if (!m)
+            return;
+        if (id == "image") {
+            image_pick(*m, now);
+        } else if (id == "imageyes") {
+            image_go(now);
+        } else if (view_.k == RescueK::Flash) {
+            verb(Job::FlashK, rescue_row("flashk"), {}, "installing " + m->title, now);
+        } else if (view_.k == RescueK::Restore) {
+            then_ = "known";
+            then_title_ = "installing " + m->title;
+            if (!verb(Job::KeepRoot, rescue_row("keeproot"), {}, then_title_, now))
                 then_.clear();
-        } else {
-            verb(Job::Flash, rescue_row("flash"), {p}, m->name, now);
         }
         return;
     }
@@ -1078,8 +1307,10 @@ void Rescue::pick(const std::string& id, int64_t now)
         show(at_, 0);
         return;
     case RescueKind::Write:
-        if (strcmp(r->id, "restorek") == 0)
+        if (strcmp(r->id, "restorek") == 0) {
+            then_.clear();
             verb(Job::KeepRoot, rescue_row("keeproot"), {}, r->title, now);
+        }
         else
             verb(Job::Write, r, {}, r->title, now);
         return;
@@ -1118,6 +1349,8 @@ void Rescue::event(const Event& e, int64_t now)
     if (nav && m.kind == Ev::Play)
         m.kind = Ev::PowerTap;
     RecoveryPage::Act a = page_.event(m, now);
+    if (asking_ && a != RecoveryPage::Act::Row && !page_.confirming())
+        asking_ = false;
     if (a == RecoveryPage::Act::Pick) {
         int i = page_.picked();
         if (power_open_) {
@@ -1224,6 +1457,12 @@ void Rescue::tick(int64_t now)
     }
     if (card_new_ && !run_.live() && job_ == Job::None && !done())
         exit_ = kRescueCard;
+    if (!asking_ && job_ == Job::None && at_ == RescuePage::Firmware && !page_.confirming() && page_.settled(now)) {
+        const std::vector<RecoveryPage::Row>& rows = page_.rows();
+        auto yes = [](const RecoveryPage::Row& r) { return strcmp(r.id, "imageyes") == 0; };
+        if (std::any_of(rows.begin(), rows.end(), yes))
+            show(at_, page_.focus());
+    }
     int64_t off = (int64_t)(tok::power_screenOffDefaultS >> 16) * 1000;
     int64_t idle = (int64_t)(tok::settings_idleDefault >> 16) * 60000;
     if (!dark_ && !run_.live() && job_ == Job::None && now - input_at_ >= off)

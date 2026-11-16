@@ -10,6 +10,7 @@
 
 #include "../board/board.h"
 #include "../sig/sig.h"
+#include "../sys/fwid.h"
 #include "../sys/uptread.h"
 
 using namespace fd::sig;
@@ -56,11 +57,40 @@ int exit_for(FwCheck c)
     return kSignature;
 }
 
+bool seq_arg(const char* a, uint32_t& out)
+{
+    size_t len = strlen(a);
+    char* end = nullptr;
+    errno = 0;
+    unsigned long long v = len >= 1 && len <= 10 && strspn(a, "0123456789") == len ? strtoull(a, &end, 10) : 0;
+    if (!end || *end || errno || v > 0xffffffffull) {
+        fprintf(stderr, "funeos-fwsig: SEQ %s, want 0 to 4294967295\n", a);
+        return false;
+    }
+    out = (uint32_t)v;
+    return true;
+}
+
+int list(int argc, char** argv)
+{
+    uint32_t floor = 0;
+    if (argc < 4 || !seq_arg(argv[2], floor))
+        return kUsage;
+    for (int i = 3; i < argc; i++) {
+        fd::FwImage m = fd::fw_identify(argv[i], fd::board::kName, floor);
+        printf("%s\n", fd::fw_list_line(m).c_str());
+        fflush(stdout);
+    }
+    return kOk;
+}
+
 }
 
 int main(int argc, char** argv)
 {
     const char* mode = argc > 1 ? argv[1] : "";
+    if (strcmp(mode, "--list") == 0)
+        return list(argc, argv);
     bool statement = strcmp(mode, "--statement") == 0, sidecar = strcmp(mode, "--sidecar") == 0,
          check = strcmp(mode, "--check") == 0;
     if (statement || sidecar || check) {
@@ -69,22 +99,13 @@ int main(int argc, char** argv)
     }
     if (check ? argc != 2 : argc < 3 || argc > 4) {
         fprintf(stderr, "usage: funeos-fwsig [--statement | --sidecar] IMAGE SIG [SEQ]\n"
-                        "       funeos-fwsig --check IMAGE\n");
+                        "       funeos-fwsig --check IMAGE\n"
+                        "       funeos-fwsig --list SEQ IMAGE...\n");
         return kUsage;
     }
     uint32_t floor = 0;
-    if (argc == 4) {
-        const char* a = argv[3];
-        size_t len = strlen(a);
-        char* end = nullptr;
-        errno = 0;
-        unsigned long long v = len >= 1 && len <= 10 && strspn(a, "0123456789") == len ? strtoull(a, &end, 10) : 0;
-        if (!end || *end || errno || v > 0xffffffffull) {
-            fprintf(stderr, "funeos-fwsig: SEQ %s, want 0 to 4294967295\n", argv[3]);
-            return kUsage;
-        }
-        floor = (uint32_t)v;
-    }
+    if (argc == 4 && !seq_arg(argv[3], floor))
+        return kUsage;
     struct stat ist;
     int ifd = open_regular(argv[1], &ist);
     if (ifd < 0)

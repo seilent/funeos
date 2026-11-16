@@ -62,6 +62,10 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       speed_(speed ? *speed : speed_ops_, board::kChargeNormal), upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
+    fw_build_ = trim(read_small(root + "/etc/funeos/build"));
+    if (!fw_hex32(fw_build_))
+        fw_build_.clear();
+    fw_version_ = trim(read_small(root + "/etc/funeos/version"));
 }
 
 bool Sys::open() { return sock_.open(); }
@@ -273,8 +277,56 @@ void Sys::update_note(UpdateNote n, const char* why, const UptInfo& info)
     push(e);
 }
 
+bool Sys::fw_list()
+{
+    if (card_changing() || card_run() || upt_.running())
+        return false;
+    return fw_.list(upt_root_, upt_floor_, fw_build_);
+}
+
+bool Sys::fw_check(const FwImage& m)
+{
+    if (card_changing() || card_run() || upt_.running())
+        return false;
+    return fw_.check(upt_root_, m, upt_floor_);
+}
+
+bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line)
+{
+    UptStamp now;
+    if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
+        return false;
+    if (!m.known && (!upt_stamp(upt_root_ + "/" + m.name, now) || now.size != m.size || now.mtime != m.mtime)) {
+        update_note(UpdateNote::Bad, "file changed since the check");
+        return false;
+    }
+    if (!battery_ok()) {
+        update_note(UpdateNote::Battery, "battery low at confirm");
+        return false;
+    }
+    line = keep ? fw_keep_handoff(m) : fw_handoff(m);
+    return true;
+}
+
 void Sys::poll_update()
 {
+    FwList fl;
+    FwImage fi;
+    UptCheck fr = UptCheck::Missing;
+    bool was = false;
+    if (fw_.take(fl, fi, fr, was)) {
+        if (fr == UptCheck::Cancelled && !was) {
+            log_info("funeos: firmware list cancelled\n");
+        } else {
+            SysEvent e{was ? SysEvent::FwChecked : SysEvent::FwReady};
+            e.fw = fl;
+            e.img = fi;
+            e.ok = !was || fr == UptCheck::Ok;
+            if (fr == UptCheck::Cancelled)
+                e.upt.why = "cancelled";
+            push(e);
+        }
+    }
     UptCheck r;
     UptStamp stamp;
     UptInfo info;

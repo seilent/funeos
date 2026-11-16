@@ -17,6 +17,7 @@
 #include "../core/log.h"
 #include "../core/prof.h"
 #include "../gfx/png.h"
+#include "../gfx/wrap.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/tags.h"
@@ -645,19 +646,18 @@ int App::ring_alpha(int64_t now) const
 
 namespace {
 
-std::string update_title(const UptInfo& u)
+FwImage upt_image(const UptInfo& u)
 {
-    switch (u.sign) {
-    case UptSign::Signed:
-        return "update " + u.version;
-    case UptSign::TestSigned:
-        return "test signed " + u.version;
-    case UptSign::Older:
-        return "older " + u.version;
-    case UptSign::Unsigned:
-        break;
-    }
-    return u.why == "statement key" ? "unknown key firmware" : "unsigned firmware";
+    FwImage m;
+    m.version = m.title = u.version;
+    m.name = u.name;
+    m.cls = u.sign != UptSign::Unsigned ? FwClass::Signed
+            : u.why == "statement key"  ? FwClass::UnknownKey
+                                        : FwClass::Unsigned;
+    m.older = u.sign == UptSign::Older;
+    m.test = u.sign == UptSign::TestSigned;
+    m.id = m.rescue = true;
+    return m;
 }
 
 Rect home_ring_rect(fx off, bool halo = true)
@@ -8773,6 +8773,10 @@ void App::dialog_accept(int64_t now)
         } else if (over_ == Over::Guard && guard_go_ == GuardGo::UsbDac) {
             guard_go_ = GuardGo::UsbAnswer;
         }
+    } else if (item == "update firmware" && dialog_ == DialogKind::FwPick) {
+        fw_go(false, now);
+    } else if (item == "keep as known good" && dialog_ == DialogKind::FwKeep) {
+        fw_go(true, now);
     } else if (item == "update firmware") {
         if (sys_ && sys_->update_run()) {
             upd_confirmed_ = true;
@@ -8924,8 +8928,28 @@ void App::sys_event(const SysEvent& e, int64_t now)
         update_pending_ = true;
         upd_info_ = e.upt;
         break;
+    case SysEvent::FwReady:
+        fw_list_ = e.fw;
+        fw_checking_.clear();
+        if (fw_list_.update && fw_list_.record)
+            toast_.show(now, "update.upt blocks flashing",
+                        fw_list_.update_ours ? "move it aside in recovery firmware" : "remove it on a computer");
+        else
+            fw_pending_ = true;
+        break;
+    case SysEvent::FwChecked:
+        fw_checking_.clear();
+        if (!e.ok || (fw_keep_ && (e.img.damaged || e.img.cls != FwClass::Signed))) {
+            toast_.show(now, e.img.title + (fw_keep_ ? " not kept" : " not installed"),
+                        e.upt.why == "cancelled" ? "the card was busy, pick it again" : "file damaged");
+            break;
+        }
+        fw_pick_ = e.img;
+        fw_asking_ = true;
+        break;
     case SysEvent::UpdateFailed: {
         upd_hold_ = false;
+        fw_norec_ = false;
         if (board::kUpdateKind == board::UpdateKind::A105Ab && e.update == UpdateNote::Result)
             toast_.show(now, e.upt.title.empty() ? "update failed" : e.upt.title, e.upt.other);
         else if (e.update == UpdateNote::Other)
@@ -12360,7 +12384,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             upd_art_on_ = true;
             upd_mark_ = upd_art_->set_update_hold(true);
             upd_wait_ = true;
-        } else if (sys_ && !sys_->update_check()) {
+        } else if (!update_start()) {
             upd_hold_ = false;
         }
         settings_.set_info(settings_info(), now);
@@ -12561,6 +12585,27 @@ std::vector<App::RowItem> App::row_group()
             out.push_back({i.key, EqField::Type, i.title, i.value, "", i.line, i.mixed});
         return out;
     }
+    if (sheet_.firmware) {
+        FwLineCtx c;
+        c.card = card_mounted() ? "" : "no card";
+        c.running = sys_ && !sys_->fw_version().empty() ? fw_shown(sys_->fw_version(), sys_->fw_build(), "")
+                                                        : settings_info().version;
+        std::string l = fw_line(fw_list_, c);
+        if (!l.empty())
+            out.push_back({SettingsPage::Key::None, EqField::Type, l, "", "", true});
+        for (const FwImage& m : fw_list_.rows)
+            out.push_back({SettingsPage::Key::None, EqField::Type, m.title,
+                           !fw_keep_ && m.name == fw_checking_ ? "checking" : fw_value(m), m.name, false, true});
+        const FwImage& r = fw_list_.recovery;
+        if (fw_list_.recovery_row && !fw_list_.recovery_hidden)
+            out.push_back({SettingsPage::Key::None, EqField::Type, fw_shown(r.version, r.build, r.name),
+                           !fw_keep_ && r.name == fw_checking_ ? "checking" : r.name, "\nrecovery", false, true});
+        if (const FwImage* k = fw_keep_item())
+            out.push_back({SettingsPage::Key::None, EqField::Type, "keep " + fw_shown(k->version, k->build, k->name) +
+                                                                        " as known good",
+                           fw_keep_ && k->name == fw_checking_ ? "checking" : "", "\nkeep"});
+        return out;
+    }
     if (sheet_.pictures) {
         for (const std::string& n : boot_names_)
             out.push_back({SettingsPage::Key::None, EqField::Type, n, "", n, false, true});
@@ -12634,6 +12679,103 @@ void App::begin_rows(const RowItem& focus, int64_t now)
     row_items_ = row_group();
     row_menu(focus, now);
     begin_overlay(Over::Sheet, now);
+}
+
+bool App::update_start()
+{
+    bool list = !fw_recovery_ && board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue && rescue_ok_;
+    fw_recovery_ = false;
+    return sys_ && (list ? sys_->fw_list() : sys_->update_check());
+}
+
+const FwImage* App::fw_keep_item() const
+{
+    if (fw_list_.record || !keepk_own_ || !keepk_healthy_ || !keepk_healthy_() || !sys_ || sys_->fw_build().empty())
+        return nullptr;
+    auto ok = [&](const FwImage& m) {
+        return m.cls == FwClass::Signed && !m.damaged && m.id && m.build == sys_->fw_build();
+    };
+    if (fw_list_.recovery_row && ok(fw_list_.recovery))
+        return &fw_list_.recovery;
+    for (const FwImage& m : fw_list_.rows)
+        if (!m.known && ok(m))
+            return &m;
+    return nullptr;
+}
+
+bool App::fw_open() const
+{
+    return (over_ == Over::Dialog && (dialog_ == DialogKind::FwPick || dialog_ == DialogKind::FwKeep)) ||
+           (rows_open() && sheet_.firmware);
+}
+
+void App::open_fw_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    sheet_ = SheetTarget{};
+    fw_checking_.clear();
+    sheet_.firmware = true;
+    sheet_.title = "firmware";
+    begin_rows({}, now);
+}
+
+void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
+                    const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now)
+{
+    std::vector<std::string> lines, wraps, subs;
+    bool kept = keep_dialog(
+        2, wraps, subs,
+        [&] {
+            TextStyle ms = sz().dialogItem.style();
+            ms.tcase = Case::Mixed;
+            int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+            lines = wrap_lines(fonts_, ms, body.first, max64, 3);
+            if (lines.size() > 2 && shorter) {
+                body = shorter();
+                lines = wrap_lines(fonts_, ms, body.first, max64, 3);
+            }
+            if (lines.size() > 2)
+                lines.resize(2);
+            wraps.assign(lines.empty() ? 0 : 1, lines.size() > 1 ? lines[1] : "");
+            subs.assign(lines.empty() ? 0 : 1, body.second);
+        },
+        nullptr);
+    if (lines.empty()) {
+        open_dialog(kind, title.c_str(), {yes, no}, 1, now);
+        return;
+    }
+    open_dialog(kind, title.c_str(), {lines[0], yes, no}, 2, now, 1, wraps, subs, kept);
+}
+
+void App::fw_ask(const FwImage& m, bool keep, int64_t now)
+{
+    if (keep) {
+        fw_dialog(DialogKind::FwKeep, "keep " + fw_shown(m.version, m.build, m.name) + " as known good?",
+                  {"recovery puts it back if a later version fails", ""}, "keep as known good", "cancel", nullptr, now);
+        return;
+    }
+    std::string k;
+    for (const FwImage& r : fw_list_.rows)
+        if (r.known)
+            k = r.title;
+    bool rec = fw_list_.record;
+    fw_dialog(DialogKind::FwPick, fw_title(m), fw_body(m, k, rec), "update firmware", "keep firmware",
+              [&] { return fw_body(m, "", rec); }, now);
+}
+
+void App::fw_go(bool keep, int64_t now)
+{
+    std::string line;
+    if (!sys_ || !board::kRescue || !rescue_ok_ || !sys_->fw_hand(fw_pick_, keep, line)) {
+        fprintf(stderr, "funeos: firmware handoff refused\n");
+        upd_hold_ = false;
+        toast_.show(now, fw_pick_.title + (keep ? " not kept" : " not installed"), "the file changed since it was picked");
+        return;
+    }
+    kbd_.close();
+    rescue_line_ = line;
+    rescue_ = true;
 }
 
 void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now)
@@ -12795,7 +12937,7 @@ void App::close_row_sheet(bool instant, int64_t now)
         eq_changed(now);
     bool draft = sheet_.lyrics && lyr_field_.editing();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
-        sheet_.pictures = sheet_.playlists = false;
+        sheet_.pictures = sheet_.playlists = sheet_.firmware = false;
 #ifdef FD_BOARD_A105
     reboot_sheet_ = false;
 #endif
@@ -12902,6 +13044,44 @@ void App::row_accept(int64_t now)
         backup_ask_ = it.path;
         return;
     }
+    if (sheet_.firmware) {
+        if (!fw_checking_.empty())
+            return;
+        if (fw_list_.k_bad && it.path != "\nrecovery" && it.path != "\nkeep") {
+            toast_.show(now, "the known good copy on the card is damaged", "");
+            return;
+        }
+        if (it.path == "\nrecovery") {
+            close_row_sheet(false, now);
+            fw_recovery_ = fw_norec_ = true;
+            settings_act(SettingsPage::Act::Update, now);
+            return;
+        }
+        bool keep = it.path == "\nkeep";
+        const FwImage* m = keep ? fw_keep_item() : nullptr;
+        for (const FwImage& r : fw_list_.rows)
+            if (!keep && r.name == it.path)
+                m = &r;
+        if (!m)
+            return;
+        fw_keep_ = keep;
+        if (m->known) {
+            fw_pick_ = *m;
+            fw_asking_ = true;
+            return;
+        }
+        if (fw_name(m->version, "", "") != m->version) {
+            toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "file damaged");
+            return;
+        }
+        if (!sys_ || !sys_->fw_check(*m)) {
+            toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "the card was busy, pick it again");
+            return;
+        }
+        fw_checking_ = m->name;
+        row_tick(now);
+        return;
+    }
     if (sheet_.pictures) {
         close_row_sheet(false, now);
         boot_post(BootJob::Convert, it.path);
@@ -12986,7 +13166,7 @@ void App::row_tap(int i, int64_t now)
 bool App::row_typed(int i) const
 {
     if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.playlists || sheet_.type ||
-        sheet_.choice || i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
+        sheet_.choice || sheet_.firmware || i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
     if (sheet_.lyrics)
@@ -20223,8 +20403,19 @@ void App::tick_at(int64_t now)
         settings_.set_info(settings_info(), now);
     power_tick(now);
     value_tick(now);
-    if (update_pending_ && over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About)
+    if ((update_pending_ || fw_pending_ || fw_asking_) && over_ == Over::Sheet && sheet_.row &&
+        sheet_.row_key == SettingsPage::Key::About)
         close_row_sheet(true, now);
+    if (fw_asking_ && over_ == Over::Sheet && sheet_.firmware)
+        close_row_sheet(true, now);
+    if (fw_pending_ && over_ == Over::None && page_settled()) {
+        fw_pending_ = false;
+        open_fw_sheet(now);
+    }
+    if (fw_asking_ && over_ == Over::None && page_settled()) {
+        fw_asking_ = false;
+        fw_ask(fw_pick_, fw_keep_, now);
+    }
     row_tick(now);
     input_depth_++;
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
@@ -33290,16 +33481,23 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     if (update_pending_ && over_ == Over::None && page_settled()) {
         update_pending_ = false;
-        open_dialog(DialogKind::Update, update_title(upd_info_).c_str(), {"update firmware", "keep firmware"}, 1, now);
+        FwImage m = upt_image(upd_info_);
+        bool norec = fw_norec_;
+        fw_norec_ = false;
+        if (norec)
+            fw_dialog(DialogKind::Update, fw_title(m), fw_body(m, "", false), "update firmware", "keep firmware", nullptr,
+                      now);
+        else
+            open_dialog(DialogKind::Update, fw_title(m).c_str(), {"update firmware", "keep firmware"}, 1, now);
     }
     if (upd_wait_ && upd_art_->update_hold_acked(upd_mark_)) {
         upd_wait_ = false;
-        if (!sys_ || !sys_->update_check())
+        if (!update_start())
             upd_hold_ = false;
         settings_.set_info(settings_info(), now);
     }
     if (upd_hold_ && !upd_wait_ && !upd_confirmed_ && !(sys_ && sys_->update_busy()) && !update_pending_ &&
-        !update_open())
+        !update_open() && !fw_pending_ && !fw_asking_ && !fw_open())
         upd_hold_ = false;
     if (upd_art_ && update_hold() != upd_art_on_) {
         upd_art_on_ = update_hold();

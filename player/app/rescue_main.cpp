@@ -60,11 +60,28 @@ int usage()
 {
     fprintf(stderr, "usage: funeos-rescue --held [--logo]\n"
                     "       funeos-rescue --rescue ENTRY [--why WHY] [--ums] [--logo]\n"
+                    "       funeos-rescue --rescue firmware --class C --version V --seq S --size N --mtime T --build B "
+                    "--image P\n"
+                    "       funeos-rescue --rescue firmware --known-good B\n"
+                    "       funeos-rescue --rescue keepk --version V --seq S --size N --mtime T --build B --image P\n"
 #ifndef FD_ALSA
                     "       funeos-rescue --shot PATH PAGE\n"
 #endif
     );
     return 64;
+}
+
+std::string* hand_field(RescueArgs& a, const std::string& s)
+{
+    return s == "--class"        ? &a.cls
+           : s == "--version"    ? &a.version
+           : s == "--seq"        ? &a.seq
+           : s == "--size"       ? &a.size
+           : s == "--mtime"      ? &a.mtime
+           : s == "--build"      ? &a.build
+           : s == "--image"      ? &a.image
+           : s == "--known-good" ? &a.known
+                                 : nullptr;
 }
 
 int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
@@ -178,6 +195,74 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
 }
 
 #ifndef FD_ALSA
+FwImage shot_image(const char* name, const char* version, FwClass c, uint32_t seq, bool older, bool test, char build)
+{
+    FwImage m;
+    m.path = std::string("/card/") + name;
+    m.name = name;
+    m.version = version;
+    m.cls = c;
+    m.seq = seq;
+    m.older = older;
+    m.test = test;
+    m.id = build != 0;
+    m.cardfw = m.rescue = true;
+    m.build = build ? std::string(32, build) : "";
+    return m;
+}
+
+FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k)
+{
+    FwList L;
+    L.record = tail != "norecord" && tail != "old";
+    k = {board::kName, std::string(32, 'c'), std::string(board::kName) + ".upt.v0.4.3-0123abcd.bak",
+         std::string(32, 'd'), std::string(32, 'e')};
+    std::vector<FwImage> imgs;
+    if (tail != "empty") {
+        imgs = {shot_image("v1-v0.5.1.upt", "v0.5.1", FwClass::Signed, 5001, false, false, 'a'),
+                shot_image("fw/v1-v0.5.0.upt", "v0.5.0", FwClass::Signed, 5000, false, false, 'b'),
+                shot_image("old/v1-v0.4.2.upt", "v0.4.2", FwClass::Signed, 4002, true, false, 'f'),
+                shot_image("test/v1-v0.5.1-12-g1a2b3c4.upt", "v0.5.1-12-g1a2b3c4", FwClass::Signed, 5001, false, true,
+                           '1'),
+                shot_image("dev/v1-dev.upt", "v0.5.2", FwClass::Unsigned, 5002, false, false, '2')};
+        if (tail == "more")
+            for (int i = 2; i < 8; i++)
+                imgs.push_back(shot_image(("fw/v1-v0.3." + std::to_string(i) + ".upt").c_str(),
+                                          ("v0.3." + std::to_string(i)).c_str(), FwClass::Signed, (uint32_t)(3000 + i),
+                                          true, false, (char)('3' + i)));
+    }
+    if (tail == "root") {
+        FwImage r = shot_image("v1.upt", "v0.6.0", FwClass::Signed, 6000, false, false, '9');
+        r.root = true;
+        imgs.push_back(r);
+        v.k = RescueK::Restore;
+    }
+    if (L.record) {
+        FwImage t = shot_image(k.twin.c_str(), "v0.4.3", FwClass::Signed, 4003, true, false, 'e');
+        t.known = true;
+        imgs.push_back(t);
+    } else {
+        v.k = RescueK::Stock;
+        v.stock_old = tail == "old";
+    }
+    L.rows = fw_order(imgs, std::string(32, 'b'), L.record ? &k : nullptr);
+    for (const FwImage& m : L.rows) {
+        if (m.known)
+            v.k_version = m.title;
+        if (m.root)
+            v.root_version = m.title;
+    }
+    L.update = tail == "update" || tail == "updateours";
+    L.update_ours = tail == "updateours";
+    L.not_listed = tail == "notlisted" ? 2 : 0;
+    L.not_read = tail == "notread" ? 3 : 0;
+    L.cut = tail == "notread";
+    L.capped = tail == "capped";
+    L.recovery.name = std::string(board::kName) + ".upt";
+    L.recovery_hidden = tail == "old";
+    return L;
+}
+
 int shot(Fonts& fonts, const std::string& path, const std::string& name)
 {
     Presenter p;
@@ -187,21 +272,22 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     RescueView v;
     v.card = v.card_rw = v.data = true;
     v.backups = 2;
-    v.images = 3;
     v.k = RescueK::Flash;
-    v.k_version = "v0.5.0";
     for (const SetSpec& sp : rescueset_specs())
         v.set_values.push_back({sp.key, rescueset_word(sp, sp.def)});
     std::string form = name, line;
     size_t dash = name.find('-');
     std::string head = name.substr(0, dash), tail = dash == std::string::npos ? "" : name.substr(dash + 1);
     const RescueRow* ask = head == "confirm" ? rescue_row(tail.c_str()) : nullptr;
+    std::string fwcase = head == "fwconfirm" ? tail : "";
+    if (!fwcase.empty() || head == "install" || (ask && ask->page == RescuePage::Firmware))
+        head = "firmware";
     const SetSpec* sheet = head == "sheet" ? rescueset_spec(tail) : nullptr;
     if ((head == "confirm" && !ask) || (head == "sheet" && !sheet)) {
         fprintf(stderr, "funeos-rescue: shot %s names no row\n", name.c_str());
         return 2;
     }
-    if (ask)
+    if (ask && ask->page != RescuePage::Firmware)
         head = ask->page == RescuePage::Data       ? "data"
                : ask->page == RescuePage::Settings ? "settings"
                : ask->page == RescuePage::Reset    ? "reset"
@@ -215,7 +301,6 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                     : head == "reset"    ? RescuePage::Reset
                     : head == "usb"      ? RescuePage::Usb
                     : head == "firmware" ? RescuePage::Firmware
-                    : head == "images"   ? RescuePage::Images
                     : head == "backups"  ? RescuePage::Backups
                     : head == "storage"  ? RescuePage::Storage
                                          : RescuePage::Top;
@@ -234,30 +319,51 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         v.data = false;
     if (tail == "on")
         v.usb_on = true;
-    if (tail == "older")
-        v.k_version = "older v0.4.1";
-    if (tail == "restore")
-        v.k = RescueK::Restore;
-    if (tail == "stock")
-        v.k = RescueK::Stock;
-    std::vector<ImageRow> imgs = {{"", "v1-v0.5.0.upt", "v0.5.0", 0, false},
-                                  {"", "fw/v1-v0.5.1.upt", "v0.5.1", 0, true},
-                                  {"", "old/v1-v0.4.1.upt", "v0.4.1", 6, false}};
-    if (tail == "more")
-        for (int i = 2; i < 8; i++)
-            imgs.push_back({"", "fw/v1-v0.3." + std::to_string(i) + ".upt", "v0.3." + std::to_string(i), 6, false});
+    if (tail == "restorek")
+        tail = "root";
+    if (tail == "stock" && head == "firmware")
+        tail = "norecord";
     std::vector<RecoveryPage::Row> rows;
-    if (at == RescuePage::Images || at == RescuePage::Backups) {
+    FwRecord krec;
+    FwList fw;
+    FwImage asked;
+    if (at == RescuePage::Firmware) {
+        std::string list = fwcase == "norecord"     ? "norecord"
+                           : fwcase == "moveupdate" ? "updateours"
+                           : fwcase == "stockold"   ? "old"
+                           : fwcase == "known"      ? ""
+                                                    : tail;
+        fw = shot_list(list, v, krec);
+        const char* want = fwcase == "update" || fwcase == "norecord" ? "v1-v0.5.1.upt"
+                           : fwcase == "older" || fwcase == "nocardfw" ? "old/v1-v0.4.2.upt"
+                           : fwcase == "test" || fwcase == "testnoid"  ? "test/v1-v0.5.1-12-g1a2b3c4.upt"
+                           : fwcase == "unsigned" || fwcase == "unknownkey" ? "dev/v1-dev.upt"
+                           : fwcase == "damaged"   ? "v1-v0.5.1.upt"
+                           : fwcase == "reinstall" ? "fw/v1-v0.5.0.upt"
+                                                   : "";
+        for (FwImage& m : fw.rows)
+            if (m.name == want)
+                asked = m;
+        if (fwcase == "nocardfw")
+            asked.rescue = false;
+        if (fwcase == "testnoid")
+            asked.id = false;
+        if (fwcase == "unknownkey")
+            asked.cls = FwClass::UnknownKey;
+        if (fwcase == "damaged")
+            asked.damaged = true;
+    }
+    if (at == RescuePage::Firmware || at == RescuePage::Backups) {
         std::vector<RecoveryPage::Row> items;
-        if (at == RescuePage::Images) {
-            items.push_back({"update", "update.upt", RecoveryPage::Act::None, {}, "remove on a computer"});
-            for (const ImageRow& m : imgs) {
-                items.push_back({"image", m.name, RecoveryPage::Act::Row, {image_title(m)}, image_value(m), {},
-                                 "update firmware", "keep firmware", image_body(fonts, m, v.k_version)});
-                if (m.rc == 6 || m.test)
-                    items.back().sub = kSettingsBack;
-            }
-            line = "2 not listed";
+        std::vector<std::string> paths;
+        if (at == RescuePage::Firmware) {
+            bool kbad = fwcase.empty() && tail == "damaged";
+            items = image_rows(fonts, fw, v, asked.path.empty() ? nullptr : &asked, kbad, paths);
+            FwLineCtx c;
+            c.running = "v0.5.0";
+            c.k_damaged = kbad;
+            c.paged = rescue_list_line((int)items.size(), 0);
+            line = fw_line(fw, c);
         } else {
             for (const char* n : {"v1-20261114-101500.tar", "v1-20261101-213000.tar"}) {
                 RecoveryPage::Row r = rescue_page_row(*rescue_row("restoretar"));
@@ -284,8 +390,6 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = card_line({"ro", "card has errors, START FUNEOS repairs it"});
         if (tail == "nodata")
             line = "internal storage not ready";
-        if (at == RescuePage::Firmware && v.k == RescueK::Stock)
-            line = "no K for v1";
     }
     int focus = 0;
     if (at == RescuePage::Top && (tail == "crash" || tail == "gate"))
@@ -293,8 +397,14 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             if (strcmp(rows[(size_t)i].id, "safe") == 0)
                 focus = i;
     page.menu(rescue_page_header(at), line, rows, focus);
-    if (tail == "confirm" || ask) {
-        std::string want = ask && std::string(ask->id) == "restoretar" ? "backuptar" : ask ? ask->id : "";
+    if (tail == "confirm" || ask || !fwcase.empty()) {
+        std::string want = ask && std::string(ask->id) == "restoretar" ? "backuptar"
+                           : ask                                       ? ask->id
+                           : fwcase == "known"                         ? "known"
+                           : fwcase == "stockold"                      ? "stock"
+                           : fwcase == "moveupdate"                    ? "updatemove"
+                           : !fwcase.empty()                           ? "imageyes"
+                                                                       : "";
         for (int i = 0; i < (int)rows.size(); i++)
             if (!rows[(size_t)i].asks.empty() && (want.empty() || want == rows[(size_t)i].id)) {
                 page.tap_row(i, 0);
@@ -303,13 +413,16 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     } else if (head == "working") {
         page.status_page("recovery", tail == "still" ? "still working 12 s" : "working",
                          {{"backup to card", "funeos/eq/custom.ini"}});
+    } else if (name == "install") {
+        page.status_page("recovery", "still working 40 s. keep the card in", {{"installing v0.5.1", ""}});
     } else if (head == "toast") {
         VerbDone d;
-        d.rc = tail == "fail" ? 1 : 0;
-        d.out = tail == "fail" ? "datafw: data dir busy\n"
-                               : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
+        d.rc = tail == "fail" || tail == "flash" ? 1 : 0;
+        d.out = tail == "fail"    ? "datafw: data dir busy\n"
+                : tail == "flash" ? "cardfw: v0.5.1 not installed: card full, needs 60 MB\n"
+                                  : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
         std::string l, sub;
-        rescue_toast("backup", "backup to card", d, l, sub);
+        rescue_toast(tail == "flash" ? "flash" : "backup", tail == "flash" ? "v0.5.1" : "backup to card", d, l, sub);
         page.toast(l, sub, 0);
     } else if (head == "powerdialog") {
         page.open_list("power", {"screen off", "power off", "reboot"}, 0, 0);
@@ -362,6 +475,8 @@ int main(int argc, char** argv)
             a.why = argv[++i];
         else if (mode == "--rescue" && a.entry.empty() && s.compare(0, 2, "--") != 0)
             a.entry = s;
+        else if (std::string* f = mode == "--rescue" && i + 1 < argc ? hand_field(a, s) : nullptr; f && f->empty())
+            *f = argv[++i];
 #ifndef FD_ALSA
         else if (mode == "--shot" && i + 1 < argc)
             break;

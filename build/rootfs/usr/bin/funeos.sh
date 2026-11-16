@@ -82,6 +82,7 @@ rbin=$r/usr/bin/funeos-rescue
 rmode=0
 resc=
 rwhy=
+hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg=
 rums=0
 rlogo=0
 rcrash=0
@@ -1641,6 +1642,51 @@ settle() {
     quit "data dir not settled"
 }
 
+hand_read() {
+    local l=$1 v
+    hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg=
+    case $l in
+        "firmware known-good "*)
+            v=${l#firmware known-good }
+            case $v in *[!0-9a-f]*) return 1 ;; esac
+            [ ${#v} = 32 ] || return 1
+            hent=firmware hkg=$v
+            return 0
+            ;;
+        "firmware "*)
+            l=${l#firmware }
+            hcls=${l%% *}
+            case $hcls in signed | test | older | unsigned | unknownkey) ;; *) return 1 ;; esac
+            l=${l#"$hcls" }
+            ;;
+        "keepk "*) l=${l#keepk } ;;
+        *) return 1 ;;
+    esac
+    case $l in *" "*" "*" "*" "*" "?*) ;; *) return 1 ;; esac
+    hver=${l%% *}
+    l=${l#* }
+    hseq=${l%% *}
+    l=${l#* }
+    hsize=${l%% *}
+    l=${l#* }
+    hmt=${l%% *}
+    l=${l#* }
+    hbld=${l%% *}
+    himg=${l#* }
+    case $hver in '' | .* | -* | *..* | *[!A-Za-z0-9._+-]*) return 1 ;; esac
+    case $hseq in '' | *[!0-9]* | ???????????*) return 1 ;; esac
+    case $hsize$hmt in *[!0-9]*) return 1 ;; esac
+    [ -n "$hsize" ] && [ -n "$hmt" ] || return 1
+    case $hbld in
+        -) [ -n "$hcls" ] || return 1 ;;
+        *[!0-9a-f]*) return 1 ;;
+        *) [ ${#hbld} = 32 ] || return 1 ;;
+    esac
+    case /$himg/ in //* | */../*) return 1 ;; esac
+    hent=firmware
+    [ -n "$hcls" ] || hent=keepk
+}
+
 rescue_ok() {
     [ $fam = x1600 ] && [ $rdone = 0 ] && [ -f "$rbin" ] && [ ! -L "$rbin" ] && [ -x "$rbin" ] &&
         [ "$(find "$rbin" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$rbin" ]
@@ -2040,6 +2086,16 @@ rpass() {
     rm -f "$t/funeos.hb" "$t/funeos.home" "$t/funeos.healthy" "$t/funeos.stop" "$t/funeos.rescue"
     bin=$rbin
     set -- --rescue "$e"
+    if [ "$e" = firmware ] && [ -n "$hkg" ]; then
+        set -- "$@" --known-good "$hkg"
+    elif [ "$e" = firmware ] || [ "$e" = keepk ]; then
+        [ -z "$hcls" ] || set -- "$@" --class "$hcls"
+        set -- "$@" --version "$hver" --seq "$hseq" --size "$hsize" --mtime "$hmt" --build "$hbld" --image "$himg"
+    fi
+    if [ "$e" = firmware ] || [ "$e" = keepk ]; then
+        resc=menu
+        hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg=
+    fi
     [ -z "$rwhy" ] || set -- "$@" --why "$rwhy"
     [ $rums = 0 ] || set -- "$@" --ums
     [ $rlogo = 0 ] || set -- "$@" --logo
@@ -2073,7 +2129,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mode bin arg p u dm first=0 why rk b1=0
+    local n c mode bin arg p u dm first=0 why rk b1=0 hand
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -2290,11 +2346,19 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         [ $fam != ap80 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         if [ -e "$t/funeos.rescue" ]; then
+            hand=
+            [ "$(find "$t/funeos.rescue" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.rescue" ] &&
+                hand=$(head -c 1024 "$t/funeos.rescue" 2> /dev/null | head -n 1)
             rm -f "$t/funeos.rescue"
             put_n 0
             if rescue_ok; then
                 resc=menu
-                say "exit $status, rescue from the power menu"
+                if [ -n "$hand" ] && hand_read "$hand"; then
+                    resc=$hent
+                elif [ -n "$hand" ]; then
+                    say "rescue handoff refused, the menu instead"
+                fi
+                say "exit $status, rescue from the power menu${hent:+, $hent}"
             else
                 say "exit $status, rescue mark with no rescue, funeos starts again"
             fi

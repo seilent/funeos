@@ -54,6 +54,21 @@ public:
     virtual bool update_checking() const = 0;
     virtual bool update_busy() const { return update_checking(); }
     virtual bool update_run() = 0;
+    virtual bool fw_list() { return false; }
+    virtual bool fw_check(const FwImage& m)
+    {
+        (void)m;
+        return false;
+    }
+    virtual bool fw_hand(const FwImage& m, bool keep, std::string& line)
+    {
+        (void)m;
+        (void)keep;
+        (void)line;
+        return false;
+    }
+    virtual std::string fw_build() const { return ""; }
+    virtual std::string fw_version() const { return ""; }
     virtual bool formattable() const = 0;
     virtual std::string card_id() const = 0;
     virtual bool hold() const { return false; }
@@ -108,6 +123,11 @@ public:
     bool update_checking() const override { return s_.update_checking(); }
     bool update_busy() const override { return s_.update_busy(); }
     bool update_run() override { return s_.update_run(); }
+    bool fw_list() override { return s_.fw_list(); }
+    bool fw_check(const FwImage& m) override { return s_.fw_check(m); }
+    bool fw_hand(const FwImage& m, bool keep, std::string& line) override { return s_.fw_hand(m, keep, line); }
+    std::string fw_build() const override { return s_.fw_build(); }
+    std::string fw_version() const override { return s_.fw_version(); }
     bool formattable() const override { return s_.formattable(); }
     std::string card_id() const override { return s_.card_id(); }
     bool hold() const override { return s_.hold(); }

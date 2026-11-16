@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "../board/board.h"
+#include "../sys/fwlist.h"
 #include "size.h"
 #include "switchwords.h"
 
@@ -73,23 +74,28 @@ const std::vector<RescueRow> kTable = {
     {"stopstorage", "stop usb storage", kRescueVR, P::Storage, S::Always, K::Exit, 14, P::None, nullptr, {}, 0, {},
      A::Row},
 
-    {"flashk", "flash K", kRescueVR, P::Firmware, S::FlashK, K::Read, 13, P::None, kCardfw, {"check", "<board>"}, 60,
-     {}, A::Row},
-    {"restorek", "restore K", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
-     {"place", "<board>", "K"}, 300, {"restore K?"}, A::Row},
-    {"stock", "stock recovery", kRescueVR, P::Firmware, S::Stock, K::Exit, 13, P::None, nullptr, {}, 0, {}, A::Row},
-    {"images", "images", kRescueVR, P::Firmware, S::CardRw, K::Page, 0, P::Images, nullptr, {}, 0, {}, A::Row},
+    {"restorek", "put known good back", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
+     {"place", "<board>", "K"}, 300, {"put known good back?"}, A::Row, nullptr, "put back", "cancel"},
+    {"stock", "flash recovery file", kRescueVR, P::Firmware, S::Stock, K::Exit, 13, P::None, nullptr, {}, 0, {},
+     A::Row, kNoRecordBody, "flash", "cancel"},
     {"firmwareback", "back", kRescueVR, P::Firmware, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
+    {"flashk", "known good", kRescueVR, P::Firmware, S::Never, K::Read, 13, P::None, kCardfw, {"check", "<board>"}, 60,
+     {}, A::Row},
     {"resolve", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw, {"resolve", "<board>"},
      60, {}, A::Row},
     {"keeproot", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw,
      {"keeproot", "<board>"}, 300, {}, A::Row},
-    {"statement", "images", kRescueVR, P::Images, S::Never, K::Read, 0, P::None, kFwsig, {"--statement"}, 10, {},
+    {"fwlist", "firmware", kRescueVR, P::Firmware, S::Never, K::Read, 0, P::None, kFwsig, {"--list"}, 5, {}, A::Row},
+    {"fwcheck", "firmware", kRescueVR, P::Firmware, S::Never, K::Read, 0, P::None, kFwsig, {}, 120, {}, A::Row},
+    {"fwchain", "firmware", kRescueVR, P::Firmware, S::Never, K::Read, 0, P::None, kFwsig, {"--check"}, 120, {},
      A::Row},
-    {"flash", "images", kRescueVR, P::Images, S::Never, K::Write, 13, P::None, kCardfw, {"flash", "<board>"}, 300, {},
-     A::Row},
-    {"imagesback", "back", kRescueVR, P::Images, S::Always, K::Back, 0, P::Firmware, nullptr, {}, 0, {}, A::Row},
+    {"flash", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 13, P::None, kCardfw, {"flash", "<board>"}, 300,
+     {}, A::Row},
+    {"keepk", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw, {"keepk", "<board>"}, 300,
+     {}, A::Row},
+    {"moveupdate", "update.upt", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw,
+     {"moveupdate", "<board>"}, 60, {}, A::Row},
 
     {"restoretar", "restore", kRescueVR, P::Backups, S::Never, K::Write, 0, P::None, kDatafw, {"restore"}, 300,
      {"restore this backup?"}, A::Row, nullptr, "restore", "keep current", "EQ, balance and volume limits stay"},
@@ -126,8 +132,6 @@ const char* rescue_page_name(RescuePage p)
         return "usb";
     case P::Firmware:
         return "firmware";
-    case P::Images:
-        return "images";
     case P::Backups:
         return "backups";
     case P::Storage:
@@ -182,8 +186,6 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return !v.start;
     case S::Card:
         return v.card;
-    case S::CardRw:
-        return v.card_rw;
     case S::Data:
         return v.data;
     case S::DataCard:
@@ -194,8 +196,6 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return v.data && v.kept_two;
     case S::Factory:
         return v.data && !v.kept_two;
-    case S::FlashK:
-        return v.card_rw && v.k == RescueK::Flash;
     case S::RestoreK:
         return v.card_rw && v.k == RescueK::Restore;
     case S::Stock:
@@ -211,15 +211,16 @@ std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v)
         if (r.page != page || !(r.boards & rescue_board()) || !rescue_shown(r, v))
             continue;
         out.push_back(rescue_page_row(r));
-        if (strcmp(r.id, "flashk") == 0) {
-            out.back().value = v.k_version;
-            out.back().asks = v.k_version.compare(0, 6, "older ") == 0
-                                  ? std::vector<std::string>{v.k_version, "K takes no gate floor"}
-                                  : std::vector<std::string>{"flash K " + v.k_version};
+        std::string upt = std::string(board::kName) + ".upt";
+        if (strcmp(r.id, "restorek") == 0) {
+            out.back().body = upt + " becomes " + (v.k_version.empty() ? "known good" : v.k_version) + " again";
+            out.back().sub = v.root_version.empty() ? "" : v.root_version + " moves to funeos-firmware";
         } else if (strcmp(r.id, "stock") == 0) {
-            out.back().asks = {"flash " + std::string(board::kName) + ".upt", "no K protects it"};
-        } else if (strcmp(r.id, "images") == 0 && v.images >= 0) {
-            out.back().value = std::to_string(v.images);
+            std::string f = v.stock_name.empty() ? upt : v.stock_name;
+            out.back().title = "flash " + f;
+            out.back().asks = {"flash " + f + "?"};
+            if (v.stock_old)
+                out.back().body = "too old to come back from";
         } else if (strcmp(r.id, "usbdebug") == 0) {
             out.back().value = v.usb_on ? "on" : "off";
             if (v.usb_on)

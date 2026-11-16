@@ -25069,8 +25069,11 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         bind(f.ops[i].layer, f.ops[i].kind);
     if (t8 || (mv_.turn && mv_.home_slice > 0))
         bind(pane_id(true), OpKind::Quad);
-    if (kind == MoveKind::T7)
+    if (kind == MoveKind::T7) {
         bind(kMvNpRing, OpKind::Quad);
+        if (np_pane_early())
+            bind(pane_id(true), OpKind::Quad);
+    }
     for (int role : {(int)gl::MvB0, (int)gl::MvB1, (int)gl::Np, (int)gl::Under}) {
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
         bool drawn = std::any_of(f.ops, f.ops + f.n,
@@ -25092,11 +25095,20 @@ int App::MoveHooks::land(uint16_t* keys, int cap)
     return a.rest_keys(keys, cap, ph);
 }
 
+bool App::np_pane_early()
+{
+    const GpuLayer& u = gpu_mv_[gl::Under - gl::MvB0];
+    return mv_.np_whole && np_band_owed_.empty() && !(u.painted && u.rows < u.t.h);
+}
+
 int App::MoveHooks::warm(uint16_t* ids, int cap)
 {
     if (cap >= 1 && a.move_.kind() == MoveKind::T7) {
         ids[0] = kMvNpRing;
-        return 1;
+        if (cap < 2 || !a.np_pane_early())
+            return 1;
+        ids[1] = a.pane_id(true);
+        return 2;
     }
     if (cap < 1 || (a.move_.kind() != MoveKind::T8 && !(a.mv_.turn && a.mv_.home_slice > 0)))
         return 0;
@@ -25112,7 +25124,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
         uint64_t sent = a.backend_.stats().upload;
         if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
-            a.backend_.upload(gl::Np, n, slack);
+            a.backend_.upload(gl::Np, n, budget);
         a.np_band_put(n, budget, slack);
 #ifndef FD_ROT
         int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),

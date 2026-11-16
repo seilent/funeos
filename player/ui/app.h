@@ -2890,6 +2890,7 @@ private:
     int rest_keys(uint16_t* keys, int cap, Phase ph) const;
     int move_role(uint16_t id) const;
     void gpu_move_bind(const Frame& f, Presenter& p);
+    bool np_pane_early();
     void gpu_strip0();
     bool gpu_land_skip(Presenter& p);
     bool move_source(const Op& o, GlSrc& s) const;

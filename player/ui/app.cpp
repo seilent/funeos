@@ -21134,6 +21134,7 @@ void App::open_now_playing(int64_t now)
     int64_t at = leave_on_screen() && leave_.shown_at >= 0 ? leave_.shown_at : now;
     bool leave = leave_here(), hit = leave && leave_take();
     bool counted = hit && !leave_.cold && leave_.take_area < (int64_t)kPortraitW * kPortraitH;
+    leave_took_ = hit;
     if (hit) {
         snap_owed_ = snap_hide_ = snap_covered_ = snap_chrome_ = false;
     } else if (leave) {

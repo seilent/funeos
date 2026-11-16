@@ -814,6 +814,8 @@ public:
     size_t leave_owed() const { return leave_.owed.size(); }
     int leave_took_rects() const { return leave_.took_rects; }
     int64_t leave_took_area() const { return leave_.took_area; }
+    bool shot_leave_took() const { return leave_took_; }
+    int64_t shot_leave_take_area() const { return leave_.take_area; }
     int64_t leave_step_ns() const { return leave_.step_ns; }
     int64_t leave_item_ns() const { return leave_.item_ns; }
     int64_t leave_band_max() const { return leave_.band_max; }
@@ -3379,6 +3381,7 @@ private:
     LayerBuf layer_[2];
     LayerBuf leave_page_{1, 1};
     uint32_t leave_page_gen_ = 0;
+    bool leave_took_ = false;
     LayerBuf qpl_{board::kMipPan ? kPortraitW : 1, board::kMipPan ? kPortraitH : 1};
     struct QpBuilt {
         bool ok = false, active = false;

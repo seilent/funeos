@@ -635,7 +635,8 @@ void VolumeHud::seek_show(int dir, int64_t pos, int64_t dur, int64_t now, bool o
         seek_in_ = now - (int64_t)seek_k(now) * ms(tok::motion_seekReadoutIn) / kOne;
         if (opened)
             num_cut_ = now - ms(tok::motion_volumeNumberFade);
-        else if (number_k(now) >= kOne)
+        else if (number_k(now) >= kOne ||
+                 (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + ms(tok::motion_volumeNumberBack)))
             num_cut_ = now;
         if (held_at_ >= 0) {
             num_shift_ += now - held_at_;

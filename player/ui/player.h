@@ -294,6 +294,7 @@ public:
     bool book() const;
     bool book_queue() const;
     bool stretches() const;
+    bool book_spot(uint32_t album, uint32_t& chapter, uint32_t& ms) const;
     uint32_t book_speed() const;
     uint32_t applied_speed() const;
     bool set_book_speed(uint32_t pct);

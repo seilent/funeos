@@ -2636,6 +2636,7 @@ private:
     void np_cut();
     void np_release(int64_t at);
     void np_return(int64_t now);
+    void album_spot(int64_t now, bool under);
     void turn_reverse(int64_t now);
     void page_leave(PageId id, int64_t now);
     void replay(int64_t now);
@@ -3670,6 +3671,8 @@ private:
         int base = 0, top = 0, bottom = 0, h = 0, focus = -1;
         uint32_t gen = 0;
         bool rings = false, shown = true, on = false;
+        int spot = -1;
+        uint32_t spot_rev = 0;
     };
     struct AlbumBand {
         uint64_t version = 0, raw = 0;
@@ -3964,7 +3967,7 @@ private:
     ListPage list_page_;
     PlaylistEdits pled_;
     std::shared_ptr<const PlaylistSet> shown_lists_;
-    uint32_t pled_rev_ = 0, list_favs_rev_ = 0;
+    uint32_t pled_rev_ = 0, list_favs_rev_ = 0, album_save_ = 0;
     std::vector<std::string> pick_sources_;
     int touch_first_ = 0;
     HistoryPage history_;

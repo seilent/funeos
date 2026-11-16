@@ -4747,7 +4747,7 @@ uint32_t App::row_take(const PlayReq& r)
         return 0;
     const PlayReq& p = row_play_;
     if (top() != row_req_page_ || r.start != p.start || r.shuffle != p.shuffle || r.whole != p.whole ||
-        r.origin != p.origin || r.tracks != p.tracks) {
+        r.origin != p.origin || r.tracks != p.tracks || r.from_start != p.from_start || r.start_ms != p.start_ms) {
         row_veto();
         return 0;
     }
@@ -7739,6 +7739,14 @@ void App::np_return(int64_t now)
         mv_.to = turn_from_;
     else
         mv_.to_home = true;
+    if (page && turn_from_ == PageId::Album && marks_ && album_.book()) {
+        if (marks_->books_save() != album_save_) {
+            album_save_ = marks_->books_save();
+            album_.spot_changed();
+        } else if (album_.spot_stale()) {
+            album_spot(now, true);
+        }
+    }
     phase_ = Phase::NpExit;
     move_start(MoveKind::T8, now);
     move_.clear(Part::NpOut);
@@ -8718,7 +8726,9 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         SheetTarget t;
         if (!player_ || !library_sheet(Kind::Album, pg.target(), t))
             return;
-        play_open({std::move(t.tracks), 0, false, true}, [this](bool ok, int64_t at) {
+        bool book = lib && lib_book(lib.get(), pg.target());
+        std::string origin = book ? book_origin(album_key(*lib, pg.target())) : std::string();
+        play_open({std::move(t.tracks), 0, false, !book, origin}, [this](bool ok, int64_t at) {
             if (!ok)
                 log_info("funeos: nothing to play\n");
             poll_player(at);
@@ -8730,6 +8740,21 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
 
 PlayReq App::detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint32_t start) const
 {
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    Kind k = Kind::Song;
+    uint32_t a = kNone;
+    if (&pg == &album_)
+        a = album_.album();
+    else if (&pg == &history_ && !(history_.row_target(k, a) && k == Kind::Album))
+        a = kNone;
+    if (lib && lib_book(lib.get(), a)) {
+        bool row = &pg == &album_ && !album_.on_rings() && start < tracks.size();
+        if (row)
+            tracks = {tracks[start]};
+        PlayReq r{std::move(tracks), 0, false, false, book_origin(album_key(*lib, a))};
+        r.from_start = row;
+        return r;
+    }
     bool whole = (&pg == &artist_ && artist_.on_rings()) || (&pg == &album_ && album_.on_rings()) || &pg == &playlists_ ||
                  &pg == &history_;
     return {std::move(tracks), start, false, whole, list_origin(pg)};
@@ -25228,6 +25253,14 @@ void App::close_now_playing(int64_t now)
         mv_.to_home = true;
     else
         mv_.to = top();
+    if (top() == PageId::Album && marks_ && album_.book()) {
+        if (marks_->books_save() != album_save_) {
+            album_save_ = marks_->books_save();
+            album_.spot_changed();
+        } else if (album_.spot_stale()) {
+            album_spot(now, true);
+        }
+    }
     phase_ = Phase::NpExit;
     move_start(MoveKind::T8, now);
     if (!leave_owed)
@@ -26005,6 +26038,10 @@ bool App::animating(bool pan) const
     if (lyrics_follow_due() && !np_.touching() && !lyr_art_wait_)
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
+        return true;
+    if (phase_ == Phase::Page && over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
+        top() == PageId::Album && marks_ && album_.book() && !album_.moving(now_) &&
+        (marks_->books_save() != album_save_ || album_.spot_stale()))
         return true;
     if (pending_lists_ && !pending_ && page_settled())
         return true;
@@ -38198,6 +38235,36 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         step_base_ = -1;
 }
 
+void App::album_spot(int64_t now, bool under)
+{
+#ifdef FD_GL
+    Rect r = album_.spot_tick();
+    if (twin_on_ && twin_page_ == PageId::Album)
+        for (int b = r.y0 / kTwinBand; !r.empty() && b <= (r.y1 - 1) / kTwinBand && b < kTwinBands; b++)
+            twin_owed_bands_ |= 1u << b;
+    if (r.empty() || top() != PageId::Album)
+        return;
+    if (np_page_on_ && np_page_stamp_ == np_page_key(PageId::Album)) {
+        Canvas c(np_page_.surface());
+        DrawMarks keep(*this);
+        c.fill(r, palette(ui_scheme()).bg);
+        render_snapshot(np_page_.surface(), now, false, false, false, false, r);
+        np_under_owed_.push_back(r);
+    }
+    if (!under || np_under_.buf.pix.empty())
+        return;
+    Canvas c(np_under_.surface());
+    DrawMarks keep(*this);
+    c.fill(r, palette(ui_scheme()).bg);
+    render_snapshot(np_under_.surface(), now, false, false, false, false, r);
+    np_under_band_ = np_under_band_.unite(r);
+#else
+    (void)now;
+    (void)under;
+    album_.spot_tick();
+#endif
+}
+
 void App::frame_at(int64_t now, Presenter& p)
 {
     FrameMark mark(fonts_, tiles_, p, framing_);
@@ -38402,6 +38469,16 @@ void App::frame_at(int64_t now, Presenter& p)
         open_pair_ask(now);
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);
+    if (phase_ == Phase::Page && over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
+        !saver_.visible(now) && !lock_shown_ && top() == PageId::Album && marks_ && album_.book() &&
+        !album_.moving(now)) {
+        if (marks_->books_save() != album_save_) {
+            album_save_ = marks_->books_save();
+            album_.spot_changed();
+        } else if (album_.spot_stale()) {
+            album_spot(now, false);
+        }
+    }
     if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
         page_settled())
         show_lists(now);
@@ -40654,7 +40731,7 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
                 m.gen == buf_gen(layer_[0]) && m.shown == q.rows_focus;
     if (!same) {
         m = AlbumMark{PageId::Album, ap.album(), rv, v0, v0, v0, alb_h_, ap.pane().focus_row(), buf_gen(layer_[0]),
-                      ap.on_rings(), q.rows_focus, true};
+                      ap.on_rings(), q.rows_focus, true, ap.spot_row(), ap.spot_rev()};
         alb_ahead_live_ = false;
     }
     else if (v0 >= m.bottom || v1 <= m.top)
@@ -40693,6 +40770,13 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
     }
     if (!frame && alb_ahead_live_)
         row(alb_ahead_row_);
+    if (m.spot_rev != ap.spot_rev()) {
+        row(m.spot);
+        if (ap.spot_row() != m.spot)
+            row(ap.spot_row());
+        m.spot = ap.spot_row();
+        m.spot_rev = ap.spot_rev();
+    }
     int fade[4], nf = ap.fade_rows(now, fade, 4);
     for (int i = 0; i < alb_nfade_; i++)
         if (std::find(fade, fade + nf, alb_fade_[i]) == fade + nf)
@@ -40770,7 +40854,7 @@ int App::album_marks(const AlbumPage& ap, const AlbumQuads& q) const
     int v0 = std::max(0, q.rows_clip.y0 - q.pane_y), v1 = q.rows_clip.y1 - q.pane_y;
     bool rows = m.on && m.page == PageId::Album && m.album == ap.album() && m.rows_version == ap.rows_base_version() &&
                 m.h == alb_h_ && m.gen == layer0_gen_ && m.top <= v0 && m.bottom >= v1 && m.shown == q.rows_focus &&
-                m.focus == ap.pane().focus_row() && m.rings == ap.on_rings();
+                m.focus == ap.pane().focus_row() && m.rings == ap.on_rings() && m.spot_rev == ap.spot_rev();
     bool w7 = alb_w7_.on && alb_w7_.gen == layer0_gen_ &&
               alb_w7_.version == stamp_mix({ap.raster_version(), (uint64_t)alb_h_});
     return (rows ? 0 : 1) | (w7 ? 0 : 2);
@@ -40778,8 +40862,9 @@ int App::album_marks(const AlbumPage& ap, const AlbumQuads& q) const
 
 uint64_t App::album_ahead_version(const AlbumPage& ap, const AlbumQuads& q) const
 {
-    return stamp_mix({ap.rows_base_version(), (uint64_t)(int64_t)ap.pane().focus_row(), (uint64_t)alb_h_,
-                      (uint64_t)q.rows_focus, (uint64_t)fonts_.owed_epoch()});
+    int f = ap.pane().focus_row();
+    return stamp_mix({ap.rows_base_version(), (uint64_t)(int64_t)f, (uint64_t)alb_h_, (uint64_t)q.rows_focus,
+                      (uint64_t)fonts_.owed_epoch(), (uint64_t)(f == ap.spot_row() ? ap.spot_rev() : 0)});
 }
 
 bool App::album_ahead_ok(const AlbumPage& ap, const AlbumQuads& q) const
@@ -40850,7 +40935,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
             o->a = 256;
         }
     }
-    for (int i = 0; i < 3 && q.ring_a > 0; i++) {
+    for (int i = 0; i < q.rings && q.ring_a > 0; i++) {
         Rect rs[2] = {alb_at_[(int)(q.focused == i ? AlbumRaster::StrokeFocused : AlbumRaster::StrokeIdle)],
                       alb_at_[(int)AlbumRaster::GlyphPlay + i]};
         int as[2] = {q.ring_a, q.glyph_a[i]};

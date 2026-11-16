@@ -78,6 +78,13 @@ void ListView::invalidate()
         r.index = -1;
 }
 
+void ListView::refill(int row)
+{
+    for (Row& r : slots_)
+        if (r.index == row)
+            r.index = -1;
+}
+
 bool ListView::keep_motion(const ListModel* m, int was, uint64_t key)
 {
     int r = 0, c = 0;

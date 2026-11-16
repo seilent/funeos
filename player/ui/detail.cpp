@@ -190,11 +190,15 @@ void TrackRows::fill(int row, Row& out) const
     out.kind = Row::Item;
     out.song = mode == Mode::Artist;
     out.lib_sub = !out.song;
-    if (!out.song)
-        out.number = std::to_string(mode == Mode::Album && t.track_no ? t.track_no : row + 1);
+    if (!out.song) {
+        bool tagged = mode == Mode::Album && t.track_no && !lib_book(s.get(), t.album);
+        out.number = std::to_string(tagged ? t.track_no : row + 1);
+    }
     out.primary = s->str(t.title);
     if (mode == Mode::Album) {
-        if (t.dur_ms > 0)
+        if (t.dur_ms > 0 && row == spot)
+            out.trailing = "-" + format_time(t.dur_ms - std::min(spot_ms, t.dur_ms));
+        else if (t.dur_ms > 0)
             out.trailing = format_time(t.dur_ms);
     } else if (mode == Mode::Artist) {
         out.secondary = s->str(t.artist);
@@ -242,9 +246,11 @@ bool AlbumRows::find(uint64_t k, int& row, int& col) const
 Rect DetailPage::update(Canvas& c, int64_t now)
 {
     ListView& p = pane();
-    bool content = p.animating(now) || p.animating(drawn_at_) || retry_ || p.offset() != drawn_off_;
+    bool content = p.animating(now) || p.animating(drawn_at_) || retry_ || p.offset() != drawn_off_ ||
+                   !rows_due_.empty();
     rows_drew_ = false;
     if (dirty_) {
+        rows_due_.clear();
         render(c, now, 0, false);
         rows_rest(now);
         return kScreen;
@@ -255,6 +261,8 @@ Rect DetailPage::update(Canvas& c, int64_t now)
         Rect body = content_rect();
         rows_owed_.clear();
         rows_drew_ = content && rows_local() && !retry_ && !p.moving() && !p.ring_down() && p.offset() == drawn_off_;
+        rows_drawn_.insert(rows_drawn_.end(), rows_due_.begin(), rows_due_.end());
+        rows_due_.clear();
         p.owe_rows(rows_drawn_, body, rows_owed_, now);
         if (!rows_drew_)
             rows_owed_.assign(1, content ? body : thumb_column(t, thumb_).intersect(body));
@@ -286,7 +294,8 @@ Rect DetailPage::update(Canvas& c, int64_t now)
 bool DetailPage::animating(int64_t now) const
 {
     const ListView& p = pane();
-    return dirty_ || retry_ || p.animating(now) || p.animating(drawn_at_) || p.dragging() || pressing(now);
+    return dirty_ || retry_ || p.animating(now) || p.animating(drawn_at_) || p.dragging() || pressing(now) ||
+           !rows_due_.empty();
 }
 
 bool DetailPage::idle(int64_t now) const
@@ -1124,6 +1133,78 @@ void AlbumPage::load(uint32_t album)
             rows_.tracks.push_back(snap_->album_track(a.first + k));
         key_ = album_key(*snap_, album);
     }
+    rings_.count = book_ ? 2 : 3;
+    rings_.ring = std::min(rings_.ring, rings_.count - 1);
+    find_spot();
+}
+
+bool AlbumPage::find_spot()
+{
+    int spot = -1;
+    uint32_t ms = 0, chapter = 0;
+    const Player* p = rows_.player;
+    live_ = live_spot(spot, ms);
+    if (!live_ && book_ && p && p->library() == snap_ && p->book_spot(album_, chapter, ms) &&
+        chapter < rows_.tracks.size())
+        spot = (int)chapter;
+    if (spot == rows_.spot && (spot < 0 || spot_left(spot, ms) == spot_left(spot, rows_.spot_ms)))
+        return false;
+    rows_.spot = spot;
+    rows_.spot_ms = spot < 0 ? 0 : ms;
+    spot_rev_++;
+    return true;
+}
+
+bool AlbumPage::live_spot(int& row, uint32_t& ms) const
+{
+    const Player* p = rows_.player;
+    if (!book_ || !p || p->library() != snap_ || !p->playing() || !p->book_queue())
+        return false;
+    auto at = std::find(rows_.tracks.begin(), rows_.tracks.end(), p->track());
+    if (at == rows_.tracks.end())
+        return false;
+    row = (int)(at - rows_.tracks.begin());
+    ms = (uint32_t)std::max<int64_t>(0, p->position_ms());
+    return true;
+}
+
+uint32_t AlbumPage::spot_left(int row, uint32_t ms) const
+{
+    uint32_t dur = rows_.s->track(rows_.tracks[(size_t)row]).dur_ms;
+    return (dur - std::min(ms, dur)) / 1000;
+}
+
+void AlbumPage::spot_changed()
+{
+    if (!find_spot())
+        return;
+    list_.invalidate();
+    dirty_ = true;
+}
+
+bool AlbumPage::spot_stale() const
+{
+    int spot = -1;
+    uint32_t ms = 0;
+    if (!live_spot(spot, ms))
+        return live_;
+    return spot != rows_.spot || spot_left(spot, ms) != spot_left(spot, rows_.spot_ms);
+}
+
+Rect AlbumPage::spot_tick()
+{
+    int was = rows_.spot;
+    Rect owed;
+    if (!find_spot())
+        return owed;
+    for (int r : {was, rows_.spot})
+        if (r >= 0) {
+            list_.refill(r);
+            Rect row = list_.row_rect(r, 0);
+            held_add(rows_due_, row);
+            owed = owed.unite(row);
+        }
+    return owed;
 }
 
 void AlbumPage::attach_rows(bool force)
@@ -1517,6 +1598,7 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     q.ring_a = ring_alpha();
     q.focused = rings_.on && !hide_focus ? rings_.ring : -1;
     q.rows_focus = !hide_focus && !covered;
+    q.rings = rings_.count;
     q.art = art_rect();
     bool shown = false;
     const Image* img = art_tile(shown);
@@ -1527,7 +1609,7 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     int d = px(tok::detailBlockRing);
     q.ring_cy = top + d / 2;
     q.lines_clip = {tx, 0, px(canvas_w() - tok::edge), px(tok::npAlbumBaseline) + fonts_.descent(role::npAlbum.style().px)};
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < rings_.count; i++) {
         q.ring_cx[i] = rings_.cx(i, d);
         q.glyph_a[i] = alpha256(q.focused == i ? tok::alpha_full : tok::alpha_mid) * q.ring_a >> 8;
         fx l = q.ring_a == 256 ? rings_.press[i].look(now) : 0;
@@ -1721,7 +1803,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
 {
     switch (e.kind) {
     case Ev::KnobCw:
-        if (rings_.on && rings_.ring < 2) {
+        if (rings_.on && rings_.ring < rings_.count - 1) {
             rings_.ring++;
             list_.to_top(now);
         } else if (rings_.on) {
@@ -1741,7 +1823,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
     case Ev::KnobCcw:
         if (!rings_.on && has_rings() && list_.focus_row() == 0) {
             rings_.on = true;
-            rings_.ring = 2;
+            rings_.ring = rings_.count - 1;
             list_.to_top(now);
             if (key_held_) {
                 list_.key_up(now);

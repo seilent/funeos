@@ -264,6 +264,7 @@ public:
 
     Row& slot(int row);
     void invalidate();
+    void refill(int row);
     size_t slot_count() const { return slots_.size(); }
     int fills() const { return fills_; }
 

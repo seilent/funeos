@@ -70,6 +70,8 @@ public:
     std::vector<uint32_t> tracks;
     enum class Mode : uint8_t { List, Album, Artist } mode = Mode::List;
     const Player* player = nullptr;
+    int spot = -1;
+    uint32_t spot_ms = 0;
     int count() const override { return (int)tracks.size(); }
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override { return s->track(tracks[row]).id >> 1; }
@@ -258,7 +260,7 @@ protected:
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;
     ThumbFade fade_;
-    HeldRows rows_drawn_, rows_owed_;
+    HeldRows rows_drawn_, rows_owed_, rows_due_;
     bool rows_drew_ = false;
     bool touch_list_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
@@ -468,7 +470,7 @@ enum class AlbumRaster : uint8_t {
 };
 
 struct AlbumQuads {
-    int pane_y = 0;
+    int pane_y = 0, rings = 3;
     Rect rows_clip, press_clip;
     int ring_a = 0, ring_cy = 0, ring_cx[3] = {}, focused = -1, glyph_a[3] = {};
     int press_ring = -1, press_a = 0;
@@ -502,6 +504,11 @@ public:
     uint64_t key() const { return key_; }
     bool book() const { return book_; }
     const char* word() const { return book_ ? "books" : "albums"; }
+    void spot_changed();
+    bool spot_stale() const;
+    Rect spot_tick();
+    int spot_row() const { return rows_.spot; }
+    uint32_t spot_rev() const { return spot_rev_; }
     void move_key(const AlbumMoves& moves)
     {
         for (const auto& m : moves)
@@ -594,6 +601,9 @@ protected:
 
 private:
     void load(uint32_t album);
+    bool find_spot();
+    bool live_spot(int& row, uint32_t& ms) const;
+    uint32_t spot_left(int row, uint32_t ms) const;
     void attach_rows(bool force);
     Rect ring_area() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
@@ -608,7 +618,8 @@ private:
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
     bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false, head_sheet_ = false, book_ = false;
-    bool art_touch_ = false;
+    bool art_touch_ = false, live_ = false;
+    uint32_t spot_rev_ = 0;
     uint64_t key_ = 0;
     TrackRows rows_;
     ListView list_;

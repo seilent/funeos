@@ -2774,6 +2774,20 @@ uint32_t Player::stepped(const BookSpot& b, uint32_t ms) const
     return far ? (uint32_t)std::max<int64_t>(0, (int64_t)ms - kStepBackMs) : ms;
 }
 
+bool Player::book_spot(uint32_t album, uint32_t& chapter, uint32_t& ms) const
+{
+    if (!books_on() || !marks_ || !snap_ || album >= snap_->albums() || !snap_->book_album(album))
+        return false;
+    const BookSpot* b = marks_->book(album_key(*snap_, album));
+    if (!b || !b->path || (b->flags & kBookFinished))
+        return false;
+    const LibAlbum& al = snap_->album(album);
+    std::vector<uint32_t> all(al.count);
+    for (uint32_t j = 0; j < al.count; j++)
+        all[j] = snap_->album_track(al.first + j);
+    return locate(all, *b, chapter, ms);
+}
+
 bool Player::spot_ahead() const
 {
     uint32_t album;

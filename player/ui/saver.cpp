@@ -1535,7 +1535,7 @@ void Saver::arrange(int64_t from)
             l.skip = sp.src != Src::Art && l.t.g.empty();
         }
         if (from > -kNever) {
-            l.t0 = scene_at_ + secs_ms(sp.in);
+            l.t0 = std::max(scene_at_ + secs_ms(sp.in), from + 1);
             l.across = to_px(sp.across);
             l.span[0] = l.span[1] = Span{};
             l.kept = -1;
@@ -1587,7 +1587,7 @@ void Saver::arrange(int64_t from)
         for (Lane& l : lanes_) {
             if (l.t0 <= from)
                 continue;
-            l.t0 = scene_at_ + secs_ms(l.spec->in);
+            l.t0 = std::max(scene_at_ + secs_ms(l.spec->in), from + 1);
             l.across = to_px(l.spec->across);
             l.block = l.gave ? l.block : Blocker{};
             l.skip = (l.spec->src != Src::Art && l.t.g.empty()) || l.gave;
@@ -3046,7 +3046,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         Y.unfit = !give_;
         Y.gave = give_;
         Y.skip = Y.skip || give_;
-        Y.t0 = scene_at_ + secs_ms(Y.spec->in);
+        Y.t0 = std::max(scene_at_ + secs_ms(Y.spec->in), from + 1);
         return;
     }
     if (d == kNever) {

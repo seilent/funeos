@@ -38,6 +38,7 @@ usage: installer/build.sh TARGET...
   wintest  the host unit tests for Windows, out/wintest/installer-test.exe (built, not run)
   release  the release archives
   lists    the compile and link lines of every target, as player/board/configs.txt holds them
+  gen      the sources and the generated headers of every target, no compile
 Output: \$FUNEOS_INSTALLER_OUT (default installer/out). The last line is "installer: N passed, M failed".
 EOF
 }
@@ -282,6 +283,14 @@ win_flags() {
     winflags=(-D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -I"$out/win64/libwdi/include")
 }
 
+gen_all() {
+    local d
+    sources
+    for d in host asan linux win64; do
+        gen "$out/$d"
+    done
+}
+
 win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
@@ -442,6 +451,7 @@ for t in "$@"; do
         test) run_tests host ;;
         asan) run_tests asan -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
         wintest) step wintest wintest_build ;;
+        gen) step gen gen_all ;;
         release) echo "installer: release is not built yet (Step 7)"; failed=$((failed + 1)) ;;
         *) usage; failed=$((failed + 1)) ;;
     esac

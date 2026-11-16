@@ -349,6 +349,7 @@ build() {
         fi
     fi
 
+    [[ $what != gen && $what != gen-dev ]] || return 0
     local item c src o flags ver
     ((lsmode)) || ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1) sde=$SOURCE_DATE_EPOCH"
     for item in "${list[@]}"; do
@@ -456,7 +457,7 @@ if ((lsmode == 0)); then
 fi
 ((lsmode == 0)) || set -f
 tubegen
-if [[ $what == "$arch" || $what == all ]]; then
+if [[ $what == "$arch" || $what == all || $what == gen-dev ]]; then
     if ((lsmode == 0)); then
         fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
         tc_unpack
@@ -470,7 +471,7 @@ if [[ $what == "$arch" || $what == all ]]; then
     build "$arch" "$bin/$tc_host-gcc" "$bin/$tc_host-g++" "$bin/$tc_host-strip" \
         "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache$root" "$tc_long"
 fi
-if [[ $what == host || $what == all ]]; then
+if [[ $what == host || $what == all || $what == gen ]]; then
     build host gcc g++ strip "" 8
 fi
 if [[ $what == asan ]]; then

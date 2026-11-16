@@ -336,6 +336,7 @@ screenshots to `player/out/v1/shots/`. `player/dev/device-test.sh` runs the MIPS
 `build/v1/fw.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt` and checks it against stock.
 The builds fail when `player/board/configs.txt` or the values and compiler tables there no longer match the build
 lists; `player/tools/configs.sh` rewrites them (`--lists` for `configs.txt` alone, no compiler run).
+`player/tools/reach.py BASE HEAD` lists the boards, builds and test cases a change reaches.
 
 The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a
 podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/v1/fw.sh`

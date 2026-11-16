@@ -1881,7 +1881,9 @@ if [[ $board == pbrec ]]; then
             rec_deps
             rec_dev ;;
         shots) rec_shots ;;
-        *) echo "usage: BOARD=pbrec build.sh [all|host|dev|$arch|test|shots|lists]" >&2; exit 2 ;;
+        gen) rec_deps ;;
+        gen-dev) rec_deps; toolchain ;;
+        *) echo "usage: BOARD=pbrec build.sh [all|host|dev|$arch|test|shots|lists|gen|gen-dev]" >&2; exit 2 ;;
     esac
     exit 0
 fi
@@ -1902,6 +1904,14 @@ fi
 case $what in
     host) deps; build_host ;;
     dev | "$arch") deps; build_dev ;;
+    gen | gen-dev)
+        deps
+        if [[ $what == gen-dev ]]; then
+            toolchain
+            [[ $arch != a64g ]] || { sysroot_unpack; dbus_for "$sysroot/usr"; }
+        fi
+        "$here/audio/build.sh" "$what" "$out/audio" > "$out/audio-$what.log" 2>&1 ||
+            { tail -n 20 "$out/audio-$what.log" >&2; exit 1; } ;;
     probe) probe ;;
     test) run_tests ;;
     shots) shots ;;
@@ -1934,5 +1944,5 @@ case $what in
         wait "$tests_pid"
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|test|shots|shotlist|shotenv|source|lists]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|test|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
 esac

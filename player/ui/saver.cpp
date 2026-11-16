@@ -2495,6 +2495,8 @@ int Saver::lane_pick_cut(int i, int most, int least) const
 
 int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least, bool search)
 {
+    if (!cut_)
+        return kNever;
     Lane& Y = lanes_[(size_t)y];
     Y.block = blame(y, v, scene_at_ + secs_ms(Y.spec->in));
     if (Y.block.lane < 0)

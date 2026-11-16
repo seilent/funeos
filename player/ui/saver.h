@@ -239,6 +239,10 @@ public:
     static bool kept_cp(uint32_t c);
     int lane_pick_cut(int i, int most, int least) const;
     bool lane_kept_letter(int i, int g0, int g1) const { return has(i) && kept_letter(lanes_[(size_t)i], g0, g1); }
+    bool lane_boundary(int i, int at, bool word) const
+    {
+        return has(i) && boundary(lanes_[(size_t)i], lanes_[(size_t)i].t.g, lanes_[(size_t)i].t.cut, at, word);
+    }
     int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(lanes_[(size_t)i], c) : 0; }
     bool lane_spans(int y, int k, Spans& out) const;
     bool try_break(int i, int copy, int keep, int add);
@@ -273,6 +277,18 @@ public:
     void set_cjk(bool on) { cjk_ = on; }
     void set_time_keep(bool on) { time_keep_ = on; }
     void set_give(bool on) { give_ = on; }
+    void set_cut(bool on) { cut_ = on; }
+    void seams_to(Saver& o) const
+    {
+        o.trim_ = trim_;
+        o.cjk_ = cjk_;
+        o.redo_ = redo_;
+        o.redo_keep_ = redo_keep_;
+        o.time_keep_ = time_keep_;
+        o.give_ = give_;
+        o.entry_ = entry_;
+        o.cut_ = cut_;
+    }
     void set_entry_hold(bool on) { entry_ = on; }
     static bool derived(int scene) { return scene == J || scene == L; }
     bool lane_gave(int i) const { return has(i) && lanes_[(size_t)i].gave; }
@@ -564,7 +580,7 @@ private:
     int64_t start_pos_ = -1;
     uint32_t word_shapes_ = 0;
     bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true,
-         entry_ = true;
+         entry_ = true, cut_ = true;
     std::function<const Image*()> art_;
     uint32_t seed_ = 1;
     std::mt19937 rng_;

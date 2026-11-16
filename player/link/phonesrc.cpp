@@ -1377,6 +1377,12 @@ bool LinkSource::format_ok(const fa::PcmFormat& f, fa::Container c) const
     return false;
 }
 
+std::shared_ptr<fa::StreamSource> LinkSource::side_reader()
+{
+    std::lock_guard<std::mutex> g(seg_->mu);
+    return std::make_shared<LinkSource>(hub_, seg_, false);
+}
+
 void LinkSource::refuse() const
 {
     {

@@ -9,6 +9,7 @@ namespace fa {
 
 constexpr uint32_t kMp4RunsInRam = 4096;
 constexpr uint32_t kMp4Window = 4096;
+constexpr uint32_t kMp4StreamWindow = 64 << 10;
 
 struct Mp4Run {
     uint32_t a = 0, b = 0;
@@ -50,6 +51,7 @@ constexpr uint32_t fourcc(const char* s)
 }
 
 bool mp4_parse(Source* src, Mp4Info& info, std::string& err);
+void set_mp4_stream_kb(uint32_t kb);
 void mp4_trim(const Mp4Info& info, uint64_t& skip, uint64_t& length);
 
 class Mp4Samples {
@@ -67,7 +69,7 @@ private:
     struct Win {
         uint64_t base = 0;
         uint32_t esz = 4, count = 0, lo = 0, n = 0;
-        uint8_t buf[kMp4Window];
+        std::vector<uint8_t> buf;
     };
     const uint8_t* entry(Win& w, uint32_t i);
     bool size_of(uint32_t i, uint32_t& size);
@@ -82,6 +84,8 @@ private:
     size_t point_bytes() const;
 
     Source* src_ = nullptr;
+    StreamSource* stream_ = nullptr;
+    std::shared_ptr<StreamSource> side_;
     const Mp4Info* info_ = nullptr;
     Mp4Points* pts_ = nullptr;
     Win sz_, ch_, tt_, sc_;

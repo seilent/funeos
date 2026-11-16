@@ -1,5 +1,6 @@
 #include "mp4.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -16,6 +17,8 @@ constexpr uint32_t kMaxRuns = 16u << 20;
 constexpr size_t kPiece = 64u << 10;
 constexpr size_t kBack = 64;
 constexpr uint64_t kWalkMax = 16u << 20;
+
+std::atomic<uint32_t> g_stream_kb{fd::board::kStreamMoovKb};
 
 uint32_t be16(const uint8_t* p)
 {
@@ -216,6 +219,7 @@ struct Parser {
     bool done_track = false;
     bool bad = false;
     bool too_large = false;
+    bool side = false;
     uint64_t table_bytes = 0;
     int64_t elst_media_time = -1;
     uint64_t elst_dur = 0;
@@ -326,16 +330,29 @@ struct Parser {
         return true;
     }
 
+    bool room(uint64_t bytes) const
+    {
+        return table_bytes + bytes <= uint64_t(g_stream_kb.load(std::memory_order_relaxed)) << 10;
+    }
+
     bool fits(uint64_t raw, uint64_t kept)
     {
         if (info.local)
             return true;
-        if (table_bytes + raw + kept > uint64_t(fd::board::kStreamMoovKb) << 10) {
+        if (!room(raw + kept)) {
             too_large = true;
             return false;
         }
         table_bytes += kept;
         return true;
+    }
+
+    void in_file()
+    {
+        if (!side)
+            too_large = true;
+        else
+            fits(0, kMp4StreamWindow);
     }
 
     bool read_table(const Mp4Table& t, uint32_t esz, std::vector<uint8_t>& out)
@@ -387,6 +404,10 @@ struct Parser {
             info.sizes32.clear();
             if (info.local || info.stsz.fixed)
                 return;
+            if (!room(uint64_t(info.stsz.count) * 4)) {
+                in_file();
+                return;
+            }
             std::vector<uint8_t> tmp;
             if (!read_table(info.stsz, 4, tmp))
                 return;
@@ -394,8 +415,12 @@ struct Parser {
             uint32_t top = 0;
             for (uint32_t i = 0; i < info.stsz.count; i++)
                 top = std::max(top, be32(p + size_t(i) * 4));
-            if (!fits(tmp.size(), uint64_t(info.stsz.count) * (top <= UINT16_MAX ? 2 : 4)))
+            uint64_t kept = uint64_t(info.stsz.count) * (top <= UINT16_MAX ? 2 : 4);
+            if (!room(tmp.size() + kept)) {
+                in_file();
                 return;
+            }
+            fits(tmp.size(), kept);
             if (top <= UINT16_MAX)
                 info.sizes16.resize(info.stsz.count);
             else
@@ -419,6 +444,10 @@ struct Parser {
             info.chunks64.clear();
             if (info.local)
                 return;
+            if (!room(uint64_t(info.chunks.count) * (wide ? 8 : 4))) {
+                in_file();
+                return;
+            }
             std::vector<uint8_t> tmp;
             if (!read_table(info.chunks, wide ? 8 : 4, tmp))
                 return;
@@ -426,8 +455,12 @@ struct Parser {
             uint64_t top = 0;
             for (uint32_t i = 0; i < info.chunks.count; i++)
                 top = std::max(top, wide ? be64(p + size_t(i) * 8) : be32(p + size_t(i) * 4));
-            if (!fits(tmp.size(), uint64_t(info.chunks.count) * (top <= UINT32_MAX ? 4 : 8)))
+            uint64_t kept = uint64_t(info.chunks.count) * (top <= UINT32_MAX ? 4 : 8);
+            if (!room(tmp.size() + kept)) {
+                in_file();
                 return;
+            }
+            fits(tmp.size(), kept);
             if (top <= UINT32_MAX)
                 info.chunks32.resize(info.chunks.count);
             else
@@ -587,6 +620,7 @@ bool mp4_parse(Source* src, Mp4Info& info, std::string& err)
     io.forward = !info.local;
     io.last_at = uint64_t(moov_at);
     Parser p(info, io);
+    p.side = ss && ss->side_reads();
     uint32_t type;
     uint64_t body, stop;
     if (!p.head(uint64_t(moov_at), uint64_t(moov_at) + moov_size, type, body, stop)) {
@@ -638,19 +672,27 @@ void mp4_trim(const Mp4Info& info, uint64_t& skip, uint64_t& length)
 
 const uint8_t* Mp4Samples::entry(Win& w, uint32_t i)
 {
-    if (i >= w.count)
+    if (i >= w.count || w.buf.empty())
         return nullptr;
     if (i < w.lo || i - w.lo >= w.n) {
-        uint32_t m = std::min(uint32_t(sizeof w.buf) / w.esz, w.count - i);
+        uint32_t m = std::min(uint32_t(w.buf.size()) / w.esz, w.count - i);
         int64_t want = int64_t(m) * w.esz;
-        if (src_->pread(w.buf, want, int64_t(w.base + uint64_t(i) * w.esz)) != want) {
+        Source* from = src_;
+        if (side_) {
+            side_->set_waiter(stream_->waiter());
+            side_->clear_abort();
+            from = side_.get();
+        }
+        if (from->pread(w.buf.data(), want, int64_t(w.base + uint64_t(i) * w.esz)) != want) {
+            if (side_ && side_->aborted())
+                stream_->abort();
             w.n = 0;
             return nullptr;
         }
         w.lo = i;
         w.n = m;
     }
-    return w.buf + size_t(i - w.lo) * w.esz;
+    return w.buf.data() + size_t(i - w.lo) * w.esz;
 }
 
 bool Mp4Samples::size_of(uint32_t i, uint32_t& size)
@@ -664,13 +706,11 @@ bool Mp4Samples::size_of(uint32_t i, uint32_t& size)
         size = in.sizes16[i];
     } else if (!in.sizes32.empty()) {
         size = in.sizes32[i];
-    } else if (in.local) {
+    } else {
         const uint8_t* p = entry(sz_, i);
         if (!p)
             return false;
         size = be32(p);
-    } else {
-        return false;
     }
     return true;
 }
@@ -684,13 +724,11 @@ bool Mp4Samples::chunk_at(uint32_t c, uint64_t& off)
         off = in.chunks32[c];
     } else if (!in.chunks64.empty()) {
         off = in.chunks64[c];
-    } else if (in.local) {
+    } else {
         const uint8_t* p = entry(ch_, c);
         if (!p)
             return false;
         off = in.chunks.wide ? be64(p) : be32(p);
-    } else {
-        return false;
     }
     return true;
 }
@@ -748,17 +786,26 @@ void Mp4Samples::keep_point(uint32_t idx, uint64_t off)
 bool Mp4Samples::open(Source* src, const Mp4Info& info, Mp4Points* pts, std::string& err)
 {
     src_ = src;
+    stream_ = dynamic_cast<StreamSource*>(src);
+    side_.reset();
     info_ = &info;
     pts_ = pts;
     count_ = info.stsz.count;
-    chunks_ = info.local ? info.chunks.count : uint32_t(info.chunks32.size() + info.chunks64.size());
+    bool sizes_in = !info.sizes16.empty() || !info.sizes32.empty();
+    bool chunks_in = !info.chunks32.empty() || !info.chunks64.empty();
+    chunks_ = chunks_in ? uint32_t(info.chunks32.size() + info.chunks64.size()) : info.chunks.count;
+    uint32_t win = info.local ? kMp4Window : kMp4StreamWindow;
     sz_ = Win{};
     sz_.base = info.stsz.at;
     sz_.count = info.stsz.fixed ? 0 : count_;
+    if (!sizes_in && sz_.count)
+        sz_.buf.resize(win);
     ch_ = Win{};
     ch_.base = info.chunks.at;
     ch_.esz = info.chunks.wide ? 8 : 4;
     ch_.count = chunks_;
+    if (!chunks_in && chunks_)
+        ch_.buf.resize(win);
     tt_ = Win{};
     tt_.base = info.stts.at;
     tt_.esz = 8;
@@ -767,6 +814,12 @@ bool Mp4Samples::open(Source* src, const Mp4Info& info, Mp4Points* pts, std::str
     sc_.base = info.stsc.at;
     sc_.esz = 12;
     sc_.count = info.stsc.count;
+    if (info.local) {
+        tt_.buf.resize(kMp4Window);
+        sc_.buf.resize(kMp4Window);
+    } else if (stream_ && (!sz_.buf.empty() || !ch_.buf.empty())) {
+        side_ = stream_->side_reader();
+    }
     if (pts_->samples != count_ || pts_->stts_n != info.stts.count || pts_->stsc_n != info.stsc.count) {
         *pts_ = Mp4Points{};
         pts_->samples = count_;
@@ -829,6 +882,8 @@ void Mp4Samples::ram_points()
     uint32_t j, s;
     uint64_t tm;
     if (!stts_from(UINT64_MAX, true, j, s, tm))
+        return;
+    if (!sz_.buf.empty())
         return;
     const std::vector<Mp4Run>& runs = info_->stsc_runs;
     for (size_t r = 0; r < runs.size(); r++) {
@@ -1042,6 +1097,11 @@ bool Mp4Samples::next(uint64_t& off, uint32_t& size)
     if (per_ > kPointEvery && (n_ - cs_) % kPointEvery == 0 && n_ < ce_)
         keep_point(n_, off_);
     return true;
+}
+
+void set_mp4_stream_kb(uint32_t kb)
+{
+    g_stream_kb.store(kb, std::memory_order_relaxed);
 }
 
 }

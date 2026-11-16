@@ -63,9 +63,12 @@ public:
     virtual uint32_t stream_id() const { return 0; }
     virtual bool failed() const { return false; }
     virtual void refuse() const {}
+    virtual bool side_reads() const { return false; }
+    virtual std::shared_ptr<StreamSource> side_reader() { return nullptr; }
 
     Ready ready(int64_t n) { return ready_at(pos_, n); }
     void set_waiter(StreamWaiter* w) { waiter_ = w; }
+    StreamWaiter* waiter() const { return waiter_; }
     bool aborted() const { return aborted_; }
     void clear_abort() { aborted_ = false; }
     void abort() { aborted_ = true; }

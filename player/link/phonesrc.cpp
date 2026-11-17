@@ -1327,13 +1327,20 @@ void LinkSource::want_at(int64_t off, int64_t n, fa::Waker* w)
 uint64_t LinkSource::ahead() const
 {
     std::lock_guard<std::mutex> g(seg_->mu);
-    return pos_ >= seg_->lo && pos_ < seg_->hi ? (uint64_t)(seg_->hi - pos_) : 0;
+    const PhoneSeg& s = *seg_;
+    if (pos_ >= s.lo && pos_ < s.hi)
+        return (uint64_t)(s.hi - pos_);
+    int64_t sh = s.side_hi();
+    return s.side && pos_ >= s.side_lo && pos_ < sh ? (uint64_t)(sh - pos_) : 0;
 }
 
 bool LinkSource::full() const
 {
     std::lock_guard<std::mutex> g(seg_->mu);
-    return seg_->full_locked(seg_->cap);
+    const PhoneSeg& s = *seg_;
+    if (!(pos_ >= s.lo && pos_ < s.hi) && s.side && pos_ >= s.side_lo && pos_ < s.side_top)
+        return s.side_hi() >= s.side_top;
+    return s.full_locked(s.cap);
 }
 
 uint32_t LinkSource::rate() const

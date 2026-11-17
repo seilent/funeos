@@ -2079,7 +2079,7 @@ bool Toast::lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a)
 
 int Toast::height_max()
 {
-    Scope scope(Fit::Std, "toast");
+    Scope scope(Fit::Std, "toast max");
     return std::max(px(tok::toastHeight), fx_round(fx_mul(tok::toastHeight, large_ppu())));
 }
 

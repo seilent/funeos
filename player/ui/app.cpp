@@ -726,9 +726,17 @@ struct FrameMark {
 
 const char* guard_title(PageId id) { return id == PageId::UsbDac ? "usb dac" : "bluetooth"; }
 
-const char* guard_line() { return board::kKeyPlay < 0 ? "hold 2 s to leave" : "hold play 2 s to leave"; }
+bool play_key(const Prefs& p)
+{
+    return board::kKeyPlay >= 0 && !(board::kFourthKey && p.fourth_key == FourthKey::Previous);
+}
 
-const char* guard_hint() { return board::kKeyPlay < 0 ? "hold the title 2 s to leave" : "hold play 2 s to leave"; }
+const char* guard_line(const Prefs& p) { return play_key(p) ? "hold play 2 s to leave" : "hold 2 s to leave"; }
+
+const char* guard_hint(const Prefs& p)
+{
+    return play_key(p) ? "hold play 2 s to leave" : "hold the title 2 s to leave";
+}
 
 constexpr const char* kHoldLine = "hold";
 constexpr const char* kHoldHint = "slide the switch to unlock";
@@ -17191,7 +17199,7 @@ EqPane* App::eq_pane()
 
 void App::guard_toast(PageId id, int64_t now)
 {
-    toast_.show(now, guard_title(id), guard_hint());
+    toast_.show(now, guard_title(id), guard_hint(prefs()));
 }
 
 void App::open_guard(PageId mode, GuardGo go, int64_t now)
@@ -17203,7 +17211,7 @@ void App::open_guard(PageId mode, GuardGo go, int64_t now)
     land_saver();
     saver_touch_ = false;
     nav_rep_ = nav_rep_bit_ = 0;
-    menu_.open(Menu::Dialog, guard_title(mode), {guard_line()}, now, true, 0);
+    menu_.open(Menu::Dialog, guard_title(mode), {guard_line(prefs())}, now, true, 0);
     begin_overlay(Over::Guard, now);
 }
 

@@ -47,6 +47,7 @@ public:
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
     void set_swap(bool on) { swap_ = on && use_ == KeyUse::Track && board::kSwapKeys; }
+    void set_fourth(bool prev) { fourth_prev_ = prev && use_ == KeyUse::Track && board::kFourthKey; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
     void set_power_short(bool on) { power_short_on_ = on; }
     void set_touch_quiet(bool on) { touch_quiet_ = on; }
@@ -116,6 +117,7 @@ private:
     int read_fd_ = -1;
     KeyUse use_;
     bool swap_ = false;
+    bool fourth_prev_ = false;
     bool key_held_[6] = {};
     int key_hold_ms_[6] = {};
     int64_t vol_next_[2] = {-1, -1};

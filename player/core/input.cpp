@@ -619,7 +619,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     if (code == (avrcp ? KEY_PREVIOUSSONG : board::kKeyPrev))
         k = 0;
     else if (code == (avrcp ? KEY_PLAYPAUSE : board::kKeyPlay))
-        k = 1;
+        k = fourth_prev_ && !avrcp ? 0 : 1;
     else if (code == (avrcp ? KEY_NEXTSONG : board::kKeyNext))
         k = 2;
     if (k < 0)

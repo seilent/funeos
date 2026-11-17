@@ -72,6 +72,7 @@ const char* key_sub(SettingsPage::Key k)
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kBootLogoNames[] = {"fune", "stock", "picture"};
 const char* kHoldNames[] = {"screen only", "keys only", "both"};
+const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
@@ -245,6 +246,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::BootLogo:
     case Key::Hold:
     case Key::SwapKeys:
+    case Key::FourthKey:
     case Key::Remote:
     case Key::ClockFormat:
     case Key::BatteryPercent:
@@ -409,6 +411,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::Hold, "hold", kHoldNames[(int)prefs_.hold], false);
     if (board::kSwapKeys)
         row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);
+    if (board::kFourthKey)
+        row(Key::FourthKey, "fourth key", kFourthKeyNames[(int)prefs_.fourth_key], false);
     if (*board::kInputRemote)
         row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     pv = Pivot::Connect;
@@ -928,6 +932,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::BootLogo:
     case Key::PlayThrough:
     case Key::SwapKeys:
+    case Key::FourthKey:
     case Key::UsbDebug:
         return RowKind::Draft;
     case Key::Balance:
@@ -1004,6 +1009,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Remote:
     case Key::ChargeLimit:
     case Key::SwapKeys:
+    case Key::FourthKey:
         n = 2;
         break;
     case Key::NavButton:
@@ -1147,6 +1153,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.charge_speed;
     case Key::SwapKeys:
         return p.swap_keys;
+    case Key::FourthKey:
+        return (int)p.fourth_key;
     case Key::Accent:
         return p.accent_off ? kAccentOff : p.accent_hue;
     default:
@@ -1298,6 +1306,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::SwapKeys:
         p.swap_keys = v != 0;
+        break;
+    case Key::FourthKey:
+        p.fourth_key = v ? FourthKey::Previous : FourthKey::Play;
         break;
     case Key::Accent:
         p.accent_off = v == kAccentOff;

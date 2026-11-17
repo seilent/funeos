@@ -209,6 +209,7 @@ trait kUpdateProduct "name=ap80"
 trait kDeviceName "fune ap80"
 trait kUsbMaker "fune"
 trait kSwapKeys 0
+trait kFourthKey 0
 macro FD_DRM -
 macro FD_GL -
 macro FD_NET 0

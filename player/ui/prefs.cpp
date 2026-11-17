@@ -26,6 +26,7 @@ const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kBootLogos[] = {"fune", "stock", "picture"};
 const char* kHolds[] = {"screen", "keys", "both"};
+const char* kFourthKeys[] = {"play", "previous"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
@@ -397,6 +398,8 @@ std::string prefs_text(const Prefs& p)
         kv("hold", kHolds[(int)p.hold]);
     if (board::kSwapKeys)
         kv("swapTrackKeys", p.swap_keys ? "on" : "off");
+    if (board::kFourthKey)
+        kv("fourthKey", kFourthKeys[(int)p.fourth_key]);
     kv("inlineRemote", p.remote ? "on" : "off");
     kv("clock", kClocks[(int)p.clock]);
     kv("batteryPercent", p.battery_percent ? "on" : "off");
@@ -712,6 +715,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "swapTrackKeys") {
             if (board::kSwapKeys && (v == "on" || v == "off"))
                 p.swap_keys = v == "on";
+        } else if (k == "fourthKey") {
+            for (int i = 0; i < 2 && board::kFourthKey; i++)
+                if (v == kFourthKeys[i])
+                    p.fourth_key = (FourthKey)i;
         } else if (k == "replaygain") {
             for (int i = 0; i < 3; i++)
                 if (v == kReplayGains[i])

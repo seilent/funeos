@@ -212,6 +212,7 @@ trait kGpuCounts {14,2,2,2,2,8,4,16,4,2,6,2,2,2,2,2,4,4,2,2,2,2,2,2,0,1,1,1,1,3,
 trait kSetupDisk "/dev/mmcblk2"
 trait kGlId 1030
 trait kSwapKeys 1
+trait kFourthKey 0
 macro FD_DRM 1
 macro FD_GL 1
 macro FD_NET 1

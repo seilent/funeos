@@ -40,8 +40,8 @@ trait kTouchRawW 480
 trait kTouchRawH 800
 trait kKeyRingCw -1
 trait kKeyRingCcw -1
-trait kKeyPrev 164
-trait kKeyPlay -1
+trait kKeyPrev -1
+trait kKeyPlay 164
 trait kKeyNext 163
 trait kKeyPower 116
 trait kKeyVolUp 115
@@ -208,7 +208,8 @@ trait kRecoveryNames {"r1.upt","update.upt"}
 trait kUpdateProduct ""
 trait kDeviceName "fune r1"
 trait kUsbMaker "fune"
-trait kSwapKeys 1
+trait kSwapKeys 0
+trait kFourthKey 1
 macro FD_DRM -
 macro FD_GL -
 macro FD_NET 1

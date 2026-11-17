@@ -209,6 +209,7 @@ trait kUsbMaker "fune"
 trait kSetupDisk ""
 trait kGlId 1030
 trait kSwapKeys 0
+trait kFourthKey 0
 macro FD_DRM 1
 macro FD_GL -
 macro FD_NET 0

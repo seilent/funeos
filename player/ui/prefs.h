@@ -21,6 +21,7 @@ class Persist;
 
 enum class OutputWord : int8_t { None = -1, Auto, Headphones, Bluetooth };
 enum class OffKeys : uint8_t { All, PlayOnly, None };
+enum class FourthKey : uint8_t { Play, Previous };
 enum class ClockMode : uint8_t { H24, H12, Off };
 enum class ReplayGain : uint8_t { Off, Track, Album };
 enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
@@ -58,6 +59,7 @@ struct Prefs {
     int boot_logo = kBootFune;
     HoldLock hold = HoldLock::Screen;
     bool swap_keys = false;
+    FourthKey fourth_key = FourthKey::Play;
     bool remote = true;
     ClockMode clock = ClockMode::H24;
     bool battery_percent = false;
@@ -110,7 +112,7 @@ struct Prefs {
     {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && brightness == o.brightness &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
-               lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
+               lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && quickplay == o.quickplay &&
                artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&

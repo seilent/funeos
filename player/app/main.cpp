@@ -4851,7 +4851,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
                 {"chargespeed", K::ChargeSpeed},
                 {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},   {"hold", K::Hold},
-                {"swapkeys", K::SwapKeys},
+                {"swapkeys", K::SwapKeys},       {"fourthkey", K::FourthKey},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -5015,6 +5015,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             static const std::map<std::string, K> keys = {
                 {"playthrough", K::PlayThrough}, {"statvol", K::StatusVolume}, {"eareq", K::EarEq},
                 {"chargespeed", K::ChargeSpeed}, {"hold", K::Hold},             {"swapkeys", K::SwapKeys},
+                {"fourthkey", K::FourthKey},
                 {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
                 {"dsdoutput", K::DsdOutput},     {"crossfeed", K::Crossfeed},   {"tube", K::Tube},
                 {"width", K::Width},
@@ -10556,6 +10557,7 @@ int main(int argc, char** argv)
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
         in.set_swap(app.prefs().swap_keys);
+        in.set_fourth(app.prefs().fourth_key == FourthKey::Previous);
         in.set_touch_quiet(app.password_up());
         int64_t now = now_ns();
         int64_t nms = now / 1000000;

@@ -154,6 +154,7 @@ public:
         ChargeSpeed,
         Hold,
         SwapKeys,
+        FourthKey,
         AccentOff,
         UsbDebug,
         LedLevel,

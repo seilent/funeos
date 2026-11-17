@@ -338,7 +338,7 @@ int values()
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId) FD_TRAIT(kColumnW)
-    FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys)
+    FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     macro("FD_DRM", FD_STR(FD_DRM));
     macro("FD_GL", FD_STR(FD_GL));
     macro("FD_NET", FD_STR(FD_NET));

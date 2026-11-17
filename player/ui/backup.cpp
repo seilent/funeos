@@ -20,7 +20,7 @@ namespace {
 const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "btPick", "companionPhone"};
 const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
 const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balance", "outputGain",
-                            "digitalFilter", "size", "led", "chargeLimit", "chargeSpeed", "swapTrackKeys",
+                            "digitalFilter", "size", "led", "chargeLimit", "chargeSpeed", "swapTrackKeys", "fourthKey",
                             "ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
                             "ledAacAptx", "ledLdac", "ledPhone", "ledUsbAudio", "ledCharging"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
@@ -247,7 +247,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
             k == "usbDebug" ||
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
-            listed(kSecretKeys, std::size(kSecretKeys), k) || listed(kRetiredKeys, std::size(kRetiredKeys), k))
+            listed(kSecretKeys, std::size(kSecretKeys), k) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
+            (k == "swapTrackKeys" && board::kFourthKey))
             continue;
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {
             if (kv.second == "on" || kv.second == "off")

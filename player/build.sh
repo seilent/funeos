@@ -715,10 +715,32 @@ if [[ $what == arch ]]; then
 fi
 
 binary() {
-    local b=$1
+    local b=$1 f x c k new=0
+    local -a h=()
     shift
     [[ -z ${link_only+x} || " ${link_only[*]} " == *" $b "* ]] || return 0
-    $ccache "$@" -o "$b.$BASHPID.tmp" && mv "$b.$BASHPID.tmp" "$b"
+    k=${b%/*}/obj/${b##*/}.link
+    for f in "$@"; do
+        case $f in
+            -L*)
+                for x in "${f#-L}"/lib*.a "${f#-L}"/lib*.so; do
+                    [[ ! -f $x ]] || h+=("$x")
+                done ;;
+            -Wl,-T,*) h+=("${f#-Wl,-T,}") ;;
+            -* | *.o) ;;
+            */*) h+=("$f") ;;
+        esac
+    done
+    c=$(printf '%s\n' "$@"; ((${#h[@]} == 0)) || md5sum "${h[@]}" 2>&1)
+    if [[ -f $b && -f $k ]] && [[ $(< "$k") == "$c" ]]; then
+        for f in "$@"; do
+            [[ $f == *.o ]] || continue
+            [[ -f $f && ! $f -nt $b ]] || { new=1; break; }
+        done
+        ((new)) || return 0
+    fi
+    mkdir -p "${k%/*}"
+    $ccache "$@" -o "$b.$BASHPID.tmp" && mv "$b.$BASHPID.tmp" "$b" && printf '%s\n' "$c" > "$k"
 }
 
 stale() {

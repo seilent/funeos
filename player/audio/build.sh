@@ -172,13 +172,36 @@ compile() {
 }
 
 linkto() {
-    local o=$1
+    local o=$1 f x c k new=0
+    local -a h=()
     shift
     if ((lsmode)); then
         lsput binary "$o" "$@"
-    else
-        "$@" -o "$o"
+        return
     fi
+    k=${o%/*}/obj/${o##*/}.link
+    for f in "$@"; do
+        case $f in
+            -L*)
+                for x in "${f#-L}"/lib*.a "${f#-L}"/lib*.so; do
+                    [[ ! -f $x ]] || h+=("$x")
+                done ;;
+            -Wl,-T,*) h+=("${f#-Wl,-T,}") ;;
+            -* | *.o) ;;
+            */*) h+=("$f") ;;
+        esac
+    done
+    c=$(printf '%s\n' "$@"; ((${#h[@]} == 0)) || md5sum "${h[@]}" 2>&1)
+    if [[ -f $o && -f $k ]] && [[ $(< "$k") == "$c" ]]; then
+        for f in "$@"; do
+            [[ $f == *.o ]] || continue
+            [[ -f $f && ! $f -nt $o ]] || { new=1; break; }
+        done
+        ((new)) || return 0
+    fi
+    mkdir -p "${k%/*}"
+    rm -f "$k"
+    "$@" -o "$o" && printf '%s\n' "$c" > "$k"
 }
 
 tubegen() {

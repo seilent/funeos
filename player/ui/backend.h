@@ -88,6 +88,7 @@ public:
         return nparts_;
     }
     bool due() const { return due_; }
+    static constexpr void drop_held() {}
     void lend(FramePlane level, FramePlane composite) { sc_.lend(level, composite); }
 
 private:

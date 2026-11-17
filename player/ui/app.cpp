@@ -31740,6 +31740,7 @@ void App::draw_move(int64_t at, Presenter& p)
         shown = show(move_fr_, move_src_, p, wall, h, o);
     }
     bool cpu = shown == fd::Shown::Cpu, held = shown == fd::Shown::Held;
+    move_held_ = held;
     if (cpu)
         move_ok_ = cpu_ok_;
     np_ahead();
@@ -33417,7 +33418,18 @@ void App::frame_at(int64_t now, Presenter& p)
         if (move_.live()) {
             draw_move(at, p);
             bool np = np_moving();
-            if ((phase_ == Phase::PageEnter || phase_ == Phase::HomeEnter || np) && at >= move_.end_at() && !np_wait_) {
+            bool late = at >= move_.end_at() && !np_wait_;
+            if (!late || !move_held_)
+                move_held_at_ = -1;
+            else if (move_held_at_ < 0)
+                move_held_at_ = at;
+            if ((phase_ == Phase::PageEnter || phase_ == Phase::HomeEnter || np) && late &&
+                (!move_held_ || at - move_held_at_ >= kGpuBeginMs)) {
+                if (move_held_) {
+                    backend_.drop_held();
+                    full_ = page_full_ = true;
+                    move_held_at_ = -1;
+                }
                 move_stop();
                 if (np) {
                     np_end();

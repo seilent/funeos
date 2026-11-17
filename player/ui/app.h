@@ -1297,6 +1297,7 @@ public:
     bool shot_pan_lowered(GlFrameCmd& c, std::vector<GlPanTex>& tex);
     bool shot_pan_frame() const { return shot_pt_ >= 0; }
     void shot_gpu_force(int frames, int kind) { backend_.force(frames, kind); }
+    void shot_gpu_wedge(int frames) { backend_.wedge(frames); }
     void shot_gpu_tick(int64_t bytes) { backend_.set_tick_budget(bytes); }
     bool shot_np_page_on() const { return np_page_on_; }
     void shot_move_spare(int64_t ns) { shot_spare_ = ns; }
@@ -4041,7 +4042,8 @@ private:
     void scroll_land_move(MoveCtx& m);
     MoveSrc move_src_;
     Frame move_fr_;
-    bool move_ok_ = true, retargeting_ = false, prewarmed_ = false;
+    bool move_ok_ = true, move_held_ = false, retargeting_ = false, prewarmed_ = false;
+    int64_t move_held_at_ = -1;
     int64_t focus_at_ = 0;
     LayerBuf content_;
     std::vector<WordSet> words_;

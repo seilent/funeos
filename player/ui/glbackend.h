@@ -486,6 +486,7 @@ public:
         force_ = frames;
         force_kind_ = kind;
     }
+    void wedge(int frames) { wedge_ = frames; }
     void set_cut(int cuts) { cut_ = cuts; }
     bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
     void pan_shot(int s, const GlPanTex& t)
@@ -511,6 +512,7 @@ public:
     }
 #endif
     bool due() const { return due_ || cpu_.due(); }
+    void drop_held() { due_ = false; }
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
     uint64_t run_seq() const { return run_.seq; }
@@ -662,7 +664,7 @@ private:
     } snap_;
     uint32_t serial_misses_ = 0, evictions_ = 0, resampled_ = 0;
 #ifndef FD_ALSA
-    int force_ = 0, force_kind_ = 0;
+    int force_ = 0, force_kind_ = 0, wedge_ = 0;
 #endif
 };
 

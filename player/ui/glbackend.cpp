@@ -1678,6 +1678,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         due_ = true;
         return Shown::Held;
     };
+#ifndef FD_ALSA
+    if (wedge_ > 0) {
+        wedge_--;
+        return held();
+    }
+#endif
     if (run.path == GpuPath::None) {
         post = t == Try::Ok;
         if (!post && (t == Try::Hold || t == Try::Stale) && now - run.at < kGpuBeginMs && !o.cold)

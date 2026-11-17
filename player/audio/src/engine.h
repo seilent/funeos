@@ -367,14 +367,7 @@ public:
     bool lpa_sample(LpaSample& s) const;
     bool lpa_ready() const;
     static void set_boot_clock(int64_t (*fn)(clockid_t)) { clock_fn_ = fn; }
-    static int64_t clock_ns(clockid_t id)
-    {
-        if (int64_t (*fn)(clockid_t) = clock_fn_.load(std::memory_order_relaxed))
-            return fn(id);
-        timespec ts;
-        clock_gettime(id, &ts);
-        return int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
-    }
+    static int64_t clock_ns(clockid_t id);
     void hold();
     void reopen();
     uint32_t live(int fd, const PcmFormat& f, const LiveParams& p);

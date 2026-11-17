@@ -246,6 +246,15 @@ void Engine::want_volume(int v)
     mix_w_.wake(WakePrefs);
 }
 
+int64_t Engine::clock_ns(clockid_t id)
+{
+    if (int64_t (*fn)(clockid_t) = clock_fn_.load(std::memory_order_relaxed))
+        return fn(id);
+    timespec ts;
+    clock_gettime(id, &ts);
+    return int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+}
+
 int64_t Engine::backstop(int64_t ns)
 {
     uint32_t o = backstop_ms_.load(std::memory_order_relaxed);

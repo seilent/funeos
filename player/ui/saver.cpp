@@ -3070,6 +3070,12 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                 }
             }
         }
+        if (give_ && !Y.period) {
+            Y.gave = true;
+            Y.skip = true;
+            Y.t0 = std::max(scene_at_ + secs_ms(Y.spec->in), from + 1);
+            return;
+        }
         Y.unfit = true;
         Y.t0 += cap;
         return;
@@ -3182,12 +3188,12 @@ void Saver::schedule(int64_t from)
                     pc = crosses_;
                 }
                 hold((int)x, need[x], from);
-                if (held.lane < 0 && !lanes_[x].unfit && lanes_[x].t0 > t0)
+                if (held.lane < 0 && !lanes_[x].unfit && !lanes_[x].gave && lanes_[x].t0 > t0)
                     held = lanes_[x].block;
             }
         };
         rounds();
-        if (redo && !pre.empty() && lanes_[x].unfit && held.lane >= 0) {
+        if (redo && !pre.empty() && (lanes_[x].unfit || lanes_[x].gave) && held.lane >= 0) {
             std::vector<Lane> snap = lanes_;
             std::vector<Cross> cs = crosses_;
             std::vector<Need> nx = need[x], v;
@@ -3207,7 +3213,7 @@ void Saver::schedule(int64_t from)
             X.block = pre[x].block;
             if (cut)
                 rounds();
-            if (!cut || lanes_[x].unfit || !redo_keep_) {
+            if (!cut || lanes_[x].unfit || lanes_[x].gave || !redo_keep_) {
                 redo_steps_ += glyph_steps_ - g0;
                 lanes_ = snap;
                 crosses_ = cs;

@@ -92,8 +92,10 @@ ScrobMap scrob_map(const PlayEntry& e, bool log_zone, int32_t log_zone_s, int64_
     }
     l.has_zone = true;
     l.start_s = e.start_local_s - l.zone_s;
-    if (l.start_s - now_s > kScrobFutureS)
+    if (l.start_s - now_s > kScrobHoldS)
         return ScrobMap::Pass;
+    if (l.start_s - now_s > kScrobFutureS)
+        return ScrobMap::Stop;
     l.album = trim(e.album);
     l.album_artist = trim(e.album_artist);
     l.dur_s = e.dur_ms / 1000;

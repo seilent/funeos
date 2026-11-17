@@ -5,6 +5,9 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include "../board/board.h"
+#include "wall.h"
+
 namespace fd {
 
 bool time_fits(int64_t s, int bits)
@@ -62,6 +65,25 @@ int32_t host_zone_s(int64_t s)
     if (!localtime_r(&t, &l))
         return 0;
     return (int32_t)l.tm_gmtoff;
+}
+
+std::tm wall_tm(int64_t s)
+{
+    std::tm t{};
+    time_t v = (time_t)s;
+    if constexpr (board::kHosted)
+        localtime_r(&v, &t);
+    else
+        gmtime_r(&v, &t);
+    return t;
+}
+
+int64_t wall_secs(std::tm t)
+{
+    if constexpr (board::kHosted)
+        return (int64_t)mktime(&t);
+    else
+        return (int64_t)timegm(&t);
 }
 
 }

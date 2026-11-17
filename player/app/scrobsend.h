@@ -23,6 +23,7 @@ struct PlayEntry;
 
 constexpr int64_t kScrobConfirmDays = 30;
 constexpr int64_t kScrobLeaseS = 24 * 3600;
+constexpr int64_t kScrobWallDropS = 60;
 constexpr int64_t kScrobExposedWaitS = 1800;
 constexpr int64_t kScrobOrphanMs = 120000;
 constexpr int64_t kScrobSettleMs = 60000;
@@ -214,6 +215,8 @@ private:
     };
 
     bool usable(int64_t wall) const;
+    int64_t utc(int64_t wall) const;
+    void clamp(int64_t wall);
     bool refused_now(int s) const;
     bool parked_now(int s, int64_t wall) const;
     ScrobMarks& marks(uint64_t log);

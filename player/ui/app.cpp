@@ -23,6 +23,7 @@
 #include "../lib/util.h"
 #include "../svc/proto.h"
 #include "../sys/memgate.h"
+#include "../sys/wall.h"
 #include "accent.h"
 #include "busydots.h"
 #include "glroles.h"
@@ -4758,10 +4759,7 @@ void App::track_play()
         }
         e.this_boot = true;
         int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
-        std::tm w{};
-        time_t ws = (time_t)wall;
-        localtime_r(&ws, &w);
-        if (w.tm_year + 1900 >= (tok::settings_clockYearMin >> kFxBits)) {
+        if (wall_year_ok(wall)) {
             e.timed = true;
             e.start_local_s = wall - (s.boot_ms - e.boot_open) / 1000;
             e.has_zone = log->has_zone();
@@ -9119,9 +9117,7 @@ void App::saver_text()
 
 std::string App::clock_text() const
 {
-    std::tm w{};
-    time_t s = (time_t)(wall_ ? wall_() : (int64_t)time(nullptr));
-    localtime_r(&s, &w);
+    std::tm w = wall_tm(wall_ ? wall_() : (int64_t)time(nullptr));
     if (prefs().clock == ClockMode::Off || w.tm_year + 1900 < (tok::settings_clockYearMin >> kFxBits))
         return "";
     int h = prefs().clock == ClockMode::H12 ? (w.tm_hour + 11) % 12 + 1 : w.tm_hour;
@@ -13122,9 +13118,8 @@ void App::start_sleep(int minutes, int64_t now)
 
 void App::apply_clock(int64_t now)
 {
-    std::tm t = settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr));
-    time_t s = mktime(&t);
-    if (s == (time_t)-1 || (set_clock_ && !clock_to((int64_t)s, false, 0)))
+    int64_t s = wall_secs(settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr)));
+    if (s == -1 || (set_clock_ && !clock_to(s, false, 0)))
         fprintf(stderr, "funeos: set clock failed\n");
     settings_.set_info(settings_info(), now);
 }

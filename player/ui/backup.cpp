@@ -9,6 +9,7 @@
 #include "../core/log.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "../sys/wall.h"
 #include "app.h"
 #include "rowdesc.h"
 
@@ -155,9 +156,7 @@ void App::export_settings(int64_t now)
                 *k = dir_of(*k) + "/" + base_of(it->second);
         }
     add("eqear.ini", eq_ear_text(ears));
-    time_t wall = (time_t)(wall_ ? wall_() : (int64_t)time(nullptr));
-    std::tm w{};
-    localtime_r(&wall, &w);
+    std::tm w = wall_tm(wall_ ? wall_() : (int64_t)time(nullptr));
     char name[64];
     if (w.tm_year + 1900 >= 2025)
         snprintf(name, sizeof name, "fune %04d-%02d-%02d %02d%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour,

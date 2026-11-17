@@ -291,11 +291,15 @@ bool scrob_state_parse(const std::vector<uint8_t>& b, ScrobState& s)
 
 void scrob_state_clamp(ScrobState& s, int64_t wall)
 {
-    for (ScrobMarks& m : s.logs)
+    for (ScrobMarks& m : s.logs) {
         m.until_s = std::min(m.until_s, wall + kScrobLeaseS);
+        for (int k = 0; k < kScrobSvcs; k++)
+            m.unsure_at[k] = std::min(m.unsure_at[k], wall);
+    }
     for (ScrobSvcState& v : s.svc) {
         v.parked_until = std::min(v.parked_until, wall + kScrobParkS);
         v.retry_at = std::min(v.retry_at, wall + kScrobBackoffMaxS);
+        v.read_first = std::min(v.read_first, wall);
     }
     if (s.bringup_s > wall)
         s.bringup_s = wall;
@@ -390,16 +394,16 @@ void ScrobSend::load_done(int64_t now, const ScrobFacts& f)
     }
     if (j->has_state)
         st_ = std::move(j->state);
-    if (f.timed)
-        scrob_state_clamp(st_, f.wall);
-    else
-        clamp_owed_ = true;
     for (int s = 0; s < kScrobSvcs; s++) {
         if (!j->own_doubt)
             own_[s] = std::move(j->own[s]);
         else
             own_[s].from_s = INT64_MAX / 2;
     }
+    if (f.timed)
+        clamp(f.wall);
+    else
+        clamp_owed_ = true;
     bool unsure = false;
     const std::deque<PlayEntry>* held = o_.log ? &o_.log->store().entries() : nullptr;
     auto pending = [&](const ScrobOwn& o) {
@@ -464,6 +468,22 @@ uint8_t ScrobSend::refused() const
         if (refused_now(s))
             b |= (uint8_t)(1u << s);
     return b;
+}
+
+int64_t ScrobSend::utc(int64_t wall) const
+{
+    if (o_.hosted || !o_.log || !o_.log->store().has_zone())
+        return wall;
+    return wall - o_.log->store().zone_s();
+}
+
+void ScrobSend::clamp(int64_t wall)
+{
+    scrob_state_clamp(st_, wall);
+    int64_t now_s = utc(wall);
+    for (ScrobOwnRec& r : own_)
+        if (r.from_s != INT64_MAX / 2)
+            r.from_s = std::min(r.from_s, now_s);
 }
 
 bool ScrobSend::usable(int64_t wall) const
@@ -541,11 +561,11 @@ void ScrobSend::save_own(bool wait)
 {
     for (const ScrobOwn& o : phone_own_)
         for (int s = 0; s < kScrobSvcs; s++)
-            scrob_own_add(own_[s], o, wall_);
+            scrob_own_add(own_[s], o, utc(wall_));
     phone_own_.clear();
     own_dirty_ = false;
     for (ScrobOwnRec& r : own_)
-        scrob_own_floor(r, wall_);
+        scrob_own_floor(r, utc(wall_));
     std::vector<uint8_t> b = scrob_own_bytes(own_);
     std::string dir = o_.dir;
     std::shared_ptr<std::atomic<uint32_t>> failed = own_failed_;
@@ -572,7 +592,7 @@ void ScrobSend::own_doubt()
         return;
     own_failed_seen_ = n;
     for (ScrobOwnRec& r : own_)
-        r.from_s = std::max(r.from_s, wall_);
+        r.from_s = std::max(r.from_s, utc(wall_));
     fprintf(stderr, "funeos: scrobble own record write failed, shift off before now\n");
 }
 
@@ -728,7 +748,7 @@ void ScrobSend::phone_ack(const std::string& key, uint32_t up_to)
         if (e.card != key)
             continue;
         ScrobListen l;
-        if (scrob_map(e, store.has_zone(), store.zone_s(), wall_, l) != ScrobMap::Send)
+        if (scrob_map(e, store.has_zone(), store.zone_s(), utc(wall_), l) != ScrobMap::Send)
             continue;
         phone_own_.push_back({log, e.seq, l.start_s, scrob_fold(l.artist), scrob_fold(l.title), ScrobOwnKind::Phone});
     }
@@ -783,7 +803,7 @@ void ScrobSend::walk(int64_t now, const ScrobFacts& f)
         x.seq = e.seq;
         x.exposed = exposed || (m && m->served && e.seq <= m->served);
         x.placed = e.placed;
-        x.map = scrob_map(e, store.has_zone(), store.zone_s(), f.wall, x.l);
+        x.map = scrob_map(e, store.has_zone(), store.zone_s(), utc(f.wall), x.l);
         if (x.map == ScrobMap::Stop)
             return false;
         sendable_ += x.map == ScrobMap::Send;
@@ -803,7 +823,7 @@ bool ScrobSend::need_send(const Entry& e, int s, int64_t wall) const
 {
     if (e.map != ScrobMap::Send)
         return false;
-    if (s == kScrobLastFm && wall - e.l.start_s > kScrobLastFmMaxAgeS)
+    if (s == kScrobLastFm && utc(wall) - e.l.start_s > kScrobLastFmMaxAgeS)
         return false;
     if (s == kScrobListenBrainz && e.l.start_s < kScrobListenMinS)
         return false;
@@ -1079,7 +1099,7 @@ void ScrobSend::begin_check(int64_t now, const ScrobFacts& f)
     in.log = win_.log;
     in.has_c = store.has_zone();
     in.c = store.zone_s();
-    in.now_s = f.wall;
+    in.now_s = utc(f.wall);
     for (const ScrobMarks& x : st_.logs)
         in.sent[x.log] = x.sent[s];
     in.own[0] = &own_[0];
@@ -1174,7 +1194,7 @@ void ScrobSend::after_check(int64_t now, const ScrobFacts& f, ScrobRead how, boo
             if (v[k] == ScrobVerdict::Matched && mi < matched.size()) {
                 const ScrobTuple& t = matched[mi++];
                 scrob_own_add(own_[s], {win_.log, win_.e[win_.check_idx[k]].seq, t.s, t.a, t.t, ScrobOwnKind::Matched},
-                              f.wall);
+                              utc(f.wall));
             }
         if (!matched.empty())
             save_own(false);
@@ -1221,7 +1241,7 @@ void ScrobSend::next_segment(int64_t now, const ScrobFacts& f)
             for (size_t i : batch) {
                 const ScrobListen& l = win_.e[i].l;
                 scrob_own_add(own_[s], {win_.log, l.seq, l.start_s, scrob_fold(l.artist), scrob_fold(l.title),
-                                        ScrobOwnKind::Sent}, f.wall);
+                                        ScrobOwnKind::Sent}, utc(f.wall));
             }
             win_.own_fails = own_failed_->load();
             save_own(true);
@@ -1450,6 +1470,8 @@ void ScrobSend::step(int64_t now, const ScrobFacts& f)
 
 void ScrobSend::tick(int64_t now, const ScrobFacts& f)
 {
+    if (timed_ && f.timed && f.wall < wall_ - kScrobWallDropS)
+        clamp_owed_ = true;
     wall_ = f.wall;
     timed_ = f.timed;
     phone_ = f.phone;
@@ -1475,13 +1497,13 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     }
     if (own_[0].from_s == INT64_MAX / 2 && f.timed) {
         for (ScrobOwnRec& r : own_)
-            r.from_s = f.wall;
+            r.from_s = utc(f.wall);
         save_own(false);
     }
     if (f.timed) {
         bool stamped = clamp_owed_;
         if (clamp_owed_)
-            scrob_state_clamp(st_, f.wall);
+            clamp(f.wall);
         clamp_owed_ = false;
         for (ScrobMarks& m : st_.logs) {
             for (int s = 0; s < kScrobSvcs; s++)

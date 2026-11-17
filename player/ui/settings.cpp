@@ -8,6 +8,7 @@
 #include "../audio/src/tube.h"
 #include "../audio/src/xfeed.h"
 #include "../board/board.h"
+#include "../sys/wall.h"
 #include "accent.h"
 #include "roles.h"
 #include "rowdesc.h"
@@ -109,14 +110,6 @@ int days_in(int year, int mon)
 }
 
 int wrap(int v, int lo, int hi) { return v < lo ? hi : v > hi ? lo : v; }
-
-std::tm local_of(int64_t wall)
-{
-    std::tm t{};
-    time_t s = (time_t)wall;
-    localtime_r(&s, &t);
-    return t;
-}
 
 }
 
@@ -280,7 +273,7 @@ bool SettingsPage::editable(const SRow& r) const
 
 std::string SettingsPage::clock_value(Key k) const
 {
-    std::tm t = k == field_ ? clock_ : local_of(info_.wall);
+    std::tm t = k == field_ ? clock_ : wall_tm(info_.wall);
     switch (k) {
     case Key::Year:
         return std::to_string(t.tm_year + 1900);
@@ -441,7 +434,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::ExportSettings, "export settings", "", true);
     if (!host && info_.card && info_.backups)
         row(Key::ImportSettings, "import settings", "", true);
-    std::tm w = local_of(info_.wall);
+    std::tm w = wall_tm(info_.wall);
     char dt[64];
     snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
     if (!host)
@@ -1540,7 +1533,7 @@ bool SettingsPage::begin_field(Key k)
 {
     if (k < Key::Year || k > Key::Minute)
         return false;
-    clock_ = local_of(info_.wall);
+    clock_ = wall_tm(info_.wall);
     field_ = k;
     return true;
 }
@@ -1562,7 +1555,7 @@ SettingsPage::Act SettingsPage::apply_field()
 
 std::tm SettingsPage::clock_apply(int64_t wall) const
 {
-    std::tm t = local_of(wall);
+    std::tm t = wall_tm(wall);
     switch (clock_key_) {
     case Key::Year:
         t.tm_year = clock_.tm_year;
@@ -1589,7 +1582,7 @@ std::tm SettingsPage::clock_apply(int64_t wall) const
 
 std::string SettingsPage::clock_refusal(Key k, const std::string& s, int64_t wall) const
 {
-    std::tm w = local_of(wall);
+    std::tm w = wall_tm(wall);
     int lo = 0, hi = 0;
     switch (k) {
     case Key::Year:

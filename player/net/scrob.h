@@ -16,6 +16,7 @@ constexpr int kScrobSvcs = 2;
 constexpr int kScrobLastFm = 0, kScrobListenBrainz = 1;
 constexpr size_t kScrobBatch = 50;
 constexpr int64_t kScrobFutureS = 600;
+constexpr int64_t kScrobHoldS = 14 * 3600 + kScrobFutureS;
 constexpr int64_t kScrobLastFmMaxAgeS = 14 * 24 * 3600;
 constexpr int64_t kScrobListenMinS = 1033430400;
 constexpr int64_t kScrobClusterGapS = 3600;

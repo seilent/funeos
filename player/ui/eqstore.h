@@ -418,7 +418,7 @@ private:
     std::shared_ptr<const std::vector<std::string>> found_want_;
     std::shared_ptr<const std::vector<EqImport>> rows_imports_;
     std::shared_ptr<const EqRowSet> rows_ready_;
-    bool rows_want_ = false, rows_have_ = false;
+    bool rows_want_ = false, rows_busy_ = false, rows_have_ = false;
     std::function<void()> rows_hook_;
     std::vector<EqBackup> backups_;
     EqBackupRead backup_got_, backup_ready_;

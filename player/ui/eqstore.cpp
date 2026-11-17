@@ -1412,8 +1412,10 @@ void EqStore::run()
         if (quit_)
             return;
         if (!want_ && rows_want_) {
+            rows_busy_ = true;
             if (!rows(l, rows_imports_) && !quit_)
                 rows_want_ = true;
+            rows_busy_ = false;
             acknowledge();
             cv_.notify_all();
             continue;
@@ -1561,8 +1563,8 @@ void EqStore::acknowledge()
 bool EqStore::listing() const
 {
     std::lock_guard<std::mutex> l(mu_);
-    return want_ || busy_ || have_ || rows_want_ || rows_have_ || !fit_want_.empty() || fit_done_ || !backup_want_.empty() ||
-           backup_done_;
+    return want_ || busy_ || have_ || rows_want_ || rows_busy_ || rows_have_ || !fit_want_.empty() || fit_done_ ||
+           !backup_want_.empty() || backup_done_;
 }
 
 bool EqStore::poll()

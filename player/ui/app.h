@@ -3462,6 +3462,7 @@ private:
     std::function<int64_t()> leave_clock_;
     std::function<bool()> input_waiting_;
     bool shown_gpu_ = false;
+    Rect shown_home_;
     int64_t lat_at_ = -1;
     uint64_t lat_seq_ = 0;
     uint32_t np_ring_renders_ = 0;

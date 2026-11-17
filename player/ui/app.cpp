@@ -22987,6 +22987,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         fd::Shown sh = show(f, home_src_, p, now, h);
         if (sh == fd::Shown::Held)
             return {};
+        shown_home_ = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
         qp_.unmark_done();
         toast_tailed_ = true;
         front_dirty_ = qp_.animating(now) && qp_.press_damage().empty();
@@ -23069,6 +23070,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
 #endif
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
+    shown_home_ = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
     toast_tailed_ = true;
     peek_drawn_ = pa;
     home_retry_ = retry_;
@@ -33459,7 +33461,7 @@ void App::frame_at(int64_t now, Presenter& p)
                 d = draw_home(now, p);
             }
             if (phase_ == Phase::Home && (shown_gpu_ || !d.empty())) {
-                leave_owe(shown_gpu_ ? kScreen : qp_front_ && front_drawn_.ok ? front_drawn_.leave : d, now);
+                leave_owe(shown_gpu_ ? shown_home_ : qp_front_ && front_drawn_.ok ? front_drawn_.leave : d, now);
                 leave_.shown_at = now;
                 press_lat(now);
             }

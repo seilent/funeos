@@ -640,7 +640,9 @@ void VolumeHud::seek_show(int dir, int64_t pos, int64_t dur, int64_t now, bool o
         else if (number_k(now) >= kOne)
             num_cut_ = now - (int64_t)tok::seekNumberJoin * ms(tok::motion_volumeNumberFade) / kOne;
         else if (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + ms(tok::motion_volumeNumberBack))
-            num_cut_ = now;
+            num_cut_ = now - std::lround(ms(tok::motion_volumeNumberFade) *
+                                         std::max(std::sqrt((double)(kOne - number_k(now)) / kOne),
+                                                  (double)tok::seekNumberJoin / kOne));
         if (held_at_ >= 0) {
             num_shift_ += now - held_at_;
             held_at_ = -1;

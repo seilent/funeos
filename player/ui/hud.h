@@ -162,6 +162,7 @@ public:
     void seek_drop(int64_t now);
     bool seek_count(int64_t pos);
     bool lingering(int64_t now) const { return seek_end_ >= 0 && seek_k(now) > 0; }
+    fx number_k(int64_t now) const;
     void key_hold(bool on, int64_t now);
     const std::string& seek_left() const { return seek_left_; }
     const std::string& seek_right() const { return seek_right_; }
@@ -241,7 +242,6 @@ private:
     }
     fx rest(int64_t now) const;
     fx scrim_k(int64_t now) const;
-    fx number_k(int64_t now) const;
     fx seek_k(int64_t now) const;
     int glyph_hit(fx x, fx y) const;
     void seek_text_set(int64_t pos);

@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 HEAD = re.compile(r'^(exit|hang|stopkill) (\S+) at (\S+) up (\S+)(.*)$')
-SYM = re.compile(r'^\s+0x([0-9a-f]+)\s+([A-Za-z_.$][\w.$@]*)$')
+SYM = re.compile(r'^\s+0x([0-9a-f]+)\s{2,}(?!0x|PROVIDE\b)(\S(?:.*\S)?)\s*$')
 INSEC = re.compile(r'^ (\.\S+)(\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+\S.*)?$')
 
 
@@ -54,7 +54,7 @@ def read_map(path):
             i += 1
             continue
         s = SYM.match(line)
-        if s:
+        if s and ' = ' not in s.group(2):
             syms.append((int(s.group(1), 16), s.group(2)))
         i += 1
     secs.sort()
@@ -63,11 +63,13 @@ def read_map(path):
 
 
 def demangle(names):
-    if not names or not shutil.which('c++filt'):
-        return {n: n for n in names}
-    out = subprocess.run(['c++filt'], input='\n'.join(names) + '\n', capture_output=True, text=True).stdout
-    got = out.split('\n')
-    return {n: (got[i] if i < len(got) and got[i] else n) for i, n in enumerate(names)}
+    out = {n: n for n in names}
+    raw = [n for n in names if n.startswith('_Z')]
+    if not raw or not shutil.which('c++filt'):
+        return out
+    got = subprocess.run(['c++filt'], input='\n'.join(raw) + '\n', capture_output=True, text=True).stdout.split('\n')
+    out.update({n: got[i] for i, n in enumerate(raw) if i < len(got) and got[i]})
+    return out
 
 
 class Map:

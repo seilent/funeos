@@ -100,13 +100,16 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
     App::System sys(app_);
     auto p = std::make_unique<Peer>();
     p->device = device;
+    p->cls = device == kLinkDevDevice           ? LinkClass::dev
+             : device.compare(0, 4, "web:") == 0 ? LinkClass::web
+                                                 : LinkClass::bt;
     p->refused = refused;
     p->gen = ++gen_;
     p->fd = fd;
     hello_.lib_rev = lib_rev();
     hello_.snap_rev = snap_rev_;
-    refresh(now, false, false);
-    hello_.settings_rev = settings_rev_;
+    refresh(now, false, false, p->cls == LinkClass::web);
+    hello_.settings_rev = rows(*p).settings_rev;
     if (feature(proto::feature::eq)) {
         hello_.band_types = app_.link_band_types();
         if (feature(proto::feature::eqSlots))
@@ -132,7 +135,7 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
 void LinkServer::replace(const std::string& device, int64_t now)
 {
     for (auto& p : peers_)
-        if (p->device != device && !p->refused && !p->s->closed())
+        if (p->cls == LinkClass::bt && p->device != device && !p->refused && !p->s->closed())
             p->s->bye(proto::val::BYE_REASON::replaced, now);
 }
 
@@ -146,7 +149,7 @@ void LinkServer::end(const std::string& device, const std::string& why)
 void LinkServer::bye(uint8_t reason, int64_t now)
 {
     for (auto& p : peers_)
-        if (!p->s->closed())
+        if (!p->s->closed() && (reason != proto::val::BYE_REASON::companionOff || comp(*p)))
             p->s->bye(reason, now);
     poll(now);
 }
@@ -193,7 +196,7 @@ bool LinkServer::working(int64_t now) { return hold_until(now) > now; }
 bool LinkServer::has_session() const
 {
     for (auto& p : peers_)
-        if (!p->s->closed())
+        if (comp(*p) && !p->s->closed())
             return true;
     return false;
 }
@@ -330,53 +333,78 @@ void LinkServer::state(Peer& p, int64_t now)
 bool LinkServer::state_push(Peer& p, int64_t now)
 {
     LinkSig sig = this->sig(now);
-    bool moved = sig.position != seen_;
-    seen_ = sig.position;
+    bool moved = sig.position != p.seen;
+    p.seen = sig.position;
     uint32_t rev = lib_rev();
-    if (art_ && sent_at_ >= 0 && rev != sent_rev_)
+    if (art_ && p.sent_at >= 0 && rev != p.sent_rev && rev != stat_rev_) {
+        stat_rev_ = rev;
         art_->card_stat();
+    }
     bool qp = qp_bit(p);
     uint32_t qrev = qp ? qp_rev() : 0;
     bool sect = sect_bit(p);
     uint32_t found = 0;
     int64_t scan = sect && app_.link_scan_found(found) ? (int64_t)found : -1;
-    bool scan_due = sect && ((scan < 0) != (sent_scan_ < 0) ||
-                             (scan != sent_scan_ && now - sent_scan_at_ >= proto::pushGateMs));
-    if (sect && scan >= 0 && scan != sent_scan_ && !scan_due &&
-        (next_at_ < 0 || sent_scan_at_ + proto::pushGateMs < next_at_))
-        next_at_ = sent_scan_at_ + proto::pushGateMs;
-    bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_ || (qp && qrev != sent_qp_) || scan_due;
+    bool scan_due = sect && ((scan < 0) != (p.sent_scan < 0) ||
+                             (scan != p.sent_scan && now - p.sent_scan_at >= proto::pushGateMs));
+    if (sect && scan >= 0 && scan != p.sent_scan && !scan_due &&
+        (next_at_ < 0 || p.sent_scan_at + proto::pushGateMs < next_at_))
+        next_at_ = p.sent_scan_at + proto::pushGateMs;
+    bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due;
     if (!due && sig.playing)
-        due = (!quiet() && now - sent_at_ >= proto::stateIntervalMs) || (moved && drifted(sig.position, now));
-    if (!due && !sig.playing && sent_.position != sig.position)
+        due = (!quiet() && now - p.sent_at >= proto::stateIntervalMs) || (moved && drifted(p, sig.position, now));
+    if (!due && !sig.playing && p.sent.position != sig.position)
         due = true;
     if (!due)
         return false;
-    LinkTime at = clock_();
-    LinkWriter w;
-    LinkSig s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p), books_bit(p));
-    if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
-        w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
-    if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
-        w.str(proto::tag::STATE::eqEarSlot, hello_.eq_slots[(size_t)s.eq_out + 2].key);
-    w.u32(proto::tag::STATE::snapRev, snap_rev_);
-    if (sig.art)
-        w.u32(proto::tag::STATE::phoneArtCrc, sig.art_crc);
-    if (s.play_log)
-        w.u32(proto::tag::STATE::playLogSeq, s.play_log);
-    if (s.card_log && p.card_log)
-        w.u32(proto::tag::STATE::cardLogSeq, s.card_log);
-    if (scrob_bit(p))
-        w.u32(proto::tag::STATE::scrobAuthRev, sig.scrob_rev).u8(proto::tag::STATE::scrobRefused, sig.scrob_refused);
-    if (qp)
-        w.u32(proto::tag::STATE::qpRev, qrev);
-    if (sig.img_hold && p.phone && p.s->app_bit(proto::feature::phoneFiles))
-        w.flag(proto::tag::STATE::imgHold, true);
-    if (scan >= 0)
-        w.u32(proto::tag::STATE::scanFound, (uint32_t)scan);
-    if (sig.card_free >= 0)
-        w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
-            .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
+    bool img = sig.img_hold && p.phone && p.s->app_bit(proto::feature::phoneFiles);
+    uint32_t key = (uint32_t)p.cls | (uint32_t)svc_open(p) << 2 | (uint32_t)kinds_bit(p) << 3 |
+                   (uint32_t)slots(p) << 4 | (uint32_t)p.card_log << 5 | (uint32_t)scrob_bit(p) << 6 |
+                   (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10;
+    StateBody one;
+    StateBody* b = nullptr;
+    for (StateBody& x : bodies_)
+        if (x.key == key && x.rev == rev && x.qrev == qrev && x.scan == scan && x.sig.same(sig) &&
+            x.sig.position == sig.position)
+            b = &x;
+    if (!b) {
+        b = polling_ ? &bodies_.emplace_back() : &one;
+        b->key = key;
+        b->rev = rev;
+        b->qrev = qrev;
+        b->scan = scan;
+        b->sig = sig;
+        LinkTime at = clock_();
+        b->sample = at.boot;
+        b->off = at.boot - at.mono;
+        LinkWriter& w = b->w;
+        LinkSig& s = b->s;
+        s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p), books_bit(p));
+        if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
+            w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
+        if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
+            w.str(proto::tag::STATE::eqEarSlot, hello_.eq_slots[(size_t)s.eq_out + 2].key);
+        w.u32(proto::tag::STATE::snapRev, snap_rev_);
+        if (sig.art)
+            w.u32(proto::tag::STATE::phoneArtCrc, sig.art_crc);
+        if (s.play_log)
+            w.u32(proto::tag::STATE::playLogSeq, s.play_log);
+        if (s.card_log && p.card_log)
+            w.u32(proto::tag::STATE::cardLogSeq, s.card_log);
+        if (scrob_bit(p))
+            w.u32(proto::tag::STATE::scrobAuthRev, sig.scrob_rev)
+                .u8(proto::tag::STATE::scrobRefused, sig.scrob_refused);
+        if (qp)
+            w.u32(proto::tag::STATE::qpRev, qrev);
+        if (img)
+            w.flag(proto::tag::STATE::imgHold, true);
+        if (scan >= 0)
+            w.u32(proto::tag::STATE::scanFound, (uint32_t)scan);
+        if (sig.card_free >= 0)
+            w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
+                .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
+    }
+    LinkWriter w = b->w;
     int64_t sent = clock_().boot;
     w.u64(proto::tag::STATE::sentMs, (uint64_t)sent);
     if (!p.s->push(proto::msg::STATE, w, now))
@@ -385,38 +413,38 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         timespec real{};
         clock_gettime(CLOCK_REALTIME, &real);
         log_info("funeos: link state sample %lld sent %lld real %lld.%06ld pos %lld held %d playing %d bytes %zu\n",
-                 (long long)at.boot, (long long)sent, (long long)real.tv_sec, real.tv_nsec / 1000,
-                 (long long)s.position, (int)s.held, (int)s.playing, w.data().size());
+                 (long long)b->sample, (long long)sent, (long long)real.tv_sec, real.tv_nsec / 1000,
+                 (long long)b->s.position, (int)b->s.held, (int)b->s.playing, w.data().size());
     }
-    sent_ = sig;
-    sent_rev_ = rev;
+    p.sent = sig;
+    p.sent_rev = rev;
     if (qp)
-        sent_qp_ = qrev;
-    if (sect && scan != sent_scan_) {
-        sent_scan_ = scan;
-        sent_scan_at_ = now;
+        p.sent_qp = qrev;
+    if (sect && scan != p.sent_scan) {
+        p.sent_scan = scan;
+        p.sent_scan_at = now;
     }
-    sent_at_ = now;
+    p.sent_at = now;
     if constexpr (board::kLpaSleep)
-        sent_off_ = seen_off_ = at.boot - at.mono;
+        p.sent_off = p.seen_off = b->off;
     return true;
 }
 
-bool LinkServer::drifted(int64_t position, int64_t now)
+bool LinkServer::drifted(Peer& p, int64_t position, int64_t now)
 {
-    int64_t ran = now - sent_at_;
+    int64_t ran = now - p.sent_at;
     if constexpr (board::kLpaSleep) {
         LinkTime t = clock_();
         int64_t off = t.boot - t.mono;
-        if (off - seen_off_ > kLinkWakeJumpMs)
+        if (off - p.seen_off > kLinkWakeJumpMs)
             woke_at_ = now;
-        seen_off_ = off;
+        p.seen_off = off;
         if (woke_at_ >= 0 && now - woke_at_ < (int64_t)board::kLpaNoStepMs && lpa_fresh_ && !lpa_fresh_())
             return false;
         woke_at_ = -1;
-        ran += off - sent_off_;
+        ran += off - p.sent_off;
     }
-    int64_t expect = sent_.position + (sent_.playing ? ran * (int64_t)sent_.speed / 100 : 0);
+    int64_t expect = p.sent.position + (p.sent.playing ? ran * (int64_t)p.sent.speed / 100 : 0);
     return std::llabs(position - expect) > 2000;
 }
 
@@ -444,6 +472,8 @@ void LinkServer::poll(int64_t now)
     play_poll(now);
     bind_poll(now);
     scrob_poll(now);
+    bodies_.clear();
+    polling_ = true;
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
@@ -457,6 +487,8 @@ void LinkServer::poll(int64_t now)
                 next_at_ = now;
         }
     }
+    polling_ = false;
+    bodies_.clear();
     pl_poll(now);
     play_poll(now);
     answers(now);
@@ -466,8 +498,9 @@ void LinkServer::poll(int64_t now)
             log_info("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
             if (phone_ && (*it)->port)
                 phone_->detach((*it)->port.get(), now);
+            bool was = comp(**it);
             it = peers_.erase(it);
-            if (peers_.empty()) {
+            if (was && std::none_of(peers_.begin(), peers_.end(), [](const auto& o) { return comp(*o); })) {
                 app_.link_queue_served(0, 0);
                 app_.link_closed();
             }
@@ -477,11 +510,12 @@ void LinkServer::poll(int64_t now)
     }
     if (svc_)
         svc_poll(now);
-    if (connected() && sent_.playing && sent_at_ >= 0 && !quiet()) {
-        int64_t t = sent_at_ + proto::stateIntervalMs;
-        if (next_at_ < 0 || t < next_at_)
-            next_at_ = t;
-    }
+    for (const auto& p : peers_)
+        if (p->hello && !p->refused && p->s->open() && p->sent.playing && p->sent_at >= 0 && !quiet()) {
+            int64_t t = p->sent_at + proto::stateIntervalMs;
+            if (next_at_ < 0 || t < next_at_)
+                next_at_ = t;
+        }
     if constexpr (board::kLpaSleep) {
         int64_t t = woke_at_ + (int64_t)board::kLpaNoStepMs;
         if (woke_at_ >= 0 && t > now && (next_at_ < 0 || t < next_at_))
@@ -508,10 +542,18 @@ void LinkServer::poll(int64_t now)
     }
 }
 
-bool LinkServer::old_peer() const
+bool LinkServer::old_peer(bool web) const
 {
     for (const auto& p : peers_)
-        if (p->hello && !p->refused && p->s->open() && !live_rows(*p))
+        if ((p->cls == LinkClass::web) == web && p->hello && !p->refused && p->s->open() && !live_rows(*p))
+            return true;
+    return false;
+}
+
+bool LinkServer::web_peer() const
+{
+    for (const auto& p : peers_)
+        if (p->cls == LinkClass::web && !p->s->closed())
             return true;
     return false;
 }
@@ -521,7 +563,7 @@ bool LinkServer::live_peer(const std::string& device) const
     if (device.empty())
         return false;
     for (const auto& p : peers_)
-        if (p->device == device && p->hello && !p->refused && p->s->open() &&
+        if (comp(*p) && p->device == device && p->hello && !p->refused && p->s->open() &&
             !p->s->app_bit(proto::feature::playLog))
             return true;
     return false;
@@ -530,7 +572,7 @@ bool LinkServer::live_peer(const std::string& device) const
 bool LinkServer::card_linked() const
 {
     for (const auto& p : peers_)
-        if (p->card_log && p->hello && !p->refused && p->s->open())
+        if (comp(*p) && p->card_log && p->hello && !p->refused && p->s->open())
             return true;
     return false;
 }
@@ -538,7 +580,7 @@ bool LinkServer::card_linked() const
 bool LinkServer::card_reader() const
 {
     for (const auto& p : peers_)
-        if (p->card_read && p->hello && !p->refused && p->s->open())
+        if (comp(*p) && p->card_read && p->hello && !p->refused && p->s->open())
             return true;
     return false;
 }
@@ -546,7 +588,7 @@ bool LinkServer::card_reader() const
 bool LinkServer::scrob_defer(int64_t now) const
 {
     for (const auto& p : peers_)
-        if (p->card_log && p->hello && !p->refused && p->s->open() &&
+        if (comp(*p) && p->card_log && p->hello && !p->refused && p->s->open() &&
             (p->card_read || (p->hello_at >= 0 && now - p->hello_at < kScrobPhoneGraceMs)))
             return true;
     return false;
@@ -556,7 +598,7 @@ LinkServer::Peer* LinkServer::ask_peer(uint8_t type) const
 {
     for (auto it = peers_.rbegin(); it != peers_.rend(); ++it) {
         Peer& p = **it;
-        if (p.hello && !p.refused && p.s->open())
+        if (comp(p) && p.hello && !p.refused && p.s->open())
             return p.s->can_ask(type) ? &p : nullptr;
     }
     return nullptr;
@@ -713,10 +755,10 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
     namespace br = proto::val::BYE_REASON;
     p.hello = true;
     p.hello_at = now;
-    sent_at_ = -1;
+    p.sent_at = -1;
     log_info("funeos: companion session %u hello, app %s\n", p.gen, c.body.str("appVersion").c_str());
-    bool dev = p.device == kLinkDevDevice;
-    if (!p.refused && (dev ? app_.prefs().companion : !app_.link_hello(p.device, now))) {
+    bool dev = p.cls == LinkClass::dev;
+    if (!p.refused && comp(p) && (dev ? app_.prefs().companion : !app_.link_hello(p.device, now))) {
         p.refused = true;
         p.s->bye(br::refused, now);
     }
@@ -725,19 +767,25 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
     std::string owner = stream_owner_ ? stream_owner_() : std::string();
     bool held = false;
     for (auto& o : peers_)
-        held |= !owner.empty() && p.device != owner && o.get() != &p && o->device == owner && o->hello &&
-                !o->refused && o->s->open();
+        held |= comp(p) && comp(*o) && !owner.empty() && p.device != owner && o.get() != &p && o->device == owner &&
+                o->hello && !o->refused && o->s->open();
     if (held) {
         p.refused = true;
         printf("funeos: companion session %u refused, streaming from %s\n", p.gen, owner.c_str());
         p.s->bye(p.s->app_bit(proto::feature::phoneFiles) ? br::streaming : br::refused, now);
         return;
     }
-    for (auto& o : peers_)
-        if (o.get() != &p && (o->hello || o->gen < p.gen) && !o->refused && !o->s->closed())
-            o->s->bye(br::replaced, now);
+    size_t kept = 0;
+    for (auto it = peers_.rbegin(); it != peers_.rend(); ++it) {
+        Peer& o = **it;
+        if (&o == &p || o.cls != p.cls || !(o.hello || o.gen < p.gen) || o.refused || o.s->closed())
+            continue;
+        if (p.cls == LinkClass::bt || (p.cls == LinkClass::dev && ++kept >= kLinkDevPeers))
+            o.s->bye(br::replaced, now);
+    }
     namespace f = proto::feature;
-    app_.link_comp(p.device, !p.s->app_bit(f::playLog) ? 3 : p.s->app_bit(f::cardLog) ? 2 : 1);
+    if (comp(p))
+        app_.link_comp(p.device, !p.s->app_bit(f::playLog) ? 3 : p.s->app_bit(f::cardLog) ? 2 : 1);
 }
 
 void LinkServer::phone_list(Peer& p, LinkCommand& c, int64_t now)
@@ -1051,52 +1099,57 @@ void LinkServer::phone_poll(int64_t now)
         next_at_ = t;
 }
 
-void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
+void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool web)
 {
     if (feature(proto::feature::settings)) {
         uint32_t pr = app_.link_prefs_rev();
-        bool changed = !prefs_fresh_ || pr != prefs_seen_;
-        prefs_fresh_ = true;
-        prefs_seen_ = pr;
         int64_t minute = app_.link_wall() / 60;
-        bool old = old_peer();
-        bool due = changed || schema_due || schema_at_ < 0 || now - schema_at_ >= 1000 || minute != schema_min_ ||
-                   (old && !legacy_on_);
-        uint32_t gen = due || settings_due ? app_.link_gen(now) : schema_gen_;
-        if (changed || settings_due) {
-            std::string text = app_.link_settings(now);
-            if (settings_due || text != settings_text_ || settings_rev_ == 0) {
-                settings_text_ = text;
-                settings_rev_++;
-            }
-        }
-        if (due) {
-            schema_at_ = now;
-            schema_min_ = minute;
-        }
-        if (due && (gen != schema_gen_ || old != legacy_on_)) {
-            schema_gen_ = gen;
-            legacy_on_ = old;
-            const LinkSchema& sc = app_.link_schema(now, old);
-            if (sc.defs != schema_defs_ || schema_rev_ == 0) {
-                schema_defs_ = sc.defs;
-                std::string sig = pivot_sig(sc.rows);
-                if (sig != schema_sig_ || schema_rev_ == 0) {
-                    schema_sig_ = std::move(sig);
-                    schema_ = sc.rows;
-                    schema_rev_++;
+        bool stale = schema_at_ < 0 || now - schema_at_ >= 1000 || minute != schema_min_, any = false;
+        web |= web_peer();
+        for (int k = 0; k <= (int)web; k++) {
+            RowBuild& r = rows_[k];
+            bool changed = !r.made || pr != r.prefs;
+            r.made = true;
+            r.prefs = pr;
+            bool old = old_peer(k == 1);
+            bool due = changed || schema_due || stale || (old && !r.legacy_on);
+            any |= due;
+            uint32_t gen = due || settings_due ? app_.link_gen(now) : r.gen;
+            if (changed || settings_due) {
+                std::string text = app_.link_settings(now);
+                if (settings_due || text != r.text || r.settings_rev == 0) {
+                    r.text = text;
+                    r.settings_rev++;
                 }
             }
-            std::string legacy = old ? pivot_sig(sc.legacy) : std::string();
-            if (old && (legacy != legacy_sig_ || legacy_rev_ == 0)) {
-                legacy_sig_ = std::move(legacy);
-                legacy_ = sc.legacy;
-                legacy_rev_++;
+            if (due && (gen != r.gen || old != r.legacy_on)) {
+                r.gen = gen;
+                r.legacy_on = old;
+                const LinkSchema& sc = app_.link_schema(now, old);
+                if (sc.defs != r.defs || r.schema_rev == 0) {
+                    r.defs = sc.defs;
+                    std::string sig = pivot_sig(sc.rows);
+                    if (sig != r.schema_sig || r.schema_rev == 0) {
+                        r.schema_sig = std::move(sig);
+                        r.schema = sc.rows;
+                        r.schema_rev++;
+                    }
+                }
+                std::string legacy = old ? pivot_sig(sc.legacy) : std::string();
+                if (old && (legacy != r.legacy_sig || r.legacy_rev == 0)) {
+                    r.legacy_sig = std::move(legacy);
+                    r.legacy = sc.legacy;
+                    r.legacy_rev++;
+                }
+                if (sc.live != r.live || r.live_rev == 0) {
+                    r.live = sc.live;
+                    r.live_rev++;
+                }
             }
-            if (sc.live != live_ || live_rev_ == 0) {
-                live_ = sc.live;
-                live_rev_++;
-            }
+        }
+        if (any) {
+            schema_at_ = now;
+            schema_min_ = minute;
         }
     }
     if (feature(proto::feature::eq)) {
@@ -1297,27 +1350,28 @@ void LinkServer::settings(Peer& p, int64_t now)
 {
     bool sent = false;
     if (feature(proto::feature::settings)) {
+        RowBuild& r = rows(p);
         bool live = live_rows(p);
-        if (!live && !legacy_on_)
+        if (!live && !r.legacy_on)
             refresh(now, false, false);
-        if (live && p.live_rev != live_rev_ && (p.live_rev == 0 || !quiet())) {
+        if (live && p.live_rev != r.live_rev && (p.live_rev == 0 || !quiet())) {
             LinkWriter w;
-            w.u32(proto::tag::LIVE::rev, live_rev_).str(proto::tag::LIVE::text, live_);
+            w.u32(proto::tag::LIVE::rev, r.live_rev).str(proto::tag::LIVE::text, r.live);
             p.s->push(proto::msg::LIVE, w, now);
-            p.live_rev = live_rev_;
+            p.live_rev = r.live_rev;
             sent = true;
         }
-        uint32_t rev = live ? schema_rev_ : legacy_rev_;
+        uint32_t rev = live ? r.schema_rev : r.legacy_rev;
         if (p.schema != rev) {
-            push_schema(p, live ? schema_ : legacy_, rev, now);
+            push_schema(p, live ? r.schema : r.legacy, rev, now);
             p.schema = rev;
             sent = true;
         }
-        if (p.settings != settings_rev_) {
+        if (p.settings != r.settings_rev) {
             LinkWriter w;
-            w.u32(proto::tag::SETTINGS::rev, settings_rev_).str(proto::tag::SETTINGS::text, settings_text_);
+            w.u32(proto::tag::SETTINGS::rev, r.settings_rev).str(proto::tag::SETTINGS::text, r.text);
             p.s->push(proto::msg::SETTINGS, w, now);
-            p.settings = settings_rev_;
+            p.settings = r.settings_rev;
             sent = true;
         }
     }
@@ -1372,7 +1426,7 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     }
     LinkWriter w;
     if (c.type == m::SET) {
-        w.u32(proto::tag::SET_reply::rev, settings_rev_);
+        w.u32(proto::tag::SET_reply::rev, rows(p).settings_rev);
         for (const std::string& k : kept)
             w.str(proto::tag::SET_reply::kept, k);
         for (const std::string& k : refused)

@@ -41,6 +41,9 @@ constexpr int64_t kLinkPageWaitMs = 5000;
 constexpr size_t kQpPinMax = 4096;
 constexpr size_t kLinkInfoLineMax = 4096;
 constexpr int64_t kPlEditWaitMs = 1000;
+constexpr size_t kLinkDevPeers = 4;
+
+enum class LinkClass : uint8_t { bt, dev, web };
 
 class App;
 class ArtService;
@@ -223,6 +226,7 @@ private:
     struct Peer {
         std::unique_ptr<LinkSession> s;
         std::string device;
+        LinkClass cls = LinkClass::bt;
         uint32_t gen = 0, push = 0;
         bool refused = false, hello = false, upd = false, phone = false, token_said_del = false, token_said_scrob = false,
              token_said_pl = false;
@@ -238,6 +242,21 @@ private:
         std::string eq[4];
         EqPush eq_push[4];
         std::unique_ptr<PhonePort> port;
+        LinkSig sent;
+        uint32_t sent_rev = 0, sent_qp = 0;
+        int64_t sent_at = -1, seen = -1, sent_scan = -1, sent_scan_at = -1, sent_off = 0, seen_off = 0;
+    };
+    struct StateBody {
+        uint32_t key = 0, rev = 0, qrev = 0;
+        int64_t scan = -1, sample = 0, off = 0;
+        LinkSig sig, s;
+        LinkWriter w;
+    };
+    struct RowBuild {
+        std::vector<LinkPivot> schema, legacy;
+        std::string schema_sig, legacy_sig, live, text;
+        uint32_t schema_rev = 0, legacy_rev = 0, live_rev = 0, settings_rev = 0, gen = 0, prefs = 0, defs = 0;
+        bool legacy_on = false, made = false;
     };
 
     void tick(Peer& p, int64_t now);
@@ -255,7 +274,7 @@ private:
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
     bool state_push(Peer& p, int64_t now);
-    bool drifted(int64_t position, int64_t now);
+    bool drifted(Peer& p, int64_t position, int64_t now);
     bool quiet() const;
     int64_t hold_until(int64_t now);
     bool card_cause();
@@ -363,10 +382,13 @@ private:
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult qp_pin(Peer& p, const LinkCommand& c, int64_t now);
-    bool old_peer() const;
+    bool old_peer(bool web) const;
+    bool web_peer() const;
+    static bool comp(const Peer& p) { return p.cls != LinkClass::web; }
+    RowBuild& rows(const Peer& p) { return rows_[p.cls == LinkClass::web]; }
     int eq_out(const Peer& p, const LinkBody& b) const;
     int eq_slots(const Peer& p) const;
-    void refresh(int64_t now, bool settings_due, bool schema_due);
+    void refresh(int64_t now, bool settings_due, bool schema_due, bool web = false);
     void settings(Peer& p, int64_t now);
     void settings_command(Peer& p, LinkCommand& c, int64_t now);
     void push_schema(Peer& p, const std::vector<LinkPivot>& pivots, uint32_t rev, int64_t now);
@@ -474,20 +496,20 @@ private:
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;
-    uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, sent_rev_ = 0, fav_rev_ = 0, qp_rev_ = 0, sent_qp_ = 0;
+    uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, stat_rev_ = 0, fav_rev_ = 0, qp_rev_ = 0;
     LinkQpSig qp_sig_;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;
     std::vector<int> gone_;
-    LinkSig sent_;
-    int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1, card_at_ = -1, sent_off_ = 0, seen_off_ = 0, woke_at_ = -1;
-    std::vector<LinkPivot> schema_, legacy_;
-    std::string schema_sig_, legacy_sig_, live_, settings_text_, eq_sig_[4];
+    std::vector<StateBody> bodies_;
+    bool polling_ = false;
+    int64_t next_at_ = -1, card_at_ = -1, woke_at_ = -1;
+    RowBuild rows_[2];
+    std::string eq_sig_[4];
     size_t eq_names_[4] = {0, 0, 0, 0};
     LinkEq eq_[4];
-    uint32_t schema_rev_ = 0, legacy_rev_ = 0, live_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0,
-             schema_gen_ = 0, schema_defs_ = 0;
-    bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false, legacy_on_ = false;
+    uint32_t eq_seen_ = 0;
+    bool eq_fresh_ = false, draft_wait_ = false, ran_ = false;
     int64_t schema_at_ = -1, schema_min_ = -1;
     std::map<uint64_t, LrcHave> lyr_;
     std::set<uint64_t> lyr_asked_;
@@ -549,7 +571,6 @@ private:
     std::vector<PlayWait> play_waits_;
     PlEditReq pl_;
     bool pl_wait_ = false;
-    int64_t sent_scan_ = -1, sent_scan_at_ = -1;
     uint32_t bind_gen_ = 0;
     LinkCommand bind_c_;
     LinkScrob* scrob_ = nullptr;

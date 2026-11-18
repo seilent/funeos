@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -32,13 +33,15 @@ struct LinkHello {
     std::vector<LinkSvcInfo> services;
     std::string bind_token;
     uint64_t boot_id = 0;
+    std::string web_nonce, web_id;
+    bool web_account = false;
 };
 
 struct LinkCommand {
     uint8_t type = 0, flags = 0;
     uint16_t seq = 0;
     LinkBody body;
-    bool deferred = false;
+    bool deferred = false, sealed = false;
 
     bool want() const { return flags & proto::flagWant; }
 };
@@ -61,6 +64,13 @@ struct LinkRead {
     uint64_t offset = 0, size = 0;
     int64_t issued = 0;
     std::string data;
+};
+
+class LinkSeal {
+public:
+    virtual ~LinkSeal() {}
+    virtual bool check(uint32_t ctr, const std::string& frame, const std::string& mac) = 0;
+    virtual bool held() const = 0;
 };
 
 class LinkHandler {
@@ -86,13 +96,13 @@ public:
             write(now);
     }
     bool want_write() const { return !out_.empty(); }
-    bool reading() const { return !read_held_; }
+    bool reading() const { return !held(); }
     size_t staged() const { return staged_; }
     const std::vector<uint8_t>& stage_buf() const { return stage_; }
     void hold_read(bool held, int64_t now);
     void pause_reads(bool paused, int64_t now);
     bool open() const { return open_ && !closing_ && fd_ >= 0; }
-    bool listening() const { return fd_ >= 0 && !closing_ && !read_held_; }
+    bool listening() const { return fd_ >= 0 && !closing_ && !held(); }
     bool closed() const { return fd_ < 0; }
     const std::string& why() const { return why_; }
     int fd() const { return fd_; }
@@ -125,6 +135,12 @@ public:
     void close(const std::string& why);
     void on_close(std::function<void(int)> f) { closer_ = std::move(f); }
     void on_frame(std::function<void(const LinkFrame&)> f) { framed_ = std::move(f); }
+    void web();
+    void web_left(int64_t ms, int64_t now);
+    void web_seal(std::unique_ptr<LinkSeal> seal) { seal_ = std::move(seal); }
+    void web_authed() { authed_ = true; }
+    bool web_pending() const { return web_ && !authed_; }
+    bool web_waiting() const { return seal_wait_; }
 
 private:
     struct Out {
@@ -157,9 +173,13 @@ private:
     void unstage();
     void write(int64_t now);
     void timers(int64_t now);
+    void gate_time(int64_t now);
     void frame(LinkFrame& f, int64_t now);
     void hello(LinkCommand& c, int64_t now);
     void dispatch(LinkCommand& c, int64_t now);
+    bool gated(const LinkCommand& c) const;
+    void unseal(LinkCommand& c, int64_t now);
+    bool held() const { return read_held_ || seal_wait_; }
     bool image(LinkCommand& c, int64_t now);
     void send(uint8_t type, uint8_t flags, uint16_t seq, const std::vector<uint8_t>& body, int64_t now,
               size_t stamp = 0);
@@ -198,6 +218,11 @@ private:
     std::string why_;
     std::function<void(int)> closer_;
     std::function<void(const LinkFrame&)> framed_;
+    std::unique_ptr<LinkSeal> seal_;
+    LinkCommand sealed_;
+    uint32_t ctr_ = 0;
+    bool web_ = false, authed_ = false, seal_wait_ = false;
+    int64_t gate_left_ = 0, gate_at_ = 0;
 };
 
 }

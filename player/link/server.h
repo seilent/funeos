@@ -15,6 +15,7 @@
 #include "phonesrc.h"
 #include "session.h"
 #include "svclink.h"
+#include "webauth.h"
 
 namespace fd {
 
@@ -195,6 +196,15 @@ public:
     void set_lpa_fresh(std::function<bool()> f) { lpa_fresh_ = std::move(f); }
     void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
+    void open_web(int fd, const std::string& ip, int64_t now);
+    void set_web(WebAuth* w);
+    void web_arm(int64_t now) { web_arm_ = now + proto::webArmMs; }
+    bool web_armed(int64_t now) const { return web_arm_ > now; }
+    const WebAsk* web_ask() const { return web_ask_.gen ? &web_ask_ : nullptr; }
+    void web_answer(bool ok, int64_t now);
+    void web_forget(uint32_t id, int64_t now);
+    void web_forget_all(int64_t now);
+    void web_drop_account(int64_t now);
     void end(const std::string& device, const std::string& why);
     void replace(const std::string& device, int64_t now);
     void bye(uint8_t reason, int64_t now);
@@ -226,6 +236,45 @@ private:
         size_t at = 0;
         bool graphic = false;
     };
+    struct WebPeer {
+        enum Step : uint8_t {
+            idle,
+            begin,
+            end,
+            sas,
+            ask,
+            paired,
+            account,
+            spake,
+            proof,
+            remember,
+            auth,
+            authed,
+            sealing,
+            done
+        };
+        std::string ip;
+        WebNonce nonce{};
+        Step step = idle;
+        uint32_t token = 0;
+        bool known = false, reset = false, confirm = false;
+        WebKey commit{}, next{}, key{};
+        std::string label;
+        WebSeal* seal = nullptr;
+        std::shared_ptr<WebOp> op;
+        LinkCommand c;
+
+        ~WebPeer()
+        {
+            link_wipe(next.data(), next.size());
+            link_wipe(key.data(), key.size());
+        }
+        bool waits() const
+        {
+            return step == begin || step == sas || step == account || step == spake || step == remember ||
+                   step == auth || step == sealing;
+        }
+    };
     struct Peer {
         std::unique_ptr<LinkSession> s;
         std::string device;
@@ -249,6 +298,7 @@ private:
         LinkSig sent;
         uint32_t sent_rev = 0, sent_qp = 0;
         int64_t sent_at = -1, seen = -1, sent_scan = -1, sent_scan_at = -1, sent_off = 0, seen_off = 0;
+        std::unique_ptr<WebPeer> web;
     };
     struct StateBody {
         uint32_t key = 0, rev = 0, qrev = 0;
@@ -269,8 +319,27 @@ private:
         bool legacy_on = false, made = false;
     };
 
+    void open_peer(int fd, const std::string& device, const std::string& ip, bool refused, int64_t now);
     void tick(Peer& p, int64_t now);
     void hello_peer(Peer& p, const LinkCommand& c, int64_t now);
+    void web_open(Peer& p);
+    void web_hello(Peer& p, LinkHello& reply);
+    bool web_command(Peer& p, LinkCommand& c, int64_t now);
+    bool web_pairing(const Peer& p) const;
+    void web_pair_begin(Peer& p, LinkCommand& c, int64_t now);
+    void web_pair_end(Peer& p, LinkCommand& c, int64_t now);
+    void web_account(Peer& p, LinkCommand& c, int64_t now);
+    void web_login_info(Peer& p, LinkCommand& c, int64_t now);
+    void web_login_begin(Peer& p, LinkCommand& c, int64_t now);
+    void web_login_end(Peer& p, LinkCommand& c, int64_t now);
+    void web_auth(Peer& p, LinkCommand& c, int64_t now);
+    void web_defer(Peer& p, LinkCommand& c, WebPeer::Step step, std::shared_ptr<WebOp> op);
+    void web_done(Peer& p, int64_t now);
+    void web_key(Peer& p, const WebKey& ikm, bool hold);
+    void web_bound(Peer& p, uint32_t token, int64_t now);
+    void web_bye(const std::function<bool(const Peer&)>& which, uint8_t reason, int64_t now);
+    void web_poll(int64_t now);
+    void web_wake(int64_t now);
     void phone_list(Peer& p, LinkCommand& c, int64_t now);
     void pull_poll(int64_t now);
     void pull_check(int64_t now);
@@ -592,10 +661,16 @@ private:
     uint32_t scrob_gen_ = 0;
     LinkCommand scrob_c_;
     int64_t scrob_drop_at_ = 0;
+    WebAuth* web_ = nullptr;
+    WebAsk web_ask_;
+    std::shared_ptr<WebOp> web_login_;
+    int64_t web_arm_ = 0;
+    uint32_t web_n_ = 0;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
 uint64_t link_features(bool art);
+uint64_t link_web_features();
 void link_play_entry_rec(const PlayEntry& e, LinkWriter& w);
 LinkTime link_time();
 int link_listen(const std::string& path);

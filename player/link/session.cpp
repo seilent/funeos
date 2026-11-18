@@ -104,9 +104,72 @@ int group_of(uint8_t type)
         return proto::feature::playlistEdit;
     case m::TRACK_INFO:
         return proto::feature::trackInfo;
+    case m::WEB_PAIR_BEGIN:
+    case m::WEB_PAIR_END:
+    case m::WEB_AUTH:
+    case m::WEB_SEALED:
+    case m::DEV_NAME:
+    case m::WEB_ACCOUNT:
+    case m::WEB_LOGIN_INFO:
+    case m::WEB_LOGIN_BEGIN:
+    case m::WEB_LOGIN_END:
+    case m::WEB_PLAY:
+    case m::WEB_PLAYED:
+    case m::WEB_PLAY_END:
+        return proto::feature::web;
+    case m::STORAGE_GET:
+    case m::CARD_LIST:
+    case m::TRASH_LIST:
+    case m::CARD_OP:
+    case m::CARD_PUT:
+    case m::CARD_DATA:
+    case m::CARD_MARK:
+    case m::CARD_END:
+    case m::CARD_ACK:
+    case m::CARD_PLAN:
+        return proto::feature::cardFiles;
     default:
         return -1;
     }
+}
+
+bool slow_reply(uint8_t type)
+{
+    namespace m = proto::msg;
+    switch (type) {
+    case m::SVC_KEYS:
+    case m::SVC_LOGIN_START:
+    case m::SVC_LOGOUT:
+    case m::APP_BEGIN:
+    case m::APP_END:
+    case m::BIND_ASK:
+    case m::SCROB_AUTH:
+    case m::WEB_PAIR_BEGIN:
+    case m::WEB_PAIR_END:
+    case m::WEB_AUTH:
+    case m::WEB_ACCOUNT:
+    case m::WEB_LOGIN_BEGIN:
+    case m::WEB_LOGIN_END:
+    case m::WEB_PLAY:
+    case m::CARD_OP:
+    case m::CARD_PLAN:
+    case m::CARD_PUT:
+    case m::CARD_MARK:
+    case m::CARD_END:
+    case m::CARD_LIST:
+    case m::STORAGE_GET:
+    case m::TRASH_LIST:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool auth_type(uint8_t type)
+{
+    namespace m = proto::msg;
+    return type == m::WEB_PAIR_BEGIN || type == m::WEB_PAIR_END || type == m::WEB_AUTH || type == m::WEB_LOGIN_INFO ||
+           type == m::WEB_LOGIN_BEGIN || type == m::WEB_LOGIN_END;
 }
 
 std::vector<uint8_t> error_body(uint8_t code, const std::string& text, const std::vector<std::string>& refused)
@@ -172,6 +235,18 @@ uint16_t LinkSession::next_seq()
     if (++seq_ == 0)
         seq_ = 1;
     return seq_;
+}
+
+void LinkSession::web()
+{
+    web_ = true;
+    gate_left_ = proto::requestTimeoutMs;
+}
+
+void LinkSession::web_left(int64_t ms, int64_t now)
+{
+    gate_left_ = ms;
+    gate_at_ = now;
 }
 
 bool LinkSession::busy(int64_t now) const { return busy_since_ >= 0 && now - busy_since_ < proto::busyCapMs; }
@@ -353,8 +428,16 @@ void LinkSession::set_busy(bool busy, int64_t now)
     mode(now);
 }
 
+void LinkSession::gate_time(int64_t now)
+{
+    if (web_pending() && open_ && !closing_ && opens_.empty())
+        gate_left_ -= now - gate_at_;
+    gate_at_ = now;
+}
+
 int LinkSession::tick(int64_t now)
 {
+    gate_time(now);
     if (fd_ >= 0)
         read(now);
     if (fd_ >= 0 && !tx_hold_)
@@ -366,11 +449,13 @@ int LinkSession::tick(int64_t now)
     int64_t iv = interval(now);
     int64_t t = INT64_MAX;
     if (open())
-        t = (read_held_ ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) + iv;
-    if (!closing_ && !(read_held_ && staged_ >= kLinkReadBytes))
+        t = (held() ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) + iv;
+    if (!closing_ && !(held() && staged_ >= kLinkReadBytes))
         t = std::min(t, std::max(last_rx_, anchor_) + proto::deadIntervals * iv);
     if (!open_ && !closing_)
         t = std::min(t, start_ + proto::helloTimeoutMs);
+    if (web_pending() && open_ && !closing_ && opens_.empty())
+        t = std::min(t, now + std::max<int64_t>(0, gate_left_));
     if (!out_.empty())
         t = std::min(t, std::max(last_tx_, anchor_) + proto::deadIntervals * iv);
     if (closing_)
@@ -390,17 +475,27 @@ int LinkSession::tick(int64_t now)
 
 int64_t LinkSession::quiet_until(int64_t now) const
 {
-    if (!open() || busy_ || busy_since_ >= 0 || read_held_ || staged_ || !out_.empty() || !opens_.empty() ||
+    if (!open() || busy_ || busy_since_ >= 0 || held() || staged_ || !out_.empty() || !opens_.empty() ||
         img_.active || ask_.type || !reads_.empty())
         return -1;
     int64_t iv = interval(now);
-    return std::min(std::max(last_rx_, last_ping_) + iv, std::max(last_rx_, anchor_) + proto::deadIntervals * iv);
+    int64_t t = std::min(std::max(last_rx_, last_ping_) + iv, std::max(last_rx_, anchor_) + proto::deadIntervals * iv);
+    return web_pending() ? std::min(t, gate_at_ + std::max<int64_t>(0, gate_left_)) : t;
 }
 
 void LinkSession::read(int64_t now)
 {
     if (closing_)
         return;
+    if (seal_wait_) {
+        if (seal_->held())
+            return stage(now);
+        seal_wait_ = false;
+        LinkCommand c = std::move(sealed_);
+        sealed_ = LinkCommand();
+        dispatch(c, now);
+        feed(nullptr, 0, now);
+    }
     if (read_held_)
         return stage(now);
     size_t total = 0;
@@ -411,7 +506,7 @@ void LinkSession::read(int64_t now)
     }
     uint8_t buf[4096];
     bool secret = false;
-    while (fd_ >= 0 && !closing_ && total < kLinkReadBytes) {
+    while (fd_ >= 0 && !closing_ && !seal_wait_ && total < kLinkReadBytes) {
         ssize_t r = ::read(fd_, buf, sizeof buf);
         if (r > 0) {
             last_rx_ = now;
@@ -457,9 +552,9 @@ bool LinkSession::feed(const uint8_t* p, size_t n, int64_t now)
     bool secret = false;
     reader_.feed(p, n);
     LinkFrame f;
-    while (fd_ >= 0 && !closing_ && reader_.next(f) == 1) {
+    while (fd_ >= 0 && !closing_ && !seal_wait_ && reader_.next(f) == 1) {
         frame(f, now);
-        if (f.type == proto::msg::SVC_KEYS || f.type == proto::msg::SCROB_AUTH) {
+        if (f.type == proto::msg::SVC_KEYS || f.type == proto::msg::SCROB_AUTH || f.type == proto::msg::WEB_SEALED) {
             link_wipe(f.body.data(), f.body.size());
             secret = true;
         }
@@ -510,7 +605,10 @@ void LinkSession::timers(int64_t now)
     int64_t iv = interval(now);
     if (!open_ && !closing_ && now - start_ >= proto::helloTimeoutMs)
         return close("hello timeout");
-    if (!closing_ && !(read_held_ && staged_ >= kLinkReadBytes) &&
+    gate_time(now);
+    if (web_pending() && open_ && !closing_ && gate_left_ <= 0)
+        return close("auth timeout");
+    if (!closing_ && !(held() && staged_ >= kLinkReadBytes) &&
         now - std::max(last_rx_, anchor_) >= proto::deadIntervals * iv)
         return close("dead");
     if (!out_.empty() && now - std::max(last_tx_, anchor_) >= proto::deadIntervals * iv)
@@ -544,7 +642,7 @@ void LinkSession::timers(int64_t now)
             k++;
         }
     }
-    if (open() && now - (read_held_ ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) >= iv) {
+    if (open() && now - (held() ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) >= iv) {
         last_ping_ = now;
         send(proto::msg::PING, proto::flagWant, next_seq(), {}, now);
         if (!tx_hold_)
@@ -569,6 +667,8 @@ void LinkSession::frame(LinkFrame& f, int64_t now)
         return close("before hello");
     }
     if (f.flags & (proto::flagReply | proto::flagError)) {
+        if (web_pending())
+            return;
         if (f.type == proto::msg::STREAM_READ)
             return stream_reply(f, c);
         if (ask_.type && f.type == ask_.type && f.seq == ask_.seq) {
@@ -577,7 +677,57 @@ void LinkSession::frame(LinkFrame& f, int64_t now)
         }
         return;
     }
+    if (web_ && f.type == proto::msg::WEB_SEALED)
+        return unseal(c, now);
     dispatch(c, now);
+}
+
+void LinkSession::unseal(LinkCommand& c, int64_t now)
+{
+    if (!seal_)
+        return;
+    const LinkField* ctr = c.body.get("ctr");
+    const LinkField* in = c.body.get("frame");
+    const LinkField* mac = c.body.get("mac");
+    if (c.want() || !ctr || !in || !mac || mac->s.size() != (size_t)proto::webMacBytes ||
+        in->s.size() > (size_t)proto::maxPayload - 32 || ctr->u <= ctr_ ||
+        !seal_->check((uint32_t)ctr->u, in->s, mac->s))
+        return close("seal");
+    LinkReader rd;
+    rd.feed((const uint8_t*)in->s.data(), in->s.size());
+    LinkFrame f;
+    if (rd.next(f) != 1 || rd.pending())
+        return close("seal");
+    ctr_ = (uint32_t)ctr->u;
+    LinkCommand x;
+    x.type = f.type;
+    x.flags = f.flags;
+    x.seq = f.seq;
+    x.sealed = true;
+    LinkFault r = link_decode_frame(f, x.body);
+    link_wipe(f.body.data(), f.body.size());
+    for (LinkField& b : c.body.fields)
+        link_wipe(&b.s[0], b.s.size());
+    if (r != LinkFault::None)
+        return close(link_fault_name(r));
+    if (x.flags & (proto::flagReply | proto::flagError))
+        return;
+    if (seal_->held()) {
+        sealed_ = std::move(x);
+        seal_wait_ = true;
+        return;
+    }
+    dispatch(x, now);
+}
+
+bool LinkSession::gated(const LinkCommand& c) const
+{
+    namespace m = proto::msg;
+    if (c.sealed)
+        return auth_type(c.type) || c.type == m::WEB_SEALED || (!authed_ && c.type != m::WEB_ACCOUNT);
+    if (!web_ || authed_ || c.type == m::PING)
+        return false;
+    return seal_ || !auth_type(c.type);
 }
 
 void LinkSession::stream_reply(LinkFrame& f, LinkCommand& c)
@@ -665,8 +815,13 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     }
     if (((hello_.features >> proto::feature::libDelete) & 1) && app_bit(proto::feature::libDelete))
         w.u64(t::bootId, hello_.boot_id);
+    if (!hello_.web_nonce.empty())
+        w.bytes(t::webNonce, hello_.web_nonce.data(), hello_.web_nonce.size())
+            .bytes(t::webId, hello_.web_id.data(), hello_.web_id.size())
+            .flag(t::webAccount, hello_.web_account);
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
+    gate_at_ = now;
     if (handler_ && fd_ >= 0)
         handler_->command(c, now);
 }
@@ -675,6 +830,11 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
 {
     if (c.want())
         opens_.push_back({c.type, c.seq, 0, now});
+    if (gated(c)) {
+        if (c.want())
+            fail(c, proto::err::refused, "refused", now);
+        return;
+    }
     const proto::Msg* m = link_msg(c.type);
     if (!from_app(m) || !has(c.type)) {
         if (c.want())
@@ -703,10 +863,7 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
         if (o.seq == c.seq && o.type == c.type) {
             if (!c.deferred)
                 fail(c, proto::err::unknown, "unknown", now);
-            else if (c.type == proto::msg::SVC_KEYS || c.type == proto::msg::SVC_LOGIN_START ||
-                     c.type == proto::msg::SVC_LOGOUT || c.type == proto::msg::APP_BEGIN ||
-                     c.type == proto::msg::APP_END || c.type == proto::msg::BIND_ASK ||
-                     c.type == proto::msg::SCROB_AUTH)
+            else if (slow_reply(c.type))
                 o.deadline = now + proto::svcReplyMs;
             else if (c.type == proto::msg::LIB_DELETE)
                 o.deadline = now + proto::libDeleteMs;
@@ -791,7 +948,7 @@ void LinkSession::send(uint8_t type, uint8_t flags, uint16_t seq, const std::vec
 
 bool LinkSession::push(uint8_t type, const LinkWriter& body, int64_t now)
 {
-    if (!open() || !has(type) || body.size() > (size_t)proto::maxPayload)
+    if (!open() || web_pending() || !has(type) || body.size() > (size_t)proto::maxPayload)
         return false;
     if (type == proto::msg::STATE || type == proto::msg::SETTINGS || type == proto::msg::LIVE ||
         type == proto::msg::SVC_STATE) {

@@ -91,6 +91,12 @@ int64_t LinkServer::next_at() const
 
 void LinkServer::hello(LinkHello& reply, uint64_t app_features)
 {
+    if (ticking_ && ticking_->cls == LinkClass::web) {
+#if FD_NET
+        web_hello(*ticking_, reply);
+#endif
+        return;
+    }
     if (svc_)
         reply.services = svc_->services();
     bind_issue(reply, app_features);

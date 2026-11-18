@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020015000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020016000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 21
+dec hello_reply 0.body.minor 22
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -7630,3 +7630,517 @@ dec queue_book 0.body.item[1].artists[0] Kirie Hanano
 dec queue_book 0.body.item[1].album Glass Bird
 dec queue_book 0.body.item[1].durationMs 318000
 act queue_book accept
+vec web_pair_begin app
+hex web_pair_begin 230057048c00012000c288f1b99596594082bc7d2c3684e2baef0516454e44b3cd6d7bcbd8845f4c55
+dec web_pair_begin 0.len 35
+dec web_pair_begin 0.type WEB_PAIR_BEGIN
+dec web_pair_begin 0.flags 0x04
+dec web_pair_begin 0.seq 140
+dec web_pair_begin 0.body.commit c288f1b99596594082bc7d2c3684e2baef0516454e44b3cd6d7bcbd8845f4c55
+act web_pair_begin accept
+vec web_pair_begin_reply dev
+hex web_pair_begin_reply 360057018c00012000de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f021000101112131415161718191a1b1c1d1e1f
+re web_pair_begin_reply web_pair_begin
+dec web_pair_begin_reply 0.len 54
+dec web_pair_begin_reply 0.type WEB_PAIR_BEGIN
+dec web_pair_begin_reply 0.flags 0x01
+dec web_pair_begin_reply 0.seq 140
+dec web_pair_begin_reply 0.body.key de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f
+dec web_pair_begin_reply 0.body.nonce 101112131415161718191a1b1c1d1e1f
+act web_pair_begin_reply accept
+vec web_pair_begin_refused dev
+hex web_pair_begin_refused 0e0057038c000101000402070072656675736564
+re web_pair_begin_refused web_pair_begin
+dec web_pair_begin_refused 0.len 14
+dec web_pair_begin_refused 0.type WEB_PAIR_BEGIN
+dec web_pair_begin_refused 0.flags 0x03
+dec web_pair_begin_refused 0.seq 140
+dec web_pair_begin_refused 0.body.code 4
+dec web_pair_begin_refused 0.body.text refused
+act web_pair_begin_refused accept
+vec web_pair_end app
+hex web_pair_end 3f0058048d000120008520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a021000000102030405060708090a0b0c0d0e0f0306006c
+hex web_pair_end 6170746f70
+dec web_pair_end 0.len 63
+dec web_pair_end 0.type WEB_PAIR_END
+dec web_pair_end 0.flags 0x04
+dec web_pair_end 0.seq 141
+dec web_pair_end 0.body.key 8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a
+dec web_pair_end 0.body.nonce 000102030405060708090a0b0c0d0e0f
+dec web_pair_end 0.body.label laptop
+act web_pair_end accept
+vec web_pair_end_reply dev
+hex web_pair_end_reply 070058018d000104004d3c2b1a
+re web_pair_end_reply web_pair_end
+dec web_pair_end_reply 0.len 7
+dec web_pair_end_reply 0.type WEB_PAIR_END
+dec web_pair_end_reply 0.flags 0x01
+dec web_pair_end_reply 0.seq 141
+dec web_pair_end_reply 0.body.tokenId 439041101
+act web_pair_end_reply accept
+vec web_auth app
+hex web_auth 2a0059048e000104004d3c2b1a022000c4473fe349a68bedf13c79a415074836dd22bbab876829341f8577a2f0b68c6d
+dec web_auth 0.len 42
+dec web_auth 0.type WEB_AUTH
+dec web_auth 0.flags 0x04
+dec web_auth 0.seq 142
+dec web_auth 0.body.tokenId 439041101
+dec web_auth 0.body.proof c4473fe349a68bedf13c79a415074836dd22bbab876829341f8577a2f0b68c6d
+act web_auth accept
+vec web_auth_reply dev
+hex web_auth_reply 0a0059018e0001070066756e65207631
+re web_auth_reply web_auth
+dec web_auth_reply 0.len 10
+dec web_auth_reply 0.type WEB_AUTH
+dec web_auth_reply 0.flags 0x01
+dec web_auth_reply 0.seq 142
+dec web_auth_reply 0.body.name fune v1
+act web_auth_reply accept
+vec web_auth_refused dev
+hex web_auth_refused 0e0059038e000101000402070072656675736564
+re web_auth_refused web_auth
+dec web_auth_refused 0.len 14
+dec web_auth_refused 0.type WEB_AUTH
+dec web_auth_refused 0.flags 0x03
+dec web_auth_refused 0.seq 142
+dec web_auth_refused 0.body.code 4
+dec web_auth_refused 0.body.text refused
+act web_auth_refused accept
+vec web_sealed app
+hex web_sealed 23005a008f00010400010000000206000000020407000310001a3edbd7aa733d423653873670021ba5
+dec web_sealed 0.len 35
+dec web_sealed 0.type WEB_SEALED
+dec web_sealed 0.flags 0x00
+dec web_sealed 0.seq 143
+dec web_sealed 0.body.ctr 1
+dec web_sealed 0.body.frame 000002040700
+dec web_sealed 0.body.mac 1a3edbd7aa733d423653873670021ba5
+act web_sealed accept
+vec dev_name app
+hex dev_name 0a005b0490000107006b69746368656e
+dec dev_name 0.len 10
+dec dev_name 0.type DEV_NAME
+dec dev_name 0.flags 0x04
+dec dev_name 0.seq 144
+dec dev_name 0.body.name kitchen
+act dev_name accept
+vec dev_name_reply dev
+hex dev_name_reply 0a005b0190000107006b69746368656e
+re dev_name_reply dev_name
+dec dev_name_reply 0.len 10
+dec dev_name_reply 0.type DEV_NAME
+dec dev_name_reply 0.flags 0x01
+dec dev_name_reply 0.seq 144
+dec dev_name_reply 0.body.name kitchen
+act dev_name_reply accept
+vec storage_get app
+hex storage_get 00005c049100
+dec storage_get 0.len 0
+dec storage_get 0.type STORAGE_GET
+dec storage_get 0.flags 0x04
+dec storage_get 0.seq 145
+act storage_get accept
+vec storage_get_reply dev
+hex storage_get_reply 3c005c019100010400eaed00000204000b5200000312000101000002040043950000030400f6200000031200010100060204000c000000030400030000000401
+hex storage_get_reply 0001
+re storage_get_reply storage_get
+dec storage_get_reply 0.len 60
+dec storage_get_reply 0.type STORAGE_GET
+dec storage_get_reply 0.flags 0x01
+dec storage_get_reply 0.seq 145
+dec storage_get_reply 0.body.totalMiB 60906
+dec storage_get_reply 0.body.freeMiB 21003
+dec storage_get_reply 0.body.part[0].kind music
+dec storage_get_reply 0.body.part[0].mib 38211
+dec storage_get_reply 0.body.part[0].files 8438
+dec storage_get_reply 0.body.part[1].kind trash
+dec storage_get_reply 0.body.part[1].mib 12
+dec storage_get_reply 0.body.part[1].files 3
+dec storage_get_reply 0.body.fs exfat
+act storage_get_reply accept
+vec card_list app
+hex card_list 23005d0492000112004d757369632f4b697269652048616e616e6f0204000000000003040003000000
+dec card_list 0.len 35
+dec card_list 0.type CARD_LIST
+dec card_list 0.flags 0x04
+dec card_list 0.seq 146
+dec card_list 0.body.dir Music/Kirie Hanano
+dec card_list 0.body.offset 0
+dec card_list 0.body.rev 3
+act card_list accept
+vec card_list_reply dev
+hex card_list_reply 6d005d01920001040003000000020400020000000304000000000004010000051100010a00476c617373204269726402010001053d000111003031204c616d70
+hex card_list_reply 6c696768742e666c616302010000030800c0a5cb0100000000040800901c1c6900000000050800c90000000000000006010000
+re card_list_reply card_list
+dec card_list_reply 0.len 109
+dec card_list_reply 0.type CARD_LIST
+dec card_list_reply 0.flags 0x01
+dec card_list_reply 0.seq 146
+dec card_list_reply 0.body.rev 3
+dec card_list_reply 0.body.total 2
+dec card_list_reply 0.body.offset 0
+dec card_list_reply 0.body.more false
+dec card_list_reply 0.body.entry[0].name Glass Bird
+dec card_list_reply 0.body.entry[0].dir true
+dec card_list_reply 0.body.entry[1].name 01 Lamplight.flac
+dec card_list_reply 0.body.entry[1].dir false
+dec card_list_reply 0.body.entry[1].size 30123456
+dec card_list_reply 0.body.entry[1].mtime 1763450000
+dec card_list_reply 0.body.entry[1].track 201
+dec card_list_reply 0.body.entry[1].locked false
+act card_list_reply accept
+vec card_list_stale dev
+hex card_list_stale 10005d039200010100070209007374616c6520726576
+re card_list_stale card_list
+dec card_list_stale 0.len 16
+dec card_list_stale 0.type CARD_LIST
+dec card_list_stale 0.flags 0x03
+dec card_list_stale 0.seq 146
+dec card_list_stale 0.body.code 7
+dec card_list_stale 0.body.text stale rev
+act card_list_stale accept
+vec trash_list app
+hex trash_list 07005e04930001040000000000
+dec trash_list 0.len 7
+dec trash_list 0.type TRASH_LIST
+dec trash_list 0.flags 0x04
+dec trash_list 0.seq 147
+dec trash_list 0.body.offset 0
+act trash_list accept
+vec trash_list_reply dev
+hex trash_list_reply 3e005e0193000104000100000002010000033000010400030000000210004d757369632f4f6c642f612e666c616303010000040800d204000000000000050400
+hex trash_list_reply 01000000
+re trash_list_reply trash_list
+dec trash_list_reply 0.len 62
+dec trash_list_reply 0.type TRASH_LIST
+dec trash_list_reply 0.flags 0x01
+dec trash_list_reply 0.seq 147
+dec trash_list_reply 0.body.total 1
+dec trash_list_reply 0.body.more false
+dec trash_list_reply 0.body.entry[0].id 3
+dec trash_list_reply 0.body.entry[0].path Music/Old/a.flac
+dec trash_list_reply 0.body.entry[0].dir false
+dec trash_list_reply 0.body.entry[0].size 1234
+dec trash_list_reply 0.body.entry[0].files 1
+act trash_list_reply accept
+vec card_op app
+hex card_op 31005f049400010100030210004d757369632f4f6c642f612e666c61630210004d757369632f4f6c642f622e666c616304040003000000
+dec card_op 0.len 49
+dec card_op 0.type CARD_OP
+dec card_op 0.flags 0x04
+dec card_op 0.seq 148
+dec card_op 0.body.op trash
+dec card_op 0.body.path[0] Music/Old/a.flac
+dec card_op 0.body.path[1] Music/Old/b.flac
+dec card_op 0.body.rev 3
+act card_op accept
+vec card_op_reply dev
+hex card_op_reply 1c005f01940001040002000000020400000000000404000000000005040001000000
+re card_op_reply card_op
+dec card_op_reply 0.len 28
+dec card_op_reply 0.type CARD_OP
+dec card_op_reply 0.flags 0x01
+dec card_op_reply 0.seq 148
+dec card_op_reply 0.body.done 2
+dec card_op_reply 0.body.failed 0
+dec card_op_reply 0.body.dropped 0
+dec card_op_reply 0.body.lists 1
+act card_op_reply accept
+vec card_op_restore app
+hex card_op_restore 12005f04a200010100040504000300000006040001000000
+dec card_op_restore 0.len 18
+dec card_op_restore 0.type CARD_OP
+dec card_op_restore 0.flags 0x04
+dec card_op_restore 0.seq 162
+dec card_op_restore 0.body.op restore
+dec card_op_restore 0.body.trash[0] 3
+dec card_op_restore 0.body.upload[0] 1
+act card_op_restore accept
+vec card_op_restore_reply dev
+hex card_op_restore_reply 21005f01a20001040000000000020400010000000310004d757369632f4f6c642f612e666c6163
+re card_op_restore_reply card_op_restore
+dec card_op_restore_reply 0.len 33
+dec card_op_restore_reply 0.type CARD_OP
+dec card_op_restore_reply 0.flags 0x01
+dec card_op_restore_reply 0.seq 162
+dec card_op_restore_reply 0.body.done 0
+dec card_op_restore_reply 0.body.failed 1
+dec card_op_restore_reply 0.body.failedPath[0] Music/Old/a.flac
+act card_op_restore_reply accept
+vec card_put app
+hex card_put 3200600495000111004d757369632f4e65772f30312e666c6163020800c0a5cb0100000000030800901c1c69000000000401000005010000
+dec card_put 0.len 50
+dec card_put 0.type CARD_PUT
+dec card_put 0.flags 0x04
+dec card_put 0.seq 149
+dec card_put 0.body.path Music/New/01.flac
+dec card_put 0.body.size 30123456
+dec card_put 0.body.mtime 1763450000
+dec card_put 0.body.replace false
+dec card_put 0.body.restart false
+act card_put accept
+vec card_put_reply dev
+hex card_put_reply 120060019500010400010000000208000000000000000000
+re card_put_reply card_put
+dec card_put_reply 0.len 18
+dec card_put_reply 0.type CARD_PUT
+dec card_put_reply 0.flags 0x01
+dec card_put_reply 0.seq 149
+dec card_put_reply 0.body.id 1
+dec card_put_reply 0.body.offset 0
+act card_put_reply accept
+vec card_put_busy dev
+hex card_put_busy 15006003950001010003020e0075706c6f61642072756e6e696e67
+re card_put_busy card_put
+dec card_put_busy 0.len 21
+dec card_put_busy 0.type CARD_PUT
+dec card_put_busy 0.flags 0x03
+dec card_put_busy 0.seq 149
+dec card_put_busy 0.body.code 3
+dec card_put_busy 0.body.text upload running
+act card_put_busy accept
+vec card_data app
+hex card_data 1d0061009600010400010000000208000000000000000000030800664c614300000022
+dec card_data 0.len 29
+dec card_data 0.type CARD_DATA
+dec card_data 0.flags 0x00
+dec card_data 0.seq 150
+dec card_data 0.body.id 1
+dec card_data 0.body.offset 0
+dec card_data 0.body.data 664c614300000022
+act card_data accept
+vec card_mark app
+hex card_mark 3500620497000104000100000002080000004000000000000320009f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+dec card_mark 0.len 53
+dec card_mark 0.type CARD_MARK
+dec card_mark 0.flags 0x04
+dec card_mark 0.seq 151
+dec card_mark 0.body.id 1
+dec card_mark 0.body.offset 4194304
+dec card_mark 0.body.sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+act card_mark accept
+vec card_mark_reply dev
+hex card_mark_reply 0b00620197000108000000400000000000
+re card_mark_reply card_mark
+dec card_mark_reply 0.len 11
+dec card_mark_reply 0.type CARD_MARK
+dec card_mark_reply 0.flags 0x01
+dec card_mark_reply 0.seq 151
+dec card_mark_reply 0.body.good 4194304
+act card_mark_reply accept
+vec card_end app
+hex card_end 2a0063049800010400010000000220009f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+dec card_end 0.len 42
+dec card_end 0.type CARD_END
+dec card_end 0.flags 0x04
+dec card_end 0.seq 152
+dec card_end 0.body.id 1
+dec card_end 0.body.sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+act card_end accept
+vec card_end_reply dev
+hex card_end_reply 1400630198000111004d757369632f4e65772f30312e666c6163
+re card_end_reply card_end
+dec card_end_reply 0.len 20
+dec card_end_reply 0.type CARD_END
+dec card_end_reply 0.flags 0x01
+dec card_end_reply 0.seq 152
+dec card_end_reply 0.body.path Music/New/01.flac
+act card_end_reply accept
+vec card_ack dev
+hex card_ack 20006400990001040001000000020800000040000000000003010003040700706c6179696e67
+dec card_ack 0.len 32
+dec card_ack 0.type CARD_ACK
+dec card_ack 0.flags 0x00
+dec card_ack 0.seq 153
+dec card_ack 0.body.id 1
+dec card_ack 0.body.durable 4194304
+dec card_ack 0.body.code busy
+dec card_ack 0.body.text playing
+act card_ack accept
+vec card_ack_free dev
+hex card_ack_free 0e006400a30001040000000000040400646f6e65
+dec card_ack_free 0.len 14
+dec card_ack_free 0.type CARD_ACK
+dec card_ack_free 0.flags 0x00
+dec card_ack_free 0.seq 163
+dec card_ack_free 0.body.id 0
+dec card_ack_free 0.body.text done
+act card_ack_free accept
+vec web_account app
+hex web_account 990065049a00010500616c6963650220000700000000000000000000000000000000000000000000000000000000000000030400c0d40100042000bb8e1bbcf3
+hex web_account c48f62c08db243652ae55d3e5586053fca77102994f23ad95491b305410004eb7c9db3d9a9eb1f8adab81b5794c1f13ae3e225efbe91ea487425854c7fc00f00
+hex web_account bfedcbd09b2400142d40a14f2064ef31dfaa903b91d1faea7093d835966efd
+dec web_account 0.len 153
+dec web_account 0.type WEB_ACCOUNT
+dec web_account 0.flags 0x04
+dec web_account 0.seq 154
+dec web_account 0.body.user alice
+dec web_account 0.body.salt 0700000000000000000000000000000000000000000000000000000000000000
+dec web_account 0.body.iterations 120000
+dec web_account 0.body.w0 bb8e1bbcf3c48f62c08db243652ae55d3e5586053fca77102994f23ad95491b3
+dec web_account 0.body.L 04eb7c9db3d9a9eb1f8adab81b5794c1f13ae3e225efbe91ea487425854c7fc00f00bfedcbd09b2400142d40a14f2064ef31dfaa903b91d1faea7093d835966efd
+act web_account accept
+vec web_account_reply dev
+hex web_account_reply 070065019a000104004d3c2b1a
+re web_account_reply web_account
+dec web_account_reply 0.len 7
+dec web_account_reply 0.type WEB_ACCOUNT
+dec web_account_reply 0.flags 0x01
+dec web_account_reply 0.seq 154
+dec web_account_reply 0.body.tokenId 439041101
+act web_account_reply accept
+vec web_login_info app
+hex web_login_info 080066049b00010500616c696365
+dec web_login_info 0.len 8
+dec web_login_info 0.type WEB_LOGIN_INFO
+dec web_login_info 0.flags 0x04
+dec web_login_info 0.seq 155
+dec web_login_info 0.body.user alice
+act web_login_info accept
+vec web_login_info_reply dev
+hex web_login_info_reply 2a0066019b000120000700000000000000000000000000000000000000000000000000000000000000020400c0d40100
+re web_login_info_reply web_login_info
+dec web_login_info_reply 0.len 42
+dec web_login_info_reply 0.type WEB_LOGIN_INFO
+dec web_login_info_reply 0.flags 0x01
+dec web_login_info_reply 0.seq 155
+dec web_login_info_reply 0.body.salt 0700000000000000000000000000000000000000000000000000000000000000
+dec web_login_info_reply 0.body.iterations 120000
+act web_login_info_reply accept
+vec web_login_begin app
+hex web_login_begin 4c0067049c00010500616c69636502410004ef3bd051bf78a2234ec0df197f7828060fe9856503579bb1733009042c15c0c1de127727f418b5966afadfdd95a6
+hex web_login_begin e4591d171056b333dab97a79c7193e341727
+dec web_login_begin 0.len 76
+dec web_login_begin 0.type WEB_LOGIN_BEGIN
+dec web_login_begin 0.flags 0x04
+dec web_login_begin 0.seq 156
+dec web_login_begin 0.body.user alice
+dec web_login_begin 0.body.share 04ef3bd051bf78a2234ec0df197f7828060fe9856503579bb1733009042c15c0c1de127727f418b5966afadfdd95a6e4591d171056b333dab97a79c7193e341727
+act web_login_begin accept
+vec web_login_begin_reply dev
+hex web_login_begin_reply 670067019c0001410004c0f65da0d11927bdf5d560c69e1d7d939a05b0e88291887d679fcadea75810fb5cc1ca7494db39e82ff2f50665255d76173e09986ab4
+hex web_login_begin_reply 6742c798a9a68437b0480220009747bcc4f8fe9f63defee53ac9b07876d907d55047e6ff2def2e7529089d3e68
+re web_login_begin_reply web_login_begin
+dec web_login_begin_reply 0.len 103
+dec web_login_begin_reply 0.type WEB_LOGIN_BEGIN
+dec web_login_begin_reply 0.flags 0x01
+dec web_login_begin_reply 0.seq 156
+dec web_login_begin_reply 0.body.share 04c0f65da0d11927bdf5d560c69e1d7d939a05b0e88291887d679fcadea75810fb5cc1ca7494db39e82ff2f50665255d76173e09986ab46742c798a9a68437b048
+dec web_login_begin_reply 0.body.confirm 9747bcc4f8fe9f63defee53ac9b07876d907d55047e6ff2def2e7529089d3e68
+act web_login_begin_reply accept
+vec web_login_begin_wait dev
+hex web_login_begin_wait 0b0067039c000101000302040077616974
+re web_login_begin_wait web_login_begin
+dec web_login_begin_wait 0.len 11
+dec web_login_begin_wait 0.type WEB_LOGIN_BEGIN
+dec web_login_begin_wait 0.flags 0x03
+dec web_login_begin_wait 0.seq 156
+dec web_login_begin_wait 0.body.code 3
+dec web_login_begin_wait 0.body.text wait
+act web_login_begin_wait accept
+vec web_login_end app
+hex web_login_end 350068049d00012000926cc713504b9b4d76c9162ded04b5493e89109f6d89462cd33adc46fda2752702010001030b00776f726b206c6170746f70
+dec web_login_end 0.len 53
+dec web_login_end 0.type WEB_LOGIN_END
+dec web_login_end 0.flags 0x04
+dec web_login_end 0.seq 157
+dec web_login_end 0.body.confirm 926cc713504b9b4d76c9162ded04b5493e89109f6d89462cd33adc46fda27527
+dec web_login_end 0.body.remember true
+dec web_login_end 0.body.label work laptop
+act web_login_end accept
+vec web_login_end_reply dev
+hex web_login_end_reply 110068019d0001070066756e652076310204005e4d3c2b
+re web_login_end_reply web_login_end
+dec web_login_end_reply 0.len 17
+dec web_login_end_reply 0.type WEB_LOGIN_END
+dec web_login_end_reply 0.flags 0x01
+dec web_login_end_reply 0.seq 157
+dec web_login_end_reply 0.body.name fune v1
+dec web_login_end_reply 0.body.tokenId 725372254
+act web_login_end_reply accept
+vec web_play app
+hex web_play 120069049e00010800c90000000000000002040004000000
+dec web_play 0.len 18
+dec web_play 0.type WEB_PLAY
+dec web_play 0.flags 0x04
+dec web_play 0.seq 158
+dec web_play 0.body.track 201
+dec web_play 0.body.snapRev 4
+act web_play accept
+vec web_play_reply dev
+hex web_play_reply 470069019e0001100000112233445566778899aabbccddeeff020a00617564696f2f666c6163030800c0a5cb010000000004040009000000050400f812040006
+hex web_play_reply 040000000000070400f8120400
+re web_play_reply web_play
+dec web_play_reply 0.len 71
+dec web_play_reply 0.type WEB_PLAY
+dec web_play_reply 0.flags 0x01
+dec web_play_reply 0.seq 158
+dec web_play_reply 0.body.stream 00112233445566778899aabbccddeeff
+dec web_play_reply 0.body.mime audio/flac
+dec web_play_reply 0.body.size 30123456
+dec web_play_reply 0.body.playId 9
+dec web_play_reply 0.body.durationMs 267000
+dec web_play_reply 0.body.beginMs 0
+dec web_play_reply 0.body.endMs 267000
+act web_play_reply accept
+vec web_played app
+hex web_played 16006a009f0001040009000000020400187900000301000104010000
+dec web_played 0.len 22
+dec web_played 0.type WEB_PLAYED
+dec web_played 0.flags 0x00
+dec web_played 0.seq 159
+dec web_played 0.body.playId 9
+dec web_played 0.body.positionMs 31000
+dec web_played 0.body.playing true
+dec web_played 0.body.seek false
+act web_played accept
+vec web_play_end app
+hex web_play_end 07006b00a00001040009000000
+dec web_play_end 0.len 7
+dec web_play_end 0.type WEB_PLAY_END
+dec web_play_end 0.flags 0x00
+dec web_play_end 0.seq 160
+dec web_play_end 0.body.playId 9
+act web_play_end accept
+vec card_plan app
+hex card_plan 25006c04a1000109004d757369632f4e657702080000a3e111000000000304000c00000004040001000000
+dec card_plan 0.len 37
+dec card_plan 0.type CARD_PLAN
+dec card_plan 0.flags 0x04
+dec card_plan 0.seq 161
+dec card_plan 0.body.dir Music/New
+dec card_plan 0.body.bytes 300000000
+dec card_plan 0.body.files 12
+dec card_plan 0.body.dirs 1
+act card_plan accept
+vec card_plan_reply dev
+hex card_plan_reply 30006c01a100010100010208000092b2e304000000030800000000000000000004080000000000000000000508000000000000000000
+re card_plan_reply card_plan
+dec card_plan_reply 0.len 48
+dec card_plan_reply 0.type CARD_PLAN
+dec card_plan_reply 0.flags 0x01
+dec card_plan_reply 0.seq 161
+dec card_plan_reply 0.body.ok true
+dec card_plan_reply 0.body.free 21000000000
+dec card_plan_reply 0.body.shortfall 0
+dec card_plan_reply 0.body.artShortfall 0
+dec card_plan_reply 0.body.dataShortfall 0
+act card_plan_reply accept
+vec hello_reply_web dev
+hex hello_reply_web 5700010101000104004644435002020001000302001600040200763105060076302e342e340d08006fca356384f3020018080088776655443322111910002021
+hex hello_reply_web 22232425262728292a2b2c2d2e2f1a080001020304050607081b010001
+dec hello_reply_web 0.len 87
+dec hello_reply_web 0.type HELLO
+dec hello_reply_web 0.flags 0x01
+dec hello_reply_web 0.seq 1
+dec hello_reply_web 0.body.magic 1346585670
+dec hello_reply_web 0.body.major 1
+dec hello_reply_web 0.body.minor 22
+dec hello_reply_web 0.body.board v1
+dec hello_reply_web 0.body.version v0.4.4
+dec hello_reply_web 0.body.features 830699879123567
+dec hello_reply_web 0.body.bootId 1234605616436508552
+dec hello_reply_web 0.body.webNonce 202122232425262728292a2b2c2d2e2f
+dec hello_reply_web 0.body.webId 0102030405060708
+dec hello_reply_web 0.body.webAccount true
+act hello_reply_web accept

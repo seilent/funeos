@@ -936,7 +936,8 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
-        [[ $s == svc/tidal/* || $s == tests/tidal*_test.cpp ]] && extra=("${mflags[@]}")
+        [[ $s == svc/tidal/* || $s == tests/tidal*_test.cpp || $s == link/webauth.cpp || $s == tests/web*_test.cpp ]] &&
+            extra=("${mflags[@]}")
         [[ $s == svc/tidal/main.cpp && $dir == "$host" ]] && extra+=(-DFD_TIDAL_BASE)
         [[ $s == svc/tidal/embedded.cpp ]] && extra+=(-I"$out/tests/tidal/fake")
         [[ $s == tests/tidal_test.cpp ]] && extra+=(-I"$out/tests/tidal")

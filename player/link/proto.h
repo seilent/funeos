@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "21"},
+    {"minor", "22"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -89,8 +89,34 @@ inline constexpr Const kConsts[] = {
     {"svcPkceMs", "600000"},
     {"libDeleteMs", "90000"},
     {"bindTokenBytes", "16"},
+    {"webNonceBytes", "16"},
+    {"webMacBytes", "16"},
+    {"webSasDigits", "6"},
+    {"fileChunk", "16320"},
+    {"fileMarkBytes", "4194304"},
+    {"fileListMax", "256"},
+    {"fileOpMax", "4096"},
+    {"fileReserveBytes", "67108864"},
+    {"webIdBytes", "8"},
+    {"webPairNonceBytes", "16"},
+    {"webKeyBytes", "32"},
+    {"webCommitBytes", "32"},
+    {"webSaltBytes", "32"},
+    {"webShareBytes", "65"},
+    {"webConfirmBytes", "32"},
+    {"webScalarBytes", "32"},
+    {"webLabelMaxBytes", "32"},
+    {"webPassMinChars", "8"},
+    {"webPassMaxBytes", "64"},
+    {"webIterationsMin", "100000"},
+    {"webStreamIdBytes", "16"},
+    {"webStreamsMax", "2"},
+    {"webArmMs", "60000"},
+    {"webPairEndMs", "10000"},
+    {"webAccountMs", "300000"},
+    {"webSampleMs", "5000"},
 };
-inline constexpr int kConstCount = 49;
+inline constexpr int kConstCount = 75;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -159,8 +185,10 @@ inline constexpr Code kFeatures[] = {
     {"trackInfo", 46},
     {"artistSongs", 47},
     {"books", 48},
+    {"web", 49},
+    {"cardFiles", 50},
 };
-inline constexpr int kFeatureCount = 46;
+inline constexpr int kFeatureCount = 48;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -287,8 +315,26 @@ inline constexpr EnumValue kEnums[] = {
     {"PL_OP", 2, "remove"},
     {"PL_OP", 3, "move"},
     {"PL_OP", 4, "drop"},
+    {"STORAGE_KIND", 0, "music"},
+    {"STORAGE_KIND", 1, "books"},
+    {"STORAGE_KIND", 2, "playlists"},
+    {"STORAGE_KIND", 3, "lyrics"},
+    {"STORAGE_KIND", 4, "art"},
+    {"STORAGE_KIND", 5, "parts"},
+    {"STORAGE_KIND", 6, "trash"},
+    {"STORAGE_KIND", 7, "other"},
+    {"CARD_OP_KIND", 0, "mkdir"},
+    {"CARD_OP_KIND", 1, "rename"},
+    {"CARD_OP_KIND", 2, "move"},
+    {"CARD_OP_KIND", 3, "trash"},
+    {"CARD_OP_KIND", 4, "restore"},
+    {"CARD_OP_KIND", 5, "cancel"},
+    {"CARD_OP_KIND", 6, "close"},
+    {"CARD_FS", 0, "vfat"},
+    {"CARD_FS", 1, "exfat"},
+    {"CARD_FS", 2, "other"},
 };
-inline constexpr int kEnumCount = 124;
+inline constexpr int kEnumCount = 142;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -354,8 +400,30 @@ inline constexpr Msg kMsgs[] = {
     {"QP_PIN", 0x54, "app", "req"},
     {"PL_EDIT", 0x55, "app", "req"},
     {"TRACK_INFO", 0x56, "app", "req"},
+    {"WEB_PAIR_BEGIN", 0x57, "app", "req"},
+    {"WEB_PAIR_END", 0x58, "app", "req"},
+    {"WEB_AUTH", 0x59, "app", "req"},
+    {"WEB_SEALED", 0x5a, "app", "push"},
+    {"DEV_NAME", 0x5b, "app", "req"},
+    {"STORAGE_GET", 0x5c, "app", "req"},
+    {"CARD_LIST", 0x5d, "app", "req"},
+    {"TRASH_LIST", 0x5e, "app", "req"},
+    {"CARD_OP", 0x5f, "app", "req"},
+    {"CARD_PUT", 0x60, "app", "req"},
+    {"CARD_DATA", 0x61, "app", "push"},
+    {"CARD_MARK", 0x62, "app", "req"},
+    {"CARD_END", 0x63, "app", "req"},
+    {"CARD_ACK", 0x64, "dev", "push"},
+    {"WEB_ACCOUNT", 0x65, "app", "req"},
+    {"WEB_LOGIN_INFO", 0x66, "app", "req"},
+    {"WEB_LOGIN_BEGIN", 0x67, "app", "req"},
+    {"WEB_LOGIN_END", 0x68, "app", "req"},
+    {"WEB_PLAY", 0x69, "app", "req"},
+    {"WEB_PLAYED", 0x6a, "app", "push"},
+    {"WEB_PLAY_END", 0x6b, "app", "push"},
+    {"CARD_PLAN", 0x6c, "app", "req"},
 };
-inline constexpr int kMsgCount = 63;
+inline constexpr int kMsgCount = 85;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -387,6 +455,9 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 22, "service", "SvcInfo", Kind::Rec, true},
     {"HELLO.reply", 23, "bindToken", "bytes", Kind::Bytes, false},
     {"HELLO.reply", 24, "bootId", "u64", Kind::U64, false},
+    {"HELLO.reply", 25, "webNonce", "bytes", Kind::Bytes, false},
+    {"HELLO.reply", 26, "webId", "bytes", Kind::Bytes, false},
+    {"HELLO.reply", 27, "webAccount", "bool", Kind::Bool, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -783,6 +854,110 @@ inline constexpr Tag kTags[] = {
     {"TRACK_INFO.reply", 1, "line", "str", Kind::Str, true},
     {"TRACK_INFO.reply", 2, "pathRow", "u32", Kind::U32, false},
     {"TRACK_INFO.reply", 3, "snapRev", "u32", Kind::U32, false},
+    {"WEB_PAIR_BEGIN", 1, "commit", "bytes", Kind::Bytes, false},
+    {"WEB_PAIR_BEGIN.reply", 1, "key", "bytes", Kind::Bytes, false},
+    {"WEB_PAIR_BEGIN.reply", 2, "nonce", "bytes", Kind::Bytes, false},
+    {"WEB_PAIR_END", 1, "key", "bytes", Kind::Bytes, false},
+    {"WEB_PAIR_END", 2, "nonce", "bytes", Kind::Bytes, false},
+    {"WEB_PAIR_END", 3, "label", "str", Kind::Str, false},
+    {"WEB_PAIR_END.reply", 1, "tokenId", "u32", Kind::U32, false},
+    {"WEB_AUTH", 1, "tokenId", "u32", Kind::U32, false},
+    {"WEB_AUTH", 2, "proof", "bytes", Kind::Bytes, false},
+    {"WEB_AUTH.reply", 1, "name", "str", Kind::Str, false},
+    {"WEB_SEALED", 1, "ctr", "u32", Kind::U32, false},
+    {"WEB_SEALED", 2, "frame", "bytes", Kind::Bytes, false},
+    {"WEB_SEALED", 3, "mac", "bytes", Kind::Bytes, false},
+    {"DEV_NAME", 1, "name", "str", Kind::Str, false},
+    {"DEV_NAME.reply", 1, "name", "str", Kind::Str, false},
+    {"STORAGE_GET.reply", 1, "totalMiB", "u32", Kind::U32, false},
+    {"STORAGE_GET.reply", 2, "freeMiB", "u32", Kind::U32, false},
+    {"STORAGE_GET.reply", 3, "part", "StoragePart", Kind::Rec, true},
+    {"STORAGE_GET.reply", 4, "fs", "CARD_FS", Kind::Enum, false},
+    {"CARD_LIST", 1, "dir", "str", Kind::Str, false},
+    {"CARD_LIST", 2, "offset", "u32", Kind::U32, false},
+    {"CARD_LIST", 3, "rev", "u32", Kind::U32, false},
+    {"CARD_LIST.reply", 1, "rev", "u32", Kind::U32, false},
+    {"CARD_LIST.reply", 2, "total", "u32", Kind::U32, false},
+    {"CARD_LIST.reply", 3, "offset", "u32", Kind::U32, false},
+    {"CARD_LIST.reply", 4, "more", "bool", Kind::Bool, false},
+    {"CARD_LIST.reply", 5, "entry", "CardRow", Kind::Rec, true},
+    {"TRASH_LIST", 1, "offset", "u32", Kind::U32, false},
+    {"TRASH_LIST.reply", 1, "total", "u32", Kind::U32, false},
+    {"TRASH_LIST.reply", 2, "more", "bool", Kind::Bool, false},
+    {"TRASH_LIST.reply", 3, "entry", "TrashRow", Kind::Rec, true},
+    {"CARD_OP", 1, "op", "CARD_OP_KIND", Kind::Enum, false},
+    {"CARD_OP", 2, "path", "str", Kind::Str, true},
+    {"CARD_OP", 3, "to", "str", Kind::Str, false},
+    {"CARD_OP", 4, "rev", "u32", Kind::U32, false},
+    {"CARD_OP", 5, "trash", "u32", Kind::U32, true},
+    {"CARD_OP", 6, "upload", "u32", Kind::U32, true},
+    {"CARD_OP.reply", 1, "done", "u32", Kind::U32, false},
+    {"CARD_OP.reply", 2, "failed", "u32", Kind::U32, false},
+    {"CARD_OP.reply", 3, "failedPath", "str", Kind::Str, true},
+    {"CARD_OP.reply", 4, "dropped", "u32", Kind::U32, false},
+    {"CARD_OP.reply", 5, "lists", "u32", Kind::U32, false},
+    {"CARD_PUT", 1, "path", "str", Kind::Str, false},
+    {"CARD_PUT", 2, "size", "u64", Kind::U64, false},
+    {"CARD_PUT", 3, "mtime", "i64", Kind::I64, false},
+    {"CARD_PUT", 4, "replace", "bool", Kind::Bool, false},
+    {"CARD_PUT", 5, "restart", "bool", Kind::Bool, false},
+    {"CARD_PUT.reply", 1, "id", "u32", Kind::U32, false},
+    {"CARD_PUT.reply", 2, "offset", "u64", Kind::U64, false},
+    {"CARD_DATA", 1, "id", "u32", Kind::U32, false},
+    {"CARD_DATA", 2, "offset", "u64", Kind::U64, false},
+    {"CARD_DATA", 3, "data", "bytes", Kind::Bytes, false},
+    {"CARD_MARK", 1, "id", "u32", Kind::U32, false},
+    {"CARD_MARK", 2, "offset", "u64", Kind::U64, false},
+    {"CARD_MARK", 3, "sha256", "bytes", Kind::Bytes, false},
+    {"CARD_MARK.reply", 1, "good", "u64", Kind::U64, false},
+    {"CARD_END", 1, "id", "u32", Kind::U32, false},
+    {"CARD_END", 2, "sha256", "bytes", Kind::Bytes, false},
+    {"CARD_END.reply", 1, "path", "str", Kind::Str, false},
+    {"CARD_ACK", 1, "id", "u32", Kind::U32, false},
+    {"CARD_ACK", 2, "durable", "u64", Kind::U64, false},
+    {"CARD_ACK", 3, "code", "ABORT_CODE", Kind::Enum, false},
+    {"CARD_ACK", 4, "text", "str", Kind::Str, false},
+    {"WEB_ACCOUNT", 1, "user", "str", Kind::Str, false},
+    {"WEB_ACCOUNT", 2, "salt", "bytes", Kind::Bytes, false},
+    {"WEB_ACCOUNT", 3, "iterations", "u32", Kind::U32, false},
+    {"WEB_ACCOUNT", 4, "w0", "bytes", Kind::Bytes, false},
+    {"WEB_ACCOUNT", 5, "L", "bytes", Kind::Bytes, false},
+    {"WEB_ACCOUNT.reply", 1, "tokenId", "u32", Kind::U32, false},
+    {"WEB_LOGIN_INFO", 1, "user", "str", Kind::Str, false},
+    {"WEB_LOGIN_INFO.reply", 1, "salt", "bytes", Kind::Bytes, false},
+    {"WEB_LOGIN_INFO.reply", 2, "iterations", "u32", Kind::U32, false},
+    {"WEB_LOGIN_BEGIN", 1, "user", "str", Kind::Str, false},
+    {"WEB_LOGIN_BEGIN", 2, "share", "bytes", Kind::Bytes, false},
+    {"WEB_LOGIN_BEGIN.reply", 1, "share", "bytes", Kind::Bytes, false},
+    {"WEB_LOGIN_BEGIN.reply", 2, "confirm", "bytes", Kind::Bytes, false},
+    {"WEB_LOGIN_END", 1, "confirm", "bytes", Kind::Bytes, false},
+    {"WEB_LOGIN_END", 2, "remember", "bool", Kind::Bool, false},
+    {"WEB_LOGIN_END", 3, "label", "str", Kind::Str, false},
+    {"WEB_LOGIN_END.reply", 1, "name", "str", Kind::Str, false},
+    {"WEB_LOGIN_END.reply", 2, "tokenId", "u32", Kind::U32, false},
+    {"WEB_PLAY", 1, "track", "u64", Kind::U64, false},
+    {"WEB_PLAY", 2, "snapRev", "u32", Kind::U32, false},
+    {"WEB_PLAY.reply", 1, "stream", "bytes", Kind::Bytes, false},
+    {"WEB_PLAY.reply", 2, "mime", "str", Kind::Str, false},
+    {"WEB_PLAY.reply", 3, "size", "u64", Kind::U64, false},
+    {"WEB_PLAY.reply", 4, "playId", "u32", Kind::U32, false},
+    {"WEB_PLAY.reply", 5, "durationMs", "u32", Kind::U32, false},
+    {"WEB_PLAY.reply", 6, "beginMs", "u32", Kind::U32, false},
+    {"WEB_PLAY.reply", 7, "endMs", "u32", Kind::U32, false},
+    {"WEB_PLAYED", 1, "playId", "u32", Kind::U32, false},
+    {"WEB_PLAYED", 2, "positionMs", "u32", Kind::U32, false},
+    {"WEB_PLAYED", 3, "playing", "bool", Kind::Bool, false},
+    {"WEB_PLAYED", 4, "seek", "bool", Kind::Bool, false},
+    {"WEB_PLAY_END", 1, "playId", "u32", Kind::U32, false},
+    {"CARD_PLAN", 1, "dir", "str", Kind::Str, false},
+    {"CARD_PLAN", 2, "bytes", "u64", Kind::U64, false},
+    {"CARD_PLAN", 3, "files", "u32", Kind::U32, false},
+    {"CARD_PLAN", 4, "dirs", "u32", Kind::U32, false},
+    {"CARD_PLAN.reply", 1, "ok", "bool", Kind::Bool, false},
+    {"CARD_PLAN.reply", 2, "free", "u64", Kind::U64, false},
+    {"CARD_PLAN.reply", 3, "shortfall", "u64", Kind::U64, false},
+    {"CARD_PLAN.reply", 4, "artShortfall", "u64", Kind::U64, false},
+    {"CARD_PLAN.reply", 5, "dataShortfall", "u64", Kind::U64, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -829,6 +1004,8 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 11, "albumKey", "str", Kind::Str, false},
     {"LibRow", 12, "albumArtist", "str", Kind::Str, false},
     {"LibRow", 13, "writable", "bool", Kind::Bool, false},
+    {"LibRow", 14, "codec", "u8", Kind::U8, false},
+    {"LibRow", 15, "durationMs", "u32", Kind::U32, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
@@ -907,13 +1084,27 @@ inline constexpr Tag kTags[] = {
     {"QpItem", 9, "serviceKey", "u64", Kind::U64, false},
     {"LibSection", 1, "letter", "str", Kind::Str, false},
     {"LibSection", 2, "rows", "u32", Kind::U32, false},
+    {"StoragePart", 1, "kind", "STORAGE_KIND", Kind::Enum, false},
+    {"StoragePart", 2, "mib", "u32", Kind::U32, false},
+    {"StoragePart", 3, "files", "u32", Kind::U32, false},
+    {"CardRow", 1, "name", "str", Kind::Str, false},
+    {"CardRow", 2, "dir", "bool", Kind::Bool, false},
+    {"CardRow", 3, "size", "u64", Kind::U64, false},
+    {"CardRow", 4, "mtime", "i64", Kind::I64, false},
+    {"CardRow", 5, "track", "u64", Kind::U64, false},
+    {"CardRow", 6, "locked", "bool", Kind::Bool, false},
+    {"TrashRow", 1, "id", "u32", Kind::U32, false},
+    {"TrashRow", 2, "path", "str", Kind::Str, false},
+    {"TrashRow", 3, "dir", "bool", Kind::Bool, false},
+    {"TrashRow", 4, "size", "u64", Kind::U64, false},
+    {"TrashRow", 5, "files", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 549;
+inline constexpr int kTagCount = 672;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 21;
+inline constexpr int64_t minor = 22;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -959,6 +1150,32 @@ inline constexpr int64_t svcReplyMs = 90000;
 inline constexpr int64_t svcPkceMs = 600000;
 inline constexpr int64_t libDeleteMs = 90000;
 inline constexpr int64_t bindTokenBytes = 16;
+inline constexpr int64_t webNonceBytes = 16;
+inline constexpr int64_t webMacBytes = 16;
+inline constexpr int64_t webSasDigits = 6;
+inline constexpr int64_t fileChunk = 16320;
+inline constexpr int64_t fileMarkBytes = 4194304;
+inline constexpr int64_t fileListMax = 256;
+inline constexpr int64_t fileOpMax = 4096;
+inline constexpr int64_t fileReserveBytes = 67108864;
+inline constexpr int64_t webIdBytes = 8;
+inline constexpr int64_t webPairNonceBytes = 16;
+inline constexpr int64_t webKeyBytes = 32;
+inline constexpr int64_t webCommitBytes = 32;
+inline constexpr int64_t webSaltBytes = 32;
+inline constexpr int64_t webShareBytes = 65;
+inline constexpr int64_t webConfirmBytes = 32;
+inline constexpr int64_t webScalarBytes = 32;
+inline constexpr int64_t webLabelMaxBytes = 32;
+inline constexpr int64_t webPassMinChars = 8;
+inline constexpr int64_t webPassMaxBytes = 64;
+inline constexpr int64_t webIterationsMin = 100000;
+inline constexpr int64_t webStreamIdBytes = 16;
+inline constexpr int64_t webStreamsMax = 2;
+inline constexpr int64_t webArmMs = 60000;
+inline constexpr int64_t webPairEndMs = 10000;
+inline constexpr int64_t webAccountMs = 300000;
+inline constexpr int64_t webSampleMs = 5000;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -1026,6 +1243,8 @@ inline constexpr int playlistEdit = 45;
 inline constexpr int trackInfo = 46;
 inline constexpr int artistSongs = 47;
 inline constexpr int books = 48;
+inline constexpr int web = 49;
+inline constexpr int cardFiles = 50;
 }
 
 namespace msg {
@@ -1092,6 +1311,28 @@ inline constexpr uint8_t QP_GET = 0x53;
 inline constexpr uint8_t QP_PIN = 0x54;
 inline constexpr uint8_t PL_EDIT = 0x55;
 inline constexpr uint8_t TRACK_INFO = 0x56;
+inline constexpr uint8_t WEB_PAIR_BEGIN = 0x57;
+inline constexpr uint8_t WEB_PAIR_END = 0x58;
+inline constexpr uint8_t WEB_AUTH = 0x59;
+inline constexpr uint8_t WEB_SEALED = 0x5a;
+inline constexpr uint8_t DEV_NAME = 0x5b;
+inline constexpr uint8_t STORAGE_GET = 0x5c;
+inline constexpr uint8_t CARD_LIST = 0x5d;
+inline constexpr uint8_t TRASH_LIST = 0x5e;
+inline constexpr uint8_t CARD_OP = 0x5f;
+inline constexpr uint8_t CARD_PUT = 0x60;
+inline constexpr uint8_t CARD_DATA = 0x61;
+inline constexpr uint8_t CARD_MARK = 0x62;
+inline constexpr uint8_t CARD_END = 0x63;
+inline constexpr uint8_t CARD_ACK = 0x64;
+inline constexpr uint8_t WEB_ACCOUNT = 0x65;
+inline constexpr uint8_t WEB_LOGIN_INFO = 0x66;
+inline constexpr uint8_t WEB_LOGIN_BEGIN = 0x67;
+inline constexpr uint8_t WEB_LOGIN_END = 0x68;
+inline constexpr uint8_t WEB_PLAY = 0x69;
+inline constexpr uint8_t WEB_PLAYED = 0x6a;
+inline constexpr uint8_t WEB_PLAY_END = 0x6b;
+inline constexpr uint8_t CARD_PLAN = 0x6c;
 }
 
 namespace val {
@@ -1277,6 +1518,30 @@ inline constexpr uint8_t remove = 2;
 inline constexpr uint8_t move = 3;
 inline constexpr uint8_t drop = 4;
 }
+namespace STORAGE_KIND {
+inline constexpr uint8_t music = 0;
+inline constexpr uint8_t books = 1;
+inline constexpr uint8_t playlists = 2;
+inline constexpr uint8_t lyrics = 3;
+inline constexpr uint8_t art = 4;
+inline constexpr uint8_t parts = 5;
+inline constexpr uint8_t trash = 6;
+inline constexpr uint8_t other = 7;
+}
+namespace CARD_OP_KIND {
+inline constexpr uint8_t mkdir = 0;
+inline constexpr uint8_t rename = 1;
+inline constexpr uint8_t move = 2;
+inline constexpr uint8_t trash = 3;
+inline constexpr uint8_t restore = 4;
+inline constexpr uint8_t cancel = 5;
+inline constexpr uint8_t close = 6;
+}
+namespace CARD_FS {
+inline constexpr uint8_t vfat = 0;
+inline constexpr uint8_t exfat = 1;
+inline constexpr uint8_t other = 2;
+}
 }
 
 namespace tag {
@@ -1312,6 +1577,9 @@ inline constexpr uint8_t phoneMaxBits = 21;
 inline constexpr uint8_t service = 22;
 inline constexpr uint8_t bindToken = 23;
 inline constexpr uint8_t bootId = 24;
+inline constexpr uint8_t webNonce = 25;
+inline constexpr uint8_t webId = 26;
+inline constexpr uint8_t webAccount = 27;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -1881,6 +2149,186 @@ inline constexpr uint8_t line = 1;
 inline constexpr uint8_t pathRow = 2;
 inline constexpr uint8_t snapRev = 3;
 }
+namespace WEB_PAIR_BEGIN {
+inline constexpr uint8_t commit = 1;
+}
+namespace WEB_PAIR_BEGIN_reply {
+inline constexpr uint8_t key = 1;
+inline constexpr uint8_t nonce = 2;
+}
+namespace WEB_PAIR_END {
+inline constexpr uint8_t key = 1;
+inline constexpr uint8_t nonce = 2;
+inline constexpr uint8_t label = 3;
+}
+namespace WEB_PAIR_END_reply {
+inline constexpr uint8_t tokenId = 1;
+}
+namespace WEB_AUTH {
+inline constexpr uint8_t tokenId = 1;
+inline constexpr uint8_t proof = 2;
+}
+namespace WEB_AUTH_reply {
+inline constexpr uint8_t name = 1;
+}
+namespace WEB_SEALED {
+inline constexpr uint8_t ctr = 1;
+inline constexpr uint8_t frame = 2;
+inline constexpr uint8_t mac = 3;
+}
+namespace DEV_NAME {
+inline constexpr uint8_t name = 1;
+}
+namespace DEV_NAME_reply {
+inline constexpr uint8_t name = 1;
+}
+namespace STORAGE_GET_reply {
+inline constexpr uint8_t totalMiB = 1;
+inline constexpr uint8_t freeMiB = 2;
+inline constexpr uint8_t part = 3;
+inline constexpr uint8_t fs = 4;
+}
+namespace CARD_LIST {
+inline constexpr uint8_t dir = 1;
+inline constexpr uint8_t offset = 2;
+inline constexpr uint8_t rev = 3;
+}
+namespace CARD_LIST_reply {
+inline constexpr uint8_t rev = 1;
+inline constexpr uint8_t total = 2;
+inline constexpr uint8_t offset = 3;
+inline constexpr uint8_t more = 4;
+inline constexpr uint8_t entry = 5;
+}
+namespace TRASH_LIST {
+inline constexpr uint8_t offset = 1;
+}
+namespace TRASH_LIST_reply {
+inline constexpr uint8_t total = 1;
+inline constexpr uint8_t more = 2;
+inline constexpr uint8_t entry = 3;
+}
+namespace CARD_OP {
+inline constexpr uint8_t op = 1;
+inline constexpr uint8_t path = 2;
+inline constexpr uint8_t to = 3;
+inline constexpr uint8_t rev = 4;
+inline constexpr uint8_t trash = 5;
+inline constexpr uint8_t upload = 6;
+}
+namespace CARD_OP_reply {
+inline constexpr uint8_t done = 1;
+inline constexpr uint8_t failed = 2;
+inline constexpr uint8_t failedPath = 3;
+inline constexpr uint8_t dropped = 4;
+inline constexpr uint8_t lists = 5;
+}
+namespace CARD_PUT {
+inline constexpr uint8_t path = 1;
+inline constexpr uint8_t size = 2;
+inline constexpr uint8_t mtime = 3;
+inline constexpr uint8_t replace = 4;
+inline constexpr uint8_t restart = 5;
+}
+namespace CARD_PUT_reply {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t offset = 2;
+}
+namespace CARD_DATA {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t offset = 2;
+inline constexpr uint8_t data = 3;
+}
+namespace CARD_MARK {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t offset = 2;
+inline constexpr uint8_t sha256 = 3;
+}
+namespace CARD_MARK_reply {
+inline constexpr uint8_t good = 1;
+}
+namespace CARD_END {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t sha256 = 2;
+}
+namespace CARD_END_reply {
+inline constexpr uint8_t path = 1;
+}
+namespace CARD_ACK {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t durable = 2;
+inline constexpr uint8_t code = 3;
+inline constexpr uint8_t text = 4;
+}
+namespace WEB_ACCOUNT {
+inline constexpr uint8_t user = 1;
+inline constexpr uint8_t salt = 2;
+inline constexpr uint8_t iterations = 3;
+inline constexpr uint8_t w0 = 4;
+inline constexpr uint8_t L = 5;
+}
+namespace WEB_ACCOUNT_reply {
+inline constexpr uint8_t tokenId = 1;
+}
+namespace WEB_LOGIN_INFO {
+inline constexpr uint8_t user = 1;
+}
+namespace WEB_LOGIN_INFO_reply {
+inline constexpr uint8_t salt = 1;
+inline constexpr uint8_t iterations = 2;
+}
+namespace WEB_LOGIN_BEGIN {
+inline constexpr uint8_t user = 1;
+inline constexpr uint8_t share = 2;
+}
+namespace WEB_LOGIN_BEGIN_reply {
+inline constexpr uint8_t share = 1;
+inline constexpr uint8_t confirm = 2;
+}
+namespace WEB_LOGIN_END {
+inline constexpr uint8_t confirm = 1;
+inline constexpr uint8_t remember = 2;
+inline constexpr uint8_t label = 3;
+}
+namespace WEB_LOGIN_END_reply {
+inline constexpr uint8_t name = 1;
+inline constexpr uint8_t tokenId = 2;
+}
+namespace WEB_PLAY {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t snapRev = 2;
+}
+namespace WEB_PLAY_reply {
+inline constexpr uint8_t stream = 1;
+inline constexpr uint8_t mime = 2;
+inline constexpr uint8_t size = 3;
+inline constexpr uint8_t playId = 4;
+inline constexpr uint8_t durationMs = 5;
+inline constexpr uint8_t beginMs = 6;
+inline constexpr uint8_t endMs = 7;
+}
+namespace WEB_PLAYED {
+inline constexpr uint8_t playId = 1;
+inline constexpr uint8_t positionMs = 2;
+inline constexpr uint8_t playing = 3;
+inline constexpr uint8_t seek = 4;
+}
+namespace WEB_PLAY_END {
+inline constexpr uint8_t playId = 1;
+}
+namespace CARD_PLAN {
+inline constexpr uint8_t dir = 1;
+inline constexpr uint8_t bytes = 2;
+inline constexpr uint8_t files = 3;
+inline constexpr uint8_t dirs = 4;
+}
+namespace CARD_PLAN_reply {
+inline constexpr uint8_t ok = 1;
+inline constexpr uint8_t free = 2;
+inline constexpr uint8_t shortfall = 3;
+inline constexpr uint8_t artShortfall = 4;
+inline constexpr uint8_t dataShortfall = 5;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1940,6 +2388,8 @@ inline constexpr uint8_t album = 10;
 inline constexpr uint8_t albumKey = 11;
 inline constexpr uint8_t albumArtist = 12;
 inline constexpr uint8_t writable = 13;
+inline constexpr uint8_t codec = 14;
+inline constexpr uint8_t durationMs = 15;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;
@@ -2044,6 +2494,26 @@ inline constexpr uint8_t serviceKey = 9;
 namespace LibSection {
 inline constexpr uint8_t letter = 1;
 inline constexpr uint8_t rows = 2;
+}
+namespace StoragePart {
+inline constexpr uint8_t kind = 1;
+inline constexpr uint8_t mib = 2;
+inline constexpr uint8_t files = 3;
+}
+namespace CardRow {
+inline constexpr uint8_t name = 1;
+inline constexpr uint8_t dir = 2;
+inline constexpr uint8_t size = 3;
+inline constexpr uint8_t mtime = 4;
+inline constexpr uint8_t track = 5;
+inline constexpr uint8_t locked = 6;
+}
+namespace TrashRow {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t path = 2;
+inline constexpr uint8_t dir = 3;
+inline constexpr uint8_t size = 4;
+inline constexpr uint8_t files = 5;
 }
 }
 

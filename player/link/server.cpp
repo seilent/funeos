@@ -97,6 +97,16 @@ void LinkServer::watch(Peer& p, bool out)
 
 void LinkServer::open(int fd, const std::string& device, bool refused, int64_t now)
 {
+    open_peer(fd, device, std::string(), refused, now);
+}
+
+void LinkServer::open_web(int fd, const std::string& ip, int64_t now)
+{
+    open_peer(fd, "web:" + std::to_string(++web_n_), ip, false, now);
+}
+
+void LinkServer::open_peer(int fd, const std::string& device, const std::string& ip, bool refused, int64_t now)
+{
     App::System sys(app_);
     auto p = std::make_unique<Peer>();
     p->device = device;
@@ -123,9 +133,20 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
     hello_.phone_max_bits = kPhoneMaxBits;
     if constexpr (board::kBtRidesSleep)
         hello_.idle_ms = kLinkRideIdleMs;
-    p->s = std::make_unique<LinkSession>(fd, hello_, this, now);
+    LinkHello h = hello_;
+    uint64_t web = 1ull << proto::feature::web | 1ull << proto::feature::cardFiles;
+    h.features = p->cls == LinkClass::web ? h.features & link_web_features() : h.features & ~web;
+    p->s = std::make_unique<LinkSession>(fd, h, this, now);
     p->s->on_close([this](int f) { unwatch(f); });
     p->s->hold_tx(late_);
+    if (p->cls == LinkClass::web) {
+        p->s->web();
+        p->web = std::make_unique<WebPeer>();
+        p->web->ip = ip;
+#if FD_NET
+        web_open(*p);
+#endif
+    }
     log_info("funeos: companion session %u from %s%s\n", p->gen, device.c_str(), refused ? ", refused" : "");
     if (refused)
         p->s->bye(proto::val::BYE_REASON::refused, now);
@@ -192,7 +213,7 @@ bool LinkServer::owns(int fd) const
 bool LinkServer::connected() const
 {
     for (auto& p : peers_)
-        if (p->hello && !p->refused && p->s->open())
+        if (p->hello && !p->refused && p->s->open() && !p->s->web_pending())
             return true;
     return false;
 }
@@ -540,6 +561,9 @@ void LinkServer::poll(int64_t now)
     play_poll(now);
     bind_poll(now);
     scrob_poll(now);
+#if FD_NET
+    web_poll(now);
+#endif
     bodies_.clear();
     once_ = {};
     polling_ = true;
@@ -556,7 +580,7 @@ void LinkServer::poll(int64_t now)
         } else {
             tick(*p, now);
         }
-        if (p->hello && !p->refused && p->s->open()) {
+        if (p->hello && !p->refused && p->s->open() && !p->s->web_pending()) {
             ran_ = false;
             state(*p, now);
             settings(*p, now);
@@ -620,6 +644,9 @@ void LinkServer::poll(int64_t now)
         if (t > now && (next_at_ < 0 || t < next_at_))
             next_at_ = t;
     }
+#if FD_NET
+    web_wake(now);
+#endif
 }
 
 bool LinkServer::old_peer(bool web) const
@@ -781,6 +808,10 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     namespace m = proto::msg;
     if (c.type == m::HELLO)
         return hello_peer(*p, c, now);
+#if FD_NET
+    if (p->web && web_command(*p, c, now))
+        return;
+#endif
     if (c.type == m::PHONE_LIST)
         return phone_list(*p, c, now);
     if (c.type == m::SET || c.type == m::DRAFT || c.type == m::EQ_SET || c.type == m::EQ_PRESET) {
@@ -2595,6 +2626,19 @@ uint64_t link_features(bool art)
     if (books_on())
         m |= 1ull << f::books;
     return m;
+}
+
+uint64_t link_web_features()
+{
+    namespace f = proto::feature;
+    return 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::art |
+           1ull << f::lyrics | 1ull << f::eqPresets | 1ull << f::lyricsGet | 1ull << f::stateClock |
+           1ull << f::eqSlots | 1ull << f::eqGraphic | 1ull << f::eqPass | 1ull << f::outputKinds |
+           1ull << f::rowConfirm | 1ull << f::search | 1ull << f::lyricsOffset | 1ull << f::genres |
+           1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::libSections |
+           1ull << f::trackArtist | 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::quickplay |
+           1ull << f::playlistEdit | 1ull << f::trackInfo | 1ull << f::artistSongs | 1ull << f::books |
+           1ull << f::web | 1ull << f::cardFiles;
 }
 
 int link_listen(const std::string& path)

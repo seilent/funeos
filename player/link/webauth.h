@@ -1,0 +1,216 @@
+#pragma once
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "proto.h"
+#include "session.h"
+
+namespace fd {
+
+class Persist;
+
+constexpr size_t kWebTokensMax = 8;
+constexpr size_t kWebIpsMax = 16;
+constexpr int kWebPairFree = 1;
+constexpr int64_t kWebPairCoolMs = 60000;
+constexpr int64_t kWebPairCoolMaxMs = 3600000;
+constexpr int kWebLoginFree = 5;
+constexpr int64_t kWebLoginCoolMs = 600000;
+constexpr int64_t kWebLoginCoolMaxMs = 86400000;
+constexpr size_t kWebCapGuesses = 10;
+constexpr int64_t kWebCapWindowMs = 600000;
+constexpr int64_t kWebCapRefillMs = 900000;
+constexpr const char* kWebContext = "funeos-web login 1";
+constexpr int kWebFailMac = 1;
+constexpr int kWebFailDerive = 2;
+constexpr int kWebFailRandom = 4;
+constexpr int kWebFailHmac = 8;
+constexpr int kWebFailSeed = 16;
+constexpr int kWebFailHash = 32;
+
+extern std::atomic<int> web_inject_fail;
+
+using WebKey = std::array<uint8_t, 32>;
+using WebNonce = std::array<uint8_t, proto::webNonceBytes>;
+using WebPairNonce = std::array<uint8_t, proto::webPairNonceBytes>;
+using WebPoint = std::array<uint8_t, proto::webShareBytes>;
+
+struct WebToken {
+    uint32_t id = 0;
+    WebKey cur{}, next{}, old{};
+    bool has_next = false, has_old = false;
+    std::string label;
+    int64_t first = 0, last = 0;
+
+    ~WebToken();
+};
+
+struct WebAccount {
+    std::string user;
+    WebKey salt{}, w0{};
+    WebPoint L{};
+    uint32_t iterations = 0;
+
+    ~WebAccount();
+};
+
+struct WebOp {
+    std::mutex mu;
+    bool done = false, ok = false;
+    WebKey sk{}, pd{}, pb{}, token{}, key{}, w0{}, confirm_v{}, confirm_p{}, shared{};
+    WebPairNonce nd{}, nb{};
+    WebPoint L{}, x{}, y{};
+    std::string id_p, id_v;
+    uint32_t sas = 0;
+
+    ~WebOp();
+    bool ready()
+    {
+        std::lock_guard<std::mutex> l(mu);
+        return done;
+    }
+};
+
+struct WebAsk {
+    uint32_t gen = 0;
+    std::string label, ip, sas;
+    bool reset = false;
+    int64_t until = 0;
+};
+
+class WebCool {
+public:
+    WebCool(int free, int64_t base, int64_t max) : free_(free), base_(base), max_(max) {}
+    int64_t until(const std::string& ip, int64_t t) const;
+    bool full(const std::string& ip, int64_t t) const;
+    int64_t fail(const std::string& ip, int64_t t);
+    void clear(const std::string& ip);
+    void clear() { ips_.clear(); }
+    std::vector<std::string> recent() const;
+
+private:
+    struct Ip {
+        std::string ip;
+        int fails = 0;
+        int64_t until = 0, at = 0;
+    };
+
+    int free_;
+    int64_t base_, max_;
+    std::vector<Ip> ips_;
+};
+
+class WebCap {
+public:
+    int64_t until(int64_t t);
+    int64_t guess(int64_t t);
+    size_t guesses(int64_t t);
+
+private:
+    void refill(int64_t t);
+
+    std::deque<int64_t> seen_;
+    int64_t budget_ = (int64_t)kWebCapGuesses * kWebCapRefillMs, last_ = 0;
+};
+
+class WebSeal : public LinkSeal {
+public:
+    WebSeal(const WebKey& key, bool hold) : key_(key), hold_(hold) {}
+    ~WebSeal() override;
+    bool check(uint32_t ctr, const std::string& frame, const std::string& mac) override;
+    bool held() const override { return hold_; }
+    void release() { hold_ = false; }
+
+private:
+    WebKey key_;
+    bool hold_;
+};
+
+class WebRandom {
+public:
+    WebRandom();
+    ~WebRandom();
+    WebRandom(const WebRandom&) = delete;
+    WebRandom& operator=(const WebRandom&) = delete;
+    bool ok() const;
+    bool fill(void* out, size_t n);
+    void* ctx() { return ctx_; }
+
+private:
+    void* ctx_;
+};
+
+class WebAuth {
+public:
+    WebAuth(std::string dir, Persist* persist);
+    ~WebAuth();
+    WebAuth(const WebAuth&) = delete;
+    WebAuth& operator=(const WebAuth&) = delete;
+
+    bool ready() const { return ready_; }
+    const std::array<uint8_t, proto::webIdBytes>& id() const { return id_; }
+    const WebAccount* account() const { return account_.user.empty() ? nullptr : &account_; }
+    void set_account(const WebAccount& a);
+    void drop_account();
+    void keep();
+    std::shared_ptr<WebOp> commit(uint32_t own);
+    bool committing() const { return (bool)kept_op_; }
+    void poll();
+    const std::vector<WebToken>& tokens() const { return tokens_; }
+    WebToken* token(uint32_t id);
+    uint32_t add(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall);
+    uint32_t new_id();
+    void drop(uint32_t id);
+    void drop_tokens();
+    void touched() { dirty_tokens_ = true; }
+    bool random(void* out, size_t n) { return rng_.fill(out, n); }
+    bool fake(const std::string& user, WebKey& salt, WebKey& w0, WebPoint& L) const;
+    std::shared_ptr<WebOp> save();
+    std::shared_ptr<WebOp> run(std::function<bool(WebOp&)> fn, std::shared_ptr<WebOp> op = nullptr);
+
+    WebCool pair_cool{kWebPairFree, kWebPairCoolMs, kWebPairCoolMaxMs};
+    WebCool login_cool{kWebLoginFree, kWebLoginCoolMs, kWebLoginCoolMaxMs};
+    WebCap cap;
+
+private:
+    void load();
+
+    std::string dir_;
+    Persist* persist_;
+    WebRandom rng_;
+    std::array<uint8_t, proto::webIdBytes> id_{};
+    WebKey secret_{};
+    WebAccount account_, kept_account_;
+    std::vector<WebToken> tokens_, kept_tokens_;
+    std::shared_ptr<WebOp> kept_op_;
+    uint32_t epoch_ = 0, kept_epoch_ = 0, kept_own_ = 0;
+    bool ready_ = true, dirty_ids_ = false, dirty_login_ = false, dirty_tokens_ = false;
+};
+
+std::string web_clean(const std::string& s);
+std::string web_fold(const std::string& s);
+bool web_sha256(const void* p, size_t n, uint8_t* out);
+bool web_hmac(const uint8_t* key, size_t kn, const void* p, size_t n, uint8_t* out);
+bool web_derive(const uint8_t* salt, size_t sn, const uint8_t* ikm, size_t in, const std::string& info, uint8_t* out,
+                size_t on);
+bool web_same(const void* a, const void* b, size_t n);
+bool web_x25519(const uint8_t* scalar, const uint8_t* u, uint8_t* out);
+bool web_point(const uint8_t* p, size_t n);
+bool web_scalar(const uint8_t* p, size_t n);
+std::string web_transcript(const std::string& context, const std::string& id_p, const std::string& id_v,
+                           const WebPoint& x, const WebPoint& y, const WebPoint& z, const WebPoint& v,
+                           const WebKey& w0);
+bool web_spake(const std::string& context, WebOp& op, const WebKey* y);
+bool web_proof(const WebKey& t, const uint8_t* nonce, uint64_t boot, uint8_t* out);
+bool web_mac(const WebKey& k, uint32_t ctr, const std::string& frame, uint8_t* out);
+bool web_sas(const WebKey& pb, const WebKey& pd, const WebPairNonce& nb, const WebPairNonce& nd, uint32_t& out);
+
+}

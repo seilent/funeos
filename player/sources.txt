@@ -201,6 +201,8 @@ lib svc/install.cpp net
 lib svc/tidal/keys.cpp net
 lib net/scrob.cpp net
 lib app/scrobsend.cpp net
+lib link/webauth.cpp net
+lib link/weblink.cpp net
 lib svc/spawn.cpp net|hosted|gl
 con_helper con/exec.cpp
 con_helper con/helper.cpp
@@ -311,6 +313,8 @@ tests tests/tidalvault_test.cpp net
 tests tests/tidaldl_test.cpp net
 tests tests/scrob_test.cpp net
 tests tests/scrobsend_test.cpp net
+tests tests/webauth_test.cpp net
+tests tests/weblogin_test.cpp net
 tests @tidal_src net
 tools tools/fwsig.cpp
 tools tools/gen.cpp

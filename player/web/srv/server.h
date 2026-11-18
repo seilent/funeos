@@ -1,0 +1,97 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <string>
+#include <sys/socket.h>
+#include <vector>
+
+#include "http.h"
+
+namespace fd::web {
+
+constexpr size_t kBufMax = 65536;
+constexpr size_t kRxMax = 8192;
+constexpr int kConnMax = 8;
+constexpr int kConnPerIp = 2;
+constexpr int kSockBuf = 65536;
+constexpr int64_t kIdleMs = 30000;
+constexpr int64_t kLingerMs = 1000;
+constexpr int64_t kAcceptPauseMs = 100;
+
+struct Limits {
+    int64_t idle_ms = kIdleMs, linger_ms = kLingerMs;
+    int (*sockopt)(int, int, int, const void*, socklen_t) = ::setsockopt;
+};
+
+class Server {
+public:
+    Server(int listen, int ctl, int root, std::vector<File> files, Limits lim = {});
+    ~Server();
+    Server(const Server&) = delete;
+    Server& operator=(const Server&) = delete;
+
+    bool ok() const { return ok_; }
+    bool step(int timeout_ms);
+    int run();
+    int conns() const;
+    size_t held() const;
+
+private:
+    enum class State : uint8_t { Http, Open, Ws, Closing };
+
+    struct Conn {
+        uint64_t id = 0;
+        int fd = -1, link = -1, file = -1;
+        uint32_t ip = 0, fd_mask = 0, link_mask = 0;
+        State state = State::Http;
+        std::string rx, tx, up, accept;
+        WsReader ws;
+        uint64_t file_off = 0, file_left = 0;
+        int64_t last = 0, since = 0;
+        bool close = false, eof = false, shut = false, link_armed = false, dead = false;
+    };
+
+    Conn* find(uint64_t id);
+    int wait_ms(int timeout_ms) const;
+    void fault(const std::string& what);
+    void accept_all();
+    void listen_on(bool on);
+    void admit(int s, uint32_t ip);
+    bool evict(uint32_t ip, bool same_ip);
+    void ctl_read();
+    void on_tcp(Conn& c, uint32_t ev);
+    void on_link(Conn& c, uint32_t ev);
+    void drive(Conn& c);
+    bool next_request(Conn& c);
+    void serve(Conn& c, const Request& r);
+    void upgrade(Conn& c, const Request& r);
+    void respond(Conn& c, int code, bool close, const char* extra = "");
+    void frame(Conn& c, uint8_t op, const void* p, size_t n);
+    void pump(Conn& c);
+    size_t flush_up(Conn& c);
+    void read_tcp(Conn& c);
+    void read_link(Conn& c);
+    void write_tcp(Conn& c);
+    void ws_close(Conn& c, uint16_t code);
+    void closing(Conn& c);
+    void kill(Conn& c);
+    void arm(Conn& c);
+    void expire();
+
+    int listen_, ctl_, root_, ep_ = -1;
+    std::vector<File> files_;
+    std::vector<bool> warned_;
+    Limits lim_;
+    std::string host_, host_port_, origin_;
+    std::vector<std::unique_ptr<Conn>> conns_;
+    std::deque<uint64_t> opens_;
+    std::vector<uint8_t> scratch_;
+    uint64_t next_ = 1;
+    int64_t now_ = 0, accept_at_ = 0;
+    int code_ = 0, accept_err_ = 0, buf_err_ = 0;
+    bool ok_ = false, stop_ = false, accept_off_ = false;
+};
+
+}

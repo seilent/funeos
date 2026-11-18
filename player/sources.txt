@@ -207,6 +207,9 @@ lib link/weblink.cpp net
 lib svc/spawn.cpp net|hosted|gl
 con_helper con/exec.cpp
 con_helper con/helper.cpp
+web_srv web/srv/http.cpp
+web_srv web/srv/server.cpp
+web_srv web/srv/main.cpp
 tests tests/test.cpp
 tests tests/bt_test.cpp
 tests tests/lib_test.cpp
@@ -317,6 +320,8 @@ tests tests/scrobsend_test.cpp net
 tests tests/webauth_test.cpp net
 tests tests/weblogin_test.cpp net
 tests tests/webgate_test.cpp net
+tests tests/webd_test.cpp net
+tests tests/webd_fuzz.cpp net
 tests @tidal_src net
 tools tools/fwsig.cpp
 tools tools/gen.cpp

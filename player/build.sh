@@ -196,6 +196,10 @@ uni_rev=ddc6b66926bfac6036144ca9902992a0d6d50af9
 uni_url=https://raw.githubusercontent.com/unicode-org/icu/$uni_rev/LICENSE
 uni_sha=e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d
 mbt_dir=$cache/src/mbedtls-$mbt_ver
+qjs_ver=2026-06-04
+qjs_url=https://bellard.org/quickjs/quickjs-$qjs_ver.tar.xz
+qjs_sha=b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a
+qjs_dir=$cache/src/quickjs-$qjs_ver
 pixman_ver=0.46.4
 pixman_url=https://cairographics.org/releases/pixman-${pixman_ver}.tar.gz
 pixman_sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
@@ -582,7 +586,7 @@ for sr in "${srcrows[@]}"; do
     [[ $sf != @* ]] || srcrefs[${sf#@}]=1
 done
 for ss in "${!srcnames[@]}"; do
-    case $ss in lib | con_helper | tests | tools | svc_link | svc.* | rec_lib | rec_tests | rec_deny | rescue_src | rescue_lib) ;;
+    case $ss in lib | con_helper | web_srv | tests | tools | svc_link | svc.* | rec_lib | rec_tests | rec_deny | rescue_src | rescue_lib) ;;
         *) [[ -n ${srcrefs[$ss]:-} ]] ||
             { echo "build.sh: player/sources.txt set $ss is read by no build step and no @$ss" >&2; exit 1; } ;;
     esac
@@ -637,6 +641,11 @@ src_set lib
 lib=("${took[@]}")
 src_set con_helper
 con_helper=("${took[@]}")
+web_srv=()
+if ((net)); then
+    src_set web_srv
+    web_srv=("${took[@]}")
+fi
 src_set tests
 tests=("${took[@]}")
 src_set tools
@@ -918,7 +927,7 @@ compile() {
     local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")
     tobj+=("${sobj1[@]}" "$dir/obj/sig1_tests_sig_test.cpp.o" "${mobj1[@]}")
-    for s in "${lib[@]}" "${con_helper[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}" "${rescue_src[@]}"; do
+    for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}" "${rescue_src[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
@@ -936,22 +945,26 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
-        [[ $s == svc/tidal/* || $s == tests/tidal*_test.cpp || $s == link/webauth.cpp || $s == tests/web*_test.cpp ]] &&
-            extra=("${mflags[@]}")
+        [[ $s == svc/tidal/* || $s == tests/tidal*_test.cpp || $s == link/webauth.cpp || $s == tests/web*_test.cpp ||
+            $s == web/srv/http.cpp ]] && extra=("${mflags[@]}")
         [[ $s == svc/tidal/main.cpp && $dir == "$host" ]] && extra+=(-DFD_TIDAL_BASE)
         [[ $s == svc/tidal/embedded.cpp ]] && extra+=(-I"$out/tests/tidal/fake")
         [[ $s == tests/tidal_test.cpp ]] && extra+=(-I"$out/tests/tidal")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp ]] ||
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/* ]] ||
             [[ " ${rescue_src[*]} " == *" $s "* ]] || objs+=("$o")
     done
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
     ((con)) && [[ $dir == "$host" ]] &&
         pool object "$dir/obj/con_main_ts.cpp.o" "$cxx" "${flags[@]}" -DFD_CON -DFUNEOS_CON_TEST_SERVE "$@" -c "$here/con/main.cpp"
     drain
-    local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
+    local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj web_objs=() web_tobjs=()
+    for s in "${web_srv[@]}"; do
+        web_objs+=("$ob/${s//\//_}.o")
+        [[ $s == */main.cpp ]] || web_tobjs+=("$ob/${s//\//_}.o")
+    done
     local gobj=("$ob/tools_generic.cpp.o")
     for s in "${generic[@]}"; do
         [[ $s == gfx/stb.cpp || ($s == *.cpp && " ${lib[*]} " == *" $s "*) ]] && gobj+=("$ob/${s//\//_}.o")
@@ -972,8 +985,8 @@ compile() {
         [[ $s == app/rescue_main.cpp ]] || robj+=("$ob/${s//\//_}.o")
     done
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${xobj[@]}" "${dtest[@]}" \
-        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "$ob/gfx_fblogo.cpp.o" "${robj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" \
-        "${wtest[@]}" "${twrap[@]}"
+        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "${web_tobjs[@]}" "$ob/gfx_fblogo.cpp.o" "${robj[@]}" "${aobjs[@]}" \
+        "${atest[@]}" "${ld[@]}" "${wtest[@]}" "${twrap[@]}"
     if [[ $board == v1 || $board == r1 ]]; then
         for s in "${rescue_lib[@]}"; do
             rlib+=("$ob/${s//\//_}.o")
@@ -1065,6 +1078,8 @@ compile() {
         local xarch=()
         [[ $dir == "$host" ]] || xarch=("${tc_cpu[@]}")
         pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
+        pool binary "$dir/funeos-web" "$cxx" "$@" "${web_objs[@]}" "$ob"/{core_clock,lib_util}.cpp.o "${mobj0[@]}" \
+            -Wl,--gc-sections
         pool binary "$dir/funeos-canvastest" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/svc/canvastest/canvastest.c"
     fi
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp,xform}.cpp.o \
@@ -1124,6 +1139,7 @@ plain_helpers() {
 build_host() {
     audio "$htarget"
     dbus_for "$bt_out/host"
+    [[ $board == v1 ]] && ((lsmode == 0)) && qjs_build
     if [[ $htarget != host ]] && ((${#helpers[@]})) && ((lsmode == 0)); then
         plain_helpers
     fi
@@ -1375,14 +1391,37 @@ build_dev() {
         [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
         ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
-            "$d/funeos-tidal" "$d/funeos-canvastest"
+            "$d/funeos-tidal" "$d/funeos-canvastest" "$d/funeos-web"
         local outs
         mapfile -t outs < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
         repro_check "$repo" "$cache" "$out" "$bt_out" -- "${outs[@]}"
         echo "build.sh: $d/funeos $(stat -c %s "$d/funeos") bytes"
     fi
     ((net)) && svc_out
+    ((net)) && web_out
     return 0
+}
+
+web_out() {
+    ((lsmode == 0)) || return 0
+    rm -rf "${out:?}/web"
+    mkdir -p "$out/web"
+    : > "$out/web/manifest"
+    echo "build.sh: $out/web, empty manifest"
+}
+
+qjs_build() {
+    [[ -x $qjs_dir/qjs ]] && return 0
+    local t
+    mkdir -p "$cache/src"
+    fetch "$qjs_url" "$cache/quickjs-$qjs_ver.tar.xz" "$qjs_sha"
+    t=$(mktemp -d "$qjs_dir.part.XXXXXX")
+    tar -C "$t" --strip-components=1 -xJf "$cache/quickjs-$qjs_ver.tar.xz"
+    make -C "$t" -j"$jobs" qjs > "$t/make.log" 2>&1 ||
+        { tail -n 20 "$t/make.log" >&2; rm -rf "${t:?}"; echo "build.sh: qjs $qjs_ver failed to build" >&2; exit 1; }
+    mv -T "$t" "$qjs_dir" 2> /dev/null || rm -rf "${t:?}"
+    [[ -x $qjs_dir/qjs ]] || { echo "build.sh: no $qjs_dir/qjs after the qjs $qjs_ver build" >&2; exit 1; }
+    echo "build.sh: $qjs_dir/qjs"
 }
 
 svc_out() {

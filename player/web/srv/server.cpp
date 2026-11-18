@@ -1,0 +1,743 @@
+#include "server.h"
+
+#include <algorithm>
+#include <arpa/inet.h>
+#include <cerrno>
+#include <climits>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/epoll.h>
+#include <sys/sendfile.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../../core/clock.h"
+
+namespace fd::web {
+
+namespace {
+
+constexpr const char kSafe[] =
+    "Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+    "Referrer-Policy: no-referrer\r\n"
+    "X-Content-Type-Options: nosniff\r\n";
+
+const char* reason(int code)
+{
+    switch (code) {
+    case 200:
+        return "OK";
+    case 304:
+        return "Not Modified";
+    case 400:
+        return "Bad Request";
+    case 403:
+        return "Forbidden";
+    case 404:
+        return "Not Found";
+    case 405:
+        return "Method Not Allowed";
+    case 421:
+        return "Misdirected Request";
+    case 426:
+        return "Upgrade Required";
+    case 431:
+        return "Request Header Fields Too Large";
+    case 500:
+        return "Internal Server Error";
+    default:
+        return "Service Unavailable";
+    }
+}
+
+std::string ip_text(uint32_t ip)
+{
+    in_addr a {};
+    a.s_addr = ip;
+    char b[INET_ADDRSTRLEN] = {};
+    inet_ntop(AF_INET, &a, b, sizeof b);
+    return b;
+}
+
+bool nonblock(int fd)
+{
+    int f = fcntl(fd, F_GETFL);
+    return f >= 0 && fcntl(fd, F_SETFL, f | O_NONBLOCK) == 0;
+}
+
+bool again()
+{
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+}
+
+}
+
+Server::Server(int listen, int ctl, int root, std::vector<File> files, Limits lim)
+    : listen_(listen), ctl_(ctl), root_(root), files_(std::move(files)), warned_(files_.size()), lim_(lim),
+      scratch_(kBufMax)
+{
+    sockaddr_in a {};
+    socklen_t al = sizeof a;
+    if (getsockname(listen_, (sockaddr*)&a, &al) != 0 || a.sin_family != AF_INET || !a.sin_addr.s_addr) {
+        fprintf(stderr, "funeos-web: the listen socket is not bound to an IPv4 address\n");
+        return;
+    }
+    std::string ip = ip_text(a.sin_addr.s_addr);
+    unsigned port = ntohs(a.sin_port);
+    host_port_ = ip + ":" + std::to_string(port);
+    host_ = port == 80 ? ip : host_port_;
+    origin_ = "http://" + host_;
+    ep_ = epoll_create1(EPOLL_CLOEXEC);
+    epoll_event e {};
+    e.events = EPOLLIN;
+    e.data.u64 = 0;
+    bool on = ep_ >= 0 && nonblock(listen_) && epoll_ctl(ep_, EPOLL_CTL_ADD, listen_, &e) == 0;
+    e.data.u64 = 1;
+    if (!on || epoll_ctl(ep_, EPOLL_CTL_ADD, ctl_, &e) != 0) {
+        fprintf(stderr, "funeos-web: epoll: %s\n", strerror(errno));
+        return;
+    }
+    ok_ = true;
+}
+
+Server::~Server()
+{
+    for (auto& c : conns_)
+        kill(*c);
+    if (ep_ >= 0)
+        ::close(ep_);
+}
+
+bool Server::step(int timeout_ms)
+{
+    if (!ok_ || stop_)
+        return false;
+    now_ = clock_ms(CLOCK_MONOTONIC);
+    epoll_event ev[16];
+    int n = epoll_wait(ep_, ev, 16, wait_ms(timeout_ms));
+    if (n < 0 && errno != EINTR) {
+        fault(std::string("epoll_wait: ") + strerror(errno));
+        return false;
+    }
+    now_ = clock_ms(CLOCK_MONOTONIC);
+    for (int i = 0; i < n && !stop_; i++) {
+        uint64_t t = ev[i].data.u64;
+        if (t == 0) {
+            accept_all();
+        } else if (t == 1) {
+            ctl_read();
+        } else if (Conn* c = find(t >> 1)) {
+            if (t & 1)
+                on_link(*c, ev[i].events);
+            else
+                on_tcp(*c, ev[i].events);
+            if (!c->dead)
+                drive(*c);
+        }
+    }
+    expire();
+    conns_.erase(std::remove_if(conns_.begin(), conns_.end(), [](const std::unique_ptr<Conn>& c) { return c->dead; }),
+                 conns_.end());
+    return !stop_;
+}
+
+int Server::run()
+{
+    while (step(-1)) {
+    }
+    return code_;
+}
+
+int Server::conns() const
+{
+    int n = 0;
+    for (const auto& c : conns_)
+        n += !c->dead;
+    return n;
+}
+
+size_t Server::held() const
+{
+    size_t n = 0;
+    for (const auto& c : conns_)
+        if (!c->dead)
+            n += c->rx.size() + c->tx.size() + c->up.size();
+    return n;
+}
+
+Server::Conn* Server::find(uint64_t id)
+{
+    for (auto& c : conns_)
+        if (c->id == id && !c->dead)
+            return c.get();
+    return nullptr;
+}
+
+int Server::wait_ms(int timeout_ms) const
+{
+    int64_t t = timeout_ms < 0 ? INT64_MAX : timeout_ms;
+    for (const auto& p : conns_) {
+        const Conn& c = *p;
+        if (c.dead || c.state == State::Ws)
+            continue;
+        int64_t due = c.state == State::Closing ? c.since + lim_.linger_ms : c.last + lim_.idle_ms;
+        t = std::min(t, std::max<int64_t>(0, due - now_));
+    }
+    if (accept_off_)
+        t = std::min(t, std::max<int64_t>(0, accept_at_ - now_));
+    return t == INT64_MAX ? -1 : (int)std::min<int64_t>(t, INT_MAX);
+}
+
+void Server::fault(const std::string& what)
+{
+    fprintf(stderr, "funeos-web: %s\n", what.c_str());
+    code_ = 1;
+    stop_ = true;
+}
+
+void Server::accept_all()
+{
+    for (int i = 0; i < 16; i++) {
+        sockaddr_in a {};
+        socklen_t al = sizeof a;
+        int s = accept4(listen_, (sockaddr*)&a, &al, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        int e = errno;
+        if (s < 0 && (e == EINTR || e == ECONNABORTED))
+            continue;
+        if (s < 0 && again())
+            return;
+        if (s < 0 && (e == EBADF || e == EINVAL || e == ENOTSOCK)) {
+            fault(std::string("accept: ") + strerror(e));
+            return;
+        }
+        if (s < 0) {
+            if (e != accept_err_) {
+                accept_err_ = e;
+                fprintf(stderr, "funeos-web: accept: %s\n", strerror(e));
+            }
+            accept_at_ = now_ + kAcceptPauseMs;
+            listen_on(false);
+            return;
+        }
+        accept_err_ = 0;
+        if (a.sin_family != AF_INET) {
+            ::close(s);
+            continue;
+        }
+        admit(s, a.sin_addr.s_addr);
+    }
+}
+
+void Server::listen_on(bool on)
+{
+    epoll_event e {};
+    e.events = EPOLLIN;
+    e.data.u64 = 0;
+    if (epoll_ctl(ep_, on ? EPOLL_CTL_ADD : EPOLL_CTL_DEL, listen_, &e) != 0)
+        fault(std::string("epoll: ") + strerror(errno));
+    accept_off_ = !on;
+}
+
+void Server::admit(int s, uint32_t ip)
+{
+    int b = kSockBuf;
+    if (lim_.sockopt(s, SOL_SOCKET, SO_SNDBUF, &b, sizeof b) != 0 ||
+        lim_.sockopt(s, SOL_SOCKET, SO_RCVBUF, &b, sizeof b) != 0) {
+        if (errno != buf_err_) {
+            buf_err_ = errno;
+            fprintf(stderr, "funeos-web: socket buffers: %s\n", strerror(errno));
+        }
+        ::close(s);
+        return;
+    }
+    buf_err_ = 0;
+    int all = 0, same = 0;
+    for (const auto& c : conns_)
+        if (!c->dead) {
+            all++;
+            same += c->ip == ip;
+        }
+    if (same >= kConnPerIp) {
+        if (!evict(ip, true)) {
+            ::close(s);
+            return;
+        }
+        all--;
+    }
+    if (all >= kConnMax && !evict(ip, false)) {
+        ::close(s);
+        return;
+    }
+    auto c = std::make_unique<Conn>();
+    c->id = next_++;
+    c->fd = s;
+    c->ip = ip;
+    c->last = now_;
+    c->fd_mask = EPOLLIN;
+    epoll_event e {};
+    e.events = EPOLLIN;
+    e.data.u64 = c->id << 1;
+    if (epoll_ctl(ep_, EPOLL_CTL_ADD, s, &e) != 0) {
+        ::close(s);
+        return;
+    }
+    conns_.push_back(std::move(c));
+}
+
+bool Server::evict(uint32_t ip, bool same_ip)
+{
+    Conn* old = nullptr;
+    for (auto& c : conns_)
+        if (!c->dead && c->state != State::Ws && (!same_ip || c->ip == ip) && (!old || c->id < old->id))
+            old = c.get();
+    if (old)
+        kill(*old);
+    return old;
+}
+
+void Server::ctl_read()
+{
+    for (;;) {
+        char buf[64];
+        alignas(cmsghdr) char cb[CMSG_SPACE(sizeof(int) * 4)];
+        iovec iv {buf, sizeof buf};
+        msghdr m {};
+        m.msg_iov = &iv;
+        m.msg_iovlen = 1;
+        m.msg_control = cb;
+        m.msg_controllen = sizeof cb;
+        ssize_t n = recvmsg(ctl_, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && again())
+            return;
+        if (n < 0) {
+            fault(std::string("control socket: ") + strerror(errno));
+            return;
+        }
+        std::vector<int> fds;
+        for (cmsghdr* h = CMSG_FIRSTHDR(&m); h; h = CMSG_NXTHDR(&m, h))
+            if (h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS)
+                for (size_t i = 0; i < (h->cmsg_len - CMSG_LEN(0)) / sizeof(int); i++) {
+                    int f;
+                    memcpy(&f, CMSG_DATA(h) + i * sizeof(int), sizeof f);
+                    fds.push_back(f);
+                }
+        if (n == 0 && fds.empty()) {
+            stop_ = true;
+            return;
+        }
+        std::string msg(buf, (size_t)n);
+        bool link = msg == "ok" && fds.size() == 1, full = msg == "full" && fds.empty();
+        int type = 0;
+        socklen_t tl = sizeof type;
+        if (link && (getsockopt(fds[0], SOL_SOCKET, SO_TYPE, &type, &tl) != 0 || type != SOCK_STREAM ||
+                     !nonblock(fds[0])))
+            link = false;
+        if ((m.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || opens_.empty() || (!link && !full)) {
+            for (int f : fds)
+                ::close(f);
+            fault("a control message out of turn");
+            return;
+        }
+        Conn* c = find(opens_.front());
+        opens_.pop_front();
+        if (!c || c->state != State::Open) {
+            for (int f : fds)
+                ::close(f);
+            continue;
+        }
+        if (full) {
+            c->state = State::Http;
+            respond(*c, 503, true);
+        } else {
+            c->link = fds[0];
+            c->state = State::Ws;
+            c->tx += "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                     "Sec-WebSocket-Accept: " +
+                     c->accept + "\r\nSec-WebSocket-Protocol: " + kSubprotocol + "\r\n\r\n";
+        }
+        drive(*c);
+    }
+}
+
+void Server::on_tcp(Conn& c, uint32_t ev)
+{
+    if (ev & (EPOLLHUP | EPOLLERR))
+        kill(c);
+    else if (ev & EPOLLIN)
+        read_tcp(c);
+}
+
+void Server::on_link(Conn& c, uint32_t ev)
+{
+    if (c.state != State::Ws)
+        return;
+    if (ev & EPOLLOUT)
+        pump(c);
+    if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR))
+        read_link(c);
+}
+
+void Server::drive(Conn& c)
+{
+    while (!c.dead && !stop_) {
+        bool again = false;
+        if (c.state == State::Http && c.tx.empty() && c.file < 0) {
+            if (c.close)
+                closing(c);
+            else if (!(again = next_request(c)) && c.eof)
+                closing(c);
+        }
+        if (c.state == State::Ws)
+            pump(c);
+        if (c.dead || stop_)
+            return;
+        size_t tx = c.tx.size();
+        bool sending = c.file >= 0;
+        write_tcp(c);
+        if (c.tx.size() < tx || (sending && c.file < 0))
+            again = true;
+        if (!again)
+            break;
+    }
+    if (c.dead)
+        return;
+    if (c.state == State::Closing && c.tx.empty() && c.file < 0) {
+        if (c.eof) {
+            kill(c);
+            return;
+        }
+        if (!c.shut)
+            shutdown(c.fd, SHUT_WR);
+        c.shut = true;
+    }
+    arm(c);
+}
+
+bool Server::next_request(Conn& c)
+{
+    Request r;
+    size_t used = 0;
+    Head h = head_parse(c.rx.data(), c.rx.size(), r, used);
+    if (h == Head::More)
+        return false;
+    if (h == Head::Big) {
+        respond(c, 431, true);
+    } else if (h == Head::Bad) {
+        respond(c, 400, true);
+    } else {
+        c.rx.erase(0, used);
+        serve(c, r);
+    }
+    return true;
+}
+
+void Server::serve(Conn& c, const Request& r)
+{
+    bool head = r.method == "HEAD", close = !r.minor || has_token(r.connection, "close");
+    if ((r.method != "GET" && !head) || r.body) {
+        respond(c, 405, true, "Allow: GET, HEAD\r\n");
+        return;
+    }
+    if (r.host != host_ && r.host != host_port_) {
+        respond(c, 421, true);
+        return;
+    }
+    if (!r.upgrade.empty()) {
+        if (r.target != "/link" || !has_token(r.upgrade, "websocket"))
+            respond(c, 404, true);
+        else if (head || !r.minor || !has_token(r.connection, "upgrade"))
+            respond(c, 400, true);
+        else if (r.origin != origin_)
+            respond(c, 403, true);
+        else if (r.version != "13")
+            respond(c, 426, true, "Sec-WebSocket-Version: 13\r\n");
+        else if (!ws_key_ok(r.key) || !has_token(r.protocol, kSubprotocol))
+            respond(c, 400, true);
+        else
+            upgrade(c, r);
+        return;
+    }
+    size_t i = 0;
+    while (i < files_.size() && files_[i].name != r.target)
+        i++;
+    if (i == files_.size()) {
+        respond(c, 404, close);
+        return;
+    }
+    const File* f = &files_[i];
+    std::string tag = "ETag: \"" + f->etag + "\"\r\nCache-Control: no-cache\r\n" + kSafe;
+    if (close)
+        tag += "Connection: close\r\n";
+    c.close = close;
+    if (etag_match(r.match, f->etag)) {
+        c.tx += "HTTP/1.1 304 Not Modified\r\n" + tag + "\r\n";
+        return;
+    }
+    int fd = openat(root_, f->path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size != f->size) {
+        if (!warned_[i])
+            fprintf(stderr, "funeos-web: %s does not match web/manifest\n", f->path.c_str());
+        warned_[i] = true;
+        if (fd >= 0)
+            ::close(fd);
+        respond(c, 404, close);
+        return;
+    }
+    c.tx += "HTTP/1.1 200 OK\r\nContent-Type: " + f->type + "\r\nContent-Length: " + std::to_string(f->size) + "\r\n";
+    if (f->path.size() > 3 && !f->path.compare(f->path.size() - 3, 3, ".gz"))
+        c.tx += "Content-Encoding: gzip\r\n";
+    c.tx += tag + "\r\n";
+    if (head) {
+        ::close(fd);
+        return;
+    }
+    c.file = fd;
+    c.file_off = 0;
+    c.file_left = f->size;
+}
+
+void Server::upgrade(Conn& c, const Request& r)
+{
+    std::string accept = ws_accept(r.key);
+    if (accept.empty()) {
+        fprintf(stderr, "funeos-web: the WebSocket accept hash failed\n");
+        respond(c, 500, true);
+        return;
+    }
+    std::string msg = "open " + ip_text(c.ip);
+    ssize_t n = send(ctl_, msg.data(), msg.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (n == (ssize_t)msg.size()) {
+        c.accept = std::move(accept);
+        c.state = State::Open;
+        opens_.push_back(c.id);
+    } else if (n < 0 && (errno == EPIPE || errno == ECONNRESET)) {
+        stop_ = true;
+    } else if (n < 0 && !again()) {
+        fault(std::string("control socket: ") + strerror(errno));
+    } else {
+        respond(c, 503, true);
+    }
+}
+
+void Server::respond(Conn& c, int code, bool close, const char* extra)
+{
+    c.tx += "HTTP/1.1 " + std::to_string(code) + " " + reason(code) + "\r\n" + kSafe + "Content-Length: 0\r\n" + extra;
+    if (close)
+        c.tx += "Connection: close\r\n";
+    c.tx += "\r\n";
+    c.close = c.close || close;
+}
+
+void Server::frame(Conn& c, uint8_t op, const void* p, size_t n)
+{
+    uint8_t h[10];
+    c.tx.append((const char*)h, ws_frame(h, op, n));
+    c.tx.append((const char*)p, n);
+}
+
+void Server::pump(Conn& c)
+{
+    for (;;) {
+        size_t sent = flush_up(c), used = 0;
+        if (c.state != State::Ws)
+            return;
+        if (c.tx.size() < kBufMax) {
+            WsIn in;
+            used = c.ws.feed((const uint8_t*)c.rx.data(), c.rx.size(), kBufMax - c.up.size(), in);
+            c.rx.erase(0, used);
+            c.up += in.data;
+            for (const std::string& p : in.pings)
+                frame(c, kWsPong, p.data(), p.size());
+            if (in.fail || in.closed) {
+                ws_close(c, in.fail ? in.fail : 1000);
+                return;
+            }
+        }
+        if (!used && !sent)
+            return;
+    }
+}
+
+size_t Server::flush_up(Conn& c)
+{
+    size_t sent = 0;
+    while (!c.up.empty()) {
+        ssize_t n = send(c.link, c.up.data(), c.up.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (n > 0) {
+            c.up.erase(0, (size_t)n);
+            sent += (size_t)n;
+        } else if (n < 0 && again()) {
+            break;
+        } else if (!(n < 0 && errno == EINTR)) {
+            ws_close(c, 1000);
+            break;
+        }
+    }
+    return sent;
+}
+
+void Server::read_tcp(Conn& c)
+{
+    for (;;) {
+        bool discard = c.state == State::Closing;
+        if (!discard && (c.state == State::Open || c.rx.size() >= kRxMax))
+            return;
+        size_t want = discard ? scratch_.size() : kRxMax - c.rx.size();
+        ssize_t n = recv(c.fd, scratch_.data(), want, MSG_DONTWAIT);
+        if (n > 0) {
+            if (!discard)
+                c.rx.append((const char*)scratch_.data(), (size_t)n);
+            c.last = now_;
+        } else if (n < 0 && again()) {
+            return;
+        } else if (n == 0 && c.state == State::Http) {
+            c.eof = true;
+            return;
+        } else if (!(n < 0 && errno == EINTR)) {
+            kill(c);
+            return;
+        }
+    }
+}
+
+void Server::read_link(Conn& c)
+{
+    while (c.state == State::Ws && c.tx.size() < kBufMax) {
+        size_t want = std::min<size_t>(kBufMax - c.tx.size(), 0xffff);
+        ssize_t n = recv(c.link, scratch_.data(), want, MSG_DONTWAIT);
+        if (n > 0)
+            frame(c, kWsBinary, scratch_.data(), (size_t)n);
+        else if (n < 0 && again())
+            return;
+        else if (!(n < 0 && errno == EINTR))
+            ws_close(c, 1000);
+    }
+}
+
+void Server::write_tcp(Conn& c)
+{
+    while (!c.tx.empty()) {
+        ssize_t n = send(c.fd, c.tx.data(), c.tx.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (n > 0) {
+            c.tx.erase(0, (size_t)n);
+            c.last = now_;
+        } else if (n < 0 && again()) {
+            return;
+        } else if (!(n < 0 && errno == EINTR)) {
+            kill(c);
+            return;
+        }
+    }
+    while (c.file >= 0) {
+        if (!c.file_left) {
+            ::close(c.file);
+            c.file = -1;
+            return;
+        }
+        off_t o = (off_t)c.file_off;
+        ssize_t n = sendfile(c.fd, c.file, &o, (size_t)std::min<uint64_t>(c.file_left, kBufMax));
+        if (n > 0) {
+            c.file_off += (uint64_t)n;
+            c.file_left -= (uint64_t)n;
+            c.last = now_;
+        } else if (n < 0 && again()) {
+            return;
+        } else if (!(n < 0 && errno == EINTR)) {
+            kill(c);
+            return;
+        }
+    }
+}
+
+void Server::ws_close(Conn& c, uint16_t code)
+{
+    if (c.link >= 0)
+        ::close(c.link);
+    c.link = -1;
+    c.link_armed = false;
+    c.up.clear();
+    uint8_t p[2] = {(uint8_t)(code >> 8), (uint8_t)code};
+    frame(c, kWsClose, p, sizeof p);
+    closing(c);
+}
+
+void Server::closing(Conn& c)
+{
+    c.state = State::Closing;
+    c.since = now_;
+    c.rx.clear();
+}
+
+void Server::kill(Conn& c)
+{
+    for (int* f : {&c.fd, &c.link, &c.file})
+        if (*f >= 0) {
+            ::close(*f);
+            *f = -1;
+        }
+    c.dead = true;
+}
+
+void Server::arm(Conn& c)
+{
+    uint32_t m = 0;
+    if (!c.eof && (c.state == State::Closing ||
+                   ((c.state == State::Http || c.state == State::Ws) && c.rx.size() < kRxMax)))
+        m |= EPOLLIN;
+    if (!c.tx.empty() || c.file >= 0)
+        m |= EPOLLOUT;
+    epoll_event e {};
+    if (m != c.fd_mask) {
+        e.events = m;
+        e.data.u64 = c.id << 1;
+        if (epoll_ctl(ep_, EPOLL_CTL_MOD, c.fd, &e) != 0) {
+            kill(c);
+            return;
+        }
+        c.fd_mask = m;
+    }
+    if (c.link < 0)
+        return;
+    uint32_t l = 0;
+    if (c.tx.size() < kBufMax)
+        l |= EPOLLIN;
+    if (!c.up.empty())
+        l |= EPOLLOUT;
+    e.events = l;
+    e.data.u64 = c.id << 1 | 1;
+    int rc = 0;
+    if (!l && c.link_armed)
+        rc = epoll_ctl(ep_, EPOLL_CTL_DEL, c.link, &e);
+    else if (l && !c.link_armed)
+        rc = epoll_ctl(ep_, EPOLL_CTL_ADD, c.link, &e);
+    else if (l && l != c.link_mask)
+        rc = epoll_ctl(ep_, EPOLL_CTL_MOD, c.link, &e);
+    if (rc != 0) {
+        kill(c);
+        return;
+    }
+    c.link_armed = l;
+    c.link_mask = l;
+}
+
+void Server::expire()
+{
+    if (accept_off_ && now_ >= accept_at_)
+        listen_on(true);
+    for (auto& p : conns_) {
+        Conn& c = *p;
+        if (c.dead || c.state == State::Ws)
+            continue;
+        if (c.state == State::Closing ? now_ - c.since >= lim_.linger_ms : now_ - c.last >= lim_.idle_ms)
+            kill(c);
+    }
+}
+
+}

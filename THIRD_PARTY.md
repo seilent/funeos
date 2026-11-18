@@ -242,6 +242,14 @@ Naver NanumGothic, NanumMyeongjo, Naver NanumMyeongjo, NanumBrush, Naver NanumBr
 NanumGothicEco, NanumGothicEco, Naver NanumMyeongjoEco, NanumMyeongjoEco, Naver NanumGothicLight, NanumGothicLight,
 NanumBarunGothic, Naver NanumBarunGothic.
 
+## Test Tools (build host only)
+
+`player/build.sh` builds these on the build host for the host tests and checks their sources by sha256.
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| QuickJS (`qjs`, runs the web UI script tests) | 2026-06-04 | MIT | https://bellard.org/quickjs/ | not attached (test tool, ships nowhere) |
+
 ## Copyright Notices
 
 - ALAC: Copyright (c) 2011 Apple Inc. All rights reserved.
@@ -281,6 +289,7 @@ NanumBarunGothic, Naver NanumBarunGothic.
 - Expat: Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025 Expat
   maintainers.
 - ncurses: Copyright 2018-2024,2025 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc.
+- QuickJS: Copyright (c) 2017-2021 Fabrice Bellard, Copyright (c) 2017-2021 Charlie Gordon.
 
 License texts in `/usr/share/doc/funeos/licenses/`:
 

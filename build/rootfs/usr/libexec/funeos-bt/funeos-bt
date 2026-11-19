@@ -16,11 +16,10 @@ off=${FUNEOS_BT_OFF:-0.5}
 wait=${FUNEOS_BT_WAIT:-20}
 own=0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
-[ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
 case $board in
     v1 | r1) fam=x1600 ;;
     a105) fam=a105 ;;
-    *) board=ap80; fam=ap80 ;;
+    *) fam= ;;
 esac
 dname="fune $board"
 for f in "$r"/sys/class/rfkill/rfkill*/type; do
@@ -409,6 +408,10 @@ cmd_role() {
 
 mkdir -p "$t"
 rotate "$log"
+if [ -z "$fam" ]; then
+    if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
+    exit 1
+fi
 case ${1:-} in
     init) cmd_init ;;
     stop) cmd_stop ;;

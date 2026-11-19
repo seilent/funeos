@@ -18,7 +18,6 @@ k=$r/sys/kernel/config/usb_gadget/adb_demo
 sd=$r/usr/data/mnt/sd_0
 pm=$r/dev/pmsg0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
-[ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
 bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
 chost=
@@ -31,9 +30,9 @@ case $board in
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
-    *) board=ap80; fam=ap80 ;;
+    *) fam=none ;;
 esac
-dname="fune $board"
+dname="fune ${board:-noboard}"
 amode=normal
 if [ $fam = a105 ]; then
     amode=
@@ -1736,16 +1735,21 @@ rescue_ok() {
         [ "$(find "$rbin" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$rbin" ]
 }
 
-rkey() {
-    local f=$r/tmp/funeos-rescue.key i=0 w=30 x= y
-    [ $fam = x1600 ] || return 0
+rdone() {
+    local i=0 w=30
     [ -e "$r/etc/funeos/rescue.logo" ] && w=150
+    while [ ! -e "$r/tmp/funeos-rescue.done" ] && [ $i -lt $w ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    [ -e "$r/tmp/funeos-rescue.done" ] || say "rescue key not read after $((w / 10)) s"
+}
+
+rkey() {
+    local f=$r/tmp/funeos-rescue.key x= y
+    [ $fam = x1600 ] || return 0
     if [ "$1" = 1 ] && rescue_ok && [ -f "$r/etc/init.d/S12z_funeos_rescue" ]; then
-        while [ ! -e "$r/tmp/funeos-rescue.done" ] && [ $i -lt $w ]; do
-            sleep 0.1
-            i=$((i + 1))
-        done
-        [ -e "$r/tmp/funeos-rescue.done" ] || say "rescue key not read after $((w / 10)) s"
+        rdone
     fi
     [ -e "$f" ] || [ -L "$f" ] || return 0
     if [ "$1" = 1 ] && rescue_ok && [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$f" ]; then
@@ -2189,7 +2193,7 @@ launch() {
     [ -e "$t/funeos.booted" ] || b1=1
     if [ -x "$r/usr/bin/adbon" ]; then
         read -r u 2>/dev/null < "$k/UDC"
-        if [ -z "$u" ] && [ $fam = x1600 ]; then
+        if [ -z "$u" ] && { [ $fam = x1600 ] || [ $fam = none ]; }; then
             "$r/sbin/ifconfig" lo 127.0.0.1 up < /dev/null > /dev/null 2>&1
             rec lo end $?
         fi
@@ -2211,6 +2215,17 @@ launch() {
     fi
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
     if true >> "$log"; then chmod 600 "$log" 2> /dev/null; else nolog; fi
+    if [ $fam = none ]; then
+        why="board file says '$board'"
+        [ -e "$r/etc/funeos/board" ] || why="no board file"
+        tell "$why, not started"
+        [ $b1 = 1 ] && [ -x "$rbin" ] && [ -f "$r/etc/init.d/S12z_funeos_rescue" ] && rdone
+        echo $blv 2> /dev/null > "$bl"
+        [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+            "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$why" \
+                < /dev/null >> "$log" 2>&1
+        exit 1
+    fi
     lock_take || exit 0
     wd_open
     rkey $b1

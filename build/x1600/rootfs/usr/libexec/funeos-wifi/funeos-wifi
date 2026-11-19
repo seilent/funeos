@@ -21,13 +21,8 @@ lock=$run/lock
 own=0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 case $board in
-    v1 | r1 | a105) ;;
-    *) board=v1 ;;
-esac
-case $board in
-    r1) hname=fune-r1 ;;
-    a105) hname=fune-a105 ;;
-    *) hname=fune-v1 ;;
+    v1 | r1 | a105) hname=fune-$board ;;
+    *) hname= ;;
 esac
 wl=30b40000.mmc
 wlhost=$r/sys/devices/platform/$wl
@@ -374,6 +369,10 @@ cmd_status() {
 
 mkdir -p "$run"
 rotate "$log"
+if [ -z "$hname" ]; then
+    if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
+    exit 1
+fi
 case ${1:-} in
     up) cmd_up ;;
     down) cmd_down ;;

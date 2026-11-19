@@ -1004,7 +1004,16 @@ case $v in
         journal
         exit $?
         ;;
-    backup | logs | restore | takeold | reset | factory | usbdebug | set) ;;
+    takeold | reset | usbdebug) ;;
+    backup | logs | restore | factory | set)
+        case $board in
+            v1 | r1 | a105) ;;
+            *)
+                if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
+                exit 1
+                ;;
+        esac
+        ;;
     *) usage ;;
 esac
 trap on_exit EXIT

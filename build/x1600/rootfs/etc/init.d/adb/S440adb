@@ -4,12 +4,12 @@ r=${FUNEOS_ROOT:-}
 c=$r/sys/kernel/config
 g=$c/usb_gadget/adb_demo
 ffs=$r/dev/usb-ffs
+board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 
 serial() {
-    local b id
-    b=$(cat "$r/etc/funeos/board" 2>/dev/null)
+    local id
     id=$(sed -n 's/^CHIP_ID: *\([0-9a-f]\{4\}\)[0-9a-f]*$/\1/p' "$r/proc/jz/efuse/efuse_chip_id" 2>/dev/null)
-    echo "fune_${b:-dev}_${id:-dev}"
+    echo "fune_${board:-noboard}_${id:-dev}"
 }
 
 running() { [ -n "$(pidof adbserver.sh adbd)" ]; }
@@ -60,10 +60,7 @@ gadget() {
     echo 0x100 > "$g/bcdDevice"
     mkdir -p "$g/strings/0x409"
     echo fune > "$g/strings/0x409/manufacturer"
-    case $(cat "$r/etc/funeos/board" 2>/dev/null) in
-        r1) echo "fune r1" ;;
-        *) echo "fune v1" ;;
-    esac > "$g/strings/0x409/product"
+    echo "fune ${board:-noboard}" > "$g/strings/0x409/product"
     echo -n "$(serial)" > "$g/strings/0x409/serialnumber"
     mkdir -p "$g/configs/c.1/strings/0x409"
     echo 120 > "$g/configs/c.1/MaxPower"

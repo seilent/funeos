@@ -64,7 +64,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::UsbMode: return "mode when a USB cable plugs in";
     case K::UsbDebug: return "adb shell over the USB cable";
     case K::Companion: return "keeps Bluetooth on for funeCOMP";
-    case K::Scrobble: return "logs plays to the phone or card";
+    case K::Scrobble: return "sends plays to scrobble services";
 #ifdef FD_BOARD_A105
     case K::RestoreAndroid: return "erases funeOS data, boots stock next";
 #endif
@@ -1026,7 +1026,6 @@ std::vector<int> SettingsPage::codes(Key k) const
             return {(int)OutputPriority::Headphones, (int)OutputPriority::Bluetooth};
         n = 3;
         break;
-    case Key::Scrobble:
     case Key::Replaygain:
     case Key::Resume:
     case Key::Saver:
@@ -1050,6 +1049,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Size:
     case Key::Companion:
     case Key::Streaming:
+    case Key::Scrobble:
     case Key::UsbFeedback:
     case Key::DsdOutput:
     case Key::StatusVolume:

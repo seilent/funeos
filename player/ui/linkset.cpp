@@ -254,6 +254,10 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         bool ok = eq != std::string::npos && (more || (r && r->d.settable() && (!web || r->d.web)));
         if (ok && !more) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
+            if (import && k == "scrobble" && v != "off") {
+                v = "on";
+                line = k + "=" + v;
+            }
             if (r->d.kind == kind::choice || r->d.kind == kind::toggle)
                 ok = std::find(r->d.values.begin(), r->d.values.end(), v) != r->d.values.end();
             else

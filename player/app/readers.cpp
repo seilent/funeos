@@ -1,8 +1,6 @@
 #include "readers.h"
 
-#include <algorithm>
 #include <cstdio>
-#include <strings.h>
 #include <unistd.h>
 
 #include "../audio/src/engine.h"
@@ -10,7 +8,6 @@
 #include "../core/log.h"
 #include "../core/markers.h"
 #include "../lib/art.h"
-#include "../lib/cardlog.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -267,11 +264,6 @@ void Readers::card_error() { art->set_card_id(""); }
 void Readers::mtp_paths(const std::vector<std::string>& paths, bool all)
 {
     mtp_events++;
-    std::string file = prefix + kScrobblerLog;
-    bool log = !all && std::any_of(paths.begin(), paths.end(),
-                                   [&file](const std::string& p) { return strcasecmp(p.c_str(), file.c_str()) == 0; });
-    mtp_card_edges += all || log;
-    mtp_card_logs += log;
     if (safe || stopped)
         return;
     if (all)

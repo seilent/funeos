@@ -327,7 +327,7 @@ RowDesc desc(K k, BtRole role)
         return d;
     }
     case K::Scrobble:
-        return words("scrobble", kind::choice, true, {"phone", "card", "off"}, {"PHONE", "CARD LOG", "OFF"});
+        return words("scrobble", kind::toggle, true, toggle, toggle_words);
     case K::About:
         return fixed("about", kind::info, {flag::readOnly});
     default:

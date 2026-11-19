@@ -450,7 +450,7 @@ public:
     PlayLog* link_play_log() const { return playlog_; }
     CardLog* link_card_log() const { return cardlog_; }
     bool link_card_key(std::string& key) const;
-    void link_card_read(bool first);
+    void link_card_read();
     void link_comp(const std::string& device, uint8_t comp);
     std::shared_ptr<const GenreList> genres(const std::shared_ptr<const Snapshot>& s) const { return genre_cache_.get(s); }
     LinkLib link_lib(bool genres = true) const;
@@ -1002,12 +1002,6 @@ public:
     }
     void set_play_log(PlayLog* l) { playlog_ = l; }
     void set_card_log(CardLog* l) { cardlog_ = l; }
-    void set_card_dev(std::function<uint64_t()> f, bool mount = !board::kHosted)
-    {
-        card_dev_ = std::move(f);
-        card_mount_ = mount;
-    }
-    void set_mtp_count(std::function<std::pair<uint32_t, uint32_t>()> f) { mtp_count_ = std::move(f); }
     void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
     bool clock_to(int64_t s, bool has_zone, int32_t zone);
     void set_favorites(Favorites* f);
@@ -3720,9 +3714,6 @@ private:
     std::string card_dir_, status_, lib_card_;
     bool gone_pop_ = false;
     std::function<uint32_t()> card_gen_;
-    std::function<uint64_t()> card_dev_;
-    bool card_mount_ = !board::kHosted;
-    std::function<std::pair<uint32_t, uint32_t>()> mtp_count_;
     std::function<MountSeq()> mount_seq_;
     int64_t first_draw_ = -1;
     bool framed_ = false, enter_owed_ = false;

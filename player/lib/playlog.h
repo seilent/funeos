@@ -35,9 +35,8 @@ struct PlayEntry {
     int64_t boot_open = -1;
     bool this_boot = false, placed = false;
     uint8_t place_flags = 0;
-    uint32_t place_len = 0, place_epoch = 0;
+    uint32_t place_len = 0;
     uint64_t place_off = 0, place_hash = 0;
-    int64_t queued_ms = -1;
     uint32_t stamp = 0;
     std::string service;
     uint64_t service_key = 0;

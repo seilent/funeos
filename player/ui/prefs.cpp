@@ -186,13 +186,13 @@ const char* priority_word(OutputPriority v)
 
 const char* scrobble_word(Scrobble v)
 {
-    static const char* const w[] = {"phone", "card", "off"};
+    static const char* const w[] = {"off", "on"};
     return w[(int)v];
 }
 
 const char* scrobble_shown(Scrobble v)
 {
-    static const char* const w[] = {"phone", "card log", "off"};
+    static const char* const w[] = {"off", "on"};
     return w[(int)v];
 }
 
@@ -427,7 +427,6 @@ std::string prefs_text(const Prefs& p)
     kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
     kv("companion", p.companion ? "on" : "off");
     kv("scrobble", scrobble_word(p.scrobble));
-    kv("scrobbleCard", "on");
     if (board::kHasWifi)
         kv("streaming", p.streaming ? "on" : "off");
     if (!p.bt_last_phone.empty())
@@ -524,7 +523,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     Prefs p;
     PrefsRead r;
     bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
-    bool prompt_default = false, has_seconds = false, scrobble_card = false;
+    bool prompt_default = false, has_seconds = false;
     int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0;
     size_t at = 0;
     while (at < text.size()) {
@@ -594,11 +593,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             if (board::kHasWifi && (v == "on" || v == "off"))
                 p.streaming = v == "on";
         } else if (k == "scrobble") {
-            for (Scrobble x : {Scrobble::Phone, Scrobble::Card, Scrobble::Off})
-                if (v == scrobble_word(x))
-                    p.scrobble = x;
-        } else if (k == "scrobbleCard") {
-            scrobble_card = v == "on";
+            p.scrobble = v == scrobble_word(Scrobble::Off) ? Scrobble::Off : Scrobble::On;
         } else if (k == "lockKnob" || k == "inlineRemote") {
             if (v == "on" || v == "off")
                 (k == "lockKnob" ? p.lock_knob : p.remote) = v == "on";
@@ -781,8 +776,6 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     };
     if (!r.saver_mode && has_seconds)
         p.saver_mode = seconds_in > 0 ? SaverMode::On : SaverMode::Off;
-    if (p.scrobble == Scrobble::Phone && !scrobble_card)
-        p.scrobble = Scrobble::Card;
     if (!prompt_default && (p.usb_mode == UsbMode::Storage || p.usb_mode == UsbMode::Dock))
         p.usb_mode = UsbMode::Prompt;
     if (has_max)

@@ -290,7 +290,6 @@ public:
     SdThen releasing_then() const { return then_; }
     const char* card_dir() const { return dir_; }
     uint32_t mounts() const { return mounts_; }
-    uint64_t card_dev() const { return dev_; }
     const SdRun& run() const { return run_; }
     bool card_run() const { return run_.live; }
     void card_step(uint32_t id, CardStep s);
@@ -439,7 +438,6 @@ private:
     std::string ident_cid_;
     bool ident_on_ = false, ident_quiet_ = false, absent_ = false;
     uint32_t mounts_ = 0;
-    uint64_t dev_ = 0;
     pid_t fix_ = 0;
     bool fix_own_ = false, fix_card_ = false, fix_need_ = false, fix_adopted_ = false, pend_tried_ = false;
     bool fix_prog_ = false, fix_killed_ = false, fix_counted_ = false, ioend_pending_ = false;

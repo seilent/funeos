@@ -800,7 +800,7 @@ void ScrobSend::walk(int64_t now, const ScrobFacts& f)
         }
         if (f.mtp && e.placed)
             return false;
-        bool exposed = o_.log->exposed(e, o_.hosted);
+        bool exposed = o_.log->exposed(e);
         if (exposed && now - edge_at_ < kScrobExposedWaitS * 1000) {
             lift = std::min(lift, edge_at_ + kScrobExposedWaitS * 1000);
             return false;
@@ -852,7 +852,6 @@ bool ScrobSend::open_window(int64_t now, const ScrobFacts& f)
     win_.key = f.key;
     win_.log = o_.log->sub_id(f.key);
     win_.e = std::move(win_cand_);
-    win_.epoch = o_.log->epoch();
     for (const Entry& e : win_.e)
         win_.placed = win_.placed || e.placed;
     win_cand_.clear();
@@ -1439,7 +1438,7 @@ void ScrobSend::step(int64_t now, const ScrobFacts& f)
 {
     if (req_.id)
         return;
-    bool moved = f.key != win_.key || o_.log->epoch() != win_.epoch || (f.mtp && win_.placed);
+    bool moved = f.key != win_.key || (f.mtp && win_.placed);
     bool stop = quiet_ || f.defer || !usable(f.wall) || !f.timed || moved ||
                 (!win_.pass && (win_.bringup ? !bring_.on : !f.up));
     if (stop) {
@@ -1578,11 +1577,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     if (!f.up)
         up_since_ = -1;
     was_up_ = f.up;
-    if (o_.log && (o_.log->epoch() != epoch_ || o_.log->store().newest() != newest_ || f.mtp != mtp_ ||
-                   f.key != walked_key_)) {
-        if (o_.log->epoch() != epoch_ && epoch_)
-            edge_at_ = now;
-        epoch_ = o_.log->epoch();
+    if (o_.log && (o_.log->store().newest() != newest_ || f.mtp != mtp_ || f.key != walked_key_)) {
         newest_ = o_.log->store().newest();
         mtp_ = f.mtp;
         walked_key_ = f.key;

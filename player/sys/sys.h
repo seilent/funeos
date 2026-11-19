@@ -107,7 +107,6 @@ public:
     }
     void card_live(uint32_t id) { sd_.card_live(id); }
     uint32_t mounts() const { return sd_.mounts(); }
-    uint64_t card_dev() const { return sd_.card_dev(); }
     bool usb_configured() const { return usb_.configured(); }
     bool usb_offered() const { return usb_.offered(); }
     bool usb_dialog() const { return usb_.dialog(); }

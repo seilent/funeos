@@ -36,12 +36,12 @@ enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
 constexpr bool kUsbBtOutput = board::kUacFeedback && board::kBtCleared;
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
-enum class Scrobble : uint8_t { Phone, Card, Off };
+enum class Scrobble : uint8_t { Off, On };
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 bool usb_debug_default();
 void set_usb_debug_marker(const std::string& path);
 bool settings_trusted(const std::string& dir);
-constexpr const char* kRetiredKeys[] = {"autoNowPlaying"};
+constexpr const char* kRetiredKeys[] = {"autoNowPlaying", "scrobbleCard"};
 
 struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;
@@ -105,7 +105,7 @@ struct Prefs {
     bool companion = false;
     bool bt_audio = true;
     std::string companion_phone;
-    Scrobble scrobble = Scrobble::Card;
+    Scrobble scrobble = Scrobble::On;
     bool streaming = false;
     UiSize size = UiSize::Standard;
     bool lyrics_mode = false;

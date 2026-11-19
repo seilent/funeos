@@ -187,7 +187,7 @@ private:
     struct Win {
         bool open = false, bringup = false, pass = false, checked = false, checking = false, sending = false;
         bool own_ready = false, placed = false;
-        uint32_t gen = 0, epoch = 0, own_fails = 0;
+        uint32_t gen = 0, own_fails = 0;
         std::string key;
         uint64_t log = 0;
         std::vector<Entry> e;
@@ -270,7 +270,7 @@ private:
     Bring bring_;
     int64_t hour_s_ = 0, next_at_[kScrobSvcs] = {0, 0}, walk_at_ = 0, up_since_ = -1, head_at_ = -1,
             edge_at_ = -1, wall_ = 0, again_at_ = 0;
-    uint32_t head_seq_ = 0, epoch_ = 0, newest_ = 0, win_gen_ = 0;
+    uint32_t head_seq_ = 0, newest_ = 0, win_gen_ = 0;
     bool first_rise_ = true, dirty_ = true, reader_ = false, was_up_ = false, mtp_ = false, probe_sent_ = false;
     bool timed_ = false, stamp_owed_ = false, clamp_owed_ = false;
     std::shared_ptr<std::atomic<uint32_t>> own_failed_ = std::make_shared<std::atomic<uint32_t>>(0);

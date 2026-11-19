@@ -4822,17 +4822,19 @@ void App::track_play()
 void App::write_play(PlayEntry& e, int64_t boot, bool rx)
 {
     const char* from = rx ? "received " : "";
-    Scrobble to = prefs().scrobble;
-    uint8_t comp = cardlog_ ? cardlog_->comp() : 0;
-    if (to == Scrobble::Card && !e.live_seen && playlog_ && prefs().companion &&
-        (comp == 1 || (!comp && !prefs().companion_phone.empty())))
-        to = Scrobble::Phone;
-    PlayLog* log = to == Scrobble::Phone ? playlog_ : to == Scrobble::Card && cardlog_ ? &cardlog_->store() : nullptr;
-    if (!log) {
+    if (prefs().scrobble == Scrobble::Off) {
         log_info("funeos: %splay past the rule, scrobble off\n", from);
         return;
     }
-    if (to == Scrobble::Card && e.live_seen) {
+    uint8_t comp = cardlog_ ? cardlog_->comp() : 0;
+    bool card = e.live_seen || !playlog_ || !prefs().companion ||
+                !(comp == 1 || (!comp && !prefs().companion_phone.empty()));
+    PlayLog* log = !card ? playlog_ : cardlog_ ? &cardlog_->store() : nullptr;
+    if (!log) {
+        log_info("funeos: %splay past the rule, no play log attached\n", from);
+        return;
+    }
+    if (card && e.live_seen) {
         log_info("funeos: play past the rule seen live by the phone app, not queued for the card\n");
         return;
     }
@@ -4849,11 +4851,11 @@ void App::write_play(PlayEntry& e, int64_t boot, bool rx)
             e.start_local_s += e.zone_s;
         }
     }
-    if (to == Scrobble::Card)
+    if (card)
         e.card = base_of(card_dir_);
     uint32_t seq = log->append(e);
-    log_info("funeos: %s%s %u: %s, %u of %u ms%s%s\n", from, to == Scrobble::Card ? "scrobbler log" : "play log", seq,
-             e.title.c_str(), e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
+    log_info("funeos: %s%s %u: %s, %u of %u ms%s%s\n", from, card ? "card log" : "play log", seq, e.title.c_str(),
+             e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
 }
 
 void App::card_log_tick(int64_t now)
@@ -4866,19 +4868,12 @@ void App::card_log_tick(int64_t now)
         log_gen_ = card_gen_ ? card_gen_() : 0;
     }
     CardState st;
-    st.ready = card_mounted() && !storage_ && !(sys_ && (sys_->releasing() || sys_->card_changing())) &&
-               (!player_ || player_->card_ready()) && (!card_gen_ || lib_gen_ >= log_gen_);
+    bool ready = card_mounted() && !storage_ && !(sys_ && (sys_->releasing() || sys_->card_changing())) &&
+                 (!player_ || player_->card_ready()) && (!card_gen_ || lib_gen_ >= log_gen_);
     st.key = base_of(card_dir_);
-    if (st.ready)
+    if (ready)
         log_ready_mounts_ = log_mounts_;
     st.mounts = log_ready_mounts_;
-    st.keyed = (bool)card_gen_;
-    st.mount = card_mount_;
-    st.dev = card_dev_ ? card_dev_() : 0;
-    st.reader = link_ && link_->card_reader();
-    st.mtp = sys_ && sys_->usb_mtp_up();
-    if (mtp_count_)
-        std::tie(st.mtp_edges, st.mtp_logs) = mtp_count_();
     st.wall = wall_ ? wall_() : (int64_t)time(nullptr);
     st.timed = wall_year_ok(st.wall);
     st.phone = prefs().companion && !prefs().companion_phone.empty();
@@ -4891,12 +4886,10 @@ bool App::link_card_key(std::string& key) const
     return !card_gen_ || !key.empty();
 }
 
-void App::link_card_read(bool first)
+void App::link_card_read()
 {
     if (!cardlog_)
         return;
-    if (first && (board::kHosted || (sys_ && sys_->usb_mtp_up())))
-        cardlog_->expose();
     int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
     cardlog_->reader(wall, wall_year_ok(wall));
 }

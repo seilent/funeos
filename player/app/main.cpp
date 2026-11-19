@@ -5370,7 +5370,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({300, [&app](int t) { app.bt_model(shot_bt({"headphones"}, t), t); }});
         } else if (how == "scrobble") {
             Prefs pr = shot_prefs.get();
-            pr.scrobble = Scrobble::Card;
+            pr.scrobble = Scrobble::On;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Scrobble, t); }});
@@ -9879,8 +9879,7 @@ int main(int argc, char** argv)
     playlog.attach(&persist, dirs.data + "/" + kPlayLogFile);
     playlog.load();
     CardLog cardlog;
-    cardlog.attach(&persist, dirs.data + "/" + kCardLogFile, dirs.root,
-                   std::string("fune ") + board::kName + " " + FUNEOS_VERSION);
+    cardlog.attach(&persist, dirs.data + "/" + kCardLogFile);
     cardlog.load();
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
@@ -10255,11 +10254,7 @@ int main(int argc, char** argv)
     if (sys) {
         app.set_card_gen([&library] { return library.card_gen(); });
         app.set_mount_seq([&library] { return library.mount_seq(); });
-        app.set_card_dev([&sys] { return sys->card_dev(); });
     }
-    if constexpr (board::kHosted)
-        app.set_card_dev([&lib_watch] { return (uint64_t)lib_watch.root_dev(); });
-    app.set_mtp_count([&rd] { return std::make_pair(rd.mtp_card_edges, rd.mtp_card_logs); });
     app.set_persist(&persist);
     app.set_play_log(&playlog);
     app.set_card_log(&cardlog);

@@ -2753,12 +2753,12 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         fail_card(p, c, now);
         return;
     }
-    app_.link_card_read(!p.card_read);
+    app_.link_card_read();
     p.card_read = true;
     namespace t = proto::tag::PLAYLOG_GET_reply;
     const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
     uint64_t after = c.body.u("after"), count = c.body.has("count") ? c.body.u("count") : UINT64_MAX;
-    uint32_t newest = log->newest(key, true), held = log->held(key);
+    uint32_t newest = log->newest(key), held = log->held(key);
     uint64_t id = log->sub_id(key);
     LinkWriter w;
     w.u64(t::log, id);
@@ -2777,7 +2777,7 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         }
         LinkWriter r;
         link_play_entry_rec(e, r);
-        if (log->exposed(e, board::kHosted) || (scrob_ && scrob_->uncertain(id, e.seq)))
+        if (log->exposed(e) || (scrob_ && scrob_->uncertain(id, e.seq)))
             r.flag(proto::tag::PlayEntry::exposed, true);
         uint8_t to = wifi ? scrob_->sent_to(id, e.seq) : 0;
         if (to)

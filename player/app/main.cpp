@@ -11083,6 +11083,7 @@ int main(int argc, char** argv)
                 else if (c >= 0)
                     companion.open(c, kLinkDevDevice, false, nms);
             } else if (companion.owns(fd)) {
+                companion.ready(fd);
             } else if (sleep_run && fd == sleep_run->event_fd()) {
             } else if (bt_art && fd == bt_art->event_fd()) {
                 BtArtEvent ae;

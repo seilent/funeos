@@ -165,7 +165,7 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
     tick(*p, now);
 }
 
-void LinkServer::probe_lyrics()
+void LinkServer::probe_lyrics(int64_t now)
 {
     if (card_cause()) {
         lyr_held_ = true;
@@ -185,7 +185,7 @@ void LinkServer::probe_lyrics()
     std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
     if (!snap)
         return;
-    LinkSig s = app_.link_sig(0, card_cause());
+    LinkSig s = poll_sig(now);
     LrcJob j;
     j.kind = LrcJob::Probe;
     for (uint32_t slot = s.slot; slot < s.slots && slot < s.slot + kLinkLyricsAhead; slot++) {

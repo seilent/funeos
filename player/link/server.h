@@ -197,6 +197,7 @@ public:
     void replace(const std::string& device, int64_t now);
     void bye(uint8_t reason, int64_t now);
     bool owns(int fd) const;
+    void ready(int fd);
     void poll(int64_t now);
     int64_t next_at() const;
     bool connected() const;
@@ -232,6 +233,7 @@ private:
              token_said_pl = false;
         int64_t hello_at = -1;
         int fd = -1, events = -1;
+        bool ready = false;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::vector<uint8_t> svc_state, svc_state_key;
@@ -251,6 +253,12 @@ private:
         int64_t scan = -1, sample = 0, off = 0;
         LinkSig sig, s;
         LinkWriter w;
+    };
+    struct PollSig {
+        bool sig = false, rev = false, qp = false, scan = false;
+        LinkSig s;
+        uint32_t lib = 0, qrev = 0;
+        int64_t found = -1;
     };
     struct RowBuild {
         std::vector<LinkPivot> schema, legacy;
@@ -283,11 +291,15 @@ private:
     uint8_t card_abort(const Peer& p) const;
     void fail_card(Peer& p, const LinkCommand& c, int64_t now);
     LinkSig sig(int64_t now);
+    LinkSig poll_sig(int64_t now);
+    uint32_t poll_rev();
+    uint32_t poll_qp();
+    int64_t poll_scan();
     void image(Peer& p, LinkCommand& c, int64_t now);
     void image_done(PushDone& d, int64_t now);
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
     void lyrics_done(LrcDone& d, int64_t now);
-    void probe_lyrics();
+    void probe_lyrics(int64_t now);
     void lyr_get(Peer& p, LinkCommand& c, int64_t now);
     void lyr_get_done(LrcDone& d, int64_t now);
     void lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,
@@ -502,6 +514,7 @@ private:
     std::weak_ptr<const PlaylistSet> lists_;
     std::vector<int> gone_;
     std::vector<StateBody> bodies_;
+    PollSig once_;
     bool polling_ = false;
     int64_t next_at_ = -1, card_at_ = -1, woke_at_ = -1;
     RowBuild rows_[2];

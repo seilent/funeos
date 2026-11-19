@@ -84,7 +84,11 @@ public:
     uint32_t newest() const;
     uint32_t first() const;
     const std::deque<PlayEntry>& entries() const { return entries_; }
-    std::deque<PlayEntry>& edit() { return entries_; }
+    std::deque<PlayEntry>& edit()
+    {
+        edits_++;
+        return entries_;
+    }
     void changed() { want_rewrite(); }
     bool pending() const { return want_ || dirty_->load(); }
     PlayAck ack(uint64_t log, uint32_t up_to);
@@ -111,7 +115,10 @@ private:
     PlayLogIo io_;
     size_t cap_entries_ = kPlayLogEntries, cap_bytes_ = kPlayLogBytes;
     uint64_t id_ = 0;
-    uint32_t next_ = 1, gen_ = 0;
+    uint32_t next_ = 1, gen_ = 0, edits_ = 0;
+    mutable uint32_t served_d_ = 0, served_l_ = 0, served_edits_ = 0;
+    mutable size_t served_n_ = 0;
+    mutable bool served_ok_ = false;
     bool zone_known_ = false;
     int32_t zone_ = 0;
     std::vector<uint8_t> meta_;

@@ -78,6 +78,7 @@ public:
     LinkSession& operator=(const LinkSession&) = delete;
 
     int tick(int64_t now);
+    int64_t quiet_until(int64_t now) const;
     bool want_write() const { return !out_.empty(); }
     bool reading() const { return !read_held_; }
     size_t staged() const { return staged_; }

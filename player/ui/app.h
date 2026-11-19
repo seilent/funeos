@@ -429,6 +429,7 @@ public:
                        bool kinds, bool books) const;
     LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
+    uint32_t link_sigs() const { return link_sigs_; }
     std::shared_ptr<const Snapshot> link_library() const;
     LinkQpSig link_qp_sig() const;
     PlayLog* link_play_log() const { return playlog_; }
@@ -4630,6 +4631,7 @@ private:
         uint32_t schema_gen[2] = {0, 0}, schema_defs[2] = {0, 0};
     };
     mutable LinkMemo link_memo_;
+    mutable uint32_t link_sigs_ = 0;
     ArtService* bd_src_ = nullptr;
     std::shared_ptr<Image> qp_loan_, a1_frame_, copy_dst_;
     std::shared_ptr<const Image> cut_own_;

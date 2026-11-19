@@ -388,6 +388,15 @@ int LinkSession::tick(int64_t now)
     return (int)std::min<int64_t>(INT_MAX, std::max<int64_t>(0, t - now));
 }
 
+int64_t LinkSession::quiet_until(int64_t now) const
+{
+    if (!open() || busy_ || busy_since_ >= 0 || read_held_ || staged_ || !out_.empty() || !opens_.empty() ||
+        img_.active || ask_.type || !reads_.empty())
+        return -1;
+    int64_t iv = interval(now);
+    return std::min(std::max(last_rx_, last_ping_) + iv, std::max(last_rx_, anchor_) + proto::deadIntervals * iv);
+}
+
 void LinkSession::read(int64_t now)
 {
     if (closing_)

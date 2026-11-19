@@ -191,6 +191,7 @@ void PlayLog::new_log()
     id_ = random_id();
     next_ = 1;
     entries_.clear();
+    edits_++;
     disk_->size = -1;
     dirty_->store(true);
     durable_->store(0);
@@ -200,6 +201,7 @@ void PlayLog::new_log()
 void PlayLog::load()
 {
     entries_.clear();
+    edits_++;
     meta_.clear();
     zone_known_ = false;
     zone_ = 0;
@@ -252,6 +254,7 @@ void PlayLog::load()
         entries_.push_back(std::move(e));
         at += 8 + len;
     }
+    edits_++;
     load_side();
     next_ = std::max(next, low);
     durable_->store(next_ - 1);
@@ -361,6 +364,7 @@ void PlayLog::cap()
     while (entries_.size() > cap_entries_ + drop)
         drop++;
     entries_.erase(entries_.begin(), entries_.begin() + (long)std::min(drop, entries_.size()));
+    edits_++;
     bytes_ = header().size();
     for (const PlayEntry& e : entries_)
         bytes_ += play_record(e).size();
@@ -375,6 +379,7 @@ uint32_t PlayLog::append(PlayEntry e)
     std::vector<uint8_t> rec = play_record(e);
     bytes_ += rec.size();
     entries_.push_back(std::move(e));
+    edits_++;
     uint32_t seq = entries_.back().seq;
     std::vector<uint8_t> svc = entries_.back().service.empty() || path_.empty() ? std::vector<uint8_t>() : side();
     auto job = [rec = std::move(rec), svc = std::move(svc), seq, path = path_, name = name_, io = io_, disk = disk_,
@@ -506,19 +511,28 @@ void PlayLog::clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t 
         e.zone_s = has_zone ? z : 0;
         e.stamp = stamp;
     }
-    if (stamp)
+    if (stamp) {
+        edits_++;
         want_rewrite();
+    }
 }
 
 size_t PlayLog::served_count() const
 {
     uint32_t d = durable_->load(), l = landed_->load();
+    if (served_ok_ && d == served_d_ && l == served_l_ && edits_ == served_edits_)
+        return served_n_;
     size_t n = 0;
     for (const PlayEntry& x : entries_) {
         if (x.seq > d || (x.this_boot && (!x.timed || x.stamp > l)))
             break;
         n++;
     }
+    served_ok_ = true;
+    served_d_ = d;
+    served_l_ = l;
+    served_edits_ = edits_;
+    served_n_ = n;
     return n;
 }
 
@@ -547,6 +561,7 @@ PlayAck PlayLog::ack(uint64_t log, uint32_t up_to)
         return PlayAck::BadValue;
     while (!entries_.empty() && entries_.front().seq <= up_to)
         entries_.pop_front();
+    edits_++;
     want_rewrite();
     return PlayAck::Ok;
 }
@@ -559,6 +574,7 @@ void PlayLog::drop(const std::vector<uint32_t>& seqs)
                                       return std::find(seqs.begin(), seqs.end(), e.seq) != seqs.end();
                                   }),
                    entries_.end());
+    edits_++;
     if (entries_.size() != n)
         want_rewrite();
 }

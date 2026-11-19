@@ -154,6 +154,13 @@ void LinkServer::bye(uint8_t reason, int64_t now)
     poll(now);
 }
 
+void LinkServer::ready(int fd)
+{
+    for (auto& p : peers_)
+        if (p->fd == fd)
+            p->ready = true;
+}
+
 bool LinkServer::owns(int fd) const
 {
     if (phone_ && fd == phone_->fd())
@@ -267,6 +274,7 @@ void LinkServer::tick(Peer& p, int64_t now)
     if (timed)
         clock_gettime(CLOCK_MONOTONIC, &a);
     ticking_ = &p;
+    p.ready = false;
     int ms = p.s->tick(now);
     ticking_ = nullptr;
     if (timed) {
@@ -297,6 +305,51 @@ LinkSig LinkServer::sig(int64_t now)
         s.card_total = total_mib;
     }
     return s;
+}
+
+LinkSig LinkServer::poll_sig(int64_t now)
+{
+    if (!polling_)
+        return sig(now);
+    if (!once_.sig) {
+        once_.s = sig(now);
+        once_.sig = true;
+    }
+    return once_.s;
+}
+
+uint32_t LinkServer::poll_rev()
+{
+    if (!polling_)
+        return lib_rev();
+    if (!once_.rev) {
+        once_.lib = lib_rev();
+        once_.rev = true;
+    }
+    return once_.lib;
+}
+
+uint32_t LinkServer::poll_qp()
+{
+    if (!polling_)
+        return qp_rev();
+    if (!once_.qp) {
+        once_.qrev = qp_rev();
+        once_.qp = true;
+    }
+    return once_.qrev;
+}
+
+int64_t LinkServer::poll_scan()
+{
+    uint32_t found = 0;
+    if (!polling_)
+        return app_.link_scan_found(found) ? (int64_t)found : -1;
+    if (!once_.scan) {
+        once_.found = app_.link_scan_found(found) ? (int64_t)found : -1;
+        once_.scan = true;
+    }
+    return once_.found;
 }
 
 bool LinkServer::card_cause() { return app_.link_card_busy() || (art_ && art_->holding()); }
@@ -332,19 +385,18 @@ void LinkServer::state(Peer& p, int64_t now)
 
 bool LinkServer::state_push(Peer& p, int64_t now)
 {
-    LinkSig sig = this->sig(now);
+    LinkSig sig = poll_sig(now);
     bool moved = sig.position != p.seen;
     p.seen = sig.position;
-    uint32_t rev = lib_rev();
+    uint32_t rev = poll_rev();
     if (art_ && p.sent_at >= 0 && rev != p.sent_rev && rev != stat_rev_) {
         stat_rev_ = rev;
         art_->card_stat();
     }
     bool qp = qp_bit(p);
-    uint32_t qrev = qp ? qp_rev() : 0;
+    uint32_t qrev = qp ? poll_qp() : 0;
     bool sect = sect_bit(p);
-    uint32_t found = 0;
-    int64_t scan = sect && app_.link_scan_found(found) ? (int64_t)found : -1;
+    int64_t scan = sect ? poll_scan() : -1;
     bool scan_due = sect && ((scan < 0) != (p.sent_scan < 0) ||
                              (scan != p.sent_scan && now - p.sent_scan_at >= proto::pushGateMs));
     if (sect && scan >= 0 && scan != p.sent_scan && !scan_due &&
@@ -461,8 +513,6 @@ void LinkServer::poll(int64_t now)
     } else if (connected()) {
         refresh(now, false, false);
     }
-    if (art_ && connected() && feature(proto::feature::lyrics))
-        probe_lyrics();
     if (art_ && connected() && (card_at_ < 0 || now - card_at_ >= kLinkCardMs)) {
         card_at_ = now;
         art_->card_stat();
@@ -473,12 +523,21 @@ void LinkServer::poll(int64_t now)
     bind_poll(now);
     scrob_poll(now);
     bodies_.clear();
+    once_ = {};
     polling_ = true;
+    bool backlog = art_ && art_->push_backlog() > kLinkQueueBytes;
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
         p->stage.expire(now);
-        tick(*p, now);
+        int64_t quiet =
+            ep_ >= 0 && p->events >= 0 && !p->ready && !backlog && !app_held(*p) ? p->s->quiet_until(now) : -1;
+        if (quiet > now) {
+            if (next_at_ < 0 || quiet < next_at_)
+                next_at_ = quiet;
+        } else {
+            tick(*p, now);
+        }
         if (p->hello && !p->refused && p->s->open()) {
             ran_ = false;
             state(*p, now);
@@ -487,8 +546,11 @@ void LinkServer::poll(int64_t now)
                 next_at_ = now;
         }
     }
+    if (art_ && connected() && feature(proto::feature::lyrics))
+        probe_lyrics(now);
     polling_ = false;
     bodies_.clear();
+    once_ = {};
     pl_poll(now);
     play_poll(now);
     answers(now);
@@ -697,6 +759,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     if (!p)
         return;
     ran_ = true;
+    once_ = {};
     namespace m = proto::msg;
     if (c.type == m::HELLO)
         return hello_peer(*p, c, now);

@@ -37176,6 +37176,7 @@ const PhoneArt* App::link_phone_art() const
 
 LinkSig App::link_sig(int64_t now, bool card_cause) const
 {
+    link_sigs_++;
     LinkSig s;
     s.sleep_at = board::kLpaSleep && sleep_at_ >= 0 ? sleep_at_ + slept_ms_ : sleep_at_;
     s.play_log = playlog_ ? playlog_->newest() : 0;

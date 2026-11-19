@@ -59,6 +59,7 @@ fi
 child=
 nodev=0
 devsaid=0
+pendsaid=0
 hung=0
 tainted_seen=0
 bleft=
@@ -1215,9 +1216,14 @@ fixing() {
 }
 
 pending() {
+    local x
     [ -e "$d/fatfix.pend" ] || return 1
-    [ -r "$d/fatfix.pend" ] || return 0
-    [ -n "$(cat "$d/fatfix.pend" 2>/dev/null)" ]
+    if ! x=$(cat "$d/fatfix.pend" 2> /dev/null); then
+        [ $pendsaid = 1 ] || say "fatfix.pend not read, kept as a pending repair"
+        pendsaid=1
+        return 0
+    fi
+    [ -n "$x" ]
 }
 
 on_host() {
@@ -1872,7 +1878,7 @@ mtp_stop() {
 }
 
 rcard() {
-    local dev=$r/dev/mmcblk0p1 i=0 u x f p rc key= cls= ro= h
+    local dev=$r/dev/mmcblk0p1 i=0 u x f p rc key= kr=0 cls= ro= h
     lun_clear
     if lun_set; then
         rrec exported
@@ -1955,7 +1961,7 @@ rcard() {
         fi
         if [ $rc = 5 ]; then
             rm -f "$t/funeos-rescue.vol"
-            bounded sh -c '"$1" --key "$2" > "$3"' sh "$r/usr/bin/funeos-fatck" "$dev" "$t/funeos-rescue.vol"
+            bounded sh -c '"$1" --key "$2" > "$3"' sh "$r/usr/bin/funeos-fatck" "$dev" "$t/funeos-rescue.vol" || kr=$?
             if [ -n "$bleft" ]; then
                 rrec none card check still running
                 return 0
@@ -1987,9 +1993,17 @@ rcard() {
             case $cls in
                 2 | 8) ro="card has errors, START FUNEOS repairs it" ;;
                 0 | 6)
-                    [ -n "$key" ] && [ -s "$d/fatfix.pend" ] &&
-                        awk -v k="$key" '$1 == k {f = 1} END {exit !f}' "$d/fatfix.pend" 2> /dev/null &&
-                        ro="repair pending"
+                    if [ -s "$d/fatfix.pend" ]; then
+                        if [ -z "$key" ]; then
+                            say "no card key, funeos-fatck --key exit $kr, kept as a pending repair"
+                            ro="repair pending"
+                        elif ! x=$(cat "$d/fatfix.pend" 2> /dev/null); then
+                            say "fatfix.pend not read, kept as a pending repair"
+                            ro="repair pending"
+                        elif printf '%s\n' "$x" | awk -v k="$key" '$1 == k {f = 1} END {exit !f}'; then
+                            ro="repair pending"
+                        fi
+                    fi
                     ;;
             esac
         fi

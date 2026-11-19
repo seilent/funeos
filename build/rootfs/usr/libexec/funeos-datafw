@@ -381,12 +381,13 @@ card_dev() {
 }
 
 pend_card() {
-    local p k
+    local p k x
     [ -s "$d/fatfix.pend" ] || return 1
     p=$(card_dev) || return 1
     k=$("$r/usr/bin/funeos-fatck" --key "$p" 2> /dev/null) || return 0
     [ -n "$k" ] || return 0
-    awk -v k="$k" '$1 == k {f = 1} END {exit !f}' "$d/fatfix.pend" 2> /dev/null
+    x=$(cat "$d/fatfix.pend" 2> /dev/null) || { say "fatfix.pend not read, kept as a pending repair"; return 0; }
+    printf '%s\n' "$x" | awk -v k="$k" '$1 == k {f = 1} END {exit !f}'
 }
 
 settled() {

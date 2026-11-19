@@ -1,4 +1,7 @@
 #pragma once
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <string>
 #include <unistd.h>
@@ -7,19 +10,15 @@ namespace fd {
 
 class RemoteSw {
 public:
-    void open(const std::string& path, const std::string& ours)
+    void open(const std::string& path)
     {
         path_ = path;
         last_ = -1;
         if (path_.empty())
             return;
-        if (ours.empty() || access(ours.c_str(), F_OK) != 0) {
-            path_.clear();
-            return;
-        }
         int f = ::open(path_.c_str(), O_RDONLY | O_CLOEXEC);
         if (f < 0) {
-            path_.clear();
+            fail(strerror(errno));
             return;
         }
         char b[4] = {};
@@ -39,16 +38,27 @@ public:
         }
         int f = ::open(path_.c_str(), O_WRONLY | O_CLOEXEC);
         if (f < 0) {
-            path_.clear();
+            fail(strerror(errno));
             return;
         }
         ssize_t want = on ? 2 : 3;
-        if (write(f, on ? "on" : "off", want) == want)
-            last_ = on;
+        ssize_t n = write(f, on ? "on" : "off", want);
+        int err = errno;
         ::close(f);
+        if (n != want) {
+            fail(n < 0 ? strerror(err) : "short write");
+            return;
+        }
+        last_ = on;
     }
 
 private:
+    void fail(const char* why)
+    {
+        fprintf(stderr, "funeos: remote switch %s failed: %s\n", path_.c_str(), why);
+        path_.clear();
+    }
+
     std::string path_;
     int last_ = -1;
 };

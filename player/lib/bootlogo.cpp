@@ -45,20 +45,16 @@ bool write_synced(const std::string& path, const std::vector<uint8_t>& b)
     return ::close(fd) == 0 && ok;
 }
 
-bool pair_in(const std::string& dir, const std::string& from)
+bool pair_in(const std::string& dir)
 {
     std::vector<uint8_t> b;
-    if (!read_file(from, b, kBootLogoMax) || b.empty())
+    if (!read_file(tmp_of(dir), b, kBootLogoMax) || b.empty())
         return false;
     std::string sum = md5_hex(b) + "\n";
     unlink(md5_of(dir).c_str());
     fsync_dir(dir);
-    if (from == tmp_of(dir)) {
-        if (rename(from.c_str(), jpg_of(dir).c_str()) != 0)
-            return false;
-    } else if (!write_atomic(jpg_of(dir), b.data(), b.size(), dir + "/bootlogo.stock.tmp")) {
+    if (rename(tmp_of(dir).c_str(), jpg_of(dir).c_str()) != 0)
         return false;
-    }
     if (!fsync_dir(dir))
         return false;
     return write_atomic(md5_of(dir), sum.data(), sum.size());
@@ -82,11 +78,9 @@ BootLogoMade bootlogo_convert(int fd, const std::string& dir, int w, int h, Aren
     return m;
 }
 
-bool bootlogo_keep(const std::string& dir) { return pair_in(dir, tmp_of(dir)); }
+bool bootlogo_keep(const std::string& dir) { return pair_in(dir); }
 
 void bootlogo_drop(const std::string& dir) { unlink(tmp_of(dir).c_str()); }
-
-bool bootlogo_stock(const std::string& dir, const std::string& src) { return pair_in(dir, src); }
 
 void bootlogo_clear(const std::string& dir)
 {

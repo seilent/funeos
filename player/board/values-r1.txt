@@ -24,7 +24,6 @@ trait kInputRing ""
 trait kInputRemote "earpods_adc"
 trait kJackSwitch "/sys/class/switch/headset/state"
 trait kRemoteSw "/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw"
-trait kRemoteOurs "/sys/module/sa_earpods_adc/parameters/passes"
 trait kInputPad ""
 trait kPadBus 0
 trait kPadVendor 0
@@ -69,7 +68,6 @@ trait kCtlDop "DOP_EN"
 trait kCtlDre "DRE_EN"
 trait kCtlNos "NOS_EN"
 trait kNosFilter 4
-trait kOpenCodecCtl "NOS_EN"
 trait kHasDre 1
 trait kCtlFullScale "Output Full Scale"
 trait kHasFullScale 1

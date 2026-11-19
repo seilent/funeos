@@ -324,7 +324,6 @@ player_files() {
         chmod 664 "$g/etc/funeos/rootra"
     fi
     "$repo/build/lib/vfatopts.sh" "$b" group > "$g/etc/funeos/card.opts"
-    install -m 664 "$u/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     install -D -m 775 -t "$g/usr/bin" "$bt/bin/amixer"
     rows=$(python3 "$repo/build/lib/alsalist.py" "$u/rootfs/usr/share/alsa" "$bt/alsa") || die "build/lib/alsalist.py failed"
@@ -527,6 +526,30 @@ font_check() {
     echo "fw-$b: every face in the image has its license text"
 }
 
+strict_check() {
+    local p strict sw has ctl ctls=() run=()
+    [[ ${3:-} != sudo ]] || run=(sudo -n)
+    for p in kMixerStrict kRemoteSw kHasDre kCtlDre kHasFullScale kCtlFullScale kCtlNos kCtlMute; do
+        "$repo/build/lib/trait.sh" "$b" "$p" > /dev/null || die "no $p in the $b board facts"
+    done
+    strict=$("$repo/build/lib/trait.sh" "$b" kMixerStrict)
+    sw=$("$repo/build/lib/trait.sh" "$b" kRemoteSw)
+    if [[ $strict == 1 ]]; then
+        for p in kHasDre:kCtlDre kHasFullScale:kCtlFullScale; do
+            has=$("$repo/build/lib/trait.sh" "$b" "${p%%:*}")
+            ctl=$("$repo/build/lib/trait.sh" "$b" "${p#*:}")
+            [[ $has != 1 ]] || ctls+=("$ctl")
+        done
+        for p in kCtlNos kCtlMute; do
+            ctl=$("$repo/build/lib/trait.sh" "$b" "$p")
+            [[ -z $ctl ]] || ctls+=("$ctl")
+        done
+    fi
+    "${run[@]}" "$repo/build/lib/strictcheck.sh" "$1" "$sw" "${ctls[@]}" ||
+        die "$2 lacks what the strict mixer or the remote switch needs"
+    echo "fw-$b: mixer controls $( (IFS=,; echo "${ctls[*]:-none}") ) in $2, remote module $([[ -n $sw ]] && echo present || echo "not needed")"
+}
+
 cmd_verify() {
     local bad s92 p type mode from base want have got id web faces f mo inits bs reports
     t=$dir/verify
@@ -717,12 +740,11 @@ EOF
         fi
         echo "fw-$b: funeos-rescue, S12z and funeos-datafw from the build, rescue key form $([[ $(conf rescue_form) == logo ]] && echo logo || echo power)"
     fi
-    for p in etc/logo1.jpeg etc/logo2.jpeg; do
+    for p in etc/logo1.jpeg etc/logo2.jpeg etc/funeos/logo-stock.jpeg; do
         ! sudo -n test -e "$t/rn/$p" || die "$p in the image"
     done
-    sudo -n cmp -s "$t/rn/etc/funeos/logo-stock.jpeg" "$u/rootfs/etc/logo.jpeg" ||
-        die "etc/funeos/logo-stock.jpeg is not the stock etc/logo.jpeg"
-    echo "fw-$b: S11 from build/x1600/rootfs, no logo1.jpeg or logo2.jpeg, logo-stock.jpeg is the stock logo ($(sudo -n wc -c < "$t/rn/etc/funeos/logo-stock.jpeg") bytes)"
+    echo "fw-$b: S11 from build/x1600/rootfs, no logo1.jpeg, logo2.jpeg or logo-stock.jpeg"
+    strict_check "$t/rn" "the image" sudo
     for f in "${coex[@]}"; do
         [[ $(sudo -n grep -c "^${f%%=*}=" "$t/rn/$nvram") == 1 ]] && sudo -n grep -qx "$f"$'\r' "$t/rn/$nvram" ||
             die "$nvram does not hold exactly one $f"

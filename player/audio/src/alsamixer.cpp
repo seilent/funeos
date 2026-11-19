@@ -59,14 +59,13 @@ bool AlsaMixer::open()
     settled_ = find_ctl(mixer_, "PATHS_SETTLED", 0);
     nos_ = *fd::board::kCtlNos ? find_ctl(mixer_, fd::board::kCtlNos, 0) : nullptr;
     fs_ = fd::board::kHasFullScale ? find_ctl(mixer_, fd::board::kCtlFullScale, 0) : nullptr;
-    bool open_codec = *fd::board::kOpenCodecCtl && find_ctl(mixer_, fd::board::kOpenCodecCtl, 0);
-    hard_mute_ = fd::board::kMuteByVolume && mute_ && open_codec;
+    hard_mute_ = fd::board::kMuteByVolume && mute_;
     struct mixer_ctl* kept = *fd::board::kCtlRouteKept ? find_ctl(mixer_, fd::board::kCtlRouteKept, 0) : nullptr;
     route_kept_ = kept && mixer_ctl_get_value(kept, 0) == 1;
-    bool dre_needed = fd::board::kHasDre && (!*fd::board::kOpenCodecCtl || open_codec);
     if (fd::board::kMixerStrict &&
-        !(table && left_ && (right_ || !*fd::board::kCtlRight) && (mute_ || fd::board::kMuteByVolume) && port_ &&
-          (filter_ || !*fd::board::kCtlFilter) && (dop_ || !*fd::board::kCtlDop) && (dre_ || !dre_needed) &&
+        !(table && left_ && (right_ || !*fd::board::kCtlRight) && (mute_ || !*fd::board::kCtlMute) && port_ &&
+          (filter_ || !*fd::board::kCtlFilter) && (dop_ || !*fd::board::kCtlDop) && (dre_ || !fd::board::kHasDre) &&
+          (nos_ || !*fd::board::kCtlNos) && (fs_ || !fd::board::kHasFullScale) &&
           (bal_l_ || !*fd::board::kCtlBalanceL) && (bal_r_ || !*fd::board::kCtlBalanceR))) {
         fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
         mixer_close(mixer_);

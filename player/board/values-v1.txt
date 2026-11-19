@@ -24,7 +24,6 @@ trait kInputRing ""
 trait kInputRemote "earpods_adc"
 trait kJackSwitch ""
 trait kRemoteSw ""
-trait kRemoteOurs ""
 trait kInputPad ""
 trait kPadBus 0
 trait kPadVendor 0
@@ -69,7 +68,6 @@ trait kCtlDop "DOP_EN"
 trait kCtlDre "DRE_EN"
 trait kCtlNos "NOS_EN"
 trait kNosFilter 4
-trait kOpenCodecCtl ""
 trait kHasDre 1
 trait kCtlFullScale "Output Full Scale"
 trait kHasFullScale 1

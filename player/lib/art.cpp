@@ -2725,10 +2725,10 @@ void ArtService::boot_job(BootJob& j)
             d.ok = bootlogo_keep(data_);
         else if (j.kind == BootJob::Drop)
             bootlogo_drop(data_);
-        else if (j.kind == BootJob::Stock)
-            d.ok = bootlogo_stock(data_, boot_stock_);
         else if (j.kind == BootJob::Clear)
             bootlogo_clear(data_);
+        else if (j.kind == BootJob::State)
+            unlink((data_ + "/bootlogo.stock.tmp").c_str());
         d.st = bootlogo_state(data_);
     } else if (j.kind == BootJob::List) {
         std::string dir = card_root_ + "/Pictures";

@@ -284,6 +284,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         }
         if (k == "size" && kv.second == "large")
             kv.second = "standard";
+        if (k == "bootLogo" && kv.second == "stock")
+            kv.second = "fune";
         bool differs = known[k] != kv.second;
         bool keep = !same && board_key(k);
         keep = keep || (loud_key(k) && differs);

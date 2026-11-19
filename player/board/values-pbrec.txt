@@ -24,7 +24,6 @@ trait kInputRing ""
 trait kInputRemote ""
 trait kJackSwitch ""
 trait kRemoteSw ""
-trait kRemoteOurs ""
 trait kInputPad ""
 trait kPadBus 25
 trait kPadVendor 16385
@@ -66,7 +65,6 @@ trait kCtlDop ""
 trait kCtlDre ""
 trait kCtlNos ""
 trait kNosFilter -1
-trait kOpenCodecCtl ""
 trait kHasDre 0
 trait kCtlFullScale ""
 trait kHasFullScale 0

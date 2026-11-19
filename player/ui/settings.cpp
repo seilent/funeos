@@ -72,7 +72,7 @@ const char* key_sub(SettingsPage::Key k)
     }
 }
 const char* kOffKeyNames[] = {"all", "play only", "none"};
-const char* kBootLogoNames[] = {"fune", "stock", "picture"};
+const char* kBootLogoNames[] = {"fune", "picture"};
 const char* kHoldNames[] = {"screen only", "keys only", "both"};
 const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
@@ -1025,7 +1025,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Saver:
     case Key::ClockFormat:
     case Key::OffKeys:
-    case Key::BootLogo:
     case Key::Hold:
         n = 3;
         break;
@@ -1061,6 +1060,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::ChargeLimit:
     case Key::SwapKeys:
     case Key::FourthKey:
+    case Key::BootLogo:
         n = 2;
         break;
     case Key::NavButton:

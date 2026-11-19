@@ -579,6 +579,7 @@ EOF
             ;;
         verify)
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
+            strict_check "$kernel/Image" "the kernel Image"
             hook_pack test
             hook_pack check
             hook_pack self

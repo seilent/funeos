@@ -837,10 +837,56 @@ sys.exit(n == b or open(p, "wb").write(n) != len(n))' "$f" || missing "$f hook s
     fi
 }
 
+strictcases() {
+    local c=$k/strict out
+    rm -rf "${c:?}"
+    mkdir -p "$c/module_driver" "$c/etc/funeos"
+    { printf 'codec\0DRE_EN\0NOS_EN\0Output Full Scale\0'; yes padding | head -n 30000 | tr '\n' '\0'; } > "$c/module_driver/codec.ko"
+    echo remote > "$c/module_driver/sa_earpods_adc.ko"
+    echo insmod > "$c/module_driver/sa_earpods_adc.sh"
+    printf 'boot utils.sh\nboot sa_earpods_adc.sh\n' > "$c/etc/funeos/modules.order"
+    if out=$("$tree/build/lib/strictcheck.sh" "$c" /sys/sw DRE_EN NOS_EN "Output Full Scale" 2>&1); then
+        echo "PASS $side strictcheck: every mixer control in a 240 KB module and the remote module in the image"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $side strictcheck: a full image refused: $out"
+        fail=$((fail + 1))
+    fi
+    printf 'codec\0DRE_EN\0Output Full Scale\0' > "$c/module_driver/codec.ko"
+    run "strictcheck without NOS_EN" "strictcheck: nothing in $c holds the mixer control NOS_EN" \
+        "$tree/build/lib/strictcheck.sh" "$c" "" DRE_EN NOS_EN "Output Full Scale"
+    printf 'codec\0DRE_EN\0NOS_EN\0' > "$c/module_driver/codec.ko"
+    run "strictcheck without Output Full Scale" \
+        "strictcheck: nothing in $c holds the mixer control Output Full Scale" \
+        "$tree/build/lib/strictcheck.sh" "$c" "" DRE_EN NOS_EN "Output Full Scale"
+    rm "$c/module_driver/sa_earpods_adc.ko"
+    run "strictcheck without the remote module" \
+        "strictcheck: remote switch /sys/sw with no module_driver/sa_earpods_adc.ko and its loader" \
+        "$tree/build/lib/strictcheck.sh" "$c" /sys/sw DRE_EN
+    printf 'Linux\0master volume\0playback mute\0' > "$c/Image"
+    if out=$("$tree/build/lib/strictcheck.sh" "$c/Image" "" "playback mute" 2>&1); then
+        echo "PASS $side strictcheck: a kernel Image that holds the control"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $side strictcheck: a kernel Image refused: $out"
+        fail=$((fail + 1))
+    fi
+    run "strictcheck on a kernel Image without output device" \
+        "strictcheck: nothing in $c/Image holds the mixer control output device" \
+        "$tree/build/lib/strictcheck.sh" "$c/Image" "" "playback mute" "output device"
+    echo remote > "$c/module_driver/sa_earpods_adc.ko"
+    printf 'boot utils.sh\n' > "$c/etc/funeos/modules.order"
+    run "strictcheck without the remote row" \
+        "strictcheck: remote switch /sys/sw with no boot sa_earpods_adc.sh row in etc/funeos/modules.order" \
+        "$tree/build/lib/strictcheck.sh" "$c" /sys/sw DRE_EN
+    rm -rf "${c:?}"
+}
+
 for tree in "${trees[@]}"; do
     [[ $tree == "$here" ]] && side=head || side=base
     bt=${FUNEOS_BT_OUT:-$here/player/bt/out}
     [[ $side == head || -z ${FUNEOS_GATE_BASE_BT:-} ]] || bt=$FUNEOS_GATE_BASE_BT
+    ((built)) || [[ ! -f $tree/build/lib/strictcheck.sh ]] || strictcases
     for b in "${boards[@]}"; do
         if ((built)); then
             builtcases "$b"

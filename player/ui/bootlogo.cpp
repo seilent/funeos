@@ -25,9 +25,7 @@ void App::apply_boot_logo(int was, int word)
 {
     if (was == word)
         return;
-    if (word == kBootStock)
-        boot_post(BootJob::Stock);
-    else if (word == kBootFune)
+    if (word == kBootFune)
         boot_post(BootJob::Clear);
 }
 
@@ -83,13 +81,6 @@ void App::boot_poll(int64_t now)
                 settings_.set_prefs(p, now);
             } else {
                 toast_.show(now, "boot logo", "not saved");
-            }
-            break;
-        case BootJob::Stock:
-            if (!d.ok || !d.st.valid) {
-                toast_.show(now, "boot logo", "not saved");
-                if (prefs().boot_logo == kBootStock)
-                    fune();
             }
             break;
         case BootJob::State: {

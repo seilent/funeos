@@ -264,7 +264,7 @@ RowDesc desc(K k, BtRole role)
     case K::OffKeys:
         return words("screenOffKeys", kind::choice, true, {"all", "play", "none"}, {"ALL", "PLAY ONLY", "NONE"});
     case K::BootLogo: {
-        RowDesc d = words("bootLogo", kind::choice, true, {"fune", "stock", "picture"}, {"FUNE", "STOCK", "PICTURE"});
+        RowDesc d = words("bootLogo", kind::choice, true, {"fune", "picture"}, {"FUNE", "PICTURE"});
         d.flags = {flag::boardOnly};
         return d;
     }

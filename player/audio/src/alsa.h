@@ -115,7 +115,7 @@ public:
     bool has_full_scale() const override { return mixer_ && fs_; }
     bool set_full_scale(int value) override;
     void set_balance(int half_db) override { balance_ = half_db; }
-    bool hard_mute() const override { return hard_mute_; }
+    bool hard_mute() const override { return mixer_ && hard_mute_; }
     bool route_kept() const override { return mixer_ && route_kept_; }
     bool paths_settled(uint32_t& v) override;
 

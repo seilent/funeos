@@ -8,8 +8,7 @@ class Arena;
 enum class CoverCode;
 
 constexpr int kBootLogoQuality = 90;
-constexpr const char* kBootLogoStock = "/etc/funeos/logo-stock.jpeg";
-enum BootWord { kBootFune, kBootStock, kBootPicture };
+enum BootWord { kBootFune, kBootPicture };
 
 struct BootLogoState {
     bool valid = false, present = false;
@@ -30,7 +29,6 @@ BootLogoMade bootlogo_convert(int fd, const std::string& dir, int w, int h, Aren
                               const std::atomic<bool>* stop);
 bool bootlogo_keep(const std::string& dir);
 void bootlogo_drop(const std::string& dir);
-bool bootlogo_stock(const std::string& dir, const std::string& src = kBootLogoStock);
 void bootlogo_clear(const std::string& dir);
 BootLogoState bootlogo_state(const std::string& dir);
 BootLogoFix bootlogo_reconcile(int word, const BootLogoState& st);

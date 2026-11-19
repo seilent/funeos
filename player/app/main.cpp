@@ -5003,7 +5003,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             } else if (which == "reset") {
                 acts.push_back({at - 100, [&app, &shot_prefs](int) {
                                     Prefs pr = shot_prefs.get();
-                                    pr.boot_logo = kBootStock;
+                                    pr.boot_logo = kBootPicture;
                                     shot_prefs.set(pr, 0);
                                     app.set_prefs(&shot_prefs);
                                 }});
@@ -9985,7 +9985,7 @@ int main(int argc, char** argv)
         led_open();
     RemoteSw remote_sw;
     if constexpr (!board::kHosted)
-        remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw), env("FUNEOS_REMOTE_OURS", board::kRemoteOurs));
+        remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw));
     light.percent(prefs.get().brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
     p.sleep(false);

@@ -24,7 +24,7 @@ const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbModes[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
-const char* kBootLogos[] = {"fune", "stock", "picture"};
+const char* kBootLogos[] = {"fune", "picture"};
 const char* kHolds[] = {"screen", "keys", "both"};
 const char* kFourthKeys[] = {"play", "previous"};
 const char* kClocks[] = {"24h", "12h", "off"};
@@ -674,7 +674,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                 if (v == kClocks[i])
                     p.clock = (ClockMode)i;
         } else if (k == "bootLogo") {
-            for (int i = 0; i < 3; i++)
+            p.boot_logo = kBootFune;
+            for (int i = 0; i < 2; i++)
                 if (v == kBootLogos[i])
                     p.boot_logo = i;
         } else if (k == "screenOffKeys") {

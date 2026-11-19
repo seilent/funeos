@@ -243,7 +243,7 @@ constexpr uint64_t kArtReserve = 1ull << 30;
 constexpr uint32_t kFloorUnlinks = 64;
 
 struct BootJob {
-    enum Kind : uint8_t { List, Convert, Keep, Drop, Stock, Clear, State };
+    enum Kind : uint8_t { List, Convert, Keep, Drop, Clear, State };
     Kind kind = List;
     std::string path;
     int w = 0, h = 0;
@@ -423,7 +423,6 @@ public:
     void boot_logo(BootJob j);
     bool take_boot(BootDone& out);
     void boot_stop() { boot_stop_ = true; }
-    void set_boot_stock(const std::string& path) { boot_stock_ = path; }
     uint32_t encoded() const { return encoded_.load(); }
     bool running() const { return th_.joinable(); }
     bool take_file(FileRead& out);
@@ -766,7 +765,6 @@ private:
     std::deque<BootJob> boots_;
     std::deque<BootDone> boot_done_;
     std::atomic<bool> boot_stop_{false};
-    std::string boot_stock_ = kBootLogoStock;
     bool boot_file() const { return !boots_.empty() && !boots_.front().card(); }
     std::atomic<bool> holding_{false}, append_ok_{true};
     std::atomic<uint32_t> encoded_{0};

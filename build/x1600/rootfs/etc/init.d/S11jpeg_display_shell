@@ -6,6 +6,8 @@ jpg=$d/bootlogo.jpg
 sum=$d/bootlogo.md5
 pend=$d/bootlogo.pend
 fune=$r/etc/logo.jpeg
+v1stock=8fbb17b8da6896004a20287ad4b89e26
+r1stock=5b521c441a4a44f50765149c45cc4f74
 secs=${FUNEOS_BOOTLOGO_FB_SECS:-60}
 
 up() {
@@ -25,7 +27,15 @@ mounted() {
 }
 
 pair() {
-    [ -f "$jpg" ] && [ -f "$sum" ] && [ "$(md5sum < "$jpg" | cut -d ' ' -f 1)" = "$(cat "$sum")" ]
+    [ -f "$jpg" ] && [ -f "$sum" ] || return 1
+    m=$(md5sum < "$jpg" | cut -d ' ' -f 1)
+    case $m in
+        "$v1stock" | "$r1stock")
+            say "stock pair, fune"
+            return 1
+            ;;
+    esac
+    [ "$m" = "$(cat "$sum")" ]
 }
 
 run() {

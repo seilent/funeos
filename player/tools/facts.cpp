@@ -306,7 +306,7 @@ int values()
     FD_TRAIT(kFbBpp) FD_TRAIT(kFbRed) FD_TRAIT(kFbGreen) FD_TRAIT(kFbBlue) FD_TRAIT(kFbRotated) FD_TRAIT(kFbFlip)
     FD_TRAIT(kFbTe) FD_TRAIT(kDisplay) FD_TRAIT(kOutputW) FD_TRAIT(kOutputH) FD_TRAIT(kHosted) FD_TRAIT(kInputTouch)
     FD_TRAIT(kInputKeys) FD_TRAIT(kInputKeyDevs) FD_TRAIT(kInputAdcKeys) FD_TRAIT(kInputRing) FD_TRAIT(kInputRemote)
-    FD_TRAIT(kJackSwitch) FD_TRAIT(kRemoteSw) FD_TRAIT(kRemoteOurs) FD_TRAIT(kInputPad) FD_TRAIT(kPadBus)
+    FD_TRAIT(kJackSwitch) FD_TRAIT(kRemoteSw) FD_TRAIT(kInputPad) FD_TRAIT(kPadBus)
     FD_TRAIT(kPadVendor) FD_TRAIT(kPadProduct) FD_TRAIT(kPadPhys) FD_TRAIT(kPadLink) FD_TRAIT(kJackKind)
     FD_TRAIT(kJackExtcon) FD_TRAIT(kJackWakeCount) FD_TRAIT(kHoldSwitch) FD_TRAIT(kTouchAbsinfo) FD_TRAIT(kTouchRawW)
     FD_TRAIT(kTouchRawH) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kKeyPrev) FD_TRAIT(kKeyPlay)
@@ -315,7 +315,7 @@ int values()
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
     FD_TRAIT(kCtlMute) FD_TRAIT(kCodecSzcParam) FD_TRAIT(kCodecPcmMuteMs) FD_TRAIT(kCodecRampMuteMs)
     FD_TRAIT(kCodecDsdMuteMs) FD_TRAIT(kCtlPort) FD_TRAIT(kCodecTables) FD_TRAIT(kCtlFilter) FD_TRAIT(kCtlDop)
-    FD_TRAIT(kCtlDre) FD_TRAIT(kCtlNos) FD_TRAIT(kNosFilter) FD_TRAIT(kOpenCodecCtl) FD_TRAIT(kHasDre)
+    FD_TRAIT(kCtlDre) FD_TRAIT(kCtlNos) FD_TRAIT(kNosFilter) FD_TRAIT(kHasDre)
     FD_TRAIT(kCtlFullScale) FD_TRAIT(kHasFullScale) FD_TRAIT(kCtlRouteKept) FD_TRAIT(kGainDefault)
     FD_TRAIT(kPanNearMove) FD_TRAIT(kScrollNearMove) FD_TRAIT(kMipPan) FD_TRAIT(kWarpPrefetch) FD_TRAIT(kNpStartMs)
     FD_TRAIT(kBackend) FD_TRAIT(kGlyphsAhead) FD_TRAIT(kFontCopyLock) FD_TRAIT(kCpuBoost) FD_TRAIT(kBoostMovesOnly)
@@ -413,5 +413,13 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kLedKind", name(board::kLedKind));
     flag("kAdbToggle", board::kAdbToggle);
     text("kAdbScript", board::kAdbScript);
+    flag("kMixerStrict", board::kMixerStrict);
+    flag("kHasDre", board::kHasDre);
+    text("kCtlDre", board::kCtlDre);
+    flag("kHasFullScale", board::kHasFullScale);
+    text("kCtlFullScale", board::kCtlFullScale);
+    text("kCtlNos", board::kCtlNos);
+    text("kCtlMute", board::kCtlMute);
+    text("kRemoteSw", board::kRemoteSw);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }

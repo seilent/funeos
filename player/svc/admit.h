@@ -20,14 +20,13 @@ constexpr SvcFloors kSvcFloors[] = {
 };
 
 constexpr uint32_t kSvcLuaHostKb = 1024;
-constexpr uint8_t kSvcLowMemoryMinor = 14;
 
-constexpr const SvcFloors& svc_floors(uint8_t board)
+constexpr const SvcFloors* svc_floors(uint8_t board)
 {
     for (const SvcFloors& f : kSvcFloors)
         if (f.board == board)
-            return f;
-    return kSvcFloors[2];
+            return &f;
+    return nullptr;
 }
 
 constexpr uint64_t svc_frames_kb(const SvcFloors& f) { return (2ull * f.frame_bytes + 1023) / 1024; }

@@ -152,6 +152,8 @@ const char* svc_manifest_error_name(SvcManifestError e)
         return "tls";
     case SvcManifestError::Memory:
         return "memory";
+    case SvcManifestError::Limit:
+        return "limit";
     }
     return "?";
 }
@@ -255,11 +257,16 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
     }
     if (!unique(m.secrets))
         return E::Secret;
-    m.mem_kb = std::min((uint32_t)b.u("memKb"), (uint32_t)sp::memKbMax);
-    m.store_kb = std::min((uint32_t)b.u("storeKb"), (uint32_t)sp::storeKbMax);
-    m.max_file_mb = std::min((uint32_t)b.u("maxFileMb"), (uint32_t)sp::maxFileMbMax);
-    m.card_floor_mb = std::max((uint32_t)b.u("cardFloorMb"), (uint32_t)sp::cardFloorMbMin);
-    m.conns = (uint8_t)std::min(b.u("conns"), (uint64_t)sp::connsMax);
+    uint64_t floor_mb = b.has("cardFloorMb") ? b.u("cardFloorMb") : (uint64_t)sp::cardFloorMbMin;
+    if (b.u("memKb") > (uint64_t)sp::memKbMax || b.u("storeKb") > (uint64_t)sp::storeKbMax ||
+        b.u("maxFileMb") > (uint64_t)sp::maxFileMbMax || floor_mb < (uint64_t)sp::cardFloorMbMin ||
+        b.u("conns") > (uint64_t)sp::connsMax)
+        return E::Limit;
+    m.mem_kb = (uint32_t)b.u("memKb");
+    m.store_kb = (uint32_t)b.u("storeKb");
+    m.max_file_mb = (uint32_t)b.u("maxFileMb");
+    m.card_floor_mb = (uint32_t)floor_mb;
+    m.conns = (uint8_t)b.u("conns");
     m.store_format = (uint32_t)b.u("storeFormat");
     m.dev = b.u("dev");
     if (!m.mem_kb)
@@ -306,6 +313,8 @@ SvcManifestError svc_manifest_fits(const SvcManifest& m, uint8_t board, uint32_t
     using E = SvcManifestError;
     if (m.major != (uint8_t)sp::major)
         return m.major < (uint8_t)sp::major ? E::ProtoOld : E::ProtoNew;
+    if (m.minor < kSvcMinorMin)
+        return E::ProtoOld;
     if (std::find(m.boards.begin(), m.boards.end(), board) == m.boards.end())
         return E::Board;
     if (!dev_image && m.min_image && image_seq < m.min_image)

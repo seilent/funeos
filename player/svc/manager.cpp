@@ -45,7 +45,6 @@ namespace {
 constexpr int64_t kReapMs = 10000;
 constexpr int64_t kHupGraceMs = 300;
 constexpr int64_t kLowMemStepMs = 1000;
-constexpr uint8_t kSvcCanvasMinor = 14;
 constexpr int kCanvasUi = 1, kCanvasHold = 2;
 static_assert(kSvcBundleMax <= UINT32_MAX, "install progress counts a package in 32 bits");
 constexpr int64_t kSlotWaitMs = 100;
@@ -730,7 +729,6 @@ struct SvcManager::Run {
     pid_t pid = 0;
     uint32_t gen = 0;
     int io = 0;
-    uint8_t minor = 0;
     bool lowmem = false, termed = false, sampled = false, evicted = false;
     uint64_t kb = 0;
     std::shared_ptr<Pipes> pipes;
@@ -880,12 +878,23 @@ const SvcManager::Run* SvcManager::blocker() const
     return runs_.empty() ? nullptr : runs_.front().get();
 }
 
-bool SvcManager::admit(const std::string& id, const SvcManifest& m, const Run* gone, bool back) const
+long SvcManager::mem_avail(const std::string& id, Slot& s)
 {
     long avail = mem_available_kb(ops_->proc + "/meminfo");
-    if (avail < 0)
-        return true;
-    const SvcFloors& f = svc_floors(o_.board);
+    if (avail >= 0)
+        return avail;
+    s.refused = true;
+    rev_++;
+    s.why = "memory";
+    app_refused(id, s.why);
+    fprintf(stderr, "funeos: svc: %s not started, MemAvailable not read from %s/meminfo\n", id.c_str(),
+            ops_->proc.c_str());
+    return avail;
+}
+
+bool SvcManager::admit(long avail, const std::string& id, const SvcManifest& m, const Run* gone, bool back) const
+{
+    const SvcFloors& f = *svc_floors(o_.board);
     long frames = (long)svc_frames_kb(f);
     auto held = [&](const Run& r) { return r.m.kind == sp::val::KIND::canvas && r.cv.map[0] ? frames : 0l; };
     if (gone && gone->sampled)
@@ -1053,9 +1062,23 @@ void SvcManager::mem_poll(int64_t now)
         return;
     mem_at_ = now + o_.sample_ms;
     long avail = mem_available_kb(ops_->proc + "/meminfo");
-    if (avail < 0)
+    if (avail < 0) {
+        for (auto& p : runs_) {
+            Run& r = *p;
+            if (r.phase != SvcPhase::Hello && r.phase != SvcPhase::Ready)
+                continue;
+            Slot& s = slot(r.id);
+            s.refused = true;
+            rev_++;
+            s.why = "memory";
+            app_refused(r.id, s.why);
+            fprintf(stderr, "funeos: svc: %s stopped, MemAvailable not read from %s/meminfo\n", r.id.c_str(),
+                    ops_->proc.c_str());
+            stop(r, "meminfo", sp::val::QUIT_REASON::fault, false, now);
+        }
         return;
-    const SvcFloors& f = svc_floors(o_.board);
+    }
+    const SvcFloors& f = *svc_floors(o_.board);
     low_reads_ = avail < (long)f.stop_kb ? low_reads_ + 1 : 0;
     hard_reads_ = avail < (long)f.hard_kb ? hard_reads_ + 1 : 0;
     Run* fg = nullptr;
@@ -1074,8 +1097,7 @@ void SvcManager::mem_poll(int64_t now)
     low_reads_ = hard_reads_ = 0;
     v->lowmem = true;
     fprintf(stderr, "funeos: svc: %s stopped, %ld kB available\n", v->id.c_str(), avail);
-    stop(*v, "lowmem", v->minor < kSvcLowMemoryMinor ? sp::val::QUIT_REASON::memory : sp::val::QUIT_REASON::lowMemory,
-         false, now);
+    stop(*v, "lowmem", sp::val::QUIT_REASON::lowMemory, false, now);
 }
 
 void SvcManager::net_drop(Run& r)
@@ -1090,6 +1112,8 @@ void SvcManager::net_drop(Run& r)
 void SvcManager::canvas_open(const std::string& id, int64_t now)
 {
     const char* no = !started_ || down_ ? "down" : !enabled_ ? "off" : !svc_id_ok(id) ? "id" : nullptr;
+    if (!no && !svc_floors(o_.board))
+        no = "board";
     if (no) {
         app_refused(id, no);
         return;
@@ -1110,9 +1134,14 @@ void SvcManager::canvas_open(const std::string& id, int64_t now)
             refuse_user(id, s, SvcAppEventKind::RefusedBusy, now);
             return;
         }
-        if (m && !admit(id, *m, nullptr, true) && (!v || !admit(id, *m, v, true))) {
-            refuse_user(id, s, SvcAppEventKind::RefusedMemory, now);
-            return;
+        if (m) {
+            long avail = mem_avail(id, s);
+            if (avail < 0)
+                return;
+            if (!admit(avail, id, *m, nullptr, true) && (!v || !admit(avail, id, *m, v, true))) {
+                refuse_user(id, s, SvcAppEventKind::RefusedMemory, now);
+                return;
+            }
         }
     }
     s.canvas_opens++;
@@ -1133,12 +1162,8 @@ void SvcManager::canvas_close(const std::string& id, int64_t now)
 
 bool SvcManager::canvas_buffers(Run& r, int64_t now)
 {
-    const SvcFloors& f = svc_floors(o_.board);
+    const SvcFloors& f = *svc_floors(o_.board);
     Run::Canvas& c = r.cv;
-    if (r.minor < kSvcCanvasMinor || !r.m.can(sp::val::CAP::canvas)) {
-        canvas_fault(r, "minor", now);
-        return false;
-    }
     c.width = f.width;
     c.height = f.height;
     c.format = f.format;
@@ -2132,7 +2157,12 @@ bool SvcManager::ready(const std::string& id, Slot& s, const SvcManifest& m, int
         s.retry_at = now + o_.sample_ms;
         return false;
     }
-    if (admit(id, m))
+    long avail = mem_avail(id, s);
+    if (avail < 0) {
+        release();
+        return false;
+    }
+    if (admit(avail, id, m))
         return true;
     int cls = need_class(s.needs);
     if (quitting()) {
@@ -2165,6 +2195,13 @@ void SvcManager::begin(const std::string& id, Slot& s, int64_t now)
             fprintf(stderr, "funeos: svc: %s not started, no helper check\n", id.c_str());
         s.refused = true;
         s.why = "check";
+        return;
+    }
+    if (!svc_floors(o_.board)) {
+        if (!s.refused)
+            fprintf(stderr, "funeos: svc: %s not started, no floors for board %u\n", id.c_str(), (unsigned)o_.board);
+        s.refused = true;
+        s.why = "board";
         return;
     }
     if (s.seen_on && !ready(id, s, s.seen, now))
@@ -2266,7 +2303,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     spn.uid = (uid_t)uid;
     spn.gid = (gid_t)uid;
     spn.name = "funeos-" + id;
-    uint64_t frames = m.kind == sp::val::KIND::canvas ? 2ull * svc_floors(o_.board).frame_bytes : 0;
+    uint64_t frames = m.kind == sp::val::KIND::canvas ? 2ull * svc_floors(o_.board)->frame_bytes : 0;
     spn.limits = {{RLIMIT_AS, (uint64_t)m.mem_kb * 1024 + exe_size + frames + kAsSlack},
                  {RLIMIT_FSIZE, (uint64_t)m.max_file_mb << 20},
                  {RLIMIT_NOFILE, (uint64_t)kNofile},
@@ -2638,7 +2675,6 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
         if (r.phase == SvcPhase::Kill)
             return;
         r.phase = SvcPhase::Ready;
-        r.minor = hi.minor;
         r.ping_at = now + sp::pingMs;
         r.ready_at = now;
         r.feats = hi.features & o_.features;

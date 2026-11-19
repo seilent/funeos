@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <dirent.h>
 #include <elf.h>
@@ -197,12 +198,17 @@ struct Walk {
     }
 };
 
-void fs_of(Walk& w, int at, bool cut)
+int fs_of(Walk& w, int at, const std::string& name, bool cut)
 {
     struct statfs f;
-    bool got = w.o.fstatfs(at, &f) == 0;
-    w.cut = cut && got && (long)f.f_type == kMsdosMagic;
-    w.cluster = got && f.f_bsize > 0 ? (uint64_t)f.f_bsize : 512;
+    if (w.o.fstatfs(at, &f) != 0) {
+        int e = errno;
+        fprintf(stderr, "funeos: svc: %s not removed, fstatfs: %s\n", name.c_str(), strerror(e));
+        return e;
+    }
+    w.cut = cut && (long)f.f_type == kMsdosMagic;
+    w.cluster = f.f_bsize > 0 ? (uint64_t)f.f_bsize : 512;
+    return 0;
 }
 
 uint64_t clusters(uint64_t size, uint64_t cluster) { return (size + cluster - 1) / cluster; }
@@ -323,7 +329,8 @@ int svc_unlink_held(SvcBrokerOps& o, int at, const std::string& name, bool cut)
     SvcTreeStep st;
     Walk w{o, st};
     w.left = 1;
-    fs_of(w, at, cut);
+    if (int e = fs_of(w, at, name, cut))
+        return e;
     struct stat s;
     if (o.fstatat(at, name.c_str(), &s, AT_SYMLINK_NOFOLLOW) != 0)
         return errno;
@@ -338,7 +345,11 @@ SvcTreeStep svc_remove_step(SvcBrokerOps& o, int at, const std::string& name, bo
     Walk w{o, st};
     w.left = entries;
     w.until = o.now_ms() + ms;
-    fs_of(w, at, cut);
+    if (fs_of(w, at, name, cut)) {
+        st.done = true;
+        st.ok = false;
+        return st;
+    }
     struct stat s;
     if (o.fstatat(at, name.c_str(), &s, AT_SYMLINK_NOFOLLOW) != 0) {
         st.done = true;

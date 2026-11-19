@@ -644,7 +644,9 @@ private:
     Run* victim(int cls) const;
     const Run* blocker() const;
     bool quitting() const;
-    bool admit(const std::string& id, const SvcManifest& m, const Run* gone = nullptr, bool back = false) const;
+    long mem_avail(const std::string& id, Slot& s);
+    bool admit(long avail, const std::string& id, const SvcManifest& m, const Run* gone = nullptr,
+               bool back = false) const;
     bool canvas_buffers(Run& r, int64_t now);
     void canvas_fault(Run& r, const char* what, int64_t now);
     void canvas_frame_in(Run& r, const LinkBody& b, bool dropped, int64_t now);

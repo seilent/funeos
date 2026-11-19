@@ -467,6 +467,12 @@ cmd_verify() {
     walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
     cmp -s "$t/xImage" "$(hook_kernel ximage)" || die "xImage differs from $(hook_kernel ximage)"
     hook_kernel image "$t/xImage"
+    python3 - "$t/xImage" <<'EOF' || die "xImage has no MemAvailable in /proc/meminfo, the service manager reads it"
+import sys, zlib
+d = open(sys.argv[1], "rb").read()
+k = zlib.decompressobj(31).decompress(d[d.find(b"\x1f\x8b\x08"):])
+sys.exit(b"MemAvailable:" not in k)
+EOF
     (( $(stat -c %s "$t/rootfs.squashfs") <= mtd2 )) || die "rootfs above $mtd2 bytes"
     fit "$(stat -c %s "$t/rootfs.squashfs")"
     [[ $(od -An -tu2 -j20 -N2 "$t/rootfs.squashfs") == "$(od -An -tu2 -j20 -N2 "$u/rootfs.squashfs")" ]] ||

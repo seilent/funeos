@@ -74,8 +74,9 @@ bool parts(const char* man_path, const char* pay_path, int nicons, char** icon_p
         fprintf(stderr, "funeos-svcpkg: cannot read the manifest or the payload\n");
         return false;
     }
-    if (svc_manifest_parse((const uint8_t*)man.data(), man.size(), m) != SvcManifestError::None) {
-        fprintf(stderr, "funeos-svcpkg: the manifest does not parse\n");
+    SvcManifestError e = svc_manifest_parse((const uint8_t*)man.data(), man.size(), m);
+    if (e != SvcManifestError::None) {
+        fprintf(stderr, "funeos-svcpkg: the manifest does not parse: %s\n", svc_manifest_error_name(e));
         return false;
     }
     icons.clear();

@@ -114,6 +114,8 @@ const char* svc_fault_name(SvcFault f)
         return "rate";
     case SvcFault::Unasked:
         return "unasked";
+    case SvcFault::Minor:
+        return "minor";
     }
     return "?";
 }
@@ -266,6 +268,8 @@ SvcFault svc_hello_check(const LinkBody& b, const SvcManifest& m, SvcHelloInfo& 
         return SvcFault::Value;
     if (!svc_id_ok(b.str("id")) || b.str("id") != m.id || b.u("version") != m.version)
         return SvcFault::Value;
+    if (b.u("minor") < m.minor)
+        return SvcFault::Minor;
     out.id = b.str("id");
     out.version = (uint32_t)b.u("version");
     out.minor = (uint8_t)b.u("minor");

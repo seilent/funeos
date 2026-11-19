@@ -347,6 +347,18 @@ builtcases() {
         mkiso "$c" "$c/k/xImage" "$d/rootfs.new" "$u/iso" "$c/w/out/v1.upt" || missing "$c image not made"
         run "v1 verify xImage cap" "fw-v1: xImage above $cap bytes" FUNEOS_V1_KERNEL="$c/k" "${nargs[@]}" verify
         sudo -n rm -rf "${c:?}"
+
+        c=$k/v1-nomemavail
+        place v1 "$c" || missing "$c not placed"
+        mkdir -p "$c/k"
+        cp "$kernel/sets-need.txt" "$c/k/" &&
+            { head -c 64 "$kernel/xImage" && printf 'MemTotal: 1 kB\n' | gzip -c; } > "$c/k/xImage" ||
+            missing "$c kernel not made"
+        awk -v m="$(md5sum < "$c/k/xImage" | cut -c1-32)" '$1 == "xImage" {$3 = m} {print}' "$kernel/report.txt" > "$c/k/report.txt"
+        mkiso "$c" "$c/k/xImage" "$d/rootfs.new" "$u/iso" "$c/w/out/v1.upt" || missing "$c image not made"
+        run "v1 verify kernel with no MemAvailable" "fw-v1: xImage has no MemAvailable" FUNEOS_V1_KERNEL="$c/k" \
+            "${nargs[@]}" verify
+        sudo -n rm -rf "${c:?}"
     fi
 
     for m in "version v0.0.0-neg" "cardfw no"; do

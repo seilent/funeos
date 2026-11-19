@@ -33,6 +33,7 @@ enum class SvcFault : uint8_t {
     Rights,
     Rate,
     Unasked,
+    Minor,
 };
 
 const char* svc_fault_name(SvcFault f);

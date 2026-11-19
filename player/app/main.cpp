@@ -63,6 +63,7 @@
 #if FD_NET
 #include "scrobsend.h"
 #include "../sig/sig.h"
+#include "../svc/admit.h"
 #include "../svc/builtin.h"
 #include "../svc/install.h"
 #include "../svc/ipc.h"
@@ -146,6 +147,7 @@ static_assert(board::kHasWifi == bool(FD_NET));
 static_assert(std::string_view(board::kName) != "v1" || board::kSvcBoard == svcproto::val::BOARD::v1);
 static_assert(std::string_view(board::kName) != "r1" || board::kSvcBoard == svcproto::val::BOARD::r1);
 static_assert(std::string_view(board::kName) != "a105" || board::kSvcBoard == svcproto::val::BOARD::a105);
+static_assert(svc_floors(board::kSvcBoard)->board == board::kSvcBoard);
 #endif
 
 int64_t now_ns()

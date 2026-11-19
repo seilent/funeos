@@ -69,7 +69,6 @@ bool deafened = false, dropped = false, pkce_login = false, store_clear = false,
 int prefs_seen = 0;
 std::map<std::string, std::string> prefs_now;
 uint16_t store_out = 0;
-uint8_t hello_minor = (uint8_t)sp::minor;
 uint32_t hello_version = kSvcDemoVersion;
 bool quit_log = false;
 uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << sp::feature::heldKeys |
@@ -1380,8 +1379,6 @@ int main(int argc, char** argv)
                 hello_feats = 0;
             if (b.str("key") == "dumpable" && v == "1")
                 dumpable = true;
-            if (b.str("key") == "minor")
-                hello_minor = (uint8_t)atoi(v.c_str());
             if (b.str("key") == "quitlog" && v == "1")
                 quit_log = true;
         }
@@ -1393,7 +1390,7 @@ int main(int argc, char** argv)
     LinkWriter h;
     h.u32(sp::tag::HELLO::magic, (uint32_t)sp::magic)
         .u8(sp::tag::HELLO::major, (uint8_t)sp::major)
-        .u8(sp::tag::HELLO::minor, hello_minor)
+        .u8(sp::tag::HELLO::minor, (uint8_t)sp::minor)
         .u64(sp::tag::HELLO::features, hello_feats)
         .str(sp::tag::HELLO::id, id)
         .u32(sp::tag::HELLO::version, hello_version);

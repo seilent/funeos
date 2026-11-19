@@ -24,6 +24,8 @@ hook_kernel() {
                 [[ $have == "$want" ]] || die "$kernel/$p md5 $have, kernel/boards/a105/kernel.txt has $want"
             done < "$table"
             grep -qaF "Linux version $release (" "$kernel/Image" || die "$kernel/Image is not release $release"
+            grep -qaF "MemAvailable:" "$kernel/Image" ||
+                die "$kernel/Image has no MemAvailable in /proc/meminfo, the service manager reads it"
             ;;
         dirs)
             echo "lib/modules/$release"

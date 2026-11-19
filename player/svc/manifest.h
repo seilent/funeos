@@ -29,6 +29,7 @@ struct SvcIcon {
 
 constexpr uint16_t kSvcApiMin = 1;
 constexpr uint16_t kSvcApiMax = 1;
+constexpr uint8_t kSvcMinorMin = 14;
 constexpr const char* kSvcMbedtlsMin = "3.6.7";
 
 struct SvcManifest {
@@ -78,6 +79,7 @@ enum class SvcManifestError : uint8_t {
     Api,
     Tls,
     Memory,
+    Limit,
 };
 
 const char* svc_manifest_error_name(SvcManifestError e);

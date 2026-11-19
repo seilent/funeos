@@ -200,10 +200,15 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     if (r.word.empty())
         return;
     int n = std::max<int>(1, (int)lines.size());
-    int sub = top + px(tok::detailTitleDrop + (n - 1) * pitch + subp);
-    if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), r.word, tx * 64, sub,
-                      alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
-        retry_ = true;
+    TextStyle ws = kept_text(role::detailSub).style();
+    std::vector<std::string> words =
+        wrap_lines(fonts_, ws, r.word, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+    for (size_t i = 0; i < words.size(); i++) {
+        int sub = top + px(tok::detailTitleDrop + (n - 1) * pitch + (fx)(i + 1) * subp);
+        if (!draw_clipped(c, fonts_, ws, words[i], tx * 64, sub, alpha256(role::detailSub.alpha),
+                          {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
+            retry_ = true;
+    }
 }
 
 void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)

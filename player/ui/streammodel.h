@@ -38,6 +38,7 @@ class StreamSend {
 public:
     virtual ~StreamSend() {}
     virtual void clear(const std::string& id) = 0;
+    virtual void reset_prefs(const std::string& id) = 0;
     virtual void keys_shown(const std::string& id) = 0;
     virtual void keys_confirm(const std::string& id, bool yes) = 0;
 };

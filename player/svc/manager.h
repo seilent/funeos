@@ -67,9 +67,11 @@ public:
     std::string proc = "/proc", sysvipc = "/proc/sysvipc";
 };
 
+enum class SvcFileRead : uint8_t { Ok, Absent, Unreadable, Bad };
+
 class SvcUids {
 public:
-    void load(const std::string& path, int base, int count, int base2 = 0, int count2 = 0);
+    SvcFileRead load(const std::string& path, int base, int count, int base2 = 0, int count2 = 0);
     int get(const std::string& id) const;
     int take(const std::string& id);
     bool drop(const std::string& id);
@@ -273,7 +275,7 @@ struct SvcInfo {
     std::string why, notice_title, notice_text, name, account, logout_why;
 };
 
-enum class SvcKeysResult : uint8_t { Wait, Ok, Refused, BadValue, Busy, Off, Absent };
+enum class SvcKeysResult : uint8_t { Wait, Ok, Refused, BadValue, Busy, Off, Absent, NoStatus };
 
 struct SvcKeysAsk {
     std::string id, name;
@@ -326,6 +328,7 @@ public:
     const std::vector<SvcListed>& builtin() const { return builtin_; }
     bool listed() const { return listed_; }
     void set_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs);
+    bool reset_prefs(const std::string& id);
     std::vector<std::pair<std::string, std::string>> prefs(const std::string& id) const;
     std::vector<std::string> prefs_ids() const;
     void reset(const std::string& id);
@@ -485,7 +488,7 @@ private:
         bool canvas_ui = false;
         std::string why;
         std::vector<std::pair<std::string, std::string>> prefs;
-        bool prefs_new = false, prefs_file = false;
+        bool prefs_new = false, prefs_file = false, prefs_bad = false, prefs_due = false, keep_plays = false;
         SvcManifest seen;
         bool seen_on = false;
         int8_t signed_in = -1;
@@ -685,6 +688,7 @@ private:
     void run_fault(Run& r, SvcFault f, int64_t now);
     void flush_events(bool quit = false);
     void post_keep();
+    void post_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs, bool reset);
     bool events_want(const std::string& id, int64_t now);
     void prune_events();
     int64_t boot_now() const;

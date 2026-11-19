@@ -210,24 +210,30 @@ bool svc_dl_row(const SvcView& v) { return v.download && (v.downloads || v.queue
 std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 {
     std::vector<std::string> out;
-    if (!v.logging_out)
+    if (!v.logging_out && !v.prefs_bad)
         out.push_back(v.signed_in == 1 ? "sign out" : "sign in");
-    if (phone)
+    if (phone && !v.prefs_bad)
         out.push_back("sign in on phone");
-    for (const SvcSettingView& st : v.settings)
-        out.push_back(st.label);
+    if (!v.prefs_bad)
+        for (const SvcSettingView& st : v.settings)
+            out.push_back(st.label);
     if (svc_dl_row(v))
         out.push_back("remove all");
+    if (v.prefs_bad)
+        out.push_back("reset settings");
     out.push_back("clear data");
     return out;
 }
 
 std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out((v.logging_out ? 0 : 1) + (phone ? 1 : 0));
-    for (const SvcSettingView& st : v.settings)
-        out.push_back(st.key);
+    std::vector<std::string> out(v.prefs_bad ? 0 : (v.logging_out ? 0 : 1) + (phone ? 1 : 0));
+    if (!v.prefs_bad)
+        for (const SvcSettingView& st : v.settings)
+            out.push_back(st.key);
     if (svc_dl_row(v))
+        out.push_back("");
+    if (v.prefs_bad)
         out.push_back("");
     out.push_back("");
     return out;
@@ -235,10 +241,13 @@ std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 
 std::vector<std::string> svc_sheet_cells(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out((v.logging_out ? 0 : 1) + (phone ? 1 : 0));
-    for (const SvcSettingView& st : v.settings)
-        out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
+    std::vector<std::string> out(v.prefs_bad ? 0 : (v.logging_out ? 0 : 1) + (phone ? 1 : 0));
+    if (!v.prefs_bad)
+        for (const SvcSettingView& st : v.settings)
+            out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
     if (svc_dl_row(v))
+        out.push_back("");
+    if (v.prefs_bad)
         out.push_back("");
     out.push_back("");
     return out;
@@ -4982,7 +4991,8 @@ void App::stream_model(const StreamModel& m, int64_t now)
         kept |= r.id == stream_target_;
     if (!kept && over_ == Over::Sheet && sheet_.stream && !over_closing_)
         close_overlay(now);
-    if (!kept && over_ == Over::Dialog && dialog_ == DialogKind::SvcClear && !over_closing_)
+    if (!kept && over_ == Over::Dialog && (dialog_ == DialogKind::SvcClear || dialog_ == DialogKind::SvcReset) &&
+        !over_closing_)
         close_overlay(now);
     if (started_ && had != !m.rows.empty())
         settings_.set_info(settings_info(), now);
@@ -5069,8 +5079,8 @@ void App::apps_model(const AppsModel& m, int64_t now)
     for (const AppsRow& r : apps_m_.rows)
         kept = kept || (dialog_ == DialogKind::AppInstall ? !r.installed && r.file == apps_file_
                                                           : r.installed && r.id == apps_target_);
-    bool mine =
-        dialog_ == DialogKind::AppInstall || dialog_ == DialogKind::AppRemove || dialog_ == DialogKind::AppClear;
+    bool mine = dialog_ == DialogKind::AppInstall || dialog_ == DialogKind::AppRemove ||
+                dialog_ == DialogKind::AppClear || dialog_ == DialogKind::AppReset;
     if (!kept && mine)
         close_overlay(now);
 }
@@ -5162,6 +5172,11 @@ void App::apps_open(const AppsRow& r, int64_t now)
     if (r.word == "stopped") {
         apps_target_ = r.id;
         apps_ask("app stopped", {r.name}, "close", "", DialogKind::AppStopped, true, now);
+        return;
+    }
+    if (r.prefs_bad) {
+        apps_target_ = r.id;
+        apps_ask("reset settings?", {r.name}, "reset settings", "keep settings", DialogKind::AppReset, false, now);
         return;
     }
     if (r.pages && !prefs().streaming) {
@@ -5640,7 +5655,8 @@ void App::svc_tick(int64_t now)
             cancel_touch();
             close_overlay(now);
         }
-        if (over_ == Over::Dialog && (dialog_ == DialogKind::SvcClear || dialog_ == DialogKind::SvcRemove) &&
+        if (over_ == Over::Dialog &&
+            (dialog_ == DialogKind::SvcClear || dialog_ == DialogKind::SvcReset || dialog_ == DialogKind::SvcRemove) &&
             !over_closing_)
             close_overlay(now);
         if (over_ == Over::Keyboard && kbd_.request().target == KbTarget::SvcSearch && !over_closing_)
@@ -6081,13 +6097,16 @@ void App::svc_sheet_pick(int i, int64_t now)
         return;
     }
     if (key.empty() && (verb == "sign in" || verb == "sign in on phone" || verb == "clear data" ||
-                        verb == "remove all")) {
+                        verb == "remove all" || verb == "reset settings")) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw("svc_sheet_pick");
         if (verb == "clear data") {
             stream_target_ = v->id;
             svc_name_ask(DialogKind::SvcClear, "clear data?", v->name, "clear data", "keep data", now);
+        } else if (verb == "reset settings") {
+            stream_target_ = v->id;
+            svc_name_ask(DialogKind::SvcReset, "reset settings?", v->name, "reset settings", "keep settings", now);
         } else if (verb == "remove all") {
             svc_name_ask(DialogKind::SvcRemove, "remove downloads?", v->name, "remove all", "keep all", now);
         } else {
@@ -6235,8 +6254,8 @@ void App::stream_tick(int64_t now)
     if (on == stream_)
         return;
     if (!on && in_stack(PageId::Stream)) {
-        bool mine =
-            (over_ == Over::Sheet && sheet_.stream) || (over_ == Over::Dialog && dialog_ == DialogKind::SvcClear);
+        bool mine = (over_ == Over::Sheet && sheet_.stream) ||
+                    (over_ == Over::Dialog && (dialog_ == DialogKind::SvcClear || dialog_ == DialogKind::SvcReset));
         if (mine && !over_closing_)
             close_overlay(now);
         if (phase_ != Phase::Page || top() != PageId::Stream || over_ != Over::None)
@@ -8617,6 +8636,7 @@ bool App::confirm_dialog() const
     case DialogKind::Rebuild:
     case DialogKind::AppRemove:
     case DialogKind::AppClear:
+    case DialogKind::AppReset:
         return true;
     default:
         return false;
@@ -8715,6 +8735,11 @@ void App::dialog_accept(int64_t now)
         }
         return;
     }
+    if (dialog_ == DialogKind::AppReset) {
+        if (item == "reset settings" && stream_send_ && !apps_target_.empty())
+            stream_send_->reset_prefs(apps_target_);
+        return;
+    }
     if (dialog_ == DialogKind::AppError || dialog_ == DialogKind::AppStopped)
         return;
     if (dialog_ == DialogKind::SvcClear) {
@@ -8724,6 +8749,11 @@ void App::dialog_accept(int64_t now)
                 bd_src_->clear_svc(stream_target_);
             svc_asked_.clear();
         }
+        return;
+    }
+    if (dialog_ == DialogKind::SvcReset) {
+        if (item == "reset settings" && stream_send_ && prefs().streaming)
+            stream_send_->reset_prefs(stream_target_);
         return;
     }
     if (dialog_ == DialogKind::SvcKeys) {
@@ -12193,7 +12223,10 @@ SettingsInfo App::settings_info() const
     i.end_track = end_track_ok();
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
-                              v.signed_in != 1 ? "not signed in" : v.account.empty() ? "signed in" : v.account});
+                              v.prefs_bad         ? "settings not read"
+                              : v.signed_in != 1  ? "not signed in"
+                              : v.account.empty() ? "signed in"
+                                                  : v.account});
     return i;
 }
 
@@ -13883,10 +13916,12 @@ bool App::sheet_target(SheetTarget& t)
         t.apps = true;
         t.title = r->name;
         apps_target_ = r->id;
+        sheet_verbs_.clear();
         if (r->removable)
-            sheet_verbs_ = {"remove app", "clear data"};
-        else
-            sheet_verbs_ = {"clear data"};
+            sheet_verbs_.push_back("remove app");
+        if (r->prefs_bad)
+            sheet_verbs_.push_back("reset settings");
+        sheet_verbs_.push_back("clear data");
         return true;
     }
     if (top() == PageId::Stream) {
@@ -15645,12 +15680,17 @@ void App::accept_menu(int64_t now)
             toast_.show(now, "streaming is off", "settings > streaming");
             return;
         }
-        if (sheet_.apps && (verb == "clear data" || verb == "remove app")) {
+        if (sheet_.apps && (verb == "clear data" || verb == "remove app" || verb == "reset settings")) {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_5");
             if (verb == "clear data") {
                 apps_ask("clear data?", {sheet_.title}, "clear data", "keep data", DialogKind::AppClear, false, now);
+                return;
+            }
+            if (verb == "reset settings") {
+                apps_ask("reset settings?", {sheet_.title}, "reset settings", "keep settings", DialogKind::AppReset,
+                         false, now);
                 return;
             }
             std::string at = player_ && player_->playing() ? player_->path() : std::string();

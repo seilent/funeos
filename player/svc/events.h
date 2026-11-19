@@ -64,7 +64,7 @@ public:
     size_t release(const std::string& id, SvcPlayHold h);
     size_t stamp(uint64_t boot, int64_t offset_ms);
     size_t unstamped(const std::string& id) const;
-    std::map<std::string, SvcPlayDrops> prune(int64_t unix_ms, bool clock);
+    std::map<std::string, SvcPlayDrops> prune(int64_t unix_ms, bool clock, const std::set<std::string>& held = {});
     bool waiting(const std::string& id, uint32_t run, int64_t now) const;
     int64_t next_at(const std::string& id, uint32_t run, int64_t now) const;
     void drop(const std::string& id);

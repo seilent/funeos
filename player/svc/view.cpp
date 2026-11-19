@@ -28,6 +28,8 @@ std::string svc_run_word(const SvcInfo& i, bool needs_card)
 {
     if (i.clearing)
         return "clearing";
+    if (i.refused && i.why == "prefs")
+        return "settings not read";
     if (i.refused)
         return "broken";
     if (i.stopped)
@@ -53,6 +55,8 @@ std::string svc_app_word(const SvcInfo& i, const SvcListed& l)
         return w;
     if (i.refused && i.why == "host")
         return "newer firmware";
+    if (i.refused && i.why == "prefs")
+        return "settings not read";
     if (i.refused)
         return "broken";
     if (i.stopped)
@@ -88,6 +92,8 @@ std::vector<SvcAppView> svc_apps(const SvcManager& svc, bool icons)
         a.removing = i.removing_app;
         a.app = i.app;
         a.update_pending = i.update_pending;
+        a.prefs_bad = i.refused && i.why == "prefs" && !i.clearing && !i.removing_app && !i.installing &&
+                      !i.update_pending;
         a.done = i.progress_done;
         a.total = i.progress_total;
         if (icons && i.app)
@@ -121,6 +127,7 @@ AppsModel svc_apps_model(const SvcManager& svc, AppsIcons& icons)
         r.id = a.id;
         r.name = a.name;
         r.word = svc_apps_word(a);
+        r.prefs_bad = a.prefs_bad;
         r.account = a.account;
         r.kind = a.kind;
         r.pages = a.kind == svcproto::val::KIND::pages;
@@ -305,6 +312,12 @@ void SvcStream::clear(const std::string& id)
         m->clear(id);
 }
 
+void SvcStream::reset_prefs(const std::string& id)
+{
+    if (m)
+        m->reset_prefs(id);
+}
+
 void SvcStream::keys_shown(const std::string& id)
 {
     if (m)
@@ -473,6 +486,7 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
         v.queued = i.queued;
         v.removing = i.removing;
         v.logging_out = i.logging_out;
+        v.prefs_bad = i.refused && i.why == "prefs" && !i.clearing;
         v.online = svc.link_up();
         v.pivots = sh.pivots;
         v.settings = sh.settings;
@@ -620,7 +634,14 @@ uint8_t SvcLink::keys(uint32_t session, const std::string& id, std::vector<std::
     return r == kLinkWait ? 0 : (uint8_t)r;
 }
 
-int SvcLink::keys_result(const std::string& id) { return m ? keys_code(m->keys_result(id)) : (int)proto::err::busy; }
+int SvcLink::keys_result(const std::string& id, std::string& text)
+{
+    if (!m)
+        return proto::err::busy;
+    SvcKeysResult r = m->keys_result(id);
+    text = r == SvcKeysResult::NoStatus ? "keys not saved" : "";
+    return keys_code(r);
+}
 
 void SvcLink::keys_drop(const std::string& id)
 {

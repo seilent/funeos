@@ -177,7 +177,7 @@ ui/app.h|a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(
 ui/app.h|uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0, np_shifts_ = 0;|1
 ui/appspage.cpp|draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));|1
 ui/appspage.cpp|clip, {}, kWhite))|1
-ui/appspage.cpp|alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))|1
+ui/appspage.cpp|{tx, top, right, top + px(tok::detailRow)}, {}, kWhite))|1
 ui/btpage.cpp|bool ok = c.clip().empty() || fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a);|1
 ui/detail.cpp|draw_centered(c, g.ring(d, stroke), bcx, bcy, kWhite, ba);|1
 ui/detail.cpp|draw_centered(c, g.glyph("back", px(r.glyph)), bcx, bcy, kWhite, ba);|1

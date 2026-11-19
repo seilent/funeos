@@ -137,32 +137,95 @@ bool write_format(const std::string& path, uint32_t v)
     return write_atomic(path, text.data(), text.size(), "", 0600) && fsync_dir(dir_of(path));
 }
 
-bool read_prefs(const std::string& path, std::vector<std::pair<std::string, std::string>>& out)
+SvcFileRead read_owned(const std::string& path, size_t cap, std::string& text, std::string& why)
+{
+    text.clear();
+    why.clear();
+    int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0) {
+        int e = errno;
+        why = strerror(e);
+        return e == ENOENT ? SvcFileRead::Absent : SvcFileRead::Unreadable;
+    }
+    struct stat st;
+    if (fstat(f, &st) != 0)
+        why = strerror(errno);
+    else if (!S_ISREG(st.st_mode))
+        why = "not a regular file";
+    else if (st.st_uid != geteuid())
+        why = "owned by uid " + std::to_string(st.st_uid);
+    else if (st.st_size > (off_t)cap)
+        why = "over " + std::to_string(cap) + " bytes";
+    text.resize(why.empty() ? (size_t)st.st_size : 0);
+    size_t got = 0;
+    while (got < text.size()) {
+        ssize_t n = ::read(f, &text[got], text.size() - got);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            why = n < 0 ? strerror(errno) : "shorter than its size";
+            break;
+        }
+        got += (size_t)n;
+    }
+    ::close(f);
+    if (!why.empty())
+        text.clear();
+    return why.empty() ? SvcFileRead::Ok : SvcFileRead::Unreadable;
+}
+
+const char* prefs_rule(const std::vector<std::pair<std::string, std::string>>& have, const std::string& k,
+                       const std::string& v)
+{
+    if (!svc_setting_key_ok(k))
+        return "bad key";
+    if (v.size() > kPrefValueMax)
+        return "value too long";
+    if (!svc_text_ok(v))
+        return "value not text";
+    if (std::any_of(have.begin(), have.end(), [&](const auto& p) { return p.first == k; }))
+        return "key twice";
+    if (have.size() == kPrefsCount)
+        return "too many lines";
+    return nullptr;
+}
+
+bool prefs_ok(const std::vector<std::pair<std::string, std::string>>& prefs)
+{
+    std::vector<std::pair<std::string, std::string>> have;
+    for (const auto& p : prefs) {
+        if (prefs_rule(have, p.first, p.second))
+            return false;
+        have.push_back(p);
+    }
+    return true;
+}
+
+SvcFileRead read_prefs(const std::string& path, std::vector<std::pair<std::string, std::string>>& out,
+                       std::string& why)
 {
     out.clear();
-    int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (f < 0)
-        return false;
-    struct stat st;
-    std::string text(kPrefsMax, '\0');
-    bool ok = fstat(f, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_size <= (off_t)kPrefsMax &&
-              read(f, &text[0], (size_t)st.st_size) == st.st_size;
-    ::close(f);
-    text.resize(ok ? (size_t)st.st_size : 0);
-    if (!ok || (!text.empty() && text.back() != '\n'))
-        return false;
+    std::string text;
+    SvcFileRead r = read_owned(path, kPrefsMax, text, why);
+    if (r != SvcFileRead::Ok)
+        return r;
+    int line = 0;
     for (size_t a = 0; a < text.size();) {
+        line++;
         size_t b = text.find('\n', a), eq = text.find('=', a);
-        std::string k = eq > b ? "" : text.substr(a, eq - a), v = eq > b ? "" : text.substr(eq + 1, b - eq - 1);
-        bool dup = std::any_of(out.begin(), out.end(), [&](const auto& p) { return p.first == k; });
-        if (!svc_setting_key_ok(k) || v.size() > kPrefValueMax || !svc_text_ok(v) || dup || out.size() == kPrefsCount) {
+        const char* rule = b == std::string::npos ? "no newline at the end" : eq > b ? "no =" : nullptr;
+        std::string k = rule ? "" : text.substr(a, eq - a), v = rule ? "" : text.substr(eq + 1, b - eq - 1);
+        if (!rule)
+            rule = prefs_rule(out, k, v);
+        if (rule) {
             out.clear();
-            return false;
+            why = "line " + std::to_string(line) + ": " + rule;
+            return SvcFileRead::Bad;
         }
         out.push_back({k, v});
         a = b + 1;
     }
-    return true;
+    return SvcFileRead::Ok;
 }
 
 bool own_dir(const std::string& path, mode_t mode)
@@ -460,7 +523,7 @@ bool SvcOps::rename_path(const std::string& from, const std::string& to)
     return ::rename(from.c_str(), to.c_str()) == 0;
 }
 
-void SvcUids::load(const std::string& path, int base, int count, int base2, int count2)
+SvcFileRead SvcUids::load(const std::string& path, int base, int count, int base2, int count2)
 {
     path_ = path;
     base_ = base;
@@ -468,7 +531,11 @@ void SvcUids::load(const std::string& path, int base, int count, int base2, int 
     base2_ = base2;
     count2_ = count2;
     map_.clear();
-    std::string text = slurp(path, 4096);
+    std::string text, why;
+    SvcFileRead r = read_owned(path, 4096, text, why);
+    if (r == SvcFileRead::Unreadable)
+        fprintf(stderr, "funeos: svc: %s not read, %s\n", path.c_str(), why.c_str());
+    int lines = 0, bad = 0, first = 0;
     size_t a = 0;
     while (a < text.size()) {
         size_t b = text.find('\n', a);
@@ -476,17 +543,25 @@ void SvcUids::load(const std::string& path, int base, int count, int base2, int 
             b = text.size();
         std::string line = text.substr(a, b - a);
         a = b + 1;
+        lines++;
         char id[16];
         int uid;
         char extra;
-        if (sscanf(line.c_str(), "%d %15s %c", &uid, id, &extra) != 2 || !owns(uid) || !svc_id_ok(id) || get(id) >= 0)
-            continue;
         bool used = false;
+        bool ok = sscanf(line.c_str(), "%d %15s %c", &uid, id, &extra) == 2 && owns(uid) && svc_id_ok(id) &&
+                  get(id) < 0;
         for (const auto& e : map_)
-            used = used || e.first == uid;
-        if (!used)
+            used = used || (ok && e.first == uid);
+        if (ok && !used) {
             map_.push_back({uid, id});
+            continue;
+        }
+        bad++;
+        first = first ? first : lines;
     }
+    if (bad)
+        fprintf(stderr, "funeos: svc: %s: %d lines not read, the first line %d\n", path.c_str(), bad, first);
+    return bad ? SvcFileRead::Bad : r;
 }
 
 bool SvcUids::owns(int uid) const
@@ -1300,8 +1375,14 @@ bool SvcManager::start(int64_t now)
             if (s.prefs_file)
                 continue;
             s.prefs_file = true;
-            if (!read_prefs(o_.paths.dir + "/" + id + ".prefs", s.prefs))
-                fprintf(stderr, "funeos: svc: %s.prefs not read\n", id.c_str());
+            std::string why;
+            SvcFileRead r = read_prefs(o_.paths.dir + "/" + id + ".prefs", s.prefs, why);
+            s.prefs_bad = s.keep_plays = r == SvcFileRead::Unreadable || r == SvcFileRead::Bad;
+            if (!s.prefs_bad)
+                continue;
+            s.refused = true;
+            s.why = "prefs";
+            fprintf(stderr, "funeos: svc: %s.prefs not read, %s\n", id.c_str(), why.c_str());
         }
     }
     for (const auto& e : uids_.all())
@@ -1578,7 +1659,8 @@ void SvcManager::end_clear(const std::string& id, Slot& s)
     s.signed_in = 0;
     s.account.clear();
     s.prefs.clear();
-    s.prefs_new = false;
+    s.prefs_new = s.prefs_due = false;
+    s.prefs_bad = s.prefs_bad && s.prefs_file;
     if (s.forgotten && uids_.get(id) >= 0)
         uids_.drop(id);
     reset(id);
@@ -1600,25 +1682,45 @@ void SvcManager::set_prefs(const std::string& id, const std::vector<std::pair<st
     if (!svc_id_ok(id))
         return;
     Slot& s = slot(id);
-    if (s.clearing || s.prefs == prefs)
+    if (s.clearing || s.prefs_bad || s.prefs == prefs)
         return;
     s.prefs = prefs;
     s.prefs_new = true;
     s.prefs_file = true;
-    Job j;
-    j.kind = Job::Prefs;
-    j.text = o_.paths.dir + "/" + id + ".prefs";
-    for (const auto& p : prefs) {
-        std::string line = p.first + "=" + p.second + "\n";
-        j.blob.insert(j.blob.end(), line.begin(), line.end());
-    }
-    post(std::move(j));
+    s.prefs_due = !prefs_ok(prefs);
+    if (!s.prefs_due)
+        post_prefs(id, prefs, false);
     auto h = hubs_.find(id);
     Run* r = run_of(id);
     if (h != hubs_.end() && r && r->phase == SvcPhase::Ready)
         h->second->exempt_all(clock_ms(CLOCK_MONOTONIC));
     if (r)
         push_env(*r, false);
+}
+
+void SvcManager::post_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs,
+                            bool reset)
+{
+    Job j;
+    j.kind = Job::Prefs;
+    j.text = o_.paths.dir + "/" + id + ".prefs";
+    if (reset)
+        j.id = id;
+    for (const auto& p : prefs) {
+        std::string line = p.first + "=" + p.second + "\n";
+        j.blob.insert(j.blob.end(), line.begin(), line.end());
+    }
+    post(std::move(j));
+}
+
+bool SvcManager::reset_prefs(const std::string& id)
+{
+    auto it = slots_.find(id);
+    if (!started_ || down_ || it == slots_.end() || !it->second.prefs_bad || it->second.clearing ||
+        it->second.forgetting)
+        return false;
+    post_prefs(id, {}, true);
+    return true;
 }
 
 std::vector<std::pair<std::string, std::string>> SvcManager::prefs(const std::string& id) const
@@ -1639,11 +1741,12 @@ std::vector<std::string> SvcManager::prefs_ids() const
 void SvcManager::reset(const std::string& id)
 {
     Slot& s = slot(id);
-    s.stopped = s.refused = s.list_refused = false;
+    s.stopped = s.list_refused = false;
+    s.refused = s.prefs_bad;
     rev_++;
     s.exits.clear();
     s.retry_at = 0;
-    s.why.clear();
+    s.why = s.prefs_bad ? "prefs" : "";
     if (verify_id_ == id)
         verify_gen_++;
 }
@@ -2331,6 +2434,8 @@ void SvcManager::finish(Run& r, int64_t now)
     bool counted = r.counted || r.why.empty();
     bool updated = r.why == "update";
     events_.exited(r.id, r.gen, counted);
+    if (r.ready_at)
+        slot(r.id).keep_plays = false;
     prune_events();
     flush_events();
     char st[32];
@@ -3216,9 +3321,13 @@ bool SvcManager::events_want(const std::string& id, int64_t now)
 
 void SvcManager::prune_events()
 {
-    bool clock = clock_set_ && clock_src_ != sp::val::CLOCK_SOURCE::floor;
+    bool clock = started_ && clock_set_ && clock_src_ != sp::val::CLOCK_SOURCE::floor;
     int64_t unix_now = clock ? clock_ms_ + (boot_now() - clock_boot_) : 0;
-    for (const auto& d : events_.prune(unix_now, clock)) {
+    std::set<std::string> held;
+    for (const auto& e : slots_)
+        if (e.second.keep_plays)
+            held.insert(e.first);
+    for (const auto& d : events_.prune(unix_now, clock, held)) {
         if (d.second.tries)
             fprintf(stderr, "funeos: svc: %s play events dropped, %zu, too many tries\n", d.first.c_str(),
                     d.second.tries);
@@ -3610,7 +3719,8 @@ int64_t SvcManager::next_at(int64_t now) const
             } else if (!mine) {
                 at(s.keys.by);
             } else if (!s.keys.checked) {
-                at(s.keys_known || !(kr->feats >> sp::feature::heldKeys & 1) ? now : kr->ready_at + o_.ask_ms);
+                bool wait = !s.keys.card && !s.keys_known && (kr->feats >> sp::feature::heldKeys & 1);
+                at(wait ? kr->ready_at + o_.ask_ms : now);
             }
             if (s.keys.until)
                 at(s.keys.until);
@@ -3976,17 +4086,23 @@ void SvcManager::take_done(int64_t now)
                     orders_[id] = o_.installs->order(id);
                 }
             for (const SvcListed& l : builtin_) {
-                std::vector<std::pair<std::string, std::string>>& p = slot(l.id).prefs;
+                Slot& s = slot(l.id);
+                std::vector<std::pair<std::string, std::string>>& p = s.prefs;
                 auto known = [&](const std::pair<std::string, std::string>& e) {
                     for (const SvcSetting& st : l.manifest.settings)
                         if (st.key == e.first)
                             return std::find(st.choices.begin(), st.choices.end(), e.second) != st.choices.end();
                     return false;
                 };
-                if (l.why.empty() && (cleaned_ || !o_.installs))
+                if (l.why.empty() && (cleaned_ || !o_.installs)) {
                     p.erase(std::remove_if(p.begin(), p.end(), [&](const auto& e) { return !known(e); }), p.end());
-                if (l.why.empty()) {
-                    Slot& s = slot(l.id);
+                    if (s.prefs_due && prefs_ok(p)) {
+                        s.prefs_due = false;
+                        post_prefs(l.id, p, false);
+                    }
+                }
+                std::string why = l.why.empty() && s.prefs_bad ? "prefs" : l.why;
+                if (why.empty()) {
                     if (s.list_refused) {
                         s.refused = s.list_refused = false;
                         s.why.clear();
@@ -3994,10 +4110,9 @@ void SvcManager::take_done(int64_t now)
                     streams(l.id);
                     continue;
                 }
-                Slot& s = slot(l.id);
                 s.refused = s.list_refused = true;
-                s.why = l.why;
-                fprintf(stderr, "funeos: svc: %s not started, %s\n", l.id.c_str(), l.why.c_str());
+                s.why = why;
+                fprintf(stderr, "funeos: svc: %s not started, %s\n", l.id.c_str(), why.c_str());
             }
             break;
         case Job::Verify:
@@ -4059,6 +4174,24 @@ void SvcManager::take_done(int64_t now)
                 events_retry_at_ = now + kSvcTracksSaveMs;
             }
             break;
+        case Job::Prefs: {
+            if (d.id.empty() || !d.ok)
+                break;
+            Slot& s = slot(d.id);
+            if (!s.prefs_bad)
+                break;
+            s.prefs_bad = false;
+            rev_++;
+            log_info("funeos: svc: %s.prefs reset\n", d.id.c_str());
+            if (s.why != "prefs")
+                break;
+            s.refused = s.list_refused = false;
+            s.why.clear();
+            for (const SvcListed& l : builtin_)
+                if (l.id == d.id && l.why.empty())
+                    streams(d.id);
+            break;
+        }
         default:
             break;
         }
@@ -4335,7 +4468,8 @@ void SvcManager::io_loop()
                 fprintf(stderr, "funeos: svc: %s not written\n", j.text.c_str());
             break;
         case Job::Prefs:
-            if (!write_atomic(j.text, j.blob.data(), j.blob.size(), "", 0600) || !fsync_dir(dir_of(j.text)))
+            d.ok = write_atomic(j.text, j.blob.data(), j.blob.size(), "", 0600) && fsync_dir(dir_of(j.text));
+            if (!d.ok)
                 fprintf(stderr, "funeos: svc: %s not written\n", j.text.c_str());
             break;
         case Job::End:
@@ -5669,8 +5803,13 @@ void SvcManager::keys_poll(int64_t now)
             continue;
         if (!k.checked) {
             bool held = kr->feats >> sp::feature::heldKeys & 1;
-            if (held && !s.keys_known && now < kr->ready_at + (k.card ? o_.keys_card_ms : o_.ask_ms))
+            if (held && !s.keys_known && !k.card && now < kr->ready_at + o_.ask_ms)
                 continue;
+            if (held && !s.keys_known && !k.card) {
+                fprintf(stderr, "funeos: svc: %s sent no STATUS, keys not sent\n", e.first.c_str());
+                keys_end(e.first, s, SvcKeysResult::NoStatus, now);
+                continue;
+            }
             k.checked = true;
             for (const auto& f : k.kv)
                 if (!held || !s.keys_known || s.keys_held.count(f.first))
@@ -6845,9 +6984,10 @@ void SvcManager::apps_done(Done& d, int64_t now)
         }
         if (res.ok) {
             Slot& s = slot(d.id);
-            s.seen_on = s.stopped = s.refused = s.list_refused = false;
+            s.seen_on = s.stopped = s.list_refused = false;
+            s.refused = s.prefs_bad;
             s.exits.clear();
-            s.why.clear();
+            s.why = s.prefs_bad ? "prefs" : "";
             s.retry_at = now;
             if (d.hold && hold_now) {
                 windows_.insert(d.id);

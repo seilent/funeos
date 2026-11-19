@@ -35,7 +35,7 @@ struct SvcView {
     std::string id, name, account;
     int signed_in = -1;
     bool needs_card = false, phone = false, favorites = false, download = false, removing = false, online = false,
-         logging_out = false;
+         logging_out = false, prefs_bad = false;
     uint32_t downloads = 0, queued = 0;
     std::vector<SvcPivotView> pivots;
     std::vector<SvcSettingView> settings;
@@ -45,8 +45,8 @@ struct SvcView {
         return id == o.id && name == o.name && account == o.account && signed_in == o.signed_in &&
                needs_card == o.needs_card && phone == o.phone && favorites == o.favorites && download == o.download &&
                removing == o.removing && online == o.online && logging_out == o.logging_out &&
-               downloads == o.downloads && queued == o.queued && pivots == o.pivots && settings == o.settings &&
-               login == o.login;
+               prefs_bad == o.prefs_bad && downloads == o.downloads && queued == o.queued && pivots == o.pivots &&
+               settings == o.settings && login == o.login;
     }
     bool operator!=(const SvcView& o) const { return !(*this == o); }
 };
@@ -54,7 +54,7 @@ struct SvcView {
 struct SvcAppView {
     std::string id, name, state, account, icon;
     uint8_t kind = 0;
-    bool home = false, screen_hold = false, removing = false, app = false, update_pending = false;
+    bool home = false, screen_hold = false, removing = false, app = false, update_pending = false, prefs_bad = false;
     std::vector<uint8_t> keys;
     int signed_in = -1, restarts_left = 0;
     uint32_t order = 0;
@@ -64,7 +64,8 @@ struct SvcAppView {
         return id == o.id && name == o.name && state == o.state && account == o.account && kind == o.kind &&
                home == o.home && screen_hold == o.screen_hold && keys == o.keys && signed_in == o.signed_in &&
                restarts_left == o.restarts_left && icon == o.icon && removing == o.removing && order == o.order &&
-               done == o.done && total == o.total && app == o.app && update_pending == o.update_pending;
+               done == o.done && total == o.total && app == o.app && update_pending == o.update_pending &&
+               prefs_bad == o.prefs_bad;
     }
     bool operator!=(const SvcAppView& o) const { return !(*this == o); }
 };

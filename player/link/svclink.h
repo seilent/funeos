@@ -62,7 +62,7 @@ public:
     virtual ~LinkSvc() {}
     virtual uint8_t keys(uint32_t session, const std::string& id, std::vector<std::pair<std::string, std::string>>&& kv,
                          int64_t until) = 0;
-    virtual int keys_result(const std::string& id) = 0;
+    virtual int keys_result(const std::string& id, std::string& text) = 0;
     virtual void keys_drop(const std::string& id) = 0;
     virtual uint32_t login_rev() const = 0;
     virtual std::vector<LinkSvcLogin> logins() const = 0;

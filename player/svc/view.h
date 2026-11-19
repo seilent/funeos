@@ -39,6 +39,7 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory, AppsSend {
     };
     std::map<std::string, Shape> shapes;
     void clear(const std::string& id) override;
+    void reset_prefs(const std::string& id) override;
     void keys_shown(const std::string& id) override;
     void keys_confirm(const std::string& id, bool yes) override;
     uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
@@ -75,7 +76,7 @@ struct SvcLink : LinkSvc {
     std::function<int64_t()> clock;
     uint8_t keys(uint32_t session, const std::string& id, std::vector<std::pair<std::string, std::string>>&& kv,
                  int64_t until) override;
-    int keys_result(const std::string& id) override;
+    int keys_result(const std::string& id, std::string& text) override;
     void keys_drop(const std::string& id) override;
     uint32_t login_rev() const override;
     std::vector<LinkSvcLogin> logins() const override;

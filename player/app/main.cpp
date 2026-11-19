@@ -597,6 +597,7 @@ WifiModel shot_wifi(const std::string& how)
 
 struct ShotStream : StreamSend {
     void clear(const std::string&) override {}
+    void reset_prefs(const std::string&) override {}
     void keys_shown(const std::string&) override {}
     void keys_confirm(const std::string&, bool) override {}
 };
@@ -665,6 +666,11 @@ AppsModel shot_apps(const std::string& how)
         m.rows[4].name = "THE VERY LONG NAMED SPACE BATTLE ARENA DELUXE EDITION FOR EVERY SINGLE BOARD";
     } else if (how == "removeplaying") {
         m.rows[0].removable = true;
+    } else if (how == "prefsbad" || how == "resetask" || how == "resetsheet" || how == "resetasklong") {
+        m.rows[2].word = "settings not read";
+        m.rows[2].prefs_bad = true;
+        if (how == "resetasklong")
+            m.rows[2].name = "THE VERY LONG NAMED SPACE BATTLE ARENA DELUXE EDITION FOR EVERY SINGLE BOARD";
     } else if (how == "linkask") {
         AppsAsk a;
         a.id = "tanks";
@@ -682,7 +688,7 @@ StreamModel shot_stream(const std::string& how, const std::string& id, const std
     static const std::pair<const char*, const char*> states[] = {
         {"notsigned", "not signed in"}, {"homeout", "not signed in"}, {"signedin", "signed in"},
         {"stopped", "stopped"},         {"broken", "broken"},          {"nocard", "no card"},
-        {"clearing", "clearing"}};
+        {"clearing", "clearing"},       {"prefsbad", "settings not read"}};
     StreamModel m;
     StreamRow svc;
     svc.id = id;
@@ -747,7 +753,7 @@ struct ShotLinkSvc : LinkSvc {
     {
         return proto::err::refused;
     }
-    int keys_result(const std::string&) override { return proto::err::refused; }
+    int keys_result(const std::string&, std::string&) override { return proto::err::refused; }
     void keys_drop(const std::string&) override {}
     uint32_t login_rev() const override { return 0; }
     std::vector<LinkSvcLogin> logins() const override { return {}; }
@@ -772,7 +778,7 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
 {
     SvcView v;
     v.id = "tidal";
-    v.name = how == "setlong" ? "Night Radio Plus Extended" : "TIDAL";
+    v.name = how == "setlong" || how == "resetasklong" ? "Night Radio Plus Extended" : "TIDAL";
     bool start = how.compare(0, 10, "phonestart") == 0;
     bool phone = how.compare(0, 5, "phone") == 0 && how != "phonestartcode";
     v.signed_in = how.compare(0, 5, "login") == 0 || how == "setout" || phone || start ? 0 : 1;
@@ -787,6 +793,9 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     v.online = how != "dloffline" && how != "dlopenhold";
     v.downloads = how == "dlremovesheet" || how == "dlremoveall" ? 3 : 0;
     v.logging_out = how == "signoutflight";
+    v.prefs_bad = how.compare(0, 5, "reset") == 0;
+    if (v.prefs_bad)
+        v.signed_in = -1;
     if (how == "dloffline" || how == "dlopenhold")
         v.pivots.push_back({"downloads", "downloads", true});
     if (live) {
@@ -3054,7 +3063,11 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     ShotSvc shot_svc;
     if (!sf.empty() && sf[0] == "svcbrowse") {
         shot_svc.how = sf.size() > 2 ? sf[2] : "hub";
-        app.stream_model(shot_stream(shot_svc.how == "clearing" ? "clearing" : "", "tidal", "TIDAL"), 0);
+        std::string browse_row = shot_svc.how == "clearing"                 ? "clearing"
+                                 : shot_svc.how.compare(0, 5, "reset") == 0 ? "prefsbad"
+                                                                            : "";
+        std::string browse_name = shot_svc.how == "resetasklong" ? "Night Radio Plus Extended" : "TIDAL";
+        app.stream_model(shot_stream(browse_row, "tidal", browse_name), 0);
         app.set_svc_send(&shot_svc);
         app.svc_model(shot_svc_views(shot_svc.how, false), 0);
     }
@@ -3688,7 +3701,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                             }});
         if (how == "streamtoast")
             pick(0);
-        if (how == "stopped")
+        if (how == "stopped" || how == "resetask" || how == "resetasklong")
             pick(2);
         else if (how == "newer")
             pick(6);
@@ -3703,7 +3716,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at = knob(at, 8) + 600;
         else if (how == "installing" || how == "offer")
             at = knob(at, 4) + 600;
-        else if (how == "updating")
+        else if (how == "updating" || how == "prefsbad")
             at = knob(at, 2) + 600;
         if (how == "remove" || how == "clear" || how == "helpersheet" || how == "removeplaying") {
             if (how == "remove" || how == "clear")
@@ -3717,8 +3730,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 at += 800;
             }
         }
-        if (how == "sheet") {
-            at = knob(at, 1) + 300;
+        if (how == "sheet" || how == "resetsheet") {
+            at = knob(at, how == "sheet" ? 1 : 2) + 300;
             acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
             at += 800;
         } else if (how == "installerror") {
@@ -3903,6 +3916,16 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             }
             if (how == "signoutfailed") {
                 acts.push_back({at, [&app](int t) { app.svc_note(SvcNote{"tidal", SvcLogout::Failed}, t); }});
+                at += 800;
+            }
+        } else if (how == "resetsheet" || how == "resetask" || how == "resetasklong") {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+            if (how != "resetsheet") {
+                key(at, Ev::KnobSelect);
                 at += 800;
             }
         } else if (how.compare(0, 5, "sheet") == 0) {

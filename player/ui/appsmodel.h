@@ -12,7 +12,7 @@ struct AppsRow {
     std::shared_ptr<const std::string> icon;
     uint8_t kind = 0;
     bool installed = true, update = false, fits = true, pages = false, removable = false, installing = false;
-    bool removing = false, update_pending = false;
+    bool removing = false, update_pending = false, prefs_bad = false;
     uint32_t version = 0, order = 0;
     uint64_t size = 0;
     std::vector<uint8_t> sha;
@@ -21,8 +21,8 @@ struct AppsRow {
         return id == o.id && name == o.name && word == o.word && file == o.file && account == o.account &&
                kind == o.kind && installed == o.installed && update == o.update && fits == o.fits &&
                pages == o.pages && removable == o.removable && installing == o.installing &&
-               removing == o.removing && update_pending == o.update_pending && version == o.version &&
-               order == o.order && size == o.size && sha == o.sha &&
+               removing == o.removing && update_pending == o.update_pending && prefs_bad == o.prefs_bad &&
+               version == o.version && order == o.order && size == o.size && sha == o.sha &&
                (icon ? icon->size() : 0) == (o.icon ? o.icon->size() : 0) && (!icon || !o.icon || *icon == *o.icon);
     }
     bool operator!=(const AppsRow& o) const { return !(*this == o); }

@@ -677,7 +677,8 @@ void LinkServer::svc_waits(int64_t now)
         Peer* p = peer(it->gen);
         if (p && p->s->closed())
             p = nullptr;
-        int r = p ? svc_->keys_result(it->id) : kLinkWait;
+        std::string text;
+        int r = p ? svc_->keys_result(it->id, text) : kLinkWait;
         if (r == kLinkWait && p && now < it->drop_at) {
             ++it;
             continue;
@@ -689,7 +690,7 @@ void LinkServer::svc_waits(int64_t now)
         log_info("funeos: companion SVC_KEYS reply %s\n", r ? link_err_text((uint8_t)r) : "ok");
         if (p) {
             if (r)
-                p->s->fail(it->c, (uint8_t)r, link_err_text((uint8_t)r), now);
+                p->s->fail(it->c, (uint8_t)r, text.empty() ? link_err_text((uint8_t)r) : text, now);
             else
                 p->s->reply(it->c, LinkWriter(), now);
             svc_touched_.push_back(p->gen);

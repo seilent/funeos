@@ -386,12 +386,12 @@ size_t SvcEvents::unstamped(const std::string& id) const
     return n;
 }
 
-std::map<std::string, SvcPlayDrops> SvcEvents::prune(int64_t unix_ms, bool clock)
+std::map<std::string, SvcPlayDrops> SvcEvents::prune(int64_t unix_ms, bool clock, const std::set<std::string>& held)
 {
     std::map<std::string, SvcPlayDrops> out;
     for (auto it = recs_.begin(); it != recs_.end();) {
         bool tries = it->e.tries >= kSvcPlayTries;
-        bool old = !tries && clock && it->e.stamped && unix_ms - it->e.end_at > kSvcPlayAgeMs;
+        bool old = !tries && clock && it->e.stamped && !held.count(it->id) && unix_ms - it->e.end_at > kSvcPlayAgeMs;
         if (!tries && !old) {
             ++it;
             continue;

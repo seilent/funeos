@@ -1784,8 +1784,8 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped, AppAsk,
-        AppClear, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep,
+        PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
+        AppAsk, AppClear, AppReset, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,

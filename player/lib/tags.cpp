@@ -4,8 +4,10 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <fcntl.h>
 #include <map>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 #include <unordered_map>
 
@@ -1162,6 +1164,125 @@ const int kBitrates[2][3][16] = {
         {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0},
         {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}}};
 const int kRates[3] = {44100, 48000, 32000};
+constexpr uint64_t kMpegSlack = 4, kMpegRun = 8, kMpegAhead = 8 << 10;
+
+std::atomic<uint32_t> g_walk_cap{kMp3WalkCap};
+
+struct MpegFrame {
+    uint32_t kind = 0;
+    int rate = 0, kbps = 0, spf = 0;
+    bool mono = false;
+    size_t side = 0, len = 0;
+};
+
+struct MpegWalk {
+    uint64_t frames = 0, bytes = 0;
+    bool capped = false;
+};
+
+bool mpeg_frame(const uint8_t* p, MpegFrame& h)
+{
+    if (p[0] != 0xFF || (p[1] & 0xE0) != 0xE0)
+        return false;
+    int vid = p[1] >> 3 & 3, layer = p[1] >> 1 & 3, bri = p[2] >> 4, sri = p[2] >> 2 & 3, pad = p[2] >> 1 & 1;
+    if (vid == 1 || layer == 0 || bri == 0 || bri == 15 || sri == 3)
+        return false;
+    bool v1 = vid == 3;
+    int lay = 3 - layer;
+    h.kind = (uint32_t)(p[1] & 0x1E) << 8 | (p[2] & 0x0C);
+    h.rate = kRates[sri] >> (vid == 3 ? 0 : vid == 2 ? 1 : 2);
+    h.kbps = kBitrates[v1 ? 0 : 1][lay][bri];
+    h.spf = lay == 0 ? 384 : lay == 1 ? 1152 : v1 ? 1152 : 576;
+    h.mono = (p[3] >> 6) == 3;
+    h.side = lay == 2 ? (v1 ? (h.mono ? 17 : 32) : (h.mono ? 9 : 17)) : 0;
+    h.len = lay == 0 ? (size_t)(12 * h.kbps * 1000 / h.rate + pad) * 4
+                     : (size_t)(h.spf / 8 * h.kbps * 1000 / h.rate + pad);
+    return true;
+}
+
+int mpeg_tag(const uint8_t* p, size_t room, const MpegFrame& h)
+{
+    size_t x = 4 + h.side;
+    if (x + 4 <= room && (memcmp(p + x, "Xing", 4) == 0 || memcmp(p + x, "Info", 4) == 0))
+        return 1;
+    return room >= 40 && memcmp(p + 36, "VBRI", 4) == 0 ? 2 : 0;
+}
+
+bool mpeg_pair(const uint8_t* p, size_t room, MpegFrame& h)
+{
+    MpegFrame g;
+    return mpeg_frame(p, h) && (h.len + 4 > room || (mpeg_frame(p + h.len, g) && g.kind == h.kind));
+}
+
+int mpeg_line(const Reader& r, uint64_t at, uint64_t end, const MpegFrame& h, double mean, uint64_t n)
+{
+    uint64_t q = at + (uint64_t)(double(n) * mean), lo = q > at + kMpegSlack ? q - kMpegSlack : at;
+    std::vector<uint8_t> buf;
+    size_t want = (size_t)std::min<uint64_t>(end > lo ? end - lo : 0, (kMpegRun + 1) * (h.len + 4) + 2 * kMpegSlack);
+    if (!r.block(lo, want, buf))
+        return -1;
+    for (size_t i = 0; i <= 2 * kMpegSlack && i + 4 <= buf.size(); i++) {
+        size_t p = i;
+        uint64_t k = n;
+        MpegFrame f;
+        while (k <= n + kMpegRun && p + 4 <= buf.size() && mpeg_frame(&buf[p], f) && f.kind == h.kind &&
+               f.kbps == h.kbps && std::fabs(double(lo + p - at) - double(k) * mean) <= kMpegSlack) {
+            p += f.len;
+            k++;
+        }
+        if (k > n + kMpegRun)
+            return 1;
+    }
+    return 0;
+}
+
+int mpeg_cbr(const Reader& r, uint64_t at, uint64_t end, const MpegFrame& h)
+{
+    double mean = double(h.spf) / 8 * h.kbps * 1000 / h.rate;
+    uint64_t total = (uint64_t)(double(end - at) / mean);
+    if (total <= 2 * kMpegRun + 2)
+        return 0;
+    int mid = mpeg_line(r, at, end, h, mean, total / 2);
+    return mid <= 0 ? mid : mpeg_line(r, at, end, h, mean, total - kMpegRun - 2);
+}
+
+bool mpeg_walk(const Reader& r, uint64_t at, uint64_t end, const MpegFrame& h, uint64_t cap, MpegWalk& w)
+{
+    std::vector<uint8_t> buf(kSyncScan);
+    uint64_t first = at, base = at, have = 0;
+    bool synced = true;
+    while (at + 4 <= end) {
+        if (at + kMpegAhead > base + have && base + have < end) {
+            if (r.stop && r.stop->load(std::memory_order_relaxed)) {
+                r.stopped = true;
+                return false;
+            }
+            if (at - first >= cap) {
+                w.capped = true;
+                break;
+            }
+            if (at > base)
+                posix_fadvise(r.fd, (off_t)base, (off_t)(at - base), POSIX_FADV_DONTNEED);
+            have = std::min<uint64_t>(kSyncScan, end - at);
+            if (!r.get(at, buf.data(), (size_t)have))
+                return false;
+            base = at;
+        }
+        const uint8_t* p = &buf[at - base];
+        MpegFrame f;
+        bool ok = (synced ? mpeg_frame(p, f) : mpeg_pair(p, (size_t)(base + have - at), f)) && f.kind == h.kind &&
+                  at + f.len <= end;
+        if (ok) {
+            w.frames += !mpeg_tag(p, (size_t)(base + have - at), f);
+            at += f.len;
+        } else {
+            at++;
+        }
+        synced = ok;
+    }
+    w.bytes = at - first;
+    return true;
+}
 
 void mpeg_duration(const Reader& r, uint64_t start, uint64_t end, Tags& t)
 {
@@ -1170,33 +1291,51 @@ void mpeg_duration(const Reader& r, uint64_t start, uint64_t end, Tags& t)
     if (scan < 4 || !r.block(start, (size_t)scan, buf))
         return;
     for (size_t i = 0; i + 4 <= buf.size(); i++) {
-        const uint8_t* p = buf.data() + i;
-        if (p[0] != 0xFF || (p[1] & 0xE0) != 0xE0)
+        MpegFrame h;
+        if (!mpeg_pair(buf.data() + i, buf.size() - i, h))
             continue;
-        int vid = p[1] >> 3 & 3, layer = p[1] >> 1 & 3, bri = p[2] >> 4, sri = p[2] >> 2 & 3;
-        if (vid == 1 || layer == 0 || bri == 0 || bri == 15 || sri == 3)
-            continue;
-        bool v1 = vid == 3;
-        int rate = kRates[sri] >> (vid == 3 ? 0 : vid == 2 ? 1 : 2);
-        int lay = 3 - layer;
-        int kbps = kBitrates[v1 ? 0 : 1][lay][bri];
-        int spf = lay == 0 ? 384 : lay == 1 ? 1152 : v1 ? 1152 : 576;
-        bool mono = (p[3] >> 6) == 3;
-        size_t side = lay == 2 ? (v1 ? (mono ? 17 : 32) : (mono ? 9 : 17)) : 0;
-        t.rate = (uint32_t)rate;
-        t.channels = mono ? 1 : 2;
-        size_t x = i + 4 + side;
-        uint32_t frames = 0;
-        if (x + 12 <= buf.size() && (memcmp(&buf[x], "Xing", 4) == 0 || memcmp(&buf[x], "Info", 4) == 0)) {
-            if (be32(&buf[x + 4]) & 1)
+        t.rate = (uint32_t)h.rate;
+        t.channels = h.mono ? 1 : 2;
+        size_t x = i + 4 + h.side;
+        uint64_t at = start + i, span = end - at;
+        uint32_t frames = 0, bytes = 0;
+        int tag = mpeg_tag(buf.data() + i, buf.size() - i, h);
+        if (tag == 1 && x + 12 <= buf.size()) {
+            uint32_t flags = be32(&buf[x + 4]);
+            size_t bx = x + 8 + (flags & 1 ? 4 : 0);
+            if (flags & 1)
                 frames = be32(&buf[x + 8]);
-        } else if (i + 4 + 32 + 18 <= buf.size() && memcmp(&buf[i + 36], "VBRI", 4) == 0) {
+            if (flags & 2 && bx + 4 <= buf.size())
+                bytes = be32(&buf[bx]);
+        } else if (tag == 2 && i + 4 + 32 + 18 <= buf.size()) {
             frames = be32(&buf[i + 36 + 14]);
+            bytes = be32(&buf[i + 36 + 10]);
         }
-        if (frames)
-            t.dur_ms = (uint32_t)((uint64_t)frames * spf * 1000 / rate);
-        else if (kbps)
-            t.dur_ms = (uint32_t)((end - (start + i)) * 8 / (uint64_t)kbps);
+        if (frames && !(bytes && span > bytes + std::max<uint64_t>(kSyncScan, bytes / 100))) {
+            t.dur_ms = (uint32_t)((uint64_t)frames * h.spf * 1000 / h.rate);
+            return;
+        }
+        int cbr = mpeg_cbr(r, at, end, h);
+        if (cbr < 0)
+            return;
+        if (cbr) {
+            t.dur_ms = (uint32_t)(span * 8 / (uint64_t)h.kbps);
+            return;
+        }
+        MpegWalk w;
+        timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        bool ok = mpeg_walk(r, at, end, h, g_walk_cap.load(std::memory_order_relaxed), w);
+        if (r.stopped)
+            return;
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        t.walked = true;
+        t.walk_ms = (uint32_t)((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000);
+        if (!ok || !w.frames || !w.bytes)
+            return;
+        uint64_t n = w.capped ? (uint64_t)(double(w.frames) * double(span) / double(w.bytes)) : w.frames;
+        t.dur_ms = (uint32_t)std::min<uint64_t>(n * h.spf * 1000 / h.rate, 0xFFFFFFFFu);
+        t.dur_est = w.capped;
         return;
     }
 }
@@ -2241,10 +2380,21 @@ bool parse(const Reader& r, Format fmt, Tags& t)
 
 }
 
-bool read_tags(int fd, uint64_t size, Format fmt, Tags& t)
+bool read_tags(int fd, uint64_t size, Format fmt, Tags& t, const std::atomic<bool>* stop, bool* stopped)
 {
     Reader r{fd, size};
-    return parse(r, fmt, t);
+    r.stop = stop;
+    bool ok = parse(r, fmt, t);
+    if (stopped)
+        *stopped = r.stopped;
+    if (r.err)
+        errno = r.err;
+    return ok;
+}
+
+void set_mp3_walk_cap(uint32_t bytes)
+{
+    g_walk_cap.store(bytes, std::memory_order_relaxed);
 }
 
 std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt)

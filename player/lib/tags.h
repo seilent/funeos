@@ -32,7 +32,8 @@ struct Tags {
     std::vector<std::string> artists, mbids;
     int track = 0, disc = 0, year = 0;
     bool compilation = false;
-    uint32_t dur_ms = 0, rate = 0;
+    uint32_t dur_ms = 0, rate = 0, walk_ms = 0;
+    bool dur_est = false, walked = false;
     uint8_t depth = 0, channels = 0;
     Codec codec = Codec::None;
     int16_t track_gain = kNoGain, album_gain = kNoGain;
@@ -47,7 +48,10 @@ struct Tags {
 
 Format format_of(const char* name);
 ArtKind art_kind_of(const uint8_t* head, size_t n);
-bool read_tags(int fd, uint64_t size, Format f, Tags& out);
+bool read_tags(int fd, uint64_t size, Format f, Tags& out, const std::atomic<bool>* stop = nullptr,
+               bool* stopped = nullptr);
+constexpr uint32_t kMp3WalkCap = 64u << 20;
+void set_mp3_walk_cap(uint32_t bytes);
 std::vector<std::string> read_lyrics(int fd, uint64_t size, Format f);
 bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err = nullptr,
                  const std::atomic<bool>* stop = nullptr, bool* stopped = nullptr);

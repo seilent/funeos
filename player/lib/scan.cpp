@@ -896,10 +896,17 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
         TreeRes r = open_file(o_.root + "/" + rel, fd);
         if (fd >= 0) {
             errno = 0;
-            ok = read_tags(fd, (uint64_t)size, fmt, tags);
+            bool stopped = false;
+            ok = read_tags(fd, (uint64_t)size, fmt, tags, o_.cancel, &stopped);
             int err = errno;
             posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
             ::close(fd);
+            if (stopped) {
+                st_.error = "cancelled";
+                return false;
+            }
+            st_.walks += tags.walked;
+            st_.walk_ms += tags.walk_ms;
             if (tree_class(err) == TreeErr::Fail)
                 r = {TreeErr::Fail, err};
         }
@@ -925,7 +932,7 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
         cued = parse_cue_block(tags.cue_block.data(), tags.cue_block.size(), tags.rate, cs);
     if (cued && !sheet && cs.tracks.size() == 1 && cs.tracks[0].begin_ms == 0 && cs.tracks[0].end_ms == 0)
         cued = false;
-    if (cued && tags.dur_ms) {
+    if (cued && tags.dur_ms && !tags.dur_est) {
         cs.tracks.erase(std::remove_if(cs.tracks.begin(), cs.tracks.end(),
                                        [&](const CueTrack& k) { return k.begin_ms >= tags.dur_ms; }),
                         cs.tracks.end());
@@ -971,7 +978,7 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     CueSheet chs;
     if (tags.stik2)
         t.flags |= kStik2;
-    if (chapter_cue(tags.chapters, tags.dur_ms, chs))
+    if (chapter_cue(tags.chapters, tags.dur_est ? 0 : tags.dur_ms, chs))
         t.flags |= kChaptered;
     const OldRec* was = oldt_.find(key, key2, -1);
     bool hint = want != splits_.end() ? want->second

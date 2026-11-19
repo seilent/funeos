@@ -10555,8 +10555,6 @@ int main(int argc, char** argv)
         ro.run = dirs.run;
         if (safe)
             ro.off = "safe";
-        else if (access((dirs.run + "/funeos.nort").c_str(), F_OK) == 0)
-            ro.off = "funeos.nort";
         else if (access((dev_dir + "/nouirt").c_str(), F_OK) == 0)
             ro.off = "dev/nouirt";
         ro.present = present_rt(p);

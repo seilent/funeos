@@ -2173,7 +2173,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mode bin arg p u dm first=0 why rk b1=0 hand
+    local n c mode bin arg p u dm first=0 why b1=0 hand
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -2480,16 +2480,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             exit 0
         fi
         if [ "$status" = 137 ] && [ $killed = 0 ] && [ $crec = 0 ] && [ -e "$t/funeos.rtkill" ]; then
-            if [ $rtk = 0 ] && true 2> /dev/null > "$t/funeos.nort"; then
-                rtk=1
-                [ $seen_h = 0 ] && put_n $n
-                rm -f "$t/funeos.rtkill" "$t/funeos.rtkill.tmp"
-                say "rt bound kill, ui rt off for this boot"
-                continue
-            fi
-            rk=second
-            [ $rtk = 1 ] || rk="nort unwritten"
-            say "rt bound kill counted, $rk"
+            rtk=$((rtk + 1))
+            say "rt bound kill counted, $rtk, $(cat "$t/funeos.rtkill" 2> /dev/null)"
         fi
         c=$((c + 1))
         put "$crashes" "$c"

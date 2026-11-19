@@ -102,6 +102,8 @@ if [ -n "$w" ]; then
     stamp 0
     feed < /dev/null > /dev/null 2>&1 &
     f=$!
+else
+    say "no petter"
 fi
 [ -e "$t/funeos.userdown" ] && [ ! -e "$t/funeos.refilled" ] && [ ! -e "$r/etc/funeos/norefill" ] &&
     [ ! -e "$r/data/funeos/dev/norefill" ] && refill

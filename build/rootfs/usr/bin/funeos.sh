@@ -500,6 +500,16 @@ wd_open() {
     wdt_pid > /dev/null && return 0
     ( setsid "$r/usr/bin/funeos-wdt" "$wd" "$t/funeos-wdt.pid" 60 1000 "$t/funeos.wdfeed" 10 \
         < /dev/null >> "$log" 2>&1 & )
+    ( wd_up & )
+}
+
+wd_up() {
+    local i=0
+    while ! wdt_pid > /dev/null; do
+        [ $i -lt 50 ] || { say "wdt start failed"; return; }
+        sleep 0.1
+        i=$((i + 1))
+    done
 }
 
 wd_feed() {

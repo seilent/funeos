@@ -109,14 +109,29 @@ marked() {
     [ -n "$n" ] && [ "$m" = "$(guid $((n - 26)))" ]
 }
 
-petter() {
+wdt_running() {
     local p
     p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
     case $(tr '\0' ' ' 2> /dev/null < "/proc/${p:-0}/cmdline") in
         *funeos-wdt*) return 0 ;;
     esac
+    return 1
+}
+
+wdt_up() {
+    local i=0
+    while ! wdt_running; do
+        [ $i -lt 50 ] || { say "wdt start failed"; return; }
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+petter() {
+    wdt_running && return 0
     ( setsid "$r/usr/bin/funeos-wdt" "$r/dev/watchdog" "$t/funeos-wdt.pid" 60 1000 "$t/funeos.wdfeed" 10 \
-        < /dev/null > /dev/null 2>&1 & )
+        < /dev/null > /dev/null 2>> "$r/dev/kmsg" & )
+    ( wdt_up & )
 }
 
 stamp() {

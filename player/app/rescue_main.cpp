@@ -6,7 +6,6 @@
 #include <string>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -35,23 +34,9 @@ int64_t mono() { return clock_ms(CLOCK_MONOTONIC); }
 
 void sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
 
-std::string exe_dir()
-{
-    char buf[512];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
-    if (n <= 0)
-        return ".";
-    buf[n] = 0;
-    char* s = strrchr(buf, '/');
-    return s ? std::string(buf, (size_t)(s - buf)) : ".";
-}
-
 bool open_fonts(Fonts& fonts)
 {
     std::string dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
-    struct stat st;
-    if (!getenv("FUNEOS_FONTS") && (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)))
-        dir = exe_dir() + "/fonts";
     std::string fall = env("FUNEOS_FALLBACK_DIR", "/usr/resource/fonts");
     return fonts.open(dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(dir));
 }

@@ -594,7 +594,8 @@ cmd_verify() {
     f=$(tag_of <(sudo -n cat "$t/rn/usr/bin/funeos"))
     [[ -n $f && $(sudo -n cat "$t/rn/etc/funeos/version") == "$f" ]] ||
         die "/etc/funeos/version is not the FUNEOS_VERSION ${f:-none} of usr/bin/funeos"
-    bad=$(diff <(id_root "$t/rn") "$t/iso/funeos.id" | grep '^[<>]' | tr '\n' ' ')
+    bad=$({ diff <(id_root "$t/rn") "$t/iso/funeos.id" || (($? == 1)); } | sed -n '/^[<>]/p' | tr '\n' ' ') ||
+        die "funeos.id does not compare with the rootfs"
     [[ -z $bad ]] || die "funeos.id differs from the rootfs: $bad"
     echo "fw-$b: funeos.id names the rootfs: $(tr '\n' ' ' < "$t/iso/funeos.id")"
     hook_kernel verify
@@ -653,7 +654,8 @@ cmd_info() {
     if [[ $id == yes ]]; then
         [[ $tag == yes && $(cat "$it/rk/etc/funeos/version" 2> /dev/null) == "$ver" ]] ||
             die "info: $img has a funeos.id, its etc/funeos/version is not the FUNEOS_VERSION ${ver:-none} of usr/bin/funeos"
-        bad=$(diff <(id_root "$it/rk") "$it/iso/funeos.id" | grep '^[<>]' | tr '\n' ' ')
+        bad=$({ diff <(id_root "$it/rk") "$it/iso/funeos.id" || (($? == 1)); } | sed -n '/^[<>]/p' | tr '\n' ' ') ||
+            die "info: $img funeos.id does not compare with its rootfs"
         [[ -z $bad ]] || die "info: $img funeos.id differs from its rootfs: $bad"
     fi
     trailer_of "$img" && tr=yes

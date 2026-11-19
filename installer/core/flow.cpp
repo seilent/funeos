@@ -441,6 +441,7 @@ Seen Flow::look()
     UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader);
     if (!p.state.empty()) {
         s.state = p.state;
+        s.why = p.why;
         return s;
     }
     const UsbDevice& d = p.dev;
@@ -477,6 +478,8 @@ Seen Flow::look()
 
 Flow::Step Flow::wait_state(const Seen& s)
 {
+    if (s.state == "units-unread")
+        return fail(s.why);
     if (s.state == "none") {
         if (!none_since_)
             none_since_ = io_.clock.now_ms() + 1;
@@ -992,6 +995,24 @@ Flow::Step Flow::dispatch(const Seen& s)
         return stop("noadb", std::string("funeOS on the player has no adb interface: ") + kNoAdbNote + ".");
     if (!bound_ || kind_.empty()) {
         std::string serial = s.dev.serial, fmode;
+        if (!serial.empty() && s.dev.id == noserial_id_)
+            noserial_id_.clear();
+        if (serial.empty() && s.kind == UnitKind::Fastboot) {
+            if (s.dev.id != noserial_id_) {
+                noserial_id_ = s.dev.id;
+                noserial_at_ = io_.clock.now_ms();
+            }
+            if (io_.clock.now_ms() - noserial_at_ < (uint64_t)kUnlockWaitS * 1000) {
+                wait_line(kBusyNoSerial);
+                return again(kSlowMs);
+            }
+            if (bound_ && !j_.flow_open()) {
+                char id[16];
+                snprintf(id, sizeof id, "%04x:%04x", s.dev.vid, s.dev.pid);
+                std::string text = std::string("The player's USB device ") + id + " lists no serial.";
+                return told(Outcome::Failed, "error", text, state_name());
+            }
+        }
         if (s.kind == UnitKind::Funeos) {
             Adb a(usb_, io_.clock, io_.log);
             Step w;
@@ -1006,8 +1027,11 @@ Flow::Step Flow::dispatch(const Seen& s)
                     : cmdline_value(cmdline, "androidboot.mode") == "charger" ? "charger"
                                                                                : first_line(mode);
         }
-        if (serial.empty())
-            return again();
+        if (serial.empty()) {
+            char id[16];
+            snprintf(id, sizeof id, "%04x:%04x", s.dev.vid, s.dev.pid);
+            return fail(std::string("The player's USB device ") + id + " lists no serial.");
+        }
         std::string why;
         if (!bound_ && !bind(serial, why))
             return fail(why);
@@ -1143,7 +1167,11 @@ Flow::Step Flow::stock_step(const Seen& s)
     if (!j_.has("space")) {
         const StockModel* r = rows();
         uint64_t need = (internal ? total_bytes(walk_) : 0) + kSpaceSpare + (r ? part_estimate(*r, parts) : 0);
-        uint64_t have = io_.free ? io_.free(folder_) : free_space(folder_);
+        uint64_t have = 0;
+        std::string why;
+        if (!(io_.free ? io_.free(folder_, have, &why) : free_space(folder_, have, &why)))
+            return fail("The free space on " + folder_ + " did not read (" + why +
+                        "). Run install again with another backup folder.");
         if (have < need) {
             show(Gate::Space, {gb(need), folder_, gb(have)});
             return again(kSpaceMs);

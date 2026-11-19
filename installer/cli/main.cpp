@@ -244,7 +244,7 @@ bool known(const std::vector<std::string>& w)
 }
 
 struct Args {
-    std::string release_dir, backup, gpt, dev_boot, serial;
+    std::string release_dir, backup, gpt, dev_boot, serial, own;
     std::vector<std::string> words;
 };
 
@@ -258,8 +258,10 @@ int status(const std::string& data, const Args& args)
     if (!why.empty())
         return fail(why);
     Release r;
-    why = release_check(args.release_dir, release_policy(), r);
-    if (why.empty())
+    why = args.release_dir.empty() ? "" : release_check(args.release_dir, release_policy(), r);
+    if (args.release_dir.empty())
+        printf("release: the installer's own folder did not read (%s). Pass --release FOLDER.\n", args.own.c_str());
+    else if (why.empty())
         printf("release: %s seq %u%s, %s\n", r.version.c_str(), r.seq, r.test_signed ? " test signed" : "",
                r.sha_hex.c_str());
     else
@@ -378,7 +380,7 @@ int flow(const std::string& data, const Args& args)
 int run(const std::vector<std::string>& argv, bool wizard)
 {
     Args args;
-    args.release_dir = exe_dir();
+    args.release_dir = exe_dir(&args.own);
     for (size_t i = 0; i < argv.size(); i++) {
         const std::string& a = argv[i];
         std::string* to = a == "--release"          ? &args.release_dir
@@ -389,6 +391,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
                                                     : nullptr;
         if (to && i + 1 < argv.size()) {
             *to = argv[++i];
+            if (to == &args.release_dir && to->empty())
+                return fail("--release names no folder.");
             continue;
         }
         if (a.rfind("--", 0) == 0)
@@ -397,6 +401,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
     }
     if (wizard ? !args.words.empty() : !known(args.words))
         return usage();
+    if (args.release_dir.empty() && (wizard || args.words[0] == "install"))
+        return fail("The installer's own folder did not read (" + args.own + "). Pass --release FOLDER.");
     if (!args.dev_boot.empty() && release_build())
         return fail("--dev-boot-stock is for developer builds only");
     if (!args.words.empty() && args.words[0] == "fbcheck" && release_build())

@@ -19,15 +19,15 @@ bool append_sync(const std::string& path, const std::string& data);
 bool remove_file(const std::string& path);
 bool rename_file(const std::string& from, const std::string& to);
 bool flush_file(FILE* f);
-uint64_t free_space(const std::string& dir);
+bool free_space(const std::string& dir, uint64_t& out, std::string* why = nullptr);
 std::string home_dir();
-std::vector<std::string> list_dir(const std::string& dir);
+bool list_dir(const std::string& dir, std::vector<std::string>& out, std::string* why = nullptr);
 FILE* open_file(const std::string& path, const char* mode);
 bool random_bytes(void* out, size_t n);
 std::string random_hex(size_t bytes);
 std::string host_name();
 bool running_as_root();
-std::string exe_dir();
+std::string exe_dir(std::string* why = nullptr);
 
 #ifdef _WIN32
 std::wstring wide(const std::string& s);

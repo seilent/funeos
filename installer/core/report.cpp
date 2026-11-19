@@ -6,6 +6,7 @@
 #include "clock.h"
 #include "ops.h"
 #include "os.h"
+#include "unit.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -111,8 +112,11 @@ std::deque<std::string> unit_log(const std::string& data, const std::string& ser
 {
     std::deque<std::string> out;
     std::string dir = path_join(data, "logs"), tail = "-" + serial + ".log";
-    std::vector<std::string> names;
-    for (const std::string& n : list_dir(dir))
+    std::vector<std::string> names, all;
+    std::string why;
+    if (!list_dir(dir, all, &why))
+        out.push_back("The installer's log folder did not read (" + why + ").");
+    for (const std::string& n : all)
         if (!serial.empty() && n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0)
             names.push_back(n);
     std::sort(names.begin(), names.end());
@@ -133,7 +137,11 @@ std::string newest_unit(const std::string& data, std::vector<std::string>* damag
 {
     std::string best;
     int64_t at = -1;
-    for (const std::string& s : list_dir(path_join(data, "units"))) {
+    std::vector<std::string> units;
+    std::string unread;
+    if (!unit_serials(data, units, &unread) && damaged)
+        damaged->push_back(unread);
+    for (const std::string& s : units) {
         Journal j;
         std::string why, path = path_join(unit_dir(data, s), kJournalFile);
         if (!file_exists(path))

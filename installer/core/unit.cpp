@@ -39,7 +39,7 @@ bool recovery_named(const UsbDevice& d)
 
 bool nothing_read(const UsbDevice& d) { return d.serial.empty() && d.manufacturer.empty() && d.product.empty(); }
 
-bool known_serial(const UsbDevice& d, const std::string& data, const std::string& bound)
+bool known_serial(const UsbDevice& d, const std::string& data, const std::string& bound, std::string& why)
 {
     if (d.serial.empty())
         return false;
@@ -47,7 +47,10 @@ bool known_serial(const UsbDevice& d, const std::string& data, const std::string
         return true;
     if (data.empty() || !serial_form(d.serial))
         return false;
-    for (const std::string& s : list_dir(path_join(data, "units")))
+    std::vector<std::string> units;
+    if (!unit_serials(data, units, &why))
+        return false;
+    for (const std::string& s : units)
         if (s == d.serial)
             return true;
     return false;
@@ -68,11 +71,14 @@ void open_failed(UnitStatus& st, const char* what, UsbError e)
     st.notes.push_back(st.state == "busy" ? gate_text(Gate::Busy) : std::string(what) + " open: " + usb_error_name(e));
 }
 
-std::string busy_loader_serial(const std::string& data, bool lock)
+std::string busy_loader_serial(const std::string& data, bool lock, std::string& unread)
 {
     if (data.empty())
         return "";
-    for (const std::string& serial : list_dir(path_join(data, "units"))) {
+    std::vector<std::string> units;
+    if (!unit_serials(data, units, &unread))
+        return "";
+    for (const std::string& serial : units) {
         std::string path = path_join(unit_dir(data, serial), kJournalFile), why;
         Journal j;
         if (file_exists(path) && (!j.open(path, why) || journal_unlock_running(j) || (lock && journal_lock_running(j))))
@@ -193,7 +199,12 @@ void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
     Journal j;
     std::string why;
     if (st.serial.empty())
-        st.serial = busy_loader_serial(io.data, true);
+        st.serial = busy_loader_serial(io.data, true, why);
+    if (!why.empty()) {
+        st.state = "error";
+        st.notes.push_back(why + " The loader is not probed.");
+        return;
+    }
     std::string path = path_join(unit_dir(io.data, st.serial), kJournalFile);
     bool known = !st.serial.empty() && !io.data.empty() && file_exists(path), read = known && j.open(path, why);
     if (known && !read) {
@@ -359,6 +370,16 @@ UnitKind unit_kind(const UsbDevice& d)
     return UnitKind::None;
 }
 
+bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why)
+{
+    std::string e;
+    if (list_dir(path_join(data, "units"), out, &e))
+        return true;
+    if (why)
+        *why = "The installer's unit folder did not read (" + e + ").";
+    return false;
+}
+
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
                    bool loader_busy)
 {
@@ -368,8 +389,14 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
         if (d.access == UsbError::NoDevice)
             continue;
         UnitKind k = unit_kind(d);
-        if (k == UnitKind::None && d.vid == kGoogleVid && d.pid == kRecoveryPid && known_serial(d, data, bound))
+        std::string why;
+        if (k == UnitKind::None && d.vid == kGoogleVid && d.pid == kRecoveryPid && known_serial(d, data, bound, why))
             k = UnitKind::StockRecovery;
+        if (!why.empty()) {
+            p.state = "units-unread";
+            p.why = why;
+            return p;
+        }
         if (k == UnitKind::None)
             continue;
         units.push_back({"", d, k});
@@ -487,7 +514,14 @@ ModelRead model_read(Adb& a)
 UnitStatus unit_status(StatusIo& io)
 {
     UnitStatus st;
-    UnitPick p = unit_pick(io.usb.list(), io.data, "", !busy_loader_serial(io.data, true).empty());
+    std::string why;
+    bool busy = !busy_loader_serial(io.data, true, why).empty();
+    UnitPick p = unit_pick(io.usb.list(), io.data, "", busy);
+    if (!why.empty() || !p.why.empty()) {
+        st.state = "error";
+        st.notes.push_back((why.empty() ? p.why : why) + " The player is not probed.");
+        return st;
+    }
     if (!p.state.empty()) {
         st.state = p.state;
         st.notes.push_back(p.state == "none"        ? gate_text(Gate::Plug)

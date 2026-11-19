@@ -63,13 +63,13 @@ struct FlowIo {
     Ui& ui;
     const Release* release = nullptr;
     std::string data, folder, gpt_file, dev_boot_stock, version = "dev";
-    std::function<uint64_t(const std::string&)> free;
+    std::function<bool(const std::string&, uint64_t&, std::string*)> free;
 };
 
 std::string default_folder(const std::string& serial);
 
 struct Seen {
-    std::string state;
+    std::string state, why;
     UsbDevice dev;
     UnitKind kind = UnitKind::None;
 };
@@ -248,6 +248,8 @@ private:
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
     bool r2_refused_ = false;
     std::vector<std::string> reads_;
+    std::string noserial_id_;
+    uint64_t noserial_at_ = 0;
     std::vector<DeviceFile> walk_;
     bool walked_ = false, hb_moved_ = false, props_seen_ = false;
     std::string hb_, lock_owner_, unread_id_, boot_, pid_, net_;

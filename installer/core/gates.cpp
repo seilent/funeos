@@ -66,6 +66,8 @@ const char* const kDriverCli = "Windows needs a driver for the player's debug co
 const char* const kDriverFuneos =
     "Windows has no driver for the funeOS now on the player. Update funeOS from its card, then connect it again.";
 const char* const kUnlocking = "Unlocking, about 2 minutes. Keep the cable in. If the player asks to confirm, confirm it.";
+const char* const kBusyNoSerial =
+    "The player is busy erasing its storage (its loader lists no serial). Leave it connected.";
 const char* const kToLoader = "The player restarts into its loader; the screen may stay dark.";
 const char* const kAfterWrites = "The player restarts. It shows an unlocked notice for about 10 s.";
 const char* const kSetupRestarts = "The player sets up its storage and restarts twice.";

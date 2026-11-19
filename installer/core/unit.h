@@ -20,6 +20,7 @@ struct UnitPick {
     std::string state;
     UsbDevice dev;
     UnitKind kind = UnitKind::None;
+    std::string why;
 };
 
 constexpr const char* kNoAdbNote = "turn on Settings > connect > usb debugging";
@@ -27,6 +28,7 @@ const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
                    bool loader_busy);
+bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why);
 std::string unit_tail(const UsbDevice& d);
 std::string lower(std::string s);
 std::string udev_command();

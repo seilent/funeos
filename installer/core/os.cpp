@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #ifdef _WIN32
@@ -54,6 +55,46 @@ bool sync_dir(const std::string& path)
 
 bool is_sep(char c) { return c == '/' || c == kSep; }
 
+#ifdef _WIN32
+size_t root_len(const std::string& p)
+{
+    size_t at = 0;
+    if (p.rfind("\\\\?\\UNC\\", 0) == 0)
+        at = 8;
+    else if (p.rfind("\\\\?\\", 0) == 0)
+        return p.size() >= 7 && p[5] == ':' && is_sep(p[6]) ? 7 : 0;
+    else if (p.size() >= 2 && is_sep(p[0]) && is_sep(p[1]))
+        at = 2;
+    else
+        return p.size() >= 3 && p[1] == ':' && is_sep(p[2]) ? 3 : 0;
+    size_t server = p.find_first_of("/\\", at);
+    if (server == std::string::npos || server == at)
+        return 0;
+    size_t share = p.find_first_of("/\\", server + 1);
+    return share == std::string::npos ? p.size() : share + 1;
+}
+
+std::string full_path(const std::string& path)
+{
+    std::string p = path;
+    for (char& c : p)
+        if (c == '/')
+            c = '\\';
+    if (p.rfind("\\\\?\\", 0) == 0)
+        return p;
+    std::wstring w = wide(p);
+    DWORD n = w.empty() ? 0 : GetFullPathNameW(w.c_str(), 0, nullptr, nullptr);
+    if (!n)
+        return "";
+    std::wstring full(n, L'\0');
+    DWORD m = GetFullPathNameW(w.c_str(), n, &full[0], nullptr);
+    if (!m || m >= n)
+        return "";
+    full.resize(m);
+    return narrow(full.c_str());
+}
+#endif
+
 }
 
 #ifdef _WIN32
@@ -69,25 +110,10 @@ std::wstring wide(const std::string& s)
 
 std::wstring wpath(const std::string& path)
 {
-    std::string p = path;
-    for (char& c : p)
-        if (c == '/')
-            c = '\\';
-    if (p.rfind("\\\\?\\", 0) == 0)
-        return wide(p);
-    std::wstring w = wide(p);
-    DWORD n = w.empty() ? 0 : GetFullPathNameW(w.c_str(), 0, nullptr, nullptr);
-    if (n) {
-        std::wstring full(n, L'\0');
-        DWORD m = GetFullPathNameW(w.c_str(), n, &full[0], nullptr);
-        if (m && m < n) {
-            full.resize(m);
-            p = narrow(full.c_str());
-        }
-    }
+    std::string p = full_path(path);
     if (p.size() > 2 && p[1] == ':' && p[2] == '\\')
         return wide("\\\\?\\" + p);
-    if (p.rfind("\\\\", 0) == 0)
+    if (p.rfind("\\\\", 0) == 0 && p.rfind("\\\\?\\", 0) != 0)
         return wide("\\\\?\\UNC\\" + p.substr(2));
     return wide(p);
 }
@@ -125,10 +151,18 @@ std::string path_join(const std::string& a, const std::string& b)
 
 std::string dir_of(const std::string& path)
 {
-    size_t at = path.find_last_of(kSep == '/' ? "/" : "/\\");
+#ifdef _WIN32
+    std::string p = root_len(path) ? path : full_path(path);
+    size_t root = root_len(p), at = p.find_last_of("/\\");
+    if (!root)
+        return "";
+    return at < root || at + 1 == root ? p.substr(0, root) : p.substr(0, at);
+#else
+    size_t at = path.find_last_of('/');
     if (at == std::string::npos)
         return ".";
     return at == 0 ? path.substr(0, 1) : path.substr(0, at);
+#endif
 }
 
 bool make_dirs(const std::string& path)
@@ -137,20 +171,16 @@ bool make_dirs(const std::string& path)
         return false;
     size_t start = 1;
 #ifdef _WIN32
-    if (path.rfind("\\\\?\\", 0) == 0) {
-        start = 4;
-    } else if (path.rfind("\\\\", 0) == 0) {
-        size_t server = path.find_first_of("\\/", 2);
-        size_t share = server == std::string::npos ? server : path.find_first_of("\\/", server + 1);
-        start = share == std::string::npos ? path.size() : share + 1;
-    }
+    size_t root = root_len(path);
+    if (root)
+        start = root;
 #endif
     for (size_t at = start; at <= path.size(); at++) {
         if (at < path.size() && !is_sep(path[at]))
             continue;
         std::string part = path.substr(0, at);
 #ifdef _WIN32
-        if (part.back() == ':')
+        if (part.back() == ':' || part.size() <= root)
             continue;
         if (!CreateDirectoryW(wpath(part).c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
             return false;
@@ -269,7 +299,8 @@ bool append_sync(const std::string& path, const std::string& data)
 bool remove_file(const std::string& path)
 {
 #ifdef _WIN32
-    return DeleteFileW(wpath(path).c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    std::wstring w = wpath(path);
+    return !w.empty() && (DeleteFileW(w.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND);
 #else
     return unlink(path.c_str()) == 0 || errno == ENOENT;
 #endif
@@ -295,18 +326,52 @@ bool flush_file(FILE* f)
 #endif
 }
 
-uint64_t free_space(const std::string& dir)
+bool free_space(const std::string& dir, uint64_t& out, std::string* why)
 {
+#ifdef _WIN32
+    if (wpath(dir).empty()) {
+        if (why)
+            *why = dir + " does not resolve to a full path";
+        return false;
+    }
+#endif
     std::string d = dir;
     while (!d.empty() && !file_exists(d) && dir_of(d) != d)
         d = dir_of(d);
 #ifdef _WIN32
     ULARGE_INTEGER free;
-    return GetDiskFreeSpaceExW(wpath(d).c_str(), &free, nullptr, nullptr) ? free.QuadPart : 0;
+    std::wstring w = wpath(d);
+    if (w.empty()) {
+        if (why)
+            *why = d + " does not resolve to a full path";
+        return false;
+    }
+    if (GetFileAttributesW(w.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        bool gone = e == ERROR_PATH_NOT_FOUND || e == ERROR_FILE_NOT_FOUND || e == ERROR_INVALID_DRIVE;
+        if (why)
+            *why = gone ? dir + ": its drive does not exist"
+                        : "GetFileAttributesW " + d + ": error " + std::to_string(e);
+        return false;
+    }
+    if (!GetDiskFreeSpaceExW(w.c_str(), &free, nullptr, nullptr)) {
+        DWORD e = GetLastError();
+        if (why)
+            *why = "GetDiskFreeSpaceExW " + d + ": error " + std::to_string(e);
+        return false;
+    }
+    out = free.QuadPart;
 #else
     struct statvfs v;
-    return statvfs(d.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+    if (statvfs(d.c_str(), &v) != 0) {
+        int err = errno;
+        if (why)
+            *why = "statvfs " + d + ": " + strerror(err);
+        return false;
+    }
+    out = (uint64_t)v.f_bavail * v.f_frsize;
 #endif
+    return true;
 }
 
 std::string home_dir()
@@ -319,32 +384,81 @@ std::string home_dir()
 #endif
 }
 
-std::vector<std::string> list_dir(const std::string& dir)
+bool list_dir(const std::string& dir, std::vector<std::string>& out, std::string* why)
 {
-    std::vector<std::string> out;
+    out.clear();
 #ifdef _WIN32
+    std::wstring w = wpath(path_join(dir, "*"));
+    if (w.empty()) {
+        if (why)
+            *why = dir + " does not resolve to a full path";
+        return false;
+    }
     WIN32_FIND_DATAW f;
-    HANDLE h = FindFirstFileW(wpath(path_join(dir, "*")).c_str(), &f);
-    if (h == INVALID_HANDLE_VALUE)
-        return out;
+    HANDLE h = FindFirstFileW(w.c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_DIRECTORY) {
+            DWORD a = GetFileAttributesW(wpath(dir).c_str());
+            DWORD ae = a == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
+            if (ae == ERROR_FILE_NOT_FOUND || ae == ERROR_PATH_NOT_FOUND)
+                return true;
+            if (!ae && !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (why)
+                    *why = dir + " is not a folder";
+                return false;
+            }
+            if (!ae && e == ERROR_FILE_NOT_FOUND)
+                return true;
+        }
+        if (why)
+            *why = "FindFirstFileW " + dir + ": error " + std::to_string(e);
+        return false;
+    }
     do {
         std::string n = narrow(f.cFileName);
         if (n != "." && n != "..")
             out.push_back(n);
     } while (FindNextFileW(h, &f));
+    DWORD e = GetLastError();
     FindClose(h);
+    if (e != ERROR_NO_MORE_FILES) {
+        out.clear();
+        if (why)
+            *why = "FindNextFileW " + dir + ": error " + std::to_string(e);
+        return false;
+    }
 #else
     DIR* d = opendir(dir.c_str());
-    if (!d)
-        return out;
-    while (dirent* e = readdir(d)) {
-        std::string n = e->d_name;
+    if (!d) {
+        int err = errno;
+        if (err == ENOENT)
+            return true;
+        if (why)
+            *why = err == ENOTDIR ? dir + " is not a folder" : "opendir " + dir + ": " + strerror(err);
+        return false;
+    }
+    int e = 0;
+    for (;;) {
+        errno = 0;
+        dirent* ent = readdir(d);
+        if (!ent) {
+            e = errno;
+            break;
+        }
+        std::string n = ent->d_name;
         if (n != "." && n != "..")
             out.push_back(n);
     }
     closedir(d);
+    if (e) {
+        out.clear();
+        if (why)
+            *why = "readdir " + dir + ": " + strerror(e);
+        return false;
+    }
 #endif
-    return out;
+    return true;
 }
 
 bool random_bytes(void* out, size_t n)
@@ -409,19 +523,27 @@ bool running_as_root()
 #endif
 }
 
-std::string exe_dir()
+std::string exe_dir(std::string* why)
 {
 #ifdef _WIN32
     std::vector<wchar_t> b(32768);
     DWORD n = GetModuleFileNameW(nullptr, b.data(), (DWORD)b.size());
-    if (n == 0 || n >= b.size())
-        return ".";
+    if (n == 0 || n >= b.size()) {
+        if (why)
+            *why = "GetModuleFileNameW error " + std::to_string(GetLastError());
+        return "";
+    }
     return dir_of(narrow(b.data()));
 #else
     char b[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
-    if (n <= 0)
-        return ".";
+    if (n <= 0 || n >= (ssize_t)sizeof b - 1) {
+        int err = errno;
+        if (why)
+            *why = n <= 0 ? std::string("readlink /proc/self/exe: ") + strerror(err)
+                          : "readlink /proc/self/exe: the path fills " + std::to_string(sizeof b - 1) + " bytes";
+        return "";
+    }
     b[n] = 0;
     return dir_of(b);
 #endif

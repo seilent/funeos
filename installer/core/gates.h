@@ -41,6 +41,7 @@ extern const char* const kExtractFirst;
 extern const char* const kDriverCli;
 extern const char* const kDriverFuneos;
 extern const char* const kUnlocking;
+extern const char* const kBusyNoSerial;
 extern const char* const kToLoader;
 extern const char* const kAfterWrites;
 extern const char* const kSetupRestarts;

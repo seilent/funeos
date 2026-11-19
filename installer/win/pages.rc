@@ -91,6 +91,6 @@ BEGIN
     LTEXT "", IDC_TEXT, 7, 7, 303, 40
     LTEXT "", IDC_STATUS, 7, 54, 303, 24
     PUSHBUTTON "Retry", IDC_RETRY, 7, 85, 50, 14
-    PUSHBUTTON "Load the journal from a backup folder", IDC_LOAD, 61, 85, 193, 14
+    PUSHBUTTON "Use another backup folder", IDC_LOAD, 61, 85, 193, 14
     REPORT_LINK
 END

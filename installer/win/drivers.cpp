@@ -207,21 +207,33 @@ void drain(HWND w)
         read_one();
 }
 
-std::string scratch()
+std::string scratch(std::string& why)
 {
     wchar_t w[MAX_PATH + 1];
     UINT n = GetSystemWindowsDirectoryW(w, MAX_PATH + 1);
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!n || n > MAX_PATH ||
-        !ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)",
-                                                             SDDL_REVISION_1, &sd, nullptr))
+    if (!n || n > MAX_PATH) {
+        why = !n ? "GetSystemWindowsDirectoryW error " + std::to_string(GetLastError())
+                 : "GetSystemWindowsDirectoryW needs " + std::to_string(n) + " characters";
         return "";
+    }
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)",
+                                                              SDDL_REVISION_1, &sd, nullptr)) {
+        why = "ConvertStringSecurityDescriptorToSecurityDescriptorW error " + std::to_string(GetLastError());
+        return "";
+    }
     SECURITY_ATTRIBUTES sa = {sizeof sa, sd, FALSE};
     std::string dir;
     for (int i = 0; i < 4 && dir.empty(); i++) {
         std::string d = path_join(path_join(narrow(w), "Temp"), "funeos-drivers-" + random_hex(8));
-        if (CreateDirectoryW(wpath(d).c_str(), &sa))
+        if (CreateDirectoryW(wpath(d).c_str(), &sa)) {
             dir = d;
+            continue;
+        }
+        DWORD e = GetLastError();
+        why = "CreateDirectoryW " + d + ": error " + std::to_string(e);
+        if (e != ERROR_ALREADY_EXISTS)
+            break;
     }
     LocalFree(sd);
     return dir;
@@ -266,7 +278,9 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     for (const DriverDev& d : wanted)
         log += "wanted " + driver_id(d) + "\n";
     std::vector<DriverPkg> plan = driver_plan(devs, wanted, DriverPolicy());
-    std::string dir = plan.empty() ? "" : scratch();
+    std::string why, dir = plan.empty() ? "" : scratch(why);
+    if (!plan.empty() && dir.empty())
+        log += "temp dir: " + why + "\n";
     int failed = 0;
     for (const DriverPkg& p : plan) {
         wdi_device_info d = {};
@@ -293,9 +307,15 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     }
     wdi_destroy_list(list);
     if (!dir.empty()) {
-        for (const std::string& n : list_dir(dir))
+        std::vector<std::string> names;
+        if (!list_dir(dir, names, &why))
+            log += "temp dir: " + why + "\n";
+        for (const std::string& n : names)
             remove_file(path_join(dir, n));
-        RemoveDirectoryW(wpath(dir).c_str());
+        if (!RemoveDirectoryW(wpath(dir).c_str())) {
+            DWORD e = GetLastError();
+            log += "temp dir: RemoveDirectoryW " + dir + ": error " + std::to_string(e) + "\n";
+        }
     }
     if (w) {
         drain(w);

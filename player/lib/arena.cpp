@@ -2,6 +2,9 @@
 
 #include <cstring>
 #include <sys/mman.h>
+#ifdef __SANITIZE_ADDRESS__
+#include <sanitizer/asan_interface.h>
+#endif
 
 #include "../core/memledger.h"
 
@@ -11,6 +14,14 @@ namespace {
 
 thread_local Arena* g_arena = nullptr;
 constexpr size_t kAlign = 16;
+
+#ifdef __SANITIZE_ADDRESS__
+void hide(const void* p, size_t n) { ASAN_POISON_MEMORY_REGION(p, n); }
+void show(const void* p, size_t n) { ASAN_UNPOISON_MEMORY_REGION(p, n); }
+#else
+void hide(const void*, size_t) {}
+void show(const void*, size_t) {}
+#endif
 
 void* map_pages(void* at, size_t n)
 {
@@ -34,16 +45,20 @@ void charge(const Arena* a, size_t map, size_t used)
 
 Arena::~Arena()
 {
-    if (base_)
+    if (base_) {
+        show(base_, map_);
         munmap(base_, map_);
+    }
     if constexpr (board::kMem.ledger)
         mem::drop(this);
 }
 
 bool Arena::init(size_t bytes)
 {
-    if (base_)
+    if (base_) {
+        show(base_, map_);
         munmap(base_, map_);
+    }
     map_ = (bytes + 4095) & ~(size_t)4095;
     void* p = map_pages(nullptr, map_);
     if (p == MAP_FAILED) {
@@ -55,6 +70,7 @@ bool Arena::init(size_t bytes)
     base_ = (unsigned char*)p;
     cap_ = bytes;
     used_ = peak_ = 0;
+    hide(base_, map_);
     charge(this, map_, 0);
     return true;
 }
@@ -67,7 +83,10 @@ void* Arena::alloc(size_t n)
     if (need > cap_ - used_)
         return nullptr;
     unsigned char* p = base_ + used_;
+    show(p, sizeof n);
     memcpy(p, &n, sizeof n);
+    hide(p, sizeof n);
+    show(p + kAlign, n);
     if constexpr (board::kMem.ledger)
         if (mem::pages(used_ + need) != mem::pages(used_))
             charge(this, map_, used_ + need);
@@ -82,7 +101,9 @@ void* Arena::realloc(void* old, size_t n)
     if (!old)
         return alloc(n);
     size_t had;
+    show((unsigned char*)old - kAlign, sizeof had);
     memcpy(&had, (unsigned char*)old - kAlign, sizeof had);
+    hide((unsigned char*)old - kAlign, sizeof had);
     if (n <= had)
         return old;
     void* p = alloc(n);
@@ -94,10 +115,13 @@ void* Arena::realloc(void* old, size_t n)
 void Arena::reset()
 {
     if (base_ && peak_ && map_pages(base_, map_) == MAP_FAILED) {
+        show(base_, map_);
         munmap(base_, map_);
         base_ = nullptr;
         cap_ = 0;
     }
+    if (base_)
+        hide(base_, map_);
     used_ = peak_ = 0;
     charge(this, map_, 0);
 }

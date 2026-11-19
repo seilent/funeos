@@ -283,6 +283,8 @@ tests tests/bidi_test.cpp
 tests tests/shape_test.cpp
 tests tests/con_test.cpp
 tests tests/uptfuzz_test.cpp
+tests tests/tagfuzz_test.cpp
+tests tests/artfuzz_test.cpp
 tests tests/fwlist_test.cpp
 tests tests/light_test.cpp
 tests ui/gllower.cpp !gl

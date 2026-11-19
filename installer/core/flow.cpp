@@ -29,7 +29,8 @@ constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
 constexpr const char* kNoChoice = "No backup choice is recorded on this computer; backing up the Small set.";
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
-constexpr uint64_t kBootWaitMs = 600000;
+constexpr uint64_t kBootWaitMs = 600000, kFsckWaitMs = 120000, kWdtResetMs = 60000;
+constexpr uint64_t kModeWaitMs = kFsckWaitMs + kWdtResetMs;
 
 std::string lowered(std::string s)
 {
@@ -270,6 +271,8 @@ FlowResult Flow::run()
             return cancelled().res;
         }
         Seen s = look();
+        if (s.kind == UnitKind::None)
+            wait_done("leave");
         Step st = s.kind == UnitKind::None ? wait_state(s) : dispatch(s);
         if (bound_ && j_.broken())
             return journal_failed().res;
@@ -291,6 +294,80 @@ Flow::Step Flow::again(uint64_t ms)
     Step s;
     s.ms = ms;
     return s;
+}
+
+void Flow::wait_done(const std::string& name)
+{
+    if (wait_name_ == name)
+        wait_name_.clear();
+}
+
+void Flow::mode_seen(const std::string& mode)
+{
+    if (!mode.empty())
+        wait_done("mode");
+    if (mode != "format")
+        wait_done("format");
+}
+
+Flow::Step Flow::flow_fail(const std::string& text)
+{
+    return bound_ && j_.flow_open() ? fail(text) : told(Outcome::Failed, "error", text, state_name());
+}
+
+Flow::Step Flow::mode_unread(Adb& a, const std::string& mode)
+{
+    if (!mode.empty())
+        return flow_fail("funeOS on the player reads mode '" + mode + "'.");
+    std::string out, file = run_file("funeos.mode");
+    int rc = -1;
+    if (!sh(a, "test -e " + file + " && echo there && cat " + file + " && echo read; true", out, rc))
+        return flow_fail("funeOS on the player did not answer the mode read over adb (" + a.error() + ").");
+    std::vector<std::string> l = lines_of(out);
+    bool there = !l.empty() && trimmed(l.front()) == "there", read = there && trimmed(l.back()) == "read";
+    if (there && !read)
+        return flow_fail("funeOS on the player did not read " + file + ".");
+    if (read && l.size() > 2 && !trimmed(l[1]).empty()) {
+        mode_seen(trimmed(l[1]));
+        return again(kSlowMs);
+    }
+    return bounded_wait("mode", kModeWaitMs, "funeOS is starting.",
+                        "funeOS on the player wrote no mode in 3 minutes (its early start did not finish).");
+}
+
+Flow::Step Flow::mode_hold(Adb& a, const std::string& mode)
+{
+    mode_seen(mode);
+    std::string run = want_ == "install" ? "install" : "the restore";
+    if (mode == "setup") {
+        wait_line(kSetupRestarts);
+        return again(kSlowMs);
+    }
+    if (mode == "format")
+        return bounded_wait("format", kBootWaitMs, "funeOS formats its storage.",
+                            "The player still formats its storage after 10 minutes.");
+    if (mode == "choice")
+        return stop("setup_choice", "funeOS on the player shows its storage choice (its data partition did not "
+                                    "check). Choose on the player, then run " + run + " again.");
+    if (mode == "error")
+        return stop("setup_error", "funeOS on the player found more than one funeos partition and cannot set up its "
+                                   "storage.");
+    return mode_unread(a, mode);
+}
+
+Flow::Step Flow::bounded_wait(const std::string& name, uint64_t ms, const std::string& words, const std::string& text)
+{
+    uint64_t t = io_.clock.now_ms();
+    if (name != wait_name_) {
+        wait_name_ = name;
+        wait_at_ = t;
+    }
+    if (t - wait_at_ < ms) {
+        wait_line(words);
+        return again(kSlowMs);
+    }
+    wait_name_.clear();
+    return flow_fail(text);
 }
 
 Flow::Step Flow::now()
@@ -923,18 +1000,17 @@ Flow::Step Flow::unstarted(const Seen& s, const std::string& mode)
         return told(Outcome::Stopped, "not_installed", kStopNotYet, state_name());
     if (s.kind == UnitKind::Fastboot)
         return fb_later(s);
-    if (mode != "recovery" && mode != "charger" && mode != "setup") {
-        wait_line("funeOS is starting.");
-        return again();
-    }
+    mode_seen(mode);
     Adb a(usb_, io_.clock, io_.log);
     Step w;
     if (!adb_up(s, a, w, false))
         return w;
     if (mode == "recovery")
         return want_ == "install" ? rec_later(a) : rec_restore(a);
-    if (mode == "setup")
+    if (mode == "setup" || mode == "format" || mode == "choice" || mode == "error")
         return setup_told(a);
+    if (mode != "charger")
+        return mode_unread(a, mode);
     if (sh_ok(a, "test -e " + run_file("funeos.chargewait")))
         wait_line(kCharging);
     else
@@ -1030,11 +1106,15 @@ bool Flow::handed_last() const
 
 Flow::Step Flow::setup_told(Adb& a)
 {
-    std::string st = first_line(sh_text(a, "cat " + run_file("funeos.setup")));
-    if (st.empty()) {
-        wait_line("funeOS prepares its setup.");
-        return again();
-    }
+    std::string out;
+    int rc = -1;
+    if (!sh(a, "cat " + run_file("funeos.setup"), out, rc))
+        return flow_fail("funeOS on the player did not answer the setup status read over adb (" + a.error() + ").");
+    std::string st = rc == 0 ? first_line(out) : "";
+    if (st.empty())
+        return bounded_wait("setup", kStartMs, "funeOS prepares its setup.",
+                            "funeOS on the player wrote no setup status in 40 s.");
+    wait_done("setup");
     if (st == "choice" || st.rfind("error", 0) == 0)
         return told(Outcome::Stopped, "setup",
                     "The player's setup stopped (" + st + "). Restore Android or run install again.",
@@ -1851,20 +1931,13 @@ bool Flow::model_check(Adb& a, Step& w)
     }
     bool restore = kind_ == "r1" || kind_ == "r2" || kind_ == "r3";
     if (!m.ready) {
-        uint64_t now = io_.clock.now_ms() + 1;
-        if (!mode_wait_at_)
-            mode_wait_at_ = now;
-        if (!restore || now - mode_wait_at_ < kBootWaitMs) {
-            wait_line("funeOS is starting.");
-            w = again();
-            return false;
-        }
-        mode_wait_at_ = 0;
-        w = fail("funeOS on the player did not finish starting in 10 minutes. Start it into its recovery menu and run "
-                 "the restore again.");
+        w = bounded_wait("mode", kModeWaitMs, "funeOS is starting.",
+                         std::string("funeOS on the player wrote no mode in 3 minutes (its early start did not "
+                                     "finish).") +
+                             (restore ? " Start it into its recovery menu and run the restore again." : ""));
         return false;
     }
-    mode_wait_at_ = 0;
+    wait_done("mode");
     if (m.model.empty()) {
         std::string run = restore ? "the restore" : "install";
         w = fail("The player's model did not read (" + m.cause + "). Restart the player and run " + run +
@@ -2138,10 +2211,9 @@ Flow::Step Flow::funeos_step(const Seen& s)
     if (kind_ == "reinstall" && !flash_done() && !j_.has("handed"))
         return reinstall(a, o);
     std::string mode = first_line(sh_text(a, "cat " + run_file("funeos.mode")));
-    if (mode != "setup" && mode != "normal") {
-        wait_line("funeOS is starting.");
-        return again();
-    }
+    if (mode != "setup" && mode != "normal")
+        return mode_hold(a, mode);
+    mode_seen(mode);
     if (!flash_done() && !j_.has("handed")) {
         if (!j_.add("to_fastboot"))
             return journal_failed();
@@ -2319,10 +2391,18 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
             return fail("the funeOS recovery reads seq " + std::to_string(v.seq) + ", the release's " +
                         std::to_string(io_.release->seq));
     }
-    if (v.bcb != kBcbRecovery) {
-        wait_line("funeOS is starting.");
-        return again();
+    if (v.bcb == "bootonce-bootloader") {
+        none_line(kToLoader);
+        return bounded_wait("leave", kGoneMs, kToLoader,
+                            "The player did not restart into its loader in 15 s after its recovery menu chose it.");
     }
+    if (v.bcb != kBcbRecovery) {
+        if (!v.bcb.empty())
+            return fail("The funeOS recovery's bcb reads '" + v.bcb + "', not " + kBcbRecovery + ".");
+        return bounded_wait("pick", kStartMs, "funeOS is starting.",
+                            "The funeOS recovery did not pick the install record in 40 s.");
+    }
+    wait_done("pick");
     if (!j_.has("recovery_seen"))
         j_.add("recovery_seen", unix_text());
     Step w;
@@ -2409,20 +2489,34 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
                 return w;
         }
     }
-    std::string want = j_.get("parts").rfind("skip", 0) == 0 ? "skip" : "done", bk;
-    sh_cat(a, run_file("funeos.backup"), bk);
-    if (first_line(bk) != want)
-        put_backup(a, {want});
-    std::string line = first_line(sh_text(a, "cat " + run_file("funeos.install")));
+    std::string want = j_.get("parts").rfind("skip", 0) == 0 ? "skip" : "done";
+    std::string out;
+    int rc = -1;
+    if (!sh(a, "cat " + run_file("funeos.install"), out, rc))
+        return fail("funeOS on the player did not answer the install state read over adb (" + a.error() + ").");
+    std::string line = rc == 0 ? first_line(out) : "";
     if (line.rfind("exit", 0) == 0) {
         none_line(kAfterWrites);
         wait_line(kAfterWrites);
         return again();
     }
-    if (line.empty() || line == "hold" || line == "card checking") {
-        wait_line(kCardCheck);
-        return again(kSlowMs);
+    if (line.empty())
+        return bounded_wait("install", kStartMs, "funeOS is starting.",
+                            "The funeOS recovery wrote no install state in 40 s.");
+    wait_done("install");
+    if (line == "hold") {
+        std::string b = run_file("funeos.backup"), why;
+        if (!put_text(a, b, {want}, &why))
+            return fail("The backup answer " + b + " did not write (" + why + ").");
+        return bounded_wait("hold", kStartMs, kCardCheck,
+                            "The player's recovery did not take the backup answer in 40 s.");
     }
+    wait_done("hold");
+    if (line != "card checking")
+        wait_done("card");
+    if (line == "card checking")
+        return bounded_wait("card", kBootWaitMs, kCardCheck,
+                            "The player still checks its card after 10 minutes.");
     if (line.rfind("card ", 0) == 0 && line != "card ok") {
         io_.log.line("the player's card: " + line.substr(5));
         present(Gate::CardFile, line == "card no card" ? std::string(kPutCard) : gate_text(Gate::CardFile));
@@ -2674,10 +2768,9 @@ std::string Flow::readback(Adb& a, const Orientation& o, std::string& unread)
 Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
 {
     std::string mode = first_line(sh_text(a, "cat " + run_file("funeos.mode")));
-    if (mode != "normal") {
-        wait_line("funeOS is starting.");
-        return again();
-    }
+    if (mode != "normal")
+        return mode_hold(a, mode);
+    mode_seen(mode);
     std::string sc;
     sh_cat(a, run_file("funeos.stockcopy"), sc);
     std::string refused = copy_refused(sc);

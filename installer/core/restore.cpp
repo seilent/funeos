@@ -82,10 +82,9 @@ Flow::Step Flow::r1_step(const Seen& s)
         return again();
     }
     std::string mode = trimmed(sh_text(a, "cat " + run_file("funeos.mode")));
-    if (mode != "normal") {
-        wait_line(kSetupRestarts);
-        return again();
-    }
+    if (mode != "normal")
+        return mode_hold(a, mode);
+    mode_seen(mode);
     if (!j_.has("restore_asked")) {
         if (!io_.ui.ask(Ask::Restore, "Android comes back with its original storage. This erases funeOS's data on "
                                       "the player. Go on?"))
@@ -369,10 +368,9 @@ Flow::Step Flow::r3_step(const Seen& s)
 Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
 {
     std::string mode = trimmed(sh_text(a, "cat " + run_file("funeos.mode")));
-    if (mode != "normal") {
-        wait_line(kSetupRestarts);
-        return again();
-    }
+    if (mode != "normal")
+        return mode_hold(a, mode);
+    mode_seen(mode);
     if (!io_.dev_boot_stock.empty() && !release_build() && !j_.has("dev_boot"))
         return to_fastboot(a);
     const StockModel* m = rows();

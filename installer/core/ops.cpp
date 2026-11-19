@@ -67,12 +67,16 @@ bool sh_cat(Adb& a, const std::string& path, std::string& out)
     return a.run("cat " + path, out, rc) && rc == 0;
 }
 
-bool put_text(Adb& a, const std::string& path, const std::vector<std::string>& lines)
+bool put_text(Adb& a, const std::string& path, const std::vector<std::string>& lines, std::string* why)
 {
-    std::string cmd = "printf '%s\\n'";
+    std::string cmd = "printf '%s\\n'", out;
     for (const std::string& l : lines)
         cmd += " " + quoted(l);
-    return sh_ok(a, cmd + " > " + path + ".tmp && mv " + path + ".tmp " + path);
+    int rc = -1;
+    bool ran = a.run(cmd + " > " + path + ".tmp && mv " + path + ".tmp " + path, out, rc);
+    if ((!ran || rc != 0) && why)
+        *why = !ran ? a.error() : "exit " + std::to_string(rc);
+    return ran && rc == 0;
 }
 
 std::string fb_var(Fastboot& fb, const std::string& name, bool& ok)

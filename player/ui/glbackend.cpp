@@ -1192,6 +1192,17 @@ bool GlBackend::masters_owed(const FrameSources& src) const
     return false;
 }
 
+bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const
+{
+    int key = gpu_master_key(layer);
+    LayerRef r;
+    if (!open_ || !key || key >= (int)master_.size() || !src.layer(layer, r) || !r.s.px)
+        return true;
+    const MasterRec& m = master_[(size_t)key];
+    return m.known && m.px == r.s.px && m.ver == version &&
+           (m.l.over || (m.l.painted && m.l.rows >= m.l.t.h && held(key, gpu_key((uint16_t)key, m.l), m.l.ver)));
+}
+
 void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left)
 {
     const PaintedExt& e = r.e;

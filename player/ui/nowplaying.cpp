@@ -2851,6 +2851,117 @@ void NowPlaying::status_step(int64_t now, bool first)
     status_idle_ = sidle;
 }
 
+void NowPlaying::covers(int64_t now)
+{
+    int side = std_px(tok::npArt), ax = px(tok::npArtX), w = px(tok::canvasW);
+    bool sliding = drag_.live || drag_.d != 0 || slide_busy();
+    struct Want {
+        uint32_t track;
+        int x;
+        bool shown, drawn;
+    } want[kCovers];
+    int n = 0;
+    auto add = [&](uint32_t track, int x, bool shown, bool drawn) {
+        if (track != kNone && n < kCovers)
+            want[n++] = {track, x, shown, drawn};
+    };
+    if (sliding) {
+        int o = fx_round(to_px(slide_offset(now)));
+        if (drag_.target != kNone) {
+            add(drag_.target, ax + o, shown_.track == drag_.target, true);
+        } else {
+            add(shown_.track, ax + o, true, true);
+            add(drag_.next, ax + o + w, false, true);
+            add(drag_.prev, ax + o - w, false, true);
+        }
+    } else {
+        add(shown_.track, ax, true, true);
+        if (player_ && !variant_ && shown_.track != kNone) {
+            add(player_->next_track(), ax + w, false, false);
+            add(player_->prev_target(), ax - w, false, false);
+        }
+    }
+    Cover was[kCovers];
+    std::copy(cover_, cover_ + kCovers, was);
+    int slot[kCovers];
+    bool taken[kCovers] = {};
+    for (int i = 0; i < n; i++) {
+        slot[i] = -1;
+        for (int j = 0; j < kCovers && slot[i] < 0; j++)
+            if (!taken[j] && was[j].track == want[i].track)
+                slot[i] = j;
+        if (slot[i] >= 0)
+            taken[slot[i]] = true;
+    }
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < kCovers && slot[i] < 0; j++)
+            if (!taken[j]) {
+                slot[i] = j;
+                taken[j] = true;
+            }
+    for (Cover& c : cover_)
+        c.drawn = c.shown = false;
+    for (int i = 0; i < n; i++) {
+        Cover& c = cover_[slot[i]];
+        if (c.track != want[i].track && !want[i].drawn)
+            tiles_.track(want[i].track, side, SvcArtPrio::Queue);
+        c.track = want[i].track;
+        c.x = want[i].x;
+        c.drawn = want[i].drawn;
+        c.shown = want[i].shown;
+    }
+    art_drawn_ = nullptr;
+    art_a_ = 256;
+    for (int j = 0; j < kCovers; j++) {
+        Cover& c = cover_[j];
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        if (c.track != kNone && c.shown)
+            img = tiles_.track(c.track, side);
+        else if (c.track != kNone)
+            tiles_.cover(c.track, side, false, img, key);
+        c.img = img && img->w == side ? img : nullptr;
+        if (c.img != was[j].img)
+            cover_ver_[j]++;
+        if (!sliding && c.drawn && c.shown && c.img) {
+            art_drawn_ = c.img;
+            art_a_ = art_in(now);
+        }
+    }
+}
+
+void NowPlaying::cover_ahead(int64_t now)
+{
+    if (by_ops() && !drag_.live && drag_.d == 0 && !slide_busy())
+        covers(now);
+}
+
+bool NowPlaying::cover_owed() const
+{
+    int side = std_px(tok::npArt);
+    for (const Cover& c : cover_) {
+        if (c.track == kNone || c.drawn)
+            continue;
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        tiles_.cover(c.track, side, false, img, key);
+        if ((img && img->w == side ? img : nullptr) != c.img)
+            return true;
+    }
+    return false;
+}
+
+int NowPlaying::art_slots(uint16_t* layer, uint32_t* ver, int cap) const
+{
+    int n = 0;
+    for (int j = 0; j < kCovers && n < cap; j++)
+        if (cover_[j].img) {
+            layer[n] = (uint16_t)(kNpArt0 + j);
+            ver[n++] = cover_ver_[j];
+        }
+    return n;
+}
+
 void NowPlaying::step(int64_t now)
 {
     ops_gen_++;
@@ -2903,45 +3014,7 @@ void NowPlaying::step(int64_t now)
     take_sites();
     if (!plain_shown())
         plain_fade_.track(false, false, now);
-    int side = std_px(tok::npArt), ax = px(tok::npArtX);
-    bool sliding = drag_.live || drag_.d != 0 || slide_busy();
-    Cover was[kCovers];
-    std::copy(cover_, cover_ + kCovers, was);
-    covers_ = 0;
-    art_drawn_ = nullptr;
-    art_a_ = 256;
-    auto add = [&](uint32_t track, int x, bool shown) {
-        const Image* img = nullptr;
-        uint64_t key = 0;
-        if (shown)
-            img = tiles_.track(track, side);
-        else
-            tiles_.cover(track, side, false, img, key);
-        cover_[covers_++] = {img && img->w == side ? img : nullptr, x};
-    };
-    if (sliding) {
-        int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
-        if (drag_.target != kNone) {
-            add(drag_.target, ax + o, shown_.track == drag_.target);
-        } else {
-            add(shown_.track, ax + o, true);
-            if (drag_.next != kNone)
-                add(drag_.next, ax + o + w, false);
-            if (drag_.prev != kNone)
-                add(drag_.prev, ax + o - w, false);
-        }
-    } else {
-        add(shown_.track, ax, true);
-        if (cover_[0].img) {
-            art_drawn_ = cover_[0].img;
-            art_a_ = art_in(now);
-        }
-    }
-    for (int i = covers_; i < kCovers; i++)
-        cover_[i] = Cover{};
-    for (int i = 0; i < kCovers; i++)
-        if (cover_[i].img != was[i].img)
-            cover_ver_[i]++;
+    covers(now);
     bool first = !looked_;
     looked_ = true;
     text_held_ = slide_held(now);
@@ -3162,9 +3235,10 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
     else
         quad(text, text_ver_[text_slot_], text_up);
     for (int i = 0; i < kCovers; i++) {
-        Rect r = Rect{cover_[i].x, ar.y0, cover_[i].x + (ar.x1 - ar.x0), ar.y1}.intersect(kScreen);
-        bool img = i < covers_ && cover_[i].img && !r.empty();
-        if (i < covers_ && !r.empty() && (!img || art_a_ < 256))
+        Rect r = cover_[i].drawn ? Rect{cover_[i].x, ar.y0, cover_[i].x + (ar.x1 - ar.x0), ar.y1}.intersect(kScreen)
+                                 : Rect{};
+        bool img = cover_[i].img && !r.empty();
+        if (!r.empty() && (!img || art_a_ < 256))
             fill(palette(Scheme::Dark).tile, 256, r);
         else
             id++;
@@ -3205,7 +3279,7 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
         g = rest_bd().get();
     else if (id == kNpMix)
         g = bd_frame(kBdFrames - 1);
-    else if (cover && id - kNpArt0 < covers_)
+    else if (cover)
         g = cover_[id - kNpArt0].img;
     if (!g)
         return false;

@@ -253,6 +253,9 @@ public:
                 NpParts parts = {}, Rect band = kScreen);
     enum class OpsMode : uint8_t { Shown, Covered };
     void step(int64_t now);
+    void cover_ahead(int64_t now);
+    bool cover_owed() const;
+    int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
     void status_step(int64_t now, bool first = false);
     uint32_t status_ver() const { return status_ver_; }
     int status_alpha() const { return status_a_; }
@@ -863,6 +866,7 @@ private:
     void note_next();
     void slide_lock();
     void slide_step(int64_t now);
+    void covers(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
     int art_in(int64_t now);
     void draw_times(Canvas& c, int64_t now, int oy = 0);
@@ -1133,6 +1137,8 @@ private:
     struct Cover {
         const Image* img = nullptr;
         int x = 0;
+        uint32_t track = kNone;
+        bool drawn = false, shown = false;
     };
     struct RingLook {
         fx look = 0;
@@ -1157,7 +1163,6 @@ private:
     fx status_idle_ = kOne, paint_idle_ = -1;
     static constexpr int kCovers = 3;
     Cover cover_[kCovers];
-    int covers_ = 0;
     bool text_held_ = false, mark_on_ = false;
     const Image* bd_px_[kBdFrames] = {};
     mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];

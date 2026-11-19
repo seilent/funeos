@@ -3843,6 +3843,11 @@ void App::gpu_ahead(Presenter& p)
         int64_t rest = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
         if (rest > 0 && np_.by_ops()) {
             backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), rest);
+            np_.cover_ahead(now_);
+            uint16_t art[kNpArts];
+            uint32_t ver[kNpArts];
+            for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
+                backend_.master_warm(np_rest_src_, art[i], ver[i], rest);
             backend_.masters_ahead(np_rest_src_, rest);
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
@@ -26539,8 +26544,13 @@ bool App::np_ops_owed() const
 #else
     if (!np_.by_ops())
         return false;
-    if (backend_.masters_owed(np_rest_src_))
+    if (backend_.masters_owed(np_rest_src_) || np_.cover_owed())
         return true;
+    uint16_t art[kNpArts];
+    uint32_t ver[kNpArts];
+    for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
+        if (!backend_.master_whole(np_rest_src_, art[i], ver[i]))
+            return true;
     for (uint16_t id : kNpRestLayers) {
         PaintedExt e;
         if (np_.np_extent(id, e) && !backend_.layer_whole(id, e.version))

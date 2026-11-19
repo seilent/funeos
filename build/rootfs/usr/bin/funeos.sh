@@ -964,7 +964,7 @@ EOF
 
 crashnet() {
     local x o kind=fix
-    if [ $nodev = 0 ] && devbin; then
+    if [ $fam != x1600 ] && [ $nodev = 0 ] && devbin; then
         nodev=1
         put_n 0
         say "n $1, dev binary off until the next boot"

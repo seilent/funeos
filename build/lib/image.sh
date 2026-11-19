@@ -38,10 +38,15 @@ read -r kind stock_md5 unpack <<< "$(conf base)"
 read -r fs comp block fsmax <<< "$(conf fs)"
 read -r -a tools <<< "$(conf tools)"
 if [[ $kind == stock ]]; then
-    need ximax chunk delete mtdtools nvram exec pack
+    need ximax chunk delete mtdtools nvram exec pack rootroom
     [[ -n $stock_md5 && ($unpack == scratch || $unpack == kept) ]] || die "$recipe base is not stock MD5 scratch|kept"
     [[ $fs == squashfs && $(conf pack) == ota ]] || die "$recipe is not a squashfs ota recipe"
     mtd2=$fsmax
+    read -r room warn <<< "$(conf rootroom)"
+    [[ $room =~ ^[0-9]+$ && $warn =~ ^[0-9]+$ ]] || die "$recipe rootroom is not ERASE_BLOCKS WARN_BYTES"
+    room=$((room * 131072))
+    rootra=$(conf rootra)
+    [[ -z $rootra || $rootra =~ ^[0-9]+$ ]] || die "$recipe rootra $rootra is not a KiB count"
     ximax=$(conf ximax)
     chunk=$(conf chunk)
     read -r -a mtdtools <<< "$(conf mtdtools)"
@@ -260,6 +265,11 @@ player_files() {
     [[ $ver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$o/$arch/funeos carries no single FUNEOS_VERSION tag"
     echo "$ver" > "$g/etc/funeos/version"
     chmod 664 "$g/etc/funeos/version"
+    if [[ -n $rootra ]]; then
+        install -D -m 775 "$repo/build/lib/rootra/S23_funeos_rootra" "$g/etc/init.d/S23_funeos_rootra"
+        echo "$rootra" > "$g/etc/funeos/rootra"
+        chmod 664 "$g/etc/funeos/rootra"
+    fi
     "$repo/build/lib/vfatopts.sh" "$b" group > "$g/etc/funeos/card.opts"
     install -m 664 "$u/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
@@ -309,6 +319,11 @@ sources() {
     if [[ -d $dir/kgen ]]; then
         (cd "$dir/kgen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/kgen |; s|$| kernel|"
     fi
+}
+
+fit() {
+    (( $1 <= mtd2 - room )) || die "rootfs $1 bytes, over mtd2 less $room bytes of bad block room"
+    (( mtd2 - room - $1 >= warn )) || echo "fw-$b: warn: $((mtd2 - room - $1)) bytes left after the bad block room, under $warn"
 }
 
 cmd_pack() {
@@ -375,6 +390,7 @@ cmd_pack() {
         -b "$block" -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
     sudo -n chown "$(id -u):$(id -g)" "$t"
     (( $(stat -c %s "$t") <= mtd2 )) || die "rootfs $(stat -c %s "$t") bytes, mtd2 holds $mtd2"
+    fit "$(stat -c %s "$t")"
     mkdir -p "$iso/ota_v0"
     chain() {
         local name=$1 file=$2 md5 first next part
@@ -405,7 +421,8 @@ cmd_pack() {
         --modification-date="$(date -u -d "@$epoch" +%Y%m%d%H%M%S00)" --set_all_file_dates set_to_mtime \
         -o "/w/$b.iso" /w/isotree
     mv "$dir/$b.iso" "$out"
-    echo "fw-$b: $out $(hook_kernel name)${ksets:+ sets $ksets}, rootfs $(stat -c %s "$t") of $mtd2 bytes, md5 $(md5sum < "$out" | cut -c1-32)"
+    echo "fw-$b: $out $(hook_kernel name)${ksets:+ sets $ksets}, rootfs $(stat -c %s "$t") of $mtd2 bytes," \
+        "$((mtd2 - room - $(stat -c %s "$t"))) left after $room of bad block room, md5 $(md5sum < "$out" | cut -c1-32)"
 }
 
 listing() {
@@ -422,7 +439,7 @@ init_exit() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id faces f mo inits
+    local bad s92 p type mode from base want have got id faces f mo inits bs
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -451,9 +468,16 @@ cmd_verify() {
     cmp -s "$t/xImage" "$(hook_kernel ximage)" || die "xImage differs from $(hook_kernel ximage)"
     hook_kernel image "$t/xImage"
     (( $(stat -c %s "$t/rootfs.squashfs") <= mtd2 )) || die "rootfs above $mtd2 bytes"
-    sb() { od -An -tu2 -j20 -N2 "$1" | tr -d ' '; od -An -tu4 -j12 -N4 "$1" | tr -d ' '; }
-    [[ $(sb "$t/rootfs.squashfs") == "$(sb "$u/rootfs.squashfs")" ]] || die "squashfs compression or block size differs from stock"
-    echo "fw-$b: xImage as $(hook_kernel as "$t/xImage"), rootfs $(stat -c %s "$t/rootfs.squashfs") of $mtd2 bytes, $((mtd2 - $(stat -c %s "$t/rootfs.squashfs"))) left, $comp $((block / 1024)) KiB as stock"
+    fit "$(stat -c %s "$t/rootfs.squashfs")"
+    [[ $(od -An -tu2 -j20 -N2 "$t/rootfs.squashfs") == "$(od -An -tu2 -j20 -N2 "$u/rootfs.squashfs")" ]] ||
+        die "squashfs compression differs from stock"
+    bs=$(od -An -tu4 -j12 -N4 "$t/rootfs.squashfs" | tr -d ' ')
+    (( bs >= 4096 && bs <= 131072 && (bs & (bs - 1)) == 0 )) ||
+        die "squashfs block $bs bytes, not a power of two from 4096 to 131072"
+    (( bs == block )) || die "squashfs block $bs bytes, the recipe packs $block"
+    echo "fw-$b: xImage as $(hook_kernel as "$t/xImage"), rootfs $(stat -c %s "$t/rootfs.squashfs") of $mtd2 bytes," \
+        "$((mtd2 - room - $(stat -c %s "$t/rootfs.squashfs"))) left after $room of bad block room, $comp $((bs / 1024)) KiB blocks," \
+        "compression as stock"
     sudo -n mount -t squashfs -o loop,ro "$u/rootfs.squashfs" "$t/rs"
     sudo -n mount -t squashfs -o loop,ro "$t/rootfs.squashfs" "$t/rn"
     listing "$t/rs" "$t/orig"

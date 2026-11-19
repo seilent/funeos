@@ -220,8 +220,8 @@ epoch=$(git -C "$tree" log -1 --format=%ct 2> /dev/null || date +%s)
 
 squash() {
     sudo -n rm -f "$1/$3"
-    "${spm[@]}" run --rm "${ctr[@]}" --network none -v "$1:/w" "$image" mksquashfs "/w/$2" "/w/$3" -comp lzo -b 131072 \
-        -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null &&
+    "${spm[@]}" run --rm "${ctr[@]}" --network none -v "$1:/w" "$image" mksquashfs "/w/$2" "/w/$3" -comp "${5:-lzo}" \
+        -b "${4:-$blk}" -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null &&
         sudo -n chown "$(id -u):$(id -g)" "$1/$3"
 }
 
@@ -263,6 +263,22 @@ stockcopy() {
     nargs=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$nu" FUNEOS_R1_SCRATCH="$nd" "$tree/build/r1/fw.sh")
 }
 
+packfill() {
+    local b=$1 c=$k/$1-$2 n=$3 what=$4 want=$5
+    if [[ $b == v1 ]]; then
+        place v1 "$c" || missing "$c not placed"
+        sudo -n dd if=/dev/urandom of="$c/w/v1/rootfs/fwneg.bin" bs=4096 count="$n" status=none
+        run "$what" "$want" FUNEOS_WORK="$c/w" "$tree/build/v1/fw.sh" pack
+    else
+        mkdir -p "$c/s"
+        nd=$c/s
+        stockcopy "$c" || missing "$c not placed"
+        sudo -n dd if=/dev/urandom of="$c/u/rootfs/fwneg.bin" bs=4096 count="$n" status=none
+        run "$what" "$want" "${nargs[@]}" pack
+    fi
+    sudo -n rm -rf "${c:?}"
+}
+
 builtcases() {
     local b=$1 c x m
     if [[ $b == v1 ]]; then
@@ -282,25 +298,43 @@ builtcases() {
     "${spm[@]}" image exists "$image" && "${pm[@]}" image exists "$image" ||
         missing "no podman image $image, run build/$b/fw.sh all first"
 
-    c=$k/$b-packcap
-    if [[ $b == v1 ]]; then
-        place v1 "$c" || missing "$c not placed"
-        sudo -n dd if=/dev/urandom of="$c/w/v1/rootfs/fwneg.bin" bs=1M count=46 status=none
-        run "v1 pack rootfs cap" "bytes, mtd2 holds $mtd2" FUNEOS_WORK="$c/w" "$tree/build/v1/fw.sh" pack
+    blk=$(awk '$1 == "fs" {print $4}' "$tree/build/$b/image.conf")
+    room=$(awk '$1 == "rootroom" {print $2 * 131072}' "$tree/build/$b/image.conf")
+    packfill "$b" packcap 11776 "$b pack rootfs cap" "bytes, mtd2 holds $mtd2"
+    if [[ -n $room ]]; then
+        packfill "$b" packroom $(((mtd2 - room / 2 - $(stat -c %s "$d/rootfs.new")) / 4096)) "$b pack rootfs allowance" \
+            "bytes, over mtd2 less $room bytes of bad block room"
     else
-        mkdir -p "$c/s"
-        nd=$c/s
-        stockcopy "$c" || missing "$c not placed"
-        sudo -n dd if=/dev/urandom of="$c/u/rootfs/fwneg.bin" bs=1M count=46 status=none
-        run "r1 pack rootfs cap" "bytes, mtd2 holds $mtd2" "${nargs[@]}" pack
+        echo "SKIP $side $b allowance and block cases: no rootroom line in build/$b/image.conf"
     fi
-    sudo -n rm -rf "${c:?}"
 
     c=$k/$b-verifycap
     place "$b" "$c" || missing "$c not placed"
     cp "$d/rootfs.new" "$c/big.sq" && truncate -s $((mtd2 + 1)) "$c/big.sq" &&
         mkiso "$c" "$x" "$c/big.sq" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
     run "$b verify rootfs cap" "fw-$b: rootfs above $mtd2 bytes" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-super
+    place "$b" "$c" || missing "$c not placed"
+    sudo -n cp -a "$d/stage" "$c/stage" && squash "$c" stage gzip.sq "$blk" gzip &&
+        mkiso "$c" "$x" "$c/gzip.sq" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b verify gzip" "fw-$b: squashfs compression" "${nargs[@]}" verify
+    if [[ -n $room ]]; then
+        cp "$d/rootfs.new" "$c/room.sq" && truncate -s $((mtd2 - room + 1)) "$c/room.sq" &&
+            mkiso "$c" "$x" "$c/room.sq" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+        run "$b verify rootfs allowance" "fw-$b: rootfs $((mtd2 - room + 1)) bytes, over mtd2 less $room bytes of bad block room" \
+            "${nargs[@]}" verify
+        squash "$c" stage big.sq 262144 && mkiso "$c" "$x" "$c/big.sq" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+        run "$b verify block 262144" "fw-$b: squashfs block 262144 bytes, not a power of two from 4096 to 131072" "${nargs[@]}" verify
+        cp "$d/rootfs.new" "$c/small.sq" && printf '\000\010\000\000' | dd of="$c/small.sq" bs=1 seek=12 conv=notrunc status=none &&
+            printf '\013\000' | dd of="$c/small.sq" bs=1 seek=22 conv=notrunc status=none &&
+            mkiso "$c" "$x" "$c/small.sq" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+        run "$b verify block 2048" "fw-$b: squashfs block 2048 bytes, not a power of two from 4096 to 131072" "${nargs[@]}" verify
+        alt=$((blk == 131072 ? 65536 : blk * 2))
+        squash "$c" stage alt.sq "$alt" && mkiso "$c" "$x" "$c/alt.sq" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+        run "$b verify block $alt" "fw-$b: squashfs block $alt bytes, the recipe packs $blk" "${nargs[@]}" verify
+    fi
     sudo -n rm -rf "${c:?}"
 
     if [[ $b == v1 && $kernel != stock ]]; then

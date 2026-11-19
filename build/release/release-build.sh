@@ -59,4 +59,5 @@ done
 for u in "${upts[@]}"; do
     sha256sum "$repo/work/out/$u" | tee "$repo/$u.sha256"
 done
+grep -E '^fw-[a-z0-9]+: warn: ' "$log" | LC_ALL=C sort -u | sed 's/^/release-build: /' || true
 echo "release-build: $version rev $rev, ${upts[*]/#/$repo/work/out/}"

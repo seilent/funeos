@@ -1,0 +1,22 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+say() {
+    echo "funeos-rootra: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+start() {
+    kb=$(cat "$r/etc/funeos/rootra" 2> /dev/null)
+    dev=$(awk '$5 == "/" {d = $3} END {print d}' "$r/proc/self/mountinfo" 2> /dev/null)
+    [ -n "$dev" ] || { say "no / in mountinfo"; return 0; }
+    f=$r/sys/dev/block/$dev/queue/read_ahead_kb
+    [ -e "$f" ] || { say "no $f"; return 0; }
+    echo "$kb" 2> /dev/null > "$f" || say "read_ahead_kb $kb on $dev failed"
+}
+
+case "$1" in
+    start) start ;;
+esac
+
+exit 0

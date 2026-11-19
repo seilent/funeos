@@ -1,1 +1,2 @@
 no kMtpId in player/board/r1.h	no kMtpId in the $b board facts
+squashfs compression or block size differs from stock	squashfs compression differs from stock

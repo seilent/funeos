@@ -52,12 +52,10 @@ int upt_pick(const UptHead& h, const std::function<bool(uint64_t n, uint8_t* sha
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                         uint32_t floor);
 
-uint64_t free_bytes(const std::string& dir);
-uint64_t size_bytes(const std::string& dir);
+int dir_space(const std::string& dir, uint64_t& avail, uint64_t& total);
 
 struct UptKeepIo {
-    uint64_t (*free)(const std::string& dir) = free_bytes;
-    uint64_t (*size)(const std::string& dir) = size_bytes;
+    int (*space)(const std::string& dir, uint64_t& avail, uint64_t& total) = dir_space;
     int (*sync)(int fd) = ::fsync;
     int (*rename)(const char* from, const char* to) = ::rename;
 };

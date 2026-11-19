@@ -235,16 +235,14 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     return UptCheck::Ok;
 }
 
-uint64_t free_bytes(const std::string& dir)
+int dir_space(const std::string& dir, uint64_t& avail, uint64_t& total)
 {
     struct statvfs v;
-    return statvfs(dir.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
-}
-
-uint64_t size_bytes(const std::string& dir)
-{
-    struct statvfs v;
-    return statvfs(dir.c_str(), &v) == 0 ? (uint64_t)v.f_blocks * v.f_frsize : 0;
+    if (statvfs(dir.c_str(), &v) != 0)
+        return errno;
+    avail = (uint64_t)v.f_bavail * v.f_frsize;
+    total = (uint64_t)v.f_blocks * v.f_frsize;
+    return 0;
 }
 
 std::string upt_confirm(const UptInfo& info)
@@ -301,10 +299,13 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     if (!mkdirs(dir))
         return "no update dir";
     uint64_t need = file_size(path) + file_size(path + ".sig");
-    uint64_t have = io.free(dir) + file_size(to) + file_size(to + ".sig");
     if (need == 0)
         return "no file";
-    if (need + std::max<uint64_t>(64ull << 20, io.size(dir) / 20) > have)
+    uint64_t avail = 0, total = 0;
+    if (int e = io.space(dir, avail, total))
+        return std::string("statvfs: ") + strerror(e);
+    uint64_t have = avail + file_size(to) + file_size(to + ".sig");
+    if (need + std::max<uint64_t>(64ull << 20, total / 20) > have)
         return "no room";
     if (!copy_part(path, to, io) || !copy_part(path + ".sig", to + ".sig", io))
         return "copy failed";

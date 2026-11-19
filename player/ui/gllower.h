@@ -47,6 +47,7 @@ struct GlMiss {
     int op = -1;
     uint16_t id = 0, layer = 0;
     uint8_t why = 0;
+    int paint = -1;
 };
 
 GlRect gl_sub(const Op& o, const GlSrc& s);

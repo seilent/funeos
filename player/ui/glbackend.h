@@ -302,6 +302,7 @@ struct GlTwins {
     virtual bool bad() const = 0;
     virtual bool page_twin(int) const { return false; }
     virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }
+    virtual int refused(const Op&) const { return 0; }
 };
 
 struct GlUps {
@@ -514,7 +515,7 @@ public:
     }
 #endif
     bool due() const { return due_ || cpu_.due(); }
-    void drop_held() { due_ = false; }
+    void drop_held();
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
     uint64_t run_seq() const { return run_.seq; }
@@ -532,6 +533,7 @@ public:
 
 private:
     enum class Try : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved, Direct, Pool };
+    enum class Cls : uint8_t { NoForm, Moved, Down, Failed };
     struct Run {
         const char* label = "";
         int phase = -1;
@@ -589,6 +591,10 @@ private:
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     bool probe_none(const Frame& f, Presenter& p, uint32_t epoch);
     void count(Try r);
+    void tally(Cls c, GpuFail r = kGpuFails);
+    void tally_try(const Frame& f, Try t, bool cold);
+    void tally_post(GpuPost r, GpuWhy w);
+    int chain_key(const Op& o) const;
     void say_cpu(const Frame& f, Try t, const GlStale* stale = nullptr);
     bool open();
     bool resident(int key) const;
@@ -656,6 +662,7 @@ private:
     bool probe_none_ = false;
     GlMiss miss_;
     uint8_t why_ = 0;
+    bool cls_ = false;
     GlHeld held_;
     struct SnapWhy {
         int step = 0, stale_op = -1;

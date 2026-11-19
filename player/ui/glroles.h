@@ -11,10 +11,40 @@ namespace fd {
 
 enum class GpuPath : uint8_t { None, Gpu, Cpu };
 
+enum GpuFail : uint8_t {
+    kFailPrep,
+    kFailTwins,
+    kFailUnready,
+    kFailKey,
+    kFailPart,
+    kFailRects,
+    kFailFold,
+    kFailRefused,
+    kFailHold,
+    kFailStale,
+    kFailCold,
+    kFailCap,
+    kFailPool,
+    kFailTable,
+    kFailDraws,
+    kFailFlatCap,
+    kFailSelf,
+    kFailFlat,
+    kFailScope,
+    kFailAlbum,
+    kFailDrop,
+    kGpuFails
+};
+
+inline constexpr const char* kGpuFailName[kGpuFails] = {"prep", "twins", "unready", "key", "part", "rects", "fold",
+                                                        "refused", "hold", "stale", "cold", "cap", "pool", "table",
+                                                        "draws", "flatcap", "self", "flat", "scope", "album", "drop"};
+
 struct GpuPaths {
     uint32_t cap = 0, paint = 0, slot = 0, lost = 0, path = 0, hold = 0, stale = 0, begin50 = 0;
     uint32_t npdelta = 0, npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0;
     uint32_t direct = 0, pool = 0, warmmiss = 0;
+    uint32_t cpu = 0, noform = 0, moved = 0, down = 0, failed[kGpuFails] = {};
 };
 
 constexpr int64_t kGpuUpRate = 433 * 1024;

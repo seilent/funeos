@@ -1320,6 +1320,7 @@ public:
     bool shot_pan_frame() const { return shot_pt_ >= 0; }
     void shot_gpu_force(int frames, int kind) { backend_.force(frames, kind); }
     void shot_gpu_wedge(int frames) { backend_.wedge(frames); }
+    void shot_album_fault(int rule) { shot_alb_fault_ = rule; }
     void shot_gpu_tick(int64_t bytes) { backend_.set_tick_budget(bytes); }
     bool shot_np_page_on() const { return np_page_on_; }
     void shot_move_spare(int64_t ns) { shot_spare_ = ns; }
@@ -2925,6 +2926,7 @@ private:
         bool bad() const override { return app->gpu_bad_; }
         bool page_twin(int page) const override;
         bool mix_recipe(uint32_t ver, GpuMix& out) const override;
+        int refused(const Op& o) const override;
     };
     struct MoveHooks : HomeHooks {
         using HomeHooks::HomeHooks;
@@ -2986,6 +2988,8 @@ private:
     bool move_retained(const Op& o, RetainedOps& out);
     bool move_home_ops(RetainedOps& out);
     bool move_chrome_ops(const Op& o, RetainedOps& out);
+    bool chrome_morph(const ChromeLook& l, const Chrome* ch) const;
+    int move_refused(const Op& o);
     void move_chrome_ahead(int64_t& budget);
     int move_word(uint16_t id, int& k) const;
     void gpu_words(const Frame& f);
@@ -4162,6 +4166,7 @@ private:
     bool gpu_ahead_due_ = false;
     bool gpu_bad_ = false, gpu_live_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
+    const FrameSources* gpu_show_src_ = nullptr;
     struct UpProbe {
         int64_t render_ns = 0, upload_ns = 0, bytes = 0;
     };
@@ -4304,6 +4309,9 @@ private:
     uint64_t alb_rev_ = 0;
     int64_t alb_retry_at_ = -1;
     int alb_fault_ = 0;
+#if defined(FD_BOARD_A105) && !defined(FD_ALSA)
+    int shot_alb_fault_ = 0;
+#endif
     struct PaneAt {
         uint32_t gen = 0;
         int64_t at = 0;

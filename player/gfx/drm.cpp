@@ -1694,24 +1694,30 @@ GpuPost DrmPresenter::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
 {
     seq = 0;
     std::lock_guard<std::mutex> lk(mu_);
+    gwhy_ = GpuWhy::Table;
     if (!table_)
         return GpuPost::Gone;
     table_->redirty(dropped_.data(), dropped_.size());
     dropped_.clear();
+    gwhy_ = GpuWhy::Down;
     if (!gpu_up_)
         return GpuPost::Gone;
+    gwhy_ = GpuWhy::AfterPresent;
     if (held_) {
         gpu_mixed("a gpu frame after a present");
         return GpuPost::Mixed;
     }
+    gwhy_ = GpuWhy::InScope;
     if (gscope_) {
         gpu_mixed("a second gpu frame in a scope");
         return GpuPost::Mixed;
     }
+    gwhy_ = GpuWhy::None;
     if (cmd.damage.x1 <= cmd.damage.x0 || cmd.damage.y1 <= cmd.damage.y0)
         return GpuPost::Posted;
     if (cmd.count > kGlMaxDraws) {
         gstats_.caps++;
+        gwhy_ = GpuWhy::Draws;
         return GpuPost::Gone;
     }
     int i = -1, cap = ntgt() < 3 ? 2 : depth_;
@@ -1766,16 +1772,20 @@ GpuPost DrmPresenter::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint
 {
     seq = 0;
     std::lock_guard<std::mutex> lk(mu_);
+    gwhy_ = !table_ ? GpuWhy::Table : GpuWhy::Down;
     if (!table_ || !gpu_up_)
         return GpuPost::Gone;
+    gwhy_ = held_ ? GpuWhy::AfterPresent : GpuWhy::InScope;
     if (held_ || gscope_) {
         gpu_mixed("a flatten after a present");
         return GpuPost::Mixed;
     }
+    gwhy_ = GpuWhy::FlatCap;
     if (cmd.count > kGlMaxDraws) {
         gstats_.caps++;
         return GpuPost::Gone;
     }
+    gwhy_ = GpuWhy::None;
     int busy = (int)flat_.size();
     for (int i = 0; i < ntgt(); i++)
         busy += gst_[i] == GState::Gpu;
@@ -1790,8 +1800,10 @@ GpuPost DrmPresenter::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint
         return GpuPost::Unready;
     for (uint32_t d = 0; d < c.count; d++)
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
-            if (c.draws[d].src[k] == id)
+            if (c.draws[d].src[k] == id) {
+                gwhy_ = GpuWhy::SelfSample;
                 return GpuPost::Gone;
+            }
     seq = ++seq_;
     table_->commit(seq, c);
     flat_.push_back(seq);
@@ -1808,6 +1820,12 @@ uint32_t DrmPresenter::gpu_posted_seq() const
 {
     std::lock_guard<std::mutex> lk(mu_);
     return gpu_seq_;
+}
+
+GpuWhy DrmPresenter::gpu_why() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return gwhy_;
 }
 
 GpuLand DrmPresenter::gpu_land(uint32_t seq) const

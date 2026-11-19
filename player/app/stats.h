@@ -81,6 +81,12 @@ inline constexpr const char* kMoveName[kMoves] = {"",   "t10", "slide", "press",
 static_assert(kWhys <= kWhyMask + 1, "the reasons fit bits 0 to 2 of why");
 static_assert(kMoves <= (kWhyMoveMask >> kWhyMoveShift) + 1, "a motion fits bits 3 to 6 of why");
 
+#ifdef FD_BOARD_A105
+struct GpuTick {
+    uint32_t noform, moved, down, failed, fails[kGpuFails];
+};
+#endif
+
 struct FrameRec {
     uint32_t work_us, iv_us, post_us;
     uint8_t label, run, flags, why;
@@ -101,6 +107,9 @@ struct FrameRun {
     uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
     uint32_t leave_max, warmmiss;
     uint32_t why[kWhys];
+#ifdef FD_BOARD_A105
+    GpuTick cls;
+#endif
     uint32_t bins[3][kBins];
     uint32_t shown_n, shown_drop, shown_last;
     int64_t shown_base, shown_off;
@@ -137,6 +146,19 @@ struct FrameRing {
     Seq map[kMap] = {};
     char begin_label[kName] = {};
     int64_t begin_ms = -1, begin_seen = -1;
+#ifdef FD_BOARD_A105
+    GpuTick cls{};
+
+    static void add_cls(FrameRun& r, const GpuTick& c)
+    {
+        r.cls.noform += c.noform;
+        r.cls.moved += c.moved;
+        r.cls.down += c.down;
+        r.cls.failed += c.failed;
+        for (int k = 0; k < kGpuFails; k++)
+            r.cls.fails[k] += c.fails[k];
+    }
+#endif
 
     FrameRing() = default;
     FrameRing(const FrameRing&) = delete;
@@ -377,6 +399,12 @@ struct FrameRing {
         take(r, f, t, period_us, flags, held, misses, leave_us, warmmiss);
         if (mv)
             take(*mv, f, t, period_us, flags, held, misses, leave_us, warmmiss);
+#ifdef FD_BOARD_A105
+        add_cls(r, cls);
+        if (mv)
+            add_cls(*mv, cls);
+        cls = GpuTick{};
+#endif
         if (held && !was_held) {
             wait_run = cur;
             wait_gen = r.gen;
@@ -538,6 +566,21 @@ struct FrameRing {
                          r.why[kWhyPath], r.held, r.hold_run, r.to_cpu, r.to_gpu, r.stale, r.mixed, r.fault, bg,
                          r.begin50, r.arrivemiss, r.why[kWhyDirect], r.why[kWhyPool], r.warmmiss);
         k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
+        a = snprintf(b + k, n - (size_t)k, ", noform %u, moved %u, down %u, failed %u", r.cls.noform, r.cls.moved,
+                     r.cls.down, r.cls.failed);
+        k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
+        const char* sep = " (";
+        for (int c = 0; c < kGpuFails; c++) {
+            if (!r.cls.fails[c])
+                continue;
+            a = snprintf(b + k, n - (size_t)k, "%s%s %u", sep, kGpuFailName[c], r.cls.fails[c]);
+            k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
+            sep = ", ";
+        }
+        if (*sep == ',') {
+            a = snprintf(b + k, n - (size_t)k, ")");
+            k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
+        }
 #else
         (void)bg;
 #endif
@@ -592,7 +635,7 @@ struct FrameRing {
             bool move = r.motion != kMoveNone;
             if (r.state != kEnded || (r.pending && now - r.last_add < kGapNs))
                 continue;
-            char b[768];
+            char b[1024];
             line(r, b, sizeof b);
             if (sink)
                 sink(b);
@@ -639,6 +682,7 @@ struct PhaseStats {
     std::vector<int> gpu_us, ready_us, begin_us, flip_us;
     int skips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0, stale = 0, mixed = 0;
     int npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0, direct = 0, pool = 0, warmmiss = 0;
+    int noform = 0, moved = 0, down = 0, failed[kGpuFails] = {};
     int64_t upload = 0, npdelta = 0;
     bool lost = false;
 #endif
@@ -824,6 +868,10 @@ struct Stats {
         uint32_t warm = tick_warmmiss;
         tick_flags = tick_why = 0;
         tick_warmmiss = 0;
+#ifdef FD_BOARD_A105
+        ring.cls = tick_cls;
+        tick_cls = GpuTick{};
+#endif
         idled = false;
         if (log_info_on())
             ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed, leave_us, motion, warm);
@@ -871,6 +919,7 @@ struct Stats {
 
     GpuStats gl_last;
     GpuPaths paths_last;
+    GpuTick tick_cls{};
     int fails_last = -1;
 
     void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu, const GpuPaths& a)
@@ -897,6 +946,11 @@ struct Stats {
                 s.direct += (int)(a.direct - paths_last.direct);
                 s.pool += (int)(a.pool - paths_last.pool);
                 s.warmmiss += (int)(a.warmmiss - paths_last.warmmiss);
+                s.noform += (int)(a.noform - paths_last.noform);
+                s.moved += (int)(a.moved - paths_last.moved);
+                s.down += (int)(a.down - paths_last.down);
+                for (int c = 0; c < kGpuFails; c++)
+                    s.failed[c] += (int)(a.failed[c] - paths_last.failed[c]);
                 s.lost = s.lost || fault;
             }
             s.cpuf += cpu;
@@ -912,6 +966,14 @@ struct Stats {
                        : a.path != paths_last.path     ? kWhyPath
                                                        : kWhyNone;
             tick_warmmiss += a.warmmiss - paths_last.warmmiss;
+            tick_cls = GpuTick{};
+            tick_cls.noform = a.noform != paths_last.noform;
+            tick_cls.moved = a.moved != paths_last.moved;
+            tick_cls.down = a.down != paths_last.down;
+            for (int c = 0; c < kGpuFails; c++) {
+                tick_cls.fails[c] = a.failed[c] != paths_last.failed[c];
+                tick_cls.failed |= tick_cls.fails[c];
+            }
             if (a.begin50 != paths_last.begin50)
                 tick_why = (uint8_t)(tick_why | kWhyBegin50);
             tick_flags = (uint8_t)((g.frames != gl_last.frames ? (int)kRecGpu : 0) | (cpu ? (int)kRecCpu : 0) |
@@ -942,7 +1004,20 @@ struct Stats {
                " kB, npstale " + std::to_string(s.npstale) + " (lyrics " + std::to_string(s.npstale_lyr) + ", variant " +
                std::to_string(s.npstale_var) + "), npwarm " + std::to_string(s.npwarm) +
                (s.lost ? ", lost" : "") + ", direct " + std::to_string(s.direct) + ", pool " + std::to_string(s.pool) +
-               ", warmmiss " + std::to_string(s.warmmiss);
+               ", warmmiss " + std::to_string(s.warmmiss) + classes(s);
+    }
+
+    static std::string classes(const PhaseStats& s)
+    {
+        int n = 0;
+        std::string why;
+        for (int c = 0; c < kGpuFails; c++)
+            if (s.failed[c]) {
+                n += s.failed[c];
+                why += std::string(why.empty() ? " (" : ", ") + kGpuFailName[c] + " " + std::to_string(s.failed[c]);
+            }
+        return ", noform " + std::to_string(s.noform) + ", moved " + std::to_string(s.moved) + ", down " +
+               std::to_string(s.down) + ", failed " + std::to_string(n) + (why.empty() ? "" : why + ")");
     }
 #endif
 

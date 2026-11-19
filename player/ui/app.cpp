@@ -24103,6 +24103,24 @@ int App::Twins::key(uint16_t layer) const
     return layer_in(LayerBlock::Move, layer) ? app->move_role(layer) : 0;
 }
 
+int App::Twins::refused(const Op& o) const
+{
+    App& a = *app;
+    const FrameSources* s = a.gpu_show_src_;
+    if (s == &a.move_src_)
+        return a.move_refused(o);
+    if (s == &a.np_rest_src_)
+        return a.np_.np_refused(o);
+    if (s != &a.home_src_ || o.kind != OpKind::Quad || o.layer != 0)
+        return 0;
+    if (o.id == kOpQp)
+        return a.gpu_p_ && !a.qp_.animating(a.now_) && !a.qp_.pressed() ? 1 : 0;
+    return o.id == kOpPeek || o.id == kOpRing || o.id == kOpMark ||
+                   (o.id >= kOpItem && o.id < kOpItem + 2 * gl::kItems)
+               ? 1
+               : 0;
+}
+
 bool App::Twins::mix_recipe(uint32_t ver, GpuMix& out) const
 {
     out.n = app->np_.mix_recipe(ver, out.layer, out.ver, out.a, out.fill);
@@ -24889,7 +24907,13 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
 #endif
     const MapsTally& mt = backend_.scratch().maps;
     MapsTally m0 = mt;
+#ifdef FD_BOARD_A105
+    gpu_show_src_ = &ops;
+#endif
     fd::Shown s = backend_.show(f, AppSrc(*this, ops), p, now, h, o);
+#ifdef FD_BOARD_A105
+    gpu_show_src_ = nullptr;
+#endif
     if (mt.rows != m0.rows)
         log_info("funeos: maps px %u solid %u mixed %u skipped %u repeat %u builds %u\n", mt.inked - m0.inked,
                  mt.solid - m0.solid, mt.mixed - m0.mixed, mt.skipped - m0.skipped, mt.repeat - m0.repeat,
@@ -26715,7 +26739,7 @@ bool App::move_chrome_ops(const Op& o, RetainedOps& out)
     Chrome* ch = chrome_look(o, l);
     if (!ch && !l.album)
         return true;
-    if (l.row_a > 0 || (ch && ch->moving(mv_.shown)))
+    if (chrome_morph(l, ch))
         return false;
     auto quad = [&](uint16_t layer, uint32_t ver, Rect src, int x, int y, int a) {
         Op* q = out.add(OpKind::Quad);
@@ -26764,6 +26788,25 @@ bool App::move_chrome_ops(const Op& o, RetainedOps& out)
             return false;
     }
     return true;
+}
+
+bool App::chrome_morph(const ChromeLook& l, const Chrome* ch) const
+{
+    return l.row_a > 0 || (ch && ch->moving(mv_.shown));
+}
+
+int App::move_refused(const Op& o)
+{
+    if (o.kind != OpKind::Paint || np_move(move_.kind()))
+        return 0;
+    if (o.id == kMoveHome)
+        return 1;
+    if (o.id != kMoveChrome && o.id != kMoveLeaveChrome)
+        return 0;
+    ChromeLook l;
+    Scope scope(page_fit(o.id == kMoveLeaveChrome ? mv_.from : mv_.to), "move");
+    Chrome* ch = chrome_look(o, l);
+    return chrome_morph(l, ch) ? 0 : 1;
 }
 
 void App::move_chrome_ahead(int64_t& budget)
@@ -36479,12 +36522,19 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     auto fault = [&](int rule) {
         if (alb_fault_ != rule)
             album_lock_note(rule, marks, 0, now);
+#ifdef FD_BOARD_A105
+        backend_.paths().failed[kFailAlbum]++;
+#endif
         alb_fault_ = rule;
         alb_live_ = false;
         return false;
     };
     if (!album_layout(ap, album_ring_h(ap)))
         return fault(15);
+#if defined(FD_BOARD_A105) && !defined(FD_ALSA)
+    if (shot_alb_fault_)
+        return fault(shot_alb_fault_);
+#endif
     if (q.rows_clip.y1 - q.rows_clip.y0 > alb_h_)
         return fault(16);
     marks = album_marks(ap, !alb_live_ && alb_lag_on_ ? alb_lag_q_ : q);

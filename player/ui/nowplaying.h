@@ -267,6 +267,7 @@ public:
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
     uint32_t rest_bd_ver() const { return rest_bd_ver_; }
     bool np_retained(const Op& o, RetainedOps& out) const;
+    int np_refused(const Op& o) const;
     Rect text_box() const;
     Rect glow_box() const;
     Rect text_ink_box() const;

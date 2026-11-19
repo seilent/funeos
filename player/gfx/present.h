@@ -394,6 +394,8 @@ struct GpuStats {
 
 enum class GpuPost { Posted, Skip, Gone, Mixed, Unready };
 
+enum class GpuWhy : uint8_t { None, Table, Down, Draws, FlatCap, SelfSample, AfterPresent, InScope };
+
 struct SlotBuf {
     uint32_t id = 0;
     uint32_t* px = nullptr;
@@ -562,6 +564,7 @@ public:
     GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     uint32_t gpu_posted_seq() const;
+    GpuWhy gpu_why() const;
     GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
     uint32_t gpu_done_seq() const { return gdone_.load(std::memory_order_acquire); }
@@ -687,6 +690,7 @@ private:
     bool retry_ = false;
     bool dark_ = false;
     bool scope_ = false, held_ = false, gscope_ = false, gafter_ = false, mixed_said_ = false;
+    GpuWhy gwhy_ = GpuWhy::None;
     int scope_buf_ = 0;
     int last_err_ = 0;
     ShowState show_;

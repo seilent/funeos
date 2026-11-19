@@ -2675,6 +2675,11 @@ void NowPlaying::mix_record(const Backdrop& cur)
     mix_rec_ = r;
 }
 
+int NowPlaying::np_refused(const Op& o) const
+{
+    return o.kind == OpKind::Quad && o.layer == kTailNpShade && x888_shade(bd_drawn_) ? 1 : 0;
+}
+
 bool NowPlaying::np_retained(const Op& o, RetainedOps& out) const
 {
     if (o.kind != OpKind::Quad || o.layer != kTailNpShade || !x888_shade(bd_drawn_))

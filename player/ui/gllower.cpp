@@ -223,11 +223,13 @@ struct Lower {
         GlGroup gg;
         if (!flat || area.empty() || !s.group(f, i, end, fs, area, gg)) {
             r = GlLowered::Flatten;
+            miss.paint = i;
             return;
         }
         if (gg.inline_draw) {
             if (!o.xf.plain() || o.a < 256) {
                 r = GlLowered::Flatten;
+                miss.paint = i;
                 return;
             }
             range(i + 1, end, gm, dx + o.xf.x, dy + o.xf.y, ga, oc, sclip);
@@ -236,6 +238,7 @@ struct Lower {
         int w = area.x1 - area.x0 + 2, h = area.y1 - area.y0 + 2;
         if (w > gg.s.w || h > gg.s.h) {
             r = GlLowered::Flatten;
+            miss.paint = i;
             return;
         }
         if (!gg.held) {
@@ -578,6 +581,7 @@ struct Lower {
             }
             if (o.kind == OpKind::Paint || (o.kind == OpKind::Quad && o.layer == 0)) {
                 r = GlLowered::Paint;
+                miss.paint = i;
                 return;
             }
             int from = i;

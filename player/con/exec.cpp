@@ -11,19 +11,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../core/fds.h"
+
 namespace fd::con {
 
 namespace {
 
-int fd_top()
-{
-    rlimit rl;
-    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 65536)
-        return (int)rl.rlim_cur;
-    return 4096;
-}
-
-[[noreturn]] void child(const std::string& shell, const std::string& cmd, int in, int out, int err, bool pdeath)
+[[noreturn]] void child(const std::string& shell, const std::string& cmd, int in, int out, int err, bool pdeath,
+                        int top)
 {
     sigset_t none;
     sigemptyset(&none);
@@ -37,9 +32,7 @@ int fd_top()
         _exit(120);
     if (dup2(in, 0) != 0 || dup2(out, 1) != 1 || dup2(err, 2) != 2)
         _exit(121);
-    int top = fd_top();
-    for (int f = 3; f < top; f++)
-        ::close(f);
+    close_from(3, top);
     int adj = ::open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
     if (adj >= 0) {
         ssize_t wr = write(adj, "1000\n", 5);
@@ -74,6 +67,7 @@ pid_t start_run(const std::string& shell, const std::string& cmd, int& out, int&
                 ::close(f);
         return -1;
     }
+    int top = fd_top();
     pid_t pid = fork();
     if (pid < 0) {
         ::close(nul);
@@ -82,7 +76,7 @@ pid_t start_run(const std::string& shell, const std::string& cmd, int& out, int&
         return -1;
     }
     if (pid == 0)
-        child(shell, cmd, nul, op[1], ep[1], true);
+        child(shell, cmd, nul, op[1], ep[1], true, top);
     ::close(nul);
     ::close(op[1]);
     ::close(ep[1]);
@@ -98,13 +92,14 @@ pid_t spawn_bg(const std::string& shell, const std::string& cmd, int logfd)
     int nul = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (nul < 0)
         return -1;
+    int top = fd_top();
     pid_t pid = fork();
     if (pid < 0) {
         ::close(nul);
         return -1;
     }
     if (pid == 0)
-        child(shell, cmd, nul, logfd, logfd, false);
+        child(shell, cmd, nul, logfd, logfd, false, top);
     ::close(nul);
     return pid;
 }

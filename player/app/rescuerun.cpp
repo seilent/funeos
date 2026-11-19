@@ -7,12 +7,11 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/prctl.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../core/fds.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -92,10 +91,7 @@ bool RescueRun::start(const std::string& verb, const std::vector<std::string>& a
                 ::close(fd);
         return false;
     }
-    rlimit rl{};
-    int top = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 65536
-                  ? (int)rl.rlim_cur
-                  : 65536;
+    int top = fd_top();
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid == 0) {
@@ -118,11 +114,7 @@ bool RescueRun::start(const std::string& verb, const std::vector<std::string>& a
         }
         if (o < 0 || dup2(null, 0) < 0 || dup2(o, 1) < 0 || dup2(o, 2) < 0)
             _exit(127);
-#ifdef SYS_close_range
-        if (syscall(SYS_close_range, 3u, ~0u, 0u) != 0)
-#endif
-            for (int fd = 3; fd < top; fd++)
-                ::close(fd);
+        close_from(3, top);
         execve(av[0], av.data(), envp);
         _exit(127);
     }

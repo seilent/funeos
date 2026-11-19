@@ -106,6 +106,7 @@ public:
     static int strip_h_max();
     int strip_shift(int64_t now) const { return (row64(now) - rest_row64()) >> 6; }
     int travel(int from, int to) const;
+    int strip_travel(int layout, int from) const;
     fx label_alpha(int i, int64_t now) const;
     fx header_look(int64_t now) const { return lit(kHeader, now) ? tok::alpha_full : header_alpha_; }
     uint64_t strip_stamp(int layout, int travel) const;

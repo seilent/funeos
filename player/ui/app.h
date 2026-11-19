@@ -1397,7 +1397,8 @@ public:
     void shot_pivot_strips_drop(int keep = -1, bool forget = false)
     {
         for (int k = 0; k < 6; k++)
-            if (piv_strip_[k].layout != keep || piv_strip_[k].travel != 0) {
+            if (const Chrome* ch = piv_strip_[k].layout == keep ? chrome_of(piv_strip_[k].page) : nullptr;
+                !ch || piv_strip_[k].travel != ch->strip_travel(keep, -1)) {
                 piv_strip_[k] = PivStrip{};
                 piv_strip_gen_[k] += forget;
             }

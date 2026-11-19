@@ -284,6 +284,11 @@ int Chrome::travel(int from, int to) const
     return (std::abs(pos64(to, to) - pos64(from, to)) + 63) >> 6;
 }
 
+int Chrome::strip_travel(int layout, int from) const
+{
+    return std::max({travel(layout - 1, layout), travel(layout + 1, layout), travel(from, layout)});
+}
+
 int Chrome::strip_h_max()
 {
     int p = 0;

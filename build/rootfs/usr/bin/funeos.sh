@@ -1000,9 +1000,9 @@ crash_dead() {
     card force
     [ $fam = x1600 ] && dead_logs && lm="Logs are in funeos-logs on the card."
     echo $blv 2> /dev/null > "$bl"
-    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
+    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" ${2:+"$2"} \
         "Put the stock $board.upt on the card" "and flash it with the button recovery." ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
-    quit "crash net"
+    quit "${1:-crash net}"
 }
 
 dead_logs() {
@@ -1709,6 +1709,10 @@ rkey() {
         resc=key
         [ "$x" = logo ] && rlogo=1
         say "rescue key held, ${x:-power} form"
+    elif [ "$1" = 1 ] && [ $fam = x1600 ] && [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$f" ]; then
+        rm -f "$f"
+        say "rescue key held with no usable rescue"
+        crash_dead "no rescue" "The recovery menu is missing."
     else
         say "rescue key file not taken"
     fi
@@ -2356,6 +2360,9 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                     say "rescue handoff refused, the menu instead"
                 fi
                 say "exit $status, rescue from the power menu${hent:+, $hent}"
+            elif [ $fam = x1600 ]; then
+                say "exit $status, rescue mark with no usable rescue"
+                crash_dead "no rescue" "The recovery menu is missing." "funeos stopped."
             else
                 say "exit $status, rescue mark with no rescue, funeos starts again"
             fi

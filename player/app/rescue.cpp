@@ -369,18 +369,11 @@ RescueCard read_card(const RescueEnv& e)
     RescueCard c;
     std::vector<std::string> ls = lines(read_small(e.run + "/funeos-rescue.card"));
     std::string l = ls.empty() ? "" : trim(ls[0]);
-    if (!l.empty()) {
-        size_t sp = l.find(' ');
-        c.state = l.substr(0, sp);
-        c.why = sp == std::string::npos ? "" : trim(l.substr(sp + 1));
-        return c;
-    }
-    c.state = "none";
-    for (const std::string& m : lines(read_small(e.root + "/proc/mounts"))) {
-        std::vector<std::string> w = words(m);
-        if (w.size() >= 4 && w[1] == e.card)
-            c.state = w[3].compare(0, 2, "rw") == 0 && (w[3].size() == 2 || w[3][2] == ',') ? "rw" : "ro";
-    }
+    if (l.empty())
+        return {"none", kCardUnknown};
+    size_t sp = l.find(' ');
+    c.state = l.substr(0, sp);
+    c.why = sp == std::string::npos ? "" : trim(l.substr(sp + 1));
     return c;
 }
 

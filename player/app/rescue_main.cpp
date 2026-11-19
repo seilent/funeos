@@ -298,7 +298,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         a.why = "v1.upt does not check";
     if (tail == "keepold")
         v.kept_two = true;
-    if (tail == "nocard")
+    if (tail == "nocard" || tail == "cardunknown")
         v.card = v.card_rw = false;
     if (tail == "nodata")
         v.data = false;
@@ -373,6 +373,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = "a restore or reset was cut off. two copies are kept";
         if (tail == "nocard")
             line = card_line({"ro", "card has errors, START FUNEOS repairs it"});
+        if (tail == "cardunknown")
+            line = card_line({"none", kCardUnknown});
         if (tail == "nodata")
             line = "internal storage not ready";
     }

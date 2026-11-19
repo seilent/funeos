@@ -21,6 +21,7 @@ constexpr int kRescueStart = 0, kRescueSafe = 10, kRescueReboot = 11, kRescuePow
 constexpr int64_t kCardPollMs = 2000;
 constexpr const char* kDataRepair = "funeOS data is being repaired, reboot to finish";
 constexpr const char* kSettingsLine = "applied at the next start\nmax volume only goes lower here";
+constexpr const char* kCardUnknown = "card state unknown";
 
 using RescueClock = int64_t (*)();
 using RescueIoctl = int (*)(int fd, unsigned long req, void* arg);

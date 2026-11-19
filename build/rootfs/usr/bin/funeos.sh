@@ -1858,8 +1858,12 @@ runmount() {
 }
 
 rrec() {
-    put "$t/funeos-rescue.card" "$*"
-    say "rescue card: $*"
+    rm -f "$t/funeos-rescue.card"
+    if put "$t/funeos-rescue.card" "$*"; then
+        say "rescue card: $*"
+    else
+        say "rescue card record not written: $*"
+    fi
 }
 
 mtp_stop() {
@@ -1980,7 +1984,7 @@ rcard() {
                 say "card check class $cls, exit $rc"
             fi
             case $cls in
-                2 | 8) ro="card has errors, START FUNEOS repairs it" ;;
+                2 | 8) ro="card errors, START FUNEOS repairs" ;;
                 0 | 6)
                     if [ -s "$d/fatfix.pend" ]; then
                         if [ -z "$key" ]; then

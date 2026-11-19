@@ -41,7 +41,6 @@ constexpr size_t kEdgesKept = 16;
 constexpr int kBuildNice = 10;
 constexpr uint32_t kHeadMin = 512;
 constexpr int64_t kArtDrainMs = 100;
-constexpr int64_t kLostPauseMs = 3000;
 constexpr int64_t kStartCapMs = 1500;
 constexpr int64_t kArtKeepMs = 1000;
 constexpr int64_t kTailWaitMs = 1000;
@@ -1267,6 +1266,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
         bool post = start_up_us_ >= 0 && start_post_;
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
+        press_word_ = eng_->loss_word();
         push_start(q_.current_slot(), false, std::exchange(start_up_us_, -1), post, nullptr, ms);
     } else {
         shown_ = fa::Session::Status::Playing;
@@ -1659,6 +1659,8 @@ Commit Player::commit(uint32_t gen)
         start_up_us_ = -1;
         return Commit::Dropped;
     }
+    if (eng_)
+        press_word_ = eng_->loss_word();
     if (!build_->ready) {
         want_ = true;
         build_->boost = true;
@@ -1975,6 +1977,8 @@ bool Player::stopped() const { return (eng_ ? session_.status() : shown_) == fa:
 
 void Player::toggle()
 {
+    if (eng_)
+        press_word_ = eng_->loss_word();
     if (build_) {
         if (will_play())
             pause();
@@ -2018,7 +2022,6 @@ void Player::pause()
 
 void Player::lost_pause(const char* why)
 {
-    lost_at_ = -1;
     fprintf(stderr, "funeos: output lost (%s), paused at %lld ms\n", why, (long long)position_ms());
     pause();
 }
@@ -2038,6 +2041,7 @@ Skip Player::next()
     if (q_.empty() || !card_ready())
         return Skip::Refused;
     if (eng_) {
+        press_word_ = eng_->loss_word();
         if (q_.next_slot() >= 0)
             start_drop("new");
         return session_.next() ? Skip::Moved : Skip::Refused;
@@ -2090,6 +2094,7 @@ void Player::prev()
     if (hold({Held::Prev}) || q_.empty() || !card_ready())
         return;
     if (eng_) {
+        press_word_ = eng_->loss_word();
         edge(PlayEdge::Seek, current_key(), position_ms());
         if (session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs) {
             session_.seek(0);
@@ -2299,6 +2304,7 @@ bool Player::play_entry(uint32_t key)
     bool ok = s >= 0 && card_ready();
     if (ok) {
         if (eng_) {
+            press_word_ = eng_->loss_word();
             start_key_ = key;
             push_start((uint32_t)s, false, up, post);
         } else {
@@ -3051,8 +3057,6 @@ void Player::drain()
             }
         } else if (ev.type == fa::EngineEvent::SinkLost) {
             log_info("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
-            if (ev.token != fa::LostPipe && playing() && eng_->paused())
-                lost_pause(fa::lost_why_name(ev.token));
         } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
             log_info("%s\n", line);
         } else if (ev.type == fa::EngineEvent::LpaFallback && ev.token == fa::LpaRefused) {
@@ -3153,12 +3157,20 @@ bool Player::tick(int64_t now)
         if (session_.stop_hit())
             cancel_append();
         take_indexes();
-        if (!playing() || !eng_->paused() || eng_->output_held() || session_.postponed())
-            lost_at_ = -1;
-        else if (lost_at_ < 0)
-            lost_at_ = now;
-        else if (now - lost_at_ >= kLostPauseMs)
-            lost_pause("engine paused");
+        if (uint32_t w = eng_->loss_word(); w != lost_done_) {
+            lost_done_ = w;
+            session_.lost(w);
+            bool pressed = w == press_word_;
+            bool stale = pressed || fa::seq_after(eng_->reopen_word(), w >> 8);
+            if ((w & 0xff) != fa::LostPipe && playing() && !stale)
+                lost_pause(fa::lost_why_name(w & 0xff));
+            else if ((w & 0xff) != fa::LostPipe && pressed && playing() && eng_->paused() && !want_) {
+                if (lost_hook_)
+                    lost_hook_();
+                if (eng_->loss_word() == w)
+                    eng_->resume();
+            }
+        }
     }
     if (want_ && build_->ready)
         finish();
@@ -3260,8 +3272,6 @@ int64_t Player::due() const
         at = at < 0 ? vol_changed_ + kVolumeSaveMs : std::min(at, vol_changed_ + kVolumeSaveMs);
     if (art_seq_)
         at = at < 0 ? now_ + kArtDrainMs : std::min(at, now_ + kArtDrainMs);
-    if (lost_at_ >= 0)
-        at = at < 0 ? lost_at_ + kLostPauseMs : std::min(at, lost_at_ + kLostPauseMs);
     if (postponed())
         at = at < 0 ? post_cap_ : std::min(at, post_cap_);
     if (paths_ && !paths_posted_ && !build_)

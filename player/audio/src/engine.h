@@ -87,13 +87,15 @@ inline const char* lpa_why_name(uint32_t why)
     return why <= LpaAhead ? names[why] : "?";
 }
 
-enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead };
+enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead, LostStuck, LostOpen };
 
 inline const char* lost_why_name(uint32_t why)
 {
-    static const char* const names[] = {"pipe", "jack out", "jack unknown", "run ahead"};
-    return why <= LostAhead ? names[why] : "?";
+    static const char* const names[] = {"pipe", "jack out", "jack unknown", "run ahead", "stuck", "open"};
+    return why <= LostOpen ? names[why] : "?";
 }
+
+bool seq_after(uint32_t a, uint32_t b);
 
 struct LpaSample {
     bool on = false, full = false, fresh = false;
@@ -352,6 +354,10 @@ public:
     void seek_key(uint64_t frame, uint32_t key, uint32_t rate = 0);
     void pause();
     void resume();
+    uint32_t loss_word() const { return loss_word_.load(std::memory_order_acquire); }
+    uint32_t first_word() const { return first_word_.load(std::memory_order_acquire); }
+    uint32_t reopen_word() const { return reopen_word_.load(std::memory_order_acquire); }
+    uint32_t stuck_lines() const { return stuck_lines_.load(std::memory_order_relaxed); }
     void hold_output(bool on, Hold who);
     void quiet();
     void set_volume(int value, bool known);
@@ -402,11 +408,18 @@ public:
     static void set_bound_hook(void (*fn)()) { bound_fn_ = fn; }
     static void set_live_end_hook(void (*fn)()) { live_end_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
+    static constexpr uint32_t kStuckStartMs = 5000, kStuckMoveMs = 2000;
+    static void set_stuck_ms(uint32_t start_ms, uint32_t move_ms)
+    {
+        stuck_start_ms_ = start_ms;
+        stuck_move_ms_ = move_ms;
+    }
     static constexpr uint32_t kRefuseMs = 10000;
     static void set_refuse_ms(uint32_t ms) { refuse_ms_ = ms; }
     static void set_lpa_cool_ms(uint32_t ms) { lpa_cool_ms_ = ms; }
     static uint32_t lpa_cool_ms() { return lpa_cool_ms_.load(std::memory_order_relaxed); }
     static void set_debug(bool on) { debug_ = on; }
+    static bool debug() { return debug_.load(std::memory_order_relaxed); }
     static constexpr uint32_t kStreamStepMs = 100;
     static void set_stream_step_ms(uint32_t ms) { stream_step_ms_ = std::max(1u, ms); }
     bool stalled() const { return stalled_.load(); }
@@ -600,6 +613,8 @@ private:
     inline static std::atomic<void (*)()> bound_fn_{nullptr};
     inline static std::atomic<void (*)()> live_end_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
+    inline static std::atomic<uint32_t> stuck_start_ms_{kStuckStartMs};
+    inline static std::atomic<uint32_t> stuck_move_ms_{kStuckMoveMs};
     inline static std::atomic<uint32_t> refuse_ms_{kRefuseMs};
     inline static std::atomic<uint32_t> lpa_cool_ms_{kLpaCoolMs};
     inline static std::atomic<bool> debug_{false};
@@ -717,6 +732,10 @@ private:
     size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<uint32_t> loss_word_{0};
+    std::atomic<uint32_t> first_word_{0};
+    std::atomic<uint32_t> reopen_word_{0};
+    std::atomic<uint32_t> stuck_lines_{0};
     std::atomic<uint32_t> resume_seq_{0};
     std::atomic<uint32_t> play_mark_{0};
     std::atomic<bool> stalled_{false};

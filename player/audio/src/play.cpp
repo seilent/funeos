@@ -6,6 +6,7 @@
 #include <string>
 #include <type_traits>
 #include <poll.h>
+#include <pthread.h>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -264,7 +265,14 @@ int main(int argc, char** argv)
         eng.set_volume(vol, true);
     else if (l >= 0)
         eng.set_volume(l, false);
-    if (!eng.start(10)) {
+    sigset_t async;
+    sigemptyset(&async);
+    for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGUSR1})
+        sigaddset(&async, sig);
+    pthread_sigmask(SIG_BLOCK, &async, nullptr);
+    bool up = eng.start(10);
+    pthread_sigmask(SIG_UNBLOCK, &async, nullptr);
+    if (!up) {
         fprintf(stderr, "engine start failed\n");
         return 1;
     }
@@ -360,9 +368,11 @@ int main(int argc, char** argv)
                 }
                 save();
                 break;
+            case EngineEvent::SinkLost:
+                printf("sink lost: %s\n", lost_why_name(ev.token));
+                break;
             case EngineEvent::Ended:
             case EngineEvent::LiveEnded:
-            case EngineEvent::SinkLost:
             case EngineEvent::Decoding:
             case EngineEvent::Buffering:
             case EngineEvent::BufferingEnd:

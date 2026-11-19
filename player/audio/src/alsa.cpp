@@ -100,7 +100,7 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
     OutFormat cands[3];
     int ncand = out_candidates(in, cands);
     SinkGeometry g = sink_geometry(rate, req, pmin, pmax, cmin, cmax);
-    for (int i = 0; i < ncand && !pcm_; i++) {
+    for (int i = 0; i < ncand && !pcm_ && !open_err_; i++) {
         enum pcm_format pf = pcm_formats[int(cands[i])];
         if (pp && !pcm_params_format_test(pp, pf))
             continue;
@@ -112,6 +112,7 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
         cfg.format = pf;
         cfg.start_threshold = req.start_one ? g.period : req.start;
         struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
+        int e = errno;
         if (p && pcm_is_ready(p)) {
             if (pcm_get_rate(p) != rate) {
                 refined = true;
@@ -131,7 +132,12 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
             pcm_info_.period = pcm_get_config(p)->period_size;
             pcm_info_.buffer = pcm_get_buffer_size(p);
         } else {
-            set_error(p ? pcm_get_error(p) : "pcm_open failed");
+            if (e != EINVAL)
+                open_err_ = e ? e : EIO;
+            int shown = open_err_ ? open_err_ : e;
+            set_error(strerror(shown));
+            if (open_err_ || Engine::debug())
+                fprintf(stderr, "funeos: pcm open at %u Hz failed: %s, errno %d\n", rate, error_, shown);
             if (p)
                 pcm_close(p);
         }
@@ -153,6 +159,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     close();
     error_[0] = 0;
     open_refused_ = false;
+    open_err_ = 0;
     if (!fd::board::kPcmCleared && !test_cleared_.load()) {
         set_error("no pcm on this board before its silent checks");
         open_refused_ = true;
@@ -221,7 +228,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         pcm_params_free(pp);
     if (!pcm_) {
         stage_.off();
-        open_refused_ = params;
+        open_refused_ = params && !open_err_;
         return false;
     }
     if (pcm_rate_ != in.rate)
@@ -255,43 +262,71 @@ bool AlsaSink::prepare()
         return false;
     pcm_written_ = 0;
     bound_ = false;
-    return pcm_prepare(pcm_) == 0;
+    if (pcm_prepare(pcm_) == 0)
+        return true;
+    int e = errno;
+    fprintf(stderr, "funeos: pcm prepare failed: %s, errno %d\n", strerror(e), e);
+    return false;
 }
 
-bool AlsaSink::write_pcm(const void* data, uint32_t frames)
+uint32_t AlsaSink::queue() const
 {
-    for (int attempt = 0; attempt < 3; attempt++) {
+    unsigned int avail = 0;
+    timespec ts{};
+    if (pcm_get_htimestamp(pcm_, &avail, &ts) != 0 || avail >= pcm_info_.buffer)
+        return 0;
+    return uint32_t(uint64_t(pcm_info_.buffer - avail) * rate_ / pcm_rate_);
+}
+
+int AlsaSink::write_pcm(const void* data, uint32_t frames)
+{
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    size_t fb = size_t(pcm_info_.channels) * out_bytes(pcm_info_.format);
+    uint32_t done = 0;
+    for (int attempt = 0; attempt < 3 && done < frames;) {
         int64_t c0 = 0, w0 = 0;
         bool timed = cost_ && cost_write_;
         if (timed)
             StartCost::now(c0, w0);
-        int r = pcm_writei(pcm_, data, frames);
+        int r = pcm_writei(pcm_, p + done * fb, frames - done);
         if (timed) {
             cost_->set(StartCost::Write, c0, w0);
             cost_write_ = false;
         }
         if (r >= 0) {
             pcm_written_ += uint32_t(r);
-            return true;
+            done += uint32_t(r);
+            if (done < frames && pcm_state(pcm_) == PCM_STATE_XRUN)
+                continue;
+            break;
         }
         if (errno == EPIPE || errno == ESTRPIPE) {
             xruns_++;
-            pcm_prepare(pcm_);
+            uint32_t lost = queue();
+            if (pcm_prepare(pcm_) != 0) {
+                set_error(pcm_get_error(pcm_));
+                return kWritePrepareFailed;
+            }
             pcm_written_ = 0;
             bound_ = false;
             if (recover_)
-                recover_(recover_ctx_);
+                recover_(recover_ctx_, lost);
+            attempt++;
             continue;
         }
         set_error(pcm_get_error(pcm_));
-        return false;
+        return done ? int(done) : -1;
     }
-    return false;
+    return int(done);
 }
 
 bool AlsaSink::put(void* ctx, const uint8_t* bytes, uint32_t frames)
 {
-    return static_cast<AlsaSink*>(ctx)->write_pcm(bytes, frames);
+    AlsaSink* s = static_cast<AlsaSink*>(ctx);
+    int r = s->write_pcm(bytes, frames);
+    s->put_left_ = r > 0 ? frames - uint32_t(r) : frames;
+    s->put_err_ = r < 0 ? r : 0;
+    return s->put_left_ == 0;
 }
 
 int AlsaSink::write(const void* data, uint32_t frames)
@@ -299,8 +334,16 @@ int AlsaSink::write(const void* data, uint32_t frames)
     if (!pcm_)
         return -1;
     if (!stage_.active())
-        return write_pcm(data, frames) ? int(frames) : -1;
-    return stage_.run(data, frames, pcm_info_.format, put, this) ? int(frames) : -1;
+        return write_pcm(data, frames);
+    uint32_t used = 0;
+    put_left_ = 0;
+    put_err_ = 0;
+    if (stage_.run(data, frames, pcm_info_.format, put, this, &used))
+        return int(frames);
+    uint32_t back = uint32_t(uint64_t(put_left_) * rate_ / pcm_rate_);
+    if (used > back)
+        return int(used - back);
+    return put_err_;
 }
 
 bool AlsaSink::position(uint32_t& delay, timespec& ts)
@@ -324,10 +367,10 @@ bool AlsaSink::position(uint32_t& delay, timespec& ts)
     return true;
 }
 
-void AlsaSink::flush()
+bool AlsaSink::flush()
 {
     if (!pcm_)
-        return;
+        return true;
     stage_.reset();
     bound_ = false;
     int64_t c0 = 0, w0 = 0, c1 = 0, w1 = 0;
@@ -338,10 +381,14 @@ void AlsaSink::flush()
         cost_->set(StartCost::Stop, c0, w0);
         StartCost::now(c1, w1);
     }
-    pcm_prepare(pcm_);
+    int r = pcm_prepare(pcm_);
+    int e = errno;
     if (cost_)
         cost_->set(StartCost::Prepare, c1, w1);
     pcm_written_ = 0;
+    if (r != 0)
+        fprintf(stderr, "funeos: pcm prepare failed: %s, errno %d\n", strerror(e), e);
+    return r == 0;
 }
 
 void AlsaSink::drain()

@@ -222,6 +222,7 @@ int PipeSink::write(const void* data, uint32_t frames)
         return -1;
     }
     uint32_t done = 0;
+    dropped_ += unsent_;
     unsent_ = 0;
     int64_t target = gain_.load();
     int64_t step = std::max<int64_t>(1, (int64_t(1) << 29) * frames / (int64_t(in_.rate) * kGainRampMs / 1000));
@@ -291,13 +292,14 @@ uint32_t PipeSink::pipe_delay()
     return uint32_t((before * bound_in_ + (out - before) * in_.rate) / cur_.rate) + rs_.buffered() + unsent_;
 }
 
-void PipeSink::flush()
+bool PipeSink::flush()
 {
     command("Drop");
     command("Resume");
     rs_.reset();
     unsent_ = 0;
     bound_ = false;
+    return true;
 }
 
 void PipeSink::drain()
@@ -341,7 +343,7 @@ int RouteSink::write(const void* data, uint32_t frames) { return cur_->write(dat
 
 bool RouteSink::position(uint32_t& delay, timespec& ts) { return cur_->position(delay, ts); }
 
-void RouteSink::flush() { cur_->flush(); }
+bool RouteSink::flush() { return cur_->flush(); }
 
 void RouteSink::drain() { cur_->drain(); }
 
@@ -428,9 +430,10 @@ bool NullSink::position(uint32_t& delay, timespec& ts)
     return true;
 }
 
-void NullSink::flush()
+bool NullSink::flush()
 {
     written_ = played(now_ns());
+    return true;
 }
 
 void NullSink::drain()

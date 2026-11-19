@@ -141,6 +141,10 @@ void BtLink::drop_wait()
         held_ = false;
         if (engine_)
             engine_->hold_output(false, fa::Hold::Link);
+        if (engine_ && player_ && player_->playing())
+            engine_->resume();
+        else if (player_)
+            player_->pause();
     }
 }
 
@@ -353,6 +357,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             fa::PipeFormat f;
             if (pipe_format(e.format, f)) {
                 bool again = e.path == reattach_path_ && route_->alt();
+                stale_loss_ = !held_ && !src_path_.empty() && pipe_->lost();
                 src_path_ = e.path;
                 reattach_path_.clear();
                 reattach_until_ = -1;
@@ -551,8 +556,16 @@ void BtLink::poll(int64_t now)
 {
     if (player_ && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0)
         jack_n_ = player_->volume();
-    if (!src_path_.empty() && pipe_ && pipe_->lost())
-        hold_output(now, "pipe lost");
+    if (uint32_t w = engine_ ? engine_->loss_word() : 0; w != pipe_word_) {
+        pipe_word_ = w;
+        if ((w & 0xff) == fa::LostPipe && !src_path_.empty() && pipe_) {
+            if (!stale_loss_)
+                hold_output(now, "pipe lost");
+            else if (player_ && player_->playing())
+                engine_->resume();
+            stale_loss_ = false;
+        }
+    }
     if (route_wait_ >= 0 && src_path_.empty())
         drop_wait();
     if (route_wait_ >= 0 && (now >= route_wait_ || player_->eq_ready_for(int(fa::EqOut::Pipe), route_addr_)))
@@ -764,7 +777,7 @@ void BtLink::set_wired(bool wired, int64_t now)
         skipped_path_ = reattach_path_;
         src_path_ = reattach_path_;
         route_back(now, "wired in the hold", true);
-        if (engine_ && player_ && player_->playing())
+        if (engine_ && player_ && player_->playing() && player_->loss_clear())
             engine_->resume();
         log_info("funeos: bluetooth hold ended, output headphones\n");
         return;

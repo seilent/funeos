@@ -168,9 +168,11 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
         eng_->pause();
     status_ = paused ? Status::Paused : Status::Playing;
     feed(true, frame, rate);
-    if (!paused && eng_->paused())
+    if (!paused && eng_->paused() && eng_->loss_word() == lost_seen_)
         eng_->resume();
 }
+
+void Session::lost(uint32_t word) { lost_seen_ = word; }
 
 void Session::drop(bool stop)
 {

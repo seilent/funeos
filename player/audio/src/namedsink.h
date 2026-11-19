@@ -35,7 +35,7 @@ public:
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
-    void flush() override;
+    bool flush() override;
     void drain() override;
     void close() override;
     uint32_t xruns() const override { return xruns_; }

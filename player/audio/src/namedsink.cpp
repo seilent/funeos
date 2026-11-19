@@ -170,12 +170,13 @@ bool NamedSink::position(uint32_t& delay, timespec& ts)
     return true;
 }
 
-void NamedSink::flush()
+bool NamedSink::flush()
 {
     if (!pcm_)
-        return;
+        return true;
     ops_->drop(pcm_);
     ops_->prepare(pcm_);
+    return true;
 }
 
 void NamedSink::drain()

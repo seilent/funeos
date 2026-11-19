@@ -21,7 +21,7 @@ public:
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
-    void flush() override;
+    bool flush() override;
     void time_start(StartCost* c) override
     {
         cost_ = c;
@@ -35,7 +35,8 @@ public:
         return fd::board::kLpaSleep && card_ == fd::board::kPcmCard && device_ == fd::board::kPcmDevice;
     }
     bool codec_paths() const override { return pcm_ && internal_ > 0; }
-    void bind_recover(void (*fn)(void*), void* ctx) override
+    bool own_dac() const override { return true; }
+    void bind_recover(void (*fn)(void*, uint32_t), void* ctx) override
     {
         recover_ = fn;
         recover_ctx_ = ctx;
@@ -69,7 +70,8 @@ private:
     bool open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, const SinkRequest& req, struct pcm_params* pp,
                  bool& refined);
     void track_info();
-    bool write_pcm(const void* data, uint32_t frames);
+    int write_pcm(const void* data, uint32_t frames);
+    uint32_t queue() const;
     static bool put(void* ctx, const uint8_t* bytes, uint32_t frames);
 
     unsigned card_, device_;
@@ -80,7 +82,7 @@ private:
     std::string sound_dir_ = "/sys/class/sound";
     uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0, ceil_ = 0;
     int internal_ = -1;
-    void (*recover_)(void*) = nullptr;
+    void (*recover_)(void*, uint32_t) = nullptr;
     void* recover_ctx_ = nullptr;
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
@@ -90,6 +92,8 @@ private:
     uint32_t refused_[kStdRateCount] = {};
     uint32_t nrefused_ = 0;
     uint32_t xruns_ = 0;
+    uint32_t put_left_ = 0;
+    int put_err_ = 0, open_err_ = 0;
     char error_[160] = {};
     inline static std::atomic<bool> test_cleared_{false};
     void set_error(const char* e);

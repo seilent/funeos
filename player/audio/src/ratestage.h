@@ -29,7 +29,7 @@ public:
     bool active() const { return rs_.active(); }
     uint32_t buffered() const { return rs_.buffered(); }
     uint32_t delay() const { return rs_.active() ? rs_.buffered() : 0; }
-    bool run(const void* data, uint32_t frames, OutFormat f, StagePut put, void* ctx);
+    bool run(const void* data, uint32_t frames, OutFormat f, StagePut put, void* ctx, uint32_t* used = nullptr);
     bool flush(OutFormat f, StagePut put, void* ctx);
 
 private:

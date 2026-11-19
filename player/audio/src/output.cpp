@@ -246,6 +246,12 @@ void Engine::want_volume(int v)
     mix_w_.wake(WakePrefs);
 }
 
+bool seq_after(uint32_t a, uint32_t b)
+{
+    uint32_t d = (a - b) & 0xffffff;
+    return a && d && d < 0x800000;
+}
+
 int64_t Engine::clock_ns(clockid_t id)
 {
     if (int64_t (*fn)(clockid_t) = clock_fn_.load(std::memory_order_relaxed))
@@ -414,6 +420,36 @@ void Engine::output_loop()
     uint32_t cost_paces0 = 0, cost_arms0 = 0, cost_waits0 = 0;
     uint32_t prep_resume = 0, prep_open = 0, prep_flush = 0;
     bool cost_due = false;
+    enum : uint32_t { StuckNone, StuckStart, StuckMove, StuckShort, StuckError, StuckPrepare };
+    static const char* const kStuckWhy[] = {"", "the start window", "the move window", "a short take", "an error",
+                                           "a failed prepare"};
+    bool stuck = false, dl_own = false, dl_moved = false, dl_base = false, dl_pend = false, dl_logged = false;
+    uint32_t stuck_why = StuckNone, owed = 0, dl_fill = 0, dl_skip = 0, dl_drop0 = 0, loss_seq = 0;
+    bool first_due = false, first_based = false, open_parked = false;
+    uint64_t first_base = 0;
+    for (uint32_t s : {loss_word_.load(std::memory_order_relaxed) >> 8, first_word_.load(std::memory_order_relaxed),
+                       reopen_word_.load(std::memory_order_relaxed)})
+        if (s && (!loss_seq || seq_after(s, loss_seq)))
+            loss_seq = s;
+    uint64_t dl_hw = 0;
+    int64_t dl_set = 0, dl_move = 0, dl_open = 0, dl_first = -1;
+    auto next_seq = [&]() {
+        loss_seq = (loss_seq + 1) & 0xffffff;
+        if (!loss_seq)
+            loss_seq = 1;
+        return loss_seq;
+    };
+    auto loss_post = [&](uint32_t why, bool pause = true) {
+        loss_word_.store(next_seq() << 8 | why, std::memory_order_release);
+        open_parked = true;
+        if (pause)
+            paused_ = true;
+        EngineEvent ev;
+        ev.type = EngineEvent::SinkLost;
+        ev.token = why;
+        ev.delay = loss_seq << 8 | why;
+        post(ev);
+    };
     auto put_cost = [&]() {
         cost_due = false;
         cost.paces = out_paces_.load(std::memory_order_relaxed) - cost_paces0;
@@ -424,6 +460,7 @@ void Engine::output_loop()
         prep_resume = prep_open = prep_flush = 0;
         uint32_t waits = prep_waits_.load(std::memory_order_relaxed);
         cost.waits = waits - cost_waits0;
+        cost.first_ms = dl_first < 0 ? -1 : int32_t(dl_first / 1000000);
         cost_waits0 = waits;
         char line[StartCost::kLine];
         if (cost.line(line, sizeof line) > 0)
@@ -442,10 +479,22 @@ void Engine::output_loop()
         cost_arms0 = out_arms_.load(std::memory_order_relaxed);
         sink_->time_start(cost_on ? &cost : nullptr);
     };
+    auto dl_now = [&]() { return Engine::clock_ns(CLOCK_MONOTONIC); };
+    auto dl_arm = [&]() {
+        dl_set = dl_now();
+        dl_moved = dl_pend = false;
+        dl_base = true;
+        dl_fill = dl_skip = 0;
+        dl_drop0 = sink_->dropped();
+        first_based = false;
+    };
+    auto unheard = [&]() { return uint64_t(dl_skip) + uint32_t(sink_->dropped() - dl_drop0); };
     auto flush_sink = [&]() {
         arm_cost();
         prep_flush++;
-        sink_->flush();
+        bool ok = sink_->flush();
+        dl_arm();
+        return ok || !sink_->own_dac();
     };
     bool blk_bypass = true;
     int32_t blk_tube = kTubeUntagged;
@@ -592,13 +641,17 @@ void Engine::output_loop()
         if (!rs_psv)
             settle_watch_.store(false, std::memory_order_relaxed);
     };
-    auto rs_recover = [&]() {
+    auto rs_recover = [&](uint32_t lost) {
         rs_xr = sink_->xruns();
         rs_begin(false);
         rs_mark();
         pace_on = false;
+        if (!lng)
+            owed += lost;
+        dl_fill = 0;
+        dl_pend = false;
     };
-    sink_->bind_recover([](void* p) { (*static_cast<decltype(rs_recover)*>(p))(); }, &rs_recover);
+    sink_->bind_recover([](void* p, uint32_t lost) { (*static_cast<decltype(rs_recover)*>(p))(lost); }, &rs_recover);
 
     auto pace_arm = [&]() {
         pace_on = out_pace_.load(std::memory_order_relaxed) && open && !lng && !live;
@@ -887,7 +940,8 @@ void Engine::output_loop()
         timespec ts{};
         if (!open || !sink_->position(delay, ts))
             return written;
-        return written > delay ? written - delay : 0;
+        uint64_t q = uint64_t(delay) + owed;
+        return written > q ? written - q : 0;
     };
 
     uint32_t grace_id = 0;
@@ -936,7 +990,8 @@ void Engine::output_loop()
         timespec ts{};
         if (!ms || !open || !sink_->dac() || !sink_->position(delay, ts))
             return false;
-        uint64_t hw = written > delay ? written - delay : 0;
+        uint64_t q = uint64_t(delay) + owed;
+        uint64_t hw = written > q ? written - q : 0;
         int64_t t = Engine::clock_ns(CLOCK_BOOTTIME), mono = Engine::clock_ns(CLOCK_MONOTONIC);
         int64_t moved = 0;
         if (ra_t && hw >= ra_hw) {
@@ -973,7 +1028,7 @@ void Engine::output_loop()
         return ra_over > int64_t(fmt.rate) * ms / 1000 + (lng ? std::max(info.period, lp_shallow) : info.buffer);
     };
 
-    auto advance_to = [&](uint64_t hw) {
+    auto advance_to = [&](uint64_t hw, bool arm = true) {
         bool had = start_wait_.on;
         if (had || start_wait_.held)
             start_wait_.retry(events_out_);
@@ -996,6 +1051,12 @@ void Engine::output_loop()
             ev.fresh = playing.fresh;
             ev.speed = playing.speed;
             ev.frame = playing.start_frame;
+            if (arm) {
+                first_due = true;
+                first_based = true;
+                uint64_t skip = unheard();
+                first_base = lng ? hw : hw > skip ? hw - skip : 0;
+            }
             if (playing.track == kLiveTrack)
                 continue;
             if (start_wait_.started(events_out_, ev))
@@ -1154,16 +1215,94 @@ void Engine::output_loop()
         lpa_words_.store(w);
     };
 
+    auto stuck_log = [&](int64_t now) {
+        uint32_t delay = 0;
+        timespec ts{};
+        bool pos = open && sink_->position(delay, ts);
+        fprintf(stderr,
+                "funeos: output stuck at %s: %u Hz%s %u bit, %lld ms since the open, %lld ms since the last move, "
+                "first move %lld ms, written %llu, owed %u, queued %d, xruns %u, broken %d\n",
+                kStuckWhy[stuck_why], fmt.rate, dop ? " dop" : "",
+                info.format == OutFormat::S16 ? 16u : info.format == OutFormat::S24 ? 24u : 32u,
+                (long long)((now - dl_open) / 1000000), (long long)((now - (dl_moved ? dl_move : dl_set)) / 1000000),
+                (long long)(dl_first < 0 ? -1 : dl_first / 1000000), (unsigned long long)written, owed,
+                pos ? int(delay) : -1, sink_->xruns(), sink_->broken() ? 1 : 0);
+        stuck_lines_.fetch_add(1, std::memory_order_relaxed);
+    };
+    auto stuck_mark = [&](uint32_t why) {
+        if (stuck)
+            return;
+        stuck = true;
+        stuck_why = why;
+    };
+    auto dl_check = [&]() {
+        if (!dl_own || !open || lng || stuck)
+            return;
+        int64_t now = dl_now();
+        int64_t lim = int64_t(dl_moved ? stuck_move_ms_.load(std::memory_order_relaxed)
+                                       : stuck_start_ms_.load(std::memory_order_relaxed)) *
+                      1000000;
+        if (now - (dl_moved ? dl_move : dl_set) <= lim)
+            return;
+        if (!live) {
+            stuck_mark(dl_moved ? StuckMove : StuckStart);
+            return;
+        }
+        if (dl_logged)
+            return;
+        dl_logged = true;
+        stuck_why = dl_moved ? StuckMove : StuckStart;
+        stuck_log(now);
+        stuck_why = StuckNone;
+    };
+    auto dl_seen = [&](uint64_t hw) {
+        if (dl_base) {
+            dl_base = false;
+            dl_hw = hw;
+            return;
+        }
+        if (hw > dl_hw) {
+            int64_t now = dl_now();
+            dl_moved = true;
+            dl_move = now;
+            dl_pend = false;
+            if (dl_first < 0)
+                dl_first = now - dl_open;
+        }
+        dl_hw = hw;
+    };
+    auto dl_hold = [&](int64_t t0) {
+        if (!dl_own || dl_pend)
+            return;
+        int64_t w = dl_now() - t0;
+        dl_set += w;
+        dl_move += w;
+    };
     auto update_position = [&]() {
         uint32_t delay = 0;
         timespec ts{};
         if (!sink_->position(delay, ts))
             return;
-        uint64_t hw = written > delay ? written - delay : 0;
+        uint64_t q = uint64_t(delay) + owed;
+        uint64_t hw = written > q ? written - q : 0;
         if (lng)
             lp_track(hw);
-        advance_to(lng ? lp_est() : hw);
+        uint64_t at = lng ? lp_est() : hw;
+        advance_to(at);
+        uint64_t skip = unheard();
+        uint64_t heard = lng ? at : hw > skip ? hw - skip : 0;
+        if (first_due && first_based && heard > first_base) {
+            first_due = false;
+            first_word_.store(next_seq(), std::memory_order_release);
+        } else if (first_due && !first_based) {
+            first_based = true;
+            first_base = heard;
+        }
         rs_seen(hw);
+        if (dl_own && !lng) {
+            dl_seen(hw > dl_skip ? hw - dl_skip : 0);
+            dl_check();
+        }
         if (ts.tv_sec || ts.tv_nsec) {
             int64_t wn = Engine::clock_ns(fd::board::kLpaSleep ? CLOCK_BOOTTIME : CLOCK_MONOTONIC);
             timespec wall{time_t(wn / 1000000000), long(wn % 1000000000)};
@@ -1299,6 +1438,8 @@ void Engine::output_loop()
     };
 
     auto send = [&](uint8_t* p, uint32_t frames) -> uint32_t {
+        if (stuck)
+            return 0;
         if (!pcm_run && !rs_wait)
             rs_begin(false);
         if (dop)
@@ -1306,10 +1447,21 @@ void Engine::output_loop()
         if (tapping)
             tap.add(p, size_t(frames) * info.channels * out_bytes(info.format));
         if (!lng || !open) {
-            sink_->write(p, frames);
+            int r = sink_->write(p, frames);
+            uint32_t took = frames;
+            if (open && live && sink_->dac())
+                dl_skip += frames - (r > 0 ? std::min(uint32_t(r), frames) : 0);
+            if (open && !live && sink_->dac()) {
+                took = r > 0 ? std::min(uint32_t(r), frames) : 0;
+                if (took < frames && !sink_->stalled())
+                    stuck_mark(r == kWritePrepareFailed ? StuckPrepare : r < 0 ? StuckError : StuckShort);
+            }
+            if (dl_own && dl_fill < start_frames && dl_fill + took >= start_frames)
+                dl_pend = true;
+            dl_fill += took;
             sent += frames;
             note_start();
-            return frames;
+            return took;
         }
         size_t fb = size_t(info.channels) * out_bytes(info.format);
         int64_t t0 = Engine::clock_ns(CLOCK_MONOTONIC);
@@ -1343,14 +1495,15 @@ void Engine::output_loop()
         while (frames) {
             uint32_t m = std::min(frames, block);
             std::fill(work_, work_ + size_t(m) * info.channels, idle_word());
-            send(reinterpret_cast<uint8_t*>(work_), m);
+            if (send(reinterpret_cast<uint8_t*>(work_), m) < m)
+                return;
             frames -= m;
         }
     };
 
-    auto write_block = [&](uint32_t frames, bool bypass) {
-        if (!frames)
-            return;
+    auto write_block = [&](uint32_t frames, bool bypass) -> uint32_t {
+        if (!frames || stuck)
+            return 0;
         bool counted = !quiet || quiet_left;
         bool cost_dsp = cost_on && cost.wall[StartCost::Dsp] < 0;
         if (cost_dsp)
@@ -1424,7 +1577,11 @@ void Engine::output_loop()
             apply_volume();
         if (cost_dsp)
             cost.set(StartCost::Dsp, cost_cpu0, cost_wall0);
-        frames = send(outbuf_, frames);
+        uint32_t took = send(outbuf_, frames);
+        if (lng)
+            frames = took;
+        else if (took < frames)
+            owed += frames - took;
         if (uint32_t xr = sink_->xruns(); xr != rs_xr) {
             rs_xr = xr;
             rs_begin(false);
@@ -1440,6 +1597,7 @@ void Engine::output_loop()
             stat_frames += frames;
         fade_in();
         update_position();
+        return frames;
     };
 
     auto rewrite = [&](uint32_t n) {
@@ -1447,11 +1605,17 @@ void Engine::output_loop()
         uint32_t at = (hist_head + kHistFrames - n) % kHistFrames;
         while (n) {
             uint32_t m = std::min(std::min(n, block), kHistFrames - at);
-            send(hist_ + size_t(at) * fbytes, m);
+            uint32_t took = send(hist_ + size_t(at) * fbytes, m);
             written += m;
             stat_frames += m;
             n -= m;
             at = (at + m) % kHistFrames;
+            if (took < m && !lng) {
+                owed += m - took + n;
+                written += n;
+                stat_frames += n;
+                break;
+            }
             fade_in();
         }
         update_position();
@@ -1481,7 +1645,8 @@ void Engine::output_loop()
         while (n) {
             uint32_t m = std::min(std::min(n, block), kHistFrames - at);
             memcpy(work_, hist_in_ + size_t(at) * ch, size_t(m) * ch * sizeof(int32_t));
-            write_block(m, false);
+            if (!write_block(m, false))
+                break;
             n -= m;
             at = (at + m) % kHistFrames;
         }
@@ -1493,7 +1658,8 @@ void Engine::output_loop()
         size_t fb = size_t(info.channels) * (blk_bypass ? out_bytes(info.format) : sizeof(int32_t));
         uint8_t* p = blk_bypass ? outbuf_ : reinterpret_cast<uint8_t*>(work_);
         while (fill >= block) {
-            write_block(block, blk_bypass);
+            if (!write_block(block, blk_bypass))
+                break;
             fill -= block;
             memmove(p, p + block * fb, fill * fb);
         }
@@ -1516,7 +1682,8 @@ void Engine::output_loop()
         return ok;
     };
 
-    auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{}) {
+    auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{},
+                        bool geometry = false) {
         refused = mix_refused = false;
         rs_begin(true);
         mix_sync(MixMute, 1);
@@ -1574,9 +1741,21 @@ void Engine::output_loop()
         int64_t prep_cpu0 = 0, prep_wall0 = 0;
         if (cost_prep)
             StartCost::now(prep_cpu0, prep_wall0);
-        sink_->prepare();
+        bool prepped = sink_->prepare();
         if (cost_prep)
             cost.set(StartCost::Prepare, prep_cpu0, prep_wall0);
+        if (!prepped && !geometry) {
+            mix_sync(MixMute, 1);
+            sink_->close();
+            return false;
+        }
+        stuck = dl_logged = false;
+        stuck_why = StuckNone;
+        owed = 0;
+        dl_own = on_dac && sink_->own_dac();
+        dl_open = dl_now();
+        dl_first = -1;
+        dl_arm();
         rs_mark();
         if (on_dac && *szc_param_ && rate_drop_.load(std::memory_order_relaxed))
             mix_sync(MixSzc, 0);
@@ -1586,7 +1765,7 @@ void Engine::output_loop()
     auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool& lw) {
         SinkRequest plain{req_period_, req_count_};
         plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
-        bool ok = lw && dac_open(f, si, lpa_geometry(f.rate));
+        bool ok = lw && dac_open(f, si, lpa_geometry(f.rate), true);
         if (!ok && lw) {
             fail_epoch = short_epoch = long_epoch_.load();
             lp_cool = false;
@@ -1612,6 +1791,8 @@ void Engine::output_loop()
         sink_->close();
         rs_stop();
         pace_on = false;
+        stuck = dl_own = false;
+        owed = dl_skip = 0;
         open = false;
         lng = false;
         if constexpr (fd::board::kLpaSleep)
@@ -1628,6 +1809,8 @@ void Engine::output_loop()
             }
             if (dop)
                 dop_idle(block);
+            if (stuck)
+                return false;
             int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
             sink_->drain();
             drain_end = t0 ? mono_ns() : 0;
@@ -1639,6 +1822,7 @@ void Engine::output_loop()
             fade_out();
         }
         dac_shut();
+        return true;
     };
 
     auto begin_stat = [&]() {
@@ -1658,11 +1842,11 @@ void Engine::output_loop()
 
     auto drain_close = [&](bool drop = false) {
         if (!open)
-            return;
-        if (fill) {
-            write_block(fill, blk_bypass);
+            return true;
+        if (fill && write_block(fill, blk_bypass))
             fill = 0;
-        }
+        if (stuck || sink_->stalled())
+            return false;
         bool dbg = drop && debug_.load(std::memory_order_relaxed);
         int64_t t0 = drop ? mono_ns() : 0, faded = 0;
         if (drop) {
@@ -1687,12 +1871,14 @@ void Engine::output_loop()
             if (dbg)
                 fprintf(stderr, "funeos: output: rate drop, mute ack refused at %lld us, drain\n",
                         (long long)((mono_ns() - t0) / 1000));
-            dac_close(true);
+            if (!dac_close(true))
+                return false;
         }
         nb = 0;
         last_gen = 0;
         row = nullptr;
         live = false;
+        return true;
     };
 
     auto live_open = [&](const PcmFormat& f, SinkInfo& si, uint32_t gen, uint64_t at) {
@@ -1816,8 +2002,11 @@ void Engine::output_loop()
             rs_stop();
             reopen_from = 0;
             bool keep = !lv && !refused;
+            bool park = keep && sink_->own_dac();
             bool note = true;
-            if (keep && mix_refused) {
+            if (park) {
+                end_keep();
+            } else if (keep && mix_refused) {
                 int64_t now = mono_ns();
                 if (!t_mix)
                     t_kept = 0;
@@ -1833,12 +2022,12 @@ void Engine::output_loop()
                 t_mix = false;
                 t_kept = t_from = 0;
             }
-            if (keep) {
+            if (keep && !park) {
                 uint32_t step = t_step ? std::min(t_step * 2, kKeepStepMaxMs) : kKeepStepMs;
                 note = step != t_step;
                 t_step = step;
                 t_due = mono_ns() + int64_t(step) * 1000000;
-            } else if (!lv && !perm_fails++) {
+            } else if (!keep && !lv && !perm_fails++) {
                 perm_key = r->track;
             }
             if (!keep)
@@ -1855,9 +2044,19 @@ void Engine::output_loop()
                 post(ev);
             if (!keep)
                 add_drop(r->gen, r->gen + 1);
+            if (park) {
+                paused = true;
+                loss_post(LostOpen);
+            } else if (lv && !refused && sink_->own_dac()) {
+                loss_post(LostOpen, false);
+            }
             return false;
         }
         prep_open++;
+        if (open_parked) {
+            open_parked = false;
+            reopen_word_.store(next_seq(), std::memory_order_release);
+        }
         perm_fails = 0;
         end_keep();
         info = si;
@@ -1903,9 +2102,18 @@ void Engine::output_loop()
         return true;
     };
 
+    auto flush_lost = [&]() {
+        mix_sync(MixMute, 1);
+        dac_shut();
+        paused = true;
+        loss_post(LostOpen);
+    };
+
     auto forget_stream = [&]() {
         live = false;
+        first_due = false;
         written = 0;
+        owed = 0;
         fill = 0;
         replay = 0;
         nb = 0;
@@ -1927,7 +2135,7 @@ void Engine::output_loop()
         if (lng)
             update_position();
         uint64_t est = lng ? lp_est() : hw_frames();
-        advance_to(est);
+        advance_to(est, false);
         bool have = have_playing && est >= playing.pos && playing.track != kLiveTrack;
         uint64_t frame = have ? source_at(playing, est) : 0;
         uint32_t w[7] = {uint32_t(frame), uint32_t(frame >> 32), playing.track, playing.fmt.rate, why, playing.gen,
@@ -1935,15 +2143,18 @@ void Engine::output_loop()
         if (have)
             publish_pos(frame);
         fill = 0;
+        bool lost = false;
         if (keep_open) {
             rs_begin(true);
-            flush_sink();
+            lost = !flush_sink();
             rs_mark();
         } else {
             dac_shut();
         }
         forget_stream();
-        if (keep_open) {
+        if (lost)
+            flush_lost();
+        if (keep_open && !lost) {
             arm_fade();
             pace_arm();
         }
@@ -1987,16 +2198,20 @@ void Engine::output_loop()
             rebuffer(LpaPause);
             return;
         }
-        fade_out();
         uint32_t delay = 0;
         timespec ts{};
+        if (!lng && owed && sink_->position(delay, ts) && uint64_t(delay) + owed > hist_count) {
+            rebuffer(LpaPause);
+            return;
+        }
+        fade_out();
         if (lng) {
             update_position();
             delay = uint32_t(written - lp_est());
         } else if (!sink_->position(delay, ts)) {
             delay = 0;
         }
-        replay = uint32_t(std::min<uint64_t>(std::min(delay, hist_count), written));
+        replay = uint32_t(std::min<uint64_t>(std::min<uint64_t>(uint64_t(delay) + owed, hist_count), written));
         if (live && !live_paced) {
             replay = 0;
             fill = 0;
@@ -2005,6 +2220,7 @@ void Engine::output_loop()
         replay_dac = sink_->dac();
         mix_sync(MixMute, 1);
         written -= replay;
+        owed = 0;
         stat_frames -= std::min<uint64_t>(stat_frames, replay);
         close_stat();
         sink_->close();
@@ -2017,15 +2233,16 @@ void Engine::output_loop()
 
     auto sink_lost = [&](uint32_t why) {
         do_pause();
-        paused_ = true;
-        EngineEvent ev;
-        ev.type = EngineEvent::SinkLost;
-        ev.token = why;
-        post(ev);
+        loss_post(why);
+    };
+    auto stuck_lost = [&]() {
+        stuck_log(dl_now());
+        loss_post(LostStuck);
+        do_pause();
     };
     auto check_lost = [&]() {
         if (sink_->stalled()) {
-            sink_lost(LostPipe);
+            sink_lost(sink_->dac() ? LostStuck : LostPipe);
             return true;
         }
         if (ran_ahead()) {
@@ -2100,7 +2317,19 @@ void Engine::output_loop()
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
             ev.fmt = fmt;
+            if (lv)
+                ev.track = kLiveTrack;
             post(ev);
+            if (!lv && !refused && sink_->own_dac()) {
+                have_resume = true;
+                paused = true;
+                loss_post(LostOpen);
+                return;
+            }
+            if (lv && !refused && sink_->own_dac())
+                loss_post(LostOpen, false);
+            if (lv)
+                add_drop(live_gen, live_gen + 1);
             forget_stream();
             return;
         }
@@ -2110,6 +2339,11 @@ void Engine::output_loop()
             lp_rebase();
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
         open = true;
+        reopen_word_.store(next_seq(), std::memory_order_release);
+        open_parked = false;
+        first_due = first_due || !live;
+        first_based = !lng;
+        first_base = written;
         ra_t = ra_over = 0;
         begin_stat();
         select_row();
@@ -2139,6 +2373,7 @@ void Engine::output_loop()
         if (c.flush || c.value == DropKeep)
             perm_fails = 0;
         if (c.flush) {
+            bool lost = false;
             if (c.unquiet) {
                 quiet = false;
                 quiet_left = 0;
@@ -2161,13 +2396,15 @@ void Engine::output_loop()
                 else
                     rs_stop();
                 fade_out();
-                flush_sink();
+                lost = !flush_sink();
                 rs_mark();
             } else if (c.value == DropTrack) {
                 arm_cost();
             }
             if (open || have_resume)
                 forget_stream();
+            if (lost)
+                flush_lost();
             if (open)
                 arm_fade();
             if (open)
@@ -2205,35 +2442,45 @@ void Engine::output_loop()
                         if (dop)
                             fade_out();
                         rs_begin(true);
-                        flush_sink();
+                        bool lost = !flush_sink();
                         rs_mark();
                         cut_history(uint32_t(written - pos));
                         written = hw;
+                        owed = 0;
                         anchored = false;
                         if (lng)
                             lp_rebase();
-                        if (fade_at || dop)
-                            arm_fade();
-                        pace_arm();
-                        if (dop)
-                            dop_idle(block);
-                        rewrite(uint32_t(pos - hw));
+                        if (lost) {
+                            flush_lost();
+                        } else {
+                            if (fade_at || dop)
+                                arm_fade();
+                            pace_arm();
+                            if (dop)
+                                dop_idle(block);
+                            rewrite(uint32_t(pos - hw));
+                        }
                     } else if (pos > hw) {
                         fade_out();
                         rs_begin(true);
-                        flush_sink();
+                        bool lost = !flush_sink();
                         rs_mark();
                         for (uint32_t j = 0; j < i; j++)
                             bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;
                         written = 0;
+                        owed = 0;
                         anchored = false;
                         if (lng)
                             lp_rebase();
                         hist_head = hist_count = 0;
-                        arm_fade();
-                        pace_arm();
-                        if (dop)
-                            dop_idle(block);
+                        if (lost) {
+                            flush_lost();
+                        } else {
+                            arm_fade();
+                            pace_arm();
+                            if (dop)
+                                dop_idle(block);
+                        }
                     }
                 }
             }
@@ -2247,8 +2494,8 @@ void Engine::output_loop()
     auto silence = [&]() {
         uint32_t b = block - fill;
         memset(work_ + size_t(fill) * info.channels, 0, size_t(b) * info.channels * sizeof(int32_t));
-        fill = 0;
-        write_block(block, false);
+        if (write_block(block, false))
+            fill = 0;
     };
 
     auto take_eq = [&]() {
@@ -2289,8 +2536,10 @@ void Engine::output_loop()
 
     auto reroute = [&]() {
         if (open && !live) {
-            if (fill && (!lng || lp_replay()))
-                write_block(fill, blk_bypass);
+            if (fill && (!lng || lp_replay()) && write_block(fill, blk_bypass))
+                fill = 0;
+            if (stuck)
+                return;
             fill = 0;
             do_pause();
             if (stalled || stalled_.load()) {
@@ -2331,14 +2580,17 @@ void Engine::output_loop()
         if (sent_now + b <= two * (k + 1))
             return false;
         out_paces_.fetch_add(1, std::memory_order_relaxed);
+        int64_t held = dl_now();
         out_w_.wait(WakeCmd, pace_t0 + int64_t(k + 1) * per, 1000, cmd_ready);
+        dl_hold(held);
         return true;
     };
 
     auto write_part = [&](uint32_t b) {
         bool bp = blk_bypass;
+        if (!write_block(b, bp))
+            return;
         fill -= b;
-        write_block(b, bp);
         if (fill) {
             size_t fb = size_t(info.channels) * (bp ? out_bytes(info.format) : sizeof(int32_t));
             uint8_t* p = bp ? outbuf_ : reinterpret_cast<uint8_t*>(work_);
@@ -2437,6 +2689,19 @@ void Engine::output_loop()
         sink_open_ = open;
         if constexpr (fd::board::kLpaSleep)
             lpa_on_.store(open && lng, std::memory_order_relaxed);
+        if (stuck && open) {
+            bool gone = jack_gone();
+            if (jack_out_.load(std::memory_order_acquire) || (gone && sink_->dac())) {
+                sink_lost(jack_why());
+                continue;
+            }
+            if (jack_grace_.load(std::memory_order_acquire) && Engine::clock_ns(CLOCK_MONOTONIC) < grace_end) {
+                out_w_.wait_deadline(WakeCmd, grace_end, 5000, [&]() { return quit_.load(); });
+                continue;
+            }
+            stuck_lost();
+            continue;
+        }
         take_eq();
         if (resume_gated && !dac_gated()) {
             resume_gated = false;
@@ -2654,11 +2919,14 @@ void Engine::output_loop()
                 rs_settle();
             if (open)
                 sink_->waiting(Wait::Starve);
+            int64_t held = dl_now();
             out_w_.wait(WakeCmd | WakeData, open ? backstop(period_ns()) : second_backstop(), open ? 1000 : 5000,
                         [&]() { return cmd_ready() || ring_.has_data(); });
             if (open) {
                 sink_->waiting(Wait::None);
                 empty_ns += mono_ns() - t0;
+                dl_hold(held);
+                dl_check();
             }
             continue;
         }
@@ -2677,7 +2945,10 @@ void Engine::output_loop()
             EngineEvent ev;
             ev.type = EngineEvent::Ended;
             ev.gen = r->gen;
-            drain_close();
+            if (!drain_close()) {
+                check_lost();
+                continue;
+            }
             user_flush = false;
             ring_.release();
             consumed = 0;
@@ -2692,9 +2963,11 @@ void Engine::output_loop()
             continue;
         if (open && want_live == live && !live && !joinable(fmt, r->fmt)) {
             SinkInfo si;
-            if (fill)
-                write_block(fill, blk_bypass);
+            if (fill && !write_block(fill, blk_bypass))
+                continue;
             fill = 0;
+            if (stuck)
+                continue;
             int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
             if (!dop && !(r->fmt.pad & kDopFlag) && sink_->retune(r->fmt, si)) {
                 fmt = r->fmt;
@@ -2717,11 +2990,17 @@ void Engine::output_loop()
                 if (!dec_out_.empty())
                     continue;
             } else {
-                drain_close(user_flush && !dop && rate_drop_.load(std::memory_order_relaxed));
+                if (!drain_close(user_flush && !dop && rate_drop_.load(std::memory_order_relaxed))) {
+                    check_lost();
+                    continue;
+                }
                 reopen_from = drain_end;
             }
         } else if (open && (want_live != live || !joinable(fmt, r->fmt))) {
-            drain_close();
+            if (!drain_close()) {
+                check_lost();
+                continue;
+            }
             reopen_from = drain_end;
         }
         user_flush = false;
@@ -2798,10 +3077,12 @@ void Engine::output_loop()
                     }
                     sink_open_ = open;
                     sink_->waiting(Wait::Live);
+                    int64_t held = dl_now();
                     out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), 2000, [&]() {
                         return cmd_ready() || live_eof_.load() || live_frames() >= want;
                     });
                     sink_->waiting(Wait::None);
+                    dl_hold(held);
                     continue;
                 }
                 if (!live_paced) {
@@ -2892,7 +3173,8 @@ void Engine::output_loop()
         bool tb_split = !want_bypass && !blk_bypass && tb_slot() >= 0 &&
                         tube_rung(tb_drive, r->tube) != tube_rung(tb_drive, blk_tube);
         if (fill && (want_bypass != blk_bypass || tb_split)) {
-            write_block(fill, blk_bypass);
+            if (!write_block(fill, blk_bypass))
+                continue;
             fill = 0;
             n = std::min(block, r->frames - consumed);
         }

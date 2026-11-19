@@ -73,6 +73,9 @@ public:
         return out;
     }
     uint32_t decoding_key() const { return decoding_key_; }
+    void lost(uint32_t word);
+    uint32_t lost_seen() const { return lost_seen_; }
+    bool loss_clear() const { return eng_->loss_word() == lost_seen_; }
 
 private:
     void feed(bool fresh, uint64_t frame, uint32_t rate = 0, bool start = false);
@@ -137,6 +140,7 @@ private:
     uint32_t stop_count_ = 0, stop_key_ = 0;
     bool stale_started_ = false, stop_hit_ = false;
     uint32_t took_live_ = 0, guards_ = 0, held_cur_ = 0, held_dec_ = 0;
+    uint32_t lost_seen_ = 0;
     bool held_old_ = false;
     struct Postpone {
         bool on = false, due = false, paused = false;

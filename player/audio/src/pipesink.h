@@ -40,10 +40,11 @@ public:
     bool prepare() override { return true; }
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
-    void flush() override;
+    bool flush() override;
     void drain() override;
     void close() override;
     uint32_t xruns() const override { return xruns_; }
+    uint32_t dropped() const override { return dropped_; }
 
     static uint32_t convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out,
                             Tpdf* dither);
@@ -74,7 +75,7 @@ private:
     std::atomic<bool> lost_{false};
     std::atomic<bool> attached_{false};
     bool open_ = false, drained_ = false, holding_ = false, gone_ = false, open_refused_ = false, lost_said_ = false;
-    uint32_t held_ = 0, unsent_ = 0;
+    uint32_t held_ = 0, unsent_ = 0, dropped_ = 0;
     uint64_t sent_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
     bool bound_ = false;
@@ -88,7 +89,7 @@ public:
     bool prepare() override { return true; }
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
-    void flush() override;
+    bool flush() override;
     void drain() override;
     void close() override {}
     uint32_t xruns() const override { return 0; }
@@ -120,7 +121,7 @@ public:
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
-    void flush() override;
+    bool flush() override;
     void drain() override;
     void close() override;
     uint32_t xruns() const override;
@@ -129,13 +130,15 @@ public:
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool open_refused() const override { return cur_->open_refused(); }
     bool dac() const override { return cur_->dac(); }
+    uint32_t dropped() const override { return cur_->dropped(); }
     bool codec_paths() const override { return cur_->codec_paths(); }
-    void bind_recover(void (*fn)(void*), void* ctx) override
+    void bind_recover(void (*fn)(void*, uint32_t), void* ctx) override
     {
         a_->bind_recover(fn, ctx);
         b_->bind_recover(fn, ctx);
     }
     bool next_dac() const override { return (want_alt_.load() ? b_ : a_)->dac(); }
+    bool own_dac() const override { return (want_alt_.load() ? b_ : a_)->own_dac(); }
     bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
     bool native_rate(const PcmFormat& f) const override { return (want_alt_.load() ? b_ : a_)->native_rate(f); }
     int poll_fd() const override { return cur_->poll_fd(); }

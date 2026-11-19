@@ -175,6 +175,7 @@ public:
     Commit start_release(const char* why);
     void start_drop(const char* why, bool stop = false);
     bool take_refused() { return std::exchange(post_refused_, false); }
+    bool loss_clear() const { return !eng_ || session_.loss_clear(); }
     const char* start_why() const { return post_why_; }
 #ifndef FD_ALSA
     void note_start(int ms) { start_ms_[start_n_++ % 8] = ms; }
@@ -263,6 +264,7 @@ public:
     const std::string& eq_owner(int out) const { return eq_owner_[out]; }
     void set_eq_hook(std::function<void()> f) { eq_hook_ = std::move(f); }
     void set_eq_scan_hook(std::function<void()> f) { eq_scan_hook_ = std::move(f); }
+    void set_lost_hook(std::function<void()> f) { lost_hook_ = std::move(f); }
     void seek_ms(int64_t ms, bool follow = false);
     bool skip_ms(int64_t ms);
     bool book() const;
@@ -681,7 +683,8 @@ private:
     bool restore_open_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;
-    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, idle_at_ = 0, lost_at_ = -1;
+    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, idle_at_ = 0;
+    uint32_t lost_done_ = 0, press_word_ = 0;
     std::function<int64_t()> shot_now_;
     std::vector<int64_t> shot_durs_;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
@@ -691,7 +694,7 @@ private:
     bool fail_edge_ = true;
     std::function<int64_t()> boot_;
     int64_t edge_at_ = 0;
-    std::function<void()> eq_hook_, eq_scan_hook_;
+    std::function<void()> eq_hook_, eq_scan_hook_, lost_hook_;
     std::string eq_owner_[fa::kEqOuts];
     bool eq_owned_ = false;
     std::vector<std::shared_ptr<const fa::Mp3Index>> idx_;

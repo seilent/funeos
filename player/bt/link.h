@@ -47,6 +47,8 @@ public:
     BtLink(BtSend* bt, fa::Engine* engine, Player* player, fa::RouteSink* route, fa::PipeSink* pipe, Input* in)
         : bt_(bt), engine_(engine), player_(player), route_(route), pipe_(pipe), in_(in)
     {
+        if (engine_)
+            pipe_word_ = engine_->loss_word();
     }
 
     void on_model(const BtModel& m, int64_t);
@@ -104,8 +106,8 @@ private:
     int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1, gap_at_ = -1;
     int retries_ = 0;
     std::vector<std::pair<std::string, int64_t>> reopens_;
-    bool abs_pending_ = false, held_ = false;
-    uint32_t abs_frames_ = 0;
+    bool abs_pending_ = false, held_ = false, stale_loss_ = false;
+    uint32_t abs_frames_ = 0, pipe_word_ = 0;
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0, live_format_ = 0;
     uint32_t gaps_ = 0, gap_ms_ = 0, gap_max_ = 0;
     int live_ctl_ = -1;

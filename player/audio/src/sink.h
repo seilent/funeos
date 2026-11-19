@@ -18,6 +18,8 @@ struct SinkInfo {
     uint32_t buffer = 0;
 };
 
+constexpr int kWritePrepareFailed = -2;
+
 struct SinkRequest {
     uint32_t period = 0;
     uint32_t count = 0;
@@ -101,8 +103,9 @@ inline SinkRequest lpa_request(uint32_t rate, uint32_t block, uint32_t buffer_ms
 
 struct StartCost {
     enum Step { Stop, Prepare, Dsp, Write, Start, kSteps };
-    static constexpr size_t kLine = 320;
+    static constexpr size_t kLine = 384;
     uint32_t rate = 0, paces = 0, arms = 0, resume_preps = 0, open_preps = 0, flush_preps = 0, waits = 0;
+    int32_t first_ms = -1;
     int64_t cpu[kSteps] = {-1, -1, -1, -1, -1}, wall[kSteps] = {-1, -1, -1, -1, -1};
 
     static void now(int64_t& cpu_ns, int64_t& wall_ns)
@@ -131,9 +134,14 @@ struct StartCost {
                       : snprintf(b + at, n - size_t(at), " %s -/-", kName[s]);
         if (at >= 0 && size_t(at) < n)
             at += snprintf(b + at, n - size_t(at),
-                           " us, paces %u, arms %u, resume prepares %u, open prepares %u, flush prepares %u, waits %u, "
-                           "may sleep: stop prepare write start\n",
+                           " us, paces %u, arms %u, resume prepares %u, open prepares %u, flush prepares %u, "
+                           "waits %u, ",
                            paces, arms, resume_preps, open_preps, flush_preps, waits);
+        if (at >= 0 && size_t(at) < n)
+            at += first_ms >= 0 ? snprintf(b + at, n - size_t(at), "first move %d ms, ", int(first_ms))
+                                : snprintf(b + at, n - size_t(at), "first move - ms, ");
+        if (at >= 0 && size_t(at) < n)
+            at += snprintf(b + at, n - size_t(at), "may sleep: stop prepare write start\n");
         return at;
     }
 };
@@ -145,14 +153,16 @@ public:
     virtual bool prepare() = 0;
     virtual int write(const void* data, uint32_t frames) = 0;
     virtual bool position(uint32_t& delay, timespec& ts) = 0;
-    virtual void flush() = 0;
+    virtual bool flush() = 0;
     virtual void drain() = 0;
     virtual void close() = 0;
     virtual uint32_t xruns() const = 0;
+    virtual uint32_t dropped() const { return 0; }
     virtual bool stalled() const { return false; }
     virtual void waiting(Wait) {}
     virtual bool dac() const { return true; }
     virtual bool next_dac() const { return dac(); }
+    virtual bool own_dac() const { return false; }
     virtual bool lpa() const { return false; }
     virtual bool codec_paths() const { return false; }
     virtual bool native_rate(const PcmFormat&) const { return true; }
@@ -160,7 +170,7 @@ public:
     virtual bool broken() const { return false; }
     virtual void bind_quit(const std::atomic<bool>*) {}
     virtual void time_start(StartCost*) {}
-    virtual void bind_recover(void (*)(void*), void*) {}
+    virtual void bind_recover(void (*)(void*, uint32_t), void*) {}
     virtual bool retune(const PcmFormat& in, SinkInfo& info)
     {
         (void)in;

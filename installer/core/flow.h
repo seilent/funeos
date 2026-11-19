@@ -20,6 +20,7 @@
 namespace fd::inst {
 
 class Adb;
+enum class UnitLock;
 class Fastboot;
 
 enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock };
@@ -120,7 +121,8 @@ private:
     };
 
     struct StockProps {
-        std::string model, version, slot, serial, locked, oem;
+        std::string model, version, slot, serial, locked, oem, lost;
+        bool failed = false;
     };
 
     struct RecView {
@@ -166,7 +168,8 @@ private:
     std::string state_name() const;
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
-    bool adb_ours(Adb& a, const Seen& s);
+    bool adb_ours(Adb& a, const Seen& s, Step& w);
+    Step session_lost(const Seen& s);
     bool fb_ours(Fastboot& fb, const Seen& s, Step& w);
     Step power_off();
     Step desync(Fastboot& fb, const std::string& what, bool flush);
@@ -208,25 +211,26 @@ private:
     std::string misc_words(const RecView& v) const;
     bool rec_busy(const RecView& v) const;
     bool rec_mine(const RecView& v, const Orientation& f) const;
-    bool live_split(Adb& a, bool& split);
+    bool live_split(Adb& a, bool& split, std::string& why);
     Step rec_dispatch(Adb& a, const Orientation& f);
     Step recovery_step(Adb& a, const Orientation& o, const RecView& v);
     Step recovery_run(Adb& a, const Orientation& o);
-    std::string save_gpt(Adb& a);
-    bool keep_gpt(const std::vector<std::pair<std::string, std::string>>& files);
+    std::string save_gpt(Adb& a, std::string& why);
+    bool keep_gpt(const std::vector<std::pair<std::string, std::string>>& files, std::string& why);
     std::string loader_line(Adb& a, const std::string& part);
     Step parts_step(Adb& a, const Orientation& o, PartSet set);
     Step reinstall(Adb& a, const Orientation& o);
     bool crash_net(Adb& a, Step& w);
     Step to_fastboot(Adb& a);
+    UnitLock lock_take(Adb& a, std::string& why);
     bool unit_lock(Adb& a, Step& w);
     bool battery_ok(int pct, const std::string& read, Step& w);
     bool model_check(Adb& a, Step& w);
     bool parts_present(Fastboot& fb, bool unlocked, Step& w);
     void unit_unlock(Adb& a);
     Step parts_run(Adb& a, const Orientation& o, PartSet set);
-    bool pull_gpt(Adb& a);
-    std::string readback(Adb& a, const Orientation& o, bool& lost);
+    bool pull_gpt(Adb& a, std::string& why);
+    std::string readback(Adb& a, const Orientation& o, std::string& unread);
 
     Step restore_dispatch(const Seen& s);
     Step r1_step(const Seen& s);
@@ -251,10 +255,10 @@ private:
     std::string noserial_id_;
     uint64_t noserial_at_ = 0;
     std::vector<DeviceFile> walk_;
-    bool walked_ = false, hb_moved_ = false, props_seen_ = false;
+    bool walked_ = false, hb_moved_ = false;
     std::string hb_, lock_owner_, unread_id_, boot_, pid_, net_;
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
-    int soft_ = 0, unread_ = 0, unanswered_ = 0, props_empty_ = 0, left_blocked_ = 0, boots_ = 0;
+    int soft_ = 0, unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
     uint64_t boot_wait_at_ = 0, mode_wait_at_ = 0;
     bool model_checked_ = false;
 };

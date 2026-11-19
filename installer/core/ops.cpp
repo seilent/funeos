@@ -136,10 +136,24 @@ bool parse_sum(const std::string& line, std::string& md5, uint64_t& bytes)
     return true;
 }
 
-bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms)
+bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms, std::string* why)
 {
+    std::string out, e;
+    int rc = -1;
     uint64_t got = 0;
-    return parse_sum(sh_text(a, md5_cmd(name, bytes), idle_ms), md5, got) && (bytes == 0 || got == bytes);
+    bool ran = a.run(md5_cmd(name, bytes), out, rc, idle_ms);
+    std::string text = trimmed(out), head = text.substr(0, text.find('\n'));
+    if (!ran)
+        e = a.error();
+    else if (rc != 0)
+        e = "exit " + std::to_string(rc) + (head.empty() ? "" : ": " + head);
+    else if (!parse_sum(text, md5, got))
+        e = "'" + head + "'";
+    else if (bytes != 0 && got != bytes)
+        e = std::to_string(got) + " bytes, want " + std::to_string(bytes);
+    if (why)
+        *why = e;
+    return e.empty();
 }
 
 }

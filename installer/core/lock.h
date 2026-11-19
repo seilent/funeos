@@ -29,7 +29,7 @@ private:
 enum class UnitLock { Ours, Other, Error };
 
 std::string unit_lock_owner(const std::string& run, const std::string& boot);
-UnitLock unit_lock_take(Adb& adb, const std::string& owner, std::string& holder);
+UnitLock unit_lock_take(Adb& adb, const std::string& owner, std::string& holder, std::string* why = nullptr);
 bool unit_lock_release(Adb& adb, const std::string& owner);
 std::string unit_lock_holder(Adb& adb);
 

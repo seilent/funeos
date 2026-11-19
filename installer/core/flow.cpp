@@ -151,6 +151,8 @@ bool out_of_step(const FbReply& r)
 }
 
 const char* const kGptNames[] = {"gpt-primary-34.img", "gpt-backup-33.img", "record.img"};
+const char* const kNoCmdline = "funeOS on the player did not read /proc/cmdline";
+const char* const kNoCmdlineSerial = "funeOS answers, but its cmdline names no serial.";
 
 std::string last_close(const Journal& j)
 {
@@ -529,58 +531,54 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         st = a.wait_allow(kAllowMs);
     }
     if (st != AdbState::Connected) {
+        std::string why = a.error();
         a.close();
-        w = again();
+        w = fail("The player's adb did not connect (" + why + ").");
         return false;
     }
     if (gate_ == Gate::Allow)
         gate_ = Gate::None;
-    if ((s.kind != UnitKind::Funeos && !s.dev.serial.empty()) || s.dev.id != unread_id_) {
+    if (s.dev.id != unread_id_) {
         unread_ = 0;
         unanswered_ = 0;
         unread_id_ = s.dev.id;
     }
-    if ((s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty())) && !adb_ours(a, s)) {
+    if ((s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty())) && !adb_ours(a, s, w)) {
         a.close();
-        w = again();
         return false;
     }
     seen_outside();
     return true;
 }
 
-bool Flow::adb_ours(Adb& a, const Seen& s)
+bool Flow::adb_ours(Adb& a, const Seen& s, Step& w)
 {
-    std::string serial, cmdline;
+    w = again();
+    std::string serial, read;
     bool fune = s.kind == UnitKind::Funeos;
-    if (fune && sh_cat(a, "/proc/cmdline", cmdline)) {
-        serial = cmdline_value(cmdline, "androidboot.serialno");
-        std::string hw = cmdline_value(cmdline, "androidboot.hardware");
+    int rc = -1;
+    bool ran = sh(a, fune ? "cat /proc/cmdline" : "getprop ro.serialno", read, rc);
+    if (ran && rc == 0 && fune) {
+        serial = cmdline_value(read, "androidboot.serialno");
+        std::string hw = cmdline_value(read, "androidboot.hardware");
         if (hw != kHardware) {
             io_.log.line("adb device " + s.dev.id + " is not an NW-A105 (cmdline hardware '" + hw + "')");
             show(Gate::NotA105);
             return false;
         }
-    } else if (!fune) {
-        serial = sh_text(a, "getprop ro.serialno");
+    } else if (ran && rc == 0) {
+        serial = trimmed(read);
     }
     if (serial.empty()) {
-        bool answered = !fune || sh_text(a, "echo ok") == "ok";
-        unanswered_ = answered ? 0 : unanswered_ + 1;
-        if (!answered && unanswered_ < kLostMax) {
-            io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
+        bool failed = !ran || rc != 0;
+        std::string unread = !ran ? a.error() : "exit " + std::to_string(rc);
+        if (a.restarted() || sh_text(a, "echo ok") != "ok") {
+            w = session_lost(s);
             return false;
         }
-        if (unread_ + 1 < kUnreadMax) {
-            unread_++;
-            io_.log.line("adb device " + s.dev.id + ": serial unread, read again");
-            return false;
-        }
-        if (unread_ + 1 == kUnreadMax) {
-            unread_++;
-            io_.log.line("adb device " + s.dev.id + ": serial unread, replug");
-        }
-        present(Gate::Reconnect, gate_text(Gate::Reconnect));
+        std::string what = fune ? kNoCmdline : "Android on the player did not read ro.serialno";
+        std::string none = fune ? kNoCmdlineSerial : "Android answers, but its ro.serialno is empty.";
+        w = fail(failed ? what + " (" + unread + ")." : none);
         return false;
     }
     unread_ = 0;
@@ -592,6 +590,26 @@ bool Flow::adb_ours(Adb& a, const Seen& s)
     io_.log.line("adb device " + s.dev.id + " reads serial " + serial + ", not this run's player");
     show(Gate::Same, {serial});
     return false;
+}
+
+Flow::Step Flow::session_lost(const Seen& s)
+{
+    if (++unanswered_ < kLostMax) {
+        io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
+        wait_line(s.kind == UnitKind::Funeos ? "funeOS reconnects its USB." : "Android reconnects its USB.");
+        return again();
+    }
+    if (unread_ + 1 < kUnreadMax) {
+        unread_++;
+        io_.log.line("adb device " + s.dev.id + ": serial unread, read again");
+        return again();
+    }
+    if (unread_ + 1 == kUnreadMax) {
+        unread_++;
+        io_.log.line("adb device " + s.dev.id + ": serial unread, replug");
+    }
+    present(Gate::Reconnect, gate_text(Gate::Reconnect));
+    return again();
 }
 
 bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
@@ -878,8 +896,10 @@ Flow::Step Flow::rec_later(Adb& a)
     bool mine = rec_mine(v, f) && v.seq_ok && v.seq == io_.release->seq;
     if (!mine) {
         bool split = false;
-        if (!live_split(a, split))
-            return soft_fail("the player's partition table did not read");
+        std::string why;
+        if (!live_split(a, split, why))
+            return told(Outcome::Failed, "error", "The player's partition table did not read (" + why + ").",
+                        state_name());
         if (!v.record && split) {
             show(Gate::RecMenu);
             return again();
@@ -977,12 +997,21 @@ bool Flow::after_wipe() const { return j_.has("unlock_start") || j_.has("gpt_wri
 Flow::StockProps Flow::props(Adb& a)
 {
     StockProps p;
-    p.model = sh_text(a, "getprop ro.product.vendor.name");
-    p.version = sh_text(a, "getprop ro.build.display.id");
-    p.slot = sh_text(a, "getprop ro.boot.slot_suffix");
-    p.serial = sh_text(a, "getprop ro.serialno");
-    p.locked = sh_text(a, "getprop ro.boot.flash.locked");
-    p.oem = sh_text(a, "getprop sys.oem_unlock_allowed");
+    const std::pair<const char*, std::string*> reads[] = {
+        {"ro.product.vendor.name", &p.model}, {"ro.build.display.id", &p.version},
+        {"ro.boot.slot_suffix", &p.slot},     {"ro.serialno", &p.serial},
+        {"ro.boot.flash.locked", &p.locked},  {"sys.oem_unlock_allowed", &p.oem}};
+    for (const auto& r : reads) {
+        std::string out;
+        int rc = -1;
+        bool ran = sh(a, std::string("getprop ") + r.first, out, rc);
+        if (!ran || rc != 0) {
+            p.failed = true;
+            p.lost = !ran ? a.error() : std::string("getprop ") + r.first + " exit " + std::to_string(rc);
+            break;
+        }
+        *r.second = trimmed(out);
+    }
     reads_.push_back("android " + p.model + " " + p.version + " slot " + p.slot + " locked " + p.locked + " oem " + p.oem);
     return p;
 }
@@ -1019,10 +1048,18 @@ Flow::Step Flow::dispatch(const Seen& s)
             if (!adb_up(s, a, w, false))
                 return w;
             std::string cmdline, mode;
-            sh_cat(a, "/proc/cmdline", cmdline);
+            int rc = -1;
+            bool ran = sh(a, "cat /proc/cmdline", cmdline, rc);
+            std::string unread = !ran ? a.error() : "exit " + std::to_string(rc);
             sh_cat(a, run_file("funeos.mode"), mode);
             a.close();
+            if (a.restarted())
+                return session_lost(s);
+            if (!ran || rc != 0)
+                return fail(std::string(kNoCmdline) + " (" + unread + ").");
             serial = cmdline_value(cmdline, "androidboot.serialno");
+            if (serial.empty())
+                return fail(kNoCmdlineSerial);
             fmode = !cmdline_has(cmdline, "skip_initramfs")                      ? "recovery"
                     : cmdline_value(cmdline, "androidboot.mode") == "charger" ? "charger"
                                                                                : first_line(mode);
@@ -1073,12 +1110,18 @@ Flow::Step Flow::stock_step(const Seen& s)
     if (!adb_up(s, a, w, true))
         return w;
     StockProps p = props(a);
-    if (!p.slot.empty() && !p.model.empty())
-        props_seen_ = true;
-    else if (props_seen_ || !model().empty() || ++props_empty_ < kUnreadMax)
-        return again();
+    if (p.failed) {
+        if (a.restarted() || sh_text(a, "echo ok") != "ok")
+            return session_lost(s);
+        return fail("Android on the player did not answer getprop over adb (" + p.lost + ").");
+    }
+    unread_ = 0;
+    unanswered_ = 0;
+    if (p.model.empty() || p.slot.empty())
+        return stop("props", std::string("Android on the player reads an empty ") +
+                                 (p.model.empty() ? "ro.product.vendor.name" : "ro.boot.slot_suffix") + ".");
     if (!model_known(p.model))
-        return stop("model", p.model.empty() ? gate_text(Gate::NotA105) : model_note(p.model));
+        return stop("model", model_note(p.model));
     const StockModel* m = io_.stock.find(p.model);
     if (!m || m->version.empty() || m->relock.empty())
         return stop("rows", "This installer has no stock rows for " + p.model + ".");
@@ -1758,19 +1801,32 @@ bool Flow::battery_ok(int pct, const std::string& read, Step& w)
     return true;
 }
 
-bool Flow::unit_lock(Adb& a, Step& w)
+UnitLock Flow::lock_take(Adb& a, std::string& why)
 {
     std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id"), holder;
     std::string owner = unit_lock_owner(run_id_, boot.empty() ? "unknown" : boot);
-    UnitLock l = unit_lock_take(a, owner, holder);
-    if (l == UnitLock::Ours) {
+    UnitLock l = unit_lock_take(a, owner, holder, &why);
+    if (l == UnitLock::Ours)
         lock_owner_ = owner;
+    else if (l == UnitLock::Other)
+        why = "held by " + holder;
+    return l;
+}
+
+bool Flow::unit_lock(Adb& a, Step& w)
+{
+    std::string why;
+    UnitLock l = lock_take(a, why);
+    if (l == UnitLock::Ours) {
         if (gate_ == Gate::DevLock)
             gate_ = Gate::None;
         return true;
     }
-    if (l == UnitLock::Other)
-        show(Gate::DevLock);
+    if (l == UnitLock::Error) {
+        w = fail("The player's install lock did not take (" + why + ").");
+        return false;
+    }
+    show(Gate::DevLock);
     w = again(kSlowMs);
     return false;
 }
@@ -1790,9 +1846,18 @@ void Flow::end_cleanup()
     if (s.kind != UnitKind::Funeos)
         return;
     Adb a(usb_, io_.clock, io_.log);
-    Step w;
-    if (!adb_up(s, a, w, false) || !unit_lock(a, w))
+    std::string cmdline, why;
+    if (a.open(s.dev) != UsbError::Ok || a.connect(nullptr, kConnectMs) != AdbState::Connected)
+        why = "adb did not connect (" + a.error() + ")";
+    else if (!sh_cat(a, "/proc/cmdline", cmdline) ||
+             lowered(cmdline_value(cmdline, "androidboot.serialno")) != lowered(serial_))
+        why = "the player on USB is not this run's";
+    else if (lock_take(a, why) != UnitLock::Ours)
+        why = "the unit lock did not take (" + why + ")";
+    if (!why.empty()) {
+        io_.log.line("end cleanup: " + why + "; " + run_file("funeos.restore.end") + " stays");
         return;
+    }
     sh_ok(a, "rm -f " + run_file("funeos.restore.end"));
     unit_unlock(a);
 }
@@ -2076,11 +2141,16 @@ bool Flow::rec_mine(const RecView& v, const Orientation& f) const
            v.sha == io_.release->sha_hex;
 }
 
-bool Flow::live_split(Adb& a, bool& split)
+bool Flow::live_split(Adb& a, bool& split, std::string& why)
 {
     std::string gpt;
     GptTable t;
-    if (!a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(gpt), kDumpIdleMs) || !gpt_parse(gpt, t).empty())
+    if (!a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(gpt), kDumpIdleMs)) {
+        why = a.error();
+        return false;
+    }
+    why = gpt_parse(gpt, t);
+    if (!why.empty())
         return false;
     split = t.find("funeos") != nullptr;
     return true;
@@ -2130,8 +2200,9 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
     if (mine)
         return recovery_step(a, f, v);
     bool split = false;
-    if (!v.record && !live_split(a, split))
-        return soft_fail("the player's partition table did not read");
+    std::string why;
+    if (!v.record && !live_split(a, split, why))
+        return fail("The player's partition table did not read (" + why + ").");
     if (!v.record && split) {
         hand(f);
         show(Gate::RecMenu);
@@ -2174,17 +2245,16 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         return stop("rows", "This installer has no stock rows for " + model() + ".");
     if (!j_.has("gpt_saved")) {
         wait_line("Copying the player's partition table.");
-        std::string from = save_gpt(a);
+        std::string why, from = save_gpt(a, why);
         if (from.empty())
-            return soft_fail("the original partition table did not copy to this computer");
+            return fail("The player's original partition table did not copy to this computer (" + why + ").");
         j_.add("gpt_saved", from);
     }
     if (j_.get("readback") != "ok") {
         wait_line("Checking what was written.");
-        bool gone = false;
-        std::string bad = readback(a, o, gone);
-        if (gone)
-            return soft_fail("the read back of " + bad + " did not answer");
+        std::string unread, bad = readback(a, o, unread);
+        if (!unread.empty())
+            return fail("The read back of " + bad + " failed (" + unread + ").");
         if (!bad.empty()) {
             if (j_.get("readback").rfind("differ ", 0) == 0)
                 return stop("readback", "The player's " + bad + " does not read back as written. Run install again.");
@@ -2200,7 +2270,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         wait_line("Checking Android's copy.");
         StockCheck c = check_stock_slot(a, *m, o, false);
         if (!c.read_ok)
-            return fail("Android's copy did not read");
+            return fail("Android's copy did not read (" + c.why + ").");
         if (c.source_ok)
             j_.add("stock_verified");
         if (!c.mismatch.empty()) {
@@ -2274,15 +2344,29 @@ std::string Flow::hand_page() const
     return kind_ == "reinstall" ? std::string(kHandOff) + " " + kHandOffReinstall : std::string(kHandOff);
 }
 
-std::string Flow::save_gpt(Adb& a)
+std::string Flow::save_gpt(Adb& a, std::string& why)
 {
     uint64_t n = 0;
-    std::string primary, backup;
+    std::string primary, backup, size;
     GptTable t;
-    if (!fb_number(sh_text(a, "cat /sys/block/mmcblk2/size"), n) || n <= kGptPrimarySectors + kGptBackupSectors ||
-        !a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(primary), kDumpIdleMs) ||
-        !gpt_parse(primary, t).empty())
+    int rc = -1;
+    if (!sh(a, "cat /sys/block/mmcblk2/size", size, rc)) {
+        why = "the disk size: " + a.error();
         return "";
+    }
+    if (rc != 0 || !fb_number(trimmed(size), n) || n <= kGptPrimarySectors + kGptBackupSectors) {
+        why = "the disk size reads '" + trimmed(size) + "', exit " + std::to_string(rc);
+        return "";
+    }
+    if (!a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(primary), kDumpIdleMs)) {
+        why = "the primary table: " + a.error();
+        return "";
+    }
+    why = gpt_parse(primary, t);
+    if (!why.empty()) {
+        why = "the primary table: " + why;
+        return "";
+    }
     std::string from = "unit";
     if (t.find("funeos")) {
         from.clear();
@@ -2299,38 +2383,56 @@ std::string Flow::save_gpt(Adb& a)
         if (from.empty()) {
             primary.clear();
             std::string* to[2] = {&primary, &backup};
-            bool ok = true;
-            for (int i = 0; i < 2 && ok; i++) {
-                std::string md5;
+            for (int i = 0; i < 2 && why.empty(); i++) {
+                std::string md5, name = kGptNames[i];
                 uint64_t bytes = 0;
-                ok = a.exec("funeos-abrefill setup-gpt " + std::string(kGptNames[i]) + " " + kDumpMd5 + " 2>/dev/null",
-                            into(*to[i]), kDumpIdleMs) &&
-                     parse_sum(sh_text(a, std::string("cat ") + kDumpMd5), md5, bytes) && bytes == to[i]->size() &&
-                     md5 == md5_of(*to[i]);
+                if (!a.exec("funeos-abrefill setup-gpt " + name + " " + kDumpMd5 + " 2>/dev/null", into(*to[i]),
+                            kDumpIdleMs)) {
+                    why = "setup-gpt " + name + ": " + a.error();
+                    break;
+                }
+                std::string sum = sh_text(a, std::string("cat ") + kDumpMd5);
+                if (!parse_sum(sum, md5, bytes))
+                    why = "setup-gpt " + name + ": its sum reads '" + sum + "'";
+                else if (bytes != to[i]->size() || md5 != md5_of(*to[i]))
+                    why = "setup-gpt " + name + ": " + std::to_string(to[i]->size()) + " bytes came with md5 " +
+                          md5_of(*to[i]) + ", the player's sum reads " + std::to_string(bytes) + " bytes " + md5;
             }
-            if (ok)
-                from = "player";
+            if (!why.empty())
+                return "";
+            from = "player";
         }
     } else if (!a.exec(dump_disk_cmd((n - kGptBackupSectors) * kSector, kGptBackupSectors * kSector), into(backup),
                        kDumpIdleMs)) {
+        why = "the backup table: " + a.error();
         return "";
     }
-    if (from.empty() || !gpt_original(primary) || backup.size() != kGptBackupSectors * kSector)
+    if (!gpt_original(primary)) {
+        why = "the primary table is not the player's original one";
         return "";
-    return keep_gpt({{kGptNames[0], primary}, {kGptNames[1], backup}}) ? from : "";
+    }
+    if (backup.size() != kGptBackupSectors * kSector) {
+        why = "the backup table is " + std::to_string(backup.size()) + " bytes";
+        return "";
+    }
+    return keep_gpt({{kGptNames[0], primary}, {kGptNames[1], backup}}, why) ? from : "";
 }
 
-bool Flow::keep_gpt(const std::vector<std::pair<std::string, std::string>>& files)
+bool Flow::keep_gpt(const std::vector<std::pair<std::string, std::string>>& files, std::string& why)
 {
     for (const std::string& dir : {path_join(unit_dir(io_.data, serial_), "gpt"), path_join(j_.folder(), "gpt")}) {
         std::string have;
         if (read_file(path_join(dir, files[0].first), have) && gpt_original(have))
             continue;
-        if (!make_dirs(dir))
+        if (!make_dirs(dir)) {
+            why = "cannot make " + dir;
             return false;
+        }
         for (const auto& f : files)
-            if (!write_file(path_join(dir, f.first), f.second))
+            if (!write_file(path_join(dir, f.first), f.second)) {
+                why = "cannot write " + path_join(dir, f.first);
                 return false;
+            }
     }
     return true;
 }
@@ -2424,23 +2526,36 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
     return now();
 }
 
-bool Flow::pull_gpt(Adb& a)
+bool Flow::pull_gpt(Adb& a, std::string& why)
 {
+    why.clear();
     std::string data[3];
-    if (!a.sync_start())
+    if (!a.sync_start()) {
+        why = "sync: " + a.error();
         return false;
-    bool ok = true;
-    for (int i = 0; i < 3; i++)
-        ok = ok && a.recv(std::string(kSetupDir) + "/" + kGptNames[i], into(data[i]));
+    }
+    for (int i = 0; i < 3 && why.empty(); i++) {
+        std::string path = std::string(kSetupDir) + "/" + kGptNames[i];
+        if (!a.recv(path, into(data[i])))
+            why = path + ": " + a.error();
+    }
     a.sync_end();
-    if (!ok || !gpt_original(data[0]) || data[1].size() != kGptBackupSectors * kSector)
+    if (!why.empty())
         return false;
-    return keep_gpt({{kGptNames[0], data[0]}, {kGptNames[1], data[1]}, {kGptNames[2], data[2]}});
+    if (!gpt_original(data[0])) {
+        why = std::string(kSetupDir) + "/" + kGptNames[0] + " is not the player's original table";
+        return false;
+    }
+    if (data[1].size() != kGptBackupSectors * kSector) {
+        why = std::string(kSetupDir) + "/" + kGptNames[1] + " is " + std::to_string(data[1].size()) + " bytes";
+        return false;
+    }
+    return keep_gpt({{kGptNames[0], data[0]}, {kGptNames[1], data[1]}, {kGptNames[2], data[2]}}, why);
 }
 
-std::string Flow::readback(Adb& a, const Orientation& o, bool& lost)
+std::string Flow::readback(Adb& a, const Orientation& o, std::string& unread)
 {
-    lost = false;
+    unread.clear();
     const Release& rel = *io_.release;
     struct Want {
         std::string part;
@@ -2453,10 +2568,8 @@ std::string Flow::readback(Adb& a, const Orientation& o, bool& lost)
         std::string data, got;
         if (!w.e || !entry_bytes(rel, *w.e, data))
             return w.part + " (a105.upt)";
-        if (!unit_md5(a, w.part, w.e->size, got, kMd5BigMs)) {
-            lost = true;
+        if (!unit_md5(a, w.part, w.e->size, got, kMd5BigMs, &unread))
             return w.part;
-        }
         if (got != md5_of(data))
             return w.part;
     }
@@ -2493,7 +2606,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         wait_line("Checking Android's copy.");
         StockCheck c = check_stock_slot(a, *m, o, false);
         if (!c.read_ok)
-            return fail("Android's copy did not read");
+            return fail("Android's copy did not read (" + c.why + ").");
         if (c.source_ok)
             j_.add("stock_verified");
         if (!c.mismatch.empty()) {
@@ -2560,8 +2673,9 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         j_.add("choices", "off all");
     if (!j_.has("parts") && !file_exists(path_join(folder_, "parts.txt"))) {
         if (!j_.has("gpt_pulled")) {
-            if (!pull_gpt(a))
-                return soft_fail("the original partition table did not copy to this computer");
+            std::string why;
+            if (!pull_gpt(a, why))
+                return fail("The player's original partition table did not copy to this computer (" + why + ").");
             j_.add("gpt_pulled");
         }
         return parts_step(a, o, PartSet::All);

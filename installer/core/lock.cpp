@@ -114,22 +114,53 @@ std::string unit_lock_holder(Adb& adb)
     return trim(out);
 }
 
-UnitLock unit_lock_take(Adb& adb, const std::string& owner, std::string& holder)
+UnitLock unit_lock_take(Adb& adb, const std::string& owner, std::string& holder, std::string* why)
 {
     holder.clear();
-    if (!owner_ok(owner))
+    if (!owner_ok(owner)) {
+        if (why)
+            *why = "the owner '" + owner + "' has characters the lock does not take";
         return UnitLock::Error;
+    }
     std::string out;
     int rc = -1;
-    if (!adb.run(std::string("mkdir ") + kUnitLock + " && " + write_owner(owner), out, rc))
+    if (!adb.run(std::string("mkdir ") + kUnitLock + " 2>&1", out, rc)) {
+        if (why)
+            *why = adb.error();
         return UnitLock::Error;
-    if (rc == 0)
-        return UnitLock::Ours;
+    }
+    if (rc == 0) {
+        bool wrote = adb.run(write_owner(owner), out, rc);
+        if (wrote && rc == 0)
+            return UnitLock::Ours;
+        std::string e =
+            !wrote ? adb.error() : std::string("writing ") + kUnitLock + "/owner exit " + std::to_string(rc);
+        if (!adb.run(std::string("rm -rf ") + kUnitLock, out, rc) || rc != 0)
+            e += std::string("; ") + kUnitLock + " stays";
+        if (why)
+            *why = e;
+        return UnitLock::Error;
+    }
+    if (out.find("File exists") == std::string::npos) {
+        std::string e = trim(out);
+        e = e.substr(0, e.find('\n'));
+        if (why)
+            *why = !e.empty() ? e : std::string("mkdir ") + kUnitLock + " exit " + std::to_string(rc);
+        return UnitLock::Error;
+    }
     holder = unit_lock_holder(adb);
     if (holder.rfind(kLockOwner, 0) != 0)
         return UnitLock::Other;
-    if (!adb.run(write_owner(owner), out, rc) || rc != 0)
+    if (!adb.run(write_owner(owner), out, rc)) {
+        if (why)
+            *why = adb.error();
         return UnitLock::Error;
+    }
+    if (rc != 0) {
+        if (why)
+            *why = std::string("writing ") + kUnitLock + "/owner exit " + std::to_string(rc);
+        return UnitLock::Error;
+    }
     return UnitLock::Ours;
 }
 

@@ -90,20 +90,27 @@ std::string stock_fallback(const SlotVars& s, bool stock_seen, bool stock_verifi
 StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, bool with_system)
 {
     StockCheck c;
-    std::string v, m4;
-    bool vr = unit_md5(a, o.s_part("vendor"), kVendorBytes, v, kMd5BigMs);
-    bool mr = unit_md5(a, o.s_part("m4_os"), kM4osBytes, m4, kAdbMsgMs);
+    std::string v, m4, vwhy, mwhy;
+    bool vr = unit_md5(a, o.s_part("vendor"), kVendorBytes, v, kMd5BigMs, &vwhy);
+    bool mr = unit_md5(a, o.s_part("m4_os"), kM4osBytes, m4, kAdbMsgMs, &mwhy);
     c.read_ok = vr && mr;
+    if (!vr)
+        c.why = o.s_part("vendor") + ": " + vwhy;
+    else if (!mr)
+        c.why = o.s_part("m4_os") + ": " + mwhy;
     c.source_ok = c.read_ok && v == m.vendor.md5 && m4 == m.m4_os.md5;
     for (const StockRelock& r : m.relock) {
         if (r.name == "system" && !with_system)
             continue;
-        std::string got;
-        bool ok = r.name == "vendor" ? vr : unit_md5(a, o.s_part(r.name), r.bytes, got, kMd5BigMs);
+        std::string got, why;
+        bool ok = r.name == "vendor" ? vr : unit_md5(a, o.s_part(r.name), r.bytes, got, kMd5BigMs, &why);
         if (r.name == "vendor")
             got = v;
-        if (!ok)
+        if (!ok) {
             c.read_ok = false;
+            if (c.why.empty())
+                c.why = o.s_part(r.name) + ": " + (r.name == "vendor" ? vwhy : why);
+        }
         if (!ok || got != r.md5) {
             c.mismatch = r.name;
             break;

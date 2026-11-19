@@ -51,8 +51,11 @@ Flow::Step Flow::r1_step(const Seen& s)
     }
     if (s.kind == UnitKind::Fastboot) {
         Fastboot fb(usb_, io_.clock, io_.log);
+        UsbError e = fb.open(s.dev, false, serial_);
+        if (e != UsbError::Ok)
+            return open_failed(e, s.dev);
         Step w = again();
-        if (fb.open(s.dev, false, serial_) == UsbError::Ok && fb_ours(fb, s, w))
+        if (fb_ours(fb, s, w))
             fb.reboot();
         return w;
     }
@@ -375,7 +378,7 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
         wait_line("Checking Android's copy. This takes a few minutes.");
         StockCheck c = check_stock_slot(a, *m, o, true);
         if (!c.read_ok)
-            return fail("Android's copy did not read");
+            return fail("Android's copy did not read (" + c.why + ").");
         if (!c.mismatch.empty())
             return stop("relock_row", fill(kStopRelockPart, {c.mismatch}));
         relock_checked_ = true;

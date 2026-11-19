@@ -29,7 +29,7 @@ std::string stock_fallback(const SlotVars& s, bool stock_seen, bool stock_verifi
 
 struct StockCheck {
     bool source_ok = false, read_ok = false;
-    std::string mismatch;
+    std::string mismatch, why;
 };
 
 StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, bool with_system);

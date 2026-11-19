@@ -173,6 +173,7 @@ AdbState Adb::connected(const AdbMsg& m)
 AdbState Adb::connect(const AdbKey* key, uint64_t timeout_ms)
 {
     signed_ = false;
+    restarted_ = false;
     version_ = 0;
     AdbMsg c;
     c.cmd = kAdbCnxn;
@@ -185,7 +186,11 @@ AdbState Adb::connect(const AdbKey* key, uint64_t timeout_ms)
     for (;;) {
         uint64_t now = c_.now_ms();
         AdbMsg m;
-        if (now >= end || !get(m, end - now))
+        if (now >= end) {
+            fail("no CNXN in " + std::to_string(timeout_ms) + " ms");
+            return AdbState::Failed;
+        }
+        if (!get(m, end - now))
             return AdbState::Failed;
         if (m.cmd == kAdbCnxn)
             return connected(m);
@@ -255,8 +260,10 @@ bool Adb::stream_open(const std::string& service)
         AdbMsg m;
         if (!get(m, kAdbMsgMs))
             return fail("no answer to " + service);
-        if (m.cmd == kAdbCnxn)
+        if (m.cmd == kAdbCnxn) {
+            restarted_ = true;
             return fail("adb restarted on the unit");
+        }
         if (m.arg1 != local_)
             continue;
         if (m.cmd == kAdbOkay) {
@@ -274,8 +281,10 @@ bool Adb::pump(uint64_t timeout_ms)
     AdbMsg m;
     if (!get(m, timeout_ms))
         return false;
-    if (m.cmd == kAdbCnxn)
+    if (m.cmd == kAdbCnxn) {
+        restarted_ = true;
         return fail("adb restarted on the unit");
+    }
     if (m.arg1 != local_)
         return true;
     if (m.cmd == kAdbWrte) {

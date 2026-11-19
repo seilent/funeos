@@ -38,7 +38,8 @@ bool part_bytes(Fastboot& fb, const std::string& name, uint64_t& bytes);
 std::string md5_cmd(const std::string& name, uint64_t bytes);
 std::string dump_cmd(const std::string& name);
 std::string dump_disk_cmd(uint64_t offset, uint64_t bytes);
-bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms);
+bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms,
+             std::string* why = nullptr);
 bool parse_sum(const std::string& line, std::string& md5, uint64_t& bytes);
 
 }

@@ -10126,6 +10126,7 @@ int main(int argc, char** argv)
     lh.boot_id = link_boot_id(dirs.data + "/bootcount");
     LinkServer companion(app, lh, link_time);
     companion.set_epoll(ep);
+    companion.set_late(true);
     companion.set_art(&art);
     if constexpr (board::kLpaSleep)
         companion.set_lpa_fresh([&engine] {
@@ -11638,6 +11639,10 @@ int main(int argc, char** argv)
         if (light_at >= 0 && now_ns() / 1000000 >= light_at) {
             light.on();
             light_at = -1;
+        }
+        {
+            prof::Source lsrc(prof::Link);
+            companion.flush(now_ns() / 1000000);
         }
 #ifdef FD_BOARD_A105
         p.gpu_files();

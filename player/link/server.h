@@ -175,6 +175,8 @@ public:
     LinkServer& operator=(const LinkServer&) = delete;
 
     void set_epoll(int ep) { ep_ = ep; }
+    void set_late(bool on);
+    void flush(int64_t now);
     void set_art(ArtService* a) { art_ = a; }
     void set_pull(const std::string& flag) { pull_flag_ = flag; }
     void set_svc(LinkSvc* s);
@@ -278,7 +280,7 @@ private:
     void phone_art_done(const LinkAnswer& a, int64_t now);
     bool ask_on(Peer& p, uint8_t type, const LinkWriter& w, const std::string& name, int64_t now);
     bool phone_take(Peer& p, int64_t now);
-    void watch(Peer& p);
+    void watch(Peer& p, bool out = true);
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
     bool state_push(Peer& p, int64_t now);
@@ -515,7 +517,7 @@ private:
     std::vector<int> gone_;
     std::vector<StateBody> bodies_;
     PollSig once_;
-    bool polling_ = false;
+    bool polling_ = false, late_ = false;
     int64_t next_at_ = -1, card_at_ = -1, woke_at_ = -1;
     RowBuild rows_[2];
     std::string eq_sig_[4];

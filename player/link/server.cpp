@@ -81,11 +81,11 @@ void LinkServer::unwatch(int fd)
             p->events = -1;
 }
 
-void LinkServer::watch(Peer& p)
+void LinkServer::watch(Peer& p, bool out)
 {
     if (ep_ < 0 || !p.s || p.s->closed())
         return;
-    int want = (p.s->reading() ? (int)EPOLLIN : 0) | (p.s->want_write() ? (int)EPOLLOUT : 0);
+    int want = (p.s->reading() ? (int)EPOLLIN : 0) | (out && p.s->want_write() ? (int)EPOLLOUT : 0);
     if (p.events == want)
         return;
     epoll_event e{};
@@ -125,6 +125,7 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
         hello_.idle_ms = kLinkRideIdleMs;
     p->s = std::make_unique<LinkSession>(fd, hello_, this, now);
     p->s->on_close([this](int f) { unwatch(f); });
+    p->s->hold_tx(late_);
     log_info("funeos: companion session %u from %s%s\n", p->gen, device.c_str(), refused ? ", refused" : "");
     if (refused)
         p->s->bye(proto::val::BYE_REASON::refused, now);
@@ -152,6 +153,23 @@ void LinkServer::bye(uint8_t reason, int64_t now)
         if (!p->s->closed() && (reason != proto::val::BYE_REASON::companionOff || comp(*p)))
             p->s->bye(reason, now);
     poll(now);
+    flush(now);
+}
+
+void LinkServer::set_late(bool on)
+{
+    late_ = on;
+    for (auto& p : peers_)
+        p->s->hold_tx(on);
+}
+
+void LinkServer::flush(int64_t now)
+{
+    for (auto& p : peers_)
+        if (!p->s->closed() && p->s->want_write()) {
+            p->s->flush(now);
+            watch(*p);
+        }
 }
 
 void LinkServer::ready(int fd)
@@ -281,7 +299,7 @@ void LinkServer::tick(Peer& p, int64_t now)
         clock_gettime(CLOCK_MONOTONIC, &b);
         pull_.loop_us((b.tv_sec - a.tv_sec) * 1000000 + (b.tv_nsec - a.tv_nsec) / 1000);
     }
-    watch(p);
+    watch(p, !late_);
     if (ms >= 0 && (next_at_ < 0 || now + ms < next_at_))
         next_at_ = now + ms;
 }

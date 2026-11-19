@@ -357,7 +357,7 @@ int LinkSession::tick(int64_t now)
 {
     if (fd_ >= 0)
         read(now);
-    if (fd_ >= 0)
+    if (fd_ >= 0 && !tx_hold_)
         write(now);
     if (fd_ >= 0)
         timers(now);
@@ -547,7 +547,8 @@ void LinkSession::timers(int64_t now)
     if (open() && now - (read_held_ ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) >= iv) {
         last_ping_ = now;
         send(proto::msg::PING, proto::flagWant, next_seq(), {}, now);
-        write(now);
+        if (!tx_hold_)
+            write(now);
     }
 }
 

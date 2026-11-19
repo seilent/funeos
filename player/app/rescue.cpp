@@ -166,7 +166,7 @@ int64_t logo_ended(int fd)
 std::string rescue_line(const RescueArgs& a)
 {
     if (a.entry == "crash")
-        return "crashed 3 times. try start safe";
+        return a.why.empty() ? "crashed 3 times. try start safe" : "crashed 3 times. " + a.why;
     if (a.entry == "gate")
         return a.why.empty() ? "card firmware refused" : "card firmware refused: " + a.why;
     if (a.entry == "journal")

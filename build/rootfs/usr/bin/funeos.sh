@@ -975,6 +975,7 @@ crashnet() {
         if ! put "$d/crashnet.build" "$build"; then
             say "n $1, crash net mark not written"
             rescue_ok || crash_dead "crash net mark not written" "The crash record is not written."
+            rwhy="the crash record is not written"
         fi
         if rescue_ok; then
             resc=crash

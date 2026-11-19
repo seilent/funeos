@@ -24,6 +24,7 @@ struct FatTreeOpts {
     std::function<void()> on_dir;
     std::function<void(const std::string& path, bool dir, uint64_t size, uint32_t stamp)> on_entry;
     std::function<void(uint64_t bytes, int64_t ms, uint64_t used)> on_bitmap;
+    std::function<int(int fd, uint64_t off, size_t len, std::vector<unsigned char>& pages)> resident;
 };
 
 struct ExfatGeom {

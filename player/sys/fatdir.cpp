@@ -119,23 +119,33 @@ std::vector<Way> ways_of(const std::vector<std::string>& want)
 struct PassReader : FatReader {
     int fd;
     bool drop;
+    const FatTreeOpts& o;
     uint64_t bytes = 0;
     long page;
 
-    PassReader(int fd, bool drop) : fd(fd), drop(drop), page(sysconf(_SC_PAGESIZE)) {}
+    PassReader(int fd, bool drop, const FatTreeOpts& o) : fd(fd), drop(drop), o(o), page(sysconf(_SC_PAGESIZE)) {}
+
+    int resident(uint64_t a, size_t len, std::vector<unsigned char>& res) const
+    {
+        if (o.resident)
+            return o.resident(fd, a, len, res);
+        void* m = mmap(nullptr, len, PROT_READ, MAP_SHARED, fd, (off_t)a);
+        if (m == MAP_FAILED)
+            return errno;
+        res.resize(len / (size_t)page);
+        int e = mincore(m, len, res.data()) == 0 ? 0 : errno;
+        munmap(m, len);
+        return e;
+    }
 
     int read(uint64_t off, void* buf, size_t n) override
     {
         uint64_t ps = (uint64_t)page, a = off / ps * ps, b = (off + n + ps - 1) / ps * ps;
         std::vector<unsigned char> res;
-        bool known = false;
         if (drop) {
-            void* m = mmap(nullptr, (size_t)(b - a), PROT_READ, MAP_SHARED, fd, (off_t)a);
-            if (m != MAP_FAILED) {
-                res.resize((size_t)((b - a) / (uint64_t)page));
-                known = mincore(m, (size_t)(b - a), res.data()) == 0;
-                munmap(m, (size_t)(b - a));
-            }
+            int e = resident(a, (size_t)(b - a), res);
+            if (e)
+                return e;
         }
         size_t got = 0;
         while (got < n) {
@@ -151,10 +161,6 @@ struct PassReader : FatReader {
         bytes += n;
         if (!drop)
             return 0;
-        if (!known) {
-            posix_fadvise(fd, (off_t)a, (off_t)(b - a), POSIX_FADV_DONTNEED);
-            return 0;
-        }
         for (size_t i = 0; i < res.size();) {
             if (res[i] & 1) {
                 i++;
@@ -1025,7 +1031,7 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     out.why.clear();
     out.entries = out.files = out.after_zero = out.clusters = 0;
     posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
-    PassReader r(fd, o.drop_new);
+    PassReader r(fd, o.drop_new, o);
     uint8_t s[512];
     FatGeom g;
     ExfatGeom x;

@@ -30,6 +30,7 @@ public:
         const FolderDir& x = dirs_[d];
         return tracks_[x.first + x.total - x.own + k];
     }
+    uint32_t track_at(uint32_t d, uint32_t k) const { return tracks_[dirs_[d].first + k]; }
     std::vector<uint32_t> tracks(uint32_t d) const;
     std::string path(uint32_t d) const;
     uint32_t find(const std::string& dir) const;

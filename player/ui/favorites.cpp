@@ -158,4 +158,14 @@ long Favorites::move_row(size_t row, uint32_t track, int d)
     return to;
 }
 
+long Favorites::move_to(size_t row, uint32_t track, size_t to)
+{
+    long at = ready() ? d_.move_to(row, track, to) : -1;
+    if (at < 0)
+        return -1;
+    save();
+    index();
+    return at;
+}
+
 }

@@ -43,14 +43,29 @@ struct GenreList {
 
 std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot>& s);
 
+struct KeyTable {
+    std::weak_ptr<const Snapshot> snap;
+    std::vector<uint64_t> albums;
+    std::vector<uint32_t> ids;
+
+    bool of(const std::shared_ptr<const Snapshot>& s) const { return s && snap.lock() == s; }
+    uint32_t track(const Snapshot& s, uint64_t id) const;
+};
+
+std::shared_ptr<const KeyTable> key_table(const std::shared_ptr<const Snapshot>& s);
+
 class GenreCache {
 public:
     std::shared_ptr<const GenreList> get(const std::shared_ptr<const Snapshot>& s);
+    std::shared_ptr<const GenreList> peek(const std::shared_ptr<const Snapshot>& s) const
+    {
+        return s && list_ && list_->snap.lock() == s ? list_ : nullptr;
+    }
 
 private:
     std::shared_ptr<const GenreList> list_;
 };
-std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path);
+std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path, int* genre_row = nullptr);
 
 struct CardReq {
     bool present = false;
@@ -103,7 +118,8 @@ public:
                                          AlbumMoves* moves = nullptr,
                                          std::shared_ptr<const SearchIndex>* search = nullptr,
                                          CardView* card = nullptr, IdMoves* ids = nullptr,
-                                         std::vector<std::string>* not_read = nullptr);
+                                         std::vector<std::string>* not_read = nullptr,
+                                         std::shared_ptr<const KeyTable>* keys = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
@@ -129,6 +145,7 @@ private:
     std::shared_ptr<const Snapshot> ready_;
     std::vector<uint32_t> newest_;
     std::shared_ptr<const Folders> folders_;
+    std::shared_ptr<const KeyTable> keys_;
     std::shared_ptr<const SearchIndex> search_;
     AlbumMoves moves_;
     IdMoves id_moves_;

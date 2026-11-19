@@ -35,6 +35,7 @@ public:
     bool add(const std::vector<uint32_t>& tracks, int& added);
     bool remove_row(size_t row, uint32_t track);
     long move_row(size_t row, uint32_t track, int d);
+    long move_to(size_t row, uint32_t track, size_t to);
     const Playlist& list() const { return d_.list; }
     uint32_t rev() const { return rev_; }
     size_t bytes() const { return m3u_size(d_.doc); }

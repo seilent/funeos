@@ -380,7 +380,8 @@ bool Library::take_done(ArtistKeys& out)
 
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
                                               AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search,
-                                              CardView* card, IdMoves* ids, std::vector<std::string>* not_read)
+                                              CardView* card, IdMoves* ids, std::vector<std::string>* not_read,
+                                              std::shared_ptr<const KeyTable>* keys)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -398,6 +399,9 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
         newest->swap(newest_);
     if (folders)
         folders->swap(folders_);
+    if (keys)
+        keys->swap(keys_);
+    keys_.reset();
     if (moves)
         moves->swap(moves_);
     if (ids)
@@ -469,6 +473,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
 {
     std::vector<uint32_t> nw;
     std::shared_ptr<const Folders> fs;
+    std::shared_ptr<const KeyTable> ks = key_table(s);
     PlaylistSet set;
     bool lists = false;
     std::vector<std::string> eq;
@@ -488,6 +493,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         not_read_.clear();
         newest_.swap(nw);
         folders_ = std::move(fs);
+        keys_ = std::move(ks);
         search_.reset();
         if (lists || cards_) {
             lists_ = std::make_shared<const PlaylistSet>(std::move(set));
@@ -696,9 +702,11 @@ void Library::run()
         bool fresh = next && next != cur;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
+        std::shared_ptr<const KeyTable> ks;
         if (fresh) {
             nw = newest_albums(*next, o_.data_dir, kNewest);
             fs = Folders::build(*next, o_.data_dir + "/" + kPathsFile);
+            ks = key_table(next);
         }
         ArtistKeys keys;
         std::vector<uint64_t> base;
@@ -753,6 +761,7 @@ void Library::run()
                 ready_card_ = CardView{gen, gen, dir_, true, false, true};
                 newest_.swap(nw);
                 folders_ = std::move(fs);
+                keys_ = std::move(ks);
                 search_.reset();
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
                 id_moves_.insert(id_moves_.end(), ids.begin(), ids.end());
@@ -955,6 +964,29 @@ std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot
     return l;
 }
 
+uint32_t KeyTable::track(const Snapshot& s, uint64_t id) const
+{
+    auto it = std::lower_bound(ids.begin(), ids.end(), id, [&](uint32_t t, uint64_t v) { return s.track(t).id < v; });
+    return it != ids.end() && s.track(*it).id == id ? *it : kNone;
+}
+
+std::shared_ptr<const KeyTable> key_table(const std::shared_ptr<const Snapshot>& s)
+{
+    auto k = std::make_shared<KeyTable>();
+    k->snap = s;
+    if (!s)
+        return k;
+    k->albums.resize(s->albums());
+    for (uint32_t a = 0; a < s->albums(); a++)
+        k->albums[a] = album_key(*s, a);
+    k->ids.resize(s->tracks());
+    for (uint32_t i = 0; i < s->tracks(); i++)
+        k->ids[i] = i;
+    std::stable_sort(k->ids.begin(), k->ids.end(),
+                     [&](uint32_t a, uint32_t b) { return s->track(a).id < s->track(b).id; });
+    return k;
+}
+
 std::shared_ptr<const GenreList> GenreCache::get(const std::shared_ptr<const Snapshot>& s)
 {
     if (!s)
@@ -991,19 +1023,24 @@ std::vector<uint32_t> artist_albums(const Snapshot& s, uint32_t artist)
     return out;
 }
 
-std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path)
+std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path, int* genre_row)
 {
     static const char* const kCodec[] = {"", "flac", "alac", "mp3", "aac", "wav", "ape", "dsf", "dff", "vorbis",
                                          "opus", "wavpack", "aiff", "caf"};
     std::vector<std::string> out;
     path.clear();
+    if (genre_row)
+        *genre_row = -1;
     if (track >= s.tracks())
         return out;
     const LibTrack& t = s.track(track);
     if (t.album < s.albums() && *s.str(s.album(t.album).title))
         out.push_back(s.str(s.album(t.album).title));
-    if (t.genre && *s.str(t.genre))
+    if (t.genre && *s.str(t.genre)) {
+        if (genre_row)
+            *genre_row = (int)out.size();
         out.push_back(s.str(t.genre));
+    }
     if (t.year)
         out.push_back(std::to_string(t.year));
     if (t.codec && t.codec < sizeof kCodec / sizeof *kCodec)

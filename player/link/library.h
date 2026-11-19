@@ -26,12 +26,15 @@ struct LinkLib {
     std::shared_ptr<const GenreList> genres;
     std::function<void(const std::vector<uint32_t>&)> album_span;
     std::function<bool(uint32_t)> album_deletable;
+    std::shared_ptr<const KeyTable> keys;
+    std::function<bool(uint32_t)> favorite;
 };
 
 struct LinkRow {
     std::string name, key, mbid, artist, track_artist, album, album_key, album_artist;
-    uint32_t count = 0;
+    uint32_t count = 0, dur_ms = 0, track = kNone;
     uint64_t first = 0;
+    uint16_t year = 0;
     bool has_first = false, has_album = false;
 };
 
@@ -42,7 +45,7 @@ struct LinkSection {
 
 class LinkView {
 public:
-    uint8_t open(const LinkLib& lib, uint8_t view, const std::string& parent);
+    uint8_t open(const LinkLib& lib, uint8_t view, const std::string& parent, bool keyed = false);
     uint32_t total() const { return total_; }
     void row(uint32_t i, LinkRow& out) const;
     uint32_t album_at(uint32_t i) const;
@@ -54,8 +57,11 @@ private:
     void group_row(const std::string& name, const std::string& key, const std::vector<uint32_t>& tracks,
                    LinkRow& out) const;
 
+    const KeyTable* keys() const { return keyed_ ? lib_->keys.get() : nullptr; }
+
     const LinkLib* lib_ = nullptr;
     const Snapshot* s_ = nullptr;
+    bool keyed_ = false;
     uint8_t view_ = 0;
     uint32_t total_ = 0, item_ = kNone;
     const Playlist* list_ = nullptr;
@@ -65,13 +71,42 @@ private:
     std::vector<uint64_t> genre_first_;
 };
 
+class LinkIndex {
+public:
+    enum Step : uint8_t { Running, Found, Missing, Stale };
+
+    uint8_t start(LinkLib lib, uint8_t view, const std::string& parent, const std::string& key);
+    bool cold() const;
+    void warm(std::shared_ptr<const GenreList> g) { genres_ = std::move(g); }
+    Step step(uint32_t& budget);
+    uint32_t offset() const { return offset_; }
+    uint32_t total() const { return total_; }
+    const LinkLib& lib() const { return lib_; }
+
+private:
+    enum Phase : uint8_t { Parent, Target, Walk, Count };
+    Step album_target(uint32_t& budget);
+    Step track_target();
+    Step walk(uint32_t& budget);
+
+    LinkLib lib_;
+    std::shared_ptr<const SearchHits> hits_;
+    std::shared_ptr<const GenreList> genres_;
+    std::string parent_, key_;
+    uint8_t view_ = 0;
+    Phase phase_ = Parent;
+    uint32_t i_ = 0, item_ = kNone, target_ = kNone, offset_ = kNone, total_ = 0, pos_ = 0, last_ = kNone;
+};
+
 std::string link_id(uint64_t id);
 bool link_parse_id(const std::string& key, uint64_t& id);
 std::vector<uint32_t> link_tracks(const Snapshot& s, const std::vector<uint64_t>& ids);
 uint32_t link_album_of(const Snapshot& s, uint64_t first);
+std::string link_album_key(const Snapshot& s, const KeyTable& keys, uint32_t a);
+uint32_t link_album_from(const Snapshot& s, const KeyTable* keys, const std::string& key, bool keyed);
 uint32_t link_artist_of(const Snapshot& s, const std::string& name);
-void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out);
-void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out);
+void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out, const KeyTable* keys = nullptr);
+void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out, const KeyTable* keys = nullptr);
 void link_artist_row(const Snapshot& s, uint32_t a, LinkRow& out);
 std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
 void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids);

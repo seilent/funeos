@@ -581,10 +581,11 @@ void App::start(int64_t now)
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
                       std::shared_ptr<const Folders> folders, const AlbumMoves& moves,
                       std::shared_ptr<const SearchIndex> search, const CardView& card, const IdMoves& ids,
-                      std::vector<std::string> not_read)
+                      std::vector<std::string> not_read, std::shared_ptr<const KeyTable> keys)
 {
     pending_card_ = card;
     pending_not_read_ = std::move(not_read);
+    pending_keys_ = std::move(keys);
     pending_search_ = std::move(search);
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
     pending_ids_.insert(pending_ids_.end(), ids.begin(), ids.end());
@@ -8588,6 +8589,10 @@ void App::repoint_list(const std::string& from, const std::string& to, const std
 void App::rename_tick(int64_t now)
 {
     for (const PlRenamed& r : pled_.take_renamed()) {
+        if (!link_ren_to_.empty() && m3u_fold(r.to) == m3u_fold(link_ren_to_)) {
+            link_ren_done_ = true;
+            link_ren_ok_ = r.ok;
+        }
         if (r.ok)
             continue;
         repoint_list(r.to, r.from, r.name, now);
@@ -16627,10 +16632,10 @@ bool App::card_writable(int64_t now)
     return false;
 }
 
-std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int& path_row)
+std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int& path_row, int* genre_row)
 {
     std::string path;
-    std::vector<std::string> lines = track_info(lib, track, path);
+    std::vector<std::string> lines = track_info(lib, track, path, genre_row);
     path_row = -1;
     if (path.empty())
         return lines;
@@ -16751,7 +16756,7 @@ ListEdit App::list_add(const std::string& src, const std::vector<uint32_t>& trac
     return added < 0 ? ListEdit::Failed : ListEdit::Ok;
 }
 
-ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to)
+ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to, long dest)
 {
     ListEdit w = list_check(src);
     if (w != ListEdit::Ok)
@@ -16761,11 +16766,18 @@ ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d
         const Playlist* l = fav ? &favs_->list() : pled_.list(src);
         if (!l || row >= l->tracks.size() || l->tracks[row] != track)
             return ListEdit::Gone;
-        if ((d < 0 && row == 0) || (d > 0 && row + 1 >= l->tracks.size()))
+        if (dest >= 0 ? (size_t)dest >= l->tracks.size() : (d < 0 && row == 0) || (d > 0 && row + 1 >= l->tracks.size()))
             return ListEdit::End;
     }
-    to = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(src, row, track, d))
-           : ((fav ? favs_->remove_row(row, track) : pled_.remove_row(src, row, track)) ? 0 : -1);
+    if (dest >= 0 && (size_t)dest == row) {
+        to = dest;
+        return ListEdit::Ok;
+    }
+    if (dest >= 0)
+        to = fav ? favs_->move_to(row, track, (size_t)dest) : pled_.move_to(src, row, track, (size_t)dest);
+    else
+        to = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(src, row, track, d))
+               : ((fav ? favs_->remove_row(row, track) : pled_.remove_row(src, row, track)) ? 0 : -1);
     return to < 0 ? ListEdit::Failed : ListEdit::Ok;
 }
 
@@ -33863,6 +33875,8 @@ void App::apply_library(int64_t now)
     if (player_)
         player_->set_library(pending_, pending_not_read_);
     hub_.set_library(pending_, now, std::move(pending_folders_));
+    keys_ = pending_keys_ && pending_keys_->of(pending_) ? std::move(pending_keys_) : nullptr;
+    pending_keys_.reset();
     search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
     pending_search_.reset();
     search_cache_.clear();

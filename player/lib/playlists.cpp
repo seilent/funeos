@@ -644,4 +644,41 @@ long ListDoc::move_row(size_t row, uint32_t track, int d)
     return -1;
 }
 
+long ListDoc::move_to(size_t row, uint32_t track, size_t to)
+{
+    long i = entry_of(row, track);
+    if (i < 0 || to >= list.tracks.size())
+        return -1;
+    size_t at = row_of((size_t)i) + (track - doc.items[(size_t)i].ref);
+    if (to == at)
+        return (long)at;
+    i = unfold(i, track);
+    size_t j = 0, k = 0;
+    for (; j < doc.items.size(); j++) {
+        const M3uItem& it = doc.items[j];
+        if (!it.entry || it.ref == kNone)
+            continue;
+        if (to < k + it.run)
+            break;
+        k += it.run;
+    }
+    for (size_t x : {(size_t)i, j}) {
+        std::string& t = doc.items[x].text;
+        if (!t.empty() && t.back() != '\n')
+            t += doc.eol;
+    }
+    size_t ms = m3u_unit(doc, (size_t)i), me = (size_t)i + 1, n = me - ms;
+    size_t moved;
+    if (to > at) {
+        std::rotate(doc.items.begin() + (long)ms, doc.items.begin() + (long)me, doc.items.begin() + (long)j + 1);
+        moved = j;
+    } else {
+        size_t ts = m3u_unit(doc, j);
+        std::rotate(doc.items.begin() + (long)ts, doc.items.begin() + (long)ms, doc.items.begin() + (long)me);
+        moved = ts + n - 1;
+    }
+    index();
+    return (long)row_of(moved);
+}
+
 }

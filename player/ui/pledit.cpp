@@ -386,6 +386,16 @@ long PlaylistEdits::move_row(const std::string& source, size_t row, uint32_t tra
     return to;
 }
 
+long PlaylistEdits::move_to(const std::string& source, size_t row, uint32_t track, size_t to)
+{
+    Edit* e = load(source);
+    long at = e ? e->d.move_to(row, track, to) : -1;
+    if (at < 0)
+        return -1;
+    save(*e);
+    return at;
+}
+
 bool PlaylistEdits::drop(const std::string& source)
 {
     if (!writable_list(source))

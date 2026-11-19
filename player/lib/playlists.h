@@ -60,6 +60,7 @@ public:
     int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
     bool remove_row(size_t row, uint32_t track);
     long move_row(size_t row, uint32_t track, int d);
+    long move_to(size_t row, uint32_t track, size_t to);
 
 private:
     long entry_of(size_t row, uint32_t track) const;

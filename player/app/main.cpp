@@ -11051,16 +11051,17 @@ int main(int argc, char** argv)
                 IdMoves ids;
                 std::vector<std::string> not_read;
                 std::shared_ptr<const SearchIndex> search;
+                std::shared_ptr<const KeyTable> ktab;
                 CardView cv;
                 std::shared_ptr<const Snapshot> snap =
-                    library.take(&newest, &folders, &moves, &search, &cv, &ids, &not_read);
+                    library.take(&newest, &folders, &moves, &search, &cv, &ids, &not_read, &ktab);
                 if (snap && cv.gen == cv.latest) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
                              snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),
                              (long long)nms);
                     fonts.set_copy_card(cv.dir);
                     app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv, ids,
-                                    std::move(not_read));
+                                    std::move(not_read), std::move(ktab));
                 } else if (snap) {
                     log_info("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);
                 } else if (search) {
@@ -11580,6 +11581,7 @@ int main(int argc, char** argv)
             if constexpr (board::kMem.ledger)
                 mem::frame();
             int64_t b = now_ns();
+            app.link_present((b - a) / 1000, kFrameBudgetUs);
             if (p.frame_presents() > 1)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);

@@ -448,7 +448,11 @@ public:
     void link_card_read(bool first);
     void link_comp(const std::string& device, uint8_t comp);
     std::shared_ptr<const GenreList> genres(const std::shared_ptr<const Snapshot>& s) const { return genre_cache_.get(s); }
-    LinkLib link_lib() const;
+    LinkLib link_lib(bool genres = true) const;
+    std::shared_ptr<const KeyTable> link_keys() const;
+    std::shared_ptr<const GenreList> link_genres() const { return genre_cache_.get(link_library()); }
+    LinkSlot link_slot(uint32_t& present) const;
+    void link_present(int64_t work_us, uint32_t budget_us);
     DelWhy link_delete(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
                        uint64_t& token);
     bool link_delete_done(uint64_t token, uint32_t& deleted, uint32_t& failed);
@@ -470,8 +474,8 @@ public:
     void link_play_drop(uint32_t gen, uint32_t token);
     LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now, uint32_t* token = nullptr);
     uint8_t link_qp_page(bool svc, LinkQpHead& h);
-    void link_qp_item(bool svc, uint32_t i, LinkWriter& w) const;
-    LinkResult link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap);
+    void link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys = nullptr) const;
+    LinkResult link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap, bool keyed = false);
     LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                           const std::string& origin = {});
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
@@ -482,7 +486,11 @@ public:
     void link_lists_current(int64_t now);
     LinkResult link_favs_ready();
     LinkResult link_list_edit(LinkListEdit& e, int64_t now);
-    uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row) const;
+    LinkResult link_list_rename(const std::string& source, const std::string& name, std::string& to, bool& moving,
+                                int64_t now);
+    bool link_renamed(const std::string& to, bool& ok);
+    uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row,
+                            uint32_t& genre_row) const;
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
@@ -681,7 +689,8 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
                      std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {},
                      std::shared_ptr<const SearchIndex> search = nullptr, const CardView& card = {},
-                     const IdMoves& ids = {}, std::vector<std::string> not_read = {});
+                     const IdMoves& ids = {}, std::vector<std::string> not_read = {},
+                     std::shared_ptr<const KeyTable> keys = nullptr);
     bool library_pending() const { return pending_ != nullptr; }
     void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
@@ -2153,13 +2162,15 @@ private:
     bool card_writable(int64_t now);
     void open_picker(int64_t now);
     void open_info(int64_t now);
-    static std::vector<std::string> info_text(const Snapshot& lib, uint32_t track, int& path_row);
+    static std::vector<std::string> info_text(const Snapshot& lib, uint32_t track, int& path_row,
+                                              int* genre_row = nullptr);
     std::vector<std::string> info_lines(const Snapshot& lib, uint32_t track, int& path_row);
     void list_stamp();
     ListEdit list_check(const std::string& src);
     ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
                       int& added);
-    ListEdit list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to);
+    ListEdit list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to,
+                      long dest = -1);
     ListEdit list_drop(const std::string& src);
     bool list_refused(ListEdit w, const std::string& name, int64_t now);
     void run_pick(int i, int64_t now);
@@ -3802,6 +3813,9 @@ private:
     AlbumMoves pending_moves_;
     IdMoves pending_ids_;
     std::vector<std::string> pending_not_read_;
+    std::shared_ptr<const KeyTable> keys_, pending_keys_;
+    uint32_t presents_ = 0;
+    bool present_ok_ = false;
     int albcol_pending_ = -1;
     bool albcol_due_ = false;
     uint64_t last_played_ = 0;
@@ -4481,7 +4495,8 @@ private:
     int eq_update_out_ = 0, eq_reset_out_ = 0;
     bool eq_update_mode_ = false;
     uint32_t eq_update_fork_ = 0, eq_reset_fork_ = 0;
-    std::string list_rename_, list_rename_name_, list_rename_card_;
+    std::string list_rename_, list_rename_name_, list_rename_card_, link_ren_to_;
+    bool link_ren_done_ = false, link_ren_ok_ = false;
     Image boot_preview_, boot_ready_;
     std::vector<std::string> boot_names_;
     bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false;

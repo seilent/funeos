@@ -10,8 +10,8 @@
 #include <utility>
 #include <vector>
 
-#include "../core/rand.h"
 #include "../lib/art.h"
+#include "library.h"
 #include "phonelist.h"
 #include "phonesrc.h"
 #include "session.h"
@@ -46,8 +46,12 @@ constexpr int64_t kPlEditWaitMs = 1000;
 constexpr size_t kLinkDevPeers = 4;
 constexpr size_t kWebPending = 2;
 constexpr size_t kWebOpensMax = 10;
+constexpr uint32_t kLinkIndexSlice = 2048;
+constexpr int64_t kLinkIndexGapMs = 16;
+constexpr size_t kLinkNameBytes = 64;
 
 enum class LinkClass : uint8_t { bt, dev, web };
+enum class LinkSlot : uint8_t { None, Rest, Saver };
 
 class App;
 class ArtService;
@@ -134,6 +138,7 @@ struct LinkListEdit {
     std::vector<uint32_t> tracks;
     uint32_t row = 0, track = 0, added = 0, to = 0;
     int step = 0;
+    long dest = -1;
     std::string name, made;
 };
 
@@ -287,6 +292,12 @@ private:
         bool pairing() const { return step == begin || step == end || step == sas || step == ask; }
         bool spared() const { return pairing() || step == paired; }
     };
+    struct IndexReq {
+        LinkCommand c;
+        int64_t deadline = 0;
+        uint32_t rev = 0, snap = 0;
+        LinkIndex walk;
+    };
     struct Peer {
         std::unique_ptr<LinkSession> s;
         std::string device;
@@ -311,6 +322,7 @@ private:
         uint32_t sent_rev = 0, sent_qp = 0;
         int64_t sent_at = -1, seen = -1, sent_scan = -1, sent_scan_at = -1, sent_off = 0, seen_off = 0;
         std::unique_ptr<WebPeer> web;
+        std::unique_ptr<IndexReq> idx;
     };
     struct StateBody {
         uint32_t key = 0, rev = 0, qrev = 0;
@@ -479,6 +491,10 @@ private:
     {
         return feature(proto::feature::books) && p.s->app_bit(proto::feature::books);
     }
+    bool pages_bit(const Peer& p) const
+    {
+        return feature(proto::feature::libPages) && p.s->app_bit(proto::feature::libPages);
+    }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult qp_pin(Peer& p, const LinkCommand& c, int64_t now);
@@ -497,6 +513,9 @@ private:
     bool play_log(Peer& p, LinkCommand& c, int64_t now);
     void card_log(Peer& p, LinkCommand& c, int64_t now);
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
+    LinkResult lib_index(Peer& p, LinkCommand& c, int64_t now);
+    void idx_poll(int64_t now);
+    void ren_poll(int64_t now);
     LinkResult lib_delete(Peer& p, LinkCommand& c);
     void del_poll(int64_t now);
     LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
@@ -511,7 +530,7 @@ private:
     LinkResult play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r);
     void play_poll(int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                   bool edit = false, bool play = false);
+                   bool edit = false, bool play = false, bool keyed = false);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
@@ -531,11 +550,17 @@ private:
         uint32_t gen = 0, row = 0, lib = 0, snap = 0;
         uint8_t op = 0;
         int step = 0;
-        bool favorites = false;
+        long dest = -1;
+        bool favorites = false, keyed = false;
         uint64_t track = 0;
         int64_t at = 0;
-        std::string source;
+        std::string source, name;
         LinkBody songs;
+        LinkCommand c;
+    };
+    struct RenWait {
+        uint32_t gen = 0;
+        std::string to;
         LinkCommand c;
     };
     LinkResult pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now);
@@ -672,6 +697,10 @@ private:
     std::vector<PlayWait> play_waits_;
     PlEditReq pl_;
     bool pl_wait_ = false;
+    RenWait ren_;
+    bool ren_wait_ = false;
+    uint32_t idx_present_ = 0;
+    int64_t idx_next_ = -1;
     uint32_t bind_gen_ = 0;
     LinkCommand bind_c_;
     LinkScrob* scrob_ = nullptr;
@@ -694,8 +723,6 @@ uint64_t link_web_features();
 void link_play_entry_rec(const PlayEntry& e, LinkWriter& w);
 LinkTime link_time();
 int link_listen(const std::string& path);
-uint64_t link_boot_id(const std::string& counter, const std::function<bool(uint64_t&)>& random = rand64,
-                      const std::string& kernel = "/proc/sys/kernel/random/boot_id",
-                      const std::function<int64_t(clockid_t)>& clock = {});
+uint64_t link_boot_id(const std::string& counter, const std::string& kernel = "/proc/sys/kernel/random/boot_id");
 
 }

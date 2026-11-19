@@ -12,7 +12,7 @@
 
 namespace fd {
 
-LinkLib App::link_lib() const
+LinkLib App::link_lib(bool genres) const
 {
     LinkLib l;
     if (!player_)
@@ -21,9 +21,12 @@ LinkLib App::link_lib() const
     l.folders = hub_.folders();
     l.search = [this](const std::string& q) { return search_hits(q); };
     l.lists = shown_lists_;
-    if (favs_ && favs_->ready())
+    if (favs_ && favs_->ready()) {
         l.favorites = favs_->list().tracks;
-    l.genres = genre_cache_.get(l.snap);
+        l.favorite = [f = favs_](uint32_t t) { return f->has(t); };
+    }
+    l.genres = genres ? genre_cache_.get(l.snap) : genre_cache_.peek(l.snap);
+    l.keys = keys_ && keys_->of(l.snap) ? keys_ : nullptr;
     std::shared_ptr<const Snapshot> snap = l.snap;
     if (snap) {
         l.album_span = [this, snap](const std::vector<uint32_t>& albums) { album_span(snap, albums); };
@@ -38,6 +41,29 @@ LinkLib App::link_lib() const
         };
     }
     return l;
+}
+
+std::shared_ptr<const KeyTable> App::link_keys() const
+{
+    std::shared_ptr<const Snapshot> s = link_library();
+    return keys_ && keys_->of(s) ? keys_ : nullptr;
+}
+
+LinkSlot App::link_slot(uint32_t& present) const
+{
+    bool fresh = present_ok_ && presents_ != present;
+    present = presents_;
+    if (!link_at_rest())
+        return LinkSlot::None;
+    if (!animating())
+        return LinkSlot::Rest;
+    return fresh && saver_.visible(now_) ? LinkSlot::Saver : LinkSlot::None;
+}
+
+void App::link_present(int64_t work_us, uint32_t budget_us)
+{
+    presents_++;
+    present_ok_ = budget_us > 0 && work_us <= (int64_t)budget_us;
 }
 
 DelWhy App::link_delete(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
@@ -325,7 +351,7 @@ uint8_t App::link_qp_page(bool svc, LinkQpHead& h)
     return 0;
 }
 
-void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w) const
+void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys) const
 {
     namespace q = proto::tag::QpItem;
     namespace k = proto::val::QP_KIND;
@@ -355,10 +381,12 @@ void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w) const
         return;
     }
     LinkRow row;
+    if (keys && !keys->of(l.snap))
+        return;
     if (e->kind == Kind::Song)
-        link_track_row(*l.snap, e->index, row);
+        link_track_row(*l.snap, e->index, row, keys);
     else if (e->kind == Kind::Album)
-        link_album_row(*l.snap, e->index, row);
+        link_album_row(*l.snap, e->index, row, keys);
     else
         link_artist_row(*l.snap, e->index, row);
     w.u8(q::kind, e->kind == Kind::Song ? k::song : e->kind == Kind::Album ? k::album : k::artist);
@@ -371,7 +399,7 @@ void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w) const
         w.str(q::artist, artist);
 }
 
-LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap)
+LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap, bool keyed)
 {
     namespace k = proto::val::QP_KIND;
     std::shared_ptr<const Snapshot> s = link_library();
@@ -386,8 +414,10 @@ LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool sam
     uint64_t id = 0;
     if (mk == Kind::Artist)
         index = link_artist_of(*s, key);
+    else if (mk == Kind::Album)
+        index = link_album_from(*s, link_keys().get(), key, keyed);
     else if (link_parse_id(key, id))
-        index = mk == Kind::Song ? link_tracks(*s, {id})[0] : link_album_of(*s, id);
+        index = link_tracks(*s, {id})[0];
     if (index == kNone)
         return LinkResult(proto::err::staleRev);
     uint64_t mkey = mark_key(*s, mk, index);
@@ -546,7 +576,7 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
     if (e.op == op::add || e.op == op::create)
         w = list_add(e.op == op::create ? std::string() : src, e.tracks, kListReadMax, e.name, added);
     else if (e.op == op::remove || e.op == op::move)
-        w = list_row(src, e.row, e.track, e.op == op::move ? e.step : 0, true, to);
+        w = list_row(src, e.row, e.track, e.op == op::move ? e.step : 0, true, to, e.op == op::move ? e.dest : -1);
     else if (e.op == op::drop)
         w = list_drop(src);
     if (pled_.rev() != pled_rev_)
@@ -581,7 +611,63 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
     return LinkResult(proto::err::busy);
 }
 
-uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row) const
+LinkResult App::link_list_rename(const std::string& source, const std::string& name, std::string& to, bool& moving,
+                                 int64_t now)
+{
+    now = step_time(now);
+    moving = false;
+    switch (list_check(source)) {
+    case ListEdit::Ok:
+        break;
+    case ListEdit::Card:
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    case ListEdit::ReadOnly:
+        return LinkResult(proto::err::readOnly, "card read only");
+    default:
+        return LinkResult(proto::err::busy, "playlist not readable");
+    }
+    const Playlist* shown = shown_list(source);
+    if (!shown)
+        return LinkResult(proto::err::staleRev);
+    if (name == shown->name)
+        return LinkResult();
+    if (pled_.renaming(source))
+        return LinkResult(proto::err::busy, "rename waiting");
+    std::string why = pled_.rename_refusal(shown_lists_.get(), source, name);
+    if (why == "name taken")
+        return LinkResult(proto::err::exists, "name taken");
+    if (!why.empty())
+        return LinkResult(proto::err::badValue, "name not allowed");
+    idle_from_ = std::max(idle_from_, now);
+    std::string id = sys_ ? sys_->card_id() : "", was = shown->name;
+    std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
+    if (pled_.rename(source, name, [id, cid] { return !cid || cid() == id; }, to) < 0)
+        return LinkResult(proto::err::busy, "playlist not readable");
+    link_ren_to_ = to;
+    link_ren_done_ = link_ren_ok_ = false;
+    moving = true;
+    repoint_list(source, to, name, now);
+    return LinkResult();
+}
+
+bool App::link_renamed(const std::string& to, bool& ok)
+{
+    ok = false;
+    if (link_ren_done_ && m3u_fold(link_ren_to_) == m3u_fold(to)) {
+        ok = link_ren_ok_;
+        link_ren_to_.clear();
+        link_ren_done_ = link_ren_ok_ = false;
+        return true;
+    }
+    if (pled_.renaming(to))
+        return false;
+    if (m3u_fold(link_ren_to_) == m3u_fold(to))
+        link_ren_to_.clear();
+    return true;
+}
+
+uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row,
+                             uint32_t& genre_row) const
 {
     std::shared_ptr<const Snapshot> s = link_library();
     if (!s)
@@ -589,8 +675,8 @@ uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, uint3
     uint32_t t = link_tracks(*s, {id})[0];
     if (t == kNone)
         return proto::err::staleRev;
-    int row = -1;
-    lines = info_text(*s, t, row);
+    int row = -1, genre = -1;
+    lines = info_text(*s, t, row, &genre);
     for (std::string& l : lines)
         if (l.size() > kLinkInfoLineMax) {
             size_t n = kLinkInfoLineMax;
@@ -599,6 +685,7 @@ uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, uint3
             l.resize(n);
         }
     path_row = row < 0 ? UINT32_MAX : (uint32_t)row;
+    genre_row = genre < 0 ? UINT32_MAX : (uint32_t)genre;
     return 0;
 }
 

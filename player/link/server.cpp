@@ -1,6 +1,7 @@
 #include "server.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,7 +16,6 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
-#include "../core/rand.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
 #include "../lib/section.h"
@@ -561,8 +561,10 @@ void LinkServer::poll(int64_t now)
     del_poll(now);
     pl_poll(now);
     play_poll(now);
+    ren_poll(now);
     bind_poll(now);
     scrob_poll(now);
+    idx_poll(now);
 #if FD_NET
     web_poll(now);
 #endif
@@ -1584,8 +1586,14 @@ bool list_view(uint8_t view)
 bool edit_view(uint8_t view, const std::string& parent)
 {
     namespace v = proto::val::VIEW;
-    return view == v::artistAlbums || view == v::artistSongs || view == v::albumTracks ||
-           ((view == v::folders || view == v::genres) && !parent.empty());
+    return view == v::artistAlbums || view == v::artistSongs || view == v::albumTracks || view == v::genreAlbums ||
+           ((view == v::folders || view == v::genres || view == v::folderTracks) && !parent.empty());
+}
+
+bool paged_view(uint8_t view)
+{
+    namespace v = proto::val::VIEW;
+    return view == v::genreAlbums || view == v::folderTracks || view == v::books;
 }
 
 }
@@ -1602,11 +1610,13 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
                        : c.type == m::QP_PIN     ? "QP_PIN"
                        : c.type == m::PL_EDIT    ? "PL_EDIT"
                        : c.type == m::TRACK_INFO ? "TRACK_INFO"
+                       : c.type == m::LIB_INDEX  ? "LIB_INDEX"
                                                  : nullptr;
     if (!name)
         return false;
     uint64_t qcmd = c.body.u("cmd", 255);
-    bool page = c.type == m::LIB_GET || (c.type == m::QUEUE_OP && qcmd == proto::val::QUEUE_CMD::page);
+    bool page = c.type == m::LIB_GET || c.type == m::LIB_INDEX ||
+                (c.type == m::QUEUE_OP && qcmd == proto::val::QUEUE_CMD::page);
     if (page && !page_now_ && c.want() && !p.refused && phone_ && phone_->img_hold()) {
         c.deferred = true;
         page_waits_.push_back({p.gen, c, now + kLinkPageWaitMs});
@@ -1614,7 +1624,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     }
     bool waited = c.deferred;
     bool qp = c.type == m::QP_GET || c.type == m::QP_PIN;
-    bool pl = c.type == m::PL_EDIT, info = c.type == m::TRACK_INFO;
+    bool pl = c.type == m::PL_EDIT, info = c.type == m::TRACK_INFO, idx = c.type == m::LIB_INDEX;
     bool drop = pl && c.body.has("op") && c.body.u("op") == proto::val::PL_OP::drop;
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN || pl ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
@@ -1626,7 +1636,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         token = web                 ? LinkResult(proto::err::refused, kLinkNoTrash)
                 : lib_delete_bit(p) ? bind_check(p, c, "PL_EDIT", p.token_said_pl)
                                     : LinkResult(proto::err::refused, "not allowed");
-    if ((qp && !qp_bit(p)) || (pl && !pl_bit(p)) || (info && !info_bit(p)))
+    if ((qp && !qp_bit(p)) || (pl && !pl_bit(p)) || (info && !info_bit(p)) || (idx && !pages_bit(p)))
         r = LinkResult(proto::err::unknown);
     else if (p.refused)
         r = LinkResult(proto::err::refused);
@@ -1638,6 +1648,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
         r = LinkResult(lib_get(p, c, now));
+    else if (idx)
+        r = lib_index(p, c, now);
     else if (c.type == m::QP_GET)
         r = LinkResult(qp_get(p, c, now));
     else if (c.type == m::QP_PIN)
@@ -1685,7 +1697,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
 }
 
 uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                           bool edit, bool play)
+                           bool edit, bool play, bool keyed)
 {
     namespace v = proto::val::VIEW;
     origin.clear();
@@ -1714,14 +1726,14 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         return proto::err::badValue;
     uint8_t view = (uint8_t)c.body.u("view");
     std::string parent = c.body.str("parent");
-    if (view == v::artistSongs && !songs)
+    if ((view == v::artistSongs && !songs) || (paged_view(view) && !keyed))
         return proto::err::badValue;
     if (edit && !edit_view(view, parent))
         return proto::err::badValue;
     if (uint8_t e = rev_code(c.body, list_view(view), true))
         return e;
     LinkView lv;
-    if (uint8_t e = lv.open(lib, view, parent))
+    if (uint8_t e = lv.open(lib, view, parent, keyed))
         return e;
     tracks = lv.tracks();
     if (view == proto::val::VIEW::favorites)
@@ -1742,7 +1754,7 @@ LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
     std::string origin;
     bool from = c.body.has("track") || c.body.has("view");
     if (from)
-        if (uint8_t e = source(c, tracks, origin, songs_bit(p)))
+        if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, false, pages_bit(p)))
             return LinkResult(e);
     uint32_t added = 0;
     LinkResult r = app_.link_queue(c, from ? &tracks : nullptr, added, now, origin);
@@ -1806,17 +1818,18 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     if (!c.body.has("view"))
         return proto::err::badValue;
     uint8_t view = (uint8_t)c.body.u("view");
-    if (view == proto::val::VIEW::artistSongs && !songs_bit(p))
+    bool keyed = pages_bit(p);
+    if ((view == proto::val::VIEW::artistSongs && !songs_bit(p)) || (paged_view(view) && !keyed))
         return proto::err::badValue;
     if (uint8_t e = rev_code(c.body, list_view(view), false))
         return e;
     uint32_t rev = lib_rev();
     LinkLib lib = app_.link_lib();
-    if (!lib.snap)
+    if (!lib.snap || (keyed && !lib.keys))
         return proto::err::noLibrary;
     std::string parent = c.body.str("parent");
     LinkView v;
-    if (uint8_t e = v.open(lib, view, parent))
+    if (uint8_t e = v.open(lib, view, parent, keyed))
         return e;
     uint64_t offset = c.body.u("offset");
     if (offset > v.total())
@@ -1848,6 +1861,9 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     bool albums = songs_bit(p) && view != proto::val::VIEW::albumTracks;
     bool lists = pl_bit(p) && view == proto::val::VIEW::playlists && parent.empty();
     bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
+    bool years = keyed && (view == vw::albums || view == vw::artistAlbums || view == vw::searchAlbums ||
+                           view == vw::genreAlbums);
+    bool times = keyed && view == vw::albumTracks;
     if (del) {
         std::vector<uint32_t> albums;
         for (uint32_t i = at; i < end; i++)
@@ -1879,6 +1895,12 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
         }
         if (lists && writable_list(row.key))
             w.flag(r::writable, true);
+        if (times && row.dur_ms)
+            w.u32(r::durationMs, row.dur_ms);
+        if (years && row.year)
+            w.u16(r::year, row.year);
+        if (keyed && row.track != kNone && lib.favorite && lib.favorite(row.track))
+            w.flag(r::favorite, true);
     }, now, t::section, sects.empty() ? nullptr : &sects);
     log_info("funeos: companion LIB view %u parent '%s' rows %u to %u of %u\n", view, parent.c_str(),
              (unsigned)offset, at, v.total());
@@ -1892,6 +1914,95 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     return kReplied;
 }
 
+LinkResult LinkServer::lib_index(Peer& p, LinkCommand& c, int64_t now)
+{
+    const LinkBody& b = c.body;
+    if (!b.has("view") || !b.has("key") || (!b.has("libRev") && !b.has("snapRev")))
+        return LinkResult(proto::err::badValue);
+    uint8_t view = (uint8_t)b.u("view");
+    if (view == proto::val::VIEW::artistSongs && !songs_bit(p))
+        return LinkResult(proto::err::badValue);
+    if (p.idx)
+        return LinkResult(proto::err::busy, "index waiting");
+    if (uint8_t e = rev_code(b, list_view(view), true))
+        return LinkResult(e);
+    auto q = std::make_unique<IndexReq>();
+    if (uint8_t e = q->walk.start(app_.link_lib(false), view, b.str("parent"), b.str("key")))
+        return LinkResult(e);
+    q->rev = lib_rev();
+    q->snap = snap_rev_;
+    q->deadline = now + kLinkPageWaitMs;
+    q->c = c;
+    p.idx = std::move(q);
+    c.deferred = true;
+    if (next_at_ < 0 || now < next_at_)
+        next_at_ = now;
+    return LinkResult(kReplied);
+}
+
+void LinkServer::idx_poll(int64_t now)
+{
+    Peer* run = nullptr;
+    int64_t due = -1;
+    for (auto& pp : peers_) {
+        Peer& p = *pp;
+        if (!p.idx)
+            continue;
+        if (!p.s->open() || p.refused) {
+            p.idx.reset();
+            continue;
+        }
+        if (now >= p.idx->deadline) {
+            log_info("funeos: companion LIB_INDEX seq %u, index waiting\n", p.idx->c.seq);
+            p.s->fail(p.idx->c, proto::err::busy, "index waiting", now);
+            p.idx.reset();
+            continue;
+        }
+        if (!run)
+            run = &p;
+        if (due < 0 || p.idx->deadline < due)
+            due = p.idx->deadline;
+    }
+    if (!run)
+        return;
+    LinkSlot slot = app_.link_slot(idx_present_);
+    bool rest = slot == LinkSlot::Rest && (idx_next_ < 0 || now >= idx_next_);
+    if (rest || slot == LinkSlot::Saver) {
+        IndexReq& q = *run->idx;
+        uint32_t budget = kLinkIndexSlice;
+        int64_t t0 = clock_ms(CLOCK_MONOTONIC);
+        LinkIndex::Step r = LinkIndex::Running;
+        if (app_.link_library() != q.walk.lib().snap || lib_rev() != q.rev)
+            r = LinkIndex::Stale;
+        else if (q.walk.cold() && rest)
+            q.walk.warm(app_.link_genres());
+        else if (!q.walk.cold())
+            r = q.walk.step(budget);
+        log_info("funeos: companion LIB_INDEX seq %u slice %s, %u steps in %lld ms\n", q.c.seq,
+                 rest ? "rest" : "saver", kLinkIndexSlice - budget, (long long)(clock_ms(CLOCK_MONOTONIC) - t0));
+        if (rest)
+            idx_next_ = now + kLinkIndexGapMs;
+        if (r == LinkIndex::Found) {
+            namespace t = proto::tag::LIB_INDEX_reply;
+            LinkWriter w;
+            w.u32(t::offset, q.walk.offset()).u32(t::total, q.walk.total()).u32(t::libRev, q.rev).u32(t::snapRev, q.snap);
+            run->s->reply(q.c, w, now);
+        } else if (r != LinkIndex::Running) {
+            uint8_t code = r == LinkIndex::Missing ? proto::err::notFound : proto::err::staleRev;
+            run->s->fail(q.c, code, err_text(code), now);
+        }
+        if (r != LinkIndex::Running) {
+            log_info("funeos: companion LIB_INDEX seq %u, %s\n", q.c.seq,
+                     r == LinkIndex::Found ? "ok" : r == LinkIndex::Missing ? "notFound" : "staleRev");
+            run->idx.reset();
+        }
+        tick(*run, now);
+    }
+    int64_t t = slot == LinkSlot::Rest && idx_next_ > now && idx_next_ < due ? idx_next_ : due;
+    if (next_at_ < 0 || t < next_at_)
+        next_at_ = t;
+}
+
 uint8_t LinkServer::qp_get(Peer& p, const LinkCommand& c, int64_t now)
 {
     namespace t = proto::tag::QP_GET_reply;
@@ -1900,6 +2011,9 @@ uint8_t LinkServer::qp_get(Peer& p, const LinkCommand& c, int64_t now)
     LinkQpHead h;
     if (uint8_t e = app_.link_qp_page(svc, h))
         return e;
+    std::shared_ptr<const KeyTable> keys = pages_bit(p) ? app_.link_keys() : nullptr;
+    if (pages_bit(p) && !keys)
+        return proto::err::noLibrary;
     LinkWriter w;
     w.u32(t::rev, rev).u32(t::snapRev, snap);
     if (h.waiting) {
@@ -1919,7 +2033,7 @@ uint8_t LinkServer::qp_get(Peer& p, const LinkCommand& c, int64_t now)
     std::vector<LinkWriter> items;
     while (at < end) {
         LinkWriter r;
-        app_.link_qp_item(svc, at, r);
+        app_.link_qp_item(svc, at, r, keys.get());
         size_t n = proto::tlvHeaderBytes + r.size();
         if (!items.empty() && used + n > fill)
             break;
@@ -1946,7 +2060,8 @@ LinkResult LinkServer::qp_pin(Peer& p, const LinkCommand& c, int64_t now)
     uint32_t cur = snap_rev();
     log_info("funeos: companion QP_PIN kind %u on %u snapRev %lld of %u\n", (unsigned)c.body.u("kind"),
              (unsigned)c.body.u("on"), snap == UINT64_MAX ? -1ll : (long long)snap, cur);
-    LinkResult r = app_.link_pin((uint8_t)c.body.u("kind"), c.body.str("key"), c.body.u("on") != 0, snap == cur);
+    LinkResult r =
+        app_.link_pin((uint8_t)c.body.u("kind"), c.body.str("key"), c.body.u("on") != 0, snap == cur, pages_bit(p));
     if (r.code)
         return r;
     LinkWriter w;
@@ -2032,15 +2147,19 @@ LinkResult LinkServer::pl_edit(Peer& p, LinkCommand& c, int64_t now)
         return LinkResult(proto::err::badValue);
     uint64_t op = b.u("op");
     bool src = b.has("source"), fav = b.u("favorites") != 0, track = b.has("track"), view = b.has("view");
-    bool one = (src && !fav) || (!src && fav);
+    bool one = (src && !fav) || (!src && fav), keyed = pages_bit(p), to = b.has("to");
     bool rows = b.has("row") && b.all("track").size() == 1 && !view && b.has("libRev");
+    bool step = b.has("step") && (b.i("step") == -1 || b.i("step") == 1);
     bool shape = (op == o::add && one && (track || view) && !(track && view)) ||
                  (op == o::create && !src && !fav && (track || view) && !(track && view)) ||
                  (op == o::remove && one && rows) ||
-                 (op == o::move && one && rows && (b.i("step") == -1 || b.i("step") == 1)) ||
-                 (op == o::drop && src && !fav && b.has("libRev") && b.has("bootId"));
+                 (op == o::move && one && rows && (to ? keyed && !b.has("step") : step)) ||
+                 (op == o::drop && src && !fav && b.has("libRev") && b.has("bootId")) ||
+                 (op == o::rename && keyed && src && !fav && b.has("name") && b.has("libRev"));
     if (!shape)
         return LinkResult(proto::err::badValue);
+    if (op == o::rename && (b.str("name").empty() || b.str("name").size() > kLinkNameBytes))
+        return LinkResult(proto::err::badValue, "name not allowed");
     if (op == o::drop && b.u("bootId") != hello_.boot_id)
         return LinkResult(proto::err::staleRev, "library changed");
     if (!app_.link_library())
@@ -2054,6 +2173,9 @@ LinkResult LinkServer::pl_edit(Peer& p, LinkCommand& c, int64_t now)
     pl_.favorites = fav;
     pl_.row = (uint32_t)b.u("row");
     pl_.step = (int)b.i("step");
+    pl_.dest = to ? (long)std::min<uint64_t>(b.u("to"), LONG_MAX) : -1;
+    pl_.keyed = keyed;
+    pl_.name = b.str("name");
     pl_.track = b.u("track");
     pl_.lib = (uint32_t)b.u("libRev");
     pl_.snap = snap_rev();
@@ -2092,6 +2214,10 @@ void LinkServer::pl_poll(int64_t now)
     int64_t t0 = clock_ms(CLOCK_MONOTONIC);
     LinkWriter w;
     LinkResult r = pl_run(*p, q, w, now);
+    if (r.code == kReplied) {
+        log_info("funeos: companion PL_EDIT seq %u, rename to %s waits for the move\n", q.c.seq, ren_.to.c_str());
+        return;
+    }
     const char* text = r.text ? r.text : err_text(r.code);
     log_info("funeos: companion PL_EDIT seq %u, %s\n", q.c.seq, r.code ? text : "ok");
     log_info("funeos: companion PL_EDIT op %u %s, wait %lld ms, run %lld ms\n", q.op,
@@ -2104,6 +2230,29 @@ void LinkServer::pl_poll(int64_t now)
     else
         p->s->fail(q.c, r.code, text, now);
     tick(*p, now);
+}
+
+void LinkServer::ren_poll(int64_t now)
+{
+    if (!ren_wait_)
+        return;
+    Peer* p = peer(ren_.gen);
+    bool ok = false;
+    if (p && p->s->open() && !app_.link_renamed(ren_.to, ok))
+        return;
+    log_info("funeos: companion PL_EDIT seq %u, rename %s%s\n", ren_.c.seq, ok ? "moved" : "not moved",
+             p && p->s->open() ? "" : ", session gone");
+    if (p && p->s->open()) {
+        if (ok) {
+            LinkWriter w;
+            w.str(proto::tag::PL_EDIT_reply::source, ren_.to).u32(proto::tag::PL_EDIT_reply::libRev, lib_rev());
+            p->s->reply(ren_.c, w, now);
+        } else {
+            p->s->fail(ren_.c, proto::err::busy, "playlist not renamed", now);
+        }
+    }
+    ren_ = RenWait();
+    ren_wait_ = false;
 }
 
 LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
@@ -2125,6 +2274,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
     e.favorites = q.favorites;
     e.row = q.row;
     e.step = q.step;
+    e.dest = q.dest;
     if (add) {
         if (!q.songs.has("track") && !edit_view((uint8_t)q.songs.u("view"), q.songs.str("parent")))
             return LinkResult(proto::err::badValue);
@@ -2133,7 +2283,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
         LinkCommand sc;
         sc.body = q.songs;
         std::string origin;
-        if (uint8_t err = source(sc, e.tracks, origin, songs_bit(p), true))
+        if (uint8_t err = source(sc, e.tracks, origin, songs_bit(p), true, false, q.keyed))
             return LinkResult(err);
         if (e.tracks.empty())
             return LinkResult(proto::err::badValue);
@@ -2147,6 +2297,23 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
             return LinkResult(proto::err::staleRev);
         if (!writable_list(q.source))
             return LinkResult(proto::err::refused);
+    }
+    if (q.op == o::rename) {
+        if (ren_wait_)
+            return LinkResult(proto::err::busy, "rename waiting");
+        std::string to;
+        bool moving = false;
+        if (LinkResult r = app_.link_list_rename(q.source, q.name, to, moving, now); r.code)
+            return r;
+        if (moving) {
+            ren_.gen = p.gen;
+            ren_.to = to;
+            ren_.c = q.c;
+            ren_wait_ = true;
+            return LinkResult(kReplied);
+        }
+        w.str(t::source, q.source).u32(t::libRev, lib_rev());
+        return LinkResult();
     }
     if (!add) {
         std::shared_ptr<const Snapshot> s = app_.link_library();
@@ -2170,8 +2337,8 @@ LinkResult LinkServer::track_info(Peer& p, const LinkCommand& c, int64_t now)
     if (!c.body.has("track"))
         return LinkResult(proto::err::badValue);
     std::vector<std::string> lines;
-    uint32_t row = UINT32_MAX;
-    if (uint8_t e = app_.link_track_info(c.body.u("track"), lines, row))
+    uint32_t row = UINT32_MAX, genre = UINT32_MAX;
+    if (uint8_t e = app_.link_track_info(c.body.u("track"), lines, row, genre))
         return LinkResult(e);
     uint32_t snap = snap_rev();
     log_info("funeos: companion TRACK_INFO snapRev %lld of %u, %zu lines\n",
@@ -2182,6 +2349,8 @@ LinkResult LinkServer::track_info(Peer& p, const LinkCommand& c, int64_t now)
     if (row != UINT32_MAX)
         w.u32(t::pathRow, row);
     w.u32(t::snapRev, snap);
+    if (pages_bit(p) && genre != UINT32_MAX)
+        w.u32(t::genreRow, genre);
     p.s->reply(c, w, now);
     return LinkResult(kReplied);
 }
@@ -2287,7 +2456,7 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
     }
     std::vector<uint32_t> tracks;
     std::string origin;
-    if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, true))
+    if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, true, pages_bit(p)))
         return LinkResult(e);
     uint64_t start = c.body.u("start");
     if (tracks.empty() || start >= tracks.size())
@@ -2426,11 +2595,16 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
     namespace m = proto::msg;
     if (c.type != m::PLAYLOG_GET && c.type != m::PLAYLOG_ACK)
         return false;
-    if (c.body.has("card") && c.body.u("card") && p.card_log && app_.link_bind_phone(p.device)) {
-        card_log(p, c, now);
+    const char* name = c.type == m::PLAYLOG_GET ? "PLAYLOG_GET" : "PLAYLOG_ACK";
+    if (c.body.u("card")) {
+        if (p.card_log && app_.link_bind_phone(p.device)) {
+            card_log(p, c, now);
+            return true;
+        }
+        log_info("funeos: companion %s seq %u, card log not granted\n", name, c.seq);
+        p.s->fail(c, proto::err::refused, err_text(proto::err::refused), now);
         return true;
     }
-    const char* name = c.type == m::PLAYLOG_GET ? "PLAYLOG_GET" : "PLAYLOG_ACK";
     PlayLog* log = app_.link_play_log();
     uint8_t code = p.refused ? (uint8_t)proto::err::refused : !log ? (uint8_t)proto::err::busy : 0;
     if (!code && c.type == m::PLAYLOG_ACK) {
@@ -2629,7 +2803,7 @@ uint64_t link_features(bool art)
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
                  1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay |
                  1ull << f::outputKinds | 1ull << f::libSections | 1ull << f::playlistEdit | 1ull << f::trackInfo |
-                 1ull << f::artistSongs;
+                 1ull << f::artistSongs | 1ull << f::libPages;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (art)
@@ -2672,8 +2846,7 @@ int link_listen(const std::string& path)
     return fd;
 }
 
-uint64_t link_boot_id(const std::string& counter, const std::function<bool(uint64_t&)>& random,
-                      const std::string& kernel, const std::function<int64_t(clockid_t)>& clock)
+uint64_t link_boot_id(const std::string& counter, const std::string& kernel)
 {
     std::vector<uint8_t> raw;
     unsigned long long n = 0;
@@ -2681,27 +2854,10 @@ uint64_t link_boot_id(const std::string& counter, const std::function<bool(uint6
         n = strtoull(std::string(raw.begin(), raw.end()).c_str(), nullptr, 10);
     std::string next = std::to_string(n + 1) + "\n";
     write_atomic(counter, next.data(), next.size());
-    uint64_t v = 0;
-    if (!random(v)) {
-        char boot[64] = {};
-        int fd = ::open(kernel.c_str(), O_RDONLY | O_CLOEXEC);
-        if (fd >= 0) {
-            ssize_t got = ::read(fd, boot, sizeof boot - 1);
-            (void)got;
-            ::close(fd);
-        }
-        auto ns = [&](clockid_t id) {
-            if (clock)
-                return clock(id);
-            timespec ts{};
-            clock_gettime(id, &ts);
-            return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
-        };
-        char mix[96];
-        snprintf(mix, sizeof mix, "%lld %lld %d %llu ", (long long)ns(CLOCK_REALTIME), (long long)ns(CLOCK_BOOTTIME),
-                 (int)getpid(), n);
-        v = hash64(std::string(mix) + boot);
-    }
+    std::vector<uint8_t> boot;
+    if (!read_file(kernel, boot, 64) || boot.empty())
+        fprintf(stderr, "funeos: link boot id: no kernel boot id in %s\n", kernel.c_str());
+    uint64_t v = hash64(std::string(boot.begin(), boot.end()) + " " + std::to_string(n));
     return v ? v : 1;
 }
 

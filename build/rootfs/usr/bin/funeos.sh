@@ -2275,9 +2275,6 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             continue
         fi
         mode=normal
-        if [ $n -ge 2 ] || [ $c -ge 5 ]; then
-            mode=safe
-        fi
         if [ $safe1 = 1 ]; then
             mode=safe
             safe1=0

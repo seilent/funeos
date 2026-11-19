@@ -190,9 +190,9 @@ int card_sample(const std::string& dir, const std::string& card_root)
 
 uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin)
 {
-    return std::max(floor, size_of(dir + "/" + kLibFile) + size_of(dir + "/" + kPathsFile) +
-                               size_of(dir + "/queue.bin") + size_of(dir + "/seekidx.bin") +
-                               size_of(dir + "/" + kBooksFile) + margin);
+    uint64_t files = size_of(dir + "/" + kLibFile) + size_of(dir + "/" + kPathsFile) + size_of(dir + "/queue.bin") +
+                     size_of(dir + "/seekidx.bin") + size_of(dir + "/" + kBooksFile);
+    return std::max(floor, files + margin) + kLauncherMargin;
 }
 
 void CardStore::attach(const std::string& data_dir, Persist* p)

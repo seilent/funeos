@@ -13,6 +13,7 @@ late_s=30
 runs=$d/runs
 net=$d/crashnet
 crashes=$t/funeos.crashes
+hmax=226304
 g=$r/sys/class/android_usb/android0
 k=$r/sys/kernel/config/usb_gadget/adb_demo
 sd=$r/usr/data/mnt/sd_0
@@ -175,7 +176,17 @@ main_task() {
 
 hsay() {
     say "$*"
-    echo "$*" >> "$d/hang.log"
+    echo "$*" >> "$t/funeos.hang"
+}
+
+hput() {
+    local m=0
+    [ -f "$d/hang.log" ] && m=$(wc -c < "$d/hang.log")
+    if [ "${m:-0}" -ge $hmax ]; then
+        cat > /dev/null
+        return 0
+    fi
+    cut -b 1-1024 | head -c $((hmax - m)) >> "$d/hang.log"
 }
 
 task_dump() {
@@ -196,13 +207,15 @@ task_dump() {
 hang_dump() {
     local p a b s pp y n=0
     [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
-    tail -n 200 "$log" > "$d/hang.log" 2> /dev/null
+    tail -n 200 "$log" > "$t/funeos.hang" 2> /dev/null
     task_dump "$pr/$child"
     for p in "$pr"/[0-9]*; do
         read -r a b s pp y 2> /dev/null < "$p/stat" || continue
         [ "$pp" = "$child" ] && [ "$b" = "(funeos-gl)" ] && task_dump "$p"
     done
     hsay "hang d_tasks $n"
+    hput < "$t/funeos.hang"
+    rm -f "$t/funeos.hang"
     crash_seen
 }
 
@@ -399,7 +412,7 @@ dreboot() {
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting" \
             < /dev/null >> "$log" 2>&1
     [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
-    "$r/bin/dmesg" < /dev/null >> "$d/hang.log" 2> /dev/null
+    "$r/bin/dmesg" < /dev/null 2> /dev/null | hput
     crash_seen
     say dreboot
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
@@ -438,7 +451,7 @@ taint_reboot() {
     say "kernel tainted $tv, rebooting"
     p=$(wdt_pid) && kill -9 "$p"
     [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
-    "$r/bin/dmesg" < /dev/null >> "$d/hang.log" 2> /dev/null
+    "$r/bin/dmesg" < /dev/null 2> /dev/null | hput
     crash_seen
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
     "$r/sbin/reboot" -n -f

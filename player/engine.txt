@@ -69,6 +69,7 @@ audio/tools/tubegen.cpp
 board/board.h
 board/kinds.h
 board/v1.h
+core/crashpath.h
 core/log.cpp
 core/log.h
 jobs.sh

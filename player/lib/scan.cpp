@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../core/crashpath.h"
 #include "../core/log.h"
 #include "cue.h"
 #include "library.h"
@@ -521,51 +522,6 @@ void log_pass(char name, const TreePass& p)
              p.dirs.size(), (unsigned long long)p.clusters);
 }
 
-class Marker {
-public:
-    explicit Marker(const std::string& dir) : path_(dir + "/scan.inflight"), skip_(dir + "/scan.skip") {}
-    ~Marker() { done(); }
-
-    void recover(std::vector<std::string>& skip)
-    {
-        std::vector<std::string> left;
-        read_lines(path_, left);
-        if (!left.empty()) {
-            if (FILE* f = fopen(skip_.c_str(), "a")) {
-                fprintf(f, "%s\n", left[0].c_str());
-                fclose(f);
-            }
-            fprintf(stderr, "funeos: scan skips %s for this boot\n", left[0].c_str());
-        }
-        unlink(path_.c_str());
-        read_lines(skip_, skip);
-    }
-
-    void name(const std::string& rel)
-    {
-        if (fd_ < 0)
-            fd_ = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-        if (fd_ < 0)
-            return;
-        std::string line = rel + "\n";
-        if (pwrite(fd_, line.data(), line.size(), 0) == (ssize_t)line.size())
-            ftruncate(fd_, (off_t)line.size());
-    }
-
-    void done()
-    {
-        if (fd_ >= 0) {
-            ::close(fd_);
-            fd_ = -1;
-            unlink(path_.c_str());
-        }
-    }
-
-private:
-    std::string path_, skip_;
-    int fd_ = -1;
-};
-
 struct Put {
     const std::string& rel;
     int64_t mtime, size, cue_mtime, cue_size;
@@ -577,7 +533,7 @@ struct Put {
 class Scan {
 public:
     Scan(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old, ScanStats& st)
-        : o_(o), old_(old), st_(st), marker_(o.run_dir)
+        : o_(o), old_(old), st_(st)
     {
         set_touched();
     }
@@ -640,7 +596,6 @@ private:
     std::vector<std::pair<std::string, uint64_t>> cues_;
     size_t eq_seen_[2] = {};
     ScanStats& st_;
-    Marker marker_;
     std::vector<std::string> touched_, parents_;
     std::atomic<int>* found_ = nullptr;
     Pool pool_;
@@ -650,7 +605,6 @@ private:
     bool ids_ready_ = false, write_failed_ = false, writing_ = false;
     dev_t dev0_ = 0;
     std::string paths_path_;
-    std::vector<std::string> skip_;
     PathsWriter paths_;
     uint64_t stamp_ = 0;
     std::vector<LibTrack> tracks_;
@@ -873,51 +827,48 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     uint64_t key = hash64(rel);
     uint32_t key2 = (uint32_t)hash64(rel, kKey2Salt) & ~kKey2Sub;
     Put p{rel, mtime, size, sheet ? sheet->mtime : 0, sheet ? sheet->size : 0, dir};
-    bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
     auto want = splits_.find(rel);
     bool fresh = o_.reparse || want != splits_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
-    const OldRec* old = old_version == kLibVersion && (!fresh || skip) ? oldt_.find(key, key2, -1) : nullptr;
+    const OldRec* old = old_version == kLibVersion && !fresh ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size)
         return reuse(p, old->track, st_.reused);
 
     Tags tags;
     bool ok = false;
-    if (skip) {
-        st_.skipped++;
-    } else {
-        marker_.name(rel);
-        int fd = -1;
-        TreeRes r = open_file(o_.root + "/" + rel, fd);
-        if (fd >= 0) {
-            errno = 0;
-            bool stopped = false;
+    int fd = -1;
+    TreeRes r = open_file(o_.root + "/" + rel, fd);
+    if (fd >= 0) {
+        errno = 0;
+        bool stopped = false;
+        {
+            crash::PathScope at(rel.c_str());
             ok = read_tags(fd, (uint64_t)size, fmt, tags, o_.cancel, &stopped);
-            int err = errno;
-            posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-            ::close(fd);
-            if (stopped) {
-                st_.error = "cancelled";
-                return false;
-            }
-            st_.walks += tags.walked;
-            st_.walk_ms += tags.walk_ms;
-            if (tree_class(err) == TreeErr::Fail)
-                r = {TreeErr::Fail, err};
         }
-        if (r.cls != TreeErr::Ok) {
-            Act a = fault(r, rel);
-            if (a == Act::Unread)
-                unread(rel, rel, r.err);
-            return a != Act::Stop;
+        int err = errno;
+        posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+        ::close(fd);
+        if (stopped) {
+            st_.error = "cancelled";
+            return false;
         }
-        if (!ok && !tags.unplayable.empty()) {
-            if (!st_.unplayable++)
-                st_.unplayable_first = rel + ": " + tags.unplayable;
-            return true;
-        }
-        st_.parsed++;
+        st_.walks += tags.walked;
+        st_.walk_ms += tags.walk_ms;
+        if (tree_class(err) == TreeErr::Fail)
+            r = {TreeErr::Fail, err};
     }
+    if (r.cls != TreeErr::Ok) {
+        Act a = fault(r, rel);
+        if (a == Act::Unread)
+            unread(rel, rel, r.err);
+        return a != Act::Stop;
+    }
+    if (!ok && !tags.unplayable.empty()) {
+        if (!st_.unplayable++)
+            st_.unplayable_first = rel + ": " + tags.unplayable;
+        return true;
+    }
+    st_.parsed++;
     CueSheet cs;
     bool cued = false;
     if (sheet) {
@@ -1346,8 +1297,6 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     auto no = [this](std::string why) { st_.sum_why = std::move(why); };
     if (!have_a_)
         return;
-    if (st_.skipped)
-        return no("skipped");
     if (!st_.not_read.empty())
         return no("not read");
     if (!st_.error.empty())
@@ -1858,7 +1807,7 @@ bool Scan::start_paths(uint32_t upto)
 
 bool Scan::unchanged() const
 {
-    if (!old_ || st_.parsed || st_.skipped || st_.removed || tracks_.size() != old_->tracks() ||
+    if (!old_ || st_.parsed || st_.removed || tracks_.size() != old_->tracks() ||
         albums_.size() != old_->albums() || oldt_.new_of.size() != tracks_.size())
         return false;
     for (uint32_t i = 0; i < oldt_.new_of.size(); i++)
@@ -2023,10 +1972,9 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         done(ScanStatus::Failed);
         return nullptr;
     }
-    marker_.recover(skip_);
     read_splits();
     int loaded = -1;
-    if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial && skip_.empty()) {
+    if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {
         gen0_ = card_gen();
         busy0_ = card_busy();
         if (found_ && old_)
@@ -2075,7 +2023,6 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         pool_.data.reserve(old_->head().n_pool + 4096);
     }
     bool ok = walk();
-    marker_.done();
     sample();
     if (!ok) {
         paths_.abort();

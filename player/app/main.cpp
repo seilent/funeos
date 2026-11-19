@@ -9296,7 +9296,7 @@ int run_scan(int argc, char** argv)
         };
         printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, %u books, %u book tracks, %u to split, "
                "%u mp3 walks in %lld ms, "
-               "parsed %u, reused %u, removed %u, skipped %u, not read %u, unplayable %u, dirs %u, "
+               "parsed %u, reused %u, removed %u, not read %u, unplayable %u, dirs %u, "
                "raw %lld ms, syncfs %lld ms, changed dirs %u, tree.sum %s%s%s, %lld ms, user %lld ms, sys %lld ms, "
                "peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
                pass + 1,
@@ -9306,7 +9306,7 @@ int run_scan(int argc, char** argv)
                                              : "done",
                st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, s ? s->albums() - s->music_albums() : 0,
                s ? s->tracks() - s->music_tracks() : 0, st.reparse, st.walks, (long long)st.walk_ms, st.parsed,
-               st.reused, st.removed, st.skipped,
+               st.reused, st.removed,
                not_read_count(st.not_read, st.not_read_held), st.unplayable, st.dirs, (long long)st.raw_ms,
                (long long)st.raw_sync_ms,
                st.changed_dirs, st.sum_written ? "written" : "kept", st.sum_why.empty() ? "" : ": ",

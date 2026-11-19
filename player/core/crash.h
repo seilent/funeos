@@ -15,6 +15,8 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include "crashpath.h"
+
 extern "C" char __etext[];
 
 namespace fd::crash {
@@ -117,6 +119,11 @@ struct Out {
         char b[64];
         clean(b, sizeof b, s);
         put(b);
+    }
+    void text(const char* s, size_t cap)
+    {
+        for (size_t i = 0; i < cap && s[i] && p < end; i++)
+            *p++ = (unsigned char)s[i] < 0x20 || s[i] == 0x7f ? '_' : s[i];
     }
     void reg(char c, int i, uint64_t v)
     {
@@ -277,6 +284,11 @@ inline void record(int sig, siginfo_t* si, void* uc)
     o.put(" ");
     o.key("hb", g_beat.load(std::memory_order_relaxed));
     o.put("\n");
+    if (tl_path[0]) {
+        o.put("path ");
+        o.text(tl_path, kPathCap);
+        o.put("\n");
+    }
     o.key("base", g_base);
     o.put(" text ");
     o.num(g_text0);

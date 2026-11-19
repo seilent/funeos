@@ -51,7 +51,7 @@ using IdMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 
 struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
-    uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0, unplayable = 0;
+    uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, dirs = 0, unplayable = 0;
     bool unchanged = false, partial = false, confirmed = false, sum_written = false;
     uint32_t changed_dirs = 0, reparse = 0, walks = 0;
     int64_t walk_ms = 0;

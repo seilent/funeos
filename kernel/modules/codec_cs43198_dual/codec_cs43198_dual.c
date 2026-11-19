@@ -517,7 +517,7 @@ static void __cs43198_latch_fs(void)
 {
 	struct cs43198_reg *r;
 
-	fs_latched = fs_set;
+	fs_latched = READ_ONCE(fs_set);
 	for (r = cs43198_default_regs; r->reg != CS43198_REG_END; r++)
 		if (r->reg == CS43198_HP_CTL)
 			r->val = cs43198_fs_byte(fs_latched);
@@ -855,7 +855,7 @@ static int cs43198_dre_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 
 static int cs43198_fs_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
-	ucontrol->value.integer.value[0] = fs_set;
+	ucontrol->value.integer.value[0] = READ_ONCE(fs_set);
 	return 0;
 }
 
@@ -865,9 +865,7 @@ static int cs43198_fs_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_val
 
 	if (v < 0 || v > 3 || v == 2)
 		return -EINVAL;
-	mutex_lock(&g_cs43198->reg_mutex);
-	fs_set = v;
-	mutex_unlock(&g_cs43198->reg_mutex);
+	WRITE_ONCE(fs_set, v);
 	return 0;
 }
 
@@ -1147,7 +1145,8 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	unsigned int speed, sets;
 	u8 fs, held = 0xfe;
 	s64 us[ARRAY_SIZE(cs43198_addrs)] = { -1, -1 };
-	int i, ret, why, hold = 0, change = 0, failed = 0;
+	const char *grp = "default";
+	int i, ret = 0, why, at = 0, hold = 0, change = 0, failed = 0;
 
 	if (gpio_is_valid(pdata->reset_gpio)) {
 		gpio_set_value(pdata->reset_gpio, 0);
@@ -1184,11 +1183,15 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 			in.err[i] = __cs43198_read_reg(cs43198_addrs[i], CS43198_POWER, &in.pwr[i]);
 	why = cs43198_trim_pick(&cs43198->rec, &in, &sets);
 	if (why == CS43198_WHY_TRIM)
-		why = cs43198_trim_load(&cs43198->rec, &in, sets, cs43198_trim_order, __cs43198_trim_step);
+		why = cs43198_trim_load(&cs43198->rec, &in, sets, cs43198_trim_order, __cs43198_trim_step, &at, &ret);
 	if (why == CS43198_WHY_TRIM) {
 		printk("cs43198_dai_prepare pcm trimmed\n");
 		trims++;
 		cs43198->loaded = 1;
+		goto done;
+	}
+	if (!cs43198_prep_full(why)) {
+		printk(KERN_ERR "[CS43198_DUAL] prepare failed at %s: %d\n", cs43198_step_names[at], ret);
 		goto done;
 	}
 
@@ -1204,9 +1207,11 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 					change |= 1 << i;
 			}
 		}
-		if (!hold && change && !failed && !in.clocked)
+		if (!hold && change && !failed && !cs43198_clocks_ok(&in, 0, change)) {
 			printk(KERN_ERR "[CS43198_DUAL] full scale change with the clocks stopped\n");
-		else if (!hold && change && !failed) {
+			ret = -EIO;
+			goto done;
+		} else if (!hold && change && !failed) {
 			for (i = 0, change = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
 				if (!(in.pwr[i] & CS43198_PDN_HP))
 					change |= 1 << i;
@@ -1222,13 +1227,18 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	cs43198_trim_start(&cs43198->rec);
 	loads++;
 	ret = __cs43198_write_array(cs43198_default_regs);
+	grp = ret ? grp : "power";
 	ret = ret ?: __cs43198_write_both(CS43198_POWER, hold ? held : 0xae);
+	grp = ret ? grp : "tail";
 	ret = ret ?: __cs43198_write_array(cs43198_default_tail_regs);
 
 	if (in.dsd) {
 		printk("cs43198_dai_prepare dsd load\n");
+		grp = ret ? grp : "dsd";
 		ret = ret ?: __cs43198_write_array(cs43198_dsd_regs);
+		grp = ret ? grp : "dre";
 		ret = ret ?: __cs43198_dre_enable(dre_enable);
+		grp = ret ? grp : "dsd";
 		ret = ret ?: __cs43198_write_both(0x070006, 0x89);
 		if (rate == 352800)
 			speed = 1;
@@ -1237,36 +1247,49 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		else
 			speed = 0;
 		ret = ret ?: __cs43198_write_both(0x010006, 0x04);
+		grp = ret ? grp : "rate";
 		ret = ret ?: __cs43198_write_both(0x070004, (speed << 2) | 0x12);
+		grp = ret ? grp : "power";
 		if (!hold)
 			ret = ret ?: __cs43198_write_both(CS43198_POWER, 0xce);
 	} else {
 		printk("cs43198_dai_prepare pcm %s\n", cs43198_whys[why]);
+		grp = ret ? grp : "pcm";
 		ret = ret ?: __cs43198_write_array(cs43198_pcm_regs);
+		grp = ret ? grp : "dre";
 		ret = ret ?: __cs43198_dre_enable(dre_enable);
+		grp = ret ? grp : "path";
 		ret = ret ?: __cs43198_write_path();
+		grp = ret ? grp : "rate";
 		ret = ret ?: __cs43198_write_both(CS43198_ASP_RATE, cs43198_pcm_speed(rate));
 	}
 
+	grp = ret ? grp : "vol";
 	if (!ret)
 		ret = __cs43198_write_vol(CS43198_ADDR_LEFT, user_volume_left);
 	vol_dirty_left = !!ret;
 	if (!ret)
 		ret = __cs43198_write_vol(CS43198_ADDR_RIGHT, user_volume_right);
 	vol_dirty_right = !!ret;
-	if (hold && !ret && !in.clocked)
+	if (hold && !ret && !cs43198_clocks_ok(&in, hold, 0)) {
 		printk(KERN_ERR "[CS43198_DUAL] held load with the clocks stopped\n");
-	else if (hold && !ret)
-		ret = __cs43198_hp_up(in.dsd);
+		ret = -EIO;
+	} else {
+		grp = ret ? grp : "hp up";
+		if (hold && !ret)
+			ret = __cs43198_hp_up(in.dsd);
+		if (ret)
+			printk(KERN_ERR "[CS43198_DUAL] prepare failed at %s: %d\n", grp, ret);
+	}
 	cs43198->loaded = !ret;
-	cs43198_trim_fill(&cs43198->rec, &in, ret, cs43198_now());
 done:
+	ret = cs43198_prep_end(&cs43198->rec, &in, why, ret, cs43198_now());
 	cs43198_verify(&in, 1);
 	cs43198_trace_prepare(why);
 out:
 	cs43198_give(cs43198, NULL);
 	mutex_unlock(&cs43198->reg_mutex);
-	return 0;
+	return ret;
 }
 
 // Format, clock, mute and trigger are fixed by the sound card; these accept

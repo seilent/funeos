@@ -12,7 +12,7 @@ static const unsigned char *order = cs43198_trim_order;
 static unsigned char swapped[CS43198_STEPS];
 static unsigned char wrote[CS43198_STEPS];
 static unsigned int nwrote, speed_wrote;
-static int fail_at = -1;
+static int fail_at = -1, step_at, step_err;
 static const int at[CS43198_STEPS] = {
 	[CS43198_STEP_CLK] = 0, [CS43198_STEP_DEFAULT] = 0, [CS43198_STEP_POWER] = 1, [CS43198_STEP_TAIL] = 2,
 	[CS43198_STEP_PAGE] = 3, [CS43198_STEP_DRE] = 4, [CS43198_STEP_PATH] = 5, [CS43198_STEP_SPEED] = 6,
@@ -96,10 +96,12 @@ static int load(void)
 
 	nwrote = 0;
 	speed_wrote = 99;
+	step_at = -1;
+	step_err = 0;
 	if (why != CS43198_WHY_TRIM)
 		return why;
 	cs43198_trim_enter(&rec);
-	why = cs43198_trim_load(&rec, &in, sets, order, step);
+	why = cs43198_trim_load(&rec, &in, sets, order, step, &step_at, &step_err);
 	cs43198_trim_leave(&rec);
 	return why;
 }
@@ -238,11 +240,19 @@ static int fall_through(void)
 	fail_at = CS43198_STEP_DRE;
 	why = load();
 	fail_at = -1;
-	if (why != CS43198_WHY_WRITE || !wrote_is(want, sizeof(want)) || rec.valid || rec.speed != 4)
-		return 0;
-	cs43198_trim_start(&rec);
-	cs43198_trim_fill(&rec, &in, 0, in.now);
-	return rec.valid && rec.speed == 2 && picks(CS43198_WHY_TRIM, 0);
+	return why == CS43198_WHY_WRITE && step_at == CS43198_STEP_DRE && step_err == -EIO &&
+	       !strcmp(cs43198_step_names[step_at], "dre") && wrote_is(want, sizeof(want)) && !cs43198_prep_full(why) &&
+	       cs43198_prep_end(&rec, &in, why, step_err, in.now) == -EIO && !rec.valid;
+}
+
+static int write_then_full(void)
+{
+	filled(96000);
+	in.rate = 48000;
+	fail_at = CS43198_STEP_DRE;
+	load();
+	fail_at = -1;
+	return picks(CS43198_WHY_NOCACHE, 0) && cs43198_prep_full(CS43198_WHY_NOCACHE);
 }
 
 static int with_swap(int a, int b, int (*fn)(void))
@@ -551,9 +561,33 @@ static int held_stopped(void)
 
 static int fill_failed(void)
 {
+	filled(96000);
+	in.fs = 0x30;
+	if (!picks(CS43198_WHY_FS, 0))
+		return 0;
+	cs43198_trim_start(&rec);
+	return cs43198_prep_end(&rec, &in, CS43198_WHY_FS, -EIO, in.now) == -EIO && !rec.valid &&
+	       picks(CS43198_WHY_NOCACHE, 0);
+}
+
+static int full_ok(void)
+{
 	cold(96000);
-	cs43198_trim_fill(&rec, &in, -EIO, in.now);
-	return !rec.valid;
+	if (!picks(CS43198_WHY_NOCACHE, 0))
+		return 0;
+	cs43198_trim_start(&rec);
+	return cs43198_prep_end(&rec, &in, CS43198_WHY_NOCACHE, 0, in.now) == 0 && rec.valid &&
+	       picks(CS43198_WHY_TRIM, 0);
+}
+
+static int clocks_stopped(void)
+{
+	base(96000);
+	in.clocked = 0;
+	if (cs43198_clocks_ok(&in, 1, 0) || cs43198_clocks_ok(&in, 0, 1) || !cs43198_clocks_ok(&in, 0, 0))
+		return 0;
+	in.clocked = 1;
+	return cs43198_clocks_ok(&in, 1, 0) && cs43198_clocks_ok(&in, 0, 1);
 }
 
 static int fill_norail(void)
@@ -861,7 +895,8 @@ static const struct {
 	{ "a family change writes 0x010006, then DRE, then 0x01000B at 44.1 kHz's speed", family_order },
 	{ "trim_floor 0x1f writes the full load's order, 0x01000B last at 96 kHz's speed", full_order },
 	{ "every mask at every rate turn writes in the full load's order, 0x01000B last at the stream's speed", order_sweep },
-	{ "a failed write in the trimmed load falls through: why write, nothing after it, the record dropped with its rate kept, and the full load fills it again", fall_through },
+	{ "a failed write in the trimmed load fails the prepare: why write, the step's error and name handed back, nothing after it, no full load, the record dropped", fall_through },
+	{ "the prepare after a failed trimmed write picks a full load (nocache)", write_then_full },
 	{ "a filter put that writes keeps the record with the new value", put_filter_ok },
 	{ "a filter put that fails drops the record", put_filter_fail },
 	{ "a DRE put that writes keeps the record with the new value", put_dre_ok },
@@ -883,7 +918,9 @@ static const struct {
 	{ "a put of the recorded value on a valid record writes nothing", put_same },
 	{ "a complete load with the clocks stopped fills nothing", unclocked },
 	{ "a held load with the clocks stopped fills nothing", held_stopped },
-	{ "a failed load fills nothing", fill_failed },
+	{ "a held load or a full scale change with the clocks stopped fails; with the clocks running both pass", clocks_stopped },
+	{ "a failed full load returns its error, the record stays invalid, and the next pick is a full load", fill_failed },
+	{ "a full load that succeeds returns 0 and fills the record", full_ok },
 	{ "a load with no card rail or the rail down fills nothing", fill_norail },
 	{ "a complete clocked PCM load records its speed, family, filter, fs, DRE and time", fill_fields },
 	{ "a rail edge drops a valid record and counts it once", rail_edge },
@@ -973,6 +1010,10 @@ static const struct {
 	{ CS43198_R_NEW, "no value check in a volume put: a new value writes nothing", vol_new },
 	{ CS43198_R_DIRTY, "no dirty mark: the retry of a failed volume put writes nothing", vol_retry },
 	{ CS43198_R_CLEAN, "no clear: a same value volume put after a good retry writes again", vol_retry },
+	{ CS43198_R_FALL, "a full load after a failed trimmed write: the prepare loads in full", fall_through },
+	{ CS43198_R_RET0, "0 after a failed load: a failed full load returns 0", fill_failed },
+	{ CS43198_R_START, "the start keeps the record: the old record survives a failed full load", fill_failed },
+	{ CS43198_R_CLK, "no clock check: a held load with the clocks stopped passes", clocks_stopped },
 };
 
 int main(void)

@@ -48,9 +48,9 @@
 #include <asm/addrspace.h>
 #include <soc/gpio.h>
 #include "aic_period.h"
+#include "aic_drain.h"
 #ifdef AIC_CODEC_OPS
 #include "aic_codec_ops.h"
-#include "aic_drain.h"
 #endif
 
 extern int gpio_set_func(int gpio, int func);
@@ -445,6 +445,12 @@ void aic_slave_trigger(void (*start)(void *data), void (*stop)(void *data))
 	aic_slave_trigger_stop = stop;
 }
 EXPORT_SYMBOL(aic_slave_trigger);
+
+void aic_slave_flush(void)
+{
+	flush_work(&aic_dev.playback.work);
+}
+EXPORT_SYMBOL(aic_slave_flush);
 
 static void aic_slave_start(void)
 {
@@ -934,20 +940,6 @@ static int capture_dma_copy_thread(void *data)
 	return 0;
 }
 
-#ifdef AIC_CODEC_OPS
-static u32 aic_tx_drain(bool flush)
-{
-	u64 t0 = local_clock_us();
-	u32 sr;
-
-	while (AICSR_TFL(sr = aic_read(AICSR)) && local_clock_us() - t0 < AIC_DRAIN_US) {
-		if (flush)
-			aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
-		usleep_range(1000, 1200);
-	}
-	return sr;
-}
-
 static void aic_cb_terminate(void)
 {
 	aic_dma_terminate(&aic_dev.playback);
@@ -986,13 +978,6 @@ static u32 aic_cb_aicfr(void)
 	return aic_read(AICFR);
 }
 
-static u32 aic_cb_dtc(void)
-{
-	struct dma_chan *chan = aic_dev.playback.dma.chan;
-
-	return chan ? ingenic_dma_read_dtc(chan) : 0;
-}
-
 static void aic_cb_udelay(u32 us)
 {
 	udelay(us);
@@ -1016,6 +1001,27 @@ static void aic_cb_unlock(void)
 static void aic_cb_timer_stop(void)
 {
 	hrtimer_cancel(&aic_dev.playback.timer);
+}
+
+#ifdef AIC_CODEC_OPS
+static u32 aic_tx_drain(bool flush)
+{
+	u64 t0 = local_clock_us();
+	u32 sr;
+
+	while (AICSR_TFL(sr = aic_read(AICSR)) && local_clock_us() - t0 < AIC_DRAIN_US) {
+		if (flush)
+			aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
+		usleep_range(1000, 1200);
+	}
+	return sr;
+}
+
+static u32 aic_cb_dtc(void)
+{
+	struct dma_chan *chan = aic_dev.playback.dma.chan;
+
+	return chan ? ingenic_dma_read_dtc(chan) : 0;
 }
 
 static int aic_cb_submit(void)
@@ -1601,14 +1607,48 @@ static int playback_start(struct aic_stream *s)
 	return 0;
 }
 
+static void aic_v1_stopped(bool report)
+{
+	struct aic_stream *s = &aic_dev.playback;
+
+	s->dma_pos = 0;
+	if (report)
+		snd_pcm_period_elapsed(s->substream);
+	s->started = 0;
+	aic_dev.inited &= ~BIT(0);
+}
+
+static void aic_v1_note(int what, u32 sr, u64 us)
+{
+	if (what == AIC_DR_STOP_FULL)
+		pr_err("AIC: tx fifo not drained: level %u after %llu us\n", AICSR_TFL(sr), us);
+}
+
+static const struct aic_dr_cb aic_dr_vcb = {
+	.terminate = aic_cb_terminate,
+	.tdms = aic_cb_tdms,
+	.erpl = aic_cb_erpl,
+	.enb = aic_cb_enb,
+	.slave_stop = aic_slave_stop,
+	.flush = aic_cb_flush,
+	.aicsr = aic_cb_aicsr,
+	.aicfr = aic_cb_aicfr,
+	.delay = aic_cb_udelay,
+	.sleep = aic_cb_usleep,
+	.clock = local_clock_us,
+	.lock = aic_cb_lock,
+	.unlock = aic_cb_unlock,
+	.timer_stop = aic_cb_timer_stop,
+	.stopped = aic_v1_stopped,
+	.note = aic_v1_note,
+};
+
 static void playback_stop(struct aic_stream *s)
 {
+	struct aic_dr_run r = { .g = &aic_dr_order[AIC_DR_SLAVE] };
+
 	mutex_lock(&s->mutex);
-	aic_slave_stop();
-	hrtimer_cancel(&aic_dev.playback.timer);
-	udelay(1000);
-	aic_dma_terminate(&aic_dev.playback);
-	aic_stop_playback();
+	aic_dr_stop(&aic_dr_vcb, &r, false);
 	mutex_unlock(&s->mutex);
 }
 
@@ -1903,7 +1943,7 @@ static int aic_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_
 	ret = 0;
 	if (playback) {
 		if (aic_request_tx_pins() < 0)
-			ret = -EINVAL;
+			ret = -EBUSY;
 		else if (aic_dev.mclk_en == 1)
 			gpio_set_func(PIN_TX_MCLK, GPIO_FUNC_0);
 #ifdef AIC_CODEC_OPS

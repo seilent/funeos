@@ -18,6 +18,7 @@
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
 #include "aic_codec_ops.h"
+#include "cs43131_prep.h"
 
 extern const struct kernel_param_ops param_gpio_ops;
 extern struct i2c_client *i2c_register_device(struct i2c_board_info *info, int busnum);
@@ -107,8 +108,6 @@ struct cs43131_priv {
 	int asp_due;
 	int mute_ok;
 	int stream_recovered;
-	int failed;
-	int failed_cycled;
 	int shut;
 	int fs_set;
 	int fs_try;
@@ -233,7 +232,7 @@ static struct cs43131_reg cs43131_default_regs[] = {
 
 static bool cs43131_live(struct cs43131_priv *c)
 {
-	return c->powered && !c->failed;
+	return c->powered;
 }
 
 #ifdef CS43131_DEV
@@ -365,9 +364,11 @@ static u8 cs43131_class_h(int v)
 
 static void __cs43131_latch_fs(struct cs43131_priv *c)
 {
-	if (fs_want != fs_latched)
+	int want = READ_ONCE(fs_want);
+
+	if (want != fs_latched)
 		c->fs_try = 0;
-	fs_latched = fs_want;
+	fs_latched = want;
 	__cs43131_set_reg(CS43131_HP_CTL, cs43131_fs_byte(fs_latched));
 	__cs43131_set_reg(CS43131_CLASS_H, cs43131_class_h(fs_latched));
 }
@@ -706,6 +707,16 @@ static int __cs43131_devid(void)
 	return ret;
 }
 
+static void __cs43131_forget(struct cs43131_priv *c)
+{
+	c->amp_on = 0;
+	c->on_rco = 1;
+	c->clk_val = -1;
+	c->set_valid = 0;
+	c->fs_set = -1;
+	c->up_due = 0;
+}
+
 static int __cs43131_recover(struct cs43131_priv *c, const char *why, unsigned int rate)
 {
 	int ret;
@@ -720,19 +731,13 @@ static int __cs43131_recover(struct cs43131_priv *c, const char *why, unsigned i
 	usleep_range(2000, 2500);
 	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 1);
 	usleep_range(1500, 2000);
-	c->amp_on = 0;
-	c->on_rco = 1;
-	c->clk_val = -1;
-	c->set_valid = 0;
-	c->fs_set = -1;
-	c->up_due = 0;
+	__cs43131_forget(c);
 	if (recovers >= 3 && !live_off) {
 		live_off = 1;
 		cs43131_tr("live reload off");
 	}
 	ret = __cs43131_devid();
 	if (ret) {
-		c->failed = 1;
 		fails++;
 		printk(KERN_ERR "[CS43131] chip failed after reset: %d\n", ret);
 	}
@@ -744,8 +749,7 @@ static int __cs43131_drop_chip(struct cs43131_priv *c, int forced, const char *w
 {
 	if (!c->powered || (!forced && c->open))
 		return 0;
-	if (!c->failed)
-		__cs43131_hp_down(c);
+	__cs43131_hp_down(c);
 	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
 	c->powered = 0;
 	c->amp_on = 0;
@@ -753,10 +757,6 @@ static int __cs43131_drop_chip(struct cs43131_priv *c, int forced, const char *w
 	c->fs_set = -1;
 	c->up_due = 0;
 	c->held = 0;
-	if (c->failed && !c->failed_cycled) {
-		c->failed = 0;
-		c->failed_cycled = 1;
-	}
 	cs43131_tr("drop %s", why);
 	return 1;
 }
@@ -947,7 +947,7 @@ static void cs43131_open_paths_work(struct work_struct *work)
 		return;
 	mutex_lock(&cs43131_drop_mutex);
 	mutex_lock(&c->reg_mutex);
-	if (c->open && c->powered && !c->failed)
+	if (c->open && c->powered)
 		__cs43131_recover(c, "asp", params_rate(&c->params));
 	WRITE_ONCE(c->paths_settled, c->paths_settled + 1);
 	mutex_unlock(&c->reg_mutex);
@@ -1195,15 +1195,13 @@ static int cs43131_dop_req_put(struct snd_kcontrol *kcontrol, struct snd_ctl_ele
 {
 	int v = !!ucontrol->value.integer.value[0];
 
-	mutex_lock(&g_cs43131->reg_mutex);
-	g_cs43131->dop_req = v;
-	mutex_unlock(&g_cs43131->reg_mutex);
+	WRITE_ONCE(g_cs43131->dop_req, v);
 	return 0;
 }
 
 static int cs43131_fs_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
-	ucontrol->value.integer.value[0] = fs_want;
+	ucontrol->value.integer.value[0] = READ_ONCE(fs_want);
 	return 0;
 }
 
@@ -1213,9 +1211,7 @@ static int cs43131_fs_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_val
 
 	if (v < 0 || v > 3 || v == 2)
 		return -EINVAL;
-	mutex_lock(&g_cs43131->reg_mutex);
-	fs_want = v;
-	mutex_unlock(&g_cs43131->reg_mutex);
+	WRITE_ONCE(fs_want, v);
 	return 0;
 }
 
@@ -1232,7 +1228,7 @@ static int cs43131_dre_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_va
 
 	mutex_lock(&c->reg_mutex);
 	dre_want = v;
-	if (!c->powered || c->shut || c->failed) {
+	if (!c->powered || c->shut) {
 		c->dre_dirty = 1;
 	} else if (__cs43131_dre(v)) {
 		c->dre_dirty = 1;
@@ -1268,15 +1264,15 @@ static int cs43131_dai_hw_params(struct snd_pcm_substream *substream, struct snd
 {
 	struct cs43131_priv *c = g_cs43131;
 	unsigned int rate = params_rate(params);
-	int fam44 = cs43131_fam44(rate), famchg;
+	int fam44 = cs43131_fam44(rate), famchg, dop = READ_ONCE(c->dop_req);
 
 	mutex_lock(&c->reg_mutex);
-	if (c->dop_req && rate > 352800) {
+	if (dop && rate > 352800) {
 		mutex_unlock(&c->reg_mutex);
 		return -EINVAL;
 	}
 	memcpy(&c->params, params, sizeof(*params));
-	c->dsd_en = c->dop_req && (rate == 176400 || rate == 352800);
+	c->dsd_en = dop && (rate == 176400 || rate == 352800);
 	cs43131_tr("dsd_en %d at %u", c->dsd_en, rate);
 	famchg = c->amp_on && c->set_valid && fam44 != c->set_fam44;
 	if (c->amp_on && c->set_valid && READ_ONCE(dop_cycle) && c->dsd_en != c->set_dsd)
@@ -1327,20 +1323,14 @@ static void cs43131_dai_shutdown(struct snd_pcm_substream *substream, struct snd
 	c->clocked = 0;
 	c->up_due = 0;
 	c->asp_due = 0;
-	if (c->powered && !c->failed && c->mute_ok && !c->stream_recovered &&
+	if (c->powered && c->mute_ok && !c->stream_recovered &&
 	    !__cs43131_read_reg(CS43131_INT_STATUS_1, &st) && !__cs43131_read_reg(CS43131_DEVID_AB, &st))
 		clean_closes++;
 	c->stream_recovered = 0;
-	if (c->failed && !c->failed_cycled) {
-		recovers++;
-		cs43131_tr("recover power");
-		drop = 2;
-	} else if (!c->port_on) {
-		drop = 1;
-	}
+	drop = !c->port_on;
 	mutex_unlock(&c->reg_mutex);
 	if (drop)
-		cs43131_drop(c, drop == 2, drop == 2 ? "failed" : "port");
+		cs43131_drop(c, 0, "port");
 	else
 		cs43131_idle_arm(c);
 	mutex_unlock(&cs43131_drop_mutex);
@@ -1357,7 +1347,7 @@ static int __cs43131_gain(struct cs43131_priv *c, unsigned int rate)
 		mutex_unlock(&c->reg_mutex);
 		msleep(CS43131_FS_GAP_MS - gap);
 		mutex_lock(&c->reg_mutex);
-		if (c->shut || c->failed)
+		if (c->shut)
 			return 1;
 		if (!c->powered || !c->amp_on)
 			return 2;
@@ -1399,12 +1389,35 @@ static int __cs43131_gain(struct cs43131_priv *c, unsigned int rate)
 	return 0;
 }
 
+static void cs43131_prep_read(struct cs43131_prep *p, struct cs43131_priv *c, unsigned int rate)
+{
+	p->shut = c->shut;
+	p->warm = cs43131_warm_trim();
+	p->valid = c->set_valid;
+	p->same = c->set_rate == rate && c->set_dsd == c->dsd_en;
+	p->amp_on = c->amp_on;
+	p->fs_ok = c->fs_set == fs_latched;
+	p->up_due = c->up_due;
+}
+
+static int __cs43131_power_ok(struct cs43131_priv *c)
+{
+	u8 st;
+	int ret = __cs43131_read_reg(CS43131_POWER, &st);
+
+	if (!ret && st != (c->amp_on ? CS43131_IFACE_UP : CS43131_IFACE_DOWN))
+		ret = -EIO;
+	return ret;
+}
+
 static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
 {
 	struct cs43131_priv *c = g_cs43131;
+	struct cs43131_prep p = { 0 };
+	const char *why = "devid";
 	unsigned int rate;
 	u8 st;
-	int ret, reload = 0;
+	int ret, load, reload = 0;
 
 	cancel_work_sync(&cs43131_up_work);
 	cancel_work_sync(&cs43131_paths_work);
@@ -1414,53 +1427,54 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	c->szc = READ_ONCE(pcm_szc) == 2 ? 2 : 1;
 	rate = params_rate(&c->params);
 	c->asp_due = 0;
-	if (c->shut)
+	p.shut = c->shut;
+	if (p.shut)
 		goto out;
 	if (c->open && !c->powered)
 		cs43131_chip_on(c);
-	if (c->failed)
-		goto out;
-	if (cs43131_warm_trim() && c->set_valid && c->set_rate == rate && c->set_dsd == c->dsd_en &&
-	    (c->amp_on ? c->fs_set == fs_latched : c->up_due)) {
-		if (__cs43131_read_reg(CS43131_POWER, &st) ||
-		    st != (c->amp_on ? CS43131_IFACE_UP : CS43131_IFACE_DOWN)) {
-			__cs43131_recover(c, "power", rate);
-			goto clear;
-		}
+	cs43131_prep_read(&p, c, rate);
+	load = cs43131_prep_pick(&p);
+	if (load == CS43131_LOAD_TRIM) {
+		why = "power";
+		ret = __cs43131_power_ok(c);
+		if (ret)
+			goto fail;
+		why = "write";
 		ret = __cs43131_mute_paths(1);
 		if (!ret && c->dre_dirty) {
 			ret = __cs43131_dre(dre_want);
 			c->dre_dirty = !!ret;
 		}
-		if (ret) {
-			__cs43131_recover(c, "write", rate);
-			goto clear;
-		}
+		if (ret)
+			goto fail;
 		c->dsd_live = c->dsd_en;
 		cs43131_tr("table trimmed");
 		goto clear;
 	}
-	if (__cs43131_devid()) {
-		__cs43131_recover(c, "devid", rate);
-		goto clear;
-	}
-	if (c->amp_on && c->fs_set != fs_latched) {
+	ret = __cs43131_devid();
+	if (ret)
+		goto fail;
+	if (load == CS43131_LOAD_GAIN) {
+		why = "gain";
 		ret = __cs43131_gain(c, rate);
-		if (ret == 1)
+		if (ret == 1) {
+			p.shut = c->shut;
 			goto out;
-		if (ret < 0) {
-			__cs43131_recover(c, "write", rate);
-			goto clear;
 		}
+		if (ret < 0)
+			goto fail;
 		if (!ret) {
 			reload = 1;
 			goto power;
 		}
+		cs43131_prep_read(&p, c, rate);
+		load = cs43131_prep_load(&p);
 	}
-	if (!c->amp_on) {
+	why = "write";
+	if (load == CS43131_LOAD_FRESH) {
 		ret = __cs43131_fresh(c, rate);
 		reload = 1;
-	} else if (!c->set_valid || c->set_rate != rate || c->set_dsd != c->dsd_en) {
+	} else if (load == CS43131_LOAD_NARROW) {
 		ret = __cs43131_narrow(c, rate);
 		reload = 1;
 	} else {
@@ -1471,25 +1485,33 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		c->dsd_live = c->dsd_en;
 		cs43131_tr("table skipped");
 	}
-	if (ret) {
-		__cs43131_recover(c, "write", rate);
-		goto clear;
-	}
+	if (ret)
+		goto fail;
 power:
-	if (__cs43131_read_reg(CS43131_POWER, &st) || st != (c->amp_on ? CS43131_IFACE_UP : CS43131_IFACE_DOWN)) {
-		__cs43131_recover(c, "power", rate);
-		goto clear;
-	}
+	why = "power";
+	ret = __cs43131_power_ok(c);
+	if (ret)
+		goto fail;
 	c->asp_due = reload;
+	goto clear;
+fail:
+	p.answers = !cs43131_nak(__cs43131_devid());
+	if (cs43131_prep_drop(&p, why, ret))
+		__cs43131_hp_down(c);
+	if (!p.valid)
+		__cs43131_forget(c);
 clear:
 	__cs43131_read_reg(CS43131_INT_STATUS_1, &st);
 	__cs43131_read_reg(CS43131_INT_STATUS_2, &st);
 	__cs43131_read_reg(CS43131_INT_STATUS_5, &st);
 out:
+	ret = cs43131_prep_ret(&p);
+	if (ret)
+		printk(KERN_ERR "[CS43131] prepare failed at %s: %d\n", p.why, ret);
 	cs43131_prep_end();
 	mutex_unlock(&c->reg_mutex);
 	mutex_unlock(&cs43131_drop_mutex);
-	return 0;
+	return ret;
 }
 
 static int cs43131_dai_set_sysclk(struct snd_soc_dai *dai, int clk_id, unsigned int freq, int dir)

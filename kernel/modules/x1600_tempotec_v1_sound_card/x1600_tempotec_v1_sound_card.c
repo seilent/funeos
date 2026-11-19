@@ -29,6 +29,7 @@ extern int cs43198_hp_bracket(int shutdown);
 extern void cs43198_rail_on(void);
 extern void cs43198_rail_off(void);
 extern void aic_slave_trigger(void (*start)(void *data), void (*stop)(void *data));
+extern void aic_slave_flush(void);
 
 #define GPIO_DAC_PWR_EN		11
 #define GPO_OUT_A		0x1c
@@ -176,10 +177,11 @@ static int codec_board_i2s_hw_params(struct snd_pcm_substream *substream, struct
 
 	mutex_lock(&out_lock);
 	cs43198_clk_stop();
-	if (hbc3000_set_samplerate(rate, dop ? HBC3000_RATE_DOP : HBC3000_RATE_PCM) < 0) {
+	ret = hbc3000_set_samplerate(rate, dop ? HBC3000_RATE_DOP : HBC3000_RATE_PCM);
+	if (ret < 0) {
 		mutex_unlock(&out_lock);
 		pr_err("%s: no clock for %d Hz\n", __func__, rate);
-		return -EINVAL;
+		return ret == -ENODEV ? ret : -EINVAL;
 	}
 	current_samplerate = rate;
 	cs43198_set_dsd_en(dop);
@@ -202,6 +204,7 @@ static int codec_board_i2s_hw_params(struct snd_pcm_substream *substream, struct
 
 static int codec_board_i2s_prepare(struct snd_pcm_substream *substream)
 {
+	aic_slave_flush();
 	mutex_lock(&out_lock);
 	if (!out_shutdown) {
 		hbc3000_start();

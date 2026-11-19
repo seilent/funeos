@@ -28,7 +28,7 @@ static void row(uint32_t period, uint32_t rate, uint32_t fb)
 
 static struct {
 	int level, cnt, acc, late_us, late_every, dead;
-	bool tdms, erpl, chan, cand1, cand3, full0, tfs_gated, force;
+	bool tdms, erpl, chan, cand1, cand3, full0, tfs_gated, force, v1, clk;
 	long long late_at;
 	u64 now;
 	u32 dtc;
@@ -68,7 +68,7 @@ static void m_tick(u64 dt)
 {
 	while (dt--) {
 		m.now++;
-		if (m.cnt && m.erpl && ++m.acc >= 5) {
+		if (m.cnt && m.erpl && (!m.v1 || m.clk) && ++m.acc >= 5) {
 			m.acc = 0;
 			if (m.level)
 				m.level--;
@@ -121,12 +121,14 @@ static void cb_enb(bool on)
 static void cb_slave_stop(void)
 {
 	m_log("slave");
+	m.clk = false;
 }
 
 static void cb_flush(void)
 {
 	m_log("flush");
-	if (m.dead) {
+	if (m.v1 && !m.clk) {
+	} else if (m.dead) {
 		if (m.dead > 0)
 			m.dead--;
 	} else if (!(m.cand3 && m.tdms)) {
@@ -676,9 +678,48 @@ static bool forced(int order)
 	return t_start(&aic_dr_order[order], false);
 }
 
+static bool v1_stop(const struct aic_dr_guards *g, bool clk, bool *noted, u64 *took)
+{
+	u64 t0;
+
+	m_reset();
+	m_play();
+	m.v1 = true;
+	m.clk = clk;
+	t_open(AIC_TR_STOP, g, false);
+	t0 = m.now;
+	aic_dr_stop(&cb, &run, false);
+	t_close();
+	*noted = m.notes & (1 << AIC_DR_STOP_FULL);
+	*took = m.now - t0;
+	return !m.level && m.reports == 1;
+}
+
+static bool v1_stop_order(const struct aic_dr_guards *g)
+{
+	const char *f = NULL, *sl;
+	bool noted;
+	u64 took;
+	bool drained = v1_stop(g, true, &noted, &took);
+
+	sl = strstr(m.log, "slave");
+	if (sl)
+		f = strstr(m.log, "flush");
+	return drained && !noted && f && f < sl;
+}
+
+static bool v1_stop_noclk(const struct aic_dr_guards *g)
+{
+	bool noted;
+	u64 took;
+	bool drained = v1_stop(g, false, &noted, &took);
+
+	return !drained && noted && took >= AIC_DRAIN_US && m.reports == 1;
+}
+
 static void drain_cases(void)
 {
-	struct aic_dr_guards mut[3];
+	struct aic_dr_guards mut[4];
 	u64 took;
 	int o;
 
@@ -695,6 +736,10 @@ static void drain_cases(void)
 	expect("order 1 fallback stop on a full FIFO ends empty",
 	       (m_reset(), m_state(64, false, false, false, 1), t_open(AIC_TR_START, &aic_dr_order[1], false),
 		aic_dr_stop(&cb, &run, true), !m.level), true);
+	expect("the V1 stop drains the FIFO before the slave stop, no line",
+	       v1_stop_order(&aic_dr_order[AIC_DR_SLAVE]), true);
+	expect("the V1 stop with the clock already stopped ends at the drain bound with one line",
+	       v1_stop_noclk(&aic_dr_order[AIC_DR_SLAVE]), true);
 	expect("today's invalid data stop with a late entry runs past 100 waits",
 	       (m_reset(), m_play(), m.late_us = 0, today_vendor_stop(100) > 100), true);
 	for (o = 1; o <= 2; o++) {
@@ -788,6 +833,10 @@ static void drain_cases(void)
 	memcpy(mut, aic_dr_order, sizeof(mut));
 	mut[1].flush_pass = false;
 	expect("no flush per pass: two dead flushes are recovered", dead_flushes(&mut[1]), false);
+	memcpy(mut, aic_dr_order, sizeof(mut));
+	mut[AIC_DR_SLAVE].tdms_first = false;
+	expect("clock first: the V1 slave stop before the drain leaves the FIFO full", v1_stop_order(&mut[AIC_DR_SLAVE]),
+	       false);
 	memcpy(mut, aic_dr_order, sizeof(mut));
 	mut[1].master = false;
 	expect("no master test: master 0 takes today's path", aic_dr_pick(mut, 0, 1) == &mut[0], false);

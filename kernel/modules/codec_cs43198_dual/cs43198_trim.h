@@ -57,6 +57,10 @@ enum {
 	CS43198_R_NEW,
 	CS43198_R_DIRTY,
 	CS43198_R_CLEAN,
+	CS43198_R_FALL,
+	CS43198_R_RET0,
+	CS43198_R_START,
+	CS43198_R_CLK,
 };
 
 static int cs43198_mut;
@@ -91,6 +95,10 @@ enum {
 static const unsigned char cs43198_trim_order[CS43198_STEPS] = {
 	CS43198_STEP_CLK, CS43198_STEP_DEFAULT, CS43198_STEP_POWER, CS43198_STEP_TAIL,
 	CS43198_STEP_PAGE, CS43198_STEP_DRE, CS43198_STEP_PATH, CS43198_STEP_SPEED,
+};
+
+static const char *const cs43198_step_names[CS43198_STEPS] = {
+	"clk", "default", "power", "tail", "page", "dre", "path", "rate",
 };
 
 enum {
@@ -235,13 +243,22 @@ static inline void cs43198_trim_done(struct cs43198_rec *r, const struct cs43198
 }
 
 static inline int cs43198_trim_load(struct cs43198_rec *r, const struct cs43198_trim_in *in, unsigned int sets,
-				    const unsigned char *order, int (*step)(int id, unsigned int rate))
+				    const unsigned char *order, int (*step)(int id, unsigned int rate), int *at,
+				    int *err)
 {
 	unsigned int i;
+	int e;
 
-	for (i = 0; i < CS43198_STEPS; i++)
-		if ((sets & (1u << order[i])) && step(order[i], in->rate) && CS43198_RULE(STEP))
+	for (i = 0; i < CS43198_STEPS; i++) {
+		if (!(sets & (1u << order[i])))
+			continue;
+		e = step(order[i], in->rate);
+		if (e && CS43198_RULE(STEP)) {
+			*at = order[i];
+			*err = e;
 			return CS43198_WHY_WRITE;
+		}
+	}
 	cs43198_trim_done(r, in);
 	return CS43198_WHY_TRIM;
 }
@@ -256,7 +273,8 @@ static inline int cs43198_trim_drop(struct cs43198_rec *r)
 
 static inline void cs43198_trim_start(struct cs43198_rec *r)
 {
-	r->valid = 0;
+	if (CS43198_RULE(START))
+		r->valid = 0;
 }
 
 static inline int cs43198_trim_write(struct cs43198_rec *r, int err)
@@ -297,6 +315,27 @@ static inline void cs43198_trim_fill(struct cs43198_rec *r, const struct cs43198
 	r->fs = in->fs;
 	r->dre = in->dre;
 	r->born = now;
+}
+
+static inline int cs43198_prep_full(int why)
+{
+	if (why == CS43198_WHY_TRIM)
+		return 0;
+	return why != CS43198_WHY_WRITE || !CS43198_RULE(FALL);
+}
+
+static inline int cs43198_clocks_ok(const struct cs43198_trim_in *in, int held, int change)
+{
+	return in->clocked || (!held && !change) || !CS43198_RULE(CLK);
+}
+
+static inline int cs43198_prep_end(struct cs43198_rec *r, const struct cs43198_trim_in *in, int why, int err, s64 now)
+{
+	if (why == CS43198_WHY_TRIM)
+		return 0;
+	if (cs43198_prep_full(why))
+		cs43198_trim_fill(r, in, err, now);
+	return CS43198_RULE(RET0) ? err : 0;
 }
 
 static inline int cs43198_trim_skip(const struct cs43198_rec *r, int on, int same, s64 now, s64 cap)

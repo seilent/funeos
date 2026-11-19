@@ -23,6 +23,7 @@ typedef uint64_t u64;
 #define AIC_SETTLE_MAX		1000
 #define AIC_DR_TFL(v)		(((v) >> 8) & 0x3f)
 #define AIC_DR_TFS		(1u << 3)
+#define AIC_DR_SLAVE		3
 
 #define AIC_TR_RECS		8
 #define AIC_TR_ENTS		128
@@ -40,11 +41,12 @@ struct aic_dr_guards {
 	bool erpl_stop;
 };
 
-static const struct aic_dr_guards aic_dr_order[3] = {
+static const struct aic_dr_guards aic_dr_order[4] = {
 	[1] = { .master = true, .tdms_first = true, .hold = true, .settle = true, .tfs_exit = true,
 		.flush_pass = true, .fallback = true },
 	[2] = { .master = true, .tdms_first = true, .hold = true, .settle = true, .tfs_exit = true,
 		.flush_pass = true, .fallback = true, .erpl_stop = true },
+	[AIC_DR_SLAVE] = { .tdms_first = true },
 };
 
 static inline const struct aic_dr_guards *aic_dr_pick(const struct aic_dr_guards *tab, int master, int order)

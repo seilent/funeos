@@ -271,6 +271,9 @@ for t in touch_test:-UCST_R1 touch_r1_test:-DCST_R1; do
     "$o/$n" > "$o/$n.txt" || { grep FAIL "$o/$n.txt"; echo "kernel: $n failed" >&2; exit 1; }
     echo "kernel: $(tail -n 1 "$o/$n.txt")"
 done
+gcc -O2 -Wall -Wextra -Werror -I"$k/boards/r1/modules/codec_cs43131" "$k/boards/r1/modules/codec_cs43131/prep_test.c" -o "$o/prep_test"
+"$o/prep_test" > "$o/prep_test.txt" || { grep FAIL "$o/prep_test.txt"; echo "kernel: prep_test failed" >&2; exit 1; }
+echo "kernel: $(tail -n 1 "$o/prep_test.txt")"
 if [[ $level == all ]]; then
     python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
@@ -356,6 +359,7 @@ mv "$o/xImage.new" "$o/xImage"
     echo "$(tail -n 1 "$o/gauge_test.txt" | sed 's/^gauge_test: /gauge_test /')"
     echo "$(tail -n 1 "$o/touch_test.txt" | sed 's/^touch_test: /touch_test /')"
     echo "$(tail -n 1 "$o/touch_r1_test.txt" | sed 's/^touch_r1_test: /touch_r1_test /')"
+    echo "$(tail -n 1 "$o/prep_test.txt" | sed 's/^prep_test: /prep_test /')"
     [[ $level != all ]] || sed -n 's/^check: //p' "$o/dtcheck.txt"
     for m in "$o"/modules/*.ko; do
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"

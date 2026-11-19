@@ -1335,16 +1335,24 @@ card_mount() {
         return 2
     fi
     read -r o 2>/dev/null < "$r/etc/funeos/vfat.opts"
+    if [ -z "$o" ]; then
+        say "card $1 not mounted, no vfat.opts"
+        return 1
+    fi
     if [ "${2:-}" = force ] && pending; then
         say "card $1 has a repair pending, mounted read only"
-        o=${o:+$o,}ro
+        o=$o,ro
     elif [ "${2:-}" = ro ]; then
-        o=${o:+$o,}ro
+        o=$o,ro
     fi
-    bounded "$r/bin/mount" -t vfat ${o:+-o "$o"} "$1" "$sd" && return 0
+    bounded "$r/bin/mount" -t vfat -o "$o" "$1" "$sd" && return 0
     o=
     read -r o 2>/dev/null < "$r/etc/funeos/card.opts"
-    [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat ${o:+-o "$o"} "$1" "$sd" && return 0
+    if [ -z "$o" ]; then
+        say "card $1 not mounted, no card.opts"
+        return 1
+    fi
+    [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat -o "$o" "$1" "$sd" && return 0
     say "card $1 not mounted"
     return 1
 }

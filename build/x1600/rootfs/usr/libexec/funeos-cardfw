@@ -1339,10 +1339,12 @@ cmd_stopped() {
     mkdir "$mnt" || { mnt=; say "no mount dir"; return 1; }
     o=
     read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
-    if ! "$r/bin/mount" -t vfat ${o:+-o "$o"} "$dev" "$mnt" 2> /dev/null; then
+    [ -n "$o" ] || { say "card does not mount, no vfat.opts"; return 1; }
+    if ! "$r/bin/mount" -t vfat -o "$o" "$dev" "$mnt" 2> /dev/null; then
         o=
         read -r o 2> /dev/null < "$r/etc/funeos/card.opts"
-        "$r/bin/mount" -t exfat ${o:+-o "$o"} "$dev" "$mnt" || { say "card does not mount"; return 1; }
+        [ -n "$o" ] || { say "card does not mount, no card.opts"; return 1; }
+        "$r/bin/mount" -t exfat -o "$o" "$dev" "$mnt" || { say "card does not mount"; return 1; }
     fi
     c=$mnt
     cmd_place "$b" K || return 1

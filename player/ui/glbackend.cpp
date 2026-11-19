@@ -1131,6 +1131,8 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
         MasterRec& m = master_[(size_t)key];
         if (!m.known || m.px != r.s.px || m.ver != o.version)
             master_fit(key, r, o.version);
+        m.l.ox = r.ox;
+        m.l.oy = r.oy;
         if (gpu_key_def(key).packed && !table_.bound(key))
             for (int j = 0; j + 1 < n; j++)
                 if (gpu_key_def(done[j]).packed && table_.bound(done[j])) {
@@ -1155,6 +1157,8 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
     MasterRec& m = master_[(size_t)key];
     if (!m.known || m.px != r.s.px || m.ver != version)
         master_fit(key, r, version);
+    m.l.ox = r.ox;
+    m.l.oy = r.oy;
     if (gpu_half(key))
         upload_half(key, m, budget);
     else

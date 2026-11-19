@@ -83,6 +83,7 @@ rbin=$r/usr/bin/funeos-rescue
 rmode=0
 resc=
 rwhy=
+dwhy=
 hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg=
 rums=0
 rlogo=0
@@ -1703,6 +1704,32 @@ jrun() {
     return $rc
 }
 
+data_up() {
+    local x m y o z= p
+    dwhy=
+    p=$(readlink -f "$r/data")
+    while read -r x m y o x; do
+        [ "$m" = "$p" ] && [ "$y" = ubifs ] && z=$o
+    done < "$r/proc/mounts"
+    case ,$z, in
+        *,rw,*) return 0 ;;
+        ,,) dwhy="not mounted" ;;
+        *) dwhy="read only" ;;
+    esac
+    return 1
+}
+
+data_stop() {
+    [ $fam = x1600 ] || return 0
+    data_up && return 0
+    tell "data partition $dwhy, funeos not started"
+    if rescue_ok; then
+        resc=data rwhy="data partition $dwhy"
+        return 1
+    fi
+    crash_dead "data partition $dwhy" "The data partition is $dwhy."
+}
+
 settle() {
     local rc=0
     jrun || rc=$?
@@ -2054,13 +2081,14 @@ rexit() {
         vwait
         lun_clear
         resc= rwhy= rums=0 rlogo=0
-        settle && data_dir
+        data_stop && settle && data_dir
         return 0
     fi
     if [ $killed = 0 ]; then
         case $status in
             0 | 10)
                 lun_clear
+                [ "$e" != data ] || data_stop || return 0
                 jrun || rc=$?
                 if [ $rc = 1 ]; then
                     say "rescue exit $status, data dir not settled"
@@ -2265,7 +2293,7 @@ launch() {
     lock_take || exit 0
     wd_open
     rkey $b1
-    settle && mkdir -p "$d"
+    data_stop && settle && mkdir -p "$d"
     dm=go-w
     if [ $fam != ap80 ]; then
         dm=go-w,o-rwx

@@ -205,6 +205,7 @@ public:
     bool lifted() const { return lifted_; }
     int focus() const { return focus_; }
     bool step(int delta, int64_t now);
+    bool pad(PadKey k, int64_t now);
     static constexpr int kDecos = 3;
     Rect render(Canvas& c, Fonts& f, int64_t now, bool boxed = false);
     Thumb track_thumb(int64_t now);

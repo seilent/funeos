@@ -926,23 +926,22 @@ bool ArtistPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
 
 bool ArtistPage::pad(PadKey k, int64_t now)
 {
-    now_ = now;
     if (k != PadKey::Up && k != PadKey::Down && k != PadKey::Left && k != PadKey::Right)
         return false;
     if (motion_.active(now))
         return true;
     ListView& p = pane();
-    if (on_rings_ && (k == PadKey::Left || k == PadKey::Right)) {
-        ring_ = std::clamp(ring_ + (k == PadKey::Right ? 1 : -1), 0, 2);
+    if (rings_.on && (k == PadKey::Left || k == PadKey::Right)) {
+        rings_.ring = std::clamp(rings_.ring + (k == PadKey::Right ? 1 : -1), 0, rings_.count - 1);
         dirty_ = true;
-    } else if (on_rings_ && k == PadKey::Down && p.model()->count() > 0) {
-        on_rings_ = false;
+    } else if (rings_.on && k == PadKey::Down && p.model()->count() > 0) {
+        rings_.on = false;
         p.ensure_visible(now);
         dirty_ = true;
-    } else if (!on_rings_ && k == PadKey::Up && p.focus_row() == 0) {
-        on_rings_ = true;
+    } else if (!rings_.on && k == PadKey::Up && p.focus_row() == 0) {
+        rings_.on = true;
         dirty_ = true;
-    } else if (!on_rings_ && (k == PadKey::Up || k == PadKey::Down)) {
+    } else if (!rings_.on && (k == PadKey::Up || k == PadKey::Down)) {
         p.move_row(k == PadKey::Down ? 1 : -1, now);
     }
     return true;

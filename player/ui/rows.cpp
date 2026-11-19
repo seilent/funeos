@@ -718,7 +718,7 @@ Rect divider_tile(Fonts& f, const Row& r, int top, int* w64)
 }
 
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused,
-                   PressGlow* glow, int64_t now, bool focus_shown)
+                   PressGlow* glow, int64_t now, bool focus_shown, int left)
 {
     bool ok = true;
     int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);

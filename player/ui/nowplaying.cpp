@@ -2476,7 +2476,7 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
             return Act::Queue;
         if (ring_ == 2 && !variant_)
             return Act::Favorite;
-        toggle_ring(ring_, now);
+        toggle_ring(ring_);
         return Act::None;
     default:
         return Act::None;

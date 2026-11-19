@@ -8894,6 +8894,30 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         fprintf(stderr, "funeos: frames dir %s not made\n", frames.c_str());
         return 1;
     }
+    bool gone = false;
+#ifdef FD_BOARD_PB
+    auto host_flat = [](Surface src, Surface dst, fx k) {
+        for (int y = 0; y < src.h; y++)
+            for (int x = 0; x < src.w; x++) {
+                uint32_t v = layer_px(src.at(x, y) & 0xFFFFFF, k), a = v >> 24;
+                auto mix = [&](int sh) { return (((v >> sh) & 0xFF) + (255 - a) * 0x80 / 255) << sh; };
+                dst.at(x, y) = mix(16) | mix(8) | mix(0);
+            }
+    };
+#endif
+    auto frame_png = [&](const std::string& file) {
+#ifdef FD_BOARD_PB
+        if (kind == "mini") {
+            Buffer copy;
+            if (gone)
+                Canvas(copy.surface()).fill(kScreen, 0x808080);
+            else
+                host_flat(p.screen(), copy.surface(), app.layer_k());
+            return write_png(file, copy.surface());
+        }
+#endif
+        return write_png(file, p.screen());
+    };
     auto moving = [&app] {
         Over o = app.overlay();
         return app.overlay_moving() &&

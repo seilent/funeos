@@ -150,17 +150,22 @@ const uint16_t kGroups[] = {MBEDTLS_SSL_IANA_TLS_GROUP_X25519, MBEDTLS_SSL_IANA_
 
 }
 
-bool tls_global(std::string& err)
+bool tls_global(std::string& err, bool* entropy)
 {
-    static std::once_flag once;
-    static psa_status_t st = PSA_ERROR_GENERIC_ERROR;
-    std::call_once(once, [] {
-        mbedtls_platform_set_time(net_time);
-        st = psa_crypto_init();
-    });
-    if (st != PSA_SUCCESS)
+    static std::mutex mu;
+    static bool up = false;
+    std::lock_guard<std::mutex> l(mu);
+    if (up)
+        return true;
+    mbedtls_platform_set_time(net_time);
+    psa_status_t st = psa_crypto_init();
+    up = st == PSA_SUCCESS;
+    if (!up) {
         err = "psa_crypto_init " + std::to_string((int)st);
-    return st == PSA_SUCCESS;
+        if (entropy)
+            *entropy = st == PSA_ERROR_INSUFFICIENT_ENTROPY;
+    }
+    return up;
 }
 
 void tls_set_clock(NetClock* c) { g_clock = c; }
@@ -334,12 +339,19 @@ void TlsContext::forget_sessions()
     p_->drop();
 }
 
-bool TlsContext::open(const std::string& ca_der, const std::string& ca_idx, NetClock* clock, std::string& err)
+bool TlsContext::open(const std::string& ca_der, const std::string& ca_idx, NetClock* clock, std::string& err,
+                      bool* entropy)
 {
-    if (!tls_global(err) || !p_->ca.open(ca_der, ca_idx, err))
+    if (entropy)
+        *entropy = false;
+    if (!tls_global(err, entropy) || !p_->ca.open(ca_der, ca_idx, err))
         return false;
     p_->clock = clock;
+    mbedtls_ctr_drbg_free(&p_->drbg);
+    mbedtls_ctr_drbg_init(&p_->drbg);
     int r = mbedtls_ctr_drbg_seed(&p_->drbg, mbedtls_entropy_func, &p_->ent, (const unsigned char*)"funeos-net", 10);
+    if (r == MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED && entropy)
+        *entropy = true;
     if (!r)
         r = mbedtls_ssl_config_defaults(&p_->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                         MBEDTLS_SSL_PRESET_DEFAULT);

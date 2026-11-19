@@ -199,10 +199,15 @@ void NetService::line(const char* fmt, ...)
 bool NetService::start(std::string& err)
 {
     tls_.reset(new TlsContext());
-    if (!tls_->open(o_.ca_der, o_.ca_idx, clock_, err)) {
+    bool entropy = false;
+    tls_up_ = tls_->open(o_.ca_der, o_.ca_idx, clock_, err, &entropy);
+    if (!tls_up_ && !entropy) {
         down_ = true;
         return false;
     }
+    if (!tls_up_)
+        line("tls waits for the kernel entropy pool: %s", err.c_str());
+    err.clear();
     tls_set_clock(clock_);
     ep_ = epoll_create1(EPOLL_CLOEXEC);
     wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -467,6 +472,7 @@ void NetService::loop()
             if (quit_)
                 break;
         }
+        seed(mono_ms());
         schedule();
         for (Req* r : slots_)
             if (r && r->st == Req::St::Parked && r->sink && r->sink->room() > 0) {
@@ -646,7 +652,7 @@ NetService::Req* NetService::pick(int slot)
     auto best = [&](auto pred) -> Req* {
         Req* b = nullptr;
         for (Req* r : queue_)
-            if (pred(r) && (!b || r->r.prio < b->r.prio))
+            if (pred(r) && (tls_up_ || !(r->raw ? r->rc.tls : true)) && (!b || r->r.prio < b->r.prio))
                 b = r;
         return b;
     };
@@ -672,6 +678,31 @@ NetService::Req* NetService::pick(int slot)
         break;
     }
     return r;
+}
+
+bool NetService::tls_waits() const
+{
+    return !tls_up_ && std::any_of(queue_.begin(), queue_.end(), [](Req* q) { return q->raw ? q->rc.tls : true; });
+}
+
+void NetService::seed(int64_t now)
+{
+    if (!tls_waits() || now < seed_at_)
+        return;
+    std::string err;
+    bool entropy = false;
+    tls_up_ = tls_->open(o_.ca_der, o_.ca_idx, clock_, err, &entropy);
+    if (tls_up_) {
+        line("tls seeded");
+        return;
+    }
+    if (entropy) {
+        seed_at_ = now + kNetSeedWaitMs;
+        return;
+    }
+    fprintf(stderr, "funeos: net tls not started: %s\n", err.c_str());
+    down_ = true;
+    fail_all(NetResult::TlsError, "tls " + err);
 }
 
 void NetService::schedule()
@@ -1766,6 +1797,8 @@ int64_t NetService::next_deadline() const
         at_most(l.second->until);
     at_most(sntp_until_);
     at_most(sntp_retry_at_);
+    if (tls_waits())
+        at_most(std::max<int64_t>(seed_at_, 0));
     return at;
 }
 

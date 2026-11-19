@@ -12,7 +12,7 @@ struct TlsHeap {
     size_t now = 0, peak = 0;
 };
 
-bool tls_global(std::string& err);
+bool tls_global(std::string& err, bool* entropy = nullptr);
 void tls_set_clock(NetClock* c);
 TlsHeap tls_heap();
 void tls_heap_mark();
@@ -43,7 +43,8 @@ public:
     ~TlsContext();
     TlsContext(const TlsContext&) = delete;
     TlsContext& operator=(const TlsContext&) = delete;
-    bool open(const std::string& ca_der, const std::string& ca_idx, NetClock* clock, std::string& err);
+    bool open(const std::string& ca_der, const std::string& ca_idx, NetClock* clock, std::string& err,
+              bool* entropy = nullptr);
     void forget_sessions();
     NetClock* clock() const;
     size_t roots() const;

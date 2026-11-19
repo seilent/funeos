@@ -1,8 +1,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
-#include <fcntl.h>
 #include <stddef.h>
-#include <stdio.h>
 #include <sys/random.h>
 #include <time.h>
 #include <unistd.h>
@@ -11,36 +9,33 @@
 #include "mbedtls/platform_time.h"
 #include "entropy_poll.h"
 
+#if FD_NET_TEST
+static int held;
+
+void funeos_entropy_hold(int on) { __atomic_store_n(&held, on, __ATOMIC_RELAXED); }
+#endif
+
+static ssize_t take(unsigned char* out, size_t len)
+{
+#if FD_NET_TEST
+    if (__atomic_load_n(&held, __ATOMIC_RELAXED)) {
+        errno = EAGAIN;
+        return -1;
+    }
+#endif
+    return getrandom(out, len, GRND_NONBLOCK);
+}
+
 int mbedtls_hardware_poll(void* data, unsigned char* out, size_t len, size_t* olen)
 {
     (void)data;
     size_t n = 0;
     while (n < len) {
-        ssize_t r = getrandom(out + n, len - n, GRND_NONBLOCK);
+        ssize_t r = take(out + n, len - n);
         if (r > 0)
             n += (size_t)r;
-        else if (r < 0 && errno == EINTR)
-            continue;
-        else
+        else if (!(r < 0 && errno == EINTR))
             break;
-    }
-    if (n < len) {
-        static int logged;
-        if (errno == EAGAIN && !__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED))
-            printf("funeos: net entropy from /dev/urandom before crng init\n");
-        int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-        if (fd < 0) {
-            *olen = 0;
-            return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
-        }
-        while (n < len) {
-            ssize_t r = read(fd, out + n, len - n);
-            if (r > 0)
-                n += (size_t)r;
-            else if (!(r < 0 && errno == EINTR))
-                break;
-        }
-        close(fd);
     }
     *olen = n;
     return n == len ? 0 : MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;

@@ -27,6 +27,7 @@ const char* net_result_name(NetResult r);
 constexpr int kPrioRefresh = 0, kPrioManifest = 1, kPrioCatalog = 2, kPrioReport = 3;
 constexpr int kStreamCurrent = 0, kStreamNext = 1;
 constexpr int kNetSlots = 4;
+constexpr int kNetSeedWaitMs = 20;
 constexpr uint32_t kNetHoldSvc = 1;
 constexpr uint32_t kNetHoldPage = 2;
 constexpr uint32_t kNetHoldScrob = 4;
@@ -166,6 +167,8 @@ private:
     void restart(Req* r);
     void finish(Req* r, NetResult res, const std::string& why = "");
     void fail_all(NetResult res, const std::string& why);
+    void seed(int64_t now);
+    bool tls_waits() const;
     void arm(int fd, uint64_t tag, uint32_t ev, uint32_t& have);
     void timers(int64_t now);
     int64_t next_deadline() const;
@@ -181,6 +184,8 @@ private:
     std::unique_ptr<NetClock> own_clock_;
     NetClock* clock_;
     std::unique_ptr<TlsContext> tls_;
+    bool tls_up_ = false;
+    int64_t seed_at_ = -1;
     std::atomic<bool> down_{false};
     std::thread th_;
     mutable std::mutex mu_, smu_;

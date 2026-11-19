@@ -1,0 +1,43 @@
+v1 module_driver/soc_aic.ko
+v1 module_driver/soc_aic.sh
+v1 module_driver/sa_sound_hbc3000.ko
+v1 module_driver/sa_sound_hbc3000.sh
+v1 lib/firmware/hbc3000.fw dev 39b2664980a1cf0459ed3cce8c825db7
+v1 module_driver/codec_cs43198_dual.ko
+v1 module_driver/codec_cs43198_dual.sh
+v1 module_driver/x1600_tempotec_v1_sound_card.ko
+v1 module_driver/x1600_tempotec_v1_sound_card.sh
+v1 module_driver/sa_sound_switch.ko
+v1 module_driver/sa_sound_switch.sh
+v1 module_driver/sa_earpods_adc.ko
+v1 module_driver/sa_earpods_adc.sh
+v1 usr/bin/amixer
+v1 usr/share/alsa/
+v1 usr/libexec/funeos-bt/bluealsad
+v1 usr/bin/funeos
+r1 module_driver/soc_aic.ko
+r1 module_driver/soc_aic.sh
+r1 module_driver/codec_cs43131.ko
+r1 module_driver/codec_cs43131.sh
+r1 module_driver/x1600_hiby_r1_sound_card.ko
+r1 module_driver/x1600_hiby_r1_sound_card.sh
+r1 module_driver/sa_sound_switch.ko
+r1 module_driver/sa_sound_switch.sh
+r1 module_driver/sa_earpods_adc.ko
+r1 module_driver/sa_earpods_adc.sh
+r1 usr/bin/amixer
+r1 usr/share/alsa/
+r1 usr/libexec/funeos-bt/bluealsad
+r1 usr/bin/funeos
+source v1 module_driver/soc_aic.ko
+source v1 module_driver/sa_sound_hbc3000.ko
+source v1 module_driver/codec_cs43198_dual.ko
+source v1 module_driver/x1600_tempotec_v1_sound_card.ko
+source v1 module_driver/sa_sound_switch.ko
+source v1 module_driver/sa_earpods_adc.ko
+source r1 module_driver/soc_aic.ko
+source r1 module_driver/codec_cs43131.ko
+source r1 module_driver/x1600_hiby_r1_sound_card.ko
+source r1 module_driver/sa_sound_switch.ko
+source r1 module_driver/sa_earpods_adc.ko
+pin usr/share/alsa/ alsa-lib-1.2.16.1.tar.bz2 alsa-lib-1.2.16.1/src/conf/

@@ -1,0 +1,11 @@
+hardware fact	v1:module_driver/sa_sound_hbc3000.ko	.rodata+0xcc-0x6ac	module_driver/sa_sound_hbc3000.ko	the GPO pin, S/PDIF and DSD and I2S clock tables, hbc3000_rates.h
+hardware fact	v1:module_driver/codec_cs43198_dual.ko	.data+0x3fc-0x64c	module_driver/codec_cs43198_dual.ko	the CS43198 register default, mono disable and mono enable tables
+interface names	v1:module_driver/codec_cs43198_dual.ko	.rodata+0x20c-0x2d0	module_driver/codec_cs43198_dual.ko	the module parameter names
+interface names	v1:module_driver/codec_cs43198_dual.ko	.rodata.str1.4+0x3c8-0x478	module_driver/codec_cs43198_dual.ko	the I2C id, sysfs attribute, mixer control, DAI and stream names
+interface names	v1:module_driver/x1600_tempotec_v1_sound_card.ko	.rodata.str1.4+0xf0-0x1b0	module_driver/x1600_tempotec_v1_sound_card.ko	the card, device, driver, mixer control and DAI link names
+interface names	v1:module_driver/sa_earpods_adc.ko	.rodata+0x70-0x188	module_driver/sa_earpods_adc.ko	the module parameter names
+interface names	v1:module_driver/sa_sound_switch.ko	.rodata+0x70-0x300	module_driver/sa_sound_switch.ko	the module parameter names
+interface names	r1:module_driver/codec_cs43131.ko	.rodata+0x1dc-0x2a0	module_driver/codec_cs43131.ko	the module parameter names
+interface names	r1:module_driver/codec_cs43131.ko	.rodata.str1.4+0x3c8-0x470	module_driver/codec_cs43131.ko	the I2C id, sysfs attribute, mixer control, DAI and stream names
+interface names	r1:module_driver/sa_earpods_adc.ko	.rodata+0x70-0x188	module_driver/sa_earpods_adc.ko	the module parameter names
+interface names	r1:module_driver/sa_sound_switch.ko	.rodata+0x70-0x300	module_driver/sa_sound_switch.ko	the module parameter names

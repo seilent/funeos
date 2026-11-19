@@ -1,3 +1,4 @@
+etc/alsa/conf.d/20-bluealsa.conf
 etc/init.d/S30dbus
 etc/init.d/S40network
 etc/init.d/S43wifi_bcm_init_config
@@ -86,10 +87,17 @@ usr/bin/sys_server
 usr/bin/thttpd
 usr/bin/udp_server
 usr/bin/xmlwf
+usr/data/asound.conf
 usr/lib/alsa-lib/libasound_module_ctl_bluealsa.so
 usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so
 usr/lib/bluez
 usr/lib/libaac.so
+usr/lib/libasound.so
+usr/lib/libasound.so.2
+usr/lib/libasound.so.2.0.0
+usr/lib/libatopology.so
+usr/lib/libatopology.so.2
+usr/lib/libatopology.so.2.0.0
 usr/lib/libbluetooth.so
 usr/lib/libbluetooth.so.3
 usr/lib/libbluetooth.so.3.19.2
@@ -229,5 +237,8 @@ usr/resource/litegui
 usr/resource/str
 usr/resource/tzlookup.xml
 usr/resource/unicode
+usr/sbin/alsactl
+usr/share/alsa/init
+usr/share/alsa/speaker-test
 usr/share/web
 usr/share/zoneinfo

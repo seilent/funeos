@@ -38,7 +38,7 @@ read -r kind stock_md5 unpack <<< "$(conf base)"
 read -r fs comp block fsmax <<< "$(conf fs)"
 read -r -a tools <<< "$(conf tools)"
 if [[ $kind == stock ]]; then
-    need ximax chunk delete mtdtools nvram exec pack rootroom
+    need ximax chunk delete alsa mtdtools nvram exec pack rootroom
     [[ -n $stock_md5 && ($unpack == scratch || $unpack == kept) ]] || die "$recipe base is not stock MD5 scratch|kept"
     [[ $fs == squashfs && $(conf pack) == ota ]] || die "$recipe is not a squashfs ota recipe"
     mtd2=$fsmax
@@ -222,7 +222,7 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
-    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb ver fl face lic p
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb ver fl face lic p rows k
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
         "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
@@ -231,7 +231,8 @@ player_files() {
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     release_keys "$o"
-    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] || die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
+    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf ]] ||
+        die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
     FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run player/mtp/build.sh $arch"
     id=$(mtp_id)
@@ -282,6 +283,15 @@ player_files() {
     "$repo/build/lib/vfatopts.sh" "$b" group > "$g/etc/funeos/card.opts"
     install -m 664 "$u/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
+    install -D -m 775 -t "$g/usr/bin" "$bt/bin/amixer"
+    rows=$(python3 "$repo/build/lib/alsalist.py" "$u/rootfs/usr/share/alsa" "$bt/alsa") || die "build/lib/alsalist.py failed"
+    [[ $(grep -v '^delete ' <<< "$rows") == "$(cat "$repo/$(conf alsa)")" ]] ||
+        die "$(conf alsa) is not what build/lib/alsalist.py lists for the stock and the bt out usr/share/alsa"
+    [[ $(sed -n 's/^delete //p' <<< "$rows") == "$(grep '^usr/share/alsa/' "$repo/$(conf delete)")" ]] ||
+        die "$(conf delete) does not delete the usr/share/alsa paths build/lib/alsalist.py lists"
+    while read -r k p; do
+        install -D -m 664 "$bt/alsa/${p#usr/share/alsa/}" "$g/$p"
+    done < "$repo/$(conf alsa)"
     "$repo/build/lib/svcpack.sh" pack "$b" "$o" "$g"
     install -D -m 775 -t "$g/usr/bin" "$mtp/$arch/umtprd"
     mtd=$("$repo/build/pkg/mtd-utils.sh" | tail -n 1) || die "build/pkg/mtd-utils.sh failed"
@@ -469,7 +479,7 @@ font_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id faces f mo inits bs
+    local bad s92 p type mode from base want have got id faces f mo inits bs reports
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -569,7 +579,7 @@ EOF
     mapfile -t inits < <(awk -v r="$t/rn" '$2 == "f" && $1 ~ /^\.\/etc\/init\.d\/(S[^\/]*|rcS|rcK)$/ {print r substr($1, 2)}' "$dir/$b.overlay")
     init_exit "$t/rn" "${inits[@]}"
     echo "fw-$b: the ${#inits[@]} init scripts of the overlay end in exit 0"
-    python3 "$repo/build/lib/rootset.py" "$u/rootfs" "$t" "$b" "$dir/$b.deleted" "$dir/$b.overlay"
+    python3 "$repo/build/lib/rootset.py" "$u/rootfs" "$t" "$b" "$dir/$b.deleted" "$dir/$b.overlay" --image "$t/rn"
     "$repo/build/lib/svcpack.sh" verify "$b" "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b" "$t/rn"
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == 0 ]] || ! sudo -n test -e "$t/rn/usr/bin/funeos-con" ||
         die "release image (seq $(sudo -n cat "$t/rn/etc/funeos/seq")) packs usr/bin/funeos-con"
@@ -669,6 +679,12 @@ EOF
     echo "fw-$b: funeos.id names the rootfs: $(tr '\n' ' ' < "$t/iso/funeos.id")"
     hook_kernel verify
     hook_verify_extra
+    reports=()
+    for f in "$kernel/report.txt" "$kernel/r1/report.txt"; do
+        [[ ! -f $f ]] || reports+=("$f")
+    done
+    sudo -n env FUNEOS_CACHE="${FUNEOS_CACHE:-$HOME/.cache/funeos}" python3 "$repo/build/lib/audiopath.py" "$b" "$t/rn" \
+        "$dir/$b.overlay" "$u/rootfs" "${reports[@]}" || die "the audio path holds stock bytes"
     echo "fw-$b: verify ok $out md5 $(md5sum < "$out" | cut -c1-32)"
 }
 

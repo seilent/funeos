@@ -3,7 +3,7 @@
 funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The `player` image and its
 binaries contain the components below, taken from the link maps of `funeos`, `funeos-fbmsg`, `funeos-fatck`,
 `funeos-syncfs`, `funeos-fwsig`, `funeos-abrefill`, `funeos-wdt`, `funeos-drmprobe`, `funeos-gl`, `bluetoothd`,
-`bluealsad` and `umtprd`. Each release attaches the source asset named in the tables; `player/build.sh`,
+`bluealsad`, `amixer` and `umtprd`. Each release attaches the source asset named in the tables; `player/build.sh`,
 `player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`, `build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`,
 `build/pkg/e2fsprogs.sh`, `build/pkg/wpa_supplicant.sh`, `build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`,
 `kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and check them by sha256. The image carries the
@@ -110,7 +110,16 @@ Selawik faces (Fonts) come beside the binary in `fonts/` with `OFL.txt`.
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 `player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
-assets of `bluetoothd` and `bluealsad` and prints their sha256.
+assets of `bluetoothd`, `bluealsad` and `amixer` and prints their sha256.
+
+## amixer (`/usr/bin/amixer`, TempoTec V1 and HiBy R1)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| alsa-utils (`amixer` only) | 1.2.16 | GPL-2.0-or-later | https://www.alsa-project.org/ | `alsa-utils-1.2.16.tar.bz2` (built by `player/bt/build.sh`) |
+| alsa-lib, static | 1.2.16.1 | LGPL-2.1-or-later | https://www.alsa-project.org/ | `alsa-lib-1.2.16.1.tar.bz2` (built by `player/bt/build.sh`) |
+| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 ## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1 and Sony NW-A105)
 
@@ -194,6 +203,7 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | `/etc/funeos-bt/system.d/bluetooth.conf` | BlueZ 5.87 `src/bluetooth.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/main.conf.in` | BlueZ 5.87 `src/main.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/system.d/org.bluealsa.conf` | bluez-alsa 5.0.0 `src/bluealsa.conf.in` | MIT |
+| `/usr/share/alsa/` (TempoTec V1 and HiBy R1) | alsa-lib 1.2.16.1 `src/conf/`, as its `make install` writes it | LGPL-2.1-or-later |
 | `/etc/mke2fs.conf` (Sony NW-A105) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, its `[defaults]` and the `ext4` type only, without `orphan_file` | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1 and Sony NW-A105)
@@ -293,6 +303,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `tinyalsa.txt` | tinyalsa `NOTICE` |
 | `bluez.txt`, `bluez-lgpl.txt` | BlueZ `COPYING` (GPL-2.0), `COPYING.LIB` (LGPL-2.1) |
 | `bluez-alsa.txt` | bluez-alsa `LICENSE` |
+| `alsa-lib.txt`, `alsa-utils.txt` | alsa-lib `COPYING` (LGPL-2.1), alsa-utils `COPYING` (GPL-2.0, V1 and R1) |
 | `dbus.txt` | dbus `COPYING` (AFL-2.1 and GPL-2.0) |
 | `glib.txt` | GLib `COPYING` (LGPL-2.1) |
 | `pcre2.txt` | PCRE2 `LICENCE.md` |

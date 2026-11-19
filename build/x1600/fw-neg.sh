@@ -233,6 +233,238 @@ light() {
     run "$b funeCON player tag" "fw-$b: FUNEOS_CON=1 player carries no FD_CON tag" "${args[@]}"
 }
 
+holds() {
+    local what=$1 want=$2 out rc=0
+    shift 2
+    out=$(env "$@" < /dev/null 2>&1) || rc=$?
+    if ((rc == 0)) && [[ $out == *"$want"* ]]; then
+        echo "PASS $side $what: $(grep -F -m 1 -- "$want" <<< "$out")"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $side $what (rc $rc), want: $want"
+        tail -3 <<< "$out"
+        fail=$((fail + 1))
+    fi
+}
+
+synth() {
+    python3 - "$@" <<'EOF'
+import os
+import struct
+import sys
+
+kind, out = sys.argv[1:3]
+interp = sys.argv[3:] == ["interp"]
+plant = open(sys.argv[3], "rb").read() if len(sys.argv) > 3 and not interp else b""
+head = "<16sHHIIIIIHHHHHH"
+ident = b"\x7fELF\x01\x01\x01" + bytes(9)
+if kind == "ko":
+    parts = [os.urandom(256), os.urandom(256) + plant, os.urandom(256), b"\0.text\0.rodata\0.data\0.shstrtab\0"]
+    body, sh = b"", struct.pack("<10I", *[0] * 10)
+    for p, name, typ, flags in zip(parts, (1, 7, 15, 21), (1, 1, 1, 3), (6, 2, 3, 0)):
+        sh += struct.pack("<10I", name, typ, flags, 0, 52 + len(body), len(p), 0, 0, 1, 0)
+        body += p
+    open(out, "wb").write(struct.pack(head, ident, 1, 8, 1, 0, 0, 52 + len(body), 0, 52, 0, 0, 40, 5, 4) + body + sh)
+else:
+    path = b"/lib/ld-musl-mipsel.so.1\0" if interp else b""
+    n = 2 if interp else 1
+    start = 52 + 32 * n
+    body = path + os.urandom(4096) + plant
+    size = start + len(body)
+    ph = struct.pack("<8I", 1, 0, 0x400000, 0x400000, size, size, 5, 0x1000)
+    if interp:
+        ph += struct.pack("<8I", 3, start, 0x400000 + start, 0x400000 + start, len(path), len(path), 4, 1)
+    open(out, "wb").write(struct.pack(head, ident, 2, 8, 1, 0x400000 + start, 52, 0, 0, 52, 32, n, 40, 0, 0) + ph + body)
+EOF
+}
+
+slice() {
+    python3 - "$@" <<'EOF'
+import struct
+import sys
+
+path, name, start, end, out = sys.argv[1:6]
+d = open(path, "rb").read()
+shoff, = struct.unpack_from("<I", d, 0x20)
+size, num, strndx = struct.unpack_from("<HHH", d, 0x2e)
+sh = [struct.unpack_from("<10I", d, shoff + i * size) for i in range(num)]
+names = sh[strndx][4]
+for s in sh:
+    if d[names + s[0]:d.index(b"\0", names + s[0])] == name.encode():
+        open(out, "wb").write(d[s[4] + int(start, 16):s[4] + int(end, 16)])
+        sys.exit(0)
+sys.exit(f"slice: no {name} in {path}")
+EOF
+}
+
+apimage() {
+    local b=$1 c=$2 s=$3 ko=${4:-} plant=${5:-} x p y z f
+    rm -rf "${c:?}"
+    mkdir -p "$c/rn/etc/funeos"
+    echo 0 > "$c/rn/etc/funeos/seq"
+    : > "$c/report.txt"
+    while read -r x p y z; do
+        [[ $x == "$b" ]] || continue
+        f=$c/rn/${p%/}
+        mkdir -p "$(dirname "$f")"
+        case $p in
+            */) cp -a "$bt/alsa" "$f" ;;
+            lib/firmware/hbc3000.fw) python3 "$tree/kernel/hbc3000fw.py" "$s/module_driver/sa_sound_hbc3000.ko" "$f" > /dev/null ;;
+            *.ko)
+                if [[ ${p##*/} == "$ko" ]]; then synth ko "$f" "$plant"; else synth ko "$f"; fi &&
+                    echo "module ${p##*/} $(md5sum < "$f" | cut -c1-32)" >> "$c/report.txt"
+                ;;
+            *.sh) echo "insmod /${p%.sh}.ko fwneg=$RANDOM$RANDOM" > "$f" ;;
+            *) synth exe "$f" ;;
+        esac || return 1
+    done < "$tree/build/lib/audio-path.txt"
+    (cd "$c/rn" && find . -type f | LC_ALL=C sort | sed 's/$/ f 664 build/') > "$c/overlay"
+}
+
+audiopath() {
+    local b=$1 c=$k/ap-$b s d t m tab want
+    if [[ $b == v1 ]]; then
+        s=${FUNEOS_V1_STOCK_DIR:-$tree/work/tempotec-v1}/rootfs
+        tab=(sa_sound_hbc3000.ko .rodata 17c 204 "128 bytes as v1:module_driver/sa_sound_hbc3000.ko .rodata+0x180 (dsd_i2s_table_ak4493+0x4)" "hardware fact")
+    else
+        s=${FUNEOS_R1_UNPACK:-$tree/work/hiby-r1}/rootfs
+        tab=(codec_cs43131.ko .rodata 1dc 2a0 "128 bytes as r1:module_driver/codec_cs43131.ko .rodata+0x200 (__param_str_cs43131_po_sel_gpio+0xc)" "interface names")
+    fi
+    if [[ ! -f $s/module_driver/soc_aic.ko || ! -f $bt/alsa/alsa.conf ]]; then
+        echo "FAIL $side $b audio path cases: no stock rootfs in $s or no $bt/alsa, run player/bt/build.sh"
+        fail=$((fail + 1))
+        return
+    fi
+    slice "$s/module_driver/${tab[0]}" "${tab[1]}" "${tab[2]}" "${tab[3]}" "$k/ap-$b.table" &&
+        apimage "$b" "$c" "$s" "${tab[0]}" "$k/ap-$b.table" || missing "$c not made"
+    copy() { d=$k/ap-$b-$1; rm -rf "${d:?}"; cp -a "$c" "$d"; }
+    holds "$b audio path: a clean image, dpl.conf by its pin" \
+        "usr/share/alsa/pcm/dpl.conf: the bytes of v1,r1,r3proii:usr/share/alsa/pcm/dpl.conf, upstream alsa-lib-1.2.16.1.tar.bz2 alsa-lib-1.2.16.1/src/conf/pcm/dpl.conf (pin f740db7f)" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$c/rn" "$c/overlay" "$s" "$c/report.txt"
+    holds "$b audio path: a clean image, the ${tab[0]} table window by its row" "2 windows allowed (${tab[5]} 2)" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$c/rn" "$c/overlay" "$s" "$c/report.txt"
+    if [[ $b == v1 ]]; then
+        holds "v1 audio path: the derived hbc3000.fw in a dev image" \
+            "lib/firmware/hbc3000.fw: md5 39b2664980a1cf0459ed3cce8c825db7, the dev only file, refused in a release" \
+            python3 "$tree/build/lib/audiopath.py" "$b" "$c/rn" "$c/overlay" "$s" "$c/report.txt"
+        copy release
+        echo 3 > "$d/rn/etc/funeos/seq"
+        run "v1 audio path: the derived hbc3000.fw in a release" \
+            "lib/firmware/hbc3000.fw: md5 39b2664980a1cf0459ed3cce8c825db7 is the dev only file, refused in a release image (seq 3)" \
+            python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+        slice "$s/module_driver/sa_sound_hbc3000.ko" .data 1 80 "$k/ap-$b.plant" || missing "no FS_data in $s"
+        want="bytes as v1:module_driver/sa_sound_hbc3000.ko .data+0x40 (FS_data+0x40), no allow row"
+    else
+        slice "$s/module_driver/codec_cs43131.ko" .data 3c1 440 "$k/ap-$b.plant" || missing "no codec_cs43131.ko .data in $s"
+        want="bytes as r1:module_driver/codec_cs43131.ko .data+0x400 (cs43131_reg+0x48), no allow row"
+    fi
+    copy window
+    synth exe "$d/rn/usr/bin/funeos" "$k/ap-$b.plant"
+    run "$b audio path: a 127 byte stock window in usr/bin/funeos" "$want" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy module
+    cp "$s/module_driver/sa_sound_switch.ko" "$d/rn/module_driver/sa_sound_switch.ko"
+    run "$b audio path: a planted stock audio module" \
+        "module_driver/sa_sound_switch.ko: sha256 $(sha256sum < "$s/module_driver/sa_sound_switch.ko" | cut -c1-16) is the stock" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy logline
+    slice "$s/module_driver/soc_aic.ko" .rodata.str1.4 c1 140 "$k/ap-$b.log" &&
+        synth ko "$d/rn/module_driver/soc_aic.ko" "$k/ap-$b.log" &&
+        sed -i "s/^module soc_aic.ko .*/module soc_aic.ko $(md5sum < "$d/rn/module_driver/soc_aic.ko" | cut -c1-32)/" "$d/report.txt" ||
+        missing "$d not made"
+    run "$b audio path: a vendor log string window in a module" \
+        "bytes as $b:module_driver/soc_aic.ko .rodata.str1.4+0x100, no allow row" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    t=$k/ap-$b-tree
+    rm -rf "${t:?}"
+    mkdir -p "$t/build/lib" "$t/player/bt"
+    cp "$tree/build/lib/audiopath.py" "$tree/build/lib/audio-path.txt" "$tree/build/lib/stock.sha256" "$t/build/lib/" &&
+        cp "$tree/player/bt/build.sh" "$t/player/bt/" &&
+        awk -F'\t' -v s="$b:module_driver/${tab[0]}" -v w="${tab[1]}+0x" '!($2 == s && index($3, w) == 1)' \
+            "$tree/build/lib/stock-allow.txt" > "$t/build/lib/stock-allow.txt" || missing "$t not made"
+    run "$b audio path: the ${tab[0]} table window without its row" "${tab[4]}, no allow row" \
+        python3 "$t/build/lib/audiopath.py" "$b" "$c/rn" "$c/overlay" "$s" "$c/report.txt"
+    copy amixer
+    cp "$s/usr/bin/amixer" "$d/rn/usr/bin/amixer"
+    run "$b audio path: the stock amixer" \
+        "usr/bin/amixer: sha256 $(sha256sum < "$s/usr/bin/amixer" | cut -c1-16) is the stock" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy vendor
+    mkdir -p "$d/rn/module_driver/vendor" && cp "$s/module_driver/soc_aic.ko" "$d/rn/module_driver/vendor/"
+    run "$b audio path: a module_driver/vendor/ path" "module_driver/vendor/ in the image" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy alsaconf
+    cp "$s/usr/share/alsa/alsa.conf" "$d/rn/usr/share/alsa/alsa.conf"
+    run "$b audio path: a stock ALSA file no pin names" \
+        "usr/share/alsa/alsa.conf: sha256 $(sha256sum < "$s/usr/share/alsa/alsa.conf" | cut -c1-16) is the stock v1,r1,r3proii:usr/share/alsa/alsa.conf, no upstream pin" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy report
+    m=$(md5sum < "$d/rn/module_driver/soc_aic.ko" | cut -c1-32)
+    sed -i '/^module soc_aic.ko /d' "$d/report.txt"
+    run "$b audio path: a module in no kernel report" "module_driver/soc_aic.ko: md5 $m is in no kernel report" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy libasound
+    mkdir -p "$d/rn/usr/lib" && cp "$s/usr/lib/libasound.so.2.0.0" "$d/rn/usr/lib/"
+    run "$b audio path: a stock libasound" "usr/lib/libasound.so.2.0.0: a libasound or libatopology in the image" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy needed
+    mkdir -p "$d/rn/usr/sbin" && cp "$s/usr/sbin/alsactl" "$d/rn/usr/sbin/"
+    run "$b audio path: an ELF that NEEDS libasound" "usr/sbin/alsactl: NEEDS libasound.so.2" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy interp
+    synth exe "$d/rn/usr/bin/funeos" interp
+    run "$b audio path: a dynamic usr/bin/funeos" "usr/bin/funeos: has a PT_INTERP" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy truncated
+    head -c 40 "$c/rn/usr/bin/funeos" > "$d/rn/usr/bin/funeos"
+    run "$b audio path: a truncated ELF" "usr/bin/funeos: an ELF header that does not parse" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+    copy overlay
+    sed -i '\|^\./usr/libexec/funeos-bt/bluealsad |d' "$d/overlay"
+    run "$b audio path: a file left from stock" "usr/libexec/funeos-bt/bluealsad: the stock file, not an overlay" \
+        python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+}
+
+disjoint() {
+    local b=$1
+    cat > "$k/disjoint.py" <<'EOF'
+import os
+import sys
+
+tree, board, alsa = sys.argv[1:4]
+conf = [line.split() for line in open(os.path.join(tree, "build", board, "image.conf")) if line.split()]
+gone = [line.strip() for line in open(os.path.join(tree, next(c[1] for c in conf if c[0] == "delete"))) if line.strip()]
+paths = {}
+for c in conf:
+    if c[0] != "overlay":
+        continue
+    if len(c) > 3:
+        paths.update({p: c[2] for p in c[3:]})
+        continue
+    top = os.path.join(tree, c[2])
+    for base, dirs, files in os.walk(top):
+        paths.update({os.path.relpath(os.path.join(base, n), top): c[2] for n in files})
+tsv = "kernel/modules.tsv" if board == "v1" else f"kernel/boards/{board}/modules.tsv"
+for line in open(os.path.join(tree, tsv)).read().splitlines()[1:]:
+    c = line.split("\t")
+    if c[4] != "-":
+        paths[c[3]] = tsv
+for line in open(alsa):
+    paths[line.split()[1]] = os.path.relpath(alsa, tree)
+bad = [f"{p} is under the deleted {g} ({src})" for p, src in sorted(paths.items()) for g in gone
+       if p == g or p.startswith(g + "/")]
+bad += [f"{g} deletes {d}" for g in gone for d in ("usr/share/alsa", "etc/alsa") if d == g or d.startswith(g + "/")]
+if bad:
+    sys.exit("disjoint: " + "; ".join(bad))
+print(f"disjoint: {board}: {len(paths)} overlay paths, {len(gone)} deleted paths, no overlay path at or under a deleted one")
+EOF
+    holds "$b overlay and delete sets disjoint" "disjoint: $b: " python3 "$k/disjoint.py" "$tree" "$b" "$tree/build/x1600/alsa.txt"
+    { cat "$tree/build/x1600/alsa.txt"; echo "add usr/share/alsa/init/fwneg"; } > "$k/alsa-under.txt"
+    run "$b an ALSA overlay under a deleted dir" \
+        "usr/share/alsa/init/fwneg is under the deleted usr/share/alsa/init" \
+        python3 "$k/disjoint.py" "$tree" "$b" "$k/alsa-under.txt"
+}
+
 image=funeos-fw:$(cat "$tree/build/lib/container/Containerfile" "$tree/build/lib/container/ubi-requirements.txt" \
     "$tree/build/lib/container/sortdir.c" | sha256sum | cut -c1-12)
 pm=(podman)
@@ -485,6 +717,28 @@ builtcases() {
     mkiso "$c" "$x" "$c/rootfs.new" "$nu/iso" "$c/w/out/$b.upt" || missing "$c image not made"
     run "$b setuid or setgid" "fw-$b: setuid or setgid in the image: /etc" "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-alsa
+    place "$b" "$c" || missing "$c not placed"
+    if [[ $b == v1 ]]; then
+        m=$c/w/v1/rootfs
+    else
+        stockcopy "$c" || missing "$c not placed"
+        m=$nu/rootfs
+    fi
+    sudo -n install -m 644 /dev/null "$m/usr/share/alsa/fwneg.conf" || missing "$c not made"
+    run "$b pack with a stock ALSA file stock.delete leaves" \
+        "fw-$b: build/$b/stock.delete does not delete the usr/share/alsa paths build/lib/alsalist.py lists" "${nargs[@]}" pack
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-alsabt
+    place "$b" "$c" || missing "$c not placed"
+    mkdir -p "$c/bt" && cp -a "$bt/stamp" "$bt/bin" "$bt/alsa" "$bt/licenses" "$c/bt/" && : > "$c/bt/alsa/fwneg.conf" ||
+        missing "$c/bt not made"
+    run "$b pack with an ALSA file build/x1600/alsa.txt leaves" \
+        "fw-$b: build/x1600/alsa.txt is not what build/lib/alsalist.py lists for the stock and the bt out usr/share/alsa" \
+        FUNEOS_BT_OUT="$c/bt" "${nargs[@]}" pack
+    sudo -n rm -rf "${c:?}"
 }
 
 for tree in "${trees[@]}"; do
@@ -494,6 +748,7 @@ for tree in "${trees[@]}"; do
             builtcases "$b"
         else
             light "$b"
+            [[ $side != head ]] || { audiopath "$b"; disjoint "$b"; }
         fi
     done
 done

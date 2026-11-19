@@ -28,6 +28,7 @@ sources=(
     "expat-2.9.0.tar.xz https://github.com/libexpat/libexpat/releases/download/R_2_9_0/expat-2.9.0.tar.xz 1e6371862cc31999b368c3b89b49994f0677e1bab5f1b2b85ae3741f5d803051"
     "sbc-2.2.tar.xz https://www.kernel.org/pub/linux/bluetooth/sbc-2.2.tar.xz a1ada76ef35e5af9c2fbd063754dc9e37a8d989417c6eb1ecebb089b1383ae9e"
     "alsa-lib-1.2.16.1.tar.bz2 https://www.alsa-project.org/files/pub/lib/alsa-lib-1.2.16.1.tar.bz2 f740db7f488255944ffd4428416ee3390a96742856916433df468c281436480e"
+    "alsa-utils-1.2.16.tar.bz2 https://www.alsa-project.org/files/pub/utils/alsa-utils-1.2.16.tar.bz2 092399d5e8749a1d5e188e393157521cec4b75693b60ebb79bbce728cff2232c"
     "libopenaptx-0.2.1.tar.gz https://github.com/pali/libopenaptx/archive/refs/tags/0.2.1.tar.gz a19b3b642def6f86441b73dd4efda6e6f13d49e7e2d6e5e91cc7eb464ebb505a"
     "src/fdk-aac-2.0.3.tar.gz https://github.com/mstorsjo/fdk-aac/archive/refs/tags/v2.0.3.tar.gz e25671cd96b10bad896aa42ab91a695a9e573395262baed4e4a2ff178d6a3a78"
     "zlib-1.3.1.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
@@ -356,6 +357,18 @@ st_alsa() {
     make install DESTDIR="$P"
 }
 
+st_amixer() {
+    env_for $small
+    unpack alsa-utils-1.2.16.tar.bz2 alsa-utils-1.2.16
+    rm -rf "$B/alsa-utils" && mkdir -p "$B/alsa-utils" && cd "$B/alsa-utils"
+    "$S/alsa-utils-1.2.16/configure" --host=$H --prefix=/usr --disable-nls --disable-alsatest --disable-bat \
+        --disable-alsamixer --disable-alsaconf --disable-alsaloop --disable-nhlt --disable-xmlto --disable-rst2man \
+        --with-systemdsystemunitdir=no
+    make -C include
+    mkdir -p "$out/map"
+    make -C amixer amixer LDFLAGS="$LDFLAGS -all-static -Wl,-Map,$out/map/amixer.map"
+}
+
 st_bluez() {
     env_for $small
     unpack bluez-5.87.tar.xz bluez-5.87
@@ -550,6 +563,7 @@ st_asrsrt() {
 }
 
 stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt aptxrt asrsrt host)
+[[ $bt_arch != mips ]] || stages+=(amixer)
 
 key() {
     { cd "$here" && sha256sum build.sh ldacdec.h && echo "$fdk_type"
@@ -638,6 +652,11 @@ collect() {
     for f in dbus-daemon dbus-send dbus-monitor; do
         "$st" -o "$sd/$f" "$P/usr/bin/$f"
     done
+    rm -rf "${out:?}/alsa"
+    if [[ $bt_arch == mips ]]; then
+        "$st" -o "$bin/amixer" "$B/alsa-utils/amixer/amixer"
+        cp -a "$P/usr/share/alsa" "$out/alsa"
+    fi
     if [[ $bt_arch == a64 ]]; then
         "$st" -o "$bin/btattach" "$out/stage/bluez/usr/bin/btattach"
         "$st" -o "$bin/btmgmt" "$B/bluez/tools/btmgmt"
@@ -663,6 +682,10 @@ collect() {
     cp "$V/NOTICE" "$lic/libldac-dec-notice.txt"
     cp "$S/fdk-aac-2.0.3/NOTICE" "$lic/fdk-aac.txt"
     cp "$S/zlib-1.3.1/LICENSE" "$lic/zlib.txt"
+    if [[ $bt_arch == mips ]]; then
+        cp "$S/alsa-lib-1.2.16.1/COPYING" "$lic/alsa-lib.txt"
+        cp "$S/alsa-utils-1.2.16/COPYING" "$lic/alsa-utils.txt"
+    fi
     if [[ $bt_arch == a64 ]]; then
         cp "$S/expat-2.9.0/COPYING" "$lic/expat.txt"
         cp "$S/readline-8.3/COPYING" "$lic/readline.txt"
@@ -686,6 +709,11 @@ collect() {
         { echo "bt/build.sh: bluealsad gio paths are not under /usr and /var" >&2; exit 1; }
     strings "$sd/bluetoothctl" | grep -x /usr/share/terminfo > /dev/null ||
         { echo "bt/build.sh: bluetoothctl terminfo dir is not /usr/share/terminfo" >&2; exit 1; }
+    if [[ $bt_arch == mips ]]; then
+        ! "$T/bin/$H-readelf" -lW "$bin/amixer" | grep -qE "^ +(INTERP|DYNAMIC) " ||
+            { echo "bt/build.sh: amixer has a PT_INTERP or PT_DYNAMIC header" >&2; exit 1; }
+        [[ -f $out/alsa/alsa.conf ]] || { echo "bt/build.sh: no alsa-lib configuration in $out/alsa" >&2; exit 1; }
+    fi
 }
 
 repro() {

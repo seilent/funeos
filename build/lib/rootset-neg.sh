@@ -93,7 +93,37 @@ ls "$r"/etc/init.d/S[0-9]* > /dev/null'
     mkdir -p "$r"/{dev,proc,sys,tmp,run,data,vendor,mnt/sd_0,root}
 }
 
+stockset() {
+    local s=$t/stock
+    rm -rf "${s:?}" "${t:?}/img" "${t:?}/out" "${t:?}/copy"
+    mkdir -p "$s/etc/init.d" "$s/sbin" "$s/usr/bin" "$t/out" "$t/copy/build/lib" "$t/copy/build/negs"
+    cp "$repo/build/lib/rootset.py" "$repo/build/lib/svc.txt" "$t/copy/build/lib/"
+    printf 'rootset_roots usr/bin/stocktool usr/bin/amixer\nrootset_replaced usr/bin/amixer\n' > "$t/copy/build/negs/image.conf"
+    echo 'stock tool' > "$s/usr/bin/stocktool"
+    echo 'stock amixer, runs /usr/bin/gonetool' > "$s/usr/bin/amixer"
+    echo gone > "$s/usr/bin/gonetool"
+    cp -a "$s" "$t/img"
+    rm "$t/img/usr/bin/gonetool"
+    echo 'our amixer, names /usr/bin/gonetool' > "$t/img/usr/bin/amixer"
+    echo './usr/bin/gonetool f' > "$t/deleted"
+    echo './usr/bin/amixer f 775 build' > "$t/manifest"
+}
+
+stockcheck() {
+    local d l
+    for d in stock:orig img:negs; do
+        l=$t/out/${d#*:}
+        (cd "$t/${d%%:*}" && find . -printf '%p\t%y\t%m\t%U\t%G\t%s\t%n\t%l\n' | LC_ALL=C sort) > "$l.list"
+        (cd "$t/${d%%:*}" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$l.sha"
+    done
+    python3 "$t/copy/build/lib/rootset.py" "$t/stock" "$t/out" negs "$t/deleted" "$t/manifest" --image "$t/img" 2>&1
+}
+
 check() {
+    if [[ -n ${stock:-} ]]; then
+        stockcheck
+        return
+    fi
     (cd "$n" && find . -mindepth 1 | LC_ALL=C sort | sed 's/$/ f/') > "$t/files"
     [[ -z ${drop:-} ]] || sed -i "\\|^\\./$drop f\$|d" "$t/files"
     python3 "${rs:-$repo/build/lib/rootset.py}" "$n" - "$board" - "$t/files" 2>&1
@@ -268,6 +298,14 @@ cp "$repo/build/lib/rootset.py" "$t/copy/build/lib/"
 rs=$t/copy/build/lib/rootset.py
 run "rootset.py outside a tree with player/board" "rootset: a105: no $t/copy/player/board/a105.h, the account ids come from it"
 rs=
+
+board=negs stock=1
+stockset
+ok "an overlay that names a deleted path, its stock text not read"
+stockset
+echo 'stock tool, runs /usr/bin/gonetool' | tee "$t/stock/usr/bin/stocktool" > "$t/img/usr/bin/stocktool"
+run "a stock file left in the image that names a deleted path" "usr/bin/gonetool: deleted but named by usr/bin/stocktool"
+stock=
 
 echo "rootsetneg: $pass passed, $fail failed"
 ((fail == 0))

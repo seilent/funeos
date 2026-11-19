@@ -5,6 +5,7 @@ import sys
 
 rootfs, out, variant, deleted_file, manifest = sys.argv[1:6]
 orphans = sys.argv[6:] == ["--orphans"]
+image_root = sys.argv[7] if sys.argv[6:7] == ["--image"] and len(sys.argv) == 8 else None
 
 A105_ROOTS = [
     "init", "sbin/init", "bin/sh", "etc/init.d/rcS", "etc/init.d/rcK", "etc/init.d/S10_a105_early",
@@ -672,16 +673,24 @@ def full(p):
     return os.path.join(rootfs, p)
 
 
+def overlaid(p):
+    return image_root is not None and p in overlay
+
+
+def held(p):
+    return os.path.join(image_root, p) if overlaid(p) else full(p)
+
+
 def is_elf(p):
     try:
-        with open(full(p), "rb") as f:
+        with open(held(p), "rb") as f:
             return f.read(4) == b"\x7fELF"
     except OSError:
         return False
 
 
 def needed(p):
-    r = subprocess.run(["readelf", "-d", full(p)], capture_output=True, text=True)
+    r = subprocess.run(["readelf", "-d", held(p)], capture_output=True, text=True)
     return re.findall(r"Shared library: \[([^\]]+)\]", r.stdout)
 
 
@@ -737,7 +746,7 @@ while todo:
         continue
     names = set(needed(p))
     if p in ("usr/bin/hiby_player", "usr/bin/sys_server") or p.startswith("usr/lib/alsa-lib"):
-        with open(full(p), "rb") as f:
+        with open(held(p), "rb") as f:
             names |= {m.decode() for m in DLOPEN.findall(f.read())}
     for n in names:
         todo.extend(resolve(n))
@@ -810,7 +819,7 @@ for i, names in sorted(helpers.items()):
 
 texts = {}
 for p in sorted(required | {q for q in scripts if q not in overlay and q not in deleted}):
-    if os.path.isfile(full(p)) and not os.path.islink(full(p)):
+    if os.path.isfile(full(p)) and not os.path.islink(full(p)) and not overlaid(p):
         with open(full(p), "rb") as f:
             texts[p] = re.findall(rb"[\x20-\x7e]{4,}", f.read())
 own = {os.path.basename(p) for p in sources}

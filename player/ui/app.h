@@ -4347,6 +4347,7 @@ private:
     int pivot_target(PageId id, int target);
     void pivot_declare(PageId id, int target);
     bool pivot_rest(int64_t& budget);
+    void pivot_ahead(int64_t& budget);
     bool chrome_ready() const;
     bool chrome_lag() const;
     struct ChromeRest {

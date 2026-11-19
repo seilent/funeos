@@ -35688,6 +35688,36 @@ bool App::pivot_rest(int64_t& budget)
     return whole;
 }
 
+void App::pivot_ahead(int64_t& budget)
+{
+    if (stack_.empty() || nav_on() || budget <= 0)
+        return;
+    PageId id = top();
+    const Chrome* ch = chrome_of(id);
+    if (!ch || !pivot_scene(id))
+        return;
+    bool pane = false;
+    with_pivot_page(id, [&](auto& pg) { pane = pg.pivot_motion().switching(now_); });
+    int act = ch->active(), rest = ch->strip_travel(act, -1);
+    int move = ch->moving(now_) || pane ? ch->strip_travel(act, ch->from_active()) : rest;
+    uint16_t ls[6];
+    int n = 0;
+    for (int travel : {move, rest})
+        for (int r = 0; r < ch->strip_rows(act, travel) && n < 6; r++)
+            if (uint16_t l = kPivStrips[strip_slot(id, *ch, act, travel, r)]; std::find(ls, ls + n, l) == ls + n)
+                ls[n++] = l;
+    for (int nb : {act + 1, act - 1}) {
+        if (move != rest)
+            break;
+        if (pivot_target(id, nb) < 0)
+            continue;
+        int travel = ch->strip_travel(nb, act);
+        for (int r = 0; r < ch->strip_rows(nb, travel) && r < 2 && n < 6; r++)
+            ls[n++] = kPivStrips[strip_slot(id, *ch, nb, travel, r)];
+    }
+    backend_.paint_ahead(pivot_src_, ls, n, budget);
+}
+
 #ifndef FD_ALSA
 std::string App::shot_chrome_rest() const
 {
@@ -35771,6 +35801,7 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
         if (a.backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
             l.rows = l.t.h;
     }
+    a.pivot_ahead(budget);
 }
 
 namespace {

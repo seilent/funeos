@@ -459,6 +459,7 @@ public:
                       (unsigned)miss_.id, (unsigned)miss_.layer, (unsigned)miss_.why);
         return b;
     }
+    GlMiss shot_miss() const { return miss_; }
     std::string shot_paint(uint16_t layer) const
     {
         int key = painted_key(layer);

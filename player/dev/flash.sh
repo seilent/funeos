@@ -14,7 +14,6 @@ shost=${FUNEOS_FLASH_HOST-$flash_host}
 tree=${FUNEOS_FLASH_TREE:-$flash_tree}
 stock=${FUNEOS_FLASH_STOCK:-$flash_stock}
 store=${FUNEOS_FLASH_DATA:-$flash_data}
-stage=${FUNEOS_FLASH_OUT:-$repo/work/out}
 owner=${FUNEOS_DEVLOCK_OWNER:-flash.sh.$$}
 gone_s=${FUNEOS_FLASH_GONE_S:-120}
 back_s=${FUNEOS_FLASH_BACK_S:-300}
@@ -175,7 +174,7 @@ helper() {
 }
 
 table_put() {
-    local t=$tree/player/out/$board/datatable b="nice -n 10 env BOARD=$board player/build.sh table" l want have
+    local t=$tree/player/out/$board/datatable b="nice -n 10 env BOARD=$board player/build.sh table" want have
     ((${#bh[@]})) && [[ -n $tree ]] || die "the unit has no /etc/funeos/datatable and its tar needs this tree's, built in the" \
         "build host tree: set flash_cmd and flash_tree in $(lp "$conf"); no tar taken"
     if [[ -z $tabled ]]; then
@@ -187,17 +186,7 @@ table_put() {
     want=$(S "md5sum < $t" | cut -c1-32)
     [[ $want =~ ^[0-9a-f]{32}$ ]] || die "no data table $t on the build host"
     T=$R/tmp/funeos-datatable
-    if [[ $where == laptop ]]; then
-        mkdir -p "$stage"
-        l=$(mktemp "$stage/flash-datatable.XXXXXX") || die "no tmp file in $(lp "$stage")"
-        if ! S "cat $t" > "$l" || ! A push "$l" /tmp/funeos-datatable > /dev/null; then
-            rm -f "$l"
-            die "the data table of $tree not pushed"
-        fi
-        rm -f "$l"
-    else
-        S "timeout $adb_s $sadb -s $ser push $t /tmp/funeos-datatable > /dev/null" || die "the data table of $tree not pushed"
-    fi
+    S "timeout $adb_s $sadb -s $ser push $t /tmp/funeos-datatable > /dev/null" || die "the data table of $tree not pushed"
     have=$(D "md5sum < $R/tmp/funeos-datatable; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed data table md5 ${have:-none}, the tree's has $want"
 }
@@ -286,21 +275,9 @@ push_twin() {
         say "$twin on the card, md5 $md5"
         return 0
     fi
-    if [[ $where == laptop ]]; then
-        mkdir -p "$stage"
-        rsync -a "${shost:+$shost:}$img" "$stage/$twin"
-        [[ $(md5sum < "$stage/$twin" | cut -c1-32) == "$md5" ]] || die "$(lp "$stage/$twin") md5 differs from $md5"
-        A push "$stage/$twin" "$dst" > /dev/null
-        if S "test -f $(printf '%q' "$img.sig")"; then
-            rsync -a "${shost:+$shost:}$img.sig" "$stage/$twin.sig"
-            A push "$stage/$twin.sig" "$card/$twin.sig.push" > /dev/null
-        fi
-        rm -f "${stage:?}/$twin" "${stage:?}/$twin.sig"
-    else
-        S "$sadb -s $ser push $(printf '%q' "$img") $dst > /dev/null"
-        if S "test -f $(printf '%q' "$img.sig")"; then
-            S "$sadb -s $ser push $(printf '%q' "$img.sig") $card/$twin.sig.push > /dev/null"
-        fi
+    S "$sadb -s $ser push $(printf '%q' "$img") $dst > /dev/null"
+    if S "test -f $(printf '%q' "$img.sig")"; then
+        S "$sadb -s $ser push $(printf '%q' "$img.sig") $card/$twin.sig.push > /dev/null"
     fi
     job twin "$board" "$twin" "$md5" || die "twin $twin not placed"
 }
@@ -462,6 +439,8 @@ finish() {
 
 pre() {
     find_unit
+    [[ ${1:-} != copy || $where != laptop ]] ||
+        die "$ser is on the laptop adb: no image or /data tar goes through the laptop, plug it into the build host's USB"
     say "unit $ser on the $where adb"
     ident
     lock_take
@@ -620,13 +599,8 @@ tar_pull() {
     name=$(date -u +%Y%m%dT%H%M%SZ)-$desc.tar
     p=$dir/$name
     S "umask 077 && mkdir -p $dir && chmod 700 $dir"
-    if [[ $where == laptop ]]; then
-        A shell "sh $H tar${T:+ $T}" | tr -d '\r' | "${bh[@]}" "umask 077 && cat > $p.b64" ||
-            { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
-    else
-        S "umask 077 && $sadb -s $ser shell 'sh $H tar${T:+ $T}' | tr -d '\\r' > $p.b64" ||
-            { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
-    fi
+    S "umask 077 && $sadb -s $ser shell 'sh $H tar${T:+ $T}' | tr -d '\\r' > $p.b64" ||
+        { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
     S "t=\$(sed -n 's/^cardfw: tar //p' $p.b64) && grep -E '^[A-Za-z0-9+/=]+\$' $p.b64 | base64 -d > $p.part &&
         [ \"\$(wc -c < $p.part | tr -d ' ')\" = \"\${t% *}\" ] && [ \"\$(md5sum < $p.part | cut -c1-32)\" = \"\${t#* }\" ] &&
         tar -tf $p.part > /dev/null && chmod 600 $p.part && mv $p.part $p && rm -f $p.b64" ||
@@ -659,7 +633,7 @@ usbdebug_pin() {
 cmd_flash() {
     local img=$1 desc=$2 b0 t0
     info "$img" "$desc"
-    pre
+    pre copy
     stale_dock
     D "sh $H unmark stale" | sed 's/^/  /'
     unit
@@ -767,7 +741,7 @@ cmd_first() {
     local twin=$1 img=$2 desc=$3 tk=
     info "$img" "$desc" untagged
     [[ $twin =~ ^$board\.upt\.[A-Za-z0-9._+-]+-${x_md5:0:8}\.bak$ ]] || die "$twin does not end in $img's md5 ${x_md5:0:8}"
-    pre
+    pre copy
     [[ -z $k_line ]] || die "the card has a $board record: $k_line"
     [[ $(fact card) == rw ]] || die "card $(fact card), want rw"
     [[ $x_testkey == 1 ]] && tk=1
@@ -782,7 +756,7 @@ cmd_first() {
 }
 
 cmd_tar() {
-    pre
+    pre copy
     tar_pull "$1"
 }
 

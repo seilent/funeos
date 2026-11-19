@@ -413,8 +413,16 @@ listing() {
     (cd "$1" && sudo -n find . -type f -print0 | LC_ALL=C sort -z | sudo -n xargs -0 sha256sum) > "$2.sha"
 }
 
+init_exit() {
+    local r=$1 p
+    shift
+    for p in "$@"; do
+        [[ $(grep -v '^$' "$p" | tail -n 1) == "exit 0" ]] || die "${p#"$r/"} does not end in exit 0"
+    done
+}
+
 cmd_verify() {
-    local bad s92 p type mode from base want have got id faces f mo
+    local bad s92 p type mode from base want have got id faces f mo inits
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -502,6 +510,9 @@ cmd_verify() {
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from stock beyond its overlay and deletes"; }
     echo "fw-$b: rootfs vs stock: $(wc -l < "$t/$b.list") entries, $(wc -l < "$dir/$b.overlay") overlay entries," \
         "$(wc -l < "$dir/$b.deleted") deleted, $(wc -l < "$dir/$b.modes") modes, nothing else changed"
+    mapfile -t inits < <(awk -v r="$t/rn" '$2 == "f" && $1 ~ /^\.\/etc\/init\.d\/(S[^\/]*|rcS|rcK)$/ {print r substr($1, 2)}' "$dir/$b.overlay")
+    init_exit "$t/rn" "${inits[@]}"
+    echo "fw-$b: the ${#inits[@]} init scripts of the overlay end in exit 0"
     python3 "$repo/build/lib/rootset.py" "$u/rootfs" "$t" "$b" "$dir/$b.deleted" "$dir/$b.overlay"
     "$repo/build/lib/svcpack.sh" verify "$b" "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b" "$t/rn"
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == 0 ]] || ! sudo -n test -e "$t/rn/usr/bin/funeos-con" ||
@@ -891,7 +902,7 @@ tar_rows() {
 }
 
 stage_verify() {
-    local bad faces f p
+    local bad faces f
     t=$dir/verify
     hook_kernel check
     stage_inputs
@@ -959,9 +970,7 @@ EOF
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
     [[ $b == a105 && ! -e $t/rn/usr/libexec/funeos-cardfw ]] || tar_rows "$t/rn"
-    for p in "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"; do
-        [[ $(grep -v '^$' "$p" | tail -n 1) == "exit 0" ]] || die "${p#"$t/rn/"} does not end in exit 0"
-    done
+    init_exit "$t/rn" "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"
     [[ $(cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" &&
         $(cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "vfat.opts or card.opts differs from player/board/$b.h"

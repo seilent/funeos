@@ -386,6 +386,15 @@ builtcases() {
     run "$b flipped testkey marker" "svcpack: marker: etc/funeos/testkey $((1 - m)), want $m" "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
 
+    c=$k/$b-initexit
+    place "$b" "$c" || missing "$c not placed"
+    printf '#!/bin/sh\ntrue\n' > "$c/S99_fwneg" && sudo -n cp -a "$d/stage" "$c/stage" &&
+        sudo -n install -m 775 -o 0 -g 0 "$c/S99_fwneg" "$c/stage/etc/init.d/S99_fwneg" &&
+        install -D -m 775 "$c/S99_fwneg" "$nd/gen/etc/init.d/S99_fwneg" && echo "./etc/init.d/S99_fwneg f 775 build" >> "$nd/$b.overlay" &&
+        squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b init script without exit 0" "fw-$b: etc/init.d/S99_fwneg does not end in exit 0" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
     c=$k/$b-setgid
     place "$b" "$c" || missing "$c not placed"
     if [[ $b == r1 ]]; then

@@ -26,3 +26,5 @@ for i in "$r"/etc/init.d/S??*; do
     esac
     boot_rec "${i##*/}" end $?
 done
+
+exit 0

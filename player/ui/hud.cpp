@@ -1984,6 +1984,13 @@ fx Toast::fade(int64_t now) const
     return kOne - curve(Curve::EaseOut, progress(t, ms(tok::motion_toastOut)));
 }
 
+int Toast::strip_top(int64_t now) const
+{
+    Scope scope(Fit::Page, "toast");
+    fx e = pos(now);
+    return e > 0 ? strip_y(e) : -1;
+}
+
 bool Toast::moving(int64_t now) const
 {
     Scope scope(Fit::Page, "toast");
@@ -2045,9 +2052,9 @@ bool Toast::look(int64_t now, Look& l)
     l.strip = Rect{0, l.y, kPortraitW, l.y + l.h};
     if (bottom())
         l.strip.y1 = std::min(l.strip.y1, surface_px());
-    l.scrim = alpha256(a);
+    l.scrim = (int)(((int64_t)alpha256(a) * follow_strip_) >> kFxBits);
     l.clip = Rect{px(tok::edge), l.y, px(canvas_w() - tok::edge), l.strip.y1};
-    l.a = a;
+    l.a = fx_mul(a, follow_text_);
     l.lit = press_.look(now);
     return true;
 }

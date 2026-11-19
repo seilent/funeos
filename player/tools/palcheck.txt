@@ -419,5 +419,6 @@ ui/app.cpp|(unsigned)tok::color_bg, m.leave_opaque ? "Opaque" : "Masked", np_.ba
 ui/app.cpp|bc.fill(Rect{0, 0, kPortraitW, 2 * n}, tok::color_bg);|1
 ui/app.cpp|c.fill(alb_ahead_at_, tok::color_bg);|1
 ui/app.cpp|c.fill(pband, tok::color_bg);|1
+ui/app.cpp|c.fill(Rect{0, top, kPortraitW, kPortraitH}, tok::color_black);|1
 ui/app.cpp|c.ground(panel, tok::color_bg);|1
 ui/app.cpp|c.blend(panel, tok::color_bg, 256 - pa);|1

@@ -32714,7 +32714,13 @@ void App::vol_ops(int64_t now, Presenter& p)
     toast_drawn_ = toast_.visible(now);
     if (toast_drawn_) {
         Canvas c(p.draw_target());
+        int top = toast_.bottom() ? toast_.strip_top(now) : -1;
+        if (top >= 0)
+            c.fill(Rect{0, top, kPortraitW, kPortraitH}, tok::color_black);
+        VolumeHud::Look v = vol_.look(now);
+        toast_.follow(v.group, v.scrim);
         toast_.draw(c, fonts_, now);
+        toast_.follow(kOne, kOne);
     }
     fonts_.begin_frame(kGlyphCap);
     p.present(kScreen);
@@ -33098,6 +33104,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);
         step_skew_ = t - now;
+        layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
 #ifdef FD_BOARD_A105
         backend_.set_framed(false);
 #endif
@@ -33116,6 +33123,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     }
     int64_t t = step_time(now);
     step_skew_ = t - now;
+    layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
 #ifdef FD_BOARD_A105
     backend_.set_framed(false);
 #endif

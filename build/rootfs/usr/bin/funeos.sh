@@ -706,12 +706,28 @@ on_term() {
 }
 
 recovery() {
-    rm -rf "$lock"
-    if [ $fam = x1600 ]; then
-        "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1 || say "bootmode.sh could not set recovery, normal reboot"
-    else
-        echo recovery > "$r/proc/jz/reset/reset"
+    local a b
+    if [ $fam = x1600 ] && ! "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1; then
+        if rescue_ok; then
+            resc=recovery rwhy=
+            say "bootmode.sh could not set recovery, rescue"
+            return 1
+        fi
+        say "bootmode.sh could not set recovery"
+        crash_dead "recovery does not start" "Recovery does not start." "funeos stopped."
     fi
+    if [ $fam != x1600 ] && ! echo recovery 2> /dev/null > "$r/proc/jz/reset/reset"; then
+        say "recovery reset not written"
+        echo $blv 2> /dev/null > "$bl"
+        { read -r a; read -r b; } << EOF
+$(fix_words)
+EOF
+        [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+            "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos stopped." \
+                "Recovery does not start." "$a" ${b:+"$b"} < /dev/null >> "$log" 2>&1
+        quit "recovery does not start"
+    fi
+    rm -rf "$lock"
     "$r/sbin/reboot"
     exit 0
 }
@@ -981,6 +997,7 @@ crashnet() {
             fi
             say "n $1, crash net, recovery for $build"
             recovery
+            return
         fi
         say "n $1, crash net not written, no recovery"
         return
@@ -2025,6 +2042,7 @@ rexit() {
                 gone_wait
                 put_n 0
                 recovery
+                return 0
                 ;;
             14)
                 say "rescue exit 14, card step"
@@ -2383,6 +2401,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             put_n 0
             say "exit $status, recovery"
             recovery
+            continue
         fi
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0

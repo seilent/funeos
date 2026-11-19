@@ -171,6 +171,8 @@ std::string rescue_line(const RescueArgs& a)
         return a.why.empty() ? "card firmware refused" : "card firmware refused: " + a.why;
     if (a.entry == "journal")
         return kDataRepair;
+    if (a.entry == "recovery")
+        return "recovery does not start";
     return "";
 }
 

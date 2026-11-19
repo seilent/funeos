@@ -653,8 +653,8 @@ void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx lit = 0, const
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
-bool draw_album_header(Canvas& c, Fonts& f);
-bool album_header_hit(Fonts& f, fx x, fx y);
+bool draw_album_header(Canvas& c, Fonts& f, fx right = tok::canvasW);
+bool album_header_hit(Fonts& f, fx x, fx y, fx right = tok::canvasW);
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
                        std::vector<Rect>& r, std::vector<Part>& p);
 void detail_leave_bands(int rows, const ListView& list, int press_ring, bool press_row, std::vector<Rect>& r,

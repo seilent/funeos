@@ -2453,7 +2453,7 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
             if (!plain_down_) {
                 pos64 by = k == PadKey::Down ? sz().npAlbumPitch : -sz().npAlbumPitch;
                 plain_scroll_.animate(now, plain_scroll_.target() + by, ms(tok::motion_scroll), Curve::EaseIn);
-                dirty_ = true;
+                mark(kSitePadPlain);
             }
             return Act::None;
         }
@@ -2461,14 +2461,14 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
             clear_title_focus();
         else if (!lyrics_shown() && !title_focus_) {
             title_focus_ = true;
-            dirty_ = true;
+            mark(kSitePadTitle);
         }
         return Act::None;
     case PadKey::Left:
     case PadKey::Right:
         if (!title_focus_) {
             ring_ = std::clamp(ring_ + (k == PadKey::Right ? 1 : -1), 0, last);
-            dirty_ = true;
+            mark(kSitePadRing);
         }
         return Act::None;
     case PadKey::Accept:

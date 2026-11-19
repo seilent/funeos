@@ -210,6 +210,9 @@ public:
         kSiteStepEndSlide,
         kSiteContentGlow,
         kSiteShotAlbum,
+        kSitePadPlain,
+        kSitePadTitle,
+        kSitePadRing,
         kSites
     };
     static constexpr const char* kSiteName[] = {"invalidate", "full_redraw", "next_changed", "sync", "track_changed",
@@ -230,7 +233,8 @@ public:
                                                 "cancel_glow", "cancel_slide", "shot_text", "shot_view", "set_nav",
                                                 "favorite_changed", "step_backdrop", "step_end_idle",
                                                 "step_end_backdrop", "step_end_press", "step_end_glow",
-                                                "step_end_slide", "content_glow", "shot_album"};
+                                                "step_end_slide", "content_glow", "shot_album",
+                                                "pad_plain", "pad_title", "pad_ring"};
     static_assert(std::size(kSiteName) == kSites);
     void invalidate(const char* site, bool full = false)
     {

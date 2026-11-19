@@ -15265,7 +15265,7 @@ void App::pad_seek(int dir, int64_t step, bool cont)
         to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
     if (to != from) {
         player_->seek_ms(to);
-        np_.invalidate();
+        np_.invalidate("pad_seek");
     }
     pad_seek_track_ = player_->track();
     pad_seek_pos_ = to;

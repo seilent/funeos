@@ -5,6 +5,8 @@ import re
 import sys
 
 tables = [("kFwKeys", "fw-keys"), ("kSvcKeys", "svc-keys")]
+purposes = {"fw-keys": "firmware", "svc-keys": "svc"}
+roles = ("sign", "next", "retired")
 test_ids = {"f35ad3afb9592032", "40641c5f7b95a20f", "9a455e4f49dc3706", "f672c69e6b8a1aee"}
 p256 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
 b256 = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
@@ -43,6 +45,48 @@ def load(path):
             fail(f"{full}: the point is not on P-256")
         keys.append((m.group(1), point))
     return keys
+
+
+def rows(root):
+    path = os.path.join(root, "keys.txt")
+    if os.path.islink(path) or not os.path.isfile(path):
+        fail(f"{path}: want a regular file")
+    out, names = {}, set()
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            v = line.rstrip("\n").split(" ")
+            m = re.fullmatch(r"funeos-(firmware|svc|svc-index)(?:-next|-[1-9][0-9]*)?", v[0]) if len(v) == 4 else None
+            if not m or m.group(1) != v[2] or not re.fullmatch(r"[0-9a-f]{16}", v[1]) or v[3] not in roles:
+                fail(f"{path}:{n}: want <funeos-purpose-generation> <16 hex> <purpose> <sign|next|retired>")
+            if v[1] in test_ids:
+                fail(f"{path}:{n}: the test key {v[1]} has no row")
+            if v[0] in names or v[1] in out:
+                fail(f"{path}:{n}: {v[0]} {v[1]} is in an earlier row")
+            names.add(v[0])
+            out[v[1]] = (v[0], v[2], v[3])
+    return out
+
+
+def check_rows(root, release):
+    path = os.path.join(root, "keys.txt")
+    have = rows(root)
+    for sub, keys in release.items():
+        for kid, _ in keys:
+            row = have.get(kid)
+            if not row or row[1] != purposes[sub]:
+                fail(f"{os.path.join(root, sub, kid)}.pub has no {purposes[sub]} row in {path}")
+    sign = {}
+    for kid, (name, purpose, role) in have.items():
+        sub = next((d for d, p in purposes.items() if p == purpose), None)
+        if role != "retired" and (sub is None or kid not in {k for k, _ in release.get(sub, [])}):
+            fail(f"{path}: {name} {kid} is {role} with no {sub or purpose} .pub")
+        if role == "sign":
+            if purpose in sign:
+                fail(f"{path}: {sign[purpose]} and {name} both sign {purpose}")
+            sign[purpose] = name
+    for purpose in purposes.values():
+        if purpose not in sign:
+            fail(f"{path}: no {purpose} row is sign")
 
 
 def entries(keys):
@@ -91,12 +135,14 @@ def main():
     if len(sys.argv) != 3:
         fail("usage: keys.py BUILD_DIR OUT | keys.py --absent|--present-fw BUILD_DIR BIN...")
     root, dst = sys.argv[1], sys.argv[2]
-    seen = {}
+    seen, release = {}, {}
     lines = ["#pragma once", ""]
     for var, sub in tables:
         for test in (False, True):
             path = os.path.join(root, sub, "test") if test else os.path.join(root, sub)
             keys = load(path)
+            if not test:
+                release[sub] = keys
             for kid, _ in keys:
                 if not test and kid in test_ids:
                     fail(f"test key {kid} in the release dir {path}")
@@ -112,6 +158,7 @@ def main():
             if test:
                 lines.append("#endif")
             lines.append("")
+    check_rows(root, release)
     text = "\n".join(lines)
     try:
         with open(dst) as f:

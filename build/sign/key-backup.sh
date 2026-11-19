@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+repo=$(cd "$(dirname "$0")/../.." && pwd)
 die() {
     echo "key-backup: $*" >&2
     exit 1
@@ -12,10 +13,31 @@ store=$root/$name
 host=${FUNEOS_KEY_HOST:-keys-backup:/srv/keys-backup}
 proton=${FUNEOS_KEY_PROTON:-/my-files/Keys/Signing}
 pd=${FUNEOS_PROTON_DRIVE:-$HOME/.local/bin/proton-drive}
-[[ $name =~ ^funeos-(firmware|svc|svc-index)(-next)?$ ]] || die "name $name is not a funeOS signing key"
+rows=${FUNEOS_KEY_REPO:-$repo}/build/sign/keys.txt
+[[ $name =~ ^funeos-[a-z0-9-]+$ ]] || die "name $name is not a funeOS signing key"
+row=$(awk -v n="$name" '$1 == n' "$rows" 2> /dev/null) || die "no $rows"
+[[ -n $row && $row != *$'\n'* ]] || die "$name has no row in $rows"
+read -r _ rid _ role <<< "$row"
+[[ $role == sign || $role == next ]] || die "$name is $role in $rows; a retired key keeps the copies it has"
+. "$repo/build/sign/signhost.sh"
+hsh() { ssh -- "${host%%:*}" "$1"; }
+if [[ $role == next ]]; then
+    local_disk "$root" "the keystore"
+    [[ $host != local:* ]] || local_disk "${host#local:}" "the backup host dir"
+    sk=$(sign_pems lsh "$root") || die "cannot read $root"
+    [[ -z $sk ]] || die "this host holds the sign key $sk: a next key is never tarred or checked on a signing host"
+    if [[ $host == local:* ]]; then
+        sk=$(sign_pems lsh "${host#local:}") || die "cannot read $host"
+    else
+        sk=$(sign_pems hsh "${host#*:}") || die "cannot read the backup host $host"
+    fi
+    [[ -z $sk ]] || die "the backup host $host holds the sign key $sk: a next key is never copied to a signing host"
+fi
 [[ -f $store/$name.pem ]] || die "no $store/$name.pem"
+read -r kid _ < <(python3 "$repo/build/sign/fwstate.py" pub --key "$store/$name.pem") || die "fwstate.py pub failed for $store/$name.pem"
+[[ $kid == "$rid" ]] || die "$store/$name.pem is key $kid, its row in $rows names $rid"
 next=0
-[[ $name == *-next ]] && next=1
+[[ $role == next ]] && next=1
 umask 077
 scratch= pcheck= staged=0
 cleanup() {
@@ -91,7 +113,7 @@ else
 fi
 if ((next)); then
     ((copies == 3)) || die "$name: the backup host or Proton copy is missing, nothing staged, the private key stays in $store"
-    printf 'sum %s\nhost %s\nproton %s\npd %s\n' "$sum" "$host" "$proton" "$pd" > "$scratch/staged.ok.part"
+    printf 'sum %s\nhost %s\nproton %s\npd %s\nrow %s\n' "$sum" "$host" "$proton" "$pd" "$row" > "$scratch/staged.ok.part"
     mv "$scratch/staged.ok.part" "$scratch/staged.ok"
     staged=1
     echo "key-backup: $name staged as $tarf (sha256 $sum); on the laptop run"

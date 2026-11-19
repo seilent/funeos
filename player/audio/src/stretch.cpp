@@ -73,19 +73,37 @@ uint32_t amdf_full(const T* x, uint32_t ch, uint32_t n, uint32_t lag, uint32_t b
     return d;
 }
 
+struct Layout {
+    uint32_t d1, d2, lo2, hi2, need, cap;
+    size_t at1, n1, bytes;
+};
+
+Layout layout(uint32_t rate, uint32_t fb)
+{
+    Layout l;
+    l.d1 = std::max<uint32_t>(1, (rate + 6000) / 12000);
+    l.d2 = 3 * l.d1;
+    l.hi2 = (rate + kStretchPitchLo * l.d2 - 1) / (kStretchPitchLo * l.d2);
+    l.lo2 = std::max<uint32_t>(2, rate / (kStretchPitchHi * l.d2));
+    l.need = (2 * l.hi2 + 4) * l.d2;
+    l.cap = l.need + 2 * kStretchBlock;
+    l.at1 = (size_t(l.cap) * fb + 3) & ~size_t(3);
+    l.n1 = l.d1 > 1 ? l.cap / l.d1 + 1 : 0;
+    l.bytes = l.at1 + (l.n1 + l.cap / l.d2 + 1) * sizeof(int32_t);
+    return l;
+}
+
+}
+
+Stretch::Stretch()
+{
+    bytes_ = layout(kStretchRateMax, 2 * 4).bytes;
+    in_ = new uint8_t[bytes_];
 }
 
 Stretch::~Stretch()
 {
-    release();
-}
-
-void Stretch::release()
-{
-    free(in_);
-    in_ = nullptr;
-    y1_ = y2_ = nullptr;
-    bytes_ = 0;
+    delete[] in_;
 }
 
 bool Stretch::fits(const PcmFormat& f, uint32_t speed)
@@ -101,29 +119,19 @@ bool Stretch::open(const PcmFormat& f, uint32_t speed)
     reset();
     if (!fits(f, speed))
         return false;
-    uint32_t d1 = std::max<uint32_t>(1, (f.rate + 6000) / 12000), d2 = 3 * d1;
-    uint32_t hi2 = (f.rate + kStretchPitchLo * d2 - 1) / (kStretchPitchLo * d2);
-    uint32_t lo2 = std::max<uint32_t>(2, f.rate / (kStretchPitchHi * d2));
-    uint32_t need = (2 * hi2 + 4) * d2, cap = need + 2 * kStretchBlock, fb = frame_bytes(f);
-    size_t at1 = (size_t(cap) * fb + 3) & ~size_t(3), n1 = d1 > 1 ? cap / d1 + 1 : 0, n2 = cap / d2 + 1;
-    size_t bytes = at1 + (n1 + n2) * sizeof(int32_t);
-    if (bytes != bytes_) {
-        release();
-        in_ = static_cast<uint8_t*>(malloc(bytes));
-        if (!in_)
-            return false;
-        bytes_ = bytes;
-    }
-    y1_ = reinterpret_cast<int32_t*>(in_ + at1);
-    y2_ = y1_ + n1;
+    uint32_t fb = frame_bytes(f);
+    Layout l = layout(f.rate, fb);
+    y1_ = reinterpret_cast<int32_t*>(in_ + l.at1);
+    y2_ = y1_ + l.n1;
+    used_ = l.bytes;
     fmt_ = f;
     fb_ = fb;
-    cap_ = cap;
-    need_ = need;
-    d1_ = d1;
-    d2_ = d2;
-    lo2_ = lo2;
-    hi2_ = hi2;
+    cap_ = l.cap;
+    need_ = l.need;
+    d1_ = l.d1;
+    d2_ = l.d2;
+    lo2_ = l.lo2;
+    hi2_ = l.hi2;
     speed_ = speed;
     return true;
 }

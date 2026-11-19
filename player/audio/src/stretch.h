@@ -16,7 +16,7 @@ constexpr uint32_t kStretchBlock = 4096;
 
 class Stretch {
 public:
-    Stretch() = default;
+    Stretch();
     ~Stretch();
     Stretch(const Stretch&) = delete;
     Stretch& operator=(const Stretch&) = delete;
@@ -30,6 +30,7 @@ public:
     uint32_t held() const;
     uint64_t source() const { return src_ / kStretchUnity; }
     size_t bytes() const { return bytes_; }
+    size_t used() const { return used_; }
 
 private:
     enum class Phase : uint8_t { Pick, Copy, Lead, Fade };
@@ -44,12 +45,11 @@ private:
     uint32_t make(uint8_t* out, uint32_t cap);
     void compact();
     void finish();
-    void release();
 
     uint8_t* in_ = nullptr;
     int32_t* y1_ = nullptr;
     int32_t* y2_ = nullptr;
-    size_t bytes_ = 0;
+    size_t bytes_ = 0, used_ = 0;
     PcmFormat fmt_;
     uint32_t fb_ = 0, cap_ = 0, need_ = 0;
     uint32_t d1_ = 1, d2_ = 3, lo2_ = 0, hi2_ = 0;

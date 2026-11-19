@@ -981,7 +981,6 @@ fx VolumeHud::press_k(int64_t now) const
         return kOne;
     switch (press_end_) {
     case Up::Acted:
-        return 0;
     case Up::Idle:
         return now < press_end() ? kOne : 0;
     case Up::Cancelled:
@@ -993,9 +992,11 @@ fx VolumeHud::press_k(int64_t now) const
 
 int64_t VolumeHud::press_end() const
 {
-    if (press_ == None || press_up_ < 0 || press_end_ == Up::Acted)
+    if (press_ == None || press_up_ < 0)
         return -1;
-    return press_up_ + ms(press_end_ == Up::Idle ? tok::motion_touchReturnDelay : tok::motion_volumePressOff);
+    return press_up_ + ms(press_end_ == Up::Idle    ? tok::motion_touchReturnDelay
+                          : press_end_ == Up::Acted ? tok::motion_volumeTiltTapHold
+                                                    : tok::motion_volumePressOff);
 }
 
 template <class D> void VolumeHud::build_part(int i, Rect r, D draw)

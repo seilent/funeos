@@ -522,7 +522,7 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
     return ok;
 }
 
-void Fonts::use_copy(const std::string& image, const std::string& dir, bool crashed)
+void Fonts::use_copy(const std::string& image, const std::string& dir)
 {
     std::lock_guard<std::mutex> lk(copy_mu_);
     Copy& c = copy_;
@@ -560,11 +560,9 @@ void Fonts::use_copy(const std::string& image, const std::string& dir, bool cras
     log_info("funeos: font copy check %.1f ms\n", (double)(mono_us() - t0) / 1000.0);
     bool gone = unlink(c.tmp.c_str()) == 0;
     gone = unlink((c.stamp + ".tmp").c_str()) == 0 || gone;
-    if (crashed || !valid) {
+    if (!valid) {
         bool had = unlink(c.file.c_str()) == 0;
         gone = unlink(c.stamp.c_str()) == 0 || had || gone;
-        if (had && crashed)
-            fprintf(stderr, "funeos: font copy %s removed after an early exit\n", c.file.c_str());
     }
     if (gone)
         fsync_dir(dir);
@@ -572,7 +570,7 @@ void Fonts::use_copy(const std::string& image, const std::string& dir, bool cras
     for (Face& x : fall_)
         if (!x.limited && x.path == image)
             f = &x;
-    if (!f || !th_.joinable() || crashed || c.size == 0)
+    if (!f || !th_.joinable() || c.size == 0)
         return;
     if (valid) {
         f->image = image;

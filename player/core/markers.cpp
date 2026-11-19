@@ -42,17 +42,6 @@ void Markers::start(const std::string& run_dir, const std::string& healthy_file,
     }
 }
 
-bool Markers::early_crash(const std::string& runs_file)
-{
-    int n = 0;
-    if (FILE* f = fopen(runs_file.c_str(), "r")) {
-        if (fscanf(f, "%d", &n) != 1)
-            n = 0;
-        fclose(f);
-    }
-    return n >= 2;
-}
-
 void Markers::stamp(const char* name, int64_t boot_ms)
 {
     stamps_.push_back({name, boot_ms});

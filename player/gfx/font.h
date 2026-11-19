@@ -107,7 +107,7 @@ public:
 
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
     bool open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged);
-    void use_copy(const std::string& image, const std::string& dir, bool crashed);
+    void use_copy(const std::string& image, const std::string& dir);
     uint64_t drop_copy();
     void set_copy_card(const std::string& dir);
     void set_copy_hold(bool hold);

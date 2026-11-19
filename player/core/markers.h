@@ -16,7 +16,6 @@ public:
     void poweroff();
     void recovery();
     void restart();
-    static bool early_crash(const std::string& runs_file);
     int healthy_s() const { return healthy_s_; }
     bool healthy() const { return healthy_; }
     uint32_t seq() const { return seq_; }

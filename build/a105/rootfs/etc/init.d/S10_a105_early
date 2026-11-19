@@ -212,7 +212,7 @@ early() {
         [ -n "$l" ] && say "$l"
     done
     if [ $rc = 11 ]; then
-        : > "$t/funeos.chargewait"
+        true > "$t/funeos.chargewait"
         say "charger mode with an install record, charge wait"
         return 1
     fi

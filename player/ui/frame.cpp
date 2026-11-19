@@ -1547,6 +1547,18 @@ bool px_translate(const Xform& xf)
     return xf.plain() && !xf.swivel && (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
 }
 
+template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn)
+{
+    if constexpr (kRowsLayout) {
+        for (int y = r.y0; y < r.y1; y++)
+            fn(s.row(y) + r.x0, r.x1 - r.x0);
+    } else {
+        Rect m = s.mem_rect(r);
+        for (int row = m.y0; row < m.y1; row++)
+            fn(s.mem_row(row) + m.x0, m.x1 - m.x0);
+    }
+}
+
 Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc)
 {
     Rect s = q.src.intersect(e.r);
@@ -1570,7 +1582,57 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
     c.set_clip(Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip));
     if (c.clip().empty())
         return Painted::Done;
-    return src.content(q.layer, q.version, c, ox, oy, q.a);
+    if (!e.copy || !sc.copies)
+        return src.content(q.layer, q.version, c, ox, oy, q.a);
+    if (t.m || q.version != e.version) {
+        sc.copy_direct++;
+        return src.content(q.layer, q.version, c, ox, oy, q.a);
+    }
+    Rect cr = c.clip();
+    FrameScratch::CopyKey k{q.layer, e.version, e.gen, e.epoch, q.a, ox, oy, cr};
+    size_t n = (size_t)(cr.x1 - cr.x0) * (size_t)(cr.y1 - cr.y0);
+    bool same = sc.copy_ok && sc.copy_key == k;
+    if (same) {
+        size_t at = 0;
+        bool under = true;
+        rect_rows(t.s, cr, [&](Pix* p, int w) {
+            under = under && std::equal(p, p + w, sc.copy_under.begin() + (std::ptrdiff_t)at);
+            at += (size_t)w;
+        });
+        if (under) {
+            at = 0;
+            rect_rows(t.s, cr, [&](Pix* p, int w) {
+                std::copy_n(sc.copy_px.begin() + (std::ptrdiff_t)at, w, p);
+                at += (size_t)w;
+            });
+            sc.copy_hits++;
+            src.kept(q.layer, q.version);
+            return Painted::Done;
+        }
+        sc.copy_redraws++;
+    } else if (sc.copy_owing && sc.copy_key == k) {
+        sc.copy_refills++;
+    } else {
+        sc.copy_builds++;
+    }
+    sc.copy_under.resize(n);
+    sc.copy_px.resize(n);
+    size_t at = 0;
+    rect_rows(t.s, cr, [&](Pix* p, int w) {
+        std::copy_n(p, w, sc.copy_under.begin() + (std::ptrdiff_t)at);
+        at += (size_t)w;
+    });
+    Painted r = src.content(q.layer, q.version, c, ox, oy, q.a);
+    at = 0;
+    if (r == Painted::Done)
+        rect_rows(t.s, cr, [&](Pix* p, int w) {
+            std::copy_n(p, w, sc.copy_px.begin() + (std::ptrdiff_t)at);
+            at += (size_t)w;
+        });
+    sc.copy_key = k;
+    sc.copy_ok = r == Painted::Done;
+    sc.copy_owing = r == Painted::Owed;
+    return r;
 }
 
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
@@ -2069,6 +2131,7 @@ size_t FrameScratch::bytes() const
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
+    n += (copy_px.capacity() + copy_under.capacity()) * sizeof(Pix);
     n += held ? sizeof(HeldGroup) : 0;
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
@@ -2092,6 +2155,9 @@ void FrameScratch::release()
     }
     std::vector<Pix>().swap(twin.px);
     std::vector<uint8_t>().swap(twin.m);
+    std::vector<Pix>().swap(copy_px);
+    std::vector<Pix>().swap(copy_under);
+    copy_ok = copy_owing = false;
     held.reset();
     std::vector<WarpRow>().swap(rows);
     std::vector<TurnCol>().swap(turn);

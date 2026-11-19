@@ -293,6 +293,7 @@ public:
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
     Painted np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
+    void np_kept(uint16_t id, uint32_t v);
     void wake_bands(Rect* out) const;
     void part_rects(Rect* out) const;
     void cut_rows(std::vector<Rect>& out) const;
@@ -990,14 +991,15 @@ private:
     bool percent_drawn_ = false;
     PlayState play_drawn_ = PlayState::None;
     struct StatusSeen {
-        int battery = -2, wifi = -2, volume = -2, heart = -2;
-        bool bt = false, percent = false;
+        int battery = -2, wifi = -2, volume = -2, heart = -2, accent = -2;
+        bool bt = false, percent = false, accent_off = false;
         std::string clock;
         PlayState play = PlayState::None;
         bool operator==(const StatusSeen& o) const
         {
             return battery == o.battery && wifi == o.wifi && volume == o.volume && heart == o.heart && bt == o.bt &&
-                   percent == o.percent && clock == o.clock && play == o.play;
+                   percent == o.percent && clock == o.clock && play == o.play && accent == o.accent &&
+                   accent_off == o.accent_off;
         }
     } status_seen_;
     StatusSeen status_live() const;
@@ -1114,6 +1116,7 @@ private:
         int battery = -2, wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
         int slide_d = 0, wraps = 0, art_a = 256;
         std::string clock, wrap_next;
+        PlayState play = PlayState::None;
         const Image* art = nullptr;
         ThumbFade plain_fade;
         Slide drag;
@@ -1207,6 +1210,11 @@ struct NpSrc : FrameSources {
     Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
     {
         return np ? np->np_content(id, v, c, ox, oy, a) : Painted::Gone;
+    }
+    void kept(uint16_t id, uint32_t v) const override
+    {
+        if (np)
+            np->np_kept(id, v);
     }
 };
 

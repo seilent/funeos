@@ -2919,6 +2919,7 @@ private:
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+        void kept(uint16_t id, uint32_t v) const override;
         bool paint(const Op& o, Canvas& c) const override { return ops.paint(o, c); }
         bool retained(const Op& o, RetainedOps& out) const override { return ops.retained(o, out); }
     };

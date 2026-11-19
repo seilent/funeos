@@ -202,6 +202,8 @@ struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
     bool overlap = false;
+    bool copy = false;
+    uint32_t epoch = 0;
 };
 
 enum class Painted : uint8_t { Done, Owed, Gone };
@@ -240,6 +242,7 @@ struct FrameSources {
     virtual bool retained(const Op&, RetainedOps&) const { return false; }
     virtual bool extent(uint16_t, PaintedExt&) const { return false; }
     virtual Painted content(uint16_t, uint32_t, Canvas&, int, int, int) const { return Painted::Gone; }
+    virtual void kept(uint16_t, uint32_t) const {}
 };
 
 struct FramePlane {
@@ -294,6 +297,18 @@ struct FrameScratch {
             return page == o.page && version == o.version && gen == o.gen && rgb == o.rgb && a == o.a;
         }
     };
+    struct CopyKey {
+        uint16_t layer = 0;
+        uint32_t version = 0, gen = 0, epoch = 0;
+        int a = 0, ox = 0, oy = 0;
+        Rect r;
+
+        bool operator==(const CopyKey& o) const
+        {
+            return layer == o.layer && version == o.version && gen == o.gen && epoch == o.epoch && a == o.a &&
+                   ox == o.ox && oy == o.oy && r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 && r.y1 == o.r.y1;
+        }
+    };
     struct Table {
         std::unique_ptr<FrameInk> t;
         std::unique_ptr<InkGroups> g;
@@ -315,10 +330,12 @@ struct FrameScratch {
     const void* scrim_store = nullptr;
     bool scrim_used = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0;
+    uint32_t copy_builds = 0, copy_refills = 0, copy_redraws = 0, copy_hits = 0, copy_direct = 0;
     std::vector<Table> tables;
     std::unique_ptr<FrameInk> fresh;
     size_t table_cap = SIZE_MAX;
     bool occlude = true, fuse = true, own = true, fold = true, use_tables = true, check = false, cover_cut = true;
+    bool copies = true;
     bool quads = true, bound = true, groups = true, repeat = true, faint = true;
     uint32_t frames = 0, fused_rows = 0, under_rows = 0, owned_rows = 0, table_rows = 0, checked_rows = 0, stale_rows = 0;
     uint64_t mix_px = 0;
@@ -346,7 +363,10 @@ struct FrameScratch {
     MapsTally maps;
     bool tally = false, zeros = false, split = true, prefetch = board::kWarpPrefetch;
     Level twin;
+    std::vector<Pix> copy_px, copy_under;
     bool twin_ref = false;
+    CopyKey copy_key;
+    bool copy_ok = false, copy_owing = false;
     std::bitset<Frame::kOps> owed;
     std::unique_ptr<HeldGroup> held;
     FramePlane lent[2];

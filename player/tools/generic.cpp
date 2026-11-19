@@ -129,6 +129,8 @@ static_assert(std::is_same_v<decltype(ref<const FrameSources>().extent(0, ref<Pa
               "frame sources keep the painted extent");
 static_assert(std::is_same_v<decltype(ref<const FrameSources>().content(0, 0, ref<Canvas>(), 0, 0, 0)), Painted>,
               "frame sources keep the painted content");
+static_assert(std::is_same_v<decltype(ref<const FrameSources>().kept(0, 0)), void>,
+              "frame sources keep the kept copy hook");
 static_assert(kCore<WaylandPresenter>, "the wayland presenter keeps the core set");
 static_assert(kLayerSet<WaylandPresenter>, "the wayland presenter keeps the layer set");
 static_assert(premul_px(0xFFFFFF, 245) == 0xF5F5F5F5u && premul_px(0, 245) == 0xF5000000u &&

@@ -1804,6 +1804,8 @@ NowPlaying::StatusSeen NowPlaying::status_live() const
     l.percent = percent_ && *percent_;
     l.clock = clock_ ? *clock_ : std::string();
     l.play = status_play();
+    l.accent = accent_hue();
+    l.accent_off = accent_off();
     return l;
 }
 
@@ -1958,6 +1960,7 @@ void NowPlaying::twin_begin()
     k.volume = volume_drawn_;
     k.heart = heart_drawn_;
     k.clock = clock_drawn_;
+    k.play = play_drawn_;
     k.art = art_drawn_;
     k.art_a = art_a_;
     k.art_track = art_track_;
@@ -2033,6 +2036,7 @@ void NowPlaying::twin_end()
     volume_drawn_ = k.volume;
     heart_drawn_ = k.heart;
     clock_drawn_ = k.clock;
+    play_drawn_ = k.play;
     art_drawn_ = k.art;
     art_a_ = k.art_a;
     art_track_ = k.art_track;
@@ -3351,6 +3355,8 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
     case kTailNpStatus:
         e.r = status_rect();
         e.version = status_ver_;
+        e.copy = true;
+        e.epoch = fonts_.owed_epoch();
         overlap = (wifi_glyph_ && *wifi_glyph_ >= 0) || (volume_ && *volume_ >= 0);
         break;
     case kTailNpShade:
@@ -3383,6 +3389,19 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
     e.gen = boxed ? (uint32_t)((e.r.y0 & 0xFF) << 8 | (e.r.y1 & 0xFF)) : 0;
     e.overlap = overlap;
     return true;
+}
+
+void NowPlaying::np_kept(uint16_t id, uint32_t v)
+{
+    if (id != kTailNpStatus || v != status_ver_)
+        return;
+    battery_drawn_ = status_seen_.battery;
+    bt_drawn_ = status_seen_.bt;
+    wifi_drawn_ = status_seen_.wifi;
+    clock_drawn_ = status_seen_.clock;
+    percent_drawn_ = status_seen_.percent;
+    volume_drawn_ = status_seen_.volume;
+    play_drawn_ = status_seen_.play;
 }
 
 Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a)

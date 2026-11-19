@@ -24436,6 +24436,12 @@ Painted App::AppSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy,
     return s ? s->content(id, v, c, ox, oy, a) : Painted::Gone;
 }
 
+void App::AppSrc::kept(uint16_t id, uint32_t v) const
+{
+    if (const FrameSources* s = of(id))
+        s->kept(id, v);
+}
+
 bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
 {
     if (id != kLayerMenu && id != kLayerQp)

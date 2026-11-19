@@ -2815,7 +2815,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
                     if (!w.empty())
                         return w;
                     sync();
-                    return setup_split(disk, k, s, run + "/funeos.install");
+                    return setup_split(disk, k, s);
                 });
             } else if (a == SetupPage::Act::Format) {
                 format();

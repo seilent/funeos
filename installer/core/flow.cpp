@@ -27,35 +27,6 @@ constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
-constexpr uint64_t kNoAdbMs = 10000;
-constexpr const char* kUsbOffWait = "funeOS turns USB debugging off on the player.";
-
-std::vector<std::string> usb_off_lines()
-{
-    return {"f=/data/funeos/settings.ini",
-            "b=/data/funeos/settings.ini.usbdebug",
-            "s=/data/funeos/state.json",
-            "/usr/bin/funeos.sh stop",
-            "cp -p $f $b 2> /dev/null || rm -f $b",
-            "grep -v '^usbDebug=' $f > $f.tmp 2> /dev/null",
-            "echo usbDebug=off >> $f.tmp",
-            "mv -f $f.tmp $f",
-            "sync",
-            "w=$(sed -n 's/^usbDebug=//p' $f | tail -n 1 | tr -d '\\r ')",
-            "if [ \"$w\" = off ]",
-            "then",
-            "rm -f $b",
-            "echo \"usbdebug: off written\"",
-            "else",
-            "[ ! -e $b ] || mv -f $b $f",
-            "sync",
-            "echo \"usbdebug: failed, read $w\"",
-            "fi",
-            "[ ! -f $s ] || sed 's/\"volume\":[0-9]*/\"volume\":0/' $s > $s.tmp",
-            "[ ! -f $s.tmp ] || mv -f $s.tmp $s",
-            "sync",
-            "/usr/bin/funeos.sh restart"};
-}
 
 std::string lowered(std::string s)
 {
@@ -938,32 +909,12 @@ Flow::StockProps Flow::props(Adb& a)
     return p;
 }
 
-Flow::Step Flow::noadb_step(const Seen& s)
-{
-    if (bound_ && j_.get("usb_debug").rfind("asked", 0) == 0) {
-        uint64_t now = io_.clock.now_ms() + 1;
-        if (!noadb_at_)
-            noadb_at_ = now;
-        if (now - noadb_at_ < kNoAdbMs) {
-            wait_line(kUsbOffWait);
-            return again();
-        }
-        Orientation o = recorded();
-        j_.add("usb_debug", "off " + s.dev.serial + " " + unix_text());
-        j_.add("done", unix_text());
-        if (o.valid())
-            j_.add("kept", "done " + o.text() + " " + unix_text());
-        return done("done");
-    }
-    return stop("noadb", std::string("funeOS on the player has no adb interface: ") + kNoAdbNote + ".");
-}
-
 Flow::Step Flow::dispatch(const Seen& s)
 {
     seen_ = true;
     none_since_ = 0;
     if (s.kind == UnitKind::FuneosNoAdb)
-        return noadb_step(s);
+        return stop("noadb", std::string("funeOS on the player has no adb interface: ") + kNoAdbNote + ".");
     if (!bound_ || kind_.empty()) {
         std::string serial = s.dev.serial, fmode;
         if (s.kind == UnitKind::Funeos) {

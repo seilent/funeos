@@ -425,7 +425,6 @@ SetupRecord record_read(BlockDev& d)
         r.split.funeos_first = get64(h + 32);
         r.split.funeos_last = get64(h + 40);
         memcpy(r.split.guid, h + 48, 16);
-        r.install = get32(h + 76) == 1 && get32(h + 80) == crc32(h + 76, 4);
     }
     if (!r.valid)
         return r;
@@ -471,8 +470,6 @@ bool record_write(BlockDev& d, SetupRecord& r, bool payload)
     memcpy(h + 48, r.split.guid, 16);
     put64(h + 64, n);
     put32(h + 72, crc32(h, 72));
-    put32(h + 76, r.install ? 1 : 0);
-    put32(h + 80, crc32(h + 76, 4));
     int slot = r.valid ? 1 - r.slot : 0;
     if (!put_sectors(d, at + (uint64_t)slot, h, 1))
         return false;

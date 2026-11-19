@@ -25458,7 +25458,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
             item_ver_[i]++;
     if (watermark_owed_)
         mark_ver_++;
-    bold_drawn_ = lit;
+    lit_drawn_ = lit;
     home_retry_ = false;
     if (Op* o = f.add(OpKind::Quad, kOpPeek)) {
         o->layer = kLayerQp;
@@ -26883,7 +26883,7 @@ uint64_t App::np_home_key(int64_t at) const
     mix(prefs().quickplay);
     mix((uint64_t)home_scroll_.pos());
     mix((uint64_t)(int64_t)focus_);
-    mix((uint64_t)(int64_t)bold_drawn_);
+    mix((uint64_t)(int64_t)lit_drawn_);
     mix((uint64_t)ring_alpha(at));
     mix(player_ && player_->playing());
     for (const Item& it : items_)
@@ -30432,7 +30432,6 @@ void App::move_start(MoveKind k, int64_t now)
         table_room();
     }
     MoveEnds e;
-    e.retarget = retargeting_;
     e.np_queue = !from_home && from == PageId::Np && !to_home && to == PageId::Queue;
     e.turn = m.turn;
     {

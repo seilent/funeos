@@ -4499,7 +4499,7 @@ private:
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, ring_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;
-    int bold_drawn_ = -1;
+    int lit_drawn_ = -1;
     bool home_retry_ = false;
 #endif
     Rect menu_ink_;

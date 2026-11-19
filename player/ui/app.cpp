@@ -36001,6 +36001,7 @@ int App::strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row
         if (ls[i].row == row)
             h = std::max(h, ls[i].strip.y1);
     s = PivStrip{key, id, layout, travel, row, ++piv_ver_, ++piv_use_, h};
+    piv_strip_gen_[pick]++;
     return pick;
 }
 

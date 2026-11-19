@@ -1086,9 +1086,11 @@ crashnet() {
 
 crash_dead() {
     local lm= a b
-    card force
-    [ $fam = x1600 ] && kept_k "$sd"
-    [ $fam = x1600 ] && dead_logs && lm="Logs are in funeos-logs on the card."
+    if [ $fam = x1600 ]; then
+        card force
+        kept_k "$sd"
+        dead_logs && lm="Logs are in funeos-logs on the card."
+    fi
     { read -r a; read -r b; } << EOF
 $(fix_words)
 EOF

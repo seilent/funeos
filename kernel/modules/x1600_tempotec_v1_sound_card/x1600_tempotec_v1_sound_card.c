@@ -24,6 +24,7 @@ extern void cs43198_set_dsd_en(int en);
 extern void cs43198_clk_start(void);
 extern void cs43198_clk_stop(void);
 extern void cs43198_hp_down(void);
+extern int cs43198_hp_bracket(int shutdown);
 extern void cs43198_rail_on(void);
 extern void cs43198_rail_off(void);
 extern void aic_slave_trigger(void (*start)(void *data), void (*stop)(void *data));
@@ -382,6 +383,13 @@ static void codec_board_shutdown(struct platform_device *pdev)
 {
 	mutex_lock(&out_lock);
 	out_shutdown = true;
+	if (cs43198_hp_bracket(out_shutdown)) {
+		hbc3000_start();
+		cs43198_clk_start();
+		cs43198_hp_down();
+		hbc3000_stop();
+		cs43198_clk_stop();
+	}
 	dac_off();
 	msleep(20);
 	mutex_unlock(&out_lock);

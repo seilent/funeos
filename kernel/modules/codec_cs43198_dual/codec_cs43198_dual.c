@@ -615,6 +615,29 @@ out:
 }
 EXPORT_SYMBOL(cs43198_hp_down);
 
+int cs43198_hp_bracket(int shutdown)
+{
+	struct cs43198_priv *c = g_cs43198;
+	u8 v[ARRAY_SIZE(cs43198_addrs)][4];
+	int i, on;
+
+	if (!c)
+		return 0;
+	mutex_lock(&c->reg_mutex);
+	on = cs43198_bracket(shutdown, c->rail, c->loaded, c->clocked);
+	if (antipop_trace && on)
+		for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+			if (!__cs43198_read_reg(cs43198_addrs[i], CS43198_PCM_VOL_A, &v[i][0]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], CS43198_PCM_VOL_B, &v[i][1]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], CS43198_DSD_VOL_A, &v[i][2]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], CS43198_DSD_VOL_B, &v[i][3]))
+				printk(KERN_INFO "[CS43198_DUAL] bracket %#x: vol %#x %#x, dsd vol %#x %#x\n",
+				       cs43198_addrs[i], v[i][0], v[i][1], v[i][2], v[i][3]);
+	mutex_unlock(&c->reg_mutex);
+	return on;
+}
+EXPORT_SYMBOL(cs43198_hp_bracket);
+
 void cs43198_rail_on(void)
 {
 	struct cs43198_priv *c = g_cs43198;

@@ -39,6 +39,9 @@ enum {
 	CS43198_R_PUTOFF,
 	CS43198_R_SAME,
 	CS43198_R_PUT,
+	CS43198_R_BRACKET,
+	CS43198_R_RUNNING,
+	CS43198_R_HPRAIL,
 };
 
 static int cs43198_mut;
@@ -294,6 +297,17 @@ static inline void cs43198_trim_put(int *field, int v, int err)
 {
 	if (CS43198_RULE(PUT) && !err)
 		*field = v;
+}
+
+static inline int cs43198_bracket(int shutdown, int rail, int loaded, int clocked)
+{
+	if (!shutdown || !loaded)
+		return 0;
+	if (CS43198_RULE(HPRAIL) && !rail)
+		return 0;
+	if (CS43198_RULE(RUNNING) && clocked)
+		return 0;
+	return CS43198_RULE(BRACKET);
 }
 
 #endif

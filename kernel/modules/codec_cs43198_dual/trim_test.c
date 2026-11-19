@@ -646,6 +646,31 @@ static int off_fills(void)
 	return picks(CS43198_WHY_TRIM, 0);
 }
 
+static int down_norail(void)
+{
+	return !cs43198_bracket(1, 0, 1, 0);
+}
+
+static int down_unloaded(void)
+{
+	return !cs43198_bracket(1, 1, 0, 0);
+}
+
+static int down_clocked(void)
+{
+	return !cs43198_bracket(1, 1, 1, 1);
+}
+
+static int down_unclocked(void)
+{
+	return cs43198_bracket(1, 1, 1, 0);
+}
+
+static int down_suspend(void)
+{
+	return !cs43198_bracket(0, 1, 1, 0);
+}
+
 static const struct {
 	const char *name;
 	int (*fn)(void);
@@ -703,6 +728,11 @@ static const struct {
 	{ "keep raised and lowered with no leak keeps the record", no_leak },
 	{ "the flag off is full off", off },
 	{ "a full off load fills, so a 0 to 1 flip trims at once", off_fills },
+	{ "at shutdown with the rail down nothing is bracketed", down_norail },
+	{ "at shutdown with the chips not loaded nothing is bracketed", down_unloaded },
+	{ "at shutdown with the clocks running nothing is bracketed", down_clocked },
+	{ "at shutdown a loaded chip on the rail with the clocks stopped is bracketed", down_unclocked },
+	{ "at suspend nothing is bracketed", down_suspend },
 };
 
 static const struct {
@@ -746,6 +776,9 @@ static const struct {
 	{ CS43198_R_SAME, "no value check in a put: a new value writes nothing", put_new },
 	{ CS43198_R_PUT, "no record update in a put: a filter put leaves the record behind", put_filter_ok },
 	{ CS43198_R_PUT, "no record update in a put: a DRE put leaves the record behind", put_dre_ok },
+	{ CS43198_R_BRACKET, "no bracket: a chip up with the clocks stopped drops live", down_unclocked },
+	{ CS43198_R_RUNNING, "no clock check: the clocks running are bracketed again", down_clocked },
+	{ CS43198_R_HPRAIL, "no rail check: a chip with the rail down is bracketed", down_norail },
 };
 
 int main(void)

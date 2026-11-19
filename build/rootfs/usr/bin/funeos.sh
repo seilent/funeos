@@ -2307,7 +2307,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 say "n $n, recovery"
                 recovery
             else
-                say "n $n, runs not written, no recovery"
+                gate_msg "runs not written" "The run count is not written."
+                quit "crash net"
             fi
         fi
         if [ -n "$resc" ]; then

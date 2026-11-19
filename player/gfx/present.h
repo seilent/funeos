@@ -523,8 +523,7 @@ public:
     uint32_t busy() const { return busy_; }
     uint32_t stale() const { return stale_; }
     uint32_t failed() const { return failed_; }
-    uint32_t blind() const { return blind_; }
-    bool deaf() const { return deaf_; }
+    bool lost() const { return lost_; }
     ShowState show_state() const;
     int event_fd() const { return efd_; }
     bool ready();
@@ -573,6 +572,7 @@ public:
     void gpu_keep_posted(bool on) { keep_posted_ = on; }
     bool gpu_posted(GlFrameCmd& out) const;
     static inline void (*shot_screen)(const DrmPresenter& p, uint32_t seq, uint32_t* px, int stride) = nullptr;
+    static inline std::atomic<void (*)(bool read)> event_hold{nullptr};
 #endif
     GpuStats gpu_stats() const;
     int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }
@@ -619,9 +619,9 @@ private:
     static void* drm_entry(void* self);
     void drm_run();
     void drm_lost(const char* why);
-    void drm_done(const drm_event_vblank& e);
+    bool drm_done(const drm_event_vblank& e);
     void drm_frame(Rect portrait);
-    void drm_post(std::unique_lock<std::mutex>& lk, int b);
+    void drm_post(int b);
     void drm_flip(int b);
     bool drm_expire();
     void drm_settle(std::unique_lock<std::mutex>& lk);
@@ -704,8 +704,8 @@ private:
     std::condition_variable cv_;
     bool waiting_ = false;
     std::vector<PanDone> done_;
-    std::atomic<bool> deaf_{false};
-    std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0}, blind_{0};
+    std::atomic<bool> lost_{false};
+    std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0};
 };
 
 template <class P>

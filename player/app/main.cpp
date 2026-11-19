@@ -2073,6 +2073,7 @@ public:
         std::lock_guard<std::mutex> g(m_);
         sleep_ = screen_.dark() || sleep_;
     }
+    bool lost() const { return lost_; }
 
 private:
     void loop()
@@ -2116,6 +2117,11 @@ private:
                 page.frame(nms, p);
                 drawn = nms;
             }
+            if (p.lost()) {
+                lost_ = true;
+                fprintf(stderr, "funeos: update page ends, the update goes on headless\n");
+                return;
+            }
             int64_t t = now_ns() / 1000000;
             pollfd f{p.event_fd(), POLLIN, 0};
             if (poll(&f, f.fd >= 0 ? 1 : 0, !dimmed && page.animating(t) ? p.frame_wait(t, drawn) : 50) == 1) {
@@ -2132,6 +2138,7 @@ private:
     uint64_t seq_ = 0;
     UpdScreen screen_;
     bool sleep_ = false, wake_ = false, started_ = false;
+    std::atomic<bool> lost_{false};
 };
 
 std::string first_line(const std::string& path)
@@ -2209,7 +2216,7 @@ UpdHooks recovery_hooks(const UpdEnv& e, const std::string& run, int& dog, int64
 }
 
 UpdEnd recovery_update(Fonts& fonts, const UpdEnv& e, const std::string& run, int& dog, int64_t& fed,
-                       std::string& why)
+                       std::string& why, bool& page_lost)
 {
     UpdPage& page = *new UpdPage(fonts);
     Input in(KeyUse::Menu);
@@ -2244,7 +2251,9 @@ UpdEnd recovery_update(Fonts& fonts, const UpdEnv& e, const std::string& run, in
                 return true;
         return false;
     };
-    return upd_run(e, h, &why);
+    UpdEnd end = upd_run(e, h, &why);
+    page_lost = page.lost();
+    return end;
 }
 
 InstallRun::Io install_io(const UpdEnv& e, const std::string& run, int& dog, int64_t& fed,
@@ -2303,7 +2312,8 @@ int run_recovery(Fonts& fonts)
     int dog = -1;
     int64_t fed = 0;
     UpdEnv e = recovery_env(run);
-    UpdEnd end = recovery_update(fonts, e, run, dog, fed, why);
+    bool page_lost = false;
+    UpdEnd end = recovery_update(fonts, e, run, dog, fed, why, page_lost);
     switch (end) {
     case UpdEnd::Reboot:
         return write_atomic(run + "/funeos.reboot", "update", 6) ? 0 : 1;
@@ -2328,8 +2338,10 @@ int run_recovery(Fonts& fonts)
         perror("funeos: recovery event setup");
         return 1;
     }
+    if (page_lost)
+        fprintf(stderr, "funeos: recovery goes on with no screen, the update page lost its presenter\n");
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+    if (!p.open(env("FD_PRESENT", "warp+kick"), !page_lost && env("FD_FB", "") != "mem"))
         return 1;
     Input in(KeyUse::Menu);
     in.open_all(false);
@@ -2383,7 +2395,8 @@ int run_recovery(Fonts& fonts)
     while (running) {
         int64_t nms = now_ns() / 1000000;
         bool lit = !ir || !ir->dark();
-        int timeout = lit && page.animating(nms) ? p.frame_wait(nms, drawn) : -1;
+        bool gone = page_lost || p.lost();
+        int timeout = lit && !gone && page.animating(nms) ? p.frame_wait(nms, drawn) : -1;
         for (int64_t at : {page.wake_at(nms), in.deadline(), ir ? ir->wake_at(nms) : (int64_t)-1})
             if (at >= 0) {
                 int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
@@ -2420,14 +2433,17 @@ int run_recovery(Fonts& fonts)
                 rr.act(page.event(e, nms), nms);
         if (ir)
             ir->tick(nms);
-        if ((!ir || !ir->dark()) && page.animating(nms) && p.claim()) {
+        gone = page_lost || p.lost();
+        if ((!ir || !ir->dark()) && !gone && page.animating(nms) && p.claim()) {
             page.frame(nms, p);
             drawn = nms;
         }
-        if (ir ? ir->finish(now_ns() / 1000000) : rr.finish(now_ns() / 1000000))
+        if (ir ? ir->finish(now_ns() / 1000000, gone) : rr.finish(now_ns() / 1000000, gone))
+            running = false;
+        if (gone && !(ir ? ir->busy() : rr.busy()))
             running = false;
     }
-    int rc = ir && ir->stopped() ? 1 : 0;
+    int rc = (ir && ir->stopped()) || page_lost || p.lost() ? 1 : 0;
     ir.reset();
     p.stop();
     return rc;
@@ -2495,7 +2511,7 @@ int run_chargewait(Fonts& fonts)
         for (int64_t at : {lit ? w.wake_at() : (int64_t)-1, in.deadline()})
             if (at >= 0)
                 timeout = std::min(timeout, (int)std::clamp<int64_t>(at - nms, 0, ChargeWait::kReadMs));
-        if (lit && page.animating(nms))
+        if (lit && !p.lost() && page.animating(nms))
             timeout = std::min(timeout, 16);
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
@@ -2524,13 +2540,13 @@ int run_chargewait(Fonts& fonts)
             ChargeWait::End k = w.key(nms, e.kind == Ev::PowerTap);
             if (end == ChargeWait::End::None)
                 end = k;
-            if (!lit) {
+            if (!lit && !p.lost()) {
                 p.sleep(false);
                 lit = true;
             }
             status();
         }
-        if (lit && page.animating(nms) && p.claim())
+        if (lit && !p.lost() && page.animating(nms) && p.claim())
             page.frame(nms, p);
     }
     log_info("funeos: charge wait ends, %s\n", quit                                 ? "stopped"
@@ -2791,7 +2807,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
     int64_t drawn = -1;
     while (running) {
         int64_t nms = now_ns() / 1000000;
-        int timeout = page.animating(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
+        int timeout = !p.lost() && page.animating(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
         for (int64_t at : {page.wake_at(nms), in.deadline()})
             if (at >= 0) {
                 int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
@@ -2883,17 +2899,19 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
                 first = false;
             }
         }
-        if (reboot && !page.animating(now_ns() / 1000000)) {
+        if (reboot && (p.lost() || !page.animating(now_ns() / 1000000))) {
             write_atomic(run + "/funeos.reboot", "", 0);
             running = false;
         }
         if (quit && !busy)
             running = false;
+        if (p.lost() && !busy)
+            running = false;
     }
     if (worker.joinable())
         worker.join();
     p.stop();
-    return 0;
+    return p.lost() ? 1 : 0;
 }
 #endif
 
@@ -9479,7 +9497,7 @@ int main(int argc, char** argv)
         mem::start_line(mem::meminfo_kb("/proc/meminfo", "MemTotal:"));
         mem::g_fill = env("FUNEOS_FILLCAPS", "0") == "1";
     }
-    bool gate_exit = false, restarted = false;
+    bool gate_exit = false, restarted = false, present_lost = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
     int r1_cycles = atoi(env("FUNEOS_AUTO_R1", "0").c_str());
@@ -11542,6 +11560,12 @@ int main(int argc, char** argv)
         int depth = gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth();
         p.gpu_depth(depth);
 #endif
+#ifdef FD_DRM
+        if (p.lost()) {
+            present_lost = true;
+            running = false;
+        }
+#endif
         if constexpr (board::kUiRt)
             if (rt.on()) {
                 UiRtIn ri;
@@ -11857,5 +11881,5 @@ int main(int argc, char** argv)
     playing_mark.set(false);
     return host_exit(gate_exit || restarted, p.activated(), p.lost());
 #endif
-    return gate_exit ? 3 : 0;
+    return present_lost ? 1 : gate_exit ? 3 : 0;
 }

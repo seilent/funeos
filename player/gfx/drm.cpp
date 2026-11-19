@@ -409,14 +409,7 @@ void DrmPresenter::drm_run()
     alignas(8) char b[1024];
     std::vector<pollfd> f;
     GlClient* gl = nullptr;
-    auto end = [&] {
-        if (!gl)
-            return;
-        gl->stop();
-        std::lock_guard<std::mutex> lk(mu_);
-        gpu_keep_ = gpu_keep_ || gpu_kept(*gl);
-        gpu_retire();
-    };
+    const char* why = nullptr;
     for (;;) {
         f.assign({{dfd_, POLLIN, 0}, {qfd_, POLLIN, 0}, {gfd_, POLLIN, 0}});
         int timeout = -1;
@@ -428,8 +421,8 @@ void DrmPresenter::drm_run()
             int64_t d = gl->next_deadline();
             {
                 std::lock_guard<std::mutex> lk(mu_);
-                if (pending_ && (pend_buf_ >= 2 || waiting_))
-                    d = std::min(d, flip_ns_ + (deaf_ ? 2 * period_ns_ : kFlipBoundNs));
+                if (pending_ && !lost_ && (pend_buf_ >= 2 || waiting_))
+                    d = std::min(d, flip_ns_ + kFlipBoundNs);
                 for (int i = 0; i < ntgt(); i++)
                     if (gst_[i] == GState::Ready)
                         d = std::min(d, mono_ns() + period_ns_);
@@ -440,127 +433,137 @@ void DrmPresenter::drm_run()
         if (poll(f.data(), f.size(), timeout) < 0) {
             if (errno == EINTR)
                 continue;
-            drm_lost(strerror(errno));
-            end();
-            return;
+            why = strerror(errno);
+            break;
         }
-        if (f[1].revents) {
-            end();
-            return;
-        }
+        if (f[1].revents)
+            break;
         if (f[2].revents) {
             uint64_t x;
             ssize_t n = read(gfd_, &x, sizeof x);
             (void)n;
         }
         if (f[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-            drm_lost("event fd closed");
-            end();
-            return;
+            why = "event fd closed";
+            break;
         }
         if (f[0].revents & POLLIN) {
-            ssize_t n = read(dfd_, b, sizeof b);
-            if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
-                drm_lost(n ? strerror(errno) : "event fd at end");
-                end();
-                return;
-            }
-            for (size_t at = 0; n > 0 && at + sizeof(drm_event) <= (size_t)n;) {
-                drm_event h;
-                memcpy(&h, b + at, sizeof h);
-                if (h.length < sizeof h || at + h.length > (size_t)n)
+#ifndef FD_ALSA
+            if (void (*hold)(bool) = event_hold.load())
+                hold(false);
+#endif
+            bool wake = false;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                ssize_t n = read(dfd_, b, sizeof b);
+                if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
+                    why = n ? strerror(errno) : "event fd at end";
                     break;
-                if (h.type == DRM_EVENT_FLIP_COMPLETE && h.length >= sizeof(drm_event_vblank)) {
-                    drm_event_vblank v;
-                    memcpy(&v, b + at, sizeof v);
-                    drm_done(v);
                 }
-                at += h.length;
+#ifndef FD_ALSA
+                if (void (*hold)(bool) = event_hold.load())
+                    hold(true);
+#endif
+                for (size_t at = 0; n > 0 && at + sizeof(drm_event) <= (size_t)n;) {
+                    drm_event h;
+                    memcpy(&h, b + at, sizeof h);
+                    if (h.length < sizeof h || at + h.length > (size_t)n)
+                        break;
+                    if (h.type == DRM_EVENT_FLIP_COMPLETE && h.length >= sizeof(drm_event_vblank)) {
+                        drm_event_vblank v;
+                        memcpy(&v, b + at, sizeof v);
+                        wake = drm_done(v) || wake;
+                    }
+                    at += h.length;
+                }
+            }
+            if (wake) {
+                uint64_t one = 1;
+                ssize_t w = write(efd_, &one, sizeof one);
+                (void)w;
             }
         }
         if (gl)
             gpu_tick();
     }
+    if (why) {
+        std::lock_guard<std::mutex> lk(mu_);
+        drm_lost(why);
+    }
+    if (!gl)
+        return;
+    gl->stop();
+    std::lock_guard<std::mutex> lk(mu_);
+    gpu_keep_ = gpu_keep_ || gpu_kept(*gl);
+    gpu_retire();
 }
 
 void DrmPresenter::drm_lost(const char* why)
 {
-    bool wake = false;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        deaf_ = true;
-        fprintf(stderr, "funeos: drm events: %s, flips free after %lld ms from now\n", why,
-                (long long)(2 * period_ns_ / 1000000));
-        cv_.notify_all();
-        if (waiting_) {
-            waiting_ = false;
-            wake = true;
-        }
-    }
-    if (wake) {
-        uint64_t one = 1;
-        ssize_t n = write(efd_, &one, sizeof one);
-        (void)n;
-    }
+    if (lost_)
+        return;
+    fprintf(stderr, "funeos: drm presenter lost: %s\n", why);
+    present_fail(why);
+    lost_ = true;
+    cv_.notify_all();
+    waiting_ = false;
+    uint64_t one = 1;
+    ssize_t n = write(efd_, &one, sizeof one);
+    (void)n;
 }
 
-void DrmPresenter::drm_done(const drm_event_vblank& v)
+bool DrmPresenter::drm_done(const drm_event_vblank& v)
 {
     int64_t t = (int64_t)v.tv_sec * 1000000000 + (int64_t)v.tv_usec * 1000;
     bool wake = false;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        vbl_ns_ = t;
+    vbl_ns_ = t;
+    if constexpr (kFlipFallback) {
+        stuck_ = false;
+        show_.events++;
+    }
+    if (pending_ && v.user_data == pend_seq_) {
         if constexpr (kFlipFallback) {
-            stuck_ = false;
-            show_.events++;
+            if (show_.first == FirstPath::None)
+                show_.first = FirstPath::Flip;
+            show_.shown++;
         }
-        if (pending_ && v.user_data == pend_seq_) {
-            if constexpr (kFlipFallback) {
-                if (show_.first == FirstPath::None)
-                    show_.first = FirstPath::Flip;
-                show_.shown++;
-            }
-            pending_ = false;
-            for (int i = 0; i < ntgt(); i++)
-                if (gst_[i] == GState::Shown)
-                    gst_[i] = GState::Free;
-            front_ = pend_buf_;
-            front_seq_ = pend_seq_;
-            if (front_ >= 2)
-                gst_[front_ - 2] = GState::Shown;
-            else
-                cpu_last_ = front_;
-            if (done_.size() >= kDoneCap)
-                done_.erase(done_.begin());
-            PanDone d{pend_seq_, conv_ns_, t - flip_ns_, t};
-            d.gpu_ns = pend_buf_ >= 2 ? flip_gpu_ns_ : -1;
-            d.ready_ns = pend_buf_ >= 2 ? flip_ready_ns_ : -1;
-            d.post_ns = pend_buf_ >= 2 ? flip_post_ns_ : -1;
-            done_.push_back(d);
-            cv_.notify_all();
-        } else {
-            stale_++;
-            if constexpr (kFlipFallback)
-                if (show_.crtc)
-                    show_.late++;
-        }
-        if (!pending_ && retry_ && !dark_)
-            drm_flip(retry_buf_);
-        if (waiting_ && claimable()) {
-            waiting_ = false;
-            wake = true;
-        }
+        pending_ = false;
+        for (int i = 0; i < ntgt(); i++)
+            if (gst_[i] == GState::Shown)
+                gst_[i] = GState::Free;
+        front_ = pend_buf_;
+        front_seq_ = pend_seq_;
+        if (front_ >= 2)
+            gst_[front_ - 2] = GState::Shown;
+        else
+            cpu_last_ = front_;
+        if (done_.size() >= kDoneCap)
+            done_.erase(done_.begin());
+        PanDone d{pend_seq_, conv_ns_, t - flip_ns_, t};
+        d.gpu_ns = pend_buf_ >= 2 ? flip_gpu_ns_ : -1;
+        d.ready_ns = pend_buf_ >= 2 ? flip_ready_ns_ : -1;
+        d.post_ns = pend_buf_ >= 2 ? flip_post_ns_ : -1;
+        done_.push_back(d);
+        cv_.notify_all();
+    } else {
+        stale_++;
+        if constexpr (kFlipFallback)
+            if (show_.crtc)
+                show_.late++;
     }
-    if (wake) {
-        uint64_t one = 1;
-        ssize_t n = write(efd_, &one, sizeof one);
-        (void)n;
+    if (!pending_ && retry_ && !dark_)
+        drm_flip(retry_buf_);
+    if (waiting_ && claimable()) {
+        waiting_ = false;
+        wake = true;
     }
+    return wake;
 }
 
 int DrmPresenter::drm_page(int b, uint32_t seq)
 {
+    if (lost_)
+        return EIO;
     if constexpr (kFlipFallback) {
         if (show_.crtc)
             return drm_crtc(b, seq);
@@ -570,7 +573,7 @@ int DrmPresenter::drm_page(int b, uint32_t seq)
     drm_mode_crtc_page_flip f{};
     f.crtc_id = crtc_;
     f.fb_id = drm_buf(b).fb;
-    f.flags = deaf_ ? 0 : DRM_MODE_PAGE_FLIP_EVENT;
+    f.flags = DRM_MODE_PAGE_FLIP_EVENT;
     f.user_data = seq;
     int64_t t = mono_ns();
     if (dio_(dfd_, DRM_IOCTL_MODE_PAGE_FLIP, &f) == 0) {
@@ -683,12 +686,23 @@ void DrmPresenter::drm_flip(int b)
 
 bool DrmPresenter::drm_expire()
 {
-    if (!pending_ || mono_ns() - flip_ns_ < (deaf_ ? 2 * period_ns_ : kFlipBoundNs))
+    if (!pending_ || lost_ || mono_ns() - flip_ns_ < kFlipBoundNs)
         return false;
-    if (deaf_)
-        blind_++;
-    else
-        missed_++;
+    if constexpr (!kFlipFallback) {
+        pollfd q{dfd_, POLLIN, 0};
+        int r = poll(&q, 1, 0);
+        if (r < 0 && errno == EINTR)
+            return false;
+        if (r < 0) {
+            drm_lost(strerror(errno));
+        } else if (r == 0 || !(q.revents & POLLIN)) {
+            char why[48];
+            snprintf(why, sizeof why, "no flip event in %lld ms", (long long)(kFlipBoundNs / 1000000));
+            drm_lost(why);
+        }
+        return false;
+    }
+    missed_++;
     pending_ = false;
     if constexpr (kFlipFallback) {
         stuck_ = true;
@@ -708,8 +722,10 @@ bool DrmPresenter::drm_expire()
 
 void DrmPresenter::drm_settle(std::unique_lock<std::mutex>& lk)
 {
-    while (pending_ && !drm_expire())
-        cv_.wait_for(lk, std::chrono::nanoseconds(flip_ns_ + (deaf_ ? 2 * period_ns_ : kFlipBoundNs) - mono_ns()));
+    while (pending_ && dthread_ && !drm_expire() && !lost_) {
+        int64_t left = flip_ns_ + kFlipBoundNs - mono_ns();
+        cv_.wait_for(lk, std::chrono::nanoseconds(left > 0 ? left : period_ns_));
+    }
 }
 
 void DrmPresenter::drm_frame(Rect p)
@@ -755,10 +771,10 @@ void DrmPresenter::drm_frame(Rect p)
     convert_ns_ += t1 - t0;
     conv_ns_ += t1 - t0;
     if (!held_)
-        drm_post(lk, b);
+        drm_post(b);
 }
 
-void DrmPresenter::drm_post(std::unique_lock<std::mutex>& lk, int b)
+void DrmPresenter::drm_post(int b)
 {
     if (dark_) {
         retry_ = true;
@@ -766,13 +782,6 @@ void DrmPresenter::drm_post(std::unique_lock<std::mutex>& lk, int b)
         return;
     }
     drm_flip(b);
-    if (!deaf_ || !retry_)
-        return;
-    int64_t at = mono_ns() + 2 * period_ns_;
-    while (!dark_ && mono_ns() < at)
-        cv_.wait_for(lk, std::chrono::nanoseconds(at - mono_ns()));
-    if (!dark_ && !pending_)
-        drm_flip(b);
 }
 
 void DrmPresenter::drm_dpms(uint64_t v)
@@ -1912,8 +1921,6 @@ bool DrmPresenter::claim()
     if constexpr (kFlipFallback)
         if (stuck_ && !show_.shown && !show_.crtc && !pending_ && !dark_)
             drm_flip(front_);
-    if (deaf_ && retry_ && !pending_ && !dark_)
-        drm_flip(retry_buf_);
     if (claimable())
         return true;
     waiting_ = true;
@@ -1979,7 +1986,7 @@ void DrmPresenter::flip()
     if (!held_)
         return;
     held_ = false;
-    drm_post(lk, scope_buf_);
+    drm_post(scope_buf_);
 }
 
 void DrmPresenter::sleep(bool on)

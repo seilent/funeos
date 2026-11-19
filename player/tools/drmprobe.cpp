@@ -44,8 +44,8 @@ int64_t pct(std::vector<int64_t> v, int p)
 
 void counts(const Presenter& p)
 {
-    printf("RESULT counters flips %u waits %u missed %u busy %u stale %u failed %u blind %u events %s\n", p.pans(),
-           p.waits(), p.missed(), p.busy(), p.stale(), p.failed(), p.blind(), p.deaf() ? "lost" : "ok");
+    printf("RESULT counters flips %u waits %u missed %u busy %u stale %u failed %u presenter %s\n", p.pans(),
+           p.waits(), p.missed(), p.busy(), p.stale(), p.failed(), p.lost() ? "lost" : "ok");
 }
 
 int flip(int frames, bool full)

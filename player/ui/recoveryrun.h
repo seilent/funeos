@@ -22,7 +22,7 @@ public:
     {
     }
     void act(RecoveryPage::Act a, int64_t now);
-    bool finish(int64_t now);
+    bool finish(int64_t now, bool lost);
     bool busy() const { return done_ != nullptr; }
 
 private:
@@ -64,7 +64,7 @@ public:
     bool key(const Event& e, int64_t now);
     void act(RecoveryPage::Act a, int64_t now);
     void tick(int64_t now);
-    bool finish(int64_t now);
+    bool finish(int64_t now, bool lost);
     bool busy() const { return done_ != nullptr || stop_ || job_ == Job::Pick; }
     bool stopped() const { return stop_; }
     bool cancelled() const { return cancel_.load(); }

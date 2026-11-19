@@ -70,8 +70,6 @@ public:
     uint32_t busy() const { return wl_on_ ? 0 : drm_.busy(); }
     uint32_t stale() const { return wl_on_ ? 0 : drm_.stale(); }
     uint32_t failed() const { return wl_on_ ? 0 : drm_.failed(); }
-    uint32_t blind() const { return wl_on_ ? 0 : drm_.blind(); }
-    bool deaf() const { return !wl_on_ && drm_.deaf(); }
     int event_fd() const { return wl_on_ ? wl_.event_fd() : drm_.event_fd(); }
     bool ready() { return wl_on_ ? wl_.ready() : drm_.ready(); }
     bool claim() { return wl_on_ ? wl_.claim() : drm_.claim(); }
@@ -159,7 +157,7 @@ public:
     int display_fd() const { return wl_on_ ? wl_.display_fd() : -1; }
     bool pump() { return !wl_on_ || wl_.pump(); }
     bool blocked() const { return wl_on_ && wl_.blocked(); }
-    bool lost() const { return wl_on_ && wl_.lost(); }
+    bool lost() const { return wl_on_ ? wl_.lost() : drm_.lost(); }
     bool closed() const { return wl_on_ && wl_.closed(); }
     bool activated() const { return !wl_on_ || wl_.activated(); }
     bool background() const { return wl_on_ && wl_.background(); }

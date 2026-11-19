@@ -44,9 +44,9 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
     }
 }
 
-bool RecoveryRun::finish(int64_t now)
+bool RecoveryRun::finish(int64_t now, bool lost)
 {
-    if (!done_ || page_.animating(now) || (hold_toast_ && page_.toast_visible(now)))
+    if (!done_ || (!lost && (page_.animating(now) || (hold_toast_ && page_.toast_visible(now)))))
         return false;
     if (!write_atomic(run_ + "/" + done_, "", 0))
         fprintf(stderr, "funeos: recovery %s/%s not written\n", run_.c_str(), done_);
@@ -356,11 +356,11 @@ void InstallRun::tick(int64_t now)
         sleep(true);
 }
 
-bool InstallRun::finish(int64_t now)
+bool InstallRun::finish(int64_t now, bool lost)
 {
     if (stop_)
         return true;
-    if (!done_ || (!dark_ && page_.animating(now)))
+    if (!done_ || (!lost && !dark_ && page_.animating(now)))
         return false;
     if (!write_atomic(run_ + "/" + done_, "", 0))
         fprintf(stderr, "funeos: recovery %s/%s not written\n", run_.c_str(), done_);

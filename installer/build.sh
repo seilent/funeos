@@ -36,7 +36,8 @@ usage: installer/build.sh TARGET...
   test     host unit tests on the fake unit
   asan     the same under ASan and UBSan
   wintest  the host unit tests for Windows, out/wintest/installer-test.exe (built, not run)
-  release  the release archives
+  release  the release archives, versioned only by FUNEOS_INSTALL_VERSION or .funeos-release
+  version  print the version a build stamps and exit, "version release" the release's
   lists    the compile and link lines of every target, as player/board/configs.txt holds them
   gen      the sources and the generated headers of every target, no compile
 Output: \$FUNEOS_INSTALLER_OUT (default installer/out). The last line is "installer: N passed, M failed".
@@ -60,6 +61,23 @@ winsrc=()
 tool_ver=${FUNEOS_INSTALL_VERSION:-$(git -C "$repo" describe --tags --always --dirty 2> /dev/null || echo dev)}
 [[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] || tool_ver=dev
 ((lsmode == 0)) || tool_ver=@version
+
+release_ver() {
+    local v=${FUNEOS_INSTALL_VERSION:-}
+    [[ -n $v || ! -f $repo/.funeos-release ]] || v=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
+    [[ $v =~ ^[A-Za-z0-9._+-]+$ ]] || {
+        echo "installer: release needs a version from FUNEOS_INSTALL_VERSION or $repo/.funeos-release, got '$v'" >&2
+        return 1
+    }
+    tool_ver=$v
+}
+
+if [[ ${1:-} == version ]]; then
+    inner=1
+    [[ ${2:-} != release ]] || release_ver || exit 1
+    echo "$tool_ver"
+    exit 0
+fi
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -432,6 +450,9 @@ if ((lsmode)); then
     exit 0
 fi
 (($#)) || { usage; failed=1; exit 2; }
+for t in "$@"; do
+    [[ $t != release ]] || release_ver || { failed=1; exit 1; }
+done
 mkdir -p "$out" "$tmp"
 . "$repo/player/objects.sh"
 cmp -s <("$BASH" "$here/build.sh" lists) <(awk 'index($1, "installer-") == 1' "$repo/player/board/configs.txt") ||
@@ -448,7 +469,10 @@ for t in "$@"; do
             step win64 win64_build
             step wintest wintest_build
             ;;
-        test) run_tests host ;;
+        test)
+            step version "$here/tests/version.sh"
+            run_tests host
+            ;;
         asan) run_tests asan -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
         wintest) step wintest wintest_build ;;
         gen) step gen gen_all ;;

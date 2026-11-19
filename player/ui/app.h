@@ -1891,11 +1891,10 @@ private:
         EqField field = EqField::Type;
         std::string title, value, path;
         bool line = false, mixed = false;
-        size_t tail = 0;
         bool operator==(const RowItem& o) const
         {
             return key == o.key && field == o.field && title == o.title && value == o.value && path == o.path &&
-                   line == o.line && mixed == o.mixed && tail == o.tail;
+                   line == o.line && mixed == o.mixed;
         }
         bool same(const RowItem& o) const { return key == o.key && field == o.field && path == o.path; }
     };

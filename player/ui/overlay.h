@@ -54,9 +54,6 @@ public:
     }
     const std::vector<std::string>& wraps() const { return wraps_; }
     const std::vector<std::string>& subs() const { return subs_; }
-    void tails(std::vector<size_t> t) { tails_ = std::move(t); }
-    const std::vector<std::string>& fitted() const { return fit_; }
-    uint32_t fit_runs() const { return fit_runs_; }
     int edit() const { return edit_; }
     void swatches(std::vector<uint32_t> colors) { swatches_ = std::move(colors); }
     const std::vector<uint32_t>& swatches() const { return swatches_; }
@@ -143,18 +140,7 @@ private:
     bool cells_ = false;
     std::vector<std::string> values_;
     std::vector<bool> mixed_;
-    struct FitKey {
-        std::string item;
-        size_t tail = 0;
-        int width64 = 0, px = 0, track64 = 0;
-        Weight weight = Weight::Regular;
-        Case tcase = Case::Mixed;
-        bool set = false;
-    };
-    std::vector<std::string> wraps_, subs_, fit_;
-    std::vector<size_t> tails_;
-    std::vector<FitKey> fit_keys_;
-    uint32_t fit_runs_ = 0;
+    std::vector<std::string> wraps_, subs_;
     std::vector<uint32_t> swatches_;
     std::string title_;
     ItemsModel model_;

@@ -69,7 +69,6 @@ struct EqRow {
     bool found = false;
     uint32_t at = 0;
     std::string title;
-    size_t tail = 0;
 };
 
 struct EqRowSet {
@@ -159,7 +158,7 @@ std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const 
 std::vector<EqImport> eq_list_card(const std::string& root, const std::atomic<bool>* cancel = nullptr);
 std::vector<EqFound> eq_found(const std::vector<std::string>& paths);
 std::vector<EqRow> eq_import_rows(const std::vector<EqImport>& imports, const std::vector<EqFound>& found,
-                                  const std::vector<std::string>& paths, const std::string& root, bool graphic);
+                                  const std::vector<std::string>& paths, bool graphic);
 std::string eq_export_base(const std::string& name);
 std::pair<std::string, std::string> eq_card_note(int err);
 std::vector<EqBackup> eq_list_backups(const std::string& root, const std::atomic<bool>* cancel = nullptr);

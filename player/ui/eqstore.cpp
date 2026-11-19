@@ -10,9 +10,7 @@
 #include <dirent.h>
 #include <iterator>
 #include <pthread.h>
-#include <set>
 #include <unistd.h>
-#include <unordered_map>
 #include <unordered_set>
 
 #include "../core/log.h"
@@ -120,6 +118,25 @@ std::string fixed_text(int64_t v, int digits)
 bool digit(char c) { return c >= '0' && c <= '9'; }
 
 char fold(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
+
+std::string name_key(const std::string& n)
+{
+    std::string out;
+    for (size_t i = 0; i < n.size();) {
+        if (!digit(n[i])) {
+            out += fold(n[i++]);
+            continue;
+        }
+        size_t e = i;
+        while (e < n.size() && digit(n[e]))
+            e++;
+        while (i + 1 < e && n[i] == '0')
+            i++;
+        out.append(n, i, e - i);
+        i = e;
+    }
+    return out;
+}
 
 std::string strip_ext(const std::string& path, const char* ext)
 {
@@ -1152,84 +1169,43 @@ std::vector<EqFound> eq_found(const std::vector<std::string>& paths)
 }
 
 std::vector<EqRow> eq_import_rows(const std::vector<EqImport>& imports, const std::vector<EqFound>& found,
-                                  const std::vector<std::string>& paths, const std::string& root, bool graphic)
+                                  const std::vector<std::string>& paths, bool graphic)
 {
     std::vector<EqRow> out;
+    std::unordered_set<std::string> named;
     for (uint32_t i = 0; i < imports.size(); i++) {
         const EqImport& m = imports[i];
         if (m.graphic() == graphic &&
             !(m.kind == EqFile::GraphicEq && std::any_of(imports.begin(), imports.end(), [&](const EqImport& o) {
                   return o.kind == EqFile::Parametric && o.name == m.name;
-              })))
+              }))) {
             out.push_back({false, i, m.name});
+            named.insert(name_key(m.name));
+        }
     }
     if (!graphic && !found.empty()) {
         std::vector<uint32_t> order(found.size());
         for (uint32_t i = 0; i < order.size(); i++)
             order[i] = i;
+        std::vector<std::string> keys(found.size());
+        for (uint32_t i = 0; i < keys.size(); i++)
+            keys[i] = name_key(found[i].name);
         std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
             const EqFound &x = found[a], &y = found[b];
-            bool less = eq_name_less(x.name, y.name);
-            if (less || eq_name_less(y.name, x.name))
-                return less;
-            return paths[x.path] < paths[y.path];
+            if (keys[a] != keys[b])
+                return eq_name_less(keys[a], keys[b]);
+            if (x.kind != y.kind)
+                return x.kind == EqFile::Parametric;
+            return eq_name_less(paths[x.path], paths[y.path]);
         });
-        std::set<std::string> param;
-        for (const EqFound& f : found)
-            if (f.kind == EqFile::Parametric)
-                param.insert(dir_of(paths[f.path]) + "/" + f.name);
         for (uint32_t i : order)
-            if (found[i].kind == EqFile::Parametric || !param.count(dir_of(paths[found[i].path]) + "/" + found[i].name))
+            if (named.insert(keys[i]).second)
                 out.push_back({true, i, found[i].name});
     }
-    std::unordered_map<std::string, std::vector<size_t>> named;
-    for (size_t i = 0; i < out.size(); i++)
-        named[out[i].title].push_back(i);
-    for (const auto& g : named) {
-        const std::vector<size_t>& rows = g.second;
-        if (rows.size() < 2)
-            continue;
-        std::vector<std::vector<std::string>> up(rows.size());
-        for (size_t j = 0; j < rows.size(); j++) {
-            const EqRow& r = out[rows[j]];
-            std::string rel = r.found ? paths[found[r.at].path] : imports[r.at].path;
-            if (!r.found && rel.compare(0, root.size() + 1, root + "/") == 0)
-                rel.erase(0, root.size() + 1);
-            for (size_t e = rel.rfind('/'); e != std::string::npos && e > 0;) {
-                size_t b = rel.rfind('/', e - 1), from = b == std::string::npos ? 0 : b + 1;
-                up[j].push_back(rel.substr(from, e - from));
-                e = b;
-            }
-        }
-        for (size_t j = 0; j < rows.size(); j++) {
-            EqRow& r = out[rows[j]];
-            if (!r.found || up[j].empty())
-                continue;
-            size_t at = 0;
-            for (size_t k = 0; k < up[j].size(); k++) {
-                bool apart = true;
-                for (size_t o = 0; o < rows.size() && apart; o++)
-                    apart = o == j || k >= up[o].size() || up[o][k] != up[j][k];
-                if (apart) {
-                    at = k;
-                    break;
-                }
-            }
-            r.title = g.first + " (" + up[j][at] + ")";
-            r.tail = up[j][at].size() + 3;
-        }
-    }
-    std::vector<EqRow> kept;
-    std::unordered_set<std::string> seen;
     size_t cap = (size_t)(tok::eq_importsMax >> 16);
-    for (EqRow& r : out) {
-        if (!seen.insert(r.title).second && r.found)
-            continue;
-        if (kept.size() >= cap)
-            break;
-        kept.push_back(std::move(r));
-    }
-    return kept;
+    if (out.size() > cap)
+        out.resize(cap);
+    return out;
 }
 
 std::pair<std::string, std::string> eq_card_note(int err)
@@ -1518,7 +1494,7 @@ void EqStore::hold(bool on)
 {
     if (found_held_ != on) {
         found_held_ = on;
-        if (!rows_->found.empty())
+        if (rows_->rows[0].size() != rows_->own[0].size())
             rev_++;
     }
     std::lock_guard<std::mutex> l(mu_);
@@ -1681,9 +1657,9 @@ bool EqStore::rows(std::unique_lock<std::mutex>& l, std::shared_ptr<const std::v
     set->found = eq_found(*set->paths);
     static const std::vector<EqFound> none;
     for (int g = 0; g < 2 && !cancel_.load(); g++) {
-        set->rows[g] = eq_import_rows(*set->imports, set->found, *set->paths, root_, g == 1);
+        set->rows[g] = eq_import_rows(*set->imports, set->found, *set->paths, g == 1);
         if (!cancel_.load())
-            set->own[g] = eq_import_rows(*set->imports, none, *set->paths, root_, g == 1);
+            set->own[g] = eq_import_rows(*set->imports, none, *set->paths, g == 1);
     }
     row_tid_ = self_tid();
     row_builds_++;

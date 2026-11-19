@@ -6937,6 +6937,18 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         acts.push_back({1000, [&app](int t) { app.open_now_playing(t); }});
         acts.push_back({3000, [&app](int t) { app.close_now_playing(t); }});
         end = 3000 + num(1, 0);
+    } else if (kind == "t8artist") {
+        enter_hub(kArtistPivot);
+        int at = knob(2600, 1) + 200;
+        key(at, Ev::KnobSelect);
+        if (snap && snap->albums())
+            acts.push_back({at + 1100, [&player, snap](int) {
+                                player.play({snap->album_track(snap->album(0).first)}, 0);
+                                player.pause();
+                            }});
+        acts.push_back({at + 1200, [&app](int t) { app.open_now_playing(t); }});
+        acts.push_back({at + 3200, [&app](int t) { app.close_now_playing(t); }});
+        end = at + 3200 + num(1, 0);
     } else if (kind == "fav") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
         std::string how = f.size() > 2 ? f[2] : "";
@@ -8981,7 +8993,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "t8home:MS, npopen:MS[:home|hub|back], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
+                        "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "

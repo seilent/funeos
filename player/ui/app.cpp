@@ -13597,7 +13597,7 @@ void App::row_accept(int64_t now)
         if (!fw_checking_.empty())
             return;
         if (fw_list_.k_bad && it.path != "\nrecovery" && it.path != "\nkeep") {
-            toast_.show(now, "the known good copy on the card is damaged", "");
+            toast_.show(now, "the known good copy is damaged", "");
             return;
         }
         if (it.path == "\nrecovery") {

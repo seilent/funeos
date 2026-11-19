@@ -867,7 +867,7 @@ update_words() {
     if update_ours "$c/update.upt"; then
         echo "update.upt blocks flashing. move it aside in recovery firmware"
     else
-        echo "update.upt blocks flashing. remove it on a computer"
+        echo "remove update.upt on a computer"
     fi
 }
 
@@ -988,7 +988,7 @@ cmd_flash() {
             return 1
         fi
     elif [ ! -e "$c/$b.upt.k" ] && [ ! -L "$c/$b.upt.k" ]; then
-        say "$n not installed: no known good version on this card"
+        say "$n not installed: no known good copy on the card"
         return 1
     else
         cmd_check "$b" || { say "$n not installed: known good copy damaged"; return 1; }

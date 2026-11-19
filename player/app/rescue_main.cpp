@@ -261,8 +261,15 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     for (const SetSpec& sp : rescueset_specs())
         v.set_values.push_back({sp.key, rescueset_word(sp, sp.def)});
     std::string form = name, line;
-    size_t dash = name.find('-');
-    std::string head = name.substr(0, dash), tail = dash == std::string::npos ? "" : name.substr(dash + 1);
+    size_t plus = name.find('+');
+    std::string stem = name.substr(0, plus), state = plus == std::string::npos ? "" : name.substr(plus + 1);
+    const char* unread = state == "noseq" ? kSeqUnread : state == "nobuild" ? kBuildUnread : nullptr;
+    if (!state.empty() && !unread) {
+        fprintf(stderr, "funeos-rescue: shot %s names no image state\n", name.c_str());
+        return 2;
+    }
+    size_t dash = stem.find('-');
+    std::string head = stem.substr(0, dash), tail = dash == std::string::npos ? "" : stem.substr(dash + 1);
     const RescueRow* ask = head == "confirm" ? rescue_row(tail.c_str()) : nullptr;
     std::string fwcase = head == "fwconfirm" ? tail : "";
     if (!fwcase.empty() || head == "install" || (ask && ask->page == RescuePage::Firmware))
@@ -295,7 +302,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     if (tail == "nostart")
         v.start = false;
     if (tail == "gate")
-        a.why = "v1.upt does not check";
+        a.why = std::string(board::kName) + ".upt not signed";
     if (tail == "keepold")
         v.kept_two = true;
     if (tail == "nocard" || tail == "cardunknown")
@@ -319,6 +326,12 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                            : fwcase == "known"      ? ""
                                                     : tail;
         fw = shot_list(list, v, krec);
+        if (unread)
+            unread_rows(fw);
+        if (!v.card_rw) {
+            fw = FwList();
+            v.k = RescueK::None;
+        }
         const char* want = fwcase == "update" || fwcase == "norecord" ? "v1-v0.5.1.upt"
                            : fwcase == "older" || fwcase == "nocardfw" ? "old/v1-v0.4.2.upt"
                            : fwcase == "test" || fwcase == "testnoid"  ? "test/v1-v0.5.1-12-g1a2b3c4.upt"
@@ -345,6 +358,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             bool kbad = fwcase.empty() && tail == "damaged";
             items = image_rows(fonts, fw, v, asked.path.empty() ? nullptr : &asked, kbad, paths);
             FwLineCtx c;
+            c.card = v.card_rw                ? ""
+                     : tail == "cardunknown" ? card_line({"none", kCardUnknown})
+                                             : card_line({"ro", "card errors, START FUNEOS repairs"});
+            c.image = unread ? unread : "";
             c.running = "v0.5.0";
             c.k_damaged = kbad;
             c.paged = rescue_list_line((int)items.size(), 0);
@@ -359,8 +376,11 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             }
         }
         rows = rescue_list(items, 0);
-        for (const RecoveryPage::Row& r : rescue_rows(at, v))
-            rows.push_back(r);
+        for (const RecoveryPage::Row& r : rescue_rows(at, v)) {
+            const RescueRow* t = rescue_row(r.id);
+            if (t && t->kind == RescueKind::Back)
+                rows.push_back(r);
+        }
     } else {
         rows = rescue_rows(at, v);
         if (at == RescuePage::Top)
@@ -372,7 +392,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         if (at == RescuePage::Data && v.kept_two)
             line = "a restore or reset was cut off. two copies are kept";
         if (tail == "nocard")
-            line = card_line({"ro", "card has errors, START FUNEOS repairs it"});
+            line = card_line({"ro", "card errors, START FUNEOS repairs"});
         if (tail == "cardunknown")
             line = card_line({"none", kCardUnknown});
         if (tail == "nodata")
@@ -400,7 +420,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     } else if (head == "working") {
         page.status_page("recovery", tail == "still" ? "still working 12 s" : "working",
                          {{"backup to card", "funeos/eq/custom.ini"}});
-    } else if (name == "install") {
+    } else if (stem == "install") {
         page.status_page("recovery", "still working 40 s. keep the card in", {{"installing v0.5.1", ""}});
     } else if (head == "toast") {
         VerbDone d;

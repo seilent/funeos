@@ -482,23 +482,30 @@ bool fw_own_player(const std::string& exe, bool safe) { return exe == "/usr/bin/
 
 std::string fw_line(const FwList& L, const FwLineCtx& c)
 {
-    if (!c.card.empty())
-        return c.card;
-    if (L.update && L.record)
-        return L.update_ours ? "update.upt blocks flashing. pick it to move it aside"
-                             : "update.upt blocks flashing. remove it on a computer";
-    if (!L.record && L.recovery_hidden)
-        return L.recovery.name + " is too old to come back from";
-    if (!L.record)
-        return "no known good version on this card";
-    if (c.k_damaged || L.k_bad)
-        return "the known good copy on the card is damaged";
+    std::string first = [&]() -> std::string {
+        if (!c.card.empty())
+            return c.card;
+        if (L.update && L.record)
+            return L.update_ours ? "update.upt blocks flashing, move it"
+                                 : "remove update.upt on a computer";
+        if (!L.record && L.recovery_hidden)
+            return L.recovery.name + " is too old";
+        if (!L.record)
+            return "no known good copy on the card";
+        if (c.k_damaged || L.k_bad)
+            return "the known good copy is damaged";
+        return "";
+    }();
+    if (!c.image.empty())
+        return first.empty() ? c.image : first + "\n" + c.image;
+    if (!first.empty())
+        return first;
     bool only_k = std::all_of(L.rows.begin(), L.rows.end(), [](const FwImage& m) { return m.known; });
     if (only_k && L.not_listed == 0 && L.not_read == 0 && !L.capped)
         return "copy a funeOS .upt into a folder on the card";
     if (L.not_listed > 0)
         return std::to_string(L.not_listed) + (L.not_listed == 1 ? " file" : " files") +
-               " not listed: too old to come back from, no signature, or not for this player";
+               " not listed: too old, unsigned or for another player";
     if (L.not_read > 0)
         return std::string(L.cut ? "stopped after 32 images, " : "stopped after 5 s, ") + std::to_string(L.not_read) +
                (L.not_read == 1 ? " file" : " files") + " not read";

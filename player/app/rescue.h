@@ -19,9 +19,11 @@ namespace fd {
 constexpr int kRescueStart = 0, kRescueSafe = 10, kRescueReboot = 11, kRescuePowerOff = 12, kRescueFlash = 13,
               kRescueCard = 14, kRescueStorage = 15;
 constexpr int64_t kCardPollMs = 2000;
-constexpr const char* kDataRepair = "funeOS data is being repaired, reboot to finish";
+constexpr const char* kDataRepair = "data being repaired, reboot to finish";
 constexpr const char* kSettingsLine = "applied at the next start\nmax volume only goes lower here";
 constexpr const char* kCardUnknown = "card state unknown";
+constexpr const char* kSeqUnread = "image seq unreadable";
+constexpr const char* kBuildUnread = "image build unreadable";
 
 using RescueClock = int64_t (*)();
 using RescueIoctl = int (*)(int fd, unsigned long req, void* arg);
@@ -65,6 +67,7 @@ std::vector<std::string> list_backups(const std::string& card, const char* board
 std::pair<std::string, std::string> image_body(Fonts& f, const FwImage& m, const std::string& k, bool record);
 std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const RescueView& v, const FwImage* asking,
                                           bool k_bad, std::vector<std::string>& paths);
+void unread_rows(FwList& L);
 bool rescue_hand(const RescueArgs& a, std::string& why);
 std::vector<int> keys_down(int fd, RescueIoctl io);
 void ignore_held(Input& in, const std::vector<int>& codes, int64_t now);
@@ -165,8 +168,8 @@ private:
     DataState data_;
     RescuePage at_ = RescuePage::Top;
     Job job_ = Job::None;
-    std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, build_, version_, pend_line_, pend_sub_,
-        toasted_, toast_sub_, k_why_;
+    std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, build_, image_why_, version_, pend_line_,
+        pend_sub_, toasted_, toast_sub_, k_why_;
     std::string verb_id_, sheet_key_, set_key_, set_value_;
     std::vector<int> sheet_vals_;
     std::vector<std::pair<std::string, SetRead>> sets_;

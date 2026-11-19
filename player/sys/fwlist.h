@@ -47,7 +47,7 @@ struct FwList {
 };
 
 struct FwLineCtx {
-    std::string card, paged, running;
+    std::string card, image, paged, running;
     bool k_damaged = false;
 };
 

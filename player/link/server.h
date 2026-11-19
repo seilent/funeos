@@ -147,6 +147,7 @@ struct LinkPivot {
 struct LinkSchema {
     std::vector<LinkPivot> rows, legacy;
     std::string live;
+    uint32_t defs = 0;
 };
 
 struct LinkEqName {
@@ -485,7 +486,7 @@ private:
     size_t eq_names_[4] = {0, 0, 0, 0};
     LinkEq eq_[4];
     uint32_t schema_rev_ = 0, legacy_rev_ = 0, live_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0,
-             schema_gen_ = 0;
+             schema_gen_ = 0, schema_defs_ = 0;
     bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false, legacy_on_ = false;
     int64_t schema_at_ = -1, schema_min_ = -1;
     std::map<uint64_t, LrcHave> lyr_;

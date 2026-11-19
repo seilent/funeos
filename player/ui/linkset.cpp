@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <iterator>
 #include <map>
@@ -24,12 +25,11 @@ const char* kUsbWords[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 
-std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo& info, int64_t now)
+std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo& info)
 {
     SettingsPage page(fonts);
-    page.open(p, info, now);
     std::vector<LiveRow> out;
-    for (const SettingsPage::Shown& s : page.shown()) {
+    for (const SettingsPage::Shown& s : page.listed(p, info)) {
         RowDesc d = row_desc(s.key, info.bt_role);
         if (!d.id)
             continue;
@@ -66,6 +66,20 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
     out.push_back({kBluetoothPivot, row_desc(K::BtCodec, info.bt_role), "codec",
                    std::string(codec_word(c)) + (info.codec_pending ? " (pending)" : "")});
     return out;
+}
+
+bool same_defs(const std::vector<LiveRow>& a, const std::vector<LiveRow>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); i++) {
+        const RowDesc &x = a[i].d, &y = b[i].d;
+        if (a[i].pivot != b[i].pivot || a[i].title != b[i].title || std::strcmp(x.id, y.id) || x.kind != y.kind ||
+            x.values != y.values || x.words != y.words || x.min != y.min || x.max != y.max || x.step != y.step ||
+            x.flags != y.flags)
+            return false;
+    }
+    return true;
 }
 
 bool whole(const std::string& v)
@@ -217,7 +231,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     kept.clear();
     refused.clear();
     Prefs cur = prefs();
-    std::vector<LiveRow> rows = live_rows(fonts_, cur, settings_info(), now);
+    std::vector<LiveRow> rows = live_rows(fonts_, cur, settings_info());
     std::string lines, seconds;
     bool mode = false, mode_ok = false;
     size_t at = 0;
@@ -593,41 +607,56 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     return 0;
 }
 
-uint32_t App::link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const
+uint32_t App::link_gen(const Prefs& p, const SettingsInfo& info, int64_t) const
 {
     LinkMemo& m = link_memo_;
     if (m.built && p == m.prefs && info == m.info)
         return m.gen;
     m.prefs = p;
     m.info = info;
-    m.rows = live_rows(fonts_, p, info, now);
+    std::vector<LiveRow> rows = live_rows(fonts_, p, info);
+    if (!m.built || !same_defs(rows, m.rows))
+        m.defs++;
+    m.rows = std::move(rows);
     m.built = true;
     return ++m.gen;
 }
 
 void App::link_closed()
 {
-    uint32_t gen = link_memo_.gen;
-    link_memo_ = {};
-    link_memo_.gen = gen;
+    LinkMemo& m = link_memo_;
+    uint32_t gen = m.gen, defs = m.defs, builds = m.builds;
+    m = {};
+    m.gen = gen;
+    m.defs = defs;
+    m.builds = builds;
 }
 
-LinkSchema App::link_schema(int64_t now, bool legacy) const
+const LinkSchema& App::link_schema(int64_t now, bool legacy) const
 {
     uint32_t gen = link_gen(now);
-    LinkSchema& out = link_memo_.schema[legacy];
-    if (link_memo_.schema_gen[legacy] == gen)
+    LinkMemo& m = link_memo_;
+    LinkSchema& out = m.schema[legacy];
+    if (m.schema_gen[legacy] == gen)
         return out;
-    link_memo_.schema_gen[legacy] = gen;
-    out = {};
-    std::vector<std::string> live(kBluetoothPivot + 1);
-    for (int p = 0; p <= kBluetoothPivot; p++) {
-        out.rows.push_back({link_pivot(p), {}});
-        if (legacy)
-            out.legacy.push_back({link_pivot(p), {}});
+    m.schema_gen[legacy] = gen;
+    bool defs = legacy || m.schema_defs[legacy] != m.defs;
+    m.schema_defs[legacy] = m.defs;
+    out.defs = m.defs;
+    out.live.clear();
+    if (defs) {
+        m.builds++;
+        out.rows.clear();
+        out.legacy.clear();
+        for (int p = 0; p <= kBluetoothPivot; p++) {
+            out.rows.push_back({link_pivot(p), {}});
+            if (legacy)
+                out.legacy.push_back({link_pivot(p), {}});
+        }
     }
+    std::vector<std::string> live(kBluetoothPivot + 1);
     namespace r = proto::tag::Row;
-    for (const LiveRow& x : link_memo_.rows) {
+    for (const LiveRow& x : m.rows) {
         bool fallback = x.d.words.empty() && x.d.kind != kind::range && !x.value.empty();
         auto row = [&](bool word) {
             LinkWriter w;
@@ -649,9 +678,12 @@ LinkSchema App::link_schema(int64_t now, bool legacy) const
                 w.u8(r::flag, f);
             return w;
         };
-        if (legacy)
-            out.legacy[(size_t)x.pivot].rows.push_back(row(fallback));
-        out.rows[(size_t)x.pivot].rows.push_back(fallback || !legacy ? row(false) : out.legacy[(size_t)x.pivot].rows.back());
+        if (defs) {
+            if (legacy)
+                out.legacy[(size_t)x.pivot].rows.push_back(row(fallback));
+            out.rows[(size_t)x.pivot].rows.push_back(fallback || !legacy ? row(false)
+                                                                         : out.legacy[(size_t)x.pivot].rows.back());
+        }
         if (fallback) {
             std::string v = row_upper(x.value);
             std::replace(v.begin(), v.end(), '\r', ' ');

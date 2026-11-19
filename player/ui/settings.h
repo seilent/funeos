@@ -272,6 +272,8 @@ public:
     void end_field() { field_ = Key::None; }
     Key field() const { return field_; }
     std::vector<Shown> shown() const;
+    std::vector<Shown> listed(const Prefs& p, const SettingsInfo& info);
+    uint32_t layouts() const { return layouts_; }
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
@@ -354,6 +356,7 @@ private:
     }
     std::string focus_svc() const { return focusable(focus_) ? rows_[(size_t)focus_].svc : std::string(); }
     void build(int64_t now) { build(now, focus_key(), focus_svc()); }
+    std::vector<SRow> listed_rows() const;
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
     void measure(SRow& r, const std::vector<std::string>& cands) const;
     pos64 overflow() const;
@@ -398,7 +401,7 @@ private:
     std::vector<fx> from_tops_, from_heights_, in_tops_, in_heights_;
     Prefs prefs_, original_;
     SettingsInfo info_;
-    uint32_t info_rev_ = 0;
+    uint32_t info_rev_ = 0, layouts_ = 0;
     std::vector<SRow> all_, rows_;
     std::vector<fx> tops_, heights_;
     fx content_h_ = 0;

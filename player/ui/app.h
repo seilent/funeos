@@ -491,7 +491,8 @@ public:
     uint32_t link_gen(int64_t now) const { return link_gen(prefs(), settings_info(), now); }
     uint32_t link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const;
     void link_closed();
-    LinkSchema link_schema(int64_t now, bool legacy) const;
+    const LinkSchema& link_schema(int64_t now, bool legacy) const;
+    uint32_t link_schema_builds() const { return link_memo_.builds; }
     std::string link_settings(int64_t now) const;
     LinkEq link_eq(int out) const;
     std::vector<LinkEqSlot> link_eq_slots() const;
@@ -4623,10 +4624,10 @@ private:
         Prefs prefs;
         SettingsInfo info;
         bool built = false;
-        uint32_t gen = 0;
+        uint32_t gen = 0, defs = 0, builds = 0;
         std::vector<LiveRow> rows;
         LinkSchema schema[2];
-        uint32_t schema_gen[2] = {0, 0};
+        uint32_t schema_gen[2] = {0, 0}, schema_defs[2] = {0, 0};
     };
     mutable LinkMemo link_memo_;
     ArtService* bd_src_ = nullptr;

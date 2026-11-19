@@ -1077,21 +1077,24 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
         if (due && (gen != schema_gen_ || old != legacy_on_)) {
             schema_gen_ = gen;
             legacy_on_ = old;
-            LinkSchema sc = app_.link_schema(now, old);
-            std::string sig = pivot_sig(sc.rows);
-            if (sig != schema_sig_ || schema_rev_ == 0) {
-                schema_sig_ = std::move(sig);
-                schema_ = std::move(sc.rows);
-                schema_rev_++;
+            const LinkSchema& sc = app_.link_schema(now, old);
+            if (sc.defs != schema_defs_ || schema_rev_ == 0) {
+                schema_defs_ = sc.defs;
+                std::string sig = pivot_sig(sc.rows);
+                if (sig != schema_sig_ || schema_rev_ == 0) {
+                    schema_sig_ = std::move(sig);
+                    schema_ = sc.rows;
+                    schema_rev_++;
+                }
             }
-            std::string legacy = pivot_sig(sc.legacy);
+            std::string legacy = old ? pivot_sig(sc.legacy) : std::string();
             if (old && (legacy != legacy_sig_ || legacy_rev_ == 0)) {
                 legacy_sig_ = std::move(legacy);
-                legacy_ = std::move(sc.legacy);
+                legacy_ = sc.legacy;
                 legacy_rev_++;
             }
             if (sc.live != live_ || live_rev_ == 0) {
-                live_ = std::move(sc.live);
+                live_ = sc.live;
                 live_rev_++;
             }
         }

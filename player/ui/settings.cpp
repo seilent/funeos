@@ -317,9 +317,8 @@ void SettingsPage::clock_step(Key k, int d)
     t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
 }
 
-void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
+std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
 {
-    was_focus_ = -1;
     std::vector<SRow> out;
     Pivot pv = Pivot::Output;
     auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({pv, k, t, std::move(v), ro}); };
@@ -462,7 +461,25 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::RestoreAndroid, "restore android storage", "", true);
 #endif
     row(Key::About, "about", info_.version, true);
+    return out;
+}
 
+std::vector<SettingsPage::Shown> SettingsPage::listed(const Prefs& p, const SettingsInfo& info)
+{
+    prefs_ = p;
+    info_ = info;
+    std::vector<Shown> out;
+    for (const SRow& r : listed_rows())
+        out.push_back({r.pivot, r.key, r.title, r.value, r.read_only});
+    return out;
+}
+
+void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
+{
+    was_focus_ = -1;
+    layouts_++;
+    std::vector<SRow> out = listed_rows();
+    std::string unread = std::to_string(info_.not_read) + " not read";
     for (SRow& r : out) {
         r.lines = {r.title};
         r.sub = key_sub(r.key);

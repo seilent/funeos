@@ -110,6 +110,11 @@ num() {
     echo "$v"
 }
 
+tell() {
+    say "$*"
+    echo "funeos.sh[$$]: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
 rec() {
     local up x
     read up x < /proc/uptime
@@ -118,6 +123,12 @@ rec() {
 
 put() {
     echo "$2" > "$1.$$.tmp" && mv -f "$1.$$.tmp" "$1"
+}
+
+nolog() {
+    local l=$log
+    log=/dev/null
+    tell "log $l not writable, no log"
 }
 
 down_mark() {
@@ -2192,7 +2203,7 @@ launch() {
         fi
     fi
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
-    if true >> "$log"; then chmod 600 "$log" 2> /dev/null; else log=/dev/null; fi
+    if true >> "$log"; then chmod 600 "$log" 2> /dev/null; else nolog; fi
     lock_take || exit 0
     wd_open
     rkey $b1
@@ -2239,6 +2250,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     rm -f "$tick"
     mkfifo "$tick"
     [ -p "$tick" ] && command exec 3<> "$tick" && fifo=1
+    [ $fifo = 1 ] || tell "tick fifo $tick not usable, 2 s polls"
     [ -e "$t/funeos.booted" ] || { first=1; true > "$t/funeos.booted"; }
     if [ $fam = a105 ]; then
         rc=0
@@ -2329,7 +2341,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
-        if true >> "$log"; then [ "$log" = /dev/null ] || chmod 600 "$log" 2> /dev/null; else log=/dev/null; fi
+        if true >> "$log"; then [ "$log" = /dev/null ] || chmod 600 "$log" 2> /dev/null; else nolog; fi
         cpu_floor
         codec_trim
         (

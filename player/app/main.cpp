@@ -11314,7 +11314,7 @@ int main(int argc, char** argv)
         if (drag.live && drag.take(frames_drawn, nms, p.period_ms(), drag_ev))
             evs.push_back(drag_ev);
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
-                     library.scan_ok(), library.scan_not_read());
+                     library.scan_ok(), library.scan_not_read(), library.scan_fails());
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;

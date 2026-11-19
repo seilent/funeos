@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../board/board.h"
 #include "../core/crashpath.h"
 #include "../core/log.h"
 #include "cue.h"
@@ -602,7 +603,7 @@ private:
     OldTable oldt_;
     uint32_t old_at_ = 0;
     IdSet ids_;
-    bool ids_ready_ = false, write_failed_ = false, writing_ = false;
+    bool ids_ready_ = false, write_failed_ = false, writing_ = false, ours_ = false;
     dev_t dev0_ = 0;
     std::string paths_path_;
     PathsWriter paths_;
@@ -807,7 +808,9 @@ bool Scan::reuse(Put& p, uint32_t j0, uint32_t& n)
 TreeRes Scan::open_file(const std::string& abs, int& fd) const
 {
     if (!o_.fs) {
-        fd = ::open(abs.c_str(), O_RDONLY | O_CLOEXEC);
+        do
+            fd = ::open(abs.c_str(), O_RDONLY | O_CLOEXEC);
+        while (fd < 0 && errno == EINTR);
         int err = errno;
         return fd >= 0 ? TreeRes{TreeErr::Ok, 0} : TreeRes{tree_class(err), err};
     }
@@ -854,8 +857,9 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
         }
         st_.walks += tags.walked;
         st_.walk_ms += tags.walk_ms;
-        if (tree_class(err) == TreeErr::Fail)
-            r = {TreeErr::Fail, err};
+        TreeErr c = tree_class(err);
+        if (c == TreeErr::Fail || c == TreeErr::Ours)
+            r = {c, err};
     }
     if (r.cls != TreeErr::Ok) {
         Act a = fault(r, rel);
@@ -1389,6 +1393,11 @@ Scan::Act Scan::fault(TreeRes r, const std::string& rel)
         return Act::Stop;
     if (!root_answers()) {
         st_.error = o_.root + " not mounted";
+        return Act::Stop;
+    }
+    if (r.cls == TreeErr::Ours) {
+        st_.error = (rel.empty() ? o_.root : rel) + ": " + strerror(r.err);
+        ours_ = true;
         return Act::Stop;
     }
     if (o_.fs && r.cls != TreeErr::Keep && o_.fs->root(o_.root + "/" + rel).cls != TreeErr::Ok)
@@ -2028,7 +2037,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         paths_.abort();
         if (!write_failed_ && st_.error != "cancelled")
             fprintf(stderr, "funeos: scan stopped: %s\n", st_.error.c_str());
-        done(write_failed_ ? ScanStatus::Failed : ScanStatus::CardOut);
+        done(write_failed_ || ours_ ? ScanStatus::Failed : ScanStatus::CardOut);
         return nullptr;
     }
     std::sort(st_.not_read.begin(), st_.not_read.end());
@@ -2156,6 +2165,12 @@ TreeErr tree_class(int errno_value)
     case ELOOP:
     case ENAMETOOLONG:
         return TreeErr::Gone;
+    case EMFILE:
+    case ENFILE:
+    case ENOMEM:
+        return TreeErr::Ours;
+    case EACCES:
+        return board::kHosted ? TreeErr::Keep : TreeErr::Ours;
     default:
         return TreeErr::Keep;
     }

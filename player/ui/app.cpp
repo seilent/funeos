@@ -14308,14 +14308,20 @@ void App::open_rescan(int64_t now)
 
 void App::rescan_tick(int64_t now)
 {
+    bool shows = phase_ == Phase::Page || phase_ == Phase::Np || phase_ == Phase::Home;
+    if (scan_fail_owed_ && !rescan_n_ && !rebuild_n_ && shows) {
+        scan_fail_owed_ = false;
+        toast_.show(now, "scan failed", "");
+    }
     if (!rescan_n_ || scan_done_ < rescan_n_)
         return;
-    if (phase_ != Phase::Page && phase_ != Phase::Np && phase_ != Phase::Home)
+    if (!shows)
         return;
     bool pop = phase_ == Phase::Page && top() == PageId::Rescan && over_ == Over::None && !storage_ && !off_;
     if (pop && !rescan_drawn_)
         return;
     rescan_n_ = 0;
+    scan_fail_owed_ = false;
     bool failed = !scan_good_ && scan_status_ != ScanStatus::CardOut;
     if (in_stack(PageId::Rescan)) {
         if (pop) {

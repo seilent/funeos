@@ -6,7 +6,7 @@
 
 namespace fd {
 
-enum class TreeErr : uint8_t { Ok, Gone, Keep, Fail };
+enum class TreeErr : uint8_t { Ok, Gone, Keep, Fail, Ours };
 
 struct TreeRes {
     TreeErr cls = TreeErr::Ok;

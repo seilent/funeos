@@ -1215,7 +1215,7 @@ public:
     unsigned nav_set() const;
     void go_home(int64_t now);
     void set_scan(bool scanning, int found, uint32_t requested = 0, uint32_t done = 0,
-                  ScanStatus status = ScanStatus::Done, bool ok = true, uint32_t not_read = 0)
+                  ScanStatus status = ScanStatus::Done, bool ok = true, uint32_t not_read = 0, uint32_t fails = 0)
     {
         bool was = hub_.scanning();
         hub_.set_scan(scanning, found);
@@ -1228,6 +1228,8 @@ public:
         scan_status_ = status;
         scan_good_ = ok;
         scan_not_read_ = not_read;
+        scan_fail_owed_ = scan_fail_owed_ || fails > scan_fails_;
+        scan_fails_ = fails;
     }
     void set_sys(SysLink* s) { sys_ = s; }
     bool usb_debug_to(bool on, int64_t now);
@@ -4602,11 +4604,11 @@ private:
     std::function<bool(int64_t)> set_clock_;
     std::function<int32_t(int64_t)> zone_of_;
     std::function<uint32_t()> rescan_, rebuild_;
-    uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0, scan_not_read_ = 0;
+    uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0, scan_not_read_ = 0, scan_fails_ = 0;
     ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;
     bool rebuild_ended_ = false;
     std::string rebuild_card_;
-    bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false, scan_failed_ = false;
+    bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false, scan_failed_ = false, scan_fail_owed_ = false;
     mutable std::weak_ptr<const Snapshot> link_dir_snap_;
     mutable uint32_t link_dir_track_ = kNone;
     mutable std::string link_dir_;

@@ -253,6 +253,12 @@ uint32_t Library::scan_not_read() const
     return not_read_n_;
 }
 
+uint32_t Library::scan_fails() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return fails_;
+}
+
 void Library::rescan_paths(const std::vector<std::string>& paths)
 {
     {
@@ -777,6 +783,7 @@ void Library::run()
                 answer_ = st.status;
                 answer_ok_ = st.status == ScanStatus::Done && st.error.empty();
             }
+            fails_ += !again && st.status == ScanStatus::Failed;
             rebuilding_ = 0;
             if (again) {
                 this->want(so.confirm);

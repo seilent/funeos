@@ -403,11 +403,10 @@ EOF
             [[ $(stat -c %s "$out/vbmeta-zero.img") == "$vbmeta_max" && -z $(tr -d '\0' < "$out/vbmeta-zero.img" | head -c 1) ]] ||
                 die "vbmeta-zero.img is not $vbmeta_max zero bytes"
             echo "fw-a105: vbmeta.img libavb 1.0, flags 3, algorithm NONE, rollback 0, no descriptors; vbmeta-zero.img $vbmeta_max zero bytes"
-            faces=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
-            [[ -n $faces ]] || die "no kFaceFiles list in player/gfx/font.cpp"
+            faces=$(face_files) || exit 1
             for f in $faces; do
                 for rd in "$dir/ramdisk.files" "$dir/ramdisk-b.files"; do
-                    grep -q "^\./usr/share/funeos/fonts/$f f " "$rd" || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in ${rd##*/}"
+                    grep -q "^\./usr/share/funeos/fonts/$f f " "$rd" || die "usr/share/funeos/fonts/$f, a font file Fonts::open needs, is not in ${rd##*/}"
                 done
             done
             echo "fw-a105: usr/share/funeos/fonts in both recovery ramdisks holds the player's faces $faces"

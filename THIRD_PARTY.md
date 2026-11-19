@@ -219,8 +219,8 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Selawik (`/usr/share/funeos/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces |
-| Noto Sans Arabic (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
-| Noto Sans Hebrew (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
+| Noto Sans Arabic (`/usr/share/funeos/fonts`, TempoTec V1, HiBy R1 and Sony NW-A105) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
+| Noto Sans Hebrew (`/usr/share/funeos/fonts`, TempoTec V1, HiBy R1 and Sony NW-A105) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`: on the Sony NW-A105 the fetched `NotoSansHans-DemiLight.otf`, on the TempoTec V1, HiBy R1 and Hidizs AP80 the stock file, byte equal) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
 | NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`: on the Sony NW-A105 `NanumGothicBold.ttf` from Debian fonts-nanum 20140930-1, on the TempoTec V1, HiBy R1 and Hidizs AP80 the stock file) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
 | CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`, the stock file, TempoTec V1 and HiBy R1; funeOS does not load it) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |

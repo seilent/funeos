@@ -18,6 +18,18 @@ need() {
     done
 }
 
+face_files() {
+    local prim rtl f lic=()
+    prim=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
+    [[ -n $prim ]] || die "no kFaceFiles list in player/gfx/font.cpp"
+    rtl=$(sed -n '/^std::vector<RangedFace> rtl_faces(/,/^}/s|.*dir + "/\([^"]*\)".*|\1|p' "$repo/player/gfx/shape.cpp" | paste -sd' ')
+    [[ -n $rtl ]] || die "no rtl_faces list in player/gfx/shape.cpp"
+    for f in $rtl; do
+        lic+=("${f%-*}-OFL.txt")
+    done
+    echo "$prim $rtl ${lic[*]}"
+}
+
 need container
 read -r -a cfiles <<< "$(conf container)"
 image=funeos-fw:$(cat "${cfiles[@]/#/$repo/}" | sha256sum | cut -c1-12)
@@ -668,10 +680,9 @@ EOF
         die "card.opts does not turn exFAT delayed metadata off"
     [[ ,$("$repo/build/lib/vfatopts.sh" "$b"), != *,nodelayed_meta,* ]] || die "vfat.opts carries nodelayed_meta, vfat refuses it"
     echo "fw-$b: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
-    faces=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
-    [[ -n $faces ]] || die "no kFaceFiles list in player/gfx/font.cpp"
+    faces=$(face_files) || exit 1
     for f in $faces; do
-        sudo -n test -s "$t/rn/usr/share/funeos/fonts/$f" || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in the image"
+        sudo -n test -s "$t/rn/usr/share/funeos/fonts/$f" || die "usr/share/funeos/fonts/$f, a font file Fonts::open needs, is not in the image"
     done
     echo "fw-$b: usr/share/funeos/fonts holds the player's faces $faces"
     font_check "$t/rn" sudo
@@ -1093,10 +1104,9 @@ EOF
     hooks_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img"
     fall_check "$t/rn/usr/resource/fonts"
     echo "fw-$b: usr/resource/fonts ${fallnames[*]%%:*}, sha256 as the player/build.sh pins"
-    faces=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
-    [[ -n $faces ]] || die "no kFaceFiles list in player/gfx/font.cpp"
+    faces=$(face_files) || exit 1
     for f in $faces; do
-        [[ -s $t/rn/usr/share/funeos/fonts/$f ]] || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in system.img"
+        [[ -s $t/rn/usr/share/funeos/fonts/$f ]] || die "usr/share/funeos/fonts/$f, a font file Fonts::open needs, is not in system.img"
     done
     echo "fw-$b: usr/share/funeos/fonts in system.img holds the player's faces $faces"
     font_check "$t/rn"

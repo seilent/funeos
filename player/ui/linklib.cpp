@@ -332,7 +332,7 @@ LinkResult App::link_play_service(const std::string& service, uint64_t key, int6
     return LinkResult();
 }
 
-uint8_t App::link_qp_page(bool svc, LinkQpHead& h)
+uint8_t App::link_qp_page(bool svc, LinkQpHead& h, bool full)
 {
     h = LinkQpHead();
     if (!link_library())
@@ -343,7 +343,7 @@ uint8_t App::link_qp_page(bool svc, LinkQpHead& h)
         h.waiting = true;
         return 0;
     }
-    const QpLists& l = qp_lists(true);
+    const QpLists& l = qp_lists(true, full);
     h.counts[0] = (uint32_t)l.pins.size();
     h.counts[1] = (uint32_t)(svc ? l.history : l.local).size();
     h.counts[2] = (uint32_t)l.fresh.size();
@@ -351,12 +351,12 @@ uint8_t App::link_qp_page(bool svc, LinkQpHead& h)
     return 0;
 }
 
-void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys) const
+void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys, bool full) const
 {
     namespace q = proto::tag::QpItem;
     namespace k = proto::val::QP_KIND;
     namespace sec = proto::val::QP_SECTION;
-    const QpLists& l = qp_lists_;
+    const QpLists& l = full ? qp_full_ : qp_lists_;
     const std::vector<QpEntry>& hist = svc ? l.history : l.local;
     const QpEntry* e = nullptr;
     uint8_t section = sec::pins;
@@ -543,6 +543,87 @@ bool App::link_scan_found(uint32_t& found) const
     return true;
 }
 
+bool App::link_scan_any(uint32_t& found) const
+{
+    if (!hub_.scanning())
+        return false;
+    found = (uint32_t)std::max(hub_.found(), 0);
+    return true;
+}
+
+bool App::link_svc_art(const std::string& id, uint64_t key, std::string& ref, bool& current) const
+{
+    ref.clear();
+    current = false;
+    if (!player_)
+        return false;
+    auto match = [&](const TrackView* v) {
+        uint64_t k = 0;
+        return v && v->valid && v->service == id && svc_path_key(v->service, v->path, k) && k == key;
+    };
+    uint32_t now_t = player_->track();
+    const TrackView* cur = remote_track(now_t) ? player_->remote().get(now_t) : nullptr;
+    if (match(cur)) {
+        ref = cur->art;
+        current = true;
+        return !ref.empty();
+    }
+    for (uint32_t i = 0, n = player_->slots(); i < n; i++) {
+        uint32_t t = player_->track_at(i);
+        const TrackView* v = remote_track(t) ? player_->remote().get(t) : nullptr;
+        if (match(v)) {
+            ref = v->art;
+            return !ref.empty();
+        }
+    }
+    for (const QpEntry& e : qp_lists_.history)
+        if (e.svc && e.keyed && e.service == id && e.svc_key == key) {
+            ref = e.art;
+            return !ref.empty();
+        }
+    return false;
+}
+
+SvcArtState App::link_svc_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const
+{
+    return svc_art_ ? svc_art_->peek(id, ref, out) : SvcArtState::Missed;
+}
+
+SvcArtState App::link_svc_want(const std::string& id, const std::string& ref, SvcArtFile& out)
+{
+    return svc_art_ ? svc_art_->cover(id, ref, SvcArtPrio::Now, 0, out) : SvcArtState::Missed;
+}
+
+LinkResult App::link_svc_favorite(const std::string& id, uint64_t key, int64_t now)
+{
+    now = step_time(now);
+    if (!player_)
+        return LinkResult(proto::err::busy);
+    uint32_t t = player_->track();
+    const TrackView* v = remote_track(t) ? player_->remote().get(t) : nullptr;
+    uint64_t k = 0;
+    if (!v || !v->valid || v->service != id || !svc_path_key(v->service, v->path, k) || k != key ||
+        np_fav_.path != v->path || np_fav_.id != id || np_fav_.key != key)
+        return LinkResult(proto::err::staleRev);
+    if (np_fav_.state < 0)
+        return LinkResult(proto::err::busy);
+    for (const auto& w : fav_writes_)
+        if (w.second.id == id && w.second.key == key)
+            return LinkResult(proto::err::busy);
+    const SvcView* sv = svc_view(id);
+    if (sv && sv->needs_card && !card_mounted())
+        return LinkResult(proto::err::noCard, kCardUnavailable);
+    if (!svc_send_)
+        return LinkResult(proto::err::busy);
+    idle_from_ = std::max(idle_from_, now);
+    bool on = np_fav_.state != 1;
+    uint32_t a = svc_send_->favorite_set(id, key, on);
+    if (!a)
+        return LinkResult(proto::err::busy);
+    fav_writes_[a] = SvcFavWrite{id, v->path, v->title, key, on};
+    return LinkResult();
+}
+
 void App::link_lists_current(int64_t now)
 {
     if (pled_.rev() != pled_rev_)
@@ -704,7 +785,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
     case a::rescan:
         if (!rescan_)
             return LinkResult{proto::err::busy};
-        if (uint32_t n = ask_rescan(); rescan_n_ && n > rescan_n_)
+        if (uint32_t n = ask_rescan(); n > rescan_n_)
             rescan_n_ = n;
         return LinkResult{};
     case a::shuffleLibrary:

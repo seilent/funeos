@@ -381,16 +381,19 @@ uint32_t LinkServer::poll_qp()
     return once_.qrev;
 }
 
-int64_t LinkServer::poll_scan()
+int64_t LinkServer::poll_scan(bool any)
 {
     uint32_t found = 0;
+    auto read = [&] { return (any ? app_.link_scan_any(found) : app_.link_scan_found(found)) ? (int64_t)found : -1; };
     if (!polling_)
-        return app_.link_scan_found(found) ? (int64_t)found : -1;
-    if (!once_.scan) {
-        once_.found = app_.link_scan_found(found) ? (int64_t)found : -1;
-        once_.scan = true;
+        return read();
+    bool& done = any ? once_.scan_any : once_.scan;
+    int64_t& v = any ? once_.any : once_.found;
+    if (!done) {
+        v = read();
+        done = true;
     }
-    return once_.found;
+    return v;
 }
 
 bool LinkServer::card_cause() { return app_.link_card_busy() || (art_ && art_->holding()); }
@@ -436,8 +439,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     }
     bool qp = qp_bit(p);
     uint32_t qrev = qp ? poll_qp() : 0;
-    bool sect = sect_bit(p);
-    int64_t scan = sect ? poll_scan() : -1;
+    bool now_scan = now_bit(p), sect = sect_bit(p) || now_scan;
+    int64_t scan = sect ? poll_scan(now_scan) : -1;
     bool scan_due = sect && ((scan < 0) != (p.sent_scan < 0) ||
                              (scan != p.sent_scan && now - p.sent_scan_at >= proto::pushGateMs));
     if (sect && scan >= 0 && scan != p.sent_scan && !scan_due &&
@@ -453,7 +456,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     bool img = sig.img_hold && p.phone && p.s->app_bit(proto::feature::phoneFiles);
     uint32_t key = (uint32_t)p.cls | (uint32_t)svc_open(p) << 2 | (uint32_t)kinds_bit(p) << 3 |
                    (uint32_t)slots(p) << 4 | (uint32_t)p.card_log << 5 | (uint32_t)scrob_bit(p) << 6 |
-                   (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10;
+                   (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10 |
+                   (uint32_t)now_scan << 13 | (uint32_t)pages_bit(p) << 14;
     StateBody one;
     StateBody* b = nullptr;
     for (StateBody& x : bodies_)
@@ -472,7 +476,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         b->off = at.boot - at.mono;
         LinkWriter& w = b->w;
         LinkSig& s = b->s;
-        s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p), books_bit(p));
+        s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p), books_bit(p), now_scan,
+                            pages_bit(p));
         if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
             w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
         if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
@@ -562,6 +567,7 @@ void LinkServer::poll(int64_t now)
     pl_poll(now);
     play_poll(now);
     ren_poll(now);
+    svc_art_poll(now);
     bind_poll(now);
     scrob_poll(now);
     idx_poll(now);
@@ -1674,7 +1680,9 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     else if (c.type == m::QUEUE_OP) {
         uint32_t added;
         r = app_.link_queue(c, nullptr, added, now);
-    } else
+    } else if (c.body.has("service") || c.body.has("serviceKey"))
+        r = svc_favorite(p, c, now);
+    else
         r = app_.link_action(c, now);
     bool replied = r.code == kReplied;
     if (replied)
@@ -1914,6 +1922,15 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     return kReplied;
 }
 
+LinkResult LinkServer::svc_favorite(Peer& p, const LinkCommand& c, int64_t now)
+{
+    const LinkBody& b = c.body;
+    if (!now_bit(p) || b.u("cmd", 255) != proto::val::ACTION_CMD::favorite || !b.has("service") ||
+        !b.has("serviceKey") || b.has("track"))
+        return LinkResult(proto::err::badValue);
+    return app_.link_svc_favorite(b.str("service"), b.u("serviceKey"), now);
+}
+
 LinkResult LinkServer::lib_index(Peer& p, LinkCommand& c, int64_t now)
 {
     const LinkBody& b = c.body;
@@ -2007,9 +2024,9 @@ uint8_t LinkServer::qp_get(Peer& p, const LinkCommand& c, int64_t now)
 {
     namespace t = proto::tag::QP_GET_reply;
     uint32_t rev = qp_rev(), snap = snap_rev();
-    bool svc = svc_open(p);
+    bool svc = svc_open(p), full = now_bit(p) && c.body.u("full");
     LinkQpHead h;
-    if (uint8_t e = app_.link_qp_page(svc, h))
+    if (uint8_t e = app_.link_qp_page(svc, h, full))
         return e;
     std::shared_ptr<const KeyTable> keys = pages_bit(p) ? app_.link_keys() : nullptr;
     if (pages_bit(p) && !keys)
@@ -2033,7 +2050,7 @@ uint8_t LinkServer::qp_get(Peer& p, const LinkCommand& c, int64_t now)
     std::vector<LinkWriter> items;
     while (at < end) {
         LinkWriter r;
-        app_.link_qp_item(svc, at, r, keys.get());
+        app_.link_qp_item(svc, at, r, keys.get(), full);
         size_t n = proto::tlvHeaderBytes + r.size();
         if (!items.empty() && used + n > fill)
             break;
@@ -2803,7 +2820,7 @@ uint64_t link_features(bool art)
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
                  1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay |
                  1ull << f::outputKinds | 1ull << f::libSections | 1ull << f::playlistEdit | 1ull << f::trackInfo |
-                 1ull << f::artistSongs | 1ull << f::libPages;
+                 1ull << f::artistSongs | 1ull << f::libPages | 1ull << f::nowState;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (art)

@@ -47,6 +47,9 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::refused;
     } else if (phone_ && phone_->img_hold()) {
         code = proto::err::busy;
+    } else if (c.body.has("service") || c.body.has("serviceKey")) {
+        svc_art_get(p, c, now);
+        return;
     } else if (c.body.has("track") && c.body.u("track") == 0) {
         const PhoneArt* a = app_.link_phone_art();
         if (!c.body.has("px"))
@@ -83,7 +86,8 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
     uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
     bool has_have = c.body.has("have");
     uint32_t have = (uint32_t)c.body.u("have");
-    if (art_cache_.ok && art_cache_.track == id && art_cache_.px == px && art_cache_.rev == snap_rev()) {
+    if (art_cache_.ok && !art_cache_.svc && art_cache_.track == id && art_cache_.px == px &&
+        art_cache_.rev == snap_rev()) {
         art_reply(p, c, offset, has_have, have, now);
         return;
     }
@@ -117,7 +121,12 @@ void LinkServer::art_get_done(GetDone& d, int64_t now)
     pending_.erase(it);
     if (d.code == GetCode::Ok) {
         art_cache_.ok = true;
-        art_cache_.track = d.track;
+        art_cache_.svc = q.svc;
+        art_cache_.track = q.svc ? 0 : d.track;
+        art_cache_.service = q.service;
+        art_cache_.key = q.key;
+        art_cache_.size = q.size;
+        art_cache_.mtime = q.mtime;
         art_cache_.rev = q.rev;
         art_cache_.px = d.px;
         art_cache_.jpg = std::move(d.jpg);
@@ -132,6 +141,114 @@ void LinkServer::art_get_done(GetDone& d, int64_t now)
     else
         art_reply(*p, q.c, q.offset, q.has_have, q.have, now);
     tick(*p, now);
+}
+
+bool LinkServer::svc_art_job(uint32_t gen, const LinkCommand& c, const std::string& id, uint64_t key,
+                             const SvcArtFile& f, uint32_t offset, bool has_have, uint32_t have, int64_t now)
+{
+    Peer* p = peer(gen);
+    if (!p || !p->s->open())
+        return false;
+    if (art_cache_.ok && art_cache_.svc && art_cache_.service == id && art_cache_.key == key &&
+        art_cache_.size == f.size && art_cache_.mtime == f.mtime && art_cache_.px == f.px) {
+        art_reply(*p, c, offset, has_have, have, now);
+        return true;
+    }
+    GetJob j;
+    j.id = ++req_;
+    j.px = f.px;
+    j.file = f.path;
+    j.size = f.size;
+    j.mtime = f.mtime;
+    Pending q;
+    q.id = j.id;
+    q.gen = gen;
+    q.offset = offset;
+    q.have = have;
+    q.has_have = has_have;
+    q.svc = true;
+    q.service = id;
+    q.key = key;
+    q.size = f.size;
+    q.mtime = f.mtime;
+    q.c.type = c.type;
+    q.c.flags = c.flags;
+    q.c.seq = c.seq;
+    pending_.push_back(std::move(q));
+    log_info("funeos: companion ART_GET %s %016llx, read %s\n", id.c_str(), (unsigned long long)key, f.path.c_str());
+    art_->art_get(std::move(j));
+    return true;
+}
+
+void LinkServer::svc_art_get(Peer& p, LinkCommand& c, int64_t now)
+{
+    const LinkBody& b = c.body;
+    std::string id = b.str("service"), ref;
+    uint64_t key = b.u("serviceKey");
+    uint32_t offset = (uint32_t)std::min<uint64_t>(b.u("offset"), UINT32_MAX);
+    bool current = false;
+    uint8_t code = 0;
+    SvcArtFile f;
+    SvcArtState st = SvcArtState::Missed;
+    if (!now_bit(p) || !b.has("service") || !b.has("serviceKey") || b.has("track") || b.has("px"))
+        code = proto::err::badValue;
+    else if (!art_)
+        code = proto::err::busy;
+    else if (!app_.link_svc_art(id, key, ref, current))
+        code = proto::err::notFound;
+    else if ((st = app_.link_svc_peek(id, ref, f)) == SvcArtState::Wanted && current)
+        st = app_.link_svc_want(id, ref, f);
+    if (!code && (st == SvcArtState::Missed || (st == SvcArtState::Wanted && !current)))
+        code = proto::err::notFound;
+    if (code) {
+        p.s->fail(c, code, link_err_text(code), now);
+        return;
+    }
+    if (st == SvcArtState::Wanted) {
+        SvcArtWait w;
+        w.gen = p.gen;
+        w.offset = offset;
+        w.have = (uint32_t)b.u("have");
+        w.has_have = b.has("have");
+        w.id = id;
+        w.ref = ref;
+        w.key = key;
+        w.drop_at = now + proto::requestTimeoutMs;
+        w.c.type = c.type;
+        w.c.flags = c.flags;
+        w.c.seq = c.seq;
+        svc_arts_.push_back(std::move(w));
+        c.deferred = true;
+        log_info("funeos: companion ART_GET %s %016llx, waits for the cover\n", id.c_str(), (unsigned long long)key);
+        return;
+    }
+    if (svc_art_job(p.gen, c, id, key, f, offset, b.has("have"), (uint32_t)b.u("have"), now))
+        c.deferred = true;
+}
+
+void LinkServer::svc_art_poll(int64_t now)
+{
+    for (size_t i = 0; i < svc_arts_.size();) {
+        SvcArtWait& w = svc_arts_[i];
+        Peer* p = peer(w.gen);
+        SvcArtFile f;
+        SvcArtState st = p && p->s->open() && now < w.drop_at ? app_.link_svc_peek(w.id, w.ref, f) : SvcArtState::Missed;
+        if (st == SvcArtState::Wanted) {
+            if (next_at_ < 0 || w.drop_at < next_at_)
+                next_at_ = w.drop_at;
+            i++;
+            continue;
+        }
+        SvcArtWait done = std::move(w);
+        svc_arts_.erase(svc_arts_.begin() + (long)i);
+        if (!p || !p->s->open() || now >= done.drop_at)
+            continue;
+        if (st == SvcArtState::Ready)
+            svc_art_job(done.gen, done.c, done.id, done.key, f, done.offset, done.has_have, done.have, now);
+        else
+            p->s->fail(done.c, proto::err::notFound, link_err_text(proto::err::notFound), now);
+        tick(*p, now);
+    }
 }
 
 }

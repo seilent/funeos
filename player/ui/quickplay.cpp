@@ -82,8 +82,9 @@ void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out)
 }
 
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
-             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out)
+             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows)
 {
+    const size_t n = rows ? rows : kTiles;
     out.snap = std::move(s);
     out.pins.clear();
     out.history.clear();
@@ -107,7 +108,7 @@ void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved
     const std::vector<uint64_t>& ids = m->history();
     std::vector<uint32_t> books;
     for (size_t at = 0; at < ids.size() && at < r.history.size(); at++) {
-        if (out.history.size() >= kTiles && out.local.size() >= kTiles)
+        if (out.history.size() >= n && out.local.size() >= n)
             break;
         QpEntry e;
         e.index = r.history[at];
@@ -120,13 +121,13 @@ void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved
             e.index = a;
         }
         if (e.index != kNone) {
-            if (out.history.size() < kTiles)
+            if (out.history.size() < n)
                 out.history.push_back(e);
-            if (out.local.size() < kTiles)
+            if (out.local.size() < n)
                 out.local.push_back(e);
             continue;
         }
-        bool near = out.history.size() < kTiles && at < kSvcHistoryIds;
+        bool near = out.history.size() < n && at < kSvcHistoryIds;
         const TrackView* v = near && svc.view ? svc.view(ids[at]) : nullptr;
         if (!v)
             continue;
@@ -139,7 +140,7 @@ void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved
         out.history.push_back(std::move(e));
     }
     for (uint32_t a : newest) {
-        if (out.fresh.size() >= kTiles)
+        if (out.fresh.size() >= n)
             break;
         if (a >= snap.albums())
             continue;

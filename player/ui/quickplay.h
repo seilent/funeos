@@ -67,7 +67,7 @@ struct QpLists {
 
 void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out);
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
-             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out);
+             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows = 0);
 
 struct QpRec {
     Rect r;

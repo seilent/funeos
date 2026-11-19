@@ -380,6 +380,11 @@ SvcArtState SvcStream::cover(const std::string& id, const std::string& ref, SvcA
     return m ? m->art_cover(id, ref, prio, frame, out) : SvcArtState::Missed;
 }
 
+SvcArtState SvcStream::peek(const std::string& id, const std::string& ref, SvcArtFile& out) const
+{
+    return m ? m->art_peek(id, ref, out) : SvcArtState::Missed;
+}
+
 bool SvcStream::artist(const std::string& id, const std::string& ref, const std::string& name)
 {
     return m && m->art_artist(id, ref, name);

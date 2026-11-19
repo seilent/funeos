@@ -207,7 +207,11 @@ struct GetJob {
     uint32_t track = ~0u;
     int px = 0;
     int64_t at = 0;
+    std::string file;
+    int64_t size = 0, mtime = 0;
 };
+
+constexpr int64_t kGetFileMax = 1 << 20;
 
 struct GetDone {
     uint32_t id = 0;

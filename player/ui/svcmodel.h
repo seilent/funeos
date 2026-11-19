@@ -106,6 +106,7 @@ public:
     virtual ~SvcArt() {}
     virtual SvcArtState cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
                               SvcArtFile& out) = 0;
+    virtual SvcArtState peek(const std::string&, const std::string&, SvcArtFile&) const { return SvcArtState::Missed; }
     virtual bool artist(const std::string& id, const std::string& ref, const std::string& name) = 0;
     virtual void bad(const std::string& id, const std::string& ref) = 0;
     virtual void good(const std::string& id, const std::string& ref) = 0;

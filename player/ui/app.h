@@ -435,8 +435,8 @@ public:
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
-    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc,
-                       bool kinds, bool books) const;
+    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
+                       bool books, bool now_bit = false, bool keyed = false) const;
     LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
     uint32_t link_sigs() const { return link_sigs_; }
@@ -473,8 +473,8 @@ public:
     bool link_play_done(uint32_t gen, uint32_t token, LinkResult& r);
     void link_play_drop(uint32_t gen, uint32_t token);
     LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now, uint32_t* token = nullptr);
-    uint8_t link_qp_page(bool svc, LinkQpHead& h);
-    void link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys = nullptr) const;
+    uint8_t link_qp_page(bool svc, LinkQpHead& h, bool full = false);
+    void link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys = nullptr, bool full = false) const;
     LinkResult link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap, bool keyed = false);
     LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                           const std::string& origin = {});
@@ -483,6 +483,12 @@ public:
     LinkResult link_action(const LinkCommand& c, int64_t now);
     bool link_at_rest() const;
     bool link_scan_found(uint32_t& found) const;
+    bool link_scan_any(uint32_t& found) const;
+    bool link_svc_art(const std::string& id, uint64_t key, std::string& ref, bool& current) const;
+    SvcArtState link_svc_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const;
+    SvcArtState link_svc_want(const std::string& id, const std::string& ref, SvcArtFile& out);
+    LinkResult link_svc_favorite(const std::string& id, uint64_t key, int64_t now);
+    std::string link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_t t) const;
     void link_lists_current(int64_t now);
     LinkResult link_favs_ready();
     LinkResult link_list_edit(LinkListEdit& e, int64_t now);
@@ -1185,6 +1191,8 @@ public:
         hub_.set_scan(scanning, found);
         if (scanning != was || hub_.scan_stale(now_))
             turn_bump(TurnSite::Scan);
+        if (scanning && !was)
+            scan_failed_ = false;
         scan_req_ = std::max(scan_req_, requested);
         scan_done_ = done;
         scan_status_ = status;
@@ -1895,7 +1903,7 @@ private:
     bool qp_stale() const;
     bool qp_rebuild_due() const;
     QpKeys qp_keys() const;
-    const QpLists& qp_lists(bool link = false);
+    const QpLists& qp_lists(bool link = false, bool full = false);
     uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);
     void svc_open(const std::string& id, int64_t now);
@@ -3777,8 +3785,8 @@ private:
     uint32_t marks_gen_ = 0;
     QpResolved qp_res_;
     QpKeys qp_res_keys_;
-    QpLists qp_lists_;
-    bool qp_res_ok_ = false, qp_lists_ok_ = false;
+    QpLists qp_lists_, qp_full_;
+    bool qp_res_ok_ = false, qp_lists_ok_ = false, qp_full_ok_ = false;
     PlayLog* playlog_ = nullptr;
     CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;
@@ -4531,7 +4539,10 @@ private:
     ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;
     bool rebuild_ended_ = false;
     std::string rebuild_card_;
-    bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false;
+    bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false, scan_failed_ = false;
+    mutable std::weak_ptr<const Snapshot> link_dir_snap_;
+    mutable uint32_t link_dir_track_ = kNone;
+    mutable std::string link_dir_;
     fx rescan_x_ = 0, rescan_y_ = 0;
     BusyBand rescan_band_;
     Chrome rescan_chrome_;

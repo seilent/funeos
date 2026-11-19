@@ -58,6 +58,7 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory, AppsSend {
     void lyrics_get(const std::string& id, uint64_t key) override;
     SvcArtState cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
                       SvcArtFile& out) override;
+    SvcArtState peek(const std::string& id, const std::string& ref, SvcArtFile& out) const override;
     bool artist(const std::string& id, const std::string& ref, const std::string& name) override;
     void bad(const std::string& id, const std::string& ref) override;
     void good(const std::string& id, const std::string& ref) override;

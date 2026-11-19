@@ -2797,6 +2797,40 @@ void ArtService::get_busy(const GetJob& j)
 
 void ArtService::get_job(GetJob& j)
 {
+    if (!j.file.empty()) {
+        GetDone d;
+        d.id = j.id;
+        d.px = j.px;
+        d.code = GetCode::NotFound;
+        ArtSource a;
+        a.path = j.file;
+        a.size = j.size;
+        a.mtime = j.mtime;
+        int fd = j.size > 0 && j.size <= kGetFileMax ? ::open(a.path.c_str(), O_RDONLY | O_CLOEXEC) : -1;
+        if (fd >= 0 && !stale(fd, a)) {
+            d.jpg.bytes.resize((size_t)j.size);
+            size_t got = 0;
+            while (got < d.jpg.bytes.size()) {
+                ssize_t r = ::pread(fd, d.jpg.bytes.data() + got, d.jpg.bytes.size() - got, (off_t)got);
+                if (r <= 0 && !(r < 0 && errno == EINTR))
+                    break;
+                if (r > 0)
+                    got += (size_t)r;
+            }
+            if (got == d.jpg.bytes.size()) {
+                d.jpg.side = j.px;
+                d.jpg.crc = crc32(d.jpg.bytes.data(), d.jpg.bytes.size());
+                d.code = GetCode::Ok;
+            } else {
+                d.jpg = ArtJpeg();
+            }
+        }
+        if (fd >= 0)
+            ::close(fd);
+        std::lock_guard<std::mutex> l(mu_);
+        get_done_.push_back(std::move(d));
+        return;
+    }
     if (!arena_ready()) {
         std::lock_guard<std::mutex> l(mu_);
         get_busy(j);

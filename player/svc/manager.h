@@ -353,6 +353,7 @@ public:
     void lyrics_get(const std::string& id, uint64_t key);
     SvcArtState art_cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
                           SvcArtFile& out);
+    SvcArtState art_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const;
     bool art_artist(const std::string& id, const std::string& ref, const std::string& name);
     void art_bad(const std::string& id, const std::string& ref);
     void art_good(const std::string& id, const std::string& ref);

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../lib/art.h"
+#include "../svc/page.h"
 #include "library.h"
 #include "phonelist.h"
 #include "phonesrc.h"
@@ -84,7 +85,8 @@ struct LinkSig {
     int32_t lyrics_offset = 0;
     bool charging = false, receiver = false, art = false;
     int64_t card_free = -1, card_total = -1;
-    bool img_hold = false, upd_hold = false, buffering = false;
+    bool img_hold = false, upd_hold = false, buffering = false, scan_failed = false, folders = false;
+    int svc_fav = -1;
     uint64_t phone_file = 0;
     uint32_t ahead_ms = 0;
     bool book = false, stretch = false, sleep_end = false;
@@ -104,7 +106,8 @@ struct LinkSig {
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
                upd_hold == o.upd_hold && buffering == o.buffering && book == o.book && stretch == o.stretch &&
-               sleep_end == o.sleep_end && speed == o.speed;
+               sleep_end == o.sleep_end && speed == o.speed && scan_failed == o.scan_failed &&
+               folders == o.folders && svc_fav == o.svc_fav;
     }
 };
 
@@ -331,10 +334,10 @@ private:
         LinkWriter w;
     };
     struct PollSig {
-        bool sig = false, rev = false, qp = false, scan = false;
+        bool sig = false, rev = false, qp = false, scan = false, scan_any = false;
         LinkSig s;
         uint32_t lib = 0, qrev = 0;
-        int64_t found = -1;
+        int64_t found = -1, any = -1;
     };
     struct RowBuild {
         std::vector<LinkPivot> schema, legacy;
@@ -394,7 +397,7 @@ private:
     LinkSig poll_sig(int64_t now);
     uint32_t poll_rev();
     uint32_t poll_qp();
-    int64_t poll_scan();
+    int64_t poll_scan(bool any);
     void image(Peer& p, LinkCommand& c, int64_t now);
     void image_done(PushDone& d, int64_t now);
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
@@ -433,6 +436,11 @@ private:
     Peer* svc_peer();
     bool pkce_due() const;
     void art_get(Peer& p, LinkCommand& c, int64_t now);
+    void svc_art_get(Peer& p, LinkCommand& c, int64_t now);
+    void svc_art_poll(int64_t now);
+    bool svc_art_job(uint32_t gen, const LinkCommand& c, const std::string& id, uint64_t key, const SvcArtFile& f,
+                     uint32_t offset, bool has_have, uint32_t have, int64_t now);
+    LinkResult svc_favorite(Peer& p, const LinkCommand& c, int64_t now);
     void art_get_done(GetDone& d, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, const std::vector<uint8_t>& bytes, uint32_t crc, int w, int h,
@@ -494,6 +502,10 @@ private:
     bool pages_bit(const Peer& p) const
     {
         return feature(proto::feature::libPages) && p.s->app_bit(proto::feature::libPages);
+    }
+    bool now_bit(const Peer& p) const
+    {
+        return feature(proto::feature::nowState) && p.s->app_bit(proto::feature::nowState);
     }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
@@ -566,16 +578,30 @@ private:
     LinkResult pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now);
     struct Pending {
         uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, rev = 0;
-        bool has_have = false;
+        bool has_have = false, svc = false;
+        std::string service;
+        uint64_t key = 0;
+        int64_t size = 0, mtime = 0;
         LinkCommand c;
     };
     struct ArtCache {
-        bool ok = false;
-        uint64_t track = 0;
+        bool ok = false, svc = false;
+        uint64_t track = 0, key = 0;
         uint32_t rev = 0;
         int px = 0;
+        std::string service;
+        int64_t size = 0, mtime = 0;
         ArtJpeg jpg;
     };
+    struct SvcArtWait {
+        uint32_t gen = 0, offset = 0, have = 0;
+        bool has_have = false;
+        std::string id, ref;
+        uint64_t key = 0;
+        int64_t drop_at = 0;
+        LinkCommand c;
+    };
+    std::vector<SvcArtWait> svc_arts_;
     struct SvcWait {
         uint32_t gen = 0;
         LinkCommand c;

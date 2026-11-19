@@ -611,12 +611,14 @@ QpKeys App::qp_keys() const
     return k;
 }
 
-const QpLists& App::qp_lists(bool link)
+const QpLists& App::qp_lists(bool link, bool full)
 {
     QpKeys k = qp_keys();
     bool a = !qp_res_ok_ || k.marks != qp_res_keys_.marks || k.rev != qp_res_keys_.rev || k.lib != qp_res_keys_.lib;
-    if (!a && qp_lists_ok_ && k == qp_lists_.keys)
-        return qp_lists_;
+    QpLists& out = full ? qp_full_ : qp_lists_;
+    bool& ok = full ? qp_full_ok_ : qp_lists_ok_;
+    if (!a && ok && k == out.keys)
+        return out;
     int64_t t0 = prof::mono_ns();
     std::shared_ptr<const Snapshot> s = hub_.library();
     if (a) {
@@ -624,14 +626,14 @@ const QpLists& App::qp_lists(bool link)
         qp_res_keys_ = k;
         qp_res_ok_ = true;
     }
-    qp_fill(std::move(s), marks_, qp_res_, newest_, recent(), qp_lists_);
-    qp_lists_.keys = k;
-    qp_lists_ok_ = true;
+    qp_fill(std::move(s), marks_, qp_res_, newest_, recent(), out, full ? (size_t)(tok::history_rows >> kFxBits) : 0);
+    out.keys = k;
+    ok = true;
     log_info("funeos: qp lists %s by %s pan %d over %d %zu pins %zu history %zu local %zu new in %lld us\n",
-             a ? "a" : "b", link ? "link" : "device", (int)pan_shown(), (int)(over_ != Over::None),
-             qp_lists_.pins.size(), qp_lists_.history.size(), qp_lists_.local.size(), qp_lists_.fresh.size(),
+             a ? "a" : "b", link ? full ? "link full" : "link" : "device", (int)pan_shown(), (int)(over_ != Over::None),
+             out.pins.size(), out.history.size(), out.local.size(), out.fresh.size(),
              (long long)((prof::mono_ns() - t0) / 1000));
-    return qp_lists_;
+    return out;
 }
 
 void App::qp_dirty()
@@ -14145,8 +14147,10 @@ void App::rescan_tick(int64_t now)
             }
         }
     }
-    if (failed)
+    if (failed) {
+        scan_failed_ = true;
         toast_.show(now, "scan failed", "");
+    }
 }
 
 uint32_t App::ask_rebuild()
@@ -37942,11 +37946,37 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.position = player_->position_ms();
     s.speed = player_->applied_speed();
     s.sleep_end = player_->end_armed();
+    s.buffering = s.playing && player_->buffering();
+    s.scan_failed = scan_failed_;
+    std::shared_ptr<const Folders> f = hub_.folders();
+    s.folders = lib && f && f->stamp() == lib->head().paths_stamp;
+    if (remote_track(i) && np_fav_.state >= 0 && !np_fav_.path.empty() && player_->info(i).path == np_fav_.path)
+        s.svc_fav = np_fav_.state;
     return s;
 }
 
-LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc,
-                        bool kinds, bool books) const
+std::string App::link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_t t) const
+{
+    std::shared_ptr<const Folders> f = hub_.folders();
+    if (!f || f->stamp() != lib->head().paths_stamp)
+        return std::string();
+    if (link_dir_snap_.lock() != lib || link_dir_track_ != t) {
+        link_dir_snap_ = lib;
+        link_dir_track_ = t;
+        link_dir_.clear();
+        PathRec rec;
+        if (lib->path(t, rec)) {
+            size_t slash = rec.path.rfind('/');
+            uint32_t d = f->find(slash == std::string::npos ? "" : rec.path.substr(0, slash));
+            if (d != kNone && d)
+                link_dir_ = f->path(d);
+        }
+    }
+    return link_dir_;
+}
+
+LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
+                        bool books, bool now_bit, bool keyed) const
 {
     namespace t = proto::tag::STATE;
     namespace o = proto::val::OUTPUT;
@@ -38035,10 +38065,44 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.i32(t::lyricsOffsetMs, s.lyrics_offset);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);
+    else if (now_bit && s.svc_fav >= 0)
+        w.flag(t::favorite, s.svc_fav != 0);
     if (s.card >= 0)
         w.u8(t::card, (uint8_t)s.card);
     if (s.receiver)
         w.flag(t::receiver, true);
+    if (!now_bit)
+        return s;
+    if (s.buffering)
+        w.flag(t::buffering, true);
+    if (s.scan_failed)
+        w.flag(t::scanFailed, true);
+    if (phone || !player_)
+        return s;
+    const std::string& origin = player_->origin();
+    if (!origin.empty() && shown_lists_)
+        for (const Playlist& l : shown_lists_->lists)
+            if (m3u_fold(l.source) == m3u_fold(origin)) {
+                if (l.source.size() <= kPlayTextMax)
+                    w.str(t::listKey, l.source);
+                break;
+            }
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    uint32_t i = player_->track();
+    if (!lib || i >= lib->tracks())
+        return s;
+    const LibTrack& tr = lib->track(i);
+    std::string genre = tr.genre ? lib->str(tr.genre) : "";
+    if (!genre.empty() && genre.size() <= kPlayTextMax)
+        w.str(t::genre, genre);
+    std::string dir = link_folder(lib, i);
+    if (!dir.empty() && dir.size() <= kPlayTextMax)
+        w.str(t::folder, dir);
+    if (keyed && tr.album < lib->albums() && keys_ && keys_->of(lib)) {
+        std::string key = link_album_key(*lib, *keys_, tr.album);
+        if (!key.empty())
+            w.str(t::albumKey, key);
+    }
     return s;
 }
 

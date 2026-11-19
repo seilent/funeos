@@ -6530,6 +6530,26 @@ SvcArtState SvcManager::art_cover(const std::string& id, const std::string& ref,
     return SvcArtState::Wanted;
 }
 
+SvcArtState SvcManager::art_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const
+{
+    if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || o_.cover_px <= 0 || !enabled_ || !art_on(id))
+        return SvcArtState::Missed;
+    auto it = slots_.find(id);
+    if (it == slots_.end() || it->second.clearing)
+        return SvcArtState::Missed;
+    const Slot& s = it->second;
+    auto f = s.art_files.find(svc_art_name(ref, o_.cover_px));
+    if (f != s.art_files.end() && !s.art_dir.empty()) {
+        out.path = svc_art_path(s.art_dir, id, f->first);
+        out.size = (int64_t)f->second.size;
+        out.mtime = f->second.mtime;
+        out.px = o_.cover_px;
+        return SvcArtState::Ready;
+    }
+    auto m = s.art_miss.find(ref);
+    return m != s.art_miss.end() && now_ < m->second ? SvcArtState::Missed : SvcArtState::Wanted;
+}
+
 bool SvcManager::art_artist(const std::string& id, const std::string& ref, const std::string& name)
 {
     if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || trim(name).empty() || o_.picture_px <= 0 ||

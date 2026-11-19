@@ -7,7 +7,6 @@ work=${FUNEOS_WORK:-$repo/work}
 images=${FUNEOS_A105_IMAGES:-$work/out/a105}
 bimg=$images/slot-b/boot_b.img
 upt=${FUNEOS_A105_UPT:-$(dirname "$images")/a105.upt}
-stock=${FUNEOS_A105_STOCK:-$work/nw-a105/ota/img000}
 stock_table=${FUNEOS_A105_STOCK_TABLE:-$repo/build/a105/stock.txt}
 backup=${FUNEOS_A105_BACKUP:-$work/nw-a105/backup}
 fb_bin=${FUNEOS_FASTBOOT:-fastboot}
@@ -28,8 +27,8 @@ stock_build=4.06.00
 head_bytes=4194304
 bootb_bytes=50331648
 slot_a=(vbmeta_a dtbo_a m4_os_a vendor_a boot_a system_a)
-declare -A part_bytes=([vbmeta_a]=1048576 [dtbo_a]=4194304 [m4_os_a]=1048576 [vendor_a]=209715200
-    [boot_a]=50331648 [system_a]=3145728000)
+own_a=(vbmeta_a dtbo_a boot_a system_a)
+declare -A part_bytes=([vbmeta_a]=1048576 [dtbo_a]=4194304 [boot_a]=50331648 [system_a]=3145728000)
 dry=0
 mode=install
 serial=
@@ -207,6 +206,18 @@ stock_serial() {
     c=$(ash "$1" 'cat /proc/cmdline') || c=
     s=$(sed -n 's/.*androidboot\.serialno=\([0-9A-Za-z]*\).*/\1/p' <<< "$c")
     [[ $s =~ ^[0-9a-zA-Z]{8,}$ && ${s: -4} == "${1: -4}" ]] || return 1
+    echo "$s"
+}
+
+slot_of() {
+    local w s= ws
+    read -ra ws <<< "$1"
+    for w in "${ws[@]}"; do
+        [[ $w == androidboot.slot_suffix=* ]] || continue
+        [[ ${w#*=} == _[ab] && (-z $s || ${w#*=} == "$s") ]] || return 1
+        s=${w#*=}
+    done
+    [[ -n $s ]] || return 1
     echo "$s"
 }
 
@@ -569,16 +580,8 @@ EOF
 }
 
 check_stock() {
-    local f want
     [[ -f $stock_table ]] || die "no $stock_table"
-    awk -v m="$1" '$1 == m {f = 1} END {exit !f}' "$stock_table" || die "model id $1 has no md5 table in $stock_table"
-    for f in m4_os.img vendor.img; do
-        want=$(awk -v m="$1" -v f="$f" '$1 == m && $2 == f {print $3}' "$stock_table")
-        [[ -n $want ]] || die "$stock_table has no $1 $f"
-        [[ -f $stock/$f ]] || die "no $stock/$f, the unit's own $stock_build OTA image"
-        [[ $(md5 "$stock/$f") == "$want" ]] || die "$stock/$f md5 $(md5 "$stock/$f"), $1 wants $want"
-    done
-    say "stock $1 m4_os.img, vendor.img md5 as $stock_table"
+    awk -v m="$1" '$1 == m {f = 1} END {exit !f}' "$stock_table" || die "model id $1 has no row in $stock_table"
 }
 
 fits() {
@@ -696,7 +699,7 @@ cmd_push_upt() {
 }
 
 cmd_install() {
-    local at model p c usum name proof tries funeos=0 bootb_done=0 bseq
+    local at model p c s usum name proof tries funeos=0 bootb_done=0 bseq
     [[ -z $bootb_proof || -f $bootb_proof ]] || die "no $bootb_proof"
     check_images
     check_upt
@@ -734,13 +737,15 @@ cmd_install() {
     [[ -n $model ]] || die "no model id read over adb"
     check_stock "$model"
     [[ $model != icx1293_004 ]] || die "model id $model takes dtbo-004.img, this tool flashes dtbo.img only"
-    for p in m4_os_a:m4_os.img vendor_a:vendor.img; do
-        fits "${p%%:*}" "$stock/${p#*:}"
-    done
     if [[ $at == stock ]]; then
         adb_want "$serial" "getprop ro.boot.slot_suffix" _b
         adb_want "$serial" "getprop ro.build.display.id" "$stock_build"
+    else
+        c=$(ash "$fserial" 'cat /proc/cmdline') || c=
+        s=$(slot_of "$c") || s=
+        [[ $s == _a ]] || die "androidboot.slot_suffix in /proc/cmdline reads ${s:-nothing}, want _a"
     fi
+    ((dry)) && say "from funeOS: $adb_bin -s $fserial shell cat /proc/cmdline    want androidboot.slot_suffix=_a"
     if [[ -n $bootb_proof ]]; then
         pull_bootb "$at" "$tmp/bootb-unit.img"
         if ((dry)); then
@@ -778,7 +783,7 @@ cmd_install() {
     info slot-unbootable:a
     want slot-successful:b yes
     want slot-unbootable:b no
-    for p in "${slot_a[@]}"; do
+    for p in "${own_a[@]}"; do
         want_size "$p" "${part_bytes[$p]}"
     done
     [[ -z $bootb_proof ]] || want_size boot_b "$bootb_bytes"
@@ -791,12 +796,10 @@ cmd_install() {
         say "no funeos partition: the first boot runs setup"
     fi
     ((funeos || dry || vbflags == 3)) || die "no funeos partition: the first install takes the bring up vbmeta (flags 3), this one is flags $vbflags"
-    allow=("${slot_a[@]}")
+    allow=("${own_a[@]}")
     phase=zeroed
     flash vbmeta_a "$zero" "$(md5 "$zero")"
     flash dtbo_a "$images/dtbo.img" "${isum[dtbo.img]}"
-    flash m4_os_a "$stock/m4_os.img" "$(awk -v m="$model" '$1 == m && $2 == "m4_os.img" {print $3}' "$stock_table")"
-    flash vendor_a "$stock/vendor.img" "$(awk -v m="$model" '$1 == m && $2 == "vendor.img" {print $3}' "$stock_table")"
     flash boot_a "$images/boot.img" "${isum[boot.img]}"
     flash system_a "$images/system.img" "${isum[system.img]}"
     flash vbmeta_a "$images/vbmeta.img" "${isum[vbmeta.img]}" written
@@ -809,7 +812,9 @@ cmd_install() {
         show "$adb_bin -s $fserial shell cat /proc/cmdline    want androidboot.slot_suffix=_a gpt_disk=mmcblk2 rootfstype=squashfs"
     else
         c=$(ash "$fserial" 'cat /proc/cmdline') || c=
-        for p in androidboot.slot_suffix=_a gpt_disk=mmcblk2 rootfstype=squashfs; do
+        s=$(slot_of "$c") || s=
+        [[ $s == _a ]] || die "androidboot.slot_suffix in /proc/cmdline reads ${s:-nothing}, want _a"
+        for p in gpt_disk=mmcblk2 rootfstype=squashfs; do
             [[ " $c " == *" $p "* ]] || die "/proc/cmdline has no $p"
         done
         say "funeOS up on slot a as $fserial, mode $(ash "$fserial" 'cat /tmp/funeos/funeos.mode 2> /dev/null' || true)"

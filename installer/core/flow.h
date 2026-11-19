@@ -156,6 +156,7 @@ private:
     Step stop(const std::string& code, const std::string& text);
     Step fail(const std::string& text);
     Step soft_fail(const std::string& text);
+    Step fb_fault(Fastboot& fb, const std::string& part = "");
     Step done(const std::string& key, const std::string& text = "");
     Step told(Outcome o, const std::string& code, const std::string& text, const std::string& state);
     Step cancelled();
@@ -166,6 +167,8 @@ private:
     void none_line(const std::string& text);
     void nap(uint64_t ms);
     std::string state_name() const;
+    std::string rerun_word() const;
+    std::string silent_what() const;
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
     bool adb_ours(Adb& a, const Seen& s, Step& w);
@@ -175,10 +178,10 @@ private:
     Step desync(Fastboot& fb, const std::string& what, bool flush);
     Step leave_fastboot(Fastboot& fb);
     Step leave_blocked(Fastboot& fb);
-    bool gone(const std::string& id);
+    bool gone(const std::string& id, uint64_t ms);
     bool fb_blocked() const;
     int64_t flash_until() const;
-    void seen_outside();
+    bool seen_outside(Step& w, Adb* a);
     Step open_failed(UsbError e, const UsbDevice& d);
     void no_driver(const UsbDevice& d);
     StockProps props(Adb& a);

@@ -24,7 +24,7 @@ constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000;
 constexpr uint64_t kSpaceSpare = 1ull << 30;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
-constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500;
+constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kFaultGoneMs = 2000;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
 constexpr const char* kNoChoice = "No backup choice is recorded on this computer; backing up the Small set.";
@@ -142,6 +142,12 @@ std::string md5_of(const std::string& data)
     Md5 m;
     m.update(data.data(), data.size());
     return m.hex();
+}
+
+std::string write_part(const Journal& j)
+{
+    std::string v = j.get("fb_write");
+    return head_word(v.substr(std::min(v.size(), head_word(v).size() + 1)));
 }
 
 bool out_of_step(const FbReply& r)
@@ -347,6 +353,41 @@ Flow::Step Flow::soft_fail(const std::string& text)
     return fail(text);
 }
 
+Flow::Step Flow::fb_fault(Fastboot& fb, const std::string& part)
+{
+    if (lost() || fb.fault().status == FbStatus::Okay)
+        return reconnect();
+    FbFault f = fb.fault();
+    std::string at = part.empty() ? write_part(j_) : part, what = fb_what(f.cmd, at);
+    fb.close();
+    if (f.status == FbStatus::Timeout) {
+        std::string secs = std::to_string((f.wait_ms + 999) / 1000);
+        j_.add("fb_silent", secs + " " + f.cmd);
+        io_.log.line("fastboot: no answer to " + f.cmd + " in " + secs + " s");
+        return again();
+    }
+    if (gone(fb.id(), kFaultGoneMs))
+        return reconnect();
+    if (f.status == FbStatus::OutTimeout) {
+        j_.add("fb_wedged", f.cmd);
+        note("The player's loader stopped reading from the computer at " + what + ".");
+        return power_off();
+    }
+    std::string usb = std::string("USB error ") + usb_error_name(f.usb);
+    if (f.size)
+        return fail("The USB transfer to the player failed while writing " + at + " (" + usb + " after " +
+                    std::to_string(f.sent) + " of " + std::to_string(f.size) + " bytes). Check the cable, then run " +
+                    rerun_word() + " again.");
+    std::string still = f.cmd.rfind("flash:", 0) == 0 ? "writing"
+                        : f.cmd == "oem unlock"       ? "unlocking"
+                        : f.cmd == "flashing lock"    ? "locking"
+                                                      : "";
+    std::string then = still.empty() ? std::string("Check the cable, then run ")
+                                     : "The player may still be " + still + "; leave it on and connected, then run ";
+    return fail("The USB transfer to the player failed at " + what + " (" + usb + "). " + then + rerun_word() +
+                " again.");
+}
+
 Flow::Step Flow::done(const std::string& key, const std::string& text)
 {
     Step s;
@@ -408,6 +449,15 @@ std::string Flow::state_name() const
     if (j_.has("to_fastboot"))
         return "The player is in its loader; Android is unchanged.";
     return "Nothing on the player was changed.";
+}
+
+std::string Flow::rerun_word() const { return want_ == "install" ? "install" : "the restore"; }
+
+std::string Flow::silent_what() const
+{
+    std::string v = j_.get("fb_silent"), secs = head_word(v);
+    return fb_what(v.substr(std::min(v.size(), secs.size() + 1)), write_part(j_)) + " in its time limit (" + secs +
+           " s)";
 }
 
 void Flow::show(Gate g, const std::vector<std::string>& args)
@@ -547,7 +597,10 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         a.close();
         return false;
     }
-    seen_outside();
+    if (!seen_outside(w, s.kind == UnitKind::Funeos ? &a : nullptr)) {
+        a.close();
+        return false;
+    }
     return true;
 }
 
@@ -617,15 +670,36 @@ bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
     if (fb.busy_unlock() && !s.dev.serial.empty())
         return true;
     FbProbe p = fb.busy_unlock() ? fb.identify(serial_) : fb.probe();
+    std::string listed = s.dev.serial.empty() ? fb.serial() : s.dev.serial;
+    bool judge = !fb.busy_unlock() && !listed.empty() && lowered(listed) == lowered(serial_) &&
+                 j_.later("fb_silent", "fb_verdict");
+    if (p == FbProbe::Ours && judge && !fb.probe_clean()) {
+        std::string v = j_.get("fb_silent"), secs = head_word(v), cmd = v.substr(std::min(v.size(), secs.size() + 1));
+        j_.add("fb_verdict", "stale");
+        w = desync(fb, cmd + ": no answer in " + secs + " s, then stale bytes", false);
+        return false;
+    }
+    if (p == FbProbe::Ours && judge) {
+        j_.add("fb_verdict", "lost");
+        fb.close();
+        w = fail("The player's loader did not answer " + silent_what() + ". Run " + rerun_word() + " again.");
+        return false;
+    }
     if (p == FbProbe::Ours)
         return true;
     if (p == FbProbe::Desync) {
+        if (judge)
+            j_.add("fb_verdict", "desync");
         w = desync(fb, fb.probe_text(), false);
         return false;
     }
     std::string other = fb.serial().empty() ? "unknown" : fb.serial();
     fb.close();
     if (p == FbProbe::Silent) {
+        if (judge) {
+            j_.add("fb_verdict", "silent");
+            note("The player's loader did not answer " + silent_what() + " and does not answer now.");
+        }
         w = power_off();
         return false;
     }
@@ -678,7 +752,7 @@ Flow::Step Flow::leave_fastboot(Fastboot& fb)
     none_line("");
     for (int i = 0; i < 2; i++) {
         fb.reboot();
-        if (gone(fb.id())) {
+        if (gone(fb.id(), kGoneMs)) {
             fb.close();
             return again();
         }
@@ -687,7 +761,7 @@ Flow::Step Flow::leave_fastboot(Fastboot& fb)
     return power_off();
 }
 
-bool Flow::gone(const std::string& id)
+bool Flow::gone(const std::string& id, uint64_t ms)
 {
     for (uint64_t t = 0;; t += kGoneStepMs) {
         bool there = false;
@@ -695,7 +769,7 @@ bool Flow::gone(const std::string& id)
             there = there || (d.id == id && unit_kind(d) == UnitKind::Fastboot);
         if (!there)
             return true;
-        if (t >= kGoneMs)
+        if (t >= ms)
             return false;
         nap(kGoneStepMs);
     }
@@ -717,10 +791,21 @@ int64_t Flow::flash_until() const
     return at + (int64_t)((fb_flash_ms(size) + 999) / 1000);
 }
 
-void Flow::seen_outside()
+bool Flow::seen_outside(Step& w, Adb* a)
 {
-    if (bound_ && fb_blocked())
+    if (!bound_)
+        return true;
+    if (fb_blocked())
         j_.add("desync_clear", unix_text());
+    if (!j_.later("fb_silent", "fb_verdict"))
+        return true;
+    j_.add("fb_verdict", "outside");
+    std::string text = "The player restarted after its loader did not answer " + silent_what() + ".", cmdline;
+    bool armed = a && io_.release && sh_cat(*a, "/proc/cmdline", cmdline) && !cmdline_has(cmdline, "skip_initramfs") &&
+                 rec_mine(rec_view(*a), Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix")));
+    w = fail(text + (armed ? std::string(" The player waits in its recovery; run install again.")
+                           : " Run " + rerun_word() + " again."));
+    return false;
 }
 
 Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d)
@@ -1079,8 +1164,11 @@ Flow::Step Flow::dispatch(const Seen& s)
         if ((kind_ == "install" || kind_ == "reinstall") && !j_.has("order"))
             return stop("old_journal", kStopOldJournal);
     }
-    if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockRecovery)
-        seen_outside();
+    if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockRecovery) {
+        Step w;
+        if (!seen_outside(w, nullptr))
+            return w;
+    }
     if (kind_ == "r1" || kind_ == "r2" || kind_ == "r3")
         return restore_dispatch(s);
     switch (s.kind) {
@@ -1410,10 +1498,12 @@ Flow::Step Flow::fastboot_step(const Seen& s)
         return leave_blocked(fb);
     FbReply u = fb.getvar("unlocked");
     if (!u.ok()) {
+        if (u.status == FbStatus::Bad || u.status == FbStatus::Data)
+            return desync(fb, "getvar:unlocked: " + fb_reply_text(u), false);
+        if (u.status != FbStatus::Fail)
+            return fb_fault(fb);
         fb.close();
-        return u.status == FbStatus::Timeout      ? again()
-               : u.status == FbStatus::OutTimeout ? power_off()
-                                                  : soft_fail("getvar unlocked: " + fb_reply_text(u));
+        return fail("The player's loader did not report its lock state (" + journal_shown(u.text) + ").");
     }
     std::string unlocked = u.text;
     if (gate_ == Gate::PowerOff)
@@ -1490,8 +1580,8 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
         if (!kept) {
             f = read_f_state(fb, o);
             if (!f.ok)
-                return fb.tainted() ? soft_fail("the slot questions: no answer")
-                                    : fail("the loader did not answer the slot questions");
+                return fb.tainted() ? fb_fault(fb)
+                                    : fail("The player's loader did not report its slot state before the unlock.");
         }
         j_.add("f_state", f_state_text(f));
         reads_.push_back(std::string(kept ? "f_state kept " : "f_state ") + f_state_text(f));
@@ -1502,7 +1592,7 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
     if (lost())
         return reconnect();
     if (fb.tainted())
-        return soft_fail("get_unlock_ability: no answer");
+        return fb_fault(fb);
     if (ability != 1) {
         oem_wait_ = true;
         none_line("");
@@ -1514,12 +1604,24 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
         return journal_failed();
     FbReply r = fb.oem_unlock();
     if (r.status == FbStatus::Fail)
-        return stop("unlock", "The player refused the unlock: " + r.text);
-    if (!r.ok())
+        return stop("unlock", "The player refused the unlock: " + journal_shown(r.text));
+    if (r.status == FbStatus::Timeout)
         return again();
+    if (r.status == FbStatus::OutTimeout) {
+        j_.add("unlock_done", "no " + unix_text());
+        return fb_fault(fb);
+    }
+    if (r.status == FbStatus::Usb)
+        return fb_fault(fb);
+    if (!r.ok())
+        return fail("The player's loader gave an unexpected answer to the unlock (" +
+                    journal_shown(r.status == FbStatus::Data ? "DATA" + r.text : r.text) +
+                    "). The player may still be unlocking; leave it on and connected, then run install again.");
     bool ok = false;
     std::string v = fb_var(fb, "unlocked", ok);
     j_.add("unlock_done", (ok && v == "yes" ? std::string() : std::string("no ")) + unix_text());
+    if (fb.tainted())
+        return fb_fault(fb);
     none_line(std::string(kWipePrompt) + " " + kDarkScreen);
     return now();
 }
@@ -1552,45 +1654,35 @@ bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data,
         w = fail("writing userdata takes only its zero write");
         return false;
     }
-    std::string none = "writing " + part + ": no answer";
-    for (int attempt = 0;; attempt++) {
-        if (fb.tainted()) {
-            w = soft_fail(none);
-            return false;
-        }
-        if (!j_.add("fb_write", "start " + part + " " + std::to_string(data.size()) + " " + unix_text())) {
-            w = journal_failed();
-            return false;
-        }
-        FbReply r = fb.download((const uint8_t*)data.data(), data.size());
-        if (!r.ok()) {
-            j_.add("fb_write", "done " + part);
-            bool off = r.after_data ? r.status == FbStatus::Fail || out_of_step(r)
-                                    : r.status != FbStatus::Usb && r.status != FbStatus::OutTimeout;
-            w = off ? desync(fb, "download " + part + ": " + fb_reply_text(r), true) : soft_fail(none);
-            return false;
-        }
-        r = fb.command("flash:" + part, fb_flash_ms(data.size()));
-        if (r.status == FbStatus::Timeout || r.status == FbStatus::Usb) {
-            w = soft_fail(none);
-            return false;
-        }
-        j_.add("fb_write", "done " + part);
-        if (r.ok())
-            return true;
-        if (out_of_step(r)) {
-            w = desync(fb, "flash:" + part + ": " + fb_reply_text(r), true);
-            return false;
-        }
-        if (r.status != FbStatus::Fail) {
-            w = soft_fail(none);
-            return false;
-        }
-        if (attempt > 0) {
-            w = fail("writing " + part + ": " + fb_reply_text(r));
-            return false;
-        }
+    if (fb.tainted()) {
+        w = fb_fault(fb, part);
+        return false;
     }
+    if (!j_.add("fb_write", "start " + part + " " + std::to_string(data.size()) + " " + unix_text())) {
+        w = journal_failed();
+        return false;
+    }
+    std::string refused = "The player's loader refused writing " + part + " (";
+    FbReply r = fb.download((const uint8_t*)data.data(), data.size());
+    if (!r.ok()) {
+        j_.add("fb_write", "done " + part);
+        w = out_of_step(r)               ? desync(fb, "download " + part + ": " + fb_reply_text(r), true)
+            : r.status == FbStatus::Fail ? fail(refused + journal_shown(r.text) + ").")
+                                         : fb_fault(fb, part);
+        return false;
+    }
+    r = fb.command("flash:" + part, fb_flash_ms(data.size()));
+    if (r.status == FbStatus::Timeout || r.status == FbStatus::Usb) {
+        w = fb_fault(fb, part);
+        return false;
+    }
+    j_.add("fb_write", "done " + part);
+    if (r.ok())
+        return true;
+    w = out_of_step(r)               ? desync(fb, "flash:" + part + ": " + fb_reply_text(r), true)
+        : r.status == FbStatus::Fail ? fail(refused + journal_shown(r.text) + ").")
+                                     : fb_fault(fb, part);
+    return false;
 }
 
 Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
@@ -1612,20 +1704,19 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
     }
     std::string why = stock_fallback(slot_vars(fb, o.s()), stock_seen(o), j_.has("stock_verified"));
     if (fb.tainted())
-        return soft_fail("the slot reads: no answer");
+        return fb_fault(fb);
     if (!why.empty())
         return stop("fallback", "Android's copy cannot be the fallback: " + why + ".");
     uint64_t vbs = 0, dts = 0, bos = 0, sys = 0, mis = 0, kept = 0;
     if (!part_bytes(fb, o.f_part("vbmeta"), vbs) || !part_bytes(fb, o.f_part("dtbo"), dts) ||
         !part_bytes(fb, o.f_part("boot"), bos) || !part_bytes(fb, o.f_part("system"), sys) ||
         !part_bytes(fb, "misc", mis))
-        return fb.tainted() ? soft_fail("the partition sizes: no answer")
-                            : fail("the loader did not give the partition sizes");
+        return fb.tainted() ? fb_fault(fb) : fail("The player's loader did not report the partition sizes.");
     if (vb->size > vbs || dt->size > dts || bo->size > bos || sy->size > sys || mis < kMiscSector)
         return fail("an a105.upt entry is larger than its partition");
     bool data_kept = part_bytes(fb, "funeos", kept);
     if (fb.tainted())
-        return soft_fail("the partition sizes: no answer");
+        return fb_fault(fb);
     std::string vbd, dtd, bod, syd;
     if (!entry_bytes(rel, *vb, vbd) || !entry_bytes(rel, *dt, dtd) || !entry_bytes(rel, *bo, bod) ||
         !entry_bytes(rel, *sy, syd))
@@ -1643,8 +1734,7 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
     if (!rearm(fb, o, st) || !write(fb, o.f_part("vbmeta"), vbd, st))
         return st;
     if (!f_vars(fb, o))
-        return fb.tainted() ? soft_fail("the slot reads after the last write: no answer")
-                            : fail("the funeOS copy is not active after its last write");
+        return fb.tainted() ? fb_fault(fb) : fail("The funeOS copy is not active after the last write.");
     if (data_kept)
         j_.add("funeos_kept");
     none_line(kAfterWrites);
@@ -1659,23 +1749,28 @@ bool Flow::rearm(Fastboot& fb, const Orientation& o, Step& w)
 {
     auto active = [&] {
         FbReply r = fb.set_active(o.f_slot());
-        if (!r.ok())
-            w = r.status == FbStatus::Fail ? fail("set_active: " + fb_reply_text(r))
-                                           : soft_fail("set_active: " + fb_reply_text(r));
+        if (r.status == FbStatus::Bad && r.text == "avb IO error")
+            w = fail("The player's loader could not write its A/B data (set_active, avb IO error).");
+        else if (r.status == FbStatus::Bad || r.status == FbStatus::Data)
+            w = desync(fb, "set_active:" + o.f_slot() + ": " + fb_reply_text(r), false);
+        else if (r.status == FbStatus::Fail)
+            w = fail("The player's loader refused to make the funeOS copy active (" + journal_shown(r.text) + ").");
+        else if (!r.ok())
+            w = fb_fault(fb);
         return r.ok();
     };
     if (!active())
         return false;
     if (!f_vars(fb, o)) {
-        w = fb.tainted() ? soft_fail("the slot reads after set_active: no answer")
-                         : fail("the funeOS copy is not active after set_active");
+        w = fb.tainted() ? fb_fault(fb)
+                         : fail("The funeOS copy is not active after the switch to slot " + o.f_slot() + ".");
         return false;
     }
     if (!write(fb, "misc", misc_sector(), w))
         return false;
     for (int i = 0; !f_vars(fb, o); i++) {
         if (fb.tainted()) {
-            w = soft_fail("the slot reads after misc: no answer");
+            w = fb_fault(fb);
             return false;
         }
         if (i > 0) {
@@ -1731,7 +1826,7 @@ bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
             missing.push_back(p.name);
     }
     if (fb.tainted()) {
-        w = soft_fail("the loader reads: no answer");
+        w = fb_fault(fb);
         return false;
     }
     if (missing.empty()) {

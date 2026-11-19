@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 #include "unit.h"
 
@@ -93,6 +94,35 @@ std::string fb_reply_text(const FbReply& r)
     return s;
 }
 
+std::string fb_what(const std::string& cmd, const std::string& part)
+{
+    auto starts = [&](const std::string& p) { return cmd.rfind(p, 0) == 0; };
+    if (cmd == "getvar:unlocked")
+        return "the lock state read";
+    if (cmd == "getvar:current-slot")
+        return "the active slot read";
+    for (const char* p : {"getvar:slot-successful:", "getvar:slot-unbootable:", "getvar:slot-retry-count:"})
+        if (starts(p))
+            return "the boot state read of slot " + cmd.substr(strlen(p));
+    if (cmd == "getvar:partition-size:all")
+        return "the disk size read";
+    if (starts("getvar:partition-size:"))
+        return "the size read of " + cmd.substr(22);
+    if (cmd == "flashing get_unlock_ability")
+        return "the unlock permission read";
+    if (starts("set_active:"))
+        return "the switch to slot " + cmd.substr(11);
+    if (starts("download:"))
+        return "the transfer of " + part;
+    if (starts("flash:"))
+        return "the write of " + cmd.substr(6);
+    if (cmd == "oem unlock")
+        return "the unlock";
+    if (cmd == "flashing lock")
+        return "the lock";
+    return "'" + cmd + "'";
+}
+
 int fb_ability(const FbReply& r)
 {
     if (!r.ok() || r.info.empty() || r.info.back().empty())
@@ -140,14 +170,19 @@ UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string&
     busy_ = busy_unlock;
     open_ = true;
     tainted_ = false;
+    fault_ = FbFault();
+    probed_ = false;
+    clean_ = false;
     serial_.clear();
     probe_text_.clear();
     probe_ = FbProbe::Silent;
     log_.say("fastboot open %s serial %s%s", d.id.c_str(), d.serial.c_str(), busy_unlock ? ", unlock running" : "");
     if (busy_unlock)
         return UsbError::Ok;
-    drain();
+    int drained = drain();
     probe_ = check(d, want_serial, e);
+    probed_ = true;
+    clean_ = clean_ && drained == 0 && probe_ == FbProbe::Ours;
     log_.say("fastboot probe %s: %s", probe_name(probe_), probe_text_.c_str());
     if (e != UsbError::Ok)
         close();
@@ -163,6 +198,7 @@ FbProbe Fastboot::check(const UsbDevice& d, const std::string& want, UsbError& e
     e = UsbError::Ok;
     for (;;) {
         FbReply r = send(cmd, kFbGetvarMs);
+        clean_ = !resent && !flushed;
         probe_text_ = cmd + " " + fb_reply_text(r);
         if (r.status == FbStatus::Usb) {
             e = r.usb;
@@ -253,7 +289,7 @@ FbReply Fastboot::reply(uint64_t timeout_ms)
             r.status = FbStatus::Data;
         } else {
             r.status = FbStatus::Bad;
-            r.text = "unknown reply " + head;
+            r.text.assign((const char*)buf, got);
         }
         return r;
     }
@@ -261,12 +297,29 @@ FbReply Fastboot::reply(uint64_t timeout_ms)
 
 FbReply Fastboot::command(const std::string& cmd, uint64_t timeout_ms)
 {
-    if (!open_ || !tainted_)
+    if (!open_ || !tainted())
         return send(cmd, timeout_ms);
     FbReply r;
-    r.status = FbStatus::Timeout;
-    log_.line("fastboot: " + cmd + " not sent, an earlier reply is missing");
+    r.status = busy_ ? FbStatus::Timeout : fault_.status;
+    r.usb = busy_ ? UsbError::Ok : fault_.usb;
+    if (r.status == FbStatus::Timeout)
+        log_.line("fastboot: " + cmd + " not sent, an earlier reply is missing");
+    else
+        log_.line("fastboot: " + cmd + " not sent, " + fault_.cmd + " failed: " + fb_reply_text(r));
     return r;
+}
+
+void Fastboot::keep(const FbReply& r, const std::string& cmd, uint64_t wait_ms, size_t sent, size_t size)
+{
+    bool failed = r.status == FbStatus::Timeout || r.status == FbStatus::OutTimeout || r.status == FbStatus::Usb;
+    if (!probed_ || busy_ || !failed || r.usb == UsbError::NoDevice || fault_.status != FbStatus::Okay)
+        return;
+    fault_.status = r.status;
+    fault_.usb = r.usb;
+    fault_.cmd = cmd;
+    fault_.wait_ms = wait_ms;
+    fault_.sent = sent;
+    fault_.size = size;
 }
 
 FbReply Fastboot::send(const std::string& cmd, uint64_t timeout_ms)
@@ -282,12 +335,14 @@ FbReply Fastboot::send(const std::string& cmd, uint64_t timeout_ms)
     if (e != UsbError::Ok) {
         r.status = e == UsbError::Timeout ? FbStatus::OutTimeout : FbStatus::Usb;
         r.usb = e;
+        keep(r, cmd, kFbCommandMs);
         log_.line("fastboot < " + fb_reply_text(r));
         return r;
     }
     r = reply(timeout_ms);
     if (r.status == FbStatus::Timeout)
         tainted_ = true;
+    keep(r, cmd, timeout_ms);
     log_.line("fastboot < " + fb_reply_text(r));
     return r;
 }
@@ -325,6 +380,7 @@ FbReply Fastboot::download(const uint8_t* data, size_t n)
             r.status = e == UsbError::Timeout ? FbStatus::OutTimeout : FbStatus::Usb;
             r.usb = e;
             r.after_data = true;
+            keep(r, cmd, kFbChunkMs, at, n);
             log_.line("fastboot data: " + fb_reply_text(r));
             return r;
         }
@@ -334,6 +390,7 @@ FbReply Fastboot::download(const uint8_t* data, size_t n)
     r.after_data = true;
     if (r.status == FbStatus::Timeout)
         tainted_ = true;
+    keep(r, cmd, fb_flash_ms(n), n, n);
     log_.line("fastboot data " + std::to_string(n) + " bytes < " + fb_reply_text(r));
     return r;
 }
@@ -400,6 +457,7 @@ bool Fastboot::flush()
     UsbError e = t_.bulk_out(out_, &z, 1, kFbCommandMs);
     drain();
     tainted_ = false;
+    fault_ = FbFault();
     log_.say("fastboot flush: %d writes, ended by %s, closing byte %s", writes, end.c_str(), usb_error_name(e));
     return e == UsbError::Ok;
 }

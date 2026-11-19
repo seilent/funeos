@@ -27,8 +27,17 @@ struct FbReply {
     bool ok() const { return status == FbStatus::Okay; }
 };
 
+struct FbFault {
+    FbStatus status = FbStatus::Okay;
+    UsbError usb = UsbError::Ok;
+    std::string cmd;
+    uint64_t wait_ms = 0;
+    size_t sent = 0, size = 0;
+};
+
 const char* fb_status_name(FbStatus s);
 std::string fb_reply_text(const FbReply& r);
+std::string fb_what(const std::string& cmd, const std::string& part);
 int fb_ability(const FbReply& r);
 bool fb_number(const std::string& text, uint64_t& out);
 uint64_t fb_flash_ms(size_t n);
@@ -39,8 +48,10 @@ public:
     UsbError open(const UsbDevice& d, bool busy_unlock, const std::string& want_serial = "");
     void close();
     bool busy_unlock() const { return busy_; }
-    bool tainted() const { return tainted_; }
+    bool tainted() const { return busy_ ? tainted_ : fault_.status != FbStatus::Okay; }
+    const FbFault& fault() const { return fault_; }
     FbProbe probe() const { return probe_; }
+    bool probe_clean() const { return clean_; }
     const std::string& probe_text() const { return probe_text_; }
     const std::string& serial() const { return serial_; }
     const std::string& id() const { return id_; }
@@ -61,6 +72,7 @@ private:
     FbReply reply(uint64_t timeout_ms);
     FbReply send(const std::string& cmd, uint64_t timeout_ms);
     FbProbe check(const UsbDevice& d, const std::string& want, UsbError& e);
+    void keep(const FbReply& r, const std::string& cmd, uint64_t wait_ms, size_t sent = 0, size_t size = 0);
 
     Transport& t_;
     Clock& c_;
@@ -68,7 +80,8 @@ private:
     uint8_t in_ = 0, out_ = 0;
     std::string id_, serial_, probe_text_;
     FbProbe probe_ = FbProbe::Silent;
-    bool busy_ = false, open_ = false, tainted_ = false;
+    FbFault fault_;
+    bool busy_ = false, open_ = false, tainted_ = false, probed_ = false, clean_ = false;
 };
 
 }

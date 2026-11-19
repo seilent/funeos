@@ -35,7 +35,7 @@ const char* head_error(const LibHeader& h, uint64_t size)
 {
     if (memcmp(h.magic, kLibMagic, 8) != 0)
         return "magic";
-    if ((h.version < 5 || h.version > kLibVersion) || h.header_bytes != sizeof(LibHeader))
+    if ((h.version < 7 || h.version > kLibVersion) || h.header_bytes != sizeof(LibHeader))
         return "version";
     if (size > kLibCap || h.body_bytes != size - sizeof h)
         return "crc";

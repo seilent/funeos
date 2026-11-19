@@ -255,10 +255,21 @@ int main(int argc, char** argv)
                 printf("%s\n", w.c_str());
             return 0;
         }
+        auto sector_lines = [&] {
+            std::string bcb((const char*)sector, strnlen((const char*)sector, fd::kBcbCommandSize));
+            for (char& c : bcb)
+                if (c < 0x20 || c > 0x7e)
+                    c = '.';
+            printf("bcb %s\n", bcb.c_str());
+            show_sector(sector);
+        };
         uint8_t raw[fd::kAbSize];
         e = fd::ab_read(misc, raw);
-        if (e != fd::AbError::Ok)
+        if (e != fd::AbError::Ok) {
+            sector_lines();
+            fflush(stdout);
             return fail("a/b data", e);
+        }
         for (int s = 0; s < 2; s++) {
             fd::AbSlot a = fd::ab_slot(raw, s);
             const char* role = !have_cfg                         ? "unknown"
@@ -268,12 +279,7 @@ int main(int argc, char** argv)
             printf("slot %c %s priority %u tries %u successful %u verified %u\n", 'a' + s, role, a.priority, a.tries,
                    a.successful, a.verified);
         }
-        std::string bcb((const char*)sector, strnlen((const char*)sector, fd::kBcbCommandSize));
-        for (char& c : bcb)
-            if (c < 0x20 || c > 0x7e)
-                c = '.';
-        printf("bcb %s\n", bcb.c_str());
-        show_sector(sector);
+        sector_lines();
         return 0;
     }
     if (op == "recovery" || op == "bootloader" || op == "clear") {

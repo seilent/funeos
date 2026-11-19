@@ -125,7 +125,7 @@ private:
 
     struct RecView {
         bool read = false, record = false, writing = false, seq_ok = false;
-        std::string bcb, kind, state, target, sha, install;
+        std::string bcb, kind, state, target, sha, install, why, text, adb;
         uint64_t seq = 0;
     };
 
@@ -205,6 +205,7 @@ private:
     void hand(const Orientation& o);
     std::string hand_page() const;
     RecView rec_view(Adb& a);
+    std::string misc_words(const RecView& v) const;
     bool rec_busy(const RecView& v) const;
     bool rec_mine(const RecView& v, const Orientation& f) const;
     bool live_split(Adb& a, bool& split);

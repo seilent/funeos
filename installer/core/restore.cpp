@@ -71,6 +71,8 @@ Flow::Step Flow::r1_step(const Seen& s)
         j_.add("orientation", f.text());
     if (!cmdline_has(cmdline, "skip_initramfs")) {
         RecView v = rec_view(a);
+        if (!v.read)
+            return fail(misc_words(v));
         if (v.record && v.kind == "install")
             return stop("not_installed", kStopNotYet);
         show(Gate::RecMenu);
@@ -151,6 +153,8 @@ Flow::Step Flow::r2_step(const Seen& s)
         if (gate_ == Gate::ToFastboot)
             gate_ = Gate::None;
         RecView v = rec_view(a);
+        if (!v.read)
+            return fail(misc_words(v));
         if (v.record && v.kind == "install")
             return stop("not_installed", kStopNotYet);
         if (!j_.has("r2_seen"))
@@ -342,6 +346,8 @@ Flow::Step Flow::r3_step(const Seen& s)
         return fail("funeOS runs from the copy recorded as Android's");
     if (!cmdline_has(cmdline, "skip_initramfs")) {
         RecView v = rec_view(a);
+        if (!v.read)
+            return fail(misc_words(v));
         if (v.record && v.kind == "install")
             return stop("not_installed", kStopNotYet);
         show(Gate::RecMenu);

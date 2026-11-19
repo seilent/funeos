@@ -4,7 +4,6 @@
 #include <cstring>
 
 #include "gpt.h"
-#include "slots.h"
 
 namespace fd::inst {
 
@@ -59,29 +58,6 @@ std::string install_sector(const Release& r, const std::string& model, int targe
     for (int i = 0; i < 4; i++)
         p[kRecCrcAt + i] = (uint8_t)(c >> (8 * i));
     return std::string((const char*)s, sizeof s);
-}
-
-SectorView sector_view(const std::string& sector)
-{
-    SectorView v;
-    if (sector.size() < kMiscSector)
-        return v;
-    const uint8_t* s = (const uint8_t*)sector.data();
-    v.bcb.assign((const char*)s, strnlen((const char*)s, kBcbCommand));
-    const uint8_t* p = s + kRecordAt;
-    uint32_t crc = 0;
-    for (int i = 3; i >= 0; i--)
-        crc = crc << 8 | p[kRecCrcAt + i];
-    if (memcmp(p, kRecMagic, sizeof kRecMagic) != 0 || p[8] != kRecVersion || crc != crc32(p, kRecCrcAt) || p[9] < 1 ||
-        p[9] > 3 || (p[10] != 1 && p[10] != 2) || p[13] > 1)
-        return v;
-    const char* const kinds[] = {"", "update", "reflash", "install"};
-    v.record = true;
-    v.kind = kinds[p[9]];
-    v.state = p[10] == 2 ? "writing" : "armed";
-    v.target = slot_letter(p[13]);
-    v.sha = hex(p + 24, 32);
-    return v;
 }
 
 }

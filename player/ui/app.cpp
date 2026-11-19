@@ -8974,7 +8974,8 @@ void App::sys_event(const SysEvent& e, int64_t now)
     System sys(*this);
     now_ = now;
     power_sync(now);
-    if (po_ && (e.type == SysEvent::Toast || e.type == SysEvent::LowBattery || e.type == SysEvent::UpdateFailed)) {
+    if (po_ && (e.type == SysEvent::Toast || e.type == SysEvent::LowBattery || e.type == SysEvent::UpdateFailed ||
+                e.type == SysEvent::VendorFailed)) {
         po_held_.push_back(e);
         return;
     }
@@ -9047,6 +9048,10 @@ void App::sys_event(const SysEvent& e, int64_t now)
             toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
         break;
     }
+    case SysEvent::VendorFailed:
+        toast_.show(now, e.part.empty() ? "no vendor partition" : "vendor does not mount",
+                    "no audio, wi-fi or bluetooth");
+        break;
     }
 }
 

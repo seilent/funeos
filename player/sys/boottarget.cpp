@@ -57,9 +57,16 @@ std::string boot_target(BootTarget t, const std::string& misc, const std::string
                                                : BcbCommand::Clear;
     if (bcb_write(misc, c, io) != AbError::Ok)
         return "misc not written";
-    if (!slot || cfg.self == role_of(t))
+    if (!slot)
         return "";
-    AbError e = ab_write(misc, 1 - cfg.own, AbEdit::Reset, io);
+    AbError e = AbError::Ok;
+    if (cfg.self != role_of(t))
+        e = ab_write(misc, 1 - cfg.own, AbEdit::Reset, io);
+    else if (t == BootTarget::Funeos)
+        e = ab_write(misc, cfg.own, AbEdit::Refill, io);
+    if (t == BootTarget::Funeos && cfg.self == SlotRole::Funeos && cfg.own == 0 &&
+        (e == AbError::Magic || e == AbError::Version || e == AbError::Crc))
+        return kBootSlotReset;
     return e == AbError::Ok ? "" : ab_error_name(e);
 }
 

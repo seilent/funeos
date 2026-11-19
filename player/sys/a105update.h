@@ -32,6 +32,7 @@ enum class Early { Nothing, Cleared, Rearm, Exited, Charge };
 enum class UpdEnd { Menu, Reboot, PowerOff, Stop, Install };
 enum class UpdKey : uint8_t { Nothing, Cancels, PowersOff, Back };
 enum class UpdExit : uint8_t { Done, NoRecord, NoAndroid, Failed };
+enum class UpdCrash : uint8_t { Done, Refused, NoTries, Failed };
 enum class UpdOff : uint8_t { PowerOff, Fastboot };
 enum class UpdCard : uint8_t { Ready, NoCard, NoFile, Other, NotSigned, Unreadable };
 
@@ -99,6 +100,8 @@ UpdExit upd_install_exit(const UpdEnv& env, std::string& why);
 std::string upd_install_off(const UpdEnv& env, UpdOff how, const std::function<void()>& feed = {});
 int upd_early_rc(Early e);
 int upd_exit_rc(UpdExit x);
+UpdCrash upd_crash(const UpdEnv& env, BcbCrash c, std::string& why);
+int upd_crash_rc(UpdCrash x);
 std::string upd_hold_end(const UpdEnv& env);
 void upd_install_say(const UpdEnv& env, const std::string& line);
 const char* upd_card_word(UpdCard c);

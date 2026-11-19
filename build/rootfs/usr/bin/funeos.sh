@@ -88,7 +88,6 @@ rlogo=0
 rcrash=0
 rbusy=0
 safe1=0
-gwords=
 
 say() {
     local up x
@@ -541,21 +540,6 @@ wd_release() {
     [ -e "$lock/down" ] || wdt_stop
 }
 
-hold_reboot() {
-    local i=0
-    say "$1, reboot in 60 s unless stopped"
-    while [ $i -lt 30 ]; do
-        [ -e "$lock/stop" ] && quit "$1, reboot held by a stop"
-        wd_feed
-        sleep 2
-        i=$((i + 1))
-    done
-    say "$1, rebooting"
-    rm -rf "$lock"
-    "$r/sbin/reboot"
-    exit 0
-}
-
 chargewait() {
     local last= seq polls=0 m=0
     say "charger mode with an install record, charge wait"
@@ -817,10 +801,7 @@ devtrust() {
 }
 
 fix_words() {
-    if [ $fam = a105 ]; then
-        echo "Put a fixed, signed $board.upt on the card."
-        echo "It is used on the next restart."
-    elif [ -n "$kept" ]; then
+    if [ -n "$kept" ]; then
         echo "Flash it with the button recovery."
         echo "Hold Volume Up at power on."
     else
@@ -832,7 +813,6 @@ fix_words() {
 gate_msg() {
     local a b
     say "crash net: $1, no recovery"
-    gwords=$2
     rescue_ok && return 1
     echo $blv 2> /dev/null > "$bl"
     { read -r a; read -r b; } << EOF
@@ -843,82 +823,9 @@ EOF
     return 1
 }
 
-a105_gate() {
-    local v= m x f c rc seq=0 why words fb=
-    gf= gm=
-    mtp_strays
-    svc_strays
-    read -r seq 2>/dev/null < "$r/etc/funeos/seq"
-    case $seq in '' | *[!0-9]*) seq=0 ;; esac
-    while read -r x m x; do
-        [ "$m" = "$asd" ] && v=$asd
-    done < "$r/proc/mounts"
-    x=
-    read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
-    if [ -n "$v" ]; then
-        bounded "$r/bin/mount" -o remount,ro "$v" ||
-            { why="card $v not remounted read only" words="The card is busy." v=; }
-    elif [ -n "$x" ]; then
-        why="card exported" words="The card is in use by USB."
-    elif [ $hung != 0 ]; then
-        why="card device hung" words="The card does not answer."
-    elif ! c=$(card_disk) || [ ! -e "$r/dev/${c}p1" ]; then
-        why="no card" words="There is no card." fb=1
-    else
-        mkdir -p "$asd"
-        if bounded "$r/bin/mount" -o ro "$r/dev/${c}p1" "$asd"; then
-            v=$asd gm=$asd
-        else
-            why="card $r/dev/${c}p1 not mounted read only" words="The card does not mount."
-        fi
-    fi
-    if [ -n "$v" ]; then
-        f=$v/$board.upt
-        if [ ! -f "$f" ]; then
-            why="no $board.upt" words="There is no $board.upt on the card." fb=1
-        else
-            rc=0
-            bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$seq" || rc=$?
-            if [ $rc = 0 ]; then
-                gf=$f
-                say "crash net: card $board.upt checked"
-                return 0
-            fi
-            case $rc in
-                4) why="$board.upt for another board" words="$board.upt on the card is for another board." ;;
-                6) why="$board.upt older, seq under $seq" words="$board.upt on the card is older." ;;
-                *) why="$board.upt not signed, funeos-fwsig $rc" words="$board.upt on the card is not signed." ;;
-            esac
-        fi
-    fi
-    say "crash net: $why"
-    unmount_gate
-    [ -n "$fb" ] || { gate_msg "$why" "$words"; return 1; }
-    f=$d/update/$board.upt
-    if [ -f "$f" ]; then
-        rc=0
-        bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$seq" || rc=$?
-        if [ $rc = 0 ]; then
-            gf=$f
-            say "crash net: data copy checked"
-            return 0
-        fi
-        say "crash net: data copy refused, funeos-fwsig $rc"
-    fi
-    gate_msg "$why" "$words"
-}
-
-unmount_gate() {
-    [ -n "$gm" ] || return 0
-    "$r/bin/umount" "$gm" 2> /dev/null && say "crash net: $gm unmounted"
-    gm=
-}
-
 recovery_gate() {
     local v= m x dev n f rc seq=0 own=
-    [ $fam = a105 ] && { a105_gate; return; }
     mtp_strays
-    [ $fam != ap80 ] && svc_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
     while read -r x m x; do
@@ -981,52 +888,56 @@ a105_msg() {
         < /dev/null >> "$log" 2>&1
 }
 
-arm_words() {
-    case $1 in
-        *" boot tries left, want "*) echo "Too few boot tries are left." ;;
-        "unsigned, statement key") echo "$board.upt has an unknown key." ;;
-        "unsigned, statement board") echo "$board.upt is for another board." ;;
-        "unsigned, statement size") echo "$board.upt does not check." ;;
-        unsigned*) echo "$board.upt is not signed." ;;
-        older) echo "$board.upt is older." ;;
-        "model: "*) echo "$board.upt cannot tell this player's model; install through the computer." ;;
-        "no file" | "file not in "*) echo "$board.upt is gone." ;;
-        "container: "* | "statement seq "* | *" above its partition") echo "$board.upt does not check." ;;
-        *) echo "The update record was not written." ;;
-    esac
-}
-
-to_stock() {
-    local n=$1 kind=$2 a b
-    shift 2
-    if bounded "$r/usr/bin/funeos-abrefill" unbootable; then
-        say "n $n, crash net, funeos slot unbootable, reboot into android"
-        a105_msg "$@" "Android starts in 10 s."
-        sleep 10
+to_rec() {
+    local i=0 rc=0 l2="It crashed 3 times in a row."
+    if ! put_n 0; then
+        say "$1, runs not reset"
+        a105_msg "$l2" "Its start count cannot be reset." "Hold Volume Down at power on."
+        quit "crash net"
+    fi
+    a105_msg "$l2" "Pick BOOT ANDROID," "or install funeos again from a computer." "Recovery starts in 10 s."
+    while [ $i -lt 5 ]; do
+        [ -e "$lock/stop" ] && quit "$1, recovery held by a stop"
+        wd_feed
+        sleep 2
+        i=$((i + 1))
+    done
+    [ -e "$lock/stop" ] && quit "$1, recovery held by a stop"
+    if adb_want; then
+        bounded "$r/usr/bin/funeos-abrefill" crash adb || rc=$?
+    else
+        bounded "$r/usr/bin/funeos-abrefill" crash || rc=$?
+    fi
+    if [ $rc = 0 ]; then
+        say "$1, crash net, recovery"
         rm -rf "$lock"
         "$r/sbin/reboot"
         exit 0
     fi
-    say "n $n, crash net, funeos slot left bootable, the android slot is not bootable"
-    if [ $kind = fix ]; then
-        { read -r a; read -r b; } << EOF
-$(fix_words)
-EOF
-        a105_msg "$@" "$a" "$b"
+    if [ -n "$bleft" ]; then
+        kill -9 "$bleft" 2> /dev/null
+        wait "$bleft" 2> /dev/null
+        bounded "$r/usr/bin/funeos-abrefill" clear
+    fi
+    if [ $rc = 3 ]; then
+        say "$1, crash net, no boot try left"
+        a105_msg "$l2" "Android starts at the next restart."
     else
-        a105_msg "$@" "Android does not start either." "Install funeos again from a computer."
+        say "$1, crash net, recovery not written"
+        a105_msg "$l2" "Hold Volume Down at power on."
     fi
     quit "crash net"
 }
 
 crashnet() {
-    local x o kind=fix
     if [ $fam != x1600 ] && [ $nodev = 0 ] && devbin && devtrust; then
         nodev=1
         put_n 0
+        [ $fam = a105 ] && { c=0; put "$crashes" 0; }
         say "n $1, dev binary off until the next boot"
         return
     fi
+    [ $fam = a105 ] && to_rec "n $1, c $c"
     if [ $fam = x1600 ]; then
         cardfw_net
         if ! put "$d/crashnet.build" "$build"; then
@@ -1042,54 +953,6 @@ crashnet() {
         say "n $1, crash net, no rescue"
         crash_dead
     fi
-    read -r x 2>/dev/null < "$net"
-    x=${x%% *}
-    if [ -n "$build" ] && [ "$x" != "$build" ]; then
-        cardfw_net
-        if ! recovery_gate; then
-            rescue_ok || quit "crash net"
-            resc=gate
-            x=${gwords%.}
-            rwhy=$(printf '%s' "${x%"${x#?}"}" | tr 'A-Z' 'a-z')${x#?}
-            say "n $1, crash net refused, rescue"
-            return
-        fi
-        o=$(cat "$net" 2> /dev/null)
-        if put "$net" "$build $1" && sync && put_n 0; then
-            if [ $fam = a105 ]; then
-                x=$(($(wc -l < "$log") + 1))
-                arm reflash "$gf" "n $1, crash net"
-                if [ -n "$bleft" ]; then
-                    kill -9 "$bleft" 2> /dev/null
-                    wait "$bleft" 2> /dev/null
-                    bounded "$r/usr/bin/funeos-abrefill" clear
-                fi
-                x=$(sed -n "$x,\$ s/^funeos-abrefill: arm refused: //p" "$log" | tail -n 1)
-                if [ -n "$o" ]; then
-                    put "$net" "$o"
-                else
-                    rm -f "$net"
-                fi
-                sync
-                unmount_gate
-                case $x in *" boot tries left, want "* | "model: "*) kind=host ;; esac
-                to_stock $1 $kind "The reflash did not start." "$(arm_words "$x")"
-            fi
-            say "n $1, crash net, recovery for $build"
-            recovery
-            return
-        fi
-        say "n $1, crash net not written, no recovery"
-        return
-    fi
-    say "n $1, crash net, $build crashed again after recovery, no funeos"
-    [ $fam = a105 ] && to_stock $1 host "It crashed again after the reflash."
-    if rescue_ok; then
-        resc=crash
-        say "n $1, rescue"
-        return
-    fi
-    crash_dead
 }
 
 crash_dead() {
@@ -2390,9 +2253,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         if [ $n -ge 3 ] && [ $fam = x1600 ]; then
             crashnet $n
             n=$(num "$runs")
-        elif [ $fam = a105 ] && [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; then
-            hold_reboot "c $c before the healthy point"
-        elif [ $n -ge 3 ] && [ $fam = a105 ]; then
+        elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then
             crashnet $n
             n=$(num "$runs")
         elif [ $n -ge 3 ]; then

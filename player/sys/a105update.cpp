@@ -238,6 +238,8 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
         return Early::Cleared;
     };
     if (rd == RecRead::None) {
+        if (bcb_crash(s) != BcbCrash::None)
+            return cleared("", "crash entry cleared");
         std::string w = bcb_result(s);
         if (w.empty())
             return Early::Nothing;
@@ -305,6 +307,8 @@ const char* rec_entry(const uint8_t* sector)
     RecRead rd = rec_decode(sector, r);
     if (rd == RecRead::Unknown)
         return "unknown";
+    if (rd == RecRead::None && bcb_crash(sector) != BcbCrash::None)
+        return bcb_crash_word(bcb_crash(sector));
     return rd == RecRead::Mine && r.kind == RecKind::Reflash ? "reflash" : "owner";
 }
 
@@ -1113,6 +1117,54 @@ int upd_exit_rc(UpdExit x)
 {
     return x == UpdExit::Done ? 0 : x == UpdExit::NoRecord ? 2 : x == UpdExit::NoAndroid ? 3 : 1;
 }
+
+UpdCrash upd_crash(const UpdEnv& env, BcbCrash c, std::string& why)
+{
+    AbConfig cfg;
+    if (!ab_config(env.ab_conf, env.cmdline, cfg)) {
+        why = "no slot roles";
+        return UpdCrash::Refused;
+    }
+    int fs = funeos_slot(cfg);
+    if (fs < 0 || fs != cfg.own) {
+        why = "not on the funeos slot";
+        return UpdCrash::Refused;
+    }
+    if (env.misc.empty()) {
+        why = "no misc partition";
+        return UpdCrash::Failed;
+    }
+    uint8_t s[kMiscSector], ab[kAbSize];
+    AbError e = sector_read(env.misc, s, env.io);
+    if (e != AbError::Ok) {
+        why = std::string("misc: ") + ab_error_name(e);
+        return UpdCrash::Failed;
+    }
+    UpdRecord r;
+    if (rec_decode(s, r) != RecRead::None) {
+        why = "a record in misc, kept";
+        return UpdCrash::Refused;
+    }
+    e = ab_read(env.misc, ab, env.io);
+    if (e != AbError::Ok) {
+        why = std::string("a/b data: ") + ab_error_name(e);
+        return UpdCrash::Failed;
+    }
+    AbSlot own = ab_slot(ab, fs);
+    if (!own.successful && own.tries == 0) {
+        why = "0 boot tries left";
+        return UpdCrash::NoTries;
+    }
+    bcb_crash_compose(s, c);
+    e = sector_write(env.misc, s, env.io);
+    if (e != AbError::Ok) {
+        why = std::string("misc: ") + ab_error_name(e);
+        return UpdCrash::Failed;
+    }
+    return UpdCrash::Done;
+}
+
+int upd_crash_rc(UpdCrash x) { return x == UpdCrash::Done ? 0 : x == UpdCrash::NoTries ? 3 : 1; }
 
 std::string upd_install_off(const UpdEnv& env, UpdOff how, const std::function<void()>& feed)
 {

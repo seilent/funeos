@@ -33,6 +33,7 @@ public:
     void set_row(int row, const std::string& value, std::vector<std::string> asks);
     void redraw() { dirty_ = true; }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
+    bool toast_visible(int64_t now) const { return toast_.visible(now); }
     void menu(const std::string& title, const std::string& line, const std::vector<Row>& rows, int focus);
     void open_values(const std::string& title, const std::vector<std::string>& items, int mark, bool wrap, int64_t now);
     void open_list(const std::string& title, const std::vector<std::string>& items, int focus, int64_t now);

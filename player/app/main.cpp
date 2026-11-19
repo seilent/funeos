@@ -1988,6 +1988,11 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
             page.toast("reboot to fastboot failed", "misc not written", 0);
     } else if (how == "confirm") {
         page.open_confirm(0);
+    } else if (how == "crash") {
+        crash_toast(page, 0);
+    } else if (how == "slotreset") {
+        RecoveryRun rr(page, [](BootTarget) { return std::string(kBootSlotReset); }, "");
+        rr.act(RecoveryPage::Act::Funeos, 0);
     } else if (how == "restarting") {
         page.working("restarting");
     } else if (how == "checking") {
@@ -2023,9 +2028,10 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "chargewait" && sub == "unread") {
         show_charge_wait(page, -1, update_battery_min());
     } else {
-        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, restarting, checking, writing, battery, "
-                        "batterywriting, finished, failed, slotb[:N], slotbconfirm, menub, hold[:copy|:confirm], "
-                        "install[:confirm|:failed|:lowbattery|:card:N], installing or chargewait:unread\n",
+        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, crash, slotreset, restarting, checking, "
+                        "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm, menub, "
+                        "hold[:copy|:confirm], install[:confirm|:failed|:lowbattery|:card:N], installing or "
+                        "chargewait:unread\n",
                 how.c_str());
         return 2;
     }
@@ -2354,8 +2360,15 @@ int run_recovery(Fonts& fonts)
     }
     int confirm_row = boot_switches(BootTarget::Funeos) ? 0 : boot_switches(BootTarget::Android) ? 1 : -1;
     std::string slot = boot_slot_line();
-    if (!ir)
+    if (!ir) {
         page.menu(slot, confirm_row);
+        uint8_t s[kMiscSector];
+        std::string w = !e.misc.empty() && sector_read(e.misc, s, e.io) == AbError::Ok ? rec_entry(s) : "";
+        if (w == "crash" || w == "crashadb") {
+            printf("funeos: recovery %s entry\n", w.c_str());
+            crash_toast(page, now_ns() / 1000000);
+        }
+    }
     printf("funeos: recovery %s, %s, confirm row %d\n", FUNEOS_VERSION, slot.c_str(), confirm_row);
     RecoveryRun rr(page, [](BootTarget t) {
         std::string why = boot_target(t);
@@ -4671,7 +4684,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         end = at + ms;
 #endif
     } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb" ||
-               kind == "mount" || kind == "poweroff") {
+               kind == "mount" || kind == "poweroff" || kind == "vendorfail") {
         app.set_sys(&shot_sys);
         int ms = num(1, 500);
         if (kind == "poweroff") {
@@ -4787,6 +4800,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             end = 1000 + ms;
         } else if (kind == "lowbatt") {
             acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::LowBattery, SdNote::CardError, 5}, t); }});
+            end = 1000 + ms;
+        } else if (kind == "vendorfail") {
+            acts.push_back({1000, [&](int t) {
+                                SysEvent v{SysEvent::VendorFailed};
+                                v.part = "vendor_a";
+                                app.sys_event(v, t);
+                            }});
             end = 1000 + ms;
         } else {
             shot_sys.offered = true;

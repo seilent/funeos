@@ -65,13 +65,15 @@ public:
 enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 
 struct SysEvent {
-    enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady, FwChecked } type;
+    enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady,
+                FwChecked, VendorFailed } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
     UptInfo upt;
     FwList fw;
     FwImage img;
+    std::string part;
     bool ok = false;
 };
 

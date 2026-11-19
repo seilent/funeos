@@ -9,6 +9,11 @@
 
 namespace fd {
 
+void crash_toast(RecoveryPage& page, int64_t now)
+{
+    page.toast("funeos crashed 3 times in a row", "pick boot android, or use a computer", now);
+}
+
 void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
 {
     if (done_)
@@ -27,8 +32,12 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
     else
         return;
     std::string why = write_(t);
-    if (why.empty()) {
+    if (why.empty() || why == kBootSlotReset) {
         page_.working("restarting");
+        if (!why.empty()) {
+            page_.toast(boot_target_name(t), why, now);
+            hold_toast_ = true;
+        }
         done_ = "funeos.reboot";
     } else {
         page_.toast(std::string(boot_target_name(t)) + " failed", why, now);
@@ -37,7 +46,7 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
 
 bool RecoveryRun::finish(int64_t now)
 {
-    if (!done_ || page_.animating(now))
+    if (!done_ || page_.animating(now) || (hold_toast_ && page_.toast_visible(now)))
         return false;
     if (!write_atomic(run_ + "/" + done_, "", 0))
         fprintf(stderr, "funeos: recovery %s/%s not written\n", run_.c_str(), done_);

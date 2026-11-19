@@ -61,6 +61,7 @@ hook_kernel() {
             done < "$bb/busybox.links"
             add 755 "$o/a64/funeos" usr/bin/funeos player
             add 755 "$o/a64/funeos-abrefill" usr/bin/funeos-abrefill player
+            add 755 "$o/a64/funeos-fbmsg" usr/bin/funeos-fbmsg player
             add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
             add 755 "$repo/build/a105/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh a105
             add 755 "$repo/build/a105/rootfs/etc/init.d/S05adb" etc/init.d/S05adb a105
@@ -251,7 +252,7 @@ init = want.get("init")
 assert init and init[0] == "f" and init[1] == 0o755 and got["init"][1].startswith(b"#!/bin/sh\n"), "no /init script"
 assert want.get("bin/sh") == ("l", 0o777, "../bin/busybox"), "/bin/sh is not busybox"
 assert want.get("dev/console") == ("c", 0o600, "5:1"), "no /dev/console"
-assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-abrefill", ("",))[0] == "f" and elf >= 4, "no /usr/bin/funeos, funeos-abrefill, busybox or adbd"
+assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-abrefill", ("",))[0] == "f" and want.get("usr/bin/funeos-fbmsg", ("",))[0] == "f" and elf >= 5, "no /usr/bin/funeos, funeos-abrefill, funeos-fbmsg, busybox or adbd"
 assert want.get("etc/funeos/seq", ("",))[0] == "f" and got["etc/funeos/seq"][1].strip().isdigit(), "no etc/funeos/seq"
 assert want.get("etc/funeos/datatable", ("",))[0] == "f", "no etc/funeos/datatable"
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"

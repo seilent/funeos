@@ -41,15 +41,17 @@ mount_ro() {
     "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/$2" "$r/vendor" || return 1
     echo "vendor$1" > "$t/funeos.vendor"
     say "vendor$1 on /vendor"
+    return 0
 }
 
 vendor() {
-    local f o u v h s=
+    local f o u v h
     f=$(slot)
     set -- $(parts "vendor$f")
     v=${1:-}
     if [ -z "$f" ] || [ $# != 1 ]; then
         say "no single vendor$f partition"
+        true 2> /dev/null > "$t/funeos.vendorfail"
         return
     fi
     o=$(other "$f")
@@ -62,12 +64,10 @@ vendor() {
     elif [ "$(head4k "$r/dev/$v")" != "$h" ]; then
         u=$o
         v=$1
-    else
-        s=$1
     fi
     mount_ro "$u" "$v" && return
     say "/dev/$v not mounted on /vendor"
-    [ -n "$s" ] && ! mount_ro "$o" "$s" && say "/dev/$s not mounted on /vendor"
+    echo "vendor$u" 2> /dev/null > "$t/funeos.vendorfail"
 }
 
 answer() {

@@ -27,6 +27,7 @@ bool io_all(ssize_t got, size_t n) { return got >= 0 && (size_t)got == n; }
 constexpr size_t kAlign = 4096;
 constexpr uint8_t kRecMagic[8] = {'F', 'N', 'U', 'P', 'D', '1', 0, 0};
 constexpr const char* kResult = "funeos res=";
+constexpr const char* kWhy = "funeos why=";
 
 struct Buf {
     uint8_t* p = (uint8_t*)aligned_alloc(kAlign, kAlign);
@@ -481,6 +482,27 @@ std::string bcb_result(const uint8_t* sector)
     return s.compare(0, n, kResult) == 0 ? s.substr(n) : std::string();
 }
 
+const char* bcb_crash_word(BcbCrash c)
+{
+    return c == BcbCrash::Crash ? "crash" : c == BcbCrash::CrashAdb ? "crashadb" : "";
+}
+
+void bcb_crash_compose(uint8_t* sector, BcbCrash c)
+{
+    bcb_compose(sector, BcbCommand::Recovery);
+    if (c != BcbCrash::None)
+        put_text(sector + kStatusAt, kStatusSize, std::string(kWhy) + bcb_crash_word(c));
+}
+
+BcbCrash bcb_crash(const uint8_t* sector)
+{
+    std::string s((const char*)sector + kStatusAt, strnlen((const char*)sector + kStatusAt, kStatusSize));
+    for (BcbCrash c : {BcbCrash::Crash, BcbCrash::CrashAdb})
+        if (s == std::string(kWhy) + bcb_crash_word(c))
+            return c;
+    return BcbCrash::None;
+}
+
 void rec_encode(const UpdRecord& r, uint8_t* sector)
 {
     uint8_t* p = sector + kRecordAt;
@@ -750,9 +772,11 @@ int stock_copy(const StockCopyIo& c)
     if (!ab_config(c.ab_conf, c.cmdline, cfg) || cfg.self != SlotRole::Funeos || cfg.other != SlotRole::Stock)
         return refuse("ab.conf is not other=stock");
     std::string model = prop_value(c.build_prop, "ro.product.vendor.name");
+    if (model.empty())
+        model = trim(c.model.substr(0, c.model.find('\n')));
     StockRows rows;
     if (model.empty())
-        return refuse("no model id in /vendor/build.prop");
+        return refuse("no model id in /vendor/build.prop or /data/funeos/model");
     if (!stock_rows(c.table, model, rows))
         return refuse("no stock rows for " + model);
     CopyPair pairs[2];

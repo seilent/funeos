@@ -21,6 +21,7 @@ int usage()
     fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry|"
                     "install-exit]\n"
                     "       funeos-abrefill [--misc DEV] arm update|reflash FILE\n"
+                    "       funeos-abrefill [--misc DEV] crash [adb]\n"
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
                     "       funeos-abrefill setro NAME | stock-copy | setup-gpt NAME MD5FILE\n");
@@ -53,6 +54,7 @@ int stock_copy()
     c.ab_conf = fd::read_text(fd::kAbConfig);
     c.table = file_text(fd::kStockTable);
     c.build_prop = file_text("/vendor/build.prop");
+    c.model = file_text(fd::kUpdModel);
     c.mounts = fd::read_text("/proc/mounts");
     c.stop = &g_stop;
     c.say = [](const std::string& line) {
@@ -185,11 +187,12 @@ int main(int argc, char** argv)
         return disk_verb(op, argc - i, argv + i);
     if (update && op == "setup-gpt")
         return i + 2 == argc ? setup_gpt(argv[i], argv[i + 1]) : usage();
-    if (op == "arm" ? !update || i + 2 != argc : i != argc)
+    bool adb = op == "crash" && i + 1 == argc && strcmp(argv[i], "adb") == 0;
+    if (op == "arm" ? !update || i + 2 != argc : i != argc && !adb)
         return usage();
     if (op != "refill" && op != "show" && op != "reset" && op != "unbootable" && op != "recovery" &&
         op != "bootloader" && op != "clear" && op != "result" &&
-        !(update && (op == "arm" || op == "early" || op == "entry" || op == "install-exit")))
+        !(update && (op == "arm" || op == "early" || op == "entry" || op == "install-exit" || op == "crash")))
         return usage();
     fd::AbConfig cfg;
     bool have_cfg = fd::ab_config(fd::read_text(fd::kAbConfig), fd::read_text("/proc/cmdline"), cfg);
@@ -208,9 +211,19 @@ int main(int argc, char** argv)
         return 1;
     }
     if constexpr (fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab) {
-        if (op == "arm" || op == "early" || op == "install-exit") {
+        if (op == "arm" || op == "early" || op == "install-exit" || op == "crash") {
             fd::UpdEnv env = fd::upd_env();
             env.misc = misc;
+            if (op == "crash") {
+                std::string why;
+                fd::UpdCrash x = fd::upd_crash(env, adb ? fd::BcbCrash::CrashAdb : fd::BcbCrash::Crash, why);
+                if (x == fd::UpdCrash::Done) {
+                    printf("funeos-abrefill: crash entry written%s\n", adb ? ", adb" : "");
+                    return 0;
+                }
+                fprintf(stderr, "funeos-abrefill: crash refused: %s\n", why.c_str());
+                return fd::upd_crash_rc(x);
+            }
             if (op == "install-exit") {
                 std::string why;
                 fd::UpdExit x = fd::upd_install_exit(env, why);

@@ -26,6 +26,7 @@ struct AbSlot {
 enum class AbError { Ok, Io, Magic, Version, Crc, Slot, Unbootable, Readback };
 enum class AbEdit { Refill, Reset, Unbootable };
 enum class BcbCommand { Clear, Recovery, Bootloader };
+enum class BcbCrash { None, Crash, CrashAdb };
 enum class SlotRole { Stock, Funeos };
 
 enum class RecKind : uint8_t { Update = 1, Reflash = 2, Install = 3 };
@@ -83,7 +84,7 @@ struct StockRows {
 struct StockCopyIo {
     MiscIo io;
     std::string sys_block = "/sys/class/block", dev_dir = "/dev";
-    std::string cmdline, ab_conf, table, build_prop, mounts;
+    std::string cmdline, ab_conf, table, build_prop, model, mounts;
     volatile sig_atomic_t* stop = nullptr;
     std::function<void(const std::string&)> say;
 };
@@ -102,6 +103,9 @@ AbError sector_read(const std::string& dev, uint8_t* sector, const MiscIo& io = 
 AbError sector_write(const std::string& dev, const uint8_t* sector, const MiscIo& io = {});
 void bcb_compose(uint8_t* sector, BcbCommand c, const std::string& result = "", const UpdRecord* rec = nullptr);
 std::string bcb_result(const uint8_t* sector);
+void bcb_crash_compose(uint8_t* sector, BcbCrash c);
+BcbCrash bcb_crash(const uint8_t* sector);
+const char* bcb_crash_word(BcbCrash c);
 void rec_encode(const UpdRecord& r, uint8_t* sector);
 RecRead rec_decode(const uint8_t* sector, UpdRecord& out);
 int funeos_slot(const AbConfig& cfg);

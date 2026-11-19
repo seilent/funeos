@@ -13,6 +13,8 @@
 
 namespace fd {
 
+void crash_toast(RecoveryPage& page, int64_t now);
+
 class RecoveryRun {
 public:
     RecoveryRun(RecoveryPage& page, std::function<std::string(BootTarget)> write, std::string run_dir)
@@ -28,6 +30,7 @@ private:
     std::function<std::string(BootTarget)> write_;
     std::string run_;
     const char* done_ = nullptr;
+    bool hold_toast_ = false;
 };
 
 struct HoldRead {

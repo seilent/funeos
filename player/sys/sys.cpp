@@ -98,6 +98,13 @@ void Sys::start(int64_t now)
             info.title = upt_result_title(word);
             update_note(UpdateNote::Result, ("result " + word).c_str(), info);
         }
+        std::string vf = dir_of(sd_.paths().release) + "/funeos.vendorfail";
+        if (access(vf.c_str(), F_OK) == 0) {
+            SysEvent ve{SysEvent::VendorFailed};
+            ve.part = trim(read_small(vf));
+            log_info("funeos: toast vendor %s\n", ve.part.empty() ? "none" : ve.part.c_str());
+            push(ve);
+        }
     }
     if (board::kGadget == board::Gadget::Configfs && usb_start_set_)
         usb_.preset(usb_start_);

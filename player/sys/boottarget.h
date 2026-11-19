@@ -9,6 +9,8 @@ namespace fd {
 
 enum class BootTarget : uint8_t { Funeos, Android, Fastboot, Recovery, Reboot };
 
+inline constexpr const char* kBootSlotReset = "the slot data was reset";
+
 const char* boot_target_name(BootTarget t);
 bool boot_switches(BootTarget t, const std::string& ab_conf, const std::string& cmdline);
 bool boot_switches(BootTarget t);

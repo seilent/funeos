@@ -27,7 +27,7 @@ asked() {
 
 adb_up() {
     case $aw in
-        1 | owner) "$r/etc/init.d/S05adb" on ;;
+        1 | owner | crashadb) "$r/etc/init.d/S05adb" on ;;
         *)
             say "recovery adb off, $aw"
             "$r/etc/init.d/S05adb" gadget
@@ -51,7 +51,7 @@ mkdir -p -m 755 "$t"
 aw=1
 if [ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" != 1 ]; then
     aw=$("$r/usr/bin/funeos-abrefill" entry 2> /dev/null)
-    case $aw in owner | reflash) ;; *) aw=unknown ;; esac
+    case $aw in owner | reflash | crash | crashadb) ;; *) aw=unknown ;; esac
 fi
 adb_up < /dev/null > /dev/null 2>&1 &
 i=0
@@ -76,24 +76,17 @@ while [ $i -lt 3 ]; do
         say "log: $l"
     done
 done
-if grep -qx own=stock "$r/etc/funeos/ab.conf" 2> /dev/null; then
-    m=
-    for u in "$r"/sys/class/block/mmcblk2p*/uevent; do
-        [ -f "$u" ] && grep -qx PARTNAME=misc "$u" && m=$(sed -n 's/^DEVNAME=//p' "$u")
-    done
-    if [ -n "$m" ] && dd if=/dev/zero of="$r/dev/$m" bs=32 count=1 conv=notrunc 2> /dev/null && sync; then
-        say "3 exits, bcb command cleared on $m"
-    else
-        say "3 exits, bcb command not cleared"
-    fi
-else
-    "$r/usr/bin/funeos-abrefill" install-exit < /dev/null >> "$t/funeos.log" 2>&1
-    case $? in
-        0) say "3 exits, install record cleared, funeos slot unbootable" ;;
-        2) ;;
-        3) say "3 exits, install record kept, the android slot is not bootable" ;;
-        *) say "3 exits, install exit failed" ;;
-    esac
-fi
-say "3 exits, reboot"
-down reboot
+say "3 exits, held"
+echo V 2> /dev/null > "$r/dev/watchdog"
+echo 89 2> /dev/null > "$r/sys/class/backlight/backlight/brightness"
+( "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos recovery does not start." \
+    "It stopped 3 times." "Install funeos again from a computer." || say "3 exits, message not shown" ) \
+    < /dev/null >> "$t/funeos.log" 2>&1 &
+hold=${FUNEOS_HOLD_S:-600}
+i=0
+while [ $i -lt $hold ]; do
+    sleep 1
+    i=$((i + 1))
+done
+say "3 exits, held $hold s, power off"
+down poweroff

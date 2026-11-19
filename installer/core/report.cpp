@@ -129,15 +129,20 @@ std::deque<std::string> unit_log(const std::string& data, const std::string& ser
     return out;
 }
 
-std::string newest_unit(const std::string& data)
+std::string newest_unit(const std::string& data, std::vector<std::string>* damaged)
 {
     std::string best;
     int64_t at = -1;
     for (const std::string& s : list_dir(path_join(data, "units"))) {
         Journal j;
         std::string why, path = path_join(unit_dir(data, s), kJournalFile);
-        if (!file_exists(path) || !j.open(path, why))
+        if (!file_exists(path))
             continue;
+        if (!j.open(path, why)) {
+            if (damaged)
+                damaged->push_back(why);
+            continue;
+        }
         int64_t t = last_flow_time(j);
         if (t > at) {
             at = t;

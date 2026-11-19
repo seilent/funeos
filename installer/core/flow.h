@@ -219,6 +219,9 @@ private:
     bool crash_net(Adb& a, Step& w);
     Step to_fastboot(Adb& a);
     bool unit_lock(Adb& a, Step& w);
+    bool battery_ok(int pct, const std::string& read, Step& w);
+    bool model_check(Adb& a, Step& w);
+    bool parts_present(Fastboot& fb, bool unlocked, Step& w);
     void unit_unlock(Adb& a);
     Step parts_run(Adb& a, const Orientation& o, PartSet set);
     bool pull_gpt(Adb& a);
@@ -249,6 +252,8 @@ private:
     std::string hb_, lock_owner_, unread_id_, boot_, pid_, net_;
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
     int soft_ = 0, unread_ = 0, unanswered_ = 0, props_empty_ = 0, left_blocked_ = 0, boots_ = 0;
+    uint64_t boot_wait_at_ = 0, mode_wait_at_ = 0;
+    bool model_checked_ = false;
 };
 
 }

@@ -27,6 +27,9 @@ constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
+constexpr const char* kNoChoice = "No backup choice is recorded on this computer; backing up the Small set.";
+constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
+constexpr uint64_t kBootWaitMs = 600000;
 
 std::string lowered(std::string s)
 {
@@ -40,6 +43,51 @@ std::string lowered(std::string s)
 std::string first_line(const std::string& s) { return trimmed(s.substr(0, s.find('\n'))); }
 
 std::string head_word(const std::string& s) { return s.substr(0, s.find(' ')); }
+
+int battery_level(const std::string& v)
+{
+    std::string s = trimmed(v);
+    if (s.empty() || s.size() > 3 || s.find_first_not_of("0123456789") != std::string::npos)
+        return -1;
+    int n = std::stoi(s);
+    return n <= 100 ? n : -1;
+}
+
+bool choices_parse(const std::string& v, bool& internal, PartSet& set)
+{
+    size_t sp = v.find(' ');
+    if (sp == std::string::npos)
+        return false;
+    std::string word = v.substr(0, sp), rest = v.substr(sp + 1);
+    if ((word != "on" && word != "off") || (rest != "nostock" && !part_set_parse(rest, set)))
+        return false;
+    if (rest == "nostock")
+        set = PartSet::Small;
+    internal = word == "on";
+    return true;
+}
+
+std::string names_list(const std::vector<std::string>& names)
+{
+    std::string list;
+    for (const std::string& n : names)
+        list += (list.empty() ? "" : ", ") + n;
+    return list;
+}
+
+std::string no_stock_parts(const std::vector<std::string>& names)
+{
+    return "The player's partition table has no " + names_list(names) + "; this installer writes only to the stock "
+           "layout.";
+}
+
+std::string choices_damaged(const std::string& v, const Journal& j)
+{
+    std::string copy = j.folder().empty() ? std::string("the backup folder's ") + kJournalFile
+                                          : path_join(j.folder(), kJournalFile);
+    return "The journal's backup choice reads '" + journal_shown(v) + "'. Move " + j.path() + " and " + copy +
+           " away to choose again.";
+}
 
 std::string gb(uint64_t n)
 {
@@ -668,10 +716,15 @@ bool Flow::bind(const std::string& serial, std::string& why)
     if (j_.lines().empty()) {
         std::string from = !io_.folder.empty() ? io_.folder : default_folder(serial), lwhy;
         if (file_exists(path_join(from, kJournalFile))) {
-            if (j_.load_copy(from, serial, lwhy))
+            bool damaged = false;
+            if (j_.load_copy(from, serial, lwhy, &damaged)) {
                 note("Loaded the journal from " + from + ".");
-            else
+            } else if (damaged) {
+                why = lwhy;
+                return false;
+            } else {
                 io_.log.line("journal copy not loaded: " + lwhy);
+            }
         }
     }
     if (!j_.bind_unit(serial, why))
@@ -1028,7 +1081,7 @@ Flow::Step Flow::stock_step(const Seen& s)
     if (!j_.has("card"))
         return card_step(a);
     std::string ch = j_.get("choices");
-    bool internal = head_word(ch) == "on";
+    bool internal = false;
     PartSet parts = PartSet::Small;
     if (ch.empty()) {
         Choices c;
@@ -1057,7 +1110,8 @@ Flow::Step Flow::stock_step(const Seen& s)
         j_.add("choices", std::string(c.internal ? "on" : "off") + " " + part_set_name(c.parts));
         return now();
     }
-    part_set_parse(ch.substr(ch.find(' ') + 1), parts);
+    if (!choices_parse(ch, internal, parts))
+        return fail(choices_damaged(ch, j_));
     if (internal && !walked_ && !j_.has("internal")) {
         std::string why;
         if (!walk_tree(a, kSdcard, walk_, why))
@@ -1136,19 +1190,42 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
         j_.add("model", p.model);
         j_.add("stock_S", p.version + " " + unix_text());
     }
-    std::string level;
-    for (const std::string& l : lines_of(sh_text(a, "dumpsys battery")))
-        if (trimmed(l).rfind("level:", 0) == 0)
-            level = trimmed(trimmed(l).substr(6));
-    int pct = level.empty() || level.find_first_not_of("0123456789") != std::string::npos ? -1 : std::stoi(level);
-    if (pct >= 0 && pct < kBatteryMin) {
-        show(Gate::Battery, {std::to_string(pct)});
-        return again(kBatteryMs);
+    std::string done = sh_text(a, "getprop sys.boot_completed");
+    if (done != "1") {
+        uint64_t now = io_.clock.now_ms() + 1;
+        if (!boot_wait_at_)
+            boot_wait_at_ = now;
+        if (now - boot_wait_at_ < kBootWaitMs) {
+            wait_line("Android is starting.");
+            return again(kSlowMs);
+        }
+        boot_wait_at_ = 0;
+        return fail("Android on the player did not finish starting in 10 minutes (sys.boot_completed reads '" + done +
+                    "'). Restart the player and run install again.");
     }
+    boot_wait_at_ = 0;
+    std::string out, level, first;
+    int rc = -1;
+    bool ran = sh(a, "dumpsys battery", out, rc) && rc == 0;
+    for (const std::string& l : lines_of(out)) {
+        std::string tl = trimmed(l);
+        if (first.empty() && !tl.empty())
+            first = tl;
+        if (tl.rfind("level:", 0) == 0)
+            level = trimmed(tl.substr(6));
+    }
+    Step bw;
+    if (!battery_ok(ran ? battery_level(level) : -1,
+                    "dumpsys battery: " + (ran && !first.empty() ? first : "exit " + std::to_string(rc)), bw))
+        return bw;
     if (j_.has("again")) {
         std::string ch = j_.kept("choices");
+        bool internal = false;
         PartSet ps = PartSet::Small;
-        part_set_parse(ch.substr(ch.find(' ') + 1), ps);
+        if (ch.empty())
+            note(kNoChoice);
+        else if (!choices_parse(ch, internal, ps))
+            return fail(choices_damaged(ch, j_));
         j_.add("choices", std::string("off ") + part_set_name(ps));
         j_.add("space", "ok");
         j_.add("internal", "skip");
@@ -1254,6 +1331,9 @@ Flow::Step Flow::fastboot_step(const Seen& s)
         return again();
     }
     Orientation o = recorded();
+    Step pw;
+    if (!parts_present(fb, unlocked == "yes", pw))
+        return pw;
     if (unlocked == "no") {
         if (kind_ == "reinstall")
             return fail("the player's loader is locked");
@@ -1532,6 +1612,102 @@ std::string Flow::misc_sector() const
     return install_sector(*io_.release, model(), recorded().f(), floor);
 }
 
+bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
+{
+    if (j_.has("parts_present"))
+        return true;
+    const StockModel* m = rows();
+    if (model().empty()) {
+        w = stop("rows", "This computer has no model recorded for the player; start it into funeOS and run install "
+                         "again.");
+        return false;
+    }
+    if (!m || m->parts.empty()) {
+        w = stop("rows", "This installer has no stock rows for " + model() + ".");
+        return false;
+    }
+    std::vector<std::string> missing;
+    size_t answered = 0;
+    for (const StockPart& p : m->parts) {
+        uint64_t bytes = 0;
+        if (part_bytes(fb, p.name, bytes))
+            answered++;
+        else if (fb.tainted())
+            break;
+        else
+            missing.push_back(p.name);
+    }
+    if (fb.tainted()) {
+        w = soft_fail("the loader reads: no answer");
+        return false;
+    }
+    if (missing.empty()) {
+        j_.add("parts_present");
+        return true;
+    }
+    if (!answered && !unlocked)
+        return true;
+    w = stop("stock_layout", "The player's loader refused the partition size of " + names_list(missing) +
+                                 ", which the stock layout has; this installer writes only to the stock layout.");
+    return false;
+}
+
+bool Flow::model_check(Adb& a, Step& w)
+{
+    if (model_checked_)
+        return true;
+    ModelRead m = model_read(a);
+    if (!m.answered) {
+        w = fail("funeOS on the player did not answer the model read over adb.");
+        return false;
+    }
+    bool restore = kind_ == "r1" || kind_ == "r2" || kind_ == "r3";
+    if (!m.ready) {
+        uint64_t now = io_.clock.now_ms() + 1;
+        if (!mode_wait_at_)
+            mode_wait_at_ = now;
+        if (!restore || now - mode_wait_at_ < kBootWaitMs) {
+            wait_line("funeOS is starting.");
+            w = again();
+            return false;
+        }
+        mode_wait_at_ = 0;
+        w = fail("funeOS on the player did not finish starting in 10 minutes. Start it into its recovery menu and run "
+                 "the restore again.");
+        return false;
+    }
+    mode_wait_at_ = 0;
+    if (m.model.empty()) {
+        std::string run = restore ? "the restore" : "install";
+        w = fail("The player's model did not read (" + m.cause + "). Restart the player and run " + run +
+                 " again; if it repeats, its vendor partition does not mount.");
+        return false;
+    }
+    if (!model().empty() && model() != m.model) {
+        w = stop("model_changed", "This player now reports another model (" + m.model + ").");
+        return false;
+    }
+    if (j_.get("model").empty())
+        j_.add("model", m.model);
+    model_checked_ = true;
+    return true;
+}
+
+bool Flow::battery_ok(int pct, const std::string& read, Step& w)
+{
+    if (pct < 0) {
+        w = fail("The player's battery level did not read (" + read +
+                 "). Run install again once the player has started fully.");
+        return false;
+    }
+    if (pct < kBatteryMin) {
+        show(Gate::Battery, {std::to_string(pct)});
+        w = again(kBatteryMs);
+        return false;
+    }
+    return true;
+}
+
 bool Flow::unit_lock(Adb& a, Step& w)
 {
     std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id"), holder;
@@ -1740,13 +1916,9 @@ Flow::Step Flow::funeos_step(const Seen& s)
     } else if (f != o) {
         return fail("funeOS runs from the copy recorded as Android's");
     }
-    if (j_.get("model").empty()) {
-        std::string m = prop_value(sh_text(a, "cat /vendor/build.prop"), "ro.product.vendor.name");
-        if (m.empty())
-            m = sh_text(a, "cat /data/funeos/model");
-        if (!m.empty())
-            j_.add("model", m);
-    }
+    Step mw;
+    if (!model_check(a, mw))
+        return mw;
     if (kind_ == "reinstall" && !flash_done() && !j_.has("handed"))
         return reinstall(a, o);
     std::string mode = first_line(sh_text(a, "cat " + run_file("funeos.mode")));
@@ -2001,8 +2173,14 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
     }
     if (!j_.has("parts")) {
         std::string ch = j_.get("choices").empty() ? j_.kept("choices") : j_.get("choices");
+        bool internal = false;
         PartSet set = PartSet::Small;
-        part_set_parse(ch.substr(ch.find(' ') + 1), set);
+        if (ch.empty()) {
+            note(kNoChoice);
+            j_.add("choices", "off small");
+        } else if (!choices_parse(ch, internal, set)) {
+            return fail(choices_damaged(ch, j_));
+        }
         if (set == PartSet::None) {
             j_.add("parts", "skip");
         } else if (file_exists(path_join(folder_, "parts.txt"))) {
@@ -2153,7 +2331,10 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
                 s1 = sh_text(a, "cat /sys/block/mmcblk2boot1/size");
     if (!fb_number(ns, n) || !fb_number(s0, b0) || !fb_number(s1, b1))
         return fail("the player's disk sizes did not read");
-    std::vector<PartItem> items = part_items(t, n, b0 * kSector, b1 * kSector, o, set, !t.find("funeos"));
+    std::vector<std::string> missing;
+    std::vector<PartItem> items = part_items(t, n, b0 * kSector, b1 * kSector, o, set, !t.find("funeos"), &missing);
+    if (!missing.empty())
+        return fail(no_stock_parts(missing));
     PartsInfo info;
     info.disk_sectors = n;
     info.disk_guid = guid_text(t.disk_guid);
@@ -2288,6 +2469,17 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
     std::string older = release_seq_check(*io_.release, (uint32_t)unit_seq);
     if (!older.empty())
         return stop("older", older);
+    if (!j_.has("battery")) {
+        std::string cap, cpath = std::string(kBatterySupply) + "/capacity";
+        int crc = -1;
+        bool cread = sh(a, "cat " + cpath, cap, crc) && crc == 0;
+        std::string cline = cread && !first_line(cap).empty() ? first_line(cap) : "exit " + std::to_string(crc);
+        int pct = cread ? battery_level(first_line(cap)) : -1;
+        Step bw;
+        if (!battery_ok(pct, cpath + ": " + cline, bw))
+            return bw;
+        j_.add("battery", std::to_string(pct) + " " + unix_text());
+    }
     if (!j_.has("floor"))
         j_.add("floor", std::to_string(unit_seq));
     if (!j_.has("choices"))

@@ -403,7 +403,7 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
 }
 
 std::vector<PartItem> part_items(const GptTable& t, uint64_t disk_sectors, uint64_t boot0, uint64_t boot1,
-                                 const Orientation& o, PartSet set, bool with_gpt)
+                                 const Orientation& o, PartSet set, bool with_gpt, std::vector<std::string>* missing)
 {
     std::vector<PartItem> v;
     if (set == PartSet::None)
@@ -434,6 +434,8 @@ std::vector<PartItem> part_items(const GptTable& t, uint64_t disk_sectors, uint6
         const GptEntry* e = t.find(n);
         if (e)
             v.push_back({n, n, false, e->first * kSector, (e->last - e->first + 1) * kSector});
+        else if (missing)
+            missing->push_back(n);
     }
     return v;
 }

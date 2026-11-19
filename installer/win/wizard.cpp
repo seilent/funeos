@@ -391,10 +391,12 @@ void save_report()
     ReportIn in;
     Journal j;
     std::string why;
+    std::vector<std::string> damaged;
     if (g->have_last) {
         in = g->last;
     } else {
-        std::string serial = newest_unit(g->args.data);
+        std::string serial = newest_unit(g->args.data, &damaged);
+        in.reads = damaged;
         if (!serial.empty())
             j.open(path_join(unit_dir(g->args.data, serial), kJournalFile), why);
         in.version = g->args.version;
@@ -409,6 +411,10 @@ void save_report()
     why.clear();
     std::string path = write_report(in, why);
     reported(path, why);
+    for (const std::string& d : damaged)
+        st(g->shown).status += " " + d;
+    if (!damaged.empty())
+        apply(g->shown);
 }
 
 bool pick_folder(HWND owner, std::string& out)

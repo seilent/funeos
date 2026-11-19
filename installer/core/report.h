@@ -18,7 +18,7 @@ struct ReportIn {
 std::string os_text();
 std::string report_text(const ReportIn& in);
 std::string write_report(const ReportIn& in, std::string& why);
-std::string newest_unit(const std::string& data);
+std::string newest_unit(const std::string& data, std::vector<std::string>* damaged = nullptr);
 std::deque<std::string> unit_log(const std::string& data, const std::string& serial, size_t max_lines);
 
 }

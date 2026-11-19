@@ -75,7 +75,7 @@ std::string busy_loader_serial(const std::string& data, bool lock)
     for (const std::string& serial : list_dir(path_join(data, "units"))) {
         std::string path = path_join(unit_dir(data, serial), kJournalFile), why;
         Journal j;
-        if (file_exists(path) && j.open(path, why) && (journal_unlock_running(j) || (lock && journal_lock_running(j))))
+        if (file_exists(path) && (!j.open(path, why) || journal_unlock_running(j) || (lock && journal_lock_running(j))))
             return serial;
     }
     return "";
@@ -195,7 +195,13 @@ void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
     if (st.serial.empty())
         st.serial = busy_loader_serial(io.data, true);
     std::string path = path_join(unit_dir(io.data, st.serial), kJournalFile);
-    bool read = !st.serial.empty() && !io.data.empty() && file_exists(path) && j.open(path, why);
+    bool known = !st.serial.empty() && !io.data.empty() && file_exists(path), read = known && j.open(path, why);
+    if (known && !read) {
+        st.state = "fastboot";
+        st.mode = "fastboot";
+        st.notes.push_back("journal: " + why + "; the loader is not probed");
+        return;
+    }
     bool unlocking = read && journal_unlock_running(j), locking = read && !unlocking && journal_lock_running(j);
     if (unlocking || locking) {
         st.state = unlocking ? "fastboot-busy-unlock" : "fastboot-busy-lock";
@@ -294,9 +300,14 @@ void funeos_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         st.mode = "funeOS " + (mode.empty() ? std::string("starting") : mode);
         st.state = mode == "normal" ? "funeos-normal" : mode.empty() ? "funeos-starting" : "funeos-setup";
     }
-    st.model = prop_value(shell(adb, "cat /vendor/build.prop"), "ro.product.vendor.name");
-    if (st.model.empty())
-        st.model = shell(adb, "cat /data/funeos/model");
+    if (cmdline_has(cmdline, "skip_initramfs") && cmdline_value(cmdline, "androidboot.mode") != "charger") {
+        ModelRead m = model_read(adb);
+        st.model = m.model;
+        if (!m.answered)
+            st.notes.push_back("model unread (adb did not answer)");
+        else if (m.ready && m.model.empty())
+            st.notes.push_back("model unread (" + m.cause + ")");
+    }
     std::string seq = shell(adb, "cat /etc/funeos/seq");
     st.version = seq.empty() ? "" : "funeOS seq " + seq;
     std::string holder = unit_lock_holder(adb);
@@ -446,6 +457,31 @@ std::string prop_value(const std::string& text, const std::string& key)
         if (line.size() > key.size() && line.compare(0, key.size(), key) == 0 && line[key.size()] == '=')
             v = trim(line.substr(key.size() + 1));
     return v;
+}
+
+ModelRead model_read(Adb& a)
+{
+    ModelRead m;
+    std::string seen = shell(a, "test -e /tmp/funeos/funeos.mode && echo mode; test -e /tmp/funeos/funeos.vendor && "
+                                "echo vendor; true",
+                             &m.answered);
+    bool mode = false, vendor = false;
+    std::istringstream in(seen);
+    for (std::string w; in >> w;) {
+        mode = mode || w == "mode";
+        vendor = vendor || w == "vendor";
+    }
+    if (!m.answered || !mode)
+        return m;
+    m.ready = true;
+    if (!vendor) {
+        m.cause = "vendor not mounted";
+        return m;
+    }
+    m.model = prop_value(shell(a, "cat /vendor/build.prop"), "ro.product.vendor.name");
+    if (m.model.empty())
+        m.cause = "vendor names no model";
+    return m;
 }
 
 UnitStatus unit_status(StatusIo& io)

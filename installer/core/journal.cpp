@@ -18,6 +18,15 @@ std::string whole_lines(const std::string& text)
 
 }
 
+std::string journal_shown(const std::string& text)
+{
+    std::string s;
+    for (char c : text)
+        if ((unsigned char)c >= 0x20 && c != 0x7f && s.size() < 80)
+            s += c;
+    return s;
+}
+
 bool journal_key_ok(const std::string& key)
 {
     if (key.empty() || key.size() > 64)
@@ -47,28 +56,34 @@ std::string unit_dir(const std::string& data, const std::string& serial)
     return path_join(path_join(data, "units"), serial);
 }
 
-void Journal::parse(const std::string& text)
+int Journal::parse(const std::string& text, std::string& bad)
 {
     lines_.clear();
     has_flow_ = false;
     flow_at_ = 0;
+    bad.clear();
     size_t at = 0;
+    int n = 0;
     while (at < text.size()) {
         size_t end = text.find('\n', at);
         if (end == std::string::npos)
             break;
         std::string line = text.substr(at, end - at);
         at = end + 1;
+        n++;
         size_t sp = line.find(' ');
         std::string key = line.substr(0, sp), value = sp == std::string::npos ? "" : line.substr(sp + 1);
-        if (!journal_key_ok(key))
-            continue;
+        if (!journal_key_ok(key)) {
+            bad = journal_shown(line);
+            return n;
+        }
         lines_.push_back({key, value});
         if (key == "flow") {
             flow_at_ = lines_.size() - 1;
             has_flow_ = true;
         }
     }
+    return 0;
 }
 
 std::string Journal::text() const
@@ -85,8 +100,8 @@ bool Journal::open(const std::string& path, std::string& why)
     folder_.clear();
     err_.clear();
     broken_ = false;
-    parse("");
-    std::string text;
+    std::string text, bad;
+    parse("", bad);
     if (!read_file(path, text)) {
         if (file_exists(path)) {
             why = "cannot read " + path;
@@ -99,11 +114,18 @@ bool Journal::open(const std::string& path, std::string& why)
         return true;
     }
     std::string keep = whole_lines(text);
+    if (int n = parse(keep, bad)) {
+        std::string folder = kept("folder");
+        why = "The journal " + path + " line " + std::to_string(n) + " is damaged (" + bad +
+              "). Move it away; the next run then loads the copy in " +
+              (folder.empty() ? std::string("the backup folder") : folder) + " when there is one.";
+        parse("", bad);
+        return false;
+    }
     if (keep.size() != text.size() && !write_file(path, keep)) {
         why = "cannot repair " + path;
         return false;
     }
-    parse(keep);
     folder_ = kept("folder");
     return true;
 }
@@ -228,20 +250,27 @@ bool Journal::copy() const
     return write_file(path_join(folder_, kJournalFile), text());
 }
 
-bool Journal::load_copy(const std::string& folder, const std::string& serial, std::string& why)
+bool Journal::load_copy(const std::string& folder, const std::string& serial, std::string& why, bool* damaged)
 {
     if (!lines_.empty()) {
         why = "this computer already has a journal for the player";
         return false;
     }
-    std::string text;
-    if (!read_file(path_join(folder, kJournalFile), text)) {
+    std::string text, bad, from = path_join(folder, kJournalFile);
+    if (!read_file(from, text)) {
         why = std::string("no ") + kJournalFile + " in " + folder;
         return false;
     }
     std::string keep = whole_lines(text);
     Journal copy;
-    copy.parse(keep);
+    int n = copy.parse(keep, bad);
+    if (n || keep.size() != text.size()) {
+        std::string what = n ? "line " + std::to_string(n) + ": " + bad : std::string("cut short");
+        why = "The journal copy " + from + " is damaged (" + what + "). Move it away to run without it.";
+        if (damaged)
+            *damaged = true;
+        return false;
+    }
     if (serial.empty() || copy.kept("unit") != serial) {
         why = "the journal in " + folder + " is for the player " + copy.kept("unit") + ", not " + serial;
         return false;
@@ -250,7 +279,7 @@ bool Journal::load_copy(const std::string& folder, const std::string& serial, st
         why = "cannot write " + path_;
         return false;
     }
-    parse(keep);
+    parse(keep, bad);
     folder_ = folder;
     return true;
 }

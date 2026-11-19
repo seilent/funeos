@@ -311,11 +311,15 @@ int fbcheck(const std::string& data, const Args& args)
 
 int report(const std::string& data, const Args& args)
 {
-    std::string serial = newest_unit(data), why;
+    std::vector<std::string> damaged;
+    std::string serial = newest_unit(data, &damaged), why;
+    for (const std::string& d : damaged)
+        printf("%s\n", d.c_str());
     Journal j;
     if (!serial.empty() && !j.open(path_join(unit_dir(data, serial), kJournalFile), why))
         return fail(why);
     ReportIn in;
+    in.reads = damaged;
     in.version = FUNEOS_INSTALL_VERSION;
     in.serial = serial;
     in.folder = !args.backup.empty() ? args.backup : j.folder();

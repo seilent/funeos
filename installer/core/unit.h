@@ -35,6 +35,15 @@ std::string cmdline_value(const std::string& cmdline, const std::string& key);
 bool cmdline_has(const std::string& cmdline, const std::string& word);
 std::string prop_value(const std::string& text, const std::string& key);
 
+class Adb;
+
+struct ModelRead {
+    bool answered = false, ready = false;
+    std::string model, cause;
+};
+
+ModelRead model_read(Adb& a);
+
 struct UnitStatus {
     std::string state, serial, usb_serial, mode, model, version, orientation, bootloader, devlock, fingerprint;
     std::vector<std::string> notes;

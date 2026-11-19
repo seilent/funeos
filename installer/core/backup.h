@@ -64,7 +64,8 @@ struct PartItem {
 enum class PartSet { All, Small, None };
 
 std::vector<PartItem> part_items(const GptTable& t, uint64_t disk_sectors, uint64_t boot0, uint64_t boot1,
-                                 const Orientation& o, PartSet set, bool with_gpt);
+                                 const Orientation& o, PartSet set, bool with_gpt,
+                                 std::vector<std::string>* missing = nullptr);
 uint64_t part_estimate(const StockModel& m, PartSet set);
 
 struct PartsInfo {

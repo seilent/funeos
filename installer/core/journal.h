@@ -9,6 +9,7 @@ namespace fd::inst {
 constexpr const char* kJournalFile = "journal.txt";
 
 bool journal_key_ok(const std::string& key);
+std::string journal_shown(const std::string& text);
 bool journal_closes(const std::string& key);
 std::string unit_dir(const std::string& data, const std::string& serial);
 
@@ -28,13 +29,13 @@ public:
     bool set_folder(const std::string& folder);
     const std::string& folder() const { return folder_; }
     bool copy() const;
-    bool load_copy(const std::string& folder, const std::string& serial, std::string& why);
+    bool load_copy(const std::string& folder, const std::string& serial, std::string& why, bool* damaged = nullptr);
     const std::vector<std::pair<std::string, std::string>>& lines() const { return lines_; }
     const std::string& last_error() const { return err_; }
     bool broken() const { return broken_; }
 
 private:
-    void parse(const std::string& text);
+    int parse(const std::string& text, std::string& bad);
     std::string text() const;
 
     std::string path_, folder_, err_;

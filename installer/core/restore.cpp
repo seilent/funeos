@@ -145,13 +145,9 @@ Flow::Step Flow::r2_step(const Seen& s)
             return fail("funeOS reports no slot");
         if (recorded() != f)
             j_.add("orientation", f.text());
-        if (model().empty()) {
-            std::string mm = prop_value(sh_text(a, "cat /vendor/build.prop"), "ro.product.vendor.name");
-            if (mm.empty())
-                mm = sh_text(a, "cat /data/funeos/model");
-            if (!mm.empty())
-                j_.add("model", mm);
-        }
+        Step mw;
+        if (cmdline_has(cmdline, "skip_initramfs") && !model_check(a, mw))
+            return mw;
         if (gate_ == Gate::ToFastboot)
             gate_ = Gate::None;
         RecView v = rec_view(a);
@@ -218,6 +214,10 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     GptTable t;
     std::string why = gpt_parse(data, t);
     const StockModel* m = rows();
+    if (model().empty())
+        return stop("rows",
+                    "This computer has no model recorded for the player; start it into funeOS and run the restore "
+                    "again.");
     if (why.empty() && m)
         why = gpt_stock_check(t, *m);
     if (!m)
@@ -347,11 +347,9 @@ Flow::Step Flow::r3_step(const Seen& s)
         show(Gate::RecMenu);
         return again();
     }
-    if (j_.get("model").empty()) {
-        std::string mm = prop_value(sh_text(a, "cat /vendor/build.prop"), "ro.product.vendor.name");
-        if (!mm.empty())
-            j_.add("model", mm);
-    }
+    Step mw;
+    if (!model_check(a, mw))
+        return mw;
     return r3_funeos(a, f);
 }
 

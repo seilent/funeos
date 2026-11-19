@@ -25609,8 +25609,14 @@ bool App::home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs)
         return false;
     Rect band = c.bound();
     Surface src = layer_[1].surface(), dst = c.surface();
-    for (int y = band.y0; y < band.y1; y++)
+    const uint8_t* sm = mask_of(layer_[1]);
+    uint8_t* dm = c.mask();
+    bool masks = sm && dm && src.w == dst.w && src.h == dst.h && src.stride == dst.stride;
+    for (int y = band.y0; y < band.y1; y++) {
         copy_px(dst.row(y) + band.x0, src.row(y) + band.x0, band.x1 - band.x0);
+        if (masks)
+            std::copy_n(sm + src.index(band.x0, y), band.x1 - band.x0, dm + dst.index(band.x0, y));
+    }
     int reach = home_glow_reach();
     for (int i = 0; i < n; i++) {
         Rect r = rs[i].intersect(band);
@@ -25632,6 +25638,32 @@ void App::shot_snap(const Surface& dst, int64_t now, Rect band, bool held)
     snap_held_on_ = held;
     render_snapshot(dst, now, false, false, false, false, band);
     snap_held_on_ = on;
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::shot_home_bare(const Surface& dst, int64_t now)
+{
+    std::vector<Rec> recs;
+    home_recs(now, recs);
+    for (Rec& r : recs)
+        r.v = 0;
+    fonts_.begin_frame(-1);
+    Canvas c(dst);
+    c.set_clip(kScreen);
+    render_home(c, now, recs, true, alpha256(role::watermark.alpha), now);
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::shot_home_subs(const Surface& dst, int64_t now)
+{
+    std::vector<Rec> recs;
+    home_recs(now, recs);
+    for (Rec& r : recs)
+        r.a = 0;
+    fonts_.begin_frame(-1);
+    Canvas c(dst);
+    c.set_clip(kScreen);
+    render_home(c, now, recs, false, 0, -1);
     fonts_.begin_frame(kGlyphCap);
 }
 
@@ -26485,7 +26517,13 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
     if (cap < 1 || (a.move_.kind() != MoveKind::T8 && !(a.mv_.turn && a.mv_.home_slice > 0)))
         return 0;
     ids[0] = a.pane_id(true);
-    return 1;
+    if (a.move_.kind() != MoveKind::T8 || cap < 2)
+        return 1;
+    ids[1] = kMvNpRing;
+    if (cap < 3 || !a.mv_.subs_drawn)
+        return 2;
+    ids[2] = a.pane_id(false);
+    return 3;
 }
 
 void App::MoveHooks::after(Presenter&, int64_t& budget)
@@ -26505,6 +26543,11 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
             a.backend_.paint_ahead(a.np_rest_src_, kNpRestLayers,
                                    (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]), rest);
 #endif
+        return;
+    }
+    if (a.move_.kind() == MoveKind::T8) {
+        int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
+        a.np_band_put(a.gpu_mv_[gl::Np - gl::MvB0], budget, slack);
         return;
     }
     if (np_move(a.move_.kind()))
@@ -30918,13 +30961,12 @@ void App::turn_sub_bands(int64_t at)
     home_recs(at, recs);
     TextStyle ss = role::homeSubtitle.style();
     int drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
-    int asc = fonts_.ascent(ss.px), desc = fonts_.descent(ss.px);
     Canvas c = layer_canvas(b);
     c.set_keyed(true);
     m.sub_bands.clear();
     for (size_t i = 0; i < recs.size(); i++) {
         int base = recs[i].base + drop;
-        Rect r = Rect{0, base - asc, kPortraitW, base + desc}.intersect(kScreen);
+        Rect r = home_sub_row(recs[i]);
         if (r.empty())
             continue;
         c.set_bound(r);
@@ -30937,11 +30979,15 @@ void App::turn_sub_bands(int64_t at)
 #ifdef FD_BOARD_A105
         if (&b == &leave_twin_)
             twin_owe(r);
+        if (&b == &content_)
+            np_band_add(r);
 #endif
     }
     fonts_.begin_frame(kGlyphCap);
     if (&b == &layer_[0])
         layer0_gen_++;
+    if (&b == &content_)
+        content_gen_++;
 #ifdef FD_BOARD_A105
     if (&b == &leave_twin_) {
         leave_gen_++;
@@ -32208,37 +32254,72 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             m.np_whole = true;
         }
 #endif
-        int y[MoveCtx::kBands + 1] = {}, n = 0;
-        {
-            Scope ps(page_fit(m.to), "move");
-            if (m.to == PageId::Settings)
-                n = settings_.bands(y, MoveCtx::kBands);
-            else if (ListView* v = list_view(m.to))
-                n = v->cell_x.empty() ? v->bands(y, MoveCtx::kBands) : 0;
+        if (m.to == PageId::Artist) {
+            std::vector<Rect> r;
+            std::vector<Part> p;
+            {
+                Scope ps(page_fit(m.to), "move");
+                artist_.leave_bands(r, p);
+            }
+            int end = 0;
+            for (size_t i = 0; i < r.size() && i < p.size(); i++) {
+                if (std::any_of(m.np_bands.begin(), m.np_bands.end(), [&](const Rect& b) {
+                        return !b.intersect(r[i]).empty();
+                    }))
+                    continue;
+                bool head = p[i] == Part::NpLHead || p[i] == Part::NpLPivot || p[i] == Part::NpLName;
+                m.np_bands.push_back(r[i]);
+                m.np_legs.push_back(head ? Part::NpUnder : Part::NpURows);
+                end = std::max(end, r[i].y1);
+            }
+            if (end < kPortraitH) {
+                m.np_bands.push_back({0, end, kPortraitW, kPortraitH});
+                m.np_legs.push_back(Part::NpURows);
+            }
+            m.np_artist = !m.np_bands.empty() && m.np_bands.size() <= (size_t)kNpLeaveBands;
+            if (!m.np_artist) {
+                m.np_bands.clear();
+                m.np_legs.clear();
+            }
         }
+        if (!m.np_artist)
+            page_bands(m.to, m.np_bands, m.np_legs);
+    } else if (t8 && m.to_home) {
         int hy = std::min(std_px(tok::pivotTop), kPortraitH);
-        int top = n > 0 ? std::clamp(y[0], hy, kPortraitH) : kPortraitH, head = hy;
-        auto band = [&](int y0, int y1, Part p) {
+        Rect pk;
+        if (prefs().quickplay) {
+            Scope hs(Fit::Std, "home");
+            pk = projected_bounds(qp_.panel(), qp_projection(0)).intersect(kScreen);
+            pk.x0 = 0;
+            pk.x1 = std::min(pk.x1, px(tok::homeTextX));
+            if (pk.x1 <= pk.x0 || pk.y1 <= pk.y0)
+                pk = Rect{};
+        }
+        m.np_peek_r = pk;
+        m.arrive_opaque = false;
+        if (mask_size(layer_[0]) != pix_of(layer_[0]).size())
+            mask_alloc(layer_[0]);
+#ifdef FD_BOARD_A105
+        if (mask_size(content_) != pix_of(content_).size())
+            mask_alloc(content_);
+        std::fill(content_.mask.begin(), content_.mask.end(), (uint8_t)255);
+        m.leave_opaque = false;
+#endif
+        int cuts[] = {0, hy, pk.empty() ? 0 : pk.y0, pk.empty() ? 0 : pk.y1, kPortraitH};
+        std::sort(std::begin(cuts), std::end(cuts));
+        for (size_t i = 0; i + 1 < std::size(cuts); i++) {
+            int y0 = std::clamp(cuts[i], 0, kPortraitH), y1 = std::clamp(cuts[i + 1], 0, kPortraitH);
             if (y1 <= y0)
-                return;
-            m.np_bands.push_back({0, y0, kPortraitW, y1});
-            m.np_legs.push_back(p);
-        };
-        band(0, hy, Part::NpUHeader);
-        if (m.to == PageId::Album) {
-            int art = std::clamp(album_.art_rect().y0, hy, top);
-            int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2, hy, art);
-            band(hy, mid, Part::NpUArtist);
-            band(mid, art, Part::NpUHeader);
-            head = art;
+                continue;
+            bool beside = !pk.empty() && y0 >= pk.y0 && y1 <= pk.y1;
+            m.np_bands.push_back({beside ? pk.x1 : 0, y0, kPortraitW, y1});
+            m.np_legs.push_back(Part::NpUnder);
         }
-        band(head, top, Part::NpUnder);
-        static constexpr Part kRows[] = {Part::NpURow0, Part::NpURow1, Part::NpURow2, Part::NpURow3, Part::NpURows};
-        constexpr int kLast = (int)(sizeof kRows / sizeof kRows[0]) - 1;
-        for (int i = 0; i < n; i++) {
-            int y0 = std::max(y[i], top), y1 = i + 1 == n ? kPortraitH : std::max(y[i + 1], y0);
-            band(y0, y1, kRows[std::min(i, kLast)]);
-        }
+    }
+    e.np_artist = m.np_artist;
+    if (t8) {
+        np_ring_render();
+        np_out_srcs();
     }
     m.np_cut.clear();
     if (t8 && m.to_home && qp_front_) {
@@ -32302,6 +32383,105 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     return true;
 }
 
+void App::page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p)
+{
+    int y[MoveCtx::kBands + 1] = {}, n = 0;
+    {
+        Scope ps(page_fit(id), "move");
+        if (id == PageId::Settings)
+            n = settings_.bands(y, MoveCtx::kBands);
+        else if (ListView* v = list_view(id))
+            n = v->cell_x.empty() ? v->bands(y, MoveCtx::kBands) : 0;
+    }
+    int hy = std::min(std_px(tok::pivotTop), kPortraitH);
+    int top = n > 0 ? std::clamp(y[0], hy, kPortraitH) : kPortraitH, head = hy;
+    auto band = [&](int y0, int y1, Part q) {
+        if (y1 <= y0)
+            return;
+        r.push_back({0, y0, kPortraitW, y1});
+        p.push_back(q);
+    };
+    band(0, hy, Part::NpUHeader);
+    if (id == PageId::Album) {
+        int art = std::clamp(album_.art_rect().y0, hy, top);
+        int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2, hy, art);
+        band(hy, mid, Part::NpUArtist);
+        band(mid, art, Part::NpUHeader);
+        head = art;
+    }
+    band(head, top, Part::NpUnder);
+    static constexpr Part kRows[] = {Part::NpURow0, Part::NpURow1, Part::NpURow2, Part::NpURow3, Part::NpURows};
+    constexpr int kLast = (int)(sizeof kRows / sizeof kRows[0]) - 1;
+    for (int i = 0; i < n && i <= kLast; i++) {
+        int y0 = std::max(y[i], top), y1 = i + 1 == n || i == kLast ? kPortraitH : std::max(y[i + 1], y0);
+        band(y0, y1, kRows[i]);
+    }
+}
+
+void App::np_out_srcs()
+{
+    MoveCtx& m = mv_;
+    m.np_outs.clear();
+    m.np_out_parts.clear();
+    Surface s = content_.surface();
+    Pix g = LiveF::pack(tok::color_bg);
+    Rect ring = m.np_ring;
+    auto ink = [&](Rect r) {
+        r = r.intersect(s.rect());
+        int x0 = r.x1, x1 = r.x0, y0 = r.y1, y1 = r.y0;
+        for (int y = r.y0; y < r.y1; y++) {
+            const Pix* row = s.row(y);
+            bool cut = y >= ring.y0 && y < ring.y1;
+            Rect segs[2] = {{r.x0, y, cut ? std::min(r.x1, ring.x0) : r.x1, y + 1},
+                            {cut ? std::max(r.x0, ring.x1) : r.x1, y, r.x1, y + 1}};
+            for (const Rect& q : segs) {
+                int lo = q.x0, hi = q.x1;
+                while (lo < hi && row[lo] == g)
+                    lo++;
+                while (hi > lo && row[hi - 1] == g)
+                    hi--;
+                if (lo < hi) {
+                    x0 = std::min(x0, lo);
+                    x1 = std::max(x1, hi);
+                    y0 = std::min(y0, y);
+                    y1 = y + 1;
+                }
+            }
+        }
+        return x0 < x1 ? Rect{x0, y0, x1, y1} : Rect{};
+    };
+    const Rect* p = m.np_part;
+    int top = kPortraitH;
+    for (int i = 0; i < NowPlaying::kParts; i++)
+        if (i != NowPlaying::kPartStatus && !p[i].empty())
+            top = std::min(top, p[i].y0);
+    for (int i = 0; i < NowPlaying::kParts; i++) {
+        Rect r = p[i];
+        if (r.empty())
+            continue;
+        if (i != NowPlaying::kPartStatus && r.y0 == top)
+            r.y0 = std::min(r.y0, p[NowPlaying::kPartStatus].y1);
+        Rect b = ink(r);
+        if (b.empty())
+            continue;
+        Rect pieces[4] = {b};
+        int n = 1;
+        if (!b.intersect(ring).empty()) {
+            int ry0 = std::max(b.y0, ring.y0), ry1 = std::min(b.y1, ring.y1);
+            pieces[0] = Rect{b.x0, b.y0, b.x1, ring.y0}.intersect(b);
+            pieces[1] = Rect{b.x0, ry0, ring.x0, ry1}.intersect(b);
+            pieces[2] = Rect{ring.x1, ry0, b.x1, ry1}.intersect(b);
+            pieces[3] = Rect{b.x0, ring.y1, b.x1, b.y1}.intersect(b);
+            n = 4;
+        }
+        for (int j = 0; j < n; j++)
+            if (!pieces[j].empty()) {
+                m.np_outs.push_back(pieces[j]);
+                m.np_out_parts.push_back((uint8_t)i);
+            }
+    }
+}
+
 void App::np_ring_render()
 {
     MoveCtx& m = mv_;
@@ -32353,6 +32533,15 @@ bool App::np_slice(int64_t at, bool all)
             return true;
     }
     np_glyph_tick();
+    if (t8 && m.to_home && !qp_front_ && !m.subs_drawn && (all || e >= ms(tok::motion_t8OutEnd))) {
+        m.np_leave_q.clear();
+        m.np_leave_r = Rect{};
+        if (mask_size(content_) != pix_of(content_).size())
+            mask_alloc(content_);
+        m.leave_opaque = false;
+        turn_sub_bands(move_.t0());
+        m.subs_drawn = true;
+    }
     auto setup = [&](bool every) {
         bool did = false;
         if (m.np_ring_owed) {
@@ -32422,6 +32611,9 @@ bool App::np_slice(int64_t at, bool all)
                 return true;
             }
         }
+        int64_t due = ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) - period_ns_ / 1000000;
+        if (!all && e < due && m.np_slice == 0 && np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH)
+            return true;
         uint64_t key = home ? np_home_key(move_.t0()) : 0;
         bool restart = m.np_slice > 0 && key != np_t8_key_;
         if (restart) {
@@ -32431,16 +32623,18 @@ bool App::np_slice(int64_t at, bool all)
         np_t8_key_ = key;
         layer0_gen_++;
         fonts_.begin_frame(-1);
-        int64_t due = ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) - period_ns_ / 1000000;
-        int need = (int)((m.np_slices * e + due - 1) / std::max<int64_t>(1, due));
-        int n = all || e >= due ? m.np_slices - m.np_slice
-                                : std::min(restart ? 1 : std::max(1, need - m.np_slice), m.np_slices - m.np_slice);
+        int left = m.np_slices - m.np_slice;
+        int64_t room = std::max<int64_t>(1, (due - e) / std::max<int64_t>(1, period_ns_ / 1000000));
+        int n = all || e >= due ? left : std::min(restart ? 1 : (int)((left + room - 1) / room), left);
         for (int i = 0; i < n; i++, m.np_slice++) {
             Rect band{0, kPortraitH * m.np_slice / m.np_slices, kPortraitW,
                       kPortraitH * (m.np_slice + 1) / m.np_slices};
             if (home) {
                 band_begin(BandHome);
-                render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, band);
+                if (qp_front_)
+                    render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, band);
+                else
+                    np_home_render(band);
                 if (band_end()) {
                     m.np_glyph_r = m.np_glyph_r.unite(band);
                     m.np_glyph_home = true;
@@ -32478,6 +32672,8 @@ bool App::np_slice(int64_t at, bool all)
     bool rest = all || (e >= due && !wait), home = t8 && m.to_home;
     if ((gated && e < due) || (home && e < ms(tok::motion_t8OutEnd) && !all))
         return true;
+    if (t8 && !home && !rest && m.np_slice == 0 && np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH)
+        return true;
     bool front = home && stack_.empty() && qp_front_;
     const char* snap = front ? front_snap_term(move_.t0()) : "home";
     if (t8 && snap)
@@ -32493,7 +32689,10 @@ bool App::np_slice(int64_t at, bool all)
         if (snap) {
             Owed o(fonts_, owed);
             band_begin(BandHome);
-            render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
+            if (front)
+                render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
+            else
+                np_home_render(kScreen);
             deferred = band_end();
         } else {
             front_marks(move_.t0());
@@ -32506,7 +32705,11 @@ bool App::np_slice(int64_t at, bool all)
             front_snapped(move_.t0(), snap, !owed && !deferred);
         m.np_slice = m.np_slices;
     } else {
-        int n = rest ? m.np_slices - m.np_slice : std::min(m.np_per, m.np_slices - m.np_slice);
+        int left = m.np_slices - m.np_slice, n = rest ? left : std::min(m.np_per, left);
+        if (t8 && !rest) {
+            int64_t room = std::max<int64_t>(1, (due - e) / std::max<int64_t>(1, period_ns_ / 1000000));
+            n = std::min(left, std::max(n, (int)((left + room - 1) / room)));
+        }
         for (int i = 0; i < n; i++, m.np_slice++) {
             np_band(kPortraitH * m.np_slice / m.np_slices, kPortraitH * (m.np_slice + 1) / m.np_slices);
             move_slices_++;
@@ -32785,7 +32988,10 @@ void App::np_glyph_tick()
                 np_t8_gen_++;
 #endif
                 band_begin(BandHome);
-                render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, b);
+                if (qp_front_ || !t8)
+                    render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, b);
+                else
+                    np_home_render(b);
                 if (band_end())
                     m.np_glyph_r = m.np_glyph_r.unite(b);
                 continue;
@@ -32839,6 +33045,8 @@ void App::np_glyph_tick()
         page();
         leave();
     }
+    if (t8 && !lv.empty())
+        np_out_srcs();
     if (m.np_glyph_r.empty() && m.np_glyph_q.empty())
         m.np_glyph_home = false;
     m.np_rebands++;
@@ -32930,8 +33138,69 @@ Xform App::np_under_xf(int64_t at) const
     } else {
         xf.d = m.np_in_d;
         xf.angle = v.at(Part::NpUnder, Prop::R, at);
+        xf.x = fx_int(fx_round(v.at(Part::NpUnder, Prop::X, at)));
     }
     return xf;
+}
+
+int64_t App::np_out_area(int64_t at) const
+{
+    const MoveCtx& m = mv_;
+    if (move_.at(Part::NpOut, Prop::A, at) <= 0)
+        return 0;
+    Xform plane;
+    plane.d = m.np_d;
+    plane.eye = m.np_eye;
+    plane.angle = move_.at(Part::NpOut, Prop::R, at);
+    plane.hinge = m.np_hinge;
+    int64_t area = 0;
+    bool status = move_.at(Part::NpStatus, Prop::A, at) > 0;
+    for (size_t i = 0; i < m.np_outs.size() && i < m.np_out_parts.size(); i++) {
+        if (m.np_out_parts[i] == NowPlaying::kPartStatus && !status)
+            continue;
+        Rect b = xform_bounds(plane, m.np_outs[i]).intersect(kScreen);
+        if (!b.empty())
+            area += (int64_t)(b.x1 - b.x0) * (b.y1 - b.y0);
+    }
+    return area;
+}
+
+Rect App::home_sub_row(const Rec& r)
+{
+    Scope scope(Fit::Std, "home");
+    TextStyle ss = role::homeSubtitle.style();
+    int base = r.base + px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
+    return Rect{0, base - fonts_.ascent(ss.px), kPortraitW, base + fonts_.descent(ss.px)}.intersect(kScreen);
+}
+
+void App::np_home_render(Rect band)
+{
+    int64_t t0 = move_.t0();
+    std::vector<Rec> recs;
+    home_recs(t0, recs);
+    std::vector<Rec> bare = recs;
+    for (Rec& r : bare)
+        r.v = 0;
+    Canvas c = layer_canvas(layer_[0]);
+    c.set_bound(band);
+    int wa = alpha256(role::watermark.alpha);
+    bool held = false;
+#ifndef FD_ROT
+    held = home_snap(c, t0, recs);
+#endif
+    if (!held) {
+        c.set_clip(band);
+        render_home(c, t0, bare, true, wa, t0);
+        return;
+    }
+    for (const Rec& r : recs) {
+        Rect s = home_sub_row(r).intersect(band);
+        if (s.empty())
+            continue;
+        c.set_clip(s);
+        render_home(c, t0, bare, true, wa, t0, -1, true, -1, s);
+    }
+    c.set_clip(kScreen);
 }
 
 bool App::np_ops(Frame& f, int64_t at)
@@ -32958,7 +33227,7 @@ bool App::np_ops(Frame& f, int64_t at)
         Xform xf = shift(v.at(Part::NpPeek, Prop::X, at), v.at(Part::NpPeek, Prop::Y, at));
         xf.angle = v.at(Part::NpPeek, Prop::R, at);
         if (xf.angle != 0) {
-            bool t8 = v.kind() == MoveKind::T8;
+            bool t8 = v.kind() == MoveKind::T8 && m.np_form == NpForm::Front;
             xf.hinge = t8 ? m.np_peek_hinge : m.np_peek_r.x0;
             xf.d = t8 ? m.np_peek_d : m.np_d;
             xf.eye = t8 ? m.np_peek_eye : (m.np_peek_r.y0 + m.np_peek_r.y1) / 2;
@@ -32967,13 +33236,43 @@ bool App::np_ops(Frame& f, int64_t at)
         for (int i = 0; i < 2; i++)
             quad(layer, kMoveNpPeek, m.np_peek_cut[i], xf, v.at(Part::NpPeek, Prop::A, at), true);
     };
+    auto ring_op = [&] {
+        fx s = v.at(Part::NpRing, Prop::S, at);
+        Xform ring;
+        ring.angle = v.at(Part::NpRing, Prop::R, at);
+        ring.hinge = (m.np_ring.x0 + m.np_ring.x1) / 2;
+        ring.eye = (m.np_ring.y0 + m.np_ring.y1) / 2;
+        ring.d = m.np_d;
+        ring.scale = s > 0 ? s : kOne;
+        ring.x = fx_mul(kOne - ring.scale, fx_int(ring.hinge)) + v.at(Part::NpRing, Prop::X, at);
+        ring.y = fx_mul(kOne - ring.scale, fx_int(ring.eye)) + v.at(Part::NpRing, Prop::Y, at);
+        double mx[9];
+        ring.forward(mx);
+        if (const Hom* h = f.homography(mx)) {
+            int a256 = alpha256(v.at(Part::NpRing, Prop::A, at));
+            if (a256 > 0)
+                if (Op* o = f.add(OpKind::Quad, kMoveNpRing)) {
+                    o->layer = kMvNpRing;
+                    o->src = m.np_ring;
+                    o->a = a256;
+                    o->rgb = kWhite;
+                    o->xf = Xform::homography(h);
+                }
+        }
+    };
     Xform plane;
     plane.d = m.np_d;
     plane.eye = m.np_eye;
     if (v.kind() == MoveKind::T8) {
         plane.angle = v.at(Part::NpOut, Prop::R, at);
         plane.hinge = m.np_hinge;
-        quad(pane_id(false), kMoveLeave, kScreen, plane, v.at(Part::NpOut, Prop::A, at), false);
+        fx out = v.at(Part::NpOut, Prop::A, at), status = v.at(Part::NpStatus, Prop::A, at);
+        for (size_t i = 0; i < m.np_outs.size() && i < m.np_out_parts.size(); i++) {
+            int p = m.np_out_parts[i];
+            quad(pane_id(false), (uint16_t)(kMoveNpPart + p), m.np_outs[i], plane,
+                 p == NowPlaying::kPartStatus ? fx_mul(out, status) : out, true);
+        }
+        ring_op();
         if (!m.np_whole)
             return true;
         Xform in = np_under_xf(at);
@@ -32981,13 +33280,20 @@ bool App::np_ops(Frame& f, int64_t at)
             peek(pane_id(true));
             quad(pane_id(true), kMoveNpPane, m.np_pane_src, in, v.at(Part::NpUnder, Prop::A, at), true);
             quad(pane_id(true), kMoveNpPane, m.np_reach, in, v.at(Part::NpUnder, Prop::A, at), true);
-        } else if (m.to_home) {
-            quad(pane_id(true), kMoveNpPane, kScreen, in, v.at(Part::NpUnder, Prop::A, at), true);
-        } else {
-            for (size_t i = 0; i < m.np_bands.size() && i < m.np_legs.size(); i++)
-                quad(pane_id(true), (uint16_t)(kMoveNpUnder + i), m.np_bands[i], in, v.at(m.np_legs[i], Prop::A, at),
-                     true);
+            return true;
         }
+        if (m.to_home)
+            peek(pane_id(true));
+        for (size_t i = 0; i < m.np_bands.size() && i < m.np_legs.size(); i++)
+            quad(pane_id(true), (uint16_t)(kMoveNpUnder + i), m.np_bands[i],
+                 m.np_artist && m.np_legs[i] == Part::NpURows ? Xform{} : in, v.at(m.np_legs[i], Prop::A, at), true);
+        bool subs = m.to_home && m.subs_drawn;
+#ifdef FD_BOARD_A105
+        subs = subs && np_band_owed_.empty();
+#endif
+        for (size_t i = 0; subs && i < m.sub_bands.size() && i < (size_t)MoveCtx::kBands; i++)
+            quad(pane_id(false), (uint16_t)(kMoveLeaveBand + i), m.sub_bands[i], in, v.at(Part::Sub, Prop::A, at),
+                 true);
         return true;
     }
     bool front = m.np_form == NpForm::Front;
@@ -33042,29 +33348,7 @@ bool App::np_ops(Frame& f, int64_t at)
     }
     if (m.np_art && (!m.np_art_tile || m.np_art_src))
         quad(kMvNpArt, kMoveNpArt, m.np_art_r, np, v.at(kNpLegs[NowPlaying::kPartArt], Prop::A, at), true);
-    fx s = v.at(Part::NpRing, Prop::S, at);
-    Xform ring;
-    ring.angle = v.at(Part::NpRing, Prop::R, at);
-    ring.hinge = (m.np_ring.x0 + m.np_ring.x1) / 2;
-    ring.eye = (m.np_ring.y0 + m.np_ring.y1) / 2;
-    ring.d = m.np_d;
-    ring.scale = s > 0 ? s : kOne;
-    ring.x = fx_mul(kOne - ring.scale, fx_int(ring.hinge)) + v.at(Part::NpRing, Prop::X, at);
-    ring.y = fx_mul(kOne - ring.scale, fx_int(ring.eye)) + v.at(Part::NpRing, Prop::Y, at);
-    double mx[9];
-    ring.forward(mx);
-    if (const Hom* h = f.homography(mx)) {
-        fx a = v.at(Part::NpRing, Prop::A, at);
-        int a256 = alpha256(a);
-        if (a256 > 0)
-            if (Op* o = f.add(OpKind::Quad, kMoveNpRing)) {
-                o->layer = kMvNpRing;
-                o->src = m.np_ring;
-                o->a = a256;
-                o->rgb = kWhite;
-                o->xf = Xform::homography(h);
-            }
-    }
+    ring_op();
     if (!m.leave_opaque)
         leave();
     return true;

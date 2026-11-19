@@ -1122,6 +1122,8 @@ public:
     void shot_leave_whole(int64_t now) { np_home_layer(now, layer_[0]); }
     void shot_page_mask(std::vector<uint8_t>& out);
     void shot_snap(const Surface& dst, int64_t now, Rect band, bool held);
+    void shot_home_bare(const Surface& dst, int64_t now);
+    void shot_home_subs(const Surface& dst, int64_t now);
     void shot_home_glow(int item, int64_t now, bool pressed);
     void shot_front_keep(bool on) { front_keep_on_ = on; }
     void shot_prebuild_menu(int64_t now) { prebuild_menu(now); }
@@ -2657,6 +2659,11 @@ private:
     void np_tick();
     void np_strips_render(bool status);
     void np_ring_render();
+    void page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p);
+    void np_out_srcs();
+    void np_home_render(Rect band);
+    Rect home_sub_row(const Rec& r);
+    int64_t np_out_area(int64_t at) const;
     Xform np_cam(Part p, int d, int64_t at) const;
     Xform np_under_xf(int64_t at) const;
     bool np_ops(Frame& f, int64_t at);
@@ -4150,8 +4157,10 @@ private:
         int np_art_a = 256;
         int np_vol = -1, np_bat = -1;
         std::string np_clock;
-        std::vector<Rect> np_bands, np_lbands;
+        std::vector<Rect> np_bands, np_lbands, np_outs;
         std::vector<Part> np_legs, np_lparts;
+        std::vector<uint8_t> np_out_parts;
+        bool np_artist = false;
         bool turn = false, home_whole = false, subs_drawn = false;
         int home_slice = 0, turn_hinge = 0, turn_d = 1, turn_eye = 0, turn_in_d = 1, turn_in_eye = 0, turn_cx = 0;
         std::vector<Rect> sub_bands;

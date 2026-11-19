@@ -159,7 +159,7 @@ struct MoveEnds {
     fx rows_dx = 0;
     NpForm np_form = NpForm::Page;
     NpLeave np_leave = NpLeave::Pane;
-    bool np_cut = false, np_home = false, plug = false, np_queue = false, turn = false;
+    bool np_cut = false, np_home = false, np_artist = false, plug = false, np_queue = false, turn = false;
     bool col_hold = false, tile_back = false, col_back = false, thumb = false;
     fx px_u = kOne, home_u = kOne, sw = 0, sh = 0;
     fx zoom_x = 0, zoom_y = 0, zoom_base = 0, lhead_base = 0, tap_x = 0, tap_y = 0;

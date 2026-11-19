@@ -41,6 +41,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-w SECS] restore BUILD
        funeos-cardfw [-w SECS] stopped BOARD
        funeos-cardfw [-c CARD] unmark [stale]
+       funeos-cardfw [-c CARD] [-w SECS] dropsig BOARD NAME
        funeos-cardfw flashed TWIN MD5 BUILD
        funeos-cardfw [-c CARD] [-w SECS] backup | logs
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
@@ -331,6 +332,38 @@ cmd_check() {
         return 1
     fi
     say "check ok"
+}
+
+cmd_dropsig() {
+    local b=$1 n=$2 f own rc=0
+    [ $# = 2 ] && board_ok "$b" || usage
+    read -r own 2> /dev/null < "$r/etc/funeos/board"
+    [ "$b" = "$own" ] || { say "$b is not this unit's board, $n kept"; return 1; }
+    case $n in
+        */*) say "$n refused"; return 1 ;;
+        "$b".upt*.sig) ;;
+        *) say "$n is not a $b.upt .sig, kept"; return 1 ;;
+    esac
+    f=$c/$n
+    writable || return 1
+    [ -f "$f" ] && [ ! -L "$f" ] || { say "$n is not a regular file, kept"; return 1; }
+    "$r/usr/bin/funeos-fwsig" --sidecar "${f%.sig}" "$f" 0 > /dev/null 2>&1 || rc=$?
+    if [ $rc = 64 ]; then
+        rc=0
+        "$r/usr/bin/funeos-fwsig" "${f%.sig}" "$f" 0 > /dev/null 2>&1 || rc=$?
+    fi
+    [ $rc != 0 ] || { say "$n checks, kept"; return 1; }
+    case $rc in
+        2 | 3 | 4 | 5 | 6) ;;
+        7)
+            [ ! -e "${f%.sig}" ] && [ ! -L "${f%.sig}" ] ||
+                { say "$n: funeos-fwsig 7 with its image there, no verdict, kept"; return 1; }
+            ;;
+        *) say "$n: funeos-fwsig $rc, no verdict, kept"; return 1 ;;
+    esac
+    rm -f "${f:?}" || { say "$n not removed"; return 1; }
+    sync
+    say "$n removed, funeos-fwsig $rc"
 }
 
 cmd_twin() {
@@ -1603,7 +1636,7 @@ case $v in
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
     check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug | resolve | keeproot | keepk | \
-        flash | moveupdate) ;;
+        flash | moveupdate | dropsig) ;;
     backup | logs)
         trap on_exit EXIT
         trap 'term=1' HUP INT TERM
@@ -1635,6 +1668,7 @@ case $v in
     flash) cmd_flash "$@" || rc=$? ;;
     keepk) cmd_keepk "$@" || rc=$? ;;
     moveupdate) cmd_moveupdate "$@" || rc=$? ;;
+    dropsig) cmd_dropsig "$@" || rc=$? ;;
 esac
 on_exit
 echo "cardfw: end $v rc $rc"

@@ -128,6 +128,8 @@ int group_of(uint8_t type)
     case m::CARD_ACK:
     case m::CARD_PLAN:
         return proto::feature::cardFiles;
+    case m::LIB_INDEX:
+        return proto::feature::libPages;
     default:
         return -1;
     }

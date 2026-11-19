@@ -188,8 +188,11 @@ inline constexpr Code kFeatures[] = {
     {"books", 48},
     {"web", 49},
     {"cardFiles", 50},
+    {"libPages", 51},
+    {"nowState", 52},
+    {"rowPages", 53},
 };
-inline constexpr int kFeatureCount = 48;
+inline constexpr int kFeatureCount = 51;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -249,6 +252,9 @@ inline constexpr EnumValue kEnums[] = {
     {"VIEW", 10, "searchSongs"},
     {"VIEW", 11, "genres"},
     {"VIEW", 12, "artistSongs"},
+    {"VIEW", 13, "genreAlbums"},
+    {"VIEW", 14, "folderTracks"},
+    {"VIEW", 15, "books"},
     {"TRANSPORT_CMD", 0, "toggle"},
     {"TRANSPORT_CMD", 1, "play"},
     {"TRANSPORT_CMD", 2, "pause"},
@@ -298,6 +304,7 @@ inline constexpr EnumValue kEnums[] = {
     {"SVC_LOGIN_RESULT", 0, "done"},
     {"SVC_LOGIN_RESULT", 1, "expired"},
     {"SVC_LOGIN_RESULT", 2, "cancelled"},
+    {"SVC_LOGIN_RESULT", 3, "failed"},
     {"APP_RESULT", 0, "installed"},
     {"APP_RESULT", 1, "declined"},
     {"APP_RESULT", 2, "refused"},
@@ -316,6 +323,7 @@ inline constexpr EnumValue kEnums[] = {
     {"PL_OP", 2, "remove"},
     {"PL_OP", 3, "move"},
     {"PL_OP", 4, "drop"},
+    {"PL_OP", 5, "rename"},
     {"STORAGE_KIND", 0, "music"},
     {"STORAGE_KIND", 1, "books"},
     {"STORAGE_KIND", 2, "playlists"},
@@ -335,7 +343,7 @@ inline constexpr EnumValue kEnums[] = {
     {"CARD_FS", 1, "exfat"},
     {"CARD_FS", 2, "other"},
 };
-inline constexpr int kEnumCount = 142;
+inline constexpr int kEnumCount = 147;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -423,8 +431,9 @@ inline constexpr Msg kMsgs[] = {
     {"WEB_PLAYED", 0x6a, "app", "push"},
     {"WEB_PLAY_END", 0x6b, "app", "push"},
     {"CARD_PLAN", 0x6c, "app", "req"},
+    {"LIB_INDEX", 0x6d, "app", "req"},
 };
-inline constexpr int kMsgCount = 85;
+inline constexpr int kMsgCount = 86;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -522,6 +531,11 @@ inline constexpr Tag kTags[] = {
     {"STATE", 58, "book", "bool", Kind::Bool, false},
     {"STATE", 59, "speedPct", "u16", Kind::U16, false},
     {"STATE", 60, "sleepEnd", "bool", Kind::Bool, false},
+    {"STATE", 61, "scanFailed", "bool", Kind::Bool, false},
+    {"STATE", 62, "listKey", "str", Kind::Str, false},
+    {"STATE", 63, "genre", "str", Kind::Str, false},
+    {"STATE", 64, "folder", "str", Kind::Str, false},
+    {"STATE", 65, "albumKey", "str", Kind::Str, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -629,10 +643,14 @@ inline constexpr Tag kTags[] = {
     {"LIB_GET.reply", 1, "next", "u32", Kind::U32, false},
     {"ACTION", 1, "cmd", "ACTION_CMD", Kind::Enum, false},
     {"ACTION", 2, "track", "u64", Kind::U64, false},
+    {"ACTION", 3, "service", "str", Kind::Str, false},
+    {"ACTION", 4, "serviceKey", "u64", Kind::U64, false},
     {"ART_GET", 1, "track", "u64", Kind::U64, false},
     {"ART_GET", 2, "px", "u16", Kind::U16, false},
     {"ART_GET", 3, "offset", "u32", Kind::U32, false},
     {"ART_GET", 4, "have", "u32", Kind::U32, false},
+    {"ART_GET", 5, "service", "str", Kind::Str, false},
+    {"ART_GET", 6, "serviceKey", "u64", Kind::U64, false},
     {"ART_GET.reply", 1, "crc", "u32", Kind::U32, false},
     {"ART_GET.reply", 2, "total", "u32", Kind::U32, false},
     {"ART_GET.reply", 3, "w", "u16", Kind::U16, false},
@@ -774,6 +792,7 @@ inline constexpr Tag kTags[] = {
     {"SVC_LOGIN_END", 1, "service", "str", Kind::Str, false},
     {"SVC_LOGIN_END", 2, "seq", "u32", Kind::U32, false},
     {"SVC_LOGIN_END", 3, "result", "SVC_LOGIN_RESULT", Kind::Enum, false},
+    {"SVC_LOGIN_END", 4, "reason", "str", Kind::Str, false},
     {"SVC_PKCE", 1, "service", "str", Kind::Str, false},
     {"SVC_PKCE", 2, "authorizeUrl", "str", Kind::Str, false},
     {"SVC_PKCE", 3, "host", "str", Kind::Str, false},
@@ -820,6 +839,7 @@ inline constexpr Tag kTags[] = {
     {"QP_GET", 1, "offset", "u32", Kind::U32, false},
     {"QP_GET", 2, "count", "u32", Kind::U32, false},
     {"QP_GET", 3, "rev", "u32", Kind::U32, false},
+    {"QP_GET", 4, "full", "bool", Kind::Bool, false},
     {"QP_GET.reply", 1, "rev", "u32", Kind::U32, false},
     {"QP_GET.reply", 2, "snapRev", "u32", Kind::U32, false},
     {"QP_GET.reply", 3, "offset", "u32", Kind::U32, false},
@@ -845,6 +865,8 @@ inline constexpr Tag kTags[] = {
     {"PL_EDIT", 10, "step", "i32", Kind::I32, false},
     {"PL_EDIT", 11, "bindToken", "bytes", Kind::Bytes, false},
     {"PL_EDIT", 12, "bootId", "u64", Kind::U64, false},
+    {"PL_EDIT", 14, "to", "u32", Kind::U32, false},
+    {"PL_EDIT", 15, "name", "str", Kind::Str, false},
     {"PL_EDIT.reply", 1, "added", "u32", Kind::U32, false},
     {"PL_EDIT.reply", 2, "name", "str", Kind::Str, false},
     {"PL_EDIT.reply", 3, "source", "str", Kind::Str, false},
@@ -855,6 +877,7 @@ inline constexpr Tag kTags[] = {
     {"TRACK_INFO.reply", 1, "line", "str", Kind::Str, true},
     {"TRACK_INFO.reply", 2, "pathRow", "u32", Kind::U32, false},
     {"TRACK_INFO.reply", 3, "snapRev", "u32", Kind::U32, false},
+    {"TRACK_INFO.reply", 4, "genreRow", "u32", Kind::U32, false},
     {"WEB_PAIR_BEGIN", 1, "commit", "bytes", Kind::Bytes, false},
     {"WEB_PAIR_BEGIN.reply", 1, "key", "bytes", Kind::Bytes, false},
     {"WEB_PAIR_BEGIN.reply", 2, "nonce", "bytes", Kind::Bytes, false},
@@ -958,6 +981,15 @@ inline constexpr Tag kTags[] = {
     {"CARD_PLAN.reply", 3, "shortfall", "u64", Kind::U64, false},
     {"CARD_PLAN.reply", 4, "artShortfall", "u64", Kind::U64, false},
     {"CARD_PLAN.reply", 5, "dataShortfall", "u64", Kind::U64, false},
+    {"LIB_INDEX", 1, "view", "VIEW", Kind::Enum, false},
+    {"LIB_INDEX", 2, "parent", "str", Kind::Str, false},
+    {"LIB_INDEX", 3, "key", "str", Kind::Str, false},
+    {"LIB_INDEX", 4, "libRev", "u32", Kind::U32, false},
+    {"LIB_INDEX", 5, "snapRev", "u32", Kind::U32, false},
+    {"LIB_INDEX.reply", 1, "offset", "u32", Kind::U32, false},
+    {"LIB_INDEX.reply", 2, "total", "u32", Kind::U32, false},
+    {"LIB_INDEX.reply", 3, "libRev", "u32", Kind::U32, false},
+    {"LIB_INDEX.reply", 4, "snapRev", "u32", Kind::U32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -971,6 +1003,8 @@ inline constexpr Tag kTags[] = {
     {"Row", 8, "step", "i32", Kind::I32, false},
     {"Row", 9, "word", "str", Kind::Str, true},
     {"Row", 10, "flag", "ROW_FLAG", Kind::Enum, true},
+    {"Row", 11, "sub", "str", Kind::Str, false},
+    {"Row", 12, "page", "str", Kind::Str, false},
     {"EqName", 1, "key", "str", Kind::Str, false},
     {"EqName", 2, "name", "str", Kind::Str, false},
     {"EqName", 3, "preset", "bool", Kind::Bool, false},
@@ -1006,6 +1040,9 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 13, "writable", "bool", Kind::Bool, false},
     {"LibRow", 14, "codec", "u8", Kind::U8, false},
     {"LibRow", 15, "durationMs", "u32", Kind::U32, false},
+    {"LibRow", 16, "year", "u16", Kind::U16, false},
+    {"LibRow", 17, "favorite", "bool", Kind::Bool, false},
+    {"LibRow", 18, "spotMs", "u32", Kind::U32, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
@@ -1099,7 +1136,7 @@ inline constexpr Tag kTags[] = {
     {"TrashRow", 4, "size", "u64", Kind::U64, false},
     {"TrashRow", 5, "files", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 671;
+inline constexpr int kTagCount = 699;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1246,6 +1283,9 @@ inline constexpr int artistSongs = 47;
 inline constexpr int books = 48;
 inline constexpr int web = 49;
 inline constexpr int cardFiles = 50;
+inline constexpr int libPages = 51;
+inline constexpr int nowState = 52;
+inline constexpr int rowPages = 53;
 }
 
 namespace msg {
@@ -1334,6 +1374,7 @@ inline constexpr uint8_t WEB_PLAY = 0x69;
 inline constexpr uint8_t WEB_PLAYED = 0x6a;
 inline constexpr uint8_t WEB_PLAY_END = 0x6b;
 inline constexpr uint8_t CARD_PLAN = 0x6c;
+inline constexpr uint8_t LIB_INDEX = 0x6d;
 }
 
 namespace val {
@@ -1415,6 +1456,9 @@ inline constexpr uint8_t searchAlbums = 9;
 inline constexpr uint8_t searchSongs = 10;
 inline constexpr uint8_t genres = 11;
 inline constexpr uint8_t artistSongs = 12;
+inline constexpr uint8_t genreAlbums = 13;
+inline constexpr uint8_t folderTracks = 14;
+inline constexpr uint8_t books = 15;
 }
 namespace TRANSPORT_CMD {
 inline constexpr uint8_t toggle = 0;
@@ -1490,6 +1534,7 @@ namespace SVC_LOGIN_RESULT {
 inline constexpr uint8_t done = 0;
 inline constexpr uint8_t expired = 1;
 inline constexpr uint8_t cancelled = 2;
+inline constexpr uint8_t failed = 3;
 }
 namespace APP_RESULT {
 inline constexpr uint8_t installed = 0;
@@ -1518,6 +1563,7 @@ inline constexpr uint8_t create = 1;
 inline constexpr uint8_t remove = 2;
 inline constexpr uint8_t move = 3;
 inline constexpr uint8_t drop = 4;
+inline constexpr uint8_t rename = 5;
 }
 namespace STORAGE_KIND {
 inline constexpr uint8_t music = 0;
@@ -1648,6 +1694,11 @@ inline constexpr uint8_t scanFound = 57;
 inline constexpr uint8_t book = 58;
 inline constexpr uint8_t speedPct = 59;
 inline constexpr uint8_t sleepEnd = 60;
+inline constexpr uint8_t scanFailed = 61;
+inline constexpr uint8_t listKey = 62;
+inline constexpr uint8_t genre = 63;
+inline constexpr uint8_t folder = 64;
+inline constexpr uint8_t albumKey = 65;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1793,12 +1844,16 @@ inline constexpr uint8_t next = 1;
 namespace ACTION {
 inline constexpr uint8_t cmd = 1;
 inline constexpr uint8_t track = 2;
+inline constexpr uint8_t service = 3;
+inline constexpr uint8_t serviceKey = 4;
 }
 namespace ART_GET {
 inline constexpr uint8_t track = 1;
 inline constexpr uint8_t px = 2;
 inline constexpr uint8_t offset = 3;
 inline constexpr uint8_t have = 4;
+inline constexpr uint8_t service = 5;
+inline constexpr uint8_t serviceKey = 6;
 }
 namespace ART_GET_reply {
 inline constexpr uint8_t crc = 1;
@@ -2018,6 +2073,7 @@ namespace SVC_LOGIN_END {
 inline constexpr uint8_t service = 1;
 inline constexpr uint8_t seq = 2;
 inline constexpr uint8_t result = 3;
+inline constexpr uint8_t reason = 4;
 }
 namespace SVC_PKCE {
 inline constexpr uint8_t service = 1;
@@ -2100,6 +2156,7 @@ namespace QP_GET {
 inline constexpr uint8_t offset = 1;
 inline constexpr uint8_t count = 2;
 inline constexpr uint8_t rev = 3;
+inline constexpr uint8_t full = 4;
 }
 namespace QP_GET_reply {
 inline constexpr uint8_t rev = 1;
@@ -2133,6 +2190,8 @@ inline constexpr uint8_t row = 9;
 inline constexpr uint8_t step = 10;
 inline constexpr uint8_t bindToken = 11;
 inline constexpr uint8_t bootId = 12;
+inline constexpr uint8_t to = 14;
+inline constexpr uint8_t name = 15;
 }
 namespace PL_EDIT_reply {
 inline constexpr uint8_t added = 1;
@@ -2149,6 +2208,7 @@ namespace TRACK_INFO_reply {
 inline constexpr uint8_t line = 1;
 inline constexpr uint8_t pathRow = 2;
 inline constexpr uint8_t snapRev = 3;
+inline constexpr uint8_t genreRow = 4;
 }
 namespace WEB_PAIR_BEGIN {
 inline constexpr uint8_t commit = 1;
@@ -2329,6 +2389,19 @@ inline constexpr uint8_t shortfall = 3;
 inline constexpr uint8_t artShortfall = 4;
 inline constexpr uint8_t dataShortfall = 5;
 }
+namespace LIB_INDEX {
+inline constexpr uint8_t view = 1;
+inline constexpr uint8_t parent = 2;
+inline constexpr uint8_t key = 3;
+inline constexpr uint8_t libRev = 4;
+inline constexpr uint8_t snapRev = 5;
+}
+namespace LIB_INDEX_reply {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t total = 2;
+inline constexpr uint8_t libRev = 3;
+inline constexpr uint8_t snapRev = 4;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -2345,6 +2418,8 @@ inline constexpr uint8_t max = 7;
 inline constexpr uint8_t step = 8;
 inline constexpr uint8_t word = 9;
 inline constexpr uint8_t flag = 10;
+inline constexpr uint8_t sub = 11;
+inline constexpr uint8_t page = 12;
 }
 namespace EqName {
 inline constexpr uint8_t key = 1;
@@ -2390,6 +2465,9 @@ inline constexpr uint8_t albumArtist = 12;
 inline constexpr uint8_t writable = 13;
 inline constexpr uint8_t codec = 14;
 inline constexpr uint8_t durationMs = 15;
+inline constexpr uint8_t year = 16;
+inline constexpr uint8_t favorite = 17;
+inline constexpr uint8_t spotMs = 18;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;

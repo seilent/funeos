@@ -138,6 +138,9 @@ feature artistSongs 47
 feature books 48
 feature web 49
 feature cardFiles 50
+feature libPages 51
+feature nowState 52
+feature rowPages 53
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -195,6 +198,9 @@ enum VIEW 9 searchAlbums
 enum VIEW 10 searchSongs
 enum VIEW 11 genres
 enum VIEW 12 artistSongs
+enum VIEW 13 genreAlbums
+enum VIEW 14 folderTracks
+enum VIEW 15 books
 enum TRANSPORT_CMD 0 toggle
 enum TRANSPORT_CMD 1 play
 enum TRANSPORT_CMD 2 pause
@@ -244,6 +250,7 @@ enum IMG_ORIGIN 1 phone
 enum SVC_LOGIN_RESULT 0 done
 enum SVC_LOGIN_RESULT 1 expired
 enum SVC_LOGIN_RESULT 2 cancelled
+enum SVC_LOGIN_RESULT 3 failed
 enum APP_RESULT 0 installed
 enum APP_RESULT 1 declined
 enum APP_RESULT 2 refused
@@ -262,6 +269,7 @@ enum PL_OP 1 create
 enum PL_OP 2 remove
 enum PL_OP 3 move
 enum PL_OP 4 drop
+enum PL_OP 5 rename
 enum STORAGE_KIND 0 music
 enum STORAGE_KIND 1 books
 enum STORAGE_KIND 2 playlists
@@ -379,6 +387,11 @@ tag STATE 57 scanFound u32 one
 tag STATE 58 book bool one
 tag STATE 59 speedPct u16 one
 tag STATE 60 sleepEnd bool one
+tag STATE 61 scanFailed bool one
+tag STATE 62 listKey str one
+tag STATE 63 genre str one
+tag STATE 64 folder str one
+tag STATE 65 albumKey str one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -501,11 +514,15 @@ tag LIB_GET.reply 1 next u32 one
 msg ACTION 0x28 app req
 tag ACTION 1 cmd ACTION_CMD one
 tag ACTION 2 track u64 one
+tag ACTION 3 service str one
+tag ACTION 4 serviceKey u64 one
 msg ART_GET 0x29 app req
 tag ART_GET 1 track u64 one
 tag ART_GET 2 px u16 one
 tag ART_GET 3 offset u32 one
 tag ART_GET 4 have u32 one
+tag ART_GET 5 service str one
+tag ART_GET 6 serviceKey u64 one
 tag ART_GET.reply 1 crc u32 one
 tag ART_GET.reply 2 total u32 one
 tag ART_GET.reply 3 w u16 one
@@ -673,6 +690,7 @@ msg SVC_LOGIN_END 0x44 dev push
 tag SVC_LOGIN_END 1 service str one
 tag SVC_LOGIN_END 2 seq u32 one
 tag SVC_LOGIN_END 3 result SVC_LOGIN_RESULT one
+tag SVC_LOGIN_END 4 reason str one
 msg SVC_PKCE 0x45 dev req
 tag SVC_PKCE 1 service str one
 tag SVC_PKCE 2 authorizeUrl str one
@@ -733,6 +751,7 @@ msg QP_GET 0x53 app req
 tag QP_GET 1 offset u32 one
 tag QP_GET 2 count u32 one
 tag QP_GET 3 rev u32 one
+tag QP_GET 4 full bool one
 tag QP_GET.reply 1 rev u32 one
 tag QP_GET.reply 2 snapRev u32 one
 tag QP_GET.reply 3 offset u32 one
@@ -760,6 +779,8 @@ tag PL_EDIT 9 row u32 one
 tag PL_EDIT 10 step i32 one
 tag PL_EDIT 11 bindToken bytes one
 tag PL_EDIT 12 bootId u64 one
+tag PL_EDIT 14 to u32 one
+tag PL_EDIT 15 name str one
 tag PL_EDIT.reply 1 added u32 one
 tag PL_EDIT.reply 2 name str one
 tag PL_EDIT.reply 3 source str one
@@ -771,6 +792,7 @@ tag TRACK_INFO 2 snapRev u32 one
 tag TRACK_INFO.reply 1 line str list
 tag TRACK_INFO.reply 2 pathRow u32 one
 tag TRACK_INFO.reply 3 snapRev u32 one
+tag TRACK_INFO.reply 4 genreRow u32 one
 msg WEB_PAIR_BEGIN 0x57 app req
 tag WEB_PAIR_BEGIN 1 commit bytes one
 tag WEB_PAIR_BEGIN.reply 1 key bytes one
@@ -896,6 +918,16 @@ tag CARD_PLAN.reply 2 free u64 one
 tag CARD_PLAN.reply 3 shortfall u64 one
 tag CARD_PLAN.reply 4 artShortfall u64 one
 tag CARD_PLAN.reply 5 dataShortfall u64 one
+msg LIB_INDEX 0x6d app req
+tag LIB_INDEX 1 view VIEW one
+tag LIB_INDEX 2 parent str one
+tag LIB_INDEX 3 key str one
+tag LIB_INDEX 4 libRev u32 one
+tag LIB_INDEX 5 snapRev u32 one
+tag LIB_INDEX.reply 1 offset u32 one
+tag LIB_INDEX.reply 2 total u32 one
+tag LIB_INDEX.reply 3 libRev u32 one
+tag LIB_INDEX.reply 4 snapRev u32 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -909,6 +941,8 @@ tag Row 7 max i32 one
 tag Row 8 step i32 one
 tag Row 9 word str list
 tag Row 10 flag ROW_FLAG list
+tag Row 11 sub str one
+tag Row 12 page str one
 tag EqName 1 key str one
 tag EqName 2 name str one
 tag EqName 3 preset bool one
@@ -944,6 +978,9 @@ tag LibRow 12 albumArtist str one
 tag LibRow 13 writable bool one
 tag LibRow 14 codec u8 one
 tag LibRow 15 durationMs u32 one
+tag LibRow 16 year u16 one
+tag LibRow 17 favorite bool one
+tag LibRow 18 spotMs u32 one
 tag ImgEntry 1 name str one
 tag ImgEntry 2 mbid str one
 tag ImgEntry 3 origin IMG_ORIGIN list

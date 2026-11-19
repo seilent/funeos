@@ -35,8 +35,11 @@ class Snapshot;
 
 constexpr int kArtMaxWidth = 8192;
 constexpr uint64_t kCardPutMargin = 1 << 20;
-constexpr int kThumbSizes[] = {std_px(tok::tileL),    std_px(tok::qpTile),   std_px(tok::npArt),
-                               std_px(tok::saverArt), std_px(tok::rowThumb), std_px(tok::gridTile)};
+constexpr fx kQpTile = landscape() ? tok::qpTileLand : tok::qpTile;
+constexpr fx kNpArt = landscape() ? tok::npArtLand : tok::npArt;
+constexpr fx kGridTile = landscape() ? tok::gridTileLand : tok::gridTile;
+constexpr int kThumbSizes[] = {std_px(tok::tileL),    std_px(kQpTile),       std_px(kNpArt),
+                               std_px(tok::saverArt), std_px(tok::rowThumb), std_px(kGridTile)};
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
 constexpr int kThumbMax = *std::max_element(std::begin(kThumbSizes), std::end(kThumbSizes));
 constexpr size_t thumb_pixels(int px)

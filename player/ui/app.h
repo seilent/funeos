@@ -3375,6 +3375,9 @@ private:
     bool full_ = true;
     bool page_full_ = true;
     bool background_ = false, mini_ = false, mini_hide_ = false, mini_close_ = false, mini_down_ = false;
+    fx layer_k_ = kOne;
+    uint32_t pad_seek_track_ = kNone;
+    int64_t pad_seek_pos_ = 0;
     Press mini_press_;
     PressGlow mini_glow_;
     int keep_pick_ = 0;
@@ -4373,7 +4376,7 @@ private:
     bool peek_fallback_ = false, stamp_off_ = false;
     const char* front_cause_ = nullptr;
     int peek_unknown_ = 0;
-    bool touch_menu_ = false;
+    bool touch_menu_ = false, land_qp_ = false;
     int battery_ = -1;
     std::string status_clock_;
     int64_t status_minute_ = INT64_MIN;

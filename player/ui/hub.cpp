@@ -24,6 +24,8 @@ constexpr uint64_t kLetterKey = 1ull << 63;
 constexpr uint64_t kQueryKey = kLetterKey | (1ull << 62);
 constexpr uint64_t kLabelKey = kQueryKey | 1;
 constexpr uint64_t kFolderKey = kLetterKey | (1ull << 61);
+constexpr GridLay kGrid = grid_lay();
+static_assert(kGridTile == kGrid.tile, "the albums grid thumbnail is the drawn tile");
 constexpr int kBandRank = 1 << 20;
 
 const char* kPivotNames[kPivots] = {"albums", "artists", "playlists", "songs", "genres", "folders"};

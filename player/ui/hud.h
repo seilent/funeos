@@ -484,6 +484,7 @@ private:
 
     Phase phase_ = Hidden;
     fx drawn_e_ = -1, drawn_f_ = -1;
+    fx follow_text_ = kOne, follow_strip_ = kOne;
     int64_t in_at_ = 0;
     fx in_from_ = 0, fade_from_ = 0;
     int64_t hold_at_ = 0;

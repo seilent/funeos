@@ -17,6 +17,8 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
+constexpr ArtistLay kArtist = artist_lay();
+constexpr AlbumLay kAlbum = album_lay();
 
 }
 

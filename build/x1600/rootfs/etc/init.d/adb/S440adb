@@ -81,11 +81,7 @@ on() {
     killall adbd 2> /dev/null
     echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     echo "Starting adb ..."
-    if [ ! -f "$r/sbin/adbserver.sh" ]; then
-        "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 3<&- &
-    else
-        "$r/sbin/adbserver.sh" 440 < /dev/null > /dev/null 2>&1 3<&- &
-    fi
+    "$r/sbin/adbserver.sh" 440 < /dev/null > /dev/null 2>&1 3<&- &
 }
 
 off() {

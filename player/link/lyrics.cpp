@@ -17,17 +17,26 @@ namespace {
 uint8_t err_of(LrcCode c)
 {
     switch (c) {
+    case LrcCode::Ok:
+        return 0;
     case LrcCode::BadValue:
         return proto::err::badValue;
     case LrcCode::NoSpace:
         return proto::err::noSpace;
     case LrcCode::ReadOnly:
+    case LrcCode::WriteError:
         return proto::err::readOnly;
+    case LrcCode::Busy:
+        return proto::err::busy;
     case LrcCode::Synced:
         return proto::err::refused;
-    default:
-        return proto::err::busy;
     }
+    return proto::err::unknown;
+}
+
+const char* text_of(LrcCode c, uint8_t code)
+{
+    return c == LrcCode::WriteError ? kLinkWriteError : link_err_text(code);
 }
 
 }
@@ -159,7 +168,7 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
     if (code && d.code == LrcCode::Busy && card_cause())
         fail_card(*p, q.c, now);
     else if (code)
-        p->s->fail(q.c, code, link_err_text(code), now);
+        p->s->fail(q.c, code, text_of(d.code, code), now);
     else
         p->s->reply(q.c, w, now);
     tick(*p, now);
@@ -350,7 +359,7 @@ void LinkServer::lyr_get_done(LrcDone& d, int64_t now)
         fail_card(*p, q.c, now);
     } else if (!ok) {
         uint8_t code = d.code == LrcCode::Ok ? (uint8_t)proto::err::busy : err_of(d.code);
-        p->s->fail(q.c, code, link_err_text(code), now);
+        p->s->fail(q.c, code, text_of(d.code, code), now);
     } else {
         lyr_reply(*p, q.c, d.lines, d.plain, crc, shift, q.offset, q.has_have, q.have, now);
     }

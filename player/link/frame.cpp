@@ -220,6 +220,8 @@ const char* link_err_text(uint8_t code)
         return "unknown";
     case e::badValue:
         return "bad value";
+    case e::busy:
+        return "busy";
     case e::refused:
         return "refused";
     case e::tooBig:
@@ -238,12 +240,16 @@ const char* link_err_text(uint8_t code)
         return "read only";
     case e::exists:
         return "exists";
+    case e::cancelled:
+        return "cancelled";
+    case e::noCard:
+        return kCardUnavailable;
     case e::badSignature:
         return "signature";
     case e::off:
         return "off";
     default:
-        return "busy";
+        return "error";
     }
 }
 

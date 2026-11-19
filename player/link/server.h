@@ -31,7 +31,6 @@ constexpr const char* kLinkLibChanged = "library changed";
 constexpr const char* kLinkNewerPlay = "a newer play";
 constexpr const char* kLinkQueueCleared = "queue cleared";
 constexpr const char* kLinkQueueJump = "a queue jump";
-inline constexpr char kCardUnavailable[] = "card not available";
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr int64_t kLinkSvcMarginMs = 2000;
 constexpr uint32_t kLinkAppHoldRoom = (uint32_t)(kLinkReadBytes + 2 * proto::updChunk);
@@ -343,7 +342,7 @@ private:
         std::vector<LinkPivot> schema, legacy;
         std::string schema_sig, legacy_sig, live, text;
         uint32_t schema_rev = 0, legacy_rev = 0, live_rev = 0, settings_rev = 0, gen = 0, prefs = 0, defs = 0;
-        bool legacy_on = false, made = false;
+        bool legacy_on = false, made = false, led = false;
     };
 
     void open_peer(int fd, const std::string& device, const std::string& ip, bool refused, int64_t now);
@@ -513,10 +512,16 @@ private:
     bool old_peer(bool web) const;
     bool web_peer() const;
     static bool comp(const Peer& p) { return p.cls != LinkClass::web; }
-    RowBuild& rows(const Peer& p) { return rows_[p.cls == LinkClass::web]; }
+    RowBuild& rows(const Peer& p) { return rows_[p.cls == LinkClass::web ? 1 : rich(p) ? 2 : 0]; }
+    bool rich(const Peer& p) const
+    {
+        return p.cls != LinkClass::web && live_rows(p) && feature(proto::feature::rowPages) &&
+               p.s->app_bit(proto::feature::rowPages);
+    }
+    bool rich_peer() const;
     int eq_out(const Peer& p, const LinkBody& b) const;
     int eq_slots(const Peer& p) const;
-    void refresh(int64_t now, bool settings_due, bool schema_due, bool web = false);
+    void refresh(int64_t now, bool settings_due, bool schema_due, bool web = false, bool rich = false);
     void settings(Peer& p, int64_t now);
     void settings_command(Peer& p, LinkCommand& c, int64_t now);
     void push_schema(Peer& p, const std::vector<LinkPivot>& pivots, uint32_t rev, int64_t now);
@@ -656,7 +661,7 @@ private:
     PollSig once_;
     bool polling_ = false, late_ = false;
     int64_t next_at_ = -1, card_at_ = -1, woke_at_ = -1;
-    RowBuild rows_[2];
+    RowBuild rows_[3];
     std::string eq_sig_[4];
     size_t eq_names_[4] = {0, 0, 0, 0};
     LinkEq eq_[4];

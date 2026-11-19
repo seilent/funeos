@@ -57,16 +57,6 @@ int led_pick_at(LedSlot s, int8_t pick)
     return pick >= 0 && pick < (int)board::kLedPicks.size() ? pick : board::kLedDefaults[(size_t)s];
 }
 
-const char* led_pick_key(LedSlot s, int8_t pick)
-{
-    if constexpr (!board::kLedPicks.empty()) {
-        int i = led_pick_at(s, pick);
-        if (i >= 0)
-            return board::kLedPicks[(size_t)i].key;
-    }
-    return "byRate";
-}
-
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
     for (BtCodec c : codec_steps(r))
@@ -87,6 +77,16 @@ bool address(const std::string& v)
     return true;
 }
 
+}
+
+const char* led_pick_key(LedSlot s, int8_t pick)
+{
+    if constexpr (!board::kLedPicks.empty()) {
+        int i = led_pick_at(s, pick);
+        if (i >= 0)
+            return board::kLedPicks[(size_t)i].key;
+    }
+    return "byRate";
 }
 
 int balance_limit() { return (int)(tok::settings_balanceMax / tok::settings_balanceStep); }

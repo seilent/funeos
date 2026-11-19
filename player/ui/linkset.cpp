@@ -43,7 +43,7 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.values.erase(d.values.begin());
             d.words.erase(d.words.begin());
         }
-        out.push_back({(int)s.pivot, std::move(d), s.title, s.value});
+        out.push_back({(int)s.pivot, std::move(d), s.title, s.value, s.key});
         if (s.key == K::Accent)
             out.push_back({(int)s.pivot, row_desc(K::AccentOff, info.bt_role), "accent off", p.accent_off ? "on" : "off"});
         if (s.key == K::UsbMode && board::kUacFeedback && board::kUsbCleared) {
@@ -265,6 +265,12 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
             ok = v == "off" || v == "on" || v == "charge";
         } else if (ok && k == "saverSeconds") {
             ok = whole(trim(std::string_view(line).substr(eq + 1)));
+        } else if (ok) {
+            std::string v = trim(std::string_view(line).substr(eq + 1));
+            int8_t pick = 0;
+            for (int i = 0; i < kLedSlots; i++)
+                if (k == led_slot_key((LedSlot)i))
+                    ok = led_pick_of((LedSlot)i, v, pick);
         }
         if (ok && k == "saverSeconds")
             seconds = trim(std::string_view(line).substr(eq + 1));
@@ -325,12 +331,16 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
 }
 
 uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                      int64_t now, bool web)
+                      int64_t now, bool web, bool rich)
 {
     link_cancel(now);
     std::vector<std::string> extra;
     if (!web)
         extra = {"saverMode", "saverSeconds"};
+    link_gen(now);
+    if (rich && link_led_rows())
+        for (int i = 0; i < kLedSlots; i++)
+            extra.push_back(led_slot_key((LedSlot)i));
     uint8_t r = merge_prefs(text, extra, kept, refused, now, true, false, web);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
@@ -643,18 +653,20 @@ void App::link_closed()
     m.builds = builds;
 }
 
-const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web) const
+const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich) const
 {
     uint32_t gen = link_gen(now);
     LinkMemo& m = link_memo_;
-    LinkSchema& out = m.schema[web][legacy];
-    if (m.schema_gen[web][legacy] == gen)
+    int k = web ? 1 : rich ? 2 : 0;
+    LinkSchema& out = m.schema[k][legacy];
+    if (m.schema_gen[k][legacy] == gen)
         return out;
-    m.schema_gen[web][legacy] = gen;
-    bool defs = legacy || m.schema_defs[web][legacy] != m.defs;
-    m.schema_defs[web][legacy] = m.defs;
+    m.schema_gen[k][legacy] = gen;
+    bool defs = legacy || m.schema_defs[k][legacy] != m.defs;
+    m.schema_defs[k][legacy] = m.defs;
     out.defs = m.defs;
     out.live.clear();
+    bool led = rich && link_led_rows();
     if (defs) {
         m.builds++;
         out.rows.clear();
@@ -689,6 +701,10 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web) const
                 w.str(r::word, row_upper(x.value));
             for (uint8_t f : x.d.flags)
                 w.u8(r::flag, f);
+            if (const char* sub = rich ? SettingsPage::sub_of(x.key) : nullptr)
+                w.str(r::sub, sub);
+            if (led && x.key == K::Led)
+                w.str(r::page, "led");
             return w;
         };
         if (defs) {
@@ -704,6 +720,24 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web) const
             live[(size_t)x.pivot] += std::string(x.d.id) + "=" + v + "\n";
         }
     }
+    if (defs && led) {
+        out.rows.push_back({"led", {}});
+        for (int i = 0; i < kLedSlots; i++) {
+            LedSlot s = (LedSlot)i;
+            LinkWriter w;
+            w.str(r::key, led_slot_key(s))
+                .str(r::label, row_upper(led_slot_title(s)))
+                .str(r::pivot, "led")
+                .u8(r::kind, kind::choice);
+            std::vector<int8_t> picks = led_picks(s);
+            for (int8_t p : picks)
+                w.str(r::value, led_pick_key(s, p));
+            for (int8_t p : picks)
+                w.str(r::word, row_upper(led_pick_word(s, p)));
+            w.u8(r::flag, flag::boardOnly);
+            out.rows.back().rows.push_back(std::move(w));
+        }
+    }
     for (const std::string& l : live)
         out.live += l;
     if (defs && web) {
@@ -714,7 +748,15 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web) const
     return out;
 }
 
-std::string App::link_settings(int64_t now, bool web) const
+bool App::link_led_rows() const
+{
+    for (const LiveRow& x : link_memo_.rows)
+        if (x.key == K::Led)
+            return true;
+    return false;
+}
+
+std::string App::link_settings(int64_t now, bool web, bool rich) const
 {
     std::vector<std::string> keys;
     if (!web)
@@ -723,6 +765,9 @@ std::string App::link_settings(int64_t now, bool web) const
     for (const LiveRow& x : link_memo_.rows)
         if (x.d.ini && (!web || x.d.web))
             keys.push_back(x.d.id);
+    if (rich && link_led_rows())
+        for (int i = 0; i < kLedSlots; i++)
+            keys.push_back(led_slot_key((LedSlot)i));
     Prefs shown = prefs();
     if (usb_dac_on())
         shown.usb_mode = UsbMode::Audio;

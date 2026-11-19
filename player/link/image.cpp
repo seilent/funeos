@@ -14,6 +14,8 @@ namespace {
 uint8_t err_of(PushCode c)
 {
     switch (c) {
+    case PushCode::Ok:
+        return 0;
     case PushCode::Crc:
         return proto::err::crc;
     case PushCode::TooBig:
@@ -22,13 +24,16 @@ uint8_t err_of(PushCode c)
         return proto::err::badValue;
     case PushCode::NoSpace:
         return proto::err::noSpace;
+    case PushCode::Busy:
+        return proto::err::busy;
+    case PushCode::WriteError:
+        return proto::err::readOnly;
     case PushCode::Refused:
         return proto::err::refused;
     case PushCode::NotFound:
         return proto::err::notFound;
-    default:
-        return proto::err::busy;
     }
+    return proto::err::unknown;
 }
 
 uint8_t origin_bit(const LinkBody& b)
@@ -217,8 +222,9 @@ void LinkServer::image_done(PushDone& d, int64_t now)
     }
     if (d.code != PushCode::Ok) {
         uint8_t code = err_of(d.code);
-        log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, link_err_text(code));
-        p->s->fail(q.c, code, link_err_text(code), now);
+        const char* text = d.code == PushCode::WriteError ? kLinkWriteError : link_err_text(code);
+        log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, text);
+        p->s->fail(q.c, code, text, now);
         tick(*p, now);
         return;
     }

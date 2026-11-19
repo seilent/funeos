@@ -24,6 +24,7 @@ struct LiveRow {
     int pivot;
     RowDesc d;
     std::string title, value;
+    SettingsPage::Key key = SettingsPage::Key::None;
 };
 
 RowDesc row_desc(SettingsPage::Key k, BtRole role);

@@ -120,7 +120,7 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
     hello_.lib_rev = lib_rev();
     hello_.snap_rev = snap_rev_;
     refresh(now, false, false, p->cls == LinkClass::web);
-    hello_.settings_rev = rows(*p).settings_rev;
+    hello_.settings_rev = rows_[p->cls == LinkClass::web].settings_rev;
     if (feature(proto::feature::eq)) {
         hello_.band_types = app_.link_band_types();
         if (feature(proto::feature::eqSlots))
@@ -663,6 +663,14 @@ bool LinkServer::old_peer(bool web) const
 {
     for (const auto& p : peers_)
         if ((p->cls == LinkClass::web) == web && p->hello && !p->refused && p->s->open() && !live_rows(*p))
+            return true;
+    return false;
+}
+
+bool LinkServer::rich_peer() const
+{
+    for (const auto& p : peers_)
+        if (p->hello && !p->refused && p->s->open() && rich(*p))
             return true;
     return false;
 }
@@ -1229,24 +1237,29 @@ void LinkServer::phone_poll(int64_t now)
         next_at_ = t;
 }
 
-void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool web)
+void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool web, bool rich)
 {
     if (feature(proto::feature::settings)) {
         uint32_t pr = app_.link_prefs_rev();
         int64_t minute = app_.link_wall() / 60;
         bool stale = schema_at_ < 0 || now - schema_at_ >= 1000 || minute != schema_min_, any = false;
         web |= web_peer();
-        for (int k = 0; k <= (int)web; k++) {
+        rich |= rich_peer();
+        for (int k = 0; k < 3; k++) {
+            if ((k == 1 && !web) || (k == 2 && !rich))
+                continue;
             RowBuild& r = rows_[k];
             bool changed = !r.made || pr != r.prefs;
             r.made = true;
             r.prefs = pr;
-            bool old = old_peer(k == 1);
+            bool old = k != 2 && old_peer(k == 1);
             bool due = changed || schema_due || stale || (old && !r.legacy_on);
             any |= due;
             uint32_t gen = due || settings_due ? app_.link_gen(now) : r.gen;
-            if (changed || settings_due) {
-                std::string text = app_.link_settings(now, k == 1);
+            bool led = k == 2 && app_.link_led_rows();
+            if (changed || settings_due || led != r.led) {
+                r.led = led;
+                std::string text = app_.link_settings(now, k == 1, k == 2);
                 if (settings_due || text != r.text || r.settings_rev == 0) {
                     r.text = text;
                     r.settings_rev++;
@@ -1255,7 +1268,7 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
             if (due && (gen != r.gen || old != r.legacy_on)) {
                 r.gen = gen;
                 r.legacy_on = old;
-                const LinkSchema& sc = app_.link_schema(now, old, k == 1);
+                const LinkSchema& sc = app_.link_schema(now, old, k == 1, k == 2);
                 if (sc.defs != r.defs || r.schema_rev == 0) {
                     r.defs = sc.defs;
                     std::string sig = pivot_sig(sc.rows);
@@ -1263,6 +1276,12 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
                         r.schema_sig = std::move(sig);
                         r.schema = sc.rows;
                         r.schema_rev++;
+                        size_t bytes = 0;
+                        for (const LinkPivot& pv : r.schema)
+                            for (const LinkWriter& w : pv.rows)
+                                bytes += w.size();
+                        log_info("funeos: companion settings set %d rev %u, schema %zu bytes, text %zu bytes\n", k,
+                                 r.schema_rev, bytes, r.text.size());
                     }
                 }
                 std::string legacy = old ? pivot_sig(sc.legacy) : std::string();
@@ -1534,7 +1553,7 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     uint8_t code = proto::err::refused;
     bool web = p.cls == LinkClass::web;
     if (!p.refused && c.type == m::SET)
-        code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web)
+        code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web, rich(p))
                                   : (uint8_t)proto::err::badValue;
     else if (!p.refused && c.type == m::DRAFT)
         code = sleep_end && !books_bit(p) ? (uint8_t)proto::err::refused : app_.link_draft(c.body, pending, now, web);
@@ -2820,7 +2839,7 @@ uint64_t link_features(bool art)
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
                  1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay |
                  1ull << f::outputKinds | 1ull << f::libSections | 1ull << f::playlistEdit | 1ull << f::trackInfo |
-                 1ull << f::artistSongs | 1ull << f::libPages | 1ull << f::nowState;
+                 1ull << f::artistSongs | 1ull << f::libPages | 1ull << f::nowState | 1ull << f::rowPages;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (art)

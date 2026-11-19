@@ -101,6 +101,10 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
         reply.services = svc_->services();
     bind_issue(reply, app_features);
     card_hello(reply, app_features);
+    if (ticking_ && feature(proto::feature::settings) && rich(*ticking_)) {
+        refresh(clock_().mono, false, false, false, true);
+        reply.settings_rev = rows_[2].settings_rev;
+    }
 }
 
 void LinkServer::set_scrob(LinkScrob* s)

@@ -153,6 +153,7 @@ const char* led_word(LedLevel l);
 const char* led_slot_key(LedSlot s);
 const char* led_slot_title(LedSlot s);
 bool led_pick_of(LedSlot s, const std::string& word, int8_t& out);
+const char* led_pick_key(LedSlot s, int8_t pick);
 const char* led_pick_word(LedSlot s, int8_t pick);
 std::vector<int8_t> led_picks(LedSlot s);
 const char* saver_mode_word(SaverMode m);

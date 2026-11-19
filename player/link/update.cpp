@@ -20,22 +20,27 @@ bool hex32(const std::string& s)
 uint8_t err_of(UpdCode c)
 {
     switch (c) {
+    case UpdCode::Ok:
+        return 0;
     case UpdCode::BadValue:
     case UpdCode::Other:
     case UpdCode::Kept:
+    case UpdCode::Offset:
         return proto::err::badValue;
     case UpdCode::NoSpace:
         return proto::err::noSpace;
     case UpdCode::ReadOnly:
+    case UpdCode::WriteError:
         return proto::err::readOnly;
+    case UpdCode::Busy:
+        return proto::err::busy;
     case UpdCode::Md5:
         return proto::err::crc;
     case UpdCode::Signature:
     case UpdCode::Older:
         return proto::err::badSignature;
-    default:
-        return proto::err::busy;
     }
+    return proto::err::unknown;
 }
 
 uint8_t abort_of(UpdCode c)
@@ -78,6 +83,8 @@ std::string text_of(UpdCode c, uint8_t code)
         return "signature";
     if (c == UpdCode::Older)
         return "older";
+    if (c == UpdCode::WriteError)
+        return kLinkWriteError;
     return link_err_text(code);
 }
 

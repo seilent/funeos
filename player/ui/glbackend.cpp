@@ -88,6 +88,15 @@ SpanRows span_rows(const GpuWrite& w, int tex_h, GpuSlotSize slot, int64_t budge
     return s;
 }
 
+MipView painted_view(Layer& l, Rect at)
+{
+    MipView v = mip_view(l.surface(), l.mask.data(), l.surface().rect(), tok::color_bg);
+    v.ox = at.x0;
+    v.oy = at.y0;
+    v.r = v.src = Rect{at.x0, at.y0, at.x0 + v.r.x1, at.y0 + v.r.y1};
+    return v;
+}
+
 Rect span_place(const GpuSpan& t, Rect r)
 {
     return r.empty() ? Rect{}
@@ -983,7 +992,7 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     if (key >= (int)paint_.size() || !paint_[(size_t)key].known)
         return false;
     const PaintRec& r = paint_[(size_t)key];
-    Rect v = r.e.r.intersect(kScreen);
+    Rect v = r.e.r;
     s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)v.x0 - 1, (double)v.y0 - 1, 1,
               GlFmt::Premul};
     uint32_t id = gpu_painted_id(key, r.e.gen);
@@ -1238,7 +1247,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     painted_ += bytes;
     if (a == Painted::Gone)
         return;
-    MipView v = mip_view(sc.surface(), sc.mask.data(), e.r.x0, e.r.y0, tok::color_bg);
+    MipView v = painted_view(sc, e.r);
     GlPanTex t = gl_pan_geom(v);
     GpuWrite wr;
     if (!write(key, id, a == Painted::Owed ? e.version ^ 0x80000000u : e.version, false, wr))
@@ -1313,7 +1322,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             r.have = true;
             r.dirty = false;
             r.acc = {};
-            r.v = mip_view(r.px.surface(), r.px.mask.data(), e.r.x0, e.r.y0, tok::color_bg);
+            r.v = painted_view(r.px, e.r);
             r.t = gl_pan_geom(r.v);
         }
     }

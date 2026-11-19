@@ -210,9 +210,8 @@ ui/eqpane.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256);|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256, z);|1
 ui/glbackend.cpp|c.ground(sc.surface().rect(), tok::color_bg);|1
-ui/glbackend.cpp|MipView v = mip_view(sc.surface(), sc.mask.data(), e.r.x0, e.r.y0, tok::color_bg);|1
+ui/glbackend.cpp|MipView v = mip_view(l.surface(), l.mask.data(), l.surface().rect(), tok::color_bg);|1
 ui/glbackend.cpp|c.ground(lb, tok::color_bg);|1
-ui/glbackend.cpp|r.v = mip_view(r.px.surface(), r.px.mask.data(), e.r.x0, e.r.y0, tok::color_bg);|1
 ui/glbackend.cpp|m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::color_bg);|1
 ui/glbackend.cpp|mip_build(r.s, nullptr, r.s.rect(), tok::color_bg, m.half);|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1

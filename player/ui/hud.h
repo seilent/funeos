@@ -257,15 +257,10 @@ private:
     static std::string number_text(int percent) { return (percent < 10 ? "0" : "") + std::to_string(percent); }
     Act slide(const Event& e, int percent, const Pos& at);
     void tilt_at(fx x, fx y);
-    void tilt_up(int64_t now, bool tap)
-    {
-        if (tilt_ && up_at_ < 0) {
-            up_at_ = now;
-            up_from_ = -1;
-            tilt_tap_ = tap;
-        }
-    }
-    int64_t tilt_hold() const { return ms_of(tilt_tap_ ? tok::motion_volumeTiltTapHold : tok::motion_volumeTiltHold); }
+    void tilt_in(int64_t now, bool snap);
+    void tilt_up(int64_t now, bool tap);
+    void pose_at(fx k, double& rx, double& ry) const;
+    int64_t tilt_hold() const { return tilt_tap_ ? ms_of(tok::motion_volumeTiltTapHold) : 0; }
     void corners(const double* h, int* out) const;
     bool corners_moved() const;
     template <class D> void build_part(int i, Rect r, D draw);
@@ -310,9 +305,9 @@ private:
     Pos at_;
     std::string readout_;
     bool tilt_ = false, tilt_tap_ = false, built_ = false, plate_moved_ = false;
-    double rx_ = 0, ry_ = 0;
-    int64_t up_at_ = -1, up_from_ = -1, tilt_down_ = -1;
-    fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0;
+    double rx_ = 0, ry_ = 0, frx_ = 0, fry_ = 0;
+    int64_t up_at_ = -1, up_from_ = -1, tilt_down_ = -1, in_from_ = -1;
+    fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0, tilt_from_ = 0, tilt_lift_ = kOne;
     PartBuf part_[kParts];
     Press exit_press_;
     int press_ = None;

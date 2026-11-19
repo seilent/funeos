@@ -1025,7 +1025,8 @@ motion.volumeTouchScrim 91 ms
 motion.volumeTouchScrimLead 20 ms
 motion.volumePressOff 100 ms
 motion.seekReadoutIn 214 ms
-motion.volumeTiltHold 200 ms
+motion.volumeTiltIn 100 ms
+motion.volumeTiltInLead 17 ms
 motion.volumeTiltReturn 100 ms
 motion.volumeTiltTapLevel 0.83 ratio
 motion.volumeTiltTapHold 100 ms

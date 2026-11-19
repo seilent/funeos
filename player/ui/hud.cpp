@@ -485,9 +485,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         x0_ = e.x;
         y0_ = ly_ = e.y;
         if (press_ != None) {
-            tilt_ = true;
-            up_at_ = -1;
-            tilt_down_ = now;
+            tilt_in(now, true);
             tilt_at(e.x, e.y);
         }
         return Act::Draw;
@@ -528,15 +526,12 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         Act a = slide(e, percent, at);
         if (seeking_ && !slid && !seek_dir_ && seek_in_ >= 0 && seek_out_ < 0)
             seek_out_ = now;
-        if (drag_ != Drag::Tap && (!tilt_ || up_at_ >= 0)) {
-            tilt_ = true;
-            up_at_ = -1;
-            tilt_down_ = now;
-        }
-        if (tilt_)
+        if (drag_ != Drag::Tap && (!tilt_ || up_at_ >= 0))
+            tilt_in(now, false);
+        if (tilt_ && up_at_ < 0)
             tilt_at(e.x, e.y);
         bool far = std::max(std::abs(e.x - drawn_tx_), std::abs(e.y - drawn_ty_)) >= fx_int(1);
-        plate_moved_ = tilt_ && far && corners_moved();
+        plate_moved_ = tilt_ && up_at_ < 0 && far && corners_moved();
         bool lit = exit_lit_, pressed = press_ != None && press_up_ < 0;
         exit_lit_ = lit && drag_ == Drag::Tap;
         if (lit && !exit_lit_)
@@ -753,14 +748,59 @@ void VolumeHud::tilt_at(fx x, fx y)
     ty_ = y;
 }
 
+void VolumeHud::tilt_in(int64_t now, bool snap)
+{
+    tilt_from_ = snap ? kOne : tilt_k(now);
+    frx_ = rx_;
+    fry_ = ry_;
+    tilt_ = true;
+    up_at_ = -1;
+    tilt_down_ = now;
+    in_from_ = -1;
+}
+
+void VolumeHud::tilt_up(int64_t now, bool tap)
+{
+    if (!tilt_ || up_at_ >= 0)
+        return;
+    fx k = tilt_k(now);
+    if (tilt_from_ > 0 && tilt_from_ < kOne) {
+        double rx, ry;
+        pose_at(k, rx, ry);
+        rx_ = rx * 65536.0 / k;
+        ry_ = ry * 65536.0 / k;
+    }
+    tilt_from_ = 0;
+    tilt_lift_ = k;
+    up_at_ = now;
+    up_from_ = -1;
+    tilt_tap_ = tap;
+}
+
+void VolumeHud::pose_at(fx k, double& rx, double& ry) const
+{
+    double q = k / 65536.0;
+    if (tilt_from_ <= 0 || tilt_from_ >= kOne) {
+        rx = rx_ * q;
+        ry = ry_ * q;
+        return;
+    }
+    double k0 = tilt_from_ / 65536.0, e = (q - k0) / (1 - k0);
+    rx = frx_ * k0 * (1 - e) + rx_ * e;
+    ry = fry_ * k0 * (1 - e) + ry_ * e;
+}
+
 fx VolumeHud::tilt_k(int64_t now) const
 {
     if (!tilt_)
         return 0;
     if (up_at_ < 0)
-        return kOne;
+        return fx_lerp(tilt_from_, kOne,
+                       curve(Curve::EaseOut, progress(now - (in_from_ >= 0 ? in_from_ : tilt_down_) +
+                                                          ms(tok::motion_volumeTiltInLead),
+                                                      ms(tok::motion_volumeTiltIn))));
     int64_t from = up_from_ >= 0 ? up_from_ : up_at_;
-    fx k = kOne - progress(now - from - tilt_hold(), ms(tok::motion_volumeTiltReturn));
+    fx k = fx_mul(tilt_lift_, kOne - progress(now - from - tilt_hold(), ms(tok::motion_volumeTiltReturn)));
     return tilt_tap_ ? fx_mul(k, tok::motion_volumeTiltTapLevel) : k;
 }
 
@@ -768,13 +808,13 @@ void VolumeHud::tilt_frame(int64_t now)
 {
     if (tilt_ && up_at_ >= 0 && up_from_ < 0)
         up_from_ = std::max(up_at_, now - tilt_hold());
+    if (tilt_ && up_at_ < 0 && in_from_ < 0)
+        in_from_ = now;
 }
 
 void VolumeHud::tilt(int64_t now, double& rx, double& ry, double& depth) const
 {
-    double q = tilt_k(now) / 65536.0;
-    rx = rx_ * q;
-    ry = ry_ * q;
+    pose_at(tilt_k(now), rx, ry);
     depth = 0;
 }
 
@@ -787,7 +827,9 @@ double VolumeHud::eye_px()
 void VolumeHud::plate(fx k, double* h) const
 {
     Scope scope(Fit::Kept, "vol");
-    tilt_matrix({rx_, ry_, 0}, k / 65536.0, kPortraitW / 2.0, kPortraitH / 2.0, eye_px(), h);
+    double rx, ry;
+    pose_at(k, rx, ry);
+    tilt_matrix({rx, ry, 0}, 1, kPortraitW / 2.0, kPortraitH / 2.0, eye_px(), h);
 }
 
 Rect VolumeHud::box(int i) const
@@ -869,6 +911,7 @@ void VolumeHud::shot_tilt(double rx, double ry)
 {
     tilt_ = true;
     up_at_ = -1;
+    tilt_from_ = kOne;
     rx_ = rx;
     ry_ = ry;
 }
@@ -926,7 +969,8 @@ bool VolumeHud::moving(int64_t now) const
                   (seek_end_ >= 0 && now >= seek_end_ + ms(tok::seekReadoutHold))));
     return now < end_at() || legs || !std::equal(key, key + kLookKey, drawn_look_) || !exit_press_.g.done(now) ||
            (cross_at_ >= 0 && now < cross_at_ + cross_ms()) || tilt_k(now) != drawn_k_ ||
-           (tilt_ && up_at_ >= 0 && now >= up_at_ + tilt_hold() && drawn_k_ != 0);
+           (tilt_ && up_at_ >= 0 && now >= up_at_ + tilt_hold() && drawn_k_ != 0) ||
+           (tilt_ && up_at_ < 0 && drawn_k_ != kOne);
 }
 
 fx VolumeHud::press_k(int64_t now) const

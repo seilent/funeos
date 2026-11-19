@@ -210,6 +210,8 @@ trait kDeviceName "fune v1"
 trait kUsbMaker "fune"
 trait kSwapKeys 0
 trait kFourthKey 0
+trait kAdbToggle 1
+trait kAdbScript "/etc/init.d/adb/S440adb"
 macro FD_DRM -
 macro FD_GL -
 macro FD_NET 1

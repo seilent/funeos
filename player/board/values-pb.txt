@@ -1,9 +1,9 @@
 board pb
 trait kName "pb"
 trait kSvcBoard 0
-trait kScreenW 540
+trait kScreenW 960
 trait kScreenH 720
-trait kBackdropW 540
+trait kBackdropW 960
 trait kBackdropH 720
 trait kFbBpp 32
 trait kFbRed 16
@@ -92,7 +92,7 @@ trait kMoveMaskResident 1
 trait kPressArriveHome 0
 trait kTilePrewarm 0
 trait kHasNav 1
-trait kHasSize 1
+trait kHasSize 0
 trait kKeptSheet 1
 trait kBootLogo 0
 trait kHasWifi 0
@@ -210,6 +210,8 @@ trait kSetupDisk ""
 trait kGlId 1030
 trait kSwapKeys 0
 trait kFourthKey 0
+trait kAdbToggle 0
+trait kAdbScript ""
 macro FD_DRM 1
 macro FD_GL -
 macro FD_NET 0
@@ -219,7 +221,7 @@ macro FD_ROT -
 type Pix 4
 type Presenter fd::HostPresenter
 type Backend fd::CpuBackend
-tok u 2.25
+tok u 2.0
 tok size.largeScale 120
 pred ab 0
 pred cpuboost 0

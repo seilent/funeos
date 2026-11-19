@@ -213,6 +213,8 @@ trait kSetupDisk "/dev/mmcblk2"
 trait kGlId 1030
 trait kSwapKeys 1
 trait kFourthKey 0
+trait kAdbToggle 1
+trait kAdbScript "/etc/init.d/S05adb"
 macro FD_DRM 1
 macro FD_GL 1
 macro FD_NET 1

@@ -169,7 +169,10 @@ int Bt::run(const std::vector<std::string>& args, std::string* out)
     }
     std::vector<std::string> argv = {o_.shell, o_.tool};
     argv.insert(argv.end(), args.begin(), args.end());
-    return spawn_wait(argv, out);
+    int rc = spawn_wait(argv, out);
+    if (rc != 0 && args.size() == 1 && args[0] == "init")
+        printf("funeos: bluetooth helper %s init failed, exit %d\n", o_.tool.c_str(), rc);
+    return rc;
 }
 
 void Bt::deliver(int64_t now)

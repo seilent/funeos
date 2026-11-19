@@ -9775,7 +9775,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Bt> bt;
     BtOptions bo;
     bool bt_hosted = board::kHosted && board::kBtCleared && env("FUNEOS_BT", "1") == "1";
-    if (((board::kBtCleared || board::kCompanionCleared) && sys_on && access(bo.tool.c_str(), F_OK) == 0) || bt_hosted) {
+    if (((board::kBtCleared || board::kCompanionCleared) && sys_on) || bt_hosted) {
         bo.safe = safe;
         bo.con_seq = sig::running_seq();
         bo.companion_only = !board::kBtCleared;
@@ -9828,12 +9828,12 @@ int main(int argc, char** argv)
     no.clock = &net_clock;
     no.netoff = dev_dir + "/netoff";
     no.nice = kScrobNetNice;
-    if (sys_on && access(wo.tool.c_str(), F_OK) == 0)
+    if (sys_on)
         net = std::make_unique<NetService>(no);
     if (net)
         wo.link = [n = net.get()](const std::string& ip, uint32_t gen) { n->set_link(ip, gen); };
 #endif
-    if (board::kHasWifi && sys_on && access(wo.tool.c_str(), F_OK) == 0) {
+    if (board::kHasWifi && sys_on) {
         wifi = std::make_unique<Wifi>(wo);
         rd.wifi = wifi.get();
     }
@@ -9963,10 +9963,8 @@ int main(int argc, char** argv)
     svc_app = &app;
 #endif
     app.set_marks(&marks);
-    if constexpr (board::kRescue) {
-        app.set_rescue(access("/usr/bin/funeos-rescue", X_OK) == 0);
+    if constexpr (board::kRescue)
         app.set_keepk(fw_own_player(exe_path(), safe), [&mk] { return mk.healthy(); });
-    }
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
     if (sys)
@@ -10243,9 +10241,7 @@ int main(int argc, char** argv)
              dirs.root.c_str(), mk.healthy_s());
 
     LateGate late;
-    late.start(dirs.run, board::kLateStage && sys_on &&
-                             access((env("FUNEOS_SYS_ROOT", "") + "/usr/libexec/funeos-late").c_str(), F_OK) == 0,
-               kLateWaitMs);
+    late.start(dirs.run, board::kLateStage && sys_on, kLateWaitMs);
     if (late.fd() >= 0)
         watch(late.fd());
     auto start_audio = [&] {

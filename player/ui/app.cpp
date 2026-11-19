@@ -8400,7 +8400,7 @@ void App::open_power(int64_t now)
         items.erase(items.begin() + 1);
     if (sys_ && sys_->usb_offered())
         items.push_back("usb storage");
-    if (board::kRescue && rescue_ok_ && !(sys_ && (sys_->exported() || sys_->formatting())))
+    if (board::kRescue && !(sys_ && (sys_->exported() || sys_->formatting())))
         items.push_back("recovery");
 #ifdef FD_BOARD_A105
     if (boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())))
@@ -13219,7 +13219,7 @@ void App::begin_rows(const RowItem& focus, int64_t now)
 
 bool App::update_start()
 {
-    bool list = !fw_recovery_ && board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue && rescue_ok_;
+    bool list = !fw_recovery_ && board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue;
     fw_recovery_ = false;
     return sys_ && (list ? sys_->fw_list() : sys_->update_check());
 }
@@ -13303,7 +13303,7 @@ void App::fw_ask(const FwImage& m, bool keep, int64_t now)
 void App::fw_go(bool keep, int64_t now)
 {
     std::string line;
-    if (!sys_ || !board::kRescue || !rescue_ok_ || !sys_->fw_hand(fw_pick_, keep, line)) {
+    if (!sys_ || !board::kRescue || !sys_->fw_hand(fw_pick_, keep, line)) {
         fprintf(stderr, "funeos: firmware handoff refused\n");
         upd_hold_ = false;
         toast_.show(now, fw_pick_.title + (keep ? " not kept" : " not installed"), "the file changed since it was picked");

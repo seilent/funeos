@@ -379,6 +379,11 @@ void Wifi::helper_done(const std::string& out)
     if (v == "up") {
         m_.starting = false;
         if (out.find("up done") == std::string::npos) {
+            std::string why = "helper " + o_.tool + " up failed";
+            if (o_.log)
+                o_.log(why);
+            else
+                printf("funeos: wifi %s\n", why.c_str());
             m_.lost = true;
             m_.scan = WifiScan::Idle;
             return;

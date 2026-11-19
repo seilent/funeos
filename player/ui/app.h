@@ -1694,7 +1694,6 @@ public:
     bool restart_wanted() const { return restart_; }
     bool rescue_wanted() const { return rescue_; }
     const std::string& rescue_line() const { return rescue_line_; }
-    void set_rescue(bool on) { rescue_ok_ = on; }
     void set_keepk(bool own, std::function<bool()> healthy)
     {
         keepk_own_ = own;
@@ -4497,7 +4496,7 @@ private:
     bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
     bool jack_detect_ = board::kJackKind != board::JackKind::None;
     std::string pick_path_;
-    bool restart_ = false, rescue_ = false, rescue_ok_ = false;
+    bool restart_ = false, rescue_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<int32_t(int64_t)> zone_of_;

@@ -635,6 +635,23 @@ builtcases() {
         sudo -n rm -rf "${c:?}"
     fi
 
+    if [[ $x == "$kernel/xImage" ]]; then
+        for m in DEVTMPFS DEVTMPFS_MOUNT; do
+            c=$k/$b-${m,,}
+            place "$b" "$c" || missing "$c not placed"
+            mkdir -p "$c/k" "$c/w/out" && grep -qx "CONFIG_$m=y" "$kernel/config" &&
+                grep -vx "CONFIG_$m=y" "$kernel/config" > "$c/k/config" && cp "$work/out/$b.upt" "$c/w/out/$b.upt" ||
+                missing "$c kernel not made"
+            for f in "$kernel"/*; do
+                [[ ${f##*/} == config ]] || ln -s "$f" "$c/k/" || missing "$c kernel not made"
+            done
+            run "$b kernel config without CONFIG_$m=y" \
+                "fw-$b: /dev as the kernel's devtmpfs needs CONFIG_$m=y, $c/k/config does not have it" \
+                FUNEOS_V1_KERNEL="$c/k" FUNEOS_R1_KERNEL="$c/k" "${nargs[@]}" verify
+            sudo -n rm -rf "${c:?}"
+        done
+    fi
+
     for m in "version v0.0.0-neg" "cardfw no"; do
         c=$k/$b-id-${m%% *}
         place "$b" "$c" || missing "$c not placed"

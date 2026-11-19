@@ -1,5 +1,5 @@
 hook_kernel() {
-    local want have s n g set module file src from sets
+    local want have s n g set module file src from sets opt
     case $1 in
         ximage)
             echo "$kernel/xImage"
@@ -71,6 +71,10 @@ hook_kernel() {
             echo "$kernel ($(md5sum < "$2" | cut -c1-8))"
             ;;
         verify)
+            for opt in DEVTMPFS DEVTMPFS_MOUNT; do
+                grep -qsx "CONFIG_$opt=y" "$kernel/config" ||
+                    die "/dev as the kernel's devtmpfs needs CONFIG_$opt=y, $kernel/config does not have it"
+            done
             echo "fw-v1: kernel $(awk '$1 == "uname" {$1 = ""; print}' "$kernel/report.txt"), tree $(awk '$1 == "tree" {print $2}' "$kernel/report.txt")"
             echo "fw-v1: sets ${ksets:-none}, replaced modules: $(hook_kernel rows | awk -F'\t' '$3 != "-" {printf "%s ", $3}')"
             sudo -n cmp -s "$t/rn/etc/funeos-kernel" "$dir/kgen/etc/funeos-kernel" || die "/etc/funeos-kernel differs from the build"

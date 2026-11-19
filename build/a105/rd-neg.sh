@@ -64,6 +64,10 @@ rm -rf "${kn:?}"
 mkdir -p "$kn"
 sed '/^CONFIG_EXFAT_FS=y$/d' "$k/config" > "$kn/config"
 FUNEOS_A105_KERNEL=$kn run "a kernel config without exfat" "needs CONFIG_EXFAT_FS=y, $kn/config does not have it"
+for m in DEVTMPFS DEVTMPFS_MOUNT; do
+    sed "/^CONFIG_$m=y\$/d" "$k/config" > "$kn/config"
+    FUNEOS_A105_KERNEL=$kn run "a kernel config without CONFIG_$m=y" "needs CONFIG_$m=y, $kn/config does not have it"
+done
 rm -rf "${n:?}" "${kn:?}"
 if "$repo/build/a105/fw.sh" verify > /dev/null 2>&1; then
     echo "PASS untouched: verify ok"

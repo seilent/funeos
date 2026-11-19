@@ -1,5 +1,5 @@
 hook_kernel() {
-    local table=$repo/kernel/boards/r1/modules.tsv load want have f set module vendor file src from g x h size
+    local table=$repo/kernel/boards/r1/modules.tsv load want have f set module vendor file src from g x h size opt
     load=$(conf kernel | awk '{print $2}')
     case $1 in
         ximage)
@@ -113,6 +113,10 @@ hook_kernel() {
             echo "$(hook_kernel ximage) ($(md5sum < "$2" | cut -c1-8)), load and entry 0x$load"
             ;;
         verify)
+            for opt in DEVTMPFS DEVTMPFS_MOUNT; do
+                grep -qsx "CONFIG_$opt=y" "$kernel/config" ||
+                    die "/dev as the kernel's devtmpfs needs CONFIG_$opt=y, $kernel/config does not have it"
+            done
             sudo -n cmp -s "$t/rn/etc/funeos-kernel" "$dir/kgen/etc/funeos-kernel" || die "/etc/funeos-kernel differs from the build"
             echo "fw-r1: sets $ksets, open modules $(ksets_rows "$table" "$ksets" | awk -F'\t' '$2 != "-" {print $2}' | paste -sd ' ')"
             ;;

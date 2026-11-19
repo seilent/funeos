@@ -311,6 +311,48 @@ stockset
 echo 'stock tool, runs /usr/bin/gonetool' | tee "$t/stock/usr/bin/stocktool" > "$t/img/usr/bin/stocktool"
 run "a stock file left in the image that names a deleted path" "usr/bin/gonetool: deleted but named by usr/bin/stocktool"
 stock=
+devroot() {
+    d=$t/dev
+    rm -rf "${d:?}"
+    mkdir -p "$d/etc" "$d/sbin"
+    ln -s ../bin/busybox "$d/sbin/mdev"
+    cp "$repo/build/$1/rootfs/etc/inittab" "$repo/build/$1/rootfs/etc/mdev.conf" "$d/etc/"
+    [[ $1 != x1600 ]] || printf '%s\n' 'proc /proc proc defaults 0 0' 'tmpfs /dev/shm tmpfs mode=0777 0 0' \
+        'devpts /dev/pts devpts defaults,gid=5,mode=620,ptmxmode=0666 0 0' > "$d/etc/fstab"
+}
+
+devcase() {
+    local what=$1 want=$2 out rc=0
+    out=$("$repo/build/lib/devcheck.sh" "$d" 2>&1) || rc=$?
+    if { [[ -z $want ]] && ((rc == 0)); } || { [[ -n $want ]] && ((rc == 1)) && [[ $out == *"$want"* ]]; }; then
+        echo "PASS devcheck $what: $( [[ -z $want ]] && echo "rc 0" || grep -m1 -F -- "$want" <<< "$out")"
+        pass=$((pass + 1))
+    else
+        echo "FAIL devcheck $what: rc $rc, want ${want:-rc 0}"
+        tail -5 <<< "$out"
+        fail=$((fail + 1))
+    fi
+}
+
+devroot x1600
+devcase "the v1 and r1 inittab, fstab and mdev.conf" ""
+devroot a105
+devcase "the a105 inittab and mdev.conf" ""
+devroot x1600
+echo '::sysinit:/bin/mount -t tmpfs tmpfs /dev' >> "$d/etc/inittab"
+devcase "the stock inittab tmpfs over /dev" "::sysinit:/bin/mount -t tmpfs tmpfs /dev: mounts on /dev over the kernel devtmpfs"
+devroot x1600
+echo 'tmpfs /dev tmpfs mode=0755 0 0' >> "$d/etc/fstab"
+devcase "an fstab row on /dev" "tmpfs /dev tmpfs mode=0755 0 0: mounts on /dev over the kernel devtmpfs"
+devroot x1600
+sed -i '/^mmcblk/d' "$d/etc/mdev.conf"
+devcase "the stock mdev.conf" "etc/mdev.conf lets mdev make and remove /dev/mmcblk0p1, which devtmpfs owns"
+devroot a105
+printf -- '-mmcblk.*\t0:0 600 !\nmmcblk[0-9]+(p[0-9]+)?\t0:0 660\n' > "$d/etc/mdev.conf"
+devcase "a keep matching ! rule before a rule that makes the node" "etc/mdev.conf lets mdev make and remove /dev/mmcblk0, which devtmpfs owns"
+devroot a105
+rm "$d/etc/mdev.conf"
+devcase "mdev with no mdev.conf" "sbin/mdev with no etc/mdev.conf, mdev makes and removes every node"
 
 echo "rootsetneg: $pass passed, $fail failed"
 ((fail == 0))

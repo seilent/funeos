@@ -13,10 +13,14 @@ hook_kernel() {
             avb=$("$repo/build/a105/avb/tools.sh")
             ;;
         check)
-            local p want have
+            local p want have opt
             [[ -d $kernel ]] || die "no kernel output $kernel"
             grep -qsx CONFIG_EXFAT_FS=y "$kernel/config" ||
                 die "the card's exfat mount needs CONFIG_EXFAT_FS=y, $kernel/config does not have it"
+            for opt in DEVTMPFS DEVTMPFS_MOUNT; do
+                grep -qsx "CONFIG_$opt=y" "$kernel/config" ||
+                    die "/dev as the kernel's devtmpfs needs CONFIG_$opt=y, $kernel/config does not have it"
+            done
             while read -r p want; do
                 case $p in dir | rev | release) continue ;; esac
                 [[ -f $kernel/$p ]] || die "no $kernel/$p"

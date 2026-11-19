@@ -4279,10 +4279,8 @@ void App::play_tile(int64_t now)
             }, at);
         };
     } else {
-        if (!req) {
-            req = player_->request(qp_play_req(*t, std::move(tracks)));
-            fonts_.set_copy_hold(copy_hold());
-        }
+        if (!req)
+            req = play_build(qp_play_req(*t, std::move(tracks)));
         np_commit_ = [this, req](int64_t at) {
             player_->start_from(np_up_us_, postpone_now());
             local_commit(req, [this](bool ok, int64_t at2) {
@@ -4386,9 +4384,8 @@ void App::play_request()
     if (!std::exchange(play_asked_, false) || !player_)
         return;
     play_ask_.hold_art = np_wait_;
-    uint32_t req = player_->request(std::move(play_ask_));
+    uint32_t req = play_build(std::move(play_ask_));
     play_ask_ = PlayReq{};
-    fonts_.set_copy_hold(copy_hold());
     np_gen_ = req;
     np_commit_ = [this, req, then = std::move(play_ask_then_)](int64_t at) {
         player_->start_from(np_up_us_, postpone_now());
@@ -8058,8 +8055,10 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             return;
         if (&pg == &queue_) {
             uint32_t key = player_->key_at(start);
-            if (player_->card_ready())
+            if (player_->card_ready()) {
+                play_drop(kLinkQueueJump);
                 player_->supersede();
+            }
             int np = stack_last(PageId::Np);
             play_open([this, key](int64_t at) {
                 bool ok = player_->play_entry(key);
@@ -8934,8 +8933,10 @@ void App::sys_event(const SysEvent& e, int64_t now)
     switch (e.type) {
     case SysEvent::Toast:
         if (e.note == SdNote::Formatted) {
-            if (player_)
+            if (player_) {
+                play_drop(kLinkQueueCleared);
                 player_->clear();
+            }
             if (marks_)
                 marks_->clear();
             lyrics_offset_changed();
@@ -19876,8 +19877,10 @@ void App::poll_player(int64_t now)
     if (!player_)
         return;
     if (play_then_ && dac_held())
-        player_->veto(play_gen_);
+        play_veto(play_gen_, LinkResult(proto::err::refused, kLinkUsbDac));
     bool changed = player_->tick(now);
+    if (play_then_)
+        play_end(play_gen_, player_->outcome(play_gen_));
     if (player_->take_refused())
         play_refused(now);
     bool playing = player_->playing();
@@ -20137,7 +20140,7 @@ void App::tick_at(int64_t now)
     if (play_then_ && player_->outcome(play_gen_) != Commit::Wanted) {
         std::function<void(bool, int64_t)> f = std::move(play_then_);
         play_then_ = nullptr;
-        play_done(player_->outcome(play_gen_), f, now);
+        play_done(play_gen_, player_->outcome(play_gen_), f, now);
     }
     cap_jack(now);
     eq_cap();
@@ -20525,9 +20528,11 @@ void App::tick_at(int64_t now)
             f(now);
         } else if (player_ && held_gen_) {
             np_none_ = np_none_ || (np_pend_ && held_gen_ == np_gen_);
-            player_->veto(held_gen_);
+            play_veto(held_gen_, LinkResult(proto::err::refused, kLinkUsbDac));
             poll_player(now);
         } else if (player_) {
+            play_drop(kLinkUsbDac);
+            token_end(held_token_, LinkResult(proto::err::refused, kLinkUsbDac));
             player_->play_entry(kNone);
             poll_player(now);
         }
@@ -33281,8 +33286,12 @@ void App::apply_library(int64_t now)
         if (favs_)
             favs_->attach_card(card_dir_);
         pled_.attach_card(card_dir_);
-        if (player_)
+        if (player_) {
+            uint32_t was = player_->building();
             player_->attach_card(card_dir_, pending_card_.adopted);
+            if (player_->building() != was)
+                play_end(was, LinkResult(proto::err::refused, kLinkLibChanged));
+        }
     }
     if (pending_card_.gen != lib_gen_) {
         delete_owed_.clear();
@@ -34120,12 +34129,33 @@ void App::set_bt_sending(bool sending)
     usb_dac_page_.set_eq_output(eq_output(), now_);
 }
 
-void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen)
+bool App::play_file(const std::string& path)
+{
+    if (!player_)
+        return false;
+    uint32_t was = player_->building();
+    bool ok = player_->play_file(path);
+    if (player_->building() != was)
+        play_end(was, LinkResult(proto::err::refused, kLinkNewerPlay));
+    return ok;
+}
+
+void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen, uint32_t token)
 {
     svc_fetch_ = SvcFetch();
     if (player_ && !player_->card_ready()) {
         toast_.show(now, kCardUnavailable, "");
+        token_end(token, LinkResult(proto::err::busy, kCardUnavailable));
+        if (gen) {
+            np_none_ = np_none_ || (np_pend_ && gen == np_gen_);
+            play_veto(gen, LinkResult(proto::err::busy, kCardUnavailable));
+            poll_player(now);
+        }
         return;
+    }
+    if (held_play_) {
+        play_end(held_gen_, LinkResult(proto::err::refused, kLinkNewerPlay));
+        token_end(held_token_, LinkResult(proto::err::refused, kLinkNewerPlay));
     }
     if (guard_.request(phone_.active, now)) {
         held_play_ = nullptr;
@@ -34135,6 +34165,7 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen)
     bt_post(BtCommand::Player, "", "Pause");
     held_play_ = std::move(f);
     held_gen_ = gen;
+    held_token_ = token;
     guard_at_ = now;
 }
 
@@ -34145,9 +34176,15 @@ void App::local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64
         toast_.show(now, kCardUnavailable, "");
         return;
     }
+    local_commit(play_build(std::move(req)), std::move(then), now, std::move(keep));
+}
+
+uint32_t App::play_build(PlayReq req)
+{
+    play_drop(kLinkNewerPlay);
     uint32_t gen = player_->request(std::move(req));
     fonts_.set_copy_hold(copy_hold());
-    local_commit(gen, std::move(then), now, std::move(keep));
+    return gen;
 }
 
 void App::local_commit(uint32_t gen, std::function<void(bool, int64_t)> then, int64_t now, std::function<bool()> keep)
@@ -34155,13 +34192,13 @@ void App::local_commit(uint32_t gen, std::function<void(bool, int64_t)> then, in
     svc_fetch_ = SvcFetch();
     local_play([this, gen, then = std::move(then), keep = std::move(keep)](int64_t at) {
         if (keep && !keep()) {
-            player_->veto(gen);
+            play_veto(gen, LinkResult(proto::err::refused, kLinkLibChanged));
             poll_player(at);
             return;
         }
         Commit c = player_->commit(gen);
         if (c != Commit::Wanted) {
-            play_done(c, then, at);
+            play_done(gen, c, then, at);
             return;
         }
         play_gen_ = gen;
@@ -34169,8 +34206,42 @@ void App::local_commit(uint32_t gen, std::function<void(bool, int64_t)> then, in
     }, now, gen);
 }
 
-void App::play_done(Commit c, const std::function<void(bool, int64_t)>& then, int64_t now)
+void App::play_end(uint32_t gen, LinkResult r)
 {
+    for (LinkPlay& l : link_plays_)
+        if (gen && l.gen == gen && !l.ended)
+            l = {gen, 0, true, r.code, r.text};
+}
+
+void App::play_end(uint32_t gen, Commit c)
+{
+    if (c == Commit::Done)
+        play_end(gen, LinkResult());
+    else if (c == Commit::None)
+        play_end(gen, LinkResult(proto::err::refused, kLinkNothing));
+    else if (c == Commit::Card)
+        play_end(gen, LinkResult(proto::err::busy, kCardUnavailable));
+}
+
+void App::token_end(uint32_t token, LinkResult r)
+{
+    for (LinkPlay& l : link_plays_)
+        if (token && l.token == token && !l.ended)
+            l = {0, token, true, r.code, r.text};
+}
+
+void App::play_drop(const char* why) { play_end(player_->building(), LinkResult(proto::err::refused, why)); }
+
+void App::play_veto(uint32_t gen, LinkResult r)
+{
+    if (player_->building() == gen)
+        play_end(gen, r);
+    player_->veto(gen);
+}
+
+void App::play_done(uint32_t gen, Commit c, const std::function<void(bool, int64_t)>& then, int64_t now)
+{
+    play_end(gen, c);
     if (c == Commit::Card) {
         toast_.show(now, kCardUnavailable, "");
         poll_player(now);

@@ -454,8 +454,10 @@ public:
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
-                         const std::string& origin = {});
-    LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now);
+                         const std::string& origin = {}, uint32_t* gen = nullptr);
+    bool link_play_done(uint32_t gen, uint32_t token, LinkResult& r);
+    void link_play_drop(uint32_t gen, uint32_t token);
+    LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now, uint32_t* token = nullptr);
     uint8_t link_qp_page(bool svc, LinkQpHead& h);
     void link_qp_item(bool svc, uint32_t i, LinkWriter& w) const;
     LinkResult link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap);
@@ -646,6 +648,7 @@ public:
     bool hold_phone() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
+    bool play_file(const std::string& path);
     int seek_dir() const { return key_seek_.dir; }
     EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
@@ -3154,12 +3157,18 @@ private:
     void card_log_tick(int64_t now);
     int64_t boot_now() const;
     void rebuild_quickplay();
-    void local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen = 0);
+    void local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen = 0, uint32_t token = 0);
     void local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now,
                     std::function<bool()> keep = nullptr);
+    uint32_t play_build(PlayReq req);
     void local_commit(uint32_t gen, std::function<void(bool, int64_t)> then, int64_t now,
                       std::function<bool()> keep = nullptr);
-    void play_done(Commit c, const std::function<void(bool, int64_t)>& then, int64_t now);
+    void play_end(uint32_t gen, LinkResult r);
+    void play_end(uint32_t gen, Commit c);
+    void token_end(uint32_t token, LinkResult r);
+    void play_drop(const char* why);
+    void play_veto(uint32_t gen, LinkResult r);
+    void play_done(uint32_t gen, Commit c, const std::function<void(bool, int64_t)>& then, int64_t now);
     struct Warm {
         WarmText t;
         Need need;
@@ -4497,8 +4506,15 @@ private:
         uint64_t token = 0;
         uint32_t deleted = 0, failed = 0;
     };
+    struct LinkPlay {
+        uint32_t gen = 0, token = 0;
+        bool ended = false;
+        uint8_t code = 0;
+        const char* text = nullptr;
+    };
     std::vector<DelBatch> del_batches_;
     std::vector<LinkDel> link_dels_;
+    std::vector<LinkPlay> link_plays_;
     std::string bind_file_, bind_token_, bind_addr_, token_phone_, bind_name_, bind_out_, bind_device_;
     bool bind_asked_ = false, bind_wait_ = false, bind_ready_ = false;
     uint8_t bind_code_ = 0;
@@ -4713,7 +4729,7 @@ private:
 #ifndef FD_ALSA
     std::function<void()> idle_hook_;
 #endif
-    uint32_t held_gen_ = 0, play_gen_ = 0, qp_req_ = 0, row_req_ = 0;
+    uint32_t held_gen_ = 0, held_token_ = 0, play_token_ = 0, play_gen_ = 0, qp_req_ = 0, row_req_ = 0;
     int qp_req_tile_ = -1, row_req_row_ = -1;
     PageId row_req_page_ = PageId::Hub;
     PlayReq row_play_;

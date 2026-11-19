@@ -212,7 +212,7 @@ bool App::link_delete_done(uint64_t token, uint32_t& deleted, uint32_t& failed)
 }
 
 LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
-                          const std::string& origin)
+                          const std::string& origin, uint32_t* gen)
 {
     now = step_time(now);
     if (!player_)
@@ -224,7 +224,12 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
     idle_from_ = std::max(idle_from_, now);
     play_flush(now);
     std::shared_ptr<const Snapshot> lib = player_->library();
-    local_play({std::move(tracks), start, shuffle, false, origin}, [this](bool ok, int64_t at) {
+    uint32_t g = play_build({std::move(tracks), start, shuffle, false, origin});
+    if (gen) {
+        *gen = g;
+        link_plays_.push_back({g});
+    }
+    local_commit(g, [this](bool ok, int64_t at) {
         if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
@@ -239,7 +244,27 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
     return LinkResult();
 }
 
-LinkResult App::link_play_service(const std::string& service, uint64_t key, int64_t now)
+bool App::link_play_done(uint32_t gen, uint32_t token, LinkResult& r)
+{
+    for (auto it = link_plays_.begin(); it != link_plays_.end(); ++it)
+        if (it->gen == gen && it->token == token) {
+            if (!it->ended)
+                return false;
+            r = LinkResult(it->code, it->text);
+            link_plays_.erase(it);
+            return true;
+        }
+    return false;
+}
+
+void App::link_play_drop(uint32_t gen, uint32_t token)
+{
+    link_plays_.erase(std::remove_if(link_plays_.begin(), link_plays_.end(),
+                                     [gen, token](const LinkPlay& l) { return l.gen == gen && l.token == token; }),
+                      link_plays_.end());
+}
+
+LinkResult App::link_play_service(const std::string& service, uint64_t key, int64_t now, uint32_t* token)
 {
     now = step_time(now);
     if (!player_)
@@ -258,12 +283,25 @@ LinkResult App::link_play_service(const std::string& service, uint64_t key, int6
         return LinkResult(proto::err::notFound);
     idle_from_ = std::max(idle_from_, now);
     play_flush(now);
-    local_play([this, row, origin](int64_t at) {
-        if (!player_->play({row}, 0, false, origin))
+    uint32_t t = 0;
+    if (token) {
+        if (!++play_token_)
+            play_token_++;
+        t = *token = play_token_;
+        link_plays_.push_back({0, t});
+    }
+    local_play([this, row, origin, t](int64_t at) {
+        if (uint32_t g = player_->building())
+            play_veto(g, LinkResult(proto::err::refused, kLinkNewerPlay));
+        bool ok = player_->play({row}, 0, false, origin);
+        if (!ok)
             log_info("funeos: nothing to play\n");
+        token_end(t, ok ? LinkResult()
+                        : player_->card_ready() ? LinkResult(proto::err::refused, kLinkNothing)
+                                                : LinkResult(proto::err::busy, kCardUnavailable));
         poll_player(at);
         queue_.sync(at);
-    }, now);
+    }, now, 0, t);
     np_.invalidate("link_play_service");
     return LinkResult();
 }
@@ -386,6 +424,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
             return LinkResult(proto::err::busy, kCardUnavailable);
         play_flush(now);
         uint32_t key = player_->key_at((uint32_t)slot);
+        play_drop(kLinkQueueJump);
         player_->supersede();
         local_play([this, key, rev = player_->queue_rev()](int64_t at) {
             if (!player_->play_entry(player_->queue_rev() == rev ? key : kNone))
@@ -422,6 +461,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
         break;
     }
     case q::clear:
+        play_drop(kLinkQueueCleared);
         player_->clear();
         break;
     default:

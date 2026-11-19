@@ -23,6 +23,11 @@ constexpr int64_t kLinkCardMs = 60000;
 constexpr uint32_t kLinkLyricsAhead = 16;
 constexpr const char* kLinkReceiver = "bluetooth receiver";
 constexpr const char* kLinkUsbDac = "usb dac";
+constexpr const char* kLinkNothing = "nothing to play";
+constexpr const char* kLinkLibChanged = "library changed";
+constexpr const char* kLinkNewerPlay = "a newer play";
+constexpr const char* kLinkQueueCleared = "queue cleared";
+constexpr const char* kLinkQueueJump = "a queue jump";
 inline constexpr char kCardUnavailable[] = "card not available";
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr int64_t kLinkSvcMarginMs = 2000;
@@ -199,6 +204,7 @@ public:
     bool card_linked() const;
     bool scrob_defer(int64_t now) const;
     size_t sessions() const { return peers_.size(); }
+    size_t play_waits() const { return play_waits_.size(); }
     bool can_ask(uint8_t type) const { return ask_peer(type) != nullptr; }
     bool ask_open() const { return ask_gen_ != 0; }
     bool art_block(uint8_t cmd, const std::string& name, const std::string& mbid, uint32_t crc, int64_t now);
@@ -378,7 +384,9 @@ private:
     LinkResult bind_check(Peer& p, const LinkCommand& c, const char* name, bool& said);
     void bind_ask(Peer& p, LinkCommand& c, int64_t now);
     void bind_poll(int64_t now);
-    LinkResult play(const Peer& p, const LinkCommand& c, int64_t now);
+    LinkResult play(const Peer& p, LinkCommand& c, int64_t now);
+    LinkResult play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r);
+    void play_poll(int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
                    bool edit = false, bool play = false);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
@@ -390,6 +398,10 @@ private:
     struct DelWait {
         uint32_t gen = 0;
         uint64_t token = 0;
+        LinkCommand c;
+    };
+    struct PlayWait {
+        uint32_t gen = 0, build = 0, token = 0;
         LinkCommand c;
     };
     struct PlEditReq {
@@ -533,6 +545,7 @@ private:
     std::vector<uint32_t> svc_touched_;
     DelWait del_;
     bool del_wait_ = false;
+    std::vector<PlayWait> play_waits_;
     PlEditReq pl_;
     bool pl_wait_ = false;
     int64_t sent_scan_ = -1, sent_scan_at_ = -1;

@@ -441,6 +441,7 @@ void LinkServer::poll(int64_t now)
     }
     del_poll(now);
     pl_poll(now);
+    play_poll(now);
     bind_poll(now);
     scrob_poll(now);
     for (auto& p : peers_) {
@@ -457,6 +458,7 @@ void LinkServer::poll(int64_t now)
         }
     }
     pl_poll(now);
+    play_poll(now);
     answers(now);
     pull_poll(now);
     for (auto it = peers_.begin(); it != peers_.end();) {
@@ -1429,6 +1431,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         page_waits_.push_back({p.gen, c, now + kLinkPageWaitMs});
         return true;
     }
+    bool waited = c.deferred;
     bool qp = c.type == m::QP_GET || c.type == m::QP_PIN;
     bool pl = c.type == m::PL_EDIT, info = c.type == m::TRACK_INFO;
     bool drop = pl && c.body.has("op") && c.body.u("op") == proto::val::PL_OP::drop;
@@ -1484,7 +1487,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     if (r.text == kLinkReceiver || r.text == kLinkUsbDac)
         printf("funeos: companion %s refused, %s\n", name, r.text);
     else
-        log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? text : "ok");
+        log_info("funeos: companion %s seq %u, %s\n", name, c.seq,
+                 r.code ? text : c.deferred && !waited ? "pending" : "ok");
     if (replied)
         return true;
     if (!r.code)
@@ -2081,7 +2085,7 @@ void LinkServer::bind_poll(int64_t now)
     p->s->reply(bind_c_, w, now);
 }
 
-LinkResult LinkServer::play(const Peer& p, const LinkCommand& c, int64_t now)
+LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
 {
     if (app_.receiver_hold())
         return LinkResult(proto::err::refused, kLinkReceiver);
@@ -2093,7 +2097,9 @@ LinkResult LinkServer::play(const Peer& p, const LinkCommand& c, int64_t now)
         if (!svc_open(p))
             return LinkResult(proto::err::notFound);
         log_info("funeos: companion PLAY %s history entry\n", c.body.str("service").c_str());
-        return app_.link_play_service(c.body.str("service"), c.body.u("serviceKey"), now);
+        uint32_t token = 0;
+        LinkResult r = app_.link_play_service(c.body.str("service"), c.body.u("serviceKey"), now, &token);
+        return play_hold(p, c, 0, token, r);
     }
     std::vector<uint32_t> tracks;
     std::string origin;
@@ -2111,7 +2117,52 @@ LinkResult LinkServer::play(const Peer& p, const LinkCommand& c, int64_t now)
         log_info("funeos: companion PLAY %zu tracks, start %llu %s\n", tracks.size(), (unsigned long long)start,
                  pr.path.c_str());
     }
-    return app_.link_play(std::move(tracks), (uint32_t)start, !book && c.body.u("shuffle") != 0, now, origin);
+    uint32_t gen = 0;
+    LinkResult r =
+        app_.link_play(std::move(tracks), (uint32_t)start, !book && c.body.u("shuffle") != 0, now, origin, &gen);
+    return play_hold(p, c, gen, 0, r);
+}
+
+LinkResult LinkServer::play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r)
+{
+    if (r.code || app_.link_play_done(build, token, r))
+        return r;
+    play_waits_.push_back({p.gen, build, token, c});
+    play_waits_.back().c.body = LinkBody();
+    c.deferred = true;
+    return LinkResult(kReplied);
+}
+
+void LinkServer::play_poll(int64_t now)
+{
+    for (size_t i = 0; i < play_waits_.size();) {
+        Peer* p = peer(play_waits_[i].gen);
+        bool open = p && p->s->open();
+        LinkResult r;
+        if (open && !app_.link_play_done(play_waits_[i].build, play_waits_[i].token, r)) {
+            i++;
+            continue;
+        }
+        PlayWait w = std::move(play_waits_[i]);
+        play_waits_.erase(play_waits_.begin() + (long)i);
+        if (!open) {
+            app_.link_play_drop(w.build, w.token);
+            log_info("funeos: companion PLAY seq %u, session gone\n", w.c.seq);
+            continue;
+        }
+        const char* text = r.text ? r.text : err_text(r.code);
+        if (r.text == kLinkUsbDac)
+            printf("funeos: companion PLAY refused, %s\n", r.text);
+        else
+            log_info("funeos: companion PLAY seq %u, %s\n", w.c.seq, r.code ? text : "ok");
+        if (!r.code)
+            p->s->reply(w.c, LinkWriter(), now);
+        else if (r.text == kCardUnavailable)
+            fail_card(*p, w.c, now);
+        else
+            p->s->fail(w.c, r.code, text, now);
+        tick(*p, now);
+    }
 }
 
 uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)

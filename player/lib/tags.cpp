@@ -109,6 +109,8 @@ int year_of(const std::string& s)
 
 std::string text8(const char* s, size_t n)
 {
+    if (n == 0)
+        return {};
     size_t len = strnlen(s, n);
     if (utf8_valid(s, len))
         return trim(std::string_view(s, len));

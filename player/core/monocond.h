@@ -1,6 +1,8 @@
 #pragma once
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <pthread.h>
 #include <time.h>
@@ -12,17 +14,17 @@ public:
     MonoCond()
     {
         pthread_condattr_t a;
-        mono_ = pthread_condattr_init(&a) == 0 && pthread_condattr_setclock(&a, CLOCK_MONOTONIC) == 0 &&
-                pthread_cond_init(&c_, &a) == 0;
+        if (pthread_condattr_init(&a) != 0 || pthread_condattr_setclock(&a, CLOCK_MONOTONIC) != 0 ||
+            pthread_cond_init(&c_, &a) != 0) {
+            fprintf(stderr, "funeos: monocond: no CLOCK_MONOTONIC condition\n");
+            abort();
+        }
         pthread_condattr_destroy(&a);
-        if (!mono_)
-            pthread_cond_init(&c_, nullptr);
     }
     ~MonoCond() { pthread_cond_destroy(&c_); }
     MonoCond(const MonoCond&) = delete;
     MonoCond& operator=(const MonoCond&) = delete;
 
-    bool monotonic() const { return mono_; }
     void notify_one() { pthread_cond_signal(&c_); }
     void notify_all() { pthread_cond_broadcast(&c_); }
     void wait(std::unique_lock<std::mutex>& l) { pthread_cond_wait(&c_, l.mutex()->native_handle()); }
@@ -65,7 +67,7 @@ private:
     timespec deadline(int64_t ns) const
     {
         timespec t;
-        clock_gettime(mono_ ? CLOCK_MONOTONIC : CLOCK_REALTIME, &t);
+        clock_gettime(CLOCK_MONOTONIC, &t);
         int64_t at = (int64_t)t.tv_nsec + (ns > 0 ? ns : 0);
         t.tv_sec += (time_t)(at / 1000000000);
         t.tv_nsec = (long)(at % 1000000000);
@@ -73,7 +75,6 @@ private:
     }
 
     pthread_cond_t c_;
-    bool mono_ = false;
 };
 
 }

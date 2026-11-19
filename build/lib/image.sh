@@ -222,7 +222,7 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
-    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb ver
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb ver fl face lic p
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
         "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
@@ -303,6 +303,14 @@ player_files() {
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
     install -m 664 "$bb/LICENSE" "$g/usr/share/doc/funeos/licenses/busybox.txt"
+    fl=$("$repo/build/pkg/fontlic.sh" | tail -n 1) || die "build/pkg/fontlic.sh failed"
+    while read -r face lic; do
+        for p in $(cd "$u/rootfs" && compgen -G "$face" || true); do
+            awk -v p="$p" '$0 == p || index(p, $0 "/") == 1 {f = 1} END {exit !f}' "$repo/$(conf delete)" && continue
+            [[ -f $fl/licenses/${lic##*/} ]] || die "stock $p ships with no ${lic##*/} from build/pkg/fontlic.sh"
+            install -D -m 664 "$fl/licenses/${lic##*/}" "$g/$lic"
+        done
+    done < "$repo/build/lib/fontlic.txt"
     [[ -f $u/rootfs/$nvram ]] || die "no stock $nvram"
     install -D -m 664 "$u/rootfs/$nvram" "$g/$nvram"
     for f in "${coex[@]}"; do
@@ -445,6 +453,22 @@ init_exit() {
     for p in "$@"; do
         [[ $(grep -v '^$' "$p" | tail -n 1) == "exit 0" ]] || die "${p#"$r/"} does not end in exit 0"
     done
+}
+
+font_check() {
+    local root=$1 run=() p face lic hit
+    [[ ${2:-} == sudo ]] && run=(sudo -n)
+    while IFS= read -r p; do
+        hit=
+        while read -r face lic; do
+            [[ $p == $face ]] || continue
+            "${run[@]}" test -s "$root/$lic" || die "$p is in the image with no $lic"
+            hit=1
+            break
+        done < "$repo/build/lib/fontlic.txt"
+        [[ -n $hit ]] || die "$p is in the image with no row in build/lib/fontlic.txt"
+    done < <("${run[@]}" find "$root" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) -printf '%P\n' | LC_ALL=C sort)
+    echo "fw-$b: every face in the image has its license text"
 }
 
 cmd_verify() {
@@ -603,6 +627,7 @@ EOF
         sudo -n test -s "$t/rn/usr/share/funeos/fonts/$f" || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in the image"
     done
     echo "fw-$b: usr/share/funeos/fonts holds the player's faces $faces"
+    font_check "$t/rn" sudo
     for f in "${mtdtools[@]}"; do
         sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/gen/usr/sbin/$f" || die "usr/sbin/$f is not the build/pkg/mtd-utils.sh one"
         ! sudo -n cmp -s "$t/rn/usr/sbin/$f" "$u/rootfs/usr/sbin/$f" || die "usr/sbin/$f is the stock one"
@@ -1007,6 +1032,7 @@ EOF
         [[ -s $t/rn/usr/share/funeos/fonts/$f ]] || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in system.img"
     done
     echo "fw-$b: usr/share/funeos/fonts in system.img holds the player's faces $faces"
+    font_check "$t/rn"
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"

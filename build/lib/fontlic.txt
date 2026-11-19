@@ -1,0 +1,6 @@
+usr/share/funeos/fonts/selawk*.ttf usr/share/funeos/fonts/OFL.txt
+usr/share/funeos/fonts/NotoSansArabic-*.ttf usr/share/funeos/fonts/NotoSansArabic-OFL.txt
+usr/share/funeos/fonts/NotoSansHebrew-*.ttf usr/share/funeos/fonts/NotoSansHebrew-OFL.txt
+usr/resource/fonts/default.otf usr/share/doc/funeos/licenses/noto-cjk.txt
+usr/resource/fonts/Korean.ttf usr/share/doc/funeos/licenses/nanum.txt
+usr/resource/fonts/Thai.ttf usr/share/doc/funeos/licenses/chatthai.txt

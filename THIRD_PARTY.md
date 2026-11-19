@@ -36,7 +36,7 @@ license text of each component in `/usr/share/doc/funeos/licenses/`, copied from
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
 
-## funeos on the Pocket Block (`BOARD=pb`, built into the Blockie image)
+## funeos on the Pocket Block (`BOARD=pb`, not in a Blockie image yet)
 
 The `pb` build links the table above, except musl and tinyalsa, with the GCC 14.3.0 runtime of
 `aarch64--glibc--stable-2025.08-1` (libstdc++, libgcc and libgcc_eh linked statically, GPL-3.0-or-later with the GCC
@@ -112,7 +112,7 @@ Selawik faces (Fonts) come beside the binary in `fonts/` with `OFL.txt`.
 `player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
 assets of `bluetoothd` and `bluealsad` and prints their sha256.
 
-## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1 and Sony NW-A105; the `pb` build Blockie ships)
+## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1 and Sony NW-A105)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -209,8 +209,9 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | Selawik (`/usr/share/funeos/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces |
 | Noto Sans Arabic (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
 | Noto Sans Hebrew (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
-| Noto Sans S Chinese DemiLight (`NotoSansHans-DemiLight.otf` as `/usr/resource/fonts/default.otf`, Sony NW-A105) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
-| NanumGothic Bold (`NanumGothicBold.ttf` as `/usr/resource/fonts/Korean.ttf`, Sony NW-A105) | 3.020, Debian fonts-nanum 20140930-1 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
+| Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`: on the Sony NW-A105 the fetched `NotoSansHans-DemiLight.otf`, on the TempoTec V1, HiBy R1 and Hidizs AP80 the stock file, byte equal) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
+| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`: on the Sony NW-A105 `NanumGothicBold.ttf` from Debian fonts-nanum 20140930-1, on the TempoTec V1, HiBy R1 and Hidizs AP80 the stock file) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
+| CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`, the stock file, TempoTec V1 and HiBy R1; funeOS does not load it) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |
 
 Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
 
@@ -218,6 +219,11 @@ Noto Sans Arabic: Copyright 2022 The Noto Project Authors (https://github.com/no
 Noto Sans Hebrew: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew).
 
 Noto Sans CJK: Copyright © 2014 Adobe Systems Incorporated.
+
+NanumGothic Bold, the stock file: Copyright 2011 NHN Corporation. Font designed by Sandoll Communications Inc.
+
+CS ChatThaiUI: Copyright (c) 2014 by Chanok Samiti (http://boonuni.org), under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
 
 Copyright (c) 2010, NAVER Corporation (http://www.nhncorp.com), with Reserved Font Name Nanum, Naver Nanum, NanumGothic,
 Naver NanumGothic, NanumMyeongjo, Naver NanumMyeongjo, NanumBrush, Naver NanumBrush, NanumPen, Naver NanumPen, Naver
@@ -303,8 +309,9 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `wpa_supplicant.txt`, `libnl.txt` | the license section of wpa_supplicant `README`, libnl `COPYING` (LGPL-2.1, NW-A105) |
 | `expat.txt`, `readline.txt`, `ncurses.txt` | Expat `COPYING`, Readline `COPYING` (GPL-3.0), ncurses `COPYING` (NW-A105) |
 | `ca-certificates.txt` | the MPL-2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt, V1, R1 and NW-A105) |
-| `noto-cjk.txt` | noto-cjk `LICENSE` (Apache-2.0, NW-A105) |
-| `nanum.txt` | fonts-nanum `debian/copyright` (OFL-1.1, NW-A105) |
+| `noto-cjk.txt` | noto-cjk `LICENSE` (Apache-2.0) |
+| `nanum.txt` | fonts-nanum `debian/copyright` (OFL-1.1) |
+| `chatthai.txt` | the CS ChatThaiUI copyright line and SPDX license-list-data `CC-BY-4.0.txt` (CC BY 4.0) |
 
 ## Patents
 
@@ -317,16 +324,18 @@ The release ships as built:
 - The AP80 image keeps HiBy's stock 3.10 kernel and rootfs (the part a funeOS boot runs, the fonts `default.otf` and
   `Korean.ttf` included); their source comes from HiBy.
 - The TempoTec V1 `.upt` carries a kernel built here from the Ingenic SDK, or with `FUNEOS_V1_KERNEL=stock` the stock
-  kernel unchanged. Either way it loads the stock binary modules in `/module_driver` (`license=GPL` in their modinfo, no
-  source published) and the part of the stock rootfs a funeOS boot runs; an image with the `audio-core` set (the
-  default) also carries `hbc3000.fw` from the stock `sa_sound_hbc3000.ko`.
+  kernel unchanged. Either way it loads 25 stock binary modules in `/module_driver` (`license=GPL` in their modinfo, no
+  source published), keeps each stock module it replaces in `/module_driver/vendor` (5 with the default sets), and
+  carries the stock rootfs less `build/v1/stock.delete`: glibc and the rest of the stock userland, the Wi-Fi and
+  Bluetooth chip firmware and the fonts. An image with the `audio-core` set (the default) also carries `hbc3000.fw`
+  from the stock `sa_sound_hbc3000.ko`.
 - The HiBy R1 `.upt` carries the kernel built here, or with `FUNEOS_R1_XIMAGE=stock` the stock kernel unchanged. Either
-  way it loads the stock binary modules in `/module_driver` (`license` GPL, GPL v2, or GPL and additional rights for
-  `cywdhd` in their modinfo, no source published), keeps each stock module it replaces in `/module_driver/vendor`, and
-  carries the part of the stock rootfs a funeOS boot runs.
+  way it loads 23 stock binary modules in `/module_driver` (`license` GPL, GPL v2, or GPL and additional rights for
+  `cywdhd` in their modinfo, no source published), keeps each stock module it replaces in `/module_driver/vendor` (5
+  with the default sets), and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
-- The `pb` `funeos` with libmad, libdemac and FDK AAC ships in the public image `ghcr.io/seilent/blockie`, with the
-  source of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.
+- No Blockie image ships the `pb` `funeos` yet. When one does, it carries libmad, libdemac and FDK AAC, with the source
+  of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.
 - `bluealsad` links libbluetooth (GPL-2.0-or-later) and libopenaptx (GPL-3.0-or-later) together with FDK AAC.
 - libopenaptx's README adds use restrictions beyond GPL-3.0-or-later; `bluealsad` ships with it as built.
 

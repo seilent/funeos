@@ -1,6 +1,6 @@
 # fune
 
-A music player firmware for the TempoTec V1 and the HiBy R1, in place of the stock player. It also builds for the Hidizs AP80 and the Sony NW-A105 (no installer yet). On the Pocket Block it builds as an app for the Blockie image, the library in `music/` on the data partition, and as the menu of Blockie's recovery (boot targets, card mounts, USB storage, card erase). In `music/` it writes only playlists and the scrobbler log.
+A music player firmware for the TempoTec V1 and the HiBy R1, in place of the stock player. It also builds for the Hidizs AP80 and the Sony NW-A105 (no installer yet). On the Pocket Block it builds as an app for the Blockie image, the library in `music/` on the data partition, and as the menu of Blockie's recovery (boot targets and card mounts). In `music/` it writes only playlists and the scrobbler log.
 
 USB debugging (adb) is off on release images: Settings > connect > usb debugging.
 
@@ -10,6 +10,10 @@ Or hold Play while it boots.
 
 Initially developed with the AP80 in mind, but I bought a TempoTec V1 and it's simply the better device. AP80 images
 are on hold, other devices come once I have them.
+
+## Install
+
+Firmware images are on [funeos.com](https://funeos.com).
 
 ## Screenshots
 

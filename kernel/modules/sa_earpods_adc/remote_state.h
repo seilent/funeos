@@ -48,6 +48,14 @@ struct remote_cfg {
 	int backoff_fails, backoff_ms;
 	int key_min[3], key_max[3];
 	int poll_ms, hold_ms, repeat_ms, reset_ms;
+	int stock_keys, start_on;
+};
+
+struct remote_param {
+	int key_min[3], key_max[3];
+	int poll_ms, hold_ms, repeat_ms, reset_ms;
+	int sense_min, sense_max, remote_min, remote_max, band_min, band_max;
+	int stock_keys, start_on;
 };
 
 struct remote_key {
@@ -73,7 +81,7 @@ struct remote_out {
 
 struct remote_dec {
 	int prev, clicks, rels, held, rep, idle, code, down;
-	int vol, vol_code, vol_wait;
+	int vol, vol_code, vol_wait, vol_down;
 	int taint;
 };
 
@@ -99,6 +107,7 @@ struct remote {
 
 struct remote_ops {
 	void *ctx;
+	int (*sw)(void *ctx);
 	int (*adc_on)(void *ctx);
 	void (*adc_off)(void *ctx);
 	int (*get)(void *ctx);
@@ -158,6 +167,43 @@ static inline void remote_defaults(struct remote_cfg *c)
 	c->hold_ms = 500;
 	c->repeat_ms = 200;
 	c->reset_ms = 500;
+	c->stock_keys = 0;
+	c->start_on = 1;
+}
+
+static inline int remote_config(struct remote_cfg *c, const struct remote_param *p)
+{
+	int vol = p->key_min[1] >= 0 || p->key_max[1] >= 0 || p->key_min[2] >= 0 || p->key_max[2] >= 0;
+	int i;
+
+	remote_defaults(c);
+	if (p->key_min[0] < 0 || p->key_max[0] <= p->key_min[0] || p->poll_ms <= 0 || p->hold_ms <= 0 ||
+	    p->repeat_ms <= 0 || p->reset_ms <= 0)
+		return -EINVAL;
+	if (vol && (p->key_min[1] < 0 || p->key_max[1] < p->key_min[1] || p->key_min[2] <= 0 ||
+		    p->key_max[2] <= p->key_min[2]))
+		return -EINVAL;
+	if (p->sense_min < 0 || p->sense_max <= p->sense_min || p->remote_min < 0 ||
+	    p->remote_max <= p->remote_min || p->band_min < 0 || p->band_max < p->band_min ||
+	    (p->stock_keys != 0 && p->stock_keys != 1) || (p->start_on != 0 && p->start_on != 1))
+		return -EINVAL;
+	for (i = 0; i < 3; i++) {
+		c->key_min[i] = i && !vol ? -1 : p->key_min[i];
+		c->key_max[i] = i && !vol ? -1 : p->key_max[i];
+	}
+	c->poll_ms = p->poll_ms;
+	c->hold_ms = p->hold_ms;
+	c->repeat_ms = p->repeat_ms;
+	c->reset_ms = p->reset_ms;
+	c->ch1_min = p->sense_min;
+	c->ch1_max = p->sense_max;
+	c->remote_min = p->remote_min;
+	c->remote_max = p->remote_max;
+	c->band_min = p->band_min;
+	c->band_max = p->band_max;
+	c->stock_keys = p->stock_keys;
+	c->start_on = p->start_on;
+	return 0;
 }
 
 static inline void rs_play_clear(struct remote_dec *d)
@@ -178,6 +224,7 @@ static inline void rs_dec_clear(struct remote_dec *d)
 	d->vol = 0;
 	d->vol_code = 0;
 	d->vol_wait = 0;
+	d->vol_down = 0;
 }
 
 static inline void rs_key(struct remote_out *o, int code, int value)
@@ -193,6 +240,8 @@ static inline void rs_release(struct remote *r, struct remote_out *o)
 {
 	if (r->d.down)
 		rs_key(o, r->d.code, 0);
+	if (r->d.vol_down)
+		rs_key(o, r->d.vol, 0);
 	rs_dec_clear(&r->d);
 	r->d.taint = 0;
 }
@@ -412,12 +461,20 @@ static inline void rs_decode(struct remote *r, int v, struct remote_out *o)
 	if (w == 0) {
 		rs_play(r, 1, o);
 	} else if (w > 0) {
-		if (!d->vol)
+		if (!d->vol) {
 			d->vol = w == 1 ? RK_VOLUP : RK_VOLDOWN;
+			if (r->c.stock_keys && !d->taint) {
+				rs_key(o, d->vol, 1);
+				d->vol_down = 1;
+			}
+		}
 	} else {
 		if (d->clicks)
 			rs_play(r, 0, o);
-		if (d->vol && !d->vol_wait) {
+		if (d->vol_down) {
+			rs_key(o, d->vol, 0);
+			d->vol_down = 0;
+		} else if (d->vol && !d->vol_wait && !r->c.stock_keys) {
 			d->vol_code = d->vol;
 			d->vol_wait = r->c.cut_reads;
 		}
@@ -572,7 +629,7 @@ static inline void rs_remote(struct remote *r, const struct remote_in *in, struc
 				if (!r->play_on) {
 					r->play_on = 1;
 					r->play_at = r->now;
-				} else if (rs_since(r->now, r->play_at) > r->c.play_stuck_ms) {
+				} else if (!r->c.stock_keys && rs_since(r->now, r->play_at) > r->c.play_stuck_ms) {
 					rs_release(r, o);
 					rs_enter(r, RS_NONE);
 					return;
@@ -747,6 +804,11 @@ static inline int remote_probe(const struct remote_ops *op, int *rail_at_load, u
 	void *x = op->ctx;
 	int e, n;
 
+	e = op->sw(x);
+	if (e < 0) {
+		op->fail(x, 8, e);
+		return e;
+	}
 	e = op->adc_on(x);
 	if (e) {
 		op->fail(x, 1, e);

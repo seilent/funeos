@@ -1,0 +1,48 @@
+module	parameter	value	note
+sa_sound_switch	sass_debounce_time	200	the stock loader
+sa_sound_switch	sass_headset_det_gpio	-1	the stock loader
+sa_sound_switch	sass_headset_en_level	1	the stock loader
+sa_sound_switch	sass_headset_adc_channel	1	the stock loader
+sa_sound_switch	sass_headset_adc_min	0	the stock loader
+sa_sound_switch	sass_headset_adc_max	3300	the stock loader
+sa_sound_switch	sass_headset_adc_range_state	1	the stock loader
+sa_sound_switch	sass_balance_det_gpio	-1	the stock loader
+sa_sound_switch	sass_balance_en_level	-1	the stock loader
+sa_sound_switch	sass_balance_adc_channel	-1	the stock loader
+sa_sound_switch	sass_balance_adc_min	-1	the stock loader
+sa_sound_switch	sass_balance_adc_max	-1	the stock loader
+sa_sound_switch	sass_balance_adc_range_state	-1	the stock loader
+sa_sound_switch	sass_lineout_det_gpio	-1	the stock loader
+sa_sound_switch	sass_lineout_en_level	-1	the stock loader
+sa_sound_switch	sass_lineout_adc_channel	-1	the stock loader
+sa_sound_switch	sass_lineout_adc_min	-1	the stock loader
+sa_sound_switch	sass_lineout_adc_max	-1	the stock loader
+sa_sound_switch	sass_lineout_adc_range_state	-1	the stock loader
+sa_sound_switch	sass_balancelo_det_gpio	-1	the stock loader
+sa_sound_switch	sass_balancelo_en_level	-1	the stock loader
+sa_sound_switch	sass_balancelo_adc_channel	-1	the stock loader
+sa_sound_switch	sass_balancelo_adc_min	-1	the stock loader
+sa_sound_switch	sass_balancelo_adc_max	-1	the stock loader
+sa_sound_switch	sass_balancelo_adc_range_state	-1	the stock loader
+sa_earpods_adc	sea_adc_channel	2	the stock loader
+sa_earpods_adc	sea_sdev_name	headset	the stock loader
+sa_earpods_adc	sea_pwr_name	aldo4	the stock loader
+sa_earpods_adc	sea_play_pause_min	0	the stock loader
+sa_earpods_adc	sea_play_pause_max	10	the stock loader
+sa_earpods_adc	sea_volume_up_min	100	the stock loader
+sa_earpods_adc	sea_volume_up_max	300	the stock loader
+sa_earpods_adc	sea_volume_down_min	400	the stock loader
+sa_earpods_adc	sea_volume_down_max	600	the stock loader
+sa_earpods_adc	sea_poll_ms	50	the stock loader
+sa_earpods_adc	sea_play_pause_press_hold_ms	500	the stock loader
+sa_earpods_adc	sea_play_pause_press_hold_repeat_ms	200	the stock loader
+sa_earpods_adc	sea_play_pause_release_reset_ms	500	the stock loader
+sa_earpods_adc	sea_sense_channel	1	the stock switch channel, sass_headset_adc_channel
+sa_earpods_adc	sea_sense_min	0	stock equivalent, the V1 read owed
+sa_earpods_adc	sea_sense_max	3300	stock equivalent, the V1 read owed
+sa_earpods_adc	sea_remote_min	0	stock equivalent, the V1 read owed
+sa_earpods_adc	sea_remote_max	3300	stock equivalent, the V1 read owed
+sa_earpods_adc	sea_band_min	0	stock equivalent, the V1 read owed
+sa_earpods_adc	sea_band_max	0	stock equivalent, the V1 read owed
+sa_earpods_adc	sea_stock_keys	1	the stock key timing
+sa_earpods_adc	sea_start_on	0	stock: polling only after on is written to earpods_adc_sw

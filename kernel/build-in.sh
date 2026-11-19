@@ -207,7 +207,7 @@ mv "$mods" "$o/modules"
 [[ ! -d $o/test.new ]] || mv "$o/test.new" "$o/test"
 mkdir -p "$o/firmware"
 python3 "$k/hbc3000fw.py" /stock/module_driver/sa_sound_hbc3000.ko "$o/firmware/hbc3000.fw"
-python3 "$k/check.py" "$k" "$o" /stock "$o/System.map" "$level"
+python3 "$k/check.py" "$k" "$o" /stock "$o/System.map" "$level" --values --params "$k/params.tsv"
 gcc -O2 -Wall -Wextra -Werror -I"$k/modules/soc_aic" "$k/modules/soc_aic/period_test.c" -o "$o/period_test"
 "$o/period_test" > "$o/period_test.txt" || { grep FAIL "$o/period_test.txt"; echo "kernel: period_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/period_test.txt")"
@@ -217,6 +217,15 @@ echo "kernel: $(tail -n 1 "$o/rates_test.txt")"
 gcc -O2 -Wall -Wextra -Werror -I"$k/modules/codec_cs43198_dual" "$k/modules/codec_cs43198_dual/trim_test.c" -o "$o/trim_test"
 "$o/trim_test" > "$o/trim_test.txt" || { grep FAIL "$o/trim_test.txt"; echo "kernel: trim_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/trim_test.txt")"
+rm -rf "${o:?}/kstub"
+mkdir -p "$o/kstub/linux"
+for h in $(sed -n 's|^#include <linux/\(.*\)>$|\1|p' "$k/modules/sa_sound_switch/sa_sound_switch.c"); do
+    : > "$o/kstub/linux/$h"
+done
+gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/modules/sa_sound_switch/switch_test.c" \
+    -o "$o/switch_test"
+"$o/switch_test" > "$o/switch_test.txt" || { grep FAIL "$o/switch_test.txt"; echo "kernel: switch_test failed" >&2; exit 1; }
+echo "kernel: $(tail -n 1 "$o/switch_test.txt")"
 if [[ $level == all ]]; then
     python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
@@ -247,7 +256,8 @@ if [[ $level == all ]]; then
             { cat "$r/test/$n.log"; echo "kernel: r1 host test $n failed" >&2; exit 1; }
         echo "kernel: r1 host test $(tail -n 1 "$r/test/$n.log")"
     done
-    python3 "$k/check.py" "$k" "$o" /stock-r1 "$o/System.map" all --table "$k/boards/r1/modules.tsv" --tag "$r" --values |
+    python3 "$k/check.py" "$k" "$o" /stock-r1 "$o/System.map" all --table "$k/boards/r1/modules.tsv" --tag "$r" --values \
+        --params "$k/boards/r1/params.tsv" |
         sed 's/^check:/check: r1:/' | tee "$r/check.txt"
     cp "$o/stock-r1/stock.dtb" "$o/stock-r1/stock.kallsyms" "$r/modules-need.txt" "$c/boards/r1/"
     dev_need=$(comm -13 <(mips-linux-gnu-nm -u "$r/modules/codec_cs43131.ko" | awk '{print $NF}' | sort -u) \
@@ -294,6 +304,7 @@ mv "$o/xImage.new" "$o/xImage"
     echo "$(tail -n 1 "$o/period_test.txt" | sed 's/^period_test: /period_test /')"
     echo "$(tail -n 1 "$o/rates_test.txt" | sed 's/^rates_test: /rates_test /')"
     echo "$(tail -n 1 "$o/trim_test.txt" | sed 's/^trim_test: /trim_test /')"
+    echo "$(tail -n 1 "$o/switch_test.txt" | sed 's/^switch_test: /switch_test /')"
     [[ $level != all ]] || sed -n 's/^check: //p' "$o/dtcheck.txt"
     for m in "$o"/modules/*.ko; do
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"

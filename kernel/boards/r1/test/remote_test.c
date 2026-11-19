@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../modules/sa_earpods_adc/remote_state.h"
+#include "../../../modules/sa_earpods_adc/remote_state.h"
 
 #define NOREAD	-100000
 #define IN1	3280
@@ -141,6 +141,8 @@ struct sim {
 	int p[8];
 };
 
+static int sim_stock_keys;
+
 static int rel_ms(const struct sim *s)
 {
 	return (int)(s->el / 1000);
@@ -150,6 +152,7 @@ static void sim_init(struct sim *s, unsigned int t0, src_fn src)
 {
 	memset(s, 0, sizeof(*s));
 	remote_defaults(&s->c);
+	s->c.stock_keys = sim_stock_keys;
 	s->t0 = t0;
 	s->t = t0;
 	s->src = src;
@@ -390,6 +393,11 @@ struct core {
 	int step, err, loaded, load_on;
 };
 
+static int c_sw(void *x)
+{
+	return ((struct core *)x)->fail_step == 8 ? -ENOENT : 0;
+}
+
 static int c_adc_on(void *x)
 {
 	((struct core *)x)->adc++;
@@ -488,6 +496,7 @@ static int core_probe(struct core *c, int *at_load, unsigned int *rail_err)
 {
 	struct remote_ops op = {
 		.ctx = c,
+		.sw = c_sw,
 		.adc_on = c_adc_on,
 		.adc_off = c_adc_off,
 		.get = c_get,
@@ -1213,6 +1222,120 @@ static void h27(void)
 	CHECK(!s.outside, "H27 bias outside a probe %d", s.outside);
 }
 
+static void h28(void)
+{
+	struct remote_param r1 = { { 0, 50, 350 }, { 10, 250, 550 }, 10, 500, 200, 500, 2800, 3300, 600, 3000, 500, 2800, 0, 1 };
+	struct remote_param v1 = { { 0, 100, 400 }, { 10, 300, 600 }, 50, 500, 200, 500, 0, 3300, 0, 3300, 0, 0, 1, 0 };
+	struct remote_param p;
+	struct remote_cfg c;
+	int hw, e, at;
+	unsigned int rail_err;
+
+	CHECK(!remote_config(&c, &r1) && c.key_min[0] == 0 && c.key_max[0] == 10 && c.key_min[1] == 50 &&
+	      c.key_max[1] == 250 && c.key_min[2] == 350 && c.key_max[2] == 550 && c.poll_ms == 10 &&
+	      c.hold_ms == 500 && c.repeat_ms == 200 && c.reset_ms == 500 && c.ch1_min == 2800 && c.ch1_max == 3300 &&
+	      c.remote_min == 600 && c.remote_max == 3000 && c.band_min == 500 && c.band_max == 2800 && !c.stock_keys,
+	      "H28 R1 values");
+	CHECK(!remote_config(&c, &v1) && c.key_min[1] == 100 && c.key_max[1] == 300 && c.key_min[2] == 400 &&
+	      c.key_max[2] == 600 && c.poll_ms == 50 && c.ch1_min == 0 && c.ch1_max == 3300 && c.remote_min == 0 &&
+	      c.remote_max == 3300 && c.band_min == 0 && c.band_max == 0 && c.stock_keys == 1, "H28 V1 values");
+	p = r1;
+	p.sense_min = p.sense_max = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 no sense window");
+	p = r1;
+	p.sense_max = 2800;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 empty sense window");
+	p = r1;
+	p.remote_min = p.remote_max = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 no remote window");
+	p = r1;
+	p.band_min = p.band_max = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 no band window");
+	p = r1;
+	p.band_max = 400;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 band max under its min");
+	p = r1;
+	p.stock_keys = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 no key timing");
+	p = r1;
+	p.stock_keys = 2;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 key timing 2");
+	CHECK(!remote_config(&c, &v1) && !c.start_on && !remote_config(&c, &r1) && c.start_on == 1, "H28 start on");
+	p = r1;
+	p.start_on = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 no start state");
+	p = r1;
+	p.key_min[1] = p.key_max[1] = p.key_min[2] = p.key_max[2] = -1;
+	CHECK(!remote_config(&c, &p) && c.key_min[1] == -1 && c.key_max[1] == -1 && c.key_min[2] == -1 &&
+	      c.key_max[2] == -1, "H28 no volume windows: the centre button only");
+	p = r1;
+	p.key_max[1] = 40;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 volume up max under its min");
+	p = r1;
+	p.key_min[2] = p.key_max[2] = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 volume up without volume down");
+	p = r1;
+	p.key_max[2] = 350;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 empty volume down window");
+	p = r1;
+	p.key_max[0] = 0;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 empty centre window");
+	p = r1;
+	p.key_min[0] = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 no centre window");
+	p = r1;
+	p.poll_ms = 0;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 poll 0");
+	p = r1;
+	p.hold_ms = 0;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 hold 0");
+	p = r1;
+	p.repeat_ms = -1;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 repeat -1");
+	p = r1;
+	p.reset_ms = 0;
+	CHECK(remote_config(&c, &p) == -EINVAL, "H28 reset 0");
+	for (hw = 0; hw <= 1; hw++) {
+		struct core k = { .hw = hw, .fail_step = 8 };
+
+		at = -1;
+		rail_err = 0;
+		e = core_probe(&k, &at, &rail_err);
+		CHECK(e == -ENOENT && k.step == 8 && k.err == e, "H28 unknown switch, rail %d: probe %d step %d", hw, e,
+		      k.step);
+		CHECK(!k.adc && !k.open && !k.excl && !k.use && k.hw == hw && !k.loaded && at == -1 && !rail_err,
+		      "H28 unknown switch, rail %d: adc %d open %d use %d hw %d loaded %d", hw, k.adc, k.open, k.use,
+		      k.hw, k.loaded);
+	}
+}
+
+static void h29(void)
+{
+	static const struct press up[] = { { 200, 100, 150 } };
+	static const struct press down[] = { { 200, 300, 450 } };
+	static const struct press hold[] = { { 200, 6000, 0 } };
+	static const int kup[] = { RK_VOLUP, 1, RK_VOLUP, 0 };
+	static const int kdown[] = { RK_VOLDOWN, 1, RK_VOLDOWN, 0 };
+	static const int kff[] = { RK_FF, 1, RK_FF, 0 };
+	struct sim s;
+
+	run_presses(&s, hold, 1, 7000);
+	CHECK(keys_are(&s, kff, 2) && s.ev[1].ms >= 5200 && s.ev[1].ms <= 5230 && s.r.state == RS_NONE,
+	      "H29 our timing: a 6 s hold ends at the stuck play line, up at %d, state %d", s.nev > 1 ? s.ev[1].ms : -1,
+	      s.r.state);
+	sim_stock_keys = 1;
+	run_presses(&s, up, 1, 2000);
+	CHECK(keys_are(&s, kup, 2) && s.ev[0].ms >= 200 && s.ev[0].ms <= 220 && s.ev[1].ms >= 300 && s.ev[1].ms <= 320,
+	      "H29 stock timing: volume up down at %d, up at %d", s.nev ? s.ev[0].ms : -1, s.nev > 1 ? s.ev[1].ms : -1);
+	run_presses(&s, down, 1, 2000);
+	CHECK(keys_are(&s, kdown, 2) && s.ev[0].ms >= 200 && s.ev[0].ms <= 220 && s.ev[1].ms >= 500 && s.ev[1].ms <= 520,
+	      "H29 stock timing: volume down down at %d, up at %d", s.nev ? s.ev[0].ms : -1, s.nev > 1 ? s.ev[1].ms : -1);
+	run_presses(&s, hold, 1, 7000);
+	CHECK(keys_are(&s, kff, 2) && s.ev[1].ms >= 6200 && s.ev[1].ms <= 6220 && s.r.state == RS_REMOTE,
+	      "H29 stock timing: a 6 s hold stays down, up at %d, state %d", s.nev > 1 ? s.ev[1].ms : -1, s.r.state);
+	sim_stock_keys = 0;
+}
+
 int main(int argc, char **argv)
 {
 	int p, o, st;
@@ -1246,6 +1369,8 @@ int main(int argc, char **argv)
 	h25(0);
 	h25(1);
 	h27();
+	h28();
+	h29();
 	printf("remote_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

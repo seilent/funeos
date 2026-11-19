@@ -20,6 +20,7 @@ ap.add_argument("level")
 ap.add_argument("--table")
 ap.add_argument("--tag")
 ap.add_argument("--values", action="store_true")
+ap.add_argument("--params")
 args = ap.parse_args()
 kernel, out, stock, sysmap, level = args.kernel, args.out, args.stock, args.sysmap, args.level
 tsv = args.table or os.path.join(kernel, "modules.tsv")
@@ -194,7 +195,7 @@ for name, sh, ours in scripts:
         cands = []
         if "open:" + ko in info and any(r["module"] == ko for r in rows):
             cands.append(("open", info["open:" + ko]))
-        if ko in info and (ours or not cands):
+        if ko in info and not cands:
             cands.append(("vendor", info[ko]))
         if not cands:
             bad.append(f"{name}: loads {ko}.ko, not in the image")
@@ -205,6 +206,40 @@ for name, sh, ours in scripts:
                     bad.append(f"{name}: {ko}.ko ({kind}) has no parameter {p}")
             checked += 1
 print(f"check: {checked} load script and module pairs, parameters checked")
+
+if args.params and level == "all":
+    pname = os.path.relpath(args.params, kernel)
+    facts = {}
+    for n, line in enumerate(open(args.params)):
+        f = line.rstrip("\n").split("\t")
+        if n == 0 or not line.strip():
+            continue
+        if len(f) != 4:
+            sys.exit(f"check: {pname} line {n + 1}: {len(f)} fields, want 4")
+        if f[1] in facts.setdefault(f[0], {}):
+            bad.append(f"{pname} line {n + 1}: {f[0]} {f[1]} twice")
+        facts[f[0]][f[1]] = f[2]
+    for ko, want in facts.items():
+        if ko not in built:
+            bad.append(f"{pname}: {ko}.ko is not built")
+            continue
+        names = set(info["open:" + ko].get("param", []))
+        for p in sorted(want):
+            if p not in names:
+                bad.append(f"{pname}: {ko}.ko has no parameter {p}")
+        found = [(name, pairs) for name, sh, ours in scripts if ours for k, pairs in loads(sh) if k == ko]
+        if not found:
+            bad.append(f"{pname}: no script of {tname} loads {ko}.ko")
+        for name, pairs in found:
+            have = dict(pairs)
+            if len(have) != len(pairs):
+                bad.append(f"{name}: {ko}.ko gets a parameter twice")
+            diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
+            if diff:
+                bad.append(f"{name}: {ko}.ko " + ", ".join(
+                    f"{k}={have.get(k, 'unset')} ({pname} {want.get(k, 'unset')})" for k in diff))
+        print(f"check: {pname} {ko}.ko: {len(want)} parameters of the built module, "
+              f"{len(found)} loads with their values")
 
 AIC_FIELDS = ("info", "pad", "formats", "rates", "rate_min", "rate_max", "channels_min", "channels_max",
               "buffer_bytes_max", "period_bytes_min", "period_bytes_max", "periods_min", "periods_max", "fifo_size")
@@ -245,6 +280,10 @@ def aic_tables(ko):
 if level == "all" and "soc_aic" in built:
     aic_tables(built["soc_aic"])
 
+def carries(have, ref):
+    return all(have.get(k) == v for k, v in ref.items())
+
+
 if args.values:
     compared = 0
     for r in rows:
@@ -259,15 +298,15 @@ if args.values:
             want.setdefault(ko, []).append(dict(pairs))
         ours = [(ko, dict(pairs)) for ko, pairs in loads(source_path(r["source"]))]
         for ko, stock_pairs in [(k, p) for k, v in want.items() for p in v]:
-            if (ko, stock_pairs) not in ours:
+            if not any(k == ko and carries(h, stock_pairs) for k, h in ours):
                 bad.append(f"{r['file']}: the stock load of {ko}.ko has no load with the same values here")
         for ko, pairs in loads(source_path(r["source"])):
             have = dict(pairs)
             if ko not in want:
                 bad.append(f"{r['file']}: loads {ko}.ko, the stock script does not")
-            elif have not in want[ko]:
+            elif not any(carries(have, ref) for ref in want[ko]):
                 ref_pairs = want[ko][0]
-                diff = sorted(k for k in set(ref_pairs) | set(have) if ref_pairs.get(k) != have.get(k))
+                diff = sorted(k for k in ref_pairs if ref_pairs.get(k) != have.get(k))
                 bad.append(f"{r['file']}: {ko}.ko " + ", ".join(f"{k}={have.get(k)} (stock {ref_pairs.get(k)})" for k in diff))
             compared += 1
     print(f"check: {compared} module loads in replaced scripts carry the stock values")

@@ -26,7 +26,6 @@ extern int adc_read_channel_voltage(int ch);
 extern int get_switch_status(const char *name);
 
 #define FR_NAME		"earpods_adc"
-#define FR_CH1		1
 #define FR_BINS		381
 #define FR_FINE		200
 
@@ -43,6 +42,15 @@ static int sea_poll_ms = 10;
 static int sea_play_pause_press_hold_ms = 500;
 static int sea_play_pause_press_hold_repeat_ms = 200;
 static int sea_play_pause_release_reset_ms = 500;
+static int sea_sense_channel = -1;
+static int sea_sense_min = -1;
+static int sea_sense_max = -1;
+static int sea_remote_min = -1;
+static int sea_remote_max = -1;
+static int sea_band_min = -1;
+static int sea_band_max = -1;
+static int sea_stock_keys = -1;
+static int sea_start_on = -1;
 
 module_param(sea_adc_channel, int, 0644);
 module_param(sea_sdev_name, charp, 0644);
@@ -57,6 +65,15 @@ module_param(sea_poll_ms, int, 0644);
 module_param(sea_play_pause_press_hold_ms, int, 0644);
 module_param(sea_play_pause_press_hold_repeat_ms, int, 0644);
 module_param(sea_play_pause_release_reset_ms, int, 0644);
+module_param(sea_sense_channel, int, 0444);
+module_param(sea_sense_min, int, 0444);
+module_param(sea_sense_max, int, 0444);
+module_param(sea_remote_min, int, 0444);
+module_param(sea_remote_max, int, 0444);
+module_param(sea_band_min, int, 0444);
+module_param(sea_band_max, int, 0444);
+module_param(sea_stock_keys, int, 0444);
+module_param(sea_start_on, int, 0444);
 
 static int loop_test;
 static int prio;
@@ -87,7 +104,7 @@ struct fr_priv {
 	int suspending;
 	int group;
 	char *sdev, *pwr;
-	int ch2;
+	int ch1, ch2;
 	ktime_t load_kt;
 	u64 cpu0;
 	seqcount_t seq;
@@ -95,12 +112,15 @@ struct fr_priv {
 };
 
 static struct fr_priv *fr;
+static struct remote_cfg fr_cfg;
 static struct platform_device *fr_dev;
 static int fr_state = RS_INIT;
 static atomic_t fr_passes = ATOMIC_INIT(0);
 static atomic_t fr_last_ms = ATOMIC_INIT(0);
 static int fr_rail_at_load;
 static int fr_bias_on;
+static int fr_ch1_mv = -1;
+static int fr_ch2_mv = -1;
 static atomic_t fr_plug_low = ATOMIC_INIT(0);
 static ktime_t fr_load_kt;
 
@@ -163,6 +183,8 @@ module_param_cb(passes, &fr_atomic_ops, &fr_passes, 0444);
 module_param_cb(rail_at_load, &fr_int_ops, &fr_rail_at_load, 0444);
 module_param_cb(bias_on, &fr_int_ops, &fr_bias_on, 0444);
 module_param_cb(plug_low, &fr_atomic_ops, &fr_plug_low, 0444);
+module_param_cb(ch1_mv, &fr_int_ops, &fr_ch1_mv, 0444);
+module_param_cb(ch2_mv, &fr_int_ops, &fr_ch2_mv, 0444);
 
 static u32 fr_us(s64 ns)
 {
@@ -301,17 +323,19 @@ static u32 fr_pass(struct fr_priv *p, ktime_t want)
 	if (in.have & REMOTE_RD_SW)
 		in.sw = get_switch_status(p->sdev);
 	if (in.have & REMOTE_RD_CH1) {
-		in.ch1 = fr_read(p, FR_CH1, want, &adc_ns[n], &sched_ns[n]);
+		in.ch1 = fr_read(p, p->ch1, want, &adc_ns[n], &sched_ns[n]);
+		WRITE_ONCE(fr_ch1_mv, in.ch1);
 		n++;
 	}
 	if (in.have & REMOTE_RD_CH2) {
 		in.ch2 = fr_read(p, p->ch2, want, &adc_ns[n], &sched_ns[n]);
+		WRITE_ONCE(fr_ch2_mv, in.ch2);
 		n++;
 	}
 	if (READ_ONCE(loop_test) && !(in.have & (REMOTE_RD_CH1 | REMOTE_RD_CH2))) {
-		fr_read(p, FR_CH1, want, &adc_ns[n], &sched_ns[n]);
+		WRITE_ONCE(fr_ch1_mv, fr_read(p, p->ch1, want, &adc_ns[n], &sched_ns[n]));
 		n++;
-		fr_read(p, p->ch2, want, &adc_ns[n], &sched_ns[n]);
+		WRITE_ONCE(fr_ch2_mv, fr_read(p, p->ch2, want, &adc_ns[n], &sched_ns[n]));
 		n++;
 	}
 	remote_step(&p->m, &in, &o);
@@ -451,6 +475,11 @@ static const struct attribute_group fr_group = {
 	.attrs = fr_attrs,
 };
 
+static int fr_sw(void *x)
+{
+	return get_switch_status(((struct fr_priv *)x)->sdev);
+}
+
 static int fr_adc_on(void *x)
 {
 	return adc_enable();
@@ -564,30 +593,33 @@ static void fr_load(void *x, int on)
 	printk(KERN_INFO "funeos-remote: %s %s at load\n", ((struct fr_priv *)x)->pwr, on ? "on" : "off");
 }
 
-static void fr_config(struct remote_cfg *c)
+static int fr_config(struct remote_cfg *c)
 {
-	remote_defaults(c);
-	c->key_min[0] = sea_play_pause_min;
-	c->key_max[0] = sea_play_pause_max;
-	c->key_min[1] = sea_volume_up_min;
-	c->key_max[1] = sea_volume_up_max;
-	c->key_min[2] = sea_volume_down_min;
-	c->key_max[2] = sea_volume_down_max;
-	if (sea_volume_up_min < 0 || sea_volume_up_max < sea_volume_up_min || sea_volume_down_min <= 0 ||
-	    sea_volume_down_min >= sea_volume_down_max) {
-		c->key_min[1] = c->key_max[1] = -1;
-		c->key_min[2] = c->key_max[2] = -1;
-	}
-	c->poll_ms = sea_poll_ms > 0 ? sea_poll_ms : 10;
-	c->hold_ms = sea_play_pause_press_hold_ms;
-	c->repeat_ms = sea_play_pause_press_hold_repeat_ms;
-	c->reset_ms = sea_play_pause_release_reset_ms;
+	struct remote_param p = {
+		.key_min = { sea_play_pause_min, sea_volume_up_min, sea_volume_down_min },
+		.key_max = { sea_play_pause_max, sea_volume_up_max, sea_volume_down_max },
+		.poll_ms = sea_poll_ms,
+		.hold_ms = sea_play_pause_press_hold_ms,
+		.repeat_ms = sea_play_pause_press_hold_repeat_ms,
+		.reset_ms = sea_play_pause_release_reset_ms,
+		.sense_min = sea_sense_min,
+		.sense_max = sea_sense_max,
+		.remote_min = sea_remote_min,
+		.remote_max = sea_remote_max,
+		.band_min = sea_band_min,
+		.band_max = sea_band_max,
+		.stock_keys = sea_stock_keys,
+		.start_on = sea_start_on,
+	};
+
+	return remote_config(c, &p);
 }
 
 static int fr_probe(struct platform_device *pdev)
 {
 	struct fr_priv *p;
 	struct remote_ops op = {
+		.sw = fr_sw,
 		.adc_on = fr_adc_on,
 		.adc_off = fr_adc_off,
 		.get = fr_get,
@@ -612,6 +644,7 @@ static int fr_probe(struct platform_device *pdev)
 	p->pdev = pdev;
 	p->sdev = kstrdup(sea_sdev_name, GFP_KERNEL);
 	p->pwr = kstrdup(sea_pwr_name, GFP_KERNEL);
+	p->ch1 = sea_sense_channel;
 	p->ch2 = sea_adc_channel;
 	if (!p->sdev || !p->pwr) {
 		fr_fail(NULL, 0, -ENOMEM);
@@ -621,9 +654,9 @@ static int fr_probe(struct platform_device *pdev)
 	mutex_init(&p->bias_lock);
 	init_completion(&p->parked);
 	seqcount_init(&p->seq);
-	atomic_set(&p->req, 1);
+	atomic_set(&p->req, fr_cfg.start_on);
 	p->load_kt = fr_load_kt;
-	fr_config(&p->cfg);
+	p->cfg = fr_cfg;
 	remote_init(&p->m, &p->cfg, (u32)ktime_to_us(ktime_get()));
 	op.ctx = p;
 	fr = p;
@@ -725,8 +758,7 @@ static int __init fr_init(void)
 	BUILD_BUG_ON(RK_PLAY != KEY_PLAYPAUSE || RK_PREV != KEY_PREVIOUSSONG || RK_REW != KEY_REWIND);
 	BUILD_BUG_ON(RK_FF != KEY_FASTFORWARD);
 	fr_load_kt = ktime_get();
-	if (sea_adc_channel < 0 || !sea_sdev_name || !sea_pwr_name || sea_play_pause_min < 0 ||
-	    sea_play_pause_max <= sea_play_pause_min) {
+	if (sea_adc_channel < 0 || sea_sense_channel < 0 || !sea_sdev_name || !sea_pwr_name || fr_config(&fr_cfg)) {
 		printk(KERN_ERR "funeos-remote: params error\n");
 		return -EINVAL;
 	}
@@ -754,6 +786,6 @@ module_init(fr_init);
 module_exit(fr_exit);
 
 MODULE_ALIAS("platform:" FR_NAME);
-MODULE_DESCRIPTION("In line remote and mic bias of the HiBy R1");
+MODULE_DESCRIPTION("In line remote and mic bias of the TempoTec V1 and the HiBy R1");
 MODULE_AUTHOR("seilent <github@seilent.net>");
 MODULE_LICENSE("GPL");

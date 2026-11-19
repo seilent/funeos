@@ -15,6 +15,10 @@ audio-core	-	-	module_driver/sa_sound_hbc3000.sh	kernel/rootfs/module_driver/sa_
 audio-core	-	-	module_driver/codec_cs43198_dual.sh	kernel/rootfs/module_driver/codec_cs43198_dual.sh
 audio-card	x1600_tempotec_v1_sound_card	module_driver/x1600_tempotec_v1_sound_card.ko	module_driver/x1600_tempotec_v1_sound_card.ko	out:modules/x1600_tempotec_v1_sound_card.ko
 audio-card	-	-	module_driver/x1600_tempotec_v1_sound_card.sh	kernel/rootfs/module_driver/x1600_tempotec_v1_sound_card.sh
+remote	sa_sound_switch	-	module_driver/sa_sound_switch.ko	out:modules/sa_sound_switch.ko
+remote	-	-	module_driver/sa_sound_switch.sh	kernel/rootfs/module_driver/sa_sound_switch.sh
+remote	sa_earpods_adc	-	module_driver/sa_earpods_adc.ko	out:modules/sa_earpods_adc.ko
+remote	-	-	module_driver/sa_earpods_adc.sh	kernel/rootfs/module_driver/sa_earpods_adc.sh
 fb	soc_fb	module_driver/soc_fb.ko	module_driver/soc_fb.ko	out:modules/soc_fb.ko
 fb	-	-	module_driver/soc_fb.sh	kernel/rootfs/module_driver/soc_fb.sh
 fb	-	-	module_driver/lcd_st7789_8080_8bit.sh	kernel/rootfs/module_driver/lcd_st7789_8080_8bit.sh

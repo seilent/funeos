@@ -86,7 +86,6 @@ hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg=
 rums=0
 rlogo=0
 rcrash=0
-rdone=0
 rbusy=0
 safe1=0
 gwords=
@@ -1732,7 +1731,7 @@ hand_read() {
 }
 
 rescue_ok() {
-    [ $fam = x1600 ] && [ $rdone = 0 ] && [ -f "$rbin" ] && [ ! -L "$rbin" ] && [ -x "$rbin" ] &&
+    [ $fam = x1600 ] && [ -f "$rbin" ] && [ ! -L "$rbin" ] && [ -x "$rbin" ] &&
         [ "$(find "$rbin" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$rbin" ]
 }
 
@@ -2101,15 +2100,9 @@ rexit() {
         say "rescue exit $status, rescue crash $rcrash, restart"
         return 0
     fi
-    rdone=1
     say "rescue exit $status, rescue crash $rcrash, no rescue this boot"
     vwait
-    resc= rwhy= rlogo=0
-    case $e in
-        crash) crash_dead ;;
-    esac
-    settle && data_dir
-    return 0
+    crash_dead "rescue crashed" "The recovery menu crashed 3 times." "funeos stopped."
 }
 
 data_dir() {

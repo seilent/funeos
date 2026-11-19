@@ -714,7 +714,6 @@ homeBarX 62 u
 homeBarTop 23.8 u
 homeBarH 37.4 u
 focusBandBottom 280 u
-motion.perspectiveRatio 2.3 ratio
 motion.perspective 552 u
 motion.homeEnter 220 ms
 motion.homeEnterPeek 420 ms

@@ -61,8 +61,8 @@ start() {
         fi
         sync
     fi
-    if none "$o"; then
-        ln -s funeos "$o" && sync
+    if [ -L "$o" ] && [ "$(readlink "$o")" = funeos ]; then
+        rm -f "$o" && sync
     fi
 }
 

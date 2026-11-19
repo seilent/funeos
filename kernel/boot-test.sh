@@ -704,7 +704,7 @@ olddir() {
     echo '[General]' > "$root/usr/data/flatdap/bt/lib/bluetooth/settings"
 }
 sums() { (cd "$1" 2> /dev/null && find . -type f ! -name kboot ! -name .funeos-dir -exec md5sum {} + | LC_ALL=C sort -k2); }
-link() { [[ -L $root/usr/data/flatdap && $(readlink "$root/usr/data/flatdap") == funeos ]]; }
+nolink() { [[ ! -e $root/usr/data/flatdap && ! -L $root/usr/data/flatdap ]]; }
 marked() { [[ -f $root/usr/data/funeos/.funeos-dir ]]; }
 s35() {
     run "$root/etc/init.d/S35_funeos_data" start
@@ -723,11 +723,11 @@ t_data_move() {
     expect "open set" eq "$(state vendor)" no
     expect "files kept" eq "$(sums "$root/usr/data/funeos")" "$want"
     expect "marker" marked
-    expect "link to funeos" link
+    expect "no /data/flatdap left" nolink
     expect "no kmsg" test ! -e "$root/dev/kmsg"
     boot
     expect "second boot kboot 3" eq "$(kboot)" 3
-    expect "second boot link kept" link
+    expect "second boot no /data/flatdap" nolink
     expect "second boot no stray" test ! -e "$root/usr/data/funeos.stray.1"
     finish data_move
 }
@@ -748,7 +748,7 @@ t_data_late() {
     expect "state data late" eq "$(state data)" late
     expect "moved on the retry" eq "$(sums "$root/usr/data/funeos")" "$want"
     expect "kboot carried" eq "$(kboot)" 0
-    expect "link" link
+    expect "no /data/flatdap left" nolink
     finish data_late
 }
 
@@ -769,7 +769,7 @@ t_data_slip() {
     expect "old kboot" eq "$(kboot)" 1
     expect "stray kept aside" eq "$(cat "$root/usr/data/funeos.stray.1/settings.ini" 2> /dev/null)" volume=0
     expect "marker" marked
-    expect "link" link
+    expect "no /data/flatdap left" nolink
     expect "logged" kmsg "moved to /data/funeos.stray.1"
     finish data_slip
 }
@@ -779,7 +779,6 @@ t_data_wayback() {
     mkroot data_wayback
     olddir 0
     boot
-    rm -f "$root/usr/data/flatdap"
     mkdir -p "$root/usr/data/flatdap"
     echo 'volume=10' > "$root/usr/data/flatdap/settings.ini"
     want=$(sums "$root/usr/data/funeos")
@@ -803,14 +802,15 @@ t_data_cut() {
     mkroot data_cut
     olddir 0
     boot
-    rm -f "$root/usr/data/flatdap"
+    ln -s funeos "$root/usr/data/flatdap"
     boot
-    expect "link after a cut before it" link
-    rm -f "$root/usr/data/flatdap" "$root/usr/data/funeos/.funeos-dir"
+    expect "the link an older image made is removed" nolink
+    expect "files kept" eq "$(cat "$root/usr/data/funeos/settings.ini")" volume=60
+    rm -f "$root/usr/data/funeos/.funeos-dir"
     newboot
     s35
     expect "cut before the marker: marker" marked
-    expect "cut before the marker: link" link
+    expect "cut before the marker: no link made" nolink
     finish data_cut
 }
 
@@ -922,7 +922,7 @@ t_data_journal() {
     expect "no old copy or stage left" test ! -e "$root/usr/data/funeos.old" -a ! -e "$root/usr/data/funeos.new"
     expect "the stage removed" nogone
     expect "logged" kmsg "funeos-data: datafw: journal: the old copy put back"
-    expect "marker and link" eval 'marked && link'
+    expect "marker, no link" eval 'marked && nolink'
     mkdir "$root/usr/data/funeos.new"
     echo '{"track":9}' > "$root/usr/data/funeos.new/state.json"
     : > "$root/usr/data/funeos.new/.complete"

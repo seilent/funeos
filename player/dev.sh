@@ -32,8 +32,9 @@ serial=$board_unit
 
 a() { adb -s "$serial" "$@" < /dev/null; }
 
-locked=0
+locked=0 pulled=
 cleanup() {
+    [[ -z $pulled ]] || rm -rf "${pulled:?}"
     ((locked)) || return 0
     [[ $(a shell "rm -rf $lock; [ -e $lock ] || echo ok; true" | tr -d '\r') == ok ]] ||
         echo "dev.sh: left to undo: adb -s $serial shell 'rm -rf $lock'" >&2
@@ -70,12 +71,32 @@ if [[ -n $svc ]]; then
     echo "dev.sh: $d pushed, read by a test key funeos at the helper's next start (a new id at the next funeOS start)"
     exit 0
 fi
+mix=$(a shell "[ -f $dev/trustmix ] && [ ! -L $dev/trustmix ] && echo yes; true" | tr -d '\r')
+cls=$(a shell "cat /etc/funeos/trust 2> /dev/null; true" | tr -d '\r')
+mixed=
+if [[ -n $cls ]]; then
+    bcls=$(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$out/$arch/funeos") || bcls=none
+    ucls=$cls
+    why="$out/$arch/funeos is a $bcls build on a $cls image, its launcher starts /usr/bin/funeos"
+else
+    pulled=$(mktemp -d "${TMPDIR:-/tmp}/devsh.XXXXXX")
+    a pull /usr/bin/funeos "$pulled/funeos" > /dev/null && [[ -s $pulled/funeos ]] ||
+        { echo "dev.sh: could not pull /usr/bin/funeos from $serial to compare its test keys" >&2; exit 1; }
+    ucls=$(python3 "$here/sig/keys.py" --points "$repo/build/sign" "$pulled/funeos") || exit 1
+    bcls=$(python3 "$here/sig/keys.py" --points "$repo/build/sign" "$out/$arch/funeos") || exit 1
+    why="$out/$arch/funeos carries the test keys of a $bcls build, the unit's /usr/bin/funeos those of a $ucls build"
+fi
+if [[ $bcls != "$ucls" || $bcls == mixed ]]; then
+    [[ $mix == yes ]] || { echo "dev.sh: $why; $dev/trustmix allows the mix" >&2; exit 1; }
+    mixed="dev.sh: pushed under $dev/trustmix, a $bcls build on a $ucls unit"
+fi
 "$here/dev/mapkeep.sh" --class push "$out/$arch"
 want=$(md5sum < "$out/$arch/funeos" | cut -c1-32)
 a shell "mkdir -p $dev"
 a push "$out/$arch/funeos" "$dev/funeos.tmp"
 have=$(a shell "md5sum $dev/funeos.tmp" | cut -c1-32)
 [[ $have == "$want" ]] || { echo "dev.sh: pushed md5 $have, local $want" >&2; exit 1; }
+[[ -z $mixed ]] || echo "$mixed"
 if [[ $board != ap80 ]]; then
     res=$(a shell "chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos 2>&1")
     res=${res//$'\r'/}

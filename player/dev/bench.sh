@@ -1,5 +1,25 @@
 #!/bin/sh
 cd "$(dirname "$0")" || exit 1
+bin=${BIN:-/data/funeos/dev/funeos}
+[ -x "$bin" ] || bin=/usr/bin/funeos
+want=
+read -r want 2> /dev/null < /etc/funeos/trust
+if [ -n "$want" ] && [ "$bin" != /usr/bin/funeos ]; then
+    got=$(grep -x -F -e "funeos-trust release" -e "funeos-trust fwtest" -e "funeos-trust testkey" "$bin" 2> /dev/null)
+    got=${got#funeos-trust }
+    case $got in
+        release | fwtest | testkey) ;;
+        '') got=none ;;
+        *) got=mixed ;;
+    esac
+    if [ "$got" != "$want" ]; then
+        if [ ! -f /data/funeos/dev/trustmix ] || [ -L /data/funeos/dev/trustmix ]; then
+            echo "$bin trust $got on a $want image, not run; /data/funeos/dev/trustmix allows the mix"
+            exit 2
+        fi
+        echo "$bin trust $got on a $want image, run under /data/funeos/dev/trustmix"
+    fi
+fi
 if ! mkdir /tmp/funeos-devlock 2>/dev/null; then
     echo "device busy: $(cat /tmp/funeos-devlock/owner 2>/dev/null)"
     exit 75
@@ -7,8 +27,6 @@ fi
 trap '/usr/bin/funeos.sh restart; rm -rf /tmp/funeos-devlock' EXIT
 trap 'exit 1' HUP INT TERM
 echo player-bench > /tmp/funeos-devlock/owner
-bin=${BIN:-/data/funeos/dev/funeos}
-[ -x "$bin" ] || bin=/usr/bin/funeos
 /usr/bin/funeos.sh stop
 mkdir -p /tmp/funeos-bench
 secs=${SECS:-30}

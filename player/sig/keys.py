@@ -125,7 +125,46 @@ def present_fw(root, bins):
                 fail(f"{b} lacks the firmware test key {kid}")
 
 
+classes = {"release": (False, False), "fwtest": (True, False), "testkey": (True, True)}
+
+
+def point_class(root, b, data):
+    fw = [point in data for _, point in load(os.path.join(root, "fw-keys", "test"))]
+    svc = [point in data for _, point in load(os.path.join(root, "svc-keys", "test"))]
+    if not fw or not svc:
+        fail("no firmware or svc test keys to look for")
+    for cls, (f, s) in classes.items():
+        if fw == [f] * len(fw) and svc == [s] * len(svc):
+            return cls
+    print(f"keys.py: {b} carries {sum(fw)} of the {len(fw)} firmware and {sum(svc)} of the {len(svc)} svc test keys",
+          file=sys.stderr)
+    return "mixed"
+
+
+def trust(root, b):
+    with open(b, "rb") as f:
+        data = f.read()
+    marks = re.findall(rb"(?<=\n)funeos-trust ([a-z]*)(?=\n)", data)
+    if len(marks) != 1 or marks[0].decode() not in classes:
+        fail(f"{b}: trust marks {[m.decode() for m in marks]}, want one of release, fwtest, testkey")
+    cls = marks[0].decode()
+    got = point_class(root, b, data)
+    if got != cls:
+        fail(f"{b}: a {cls} mark on the test keys of a {got} build")
+    print(cls)
+
+
+def points(root, b):
+    with open(b, "rb") as f:
+        print(point_class(root, b, f.read()))
+
+
 def main():
+    if sys.argv[1:2] in (["--trust"], ["--points"]):
+        if len(sys.argv) != 4:
+            fail("usage: keys.py --trust|--points BUILD_DIR BIN")
+        (trust if sys.argv[1] == "--trust" else points)(sys.argv[2], sys.argv[3])
+        return
     if len(sys.argv) >= 3 and sys.argv[1] == "--absent":
         absent(sys.argv[2], sys.argv[3:])
         return
@@ -133,7 +172,7 @@ def main():
         present_fw(sys.argv[2], sys.argv[3:])
         return
     if len(sys.argv) != 3:
-        fail("usage: keys.py BUILD_DIR OUT | keys.py --absent|--present-fw BUILD_DIR BIN...")
+        fail("usage: keys.py BUILD_DIR OUT | keys.py --absent|--present-fw BUILD_DIR BIN... | keys.py --trust|--points BUILD_DIR BIN")
     root, dst = sys.argv[1], sys.argv[2]
     seen, release = {}, {}
     lines = ["#pragma once", ""]

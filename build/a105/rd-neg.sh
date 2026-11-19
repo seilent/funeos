@@ -46,10 +46,11 @@ po=$work/a105-player-neg
 rm -rf "${po:?}"
 mkdir -p "$po"
 cp -rs "${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105" "$po/a105"
-f=$(cat "$po/a105/fwtest")
-rm -f "$po/a105/fwtest"
-echo $((1 - f)) > "$po/a105/fwtest"
-FUNEOS_PLAYER_OUT=$po run "a flipped fwtest in the player out: the ramdisk marker no longer matches" "ramdisk marker"
+f=release
+[[ $(cat "$po/a105/trust") != release ]] || f=fwtest
+rm -f "$po/a105/trust"
+echo "$f" > "$po/a105/trust"
+FUNEOS_PLAYER_OUT=$po run "a flipped trust class in the player out: its funeos no longer matches it" "trust says $f"
 rm -rf "${po:?}"
 rm -rf "${kn:?}"
 mkdir -p "$kn"

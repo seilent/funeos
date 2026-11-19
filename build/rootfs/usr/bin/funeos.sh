@@ -756,6 +756,26 @@ devrefused() {
     say "dev binary refused, it or its dirs not owned by uid $(id -u) or group or world writable$1"
 }
 
+devtrust() {
+    local want= got
+    read -r want 2> /dev/null < "$r/etc/funeos/trust"
+    [ -n "$want" ] || return 0
+    got=$(grep -x -F -e "funeos-trust release" -e "funeos-trust fwtest" -e "funeos-trust testkey" "$d/dev/funeos" 2> /dev/null)
+    got=${got#funeos-trust }
+    [ "$got" = "$want" ] && return 0
+    case $got in
+        release | fwtest | testkey) ;;
+        '') got=none ;;
+        *) got=mixed ;;
+    esac
+    if [ -f "$d/dev/trustmix" ] && [ ! -L "$d/dev/trustmix" ]; then
+        [ -z "$1" ] || say "dev binary trust $got on a $want image, started under dev/trustmix"
+        return 0
+    fi
+    [ -z "$1" ] || say "dev binary trust $got on a $want image, not started, $r/usr/bin/funeos instead"
+    return 1
+}
+
 fix_words() {
     if [ $fam = a105 ]; then
         echo "Put a fixed, signed $board.upt on the card."
@@ -963,7 +983,7 @@ EOF
 
 crashnet() {
     local x o kind=fix
-    if [ $fam != x1600 ] && [ $nodev = 0 ] && devbin; then
+    if [ $fam != x1600 ] && [ $nodev = 0 ] && devbin && devtrust; then
         nodev=1
         put_n 0
         say "n $1, dev binary off until the next boot"
@@ -2315,7 +2335,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             crashnet $n
             n=$(num "$runs")
         elif [ $n -ge 3 ]; then
-            if devbin; then
+            if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
             elif ! recovery_gate; then
                 quit "crash net"
@@ -2356,7 +2376,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         done
         bin=$r/usr/bin/funeos
         if [ $nodev = 0 ] && devbin; then
-            bin=$d/dev/funeos
+            devtrust say && bin=$d/dev/funeos
         elif [ $nodev = 0 ] && [ $devsaid = 0 ] && devbad; then
             devrefused
         fi

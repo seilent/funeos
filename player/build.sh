@@ -92,11 +92,18 @@ fi
 asan=${FUNEOS_ASAN:-0}
 tsan=${FUNEOS_TSAN:-0}
 seq=$("$repo/build/sign/fwseq.sh" "$version")
-testkey=${FUNEOS_SIG_TESTKEY:-0} fwtest=0
-[[ -n ${FUNEOS_SIG_TESTKEY:-} || $board != a105 || $seq != 0 ]] || fwtest=1
+testkey=${FUNEOS_SIG_TESTKEY:-0} fwtest=${FUNEOS_SIG_FWTEST:-0}
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
+[[ $fwtest == 0 || $fwtest == 1 ]] || { echo "build.sh: FUNEOS_SIG_FWTEST $fwtest, want 0 or 1" >&2; exit 2; }
 [[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
     { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
+[[ $fwtest == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+    { echo "build.sh: FUNEOS_SIG_FWTEST=1 with the release version $version" >&2; exit 2; }
+[[ $fwtest == 1 && $board != a105 ]] && { echo "build.sh: FUNEOS_SIG_FWTEST=1 on board $board, want a105" >&2; exit 2; }
+[[ $fwtest == 1 && $testkey == 1 ]] && { echo "build.sh: FUNEOS_SIG_FWTEST=1 with FUNEOS_SIG_TESTKEY=1, want one" >&2; exit 2; }
+trust=release
+[[ $fwtest == 1 ]] && trust=fwtest
+[[ $testkey == 1 ]] && trust=testkey
 con=${FUNEOS_CON:-0}
 [[ $con == 0 || $con == 1 ]] || { echo "build.sh: FUNEOS_CON $con, want 0 or 1" >&2; exit 2; }
 [[ $con == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
@@ -274,7 +281,7 @@ if [[ $what == source ]]; then
 fi
 
 lists_all() {
-    local v
+    local v vs=(con rel testkey)
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
     lsone() {
@@ -291,6 +298,7 @@ lists_all() {
     lsone con FUNEOS_LISTS_TARGET=dev FUNEOS_CON=1
     lsone rel FUNEOS_LISTS_TARGET=dev FUNEOS_VERSION=v0.0.1
     lsone testkey FUNEOS_LISTS_TARGET=dev FUNEOS_SIG_TESTKEY=1
+    [[ $board != a105 ]] || { lsone fwtest FUNEOS_LISTS_TARGET=dev FUNEOS_SIG_FWTEST=1; vs+=(fwtest); }
     [[ $arch != a64g ]] || lsone probe FUNEOS_LISTS_TARGET=probe
     {
         "$repo/build/lib/facts.sh" --lists "$board-facts" "$board"
@@ -299,7 +307,7 @@ lists_all() {
         awk 'NR == FNR {seen[$0] = 1; next} !($0 in seen) {$1 = $1 "-con"; print}' "$lsdir/host" "$lsdir/hostcon"
         cat "$lsdir/dev"
         [[ $arch != a64g ]] || cat "$lsdir/probe"
-        for v in con rel testkey; do
+        for v in "${vs[@]}"; do
             awk -v v="$v" 'NR == FNR {seen[$0] = 1; next} !($0 in seen) {$1 = $1 "-" v; print}' "$lsdir/dev" "$lsdir/$v"
         done
     } | lsnorm "$aout" @aout "$out" @out "$bt_out" @btout "$cache" @cache "$repo" @repo > "$lsdir/all"
@@ -487,7 +495,7 @@ deps() {
     python3 "$here/svc/svcmin.py" "$repo/build/sign/svc-min.txt" "$out/sig/svcmin.inc"
     echo "$seq" > "$out/seq"
     echo "$testkey" > "$out/testkey"
-    echo "$fwtest" > "$out/fwtest"
+    echo "$trust" > "$out/trust"
     echo "$con" > "$out/con"
     table_out
     if ((net)); then
@@ -894,8 +902,8 @@ compile() {
         mobj1=("${mobj0[@]}")
     fi
     local skey=()
-    [[ $testkey == 1 ]] && skey=(-DFD_SIG_TESTKEY)
-    [[ $testkey == 0 && $fwtest == 1 ]] && skey=(-DFD_SIG_FWTEST)
+    [[ $trust == testkey ]] && skey=(-DFD_SIG_TESTKEY)
+    [[ $trust == fwtest ]] && skey=(-DFD_SIG_FWTEST)
     pool object "$dir/obj/sig0_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 -DFUNEOS_SEQ="$seq" "${skey[@]}" \
         "$@" -c "$here/sig/sig.cpp"
     for s in sig/sig.cpp tests/sig_test.cpp; do
@@ -1062,13 +1070,13 @@ compile() {
         pool binary "$dir/funeos-con-testserve" "$cxx" "$@" "$ob"/con_{proto,trust,exec,helper}.cpp.o "$ob/con_main_ts.cpp.o" \
             "${mobj0[@]}" -Wl,--gc-sections
     drain
-    if [[ $testkey == 0 && -z ${link_only+x} ]] && ((lsmode == 0)); then
-        if [[ $fwtest == 1 ]]; then
-            python3 "$here/sig/keys.py" --present-fw "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
-        else
-            python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
-        fi
-        [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-fwsig-test" 2> /dev/null &&
+    if [[ -z ${link_only+x} ]] && ((lsmode == 0)); then
+        local f tc
+        for f in funeos funeos-fwsig; do
+            tc=$(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$dir/$f") || return 1
+            [[ $tc == "$trust" ]] || { echo "build.sh: $dir/$f is a $tc build, want $trust" >&2; return 1; }
+        done
+        [[ $testkey == 0 && $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-fwsig-test" 2> /dev/null &&
             { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
     fi
     return 0

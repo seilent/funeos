@@ -2,3 +2,4 @@
 bring up image without /etc/funeos/norefill	bring up image without /$(conf bringup)
 no kMtpId in player/board/a105.h	no kMtpId in the $b board facts
 squashfs compression or block size differs from stock	squashfs compression differs from stock
+no $1/testkey or $1/fwtest, run BOARD=$b player/build.sh $arch	$1/$arch/funeos is a $c build, $1/trust says $(cat "$1/trust" 2> /dev/null || echo nothing)

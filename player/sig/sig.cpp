@@ -21,6 +21,16 @@ namespace {
 
 #include "keys.inc"
 
+#ifdef FD_SIG_TESTKEY
+#define FD_SIG_TRUST "testkey"
+#elif defined(FD_SIG_FWTEST)
+#define FD_SIG_TRUST "fwtest"
+#else
+#define FD_SIG_TRUST "release"
+#endif
+
+__attribute__((used)) const char kTrustMark[] = "\nfuneos-trust " FD_SIG_TRUST "\n";
+
 constexpr char kFwMagic[] = "FNFWSIG1";
 constexpr char kSvcMagic[] = "FNSVCST2";
 constexpr char kFwEnd[] = "FNFWEND1";

@@ -54,17 +54,13 @@ testbuild() {
 }
 
 marker() {
-    local board=$1 out=$2 kind=$4 m f t s want=0
-    m=$(cat "$3/etc/funeos/testkey" 2> /dev/null) || die "marker: no etc/funeos/testkey in the image"
-    f=$(cat "$out/fwtest" 2> /dev/null) || die "marker: no $out/fwtest, run BOARD=$board player/build.sh $arch"
-    t=$(< "$out/testkey")
-    s=$(< "$out/seq")
-    [[ $f == 0 || ($f == 1 && $board == a105 && $s == 0 && $t == 0) ]] ||
-        die "marker: fwtest $f on board $board, seq $s, testkey $t; fwtest is 1 only on an a105 seq 0 build without the test key"
-    [[ $kind == test || $f == 1 ]] && want=1
-    [[ $m == "$want" ]] || die "marker: etc/funeos/testkey $m, want $want ($kind key image, fwtest $f)"
+    local m s want=0
+    m=$(cat "$2/etc/funeos/testkey" 2> /dev/null) || die "marker: no etc/funeos/testkey in the image"
+    s=$(< "$1/seq")
+    [[ $3 == release ]] || want=1
+    [[ $m == "$want" ]] || die "marker: etc/funeos/testkey $m, want $want (a $3 build)"
     [[ $s == 0 || $m == 0 ]] || die "marker: etc/funeos/testkey $m on a release pack (seq $s)"
-    echo "svcpack: marker etc/funeos/testkey $m ($kind key image, fwtest $f)"
+    echo "svcpack: marker etc/funeos/testkey $m (a $3 build)"
 }
 
 field() { awk -v k="$1" '$1 == k {$1 = ""; print substr($0, 2)}' <<< "$2"; }
@@ -114,13 +110,24 @@ pack() {
 
 verify() {
     local board=$1 out=$2 root=$3 d=$3/usr/libexec/funeos-svc rows got id st size flag mach want info kind=release
-    local tool=${FUNEOS_SVCIMAGE:-$out/svc-host/funeos-svcimage} bad=() packed=() p t m u g rc=0
+    local tool=${FUNEOS_SVCIMAGE:-$out/svc-host/funeos-svcimage} bad=() packed=() p t m u g rc=0 tc
     [[ -x $tool ]] || die "no $tool, run BOARD=$board player/build.sh $arch"
     rows=$(entries)
     if testbuild "$out" "$root/usr/bin/funeos"; then
         kind=test
     fi
-    marker "$board" "$out" "$root" "$kind"
+    tc=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$root/usr/bin/funeos") ||
+        die "keys.py --trust refuses $root/usr/bin/funeos"
+    [[ -f $root/etc/funeos/trust ]] || die "no etc/funeos/trust in $root"
+    [[ $(< "$root/etc/funeos/trust") == "$tc" ]] ||
+        die "etc/funeos/trust holds $(< "$root/etc/funeos/trust"), usr/bin/funeos is a $tc build"
+    [[ $kind == test && $tc == testkey || $kind == release && $tc != testkey ]] ||
+        die "$out/testkey says a $kind key image, usr/bin/funeos is a $tc build"
+    [[ -f $out/trust && $(< "$out/trust") == "$tc" ]] ||
+        die "$out/trust says $(cat "$out/trust" 2> /dev/null || echo nothing), usr/bin/funeos is a $tc build"
+    [[ $tc != fwtest || $board == a105 ]] || die "usr/bin/funeos is a fwtest build for $board, fwtest is the a105's"
+    echo "svcpack: etc/funeos/trust $tc, the class of usr/bin/funeos"
+    marker "$out" "$root" "$tc"
     got=$("$tool" check "$root" "$board" "$kind" "$owner") || rc=$?
     ((rc <= 1)) || die "$tool check $root $board failed, rc $rc"
     while read -r id st size flag mach; do

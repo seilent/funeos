@@ -73,11 +73,18 @@ release_keys() {
         die "release version (seq $(cat "$1/seq")) with a test key in funeos or funeos-fwsig"
 }
 
+trust_class() {
+    local c
+    c=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$1/$arch/funeos") || die "keys.py --trust refuses $1/$arch/funeos"
+    [[ -f $1/trust && $(< "$1/trust") == "$c" ]] ||
+        die "$1/$arch/funeos is a $c build, $1/trust says $(cat "$1/trust" 2> /dev/null || echo nothing)"
+    echo "$c"
+}
+
 testkey_mark() {
-    local t f
-    t=$(cat "$1/testkey" 2> /dev/null) && f=$(cat "$1/fwtest" 2> /dev/null) ||
-        die "no $1/testkey or $1/fwtest, run BOARD=$b player/build.sh $arch"
-    [[ $t == 1 || $f == 1 ]] && echo 1 || echo 0
+    local c
+    c=$(trust_class "$1") || exit 1
+    [[ $c == release ]] && echo 0 || echo 1
 }
 
 tag_of() {
@@ -248,6 +255,8 @@ player_files() {
     mkdir -p "$g/etc/funeos"
     "$repo/build/lib/vfatopts.sh" "$b" > "$g/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
+    trust_class "$o" > "$g/etc/funeos/trust"
+    chmod 664 "$g/etc/funeos/trust"
     testkey_mark "$o" > "$g/etc/funeos/testkey"
     chmod 644 "$g/etc/funeos/testkey"
     case $(conf rescue_form) in
@@ -786,7 +795,7 @@ account() {
 }
 
 stage_rootfs() {
-    local p d f a m tag path files accts
+    local p d f a m tag path files accts tc
     hook_kernel check
     stage_inputs
     fall_check "$o/fallback"
@@ -847,6 +856,8 @@ stage_rootfs() {
         add 644 "$f" "usr/resource/fonts/${f##*/}" player
     done
     add 644 "$o/seq" etc/funeos/seq player
+    tc=$(trust_class "$o") || exit 1
+    echo "$tc" | text 644 etc/funeos/trust
     testkey_mark "$o" > "$dir/testkey"
     add 644 "$dir/testkey" etc/funeos/testkey player
     add 644 "$o/datatable" etc/funeos/datatable player

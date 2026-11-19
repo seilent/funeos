@@ -36,6 +36,8 @@ PLD=/mnt/sd_0/Playlists
 SL=/mnt/sd_0/.scrobbler.log
 HS=/sys/devices/platform/hold_switch/state
 PR=${WALK_PENDING_ROOT:-/data/local/tmp}
+NOBT=${WALK_NOBT:-}
+umask 077
 LA=${WALK_LOGS_ASIDE_ROOT:-/data}
 ka=""
 mode=${1:-walk}
@@ -62,6 +64,7 @@ gl0=0
 dm=0
 keepfb=1
 mdmade=0
+pivrow_key=38
 cl0=
 cl1=
 
@@ -77,11 +80,15 @@ say() {
     WALK_LOG*MISMATCH*) VR="$VR log-mismatch" ;;
     WALK_TOUCH*) VR="$VR touch" ;;
     "WALK_CRASH "[1-9]*) VR="$VR crash" ;;
+    "WALK_CARD CHANGED"*) VR="$VR card" ;;
+    "WALK_DATA CHANGED"* | "WALK_DATA the after list"*) VR="$VR data" ;;
     "WALK_NOTE album-too-short"*) VR="$VR album-too-short" ;;
     WALK_END*) WE=1 ;;
     esac
     echo "$(cut -d' ' -f1 /proc/uptime) $*"
 }
+
+rcmd() { echo "WALK_DIR=$W WALK_OWNER=$O WALK_ROUTE=$RT sh $ME restore"; }
 
 verdict() {
     [ -s "$W/deadman.log" ] && grep -q "WALK_DEADMAN the walk" "$W/deadman.log" && VR="$VR deadman"
@@ -195,7 +202,7 @@ files() {
         [ -d "$cd" ] || continue
         c=${cd#"$D"/cards/}
         c=${c%/}
-        for f in queue.bin history.bin spot.json pins.bin books.bin seekidx.bin; do
+        for f in queue.bin history.bin spot.json pins.bin books.bin seekidx.bin playlists.bin lyroff.bin; do
             echo "cards/$c/$f"
         done
     done
@@ -262,8 +269,11 @@ pl_check() {
         return 0
     fi
     pkd=$W/kept/$(date +%Y%m%d-%H%M%S)/pl
-    mkdir -p "${pkd%/pl}" && mv "$S/pl" "$pkd" && echo "$pkd" > "$S/pl.done" || return 1
-    say "WALK_PLAYLISTS CHANGED edited [${pe# }] new [${pn# }] removed [${pr# }], the set from before the walk in $pkd"
+    say "WALK_PLAYLISTS CHANGED edited [${pe# }] new [${pn# }] removed [${pr# }], the set from before the walk goes to $pkd"
+    if ! { mkdir -p "${pkd%/pl}" && mv "$S/pl" "$pkd" && echo "$pkd" > "$S/pl.done"; }; then
+        : > "$S/pl.keep"
+        return 1
+    fi
     while IFS= read -r f; do
         case $f in *.m3u8) ;; *) say "WALK_NOTE $f not taken by rb playlists" ;; esac
     done < "$S/pl.odd"
@@ -279,7 +289,7 @@ sl_sum() {
 }
 
 save() {
-    [ -e "$S/done" ] && { keep=1; say "WALK_STOP a save from an earlier walk is in $S, run: sh $0 restore"; return 1; }
+    [ -e "$S/done" ] && { keep=1; say "WALK_STOP a save from an earlier walk is in $S, run: $(rcmd)"; return 1; }
     rm -rf "${S:?}"
     mkdir -p "$S/f"
     : > "$S/absent"
@@ -295,7 +305,7 @@ save() {
         c=${cd#"$D"/cards/}
         c=${c%/}
         mkdir -p "$S/f/cards/$c"
-        for f in queue.bin history.bin spot.json pins.bin books.bin seekidx.bin; do
+        for f in queue.bin history.bin spot.json pins.bin books.bin seekidx.bin playlists.bin lyroff.bin; do
             if [ -e "$cd$f" ]; then
                 cp -p "$cd$f" "$S/f/cards/$c/$f" || return 1
             else
@@ -320,6 +330,78 @@ save() {
     echo ok > "$S/done"
 }
 
+dmd5() {
+    files > "$S/dset" || return 1
+    feed
+    (
+        cd "$D" || exit 1
+        dc=0
+        big="
+$(find . -xdev -type f ! -path './dev/*' -size +2048k | sed 's|^\./||')
+"
+        find . -xdev -type f ! -path './dev/*' | sed 's|^\./||' | grep -Fxv -f "$S/dset" | sort | while IFS= read -r r; do
+            case $r in
+            gpufail | gpu.hang | gpu.pend | crash.log* | hang.log* | runs | shutdown.id | tefail* | kcrash/* | *.tmp | .complete | */.complete | .carried | */.carried) continue ;;
+            esac
+            case $big in *"
+$r
+"*) feed ;; esac
+            md5sum "$r"
+            dc=$((dc + 1))
+            if [ $((dc % 25)) = 0 ]; then
+                feed
+            fi
+        done
+    ) > "$1" 2> /dev/null || return 1
+    chmod 600 "$1"
+    feed
+}
+
+dtag() {
+    case $1 in
+    svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | scrob/auth* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon*) echo secret ;;
+    svc/uids.bin | cards/*/library.bin | cards/*/paths.bin) echo state ;;
+    settings.ini | eqear.ini | eq/* | eq-* | state.json | cards/*/queue.bin | cards/*/spot.json | cards/*/history.bin | cards/*/pins.bin | cards/*/lyroff.bin | cards/*/playlists.bin | playlog.bin | playlog.bin.svc | cardlog.bin | cardlog.bin.svc | art/* | svc/*.prefs | svc/events.bin) echo user ;;
+    .funeos-dir | sdmnt-stray.* | setup/* | model) echo keep ;;
+    *) echo state ;;
+    esac
+}
+
+dmd5_cmp() {
+    [ -e "$S/data.before" ] || return 0
+    dmd5 "$S/data.after" || { say "WALK_DATA the after list of $D was not written"; return 0; }
+    awk 'NR == FNR { b[substr($0, 35)] = substr($0, 1, 32); next }
+        { p = substr($0, 35); if (!(p in b)) print "new " p; else if (b[p] != substr($0, 1, 32)) print "changed " p; delete b[p] }
+        END { for (p in b) print "gone " p }' "$S/data.before" "$S/data.after" > "$S/data.diff"
+    du="" ds=""
+    while read -r dk dp; do
+        case $(dtag "$dp") in
+        user | secret) du="$du $dk:$dp" ;;
+        *) ds="$ds $dk:$dp" ;;
+        esac
+    done < "$S/data.diff"
+    if [ -z "$du$ds" ]; then
+        say "WALK_DATA unchanged: $(($(wc -l < "$S/data.after"))) files under $D outside the saved set"
+        return 0
+    fi
+    [ -z "$ds" ] || say "WALK_DATA state files moved by the walk:$ds"
+    [ -z "$du" ] || say "WALK_DATA CHANGED user or secret files outside the saved set:$du"
+    return 0
+}
+
+bt_seen() {
+    bv=$(sed -n "s/^$1=//p" "$D/settings.ini" 2> /dev/null | tail -n 1 | tr a-f A-F)
+    for bm in $NOBT; do
+        bm=$(echo "$bm" | tr a-f A-F)
+        case $bv in *"$bm"*)
+            echo match
+            return 0
+            ;;
+        esac
+    done
+    echo "no match"
+}
+
 pending() {
     pn=0
     pd=""
@@ -330,7 +412,7 @@ pending() {
     done
     [ $pn = 0 ] && return 0
     if [ $pn != 1 ]; then
-        say "WALK_STOP $pn saves left by cut walks: $(ls -d "$PR"/*/save | tr '\n' ' ')run WALK_DIR=<dir> sh $ME restore for each, the oldest last"
+        say "WALK_STOP $pn saves left by cut walks: $(ls -d "$PR"/*/save | tr '\n' ' ')run WALK_DIR=<dir> WALK_OWNER=$O sh $ME restore for each, the oldest last"
         keep=1
         exit 5
     fi
@@ -339,15 +421,15 @@ pending() {
     logs_guard
     gr=$?
     S=$S0
-    [ $gr = 0 ] || { keep=1; say "WALK_STOP the play logs of $pd could not be kept aside, nothing restored; the lock stays, run: WALK_DIR=${pd%/save} sh $ME restore"; exit 5; }
+    [ $gr = 0 ] || { keep=1; say "WALK_STOP the play logs of $pd could not be kept aside, nothing restored; the lock stays, run: WALK_DIR=${pd%/save} WALK_OWNER=$O sh $ME restore"; exit 5; }
     say "WALK_PENDING $pd: a cut walk's save, restored before this walk"
     say "WALK_PENDING files [$(cd "$pd/f" && find . -type f | sed 's|^\./||' | tr '\n' ' ')] absent [$(tr '\n' ' ' < "$pd/absent")] flags kept [$(tr '\n' ' ' < "$pd/dev")] made [$([ -s "$pd/madebin" ] && echo dev/funeos)$([ -s "$pd/madegl" ] && echo ' dev/funeos-gl')] gpu before [$(tr '\n' ';' < "$pd/gpu.before")]"
     (
         W=${pd%/save}
         S=$pd
         restore
-    ) || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} sh $ME restore"; exit 5; }
-    [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd, the lock stays; run: WALK_DIR=${pd%/save} sh $ME restore"; exit 5; }
+    ) || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} WALK_OWNER=$O sh $ME restore"; exit 5; }
+    [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd, the lock stays; run: WALK_DIR=${pd%/save} WALK_OWNER=$O sh $ME restore"; exit 5; }
     say "WALK_PENDING done: dev [$(ls "$V" 2> /dev/null | tr '\n' ' ')] $(gpu_state | tr '\n' ';')"
 }
 
@@ -497,8 +579,8 @@ setkey() {
 }
 
 walk_settings() {
-    wk="saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
-    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
+    wk="saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft companion=off"
+    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft companion=off"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     [ "$RT" = t3cold ] && wk="$wk accentOff=on"
     for kv in $wk; do
@@ -519,7 +601,7 @@ changed() {
 
 person() {
     case $1 in */history.bin) [ -e "$S/real" ] && return 1 ;; esac
-    case $1 in settings.ini | */pins.bin | */history.bin | */queue.bin | */books.bin) return 0 ;; esac
+    case $1 in settings.ini | */pins.bin | */history.bin | */queue.bin | */books.bin | */playlists.bin | */lyroff.bin) return 0 ;; esac
     return 1
 }
 
@@ -535,7 +617,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size accentOff; do
+    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size accentOff companion; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -546,7 +628,8 @@ restore() {
     [ -e "$S/done" ] || { say "WALK_RESTORE nothing saved in $S"; return 0; }
     if [ $stopfail = 1 ]; then
         urgent "funeos did not stop"
-        say "WALK_STOP the walk's stop failed before any change, no second stop; the fresh save is dropped"
+        walk_flags
+        say "WALK_STOP the walk's stop failed after its noscrob write and before any other change: the walk's flags are removed with a HUP to the running player, no second stop; the fresh save is dropped"
         rm -rf "${S:?}"
         return 0
     fi
@@ -557,7 +640,7 @@ restore() {
         rm -f "${S:?}/madebin" "${S:?}/madegl" "${S:?}/nodev"
         echo "$FL" | tr ' ' '\n' > "$S/dev"
         volume0
-        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay; after the reset run: sh $0 restore"
+        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay, the play logs in $S/f and the walk keys in settings.ini; after the reset run: $(rcmd)"
         return 2
     fi
     ok=1
@@ -609,6 +692,7 @@ restore() {
         fi
         ;;
     esac
+    dmd5_cmp
     volume0 || ok=0
     start_player || ok=0
     if [ $ok = 1 ] && [ -e "$S/applied" ]; then
@@ -617,6 +701,11 @@ restore() {
         else
             ok=0
         fi
+    fi
+    if [ $ok = 1 ] && [ -e "$S/pl.keep" ] && [ -d "$S/pl" ]; then
+        echo ok > "$S/applied"
+        say "WALK_STOP the playlists set from before the walk is still in $S/pl: the save stays, marked applied; move the set out by hand, then run: $(rcmd)"
+        return 1
     fi
     if [ $ok = 1 ]; then
         rm -rf "${S:?}"
@@ -628,6 +717,36 @@ restore() {
     pidof funeos > /dev/null || urgent "funeos is not running after the restore"
     say "WALK_STOP restore incomplete (a copy or the start failed): the save is marked applied, so a later restore copies nothing and only puts back the flags, the binary and the volume; the save and the lock stay in $S"
     return 1
+}
+
+card_note() {
+    case $1 in art/* | lyrics/*) return 0 ;; esac
+    return 1
+}
+
+card_check() {
+    if [ ! -d "$C" ]; then
+        say "WALK_CARD no $C"
+        return 0
+    fi
+    find "$C" -type f -newer "$S/cardmark" > "$S/card.changed" 2> /dev/null
+    cn=0
+    ca=0
+    while IFS= read -r cf; do
+        if card_note "${cf#"$C"/}"; then
+            ca=$((ca + 1))
+            say "WALK_CARD cache $cf"
+        else
+            cn=$((cn + 1))
+            say "WALK_CARD newer $cf"
+        fi
+    done < "$S/card.changed"
+    [ $ca = 0 ] || say "WALK_CARD art and lyrics caches: $ca files under $C/art and $C/lyrics newer than the save, a note"
+    if [ $cn = 0 ]; then
+        say "WALK_CARD unchanged under $C outside the art and lyrics caches"
+    else
+        say "WALK_CARD CHANGED: $cn files under $C newer than the save outside the art and lyrics caches"
+    fi
 }
 
 changes() {
@@ -652,16 +771,7 @@ changes() {
             fi
         done
     fi
-    if [ -d "$C" ]; then
-        find "$C" -type f -newer "$S/cardmark" > "$S/card.changed" 2> /dev/null
-        if [ -s "$S/card.changed" ]; then
-            say "WALK_CARD CHANGED: $(wc -l < "$S/card.changed") files under $C newer than the save: $(head -n 5 "$S/card.changed" | tr '\n' ' ')"
-        else
-            say "WALK_CARD unchanged under $C"
-        fi
-    else
-        say "WALK_CARD no $C"
-    fi
+    card_check
     if [ -e "$S/scrobble" ]; then
         sa=$(sl_sum)
         if [ "$sa" = "$(cat "$S/scrobble")" ]; then
@@ -762,7 +872,7 @@ deadman() {
     : > "$V/nullsink"
     volume0
     start_player
-    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]; run: sh $ME restore"
+    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]; run: $(rcmd)"
 }
 
 dm_off() {
@@ -1194,7 +1304,7 @@ path_ok() {
 }
 
 queue_parse() {
-    od -A n -t u1 -v "$1" | awk '
+    od -A n -t u1 -v "$1" | LC_ALL=C awk '
     function u(p) { return b[p] + 256 * b[p + 1] + 65536 * b[p + 2] + 16777216 * b[p + 3] }
     { for (i = 1; i <= NF; i++) b[nb++] = $i }
     END {
@@ -1687,7 +1797,7 @@ kill_route() {
     wait $kp
     lost_check kill-pan kill "gl helper exit" "$f2"
     hang_now kill-pan
-    grep -q lost "$R/$(printf '%02d' $n)-swrfd14.frames" || say "WALK_NOTE kill-pan: no lost mark on the pan's frames line"
+    grep -Eq ', lost [1-9]|, lost,|, fault [1-9]' "$R/$(printf '%02d' $n)-swrfd14.frames" || say "WALK_NOTE kill-pan: no lost mark on the pan's frames line"
     if [ -f "$ref" ] && [ -f "$R/$(printf '%02d' $n)-swrfd14.fb" ]; then
         dif=$(cmp -l "$ref" "$R/$(printf '%02d' $n)-swrfd14.fb" 2> /dev/null | wc -l)
         tot=$(wc -c < "$ref")
@@ -2790,6 +2900,68 @@ t5press_route() {
     t5p_rep L-t5-r2 560 772 160 2
 }
 
+chain_case() {
+    chn=$1 cht=$2 chg=$3
+    shift 3
+    chi=0
+    for chd in "$@"; do
+        chi=$((chi + 1))
+        case $chd in
+        L) chs=-1 ;;
+        R) chs=1 ;;
+        esac
+        start_at 200 233
+        chj=1
+        while [ $chj -le 6 ]; do
+            move_to $((200 + chs * 140 * chj / 7))
+            chj=$((chj + 1))
+        done
+        chm=$GM
+        E=""
+        rec 3 53 $((200 + chs * 150))
+        rec 0 0 0
+        eval "CHD$chi=\$GD CHM$chi=\$chm CHU$chi=\$E\$GU"
+    done
+    chj=1
+    while [ $chj -le $chi ]; do
+        [ $chj -gt 1 ] && nap "$chg"
+        eval "GD=\$CHD$chj GM=\$CHM$chj chup=\$CHU$chj"
+        send 16 16 "$chn flick $chj of $chi" "$chup"
+        [ $chj -gt 1 ] && wtq="$wtq|g;$chn gap $((chj - 1));$chg;0;0;$chu;0;$t0"
+        chu=$t2
+        chj=$((chj + 1))
+    done
+    shot "$chn" hub none "$cht"
+}
+
+chain_back() {
+    while [ "$1" -gt "$2" ]; do
+        swipe 160 700 560 700 12 35
+        set -- $(($1 - 1)) "$2"
+        shot "chain-back$1" hub none "$1"
+    done
+}
+
+chain_route() {
+    wake
+    keepfb=0
+    home_from_np start
+    shot start home
+    qp_is start rest
+    gpu_wait
+    lg=$gl0
+    noplay start
+    tap 400 "$(row music)"
+    shot chain-hub hub none 0
+    chain_case chain01 2 32 L L
+    chain_back 2 1
+    chain_case chain3 4 48 L L L
+    chain_back 4 1
+    chain_case backforth 1 32 L R
+    noplay chain
+    pcm_closed
+}
+
 album_route() {
     wake
     home_from_np start
@@ -2899,7 +3071,7 @@ artist_route() {
     else
         say "WALK_NOTE artist: a service session is on the unit ($ss), the service artist leg has no tap path in this route and is skipped"
     fi
-    say "WALK_ARTIST $(since "$gl0" | grep -ac "funeos: gl slot overflow, role 42 ") 'gl slot overflow, role 42' lines and $(since "$gl0" | grep -ac "funeos: gl slot overflow") slot overflow lines in all since the start"
+    say "WALK_ARTIST $(since "$gl0" | grep -ac "funeos: gl slot overflow, key $pivrow_key ") 'gl slot overflow, key $pivrow_key' (PivRow) lines and $(since "$gl0" | grep -ac "funeos: gl slot overflow") slot overflow lines in all since the start"
 }
 
 logged() {
@@ -3081,7 +3253,6 @@ fi
 own=1
 trap fin EXIT
 trap 'exit 130' INT TERM HUP
-umask 022
 mkdir -p "$W"
 rm -f "$W/nap.fifo"
 mkfifo "$W/nap.fifo" 2> /dev/null && exec 6<> "$W/nap.fifo" && NAPFD=1
@@ -3095,15 +3266,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press or t3cold"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold | chain) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press, t3cold or chain"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold)
+soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold | chain)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -3141,6 +3312,11 @@ I0=$(irq)
 hold_ok watch
 say "WALK_WATCH 60 s of the touch IRQ before any change"
 quiet 60 || { say "WALK_STOP the touch IRQ moved in the 60 s watch, someone is on the unit"; exit 5; }
+[ -n "$NOBT" ] || { say "WALK_STOP WALK_NOBT names no phone to keep the receiver and the companion off"; exit 2; }
+bc=$(bt_seen companionPhone)
+bl=$(bt_seen btLastPhone)
+say "WALK_BT companionPhone $bc, btLastPhone $bl"
+[ "$bl" = "no match" ] || { say "WALK_STOP btLastPhone is a WALK_NOBT phone: set it to the run's peer with funeOS stopped first"; exit 5; }
 pending
 rm -f "${W:?}/deadman.log"
 cl0=$(csize "$D/crash.log")
@@ -3179,6 +3355,9 @@ if [ -n "$GL" ] && [ "$(sed -n 's/^gl:x:\([0-9][0-9]*\):.*/\1/p' "$GR")" != "$GI
     say "WALK_STOP WALK_GL needs group gl $GID in /etc/group, the helper runs as $GID"
     exit 5
 fi
+case $W in "$PR"/*/*) say "WALK_STOP WALK_DIR $W is more than one level under $PR, where no later walk sees its save"; exit 2 ;; esac
+sz=$(sed -n 's/^size=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)
+[ "${sz:-standard}" = standard ] || { say "WALK_STOP settings.ini size=$sz, the row table holds the size=standard rows"; exit 5; }
 save || { say "WALK_STOP save failed"; exit 5; }
 saved=1
 rm -rf "${R:?}"
@@ -3245,13 +3424,14 @@ if [ -n "${WALK_GL:-}" ] && [ -n "${WALK_BIN:-}" ] && { [ -z "$GL" ] || [ -z "$B
 fi
 if [ -n "${WALK_GL:-}" ] && [ -z "$GL" ]; then
     case $RT in
-    g16 | soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe)
+    g16 | soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | chain)
         say "WALK_STOP WALK_GL dropped, the $RT route needs the dev helper"
         exit 5
         ;;
     esac
 fi
 { [ "$RT" = motion ] || [ "$RT" = npopen ] || [ "$RT" = pausehold ] || [ "$RT" = tiltprobe ]; } && [ "$K" != 1 ] && { say "WALK_STOP keys dropped by the install cap, the $RT route needs them"; exit 5; }
+dmd5 "$S/data.before" || { say "WALK_STOP the data list of $D was not written"; exit 5; }
 case $RT in
 kill | sim)
     echo "0 walk" > "$D/gpufail"
@@ -3309,6 +3489,7 @@ artist) artist_route ;;
 t6) t6_route ;;
 album) album_route ;;
 t5press) t5press_route ;;
+chain) chain_route ;;
 t3cold) t3cold_route ;;
 *) walk ;;
 esac

@@ -11,6 +11,25 @@ run_line = re.compile(r"funeos: frames ([a-z0-9-]+) run (\d+):")
 work_part = re.compile(r"\bwork avg ([\d.]+) p50 ([\d.]+) p95 ([\d.]+)")
 prof_line = re.compile(r"funeos: prof-frame ([a-z0-9-]+) (\d+): (.*)")
 win_prof = re.compile(r"funeos: prof ([a-z0-9-]+): .*, cpu ([\d.]+)/[\d.]+/[\d.]+")
+cpuf_part = re.compile(r"\bcpuf (\d+) \(cap (\d+), paint (\d+), slot (\d+), lost (\d+), path (\d+)\)")
+path_part = re.compile(r"\bdirect (\d+), pool (\d+)")
+class_part = re.compile(r"\bnoform (\d+), moved (\d+), down (\d+), failed (\d+)(?: \(([^)]*)\))?")
+
+
+def gl_cols(rest):
+    c, p, k = cpuf_part.search(rest), path_part.search(rest), class_part.search(rest)
+    why = []
+    if c:
+        why += [f"{n}:{v}" for n, v in zip(("cap", "paint", "slot", "lost", "path"), c.groups()[1:]) if v != "0"]
+    if p:
+        why += [f"{n}:{v}" for n, v in zip(("direct", "pool"), p.groups()) if v != "0"]
+    cols = [c.group(1) if c else "-", ",".join(why) or "-"]
+    if k:
+        fails = ",".join(x.replace(" ", ":") for x in (k.group(5) or "").split(", ") if x)
+        cols += [k.group(1), k.group(2), k.group(3), k.group(4), fails or "-"]
+    else:
+        cols += ["-"] * 5
+    return " ".join(cols)
 
 
 def snap(path):
@@ -192,9 +211,11 @@ def main(run):
             w = work_part.search(m.group(6))
             lp = 100.0 * late / nfr if nfr else 0.0
             table.append(f"{label} {fam} {runs.get(fam, 0)} {fps} {lp:.1f} {w.group(1) if w else '-'} {w.group(2) if w else '-'} {w.group(3) if w else '-'} "
-                         f"{hot.get(fam, 0)} {res} {trans} {clock} {temps(cur)} {share(ui)} {other[1]} {other[0]:.1f}")
+                         f"{hot.get(fam, 0)} {res} {trans} {clock} {temps(cur)} {share(ui)} {other[1]} {other[0]:.1f} "
+                         f"{gl_cols(m.group(6))}")
         prev, prevf = after or cur, cur
-    print("label family runs fps late_pct work_avg work_p50 work_p95 spikes residency_mhz_ms transitions start_clock_mhz temp_c ui_share top_other top_other_share")
+    print("label family runs fps late_pct work_avg work_p50 work_p95 spikes residency_mhz_ms transitions start_clock_mhz temp_c ui_share top_other top_other_share "
+          "cpuf cpuf_why noform moved down failed failed_why")
     for r in table:
         print(r)
     print("spike label family frame work p50 cpu p50 residency other | sections (prof-frame lines exist only for frames over 16.3 ms of work and events)")

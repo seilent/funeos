@@ -16,7 +16,9 @@ missing() {
 [[ -f $u && -f $s/a105.files ]] || missing "no $u or $s/a105.files, run build/a105/fw.sh all"
 k=$(mktemp -d) || missing "no scratch dir"
 cp "$u" "$k/upt" && cp "$o/build.txt" "$k/build.txt" || { rm -rf "${k:?}"; missing "$u or $o/build.txt not copied"; }
-pass=0 fail=0
+pass=0 fail=0 step=verify
+tc=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105/a64/funeos") ||
+    { rm -rf "${k:?}"; missing "keys.py --trust refuses the build's a64/funeos"; }
 
 restore() {
     cp "$k/upt" "$u" && cp "$k/build.txt" "$o/build.txt" && rm -rf "${n:?}"
@@ -26,7 +28,7 @@ trap 'restore && rm -rf "${k:?}" || echo "a105-upt-neg: restore failed, copies i
 run() {
     local what=$1 want=$2 out rc=0
     shift 2
-    out=$(env "$@" "$repo/build/a105/fw.sh" verify 2>&1) || rc=$?
+    out=$(env "$@" "$repo/build/a105/fw.sh" "$step" 2>&1) || rc=$?
     if ((rc != 0)) && [[ $out == *"$want"* ]]; then
         echo "PASS $what: $(grep -F -m 1 -- "$want" <<< "$out")"
         pass=$((pass + 1))
@@ -72,11 +74,11 @@ EOF
 }
 
 keyed() {
-    local man=$1 path=$2 add=${3:-key} b src
+    local man=$1 path=$2 add=${3:-key} seq=${4:-1000000} b src
     rm -rf "${n:?}"
     cp -a "$s" "$n"
     mkdir -p "$n/neg"
-    echo 1000000 > "$n/neg/seq"
+    echo "$seq" > "$n/neg/seq"
     awk '$1 ~ /^\.\/usr\/bin\/funeos/ && $2 == "f" {print $1, $5}' "$n/$man" > "$n/neg.bins"
     grep -q "^\./$path " "$n/neg.bins" || { echo "a105-upt-neg: no $path in $man" >&2; return 1; }
     while read -r b src; do
@@ -85,7 +87,7 @@ keyed() {
     if [[ $add == key ]]; then
         python3 -c 'import sys; open(sys.argv[2], "ab").write(bytes.fromhex(open(sys.argv[1]).read().strip()))' \
             "$(ls "$repo"/build/sign/fw-keys/test/*.pub | head -n 1)" "$n/neg/${path##*/}"
-    else
+    elif [[ $add == stop ]]; then
         printf '/dev/updstop' >> "$n/neg/${path##*/}"
     fi
     awk -v d="$n/neg" -v q="$n/neg/seq" '
@@ -116,6 +118,21 @@ for c in "a105.files usr/bin/funeos" "a105.files usr/bin/funeos-fwsig" "a105.fil
     keyed "$1" "$2"
     run "seq 1000000 with a test key point in $1 $2" "$n/neg/${2##*/} carries the test key" FUNEOS_A105_SCRATCH="$n"
 done
+step=upt
+for c in "a105.files usr/bin/funeos" "a105.files usr/bin/funeos-fwsig" "a105.files usr/bin/funeos-abrefill" \
+    "ramdisk.files usr/bin/funeos" "ramdisk-b.files usr/bin/funeos"; do
+    set -- $c
+    if [[ $tc == release ]]; then
+        keyed "$1" "$2" key 0
+        run "seq 0 class release with a test key point in $1 $2" "$1: seq 0 class release with a test key in a binary" \
+            FUNEOS_A105_SCRATCH="$n"
+    elif [[ $2 == usr/bin/funeos ]]; then
+        keyed "$1" "$2" none 0
+        run "seq 0 class $tc with no test key in $1" "$1: seq 0 with a binary that does not trust the test key" \
+            FUNEOS_A105_SCRATCH="$n"
+    fi
+done
+step=verify
 keyed ramdisk-b.files usr/bin/funeos stop
 run "seq 1000000 with the update debug stops in ramdisk-b.files usr/bin/funeos" \
     "ramdisk-b.files: release seq 1000000 with the update debug stops in a binary" FUNEOS_A105_SCRATCH="$n"

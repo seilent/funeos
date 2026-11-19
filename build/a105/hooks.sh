@@ -441,21 +441,37 @@ hook_pack() {
             done
             ;;
         test)
-            local m s bins
+            local m s bins tc
+            tc=$(trust_class "$o") || exit 1
             for m in "$dir/a105.files" "$dir/ramdisk.files" "$dir/ramdisk-b.files"; do
                 [[ -f $m ]] || die "no $m, run build/a105/fw.sh all"
                 s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
                 [[ -n $s && -f $s && $(cat "$s") == 0 ]] || continue
                 mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill)?$/ && $2 == "f" {print $5}' "$m")
                 ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig or funeos-abrefill"
-                python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "${bins[@]}" ||
-                    die "${m##*/}: seq 0 with a binary that does not trust the test key, its own a105.upt would be refused"
+                if [[ $tc == release ]]; then
+                    python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
+                        die "${m##*/}: seq 0 class release with a test key in a binary"
+                else
+                    python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "${bins[@]}" ||
+                        die "${m##*/}: seq 0 with a binary that does not trust the test key, its own a105.upt would be refused"
+                fi
+                echo "fw-a105: ${m##*/} seq 0, class $tc, ${#bins[@]} binaries checked"
             done
             ;;
         self)
-            local f=$o/host/funeos-fwsig rc=0
+            local f=$o/host/funeos-fwsig rc=0 tc
             [[ $(cat "$o/seq") == 0 ]] || return 0
             [[ -x $f ]] || die "no $f, run BOARD=a105 player/build.sh host"
+            tc=$(trust_class "$o") || exit 1
+            if [[ $tc == release ]]; then
+                python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$f" ||
+                    die "$f carries a test key, it is not built like the device binaries"
+                "$f" "$upt" "$upt.sig" 0 > /dev/null || rc=$?
+                ((rc == 3)) || die "$f gives ${upt##*/} rc $rc, want 3 (key): a class release unit refuses it"
+                echo "fw-a105: ${upt##*/} refused by key by the host funeos-fwsig of class release, as on the unit"
+                return 0
+            fi
             python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$f" ||
                 die "$f does not trust the test key, it is not built like the device binaries"
             "$f" "$upt" "$upt.sig" 0 > /dev/null || rc=$?

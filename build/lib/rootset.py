@@ -37,6 +37,11 @@ OWN = {
         "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "vendor", "mnt/sd_0", "root"],
     },
 }
+HELPERS = {
+    "kRescue": ["usr/bin/funeos-rescue"], "kLateStage": ["usr/libexec/funeos-late"],
+    "kHasWifi": ["usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script"],
+    "kBtCleared": ["usr/libexec/funeos-bt/funeos-bt"], "kCompanionCleared": ["usr/libexec/funeos-bt/funeos-bt"],
+}
 SH_PATH = ["bin", "sbin", "usr/bin", "usr/sbin"]
 SH_KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time"}
 SH_BUILTINS = {".", ":", "[", "alias", "bg", "break", "cd", "chdir", "command", "continue", "echo", "eval", "exec",
@@ -46,6 +51,20 @@ SH_BUILTINS = {".", ":", "[", "alias", "bg", "break", "cd", "chdir", "command", 
 INITTAB_ACTIONS = {"sysinit", "wait", "once", "respawn", "askfirst", "shutdown", "restart", "ctrlaltdel"}
 SH_NEEDS = {"mount": ("-a", "etc/fstab"), "swapon": ("-a", "etc/fstab"), "swapoff": ("-a", "etc/fstab"),
             "ifup": (None, "etc/network/interfaces"), "ifdown": (None, "etc/network/interfaces")}
+
+
+def trait_helpers(board):
+    trait = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trait.sh")
+    need = {"usr/bin/funeos-fbmsg": "the launcher draws its dead ends with it"}
+    for k, paths in HELPERS.items():
+        r = subprocess.run([trait, board, k], capture_output=True, text=True)
+        if r.returncode != 0 or r.stdout.strip() not in ("0", "1"):
+            print(f"rootset: {board}: {k} not read: {r.stderr.strip() or r.stdout.strip()}")
+            sys.exit(1)
+        if r.stdout.strip() == "1":
+            for p in paths:
+                need.setdefault(p, f"{k} is 1")
+    return need
 
 
 def sh_close(text, i, pair):
@@ -271,6 +290,7 @@ def own_rootfs(root, board, manifest):
         return 1
     with open(hdr) as f:
         ids = {"0"} | set(re.findall(r"constexpr int k[A-Za-z]*Id = ([0-9]+);", f.read()))
+    want = trait_helpers(board)
     bad = []
     built = set()
     with open(manifest) as f:
@@ -464,14 +484,15 @@ def own_rootfs(root, board, manifest):
         else:
             require(p, "files")
     initd = os.path.join(root, "etc/init.d")
-    roots = list(dict.fromkeys(cfg["roots"] + sorted(
+    roots = list(dict.fromkeys(cfg["roots"] + sorted(want) + sorted(
         f"etc/init.d/{n}" for n in (os.listdir(initd) if os.path.isdir(initd) else []) if re.match(r"S[0-9]", n))))
     for p in roots:
         r = resolve(p)
+        why = f" ({want[p]})" if p in want else ""
         if r is None:
-            bad.append(f"{p}: missing")
+            bad.append(f"{p}: missing{why}")
         elif not os.path.isfile(os.path.join(root, r)) or not os.access(os.path.join(root, r), os.X_OK):
-            bad.append(f"{p}: not an executable file")
+            bad.append(f"{p}: not an executable file{why}")
         else:
             script(p, "roots")
     init, lists = cfg["init"]
@@ -796,6 +817,10 @@ for p in sorted(required):
 for p in BOOT.get(variant, ()):
     if p not in overlay or p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
         bad.append(f"{p}: boot script not an executable overlay file in the image")
+if os.path.isfile(recipe):
+    for p, why in sorted(trait_helpers(variant).items()):
+        if p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
+            bad.append(f"{p}: not an executable file in the image ({why})")
 
 with open(os.path.join(repo, "build", "lib", "svc.txt")) as f:
     listed = {line.split()[0] for line in f if line.strip()}

@@ -121,6 +121,12 @@ stockcheck() {
     python3 "$t/copy/build/lib/rootset.py" "$t/stock" "$t/out" negs "$t/deleted" "$t/manifest" --image "$t/img" 2>&1
 }
 
+facts() {
+    mkdir -p "$t/po/$1"
+    sed -n 's/^constexpr bool \(kRescue\|kLateStage\|kHasWifi\|kBtCleared\|kCompanionCleared\) = \(true\|false\);$/\1=\2/p' \
+        "$repo/player/board/$1.h" | sed 's/=true$/=1/; s/=false$/=0/' > "$t/po/$1/board.facts"
+}
+
 check() {
     if [[ -n ${stock:-} ]]; then
         stockcheck
@@ -128,7 +134,7 @@ check() {
     fi
     (cd "$n" && find . -mindepth 1 | LC_ALL=C sort | sed 's/$/ f/') > "$t/files"
     [[ -z ${drop:-} ]] || sed -i "\\|^\\./$drop f\$|d" "$t/files"
-    python3 "${rs:-$repo/build/lib/rootset.py}" "$n" - "$board" - "$t/files" 2>&1
+    FUNEOS_PLAYER_OUT=$t/po python3 "${rs:-$repo/build/lib/rootset.py}" "$n" - "$board" - "$t/files" 2>&1
 }
 
 run() {
@@ -165,10 +171,26 @@ fresh() {
 }
 
 base a105
+facts a105
 
 board=a105
 fresh
 ok "untouched"
+fresh
+sed -i 's/^kLateStage=0$/kLateStage=1/' "$t/po/a105/board.facts"
+run "a trait whose helper the image lacks" "usr/libexec/funeos-late: missing (kLateStage is 1)"
+facts a105
+fresh
+rm "$n/usr/libexec/funeos-wifi/funeos-wifi"
+echo x > "$n/usr/libexec/funeos-wifi/funeos-wifi"
+run "a trait helper not executable" "usr/libexec/funeos-wifi/funeos-wifi: not an executable file (kHasWifi is 1)"
+fresh
+rm "$n/usr/bin/funeos-fbmsg"
+run "the dead end message tool missing" "usr/bin/funeos-fbmsg: missing (the launcher draws its dead ends with it)"
+fresh
+sed -i '/^kRescue=/d' "$t/po/a105/board.facts"
+run "a trait not in the board facts" "rootset: a105: kRescue not read: trait.sh: no kRescue in $t/po/a105/board.facts"
+facts a105
 fresh
 elf "$n/usr/bin/funeos.new" 2 62 0 static
 mv "$n/usr/bin/funeos.new" "$n/usr/bin/funeos"

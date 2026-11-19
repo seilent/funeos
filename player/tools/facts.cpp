@@ -399,6 +399,9 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kHosted", board::kHosted);
     flag("kHasWifi", board::kHasWifi);
     num("kWebPeers", board::kWebPeers);
+    flag("kRescue", board::kRescue);
+    flag("kBtCleared", board::kBtCleared);
+    flag("kCompanionCleared", board::kCompanionCleared);
     text("kLedKind", name(board::kLedKind));
     flag("kAdbToggle", board::kAdbToggle);
     text("kAdbScript", board::kAdbScript);

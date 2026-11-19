@@ -396,7 +396,7 @@ dreboot() {
         true > "$d/tefail.boot"
     fi
     say "child $child $why for 60 s, rebooting"
-    [ "$why" = "in D" ] && [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+    [ "$why" = "in D" ] &&
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting" \
             < /dev/null >> "$log" 2>&1
     [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
@@ -455,9 +455,8 @@ taint_notice() {
     read -r cur 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
     [ -n "$cur" ] && [ "$bid" != "$cur" ] || return 0
     true > "$t/funeos.taintnotice"
-    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarted after a kernel fault" \
-            < /dev/null >> "$log" 2>&1
+    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarted after a kernel fault" \
+        < /dev/null >> "$log" 2>&1
     put "$d/taintreboot" "$last"
 }
 
@@ -679,7 +678,7 @@ lock_take() {
 
 late() {
     local why up x
-    [ $fam = x1600 ] && [ -x "$r/usr/libexec/funeos-late" ] && [ ! -d "$t/funeos.late.run" ] || return 0
+    [ $fam = x1600 ] && [ ! -d "$t/funeos.late.run" ] || return 0
     if [ -e "$t/funeos.home" ]; then
         why=home
     elif [ "$1" = exit ]; then
@@ -695,7 +694,7 @@ late() {
     mkdir "$t/funeos.late.run" 2> /dev/null || return 0
     rec late start $why
     ( setsid sh -c 'echo 0 > "$FUNEOS_ROOT/proc/self/oom_score_adj"; exec "$FUNEOS_ROOT/usr/libexec/funeos-late"' \
-        < /dev/null > /dev/null 2>&1 3>&- & )
+        < /dev/null > /dev/null 2>> "$log" 3>&- & )
 }
 
 marks() {
@@ -736,8 +735,10 @@ quit() {
         [ -w "$led/red/trigger" ] && echo breathing 2> /dev/null > "$led/red/trigger"
         [ -w "$led/blue/brightness" ] && echo 0 2> /dev/null > "$led/blue/brightness"
     fi
-    [ $fam != ap80 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
-        sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1
+    if [ $fam != ap80 ]; then
+        sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1 ||
+            say "funeos-wifi down failed, exit $?"
+    fi
     rm -f "$t/funeos.restart"
     rm -rf "$lock"
     exit 0
@@ -770,9 +771,8 @@ recovery() {
         { read -r a; read -r b; } << EOF
 $(fix_words)
 EOF
-        [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-            "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos stopped." \
-                "Recovery does not start." "$a" ${b:+"$b"} < /dev/null >> "$log" 2>&1
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos stopped." \
+            "Recovery does not start." "$a" ${b:+"$b"} < /dev/null >> "$log" 2>&1
         quit "recovery does not start"
     fi
     rm -rf "$lock"
@@ -838,9 +838,8 @@ gate_msg() {
     { read -r a; read -r b; } << EOF
 $(fix_words)
 EOF
-    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" ${b:+"$b"} \
-            < /dev/null >> "$log" 2>&1
+    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" ${b:+"$b"} \
+        < /dev/null >> "$log" 2>&1
     return 1
 }
 
@@ -978,9 +977,8 @@ arm() {
 
 a105_msg() {
     echo $blv 2> /dev/null > "$bl"
-    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$@" \
-            < /dev/null >> "$log" 2>&1
+    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$@" \
+        < /dev/null >> "$log" 2>&1
 }
 
 arm_words() {
@@ -1271,8 +1269,7 @@ fix_card() {
     done < "$r/proc/mounts"
     writer_bump
     echo $blv 2> /dev/null > "$bl"
-    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
     rc=0
     bounded_for 90 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
         --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" || rc=$?
@@ -1754,9 +1751,8 @@ settle() {
         return 0
     fi
     echo $blv 2> /dev/null > "$bl"
-    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "data dir not settled" \
-            < /dev/null >> "$log" 2>&1
+    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "data dir not settled" \
+        < /dev/null >> "$log" 2>&1
     quit "data dir not settled"
 }
 
@@ -1988,8 +1984,7 @@ rcard() {
             fi
             if [ -z "$cls" ]; then
                 echo $blv 2> /dev/null > "$bl"
-                [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-                    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
+                bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
                 rm -f "$t/funeos-rescue.fatck"
                 rc=0
                 bounded_for 300 "$r/usr/bin/funeos-fatck" --claim "$dev" --out "$t/funeos-rescue.fatck" || rc=$?
@@ -2304,9 +2299,8 @@ launch() {
         tell "$why, not started"
         [ $b1 = 1 ] && [ -x "$rbin" ] && [ -f "$r/etc/init.d/S12z_funeos_rescue" ] && rdone
         echo $blv 2> /dev/null > "$bl"
-        [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-            "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$why" \
-                < /dev/null >> "$log" 2>&1
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$why" \
+            < /dev/null >> "$log" 2>&1
         exit 1
     fi
     lock_take || exit 0

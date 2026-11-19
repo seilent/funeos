@@ -455,9 +455,12 @@ holders() {
 }
 
 quiesce() {
-    local i=0 x
-    if [ -f "$r/usr/libexec/funeos-bt/funeos-bt" ]; then
-        step 30 sh "$r/usr/libexec/funeos-bt/funeos-bt" stop && say "funeos-bt stopped"
+    local i=0 x rc=0
+    step 30 sh "$r/usr/libexec/funeos-bt/funeos-bt" stop || rc=$?
+    if [ $rc = 0 ]; then
+        say "funeos-bt stopped"
+    else
+        say "funeos-bt stop failed, exit $rc"
     fi
     case $board in
         v1 | r1)

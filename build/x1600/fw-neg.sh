@@ -21,6 +21,7 @@ cap=4980736
 mtd2=47185920
 chunk=524288
 bt=${FUNEOS_BT_OUT:-$here/player/bt/out}
+r1stock=${FUNEOS_R1_UNPACK:-$here/work/hiby-r1}/rootfs
 pass=0 fail=0 side=head
 
 missing() {
@@ -97,6 +98,21 @@ open(sys.argv[1], "wb").write(struct.pack(">IIIIII", 0x27051956, 0, 0, len(data)
 EOF
 }
 
+kout() {
+    local o=$1 b=$2 size=$3 r=$4 h
+    mkdir -p "$o/r1"
+    h=$("$r/kernel/build.sh" hash)
+    if [[ $b == v1 ]]; then
+        head -c "$size" /dev/zero > "$o/xImage"
+    else
+        uimage "$o/xImage" "$size"
+        printf 'tree %s\nstock xImage %s\n' "$h" "$(md5sum < "$5" | cut -c1-32)" > "$o/r1/report.txt"
+        : > "$o/r1/sets-need.txt"
+    fi
+    printf 'tree %s\nuname 4.4.94+ fwneg\nxImage %s %s\n' "$h" "$size" "$(md5sum < "$o/xImage" | cut -c1-32)" > "$o/report.txt"
+    : > "$o/sets-need.txt"
+}
+
 player() {
     local o=$1/$2 seq=$3 f
     mkdir -p "$o/mips" "$o/fonts" "$o/ca"
@@ -126,22 +142,27 @@ stockroot() {
 }
 
 fake() {
-    local c=$k/$1 b=$2 seq=$3 size=$4 r=${5:-$tree}
+    local c=$k/$1 b=$2 seq=$3 size=$4 r=${5:-$tree} f
     rm -rf "${c:?}"
     mkdir -p "$c"
     player "$c" "$b" "$seq"
     if [[ $b == v1 ]]; then
         stockroot "$c/w/v1/rootfs"
-        head -c "$size" /dev/zero > "$c/w/v1/xImage"
+        head -c 4096 /dev/zero > "$c/w/v1/xImage"
         echo d3301d3930309b5433331a2aed741652 > "$c/w/v1/stock.md5"
-        args=(-u FUNEOS_V1_SETS FUNEOS_WORK="$c/w" FUNEOS_V1_STOCK="$c/none" FUNEOS_V1_KERNEL=stock
+        kout "$c/k" v1 "$size" "$r"
+        args=(FUNEOS_WORK="$c/w" FUNEOS_V1_STOCK="$c/none" FUNEOS_V1_KERNEL="$c/k" FUNEOS_V1_SETS=kernel
             FUNEOS_PLAYER_OUT="$c" FUNEOS_MTP_OUT="$c/mtp" FUNEOS_BT_OUT="$bt" "$r/build/v1/fw.sh" pack)
     else
         stockroot "$c/u/rootfs"
-        uimage "$c/u/xImage" "$size"
+        for f in etc/init.d/S21mount_ubifs usr/bin/mount_ubifs.sh; do
+            install -D -m 755 "$r1stock/$f" "$c/u/rootfs/$f" || missing "no stock R1 $f in $r1stock"
+        done
+        uimage "$c/u/xImage" 4096
         echo squashfs > "$c/u/rootfs.squashfs"
         ota "$c/u/iso" "$c/u/xImage" "$c/u/rootfs.squashfs"
-        args=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$c/u" FUNEOS_R1_SCRATCH="$c/s" FUNEOS_R1_XIMAGE=stock FUNEOS_R1_SETS=
+        kout "$c/k" r1 "$size" "$r" "$c/u/xImage"
+        args=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$c/u" FUNEOS_R1_SCRATCH="$c/s" FUNEOS_R1_KERNEL="$c/k" FUNEOS_R1_SETS=kernel
             FUNEOS_PLAYER_OUT="$c" FUNEOS_MTP_OUT="$c/mtp" FUNEOS_BT_OUT="$bt" "$r/build/r1/fw.sh" pack)
     fi
 }
@@ -154,17 +175,23 @@ light() {
         c=$k/stockmd5
         mkdir -p "$c/w/tempotec-v1"
         echo stock > "$c/w/tempotec-v1/v1.upt"
+        kout "$c/k" v1 4096 "$tree"
         run "v1 stock image md5" "fw-v1: stock image $c/w/tempotec-v1/v1.upt md5 " \
-            -u FUNEOS_V1_STOCK FUNEOS_WORK="$c/w" FUNEOS_V1_KERNEL=stock "$tree/build/v1/fw.sh" unpack
+            -u FUNEOS_V1_STOCK FUNEOS_WORK="$c/w" FUNEOS_V1_KERNEL="$c/k" FUNEOS_V1_SETS=kernel "$tree/build/v1/fw.sh" unpack
         fake unpacked v1 0 4096
         echo 0 > "$k/unpacked/w/v1/stock.md5"
         run "v1 unpacked stock md5" "fw-v1: $k/unpacked/w/v1 was not unpacked from the stock image d3301d3930309b5433331a2aed741652" \
-            -u FUNEOS_V1_STOCK FUNEOS_WORK="$k/unpacked/w" FUNEOS_V1_KERNEL=stock "$tree/build/v1/fw.sh" pack
+            -u FUNEOS_V1_STOCK FUNEOS_WORK="$k/unpacked/w" FUNEOS_V1_KERNEL="$k/unpacked/k" FUNEOS_V1_SETS=kernel \
+            "$tree/build/v1/fw.sh" pack
         fake ximage v1 0 $((cap + 1))
         run "v1 pack xImage cap" "fw-v1: xImage $((cap + 1)) bytes, $lim" "${args[@]}"
     else
         fake ximage r1 0 $((cap + 1))
-        run "r1 pack uImage cap" "fw-r1: $k/ximage/u/xImage $((cap + 1)) bytes, $lim" "${args[@]}"
+        run "r1 pack uImage cap" "fw-r1: $k/ximage/k/xImage $((cap + 1)) bytes, $lim" "${args[@]}"
+        fake nosets r1 0 4096
+        run "r1 empty FUNEOS_R1_SETS" "fw-r1: FUNEOS_R1_SETS '' has no kernel set" "${args[@]/#FUNEOS_R1_SETS=kernel/FUNEOS_R1_SETS=}"
+        [[ $side != head ]] ||
+            run "r1 FUNEOS_R1_XIMAGE=stock" "fw-r1: FUNEOS_R1_XIMAGE is no option" FUNEOS_R1_XIMAGE=stock "${args[@]}"
     fi
     fake con "$b" 3 4096
     echo 1 > "$k/con/$b/con"
@@ -174,7 +201,7 @@ light() {
     run "$b release with funeos-con" "fw-$b: release version (seq 3) with funeos-con in the player out" "${args[@]}"
     rm -rf "${k:?}/tree"
     mkdir -p "$k/tree/player"
-    cp -a "$tree/build" "$k/tree/build" && cp -a "$tree/player/sig" "$k/tree/player/sig" &&
+    cp -a "$tree/build" "$k/tree/build" && cp -a "$tree/kernel" "$k/tree/kernel" && cp -a "$tree/player/sig" "$k/tree/player/sig" &&
         rm -f "${k:?}"/tree/build/sign/fw-keys/*.pub
     fake nokey "$b" 3 4096 "$k/tree"
     run "$b release with no release key" "fw-$b: release version (seq 3) with no build/sign/fw-keys key" "${args[@]}"
@@ -285,12 +312,10 @@ builtcases() {
         d=$work/v1 u=$d
         kernel=${FUNEOS_V1_KERNEL:-${FUNEOS_KERNEL_OUT:-$tree-kernel-out}}
         x=$kernel/xImage
-        [[ $kernel != stock ]] || x=$u/xImage
     else
         d=${FUNEOS_R1_SCRATCH:-$work/r1-fw} u=${FUNEOS_R1_UNPACK:-$tree/work/hiby-r1}
         kernel=${FUNEOS_R1_KERNEL:-${FUNEOS_KERNEL_OUT:-$tree-kernel-out}}
         x=$kernel/xImage
-        [[ ${FUNEOS_R1_XIMAGE-kernel} != stock ]] || x=$u/xImage
     fi
     for f in "$work/out/$b.upt" "$d/stage" "$d/rootfs.new" "$d/gen" "$d/$b.overlay" "$u/rootfs" "$u/iso" "$x"; do
         [[ -e $f ]] || missing "no $f, run build/$b/fw.sh all with this environment first"
@@ -337,7 +362,7 @@ builtcases() {
     fi
     sudo -n rm -rf "${c:?}"
 
-    if [[ $b == v1 && $kernel != stock ]]; then
+    if [[ $b == v1 ]]; then
         c=$k/v1-ximagecap
         place v1 "$c" || missing "$c not placed"
         mkdir -p "$c/k"

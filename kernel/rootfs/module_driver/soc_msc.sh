@@ -1,6 +1,4 @@
-d=vendor
-grep -qx 'msc yes' /tmp/funeos-kernel-state 2> /dev/null && d=.
-insmod $d/soc_msc.ko \
+insmod soc_msc.ko \
 wifi_power_on=-1 \
 wifi_power_on_level=0 \
 wifi_reg_on=-1 \

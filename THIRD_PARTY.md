@@ -323,16 +323,14 @@ license where AAC patents apply.
 The release ships as built:
 - The AP80 image keeps HiBy's stock 3.10 kernel and rootfs (the part a funeOS boot runs, the fonts `default.otf` and
   `Korean.ttf` included); their source comes from HiBy.
-- The TempoTec V1 `.upt` carries a kernel built here from the Ingenic SDK, or with `FUNEOS_V1_KERNEL=stock` the stock
-  kernel unchanged. Either way it loads 25 stock binary modules in `/module_driver` (`license=GPL` in their modinfo, no
-  source published), keeps each stock module it replaces in `/module_driver/vendor` (5 with the default sets), and
-  carries the stock rootfs less `build/v1/stock.delete`: glibc and the rest of the stock userland, the Wi-Fi and
-  Bluetooth chip firmware and the fonts. An image with the `audio-core` set (the default) also carries `hbc3000.fw`
-  from the stock `sa_sound_hbc3000.ko`.
-- The HiBy R1 `.upt` carries the kernel built here, or with `FUNEOS_R1_XIMAGE=stock` the stock kernel unchanged. Either
-  way it loads 23 stock binary modules in `/module_driver` (`license` GPL, GPL v2, or GPL and additional rights for
-  `cywdhd` in their modinfo, no source published), keeps each stock module it replaces in `/module_driver/vendor` (5
-  with the default sets), and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1.
+- The TempoTec V1 `.upt` carries a kernel built here from the Ingenic SDK. It loads the stock binary modules in
+  `/module_driver` that no set replaces (`license=GPL` in their modinfo, no source published) and carries the stock
+  rootfs less `build/v1/stock.delete`: glibc and the rest of the stock userland, the Wi-Fi and Bluetooth chip firmware
+  and the fonts. An image with the `audio-core` set (the default) also carries `hbc3000.fw` from the stock
+  `sa_sound_hbc3000.ko`.
+- The HiBy R1 `.upt` carries the kernel built here. It loads the stock binary modules in `/module_driver` that no set
+  replaces (`license` GPL, GPL v2, or GPL and additional rights for `cywdhd` in their modinfo, no source published)
+  and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
 - No Blockie image ships the `pb` `funeos` yet. When one does, it carries libmad, libdemac and FDK AAC, with the source
   of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.

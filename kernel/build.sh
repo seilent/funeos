@@ -94,15 +94,11 @@ if [[ $level == all ]]; then
 fi
 
 image=funeos-kernel:$(sha256sum < "$here/Containerfile" | cut -c1-12)
-engine=podman
 pm=(podman)
 [[ -z ${FUNEOS_PODMAN_ROOT:-} ]] || pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
 if ! "${pm[@]}" image exists "$image" 2> /dev/null; then
-    if ! "${pm[@]}" build -q -t "$image" -f "$here/Containerfile" "$here" > /dev/null; then
-        command -v docker > /dev/null || die "podman build failed and no docker"
-        engine=docker
-        docker image inspect "$image" > /dev/null 2>&1 || docker build -q -t "$image" -f "$here/Containerfile" "$here" > /dev/null
-    fi
+    "${pm[@]}" build -q -t "$image" -f "$here/Containerfile" "$here" > "$out/image.log" 2>&1 ||
+        { tail -n 30 "$out/image.log"; die "podman build failed, log $out/image.log"; }
 fi
 
 hash=$(tree_hash)
@@ -120,9 +116,7 @@ if [[ $level == ap80 ]]; then
     tail -n 1 "$out/ap80/initramfs.log"
     inner=(bash /kernel/build-ap80.sh "$(nproc)" "$hash")
 fi
-run=("$engine")
-[[ $engine != podman ]] || run=("${pm[@]}")
-if ! "${run[@]}" run --rm -e SOURCE_DATE_EPOCH="$epoch" -v "$here:/kernel:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro" \
+if ! "${pm[@]}" run --rm -e SOURCE_DATE_EPOCH="$epoch" -v "$here:/kernel:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro" \
     "${mounts[@]}" "$image" "${inner[@]}" > "$log" 2>&1; then
     grep -E '^(kernel|check|abi):' "$log" || true
     tail -n 30 "$log"
@@ -143,6 +137,6 @@ if [[ $level != ap80 ]]; then
         die "the V1 HBC3000 table starts at ${low:-?} Hz, player/board/v1.h kPcmRateMin is ${floor:-missing}"
     echo "kernel/build.sh: V1 rate floor $low Hz, equal to player/board/v1.h kPcmRateMin"
 fi
-echo "engine $engine" >> "$report"
+echo "engine podman" >> "$report"
 echo "time $(( $(date +%s) - start )) s" >> "$report"
 cat "$report"

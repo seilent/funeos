@@ -325,9 +325,6 @@ sources() {
             for p in $files; do
                 echo "$repo/$path $p $tag"
             done
-        elif [[ $tag == "$b" ]]; then
-            (cd "$repo/$path" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | grep -vxF -f <(hook_kernel dropped; echo /) |
-                sed "s|^|$repo/$path |; s|$| $tag|"
         else
             (cd "$repo/$path" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$repo/$path |; s|$| $tag|"
         fi
@@ -487,11 +484,7 @@ cmd_verify() {
     cmp -s "$u/iso/ota_config.in" "$t/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$t/iso/ota_v0/ota_v0.ok" ||
         die "ota_config.in or ota_v0.ok differs from stock"
     mask() {
-        if hook_kernel stock; then
-            sed -E '/^img_name=rootfs/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"
-        else
-            sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"
-        fi
+        sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"
     }
     diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$t/iso/ota_v0/ota_update.in") ||
         die "ota_update.in differs from stock beyond the rootfs and kernel size and md5"
@@ -582,6 +575,7 @@ EOF
         die "release image (seq $(sudo -n cat "$t/rn/etc/funeos/seq")) packs usr/bin/funeos-con"
     bad=$(sudo -n find "$t/rn" -perm /6000 -printf '/%P\n')
     [[ -z $bad ]] || die "setuid or setgid in the image: $(echo $bad)"
+    ! sudo -n test -e "$t/rn/module_driver/vendor" || die "module_driver/vendor/ in the image"
     grep -qxE 'Xattrs are not stored|Number of xattr ids 0' <<< "$(sudo -n unsquashfs -s "$t/rootfs.squashfs")" || die "xattrs in the image"
     sudo -n awk -F: '$1 == "root" {r = $2 ~ /^[*!]/} $2 == "" {e = 1} END {exit e || !r}' "$t/rn/etc/shadow" ||
         die "/etc/shadow leaves root unlocked or a password empty"

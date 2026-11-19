@@ -2,10 +2,8 @@
 
 r=${FUNEOS_ROOT:-}
 s=$r/tmp/funeos-kernel-state
-k=$r/usr/data/funeos/kboot
 c=$r/sys/devices/system/cpu/cpu0/cpufreq
 g=$r/sys/devices/system/cpu/cpufreq/ondemand
-late=$r/tmp/funeos/funeos.late
 
 on() {
     grep -qx "$1 yes" "$s" 2> /dev/null
@@ -15,8 +13,6 @@ start() {
     if on cpufreq; then
         insmod "$r/module_driver/v1_cpufreq.ko" > /dev/null 2>&1 || :
     fi
-    grep -qx 'data mounted' "$s" 2> /dev/null || return 0
-    ( setsid sh "$0" wait < /dev/null > /dev/null 2>&1 & )
 }
 
 governor() {
@@ -27,44 +23,8 @@ governor() {
     fi 2> /dev/null
 }
 
-waiter() {
-    n=0
-    while [ ! -e "$r/tmp/funeos/funeos.booted" ]; do
-        n=$((n + 1))
-        [ $n -le 600 ] || return 0
-        sleep 1
-    done
-    n=0
-    up=0
-    gov=0
-    while [ $up -lt 60 ] || [ ! -e "$late" ]; do
-        n=$((n + 1))
-        [ $n -le 900 ] || return 0
-        if pidof funeos > /dev/null; then
-            up=$((up + 1))
-        else
-            up=0
-        fi
-        if [ $gov = 0 ] && [ -e "$late" ]; then
-            gov=1
-        elif [ $gov = 0 ] && [ $n -ge 60 ]; then
-            gov=1
-            governor
-        fi
-        sleep 1
-    done
-    t=$(sed -n 's/^kboot //p' "$s" 2> /dev/null)
-    [ "${t:-0}" -lt 2 ] || return 0
-    for f in $(sed -n 's/^script //p' "$r/etc/funeos-kernel" 2> /dev/null); do
-        awk -v f="$f" '$1 == "late" && $2 == f {x = 1} END {exit !x}' "$r/etc/funeos/modules.order" 2> /dev/null || continue
-        grep -qx "$f 0" "$late" || return 0
-    done
-    echo 0 > "$k.tmp" && mv -f "$k.tmp" "$k"
-}
-
 case "$1" in
     start) start ;;
-    wait) waiter ;;
     governor) governor ;;
 esac
 

@@ -28,12 +28,12 @@ R='${FUNEOS_ROOT:-}'
 lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
-board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= opt= x_left= parked=
+board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
 
 usage() {
     cat >&2 << EOF
 usage: player/dev/flash.sh plan BOARD
-       player/dev/flash.sh flash BOARD IMG DESCRIBE [kboot=clear]
+       player/dev/flash.sh flash BOARD IMG DESCRIBE
        player/dev/flash.sh promote BOARD IMG DESCRIBE
        player/dev/flash.sh place-k BOARD
        player/dev/flash.sh first BOARD TWIN IMG DESCRIBE
@@ -323,12 +323,6 @@ promo() {
         say "promote: dev binary $(fact devbin), dev/ holds '$f': no"
         bad=1
     fi
-    if [[ $(fact vendor) == no && $(fact kboot) =~ ^[01]$ ]]; then
-        say "promote: vendor no, kboot $(fact kboot): ok"
-    else
-        say "promote: vendor $(fact vendor), kboot $(fact kboot): no"
-        bad=1
-    fi
     [[ $(fact crashnet) == no ]] && say "promote: no crash net record: ok" || { say "promote: a crash net record: no"; bad=1; }
     if [[ -n $(fact flashed) ]]; then
         say "promote: cardfw.flashed $(fact flashed): no"
@@ -458,12 +452,6 @@ plan_checks() {
     say "usb debugging $(fact usbdebug), image marker $(fact testkey)"
     [[ $(fact volume) == 0 ]] || { say "state.json volume '$(fact volume)', want 0"; bad=1; }
     [[ $(fact status) != playing ]] || { say "the player is playing"; bad=1; }
-    x=$(fact kboot)
-    [[ $x =~ ^[0-9]+$ ]] || x=0
-    if ((x >= 2)); then
-        say "kboot $x, vendor $(fact vendor)"
-        [[ ${opt:-} == kboot=clear ]] || bad=1
-    fi
     say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), dock flag $(fact dock)"
     x=0
     out=$(job check $(others)) || x=1
@@ -650,9 +638,6 @@ cmd_flash() {
     say "do not pull the card until this run ends"
     x_left=1
     job place "$board" X "$x_twin" "$x_md5" || revert "place X failed"
-    if [[ ${opt:-} == kboot=clear ]]; then
-        D "sh $H kboot clear" | sed 's/^/  /'
-    fi
     [[ $x_testkey == 1 ]] || usbdebug_pin
     unit
     b0=$(fact bootid)
@@ -768,9 +753,7 @@ what="flash.sh $v"
 case $v in
     plan) (($# == 2)) || usage; cmd_plan ;;
     flash)
-        (($# == 4 || $# == 5)) || usage
-        opt=${5:-}
-        [[ -z $opt || $opt == kboot=clear ]] || usage
+        (($# == 4)) || usage
         need host tmp data tree
         cmd_flash "$3" "$4"
         ;;

@@ -1,6 +1,4 @@
-d=.
-grep -qx 'vendor yes' /tmp/funeos-kernel-state 2> /dev/null && d=vendor
-insmod $d/sa_sound_hbc3000.ko \
+insmod sa_sound_hbc3000.ko \
 	hbc3000_jtag_io_as_spi_io=1 hbc3000_jtag_select=-1 hbc3000_share_spi=0 \
 	hbc3000_jtag_tdo_as_share_spi_select=0 hbc3000_jtag_tdo_as_reset=1 hbc3000_share_spi_cs1=-1 \
 	hbc3000_power_gpio=PA14 hbc3000_xtal_delay_power_down=1 \

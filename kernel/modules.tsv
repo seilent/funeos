@@ -6,7 +6,6 @@ kernel	-	-	etc/init.d/S10z_funeos_pstore	kernel/rootfs/etc/init.d/S10z_funeos_ps
 kernel	-	-	etc/init.d/S13_funeos_cpufreq	kernel/rootfs/etc/init.d/S13_funeos_cpufreq
 kernel	-	-	etc/init.d/S21mount_ubifs	kernel/rootfs/etc/init.d/S21mount_ubifs
 base	-	-	etc/init.d/S22_funeos_zram	kernel/rootfs/etc/init.d/S22_funeos_zram
-base	-	-	etc/init.d/S12_funeos_adc	-
 aic	soc_aic	module_driver/soc_aic.ko	module_driver/soc_aic.ko	out:modules/soc_aic.ko
 aic	-	-	module_driver/soc_aic.sh	kernel/rootfs/module_driver/soc_aic.sh
 audio-core	sa_sound_hbc3000	module_driver/sa_sound_hbc3000.ko	module_driver/sa_sound_hbc3000.ko	out:modules/sa_sound_hbc3000.ko
@@ -21,4 +20,3 @@ fb	-	-	module_driver/soc_fb.sh	kernel/rootfs/module_driver/soc_fb.sh
 fb	-	-	module_driver/lcd_st7789_8080_8bit.sh	kernel/rootfs/module_driver/lcd_st7789_8080_8bit.sh
 msc	soc_msc	module_driver/soc_msc.ko	module_driver/soc_msc.ko	out:modules/soc_msc.ko
 msc	-	-	module_driver/soc_msc.sh	kernel/rootfs/module_driver/soc_msc.sh
-msc	-	-	etc/init.d/S14_funeos_msc	kernel/rootfs/etc/init.d/S14_funeos_msc

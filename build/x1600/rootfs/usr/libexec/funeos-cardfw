@@ -46,7 +46,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] [-w SECS] backup | logs
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
        funeos-cardfw [-c CARD] [-w SECS] flash BOARD PATH [--unsigned] [--nok] | moveupdate BOARD
-       funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | kboot clear | dock on NAME | dock off
+       funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | dock on NAME | dock off
        funeos-cardfw usbdebug pin
 EOF
     exit 2
@@ -1187,13 +1187,6 @@ cmd_boot() {
     [ $rc = 0 ] && [ "$m" = "$w" ]
 }
 
-cmd_kboot() {
-    [ "${1:-}" = clear ] || usage
-    echo 0 > "$u/kboot.tmp" && mv -f "$u/kboot.tmp" "$u/kboot" && sync || { say "kboot not cleared"; return 1; }
-    [ "$(cat "$u/kboot")" = 0 ] || { say "kboot reads $(cat "$u/kboot")"; return 1; }
-    say "kboot 0"
-}
-
 cmd_dock() {
     case ${1:-} in
         on)
@@ -1570,11 +1563,6 @@ cmd_unit() {
     read -r x 2> /dev/null < "$r/etc/funeos/testkey"
     echo "testkey ${x:-none}"
     x=
-    read -r x 2> /dev/null < "$u/kboot"
-    echo "kboot ${x:-none}"
-    x=$(sed -n 's/^vendor //p' "$r/tmp/funeos-kernel-state" 2> /dev/null)
-    echo "vendor ${x:-none}"
-    x=
     read -r x l 2> /dev/null < "$r/proc/uptime"
     echo "uptime ${x%%.*}"
     x=
@@ -1635,7 +1623,7 @@ case $v in
     kept) cmd_kept "$@"; exit $? ;;
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
-    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug | resolve | keeproot | keepk | \
+    check | twin | place | mark | unmark | flashed | stopped | boot | dock | usbdebug | resolve | keeproot | keepk | \
         flash | moveupdate | dropsig) ;;
     backup | logs)
         trap on_exit EXIT
@@ -1660,7 +1648,6 @@ case $v in
     flashed) cmd_flashed "$@" || rc=$? ;;
     stopped) cmd_stopped "$@" || rc=$? ;;
     boot) cmd_boot "$@" || rc=$? ;;
-    kboot) cmd_kboot "$@" || rc=$? ;;
     dock) cmd_dock "$@" || rc=$? ;;
     usbdebug) cmd_usbdebug "$@" || rc=$? ;;
     resolve) cmd_resolve "$@" || rc=$? ;;

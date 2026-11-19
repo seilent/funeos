@@ -10,12 +10,9 @@ aic	soc_aic	module_driver/soc_aic.ko	module_driver/soc_aic.ko	out:r1/modules/soc
 aic	-	-	module_driver/soc_aic.sh	kernel/rootfs/module_driver/soc_aic.sh
 msc	soc_msc	module_driver/soc_msc.ko	module_driver/soc_msc.ko	out:modules/soc_msc.ko
 msc	-	-	module_driver/soc_msc.sh	kernel/boards/r1/rootfs/module_driver/soc_msc.sh
-msc	-	-	etc/init.d/S14_funeos_msc	kernel/rootfs/etc/init.d/S14_funeos_msc
 codec	codec_cs43131	module_driver/codec_cs43131.ko	module_driver/codec_cs43131.ko	out:r1/modules/codec_cs43131.ko
 codec	-	-	module_driver/codec_cs43131.sh	kernel/boards/r1/rootfs/module_driver/codec_cs43131.sh
 codec	x1600_hiby_r1_sound_card	module_driver/x1600_hiby_r1_sound_card.ko	module_driver/x1600_hiby_r1_sound_card.ko	out:r1/modules/x1600_hiby_r1_sound_card.ko
 codec	-	-	module_driver/x1600_hiby_r1_sound_card.sh	kernel/boards/r1/rootfs/module_driver/x1600_hiby_r1_sound_card.sh
-codec	-	-	etc/init.d/S15_funeos_codec	kernel/boards/r1/rootfs/etc/init.d/S15_funeos_codec
 remote	sa_earpods_adc	module_driver/sa_earpods_adc.ko	module_driver/sa_earpods_adc.ko	out:r1/modules/sa_earpods_adc.ko
 remote	-	-	module_driver/sa_earpods_adc.sh	kernel/boards/r1/rootfs/module_driver/sa_earpods_adc.sh
-remote	-	-	etc/init.d/S16_funeos_remote	kernel/boards/r1/rootfs/etc/init.d/S16_funeos_remote

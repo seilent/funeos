@@ -1,3 +1,10 @@
 no kMtpId in player/board/r1.h	no kMtpId in the $b board facts
 squashfs compression or block size differs from stock	squashfs compression differs from stock
 no $1/testkey or $1/fwtest, run BOARD=$b player/build.sh $arch	$1/$arch/funeos is a $c build, $1/trust says $(cat "$1/trust" 2> /dev/null || echo nothing)
+$table $file: no stock $vendor	module_driver/vendor/ in the image
+FUNEOS_R1_SETS '$ksets' with the stock xImage, which takes kernel,fb or nothing	FUNEOS_R1_XIMAGE is no option, the image takes the xImage of \$FUNEOS_R1_KERNEL
+FUNEOS_R1_XIMAGE '$ximg', want stock or kernel	FUNEOS_R1_XIMAGE is no option, the image takes the xImage of \$FUNEOS_R1_KERNEL
+module_driver/soc_fb.ko is not the stock soc_fb.ko	FUNEOS_R1_SETS '$ksets' has no kernel set
+module_driver/vendor/$(basename "$vendor") is not the stock $vendor	module_driver/vendor/ in the image
+no $(hook_kernel ximage), run kernel/build.sh all (FUNEOS_R1_XIMAGE=stock for the stock kernel)	no $(hook_kernel ximage), run kernel/build.sh all
+no report.txt or r1/report.txt in $kernel, run kernel/build.sh all (FUNEOS_R1_SETS= for the stock modules)	no report.txt or r1/report.txt in $kernel, run kernel/build.sh all

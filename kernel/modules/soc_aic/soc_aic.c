@@ -1080,6 +1080,7 @@ static void aic_cb_note(int what, u32 sr, u64 us)
 		pr_err("AIC: forced fallback\n");
 		break;
 	case AIC_DR_NO_SUBMIT:
+		pr_err("AIC: resume submit failed\n");
 		aic_tr("resume submit failed");
 		break;
 	case AIC_DR_STOP_FULL:

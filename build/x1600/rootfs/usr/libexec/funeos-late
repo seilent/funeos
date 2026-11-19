@@ -88,7 +88,6 @@ audio_row() {
 }
 
 audio_up() {
-    [ ! -f "$r/etc/init.d/S15_funeos_codec" ] || item S15_funeos_codec sh "$r/etc/init.d/S15_funeos_codec" start
     item sound sound
 }
 

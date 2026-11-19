@@ -609,18 +609,14 @@ hook_verify_extra() {
     [[ -d $t/rn/lib/firmware && ! -L $t/rn/lib/firmware ]] || die "lib/firmware is not a directory"
     echo "fw-a105: rcS mounts tmpfs on /run and makes /run/lib, var/run links to ../run, var/lib to /run/lib," \
         "etc/resolv.conf to /run/resolv.conf, lib/firmware a directory"
+    [[ -f $stock/vendor.img ]] || die "no $stock/vendor.img to check the firmware link targets in"
+    command -v debugfs > /dev/null || die "no debugfs to check the firmware link targets with"
     while read -r p a m; do
         [[ $(readlink "$t/rn/$p") == "/vendor/$a" ]] || die "$p is not a link to /vendor/$a"
-        if [[ -f $stock/vendor.img ]] && command -v debugfs > /dev/null; then
-            [[ $(debugfs -R "cat /$a" "$stock/vendor.img" 2> /dev/null | md5sum | cut -d' ' -f1) == "$m" ]] ||
-                die "/vendor/$a in $stock/vendor.img is not md5 $m"
-        fi
+        [[ $(debugfs -R "cat /$a" "$stock/vendor.img" 2> /dev/null | md5sum | cut -d' ' -f1) == "$m" ]] ||
+            die "/vendor/$a in $stock/vendor.img is not md5 $m"
     done < "$vfw"
-    if [[ -f $stock/vendor.img ]] && command -v debugfs > /dev/null; then
-        echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, targets md5 checked in the stock vendor.img"
-    else
-        echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, no stock vendor.img here, targets not checked"
-    fi
+    echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, targets md5 checked in the stock vendor.img"
     local w o v n=0 f=$t/ext4.img ok=(has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg ea_inode mmp
         inline_data encrypt metadata_csum_seed large_dir sparse_super large_file uninit_bg dir_nlink extra_isize huge_file
         bigalloc metadata_csum quota project)

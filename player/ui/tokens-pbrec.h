@@ -1753,8 +1753,13 @@ inline constexpr Token kTokens[] = {
     {"npLyricBottomLand", "176", "u", 11534336},
     {"vol.ringYLand", "162", "u", 10616832},
     {"vol.minusYLand", "279", "u", 18284544},
+    {"homeWatermarkBaselineLand", "344", "u", 22544384},
+    {"npFromBaselineLand", "39", "u", 2555904},
+    {"npSeekBandX0Land", "8", "u", 524288},
+    {"npSeekBandX1Land", "192", "u", 12582912},
+    {"npSeekBandBottomLand", "267.8", "u", 17550541},
 };
-inline constexpr int kTokenCount = 1742;
+inline constexpr int kTokenCount = 1747;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -3498,5 +3503,10 @@ inline constexpr int32_t npLyricTopLand = (int32_t)kTokens[1738].num;
 inline constexpr int32_t npLyricBottomLand = (int32_t)kTokens[1739].num;
 inline constexpr int32_t vol_ringYLand = (int32_t)kTokens[1740].num;
 inline constexpr int32_t vol_minusYLand = (int32_t)kTokens[1741].num;
+inline constexpr int32_t homeWatermarkBaselineLand = (int32_t)kTokens[1742].num;
+inline constexpr int32_t npFromBaselineLand = (int32_t)kTokens[1743].num;
+inline constexpr int32_t npSeekBandX0Land = (int32_t)kTokens[1744].num;
+inline constexpr int32_t npSeekBandX1Land = (int32_t)kTokens[1745].num;
+inline constexpr int32_t npSeekBandBottomLand = (int32_t)kTokens[1746].num;
 
 }

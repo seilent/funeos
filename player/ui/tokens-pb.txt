@@ -1740,3 +1740,8 @@ npLyricTopLand 60 u
 npLyricBottomLand 176 u
 vol.ringYLand 162 u
 vol.minusYLand 279 u
+homeWatermarkBaselineLand 344 u
+npFromBaselineLand 39 u
+npSeekBandX0Land 8 u
+npSeekBandX1Land 192 u
+npSeekBandBottomLand 267.8 u

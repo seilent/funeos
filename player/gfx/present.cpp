@@ -451,7 +451,7 @@ void PresenterT<X888, Rot>::write(Rect m)
         kpx_ns_ += ((clock_now() - a) * 1024 / px - kpx_ns_) / 8;
 }
 
-bool PresenterT<X888, Rot>::burst(Rect m, const std::function<void(int, int)>* fn)
+bool PresenterT<X888, Rot>::burst(Rect m)
 {
     note_work();
     pf_.heavy = true;
@@ -462,12 +462,7 @@ bool PresenterT<X888, Rot>::burst(Rect m, const std::function<void(int, int)>* f
         if (te_pan_ >= 0 && (l < 0 || !te_ok_))
             sync();
         te_pan_ = -1;
-        if (fn) {
-            (*fn)(m.y0, m.y1);
-            wrote(m.y0, m.y1, m);
-        } else {
-            write(m);
-        }
+        write(m);
         return true;
     }
     int first = std::min(m.y1, (m.y0 / kTeBand + 1) * kTeBand);
@@ -488,9 +483,7 @@ bool PresenterT<X888, Rot>::burst(Rect m, const std::function<void(int, int)>* f
         now = clock_now();
         if (now < g && !sampled) {
             if (b0 > m.y0 && g - now > kTeGateWait) {
-                if (!fn)
-                    pending_ = pending_.empty() ? Rect{m.x0, b0, m.x1, m.y1}
-                                                : pending_.unite({m.x0, b0, m.x1, m.y1});
+                pending_ = pending_.empty() ? Rect{m.x0, b0, m.x1, m.y1} : pending_.unite({m.x0, b0, m.x1, m.y1});
                 pf_.deferred = true;
                 return false;
             }
@@ -513,15 +506,12 @@ bool PresenterT<X888, Rot>::burst(Rect m, const std::function<void(int, int)>* f
         }
         stamp[nb++] = clock_now();
         Rect r{m.x0, b0, m.x1, b1};
-        if (fn)
-            (*fn)(b0, b1);
-        else
-            copy_rows(r);
+        copy_rows(r);
         wrote(b0, b1, r);
         b0 = b1;
     }
     int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
-    if (px >= 4096 && !seam_.wrote && !fn)
+    if (px >= 4096 && !seam_.wrote)
         kpx_ns_ += ((clock_now() - a) * 1024 / px - kpx_ns_) / 8;
     if (!sampled)
         sync();
@@ -630,19 +620,6 @@ void PresenterT<X888, Rot>::present_warp()
     presents_++;
     fulls_++;
     pan();
-}
-
-bool PresenterT<X888, Rot>::burst_rows(const std::function<void(int, int)>& fn)
-{
-    presents_++;
-    fulls_++;
-    heavy_last_ = true;
-    pending_ = {};
-    if (!burst({0, 0, kMemW, kMemH}, &fn))
-        return false;
-    synced_ = true;
-    pan();
-    return true;
 }
 
 void PresenterT<X888, Rot>::present_turn()

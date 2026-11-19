@@ -115,8 +115,6 @@ public:
         else
             drm_.present_turn();
     }
-    bool fb_burst() const { return !wl_on_ && drm_.fb_burst(); }
-    bool burst_rows(const std::function<void(int, int)>& f) { return !wl_on_ && drm_.burst_rows(f); }
     void set_layer_k_source(std::function<fx()> f) { layer_k_src_ = std::move(f); }
     void flip()
     {

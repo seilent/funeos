@@ -275,19 +275,19 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 
 	jtag_reset();
 	id = jtag_read_code(JTAG_IDCODE);
-	printk("hbc3000 id code:0x%x\n", id);
+	printk("hbc3000: idcode %#x\n", id);
 	if (!hbc3000_id_known(id)) {
-		printk("id code error\n");
+		printk("hbc3000: idcode not known\n");
 		return -1;
 	}
 	hbc3000_set_id_code(id);
 
 	code = jtag_read_code(JTAG_USERCODE);
 	if (h->usercode && code == h->usercode) {
-		printk("pre check user code ok:%x\n", code);
+		printk("hbc3000: user code %x, already loaded\n", code);
 		return 0;
 	}
-	printk("pre check user code:%x\n", code);
+	printk("hbc3000: user code %x before the load\n", code);
 
 	jtag_reset();
 	jtag_write_inst(JTAG_REPROGRAM);
@@ -329,12 +329,12 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 
 	code = jtag_read_code(JTAG_USERCODE);
 	if (!h->usercode || code == h->usercode) {
-		printk("user code ok:%x\n", code);
+		printk("hbc3000: user code %x after the load\n", code);
 		return 0;
 	}
-	printk("user code error:%x, should be:%x%x\n", code, h->usercode >> 8 & 0xff,
+	printk("hbc3000: user code %x after the load, want %x%x\n", code, h->usercode >> 8 & 0xff,
 	       h->usercode & 0xff);
-	printk("status code: %x\n", jtag_read_code(JTAG_STATUS));
+	printk("hbc3000: status %x\n", jtag_read_code(JTAG_STATUS));
 	// The GW1N-1 reports a user code that does not match and works.
 	return id == IDCODE_GW1N_1 ? 0 : -1;
 }
@@ -429,44 +429,44 @@ static void hbc3000_request(struct hbc3000 *h, int gpio, const char *label, int 
 
 static void hbc3000_gpio_init(struct hbc3000 *h)
 {
-	printk(KERN_INFO "hbc3000 gpio init\n");
+	printk(KERN_INFO "hbc3000: pins\n");
 	if (h->jtag_select >= 0)
-		hbc3000_request(h, h->jtag_select, "GPIO_HM100_JTAG_SELECT", 0,
-				KERN_INFO "GPIO_HM100_JTAG_SELECT error\n");
+		hbc3000_request(h, h->jtag_select, "hbc3000 jtag select", 0,
+				KERN_INFO "hbc3000: jtag select pin %d request failed\n");
 
-	printk(KERN_INFO "hbc3000 jtag gpio init\n");
-	hbc3000_request(h, h->tdi, "JTAG_GPIO_PORT_TDI", 0, KERN_INFO "JTAG_GPIO_PORT_TDI error\n");
-	hbc3000_request(h, h->tdo, "JTAG_GPIO_PORT_TDO", -1, KERN_INFO "JTAG_GPIO_PORT_TDO error\n");
-	hbc3000_request(h, h->tms, "JTAG_GPIO_PORT_TMS", 0, KERN_INFO "JTAG_GPIO_PORT_TMS error\n");
-	hbc3000_request(h, h->tck, "JTAG_GPIO_PORT_TCK", 0, KERN_INFO "JTAG_GPIO_PORT_TCK error\n");
+	printk(KERN_INFO "hbc3000: jtag pins\n");
+	hbc3000_request(h, h->tdi, "hbc3000 tdi", 0, KERN_INFO "hbc3000: tdi pin %d request failed\n");
+	hbc3000_request(h, h->tdo, "hbc3000 tdo", -1, KERN_INFO "hbc3000: tdo pin %d request failed\n");
+	hbc3000_request(h, h->tms, "hbc3000 tms", 0, KERN_INFO "hbc3000: tms pin %d request failed\n");
+	hbc3000_request(h, h->tck, "hbc3000 tck", 0, KERN_INFO "hbc3000: tck pin %d request failed\n");
 
-	hbc3000_request(h, h->power, "GPIO_HBC3000_PIN_POWER", 0,
-			KERN_INFO "GPIO_HBC3000_PIN_POWER %d error\n");
+	hbc3000_request(h, h->power, "hbc3000 power", 0,
+			KERN_INFO "hbc3000: power pin %d request failed\n");
 	if (!h->jtag_io_as_spi_io) {
-		hbc3000_request(h, h->sdo, "GPIO_HBC3000_PIN_SDO", 0,
-				KERN_INFO "GPIO_HBC3000_PIN_SDO error\n");
-		hbc3000_request(h, h->clk, "GPIO_HBC3000_PIN_CLK", 0,
-				KERN_INFO "GPIO_HBC3000_PIN_CLK error\n");
-		hbc3000_request(h, h->cs, "GPIO_HBC3000_PIN_CS", 1,
-				KERN_INFO "GPIO_HBC3000_PIN_CS error\n");
+		hbc3000_request(h, h->sdo, "hbc3000 sdo", 0,
+				KERN_INFO "hbc3000: sdo pin %d request failed\n");
+		hbc3000_request(h, h->clk, "hbc3000 clk", 0,
+				KERN_INFO "hbc3000: clk pin %d request failed\n");
+		hbc3000_request(h, h->cs, "hbc3000 cs", 1,
+				KERN_INFO "hbc3000: cs pin %d request failed\n");
 	} else {
 		h->sdo = h->tdi;
 		h->clk = h->tck;
 		h->cs = h->tms;
 	}
 	if (!h->tdo_as_reset)
-		hbc3000_request(h, h->reset, "GPIO_HBC3000_PIN_RESET", 0,
-				KERN_INFO "GPIO_HBC3000_PIN_RESET error\n");
+		hbc3000_request(h, h->reset, "hbc3000 reset", 0,
+				KERN_INFO "hbc3000: reset pin %d request failed\n");
 	else
 		h->reset = h->tdo;
 
 	if (h->share_spi) {
 		if (!h->tdo_as_share_spi_select && h->share_spi_select >= 0)
-			hbc3000_request(h, h->share_spi_select, "share_spi_select", 0,
-					KERN_INFO "share_spi_select %d error\n");
+			hbc3000_request(h, h->share_spi_select, "hbc3000 shared spi select", 0,
+					KERN_INFO "hbc3000: shared spi select pin %d request failed\n");
 		if (h->share_spi_cs1 >= 0)
-			hbc3000_request(h, h->share_spi_cs1, "share_spi_cs1", 1,
-					KERN_INFO "share_spi_cs1 %d error\n");
+			hbc3000_request(h, h->share_spi_cs1, "hbc3000 shared spi cs1", 1,
+					KERN_INFO "hbc3000: shared spi cs1 pin %d request failed\n");
 	}
 }
 
@@ -477,7 +477,7 @@ int hbc3000_start(void)
 	if (!g_hbc3000)
 		return -ENODEV;
 	gpio_set_value(g_hbc3000->reset, 1);
-	printk(KERN_INFO "hbc3000_start\n");
+	printk(KERN_INFO "hbc3000: start\n");
 	return 0;
 }
 EXPORT_SYMBOL_GPL(hbc3000_start);
@@ -487,7 +487,7 @@ int hbc3000_stop(void)
 	if (!g_hbc3000)
 		return -ENODEV;
 	gpio_set_value(g_hbc3000->reset, 0);
-	printk(KERN_INFO "hbc3000_stop\n");
+	printk(KERN_INFO "hbc3000: stop\n");
 	return 0;
 }
 EXPORT_SYMBOL_GPL(hbc3000_stop);
@@ -496,14 +496,14 @@ int hbc3000_set_codec_type(int type)
 {
 	if ((unsigned int)type < 10 || (unsigned int)(type - 100) < 3)
 		codec_type = type;
-	printk(KERN_INFO "code type is %d\n", codec_type);
+	printk(KERN_INFO "hbc3000: codec type %d\n", codec_type);
 	return codec_type;
 }
 EXPORT_SYMBOL_GPL(hbc3000_set_codec_type);
 
 int hbc3000_set_spdif_mode(int spdif)
 {
-	printk(KERN_INFO "%s:%d\n", __func__, spdif);
+	printk(KERN_INFO "hbc3000: spdif %d\n", spdif);
 	hbc3000_spdif_enabled = spdif;
 	return 0;
 }
@@ -575,14 +575,14 @@ int hbc3000_set_samplerate(int rate, int mode)
 	int n, i, low;
 	u16 word;
 
-	printk(KERN_INFO "%s codec_type=%d samplerate=%d spdif=%d codec_dsd_mode=%d\n",
-	       __func__, codec_type, rate, hbc3000_spdif_enabled, mode);
+	printk(KERN_INFO "hbc3000: rate %d, codec type %d, spdif %d, mode %d\n", rate, codec_type,
+	       hbc3000_spdif_enabled, mode);
 
 	t = hbc3000_rate_table(&n, &low);
 	for (i = 0; i < n && t[i].rate != rate; i++)
 		;
 	if (i == n) {
-		printk(KERN_INFO "%s samplerate=%d failed\n", __func__, rate);
+		printk(KERN_INFO "hbc3000: rate %d not in the table\n", rate);
 		return -1;
 	}
 	if (!hbc3000_spdif_enabled)
@@ -607,7 +607,7 @@ int hbc3000_set_samplerate(int rate, int mode)
 		hbc3000_misc_cfg |= t->xtal ? MISC_XTAL1_PD : MISC_XTAL2_PD;
 		hbc3000_write_misc();
 	}
-	printk(KERN_INFO "%s samplerate:%d 0x%04x End\n", __func__, t->rate, word);
+	printk(KERN_INFO "hbc3000: rate %d set, clock word %#06x\n", t->rate, word);
 	return t->xtal;
 }
 EXPORT_SYMBOL_GPL(hbc3000_set_samplerate);
@@ -632,7 +632,7 @@ int hbc3000_set_power_down(int module, int down)
 	};
 	struct hbc3000 *h = g_hbc3000;
 
-	printk(KERN_INFO "%s: module: %d power_down: %d\n", __func__, module, down);
+	printk(KERN_INFO "hbc3000: power down bit %d to %d\n", module, down);
 	if (!h)
 		return -ENODEV;
 	mutex_lock(&h->spi_mutex);
@@ -703,7 +703,7 @@ int hbc3000_enable(void)
 		hbc3000_misc_cfg &= ~(MISC_XTAL2_PD | MISC_XTAL1_PD | MISC_MODULE_PD | MISC_CLK_OFF);
 		hbc3000_misc_cfg |= MISC_LOADED;
 		hbc3000_write_misc();
-		printk(KERN_INFO "hbc3000_enabled\n");
+		printk(KERN_INFO "hbc3000: on\n");
 	} else {
 		hbc3000_power_enable(h, true);
 		mdelay(50);
@@ -711,7 +711,7 @@ int hbc3000_enable(void)
 
 	mutex_lock(&h->spi_mutex);
 	for (i = 0; i < PROGRAM_TRIES; i++) {
-		printk(KERN_INFO "hbc3000_program_ram %d\n", i);
+		printk(KERN_INFO "hbc3000: load try %d\n", i);
 		hbc3000_set_jtag_io_func(0);
 		ret = hbc3000_jtag_program_ram(h);
 		hbc3000_set_jtag_io_func(1);
@@ -726,7 +726,7 @@ int hbc3000_enable(void)
 
 	if (i == PROGRAM_TRIES) {
 		hbc3000_power_enable(h, false);
-		printk(KERN_INFO "hbc3000_program_ram failed\n");
+		printk(KERN_INFO "hbc3000: load failed\n");
 		return 0;
 	}
 
@@ -738,7 +738,7 @@ int hbc3000_enable(void)
 	udelay(1000);
 	hbc3000_stop();
 	hbc3000_enabled = true;
-	printk(KERN_INFO "hbc3000_enabled\n");
+	printk(KERN_INFO "hbc3000: on\n");
 	return hbc3000_set_samplerate(current_samplerate, codec_dsd_mode);
 }
 EXPORT_SYMBOL_GPL(hbc3000_enable);
@@ -749,7 +749,7 @@ int hbc3000_disable(void)
 		return -ENODEV;
 	hbc3000_power_enable(g_hbc3000, false);
 	hbc3000_enabled = false;
-	printk(KERN_INFO "hbc3000_disable\n");
+	printk(KERN_INFO "hbc3000: off\n");
 	return 0;
 }
 EXPORT_SYMBOL_GPL(hbc3000_disable);
@@ -804,7 +804,7 @@ static int hbc3000_probe(struct platform_device *pdev)
 	struct hbc3000 *h;
 	int ret;
 
-	printk(KERN_INFO "hbc3000_probe.\n");
+	printk(KERN_INFO "hbc3000: probe\n");
 	hbc3000_misc_cfg = 0;
 
 	h = devm_kzalloc(&pdev->dev, sizeof(*h), GFP_KERNEL);
@@ -824,7 +824,7 @@ static int hbc3000_probe(struct platform_device *pdev)
 	h->cs = h->clk = h->sdo = h->reset = -1;
 	h->power = hbc3000_power_gpio;
 	if (h->tdo_as_share_spi_select && h->tdo_as_reset)
-		printk(KERN_ERR "jtag tdo only working with one function.\n");
+		printk(KERN_ERR "hbc3000: tdo set as both shared spi select and reset\n");
 
 	ret = hbc3000_load_firmware(&pdev->dev, h);
 	if (ret)
@@ -843,7 +843,7 @@ static int hbc3000_probe(struct platform_device *pdev)
 	hbc3000_enable();
 	hbc3000_stop();
 	hbc3000_disable();
-	printk(KERN_INFO "hbc3000_probe finish.\n");
+	printk(KERN_INFO "hbc3000: probe done\n");
 	return 0;
 }
 
@@ -863,7 +863,7 @@ static int hbc3000_suspend(struct device *dev)
 {
 	struct hbc3000 *h = g_hbc3000;
 
-	printk(KERN_INFO "%s\n", __func__);
+	printk(KERN_INFO "hbc3000: suspend\n");
 	hbc3000_power_enable(h, false);
 	hbc3000_enabled = false;
 	gpio_set_value(h->sdo, 0);
@@ -874,13 +874,13 @@ static int hbc3000_suspend(struct device *dev)
 
 static int hbc3000_resume(struct device *dev)
 {
-	printk(KERN_INFO "%s\n", __func__);
+	printk(KERN_INFO "hbc3000: resume\n");
 	return 0;
 }
 
 static int hbc3000_poweroff(struct device *dev)
 {
-	printk(KERN_INFO "%s\n", __func__);
+	printk(KERN_INFO "hbc3000: power off\n");
 	hbc3000_power_enable(g_hbc3000, false);
 	return 0;
 }
@@ -917,26 +917,26 @@ static int __init hbc3000_driver_init(void)
 {
 	int ret;
 
-	printk(KERN_INFO "hbc3000_driver_init\n");
+	printk(KERN_INFO "hbc3000: init\n");
 	ret = platform_device_register(&sa_sound_hbc3000_dev);
 	if (ret) {
-		printk(KERN_ERR "hbc3000 device init error.\n");
+		printk(KERN_ERR "hbc3000: device register failed %d\n", ret);
 		return ret;
 	}
 	ret = platform_driver_register(&hbc3000_driver);
 	if (ret) {
-		printk(KERN_INFO "hbc3000_driver_init failed\n");
+		printk(KERN_INFO "hbc3000: driver register failed %d\n", ret);
 		platform_device_unregister(&sa_sound_hbc3000_dev);
 		return ret;
 	}
-	printk(KERN_INFO "hbc3000_driver_init finish\n");
+	printk(KERN_INFO "hbc3000: init done\n");
 	return 0;
 }
 module_init(hbc3000_driver_init);
 
 static void __exit hbc3000_driver_exit(void)
 {
-	printk(KERN_INFO "hbc3000_driver_exit\n");
+	printk(KERN_INFO "hbc3000: exit\n");
 	platform_driver_unregister(&hbc3000_driver);
 	platform_device_unregister(&sa_sound_hbc3000_dev);
 }

@@ -1137,7 +1137,7 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	ret = ret ?: __cs43198_write_array(cs43198_default_tail_regs);
 
 	if (in.dsd) {
-		printk("cs43198_dai_prepare dsd\n");
+		printk("cs43198_dai_prepare dsd load\n");
 		ret = ret ?: __cs43198_write_array(cs43198_dsd_regs);
 		ret = ret ?: __cs43198_dre_enable(dre_enable);
 		ret = ret ?: __cs43198_write_both(0x070006, 0x89);
@@ -1360,30 +1360,30 @@ static int cs43198_platform_init(struct cs43198_pdata *pdata)
 	int ret;
 
 	if (gpio_is_valid(pdata->power_gpio)) {
-		ret = gpio_request(pdata->power_gpio, "cs43198_power");
+		ret = gpio_request(pdata->power_gpio, "cs43198 power");
 		if (ret < 0) {
-			printk("[CS43198_DUAL] Gpio request failed. cs43198_power pin:%d\n", pdata->power_gpio);
+			printk("cs43198: power pin %d request failed\n", pdata->power_gpio);
 			goto err;
 		}
 		gpio_direction_output(pdata->power_gpio, 0);
-		printk("[CS43198_DUAL] cs43198_power pin:%d output\n", pdata->power_gpio);
+		printk("cs43198: power pin %d low\n", pdata->power_gpio);
 	}
 
 	if (gpio_is_valid(pdata->reset_gpio)) {
-		ret = gpio_request(pdata->reset_gpio, "cs43198_reset");
+		ret = gpio_request(pdata->reset_gpio, "cs43198 reset");
 		if (ret < 0) {
-			printk("[CS43198_DUAL] Gpio request failed. cs43198_reset pin:%d\n", pdata->reset_gpio);
+			printk("cs43198: reset pin %d request failed\n", pdata->reset_gpio);
 			if (gpio_is_valid(pdata->power_gpio))
 				gpio_free(pdata->power_gpio);
 			goto err;
 		}
 		gpio_direction_output(pdata->reset_gpio, 0);
-		printk("[CS43198_DUAL] cs43198_reset pin:%d output\n", pdata->reset_gpio);
+		printk("cs43198: reset pin %d low\n", pdata->reset_gpio);
 	}
 	return 0;
 
 err:
-	printk("[CS43198_DUAL] %s Occur error. error=%d\n", __func__, ret);
+	printk("cs43198: pins failed %d\n", ret);
 	return ret;
 }
 
@@ -1397,21 +1397,21 @@ static struct cs43198_pdata *cs43198_dt_pdata(struct device *dev)
 
 	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
 	if (!pdata) {
-		printk("[CS43198_DUAL] Failed to allocate memory\n");
+		printk("cs43198: no memory for the pins\n");
 		return NULL;
 	}
 
 	pdata->power_gpio = of_get_named_gpio_flags(np, "cs43198,power-gpio", 0, &flags);
 	if (!gpio_is_valid(pdata->power_gpio))
-		printk("[CS43198_DUAL] Unable to get power-gpio\n");
+		printk("cs43198: no power pin in the device tree\n");
 	else
-		printk("[CS43198_DUAL] Get pdata->power_gpio gpio %d\n", pdata->power_gpio);
+		printk("cs43198: power pin %d from the device tree\n", pdata->power_gpio);
 
 	pdata->reset_gpio = of_get_named_gpio_flags(np, "cs43198,reset-gpio", 0, &flags);
 	if (!gpio_is_valid(pdata->reset_gpio))
-		printk("[CS43198_DUAL] Unable to get reset-gpio\n");
+		printk("cs43198: no reset pin in the device tree\n");
 	else
-		printk("[CS43198_DUAL] Get pdata->reset gpio %d\n", pdata->reset_gpio);
+		printk("cs43198: reset pin %d from the device tree\n", pdata->reset_gpio);
 
 	return pdata;
 }
@@ -1444,7 +1444,7 @@ static int cs43198_i2c_probe(struct i2c_client *client, const struct i2c_device_
 
 	ret = cs43198_platform_init(pdata);
 	if (ret < 0) {
-		printk("[CS43198_DUAL] Platform initial failed.\n");
+		printk("cs43198: pin setup failed\n");
 		goto err_free;
 	}
 
@@ -1453,7 +1453,7 @@ static int cs43198_i2c_probe(struct i2c_client *client, const struct i2c_device_
 
 	ret = snd_soc_register_codec(dev, &cs43198_codec_drv, &cs43198_dai_drv, 1);
 	if (ret < 0) {
-		printk("[CS43198_DUAL] Register codec failed.\n");
+		printk("cs43198: codec register failed %d\n", ret);
 		sysfs_remove_group(&dev->kobj, &sys_codec_group);
 		cs43198_free_gpios(pdata);
 		goto err_free;
@@ -1467,7 +1467,7 @@ err_free:
 	i2c_set_clientdata(client, NULL);
 	devm_kfree(dev, cs43198);
 err:
-	printk("[CS43198_DUAL] %s Occur error. error=%d\n", __func__, ret);
+	printk("cs43198: probe failed %d\n", ret);
 	return ret;
 }
 
@@ -1512,13 +1512,13 @@ static int __init cs43198_init(void)
 
 	ret = i2c_add_driver(&cs43198_i2c_driver);
 	if (ret) {
-		printk(KERN_ERR "Failed to register CS43198 I2C driver\n");
+		printk(KERN_ERR "cs43198: i2c driver register failed %d\n", ret);
 		return ret;
 	}
 
 	cs43198_i2c_dev = i2c_register_device(&cs43198_board_info, cs43198_i2c_bus_num);
 	if (!cs43198_i2c_dev) {
-		printk(KERN_ERR "Failed to register CS43198 i2c device\n");
+		printk(KERN_ERR "cs43198: i2c device register failed\n");
 		i2c_del_driver(&cs43198_i2c_driver);
 		return -EINVAL;
 	}

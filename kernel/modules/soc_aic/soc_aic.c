@@ -472,7 +472,7 @@ static int m_gpio_request(int gpio, const char *name, int func)
 	if ((gpio_status >> (gpio % 32)) & 1)
 		return 0;
 	if (gpio_request(gpio, name)) {
-		pr_err("AIC: failed to request %s gpio: %s\n", name, gpio_to_str(gpio, buf));
+		pr_err("AIC: pin %s (%s) request failed\n", name, gpio_to_str(gpio, buf));
 		return -EINVAL;
 	}
 	gpio_set_func(gpio, func);
@@ -554,7 +554,7 @@ static void aic_wait_tx_empty(bool flush)
 			aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
 		udelay(1000);
 		if (!tries) {
-			printk("AIC: failed to wait tx fifo empty: %x\n", aic_read(AICSR));
+			printk("AIC: tx fifo not empty after 16 ms: %x\n", aic_read(AICSR));
 			tries = -1;
 		}
 		tries--;
@@ -609,8 +609,8 @@ static int aic_hal_init_common_setting(void)
 	t0 = local_clock_us();
 	while (aic_read(AICFR) & AICFR_RST) {
 		if (local_clock_us() - t0 >= 100001) {
-			pr_err("%s", aic_dev.sysclk_id ? "AIC: reset aic failure\n" :
-			       "AIC: Please enable external codec before enable aic\n");
+			pr_err("%s", aic_dev.sysclk_id ? "AIC: reset did not finish\n" :
+			       "AIC: reset did not finish, the codec clock is off\n");
 			return -EIO;
 		}
 	}
@@ -693,7 +693,7 @@ static int dma_param_config(struct aic_dma_param *p, enum dma_transfer_direction
 		cfg.slave_id = AIC_DMA_TX;
 	}
 	if (dmaengine_slave_config(p->chan, &cfg)) {
-		pr_err("AIC: Failed to config dma chan\n");
+		pr_err("AIC: dma channel config failed\n");
 		return -1;
 	}
 	return 0;
@@ -741,7 +741,7 @@ static int aic_dma_invalid_data_cyclic(struct aic_dma_param *p, enum dma_transfe
 		return -1;
 	desc = dmaengine_prep_dma_cyclic(p->chan, virt_to_phys(virt), len, len, dir, DMA_CTRL_ACK);
 	if (!desc) {
-		pr_err("AIC: Failed to prepare dma desc\n");
+		pr_err("AIC: cyclic dma descriptor failed\n");
 		return -1;
 	}
 	desc->callback = NULL;
@@ -769,7 +769,7 @@ static dma_addr_t get_dma_addr(struct dma_chan *chan, dma_addr_t start, size_t s
 		if (addr >= start && addr < start + size)
 			return addr;
 	}
-	printk(KERN_WARNING "AIC: DMA address[0x%08x] range:[%08x, %08x]  illegal!\n",
+	printk(KERN_WARNING "AIC: dma address %#x outside %#x to %#x\n",
 	       addr, start, start + size);
 	return start;
 }
@@ -1633,7 +1633,7 @@ static int capture_start(struct aic_stream *s)
 			if (local_clock_us() - t0 < 10001)
 				continue;
 			if (!AICSR_RFL(aic_read(AICSR)))
-				printk("AIC: failed to wait rx fifo empty: %x\n", aic_read(AICSR));
+				printk("AIC: rx fifo still empty after 10 ms: %x\n", aic_read(AICSR));
 		}
 	}
 	aic_update(AICCR, AICCR_RDMS, AICCR_RDMS);
@@ -1754,7 +1754,7 @@ static int aic_set_dai_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 		aic_dev.left_justified = 1;
 		break;
 	default:
-		pr_err("AIC: fmt error: %x", fmt & SND_SOC_DAIFMT_FORMAT_MASK);
+		pr_err("AIC: dai format %#x not supported\n", fmt & SND_SOC_DAIFMT_FORMAT_MASK);
 		return -EINVAL;
 	}
 	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
@@ -1765,7 +1765,7 @@ static int aic_set_dai_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 		aic_dev.master = 1;
 		break;
 	default:
-		pr_err("AIC: clk dir error: %x", fmt & SND_SOC_DAIFMT_MASTER_MASK);
+		pr_err("AIC: clock master %#x not supported\n", fmt & SND_SOC_DAIFMT_MASTER_MASK);
 		return -EINVAL;
 	}
 	return 0;
@@ -1869,17 +1869,17 @@ static int aic_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_
 #endif
 	mutex_lock(&aic_dev.mutex);
 	if (playback && (aic_dev.inited & BIT(0))) {
-		pr_err("AIC: playback is already initialized.\n");
+		pr_err("AIC: playback already set up\n");
 		ret = -EBUSY;
 		goto out;
 	}
 	if (!playback && (aic_dev.inited & BIT(1))) {
-		pr_err("AIC: caputer is already initialized.\n");
+		pr_err("AIC: capture already set up\n");
 		ret = -EBUSY;
 		goto out;
 	}
 	if (aic_dev.inited && rate != aic_dev.rate) {
-		pr_err("AIC: capture and playback sample rate %d are different!\n", aic_dev.rate);
+		pr_err("AIC: rate %u asked, the other stream runs at %u\n", rate, aic_dev.rate);
 		ret = -EINVAL;
 		goto out;
 	}
@@ -2065,7 +2065,7 @@ static int aic_playback_constraints(struct snd_pcm_runtime *runtime)
 	}
 	ret = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, 32);
 	if (ret)
-		pr_err("AIC: align hw_param period size failed ret = %d\n", ret);
+		pr_err("AIC: period size step failed %d\n", ret);
 	return ret;
 }
 
@@ -2077,22 +2077,22 @@ static int aic_dma_pcm_open(struct snd_pcm_substream *substream)
 
 	ret = snd_soc_set_runtime_hwparams(substream, playback ? &aic_pcm_hardware : &aic_capture_hardware);
 	if (ret) {
-		pr_err("AIC: snd_soc_set_runtime_hwparams failed ret = %d\n", ret);
+		pr_err("AIC: runtime hw params failed %d\n", ret);
 		return ret;
 	}
 	ret = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_BUFFER_BYTES, 32);
 	if (ret) {
-		pr_err("AIC: align hw_param buffer failed ret = %d\n", ret);
+		pr_err("AIC: buffer bytes step failed %d\n", ret);
 		return ret;
 	}
 	ret = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_BYTES, 32);
 	if (ret) {
-		pr_err("AIC: align hw_param period failed ret = %d\n", ret);
+		pr_err("AIC: period bytes step failed %d\n", ret);
 		return ret;
 	}
 	ret = snd_pcm_hw_constraint_integer(runtime, SNDRV_PCM_HW_PARAM_PERIODS);
 	if (ret < 0) {
-		pr_err("AIC: snd_pcm_hw_constraint_integer failed ret = %d\n", ret);
+		pr_err("AIC: whole periods constraint failed %d\n", ret);
 		return ret;
 	}
 	return playback ? aic_playback_constraints(runtime) : 0;
@@ -2160,7 +2160,7 @@ static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
 		s->dma.burst = 2;
 	}
 	if (buffer_bytes % s->dma.burst) {
-		pr_err("AIC: ERROR buf_size UNALIGN %d.\n", buffer_bytes);
+		pr_err("AIC: buffer of %d bytes not a whole dma burst\n", buffer_bytes);
 		return -EINVAL;
 	}
 	s->burst = s->dma.burst;
@@ -2284,14 +2284,14 @@ static int aic_dma_pcm_new(struct snd_soc_pcm_runtime *rtd)
 	dma_cap_set(DMA_CYCLIC, mask);
 	aic_dev.playback.dma.chan = dma_request_channel(mask, NULL, &aic_dev.playback.dma);
 	if (!aic_dev.playback.dma.chan)
-		panic("AIC: aic dma tx_chan requested failed.\n");
+		panic("AIC: no tx dma channel\n");
 	aic_dev.capture.dma.chan = dma_request_channel(mask, NULL, &aic_dev.capture.dma);
 	if (!aic_dev.capture.dma.chan)
-		panic("AIC: aic dma rx_chan requested failed.\n");
+		panic("AIC: no rx dma channel\n");
 	ret = snd_pcm_lib_preallocate_pages_for_all(pcm, SNDRV_DMA_TYPE_DEV, &aic_dev.pdev->dev,
 						    AIC_PREALLOC_BYTES, AIC_PREALLOC_BYTES);
 	if (ret)
-		panic("AIC: aic preallocate mem failed ret = %d\n", ret);
+		panic("AIC: dma buffer preallocation failed %d\n", ret);
 	return 0;
 }
 
@@ -2312,6 +2312,7 @@ static struct snd_soc_platform_driver pcm_platform_driver = {
 
 static int aic_probe(struct platform_device *pdev)
 {
+	static struct lock_class_key aic_key, aic_capture_key, aic_playback_key;
 	struct clk *gate;
 	int i, ret;
 
@@ -2352,10 +2353,10 @@ static int aic_probe(struct platform_device *pdev)
 	INIT_WORK(&aic_dev.playback.work, stream_work);
 	INIT_WORK(&aic_dev.playback.readout_work, readout_print);
 	INIT_WORK(&aic_dev.capture.work, stream_work);
-	aic_dev.wq = create_singlethread_workqueue("aic_work");
-	mutex_init(&aic_dev.mutex);
-	mutex_init(&aic_dev.capture.mutex);
-	mutex_init(&aic_dev.playback.mutex);
+	aic_dev.wq = create_singlethread_workqueue("fe-aic");
+	__mutex_init(&aic_dev.mutex, "fe-aic", &aic_key);
+	__mutex_init(&aic_dev.capture.mutex, "fe-aic capture", &aic_capture_key);
+	__mutex_init(&aic_dev.playback.mutex, "fe-aic playback", &aic_playback_key);
 	if (aic_select_clk == 2)
 		aic_dai.symmetric_rates = 1;
 #ifdef AIC_CODEC_OPS
@@ -2378,10 +2379,10 @@ static int aic_probe(struct platform_device *pdev)
 
 	ret = snd_soc_register_component(&pdev->dev, &aic_component, &aic_dai, 1);
 	if (ret)
-		panic("AIC: aic snd_soc_register_component failed ret = %d!\n", ret);
+		panic("AIC: component register failed %d\n", ret);
 	ret = snd_soc_register_platform(&pdev->dev, &pcm_platform_driver);
 	if (ret)
-		panic("AIC: aic snd_soc_register_platform failed ret = %d!\n", ret);
+		panic("AIC: platform register failed %d\n", ret);
 	return 0;
 
 clk_err:
@@ -2460,7 +2461,7 @@ static int __init aic_init(void)
 	int ret = platform_device_register(&aic_device);
 
 	if (ret) {
-		pr_err("AIC: Failed to register aic dev: %d\n", ret);
+		pr_err("AIC: device register failed %d\n", ret);
 		return ret;
 	}
 	return platform_driver_register(&aic_driver);

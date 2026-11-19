@@ -1667,18 +1667,18 @@ static int cs43131_platform_init(struct cs43131_pdata *pdata)
 	int ret;
 
 	if (gpio_is_valid(pdata->power_gpio)) {
-		ret = gpio_request(pdata->power_gpio, "cs43131_power");
+		ret = gpio_request(pdata->power_gpio, "cs43131 power");
 		if (ret < 0) {
-			printk("[CS43131] Gpio request failed. cs43131_power pin:%d\n", pdata->power_gpio);
+			printk("cs43131: power pin %d request failed\n", pdata->power_gpio);
 			goto err;
 		}
 		gpio_direction_output(pdata->power_gpio, !cs43131_pwr_en_level);
 	}
 
 	if (gpio_is_valid(pdata->reset_gpio)) {
-		ret = gpio_request(pdata->reset_gpio, "cs43131_reset");
+		ret = gpio_request(pdata->reset_gpio, "cs43131 reset");
 		if (ret < 0) {
-			printk("[CS43131] Gpio request failed. cs43131_reset pin:%d\n", pdata->reset_gpio);
+			printk("cs43131: reset pin %d request failed\n", pdata->reset_gpio);
 			if (gpio_is_valid(pdata->power_gpio))
 				gpio_free(pdata->power_gpio);
 			goto err;
@@ -1688,7 +1688,7 @@ static int cs43131_platform_init(struct cs43131_pdata *pdata)
 	return 0;
 
 err:
-	printk("[CS43131] %s Occur error. error=%d\n", __func__, ret);
+	printk("cs43131: pins failed %d\n", ret);
 	return ret;
 }
 
@@ -1779,7 +1779,7 @@ static int cs43131_i2c_probe(struct i2c_client *client, const struct i2c_device_
 
 	ret = snd_soc_register_codec(dev, &cs43131_codec_drv, &cs43131_dai_drv, 1);
 	if (ret < 0) {
-		printk("[CS43131] Register codec failed.\n");
+		printk("cs43131: codec register failed %d\n", ret);
 		sysfs_remove_group(&dev->kobj, &sys_codec_group);
 		cs43131_free_gpios(pdata);
 		goto err_free;
@@ -1795,7 +1795,7 @@ err_free:
 	i2c_set_clientdata(client, NULL);
 	devm_kfree(dev, cs43131);
 err:
-	printk("[CS43131] %s Occur error. error=%d\n", __func__, ret);
+	printk("cs43131: probe failed %d\n", ret);
 	return ret;
 }
 
@@ -1853,14 +1853,14 @@ static int __init cs43131_init(void)
 
 	ret = i2c_add_driver(&cs43131_i2c_driver);
 	if (ret) {
-		printk(KERN_ERR "Failed to register CS43131 I2C driver\n");
+		printk(KERN_ERR "cs43131: i2c driver register failed %d\n", ret);
 		destroy_workqueue(cs43131_wq);
 		return ret;
 	}
 
 	cs43131_i2c_dev = i2c_register_device(&cs43131_board_info, cs43131_i2c_bus_num);
 	if (!cs43131_i2c_dev) {
-		printk(KERN_ERR "Failed to register CS43131 i2c device\n");
+		printk(KERN_ERR "cs43131: i2c device register failed\n");
 		i2c_del_driver(&cs43131_i2c_driver);
 		destroy_workqueue(cs43131_wq);
 		return -EINVAL;

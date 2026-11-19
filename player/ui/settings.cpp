@@ -353,8 +353,12 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
+    std::string unread = std::to_string(info_.not_read) + " not read";
     row(Key::Rescan, "rescan library",
-        info_.scanning ? "scanning" : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"), true);
+        info_.scanning   ? "scanning"
+        : info_.not_read ? unread
+                         : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"),
+        true);
     if (!host && (info_.card_checkable || info_.card_checking))
         row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
     if (!host && info_.formattable)
@@ -471,6 +475,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             r.words.push_back("checking");
         else if (r.key == Key::Rescan)
             r.words.push_back("scanning");
+        if (r.key == Key::Rescan && info_.not_read)
+            r.words.push_back(unread);
         std::vector<std::string> cands = r.words;
         cands.push_back(r.value);
         r.lines = settings_title_lines(fonts_, role::pageRowTitle, r.title, cands, editable(r));

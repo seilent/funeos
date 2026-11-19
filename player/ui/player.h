@@ -133,7 +133,7 @@ public:
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
     void audio_up();
     bool restore(Resume mode = Resume::Position);
-    void set_library(std::shared_ptr<const Snapshot> s);
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
     void set_play_through(PlayThrough m);
     void set_through_list(std::function<ThroughList()> f) { through_list_ = std::move(f); }
@@ -510,6 +510,7 @@ private:
     int64_t wall() const { return wall_ ? wall_() : (int64_t)time(nullptr); }
     uint32_t speed_of(uint32_t row);
     bool chapter_of(uint32_t t, uint32_t& album) const;
+    bool book_open(uint32_t album) const;
     bool spot_of(uint32_t t, int64_t pos_ms, BookSpot& out) const;
     void write_spot(int64_t pos_ms, bool leave);
     bool book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t& ms, bool from_start = false);
@@ -557,6 +558,7 @@ private:
     fa::PlayQueue q_;
     fa::Session session_;
     std::shared_ptr<const Snapshot> snap_;
+    std::vector<std::string> not_read_;
     std::shared_ptr<const Folders> folders_;
     mutable RemoteRows remote_;
     std::function<bool(const std::string&, TrackView&)> lookup_;

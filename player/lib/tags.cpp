@@ -1091,6 +1091,28 @@ void ogg_picture_value(OggPackets& p, uint64_t chars, uint64_t at, Tags& t, int&
     p.skip(b.left);
 }
 
+std::string codec_name(const uint8_t* p, size_t n)
+{
+    std::string name;
+    for (size_t i = 0; i < n; i++) {
+        char c = (char)p[i];
+        if (c >= 'A' && c <= 'Z')
+            name += (char)(c - 'A' + 'a');
+        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            name += c;
+    }
+    return name;
+}
+
+std::string ogg_codec(const uint8_t* h, size_t n)
+{
+    if (n < 8 || (n < 16 && memcmp(h, "\x01vorbis", 7) == 0) || (n < 19 && memcmp(h, "OpusHead", 8) == 0))
+        return "";
+    if (memcmp(h, "OpusHead", 8) == 0)
+        return "opus " + std::to_string(h[8] >> 4);
+    return codec_name(h, 8);
+}
+
 bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
 {
     OggPackets p(r.fd, r.size, &r.err, r.stop, &r.stopped);
@@ -1099,8 +1121,10 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
         return false;
     size_t hn = p.read(h, sizeof h);
     bool opus = hn >= 19 && memcmp(h, "OpusHead", 8) == 0 && (h[8] >> 4) == 0;
-    if (!opus && (hn < 16 || memcmp(h, "\x01vorbis", 7) != 0))
+    if (!opus && (hn < 16 || memcmp(h, "\x01vorbis", 7) != 0)) {
+        t.unplayable = ogg_codec(h, hn);
         return false;
+    }
     uint8_t channels = opus ? h[9] : h[11];
     uint32_t rate = opus ? 48000 : le32(h + 12);
     if (rate < 1 || rate > 768000)
@@ -1996,6 +2020,7 @@ bool caf(const Reader& r, Tags& t)
     uint64_t pos = 8, data = 0, frames = 0;
     uint32_t bpp = 0, flags = 0, bits = 0, cookie_bits = 0;
     bool alac = false, lpcm = false, pakt = false;
+    std::string codec;
     std::vector<uint8_t> buf;
     for (int guard = 0; guard < 1024 && pos + 12 <= r.size; guard++) {
         if (!r.get(pos, h, 12))
@@ -2013,6 +2038,7 @@ bool caf(const Reader& r, Tags& t)
             alac = memcmp(h + 8, "alac", 4) == 0;
             flags = be32(h + 12);
             lpcm = memcmp(h + 8, "lpcm", 4) == 0 && !(flags & 1);
+            codec = codec_name(h + 8, 4) + (memcmp(h + 8, "lpcm", 4) == 0 && (flags & 1) ? " float" : "");
             bpp = be32(h + 16);
             t.channels = channel_count(be32(h + 24));
             bits = be32(h + 28);
@@ -2050,8 +2076,10 @@ bool caf(const Reader& r, Tags& t)
             break;
         pos = body + len;
     }
-    if (!alac && !lpcm)
+    if (!alac && !lpcm) {
+        t.unplayable = codec;
         return false;
+    }
     if (alac) {
         static const uint8_t kAlacBits[] = {0, 16, 20, 24, 32};
         t.depth = (uint8_t)(cookie_bits ? cookie_bits : flags <= 4 ? kAlacBits[flags] : 0);

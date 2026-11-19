@@ -27,7 +27,7 @@ public:
     uint32_t fold_passes() const { return d_.fold_passes(); }
     void reload();
     void loaded(int status, const std::vector<uint8_t>& raw, unsigned left);
-    void set_library(std::shared_ptr<const Snapshot> s);
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     bool ready() const { return ready_ && waiting_ == 0; }
     bool failed() const { return failed_ && waiting_ == 0; }
     bool has(uint32_t track) const;
@@ -54,6 +54,7 @@ private:
     ArtService* art_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
+    std::vector<std::string> not_read_;
     ListDoc d_;
     std::vector<uint32_t> sorted_;
     ListWaits waits_;

@@ -5283,6 +5283,14 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                 app.settings_page().focus_on(K::Rescan, t);
                             }});
             at += 600;
+        } else if (how == "notread") {
+            uint32_t n = (uint32_t)num(3, 3);
+            K k = f.size() > 4 && f[4] == "blur" ? K::Folders : K::Rescan;
+            acts.push_back({at, [&app, n, k](int t) {
+                                app.set_scan(false, 1234, 0, 0, ScanStatus::Done, true, n);
+                                app.settings_page().focus_on(k, t);
+                            }});
+            at += 600;
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "lift") {
@@ -9175,7 +9183,7 @@ int run_scan(int argc, char** argv)
         };
         printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, %u books, %u book tracks, %u to split, "
                "%u mp3 walks in %lld ms, "
-               "parsed %u, reused %u, removed %u, skipped %u, kept paths %u, kept tracks %u, dropped %u, dirs %u, "
+               "parsed %u, reused %u, removed %u, skipped %u, not read %u, unplayable %u, dirs %u, "
                "raw %lld ms, syncfs %lld ms, changed dirs %u, tree.sum %s%s%s, %lld ms, user %lld ms, sys %lld ms, "
                "peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
                pass + 1,
@@ -9186,7 +9194,8 @@ int run_scan(int argc, char** argv)
                st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, s ? s->albums() - s->music_albums() : 0,
                s ? s->tracks() - s->music_tracks() : 0, st.reparse, st.walks, (long long)st.walk_ms, st.parsed,
                st.reused, st.removed, st.skipped,
-               st.kept_paths, st.kept_tracks, st.dropped, st.dirs, (long long)st.raw_ms, (long long)st.raw_sync_ms,
+               not_read_count(st.not_read, st.not_read_held), st.unplayable, st.dirs, (long long)st.raw_ms,
+               (long long)st.raw_sync_ms,
                st.changed_dirs, st.sum_written ? "written" : "kept", st.sum_why.empty() ? "" : ": ",
                st.sum_why.c_str(), (long long)st.ms,
                cpu_ms(ru0.ru_utime, ru1.ru_utime), cpu_ms(ru0.ru_stime, ru1.ru_stime), st.peak_anon_kb, hwm_kb(),
@@ -9205,7 +9214,7 @@ int run_scan(int argc, char** argv)
         printf("SCAN pass %d: %u folders, folder table %zu kB in %lld ms, anon %+ld kB, VmRSS %ld to %ld kB, VmHWM %ld kB\n",
                pass + 1, fs->count(), fs->bytes() / 1024, (long long)((now_ns() - at) / 1000000), anon_kb() - anon, rss,
                rss_kb(), hwm_kb());
-        PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists);
+        PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists, nullptr, st.not_read);
         std::vector<uint8_t> b = playlists_bytes(set);
         if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size()))
             return 1;
@@ -10956,15 +10965,18 @@ int main(int argc, char** argv)
                 std::shared_ptr<const Folders> folders;
                 AlbumMoves moves;
                 IdMoves ids;
+                std::vector<std::string> not_read;
                 std::shared_ptr<const SearchIndex> search;
                 CardView cv;
-                std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves, &search, &cv, &ids);
+                std::shared_ptr<const Snapshot> snap =
+                    library.take(&newest, &folders, &moves, &search, &cv, &ids, &not_read);
                 if (snap && cv.gen == cv.latest) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
                              snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),
                              (long long)nms);
                     fonts.set_copy_card(cv.dir);
-                    app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv, ids);
+                    app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv, ids,
+                                    std::move(not_read));
                 } else if (snap) {
                     log_info("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);
                 } else if (search) {
@@ -11163,7 +11175,7 @@ int main(int argc, char** argv)
         if (drag.live && drag.take(frames_drawn, nms, p.period_ms(), drag_ev))
             evs.push_back(drag_ev);
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
-                     library.scan_ok());
+                     library.scan_ok(), library.scan_not_read());
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;

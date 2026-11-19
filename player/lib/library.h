@@ -86,6 +86,7 @@ public:
     uint32_t scan_done() const;
     ScanStatus scan_status() const;
     bool scan_ok() const;
+    uint32_t scan_not_read() const;
     void hold(bool on);
     void card(const CardReq& r);
     void mounted(const std::string& names, bool canonical = true);
@@ -101,7 +102,8 @@ public:
                                          std::shared_ptr<const Folders>* folders = nullptr,
                                          AlbumMoves* moves = nullptr,
                                          std::shared_ptr<const SearchIndex>* search = nullptr,
-                                         CardView* card = nullptr, IdMoves* ids = nullptr);
+                                         CardView* card = nullptr, IdMoves* ids = nullptr,
+                                         std::vector<std::string>* not_read = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
@@ -130,6 +132,8 @@ private:
     std::shared_ptr<const SearchIndex> search_;
     AlbumMoves moves_;
     IdMoves id_moves_;
+    std::vector<std::string> not_read_, last_not_read_;
+    std::vector<uint32_t> last_held_;
     std::shared_ptr<const PlaylistSet> lists_;
     std::shared_ptr<const std::vector<std::string>> eq_;
     ScanStats last_;
@@ -152,7 +156,7 @@ private:
     std::string names_;
     bool canonical_ = true;
     std::vector<CardId> formatted_;
-    uint32_t card_gen_ = 0, lists_gen_ = 0, eq_gen_ = 0, asked_ = 0, answered_ = 0;
+    uint32_t card_gen_ = 0, lists_gen_ = 0, eq_gen_ = 0, asked_ = 0, answered_ = 0, not_read_n_ = 0;
     ScanStatus answer_ = ScanStatus::Done;
     bool answer_ok_ = true;
     CardView ready_card_;

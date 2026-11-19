@@ -51,8 +51,7 @@ using IdMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 
 struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
-    uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0;
-    uint32_t kept_paths = 0, kept_tracks = 0, dropped = 0;
+    uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0, unplayable = 0;
     bool unchanged = false, partial = false, confirmed = false, sum_written = false;
     uint32_t changed_dirs = 0, reparse = 0, walks = 0;
     int64_t walk_ms = 0;
@@ -60,8 +59,9 @@ struct ScanStats {
     std::string raw_why, sum_why;
     int64_t ms = 0;
     long peak_anon_kb = 0;
-    std::string error;
-    std::vector<std::string> playlists, eq_files;
+    std::string error, not_read_first, unplayable_first;
+    std::vector<std::string> not_read, playlists, eq_files;
+    std::vector<uint32_t> not_read_held;
     AlbumMoves moves;
     IdMoves ids;
 };
@@ -71,6 +71,11 @@ constexpr const char* kReparseFile = "scan.reparse";
 constexpr const char* kEqFilesFile = "eqfiles.bin";
 
 const char* scan_rules();
+
+bool not_read_has(const std::vector<std::string>& set, const std::string& rel);
+bool not_read_tracks(const Snapshot& s, const std::vector<uint32_t>& tracks, const std::vector<std::string>& set);
+bool not_read_scope(const std::vector<std::string>& set, const std::string& dir);
+uint32_t not_read_count(const std::vector<std::string>& set, const std::vector<uint32_t>& held);
 
 std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,
                                              Persist* persist, std::atomic<int>* found, ScanStats& st);

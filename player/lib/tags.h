@@ -44,6 +44,7 @@ struct Tags {
     std::vector<std::string> lyrics;
     std::vector<Chapter> chapters;
     bool stik2 = false;
+    std::string unplayable;
 };
 
 Format format_of(const char* name);

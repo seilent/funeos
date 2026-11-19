@@ -569,9 +569,11 @@ void App::start(int64_t now)
 
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
                       std::shared_ptr<const Folders> folders, const AlbumMoves& moves,
-                      std::shared_ptr<const SearchIndex> search, const CardView& card, const IdMoves& ids)
+                      std::shared_ptr<const SearchIndex> search, const CardView& card, const IdMoves& ids,
+                      std::vector<std::string> not_read)
 {
     pending_card_ = card;
+    pending_not_read_ = std::move(not_read);
     pending_search_ = std::move(search);
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
     pending_ids_.insert(pending_ids_.end(), ids.begin(), ids.end());
@@ -12151,6 +12153,7 @@ SettingsInfo App::settings_info() const
     i.sleep = sleep_facts_.flag;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     i.songs = lib ? (int)lib->music_tracks() : 0;
+    i.not_read = (int)scan_not_read_;
     i.scanning = hub_.scanning();
     if (player_) {
         fa::OutFormat f;
@@ -33161,15 +33164,50 @@ void App::close_card_overlays(int64_t now)
         pop_page(now);
 }
 
+namespace {
+
+std::vector<uint32_t> mark_tracks(const Snapshot& s, Kind k, uint32_t i)
+{
+    std::vector<uint32_t> v;
+    if (k == Kind::Song)
+        v.push_back(i);
+    for (uint32_t j = 0; k == Kind::Album && j < s.album(i).count; j++)
+        v.push_back(s.album_track(s.album(i).first + j));
+    for (uint32_t j = 0; k == Kind::Artist && j < s.artist(i).count; j++)
+        v.push_back(s.artist_track(s.artist(i).first + j));
+    return v;
+}
+
+}
+
+std::vector<Pin> App::unpinned(const Snapshot* was)
+{
+    std::vector<Pin> out = qp_lists().unresolved;
+    if (pending_not_read_.empty())
+        return out;
+    QpResolved at;
+    qp_resolve(was, marks_, at);
+    const std::vector<Pin>& pins = marks_->pins();
+    std::vector<Pin> gone;
+    for (const Pin& p : out) {
+        size_t i = (size_t)(std::find(pins.begin(), pins.end(), p) - pins.begin());
+        uint32_t k = i < at.pins.size() ? at.pins[i] : kNone;
+        if (k != kNone && !not_read_tracks(*was, mark_tracks(*was, p.kind, k), pending_not_read_))
+            gone.push_back(p);
+    }
+    return gone;
+}
+
 void App::apply_library(int64_t now)
 {
+    std::shared_ptr<const Snapshot> was = hub_.library();
     albcol_remap();
     warm_cur_ = warm_next_ = kNone;
     prewarmed_ = false;
     if (player_ && pending_card_.gen && pending_card_.dir != card_dir_)
         player_->save_spot();
     if (player_)
-        player_->set_library(pending_);
+        player_->set_library(pending_, pending_not_read_);
     hub_.set_library(pending_, now, std::move(pending_folders_));
     search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
     pending_search_.reset();
@@ -33217,7 +33255,7 @@ void App::apply_library(int64_t now)
         marks_->move_albums(pending_moves_);
         marks_->move_ids(pending_ids_);
         if (!pending_card_.gen || pending_card_.scanned)
-            marks_->rekey_books(*pending_);
+            marks_->rekey_books(*pending_, was.get(), pending_not_read_);
         marks_->repin_books(*pending_, kQpPinMax);
     }
     pending_moves_.clear();
@@ -33233,8 +33271,8 @@ void App::apply_library(int64_t now)
     if (marks_load && player_ && player_->track() == lyrics_.track)
         lyrics_offset_changed();
     if (favs_)
-        favs_->set_library(pending_);
-    pled_.set_library(pending_);
+        favs_->set_library(pending_, pending_not_read_);
+    pled_.set_library(pending_, pending_not_read_);
     pending_.reset();
     turn_bump(TurnSite::Library);
     newest_ = std::move(pending_newest_);
@@ -33242,7 +33280,7 @@ void App::apply_library(int64_t now)
     history_.refresh(marks_, newest_, now, recent());
     rebuild_quickplay();
     if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
-        for (Pin pin : std::vector<Pin>(qp_lists().unresolved))
+        for (Pin pin : unpinned(was.get()))
             marks_->pin(pin.kind, pin.key, false);
     page_full_ = true;
     if (!delete_exits_.empty())

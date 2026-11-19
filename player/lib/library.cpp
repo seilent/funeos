@@ -247,6 +247,12 @@ bool Library::scan_ok() const
     return answer_ok_;
 }
 
+uint32_t Library::scan_not_read() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return not_read_n_;
+}
+
 void Library::rescan_paths(const std::vector<std::string>& paths)
 {
     {
@@ -313,6 +319,10 @@ void Library::card(const CardReq& r)
         search_.reset();
         moves_.clear();
         id_moves_.clear();
+        not_read_.clear();
+        last_not_read_.clear();
+        last_held_.clear();
+        not_read_n_ = 0;
         lists_.reset();
         eq_.reset();
         done_ = ArtistKeys{};
@@ -370,7 +380,7 @@ bool Library::take_done(ArtistKeys& out)
 
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
                                               AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search,
-                                              CardView* card, IdMoves* ids)
+                                              CardView* card, IdMoves* ids, std::vector<std::string>* not_read)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -392,10 +402,13 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
         moves->swap(moves_);
     if (ids)
         ids->swap(id_moves_);
+    if (not_read)
+        not_read->swap(not_read_);
     if (search)
         search->swap(search_);
     moves_.clear();
     id_moves_.clear();
+    not_read_.clear();
     search_.reset();
     return s;
 }
@@ -472,6 +485,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
             return false;
         ready_ = s;
         ready_card_ = CardView{gen, gen, dir_, false, adopted, indexed};
+        not_read_.clear();
         newest_.swap(nw);
         folders_ = std::move(fs);
         search_.reset();
@@ -663,20 +677,22 @@ void Library::run()
         IdMoves ids;
         ids.swap(st.ids);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
-        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u kept paths, %u kept tracks, %u "
-                 "dropped in %lld ms, raw %lld ms, %u changed dirs, peak anon %ld kB, %u books, %u to split, %u mp3 "
-                 "walks in %lld ms%s%s%s%s%s%s%s\n",
+        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u not read, %u unplayable in %lld "
+                 "ms, raw %lld ms, %u changed dirs, peak anon %ld kB, %u books, %u to split, %u mp3 walks in %lld "
+                 "ms%s%s%s%s%s%s%s%s%s\n",
                 of.c_str(),
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.confirmed                ? "unchanged (confirmed)"
                 : st.unchanged                ? "unchanged"
                                               : "done",
-                st.tracks, st.parsed, st.reused, st.removed, st.kept_paths, st.kept_tracks, st.dropped,
+                st.tracks, st.parsed, st.reused, st.removed, not_read_count(st.not_read, st.not_read_held),
+                st.unplayable,
                 (long long)st.ms, (long long)st.raw_ms, st.changed_dirs, st.peak_anon_kb,
                 next ? next->albums() - next->music_albums() : 0, st.reparse, st.walks, (long long)st.walk_ms,
                 st.sum_written ? ", tree.sum written" : "", st.sum_why.empty() ? "" : ", tree.sum not written: ",
                 st.sum_why.c_str(), st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(),
-                st.error.empty() ? "" : ", ", st.error.c_str());
+                st.unplayable ? ", unplayable first " : "", st.unplayable_first.c_str(), st.error.empty() ? "" : ", ",
+                st.error.c_str());
         bool fresh = next && next != cur;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
@@ -687,11 +703,11 @@ void Library::run()
         ArtistKeys keys;
         std::vector<uint64_t> base;
         bool done = next && st.status == ScanStatus::Done;
-        if (lent && done && st.error.empty() && !st.kept_paths)
+        if (lent && done && st.error.empty() && st.not_read.empty())
             drop_mark(so.writer_mark, mark0);
         long long keys_ms = 0;
         if (done) {
-            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs), gen);
+            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs, st.not_read), gen);
             publish_eq(st.eq_files, gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);
@@ -712,6 +728,18 @@ void Library::run()
                     based_ = std::move(base);
                     based_dir_ = dir_;
                 }
+                std::vector<uint32_t> held = st.not_read_held;
+                held.resize(st.not_read.size());
+                for (size_t i = 0; i < held.size(); i++) {
+                    auto it = std::lower_bound(last_not_read_.begin(), last_not_read_.end(), st.not_read[i]);
+                    if (!held[i] && it != last_not_read_.end() && *it == st.not_read[i])
+                        held[i] = last_held_[it - last_not_read_.begin()];
+                }
+                not_read_n_ = not_read_count(st.not_read, held);
+                last_not_read_ = st.not_read;
+                last_held_ = std::move(held);
+            }
+            if (done && now_card && st.not_read.empty()) {
                 std::set_difference(based_.begin(), based_.end(), keys.keep.begin(), keys.keep.end(),
                                     std::back_inserter(keys.left));
                 left = keys.left.size();
@@ -728,6 +756,7 @@ void Library::run()
                 search_.reset();
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
                 id_moves_.insert(id_moves_.end(), ids.begin(), ids.end());
+                not_read_ = st.not_read;
             }
             bool again = st.error == "cancelled" && now_card;
             if (mseq_.scan_open && gen == mseq_.gen && !again) {

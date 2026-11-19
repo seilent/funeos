@@ -61,7 +61,7 @@ class PlaylistEdits {
 public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
     void attach_card(const std::string& dir);
-    void set_library(std::shared_ptr<const Snapshot> s);
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
     uint32_t rev() const { return rev_; }
     std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned) const;
@@ -107,6 +107,7 @@ private:
     Persist* persist_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
+    std::vector<std::string> not_read_;
     std::map<std::string, Edit> edits_;
     ListWaits waits_;
     std::vector<Move> moves_;

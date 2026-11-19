@@ -925,9 +925,10 @@ void Player::restore_spot(fa::PlayState st)
     art_restore(false);
 }
 
-void Player::set_library(std::shared_ptr<const Snapshot> s)
+void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
 {
     snap_ = std::move(s);
+    not_read_ = std::move(not_read);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
     std::vector<uint32_t>().swap(by_id_);
     if (eng_ && (rg_ != ReplayGain::Off || tube_ != Tube::Off))
@@ -2546,13 +2547,21 @@ bool Player::spot_of(uint32_t t, int64_t pos_ms, BookSpot& out) const
     const LibTrack& tr = snap_->track(t);
     uint32_t pos = (uint32_t)std::clamp<int64_t>(pos_ms, 0, tr.dur_ms ? (int64_t)tr.dur_ms : (int64_t)INT32_MAX);
     out.file_ms = tr.begin_ms + pos;
-    uint64_t before = 0;
-    const LibAlbum& al = snap_->album(album);
-    for (uint32_t j = 0; j < al.count && snap_->album_track(al.first + j) != t; j++)
-        before += snap_->track(snap_->album_track(al.first + j)).dur_ms;
-    out.book_ms = (uint32_t)std::min<uint64_t>(before + pos, UINT32_MAX);
+    if (!book_open(album)) {
+        uint64_t before = 0;
+        const LibAlbum& al = snap_->album(album);
+        for (uint32_t j = 0; j < al.count && snap_->album_track(al.first + j) != t; j++)
+            before += snap_->track(snap_->album_track(al.first + j)).dur_ms;
+        out.book_ms = (uint32_t)std::min<uint64_t>(before + pos, UINT32_MAX);
+    }
     out.flags &= (uint8_t)~kBookFinished;
     return true;
+}
+
+bool Player::book_open(uint32_t album) const
+{
+    const char* scope = snap_->str(snap_->album(album).scope);
+    return !not_read_.empty() && scope[0] == '/' && not_read_scope(not_read_, scope + 1);
 }
 
 void Player::write_spot(int64_t pos_ms, bool leave)
@@ -2801,11 +2810,12 @@ void Player::book_end(uint32_t t)
     uint32_t j = 0;
     while (j < al.count && snap_->album_track(al.first + j) != t)
         j++;
-    bool last = j + 1 >= al.count;
+    bool last = j + 1 >= al.count, open = last && book_open(album);
     BookSpot b;
-    if (!spot_of(snap_->album_track(al.first + (last ? 0 : j + 1)), 0, b))
+    uint32_t to = open ? t : snap_->album_track(al.first + (last ? 0 : j + 1));
+    if (!spot_of(to, open ? snap_->track(t).dur_ms : 0, b))
         return;
-    if (last)
+    if (last && !open)
         b.flags |= kBookFinished;
     int64_t w = wall();
     b.paused = wall_year_ok(w) ? w : 0;

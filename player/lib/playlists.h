@@ -41,7 +41,8 @@ bool is_playlist(const char* name);
 std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8);
 std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& dir, const std::string& root);
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
-                            const std::vector<std::string>& files, const TreeFs* fs = nullptr);
+                            const std::vector<std::string>& files, const TreeFs* fs = nullptr,
+                            const std::vector<std::string>& not_read = {});
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
 bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out);
 bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out);
@@ -53,7 +54,7 @@ public:
     Playlist list;
     std::string dir;
     bool expand = false;
-    void resolve(const Snapshot* s, const std::string& data_dir);
+    void resolve(const Snapshot* s, const std::string& data_dir, const std::vector<std::string>& not_read = {});
     void index();
     uint32_t fold_passes() const { return fold_passes_; }
     int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);

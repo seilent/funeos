@@ -367,14 +367,29 @@ void Marks::repin_books(const Snapshot& s, size_t cap)
     save_pins();
 }
 
-void Marks::rekey_books(const Snapshot& s)
+void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vector<std::string>& not_read)
 {
     if (!books_on() || books_.empty() || s.music_albums() >= s.albums())
         return;
-    std::unordered_map<uint64_t, uint32_t> keys;
+    std::unordered_map<uint64_t, uint32_t> keys, before;
     for (uint32_t i = s.music_albums(); i < s.albums(); i++) {
         uint32_t a = s.album_order(i);
         keys.emplace(album_key(s, a), a);
+    }
+    for (uint32_t i = was ? was->music_albums() : 0; !not_read.empty() && was && i < was->albums(); i++) {
+        uint32_t a = was->album_order(i);
+        before.emplace(album_key(*was, a), a);
+    }
+    std::unordered_set<uint64_t> waits;
+    for (const BookSpot& b : books_) {
+        if (not_read.empty() || keys.count(b.key))
+            continue;
+        auto it = before.find(b.key);
+        std::vector<uint32_t> tracks;
+        for (uint32_t j = 0; it != before.end() && j < was->album(it->second).count; j++)
+            tracks.push_back(was->album_track(was->album(it->second).first + j));
+        if (it == before.end() || not_read_tracks(*was, tracks, not_read))
+            waits.insert(b.key);
     }
     bool named = false;
     std::unordered_set<uint64_t> held;
@@ -383,7 +398,8 @@ void Marks::rekey_books(const Snapshot& s)
         held.insert(b.key);
         auto it = keys.find(b.key);
         if (it == keys.end()) {
-            sig.push_back(b.key);
+            if (!waits.count(b.key))
+                sig.push_back(b.key);
             continue;
         }
         uint64_t n = book_name(s, it->second);
@@ -434,7 +450,7 @@ void Marks::rekey_books(const Snapshot& s)
     bool moved = false;
     for (int pass = 0; pass < 2; pass++)
         for (BookSpot& b : books_) {
-            if (keys.count(b.key))
+            if (keys.count(b.key) || waits.count(b.key))
                 continue;
             uint32_t hit = kNone;
             auto f = pass == 0 && b.size ? files.find({b.size, b.mtime, b.base}) : files.end();

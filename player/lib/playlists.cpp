@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "../core/log.h"
+#include "scan.h"
 #include "treefs.h"
 #include "util.h"
 
@@ -16,6 +17,7 @@ namespace fd {
 namespace {
 
 constexpr char kMagic[8] = {'F', 'D', 'P', 'L', 'S', 'T', '1', 0};
+constexpr uint32_t kHeld = kNone - 1;
 
 bool ends_with_ci(const char* s, const char* tail)
 {
@@ -119,6 +121,19 @@ public:
         return b == base_.end() ? nullptr : &b->second;
     }
 
+    void hold(const std::vector<std::string>& set)
+    {
+        for (const std::string& e : set) {
+            if (e.empty() || e.back() != '/') {
+                if (const std::vector<size_t>* b = bucket(e))
+                    offer(*b, e, kHeld);
+                continue;
+            }
+            for (size_t i = 0; i < wants_.size(); i++)
+                offer({i}, e + wants_[i].tail, kHeld);
+        }
+    }
+
     void offer(const std::vector<size_t>& bucket, const std::string& path, uint32_t t)
     {
         std::string fpath = m3u_fold(path);
@@ -171,6 +186,15 @@ bool own_list(const std::string& source)
     return ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(dir_of(source)) == m3u_fold(dir_of(kFavoritesFile));
 }
 
+std::vector<std::string> fold_set(const std::vector<std::string>& set)
+{
+    std::vector<std::string> out;
+    for (const std::string& e : set)
+        out.push_back(m3u_fold(e));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 }
 
 bool is_playlist(const char* name) { return ends_with_ci(name, ".m3u") || ends_with_ci(name, ".m3u8"); }
@@ -214,7 +238,8 @@ std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& di
 }
 
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
-                            const std::vector<std::string>& files, const TreeFs* fs)
+                            const std::vector<std::string>& files, const TreeFs* fs,
+                            const std::vector<std::string>& not_read)
 {
     PlaylistSet set;
     set.stamp = s.head().paths_stamp;
@@ -245,6 +270,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
     };
     std::vector<std::vector<Entry>> entries;
     Tails tails;
+    std::vector<std::string> unread = fold_set(not_read);
     for (const std::string& rel : files) {
         if (m3u_fold(rel) == m3u_fold(kFavoritesFile))
             continue;
@@ -261,9 +287,10 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         std::vector<Entry> es;
         for (const M3uEntry& e : m3u_entries(m3u_text(raw, ends_with_ci(rel.c_str(), ".m3u8")), dir, root)) {
             auto x = exact.find(e.rel);
-            auto f = x == exact.end() ? folded.find(m3u_fold(e.rel)) : folded.end();
+            bool held = x == exact.end() && not_read_has(unread, m3u_fold(e.rel));
+            auto f = x == exact.end() && !held ? folded.find(m3u_fold(e.rel)) : folded.end();
             uint32_t k = x != exact.end() ? x->second : f != folded.end() ? f->second : kNone;
-            std::string tail = k == kNone ? m3u_tail(e.line) : "";
+            std::string tail = k == kNone && !held ? m3u_tail(e.line) : "";
             es.push_back({k, e.cue, tail.empty() ? SIZE_MAX : tails.want(dir, tail)});
         }
         entries.push_back(std::move(es));
@@ -279,6 +306,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             if (it != at.end() && it->first == off && s.track(it->second).id == rec.id)
                 tails.offer(*b, rec.path, (uint32_t)(it - at.begin()));
         }
+    tails.hold(not_read);
     for (size_t i = 0; i < set.lists.size(); i++) {
         Playlist& pl = set.lists[i];
         auto add = [&](uint32_t k, int cue) {
@@ -292,7 +320,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         };
         for (const Entry& e : entries[i]) {
             uint32_t k = e.k != kNone || e.tail == SIZE_MAX ? e.k : tails.best(e.tail);
-            if (k == kNone || !add(k, e.cue))
+            if (k == kNone || k == kHeld || !add(k, e.cue))
                 pl.skipped++;
         }
         if (paths && pl.tracks.empty() && !own_list(pl.source))
@@ -374,7 +402,7 @@ bool writable_list(const std::string& source)
     return ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(source) != m3u_fold(kFavoritesFile);
 }
 
-void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
+void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read)
 {
     snap_ = snap;
     uint64_t stamp = snap ? snap->head().paths_stamp : 0;
@@ -427,9 +455,11 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
     };
     std::unordered_map<std::string, std::vector<size_t>> folded;
     std::unordered_map<std::string, std::pair<std::string, std::vector<size_t>>> tailed;
+    std::vector<std::string> unread = fold_set(not_read);
     bool fresh = false;
     for (size_t i = 0; i < doc.items.size(); i++)
-        if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone) {
+        if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone &&
+            !not_read_has(unread, m3u_fold(doc.items[i].rel))) {
             std::string k = m3u_fold(doc.items[i].rel);
             auto f = first_.find(k);
             if (snap && f != first_.end()) {
@@ -479,6 +509,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
             if (!h.second && h.first->second.first != a->second)
                 h.first->second.first = kNone;
         }
+        tails.hold(not_read);
         for (const auto& f : folded) {
             tried_.insert(f.first);
             auto h = hit.find(f.first);
@@ -492,7 +523,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
         for (const auto& t : tailed) {
             tried_.insert(t.first);
             uint32_t best = tails.best(wants[t.first]);
-            if (best == kNone || first_.count(t.first.substr(0, t.first.find('\n'))))
+            if (best == kNone || best == kHeld || first_.count(t.first.substr(0, t.first.find('\n'))))
                 continue;
             first_[t.first] = best;
             for (size_t i : t.second.second)

@@ -193,12 +193,13 @@ void PlaylistEdits::attach_card(const std::string& dir)
     rev_++;
 }
 
-void PlaylistEdits::set_library(std::shared_ptr<const Snapshot> s)
+void PlaylistEdits::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
 {
     snap_ = std::move(s);
+    not_read_ = std::move(not_read);
     for (auto& e : edits_)
         if (!e.second.gone)
-            e.second.d.resolve(snap_.get(), data_);
+            e.second.d.resolve(snap_.get(), data_, not_read_);
     if (!edits_.empty())
         rev_++;
 }
@@ -256,7 +257,7 @@ bool PlaylistEdits::fill(Edit& e)
     e.gone = status == 0;
     e.adopted = status == 2;
     e.d.doc = status > 0 ? m3u_parse(raw, e.d.dir, root_) : M3u{};
-    e.d.resolve(snap_.get(), data_);
+    e.d.resolve(snap_.get(), data_, not_read_);
     return true;
 }
 

@@ -49,7 +49,7 @@ public:
     void repin_books(const Snapshot& s, size_t cap);
     void move_albums(const AlbumMoves& moves);
     void move_ids(const IdMoves& moves);
-    void rekey_books(const Snapshot& s);
+    void rekey_books(const Snapshot& s, const Snapshot* was = nullptr, const std::vector<std::string>& not_read = {});
     const BookSpot* book(uint64_t key) const;
     void set_book(BookSpot b, uint32_t save);
     const std::vector<BookSpot>& books() const { return books_; }

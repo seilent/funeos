@@ -83,15 +83,16 @@ void Favorites::poll(const std::string& card_id, uint32_t card_gen, bool holding
     retry();
 }
 
-void Favorites::set_library(std::shared_ptr<const Snapshot> s)
+void Favorites::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
 {
     snap_ = std::move(s);
+    not_read_ = std::move(not_read);
     resolve();
 }
 
 void Favorites::resolve()
 {
-    d_.resolve(snap_.get(), data_);
+    d_.resolve(snap_.get(), data_, not_read_);
     index();
 }
 

@@ -665,7 +665,7 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
                      std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {},
                      std::shared_ptr<const SearchIndex> search = nullptr, const CardView& card = {},
-                     const IdMoves& ids = {});
+                     const IdMoves& ids = {}, std::vector<std::string> not_read = {});
     bool library_pending() const { return pending_ != nullptr; }
     void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
@@ -1154,7 +1154,7 @@ public:
     unsigned nav_set() const;
     void go_home(int64_t now);
     void set_scan(bool scanning, int found, uint32_t requested = 0, uint32_t done = 0,
-                  ScanStatus status = ScanStatus::Done, bool ok = true)
+                  ScanStatus status = ScanStatus::Done, bool ok = true, uint32_t not_read = 0)
     {
         bool was = hub_.scanning();
         hub_.set_scan(scanning, found);
@@ -1164,6 +1164,7 @@ public:
         scan_done_ = done;
         scan_status_ = status;
         scan_good_ = ok;
+        scan_not_read_ = not_read;
     }
     void set_sys(SysLink* s) { sys_ = s; }
     bool usb_debug_to(bool on, int64_t now);
@@ -2004,6 +2005,7 @@ private:
     bool library_due(int64_t now) const;
     void close_card_overlays(int64_t now);
     void apply_library(int64_t now);
+    std::vector<Pin> unpinned(const Snapshot* was);
     void apply_search(int64_t now);
     bool card_queue_ok() const;
     void storage_event(const Event& e, int64_t now);
@@ -3757,6 +3759,7 @@ private:
     std::vector<uint32_t> newest_, pending_newest_;
     AlbumMoves pending_moves_;
     IdMoves pending_ids_;
+    std::vector<std::string> pending_not_read_;
     int albcol_pending_ = -1;
     bool albcol_due_ = false;
     uint64_t last_played_ = 0;
@@ -4462,7 +4465,7 @@ private:
     std::function<bool(int64_t)> set_clock_;
     std::function<int32_t(int64_t)> zone_of_;
     std::function<uint32_t()> rescan_, rebuild_;
-    uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0;
+    uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0, scan_not_read_ = 0;
     ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;
     bool rebuild_ended_ = false;
     std::string rebuild_card_;

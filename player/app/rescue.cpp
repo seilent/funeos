@@ -167,6 +167,8 @@ std::string rescue_line(const RescueArgs& a)
 {
     if (a.entry == "crash")
         return a.why.empty() ? "crashed 3 times. try start safe" : "crashed 3 times, " + a.why;
+    if (a.entry == "memory")
+        return a.why.empty() ? "memory limit 3 times. try start safe" : "memory limit 3 times, " + a.why;
     if (a.entry == "journal")
         return kDataRepair;
     if (a.entry == "data")
@@ -669,7 +671,8 @@ void Rescue::open(int64_t now)
     else if (hand_ || !pend_line_.empty())
         firmware(now);
     else
-        show(RescuePage::Top, args_.entry == "crash" ? row_index(RescuePage::Top, "safe") : 0);
+        show(RescuePage::Top,
+             args_.entry == "crash" || args_.entry == "memory" ? row_index(RescuePage::Top, "safe") : 0);
 }
 
 void Rescue::refresh()

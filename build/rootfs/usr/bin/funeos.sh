@@ -14,6 +14,7 @@ runs=$d/runs
 net=$d/crashnet
 crashes=$t/funeos.crashes
 hmax=226304
+memx=$t/funeos.memexits
 g=$r/sys/class/android_usb/android0
 k=$r/sys/kernel/config/usb_gadget/adb_demo
 sd=$r/usr/data/mnt/sd_0
@@ -906,11 +907,11 @@ a105_msg() {
 }
 
 to_rec() {
-    local i=0 rc=0 l2="It crashed 3 times in a row."
+    local i=0 rc=0 l2="$2"
     if ! put_n 0; then
         say "$1, runs not reset"
         a105_msg "$l2" "Its start count cannot be reset." "Hold Volume Down at power on."
-        quit "crash net"
+        quit "$3"
     fi
     a105_msg "$l2" "Pick BOOT ANDROID," "or install funeos again from a computer." "Recovery starts in 10 s."
     while [ $i -lt 5 ]; do
@@ -943,24 +944,35 @@ to_rec() {
         say "$1, crash net, recovery not written"
         a105_msg "$l2" "Hold Volume Down at power on."
     fi
-    quit "crash net"
+    quit "$3"
 }
 
 crashnet() {
-    [ $fam = a105 ] && to_rec "n $1, c $c"
+    local e=crash w="n $1" q="crash net" l="It crashed 3 times in a row." rw="no crash record"
+    if [ "$2" = memory ]; then
+        e=memory w="m $1, memory over the gate" q="memory over the gate" rw="no record"
+        l="It went over its memory limit 3 times."
+    elif [ $fam = a105 ]; then
+        w="$w, c $c"
+    fi
+    [ $fam = a105 ] && to_rec "$w" "$l" "$q"
     if [ $fam = x1600 ]; then
         cardfw_net
         if ! put "$d/crashnet.build" "$build"; then
-            say "n $1, crash net mark not written"
-            rescue_ok || crash_dead "crash net mark not written" "The crash record is not written."
-            rwhy="no crash record"
+            say "$w, crash net mark not written"
+            if ! rescue_ok; then
+                [ $e = crash ] || crash_dead "$q, crash net mark not written" "$l"
+                crash_dead "crash net mark not written" "The crash record is not written."
+            fi
+            rwhy=$rw
         fi
         if rescue_ok; then
-            resc=crash
-            say "n $1, crash net, rescue"
+            resc=$e
+            say "$w, crash net, rescue"
             return
         fi
-        say "n $1, crash net, no rescue"
+        say "$w, crash net, no rescue"
+        [ $e = crash ] || crash_dead "$q" "$l"
         crash_dead
     fi
 }
@@ -2113,6 +2125,9 @@ rexit() {
                         put_n 0 || crash_dead "runs not written" "The run count is not written."
                         put "$crashes" 0
                         ;;
+                    memory)
+                        put "$memx" 0 || say "rescue exit $status, m not reset"
+                        ;;
                 esac
                 safe1=0
                 [ $status = 0 ] || safe1=1
@@ -2250,7 +2265,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mode bin arg p u dm first=0 why b1=0 hand
+    local n c mx mode bin arg p u dm first=0 why b1=0 hand
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -2378,10 +2393,12 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             rm -f "$lock/restart" "$t/funeos.restart"
             put_n 0
             put "$crashes" 0
+            put "$memx" 0
         fi
         taint_check
         n=$(num "$runs")
         c=$(num "$crashes")
+        mx=$(num "$memx")
         if [ -n "$resc" ]; then
             rpass
             continue
@@ -2404,6 +2421,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 gate_msg "runs not written" "The run count is not written."
                 quit "crash net"
             fi
+        elif [ $mx -ge 3 ]; then
+            crashnet $mx memory
         fi
         if [ -n "$resc" ]; then
             rpass
@@ -2556,12 +2575,16 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             rtk=$((rtk + 1))
             say "rt bound kill counted, $rtk, $(cat "$t/funeos.rtkill" 2> /dev/null)"
         fi
-        c=$((c + 1))
-        put "$crashes" "$c"
         if [ -e "$t/funeos.memgate.exit" ]; then
             rm -f "$t/funeos.memgate.exit"
-            say "exit $status, memory gate, c $c"
-        elif [ $killed = 1 ] && [ $dkill = 1 ]; then
+            mx=$((mx + 1))
+            put "$memx" "$mx" || say "exit $status, m $mx not written"
+            say "exit $status, memory gate, m $mx"
+            continue
+        fi
+        c=$((c + 1))
+        put "$crashes" "$c"
+        if [ $killed = 1 ] && [ $dkill = 1 ]; then
             [ $seen_h = 0 ] && put_n $n
             say "exit $status, hang in D, c $c, not counted for the crash net"
         else
@@ -2602,7 +2625,7 @@ cmd_restart() {
         fi
         launcher_gone 5 || { echo "funeos.sh: launcher still stopping" >&2; exit 1; }
     fi
-    true > "$t/funeos.restart" || { put_n 0; put "$crashes" 0; }
+    true > "$t/funeos.restart" || { put_n 0; put "$crashes" 0; put "$memx" 0; }
     nohup setsid sh "$0" > /dev/null 2>&1 < /dev/null &
     for i in 1 2 3 4 5 6; do
         sleep 1

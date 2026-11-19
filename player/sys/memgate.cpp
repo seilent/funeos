@@ -17,7 +17,6 @@ namespace {
 constexpr int kEvery = 3;
 constexpr int kOverReads = 2;
 constexpr int64_t kGapMs = 15000;
-constexpr int kMaxExits = 3;
 
 void ledger_read(const std::string& run, long anon, long swap)
 {
@@ -53,11 +52,6 @@ void MemGate::start(const MemGatePaths& p, long gate_kb)
     std::string adj = trim(read_small(p_.proc + "/oom_score_adj"));
     if (!adj.empty() && adj != "0")
         fprintf(stderr, "funeos: oom_score_adj %s, not 0\n", adj.c_str());
-    int exits = atoi(trim(read_small(p_.run_dir + "/funeos.memgate")).c_str());
-    if (exits >= kMaxExits) {
-        off_ = true;
-        fprintf(stderr, "funeos: memory gate off, %d exits this boot\n", exits);
-    }
     long dev = atol(trim(read_small(p_.dev_dir + "/anongate")).c_str());
     if (dev > 0) {
         gate_kb_ = dev;
@@ -144,9 +138,6 @@ bool MemGate::tick(int64_t ms, bool healthy)
     fprintf(stderr, "funeos: anon %ld kB swap %ld kB over %ld kB, exit\n", anon, swap,
             board::kMem.ledger ? limit : gate_kb_);
     exit_line(anon, swap, use, limit, limit != gate_kb_);
-    int exits = atoi(trim(read_small(p_.run_dir + "/funeos.memgate")).c_str()) + 1;
-    std::string text = std::to_string(exits) + "\n";
-    write_atomic(p_.run_dir + "/funeos.memgate", text.data(), text.size());
     write_atomic(p_.run_dir + "/funeos.memgate.exit", "", 0);
     if (dev_)
         unlink((p_.dev_dir + "/anongate").c_str());

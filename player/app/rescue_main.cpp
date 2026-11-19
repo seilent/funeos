@@ -405,7 +405,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = "internal storage not ready";
     }
     int focus = 0;
-    if (at == RescuePage::Top && tail == "crash")
+    if (at == RescuePage::Top && (tail == "crash" || tail == "memory"))
         for (int i = 0; i < (int)rows.size(); i++)
             if (strcmp(rows[(size_t)i].id, "safe") == 0)
                 focus = i;

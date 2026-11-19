@@ -46,7 +46,6 @@ public:
     void start(const MemGatePaths& p, long gate_kb);
     bool tick(int64_t ms, bool healthy);
     long gate_kb() const { return gate_kb_; }
-    bool off() const { return off_; }
 
 private:
     MemGatePaths p_;

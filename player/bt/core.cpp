@@ -1662,6 +1662,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         adapter_deadline_ = -1;
         if (!adapter_seen_) {
             adapter_seen_ = true;
+            con_profile(con_ready());
             bring_up(now);
         }
         return;

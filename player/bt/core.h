@@ -258,7 +258,7 @@ public:
         if (hosted_)
             return !m_.safe && m_.live;
         bool source = m_.role == BtRole::Headphones && m_.output_bt && paired_headset();
-        return !m_.safe && (source || m_.live || m_.companion);
+        return !m_.safe && (source || m_.live || m_.companion || con_arm_.armed());
     }
     bool paired_headset() const;
     bool candidate(const BtDevice& d) const;

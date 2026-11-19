@@ -397,8 +397,8 @@ void Bt::loop()
     con_.start(bt_now_ms());
     core_.set_con_env(o_.con_root, 0, nullptr);
     core_.set_con_probe(con_probe_bind);
-    core_.start(o_.safe, bt_now_ms());
     core_.set_arm(con_.arm(), bt_now_ms());
+    core_.start(o_.safe, bt_now_ms());
     if (const char* tag = con_build_tag())
         log_info("funeos: %s\n", tag);
     publish();

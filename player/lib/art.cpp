@@ -20,6 +20,7 @@
 #include "spng.h"
 
 #include "../board/board.h"
+#include "../core/crashpath.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
 #include "../sys/update.h"
@@ -39,8 +40,11 @@ namespace {
 constexpr uint32_t kJpegSpaces = 1u << JCS_GRAYSCALE | 1u << JCS_YCbCr | 1u << JCS_RGB;
 constexpr uint32_t kArtMaxHeight = 1u << 16;
 constexpr uint64_t cap_mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x100000001b3ull; }
-constexpr uint64_t kCapKey =
-    cap_mix(cap_mix(cap_mix(cap_mix(0xcbf29ce484222325ull, kArtArena), kArtMaxWidth), kArtMaxHeight), kJpegSpaces);
+constexpr uint64_t kDecoders = (uint64_t)LIBJPEG_TURBO_VERSION_NUMBER << 24 | SPNG_VERSION_MAJOR << 16 |
+                               SPNG_VERSION_MINOR << 8 | SPNG_VERSION_PATCH;
+constexpr uint64_t kCapKey = cap_mix(
+    cap_mix(cap_mix(cap_mix(cap_mix(0xcbf29ce484222325ull, kArtArena), kArtMaxWidth), kArtMaxHeight), kJpegSpaces),
+    kDecoders);
 constexpr uint64_t kBadMagic = 0x31444142454e5546ull;
 constexpr int64_t kBadFormat = 2;
 constexpr size_t kSameMax = 16384;
@@ -360,6 +364,11 @@ void j_source(jpeg_decompress_struct& c, Stream& s)
     c.src = &src->pub;
 }
 
+bool memory_error(const JErr& err)
+{
+    return err.pub.msg_code == JERR_OUT_OF_MEMORY || err.pub.msg_code == JERR_NO_BACKING_STORE;
+}
+
 bool over_cap(const JErr& err)
 {
     return err.pub.msg_code == JERR_TFILE_CREATE || err.pub.msg_code == JERR_TFILE_WRITE ||
@@ -404,12 +413,15 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     prog.pub.progress_monitor = j_progress;
     prog.stop = out.stop;
     if (setjmp(err.jump)) {
-        bool capped = !prog.hit && over_cap(err);
+        bool capped = !prog.hit && over_cap(err), ours = !prog.hit && !capped && memory_error(err);
         if (why)
             *why = prog.hit ? "stopped" : capped ? "progressive coefficients over the cap" : err.msg;
         if (created)
             jpeg_destroy_decompress(&c);
-        return prog.hit ? ArtStatus::Stopped : capped ? ArtStatus::Capped : ArtStatus::Failed;
+        return prog.hit ? ArtStatus::Stopped
+               : capped ? ArtStatus::Capped
+               : ours   ? ArtStatus::Memory
+                        : ArtStatus::Failed;
     }
     jpeg_create_decompress(&c);
     created = true;
@@ -627,7 +639,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
         return st;
     };
     if (!ctx)
-        return fail(ArtStatus::Failed, "spng context");
+        return fail(ArtStatus::Memory, "spng context");
     spng_set_image_limits(ctx, kArtMaxWidth, kArtMaxHeight);
     spng_set_png_stream(ctx, p_read, &s);
     spng_ihdr ih;
@@ -644,10 +656,10 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
     uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
     if (!raw || !row || !acc.init(arena, w, h, thumb_top(out.want)) || !z.init(arena, acc, out.want))
-        return fail(ArtStatus::Failed, "arena");
+        return fail(ArtStatus::Memory, "arena");
     r = spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
     if (r)
-        return fail(ArtStatus::Failed, spng_strerror(r));
+        return fail(r == SPNG_EMEM ? ArtStatus::Memory : ArtStatus::Failed, spng_strerror(r));
     for (;;) {
         if (out.stop && out.stop->load())
             return fail(ArtStatus::Stopped, "stopped");
@@ -656,7 +668,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
             break;
         r = spng_decode_row(ctx, raw, row_bytes);
         if (r && r != SPNG_EOI)
-            return fail(ArtStatus::Failed, spng_strerror(r));
+            return fail(r == SPNG_EMEM ? ArtStatus::Memory : ArtStatus::Failed, spng_strerror(r));
         int first = ih.interlace_method ? kAdam7X[ri.pass] : 0, step = ih.interlace_method ? kAdam7Dx[ri.pass] : 1;
         for (int x = first; x < w; x += step)
             row[x] = over_tile(raw + x * 4);
@@ -1010,11 +1022,6 @@ void enc_start(jpeg_compress_struct& e, JDst& dst, std::vector<uint8_t>& out, in
     jpeg_set_defaults(&e);
     jpeg_set_quality(&e, quality, TRUE);
     jpeg_start_compress(&e, TRUE);
-}
-
-bool memory_error(const JErr& err)
-{
-    return err.pub.msg_code == JERR_OUT_OF_MEMORY || err.pub.msg_code == JERR_NO_BACKING_STORE;
 }
 
 Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& side,
@@ -1558,7 +1565,6 @@ void ArtService::stop()
         ::close(efd_);
         efd_ = -1;
     }
-    close_marker();
 }
 
 bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool first, bool pane)
@@ -4534,8 +4540,6 @@ ArtStatus ArtService::bad_status(const ArtSource& s) const
     auto at = [&](const Bad& b) { return b.id == s.id && b.mtime == s.mtime && b.size == s.size; };
     if (std::any_of(bad_.begin(), bad_.end(), at))
         return ArtStatus::Failed;
-    if (std::any_of(crashed_.begin(), crashed_.end(), at))
-        return ArtStatus::Crashed;
     for (const Capped& b : capped_)
         if (b.id == s.id && b.mtime == s.mtime && b.size == s.size && b.key == kCapKey)
             return ArtStatus::Capped;
@@ -4544,7 +4548,7 @@ ArtStatus ArtService::bad_status(const ArtSource& s) const
 
 std::vector<uint8_t> ArtService::bad_bytes() const
 {
-    Bad head{kBadMagic, kBadFormat, 0};
+    Bad head{kBadMagic, kBadFormat, (int64_t)kDecoders};
     std::vector<uint8_t> b((bad_.size() + 1) * sizeof(Bad));
     memcpy(b.data(), &head, sizeof head);
     if (!bad_.empty())
@@ -4619,87 +4623,27 @@ void ArtService::mark_bad(const ArtSource& s)
         return;
     bad_.erase(std::remove_if(bad_.begin(), bad_.end(), [&](const Bad& b) { return b.id == s.id; }), bad_.end());
     bad_.push_back({s.id, s.mtime, s.size});
-    write_list("art.bad", bad_bytes());
+    write_list("art.refused", bad_bytes());
 }
 
 bool ArtService::arena_ready() { return arena_.cap() || arena_.init(kArtArena); }
 
-void ArtService::clear_suspect(const ArtSource& s)
-{
-    auto same = [&](const Bad& b) { return b.id == s.id && b.mtime == s.mtime && b.size == s.size; };
-    auto it = std::remove_if(suspect_.begin(), suspect_.end(), same);
-    if (it == suspect_.end())
-        return;
-    suspect_.erase(it, suspect_.end());
-    std::vector<uint8_t> b(suspect_.size() * sizeof(Bad));
-    if (!b.empty())
-        memcpy(b.data(), suspect_.data(), b.size());
-    std::string path = data_ + "/art.suspect";
-    if (persist_)
-        persist_->write(path, std::move(b));
-    else
-        write_atomic(path, b.data(), b.size());
-}
-
-bool ArtService::open_marker()
-{
-    if (mark_fd_ < 0) {
-        std::string path = data_ + "/art.inflight";
-        mark_fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    }
-    return mark_fd_ >= 0;
-}
-
-void ArtService::close_marker()
-{
-    if (mark_fd_ >= 0) {
-        ::close(mark_fd_);
-        mark_fd_ = -1;
-    }
-}
-
-bool ArtService::write_inflight(const ArtSource& s)
-{
-    Bad b{s.id, s.mtime, s.size};
-    if constexpr (board::kArtAskedFirst)
-        return open_marker() && pwrite(mark_fd_, &b, sizeof b, 0) == (ssize_t)sizeof b && fdatasync(mark_fd_) == 0;
-    return write_atomic(data_ + "/art.inflight", &b, sizeof b);
-}
-
-void ArtService::clear_inflight()
-{
-    if constexpr (board::kArtAskedFirst) {
-        Bad z{};
-        if (mark_fd_ >= 0 && pwrite(mark_fd_, &z, sizeof z, 0) != (ssize_t)sizeof z)
-            fprintf(stderr, "funeos: art marker clear: %s\n", strerror(errno));
-        close_marker();
-        return;
-    }
-    unlink((data_ + "/art.inflight").c_str());
-    fsync_dir(data_);
-}
-
 void ArtService::recover()
 {
     std::vector<uint8_t> b;
-    if (read_file(data_ + "/art.bad", b, 1 << 20) && b.size() % sizeof(Bad) == 0 && !b.empty()) {
+    if (read_file(data_ + "/art.refused", b, 1 << 20) && b.size() % sizeof(Bad) == 0 && !b.empty()) {
         Bad head;
         memcpy(&head, b.data(), sizeof head);
-        if (head.id == kBadMagic && head.mtime == kBadFormat) {
+        if (head.id == kBadMagic && head.mtime == kBadFormat && head.size == (int64_t)kDecoders) {
             bad_.resize(b.size() / sizeof(Bad) - 1);
             if (!bad_.empty())
                 memcpy(bad_.data(), b.data() + sizeof head, b.size() - sizeof head);
         } else {
-            log_info("funeos: art.bad of an earlier build dropped, %zu marks\n", b.size() / sizeof(Bad));
+            log_info("funeos: art.refused of another build or decoder set dropped\n");
             bad_.clear();
             std::vector<uint8_t> nb = bad_bytes();
-            write_atomic(data_ + "/art.bad", nb.data(), nb.size());
+            write_atomic(data_ + "/art.refused", nb.data(), nb.size());
         }
-    }
-    if (read_file(data_ + "/art.crashed", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
-        crashed_.resize(b.size() / sizeof(Bad));
-        if (!b.empty())
-            memcpy(crashed_.data(), b.data(), b.size());
     }
     if (read_file(data_ + "/art.capped", b, 1 << 20) && b.size() % sizeof(Capped) == 0) {
         capped_.resize(b.size() / sizeof(Capped));
@@ -4715,52 +4659,10 @@ void ArtService::recover()
             same_[m.track.id] = m;
         }
     }
-    if (board::kArtAskedFirst && read_file(data_ + "/art.suspect", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
-        suspect_.resize(b.size() / sizeof(Bad));
-        if (!b.empty())
-            memcpy(suspect_.data(), b.data(), b.size());
-    }
-    if (read_file(data_ + "/art.inflight", b, 1024) && b.size() == sizeof(Bad)) {
-        Bad x;
-        memcpy(&x, b.data(), sizeof x);
-        auto same = [&](const Bad& o) { return o.id == x.id && o.mtime == x.mtime && o.size == x.size; };
-        bool set = x.id || x.mtime || x.size;
-        if (board::kArtAskedFirst && set && std::none_of(suspect_.begin(), suspect_.end(), same)) {
-            fprintf(stderr, "funeos: art %016llx crashed a decode, suspect\n", (unsigned long long)x.id);
-            suspect_.push_back(x);
-            std::vector<uint8_t> all(suspect_.size() * sizeof(Bad));
-            memcpy(all.data(), suspect_.data(), all.size());
-            write_atomic(data_ + "/art.suspect", all.data(), all.size());
-        } else if (set) {
-            fprintf(stderr, "funeos: art %016llx crashed a decode, negative cache\n", (unsigned long long)x.id);
-            crashed_.erase(std::remove_if(crashed_.begin(), crashed_.end(), [&](const Bad& o) { return o.id == x.id; }),
-                           crashed_.end());
-            crashed_.push_back(x);
-            std::vector<uint8_t> all(crashed_.size() * sizeof(Bad));
-            memcpy(all.data(), crashed_.data(), all.size());
-            write_atomic(data_ + "/art.crashed", all.data(), all.size());
-            if constexpr (board::kArtAskedFirst) {
-                ArtSource g;
-                g.id = x.id;
-                g.mtime = x.mtime;
-                g.size = x.size;
-                clear_suspect(g);
-            }
-        }
-    }
-    if constexpr (board::kArtAskedFirst) {
-        std::string path = data_ + "/art.inflight";
-        bool fresh = access(path.c_str(), F_OK) != 0;
-        Bad z{};
-        if (!open_marker() || ftruncate(mark_fd_, sizeof z) != 0 ||
-            pwrite(mark_fd_, &z, sizeof z, 0) != (ssize_t)sizeof z || fdatasync(mark_fd_) != 0)
-            fprintf(stderr, "funeos: art marker %s: %s\n", path.c_str(), strerror(errno));
-        close_marker();
-        if (fresh)
-            fsync_dir(data_);
-    } else {
-        clear_inflight();
-    }
+    unlink((data_ + "/art.bad").c_str());
+    unlink((data_ + "/art.inflight").c_str());
+    unlink((data_ + "/art.suspect").c_str());
+    unlink((data_ + "/art.crashed").c_str());
     remove_tmp(root_ + "/tmp");
 }
 
@@ -4933,8 +4835,6 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     };
     ArtStatus marked = bad_status(src);
     if (marked != ArtStatus::Ok) {
-        if (marked == ArtStatus::Crashed)
-            fprintf(stderr, "funeos: art %s: crashed a decode before, not decoded again\n", src.path.c_str());
         res.status = marked;
         failed();
         return;
@@ -4968,7 +4868,6 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         return;
     }
     int64_t t1 = stamp();
-    write_inflight(src);
     bool asked = board::kArtAskedFirst && j.list && !fill;
     Thumbs th;
     th.want = began && thumbs && !asked ? src.want : 0;
@@ -4981,7 +4880,11 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     uint64_t len = src.len ? src.len : (uint64_t)src.size;
     int64_t t2 = stamp();
     uint64_t size = opts_.file_size ? opts_.file_size(src.path) : 0;
-    ArtStatus st = decode_art(fd, src.off, len, src.kind, arena_, th, &why, size);
+    ArtStatus st;
+    {
+        crash::PathScope at(src.path.c_str());
+        st = decode_art(fd, src.off, len, src.kind, arena_, th, &why, size);
+    }
     int64_t t3 = stamp();
     if (th.anon_kb > peak_anon_.load())
         peak_anon_ = th.anon_kb;
@@ -4994,7 +4897,6 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     bool cached = asked && st == ArtStatus::Ok;
     if (!cached)
         release(false);
-    clear_inflight();
     auto slow = [&](bool stopped) {
         int64_t ns = clocked ? mono_ns() - t0 : 0;
         if (ns > kSlowJobNs)
@@ -5012,7 +4914,6 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     }
     log_info("funeos: art %016llx decoded %d px, arena peak %zu KiB, anon %ld kB\n", (unsigned long long)src.id, j.px,
              th.arena_peak >> 10, th.anon_kb);
-    int64_t t4 = stamp();
     if (st != ArtStatus::Stopped)
         decoded_++;
     if (opts_.on_decode)
@@ -5024,21 +4925,23 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         return;
     }
     if (st != ArtStatus::Ok) {
-        bool cut = st == ArtStatus::Io || holding_.load() || access(src.path.c_str(), F_OK) != 0;
+        bool cut = st == ArtStatus::Io || st == ArtStatus::Memory || holding_.load() ||
+                   access(src.path.c_str(), F_OK) != 0;
         fprintf(stderr, "funeos: art %s: %s%s\n", src.path.c_str(), why.c_str(),
-                st == ArtStatus::Io ? ", read error" : cut ? ", card going" : "");
+                st == ArtStatus::Io       ? ", read error"
+                : st == ArtStatus::Memory ? ", our arena"
+                : cut                     ? ", card going"
+                                          : "");
         if (!cut && thumbs && st == ArtStatus::Capped)
             mark_capped(src);
         else if (!cut && thumbs)
             mark_bad(src);
         res.bad = !cut;
-        res.status = cut ? ArtStatus::Io : st;
+        res.status = cut && st != ArtStatus::Memory ? ArtStatus::Io : st;
         slow(false);
         failed();
         return;
     }
-    if constexpr (board::kArtAskedFirst)
-        clear_suspect(src);
     if (ahead) {
         bool cut;
         {
@@ -5121,8 +5024,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     }
     if (timed)
         time_job(misses_, t0,
-                 {t1 - t0, read_ns, t3 - t2 - read_ns - scale_ns, scale_ns, t2 - t1, t4 - t3, mono_ns() - t5,
-                  t5 - t0});
+                 {t1 - t0, read_ns, t3 - t2 - read_ns - scale_ns, scale_ns, mono_ns() - t5, t5 - t0});
 }
 
 bool ArtService::serve_write(const ArtSource& src, const Job& j, bool fill, bool first, bool ahead)
@@ -5221,7 +5123,7 @@ void ArtService::time_job(Timing& t, int64_t start, std::initializer_list<int64_
 void ArtService::log_timing(int64_t now, bool all)
 {
     static const char* const kHit[] = {"total"};
-    static const char* const kMiss[] = {"lookup", "read", "decode", "scale", "inflight", "clear", "write", "post"};
+    static const char* const kMiss[] = {"lookup", "read", "decode", "scale", "write", "post"};
     auto flush = [&](Timing& t, const char* what, const char* const* names, int count) {
         if (!t.n || (!all && now - t.from < 1000000000))
             return;
@@ -5236,7 +5138,7 @@ void ArtService::log_timing(int64_t now, bool all)
         t = Timing{};
     };
     flush(hits_, "hits", kHit, 1);
-    flush(misses_, "misses", kMiss, 8);
+    flush(misses_, "misses", kMiss, 6);
     flush(fails_, "failed", kHit, 1);
 }
 

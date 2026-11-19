@@ -58,7 +58,7 @@ constexpr size_t thumb_work(int top)
 constexpr size_t kArtArena = board::kMem.art_source + thumb_work(kThumbMax);
 constexpr size_t kBtArtArena = board::kMem.bt_art_source + thumb_work(kThumbMax);
 
-enum class ArtStatus { Ok, Capped, Failed, Io, Stopped, Crashed };
+enum class ArtStatus { Ok, Capped, Failed, Io, Stopped, Memory };
 enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };
 enum class GetCode { Ok, NotFound, Busy };
 
@@ -587,12 +587,7 @@ private:
     void mark_same(const ArtSource& track, const ArtSource& album);
     void flush_same();
     bool arena_ready();
-    void clear_suspect(const ArtSource& s);
     bool fills_due() const { return writable_ && !fills_.empty() && (!board::kArtAskedFirst || screen_); }
-    bool write_inflight(const ArtSource& s);
-    void clear_inflight();
-    bool open_marker();
-    void close_marker();
     void recover();
     bool settle();
     void apply_dir();
@@ -707,7 +702,7 @@ private:
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;
-    std::vector<Bad> bad_, suspect_, crashed_;
+    std::vector<Bad> bad_;
     struct Capped {
         uint64_t id;
         int64_t mtime, size;
@@ -719,7 +714,6 @@ private:
     };
     std::unordered_map<uint64_t, Same> same_;
     bool same_dirty_ = false;
-    int mark_fd_ = -1;
     ArtistStore store_;
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;

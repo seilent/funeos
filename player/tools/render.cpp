@@ -54,6 +54,8 @@ const char* name(Render r)
         return "refused";
     case Render::Capped:
         return "capped";
+    case Render::Io:
+        return "io";
     default:
         return "failed";
     }

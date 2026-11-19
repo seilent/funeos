@@ -34,8 +34,53 @@ struct FdSrc {
     JOCTET* buf;
     uint32_t crc;
     uint64_t bytes;
-    bool eof;
+    int err;
+    bool eof, eoi;
+    uint8_t at;
+    uint32_t skip;
 };
+
+enum : uint8_t { kInData, kInMark, kInLenHi, kInLenLo, kInSkip };
+
+void eoi_scan(FdSrc* s, const JOCTET* p, size_t n)
+{
+    size_t i = 0;
+    while (i < n && !s->eoi) {
+        if (s->at == kInData) {
+            const JOCTET* f = (const JOCTET*)memchr(p + i, 0xFF, n - i);
+            if (!f)
+                return;
+            i = (size_t)(f - p) + 1;
+            s->at = kInMark;
+            continue;
+        }
+        if (s->at == kInSkip) {
+            size_t k = std::min<size_t>(s->skip, n - i);
+            s->skip -= (uint32_t)k;
+            i += k;
+            if (s->skip == 0)
+                s->at = kInData;
+            continue;
+        }
+        JOCTET b = p[i++];
+        switch (s->at) {
+        case kInMark:
+            if (b == 0xFF)
+                break;
+            s->eoi = b == JPEG_EOI;
+            s->at = b == 0x00 || b == 0x01 || b == 0xD8 || (b >= JPEG_RST0 && b <= JPEG_RST0 + 7) ? kInData : kInLenHi;
+            break;
+        case kInLenHi:
+            s->skip = (uint32_t)b << 8;
+            s->at = kInLenLo;
+            break;
+        case kInLenLo:
+            s->skip = (s->skip | b) > 2 ? (s->skip | b) - 2 : 0;
+            s->at = s->skip ? kInSkip : kInData;
+            break;
+        }
+    }
+}
 
 size_t fd_read(FdSrc* s)
 {
@@ -43,6 +88,8 @@ size_t fd_read(FdSrc* s)
         ssize_t n = read(s->fd, s->buf, kReadBuf);
         if (n < 0 && errno == EINTR)
             continue;
+        if (n < 0)
+            s->err = errno;
         if (n <= 0) {
             s->eof = true;
             return 0;
@@ -92,7 +139,10 @@ FdSrc* attach(jpeg_decompress_struct& c, int fd)
     s->fd = fd;
     s->crc = 0;
     s->bytes = 0;
-    s->eof = false;
+    s->err = 0;
+    s->eof = s->eoi = false;
+    s->at = kInData;
+    s->skip = 0;
     s->pub.init_source = s_init;
     s->pub.fill_input_buffer = s_fill;
     s->pub.skip_input_data = s_skip;
@@ -395,6 +445,12 @@ bool jpeg_check(int fd, int w, int h, Arena& hdr, JpegInfo& out)
         created = true;
         src = attach(c, fd);
         jpeg_read_header(&c, TRUE);
+        eoi_scan(src, src->pub.next_input_byte, src->pub.bytes_in_buffer);
+        while (!src->eof)
+            eoi_scan(src, src->buf, fd_read(src));
+        out.crc = src->crc;
+        out.size = src->bytes;
+        out.eoi = src->eoi;
         if (const char* r = refuse(c, w, h)) {
             out.why = r;
         } else {
@@ -402,14 +458,10 @@ bool jpeg_check(int fd, int w, int h, Arena& hdr, JpegInfo& out)
             jpeg_calc_output_dimensions(&c);
             out.w = (int)c.image_width;
             out.h = (int)c.image_height;
-            ok = !err.truncated;
-            if (err.truncated)
+            ok = !err.truncated && src->eoi;
+            if (!ok)
                 out.why = "truncated";
         }
-        while (!src->eof)
-            fd_read(src);
-        out.crc = src->crc;
-        out.size = src->bytes;
     }
     if (created)
         jpeg_destroy_decompress(&c);
@@ -460,6 +512,7 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
     prog.poll = &poll;
     volatile bool created = false, encoding = false, cut = false;
     volatile Render res = Render::Failed;
+    FdSrc* volatile src = nullptr;
     if (setjmp(err.jump)) {
         bool stop = cut || prog.hit;
         res = stop ? Render::Cut : err.pub.msg_code == JERR_OUT_OF_MEMORY ? Render::Capped : Render::Failed;
@@ -474,7 +527,7 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
         if (in.p)
             m_attach(c, mem, in.p, in.n);
         else
-            attach(c, in.fd);
+            src = attach(c, in.fd);
         jpeg_read_header(&c, TRUE);
         const char* r = refuse(c, 0, 0, in.progressive_max);
         if (r) {
@@ -563,6 +616,12 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
                     *why = "truncated";
             }
         }
+    }
+    if (src && src->err && res == Render::Failed) {
+        res = Render::Io;
+        out.clear();
+        if (why)
+            *why = strerror(src->err);
     }
     if (encoding)
         jpeg_destroy_compress(&e);

@@ -486,7 +486,7 @@ template <class L> ArtStatus jpeg_full(Stream& s, int w, int h, ImageT<X888, L>&
             *why = err.msg;
         if (created)
             jpeg_destroy_decompress(&c);
-        return ArtStatus::Failed;
+        return memory_error(err) ? ArtStatus::Capped : ArtStatus::Failed;
     }
     jpeg_create_decompress(&c);
     created = true;
@@ -529,7 +529,7 @@ template <class L> ArtStatus jpeg_full(Stream& s, int w, int h, ImageT<X888, L>&
     return ArtStatus::Ok;
 }
 
-enum class JRows { Ok, Misfit, Failed, Cut };
+enum class JRows { Ok, Misfit, Failed, Cut, Capped };
 
 template <class F> JRows jpeg_rows(Stream& s, int w, int h, F&& row, std::string* why)
 {
@@ -546,7 +546,7 @@ template <class F> JRows jpeg_rows(Stream& s, int w, int h, F&& row, std::string
             *why = err.msg;
         if (created)
             jpeg_destroy_decompress(&c);
-        return JRows::Failed;
+        return memory_error(err) ? JRows::Capped : JRows::Failed;
     }
     jpeg_create_decompress(&c);
     created = true;
@@ -1399,14 +1399,14 @@ ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena
 template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rot>&, std::string*);
 template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rows>&, std::string*);
 
-bool ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why)
+ArtStatus ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why)
 {
     if (!rows)
-        return decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, *img, why) == ArtStatus::Ok;
+        return decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, *img, why);
     const int* shade = row_shade_;
     uint32_t bg = row_bg_;
     if (!shade)
-        return false;
+        return ArtStatus::Failed;
     Stream s{-1, 0, b.size(), 0, b.data()};
     int w = bd_w_;
     rows->w = w;
@@ -1425,11 +1425,11 @@ bool ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* 
     Arena::unbind();
     arena_.reset();
     if (r == JRows::Ok)
-        return true;
+        return ArtStatus::Ok;
     if (r == JRows::Misfit && why)
         *why = "not a baseline " + std::to_string(w) + "x" + std::to_string(bd_h_) + " image";
     *rows = Image{};
-    return false;
+    return r == JRows::Capped ? ArtStatus::Capped : ArtStatus::Failed;
 }
 
 uint64_t art_id(const std::string& path, uint32_t off) { return hash64(path + "|" + std::to_string(off)); }
@@ -3576,6 +3576,19 @@ bool ArtService::render_cut(void* p)
     return false;
 }
 
+bool ArtService::source_failed(const char* kind, uint64_t key, const ArtistEntry& dr, const std::string& path,
+                               const char* what, const std::string& why, bool data)
+{
+    bool mine = data && dr.full, drop = mine && !holding_.load() && access(dir_of(path).c_str(), F_OK) == 0;
+    fprintf(stderr, "funeos: %s %016llx %s: %s%s\n", kind, (unsigned long long)key, what, why.c_str(),
+            drop ? ", source dropped" : mine ? ", card going" : "");
+    if (drop) {
+        store_.drop_full(key);
+        publish_keys();
+    }
+    return drop;
+}
+
 ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* img, Image* rows)
 {
     cut_why_ = CutWhy::None;
@@ -3592,22 +3605,21 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
         ArtistEntry dr = store_.drawn(key, &path);
         if (!dr.key)
             return Draw::None;
-        auto failed = [&](const char* what) {
-            fprintf(stderr, "funeos: backdrop %016llx %s: %s\n", (unsigned long long)key, what, why.c_str());
-            if (!dr.full || !arena_.cap())
-                return false;
-            store_.set_failed(key, dr.crc);
-            publish_keys();
-            return true;
+        auto failed = [&](const char* what, bool data) {
+            return source_failed("backdrop", key, dr, path, what, why, data);
         };
         int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
         if (fd < 0) {
-            if (errno != ENOENT)
+            if (errno != ENOENT) {
+                why = strerror(errno);
+                failed("not read", false);
                 return Draw::None;
+            }
             if (dr.full) {
                 why = "source missing";
-                failed("not read");
-                continue;
+                if (failed("not read", true))
+                    continue;
+                return Draw::None;
             }
             if (store_.drop(key))
                 publish_keys();
@@ -3623,12 +3635,16 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             ::close(fd);
             if (!img && !rows)
                 return Draw::Ok;
-            if ((size_t)got != (size_t)st.st_size && !read_file(path, b, std::max<size_t>(kArtArena, max_bytes_)))
+            if ((size_t)got != (size_t)st.st_size && !read_file(path, b, std::max<size_t>(kArtArena, max_bytes_))) {
+                why = strerror(errno ? errno : EIO);
+                failed("not read", false);
                 return Draw::None;
+            }
             bd_decoded_++;
-            if (decode_bd(b, img, rows, &why))
+            ArtStatus ds = decode_bd(b, img, rows, &why);
+            if (ds == ArtStatus::Ok)
                 return Draw::Ok;
-            if (failed("not decoded"))
+            if (failed("not decoded", ds == ArtStatus::Failed))
                 continue;
             return Draw::None;
         }
@@ -3649,7 +3665,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             }
             if (have) {
                 bd_decoded_++;
-                if (decode_bd(rb, img, rows, &why)) {
+                if (decode_bd(rb, img, rows, &why) == ArtStatus::Ok) {
                     ::close(fd);
                     return Draw::Ok;
                 }
@@ -3666,7 +3682,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             return Draw::Cut;
         }
         if (r != Render::Ok) {
-            if (failed("not rendered"))
+            if (failed("not rendered", r == Render::Refused || r == Render::Failed))
                 continue;
             return Draw::None;
         }
@@ -3681,10 +3697,10 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
         if (!img && !rows)
             return Draw::Ok;
         bd_decoded_++;
-        if (decode_bd(out, img, rows, &why))
+        if (decode_bd(out, img, rows, &why) == ArtStatus::Ok)
             return Draw::Ok;
-        if (!failed("not decoded"))
-            return Draw::None;
+        failed("render not decoded", false);
+        return Draw::None;
     }
     return Draw::None;
 }
@@ -4041,7 +4057,8 @@ bool ArtService::tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, si
         size_t heap = 0;
         fly_bytes_ = (size_t)kPortraitW * kPortraitH * sizeof(Pix);
         bool ok = build_blur_rows(
-            arena_, [&](const auto& put) { return photo_rows(a.key, a.crc, put, false, heap) == RowCode::Ok; },
+            arena_,
+            [&](const auto& put) { return photo_rows("ground", a.key, a.crc, put, false, heap) == RowCode::Ok; },
             bd_w_, bd_h_, kPortraitW, kPortraitH, sink);
         peak = arena_.peak();
         arena_.reset();
@@ -4155,7 +4172,7 @@ void ArtService::fold_job(FoldAsk& a)
             f->mem.assign((size_t)w * bd_h_, 0);
             size_t heap = 0;
             RowCode r = photo_rows(
-                a.key, a.crc,
+                "fold", a.key, a.crc,
                 [&](int y, const uint32_t* px) {
                     int k = fold[y];
                     for (int x = 0; x < w; x++)
@@ -4209,7 +4226,7 @@ bool ArtService::lay_render_cut(void* p)
     return s.lay_yield_;
 }
 
-ArtService::RowCode ArtService::photo_rows(uint64_t key, uint32_t crc,
+ArtService::RowCode ArtService::photo_rows(const char* kind, uint64_t key, uint32_t crc,
                                            const std::function<bool(int, const uint32_t*)>& row, bool render,
                                            size_t& heap)
 {
@@ -4219,11 +4236,13 @@ ArtService::RowCode ArtService::photo_rows(uint64_t key, uint32_t crc,
     ArtistEntry dr = store_.drawn(key, &path);
     if (!dr.key || dr.crc != crc)
         return RowCode::None;
+    int io = 0;
     auto run = [&](int fd, const uint8_t* p, size_t n) {
         Stream in{fd, 0, n, 0, p};
         arena_.bind();
         JRows r = jpeg_rows(in, bd_w_, bd_h_, row, &why);
         Arena::unbind();
+        io = in.err;
         return r;
     };
     auto code = [](JRows r) {
@@ -4239,6 +4258,8 @@ ArtService::RowCode ArtService::photo_rows(uint64_t key, uint32_t crc,
     heap = path.capacity() + rp.capacity();
     if (r != JRows::Misfit) {
         ::close(fd);
+        if (r == JRows::Failed || r == JRows::Capped)
+            source_failed(kind, key, dr, path, "not decoded", io ? strerror(io) : why, r == JRows::Failed && !io);
         return code(r);
     }
     int rfd = ::open(rp.c_str(), O_RDONLY | O_CLOEXEC);
@@ -4280,7 +4301,7 @@ ArtService::RowCode ArtService::photo_rows(uint64_t key, uint32_t crc,
     if (rr == Render::Cut)
         return lay_cut_.load() ? RowCode::Cut : lay_yield_ ? RowCode::Held : RowCode::Failed;
     if (rr != Render::Ok) {
-        fprintf(stderr, "funeos: lay %016llx not rendered: %s\n", (unsigned long long)key, why.c_str());
+        source_failed(kind, key, dr, path, "not rendered", why, rr == Render::Refused || rr == Render::Failed);
         return RowCode::Failed;
     }
     lay_render_peak_ = stats.peak;
@@ -4350,7 +4371,7 @@ void ArtService::lay_job(LayAsk& a)
     } else if (!d.held) {
         size_t heap = 0;
         RowCode r = photo_rows(
-            a.key, a.crc,
+            "lay", a.key, a.crc,
             [&](int y, const uint32_t* px) {
                 if (lay_cut_.load(std::memory_order_relaxed))
                     return false;
@@ -4461,9 +4482,6 @@ void ArtService::set_card_id(const std::string& id, const std::string& sum)
     card_id_gen_++;
     card_known_ = false;
     renders_.clear();
-    failed_clear_ = !sync_;
-    if (sync_)
-        store_.clear_failed();
 }
 
 bool ArtService::card(uint32_t& free_mib, uint32_t& total_mib)
@@ -5294,10 +5312,6 @@ void ArtService::run()
                 break;
             if (dir_pending_)
                 apply_dir();
-            if (failed_clear_) {
-                failed_clear_ = false;
-                store_.clear_failed();
-            }
             if (held_ && ack_.load() != gen_.load()) {
                 uint32_t g = gen_.load();
                 bool release = !gone_;

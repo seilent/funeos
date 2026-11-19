@@ -437,7 +437,6 @@ void ArtistStore::clear()
     entries_.clear();
     sources_.clear();
     origins_.clear();
-    failed_.clear();
     origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = false;
     src_trusted_ = true;
     lib_.clear();
@@ -482,25 +481,10 @@ bool ArtistStore::demoted(const ArtistEntry& src) const
     return src.art_crc != crc || src.art_size != size;
 }
 
-void ArtistStore::set_failed(uint64_t key, uint32_t crc)
-{
-    for (auto& f : failed_)
-        if (f.first == key) {
-            f.second = crc;
-            return;
-        }
-    failed_.push_back({key, crc});
-}
-
-bool ArtistStore::failed(uint64_t key, uint32_t crc) const
-{
-    return std::any_of(failed_.begin(), failed_.end(), [&](const auto& f) { return f.first == key && f.second == crc; });
-}
-
 bool ArtistStore::shows_source(uint64_t key) const
 {
     const ArtistEntry* s = source(key);
-    return s && !s->aside && !demoted(*s) && !failed(key, s->crc);
+    return s && !s->aside && !demoted(*s);
 }
 
 ArtistEntry ArtistStore::drawn(uint64_t key, std::string* path) const
@@ -922,6 +906,15 @@ bool ArtistStore::drop(uint64_t key)
     return true;
 }
 
+void ArtistStore::drop_full(uint64_t key)
+{
+    drop_source(key);
+    drop_part(key, true);
+    drop_renders(key);
+    if (find_key(entries_, key) == entries_.end())
+        drop_origin(key);
+}
+
 void ArtistStore::drop_source(uint64_t key)
 {
     std::string jpg = source_path(key);
@@ -1327,8 +1320,6 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
         if (h.w < 1 || h.h < 1 || h.w > kSrcMaxSide || h.h > kSrcMaxSide ||
             (h.fx == kNoFocus) != (h.fy == kNoFocus) || (h.fx != kNoFocus && (h.fx > 1000 || h.fy > 1000)))
             return PushCode::BadValue;
-        if (failed(key, h.crc))
-            return PushCode::BadValue;
     }
     auto art = find_key(entries_, key);
     auto src = find_key(sources_, key);
@@ -1583,8 +1574,6 @@ PushCode ArtistStore::end_source(Part& part)
         std::remove_if(parts_.begin(), parts_.end(), [&](const Part& q) { return q.key == key && q.head.full; }),
         parts_.end());
     put_entry(sources_, e);
-    failed_.erase(std::remove_if(failed_.begin(), failed_.end(), [&](const auto& f) { return f.first == key; }),
-                  failed_.end());
     add_origin(key, head.origin);
     src_dirty_ = true;
     drop_renders(key);
@@ -1962,7 +1951,7 @@ bool ArtistStore::floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, 
             if (s.key == keep)
                 continue;
             bool lib = in_library(s.key);
-            bool bad = (!s.aside && demoted(s)) || failed(s.key, s.crc);
+            bool bad = !s.aside && demoted(s);
             if ((lib && !push_lib) || (pass == 0) != bad || (pass == 1 && lib) || (pass == 2 && !lib))
                 continue;
             if (!pick || s.mtime < pick->mtime)
@@ -1975,11 +1964,7 @@ bool ArtistStore::floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, 
         *gone = key;
     freed += pick->size;
     unlinks += 2;
-    drop_source(key);
-    drop_part(key, true);
-    drop_renders(key);
-    if (find_key(entries_, key) == entries_.end())
-        drop_origin(key);
+    drop_full(key);
     return true;
 }
 

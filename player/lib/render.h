@@ -20,12 +20,13 @@ struct JpegInfo {
     uint64_t size = 0;
     int w = 0, h = 0;
     size_t peak = 0;
+    bool eoi = false;
     std::string why;
 };
 
 bool jpeg_check(int fd, int w, int h, Arena& hdr, JpegInfo& out);
 
-enum class Render { Ok, Cut, Refused, Failed, Capped };
+enum class Render { Ok, Cut, Refused, Failed, Capped, Io };
 
 struct RenderPoll {
     bool (*cut)(void* ctx) = nullptr;

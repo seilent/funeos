@@ -618,7 +618,9 @@ private:
     };
     static bool render_cut(void* p);
     Draw draw_backdrop(uint64_t key, bool first, Backdrop* img, Image* rows = nullptr);
-    bool decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why);
+    bool source_failed(const char* kind, uint64_t key, const ArtistEntry& dr, const std::string& path, const char* what,
+                       const std::string& why, bool data);
+    ArtStatus decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why);
     bool cover_room(const char* what, uint64_t id, long need);
     bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak);
     void cover_job(CoverAsk& a);
@@ -626,8 +628,8 @@ private:
     bool tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, size_t& peak);
     void ground_job(GroundAsk& a);
     enum class RowCode { Ok, None, Failed, Held, Cut };
-    RowCode photo_rows(uint64_t key, uint32_t crc, const std::function<bool(int, const uint32_t*)>& row, bool render,
-                       size_t& heap);
+    RowCode photo_rows(const char* kind, uint64_t key, uint32_t crc,
+                       const std::function<bool(int, const uint32_t*)>& row, bool render, size_t& heap);
     static bool lay_render_cut(void* p);
     void lay_job(LayAsk& a);
     void lay_post(LayDone d);
@@ -694,7 +696,7 @@ private:
     uint32_t sync_bd_crc_ = 0;
     bool sync_hold_ = false;
     int64_t art_free_ = -1;
-    bool floor_due_ = false, sweep_due_ = false, failed_clear_ = false, bd_yield_ = false, evicted_ = false;
+    bool floor_due_ = false, sweep_due_ = false, bd_yield_ = false, evicted_ = false;
     CutWhy cut_why_ = CutWhy::None;
     bool rendered_ = false;
     ArtistEntry bd_mem_e_;

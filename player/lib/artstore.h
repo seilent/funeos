@@ -122,9 +122,6 @@ public:
     const ArtistEntry* source(uint64_t key) const;
     bool shows_source(uint64_t key) const;
     bool demoted(const ArtistEntry& src) const;
-    void set_failed(uint64_t key, uint32_t crc);
-    bool failed(uint64_t key, uint32_t crc) const;
-    void clear_failed() { failed_.clear(); }
     uint64_t take_stored();
     bool pushing_full() const;
     bool floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, uint64_t* gone = nullptr);
@@ -165,6 +162,7 @@ public:
     bool walk_kept() const { return walk_kept_; }
     bool trusted() const { return trusted_ && src_trusted_; }
     bool drop(uint64_t key);
+    void drop_full(uint64_t key);
     void touch(uint64_t key, int64_t now_s);
     bool pushing() const { return cur_ != 0; }
     uint64_t pushing_key() const { return cur_; }
@@ -232,7 +230,6 @@ private:
     Arena hdr_;
     std::vector<Part> parts_;
     std::vector<ArtistEntry> entries_, sources_, found_src_;
-    std::vector<std::pair<uint64_t, uint32_t>> failed_;
     bool src_dirty_ = false, src_trusted_ = true;
     std::vector<std::pair<uint64_t, uint8_t>> origins_;
     std::vector<uint64_t> lib_;

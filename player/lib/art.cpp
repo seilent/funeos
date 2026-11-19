@@ -5551,7 +5551,9 @@ void ArtService::run()
                     sync_ms_ += b.sync_ms;
                     sum = !holding_.load() && store_.pass_sum(b);
                 }
-                if (r != Rebuild::Incomplete)
+                if (r == Rebuild::Failed)
+                    fprintf(stderr, "funeos: art walk failed: %s\n", store_.error().c_str());
+                else if (r != Rebuild::Incomplete)
                     walk_line(r == Rebuild::Complete, walked, dirs, sum, failed);
                 {
                     std::lock_guard<std::mutex> l(mu_);
@@ -5565,7 +5567,7 @@ void ArtService::run()
                     std::lock_guard<std::mutex> l(mu_);
                     if (r == Rebuild::Cut && !held_ && !quit_)
                         reindex_ = true;
-                    else
+                    else if (r != Rebuild::Failed)
                         rerun_ = true;
                     if (r == Rebuild::Incomplete && !incomplete_logged_) {
                         incomplete_logged_ = true;

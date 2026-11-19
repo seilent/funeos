@@ -88,7 +88,7 @@ struct ArtOptions {
     std::function<bool(const std::string&)> card_mount;
 };
 
-enum class Rebuild { Complete, Cut, Incomplete };
+enum class Rebuild { Complete, Cut, Incomplete, Failed };
 enum class ArtWalk { Full, Partial, Confirmed };
 
 constexpr size_t kArtSumBuckets = 64;
@@ -254,6 +254,7 @@ private:
     std::vector<uint64_t> blocks_;
     bool blocks_loaded_ = false;
     std::string error_;
+    bool ours_ = false;
 };
 
 }

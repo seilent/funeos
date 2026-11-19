@@ -15,6 +15,7 @@
 #include "../core/log.h"
 #include "render.h"
 #include "section.h"
+#include "treefs.h"
 #include "util.h"
 
 #ifndef FUNEOS_ART_RULES
@@ -653,6 +654,7 @@ void ArtistStore::fail(int e, const std::string& path)
 {
     if (error_.empty())
         error_ = path + ": " + strerror(e);
+    ours_ = ours_ || tree_class(e) == TreeErr::Ours;
 }
 
 bool ArtistStore::walk_begin(const std::atomic<bool>* stop)
@@ -662,6 +664,7 @@ bool ArtistStore::walk_begin(const std::atomic<bool>* stop)
     have_a_ = false;
     pass_a_ = TreePass{};
     error_.clear();
+    ours_ = false;
     for (int t = 0; t < 2; t++) {
         std::string root = art_ + "/" + kTiers[t];
         std::vector<std::string> names;
@@ -839,7 +842,7 @@ Rebuild ArtistStore::walk_end(const std::atomic<bool>* stop)
     if (cut)
         return Rebuild::Cut;
     if (!error_.empty())
-        return Rebuild::Incomplete;
+        return ours_ ? Rebuild::Failed : Rebuild::Incomplete;
     if (part) {
         auto out = [&](const ArtistEntry& e) {
             return !std::binary_search(walked.begin(), walked.end(), bucket(e.key));

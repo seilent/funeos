@@ -257,9 +257,9 @@ place() {
 }
 
 stockcopy() {
-    local c=$1
+    local c=$1 s
     nu=$c/u
-    sudo -n cp -a "$u" "$nu" || return 1
+    s=$(realpath -e "$u") && sudo -n cp -a "$s" "$nu" || return 1
     nargs=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$nu" FUNEOS_R1_SCRATCH="$nd" "$tree/build/r1/fw.sh")
 }
 

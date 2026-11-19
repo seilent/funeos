@@ -72,9 +72,17 @@ release_ver() {
     tool_ver=$v
 }
 
+env_ver() {
+    [[ -z ${FUNEOS_INSTALL_VERSION:-} || $FUNEOS_INSTALL_VERSION =~ ^[A-Za-z0-9._+-]+$ ]] || {
+        echo "installer: FUNEOS_INSTALL_VERSION is not a version, got '$FUNEOS_INSTALL_VERSION'" >&2
+        return 1
+    }
+}
+
 if [[ ${1:-} == version ]]; then
     inner=1
     [[ ${2:-} != release ]] || release_ver || exit 1
+    env_ver || exit 1
     echo "$tool_ver"
     exit 0
 fi
@@ -453,6 +461,7 @@ fi
 for t in "$@"; do
     [[ $t != release ]] || release_ver || { failed=1; exit 1; }
 done
+env_ver || { failed=1; exit 1; }
 mkdir -p "$out" "$tmp"
 . "$repo/player/objects.sh"
 cmp -s <("$BASH" "$here/build.sh" lists) <(awk 'index($1, "installer-") == 1' "$repo/player/board/configs.txt") ||

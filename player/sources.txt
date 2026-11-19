@@ -23,6 +23,7 @@ lib link/session.cpp
 lib link/phonelist.cpp
 lib link/phonesrc.cpp
 lib link/svclink.cpp
+lib link/webop.cpp
 lib core/clock.cpp
 lib core/jpeg.cpp
 lib core/late.cpp
@@ -315,6 +316,7 @@ tests tests/scrob_test.cpp net
 tests tests/scrobsend_test.cpp net
 tests tests/webauth_test.cpp net
 tests tests/weblogin_test.cpp net
+tests tests/webgate_test.cpp net
 tests @tidal_src net
 tools tools/fwsig.cpp
 tools tools/gen.cpp

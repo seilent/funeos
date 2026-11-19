@@ -226,7 +226,7 @@ void App::link_cancel(int64_t now)
 }
 
 uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
-                         std::vector<std::string>& refused, int64_t now, bool apply, bool import)
+                         std::vector<std::string>& refused, int64_t now, bool apply, bool import, bool web)
 {
     kept.clear();
     refused.clear();
@@ -249,7 +249,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
             if (x.d.id == k)
                 r = &x;
         bool more = std::find(extra.begin(), extra.end(), k) != extra.end();
-        bool ok = eq != std::string::npos && (more || (r && r->d.settable()));
+        bool ok = eq != std::string::npos && (more || (r && r->d.settable() && (!web || r->d.web)));
         if (ok && !more) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             if (r->d.kind == kind::choice || r->d.kind == kind::toggle)
@@ -325,21 +325,32 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
 }
 
 uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                      int64_t now)
+                      int64_t now, bool web)
 {
     link_cancel(now);
-    uint8_t r = merge_prefs(text, {"saverMode", "saverSeconds"}, kept, refused, now);
+    std::vector<std::string> extra;
+    if (!web)
+        extra = {"saverMode", "saverSeconds"};
+    uint8_t r = merge_prefs(text, extra, kept, refused, now, true, false, web);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
     return r;
 }
 
-uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
+uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
 {
     now = step_time(now);
     namespace dk = proto::val::DRAFT_KIND;
     pending = false;
-    bool automatic = b.u("kind", 255) == dk::clock && b.u("automatic") != 0;
+    uint64_t dkind = b.u("kind", 255);
+    K row = dkind == dk::usbMode   ? K::UsbMode
+            : dkind == dk::btCodec ? K::BtCodec
+            : dkind == dk::sleep   ? K::Sleep
+            : dkind == dk::clock   ? K::DateTime
+                                   : K::None;
+    if (web && !row_desc(row, bt_.role).web)
+        return proto::err::refused;
+    bool automatic = dkind == dk::clock && b.u("automatic") != 0;
     if (!automatic)
         link_cancel(now);
     if (!b.has("kind"))
@@ -632,16 +643,16 @@ void App::link_closed()
     m.builds = builds;
 }
 
-const LinkSchema& App::link_schema(int64_t now, bool legacy) const
+const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web) const
 {
     uint32_t gen = link_gen(now);
     LinkMemo& m = link_memo_;
-    LinkSchema& out = m.schema[legacy];
-    if (m.schema_gen[legacy] == gen)
+    LinkSchema& out = m.schema[web][legacy];
+    if (m.schema_gen[web][legacy] == gen)
         return out;
-    m.schema_gen[legacy] = gen;
-    bool defs = legacy || m.schema_defs[legacy] != m.defs;
-    m.schema_defs[legacy] = m.defs;
+    m.schema_gen[web][legacy] = gen;
+    bool defs = legacy || m.schema_defs[web][legacy] != m.defs;
+    m.schema_defs[web][legacy] = m.defs;
     out.defs = m.defs;
     out.live.clear();
     if (defs) {
@@ -657,6 +668,8 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy) const
     std::vector<std::string> live(kBluetoothPivot + 1);
     namespace r = proto::tag::Row;
     for (const LiveRow& x : m.rows) {
+        if (web && !x.d.web)
+            continue;
         bool fallback = x.d.words.empty() && x.d.kind != kind::range && !x.value.empty();
         auto row = [&](bool word) {
             LinkWriter w;
@@ -693,15 +706,22 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy) const
     }
     for (const std::string& l : live)
         out.live += l;
+    if (defs && web) {
+        auto empty = [](const LinkPivot& pv) { return pv.rows.empty(); };
+        out.rows.erase(std::remove_if(out.rows.begin(), out.rows.end(), empty), out.rows.end());
+        out.legacy.erase(std::remove_if(out.legacy.begin(), out.legacy.end(), empty), out.legacy.end());
+    }
     return out;
 }
 
-std::string App::link_settings(int64_t now) const
+std::string App::link_settings(int64_t now, bool web) const
 {
-    std::vector<std::string> keys = {"btCodec", "btCodecHeadphones", "saverSeconds"};
+    std::vector<std::string> keys;
+    if (!web)
+        keys = {"btCodec", "btCodecHeadphones", "saverSeconds"};
     link_gen(now);
     for (const LiveRow& x : link_memo_.rows)
-        if (x.d.ini)
+        if (x.d.ini && (!web || x.d.web))
             keys.push_back(x.d.id);
     Prefs shown = prefs();
     if (usb_dac_on())

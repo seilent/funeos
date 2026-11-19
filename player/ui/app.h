@@ -476,25 +476,26 @@ public:
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                     int64_t now);
+                     int64_t now, bool web = false);
     uint8_t merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
-                        std::vector<std::string>& refused, int64_t now, bool apply = true, bool import = false);
+                        std::vector<std::string>& refused, int64_t now, bool apply = true, bool import = false,
+                        bool web = false);
     bool boot_logo_shown() const { return boot_preview_.w > 0; }
     bool boot_logo_valid() const { return boot_valid_; }
     void boot_logo_preview(Image img, bool confirm, int64_t now);
     void boot_logo_pictures(std::vector<std::string> names, int64_t now);
     bool backup_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::ImportSettings; }
     bool exporting_settings() const { return backup_seq_ != 0; }
-    uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now);
+    uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now, bool web = false);
     uint8_t link_eq_set(const LinkBody& b, int out, int64_t now, bool stages = false);
     uint32_t link_eq_target(int out) const { return eqs_.target(out); }
     uint8_t link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
     uint32_t link_gen(int64_t now) const { return link_gen(prefs(), settings_info(), now); }
     uint32_t link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const;
     void link_closed();
-    const LinkSchema& link_schema(int64_t now, bool legacy) const;
+    const LinkSchema& link_schema(int64_t now, bool legacy, bool web = false) const;
     uint32_t link_schema_builds() const { return link_memo_.builds; }
-    std::string link_settings(int64_t now) const;
+    std::string link_settings(int64_t now, bool web = false) const;
     LinkEq link_eq(int out) const;
     std::vector<LinkEqSlot> link_eq_slots() const;
     std::vector<uint8_t> link_band_types() const;
@@ -4627,8 +4628,8 @@ private:
         bool built = false;
         uint32_t gen = 0, defs = 0, builds = 0;
         std::vector<LiveRow> rows;
-        LinkSchema schema[2];
-        uint32_t schema_gen[2] = {0, 0}, schema_defs[2] = {0, 0};
+        LinkSchema schema[2][2];
+        uint32_t schema_gen[2][2] = {{0, 0}, {0, 0}}, schema_defs[2][2] = {{0, 0}, {0, 0}};
     };
     mutable LinkMemo link_memo_;
     mutable uint32_t link_sigs_ = 0;

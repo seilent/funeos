@@ -25,6 +25,7 @@
 #endif
 #include "../ui/app.h"
 #include "library.h"
+#include "webop.h"
 
 namespace fd {
 
@@ -806,6 +807,12 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     ran_ = true;
     once_ = {};
     namespace m = proto::msg;
+    if (const char* why = link_gate(p->cls == LinkClass::web, c.type, !p->s->web_pending(), c.sealed)) {
+        log_info("funeos: companion %s seq %u refused, %s\n", link_msg(c.type)->name, c.seq, why);
+        if (c.want())
+            p->s->fail(c, proto::err::refused, why, now);
+        return;
+    }
     if (c.type == m::HELLO)
         return hello_peer(*p, c, now);
 #if FD_NET
@@ -1228,7 +1235,7 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
             any |= due;
             uint32_t gen = due || settings_due ? app_.link_gen(now) : r.gen;
             if (changed || settings_due) {
-                std::string text = app_.link_settings(now);
+                std::string text = app_.link_settings(now, k == 1);
                 if (settings_due || text != r.text || r.settings_rev == 0) {
                     r.text = text;
                     r.settings_rev++;
@@ -1237,7 +1244,7 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
             if (due && (gen != r.gen || old != r.legacy_on)) {
                 r.gen = gen;
                 r.legacy_on = old;
-                const LinkSchema& sc = app_.link_schema(now, old);
+                const LinkSchema& sc = app_.link_schema(now, old, k == 1);
                 if (sc.defs != r.defs || r.schema_rev == 0) {
                     r.defs = sc.defs;
                     std::string sig = pivot_sig(sc.rows);
@@ -1514,10 +1521,12 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     bool pending = false;
     bool sleep_end = c.body.has("sleepEnd") && c.body.u("kind", 255) == proto::val::DRAFT_KIND::sleep;
     uint8_t code = proto::err::refused;
+    bool web = p.cls == LinkClass::web;
     if (!p.refused && c.type == m::SET)
-        code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now) : (uint8_t)proto::err::badValue;
+        code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web)
+                                  : (uint8_t)proto::err::badValue;
     else if (!p.refused && c.type == m::DRAFT)
-        code = sleep_end && !books_bit(p) ? (uint8_t)proto::err::refused : app_.link_draft(c.body, pending, now);
+        code = sleep_end && !books_bit(p) ? (uint8_t)proto::err::refused : app_.link_draft(c.body, pending, now, web);
     else if (!p.refused && (c.type == m::EQ_SET || c.type == m::EQ_PRESET) && eq_out(p, c.body) >= 0 &&
              eq_slots(p) > 2 && c.body.has("target") && c.body.u("target") != app_.link_eq_target(eq_out(p, c.body)))
         code = proto::err::staleRev;
@@ -1606,11 +1615,14 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     bool drop = pl && c.body.has("op") && c.body.u("op") == proto::val::PL_OP::drop;
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN || pl ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
-    LinkResult r,
-        token = c.type == m::LIB_DELETE && !p.refused ? bind_check(p, c, "LIB_DELETE", p.token_said_del) : LinkResult();
+    bool web = p.cls == LinkClass::web;
+    LinkResult r, token;
+    if (c.type == m::LIB_DELETE && !p.refused)
+        token = web ? LinkResult(proto::err::refused, kLinkNoTrash) : bind_check(p, c, "LIB_DELETE", p.token_said_del);
     if (drop && !p.refused && pl_bit(p))
-        token = lib_delete_bit(p) ? bind_check(p, c, "PL_EDIT", p.token_said_pl)
-                                  : LinkResult(proto::err::refused, "not allowed");
+        token = web                 ? LinkResult(proto::err::refused, kLinkNoTrash)
+                : lib_delete_bit(p) ? bind_check(p, c, "PL_EDIT", p.token_said_pl)
+                                    : LinkResult(proto::err::refused, "not allowed");
     if ((qp && !qp_bit(p)) || (pl && !pl_bit(p)) || (info && !info_bit(p)))
         r = LinkResult(proto::err::unknown);
     else if (p.refused)

@@ -94,7 +94,9 @@ std::vector<int> row_steps(SettingsPage::Key k)
     }
 }
 
-RowDesc row_desc(SettingsPage::Key k, BtRole role)
+namespace {
+
+RowDesc desc(K k, BtRole role)
 {
     const std::vector<std::string> toggle = {"off", "on"}, toggle_words = {"OFF", "ON"};
     switch (k) {
@@ -329,6 +331,57 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     default:
         return {};
     }
+}
+
+bool web_row(K k)
+{
+    switch (k) {
+    case K::OutputPriority:
+    case K::VolumeStep:
+    case K::Balance:
+    case K::Gain:
+    case K::Filter:
+    case K::DsdOutput:
+    case K::SampleRate:
+    case K::EarEq:
+    case K::Eq:
+    case K::Crossfeed:
+    case K::Tube:
+    case K::Width:
+    case K::Replaygain:
+    case K::Crossfade:
+    case K::Rescan:
+    case K::PlayThrough:
+    case K::Resume:
+    case K::Brightness:
+    case K::Led:
+    case K::Accent:
+    case K::AccentOff:
+    case K::Scale:
+    case K::ClockFormat:
+    case K::BatteryPercent:
+    case K::StatusVolume:
+    case K::Saver:
+    case K::SaverLyricsScene:
+    case K::SaverBlur:
+    case K::Quickplay:
+    case K::ArtistPhoto:
+    case K::NavBar:
+    case K::NavOrder:
+    case K::NavButton:
+        return true;
+    default:
+        return false;
+    }
+}
+
+}
+
+RowDesc row_desc(SettingsPage::Key k, BtRole role)
+{
+    RowDesc d = desc(k, role);
+    d.web = d.id && web_row(k);
+    return d;
 }
 
 }

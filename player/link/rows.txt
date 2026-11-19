@@ -3,6 +3,7 @@ output|volumeStep|volumeStep|steps|VOLUME STEP|2,5,10|2%,5%,10%||||
 output|maxVolume|maxVolume|steps|MAX VOLUME|50,55,60,65,70,75,80,85,90,95,100|50,55,60,65,70,75,80,85,90,95,100||||
 output|powerOnScale|powerOnScale|steps|POWER ON VOLUME|0,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100|LAST,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100||||
 output|balance|balance|range|BALANCE|||-20|20|1|
+output|outputGain|outputGain|choice|GAIN|high,mid,low|HIGH,MID,LOW||||boardOnly
 output|digitalFilter|digitalFilter|choice|DIGITAL FILTER|0,1,2,3,4,5,6,7|LINEAR FAST,LINEAR SLOW,MIN FAST,MIN SLOW,APOD FAST,APOD SLOW,HYBRID FAST,BRICK WALL||||
 output|dsdOutput|dsdOutput|choice|DSD OUTPUT|dop,pcm|DOP,PCM||||boardOnly
 output|sampleRate|-|info|SAMPLE RATE||AUTO 705600 DOP||||readOnly

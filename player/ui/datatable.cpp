@@ -150,6 +150,7 @@ const std::vector<DataPath>& data_paths()
         {"bt/companion.token*", S},
         {"bt/lib/", S, false, true},
         {"scrob/auth*", S},
+        {"web/", S},
         {"svc/*.store*", S},
         {"svc/*.format*", S},
         {"svc/*.floor", S},

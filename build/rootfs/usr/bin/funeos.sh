@@ -89,7 +89,6 @@ rcrash=0
 rdone=0
 rbusy=0
 safe1=0
-gwhy=
 gwords=
 
 say() {
@@ -775,7 +774,6 @@ fix_words() {
 gate_msg() {
     local a b
     say "crash net: $1, no recovery"
-    gwhy=$1
     gwords=$2
     rescue_ok && return 1
     echo $blv 2> /dev/null > "$bl"
@@ -973,6 +971,20 @@ crashnet() {
         say "n $1, dev binary off until the next boot"
         return
     fi
+    if [ $fam = x1600 ]; then
+        cardfw_net
+        if ! put "$d/crashnet.build" "$build"; then
+            say "n $1, crash net mark not written"
+            rescue_ok || crash_dead "crash net mark not written" "The crash record is not written."
+        fi
+        if rescue_ok; then
+            resc=crash
+            say "n $1, crash net, rescue"
+            return
+        fi
+        say "n $1, crash net, no rescue"
+        crash_dead
+    fi
     read -r x 2>/dev/null < "$net"
     x=${x%% *}
     if [ -n "$build" ] && [ "$x" != "$build" ]; then
@@ -1024,12 +1036,16 @@ crashnet() {
 }
 
 crash_dead() {
-    local lm=
+    local lm= a b
     card force
+    [ $fam = x1600 ] && kept_k "$sd"
     [ $fam = x1600 ] && dead_logs && lm="Logs are in funeos-logs on the card."
+    { read -r a; read -r b; } << EOF
+$(fix_words)
+EOF
     echo $blv 2> /dev/null > "$bl"
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" ${2:+"$2"} \
-        "Put the stock $board.upt on the card" "and flash it with the button recovery." ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
+        "$a" ${b:+"$b"} ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
     quit "${1:-crash net}"
 }
 
@@ -2012,11 +2028,12 @@ rexit() {
                 fi
                 [ $rc = 0 ] || say "data dir: two copies kept, funeos starts on funeos"
                 case $e in
-                    crash | gate)
-                        put_n 0
+                    crash)
+                        put_n 0 || crash_dead "runs not written" "The run count is not written."
                         put "$crashes" 0
                         ;;
                 esac
+                safe1=0
                 [ $status = 0 ] || safe1=1
                 resc= rwhy= rums=0 rlogo=0
                 data_dir
@@ -2090,10 +2107,6 @@ rexit() {
     resc= rwhy= rlogo=0
     case $e in
         crash) crash_dead ;;
-        gate)
-            gate_msg "$gwhy" "$gwords"
-            quit "crash net"
-            ;;
     esac
     settle && data_dir
     return 0

@@ -565,7 +565,7 @@ masked() {
 copy_logs() {
     local p=$1 f
     for f in "$d/crash.log" "$d/crash.log.1" "$d/hang.log" "$d/hang.log.1" "$t/funeos.log" "$t/funeos.log.1" \
-        "$r/tmp/funeos-boot" "$r/tmp/funeos-kernel-state" "$d/runs" "$d/kboot" "$d/crashnet" "$d/mscfail" \
+        "$r/tmp/funeos-boot" "$r/tmp/funeos-kernel-state" "$d/runs" "$d/kboot" "$d/crashnet" "$d/crashnet.build" "$d/mscfail" \
         "$d/cardfw.flashed"; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
         masked "$f" "$p/${f##*/}" || return 1

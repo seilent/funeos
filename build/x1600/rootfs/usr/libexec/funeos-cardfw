@@ -479,6 +479,11 @@ cmd_mark() {
     local b=$1 x=$2 p
     [ $# = 2 ] && board_ok "$b" || usage
     hex32 "$x" || { say "build $x refused"; return 1; }
+    rm -f "$d/crashnet.build"
+    if [ -e "$d/crashnet.build" ] || [ -L "$d/crashnet.build" ]; then
+        say "crashnet.build not removed"
+        return 1
+    fi
     rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, no marker"; return 1; }
     p=$mk.part.$$
     if ! (umask 077 && printf '%s %s\n' "$kline" "$x" > "$p") || ! chmod 600 "$p" || ! sync || ! mv -f "$p" "$mk"; then
@@ -1547,7 +1552,13 @@ cmd_unit() {
     lastlog
     [ -e "$d/dev/funeos" ] || [ -L "$d/dev/funeos" ] && echo "devbin yes" || echo "devbin no"
     echo "devflags $(ls "$d/dev" 2> /dev/null | tr '\n' ' ')"
-    [ -e "$d/crashnet" ] && echo "crashnet yes" || echo "crashnet no"
+    nx=
+    read -r nx 2> /dev/null < "$d/crashnet.build"
+    nb=
+    read -r nb 2> /dev/null < "$r/etc/funeos/build"
+    case $nb in *[!0-9a-f]*) nb= ;; esac
+    [ ${#nb} = 32 ] || { nb=$(md5sum < "$r/usr/bin/funeos" 2> /dev/null); nb=${nb%% *}; }
+    { [ -e "$d/crashnet" ] || { [ -n "$nx" ] && [ "$nx" = "$nb" ]; }; } && echo "crashnet yes" || echo "crashnet no"
     echo "hang $(hang_state)"
     echo "kcrash $(kcrash_state)"
     if mine "$d/cardfw.flashed"; then

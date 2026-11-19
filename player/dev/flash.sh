@@ -712,6 +712,7 @@ cmd_flash() {
     [[ $(fact mtd5) == ota:kernel ]] || revert "mtd5 reads $(fact mtd5) after the boot"
     [[ $(fact bin) == "$x_build" ]] || revert "/usr/bin/funeos $(fact bin) is not X's build $x_build"
     [[ $(fact version) == "$desc" ]] || revert "the last funeos start names $(fact version), not $desc"
+    [[ $(fact crashnet) == no ]] || revert "X reached the crash net after the boot"
     say "booted $desc, mtd5 ota:kernel, /usr/bin/funeos $x_build"
     map_image "$x_build"
     D "sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'

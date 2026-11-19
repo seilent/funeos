@@ -159,6 +159,7 @@ const std::vector<DataPath>& data_paths()
         {"bt/funecon.bonds", S},
         {"runs", T},
         {"crashnet", T},
+        {"crashnet.build", T},
         {"kboot", T},
         {"kstrike", T},
         {"mscfail", T},

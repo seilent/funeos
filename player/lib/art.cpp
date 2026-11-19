@@ -5157,6 +5157,8 @@ bool ArtService::pass_a()
     TreePass a;
     if (!pass_(root_, &holding_, a) && a.why.empty())
         a.why = "failed";
+    if (a.failed)
+        fprintf(stderr, "funeos: art raw pass failed: %s\n", a.why.c_str());
     raw_ms_ += a.ms;
     sync_ms_ += a.sync_ms;
     if (holding_.load() || store_.plan(a, pass_why_) != ArtWalk::Confirmed)
@@ -5547,6 +5549,8 @@ void ArtService::run()
                     TreePass b;
                     if (!pass_(root_, &holding_, b) && b.why.empty())
                         b.why = "failed";
+                    if (b.failed)
+                        fprintf(stderr, "funeos: art raw pass failed: %s\n", b.why.c_str());
                     raw_ms_ += b.ms;
                     sync_ms_ += b.sync_ms;
                     sum = !holding_.load() && store_.pass_sum(b);

@@ -33,6 +33,7 @@ struct ScanOptions {
     std::function<bool()> card_busy;
     bool raw_partial = true;
     size_t raw_touched_max = 4096;
+    uint32_t raw_fails = 0;
     std::string writer_mark;
     std::string mount_root;
     const TreeFs* fs = nullptr;
@@ -57,6 +58,8 @@ struct ScanStats {
     int64_t walk_ms = 0;
     int64_t raw_ms = 0, raw_sync_ms = 0;
     std::string raw_why, sum_why;
+    bool raw_failed = false;
+    uint32_t raw_fails = 0;
     int64_t ms = 0;
     long peak_anon_kb = 0;
     std::string error, not_read_first, unplayable_first;

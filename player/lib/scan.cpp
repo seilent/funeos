@@ -1313,6 +1313,12 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     st_.raw_ms += b.ms;
     st_.raw_sync_ms += b.sync_ms;
     uint64_t gen = card_gen();
+    if (!ok && b.failed) {
+        st_.raw_why = b.why;
+        st_.raw_failed = true;
+        st_.raw_fails++;
+        fprintf(stderr, "funeos: scan: raw pass failed: %s\n", b.why.c_str());
+    }
     if (!ok)
         return no("pass b: " + b.why);
     if (o_.cancel && o_.cancel->load())
@@ -1983,6 +1989,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     read_splits();
     int loaded = -1;
+    st_.raw_fails = o_.raw_fails;
     if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {
         gen0_ = card_gen();
         busy0_ = card_busy();
@@ -1996,8 +2003,13 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
             done(ScanStatus::CardOut);
             return nullptr;
         }
-        if (!have_a_)
+        if (!have_a_) {
             st_.raw_why = pass_a_.why;
+            st_.raw_failed = pass_a_.failed;
+            if (pass_a_.failed)
+                fprintf(stderr, "funeos: scan: raw pass failed: %s\n", pass_a_.why.c_str());
+        }
+        st_.raw_fails += pass_a_.failed && !have_a_;
         TreeSum t;
         std::vector<std::string> touched;
         if (have_a_ && old_ && read_sum(pass_a_.env, t)) {

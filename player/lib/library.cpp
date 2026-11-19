@@ -644,6 +644,7 @@ void Library::run()
                 so.partial = !full_ && !touched_.empty();
                 lent = !so.partial && !so.writer_mark.empty() && lent_mark(so.writer_mark, mark0);
                 so.confirm = confirm_ && !so.partial && !lent && !so.reparse;
+                so.raw_fails = raw_fails_;
                 if (so.partial) {
                     so.touched.swap(touched_);
                     std::sort(so.touched.begin(), so.touched.end());
@@ -684,14 +685,20 @@ void Library::run()
         found_ = 0;
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
+        if (st.raw_failed)
+            raw_fails_ = st.raw_fails;
         AlbumMoves moves;
         moves.swap(st.moves);
         IdMoves ids;
         ids.swap(st.ids);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
+        std::string raw = st.raw_why.empty() ? ""
+                          : st.raw_failed
+                              ? ", raw pass failed, " + std::to_string(st.raw_fails) + " since start: " + st.raw_why
+                              : ", no raw pass: " + st.raw_why;
         log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u not read, %u unplayable in %lld "
                  "ms, raw %lld ms, %u changed dirs, peak anon %ld kB, %u books, %u to split, %u mp3 walks in %lld "
-                 "ms%s%s%s%s%s%s%s%s%s\n",
+                 "ms%s%s%s%s%s%s%s%s\n",
                 of.c_str(),
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.confirmed                ? "unchanged (confirmed)"
@@ -702,9 +709,8 @@ void Library::run()
                 (long long)st.ms, (long long)st.raw_ms, st.changed_dirs, st.peak_anon_kb,
                 next ? next->albums() - next->music_albums() : 0, st.reparse, st.walks, (long long)st.walk_ms,
                 st.sum_written ? ", tree.sum written" : "", st.sum_why.empty() ? "" : ", tree.sum not written: ",
-                st.sum_why.c_str(), st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(),
-                st.unplayable ? ", unplayable first " : "", st.unplayable_first.c_str(), st.error.empty() ? "" : ", ",
-                st.error.c_str());
+                st.sum_why.c_str(), raw.c_str(), st.unplayable ? ", unplayable first " : "",
+                st.unplayable_first.c_str(), st.error.empty() ? "" : ", ", st.error.c_str());
         bool fresh = next && next != cur;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;

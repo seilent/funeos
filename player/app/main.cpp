@@ -9313,8 +9313,8 @@ int run_scan(int argc, char** argv)
                st.sum_why.c_str(), (long long)st.ms,
                cpu_ms(ru0.ru_utime, ru1.ru_utime), cpu_ms(ru0.ru_stime, ru1.ru_stime), st.peak_anon_kb, hwm_kb(),
                file_kb(o.data_dir + "/" + kLibFile), file_kb(o.data_dir + "/" + kPathsFile),
-               st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(), st.error.empty() ? "" : ", ",
-               st.error.c_str());
+               st.raw_why.empty() ? "" : st.raw_failed ? ", raw pass failed: " : ", no raw pass: ", st.raw_why.c_str(),
+               st.error.empty() ? "" : ", ", st.error.c_str());
         if (!s)
             return 1;
         if (FILE* cr = fopen("/proc/self/clear_refs", "w")) {

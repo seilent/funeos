@@ -199,13 +199,13 @@ public:
         stack.push_back({g_.bits == 32 ? g_.root_cluster : 0, ~0u, 0, "", "", true, o_.subs});
         while (!stack.empty()) {
             if (cancel_ && cancel_->load())
-                return fail("cancelled");
+                return stop("cancelled");
             if (o_.on_dir)
                 o_.on_dir();
             Pending p = std::move(stack.back());
             stack.pop_back();
             if (p.depth > kTreeDepth)
-                return fail("depth");
+                return stop("depth");
             bool way = !p.want.empty();
             TreeDir d;
             d.key = tree_path_key(p.rel);
@@ -228,14 +228,21 @@ public:
     }
 
 private:
-    bool fail(const char* why)
+    bool stop(const char* why)
     {
         out_.why = why;
         return false;
     }
 
+    bool fail(const char* why)
+    {
+        out_.failed = true;
+        return stop(why);
+    }
+
     bool fail_io(int e)
     {
+        out_.failed = true;
         out_.why = std::string("read: ") + strerror(e);
         return false;
     }
@@ -297,7 +304,7 @@ private:
     bool cap()
     {
         if (r_.bytes > o_.read_cap)
-            return fail("read cap");
+            return stop("read cap");
         return true;
     }
 
@@ -535,11 +542,11 @@ public:
             stack.pop_back();
             at_ = p.base.empty() ? p.rel : p.base + "/" + p.rel;
             if (cancel_ && cancel_->load())
-                return fail("cancelled");
+                return stop("cancelled");
             if (o_.on_dir)
                 o_.on_dir();
             if (p.depth > kTreeDepth)
-                return fail("depth");
+                return stop("depth");
             bool way = !p.want.empty();
             TreeDir d;
             d.key = tree_path_key(p.rel);
@@ -562,7 +569,7 @@ public:
     }
 
 private:
-    bool fail(const char* why)
+    bool stop(const char* why)
     {
         out_.why = why;
         if (o_.why_at)
@@ -570,8 +577,15 @@ private:
         return false;
     }
 
+    bool fail(const char* why)
+    {
+        out_.failed = true;
+        return stop(why);
+    }
+
     bool fail_io(int e)
     {
+        out_.failed = true;
         out_.why = std::string("read: ") + strerror(e);
         if (o_.why_at)
             *o_.why_at = at_;
@@ -581,7 +595,7 @@ private:
     bool cap()
     {
         if (r_.bytes > o_.read_cap)
-            return fail("read cap");
+            return stop("read cap");
         return true;
     }
 
@@ -1029,6 +1043,7 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     int64_t t0 = now_ms();
     out.dirs.clear();
     out.why.clear();
+    out.failed = false;
     out.entries = out.files = out.after_zero = out.clusters = 0;
     posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
     PassReader r(fd, o.drop_new, o);
@@ -1039,6 +1054,7 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     int e = r.read(0, s, sizeof s);
     if (e) {
         out.why = std::string("read: ") + strerror(e);
+        out.failed = true;
         return false;
     }
     bool exfat = !memcmp(s + 3, "EXFAT   ", 8);
@@ -1071,6 +1087,7 @@ bool fat_tree_image(const std::string& path, const std::atomic<bool>* cancel, Tr
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         out.why = std::string("open: ") + strerror(errno);
+        out.failed = true;
         return false;
     }
     struct stat st;
@@ -1085,6 +1102,7 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
                       const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o)
 {
     out.dirs.clear();
+    out.failed = false;
     std::string kept;
     bool rw = false;
     for (size_t a = 0; a <= opts.size();) {
@@ -1103,6 +1121,7 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
     struct timezone tz {};
     if (uname(&u) != 0 || gettimeofday(&tv, &tz) != 0) {
         out.why = "uname";
+        out.failed = true;
         return false;
     }
     out.env = kept + "\n" + u.release + " " + u.version + "\n" + std::to_string(tz.tz_minuteswest);
@@ -1122,12 +1141,14 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
         out.sync_ms = now_ms() - s0;
         if (!synced) {
             out.why = "syncfs";
+            out.failed = true;
             return false;
         }
     }
     int fd = open(src.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         out.why = std::string("open: ") + strerror(errno);
+        out.failed = true;
         return false;
     }
     uint64_t size = 0;

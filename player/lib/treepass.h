@@ -21,6 +21,7 @@ struct TreePass {
     std::vector<TreeDir> dirs;
     uint64_t read_bytes = 0, entries = 0, files = 0, after_zero = 0, clusters = 0;
     int64_t ms = 0, sync_ms = 0;
+    bool failed = false;
 };
 
 using TreePassFn = std::function<bool(const std::string& root, const std::atomic<bool>* cancel, TreePass& out)>;

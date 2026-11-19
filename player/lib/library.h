@@ -167,6 +167,7 @@ private:
     static void drop_mark(const std::string& mark, const std::string& seen);
 
     bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false, reparse_ = false;
+    uint32_t raw_fails_ = 0;
     uint32_t rebuilding_ = 0;
     std::vector<std::string> touched_;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;

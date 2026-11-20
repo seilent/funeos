@@ -445,12 +445,8 @@ public:
     void tick(bool animating);
     bool land_skip(Presenter& p, bool& ended);
     void cmd_t(fx t) { cmd_t_ = t; }
-#ifndef FD_ALSA
-    void (*shot_snap_fn)(void* ctx, const GlFrameCmd& c, int key) = nullptr;
-    int shot_pack(int key) const { return pack_of(key) >= 0 ? packs_[(size_t)pack_of(key)].buf : -1; }
-    void shot_place(bool on) { place_ = on; }
-    void* shot_snap_ctx = nullptr;
-    std::string shot_snap_why() const
+    int snap_step() const { return snap_.step; }
+    std::string snap_why() const
     {
         char b[200];
         std::snprintf(b, sizeof b,
@@ -459,6 +455,12 @@ public:
                       (unsigned)snap_.miss.why, snap_.stale_op, (int)snap_.pool, (int)snap_.post);
         return b;
     }
+#ifndef FD_ALSA
+    void (*shot_snap_fn)(void* ctx, const GlFrameCmd& c, int key) = nullptr;
+    int shot_pack(int key) const { return pack_of(key) >= 0 ? packs_[(size_t)pack_of(key)].buf : -1; }
+    void shot_place(bool on) { place_ = on; }
+    void* shot_snap_ctx = nullptr;
+    std::string shot_snap_why() const { return snap_why(); }
     std::string shot_try_why() const
     {
         char b[120];

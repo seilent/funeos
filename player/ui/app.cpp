@@ -23239,7 +23239,10 @@ void App::close_now_playing(int64_t now)
         leave_owed = band_end();
     }
 #ifdef FD_BOARD_A105
+    np_snap_failed_ = false;
     np_delta_ok_ = np_snap_now();
+    if (np_snap_failed_)
+        fprintf(stderr, "funeos: t8 now playing snapshot failed: %s\n", backend_.snap_why().c_str());
     if (!np_delta_ok_ && gpu_p_ && gpu_p_->gpu_up()) {
         GpuPaths& g = backend_.paths();
         g.npstale++;
@@ -26546,8 +26549,14 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         return;
     }
     if (a.move_.kind() == MoveKind::T8) {
+        GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
         int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
-        a.np_band_put(a.gpu_mv_[gl::Np - gl::MvB0], budget, slack);
+        if (!a.np_delta_ok_ && n.painted && n.rows < std::min(n.t.h, n.avail)) {
+            int64_t room = slack;
+            a.backend_.upload(gl::Np, n, room);
+            budget = std::min(budget, room);
+        }
+        a.np_band_put(n, budget, slack);
         return;
     }
     if (np_move(a.move_.kind()))
@@ -26787,6 +26796,7 @@ bool App::np_snap_step(bool leaving)
     if (!backend_.snapshot(f, src, gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver, d, !base)) {
         l.rows = 0;
         l.painted = false;
+        np_snap_failed_ = backend_.snap_step() >= 3;
         return false;
     }
     l.painted = true;

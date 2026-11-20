@@ -4312,7 +4312,7 @@ private:
     uint32_t np_leave_serial_ = 0;
     bool np_leave_twin_ = false;
     uint32_t warmed_gen_ = 0, np_t8_gen_ = 0;
-    bool np_delta_ok_ = false;
+    bool np_delta_ok_ = false, np_snap_failed_ = false;
     bool warmed_on_ = false, home_delta_ok_ = false;
     std::vector<Rect> np_rows_owed_, home_owed_, np_band_owed_;
     int np_band_skips_ = 0;

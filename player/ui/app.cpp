@@ -7093,6 +7093,7 @@ void App::turn_land(int64_t now)
         move_swap(now);
     else if (phase_ == Phase::HomeExit || phase_ == Phase::PageExit)
         exit_stack();
+    move_drop_held();
     move_stop();
     if (np_moving())
         np_end();
@@ -30590,6 +30591,16 @@ void App::move_stop()
         content_mask_drop();
 }
 
+void App::move_drop_held()
+{
+    if (!move_held_)
+        return;
+    backend_.drop_held();
+    full_ = page_full_ = true;
+    move_held_ = false;
+    move_held_at_ = -1;
+}
+
 void App::move_ops(Frame& f, int64_t at)
 {
     if (np_ops(f, at))
@@ -34255,6 +34266,7 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     if ((vol_due_ || over_ != Over::None || lock_shown_ || saver_.visible(now) || !backend_.lands()) && np_moving() &&
         move_.live() && !storage_ && !np_wait_ && p.show_at(now, false) >= move_.end_at()) {
+        move_drop_held();
         move_stop();
         np_end();
         settle_phase();
@@ -34359,11 +34371,7 @@ void App::frame_at(int64_t now, Presenter& p)
                 move_held_at_ = at;
             if ((phase_ == Phase::PageEnter || phase_ == Phase::HomeEnter || np) && late &&
                 (!move_held_ || at - move_held_at_ >= kGpuBeginMs)) {
-                if (move_held_) {
-                    backend_.drop_held();
-                    full_ = page_full_ = true;
-                    move_held_at_ = -1;
-                }
+                move_drop_held();
                 move_stop();
                 if (np) {
                     np_end();

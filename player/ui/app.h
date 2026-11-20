@@ -2562,6 +2562,7 @@ private:
     bool move_held(int64_t at) const;
     void move_slice(int64_t at, bool all);
     void move_stop();
+    void move_drop_held();
     void draw_move(int64_t at, Presenter& p);
     void move_ops(Frame& f, int64_t at);
     bool move_paint(const Op& o, Canvas& c);

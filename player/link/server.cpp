@@ -398,6 +398,8 @@ int64_t LinkServer::poll_scan(bool any)
 
 bool LinkServer::card_cause() { return app_.link_card_busy() || (art_ && art_->holding()); }
 
+bool LinkServer::play_cause() { return app_.link_play_busy() || (art_ && art_->holding()); }
+
 uint8_t LinkServer::card_err(const Peer& p) const
 {
     return p.s->app_minor() >= kLinkNoCardMinor ? (uint8_t)proto::err::noCard : (uint8_t)proto::err::busy;
@@ -1669,7 +1671,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = token;
     else if (c.type == m::LIB_DELETE && del_wait_)
         r = LinkResult(proto::err::busy, "delete waiting");
-    else if (card_cmd && card_cause())
+    else if (card_cmd && (c.type == m::PLAY ? play_cause() : card_cause()))
         r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
         r = LinkResult(lib_get(p, c, now));

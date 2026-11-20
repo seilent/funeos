@@ -389,6 +389,7 @@ private:
     bool quiet() const;
     int64_t hold_until(int64_t now);
     bool card_cause();
+    bool play_cause();
     uint8_t card_err(const Peer& p) const;
     void card_state(Peer& p, int64_t now);
     uint8_t card_abort(const Peer& p) const;

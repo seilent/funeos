@@ -4281,6 +4281,7 @@ void App::play_tile(int64_t now)
         qp_.untap(now);
         return;
     }
+    play_owed_ = 0;
     qp_req_ = 0;
     leave_freeze(now);
     np_none_ = t->svc != 0;
@@ -4347,6 +4348,7 @@ void App::play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_
         return;
     }
     svc_fetch_ = SvcFetch();
+    play_owed_ = 0;
     if (!player_->card_ready()) {
         row_veto();
         play_refused(now);
@@ -4381,6 +4383,7 @@ void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm)
         return;
     }
     svc_fetch_ = SvcFetch();
+    play_owed_ = 0;
     if (!player_->card_ready()) {
         play_refused(now);
         return;
@@ -12058,10 +12061,14 @@ void App::media_key(const Event& e, int64_t now)
     }
     if (!player_ || dac_held())
         return;
-    if (e.kind == Ev::MediaPause)
+    if (e.kind == Ev::MediaPause) {
+        play_owed_ = 0;
         player_->pause();
-    else if (card_queue_ok())
+    } else if (card_queue_ok()) {
         player_->resume();
+    } else if (uint32_t gen = card_queue_due()) {
+        play_owed_ = gen;
+    }
 }
 
 bool App::enter_usb_dac(int64_t now)
@@ -14391,7 +14398,19 @@ void App::rescan_event(const Event& e, int64_t now)
     }
 }
 
-bool App::card_queue_ok() const { return player_ && player_->card_ready() && !(sys_ && sys_->card_run()); }
+bool App::card_queue_ok() const
+{
+    return player_ && player_->card_ready() && (!card_gen_ || lib_gen_ >= card_gen_()) &&
+           !(sys_ && sys_->card_run() && run_screen());
+}
+
+bool App::link_play_busy() const { return !card_queue_ok() || link_card_off(); }
+
+uint32_t App::card_queue_due() const
+{
+    uint32_t gen = player_ && player_->card_ready() && card_gen_ ? card_gen_() : 0;
+    return lib_gen_ < gen && !(sys_ && sys_->card_run() && run_screen()) ? gen : 0;
+}
 
 bool App::answer_wait() const
 {
@@ -15406,6 +15425,7 @@ bool App::vol_glyph_hold(int dir, int64_t now)
 
 void App::seek_start(int dir, int hb, int64_t at, int64_t now)
 {
+    play_owed_ = 0;
     if (hold_phone() || !player_ || player_->empty() || dac_held() || !card_queue_ok())
         return;
     if (ramp_.on()) {
@@ -16171,6 +16191,7 @@ void App::pad_add(int64_t now)
 
 void App::pad_seek(int dir, int64_t step, bool cont)
 {
+    play_owed_ = 0;
     if (!player_ || player_->empty() || dac_held() || !card_queue_ok())
         return;
     int64_t from = cont && pad_seek_track_ == player_->track() ? pad_seek_pos_ : player_->position_ms();
@@ -17266,16 +17287,20 @@ void App::transport(const Event& e, int64_t now)
     if (!player_)
         return;
     if (!card_queue_ok() && !(e.kind == Ev::Play && player_->playing())) {
-        if (!storage_)
+        uint32_t due = card_queue_due();
+        play_owed_ = e.kind == Ev::Play && !play_owed_ ? due : 0;
+        if (!due && !storage_)
             toast_.show(now, kCardUnavailable, "");
         return;
     }
-    if (e.kind == Ev::Play)
+    if (e.kind == Ev::Play) {
+        play_owed_ = 0;
         player_->toggle();
-    else if (e.kind == Ev::Prev)
+    } else if (e.kind == Ev::Prev) {
         player_->prev();
-    else
+    } else {
         player_->next();
+    }
     poll_player(now);
     np_.invalidate("transport");
     if (over_ == Over::Volume) {
@@ -34153,6 +34178,12 @@ void App::apply_library(int64_t now)
     page_full_ = true;
     if (!delete_exits_.empty())
         delete_exits(now);
+    if (play_owed_ && lib_gen_ >= play_owed_) {
+        bool owed = lib_gen_ == play_owed_ && !phone_.active && !dac_held();
+        play_owed_ = 0;
+        if (owed && card_queue_ok() && !player_->playing())
+            transport({Ev::Play, now}, now);
+    }
 }
 
 void App::apply_search(int64_t now)
@@ -34959,6 +34990,7 @@ bool App::play_file(const std::string& path)
 void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen, uint32_t token)
 {
     svc_fetch_ = SvcFetch();
+    play_owed_ = 0;
     if (player_ && !player_->card_ready()) {
         toast_.show(now, kCardUnavailable, "");
         token_end(token, LinkResult(proto::err::busy, kCardUnavailable));
@@ -38363,30 +38395,32 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
                 bt_post(BtCommand::Player, "", pm);
             return LinkResult();
         }
-        if ((link_card_busy() || !card_queue_ok()) && !(e.kind == Ev::Play && player_->playing()))
+        if (link_play_busy() && !(e.kind == Ev::Play && player_->playing()))
             return LinkResult(proto::err::busy, kCardUnavailable);
         transport(e, now);
         return LinkResult();
     case v::TRANSPORT_CMD::play:
         if (phone_.active)
             bt_post(BtCommand::Player, "", "Play");
-        else if (!player_->playing() && (link_card_busy() || !card_queue_ok()))
+        else if (!player_->playing() && link_play_busy())
             return LinkResult(proto::err::busy, kCardUnavailable);
         else
             player_->resume();
         break;
     case v::TRANSPORT_CMD::pause:
-        if (phone_.active)
+        if (phone_.active) {
             bt_post(BtCommand::Player, "", "Pause");
-        else
+        } else {
+            play_owed_ = 0;
             player_->pause();
+        }
         break;
     case v::TRANSPORT_CMD::seek:
         if (phone_track())
             return LinkResult(proto::err::refused);
         if (!c.body.has("seekMs"))
             return LinkResult(proto::err::badValue);
-        if ((link_card_busy() || !card_queue_ok()))
+        if (link_play_busy())
             return LinkResult(proto::err::busy, kCardUnavailable);
         player_->seek_ms((int64_t)c.body.u("seekMs"));
         break;
@@ -38401,7 +38435,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
                 phone_set("Shuffle", on ? "alltracks" : "off");
             return LinkResult();
         }
-        if ((link_card_busy() || !card_queue_ok()))
+        if (link_play_busy())
             return LinkResult(proto::err::busy, kCardUnavailable);
         if (player_->book_queue())
             return LinkResult(proto::err::refused);

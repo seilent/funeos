@@ -245,7 +245,7 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
         return LinkResult(proto::err::busy);
     if (dac_held())
         return LinkResult(proto::err::refused, kLinkUsbDac);
-    if (link_card_busy() || !player_->card_ready())
+    if (link_play_busy())
         return LinkResult(proto::err::busy, kCardUnavailable);
     idle_from_ = std::max(idle_from_, now);
     play_flush(now);
@@ -297,7 +297,7 @@ LinkResult App::link_play_service(const std::string& service, uint64_t key, int6
         return LinkResult(proto::err::busy);
     if (dac_held())
         return LinkResult(proto::err::refused, kLinkUsbDac);
-    if (link_card_busy() || !player_->card_ready())
+    if (link_play_busy())
         return LinkResult(proto::err::busy, kCardUnavailable);
     uint64_t id = svc_history_id(svc_track_path(service, key));
     const QpLists& l = qp_lists(true);

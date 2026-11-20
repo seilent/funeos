@@ -532,12 +532,13 @@ public:
     int64_t link_wall() const { return wall_ ? wall_() : (int64_t)time(nullptr); }
     uint32_t link_eq_rev() const { return eqs_.rev(); }
     bool link_draft_open() const { return confirm_open() && !over_closing_; }
-    bool link_card_busy() const
+    bool link_card_off() const
     {
-        return sys_ && (!sys_->mounted() || sys_->card_run() || sys_->exported() || sys_->formatting() ||
-                        sys_->card_changing());
+        return sys_ && (!sys_->mounted() || sys_->exported() || sys_->formatting() || sys_->card_changing());
     }
+    bool link_card_busy() const { return link_card_off() || (sys_ && sys_->card_run()); }
     bool link_card_mounted() const { return !link_card_busy(); }
+    bool link_play_busy() const;
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
     void link_update_ready(int64_t now);
     void link_ask_done(const LinkAnswer& a, int64_t now);
@@ -2061,6 +2062,7 @@ private:
     std::vector<Pin> unpinned(const Snapshot* was);
     void apply_search(int64_t now);
     bool card_queue_ok() const;
+    uint32_t card_queue_due() const;
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);
     void power_sync(int64_t now);
@@ -3651,7 +3653,7 @@ private:
     std::string eq_capped_key_;
     uint32_t eq_gone_rev_ = UINT32_MAX;
     bool eq_gone_ = false;
-    uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0, lib_seq_ = 0, arrive_misses_ = 0;
+    uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0, lib_seq_ = 0, arrive_misses_ = 0, play_owed_ = 0;
     uint32_t log_mounts_ = 0, log_gen_ = 0, log_ready_mounts_ = 0;
     bool lib_ready_ = false;
     CardView pending_card_;

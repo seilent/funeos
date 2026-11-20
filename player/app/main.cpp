@@ -9520,6 +9520,8 @@ int main(int argc, char** argv)
     library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };
     library.store().dev_bin = dev_dir + "/funeos";
     bool sys_on = !board::kHosted && env("FUNEOS_SYS", "0") == "1";
+    if (sys_on)
+        in.adc_check();
     Readers rd;
     rd.library = &library;
     rd.art = &art;

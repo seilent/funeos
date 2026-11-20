@@ -248,6 +248,16 @@ void Input::open_all(bool log_touch)
         pad_sync();
 }
 
+void Input::adc_check() const
+{
+    if (!*board::kInputAdcKeys)
+        return;
+    for (const Dev& d : devs_)
+        if (d.adc)
+            return;
+    fprintf(stderr, "funeos: adc keys '%s' not found after the boot rows\n", board::kInputAdcKeys);
+}
+
 int Input::open_avrcp()
 {
     DIR* dir = opendir("/dev/input");

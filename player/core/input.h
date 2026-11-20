@@ -34,6 +34,7 @@ public:
     explicit Input(KeyUse use = KeyUse::Track) : use_(use) {}
     ~Input();
     void open_all(bool log_touch);
+    void adc_check() const;
     int open_avrcp();
     void drop(int fd);
     const std::vector<int>& fds() const { return fds_; }

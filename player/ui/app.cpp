@@ -3302,6 +3302,14 @@ void App::gpu_cpu_tick()
     full_redraw("gpu_cpu_tick");
 }
 
+namespace {
+
+const char* const kMoveKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m", "t4m",
+                                  "t7", "t8", "t3c", "t3a", "t4a", "t3z", "t4z", "none"};
+static_assert(sizeof kMoveKinds / sizeof kMoveKinds[0] == (size_t)MoveKind::None + 1, "a name per move kind");
+
+}
+
 #ifdef FD_BOARD_A105
 namespace {
 
@@ -3957,14 +3965,6 @@ bool App::gpu_flat(int s, const MipView& v)
     bool ok = backend_.pan_flat(s, v);
     gpu_bad_ = gpu_bad_ || backend_.pan_bad();
     return ok;
-}
-
-namespace {
-
-const char* const kMoveKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m", "t4m",
-                                  "t7", "t8", "t3c", "t3a", "t4a", "t3z", "t4z", "none"};
-static_assert(sizeof kMoveKinds / sizeof kMoveKinds[0] == (size_t)MoveKind::None + 1, "a name per move kind");
-
 }
 
 void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)

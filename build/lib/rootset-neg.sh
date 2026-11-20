@@ -372,7 +372,7 @@ devroot() {
 
 devcase() {
     local what=$1 want=$2 out rc=0
-    out=$("$repo/build/lib/devcheck.sh" "$d" 2>&1) || rc=$?
+    out=$("$repo/build/lib/devcheck.sh" "$d" "${bc:-$repo/build/pkg/busybox-x1600.config}" 2>&1) || rc=$?
     if { [[ -z $want ]] && ((rc == 0)); } || { [[ -n $want ]] && ((rc == 1)) && [[ $out == *"$want"* ]]; }; then
         echo "PASS devcheck $what: $( [[ -z $want ]] && echo "rc 0" || grep -m1 -F -- "$want" <<< "$out")"
         pass=$((pass + 1))
@@ -402,6 +402,13 @@ devcase "a keep matching ! rule before a rule that makes the node" "etc/mdev.con
 devroot a105
 rm "$d/etc/mdev.conf"
 devcase "mdev with no mdev.conf" "sbin/mdev with no etc/mdev.conf, mdev makes and removes every node"
+for o in FEATURE_MDEV_CONF FEATURE_MDEV_RENAME; do
+    devroot a105
+    bc=$t/busybox.config
+    sed "/^CONFIG_$o=y\$/d" "$repo/build/pkg/busybox-x1600.config" > "$bc"
+    devcase "a busybox without CONFIG_$o" "$bc has no CONFIG_$o=y, so mdev drops the ! rules"
+    bc=
+done
 
 echo "rootsetneg: $pass passed, $fail failed"
 ((fail == 0))

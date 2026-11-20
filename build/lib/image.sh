@@ -671,7 +671,7 @@ EOF
     [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "card.opts differs from kCardGroup"
     sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
-    sudo -n "$repo/build/lib/devcheck.sh" "$t/rn" || die "/dev is not the kernel's devtmpfs alone"
+    sudo -n "$repo/build/lib/devcheck.sh" "$t/rn" "$repo/$(conf busybox | awk '{print $5}')" || die "/dev is not the kernel's devtmpfs alone"
     for mo in "$("$repo/build/lib/vfatopts.sh" "$b")" "$("$repo/build/lib/vfatopts.sh" "$b" group)"; do
         [[ ,$mo, == *,gid=$id,* && ,$mo, == *,fmask=0007,* && ,$mo, == *,dmask=0007,* && ,$mo, == *,noatime,* ]] ||
             die "the card mount options $mo do not carry gid=$id, fmask=0007, dmask=0007 and noatime"
@@ -1120,7 +1120,7 @@ EOF
         die "vfat.opts or card.opts differs from player/board/$b.h"
     echo "fw-$b: passwords locked, board $b, init scripts end in exit 0, card options as the board"
     "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
-    "$repo/build/lib/devcheck.sh" "$t/rn" || die "/dev is not the kernel's devtmpfs alone"
+    "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
     python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"
 import os
 import re

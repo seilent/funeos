@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $# == 1 && -d $1 ]] || { echo "usage: devcheck.sh ROOT" >&2; exit 2; }
+[[ $# == 2 && -d $1 ]] || { echo "usage: devcheck.sh ROOT BUSYBOX_CONFIG" >&2; exit 2; }
 r=$1
+c=$2
 bad=0
 m="no sbin/mdev"
 [[ -f $r/etc/inittab ]] || { echo "devcheck: no $r/etc/inittab" >&2; exit 1; }
@@ -25,6 +26,9 @@ awk '
     END { exit f }' "$r/etc/fstab" >&2 || bad=1
 if [[ -e $r/sbin/mdev || -L $r/sbin/mdev ]]; then
     m="mdev leaves mmcblk0, mmcblk1 and their p1 to devtmpfs"
+    for o in MDEV FEATURE_MDEV_CONF FEATURE_MDEV_RENAME; do
+        grep -qsx "CONFIG_$o=y" "$c" || { echo "devcheck: $c has no CONFIG_$o=y, so mdev drops the ! rules" >&2; bad=1; }
+    done
     if [[ ! -f $r/etc/mdev.conf ]]; then
         echo "devcheck: sbin/mdev with no etc/mdev.conf, mdev makes and removes every node" >&2
         bad=1

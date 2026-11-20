@@ -179,6 +179,7 @@ if [[ $target == host ]]; then
 else
     make busybox.links >> build.log 2>&1
     cp busybox.links LICENSE "$dst.part/"
+    cp .config "$dst.part/busybox.config"
 fi
 rm -rf "$dst"
 mv "$dst.part" "$dst"

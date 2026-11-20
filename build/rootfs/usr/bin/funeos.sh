@@ -1361,9 +1361,8 @@ ffs_mounted() {
     return 1
 }
 
-mtp_v1() {
-    local p x m i=0
-    rm -f "$k/configs/c.1/ffs.mtp"
+mtp_down() {
+    local p x i=0
     p=
     [ -r "$t/funeos-mtp/umtprd.pid" ] && read -r p x < "$t/funeos-mtp/umtprd.pid"
     case $p in
@@ -1388,7 +1387,12 @@ mtp_v1() {
     rm -f "$t/funeos-mtp/umtprd.pid"
     mtp_strays
     ffs_mounted && umount "$r/dev/ffs-mtp" 2> /dev/null
-    if ffs_mounted; then
+}
+
+mtp_fn() {
+    if [ -e "$k/configs/c.1/ffs.mtp" ]; then
+        say "mtp function still linked, kept"
+    elif ffs_mounted; then
         say "mtp functionfs still mounted, function kept"
     else
         [ -d "$k/functions/ffs.mtp" ] && rmdir "$k/functions/ffs.mtp" 2> /dev/null
@@ -1423,92 +1427,140 @@ adbs() { [ ! -x "$as" ] || "$as" "$1" < /dev/null >> "$log" 2>&1 3<&-; }
 
 adb_part() { [ -e "$k/functions/ffs.adb" ] || [ -L "$k/configs/c.1/ffs.adb" ]; }
 
+bound() {
+    local u x
+    read -r u x 2> /dev/null < "$k/UDC"
+    [ -n "$u" ]
+}
+
+hostcfg() {
+    local s=
+    read -r s 2> /dev/null < "$r/sys/class/udc/$1/state"
+    [ "$s" = configured ] || [ "$s" = suspended ]
+}
+
+udc_up() {
+    local i=0 e=$r/dev/usb-ffs/adb/ep1
+    while ! bound && [ $i -lt 25 ]; do
+        [ "$1" = hook ] || { [ "$1" = ep1 ] && [ -L "$k/configs/c.1/ffs.adb" ] && [ ! -e "$e" ]; } || break
+        sleep 0.2
+        i=$((i + 1))
+    done
+    if bound; then
+        say "gadget restored${3:-}"
+    elif [ "$1" = hook ]; then
+        say "gadget not bound, adbd did not bind${3:-}"
+    elif [ -L "$k/configs/c.1/ffs.adb" ] && [ ! -e "$e" ]; then
+        say "gadget not bound, adb function not up${3:-}"
+    elif [ -n "$2" ] && { echo "$2" 2> /dev/null > "$k/UDC" || { [ -L "$k/configs/c.1/ffs.adb" ] && bound; }; }; then
+        say "gadget restored${3:-}"
+    else
+        say "gadget bind failed${3:-}"
+        return 1
+    fi
+}
+
 ids_v1() {
+    local s=
     echo 0x18d1 > "$k/idVendor"
     echo 0xd002 > "$k/idProduct"
     echo 0 > "$k/bDeviceClass"
     echo 0 > "$k/bDeviceSubClass"
     echo 0 > "$k/bDeviceProtocol"
-    echo fune > "$k/strings/0x409/manufacturer"
-    echo "$dname" > "$k/strings/0x409/product"
+    read -r s 2> /dev/null < "$k/strings/0x409/manufacturer"
+    [ "$s" = fune ] || echo fune > "$k/strings/0x409/manufacturer"
+    s=
+    read -r s 2> /dev/null < "$k/strings/0x409/product"
+    [ "$s" = "$dname" ] || echo "$dname" > "$k/strings/0x409/product"
 }
 
 dock_off() {
-    local u x m=$k/functions/mass_storage.0
+    local u x a=${1:-} f=${2:-} w=${3:-} up=0 how=ep1 m=$k/functions/mass_storage.0 c=$k/configs/c.1
     read -r u x 2>/dev/null < "$k/UDC"
-    if [ -n "$u" ]; then
-        echo 2> /dev/null > "$k/UDC"
-    else
-        u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
-    fi
-    rm -f "$k/configs/c.1/uac_sa.a" "$k/configs/c.1/ffs.mtp"
-    [ "${1:-}" = adb ] || rm -f "$k/configs/c.1/ffs.adb"
+    [ -n "$u" ] && up=1
+    [ "$a" = adb ] && [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
+    [ -n "$u" ] || u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
     if [ ! -d "$m" ] && mkdir "$m" 2> /dev/null; then
         echo 1 2> /dev/null > "$m/lun.0/removable"
         echo 0 2> /dev/null > "$m/lun.0/ro"
     fi
-    [ -z "${2:-}" ] || echo "$2" 2> /dev/null > "$m/lun.0/file"
+    [ -z "$f" ] || echo "$f" 2> /dev/null > "$m/lun.0/file"
     [ ! -e "$inq" ] || printf 'fune    %-16s    ' "$dname" 2> /dev/null > "$inq"
-    [ -e "$k/configs/c.1/mass_storage.0" ] || ln -s "$m" "$k/configs/c.1/mass_storage.0" 2> /dev/null
+    if [ $up = 1 ] && [ -e "$c/mass_storage.0" ] && [ ! -e "$c/uac_sa.a" ] && [ ! -e "$c/ffs.mtp" ] &&
+        { { [ "$a" = adb ] && [ -L "$c/ffs.adb" ]; } || { [ "$a" != adb ] && [ ! -L "$c/ffs.adb" ]; }; }; then
+        return 0
+    fi
+    [ -e "$c/mass_storage.0" ] || ln -s "$m" "$c/mass_storage.0" 2> /dev/null
     ids_v1 2> /dev/null
-    [ -n "$u" ] && echo "$u" 2> /dev/null > "$k/UDC"
+    set --
+    [ -e "$c/uac_sa.a" ] && set -- "$c/uac_sa.a"
+    [ "$a" = adb ] || { [ -L "$c/ffs.adb" ] && set -- "$@" "$c/ffs.adb"; }
+    [ -e "$c/ffs.mtp" ] && set -- "$@" "$c/ffs.mtp"
+    if [ $# -gt 0 ]; then
+        rm -f "$@"
+    elif [ $up = 1 ]; then
+        echo 2> /dev/null > "$k/UDC"
+    fi
+    udc_up $how "$u" "$w"
 }
 
 gadget_off() {
     local u x mtp=0
     [ -d "$k/configs/c.1" ] || adbs gadget
     [ -L "$k/configs/c.1/ffs.adb" ] || ! adb_part || adbs off
-    lun_set && return 0
+    if lun_set; then
+        bound || { ! adb_part || adbs off; dock_off - "" ", adb off"; }
+        return 0
+    fi
     read -r u x 2>/dev/null < "$k/UDC"
     if [ -n "$u" ] && [ -e "$k/configs/c.1/mass_storage.0" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] &&
         [ ! -e "$k/configs/c.1/ffs.mtp" ] && [ ! -L "$k/configs/c.1/ffs.adb" ]; then
         return 0
     fi
     [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
-    [ -n "$u" ] && echo 2> /dev/null > "$k/UDC"
-    [ $mtp = 1 ] && mtp_v1
     ! adb_part || adbs off
-    dock_off
-    read -r u x 2>/dev/null < "$k/UDC"
-    if [ -n "$u" ]; then
-        say "gadget restored, adb off"
-    else
-        say "gadget bind failed, adb off"
-    fi
+    [ $mtp = 1 ] && mtp_down
+    dock_off - "" ", adb off"
+    [ $mtp = 1 ] && mtp_fn
 }
 
 gadget_v1() {
-    local u x i=0 mtp=0
+    local u x i=0 mtp=0 up=0 how=ep1 c=$k/configs/c.1
     if ! adb_want; then
         gadget_off
         return 0
     fi
     [ -d "$k/functions/ffs.adb" ] || adbs on
-    [ -d "$k/functions/ffs.adb" ] || return 0
-    [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
+    if [ ! -d "$k/functions/ffs.adb" ]; then
+        say "gadget not restored, no adb function"
+        return 0
+    fi
+    [ -e "$c/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
     read -r u x 2>/dev/null < "$k/UDC"
     while [ -z "$u" ] && [ $mtp = 0 ] && [ $i -lt 25 ]; do
         sleep 0.2
         i=$((i + 1))
         read -r u x 2>/dev/null < "$k/UDC"
     done
-    [ -n "$u" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] && [ $mtp = 0 ] && { [ -e "$k/configs/c.1/ffs.adb" ] || lun_set; } &&
-        return 0
-    if [ -n "$u" ]; then
-        echo 2> /dev/null > "$k/UDC"
-    else
-        u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
-    fi
-    [ $mtp = 1 ] && mtp_v1
-    lun_set || rm -f "$k/configs/c.1/mass_storage.0"
-    [ -e "$k/configs/c.1/ffs.adb" ] || ln -s "$k/functions/ffs.adb" "$k/configs/c.1/ffs.adb"
-    rm -f "$k/configs/c.1/uac_sa.a"
+    [ $i = 0 ] || how=now
+    [ -n "$u" ] && [ ! -e "$c/uac_sa.a" ] && [ $mtp = 0 ] && { [ -e "$c/ffs.adb" ] || lun_set; } && return 0
+    [ -n "$u" ] && up=1
+    [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
+    [ -n "$u" ] || u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
+    [ -e "$c/ffs.adb" ] || ln -s "$k/functions/ffs.adb" "$c/ffs.adb"
     ids_v1
-    if [ -n "$u" ] && echo "$u" 2> /dev/null > "$k/UDC"; then
-        say "gadget restored"
-    else
-        say "gadget bind failed"
+    [ $mtp = 1 ] && mtp_down
+    set --
+    [ -e "$c/uac_sa.a" ] && set -- "$c/uac_sa.a"
+    lun_set || { [ -e "$c/mass_storage.0" ] && set -- "$@" "$c/mass_storage.0"; }
+    [ -e "$c/ffs.mtp" ] && set -- "$@" "$c/ffs.mtp"
+    if [ $# -gt 0 ]; then
+        rm -f "$@"
+    elif [ $up = 1 ] && [ $mtp = 0 ]; then
+        echo 2> /dev/null > "$k/UDC"
     fi
+    [ $mtp = 1 ] && mtp_fn
+    udc_up $how "$u"
 }
 
 gadget() {
@@ -1733,19 +1785,8 @@ rrec() {
 }
 
 mtp_stop() {
-    local u x
     umtprd_on || return 0
-    u=
-    read -r u x 2> /dev/null < "$k/UDC"
-    [ -z "$u" ] || echo 2> /dev/null > "$k/UDC"
-    mtp_v1
-    if [ -z "$u" ]; then
-        true
-    elif echo "$u" 2> /dev/null > "$k/UDC"; then
-        say "gadget restored"
-    else
-        say "gadget bind failed"
-    fi
+    gadget_v1
 }
 
 rcard() {

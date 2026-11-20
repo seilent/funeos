@@ -146,6 +146,14 @@ bool known(Purpose p, const uint8_t* id) { return find(p, id) != nullptr; }
 
 bool test_key(Purpose p, const uint8_t* id) { return in(release_table(p), id) == nullptr && in(test_table(p), id); }
 
+std::string trust_mark()
+{
+    std::string s;
+    for (size_t i = 0; i + 1 < sizeof kTrustMark; i++)
+        s += kTrustMark[i];
+    return s;
+}
+
 Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, const uint8_t* sig)
 {
     const Key* k = find(p, id);

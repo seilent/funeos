@@ -342,7 +342,7 @@ int flow(const std::string& data, const Args& args)
     Clock& clock = system_clock();
     Log log(clock);
     log.open(log_path(data, clock.unix_s(), ""));
-    log.line(std::string("funeos-install ") + FUNEOS_INSTALL_VERSION + " on " + os_text());
+    log.line(tool_banner(FUNEOS_INSTALL_VERSION));
     bool install = args.words[0] == "install";
     RunEnv env;
     std::string why = run_start(data, args.release_dir, install, env);

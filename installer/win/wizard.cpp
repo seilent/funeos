@@ -206,7 +206,7 @@ DWORD WINAPI work(void*)
     Clock& clock = system_clock();
     Log log(clock);
     log.open(log_path(g->args.data, clock.unix_s(), ""));
-    log.line("funeos-install " + g->args.version + " on " + os_text());
+    log.line(tool_banner(g->args.version));
     bool install = g->mode == "install";
     WizardUi ui(want_of(g->mode), log);
     Event* end = new Event;

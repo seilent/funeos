@@ -11564,6 +11564,37 @@ installer-asan o @iout/asan/obj/test_*.o = -c @repo/installer/tests/*.cpp
 installer-asan o @iout/asan/obj/win_route.o = -c @repo/installer/win/route.cpp
 installer-asan o @iout/asan/obj/win_drivers.o = -c @repo/installer/win/drivers.cpp
 installer-asan l @iout/asan/installer-test g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g @iout/asan/obj/fake_fakeunit.o @iout/asan/obj/fake_fakeshell.o @iout/asan/obj/test_*.o @iout/asan/obj/win_route.o @iout/asan/obj/win_drivers.o @iout/asan/obj/mbt_*.o @iout/asan/obj/core_clock.o @iout/asan/obj/core_os.o @iout/asan/obj/core_log.o @iout/asan/obj/core_fastboot.o @iout/asan/obj/core_adb.o @iout/asan/obj/core_adbkey.o @iout/asan/obj/core_release.o @iout/asan/obj/core_record.o @iout/asan/obj/core_stock.o @iout/asan/obj/core_slots.o @iout/asan/obj/core_journal.o @iout/asan/obj/core_lock.o @iout/asan/obj/core_awake.o @iout/asan/obj/core_unit.o @iout/asan/obj/core_gpt.o @iout/asan/obj/core_gates.o @iout/asan/obj/core_ops.o @iout/asan/obj/core_evidence.o @iout/asan/obj/core_backup.o @iout/asan/obj/core_flow.o @iout/asan/obj/core_restore.o @iout/asan/obj/core_report.o @iout/asan/obj/sig.o -Wl,--gc-sections
+installer-reltest f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections -ffile-prefix-map=@repo=. -I@iout/reltest/gen -DFUNEOS_SEQ=0 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h"
+installer-reltest o @iout/reltest/obj/mbt_*.o gcc -O2 -w -ffunction-sections -fdata-sections -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h" -I@cache/src/mbedtls-3.6.7/library -c @cache/src/mbedtls-3.6.7/library/*.c
+installer-reltest o @iout/reltest/obj/core_clock.o = -c @repo/installer/core/clock.cpp
+installer-reltest o @iout/reltest/obj/core_os.o = -c @repo/installer/core/os.cpp
+installer-reltest o @iout/reltest/obj/core_log.o = -c @repo/installer/core/log.cpp
+installer-reltest o @iout/reltest/obj/core_fastboot.o = -c @repo/installer/core/fastboot.cpp
+installer-reltest o @iout/reltest/obj/core_adb.o = -c @repo/installer/core/adb.cpp
+installer-reltest o @iout/reltest/obj/core_adbkey.o = -c @repo/installer/core/adbkey.cpp
+installer-reltest o @iout/reltest/obj/core_release.o = -c @repo/installer/core/release.cpp
+installer-reltest o @iout/reltest/obj/core_record.o = -c @repo/installer/core/record.cpp
+installer-reltest o @iout/reltest/obj/core_stock.o = -c @repo/installer/core/stock.cpp
+installer-reltest o @iout/reltest/obj/core_slots.o = -c @repo/installer/core/slots.cpp
+installer-reltest o @iout/reltest/obj/core_journal.o = -c @repo/installer/core/journal.cpp
+installer-reltest o @iout/reltest/obj/core_lock.o = -c @repo/installer/core/lock.cpp
+installer-reltest o @iout/reltest/obj/core_awake.o = -c @repo/installer/core/awake.cpp
+installer-reltest o @iout/reltest/obj/core_unit.o = -c @repo/installer/core/unit.cpp
+installer-reltest o @iout/reltest/obj/core_gpt.o = -c @repo/installer/core/gpt.cpp
+installer-reltest o @iout/reltest/obj/core_gates.o = -c @repo/installer/core/gates.cpp
+installer-reltest o @iout/reltest/obj/core_ops.o = -c @repo/installer/core/ops.cpp
+installer-reltest o @iout/reltest/obj/core_evidence.o = -c @repo/installer/core/evidence.cpp
+installer-reltest o @iout/reltest/obj/core_backup.o = -c @repo/installer/core/backup.cpp
+installer-reltest o @iout/reltest/obj/core_flow.o = -c @repo/installer/core/flow.cpp
+installer-reltest o @iout/reltest/obj/core_restore.o = -c @repo/installer/core/restore.cpp
+installer-reltest o @iout/reltest/obj/core_report.o = -c @repo/installer/core/report.cpp
+installer-reltest o @iout/reltest/obj/sig.o = -c @repo/player/sig/sig.cpp
+installer-reltest o @iout/reltest/obj/fake_fakeunit.o = -c @repo/installer/fake/fakeunit.cpp
+installer-reltest o @iout/reltest/obj/fake_fakeshell.o = -c @repo/installer/fake/fakeshell.cpp
+installer-reltest o @iout/reltest/obj/test_*.o = -c @repo/installer/tests/*.cpp
+installer-reltest o @iout/reltest/obj/win_route.o = -c @repo/installer/win/route.cpp
+installer-reltest o @iout/reltest/obj/win_drivers.o = -c @repo/installer/win/drivers.cpp
+installer-reltest l @iout/reltest/installer-test g++ @iout/reltest/obj/fake_fakeunit.o @iout/reltest/obj/fake_fakeshell.o @iout/reltest/obj/test_*.o @iout/reltest/obj/win_route.o @iout/reltest/obj/win_drivers.o @iout/reltest/obj/mbt_*.o @iout/reltest/obj/core_clock.o @iout/reltest/obj/core_os.o @iout/reltest/obj/core_log.o @iout/reltest/obj/core_fastboot.o @iout/reltest/obj/core_adb.o @iout/reltest/obj/core_adbkey.o @iout/reltest/obj/core_release.o @iout/reltest/obj/core_record.o @iout/reltest/obj/core_stock.o @iout/reltest/obj/core_slots.o @iout/reltest/obj/core_journal.o @iout/reltest/obj/core_lock.o @iout/reltest/obj/core_awake.o @iout/reltest/obj/core_unit.o @iout/reltest/obj/core_gpt.o @iout/reltest/obj/core_gates.o @iout/reltest/obj/core_ops.o @iout/reltest/obj/core_evidence.o @iout/reltest/obj/core_backup.o @iout/reltest/obj/core_flow.o @iout/reltest/obj/core_restore.o @iout/reltest/obj/core_report.o @iout/reltest/obj/sig.o -Wl,--gc-sections
 installer-linux f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections -ffile-prefix-map=@repo=. -I@iout/linux/gen -DFUNEOS_SEQ=0 -DFD_SIG_FWTEST -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h"
 installer-linux o @iout/linux/obj/mbt_*.o gcc -O2 -w -ffunction-sections -fdata-sections -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h" -I@cache/src/mbedtls-3.6.7/library -c @cache/src/mbedtls-3.6.7/library/*.c
 installer-linux o @iout/linux/obj/core_clock.o = -c @repo/installer/core/clock.cpp
@@ -11656,3 +11687,64 @@ installer-wintest o @iout/win64/obj/test_*.o = -c @repo/installer/tests/*.cpp
 installer-wintest o @iout/win64/obj/win_route.o = -c @repo/installer/win/route.cpp
 installer-wintest o @iout/win64/obj/win_drivers.o = -c @repo/installer/win/drivers.cpp
 installer-wintest l @iout/wintest/installer-test.exe x86_64-w64-mingw32-g++ -static -static-libgcc -static-libstdc++ -s @iout/win64/obj/fake_fakeunit.o @iout/win64/obj/fake_fakeshell.o @iout/win64/obj/test_*.o @iout/win64/obj/win_route.o @iout/win64/obj/win_drivers.o @iout/win64/obj/mbt_*.o @iout/win64/obj/core_clock.o @iout/win64/obj/core_os.o @iout/win64/obj/core_log.o @iout/win64/obj/core_fastboot.o @iout/win64/obj/core_adb.o @iout/win64/obj/core_adbkey.o @iout/win64/obj/core_release.o @iout/win64/obj/core_record.o @iout/win64/obj/core_stock.o @iout/win64/obj/core_slots.o @iout/win64/obj/core_journal.o @iout/win64/obj/core_lock.o @iout/win64/obj/core_awake.o @iout/win64/obj/core_unit.o @iout/win64/obj/core_gpt.o @iout/win64/obj/core_gates.o @iout/win64/obj/core_ops.o @iout/win64/obj/core_evidence.o @iout/win64/obj/core_backup.o @iout/win64/obj/core_flow.o @iout/win64/obj/core_restore.o @iout/win64/obj/core_report.o @iout/win64/obj/sig.o @iout/win64/libwdi/libwdi.a -lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll -Wl,--gc-sections
+installer-linux-release f g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections -ffile-prefix-map=@repo=. -I@iout/linux-release/gen -DFUNEOS_SEQ=0 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h"
+installer-linux-release o @iout/linux-release/obj/mbt_*.o gcc -O2 -w -ffunction-sections -fdata-sections -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h" -I@cache/src/mbedtls-3.6.7/library -c @cache/src/mbedtls-3.6.7/library/*.c
+installer-linux-release o @iout/linux-release/obj/core_clock.o = -c @repo/installer/core/clock.cpp
+installer-linux-release o @iout/linux-release/obj/core_os.o = -c @repo/installer/core/os.cpp
+installer-linux-release o @iout/linux-release/obj/core_log.o = -c @repo/installer/core/log.cpp
+installer-linux-release o @iout/linux-release/obj/core_fastboot.o = -c @repo/installer/core/fastboot.cpp
+installer-linux-release o @iout/linux-release/obj/core_adb.o = -c @repo/installer/core/adb.cpp
+installer-linux-release o @iout/linux-release/obj/core_adbkey.o = -c @repo/installer/core/adbkey.cpp
+installer-linux-release o @iout/linux-release/obj/core_release.o = -c @repo/installer/core/release.cpp
+installer-linux-release o @iout/linux-release/obj/core_record.o = -c @repo/installer/core/record.cpp
+installer-linux-release o @iout/linux-release/obj/core_stock.o = -c @repo/installer/core/stock.cpp
+installer-linux-release o @iout/linux-release/obj/core_slots.o = -c @repo/installer/core/slots.cpp
+installer-linux-release o @iout/linux-release/obj/core_journal.o = -c @repo/installer/core/journal.cpp
+installer-linux-release o @iout/linux-release/obj/core_lock.o = -c @repo/installer/core/lock.cpp
+installer-linux-release o @iout/linux-release/obj/core_awake.o = -c @repo/installer/core/awake.cpp
+installer-linux-release o @iout/linux-release/obj/core_unit.o = -c @repo/installer/core/unit.cpp
+installer-linux-release o @iout/linux-release/obj/core_gpt.o = -c @repo/installer/core/gpt.cpp
+installer-linux-release o @iout/linux-release/obj/core_gates.o = -c @repo/installer/core/gates.cpp
+installer-linux-release o @iout/linux-release/obj/core_ops.o = -c @repo/installer/core/ops.cpp
+installer-linux-release o @iout/linux-release/obj/core_evidence.o = -c @repo/installer/core/evidence.cpp
+installer-linux-release o @iout/linux-release/obj/core_backup.o = -c @repo/installer/core/backup.cpp
+installer-linux-release o @iout/linux-release/obj/core_flow.o = -c @repo/installer/core/flow.cpp
+installer-linux-release o @iout/linux-release/obj/core_restore.o = -c @repo/installer/core/restore.cpp
+installer-linux-release o @iout/linux-release/obj/core_report.o = -c @repo/installer/core/report.cpp
+installer-linux-release o @iout/linux-release/obj/sig.o = -c @repo/player/sig/sig.cpp
+installer-linux-release o @iout/linux-release/obj/core_usbdev.o = -I@iout/linux-release/libusb/include/libusb-1.0 -c @repo/installer/core/usbdev.cpp
+installer-linux-release o @iout/linux-release/obj/cli_main.o = -DFUNEOS_INSTALL_VERSION="@version" -c @repo/installer/cli/main.cpp
+installer-linux-release o @iout/linux-release/obj/core_run.o = -c @repo/installer/core/run.cpp
+installer-linux-release l @iout/linux-release/funeos-install g++ -static -s @iout/linux-release/obj/cli_main.o @iout/linux-release/obj/mbt_*.o @iout/linux-release/obj/core_clock.o @iout/linux-release/obj/core_os.o @iout/linux-release/obj/core_log.o @iout/linux-release/obj/core_fastboot.o @iout/linux-release/obj/core_adb.o @iout/linux-release/obj/core_adbkey.o @iout/linux-release/obj/core_release.o @iout/linux-release/obj/core_record.o @iout/linux-release/obj/core_stock.o @iout/linux-release/obj/core_slots.o @iout/linux-release/obj/core_journal.o @iout/linux-release/obj/core_lock.o @iout/linux-release/obj/core_awake.o @iout/linux-release/obj/core_unit.o @iout/linux-release/obj/core_gpt.o @iout/linux-release/obj/core_gates.o @iout/linux-release/obj/core_ops.o @iout/linux-release/obj/core_evidence.o @iout/linux-release/obj/core_backup.o @iout/linux-release/obj/core_flow.o @iout/linux-release/obj/core_restore.o @iout/linux-release/obj/core_report.o @iout/linux-release/obj/sig.o @iout/linux-release/obj/core_usbdev.o @iout/linux-release/obj/core_run.o @iout/linux-release/libusb/lib/libusb-1.0.a -pthread -Wl,--gc-sections
+installer-win64-release f x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections -ffile-prefix-map=@repo=. -I@iout/win64-release/gen -DFUNEOS_SEQ=0 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h" -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -I@iout/win64-release/libwdi/include
+installer-win64-release o @iout/win64-release/obj/mbt_*.o x86_64-w64-mingw32-gcc -O2 -w -ffunction-sections -fdata-sections -I@cache/src/mbedtls-3.6.7/include -iquote @repo/installer/core -DMBEDTLS_CONFIG_FILE="installer_mbedtls.h" -I@cache/src/mbedtls-3.6.7/library -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -I@iout/win64-release/libwdi/include -c @cache/src/mbedtls-3.6.7/library/*.c
+installer-win64-release o @iout/win64-release/obj/core_clock.o = -c @repo/installer/core/clock.cpp
+installer-win64-release o @iout/win64-release/obj/core_os.o = -c @repo/installer/core/os.cpp
+installer-win64-release o @iout/win64-release/obj/core_log.o = -c @repo/installer/core/log.cpp
+installer-win64-release o @iout/win64-release/obj/core_fastboot.o = -c @repo/installer/core/fastboot.cpp
+installer-win64-release o @iout/win64-release/obj/core_adb.o = -c @repo/installer/core/adb.cpp
+installer-win64-release o @iout/win64-release/obj/core_adbkey.o = -c @repo/installer/core/adbkey.cpp
+installer-win64-release o @iout/win64-release/obj/core_release.o = -c @repo/installer/core/release.cpp
+installer-win64-release o @iout/win64-release/obj/core_record.o = -c @repo/installer/core/record.cpp
+installer-win64-release o @iout/win64-release/obj/core_stock.o = -c @repo/installer/core/stock.cpp
+installer-win64-release o @iout/win64-release/obj/core_slots.o = -c @repo/installer/core/slots.cpp
+installer-win64-release o @iout/win64-release/obj/core_journal.o = -c @repo/installer/core/journal.cpp
+installer-win64-release o @iout/win64-release/obj/core_lock.o = -c @repo/installer/core/lock.cpp
+installer-win64-release o @iout/win64-release/obj/core_awake.o = -c @repo/installer/core/awake.cpp
+installer-win64-release o @iout/win64-release/obj/core_unit.o = -c @repo/installer/core/unit.cpp
+installer-win64-release o @iout/win64-release/obj/core_gpt.o = -c @repo/installer/core/gpt.cpp
+installer-win64-release o @iout/win64-release/obj/core_gates.o = -c @repo/installer/core/gates.cpp
+installer-win64-release o @iout/win64-release/obj/core_ops.o = -c @repo/installer/core/ops.cpp
+installer-win64-release o @iout/win64-release/obj/core_evidence.o = -c @repo/installer/core/evidence.cpp
+installer-win64-release o @iout/win64-release/obj/core_backup.o = -c @repo/installer/core/backup.cpp
+installer-win64-release o @iout/win64-release/obj/core_flow.o = -c @repo/installer/core/flow.cpp
+installer-win64-release o @iout/win64-release/obj/core_restore.o = -c @repo/installer/core/restore.cpp
+installer-win64-release o @iout/win64-release/obj/core_report.o = -c @repo/installer/core/report.cpp
+installer-win64-release o @iout/win64-release/obj/sig.o = -c @repo/player/sig/sig.cpp
+installer-win64-release o @iout/win64-release/obj/core_usbdev.o = -I@iout/win64-release/libusb/include/libusb-1.0 -c @repo/installer/core/usbdev.cpp
+installer-win64-release o @iout/win64-release/obj/cli_main.o = -DFUNEOS_INSTALL_VERSION="@version" -c @repo/installer/cli/main.cpp
+installer-win64-release o @iout/win64-release/obj/core_run.o = -c @repo/installer/core/run.cpp
+installer-win64-release o @iout/win64-release/obj/win_route.o = -c @repo/installer/win/route.cpp
+installer-win64-release o @iout/win64-release/obj/win_drivers.o = -c @repo/installer/win/drivers.cpp
+installer-win64-release o @iout/win64-release/obj/win_wizard.o = -c @repo/installer/win/wizard.cpp
+installer-win64-release l @iout/win64-release/funeos-install.exe x86_64-w64-mingw32-g++ -static -static-libgcc -static-libstdc++ -municode -mwindows -s @iout/win64-release/obj/cli_main.o @iout/win64-release/obj/win_route.o @iout/win64-release/obj/win_drivers.o @iout/win64-release/obj/win_wizard.o @iout/win64-release/obj/pages.o @iout/win64-release/obj/mbt_*.o @iout/win64-release/obj/core_clock.o @iout/win64-release/obj/core_os.o @iout/win64-release/obj/core_log.o @iout/win64-release/obj/core_fastboot.o @iout/win64-release/obj/core_adb.o @iout/win64-release/obj/core_adbkey.o @iout/win64-release/obj/core_release.o @iout/win64-release/obj/core_record.o @iout/win64-release/obj/core_stock.o @iout/win64-release/obj/core_slots.o @iout/win64-release/obj/core_journal.o @iout/win64-release/obj/core_lock.o @iout/win64-release/obj/core_awake.o @iout/win64-release/obj/core_unit.o @iout/win64-release/obj/core_gpt.o @iout/win64-release/obj/core_gates.o @iout/win64-release/obj/core_ops.o @iout/win64-release/obj/core_evidence.o @iout/win64-release/obj/core_backup.o @iout/win64-release/obj/core_flow.o @iout/win64-release/obj/core_restore.o @iout/win64-release/obj/core_report.o @iout/win64-release/obj/sig.o @iout/win64-release/obj/core_usbdev.o @iout/win64-release/obj/core_run.o @iout/win64-release/libusb/lib/libusb-1.0.a @iout/win64-release/libwdi/libwdi.a -lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll -Wl,--gc-sections

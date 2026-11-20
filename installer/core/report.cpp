@@ -6,6 +6,7 @@
 #include "clock.h"
 #include "ops.h"
 #include "os.h"
+#include "release.h"
 #include "unit.h"
 
 #ifdef _WIN32
@@ -60,6 +61,11 @@ std::string os_text()
         name += std::string(", kernel ") + u.release + " " + u.machine;
     return name;
 #endif
+}
+
+std::string tool_banner(const std::string& version)
+{
+    return "funeos-install " + version + " " + trust_class() + " on " + os_text();
 }
 
 std::string report_text(const ReportIn& in)

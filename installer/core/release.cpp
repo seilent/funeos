@@ -110,6 +110,13 @@ bool release_build()
 #endif
 }
 
+std::string trust_class()
+{
+    const std::string key = "\nfuneos-trust ", mark = sig::trust_mark();
+    size_t at = mark.find(key) + key.size();
+    return mark.substr(at, mark.find('\n', at) - at);
+}
+
 ReleasePolicy release_policy()
 {
     ReleasePolicy p;

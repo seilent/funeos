@@ -31,6 +31,7 @@ Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, cons
 void key_id(const uint8_t* point, uint8_t* id);
 uint32_t running_seq();
 bool test_image();
+std::string trust_mark();
 
 class Sha256 {
 public:

@@ -33,7 +33,8 @@ usage: installer/build.sh TARGET...
   deps     fetch libusb, libwdi and Mbed TLS into \$FUNEOS_CACHE (default ~/.cache/funeos), build the Alpine image
   linux    static x86_64 funeos-install in the Alpine container (podman)
   win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers), then wintest
-  test     host unit tests on the fake unit
+  linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>
+  test     host unit tests on the fake unit, then the trust suite built as a release build (out/reltest)
   asan     the same under ASan and UBSan
   wintest  the host unit tests for Windows, out/wintest/installer-test.exe (built, not run)
   release  the release archives, versioned only by FUNEOS_INSTALL_VERSION or .funeos-release
@@ -204,12 +205,16 @@ imports_check() {
 core=(clock os log fastboot adb adbkey release record stock slots journal lock awake unit gpt gates ops evidence backup
     flow restore report)
 
+trust=(-DFD_SIG_FWTEST)
+suites=()
+kind=
+
 objects() {
     local dir=$1 cxx=$2 cc=$3 usb=$4
     shift 4
     local mflags=(-I"$mbt_dir/include" -iquote "$here/core" "-DMBEDTLS_CONFIG_FILE=\"installer_mbedtls.h\"")
     local flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
-        -ffile-prefix-map="$repo"=. -I"$dir/gen" -DFUNEOS_SEQ=0 -DFD_SIG_FWTEST "${mflags[@]}" "$@")
+        -ffile-prefix-map="$repo"=. -I"$dir/gen" -DFUNEOS_SEQ=0 "${trust[@]}" "${mflags[@]}" "$@")
     local c s o
     if ((lsmode == 0)); then
         ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1)"
@@ -287,14 +292,14 @@ linux_in() {
 }
 
 linux_build() {
-    local dir=$out/linux cj=$((jobs < 6 ? jobs : 6))
+    local dir=$out/linux$kind cj=$((jobs < 6 ? jobs : 6))
     sources
     container
     gen "$dir"
     mkdir -p "$dir/tmp"
     "${pm[@]}" run --rm --network none --memory=14g --cpus=6 -v "$repo:/src:ro" -v "$cache:/cache:ro" -v "$dir:/out" \
         -e FUNEOS_CACHE=/cache -e TMPDIR=/out/tmp -e OMP_NUM_THREADS="$cj" -e FUNEOS_INSTALLER_INNER=1 \
-        -e FUNEOS_INSTALL_VERSION="$tool_ver" "$image" \
+        -e FUNEOS_INSTALL_VERSION="$tool_ver" -e FUNEOS_INSTALLER_KIND="$kind" "$image" \
         bash /src/installer/build.sh linux-in
     rm -rf "${dir:?}/tmp"
     local bin=$dir/funeos-install size needed
@@ -303,16 +308,25 @@ linux_build() {
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
     ((size < 2 * 1024 * 1024)) || { echo "installer: $bin is $size bytes, want under 2 MiB" >&2; return 1; }
+    trust_check "$bin"
+}
+
+trust_check() {
+    local want=fwtest got
+    [[ $kind != -release ]] || want=release
+    got=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$1") || return 1
+    [[ $got == "$want" ]] || { echo "installer: $1 is a $got build, want $want" >&2; return 1; }
+    echo "installer: $1 funeos-trust $want"
 }
 
 win_flags() {
-    winflags=(-D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -I"$out/win64/libwdi/include")
+    winflags=(-D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -I"$1/libwdi/include")
 }
 
 gen_all() {
     local d
     sources
-    for d in host asan linux win64; do
+    for d in host asan reltest linux win64 linux-release win64-release; do
         gen "$out/$d"
     done
 }
@@ -320,14 +334,14 @@ gen_all() {
 win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
-    local dir=$out/win64 winflags winsrc=(route drivers wizard)
+    local dir=$out/win64$kind winflags winsrc=(route drivers wizard)
     if ((lsmode == 0)); then
         sources
         gen "$dir"
         libusb "$dir" "$mingw" "$mingw-gcc"
         libwdi "$dir"
     fi
-    win_flags
+    win_flags "$dir"
     objects "$dir" "$mingw-g++" "$mingw-gcc" usb "${winflags[@]}"
     if ((lsmode == 0)); then
         (cd "$here/win" && "$mingw-windres" -O coff -o "$dir/obj/pages.o.$$" pages.rc)
@@ -341,6 +355,7 @@ win64_build() {
     echo "installer: win64 $bin $(stat -c %s "$bin") bytes, $(file -b "$bin")"
     echo "installer: win64 imports $("$mingw-objdump" -p "$bin" | sed -n 's/^\tDLL Name: //p' | tr '\n' ' ')"
     imports_check "$bin" comctl32 ntdll
+    trust_check "$bin"
 }
 
 wintest_build() {
@@ -350,7 +365,7 @@ wintest_build() {
         gen "$dir"
         libwdi "$dir"
     fi
-    win_flags
+    win_flags "$dir"
     objects "$dir" "$mingw-g++" "$mingw-gcc" host "${winflags[@]}"
     ((lsmode)) || mkdir -p "$to"
     linkto "$to/installer-test.exe" "$mingw-g++" -static -static-libgcc -static-libstdc++ -s "${tobjs[@]}" "${objs[@]}" \
@@ -400,7 +415,7 @@ run_tests() {
     local scratch=$tmp/$name log=$dir/test.log
     mkdir -p "$scratch"
     env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-        "$dir/installer-test" "$repo" "$here/tests/fixtures" "$scratch" > "$log" 2>&1 || rc=$?
+        "$dir/installer-test" "$repo" "$here/tests/fixtures" "$scratch" "${suites[@]}" > "$log" 2>&1 || rc=$?
     sed "s/^/$name: /;s/^$name: FAIL /FAIL $name /" "$log"
     line=$(grep -E '^installer-test: [0-9]+ checks, [0-9]+ failed$' "$log" | tail -n 1 || true)
     if [[ -z $line ]]; then
@@ -419,12 +434,28 @@ run_tests() {
     rm -rf "${scratch:?}"
 }
 
+release_tests() {
+    local trust=() suites=(trust)
+    run_tests reltest
+}
+
+release_linux() {
+    local trust=() kind=-release
+    linux_build
+}
+
+release_win64() {
+    local trust=() kind=-release
+    win64_build
+}
+
 if [[ ${1:-} == linux-in ]]; then
     inner=1
     [[ ${FUNEOS_INSTALLER_INNER:-} == 1 ]] || { echo "installer: linux-in runs inside the build container" >&2; exit 2; }
     cache=${FUNEOS_CACHE:?}
     mbt_dir=$cache/src/mbedtls-$mbt_ver
     usb_dir=$cache/src/libusb-$usb_ver
+    [[ ${FUNEOS_INSTALLER_KIND:-} != -release ]] || trust=()
     . "$repo/player/objects.sh"
     linux_in
     exit 0
@@ -434,11 +465,11 @@ lists_all() {
     local t
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
-    for t in host asan linux win64 wintest; do
+    for t in host asan reltest linux win64 wintest linux-release win64-release; do
         env FUNEOS_LISTS_TARGET="$t" "$BASH" "$here/build.sh" lists-one > "$lsdir/$t" 2> "$lsdir/$t.err" ||
             { cat "$lsdir/$t.err" >&2; echo "installer: lists for $t failed" >&2; exit 1; }
     done
-    (cd "$lsdir" && cat host asan linux win64 wintest) | lsnorm "$out" @iout "$cache" @cache "$repo" @repo > "$lsdir/all"
+    (cd "$lsdir" && cat host asan reltest linux win64 wintest linux-release win64-release) | lsnorm "$out" @iout "$cache" @cache "$repo" @repo > "$lsdir/all"
     lsfold "$lsdir/all"
 }
 
@@ -450,10 +481,13 @@ if ((lsmode)); then
     case ${FUNEOS_LISTS_TARGET:-} in
         host) tests_build "$out/host" ;;
         asan) tests_build "$out/asan" -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
+        reltest) trust=() && tests_build "$out/reltest" ;;
         linux) linux_in "$out/linux" ;;
         win64) win64_build ;;
         wintest) wintest_build ;;
-        *) echo "installer: FUNEOS_LISTS_TARGET ${FUNEOS_LISTS_TARGET:-}, want host, asan, linux, win64 or wintest" >&2; exit 2 ;;
+        linux-release) trust=() && kind=-release && linux_in "$out/linux-release" ;;
+        win64-release) trust=() && kind=-release && win64_build ;;
+        *) echo "installer: FUNEOS_LISTS_TARGET ${FUNEOS_LISTS_TARGET:-}, want host, asan, reltest, linux, win64, wintest, linux-release or win64-release" >&2; exit 2 ;;
     esac
     exit 0
 fi
@@ -481,9 +515,12 @@ for t in "$@"; do
         test)
             step version "$here/tests/version.sh"
             run_tests host
+            release_tests
             ;;
         asan) run_tests asan -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
         wintest) step wintest wintest_build ;;
+        linux-release) step linux-release release_linux ;;
+        win64-release) step win64-release release_win64 ;;
         gen) step gen gen_all ;;
         release) echo "installer: release is not built yet (Step 7)"; failed=$((failed + 1)) ;;
         *) usage; failed=$((failed + 1)) ;;

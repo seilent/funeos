@@ -16,6 +16,7 @@ struct ReportIn {
 };
 
 std::string os_text();
+std::string tool_banner(const std::string& version);
 std::string report_text(const ReportIn& in);
 std::string write_report(const ReportIn& in, std::string& why);
 std::string newest_unit(const std::string& data, std::vector<std::string>* damaged = nullptr);

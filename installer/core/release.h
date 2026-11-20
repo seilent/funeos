@@ -47,6 +47,7 @@ struct Release {
 
 std::string upt_parse(const uint8_t* raw, uint64_t file_size, UptHeader& out);
 bool release_build();
+std::string trust_class();
 ReleasePolicy release_policy();
 std::string release_check(const std::string& dir, const ReleasePolicy& p, Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);

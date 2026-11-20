@@ -8039,13 +8039,16 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                     };
                     key(3000, Ev::KnobCcw);
                     key(3150, Ev::KnobSelect);
-                    model(3200, with({"bonding"}));
+                    if (!has(fl, "notsaved"))
+                        model(3200, with({"bonding"}));
                     end = 3200 + ms;
                     if (has(fl, "bond") || has(fl, "nobond")) {
                         BtEvent e;
                         e.type = has(fl, "bond") ? BtEvent::Paired : BtEvent::PairFailed;
                         e.path = cf.path;
                         e.headset = has(fl, "sink");
+                        if (has(fl, "notsaved"))
+                            e.value = "not saved";
                         std::vector<std::string> after = {"two", "last", "picked"};
                         if (has(fl, "nobond"))
                             after = with({"unbonded"});
@@ -8053,7 +8056,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                             after = with({"sink"});
                         else if (has(fl, "story"))
                             after.insert(after.end(), {"story", "connecting"});
-                        model(3700, after);
+                        if (!has(fl, "notsaved"))
+                            model(3700, after);
                         acts.push_back({3710, [&app, e](int t) { app.bt_event(e, t); }});
                         end = 3710 + ms;
                     }
@@ -8090,6 +8094,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 BtEvent e;
                 e.type = has(fl, "bond") ? BtEvent::Paired : BtEvent::PairFailed;
                 e.path = bt_path("CE:CC:CC:00:00:01");
+                if (has(fl, "rejected"))
+                    e.value = "refused";
+                else if (has(fl, "noanswer"))
+                    e.value = "did not answer";
                 std::vector<std::string> next = has(fl, "bond")
                                                     ? std::vector<std::string>{"headphones", "idle", "found", "bonded"}
                                                     : std::vector<std::string>{"headphones", "open", "found", "failed"};

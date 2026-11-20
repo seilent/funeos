@@ -37361,7 +37361,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
         !in_stack(PageId::CompanionPair)) {
         bool paired = e.type == BtEvent::Paired;
         if (!off_)
-            toast_.show(now, pair_name(), paired ? "paired" : e.value == "pin needed" ? "pin needed" : "pair failed");
+            toast_.show(now, pair_name(), paired ? "paired" : e.value.empty() ? "pair failed" : e.value);
         if (paired || pair_watch_ == e.path)
             pair_watch_ = paired ? e.path : "";
         if (paired && e.headset)
@@ -37459,6 +37459,10 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         if (e.token == 0 && e.value == "cancelled") {
             pair_yes_ = false;
             pair_cancel_ = true;
+            const BtDevice* d = bt_device(bt_, e.path);
+            std::string name = printable(d ? (d->alias.empty() ? d->address : d->alias) : std::string());
+            if (!off_)
+                toast_.show(now, name.empty() ? bt_address(e.path) : name, "did not confirm");
         }
         if (e.token == 0 || e.token != pair_token_)
             return;
@@ -37470,7 +37474,8 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         else if (pair_code_open())
             close_overlay(now);
         if ((e.value == "cancelled" || waiting) && !off_)
-            toast_.show(now, pair_name_.empty() ? bt_address(e.path) : pair_name_, "pair failed");
+            toast_.show(now, pair_name_.empty() ? bt_address(e.path) : pair_name_,
+                        e.value == "cancelled" && pair_kind_ != BtAsk::Pin ? "did not confirm" : "pair failed");
         return;
     }
     pair_cancel_ = false;

@@ -2378,6 +2378,12 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             e.path = path;
             if (m_.pin_needed.count(path))
                 e.value = "pin needed";
+            else if (r.error == "org.bluez.Error.AuthenticationRejected" ||
+                     r.error == "org.bluez.Error.AuthenticationCanceled")
+                e.value = "refused";
+            else if (r.error == "org.bluez.Error.AuthenticationTimeout" ||
+                     r.error == "org.bluez.Error.ConnectionAttemptFailed")
+                e.value = "did not answer";
             ev_.push_back(e);
             dirty_ = true;
         }
@@ -3582,7 +3588,7 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             }
             BtEvent e;
             e.type = BtEvent::ConfirmEnd;
-            e.path = held_dev_;
+            e.path = held_ ? held_dev_ : approved_;
             e.token = held_;
             e.value = "cancelled";
             e.ask = held_ask_;

@@ -64,12 +64,12 @@ run() {
     fi
 }
 
-hooks_case() {
-    grep -qF 'FUNEOS_WEB_HOOKS 1' "$tree/build/lib/image.sh" && return 0
-    if grep -qF 'FUNEOS_WEB_HOOKS 1' "$here/build/lib/image.sh"; then
-        echo "SKIP $side $1: no FUNEOS_WEB_HOOKS check in $tree/build/lib/image.sh"
+check_case() {
+    grep -qF -- "$2" "$tree/build/lib/image.sh" && return 0
+    if grep -qF -- "$2" "$here/build/lib/image.sh"; then
+        echo "SKIP $side $1: no $2 check in $tree/build/lib/image.sh"
     else
-        echo "FAIL $side $1: no FUNEOS_WEB_HOOKS check in $tree/build/lib/image.sh or $here/build/lib/image.sh"
+        echo "FAIL $side $1: no $2 check in $tree/build/lib/image.sh or $here/build/lib/image.sh"
         fail=$((fail + 1))
     fi
     return 1
@@ -223,7 +223,7 @@ light() {
             "$point" "$k/testkey/$b/mips/funeos"
     done
     run "$b release with a test key" "fw-$b: release version (seq 3) with a test key in funeos or funeos-fwsig" "${args[@]}"
-    if hooks_case "$b player with the web dev hooks"; then
+    if check_case "$b player with the web dev hooks" 'FUNEOS_WEB_HOOKS 1'; then
         fake hooks "$b" 0 4096
         printf '\0FUNEOS_WEB_HOOKS 1\0' >> "$k/hooks/$b/mips/funeos"
         run "$b player with the web dev hooks" "fw-$b: $k/hooks/$b/mips/funeos carries the web dev hooks" "${args[@]}"
@@ -681,21 +681,24 @@ builtcases() {
         "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
 
-    c=$k/$b-tarrows
-    place "$b" "$c" || missing "$c not placed"
     po=${FUNEOS_PLAYER_OUT:-$tree/player/out}/$b
-    mkdir -p "$c/po/$b" || missing "$c/po not made"
-    for f in "$po"/*; do
-        [[ ${f##*/} == datatable ]] || ln -s "$f" "$c/po/$b/" || missing "$c/po not made"
+    for m in 'path secret scrob/auth*' 'path secret web/'; do
+        check_case "$b datatable without the tar row $m" "'$m'" || continue
+        c=$k/$b-tarrows
+        place "$b" "$c" || missing "$c not placed"
+        mkdir -p "$c/po/$b" || missing "$c/po not made"
+        for f in "$po"/*; do
+            [[ ${f##*/} == datatable ]] || ln -s "$f" "$c/po/$b/" || missing "$c/po not made"
+        done
+        grep -vxF "$m" "$po/datatable" > "$c/po/$b/datatable" && ! cmp -s "$po/datatable" "$c/po/$b/datatable" &&
+            sudo -n cp -a "$d/stage" "$c/stage" && sudo -n cp "$c/po/$b/datatable" "$c/stage/etc/funeos/datatable" &&
+            cp "$c/po/$b/datatable" "$nd/gen/etc/funeos/datatable" &&
+            squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" ||
+            missing "$c image not made"
+        run "$b datatable without the tar row $m" "fw-$b: etc/funeos/datatable has no tar row $m, so funeos-cardfw tars it" \
+            FUNEOS_PLAYER_OUT="$c/po" "${nargs[@]}" verify
+        sudo -n rm -rf "${c:?}"
     done
-    grep -vxF 'path secret scrob/auth*' "$po/datatable" > "$c/po/$b/datatable" && ! cmp -s "$po/datatable" "$c/po/$b/datatable" &&
-        sudo -n cp -a "$d/stage" "$c/stage" && sudo -n cp "$c/po/$b/datatable" "$c/stage/etc/funeos/datatable" &&
-        cp "$c/po/$b/datatable" "$nd/gen/etc/funeos/datatable" &&
-        squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
-    run "$b datatable without the scrobble login tar row" \
-        "fw-$b: etc/funeos/datatable has no tar row path secret scrob/auth*, so funeos-cardfw tars it" \
-        FUNEOS_PLAYER_OUT="$c/po" "${nargs[@]}" verify
-    sudo -n rm -rf "${c:?}"
 
     c=$k/$b-tags
     place "$b" "$c" || missing "$c not placed"
@@ -732,7 +735,7 @@ builtcases() {
     run "$b init script without exit 0" "fw-$b: etc/init.d/S99_fwneg does not end in exit 0" "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
 
-    if hooks_case "$b web dev hooks image cases"; then
+    if check_case "$b web dev hooks image cases" 'FUNEOS_WEB_HOOKS 1'; then
         c=$k/$b-hooks
         place "$b" "$c" || missing "$c not placed"
         cp "$d/gen/usr/bin/funeos" "$c/funeos" && printf '\0FUNEOS_WEB_HOOKS 1\0' >> "$c/funeos" &&

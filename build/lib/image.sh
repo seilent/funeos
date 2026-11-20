@@ -1039,8 +1039,8 @@ tar_rows() {
     "$@" grep -qF -- 'path) [ "$x" = secret ] && set -- "$@" --exclude "funeos/${p%/}" ;;' "$r/usr/libexec/funeos-cardfw" \
         2> /dev/null && "$@" grep -qF -- 'never) set -- "$@" --exclude "$x" ;;' "$r/usr/libexec/funeos-cardfw" ||
         die "usr/libexec/funeos-cardfw is missing or takes its tar excludes from elsewhere than etc/funeos/datatable"
-    for p in 'path secret wifi*' 'path secret bt/companion.token*' 'path secret scrob/auth*' 'path secret svc/*.store*' \
-        'path secret svc/*.format*' 'path secret svc/*.floor' 'path secret svc/apps/' 'never *.tmp'; do
+    for p in 'path secret wifi*' 'path secret bt/companion.token*' 'path secret scrob/auth*' 'path secret web/' \
+        'path secret svc/*.store*' 'path secret svc/*.format*' 'path secret svc/*.floor' 'path secret svc/apps/' 'never *.tmp'; do
         "$@" grep -qxF -- "$p" "$r/etc/funeos/datatable" 2> /dev/null ||
             die "etc/funeos/datatable has no tar row $p, so funeos-cardfw tars it"
     done

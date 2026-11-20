@@ -96,19 +96,26 @@ ls "$r"/etc/init.d/S[0-9]* > /dev/null'
 }
 
 stockset() {
-    local s=$t/stock
+    local s=$t/stock o=$t/copy/build/negs/rootfs m
     rm -rf "${s:?}" "${t:?}/img" "${t:?}/out" "${t:?}/copy"
-    mkdir -p "$s/etc/init.d" "$s/sbin" "$s/usr/bin" "$t/out" "$t/copy/build/lib" "$t/copy/build/negs"
+    mkdir -p "$s/etc/init.d" "$s/sbin" "$s/usr/bin" "$s/module_driver" "$t/out" "$t/copy/build/lib" "$o/etc/funeos"
     cp "$repo/build/lib/rootset.py" "$repo/build/lib/svc.txt" "$t/copy/build/lib/"
-    printf 'rootset_roots usr/bin/stocktool usr/bin/amixer\nrootset_replaced usr/bin/amixer\n' > "$t/copy/build/negs/image.conf"
+    printf 'rootset_roots usr/bin/stocktool usr/bin/amixer\nrootset_replaced usr/bin/amixer\nrootset_dirs module_driver\noverlay negs build/negs/rootfs\n' > \
+        "$t/copy/build/negs/image.conf"
     echo 'stock tool' > "$s/usr/bin/stocktool"
     echo 'stock amixer, runs /usr/bin/gonetool' > "$s/usr/bin/amixer"
     echo gone > "$s/usr/bin/gonetool"
+    for m in kept gone; do
+        echo "insmod $m.ko" > "$s/module_driver/$m.sh"
+        echo "$m module" > "$s/module_driver/$m.ko"
+    done
+    echo 'boot kept.sh' > "$o/etc/funeos/modules.order"
     cp -a "$s" "$t/img"
-    rm "$t/img/usr/bin/gonetool"
+    rm "$t/img/usr/bin/gonetool" "$t/img/module_driver/gone.sh" "$t/img/module_driver/gone.ko"
     echo 'our amixer, names /usr/bin/gonetool' > "$t/img/usr/bin/amixer"
-    echo './usr/bin/gonetool f' > "$t/deleted"
-    echo './usr/bin/amixer f 775 build' > "$t/manifest"
+    mkdir -p "$t/img/etc/funeos" && cp "$o/etc/funeos/modules.order" "$t/img/etc/funeos/"
+    printf './usr/bin/gonetool f\n./module_driver/gone.ko f\n./module_driver/gone.sh f\n' > "$t/deleted"
+    printf './usr/bin/amixer f 775 build\n./etc/funeos/modules.order f 664 negs\n' > "$t/manifest"
 }
 
 stockcheck() {
@@ -332,6 +339,11 @@ ok "an overlay that names a deleted path, its stock text not read"
 stockset
 echo 'stock tool, runs /usr/bin/gonetool' | tee "$t/stock/usr/bin/stocktool" > "$t/img/usr/bin/stocktool"
 run "a stock file left in the image that names a deleted path" "usr/bin/gonetool: deleted but named by usr/bin/stocktool"
+stockset
+ok "a module and its script deleted from a runtime dir, no table row names them"
+stockset
+echo 'late gone.sh' | tee -a "$t/copy/build/negs/rootfs/etc/funeos/modules.order" "$t/img/etc/funeos/modules.order" > /dev/null
+run "a module table row that names a deleted script" "module_driver/gone.sh: deleted but named by overlay etc/funeos/modules.order"
 stock=
 devroot() {
     d=$t/dev

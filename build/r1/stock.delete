@@ -12,6 +12,12 @@ lib/libnsl-2.22.so
 lib/libnsl.so.1
 lib/libutil-2.22.so
 lib/libutil.so.1
+module_driver/sa_config.sh
+module_driver/sa_config_module.ko
+module_driver/sa_hgl_dma.ko
+module_driver/sa_hgl_dma.sh
+module_driver/soc_gpio.ko
+module_driver/soc_gpio.sh
 usr/bin/alsamixer
 usr/bin/aplay
 usr/bin/arecord

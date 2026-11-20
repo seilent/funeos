@@ -6,7 +6,6 @@ boot i2c_gpio_add.sh
 boot axp2101.sh
 boot cw2015.sh
 boot keyboard_gpio_add.sh
-boot soc_gpio.sh
 boot soc_pwm.sh
 boot pwm_backlight.sh
 boot soc_fb.sh
@@ -24,5 +23,3 @@ late codec_cs43131.sh audio
 late x1600_hiby_r1_sound_card.sh audio
 late cywdhd.sh radio
 late leds_pwm_add.sh
-late sa_config.sh
-late sa_hgl_dma.sh

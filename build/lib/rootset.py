@@ -753,7 +753,9 @@ for r in ROOTS[variant]:
 for d in DIRS[variant]:
     for base, dirs, files in os.walk(full(d)):
         for n in files:
-            todo.append(os.path.relpath(os.path.join(base, n), rootfs))
+            p = os.path.relpath(os.path.join(base, n), rootfs)
+            if p not in deleted:
+                todo.append(p)
 while todo:
     p = todo.pop()
     if p in required:
@@ -855,6 +857,8 @@ for p, src in sorted(sources.items()):
             body = f.read()
         if body.startswith(b"#!"):
             texts["overlay " + p] = re.findall(rb"[\x20-\x7e]{4,}", body)
+        elif p == "etc/funeos/modules.order":
+            texts["overlay " + p] = [c[1] for c in (line.split() for line in body.splitlines()) if len(c) > 1]
 
 
 def names(run, b):

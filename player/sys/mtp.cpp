@@ -459,7 +459,12 @@ void Mtp::poll(int64_t now)
         close_fd();
     }
     if (!ready_ && !stopping_ && now - start_at_ >= kReadyMs) {
-        fprintf(stderr, "funeos: mtp umtprd not ready in %d ms\n", kReadyMs);
+        std::string base = p_.proc + "/" + std::to_string(pid_), st = read_small(base + "/stat");
+        std::string w = trim(read_small(base + "/wchan"));
+        size_t r = st.rfind(')');
+        std::string c = r != std::string::npos && r + 2 < st.size() ? st.substr(r + 2, 1) : "?";
+        why_ = "not ready in " + std::to_string(kReadyMs) + " ms, state " + c + " wchan " + (w.empty() ? "?" : w);
+        fprintf(stderr, "funeos: mtp umtprd %s\n", why_.c_str());
         failed_ = true;
         stop(now, 0);
     }
@@ -484,6 +489,8 @@ void Mtp::poll(int64_t now)
         log_info("funeos: mtp umtprd exited %d%s\n", code, stopping_ && !failed_ ? "" : ", unexpected");
         exit_.expected = stopping_ && !failed_;
         exit_.ready = ready_;
+        exit_.why = !why_.empty() ? why_ : (ready_ ? "exited " : "exited before ready ") + std::to_string(code);
+        why_.clear();
         exited_ = true;
         if (exit_.ready)
             ends_.push_back({touched_eq_ || !exit_.expected, touched_art_ || !exit_.expected, !exit_.expected});

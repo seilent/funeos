@@ -87,6 +87,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.ffs = root + "/dev/usb-ffs/adb";
     p.proc = root + "/proc";
     p.script = *board::kAdbScript ? root + board::kAdbScript : "";
+    p.fail = run_dir + "/funeos.fail";
     return p;
 }
 
@@ -364,7 +365,6 @@ void Usb::poll()
         stuck_logged_ = false;
         unlink(p_.session.c_str());
         plugged_ = mtp_blocked_ = mtp_noted_ = storage_failed_ = false;
-        mtp_tries_ = 0;
         answer_owed_ = false;
         log_info("funeos: usb disconnected, plug session ends\n");
         if (sd_.state() == SdState::Exported)
@@ -428,13 +428,28 @@ UsbMode Usb::target() const
 
 std::string Usb::serial() const { return trim(read_small(p_.gadget + "/strings/0x409/serialnumber")); }
 
-void Usb::mtp_failed()
+void Usb::mtp_failed(const std::string& why)
 {
     mtp_blocked_ = true;
     if (mtp_noted_)
         return;
     mtp_noted_ = true;
+    fail_record(p_.fail, "usb", "mtp " + why);
     ev_.push_back({UsbEvent::Note, SdNote::MtpUnavailable});
+}
+
+std::string Usb::links() const
+{
+    std::string out;
+    if (DIR* d = opendir((p_.gadget + "/configs/c.1").c_str())) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n != "." && n != ".." && n.find('.') != std::string::npos)
+                out += (out.empty() ? "" : ",") + n;
+        }
+        closedir(d);
+    }
+    return out.empty() ? "none" : out;
 }
 
 void Usb::mtp_poll()
@@ -461,7 +476,7 @@ void Usb::mtp_poll()
     if (!x.expected) {
         fprintf(stderr, "funeos: usb mtp %s, %s until the next plug or pick\n",
                 x.ready ? "server exited" : "server did not start", debug_ ? "adb alone" : "dock");
-        mtp_failed();
+        mtp_failed(x.why);
     }
 }
 
@@ -491,31 +506,22 @@ void Usb::mtp_step()
             log_info("funeos: usb mtp start hook not ready after %lld ms, starts\n", (long long)(now - mtp_ask_at_));
         }
         log_info("funeos: usb mtp start\n");
-        if (mtp_->start(now, serial(), sd_.card_dir())) {
+        if (int e = mtp_->start(now, serial(), sd_.card_dir())) {
             fprintf(stderr, "funeos: usb mtp unavailable\n");
-            mtp_failed();
+            mtp_failed(std::string("start ") + strerror(e));
         }
         return;
     }
-    if (current() == UsbMode::Mtp) {
-        if (bound())
-            mtp_tries_ = 0;
+    if (current() == UsbMode::Mtp || !mtp_->ready() || mtp_->stopping())
         return;
-    }
-    if (!mtp_->ready() || mtp_->stopping())
-        return;
-    if (mtp_tries_ >= 2) {
-        fprintf(stderr, "funeos: usb mtp did not bind twice, %s\n", debug_ ? "adb alone" : "dock");
-        mtp_->stop(now, 2000);
-        mtp_failed();
-        return;
-    }
-    mtp_tries_++;
     watch_ = 3;
-    if (bind_mtp()) {
-        fprintf(stderr, "funeos: usb mtp switch failed, falling back to %s\n", debug_ ? "adb" : "dock");
+    UsbMode was = current();
+    if (int e = bind_mtp()) {
+        std::string set = bound() && current() == was ? std::string(functions_of(was, debug_)) + " kept"
+                                                        : "udc unbound, " + links();
+        fprintf(stderr, "funeos: usb mtp switch failed, %s\n", set.c_str());
         mtp_->stop(now, 2000);
-        mtp_failed();
+        mtp_failed("switch " + std::string(strerror(e)) + ", " + set);
     }
     current_ = current();
 }
@@ -656,7 +662,6 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
         tries_ = 0;
         mtp_blocked_ = false;
         answer_owed_ = false;
-        mtp_tries_ = 0;
     }
     failed_ = false;
     row_ = board::kUsbCleared ? m : UsbMode::Dock;

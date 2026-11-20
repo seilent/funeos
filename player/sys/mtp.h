@@ -23,6 +23,7 @@ struct MtpEnd {
 
 struct MtpExit {
     bool expected = false, ready = false;
+    std::string why;
 };
 
 class CardGate {
@@ -89,6 +90,7 @@ private:
     int fd_ = -1;
     std::string buf_, sent_, card_dir_, part_sent_;
     bool ready_ = false, stopping_ = false, failed_ = false, holding_ = false;
+    std::string why_;
     bool card_mounted_ = false, card_ro_ = false;
     bool store_on_ = false, unmounted_ = false;
     bool card_ro_sent_ = false, gate_sent_ = false, ro_acked_ = false;

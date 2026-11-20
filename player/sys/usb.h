@@ -28,7 +28,7 @@ inline std::vector<UsbMode> usb_picks()
 enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry, ffs, proc, script;
+    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry, ffs, proc, script, fail;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -104,7 +104,8 @@ private:
     UsbMode fallback() const;
     void mtp_step();
     int bind_mtp();
-    void mtp_failed();
+    void mtp_failed(const std::string& why);
+    std::string links() const;
     std::string serial() const;
     void debug_step();
     void link_step();
@@ -127,7 +128,6 @@ private:
     bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false;
     bool answer_owed_ = false;
     bool names_ = false, inquiry_noted_ = false;
-    int mtp_tries_ = 0;
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;
     int64_t stuck_ms_ = -1;

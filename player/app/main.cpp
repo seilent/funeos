@@ -9581,6 +9581,10 @@ int main(int argc, char** argv)
     std::unique_ptr<Sys> sys;
     if (sys_on) {
         sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);
+        if (!sys->sd().io().ok()) {
+            fprintf(stderr, "funeos: sd io thread not started: %s\n", sys->sd().io().error().c_str());
+            return 1;
+        }
         if (sys->open())
             watch(sys->fd());
         if (board::kMtp) {

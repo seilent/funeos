@@ -1,11 +1,14 @@
 #pragma once
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <sys/types.h>
+#include <thread>
 #include <vector>
 
 #include "../board/board.h"
@@ -160,7 +163,13 @@ struct SdJob {
 class SdIo {
 public:
     enum class Mode { Thread, Inline, Parked };
-    explicit SdIo(SysOps& ops) : ops_(&ops) {}
+    using Spawn = std::function<std::thread(std::function<void()>)>;
+    explicit SdIo(SysOps& ops, std::string fail = "", Spawn spawn = nullptr);
+    ~SdIo();
+    SdIo(const SdIo&) = delete;
+    SdIo& operator=(const SdIo&) = delete;
+    bool ok() const { return ok_; }
+    const std::string& error() const { return err_; }
     void set_mode(Mode m) { mode_ = m; }
     Mode mode() const { return mode_; }
     void start(const std::shared_ptr<SdJob>& j);
@@ -170,12 +179,29 @@ public:
     const char* name() const { return job_ ? job_->name : ""; }
     bool unpark();
     bool parked() const { return parked_; }
+    pid_t worker_tid() const { return w_ ? w_->tid.load() : 0; }
+    std::shared_ptr<SdJob> job() const { return job_; }
+    void set_hold(std::function<void()> f);
 
 private:
+    struct Worker {
+        std::mutex mu;
+        std::condition_variable cv;
+        std::shared_ptr<SdJob> slot;
+        bool running = false, quit = false;
+        SysOps* ops = nullptr;
+        std::function<void()> hold;
+        std::atomic<pid_t> tid{0};
+    };
+    static void loop(const std::shared_ptr<Worker>& w);
+
     SysOps* ops_;
+    std::string fail_, err_;
     Mode mode_ = Mode::Thread;
     std::shared_ptr<SdJob> job_;
-    bool parked_ = false;
+    bool parked_ = false, ok_ = true;
+    std::shared_ptr<Worker> w_;
+    std::thread th_;
 };
 
 struct SdTask {

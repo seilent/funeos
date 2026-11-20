@@ -560,6 +560,70 @@ int RealOps::backup_volume(const std::string& part, FatVolume* v)
 
 int64_t RealOps::now_ms() { return clock_ms(CLOCK_MONOTONIC); }
 
+SdIo::SdIo(SysOps& ops, std::string fail, Spawn spawn) : ops_(&ops), fail_(std::move(fail))
+{
+    if (!board::kSdManaged)
+        return;
+    auto w = std::make_shared<Worker>();
+    w->ops = &ops;
+    try {
+        std::function<void()> f = [w] { loop(w); };
+        th_ = spawn ? spawn(f) : std::thread(f);
+        w_ = w;
+    } catch (const std::system_error& e) {
+        ok_ = false;
+        err_ = e.what();
+    }
+}
+
+SdIo::~SdIo()
+{
+    if (!w_)
+        return;
+    bool idle;
+    {
+        std::lock_guard<std::mutex> l(w_->mu);
+        w_->quit = true;
+        idle = !w_->running;
+    }
+    w_->cv.notify_all();
+    if (idle)
+        th_.join();
+    else
+        th_.detach();
+}
+
+void SdIo::loop(const std::shared_ptr<Worker>& w)
+{
+    pthread_setname_np(pthread_self(), "fd-sdio");
+    w->tid = self_tid();
+    for (;;) {
+        std::shared_ptr<SdJob> j;
+        {
+            std::unique_lock<std::mutex> l(w->mu);
+            w->cv.wait(l, [&w] { return w->quit || w->slot; });
+            if (w->quit)
+                return;
+            j.swap(w->slot);
+            w->running = true;
+        }
+        j->run(*w->ops, *j);
+        std::lock_guard<std::mutex> l(w->mu);
+        if (w->hold)
+            w->hold();
+        w->running = false;
+        j->done = true;
+    }
+}
+
+void SdIo::set_hold(std::function<void()> f)
+{
+    if (!w_)
+        return;
+    std::lock_guard<std::mutex> l(w_->mu);
+    w_->hold = std::move(f);
+}
+
 void SdIo::start(const std::shared_ptr<SdJob>& j)
 {
     job_ = j;
@@ -568,22 +632,24 @@ void SdIo::start(const std::shared_ptr<SdJob>& j)
         parked_ = true;
         return;
     }
-    if (mode_ == Mode::Thread) {
-        SysOps* ops = ops_;
-        std::shared_ptr<SdJob> keep = j;
-        try {
-            std::thread([keep, ops] {
-                pthread_setname_np(pthread_self(), "fd-sdio");
-                keep->run(*ops, *keep);
-                keep->done = true;
-            }).detach();
-            return;
-        } catch (const std::system_error&) {
-            fprintf(stderr, "funeos: sd io %s: no thread, run inline\n", j->name);
-        }
+    if (mode_ == Mode::Inline) {
+        j->run(*ops_, *j);
+        j->done = true;
+        return;
     }
-    j->run(*ops_, *j);
-    j->done = true;
+    std::unique_lock<std::mutex> l;
+    if (w_)
+        l = std::unique_lock<std::mutex>(w_->mu);
+    if (w_ && !w_->slot) {
+        w_->slot = j;
+        l.unlock();
+        w_->cv.notify_one();
+        return;
+    }
+    std::string why = w_ ? std::string(w_->slot->name) + " queued" : "no worker";
+    fprintf(stderr, "funeos: sd io %s refused, %s\n", j->name, why.c_str());
+    if (!fail_.empty())
+        fail_record(fail_, "sd", std::string("io ") + j->name + " refused, " + why);
 }
 
 bool SdIo::unpark()
@@ -606,7 +672,7 @@ std::shared_ptr<SdJob> SdIo::take()
 }
 
 SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks)
-    : p_(p), ops_(ops), hooks_(hooks), io_(ops), clock_([] { return clock_ms(CLOCK_MONOTONIC); }), dir_(kCardDir)
+    : p_(p), ops_(ops), hooks_(hooks), io_(ops, p_.fail), clock_([] { return clock_ms(CLOCK_MONOTONIC); }), dir_(kCardDir)
 {
 }
 

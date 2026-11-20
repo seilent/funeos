@@ -26,7 +26,7 @@ take() {
     o=$(a shell "mkdir $lock 2>/dev/null && echo '$me $$' > $lock/owner && echo ok || cat $lock/owner 2>/dev/null; true" | tr -d '\r')
     if [[ $o == ok ]]; then
         trap 'a shell "rm -rf $lock" > /dev/null' EXIT
-    elif [[ $o != "$me"* ]]; then
+    elif [[ -z ${FUNEOS_DEVLOCK_OWNER:-} || $o != "$FUNEOS_DEVLOCK_OWNER" ]]; then
         echo "run.sh: device lock held by '$o'" >&2
         exit 75
     fi

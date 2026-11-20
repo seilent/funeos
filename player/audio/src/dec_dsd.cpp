@@ -431,17 +431,16 @@ private:
     bool clean() const { return g_ == kUnity && msum_ == int64_t(kAhead) * kUnity && (!qn_ || !qv_[qh_]); }
     void run(const int32_t* l, const int32_t* r, uint32_t n)
     {
-        const uint32_t ready = 2 * kAhead - 1, hold = hold_;
+        const uint32_t warm = 2 * kAhead - 2, hold = hold_;
         uint32_t i = uint32_t(fed_), qh = qh_, qn = qn_;
-        uint32_t seen = fed_ < ready ? uint32_t(fed_) : ready;
+        uint32_t seen = fed_ < warm ? uint32_t(fed_) : warm;
         int32_t g = g_, mp = mp_, mg = mg_;
         const int32_t rise = rise_;
         int64_t msum = msum_;
         uint32_t* qi = qi_.data();
         int32_t* qv = qv_.data();
         int32_t* m = m_;
-        uint32_t* lim = lim_;
-        for (uint32_t t = 0; t < n; t++, i++) {
+        auto push = [&](uint32_t t) {
             int32_t p = std::max(std::abs(l[t]), std::abs(r[t]));
             p = p > kCeil ? p : 0;
             while (qn && qv[(qh + qn - 1) & (kQueue - 1)] <= p)
@@ -450,9 +449,8 @@ private:
             qi[at] = i;
             qv[at] = p;
             qn++;
-            seen += seen < ready;
-            if (seen < kAhead)
-                continue;
+        };
+        auto gain = [&] {
             uint32_t j = i - (kAhead - 1);
             while (int32_t(j - qi[qh]) > int32_t(hold)) {
                 qh = (qh + 1) & (kQueue - 1);
@@ -466,11 +464,25 @@ private:
             msum += mg - slot;
             slot = mg;
             g = std::min(int32_t(msum >> 8), g + rise);
-            if (seen == ready) {
-                uint32_t f = i - (2 * kAhead - 2), b = (f / kBlock) & 1;
-                pg_[b][f % kBlock] = g;
-                lim[b] += g != kUnity;
+        };
+        uint32_t t = 0;
+        for (; t < n && seen < warm; t++, i++) {
+            push(t);
+            if (++seen < kAhead)
+                continue;
+            gain();
+        }
+        while (t < n) {
+            uint32_t f = i - warm, b = (f / kBlock) & 1, k = f % kBlock;
+            uint32_t e = std::min(n - t, kBlock - k), c = 0;
+            int32_t* pg = pg_[b] + k;
+            for (uint32_t u = 0; u < e; u++, t++, i++) {
+                push(t);
+                gain();
+                pg[u] = g;
+                c += g != kUnity;
             }
+            lim_[b] += c;
         }
         fed_ += n;
         qh_ = qh;
@@ -563,6 +575,16 @@ private:
             return;
         }
         const int32_t* g = pg_[s];
+        if (ch == 2) {
+            const int32_t* x0 = px_[s][0];
+            const int32_t* x1 = px_[s][1];
+            for (uint32_t i = 0; i < n; i++, d += 2) {
+                int64_t gi = g[i];
+                d[0] = int32_t(uint32_t(int32_t((x0[i] * gi) >> 30)) << 8);
+                d[1] = int32_t(uint32_t(int32_t((x1[i] * gi) >> 30)) << 8);
+            }
+            return;
+        }
         for (uint32_t c = 0; c < ch; c++) {
             const int32_t* x = px_[s][c];
             for (uint32_t i = 0; i < n; i++) {

@@ -45,6 +45,7 @@ pid_t svc_spawn(const SvcSpawn& s)
                                                                                  : 4096;
     uid_t uid = s.uid;
     gid_t gid = s.gid;
+    pid_t parent = getpid();
     pid_t pid = fork();
     if (pid != 0)
         return pid;
@@ -105,6 +106,8 @@ pid_t svc_spawn(const SvcSpawn& s)
     for (const Lim& l : lims)
         if (syscall(SYS_prlimit64, 0, l.res, l.v, nullptr) != 0)
             _exit(114);
+    if (!s.root.empty() && (chroot(s.root.c_str()) != 0 || chdir("/") != 0))
+        _exit(118);
     if (s.drop) {
         if (syscall(SYS_setgroups, 0, nullptr) != 0 || syscall(SYS_setresgid, gid, gid, gid) != 0 ||
             syscall(SYS_setresuid, uid, uid, uid) != 0)
@@ -115,9 +118,14 @@ pid_t svc_spawn(const SvcSpawn& s)
             syscall(SYS_getresgid, &gr, &ge, &gs) != 0 || gr != gid || ge != gid || gs != gid)
             _exit(116);
     }
+    if (s.pdeath && (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent))
+        _exit(119);
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || chdir("/") != 0)
         _exit(117);
-    fexecve(exe, argv.data(), envp.data());
+    if (s.root.empty())
+        fexecve(exe, argv.data(), envp.data());
+    else
+        syscall(SYS_execveat, exe, "", argv.data(), envp.data(), AT_EMPTY_PATH);
     _exit(127);
 }
 

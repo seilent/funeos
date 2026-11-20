@@ -659,7 +659,7 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
         mtp_tries_ = 0;
     }
     failed_ = false;
-    row_ = board::kUsbCleared && (m != UsbMode::Audio || board::kUsbDac) ? m : UsbMode::Dock;
+    row_ = board::kUsbCleared ? m : UsbMode::Dock;
     ask_ = ask;
     row_set_ = true;
     if (row_ != UsbMode::Storage) {
@@ -675,7 +675,7 @@ void Usb::preset(UsbMode m)
     UsbMode r = m == UsbMode::Prompt ? UsbMode::Storage : m;
     if (r != UsbMode::Storage && sd_.state() == SdState::Exported)
         return;
-    row_ = board::kUsbCleared && (r != UsbMode::Audio || board::kUsbDac) ? r : UsbMode::Dock;
+    row_ = board::kUsbCleared ? r : UsbMode::Dock;
     ask_ = m == UsbMode::Prompt;
     row_set_ = true;
 }

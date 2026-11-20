@@ -206,8 +206,12 @@ int fs_of(Walk& w, int at, const std::string& name, bool cut)
         fprintf(stderr, "funeos: svc: %s not removed, fstatfs: %s\n", name.c_str(), strerror(e));
         return e;
     }
+    if (f.f_bsize <= 0) {
+        fprintf(stderr, "funeos: svc: %s not removed, fstatfs block size %ld\n", name.c_str(), (long)f.f_bsize);
+        return EINVAL;
+    }
     w.cut = cut && (long)f.f_type == kMsdosMagic;
-    w.cluster = f.f_bsize > 0 ? (uint64_t)f.f_bsize : 512;
+    w.cluster = (uint64_t)f.f_bsize;
     return 0;
 }
 

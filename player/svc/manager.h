@@ -55,7 +55,7 @@ public:
     virtual std::vector<pid_t> pids(uid_t uid);
     virtual std::vector<SvcIpcObj> ipc(uid_t uid);
     virtual void ipc_remove(const SvcIpcObj& o);
-    virtual uint64_t free_bytes(const std::string& path);
+    virtual int free_bytes(const std::string& path, uint64_t& free);
     virtual bool read_only(const std::string& path);
     virtual bool rename_path(const std::string& from, const std::string& to);
     virtual uid_t owner(const struct stat& st, const char* name);

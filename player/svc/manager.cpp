@@ -481,12 +481,13 @@ void SvcOps::ipc_remove(const SvcIpcObj& o)
         semctl(o.id, 0, IPC_RMID);
 }
 
-uint64_t SvcOps::free_bytes(const std::string& path)
+int SvcOps::free_bytes(const std::string& path, uint64_t& free)
 {
     struct statvfs v;
     if (statvfs(path.c_str(), &v) != 0)
-        return 0;
-    return (uint64_t)v.f_bavail * (uint64_t)v.f_frsize;
+        return errno;
+    free = (uint64_t)v.f_bavail * (uint64_t)v.f_frsize;
+    return 0;
 }
 
 uid_t SvcOps::owner(const struct stat& st, const char*) { return st.st_uid; }
@@ -2149,7 +2150,18 @@ bool SvcManager::ready(const std::string& id, Slot& s, const SvcManifest& m, int
         s.retry_at = now + 1000;
         return false;
     }
-    if (ops_->free_bytes(o_.paths.tmp) < kTmpFloor) {
+    uint64_t tmp_free = 0;
+    if (int e = ops_->free_bytes(o_.paths.tmp, tmp_free)) {
+        release();
+        s.refused = true;
+        rev_++;
+        s.why = "tmp";
+        app_refused(id, s.why);
+        fprintf(stderr, "funeos: svc: %s not started, statvfs %s: %s\n", id.c_str(), o_.paths.tmp.c_str(),
+                strerror(e));
+        return false;
+    }
+    if (tmp_free < kTmpFloor) {
         if (s.why != "tmp")
             fprintf(stderr, "funeos: svc: %s not started, %s under 8 MiB free\n", id.c_str(), o_.paths.tmp.c_str());
         release();
@@ -3920,8 +3932,14 @@ void SvcManager::take_done(int64_t now)
                 break;
             if (d.written && lr->m.kind != sp::val::KIND::canvas)
                 lr->quiet_since = now;
-            if (d.card && d.written && d.free + kFloorStop < ((uint64_t)lr->m.card_floor_mb << 20))
+            if (d.err) {
+                if (lr->phase != SvcPhase::Quit)
+                    fprintf(stderr, "funeos: svc: %s stopped, card floor not checked, statvfs %s: %s\n",
+                            lr->id.c_str(), d.text.c_str(), strerror(d.err));
+                stop(*lr, "statvfs", sp::val::QUIT_REASON::fault, true, now);
+            } else if (d.card && d.written && d.free + kFloorStop < ((uint64_t)lr->m.card_floor_mb << 20)) {
                 stop(*lr, "floor", sp::val::QUIT_REASON::fault, true, now);
+            }
             break;
         case Job::CardClose:
             close_done_++;
@@ -4317,10 +4335,15 @@ void SvcManager::io_loop()
                 s.gen = x.gen;
                 pid_t p = pid_of(x.gen);
                 std::string fds = p > 0 ? ops_->proc + "/" + std::to_string(p) + "/fd" : "";
-                s.card = x.broker.stat(&s.written, &s.free, fds);
+                int e = 0;
+                s.card = x.broker.stat(&s.written, &s.free, &e, fds);
                 if (!s.card && io_card_.load()) {
-                    s.free = ops_->free_bytes(x.wcard);
+                    e = ops_->free_bytes(x.wcard, s.free);
                     s.card = true;
+                }
+                if (e) {
+                    s.card = false;
+                    s.text = x.wcard;
                 }
                 deliver(std::move(s));
             }
@@ -4383,7 +4406,7 @@ void SvcManager::io_loop()
                 break;
             }
             if (!x->broker.active())
-                x->broker.begin(j.card_dir, x->id, x->floor, ops_, o_.broker_ops);
+                x->broker.begin(j.card_dir, x->id, x->floor, *ops_, o_.broker_ops);
             d.reply = x->broker.handle(j.type, j.body);
             if (x->broker.wrote()) {
                 x->wrote = true;
@@ -4481,8 +4504,12 @@ void SvcManager::io_loop()
         case Job::Art: {
             d.ref = j.ref;
             d.name = j.paths.empty() ? std::string() : j.paths[0];
-            uint64_t free = io_card_.load() && !quit_.load() ? ops_->free_bytes(j.card_dir) : 0;
-            d.ok = !d.name.empty() && free >= j.blob.size() + j.floor && io_card_.load() &&
+            uint64_t free = 0;
+            int e = io_card_.load() && !quit_.load() ? ops_->free_bytes(j.card_dir, free) : 0;
+            if (e)
+                fprintf(stderr, "funeos: svc: %s art %s not written, statvfs %s: %s\n", j.id.c_str(), d.name.c_str(),
+                        j.card_dir.c_str(), strerror(e));
+            d.ok = !e && !d.name.empty() && free >= j.blob.size() + j.floor && io_card_.load() &&
                    svc_art_put(svc_art_path(j.card_dir, j.id, d.name), j.blob,
                                o_.art_wall ? o_.art_wall() : (int64_t)time(nullptr), d.mtime);
             d.written = j.blob.size();
@@ -4722,11 +4749,16 @@ void SvcManager::stage_loop()
 void SvcManager::stage_io(Job& j, Done& d)
 {
     if (j.kind == Job::StageBegin) {
-        uint64_t have = 0;
-        d.stage = !io_card_.load() || io_key() != j.key
-                      ? SvcStageErr::NoCard
-                      : stager_.begin(j.card_dir, SvcStage::Link, j.claim, ops_->free_bytes(j.card_dir), kSvcBundleMax,
-                                      have);
+        uint64_t have = 0, free = 0;
+        if (!io_card_.load() || io_key() != j.key) {
+            d.stage = SvcStageErr::NoCard;
+        } else if (int e = ops_->free_bytes(j.card_dir, free)) {
+            fprintf(stderr, "funeos: svc: %s stage not opened, statvfs %s: %s\n", j.claim.id.c_str(),
+                    j.card_dir.c_str(), strerror(e));
+            d.stage = SvcStageErr::Io;
+        } else {
+            d.stage = stager_.begin(j.card_dir, SvcStage::Link, j.claim, free, kSvcBundleMax, have);
+        }
         d.written = have;
         return;
     }
@@ -6766,7 +6798,13 @@ void SvcManager::apps_hash(Job& j, Done& d)
             return;
         }
         SvcRoom room;
-        room.free = ops_->free_bytes(o_.paths.dir);
+        if (int e = ops_->free_bytes(o_.paths.dir, room.free)) {
+            fprintf(stderr, "funeos: svc: %s not installed, statvfs %s: %s\n", j.claim.id.c_str(),
+                    o_.paths.dir.c_str(), strerror(e));
+            ::close(fd);
+            d.sig = SvcSig::Io;
+            return;
+        }
         room.floor = j.floor;
         SvcHeader h;
         progress_done_ = 0;

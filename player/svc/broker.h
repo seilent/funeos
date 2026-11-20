@@ -31,12 +31,12 @@ public:
     SvcBroker(const SvcBroker&) = delete;
     SvcBroker& operator=(const SvcBroker&) = delete;
 
-    void begin(const std::string& card_dir, const std::string& id, uint64_t floor_bytes, SvcOps* ops,
+    void begin(const std::string& card_dir, const std::string& id, uint64_t floor_bytes, SvcOps& ops,
                SvcBrokerOps* bops = nullptr);
     void end();
     bool active() const { return !card_dir_.empty(); }
     SvcFileReply handle(uint8_t type, const LinkBody& b);
-    bool stat(uint64_t* growth, uint64_t* free, const std::string& fds = "");
+    bool stat(uint64_t* growth, uint64_t* free, int* err, const std::string& fds = "");
     size_t writes() const { return tracks_.size(); }
     bool wrote() const { return wrote_; }
     void set_other(const SvcBroker* o) { other_ = o; }
@@ -55,8 +55,7 @@ private:
     SvcFileReply sync(const LinkBody& b);
     SvcFileReply list(const LinkBody& b);
     SvcFileReply stat_path(const LinkBody& b);
-    uint64_t free_bytes();
-    uint64_t room();
+    int room(uint64_t& out);
     void track(const std::string& rel, int fd, uint64_t reserve);
 
     std::string card_dir_, id_;

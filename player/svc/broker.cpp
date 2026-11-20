@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <dirent.h>
 #include <map>
@@ -101,14 +102,14 @@ bool svc_rel_ok(std::string_view rel, bool root_ok)
     return true;
 }
 
-void SvcBroker::begin(const std::string& card_dir, const std::string& id, uint64_t floor_bytes, SvcOps* ops,
+void SvcBroker::begin(const std::string& card_dir, const std::string& id, uint64_t floor_bytes, SvcOps& ops,
                       SvcBrokerOps* bops)
 {
     end();
     card_dir_ = card_dir;
     id_ = id;
     floor_ = floor_bytes;
-    ops_ = ops;
+    ops_ = &ops;
     bops_ = bops ? bops : &svc_broker_ops();
 }
 
@@ -204,12 +205,17 @@ int SvcBroker::parent(const std::string& rel, std::string& leaf, int& owned)
     }
 }
 
-uint64_t SvcBroker::free_bytes() { return ops_ ? ops_->free_bytes(card_dir_) : 0; }
-
-uint64_t SvcBroker::room()
+int SvcBroker::room(uint64_t& out)
 {
-    uint64_t free = free_bytes(), other = other_ ? other_->booked() : 0;
-    return free > other ? free - other : 0;
+    uint64_t free = 0;
+    if (int e = ops_->free_bytes(card_dir_, free)) {
+        fprintf(stderr, "funeos: svc: %s card room not read, statvfs %s: %s\n", id_.c_str(), card_dir_.c_str(),
+                strerror(e));
+        return e;
+    }
+    uint64_t other = other_ ? other_->booked() : 0;
+    out = free > other ? free - other : 0;
+    return 0;
 }
 
 uint64_t SvcBroker::booked() const
@@ -274,7 +280,9 @@ SvcFileReply SvcBroker::open_file(const LinkBody& b)
         return fail(sp::err::refused);
     uint64_t reserve = b.u("reserve");
     if (write && !(b.u("mode") == sp::val::FILE_MODE::rdwr && reserve == 0)) {
-        uint64_t free = room();
+        uint64_t free = 0;
+        if (int e = room(free))
+            return fail(code_of(e));
         if (free < floor_ || free - floor_ < reserve)
             return fail(sp::err::noSpace);
     }
@@ -361,7 +369,10 @@ SvcFileReply SvcBroker::mkdir(const LinkBody& b)
     std::string rel = b.str("path"), leaf;
     if (!svc_rel_ok(rel, false))
         return fail(sp::err::badValue);
-    if (room() < floor_)
+    uint64_t free = 0;
+    if (int e = room(free))
+        return fail(code_of(e));
+    if (free < floor_)
         return fail(sp::err::noSpace);
     fat();
     int owned;
@@ -516,7 +527,7 @@ void SvcBroker::track(const std::string& rel, int fd, uint64_t reserve)
     tracks_.push_back(t);
 }
 
-bool SvcBroker::stat(uint64_t* growth, uint64_t* free, const std::string& fds)
+bool SvcBroker::stat(uint64_t* growth, uint64_t* free, int* err, const std::string& fds)
 {
     uint64_t sum = 0;
     std::deque<Track> keep;
@@ -557,7 +568,7 @@ bool SvcBroker::stat(uint64_t* growth, uint64_t* free, const std::string& fds)
     }
     tracks_.swap(keep);
     *growth = sum;
-    *free = free_bytes();
+    *err = active() ? ops_->free_bytes(card_dir_, *free) : 0;
     return active();
 }
 

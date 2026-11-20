@@ -1381,14 +1381,12 @@ lastlog() {
         / funeos\.sh\[[0-9]+\]: start / {s = $0; at = $1; h = "no"}
         / funeos\.sh\[[0-9]+\]: healthy$/ && s != "" {h = "yes"}
         /^funeos: start / {v = $3; sub(/,$/, "", v)}
-        / crash net: .*, no recovery$/ {n = $0}
         END {
             sub(/^[^ ]* funeos\.sh\[[0-9]+\]: start [0-9]+ /, "", s)
             print "start " (s == "" ? "none" : s)
             print "start_at " (at == "" ? "none" : at)
             print "healthy " (h == "" ? "no" : h)
             print "version " (v == "" ? "none" : v)
-            print "crashstop " (n == "" ? "no" : "yes")
         }'
 }
 

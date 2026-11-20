@@ -827,7 +827,6 @@ fix_words() {
 gate_msg() {
     local a b
     say "crash net: $1, no recovery"
-    rescue_ok && return 1
     echo $blv 2> /dev/null > "$bl"
     { read -r a; read -r b; } << EOF
 $(fix_words)
@@ -850,11 +849,7 @@ recovery_gate() {
             { gate_msg "card $v not remounted read only" "card busy"; return 1; }
     else
         x=
-        if [ $fam = x1600 ]; then
-            read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
-        else
-            read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"
-        fi
+        read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"
         [ -z "$x" ] || { gate_msg "card exported" "card in use by USB"; return 1; }
         [ $hung = 0 ] || { gate_msg "card device hung" "card does not answer"; return 1; }
         dev=$r/dev/mmcblk0p1
@@ -872,7 +867,6 @@ recovery_gate() {
         rc=0
         bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$seq" || rc=$?
         [ $rc = 0 ] && continue
-        [ $fam = x1600 ] && [ $seq = 0 ] && [ $rc = 1 ] && [ "$n" = "$board.upt" ] && kept_k "$v"
         [ -n "$own" ] && umount "$v" 2> /dev/null
         case $rc in
             4) gate_msg "$n for another board" "$n for another board" ;;

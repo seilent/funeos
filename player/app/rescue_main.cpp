@@ -301,8 +301,6 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         a.entry = tail.empty() || tail == "nostart" ? "key" : tail;
     if (tail == "nostart")
         v.start = false;
-    if (tail == "gate")
-        a.why = std::string(board::kName) + ".upt not signed";
     if (tail == "keepold")
         v.kept_two = true;
     if (tail == "nocard" || tail == "cardunknown")
@@ -399,7 +397,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = "internal storage not ready";
     }
     int focus = 0;
-    if (at == RescuePage::Top && (tail == "crash" || tail == "gate"))
+    if (at == RescuePage::Top && tail == "crash")
         for (int i = 0; i < (int)rows.size(); i++)
             if (strcmp(rows[(size_t)i].id, "safe") == 0)
                 focus = i;

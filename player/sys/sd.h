@@ -94,6 +94,7 @@ public:
     virtual int rdev(const std::string& path, unsigned* major, unsigned* minor) = 0;
     virtual int put(const std::string& path, const std::string& data) = 0;
     virtual int mkdir(const std::string& path) = 0;
+    virtual int rmdir(const std::string& path) = 0;
     virtual int symlink(const std::string& target, const std::string& path) = 0;
     virtual int unlink(const std::string& path) = 0;
     virtual int rename(const std::string& from, const std::string& to) = 0;
@@ -125,6 +126,7 @@ public:
     int rdev(const std::string& path, unsigned* major, unsigned* minor) override;
     int put(const std::string& path, const std::string& data) override;
     int mkdir(const std::string& path) override;
+    int rmdir(const std::string& path) override;
     int symlink(const std::string& target, const std::string& path) override;
     int unlink(const std::string& path) override;
     int rename(const std::string& from, const std::string& to) override;

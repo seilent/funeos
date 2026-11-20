@@ -66,6 +66,8 @@ public:
     bool take_end(MtpEnd& e);
     int64_t next_at(int64_t now) const;
     void off(int64_t bound_ms);
+    void unmount();
+    void remove();
     CardGate& gate() { return gate_; }
     const std::string& last_sent() const { return sent_; }
 

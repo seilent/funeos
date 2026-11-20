@@ -443,6 +443,8 @@ int RealOps::put(const std::string& path, const std::string& data)
 
 int RealOps::mkdir(const std::string& path) { return ::mkdir(path.c_str(), 0755) == 0 ? 0 : errno; }
 
+int RealOps::rmdir(const std::string& path) { return ::rmdir(path.c_str()) == 0 ? 0 : errno; }
+
 int RealOps::symlink(const std::string& target, const std::string& path)
 {
     return ::symlink(target.c_str(), path.c_str()) == 0 ? 0 : errno;

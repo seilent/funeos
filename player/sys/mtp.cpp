@@ -282,6 +282,26 @@ void Mtp::off(int64_t bound_ms)
     gate_.live(false);
 }
 
+void Mtp::unmount()
+{
+    if (!find_mount(read_small(p_.mounts), p_.ffs_mount.substr(p_.root.size()), nullptr))
+        return;
+    if (ops_.umount(p_.ffs_mount))
+        fprintf(stderr, "funeos: mtp functionfs still mounted, function kept\n");
+}
+
+void Mtp::remove()
+{
+    std::string m = read_small(p_.mounts);
+    if (access(p_.ffs.c_str(), F_OK) != 0 || access((p_.gadget + "/configs/c.1/ffs.mtp").c_str(), F_OK) == 0 ||
+        m.empty() || find_mount(m, p_.ffs_mount.substr(p_.root.size()), nullptr))
+        return;
+    if (int e = ops_.rmdir(p_.ffs))
+        fprintf(stderr, "funeos: mtp function not removed: %s\n", strerror(e));
+    else
+        log_info("funeos: mtp function removed\n");
+}
+
 void Mtp::send(const std::string& l)
 {
     if (fd_ < 0)

@@ -2,6 +2,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../board/board.h"
@@ -83,7 +84,14 @@ private:
     UsbMode current() const;
     void gadget(UsbMode to, bool cls);
     int write_set(const char* functions, bool cls, bool audio);
-    int bind_set(UsbMode to);
+    enum class Owner { Read, Hook, Writer };
+    int bind_set(UsbMode to, Owner own = Owner::Read);
+    bool kick_now() const;
+    int put_ids(const std::vector<std::pair<const char*, const char*>>& ids);
+    int cut(UsbMode to, bool up);
+    int own_bind(const std::string& udc, bool kick, const char*& by);
+    int logged(UsbMode to, int e, int b, const char* by);
+    void unbound_check();
     void inquiry(const std::string& path);
     bool names_done();
     void names();
@@ -123,6 +131,8 @@ private:
     bool stuck_logged_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
     bool adb_killed_ = false, restart_on_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false;
+    bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false;
+    int lone_ = 0;
     pid_t adb_pid_ = 0;
     int64_t adb_at_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;

@@ -33,6 +33,32 @@ const char* functions_of(UsbMode m, bool adb = true)
 const std::vector<std::pair<const char*, const char*>> kStorageAttrs = {{"lun.0/removable", "1"}, {"lun.0/ro", "0"}};
 const std::vector<std::pair<const char*, const char*>> kUacAttrs = {
     {"c_chmask", "0x03"}, {"c_ssize", "2"}, {"c_srate", "48000"}};
+const std::vector<std::pair<const char*, const char*>> kDockIds = {
+    {"idVendor", "0x18d1"}, {"idProduct", "0xd002"}, {"bDeviceClass", "0"}, {"bDeviceSubClass", "0"},
+    {"bDeviceProtocol", "0"}, {"strings/0x409/manufacturer", board::kUsbMaker},
+    {"strings/0x409/product", board::kDeviceName}};
+const std::vector<std::pair<const char*, const char*>> kAudioIds = {
+    {"idVendor", "0x22e1"}, {"idProduct", "0xf008"}, {"bDeviceClass", "239"}, {"bDeviceSubClass", "2"},
+    {"bDeviceProtocol", "1"}, {"strings/0x409/manufacturer", board::kUsbMaker},
+    {"strings/0x409/product", board::kDeviceName}};
+const std::vector<std::pair<const char*, const char*>> kMtpIds = {
+    {"idVendor", "0x18d1"}, {"idProduct", "0x4ee2"}, {"bDeviceClass", "0"}, {"bDeviceSubClass", "0"},
+    {"bDeviceProtocol", "0"}, {"strings/0x409/manufacturer", board::kUsbMaker},
+    {"strings/0x409/product", board::kDeviceName}};
+
+const std::vector<std::pair<const char*, const char*>>& ids_of(UsbMode m)
+{
+    return m == UsbMode::Audio ? kAudioIds : m == UsbMode::Mtp ? kMtpIds : kDockIds;
+}
+
+const char* fn_of(UsbMode m, bool adb)
+{
+    if (m == UsbMode::Mtp)
+        return "ffs.mtp";
+    if (m == UsbMode::Audio)
+        return "uac_sa.a";
+    return m == UsbMode::Dock && adb ? nullptr : "mass_storage.0";
+}
 
 std::string inquiry_of()
 {
@@ -88,13 +114,16 @@ void Usb::watchdog()
         return;
     tries_ = 2;
     failed_ = failed_ || mode() == UsbMode::Audio;
-    fprintf(stderr, "funeos: usb udc unbound after the switch, %s\n", debug_ ? "adb alone" : "dock");
-    bind_set(UsbMode::Dock);
-    if (bound() || adb_pid_ > 0 || !debug_)
-        return;
-    fprintf(stderr, "funeos: usb udc still unbound, restarting adb\n");
-    restart_on_ = true;
-    adb_spawn("off");
+    fprintf(stderr, "funeos: usb udc unbound after the switch, %s\n", functions_of(target(), debug_));
+}
+
+void Usb::unbound_check()
+{
+    bool lone = board::kGadget == board::Gadget::Configfs && debug_ && !watch_ && !adb_off_running() && !bound() &&
+                exists(p_.gadget + "/configs/c.1/ffs.adb");
+    lone_ = lone ? lone_ + 1 : 0;
+    if (lone_ == 3)
+        fprintf(stderr, "funeos: usb udc unbound, adb linked, no adbd bind\n");
 }
 
 bool Usb::running(const char* comm) const
@@ -242,7 +271,7 @@ void Usb::link_step()
     if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running())
         return;
     std::string c = p_.gadget + "/configs/c.1/";
-    if (!exists(p_.gadget + "/functions/ffs.adb") || !exists(p_.ffs + "/ep0") || exists(c + "ffs.adb") ||
+    if (!exists(p_.gadget + "/functions/ffs.adb") || !exists(p_.ffs + "/ep1") || exists(c + "ffs.adb") ||
         sd_.state() == SdState::Exported || current() == UsbMode::Mtp)
         return;
     log_info("funeos: usb adb function up, linked\n");
@@ -293,9 +322,14 @@ UsbMode Usb::current() const
 void Usb::poll()
 {
     state_ = read_state();
+    host_cfg_ = state_ == "CONFIGURED" || (state_ == "suspended" && host_cfg_);
+    was_bound_ = bound();
+    if (!was_bound_)
+        adb_stash_ = false;
     dock_file_ = exists(p_.dock);
     debug_step();
     watchdog();
+    unbound_check();
     std::string online = trim(read_small(p_.online));
     bool gone = state_ == "DISCONNECTED" || online == "0";
     int64_t now = ops_.now_ms();
@@ -383,15 +417,19 @@ void Usb::mtp_poll()
         return;
     if (mtp_wait_)
         mtp_step();
+    std::string c = p_.gadget + "/configs/c.1/";
+    bool kick =
+        debug_ && was_bound_ && current_ == UsbMode::Mtp && !adb_stash_ && host_cfg_ && exists(c + "ffs.adb");
     mtp_->poll(ops_.now_ms());
     MtpExit x;
     if (!mtp_->take_exit(x))
         return;
-    std::string c = p_.gadget + "/configs/c.1/";
-    if (exists(c + "ffs.mtp") || !exists(c + "ffs.adb")) {
+    mtp_->unmount();
+    if (exists(c + "ffs.mtp") || !bound()) {
         UsbMode t = target();
-        bind_set(t == UsbMode::Mtp ? fallback() : t);
+        bind_set(t == UsbMode::Mtp ? fallback() : t, kick ? Owner::Hook : Owner::Writer);
     }
+    mtp_->remove();
     current_ = current();
     watch_ = 3;
     if (!x.expected) {
@@ -458,17 +496,21 @@ void Usb::mtp_step()
 
 void Usb::mtp_quit(int64_t bound_ms)
 {
-    if (!mtp_)
+    std::string c = p_.gadget + "/configs/c.1/";
+    if (!mtp_ || (!mtp_->running() && !exists(c + "ffs.mtp")))
         return;
+    bool kick =
+        debug_ && was_bound_ && current_ == UsbMode::Mtp && !adb_stash_ && host_cfg_ && exists(c + "ffs.adb");
     mtp_->off(bound_ms);
     MtpExit x;
     mtp_->take_exit(x);
-    std::string c = p_.gadget + "/configs/c.1/";
-    if (exists(c + "ffs.mtp") || (exists(p_.gadget + "/functions/ffs.adb") && !exists(c + "ffs.adb"))) {
+    mtp_->unmount();
+    if (exists(c + "ffs.mtp") || !bound()) {
         UsbMode t = target();
-        bind_set(t == UsbMode::Mtp ? fallback() : t);
+        bind_set(t == UsbMode::Mtp ? fallback() : t, kick ? Owner::Hook : Owner::Writer);
         log_info("funeos: usb mtp left for the exit\n");
     }
+    mtp_->remove();
 }
 
 bool Usb::mtp(bool from_dialog)
@@ -487,49 +529,21 @@ bool Usb::mtp(bool from_dialog)
 int Usb::bind_mtp()
 {
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
-    int e = 0, b = 0;
-    for (int round = 0; round < 2; round++) {
-        e = 0;
-        ops_.put(g + "/UDC", "\n");
-        for (const char* f : {"mass_storage.0", "uac_sa.a", "ffs.mtp", "ffs.adb"})
-            if (exists(c + f))
-                e = e ? e : ops_.unlink(c + f);
-        if (!e && bound()) {
-            log_info("funeos: usb mtp, the udc was bound again before the links, relink\n");
-            continue;
-        }
-        e = e ? e : ops_.symlink(g + "/functions/ffs.mtp", c + "ffs.mtp");
-        if (debug_)
-            e = e ? e : ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
-        for (const auto& a : std::vector<std::pair<const char*, const char*>>{
-                 {"idVendor", "0x18d1"},
-                 {"idProduct", "0x4ee2"},
-                 {"bDeviceClass", "0"},
-                 {"bDeviceSubClass", "0"},
-                 {"bDeviceProtocol", "0"},
-                 {"strings/0x409/manufacturer", board::kUsbMaker},
-                 {"strings/0x409/product", board::kDeviceName}}) {
-            int r = e ? 0 : ops_.put(g + "/" + a.first, a.second);
-            e = e ? e : r;
-        }
-        if (e)
-            break;
-        b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
-        if (b == EBUSY && round == 0) {
-            log_info("funeos: usb mtp bind busy, relink\n");
-            continue;
-        }
-        break;
+    bool up = bound(), kick = kick_now();
+    UsbMode was = current();
+    int e = exists(c + "ffs.mtp") ? 0 : ops_.symlink(g + "/functions/ffs.mtp", c + "ffs.mtp");
+    bool ids = !e;
+    e = e ? e : put_ids(ids_of(UsbMode::Mtp));
+    if (!e && debug_ && !exists(c + "ffs.adb") && exists(g + "/functions/ffs.adb")) {
+        e = ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
+        adb_stash_ = adb_stash_ || (!e && up);
     }
-    if (b == EBUSY)
-        ops_.put(g + "/UDC", "\n");
-    bool adbd = debug_ && exists(c + "ffs.adb") && (b == ENODEV || b == EBUSY) && !udc.empty();
-    if (e || (b && !adbd))
-        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(UsbMode::Mtp, debug_));
-    else
-        log_info(adbd ? "funeos: usb functions %s, adbd binds\n" : "funeos: usb functions %s\n",
-                 functions_of(UsbMode::Mtp, debug_));
-    return e ? e : adbd ? 0 : b;
+    e = e ? e : cut(UsbMode::Mtp, up);
+    if (e && ids && bound())
+        put_ids(ids_of(was));
+    const char* by = nullptr;
+    int b = e ? 0 : own_bind(udc, kick, by);
+    return logged(UsbMode::Mtp, e, b, by);
 }
 
 void Usb::set_feedback(bool on)
@@ -679,14 +693,80 @@ int Usb::write_set(const char* functions, bool cls, bool audio)
     return e ? e : f;
 }
 
-int Usb::bind_set(UsbMode to)
+bool Usb::kick_now() const
+{
+    std::string s = read_state();
+    return debug_ && bound() && exists(p_.gadget + "/configs/c.1/ffs.adb") && !adb_stash_ &&
+           (s == "CONFIGURED" || (s == "suspended" && host_cfg_));
+}
+
+int Usb::put_ids(const std::vector<std::pair<const char*, const char*>>& ids)
+{
+    for (const auto& a : ids) {
+        std::string p = p_.gadget + "/" + a.first;
+        if (strncmp(a.first, "strings/", 8) == 0 && trim(read_small(p)) == a.second)
+            continue;
+        if (int e = ops_.put(p, a.second))
+            return e;
+    }
+    return 0;
+}
+
+int Usb::cut(UsbMode to, bool up)
+{
+    std::string c = p_.gadget + "/configs/c.1/";
+    const char* fn = fn_of(to, debug_);
+    bool any = false;
+    for (const char* f : {"mass_storage.0", "uac_sa.a", "ffs.adb", "ffs.mtp"})
+        if ((!fn || strcmp(f, fn) != 0) && (strcmp(f, "ffs.adb") != 0 || !debug_) && exists(c + f)) {
+            any = true;
+            if (int e = ops_.unlink(c + f))
+                return e;
+        }
+    if (any || !up)
+        return 0;
+    int e = ops_.put(p_.gadget + "/UDC", "\n");
+    return e == ENODEV ? 0 : e;
+}
+
+int Usb::own_bind(const std::string& udc, bool kick, const char*& by)
+{
+    std::string g = p_.gadget;
+    by = "adbd binds";
+    if (kick || (debug_ && exists(g + "/configs/c.1/ffs.adb") && !exists(p_.ffs + "/ep1")))
+        return 0;
+    by = nullptr;
+    int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
+    if (b == EBUSY && debug_ && bound()) {
+        by = "bound by adbd";
+        adb_stash_ = false;
+        return 0;
+    }
+    if (!b)
+        adb_stash_ = false;
+    return b;
+}
+
+int Usb::logged(UsbMode to, int e, int b, const char* by)
+{
+    if (e || b)
+        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to, debug_));
+    else if (by)
+        log_info("funeos: usb functions %s, %s\n", functions_of(to, debug_), by);
+    else
+        log_info("funeos: usb functions %s\n", functions_of(to, debug_));
+    return e ? e : b;
+}
+
+int Usb::bind_set(UsbMode to, Owner own)
 {
     if (to == UsbMode::Mtp)
         return bind_mtp();
-    bool store = to == UsbMode::Storage || (to == UsbMode::Dock && !debug_);
-    const char* fn = to == UsbMode::Audio ? "uac_sa.a" : store ? "mass_storage.0" : nullptr;
+    const char* fn = fn_of(to, debug_);
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
-    bool audio = to == UsbMode::Audio;
+    bool audio = to == UsbMode::Audio, store = fn && !audio, up = bound();
+    bool kick = own == Owner::Read ? kick_now() : own == Owner::Hook;
+    UsbMode was = current();
     int e = 0;
     fb_written_ = -1;
     fb_failed_ = false;
@@ -697,37 +777,20 @@ int Usb::bind_set(UsbMode to)
             e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a.first, a.second);
     if (!e && store)
         inquiry(p_.inquiry);
-    ops_.put(g + "/UDC", "\n");
-    for (const char* f : {"ffs.mtp", "mass_storage.0", "uac_sa.a", "ffs.adb"})
-        if ((!fn || strcmp(f, fn) != 0) && (strcmp(f, "ffs.adb") != 0 || !debug_) && exists(c + f))
-            e = e ? e : ops_.unlink(c + f);
-    if (!e && debug_ && !exists(c + "ffs.adb") && exists(g + "/functions/ffs.adb"))
-        e = ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
     if (!e && fn && !exists(c + fn))
         e = ops_.symlink(g + "/functions/" + fn, c + fn);
-    auto attr = [&](const char* a, const char* v) {
-        if (e && fn)
-            return;
-        int r = ops_.put(g + "/" + a, v);
-        e = e ? e : r;
-    };
-    attr("idVendor", audio ? "0x22e1" : "0x18d1");
-    attr("idProduct", audio ? "0xf008" : "0xd002");
-    attr("bDeviceClass", audio ? "239" : "0");
-    attr("bDeviceSubClass", audio ? "2" : "0");
-    attr("bDeviceProtocol", audio ? "1" : "0");
-    attr("strings/0x409/manufacturer", board::kUsbMaker);
-    attr("strings/0x409/product", board::kDeviceName);
-    int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
-    if (b == EBUSY)
-        ops_.put(g + "/UDC", "\n");
-    bool adbd = debug_ && exists(c + "ffs.adb") && (b == ENODEV || b == EBUSY) && !udc.empty();
-    if (e || (b && !adbd))
-        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to, debug_));
-    else
-        log_info(adbd ? "funeos: usb functions %s, adbd binds\n" : "funeos: usb functions %s\n",
-                 functions_of(to, debug_));
-    return e ? e : adbd ? 0 : b;
+    bool ids = !e;
+    e = e ? e : put_ids(ids_of(to));
+    if (!e && debug_ && !exists(c + "ffs.adb") && exists(g + "/functions/ffs.adb")) {
+        e = ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
+        adb_stash_ = adb_stash_ || (!e && up);
+    }
+    e = e ? e : cut(to, up);
+    if (e && ids && bound())
+        put_ids(ids_of(was));
+    const char* by = nullptr;
+    int b = e ? 0 : own_bind(udc, kick, by);
+    return logged(to, e, b, by);
 }
 
 void Usb::gadget(UsbMode to, bool cls)
@@ -755,7 +818,11 @@ void Usb::apply()
         return;
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio ? 239 : 0);
-    bool same = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
+    bool held = board::kGadget == board::Gadget::Configfs && !bound();
+    bool match = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
+    bool same = match && !held;
+    if (match && held && !watch_ && tries_ < 2)
+        fprintf(stderr, "funeos: usb udc found unbound, %s\n", functions_of(want, debug_));
     bool change = (!same || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
     if (!change) {
         tries_ = 0;

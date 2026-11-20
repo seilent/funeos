@@ -58,7 +58,7 @@ const char* run_step_name(RunStep s);
 
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
-    std::string check_marker, check_out, check_seen, record, release;
+    std::string check_marker, check_out, check_seen, record, release, fail;
     std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_side, run_off, writer;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
@@ -275,7 +275,7 @@ public:
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun, Rename };
-    enum class Mstep { Wait, Probe, Node, Volume, Repair, Mount, Tail };
+    enum class Mstep { Wait, Probe, Node, Volume, Repair, Mount, Tail, Drop };
     enum class Adopt { None, Boot, Check, Kept };
 
     bool observe();
@@ -336,6 +336,15 @@ private:
     bool reader_in_d();
     void resolve_live(const MountLine& m);
     void dead_retry(bool present);
+    bool ours(const MountLine& m) const;
+    void refuse(const MountLine& m);
+    void held_state(const std::string& line, const std::string& what);
+    bool holding(const MountLine* m, bool present);
+    bool p1_mounted() const;
+    void drop_mount(const MountLine& m);
+    void made_umount();
+    void dropped(int e, const std::string& key, bool drop);
+    std::string holders() const;
     bool part_node(const std::string& disk, unsigned* maj, unsigned* min) const;
     bool mount_dev(unsigned* maj, unsigned* min) const;
     DevMatch dev_match(const std::string& disk) const;
@@ -377,6 +386,8 @@ private:
     bool have_vol_ = false, left_ = true, clearing_ = false, clear_refused_ = false, detaching_ = false;
     bool ejected_ = false;
     bool detached_present_ = false, held_logged_ = false;
+    std::string refused_, made_;
+    bool reused_ = false, reuse_wait_ = false, noted_ = false, made_drop_ = false, made_try_ = false;
     FatVolume vol_;
     pid_t mkfs_ = 0, orphan_ = 0, check_ = 0;
     int64_t check_until_ = 0;

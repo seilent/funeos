@@ -153,14 +153,6 @@ void Sys::mtp_card()
     MountLine m;
     bool mounted = sd_.state() == SdState::Mounted && !sd_.card_run() && sd_.mounted(&m);
     bool ro = mounted && (m.opts.compare(0, 2, "ro") == 0 && (m.opts.size() == 2 || m.opts[2] == ','));
-    std::string gid = "gid=" + std::to_string(board::kMtpId);
-    if (mounted && !ro && ("," + m.opts + ",").find("," + gid + ",") == std::string::npos) {
-        ro = true;
-        if (!mtp_ro_logged_) {
-            fprintf(stderr, "funeos: mtp card mounted without %s, served read only\n", gid.c_str());
-            mtp_ro_logged_ = true;
-        }
-    }
     mtp_.card(mounted, ro, mounted ? sd_.card_dir() : "");
 }
 

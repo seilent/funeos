@@ -230,6 +230,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.check_seen = run_dir + "/funeos.fatck.seen";
     p.record = data_dir + "/fatcheck.vol";
     p.release = run_dir + "/funeos.sdrel";
+    p.fail = run_dir + "/funeos.fail";
     p.fix_marker = run_dir + "/funeos.fatfix";
     p.fix_out = run_dir + "/funeos.fatfix.out";
     p.fix_prog = run_dir + "/funeos.fatfix.prog";
@@ -633,6 +634,9 @@ void SdMachine::set(SdState s)
     }
     if (s == SdState::CardOut) {
         pend_tried_ = false;
+        refused_.clear();
+        made_.clear();
+        reused_ = noted_ = false;
         hooks_.card_out();
     }
     if (s == SdState::Formatting)
@@ -947,20 +951,22 @@ void SdMachine::mount_prepare()
     std::string d = disk();
     MountLine m;
     if (mounted(&m)) {
+        if (!ours(m) || (!(mount_opts(m.opts).flags & MS_RDONLY) && hw_ro())) {
+            refuse(m);
+            return;
+        }
         if (present(d) && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same && !exists(p_.marker)) {
             disk_ = d;
             if (adopt_ == Adopt::None)
                 adopt_ = Adopt::Check;
-            MountOpts o = mount_opts(m.opts);
-            bool rw = !(o.flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m.type) || wp;
+            bool rw = !(mount_opts(m.opts).flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m.type) || wp;
             std::string part = p_.dev + "/" + d + "p1", mnt = p_.mnt, cid = p_.block + "/" + d + "/device/cid";
             mstep_ = Mstep::Tail;
             io("adopt",
-               [part, mnt, rw, mode, o, cid](SysOps& ops, SdJob& j) {
-                   int e = rw && mode ? ops.remount(mnt, o.flags | MS_RDONLY, o.data) : 0;
-                   j.rc = {ops.volume(part, &j.vol), e};
+               [part, mnt, rw, cid](SysOps& ops, SdJob& j) {
+                   j.rc = {ops.volume(part, &j.vol)};
                    j.cid = trim(read_small(cid));
-                   probe_dirs(mnt, rw && (!mode || e), j);
+                   probe_dirs(mnt, rw, j);
                },
                [this, rw, mode, wp](SdJob& j) { adopt_done(j, rw, mode, wp); });
             return;
@@ -1168,6 +1174,11 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         mount_exit(SdState::Unmounted);
         return;
     }
+    MountLine own;
+    if (mounted(&own) && !ours(own)) {
+        drop_mount(own);
+        return;
+    }
     detached_present_ = held_logged_ = false;
     ro_noted_ = ro_by_check_ = false;
     bool rw = !need && !ro_only && !(tries[j.rc.size() - 1].second.flags & MS_RDONLY);
@@ -1205,14 +1216,6 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
     if (state_ != SdState::Mounting)
         return;
     landed(j);
-    if (rw && mode) {
-        if (j.rc[1]) {
-            fprintf(stderr, "funeos: sd remount ro: %s, card rw\n", strerror(j.rc[1]));
-        } else {
-            log_info("funeos: sd remounted ro\n");
-            rw = false;
-        }
-    }
     if (adopt_ == Adopt::Boot) {
         have_vol_ = j.rc[0] == kFatClean;
         if (have_vol_)
@@ -1336,6 +1339,14 @@ void SdMachine::landed(SdJob& j)
 
 void SdMachine::finish_mount()
 {
+    MountLine own;
+    if (mounted(&own) && !ours(own)) {
+        if (adopt_ == Adopt::None)
+            drop_mount(own);
+        else
+            refuse(own);
+        return;
+    }
     Adopt a = adopt_;
     adopt_ = Adopt::None;
     bool quiet = ident_quiet_;
@@ -1859,6 +1870,11 @@ void SdMachine::dead_retry(bool pres)
         set(SdState::CardOut);
         return;
     }
+    MountLine m;
+    if (mounted(&m) && !ours(m)) {
+        refuse(m);
+        return;
+    }
     detaching_ = true;
     std::string mnt = p_.mnt;
     io("detach",
@@ -1883,6 +1899,162 @@ void SdMachine::dead_retry(bool pres)
            tidy();
            begin_mount();
        });
+}
+
+bool SdMachine::ours(const MountLine& m) const
+{
+    std::string o = "," + m.opts + ",";
+    if (board::kMtpId && o.find(",gid=" + std::to_string(board::kMtpId) + ",") == std::string::npos)
+        return false;
+    if (!mount_masked(m.opts))
+        return false;
+    if (m.type == "vfat")
+        return names_key(m) == names_key(MountLine{"", "", "vfat", board::kVfatData});
+    return m.type == "exfat" && o.find(",iocharset=utf8,") != std::string::npos &&
+           (!board::kExfatReadOnly || (mount_opts(m.opts).flags & MS_RDONLY));
+}
+
+void SdMachine::refuse(const MountLine& m)
+{
+    refused_ = m.src + " " + m.type + " " + m.opts;
+    held_state(refused_ + " is not a funeOS mount, card held", "foreign " + refused_);
+}
+
+void SdMachine::held_state(const std::string& line, const std::string& what)
+{
+    fprintf(stderr, "funeos: sd %s\n", line.c_str());
+    if (!noted_) {
+        noted_ = true;
+        fail_record(p_.fail, "sd", what);
+        hooks_.note(SdNote::CardError);
+    }
+    mount_exit(SdState::Unmounted);
+}
+
+bool SdMachine::holding(const MountLine* m, bool pres)
+{
+    if (!pres)
+        return false;
+    std::string key = m ? m->src + " " + m->type + " " + m->opts : "";
+    if (!made_.empty()) {
+        if (key == made_) {
+            if (made_try_ && !io_.busy() && holders().empty()) {
+                made_try_ = false;
+                made_umount();
+            }
+            return true;
+        }
+        made_.clear();
+        if (made_drop_ && !reused_) {
+            reused_ = true;
+            reuse_wait_ = p1_mounted();
+        }
+    }
+    if (!refused_.empty()) {
+        if (key == refused_)
+            return true;
+        refused_.clear();
+        begin_mount();
+        return true;
+    }
+    if (!reused_)
+        return false;
+    if (reuse_wait_ && !p1_mounted()) {
+        reused_ = false;
+        begin_mount();
+    }
+    return true;
+}
+
+bool SdMachine::p1_mounted() const
+{
+    std::string text = read_small(p_.mounts), src = "/dev/" + disk() + "p1 ";
+    for (size_t a = 0; a < text.size();) {
+        if (text.compare(a, src.size(), src) == 0)
+            return true;
+        size_t b = text.find('\n', a);
+        a = b == std::string::npos ? text.size() : b + 1;
+    }
+    return false;
+}
+
+void SdMachine::drop_mount(const MountLine& m)
+{
+    std::string key = m.src + " " + m.type + " " + m.opts, mnt = p_.mnt;
+    mstep_ = Mstep::Drop;
+    io("drop", [mnt](SysOps& ops, SdJob& j) { j.rc = {ops.umount(mnt)}; },
+       [this, key](SdJob& j) {
+           if (state_ == SdState::Mounting && mstep_ == Mstep::Drop)
+               dropped(j.rc[0], key, true);
+       });
+}
+
+void SdMachine::made_umount()
+{
+    std::string key = made_, mnt = p_.mnt;
+    bool drop = made_drop_;
+    io("umount", [mnt](SysOps& ops, SdJob& j) { j.rc = {ops.umount(mnt)}; },
+       [this, key, drop](SdJob& j) {
+           if (state_ == SdState::Unmounted && made_ == key)
+               dropped(j.rc[0], key, drop);
+       });
+}
+
+void SdMachine::dropped(int e, const std::string& key, bool drop)
+{
+    if (e && mounted()) {
+        std::string h = holders();
+        bool first = made_ != key;
+        made_ = key;
+        made_drop_ = drop;
+        made_try_ = !h.empty();
+        if (first)
+            held_state(key + " is not a funeOS mount, our mount held by " + (h.empty() ? "none" : h),
+                       "foreign held " + (h.empty() ? "none" : h));
+        return;
+    }
+    made_.clear();
+    tidy();
+    if (!drop) {
+        begin_mount();
+        return;
+    }
+    reused_ = true;
+    reuse_wait_ = p1_mounted();
+    held_state(key + " is not a funeOS mount, card held", "foreign " + key);
+}
+
+std::string SdMachine::holders() const
+{
+    auto under = [&](const std::string& l) {
+        return l == p_.mnt_name || l.compare(0, p_.mnt_name.size() + 1, p_.mnt_name + "/") == 0;
+    };
+    std::string out;
+    auto add = [&](const std::string& h) { out += (out.empty() ? "" : ", ") + h; };
+    if (DIR* d = opendir(p_.proc.c_str())) {
+        while (dirent* e = readdir(d)) {
+            if (!numeric(e->d_name))
+                continue;
+            std::string base = p_.proc + "/" + e->d_name, comm = trim(read_small(base + "/comm"));
+            std::string who = std::string(e->d_name) + " " + (comm.empty() ? "?" : comm), c = link_of(base + "/cwd");
+            if (under(c))
+                add(who + " cwd " + c);
+            if (DIR* f = opendir((base + "/fd").c_str())) {
+                while (dirent* x = readdir(f)) {
+                    std::string l = x->d_name[0] == '.' ? "" : link_of(base + "/fd/" + x->d_name);
+                    if (under(l))
+                        add(who + " fd " + x->d_name + " " + l);
+                }
+                closedir(f);
+            }
+        }
+        closedir(d);
+    }
+    if (read_small(p_.proc + "/self/maps").find(" " + p_.mnt_name + "/") != std::string::npos)
+        add("self maps");
+    for (const SdTask& t : hooks_.unheld())
+        add(t.name);
+    return out;
 }
 
 void SdMachine::resolve_live(const MountLine& m)
@@ -1914,8 +2086,12 @@ void SdMachine::check()
     bool changed = pres != last_present_ || d != last_disk_;
     bool kick = kick_ || changed;
     kick_ = false;
-    if (changed)
+    if (changed) {
         busy_logged_ = ro_noted_ = false;
+        refused_.clear();
+        made_.clear();
+        reused_ = noted_ = false;
+    }
     last_present_ = pres;
     last_disk_ = d;
     MountLine m;
@@ -1962,7 +2138,7 @@ void SdMachine::check()
             advance_mount();
         return;
     case SdState::Unmounted:
-        if (detaching_)
+        if (detaching_ || holding(mt ? &m : nullptr, pres))
             return;
         if (mt && pres && !moved && dev_match(d) == DevMatch::Same && !exists(p_.marker))
             begin_mount(Adopt::Check);
@@ -1996,6 +2172,9 @@ void SdMachine::uevent(const Uevent& e)
     if (e.subsystem != "block" || e.devname.compare(0, 6, "mmcblk") != 0 || state_ == SdState::Exported ||
         state_ == SdState::Formatting)
         return;
+    if (e.devtype == "disk" && (e.action == "add" || e.action == "remove") &&
+        (e.devname == disk_ || on_card_host(p_.block, e.devname)))
+        reused_ = noted_ = false;
     if (e.action == "add") {
         if (e.devtype == "disk" && on_card_host(p_.block, e.devname))
             disk_ = e.devname;
@@ -2934,7 +3113,7 @@ void SdMachine::lend()
 
 bool SdMachine::hw_ro() const
 {
-    return trim(read_small(p_.block + "/" + disk_ + "/ro")) == "1";
+    return trim(read_small(p_.block + "/" + disk() + "/ro")) == "1";
 }
 
 bool SdMachine::adopt_fix()

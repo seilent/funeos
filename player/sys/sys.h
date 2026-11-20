@@ -280,7 +280,6 @@ private:
 #ifdef FD_BOARD_A105
     UptKeepIo keep_io_;
 #endif
-    bool mtp_ro_logged_ = false;
 };
 
 }

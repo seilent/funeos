@@ -733,8 +733,8 @@ fx NowPlaying::lyric_blocks(int line, std::vector<LyricBlock>& out)
     out.clear();
     const SizeTable& s = sz();
     fx cp = s.npLyricPitch, np = s.npNextPitch;
-    bool none = line == kNoLyrics || !lyrics_;
-    size_t cur_n = none || line >= 0 ? std::max<size_t>(wrapped(none ? -1 : line, true).size(), 1) : 0;
+    bool none = line == kNoLyrics || !lyrics_, blank = !none && line < 0;
+    size_t cur_n = blank ? 1 : std::max<size_t>(wrapped(none ? -1 : line, true).size(), 1);
     auto next_index = [&](int& i) -> int {
         if (none)
             return i++ == 0 && !shown_.next.empty() ? -1 : -2;
@@ -757,7 +757,7 @@ fx NowPlaying::lyric_blocks(int line, std::vector<LyricBlock>& out)
         slot += (fx)prev_n * np;
     }
     if (cur_n) {
-        out.push_back({none ? -1 : line, true, slot, (int)cur_n, cp, s.npLyric.alpha});
+        out.push_back({none ? -1 : line, true, slot, (int)cur_n, cp, blank ? 0 : s.npLyric.alpha, blank});
         slot += (fx)cur_n * cp;
     }
     int i = after;
@@ -791,7 +791,7 @@ void NowPlaying::pair_blocks(std::vector<LyricBlock>& a, const std::vector<Lyric
         return;
     int first = a.front().line, last = a.back().line;
     for (int i = (int)b.size() - 1; i >= 0; i--)
-        if (b[(size_t)i].line < first && !in(a, b[(size_t)i].line)) {
+        if (!b[(size_t)i].blank && b[(size_t)i].line < first && !in(a, b[(size_t)i].line)) {
             LyricBlock v = off(b[(size_t)i].line);
             v.top = a.front().top - (fx)v.rows * v.pitch;
             a.insert(a.begin(), v);
@@ -801,6 +801,13 @@ void NowPlaying::pair_blocks(std::vector<LyricBlock>& a, const std::vector<Lyric
             LyricBlock v = off(x.line);
             v.top = a.back().top + (fx)a.back().rows * a.back().pitch;
             a.push_back(v);
+        }
+    for (const LyricBlock& x : b)
+        if (x.line > first && x.line < last && !in(a, x.line) && wrapped(x.line, false).empty()) {
+            auto at = std::find_if(a.begin(), a.end(), [&](const LyricBlock& y) { return y.line > x.line; });
+            LyricBlock v = off(x.line);
+            v.top = at->top;
+            a.insert(at, v);
         }
 }
 
@@ -820,7 +827,9 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p)
                 return &x;
         return nullptr;
     };
+    auto edge = [](fx u) { return (int)((to_px(u) + kOne - 1) >> kFxBits); };
     col_rows_.clear();
+    forms_.clear();
     std::vector<ColumnDraw>& ds = col_draws_;
     ds.clear();
     auto drawn = [&](int line) -> const ColumnDraw* {
@@ -845,19 +854,19 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p)
             else if (d.fa && d.fb && d.fb->line > to && !nx)
                 nx = &d;
         if (in) {
-            bool held = nx && nx->fb->top > nx->fa->top;
-            if (held)
+            in->cut = true;
+            if (nx && nx->fb->top > nx->fa->top) {
+                fx rise = fx_lerp(in->fa->top, in->fb->top, half) - in->fb->top;
                 for (ColumnDraw& d : ds)
                     if (d.fa && d.fb && d.fb->line > to) {
+                        const LyricBlock& k = p < half ? *d.fa : *d.fb;
                         d.side = p < half ? 1 : 2;
-                        d.top = p < half ? d.fa->top : d.fb->top;
-                        d.h = height(p < half ? *d.fa : *d.fb);
+                        d.h = height(k);
+                        d.top = k.top + in->top - (p < half ? in->fa->top : in->fb->top);
+                        d.cut = p < half ? edge(k.top + d.h) > edge(vis_a) : edge(k.top + rise + d.h) > edge(vis_b);
                     }
-            fx lim = kLay.lyric_bottom;
-            if (held)
-                lim = p < half ? nx->fa->top : nx->fb->top;
-            else if (nx)
-                lim = fx_lerp(nx->fa->top, nx->fb->top, p);
+            }
+            fx lim = nx ? nx->top : kLay.lyric_bottom;
             in->h = std::min(in->top + height(p < half ? *in->fa : *in->fb), lim) - in->top;
         }
         for (int i = (int)a.size() - 1; i >= 0; i--) {
@@ -881,41 +890,30 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p)
             ds.push_back({nullptr, &y, top, fx_mul(height(y), p)});
         }
     }
-    auto edge = [](fx u) { return (int)((to_px(u) + kOne - 1) >> kFxBits); };
     col_bottom_ = std::max(vis_a, vis_b);
     int col_y0 = edge(tok::npTextTop), col_y1 = edge(col_bottom_), room_y1 = edge(tok::npLyricBottom);
     int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge);
     int cap = px(tok::scrollbar_x);
     bool rtl = lyr_dir_ == Dir::Rtl;
-    auto baseline = [](const LyricBlock& k, fx slot) {
-        return px(slot + (k.pitch + fx_mul(tok::capHeight, lyric_role(k.big).size)) / 2);
-    };
+    auto pen = [](fx rest, fx top, fx y) { return px(top - rest) + px(rest + y); };
+    auto mid = [](fx pitch, bool big) { return (pitch + fx_mul(tok::capHeight, lyric_role(big).size)) / 2; };
     auto rows = [&](const LyricBlock& k) {
         const std::vector<GlyphRun>& w = wrapped(k.line, k.big);
         return k.big ? std::min(w.size(), (size_t)k.rows) : w.size();
     };
     auto form = [&](const LyricBlock& k, fx top, fx alpha, Rect clip) {
-        int a8 = alpha256(alpha);
-        if (a8 <= 0)
-            return;
-        const std::vector<GlyphRun>& w = wrapped(k.line, k.big);
-        fx slot = top;
-        Ink ink(c, k.big ? InkRole::Plane : InkRole::Sub, kPartTitle, k.line);
-        for (size_t i = 0; i < rows(k); i++) {
-            int x = rtl && k.line >= 0 ? right64 - w[i].width64 : x64;
-            draw_row(c, k.line, w[i], x, baseline(k, slot), a8, clip, cap, px(slot), px(slot + k.pitch));
-            slot += k.pitch;
-        }
+        forms_.push_back({k.line, k.big, k.top, top, (int)rows(k), k.pitch, alpha, clip});
     };
     auto grow = [&](const LyricBlock& k, const ColumnDraw& d, int& y0, int& y1) {
         const std::vector<GlyphRun>& w = wrapped(k.line, k.big);
         size_t n = rows(k);
         if (!n)
             return;
+        fx m = mid(k.pitch, k.big);
         if (edge(d.top) >= col_y0 && edge(d.top) < col_y1)
-            y0 = std::max(col_y0, std::min(y0, baseline(k, d.top) - ((w[0].ink_top64 + 63) >> 6)));
-        if (d.h == height(k) && edge(d.top + d.h) <= col_y1 && (!d.fa || d.fa->alpha > 0)) {
-            int tail = baseline(k, d.top + (fx)(n - 1) * k.pitch) + ((w[n - 1].ink_bottom64 + 63) >> 6);
+            y0 = std::max(col_y0, std::min(y0, pen(k.top, d.top, m) - ((w[0].ink_top64 + 63) >> 6)));
+        if (!d.cut && d.h == height(k) && edge(d.top + d.h) <= col_y1 && (!d.fa || d.fa->alpha > 0)) {
+            int tail = pen(k.top, d.top, (fx)(n - 1) * k.pitch + m) + ((w[n - 1].ink_bottom64 + 63) >> 6);
             y1 = std::max(y1, std::min(room_y1, tail));
         }
     };
@@ -949,15 +947,26 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p)
         if (fn && shown(an))
             grow(*fn, d, y0, y1);
         Rect clip{px(tok::edge), y0, px(tok::canvasW - tok::edge), y1};
-        if (fo) {
+        if (fo && shown(ao)) {
             form(*fo, d.top, ao, clip);
-            if (shown(ao))
-                col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, 1});
+            col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, 1});
         }
-        if (fn) {
+        if (fn && shown(an)) {
             form(*fn, d.top, an, clip);
-            if (shown(an))
-                col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, side});
+            col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, side});
+        }
+    }
+    for (const Form& f : forms_) {
+        const std::vector<GlyphRun>& w = wrapped(f.line, f.big);
+        int a8 = alpha256(f.alpha);
+        fx m = mid(f.pitch, f.big);
+        Ink ink(c, f.big ? InkRole::Plane : InkRole::Sub, kPartTitle, f.line);
+        for (size_t i = 0; i < (size_t)f.rows && i < w.size(); i++) {
+            fx y = (fx)i * f.pitch;
+            const GlyphRun& r = w[i];
+            int x = rtl && f.line >= 0 ? right64 - r.width64 : x64;
+            draw_row(c, f.line, r, x, pen(f.rest, f.top, y + m), a8, f.clip, cap, pen(f.rest, f.top, y),
+                     pen(f.rest, f.top, y + f.pitch));
         }
     }
 }

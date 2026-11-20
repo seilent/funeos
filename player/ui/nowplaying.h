@@ -834,6 +834,14 @@ public:
         int px, up, down, y0, y1;
     };
     const std::vector<RowDraw>& row_draws() const { return row_draws_; }
+    struct Form {
+        int line;
+        bool big;
+        fx rest, top;
+        int rows;
+        fx pitch, alpha;
+        Rect clip;
+    };
     fx column_bottom() const { return col_bottom_; }
 
 private:
@@ -965,6 +973,7 @@ private:
         fx top;
         int rows;
         fx pitch, alpha;
+        bool blank = false;
     };
     fx lyric_blocks(int line, std::vector<LyricBlock>& out);
     void pair_blocks(std::vector<LyricBlock>& a, const std::vector<LyricBlock>& b);
@@ -973,6 +982,7 @@ private:
         const LyricBlock* fb;
         fx top, h;
         int side = 0;
+        bool cut = false;
     };
     void draw_column(Canvas& c, int from, int to, fx p);
     void wrap_plain();
@@ -1102,6 +1112,7 @@ private:
     std::vector<ColumnDraw> col_draws_;
     std::vector<ColumnRow> col_rows_;
     std::vector<RowDraw> row_draws_;
+    std::vector<Form> forms_;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
     bool phone_track_ = false, switching_ = false;

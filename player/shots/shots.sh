@@ -314,7 +314,7 @@ lyfade_list=(lyfade:150:back:100 lyfade:500:key:380)
 lycue_list=(lycue:1000:start lycue:1000:middle lycue:1000:end lycue:1000:empty)
 lyslide_list=(lyslide:50:short lyslide:50:long4 lyslide:50:fromlong lyslide:50:first lyslide:50:cjk lyslide:50:cue
     lyslide:50:oneto2 lyslide:50:line01 lyslide:50:twoto2 lyslide:50:first2 lyslide:50:partfit
-    lyslide:400:short)
+    lyslide:50:netzero lyslide:50:cjk3 lyslide:50:emptyride lyslide:50:emptylast lyslide:400:short)
 lyoff_list=(lyoff:1000:sheet lyoff:1000:edit lyoff:1000:minus lyoff:1000:plus lyoff:500:kbd lyoff:500:refused
     lyoff:1000:typed)
 shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" "${lyfade_list[@]}"
@@ -325,7 +325,7 @@ lybg_list=(lybg:1000:bright lybg:1000:busy lybg:1000:text lybg:1000:small lybg:1
 [[ $board == a105 ]] && for sh in "${lybg_list[@]}"; do [[ $sh == lybg:1000:tidal ]] || shot_list+=("$sh"); done
 rtl_list=(lymode:1000:he lymode:1000:hepoint lymode:1000:ar lymode:1000:armix lymode:1000:arlong lymode:1000:harakat
     lymode:1000:sorani lymode:1000:heplain lymode:1000:arplain lymode:1000:arend lymode:1000:arplainend lyslide:25:ar
-    lyoff:1000:sheet:ar)
+    lyslide:25:arride lyoff:1000:sheet:ar)
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${rtl_list[@]}")
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white

@@ -18,7 +18,12 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
         v = {{0, "صقيع على المرج"}, {2000, "كل موجة تغني مرة أخرى"}, {4000, "انطفأت الأقباس"},
              {6000, "خط رأسي مرة أخرى"}, {6000 + gap, "تحت قبة رحبة جدا"}, {7000 + gap, "خلف أيك هادئ"},
              {8000 + gap, "لا ضياع لنرتاح"}};
-    else if (how == "long4")
+    else if (how == "arride") {
+        std::string two = "كل موجة تغني مرة أخرى وظللنا نرقص نحو المطر حتى المساء";
+        v = {{0, "صقيع على المرج"}, {2000, two}, {2000 + gap, two + " ثلجِ"}, {3000 + gap, two},
+             {4000 + gap, two + " ثلجِ"}, {5000 + gap, two}, {6000 + gap, two}, {7000 + gap, two}};
+        from = 0;
+    } else if (how == "long4")
         v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
              {6000, four}, {9000, "Sparks off"},
              {10000, "Behind the still grove"}};
@@ -29,6 +34,10 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
         v = {{0, "夜明けの空"}, {2000, "君の声が聞こえる"}, {4000, "丸屋根の下で"},
              {6000, "水車小屋の炎が低くなるまで、僕らは雨の方へ踊り続けた"}, {9000, "もう一度頭を縫い直す"},
              {12000, "静かな木立"}};
+    else if (how == "cjk3")
+        v = {{0, "夜明けの空"}, {2000, "君の声が聞こえる"}, {4000, "丸屋根の下で"},
+             {6000, "君の声が聞こえる夜明けの空に丸屋根が浮かぶ"}, {6000 + gap, "もう一度頭を縫い直す"},
+             {7000 + gap, "静かな木立"}, {8000 + gap, "遠くの水車小屋"}};
     else if (how == "first") {
         v = {{6000, "Frost on the glade"}, {8000, "Every wave sings once more"}, {10000, "Hang on until the evening"},
              {12000, "Under a broad dome"}};
@@ -39,11 +48,20 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
     else if (how == "prevhide")
         v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
              {6000, five}, {9000, "Sparks off"}, {10000, "Behind the still grove"}};
-    else if (how == "last")
+    else if (how == "emptyride") {
+        v = {{0, "Hang on"}, {2000, ""}, {2000 + gap, "Sew my head again"}, {3000 + gap, "Under a broad dome"},
+             {4000 + gap, "Behind the still grove"}, {5000 + gap, "Nothing lost to rest"},
+             {6000 + gap, "Frost on the glade"}};
+        from = 0;
+    } else if (how == "last" || how == "emptylast") {
         v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
              {6000, "Nothing lost to rest"}};
-    else if (how == "oneto1" || how == "oneto2" || how == "line01" || how == "twoto1" || how == "twoto2" ||
-             how == "first2" || how == "partfit") {
+        if (how == "emptylast") {
+            v.push_back({8000, ""});
+            from = 3;
+        }
+    } else if (how == "oneto1" || how == "oneto2" || how == "line01" || how == "twoto1" || how == "twoto2" ||
+             how == "first2" || how == "partfit" || how == "netzero") {
         static const std::map<char, std::vector<std::string>> pool = {
             {'a', {"Frost on the glade", "Sparks off", "Sew my head again", "Nothing lost to rest", "Under the last glint",
                    "Hang on", "Broad dome", "Still grove", "Hum with us", "One more step"}},
@@ -55,9 +73,9 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
             {'g', {"We held on dancing towards the rain until the mill flares were low and the evening came slow"}}};
         const std::map<std::string, std::string> codes = {
             {"oneto1", "aaaaaaaaa"}, {"oneto2", "aaabaaaaa"}, {"line01", "abaaaaaa"}, {"twoto1", "aabaaaaaa"},
-            {"twoto2", "aabbaaaaa"}, {"first2", "baaaaaaa"}, {"partfit", "aabcaaebeaac"}};
+            {"twoto2", "aabbaaaaa"}, {"first2", "baaaaaaa"}, {"partfit", "aabcaaebeaac"}, {"netzero", "bbaaaaaaa"}};
         std::string code = codes.at(how);
-        from = how == "line01" ? 0 : how == "first2" ? -1 : 2;
+        from = how == "line01" || how == "netzero" ? 0 : how == "first2" ? -1 : 2;
         std::map<char, size_t> used;
         int t = from < 0 ? 6000 : 0;
         for (int k = 0; k < (int)code.size(); k++) {

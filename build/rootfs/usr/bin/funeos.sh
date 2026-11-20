@@ -58,7 +58,6 @@ if [ $fam = x1600 ] || [ $fam = a105 ]; then
     fi
 fi
 child=
-nodev=0
 devsaid=0
 pendsaid=0
 hung=0
@@ -938,13 +937,6 @@ to_rec() {
 }
 
 crashnet() {
-    if [ $fam != x1600 ] && [ $nodev = 0 ] && devbin && devtrust; then
-        nodev=1
-        put_n 0
-        [ $fam = a105 ] && { c=0; put "$crashes" 0; }
-        say "n $1, dev binary off until the next boot"
-        return
-    fi
     [ $fam = a105 ] && to_rec "n $1, c $c"
     if [ $fam = x1600 ]; then
         cardfw_net
@@ -2420,9 +2412,9 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
         bin=$r/usr/bin/funeos
-        if [ $nodev = 0 ] && devbin; then
+        if devbin; then
             devtrust say && bin=$d/dev/funeos
-        elif [ $nodev = 0 ] && [ $devsaid = 0 ] && devbad; then
+        elif [ $devsaid = 0 ] && devbad; then
             devrefused
         fi
         arg=

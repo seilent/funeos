@@ -105,6 +105,23 @@ off() {
     return 0
 }
 
+bind() {
+    local i=0 u
+    while [ $i -lt 50 ]; do
+        [ -e "$ffs/adb/ep1" ] && { [ ! -L "$g/configs/c.1/ffs.mtp" ] || [ -e "$r/dev/ffs-mtp/ep1" ]; } && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    if [ $i = 50 ]; then
+        echo "S440adb: bind given up, ep1 not up in 5 s" 2> /dev/null > "$r/dev/kmsg"
+        return 0
+    fi
+    [ -e "$g/configs/c.1/ffs.adb" ] || return 0
+    [ -z "$(cat "$g/UDC" 2> /dev/null)" ] || return 0
+    u=$(ls "$r/sys/class/udc" 2> /dev/null | head -n 1)
+    [ -n "$u" ] && echo "$u" > "$g/UDC"
+}
+
 adb_stop() {
     local k=1
     cd "$g" || return 1
@@ -153,6 +170,9 @@ case "$1" in
     off)
         off
         ;;
+    bind)
+        bind
+        ;;
     stop)
         if [ "$#" != 1 ]; then
             echo "Usage: $0 stop"
@@ -165,7 +185,7 @@ case "$1" in
         adb_stop
         ;;
     *)
-        echo "Usage: $0 {start|stop|gadget|on|off}"
+        echo "Usage: $0 {start|stop|gadget|on|off|bind}"
         exit 1
         ;;
 esac

@@ -796,6 +796,41 @@ builtcases() {
         "fw-$b: build/x1600/alsa.txt is not what build/lib/alsalist.py lists for the stock and the bt out usr/share/alsa" \
         FUNEOS_BT_OUT="$c/bt" "${nargs[@]}" pack
     sudo -n rm -rf "${c:?}"
+
+    if [[ $b == v1 ]]; then
+        c=$k/$b-nohook
+        place "$b" "$c" || missing "$c not placed"
+        sudo -n cp -a "$d/stage" "$c/stage" && sudo -n rm -f "$c/stage/sbin/usb_adb_enable.sh" &&
+            squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" ||
+            missing "$c image not made"
+        run "$b image without the adbd hook" "sbin/usb_adb_enable.sh: image" "${nargs[@]}" verify
+        sudo -n rm -rf "${c:?}"
+    else
+        c=$k/$b-adbd
+        place "$b" "$c" || missing "$c not placed"
+        stockcopy "$c" || missing "$c not placed"
+        m=$(sudo -n md5sum < "$(realpath -e "$u")/rootfs/usr/bin/adbd" | cut -c1-32)
+        for f in "$nu/rootfs/usr/bin/adbd" "$c/stage/usr/bin/adbd"; do
+            [[ $f == "$nu"/* ]] || sudo -n cp -a "$d/stage" "$c/stage" || missing "$c stage not copied"
+            sudo -n python3 -c 'import sys; p = sys.argv[1]; b = open(p, "rb").read()
+n = b.replace(b"/sbin/usb_adb_enable.sh", b"/sbin/usb_adb_fwnegx.sh")
+sys.exit(n == b or open(p, "wb").write(n) != len(n))' "$f" || missing "$f hook string not changed"
+        done
+        squash "$c" u/rootfs stock.sq && squash "$c" stage rootfs.new && sudo -n rm -rf "${nu:?}/iso/ota_v0" &&
+            sudo -n chown -R "$(id -u):$(id -g)" "$nu/iso" && mkdir -p "$c/siso" && ota "$c/siso" "$nu/xImage" "$c/stock.sq" &&
+            cp -a "$c/siso/ota_v0" "$nu/iso/" && cp "$u/iso/ota_v0/ota_v0.ok" "$nu/iso/ota_v0/" &&
+            sudo -n cp "$c/stock.sq" "$nu/rootfs.squashfs" && mkiso "$c" "$x" "$c/rootfs.new" "$nu/iso" "$c/w/out/$b.upt" ||
+            missing "$c image not made"
+        run "$b adbd without the hook name" "fw-$b: usr/bin/adbd does not run /sbin/usb_adb_enable.sh" "${nargs[@]}" verify
+        if [[ $(sudo -n md5sum < "$(realpath -e "$u")/rootfs/usr/bin/adbd" | cut -c1-32) == "$m" ]]; then
+            echo "PASS $side $b adbd case: the shared stock adbd unchanged ($m)"
+            pass=$((pass + 1))
+        else
+            echo "FAIL $side $b adbd case: the shared stock adbd changed from $m"
+            fail=$((fail + 1))
+        fi
+        sudo -n rm -rf "${c:?}"
+    fi
 }
 
 for tree in "${trees[@]}"; do

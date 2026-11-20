@@ -647,6 +647,8 @@ EOF
     for p in "${execs[@]}"; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
+    sudo -n strings -n 5 "$t/rn/usr/bin/adbd" | grep -qxF /sbin/usb_adb_enable.sh ||
+        die "usr/bin/adbd does not run /sbin/usb_adb_enable.sh"
     id=$(mtp_id)
     sudo -n grep -qx "mtp:x:$id:$id:mtp:/:/bin/false" "$t/rn/etc/passwd" && sudo -n grep -qx "mtp:x:$id:" "$t/rn/etc/group" ||
         die "no mtp user and group $id in the image"

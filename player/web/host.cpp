@@ -99,17 +99,22 @@ void WebHost::opened()
     busy_ip_.clear();
     bind_from_ = bind_at_ = -1;
     address_.clear();
-    if (!auth_ || !auth_->ready() || (saved_ && saved_->ready() && !saved_->ok)) {
+    if (!auth_ || !auth_->loaded() || (saved_ && saved_->ready() && !saved_->ok)) {
         link_.set_web(nullptr);
         saved_.reset();
         auth_.reset();
         auth_ = std::make_unique<WebAuth>(o_.dir, o_.persist);
         builds_++;
-        if (!auth_->ready()) {
-            address_ = "not ready: " + auth_->why();
-            sticky_ = true;
-            return;
-        }
+    } else {
+        save();
+        auth_->remake();
+    }
+    if (!auth_->ready()) {
+        address_ = "not ready: " + auth_->why();
+        sticky_ = true;
+        return;
+    }
+    if (!saved_) {
         link_.set_web(auth_.get());
         saved_ = auth_->save();
     }
@@ -140,7 +145,7 @@ void WebHost::tick(const WebWant& w, int64_t now)
         opened();
     }
     if (saved_ && !ready() && saved_->ready() && !sticky_) {
-        address_ = "not ready: id not written";
+        address_ = "not ready: " + (auth_->ready() ? std::string("id not written") : auth_->why());
         sticky_ = true;
     }
     bool want = w.hold && w.run && !w.ip.empty() && ready() && !sticky_;
@@ -434,6 +439,7 @@ WebModel WebHost::model(int64_t now)
     if (!held_ || !auth_ || !auth_->ready())
         return m;
     m.ready = true;
+    m.unsaved = auth_->unsaved();
     if (const WebAccount* a = auth_->account())
         m.user = a->user;
     for (const WebToken& t : auth_->tokens())
@@ -467,5 +473,11 @@ void WebHost::forget(uint32_t id, int64_t now) { link_.web_forget(id, now); }
 void WebHost::forget_all(int64_t now) { link_.web_forget_all(now); }
 
 void WebHost::drop_account(int64_t now) { link_.web_drop_account(now); }
+
+void WebHost::save()
+{
+    if (auth_ && auth_->loaded() && auth_->unsaved())
+        auth_->save();
+}
 
 }

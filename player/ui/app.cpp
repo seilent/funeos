@@ -12265,14 +12265,16 @@ void App::web_rows()
     const std::vector<std::string> address = {"starting",      "no address",  "not connected", "unavailable",
                                               "join a network", "card format", "port 80 busy"};
     const std::vector<std::string> pair = {"waiting for browser", "unavailable"};
-    const std::vector<std::string> account = {"no account", "not ready", "no account, logins slowed"};
+    const std::vector<std::string> account = {"no account", "not ready", "no account, logins slowed",
+                                              "no account, not saved"};
     const std::vector<std::string> browsers = {"none", "not ready", "8 remembered"};
     std::string user = !web_m_.ready ? "not ready" : web_m_.user.empty() ? "no account" : web_m_.user;
-    std::string slowed = web_m_.ready && web_m_.slowed ? ", logins slowed" : "";
+    std::string suffix = std::string(web_m_.ready && web_m_.slowed ? ", logins slowed" : "") +
+                         (web_m_.ready && web_m_.unsaved ? ", not saved" : "");
     std::vector<std::string> values = {
         web_address(),
         web_m_.armed ? "waiting for browser" : !web_m_.running ? "unavailable" : "",
-        user + slowed,
+        user + suffix,
         !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
         c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none",
         "none"};
@@ -12285,7 +12287,7 @@ void App::web_rows()
     };
     row(K::WebAddress, "address", values[0], address);
     row(K::WebPair, "pair browser", values[1], pair);
-    row(K::WebAccount, "account", user, account, slowed);
+    row(K::WebAccount, "account", user, account, suffix);
     row(K::WebBrowsers, "browsers", values[3], browsers);
     row(K::WebConnected, "connected", values[4], {});
     row(K::WebChanges, "card changes", values[5], {});
@@ -12312,6 +12314,8 @@ void App::web_act(LedPage::Act a, int64_t now)
         web_press_pair(now);
         return;
     case K::WebAccount:
+        if (web_m_.ready && web_m_.unsaved && web_send_)
+            web_send_->save();
         if (web_m_.ready && web_m_.user.empty() && web_m_.slowed)
             open_web_info(now);
         else if (web_m_.ready && !web_m_.user.empty())

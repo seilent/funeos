@@ -174,10 +174,14 @@ void LinkServer::web_pair_end(Peer& p, LinkCommand& c, int64_t now)
                                                     web_derive((const uint8_t*)ab.data(), ab.size(), shared,
                                                                sizeof shared, info, o.token.data(), o.token.size()) &&
                                                     web_derive(nullptr, 0, o.token.data(), o.token.size(),
-                                                               "funeos-web key 1" + ab, o.key.data(), o.key.size());
+                                                               "funeos-web key 1" + ab, o.key.data(), o.key.size()) &&
+                                                    web_pad(shared, o.pb, o.pd, o.nb, o.nd, o.pad);
                                           link_wipe(shared, sizeof shared);
                                           link_wipe(o.sk.data(), o.sk.size());
-                                          return ok && web_sas(o.pb, o.pd, o.nb, o.nd, o.sas);
+                                          ok = ok && web_sas(o.pb, o.pd, o.nb, o.nd, o.sas);
+                                          if (!ok)
+                                              link_wipe(o.pad.data(), o.pad.size());
+                                          return ok;
                                       },
                                       w.op));
 }
@@ -187,18 +191,20 @@ void LinkServer::web_answer(bool ok, int64_t now)
     if (!web_ask_.gen)
         return;
     Peer* p = peer(web_ask_.gen);
+    std::string ip = web_ask_.ip;
     web_ask_ = WebAsk();
-    if (!p || !p->web || p->web->step != WebPeer::ask)
-        return;
-    WebPeer& w = *p->web;
-    if (!ok) {
-        w.step = WebPeer::done;
-        int64_t t = clock_().boot, until = web_->pair_cool.fail(w.ip, t);
-        fprintf(stderr, "funeos: web pairing from %s not confirmed, wait %lld s\n", w.ip.c_str(),
-                (long long)(until - t) / 1000);
-        p->s->fail(w.c, proto::err::refused, "refused", now);
+    bool live = p && p->web && p->web->step == WebPeer::ask;
+    if (!ok || !live) {
+        int64_t t = clock_().boot, until = web_->pair_cool.fail(ip, t);
+        fprintf(stderr, "funeos: web pairing from %s %s, wait %lld s\n", ip.c_str(),
+                live ? "not confirmed" : "closed before the press", (long long)(until - t) / 1000);
+        if (!live)
+            return;
+        p->web->step = WebPeer::done;
+        p->s->fail(p->web->c, proto::err::refused, "refused", now);
         return;
     }
+    WebPeer& w = *p->web;
     w.token = web_->new_id();
     if (!w.token)
         return p->s->close("random");
@@ -224,29 +230,40 @@ void LinkServer::web_account(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
     }
+    w.step = WebPeer::done;
+    WebPad pad = w.op->pad, v{};
+    link_wipe(w.op->pad.data(), w.op->pad.size());
     if (web_->committing() || !w.token || web_->token(w.token)) {
         wipe_body();
+        link_wipe(pad.data(), pad.size());
         p.s->fail(c, proto::err::busy, "busy", now);
         return;
     }
-    w.step = WebPeer::done;
     WebAccount a;
+    const WebAccount* had = web_->account();
     a.user = c.body.str("user");
     a.iterations = (uint32_t)c.body.u("iterations");
     bool ok = !a.user.empty() && web_clean(a.user) == a.user && take(c, "salt", a.salt) &&
-              a.iterations >= (uint32_t)proto::webIterationsMin && take(c, "w0", a.w0) && take(c, "L", a.L) &&
-              web_scalar(a.w0.data(), a.w0.size()) && web_point(a.L.data(), a.L.size());
+              (!had || had->salt != a.salt) && a.iterations >= (uint32_t)proto::webIterationsMin &&
+              a.iterations <= (uint32_t)proto::webIterationsMax && take(c, "verifier", v);
     wipe_body();
+    for (size_t i = 0; i < v.size(); i++)
+        v[i] ^= pad[i];
+    memcpy(a.w0.data(), v.data(), a.w0.size());
+    memcpy(a.L.data(), v.data() + a.w0.size(), a.L.size());
+    link_wipe(v.data(), v.size());
+    link_wipe(pad.data(), pad.size());
+    ok = ok && web_scalar(a.w0.data(), a.w0.size()) && web_point(a.L.data(), a.L.size());
     if (!ok) {
         p.s->fail(c, proto::err::badValue, "bad value", now);
         return;
     }
-    bool reset = web_->account() != nullptr;
+    bool reset = had != nullptr;
     web_->keep();
     web_->set_account(a);
     if (reset)
         web_->drop_tokens();
-    web_->add(w.token, w.op->token, w.label, app_.link_wall());
+    web_->add(w.token, w.op->token, w.label, app_.link_wall(), &w.evicted);
     w.reset = reset;
     web_defer(p, c, WebPeer::account, web_->commit(w.token));
 }
@@ -374,9 +391,10 @@ void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
         link_wipe(w.key.data(), w.key.size());
         return web_full(p, c, now);
     }
-    w.token = web_->add(id, cur, web_clean(c.body.str("label")), app_.link_wall());
+    w.token = id;
+    std::shared_ptr<WebOp> write = web_->admit(id, cur, web_clean(c.body.str("label")), app_.link_wall());
     link_wipe(cur.data(), cur.size());
-    web_defer(p, c, WebPeer::remember, web_->save());
+    web_defer(p, c, WebPeer::remember, write);
 }
 
 void LinkServer::web_auth(Peer& p, LinkCommand& c, int64_t now)
@@ -402,7 +420,10 @@ void LinkServer::web_auth(Peer& p, LinkCommand& c, int64_t now)
         return web_proof(k, w.nonce.data(), hello_.boot_id, want) && web_same(want, proof.data(), sizeof want);
     };
     WebKey none{};
-    bool cur = by(t ? t->cur : none), next = t && t->has_next && by(t->next), old = t && t->has_old && by(t->old);
+    bool cur = by(t ? t->cur : none), next = by(t && t->has_next ? t->next : none),
+         old = by(t && t->has_old ? t->old : none);
+    next = next && t && t->has_next;
+    old = old && t && t->has_old;
     link_wipe(want, sizeof want);
     if (!t || (!cur && !next)) {
         if (t && old) {
@@ -483,6 +504,14 @@ bool LinkServer::web_seat(Peer& p, int64_t now)
     log_info("funeos: web session %u closed for session %u, %d at the cap\n", idle->gen, p.gen, board::kWebPeers);
     idle->s->bye(proto::val::BYE_REASON::refused, now);
     return n <= (size_t)board::kWebPeers;
+}
+
+void LinkServer::web_evicted(WebPeer& w, int64_t now)
+{
+    uint32_t id = w.evicted.id;
+    w.evicted = WebToken();
+    if (id)
+        web_bye([id](const Peer& o) { return o.web->token == id; }, proto::val::BYE_REASON::refused, now);
 }
 
 void LinkServer::web_full(Peer& p, const LinkCommand& c, int64_t now)
@@ -659,10 +688,9 @@ void LinkServer::web_done(Peer& p, int64_t now)
         return p.s->close("store");
     if (!o.ok) {
         fprintf(stderr, "funeos: web session %u step %d failed\n", p.gen, (int)w.step);
-        if (w.step == WebPeer::remember) {
-            web_->drop(w.token);
+        if (w.step == WebPeer::remember)
             link_wipe(w.key.data(), w.key.size());
-        }
+        w.evicted = WebToken();
         w.step = WebPeer::done;
         p.s->fail(w.c, proto::err::busy, "busy", now);
         return;
@@ -698,6 +726,7 @@ void LinkServer::web_done(Peer& p, int64_t now)
         p.s->web_authed();
         if (w.reset)
             web_bye([&](const Peer& x) { return &x != &p; }, proto::val::BYE_REASON::refused, now);
+        web_evicted(w, now);
         if (!web_bound(p, w.token, now))
             return web_full(p, w.c, now);
         r.u32(proto::tag::WEB_ACCOUNT_reply::tokenId, w.token);
@@ -748,6 +777,8 @@ void LinkServer::web_poll(int64_t now)
     if (!web_)
         return;
     web_->poll();
+    for (uint32_t id : web_->take_evicted())
+        web_bye([id](const Peer& o) { return o.web->token == id; }, proto::val::BYE_REASON::refused, now);
     if (web_login_ && web_login_->ready())
         web_login_.reset();
     if (web_ask_.gen && (!peer(web_ask_.gen) || now >= web_ask_.until))
@@ -787,7 +818,7 @@ void LinkServer::web_wake(int64_t now)
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
-    if (web_->committing())
+    if (web_->committing() || web_->saving())
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     for (const auto& p : peers_) {
         if (!p->web || p->s->closed())

@@ -109,6 +109,7 @@ inline constexpr Const kConsts[] = {
     {"webPassMinChars", "8"},
     {"webPassMaxBytes", "64"},
     {"webIterationsMin", "100000"},
+    {"webIterationsMax", "10000000"},
     {"webStreamIdBytes", "16"},
     {"webStreamsMax", "2"},
     {"webArmMs", "60000"},
@@ -116,7 +117,7 @@ inline constexpr Const kConsts[] = {
     {"webAccountMs", "300000"},
     {"webSampleMs", "5000"},
 };
-inline constexpr int kConstCount = 75;
+inline constexpr int kConstCount = 76;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -920,8 +921,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_ACCOUNT", 1, "user", "str", Kind::Str, false},
     {"WEB_ACCOUNT", 2, "salt", "bytes", Kind::Bytes, false},
     {"WEB_ACCOUNT", 3, "iterations", "u32", Kind::U32, false},
-    {"WEB_ACCOUNT", 4, "w0", "bytes", Kind::Bytes, false},
-    {"WEB_ACCOUNT", 5, "L", "bytes", Kind::Bytes, false},
+    {"WEB_ACCOUNT", 4, "verifier", "bytes", Kind::Bytes, false},
     {"WEB_ACCOUNT.reply", 1, "tokenId", "u32", Kind::U32, false},
     {"WEB_LOGIN_INFO", 1, "user", "str", Kind::Str, false},
     {"WEB_LOGIN_INFO.reply", 1, "salt", "bytes", Kind::Bytes, false},
@@ -1099,7 +1099,7 @@ inline constexpr Tag kTags[] = {
     {"TrashRow", 4, "size", "u64", Kind::U64, false},
     {"TrashRow", 5, "files", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 672;
+inline constexpr int kTagCount = 671;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1170,6 +1170,7 @@ inline constexpr int64_t webLabelMaxBytes = 32;
 inline constexpr int64_t webPassMinChars = 8;
 inline constexpr int64_t webPassMaxBytes = 64;
 inline constexpr int64_t webIterationsMin = 100000;
+inline constexpr int64_t webIterationsMax = 10000000;
 inline constexpr int64_t webStreamIdBytes = 16;
 inline constexpr int64_t webStreamsMax = 2;
 inline constexpr int64_t webArmMs = 60000;
@@ -2264,8 +2265,7 @@ namespace WEB_ACCOUNT {
 inline constexpr uint8_t user = 1;
 inline constexpr uint8_t salt = 2;
 inline constexpr uint8_t iterations = 3;
-inline constexpr uint8_t w0 = 4;
-inline constexpr uint8_t L = 5;
+inline constexpr uint8_t verifier = 4;
 }
 namespace WEB_ACCOUNT_reply {
 inline constexpr uint8_t tokenId = 1;

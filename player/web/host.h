@@ -76,6 +76,7 @@ public:
     void forget(uint32_t id, int64_t now) override;
     void forget_all(int64_t now) override;
     void drop_account(int64_t now) override;
+    void save() override;
 
 private:
     void opened();

@@ -268,6 +268,7 @@ private:
         int64_t used = 0;
         bool known = false, reset = false, confirm = false;
         WebKey commit{}, next{}, key{};
+        WebToken evicted;
         std::string label;
         WebSeal* seal = nullptr;
         std::shared_ptr<WebOp> op;
@@ -350,6 +351,7 @@ private:
     bool web_bound(Peer& p, uint32_t token, int64_t now);
     bool web_room(const Peer& p, uint32_t token, int64_t now) const;
     bool web_seat(Peer& p, int64_t now);
+    void web_evicted(WebPeer& w, int64_t now);
     void web_full(Peer& p, const LinkCommand& c, int64_t now);
     void web_use(Peer& p, const LinkCommand& c, int64_t now);
     void web_bye(const std::function<bool(const Peer&)>& which, uint8_t reason, int64_t now);

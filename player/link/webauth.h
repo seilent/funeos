@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "proto.h"
@@ -42,6 +43,7 @@ using WebKey = std::array<uint8_t, 32>;
 using WebNonce = std::array<uint8_t, proto::webNonceBytes>;
 using WebPairNonce = std::array<uint8_t, proto::webPairNonceBytes>;
 using WebPoint = std::array<uint8_t, proto::webShareBytes>;
+using WebPad = std::array<uint8_t, proto::webScalarBytes + proto::webShareBytes>;
 
 struct WebToken {
     uint32_t id = 0;
@@ -68,6 +70,7 @@ struct WebOp {
     WebKey sk{}, pd{}, pb{}, token{}, key{}, w0{}, confirm_v{}, confirm_p{}, shared{};
     WebPairNonce nd{}, nb{};
     WebPoint L{}, x{}, y{};
+    WebPad pad{};
     std::string id_p, id_v;
     uint32_t sas = 0;
 
@@ -156,6 +159,8 @@ public:
     WebAuth& operator=(const WebAuth&) = delete;
 
     bool ready() const { return ready_; }
+    bool loaded() const { return loaded_; }
+    bool remake();
     const std::string& why() const { return why_; }
     const std::array<uint8_t, proto::webIdBytes>& id() const { return id_; }
     const WebAccount* account() const { return account_.user.empty() ? nullptr : &account_; }
@@ -164,10 +169,15 @@ public:
     void keep();
     std::shared_ptr<WebOp> commit(uint32_t own);
     bool committing() const { return (bool)kept_op_; }
+    bool saving() const { return !saving_.empty(); }
+    bool unsaved() const { return failed_ != 0; }
     void poll();
     const std::vector<WebToken>& tokens() const { return tokens_; }
     WebToken* token(uint32_t id);
-    uint32_t add(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall);
+    uint32_t add(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall, WebToken* evicted = nullptr);
+    bool put(const WebToken& t);
+    std::shared_ptr<WebOp> admit(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall);
+    std::vector<uint32_t> take_evicted() { return std::exchange(evicted_, {}); }
     uint32_t new_id();
     void drop(uint32_t id);
     void drop_tokens();
@@ -182,18 +192,36 @@ public:
     WebCap cap;
 
 private:
+    struct Saving {
+        std::shared_ptr<WebOp> op;
+        uint8_t files = 0;
+    };
+    struct Admit {
+        std::shared_ptr<WebOp> op;
+        uint32_t id = 0, epoch = 0;
+        WebToken evicted;
+    };
+
     void load();
+    void refake();
+    std::shared_ptr<WebOp> track(std::shared_ptr<WebOp> op, uint8_t files);
 
     std::string dir_, why_;
     Persist* persist_;
     WebRandom rng_;
     std::array<uint8_t, proto::webIdBytes> id_{};
-    WebKey secret_{};
+    WebKey secret_{}, fake_key_{};
+    WebPoint fake_L_{};
     WebAccount account_, kept_account_;
     std::vector<WebToken> tokens_, kept_tokens_;
     std::shared_ptr<WebOp> kept_op_;
+    std::deque<Saving> saving_;
+    std::deque<Admit> admits_;
+    std::vector<uint32_t> evicted_;
     uint32_t epoch_ = 0, kept_epoch_ = 0, kept_own_ = 0;
-    bool ready_ = true, dirty_ids_ = false, dirty_login_ = false, dirty_tokens_ = false;
+    uint8_t failed_ = 0;
+    bool ready_ = true, loaded_ = false, faked_ = false, dirty_ids_ = false, dirty_login_ = false,
+         dirty_tokens_ = false;
 };
 
 std::string web_clean(const std::string& s);
@@ -213,5 +241,7 @@ bool web_spake(const std::string& context, WebOp& op, const WebKey* y);
 bool web_proof(const WebKey& t, const uint8_t* nonce, uint64_t boot, uint8_t* out);
 bool web_mac(const WebKey& k, uint32_t ctr, const std::string& frame, uint8_t* out);
 bool web_sas(const WebKey& pb, const WebKey& pd, const WebPairNonce& nb, const WebPairNonce& nd, uint32_t& out);
+bool web_pad(const uint8_t* shared, const WebKey& pb, const WebKey& pd, const WebPairNonce& nb, const WebPairNonce& nd,
+             WebPad& out);
 
 }

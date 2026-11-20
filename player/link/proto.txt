@@ -67,6 +67,7 @@ const webLabelMaxBytes 32
 const webPassMinChars 8
 const webPassMaxBytes 64
 const webIterationsMin 100000
+const webIterationsMax 10000000
 const webStreamIdBytes 16
 const webStreamsMax 2
 const webArmMs 60000
@@ -851,8 +852,7 @@ msg WEB_ACCOUNT 0x65 app req
 tag WEB_ACCOUNT 1 user str one
 tag WEB_ACCOUNT 2 salt bytes one
 tag WEB_ACCOUNT 3 iterations u32 one
-tag WEB_ACCOUNT 4 w0 bytes one
-tag WEB_ACCOUNT 5 L bytes one
+tag WEB_ACCOUNT 4 verifier bytes one
 tag WEB_ACCOUNT.reply 1 tokenId u32 one
 msg WEB_LOGIN_INFO 0x66 app req
 tag WEB_LOGIN_INFO 1 user str one

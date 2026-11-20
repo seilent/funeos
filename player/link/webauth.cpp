@@ -36,6 +36,7 @@ const uint8_t kN[] = {0x03, 0xd8, 0xbb, 0xd6, 0xc6, 0x39, 0xc6, 0x29, 0x37, 0xb0
                       0x49};
 const char kTokensMagic[] = "fwt2";
 const char kLoginMagic[] = "fwl1";
+constexpr uint8_t kFileIds = 1, kFileTokens = 2, kFileLogin = 4;
 
 int seed(void*, unsigned char* out, size_t len)
 {
@@ -232,7 +233,11 @@ WebToken::~WebToken()
     link_wipe(old.data(), old.size());
 }
 
-WebAccount::~WebAccount() { link_wipe(w0.data(), w0.size()); }
+WebAccount::~WebAccount()
+{
+    link_wipe(w0.data(), w0.size());
+    link_wipe(L.data(), L.size());
+}
 
 WebSeal::~WebSeal() { link_wipe(key_.data(), key_.size()); }
 
@@ -250,6 +255,7 @@ WebOp::~WebOp()
         link_wipe(k->data(), k->size());
     link_wipe(nd.data(), nd.size());
     link_wipe(nb.data(), nb.size());
+    link_wipe(pad.data(), pad.size());
 }
 
 int64_t WebCool::until(const std::string& ip, int64_t t) const
@@ -355,7 +361,11 @@ bool WebRandom::fill(void* out, size_t n)
 
 WebAuth::WebAuth(std::string dir, Persist* persist) : dir_(std::move(dir)), persist_(persist) { load(); }
 
-WebAuth::~WebAuth() { link_wipe(secret_.data(), secret_.size()); }
+WebAuth::~WebAuth()
+{
+    link_wipe(secret_.data(), secret_.size());
+    link_wipe(fake_key_.data(), fake_key_.size());
+}
 
 void WebAuth::load()
 {
@@ -443,15 +453,62 @@ void WebAuth::load()
         else
             dirty_tokens_ = true;
         wipe(v);
+        link_wipe(tag.data(), tag.size());
+        link_wipe(want.data(), want.size());
     } else if (g == Read::bad) {
         bad("tokens", why);
     }
+    loaded_ = ready_;
+    if (ready_)
+        refake();
+}
+
+void WebAuth::refake()
+{
+    WebKey tag{}, s{};
+    Drbg* d = (Drbg*)rng_.ctx();
+    Group g(MBEDTLS_ECP_DP_SECP256R1);
+    Point p;
+    Mpi m;
+    std::string info = "funeos-web fake 1";
+    bool ok = account_tag(account_, tag);
+    info.append((const char*)tag.data(), tag.size());
+    ok = ok && web_hmac(secret_.data(), secret_.size(), info.data(), info.size(), fake_key_.data()) &&
+         web_hmac(fake_key_.data(), fake_key_.size(), "L", 1, s.data());
+    s[0] &= 0x7f;
+    s[31] |= 1;
+    faked_ = ok && d->ok && g.ok && mbedtls_mpi_read_binary(&m.m, s.data(), s.size()) == 0 &&
+             mbedtls_ecp_mul(&g.g, &p.p, &m.m, &g.g.G, mbedtls_ctr_drbg_random, &d->drbg) == 0 &&
+             encode(g.g, p.p, fake_L_);
+    link_wipe(s.data(), s.size());
+    link_wipe(tag.data(), tag.size());
+    link_wipe(&info[0], info.size());
+    if (faked_)
+        return;
+    link_wipe(fake_key_.data(), fake_key_.size());
+    fake_L_.fill(0);
+    fprintf(stderr, "funeos: web fake login values not made\n");
+    if (std::exchange(ready_, false))
+        why_ = "fake login values";
+}
+
+bool WebAuth::remake()
+{
+    if (!loaded_ || ready_)
+        return ready_;
+    refake();
+    if (faked_) {
+        ready_ = true;
+        why_.clear();
+    }
+    return ready_;
 }
 
 void WebAuth::set_account(const WebAccount& a)
 {
     account_ = a;
     dirty_login_ = true;
+    refake();
 }
 
 void WebAuth::drop_account()
@@ -459,6 +516,7 @@ void WebAuth::drop_account()
     account_ = WebAccount();
     dirty_login_ = true;
     epoch_++;
+    refake();
 }
 
 void WebAuth::keep()
@@ -477,13 +535,42 @@ std::shared_ptr<WebOp> WebAuth::commit(uint32_t own)
 
 void WebAuth::poll()
 {
+    while (!saving_.empty() && saving_.front().op->ready()) {
+        Saving s = std::move(saving_.front());
+        saving_.pop_front();
+        if (s.op->ok) {
+            failed_ &= (uint8_t)~s.files;
+            continue;
+        }
+        failed_ |= s.files;
+        dirty_ids_ = dirty_ids_ || (s.files & kFileIds);
+        dirty_tokens_ = dirty_tokens_ || (s.files & kFileTokens);
+        dirty_login_ = dirty_login_ || (s.files & kFileLogin);
+    }
+    while (!admits_.empty() && admits_.front().op->ready()) {
+        Admit a = std::move(admits_.front());
+        admits_.pop_front();
+        if (a.op->ok) {
+            if (a.evicted.id)
+                evicted_.push_back(a.evicted.id);
+            continue;
+        }
+        bool back = epoch_ == a.epoch;
+        tokens_.erase(std::remove_if(tokens_.begin(), tokens_.end(), [&](const WebToken& t) { return t.id == a.id; }),
+                      tokens_.end());
+        dirty_tokens_ = true;
+        if (back)
+            put(a.evicted);
+    }
     if (!kept_op_ || !kept_op_->ready())
         return;
     bool ok = kept_op_->ok;
     kept_op_.reset();
     if (!ok) {
-        if (!account_.user.empty())
+        if (!account_.user.empty()) {
             account_ = kept_account_;
+            refake();
+        }
         if (epoch_ == kept_epoch_)
             tokens_ = kept_tokens_;
         else
@@ -514,13 +601,19 @@ uint32_t WebAuth::new_id()
     return id;
 }
 
-uint32_t WebAuth::add(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall)
+uint32_t WebAuth::add(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall, WebToken* evicted)
 {
+    if (evicted)
+        *evicted = WebToken();
     if (!id || token(id))
         return 0;
-    if (tokens_.size() >= kWebTokensMax)
-        tokens_.erase(std::min_element(tokens_.begin(), tokens_.end(),
-                                       [](const WebToken& a, const WebToken& b) { return a.last < b.last; }));
+    if (tokens_.size() >= kWebTokensMax) {
+        auto old = std::min_element(tokens_.begin(), tokens_.end(),
+                                    [](const WebToken& a, const WebToken& b) { return a.last < b.last; });
+        if (evicted)
+            *evicted = *old;
+        tokens_.erase(old);
+    }
     WebToken t;
     t.id = id;
     t.cur = cur;
@@ -529,6 +622,25 @@ uint32_t WebAuth::add(uint32_t id, const WebKey& cur, const std::string& label, 
     tokens_.push_back(t);
     dirty_tokens_ = true;
     return id;
+}
+
+std::shared_ptr<WebOp> WebAuth::admit(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall)
+{
+    WebToken evicted;
+    uint32_t got = add(id, cur, label, wall, &evicted);
+    std::shared_ptr<WebOp> op = save();
+    if (got)
+        admits_.push_back({op, got, epoch_, evicted});
+    return op;
+}
+
+bool WebAuth::put(const WebToken& t)
+{
+    if (!t.id || token(t.id) || tokens_.size() >= kWebTokensMax)
+        return false;
+    tokens_.push_back(t);
+    dirty_tokens_ = true;
+    return true;
 }
 
 void WebAuth::drop(uint32_t id)
@@ -548,25 +660,31 @@ void WebAuth::drop_tokens()
 
 bool WebAuth::fake(const std::string& user, WebKey& salt, WebKey& w0, WebPoint& L) const
 {
-    bool ok = web_hmac(secret_.data(), secret_.size(), ("salt " + user).data(), user.size() + 5, salt.data()) &&
-              web_hmac(secret_.data(), secret_.size(), ("w0 " + user).data(), user.size() + 3, w0.data());
+    bool ok = faked_ &&
+              web_hmac(fake_key_.data(), fake_key_.size(), ("salt " + user).data(), user.size() + 5, salt.data()) &&
+              web_hmac(fake_key_.data(), fake_key_.size(), ("w0 " + user).data(), user.size() + 3, w0.data());
     w0[0] &= 0x7f;
     w0[31] |= 1;
-    Group g(MBEDTLS_ECP_DP_SECP256R1);
-    if (ok && g.ok && encode(g.g, g.g.G, L))
-        return true;
-    L.fill(0);
-    return false;
+    L = ok ? fake_L_ : WebPoint{};
+    return ok;
+}
+
+std::shared_ptr<WebOp> WebAuth::track(std::shared_ptr<WebOp> op, uint8_t files)
+{
+    saving_.push_back({op, files});
+    return op;
 }
 
 std::shared_ptr<WebOp> WebAuth::save()
 {
     WebKey tag{};
-    if (!ready_ || !account_tag(account_, tag))
-        return run([](WebOp&) { return false; });
+    uint8_t which = (uint8_t)((dirty_ids_ ? kFileIds : 0) | (dirty_tokens_ || dirty_login_ ? kFileTokens : 0) |
+                              (dirty_login_ ? kFileLogin : 0));
+    if (!loaded_ || !account_tag(account_, tag))
+        return track(run([](WebOp&) { return false; }), which);
     auto files = std::make_shared<WebFiles>();
     std::vector<uint8_t> &id = files->id, &secret = files->secret, &login = files->login, &tokens = files->tokens;
-    bool ids = std::exchange(dirty_ids_, false) && ready_, lg = std::exchange(dirty_login_, false),
+    bool ids = std::exchange(dirty_ids_, false), lg = std::exchange(dirty_login_, false),
          tk = std::exchange(dirty_tokens_, false) || lg;
     if (ids) {
         put_bytes(id, id_.data(), id_.size());
@@ -595,16 +713,20 @@ std::shared_ptr<WebOp> WebAuth::save()
             put_str(tokens, t.label);
         }
     }
+    link_wipe(tag.data(), tag.size());
     std::string dir = dir_;
-    return run([files, dir, ids, lg, tk](WebOp&) {
+    bool del = lg && account_.user.empty();
+    std::shared_ptr<WebOp> op = run([files, dir, ids, lg, tk, del](WebOp&) {
         bool ok = own_dir(dir);
         ok = ok && (!ids || (write_secret(dir + "/id", files->id) && write_secret(dir + "/secret", files->secret)));
+        ok = ok && (!del || write_secret(dir + "/login", files->login));
         ok = ok && (!tk || write_secret(dir + "/tokens", files->tokens));
-        ok = ok && (!lg || write_secret(dir + "/login", files->login));
+        ok = ok && (!lg || del || write_secret(dir + "/login", files->login));
         if (!ok)
             fprintf(stderr, "funeos: web login store write failed: %s\n", strerror(errno));
         return ok;
     });
+    return track(op, which);
 }
 
 std::shared_ptr<WebOp> WebAuth::run(std::function<bool(WebOp&)> fn, std::shared_ptr<WebOp> op)
@@ -824,6 +946,15 @@ bool web_sas(const WebKey& pb, const WebKey& pd, const WebPairNonce& nb, const W
         v = v << 8 | h[i];
     out = (uint32_t)(v % 1000000);
     return true;
+}
+
+bool web_pad(const uint8_t* shared, const WebKey& pb, const WebKey& pd, const WebPairNonce& nb, const WebPairNonce& nd,
+             WebPad& out)
+{
+    std::string salt((const char*)nb.data(), nb.size()), info = "funeos-web account 1";
+    salt.append((const char*)nd.data(), nd.size());
+    info.append((const char*)pb.data(), pb.size()).append((const char*)pd.data(), pd.size());
+    return web_derive((const uint8_t*)salt.data(), salt.size(), shared, 32, info, out.data(), out.size());
 }
 
 }

@@ -37,7 +37,7 @@ struct WebPairAsk {
 
 struct WebModel {
     std::string address, user;
-    bool ready = false, running = false, armed = false, slowed = false;
+    bool ready = false, running = false, armed = false, slowed = false, unsaved = false;
     int sessions = 0, tries = 0;
     int64_t wait = 0;
     std::vector<std::string> ips;
@@ -47,8 +47,9 @@ struct WebModel {
     bool operator==(const WebModel& o) const
     {
         return address == o.address && user == o.user && ready == o.ready && running == o.running &&
-               armed == o.armed && slowed == o.slowed && sessions == o.sessions && tries == o.tries && wait == o.wait &&
-               ips == o.ips && browsers == o.browsers && ask == o.ask && used == o.used;
+               armed == o.armed && slowed == o.slowed && unsaved == o.unsaved && sessions == o.sessions &&
+               tries == o.tries && wait == o.wait && ips == o.ips && browsers == o.browsers && ask == o.ask &&
+               used == o.used;
     }
     bool operator!=(const WebModel& o) const { return !(*this == o); }
 };
@@ -61,6 +62,7 @@ public:
     virtual void forget(uint32_t id, int64_t now) = 0;
     virtual void forget_all(int64_t now) = 0;
     virtual void drop_account(int64_t now) = 0;
+    virtual void save() = 0;
 };
 
 }

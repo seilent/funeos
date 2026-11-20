@@ -135,7 +135,7 @@ int GpuSpan::bands(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect* ou
     return n < 0 ? -1 : m;
 }
 
-void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, uint32_t evict)
+void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict)
 {
     detach();
     p_ = &p;
@@ -184,7 +184,7 @@ bool GlBackend::resident(int key) const
     if (key == kGpuProbeKey)
         return d.cls >= 0 && d.cls < (int)classes_.size() &&
                classes_[(size_t)d.cls].bufs >= gpu_class_need(d.cls) + kGpuProbeBufs;
-    return d.cls >= 0 && d.resident && !(evict_ >> d.cls & 1);
+    return d.cls >= 0 && d.resident && !(evict_ & gpu_class_bit(d.cls));
 }
 
 bool GlBackend::open()

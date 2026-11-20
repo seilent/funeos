@@ -3751,7 +3751,7 @@ void App::gpu_focus_put(Presenter&, int64_t budget)
 }
 
 #ifndef FD_ALSA
-void App::shot_gpu_attach(Presenter* p, const int* counts, uint32_t evict)
+void App::shot_gpu_attach(Presenter* p, const int* counts, GpuClassMask evict)
 {
     gpu_p_ = p;
     backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts, fold_on_), evict);

@@ -76,6 +76,12 @@ enum GpuClass : int {
     kGpuClasses
 };
 
+using GpuClassMask = uint64_t;
+
+static_assert(kGpuClasses <= (int)sizeof(GpuClassMask) * 8, "the class mask holds a bit per pool class");
+
+constexpr GpuClassMask gpu_class_bit(int cls) { return GpuClassMask{1} << cls; }
+
 constexpr int kGpuProbeKey = gl::Keys + 1;
 constexpr int kGpuTwinKey = gl::Keys + 2;
 constexpr int kGpuGroupKey = gl::Keys + 3;
@@ -341,7 +347,7 @@ public:
         src_.twins = &t;
         src_.gl = this;
     }
-    void attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, uint32_t evict = 0);
+    void attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict = 0);
     void detach();
     void buffers_lost();
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
@@ -623,7 +629,7 @@ private:
     Presenter* p_ = nullptr;
     GlTwins* twins_ = nullptr;
     std::vector<GpuSlotSize> classes_;
-    uint32_t evict_ = 0;
+    GpuClassMask evict_ = 0;
     bool open_ = false, pool_fail_ = false;
     SlotTable table_;
     std::vector<SlotBuf> pool_;

@@ -1272,7 +1272,7 @@ public:
     void gpu_attach(Presenter* p)
     {
         gpu_p_ = p;
-        backend_.attach(*p, twins_, gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_), 1u << kClsScreen);
+        backend_.attach(*p, twins_, gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_), gpu_class_bit(kClsScreen));
         hud_atlas_say();
     }
     void shot_fold(bool on) { fold_on_ = on; }
@@ -1310,7 +1310,7 @@ public:
     int shot_mv_rows(int role) const { return gpu_mv_[role - gl::MvB0].rows; }
     int64_t shot_part_put() const { return backend_.pan_part_put(); }
     void shot_part_put_reset() { backend_.pan_part_put_reset(); }
-    void shot_gpu_attach(Presenter* p, const int* counts, uint32_t evict);
+    void shot_gpu_attach(Presenter* p, const int* counts, GpuClassMask evict);
     const GlBackend& shot_backend() const { return backend_; }
     GlBackend& shot_backend() { return backend_; }
     int shot_op_key(const Op& o) const { return twins_.op_key(o); }

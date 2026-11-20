@@ -177,8 +177,10 @@ static int trim_age = CS43198_TRIM_AGE;
 static int codec_trace;
 static int trim_verify;
 static int fail_next;
-static int prep_on, prep_n;
-static u32 prep_wall, prep_max;
+static int prep_on, prep_n, prep_k;
+static u32 prep_wall, prep_max, prep_span;
+static u32 prep_at[4][2];
+static ktime_t prep_t0;
 
 static int cs43198_dev_set(const char *val, const struct kernel_param *kp)
 {
@@ -223,6 +225,10 @@ static int cs43198_xfer(struct i2c_adapter *a, struct i2c_msg *m, int n)
 	prep_wall += w;
 	if (w > prep_max)
 		prep_max = w;
+	if (prep_k >= 0 && prep_k < ARRAY_SIZE(prep_at)) {
+		prep_at[prep_k][0] = ktime_us_delta(t0, prep_t0);
+		prep_at[prep_k++][1] = w;
+	}
 	return ret;
 }
 
@@ -238,13 +244,34 @@ static void cs43198_trace_begin(void)
 {
 	prep_on = READ_ONCE(codec_trace);
 	prep_n = 0;
+	prep_k = -1;
 	prep_wall = prep_max = 0;
+}
+
+static void cs43198_trace_side(ktime_t t0)
+{
+	prep_t0 = t0;
+	prep_k = 0;
+}
+
+static void cs43198_trace_span(void)
+{
+	if (prep_on)
+		prep_span = ktime_us_delta(ktime_get(), prep_t0);
 }
 
 static void cs43198_trace_put(const char *name)
 {
-	if (prep_on && name)
-		pr_info("cs43198: put %s, %d xfers, wall %u us\n", name, prep_n, prep_wall);
+	char s[128] = "";
+	int i, n = 0;
+
+	if (prep_on && name) {
+		for (i = 0; i < prep_k; i++)
+			n += scnprintf(s + n, sizeof(s) - n, ", at %u %u", prep_at[i][0], prep_at[i][1]);
+		if (prep_k >= 0)
+			scnprintf(s + n, sizeof(s) - n, ", span %u us", prep_span);
+		pr_info("cs43198: put %s, %d xfers, wall %u us%s\n", name, prep_n, prep_wall, s);
+	}
 	prep_on = 0;
 }
 
@@ -263,6 +290,8 @@ static void cs43198_trace_prepare(int why)
 #define cs43198_xfer			i2c_transfer
 #define cs43198_fail()			0
 #define cs43198_trace_begin()		do { } while (0)
+#define cs43198_trace_side(t0)		do { } while (0)
+#define cs43198_trace_span()		do { } while (0)
 #define cs43198_trace_put(name)		do { } while (0)
 #define cs43198_trace_prepare(why)	do { } while (0)
 #endif
@@ -467,10 +496,12 @@ static int __cs43198_write_vol(u16 addr, u8 vol)
 {
 	int i, ret = 0, err;
 
+	cs43198_trace_side(ktime_get());
 	for (i = 0; i < ARRAY_SIZE(cs43198_vol_regs); i++) {
 		err = cs43198_i2c_write_reg(addr, cs43198_vol_regs[i], vol);
 		ret = ret ?: err;
 	}
+	cs43198_trace_span();
 	return ret;
 }
 
@@ -988,7 +1019,10 @@ static void cs43198_verify(const struct cs43198_trim_in *in, int post)
 
 static int cs43198_status_set(const char *val, const struct kernel_param *kp)
 {
-	static const unsigned int regs[] = { CS43198_INT_STATUS, CS43198_ASP_STATUS, CS43198_DSD_STATUS };
+	static const unsigned int regs[] = {
+		CS43198_INT_STATUS, CS43198_ASP_STATUS, CS43198_DSD_STATUS,
+		CS43198_PCM_VOL_A, CS43198_PCM_VOL_B, CS43198_DSD_VOL_A, CS43198_DSD_VOL_B,
+	};
 	struct cs43198_priv *c;
 	u8 v[ARRAY_SIZE(cs43198_addrs)][ARRAY_SIZE(regs)];
 	int i, j, ret = 0;
@@ -1007,8 +1041,9 @@ static int cs43198_status_set(const char *val, const struct kernel_param *kp)
 	cs43198_dev_unlock();
 	if (ret)
 		return ret;
-	pr_info("cs43198: status %#x %02x %02x %02x, %#x %02x %02x %02x\n", cs43198_addrs[0], v[0][0], v[0][1],
-		v[0][2], cs43198_addrs[1], v[1][0], v[1][1], v[1][2]);
+	pr_info("cs43198: status %#x %02x %02x %02x vol %02x %02x dsd vol %02x %02x, %#x %02x %02x %02x vol %02x %02x dsd vol %02x %02x\n",
+		cs43198_addrs[0], v[0][0], v[0][1], v[0][2], v[0][3], v[0][4], v[0][5], v[0][6], cs43198_addrs[1], v[1][0],
+		v[1][1], v[1][2], v[1][3], v[1][4], v[1][5], v[1][6]);
 	return 0;
 }
 

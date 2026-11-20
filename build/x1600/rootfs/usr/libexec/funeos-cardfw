@@ -1242,6 +1242,22 @@ kcrash_state() {
     ls "$u/kcrash" 2> /dev/null | tr '\n' ' '
 }
 
+mod_state() {
+    local o=$r/etc/funeos/modules.order b=$r/tmp/funeos-boot stage f kind x bad audio
+    [ -f "$o" ] && [ -f "$b" ] || { echo none; return 0; }
+    while read -r stage f kind; do
+        case $stage in boot | late) ;; *) continue ;; esac
+        [ "$kind" != audio ] || audio=1
+        x=$(grep -F " $f end " "$b" 2> /dev/null | tail -n 1)
+        [ -n "$x" ] && [ "${x##* }" = 0 ] || bad="$bad $f"
+    done < "$o"
+    if [ -n "$audio" ]; then
+        x=$(grep -F " sound end " "$b" 2> /dev/null | tail -n 1)
+        [ -n "$x" ] && [ "${x##* }" = 0 ] || bad="$bad sound"
+    fi
+    if [ -n "$bad" ]; then echo "no$bad"; else echo ok; fi
+}
+
 cmd_flashed() {
     local p=$d/cardfw.flashed.part.$$
     [ $# = 3 ] && hex32 "$2" && hex32 "$3" || usage
@@ -1584,6 +1600,7 @@ cmd_unit() {
     { [ -e "$d/crashnet" ] || { [ -n "$nx" ] && [ "$nx" = "$nb" ]; }; } && echo "crashnet yes" || echo "crashnet no"
     echo "hang $(hang_state)"
     echo "kcrash $(kcrash_state)"
+    echo "modules $(mod_state)"
     if mine "$d/cardfw.flashed"; then
         sed 's/^/flashed_/' "$d/cardfw.flashed"
     elif [ -e "$d/cardfw.flashed" ] || [ -L "$d/cardfw.flashed" ]; then

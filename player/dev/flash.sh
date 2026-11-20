@@ -324,6 +324,13 @@ promo() {
         bad=1
     fi
     [[ $(fact crashnet) == no ]] && say "promote: no crash net record: ok" || { say "promote: a crash net record: no"; bad=1; }
+    x=$(fact modules)
+    if [[ $x == ok ]]; then
+        say "promote: every modules.order row and the sound card ended 0: ok"
+    else
+        say "promote: modules ${x:-none}: no"
+        bad=1
+    fi
     if [[ -n $(fact flashed) ]]; then
         say "promote: cardfw.flashed $(fact flashed): no"
         bad=1

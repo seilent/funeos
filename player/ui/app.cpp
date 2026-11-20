@@ -22256,7 +22256,7 @@ bool App::mtp_starting()
         ahead_susp_ = true;
         tiles_.ahead_suspend(true);
     }
-    return !tiles_.ahead_running();
+    return !tiles_.ahead_stopping();
 }
 
 long App::ahead_reserve_kb() const

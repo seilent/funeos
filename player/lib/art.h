@@ -360,6 +360,7 @@ public:
     bool decodes_held() const { return decode_hold_.load(); }
     bool visible_idle() const { return visible_idle_.load(); }
     bool ahead_running() const { return ahead_run_.load(); }
+    bool ahead_stopping() const { return ahead_run_.load() && !run_promoted_.load(); }
     bool idle()
     {
         if (waiting_)
@@ -681,7 +682,8 @@ private:
     uint64_t run_id_ = 0;
     int run_px_ = 0;
     int64_t stop_at_ = 0;
-    bool run_promoted_ = false, run_first_ = false, run_posted_ = false, ahead_off_ = false;
+    std::atomic<bool> run_promoted_{false};
+    bool run_first_ = false, run_posted_ = false, ahead_off_ = false;
     uint64_t fly_id_ = 0;
     int fly_px_ = -1;
     bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false;

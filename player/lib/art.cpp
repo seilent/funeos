@@ -130,6 +130,7 @@ struct Stream {
     const uint8_t* mem = nullptr;
     int64_t read_ns = 0;
     int err = 0;
+    const std::atomic<bool>* stop = nullptr;
 
     size_t read(void* dst, size_t n)
     {
@@ -142,6 +143,10 @@ struct Stream {
             return n;
         }
         for (;;) {
+            if (stop && stop->load()) {
+                err = ECANCELED;
+                return 0;
+            }
             int64_t t0 = timing_ns();
             ssize_t r = pread(fd, dst, n, (off_t)(off + pos));
             if (t0)
@@ -707,6 +712,11 @@ ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string
     out.arena_peak = arena.peak();
     arena.reset();
     out.err = io_errno(s.err) ? s.err : 0;
+    if (s.err == ECANCELED) {
+        if (why)
+            *why = "stopped";
+        st = ArtStatus::Stopped;
+    }
     if (st != ArtStatus::Ok && st != ArtStatus::Stopped && out.err) {
         if (why)
             *why = strerror(out.err);
@@ -1248,7 +1258,7 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
     return Try::Ok;
 }
 
-bool same_picture(const ArtSource& a, const ArtSource& b)
+bool same_picture(const ArtSource& a, const ArtSource& b, const std::atomic<bool>* stop)
 {
     if (a.kind == ArtKind::None || b.kind != a.kind || !a.len || b.len != a.len)
         return false;
@@ -1258,8 +1268,8 @@ bool same_picture(const ArtSource& a, const ArtSource& b)
     bool same = fa >= 0 && fb >= 0;
     for (uint32_t k = 1; same && k <= 3; k++) {
         off_t at = (off_t)((a.len - n) * k / 4);
-        same = pread(fa, x, n, a.off + at) == (ssize_t)n && pread(fb, y, n, b.off + at) == (ssize_t)n &&
-               memcmp(x, y, n) == 0;
+        same = !(stop && stop->load()) && pread(fa, x, n, a.off + at) == (ssize_t)n &&
+               !(stop && stop->load()) && pread(fb, y, n, b.off + at) == (ssize_t)n && memcmp(x, y, n) == 0;
     }
     if (fa >= 0)
         ::close(fa);
@@ -1297,6 +1307,7 @@ ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& ar
         return r;
     }
     Stream s{fd, off, len, 0};
+    s.stop = out.stop;
     return decode(s, kind, arena, out, why);
 }
 
@@ -4821,7 +4832,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         slow_hit(j.src);
         return;
     }
-    bool alt = thumbs && same_picture(j.src, j.alt);
+    bool alt = thumbs && same_picture(j.src, j.alt, ahead ? &ahead_stop_ : nullptr);
     if (alt)
         mark_same(j.src, j.alt);
     const ArtSource& src = alt ? j.alt : j.src;

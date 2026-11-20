@@ -503,7 +503,10 @@ void Usb::mtp_step()
                 mtp_wait_ = true;
                 return;
             }
-            log_info("funeos: usb mtp start hook not ready after %lld ms, starts\n", (long long)(now - mtp_ask_at_));
+            fprintf(stderr, "funeos: usb mtp start hook not ready after %lld ms, mtp unavailable\n",
+                    (long long)(now - mtp_ask_at_));
+            mtp_failed("hook " + std::to_string(now - mtp_ask_at_));
+            return;
         }
         log_info("funeos: usb mtp start\n");
         if (int e = mtp_->start(now, serial(), sd_.card_dir())) {

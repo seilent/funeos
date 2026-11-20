@@ -98,8 +98,10 @@ ls "$r"/etc/init.d/S[0-9]* > /dev/null'
 stockset() {
     local s=$t/stock o=$t/copy/build/negs/rootfs m
     rm -rf "${s:?}" "${t:?}/img" "${t:?}/out" "${t:?}/copy"
-    mkdir -p "$s/etc/init.d" "$s/sbin" "$s/usr/bin" "$s/module_driver" "$t/out" "$t/copy/build/lib" "$o/etc/funeos"
+    mkdir -p "$s/etc/init.d" "$s/sbin" "$s/usr/bin" "$s/module_driver" "$t/out" "$t/copy/build/lib" "$o/etc/funeos" \
+        "$t/copy/player/board"
     cp "$repo/build/lib/rootset.py" "$repo/build/lib/svc.txt" "$t/copy/build/lib/"
+    cp "$repo/player/board/boards.txt" "$t/copy/player/board/"
     printf 'rootset_roots usr/bin/stocktool usr/bin/amixer\nrootset_replaced usr/bin/amixer\nrootset_dirs module_driver\noverlay negs build/negs/rootfs\n' > \
         "$t/copy/build/negs/image.conf"
     echo 'stock tool' > "$s/usr/bin/stocktool"
@@ -125,7 +127,8 @@ stockcheck() {
         (cd "$t/${d%%:*}" && find . -printf '%p\t%y\t%m\t%U\t%G\t%s\t%n\t%l\n' | LC_ALL=C sort) > "$l.list"
         (cd "$t/${d%%:*}" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$l.sha"
     done
-    python3 "$t/copy/build/lib/rootset.py" "$t/stock" "$t/out" negs "$t/deleted" "$t/manifest" --image "$t/img" 2>&1
+    FUNEOS_PLAYER_OUT=$t/po python3 "$t/copy/build/lib/rootset.py" "$t/stock" "$t/out" negs "$t/deleted" "$t/manifest" \
+        --image "$t/img" 2>&1
 }
 
 facts() {
@@ -344,6 +347,18 @@ ok "a module and its script deleted from a runtime dir, no table row names them"
 stockset
 echo 'late gone.sh' | tee -a "$t/copy/build/negs/rootfs/etc/funeos/modules.order" "$t/img/etc/funeos/modules.order" > /dev/null
 run "a module table row that names a deleted script" "module_driver/gone.sh: deleted but named by overlay etc/funeos/modules.order"
+stockset
+ok "a recipe whose variant has no boards.txt row needs no trait helper (no funeos-fbmsg in the image)"
+stockset
+rm "$t/copy/player/board/boards.txt"
+run "a recipe in a tree with no boards.txt" "rootset: negs: no $t/copy/player/board/boards.txt, the boards come from it"
+stockset
+echo "name=negs out=negs" >> "$t/copy/player/board/boards.txt"
+cp "$repo/build/lib/trait.sh" "$t/copy/build/lib/"
+mkdir -p "$t/po/negs"
+printf 'kRescue=0\nkLateStage=1\nkHasWifi=0\nkBtCleared=0\nkCompanionCleared=0\n' > "$t/po/negs/board.facts"
+run "a board's recipe needs its trait helpers in the image" \
+    "usr/libexec/funeos-late: not an executable file in the image (kLateStage is 1)"
 stock=
 devroot() {
     d=$t/dev

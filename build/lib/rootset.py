@@ -820,7 +820,13 @@ for p in BOOT.get(variant, ()):
     if p not in overlay or p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
         bad.append(f"{p}: boot script not an executable overlay file in the image")
 if os.path.isfile(recipe):
-    for p, why in sorted(trait_helpers(variant).items()):
+    boards = os.path.join(repo, "player", "board", "boards.txt")
+    if not os.path.isfile(boards):
+        print(f"rootset: {variant}: no {boards}, the boards come from it")
+        sys.exit(1)
+    with open(boards) as f:
+        board = any(f"name={variant}" in line.split() for line in f)
+    for p, why in sorted(trait_helpers(variant).items() if board else ()):
         if p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
             bad.append(f"{p}: not an executable file in the image ({why})")
 

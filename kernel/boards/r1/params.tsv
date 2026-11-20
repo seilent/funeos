@@ -46,3 +46,40 @@ sa_earpods_adc	sea_band_min	500	R1 read
 sa_earpods_adc	sea_band_max	2800	R1 read
 sa_earpods_adc	sea_stock_keys	0	ours
 sa_earpods_adc	sea_start_on	1	ours: polling from load
+keyboard_adc_multifunc	adc_init_value	3300	the stock loader
+keyboard_adc_multifunc	adc_channel	0	the stock loader
+keyboard_adc_multifunc	adc_deviation	100	the stock loader
+keyboard_adc_multifunc	adc_key_detectime	20	ours: 20 ms poll
+keyboard_adc_multifunc	debug	0	the stock loader
+keyboard_adc_multifunc	key1_code	164	the stock loader
+keyboard_adc_multifunc	key1_reuse_code	165	the stock loader
+keyboard_adc_multifunc	key1_multifunc_enable	0	the stock loader
+keyboard_adc_multifunc	key1_value	0	the stock loader
+keyboard_adc_multifunc	key2_code	114	the stock loader
+keyboard_adc_multifunc	key2_reuse_code	115	the stock loader
+keyboard_adc_multifunc	key2_multifunc_enable	0	the stock loader
+keyboard_adc_multifunc	key2_value	1000	the stock loader
+keyboard_adc_multifunc	key3_code	115	the stock loader
+keyboard_adc_multifunc	key3_reuse_code	114	the stock loader
+keyboard_adc_multifunc	key3_multifunc_enable	0	the stock loader
+keyboard_adc_multifunc	key3_value	1650	the stock loader
+keyboard_adc_multifunc	key4_code	-1	the stock loader
+keyboard_adc_multifunc	key4_reuse_code	-1	the stock loader
+keyboard_adc_multifunc	key4_multifunc_enable	-1	the stock loader
+keyboard_adc_multifunc	key4_value	-1	the stock loader
+keyboard_adc_multifunc	key5_code	-1	the stock loader
+keyboard_adc_multifunc	key5_reuse_code	-1	the stock loader
+keyboard_adc_multifunc	key5_multifunc_enable	-1	the stock loader
+keyboard_adc_multifunc	key5_value	-1	the stock loader
+keyboard_adc_multifunc	key6_code	-1	the stock loader
+keyboard_adc_multifunc	key6_reuse_code	-1	the stock loader
+keyboard_adc_multifunc	key6_multifunc_enable	-1	the stock loader
+keyboard_adc_multifunc	key6_value	-1	the stock loader
+keyboard_adc_multifunc	key7_code	-1	the stock loader
+keyboard_adc_multifunc	key7_reuse_code	-1	the stock loader
+keyboard_adc_multifunc	key7_multifunc_enable	-1	the stock loader
+keyboard_adc_multifunc	key7_value	-1	the stock loader
+keyboard_adc_multifunc	key8_code	-1	the stock loader
+keyboard_adc_multifunc	key8_reuse_code	-1	the stock loader
+keyboard_adc_multifunc	key8_multifunc_enable	-1	the stock loader
+keyboard_adc_multifunc	key8_value	-1	the stock loader

@@ -1002,6 +1002,31 @@ t_r1_remote_open() {
     finish r1_remote_open
 }
 
+r1_keys='adc_init_value=3300 adc_channel=0 adc_deviation=100 adc_key_detectime=20 debug=0 key1_code=164 key1_reuse_code=165 key1_multifunc_enable=0 key1_value=0 key2_code=114 key2_reuse_code=115 key2_multifunc_enable=0 key2_value=1000 key3_code=115 key3_reuse_code=114 key3_multifunc_enable=0 key3_value=1650'
+for n in 4 5 6 7 8; do
+    r1_keys+=" key${n}_code=-1 key${n}_reuse_code=-1 key${n}_multifunc_enable=-1 key${n}_value=-1"
+done
+
+loader() {
+    : > "$root/ev/calls"
+    (cd "$root/module_driver" && run "$1")
+    rc=$?
+    grep -E '^(insmod|rmmod) ' "$root/ev/calls" > "$root/ev/loads"
+}
+
+t_r1_keys() {
+    r1root r1_keys
+    cp "$r1mod/keyboard_adc_multifunc.sh" "$root/module_driver/"
+    loader keyboard_adc_multifunc.sh
+    expect "exit 0" eq "$rc" 0
+    expect "the open module, 20 ms" eq "$(cat "$root/ev/loads")" "insmod keyboard_adc_multifunc.ko $r1_keys"
+    stub insmod 'exit 1'
+    loader keyboard_adc_multifunc.sh
+    expect "a failed load: its rc" eq "$rc" 1
+    expect "a failed load: no stock module" eq "$(cut -d' ' -f1,2 "$root/ev/loads")" "insmod keyboard_adc_multifunc.ko"
+    finish r1_keys
+}
+
 psroot() {
     mkroot "$1"
     mkdir -p "$root/sys/fs/pstore" "$root/proc/sys/kernel" "$root/usr/bin" "$root/ev/reg"

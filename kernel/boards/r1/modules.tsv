@@ -18,3 +18,5 @@ remote	sa_sound_switch	-	module_driver/sa_sound_switch.ko	out:modules/sa_sound_s
 remote	-	-	module_driver/sa_sound_switch.sh	kernel/boards/r1/rootfs/module_driver/sa_sound_switch.sh
 remote	sa_earpods_adc	module_driver/sa_earpods_adc.ko	module_driver/sa_earpods_adc.ko	out:modules/sa_earpods_adc.ko
 remote	-	-	module_driver/sa_earpods_adc.sh	kernel/boards/r1/rootfs/module_driver/sa_earpods_adc.sh
+keys	keyboard_adc_multifunc	-	module_driver/keyboard_adc_multifunc.ko	out:modules/keyboard_adc_multifunc.ko
+keys	-	-	module_driver/keyboard_adc_multifunc.sh	kernel/boards/r1/rootfs/module_driver/keyboard_adc_multifunc.sh

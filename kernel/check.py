@@ -207,6 +207,7 @@ for name, sh, ours in scripts:
             checked += 1
 print(f"check: {checked} load script and module pairs, parameters checked")
 
+mine = {}
 if args.params and level == "all":
     pname = os.path.relpath(args.params, kernel)
     facts = {}
@@ -219,6 +220,8 @@ if args.params and level == "all":
         if f[1] in facts.setdefault(f[0], {}):
             bad.append(f"{pname} line {n + 1}: {f[0]} {f[1]} twice")
         facts[f[0]][f[1]] = f[2]
+        if f[3].split(":", 1)[0] == "ours":
+            mine.setdefault(f[0], {})[f[1]] = f[2]
     for ko, want in facts.items():
         if ko not in built:
             bad.append(f"{pname}: {ko}.ko is not built")
@@ -295,7 +298,11 @@ if args.values:
             continue
         want = {}
         for ko, pairs in loads(ref):
-            want.setdefault(ko, []).append(dict(pairs))
+            have = dict(pairs)
+            for k, v in sorted(mine.get(ko, {}).items()):
+                if k in have and have[k] != v:
+                    print(f"check: {r['file']}: {ko}.ko {k}={v} in place of the stock {have[k]}, ours")
+            want.setdefault(ko, []).append(dict(have, **mine.get(ko, {})))
         ours = [(ko, dict(pairs)) for ko, pairs in loads(source_path(r["source"]))]
         for ko, stock_pairs in [(k, p) for k, v in want.items() for p in v]:
             if not any(k == ko and carries(h, stock_pairs) for k, h in ours):

@@ -1027,6 +1027,20 @@ t_r1_keys() {
     finish r1_keys
 }
 
+t_v1_keys() {
+    local v1_keys='adc_init_value=3300 adc_channel=0 adc_deviation=100 adc_key_detectime=20 debug=0 key1_code=164 key1_value=0 key2_code=163 key2_value=2200 key3_code=115 key3_value=1750 key4_code=114 key4_value=1115 key5_code=-1 key5_value=-1 key6_code=-1 key6_value=-1 key7_code=-1 key7_value=-1 key8_code=-1 key8_value=-1'
+    mkroot v1_keys
+    cp "$here/rootfs/module_driver/keyboard_adc.sh" "$root/module_driver/"
+    loader keyboard_adc.sh
+    expect "exit 0" eq "$rc" 0
+    expect "the open module, 20 ms" eq "$(cat "$root/ev/loads")" "insmod keyboard_adc.ko $v1_keys"
+    stub insmod 'exit 1'
+    loader keyboard_adc.sh
+    expect "a failed load: its rc" eq "$rc" 1
+    expect "a failed load: no stock module" eq "$(cut -d' ' -f1,2 "$root/ev/loads")" "insmod keyboard_adc.ko"
+    finish v1_keys
+}
+
 psroot() {
     mkroot "$1"
     mkdir -p "$root/sys/fs/pstore" "$root/proc/sys/kernel" "$root/usr/bin" "$root/ev/reg"

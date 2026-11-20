@@ -379,7 +379,13 @@ static void platform_driver_unregister(struct platform_driver *drv)
 {
 }
 
+#ifdef KEYS_PLAIN
+#undef KBUILD_MODNAME
+#define KBUILD_MODNAME "keyboard_adc"
+#include "keyboard_adc.c"
+#else
 #include "keyboard_adc_multifunc.c"
+#endif
 
 int adc_enable(void)
 {
@@ -456,6 +462,7 @@ static void reset(void)
 		set_key(n, -1, -1, -1, -1);
 }
 
+#ifndef KEYS_PLAIN
 static void load_r1_table(void)
 {
 	reset();
@@ -464,6 +471,7 @@ static void load_r1_table(void)
 	set_key(2, 114, 115, 0, 1000);
 	set_key(3, 115, 114, 0, 1650);
 }
+#endif
 
 static void load_v1_table(void)
 {
@@ -585,6 +593,26 @@ static void plain_keys(int first, int second, int second_mv)
 	debug = 0;
 }
 
+#ifdef KEYS_PLAIN
+static void load_v1(void)
+{
+	load_v1_table();
+	CHECK(adc_keys_init() == 0, "v1 load");
+	CHECK(lines("I keyboard_adc: 4 keys on adc channel 0\n") == 1, "v1 load line: %s", kmsg);
+	CHECK(!strcmp(input_reg->name, "jz adc keyboard") && input_reg->id.bustype == BUS_HOST &&
+	      input_reg->id.vendor == 5 && input_reg->id.product == 1 && input_reg->id.version == 0x100,
+	      "input name and id");
+	CHECK(key_bit(164) && key_bit(163) && key_bit(115) && key_bit(114) && !key_bit(165), "v1 key bits");
+	CHECK(!files, "no key_config: %d", files);
+	plain_keys(164, 115, 1750);
+	sample(1115, 1);
+	CHECK(seen("P114 "), "v1 key 4: %s", events);
+	sample(2200, 1);
+	CHECK(seen("R114 P163 "), "v1 key 2: %s", events);
+	adc_keys_exit();
+	released("v1 unload");
+}
+#else
 static void load_r1(void)
 {
 	char buf[PAGE_SIZE];
@@ -659,6 +687,7 @@ static void load_r1(void)
 	adc_keys_exit();
 	released("r1 unload");
 }
+#endif
 
 static void fail_cases(void)
 {
@@ -733,8 +762,16 @@ static void fail_cases(void)
 int main(void)
 {
 	interval();
+#ifdef KEYS_PLAIN
+	load_v1();
+#else
 	load_r1();
+#endif
 	fail_cases();
+#ifdef KEYS_PLAIN
+	printf("keys_plain_test: %d checks, %d failed\n", checks, failed);
+#else
 	printf("keys_test: %d checks, %d failed\n", checks, failed);
+#endif
 	return failed ? 1 : 0;
 }

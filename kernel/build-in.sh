@@ -231,6 +231,11 @@ gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/
     -o "$o/keys_test"
 "$o/keys_test" > "$o/keys_test.txt" || { grep FAIL "$o/keys_test.txt"; echo "kernel: keys_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/keys_test.txt")"
+gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -DKEYS_PLAIN -I"$o/kstub" \
+    "$k/modules/keyboard_adc/keys_test.c" -o "$o/keys_plain_test"
+"$o/keys_plain_test" > "$o/keys_plain_test.txt" ||
+    { grep FAIL "$o/keys_plain_test.txt"; echo "kernel: keys_plain_test failed" >&2; exit 1; }
+echo "kernel: $(tail -n 1 "$o/keys_plain_test.txt")"
 if [[ $level == all ]]; then
     python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
@@ -311,6 +316,7 @@ mv "$o/xImage.new" "$o/xImage"
     echo "$(tail -n 1 "$o/trim_test.txt" | sed 's/^trim_test: /trim_test /')"
     echo "$(tail -n 1 "$o/switch_test.txt" | sed 's/^switch_test: /switch_test /')"
     echo "$(tail -n 1 "$o/keys_test.txt" | sed 's/^keys_test: /keys_test /')"
+    echo "$(tail -n 1 "$o/keys_plain_test.txt" | sed 's/^keys_plain_test: /keys_plain_test /')"
     [[ $level != all ]] || sed -n 's/^check: //p' "$o/dtcheck.txt"
     for m in "$o"/modules/*.ko; do
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"

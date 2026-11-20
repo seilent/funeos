@@ -46,3 +46,24 @@ sa_earpods_adc	sea_band_min	0	stock equivalent, the V1 read owed
 sa_earpods_adc	sea_band_max	0	stock equivalent, the V1 read owed
 sa_earpods_adc	sea_stock_keys	1	the stock key timing
 sa_earpods_adc	sea_start_on	0	stock: polling only after on is written to earpods_adc_sw
+keyboard_adc	adc_init_value	3300	the stock loader
+keyboard_adc	adc_channel	0	the stock loader
+keyboard_adc	adc_deviation	100	the stock loader
+keyboard_adc	adc_key_detectime	20	ours: the stock loader passes 100, a short release is lost
+keyboard_adc	debug	0	the stock loader
+keyboard_adc	key1_code	164	the stock loader
+keyboard_adc	key1_value	0	the stock loader
+keyboard_adc	key2_code	163	the stock loader
+keyboard_adc	key2_value	2200	the stock loader
+keyboard_adc	key3_code	115	the stock loader
+keyboard_adc	key3_value	1750	the stock loader
+keyboard_adc	key4_code	114	the stock loader
+keyboard_adc	key4_value	1115	the stock loader
+keyboard_adc	key5_code	-1	the stock loader
+keyboard_adc	key5_value	-1	the stock loader
+keyboard_adc	key6_code	-1	the stock loader
+keyboard_adc	key6_value	-1	the stock loader
+keyboard_adc	key7_code	-1	the stock loader
+keyboard_adc	key7_value	-1	the stock loader
+keyboard_adc	key8_code	-1	the stock loader
+keyboard_adc	key8_value	-1	the stock loader

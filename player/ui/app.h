@@ -73,12 +73,13 @@
 #include "syslink.h"
 #include "tiles.h"
 #include "usbdacpage.h"
+#include "webmodel.h"
 #include "wifipage.h"
 
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
@@ -396,6 +397,15 @@ public:
     BtPage& bt_page() { return bt_page_; }
     UsbDacPage& usb_dac_page() { return usb_dac_page_; }
     LedPage& led_page() { return led_page_; }
+    LedPage& web_page() { return web_page_; }
+    void set_web(WebSend* s) { web_send_ = s; }
+    void set_web_model(const WebModel& m, int64_t now);
+    const WebModel& web_model() const { return web_m_; }
+    WebWant web_want() const;
+    void web_open_page(int64_t now);
+    void web_close_page(int64_t now);
+    void web_press_pair(int64_t now);
+    void web_hooks(const std::string& text, int64_t now);
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
     bool usb_dac_scope() const;
     bool usb_dac_on() const;
@@ -1791,7 +1801,8 @@ private:
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
-        AppAsk, AppClear, AppReset, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep,
+        AppAsk, AppClear, AppReset, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep, WebPair,
+        WebForgetAll, WebDrop,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -1802,7 +1813,7 @@ private:
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
-             album = false, np_keys = false, firmware = false;
+             album = false, np_keys = false, firmware = false, web = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2105,6 +2116,20 @@ private:
     void led_rows();
     void open_led_sheet(SettingsPage::Key k, int64_t now);
     void led_act(LedPage::Act a, int64_t now);
+    void web_rows();
+    std::string web_address() const;
+    std::string web_fit(const std::string& title, const std::string& value, const std::vector<std::string>& words,
+                        const std::string& tail = "");
+    void web_toast(int64_t now);
+    void web_act(LedPage::Act a, int64_t now);
+    void web_tick(int64_t now);
+    bool web_leave(int64_t now);
+    bool web_sheet(SheetTarget& t);
+    void open_web_browsers(uint32_t id, int64_t now);
+    bool web_sheet_pick(int i, const std::string& verb, int64_t now);
+    void web_verb(const std::string& verb, int64_t now);
+    void open_web_info(int64_t now);
+    void open_web_pair(int64_t now);
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Search, Wifi, UsbDac, UsbAnswer
     };
@@ -4538,6 +4563,14 @@ private:
     int usb_dac_rows_key_ = -1;
     LedPage led_page_;
     uint64_t led_rows_key_ = ~0ull;
+    LedPage web_page_;
+    WebSend* web_send_ = nullptr;
+    WebModel web_m_;
+    std::vector<uint32_t> web_forget_;
+    std::vector<std::string> web_values_;
+    uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0;
+    bool web_ask_wait_ = false;
+    int64_t web_opened_at_ = -1, web_pair_at_ = -1;
     PairPage pair_page_;
     WifiPage wifi_page_;
     StreamPage stream_page_;

@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #include "../board/board.h"
+#include "../core/log.h"
 #include "../ui/app.h"
+#include "../ui/webmodel.h"
 #include "server.h"
 
 namespace fd {
@@ -101,9 +104,7 @@ void LinkServer::web_defer(Peer& p, LinkCommand& c, WebPeer::Step step, std::sha
 bool LinkServer::web_pairing(const Peer& p) const
 {
     for (const auto& o : peers_)
-        if (o.get() != &p && o->web && !o->s->closed() &&
-            (o->web->step == WebPeer::begin || o->web->step == WebPeer::end || o->web->step == WebPeer::sas ||
-             o->web->step == WebPeer::ask))
+        if (o.get() != &p && o->web && !o->s->closed() && o->web->pairing())
             return true;
     return false;
 }
@@ -287,6 +288,10 @@ void LinkServer::web_login_begin(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::badValue, "bad value", now);
         return;
     }
+    if (!web_room(p, 0, now)) {
+        p.s->fail(c, proto::err::busy, "full", now);
+        return;
+    }
     int64_t t = clock_().boot;
     if (web_->login_cool.until(w.ip, t) || web_->cap.until(t)) {
         p.s->fail(c, proto::err::busy, "wait", now);
@@ -357,10 +362,17 @@ void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
     if (!remember) {
         web_key(p, w.key, false);
         w.step = WebPeer::authed;
+        if (!web_seat(p, now))
+            return web_full(p, c, now);
         LinkWriter r;
         r.str(proto::tag::WEB_LOGIN_END_reply::name, board::kDeviceName);
         p.s->reply(c, r, now);
         return;
+    }
+    if (!web_room(p, 0, now)) {
+        link_wipe(cur.data(), cur.size());
+        link_wipe(w.key.data(), w.key.size());
+        return web_full(p, c, now);
     }
     w.token = web_->add(id, cur, web_clean(c.body.str("label")), app_.link_wall());
     link_wipe(cur.data(), cur.size());
@@ -380,6 +392,10 @@ void LinkServer::web_auth(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     uint32_t id = (uint32_t)c.body.u("tokenId");
+    if (!web_room(p, id, now)) {
+        p.s->fail(c, proto::err::busy, "full", now);
+        return;
+    }
     WebToken* t = web_->token(id);
     uint8_t want[32];
     auto by = [&](const WebKey& k) {
@@ -427,10 +443,169 @@ void LinkServer::web_key(Peer& p, const WebKey& key, bool hold)
     link_wipe(p.web->key.data(), p.web->key.size());
 }
 
-void LinkServer::web_bound(Peer& p, uint32_t token, int64_t now)
+bool LinkServer::web_bound(Peer& p, uint32_t token, int64_t now)
 {
     p.device = "web:" + std::to_string(token);
     web_bye([&](const Peer& o) { return &o != &p && o.web->token == token; }, proto::val::BYE_REASON::replaced, now);
+    return web_seat(p, now);
+}
+
+bool LinkServer::web_room(const Peer& p, uint32_t token, int64_t now) const
+{
+    size_t n = 0;
+    bool idle = false;
+    for (const auto& o : peers_) {
+        if (o.get() == &p || !o->web || o->s->ending() || o->s->web_pending() || (token && o->web->token == token))
+            continue;
+        n++;
+        idle = idle || now - o->web->used >= kWebCapIdleMs;
+    }
+    return n < (size_t)board::kWebPeers || idle;
+}
+
+bool LinkServer::web_seat(Peer& p, int64_t now)
+{
+    Peer* idle = nullptr;
+    size_t n = 0;
+    for (auto& o : peers_) {
+        if (o.get() == &p || !o->web || o->s->ending() || o->s->web_pending())
+            continue;
+        n++;
+        if (now - o->web->used >= kWebCapIdleMs && (!idle || o->web->used < idle->web->used))
+            idle = o.get();
+    }
+    if (n < (size_t)board::kWebPeers)
+        return true;
+    if (!idle) {
+        log_info("funeos: web session %u refused, %d at the cap, none idle\n", p.gen, board::kWebPeers);
+        return false;
+    }
+    log_info("funeos: web session %u closed for session %u, %d at the cap\n", idle->gen, p.gen, board::kWebPeers);
+    idle->s->bye(proto::val::BYE_REASON::refused, now);
+    return n <= (size_t)board::kWebPeers;
+}
+
+void LinkServer::web_full(Peer& p, const LinkCommand& c, int64_t now)
+{
+    p.s->fail(c, proto::err::busy, "full", now);
+    p.s->bye(proto::val::BYE_REASON::refused, now);
+}
+
+void LinkServer::web_use(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    switch (c.type) {
+    case m::TRANSPORT:
+    case m::VOLUME:
+    case m::PLAY:
+    case m::QUEUE_OP:
+    case m::LIB_GET:
+    case m::SET:
+    case m::DRAFT:
+    case m::EQ_SET:
+    case m::PL_EDIT:
+    case m::CARD_LIST:
+    case m::CARD_OP:
+    case m::CARD_PUT:
+    case m::CARD_DATA:
+    case m::CARD_MARK:
+    case m::CARD_END:
+    case m::CARD_PLAN:
+    case m::WEB_PLAY:
+        p.web->used = now;
+        return;
+    case m::WEB_PLAYED:
+        if (c.body.u("playing"))
+            p.web->used = now;
+        return;
+    default:
+        return;
+    }
+}
+
+bool LinkServer::web_admit(const std::string& ip, int64_t now)
+{
+    if (!web_ || !web_->ready() || board::kWebPeers <= 0)
+        return false;
+    for (auto it = web_opens_.begin(); it != web_opens_.end();) {
+        std::deque<int64_t>& q = it->second;
+        while (!q.empty() && now - q.front() >= proto::refuseWindowMs)
+            q.pop_front();
+        it = q.empty() ? web_opens_.erase(it) : std::next(it);
+    }
+    while (!web_all_.empty() && now - web_all_.front() >= proto::refuseWindowMs)
+        web_all_.pop_front();
+    if (web_all_.size() < kWebOpensMax)
+        web_all_said_ = false;
+    if (web_all_.size() >= kWebOpensMax || (!web_opens_.count(ip) && web_opens_.size() >= kWebIpsMax)) {
+        if (!web_all_said_)
+            fprintf(stderr, "funeos: web opens refused, %zu in %d s from %zu addresses\n", web_all_.size(),
+                    (int)(proto::refuseWindowMs / 1000), web_opens_.size());
+        web_all_said_ = true;
+        return false;
+    }
+    std::deque<int64_t>& q = web_opens_[ip];
+    q.push_back(now);
+    if (q.size() > (size_t)proto::refuseCount) {
+        if (q.size() == (size_t)proto::refuseCount + 1)
+            fprintf(stderr, "funeos: web opens from %s refused, over %d in %d s\n", ip.c_str(), (int)proto::refuseCount,
+                    (int)(proto::refuseWindowMs / 1000));
+        return false;
+    }
+    web_all_.push_back(now);
+    Peer* old = nullptr;
+    size_t pending = 0;
+    for (auto& o : peers_) {
+        if (!o->web || o->s->ending() || !o->s->web_pending())
+            continue;
+        pending++;
+        if (!o->web->spared() && (!old || o->gen < old->gen))
+            old = o.get();
+    }
+    if (pending < kWebPending)
+        return true;
+    if (!old)
+        return false;
+    log_info("funeos: web session %u closed for a new open from %s, %zu pending\n", old->gen, ip.c_str(), pending);
+    old->s->close("pending");
+    return true;
+}
+
+void LinkServer::web_end(int64_t now)
+{
+    web_ask_ = WebAsk();
+    web_arm_ = 0;
+    web_bye([](const Peer&) { return true; }, proto::val::BYE_REASON::refused, now);
+}
+
+size_t LinkServer::web_sessions() const
+{
+    size_t n = 0;
+    for (const auto& o : peers_)
+        n += o->web && !o->s->ending() && !o->s->web_pending();
+    return n;
+}
+
+bool LinkServer::web_slowed(size_t& tries, int64_t& wait, std::vector<std::string>& ips)
+{
+    int64_t t = clock_().boot, until = web_ ? web_->cap.until(t) : 0;
+    if (!until)
+        return false;
+    wait = until - t;
+    tries = web_->cap.guesses(t);
+    ips = web_->login_cool.recent();
+    if (ips.size() > kWebSlowIps)
+        ips.resize(kWebSlowIps);
+    return true;
+}
+
+int64_t LinkServer::web_used() const
+{
+    int64_t t = -1;
+    for (const auto& o : peers_)
+        if (o->web && !o->s->ending() && !o->s->web_pending())
+            t = std::max(t, o->web->used);
+    return t;
 }
 
 void LinkServer::web_bye(const std::function<bool(const Peer&)>& which, uint8_t reason, int64_t now)
@@ -521,9 +696,10 @@ void LinkServer::web_done(Peer& p, int64_t now)
     case WebPeer::account:
         w.step = WebPeer::authed;
         p.s->web_authed();
-        web_bound(p, w.token, now);
         if (w.reset)
             web_bye([&](const Peer& x) { return &x != &p; }, proto::val::BYE_REASON::refused, now);
+        if (!web_bound(p, w.token, now))
+            return web_full(p, w.c, now);
         r.u32(proto::tag::WEB_ACCOUNT_reply::tokenId, w.token);
         p.s->reply(w.c, r, now);
         return;
@@ -536,7 +712,11 @@ void LinkServer::web_done(Peer& p, int64_t now)
     case WebPeer::remember:
         w.step = WebPeer::authed;
         web_key(p, w.key, false);
-        web_bound(p, w.token, now);
+        if (!web_bound(p, w.token, now)) {
+            web_->drop(w.token);
+            web_->save();
+            return web_full(p, w.c, now);
+        }
         r.str(proto::tag::WEB_LOGIN_END_reply::name, board::kDeviceName)
             .u32(proto::tag::WEB_LOGIN_END_reply::tokenId, w.token);
         p.s->reply(w.c, r, now);
@@ -549,7 +729,8 @@ void LinkServer::web_done(Peer& p, int64_t now)
             return p.s->close("derive");
         web_key(p, w.key, true);
         w.confirm = true;
-        web_bound(p, w.token, now);
+        if (!web_bound(p, w.token, now))
+            return web_full(p, w.c, now);
         r.str(proto::tag::WEB_AUTH_reply::name, board::kDeviceName);
         p.s->reply(w.c, r, now);
         return;
@@ -575,6 +756,11 @@ void LinkServer::web_poll(int64_t now)
         if (!p->web || p->s->closed())
             continue;
         WebPeer& w = *p->web;
+        if (!p->s->ending() && !p->s->web_pending() && now - w.used >= kWebIdleMs) {
+            log_info("funeos: web session %u idle %lld min, closed\n", p->gen, (long long)(kWebIdleMs / 60000));
+            p->s->bye(proto::val::BYE_REASON::refused, now);
+            continue;
+        }
         if (w.op && w.waits() && w.op->ready())
             web_done(*p, now);
         if (w.confirm && p->s->web_waiting()) {
@@ -606,6 +792,8 @@ void LinkServer::web_wake(int64_t now)
     for (const auto& p : peers_) {
         if (!p->web || p->s->closed())
             continue;
+        if (!p->s->ending() && !p->s->web_pending())
+            t = t < 0 ? p->web->used + kWebIdleMs : std::min(t, p->web->used + kWebIdleMs);
         if (p->web->confirm && p->s->web_waiting())
             t = now;
         else if (p->web->op && p->web->waits() && !p->web->op->ready())

@@ -104,6 +104,7 @@ public:
     bool open() const { return open_ && !closing_ && fd_ >= 0; }
     bool listening() const { return fd_ >= 0 && !closing_ && !held(); }
     bool closed() const { return fd_ < 0; }
+    bool ending() const { return fd_ < 0 || closing_; }
     const std::string& why() const { return why_; }
     int fd() const { return fd_; }
     size_t queued() const { return queued_; }

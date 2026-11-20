@@ -1,0 +1,471 @@
+#include "host.h"
+
+#include <arpa/inet.h>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/epoll.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "../core/log.h"
+#include "../link/server.h"
+#include "../link/webauth.h"
+
+namespace fd {
+
+std::string web_exit_text(int st)
+{
+    if (st < 0)
+        return strerror(ECHILD);
+    if (WIFEXITED(st))
+        return "exit " + std::to_string(WEXITSTATUS(st));
+    if (WIFSIGNALED(st))
+        return "signal " + std::to_string(WTERMSIG(st));
+    return "gone";
+}
+
+bool WebOps::reap(pid_t pid, int* st)
+{
+    pid_t r;
+    while ((r = waitpid(pid, st, WNOHANG)) < 0 && errno == EINTR) {
+    }
+    if (r < 0 && errno == ECHILD) {
+        fprintf(stderr, "funeos: web helper %d is no child: %s\n", (int)pid, strerror(errno));
+        *st = -1;
+        return true;
+    }
+    return r == pid;
+}
+
+void WebOps::signal(pid_t pid, int sig) { ::kill(pid, sig); }
+
+int WebOps::listen(const std::string& ip, int port)
+{
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, ip.c_str(), &a.sin_addr) != 1)
+        return -EINVAL;
+    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s < 0)
+        return -errno;
+    int on = 1;
+    if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0 || bind(s, (sockaddr*)&a, sizeof a) != 0 ||
+        ::listen(s, 16) != 0) {
+        int e = errno;
+        ::close(s);
+        return -e;
+    }
+    return s;
+}
+
+int WebOps::sockopt(int fd, int opt, int value) { return setsockopt(fd, SOL_SOCKET, opt, &value, sizeof value); }
+
+WebHost::WebHost(LinkServer& link, WebHostOptions o) : link_(link), o_(std::move(o)), ops_(o_.ops ? o_.ops : &own_ops_)
+{
+}
+
+WebHost::~WebHost()
+{
+    link_.set_web(nullptr);
+    close_ctl();
+    close_listen();
+    if (pid_ > 0) {
+        ops_->signal(pid_, SIGKILL);
+        int st = 0;
+        for (int i = 0; i < 100 && !ops_->reap(pid_, &st); i++)
+            usleep(10000);
+    }
+}
+
+bool WebHost::ready() const
+{
+    if (!auth_ || !auth_->ready() || !saved_)
+        return false;
+    std::lock_guard<std::mutex> l(saved_->mu);
+    return saved_->done && saved_->ok;
+}
+
+void WebHost::opened()
+{
+    sticky_ = false;
+    busy_ip_.clear();
+    bind_from_ = bind_at_ = -1;
+    address_.clear();
+    if (!auth_ || !auth_->ready() || (saved_ && saved_->ready() && !saved_->ok)) {
+        link_.set_web(nullptr);
+        saved_.reset();
+        auth_.reset();
+        auth_ = std::make_unique<WebAuth>(o_.dir, o_.persist);
+        builds_++;
+        if (!auth_->ready()) {
+            address_ = "not ready: " + auth_->why();
+            sticky_ = true;
+            return;
+        }
+        link_.set_web(auth_.get());
+        saved_ = auth_->save();
+    }
+    auth_->pair_cool.clear();
+}
+
+void WebHost::tick(const WebWant& w, int64_t now)
+{
+    reap(now);
+    if (stopping_ && pid_ > 0 && !killed_ && now >= kill_at_) {
+        ops_->signal(pid_, SIGKILL);
+        killed_ = true;
+    }
+    if (w.hold != held_) {
+        held_ = w.hold;
+        if (o_.hold)
+            o_.hold(held_);
+    }
+    if (sticky_ && !busy_ip_.empty() && w.ip != busy_ip_) {
+        sticky_ = false;
+        busy_ip_.clear();
+        address_.clear();
+    }
+    if (w.hold && w.opening != opening_) {
+        opening_ = w.opening;
+        if (running_)
+            stop(now);
+        opened();
+    }
+    if (saved_ && !ready() && saved_->ready() && !sticky_) {
+        address_ = "not ready: id not written";
+        sticky_ = true;
+    }
+    bool want = w.hold && w.run && !w.ip.empty() && ready() && !sticky_;
+    if (running_ && (!want || w.ip != ip_))
+        stop(now);
+    if (!running_ && !sticky_ && auth_ && auth_->ready())
+        address_.clear();
+    if (!running_ && want && pid_ <= 0 && (bind_at_ < 0 || now >= bind_at_))
+        start(w.ip, now);
+}
+
+void WebHost::start(const std::string& ip, int64_t now)
+{
+    int lfd = ops_->listen(ip, o_.port);
+    if (lfd < 0) {
+        if (bind_from_ < 0)
+            bind_from_ = now;
+        bind_at_ = now + kWebBindStepMs;
+        if (now - bind_from_ < kWebBindMs)
+            return;
+        fprintf(stderr, "funeos: web port %d on %s not bound in %lld ms: %s\n", o_.port, ip.c_str(),
+                (long long)kWebBindMs, strerror(-lfd));
+        address_ = "port " + std::to_string(o_.port) + " " + (lfd == -EADDRINUSE ? "busy" : strerror(-lfd));
+        sticky_ = true;
+        busy_ip_ = ip;
+        bind_from_ = bind_at_ = -1;
+        return;
+    }
+    bind_from_ = bind_at_ = -1;
+    int exe = ::open(o_.exe.c_str(), O_RDONLY | O_CLOEXEC);
+    int sv[2] = {-1, -1};
+    if (exe < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
+        std::string e = strerror(errno);
+        fprintf(stderr, "funeos: web helper %s not started: %s\n", o_.exe.c_str(), e.c_str());
+        if (exe >= 0)
+            ::close(exe);
+        ::close(lfd);
+        address_ = "stopped: " + e;
+        sticky_ = true;
+        return;
+    }
+    SvcSpawn s;
+    s.exe = exe;
+    s.ctl = sv[1];
+    s.data = lfd;
+    s.log = o_.log;
+    s.uid = o_.uid;
+    s.gid = o_.gid;
+    s.drop = o_.drop;
+    s.pdeath = true;
+    s.root = o_.root;
+    s.name = "funeos-web";
+    s.limits = {{RLIMIT_AS, kWebHelperAs}, {RLIMIT_NPROC, 1}};
+    s.nice = 10;
+    s.oom = 500;
+    pid_t pid = ops_->spawn(s);
+    int e = errno;
+    ::close(exe);
+    ::close(sv[1]);
+    if (pid <= 0) {
+        fprintf(stderr, "funeos: web helper not started: fork: %s\n", strerror(e));
+        ::close(sv[0]);
+        ::close(lfd);
+        address_ = std::string("stopped: fork ") + strerror(e);
+        sticky_ = true;
+        return;
+    }
+    pid_ = pid;
+    lfd_ = lfd;
+    ctl_ = sv[0];
+    ip_ = ip;
+    running_ = true;
+    stopping_ = killed_ = false;
+    address_ = "http://" + ip;
+    epoll_event ev{};
+    ev.events = EPOLLIN;
+    ev.data.fd = ctl_;
+    if (o_.epoll >= 0 && epoll_ctl(o_.epoll, EPOLL_CTL_ADD, ctl_, &ev) != 0) {
+        std::string e = strerror(errno);
+        ::close(ctl_);
+        ctl_ = -1;
+        fault("epoll: " + e, now);
+        return;
+    }
+    log_info("funeos: web helper %d on %s:%d\n", (int)pid_, ip.c_str(), o_.port);
+}
+
+void WebHost::close_ctl()
+{
+    if (ctl_ < 0)
+        return;
+    if (o_.epoll >= 0)
+        epoll_ctl(o_.epoll, EPOLL_CTL_DEL, ctl_, nullptr);
+    ::close(ctl_);
+    ctl_ = -1;
+}
+
+void WebHost::close_listen()
+{
+    if (lfd_ >= 0)
+        ::close(lfd_);
+    lfd_ = -1;
+}
+
+void WebHost::stop(int64_t now)
+{
+    link_.web_end(now);
+    close_ctl();
+    close_listen();
+    running_ = false;
+    if (pid_ > 0 && !stopping_) {
+        ops_->signal(pid_, SIGTERM);
+        stopping_ = true;
+        killed_ = false;
+        kill_at_ = now + kWebStopMs;
+    }
+}
+
+void WebHost::shutdown(int64_t now)
+{
+    if (running_)
+        stop(now);
+    if (held_ && o_.hold)
+        o_.hold(false);
+    held_ = false;
+}
+
+void WebHost::on_child(int64_t now) { reap(now); }
+
+void WebHost::reap(int64_t now)
+{
+    int st = 0;
+    if (pid_ > 0 && ops_->reap(pid_, &st))
+        exited(st, now);
+}
+
+void WebHost::exited(int st, int64_t now)
+{
+    pid_t was = pid_;
+    pid_ = 0;
+    bool asked = stopping_;
+    stopping_ = killed_ = false;
+    kill_at_ = -1;
+    if (asked)
+        return;
+    std::string why = web_exit_text(st);
+    fprintf(stderr, "funeos: web helper %d stopped, %s\n", (int)was, why.c_str());
+    link_.web_end(now);
+    close_ctl();
+    close_listen();
+    running_ = false;
+    address_ = "stopped: " + why;
+    sticky_ = true;
+}
+
+void WebHost::fault(const std::string& why, int64_t now, const char* detail)
+{
+    fprintf(stderr, "funeos: web helper %d stopped, %s%s%s\n", (int)pid_, why.c_str(), detail ? ", " : "",
+            detail ? detail : "");
+    stop(now);
+    address_ = "stopped: " + why;
+    sticky_ = true;
+}
+
+bool WebHost::reply(const char* msg, int fd)
+{
+    iovec io{const_cast<char*>(msg), strlen(msg)};
+    msghdr h{};
+    h.msg_iov = &io;
+    h.msg_iovlen = 1;
+    alignas(cmsghdr) char cb[CMSG_SPACE(sizeof(int))] = {};
+    if (fd >= 0) {
+        h.msg_control = cb;
+        h.msg_controllen = sizeof cb;
+        cmsghdr* c = CMSG_FIRSTHDR(&h);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(c), &fd, sizeof fd);
+    }
+    ssize_t r;
+    do
+        r = sendmsg(ctl_, &h, MSG_DONTWAIT | MSG_NOSIGNAL);
+    while (r < 0 && errno == EINTR);
+    return r == (ssize_t)io.iov_len;
+}
+
+void WebHost::admit(const std::string& ip, int64_t now)
+{
+    int sv[2] = {-1, -1};
+    if (!link_.web_admit(ip, now)) {
+        if (!reply("full", -1))
+            fault("control socket: " + std::string(strerror(errno)), now);
+        return;
+    }
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+        fprintf(stderr, "funeos: web session from %s not opened: %s\n", ip.c_str(), strerror(errno));
+        if (!reply("full", -1))
+            fault("control socket: " + std::string(strerror(errno)), now);
+        return;
+    }
+    for (int k = 0; k < 2; k++)
+        for (int opt : {SO_SNDBUF, SO_RCVBUF})
+            if (ops_->sockopt(sv[k], opt, kWebSockBuf) != 0) {
+                fprintf(stderr, "funeos: web session from %s closed, %s %d: %s\n", ip.c_str(),
+                        opt == SO_SNDBUF ? "SO_SNDBUF" : "SO_RCVBUF", kWebSockBuf, strerror(errno));
+                ::close(sv[0]);
+                ::close(sv[1]);
+                if (!reply("full", -1))
+                    fault("control socket: " + std::string(strerror(errno)), now);
+                return;
+            }
+    if (!reply("ok", sv[1])) {
+        std::string e = strerror(errno);
+        ::close(sv[0]);
+        ::close(sv[1]);
+        fault("control socket: " + e, now);
+        return;
+    }
+    ::close(sv[1]);
+    link_.open_web(sv[0], ip, now);
+}
+
+void WebHost::ctl_read(int64_t now)
+{
+    for (int k = 0; k < kWebCtlBatch && ctl_ >= 0; k++) {
+        char buf[64];
+        alignas(cmsghdr) char cb[CMSG_SPACE(sizeof(int) * 4)];
+        iovec io{buf, sizeof buf};
+        msghdr m{};
+        m.msg_iov = &io;
+        m.msg_iovlen = 1;
+        m.msg_control = cb;
+        m.msg_controllen = sizeof cb;
+        ssize_t n = recvmsg(ctl_, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return;
+        if (n < 0) {
+            fault("control socket: " + std::string(strerror(errno)), now);
+            return;
+        }
+        bool fds = false;
+        for (cmsghdr* h = CMSG_FIRSTHDR(&m); h; h = CMSG_NXTHDR(&m, h))
+            if (h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS)
+                for (size_t i = 0; i < (h->cmsg_len - CMSG_LEN(0)) / sizeof(int); i++) {
+                    int f;
+                    memcpy(&f, CMSG_DATA(h) + i * sizeof(int), sizeof f);
+                    ::close(f);
+                    fds = true;
+                }
+        pollfd pf{ctl_, POLLRDHUP, 0};
+        if (n == 0 && !fds && poll(&pf, 1, 0) == 1 && (pf.revents & (POLLRDHUP | POLLHUP))) {
+            close_ctl();
+            return;
+        }
+        std::string msg(buf, (size_t)n), ip = msg.size() > 5 ? msg.substr(5) : "";
+        in_addr a{};
+        char text[INET_ADDRSTRLEN] = {};
+        if (n == 0 || fds || (m.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || msg.compare(0, 5, "open ") != 0 ||
+            ip.size() > 15 || ip.find('\0') != std::string::npos || inet_pton(AF_INET, ip.c_str(), &a) != 1 ||
+            !inet_ntop(AF_INET, &a, text, sizeof text) || ip != text) {
+            fault("protocol", now, n == 0 ? "an empty message" : fds ? "fds" : "a line out of the protocol");
+            return;
+        }
+        admit(text, now);
+    }
+}
+
+int64_t WebHost::next_at(int64_t now) const
+{
+    int64_t t = -1;
+    auto at = [&](int64_t v) {
+        if (v >= 0 && (t < 0 || v < t))
+            t = v;
+    };
+    if (stopping_ && !killed_)
+        at(kill_at_);
+    at(bind_at_);
+    if (held_ && saved_ && !saved_->ready())
+        at(now + kWebSaveStepMs);
+    return t;
+}
+
+WebModel WebHost::model(int64_t now)
+{
+    WebModel m;
+    m.address = address_;
+    m.running = running_;
+    if (!held_ || !auth_ || !auth_->ready())
+        return m;
+    m.ready = true;
+    if (const WebAccount* a = auth_->account())
+        m.user = a->user;
+    for (const WebToken& t : auth_->tokens())
+        m.browsers.push_back({t.id, t.label});
+    size_t tries = 0;
+    m.slowed = link_.web_slowed(tries, m.wait, m.ips);
+    m.tries = (int)tries;
+    m.armed = link_.web_armed(now);
+    m.sessions = (int)link_.web_sessions();
+    m.used = link_.web_used();
+    if (const WebAsk* k = link_.web_ask())
+        m.ask = {k->gen, k->label, k->ip, k->sas, k->reset};
+    return m;
+}
+
+void WebHost::arm(int64_t now)
+{
+    if (running_)
+        link_.web_arm(now);
+}
+
+void WebHost::answer(uint32_t gen, bool ok, int64_t now)
+{
+    const WebAsk* k = link_.web_ask();
+    if (k && k->gen == gen)
+        link_.web_answer(ok, now);
+}
+
+void WebHost::forget(uint32_t id, int64_t now) { link_.web_forget(id, now); }
+
+void WebHost::forget_all(int64_t now) { link_.web_forget_all(now); }
+
+void WebHost::drop_account(int64_t now) { link_.web_drop_account(now); }
+
+}

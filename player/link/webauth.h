@@ -156,6 +156,7 @@ public:
     WebAuth& operator=(const WebAuth&) = delete;
 
     bool ready() const { return ready_; }
+    const std::string& why() const { return why_; }
     const std::array<uint8_t, proto::webIdBytes>& id() const { return id_; }
     const WebAccount* account() const { return account_.user.empty() ? nullptr : &account_; }
     void set_account(const WebAccount& a);
@@ -183,7 +184,7 @@ public:
 private:
     void load();
 
-    std::string dir_;
+    std::string dir_, why_;
     Persist* persist_;
     WebRandom rng_;
     std::array<uint8_t, proto::webIdBytes> id_{};

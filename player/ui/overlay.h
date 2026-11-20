@@ -46,6 +46,7 @@ public:
     void mark(int i) { mark_ = i; }
     int mark() const { return mark_; }
     void cells(std::vector<std::string> values, std::vector<bool> mixed, int edit);
+    void mixed_rows(std::vector<bool> mixed) { mixed_ = std::move(mixed); }
     void lead_parts(std::vector<std::string> wraps, std::vector<std::string> subs = {})
     {
         wraps_ = std::move(wraps);

@@ -27,7 +27,7 @@ bool LedPage::Rows::find(uint64_t k, int& row, int& col) const
 
 void LedPage::start()
 {
-    chrome_.measure(fonts_, "led", {});
+    chrome_.measure(fonts_, title_, {});
     chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     list_.attach(&rows_, sz().settingsPitch, tok::page_contentTop, content_bottom());
 }

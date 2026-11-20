@@ -204,6 +204,7 @@ lib net/scrob.cpp net
 lib app/scrobsend.cpp net
 lib link/webauth.cpp net
 lib link/weblink.cpp net
+lib web/host.cpp net
 lib svc/spawn.cpp net|hosted|gl
 con_helper con/exec.cpp
 con_helper con/helper.cpp
@@ -322,6 +323,7 @@ tests tests/weblogin_test.cpp net
 tests tests/webgate_test.cpp net
 tests tests/webd_test.cpp net
 tests tests/webd_fuzz.cpp net
+tests tests/webpage_test.cpp net
 tests @tidal_src net
 tools tools/fwsig.cpp
 tools tools/gen.cpp

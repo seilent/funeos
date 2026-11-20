@@ -31,6 +31,7 @@ constexpr int kNetSeedWaitMs = 20;
 constexpr uint32_t kNetHoldSvc = 1;
 constexpr uint32_t kNetHoldPage = 2;
 constexpr uint32_t kNetHoldScrob = 4;
+constexpr uint32_t kNetHoldWeb = 8;
 
 struct HttpRequest {
     std::string method = "GET", url;

@@ -56,6 +56,7 @@ connect|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUE
 connect|usbStorage|-|action|USB STORAGE||||||
 connect|usbDebug|usbDebug|toggle|USB DEBUGGING|off,on|OFF,ON||||readOnly,boardOnly
 connect|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
+connect|webui|-|action|WEB UI||||||readOnly
 connect|streaming|streaming|toggle|STREAMING|off,on|OFF,ON||||boardOnly
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
 system|companion|companion|toggle|PHONE APP|off,on|OFF,ON||||

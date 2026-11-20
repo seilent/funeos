@@ -62,6 +62,7 @@ constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role:
                                  {PageId::Eq, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Wifi, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Led, role::settingsItem.tcase, role::settingsItem.weight},
+                                 {PageId::Web, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Rescan, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::CompanionPair, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::List, role::listCollection.tcase, role::listCollection.weight},
@@ -438,8 +439,8 @@ App::App(Fonts& fonts, TileCache& tiles)
       queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
-      led_page_(fonts), pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
-      apps_page_(fonts, tiles, glyphs_),
+      led_page_(fonts), web_page_(fonts, "web ui"), pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_),
+      stream_page_(fonts, tiles, glyphs_), apps_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
 {
@@ -555,6 +556,7 @@ void App::start(int64_t now)
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     usb_dac_page_.start();
     led_page_.start();
+    web_page_.start();
     pair_page_.start();
     rescan_chrome_.measure(fonts_, "library", {});
     rescan_chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
@@ -6242,7 +6244,11 @@ bool App::keys_guard(const Event& e, int64_t now)
     return true;
 }
 
-bool App::keys_held(int64_t now) const { return keys_at_ >= 0 && keys_open() && now - keys_at_ < kSvcGuardMs; }
+bool App::keys_held(int64_t now) const
+{
+    bool web = web_pair_at_ >= 0 && over_ == Over::Dialog && dialog_ == DialogKind::WebPair;
+    return (keys_at_ >= 0 && keys_open() && now - keys_at_ < kSvcGuardMs) || (web && now - web_pair_at_ < kSvcGuardMs);
+}
 
 void App::stream_tick(int64_t now)
 {
@@ -6392,6 +6398,8 @@ const char* App::page_name() const
         return "usbdac";
     case PageId::Led:
         return "led";
+    case PageId::Web:
+        return "webui";
     case PageId::Stream:
         return "stream";
     case PageId::Apps:
@@ -6454,6 +6462,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::Led:
         led_page_.render(c, now, bare, hide_focus);
+        break;
+    case PageId::Web:
+        web_page_.render(c, now, bare, hide_focus);
         break;
     case PageId::List:
         list_page_.render(c, now, bare, hide_focus, covered);
@@ -6532,6 +6543,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Led:
         led_page_.step(now);
         return led_page_.update(c, now);
+    case PageId::Web:
+        web_page_.step(now);
+        return web_page_.update(c, now);
     case PageId::List:
         list_page_.step(now);
         return list_page_.update(c, now);
@@ -6607,6 +6621,8 @@ const ThumbFade* App::page_fade(PageId id) const
         return &usb_dac_page_.thumb_fade();
     case PageId::Led:
         return &led_page_.thumb_fade();
+    case PageId::Web:
+        return &web_page_.thumb_fade();
     case PageId::List:
         return &list_page_.thumb_fade();
     case PageId::Wifi:
@@ -6662,6 +6678,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
         return usb_dac_page_.stale(now);
     case PageId::Led:
         return led_page_.animating(now);
+    case PageId::Web:
+        return web_page_.animating(now);
     case PageId::List:
         return list_page_.animating(now);
     case PageId::CompanionPair:
@@ -6716,6 +6734,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return usb_dac_page_.idle(now);
     case PageId::Led:
         return led_page_.idle(now);
+    case PageId::Web:
+        return web_page_.idle(now);
     case PageId::List:
         return list_page_.idle(now);
     case PageId::CompanionPair:
@@ -6773,6 +6793,8 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
             return usb_dac_page_.held(now, out);
         case PageId::Led:
             return led_page_.held(now, out);
+        case PageId::Web:
+            return web_page_.held(now, out);
         case PageId::List:
             return list_page_.held(now, out);
         case PageId::Wifi:
@@ -8636,6 +8658,9 @@ bool App::confirm_dialog() const
     case DialogKind::AppRemove:
     case DialogKind::AppClear:
     case DialogKind::AppReset:
+    case DialogKind::WebPair:
+    case DialogKind::WebForgetAll:
+    case DialogKind::WebDrop:
         return true;
     default:
         return false;
@@ -8653,6 +8678,8 @@ void App::dialog_cancel(int64_t now)
         sys_->keep_playing();
     if (dialog_ == DialogKind::PairCode)
         pair_answer(false);
+    if (dialog_ == DialogKind::WebPair && web_send_)
+        web_send_->answer(web_asked_, false, now);
     if (dialog_ == DialogKind::BindAsk)
         bind_end(false, true, now);
     if (dialog_ == DialogKind::SvcKeys)
@@ -8681,6 +8708,21 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::PairAsk) {
         if (item == "pair phone app")
             pair_start(pair_ask_ring_, now);
+        return;
+    }
+    if (dialog_ == DialogKind::WebPair) {
+        if (web_send_)
+            web_send_->answer(web_asked_, item == "ok", now);
+        return;
+    }
+    if (dialog_ == DialogKind::WebForgetAll) {
+        if (item == "forget all" && web_send_)
+            web_send_->forget_all(now);
+        return;
+    }
+    if (dialog_ == DialogKind::WebDrop) {
+        if (item == "delete account" && web_send_)
+            web_send_->drop_account(now);
         return;
     }
     if (dialog_ == DialogKind::BootLogo) {
@@ -11370,6 +11412,7 @@ bool App::lock_keeps() const
     case DialogKind::Leave:
     case DialogKind::Update:
     case DialogKind::PairCode:
+    case DialogKind::WebPair:
     case DialogKind::ImportSettings:
     case DialogKind::SvcKeys:
     case DialogKind::AppAsk:
@@ -12115,6 +12158,439 @@ void App::led_act(LedPage::Act a, int64_t now)
         open_led_sheet(led_page_.focus_key(), now);
 }
 
+WebWant App::web_want() const
+{
+    WebWant w;
+    w.hold = web_send_ && in_stack(PageId::Web) && !storage_;
+    w.run = w.hold && !(sys_ && sys_->formatting());
+    w.opening = web_opens_;
+    const WifiModel& m = wifi_page_.model();
+    if (m.connected)
+        w.ip = m.ip;
+    return w;
+}
+
+void App::set_web_model(const WebModel& m, int64_t now)
+{
+    (void)now;
+    if (m != web_m_)
+        web_m_ = m;
+}
+
+std::string App::web_address() const
+{
+    const std::string& a = web_m_.address;
+    if (!a.empty() && a.compare(0, 7, "http://") != 0)
+        return a;
+    const WifiModel& m = wifi_page_.model();
+    if (sys_ && sys_->formatting())
+        return "card format";
+    if (m.saved_count == 0)
+        return "join a network";
+    if (m.lost)
+        return "unavailable";
+    if (!m.up)
+        return "starting";
+    if (m.connected && !m.ip.empty())
+        return a.empty() ? "starting" : a;
+    if (m.connected)
+        return m.no_address ? "no address" : "starting";
+    return "not connected";
+}
+
+namespace {
+
+template <class F> std::string web_cut(const std::string& value, const std::string& tail, F fits)
+{
+    if (fits(value + tail))
+        return value + tail;
+    std::string v = value;
+    while (!v.empty() && !fits(v + "..." + tail)) {
+        v.pop_back();
+        while (!v.empty() && ((uint8_t)v.back() & 0xc0) == 0x80)
+            v.pop_back();
+    }
+    return v + "..." + tail;
+}
+
+}
+
+std::string App::web_fit(const std::string& title, const std::string& value, const std::vector<std::string>& words,
+                         const std::string& tail)
+{
+    const Role& role = role::pageRowTitle;
+    TextStyle ts = role.style(), vs = sz().settingsValue.style();
+    std::vector<std::string> cands = words;
+    cands.push_back(value + tail);
+    std::vector<std::string> lines = settings_title_lines(fonts_, role, title, cands);
+    const std::string& wide = settings_wide_line(fonts_, role, lines);
+    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6) -
+                 fonts_.width64(ts, wide.c_str());
+    auto fits = [&](const std::string& v) {
+        for (const std::string& l : settings_value_lines(fonts_, role, wide, v, false))
+            if (fonts_.width64(vs, l.c_str()) > room64)
+                return false;
+        return true;
+    };
+    return web_cut(value, tail, fits);
+}
+
+void App::web_toast(int64_t now)
+{
+    Scope scope(Fit::Page, "web toast");
+    TextStyle s = sz().toastTitle.style();
+    int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    auto fits = [&](const std::string& v) { return fonts_.width64(s, v.c_str()) <= room64; };
+    toast_.show(now, "web ui", web_cut(web_address(), "", fits));
+}
+
+void App::web_rows()
+{
+    using K = SettingsPage::Key;
+    std::vector<LedPage::LRow> r;
+    size_t n = web_m_.browsers.size();
+    int c = web_m_.sessions;
+    const std::vector<std::string> address = {"starting",      "no address",  "not connected", "unavailable",
+                                              "join a network", "card format", "port 80 busy"};
+    const std::vector<std::string> pair = {"waiting for browser", "unavailable"};
+    const std::vector<std::string> account = {"no account", "not ready", "no account, logins slowed"};
+    const std::vector<std::string> browsers = {"none", "not ready", "8 remembered"};
+    std::string user = !web_m_.ready ? "not ready" : web_m_.user.empty() ? "no account" : web_m_.user;
+    std::string slowed = web_m_.ready && web_m_.slowed ? ", logins slowed" : "";
+    std::vector<std::string> values = {
+        web_address(),
+        web_m_.armed ? "waiting for browser" : !web_m_.running ? "unavailable" : "",
+        user + slowed,
+        !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
+        c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none",
+        "none"};
+    if (values == web_values_)
+        return;
+    web_values_ = values;
+    auto row = [&](K k, const char* title, const std::string& value, const std::vector<std::string>& words,
+                   const std::string& tail = "") {
+        r.push_back({k, title, web_fit(title, value, words, tail), words});
+    };
+    row(K::WebAddress, "address", values[0], address);
+    row(K::WebPair, "pair browser", values[1], pair);
+    row(K::WebAccount, "account", user, account, slowed);
+    row(K::WebBrowsers, "browsers", values[3], browsers);
+    row(K::WebConnected, "connected", values[4], {});
+    row(K::WebChanges, "card changes", values[5], {});
+    web_page_.set_rows(r, now_);
+}
+
+void App::web_act(LedPage::Act a, int64_t now)
+{
+    using K = SettingsPage::Key;
+    if (a == LedPage::Act::Back) {
+        pop_page(now);
+        return;
+    }
+    if (a != LedPage::Act::Pick)
+        return;
+    switch (web_page_.focus_key()) {
+    case K::WebAddress:
+        if (wifi_page_.model().saved_count != 0 || !wifi_send_ || phase_ != Phase::Page || over_ != Over::None)
+            return;
+        wifi_page_.open(now);
+        push_page(PageId::Wifi, now);
+        return;
+    case K::WebPair:
+        web_press_pair(now);
+        return;
+    case K::WebAccount:
+        if (web_m_.ready && web_m_.user.empty() && web_m_.slowed)
+            open_web_info(now);
+        else if (web_m_.ready && !web_m_.user.empty())
+            open_sheet(now);
+        return;
+    case K::WebBrowsers:
+        if (web_m_.ready && !web_m_.browsers.empty())
+            open_web_browsers(0, now);
+        return;
+    default:
+        return;
+    }
+}
+
+bool App::web_sheet(SheetTarget& t)
+{
+    using K = SettingsPage::Key;
+    if (web_page_.focus_key() != K::WebAccount || web_m_.user.empty())
+        return false;
+    t.web = true;
+    t.row_key = K::WebAccount;
+    t.title = "account";
+    sheet_verbs_ = {"change password", "delete account"};
+    if (web_m_.slowed)
+        sheet_verbs_.push_back("info");
+    return true;
+}
+
+void App::open_web_browsers(uint32_t id, int64_t now)
+{
+    bool shown = over_ == Over::Sheet;
+    if (!shown && (!page_settled() || over_ != Over::None))
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.web = true;
+    sheet_.row_key = SettingsPage::Key::WebBrowsers;
+    web_target_ = id;
+    web_forget_.clear();
+    std::vector<bool> mixed;
+    TextStyle ms = sz().dialogItem.style(), ts = role::dialogTitle.std_style();
+    ms.tcase = Case::Mixed;
+    ts.tcase = Case::Mixed;
+    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    auto fit = [&](const std::string& v, const TextStyle& s) {
+        return web_cut(v, "", [&](const std::string& t) { return fonts_.width64(s, t.c_str()) <= max64; });
+    };
+    if (id) {
+        const WebBrowser* b = nullptr;
+        for (const WebBrowser& w : web_m_.browsers)
+            b = w.id == id ? &w : b;
+        sheet_.title = b && !b->label.empty() ? fit(b->label, ts) : "browser " + std::to_string(id);
+        sheet_verbs_ = {"forget"};
+    } else {
+        sheet_.title = "browsers";
+        sheet_verbs_.clear();
+        for (const WebBrowser& w : web_m_.browsers) {
+            sheet_verbs_.push_back(w.label.empty() ? "browser " + std::to_string(w.id) : fit(w.label, ms));
+            mixed.push_back(!w.label.empty());
+            web_forget_.push_back(w.id);
+        }
+        sheet_verbs_.push_back("forget all");
+        mixed.push_back(false);
+    }
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, id != 0);
+    menu_.mixed_rows(std::move(mixed));
+    if (!shown) {
+        begin_overlay(Over::Sheet, now);
+        return;
+    }
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+    motion_begin(now);
+}
+
+bool App::web_sheet_pick(int i, const std::string& verb, int64_t now)
+{
+    using K = SettingsPage::Key;
+    if (!web_send_)
+        return false;
+    bool list = sheet_.row_key == K::WebBrowsers && web_target_ == 0;
+    if (list && i >= 0 && (size_t)i < web_forget_.size()) {
+        open_web_browsers(web_forget_[(size_t)i], now);
+        return true;
+    }
+    bool all = list && (size_t)i == web_forget_.size(), drop = sheet_.row_key == K::WebAccount && verb == "delete account";
+    if (!all && !drop)
+        return false;
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw("web_sheet_pick");
+    if (all)
+        open_dialog(DialogKind::WebForgetAll, "forget all browsers?", {"forget all", "keep browsers"}, 1, now);
+    else
+        open_dialog(DialogKind::WebDrop, "delete account?", {"delete account", "keep account"}, 1, now);
+    return true;
+}
+
+void App::web_verb(const std::string& verb, int64_t now)
+{
+    if (!web_send_)
+        return;
+    if (sheet_.row_key == SettingsPage::Key::WebBrowsers && web_target_ && verb == "forget")
+        web_send_->forget(web_target_, now);
+    else if (sheet_.row_key == SettingsPage::Key::WebAccount && verb == "change password" && !web_m_.running)
+        web_toast(now);
+    else if (sheet_.row_key == SettingsPage::Key::WebAccount && verb == "change password")
+        web_send_->arm(now);
+}
+
+void App::open_web_info(int64_t now)
+{
+    bool shown = over_ == Over::Sheet;
+    if (!shown && (!page_settled() || over_ != Over::None))
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.info = sheet_.web = true;
+    sheet_.title = "logins slowed";
+    sheet_verbs_ = {std::to_string(web_m_.tries) + " tries in " + std::to_string(kWebCapWindowMs / 60000) + " min"};
+    sheet_verbs_.insert(sheet_verbs_.end(), web_m_.ips.begin(), web_m_.ips.end());
+    sheet_verbs_.push_back("next login in " + std::to_string((web_m_.wait + 59999) / 60000) + " min");
+    sheet_path_row_ = -1;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, sheet_path_row_, true);
+    if (!shown) {
+        begin_overlay(Over::Sheet, now);
+        return;
+    }
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+    motion_begin(now);
+}
+
+void App::open_web_pair(int64_t now)
+{
+    const WebPairAsk& k = web_m_.ask;
+    std::string sas = k.sas.size() == 6 ? k.sas.substr(0, 3) + " " + k.sas.substr(3) : k.sas;
+    TextStyle cs = sz().listCount.style();
+    int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge) - fonts_.width64(cs, (k.ip + " ").c_str());
+    std::vector<std::string> cut =
+        stream_split_clip(k.label, room64, [&](const std::string& x) { return fonts_.width64(cs, x.c_str()); });
+    std::string label = cut.empty() ? std::string() : cut[0];
+    while (!label.empty() && fonts_.width64(cs, label.c_str()) > room64) {
+        label.pop_back();
+        while (!label.empty() && ((uint8_t)label.back() & 0xc0) == 0x80)
+            label.pop_back();
+    }
+    std::string who = label.empty() ? k.ip : k.ip + " " + label;
+    fw_dialog(DialogKind::WebPair, (k.reset ? "reset login " : "set up login ") + sas,
+              {"press OK only if the browser shows these digits", who}, "ok", "cancel", nullptr, now);
+    web_pair_at_ = now;
+    keys_drop_ = false;
+    keys_touch_ = touch_live_;
+}
+
+void App::web_press_pair(int64_t now)
+{
+    if (!web_send_ || phase_ != Phase::Page || top() != PageId::Web || off_ || over_ != Over::None)
+        return;
+    if (web_m_.running)
+        web_send_->arm(now);
+    else
+        web_toast(now);
+}
+
+void App::web_open_page(int64_t now)
+{
+    if (!web_send_ || in_stack(PageId::Web) || !page_settled() || over_ != Over::None)
+        return;
+    web_rows();
+    web_page_.open(now);
+    web_opens_++;
+    web_opened_at_ = now;
+    pd_page(PageId::Web, now);
+}
+
+void App::web_close_page(int64_t now) { web_leave(now); }
+
+bool App::web_leave(int64_t now)
+{
+    if (!in_stack(PageId::Web) || (phase_ != Phase::Page && phase_ != Phase::Np))
+        return false;
+    if (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) {
+        dialog_dismiss(now);
+        return false;
+    }
+    bool shown = top() == PageId::Web, root = stack_.size() == 1;
+    if (shown && over_ == Over::None && !storage_ && (!off_ || root)) {
+        pop_page(now);
+        return true;
+    }
+    if (root)
+        return false;
+    page_leave(PageId::Web, now);
+    stack_remove(PageId::Web);
+    if (shown) {
+        full_redraw("web_leave");
+        if (over_ != Over::None) {
+            snapshot_page(now, over_ == Over::Dialog || over_ == Over::Guard,
+                          over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ||
+                              over_ == Over::Keyboard);
+            over_dirty_ = true;
+        }
+    }
+    return true;
+}
+
+void App::web_tick(int64_t now)
+{
+    if (!web_send_ || !in_stack(PageId::Web)) {
+        web_ask_wait_ = false;
+        return;
+    }
+    web_rows();
+    bool low = battery_ >= 0 && battery_ <= kWebLowBattery && !(sys_ && sys_->charging());
+    if (low || now - std::max({last_input_, web_opened_at_, web_m_.used}) >= kWebIdleMs) {
+        if (web_leave(now)) {
+            log_info("funeos: web ui page closed, %s\n", low ? "battery low" : "idle");
+            if (low && !off_)
+                toast_.show(now, "web ui off", "");
+        }
+        return;
+    }
+    const WebPairAsk& k = web_m_.ask;
+    if (k.gen && k.gen != web_asked_) {
+        web_asked_ = k.gen;
+        if (storage_ || (over_ == Over::Dialog && dialog_ != DialogKind::Power)) {
+            web_send_->answer(k.gen, false, now);
+            if (!off_)
+                toast_.show(now, "web ui", "pairing refused");
+        } else {
+            web_ask_wait_ = true;
+            if (off_)
+                wake(now);
+            last_input_ = now;
+            input_by_ = "webpair";
+            adjust_close(true, now);
+            close_value_sheet(true, true, now);
+            close_row_sheet(true, now);
+            row_return_ = {};
+            if (over_ != Over::None) {
+                if (over_ == Over::Volume)
+                    vol_.dismiss();
+                if (over_ == Over::PullDown)
+                    pull_.dismiss();
+                over_ = Over::None;
+                over_moving_ = over_closing_ = false;
+                full_redraw("web_pair");
+            }
+        }
+    }
+    if (k.gen != web_asked_) {
+        web_ask_wait_ = false;
+        if (over_ == Over::Dialog && dialog_ == DialogKind::WebPair && !over_closing_)
+            close_overlay(now);
+    }
+    if (web_ask_wait_ && !off_ && over_ == Over::None && page_settled()) {
+        web_ask_wait_ = false;
+        open_web_pair(now);
+    }
+}
+
+#if FD_WEB_HOOKS
+namespace {
+
+const char kWebHookMark[] = "FUNEOS_WEB_HOOKS 1";
+
+}
+
+void App::web_hooks(const std::string& text, int64_t now)
+{
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string verb = trim(text.substr(at, nl == std::string::npos ? std::string::npos : nl - at));
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        if (verb.empty())
+            continue;
+        log_info("funeos: web hook %s, %s\n", verb.c_str(), kWebHookMark);
+        if (verb == "open")
+            web_open_page(now);
+        else if (verb == "close")
+            web_close_page(now);
+        else if (verb == "press pair")
+            web_press_pair(now);
+        else
+            fprintf(stderr, "funeos: web hook %s unknown, %s\n", verb.c_str(), kWebHookMark);
+    }
+}
+#endif
+
 void App::usb_dac_act(UsbDacPage::Act a, int64_t now)
 {
     switch (a) {
@@ -12213,6 +12689,7 @@ SettingsInfo App::settings_info() const
     i.kbd_test = dev_kbd_;
     i.streaming = !stream_m_.rows.empty();
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
+    i.web = web_send_ != nullptr;
     i.card = !storage_ && card_mounted();
     i.backups = !eqs_.backups().empty();
     i.boot_busy = boot_listing_ || boot_converting_;
@@ -12411,6 +12888,17 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             led_page_.open(now);
         push_row_ = settings_.focus_row();
         push_page(PageId::Led, now);
+        return;
+    case SettingsPage::Act::WebUi:
+        if (phase_ != Phase::Page || over_ != Over::None || !web_send_)
+            return;
+        web_rows();
+        if (!press_take(PageId::Web, (int)SettingsPage::Key::WebUi))
+            web_page_.open(now);
+        push_row_ = settings_.focus_row();
+        web_opens_++;
+        web_opened_at_ = now;
+        push_page(PageId::Web, now);
         return;
     case SettingsPage::Act::KeyboardTest: {
         KbRequest r;
@@ -13910,6 +14398,8 @@ bool App::sheet_target(SheetTarget& t)
         t.wifi = true;
         return wifi_page_.sheet_target(t.title, sheet_verbs_);
     }
+    if (top() == PageId::Web)
+        return web_sheet(t);
     if (top() == PageId::Apps) {
         const AppsRow* r = apps_page_.focused();
         if (!r || !r->installed)
@@ -14327,6 +14817,10 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         wifi_page_.sheet_verb(verb);
         return;
     }
+    if (sheet_.web) {
+        web_verb(verb, now);
+        return;
+    }
     if (sheet_.svc_row) {
         svc_row_verb(verb, now);
         return;
@@ -14403,6 +14897,8 @@ bool App::pressed_item() const
         return usb_dac_page_.pressed_item();
     case PageId::Led:
         return led_page_.pressed_item();
+    case PageId::Web:
+        return web_page_.pressed_item();
     case PageId::List:
         return list_page_.pressed_item();
     case PageId::Wifi:
@@ -14478,6 +14974,7 @@ void App::take_touch(bool np)
     bt_page_.cancel_touch();
     usb_dac_page_.cancel_touch();
     led_page_.cancel_touch();
+    web_page_.cancel_touch();
     pair_page_.cancel_touch();
     wifi_page_.cancel_touch();
     stream_page_.cancel_touch();
@@ -14647,6 +15144,7 @@ void App::select_edge(bool down, int64_t now)
         eq_.eq_pane().key_up();
         usb_dac_page_.key_up();
         led_page_.key_up();
+        web_page_.key_up();
         return;
     }
     if (off_ || storage_ || saver_.shown() || lock_shown_ || kbd_.active())
@@ -14716,6 +15214,9 @@ void App::select_edge(bool down, int64_t now)
         break;
     case PageId::Led:
         led_page_.key_down(now);
+        break;
+    case PageId::Web:
+        web_page_.key_down(now);
         break;
     default:
         break;
@@ -15617,6 +16118,8 @@ void App::accept_menu(int64_t now)
             return;
     } else if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
         const std::string& verb = sheet_verbs_[(size_t)i];
+        if (sheet_.web && web_sheet_pick(i, verb, now))
+            return;
         if (sheet_.np_keys) {
             np_key_verb(verb, now);
             return;
@@ -15632,6 +16135,8 @@ void App::accept_menu(int64_t now)
         if (verb == "info") {
             if (sheet_.wifi)
                 open_wifi_info(now);
+            else if (sheet_.web)
+                open_web_info(now);
             else
                 open_info(now);
             return;
@@ -19125,6 +19630,10 @@ void App::handle(Event e, int64_t now)
         led_act(led_page_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Web) {
+        web_act(web_page_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Eq) {
         switch (eq_.event(e, now)) {
         case EqPage::Act::Back:
@@ -20263,6 +20772,7 @@ void App::tick_at(int64_t now)
     }
     if (in_stack(PageId::Led))
         led_rows();
+    web_tick(now);
     if (in_stack(PageId::UsbDac)) {
         usb_dac_rows();
         usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
@@ -20677,6 +21187,8 @@ int64_t App::wake_step() const
     }
     if (np_return_armed())
         take(last_input_ + np_return_ms_);
+    if (web_send_ && in_stack(PageId::Web))
+        take(std::max({last_input_, web_opened_at_, web_m_.used}) + kWebIdleMs);
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
         take(saver_from() + saver_after_ms_ - kSaverGroundLeadMs);
@@ -20793,6 +21305,7 @@ int64_t App::wake_step() const
     take(eq_.eq_pane().press_due(now_));
     take(usb_dac_page_.press_due(now_));
     take(led_page_.press_due(now_));
+    take(web_page_.press_due(now_));
     take(pair_page_.press_due(now_));
     take(wifi_page_.press_due(now_));
     take(svc_page_.press_due(now_));
@@ -21753,6 +22266,9 @@ void App::page_mark(PageId id, DrawMark& m, bool set)
         break;
     case PageId::Led:
         pick(led_page_);
+        break;
+    case PageId::Web:
+        pick(web_page_);
         break;
     case PageId::Wifi:
         pick(wifi_page_);
@@ -27310,6 +27826,8 @@ Chrome* App::chrome_of(PageId id)
         return const_cast<Chrome*>(&pair_page_.chrome());
     case PageId::Led:
         return const_cast<Chrome*>(&led_page_.chrome());
+    case PageId::Web:
+        return const_cast<Chrome*>(&web_page_.chrome());
     case PageId::SvcLogin:
         return const_cast<Chrome*>(&svc_login_.chrome());
     case PageId::Rescan:
@@ -28171,9 +28689,15 @@ void App::move_prepare(int item, int row, int64_t now)
         bool rescan = k == SettingsPage::Key::Rescan && card_mounted();
         bool pair = k == SettingsPage::Key::CompanionPair && !headset_streams();
         bool eq = k == SettingsPage::Key::Eq || k == SettingsPage::Key::EarEq, led = k == SettingsPage::Key::Led;
-        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair && !led)
+        bool web = k == SettingsPage::Key::WebUi && web_send_;
+        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair && !led && !web)
             return;
-        to = rescan ? PageId::Rescan : pair ? PageId::CompanionPair : eq ? PageId::Eq : led ? PageId::Led : PageId::Wifi;
+        to = rescan  ? PageId::Rescan
+             : pair  ? PageId::CompanionPair
+             : eq    ? PageId::Eq
+             : led   ? PageId::Led
+             : web   ? PageId::Web
+                     : PageId::Wifi;
         key = (int)k;
         hs = header_style(to);
         TextStyle st;
@@ -28195,6 +28719,9 @@ void App::move_prepare(int item, int row, int64_t now)
                 } else if (to == PageId::Led) {
                     led_rows();
                     led_page_.open(now);
+                } else if (to == PageId::Web) {
+                    web_rows();
+                    web_page_.open(now);
                 } else {
                     pair_page_.open(now, false);
                 }
@@ -29051,6 +29578,8 @@ ListView* App::list_view(PageId id)
         return &wifi_page_.list();
     case PageId::Led:
         return &led_page_.list();
+    case PageId::Web:
+        return &web_page_.list();
     case PageId::Service:
         return &svc_page_.pane();
     case PageId::SvcArtist:

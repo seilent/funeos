@@ -108,6 +108,10 @@ con=${FUNEOS_CON:-0}
 [[ $con == 0 || $con == 1 ]] || { echo "build.sh: FUNEOS_CON $con, want 0 or 1" >&2; exit 2; }
 [[ $con == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
     { echo "build.sh: FUNEOS_CON=1 with the release version $version" >&2; exit 2; }
+hooks=${FUNEOS_WEB_HOOKS:-0}
+[[ $hooks == 0 || $hooks == 1 ]] || { echo "build.sh: FUNEOS_WEB_HOOKS $hooks, want 0 or 1" >&2; exit 2; }
+[[ $hooks == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+    { echo "build.sh: FUNEOS_WEB_HOOKS=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
 [[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }
 [[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
@@ -285,7 +289,7 @@ if [[ $what == source ]]; then
 fi
 
 lists_all() {
-    local v vs=(con rel testkey)
+    local v vs=(con rel testkey hooks)
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
     lsone() {
@@ -302,6 +306,7 @@ lists_all() {
     lsone con FUNEOS_LISTS_TARGET=dev FUNEOS_CON=1
     lsone rel FUNEOS_LISTS_TARGET=dev FUNEOS_VERSION=v0.0.1
     lsone testkey FUNEOS_LISTS_TARGET=dev FUNEOS_SIG_TESTKEY=1
+    lsone hooks FUNEOS_LISTS_TARGET=dev FUNEOS_WEB_HOOKS=1
     [[ $board != a105 ]] || { lsone fwtest FUNEOS_LISTS_TARGET=dev FUNEOS_SIG_FWTEST=1; vs+=(fwtest); }
     [[ $arch != a64g ]] || lsone probe FUNEOS_LISTS_TARGET=probe
     {
@@ -952,8 +957,10 @@ compile() {
         [[ $s == tests/tidal_test.cpp ]] && extra+=(-I"$out/tests/tidal")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
+        [[ ($s == ui/app.cpp || $s == app/main.cpp || $s == tests/webpage_test.cpp) &&
+            ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/* ]] ||
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
             [[ " ${rescue_src[*]} " == *" $s "* ]] || objs+=("$o")
     done
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"

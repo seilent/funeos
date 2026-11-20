@@ -69,6 +69,7 @@
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
+#include "../web/host.h"
 #endif
 #include "../svc/proto.h"
 #include "../sys/a105upt.h"
@@ -10166,6 +10167,18 @@ int main(int argc, char** argv)
         watch(scrob->event_fd());
     }
     companion.set_scrob(scrob.get());
+    std::unique_ptr<WebHost> web;
+    if (net && board::kHasWifi && board::kWebPeers > 0) {
+        WebHostOptions wo;
+        wo.dir = dirs.data + "/web";
+        wo.persist = &persist;
+        wo.uid = (uid_t)board::kWebId;
+        wo.gid = (gid_t)board::kWebId;
+        wo.epoll = ep;
+        wo.hold = [n = net.get()](bool on) { n->hold(kNetHoldWeb, on); };
+        web = std::make_unique<WebHost>(companion, wo);
+        app.set_web(web.get());
+    }
     auto scrob_dev = [&]() {
         if (!scrob)
             return;
@@ -10676,6 +10689,8 @@ int main(int argc, char** argv)
             limit(svc->next_at(nms));
         if (scrob && scrob->due(nms) >= 0)
             limit(scrob->due(nms));
+        if (web && web->next_at(nms) >= 0)
+            limit(web->next_at(nms));
 #endif
         if (companion.next_at() >= 0)
             limit(companion.next_at());
@@ -10751,6 +10766,9 @@ int main(int argc, char** argv)
                         if (svc)
                             svc->set_debug(log_info_on());
                         scrob_dev();
+#endif
+#if FD_WEB_HOOKS
+                        app.web_hooks(read_small(dev_dir + "/web"), nms);
 #endif
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                         prof_on();
@@ -10832,6 +10850,8 @@ int main(int argc, char** argv)
 #if FD_NET
                         if (svc)
                             svc->on_child();
+                        if (web)
+                            web->on_child(nms);
 #endif
                     } else {
                         if (si.ssi_signo == SIGTERM)
@@ -11085,6 +11105,10 @@ int main(int argc, char** argv)
                     companion.open(c, kLinkDevDevice, false, nms);
             } else if (companion.owns(fd)) {
                 companion.ready(fd);
+#if FD_NET
+            } else if (web && fd == web->ctl_fd()) {
+                web->ctl_read(nms);
+#endif
             } else if (sleep_run && fd == sleep_run->event_fd()) {
             } else if (bt_art && fd == bt_art->event_fd()) {
                 BtArtEvent ae;
@@ -11259,6 +11283,12 @@ int main(int argc, char** argv)
             phone_hub->set_paused(!player.playing() && !player.buffering(), nms);
             phone_hub->set_screen_off(!app.screen_on());
         }
+#if FD_NET
+        if (web) {
+            web->tick(app.web_want(), nms);
+            app.set_web_model(web->model(nms), nms);
+        }
+#endif
         companion.poll(nms);
 #if FD_NET
         if (scrob && (scrob_woke || nms >= scrob_next)) {
@@ -11703,6 +11733,10 @@ int main(int argc, char** argv)
     art.set_ui_fifo(nullptr);
     rt.stop();
     canary.stop();
+#if FD_NET
+    if (web)
+        web->shutdown(now_ns() / 1000000);
+#endif
     companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (link_dev >= 0) {
         close(link_dev);

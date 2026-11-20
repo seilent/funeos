@@ -176,6 +176,8 @@ RowDesc desc(K k, BtRole role)
         return words("resume", kind::choice, true, {"off", "track", "position"}, {"OFF", "TRACK", "POSITION"});
     case K::CompanionPair:
         return fixed("companionPair", kind::action, {flag::readOnly});
+    case K::WebUi:
+        return fixed("webui", kind::action, {flag::readOnly});
     case K::Wifi:
         return fixed("wifi", kind::info, {flag::readOnly, flag::boardOnly});
     case K::Streaming: {

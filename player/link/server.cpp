@@ -144,6 +144,7 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
         p->s->web();
         p->web = std::make_unique<WebPeer>();
         p->web->ip = ip;
+        p->web->used = now;
 #if FD_NET
         web_open(*p);
 #endif
@@ -816,6 +817,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     if (c.type == m::HELLO)
         return hello_peer(*p, c, now);
 #if FD_NET
+    if (p->web)
+        web_use(*p, c, now);
     if (p->web && web_command(*p, c, now))
         return;
 #endif

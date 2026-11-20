@@ -433,6 +433,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::UsbDebug, "usb debugging", debug ? "on" : "off", false);
     if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
+    if (board::kHasWifi && board::kWebPeers > 0 && info_.web)
+        row(Key::WebUi, "web ui", "", true);
     if (board::kHasWifi && info_.streaming)
         row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);
     for (size_t i = 0; prefs_.streaming && i < info_.services.size(); i++) {
@@ -1718,6 +1720,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::Wifi;
     if (r.key == Key::Led)
         return Act::Led;
+    if (r.key == Key::WebUi)
+        return Act::WebUi;
     if (r.key == Key::Service) {
         service_ = r.svc;
         return Act::Service;

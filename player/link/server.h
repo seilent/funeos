@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <ctime>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -43,6 +44,8 @@ constexpr size_t kQpPinMax = 4096;
 constexpr size_t kLinkInfoLineMax = 4096;
 constexpr int64_t kPlEditWaitMs = 1000;
 constexpr size_t kLinkDevPeers = 4;
+constexpr size_t kWebPending = 2;
+constexpr size_t kWebOpensMax = 10;
 
 enum class LinkClass : uint8_t { bt, dev, web };
 
@@ -205,6 +208,11 @@ public:
     void web_forget(uint32_t id, int64_t now);
     void web_forget_all(int64_t now);
     void web_drop_account(int64_t now);
+    bool web_admit(const std::string& ip, int64_t now);
+    void web_end(int64_t now);
+    size_t web_sessions() const;
+    int64_t web_used() const;
+    bool web_slowed(size_t& tries, int64_t& wait, std::vector<std::string>& ips);
     void end(const std::string& device, const std::string& why);
     void replace(const std::string& device, int64_t now);
     void bye(uint8_t reason, int64_t now);
@@ -257,6 +265,7 @@ private:
         WebNonce nonce{};
         Step step = idle;
         uint32_t token = 0;
+        int64_t used = 0;
         bool known = false, reset = false, confirm = false;
         WebKey commit{}, next{}, key{};
         std::string label;
@@ -274,6 +283,8 @@ private:
             return step == begin || step == sas || step == account || step == spake || step == remember ||
                    step == auth || step == sealing;
         }
+        bool pairing() const { return step == begin || step == end || step == sas || step == ask; }
+        bool spared() const { return pairing() || step == paired; }
     };
     struct Peer {
         std::unique_ptr<LinkSession> s;
@@ -336,7 +347,11 @@ private:
     void web_defer(Peer& p, LinkCommand& c, WebPeer::Step step, std::shared_ptr<WebOp> op);
     void web_done(Peer& p, int64_t now);
     void web_key(Peer& p, const WebKey& ikm, bool hold);
-    void web_bound(Peer& p, uint32_t token, int64_t now);
+    bool web_bound(Peer& p, uint32_t token, int64_t now);
+    bool web_room(const Peer& p, uint32_t token, int64_t now) const;
+    bool web_seat(Peer& p, int64_t now);
+    void web_full(Peer& p, const LinkCommand& c, int64_t now);
+    void web_use(Peer& p, const LinkCommand& c, int64_t now);
     void web_bye(const std::function<bool(const Peer&)>& which, uint8_t reason, int64_t now);
     void web_poll(int64_t now);
     void web_wake(int64_t now);
@@ -666,6 +681,9 @@ private:
     std::shared_ptr<WebOp> web_login_;
     int64_t web_arm_ = 0;
     uint32_t web_n_ = 0;
+    std::map<std::string, std::deque<int64_t>> web_opens_;
+    std::deque<int64_t> web_all_;
+    bool web_all_said_ = false;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

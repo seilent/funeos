@@ -360,9 +360,13 @@ WebAuth::~WebAuth() { link_wipe(secret_.data(), secret_.size()); }
 void WebAuth::load()
 {
     ready_ = rng_.ok();
+    if (!ready_)
+        why_ = "random pool";
     std::string why;
     auto bad = [&](const char* file, const std::string& what) {
         fprintf(stderr, "funeos: web store %s unreadable: %s\n", file, what.c_str());
+        if (ready_)
+            why_ = std::string(file) + " " + what;
         ready_ = false;
     };
     std::vector<uint8_t> v;
@@ -373,8 +377,8 @@ void WebAuth::load()
         bad("id", g == Read::ok ? "size" : why);
     else if (random(id_.data(), id_.size()))
         dirty_ids_ = true;
-    else
-        ready_ = false;
+    else if (std::exchange(ready_, false))
+        why_ = "random pool";
     g = read_store(dir_ + "/secret", v, 64, why);
     if (g == Read::ok && v.size() == secret_.size())
         memcpy(secret_.data(), v.data(), secret_.size());
@@ -382,8 +386,8 @@ void WebAuth::load()
         bad("secret", g == Read::ok ? "size" : why);
     else if (random(secret_.data(), secret_.size()))
         dirty_ids_ = true;
-    else
-        ready_ = false;
+    else if (std::exchange(ready_, false))
+        why_ = "random pool";
     wipe(v);
     g = read_store(dir_ + "/login", v, 1024, why);
     if (g == Read::ok) {

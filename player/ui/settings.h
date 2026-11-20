@@ -37,7 +37,7 @@ struct SettingsInfo {
     int sleep_left = 0;
     bool sleep_end = false, end_track = false;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
-    bool usb_debug_held = false;
+    bool usb_debug_held = false, web = false;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
     bool restorable = false, gpu_off = false;
@@ -59,7 +59,8 @@ struct SettingsInfo {
                end_track == o.end_track && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy &&
-               streaming == o.streaming && usb_debug_held == o.usb_debug_held && services == o.services
+               streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web &&
+               services == o.services
 #ifdef FD_BOARD_A105
                && restorable == o.restorable && gpu_off == o.gpu_off
 #endif
@@ -73,7 +74,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick, Jack, UsbDebug,
+        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
 #endif
@@ -174,6 +175,13 @@ public:
         LedPhone,
         LedUsb,
         LedCharging,
+        WebUi,
+        WebAddress,
+        WebPair,
+        WebAccount,
+        WebBrowsers,
+        WebConnected,
+        WebChanges,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
         Gpu,

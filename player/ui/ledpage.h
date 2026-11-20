@@ -25,7 +25,7 @@ public:
         }
     };
 
-    explicit LedPage(Fonts& f) : fonts_(f) {}
+    explicit LedPage(Fonts& f, const char* title = "led") : fonts_(f), title_(title) {}
     void start();
     void open(int64_t now);
     void set_rows(const std::vector<LRow>& rows, int64_t now);
@@ -81,6 +81,7 @@ private:
     Thumb thumb(int64_t now);
 
     Fonts& fonts_;
+    const char* title_;
     Chrome chrome_;
     Rows rows_;
     ListView list_;

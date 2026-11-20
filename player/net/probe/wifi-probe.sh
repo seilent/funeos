@@ -123,7 +123,7 @@ net() {
 
 conf() {
     mkdir -p "$RUN"
-    (umask 077; printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=64\n' "$RUN" > "$CONF")
+    (umask 077; printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=%s\n' "$RUN" "${1:-64}" > "$CONF")
 }
 
 kids() {
@@ -223,6 +223,21 @@ walk() {
             printf "\n"
         }' "$O/$P-walk-$1.raw"
     redact < "$O/$P-walk-$1.raw" | grep -E 'ssid=<ssid[25]>' | sed 's/bssid=[^	]*/bssid=<bssid>/' | tr '\t' ' '
+}
+
+bsstable() {
+    $W walk > "$RUN/walk.raw" 2>&1
+    grep -v '^bss ' "$RUN/walk.raw"
+    awk -F'\t' '/^bss / {
+            split("", v)
+            for (i = 1; i <= NF; i++) { k = $i; sub(/^bss /, "", k); split(k, kv, "="); v[kv[1]] = substr(k, length(kv[1]) + 2) }
+            g = v["flags"]
+            if (g == "") g = "-"
+            print v["id"] "\t" v["freq"] "\t" v["level"] "\t" g "\t" v["ssid"]
+        }' "$RUN/walk.raw" | while IFS="$(printf '\t')" read -r id f l g s; do
+        echo "bss $1 id=$id bssid=<bssid> freq=$f level=$l flags=$g ssid=${#s}:$(printf '%s' "$s" | md5sum | cut -c1-6)"
+    done
+    rm -f "$RUN/walk.raw"
 }
 
 wstatus() {
@@ -728,6 +743,38 @@ p7() {
     grep -E 'mixer' "$O/p7-vol0.out"
 }
 
+cap() {
+    say "cap $1"
+    conf "$1"
+    up
+    echo "conf $(grep '^bss_max_count=' "$CONF")"
+    monstart A
+    sleep 3
+    rss
+    echo "before the scan: $($W walk | grep -E '^(walk|ERROR) ')"
+    scan
+    rss
+    bsstable "$1"
+    monstop
+    grep -v 'CTRL-EVENT-BSS-' "$O/$P-mon-A.raw" > "$O/$P-mon-A.r"
+    mv -f "$O/$P-mon-A.r" "$O/$P-mon-A.raw"
+    $H down
+    gone
+}
+
+p18() {
+    local n caps=${*:-8 64 1000}
+    for n in $caps; do
+        case $n in
+            '' | *[!0-9]*) say "p18: cap $n is not a number"; return 1 ;;
+        esac
+    done
+    say "p18 one scan each at bss_max_count $caps"
+    for n in $caps; do
+        cap $n
+    done
+}
+
 P=${1:-none}
 shift
 panic_set
@@ -741,7 +788,7 @@ case $P in
 esac
 conf
 case $P in
-    p1|p3|p4|p6|p6u|p6nf|p7|p8|p9|p12|p15|p17|p5) $P "$@" ;;
+    p1|p3|p4|p6|p6u|p6nf|p7|p8|p9|p12|p15|p17|p5|p18) $P "$@" ;;
     *) echo "unknown probe $P" ;;
 esac
 finish 0

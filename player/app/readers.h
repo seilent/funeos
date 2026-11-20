@@ -55,7 +55,7 @@ struct Readers : SysReaders {
     void card_dir(const std::string& name) override;
     void pause_at(SdStep s) override;
     void card_ident(const FatVolume* v, const std::string& cid) override;
-    void card_mounted(const std::string& names, bool canonical) override;
+    void card_mounted(const std::string& names) override;
     void card_masked(bool on) override;
     void card_formatted(const FatVolume& v, const std::string& cid) override;
     void card_out() override;

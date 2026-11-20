@@ -204,11 +204,7 @@ public:
         (void)v;
         (void)cid;
     }
-    virtual void card_mounted(const std::string& names, bool canonical)
-    {
-        (void)names;
-        (void)canonical;
-    }
+    virtual void card_mounted(const std::string& names) { (void)names; }
     virtual void card_masked(bool on) { (void)on; }
     virtual void card_formatted(const FatVolume& v, const std::string& cid)
     {

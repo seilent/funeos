@@ -245,7 +245,7 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
     library->card(r);
 }
 
-void Readers::card_mounted(const std::string& names, bool canonical) { library->mounted(names, canonical); }
+void Readers::card_mounted(const std::string& names) { library->mounted(names); }
 
 void Readers::card_masked(bool on)
 {

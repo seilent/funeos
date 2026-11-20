@@ -1107,8 +1107,9 @@ void SdMachine::mount_now(bool need, bool ro_only)
         tries.push_back({cap_.type, mount_opts(cap_.opts)});
     else
         tries.push_back({"vfat", mount_opts(board::kVfatData)});
-    tries.push_back({"vfat", mount_opts(board::kCardMask)});
-    if (!exfat && read_small(p_.filesystems).find("\texfat") != std::string::npos)
+    if (exfat)
+        tries.push_back({"vfat", mount_opts(board::kVfatData)});
+    else if (read_small(p_.filesystems).find("\texfat") != std::string::npos)
         tries.push_back({"exfat", mount_opts(board::kCardGroup)});
     bool wp = hw_ro();
     for (auto& t : tries)
@@ -1151,8 +1152,14 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
             fprintf(stderr, "funeos: sd mount %s %s: %s\n", part_.c_str(), t.first.c_str(), strerror(e));
     }
     if (!ok) {
-        if (run_.live && (busy || trim(read_small(p_.block + "/" + disk_ + "/ro")) != "1"))
+        if (run_.live && (busy || !wp))
             hooks_.note(SdNote::CardError);
+        if (busy ? !busy_logged_ : !wp) {
+            std::string what = "mount";
+            for (size_t i = 0; i < j.rc.size(); i++)
+                what += (i ? ", " : " ") + tries[i].first + " " + strerror(j.rc[i]);
+            fail_record(p_.fail, "sd", what);
+        }
         if (busy)
             busy_logged_ = true;
         ::rmdir(p_.mnt.c_str());
@@ -1162,7 +1169,7 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
                 held_logged_ = true;
                 fprintf(stderr, "funeos: sd old mount still held\n");
             }
-        } else if (trim(read_small(p_.block + "/" + disk_ + "/ro")) == "1") {
+        } else if (wp) {
             if (!ro_noted_) {
                 ro_noted_ = true;
                 fprintf(stderr, "funeos: sd %s is read only\n", disk_.c_str());
@@ -1374,10 +1381,8 @@ void SdMachine::finish_mount()
     }
     hooks_.card_masked(mt && mount_masked(m.opts));
     hooks_.resume(left);
-    if (!quiet) {
-        std::string names = mt ? names_key(m) : "";
-        hooks_.card_mounted(names, names == "exfat" || names == names_key(MountLine{"", "", "vfat", board::kVfatData}));
-    }
+    if (!quiet && mt)
+        hooks_.card_mounted(names_key(m));
     hooks_.raw_ok(!mt || !(mount_opts(m.opts).flags & MS_RDONLY) || ro_by_check_ || hw_ro() || exfat_ro(m.type));
     if (a != Adopt::Boot && a != Adopt::Kept)
         hooks_.rescan();

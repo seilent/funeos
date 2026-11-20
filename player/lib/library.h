@@ -105,7 +105,7 @@ public:
     uint32_t scan_fails() const;
     void hold(bool on);
     void card(const CardReq& r);
-    void mounted(const std::string& names, bool canonical = true);
+    void mounted(const std::string& names);
     void formatted(const CardId& c);
     uint32_t card_gen() const;
     MountSeq mount_seq() const;
@@ -131,7 +131,7 @@ public:
 private:
     void run();
     std::shared_ptr<const Snapshot> switch_to(const CardReq& r, uint32_t gen);
-    void mount_card(const std::string& names, bool canonical, uint32_t gen, std::shared_ptr<const Snapshot>& cur);
+    void mount_card(const std::string& names, uint32_t gen, std::shared_ptr<const Snapshot>& cur);
     bool publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted, bool indexed);
     void publish_lists(PlaylistSet set, uint32_t gen);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
@@ -173,7 +173,6 @@ private:
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
     CardReq req_;
     std::string names_;
-    bool canonical_ = true;
     std::vector<CardId> formatted_;
     uint32_t card_gen_ = 0, lists_gen_ = 0, eq_gen_ = 0, asked_ = 0, answered_ = 0, not_read_n_ = 0, fails_ = 0;
     ScanStatus answer_ = ScanStatus::Done;

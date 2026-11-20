@@ -337,12 +337,11 @@ void Library::card(const CardReq& r)
     cv_.notify_all();
 }
 
-void Library::mounted(const std::string& names, bool canonical)
+void Library::mounted(const std::string& names)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
         names_ = names;
-        canonical_ = canonical;
         mount_want_ = true;
         mseq_.want++;
     }
@@ -548,20 +547,15 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
     return s;
 }
 
-void Library::mount_card(const std::string& names, bool canonical, uint32_t gen, std::shared_ptr<const Snapshot>& cur)
+void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr<const Snapshot>& cur)
 {
     if (dir_.empty())
         return;
     store_.finish_tmp();
     CardId have;
-    if (store_.read(dir_, have) && !have.names.empty() && have.names != names) {
-        if (!canonical) {
-            fprintf(stderr, "funeos: sd mounted with names %s, index kept\n", names.c_str());
-            return;
-        }
+    if (store_.read(dir_, have) && !have.names.empty() && have.names != names)
         fprintf(stderr, "funeos: sd names %s replaced by %s, the index is scanned again\n", have.names.c_str(),
                 names.c_str());
-    }
     if (id_.fs.empty())
         store_.wipe(dir_);
     bool adopted = !id_.fs.empty() && store_.adopt(dir_, id_, o_.root);
@@ -603,7 +597,6 @@ void Library::run()
         ScanOptions so;
         CardReq req;
         std::string names;
-        bool canonical = true;
         std::vector<CardId> fmt;
         uint32_t gen, want = 0, asked = 0;
         bool lent = false;
@@ -627,7 +620,6 @@ void Library::run()
             } else if (mount_want_) {
                 job = Job::Mount;
                 names = names_;
-                canonical = canonical_;
                 mount_want_ = false;
                 want = mseq_.want;
                 touching_ = true;
@@ -665,7 +657,7 @@ void Library::run()
             continue;
         }
         if (job == Job::Mount) {
-            mount_card(names, canonical, gen, cur);
+            mount_card(names, gen, cur);
             {
                 std::lock_guard<std::mutex> l(mu_);
                 touching_ = false;

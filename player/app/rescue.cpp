@@ -603,16 +603,15 @@ int run_held(const HeldEnv& e)
         if (!write_atomic(e.root + "/tmp/funeos-rescue.key", body.data(), body.size()))
             fprintf(stderr, "funeos-rescue: key file not written\n");
         std::string msg = e.root + "/usr/bin/funeos-fbmsg", font = e.root + "/usr/share/funeos/fonts/selawk.ttf";
-        if (access(msg.c_str(), X_OK) == 0) {
-            pid_t pid = fork();
-            if (pid == 0) {
-                execl(msg.c_str(), msg.c_str(), font.c_str(), "recovery", (char*)nullptr);
-                _exit(127);
-            }
-            int st = 0;
-            if (pid > 0)
-                waitpid(pid, &st, 0);
+        pid_t pid = fork();
+        if (pid == 0) {
+            execl(msg.c_str(), msg.c_str(), font.c_str(), "recovery", (char*)nullptr);
+            _exit(127);
         }
+        int st = 0;
+        int rc = pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (rc != 0)
+            kmsg(e.root, "funeos-rescue: " + msg + " failed, exit " + std::to_string(rc));
         Backlight b;
         b.open(e.root + board::kBacklight + "/brightness");
         b.percent(tok::settings_brightnessDefault >> 16);

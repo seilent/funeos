@@ -10,6 +10,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "marks.h"
+#include "rows.h"
 #include "tiles.h"
 
 namespace fd {
@@ -242,7 +243,9 @@ private:
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
     bool tile_moving(int64_t now) const;
-    void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx look, fx ring_a);
+    void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level);
+    std::vector<GlowRec> glows_;
+    std::vector<Rect> glow_holes_;
     void free_art(const char* why);
     CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key);
     bool holds(int64_t now, bool active, bool hide_focus, pos64 off) const;

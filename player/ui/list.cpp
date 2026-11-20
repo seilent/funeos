@@ -6,6 +6,7 @@
 #include "../core/gesture.h"
 #include "../lib/util.h"
 #include "roles.h"
+#include "rows.h"
 
 namespace fd {
 
@@ -448,8 +449,11 @@ void ListView::touch_rows(HeldRows& out, int64_t now) const
     int pad = std::max(glow_.reach(), back_glow_.reach());
     int on = press_.on.item < 0 ? -1 : press_.on.item / 4, back = press_.back.item < 0 ? -1 : press_.back.item / 4;
     int prev = focus_moving(now) ? prev_row_ : -1, down = down_ ? down_row_ : -1;
-    for (int r : {row_, prev, down, glow_.key(), back_glow_.key(), on, back})
+    for (int r : {row_, prev, down, glow_.key(), back_glow_.key()})
         held_add(out, row_rect(r, pad));
+    int tile = art_rows || !cell_x.empty() ? std::max(pad, tile_glow_reach()) : pad;
+    for (int r : {on, back})
+        held_add(out, row_rect(r, tile));
 }
 
 void ListView::owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const

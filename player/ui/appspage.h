@@ -52,6 +52,8 @@ private:
         bool ok = false;
     };
     void draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t now);
+    std::vector<GlowRec> glows_;
+    std::vector<Rect> glow_holes_;
     const Image* icon(const AppsRow& r) const;
 
     Chrome chrome_;

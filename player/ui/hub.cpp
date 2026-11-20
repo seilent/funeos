@@ -957,11 +957,13 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
-        fx framed = pane.press_frame(row, i, now), ring_a = pane.press_ring(row, i, now);
+        fx framed = pane.press_frame(row, i, now);
         if (cell.letter) {
             int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
             int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-            draw_letter_tile(c, t, bw, ba, {}, framed, ring_a);
+            draw_letter_tile(c, t, bw, ba, {});
+            if (framed > 0)
+                glows_.push_back({t, 0, bw, framed, c.clip()});
             TextStyle ls = letter_role().style();
             int w = fonts_.width64(ls, cell.title.c_str());
             draw_text(c, ls, cell.title, (x + tile - px(tok::letterInsetX)) * 64 - w, top + tile - px(tok::letterInsetBaseline),
@@ -971,10 +973,18 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         CoverTile cover = CoverTile::Wait;
         const Image* img =
             grid_art(cell, rank >= 0) ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
-        if (rank >= 0 && cell.album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t,
-                                                   focused ? px(tok::focus_border) : 0, framed, role::boxCaptionLib,
-                                                   tok::boxLines >> kFxBits, ring_a))
-            retry_ = true;
+        if (rank >= 0 && cell.album != hidden) {
+            if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
+                               role::boxCaptionLib, tok::boxLines >> kFxBits))
+                retry_ = true;
+            if (img)
+                glow_holes_.push_back(t);
+            if (framed > 0) {
+                GlowRec g = tile_glow(img, cover == CoverTile::None, t, framed);
+                g.clip = c.clip();
+                glows_.push_back(g);
+            }
+        }
         fx drop = tok::tileCaptionDrop;
         fx pitch = tok::tileCaptionPitch;
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
@@ -1130,6 +1140,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         bool down = grid && !grid_up_ && pane.moving();
         int cols = (int)pane.cell_x.size();
         int thumb_rank = 0, band_rank = kBandRank;
+        glows_.clear();
+        glow_holes_.clear();
         for (int r = drawn; r <= last; r++) {
             pos64 top = (pos64)tok::page_contentTop + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
@@ -1157,6 +1169,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             if (thumbs_row(row, grid))
                 draw_row_thumbs(c, row, px64(top), now, r < first ? band_rank : thumb_rank, pane.press_draw(r, 0, now));
         }
+        draw_press_glows(c, glows_, glow_holes_);
         if (grid && pane.slow()) {
             int tile = std_px(tok::gridTile), rank = (last - first + 1) * cols;
             for (int i = 1; i <= kAheadRows; i++)

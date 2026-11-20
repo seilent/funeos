@@ -280,7 +280,7 @@ ui/rows.cpp|c.fill(t, tok::color_tile);|2
 ui/rows.cpp|c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);|1
 ui/rows.cpp|c.fill_aa(r, tok::color_tile, 256);|1
 ui/rows.cpp|ok = f.draw(c, r, rtl ? x64 - r.width64 : x64, base, kWhite, alpha256(role.alpha)) && ok;|1
-ui/rows.cpp|c.coverage(out.rot.data(), out.w, out.h, t.x0 - g, t.y0 - g, kWhite, a);|1
+ui/rows.cpp|c.coverage(out.rot.data(), out.w, out.h, g.r.x0 - r, g.r.y0 - r, kWhite, a);|1
 ui/rows.cpp|draw_centered(c, g.halo(d, stroke, halo, spread), cx, cy, kWhite, alpha256(fx_mul(lit, halo_a)) * a256 >> 8);|1
 ui/rows.cpp|draw_centered(c, g.ring(in, in / 2), cx, cy, kWhite, alpha256(fx_mul(lit, tok::vol_discAlpha)) * a256 >> 8);|1
 ui/rows.cpp|draw_centered(c, g.glow(name, size, px(tok::pressGlowDilate), px(tok::pressGlow)), cx, cy, kWhite,|1

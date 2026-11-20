@@ -475,6 +475,8 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     }
     bool ok = true;
     art_near_ = false;
+    glows_.clear();
+    glow_holes_.clear();
     for (int i = 0; !waiting_ && i < count(); i++) {
         QpRec& q = recs_[(size_t)i];
         if (!q.shown)
@@ -482,11 +484,15 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         const QpTile& t = tiles_v_[i];
         Rect r = q.r;
         fx look = presses ? press_.look(i, now) : 0, ring_a = presses ? press_.ring(i, now) : 0;
-        fx frame = ring_a > 0 ? std::max<fx>(1, look) : 0;
+        fx level = ring_a > 0 ? look : 0;
+        GlowRec g;
         if (t.section != kPlayingSection) {
             prof::Scope ps(prof::QpTiles);
-            q.ok = draw_art_tile(c, fonts_, q.img, q.cover == CoverTile::None, t.title, r, q.border, frame,
-                                 role::boxCaption, tok::boxLines >> kFxBits, ring_a);
+            q.ok = draw_art_tile(c, fonts_, q.img, q.cover == CoverTile::None, t.title, r, q.border,
+                                 role::boxCaption, tok::boxLines >> kFxBits);
+            if (q.img && q.img->w == r.x1 - r.x0)
+                glow_holes_.push_back(r);
+            g = tile_glow(q.img, q.cover == CoverTile::None, r, level);
         } else if (q.img) {
             {
                 prof::Scope ps(prof::PlayBase);
@@ -494,19 +500,26 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             }
             {
                 prof::Scope ps(prof::PlayArt);
-                draw_scaled(c, *q.img, r, board::kScrollNearMove && scrolling(), q.gen, look, ring_a);
+                draw_scaled(c, *q.img, r, board::kScrollNearMove && scrolling(), q.gen, level);
             }
-            if (frame) {
-                prof::Scope ps(prof::PlayPress);
-                draw_press_frame(c, r, frame, ring_a);
-            }
+            glow_holes_.push_back(r);
+            g = {r, 0, 0, level};
         } else {
             prof::Scope ps(prof::PlayBase);
             free_art("thumb");
-            q.ok = draw_art_tile(c, fonts_, nullptr, q.cover == CoverTile::None, t.title, r, q.border, frame,
-                                 role::boxCaption, tok::boxLinesPlaying >> kFxBits, ring_a);
+            q.ok = draw_art_tile(c, fonts_, nullptr, q.cover == CoverTile::None, t.title, r, q.border,
+                                 role::boxCaption, tok::boxLinesPlaying >> kFxBits);
+            g = tile_glow(nullptr, q.cover == CoverTile::None, r, level);
+        }
+        if (level > 0) {
+            g.clip = c.clip();
+            glows_.push_back(g);
         }
         ok = ok && q.ok;
+    }
+    {
+        prof::Scope ps(prof::PlayPress);
+        draw_press_glows(c, glows_, glow_holes_);
     }
     retry_ = !ok;
     c.set_clip(keep);
@@ -592,7 +605,7 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses)
     return h ? h : 1;
 }
 
-void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx look, fx ring_a)
+void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level)
 {
     if constexpr (!std::is_same_v<LiveL, Rot>) {
         if (nearest) {
@@ -604,7 +617,7 @@ void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, u
         }
     }
     uint32_t key = 0;
-    bool press = look > 0 || ring_a > 0;
+    bool press = level > 0;
     if (art_on_ && art_fill_) {
         if (gen && gen != art_asked_) {
             art_asked_ = gen;
@@ -810,7 +823,7 @@ Rect Quickplay::press_damage() const
 int Quickplay::frame_reach() const
 {
     Scope scope(Fit::Kept, "qp");
-    return std::max(0, -px(tok::boxInset - tok::pressFrame / 2));
+    return tile_glow_reach();
 }
 
 Quickplay::Act Quickplay::event(const Event& in, int64_t now)

@@ -59,6 +59,7 @@ void AppsPage::start()
     chrome_.measure(fonts_, "apps", {});
     list_.attach(&rows_, kept_u(tok::detailRow), tok::page_contentTop, content_bottom());
     list_.press_rows = true;
+    list_.art_rows = true;
 }
 
 void AppsPage::open(int64_t now)
@@ -171,9 +172,16 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     const Image* img = icon(r);
     auto ic = icons_.find(r.id);
     bool missing = !r.icon || (ic != icons_.end() && ic->second.png == r.icon && !ic->second.ok);
-    if (!draw_art_tile(c, fonts_, img, missing, r.name, art, 0, list_.press_frame(row, 0, now), role::boxCaptionLib,
-                       tok::boxLines >> kFxBits, list_.press_ring(row, 0, now)))
+    if (!draw_art_tile(c, fonts_, img, missing, r.name, art, 0, role::boxCaptionLib, tok::boxLines >> kFxBits))
         retry_ = true;
+    if (img && img->w == side)
+        glow_holes_.push_back(art);
+    fx frame = list_.press_frame(row, 0, now);
+    if (frame > 0) {
+        GlowRec g = tile_glow(img, missing, art, frame);
+        g.clip = c.clip();
+        glows_.push_back(g);
+    }
     TextStyle ts = role::detailTitle.style();
     int tx = px(tok::detailTextX);
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(role::detailTitle.style().px)));
@@ -233,10 +241,13 @@ void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
             draw_line(c, (pos64)list_.top() - list_.offset() + (pos64)i * tok::qpHintPitch, lines[i]);
         return;
     }
+    glows_.clear();
+    glow_holes_.clear();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         draw_row(c, rows_.v[(size_t)r], top, r, now);
     }
+    draw_press_glows(c, glows_, glow_holes_);
 }
 
 void AppsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)

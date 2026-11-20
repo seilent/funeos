@@ -326,6 +326,8 @@ private:
     void draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank,
                        uint32_t hidden);
+    std::vector<GlowRec> glows_;
+    std::vector<Rect> glow_holes_;
     bool grid_pivot(int p) const { return p == album_pivot(); }
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
     bool grid_row(int r, bool grid) const { return grid && !query_row(r); }

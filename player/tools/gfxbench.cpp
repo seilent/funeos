@@ -3813,46 +3813,33 @@ void zm_glow_lines()
 void zm_frame_glow_lines()
 {
     char name[96];
-    int g = px(tok::pressGlow), in = px(tok::boxInset + tok::pressFrame / 2),
-        s = std::max(1, in - px(tok::boxInset - tok::pressFrame / 2)), n = 2 * (in + 3 * std::max(1, g / 3)) + 1;
-    auto ring_src = [&](int w, int h, Coverage& src) {
-        Buffer b(w, h);
-        Canvas c(b.surface());
-        c.fill({0, 0, w, h}, 0);
-        Rect r{in, in, w - in, h - in};
-        for (Rect q : {Rect{r.x0 - s, r.y0 - s, r.x1 + s, r.y0}, Rect{r.x0 - s, r.y1, r.x1 + s, r.y1 + s},
-                       Rect{r.x0 - s, r.y0, r.x0, r.y1}, Rect{r.x1, r.y0, r.x1 + s, r.y1}})
-            c.fill(q, 0xFFFFFF);
-        src.w = w;
-        src.h = h;
-        src.rot.resize((size_t)w * h);
-        Surface sf = b.surface();
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                src.rot[src.index(x, y)] = (uint8_t)(LiveF::unpack(sf.at(x, y)) & 255);
+    int d = px(tok::tileGlowDilate), g = px(tok::tileGlow), r = d + g, src = px(tok::boxInset - tok::boxLine / 2),
+        hole = px(tok::boxInset + tok::boxLine / 2), n = 2 * std::max(src + r, hole) + 3;
+    auto core = [&](Coverage& out) {
+        Coverage s, dil;
+        s.w = s.h = n + 2 * d;
+        s.rot.assign((size_t)s.w * s.h, 0);
+        for (int y = d + src; y < d + n - src; y++)
+            for (int x = d + src; x < d + n - src; x++)
+                s.rot[s.index(x, y)] = 255;
+        dilate_coverage(s, d, dil);
+        glow_coverage(dil, g, out, 0, g);
+        for (int y = r + hole; y < r + n - hole; y++)
+            for (int x = r + hole; x < r + n - hole; x++)
+                out.rot[out.index(x, y)] = 0;
     };
     for (int side : {std_px(2 * tok::qpTile + tok::qpGutter), std_px(tok::qpTile)}) {
-        Coverage src, core, out, ref;
-        int span = side + 2 * g;
-        printf("zm frame glow: board %s, tile %d px, core %d px, glow %d px, %d px a pass\n", board::kName, side, n, g,
+        Coverage c, out;
+        int span = side + 2 * r;
+        printf("zm frame glow: board %s, tile %d px, core %d px, reach %d px, %d px a pass\n", board::kName, side, n, r,
                span * span);
         snprintf(name, sizeof name, "zm frame glow %dx%d", side, side);
         int64_t t = bench(name, span * span, [&] {
-            ring_src(n, n, src);
-            glow_coverage(src, g, core);
-            expand_coverage(core, span, span, out);
+            core(c);
+            expand_coverage(c, span, span, out);
         });
         snprintf(name, sizeof name, "frame glow %dx%d", side, side);
         zm_report(name, t, kZmFrame);
-        snprintf(name, sizeof name, "zm frame glow %dx%d ref", side, side);
-        int64_t r = bench(name, span * span, [&] {
-            ring_src(side, side, src);
-            glow_coverage(src, g, ref);
-        });
-        snprintf(name, sizeof name, "frame glow %dx%d ref", side, side);
-        zm_report(name, r, kZmFrame);
-        printf("zm frame glow %dx%d: the core build and the whole build %s (%dx%d)\n", side, side,
-               out.w == ref.w && out.h == ref.h && out.rot == ref.rot ? "equal" : "DIFFER", out.w, out.h);
     }
 }
 

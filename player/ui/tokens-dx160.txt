@@ -448,7 +448,6 @@ boxCaptionX 3.75 u
 boxCaptionBase 4.4 u
 boxLines 3 count
 boxLinesPlaying 2 count
-pressFrame 6.2 u
 letterInsetX 6 u
 letterInsetBaseline 8 u
 rowHeight 40 u
@@ -677,6 +676,9 @@ pressGlowAlpha 0.75 alpha
 homeGlowDilate 1.67 u
 homeGlow 2.67 u
 homeGlowAlpha 0.65 alpha
+tileGlowDilate 6 u
+tileGlow 6 u
+tileGlowAlpha 1.0 alpha
 vol.discAlpha 0.47 ratio
 vol.number 76 u
 vol.label 9.0 u

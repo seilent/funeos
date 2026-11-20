@@ -297,17 +297,25 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,
-                   fx frame, const Role& role = role::boxCaptionLib, int lines = tok::boxLines >> kFxBits,
-                   fx ring_a = kOne);
+                   const Role& role = role::boxCaptionLib, int lines = tok::boxLines >> kFxBits);
 bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines);
-void draw_press_frame(Canvas& c, Rect t, fx lit = kOne, fx ring_a = kOne);
+struct GlowRec {
+    Rect r;
+    int src = 0, hole = 0;
+    fx level = 0;
+    Rect clip{};
+};
+GlowRec tile_glow(const Image* img, bool box, Rect t, fx level);
+int tile_glow_reach();
+bool tile_glow_build(int w, int h, int src, int hole, Coverage& out);
+void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes = {});
+void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::vector<Rect>& holes);
 int ring_halo(int d);
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256 = 256);
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256, int halo,
                      int spread, fx halo_a);
-bool frame_glow_build(int w, int h, Coverage& out);
 void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256 = 256);
-void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z, fx frame = 0, fx ring_a = kOne);
+void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);
 
 enum class PlayState { None, Playing, Paused, SeekForward, SeekBack };
 struct StatusBox {

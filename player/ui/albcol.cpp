@@ -89,6 +89,7 @@ void AlbumColPage::start()
 {
     list_.attach(&rows_, kept_exact(tok::albcolPitch), kept_exact(tok::albcolTop), content_bottom());
     list_.press_rows = true;
+    list_.art_rows = true;
 }
 
 void AlbumColPage::open(std::shared_ptr<const Snapshot> s, const Hub* hub, int section, int64_t now)
@@ -212,14 +213,16 @@ bool AlbumColPage::art_rect(uint32_t album, Rect& r) const
 
 Rect AlbumColPage::content_rect() const { return {0, std_px(tok::albcolTop), kPortraitW, px(content_bottom())}; }
 
-void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame, fx ring_a)
+void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame)
 {
     Scope scope(Fit::Std, "albcol");
     int side = px(tok::tileL), tile = px(tok::albcolLetter);
     Rect t{side - tile, top + side - tile, side, top + side};
     int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
     int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-    draw_letter_tile(c, t, bw, ba, {}, frame, ring_a);
+    draw_letter_tile(c, t, bw, ba, {});
+    if (frame > 0)
+        glows_.push_back({t, 0, bw, frame, c.clip()});
     TextStyle ls = role::letterGlyph.style();
     int w = fonts_.width64(ls, cell.title.c_str());
     int x64 = (t.x1 - px(tok::letterInsetX)) * 64 - w, base = t.y1 - px(tok::letterInsetBaseline);
@@ -235,10 +238,19 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(cell.album, side, &list_, now, rank, &cover);
     bool lit = row == list_.ring_row();
-    fx frame = lit ? 0 : list_.press_frame(row, 0, now), ring_a = lit ? 0 : list_.press_ring(row, 0, now);
-    if (cell.album != hidden_ && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, frame,
-                                                role::boxCaptionLib, tok::boxLines >> kFxBits, ring_a))
-        retry_ = true;
+    fx frame = lit ? 0 : list_.press_frame(row, 0, now);
+    if (cell.album != hidden_) {
+        if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, role::boxCaptionLib,
+                           tok::boxLines >> kFxBits))
+            retry_ = true;
+        if (img)
+            glow_holes_.push_back(art);
+        if (frame > 0) {
+            GlowRec g = tile_glow(img, cover == CoverTile::None, art, frame);
+            g.clip = c.clip();
+            glows_.push_back(g);
+        }
+    }
     int ring = px(tok::albcolRing);
     if (cell.album != hidden_)
         draw_ring(c, "play", side - px(tok::albcolRingInset), top + px(tok::albcolRingDrop), ring, focused,
@@ -279,15 +291,18 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     int first = p.first_visible(), last = p.last_visible();
     top_key_ = rows_.key(first, 0);
     top_section_ = rows_.section(first);
+    glows_.clear();
+    glow_holes_.clear();
     for (int r = first; r <= last; r++) {
         const Row& row = p.slot(r);
         const Cell& cell = row.cells[0];
         bool focused = !hide_focus && r == p.focus_row();
         if (cell.letter)
-            draw_letter(c, cell, row_top(r), focused, p.press_frame(r, 0, now), p.press_ring(r, 0, now));
+            draw_letter(c, cell, row_top(r), focused, p.press_frame(r, 0, now));
         else
             draw_entry(c, cell, row_top(r), r, now, focused, r - first);
     }
+    draw_press_glows(c, glows_, glow_holes_);
     if (p.slow())
         for (int i = 1; i <= kAheadRows; i++) {
             uint32_t a = album_at(last + i);

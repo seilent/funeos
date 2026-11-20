@@ -208,7 +208,9 @@ private:
     void skip_label(int64_t now);
     Act pick(int row, int col, int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
-    void draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame, fx ring_a);
+    void draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame);
+    std::vector<GlowRec> glows_;
+    std::vector<Rect> glow_holes_;
     void draw_rings(Canvas& c, bool hide_focus);
     void block_rings(Canvas& c, int dy, bool focused);
     void draw_rows(Canvas& c, int64_t now, bool hide_focus);

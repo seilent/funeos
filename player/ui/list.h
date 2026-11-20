@@ -199,7 +199,7 @@ public:
         scroll_.end_drag();
     }
 
-    bool press_rows = false, first_docks = false;
+    bool press_rows = false, first_docks = false, art_rows = false;
     int ring_x = 0, ring_y = 0, ring_r = 0;
     fx press_draw(int row, int col, int64_t now)
     {
@@ -211,9 +211,8 @@ public:
     fx press_frame(int row, int col, int64_t now)
     {
         fx l = press_.look(item(row, col), now);
-        return press_.ring(item(row, col), now) > 0 ? std::max<fx>(1, l) : 0;
+        return press_.ring(item(row, col), now) > 0 ? l : 0;
     }
-    fx press_ring(int row, int col, int64_t now) const { return press_.ring(item(row, col), now); }
     fx press_look(int row, int col, int64_t now) { return press_.look(item(row, col), now); }
     bool press_stale(int64_t now) const;
     int64_t press_due(int64_t now) const { return press_.due(now); }

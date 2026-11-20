@@ -29832,6 +29832,8 @@ Rect App::press_rows(PageId id, int row)
     ListView* v = list_view(id);
     if (!v || !v->cell_x.empty() || v->pitch() <= 0)
         return {};
+    if (v->art_rows)
+        reach = std::max(reach, tile_glow_reach() + 2);
     pos64 t = (pos64)v->top() + (pos64)row * v->pitch() - v->offset();
     return Rect{0, px64(t) - reach, kPortraitW, px64(t + v->pitch()) + reach}.intersect(kScreen);
 }

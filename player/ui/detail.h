@@ -426,7 +426,9 @@ private:
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void block_rings(Canvas& c, int dy, bool focused);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, fx frame,
-                        fx ring_a, uint32_t hidden, fx ring_lit);
+                        uint32_t hidden, fx ring_lit);
+    std::vector<GlowRec> glows_;
+    std::vector<Rect> glow_holes_;
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
     void pivot_band(int64_t now);

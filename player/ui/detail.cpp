@@ -343,6 +343,7 @@ void ArtistPage::start()
     panes_[0].attach(&albums_, kept_u(tok::detailRow), kept_u(tok::detailRowsTop), content_bottom());
     panes_[1].attach(&songs_, tok::rowSong, kept_u(tok::detailRowsTop), content_bottom());
     panes_[0].press_rows = panes_[1].press_rows = true;
+    panes_[0].art_rows = true;
     albums_.lit = &lit_;
     songs_.mode = TrackRows::Mode::Artist;
 }
@@ -608,7 +609,7 @@ Rect ArtistPage::content_rect() const
 }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
-                                fx frame, fx ring_a, uint32_t hidden, fx ring_lit)
+                                fx frame, uint32_t hidden, fx ring_lit)
 {
     Scope scope(Fit::Std, "artist.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x);
@@ -616,9 +617,18 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     const LibAlbum& a = snap_->album(album);
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(album, side, &panes_[0], now, rank, &cover);
-    if (album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, frame,
-                                          role::boxCaptionLib, tok::boxLines >> kFxBits, ring_a))
-        retry_ = true;
+    if (album != hidden) {
+        if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, role::boxCaptionLib,
+                           tok::boxLines >> kFxBits))
+            retry_ = true;
+        if (img)
+            glow_holes_.push_back(art);
+        if (frame > 0) {
+            GlowRec g = tile_glow(img, cover == CoverTile::None, art, frame);
+            g.clip = c.clip();
+            glows_.push_back(g);
+        }
+    }
     int ring = px(tok::detailRing);
     if (album != hidden || hidden_ring_)
         draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
@@ -665,13 +675,15 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
         rows_off_ = p.offset();
     bool down = pivot_ == 0 && !rows_up_ && p.moving();
     int first = p.first_visible(), last = p.last_visible();
+    glows_.clear();
+    glow_holes_.clear();
     for (int r = first; r <= last; r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         if (pivot_ == 0) {
             bool ring = r == p.ring_row();
             draw_album_row(c, albums_.albums[r], top, r, now, focus_shown && r == p.focus_row(),
-                           down ? last - r : r - first, ring ? 0 : p.press_frame(r, 0, now),
-                           ring ? 0 : p.press_ring(r, 0, now), hidden_, ring ? p.press_look(r, 0, now) : 0);
+                           down ? last - r : r - first, ring ? 0 : p.press_frame(r, 0, now), hidden_,
+                           ring ? p.press_look(r, 0, now) : 0);
         } else {
             Row& row = p.slot(r);
             fx a = rings_.on ? tok::type_listPrimary_alphaDim
@@ -681,6 +693,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
                 retry_ = true;
         }
     }
+    draw_press_glows(c, glows_, glow_holes_);
     if (pivot_ == 0 && p.slow())
         for (int i = 1; i <= kAheadRows; i++) {
             int r = rows_up_ ? first - i : last + i;

@@ -428,6 +428,7 @@ void SvcPage::layout(int p)
                                                  : sz().rowHeight;
     panes_[p].attach(&m, pitch, rows_top(), bottom_);
     panes_[p].press_rows = true;
+    panes_[p].art_rows = mode_ == Mode::Artist && p == 0;
     panes_[p].cell_h = grid ? kept_u(tok::tileCellH) : 0;
     panes_[p].cell_w = grid ? tok::gridTile : 0;
     panes_[p].cell_x = grid ? std::vector<int>{kept_u(tok::gridX), kept_u(tok::gridX + tok::gridTile + tok::gridGap),
@@ -1058,9 +1059,16 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
         int ta = alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
-                           p.press_frame(row, i, now), role::boxCaptionLib, tok::boxLines >> kFxBits,
-                           p.press_ring(row, i, now)))
+                           role::boxCaptionLib, tok::boxLines >> kFxBits))
             retry_ = true;
+        if (img)
+            glow_holes_.push_back(t);
+        fx frame = p.press_frame(row, i, now);
+        if (frame > 0) {
+            GlowRec g = tile_glow(img, cover == CoverTile::None, t, frame);
+            g.clip = c.clip();
+            glows_.push_back(g);
+        }
         if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(drop), ta, cap, {}, kWhite) ||
             !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(drop + pitch), alpha256(cr.alpha), cap, {},
                           kWhite))
@@ -1068,17 +1076,23 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
     }
 }
 
-void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame,
-                             fx ring_a)
+void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame)
 {
     Scope scope(Fit::Std, "svc.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
     CoverTile cover = CoverTile::Wait;
     const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover) : nullptr;
-    if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0, frame,
-                       role::boxCaptionLib, tok::boxLines >> kFxBits, ring_a))
+    if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0,
+                       role::boxCaptionLib, tok::boxLines >> kFxBits))
         retry_ = true;
+    if (img)
+        glow_holes_.push_back(art);
+    if (frame > 0) {
+        GlowRec g = tile_glow(img, r && cover == CoverTile::None, art, frame);
+        g.clip = c.clip();
+        glows_.push_back(g);
+    }
     int ring = px(tok::detailRing);
     draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
               focused);
@@ -1123,6 +1137,8 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         return;
     const SvcRows& m = rows_[pivot_];
     bool focus_shown = !hide_focus && !(mode_ == Mode::Artist && rings_.on) && !m.grid && !m.label(p.focus_row());
+    glows_.clear();
+    glow_holes_.clear();
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         Row& row = p.slot(r);
@@ -1144,7 +1160,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         if (mode_ == Mode::Artist && pivot_ == 0) {
             int i = m.item(r, 0);
             draw_album_row(c, i >= 0 ? feed().row((uint32_t)i) : nullptr, top, r, now,
-                           focus_shown && r == p.focus_row(), p.press_frame(r, 0, now), p.press_ring(r, 0, now));
+                           focus_shown && r == p.focus_row(), p.press_frame(r, 0, now));
             continue;
         }
         fx a = mode_ == Mode::Artist && rings_.on
@@ -1153,6 +1169,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focus_shown && r == p.focus_row(), p.glow(r, now), now))
             retry_ = true;
     }
+    draw_press_glows(c, glows_, glow_holes_);
 }
 
 bool SvcPage::shows_art(const std::string& id, const std::string& ref) const

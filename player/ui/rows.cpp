@@ -1074,8 +1074,8 @@ void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
         c.fill_aa(r, tok::color_tile, 256);
 }
 
-bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int b, fx frame,
-                   const Role& role, int lines, fx ring_a)
+bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int b,
+                   const Role& role, int lines)
 {
     bool ok = true;
     if (img)
@@ -1086,8 +1086,6 @@ bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::s
         c.fill(t, tok::color_tile);
     if (b)
         ring(c, t, b, 256);
-    if (frame)
-        draw_press_frame(c, t, frame, ring_a);
     return ok;
 }
 
@@ -1124,40 +1122,50 @@ bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& nam
     return ok;
 }
 
-static void frame_glow_whole(int w, int h, Coverage& out)
+GlowRec tile_glow(const Image* img, bool box, Rect t, fx level)
 {
-    Buffer b(w, h);
-    Canvas bc(b.surface());
-    bc.fill({0, 0, w, h}, 0);
-    inset_ring(bc, {0, 0, w, h}, tok::boxInset, tok::pressFrame, 256);
-    Coverage src;
-    src.w = w;
-    src.h = h;
-    src.rot.resize((size_t)w * h);
-    Surface sf = b.surface();
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            src.rot[src.index(x, y)] = (uint8_t)(LiveF::unpack(sf.at(x, y)) & 255);
-    glow_coverage(src, px(tok::pressGlow), out);
+    if (box && !(img && img->w == t.x1 - t.x0))
+        return {t, px(tok::boxInset - tok::boxLine / 2), px(tok::boxInset + tok::boxLine / 2), level};
+    return {t, 0, 0, level};
 }
 
-bool frame_glow_build(int w, int h, Coverage& out)
+int tile_glow_reach() { return px(tok::tileGlowDilate) + px(tok::tileGlow); }
+
+static void tile_glow_whole(int w, int h, int src, int hole, Coverage& out)
 {
-    int g = px(tok::pressGlow), n = 2 * (px(tok::boxInset + tok::pressFrame / 2) + 3 * std::max(1, g / 3)) + 1;
+    int d = px(tok::tileGlowDilate), g = px(tok::tileGlow), r = d + g;
+    Coverage s, dil;
+    s.w = w + 2 * d;
+    s.h = h + 2 * d;
+    s.rot.assign((size_t)s.w * s.h, 0);
+    for (int y = d + src; y < d + h - src; y++)
+        for (int x = d + src; x < d + w - src; x++)
+            s.rot[s.index(x, y)] = 255;
+    dilate_coverage(s, d, dil);
+    glow_coverage(dil, g, out, 0, g);
+    for (int y = r + hole; y < r + h - hole; y++)
+        for (int x = r + hole; x < r + w - hole; x++)
+            out.rot[out.index(x, y)] = 0;
+}
+
+bool tile_glow_build(int w, int h, int src, int hole, Coverage& out)
+{
+    int r = tile_glow_reach(), n = 2 * std::max(src + r, hole) + 3;
     if (w < n || h < n) {
-        frame_glow_whole(w, h, out);
+        tile_glow_whole(w, h, src, hole, out);
         return false;
     }
     Coverage core;
-    frame_glow_whole(n, n, core);
-    expand_coverage(core, w + 2 * g, h + 2 * g, out);
+    tile_glow_whole(n, n, src, hole, core);
+    expand_coverage(core, w + 2 * r, h + 2 * r, out);
     return true;
 }
 
-static const Coverage& frame_glow(int w, int h)
+static const Coverage& tile_glow_cov(int w, int h, int src, int hole)
 {
     static std::vector<std::pair<uint64_t, Coverage>> cache;
-    uint64_t k = (uint64_t)(uint32_t)w << 32 | (uint32_t)h;
+    uint64_t k = (uint64_t)(uint16_t)w << 48 | (uint64_t)(uint16_t)h << 32 | (uint64_t)(uint16_t)src << 16 |
+                 (uint16_t)hole;
     for (const auto& e : cache)
         if (e.first == k)
             return e.second;
@@ -1165,23 +1173,64 @@ static const Coverage& frame_glow(int w, int h)
         cache.erase(cache.begin());
     cache.emplace_back(k, Coverage{});
     int64_t t0 = prof::mono_ns();
-    bool core = frame_glow_build(w, h, cache.back().second);
-    log_info("funeos: frame glow %dx%d %.2f ms %s\n", w, h, (prof::mono_ns() - t0) / 1e6, core ? "core" : "whole");
+    bool core = tile_glow_build(w, h, src, hole, cache.back().second);
+    log_info("funeos: tile glow %dx%d %d %d %.2f ms %s\n", w, h, src, hole, (prof::mono_ns() - t0) / 1e6,
+             core ? "core" : "whole");
     return cache.back().second;
 }
 
-void draw_press_frame(Canvas& c, Rect t, fx lit, fx ring_a)
+void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes)
 {
-    int w = t.x1 - t.x0, h = t.y1 - t.y0, g = px(tok::pressGlow);
-    if (w > 0 && h > 0 && lit > 0) {
-        const Coverage& out = frame_glow(w, h);
-        Rect keep = c.clip();
-        c.set_clip(t.intersect(keep));
-        int a = alpha256(fx_mul(tok::pressGlowAlpha, lit));
-        c.coverage(out.rot.data(), out.w, out.h, t.x0 - g, t.y0 - g, kWhite, a);
-        c.set_clip(keep);
+    int w = g.r.x1 - g.r.x0, h = g.r.y1 - g.r.y0, r = tile_glow_reach();
+    int a = alpha256(fx_mul(tok::tileGlowAlpha, g.level));
+    if (w <= 0 || h <= 0 || a <= 0)
+        return;
+    const Coverage& out = tile_glow_cov(w, h, g.src, g.hole);
+    Rect keep = c.clip(), box = g.r.grow(r).intersect(g.clip.empty() ? keep : g.clip.intersect(keep));
+    if (box.empty())
+        return;
+    static std::vector<Rect> in;
+    static std::vector<int> ys;
+    static std::vector<std::pair<int, int>> xs;
+    in.clear();
+    ys.assign({box.y0, box.y1});
+    for (const Rect& o : holes) {
+        Rect q = o.intersect(box);
+        if (q.empty())
+            continue;
+        in.push_back(q);
+        ys.push_back(q.y0);
+        ys.push_back(q.y1);
     }
-    inset_ring(c, t, tok::boxInset, tok::pressFrame, alpha256(ring_a));
+    std::sort(ys.begin(), ys.end());
+    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+    auto part = [&](int x0, int y0, int x1, int y1) {
+        c.set_clip({x0, y0, x1, y1});
+        c.coverage(out.rot.data(), out.w, out.h, g.r.x0 - r, g.r.y0 - r, kWhite, a);
+    };
+    for (size_t i = 0; i + 1 < ys.size(); i++) {
+        int y0 = ys[i], y1 = ys[i + 1];
+        xs.clear();
+        for (const Rect& q : in)
+            if (q.y0 <= y0 && q.y1 >= y1)
+                xs.emplace_back(q.x0, q.x1);
+        std::sort(xs.begin(), xs.end());
+        int x = box.x0;
+        for (const auto& v : xs) {
+            if (x < v.first)
+                part(x, y0, v.first, y1);
+            x = std::max(x, v.second);
+        }
+        if (x < box.x1)
+            part(x, y0, box.x1, y1);
+    }
+    c.set_clip(keep);
+}
+
+void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::vector<Rect>& holes)
+{
+    for (const GlowRec& g : recs)
+        draw_press_glow(c, g, holes);
 }
 
 int ring_halo(int d)
@@ -1213,7 +1262,7 @@ void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int 
                   alpha256(fx_mul(lit, tok::pressGlowAlpha)) * a256 >> 8);
 }
 
-void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, fx frame, fx ring_a)
+void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z)
 {
     if (!z.on()) {
         c.fill(t, tok::color_bg);
@@ -1221,8 +1270,6 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, fx frame
         c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, kWhite, ba);
         c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
         c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, kWhite, ba);
-        if (frame)
-            draw_press_frame(c, t, frame, ring_a);
         return;
     }
     Rect64 r = Rect64::of(t, z);

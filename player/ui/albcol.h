@@ -63,7 +63,9 @@ protected:
 private:
     Act activate(int row);
     int row_top(int row) const;
-    void draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame, fx ring_a);
+    void draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame);
+    std::vector<GlowRec> glows_;
+    std::vector<Rect> glow_holes_;
     void draw_entry(Canvas& c, const Cell& cell, int top, int row, int64_t now, bool focused, int rank);
     void place(int row, int64_t now);
 

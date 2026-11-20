@@ -13,6 +13,8 @@ constexpr size_t kWebSlowIps = 3;
 
 extern const bool kWebUi;
 
+void web_dev_spawn(const std::string& dev, std::string& exe, std::string& root);
+
 struct WebWant {
     bool hold = false, run = false;
     uint32_t opening = 0;

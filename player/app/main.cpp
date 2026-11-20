@@ -10218,6 +10218,9 @@ int main(int argc, char** argv)
         wo.gid = (gid_t)board::kWebId;
         wo.epoll = ep;
         wo.hold = [n = net.get()](bool on) { n->hold(kNetHoldWeb, on); };
+#if FD_WEB_HOOKS
+        web_dev_spawn(dev_dir, wo.exe, wo.root);
+#endif
         web = std::make_unique<WebHost>(companion, wo);
         app.set_web(web.get());
     }

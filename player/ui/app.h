@@ -405,6 +405,7 @@ public:
     void web_open_page(int64_t now);
     void web_close_page(int64_t now);
     void web_press_pair(int64_t now);
+    void web_press_answer(bool ok, int64_t now);
     void web_hooks(const std::string& text, int64_t now);
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
     bool usb_dac_scope() const;

@@ -11,6 +11,7 @@
 #include <ctime>
 #include <tuple>
 #include <sched.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../core/clock.h"
@@ -12592,6 +12593,49 @@ namespace {
 
 const char kWebHookMark[] = "FUNEOS_WEB_HOOKS 1";
 
+bool web_dev_file(const std::string& path, bool dir, std::string& why)
+{
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0)
+        why = strerror(errno);
+    else if (dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))
+        why = dir ? "not a directory" : "not a regular file";
+    else if (st.st_uid != 0)
+        why = "not root owned";
+    else if (st.st_mode & (S_IWGRP | S_IWOTH))
+        why = "group or world writable";
+    else
+        return true;
+    return false;
+}
+
+}
+
+void web_dev_spawn(const std::string& dev, std::string& exe, std::string& root)
+{
+    std::string why, e = dev + "/funeos-web", r = dev + "/webroot";
+    if (!web_dev_file(e, false, why)) {
+        if (why != strerror(ENOENT))
+            fprintf(stderr, "funeos: web dev helper %s not used: %s, %s\n", e.c_str(), why.c_str(), kWebHookMark);
+        return;
+    }
+    exe = e;
+    if (web_dev_file(r, true, why))
+        root = r;
+    else if (why != strerror(ENOENT))
+        fprintf(stderr, "funeos: web dev root %s not used: %s, %s\n", r.c_str(), why.c_str(), kWebHookMark);
+    log_info("funeos: web helper %s root %s, %s\n", exe.c_str(), root.c_str(), kWebHookMark);
+}
+
+void App::web_press_answer(bool ok, int64_t now)
+{
+    if (over_ != Over::Dialog || dialog_ != DialogKind::WebPair || over_closing_ || over_moving_ || keys_held(now))
+        return;
+    auto it = std::find(dialog_items_.begin(), dialog_items_.end(), ok ? "ok" : "cancel");
+    if (it == dialog_items_.end())
+        return;
+    menu_.list().set_focus((int)(it - dialog_items_.begin()), 0, now, false);
+    accept_menu(now);
 }
 
 void App::web_hooks(const std::string& text, int64_t now)
@@ -12610,6 +12654,8 @@ void App::web_hooks(const std::string& text, int64_t now)
             web_close_page(now);
         else if (verb == "press pair")
             web_press_pair(now);
+        else if (verb == "press ok" || verb == "press cancel")
+            web_press_answer(verb == "press ok", now);
         else
             fprintf(stderr, "funeos: web hook %s unknown, %s\n", verb.c_str(), kWebHookMark);
     }

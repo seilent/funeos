@@ -20,7 +20,6 @@ work=${FUNEOS_WORK:-$tree/work}
 cap=4980736
 mtd2=47185920
 chunk=524288
-bt=${FUNEOS_BT_OUT:-$here/player/bt/out}
 r1stock=${FUNEOS_R1_UNPACK:-$here/work/hiby-r1}/rootfs
 pass=0 fail=0 side=head
 
@@ -743,6 +742,8 @@ builtcases() {
 
 for tree in "${trees[@]}"; do
     [[ $tree == "$here" ]] && side=head || side=base
+    bt=${FUNEOS_BT_OUT:-$here/player/bt/out}
+    [[ $side == head || -z ${FUNEOS_GATE_BASE_BT:-} ]] || bt=$FUNEOS_GATE_BASE_BT
     for b in "${boards[@]}"; do
         if ((built)); then
             builtcases "$b"

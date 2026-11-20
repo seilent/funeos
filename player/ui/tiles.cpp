@@ -489,12 +489,12 @@ const Image* TileCache::service(const std::string& id, const std::string& ref, i
     return img;
 }
 
-const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio)
+const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio, SvcArtState* svc)
 {
     if (remote_track(track)) {
         std::string id, ref;
         ArtSource s;
-        if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, prio, s))
+        if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, prio, s, svc))
             return nullptr;
         uint64_t k = key(s, px);
         if (track == pin_track_ && (px == fd::std_px(kNpArt) || px == fd::std_px(tok::saverArt)) &&

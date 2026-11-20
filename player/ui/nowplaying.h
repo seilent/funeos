@@ -254,7 +254,9 @@ public:
     enum class OpsMode : uint8_t { Shown, Covered };
     void step(int64_t now);
     void cover_ahead(int64_t now);
+    void set_covers_ahead(bool on) { covers_ahead_ = on; }
     bool cover_owed() const;
+    void cover_ready(const std::string& id, const std::string& ref);
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
     void status_step(int64_t now, bool first = false);
     uint32_t status_ver() const { return status_ver_; }
@@ -1138,8 +1140,12 @@ private:
         const Image* img = nullptr;
         int x = 0;
         uint32_t track = kNone;
-        bool drawn = false, shown = false;
+        uint64_t rev = 0;
+        size_t queued = 0;
+        bool drawn = false, shown = false, ask = false, wait = false;
     };
+    bool cover_due(const Cover& c) const;
+    const Image* cover_img(int j) const;
     struct RingLook {
         fx look = 0;
         bool focus = false, lit = false, one = false;
@@ -1163,7 +1169,7 @@ private:
     fx status_idle_ = kOne, paint_idle_ = -1;
     static constexpr int kCovers = 3;
     Cover cover_[kCovers];
-    bool text_held_ = false, mark_on_ = false;
+    bool text_held_ = false, mark_on_ = false, covers_ahead_ = false;
     const Image* bd_px_[kBdFrames] = {};
     mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];
     mutable uint32_t bd_ring_ver_[kBdFrames - 1] = {};

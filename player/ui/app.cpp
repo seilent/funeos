@@ -5293,6 +5293,7 @@ void App::svc_art_ready(const std::string& id, const std::string& ref)
 {
     if (np_.shown_service() == id && np_.shown_art() == ref)
         np_.invalidate("svc_art_ready");
+    np_.cover_ready(id, ref);
     if (qp_.shows_art(id, ref))
         qp_dirty();
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
@@ -20510,6 +20511,7 @@ void App::tick_at(int64_t now)
     tick_ns_ = prof::mono_ns();
     pane_seen(now);
 #ifdef FD_BOARD_A105
+    np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up();
         backend_.tick(animating());

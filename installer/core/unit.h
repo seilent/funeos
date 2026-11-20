@@ -23,7 +23,7 @@ struct UnitPick {
     std::string why;
 };
 
-constexpr const char* kNoAdbNote = "turn on Settings > connect > usb debugging";
+constexpr const char* kNoAdbNote = "On the player: set settings > CONNECT > USB DEBUGGING to ON";
 const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,

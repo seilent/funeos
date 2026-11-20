@@ -378,7 +378,8 @@ UnitKind unit_kind(const UsbDevice& d)
     bool named = d.serial.empty() || d.serial.rfind("fune_a105_", 0) == 0 || d.serial.rfind("funeos_a105_", 0) == 0;
     if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && adb && named)
         return UnitKind::Funeos;
-    if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && !adb && named && !d.serial.empty())
+    if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && !adb && named &&
+        (!d.serial.empty() || d.bcd == kA105Bcd))
         return UnitKind::FuneosNoAdb;
     return UnitKind::None;
 }
@@ -562,7 +563,8 @@ UnitStatus unit_status(StatusIo& io)
 #endif
         return st;
     }
-    if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery) {
+    if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
+        k != UnitKind::FuneosNoAdb) {
         st.state = k == UnitKind::StockAdb   ? "stock-nodriver"
                    : k == UnitKind::Fastboot ? "fastboot-nodriver"
                                              : "funeos-nodriver";
@@ -591,7 +593,7 @@ UnitStatus unit_status(StatusIo& io)
     case UnitKind::FuneosNoAdb:
         st.state = "funeos-noadb";
         st.mode = "funeOS, USB debugging off";
-        st.notes.push_back(kNoAdbNote);
+        st.notes.push_back(std::string(kNoAdbNote) + ".");
         break;
     case UnitKind::None:
         break;

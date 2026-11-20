@@ -607,7 +607,8 @@ Seen Flow::look()
 #endif
         return s;
     }
-    if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery) {
+    if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
+        k != UnitKind::FuneosNoAdb) {
         s.state = "nodriver";
         s.dev = d;
         return s;
@@ -1214,7 +1215,7 @@ Flow::Step Flow::dispatch(const Seen& s)
     seen_ = true;
     none_since_ = 0;
     if (s.kind == UnitKind::FuneosNoAdb)
-        return stop("noadb", std::string("funeOS on the player has no adb interface: ") + kNoAdbNote + ".");
+        return stop("noadb", std::string(kNoAdbNote) + ", then run " + rerun_word() + " again.");
     if (!bound_ || kind_.empty()) {
         std::string serial = s.dev.serial, fmode;
         if (!serial.empty() && s.dev.id == noserial_id_)

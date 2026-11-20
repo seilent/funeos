@@ -14140,6 +14140,8 @@ BandStep App::mount_step() const
     SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
     if (r.step == RunStep::Repair)
         return {r.known ? "checking " + std::to_string(r.k) + " of " + std::to_string(r.n) : "checking"};
+    if (r.step == RunStep::Mount && r.stalled)
+        return {"not answering"};
     if (r.step == RunStep::Scanning || (run_count_ && r.id == run_id_ && r.step == RunStep::Index))
         return {count_label((uint32_t)hub_.found(), "song", "songs"), true};
     return {"mounting"};
@@ -14476,7 +14478,7 @@ bool App::run_screen() const
     SdRun r = sys_->card_run_record();
     if (r.trigger != RunTrigger::BootAdopt && r.trigger != RunTrigger::BootMount)
         return true;
-    return storage_ || r.step == RunStep::Repair || card_answer() == CardAnswer::No;
+    return storage_ || (r.stalled && ui_still()) || r.step == RunStep::Repair || card_answer() == CardAnswer::No;
 }
 
 bool App::frame_held(int64_t now)
@@ -14527,6 +14529,9 @@ void App::card_run_tick()
             s = CardStep::Index;
         else if (m.outcome == MountOutcome::None && m.scan_open)
             s = hub_.scanning() ? CardStep::Scanning : CardStep::Scan;
+        if (s == CardStep::Index && m.gen == run_gen_ && m.done >= run_want_ && !m.unread && pending_ &&
+            !library_due(now_))
+            sys_->card_live(r.id);
     }
     run_count_ = run_count_ || s == CardStep::Scanning;
     if ((int)s == run_sent_)
@@ -17414,8 +17419,9 @@ void App::idle_warning(int64_t now) { toast_.show(now, "idle shutdown", "powerin
 
 void App::power_tick(int64_t now)
 {
-    if (sleep_off_at_ >= 0 && now >= sleep_off_at_ &&
-        !(sys_ && (sys_->exported() || sys_->formatting() || sys_->card_changing() || sys_->card_run()))) {
+    bool stalled = sys_ && sys_->card_run() && sys_->card_run_record().stalled;
+    bool card = sys_ && ((sys_->card_changing() && !(stalled && !sys_->releasing())) || (sys_->card_run() && !stalled));
+    if (sleep_off_at_ >= 0 && now >= sleep_off_at_ && !(sys_ && (sys_->exported() || sys_->formatting() || card))) {
         sleep_off_at_ = -1;
         auto_power_off("sleep timer");
     }
@@ -17437,7 +17443,7 @@ void App::power_tick(int64_t now)
         settings_.set_info(settings_info(), now);
     }
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
-        (sys_ && (sys_->formatting() || sys_->card_changing() || sys_->card_run())))
+        (sys_ && sys_->formatting()) || card)
         idle_from_ = now;
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)

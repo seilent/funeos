@@ -19,6 +19,7 @@ public:
         (void)id;
         (void)s;
     }
+    virtual void card_live(uint32_t id) { (void)id; }
     virtual uint32_t mounts() const { return 0; }
     virtual bool usb_offered() const = 0;
     virtual bool usb_storage(bool from_dialog) = 0;
@@ -93,6 +94,7 @@ public:
     bool card_run() const override { return s_.card_run(); }
     SdRun card_run_record() const override { return s_.card_run_record(); }
     void set_card_step(uint32_t id, CardStep s) override { s_.set_card_step(id, s); }
+    void card_live(uint32_t id) override { s_.card_live(id); }
     uint32_t mounts() const override { return s_.mounts(); }
     bool usb_offered() const override { return s_.usb_offered(); }
     bool usb_storage(bool from_dialog) override { return s_.usb_storage(from_dialog); }

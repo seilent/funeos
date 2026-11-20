@@ -2239,6 +2239,10 @@ private:
         return answer_wait() && (first_draw_ < 0 || now - first_draw_ < kBootAnswerMs);
     }
     bool run_screen() const;
+    bool ui_still() const
+    {
+        return !finger_ && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Page || page_idle(top(), now_));
+    }
     bool storage_wanted() const
     {
         return sys_ && (sys_->exported() || sys_->formatting() || working() || (sys_->card_run() && run_screen()));

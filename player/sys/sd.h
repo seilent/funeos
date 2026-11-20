@@ -45,7 +45,7 @@ enum class CardStep { Index, Scan, Scanning, Done };
 
 struct SdRun {
     uint32_t id = 0;
-    bool live = false, known = false;
+    bool live = false, known = false, stalled = false;
     RunTrigger trigger = RunTrigger::Insert;
     RunStep step = RunStep::Mount;
     std::string phase;
@@ -294,6 +294,7 @@ public:
     const SdRun& run() const { return run_; }
     bool card_run() const { return run_.live; }
     void card_step(uint32_t id, CardStep s);
+    void card_live(uint32_t id);
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun, Rename };

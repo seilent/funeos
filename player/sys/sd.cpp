@@ -3358,6 +3358,7 @@ void SdMachine::run_step(RunStep s)
     run_.phase.clear();
     run_.k = run_.n = 0;
     run_.done = run_.total = 0;
+    run_.stalled = false;
     run_moved_ = now();
     prog_at_ = now() - kProgMs;
 }
@@ -3384,6 +3385,14 @@ void SdMachine::card_step(uint32_t id, CardStep s)
                                    : RunStep::Scanning);
 }
 
+void SdMachine::card_live(uint32_t id)
+{
+    if (!run_.live || id != run_.id || run_.step != RunStep::Index)
+        return;
+    run_moved_ = now();
+    run_.stalled = false;
+}
+
 void SdMachine::run_tick()
 {
     if (!run_.live)
@@ -3395,10 +3404,11 @@ void SdMachine::run_tick()
         prog_at_ = now();
         run_progress();
     }
-    if (child || run_.step == RunStep::Scanning || now() - run_moved_ < kRunStallMs)
+    if (run_.stalled || child || run_.step == RunStep::Scanning || now() - run_moved_ < kRunStallMs)
         return;
+    run_.stalled = true;
     fprintf(stderr, "funeos: sd run stalled in %s\n", run_step_name(run_.step));
-    run_end("stalled");
+    fail_record(p_.fail, "sd", std::string("stalled ") + run_step_name(run_.step));
 }
 
 void SdMachine::run_progress()

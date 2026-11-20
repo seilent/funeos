@@ -5,6 +5,7 @@
 #include <string>
 #include <sys/types.h>
 
+#include "../board/board.h"
 #include "../svc/spawn.h"
 #include "../ui/webmodel.h"
 
@@ -25,6 +26,9 @@ constexpr int kWebSockBuf = 65536;
 constexpr uint64_t kWebHelperAs = 16ull << 20;
 constexpr const char* kWebHelperExe = "/usr/libexec/funeos-web/funeos-web";
 constexpr const char* kWebHelperRoot = "/usr/share/funeos";
+
+static_assert(board::kWebPeers == 0 || board::kWebId > 0,
+              "a board with web peers runs funeos-web as its kWebId, never as root");
 
 class WebOps {
 public:

@@ -222,6 +222,12 @@ void Led::run(std::shared_ptr<Shared> s)
             s->cv.notify_all();
             continue;
         }
+        if (opened || err != ENOENT) {
+            fprintf(stderr, "funeos: led %s write %d failed: %s, led stopped\n", bad.c_str(), id, strerror(err));
+            s->ok = false;
+            s->cv.notify_all();
+            break;
+        }
         if (!s->logged)
             fprintf(stderr, "funeos: led %s write %d failed: %s\n", bad.c_str(), id, strerror(err));
         s->logged = true;

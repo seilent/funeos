@@ -407,7 +407,7 @@ std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>&
     if (!lines.empty() && lines.back().empty())
         lines.pop_back();
     if (lines.empty())
-        lines = {"ctrl_interface=" + run + "/ctrl", "update_config=1", "bss_max_count=64"};
+        lines = {"ctrl_interface=" + run + "/ctrl", "update_config=1"};
     std::vector<Block> blocks;
     bool in = false;
     for (size_t i = 0; i < lines.size(); i++) {

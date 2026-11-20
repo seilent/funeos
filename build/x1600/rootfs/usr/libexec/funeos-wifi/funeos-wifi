@@ -9,6 +9,7 @@ log=$r/tmp/funeos/funeos-wifi.log
 script=$here/udhcpc.script
 bin=$r/usr/sbin
 resolv=$r/etc/resolv.conf
+bss_max=1000
 if [ "${FUNEOS_WIFI_DEV:-}" = 1 ]; then
     run=${FUNEOS_WIFI_RUN:-$run}
     conf=${FUNEOS_WIFI_CONF:-$conf}
@@ -16,6 +17,7 @@ if [ "${FUNEOS_WIFI_DEV:-}" = 1 ]; then
     script=${FUNEOS_WIFI_SCRIPT:-$script}
     bin=${FUNEOS_WIFI_BIN:-$bin}
     resolv=${FUNEOS_WIFI_RESOLV:-$resolv}
+    bss_max=${FUNEOS_WIFI_BSS:-$bss_max}
 fi
 lock=$run/lock
 own=0
@@ -151,7 +153,7 @@ seed() {
     chmod 700 "$(dirname "$conf")"
     rm -f "$t"
     if [ ! -f "$conf" ]; then
-        printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=64\n' "$run" > "$conf"
+        printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=%s\n' "$run" "$bss_max" > "$conf"
     else
         last=$(grep '^ctrl_interface=' "$conf" | tail -n 1)
         if [ -n "$last" ] && [ "$last" != "ctrl_interface=$run/ctrl" ]; then
@@ -160,6 +162,15 @@ seed() {
             else
                 rm -f "$t"
                 say "conf: ctrl_interface rewrite failed"
+            fi
+        fi
+        if [ "$(grep '^bss_max_count=' "$conf")" != "bss_max_count=$bss_max" ]; then
+            if awk -v w="bss_max_count=$bss_max" '/^bss_max_count=/ { if (!d) print w; d = 1; next } { print } END { if (!d) print w }' \
+                "$conf" > "$t" && sync && mv -f "$t" "$conf" && sync; then
+                say "conf: bss_max_count $bss_max"
+            else
+                rm -f "$t"
+                say "conf: bss_max_count rewrite failed"
             fi
         fi
     fi

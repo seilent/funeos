@@ -123,7 +123,7 @@ net() {
 
 conf() {
     mkdir -p "$RUN"
-    (umask 077; printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=%s\n' "$RUN" "${1:-64}" > "$CONF")
+    (umask 077; printf 'ctrl_interface=%s/ctrl\nupdate_config=1\n' "$RUN" > "$CONF")
 }
 
 kids() {
@@ -745,7 +745,7 @@ p7() {
 
 cap() {
     say "cap $1"
-    conf "$1"
+    export FUNEOS_WIFI_BSS=$1
     up
     echo "conf $(grep '^bss_max_count=' "$CONF")"
     monstart A

@@ -19,13 +19,14 @@ public:
     void stop();
     bool on() const { return on_; }
     int errors() const { return errors_; }
+    int lead_ms() const { return lead_; }
 
 private:
     bool put(const std::string& v);
 
     std::string dir_, path_, max_, min_;
     bool on_ = false, held_ = false;
-    int errors_ = 0;
+    int errors_ = 0, lead_ = 0;
     int64_t last_ = 0;
 };
 
@@ -34,6 +35,7 @@ struct NoBoost {
     void tick(int64_t, bool) {}
     int64_t next_at() const { return -1; }
     void stop() {}
+    int lead_ms() const { return 0; }
 };
 
 using Boost = std::conditional_t<board::kCpuBoost, CpuBoost, NoBoost>;

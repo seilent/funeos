@@ -517,6 +517,25 @@ int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const
     return lrc_due(lyrics_->lines, pos, seen_at, now);
 }
 
+int64_t NowPlaying::slide_due(int64_t pos, int64_t seen_at, int64_t now) const
+{
+    int64_t due = line_due(pos, seen_at, now);
+    if (due < 0 || lyrics_->pending || shown_.track != line_track_ || lyrics_->track != slide_track_ ||
+        lyrics_->crc != slide_crc_)
+        return -1;
+    int line = lrc_at(lyrics_->lines, pos) + 1;
+    return line == line_shown_ + 1 && slide_len(line) >= ms(tok::motion_scroll) ? due : -1;
+}
+
+int64_t NowPlaying::slide_len(int line) const
+{
+    const std::vector<LrcLine>& v = lyrics_->lines;
+    int64_t d = ms(tok::motion_lyricSlide);
+    if (line + 1 < (int)v.size())
+        d = std::min<int64_t>(d, v[(size_t)line + 1].ms - v[(size_t)line].ms);
+    return d;
+}
+
 void NowPlaying::hold_lines(bool on, int64_t now)
 {
     Scope scope(Fit::Kept, "np");
@@ -541,9 +560,7 @@ void NowPlaying::step_lyrics(int64_t now)
     if (drawn && line >= 0 && line == line_shown_ + 1) {
         const std::vector<LrcLine>& v = lyrics_->lines;
         int64_t stamp = v[(size_t)line].ms, late = std::max<int64_t>(0, player_->position_ms() - stamp);
-        int64_t d = ms(tok::motion_lyricSlide);
-        if (line + 1 < (int)v.size())
-            d = std::min<int64_t>(d, v[(size_t)line + 1].ms - stamp);
+        int64_t d = slide_len(line);
         if (d - late >= ms(tok::motion_scroll)) {
             slide_from_ = line_shown_;
             slide_at_ = now - late;

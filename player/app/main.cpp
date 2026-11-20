@@ -10663,7 +10663,8 @@ int main(int argc, char** argv)
     Boost boost;
 #ifdef FD_ALSA
     if constexpr (board::kCpuBoost)
-        boost.open("/sys/devices/system/cpu/cpufreq/policy0");
+        if (boost.open("/sys/devices/system/cpu/cpufreq/policy0") && board::kBoostMovesOnly)
+            app.set_boost_lead(boost.lead_ms());
 #endif
     UiSched rt;
     bool radios_up = false, restore_up = false;
@@ -11349,8 +11350,12 @@ int main(int argc, char** argv)
                     persist.write(dst + "/" + f.first, std::move(f.second));
         }
 #endif
-        if constexpr (board::kBoostMovesOnly)
+        if constexpr (board::kBoostMovesOnly) {
             boost_input(boost, evs, nms);
+            int64_t ahead = app.lyric_boost_at();
+            if (ahead >= 0 && nms >= ahead)
+                boost.tick(nms, true);
+        }
         for (const Event& e : evs) {
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.media_key(e, nms);

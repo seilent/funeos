@@ -37,6 +37,18 @@ bool CpuBoost::open(const char* policy)
     on_ = held_ = false;
     if (strtoull(cur.c_str(), nullptr, 10) > strtoull(min.c_str(), nullptr, 10))
         put(min_);
+    std::string gov = trim(read_small(dir + "/scaling_governor")), rate;
+    std::string lat = freq(dir + "/cpuinfo_transition_latency");
+    if (!gov.empty()) {
+        rate = freq(dir + "/" + gov + "/sampling_rate");
+        if (rate.empty())
+            rate = freq(dir + "/../" + gov + "/sampling_rate");
+    }
+    lead_ = rate.empty() ? 0
+                         : (int)(strtoull(rate.c_str(), nullptr, 10) / 1000 +
+                                 (strtoull(lat.c_str(), nullptr, 10) + 999999) / 1000000);
+    log_info("funeos: cpu boost lead %d ms (%s sampling %s us, transition %s ns)\n", lead_, gov.c_str(),
+             rate.empty() ? "none" : rate.c_str(), lat.empty() ? "none" : lat.c_str());
     return true;
 }
 

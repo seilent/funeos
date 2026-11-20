@@ -21669,6 +21669,20 @@ int64_t App::wake_at() const
     return w < 0 ? w : w - step_skew_;
 }
 
+bool App::np_lines_live() const
+{
+    return phase_ == Phase::Np &&
+           (over_ == Over::None || ((over_ == Over::Sheet || over_ == Over::Adjust) && sheet_.lyrics));
+}
+
+int64_t App::lyric_boost_at() const
+{
+    if (boost_lead_ <= 0 || off_ || !(np_lines_live() || (saver_.shown() && saver_.np_shown(now_))))
+        return -1;
+    int64_t due = np_.slide_due(pos_seen_, pos_seen_at_, now_);
+    return due < 0 ? -1 : due - boost_lead_;
+}
+
 int64_t App::wake_step() const
 {
     int64_t w = -1;
@@ -21896,8 +21910,9 @@ int64_t App::wake_step() const
         take(kbd_.wake_at());
         take(toast_.wake_at(now_));
     }
-    if (phase_ == Phase::Np && (over_ == Over::None || ((over_ == Over::Sheet || over_ == Over::Adjust) && sheet_.lyrics)))
+    if (np_lines_live())
         take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
+    take(lyric_boost_at());
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));
     take(nav_.press.due(now_));

@@ -583,6 +583,7 @@ public:
     }
     bool ticking() const;
     int64_t wake_at(int64_t pos, int64_t seen_at, int64_t now) const;
+    int64_t slide_due(int64_t pos, int64_t seen_at, int64_t now) const;
     Act event(const Event& e, int64_t now);
     Act pad(PadKey k, int64_t now);
     int ring_focus() const { return title_focus_ ? -1 : ring_; }
@@ -906,6 +907,7 @@ private:
     void draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap, int y0, int y1);
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
+    int64_t slide_len(int line) const;
     void step_lyrics(int64_t now);
     void draw_mark(Canvas& c, int ax, int ay, int side, fx press);
     bool mark_hit(fx x, fx y, int64_t now) const;

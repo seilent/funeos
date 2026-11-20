@@ -792,8 +792,12 @@ public:
     bool page_moving() const { return move_.live(); }
     bool move_boost() const
     {
-        return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit || wake_.t0 >= 0 || finger_;
+        int64_t ahead = lyric_boost_at();
+        return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit || wake_.t0 >= 0 || finger_ ||
+               (np_.sliding() && now_ - np_.slide_at() < np_.slide_ms()) || (ahead >= 0 && now_ >= ahead);
     }
+    void set_boost_lead(int ms) { boost_lead_ = ms; }
+    int64_t lyric_boost_at() const;
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
     size_t move_arrive_mask();
@@ -3942,6 +3946,8 @@ private:
     int64_t step_time(int64_t now);
     void step_begin(int64_t t);
     int64_t wake_step() const;
+    bool np_lines_live() const;
+    int boost_lead_ = 0;
     bool step_on_ = false, step_flag_ = false;
     int64_t step_base_ = -1, step_last_ = -1, step_skew_ = 0;
     int step_n_ = 0;

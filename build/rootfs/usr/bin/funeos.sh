@@ -203,6 +203,7 @@ hang_dump() {
         [ "$pp" = "$child" ] && [ "$b" = "(funeos-gl)" ] && task_dump "$p"
     done
     hsay "hang d_tasks $n"
+    crash_seen
 }
 
 hexok() {
@@ -274,6 +275,7 @@ crash_take() {
     fi
     [ $tok = 1 ] && [ -n "$f" ] && [ -f "$f" ] && true > "$f"
     rm -f "$tmp"
+    [ "$1" = left ] || crash_seen
 }
 
 group() {
@@ -320,6 +322,31 @@ kill_pending() {
             esac
         done 2> /dev/null < "$x/status"
     done
+    return 1
+}
+
+crash_seen() {
+    local l=
+    read -r l 2> /dev/null < "$runs"
+    put "$d/crash.seen" "$l"
+}
+
+crash_sign() {
+    local a b k= s= l= x=
+    [ $crec = 1 ] && return 0
+    read -r s 2> /dev/null < "$d/crash.seen"
+    read -r l 2> /dev/null < "$runs"
+    [ -n "$s" ] && [ "$s" = "$l" ] && return 0
+    while read -r a b; do
+        case $a in
+            kind) k=$b ;;
+            record) x=$b ;;
+        esac
+    done 2> /dev/null < "$r/tmp/funeos-pstore-state"
+    case $k in
+        panic | lockup | oops | wdt | dreboot) return 0 ;;
+        unknown) [ -n "$x" ] && [ "$x" != none ] && return 0 ;;
+    esac
     return 1
 }
 
@@ -373,6 +400,7 @@ dreboot() {
             < /dev/null >> "$log" 2>&1
     [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
     "$r/bin/dmesg" < /dev/null >> "$d/hang.log" 2> /dev/null
+    crash_seen
     say dreboot
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
     if [ -e "$t/funeos.poweroff" ]; then
@@ -411,6 +439,7 @@ taint_reboot() {
     p=$(wdt_pid) && kill -9 "$p"
     [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
     "$r/bin/dmesg" < /dev/null >> "$d/hang.log" 2> /dev/null
+    crash_seen
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
     "$r/sbin/reboot" -n -f
     return 0
@@ -2309,6 +2338,10 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     fi
     crash_take left
     taint_notice
+    if [ $fam = x1600 ] && [ $first = 1 ] && [ "$(num "$runs")" != 0 ] && ! crash_sign; then
+        say "n $(num "$runs") from the last boot, no crash sign, n 0"
+        put_n 0
+    fi
     while :; do
         if [ -e "$lock/stop" ]; then
             [ $rums = 0 ] || lun_clear
@@ -2362,6 +2395,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         [ -e "$d/tefail.boot" ] && mv -f "$d/tefail.boot" "$d/tefail.session"
         seen_h=0
         seen_s=0
+        rm -f "$d/crash.seen"
         put_n $((n + 1))
         gadget
         if [ $fam = x1600 ] && [ $first = 1 ]; then

@@ -229,6 +229,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.check_out = run_dir + "/funeos.fatck.out";
     p.check_seen = run_dir + "/funeos.fatck.seen";
     p.record = data_dir + "/fatcheck.vol";
+    p.holders = data_dir + "/sd.holders";
     p.release = run_dir + "/funeos.sdrel";
     p.fail = run_dir + "/funeos.fail";
     p.fix_marker = run_dir + "/funeos.fatfix";
@@ -702,7 +703,7 @@ void SdMachine::set(SdState s)
         pend_tried_ = false;
         refused_.clear();
         made_.clear();
-        reused_ = noted_ = false;
+        reused_ = noted_ = busy_noted_ = false;
         hooks_.card_out();
     }
     if (s == SdState::Formatting)
@@ -1781,6 +1782,7 @@ void SdMachine::power_release(int64_t bound, bool repair)
     stop_check();
     stop_fix();
     abandon();
+    ::unlink(p_.holders.c_str());
     int64_t start = clock_ms(CLOCK_MONOTONIC), end = start + bound, cap = end + 1000;
     while (!stopped_.empty() && clock_ms(CLOCK_MONOTONIC) < end) {
         reap_checks();
@@ -1807,10 +1809,19 @@ void SdMachine::power_release(int64_t bound, bool repair)
         fprintf(stderr, "funeos: sd power off with the lun set, clear: %s\n",
                 !c->done.load() ? "still running" : c->rc[0] ? strerror(c->rc[0]) : "ok");
     }
+    auto held = [this](const std::string& why) {
+        std::string h = holders(), hn = h.empty() ? "none" : h, text = hn + "\n";
+        if (!write_atomic(p_.holders, text.data(), text.size()))
+            fprintf(stderr, "funeos: sd holders %s not written\n", p_.holders.c_str());
+        fail_record(p_.fail, "sd", "busy power " + why + hn);
+        return hn;
+    };
     MountLine m;
     if (mounted(&m) && lun_empty() && io_.busy()) {
+        std::string hn = held(std::string("io ") + io_.name() + " running, ");
         int e = ops_.detach(p_.mnt);
-        fprintf(stderr, "funeos: sd power off, io %s still running, detach: %s\n", io_.name(), e ? strerror(e) : "ok");
+        fprintf(stderr, "funeos: sd power off, io %s still running, held by %s, detach: %s\n", io_.name(), hn.c_str(),
+                e ? strerror(e) : "ok");
     } else if (mounted(&m) && lun_empty()) {
         std::string mnt = p_.mnt, part = p_.dev + "/" + disk_ + "p1";
         std::string line = record_line();
@@ -1825,11 +1836,14 @@ void SdMachine::power_release(int64_t bound, bool repair)
         end = std::min(cap, std::max(end, clock_ms(CLOCK_MONOTONIC) + 1000));
         while (io_.running() && clock_ms(CLOCK_MONOTONIC) < end)
             usleep(20000);
-        if (!j->done.load() || j->rc[0]) {
+        bool done = j->done.load();
+        if (!done || j->rc[0]) {
+            std::string hn = held(done ? "" : "umount running, ");
             int e = ops_.detach(mnt);
-            fprintf(stderr, "funeos: sd power off umount %s, detach: %s\n", j->done.load() ? strerror(j->rc[0]) : "still running",
-                    e ? strerror(e) : "ok");
-        } else if (j->rc[1] == kFatClean && fat_key(j->vol) == fat_key(vol_)) {
+            fprintf(stderr, "funeos: sd power off umount %s, held by %s, detach: %s\n",
+                    done ? strerror(j->rc[0]) : "still running", hn.c_str(), e ? strerror(e) : "ok");
+        }
+        if (done && !j->rc[0] && j->rc[1] == kFatClean && fat_key(j->vol) == fat_key(vol_)) {
             FatRecord was = fat_record(line);
             std::string fp = j->vol.fp;
             rec(vol_, [&](FatRecord& r) { r.closed = fp; });
@@ -1942,33 +1956,51 @@ void SdMachine::dead_retry(bool pres)
         return;
     }
     MountLine m;
-    if (mounted(&m) && !ours(m)) {
+    bool mt = mounted(&m);
+    if (mt && !ours(m)) {
         refuse(m);
         return;
     }
+    bool gone = dev_match(disk()) == DevMatch::Different;
+    std::string mnt = p_.mnt, key = mt ? m.src + " " + m.type + " " + m.opts : "";
     detaching_ = true;
-    std::string mnt = p_.mnt;
-    io("detach",
-       [mnt](SysOps& ops, SdJob& j) {
-           int e = ops.umount(mnt);
-           bool det = e == EBUSY;
-           if (det)
-               e = ops.detach(mnt);
-           j.rc = {e, det};
-       },
-       [this](SdJob& j) {
+    io("umount", [mnt](SysOps& ops, SdJob& j) { j.rc = {ops.umount(mnt)}; },
+       [this, gone, mnt, key](SdJob& j) {
            detaching_ = false;
            int e = j.rc[0];
-           if (j.rc[1] && e)
-               fprintf(stderr, "funeos: sd detach: %s\n", strerror(e));
-           else if (j.rc[1]) {
-               fprintf(stderr, "funeos: sd dead mount detached\n");
-               detached_present_ = true;
-           }
-           if (e)
+           if (e && e != EBUSY) {
+               fprintf(stderr, "funeos: sd dead mount umount: %s\n", strerror(e));
+               dropped(e, key, false);
                return;
-           tidy();
-           begin_mount();
+           }
+           if (!e) {
+               tidy();
+               begin_mount();
+               return;
+           }
+           if (!gone) {
+               dropped(e, key, false);
+               return;
+           }
+           std::string h = holders();
+           fprintf(stderr, "funeos: sd dead mount held by %s, detach\n", h.empty() ? "none" : h.c_str());
+           if (!busy_noted_) {
+               busy_noted_ = true;
+               fail_record(p_.fail, "sd", "busy dead_retry " + (h.empty() ? std::string("none") : h));
+           }
+           detaching_ = true;
+           io("detach", [mnt](SysOps& ops, SdJob& d) { d.rc = {ops.detach(mnt)}; },
+              [this](SdJob& d) {
+                  detaching_ = false;
+                  if (d.rc[0]) {
+                      fprintf(stderr, "funeos: sd detach: %s\n", strerror(d.rc[0]));
+                      return;
+                  }
+                  fprintf(stderr, "funeos: sd dead mount detached\n");
+                  detached_present_ = true;
+                  tidy();
+                  begin_mount();
+              });
        });
 }
 
@@ -2009,9 +2041,12 @@ bool SdMachine::holding(const MountLine* m, bool pres)
     std::string key = m ? m->src + " " + m->type + " " + m->opts : "";
     if (!made_.empty()) {
         if (key == made_) {
-            if (made_try_ && !io_.busy() && holders().empty()) {
-                made_try_ = false;
-                made_umount();
+            if (made_try_ && !io_.busy() && !made_held()) {
+                made_links_.clear();
+                if (holders(&made_links_).empty()) {
+                    made_try_ = false;
+                    made_umount();
+                }
             }
             return true;
         }
@@ -2019,6 +2054,9 @@ bool SdMachine::holding(const MountLine* m, bool pres)
         if (made_drop_ && !reused_) {
             reused_ = true;
             reuse_wait_ = p1_mounted();
+        } else if (!made_drop_ && !m) {
+            begin_mount();
+            return true;
         }
     }
     if (!refused_.empty()) {
@@ -2074,14 +2112,17 @@ void SdMachine::made_umount()
 void SdMachine::dropped(int e, const std::string& key, bool drop)
 {
     if (e && mounted()) {
-        std::string h = holders();
+        made_links_.clear();
+        std::string h = holders(&made_links_), hn = h.empty() ? "none" : h;
         bool first = made_ != key;
         made_ = key;
         made_drop_ = drop;
         made_try_ = !h.empty();
+        std::string what = drop          ? "foreign held " + hn
+                           : e == EBUSY ? "busy dead_retry " + hn
+                                        : std::string("dead_retry umount ") + strerror(e) + ", " + hn;
         if (first)
-            held_state(key + " is not a funeOS mount, our mount held by " + (h.empty() ? "none" : h),
-                       "foreign held " + (h.empty() ? "none" : h));
+            held_state(key + (drop ? " is not a funeOS mount, our mount held by " : " held by ") + hn, what);
         return;
     }
     made_.clear();
@@ -2095,37 +2136,56 @@ void SdMachine::dropped(int e, const std::string& key, bool drop)
     held_state(key + " is not a funeOS mount, card held", "foreign " + key);
 }
 
-std::string SdMachine::holders() const
+bool SdMachine::under_mnt(const std::string& l) const
 {
-    auto under = [&](const std::string& l) {
-        return l == p_.mnt_name || l.compare(0, p_.mnt_name.size() + 1, p_.mnt_name + "/") == 0;
-    };
+    return l == p_.mnt_name || l.compare(0, p_.mnt_name.size() + 1, p_.mnt_name + "/") == 0;
+}
+
+std::string SdMachine::holders(std::vector<std::string>* links) const
+{
     std::string out;
-    auto add = [&](const std::string& h) { out += (out.empty() ? "" : ", ") + h; };
+    auto add = [&](const std::string& h, const std::string& at) {
+        out += (out.empty() ? "" : ", ") + h;
+        if (links)
+            links->push_back(at);
+    };
     if (DIR* d = opendir(p_.proc.c_str())) {
         while (dirent* e = readdir(d)) {
             if (!numeric(e->d_name))
                 continue;
             std::string base = p_.proc + "/" + e->d_name, comm = trim(read_small(base + "/comm"));
             std::string who = std::string(e->d_name) + " " + (comm.empty() ? "?" : comm), c = link_of(base + "/cwd");
-            if (under(c))
-                add(who + " cwd " + c);
+            if (under_mnt(c))
+                add(who + " cwd " + c, base + "/cwd");
             if (DIR* f = opendir((base + "/fd").c_str())) {
                 while (dirent* x = readdir(f)) {
                     std::string l = x->d_name[0] == '.' ? "" : link_of(base + "/fd/" + x->d_name);
-                    if (under(l))
-                        add(who + " fd " + x->d_name + " " + l);
+                    if (under_mnt(l))
+                        add(who + " fd " + x->d_name + " " + l, base + "/fd/" + x->d_name);
                 }
                 closedir(f);
             }
         }
         closedir(d);
     }
-    if (read_small(p_.proc + "/self/maps").find(" " + p_.mnt_name + "/") != std::string::npos)
-        add("self maps");
+    if (self_maps())
+        add("self maps", "maps");
     for (const SdTask& t : hooks_.unheld())
-        add(t.name);
+        add(t.name, "tasks");
     return out;
+}
+
+bool SdMachine::self_maps() const
+{
+    return read_small(p_.proc + "/self/maps").find(" " + p_.mnt_name + "/") != std::string::npos;
+}
+
+bool SdMachine::made_held() const
+{
+    for (const std::string& l : made_links_)
+        if (l == "maps" ? self_maps() : l == "tasks" ? !hooks_.unheld().empty() : under_mnt(link_of(l)))
+            return true;
+    return false;
 }
 
 void SdMachine::resolve_live(const MountLine& m)
@@ -2161,7 +2221,7 @@ void SdMachine::check()
         busy_logged_ = ro_noted_ = false;
         refused_.clear();
         made_.clear();
-        reused_ = noted_ = false;
+        reused_ = noted_ = busy_noted_ = false;
     }
     last_present_ = pres;
     last_disk_ = d;

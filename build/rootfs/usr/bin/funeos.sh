@@ -1425,7 +1425,26 @@ lun_set() {
 
 adbs() { [ ! -x "$as" ] || "$as" "$1" < /dev/null >> "$log" 2>&1 3<&-; }
 
-adb_part() { [ -e "$k/functions/ffs.adb" ] || [ -L "$k/configs/c.1/ffs.adb" ]; }
+adbd_run() {
+    local f c
+    for f in "$pr"/[0-9]*/comm; do
+        c=
+        read -r c 2> /dev/null < "$f"
+        case $c in
+            adbd | adbserver.sh) ;;
+            *) continue ;;
+        esac
+        [ -z "$r" ] && return 0
+        tr '\0' '\n' 2> /dev/null < "${f%/comm}/cmdline" | grep -qsF "$r/" && return 0
+    done
+    return 1
+}
+
+adb_part() {
+    [ -e "$k/functions/ffs.adb" ] || [ -L "$k/configs/c.1/ffs.adb" ] || [ -e "$r/dev/usb-ffs/adb/ep0" ] || adbd_run
+}
+
+adb_up() { [ -d "$k/functions/ffs.adb" ] && [ -e "$r/dev/usb-ffs/adb/ep1" ]; }
 
 bound() {
     local u x
@@ -1484,10 +1503,10 @@ dock_off() {
         echo 1 2> /dev/null > "$m/lun.0/removable"
         echo 0 2> /dev/null > "$m/lun.0/ro"
     fi
-    [ -z "$f" ] || echo "$f" 2> /dev/null > "$m/lun.0/file"
     [ ! -e "$inq" ] || printf 'fune    %-16s    ' "$dname" 2> /dev/null > "$inq"
     if [ $up = 1 ] && [ -e "$c/mass_storage.0" ] && [ ! -e "$c/uac_sa.a" ] && [ ! -e "$c/ffs.mtp" ] &&
         { { [ "$a" = adb ] && [ -L "$c/ffs.adb" ]; } || { [ "$a" != adb ] && [ ! -L "$c/ffs.adb" ]; }; }; then
+        [ -z "$f" ] || echo "$f" 2> /dev/null > "$m/lun.0/file"
         return 0
     fi
     [ -e "$c/mass_storage.0" ] || ln -s "$m" "$c/mass_storage.0" 2> /dev/null
@@ -1501,15 +1520,24 @@ dock_off() {
     elif [ $up = 1 ]; then
         echo 2> /dev/null > "$k/UDC"
     fi
+    [ -z "$f" ] || echo "$f" 2> /dev/null > "$m/lun.0/file"
     udc_up $how "$u" "$w"
 }
 
 gadget_off() {
-    local u x mtp=0
+    local u x mtp=0 e
     [ -d "$k/configs/c.1" ] || adbs gadget
-    [ -L "$k/configs/c.1/ffs.adb" ] || ! adb_part || adbs off
+    if lun_set && bound; then
+        ! adb_part || say "adb off waits for the export to end"
+        return 0
+    fi
+    if adb_part; then
+        adbs off
+        e=$?
+        [ $e = 0 ] || say "adb off failed, exit $e, adb parts left"
+    fi
     if lun_set; then
-        bound || { ! adb_part || adbs off; dock_off - "" ", adb off"; }
+        dock_off - "" ", adb off"
         return 0
     fi
     read -r u x 2>/dev/null < "$k/UDC"
@@ -1518,19 +1546,29 @@ gadget_off() {
         return 0
     fi
     [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
-    ! adb_part || adbs off
     [ $mtp = 1 ] && mtp_down
     dock_off - "" ", adb off"
     [ $mtp = 1 ] && mtp_fn
 }
 
 gadget_v1() {
-    local u x i=0 mtp=0 up=0 how=ep1 c=$k/configs/c.1
+    local u x i=0 w=0 mtp=0 up=0 how=ep1 c=$k/configs/c.1 e
     if ! adb_want; then
         gadget_off
         return 0
     fi
-    [ -d "$k/functions/ffs.adb" ] || adbs on
+    if ! adb_up && [ -d "$k/functions/ffs.adb" ] && adbd_run; then
+        while ! adb_up && [ $w -lt 25 ]; do
+            sleep 0.2
+            w=$((w + 1))
+        done
+        adb_up || say "adb function not up in 5 s, adbd running"
+    fi
+    if [ $w = 0 ] && ! adb_up; then
+        adbs on
+        e=$?
+        [ $e = 0 ] || say "adb on failed, exit $e"
+    fi
     if [ ! -d "$k/functions/ffs.adb" ]; then
         say "gadget not restored, no adb function"
         return 0
@@ -1937,6 +1975,10 @@ rexport() {
     if sd_on || fixing || cardfw_live || [ ! -e "$r/dev/mmcblk0p1" ]; then
         say "rescue usb storage refused, the card is busy"
         return 1
+    fi
+    if lun_set && bound; then
+        rrec exported
+        return 0
     fi
     writer_bump
     mtp_stop

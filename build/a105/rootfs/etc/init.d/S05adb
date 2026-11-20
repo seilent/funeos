@@ -127,7 +127,10 @@ stop() {
 case "$1" in
     start) start 2> /dev/null ;;
     gadget) gadget 2> /dev/null ;;
-    on) on 2> /dev/null ;;
+    on)
+        on 2> /dev/null
+        exit $?
+        ;;
     off)
         off 2> /dev/null
         exit $?

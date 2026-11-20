@@ -2168,7 +2168,7 @@ rexit() {
         say "rescue exit $status, rescue crash $rcrash, restart"
         return 0
     fi
-    say "rescue exit $status, rescue crash $rcrash, no rescue this boot"
+    say "rescue exit $status, rescue crash $rcrash, dead end: the recovery menu crashed 3 times"
     vwait
     crash_dead "rescue crashed" "The recovery menu crashed 3 times." "funeos stopped."
 }

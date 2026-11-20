@@ -49,7 +49,7 @@ script() {
 }
 
 base() {
-    local b=$1 r=$t/base-$1 p id cls=2 mach=183 flags=0
+    local b=$1 r=$t/base-$1 p id web cls=2 mach=183 flags=0
     local -a all applets=(init linuxrc sh timeout mount cat)
     mapfile -t all < <(roots "$b")
     for p in "${all[@]}"; do
@@ -85,9 +85,11 @@ ls "$r"/etc/init.d/S[0-9]* > /dev/null'
     printf '::sysinit:/etc/init.d/rcS\n::shutdown:/etc/init.d/rcK\n' > "$r/etc/inittab"
     echo "$b" > "$r/etc/funeos/board"
     id=$(sed -n 's/^constexpr int kMtpId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
-    printf 'root:x:0:0:root:/root:/bin/sh\nmtp:x:%s:%s:mtp:/:/bin/false\n' "$id" "$id" > "$r/etc/passwd"
-    printf 'root:x:0:\nmtp:x:%s:\n' "$id" > "$r/etc/group"
-    printf 'root:*:0:0:99999:7:::\nmtp:*:0:0:99999:7:::\n' > "$r/etc/shadow"
+    web=$(sed -n 's/^constexpr int kWebId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
+    printf 'root:x:0:0:root:/root:/bin/sh\nmtp:x:%s:%s:mtp:/:/bin/false\nweb:x:%s:%s:web:/:/bin/false\n' \
+        "$id" "$id" "$web" "$web" > "$r/etc/passwd"
+    printf 'root:x:0:\nmtp:x:%s:\nweb:x:%s:\n' "$id" "$web" > "$r/etc/group"
+    printf 'root:*:0:0:99999:7:::\nmtp:*:0:0:99999:7:::\nweb:*:0:0:99999:7:::\n' > "$r/etc/shadow"
     echo other=stock > "$r/etc/funeos/ab.conf"
     echo 0 > "$r/etc/funeos/testkey"
     mkdir -p "$r"/{dev,proc,sys,tmp,run,data,vendor,mnt/sd_0,root}
@@ -289,6 +291,9 @@ run "an extra account" "etc/passwd: daemon not root or an id from player/board/a
 fresh
 sed -i '/^mtp/d' "$n/etc/shadow"
 run "an account with no shadow entry" "etc/shadow: no locked entry for mtp"
+fresh
+sed -i 's/^web:x:[0-9]*:[0-9]*:/web:x:1060:1060:/' "$n/etc/passwd"
+run "the web account off kWebId" "etc/passwd: web not root or an id from player/board/a105.h"
 fresh
 drop=etc/funeos/ab.conf
 run "a path not built" "etc/funeos/ab.conf: from the stock base, not built (named by files)"

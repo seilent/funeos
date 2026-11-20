@@ -315,7 +315,7 @@ int values()
     FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
     FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kHasSize)
     FD_TRAIT(kKeptSheet) FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kHasWifi)
-    FD_TRAIT(kWifiHelperMs) FD_TRAIT(kSleep)
+    FD_TRAIT(kWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
     FD_TRAIT(kMixerStrict) FD_TRAIT(kMixerReadback) FD_TRAIT(kMuteByVolume) FD_TRAIT(kVolumeLaw)
     FD_TRAIT(kVolumeIndexDb2) FD_TRAIT(kVolumeCurve) FD_TRAIT(kVolumeFloorDb2) FD_TRAIT(kEqCost) FD_TRAIT(kPcmCleared)
@@ -338,7 +338,7 @@ int values()
     FD_TRAIT(kMountRoot) FD_TRAIT(kVfatData) FD_TRAIT(kCardGroup) FD_TRAIT(kCardMask) FD_TRAIT(kMtp) FD_TRAIT(kMtpId)
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
-    FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId) FD_TRAIT(kColumnW)
+    FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId) FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     macro("FD_DRM", FD_STR(FD_DRM));
     macro("FD_GL", FD_STR(FD_GL));
@@ -380,6 +380,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     num("kScreenH", board::kScreenH);
     text("kMount", board::kMount);
     num("kMtpId", board::kMtpId);
+    num("kWebId", board::kWebId);
     text("kVfatData", board::kVfatData);
     text("kCardGroup", board::kCardGroup);
     num("kPcmRateMin", board::kPcmRateMin);
@@ -397,6 +398,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     num("kMem.prefetch", static_cast<long long>(board::kMem.prefetch));
     flag("kHosted", board::kHosted);
     flag("kHasWifi", board::kHasWifi);
+    num("kWebPeers", board::kWebPeers);
     text("kLedKind", name(board::kLedKind));
     flag("kAdbToggle", board::kAdbToggle);
     text("kAdbScript", board::kAdbScript);

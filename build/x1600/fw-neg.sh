@@ -64,6 +64,17 @@ run() {
     fi
 }
 
+hooks_case() {
+    grep -qF 'FUNEOS_WEB_HOOKS 1' "$tree/build/lib/image.sh" && return 0
+    if grep -qF 'FUNEOS_WEB_HOOKS 1' "$here/build/lib/image.sh"; then
+        echo "SKIP $side $1: no FUNEOS_WEB_HOOKS check in $tree/build/lib/image.sh"
+    else
+        echo "FAIL $side $1: no FUNEOS_WEB_HOOKS check in $tree/build/lib/image.sh or $here/build/lib/image.sh"
+        fail=$((fail + 1))
+    fi
+    return 1
+}
+
 chain() {
     local o=$1 name=$2 file=$3 type=$4 md5 first next part
     md5=$(md5sum < "$file" | cut -c1-32)
@@ -114,8 +125,8 @@ kout() {
 
 player() {
     local o=$1/$2 seq=$3 f
-    mkdir -p "$o/mips" "$o/fonts" "$o/ca"
-    for f in funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt; do
+    mkdir -p "$o/mips" "$o/fonts" "$o/ca" "$o/web"
+    for f in funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-web; do
         echo "$f" > "$o/mips/$f"
     done
     for f in selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf OFL.txt NotoSansArabic-Regular.ttf NotoSansHebrew-Regular.ttf \
@@ -126,8 +137,10 @@ player() {
     echo idx > "$o/ca/ca.idx"
     echo "$seq" > "$o/seq"
     echo datatable > "$o/datatable"
-    printf 'kName=%s\nkMtpId=%s\n' "$2" "$(sed -n 's/^constexpr int kMtpId = \([0-9]*\);$/\1/p' "$tree/player/board/$2.h")" > \
-        "$o/board.facts"
+    : > "$o/web/manifest"
+    printf 'kName=%s\nkMtpId=%s\nkWebId=%s\n' "$2" \
+        "$(sed -n 's/^constexpr int kMtpId = \([0-9]*\);$/\1/p' "$tree/player/board/$2.h")" \
+        "$(sed -n 's/^constexpr int kWebId = \([0-9]*\);$/\1/p' "$tree/player/board/$2.h")" > "$o/board.facts"
     mkdir -p "$1/mtp/mips"
     echo umtprd > "$1/mtp/mips/umtprd"
 }
@@ -210,6 +223,11 @@ light() {
             "$point" "$k/testkey/$b/mips/funeos"
     done
     run "$b release with a test key" "fw-$b: release version (seq 3) with a test key in funeos or funeos-fwsig" "${args[@]}"
+    if hooks_case "$b player with the web dev hooks"; then
+        fake hooks "$b" 0 4096
+        printf '\0FUNEOS_WEB_HOOKS 1\0' >> "$k/hooks/$b/mips/funeos"
+        run "$b player with the web dev hooks" "fw-$b: $k/hooks/$b/mips/funeos carries the web dev hooks" "${args[@]}"
+    fi
     if [[ ! -f $bt/stamp/out ]]; then
         echo "FAIL $side $b funeCON cases: no Bluetooth build in $bt, run player/bt/build.sh"
         fail=$((fail + 1))
@@ -696,6 +714,21 @@ builtcases() {
         squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
     run "$b init script without exit 0" "fw-$b: etc/init.d/S99_fwneg does not end in exit 0" "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
+
+    if hooks_case "$b web dev hooks image cases"; then
+        c=$k/$b-hooks
+        place "$b" "$c" || missing "$c not placed"
+        cp "$d/gen/usr/bin/funeos" "$c/funeos" && printf '\0FUNEOS_WEB_HOOKS 1\0' >> "$c/funeos" &&
+            m=$(md5sum < "$c/funeos" | cut -c1-32) && sudo -n cp -a "$d/stage" "$c/stage" &&
+            sudo -n install -m 775 -o 0 -g 0 "$c/funeos" "$c/stage/usr/bin/funeos" &&
+            echo "$m" | sudo -n tee "$c/stage/etc/funeos/build" > /dev/null && cp "$c/funeos" "$nd/gen/usr/bin/funeos" &&
+            echo "$m" > "$nd/gen/etc/funeos/build" &&
+            squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+        run "$b image whose funeos carries the web dev hooks" "fw-$b: usr/bin/funeos carries the web dev hooks" "${nargs[@]}" verify
+        run "$b info, funeos carries the web dev hooks" "fw-$b: info: $c/w/out/$b.upt usr/bin/funeos carries the web dev hooks" \
+            "${nargs[@]}" info "$c/w/out/$b.upt"
+        sudo -n rm -rf "${c:?}"
+    fi
 
     c=$k/$b-setgid
     place "$b" "$c" || missing "$c not placed"

@@ -5,3 +5,4 @@ squashfs compression or block size differs from stock	squashfs compression diffe
 no $1/testkey or $1/fwtest, run BOARD=$b player/build.sh $arch	$1/$arch/funeos is a $c build, $1/trust says $(cat "$1/trust" 2> /dev/null || echo nothing)
 usr/libexec/funeos-cardfw is missing or tars the companion bind token	usr/libexec/funeos-cardfw is missing or takes its tar excludes from elsewhere than etc/funeos/datatable
 usr/libexec/funeos-cardfw tars the scrobble login	etc/funeos/datatable has no tar row $p, so funeos-cardfw tars it
+$recipe names account $1, want mtp or gl	$recipe names account $1, want mtp, gl or web

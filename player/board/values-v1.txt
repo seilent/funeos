@@ -101,6 +101,7 @@ trait kRescue 1
 trait kRescueKey 164
 trait kHasWifi 1
 trait kWifiHelperMs 10000
+trait kWebPeers 2
 trait kSleep 1
 trait kLateStage 1
 trait kLdacSink 1
@@ -210,6 +211,7 @@ trait kRecoveryNames {"v1.upt","update.upt"}
 trait kUpdateProduct ""
 trait kDeviceName "fune v1"
 trait kUsbMaker "fune"
+trait kWebId 1061
 trait kSwapKeys 0
 trait kFourthKey 0
 trait kAdbToggle 1

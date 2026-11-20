@@ -1413,7 +1413,7 @@ mtp_strays() {
 
 svc_live() {
     local s n st x
-    for s in $(grep -lE "^Uid:[[:space:]]+(102[0-7]|10[45][0-9])[[:space:]]" "$sp"/[0-9]*/status 2> /dev/null); do
+    for s in $(grep -lE "^Uid:[[:space:]]+(102[0-7]|10[45][0-9]|1061)[[:space:]]" "$sp"/[0-9]*/status 2> /dev/null); do
         st=
         while read -r n st x; do
             [ "$n" = State: ] && break
@@ -1453,7 +1453,7 @@ svc_strays() {
         esac
     done < "$r/proc/mounts"
     set --
-    for x in 1020:8 1040:20; do
+    for x in 1020:8 1040:20 1061:1; do
         i=${x%:*}
         while [ $i -lt $((${x%:*} + ${x#*:})) ]; do
             set -- "$@" -o -user $i

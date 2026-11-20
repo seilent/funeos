@@ -91,6 +91,22 @@ tag_of() {
     strings -n 8 "$1" | sed -n 's/^FUNEOS_VERSION //p' | LC_ALL=C sort -u
 }
 
+hooks_check() {
+    local rc=0
+    grep -qaF 'FUNEOS_WEB_HOOKS 1' "$1" || rc=$?
+    ((rc != 0)) || die "$2 carries the web dev hooks (FUNEOS_WEB_HOOKS 1)"
+    ((rc == 1)) || die "$2: read failed"
+}
+
+web_list() {
+    local l f
+    l=$(cd "$1" && find . -mindepth 1 ! -type d -printf '%P\n' | LC_ALL=C sort) || die "$1 does not list"
+    mapfile -t webfiles <<< "$l"
+    for f in "${webfiles[@]}"; do
+        [[ -f $1/$f && ! -L $1/$f ]] || die "$1/$f is not a regular file"
+    done
+}
+
 id_of() {
     printf 'format 1\nboard %s\nversion %s\nseq %s\nbuild %s\ncardfw %s\nrescue %s\n' "$@"
 }
@@ -109,6 +125,10 @@ trailer_of() {
 
 mtp_id() {
     "$repo/build/lib/trait.sh" "$b" kMtpId || true
+}
+
+web_id() {
+    "$repo/build/lib/trait.sh" "$b" kWebId || true
 }
 
 field() {
@@ -222,15 +242,17 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
-    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb ver fl face lic p rows k
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id web mtd bb ver fl face lic p rows k
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
         "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
         "$o/fonts/NotoSansHebrew-OFL.txt")
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx" \
+        "$o/$arch/funeos-web" "$o/web/manifest"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     release_keys "$o"
+    hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf ]] ||
         die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
     FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
@@ -241,6 +263,13 @@ player_files() {
         die "uid $id or the name mtp is taken in the stock /etc/passwd"
     awk -F: -v id="$id" '$1 == "mtp" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
         die "gid $id or the name mtp is taken in the stock /etc/group"
+    web=$(web_id)
+    [[ $web =~ ^[0-9]+$ ]] || die "no kWebId in the $b board facts"
+    (( web > 0 )) || die "kWebId $web in the $b board facts, the web account needs an id above 0"
+    awk -F: -v id="$web" '$1 == "web" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/passwd" ||
+        die "uid $web or the name web is taken in the stock /etc/passwd"
+    awk -F: -v id="$web" '$1 == "web" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
+        die "gid $web or the name web is taken in the stock /etc/group"
     rm -rf "$g"
     install -D -m 775 -t "$g/usr/bin" "${tools[@]/#/$o/$arch/}"
     if [[ -f $o/con && $(cat "$o/con") == 1 ]]; then
@@ -293,6 +322,11 @@ player_files() {
         install -D -m 664 "$bt/alsa/${p#usr/share/alsa/}" "$g/$p"
     done < "$repo/$(conf alsa)"
     "$repo/build/lib/svcpack.sh" pack "$b" "$o" "$g"
+    install -D -m 755 "$o/$arch/funeos-web" "$g/usr/libexec/funeos-web/funeos-web"
+    web_list "$o/web"
+    for f in "${webfiles[@]}"; do
+        install -D -m 664 "$o/web/$f" "$g/usr/share/funeos/web/$f"
+    done
     install -D -m 775 -t "$g/usr/bin" "$mtp/$arch/umtprd"
     mtd=$("$repo/build/pkg/mtd-utils.sh" | tail -n 1) || die "build/pkg/mtd-utils.sh failed"
     for f in "${mtdtools[@]}"; do
@@ -303,8 +337,9 @@ player_files() {
         die "build/pkg/busybox.sh $arch failed"
     bb=${bb%/bin}
     install -D -m 755 "$bb/bin/busybox" "$g/bin/busybox"
-    { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
-    { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; } > "$g/etc/group"
+    { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; echo "web:x:$web:$web:web:/:/bin/false"; } > \
+        "$g/etc/passwd"
+    { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; echo "web:x:$web:"; } > "$g/etc/group"
     chmod 664 "$g/etc/passwd" "$g/etc/group"
     sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
     chmod 600 "$g/etc/shadow"
@@ -386,7 +421,7 @@ cmd_pack() {
             [[ ! -L $d ]] || die "overlay path $p crosses symlink ${d#"$stage"}"
             if [[ ! -d $d ]]; then
                 mode=775
-                [[ ${d#"$stage/"} == usr/libexec/funeos-svc* ]] && mode=755
+                [[ ${d#"$stage/"} == usr/libexec/funeos-svc* || ${d#"$stage/"} == usr/libexec/funeos-web ]] && mode=755
                 sudo -n install -d -m "$mode" -o 0 -g 0 "$d"
                 echo ".${d#"$stage"} d $mode $from" >> "$dir/$b.overlay"
             fi
@@ -394,7 +429,7 @@ cmd_pack() {
         [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
         mode=664
         [[ -x $src ]] && mode=775
-        [[ $p == usr/libexec/funeos-svc/* ]] && mode=$((mode == 775 ? 755 : 644))
+        [[ $p == usr/libexec/funeos-svc/* || $p == usr/libexec/funeos-web/* ]] && mode=$((mode == 775 ? 755 : 644))
         [[ $p == etc/shadow ]] && mode=600
         [[ $p == bin/busybox ]] && mode=755
         sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"
@@ -479,7 +514,7 @@ font_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id faces f mo inits bs reports
+    local bad s92 p type mode from base want have got id web faces f mo inits bs reports
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -605,6 +640,12 @@ EOF
         die "no mtp user and group $id in the image"
     [[ $(sudo -n awk -F: -v id="$id" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
         die "id $id is used more than once in /etc/passwd or /etc/group"
+    web=$(web_id)
+    [[ $web =~ ^[0-9]+$ ]] || die "no kWebId in the $b board facts"
+    sudo -n grep -qx "web:x:$web:$web:web:/:/bin/false" "$t/rn/etc/passwd" && sudo -n grep -qx "web:x:$web:" "$t/rn/etc/group" ||
+        die "no web user and group $web in the image"
+    [[ $(sudo -n awk -F: -v id="$web" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
+        die "id $web is used more than once in /etc/passwd or /etc/group"
     [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" ]] ||
         die "vfat.opts differs from kVfatData"
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/seq")" ]] ||
@@ -614,6 +655,7 @@ EOF
     tar_rows "$t/rn" sudo -n
     [[ $(sudo -n cat "$t/rn/etc/funeos/build") == "$(sudo -n md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
         die "/etc/funeos/build is not the md5 of usr/bin/funeos"
+    hooks_check "$t/rn/usr/bin/funeos" usr/bin/funeos
     [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "card.opts differs from kCardGroup"
     sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
@@ -724,6 +766,7 @@ cmd_info() {
     bin=$(md5sum < "$it/rn/usr/bin/funeos" | cut -c1-32)
     [[ $ib == "$b" ]] || die "info: $img is for board '$ib', not $b"
     [[ $bld == "$bin" ]] || die "info: $img etc/funeos/build $bld is not the md5 $bin of usr/bin/funeos"
+    hooks_check "$it/rn/usr/bin/funeos" "info: $img usr/bin/funeos"
     ver=$(sed -n 's/^FUNEOS_VERSION //p' < <(strings -n 8 "$it/rn/usr/bin/funeos") | LC_ALL=C sort -u)
     [[ $ver != *$'\n'* ]] || die "info: $img usr/bin/funeos carries more than one version tag: ${ver//$'\n'/ }"
     if [[ -n $ver ]]; then
@@ -776,18 +819,24 @@ stage_inputs() {
     for f in "${fallnames[@]}"; do
         fall+=("$o/fallback/${f%%:*}")
     done
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${fall[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${fall[@]}" "$o/ca/ca.der" "$o/ca/ca.idx" \
+        "$o/$arch/funeos-web" "$o/web/manifest"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
+    hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
     BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     [[ -f $adbd/$arch/adbd ]] || die "no $adbd/$arch/adbd, run build/pkg/adbd/build.sh"
     [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run BOARD=$b player/mtp/build.sh $arch"
     [[ -f $bb/busybox.links ]] || die "no $bb/busybox.links, run BOARD=$b build/pkg/busybox.sh $arch"
     id=$(mtp_id)
     gl=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
+    web=$(web_id)
     [[ $id =~ ^[0-9]+$ ]] || die "no kMtpId in the $b board facts"
     [[ -n $gl ]] || die "no kGlId in player/board/$b.h"
     (( gl > 0 )) || die "kGlId $gl in player/board/$b.h, the gl account needs an id above 0"
+    [[ $web =~ ^[0-9]+$ ]] || die "no kWebId in the $b board facts"
+    (( web > 0 )) || die "kWebId $web in the $b board facts, the web account needs an id above 0"
+    (( id != gl && id != web && gl != web )) || die "kMtpId $id, kGlId $gl and kWebId $web are not three distinct ids"
 }
 
 fall_check() {
@@ -825,7 +874,8 @@ account() {
     case $1 in
         mtp) echo "$id" ;;
         gl) echo "$gl" ;;
-        *) die "$recipe names account $1, want mtp or gl" ;;
+        web) echo "$web" ;;
+        *) die "$recipe names account $1, want mtp, gl or web" ;;
     esac
 }
 
@@ -874,6 +924,11 @@ stage_rootfs() {
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
     add 755 "$mtp/$arch/umtprd" usr/bin/umtprd mtp
+    add 755 "$o/$arch/funeos-web" usr/libexec/funeos-web/funeos-web player
+    web_list "$o/web"
+    for p in "${webfiles[@]}"; do
+        add 644 "$o/web/$p" "usr/share/funeos/web/$p" player
+    done
     add 755 "$wpa/wpa_supplicant" usr/sbin/wpa_supplicant pkg
     for f in bluetoothd bluealsad; do
         add 755 "$bt/bin/$f" "usr/libexec/funeos-bt/$f" bt
@@ -1034,6 +1089,7 @@ EOF
     )
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from what build/$b/fw.sh rootfs built"; }
     echo "fw-$b: system.img holds exactly the $(wc -l < "$dir/$b.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
+    hooks_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img"
     fall_check "$t/rn/usr/resource/fonts"
     echo "fw-$b: usr/resource/fonts ${fallnames[*]%%:*}, sha256 as the player/build.sh pins"
     faces=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')

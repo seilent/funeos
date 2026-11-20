@@ -101,6 +101,7 @@ trait kRescue 0
 trait kRescueKey -1
 trait kHasWifi 1
 trait kWifiHelperMs 20000
+trait kWebPeers 4
 trait kSleep 1
 trait kLateStage 0
 trait kLdacSink 1
@@ -213,6 +214,7 @@ trait kUsbMaker "fune"
 trait kGpuCounts {14,2,2,2,2,8,4,16,4,2,6,2,2,2,2,2,4,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,1}
 trait kSetupDisk "/dev/mmcblk2"
 trait kGlId 1030
+trait kWebId 1061
 trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1

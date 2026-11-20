@@ -598,6 +598,11 @@ hook_verify_extra() {
     grep -qx "gl:x:$gl:$gl:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$gl:" "$t/rn/etc/group" &&
         grep -qx 'gl:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no gl $gl user, group and locked shadow line"
     echo "fw-a105: usr/bin/funeos-gl 0:0 755, user and group gl $gl, its password locked"
+    grep -q '^-rwxr-xr-x 0/0 .* squashfs-root/usr/libexec/funeos-web/funeos-web$' "$t/list" ||
+        die "usr/libexec/funeos-web/funeos-web is not 0:0 755"
+    grep -qx "web:x:$web:$web:web:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "web:x:$web:" "$t/rn/etc/group" &&
+        grep -qx 'web:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no web $web user, group and locked shadow line"
+    echo "fw-a105: usr/libexec/funeos-web/funeos-web 0:0 755, user and group web $web, its password locked"
     [[ $(grep -c . "$t/rn/etc/funeos/ab.conf") == 1 && $(cat "$t/rn/etc/funeos/ab.conf") == other=stock ]] ||
         die "etc/funeos/ab.conf is not the one line other=stock"
     echo "fw-a105: ab.conf other=stock"

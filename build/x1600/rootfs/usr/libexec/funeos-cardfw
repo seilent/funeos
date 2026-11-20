@@ -512,12 +512,12 @@ cmd_mark() {
     local b=$1 x=$2 p
     [ $# = 2 ] && board_ok "$b" || usage
     hex32 "$x" || { say "build $x refused"; return 1; }
+    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, no marker"; return 1; }
     rm -f "$d/crashnet.build" "$d/crashnet"
     if [ -e "$d/crashnet.build" ] || [ -L "$d/crashnet.build" ] || [ -e "$d/crashnet" ] || [ -L "$d/crashnet" ]; then
         say "crash net record not removed"
         return 1
     fi
-    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, no marker"; return 1; }
     p=$mk.part.$$
     if ! (umask 077 && printf '%s %s\n' "$kline" "$x" > "$p") || ! chmod 600 "$p" || ! sync || ! mv -f "$p" "$mk"; then
         rm -f "${p:?}"

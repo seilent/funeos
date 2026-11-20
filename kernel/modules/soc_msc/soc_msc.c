@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 //
 // soc_msc -- the two MMC/SD controllers of the X1600 as MMC hosts: msc0, the
 // SDIO bus of the Wi-Fi chip, and msc1, the microSD slot.

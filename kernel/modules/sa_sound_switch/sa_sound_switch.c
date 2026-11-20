@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 //
 // sa_sound_switch -- what is plugged into the outputs of the HiBy X1600
 // players, as switch class devices (/sys/class/switch/NAME/state).

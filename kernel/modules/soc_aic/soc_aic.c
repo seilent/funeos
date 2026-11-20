@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 //
 // soc_aic -- the X1600 AIC (I2S controller) as the ASoC CPU DAI and platform
 // "ingenic-aic": the DAI, its PCM over cyclic DMA, and the hooks the HiBy

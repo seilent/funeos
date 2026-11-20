@@ -1,37 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-//
-// leds_sgm31324_add -- the RGB LED of the TempoTec V1, an SGMICRO SGM31324 on
-// I2C (address 0x30), plus an optional white LED on a pin.
-//
-// A drop-in replacement for the vendor module of the same name. It is set up
-// through its one parameter, sgm31324, written as words (the V1's
-// leds_sgm31324_add.sh writes them one line at a time):
-//
-//   i2c_bus_num=N            bus of the controller
-//   enable_gpio=PIN          the controller's enable pin; -1: none
-//   enable_active_level=L
-//   wled_gpio=PIN            the white LED; -1: none
-//   wled_active_level=L
-//   wled_pattern_id=N        the pattern that lights the white LED instead
-//   alloc=N                  room for N patterns
-//   regs=HEX                 a pattern: the controller's registers 0-9, two
-//                            hex digits each, missing ones 0; numbered from 1
-//                            in order
-//   register                 registers the I2C device with what was set; the
-//                            patterns are fixed from then on
-//
-// Reading the parameter lists the patterns as "regs=" lines.
-//
-// The LED is /sys/class/leds/sgm31324-leds; its led_pattern (0644) reads and
-// selects the pattern: 0 is off, N writes pattern N to registers 0-9. The
-// white LED's pattern turns the controller off and the pin on. The probe
-// writes the off pattern, so a controller that does not answer fails the
-// register; a write that fails returns its error. Suspend, shutdown and
-// unloading turn everything off, resume restores the pattern.
-//
-// Loaded after utils.ko, which provides i2c_register_device(), pin names such
-// as "PC01" and the word splitting.
-
+// Changed for funeOS by seilent, 2026
 #include <linux/device.h>
 #include <linux/gpio.h>
 #include <linux/i2c.h>

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 //
 // sa_sound_hbc3000 -- the HBC3000 of the HiBy R3 Pro II: a Gowin GW1N FPGA
 // between the I2S controller and the CS43198 DACs. It makes the audio clocks

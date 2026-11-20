@@ -1,40 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-//
-// keyboard_adc, keyboard_adc_multifunc -- the keys of the TempoTec V1 and the
-// HiBy R1 on a resistor ladder, read as a voltage on an ADC channel of
-// soc_adc.ko and reported as the input device "jz adc keyboard".
-//
-// A drop-in replacement for the vendor modules of the same names, with the
-// same parameters (the stock keyboard_adc.sh and keyboard_adc_multifunc.sh
-// pass them). keyboard_adc_multifunc.c builds this file with KEYS_MULTIFUNC.
-//
-//   adc_channel          ADC channel of the ladder
-//   adc_init_value       voltage with no key pressed, mV (not read)
-//   adc_deviation        a key matches within this many mV of its value
-//   adc_key_detectime    poll interval, ms, 1 or more, read at every poll
-//   keyN_code, keyN_value
-//                        N = 1..8: key code and its voltage in mV; the
-//                        first code of -1 ends the table
-//   keyN_reuse_code, keyN_multifunc_enable
-//                        KEYS_MULTIFUNC: the second code, and 1 for a
-//                        multi-function key
-//   debug                1: log every reading
-//
-// While the input device is open, delayed work reads the channel once per
-// poll interval; nothing sleeps between reads. A plain key reports a press
-// when it is pressed and a release when it is let go. A multi-function key
-// reports nothing at once: a second press within ten poll intervals reports
-// reuse_code, otherwise code, each as a press and a release. A read that
-// fails changes nothing and is logged.
-//
-// /sys/devices/platform/adc_key.<channel>/key_config (KEYS_MULTIFUNC, 0644):
-//   read   "key N: enable=E code=C reuse_code=R" for every key
-//   write  "<key> <enable> <swap>": multi-function on or off for key N
-//          (from 0); a swap that differs from the last one written exchanges
-//          that key's code and reuse_code
-//
-// Loaded after soc_adc.ko.
-
+// Changed for funeOS by seilent, 2026
 #include <linux/input.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 //
 // codec_cs43198_dual -- the two Cirrus Logic CS43198 DACs of the HiBy R3 Pro
 // II as one ASoC codec, "cs43198-hifi" on cs43198.3-0030.

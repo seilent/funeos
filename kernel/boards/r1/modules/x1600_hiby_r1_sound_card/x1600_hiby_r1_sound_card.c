@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/mutex.h>

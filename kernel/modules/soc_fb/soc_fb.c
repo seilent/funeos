@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 //
 // soc_fb -- the X1600 LCD controller as a framebuffer (/dev/fb0) for the
 // panel module of the board, which describes its panel with

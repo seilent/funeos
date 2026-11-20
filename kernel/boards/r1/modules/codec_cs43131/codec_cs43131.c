@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Changed for funeOS by seilent, 2026
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/gpio.h>

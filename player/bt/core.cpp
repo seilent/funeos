@@ -2607,7 +2607,7 @@ void BtCore::run_boot(int64_t now)
         return;
     allowed_headset_ = m_.last_headset;
     const BtDevice* d = dev(m_.last_headset);
-    if (!d)
+    if (!d || !d->paired)
         return;
     if (d->connected) {
         audio_soon(*d, now);
@@ -2675,7 +2675,7 @@ void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t
         rx_lost(*g, now);
     if (reason != "org.bluez.Reason.Timeout" && reason != "org.bluez.Reason.Unknown")
         return;
-    if (!d || !ready_ || sw_.active || gated())
+    if (!d || !d->paired || !ready_ || sw_.active || gated())
         return;
     if (run_.active && run_.target == path && run_.kind == Kind::Phone && (run_.audio_by >= 0 || run_.a2dp)) {
         bool tried = run_.tried, user = run_.user || run_.origin == Origin::Tap;
@@ -2714,7 +2714,8 @@ void BtCore::want(int64_t now)
     if (m_.role != BtRole::Headphones || !m_.output_bt || !ready_ || sw_.active || gated() || suspending() ||
         m_.window == BtWindow::Source || h.empty())
         return;
-    if ((!allowed_headset_.empty() && allowed_headset_ != h) || !dev(h) || audio_up(h) || (run_.active && run_.call))
+    if ((!allowed_headset_.empty() && allowed_headset_ != h) || !dev(h) || !dev(h)->paired || audio_up(h) ||
+        (run_.active && run_.call))
         return;
     for (auto& c : connects_)
         if (c.second == h)
@@ -2786,7 +2787,7 @@ bool BtCore::saved_up() const
 void BtCore::run_fire(int64_t now)
 {
     run_.at = -1;
-    if (!dev(run_.target)) {
+    if (!dev(run_.target) || !dev(run_.target)->paired) {
         run_clear();
         return;
     }
@@ -2827,7 +2828,8 @@ bool BtCore::phone_run(Origin o, int64_t now, bool a2dp)
 {
     const std::string& p = m_.last_phone;
     if (m_.role != BtRole::Receiver || !m_.live || none_role() || !ready_ || sw_.active || gated() || suspended_ ||
-        suspending() || p.empty() || !dev(p) || audio_up(p) || audio_up("") || (run_.active && run_.target == p))
+        suspending() || p.empty() || !dev(p) || !dev(p)->paired || audio_up(p) || audio_up("") ||
+        (run_.active && run_.target == p))
         return false;
     if (o != Origin::Tap && o != Origin::Recover && p == phone_held_)
         return false;

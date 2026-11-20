@@ -87,12 +87,16 @@ bool Adb::fail(const std::string& why)
 UsbError Adb::open(const UsbDevice& d)
 {
     close();
+    open_step_ = "the adb interface lookup";
     const UsbIface* f = d.iface(0xff, 0x42, 0x01);
     if (!f || !f->ep_in || !f->ep_out)
         return UsbError::NotFound;
+    open_step_ = "the USB open";
     UsbError e = t_.open(d.id);
-    if (e == UsbError::Ok)
+    if (e == UsbError::Ok) {
+        open_step_ = "the interface claim";
         e = t_.claim(f->number);
+    }
     if (e != UsbError::Ok) {
         t_.close();
         log_.say("adb open %s: %s", d.id.c_str(), usb_error_name(e));

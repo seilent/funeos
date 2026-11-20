@@ -53,6 +53,7 @@ public:
     FbProbe probe() const { return probe_; }
     bool probe_clean() const { return clean_; }
     const std::string& probe_text() const { return probe_text_; }
+    const std::string& open_step() const { return open_step_; }
     const std::string& serial() const { return serial_; }
     const std::string& id() const { return id_; }
     FbProbe identify(const std::string& want);
@@ -78,7 +79,7 @@ private:
     Clock& c_;
     Log& log_;
     uint8_t in_ = 0, out_ = 0;
-    std::string id_, serial_, probe_text_;
+    std::string id_, serial_, probe_text_, open_step_;
     FbProbe probe_ = FbProbe::Silent;
     FbFault fault_;
     bool busy_ = false, open_ = false, tainted_ = false, probed_ = false, clean_ = false;

@@ -56,6 +56,7 @@ public:
     const std::string& error() const { return err_; }
     bool timed_out() const { return timed_out_; }
     bool restarted() const { return restarted_; }
+    const std::string& open_step() const { return open_step_; }
     bool exec(const std::string& cmd, const Sink& sink, uint64_t idle_ms);
     bool run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms = kAdbMsgMs);
     bool reboot_bootloader();
@@ -87,7 +88,7 @@ private:
     bool open_ = false, signed_ = false, stream_ = false, closed_ = false, acked_ = false, timed_out_ = false;
     bool restarted_ = false;
     uint32_t version_ = 0, maxdata_ = 4096, local_ = 0, remote_ = 0, next_ = 1;
-    std::string banner_, err_, rx_;
+    std::string banner_, err_, rx_, open_step_;
 };
 
 }

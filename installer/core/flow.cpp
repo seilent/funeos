@@ -161,6 +161,19 @@ const char* const kGptNames[] = {"gpt-primary-34.img", "gpt-backup-33.img", "rec
 const char* const kNoCmdline = "funeOS on the player did not read /proc/cmdline";
 const char* const kNoCmdlineSerial = "funeOS answers, but its cmdline names no serial.";
 
+std::string usb_text(const UsbDevice& d, const std::string& what)
+{
+    char id[16];
+    snprintf(id, sizeof id, "%04x:%04x", d.vid, d.pid);
+    return std::string("The player's USB device ") + id + " " + what;
+}
+
+std::string no_serial_text(const UsbDevice& d)
+{
+    std::string why = d.serial_error.empty() ? "" : " (" + d.serial_error + ")";
+    return usb_text(d, "lists no serial" + why + ".");
+}
+
 std::string last_close(const Journal& j)
 {
     for (auto it = j.lines().rbegin(); it != j.lines().rend(); ++it)
@@ -640,9 +653,17 @@ Flow::Step Flow::wait_state(const Seen& s)
 
 bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
 {
+    if (s.dev.serial.empty() && s.dev.serial_named && s.dev.access != UsbError::Ok) {
+        w = open_failed(s.dev.access, s.dev);
+        return false;
+    }
+    if (s.dev.serial.empty() && s.dev.serial_named) {
+        w = flow_fail(usb_text(s.dev, "names a serial that did not read (" + s.dev.serial_error + ")."));
+        return false;
+    }
     UsbError e = a.open(s.dev);
     if (e != UsbError::Ok) {
-        w = open_failed(e, s.dev);
+        w = open_failed(e, s.dev, a.open_step());
         return false;
     }
     AdbState st = a.connect(auth ? &io_.key : nullptr, kConnectMs);
@@ -681,7 +702,7 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
     return true;
 }
 
-bool Flow::adb_ours(Adb& a, const Seen& s, Step& w)
+bool Flow::adb_ours(Adb& a, const Seen& s, Step& w, std::string* got)
 {
     w = again();
     std::string serial, read;
@@ -715,6 +736,8 @@ bool Flow::adb_ours(Adb& a, const Seen& s, Step& w)
     unanswered_ = 0;
     if (gate_ == Gate::Reconnect)
         gate_ = Gate::None;
+    if (got)
+        *got = serial;
     if (!bound_ || lowered(serial) == lowered(serial_))
         return true;
     io_.log.line("adb device " + s.dev.id + " reads serial " + serial + ", not this run's player");
@@ -838,12 +861,12 @@ Flow::Step Flow::leave_fastboot(Fastboot& fb)
     return power_off();
 }
 
-bool Flow::gone(const std::string& id, uint64_t ms)
+bool Flow::gone(const std::string& id, uint64_t ms, UnitKind kind)
 {
     for (uint64_t t = 0;; t += kGoneStepMs) {
         bool there = false;
         for (const UsbDevice& d : usb_.list())
-            there = there || (d.id == id && unit_kind(d) == UnitKind::Fastboot);
+            there = there || (d.id == id && unit_kind(d) == kind);
         if (!there)
             return true;
         if (t >= ms)
@@ -885,8 +908,13 @@ bool Flow::seen_outside(Step& w, Adb* a)
     return false;
 }
 
-Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d)
+Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d, const std::string& step)
 {
+    if (e != UsbError::Busy && e != UsbError::Access && e != UsbError::NoDriver && e != UsbError::NoDevice) {
+        if (lost() || gone(d.id, kFaultGoneMs, unit_kind(d)))
+            return reconnect();
+        return flow_fail(usb_text(d, "failed at " + step + " (" + usb_error_name(e) + ")."));
+    }
 #ifdef _WIN32
     bool busy = e == UsbError::Busy || e == UsbError::Access;
     if (e == UsbError::NoDriver)
@@ -1023,7 +1051,7 @@ Flow::Step Flow::fb_later(const Seen& s)
     Fastboot fb(usb_, io_.clock, io_.log);
     UsbError e = fb.open(s.dev, false, serial_);
     if (e != UsbError::Ok)
-        return open_failed(e, s.dev);
+        return open_failed(e, s.dev, fb.open_step());
     Step w;
     if (!fb_ours(fb, s, w))
         return w;
@@ -1200,12 +1228,22 @@ Flow::Step Flow::dispatch(const Seen& s)
                 wait_line(kBusyNoSerial);
                 return again(kSlowMs);
             }
-            if (bound_ && !j_.flow_open()) {
-                char id[16];
-                snprintf(id, sizeof id, "%04x:%04x", s.dev.vid, s.dev.pid);
-                std::string text = std::string("The player's USB device ") + id + " lists no serial.";
-                return told(Outcome::Failed, "error", text, state_name());
-            }
+            if (bound_ && !j_.flow_open())
+                return told(Outcome::Failed, "error", no_serial_text(s.dev), state_name());
+        }
+        if (serial.empty() && s.kind == UnitKind::StockMtp) {
+            show(after_wipe() ? Gate::AndroidSetup : Gate::Prepare);
+            return again();
+        }
+        if (serial.empty() && s.kind == UnitKind::StockAdb) {
+            Adb a(usb_, io_.clock, io_.log);
+            Step w;
+            if (!adb_up(s, a, w, true))
+                return w;
+            bool ours = adb_ours(a, s, w, &serial);
+            a.close();
+            if (!ours)
+                return w;
         }
         if (s.kind == UnitKind::Funeos) {
             Adb a(usb_, io_.clock, io_.log);
@@ -1229,11 +1267,8 @@ Flow::Step Flow::dispatch(const Seen& s)
                     : cmdline_value(cmdline, "androidboot.mode") == "charger" ? "charger"
                                                                                : first_line(mode);
         }
-        if (serial.empty()) {
-            char id[16];
-            snprintf(id, sizeof id, "%04x:%04x", s.dev.vid, s.dev.pid);
-            return fail(std::string("The player's USB device ") + id + " lists no serial.");
-        }
+        if (serial.empty())
+            return fail(no_serial_text(s.dev));
         std::string why;
         if (!bound_ && !bind(serial, why))
             return fail(why);
@@ -1568,7 +1603,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     Fastboot fb(usb_, io_.clock, io_.log);
     UsbError e = fb.open(s.dev, busy, serial_);
     if (e != UsbError::Ok)
-        return open_failed(e, s.dev);
+        return open_failed(e, s.dev, fb.open_step());
     if (busy)
         return busy_unlock(fb, s);
     Step w;

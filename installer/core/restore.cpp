@@ -53,7 +53,7 @@ Flow::Step Flow::r1_step(const Seen& s)
         Fastboot fb(usb_, io_.clock, io_.log);
         UsbError e = fb.open(s.dev, false, serial_);
         if (e != UsbError::Ok)
-            return open_failed(e, s.dev);
+            return open_failed(e, s.dev, fb.open_step());
         Step w = again();
         if (fb_ours(fb, s, w))
             fb.reboot();
@@ -169,7 +169,7 @@ Flow::Step Flow::r2_step(const Seen& s)
     Fastboot fb(usb_, io_.clock, io_.log);
     UsbError e = fb.open(s.dev, false, serial_);
     if (e != UsbError::Ok)
-        return open_failed(e, s.dev);
+        return open_failed(e, s.dev, fb.open_step());
     Step w;
     if (!fb_ours(fb, s, w))
         return w;
@@ -313,7 +313,7 @@ Flow::Step Flow::r3_step(const Seen& s)
         Fastboot fb(usb_, io_.clock, io_.log);
         UsbError e = fb.open(s.dev, busy, serial_);
         if (e != UsbError::Ok)
-            return open_failed(e, s.dev);
+            return open_failed(e, s.dev, fb.open_step());
         if (busy)
             return lock_wait(fb, s);
         Step w;

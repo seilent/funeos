@@ -1,5 +1,6 @@
 #include "unit.h"
 
+#include <algorithm>
 #include <sstream>
 
 #include "adb.h"
@@ -37,7 +38,19 @@ bool recovery_named(const UsbDevice& d)
     return (d.serial.empty() || serial_form(d.serial)) && strings && (read || shut);
 }
 
-bool nothing_read(const UsbDevice& d) { return d.serial.empty() && d.manufacturer.empty() && d.product.empty(); }
+bool nothing_read(const UsbDevice& d)
+{
+    return d.serial.empty() && d.serial_named && d.manufacturer.empty() && d.product.empty();
+}
+
+bool a105_ids(const UsbDevice& d)
+{
+    if (d.vid == kSonyVid)
+        return d.iface(0xff, 0x42, 0x01) || d.iface(0xff, 0xff, 0x00);
+    return d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && d.bcd == kA105Bcd;
+}
+
+bool other_sony(const UsbDevice& d) { return d.vid == kSonyVid && !a105_ids(d); }
 
 bool known_serial(const UsbDevice& d, const std::string& data, const std::string& bound, std::string& why)
 {
@@ -400,9 +413,12 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
         if (k == UnitKind::None)
             continue;
         units.push_back({"", d, k});
-        if (!nothing_read(d) || (k == UnitKind::Fastboot && loader_busy))
+        if (!other_sony(d) && (!nothing_read(d) || a105_ids(d) || (k == UnitKind::Fastboot && loader_busy)))
             sure.push_back(units.back());
     }
+    if (units.size() > 1)
+        units.erase(std::remove_if(units.begin(), units.end(), [](const UnitPick& u) { return other_sony(u.dev); }),
+                    units.end());
     if (!sure.empty())
         units = sure;
     else
@@ -534,6 +550,8 @@ UnitStatus unit_status(StatusIo& io)
     UnitKind k = p.kind;
     st.usb_serial = d.serial;
     st.serial = k == UnitKind::Funeos || k == UnitKind::FuneosNoAdb ? "" : d.serial;
+    if (d.serial.empty() && d.serial_named)
+        st.notes.push_back("usb serial did not read" + (d.serial_error.empty() ? "" : " (" + d.serial_error + ")"));
     if (d.access == UsbError::Access && k != UnitKind::StockRecovery) {
 #ifdef _WIN32
         st.state = "busy";

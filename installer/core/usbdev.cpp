@@ -60,12 +60,14 @@ std::string kernel_string(const std::string& id, const char* name)
 #endif
 }
 
-void read_string(libusb_device_handle* h, uint8_t index, std::string& s)
+void read_string(libusb_device_handle* h, uint8_t index, std::string& s, std::string* why = nullptr)
 {
     unsigned char b[256];
     int k = s.empty() && index ? libusb_get_string_descriptor_ascii(h, index, b, sizeof b) : 0;
     if (k > 0)
         s.assign((const char*)b, (size_t)k);
+    else if (why && s.empty() && index)
+        *why = k < 0 ? usb_step_error("string read", err(k)) : "the string reads empty";
 }
 
 std::string path_of(libusb_device* d)
@@ -135,6 +137,7 @@ public:
             u.pid = dd.idProduct;
             u.bcd = dd.bcdDevice;
             read_ifaces(dev, u);
+            u.serial_named = dd.iSerialNumber != 0;
             u.serial = kernel_string(u.id, "serial");
             if (recovery_id(dd)) {
                 u.manufacturer = kernel_string(u.id, "manufacturer");
@@ -144,7 +147,7 @@ public:
             libusb_device_handle* h = own;
             int r = h ? 0 : libusb_open(dev, &h);
             if (r == 0) {
-                read_string(h, dd.iSerialNumber, u.serial);
+                read_string(h, dd.iSerialNumber, u.serial, &u.serial_error);
                 if (recovery_id(dd)) {
                     read_string(h, dd.iManufacturer, u.manufacturer);
                     read_string(h, dd.iProduct, u.product);
@@ -153,6 +156,12 @@ public:
                     libusb_close(h);
             } else {
                 u.access = err(r);
+#ifdef _WIN32
+                if (r == LIBUSB_ERROR_NOT_FOUND && u.iface(0xff, 0x42, 0x01))
+                    u.access = UsbError::NoDriver;
+#endif
+                if (u.serial_named && u.serial.empty())
+                    u.serial_error = usb_step_error("open", u.access);
             }
             out.push_back(u);
         }

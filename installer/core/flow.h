@@ -183,18 +183,18 @@ private:
     std::string silent_what() const;
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
-    bool adb_ours(Adb& a, const Seen& s, Step& w);
+    bool adb_ours(Adb& a, const Seen& s, Step& w, std::string* got = nullptr);
     Step session_lost(const Seen& s);
     bool fb_ours(Fastboot& fb, const Seen& s, Step& w);
     Step power_off();
     Step desync(Fastboot& fb, const std::string& what, bool flush);
     Step leave_fastboot(Fastboot& fb);
     Step leave_blocked(Fastboot& fb);
-    bool gone(const std::string& id, uint64_t ms);
+    bool gone(const std::string& id, uint64_t ms, UnitKind kind = UnitKind::Fastboot);
     bool fb_blocked() const;
     int64_t flash_until() const;
     bool seen_outside(Step& w, Adb* a);
-    Step open_failed(UsbError e, const UsbDevice& d);
+    Step open_failed(UsbError e, const UsbDevice& d, const std::string& step = "the USB open");
     void no_driver(const UsbDevice& d);
     StockProps props(Adb& a);
     Orientation recorded() const;

@@ -153,12 +153,16 @@ uint64_t fb_flash_ms(size_t n) { return 30000 + (uint64_t)n / 1000; }
 UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string& want_serial)
 {
     close();
+    open_step_ = "the fastboot interface lookup";
     const UsbIface* f = d.iface(0xff, 0x42, 0x03);
     if (!f || !f->ep_in || !f->ep_out)
         return UsbError::NotFound;
+    open_step_ = "the USB open";
     UsbError e = t_.open(d.id);
-    if (e == UsbError::Ok)
+    if (e == UsbError::Ok) {
+        open_step_ = "the interface claim";
         e = t_.claim(f->number);
+    }
     if (e != UsbError::Ok) {
         t_.close();
         log_.say("fastboot open %s: %s", d.id.c_str(), usb_error_name(e));
@@ -202,6 +206,7 @@ FbProbe Fastboot::check(const UsbDevice& d, const std::string& want, UsbError& e
         probe_text_ = cmd + " " + fb_reply_text(r);
         if (r.status == FbStatus::Usb) {
             e = r.usb;
+            open_step_ = "the fastboot probe " + cmd;
             return FbProbe::Silent;
         }
         if (r.status == FbStatus::Timeout && bound && !flushed) {

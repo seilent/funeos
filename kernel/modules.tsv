@@ -21,6 +21,8 @@ remote	-	-	module_driver/sa_sound_switch.sh	kernel/rootfs/module_driver/sa_sound
 remote	sa_earpods_adc	-	module_driver/sa_earpods_adc.ko	out:modules/sa_earpods_adc.ko
 remote	-	-	module_driver/sa_earpods_adc.sh	kernel/rootfs/module_driver/sa_earpods_adc.sh
 led	leds_sgm31324_add	-	module_driver/leds_sgm31324_add.ko	out:modules/leds_sgm31324_add.ko
+gauge	cw2015	-	module_driver/cw2015.ko	out:modules/cw2015.ko
+gauge	-	-	module_driver/cw2015.sh	kernel/rootfs/module_driver/cw2015.sh
 fb	soc_fb	module_driver/soc_fb.ko	module_driver/soc_fb.ko	out:modules/soc_fb.ko
 fb	-	-	module_driver/soc_fb.sh	kernel/rootfs/module_driver/soc_fb.sh
 fb	-	-	module_driver/lcd_st7789_8080_8bit.sh	kernel/rootfs/module_driver/lcd_st7789_8080_8bit.sh

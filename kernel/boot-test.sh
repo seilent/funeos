@@ -1041,6 +1041,25 @@ t_v1_keys() {
     finish v1_keys
 }
 
+stock_gauge='fuel_gauge="18,0A,65,65,69,6A,6A,68,66,61,5F,59,53,4F,4A,46,42,3B,33,29,24,33,45,4B,27,21,0C,CD,20,40,43,4A,4F,4D,4E,4E,3C,1A,65,30,09,43,11,38,70,9A,B5,1E,44,77,97,9B,80,CD,FF,CB,2F,00,64,A5,B5,08,40,99"'
+
+gauge_case() {
+    local name=$1 dir=$2 pin=$3
+    if [[ $name == r1_* ]]; then r1root "$name"; else mkroot "$name"; fi
+    cp "$dir/cw2015.sh" "$root/module_driver/"
+    loader cw2015.sh
+    expect "exit 0" eq "$rc" 0
+    expect "the open module, the stock values" eq "$(cat "$root/ev/loads")" \
+        "insmod cw2015.ko i2c_bus_num=0 int_gpio=$pin ${stock_gauge//\"/}"
+    stub insmod 'exit 1'
+    loader cw2015.sh
+    expect "a failed load: its rc" eq "$rc" 1
+    expect "a failed load: no stock module" eq "$(cut -d' ' -f1,2 "$root/ev/loads")" "insmod cw2015.ko"
+    finish "$name"
+}
+t_v1_gauge() { gauge_case v1_gauge "$here/rootfs/module_driver" -1; }
+t_r1_gauge() { gauge_case r1_gauge "$r1mod" PA09; }
+
 psroot() {
     mkroot "$1"
     mkdir -p "$root/sys/fs/pstore" "$root/proc/sys/kernel" "$root/usr/bin" "$root/ev/reg"

@@ -220,7 +220,8 @@ echo "kernel: $(tail -n 1 "$o/trim_test.txt")"
 rm -rf "${o:?}/kstub"
 mkdir -p "$o/kstub/linux"
 for h in $(sed -n 's|^#include <linux/\(.*\)>$|\1|p' "$k/modules/sa_sound_switch/sa_sound_switch.c" \
-    "$k/modules/keyboard_adc/keyboard_adc.c" "$k/modules/leds_sgm31324_add/leds_sgm31324_add.c"); do
+    "$k/modules/keyboard_adc/keyboard_adc.c" "$k/modules/leds_sgm31324_add/leds_sgm31324_add.c" \
+    "$k/modules/cw2015/cw2015.c"); do
     : > "$o/kstub/linux/$h"
 done
 gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/modules/sa_sound_switch/switch_test.c" \
@@ -240,6 +241,10 @@ gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/
     -o "$o/led_test"
 "$o/led_test" > "$o/led_test.txt" || { grep FAIL "$o/led_test.txt"; echo "kernel: led_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/led_test.txt")"
+gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/modules/cw2015/gauge_test.c" \
+    -o "$o/gauge_test"
+"$o/gauge_test" > "$o/gauge_test.txt" || { grep FAIL "$o/gauge_test.txt"; echo "kernel: gauge_test failed" >&2; exit 1; }
+echo "kernel: $(tail -n 1 "$o/gauge_test.txt")"
 if [[ $level == all ]]; then
     python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
@@ -322,6 +327,7 @@ mv "$o/xImage.new" "$o/xImage"
     echo "$(tail -n 1 "$o/keys_test.txt" | sed 's/^keys_test: /keys_test /')"
     echo "$(tail -n 1 "$o/keys_plain_test.txt" | sed 's/^keys_plain_test: /keys_plain_test /')"
     echo "$(tail -n 1 "$o/led_test.txt" | sed 's/^led_test: /led_test /')"
+    echo "$(tail -n 1 "$o/gauge_test.txt" | sed 's/^gauge_test: /gauge_test /')"
     [[ $level != all ]] || sed -n 's/^check: //p' "$o/dtcheck.txt"
     for m in "$o"/modules/*.ko; do
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"

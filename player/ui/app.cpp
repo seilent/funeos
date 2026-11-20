@@ -3959,6 +3959,14 @@ bool App::gpu_flat(int s, const MipView& v)
     return ok;
 }
 
+namespace {
+
+const char* const kMoveKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m", "t4m",
+                                  "t7", "t8", "t3c", "t3a", "t4a", "t3z", "t4z", "none"};
+static_assert(sizeof kMoveKinds / sizeof kMoveKinds[0] == (size_t)MoveKind::None + 1, "a name per move kind");
+
+}
+
 void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
 {
     if (!up_probe_on_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
@@ -3975,9 +3983,6 @@ void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
     up_ver_++;
     int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), w.px, w.n, w.stride);
     backend_.wrote(kUpProbeSlot, {0, 0, t.w, t.h}, false, up);
-    static const char* const kKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m", "t4m",
-                                         "t7", "t8", "t3c", "t3a", "t4a", "t3z", "t4z", "none"};
-    static_assert(sizeof kKinds / sizeof kKinds[0] == (size_t)MoveKind::None + 1, "a name per move kind");
     int kind = (int)move_.kind();
     std::vector<UpProbe>& ps = up_probe_[arrive][kind];
     ps.push_back({render_ns, prof::mono_ns() - u0, up});
@@ -4001,7 +4006,7 @@ void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
     const UpProbe& l = ps.back();
     log_info("funeos: upprobe %s %s %s %zu: render %.2f ms, upload %.2f ms, %lld bytes; p95 render %.2f, upload "
              "%.2f, sum %.2f ms; %lld bytes per ms\n",
-             arrive ? "arrive" : "leave", kKinds[kind],
+             arrive ? "arrive" : "leave", kMoveKinds[kind],
              move_.kind() == MoveKind::T8 ? "np" : mv_.from_home ? "home" : "page", ps.size(),
              l.render_ns / 1e6, l.upload_ns / 1e6, (long long)l.bytes, p95(&UpProbe::render_ns),
              p95(&UpProbe::upload_ns), sum[(sum.size() * 95 + 99) / 100 - 1] / 1e6,
@@ -9369,10 +9374,13 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool status)
         content_ver_++;
 #endif
     }
-    for (; np_src_ < k; np_src_++, np_src_slices_++) {
-        Canvas c = layer_canvas(content_);
-        Rect band{0, kPortraitH * np_src_ / n, kPortraitW, kPortraitH * (np_src_ + 1) / n};
-        np_.render(c, now, false, false, ground, q, band);
+    if (np_src_ < k) {
+        prof::Scope ps(prof::NpSource);
+        for (; np_src_ < k; np_src_++, np_src_slices_++) {
+            Canvas c = layer_canvas(content_);
+            Rect band{0, kPortraitH * np_src_ / n, kPortraitW, kPortraitH * (np_src_ + 1) / n};
+            np_.render(c, now, false, false, ground, q, band);
+        }
     }
     if (content_gen_ != was) {
         LayerRef g;
@@ -9434,17 +9442,23 @@ void App::vol_behind(int64_t now)
 #endif
     }
     fonts_.begin_frame(-1);
-    for (; behind_ < k; behind_++) {
-        Canvas c = layer_canvas(content_);
-        Rect band{0, kPortraitH * behind_ / n, kPortraitW, kPortraitH * (behind_ + 1) / n};
-        np_.render(c, now, false, true, tok::color_bg, {}, band);
-        behind_rows_ += (uint32_t)(band.y1 - band.y0);
+    {
+        prof::Scope pb(prof::NpBehind);
+        for (; behind_ < k; behind_++) {
+            Canvas c = layer_canvas(content_);
+            Rect band{0, kPortraitH * behind_ / n, kPortraitW, kPortraitH * (behind_ + 1) / n};
+            np_.render(c, now, false, true, tok::color_bg, {}, band);
+            behind_rows_ += (uint32_t)(band.y1 - band.y0);
+        }
     }
     fonts_.begin_frame(kGlyphCap);
     if (behind_ < n)
         return;
     layer0_gen_++;
-    layer_copy(layer_[0], content_);
+    {
+        prof::Scope pc(prof::BehindCopy);
+        layer_copy(layer_[0], content_);
+    }
     behind_passes_++;
     behind_ = behind_again_ ? 0 : -1;
     behind_again_ = false;
@@ -10395,6 +10409,7 @@ void App::hide_saver(int64_t now, Hide h)
     if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
         h = Hide::Fade;
     Wake w;
+    int src = np_src_;
     if (h == Hide::Wake) {
         w.t0 = w.zoom_at = now;
         w.stage = saver_.stage(now);
@@ -10416,6 +10431,7 @@ void App::hide_saver(int64_t now, Hide h)
             }
             if (np_out_kept_ && np_out_at_ == saver_.out_at() && np_src_at_ == saver_.start_at())
                 np_src_ = std::max(1, tok::motion_npSlices >> kFxBits);
+            src = np_src_;
             bool kept = np_whole() && np_src_at_ == saver_.start_at();
             int64_t end = std::max(w.zoom_at + std::max<int64_t>(ms(tok::motion_npWake), Saver::legs_ms()),
                                    w.from_at >= 0 ? w.from_at + ms(tok::motion_npWake) : (int64_t)-1);
@@ -10466,8 +10482,15 @@ void App::hide_saver(int64_t now, Hide h)
         if (h == Hide::Wake)
             wake_ = w;
     }
-    log_info("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d\n", icon_at_,
-             icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying());
+    const char* stage = w.stage == Saver::Stage::In     ? "in"
+                        : w.stage == Saver::Stage::Hold ? "hold"
+                        : w.stage == Saver::Stage::Out  ? "out"
+                                                        : "none";
+    log_info("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d, stage %s, outcome %s, "
+             "np src %d of %d\n",
+             icon_at_, icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying(), stage,
+             h == Hide::Wake ? "wake" : h == Hide::Land ? "land" : "fade", src,
+             std::max(1, tok::motion_npSlices >> kFxBits));
     if (pair_due_)
         pair_lit_ = now;
     if (h == Hide::Fade)
@@ -10710,10 +10733,13 @@ void App::copy_tick(int64_t now)
     size_t px = (size_t)kPortraitW * kPortraitH;
     if (copy_dst_ && copy_bd_ && copy_band_ >= 0) {
         size_t a = px * copy_band_ / n, b = px * (copy_band_ + 1) / n;
-        if (copy_bd_->mem.size() == px)
-            std::copy(copy_bd_->mem.data() + a, copy_bd_->mem.data() + b, copy_dst_->mem.data() + a);
-        else
-            std::fill(copy_dst_->mem.data() + a, copy_dst_->mem.data() + b, LiveF::pack(tok::color_bg));
+        {
+            prof::Scope pg(prof::GroundCopy);
+            if (copy_bd_->mem.size() == px)
+                std::copy(copy_bd_->mem.data() + a, copy_bd_->mem.data() + b, copy_dst_->mem.data() + a);
+            else
+                std::fill(copy_dst_->mem.data() + a, copy_dst_->mem.data() + b, LiveF::pack(tok::color_bg));
+        }
         if (++copy_band_ < n)
             return;
         uint64_t key = copy_key_;
@@ -10723,7 +10749,10 @@ void App::copy_tick(int64_t now)
     }
     if (copy_own_ && copy_src_ && copy_band_ >= 0) {
         size_t a = px * copy_band_ / n, b = px * (copy_band_ + 1) / n;
-        std::copy(copy_src_->mem.data() + a, copy_src_->mem.data() + b, copy_own_->mem.data() + a);
+        {
+            prof::Scope pg(prof::GroundCopy);
+            std::copy(copy_src_->mem.data() + a, copy_src_->mem.data() + b, copy_own_->mem.data() + a);
+        }
         if (++copy_band_ < n)
             return;
         std::unique_ptr<Image> own = std::move(copy_own_);
@@ -19298,6 +19327,9 @@ bool App::nav_event(Event& e, int64_t now)
 void App::handle(Event e, int64_t now)
 {
     now_ = now;
+    if ((e.kind == Ev::Next || e.kind == Ev::Prev) && move_.live() && log_info_on())
+        log_info("funeos: move key %s %lld ms, move %u\n", e.kind == Ev::Next ? "next" : "prev", (long long)now,
+                 mv_.seq);
     if (over_ == Over::Adjust && adj_hud_.closing()) {
         adj_ = Adj::None;
         adj_hud_.drop();
@@ -21924,8 +21956,9 @@ bool App::ahead_admit(size_t bytes)
               avail - item - (long)(kArtArena >> 10) >= board::kAheadFloorKb;
     if (ok || ahead_log_ok_ || std::abs(anon - ahead_log_anon_) >= kAheadLogStepKb ||
         std::abs(avail - ahead_log_avail_) >= kAheadLogStepKb) {
-        log_info("funeos: art ahead gate anon %ld kB avail %ld kB item %ld kB reserve %ld kB tiles %zu kB: %s\n", anon,
-                 avail, item, reserve, tiles_.bytes() >> 10, ok ? "send" : "hold");
+        log_info("funeos: art ahead gate anon %ld kB avail %ld kB item %ld kB reserve %ld kB tiles %zu kB read %lld "
+                 "ms: %s\n",
+                 anon, avail, item, reserve, tiles_.bytes() >> 10, (long long)now_, ok ? "send" : "hold");
         ahead_log_ok_ = ok;
         ahead_log_anon_ = anon;
         ahead_log_avail_ = avail;
@@ -28541,6 +28574,7 @@ long App::gate_room() const
         return LONG_MAX;
     long used = mem_probe_();
     room_kb_ = used < 0 ? -1 : board::kMem.gate_total_kb - board::kAheadMarginKb - used;
+    room_used_kb_ = used;
     room_at_ = now_;
     return room_kb_;
 }
@@ -30710,10 +30744,23 @@ bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
     return shifted;
 }
 
+void App::leave_read(const char* where, int64_t at)
+{
+    leave_read_at_ = -1;
+    if (!log_info_on() || !mem_probe_)
+        return;
+    int64_t t0 = prof::mono_ns();
+    long used = mem_probe_();
+    log_info("funeos: move leave read %u %s %lld ms anon swap %ld kB in %lld us\n", retarget_.seq, where,
+             (long long)at, used, (long long)((prof::mono_ns() - t0) / 1000));
+}
+
 void App::move_stop()
 {
     if (!move_.live())
         return;
+    if (leave_read_at_ >= 0)
+        leave_read("stop", now_);
     words_free(mv_.seq);
     move_.stop();
     hide_row_word(mv_.hide_page, -1);
@@ -31291,8 +31338,27 @@ void App::move_retarget(int64_t now)
     retargeting_ = false;
     MoveCtx& m = mv_;
     PageMove& n = move_;
+    auto note = [&](const char* morph_how, const char* zoom_how) {
+        Retarget& r = retarget_;
+        r.seq = m.seq;
+        r.kind = n.kind();
+        r.morph = morph_how;
+        r.zoom = zoom_how;
+        r.morph_word = was_morph ? morph_word : std::string();
+        r.zoom_word = zoomed ? zoom : std::string();
+        bool read = (bool)mem_probe_;
+        r.used_kb = read ? room_used_kb_ : -1;
+        r.room_kb = read ? room_kb_ : -1;
+        r.read_at = read ? room_at_ : -1;
+        log_info("funeos: move retarget %u %s, morph %s [%s], zoom %s [%s], room read %lld ms anon swap %ld kB room "
+                 "%ld kB\n",
+                 r.seq, kMoveKinds[(int)r.kind], r.morph, r.morph_word.c_str(), r.zoom, r.zoom_word.c_str(),
+                 (long long)r.read_at, r.used_kb, r.room_kb);
+    };
     if (!n.live()) {
         turn_land(now);
+        if (log_info_on())
+            note("land", "land");
         return;
     }
     m.leave = old_arrive;
@@ -31347,7 +31413,9 @@ void App::move_retarget(int64_t now)
     }
     if (n.has(Part::LeaveGround, Prop::A))
         n.from(Part::LeaveGround, Prop::A, ga);
+    const char *morph_how = "none", *zoom_how = "none";
     if (was_morph && m.morph && m.word == morph_word && m.other_word == morph_other) {
+        morph_how = "carry";
         n.from(Part::Word, Prop::S, ws);
         n.from(Part::Word, Prop::X, wx);
         n.from(Part::Word, Prop::Y, wy);
@@ -31356,11 +31424,13 @@ void App::move_retarget(int64_t now)
             n.shift(Part::Word, -ms(tok::motion_t4mDelay));
     } else {
         if (was_morph && board::kWordResident) {
+            morph_how = "fade";
             m.fade[0] = fades[0];
             m.fade[1] = fades[1];
             m.fade_at = now;
             m.fade_live = true;
         } else if (was_morph) {
+            morph_how = "erase";
             auto gone = [&](const WordSet& w) {
                 if (w.resident || w.move != m.seq || (w.text != fades[0].text && w.text != fades[1].text) ||
                     w.text == m.word || w.text == m.leave_word || w.text == m.zoom)
@@ -31371,6 +31441,7 @@ void App::move_retarget(int64_t now)
             words_.erase(std::remove_if(words_.begin(), words_.end(), gone), words_.end());
         }
         if (zoomed && board::kWordResident && !m.morph) {
+            zoom_how = "fade";
             m.leave_word = zoom;
             m.leave_path = zoom_path;
             m.leave_word_st = zoom_st;
@@ -31379,6 +31450,7 @@ void App::move_retarget(int64_t now)
             n.set(Part::LeaveWord, Prop::S, zs);
             n.add(Leg{Part::LeaveWord, Prop::A, kOne, 0, 0, leave, Curve::Linear});
         } else if (zoomed) {
+            zoom_how = "snap";
             n.from(Part::LeaveHeader, Prop::A, kOne);
         }
     }
@@ -31394,6 +31466,10 @@ void App::move_retarget(int64_t now)
     m.tile_x = tile_x;
     m.tile_y = tile_y;
     tile_retarget(n);
+    if (log_info_on()) {
+        note(morph_how, zoom_how);
+        leave_read_at_ = now + ms(tok::motion_leave);
+    }
 }
 
 void App::tile_retarget(PageMove& n)
@@ -31928,6 +32004,7 @@ bool App::np_slice(int64_t at, bool all)
     MoveCtx& m = mv_;
     if (!m.np)
         return false;
+    prof::Scope pn(prof::NpSlice);
     bool t8 = move_.kind() == MoveKind::T8;
     if (np_pend_ && !t8)
         return true;
@@ -32696,6 +32773,8 @@ void App::draw_move(int64_t at, Presenter& p)
     int64_t wall = at;
     at = move_.frame_time(at);
     mv_.shown = at;
+    if (leave_read_at_ >= 0 && at >= leave_read_at_)
+        leave_read("frame", at);
     if (mv_.fade_live && at >= mv_.fade_at + ms(tok::motion_leave)) {
         const MoveCtx& m = mv_;
         auto gone = [&](const WordSet& w) {

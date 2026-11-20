@@ -108,6 +108,12 @@ enum Sec : uint8_t {
     NpStep,
     NpOps,
     TwinThumbs,
+    NpSource,
+    NpBehind,
+    BehindCopy,
+    GroundCopy,
+    LayBand,
+    NpSlice,
     kSecs
 };
 
@@ -133,7 +139,9 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "alb_header", "alb_rows", "frame_fill", "frame_copy",
                                                 "frame_blend", "frame_painted", "frame_mix", "frame_run",
                                                 "frame_rows", "frame_group", "frame_scrim", "frame_paint",
-                                                "frame_plan", "frame_diff", "np_step", "np_ops", "twin_thumbs"};
+                                                "frame_plan", "frame_diff", "np_step", "np_ops", "twin_thumbs",
+                                                "np_source", "np_behind", "behind_copy", "ground_copy", "lay_band",
+                                                "np_slice"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {

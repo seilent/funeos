@@ -3758,10 +3758,13 @@ void Saver::lay_band(int64_t now)
     int n = std::max(1, tok::motion_npSlices >> kFxBits);
     int k = std::min(n, lay_n_ + std::max(1, tok::motion_npPace >> kFxBits));
     Canvas gc(Surface{spare_->mem.data()});
-    for (; lay_n_ < k; lay_n_++) {
-        Rect band{0, kPortraitH * lay_n_ / n, kPortraitW, kPortraitH * (lay_n_ + 1) / n};
-        gc.fill(band, tok::color_bg);
-        NowPlaying::shade(gc, *b, band);
+    {
+        prof::Scope pl(prof::LayBand);
+        for (; lay_n_ < k; lay_n_++) {
+            Rect band{0, kPortraitH * lay_n_ / n, kPortraitW, kPortraitH * (lay_n_ + 1) / n};
+            gc.fill(band, tok::color_bg);
+            NowPlaying::shade(gc, *b, band);
+        }
     }
     if (lay_n_ < n)
         return;

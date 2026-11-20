@@ -907,6 +907,16 @@ public:
     static constexpr size_t kWordResidents = 3;
     size_t morph_sets() const;
     size_t fade_sets() const;
+    struct Retarget {
+        uint32_t seq = 0;
+        MoveKind kind = MoveKind::None;
+        const char* morph = "";
+        const char* zoom = "";
+        std::string morph_word, zoom_word;
+        long used_kb = -1, room_kb = -1;
+        int64_t read_at = -1;
+    };
+    const Retarget& retarget_last() const { return retarget_; }
     std::string morph_word() const { return mv_.morph ? mv_.word : std::string(); }
     std::string morph_other() const { return mv_.morph ? mv_.other_word : std::string(); }
     const std::string& leave_header_word() const { return mv_.leave_word; }
@@ -2606,6 +2616,7 @@ private:
     Rect move_paint_bounds(const Op& o);
     bool move_retargetable();
     void move_retarget(int64_t now);
+    void leave_read(const char* where, int64_t at);
     void move_touch_down(const Event& e);
     static bool np_move(MoveKind k) { return k == MoveKind::T7 || k == MoveKind::T8; }
     bool np_slice(int64_t at, bool all);
@@ -3957,8 +3968,10 @@ private:
     int np_setup_ = 0;
     Rect np_marked_;
     std::function<long()> mem_probe_;
-    mutable long room_kb_ = 0;
+    mutable long room_kb_ = 0, room_used_kb_ = -1;
     mutable int64_t room_at_ = INT64_MIN;
+    Retarget retarget_;
+    int64_t leave_read_at_ = -1;
     struct TableOwed {
         LayerBuf* b = nullptr;
         uint32_t was = 0, gen = 0;

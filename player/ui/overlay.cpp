@@ -254,8 +254,9 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         pin_h += h[(size_t)i];
     max_first_ = 0;
     flow_ = false;
-    if (form_ == Sheet && n > 0) {
-        int room_h = bottom_px_ - top_px_ - 2 * edge - title_h;
+    if (n > 0) {
+        auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : px(tok::contentTop); };
+        int room_h = bottom_px_ - head();
         bool flow = read_only_;
         if (!read_only_) {
             vis = std::clamp(pin_ + (room_h - pin_h) / pitch, std::min(n, pin_ + 1), n);
@@ -274,7 +275,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
                     vis = std::clamp((max_panel_ - 2 * edge) / pitch, 1, rows);
                 }
             }
-            if (pin_ > 0 && 2 * edge + title_h + pin_h + (vis - pin_) * pitch > bottom_px_ - top_px_) {
+            if (pin_ > 0 && head() + pin_h + (vis - pin_) * pitch > bottom_px_) {
                 pin_ = 0;
                 pin_h = 0;
                 flow = flow_ = true;
@@ -456,7 +457,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
 bool Menu::scroll_to(int first, int64_t now)
 {
     int n = model_.count();
-    if (form_ != Sheet || shown_ >= n)
+    if (shown_ >= n)
         return false;
     first = std::clamp(first, pin_, std::max(pin_, max_first_));
     if (first == first_)

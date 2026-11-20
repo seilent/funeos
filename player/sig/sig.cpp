@@ -29,7 +29,7 @@ namespace {
 #define FD_SIG_TRUST "release"
 #endif
 
-__attribute__((used)) const char kTrustMark[] = "\nfuneos-trust " FD_SIG_TRUST "\n";
+__attribute__((used)) const volatile char kTrustMark[] = "\nfuneos-trust " FD_SIG_TRUST "\n";
 
 constexpr char kFwMagic[] = "FNFWSIG1";
 constexpr char kSvcMagic[] = "FNSVCST2";

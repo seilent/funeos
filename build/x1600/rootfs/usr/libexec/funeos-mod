@@ -11,5 +11,6 @@ while read -r stage f x; do
     rc=$?
     read up x < /proc/uptime
     echo "$up $f end $rc" >> "$b"
+    [ $rc = 0 ] || echo "funeos-mod: $f rc $rc" 2> /dev/null >> "$r/dev/kmsg"
 done < "$r/etc/funeos/modules.order"
 exit 0

@@ -671,6 +671,172 @@ static int down_suspend(void)
 	return !cs43198_bracket(0, 1, 1, 0);
 }
 
+static unsigned int pair_reg[8], unsent;
+static int pair_err[8], npair, nsent, dirty;
+static s64 pair_start[8], clock_us, pair_wall, side_end;
+static u8 shadow;
+
+static void fakes(void)
+{
+	memset(pair_reg, 0, sizeof(pair_reg));
+	memset(pair_err, 0, sizeof(pair_err));
+	memset(pair_start, 0, sizeof(pair_start));
+	unsent = 0;
+	npair = nsent = 0;
+	pair_wall = 940;
+	side_end = -1;
+}
+
+static int fake_pair(void *p, unsigned int reg, s64 at, int *sent)
+{
+	int i = npair++, err = -ENODEV;
+
+	(void)p;
+	if (i < 8)
+		pair_reg[i] = reg;
+	if (i < 8 && !(unsent & 1u << i)) {
+		*sent = 1;
+		nsent++;
+		if (clock_us < at)
+			clock_us = at;
+		pair_start[i] = clock_us;
+		clock_us += pair_wall;
+		err = pair_err[i];
+	}
+	cs43198_trim_write(&rec, err);
+	return err;
+}
+
+static s64 fake_now(void *p)
+{
+	(void)p;
+	return clock_us;
+}
+
+static int side(int pcm_at, int dsd_at)
+{
+	clock_us = 0;
+	return cs43198_side_write(NULL, fake_pair, fake_now, pcm_at, dsd_at, &side_end);
+}
+
+static int fake_side(void *p, u8 v)
+{
+	(void)p;
+	(void)v;
+	return side(CS43198_PCM_AT_US, CS43198_DSD_AT_US);
+}
+
+static int pair_msg(void)
+{
+	static const u8 pcm[] = { 0x09, 0x00, 0x01, 0x01, 0x27, 0x27 };
+	static const u8 dsd[] = { 0x07, 0x00, 0x00, 0x01, 0x84, 0x84 };
+	static const u8 one[] = { 0x09, 0x00, 0x03, 0x00, 0xa0 };
+	u8 buf[8];
+
+	return cs43198_msg(buf, 0x090001, 0x27, 2) == 6 && !memcmp(buf, pcm, sizeof(pcm)) &&
+	       cs43198_msg(buf, 0x070000, 0x84, 2) == 6 && !memcmp(buf, dsd, sizeof(dsd)) &&
+	       cs43198_msg(buf, 0x090003, 0xa0, 1) == 5 && !memcmp(buf, one, sizeof(one));
+}
+
+static int side_pairs(void)
+{
+	fakes();
+	return !side(370, 370) && npair == 2 && nsent == 2 && pair_reg[0] == 0x090001 && pair_reg[1] == 0x070000;
+}
+
+static int side_fail(void)
+{
+	filled(96000);
+	rec.keep = 1;
+	fakes();
+	pair_err[0] = -EIO;
+	if (side(370, 370) != -EIO || nsent != 2 || pair_reg[1] != 0x070000 || rec.valid)
+		return 0;
+	fakes();
+	pair_err[0] = -EIO;
+	pair_err[1] = -ENXIO;
+	return side(370, 370) == -EIO && nsent == 2;
+}
+
+static int slots_at(s64 pcm, s64 dsd, s64 end)
+{
+	return npair == 2 && nsent == 2 && pair_start[0] == pcm && pair_start[1] == dsd && side_end == end;
+}
+
+static int slots_both(void)
+{
+	fakes();
+	return !side(370, 370) && slots_at(370, 2036, 3332);
+}
+
+static int slots_apart(void)
+{
+	fakes();
+	if (side(0, 700) || !slots_at(0, 2366, 3332))
+		return 0;
+	fakes();
+	return !side(700, 0) && slots_at(700, 1666, 3332);
+}
+
+static int slots_clamp(void)
+{
+	fakes();
+	if (side(800, 701) || !slots_at(700, 2366, 3332))
+		return 0;
+	fakes();
+	return !side(-5, -1) && slots_at(0, 1666, 3332);
+}
+
+static int slots_unsent(void)
+{
+	fakes();
+	unsent = 1;
+	return side(370, 370) == -ENODEV && npair == 2 && nsent == 1 && pair_reg[1] == 0x070000 &&
+	       pair_start[1] == 370 && side_end == 1666;
+}
+
+static int slots_none(void)
+{
+	fakes();
+	unsent = 3;
+	return side(370, 370) == -ENODEV && npair == 2 && nsent == 0 && side_end == 0 && clock_us == 0;
+}
+
+static int slots_late(void)
+{
+	fakes();
+	pair_wall = 2000;
+	return !side(370, 370) && slots_at(370, 2370, 3332);
+}
+
+static int vol_new(void)
+{
+	fakes();
+	shadow = 0xff;
+	dirty = 0;
+	cs43198_vol_put(&shadow, &dirty, 0x27, fake_side, NULL);
+	if (nsent != 2 || shadow != 0x27 || dirty)
+		return 0;
+	cs43198_vol_put(&shadow, &dirty, 0x27, fake_side, NULL);
+	return nsent == 2;
+}
+
+static int vol_retry(void)
+{
+	fakes();
+	shadow = 0xff;
+	dirty = 0;
+	pair_err[0] = -EIO;
+	cs43198_vol_put(&shadow, &dirty, 0x27, fake_side, NULL);
+	if (nsent != 2 || shadow != 0x27 || !dirty)
+		return 0;
+	cs43198_vol_put(&shadow, &dirty, 0x27, fake_side, NULL);
+	if (nsent != 4 || pair_reg[2] != 0x090001 || pair_reg[3] != 0x070000 || dirty)
+		return 0;
+	cs43198_vol_put(&shadow, &dirty, 0x27, fake_side, NULL);
+	return nsent == 4;
+}
+
 static const struct {
 	const char *name;
 	int (*fn)(void);
@@ -733,6 +899,17 @@ static const struct {
 	{ "at shutdown with the clocks running nothing is bracketed", down_clocked },
 	{ "at shutdown a loaded chip on the rail with the clocks stopped is bracketed", down_unclocked },
 	{ "at suspend nothing is bracketed", down_suspend },
+	{ "a pair message is 6 bytes from the B register, control 0x01 (INCR) and the value twice; a single register message keeps 5 bytes and control 0", pair_msg },
+	{ "a side write sends the PCM pair from 0x090001, then the DSD pair from 0x070000", side_pairs },
+	{ "a failed PCM message: the DSD message still goes, the PCM error returns, the record drops", side_fail },
+	{ "slots: the PCM message at its placement, the DSD message at 2 x 833 us plus its placement, the return at 4 x 833 us", slots_both },
+	{ "slots: the placements apart, 0 and 700 us, 700 and 0 us", slots_apart },
+	{ "slots: a placement over 700 us goes at 700, one under 0 at 0", slots_clamp },
+	{ "slots: with the PCM message not sent the DSD message takes the first slot pair, the return at 2 x 833 us", slots_unsent },
+	{ "slots: with neither message sent nothing waits", slots_none },
+	{ "slots: a message past its point waits for nothing, the return stays at 4 x 833 us", slots_late },
+	{ "a volume put of a new value writes two messages, of the shadow's value on a clean side none", vol_new },
+	{ "a failed volume put marks the side dirty, the next put of the same value writes both pairs and a good one clears it", vol_retry },
 };
 
 static const struct {
@@ -779,6 +956,22 @@ static const struct {
 	{ CS43198_R_BRACKET, "no bracket: a chip up with the clocks stopped drops live", down_unclocked },
 	{ CS43198_R_RUNNING, "no clock check: the clocks running are bracketed again", down_clocked },
 	{ CS43198_R_HPRAIL, "no rail check: a chip with the rail down is bracketed", down_norail },
+	{ CS43198_R_INCR, "no INCR: a pair message carries control byte 0", pair_msg },
+	{ CS43198_R_BYTES, "three data bytes: a pair message writes the register after the pair", pair_msg },
+	{ CS43198_R_PAIR, "no DSD pair: a side write sends the PCM pair alone", side_pairs },
+	{ CS43198_R_ORDER, "order swapped: a side write sends the DSD pair first", side_pairs },
+	{ CS43198_R_TRY, "stop at the first failure: a failed PCM message holds the DSD message back", side_fail },
+	{ CS43198_R_FIRST, "the last error: a side write returns the DSD message's error", side_fail },
+	{ CS43198_R_WAIT, "no waits: the messages go at once and the side write returns at once", slots_both },
+	{ CS43198_R_BASE, "counted from the message's end: the DSD message and the return come late", slots_both },
+	{ CS43198_R_BASE, "counted from the message's end: a late PCM message pushes the DSD message back", slots_late },
+	{ CS43198_R_UNSENT, "a message not sent keeps its slots: the DSD message waits for the second slot pair", slots_unsent },
+	{ CS43198_R_UNSENT, "a message not sent keeps its slots: with neither sent the side write waits", slots_none },
+	{ CS43198_R_PLACE, "one placement: the DSD message takes the PCM placement", slots_apart },
+	{ CS43198_R_CLAMP, "no clamp: a placement over 700 us ends past its slot pair", slots_clamp },
+	{ CS43198_R_NEW, "no value check in a volume put: a new value writes nothing", vol_new },
+	{ CS43198_R_DIRTY, "no dirty mark: the retry of a failed volume put writes nothing", vol_retry },
+	{ CS43198_R_CLEAN, "no clear: a same value volume put after a good retry writes again", vol_retry },
 };
 
 int main(void)

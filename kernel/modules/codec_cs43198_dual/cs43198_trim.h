@@ -42,6 +42,20 @@ enum {
 	CS43198_R_BRACKET,
 	CS43198_R_RUNNING,
 	CS43198_R_HPRAIL,
+	CS43198_R_INCR,
+	CS43198_R_BYTES,
+	CS43198_R_PAIR,
+	CS43198_R_ORDER,
+	CS43198_R_TRY,
+	CS43198_R_FIRST,
+	CS43198_R_WAIT,
+	CS43198_R_BASE,
+	CS43198_R_UNSENT,
+	CS43198_R_PLACE,
+	CS43198_R_CLAMP,
+	CS43198_R_NEW,
+	CS43198_R_DIRTY,
+	CS43198_R_CLEAN,
 };
 
 static int cs43198_mut;
@@ -297,6 +311,71 @@ static inline void cs43198_trim_put(int *field, int v, int err)
 {
 	if (CS43198_RULE(PUT) && !err)
 		*field = v;
+}
+
+#define CS43198_XFER_US		833
+#define CS43198_PCM_AT_US	370
+#define CS43198_DSD_AT_US	370
+#define CS43198_AT_MAX_US	700
+
+static const unsigned int cs43198_pair_regs[] = { 0x090001, 0x070000 };
+
+static inline int cs43198_msg(u8 *buf, unsigned int reg, u8 val, int n)
+{
+	int i, len = 4 + (CS43198_RULE(BYTES) ? n : n + 1);
+
+	buf[0] = reg >> 16;
+	buf[1] = reg >> 8;
+	buf[2] = reg;
+	buf[3] = n > 1 && CS43198_RULE(INCR);
+	for (i = 4; i < len; i++)
+		buf[i] = val;
+	return len;
+}
+
+static inline int cs43198_place(int at)
+{
+	if (CS43198_RULE(CLAMP) && at < 0)
+		return 0;
+	return CS43198_RULE(CLAMP) && at > CS43198_AT_MAX_US ? CS43198_AT_MAX_US : at;
+}
+
+static inline int cs43198_side_write(void *p, int (*pair)(void *p, unsigned int reg, s64 at, int *sent),
+				     s64 (*now)(void *p), int pcm_at, int dsd_at, s64 *end)
+{
+	int at[2], i, j, err, sent, k = 0, ret = 0;
+	s64 base = 0;
+
+	at[0] = cs43198_place(pcm_at);
+	at[1] = cs43198_place(CS43198_RULE(PLACE) ? dsd_at : pcm_at);
+	for (i = 0; i < 2; i++) {
+		j = CS43198_RULE(ORDER) ? i : 1 - i;
+		if ((!CS43198_RULE(PAIR) && j) || (!CS43198_RULE(TRY) && ret))
+			continue;
+		if (!CS43198_RULE(BASE))
+			base = now(p);
+		sent = 0;
+		err = pair(p, cs43198_pair_regs[j], CS43198_RULE(WAIT) ? base + (s64)k * 2 * CS43198_XFER_US + at[j] : 0,
+			   &sent);
+		ret = CS43198_RULE(FIRST) ? (ret ? ret : err) : (err ? err : ret);
+		k += sent || !CS43198_RULE(UNSENT);
+	}
+	if (!CS43198_RULE(BASE))
+		base = now(p);
+	*end = CS43198_RULE(WAIT) ? base + (s64)k * 2 * CS43198_XFER_US : 0;
+	return ret;
+}
+
+static inline void cs43198_vol_put(u8 *shadow, int *dirty, long v, int (*side)(void *p, u8 v), void *p)
+{
+	int err;
+
+	if ((!CS43198_RULE(NEW) || v == *shadow) && !*dirty)
+		return;
+	*shadow = v;
+	err = side(p, v);
+	if (err ? CS43198_RULE(DIRTY) : CS43198_RULE(CLEAN))
+		*dirty = !!err;
 }
 
 static inline int cs43198_bracket(int shutdown, int rail, int loaded, int clocked)

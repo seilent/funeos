@@ -32,6 +32,7 @@
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/gpio.h>
+#include <linux/hrtimer.h>
 #include <linux/i2c.h>
 #include <linux/kernel.h>
 #include <linux/ktime.h>
@@ -39,6 +40,7 @@
 #include <linux/moduleparam.h>
 #include <linux/mutex.h>
 #include <linux/of_gpio.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <sound/pcm_params.h>
@@ -71,6 +73,7 @@ extern struct i2c_client *i2c_register_device(struct i2c_board_info *info, int b
 #define CS43198_PDN_IFACE	0xe0
 #define CS43198_PDN_DONE	0x01
 #define CS43198_PDN_MS		72
+#define CS43198_SLACK_US	50
 
 #define CS43198_REG_END		0xffffff
 
@@ -95,6 +98,14 @@ struct cs43198_priv {
 	int loaded;
 	int clocked;
 	struct cs43198_rec rec;
+};
+
+struct cs43198_slot {
+	ktime_t t0;
+	ktime_t at;
+	u16 addr;
+	u8 vol;
+	int sent;
 };
 
 static int cs43198_i2c_bus_num = -1;
@@ -134,9 +145,6 @@ static struct i2c_client *this_i2c;
 static struct cs43198_priv *g_cs43198;
 
 static const u16 cs43198_addrs[] = { CS43198_ADDR_RIGHT, CS43198_ADDR_LEFT };
-static const unsigned int cs43198_vol_regs[] = {
-	CS43198_PCM_VOL_A, CS43198_PCM_VOL_B, CS43198_DSD_VOL_A, CS43198_DSD_VOL_B,
-};
 
 static int lr_flag;
 static int nos_enable;
@@ -177,6 +185,8 @@ static int trim_age = CS43198_TRIM_AGE;
 static int codec_trace;
 static int trim_verify;
 static int fail_next;
+static int pcm_at_us = CS43198_PCM_AT_US;
+static int dsd_at_us = CS43198_DSD_AT_US;
 static int prep_on, prep_n, prep_k;
 static u32 prep_wall, prep_max, prep_span;
 static u32 prep_at[4][2];
@@ -207,8 +217,12 @@ module_param_cb(trim_age, &cs43198_dev_ops, &trim_age, 0644);
 module_param_cb(codec_trace, &cs43198_dev_ops, &codec_trace, 0644);
 module_param_cb(trim_verify, &cs43198_dev_ops, &trim_verify, 0644);
 module_param_cb(fail_next, &cs43198_dev_ops, &fail_next, 0644);
+module_param_cb(pcm_at_us, &cs43198_dev_ops, &pcm_at_us, 0644);
+module_param_cb(dsd_at_us, &cs43198_dev_ops, &dsd_at_us, 0644);
 #define cs43198_trim_floor()	READ_ONCE(trim_floor)
 #define cs43198_trim_age()	READ_ONCE(trim_age)
+#define cs43198_pcm_at()	READ_ONCE(pcm_at_us)
+#define cs43198_dsd_at()	READ_ONCE(dsd_at_us)
 
 static int cs43198_xfer(struct i2c_adapter *a, struct i2c_msg *m, int n)
 {
@@ -287,6 +301,8 @@ static void cs43198_trace_prepare(int why)
 #define cs43198_dev_unlock()		do { } while (0)
 #define cs43198_trim_floor()		0
 #define cs43198_trim_age()		CS43198_TRIM_AGE
+#define cs43198_pcm_at()		CS43198_PCM_AT_US
+#define cs43198_dsd_at()		CS43198_DSD_AT_US
 #define cs43198_xfer			i2c_transfer
 #define cs43198_fail()			0
 #define cs43198_trace_begin()		do { } while (0)
@@ -376,15 +392,33 @@ static void cs43198_give(struct cs43198_priv *c, const char *put)
 	cs43198_trim_leave(&c->rec);
 }
 
-static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val)
+static void cs43198_wait_until(ktime_t at)
+{
+	ktime_t soft = ktime_sub_us(at, CS43198_SLACK_US);
+
+	while (ktime_before(ktime_get(), at)) {
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		schedule_hrtimeout_range(&soft, CS43198_SLACK_US * NSEC_PER_USEC, HRTIMER_MODE_ABS);
+	}
+}
+
+static int cs43198_send(struct i2c_adapter *a, struct i2c_msg *m, struct cs43198_slot *s)
+{
+	if (s) {
+		s->sent = 1;
+		cs43198_wait_until(s->at);
+	}
+	return cs43198_xfer(a, m, 1);
+}
+
+static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val, int n, struct cs43198_slot *s)
 {
 	struct i2c_client *client = this_i2c;
 	struct cs43198_priv *c = g_cs43198;
-	u8 buf[5];
+	u8 buf[6];
 	struct i2c_msg msg = {
 		.addr = addr,
 		.flags = 0,
-		.len = sizeof(buf),
 		.buf = buf,
 	};
 	int ret;
@@ -396,12 +430,8 @@ static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val)
 		return -ENODEV;
 	}
 
-	buf[0] = reg >> 16;
-	buf[1] = reg >> 8;
-	buf[2] = reg;
-	buf[3] = 0;
-	buf[4] = val;
-	ret = cs43198_fail() ? -EIO : cs43198_xfer(client->adapter, &msg, 1);
+	msg.len = cs43198_msg(buf, reg, val, n);
+	ret = cs43198_fail() ? -EIO : cs43198_send(client->adapter, &msg, s);
 	ret = ret == 1 ? 0 : ret < 0 ? ret : -EIO;
 	drops += cs43198_trim_write(&c->rec, ret);
 	if (ret)
@@ -435,8 +465,8 @@ static int __cs43198_read_reg(u16 addr, unsigned int reg, u8 *val)
 
 static int __cs43198_write_both(unsigned int reg, u8 val)
 {
-	int ret = cs43198_i2c_write_reg(CS43198_ADDR_LEFT, reg, val);
-	int right = cs43198_i2c_write_reg(CS43198_ADDR_RIGHT, reg, val);
+	int ret = cs43198_i2c_write_reg(CS43198_ADDR_LEFT, reg, val, 1, NULL);
+	int right = cs43198_i2c_write_reg(CS43198_ADDR_RIGHT, reg, val, 1, NULL);
 
 	return ret ? ret : right;
 }
@@ -492,17 +522,41 @@ static void __cs43198_latch_fs(void)
 			r->val = cs43198_fs_byte(fs_latched);
 }
 
+static int cs43198_slot_pair(void *p, unsigned int reg, s64 at, int *sent)
+{
+	struct cs43198_slot *s = p;
+	int ret;
+
+	s->at = ktime_add_us(s->t0, at);
+	s->sent = 0;
+	ret = cs43198_i2c_write_reg(s->addr, reg, s->vol, 2, s);
+	*sent = s->sent;
+	return ret;
+}
+
+static s64 cs43198_slot_now(void *p)
+{
+	const struct cs43198_slot *s = p;
+
+	return ktime_us_delta(ktime_get(), s->t0);
+}
+
 static int __cs43198_write_vol(u16 addr, u8 vol)
 {
-	int i, ret = 0, err;
+	struct cs43198_slot s = { .t0 = ktime_get(), .addr = addr, .vol = vol };
+	s64 end;
+	int ret;
 
-	cs43198_trace_side(ktime_get());
-	for (i = 0; i < ARRAY_SIZE(cs43198_vol_regs); i++) {
-		err = cs43198_i2c_write_reg(addr, cs43198_vol_regs[i], vol);
-		ret = ret ?: err;
-	}
+	cs43198_trace_side(s.t0);
+	ret = cs43198_side_write(&s, cs43198_slot_pair, cs43198_slot_now, cs43198_pcm_at(), cs43198_dsd_at(), &end);
+	cs43198_wait_until(ktime_add_us(s.t0, end));
 	cs43198_trace_span();
 	return ret;
+}
+
+static int cs43198_vol_write(void *p, u8 v)
+{
+	return __cs43198_write_vol(*(const u16 *)p, v);
 }
 
 static int __cs43198_dre_enable(int en)
@@ -587,7 +641,7 @@ static int __cs43198_hp_off(const u8 *pwr, int set, int *failed, s64 *us)
 	set &= ~*failed;
 	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
 		if (set & 1 << i &&
-		    cs43198_i2c_write_reg(cs43198_addrs[i], CS43198_POWER, pwr[i] | CS43198_PDN_HP))
+		    cs43198_i2c_write_reg(cs43198_addrs[i], CS43198_POWER, pwr[i] | CS43198_PDN_HP, 1, NULL))
 			*failed |= 1 << i;
 	set &= ~*failed;
 	t0 = ktime_get();
@@ -636,7 +690,7 @@ void cs43198_hp_down(void)
 	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
 		if (done & 1 << i &&
 		    cs43198_i2c_write_reg(cs43198_addrs[i], CS43198_POWER,
-					  pwr[i] | CS43198_PDN_HP | CS43198_PDN_IFACE))
+					  pwr[i] | CS43198_PDN_HP | CS43198_PDN_IFACE, 1, NULL))
 			failed |= 1 << i;
 	if (antipop_trace && (set || failed))
 		printk(KERN_INFO "[CS43198_DUAL] down by %pS: %#x %lld us, %#x %lld us, failed %#x\n",
@@ -708,13 +762,11 @@ static int cs43198_dummy_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_
 static int cs43198_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	long v = ucontrol->value.integer.value[0];
+	u16 addr = CS43198_ADDR_LEFT;
 
 	mutex_lock(&g_cs43198->reg_mutex);
 	cs43198_take(g_cs43198);
-	if (v != user_volume_left || vol_dirty_left) {
-		user_volume_left = v;
-		vol_dirty_left = !!__cs43198_write_vol(CS43198_ADDR_LEFT, v);
-	}
+	cs43198_vol_put(&user_volume_left, &vol_dirty_left, v, cs43198_vol_write, &addr);
 	cs43198_give(g_cs43198, "left");
 	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
@@ -723,13 +775,11 @@ static int cs43198_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_el
 static int cs43198_vol_right_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	long v = ucontrol->value.integer.value[0];
+	u16 addr = CS43198_ADDR_RIGHT;
 
 	mutex_lock(&g_cs43198->reg_mutex);
 	cs43198_take(g_cs43198);
-	if (v != user_volume_right || vol_dirty_right) {
-		user_volume_right = v;
-		vol_dirty_right = !!__cs43198_write_vol(CS43198_ADDR_RIGHT, v);
-	}
+	cs43198_vol_put(&user_volume_right, &vol_dirty_right, v, cs43198_vol_write, &addr);
 	cs43198_give(g_cs43198, "right");
 	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
@@ -919,6 +969,9 @@ static int __cs43198_trim_step(int id, unsigned int rate)
 #ifdef CS43198_DEV
 #define CS43198_VREGS	51
 
+static const unsigned int cs43198_vol_regs[] = {
+	CS43198_PCM_VOL_A, CS43198_PCM_VOL_B, CS43198_DSD_VOL_A, CS43198_DSD_VOL_B,
+};
 static unsigned int cs43198_vreg[CS43198_VREGS];
 static int cs43198_vwant[ARRAY_SIZE(cs43198_addrs)][CS43198_VREGS];
 static int cs43198_vpre[ARRAY_SIZE(cs43198_addrs)][CS43198_VREGS];

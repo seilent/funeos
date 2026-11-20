@@ -5168,6 +5168,20 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             }
             open(at, how == "folders" ? K::Folders : how == "about" ? K::About : K::DateTime);
             at += 20;
+            if (how == "about" && f.size() > 4 && f[4] == "drag") {
+                acts.push_back({at + 600, [&app](int t) {
+                                    const Menu& m = app.menu();
+                                    if (m.pinned() > 0)
+                                        return;
+                                    Rect r = m.row_rect(m.first());
+                                    fx x = canvas_w() / 2, y = fx_div(fx_int((r.y0 + r.y1) / 2), ppu());
+                                    fx d = m.first() * m.row_pitch();
+                                    app.event({Ev::TouchDown, t, x, y}, t);
+                                    app.event({Ev::TouchMove, t + 16, x, y + d}, t + 16);
+                                    app.event({Ev::TouchUp, t + 32, x, y + d}, t + 32);
+                                }});
+                at += 600;
+            }
             if (how == "clock") {
                 key(at + 600, Ev::KnobCw);
                 key(at + 720, Ev::KnobSelect);

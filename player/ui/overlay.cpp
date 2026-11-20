@@ -162,8 +162,10 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     first_ = 0;
     shown_ = (int)items.size();
     fade_ = ThumbFade{};
+    bar_ = thumb_ = Thumb{};
+    drawn_first_ = -1;
     held_ = false;
-    free_ = false;
+    free_ = flow_ = false;
     press_ = -1;
     unglow_ = false;
     glow_.clear();
@@ -251,19 +253,11 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     for (int i = 0; i < pin_ && i < n; i++)
         pin_h += h[(size_t)i];
     max_first_ = 0;
+    flow_ = false;
     if (form_ == Sheet && n > 0) {
         int room_h = bottom_px_ - top_px_ - 2 * edge - title_h;
-        if (read_only_) {
-            int used = 0, last = n;
-            while (last > 0 && used + h[(size_t)last - 1] <= room_h)
-                used += h[(size_t)--last];
-            max_first_ = std::min(last, n - 1);
-            first_ = std::clamp(first_, 0, max_first_);
-            used = 0;
-            vis = 0;
-            while (first_ + vis < n && (vis == 0 || used + h[(size_t)(first_ + vis)] <= room_h))
-                used += h[(size_t)(first_ + vis++)];
-        } else {
+        bool flow = read_only_;
+        if (!read_only_) {
             vis = std::clamp(pin_ + (room_h - pin_h) / pitch, std::min(n, pin_ + 1), n);
             if (capped_) {
                 int fit = vis, least = std::min(n, pin_ + 1);
@@ -280,6 +274,30 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
                     vis = std::clamp((max_panel_ - 2 * edge) / pitch, 1, rows);
                 }
             }
+            if (pin_ > 0 && 2 * edge + title_h + pin_h + (vis - pin_) * pitch > bottom_px_ - top_px_) {
+                pin_ = 0;
+                pin_h = 0;
+                flow = flow_ = true;
+            }
+        }
+        if (flow) {
+            int used = 0, last = n;
+            while (last > 0 && used + h[(size_t)last - 1] <= room_h)
+                used += h[(size_t)--last];
+            max_first_ = std::min(last, n - 1);
+            if (!read_only_ && !free_) {
+                int fr = std::clamp(list_.focus_row(), lead_, n - 1), from = fr + 1;
+                used = 0;
+                while (from > 0 && used + h[(size_t)from - 1] <= room_h)
+                    used += h[(size_t)--from];
+                first_ = std::clamp(first_, std::min(from, fr), fr);
+            }
+            first_ = std::clamp(first_, 0, max_first_);
+            used = 0;
+            vis = 0;
+            while (first_ + vis < n && (vis == 0 || used + h[(size_t)(first_ + vis)] <= room_h))
+                used += h[(size_t)(first_ + vis++)];
+        } else {
             int room = vis - pin_, fr = std::clamp(list_.focus_row(), pin_, n - 1);
             max_first_ = n - room;
             first_ = free_ ? std::clamp(first_, pin_, std::max(pin_, n - room))
@@ -308,7 +326,6 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         bounds = {0, title_base - f.ascent(ts.px), kPortraitW, top + rows_h};
     }
     items_top_ = fx_div(fx_int(top), ppu());
-    pin_extra_ = fx_div(fx_int(pin_h - pin_ * pitch), ppu());
     title_rect_ = {};
     title_shown_ = !title_.empty() && title_h > 0;
     if (title_shown_) {
@@ -324,9 +341,11 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     }
     int rt = top;
     rows_.clear();
+    ends_.clear();
     for (int row = 0; row < vis; row++) {
         int i = row < pin_ ? row : first_ + row - pin_, rh = h[(size_t)i];
         rows_.push_back({i, Rect{0, rt, kPortraitW, rt + rh}});
+        ends_.push_back((row + 1) * sz().settingsPitch + fx_div(fx_int(rt + rh - top - (row + 1) * pitch), ppu()));
         bool line = read_only_ || i < lead_, note = value_ && i < lead_;
         bool mixed = i == mixed_row_ || ((size_t)i < mixed_.size() && mixed_[(size_t)i]);
         const TextStyle& s = note ? vs : mixed ? ms : is;
@@ -422,7 +441,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         }
         bar_ = thumb_of(top + pin_h, bottom_px_, total - most, total, above);
     }
-    fade_.track(bar_.on(), first_ != drawn_first_ || held_, now);
+    fade_.track(bar_.on(), (drawn_first_ >= 0 && first_ != drawn_first_) || held_, now);
     if (!held_)
         fade_.release(now);
     drawn_first_ = first_;
@@ -443,7 +462,7 @@ bool Menu::scroll_to(int first, int64_t now)
     if (first == first_)
         return false;
     first_ = first;
-    if (!swatches_.empty()) {
+    if (!swatches_.empty() || flow_ || first_ + shown_ - pin_ <= lead_) {
         free_ = true;
         return true;
     }
@@ -453,10 +472,20 @@ bool Menu::scroll_to(int first, int64_t now)
     return true;
 }
 
+bool Menu::reveal_focus()
+{
+    if (!free_ || !swatches_.empty() || !row_rect(list_.focus_row()).empty())
+        return false;
+    free_ = false;
+    return true;
+}
+
 bool Menu::step(int delta, int64_t now, bool hold)
 {
     if (read_only_)
         return scroll_to(first_ + delta, now);
+    if (reveal_focus())
+        return true;
     int n = model_.count(), to = list_.focus_row() + delta;
     if (to >= lead_ && to < n) {
         bool moved = list_.move(delta, now);
@@ -505,11 +534,11 @@ int Menu::row_at(fx y) const
         y = fx_div(fx_mul(y, ppu()), tok::u);
     if (y < items_top_)
         return -1;
-    fx rel = y - items_top_, pinned = pin_ * sz().settingsPitch + pin_extra_;
-    if (rel < pinned)
-        return pin_ - 1;
-    int i = pin_ + (int)((rel - pinned) / sz().settingsPitch);
-    return i < shown_ ? first_ + i - pin_ : -1;
+    fx rel = y - items_top_;
+    for (size_t k = 0; k < ends_.size(); k++)
+        if (rel < ends_[k])
+            return rows_[k].first;
+    return -1;
 }
 
 int Menu::hit(fx y) const

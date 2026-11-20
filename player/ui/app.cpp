@@ -13650,7 +13650,11 @@ void App::row_tick(int64_t now)
     if (m >= 0)
         k = items[(size_t)m];
     row_items_ = std::move(items);
+    int first = menu_.first();
+    bool free = menu_.free_view();
     row_menu(k, now);
+    if (free)
+        menu_.free_at(first);
     over_dirty_ = true;
 }
 
@@ -17093,7 +17097,10 @@ void App::overlay_event(const Event& e, int64_t now)
     }
     case Ev::KnobSelect:
         if (!jump) {
-            accept_menu(now);
+            if (menu_.reveal_focus())
+                over_dirty_ = true;
+            else
+                accept_menu(now);
         } else if (jump_.focus() == JumpGrid::kSearch) {
             open_search(now);
         } else {

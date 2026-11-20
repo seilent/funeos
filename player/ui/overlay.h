@@ -61,6 +61,7 @@ public:
     void swatches(std::vector<uint32_t> colors) { swatches_ = std::move(colors); }
     const std::vector<uint32_t>& swatches() const { return swatches_; }
     bool step(int delta, int64_t now, bool hold = false);
+    bool reveal_focus();
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
@@ -78,6 +79,12 @@ public:
     Rect bounds() const { return bounds_; }
     int panel_h() const { return panel_h_; }
     int first() const { return first_; }
+    bool free_view() const { return free_; }
+    void free_at(int first)
+    {
+        first_ = first;
+        free_ = true;
+    }
     bool at_top() const { return first_ <= pin_; }
     void set_kept(bool kept, bool capped, int max_panel)
     {
@@ -154,14 +161,14 @@ private:
     ListView list_;
     int top_px_ = 0, bottom_px_ = kPortraitH;
     int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0, max_first_ = 0;
-    fx items_top_ = 0, pin_extra_ = 0;
+    fx items_top_ = 0;
     Rect title_rect_, bounds_;
     int64_t drawn_at_ = -1;
     Thumb bar_, thumb_;
     ThumbFade fade_;
     int drawn_first_ = 0;
     bool held_ = false;
-    bool free_ = false;
+    bool free_ = false, flow_ = false;
     bool kept_ = false, capped_ = false, title_shown_ = false, title_clip_ = false;
     int max_panel_ = 0;
     int press_ = -1;
@@ -169,6 +176,7 @@ private:
     PressGlow glow_;
     uint32_t serial_ = 0;
     std::vector<std::pair<int, Rect>> rows_;
+    std::vector<fx> ends_;
 };
 
 struct JumpLay {

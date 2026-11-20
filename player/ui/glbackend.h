@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
@@ -73,6 +74,7 @@ enum GpuClass : int {
     kClsNpGlow,
     kClsNpMix,
     kClsNpSnap,
+    kClsTileGlow,
     kGpuClasses
 };
 
@@ -145,6 +147,9 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsScreen, 2, false, GpuKind::Painted, kTailProbe};
     case kGpuGroupKey:
         return {kClsGroup, 2, false, GpuKind::Group, kTailGroupProbe};
+    case gl::TileGlow0:
+    case gl::TileGlow1:
+        return {kClsTileGlow, 2};
     case gl::Glow0:
     case gl::Glow1:
         return {kClsGlow, 2};
@@ -250,10 +255,20 @@ constexpr int gpu_class_need(int cls)
     return n;
 }
 
+constexpr std::array<int, kGpuClasses> gpu_class_counts()
+{
+    std::array<int, kGpuClasses> n{};
+    for (int c = 0, i = 0; c < kGpuClasses; c++)
+        n[(size_t)c] = c == kClsTileGlow ? board::kGpuCountsTileGlow : board::kGpuCounts[i++];
+    return n;
+}
+
+inline constexpr std::array<int, kGpuClasses> kGpuClassCounts = gpu_class_counts();
+
 constexpr bool gpu_counts_hold()
 {
     for (int c = 0; c < kGpuClasses; c++)
-        if (board::kGpuCounts[c] < gpu_class_need(c))
+        if (kGpuClassCounts[(size_t)c] < gpu_class_need(c))
             return false;
     return true;
 }
@@ -261,14 +276,15 @@ constexpr bool gpu_counts_hold()
 constexpr int gpu_pool_bufs()
 {
     int n = 0;
-    for (int c : board::kGpuCounts)
+    for (int c : kGpuClassCounts)
         n += c;
     return n;
 }
 
 constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] == kGpuClasses, "a count per pool class");
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 == kGpuClasses,
+              "a count per pool class, the tile glow's in kGpuCountsTileGlow");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
                   gpu_painted_key(kTailProbe) == kGpuTwinKey && gpu_painted_key(kNpRest) == gl::NpRest &&

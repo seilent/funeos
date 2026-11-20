@@ -185,6 +185,8 @@ public:
     bool key_focus() const { return key_focus_; }
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
+    static fx playing_art();
+    GlowRec glow_rec(int item, int64_t now, std::vector<Rect>& holes) const;
     void presses_drawn(int64_t now)
     {
         press_.draw(press_.on.item, now);
@@ -244,6 +246,8 @@ private:
     bool focus_span(pos64& top, pos64& bottom) const;
     bool tile_moving(int64_t now) const;
     void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level);
+    bool art_tile(int i) const;
+    GlowRec glow_of(int i, fx level) const;
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
     void free_art(const char* why);

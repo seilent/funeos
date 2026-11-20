@@ -1580,9 +1580,15 @@ bool App::pan_layers(bool front, int64_t now)
     }
     if (!qp_back())
         return false;
+#ifdef FD_BOARD_A105
+    if (front && qp_rebuild_due())
+        rebuild_quickplay();
+#endif
     if (!peek_run_.rows)
         peek_run_.stage = 0;
+    bool level = qp_run_.kept && qp_run_.stage == 2;
     qp_run_.stage = 0;
+    qp_run_.kept = false;
     pan_begun_ = now;
 #ifdef FD_BOARD_A105
     pan_step_ = false;
@@ -1607,17 +1613,37 @@ bool App::pan_layers(bool front, int64_t now)
     const char* miss = qp_miss(front);
     if (!miss && qp_art_moved(now))
         miss = "art";
+    if (!miss && board::kMipPan && (level || !qp1_.built))
+        miss = "level";
     qp_kept_ = !miss;
+#ifdef FD_BOARD_A105
+    qp_land_ = {};
+#endif
     if (miss) {
         if constexpr (board::kMipPan)
             log_info("funeos: pan qp layer fresh, %s\n", miss);
         qpb_.ok = false;
         qp_renders_++;
-        prof::Scope pl(prof::Layer0);
-        Canvas c = layer_canvas(qp_layer());
-        c.set_clip(kScreen);
-        c.ground(kScreen, tok::key_layer);
-        qp_.render_at(c, now, front, false, qp_.offset(), !board::kMipPan);
+        bool owed = false;
+        uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+        {
+            prof::Scope pl(prof::Layer0);
+            Owed o(fonts_, owed);
+            Canvas c = layer_canvas(qp_layer());
+            c.set_clip(kScreen);
+            c.ground(kScreen, tok::key_layer);
+            qp_.render_at(c, now, front, false, qp_.offset(), !board::kMipPan);
+        }
+#ifdef FD_BOARD_A105
+        QpView v = qp_.view();
+        if (front && qp_.pan_view().focus < 0 && !owed && fonts_.fallback_misses() == misses &&
+            fonts_.deferrals() == deferred)
+            qp_land_ = {true, false, qp_gen_, v, qp_.stamp(now, v.pos, false), tiles_.rev()};
+#else
+        (void)owed;
+        (void)misses;
+        (void)deferred;
+#endif
     }
     fonts_.begin_frame(kGlyphCap);
     if constexpr (board::kMipPan) {
@@ -1667,6 +1693,10 @@ void App::pan_press_pick(bool front, int64_t now)
 {
     Scope scope(Fit::Std, "home");
     pan_press_ = PanPress{};
+#ifdef FD_BOARD_A105
+    if (!front && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_)
+        return;
+#endif
     const PressSlots& ps = front ? home_items_ : qp_.presses();
     int item = -1;
     for (const PressSlots::Slot* sl : {&ps.on, &ps.back})
@@ -2366,15 +2396,20 @@ void App::qp_level(bool all)
     }
 }
 
+bool App::prebuild_rest(int64_t now) const
+{
+    return board::kMipPan && !landscape() && prebuild_on_ && phase_ == Phase::Home && over_ == Over::None &&
+           !pan_moving_ && !touch_held() && !off_ && !saver_.shown() && !lock_shown_ && prefs().quickplay &&
+           !home_moving(now);
+}
+
 bool App::prebuild_due(int64_t now) const
 {
-    if (!board::kMipPan || landscape() || !prebuild_on_ || phase_ != Phase::Home || over_ != Over::None ||
-        pan_moving_ || pan_drag_ || finger_ || off_ || saver_.shown() || lock_shown_ || !prefs().quickplay ||
-        home_moving(now))
+    if (!prebuild_rest(now))
         return false;
     if (board::kSaverGroundCut && (saver_.visible(now) || exit_live() || (bd_src_ && bd_src_->lay_busy(nullptr))))
         return false;
-    bool qp = (!qp_ready(!qp_front_) || (qpb_.ok && qpb_.rev != tiles_.rev())) && !qp_.scrolling();
+    bool qp = (!qp_ready(!qp_front_) || qp_lv_owed() || (qpb_.ok && qpb_.rev != tiles_.rev())) && !qp_.scrolling();
     if (qp_front_)
         return (!menu_stale_ && !menu_level_ok_) || qp || menu_warm_due();
     return !peek_stale_ && (menu_stale_ || menu_moved_ || qp || menu_warm_due());
@@ -2760,8 +2795,16 @@ void App::prebuild(int64_t now)
     }
     home_glow_ = glow;
     home_back_glow_ = back;
-    if (!menu_run_.stage && !peek_run_.stage && (!qp_ready(!qp_front_) || qp_art_moved(now)) && !qp_.scrolling())
-        qp_slices(now, !qp_front_);
+    if (!menu_run_.stage && !peek_run_.stage && (!qp_ready(!qp_front_) || qp_lv_owed() || qp_art_moved(now)) &&
+        !qp_.scrolling()) {
+#ifdef FD_BOARD_A105
+        uint64_t sent = backend_.stats().upload;
+        qp_slices(now, !qp_front_, gpu_ahead_room());
+        backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
+#else
+        qp_slices(now, !qp_front_, INT64_MAX);
+#endif
+    }
 }
 
 const char* App::qp_miss(bool active) const
@@ -2796,8 +2839,47 @@ bool App::qp_art_moved(int64_t now)
     return false;
 }
 
-void App::qp_slices(int64_t now, bool active)
+uint64_t App::qp_run_key(bool active, const QpView& v, uint64_t art) const
 {
+    uint64_t key = 1469598103934665603ull;
+    for (uint64_t x : {(uint64_t)qp_gen_, (uint64_t)active, (uint64_t)v.pos, (uint64_t)v.limit,
+                       (uint64_t)(int64_t)(active ? v.focus : 0), art})
+        key = (key ^ x) * 1099511628211ull;
+    return key;
+}
+
+#ifdef FD_BOARD_A105
+void App::qp_land_form(int64_t now)
+{
+    QpBuilt f = qp_land_;
+    qp_land_ = {};
+    QpView v = qp_.view();
+    if (!f.ok || qpb_.ok || qp_kept_ || f.gen != qp_gen_ || f.view.pos != v.pos || f.view.limit != v.limit ||
+        qp_.scrolling() || qp_.pan_view().focus >= 0 || qp_.visible_pos() != qp_.offset() || f.rev != tiles_.rev() ||
+        f.art != qp_.stamp(now, v.pos, false))
+        return;
+    qpb_ = f;
+    qpb_recs_ = qp_.recs();
+    qpb_layout_ = qp_.layout_gen();
+    qpb_owed_ = false;
+    if (qp1_.built)
+        return;
+    SpriteRun& r = qp_run_;
+    r.stage = 2;
+    r.sig = qp_run_key(false, v, f.art);
+    r.owed = false;
+    r.kept = true;
+    level_start(qp1_, qp_.panel(), true, r.done);
+}
+#endif
+
+void App::qp_slices(int64_t now, bool active, int64_t room)
+{
+#ifdef FD_BOARD_A105
+    uint64_t sent = backend_.stats().upload;
+#else
+    (void)room;
+#endif
     if constexpr (board::kMipPan) {
         SpriteRun& r = qp_run_;
         if (!qp_back()) {
@@ -2805,15 +2887,13 @@ void App::qp_slices(int64_t now, bool active)
             return;
         }
         QpView v = active ? qp_.pan_view() : qp_.view();
-        uint64_t art = qp_.stamp(now, v.pos, false), key = 1469598103934665603ull;
-        for (uint64_t x : {(uint64_t)qp_gen_, (uint64_t)active, (uint64_t)v.pos, (uint64_t)v.limit,
-                           (uint64_t)(int64_t)(active ? v.focus : 0), art})
-            key = (key ^ x) * 1099511628211ull;
+        uint64_t art = qp_.stamp(now, v.pos, false), key = qp_run_key(active, v, art);
         if (!r.stage || r.sig != key) {
             r.stage = 1;
             r.row = 0;
             r.sig = key;
             r.owed = false;
+            r.kept = false;
         }
         Rect panel = qp_.panel();
         Surface qs = qpl_.surface();
@@ -2850,9 +2930,10 @@ void App::qp_slices(int64_t now, bool active)
             } else if (r.stage == 2) {
                 if (level_bands(qp1_, r.done, qs, qm, &qp0_, false)) {
                     r.stage = 3;
-                    r.row = 0;
+                    r.row = r.kept ? 1 : 0;
 #ifdef FD_BOARD_A105
-                    backend_.pan_stale(0);
+                    if (!r.kept)
+                        backend_.pan_stale(0);
                     backend_.pan_stale(1);
                     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
                         r.row = 2;
@@ -2863,8 +2944,12 @@ void App::qp_slices(int64_t now, bool active)
             } else {
 #ifdef FD_BOARD_A105
                 MipView mv = r.row == 0 ? mip_view(qs, qm, panel, tok::key_layer) : mip_view(qp1_);
+                int64_t row = (int64_t)(mv.r.x1 - mv.r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t),
+                        left = room - (int64_t)(backend_.stats().upload - sent);
+                if (left < row)
+                    break;
                 int was = backend_.pan_rows(r.row);
-                if (gpu_fill(r.row, mv, INT_MAX, kGpuBandRows))
+                if (gpu_fill(r.row, mv, INT_MAX, (int)std::min<int64_t>(kGpuBandRows, left / row)))
                     r.row++;
                 else if (gpu_bad_ || backend_.pan_rows(r.row) == was)
                     r.row = 2;
@@ -2875,6 +2960,7 @@ void App::qp_slices(int64_t now, bool active)
                 qpb_ = {true, active, qp_gen_, v, art, tiles_.rev()};
                 qp_runs_++;
                 r.stage = 0;
+                r.kept = false;
             }
             r.ns[k] = prof::mono_ns() - a;
         }
@@ -3218,6 +3304,10 @@ void App::pan_finish(int64_t now)
             peek_held_ = false;
             peek_off_ = qp_.offset();
         }
+#ifdef FD_BOARD_A105
+        if (front)
+            qp_land_form(now);
+#endif
         pan_moving_ = pan_end_built_ = pan_finishing_ = false;
         pan_until_ = std::min(pan_until_, now);
         motion_end(now);
@@ -3261,6 +3351,11 @@ void App::draw_pan(int64_t now, Presenter& p)
 #endif
     Frame& f = backend_.next();
     pan_ops(f, pt, t);
+#ifdef FD_BOARD_A105
+    qp_.presses_shown(now);
+    gpu_tile_glows(now);
+    pan_glow_ops(f);
+#endif
     struct Prep : HomeHooks {
         int64_t pt;
         fx t;
@@ -3551,6 +3646,11 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpTicks] = {gl::kScreenSlotW, 60};
     s[kClsNpStatus] = {gl::kScreenSlotW, 59};
     s[kClsTile] = {350, 350};
+    {
+        Scope qp(Fit::Kept, "qp");
+        int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
+        s[kClsTileGlow] = {side, side};
+    }
     s[kClsPivRow] = {1104, 124};
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};
@@ -3655,7 +3755,7 @@ int App::gpu_rest_rows(int s) const
 bool App::gpu_rest_ready(int s) const
 {
     if (s < 2)
-        return qp_ready(!qp_front_) && (s == 0 || qp1_.built);
+        return qp_ready(!qp_front_) && (s == 0 || (qp1_.built && !(qp_run_.kept && qp_run_.stage == 2)));
     return menu_master_ && menu_level_ok_ && !menu_stale_ && !menu_moved_ && (s == 2 || menu1_.built);
 }
 
@@ -3818,7 +3918,7 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
         add(backend_.painted_key(np_.rest_layer()));
         add(gl::NpBdRest);
     } else if (ph == Phase::Home) {
-        for (int k = gl::QpL0; k <= gl::Glow1; k++)
+        for (int k = gl::QpL0; k <= gl::TileGlow1; k++)
             add(k);
         if (warmed_on_)
             add(gl::MvB0);
@@ -3848,8 +3948,8 @@ void App::gpu_ahead(Presenter& p)
         nav_land();
         return;
     }
-    uint16_t keys[gl::Glow1 + 6];
-    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::Glow1 + 6, phase_));
+    uint16_t keys[gl::TileGlow1 + 6];
+    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::TileGlow1 + 6, phase_));
     if (over_lag()) {
         over_ahead();
         return;
@@ -4156,6 +4256,8 @@ App::GpuLayer* App::gpu_layer(uint16_t id)
         return &gpu_peek_;
     if (id == kLayerGlow || id == kLayerGlow + 1)
         return &gpu_glow_[id - kLayerGlow];
+    if (id == kLayerTileGlow || id == kLayerTileGlow + 1)
+        return &gpu_tile_glow_[id - kLayerTileGlow];
     return nullptr;
 }
 
@@ -4169,6 +4271,8 @@ int home_role(uint16_t id)
         return gl::Item0 + (id - App::kLayerItem);
     if (id == App::kLayerGlow || id == App::kLayerGlow + 1)
         return gl::Glow0 + (id - App::kLayerGlow);
+    if (id == App::kLayerTileGlow || id == App::kLayerTileGlow + 1)
+        return gl::TileGlow0 + (id - App::kLayerTileGlow);
     return id == App::kLayerHomeRing ? gl::HomeRing : id == App::kLayerPeek ? gl::Peek : 0;
 }
 
@@ -20714,7 +20818,7 @@ void App::handle(Event e, int64_t now)
             peek_run_.stage = 0;
             log_info("funeos: sprite build peek drop, input\n");
         }
-        if (qp_run_.stage) {
+        if (qp_run_.stage && !qp_run_.kept) {
             qp_run_.stage = 0;
             log_info("funeos: qp prebuild drop, input\n");
         }
@@ -25516,7 +25620,7 @@ bool App::animating(bool pan) const
     if (qp_front_)
         return front_dirty_ || qp_.animating(now_) || (land && home_press_.stale(now_)) ||
                (qp_stale() && !pan_drag_ && !qp_.pressed());
-    if (land && (qp_.animating(now_) || (peek_stale_ && prefs().quickplay)))
+    if (land && (qp_.others_moving() || (peek_stale_ && prefs().quickplay)))
         return true;
     if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
@@ -25661,7 +25765,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
 {
     Scope scope(Fit::Std, "home");
     if (landscape()) {
-        if (!qp_front_ && (qp_.step(now) || qp_.animating(now))) {
+        if (!qp_front_ && (qp_.step(now) || qp_.others_moving())) {
             peek_stale_ = true;
             peek_drawn_ = -1;
         }
@@ -25756,6 +25860,10 @@ Rect App::draw_home(int64_t now, Presenter& p)
                   : tiles_.gen() != front_drawn_.tiles      ? "cache"
                                                             : nullptr;
         front_cause_ = why;
+#ifdef FD_BOARD_A105
+        qp_.presses_shown(now);
+        gpu_tile_glows(now);
+#endif
         front_ops(f, part ? qp_.press_damage() : Rect{});
         tail_ops(f, now);
         struct Front : HomeHooks {
@@ -25825,6 +25933,9 @@ Rect App::draw_home(int64_t now, Presenter& p)
             d.tiles = tiles_.gen();
             d.sig = front_sig_rest(now);
         }
+        d.seen = d.ok || (clean && sh == fd::Shown::Gpu);
+        if (d.seen && !d.ok)
+            d.sig = front_sig_rest(now);
         return d.drawn;
     }
     bool fl = home_scroll_.flinging();
@@ -25881,11 +25992,13 @@ Rect App::draw_home(int64_t now, Presenter& p)
 namespace {
 
 constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpCut = 3, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpCutFill = 7,
-                   kOpHome = 8, kOpToast = 10, kOpItem = 16;
+                   kOpHome = 8, kOpToast = 10, kOpTileGlow = 13, kOpItem = 16;
 constexpr int kHomeRects = 40;
 
 static_assert(kOpToast + 2 < kOpItem && op_ids(OpFamily::Home).has(kOpToast + 2),
               "the Home toast fill, text and glow ops sit in the Home op block below the items");
+static_assert(kOpToast + 2 < kOpTileGlow && kOpTileGlow + 1 < kOpItem && op_ids(OpFamily::Home).has(kOpTileGlow + 1),
+              "the Quickplay tile glow ops sit in the Home op block between the toast and the items");
 
 const Op* op_of(const Frame& f, uint16_t id)
 {
@@ -26012,8 +26125,8 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
     if (o.id == kOpPeek)
         return quad(kLayerPeek, a.gpu_peek_, Xform::at(0, 0), o.a, o.clip);
     if (o.id == kOpQp && o.layer == 0) {
-        if (!a.gpu_p_ || a.qp_.animating(a.now_) || a.qp_.pressed() ||
-            !(a.qp_ready(true) || (a.qp_ready(false) && !a.qp_.key_focus())) || !a.gpu_rest_held(0))
+        bool rest = a.qp_ready(false) && a.qp_.pan_view().focus < 0 && a.qp_.visible_pos() == a.qp_.offset();
+        if (!a.gpu_p_ || a.qp_.others_moving() || !(a.qp_ready(true) || rest) || !a.gpu_rest_held(0))
             return false;
         Rect panel = a.qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
         int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
@@ -26032,6 +26145,14 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
             q->blend = k ? Blend::Over : Blend::Ground;
             q->clip = c;
             q->version = a.backend_.pan_version(0);
+        }
+        for (int g = 0; g < 2; g++) {
+            const GpuLayer& gw = a.gpu_tile_glow_[g];
+            if (!gw.painted || gw.zoom <= 0)
+                continue;
+            if (!quad((uint16_t)(kLayerTileGlow + g), gw, Xform::of(qp_projection(kOne)),
+                      alpha256(fx_mul(tok::tileGlowAlpha, gw.zoom)), o.clip))
+                return false;
         }
         return true;
     }
@@ -26560,7 +26681,7 @@ bool App::hud_atlas_put(int atlas, int64_t& budget)
 
 void App::hud_atlas_say() const
 {
-    std::vector<GpuSlotSize> cls = gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_);
+    std::vector<GpuSlotSize> cls = gpu_classes(up_probe_on_, kGpuClassCounts.data(), fold_on_);
     auto kib = [&](int c) {
         const GpuSlotSize& s = cls[(size_t)c];
         return ((uint64_t)((s.w + 15) & ~15) * gpu_alloc_h(s) * 4 + 4095) / 4096 * 4 * (uint64_t)s.bufs;
@@ -26585,6 +26706,8 @@ App::GpuLayer* App::gpu_twin_key(int key)
         return &gpu_items_[key - gl::Item0];
     if (key == gl::Glow0 || key == gl::Glow1)
         return &gpu_glow_[key - gl::Glow0];
+    if (key == gl::TileGlow0 || key == gl::TileGlow1)
+        return &gpu_tile_glow_[key - gl::TileGlow0];
     if (key == gl::HomeRing)
         return &gpu_ring_;
     if (key == gl::Peek)
@@ -26881,6 +27004,94 @@ void App::gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int
         retry_ = retry_ || l.owed;
     }
     l.zoom = l.at.empty() ? 0 : lv;
+}
+
+int64_t App::gpu_ahead_room() const
+{
+    return !qp_front_ && animating() ? 0 : gpu_rest_tick_ - backend_.ahead_used();
+}
+
+void App::pan_glow_ops(Frame& f)
+{
+    const Op* q = op_of(f, kOpQp);
+    if (!q)
+        return;
+    Xform xf = q->xf;
+    int a = q->a;
+    Rect clip = q->clip;
+    for (int g = 0; g < 2; g++) {
+        const GpuLayer& l = gpu_tile_glow_[g];
+        if (!l.painted || l.zoom <= 0)
+            continue;
+        Op* o = f.add(OpKind::Quad, (uint16_t)(kOpTileGlow + g));
+        if (!o)
+            return;
+        o->layer = (uint16_t)(kLayerTileGlow + g);
+        o->src = l.at;
+        o->xf = xf;
+        o->a = alpha256(fx_mul(tok::tileGlowAlpha, l.zoom)) * a >> 8;
+        o->clip = clip;
+        o->version = l.ver;
+    }
+}
+
+void App::gpu_tile_glows(int64_t now)
+{
+    Scope scope(Fit::Kept, "qp");
+    const PressSlots& ps = qp_.presses();
+    int items[2] = {ps.on.item, ps.back.item}, used = -1;
+    for (GpuLayer& l : gpu_tile_glow_)
+        if (l.key != items[0] && l.key != items[1])
+            l.zoom = 0;
+    for (int item : items) {
+        tile_holes_.clear();
+        GlowRec g = item >= 0 ? qp_.glow_rec(item, now, tile_holes_) : GlowRec{};
+        int gi = -1;
+        for (int k = 0; k < 2; k++)
+            if (gpu_tile_glow_[k].painted && gpu_tile_glow_[k].key == item)
+                gi = k;
+        if (g.level <= 0 || g.r.empty()) {
+            if (gi >= 0)
+                gpu_tile_glow_[gi].zoom = 0;
+            continue;
+        }
+        if (gi < 0)
+            gi = used >= 0 ? 1 - used : gpu_tile_glow_[0].painted && gpu_tile_glow_[0].key == items[1] ? 1 : 0;
+        used = gi;
+        GpuLayer& l = gpu_tile_glow_[gi];
+        int reach = tile_glow_reach();
+        Rect box = g.r.grow(reach);
+        int sig[6] = {g.r.x0, g.r.y0, g.r.x1, g.r.y1, g.src, g.hole};
+        uint64_t key = hash64(std::string_view((const char*)sig, sizeof sig));
+        for (const Rect& o : tile_holes_)
+            if (!o.intersect(box).empty()) {
+                int q[4] = {o.x0, o.y0, o.x1, o.y1};
+                key = hash64(std::string_view((const char*)q, sizeof q), key);
+            }
+        if (!l.painted || l.owed || l.key != item || tile_glow_sig_[gi] != key) {
+            int w = box.x1 - box.x0, h = box.y1 - box.y0;
+            if (l.px.buf.w != w || l.px.buf.h != h)
+                l.px = Layer(w, h);
+            Canvas c(l.px);
+            c.ground(l.px.surface().rect(), tok::key_layer);
+            tile_at_.clear();
+            for (const Rect& o : tile_holes_)
+                tile_at_.push_back({o.x0 - box.x0, o.y0 - box.y0, o.x1 - box.x0, o.y1 - box.y0});
+            paint_press_glow(c, {{reach, reach, reach + g.r.x1 - g.r.x0, reach + g.r.y1 - g.r.y0}, g.src, g.hole, kOne},
+                             tile_at_, 256);
+            l.sprite = nullptr;
+            l.v = mip_view(l.px.surface(), l.px.mask.data(), l.px.surface().rect(), tok::key_layer);
+            l.t = gl_pan_geom(l.v);
+            l.t.x0 += box.x0;
+            l.t.y0 += box.y0;
+            l.at = {l.v.r.x0 + box.x0, l.v.r.y0 + box.y0, l.v.r.x1 + box.x0, l.v.r.y1 + box.y0};
+            backend_.fit(l, gl::TileGlow0 + gi);
+            l.key = item;
+            tile_glow_sig_[gi] = key;
+            l.owed = false;
+        }
+        l.zoom = l.at.empty() ? 0 : g.level;
+    }
 }
 
 bool App::gpu_land_skip(Presenter& p)
@@ -27279,7 +27490,7 @@ const char* App::front_snap_term(int64_t now)
 
 void App::front_stamp(int64_t now, int64_t at)
 {
-    if (!stack_.empty() || !qp_front_ || !front_drawn_.ok || qp_.others_moving())
+    if (!stack_.empty() || !qp_front_ || !front_drawn_.seen || qp_.others_moving())
         return;
     uint64_t s = front_sig_rest(now);
     if (s && s == front_drawn_.sig && (at == now || front_sig_rest(at) == s))
@@ -37177,6 +37388,16 @@ void App::frame_at(int64_t now, Presenter& p)
     toast_.set_place(toast_place(now), now);
     if (qp_rebuild_due())
         rebuild_quickplay();
+#ifdef FD_BOARD_A105
+    if (qp_front_ && prebuild_rest(now) && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !menu_run_.stage &&
+        !peek_run_.stage && !qp_.scrolling() && (qp_lv_owed() || (!qp_ready(true) && !qp_ready(false)))) {
+        int cap = fonts_.budget();
+        uint64_t sent = backend_.stats().upload;
+        qp_slices(now, false, backend_.tick_budget() - backend_.ahead_used());
+        backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+        fonts_.begin_frame(cap);
+    }
+#endif
     bool wanted = storage_wanted();
     bool first = !framed_;
     framed_ = true;

@@ -308,6 +308,7 @@ struct GlowRec {
 GlowRec tile_glow(const Image* img, bool box, Rect t, fx level);
 int tile_glow_reach();
 bool tile_glow_build(int w, int h, int src, int hole, Coverage& out);
+void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes, int a);
 void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes = {});
 void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::vector<Rect>& holes);
 int ring_halo(int d);

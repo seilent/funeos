@@ -17,7 +17,7 @@ namespace absent {
 struct None {
 };
 constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{}, kGlId{}, kGpuCounts{},
-    kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{}, kSetupDisk{};
+    kGpuCountsTileGlow{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{}, kSetupDisk{};
 }
 using namespace absent;
 }
@@ -348,7 +348,8 @@ int values()
     FD_TRAIT(kMountRoot) FD_TRAIT(kVfatData) FD_TRAIT(kCardGroup) FD_TRAIT(kCardMask) FD_TRAIT(kMtp) FD_TRAIT(kMtpId)
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
-    FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId) FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
+    FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
+    FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     macro("FD_DRM", FD_STR(FD_DRM));
     macro("FD_GL", FD_STR(FD_GL));

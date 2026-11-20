@@ -319,6 +319,15 @@ struct PressSlots {
         return 0;
     }
 
+    fx lit_shown(int item) const
+    {
+        if (item >= 0 && item == on.item)
+            return on.p.lit_shown;
+        if (item >= 0 && item == back.item)
+            return back.p.lit_shown;
+        return 0;
+    }
+
     fx ring(int item, int64_t now) const
     {
         if (item >= 0 && item == on.item)

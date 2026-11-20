@@ -350,6 +350,28 @@ fx Quickplay::tile_x(int i) const { return kHome.qp_edge + (local(i) % 2) * (kHo
 
 fx Quickplay::tile_side(int i) const { return tiles_v_[i].section == kPlayingSection ? kPlayingArt : kHome.qp_tile; }
 
+fx Quickplay::playing_art() { return kPlayingArt; }
+
+bool Quickplay::art_tile(int i) const { return i >= 0 && i < (int)recs_.size() && recs_[(size_t)i].img != nullptr; }
+
+GlowRec Quickplay::glow_of(int i, fx level) const
+{
+    if (i < 0 || i >= (int)recs_.size())
+        return {};
+    const QpRec& q = recs_[(size_t)i];
+    return art_tile(i) ? GlowRec{q.r, 0, 0, level} : tile_glow(nullptr, q.cover == CoverTile::None, q.r, level);
+}
+
+GlowRec Quickplay::glow_rec(int item, int64_t now, std::vector<Rect>& holes) const
+{
+    if (waiting_ || item < 0 || item >= count() || !recs_[(size_t)item].shown || press_.ring(item, now) <= 0)
+        return {};
+    for (int i = 0; i < count(); i++)
+        if (i != item && recs_[(size_t)i].shown && art_tile(i))
+            holes.push_back(recs_[(size_t)i].r);
+    return glow_of(item, press_.lit_shown(item));
+}
+
 pos64 Quickplay::content_limit() const
 {
     fx content = section_top(2) + section_height(2) + tok::qpEndPad;
@@ -485,14 +507,17 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         Rect r = q.r;
         fx look = presses ? press_.look(i, now) : 0, ring_a = presses ? press_.ring(i, now) : 0;
         fx level = ring_a > 0 ? look : 0;
-        GlowRec g;
+        if (art_tile(i))
+            glow_holes_.push_back(r);
+        if (level > 0) {
+            GlowRec g = glow_of(i, level);
+            g.clip = c.clip();
+            glows_.push_back(g);
+        }
         if (t.section != kPlayingSection) {
             prof::Scope ps(prof::QpTiles);
             q.ok = draw_art_tile(c, fonts_, q.img, q.cover == CoverTile::None, t.title, r, q.border,
                                  role::boxCaption, tok::boxLines >> kFxBits);
-            if (q.img && q.img->w == r.x1 - r.x0)
-                glow_holes_.push_back(r);
-            g = tile_glow(q.img, q.cover == CoverTile::None, r, level);
         } else if (q.img) {
             {
                 prof::Scope ps(prof::PlayBase);
@@ -502,18 +527,11 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
                 prof::Scope ps(prof::PlayArt);
                 draw_scaled(c, *q.img, r, board::kScrollNearMove && scrolling(), q.gen, level);
             }
-            glow_holes_.push_back(r);
-            g = {r, 0, 0, level};
         } else {
             prof::Scope ps(prof::PlayBase);
             free_art("thumb");
             q.ok = draw_art_tile(c, fonts_, nullptr, q.cover == CoverTile::None, t.title, r, q.border,
                                  role::boxCaption, tok::boxLinesPlaying >> kFxBits);
-            g = tile_glow(nullptr, q.cover == CoverTile::None, r, level);
-        }
-        if (level > 0) {
-            g.clip = c.clip();
-            glows_.push_back(g);
         }
         ok = ok && q.ok;
     }

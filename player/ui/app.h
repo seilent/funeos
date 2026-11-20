@@ -1092,8 +1092,10 @@ public:
     void shot_next_tick() { frame_seq_++; }
     const FrameSources& shot_toast_src() const { return toast_src_; }
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
-                              kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerItem = 16;
+                              kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerTileGlow = 11,
+                              kLayerItem = 16;
     static_assert(layer_in(LayerBlock::Home, kLayerMenu) && layer_in(LayerBlock::Home, kLayerGlow + 1) &&
+                      layer_in(LayerBlock::Home, kLayerTileGlow + 1) &&
                       layer_ids(LayerBlock::HomeItems).first == kLayerItem,
                   "the Home layer ids sit in the Home blocks");
 #ifndef FD_ALSA
@@ -1351,7 +1353,7 @@ public:
 #endif
 #ifdef FD_BOARD_A105
     using GpuLayer = fd::GpuLayer;
-    static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = board::kGpuCounts,
+    static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = kGpuClassCounts.data(),
                                                 bool fold = true);
     static const HudLayout& hud_layout(bool adjust);
     static constexpr int kHudPad = 2;
@@ -1360,7 +1362,8 @@ public:
     void gpu_attach(Presenter* p)
     {
         gpu_p_ = p;
-        backend_.attach(*p, twins_, gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_), gpu_class_bit(kClsScreen));
+        backend_.attach(*p, twins_, gpu_classes(up_probe_on_, kGpuClassCounts.data(), fold_on_),
+                        gpu_class_bit(kClsScreen));
         hud_atlas_say();
     }
     void shot_fold(bool on) { fold_on_ = on; }
@@ -3261,6 +3264,9 @@ private:
     bool gpu_peek_fit();
     void gpu_peek_up();
     void gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now);
+    int64_t gpu_ahead_room() const;
+    void gpu_tile_glows(int64_t now);
+    void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     bool gpu_fill(int s, const MipView& v, int avail, int budget);
     bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
@@ -3325,6 +3331,7 @@ private:
         return pt + (1000 + 30) / 60;
     }
 #endif
+    bool prebuild_rest(int64_t now) const;
     bool prebuild_due(int64_t now) const;
     bool prebuild_runs() const;
     bool menu_due() const;
@@ -3354,7 +3361,12 @@ private:
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    void qp_slices(int64_t now, bool active);
+    void qp_slices(int64_t now, bool active, int64_t room);
+    uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
+    bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
+#ifdef FD_BOARD_A105
+    void qp_land_form(int64_t now);
+#endif
     LayerBuf& qp_layer()
     {
         if constexpr (board::kMipPan)
@@ -3722,6 +3734,9 @@ private:
         QpView view;
         uint64_t art = 0, rev = 0;
     } qpb_;
+#ifdef FD_BOARD_A105
+    QpBuilt qp_land_;
+#endif
     std::vector<QpRec> qpb_recs_;
     uint32_t qpb_layout_ = 0;
     bool qpb_owed_ = true;
@@ -3734,7 +3749,7 @@ private:
         pos64 off = 0;
         uint32_t layout = 0, menu = 0;
         const char* why = nullptr;
-        bool ok = false;
+        bool ok = false, seen = false;
     } front_drawn_;
     struct FrontSnap {
         uint32_t gen = 0;
@@ -4464,8 +4479,11 @@ private:
     Rect gpu_mark_r_;
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
-    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_peek_, gpu_panel_, gpu_ovpage_;
-    GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Glow1];
+    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_tile_glow_[2], gpu_ring_, gpu_peek_, gpu_panel_, gpu_ovpage_;
+    mutable std::vector<Rect> tile_holes_;
+    std::vector<Rect> tile_at_;
+    uint64_t tile_glow_sig_[2] = {};
+    GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::TileGlow1];
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};
     uint64_t shot_hud_seq_ = 0;
@@ -4714,7 +4732,7 @@ private:
         int stage = 0, row = 0, done = 0, rows = 0;
         uint64_t sig = 0;
         uint32_t gen = 0;
-        bool retry = false, near = false, owed = false;
+        bool retry = false, near = false, owed = false, kept = false;
         int64_t ns[4] = {};
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {

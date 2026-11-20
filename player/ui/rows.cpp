@@ -1181,8 +1181,12 @@ static const Coverage& tile_glow_cov(int w, int h, int src, int hole)
 
 void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes)
 {
+    paint_press_glow(c, g, holes, alpha256(fx_mul(tok::tileGlowAlpha, g.level)));
+}
+
+void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes, int a)
+{
     int w = g.r.x1 - g.r.x0, h = g.r.y1 - g.r.y0, r = tile_glow_reach();
-    int a = alpha256(fx_mul(tok::tileGlowAlpha, g.level));
     if (w <= 0 || h <= 0 || a <= 0)
         return;
     const Coverage& out = tile_glow_cov(w, h, g.src, g.hole);

@@ -232,7 +232,7 @@ qr_dir=$cache/src/qrcodegen-${qr_rev:0:8}
 fb_dir=$cache/src/fribidi-$fb_ver
 hb_dir=$cache/src/harfbuzz-$hb_ver
 fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
-[[ -n ${FUNEOS_FALLBACK_DIR:-} || -n $stock_root && -f $fall/default.otf ]] || fall=$cache/fallback
+[[ -n ${FUNEOS_FALLBACK_DIR:-} || -n $stock_root ]] || fall=$cache/fallback
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -312,6 +312,11 @@ lists_all() {
         done
     } | lsnorm "$aout" @aout "$out" @out "$bt_out" @btout "$cache" @cache "$repo" @repo > "$lsdir/all"
     lsfold "$lsdir/all"
+}
+
+fonts_check() {
+    [[ -n ${FUNEOS_FALLBACK_DIR:-} || -z $stock_root || -f $fall/default.otf ]] ||
+        { echo "build.sh: no $fall/default.otf, restore the $board stock rootfs at $stock_root" >&2; exit 1; }
 }
 
 tables_check() {
@@ -1195,7 +1200,7 @@ generic_out() {
         drain
         echo "build.sh: $bin ($prof profile $((SECONDS - t0)) s)"
     done
-    ((lsmode)) || FUNEOS_FALLBACK_DIR="$fall" "$g/funeos-kbland" --check
+    ((lsmode)) || { fonts_check; FUNEOS_FALLBACK_DIR="$fall" "$g/funeos-kbland" --check; }
 }
 
 engine_out() {
@@ -2010,6 +2015,9 @@ if ((lsmode)); then
 fi
 case $what in
     host | dev | "$arch" | all) tables_check ;;
+esac
+case $what in
+    test | record | shots | shotenv | all) fonts_check ;;
 esac
 if [[ $board == pbrec ]]; then
     guard

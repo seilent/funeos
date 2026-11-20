@@ -151,7 +151,7 @@ jobs:
         name: player
         run: |
           s=$(date +%s)
-          FUNEOS_VERSION=ci build/ci/ci.sh player/build.sh all 2>&1 | tee "$RUNNER_TEMP/pb.log"
+          FUNEOS_VERSION=ci FUNEOS_FALLBACK_DIR="$FUNEOS_CACHE/fallback" build/ci/ci.sh player/build.sh all 2>&1 | tee "$RUNNER_TEMP/pb.log"
           rc=${PIPESTATUS[0]}
           {
             echo "pb all $(($(date +%s) - s)) s, rc $rc"

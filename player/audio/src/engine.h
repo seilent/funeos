@@ -49,6 +49,14 @@ inline int volume_index(int value)
     return i;
 }
 
+enum class LiveEnd : uint32_t { None, Eof, ReadError, PollError, Fionread, Command };
+
+inline const char* live_end_name(uint32_t why)
+{
+    static const char* const names[] = {"none", "end of file", "read error", "poll error", "FIONREAD", "command"};
+    return why <= uint32_t(LiveEnd::Command) ? names[why] : "?";
+}
+
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
@@ -385,6 +393,7 @@ public:
     static void set_refill_keep_ms(uint32_t ms) { keep_ms_ = ms; }
     static void set_nice_hook(int (*fn)(int tid, int nice)) { nice_fn_ = fn; }
     static void set_record_hook(void (*fn)(const RecHeader& r)) { record_fn_ = fn; }
+    static void set_borrow_hook(void (*fn)()) { borrow_fn_ = fn; }
     static void set_cpu_hook(int64_t (*fn)()) { cpu_fn_ = fn; }
     static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
     static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
@@ -582,6 +591,7 @@ private:
     inline static std::atomic<uint32_t> keep_ms_{0};
     inline static std::atomic<int (*)(int, int)> nice_fn_{nullptr};
     inline static std::atomic<void (*)(const RecHeader&)> record_fn_{nullptr};
+    inline static std::atomic<void (*)()> borrow_fn_{nullptr};
     inline static std::atomic<int64_t (*)()> cpu_fn_{nullptr};
     inline static std::atomic<void (*)()> drain_fn_{nullptr};
     inline static std::atomic<void (*)()> live_fn_{nullptr};
@@ -651,6 +661,7 @@ private:
     std::atomic<bool> start_up_{false};
     PcmRing ring_;
     ReadAhead ra_;
+    ReadAhead xra_;
     SpscQueue<DecodeCmd, 32> dec_cmds_;
     SpscQueue<OutputCmd, 32> ui_out_;
     SpscQueue<OutputCmd, 64> dec_out_;
@@ -768,6 +779,7 @@ private:
     LiveServo servo_;
     int32_t* live_in_ = nullptr;
     uint8_t* live_buf_ = nullptr;
+    uint8_t* x_buf_ = nullptr;
     std::atomic<bool> live_on_{false};
     std::atomic<uint32_t> live_pend_{0}, live_cur_{0};
     uint32_t live_seq_ = 0;
@@ -793,6 +805,7 @@ private:
     std::atomic<uint32_t> live_put_{0};
     std::atomic<uint32_t> live_took_{0};
     std::atomic<int> live_fd_{-1};
+    std::atomic<int> live_use_{-1};
     std::atomic<uint32_t> live_splices_{0};
     std::atomic<uint32_t> live_in_fb_{4};
     static_assert(std::atomic<int>::is_always_lock_free);

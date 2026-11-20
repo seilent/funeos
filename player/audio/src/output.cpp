@@ -1749,10 +1749,15 @@ void Engine::output_loop()
 
     auto live_pipe_now = [&]() {
         int fd = live_fd_.load(), n = 0;
-        uint32_t fb = std::max(1u, live_in_fb_.load());
-        if (fd < 0 || ioctl(fd, FIONREAD, &n) < 0 || live_fd_.load() != fd || n < 0)
+        if (fd < 0)
             return live_pipe_.load();
-        return uint32_t(n) / fb;
+        live_use_.store(fd);
+        if (void (*fn)() = borrow_fn_.load(std::memory_order_relaxed))
+            fn();
+        bool got = live_fd_.load() == fd && ioctl(fd, FIONREAD, &n) == 0 && n >= 0;
+        live_use_.store(-1);
+        uint32_t fb = std::max(1u, live_in_fb_.load());
+        return got ? uint32_t(n) / fb : live_pipe_.load();
     };
 
     auto live_skip = [&](uint32_t keep) {

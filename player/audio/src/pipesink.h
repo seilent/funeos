@@ -52,6 +52,7 @@ public:
 private:
     void take();
     uint32_t pipe_delay();
+    bool pipe_queued(int& n);
     void command(const char* c);
     bool push(const uint8_t* p, size_t n);
     Tpdf* dither(int32_t gain, uint32_t frames);
@@ -72,7 +73,7 @@ private:
     std::atomic<uint32_t> pcm_delay_{0}, frames_{0};
     std::atomic<bool> lost_{false};
     std::atomic<bool> attached_{false};
-    bool open_ = false, drained_ = false, holding_ = false, gone_ = false, open_refused_ = false;
+    bool open_ = false, drained_ = false, holding_ = false, gone_ = false, open_refused_ = false, lost_said_ = false;
     uint32_t held_ = 0, unsent_ = 0;
     uint64_t sent_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;

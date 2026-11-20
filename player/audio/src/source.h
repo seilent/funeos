@@ -110,6 +110,7 @@ public:
     bool has_next() const { return slot_[1].kind != Slot::Kind::None; }
     bool rotate();
     void close_all();
+    void trim();
     bool pump();
     Source* current();
     StreamSource* current_stream() { return slot_[0].stream.get(); }

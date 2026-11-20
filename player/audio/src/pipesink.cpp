@@ -1,6 +1,7 @@
 #include "pipesink.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
@@ -95,6 +96,7 @@ void PipeSink::take()
     applied_ = seq_.load();
     mu_.unlock();
     lost_ = false;
+    lost_said_ = false;
     if (cur_.pcm >= 0) {
         gain_now_ = 0;
         holding_ = false;
@@ -263,11 +265,24 @@ bool PipeSink::position(uint32_t& delay, timespec& ts)
     return true;
 }
 
+bool PipeSink::pipe_queued(int& n)
+{
+    if (ioctl(cur_.pcm, FIONREAD, &n) == 0)
+        return true;
+    int err = errno;
+    n = 0;
+    gone_ = gone_ || seq_.load() == applied_;
+    lost_ = true;
+    if (!lost_said_)
+        fprintf(stderr, "funeos: pipe FIONREAD: %s, the pipe is lost\n", strerror(err));
+    lost_said_ = true;
+    return false;
+}
+
 uint32_t PipeSink::pipe_delay()
 {
     int queued = 0;
-    if (ioctl(cur_.pcm, FIONREAD, &queued) != 0)
-        queued = 0;
+    pipe_queued(queued);
     uint64_t out = uint64_t(queued) / frame_bytes(cur_.format) + uint64_t(pcm_delay_.load()) * cur_.rate / 10000;
     uint64_t after = sent_ > bound_at_ ? sent_ - bound_at_ : 0;
     if (bound_ && out <= after)
@@ -294,7 +309,7 @@ void PipeSink::drain()
     }
     int64_t until = now_ms() + 3000;
     int queued = 1;
-    while (cur_.pcm >= 0 && now_ms() < until && ioctl(cur_.pcm, FIONREAD, &queued) == 0 && queued > 0)
+    while (cur_.pcm >= 0 && now_ms() < until && pipe_queued(queued) && queued > 0)
         sleep_us(10000);
     drained_ = true;
 }

@@ -120,6 +120,7 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     stats_ = new StreamStat[kMaxStreams];
     live_in_ = new int32_t[kMaxBlock * 2];
     live_buf_ = new uint8_t[kChunkBytes + 64];
+    x_buf_ = new (std::nothrow) uint8_t[kChunkBytes];
     for (int p = 0; p < kXfeedPresets; p++)
         for (int r = 0; r < kEqRates; r++)
             xfeed_design(kXfeedPreset[p], kEqRateList[r], xf_table_[p][r]);
@@ -166,6 +167,7 @@ Engine::~Engine()
     delete[] stats_;
     delete[] live_in_;
     delete[] live_buf_;
+    delete[] x_buf_;
 }
 
 void Engine::lock_image()
@@ -193,6 +195,10 @@ bool Engine::start(int rt_priority)
         return true;
     if (down_)
         return false;
+    if (!ra_.ok() || !xra_.ok() || !x_buf_) {
+        fprintf(stderr, "funeos: engine read ahead or crossfade buffer not allocated, the engine does not start\n");
+        return false;
+    }
     take_pre(false);
     lock_image();
     quit_ = false;
@@ -1327,10 +1333,11 @@ void Engine::decode_loop()
     bool live_pace = false;
     bool live_end_pending = false;
     uint32_t ended_token = 0;
+    LiveEnd ended_why = LiveEnd::None;
+    int ended_err = 0;
     uint64_t ring_rate = 0;
     ReadAhead* ra = &ra_;
-    std::unique_ptr<ReadAhead> spare;
-    uint64_t spare_bytes = 0, spare_reads = 0;
+    bool x_used = false;
     ReadAhead* tail_ra = nullptr;
     std::unique_ptr<Decoder> tail;
     uint32_t tail_gen = 0;
@@ -1342,7 +1349,6 @@ void Engine::decode_loop()
     bool x_eof = false;
     uint8_t x_last[8] = {};
     uint32_t x_skip = 0;
-    std::vector<uint8_t> x_buf;
     uint32_t prime_seq = 0, prime_job = 0;
     uint32_t prime_index = 0, prime_begin = 0, prime_key = 0;
     std::string prime_path;
@@ -1372,8 +1378,7 @@ void Engine::decode_loop()
         keep_src = nullptr;
         prime_drop();
         ra_.close_all();
-        if (spare)
-            spare->close_all();
+        xra_.close_all();
         next_path.clear();
     };
     auto key_of = [&](uint32_t i) { return i < keys.size() ? keys[i] : i; };
@@ -1473,6 +1478,8 @@ void Engine::decode_loop()
         ev.type = EngineEvent::LiveEnded;
         ev.track = kLiveTrack;
         ev.token = ended_token;
+        ev.delay = uint32_t(ended_why);
+        ev.ms = uint32_t(ended_err);
         events_dec_.push(ev);
         note_event();
     };
@@ -1618,22 +1625,26 @@ void Engine::decode_loop()
                 best = h.gen;
         return best;
     };
-    auto end_live = [&]() {
+    auto end_live = [&](LiveEnd why, int err) {
         if (live_fd < 0)
             return;
         live_fd_ = -1;
-        ::close(live_fd);
-        live_fd = -1;
         live_on_ = false;
         ended_token = live_cur_.load();
+        ended_why = why;
+        ended_err = err;
         live_cur_ = 0;
+        while (live_use_.load() == live_fd)
+            sleep_us(100);
+        ::close(live_fd);
+        live_fd = -1;
         live_eof_ = true;
         out_w_.wake(WakeCmd);
     };
     auto start_live = [&](DecodeCmd& c) {
         if (live_end_pending)
             live_ended();
-        end_live();
+        end_live(LiveEnd::Command, 0);
         dec.reset();
         free_sources();
         pending.on = false;
@@ -1698,27 +1709,34 @@ void Engine::decode_loop()
                 return;
             }
         }
-        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), 10000, cmd_ready, live_fd);
-        if (e == WaitEnd::FdError) {
-            end_live();
+        auto ended = [&](LiveEnd why, int err) {
+            if (err)
+                fprintf(stderr, "funeos: live end, %s: %s\n", live_end_name(uint32_t(why)), strerror(err));
+            end_live(why, err);
             live_end_pending = true;
             if (void (*fn)() = live_end_fn_.load())
                 fn();
+        };
+        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), 10000, cmd_ready, live_fd);
+        if (e == WaitEnd::FdError) {
+            short rev = dec_w_.revents();
+            fprintf(stderr, "funeos: live end, poll error: revents%s%s 0x%x\n", rev & POLLERR ? " POLLERR" : "",
+                    rev & POLLNVAL ? " POLLNVAL" : "", unsigned(rev));
+            ended(LiveEnd::PollError, 0);
             return;
         }
         if (e != WaitEnd::Fd)
             return;
         int pending = 0;
-        if (ioctl(live_fd, FIONREAD, &pending) < 0)
-            pending = 0;
+        if (ioctl(live_fd, FIONREAD, &pending) < 0) {
+            ended(LiveEnd::Fionread, errno);
+            return;
+        }
         ssize_t n = ::read(live_fd, live_buf_ + live_carry, room - live_carry);
         if (n < 0 && (errno == EAGAIN || errno == EINTR))
             return;
         if (n <= 0) {
-            end_live();
-            live_end_pending = true;
-            if (void (*fn)() = live_end_fn_.load())
-                fn();
+            ended(n < 0 ? LiveEnd::ReadError : LiveEnd::Eof, n < 0 ? errno : 0);
             return;
         }
         live_pipe_ = pending > n ? uint32_t(pending - n) / in_fb : 0;
@@ -1813,25 +1831,15 @@ void Engine::decode_loop()
         }
         hit->used = ++file_use;
         if (e.index && e.index->key == k && e.index->frames > hit->data.mp3.frames) {
-            try {
-                hit->data.mp3 = *e.index;
-                hit->data.mp3_posted = hit->data.mp3.frames;
-            } catch (const std::bad_alloc&) {
-                hit->data.mp3 = Mp3Index{};
-                hit->data.mp3.key = k;
-            }
+            hit->data.mp3 = *e.index;
+            hit->data.mp3_posted = hit->data.mp3.frames;
         }
         return &hit->data;
     };
     auto post_index = [&](SeekData* sd, uint32_t i) {
         if (!sd || i >= queue.size() || !queue[i].exact || sd->mp3.frames <= sd->mp3_posted)
             return;
-        Mp3Index* x = nullptr;
-        try {
-            x = new Mp3Index(sd->mp3);
-        } catch (const std::bad_alloc&) {
-            return;
-        }
+        Mp3Index* x = new Mp3Index(sd->mp3);
         if (!built_.push(x)) {
             delete x;
             return;
@@ -1918,20 +1926,8 @@ void Engine::decode_loop()
             uint64_t hi = e.end_ms ? uint64_t(e.end_ms) * pf.rate / 1000 : plen;
             if (pdsd || !joinable(pf, dec->format()) || hi <= lo || hi - lo < 2 * len)
                 return false;
-            try {
-                if (!spare) {
-                    spare = std::make_unique<ReadAhead>();
-                    if (!spare->ok())
-                        spare.reset();
-                }
-                if (spare)
-                    x_buf.resize(kChunkBytes);
-            } catch (const std::bad_alloc&) {
-                spare.reset();
-            }
-            if (!spare)
-                return false;
-            o = ra == &ra_ ? spare.get() : &ra_;
+            o = ra == &ra_ ? &xra_ : &ra_;
+            x_used = true;
             std::shared_ptr<StreamSource> src = std::move(prime_src);
             d = prime_take(prime_job);
             prime_job = 0;
@@ -1944,31 +1940,19 @@ void Engine::decode_loop()
             src->set_waiter(&dwait);
         }
         if (!d) {
-            try {
-                if (!spare) {
-                    spare = std::make_unique<ReadAhead>();
-                    if (!spare->ok())
-                        spare.reset();
-                }
-                if (spare) {
-                    o = ra == &ra_ ? spare.get() : &ra_;
-                    x_buf.resize(kChunkBytes);
-                    std::string err;
-                    if (o->open_current(e.path)) {
-                        fade_sd = slot_for(o, e);
-                        d = make_decoder(o->current(), err, dop_.load(), fade_sd, e.exact);
-                    }
-                    if (d && e.begin_ms && !d->seek(uint64_t(e.begin_ms) * d->format().rate / 1000))
-                        d.reset();
-                }
-            } catch (const std::bad_alloc&) {
-                d.reset();
+            o = ra == &ra_ ? &xra_ : &ra_;
+            x_used = true;
+            std::string err;
+            if (o->open_current(e.path)) {
+                fade_sd = slot_for(o, e);
+                d = make_decoder(o->current(), err, dop_.load(), fade_sd, e.exact);
             }
+            if (d && e.begin_ms && !d->seek(uint64_t(e.begin_ms) * d->format().rate / 1000))
+                d.reset();
         }
         if (!d || d->dsd() || !joinable(d->format(), dec->format()) || range_len(*d, e) < 2 * len) {
             d.reset();
-            if (o)
-                o->close_all();
+            o->close_all();
             return false;
         }
         tail = std::move(dec);
@@ -2015,7 +1999,7 @@ void Engine::decode_loop()
         uint32_t got = 0;
         bool ended = false;
         while (!x_eof && got < n) {
-            int64_t m = tail->read(x_buf.data() + size_t(got) * fb, n - got);
+            int64_t m = tail->read(x_buf_ + size_t(got) * fb, n - got);
             if (m == kReadAgain)
                 continue;
             if (m <= 0) {
@@ -2025,12 +2009,12 @@ void Engine::decode_loop()
             got += uint32_t(m);
         }
         if (got)
-            memcpy(x_last, x_buf.data() + size_t(got - 1) * fb, fb);
+            memcpy(x_last, x_buf_ + size_t(got - 1) * fb, fb);
         for (uint32_t i = got; i < n; i++)
-            memcpy(x_buf.data() + size_t(i) * fb, x_last, fb);
+            memcpy(x_buf_ + size_t(i) * fb, x_last, fb);
         uint32_t at = 0;
         auto run = [&](uint32_t m) {
-            xfade_mix(p + size_t(at) * fb, x_buf.data() + size_t(at) * fb, m, f, x_theta, x_step, tail_gain, gain_q);
+            xfade_mix(p + size_t(at) * fb, x_buf_ + size_t(at) * fb, m, f, x_theta, x_step, tail_gain, gain_q);
             x_theta += double(m) * x_step;
             at += m;
         };
@@ -2070,18 +2054,17 @@ void Engine::decode_loop()
         pending.on = false;
         reopen_cur = false;
         parked = false;
-        if (spare && !xfade_ms_.load()) {
-            if (keep_src && keep_src == spare->current_stream()) {
+        if (x_used && !xfade_ms_.load()) {
+            if (keep_src && keep_src == xra_.current_stream()) {
                 keep_dec.reset();
                 keep_src = nullptr;
             }
-            if (ra == spare.get()) {
+            if (ra == &xra_) {
                 ra = &ra_;
                 next_path.clear();
             }
-            spare_bytes += spare->bytes_read();
-            spare_reads += spare->reads();
-            spare.reset();
+            xra_.trim();
+            x_used = false;
         }
         auto failed = [&](bool stream) {
             if (!stream) {
@@ -2213,7 +2196,7 @@ void Engine::decode_loop()
             }
             if (c.type == DecodeCmd::LiveEnd) {
                 if (live_fd >= 0 && c.key == live_cur_.load()) {
-                    end_live();
+                    end_live(LiveEnd::Command, 0);
                     live_end_pending = true;
                 }
                 continue;
@@ -2226,7 +2209,7 @@ void Engine::decode_loop()
             if (c.type == DecodeCmd::Edit)
                 dry = 0;
             if (live_fd >= 0 && c.type == DecodeCmd::Play) {
-                end_live();
+                end_live(LiveEnd::Command, 0);
                 flush_all(false, std::exchange(quieted, false));
                 live_ended();
             }
@@ -2262,8 +2245,7 @@ void Engine::decode_loop()
                     if (live_fd < 0)
                         flush_all();
                     ra_.close_all();
-                    if (spare)
-                        spare->close_all();
+                    xra_.close_all();
                     next_path.clear();
                     held = true;
                     held_moved = false;
@@ -2384,11 +2366,12 @@ void Engine::decode_loop()
                     stage_open(cur, at);
                     if (deferred)
                         preload_next();
-                } else if (here && cs && cs->ready(1) == Ready::Failed) {
+                } else if (here && !(cs && cs->ready(1) != Ready::Failed &&
+                                     (cs->aborted() || dec->error() == kTimedChanged))) {
                     fprintf(stderr, "funeos: decode %s: seek failed\n", queue[cur].path.c_str());
                     dry_up(key_of(cur));
                     event(EngineEvent::DecodeFailed, key_of(cur));
-                    stream_fails = 1;
+                    stream_fails = cs ? 1 : 0;
                     open_track(cur + 1, 0, 0, true);
                 } else {
                     if (here && dec->error() == kTimedChanged)
@@ -2448,8 +2431,8 @@ void Engine::decode_loop()
         }
         ahead_.store(cur + 1 < queue.size() ? uint32_t(queue.size() - cur - 1) : 0);
         cmd_done_.store(done, std::memory_order_release);
-        read_kib_ = uint32_t((ra_.bytes_read() + spare_bytes + (spare ? spare->bytes_read() : 0)) >> 10);
-        read_calls_ = uint32_t(ra_.reads() + spare_reads + (spare ? spare->reads() : 0));
+        read_kib_ = uint32_t((ra_.bytes_read() + xra_.bytes_read()) >> 10);
+        read_calls_ = uint32_t(ra_.reads() + xra_.reads());
         if (live_end_pending) {
             RecHeader* r = ring_.reserve(0);
             if (!r) {
@@ -2494,14 +2477,13 @@ void Engine::decode_loop()
             end_pending = false;
             continue;
         }
-        if (spare && !tail && ra != spare.get() && !xfade_ms_.load()) {
-            if (keep_src && keep_src == spare->current_stream()) {
+        if (x_used && !tail && ra != &xra_ && !xfade_ms_.load()) {
+            if (keep_src && keep_src == xra_.current_stream()) {
                 keep_dec.reset();
                 keep_src = nullptr;
             }
-            spare_bytes += spare->bytes_read();
-            spare_reads += spare->reads();
-            spare.reset();
+            xra_.trim();
+            x_used = false;
         }
         if (!dec) {
             if (ra->pump()) {
@@ -2848,12 +2830,11 @@ void Engine::decode_loop()
         gap_end = false;
         stream_fails = 0;
     }
-    end_live();
+    end_live(LiveEnd::None, 0);
     drop_tail();
     prime_drop();
     keep_dec.reset();
-    if (spare)
-        spare->close_all();
+    xra_.close_all();
     ra_.close_all();
 }
 

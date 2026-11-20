@@ -46,6 +46,7 @@ public:
     WakerT& operator=(const WakerT&) = delete;
 
     bool ok() const { return efd_ >= 0; }
+    short revents() const { return revents_; }
 
     template <typename Ready>
     WaitEnd wait(uint32_t mask, int64_t until, long nap_us, Ready ready, int fd = -1, short events = POLLIN)
@@ -156,6 +157,7 @@ private:
             (void)k;
         }
         WaitEnd e = WaitEnd::TimedOut;
+        revents_ = r > 0 && fd >= 0 ? p[at].revents : 0;
         if (r > 0 && fd >= 0 && p[at].revents)
             e = (events == POLLOUT && (p[at].revents & (POLLERR | POLLNVAL))) || !(p[at].revents & (events | POLLHUP))
                     ? WaitEnd::FdError
@@ -170,6 +172,7 @@ private:
     int efd_;
     bool timed_ = false;
     bool ready_at_timeout_ = false;
+    short revents_ = 0;
     std::atomic<uint32_t> armed_{0};
     std::atomic<uint32_t> waits_{0}, wakes_{0}, timeouts_{0}, late_{0}, ack_timeouts_{0};
 };

@@ -5,7 +5,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
-#include <new>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -195,10 +195,10 @@ static ssize_t file_pread(int fd, void* dst, size_t n, int64_t off)
 
 ReadAhead::ReadAhead(uint32_t capacity, uint32_t chunk) : cap_(capacity), chunk_(chunk), stream_(this)
 {
-    int fail = inject_fail.exchange(0);
-    if (fail == 2)
-        throw std::bad_alloc();
-    buf_ = fail ? nullptr : static_cast<uint8_t*>(malloc(cap_));
+    int n = inject_fail.load();
+    while (n > 0 && !inject_fail.compare_exchange_weak(n, n - 1)) {
+    }
+    buf_ = n == 1 ? nullptr : static_cast<uint8_t*>(malloc(cap_));
 }
 
 ReadAhead::~ReadAhead()
@@ -229,6 +229,15 @@ void ReadAhead::close_all()
         prefetch::closed(this, 0);
         prefetch::closed(this, 1);
     }
+}
+
+void ReadAhead::trim()
+{
+    close_all();
+    uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE)), lo = uintptr_t(buf_);
+    uintptr_t a = (lo + page - 1) & ~(page - 1), b = (lo + cap_) & ~(page - 1);
+    if (buf_ && b > a)
+        madvise(reinterpret_cast<void*>(a), b - a, MADV_DONTNEED);
 }
 
 static int open_file(const std::string& path, int64_t& size, int64_t& mtime)

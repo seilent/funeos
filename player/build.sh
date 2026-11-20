@@ -1611,7 +1611,11 @@ net_fixtures() {
 
 fixtures() {
     local stamp tv
-    tv=$("$here/tests/toolver.sh")
+    if [[ -n ${FUNEOS_TOOLVER:-} ]]; then
+        tv=$(< "$FUNEOS_TOOLVER")
+    else
+        tv=$("$here/tests/toolver.sh")
+    fi
     stamp=$( (cat "$here/tests/fixtures.sh"; echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/.stamp || $(cat "$out/fixtures/.stamp") != "$stamp" ]]; then
         "$here/tests/fixtures.sh" "$out/fixtures"
@@ -1622,7 +1626,7 @@ fixtures() {
         "$here/tests/fatfix.sh" "$out/fixtures/fat"
         echo "$stamp" > "$out/fixtures/fat/.stamp"
     fi
-    stamp=$(sha256sum "$here/tests/photofix.sh" | cut -c1-16)
+    stamp=$( (cat "$here/tests/photofix.sh"; echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/render/.stamp || $(cat "$out/fixtures/render/.stamp") != "$stamp" ]]; then
         "$here/tests/photofix.sh" "$out/fixtures/render" "$cache"
         echo "$stamp" > "$out/fixtures/render/.stamp"

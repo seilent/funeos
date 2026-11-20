@@ -299,11 +299,12 @@ done
 shot_list+=("${ringpress_list[@]}")
 rowpress_list=()
 rowpress_items=(hubsongs hubsongsend hubalbums hubletter artistsongs artistart album queue playlists history favorites btphone
-    bthead btarc btpulse home quickplay jump)
+    bthead btarc btpulse home quickplay quickplayr qpplaying jump)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && rowpress_items+=(wifi)
 for r in "${rowpress_items[@]}"; do
     for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
 done
+rowpress_list+=("rowpress:0:quickplay:pan" "rowpress:0:hubalbums:capture")
 shot_list+=("${rowpress_list[@]}")
 press_list=()
 for r in header pivot home setting eq dialog volexit; do

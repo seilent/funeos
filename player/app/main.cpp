@@ -8116,11 +8116,30 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 x = home_lay().text_x + fx_int(20);
                 y = home_lay().first - tok::homeBarTop + home_lay().pitch / 2;
             };
-        } else if (item == "quickplay") {
+        } else if (item == "quickplay" || item == "quickplayr" || item == "qpplaying") {
             seed("full");
+            if (item == "qpplaying" && snap && snap->albums())
+                acts.push_back({500, [&player, snap](int) {
+                                    player.play({snap->album_track(snap->album(0).first)}, 0);
+                                    player.pause();
+                                }});
             std_tap(1000, peek_x, peek_y);
             at = 2600;
-            where = [&app](fx& x, fx& y) { app.quickplay().tile_center(0, x, y); };
+            int pick = item == "quickplayr" ? 1 : item == "qpplaying" ? 2 : 0;
+            where = [&app, pick](fx& x, fx& y) {
+                Quickplay& q = app.quickplay();
+                int t = 0;
+                for (int i = 0; pick && i < q.count(); i++) {
+                    const QpTile* qt = q.tile(i);
+                    bool playing = qt && qt->section == kPlayingSection;
+                    bool right = q.tile_rect(i, q.offset()).x1 == q.panel().x1 && !playing;
+                    if (q.recs()[(size_t)i].shown && (pick == 1 ? right : playing)) {
+                        t = i;
+                        break;
+                    }
+                }
+                q.tile_center(t, x, y);
+            };
         } else if (item == "jump") {
             enter_hub(kSongPivot);
             acts.push_back({2600, [&app](int t) { app.open_jump(t); }});
@@ -8133,9 +8152,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool series = f.size() > 4 && f[4] == "series";
         if (!series)
             at += num(1, 0);
-        int up = phase == "tap" ? 50 : phase == "up" || phase == "cancel" ? 150 : -1;
+        int up = phase == "tap" ? 50 : phase == "up" || phase == "cancel" ? 150 : phase == "capture" ? 120 : -1;
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
-        bool kept = item == "quickplay" || item == "jump";
+        bool kept = item == "quickplay" || item == "quickplayr" || item == "qpplaying" || item == "jump";
         auto touch = [&app, pt, kept](Ev k, int t) {
             Event e{k, t, pt->first, pt->second};
             app.event(kept ? std_event(e) : e, t);
@@ -8150,11 +8169,22 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                 pt->second += fx_int(40);
                                 touch(Ev::TouchMove, t);
                             }});
+        if (phase == "pan")
+            for (int k = 1; k <= 4; k++)
+                acts.push_back({at + 34 + 16 * k, [pt, touch](int t) {
+                                    pt->first -= fx_int(20);
+                                    touch(Ev::TouchMove, t);
+                                }});
+        if (phase == "capture")
+            acts.push_back({at + 50, [pt, touch](int t) {
+                                pt->first -= fx_int(30);
+                                touch(Ev::TouchMove, t);
+                            }});
         if (up >= 0)
             acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "up" ? 650 : 200);
-        if (phase == "cancel" || series)
-            end = at + (series ? num(1, 0) : 100);
+        if (phase == "cancel" || phase == "pan" || phase == "capture" || series)
+            end = at + (series ? num(1, 0) : phase == "pan" ? 250 : 100);
     } else if (kind == "press") {
         std::string item = f.size() > 2 ? f[2] : "header", phase = f.size() > 3 ? f[3] : "held";
         int at = 0;

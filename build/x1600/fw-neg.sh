@@ -752,7 +752,7 @@ builtcases() {
     sudo -n cp -a "$d/stage" "$c/stage" && sudo -n chmod 664 "$c/stage/usr/libexec/funeos-late" &&
         sed -i 's|^\./usr/libexec/funeos-late f 775 |./usr/libexec/funeos-late f 664 |' "$nd/$b.overlay" &&
         squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
-    run "$b helper not executable" "fw-$b: usr/libexec/funeos-late not executable in the image" "${nargs[@]}" verify
+    run "$b helper not executable" "usr/libexec/funeos-late: not an executable file in the image (kLateStage is 1)" "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
 
     c=$k/$b-setgid

@@ -38,7 +38,7 @@ enum remote_probe_kind {
 
 struct remote_cfg {
 	int ch1_min, ch1_max;
-	int settle_ms, probe_settle_ms, probe_ms, probe_reads;
+	int settle_ms, probe_settle_ms, probe_ms, probe_reads, stock_settle;
 	int remote_min, remote_max;
 	int cut_reads, unplug_ms;
 	int recheck_max, recheck_win_ms;
@@ -95,7 +95,7 @@ struct remote {
 	int zero, one, good, band, band_said, play_on;
 	unsigned int zero_at, one_at, good_at, band_at, play_at;
 	int fails, backoff;
-	int p_valid, p_low, p_high, p_bad, p_cut, p_retried, p_from_remote;
+	int p_valid, p_low, p_high, p_bad, p_cut, p_out, p_retried, p_from_remote;
 	int seat_probes, nrp;
 	unsigned int rp[REMOTE_RP_MAX];
 	int r_cut1, r_cut2;
@@ -141,6 +141,7 @@ static inline void remote_defaults(struct remote_cfg *c)
 	c->probe_settle_ms = 200;
 	c->probe_ms = 100;
 	c->probe_reads = 5;
+	c->stock_settle = 10;
 	c->remote_min = 600;
 	c->remote_max = 3000;
 	c->cut_reads = 2;
@@ -269,6 +270,7 @@ static inline void rs_enter(struct remote *r, int st)
 		r->p_high = 0;
 		r->p_bad = 0;
 		r->p_cut = 0;
+		r->p_out = 0;
 		r->fails = 0;
 		r->backoff = 0;
 	}
@@ -387,6 +389,20 @@ static inline unsigned int remote_due(const struct remote *r, unsigned int now)
 static inline int rs_ch1_in(const struct remote *r, int v)
 {
 	return v >= r->c.ch1_min && v < r->c.ch1_max;
+}
+
+static inline int rs_probe_reads(const struct remote_cfg *c)
+{
+	return c->stock_keys ? c->stock_settle : c->probe_reads;
+}
+
+static inline unsigned int rs_probe_end(const struct remote *r)
+{
+	int ms = (rs_probe_reads(&r->c) + 1) * r->c.poll_ms;
+
+	if (ms < r->c.probe_ms)
+		ms = r->c.probe_ms;
+	return r->t_enter + (r->c.probe_settle_ms + ms) * 1000;
 }
 
 static inline int rs_window(const struct remote *r, int v)
@@ -550,7 +566,7 @@ static inline void rs_seated(struct remote *r, const struct remote_in *in)
 static inline void rs_probing(struct remote *r, const struct remote_in *in)
 {
 	unsigned int start = r->t_enter + r->c.probe_settle_ms * 1000;
-	int v;
+	int v, reads = rs_probe_reads(&r->c);
 
 	if ((in->have & REMOTE_RD_CH1) && rs_after(r->now, start)) {
 		v = in->ch1;
@@ -568,6 +584,8 @@ static inline void rs_probing(struct remote *r, const struct remote_in *in)
 		v = in->ch2;
 		if (v >= 0) {
 			r->p_valid++;
+			if (rs_window(r, v) != 0)
+				r->p_out = 1;
 			if (v < r->c.remote_min)
 				r->p_low = 1;
 			else if (v >= r->c.remote_max)
@@ -576,13 +594,17 @@ static inline void rs_probing(struct remote *r, const struct remote_in *in)
 	}
 	if (!rs_after(r->now, start + r->c.probe_ms * 1000))
 		return;
-	if (r->p_valid < r->c.probe_reads) {
+	if (r->p_valid < reads && !rs_after(r->now, rs_probe_end(r)))
+		return;
+	if (r->p_valid < reads) {
 		if (!r->p_retried) {
 			r->p_retried = 1;
 			rs_enter(r, RS_SEATED);
 		} else {
 			rs_enter(r, RS_NONE);
 		}
+	} else if (r->c.stock_keys && !r->p_out) {
+		rs_enter(r, RS_NONE);
 	} else if (!r->p_low && !r->p_high && !r->p_bad) {
 		rs_enter(r, RS_REMOTE);
 	} else if (r->p_from_remote && r->p_low && !r->p_high && !r->p_bad) {
@@ -709,7 +731,7 @@ static inline unsigned int rs_next(const struct remote *r)
 	if (rs_period(r, REMOTE_RD_CH2) && rs_after(next, r->due_ch2))
 		next = r->due_ch2;
 	if (r->state == RS_PROBE) {
-		t = r->t_enter + (r->c.probe_settle_ms + r->c.probe_ms) * 1000;
+		t = rs_probe_end(r);
 		if (rs_after(next, t))
 			next = t;
 	}

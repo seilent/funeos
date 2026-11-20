@@ -38,13 +38,13 @@ sa_earpods_adc	sea_play_pause_press_hold_ms	500	the stock loader
 sa_earpods_adc	sea_play_pause_press_hold_repeat_ms	200	the stock loader
 sa_earpods_adc	sea_play_pause_release_reset_ms	500	the stock loader
 sa_earpods_adc	sea_sense_channel	1	the stock switch channel, sass_headset_adc_channel
-sa_earpods_adc	sea_sense_min	0	stock equivalent, the V1 read owed
-sa_earpods_adc	sea_sense_max	3300	stock equivalent, the V1 read owed
-sa_earpods_adc	sea_remote_min	0	stock equivalent, the V1 read owed
-sa_earpods_adc	sea_remote_max	3300	stock equivalent, the V1 read owed
-sa_earpods_adc	sea_band_min	0	stock equivalent, the V1 read owed
-sa_earpods_adc	sea_band_max	0	stock equivalent, the V1 read owed
-sa_earpods_adc	sea_stock_keys	1	the stock key timing
+sa_earpods_adc	sea_sense_min	0	stock equivalent
+sa_earpods_adc	sea_sense_max	3300	stock equivalent
+sa_earpods_adc	sea_remote_min	0	stock equivalent
+sa_earpods_adc	sea_remote_max	3300	stock equivalent
+sa_earpods_adc	sea_band_min	0	stock equivalent
+sa_earpods_adc	sea_band_max	0	stock equivalent
+sa_earpods_adc	sea_stock_keys	1	the stock key timing and settle
 sa_earpods_adc	sea_start_on	0	stock: polling only after on is written to earpods_adc_sw
 keyboard_adc	adc_init_value	3300	the stock loader
 keyboard_adc	adc_channel	0	the stock loader

@@ -1336,6 +1336,48 @@ static void h29(void)
 	sim_stock_keys = 0;
 }
 
+static int src_h31(struct sim *s, int what, long long us)
+{
+	if (what == 0)
+		return 1;
+	if (what == 1)
+		return IN1;
+	return us / 1000 < s->p[0] ? 0 : IDLE;
+}
+
+static void v1_sim(struct sim *s, src_fn src)
+{
+	struct remote_param v1 = { { 0, 100, 400 }, { 10, 300, 600 }, 50, 500, 200, 500, 0, 3300, 0, 3300, 0, 0, 1, 0 };
+
+	sim_init(s, 0, src);
+	CHECK(!remote_config(&s->c, &v1), "V1 table refused");
+	remote_init(&s->r, &s->c, 0);
+}
+
+static void h30(void)
+{
+	struct sim s;
+
+	v1_sim(&s, src_remote);
+	sim_run(&s, 3000);
+	CHECK(s.r.state == RS_REMOTE && s.r.bias_on && !s.nev && s.r.probes == 1,
+	      "H30 V1 table from on: state %d, %d keys, %u probes", s.r.state, s.nev, s.r.probes);
+}
+
+static void h31(void)
+{
+	struct sim s;
+
+	v1_sim(&s, src_three_pole);
+	sim_run(&s, 8000);
+	CHECK(!s.nev && s.r.state == RS_NONE && !s.r.bias_on, "H31 no mic at on: %d keys, state %d", s.nev, s.r.state);
+	v1_sim(&s, src_h31);
+	s.p[0] = 560;
+	sim_run(&s, 8000);
+	CHECK(!s.nev && s.r.state == RS_REMOTE, "H31 play held through part of the probe: %d keys, state %d", s.nev,
+	      s.r.state);
+}
+
 int main(int argc, char **argv)
 {
 	int p, o, st;
@@ -1371,6 +1413,8 @@ int main(int argc, char **argv)
 	h27();
 	h28();
 	h29();
+	h30();
+	h31();
 	printf("remote_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

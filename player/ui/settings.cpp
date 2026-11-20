@@ -13,6 +13,7 @@
 #include "roles.h"
 #include "rowdesc.h"
 #include "size.h"
+#include "webmodel.h"
 
 namespace fd {
 
@@ -433,7 +434,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::UsbDebug, "usb debugging", debug ? "on" : "off", false);
     if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
-    if (board::kHasWifi && board::kWebPeers > 0 && info_.web)
+    if (kWebUi && info_.web)
         row(Key::WebUi, "web ui", "", true);
     if (board::kHasWifi && info_.streaming)
         row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);

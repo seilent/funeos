@@ -10210,7 +10210,7 @@ int main(int argc, char** argv)
     }
     companion.set_scrob(scrob.get());
     std::unique_ptr<WebHost> web;
-    if (net && board::kHasWifi && board::kWebPeers > 0) {
+    if (net && kWebUi) {
         WebHostOptions wo;
         wo.dir = dirs.data + "/web";
         wo.persist = &persist;

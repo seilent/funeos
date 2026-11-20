@@ -12575,6 +12575,8 @@ void App::web_tick(int64_t now)
 }
 
 #if FD_WEB_HOOKS
+const bool kWebUi = board::kHasWifi && board::kWebPeers > 0;
+
 namespace {
 
 const char kWebHookMark[] = "FUNEOS_WEB_HOOKS 1";
@@ -12601,6 +12603,8 @@ void App::web_hooks(const std::string& text, int64_t now)
             fprintf(stderr, "funeos: web hook %s unknown, %s\n", verb.c_str(), kWebHookMark);
     }
 }
+#else
+const bool kWebUi = false;
 #endif
 
 void App::usb_dac_act(UsbDacPage::Act a, int64_t now)

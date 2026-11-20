@@ -11,6 +11,8 @@ constexpr int64_t kWebCapIdleMs = 60000;
 constexpr int kWebLowBattery = 10;
 constexpr size_t kWebSlowIps = 3;
 
+extern const bool kWebUi;
+
 struct WebWant {
     bool hold = false, run = false;
     uint32_t opening = 0;

@@ -75,6 +75,7 @@ say() {
     WALK_LOCKED*) VR="$VR locked" ;;
     "WALK_GPU CHANGED"*) VR="$VR gpu" ;;
     "WALK_PLAYLISTS CHANGED"*) VR="$VR playlists" ;;
+    "WALK_BT companion left off"*) VR="$VR companion-off" ;;
     "WALK_SCROBBLE CHANGED"*) VR="$VR scrobble" ;;
     "WALK_LOG KEPT-ASIDE"*) VR="$VR kept-aside" ;;
     WALK_LOG*MISMATCH*) VR="$VR log-mismatch" ;;
@@ -88,7 +89,7 @@ say() {
     echo "$(cut -d' ' -f1 /proc/uptime) $*"
 }
 
-rcmd() { echo "WALK_DIR=$W WALK_OWNER=$O WALK_ROUTE=$RT sh $ME restore"; }
+rcmd() { echo "WALK_DIR=$W WALK_OWNER=$O WALK_ROUTE=$RT WALK_NOBT='$NOBT' sh $ME restore"; }
 
 verdict() {
     [ -s "$W/deadman.log" ] && grep -q "WALK_DEADMAN the walk" "$W/deadman.log" && VR="$VR deadman"
@@ -359,7 +360,7 @@ $r
 
 dtag() {
     case $1 in
-    svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | bt/pairing.pending | scrob/auth* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon*) echo secret ;;
+    svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | bt/pairing.pending | scrob/auth* | web/* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon*) echo secret ;;
     svc/uids.bin | cards/*/library.bin | cards/*/paths.bin) echo state ;;
     settings.ini | eqear.ini | eq/* | eq-* | state.json | cards/*/queue.bin | cards/*/spot.json | cards/*/history.bin | cards/*/pins.bin | cards/*/lyroff.bin | cards/*/playlists.bin | playlog.bin | playlog.bin.svc | cardlog.bin | cardlog.bin.svc | art/* | svc/*.prefs | svc/events.bin) echo user ;;
     .funeos-dir | sdmnt-stray.* | setup/* | model) echo keep ;;
@@ -412,7 +413,7 @@ pending() {
     done
     [ $pn = 0 ] && return 0
     if [ $pn != 1 ]; then
-        say "WALK_STOP $pn saves left by cut walks: $(ls -d "$PR"/*/save | tr '\n' ' ')run WALK_DIR=<dir> WALK_OWNER=$O sh $ME restore for each, the oldest last"
+        say "WALK_STOP $pn saves left by cut walks: $(ls -d "$PR"/*/save | tr '\n' ' ')run WALK_DIR=<dir> WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore for each, the oldest last"
         keep=1
         exit 5
     fi
@@ -421,15 +422,15 @@ pending() {
     logs_guard
     gr=$?
     S=$S0
-    [ $gr = 0 ] || { keep=1; say "WALK_STOP the play logs of $pd could not be kept aside, nothing restored; the lock stays, run: WALK_DIR=${pd%/save} WALK_OWNER=$O sh $ME restore"; exit 5; }
+    [ $gr = 0 ] || { keep=1; say "WALK_STOP the play logs of $pd could not be kept aside, nothing restored; the lock stays, run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
     say "WALK_PENDING $pd: a cut walk's save, restored before this walk"
     say "WALK_PENDING files [$(cd "$pd/f" && find . -type f | sed 's|^\./||' | tr '\n' ' ')] absent [$(tr '\n' ' ' < "$pd/absent")] flags kept [$(tr '\n' ' ' < "$pd/dev")] made [$([ -s "$pd/madebin" ] && echo dev/funeos)$([ -s "$pd/madegl" ] && echo ' dev/funeos-gl')] gpu before [$(tr '\n' ';' < "$pd/gpu.before")]"
     (
         W=${pd%/save}
         S=$pd
         restore
-    ) || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} WALK_OWNER=$O sh $ME restore"; exit 5; }
-    [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd, the lock stays; run: WALK_DIR=${pd%/save} WALK_OWNER=$O sh $ME restore"; exit 5; }
+    ) || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
+    [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd, the lock stays; run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
     say "WALK_PENDING done: dev [$(ls "$V" 2> /dev/null | tr '\n' ' ')] $(gpu_state | tr '\n' ';')"
 }
 
@@ -633,6 +634,7 @@ restore() {
         rm -rf "${S:?}"
         return 0
     fi
+    [ -n "$NOBT" ] || { say "WALK_STOP WALK_NOBT names no phone: nothing restored, the save and the lock stay; run: $(rcmd)"; return 1; }
     if ! stop_player; then
         urgent "funeos did not stop"
         snapshot
@@ -644,6 +646,7 @@ restore() {
         return 2
     fi
     ok=1
+    rk=""
     if grep -qx "gpu.pend absent" "$S/gpu.before" 2> /dev/null && [ -e "$D/gpu.pend" ]; then
         say "WALK_GPU CHANGED after the stop: gpu.pend [$(tr '\n' ' ' < "$D/gpu.pend")] left by the stopped player, absent in the save"
     fi
@@ -655,6 +658,7 @@ restore() {
         while read -r f; do
             if [ -e "$S/trip.done" ] && changed "$f"; then
                 if person "$f"; then
+                    [ "$f" = settings.ini ] && rk=kept
                     [ "$f" = settings.ini ] && [ -e "$D/settings.ini" ] && { walk_keys || ok=0; }
                     if [ -e "$S/f/$f" ]; then
                         stash "$S/f/$f" "$KP/save/$f" mv || ok=0
@@ -672,6 +676,7 @@ restore() {
             if [ -e "$S/f/$f" ]; then
                 [ -d "$D/${f%/*}" ] || [ "${f%/*}" = "$f" ] || continue
                 cp -p "$S/f/$f" "$D/$f" || ok=0
+                [ "$f" = settings.ini ] && rk=copy
             elif grep -Fqx -e "$f" "$S/absent"; then
                 if [ "$f" = state.json ]; then
                     state_default || ok=0
@@ -694,6 +699,28 @@ restore() {
     esac
     dmd5_cmp
     volume0 || ok=0
+    rb=$(bt_seen companionPhone)
+    rl=$(bt_seen btLastPhone)
+    rn=""
+    if [ "$rb" = match ] || [ "$rl" = match ]; then
+        rs=$S/f/settings.ini
+        [ "$rk" = kept ] && rs=$KP/save/settings.ini
+        [ "$(grep '^companion=' "$D/settings.ini" 2> /dev/null)" = companion=off ] || setkey companion=off || ok=0
+        if [ "$rk" = kept ]; then
+            rn="settings.ini kept as left after the trip, companion=off "
+        elif [ "$rk" = copy ] && [ "$(grep -v '^companion=' "$rs" 2> /dev/null | md5sum)" != "$(grep -v '^companion=' "$D/settings.ini" 2> /dev/null | md5sum)" ]; then
+            ok=0
+            say "WALK_BT settings.ini MISMATCH after the restore, want $rs outside companion="
+        elif [ "$rk" = copy ]; then
+            rn="settings.ini changed only in companion=off "
+        fi
+        if [ "$(grep '^companion=' "$rs" 2> /dev/null)" = companion=off ]; then
+            rn=""
+            say "WALK_NOTE companion already off in the saved settings.ini: companionPhone $rb, btLastPhone $rl"
+        else
+            say "WALK_BT companion left off: companionPhone $rb, btLastPhone $rl${rn:+, ${rn% }}"
+        fi
+    fi
     start_player || ok=0
     if [ $ok = 1 ] && [ -e "$S/applied" ]; then
         if stash "$S/f" "$KP/save" mv; then
@@ -709,7 +736,7 @@ restore() {
     fi
     if [ $ok = 1 ]; then
         rm -rf "${S:?}"
-        say "WALK_RESTORED player $(pidof funeos) $(grep -oE '"(status|position|volume)":("[a-z]*"|[0-9]*)' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" 2>&1)]"
+        say "WALK_RESTORED player $(pidof funeos) ${rn}$(grep -oE '"(status|position|volume)":("[a-z]*"|[0-9]*)' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" 2>&1)]"
         return 0
     fi
     snapshot
@@ -3316,6 +3343,7 @@ quiet 60 || { say "WALK_STOP the touch IRQ moved in the 60 s watch, someone is o
 bc=$(bt_seen companionPhone)
 bl=$(bt_seen btLastPhone)
 say "WALK_BT companionPhone $bc, btLastPhone $bl"
+[ "$bc" = match ] && say "WALK_NOTE companionPhone is a WALK_NOBT phone: the walk runs with companion=off and the restore starts funeOS with companion=off, the one change to settings.ini"
 [ "$bl" = "no match" ] || { say "WALK_STOP btLastPhone is a WALK_NOBT phone: set it to the run's peer with funeOS stopped first"; exit 5; }
 pending
 rm -f "${W:?}/deadman.log"

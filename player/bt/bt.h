@@ -35,6 +35,7 @@ struct BtOptions {
     bool safe = false, companion_only = false, mgmt = true;
     BtSettings settings;
     std::string con_root;
+    uid_t con_uid = 0;
     uint32_t con_seq = 0;
 };
 

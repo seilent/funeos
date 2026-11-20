@@ -225,18 +225,15 @@ void Bt::con_profile_input(uint32_t token, const std::string& method, const std:
         dbus_.profile_reply(token, true);
         return;
     }
-    std::string addr;
-    BtCore::ConClass c = core_.console_class(device, addr, now);
+    std::string addr, why;
+    BtCore::ConClass c = core_.console_class(device, addr, why, now);
     if (c == BtCore::ConClass::Ok) {
         dbus_.profile_reply(token, true);
         con_.accept(fd, addr, now);
         if (!con_.live())
             core_.clear_connecting(now);
     } else {
-        const char* reason = c == BtCore::ConClass::None ? "not a console device"
-                             : core_.con_listed(addr)    ? "not bonded"
-                                                         : "not listed";
-        con_.denied(addr, reason, now);
+        con_.denied(addr, why.c_str(), now);
         dbus_.profile_reply(token, false);
         if (fd >= 0)
             ::close(fd);
@@ -395,7 +392,7 @@ void Bt::publish()
 void Bt::loop()
 {
     con_.start(bt_now_ms());
-    core_.set_con_env(o_.con_root, 0, nullptr);
+    core_.set_con_env(o_.con_root, o_.con_uid, nullptr);
     core_.set_con_probe(con_probe_bind);
     core_.set_arm(con_.arm(), bt_now_ms());
     core_.start(o_.safe, bt_now_ms());

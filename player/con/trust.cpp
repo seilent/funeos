@@ -1,6 +1,7 @@
 #include "trust.h"
 
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
@@ -189,6 +190,41 @@ bool read_list(const std::string& path, uid_t uid, bool secret, std::vector<std:
             out.push_back(a);
     }
     return true;
+}
+
+int key_type(const std::string& path, uid_t uid, int& type)
+{
+    type = -1;
+    int fd = open_trusted(path, uid, false);
+    if (fd < 0)
+        return errno ? errno : EIO;
+    std::string s;
+    errno = 0;
+    bool read = read_small(fd, s, 16384);
+    int err = read ? 0 : errno ? errno : EFBIG;
+    ::close(fd);
+    if (!read)
+        return err;
+    bool in = false;
+    size_t at = 0;
+    while (at < s.size()) {
+        size_t nl = s.find('\n', at);
+        std::string line = s.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? s.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (!line.empty() && line[0] == '[') {
+            in = line == "[LinkKey]";
+            continue;
+        }
+        if (!in || line.compare(0, 5, "Type=") != 0)
+            continue;
+        std::string v = line.substr(5);
+        if (!v.empty() && v.size() <= 3 && v.find_first_not_of("0123456789") == std::string::npos)
+            type = std::atoi(v.c_str());
+        return 0;
+    }
+    return 0;
 }
 
 int create(const std::string& path, uid_t uid, mode_t mode)

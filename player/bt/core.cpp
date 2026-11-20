@@ -50,6 +50,7 @@ const int64_t kRunGaps[] = {1000, 2000, 4000, 8000};
 const int64_t kRunB = 30000, kRunBJitter = 5000, kRunBEnd = 300000;
 const int64_t kRunC = 120000, kRunCJitter = 20000, kRunEnd = 900000;
 const int kRunBoot = 5, kRunBusy = 3, kRunBond = 3;
+const int kKeyAuthP192 = 5, kKeyAuthP256 = 8;
 const char* const kAvrcpTarget = "0000110c-0000-1000-8000-00805f9b34fb";
 const char* const kAvrcpController = "0000110e-0000-1000-8000-00805f9b34fb";
 const int64_t kTrustRetry[] = {1000, 2000, 4000};
@@ -650,9 +651,11 @@ void BtCore::open_companion(int64_t now)
     m_.window_end = now + kBtWindowMs;
     m_.pair_target.clear();
     bonded_at_open_.clear();
-    for (auto& d : m_.devices)
-        if (d.paired && !jw(d.path))
+    for (auto& d : m_.devices) {
+        int err = 0;
+        if (d.paired && code_key(d.path, err) == BondKey::Code)
             bonded_at_open_.insert(d.path);
+    }
     approved_.clear();
     m_.approved.clear();
     approved_at_ = -1;
@@ -828,7 +831,6 @@ bool BtCore::companion_bond(BtDevice& d, int64_t now)
     }
     removing_.erase(d.path);
     d.window_paired = false;
-    jw_set(d.path, false);
     pend_set(d.path, false);
     if (d.path == m_.companion_phone) {
         close_companion(d.path);
@@ -900,7 +902,6 @@ void BtCore::drop_hold()
 void BtCore::bond_gone(const std::string& path)
 {
     pend_set(path, false);
-    jw_set(path, false);
     code_hinted_.erase(path);
     if (path == held_bind_)
         drop_hold();
@@ -1093,7 +1094,6 @@ void BtCore::bond_answer(bool yes, int64_t now)
         ev_.push_back(e);
         return;
     }
-    jw_set(path, true);
     m_.bonding = path;
     m_.pair_confirms++;
     bonding_end_ = std::max(m_.window_end, now + kBtResolveMs);
@@ -1184,23 +1184,26 @@ void BtCore::pend_sweep()
             remove_device(d.path, "pairing not answered before a restart");
 }
 
-bool BtCore::jw(const std::string& path) const
+BtCore::BondKey BtCore::code_key(const std::string& path, int& err) const
 {
-    std::string a = con::path_addr(path);
-    return !a.empty() && std::find(jw_.begin(), jw_.end(), a) != jw_.end();
+    std::string a = con::path_addr(path), ad;
+    err = 0;
+    if (a.empty() || !con::addr(m_.address, ad))
+        return BondKey::Unread;
+    int type = -1;
+    err = con::key_type(con_paths().data() + "/bt/lib/bluetooth/" + ad + "/" + a + "/info", con_uid_, type);
+    if (err == ENOENT)
+        return BondKey::None;
+    if (err)
+        return BondKey::Unread;
+    return type == kKeyAuthP192 || type == kKeyAuthP256 ? BondKey::Code : BondKey::None;
 }
 
-void BtCore::jw_set(const std::string& path, bool on)
+std::string BtCore::key_why(BondKey key, int err) const
 {
-    std::string a = con::path_addr(path);
-    if (hosted_ || a.empty() || jw(path) == on)
-        return;
-    if (on)
-        jw_.push_back(a);
-    else
-        jw_.erase(std::remove(jw_.begin(), jw_.end(), a), jw_.end());
-    if (!con::write_list(con_paths().data() + "/bt/justworks.bonds", con_uid_, jw_))
-        printf("funeos: bluetooth just works bond list write failed\n");
+    if (key != BondKey::Unread)
+        return "paired with no code";
+    return std::string("key not read, ") + (err ? strerror(err) : "no adapter address");
 }
 
 void BtCore::set_companion(bool on, const std::string& phone_path, int64_t now)
@@ -1241,7 +1244,9 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     const BtDevice* d = dev(device);
     bool rate = conns_.size() < (size_t)proto::refuseCount;
     conns_.push_back(now);
-    bool code = d && !jw(device) && !pend(device) && !(d->window_paired && device != m_.bonding);
+    int kerr = 0;
+    BondKey key = d ? code_key(device, kerr) : BondKey::None;
+    bool code = key == BondKey::Code && !pend(device) && !(d->window_paired && device != m_.bonding);
     bool ok = m_.companion && m_.profile && !gated() && d && d->paired && rate && code;
     bool window = ok && m_.window == BtWindow::Companion;
     bool known = window && (bonded_at_open_.count(device) || device == approved_);
@@ -1257,13 +1262,15 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     }
     port_.profile_reply(token, ok);
     if (!ok) {
+        std::string why = !rate ? ", rate" : d && !code ? ", " + key_why(key, kerr) : "";
         printf("funeos: companion connection from %s refused%s\n", d && !d->address.empty() ? d->address.c_str() : device.c_str(),
-               !rate ? ", rate" : d && !code ? ", paired with no code" : "");
+               why.c_str());
         if (fd >= 0)
             ::close(fd);
-        if (d && jw(device) && m_.window == BtWindow::Companion)
+        bool nokey = d && d->paired && key == BondKey::None;
+        if (nokey && m_.window == BtWindow::Companion)
             remove_device(device, "paired with no code, pair again with the code");
-        else if (d && jw(device) && code_hinted_.insert(device).second)
+        else if (nokey && code_hinted_.insert(device).second)
             post(BtEvent::CodeNeeded, device);
         return;
     }
@@ -3870,7 +3877,6 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         }
         BtWindow w = bonding ? BtWindow::Receiver : m_.window;
         if (w == BtWindow::Source) {
-            jw_set(d.path, true);
             m_.last_headset = d.path;
             allowed_headset_ = d.path;
             search_resume_.clear();
@@ -5081,7 +5087,6 @@ void BtCore::set_con_env(const std::string& root, uid_t uid, std::function<int64
             printf("funeos: bluetooth %s dropped, not a trusted address list\n", f.c_str());
     };
     list("pairing.pending", pend_);
-    list("justworks.bonds", jw_);
 }
 
 void BtCore::set_con_live(bool live, int64_t now)
@@ -5263,15 +5268,18 @@ bool BtCore::con_window_open() const
     return m_.window != BtWindow::None || m_.pending != BtWindow::None;
 }
 
-BtCore::ConClass BtCore::console_class(const std::string& device, std::string& addr, int64_t now)
+BtCore::ConClass BtCore::console_class(const std::string& device, std::string& addr, std::string& why, int64_t now)
 {
     ConClass cls = ConClass::None;
+    why = "not a console device";
     if (con_addr(device, addr) && con_dev(device)) {
         BtConDevice* d = con_dev(device);
-        if (!con_listed(addr) || !d->bonded)
-            cls = ConClass::Reject;
-        else
-            cls = ConClass::Ok;
+        bool listed = con_listed(addr);
+        bool bonded = listed && d->bonded;
+        int err = 0;
+        BondKey key = bonded ? code_key(device, err) : BondKey::None;
+        cls = key == BondKey::Code ? ConClass::Ok : ConClass::Reject;
+        why = !listed ? "not listed" : !bonded ? "not bonded" : key != BondKey::Code ? key_why(key, err) : "";
     }
     if (cls != ConClass::Ok)
         con_connect_clear(now, "refused");

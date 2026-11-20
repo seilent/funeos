@@ -367,6 +367,7 @@ cmd_init() {
         rf_unblock
         public_addr
     fi
+    umask 077
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap
     sleep 0.2
     pid_of bluetoothd > /dev/null || failed "bluetoothd exited"

@@ -218,7 +218,7 @@ public:
     void set_con_live(bool live, int64_t now);
     void clear_connecting(int64_t now);
     bool console_connecting() const { return con_connecting_.load(); }
-    ConClass console_class(const std::string& device, std::string& addr, int64_t now);
+    ConClass console_class(const std::string& device, std::string& addr, std::string& why, int64_t now);
     const std::vector<BtConDevice>& consoles() const { return cons_; }
     bool con_profile_on() const { return con_profile_; }
     bool con_pairing() const { return cpair_.open; }
@@ -429,8 +429,9 @@ private:
     bool pend(const std::string& path) const;
     bool pend_set(const std::string& path, bool on);
     void pend_sweep();
-    bool jw(const std::string& path) const;
-    void jw_set(const std::string& path, bool on);
+    enum class BondKey { Code, None, Unread };
+    BondKey code_key(const std::string& path, int& err) const;
+    std::string key_why(BondKey key, int err) const;
     void refuse_held();
     void drop_held();
     void held_reset();
@@ -574,7 +575,7 @@ private:
     bool hosted_ = false, trust_own_ = false, agent_on_ = false, user_ = false;
     uint32_t agent_call_ = 0;
     std::string agent_cap_;
-    std::vector<std::string> pend_, jw_;
+    std::vector<std::string> pend_;
     std::set<std::string> code_hinted_;
     std::vector<std::string> own_pairs_;
     bool hosted_call(const std::string& dest, const std::string& path, const std::string& iface,

@@ -54,6 +54,7 @@ bool read_key(const std::string& path, uid_t uid, uint8_t* key);
 bool addr(const std::string& s, std::string& out);
 std::string path_addr(const std::string& path);
 bool read_list(const std::string& path, uid_t uid, bool secret, std::vector<std::string>& out, bool& ok);
+int key_type(const std::string& path, uid_t uid, int& type);
 bool write_list(const std::string& path, uid_t uid, const std::vector<std::string>& addrs);
 int create(const std::string& path, uid_t uid, mode_t mode = 0600);
 Helper helper(const Paths& p);

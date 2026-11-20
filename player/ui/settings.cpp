@@ -1555,6 +1555,8 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         if (info_.gpu_off)
             out.push_back({Key::Gpu, "gpu", "off", true});
 #endif
+        if (info_.adb_off)
+            out.push_back({Key::Adb, "adb", "off", true});
         if (info_.sys)
             out.push_back({Key::Update, info_.updating ? "checking" : "update firmware", ""});
         break;

@@ -463,7 +463,8 @@ struct ShotSys : SysLink {
     bool card_checkable() const override { return !exp && !fmt && !card_check; }
     bool card_checking() const override { return card_check; }
     int check_card() override { return 0; }
-    bool checking = false, fmt = false, card_check = false, rel = false;
+    bool usb_adb_down() const override { return adb_down; }
+    bool checking = false, fmt = false, card_check = false, rel = false, adb_down = false;
     SdThen rel_then = SdThen::Export;
     SdRun rec;
 };
@@ -5150,12 +5151,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             }
         } else if (how == "folders" || how == "about" || how == "clock") {
             std::string m = f.size() > 3 ? f[3] : "";
-            if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff")) {
+            if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff" || m == "adboff")) {
                 if (m == "long")
                     app.set_about("v0.2.0-96-g09282bc-dirty", "/usr/bin/funeos", dirs.root);
 #ifdef FD_BOARD_A105
                 app.shot_gpu_off(m == "gpuoff");
 #endif
+                shot_sys.adb_down = m == "adboff";
                 app.set_sys(&shot_sys);
                 acts.push_back({600, [&player](int) { player.play({0}, 0); }});
                 acts.push_back({700, [&player](int) { player.shot_output(44100, fa::OutFormat::S24); }});

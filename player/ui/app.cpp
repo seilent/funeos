@@ -12666,6 +12666,7 @@ SettingsInfo App::settings_info() const
         i.card_checkable = sys_->card_checkable();
         i.card_checking = sys_->card_checking();
         i.usb_debug_held = sys_->usb_debug_held();
+        i.adb_off = sys_->usb_adb_down();
     }
     i.usb_dac = usb_dac_on();
     i.jack_detect = jack_detect_;

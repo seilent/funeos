@@ -37,7 +37,7 @@ struct SettingsInfo {
     int sleep_left = 0;
     bool sleep_end = false, end_track = false;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
-    bool usb_debug_held = false, web = false;
+    bool usb_debug_held = false, web = false, adb_off = false;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
     bool restorable = false, gpu_off = false;
@@ -59,7 +59,7 @@ struct SettingsInfo {
                end_track == o.end_track && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy &&
-               streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web &&
+               streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
                services == o.services
 #ifdef FD_BOARD_A105
                && restorable == o.restorable && gpu_off == o.gpu_off
@@ -186,6 +186,7 @@ public:
         RestoreAndroid,
         Gpu,
 #endif
+        Adb,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

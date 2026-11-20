@@ -72,6 +72,8 @@ public:
     void hold_debug() { held_ = true; }
     bool debug() const { return debug_; }
     bool debug_held() const { return held_; }
+    bool storage_waits() const { return storage_waits_; }
+    bool adb_down() const { return adb_down_; }
 
 private:
     std::function<bool()> mtp_hook_;
@@ -130,8 +132,9 @@ private:
     int64_t stuck_ms_ = -1;
     bool stuck_logged_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
-    bool adb_killed_ = false, restart_on_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false;
-    bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false;
+    bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false;
+    bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false, adb_down_ = false, off_owed_ = false;
+    bool storage_waits_ = false, storage_failed_ = false;
     int lone_ = 0;
     pid_t adb_pid_ = 0;
     int64_t adb_at_ = 0;

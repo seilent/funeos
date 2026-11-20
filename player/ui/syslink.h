@@ -40,6 +40,7 @@ public:
     virtual bool usb_debug_ok() const { return !exported(); }
     virtual void set_usb_debug(bool on) { (void)on; }
     virtual bool usb_debug_held() const { return false; }
+    virtual bool usb_adb_down() const { return false; }
     virtual void set_charge_speed(int ma) { (void)ma; }
     virtual PowerOff power_off(bool confirmed) = 0;
     virtual void power_off_now() = 0;
@@ -109,6 +110,7 @@ public:
     bool usb_debug_ok() const override { return s_.usb_debug_ok(); }
     void set_usb_debug(bool on) override { s_.set_usb_debug(on); }
     bool usb_debug_held() const override { return s_.usb_debug_held(); }
+    bool usb_adb_down() const override { return s_.usb_adb_down(); }
     void set_charge_speed(int ma) override { s_.set_charge_speed(ma); }
     PowerOff power_off(bool confirmed) override { return s_.power_off(confirmed); }
     void power_off_now() override { s_.power_off_now(false); }

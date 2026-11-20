@@ -92,8 +92,11 @@ public:
     bool take(SysEvent& e);
 
     SdState sd_state() const { return sd_.state(); }
-    bool releasing() const { return sd_.releasing(); }
-    SdThen releasing_then() const { return sd_.releasing_then(); }
+    bool releasing() const { return sd_.releasing() || usb_.storage_waits(); }
+    SdThen releasing_then() const
+    {
+        return usb_.storage_waits() && !sd_.releasing() ? SdThen::Export : sd_.releasing_then();
+    }
     bool card_changing() const
     {
         return sd_.state() == SdState::Releasing || sd_.state() == SdState::Mounting;
@@ -125,6 +128,7 @@ public:
     }
     void hold_usb_debug() { usb_.hold_debug(); }
     bool usb_debug_held() const { return usb_.debug_held(); }
+    bool usb_adb_down() const { return usb_.adb_down(); }
     void keep_playing() { usb_.keep_playing(); }
     void usb_audio_answer() { usb_.audio_answer(); }
     bool usb_storage(bool from_dialog);

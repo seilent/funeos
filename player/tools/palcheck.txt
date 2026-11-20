@@ -27,8 +27,8 @@ ui/app.cpp|c.ground(kScreen, tok::color_bg);|2
 ui/app.cpp|c.ground(clip, tok::color_bg);|1
 ui/app.cpp|fonts_.draw(lc, ws, kOsName, to64(kHome.text_x), wb, kWhite, mark_alpha(t));|1
 ui/app.cpp|mip_pan(lq_, ink, dst, pq, mip_alpha<LiveF>(aq), fq, lq, pm, mip_alpha<LiveF>(am), fm, lm, tok::color_bg,|1
-ui/app.cpp|mip_build(s, nullptr, qp_.panel(), tok::key_layer, qp1_);|1
-ui/app.cpp|lq_ = {mip_view(s, nullptr, qp_.panel(), tok::key_layer), mip_view(qp1_)};|1
+ui/app.cpp|mip_build(s, nullptr, pan_qp(), tok::key_layer, qp1_);|1
+ui/app.cpp|lq_ = {mip_view(s, nullptr, pan_qp(), tok::key_layer), mip_view(qp1_)};|1
 ui/app.cpp|key.l0.m = key.l1.m = nullptr;|1
 ui/app.cpp|px(watermark_baseline()) - mt.y0, kWhite, 256);|1
 ui/app.cpp|over_fr_.reset(tok::color_bg, "overland", (int)phase_, (int)Over::None, 0);|1

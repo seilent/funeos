@@ -3094,6 +3094,7 @@ private:
     int mark_alpha(fx t) const;
     Rect watermark_rect() const;
     void pan_ring();
+    Rect pan_qp() const;
     void pan_press_pick(bool front, int64_t now);
     void pan_press(int64_t now);
     void pan_press_end();

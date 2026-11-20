@@ -502,7 +502,7 @@ void App::start(int64_t now)
         fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);
     }
     if constexpr (board::kMipPan) {
-        mip_alloc(qp1_, qp_.panel(), true);
+        mip_alloc(qp1_, pan_qp(), true);
         mip_alloc(menu1_, kScreen, true);
     }
     hub_.start();
@@ -830,7 +830,7 @@ void App::sprite_menu(const PanForm& f, Sprite& out)
 void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
 {
     if constexpr (board::kMipPan) {
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         {
             prof::Scope pb(prof::MipBuild);
             mip_build(s, nullptr, panel, tok::key_layer, qp1_);
@@ -842,7 +842,7 @@ void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
         mip_sprite(l, pr, f.qp, mip_pick(panel, pr, f.sw), mip_sc_, out);
         peek_off_ = qp_.offset();
     } else {
-        project_sprite(s, qp_.panel(), qp_projection(0), tok::key_layer, out);
+        project_sprite(s, pan_qp(), qp_projection(0), tok::key_layer, out);
     }
 }
 
@@ -1197,7 +1197,7 @@ void App::peek_slices(int64_t now, bool all)
             peek_decays_ = 0;
             peek_held_ = false;
         }
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         Projection pr = qp_projection(0);
         Rect sr = projected_bounds(panel, pr).intersect(kScreen);
         int band = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
@@ -1460,7 +1460,7 @@ void App::shot_qp_whole(int64_t now, bool active)
         qpb_layout_ = qp_.layout_gen();
         qpb_owed_ = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
         fonts_.begin_frame(kGlyphCap);
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         Surface qs = qpl_.surface();
         uint8_t* qm = mask_of(qpl_);
         {
@@ -1689,6 +1689,18 @@ void App::pan_ring()
     }
 }
 
+Rect App::pan_qp() const
+{
+#ifdef FD_GL
+    return qp_.panel();
+#else
+    Scope scope(Fit::Kept, "qp");
+    Rect r = qp_.panel();
+    r.x1 = std::min(kPortraitW, r.x1 + tile_glow_reach());
+    return r;
+#endif
+}
+
 void App::pan_press_pick(bool front, int64_t now)
 {
     Scope scope(Fit::Std, "home");
@@ -1820,7 +1832,7 @@ void App::pan_press(int64_t now)
             lm_.l1 = mip_view(menu1_);
         } else {
             mip_update(s, m, box, qp1_);
-            mip_blocks(s, m, qp_.panel(), tok::key_layer, box, qp0_);
+            mip_blocks(s, m, pan_qp(), tok::key_layer, box, qp0_);
             lq_.l1 = mip_view(qp1_);
         }
     }
@@ -1865,7 +1877,7 @@ void App::shot_pan_qp_at(int64_t at, bool presses)
             qp_.render_at(c, at, pan_front_, false, pan_front_ ? qp_.visible_pos() : qp_.offset(), presses);
         }
         fonts_.begin_frame(kGlyphCap);
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         Surface qs = qp_layer().surface();
         uint8_t* qm = mask_of(qp_layer());
         mip_build(qs, qm, panel, tok::key_layer, qp1_);
@@ -2250,7 +2262,7 @@ void App::pan_levels()
         prof::Scope pb(prof::MipBuild);
         Surface ms = layer_[1].surface(), qs = qp_layer().surface();
         uint8_t* mm = mask_of(layer_[1]);
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         uint8_t* qm = mask_of(qp_layer());
         qp_band_ = -1;
         if (qp_kept_) {
@@ -2380,7 +2392,7 @@ void App::menu_bands(bool all)
 void App::qp_level(bool all)
 {
     if constexpr (board::kMipPan) {
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         if (qp_band_ < 0) {
             if (all && !qp1_.built) {
                 prof::Scope pb(prof::MipBuild);
@@ -2869,7 +2881,7 @@ void App::qp_land_form(int64_t now)
     r.sig = qp_run_key(false, v, f.art);
     r.owed = false;
     r.kept = true;
-    level_start(qp1_, qp_.panel(), true, r.done);
+    level_start(qp1_, pan_qp(), true, r.done);
 }
 #endif
 
@@ -2895,7 +2907,7 @@ void App::qp_slices(int64_t now, bool active, int64_t room)
             r.owed = false;
             r.kept = false;
         }
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         Surface qs = qpl_.surface();
         uint8_t* qm = mask_of(qpl_);
         int band = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
@@ -3121,7 +3133,7 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
         project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::key_layer, alpha256(am));
     });
     with_mask(qp_layer(), [&](const Surface& s, auto... m) {
-        project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::key_layer,
+        project(s, m..., pan_qp(), c.surface(), kScreen, qp_projection(t), tok::key_layer,
                 alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek)));
     });
 }
@@ -3138,7 +3150,7 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
         fx peek = peek_enter_.at(now);
         int aq = alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek));
         int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
-        Rect panel = qp_.panel();
+        Rect panel = pan_qp();
         Projection pq = qp_projection(t), pm = menu_projection(t);
         int lq = mip_pick(panel, pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
         if (lq || qp_band_ >= 0)
@@ -3247,10 +3259,10 @@ void App::pan_finish(int64_t now)
                 }
                 Surface s = layer_[1].surface();
                 prof::Scope pb(prof::MipBuild);
-                mip_build(s, nullptr, qp_.panel(), tok::key_layer, qp1_);
+                mip_build(s, nullptr, pan_qp(), tok::key_layer, qp1_);
                 qpb_.ok = false;
                 qp_band_ = -1;
-                lq_ = {mip_view(s, nullptr, qp_.panel(), tok::key_layer), mip_view(qp1_)};
+                lq_ = {mip_view(s, nullptr, pan_qp(), tok::key_layer), mip_view(qp1_)};
             }
             fonts_.begin_frame(kGlyphCap);
             pan_end_built_ = true;
@@ -3285,7 +3297,7 @@ void App::pan_finish(int64_t now)
             menu_sig_ = 0;
             menu_run_.stage = menu_run_.rows = 0;
         } else if (!keep) {
-            Rect panel = qp_.panel();
+            Rect panel = pan_qp();
             Projection pr = qp_projection(0);
             int lv = mip_pick(panel, pr, pan_form_.sw);
             if (lv)
@@ -27595,7 +27607,7 @@ void App::pan_prep(int64_t now, fx t)
         pan_levels();
     pan_press(now);
     pan_watermark(t);
-    int lq = mip_pick(qp_.panel(), qp_projection(t), pan_form_.sw);
+    int lq = mip_pick(pan_qp(), qp_projection(t), pan_form_.sw);
     int lm = mip_pick(kScreen, menu_projection(t), pan_form_.sw);
     if (lq || qp_band_ >= 0)
         qp_level(lq > 0);
@@ -27616,7 +27628,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
     fx peek = peek_enter_.at(now);
     int aq = alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek));
     int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
-    Rect panel = qp_.panel();
+    Rect panel = pan_qp();
     Projection pq = qp_projection(t), pm = menu_projection(t);
     int lq = mip_pick(panel, pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
     if (Op* o = f.add(OpKind::Quad, kOpMenu)) {

@@ -131,6 +131,7 @@ struct Stream {
     int64_t read_ns = 0;
     int err = 0;
     const std::atomic<bool>* stop = nullptr;
+    const std::function<void()>* on_read = nullptr;
 
     size_t read(void* dst, size_t n)
     {
@@ -145,6 +146,8 @@ struct Stream {
         for (;;) {
             if (stop && stop->load()) {
                 err = ECANCELED;
+                if (on_read && *on_read)
+                    (*on_read)();
                 return 0;
             }
             int64_t t0 = timing_ns();
@@ -158,6 +161,8 @@ struct Stream {
             if (r <= 0)
                 return 0;
             pos += (uint64_t)r;
+            if (on_read && *on_read)
+                (*on_read)();
             return (size_t)r;
         }
     }
@@ -1308,6 +1313,7 @@ ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& ar
     }
     Stream s{fd, off, len, 0};
     s.stop = out.stop;
+    s.on_read = &out.on_read;
     return decode(s, kind, arena, out, why);
 }
 

@@ -99,7 +99,7 @@ struct Thumbs {
     int64_t read_ns = 0, scale_ns = 0;
     int err = 0;
     const std::atomic<bool>* stop = nullptr;
-    std::function<void()> on_size;
+    std::function<void()> on_size, on_read;
 };
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why,

@@ -4,9 +4,12 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <mutex>
+#include <set>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace fd {
@@ -250,6 +253,43 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
 bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path, mode_t mode)
 {
     return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path, mode);
+}
+
+bool fail_record(const std::string& path, const char* area, const std::string& what)
+{
+    static std::mutex mu;
+    static std::set<std::string> full, warned;
+    std::lock_guard<std::mutex> l(mu);
+    if (full.count(path))
+        return false;
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int e = fd < 0 ? errno : EIO;
+    struct stat st;
+    std::string w = what.substr(0, 200);
+    for (char& c : w)
+        if (c == '\n' || c == '\r')
+            c = ' ';
+    if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= 65536) {
+        full.insert(path);
+        area = "record";
+        w = "full";
+    }
+    timespec t{};
+    clock_gettime(CLOCK_BOOTTIME, &t);
+    std::string line = std::to_string((long long)t.tv_sec * 1000 + t.tv_nsec / 1000000) + " " +
+                       std::to_string((long)getpid()) + " " + area + " " + w + "\n";
+    ssize_t n = -1;
+    if (fd >= 0) {
+        n = write(fd, line.data(), line.size());
+        if (n < 0)
+            e = errno;
+        ::close(fd);
+    }
+    if (n == (ssize_t)line.size())
+        return !full.count(path);
+    if (warned.insert(path).second)
+        fprintf(stderr, "funeos: record %s not written: %s\n", path.c_str(), strerror(e));
+    return false;
 }
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap)

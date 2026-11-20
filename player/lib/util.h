@@ -26,6 +26,7 @@ struct Segment {
 bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "", mode_t mode = 0644);
 bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp = "",
                   mode_t mode = 0644);
+bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 std::string read_small(const std::string& path);

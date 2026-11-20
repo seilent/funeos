@@ -2858,6 +2858,7 @@ void NowPlaying::status_step(int64_t now, bool first)
 
 void NowPlaying::covers(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     int side = std_px(tok::npArt), ax = px(tok::npArtX), w = px(tok::canvasW);
     bool sliding = drag_.live || drag_.d != 0 || slide_busy();
     struct Want {

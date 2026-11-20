@@ -100,15 +100,11 @@ std::string_view lyric_words(std::string_view s)
 
 template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, const int* shade = kShade.a)
 {
-    if (img.w != kPortraitW || img.h != kPortraitH)
-        return;
     shade_backdrop(img, c.surface(), c.mask(), clip, shade, tok::color_bg);
 }
 
 template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, int a)
 {
-    if (img.w != kPortraitW || img.h != kPortraitH)
-        return;
     shade_backdrop(img, c.surface(), clip, kShade.a, tok::color_bg, a);
 }
 
@@ -396,8 +392,7 @@ bool NowPlaying::art_fading()
         return false;
     Scope scope(Fit::Kept, "np");
     int side = std_px(tok::npArt);
-    const Image* img = art_from_ >= 0 ? nullptr : tiles_.track(shown_.track, side);
-    return art_from_ >= 0 || (img && img->w == side);
+    return art_from_ >= 0 || tiles_.track(shown_.track, side);
 }
 
 Rect NowPlaying::art_rect() const
@@ -411,8 +406,7 @@ const Image* NowPlaying::art_shown()
 {
     Scope scope(Fit::Kept, "np");
     int side = std_px(tok::npArt);
-    const Image* img = tiles_.track(shown_.track, side);
-    return img && img->w == side ? img : nullptr;
+    return tiles_.track(shown_.track, side);
 }
 
 const Image* NowPlaying::art_tile(int64_t now)
@@ -445,7 +439,7 @@ void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, i
         img = tiles_.track(track, side);
     else
         tiles_.cover(track, side, false, img, key);
-    if (img && img->w == side)
+    if (img)
         c.blit(*img, x, y, a);
     else
         c.blend({x, y, x + side, y + side}, tok::color_tile, a);
@@ -1638,7 +1632,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         }
     } else if (aa > 0 && !art_skip_) {
         const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
-        if (img && img->w == side) {
+        if (img) {
             art_drawn_ = img;
             art_a_ = art_in(now);
             if (art_a_ < 256)
@@ -2949,7 +2943,7 @@ void NowPlaying::covers(int64_t now)
         }
         c.rev = tiles_.rev();
         c.queued = tiles_.waiting();
-        c.img = img && img->w == side ? img : nullptr;
+        c.img = img;
         c.wait = c.wait && !c.img;
         if (c.img != was[j].img || c.track != was[j].track)
             cover_ver_[j]++;

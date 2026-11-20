@@ -53,7 +53,7 @@ inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, R
 {
     prof::Scope ps(prof::Shade);
     Rect p = clip.intersect(dst.rect());
-    if (p.empty() || img.w != dst.w || img.h != dst.h)
+    if (p.empty())
         return;
     int n = p.x1 - p.x0;
     for (int y = p.y0; y < p.y1; y++) {
@@ -69,7 +69,7 @@ inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, R
 {
     prof::Scope ps(prof::Shade);
     Rect p = clip.intersect(dst.rect());
-    if (p.empty() || img.w != dst.w || img.h != dst.h)
+    if (p.empty())
         return;
     int n = p.x1 - p.x0;
     for (int y = p.y0; y < p.y1; y++) {

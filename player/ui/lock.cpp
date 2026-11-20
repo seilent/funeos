@@ -9,6 +9,8 @@
 
 namespace fd {
 
+static_assert(tok::lockArt == tok::saverArt, "the lock asks the track art at the saver art size");
+
 namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
@@ -125,7 +127,7 @@ void LockPage::ground(Canvas& c, Rect r)
 {
     std::shared_ptr<const BdImage> b = src_.lock();
     const Image* g = b ? b->plain.get() : nullptr;
-    if (g && g->w == kPortraitW && g->h == kPortraitH)
+    if (g)
         c.blit(*g, 0, 0);
     else
         c.fill(r, tok::color_bg);
@@ -159,7 +161,7 @@ void LockPage::render(Canvas& c, int64_t now, Rect r)
                               256);
         } else {
             const Image* img = track_ != 0xFFFFFFFFu ? tiles_.track(track_, side) : nullptr;
-            if (img && img->w == side) {
+            if (img) {
                 c.blit(*img, ax, ay);
             } else {
                 c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);

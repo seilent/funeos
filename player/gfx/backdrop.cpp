@@ -326,7 +326,7 @@ void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst
 {
     prof::Scope ps(prof::Shade);
     Rect m = dst.mem_rect(clip);
-    if (m.empty() || img.w != dst.w || img.h != dst.h)
+    if (m.empty())
         return;
     for (int row = m.y0; row < m.y1; row++) {
         int x = dst.w - 1 - row;
@@ -344,7 +344,7 @@ void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& d
 {
     prof::Scope ps(prof::Shade);
     Rect p = clip.intersect(dst.rect());
-    if (p.empty() || img.w != dst.w || img.h != dst.h)
+    if (p.empty())
         return;
     int n = p.x1 - p.x0;
     for (int y = p.y0; y < p.y1; y++) {
@@ -363,7 +363,7 @@ void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst
 {
     prof::Scope ps(prof::Shade);
     Rect m = dst.mem_rect(clip);
-    if (m.empty() || img.w != dst.w || img.h != dst.h)
+    if (m.empty())
         return;
     for (int row = m.y0; row < m.y1; row++) {
         int x = dst.w - 1 - row;
@@ -379,7 +379,7 @@ void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& d
 {
     prof::Scope ps(prof::Shade);
     Rect p = clip.intersect(dst.rect());
-    if (p.empty() || img.w != dst.w || img.h != dst.h)
+    if (p.empty())
         return;
     int n = p.x1 - p.x0;
     for (int y = p.y0; y < p.y1; y++) {

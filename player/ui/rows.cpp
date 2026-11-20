@@ -1038,9 +1038,8 @@ Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.
 
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
 {
-    bool art = img && img->w == t.x1 - t.x0;
     if (!z.on()) {
-        if (art)
+        if (img)
             c.blit(*img, t.x0, t.y0);
         else
             c.fill(t, tok::color_tile);
@@ -1051,7 +1050,7 @@ void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
     Rect64 r = Rect64::of(t, z);
     if (b)
         c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);
-    if (art)
+    if (img)
         c.blit_bilinear(*img, r, 256);
     else
         c.fill_aa(r, tok::color_tile, 256);
@@ -1061,7 +1060,7 @@ bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::s
                    const Role& role, int lines, fx ring_a)
 {
     bool ok = true;
-    if (img && img->w == t.x1 - t.x0)
+    if (img)
         c.blit(*img, t.x0, t.y0);
     else if (box)
         ok = draw_box_tile(c, f, role, name, t, lines);

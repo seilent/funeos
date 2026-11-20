@@ -1270,7 +1270,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
                 retry_ = true;
             int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
             const Image* img = tiles_.service(id_, art_, side, SvcArtPrio::Tile);
-            if (img && img->w == side)
+            if (img)
                 c.blit(*img, ax, ay);
             else
                 c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);

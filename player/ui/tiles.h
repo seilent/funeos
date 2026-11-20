@@ -124,6 +124,7 @@ public:
 #ifndef FD_ALSA
     bool shot_drop(uint32_t album, int px);
     bool shot_land(uint32_t album, int px);
+    bool shot_post(uint32_t index, int px, int side, bool track = false, ArtStatus status = ArtStatus::Ok);
     bool kept(const void* pane) const { return panes_.count(pane) > 0; }
     size_t pin_count() const { return pins_.size(); }
     bool pinned(const ArtSource& s, int px) const
@@ -156,6 +157,7 @@ private:
     struct Entry {
         Image img;
         bool ok = false, ahead = false, preloaded = false;
+        ArtStatus status = ArtStatus::Ok;
         uint32_t gen = 0;
         uint64_t seen = 0;
         ArtPath path = ArtPath::Decoded;
@@ -202,6 +204,7 @@ private:
     bool ahead_room(size_t cost, bool evict);
     void drop(std::unordered_map<uint64_t, Entry>::iterator it);
     uint64_t key(const ArtSource& s, int px) const;
+    bool album_for(const ArtSource& s, int px) const;
     const Image* fetch(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool* failed = nullptr);
     void note(const void* pane, uint64_t k, int64_t now);
     void log_pane(const Pane& p) const;

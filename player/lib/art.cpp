@@ -36,6 +36,17 @@ namespace fd {
 
 namespace {
 
+constexpr uint32_t kJpegSpaces = 1u << JCS_GRAYSCALE | 1u << JCS_YCbCr | 1u << JCS_RGB;
+constexpr uint32_t kArtMaxHeight = 1u << 16;
+constexpr uint64_t cap_mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x100000001b3ull; }
+constexpr uint64_t kCapKey =
+    cap_mix(cap_mix(cap_mix(cap_mix(0xcbf29ce484222325ull, kArtArena), kArtMaxWidth), kArtMaxHeight), kJpegSpaces);
+constexpr uint64_t kBadMagic = 0x31444142454e5546ull;
+constexpr int64_t kBadFormat = 2;
+constexpr size_t kSameMax = 16384;
+
+bool jpeg_space(J_COLOR_SPACE s) { return kJpegSpaces >> s & 1u; }
+
 constexpr int64_t kWalkEveryNs = 200000000;
 constexpr int64_t kLateNs = 500000000;
 constexpr int64_t kSlowJobNs = 300000000;
@@ -406,7 +417,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
         c.progress = &prog.pub;
     j_source(c, s);
     jpeg_read_header(&c, TRUE);
-    if (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB) {
+    if (!jpeg_space(c.jpeg_color_space)) {
         if (why)
             *why = "unsupported color space";
         jpeg_destroy_decompress(&c);
@@ -470,7 +481,7 @@ template <class L> ArtStatus jpeg_full(Stream& s, int w, int h, ImageT<X888, L>&
     j_source(c, s);
     jpeg_read_header(&c, TRUE);
     if (jpeg_has_multiple_scans(&c) || (int)c.image_width != w || (int)c.image_height != h ||
-        (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB)) {
+        !jpeg_space(c.jpeg_color_space)) {
         if (why)
             *why = "not a baseline " + std::to_string(w) + "x" + std::to_string(h) + " image";
         jpeg_destroy_decompress(&c);
@@ -530,7 +541,7 @@ template <class F> JRows jpeg_rows(Stream& s, int w, int h, F&& row, std::string
     j_source(c, s);
     jpeg_read_header(&c, TRUE);
     if (jpeg_has_multiple_scans(&c) || (int)c.image_width != w || (int)c.image_height != h ||
-        (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB)) {
+        !jpeg_space(c.jpeg_color_space)) {
         jpeg_destroy_decompress(&c);
         return JRows::Misfit;
     }
@@ -617,7 +628,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     };
     if (!ctx)
         return fail(ArtStatus::Failed, "spng context");
-    spng_set_image_limits(ctx, kArtMaxWidth, 1u << 16);
+    spng_set_image_limits(ctx, kArtMaxWidth, kArtMaxHeight);
     spng_set_png_stream(ctx, p_read, &s);
     spng_ihdr ih;
     int r = spng_get_ihdr(ctx, &ih);
@@ -1043,7 +1054,7 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
         c.progress = &prog.pub;
     j_source(c, s);
     jpeg_read_header(&c, TRUE);
-    if (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB) {
+    if (!jpeg_space(c.jpeg_color_space)) {
         if (why)
             *why = "unsupported color space";
         if (cover)
@@ -1541,6 +1552,8 @@ void ArtService::stop()
     cv_.notify_all();
     if (th_.joinable())
         th_.join();
+    if (sync_)
+        flush_same();
     if (efd_ >= 0) {
         ::close(efd_);
         efd_ = -1;
@@ -4516,27 +4529,97 @@ bool ArtService::take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out)
     return true;
 }
 
-bool ArtService::is_bad(const ArtSource& s) const
+ArtStatus ArtService::bad_status(const ArtSource& s) const
 {
-    for (const Bad& b : bad_)
-        if (b.id == s.id && b.mtime == s.mtime && b.size == s.size)
-            return true;
-    return false;
+    auto at = [&](const Bad& b) { return b.id == s.id && b.mtime == s.mtime && b.size == s.size; };
+    if (std::any_of(bad_.begin(), bad_.end(), at))
+        return ArtStatus::Failed;
+    if (std::any_of(crashed_.begin(), crashed_.end(), at))
+        return ArtStatus::Crashed;
+    for (const Capped& b : capped_)
+        if (b.id == s.id && b.mtime == s.mtime && b.size == s.size && b.key == kCapKey)
+            return ArtStatus::Capped;
+    return ArtStatus::Ok;
 }
 
-void ArtService::mark_bad(const ArtSource& s)
+std::vector<uint8_t> ArtService::bad_bytes() const
 {
-    if (is_bad(s))
-        return;
-    bad_.erase(std::remove_if(bad_.begin(), bad_.end(), [&](const Bad& b) { return b.id == s.id; }), bad_.end());
-    bad_.push_back({s.id, s.mtime, s.size});
-    std::vector<uint8_t> b(bad_.size() * sizeof(Bad));
-    memcpy(b.data(), bad_.data(), b.size());
-    std::string path = data_ + "/art.bad";
+    Bad head{kBadMagic, kBadFormat, 0};
+    std::vector<uint8_t> b((bad_.size() + 1) * sizeof(Bad));
+    memcpy(b.data(), &head, sizeof head);
+    if (!bad_.empty())
+        memcpy(b.data() + sizeof head, bad_.data(), bad_.size() * sizeof(Bad));
+    return b;
+}
+
+void ArtService::write_list(const char* name, std::vector<uint8_t> b)
+{
+    std::string path = data_ + "/" + name;
     if (persist_)
         persist_->write(path, std::move(b));
     else
         write_atomic(path, b.data(), b.size());
+}
+
+void ArtService::mark_capped(const ArtSource& s)
+{
+    if (bad_status(s) != ArtStatus::Ok)
+        return;
+    capped_.erase(std::remove_if(capped_.begin(), capped_.end(),
+                                 [&](const Capped& b) { return b.id == s.id || b.key != kCapKey; }),
+                  capped_.end());
+    capped_.push_back({s.id, s.mtime, s.size, kCapKey});
+    std::vector<uint8_t> b(capped_.size() * sizeof(Capped));
+    memcpy(b.data(), capped_.data(), b.size());
+    write_list("art.capped", std::move(b));
+}
+
+bool ArtService::same_as(const ArtSource& track, const ArtSource& album)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    auto it = same_.find(track.id);
+    if (it == same_.end())
+        return false;
+    const Same& m = it->second;
+    return m.track.mtime == track.mtime && m.track.size == track.size && m.album.id == album.id &&
+           m.album.mtime == album.mtime && m.album.size == album.size;
+}
+
+void ArtService::mark_same(const ArtSource& track, const ArtSource& album)
+{
+    if (same_as(track, album))
+        return;
+    std::lock_guard<std::mutex> l(mu_);
+    if (same_.size() >= kSameMax && !same_.count(track.id))
+        same_.erase(same_.begin());
+    same_[track.id] = {{track.id, track.mtime, track.size}, {album.id, album.mtime, album.size}};
+    same_dirty_ = true;
+}
+
+void ArtService::flush_same()
+{
+    std::vector<uint8_t> b;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!same_dirty_)
+            return;
+        same_dirty_ = false;
+        b.reserve(same_.size() * sizeof(Same));
+        for (const auto& m : same_) {
+            const uint8_t* p = (const uint8_t*)&m.second;
+            b.insert(b.end(), p, p + sizeof(Same));
+        }
+    }
+    write_list("art.same", std::move(b));
+}
+
+void ArtService::mark_bad(const ArtSource& s)
+{
+    if (bad_status(s) != ArtStatus::Ok)
+        return;
+    bad_.erase(std::remove_if(bad_.begin(), bad_.end(), [&](const Bad& b) { return b.id == s.id; }), bad_.end());
+    bad_.push_back({s.id, s.mtime, s.size});
+    write_list("art.bad", bad_bytes());
 }
 
 bool ArtService::arena_ready() { return arena_.cap() || arena_.init(kArtArena); }
@@ -4599,10 +4682,38 @@ void ArtService::clear_inflight()
 void ArtService::recover()
 {
     std::vector<uint8_t> b;
-    if (read_file(data_ + "/art.bad", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
-        bad_.resize(b.size() / sizeof(Bad));
+    if (read_file(data_ + "/art.bad", b, 1 << 20) && b.size() % sizeof(Bad) == 0 && !b.empty()) {
+        Bad head;
+        memcpy(&head, b.data(), sizeof head);
+        if (head.id == kBadMagic && head.mtime == kBadFormat) {
+            bad_.resize(b.size() / sizeof(Bad) - 1);
+            if (!bad_.empty())
+                memcpy(bad_.data(), b.data() + sizeof head, b.size() - sizeof head);
+        } else {
+            log_info("funeos: art.bad of an earlier build dropped, %zu marks\n", b.size() / sizeof(Bad));
+            bad_.clear();
+            std::vector<uint8_t> nb = bad_bytes();
+            write_atomic(data_ + "/art.bad", nb.data(), nb.size());
+        }
+    }
+    if (read_file(data_ + "/art.crashed", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
+        crashed_.resize(b.size() / sizeof(Bad));
         if (!b.empty())
-            memcpy(bad_.data(), b.data(), b.size());
+            memcpy(crashed_.data(), b.data(), b.size());
+    }
+    if (read_file(data_ + "/art.capped", b, 1 << 20) && b.size() % sizeof(Capped) == 0) {
+        capped_.resize(b.size() / sizeof(Capped));
+        if (!b.empty())
+            memcpy(capped_.data(), b.data(), b.size());
+    }
+    if (read_file(data_ + "/art.same", b, kSameMax * sizeof(Same)) && b.size() % sizeof(Same) == 0) {
+        std::lock_guard<std::mutex> l(mu_);
+        same_.clear();
+        for (size_t i = 0; i + sizeof(Same) <= b.size(); i += sizeof(Same)) {
+            Same m;
+            memcpy(&m, b.data() + i, sizeof m);
+            same_[m.track.id] = m;
+        }
     }
     if (board::kArtAskedFirst && read_file(data_ + "/art.suspect", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
         suspect_.resize(b.size() / sizeof(Bad));
@@ -4622,12 +4733,12 @@ void ArtService::recover()
             write_atomic(data_ + "/art.suspect", all.data(), all.size());
         } else if (set) {
             fprintf(stderr, "funeos: art %016llx crashed a decode, negative cache\n", (unsigned long long)x.id);
-            bad_.erase(std::remove_if(bad_.begin(), bad_.end(), [&](const Bad& o) { return o.id == x.id; }),
-                       bad_.end());
-            bad_.push_back(x);
-            std::vector<uint8_t> all(bad_.size() * sizeof(Bad));
-            memcpy(all.data(), bad_.data(), all.size());
-            write_atomic(data_ + "/art.bad", all.data(), all.size());
+            crashed_.erase(std::remove_if(crashed_.begin(), crashed_.end(), [&](const Bad& o) { return o.id == x.id; }),
+                           crashed_.end());
+            crashed_.push_back(x);
+            std::vector<uint8_t> all(crashed_.size() * sizeof(Bad));
+            memcpy(all.data(), crashed_.data(), all.size());
+            write_atomic(data_ + "/art.crashed", all.data(), all.size());
             if constexpr (board::kArtAskedFirst) {
                 ArtSource g;
                 g.id = x.id;
@@ -4791,6 +4902,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         return;
     }
     bool alt = thumbs && same_picture(j.src, j.alt);
+    if (alt)
+        mark_same(j.src, j.alt);
     const ArtSource& src = alt ? j.alt : j.src;
     if (alt && try_hit(src, j, timed ? t0 : 0, !fill, ahead, other)) {
         posted();
@@ -4818,18 +4931,25 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         post(std::move(res));
         posted();
     };
-    if (is_bad(src)) {
+    ArtStatus marked = bad_status(src);
+    if (marked != ArtStatus::Ok) {
+        if (marked == ArtStatus::Crashed)
+            fprintf(stderr, "funeos: art %s: crashed a decode before, not decoded again\n", src.path.c_str());
+        res.status = marked;
         failed();
         return;
     }
     int fd = ::open(src.path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
+        fprintf(stderr, "funeos: art %s: %s, read error\n", src.path.c_str(), strerror(errno));
+        res.status = ArtStatus::Io;
         failed();
         return;
     }
     if (stale(fd, src)) {
         ::close(fd);
         log_info("funeos: art %s changed since the index\n", src.path.c_str());
+        res.status = ArtStatus::Io;
         failed();
         return;
     }
@@ -4843,6 +4963,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     if (!arena_ready()) {
         ::close(fd);
         fprintf(stderr, "funeos: art %s: arena not mapped\n", src.path.c_str());
+        res.status = ArtStatus::Io;
         failed();
         return;
     }
@@ -4906,9 +5027,12 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         bool cut = st == ArtStatus::Io || holding_.load() || access(src.path.c_str(), F_OK) != 0;
         fprintf(stderr, "funeos: art %s: %s%s\n", src.path.c_str(), why.c_str(),
                 st == ArtStatus::Io ? ", read error" : cut ? ", card going" : "");
-        if (!cut && thumbs)
+        if (!cut && thumbs && st == ArtStatus::Capped)
+            mark_capped(src);
+        else if (!cut && thumbs)
             mark_bad(src);
         res.bad = !cut;
+        res.status = cut ? ArtStatus::Io : st;
         slow(false);
         failed();
         return;
@@ -4958,6 +5082,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             res.ok = true;
             thumb_image(th.mem[i].data(), j.px, res.img);
         }
+    if (!res.ok && !fill)
+        fprintf(stderr, "funeos: art %016llx has no %d px thumb\n", (unsigned long long)j.src.id, j.px);
     int64_t t5 = stamp(), read_ns = th.read_ns, scale_ns = th.scale_ns;
     slow(false);
     if (!fill) {
@@ -5217,6 +5343,7 @@ void ArtService::run()
         bool walking = artists_ && store_.walking();
         {
             std::unique_lock<std::mutex> l(mu_);
+            due = due || same_dirty_;
             busy_ = false;
             fly_px_ = -1;
             fly_pre_ = fly_list_ = false;
@@ -5275,6 +5402,8 @@ void ArtService::run()
                 l.unlock();
                 if (posted)
                     wake();
+                if (release)
+                    flush_same();
                 bool cut = false;
                 if (artists_) {
                     if (release) {
@@ -5298,8 +5427,11 @@ void ArtService::run()
             if (idle && !held_) {
                 busy_ = true;
                 l.unlock();
-                store_.flush_origins();
-                store_.flush_index();
+                flush_same();
+                if (artists_) {
+                    store_.flush_origins();
+                    store_.flush_index();
+                }
                 continue;
             }
             auto blocked = [this] {
@@ -5677,6 +5809,8 @@ void ArtService::run()
         std::lock_guard<std::mutex> l(mu_);
         held = held_;
     }
+    if (!held)
+        flush_same();
     if (artists_ && !held) {
         store_.flush_origins();
         store_.flush_index();

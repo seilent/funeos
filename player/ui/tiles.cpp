@@ -1,6 +1,7 @@
 #include "tiles.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <unordered_set>
 
 #include "../core/log.h"
@@ -416,6 +417,8 @@ const TileCache::TrackArt* TileCache::track_art(uint32_t track)
             if (source(t.album, s) && snap_->album(t.album).art_name == kNone) {
                 if (s.id == a.src.id && s.mtime == a.src.mtime && s.size == a.src.size)
                     a.src = s;
+                else if (s.kind == a.src.kind && s.len == a.src.len && svc_ && svc_->same_as(a.src, s))
+                    a.src = s;
                 else if (s.kind == a.src.kind && s.len == a.src.len)
                     a.alt = s;
             }
@@ -510,15 +513,9 @@ const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio, SvcArtSta
     const TrackArt& a = *track_art(track);
     bool failed = false;
     const Image* img = a.src.kind != ArtKind::None ? fetch(a.src, px, &a.alt, &failed) : nullptr;
-    if (img || a.src.kind == ArtKind::None || failed)
+    if (img || a.src.kind == ArtKind::None || (failed && album_for(a.src, px)))
         return img ? img : get(t.album, px);
-    ArtSource s;
-    if (!source(t.album, s))
-        return nullptr;
-    auto e = map_.find(key(s, px));
-    if (probe_ && e != map_.end() && e->second.ok)
-        probe_gen_ = e->second.gen;
-    return e != map_.end() && e->second.ok ? &e->second.img : nullptr;
+    return nullptr;
 }
 
 CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key)
@@ -562,12 +559,13 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
         };
         bool failed = false, unused = false;
         tile = have(src, failed);
-        if (!tile && failed && album.kind != ArtKind::None)
+        if (!tile && failed && album.kind != ArtKind::None && album_for(src, px))
             tile = have(album, unused);
     }
     if (tile)
         return CoverTile::Ready;
-    bool wait = pending_.count(this->key(src, px)) || (album.kind != ArtKind::None && pending_.count(this->key(album, px)));
+    bool wait = pending_.count(this->key(src, px)) ||
+                (album.kind != ArtKind::None && album_for(src, px) && pending_.count(this->key(album, px)));
     return wait ? CoverTile::Wait : CoverTile::None;
 }
 
@@ -586,6 +584,13 @@ bool TileCache::first(uint32_t track, int px)
     }
     first_px_ = px;
     return first_key_ != 0;
+}
+
+bool TileCache::album_for(const ArtSource& s, int px) const
+{
+    auto it = map_.find(key(s, px));
+    return it != map_.end() && !it->second.ok &&
+           (it->second.status == ArtStatus::Failed || it->second.status == ArtStatus::Capped);
 }
 
 const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, bool* failed)
@@ -649,6 +654,12 @@ bool TileCache::pump()
     bool any = false;
     ArtResult r;
     while (svc_->take(r)) {
+        if (r.ok && (r.img.w != r.px || r.img.h != r.px)) {
+            fprintf(stderr, "funeos: art %016llx came %dx%d for a %d px tile, refused\n", (unsigned long long)r.id,
+                    r.img.w, r.img.h, r.px);
+            r.ok = false;
+            r.img = Image();
+        }
         auto it = pending_.begin();
         while (it != pending_.end() && !(it->second.src.id == r.id && key(it->second.src, r.px) == it->first))
             ++it;
@@ -709,6 +720,7 @@ bool TileCache::pump()
         lru_.push_front(k);
         Entry e;
         e.ok = r.ok;
+        e.status = r.status;
         e.ahead = ahead;
         e.gen = ++entry_gen_;
         e.seen = ahead ? 0 : frame_;
@@ -762,6 +774,28 @@ bool TileCache::shot_land(uint32_t album, int px)
     quiet(r);
     rev_++;
     return map_.size() > n;
+}
+
+bool TileCache::shot_post(uint32_t index, int px, int side, bool track, ArtStatus status)
+{
+    ArtSource s;
+    if (track && snap_ && index < snap_->tracks() && snap_->track(index).art_kind)
+        s = track_art(index)->src;
+    else if (!track && !source(index, s))
+        return false;
+    if (!svc_ || s.kind == ArtKind::None)
+        return false;
+    ArtResult r;
+    r.id = s.id;
+    r.px = px;
+    r.ok = status == ArtStatus::Ok;
+    r.status = status;
+    if (r.ok) {
+        r.img.w = r.img.h = side;
+        r.img.mem.assign((size_t)side * side, {});
+    }
+    svc_->shot_post(std::move(r));
+    return true;
 }
 #endif
 

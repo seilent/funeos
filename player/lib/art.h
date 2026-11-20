@@ -11,6 +11,7 @@
 #include <string>
 #include <sys/types.h>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "../board/board.h"
@@ -57,7 +58,7 @@ constexpr size_t thumb_work(int top)
 constexpr size_t kArtArena = board::kMem.art_source + thumb_work(kThumbMax);
 constexpr size_t kBtArtArena = board::kMem.bt_art_source + thumb_work(kThumbMax);
 
-enum class ArtStatus { Ok, Capped, Failed, Io, Stopped };
+enum class ArtStatus { Ok, Capped, Failed, Io, Stopped, Crashed };
 enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };
 enum class GetCode { Ok, NotFound, Busy };
 
@@ -127,6 +128,7 @@ struct ArtResult {
     int px = 0;
     uint32_t gen = 0;
     bool ok = false, ahead = false, stopped = false, bad = false, preload = false;
+    ArtStatus status = ArtStatus::Ok;
     ArtPath path = ArtPath::Decoded;
     Image img;
 };
@@ -384,6 +386,7 @@ public:
     void set_ui_fifo(const std::atomic<bool>* f) { ui_fifo_.store(f, std::memory_order_release); }
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
+    bool same_as(const ArtSource& track, const ArtSource& album);
     void fetch(const std::string& path);
     void fetch_lyrics(const std::string& path, std::shared_ptr<const Snapshot> snap = nullptr, uint32_t track = ~0u);
     void fetch_lyrics(const TrackView& v);
@@ -502,6 +505,7 @@ public:
         std::lock_guard<std::mutex> l(mu_);
         return jobs_.size() + (first_on_ ? 1 : 0);
     }
+    void shot_post(ArtResult r) { post(std::move(r)); }
 #endif
     uint32_t backdrops_decoded() const { return bd_decoded_.load(); }
     size_t done_bytes(const void* skip = nullptr);
@@ -575,8 +579,13 @@ private:
     bool derive_row(const ArtSource& s, const Job& j, bool show, bool ahead, ArtPath path);
     bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true, bool ahead = false,
                  ArtPath path = ArtPath::Card);
-    bool is_bad(const ArtSource& s) const;
+    ArtStatus bad_status(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
+    std::vector<uint8_t> bad_bytes() const;
+    void write_list(const char* name, std::vector<uint8_t> b);
+    void mark_capped(const ArtSource& s);
+    void mark_same(const ArtSource& track, const ArtSource& album);
+    void flush_same();
     bool arena_ready();
     void clear_suspect(const ArtSource& s);
     bool fills_due() const { return writable_ && !fills_.empty() && (!board::kArtAskedFirst || screen_); }
@@ -698,7 +707,18 @@ private:
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;
-    std::vector<Bad> bad_, suspect_;
+    std::vector<Bad> bad_, suspect_, crashed_;
+    struct Capped {
+        uint64_t id;
+        int64_t mtime, size;
+        uint64_t key;
+    };
+    std::vector<Capped> capped_;
+    struct Same {
+        Bad track, album;
+    };
+    std::unordered_map<uint64_t, Same> same_;
+    bool same_dirty_ = false;
     int mark_fd_ = -1;
     ArtistStore store_;
     std::deque<PushJob> pushes_;

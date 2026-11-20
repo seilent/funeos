@@ -21827,6 +21827,21 @@ int64_t App::wake_step() const
     return w;
 }
 
+namespace {
+
+bool screen_sized(uint64_t id, const Image* plain, const Image* folded, const Backdrop& x)
+{
+    auto fits = [](const auto* i) { return !i || (i->w == kPortraitW && i->h == kPortraitH); };
+    if (fits(plain) && fits(folded) && (x.mem.empty() || fits(&x)))
+        return true;
+    fprintf(stderr, "funeos: backdrop %016llx came %dx%d, %dx%d and %dx%d, not the screen's, refused\n",
+            (unsigned long long)id, plain ? plain->w : 0, plain ? plain->h : 0, folded ? folded->w : 0,
+            folded ? folded->h : 0, x.w, x.h);
+    return false;
+}
+
+}
+
 void App::backdrop_tick(int64_t now)
 {
     np_.trim_backdrop(now);
@@ -21947,6 +21962,7 @@ void App::backdrop_tick(int64_t now)
     bool kept = board::kSaverGroundCut && waking && wake_ground_ && saver_.laid_ground();
     if (!held && !kept && bd_src_->take_backdrop(d) && !bd_cover_ && bd_want_ && d.key == bd_want_ &&
         d.crc == bd_crc_) {
+        d.ok = d.ok && screen_sized(d.key, d.plain.get(), nullptr, d.img);
         if (bd_change_at_ >= 0 && d.ok)
             log_info("funeos: backdrop %016llx handed off %lld ms after the track change, %lld ms after its track "
                      "showed\n",
@@ -22123,6 +22139,7 @@ void App::cover_tick(int64_t now)
     if (held || !bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_)
         return;
     cover_asked_ = 0;
+    d.ok = d.ok && screen_sized(d.id, d.plain.get(), d.folded.get(), d.img);
     if (d.ok && d.plain) {
         cover_img_ = std::make_shared<BdImage>();
         cover_img_->key = d.id;
@@ -31964,11 +31981,8 @@ void App::move_tile_art(MoveCtx& m)
 {
     int grid = std_px(kGridTile);
     const Image* img = album_.art_image();
-    if (!img) {
+    if (!img)
         img = tiles_.peek(album_.album(), grid);
-        if (img && img->w != grid)
-            img = nullptr;
-    }
     if (img && img->w > m.tile_px) {
         m.tile = *img;
         m.tile_px = img->w;

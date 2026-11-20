@@ -432,8 +432,7 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
                 q.gen = 0;
         }
         q.pix = q.img ? q.img->mem.data() : nullptr;
-        q.near = t.section == kPlayingSection && q.img && q.img->w == playing_thumb(side) && board::kScrollNearMove &&
-                 scrolling();
+        q.near = t.section == kPlayingSection && q.img && board::kScrollNearMove && scrolling();
     }
 }
 
@@ -488,7 +487,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             prof::Scope ps(prof::QpTiles);
             q.ok = draw_art_tile(c, fonts_, q.img, q.cover == CoverTile::None, t.title, r, q.border, frame,
                                  kept_text(role::boxCaption), tok::boxLines >> kFxBits, ring_a);
-        } else if (q.img && q.img->w == playing_thumb(r.x1 - r.x0)) {
+        } else if (q.img) {
             {
                 prof::Scope ps(prof::PlayBase);
                 draw_art_tile(c, nullptr, r, q.border, tile_zoom(r, kOne));

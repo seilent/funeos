@@ -37413,12 +37413,16 @@ void App::bt_event(const BtEvent& e, int64_t now)
             open_volume(now);
         return;
     }
-    if ((e.type != BtEvent::WrongRole && e.type != BtEvent::PhoneWaits && e.type != BtEvent::PickAgain) || off_)
+    if ((e.type != BtEvent::WrongRole && e.type != BtEvent::PhoneWaits && e.type != BtEvent::PickAgain &&
+         e.type != BtEvent::CodeNeeded) ||
+        off_)
         return;
     const BtDevice* d = bt_device(bt_, e.path);
     std::string name = d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path);
     if (e.type == BtEvent::PhoneWaits)
         toast_.show(now, name, "connect from your phone");
+    else if (e.type == BtEvent::CodeNeeded)
+        toast_.show(now, name, "use pair phone app");
     else if (e.type == BtEvent::PickAgain)
         toast_.show(now, name, e.value + " still playing");
     else
@@ -37629,11 +37633,17 @@ void App::open_pair_code(int64_t now)
     pair_wait_ = false;
     if (!pair_token_)
         return;
+    const char* yes = pair_receiver_ || pair_source_ ? "pair" : "pair phone";
+    if (!pair_code_) {
+        pair_title_ = "pair with";
+        svc_name_ask(DialogKind::PairCode, pair_title_.c_str(), pair_name_.empty() ? bt_address(pair_path_) : pair_name_,
+                     yes, "keep unpaired", now);
+        return;
+    }
     char t[32];
     snprintf(t, sizeof t, "code %06u", pair_passkey_);
-    pair_title_ = pair_code_ || pair_name_.empty() ? t : pair_name_;
-    const char* yes = pair_receiver_ || pair_source_ ? "pair" : "pair phone";
-    if (pair_code_ && !pair_name_.empty())
+    pair_title_ = t;
+    if (!pair_name_.empty())
         open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, yes, "keep unpaired"}, 2, now, 1);
     else
         open_dialog(DialogKind::PairCode, pair_title_.c_str(), {yes, "keep unpaired"}, 1, now);

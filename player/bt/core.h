@@ -131,7 +131,8 @@ struct BtModel {
 struct BtEvent {
     enum Type {
         Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
-        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain, Removed, PairFailed, KeyMissing
+        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain, Removed, PairFailed, KeyMissing,
+        CodeNeeded
     };
     Type type = Volume;
     int volume = 0;
@@ -419,6 +420,17 @@ private:
     void close_companion(const std::string& keep, bool live = true);
     int64_t window_due() const;
     void end_bonding();
+    const char* agent_cap() const;
+    void agent_sync();
+    bool asks(const BtDevice& d) const;
+    void ask_bond(BtDevice& d);
+    void bond_answer(bool yes, int64_t now);
+    bool authorize(const std::string& device, const std::string& uuid);
+    bool pend(const std::string& path) const;
+    bool pend_set(const std::string& path, bool on);
+    void pend_sweep();
+    bool jw(const std::string& path) const;
+    void jw_set(const std::string& path, bool on);
     void refuse_held();
     void drop_held();
     void held_reset();
@@ -561,6 +573,9 @@ private:
     std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
     bool hosted_ = false, trust_own_ = false, agent_on_ = false, user_ = false;
     uint32_t agent_call_ = 0;
+    std::string agent_cap_;
+    std::vector<std::string> pend_, jw_;
+    std::set<std::string> code_hinted_;
     std::vector<std::string> own_pairs_;
     bool hosted_call(const std::string& dest, const std::string& path, const std::string& iface,
                      const std::string& method) const;
@@ -571,7 +586,9 @@ private:
     BtTrack track_;
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
-    uint32_t held_ = 0;
+    uint32_t held_ = 0, ask_auth_ = 0, ask_seq_ = 0;
+    bool held_bond_ = false;
+    std::string ask_uuid_;
     BtWindow held_win_ = BtWindow::None;
     BtAsk held_ask_ = BtAsk::Code;
     int64_t held_by_ = -1, pair_by_ = -1;

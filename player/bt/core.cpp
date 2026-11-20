@@ -44,6 +44,7 @@ const char* const kBluez = "org.bluez";
 const char* const kBluealsa = "org.bluealsa";
 const char* const kProps = "org.freedesktop.DBus.Properties";
 const char* const kAgent = "/funeos/agent";
+const uint32_t kAskTokens = 0x80000000u;
 const int64_t kBackoff[] = {1000, 2000, 4000};
 const int64_t kRunGaps[] = {1000, 2000, 4000, 8000};
 const int64_t kRunB = 30000, kRunBJitter = 5000, kRunBEnd = 300000;
@@ -270,9 +271,9 @@ bool BtCore::list_targeted() const
 
 bool BtCore::trust_want(const BtDevice& d) const
 {
-    if (!trust_phones() || bt_sink_only(d))
+    if (!trust_phones() || bt_sink_only(d) || pend(d.path))
         return false;
-    return d.path == m_.last_phone || (d.window_paired && (m_.window == BtWindow::Receiver || d.path == m_.bonding));
+    return d.path == m_.last_phone || (d.window_paired && d.path == m_.bonding);
 }
 
 bool BtCore::trust_targeted() const
@@ -650,11 +651,12 @@ void BtCore::open_companion(int64_t now)
     m_.pair_target.clear();
     bonded_at_open_.clear();
     for (auto& d : m_.devices)
-        if (d.paired)
+        if (d.paired && !jw(d.path))
             bonded_at_open_.insert(d.path);
     approved_.clear();
     m_.approved.clear();
     approved_at_ = -1;
+    agent_sync();
     adapter_set("Pairable", true);
     adapter_set("Discoverable", true);
     log_info("funeos: bluetooth companion window open\n");
@@ -685,6 +687,7 @@ void BtCore::close_companion(const std::string& keep, bool live)
     log_info("funeos: bluetooth companion window closed\n");
     if (!live)
         return;
+    agent_sync();
     adapter_set("Discoverable", false);
     if (m_.bonding.empty())
         adapter_set("Pairable", false);
@@ -697,7 +700,15 @@ void BtCore::refuse_held()
 {
     if (!held_)
         return;
-    port_.agent_reply(held_, false, "");
+    if (held_bond_) {
+        if (ask_auth_)
+            port_.agent_reply(ask_auth_, false, "");
+        if (BtDevice* d = dev(held_dev_))
+            d->window_paired = false;
+        remove_device(held_dev_, "not confirmed on the panel");
+    } else {
+        port_.agent_reply(held_, false, "");
+    }
     BtEvent e;
     e.type = BtEvent::ConfirmEnd;
     e.path = held_dev_;
@@ -714,6 +725,9 @@ void BtCore::held_reset()
     held_win_ = BtWindow::None;
     held_ask_ = BtAsk::Code;
     held_by_ = -1;
+    held_bond_ = false;
+    ask_auth_ = 0;
+    ask_uuid_.clear();
 }
 
 bool BtCore::source_held() const { return (held_ && held_win_ == BtWindow::Source) || !shown_.empty(); }
@@ -730,14 +744,16 @@ void BtCore::source_end(int64_t now)
 
 void BtCore::held_tick(int64_t now)
 {
-    if (!held_ || held_win_ != BtWindow::Source)
+    if (!held_ || (held_win_ != BtWindow::Source && !held_bond_))
         return;
     if (held_by_ < 0) {
         held_by_ = now + kBtAgentMs;
     } else if (now >= held_by_) {
-        printf("funeos: bluetooth search request timed out before the answer\n");
+        bool bond = held_bond_;
+        printf("funeos: bluetooth %s timed out before the answer\n", bond ? "pairing" : "search request");
         refuse_held();
-        source_end(now);
+        if (!bond)
+            source_end(now);
     }
 }
 
@@ -812,6 +828,8 @@ bool BtCore::companion_bond(BtDevice& d, int64_t now)
     }
     removing_.erase(d.path);
     d.window_paired = false;
+    jw_set(d.path, false);
+    pend_set(d.path, false);
     if (d.path == m_.companion_phone) {
         close_companion(d.path);
         bind_events(d.path, d.path);
@@ -881,6 +899,9 @@ void BtCore::drop_hold()
 
 void BtCore::bond_gone(const std::string& path)
 {
+    pend_set(path, false);
+    jw_set(path, false);
+    code_hinted_.erase(path);
     if (path == held_bind_)
         drop_hold();
     if (path == sink_check_) {
@@ -903,6 +924,10 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
         held_reset();
         source_end(now);
         dirty_ = true;
+        return;
+    }
+    if (held_bond_) {
+        bond_answer(yes, now);
         return;
     }
     port_.agent_reply(token, yes, "");
@@ -984,6 +1009,200 @@ void BtCore::end_bonding()
     dirty_ = true;
 }
 
+const char* BtCore::agent_cap() const
+{
+    bool con = cpair_.open && !con_window_open();
+    return m_.window == BtWindow::Companion || con ? "DisplayYesNo" : "NoInputNoOutput";
+}
+
+void BtCore::agent_sync()
+{
+    const char* cap = agent_cap();
+    if (hosted_ || !bluez_ || agent_cap_ == cap)
+        return;
+    if (!agent_cap_.empty())
+        call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent", {BtArg::path(kAgent)});
+    agent_cap_ = cap;
+    agent_call_ = call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
+                       {BtArg::path(kAgent), BtArg::str(cap)});
+    call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", {BtArg::path(kAgent)});
+    log_info("funeos: bluetooth agent %s\n", cap);
+}
+
+bool BtCore::asks(const BtDevice& d) const
+{
+    return d.window_paired && m_.window == BtWindow::Receiver && d.path != m_.bonding && !removing_.count(d.path);
+}
+
+void BtCore::ask_bond(BtDevice& d)
+{
+    if (held_ && held_dev_ == d.path)
+        return;
+    if (held_) {
+        d.window_paired = false;
+        remove_device(d.path, "another pairing waits for the answer");
+        return;
+    }
+    if (!pend_set(d.path, true)) {
+        d.window_paired = false;
+        remove_device(d.path, "pairing record not written");
+        BtEvent e;
+        e.type = BtEvent::PairFailed;
+        e.path = d.path;
+        e.value = "not saved";
+        ev_.push_back(e);
+        return;
+    }
+    held_ = kAskTokens | ++ask_seq_;
+    held_dev_ = d.path;
+    held_bond_ = true;
+    BtEvent e;
+    e.type = BtEvent::Confirm;
+    e.path = d.path;
+    e.value = d.alias.empty() ? d.address : d.alias;
+    e.token = held_;
+    e.window = BtWindow::Receiver;
+    ev_.push_back(e);
+    log_info("funeos: bluetooth pairing from %s waits for the answer\n",
+             d.address.empty() ? d.path.c_str() : d.address.c_str());
+    dirty_ = true;
+}
+
+void BtCore::bond_answer(bool yes, int64_t now)
+{
+    std::string path = held_dev_, uuid = ask_uuid_;
+    uint32_t auth = ask_auth_;
+    held_reset();
+    BtDevice* d = dev(path);
+    log_info("funeos: bluetooth pairing from %s %s\n", d && !d->address.empty() ? d->address.c_str() : path.c_str(),
+             yes ? "accepted" : "refused");
+    if (!yes) {
+        if (auth)
+            port_.agent_reply(auth, false, "");
+        remove_device(path, "refused on the panel");
+        return;
+    }
+    if (!pend_set(path, false)) {
+        if (auth)
+            port_.agent_reply(auth, false, "");
+        remove_device(path, "pairing record not cleared");
+        BtEvent e;
+        e.type = BtEvent::PairFailed;
+        e.path = path;
+        e.value = "not saved";
+        ev_.push_back(e);
+        return;
+    }
+    jw_set(path, true);
+    m_.bonding = path;
+    m_.pair_confirms++;
+    bonding_end_ = std::max(m_.window_end, now + kBtResolveMs);
+    adapter_set("Discoverable", false);
+    m_.window = BtWindow::None;
+    m_.pair_target.clear();
+    dirty_ = true;
+    if (d && !d->trusted) {
+        trust_.calls[set(kBluez, path, "org.bluez.Device1", "Trusted", BtArg::var(true))] = {path, true};
+        m_.trust_writes++;
+    }
+    if (d && d->resolved)
+        check_device(*d, now);
+    if (auth)
+        port_.agent_reply(auth, authorize(path, uuid), "");
+}
+
+bool BtCore::authorize(const std::string& device, const std::string& uuid)
+{
+    const auto& allow = m_.role == BtRole::Receiver ? kReceiverAllow : kHeadphonesAllow;
+    const BtDevice* d = dev(device);
+    bool saved = m_.output_bt && (device == allowed_headset_ || (device == m_.last_headset &&
+                                                                   (allowed_headset_.empty() || !saved_up())));
+    bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
+                 (!handoff_.old.empty() && device == handoff_.old);
+    bool gone = removing_.count(device) != 0 || pend(device);
+    bool who = !gone && (m_.role == BtRole::Receiver
+                             ? !none_role() && !other && !(d && bt_sink_only(*d))
+                             : !device.empty() && (saved || device == m_.pair_target ||
+                                                   (m_.output_bt && d && d->paired && has(d->uuids, kBtSinkUuid) &&
+                                                    !candidate(*d) && !saved_up())));
+    bool ok = false;
+    for (auto& a : allow)
+        if (who && uuid.compare(0, 8, a) == 0)
+            ok = true;
+    if (!ok) {
+        const char* why = "not a phone";
+        if (who)
+            why = "not on the allow list";
+        else if (gone)
+            why = "forgotten";
+        else if (m_.role != BtRole::Receiver)
+            why = "not the headset";
+        else if (none_role())
+            why = "receiver off";
+        else if (!handoff_.old.empty() && device == handoff_.old)
+            why = "handed off";
+        else if (other)
+            why = "another phone has audio";
+        printf("funeos: bluetooth service %.8s from %s refused, %s\n", uuid.c_str(),
+               d && !d->address.empty() ? d->address.c_str() : device.c_str(), why);
+    }
+    return ok;
+}
+
+bool BtCore::pend(const std::string& path) const
+{
+    std::string a = con::path_addr(path);
+    return !a.empty() && std::find(pend_.begin(), pend_.end(), a) != pend_.end();
+}
+
+bool BtCore::pend_set(const std::string& path, bool on)
+{
+    std::string a = con::path_addr(path);
+    if (a.empty())
+        return false;
+    if (pend(path) == on)
+        return true;
+    std::vector<std::string> next = pend_;
+    if (on)
+        next.push_back(a);
+    else
+        next.erase(std::remove(next.begin(), next.end(), a), next.end());
+    if (!con::write_list(con_paths().data() + "/bt/pairing.pending", con_uid_, next)) {
+        printf("funeos: bluetooth pairing record write failed\n");
+        return false;
+    }
+    pend_ = next;
+    return true;
+}
+
+void BtCore::pend_sweep()
+{
+    if (pend_.empty() || m_.adapter.empty())
+        return;
+    for (const BtDevice& d : m_.devices)
+        if (d.paired && pend(d.path) && !removing_.count(d.path))
+            remove_device(d.path, "pairing not answered before a restart");
+}
+
+bool BtCore::jw(const std::string& path) const
+{
+    std::string a = con::path_addr(path);
+    return !a.empty() && std::find(jw_.begin(), jw_.end(), a) != jw_.end();
+}
+
+void BtCore::jw_set(const std::string& path, bool on)
+{
+    std::string a = con::path_addr(path);
+    if (hosted_ || a.empty() || jw(path) == on)
+        return;
+    if (on)
+        jw_.push_back(a);
+    else
+        jw_.erase(std::remove(jw_.begin(), jw_.end(), a), jw_.end());
+    if (!con::write_list(con_paths().data() + "/bt/justworks.bonds", con_uid_, jw_))
+        printf("funeos: bluetooth just works bond list write failed\n");
+}
+
 void BtCore::set_companion(bool on, const std::string& phone_path, int64_t now)
 {
     (void)now;
@@ -1022,7 +1241,8 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     const BtDevice* d = dev(device);
     bool rate = conns_.size() < (size_t)proto::refuseCount;
     conns_.push_back(now);
-    bool ok = m_.companion && m_.profile && !gated() && d && d->paired && rate;
+    bool code = d && !jw(device) && !pend(device) && !(d->window_paired && device != m_.bonding);
+    bool ok = m_.companion && m_.profile && !gated() && d && d->paired && rate && code;
     bool window = ok && m_.window == BtWindow::Companion;
     bool known = window && (bonded_at_open_.count(device) || device == approved_);
     bool gone = removing_.count(device) != 0;
@@ -1038,9 +1258,13 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     port_.profile_reply(token, ok);
     if (!ok) {
         printf("funeos: companion connection from %s refused%s\n", d && !d->address.empty() ? d->address.c_str() : device.c_str(),
-               rate ? "" : ", rate");
+               !rate ? ", rate" : d && !code ? ", paired with no code" : "");
         if (fd >= 0)
             ::close(fd);
+        if (d && jw(device) && m_.window == BtWindow::Companion)
+            remove_device(device, "paired with no code, pair again with the code");
+        else if (d && jw(device) && code_hinted_.insert(device).second)
+            post(BtEvent::CodeNeeded, device);
         return;
     }
     BtEvent e;
@@ -1621,11 +1845,8 @@ void BtCore::on_name(const std::string& name, const std::string& owner, int64_t 
             return;
         bluez_ = true;
         con_profile_block_ = false;
-        if (!hosted_) {
-            call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
-                 {BtArg::path(kAgent), BtArg::str("DisplayYesNo")});
-            call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", {BtArg::path(kAgent)});
-        }
+        agent_cap_.clear();
+        agent_sync();
         if (!adapter_seen_)
             adapter_deadline_ = now + kBtAdapterMs;
         return;
@@ -1662,6 +1883,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         adapter_deadline_ = -1;
         if (!adapter_seen_) {
             adapter_seen_ = true;
+            pend_sweep();
             con_profile(con_ready());
             bring_up(now);
         }
@@ -1986,6 +2208,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         if (!r.ok) {
             printf("funeos: bluetooth agent refused, %s %s\n", r.error.c_str(), r.message.c_str());
             agent_on_ = false;
+            agent_cap_.clear();
         }
         return;
     }
@@ -3225,7 +3448,7 @@ void BtCore::forget(const std::string& path, const char* why)
 
 void BtCore::open_pairing(int64_t now)
 {
-    if (refused("pairing"))
+    if (hosted_ || refused("pairing"))
         return;
     close_companion("");
     if (run_.active && run_.kind == Kind::Phone && run_.origin != Origin::Loss) {
@@ -3242,6 +3465,7 @@ void BtCore::open_pairing(int64_t now)
     m_.window = BtWindow::Receiver;
     m_.window_end = now + kBtWindowMs;
     m_.pair_target.clear();
+    agent_sync();
     adapter_set("Pairable", true);
     adapter_set("Discoverable", true);
     dirty_ = true;
@@ -3267,6 +3491,7 @@ void BtCore::search(int64_t now)
     m_.window_end = now + kBtWindowMs;
     m_.pair_failed.clear();
     m_.connect_failed.clear();
+    agent_sync();
     adapter_set("Pairable", true);
     if (!m_.adapter.empty())
         call(kBluez, m_.adapter, "org.bluez.Adapter1", "StartDiscovery");
@@ -3292,7 +3517,7 @@ void BtCore::pair(const std::string& path, int64_t now)
     }
     if (hosted_ && !agent_on_) {
         agent_call_ = call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
-                           {BtArg::path(kAgent), BtArg::str("DisplayYesNo")});
+                           {BtArg::path(kAgent), BtArg::str(agent_cap())});
         agent_on_ = true;
     }
     if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Pair")) {
@@ -3337,6 +3562,7 @@ void BtCore::close_window()
         adapter_set("Pairable", false);
     m_.window = BtWindow::None;
     m_.pair_target.clear();
+    agent_sync();
     dirty_ = true;
 }
 
@@ -3345,7 +3571,10 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
 {
     if (method == "Release" || method == "Cancel") {
         port_.agent_reply(token, true, "");
-        if (method == "Cancel" && (held_ || approved_at_ >= 0)) {
+        if (method == "Cancel" && held_bond_) {
+            ask_auth_ = 0;
+            ask_uuid_.clear();
+        } else if (method == "Cancel" && (held_ || approved_at_ >= 0)) {
             if (held_) {
                 const BtDevice* d = dev(held_dev_);
                 printf("funeos: bluetooth confirm from %s cancelled before the answer\n",
@@ -3373,37 +3602,15 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         return;
     }
     if (method == "AuthorizeService") {
-        const auto& allow = m_.role == BtRole::Receiver ? kReceiverAllow : kHeadphonesAllow;
-        const BtDevice* d = dev(device);
-        bool saved = m_.output_bt && (device == allowed_headset_ || (device == m_.last_headset &&
-                                                                       (allowed_headset_.empty() || !saved_up())));
-        bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
-                     (!handoff_.old.empty() && device == handoff_.old);
-        bool who = m_.role == BtRole::Receiver
-                       ? !none_role() && !other && !(d && bt_sink_only(*d))
-                       : !device.empty() && (saved || device == m_.pair_target ||
-                                             (m_.output_bt && d && d->paired && has(d->uuids, kBtSinkUuid) &&
-                                              !candidate(*d) && !saved_up()));
-        bool ok = false;
-        for (auto& a : allow)
-            if (who && uuid.compare(0, 8, a) == 0)
-                ok = true;
-        port_.agent_reply(token, ok, "");
-        if (!ok) {
-            const char* why = "not a phone";
-            if (who)
-                why = "not on the allow list";
-            else if (m_.role != BtRole::Receiver)
-                why = "not the headset";
-            else if (none_role())
-                why = "receiver off";
-            else if (!handoff_.old.empty() && device == handoff_.old)
-                why = "handed off";
-            else if (other)
-                why = "another phone has audio";
-            printf("funeos: bluetooth service %.8s from %s refused, %s\n", uuid.c_str(),
-                   d && !d->address.empty() ? d->address.c_str() : device.c_str(), why);
+        BtDevice* d = dev(device);
+        if (d && asks(*d))
+            ask_bond(*d);
+        if (held_bond_ && device == held_dev_) {
+            ask_auth_ = token;
+            ask_uuid_ = uuid;
+            return;
         }
+        port_.agent_reply(token, authorize(device, uuid), "");
         return;
     }
     bool receiver = (m_.window == BtWindow::Receiver || (!m_.bonding.empty() && device == m_.bonding)) &&
@@ -3557,19 +3764,26 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
         d.window_paired = own(d.path);
     } else if (d.paired && !was_paired) {
         d.paired_at = now;
-        if (m_.window == BtWindow::Companion && d.path != m_.bonding) {
+        bool receiver = m_.window == BtWindow::Receiver && !(fresh && kept(d.path));
+        bool source = m_.window == BtWindow::Source && (d.path == m_.pair_target || pairing(d.path));
+        if (fresh && pend(d.path)) {
+            pend_sweep();
+        } else if (m_.window == BtWindow::Companion && d.path != m_.bonding) {
             if (!bonded_at_open_.count(d.path) && companion_bond(d, now))
                 return;
-        } else if (m_.window != BtWindow::None || d.path == m_.bonding) {
+        } else if (receiver || source || d.path == m_.bonding) {
             d.window_paired = true;
+            if (source)
+                pend_set(d.path, false);
             if (d.path == m_.bonding)
                 bonding_end_ = std::max(bonding_end_, now + kBtResolveMs);
-            if (!d.trusted && (m_.window == BtWindow::Receiver || d.path == m_.bonding)) {
+            if (!d.trusted && d.path == m_.bonding) {
                 trust_.calls[set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(true))] = {d.path, true};
                 m_.trust_writes++;
             }
-        } else if (!fresh && (none_role() || m_.role == BtRole::Headphones) && !kept(d.path) &&
-                   d.path != m_.pair_target && d.path != allowed_headset_) {
+            if (asks(d))
+                ask_bond(d);
+        } else if (!fresh && !kept(d.path) && d.path != m_.pair_target && d.path != allowed_headset_) {
             remove_device(d.path, "paired outside a window");
         }
     }
@@ -3607,18 +3821,31 @@ void BtCore::check_device(BtDevice& d, int64_t now)
 {
     if (!d.paired || gated())
         return;
+    if (removing_.count(d.path)) {
+        d.checked = true;
+        return;
+    }
     const char* want = peer_uuid(m_.role);
     if (d.window_paired) {
         UserAct act(user_, hosted_ && own(d.path));
         bool fits = has(d.uuids, want);
         if (!d.resolved && !d.uuids.empty())
             return;
-        d.window_paired = false;
         bool bonding = d.path == m_.bonding;
+        bool head = !fits && m_.role == BtRole::Receiver && (bonding || m_.window == BtWindow::Receiver) &&
+                    has(d.uuids, kBtSinkUuid);
+        if (asks(d) && (fits || head)) {
+            ask_bond(d);
+            return;
+        }
+        if (held_bond_ && held_dev_ == d.path) {
+            refuse_held();
+            return;
+        }
+        d.window_paired = false;
         if (bonding)
             end_bonding();
-        if (!fits && m_.role == BtRole::Receiver && (bonding || m_.window == BtWindow::Receiver) &&
-            has(d.uuids, kBtSinkUuid)) {
+        if (head) {
             headset_bond(d);
             return;
         }
@@ -3635,6 +3862,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         }
         BtWindow w = bonding ? BtWindow::Receiver : m_.window;
         if (w == BtWindow::Source) {
+            jw_set(d.path, true);
             m_.last_headset = d.path;
             allowed_headset_ = d.path;
             search_resume_.clear();
@@ -4627,6 +4855,10 @@ void BtCore::tick(int64_t now)
             post(BtEvent::PairFailed, d.path);
             if (d.path == m_.bonding)
                 end_bonding();
+            if (held_bond_ && held_dev_ == d.path) {
+                refuse_held();
+                continue;
+            }
             if (d.path != m_.last_phone) {
                 UserAct act(user_, hosted_ && own(d.path));
                 forget(d.path, "window no uuids");
@@ -4686,7 +4918,7 @@ int64_t BtCore::next_at() const
     if (sw_.active)
         min(sw_.phase == 4 ? sw_.settle_at : sw_.deadline);
     min(window_due());
-    if (held_ && held_win_ == BtWindow::Source)
+    if (held_ && (held_win_ == BtWindow::Source || held_bond_))
         min(held_by_ < 0 ? 0 : held_by_);
     min(hold_until_);
     if (!held_ || held_dev_ != m_.bonding)
@@ -4829,6 +5061,19 @@ void BtCore::set_con_env(const std::string& root, uid_t uid, std::function<int64
     con_uid_ = uid;
     con_clock_ = std::move(clock);
     con_read_bonds();
+    auto list = [&](const char* name, std::vector<std::string>& out) {
+        std::string f = con_paths().data() + "/bt/" + name;
+        std::vector<std::string> v;
+        bool ok = false;
+        struct stat st;
+        out.clear();
+        if (con::read_list(f, con_uid_, true, v, ok) && ok)
+            out = v;
+        else if (lstat(f.c_str(), &st) == 0)
+            printf("funeos: bluetooth %s dropped, not a trusted address list\n", f.c_str());
+    };
+    list("pairing.pending", pend_);
+    list("justworks.bonds", jw_);
 }
 
 void BtCore::set_con_live(bool live, int64_t now)
@@ -5046,6 +5291,7 @@ void BtCore::con_pair_open(int64_t now)
 {
     cpair_.open = true;
     cpair_.poll_at = now + 500;
+    agent_sync();
     adapter_set("Pairable", true);
     adapter_set("Discoverable", true);
     con_resort(now);
@@ -5061,6 +5307,7 @@ void BtCore::con_pair_close(const char* why, int64_t now)
     cpair_ = ConPair();
     if (!was)
         return;
+    agent_sync();
     unlink(con_paths().pair().c_str());
     adapter_set("Discoverable", false);
     if (m_.bonding.empty() && m_.window == BtWindow::None)

@@ -7965,6 +7965,15 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 tap(2600, fx_int(60), tok::page_contentTop + fx_int(12));
                 end = 2650 + ms;
             }
+            if (has(fl, "codeneeded")) {
+                acts.push_back({2600, [&app](int t) {
+                                    BtEvent e;
+                                    e.type = BtEvent::CodeNeeded;
+                                    e.path = bt_path("AA:BB:CC:00:00:02");
+                                    app.bt_event(e, t);
+                                }});
+                end = 2600 + ms;
+            }
             if (has(fl, "waits")) {
                 acts.push_back({2600, [&app](int t) {
                                     BtEvent e;
@@ -7998,7 +8007,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 cf.code = !has(fl, "nocode");
                 cf.window = BtWindow::Receiver;
                 cf.path = bt_path("AA:BB:CC:00:00:02");
-                cf.value = has(fl, "story") ? story_peer("fune r1", "fune v1") : "Galaxy S24";
+                cf.value = has(fl, "story") ? story_peer("fune r1", "fune v1")
+                           : has(fl, "long")  ? "An Extremely Long Phone Name That Keeps Going Past The Second Line Of The "
+                                                "Pairing Dialog Box"
+                                              : "Galaxy S24";
                 acts.push_back({2600, [&app, cf](int t) { app.bt_event(cf, t); }});
                 end = 2600 + ms;
                 if (has(fl, "refused")) {

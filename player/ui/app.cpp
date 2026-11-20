@@ -23698,7 +23698,7 @@ bool App::animating(bool pan) const
         return true;
     if (nav_due(now_))
         return true;
-    if (storage_wanted() != storage_ && (page_settled() || (storage_ && phase_ == Phase::HomeEnter)))
+    if (storage_wanted() != storage_ && page_settled())
         return true;
     if (pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled())
         return true;
@@ -34389,8 +34389,7 @@ void App::frame_at(int64_t now, Presenter& p)
     bool wanted = storage_wanted();
     bool first = !framed_;
     framed_ = true;
-    bool unseen = storage_ && phase_ == Phase::HomeEnter;
-    if (wanted != storage_ && (page_settled() || first || unseen)) {
+    if (wanted != storage_ && (page_settled() || first)) {
         if (wanted && kbd_.active()) {
             kbd_.close();
             if (over_ == Over::Keyboard) {
@@ -34414,7 +34413,12 @@ void App::frame_at(int64_t now, Presenter& p)
         if (wanted && lock_shown_)
             lock_hide();
         storage_ = wanted;
-        if (unseen) {
+        if (wanted && phase_ == Phase::HomeEnter) {
+            phase_ = Phase::Home;
+            motion_end(now);
+            enter_owed_ = true;
+        } else if (!wanted && enter_owed_) {
+            enter_owed_ = false;
             begin_home_enter(now, ms(tok::motion_homeEnterStagger));
             motion_begin(now);
         }

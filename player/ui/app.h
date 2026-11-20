@@ -3665,7 +3665,7 @@ private:
     std::function<std::pair<uint32_t, uint32_t>()> mtp_count_;
     std::function<MountSeq()> mount_seq_;
     int64_t first_draw_ = -1;
-    bool framed_ = false;
+    bool framed_ = false, enter_owed_ = false;
     uint32_t boot_run_ = 0;
     uint32_t run_id_ = 0, run_gen_ = 0, run_want_ = 0;
     int run_sent_ = -1;

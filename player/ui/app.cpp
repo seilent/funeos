@@ -17115,7 +17115,7 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_at_ = e.pressed();
         touch_first_ = menu_.first();
-        drag_top_ = jump ? jump_.offset() == 0 : menu_.form() == Menu::Dialog || menu_.at_top();
+        drag_top_ = jump ? jump_.offset() == 0 : menu_.at_top();
         drag_scrolled_ = false;
         drag_y_min_ = e.y;
         if (over_ == Over::Sheet && row_typed(menu_.hit(e.y))) {

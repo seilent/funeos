@@ -6140,10 +6140,15 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             enter_hub(kArtistPivot);
             at = 2600;
             slot(at, NavBar::Back, false);
-        } else if (what == "power") {
+        } else if (what == "power" || what == "powerlast") {
             enter_hub(kArtistPivot);
             at = 2600;
             key(at, Ev::PowerHold);
+            if (what == "powerlast") {
+                for (int i = 0; i < 4; i++)
+                    key(at + 600 + i * 120, Ev::KnobCw);
+                at += 1080;
+            }
         } else if (what == "display" || what == "settings" || what == "trip" || what == "liveon") {
             at = knob(1000, 5) + 120;
             key(at, Ev::KnobSelect);

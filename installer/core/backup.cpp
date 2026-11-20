@@ -6,6 +6,7 @@
 
 #include "../../player/lib/md5.h"
 #include "../../player/sig/sig.h"
+#include "journal.h"
 #include "ops.h"
 #include "os.h"
 #include "release.h"
@@ -495,53 +496,57 @@ PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const
             finished += it.bytes;
             continue;
         }
-        bool good = false;
-        std::string md5;
-        for (int attempt = 0; attempt < 2 && !good; attempt++) {
-            Copy s;
-            s.f = open_file(img + ".part", "wb");
-            if (!s.f) {
-                r.why = "cannot write " + img;
-                return r;
-            }
-            bool ok = true;
-            bool chunked = it.disk || it.bytes > kPartChunk;
-            for (uint64_t at = 0; ok && at < it.bytes;) {
-                if (io.stop() || skipped()) {
-                    fclose(s.f);
-                    remove_file(img + ".part");
-                    r.end = io.stop() ? PartsEnd::Stopped : PartsEnd::Skipped;
-                    return r;
-                }
-                uint64_t len = chunked ? std::min(kPartChunk, it.bytes - at) : it.bytes;
-                std::string cmd = chunked ? dump_disk_cmd(it.offset + at, len) : dump_cmd(it.name);
-                s.part = Md5();
-                uint64_t before = s.n;
-                ok = io.adb.exec(cmd, [&](const uint8_t* p, size_t n) { return s.add(p, n); }, kDumpIdleMs);
-                std::string got_md5, sum = sh_text(io.adb, std::string("cat ") + kDumpMd5);
-                uint64_t unit_bytes = 0;
-                ok = ok && s.ok && parse_sum(sum, got_md5, unit_bytes) && unit_bytes == len && s.n - before == len &&
-                     got_md5 == s.part.hex();
-                if (!ok)
-                    io.log.say("backup %s at %llu: unit '%s', %llu bytes here", it.item.c_str(), (unsigned long long)at,
-                               sum.c_str(), (unsigned long long)(s.n - before));
-                at += len;
-                if (io.progress)
-                    io.progress(finished + s.n, total);
-            }
-            ok = flush_file(s.f) && ok && s.n == it.bytes;
-            fclose(s.f);
-            if (ok) {
-                md5 = s.whole.hex();
-                good = rename_file(img + ".part", img);
-            } else {
-                remove_file(img + ".part");
-            }
-        }
-        if (!good) {
-            r.why = it.item + " did not read back the same twice";
+        Copy s;
+        s.f = open_file(img + ".part", "wb");
+        if (!s.f) {
+            r.why = "cannot write " + img;
             return r;
         }
+        bool chunked = it.disk || it.bytes > kPartChunk;
+        for (uint64_t at = 0; r.why.empty() && at < it.bytes;) {
+            if (io.stop() || skipped()) {
+                fclose(s.f);
+                remove_file(img + ".part");
+                r.end = io.stop() ? PartsEnd::Stopped : PartsEnd::Skipped;
+                return r;
+            }
+            uint64_t len = chunked ? std::min(kPartChunk, it.bytes - at) : it.bytes;
+            std::string cmd = chunked ? dump_disk_cmd(it.offset + at, len) : dump_cmd(it.name);
+            s.part = Md5();
+            uint64_t before = s.n;
+            bool ran = io.adb.exec(cmd, [&](const uint8_t* p, size_t n) { return s.add(p, n); }, kDumpIdleMs);
+            std::string err = ran ? "" : io.adb.error(), got_md5, sum = sh_text(io.adb, std::string("cat ") + kDumpMd5);
+            uint64_t unit_bytes = 0, here = s.n - before;
+            bool parsed = parse_sum(sum, got_md5, unit_bytes);
+            std::string stopped =
+                "The partition backup to this computer stopped at " + it.item + ", byte " + std::to_string(at);
+            if (!ran)
+                r.why = stopped + " (" + err + "). Run install again.";
+            else if (!s.ok)
+                r.why = "cannot write " + img;
+            else if (!parsed)
+                r.why = stopped + ": the player's checksum reads '" + journal_shown(sum) + "'. Run install again.";
+            else if (unit_bytes != len || here != len || got_md5 != s.part.hex())
+                r.why = stopped + ": the player sent " + got_md5 + " for " + std::to_string(unit_bytes) +
+                        " bytes, this computer got " + s.part.hex() + " for " + std::to_string(here) +
+                        " bytes. Run install again.";
+            r.chunk = !r.why.empty() && (!ran || s.ok);
+            if (!r.why.empty())
+                io.log.say("backup %s at %llu: unit '%s', %llu bytes here", it.item.c_str(), (unsigned long long)at,
+                           sum.c_str(), (unsigned long long)here);
+            at += len;
+            if (io.progress)
+                io.progress(finished + s.n, total);
+        }
+        bool flushed = flush_file(s.f);
+        fclose(s.f);
+        if (!r.why.empty() || !flushed || s.n != it.bytes || !rename_file(img + ".part", img)) {
+            remove_file(img + ".part");
+            if (r.why.empty())
+                r.why = "cannot write " + img;
+            return r;
+        }
+        std::string md5 = s.whole.hex();
         std::string line = "item " + it.item + " " + (it.disk ? "disk" : it.name) + " " + std::to_string(it.offset) +
                            " " + std::to_string(it.bytes) + " " + md5;
         if (!append_sync(progress, line + "\n")) {

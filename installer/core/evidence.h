@@ -15,12 +15,13 @@ constexpr uint64_t kMd5BigMs = 900000;
 
 struct FState {
     bool ok = false;
-    std::string successful, unbootable, current;
+    std::string successful, unbootable, current, why;
     int tries = -1;
 };
 
 FState read_f_state(Fastboot& fb, const Orientation& o);
 std::string f_state_text(const FState& f);
+std::string f_state_words(const FState& f, const Orientation& o);
 bool f_state_parse(const std::string& text, FState& f);
 bool f_state_before_unlock(const Journal& j, FState& f);
 bool f_never_used(const FState& f, const Orientation& o);

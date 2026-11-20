@@ -1616,11 +1616,55 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     }
     if (!flash_done())
         return flash_f(fb, o);
-    if (j_.has("bounce") && !j_.has("recovery_seen") && !rearm(fb, o, w))
-        return w;
+    if (j_.has("bounce") && !j_.has("recovery_seen") && !j_.has("bounce_read"))
+        return bounce_step(fb, o);
     none_line(kAfterWrites);
     fb.reboot();
     return again();
+}
+
+Flow::Step Flow::bounce_step(Fastboot& fb, const Orientation& o)
+{
+    FState f = read_f_state(fb, o);
+    if (fb.tainted())
+        return fb_fault(fb);
+    bool f_active = slot_index(f.current) == o.f(), s_active = slot_index(f.current) == o.s();
+    if (f.ok && !f_active && !s_active)
+        f.why = "current-slot: " + f.current;
+    if (!f.ok || !f.why.empty())
+        return slot_state(f.why);
+    j_.add("bounce_read", f_state_text(f));
+    std::string active = "active slot " + journal_shown(f.current), vars = f_state_words(f, o), cause;
+    if (f_active)
+        cause = "The player's loader now reads the copy funeOS was written to as the active one (" + vars + "; " +
+                active + "). The player stays in its loader.";
+    else if (f.unbootable != "no")
+        cause = "Its loader marked the copy funeOS was written to unbootable (slot " + o.f_slot() + ", " + active +
+                "): funeOS stopped before it marked that copy started, or that copy's loader did not load.";
+    else
+        cause = "Its loader did not try the copy funeOS was written to (slot " + o.f_slot() + ": " +
+                std::to_string(f.tries) + " tries left, " + active + ").";
+    std::string text;
+    if (j_.has("again") || again_used())
+        text = "funeOS could not start from the copy it was written to. Android works as before on the other copy. " +
+               cause;
+    else if (f_active)
+        text = "funeOS did not start, and the player's loader now reads the copy funeOS was written to as the active "
+               "one (" + vars + "; " + active + "). The player stays in its loader. Run install again.";
+    else
+        text = "funeOS did not start; the player went back to Android. " + cause +
+               " Run install again to try once more.";
+    if (s_active) {
+        none_line("");
+        fb.reboot();
+    }
+    return stop("went_back", text);
+}
+
+Flow::Step Flow::slot_state(const std::string& why)
+{
+    return stop("slot_state", "The player's loader did not report its slot state (" + journal_shown(why) +
+                                  "). The player stays in its loader.");
 }
 
 Flow::Step Flow::busy_unlock(Fastboot& fb, const Seen& s)
@@ -1661,7 +1705,8 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
             f = read_f_state(fb, o);
             if (!f.ok)
                 return fb.tainted() ? fb_fault(fb)
-                                    : fail("The player's loader did not report its slot state before the unlock.");
+                                    : fail("The player's loader did not report its slot state before the unlock (" +
+                                           journal_shown(f.why) + ").");
         }
         j_.add("f_state", f_state_text(f));
         reads_.push_back(std::string(kept ? "f_state kept " : "f_state ") + f_state_text(f));
@@ -1827,19 +1872,16 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
 
 bool Flow::rearm(Fastboot& fb, const Orientation& o, Step& w)
 {
-    auto active = [&] {
-        FbReply r = fb.set_active(o.f_slot());
-        if (r.status == FbStatus::Bad && r.text == "avb IO error")
-            w = fail("The player's loader could not write its A/B data (set_active, avb IO error).");
-        else if (r.status == FbStatus::Bad || r.status == FbStatus::Data)
-            w = desync(fb, "set_active:" + o.f_slot() + ": " + fb_reply_text(r), false);
-        else if (r.status == FbStatus::Fail)
-            w = fail("The player's loader refused to make the funeOS copy active (" + journal_shown(r.text) + ").");
-        else if (!r.ok())
-            w = fb_fault(fb);
-        return r.ok();
-    };
-    if (!active())
+    FbReply r = fb.set_active(o.f_slot());
+    if (r.status == FbStatus::Bad && r.text == "avb IO error")
+        w = fail("The player's loader could not write its A/B data (set_active, avb IO error).");
+    else if (r.status == FbStatus::Bad || r.status == FbStatus::Data)
+        w = desync(fb, "set_active:" + o.f_slot() + ": " + fb_reply_text(r), false);
+    else if (r.status == FbStatus::Fail)
+        w = fail("The player's loader refused to make the funeOS copy active (" + journal_shown(r.text) + ").");
+    else if (!r.ok())
+        w = fb_fault(fb);
+    if (!r.ok())
         return false;
     if (!f_vars(fb, o)) {
         w = fb.tainted() ? fb_fault(fb)
@@ -1848,28 +1890,23 @@ bool Flow::rearm(Fastboot& fb, const Orientation& o, Step& w)
     }
     if (!write(fb, "misc", misc_sector(), w))
         return false;
-    for (int i = 0; !f_vars(fb, o); i++) {
-        if (fb.tainted()) {
-            w = fb_fault(fb);
-            return false;
-        }
-        if (i > 0) {
-            w = fail("the funeOS copy is not active after the install record");
-            return false;
-        }
-        if (!active())
-            return false;
-    }
-    return true;
+    FState f;
+    if (f_vars(fb, o, &f))
+        return true;
+    w = fb.tainted() ? fb_fault(fb)
+                     : fail("The funeOS copy is not active after the install record was written (the loader reads "
+                            "active slot " + journal_shown(f.current) + "; " + f_state_words(f, o) +
+                            "). Run install again.");
+    return false;
 }
 
-bool Flow::f_vars(Fastboot& fb, const Orientation& o)
+bool Flow::f_vars(Fastboot& fb, const Orientation& o, FState* got)
 {
-    bool ok = false;
-    SlotVars f = slot_vars(fb, o.f());
-    std::string cs = fb_var(fb, "current-slot", ok);
-    return f.ok && ok && f.tries == kFactoryTries && f.successful == "no" && f.unbootable == "no" &&
-           slot_index(cs) == o.f();
+    FState f = read_f_state(fb, o);
+    if (got)
+        *got = f;
+    return f.ok && f.tries == kFactoryTries && f.successful == "no" && f.unbootable == "no" &&
+           slot_index(f.current) == o.f();
 }
 
 std::string Flow::misc_sector() const
@@ -2270,6 +2307,8 @@ Flow::RecView Flow::rec_view(Adb& a)
             v.read = true;
             v.bcb = trimmed(t.substr(3));
         }
+        if (t.rfind("result ", 0) == 0)
+            v.result = t.substr(7) == "none" ? "" : t.substr(7);
         if (t.rfind("record v1 ", 0) != 0)
             continue;
         std::istringstream in(t);
@@ -2375,10 +2414,15 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
         show(Gate::RecMenu);
         return again();
     }
-    j_.add("flash_F", "redo");
-    if (!j_.add("to_fastboot"))
-        return journal_failed();
-    return to_fastboot(a);
+    if (!v.record && v.result.empty())
+        return stop("record_gone", "The player's install record is gone and its recovery left no reason. Run install "
+                                   "again.");
+    if (!v.record)
+        return stop("record_gone", "The player's install record was cleared by its recovery (" +
+                                       journal_shown(v.result) + "). Run install again.");
+    return stop("record_other", "The player holds another install record (" + journal_shown(v.kind) + " " +
+                                    journal_shown(v.state) + " for slot " + journal_shown(v.target) + ", release " +
+                                    journal_shown(v.sha.substr(0, 8)) + "). Run install again.");
 }
 
 Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
@@ -2427,17 +2471,21 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
     }
     if (j_.get("readback") != "ok") {
         wait_line("Checking what was written.");
-        std::string unread, bad = readback(a, o, unread);
-        if (!unread.empty())
-            return fail("The read back of " + bad + " failed (" + unread + ").");
-        if (!bad.empty()) {
-            if (j_.get("readback").rfind("differ ", 0) == 0)
-                return stop("readback", "The player's " + bad + " does not read back as written. Run install again.");
-            j_.add("readback", "differ " + bad);
-            j_.add("flash_F", "redo");
-            if (!j_.add("to_fastboot"))
-                return journal_failed();
-            return to_fastboot(a);
+        Readback b = readback(a, o);
+        if (b.upt)
+            return fail("a105.upt changed since it was checked");
+        if (!b.unread.empty())
+            return fail("The read back of " + b.part + " failed (" + b.unread + ").");
+        if (!b.part.empty()) {
+            j_.add("readback", "differ " + b.part + " " + b.got + " " + b.want);
+            if (rec_busy(rec_view(a))) {
+                hand(o);
+                wait_line(kInstalling);
+                return again();
+            }
+            return stop("readback", "The player's " + b.part + " does not read back as written (the player reads " +
+                                        b.got + ", the release holds " + b.want +
+                                        "). Choose BOOT ANDROID on the player, then run install again.");
         }
         j_.add("readback", "ok");
     }
@@ -2708,7 +2756,9 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
     if (r.end == PartsEnd::Skipped)
         return skipped();
     if (r.end == PartsEnd::Failed)
-        return !lost() && ended() ? skipped() : fail("partition backup: " + r.why);
+        return !lost() && ended() ? skipped()
+               : r.chunk          ? fail(r.why)
+                                  : fail("The partition backup to this computer stopped (" + r.why + ").");
     j_.add("parts", "done " + r.manifest_sha);
     put_backup(a, {"done"});
     j_.copy();
@@ -2742,9 +2792,9 @@ bool Flow::pull_gpt(Adb& a, std::string& why)
     return keep_gpt({{kGptNames[0], data[0]}, {kGptNames[1], data[1]}, {kGptNames[2], data[2]}}, why);
 }
 
-std::string Flow::readback(Adb& a, const Orientation& o, std::string& unread)
+Flow::Readback Flow::readback(Adb& a, const Orientation& o)
 {
-    unread.clear();
+    Readback b;
     const Release& rel = *io_.release;
     struct Want {
         std::string part;
@@ -2754,15 +2804,16 @@ std::string Flow::readback(Adb& a, const Orientation& o, std::string& unread)
                  {o.f_part("boot"), rel.entry("boot")},
                  {o.f_part("system"), rel.entry("system")}};
     for (const Want& w : wants) {
-        std::string data, got;
-        if (!w.e || !entry_bytes(rel, *w.e, data))
-            return w.part + " (a105.upt)";
-        if (!unit_md5(a, w.part, w.e->size, got, kMd5BigMs, &unread))
-            return w.part;
-        if (got != md5_of(data))
-            return w.part;
+        std::string data;
+        b.part = w.part;
+        b.upt = !w.e || !entry_bytes(rel, *w.e, data);
+        if (b.upt)
+            return b;
+        b.want = md5_of(data);
+        if (!unit_md5(a, w.part, w.e->size, b.got, kMd5BigMs, &b.unread) || b.got != b.want)
+            return b;
     }
-    return "";
+    return Readback();
 }
 
 Flow::Step Flow::reinstall(Adb& a, const Orientation& o)

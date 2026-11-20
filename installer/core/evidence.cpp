@@ -8,18 +8,25 @@ FState read_f_state(Fastboot& fb, const Orientation& o)
 {
     FState f;
     SlotVars v = slot_vars(fb, o.f());
-    bool cur = false;
-    f.current = fb_var(fb, "current-slot", cur);
+    FbReply c = fb.getvar("current-slot");
+    f.current = c.ok() ? c.text : "";
     f.successful = v.successful;
     f.unbootable = v.unbootable;
     f.tries = v.tries;
-    f.ok = v.ok && cur;
+    f.why = !v.why.empty() || c.ok() ? v.why : "current-slot: " + fb_reply_text(c);
+    f.ok = v.ok && c.ok();
     return f;
 }
 
 std::string f_state_text(const FState& f)
 {
     return f.successful + " " + std::to_string(f.tries) + " " + f.unbootable + " " + f.current;
+}
+
+std::string f_state_words(const FState& f, const Orientation& o)
+{
+    return "slot " + o.f_slot() + ": successful " + journal_shown(f.successful) + ", " + std::to_string(f.tries) +
+           " tries, unbootable " + journal_shown(f.unbootable);
 }
 
 bool f_state_parse(const std::string& text, FState& f)

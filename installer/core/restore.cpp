@@ -418,8 +418,16 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         const StockRelock* b = m ? m->relock_row("boot") : nullptr;
         if (!b || !read_file(io_.dev_boot_stock, data) || data.size() != b->bytes || file_md5(data) != b->md5)
             return stop("dev_boot", "The file is not this model's stock boot image.");
-        if (slot_index(fb_var(fb, "current-slot", ok)) != o.f() || fb_var(fb, "slot-unbootable:" + o.f_slot(), ok) != "no")
-            return fb.tainted() ? fb_fault(fb) : fail("The funeOS copy is not the active one.");
+        FbReply c = fb.getvar("current-slot");
+        FbReply u = c.ok() && slot_index(c.text) == o.f() ? fb.getvar("slot-unbootable:" + o.f_slot()) : FbReply();
+        if (fb.tainted())
+            return fb_fault(fb);
+        if (!c.ok())
+            return slot_state("current-slot: " + fb_reply_text(c));
+        if (slot_index(c.text) == o.f() && !u.ok())
+            return slot_state("slot-unbootable:" + o.f_slot() + ": " + fb_reply_text(u));
+        if (slot_index(c.text) != o.f() || u.text != "no")
+            return fail("The funeOS copy is not the active one.");
         if (!write(fb, o.s_part("boot"), data, w))
             return w;
         j_.add("dev_boot", unix_text());
@@ -464,6 +472,8 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         return fb_fault(fb);
     reads_.push_back("stock slot successful " + s.successful + " tries " + std::to_string(s.tries) + " unbootable " +
                      s.unbootable);
+    if (!s.ok && !s.why.empty())
+        return slot_state(s.why);
     if (!s.ok || s.unbootable != "no")
         return stop("fallback", "Android's copy is not bootable; the player is not locked.");
     uint64_t vbs = 0;

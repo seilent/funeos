@@ -78,6 +78,7 @@ enum class PartsEnd { Done, Skipped, Stopped, Failed };
 struct PartsResult {
     PartsEnd end = PartsEnd::Failed;
     std::string manifest_sha, why;
+    bool chunk = false;
 };
 
 PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const PartsInfo& info,

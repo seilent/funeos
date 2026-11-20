@@ -22,6 +22,7 @@ namespace fd::inst {
 class Adb;
 enum class UnitLock;
 class Fastboot;
+struct FState;
 
 enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock };
 
@@ -127,8 +128,13 @@ private:
 
     struct RecView {
         bool read = false, record = false, writing = false, seq_ok = false;
-        std::string bcb, kind, state, target, sha, install, why, text, adb;
+        std::string bcb, kind, state, target, sha, install, why, text, adb, result;
         uint64_t seq = 0;
+    };
+
+    struct Readback {
+        std::string part, got, want, unread;
+        bool upt = false;
     };
 
     FlowResult run();
@@ -207,8 +213,10 @@ private:
     Step busy_unlock(Fastboot& fb, const Seen& s);
     Step unlock(Fastboot& fb, const Orientation& o);
     Step flash_f(Fastboot& fb, const Orientation& o);
+    Step bounce_step(Fastboot& fb, const Orientation& o);
+    Step slot_state(const std::string& why);
     bool rearm(Fastboot& fb, const Orientation& o, Step& w);
-    bool f_vars(Fastboot& fb, const Orientation& o);
+    bool f_vars(Fastboot& fb, const Orientation& o, FState* got = nullptr);
     std::string misc_sector() const;
     bool write(Fastboot& fb, const std::string& part, const std::string& data, Step& w);
     bool allowed(const std::string& part) const;
@@ -239,7 +247,7 @@ private:
     void unit_unlock(Adb& a);
     Step parts_run(Adb& a, const Orientation& o, PartSet set);
     bool pull_gpt(Adb& a, std::string& why);
-    std::string readback(Adb& a, const Orientation& o, std::string& unread);
+    Readback readback(Adb& a, const Orientation& o);
 
     Step restore_dispatch(const Seen& s);
     Step r1_step(const Seen& s);

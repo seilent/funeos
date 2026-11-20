@@ -27,7 +27,7 @@ bool put_text(Adb& a, const std::string& path, const std::vector<std::string>& l
 
 struct SlotVars {
     bool ok = false;
-    std::string successful, unbootable;
+    std::string successful, unbootable, why;
     int tries = -1;
 };
 

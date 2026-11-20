@@ -89,14 +89,22 @@ std::string fb_var(Fastboot& fb, const std::string& name, bool& ok)
 SlotVars slot_vars(Fastboot& fb, int index)
 {
     SlotVars v;
-    std::string l = slot_letter(index);
-    bool a = false, b = false, c = false;
-    v.successful = fb_var(fb, "slot-successful:" + l, a);
-    v.unbootable = fb_var(fb, "slot-unbootable:" + l, b);
-    std::string t = fb_var(fb, "slot-retry-count:" + l, c);
+    std::string l = slot_letter(index), t;
+    auto var = [&](const std::string& name, std::string& out) {
+        FbReply r = fb.getvar(name);
+        if (r.ok())
+            out = r.text;
+        else if (v.why.empty())
+            v.why = name + ": " + fb_reply_text(r);
+        return r.ok();
+    };
+    bool a = var("slot-successful:" + l, v.successful), b = var("slot-unbootable:" + l, v.unbootable),
+         c = var("slot-retry-count:" + l, t);
     uint64_t n = 0;
     if (c && fb_number(t, n))
         v.tries = (int)n;
+    else if (c && v.why.empty())
+        v.why = "slot-retry-count:" + l + ": " + t;
     v.ok = a && b && c && v.tries >= 0;
     return v;
 }

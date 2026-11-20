@@ -535,13 +535,14 @@ private:
         std::map<std::string, int64_t> art_miss;
         std::deque<std::pair<std::string, int64_t>> art_miss_order;
         std::map<std::string, int> art_fails;
+        std::map<std::string, uint64_t> art_failed;
         std::deque<uint64_t> art_parked;
         std::string art_dir;
         ArtWant art_wait;
         uint64_t art_bytes = 0, art_use = 0, art_order = 0, art_card = 0;
         uint32_t art_load = 0;
         bool art_loaded = false, art_waiting = false;
-        int64_t art_wait_by = 0, art_covers_at = 0;
+        int64_t art_wait_by = 0;
         struct Keys {
             bool on = false, checked = false, asked = false, confirmed = false, sent = false, card = false;
             uint32_t session = 0;
@@ -556,8 +557,8 @@ private:
     struct Job {
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
-            TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Pending, ForgetStep, KeysTxt, KeysDel,
-            HashClose, Scan, Install, Remove, Check, StoreCopy, StoreDrop, StoreRestore, StageBegin, StageData,
+            TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, ArtRoom, Pending, ForgetStep, KeysTxt,
+            KeysDel, HashClose, Scan, Install, Remove, Check, StoreCopy, StoreDrop, StoreRestore, StageBegin, StageData,
             StageEnd, StageDrop, Count
         } kind = File;
         uint32_t gen = 0, holds = 0;
@@ -601,7 +602,7 @@ private:
         int64_t mtime = 0;
         std::vector<SvcArtListed> art;
         uint64_t hash = 0, size = 0;
-        int line = 0;
+        int line = 0, err = 0;
         std::vector<std::pair<std::string, std::string>> kv;
         std::vector<SvcOffer> offers;
         std::map<std::pair<std::string, uint8_t>, uint32_t> floors;
@@ -872,6 +873,9 @@ private:
     std::atomic<bool> track_dirty_{false};
     int64_t events_retry_at_ = 0;
     uint32_t art_loads_ = 0;
+    uint64_t art_free_ = 0, art_frame_ = 0;
+    int art_free_err_ = -1;
+    int64_t art_room_at_ = 0;
 };
 
 }

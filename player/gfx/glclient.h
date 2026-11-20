@@ -6,6 +6,7 @@
 #include <mutex>
 #include <poll.h>
 #include <string>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <thread>
 #include <vector>
@@ -43,6 +44,7 @@ struct GlConfig {
     int64_t retry_wait_ns = 5000000000, pend_wait_ns = 200000000;
     int64_t (*clock)() = nullptr;
     pid_t (*reap)(pid_t, int*) = nullptr;
+    ssize_t (*sock_send)(int, const msghdr*, int) = nullptr;
     void (*write_hook)() = nullptr;
     std::vector<std::string> env;
 };
@@ -101,6 +103,7 @@ public:
     std::string hung_path() const { return cfg_.run_dir + "/gpuhung"; }
     int fails() const;
     int fail_count() const { return fail_n_.load(); }
+    int send_errno() const { return send_errno_; }
 
 private:
     struct Imp {
@@ -137,7 +140,7 @@ private:
     GlState state_ = GlState::Off;
     GlFault fault_ = GlFault::None;
     std::string why_;
-    int sock_ = -1;
+    int sock_ = -1, send_errno_ = 0;
     pid_t pid_ = -1;
     bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false, decayed_ = false,
          fence_named_ = false, terminal_ = false;

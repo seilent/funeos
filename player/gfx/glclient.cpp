@@ -214,6 +214,8 @@ GlClient::GlClient(GlConfig c) : cfg_(std::move(c))
         cfg_.clock = mono_ns;
     if (!cfg_.reap)
         cfg_.reap = reap_nohang;
+    if (!cfg_.sock_send)
+        cfg_.sock_send = ::sendmsg;
     pend_id_ = first_line(cfg_.boot_id) + "\n";
     fail_n_ = fails();
 }
@@ -534,6 +536,7 @@ bool GlClient::start(bool pend_written)
     inflight_ = 0;
     done_base_ = stats_.done;
     caps_ = 0;
+    send_errno_ = 0;
     fault_ = GlFault::None;
     terminal_ = false;
     why_.clear();
@@ -596,10 +599,12 @@ bool GlClient::send(const void* m, size_t n, int fd)
     }
     ssize_t r;
     do
-        r = sendmsg(sock_, &h, MSG_DONTWAIT | MSG_NOSIGNAL);
+        r = cfg_.sock_send(sock_, &h, MSG_DONTWAIT | MSG_NOSIGNAL);
     while (r < 0 && errno == EINTR);
     if (r == (ssize_t)n)
         return true;
+    if (r < 0)
+        send_errno_ = errno;
     if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
         fail(GlFault::Exit, std::string("send: ") + strerror(errno));
     return false;

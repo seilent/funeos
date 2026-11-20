@@ -1073,6 +1073,7 @@ void DrmPresenter::gpu_tick()
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (!sent) {
+            gstats_.import_errno = g.send_errno();
             g.abort(GlFault::Init, "imports not sent");
             gpu_keep_ = true;
             gpu_lost(g);

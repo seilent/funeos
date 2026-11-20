@@ -389,7 +389,7 @@ struct GpuStats {
              flats = 0;
     uint64_t upload = 0;
     uint32_t mixed = 0, guard = 0;
-    int fences = 0, ready = 0;
+    int fences = 0, ready = 0, import_errno = 0;
 };
 
 enum class GpuPost { Posted, Skip, Gone, Mixed, Unready };

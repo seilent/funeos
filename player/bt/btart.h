@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <time.h>
 #include <vector>
 
 #include "../gfx/canvas.h"
@@ -39,8 +40,8 @@ class BtArtPort {
 public:
     virtual ~BtArtPort() {}
     virtual bool acl(const std::string& address) = 0;
-    virtual int connect(const std::string& address, uint16_t psm, L2capInfo& info) = 0;
-    virtual uint16_t obex_psm(const std::string& address, std::string& why) = 0;
+    virtual int connect(const std::string& address, uint16_t psm, L2capInfo& info, int stop) = 0;
+    virtual uint16_t obex_psm(const std::string& address, std::string& why, int stop) = 0;
     virtual void close(int fd) = 0;
 };
 
@@ -56,7 +57,8 @@ struct BtArtOptions {
     std::function<int64_t()> clock;
 };
 
-bool bt_bounded(int ms, const std::function<void()>& f);
+bool bt_timer(timer_t& t);
+bool bt_bounded(timer_t t, int ms, const std::function<void()>& f);
 bool bt_jpeg_size(const uint8_t* d, size_t n, int& w, int& h);
 
 class BtArt {
@@ -69,14 +71,12 @@ public:
     int event_fd() const;
     void want(const BtArtTarget& t);
     bool take(BtArtEvent& e);
-    bool detached() const { return detached_; }
 
     struct State;
 
 private:
     std::shared_ptr<State> s_;
     std::thread th_;
-    bool detached_ = false;
 };
 
 }

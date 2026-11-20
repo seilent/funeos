@@ -25,7 +25,6 @@ struct Paths {
     std::string disarm() const { return data() + "/funecon.disarm"; }
     std::string last() const { return data() + "/funecon.log.last"; }
     std::string log() const { return run() + "/funecon.log"; }
-    std::string nodev() const { return run() + "/funecon.nodev"; }
 };
 
 enum class Helper { None, Image, Dev };

@@ -76,8 +76,8 @@ private:
     void attach_route(int64_t now, const char* why);
     void drop_wait();
     std::string pcm_address(const std::string& path) const;
-    void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false);
-    void engine_ended(int64_t now);
+    void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false, bool loud = false);
+    void engine_ended(int64_t now, const char* trigger);
     bool pcm_running(const std::string& path) const;
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;

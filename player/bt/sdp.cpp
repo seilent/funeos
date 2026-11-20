@@ -108,7 +108,7 @@ bool sdp_is_tg(const std::map<uint16_t, SdpDe>& a)
     return false;
 }
 
-bool sdp_tg_query(int fd, int timeout_ms, std::vector<uint8_t>& lists, std::string& why)
+bool sdp_tg_query(int fd, int timeout_ms, std::vector<uint8_t>& lists, std::string& why, int stop)
 {
     lists.clear();
     why.clear();
@@ -124,13 +124,17 @@ bool sdp_tg_query(int fd, int timeout_ms, std::vector<uint8_t>& lists, std::stri
             why = std::string("send: ") + strerror(errno);
             return false;
         }
-        pollfd pf = {fd, POLLIN, 0};
+        pollfd pf[2] = {{fd, POLLIN, 0}, {stop, POLLIN, 0}};
         uint8_t buf[4096];
         int r = 0;
         int64_t left = end - now_ms();
-        while (left > 0 && (r = poll(&pf, 1, int(left))) < 0 && errno == EINTR)
+        while (left > 0 && (r = poll(pf, 2, int(left))) < 0 && errno == EINTR)
             left = end - now_ms();
-        ssize_t n = left > 0 && r == 1 ? recv(fd, buf, sizeof buf, 0) : -1;
+        if (r > 0 && pf[1].revents) {
+            why = strerror(ECANCELED);
+            return false;
+        }
+        ssize_t n = left > 0 && r > 0 && pf[0].revents ? recv(fd, buf, sizeof buf, 0) : -1;
         if (n < 7 || buf[0] != 0x07) {
             char b[64];
             snprintf(b, sizeof b, "reply %zd bytes pdu 0x%02x", n, n > 0 ? buf[0] : 0);
@@ -166,19 +170,19 @@ uint16_t sdp_lists_psm(const std::vector<uint8_t>& lists)
     return 0;
 }
 
-uint16_t bt_sdp_obex_psm(const std::string& address, int timeout_ms, std::string& why)
+uint16_t bt_sdp_obex_psm(const std::string& address, int timeout_ms, std::string& why, int stop)
 {
     why.clear();
     int64_t end = now_ms() + timeout_ms;
     L2capInfo li;
-    int fd = bt_l2cap_connect(address, kSdpPsm, false, timeout_ms, li);
+    int fd = bt_l2cap_connect(address, kSdpPsm, false, timeout_ms, li, stop);
     if (fd < 0) {
         why = std::string("connect: ") + strerror(li.error);
         return 0;
     }
     std::vector<uint8_t> lists;
     int64_t left = end - now_ms();
-    bool ok = left > 0 && sdp_tg_query(fd, int(left), lists, why);
+    bool ok = left > 0 && sdp_tg_query(fd, int(left), lists, why, stop);
     close(fd);
     if (!ok) {
         if (why.empty())

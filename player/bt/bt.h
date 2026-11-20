@@ -77,6 +77,7 @@ private:
     uint32_t register_player(const std::string& adapter) override { return dbus_.register_player(adapter); }
     bool queued_scope(int& n) override;
     void fast_connectable(bool on) override;
+    int con_probe(const std::string& addr, int channel) override { return con_probe_bind(addr, channel); }
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);
@@ -93,7 +94,7 @@ private:
     std::deque<BtCommand> cmds_;
     std::deque<BtEvent> out_;
     BtModel model_;
-    bool fresh_ = false, quit_ = false, mgmt_logged_ = false;
+    bool fresh_ = false, quit_ = false;
     int efd_ = -1, wake_ = -1;
     std::atomic<bool> blocks_{false}, playing_{false}, transport_{false}, down_{false};
     std::atomic<bool> con_working_{false}, con_busy_{false};

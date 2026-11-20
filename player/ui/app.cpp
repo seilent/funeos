@@ -12823,7 +12823,6 @@ SettingsInfo App::settings_info() const
     i.bt_role = bt_.role;
     const BtDevice* d = bt_connected(bt_);
     i.headset = d && bt_.role == BtRole::Headphones;
-    i.codec_pending = codec_pending();
     i.full_scale = player_ && player_->has_full_scale();
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
     i.led = led_ok_;
@@ -12858,21 +12857,9 @@ SettingsInfo App::settings_info() const
     return i;
 }
 
-bool App::codec_pending() const
-{
-    if (bt_.role == BtRole::Receiver || prefs().bt_codec_headphones == BtCodec::Auto)
-        return false;
-    std::string want = lower(codec_word(prefs().bt_codec_headphones));
-    for (const BtPcm& c : bt_.pcms)
-        if (c.transport == "A2DP-source" && c.opened && lower(c.codec).rfind(want, 0) != 0)
-            return true;
-    return false;
-}
-
 std::string App::codec_value() const
 {
-    BtCodec c = bt_.role == BtRole::Receiver ? prefs().bt_codec : prefs().bt_codec_headphones;
-    return std::string(codec_word(c)) + (codec_pending() ? " (pending)" : "");
+    return codec_word(bt_.role == BtRole::Receiver ? prefs().bt_codec : prefs().bt_codec_headphones);
 }
 
 void App::open_audio_sheet(int64_t now)

@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -17,6 +18,7 @@ const uint16_t kOpFast = 0x0008;
 const uint16_t kEvComplete = 0x0001;
 const uint16_t kEvStatus = 0x0002;
 const uint16_t kIndex = 0;
+const int kStatusBusy = 0x0a;
 
 struct SockaddrHci {
     sa_family_t family;
@@ -48,14 +50,21 @@ bool BtMgmt::open()
     if (fd_ >= 0)
         return true;
     int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, kProtoHci);
-    if (s < 0)
+    if (s < 0) {
+        int e = errno;
+        printf("funeos: bluetooth mgmt socket failed: %s\n", strerror(e));
+        errno = e;
         return false;
+    }
     SockaddrHci a = {};
     a.family = kAfBluetooth;
     a.dev = kDevNone;
     a.channel = kChannelControl;
     if (bind(s, (sockaddr*)&a, sizeof a) < 0) {
+        int e = errno;
         ::close(s);
+        printf("funeos: bluetooth mgmt socket failed: %s\n", strerror(e));
+        errno = e;
         return false;
     }
     fd_ = s;
@@ -74,8 +83,10 @@ void BtMgmt::close()
 void BtMgmt::want(bool on, int64_t now)
 {
     want_ = on ? 1 : 0;
-    if (waiting_ && now - sent_at_ >= kBtMgmtWaitMs)
-        waiting_ = false;
+    if (waiting_ && now - sent_at_ >= kBtMgmtWaitMs) {
+        waiting_ = retried_ = false;
+        printf("funeos: bluetooth fast connectable %d no reply\n", sent_);
+    }
     if (!waiting_ && want_ != confirmed_)
         send(now);
 }
@@ -86,9 +97,7 @@ void BtMgmt::send(int64_t now)
         return;
     std::vector<uint8_t> p = bt_mgmt_fast(want_ == 1);
     if (::send(fd_, p.data(), p.size(), MSG_DONTWAIT) != (ssize_t)p.size()) {
-        if (!logged_)
-            printf("funeos: bluetooth fast connectable write failed: %d\n", errno);
-        logged_ = true;
+        printf("funeos: bluetooth fast connectable write failed: %d\n", errno);
         return;
     }
     sent_ = want_;
@@ -116,10 +125,8 @@ void BtMgmt::read(int64_t now)
                 send(now);
             continue;
         }
-        if (!logged_)
-            printf("funeos: bluetooth fast connectable %d refused: status %d\n", sent_, st);
-        logged_ = true;
-        if (!retried_) {
+        printf("funeos: bluetooth fast connectable %d refused: status %d\n", sent_, st);
+        if (st == kStatusBusy && !retried_) {
             retried_ = true;
             send(now);
         } else {
@@ -127,10 +134,8 @@ void BtMgmt::read(int64_t now)
         }
     }
     if (waiting_ && now - sent_at_ >= kBtMgmtWaitMs) {
-        waiting_ = false;
-        retried_ = !retried_;
-        if (retried_)
-            send(now);
+        waiting_ = retried_ = false;
+        printf("funeos: bluetooth fast connectable %d no reply\n", sent_);
     }
 }
 

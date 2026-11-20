@@ -149,12 +149,8 @@ void Bt::fast_connectable(bool on)
 {
     if (!o_.mgmt)
         return;
-    if (!mgmt_.open()) {
-        if (!mgmt_logged_)
-            printf("funeos: bluetooth mgmt socket failed\n");
-        mgmt_logged_ = true;
+    if (!mgmt_.open())
         return;
-    }
     mgmt_.want(on, bt_now_ms());
     if (!mgmt_.waiting())
         mgmt_.close();
@@ -393,7 +389,6 @@ void Bt::loop()
 {
     con_.start(bt_now_ms());
     core_.set_con_env(o_.con_root, o_.con_uid, nullptr);
-    core_.set_con_probe(con_probe_bind);
     core_.set_arm(con_.arm(), bt_now_ms());
     core_.start(o_.safe, bt_now_ms());
     if (const char* tag = con_build_tag())

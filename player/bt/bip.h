@@ -56,7 +56,7 @@ class BipSession {
 public:
     enum Step { More, Done, Woken, Fail };
 
-    BipSession(int fd, size_t max_packet, BipTimes t = {});
+    BipSession(int fd, size_t max_packet, BipTimes t = {}, int stop = -1);
     bool connect();
     bool start(const std::string& handle);
     Step step(int wake = -1);
@@ -84,7 +84,7 @@ private:
     bool fail(const char* why);
     const uint32_t* id() const { return has_conn_ ? &conn_ : nullptr; }
 
-    int fd_;
+    int fd_, stop_;
     uint16_t max_;
     BipTimes t_;
     bool alive_ = true, busy_ = false, outstanding_ = false, oversize_ = false, has_conn_ = false;

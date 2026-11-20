@@ -81,6 +81,8 @@ std::string lower(std::string s)
     return s;
 }
 
+bool volume_channels(const BtPcm& c) { return c.channels == 1 || c.channels == 2; }
+
 bool same_set(const std::vector<std::string>& a, const std::vector<std::string>& b)
 {
     std::set<std::string> x, y;
@@ -1972,17 +1974,22 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         uint32_t codec = 0;
         auto caps = p.find("Capabilities");
         BtDevice* d = str(p, "Device", device) ? dev(device) : nullptr;
-        if (!d || !str(p, "UUID", uuid) || lower(uuid) != kBtSourceUuid || !num(p, "Codec", codec))
+        if (!d || !str(p, "UUID", uuid) || !num(p, "Codec", codec))
+            return;
+        uuid = lower(uuid);
+        if (uuid != kBtSourceUuid && uuid != kBtSinkUuid)
             return;
         BtSep s;
         s.path = path;
+        s.sink = uuid == kBtSinkUuid;
         s.codec = sep_codec((int)codec, caps != p.end() && caps->second.type == BtValue::Bytes
                                             ? caps->second.bytes
                                             : std::vector<uint8_t>());
         d->seps.erase(std::remove_if(d->seps.begin(), d->seps.end(), [&](const BtSep& o) { return o.path == path; }),
                       d->seps.end());
         d->seps.push_back(s);
-        d->rx.sep_at = now;
+        if (!s.sink)
+            d->rx.sep_at = now;
         return;
     }
     if (iface == "org.bluealsa.PCM1") {
@@ -2281,7 +2288,6 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         con_profile_call_ = 0;
         if (r.ok) {
             con_probe_at_ = now;
-            con_probe_tries_ = 0;
         } else {
             printf("funeos: console RegisterProfile failed: %s\n", r.error.c_str());
             con_profile_ = false;
@@ -2400,7 +2406,14 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     if (sel != selects_.end()) {
         std::string path = sel->second;
         selects_.erase(sel);
-        if (BtPcm* c = pcm(path))
+        BtPcm* c = pcm(path);
+        if (!r.ok) {
+            const BtDevice* d = c ? dev(c->device) : nullptr;
+            printf("funeos: bluetooth codec %s refused by %s: %s%s%s\n", codec_name(m_.headphones_codec),
+                   d && !d->address.empty() ? d->address.c_str() : path.c_str(), r.error.c_str(),
+                   r.message.empty() ? "" : ", ", r.message.c_str());
+        }
+        if (c)
             pcm_ready(*c);
         return;
     }
@@ -2413,7 +2426,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         bool shut = c && c->transport == "A2DP-sink" && sink_gated();
         if (shut)
             c->released = true;
-        if (r.ok && r.fds.size() >= 2 && c && !shut) {
+        if (r.ok && r.fds.size() >= 2 && c && !shut && c->supported) {
             e.type = BtEvent::Opened;
             e.pcm_fd = r.fds[0];
             e.ctl_fd = r.fds[1];
@@ -2428,7 +2441,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             for (int f : r.fds)
                 ::close(f);
             e.type = BtEvent::OpenFailed;
-            e.value = r.error;
+            e.value = r.ok && c && !shut && !c->supported ? "pcm unsupported" : r.error;
         }
         ev_.push_back(e);
         dirty_ = true;
@@ -4033,16 +4046,17 @@ void BtCore::apply_pcm(BtPcm& c, const BtProps& p, int64_t now)
     c.stray = stray(c);
     if (!c.running)
         c.released = false;
-    uint32_t f = c.format;
+    uint32_t f = c.format, ch = c.channels;
     bool before = c.supported;
     num(p, "Format", c.format);
     num(p, "Rate", c.rate);
     num(p, "Channels", c.channels);
-    c.supported = c.format == 0x8210 || c.format == 0x8418 || c.format == 0x8420;
-    if (!c.supported && c.format != 0 && (before || c.format != f)) {
+    c.supported =
+        (c.format == 0x8210 || c.format == 0x8418 || c.format == 0x8420) && (c.channels == 1 || c.channels == 2);
+    if (!c.supported && c.format != 0 && (before || c.format != f || c.channels != ch)) {
         const BtDevice* d = dev(c.device);
-        printf("funeos: bluetooth %s pcm format 0x%04x unsupported, %s\n", c.transport.c_str(), c.format,
-               d && !d->address.empty() ? d->address.c_str() : c.device.empty() ? "?" : c.device.c_str());
+        printf("funeos: bluetooth %s pcm format 0x%04x, %u channels unsupported, %s\n", c.transport.c_str(), c.format,
+               c.channels, d && !d->address.empty() ? d->address.c_str() : c.device.empty() ? "?" : c.device.c_str());
         post(BtEvent::Unsupported, c.path);
     }
 }
@@ -4161,7 +4175,7 @@ void BtCore::set_absolute(BtDevice& d, bool on, int64_t now)
 
 std::vector<uint8_t> BtCore::volume_bytes(const BtPcm& c, int n) const
 {
-    return std::vector<uint8_t>(c.channels ? c.channels : 2, (uint8_t)pcm_v(c, std::clamp(n, 0, 255)));
+    return std::vector<uint8_t>(c.channels, (uint8_t)pcm_v(c, std::clamp(n, 0, 255)));
 }
 
 void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
@@ -4267,7 +4281,7 @@ void BtCore::write_volume(int64_t now)
         Write& w = it->second;
         bool sink = c.transport == "A2DP-sink";
         w.gap = sink ? kBtSinkGapMs : kBtVolumeGapMs;
-        if (w.pending < 0 || w.id != 0 || now - w.at < w.gap)
+        if (w.pending < 0 || w.id != 0 || now - w.at < w.gap || !volume_channels(c))
             continue;
         if (w.retry)
             w.pending = pcm_level(c);
@@ -4375,7 +4389,7 @@ bool BtCore::apple_source(const BtDevice& d)
     if (m.compare(0, 15, "bluetooth:v004c") == 0 || m.compare(0, 9, "usb:v05ac") == 0)
         return true;
     for (const BtSep& s : d.seps)
-        if (s.codec == "Apple")
+        if (!s.sink && s.codec == "Apple")
             return true;
     return false;
 }
@@ -4499,7 +4513,7 @@ void BtCore::rx_decide(BtDevice& d, int64_t now)
     size_t cur = (size_t)(std::find(tiers.begin(), tiers.end(), c->codec) - tiers.begin()), pick = tiers.size();
     for (size_t i = 0; i < tiers.size() && pick == tiers.size(); i++)
         for (const BtSep& s : d.seps)
-            if (s.codec == tiers[i] && !mem.refused.count(tiers[i]) && (retry || tiers[i] != d.rx.failed))
+            if (!s.sink && s.codec == tiers[i] && !mem.refused.count(tiers[i]) && (retry || tiers[i] != d.rx.failed))
                 pick = i;
     if (pick >= cur)
         return;
@@ -4636,7 +4650,14 @@ void BtCore::pcm_ready(BtPcm& c)
             return;
     if (!sink && !c.selected) {
         c.selected = true;
-        if (m_.headphones_codec != BtCodec::Auto) {
+        bool listed = false, offered = false;
+        if (const BtDevice* d = dev(c.device))
+            for (const BtSep& s : d->seps)
+                if (s.sink) {
+                    listed = true;
+                    offered = offered || s.codec == codec_name(m_.headphones_codec);
+                }
+        if (m_.headphones_codec != BtCodec::Auto && (offered || !listed)) {
             selects_[call(kBluealsa, c.path, "org.bluealsa.PCM1", "SelectCodec",
                           {BtArg::str(codec_name(m_.headphones_codec)), BtArg::empty_dict()})] = c.path;
             return;
@@ -4676,7 +4697,7 @@ void BtCore::pcm_ready(BtPcm& c)
 void BtCore::open_pcm(const std::string& path)
 {
     BtPcm* c = pcm(path);
-    if (!c || c->opened || (c->transport == "A2DP-sink" && sink_gated()) || blocked(*c))
+    if (!c || c->opened || !c->supported || (c->transport == "A2DP-sink" && sink_gated()) || blocked(*c))
         return;
     for (auto& o : opens_)
         if (o.second == path)
@@ -4999,9 +5020,11 @@ int64_t BtCore::next_at() const
         if (d.connected && d.paired && !d.resolved && !d.checked && !d.uuids.empty() && d.connected_at >= 0)
             min(d.connected_at + kBtResolveMs);
     }
-    for (auto& w : writes_)
-        if (w.second.pending >= 0 && w.second.id == 0)
-            min(w.second.at + w.second.gap);
+    for (auto& c : m_.pcms) {
+        auto it = writes_.find(c.path);
+        if (it != writes_.end() && it->second.pending >= 0 && it->second.id == 0 && volume_channels(c))
+            min(it->second.at + it->second.gap);
+    }
     min(poll_at_);
     if (con_probe_at_ >= 0)
         min(con_probe_at_);
@@ -5167,7 +5190,6 @@ void BtCore::con_profile(bool on)
                                                BtArg::var_u16((uint16_t)con::kChannel), BtArg::var(true),
                                                BtArg::var(false), BtArg::var(false)})});
         con_probe_at_ = -1;
-        con_probe_tries_ = 0;
         log_info("funeos: console profile registered on channel %d\n", con::kChannel);
         return;
     }
@@ -5205,16 +5227,17 @@ void BtCore::con_probe_check(int64_t now)
     if (con_probe_at_ < 0 || now < con_probe_at_)
         return;
     con_probe_at_ = -1;
-    int r = con_probe_ ? con_probe_(m_.address, con::kChannel) : EADDRINUSE;
+    int r = port_.con_probe(m_.address, con::kChannel);
     if (r == EADDRINUSE) {
         log_info("funeos: console channel %d owned by bluetoothd\n", con::kChannel);
         return;
     }
-    if (++con_probe_tries_ < 2) {
-        con_probe_at_ = now + 1000;
+    if (r == EINVAL) {
+        printf("funeos: console channel %d probe: adapter address %s malformed\n", con::kChannel, m_.address.c_str());
         return;
     }
-    printf("funeos: console channel %d not held by bluetoothd (%d), unregistering\n", con::kChannel, r);
+    printf("funeos: console channel %d not held by bluetoothd (%s), unregistering\n", con::kChannel,
+           r ? strerror(r) : "free");
     con_profile(false);
     con_profile_block_ = true;
 }

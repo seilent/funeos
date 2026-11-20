@@ -120,7 +120,7 @@ bool bt_acl_up(const std::string& address)
            req.info[0].state == kConnected;
 }
 
-int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int timeout_ms, L2capInfo& info)
+int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int timeout_ms, L2capInfo& info, int stop)
 {
     info = L2capInfo();
     SockaddrL2 dst = {};
@@ -153,11 +153,11 @@ int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int ti
     if (connect(s, (sockaddr*)&dst, sizeof dst) < 0) {
         if (errno != EINPROGRESS && errno != EAGAIN)
             return fail(s, info, errno);
-        pollfd p = {s, POLLOUT, 0};
+        pollfd p[2] = {{s, POLLOUT, 0}, {stop, POLLIN, 0}};
         timespec t0;
         clock_gettime(CLOCK_MONOTONIC, &t0);
         int r, left = timeout_ms;
-        while ((r = poll(&p, 1, left)) < 0 && errno == EINTR) {
+        while ((r = poll(p, 2, left)) < 0 && errno == EINTR) {
             timespec t;
             clock_gettime(CLOCK_MONOTONIC, &t);
             left = timeout_ms - int((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
@@ -166,6 +166,8 @@ int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int ti
         }
         if (r <= 0)
             return fail(s, info, r == 0 ? ETIMEDOUT : errno);
+        if (p[1].revents)
+            return fail(s, info, ECANCELED);
         int e = 0;
         socklen_t el = sizeof e;
         if (getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el) < 0)
@@ -174,11 +176,11 @@ int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int ti
             return fail(s, info, e);
     }
     ol = sizeof o;
-    if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) == 0) {
-        info.imtu = o.imtu;
-        info.omtu = o.omtu;
-        info.mode = o.mode;
-    }
+    if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) < 0)
+        return fail(s, info, errno);
+    info.imtu = o.imtu;
+    info.omtu = o.omtu;
+    info.mode = o.mode;
     return s;
 }
 

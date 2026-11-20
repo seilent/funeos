@@ -27,7 +27,7 @@ private:
     int fd_ = -1;
     int want_ = -1, sent_ = -1, confirmed_ = -1;
     int64_t sent_at_ = 0;
-    bool waiting_ = false, retried_ = false, logged_ = false;
+    bool waiting_ = false, retried_ = false;
 };
 
 }

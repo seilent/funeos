@@ -16,10 +16,10 @@ constexpr int64_t kConArmMs = 5000;
 constexpr int64_t kConConnectMs = 10000;
 constexpr int64_t kConLingerMs = 3000;
 constexpr int64_t kConStopMs = 10000;
-constexpr int kConDevMiss = 2;
 
 const char* con_build_tag();
 int con_probe_bind(const std::string& addr, int channel);
+bool con_close_fds(const char* dir, int lowest, int keep);
 
 struct ConSpawn {
     int helper = -1, sock = -1, status_w = -1;
@@ -78,7 +78,6 @@ private:
     std::deque<int64_t> rate_;
     std::map<std::string, std::pair<int, int64_t>> lock_;
     std::map<std::string, std::pair<int, int64_t>> deny_;
-    int dev_miss_ = 0;
 };
 
 }

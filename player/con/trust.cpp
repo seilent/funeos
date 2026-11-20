@@ -271,8 +271,7 @@ bool write_list(const std::string& path, uid_t uid, const std::vector<std::strin
 Helper helper(const Paths& p)
 {
     struct stat st;
-    bool nodev = lstat(p.nodev().c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == p.uid;
-    if (!nodev && lstat(p.bin().c_str(), &st) == 0)
+    if (lstat(p.bin().c_str(), &st) == 0)
         return exe(p.bin(), p.uid, O_PATH) ? Helper::Dev : Helper::None;
     return exe(p.helper(), p.uid, O_PATH) ? Helper::Image : Helper::None;
 }

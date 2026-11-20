@@ -55,6 +55,7 @@ extern const char* const kBtSourceUuid;
 
 struct BtSep {
     std::string path, codec;
+    bool sink = false;
 };
 
 struct BtRx {
@@ -185,6 +186,7 @@ public:
     virtual uint32_t register_player(const std::string& adapter) = 0;
     virtual bool queued_scope(int& n) = 0;
     virtual void fast_connectable(bool on) = 0;
+    virtual int con_probe(const std::string& addr, int channel) = 0;
 };
 
 class BtCore {
@@ -215,7 +217,6 @@ public:
 
     enum class ConClass { None, Reject, Ok };
     void set_con_env(const std::string& root, uid_t uid, std::function<int64_t(clockid_t)> clock = nullptr);
-    void set_con_probe(std::function<int(const std::string&, int)> probe) { con_probe_ = std::move(probe); }
     void set_arm(const con::Arm& a, int64_t now);
     void set_con_live(bool live, int64_t now);
     void clear_connecting(int64_t now);
@@ -613,12 +614,10 @@ private:
     std::string con_root_;
     uid_t con_uid_ = 0;
     std::function<int64_t(clockid_t)> con_clock_;
-    std::function<int(const std::string&, int)> con_probe_;
     std::vector<std::string> con_bonds_;
     bool con_bonds_ok_ = true, con_profile_ = false, con_live_ = false, con_profile_block_ = false;
     uint32_t con_profile_call_ = 0;
     int64_t con_probe_at_ = -1;
-    int con_probe_tries_ = 0;
     std::atomic<bool> con_connecting_{false};
     int64_t con_conn_at_ = -1, con_clear_at_ = -1;
     struct ConPair {

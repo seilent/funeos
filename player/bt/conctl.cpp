@@ -35,7 +35,7 @@ struct SaRc {
 int con_probe_bind(const std::string& addr, int channel)
 {
     if (addr.size() != 17)
-        return EADDRINUSE;
+        return EINVAL;
     SaRc sa{};
     sa.rc_family = kAfBluetooth;
     for (int i = 0; i < 6; i++) {
@@ -50,7 +50,7 @@ int con_probe_bind(const std::string& addr, int channel)
         };
         int hi = h(addr[i * 3]), lo = h(addr[i * 3 + 1]);
         if (hi < 0 || lo < 0)
-            return EADDRINUSE;
+            return EINVAL;
         sa.rc_bdaddr[5 - i] = (uint8_t)(hi << 4 | lo);
     }
     sa.rc_channel = (uint8_t)channel;
@@ -72,6 +72,36 @@ struct Dirent64 {
     unsigned char d_type;
     char d_name[1];
 };
+
+}
+
+bool con_close_fds(const char* dir, int lowest, int keep)
+{
+    int pd = ::open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (pd < 0)
+        return false;
+    for (bool more = true; more;) {
+        more = false;
+        lseek(pd, 0, SEEK_SET);
+        alignas(8) char buf[1024];
+        long n;
+        while ((n = syscall(SYS_getdents64, pd, buf, sizeof buf)) > 0)
+            for (long off = 0; off < n;) {
+                Dirent64* e = (Dirent64*)(buf + off);
+                off += e->d_reclen;
+                int f = 0;
+                const char* c = e->d_name;
+                for (; *c >= '0' && *c <= '9'; c++)
+                    f = f * 10 + (*c - '0');
+                if (!*c && c != e->d_name && f >= lowest && f != keep && f != pd && ::close(f) == 0)
+                    more = true;
+            }
+    }
+    ::close(pd);
+    return true;
+}
+
+namespace {
 
 pid_t default_spawn(const ConSpawn& s)
 {
@@ -95,31 +125,8 @@ pid_t default_spawn(const ConSpawn& s)
     if (null < 0 || dup2(null, 0) != 0 || dup2(null, 1) != 1 || dup2(null, 2) != 2 || dup2(sock, 3) != 3 ||
         dup2(log, 4) != 4)
         _exit(111);
-    int pd = ::open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (pd >= 0) {
-        for (bool more = true; more;) {
-            more = false;
-            lseek(pd, 0, SEEK_SET);
-            alignas(8) char buf[1024];
-            long n;
-            while ((n = syscall(SYS_getdents64, pd, buf, sizeof buf)) > 0)
-                for (long off = 0; off < n;) {
-                    Dirent64* e = (Dirent64*)(buf + off);
-                    off += e->d_reclen;
-                    int f = 0;
-                    const char* c = e->d_name;
-                    for (; *c >= '0' && *c <= '9'; c++)
-                        f = f * 10 + (*c - '0');
-                    if (!*c && c != e->d_name && f >= 5 && f != exe && f != pd && ::close(f) == 0)
-                        more = true;
-                }
-        }
-        ::close(pd);
-    } else {
-        for (int f = 5; f < 4096; f++)
-            if (f != exe)
-                ::close(f);
-    }
+    if (!con_close_fds("/proc/self/fd", 5, exe))
+        _exit(113);
     if (chdir("/") != 0)
         _exit(112);
     char name[] = "funeos-con";
@@ -325,15 +332,14 @@ void ConCtl::reap_child(int64_t now)
     int r = cfg_.reap(pid_, &st);
     if (r == 0)
         return;
-    if (dev_ && !done_) {
-        if (++dev_miss_ >= kConDevMiss) {
-            int fd = con::create(paths().nodev(), cfg_.uid);
-            if (fd >= 0)
-                ::close(fd);
-        }
-    } else if (done_) {
-        dev_miss_ = 0;
-    }
+    bool sig = WIFSIGNALED(st);
+    int code = sig ? WTERMSIG(st) : WIFEXITED(st) ? WEXITSTATUS(st) : 0;
+    if (!byte_ && (sig || code))
+        printf("funeos: console helper for %s ended before it started, %s %d\n", addr_.c_str(),
+               sig ? "signal" : "exit", code);
+    if (dev_ && !done_)
+        printf("funeos: console dev helper for %s ended without D, %s %d\n", addr_.c_str(), sig ? "signal" : "exit",
+               code);
     pid_ = -1;
     exit_at_ = now;
     running_ = false;

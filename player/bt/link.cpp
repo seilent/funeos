@@ -35,7 +35,7 @@ std::string bt_artist(const TrackView& v)
 
 fa::PcmFormat BtLink::pcm_format(uint32_t code, uint32_t rate, uint32_t channels)
 {
-    return fa::PcmFormat{rate, uint8_t(channels ? channels : 2), uint8_t((code >> 8) & 0x3f), uint8_t(code & 0xff), 0};
+    return fa::PcmFormat{rate, uint8_t(channels), uint8_t((code >> 8) & 0x3f), uint8_t(code & 0xff), 0};
 }
 
 bool BtLink::pipe_format(uint32_t code, fa::PipeFormat& out)
@@ -174,11 +174,14 @@ void BtLink::route_back(int64_t now, const char* why, bool quiet)
         printf("funeos: bluetooth sink lost, output back to headphones\n");
 }
 
-void BtLink::end_live(bool pause_phone, const char* why, int64_t now, bool reopen)
+void BtLink::end_live(bool pause_phone, const char* why, int64_t now, bool reopen, bool loud)
 {
     if (live_path_.empty())
         return;
-    log_info("funeos: bluetooth receive end at %lld ms, %s\n", (long long)now, why);
+    if (loud)
+        printf("funeos: bluetooth receive end at %lld ms, %s\n", (long long)now, why);
+    else
+        log_info("funeos: bluetooth receive end at %lld ms, %s\n", (long long)now, why);
     BtCommand c;
     if (pause_phone) {
         c.type = BtCommand::Player;
@@ -206,7 +209,7 @@ bool BtLink::pcm_running(const std::string& path) const
     return false;
 }
 
-void BtLink::engine_ended(int64_t now)
+void BtLink::engine_ended(int64_t now, const char* trigger)
 {
     std::string phone = live_path_;
     for (auto& c : m_.pcms)
@@ -216,10 +219,12 @@ void BtLink::engine_ended(int64_t now)
     for (auto& p : m_.players)
         playing = playing || (p.device == phone && p.status == "playing");
     bool taken = (player_ && player_->live_taken(live_token_)) || engine_->live_owner() != 0;
-    if (!m_.live || taken || !(pcm_running(live_path_) || playing)) {
+    bool running = pcm_running(live_path_);
+    if (!m_.live || taken || !(running || playing)) {
         end_live(true, "engine ended the stream (eof or another source)", now);
         return;
     }
+    char why[128];
     int n = 0;
     for (size_t i = 0; i < reopens_.size();)
         if (now - reopens_[i].second >= kBtReopenWindowMs)
@@ -227,14 +232,18 @@ void BtLink::engine_ended(int64_t now)
         else
             n += reopens_[i++].first == phone;
     if (n >= kBtReopens) {
-        end_live(true, "engine ended the stream, reopen limit", now);
+        snprintf(why, sizeof why, "engine ended the stream, reopen limit, %s, pcm running %d, phone playing %d",
+                 trigger, running, playing);
+        end_live(true, why, now, false, true);
         return;
     }
     reopens_.emplace_back(phone, now);
     reopen_path_ = live_path_;
     retries_ = 0;
     retry_at_ = -1;
-    end_live(false, "engine ended the stream, reopen", now, true);
+    snprintf(why, sizeof why, "engine ended the stream, reopen, %s, pcm running %d, phone playing %d", trigger, running,
+             playing);
+    end_live(false, why, now, true, true);
 }
 
 void BtLink::on_model(const BtModel& m, int64_t)
@@ -591,10 +600,11 @@ void BtLink::poll(int64_t now)
     }
     if (!live_path_.empty() && engine_) {
         uint32_t owner = engine_->live_owner();
+        bool ended = player_ && player_->live_ended(live_token_);
         if (owner == live_token_)
             live_seen_ = true;
-        else if (live_seen_ || owner || (player_ && player_->live_ended(live_token_)))
-            engine_ended(now);
+        else if (live_seen_ || owner || ended)
+            engine_ended(now, ended ? "ended" : owner ? "owner" : "dropped");
     }
     if (retry_at_ >= 0 && now >= retry_at_) {
         retry_at_ = -1;

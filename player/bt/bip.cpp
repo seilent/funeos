@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <poll.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -138,8 +139,8 @@ bool bip_handle_ok(const std::string& h)
     return h.size() == 7 && std::all_of(h.begin(), h.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-BipSession::BipSession(int fd, size_t max_packet, BipTimes t)
-    : fd_(fd), max_(uint16_t(std::max<size_t>(255, std::min<size_t>(max_packet, kBipBuffer - 1)))), t_(t),
+BipSession::BipSession(int fd, size_t max_packet, BipTimes t, int stop)
+    : fd_(fd), stop_(stop), max_(uint16_t(std::max<size_t>(255, std::min<size_t>(max_packet, kBipBuffer - 1)))), t_(t),
       buf_(kBipBuffer)
 {
     body_.reserve(kBipBodyCap);
@@ -166,8 +167,9 @@ bool BipSession::send(const std::vector<uint8_t>& p)
         int64_t left = until - now_ms();
         if (left <= 0)
             return fail("send timeout");
-        pollfd q = {fd_, POLLOUT, 0};
-        poll(&q, 1, int(left));
+        pollfd q[2] = {{fd_, POLLOUT, 0}, {stop_, POLLIN, 0}};
+        if (poll(q, 2, int(left)) > 0 && q[1].revents)
+            return fail(strerror(ECANCELED));
     }
 }
 
@@ -190,14 +192,18 @@ int BipSession::receive(int wake, ObexPacket& out, bool connect)
             fail("timeout");
             return -1;
         }
-        pollfd q[2] = {{fd_, POLLIN, 0}, {wake, POLLIN, 0}};
-        int r = poll(q, wake >= 0 ? 2 : 1, int(until - now));
+        pollfd q[3] = {{fd_, POLLIN, 0}, {wake, POLLIN, 0}, {stop_, POLLIN, 0}};
+        int r = poll(q, 3, int(until - now));
         if (r < 0 && errno != EINTR) {
             fail("poll");
             return -1;
         }
         if (r <= 0)
             continue;
+        if (q[2].revents) {
+            fail(strerror(ECANCELED));
+            return -1;
+        }
         if (!q[0].revents) {
             if (q[1].revents)
                 return 0;

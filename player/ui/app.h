@@ -1421,6 +1421,7 @@ public:
     }
     size_t shot_gpu_focus_queued() const { return gpu_focus_.size(); }
     bool shot_np_snap_on() const { return np_snap_current(); }
+    void shot_np_nosnap(bool on) { shot_np_nosnap_ = on; }
     bool shot_np_flatten(const Surface& dst);
     bool shot_np_snap_write();
     std::string shot_np_snap_why() const;
@@ -4306,7 +4307,7 @@ private:
     mutable std::unique_ptr<Frame> np_ops_fr_;
     mutable int64_t np_ops_at_ = -1;
     mutable uint32_t np_ops_gen_ = 0, np_ops_ver_ = 0;
-    bool np_snap_ok_ = false;
+    bool np_snap_ok_ = false, shot_np_nosnap_ = false;
     uint64_t warmed_key_ = 0, np_t8_key_ = 0;
     uint32_t np_leave_serial_ = 0;
     bool np_leave_twin_ = false;

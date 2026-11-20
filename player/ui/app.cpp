@@ -26744,7 +26744,7 @@ bool App::np_snap_current() const
 
 bool App::np_snap_now()
 {
-    if (np_.backdrop_fading(now_))
+    if (shot_np_nosnap_ || np_.backdrop_fading(now_))
         return false;
     return np_snap_current() || (np_snap_step(true) && np_snap_current());
 }

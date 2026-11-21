@@ -14,18 +14,17 @@ set -- "${args[@]}"
 board=${1:-}
 owner=${FUNEOS_DEVLOCK_OWNER:-web-legs}
 nobt=${WEB_LEGS_NOBT:-}
-session=${WEB_LEGS_SESSION:-}
+lockcheck=${WEB_LEGS_LOCKCHECK:-}
 lock=/tmp/funeos-devlock
 user=webleg
-usage="usage: WEB_LEGS_NOBT='ADDR ..' WEB_LEGS_SESSION=NAME [WEB_LEGS_HEADS=FILE] web-legs.sh BOARD [SERIAL] [--boot], BOARD a row of player/board/boards.txt with web peers (v1, r1, a105)"
+usage="usage: WEB_LEGS_NOBT='ADDR ..' [WEB_LEGS_LOCKCHECK=CMD] [WEB_LEGS_HEADS=FILE] web-legs.sh BOARD [SERIAL] [--boot], BOARD a row of player/board/boards.txt with web peers (v1, r1, a105)"
 . "$here/boards.sh"
 
 [[ -n $board ]] && board_facts "$board" || { echo "$usage" >&2; exit 2; }
 board_facts "$board" "$(board_factspath)" || exit 1
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "web-legs.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
 [[ $nobt =~ ^[0-9A-Fa-f:]+( [0-9A-Fa-f:]+)*$ ]] ||
-    { echo "web-legs.sh: WEB_LEGS_NOBT names no phone the receiver and the companion must not reach (the phone)" >&2; exit 2; }
-[[ $session =~ ^[A-Za-z0-9._-]+$ ]] || { echo "web-legs.sh: WEB_LEGS_SESSION names no session holding the devlock claim" >&2; exit 2; }
+    { echo "web-legs.sh: WEB_LEGS_NOBT names no phone address to keep out of companionPhone and btLastPhone" >&2; exit 2; }
 [[ $board_pick != - && $board_data != - ]] || { echo "web-legs.sh: the $board has no device pick" >&2; exit 2; }
 peers=$("$repo/build/lib/trait.sh" "$board" kWebPeers) || exit 1
 ((peers > 0)) || { echo "web-legs.sh: the $board has no web peers (kWebPeers $peers)" >&2; exit 2; }
@@ -33,11 +32,10 @@ webid=$("$repo/build/lib/trait.sh" "$board" kWebId) || exit 1
 [[ $webid =~ ^[1-9][0-9]*$ ]] || { echo "web-legs.sh: the $board has no web id (kWebId $webid)" >&2; exit 2; }
 ((boot == 0)) || [[ $board == v1 || $board == r1 ]] ||
     { echo "web-legs.sh: --boot reboots the v1 and r1 only (sync; reboot, DEVICE.md ADB)" >&2; exit 2; }
-claim=$(devlock lock status "$board" 2>&1) || { echo "web-legs.sh: devlock lock status $board failed: $claim" >&2; exit 75; }
-holder=${claim%%$'\n'*}
-holder=${holder%% | *}
-[[ $claim != free && $claim == *" | "* && ($holder == "$session" || $holder == "$session"@*) ]] ||
-    { echo "web-legs.sh: devlock lock status $board holder is not $session: $claim" >&2; exit 75; }
+claim="no WEB_LEGS_LOCKCHECK, the unit lock alone"
+if [[ -n $lockcheck ]]; then
+    claim=$("$lockcheck" "$board" 2>&1) || { echo "web-legs.sh: $lockcheck $board refused the run: $claim" >&2; exit 75; }
+fi
 out=${FUNEOS_PLAYER_OUT:-$repo/$board_outdir}
 bin=$out/$board_arch/funeos
 helper=$out/$board_arch/funeos-web
@@ -415,7 +413,7 @@ locked=1
 mkenv
 b0=$(bootid)
 say "web-legs.sh $board unit $S binary $bin md5 $want version $version, helper $helper md5 $hwant${gl:+, gl helper $gl md5 $glwant}"
-say "devlock lock status $board: $claim"
+say "lock check ${lockcheck:-none} $board: $claim"
 say "WEBLEG_NOTE the helper runs as the dev helper $V/funeos-web chrooted in the dev root $V/webroot (only an empty web/manifest), not the image's /usr/libexec/funeos-web in /usr/share/funeos; the production root check (/usr/share/funeos), the launcher's uid 1061 sweep, the web passwd and group lines and the web dir install need an image built from this stack and are not checked here"
 say "WEBLEG_NOTE at the end the unit is left as found (funeOS started only if it ran, companion untouched) when no WEB_LEGS_NOBT phone matched; on a companionPhone match the V1 and R1 are left restored with funeOS stopped and the A105 restarts with companion=off left in settings.ini (WEBLEG_LEFT names it)"
 [[ $board != r1 ]] || say "WEBLEG_NOTE the R1 stops and starts the player about 4 times in this run; no adbd wedge recorder runs, an adb that does not come back stops the leg and the unit's dead man restores"

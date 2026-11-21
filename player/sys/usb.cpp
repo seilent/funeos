@@ -657,6 +657,7 @@ void Usb::preset(UsbMode m)
 
 bool Usb::leave(UsbLeave why)
 {
+    storage_waits_ = false;
     if (sd_.state() == SdState::Exported && !sd_.unexport(why != UsbLeave::PowerOff, false))
         return false;
     if (why == UsbLeave::Dock) {

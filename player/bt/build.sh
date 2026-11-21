@@ -818,7 +818,7 @@ sd() {
     serial=$board_unit
     a() { adb -s "$serial" "$@" < /dev/null; }
     trap '((locked)) && a shell "rm -rf $lock" > /dev/null' EXIT
-    if [[ $(a shell "mkdir $lock 2>/dev/null && echo $owner > $lock/owner && echo ok; true" |
+    if [[ $(a shell "umask 077; mkdir $lock 2>/dev/null && echo $owner > $lock/owner && echo ok; true" |
         tr -d '\r') == ok ]]; then
         locked=1
     else
@@ -827,7 +827,7 @@ sd() {
     fi
     [[ $(a shell "grep -q ' $mnt ' /proc/mounts && echo mounted; true" | tr -d '\r') == mounted ]] ||
         { echo "bt/build.sh: $mnt is not mounted on the device" >&2; exit 1; }
-    a shell "mkdir -p $mnt/funeos/bt"
+    a shell "umask 077; mkdir -p $mnt/funeos/bt"
     for f in "$out/sd"/*; do
         a push "$f" "$mnt/funeos/bt/" > /dev/null
     done

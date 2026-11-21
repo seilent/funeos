@@ -1,5 +1,6 @@
 #!/bin/sh
 
+umask 077
 D=$(cd "$(dirname "$0")" && pwd)
 SD=${FUNEOS_WIFI_SD:-/usr/data/mnt/sd_0}
 O=$D/out

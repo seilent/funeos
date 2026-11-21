@@ -1,4 +1,5 @@
 #!/bin/sh
+umask 077
 me=$0
 pidf=/tmp/funeos-drain.pid
 logf=/tmp/funeos-drain.log

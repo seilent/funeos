@@ -42,7 +42,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-if [[ $(a shell "mkdir $lock 2>/dev/null && echo $owner > $lock/owner && echo ok; true" | tr -d '\r') == ok ]]; then
+if [[ $(a shell "umask 077; mkdir $lock 2>/dev/null && echo $owner > $lock/owner && echo ok; true" | tr -d '\r') == ok ]]; then
     locked=1
 else
     held=$(a shell "cat $lock/owner 2>/dev/null; true" | tr -d '\r')
@@ -59,13 +59,13 @@ if [[ -n $svc ]]; then
     src=$out/svc/$svc d=$dev/svc/$svc
     [[ -f $src/funeos-$svc && -f $src/manifest ]] ||
         { echo "dev.sh: no $src/funeos-$svc and manifest, $svc is not in build/lib/svc.txt" >&2; exit 1; }
-    a shell "mkdir -p $dev/svc && chmod 700 $dev/svc && rm -rf $d.tmp && mkdir -m 700 $d.tmp"
+    a shell "umask 077; mkdir -p $dev/svc && chmod 700 $dev/svc && rm -rf $d.tmp && mkdir -m 700 $d.tmp"
     for f in "funeos-$svc" manifest; do
         a push "$src/$f" "$d.tmp/$f"
         have=$(a shell "md5sum $d.tmp/$f" | cut -c1-32)
         [[ $have == "$(md5sum < "$src/$f" | cut -c1-32)" ]] || { echo "dev.sh: pushed $f md5 $have differs" >&2; exit 1; }
     done
-    res=$(a shell "chmod 755 $d.tmp/funeos-$svc && chmod 644 $d.tmp/manifest && chown -R 0:0 $d.tmp && rm -rf $d && mv $d.tmp $d 2>&1")
+    res=$(a shell "umask 077; chmod 755 $d.tmp/funeos-$svc && chmod 644 $d.tmp/manifest && chown -R 0:0 $d.tmp && rm -rf $d && mv $d.tmp $d 2>&1")
     res=${res//$'\r'/}
     [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
     echo "dev.sh: $d pushed, read by a test key funeos at the helper's next start (a new id at the next funeOS start)"
@@ -92,19 +92,19 @@ if [[ $bcls != "$ucls" || $bcls == mixed ]]; then
 fi
 "$here/dev/mapkeep.sh" --class push "$out/$arch"
 want=$(md5sum < "$out/$arch/funeos" | cut -c1-32)
-a shell "mkdir -p $dev"
+a shell "umask 077; mkdir -p $dev"
 a push "$out/$arch/funeos" "$dev/funeos.tmp"
 have=$(a shell "md5sum $dev/funeos.tmp" | cut -c1-32)
 [[ $have == "$want" ]] || { echo "dev.sh: pushed md5 $have, local $want" >&2; exit 1; }
 [[ -z $mixed ]] || echo "$mixed"
 if [[ $board != ap80 ]]; then
-    res=$(a shell "chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos 2>&1")
+    res=$(a shell "umask 077; chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos 2>&1")
     res=${res//$'\r'/}
     [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
     echo "dev.sh: $dev/funeos md5 $want, runs at the next boot"
     exit 0
 fi
-res=$(a shell "chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos && /usr/bin/funeos.sh restart 2>&1")
+res=$(a shell "umask 077; chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos && /usr/bin/funeos.sh restart 2>&1")
 res=${res//$'\r'/}
 [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
 sleep 3

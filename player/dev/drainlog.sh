@@ -48,7 +48,7 @@ a() {
         ssh "$remote" "$(printf '%q ' adb -s "$serial" "$@")" < /dev/null
     fi
 }
-D() { a shell "$@" | tr -d '\r'; }
+D() { a shell "umask 077; $*" | tr -d '\r'; }
 id=$(D "$boardid" | head -n 1)
 board_facts ap80 && board_ours "$serial" && want=ap80 || want=v1
 board_facts "$want" || exit 1
@@ -86,7 +86,7 @@ push() {
     fi
     have=$(D "md5sum $dev/drain.sh.tmp" | cut -c1-32)
     [[ $have == "$want" ]] || { echo "drainlog.sh: pushed md5 $have, local $want" >&2; exit 1; }
-    res=$(D "mv $dev/drain.sh.tmp $dev/drain.sh 2>&1")
+    res=$(D "chmod 600 $dev/drain.sh.tmp && mv $dev/drain.sh.tmp $dev/drain.sh 2>&1")
     [[ -z $res ]] || { echo "drainlog.sh: $res" >&2; exit 1; }
 }
 

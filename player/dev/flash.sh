@@ -81,7 +81,7 @@ A() {
 }
 D() {
     local out i=0
-    until out=$(A shell "$1" 2> /dev/null); do
+    until out=$(A shell "umask 077; $1" 2> /dev/null); do
         ((++i < 5)) || return 1
         sleep "$poll"
     done
@@ -168,7 +168,7 @@ helper() {
         return 0
     fi
     put_file "$src" /tmp/funeos-cardfw
-    have=$(D "md5sum < $R/tmp/funeos-cardfw; true" | cut -c1-32)
+    have=$(D "chmod 600 $R/tmp/funeos-cardfw && md5sum < $R/tmp/funeos-cardfw; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed funeos-cardfw md5 ${have:-none}, the tree has $want"
     H=$R/tmp/funeos-cardfw
     pushed=1
@@ -188,7 +188,7 @@ table_put() {
     [[ $want =~ ^[0-9a-f]{32}$ ]] || die "no data table $t on the build host"
     T=$R/tmp/funeos-datatable
     S "timeout $adb_s $sadb -s $ser push $t /tmp/funeos-datatable > /dev/null" || die "the data table of $tree not pushed"
-    have=$(D "md5sum < $R/tmp/funeos-datatable; true" | cut -c1-32)
+    have=$(D "chmod 600 $R/tmp/funeos-datatable && md5sum < $R/tmp/funeos-datatable; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed data table md5 ${have:-none}, the tree's has $want"
 }
 
@@ -268,7 +268,7 @@ fact() { awk -v k="$1" '$1 == k {sub(/^[^ ]+ ?/, ""); print; exit}' <<< "$facts"
 job() {
     local t0 out rc
     D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
-    A shell "cd / && sh -c 'nohup setsid sh $H $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
+    A shell "umask 077; cd / && sh -c 'nohup setsid sh $H $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
     [[ $(D "[ -e $R/tmp/cardfw-job.log ] && echo started; true") == started ]] ||
         { say "funeos-cardfw $* did not start" >&2; return 1; }
     t0=$SECONDS
@@ -658,7 +658,7 @@ tar_pull() {
     name=$(date -u +%Y%m%dT%H%M%SZ)-$desc.tar
     p=$dir/$name
     S "umask 077 && mkdir -p $dir && chmod 700 $dir"
-    S "umask 077 && $sadb -s $ser shell 'sh $H tar${T:+ $T}' | tr -d '\\r' > $p.b64" ||
+    S "umask 077 && $sadb -s $ser shell 'umask 077; sh $H tar${T:+ $T}' | tr -d '\\r' > $p.b64" ||
         { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
     S "t=\$(sed -n 's/^cardfw: tar //p' $p.b64) && grep -E '^[A-Za-z0-9+/=]+\$' $p.b64 | base64 -d > $p.part &&
         [ \"\$(wc -c < $p.part | tr -d ' ')\" = \"\${t% *}\" ] && [ \"\$(md5sum < $p.part | cut -c1-32)\" = \"\${t#* }\" ] &&

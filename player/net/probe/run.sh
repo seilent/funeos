@@ -23,7 +23,7 @@ D=$mnt/funeos/wifiprobe
 
 take() {
     local o
-    o=$(a shell "mkdir $lock 2>/dev/null && echo '$me $$' > $lock/owner && echo ok || cat $lock/owner 2>/dev/null; true" | tr -d '\r')
+    o=$(a shell "umask 077; mkdir $lock 2>/dev/null && echo '$me $$' > $lock/owner && echo ok || cat $lock/owner 2>/dev/null; true" | tr -d '\r')
     if [[ $o == ok ]]; then
         trap 'a shell "rm -rf $lock" > /dev/null' EXIT
     elif [[ -z ${FUNEOS_DEVLOCK_OWNER:-} || $o != "$FUNEOS_DEVLOCK_OWNER" ]]; then
@@ -40,7 +40,7 @@ push() {
     mkdir -p "$out"
     "$cc" -O2 -static -Wall -Wextra -o "$out/wpaprobe" "$here/wpaprobe.c"
     "${cc%gcc}strip" "$out/wpaprobe"
-    a shell "mkdir -p $D/out"
+    a shell "umask 077; mkdir -p $D/out"
     a push "$out/wpaprobe" "$repo/build/x1600/rootfs/usr/libexec/funeos-wifi/funeos-wifi" \
         "$repo/build/x1600/rootfs/usr/libexec/funeos-wifi/udhcpc.script" "$here/wifi-probe.sh" "$D/" > /dev/null
     [[ -f $play ]] && a push "$play" "$D/" > /dev/null
@@ -54,7 +54,7 @@ probe() {
     log=$D/out/$p.log
     [[ -z $(a shell "pidof funeos; true" | tr -d '\r') ]] || { echo "run.sh: funeos runs on the $board, stop it first" >&2; exit 1; }
     rm -f "$bench/.ack"
-    a shell "rm -f $D/out/want $D/out/ack $log; cd $D && FUNEOS_WIFI_ACK=1 FUNEOS_WIFI_SD=$mnt sh -c 'nohup setsid sh wifi-probe.sh $p $* > $log 2>&1 < /dev/null &'; sleep 1"
+    a shell "umask 077; rm -f $D/out/want $D/out/ack $log; cd $D && FUNEOS_WIFI_ACK=1 FUNEOS_WIFI_SD=$mnt sh -c 'nohup setsid sh wifi-probe.sh $p $* > $log 2>&1 < /dev/null &'; sleep 1"
     while :; do
         sleep 1
         n=$((n + 1))
@@ -67,7 +67,7 @@ probe() {
         fi
         w=$(echo "$want" | head -n 1)
         if [[ $w != - && $w != "$(cat "$bench/.ack" 2> /dev/null)" ]]; then
-            a shell "echo '$w' > $D/out/ack" < /dev/null
+            a shell "umask 077; echo '$w' > $D/out/ack" < /dev/null
             echo "$w" > "$bench/.ack"
         fi
         grep -q 'PROBE END' <<< "$want" && break

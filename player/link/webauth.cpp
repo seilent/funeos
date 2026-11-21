@@ -576,6 +576,9 @@ void WebAuth::poll()
         bool back = epoch_ == a.epoch;
         tokens_.erase(std::remove_if(tokens_.begin(), tokens_.end(), [&](const WebToken& t) { return t.id == a.id; }),
                       tokens_.end());
+        kept_tokens_.erase(
+            std::remove_if(kept_tokens_.begin(), kept_tokens_.end(), [&](const WebToken& t) { return t.id == a.id; }),
+            kept_tokens_.end());
         dirty_tokens_ = true;
         if (back)
             put(a.evicted);
@@ -668,6 +671,9 @@ void WebAuth::unadmit(uint32_t id)
     }
     tokens_.erase(std::remove_if(tokens_.begin(), tokens_.end(), [&](const WebToken& t) { return t.id == id; }),
                   tokens_.end());
+    kept_tokens_.erase(
+        std::remove_if(kept_tokens_.begin(), kept_tokens_.end(), [&](const WebToken& t) { return t.id == id; }),
+        kept_tokens_.end());
     dirty_tokens_ = true;
     put(back);
 }

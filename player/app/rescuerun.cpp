@@ -91,7 +91,6 @@ bool RescueRun::start(const std::string& verb, const std::vector<std::string>& a
                 ::close(fd);
         return false;
     }
-    int top = fd_top();
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid == 0) {
@@ -114,7 +113,8 @@ bool RescueRun::start(const std::string& verb, const std::vector<std::string>& a
         }
         if (o < 0 || dup2(null, 0) < 0 || dup2(o, 1) < 0 || dup2(o, 2) < 0)
             _exit(127);
-        close_from(3, top);
+        if (!close_from(3))
+            _exit(127);
         execve(av[0], av.data(), envp);
         _exit(127);
     }

@@ -47,6 +47,7 @@
 #include <sound/soc.h>
 #include <asm/addrspace.h>
 #include <soc/gpio.h>
+#include "aic_chan.h"
 #include "aic_period.h"
 #include "aic_drain.h"
 #ifdef AIC_CODEC_OPS
@@ -238,6 +239,7 @@ static struct {
 #endif
 	u32 inited;		// BIT(0) playback, BIT(1) capture
 	int enable_cnt;
+	int pcm_cnt;
 	struct clk *gate;
 	struct mutex mutex;
 	struct workqueue_struct *wq;
@@ -1505,7 +1507,7 @@ void aic_codec_ops_set(const struct aic_codec_ops *ops)
 {
 	struct aic_stream *s = &aic_dev.playback;
 
-	if (!ops)
+	if (!ops && aic_dev.wq)
 		flush_workqueue(aic_dev.wq);
 	mutex_lock(&s->mutex);
 	aic_seq_open(AIC_TR_OPS);
@@ -2314,32 +2316,50 @@ static const struct snd_pcm_ops aic_dma_pcm_ops = {
 	.mmap = aic_dma_pcm_mmap,
 };
 
-static int aic_dma_pcm_new(struct snd_soc_pcm_runtime *rtd)
+static int aic_chan_request(int tx)
 {
-	struct snd_pcm *pcm = rtd->pcm;
+	struct aic_dma_param *p = tx ? &aic_dev.playback.dma : &aic_dev.capture.dma;
 	dma_cap_mask_t mask;
-	int ret;
 
 	dma_cap_zero(mask);
 	dma_cap_set(DMA_SLAVE, mask);
 	dma_cap_set(DMA_CYCLIC, mask);
-	aic_dev.playback.dma.chan = dma_request_channel(mask, NULL, &aic_dev.playback.dma);
-	if (!aic_dev.playback.dma.chan)
-		panic("AIC: no tx dma channel\n");
-	aic_dev.capture.dma.chan = dma_request_channel(mask, NULL, &aic_dev.capture.dma);
-	if (!aic_dev.capture.dma.chan)
-		panic("AIC: no rx dma channel\n");
-	ret = snd_pcm_lib_preallocate_pages_for_all(pcm, SNDRV_DMA_TYPE_DEV, &aic_dev.pdev->dev,
+	p->chan = dma_request_channel(mask, NULL, p);
+	if (p->chan)
+		return 0;
+	pr_err("AIC: no %s dma channel\n", tx ? "tx" : "rx");
+	return -ENXIO;
+}
+
+static void aic_chan_release(int tx)
+{
+	struct aic_dma_param *p = tx ? &aic_dev.playback.dma : &aic_dev.capture.dma;
+
+	dma_release_channel(p->chan);
+	p->chan = NULL;
+}
+
+static const struct aic_chan_cb aic_chan_kcb = {
+	.request = aic_chan_request,
+	.release = aic_chan_release,
+};
+
+static int aic_dma_pcm_new(struct snd_soc_pcm_runtime *rtd)
+{
+	int ret;
+
+	ret = snd_pcm_lib_preallocate_pages_for_all(rtd->pcm, SNDRV_DMA_TYPE_DEV, &aic_dev.pdev->dev,
 						    AIC_PREALLOC_BYTES, AIC_PREALLOC_BYTES);
-	if (ret)
-		panic("AIC: dma buffer preallocation failed %d\n", ret);
-	return 0;
+	if (ret) {
+		pr_err("AIC: dma buffer preallocation failed %d\n", ret);
+		return ret;
+	}
+	return aic_chan_new(&aic_dev.pcm_cnt, &aic_chan_kcb);
 }
 
 static void aic_dma_pcm_free(struct snd_pcm *pcm)
 {
-	dma_release_channel(aic_dev.playback.dma.chan);
-	dma_release_channel(aic_dev.capture.dma.chan);
+	aic_chan_free(&aic_dev.pcm_cnt, &aic_chan_kcb);
 	snd_pcm_lib_preallocate_free_for_all(pcm);
 }
 
@@ -2357,6 +2377,9 @@ static int aic_probe(struct platform_device *pdev)
 	struct clk *gate;
 	int i, ret;
 
+	__mutex_init(&aic_dev.mutex, "fe-aic", &aic_key);
+	__mutex_init(&aic_dev.capture.mutex, "fe-aic capture", &aic_capture_key);
+	__mutex_init(&aic_dev.playback.mutex, "fe-aic playback", &aic_playback_key);
 	gate = clk_get(NULL, "gate_audio");
 	if (IS_ERR(gate)) {
 		pr_err("AIC: clock gate_audio failed %ld\n", PTR_ERR(gate));
@@ -2395,9 +2418,11 @@ static int aic_probe(struct platform_device *pdev)
 	INIT_WORK(&aic_dev.playback.readout_work, readout_print);
 	INIT_WORK(&aic_dev.capture.work, stream_work);
 	aic_dev.wq = create_singlethread_workqueue("fe-aic");
-	__mutex_init(&aic_dev.mutex, "fe-aic", &aic_key);
-	__mutex_init(&aic_dev.capture.mutex, "fe-aic capture", &aic_capture_key);
-	__mutex_init(&aic_dev.playback.mutex, "fe-aic playback", &aic_playback_key);
+	if (!aic_dev.wq) {
+		pr_err("AIC: workqueue failed\n");
+		ret = -ENOMEM;
+		goto clk_err;
+	}
 	if (aic_select_clk == 2)
 		aic_dai.symmetric_rates = 1;
 #ifdef AIC_CODEC_OPS
@@ -2419,13 +2444,27 @@ static int aic_probe(struct platform_device *pdev)
 	aic_hal_init();
 
 	ret = snd_soc_register_component(&pdev->dev, &aic_component, &aic_dai, 1);
-	if (ret)
-		panic("AIC: component register failed %d\n", ret);
+	if (ret) {
+		pr_err("AIC: component register failed %d\n", ret);
+		goto reg_err;
+	}
 	ret = snd_soc_register_platform(&pdev->dev, &pcm_platform_driver);
-	if (ret)
-		panic("AIC: platform register failed %d\n", ret);
+	if (ret) {
+		pr_err("AIC: platform register failed %d\n", ret);
+		snd_soc_unregister_component(&pdev->dev);
+		goto reg_err;
+	}
 	return 0;
 
+reg_err:
+#ifdef AIC_CODEC_OPS
+	if (aic_silence)
+		m_dma_free_coherent(aic_silence, AIC_SILENCE_BYTES);
+	aic_silence = NULL;
+#endif
+	destroy_workqueue(aic_dev.wq);
+	aic_dev.wq = NULL;
+	i = ARRAY_SIZE(aic_tx_clk_table);
 clk_err:
 	while (i--) {
 		aic_clk_stop(aic_tx_clk_table[i]);
@@ -2446,6 +2485,7 @@ static int aic_remove(struct platform_device *pdev)
 	aic_tr_shut();
 #endif
 	destroy_workqueue(aic_dev.wq);
+	aic_dev.wq = NULL;
 	hrtimer_cancel(&aic_dev.playback.timer);
 	cancel_work_sync(&aic_dev.playback.readout_work);
 #ifdef AIC_CODEC_OPS

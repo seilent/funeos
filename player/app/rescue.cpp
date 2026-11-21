@@ -910,7 +910,7 @@ void Rescue::list_start(int64_t now)
     const RescueRow* r = rescue_row("fwlist");
     if (more.size() == 1 || !r) {
         list_read(VerbDone());
-        firmware_shown(now);
+        list_done(now);
         return;
     }
     RescueRow b = *r;
@@ -918,8 +918,18 @@ void Rescue::list_start(int64_t now)
     b.bound_s = (int)std::max<int64_t>(1, (left + 999) / 1000);
     if (!verb(Job::List, &b, more, "firmware", now)) {
         list_read(VerbDone());
-        firmware_shown(now);
+        list_done(now);
     }
+}
+
+void Rescue::list_done(int64_t now)
+{
+    if (exists(env_.data + "/dev/log")) {
+        printf("funeos-rescue: firmware list %zu candidates, %lld ms\n", cand_.size(),
+               (long long)(clock_() - list_t0_));
+        fflush(stdout);
+    }
+    firmware_shown(now);
 }
 
 void Rescue::list_read(const VerbDone& d)
@@ -1082,7 +1092,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         return;
     case Job::List:
         list_read(d);
-        firmware_shown(now);
+        list_done(now);
         return;
     case Job::Verify:
         if (d.bound) {

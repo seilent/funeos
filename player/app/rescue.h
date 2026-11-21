@@ -145,6 +145,7 @@ private:
     void firmware_shown(int64_t now);
     void list_start(int64_t now);
     void list_read(const VerbDone& d);
+    void list_done(int64_t now);
     void check_read(const VerbDone& d);
     void image_pick(const FwImage& m, int64_t now);
     void image_checked(int64_t now);

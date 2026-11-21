@@ -288,17 +288,22 @@ load_key() {
 pull_bootb() {
     local find="for u in /sys/class/block/mmcblk2p*/uevent; do grep -qx PARTNAME=boot_b \$u && d=\${u%/uevent}; done; dd if=PFX\${d##*/} bs=1048576 2> /dev/null"
     if [[ $1 == funeos ]]; then
-        local rf=/tmp/a105-install-boot_b.img want got
+        local td=/tmp/a105-install.XXXXXX want got
+        local rf=$td/boot_b.img
+        show "$adb_bin -s $fserial shell umask 077; mktemp -d $td"
         show "$adb_bin -s $fserial shell <dd of the boot_b partition to $rf> && md5sum $rf"
         show "$adb_bin -s $fserial pull $rf $2"
-        show "$adb_bin -s $fserial shell rm -f $rf"
+        show "$adb_bin -s $fserial shell rm -rf $td"
         ((dry)) && return 0
-        want=$(timeout "$flash_s" "$adb_bin" -s "$fserial" shell "${find/PFX//dev/} > $rf && md5sum $rf" | tr -d '\r' |
+        td=$(ash "$fserial" "umask 077; mktemp -d $td") || td=
+        [[ $td =~ ^/tmp/a105-install\.[A-Za-z0-9]{6}$ ]] || die "mktemp -d on the unit gave ${td:-nothing}, want a /tmp/a105-install. dir"
+        rf=$td/boot_b.img
+        want=$(timeout "$flash_s" "$adb_bin" -s "$fserial" shell "umask 077; ${find/PFX//dev/} > $rf && md5sum $rf" | tr -d '\r' |
             awk -v f="$rf" '$2 == f {print $1}') || want=
-        [[ $want =~ ^[0-9a-f]{32}$ ]] || { ash "$fserial" "rm -f $rf" > /dev/null; die "reading boot_b on the unit failed"; }
+        [[ $want =~ ^[0-9a-f]{32}$ ]] || { ash "$fserial" "rm -rf ${td:?}" > /dev/null; die "reading boot_b on the unit failed"; }
         rm -f "$2"
         timeout "$flash_s" "$adb_bin" -s "$fserial" pull "$rf" "$2" > /dev/null 2>&1 || true
-        ash "$fserial" "rm -f $rf" > /dev/null || true
+        ash "$fserial" "rm -rf ${td:?}" > /dev/null || true
         [[ -f $2 ]] || die "pulling boot_b over adb failed"
         got=$(md5 "$2")
         [[ $got == "$want" ]] || die "boot_b pulled over adb reads md5 $got, the unit read $want"
@@ -674,8 +679,8 @@ settle() {
                 continue
             fi
         else
-            show "$adb_bin -s $fserial shell mkdir -p $dir"
-            ((dry)) || ash "$fserial" "mkdir -p $dir" > /dev/null || die "mkdir $dir failed"
+            show "$adb_bin -s $fserial shell umask 077; mkdir -p $dir"
+            ((dry)) || ash "$fserial" "umask 077; mkdir -p $dir" > /dev/null || die "mkdir $dir failed"
         fi
         for p in a105.upt a105.upt.sig; do
             f=$upt
@@ -695,16 +700,23 @@ settle() {
 }
 
 pin() {
-    local o=/tmp/a105-install-pin m w= end
-    show "$adb_bin -s $fserial shell sh $o.sh    funeOS stopped, settings.ini kept as settings.ini.pin, its last usbDebug line on, read back, funeOS restarted"
+    local td=/tmp/a105-install.XXXXXX m w= end
+    show "$adb_bin -s $fserial shell sh $td/pin.sh $td    funeOS stopped, settings.ini kept as settings.ini.pin, its last usbDebug line on, read back, funeOS restarted"
     ((dry)) && return 0
     m=$(ash "$fserial" 'cat /tmp/funeos/funeos.mode 2> /dev/null') || m=
     [[ $m == normal ]] || die "funeos.mode reads ${m:-nothing}, the usbDebug pin wants normal; $1"
     cat > "$tmp/pin.sh" <<'EOF'
+umask 077
+case $1 in
+    /tmp/a105-install.*/* | /tmp/a105-install.) exit 1 ;;
+    /tmp/a105-install.*) ;;
+    *) exit 1 ;;
+esac
+[ -d "$1" ] || exit 1
 d=/data/funeos
 f=$d/settings.ini
 b=$d/settings.ini.pin
-o=/tmp/a105-install-pin
+o=$1/pin
 l=/tmp/funeos-devlock
 res=
 stopped=0
@@ -721,10 +733,11 @@ put() {
 quit() {
     if [ $stopped = 1 ]; then
         if [ -f $d/state.json ]; then
-            sed 's/"volume":[0-9]*/"volume":0/' $d/state.json > $d/state.json.tmp && mv -f $d/state.json.tmp $d/state.json
+            sed 's/"volume":[[:space:]]*[0-9]*/"volume":0/' $d/state.json > $d/state.json.tmp && chmod 644 $d/state.json.tmp &&
+                mv -f $d/state.json.tmp $d/state.json
         fi
         sync
-        /usr/bin/funeos.sh restart < /dev/null > /dev/null 2>&1
+        (umask 022 && /usr/bin/funeos.sh restart < /dev/null > /dev/null 2>&1)
     fi
     put "${res:-the pin script ended early}"
     rm -rf $l
@@ -744,7 +757,7 @@ if ! mine $d d || { [ -f $f ] && ! mine $f f; }; then
     res="settings.ini or $d is not root owned or is group or other writable: the launcher would not read it"
     exit 0
 fi
-/usr/bin/funeos.sh stop < /dev/null > /dev/null 2>&1
+(umask 022 && /usr/bin/funeos.sh stop < /dev/null > /dev/null 2>&1)
 stopped=1
 if [ -n "$(pidof funeos)" ]; then
     res="funeos still runs after the stop"
@@ -756,7 +769,7 @@ if [ -e $f ]; then
         res="settings.ini unreadable"
         exit 0
     fi
-    if ! (umask 077 && cp -p $f $b); then
+    if ! (cp -p $f $b && chmod 600 $b); then
         res="settings.ini not backed up"
         exit 0
     fi
@@ -765,7 +778,7 @@ fi
 if [ $had = 0 ]; then
     echo usbDebug=on > $f.tmp && chmod 644 $f.tmp && sync && mv -f $f.tmp $f && sync
 elif grep -q '^cmd_usbdebug()' /usr/libexec/funeos-datafw 2> /dev/null; then
-    /usr/libexec/funeos-datafw usbdebug on < /dev/null > /dev/null 2>&1
+    (umask 022 && /usr/libexec/funeos-datafw usbdebug on < /dev/null > /dev/null 2>&1)
 else
     cp -p $f $f.tmp && awk '!/^[[:space:]]*usbDebug[[:space:]]*=/' $b > $f.tmp && echo usbDebug=on >> $f.tmp && sync &&
         mv -f $f.tmp $f && sync
@@ -780,21 +793,27 @@ fi
 if [ $had = 0 ]; then
     rm -f $f
     res="usbDebug reads ${w:-nothing} after the write, the new settings.ini removed"
-elif mv -f $b $f && sync; then
+elif mv -f $b $f && chmod 644 $f && sync; then
     res="usbDebug reads ${w:-nothing} after the write, settings.ini put back"
 else
     res="usbDebug reads ${w:-nothing} after the write, settings.ini not put back, settings.ini.pin kept"
 fi
 EOF
-    timeout "$run_s" "$adb_bin" -s "$fserial" push "$tmp/pin.sh" "$o.sh" > /dev/null 2>&1 || die "push of $o.sh failed; $1"
-    timeout "$run_s" "$adb_bin" -s "$fserial" shell "cd / && sh -c 'nohup setsid sh $o.sh > /dev/null 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
+    td=$(ash "$fserial" "umask 077; mktemp -d $td") || td=
+    [[ $td =~ ^/tmp/a105-install\.[A-Za-z0-9]{6}$ ]] || die "mktemp -d on the unit gave ${td:-nothing}, want a /tmp/a105-install. dir; $1"
+    timeout "$run_s" "$adb_bin" -s "$fserial" push "$tmp/pin.sh" "$td/pin.sh" > /dev/null 2>&1 ||
+        { ash "$fserial" "rm -rf ${td:?}" > /dev/null || true; die "push of $td/pin.sh failed; $1"; }
+    timeout "$run_s" "$adb_bin" -s "$fserial" shell "cd / && sh -c 'nohup setsid sh $td/pin.sh $td > /dev/null 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
     end=$((SECONDS + wait_s))
     until [[ -n $w ]]; do
-        ((SECONDS < end)) || die "no usbDebug pin result from $o in $wait_s s; $1"
+        ((SECONDS < end)) || {
+            ash "$fserial" "rm -f ${td:?}/pin ${td:?}/pin.tmp ${td:?}/pin.sh" > /dev/null || true
+            die "no usbDebug pin result from $td/pin in $wait_s s, $td kept as root's own 0700 dir while the pin may still run; $1"
+        }
         sleep "$poll"
-        w=$(ash "$fserial" "cat $o 2> /dev/null") || w=
+        w=$(ash "$fserial" "cat $td/pin 2> /dev/null") || w=
     done
-    ash "$fserial" "rm -f $o $o.sh" > /dev/null || true
+    ash "$fserial" "rm -rf ${td:?}" > /dev/null || true
     [[ $w == on ]] || die "usbDebug pin: $w; $1"
     phase=pinned
     say "usbDebug=on in /data/funeos/settings.ini, read back on the unit"
@@ -859,8 +878,6 @@ cmd_install() {
     ((dry)) && say "from funeOS: $adb_bin -s $fserial shell cat /proc/cmdline    want androidboot.slot_suffix=_a"
     [[ $at != stock || $img_mark == 1 ]] ||
         die "boot.img testkey marker $img_mark: it boots with adb off unless settings.ini reads usbDebug=on, which only an install from funeOS can write"
-    ((dry)) && say "from funeOS: $adb_bin -s $fserial shell sh /tmp/a105-install-pin.sh    usbDebug=on, read back"
-    [[ $at != funeos ]] || pin "nothing flashed"
     if [[ -n $bootb_proof ]]; then
         pull_bootb "$at" "$tmp/bootb-unit.img"
         if ((dry)); then

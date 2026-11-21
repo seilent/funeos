@@ -1664,7 +1664,8 @@ int Flow::step(int wait_ms)
                 break;
             if (!in_.read(fd, evs)) {
                 scan_.forget(fd);
-                in_.drop(fd);
+                if (in_.drop(fd))
+                    touch_down_ = false;
             }
             break;
         }

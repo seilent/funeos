@@ -17,6 +17,8 @@ hook_kernel() {
                 awk -F'\t' -v s="$s" 'NR > 1 && $1 == s {f = 1} END {exit !f}' "$repo/kernel/modules.tsv" ||
                     die "set $s is not in kernel/modules.tsv"
             done
+            [[ ,$ksets, == *,touch,* ]] ||
+                die "FUNEOS_V1_SETS '$ksets' has no touch set, the player maps touch by our cst8xx_touch absinfo"
             [[ -f $kernel/sets-need.txt ]] || die "no sets-need.txt in $kernel"
             while IFS=$'\t' read -r s n; do
                 [[ ,$ksets, != *,$s,* || ,$ksets, == *,$n,* ]] || die "set $s needs set $n"

@@ -34,7 +34,6 @@ trait kJackKind None
 trait kJackExtcon ""
 trait kJackWakeCount ""
 trait kHoldSwitch ""
-trait kTouchAbsinfo 0
 trait kTouchRawW 240
 trait kTouchRawH 320
 trait kKeyRingCw -1

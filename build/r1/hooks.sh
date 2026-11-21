@@ -36,6 +36,8 @@ hook_kernel() {
             [[ ,$ksets, == *,kernel,* ]] || die "FUNEOS_R1_SETS '$ksets' has no kernel set"
             [[ ,$ksets, != *,cpufreq,* || ${FUNEOS_R1_CPUFREQ:-} == 1 ]] ||
                 die "FUNEOS_R1_SETS '$ksets' has the cpufreq set, which hung the R1 (FUNEOS_R1_CPUFREQ=1 to pack it anyway)"
+            [[ ,$ksets, == *,touch,* ]] ||
+                die "FUNEOS_R1_SETS '$ksets' has no touch set, the player maps touch by our cst8xx_touch absinfo"
             for f in etc/init.d/S21mount_ubifs:4b52acacb89452b916bc81b94420e8b9 usr/bin/mount_ubifs.sh:d6fc73f39cb43dac2b477bc214817bc5; do
                 have=$(md5sum < "$u/rootfs/${f%%:*}" | cut -c1-32)
                 [[ $have == "${f#*:}" ]] || die "stock ${f%%:*} md5 $have, the kernel set is built for ${f#*:}"

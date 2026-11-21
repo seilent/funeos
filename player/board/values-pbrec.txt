@@ -33,7 +33,6 @@ trait kPadLink ""
 trait kJackKind None
 trait kJackExtcon ""
 trait kHoldSwitch ""
-trait kTouchAbsinfo 1
 trait kTouchRawW 960
 trait kTouchRawH 720
 trait kKeyRingCw -1

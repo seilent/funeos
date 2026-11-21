@@ -28,8 +28,8 @@ usage: build/v1/fw.sh unpack
        build/v1/fw.sh imglist
 Stock image: \$FUNEOS_V1_STOCK (default work/tempotec-v1/v1.upt). Output: work/out/v1.upt.
 Kernel: \$FUNEOS_V1_KERNEL, a kernel/build.sh output dir (default the kernel/build.sh default output), with the
-\$FUNEOS_V1_SETS of kernel/modules.tsv (default $(conf ksets | awk '$1 == "kernel" {print $2}'), empty for the kernel set
-only). \$FUNEOS_V1_CODEC=dev packs the dev codec module, out:modules/dev/codec_cs43198_dual.ko.
+\$FUNEOS_V1_SETS of kernel/modules.tsv (default $(conf ksets | awk '$1 == "kernel" {print $2}'), touch always among
+them). \$FUNEOS_V1_CODEC=dev packs the dev codec module, out:modules/dev/codec_cs43198_dual.ko.
 imglist prints the path of each file the gate's image compare reads, relative to \$FUNEOS_WORK. info prints the
 md5 of the image's usr/bin/funeos-fwsig as fwsig (none without one) and copies it to \$FUNEOS_INFO_FWSIG when set.
 EOF

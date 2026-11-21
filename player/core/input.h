@@ -7,6 +7,8 @@
 #include "event.h"
 #include "fx.h"
 
+struct input_absinfo;
+
 namespace fd {
 
 enum class HoldLock : uint8_t { Screen, Keys, Both };
@@ -36,7 +38,7 @@ public:
     void open_all(bool log_touch);
     void adc_check() const;
     int open_avrcp();
-    void drop(int fd);
+    bool drop(int fd);
     const std::vector<int>& fds() const { return fds_; }
     bool read(int fd, std::vector<Event>& out);
     void tick(int64_t now, std::vector<Event>& out);
@@ -82,8 +84,8 @@ private:
         bool dropping = false;
     };
     void touch_open(int slot, int slots);
-    bool touch_state(int fd, int* ids);
-    void touch_resync(int fd);
+    int touch_state(int fd, int* ids);
+    const char* touch_resync(int fd, const char*& what);
     void touch_frame(int64_t ms, std::vector<Event>& out);
     void touch_sync(int64_t ms, std::vector<Event>& out);
     bool pad_match(int fd, const std::string& path, const char* name);
@@ -159,6 +161,8 @@ Event pad_event(PadKey k, bool rep, int64_t ms);
 bool key_device(const char* name);
 bool pad_ids(const char* name, unsigned bus, unsigned vendor, unsigned product, const char* phys);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);
+const char* touch_absinfo(PadIoctl io, int fd, input_absinfo& ax, input_absinfo& ay);
+const char* touch_seed(PadIoctl io, int fd, int& x, int& y);
 void touch_to_px(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 

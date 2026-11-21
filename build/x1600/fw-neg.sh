@@ -116,7 +116,10 @@ kout() {
         head -c "$size" /dev/zero > "$o/xImage"
     else
         uimage "$o/xImage" "$size"
-        printf 'tree %s\nstock xImage %s\n' "$h" "$(md5sum < "$5" | cut -c1-32)" > "$o/r1/report.txt"
+        mkdir -p "$o/r1/modules"
+        echo cst8xx_touch > "$o/r1/modules/cst8xx_touch.ko"
+        printf 'tree %s\nstock xImage %s\nmodule cst8xx_touch.ko %s\n' "$h" "$(md5sum < "$5" | cut -c1-32)" \
+            "$(md5sum < "$o/r1/modules/cst8xx_touch.ko" | cut -c1-32)" > "$o/r1/report.txt"
         : > "$o/r1/sets-need.txt"
     fi
     printf 'tree %s\nuname 4.4.94+ fwneg\nxImage %s %s\n' "$h" "$size" "$(md5sum < "$o/xImage" | cut -c1-32)" > "$o/report.txt"
@@ -163,7 +166,7 @@ fake() {
         head -c 4096 /dev/zero > "$c/w/v1/xImage"
         echo d3301d3930309b5433331a2aed741652 > "$c/w/v1/stock.md5"
         kout "$c/k" v1 "$size" "$r"
-        args=(FUNEOS_WORK="$c/w" FUNEOS_V1_STOCK="$c/none" FUNEOS_V1_KERNEL="$c/k" FUNEOS_V1_SETS=kernel
+        args=(FUNEOS_WORK="$c/w" FUNEOS_V1_STOCK="$c/none" FUNEOS_V1_KERNEL="$c/k" FUNEOS_V1_SETS=kernel,touch
             FUNEOS_PLAYER_OUT="$c" FUNEOS_MTP_OUT="$c/mtp" FUNEOS_BT_OUT="$bt" "$r/build/v1/fw.sh" pack)
     else
         stockroot "$c/u/rootfs"
@@ -174,7 +177,7 @@ fake() {
         echo squashfs > "$c/u/rootfs.squashfs"
         ota "$c/u/iso" "$c/u/xImage" "$c/u/rootfs.squashfs"
         kout "$c/k" r1 "$size" "$r" "$c/u/xImage"
-        args=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$c/u" FUNEOS_R1_SCRATCH="$c/s" FUNEOS_R1_KERNEL="$c/k" FUNEOS_R1_SETS=kernel
+        args=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$c/u" FUNEOS_R1_SCRATCH="$c/s" FUNEOS_R1_KERNEL="$c/k" FUNEOS_R1_SETS=kernel,touch
             FUNEOS_PLAYER_OUT="$c" FUNEOS_MTP_OUT="$c/mtp" FUNEOS_BT_OUT="$bt" "$r/build/r1/fw.sh" pack)
     fi
 }
@@ -197,13 +200,24 @@ light() {
             "$tree/build/v1/fw.sh" pack
         fake ximage v1 0 $((cap + 1))
         run "v1 pack xImage cap" "fw-v1: xImage $((cap + 1)) bytes, $lim" "${args[@]}"
+        if [[ $side == head ]]; then
+            fake notouch v1 0 4096
+            run "v1 FUNEOS_V1_SETS without touch" "fw-v1: FUNEOS_V1_SETS 'kernel' has no touch set" \
+                "${args[@]/#FUNEOS_V1_SETS=kernel,touch/FUNEOS_V1_SETS=kernel}"
+        fi
     else
         fake ximage r1 0 $((cap + 1))
         run "r1 pack uImage cap" "fw-r1: $k/ximage/k/xImage $((cap + 1)) bytes, $lim" "${args[@]}"
         fake nosets r1 0 4096
-        run "r1 empty FUNEOS_R1_SETS" "fw-r1: FUNEOS_R1_SETS '' has no kernel set" "${args[@]/#FUNEOS_R1_SETS=kernel/FUNEOS_R1_SETS=}"
+        run "r1 empty FUNEOS_R1_SETS" "fw-r1: FUNEOS_R1_SETS '' has no kernel set" \
+            "${args[@]/#FUNEOS_R1_SETS=kernel,touch/FUNEOS_R1_SETS=}"
         [[ $side != head ]] ||
             run "r1 FUNEOS_R1_XIMAGE=stock" "fw-r1: FUNEOS_R1_XIMAGE is no option" FUNEOS_R1_XIMAGE=stock "${args[@]}"
+        if [[ $side == head ]]; then
+            fake notouch r1 0 4096
+            run "r1 FUNEOS_R1_SETS without touch" "fw-r1: FUNEOS_R1_SETS 'kernel' has no touch set" \
+                "${args[@]/#FUNEOS_R1_SETS=kernel,touch/FUNEOS_R1_SETS=kernel}"
+        fi
     fi
     fake con "$b" 3 4096
     echo 1 > "$k/con/$b/con"

@@ -11172,7 +11172,8 @@ int main(int argc, char** argv)
                 late.read();
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
-                in.drop(fd);
+                if (in.drop(fd))
+                    app.touch_cut(nms);
                 bt_link.dropped(fd);
             }
         }

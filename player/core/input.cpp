@@ -22,18 +22,6 @@ namespace fd {
 
 namespace {
 
-int slot_value(int fd, unsigned code, int slot, int fallback)
-{
-    struct {
-        uint32_t code;
-        int32_t v[kTouchSlots];
-    } r{};
-    r.code = code;
-    if (slot < 0 || slot >= kTouchSlots || ioctl(fd, EVIOCGMTSLOTS(sizeof r), &r) < 0)
-        return fallback;
-    return r.v[slot];
-}
-
 constexpr int kDoubleMs = (int)(tok::input_knobDoubleMs >> kFxBits);
 constexpr int kHoldMs = (int)(tok::input_knobHoldMs >> kFxBits);
 constexpr int kHoldLongMs = (int)(tok::input_knobHoldLongMs >> kFxBits);
@@ -144,9 +132,39 @@ bool key_device(const char* name)
 
 TouchCal touch_cal(int x0, int x1, int y0, int y1)
 {
-    if (!board::kTouchAbsinfo || x1 <= x0 || y1 <= y0)
-        return {};
     return {x0, x1, y0, y1, false};
+}
+
+const char* touch_absinfo(PadIoctl io, int fd, input_absinfo& ax, input_absinfo& ay)
+{
+    if (!io)
+        io = sys_ioctl;
+    if (io(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) != 0 || io(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) != 0)
+        return strerror(errno);
+    if (ax.maximum <= ax.minimum || ay.maximum <= ay.minimum)
+        return "empty range";
+    return nullptr;
+}
+
+const char* touch_seed(PadIoctl io, int fd, int& x, int& y)
+{
+    if (!io)
+        io = sys_ioctl;
+    x = y = 0;
+    input_absinfo as{};
+    bool slots = io(fd, EVIOCGABS(ABS_MT_SLOT), &as) == 0 && as.maximum > 0;
+    for (int* v : {&x, &y}) {
+        struct {
+            uint32_t code;
+            int32_t v[kTouchSlots];
+        } r{};
+        r.code = v == &x ? ABS_MT_POSITION_X : ABS_MT_POSITION_Y;
+        if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) == 0)
+            *v = r.v[0];
+        else if (errno != EINVAL || slots)
+            return strerror(errno);
+    }
+    return nullptr;
 }
 
 void touch_to_px(const TouchCal& c, int rx, int ry, fx& x, fx& y)
@@ -206,15 +224,19 @@ void Input::open_all(bool log_touch)
         log_info("funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
         if (kind == DevTouch) {
             input_absinfo ax{}, ay{};
-            bool mt = ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0;
-            if (mt)
-                ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay);
-            else {
-                ioctl(fd, EVIOCGABS(ABS_X), &ax);
-                ioctl(fd, EVIOCGABS(ABS_Y), &ay);
+            if (const char* why = touch_absinfo(touch_io_, fd, ax, ay)) {
+                fprintf(stderr, "funeos: touch %s '%s' refused: mt absinfo x %d..%d y %d..%d, %s\n", p.c_str(), name,
+                        ax.minimum, ax.maximum, ay.minimum, ay.maximum, why);
+                ::close(fd);
+                continue;
             }
-            log_info("funeos: touch raw %s x %d..%d y %d..%d\n", mt ? "mt" : "st", ax.minimum, ax.maximum,
-                    ay.minimum, ay.maximum);
+            int sx, sy;
+            if (const char* why = touch_seed(touch_io_, fd, sx, sy)) {
+                fprintf(stderr, "funeos: touch %s '%s' refused: mt slots, %s\n", p.c_str(), name, why);
+                ::close(fd);
+                continue;
+            }
+            log_info("funeos: touch raw mt x %d..%d y %d..%d\n", ax.minimum, ax.maximum, ay.minimum, ay.maximum);
             cal_ = touch_cal(ax.minimum, ax.maximum, ay.minimum, ay.maximum);
             if (const char* c = getenv("FUNEOS_TOUCHCAL")) {
                 int s = 0;
@@ -223,11 +245,15 @@ void Input::open_all(bool log_touch)
             }
             log_info("funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
                     cal_.swap);
-            raw_x_ = mt ? slot_value(fd, ABS_MT_POSITION_X, 0, ax.value) : ax.value;
-            raw_y_ = mt ? slot_value(fd, ABS_MT_POSITION_Y, 0, ay.value) : ay.value;
+            raw_x_ = sx;
+            raw_y_ = sy;
             touch_open(0, 1);
-            if (mt)
-                touch_state(fd, nullptr);
+            int e = touch_state(fd, nullptr);
+            if (e && (e != EINVAL || slots_ > 1)) {
+                fprintf(stderr, "funeos: touch %s '%s' refused: mt slots, %s\n", p.c_str(), name, strerror(e));
+                ::close(fd);
+                continue;
+            }
             log_info("funeos: touch seed slot %d x %d y %d\n", slot_, raw_x_, raw_y_);
         }
         bool adc = *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
@@ -321,55 +347,57 @@ void Input::touch_open(int slot, int slots)
     std::fill(slot_y_, slot_y_ + kTouchSlots, raw_y_);
 }
 
-bool Input::touch_state(int fd, int* ids)
+int Input::touch_state(int fd, int* ids)
 {
     PadIoctl io = touch_io_ ? touch_io_ : sys_ioctl;
     input_absinfo as{};
     if (io(fd, EVIOCGABS(ABS_MT_SLOT), &as) != 0)
-        return false;
+        return errno;
     slot_ = as.value;
     slots_ = std::clamp(as.maximum + 1, 1, kTouchSlots);
     struct {
         uint32_t code;
         int32_t v[kTouchSlots];
     } r{};
-    r.code = ABS_MT_POSITION_X;
-    if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) == 0)
-        std::copy(r.v, r.v + slots_, slot_x_);
-    r.code = ABS_MT_POSITION_Y;
-    if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) == 0)
-        std::copy(r.v, r.v + slots_, slot_y_);
-    if (!ids)
-        return true;
-    r.code = ABS_MT_TRACKING_ID;
-    if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) != 0)
-        return false;
-    std::copy(r.v, r.v + slots_, ids);
-    return true;
+    for (int* dst : {slot_x_, slot_y_, ids}) {
+        if (!dst)
+            break;
+        r.code = dst == slot_x_ ? ABS_MT_POSITION_X : dst == slot_y_ ? ABS_MT_POSITION_Y : ABS_MT_TRACKING_ID;
+        if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) != 0)
+            return errno;
+        std::copy(r.v, r.v + slots_, dst);
+    }
+    return 0;
 }
 
-void Input::touch_resync(int fd)
+const char* Input::touch_resync(int fd, const char*& what)
 {
     int k = track_, ids[kTouchSlots];
-    if (!touch_state(fd, ids)) {
+    what = "mt slots";
+    if (int e = touch_state(fd, ids)) {
+        if (e != EINVAL || slots_ > 1)
+            return strerror(e);
         uint8_t bits[KEY_MAX / 8 + 1] = {};
-        if ((touch_io_ ? touch_io_ : sys_ioctl)(fd, EVIOCGKEY(sizeof bits), bits) >= 0 &&
-            !(bits[BTN_TOUCH / 8] & (1 << (BTN_TOUCH % 8)))) {
+        if ((touch_io_ ? touch_io_ : sys_ioctl)(fd, EVIOCGKEY(sizeof bits), bits) < 0) {
+            what = "touch keys";
+            return strerror(errno);
+        }
+        if (!(bits[BTN_TOUCH / 8] & (1 << (BTN_TOUCH % 8)))) {
             touching_ = false;
             track_ = -1;
         }
-        return;
+        return nullptr;
     }
     if (k < 0) {
         touching_ = false;
-        return;
+        return nullptr;
     }
     bool in = k < slots_;
     if (in && ids[k] == track_id_) {
         moved_ = moved_ || raw_x_ != slot_x_[k] || raw_y_ != slot_y_[k];
         raw_x_ = slot_x_[k];
         raw_y_ = slot_y_[k];
-        return;
+        return nullptr;
     }
     if (in && ids[k] < 0) {
         raw_x_ = slot_x_[k];
@@ -377,6 +405,7 @@ void Input::touch_resync(int fd)
     }
     touching_ = false;
     track_ = -1;
+    return nullptr;
 }
 
 bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out)
@@ -396,8 +425,9 @@ bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out
     return cut;
 }
 
-void Input::drop(int fd)
+bool Input::drop(int fd)
 {
+    bool cut = false;
     for (size_t i = 0; i < devs_.size(); i++)
         if (devs_[i].fd == fd) {
             if (devs_[i].kind == DevRemote) {
@@ -406,6 +436,7 @@ void Input::drop(int fd)
                 rew_down_ = ff_down_ = false;
             }
             if (devs_[i].kind == DevTouch) {
+                cut = touching_ || was_touching_;
                 touching_ = was_touching_ = false;
                 track_ = -1;
             }
@@ -425,6 +456,7 @@ void Input::drop(int fd)
     }
     fds_.erase(std::remove(fds_.begin(), fds_.end(), fd), fds_.end());
     forget(fd, 0, nullptr);
+    return cut;
 }
 
 void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
@@ -1354,7 +1386,11 @@ bool Input::read(int fd, std::vector<Event>& out)
             if (dev->dropping) {
                 if (e.type == EV_SYN && e.code == SYN_REPORT) {
                     dev->dropping = false;
-                    touch_resync(fd);
+                    const char* what;
+                    if (const char* why = touch_resync(fd, what)) {
+                        fprintf(stderr, "funeos: input %s: %s, %s, dropped\n", dev->name.c_str(), what, why);
+                        return false;
+                    }
                     touch_frame(ms, out);
                 }
                 continue;
@@ -1376,10 +1412,10 @@ bool Input::read(int fd, std::vector<Event>& out)
                     slot_ = e.value;
                 else if (slot_ != (track_ >= 0 ? track_ : track_ == -2 ? lift_ : 0))
                     continue;
-                else if (e.code == ABS_MT_POSITION_X || e.code == ABS_X) {
+                else if (e.code == ABS_MT_POSITION_X) {
                     raw_x_ = e.value;
                     moved_ = true;
-                } else if (e.code == ABS_MT_POSITION_Y || e.code == ABS_Y) {
+                } else if (e.code == ABS_MT_POSITION_Y) {
                     raw_y_ = e.value;
                     moved_ = true;
                 } else if (e.code == ABS_MT_TRACKING_ID) {

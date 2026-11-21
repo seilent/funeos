@@ -39,7 +39,6 @@ constexpr JackKind kJackKind = JackKind::Extcon;
 constexpr const char* kJackExtcon = "/sys/class/extcon/2-004e";
 constexpr const char* kJackWakeCount = "/sys/bus/i2c/devices/2-004e/power/wakeup_count";
 constexpr const char* kHoldSwitch = "/sys/devices/platform/hold_switch/state";
-constexpr bool kTouchAbsinfo = true;
 constexpr int kTouchRawW = 720, kTouchRawH = 1280;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
 constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;

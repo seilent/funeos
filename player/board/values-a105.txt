@@ -34,7 +34,6 @@ trait kJackKind Extcon
 trait kJackExtcon "/sys/class/extcon/2-004e"
 trait kJackWakeCount "/sys/bus/i2c/devices/2-004e/power/wakeup_count"
 trait kHoldSwitch "/sys/devices/platform/hold_switch/state"
-trait kTouchAbsinfo 1
 trait kTouchRawW 720
 trait kTouchRawH 1280
 trait kKeyRingCw -1

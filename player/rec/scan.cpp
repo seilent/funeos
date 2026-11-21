@@ -63,32 +63,32 @@ int Scanner::scan()
         Dev d{node, name, fd, -1, touch};
         if (touch) {
             input_absinfo ax{}, ay{};
-            bool mt = io(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0;
-            if (mt) {
-                io(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay);
-            } else {
-                io(fd, EVIOCGABS(ABS_X), &ax);
-                io(fd, EVIOCGABS(ABS_Y), &ay);
+            if (const char* why = touch_absinfo(p_.input_io, fd, ax, ay)) {
+                printf("pbrec: touch %s '%s' refused: mt absinfo x %d..%d y %d..%d, %s\n", node.c_str(),
+                       printable(name, 64).c_str(), ax.minimum, ax.maximum, ay.minimum, ay.maximum, why);
+                ::close(fd);
+                continue;
             }
-            int raw[2] = {ax.value, ay.value};
-            for (int i = 0; mt && i < 2; i++) {
-                struct {
-                    uint32_t code;
-                    int32_t v[kTouchSlots];
-                } r{};
-                r.code = i ? ABS_MT_POSITION_Y : ABS_MT_POSITION_X;
-                if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) == 0)
-                    raw[i] = r.v[0];
+            int raw[2];
+            if (const char* why = touch_seed(p_.input_io, fd, raw[0], raw[1])) {
+                printf("pbrec: touch %s '%s' refused: mt slots, %s\n", node.c_str(), printable(name, 64).c_str(), why);
+                ::close(fd);
+                continue;
             }
             input_absinfo as{};
-            bool ms = mt && io(fd, EVIOCGABS(ABS_MT_SLOT), &as) == 0;
-            int slot = ms ? as.value : 0;
+            if (io(fd, EVIOCGABS(ABS_MT_SLOT), &as) != 0) {
+                printf("pbrec: touch %s '%s' refused: mt slots, %s\n", node.c_str(), printable(name, 64).c_str(),
+                       strerror(errno));
+                ::close(fd);
+                continue;
+            }
+            int slot = as.value;
             in_.set_touch_ioctl(p_.input_io);
             in_.add_touch(fd, touch_cal(ax.minimum, ax.maximum, ay.minimum, ay.maximum), raw[0], raw[1], slot,
-                          ms ? as.maximum + 1 : 1);
+                          as.maximum + 1);
             if (log_touch_) {
                 printf("pbrec: touch absinfo x %d..%d y %d..%d slot %d slots %d\n", ax.minimum, ax.maximum,
-                       ay.minimum, ay.maximum, slot, ms ? as.maximum + 1 : 1);
+                       ay.minimum, ay.maximum, slot, as.maximum + 1);
                 d.frames = 32;
                 d.slot = slot;
                 d.x = raw[0];

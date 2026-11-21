@@ -28,7 +28,8 @@ usage: build/r1/fw.sh unpack
 Stock image: \$FUNEOS_R1_STOCK (default work/r1/stock-v1.6-r1.upt), unpacked once to \$FUNEOS_R1_UNPACK
 (default work/hiby-r1). Scratch: \$FUNEOS_R1_SCRATCH (default \$FUNEOS_WORK/r1-fw). Output: \$FUNEOS_WORK/out/r1.upt.
 Kernel: the xImage of \$FUNEOS_R1_KERNEL (default the kernel/build.sh default output). \$FUNEOS_R1_SETS (default
-$(conf ksets | awk '$1 == "kernel" {print $2}')) installs the sets of kernel/boards/r1/modules.tsv from \$FUNEOS_R1_KERNEL.
+$(conf ksets | awk '$1 == "kernel" {print $2}'), kernel and touch always among them) installs the sets of
+kernel/boards/r1/modules.tsv from \$FUNEOS_R1_KERNEL.
 imglist prints the path of each file the gate's image compare reads, relative to \$FUNEOS_WORK. info prints the
 md5 of the image's usr/bin/funeos-fwsig as fwsig (none without one) and copies it to \$FUNEOS_INFO_FWSIG when set.
 EOF

@@ -145,7 +145,6 @@ public:
     WebRandom& operator=(const WebRandom&) = delete;
     bool ok() const;
     bool fill(void* out, size_t n);
-    void* ctx() { return ctx_; }
 
 private:
     void* ctx_;
@@ -170,6 +169,7 @@ public:
     std::shared_ptr<WebOp> commit(uint32_t own);
     bool committing() const { return (bool)kept_op_; }
     bool saving() const { return !saving_.empty(); }
+    bool faking() const { return (bool)faking_; }
     bool unsaved() const { return failed_ != 0; }
     void poll();
     const std::vector<WebToken>& tokens() const { return tokens_; }
@@ -204,6 +204,7 @@ private:
 
     void load();
     void refake();
+    void fake_done();
     std::shared_ptr<WebOp> track(std::shared_ptr<WebOp> op, uint8_t files);
 
     std::string dir_, why_;
@@ -214,7 +215,7 @@ private:
     WebPoint fake_L_{};
     WebAccount account_, kept_account_;
     std::vector<WebToken> tokens_, kept_tokens_;
-    std::shared_ptr<WebOp> kept_op_;
+    std::shared_ptr<WebOp> kept_op_, faking_;
     std::deque<Saving> saving_;
     std::deque<Admit> admits_;
     std::vector<uint32_t> evicted_;

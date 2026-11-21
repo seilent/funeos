@@ -121,6 +121,16 @@ bool encode(const mbedtls_ecp_group& g, const mbedtls_ecp_point& p, WebPoint& ou
            n == out.size();
 }
 
+bool fake_point(WebOp& o)
+{
+    Drbg rng;
+    Group g(MBEDTLS_ECP_DP_SECP256R1);
+    Point p;
+    Mpi m;
+    return rng.ok && g.ok && mbedtls_mpi_read_binary(&m.m, o.sk.data(), o.sk.size()) == 0 &&
+           mbedtls_ecp_mul(&g.g, &p.p, &m.m, &g.g.G, mbedtls_ctr_drbg_random, &rng.drbg) == 0 && encode(g.g, p.p, o.L);
+}
+
 void put_len(std::string& s, size_t n)
 {
     for (int i = 0; i < 8; i++)
@@ -465,28 +475,33 @@ void WebAuth::load()
 
 void WebAuth::refake()
 {
-    WebKey tag{}, s{};
-    Drbg* d = (Drbg*)rng_.ctx();
-    Group g(MBEDTLS_ECP_DP_SECP256R1);
-    Point p;
-    Mpi m;
+    WebKey tag{};
+    auto op = std::make_shared<WebOp>();
     std::string info = "funeos-web fake 1";
     bool ok = account_tag(account_, tag);
     info.append((const char*)tag.data(), tag.size());
     ok = ok && web_hmac(secret_.data(), secret_.size(), info.data(), info.size(), fake_key_.data()) &&
-         web_hmac(fake_key_.data(), fake_key_.size(), "L", 1, s.data());
-    s[0] &= 0x7f;
-    s[31] |= 1;
-    faked_ = ok && d->ok && g.ok && mbedtls_mpi_read_binary(&m.m, s.data(), s.size()) == 0 &&
-             mbedtls_ecp_mul(&g.g, &p.p, &m.m, &g.g.G, mbedtls_ctr_drbg_random, &d->drbg) == 0 &&
-             encode(g.g, p.p, fake_L_);
-    link_wipe(s.data(), s.size());
+         web_hmac(fake_key_.data(), fake_key_.size(), "L", 1, op->sk.data());
+    op->sk[0] &= 0x7f;
+    op->sk[31] |= 1;
     link_wipe(tag.data(), tag.size());
     link_wipe(&info[0], info.size());
-    if (faked_)
-        return;
-    link_wipe(fake_key_.data(), fake_key_.size());
+    faked_ = false;
     fake_L_.fill(0);
+    faking_ = ok ? run(fake_point, op) : nullptr;
+    if (!faking_ || faking_->ready())
+        fake_done();
+}
+
+void WebAuth::fake_done()
+{
+    std::shared_ptr<WebOp> op = std::move(faking_);
+    faked_ = op && op->ok;
+    if (faked_) {
+        fake_L_ = op->L;
+        return;
+    }
+    link_wipe(fake_key_.data(), fake_key_.size());
     fprintf(stderr, "funeos: web fake login values not made\n");
     if (std::exchange(ready_, false))
         why_ = "fake login values";
@@ -496,11 +511,9 @@ bool WebAuth::remake()
 {
     if (!loaded_ || ready_)
         return ready_;
+    ready_ = true;
+    why_.clear();
     refake();
-    if (faked_) {
-        ready_ = true;
-        why_.clear();
-    }
     return ready_;
 }
 
@@ -535,6 +548,8 @@ std::shared_ptr<WebOp> WebAuth::commit(uint32_t own)
 
 void WebAuth::poll()
 {
+    if (faking_ && faking_->ready())
+        fake_done();
     while (!saving_.empty() && saving_.front().op->ready()) {
         Saving s = std::move(saving_.front());
         saving_.pop_front();

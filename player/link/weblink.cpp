@@ -818,7 +818,7 @@ void LinkServer::web_wake(int64_t now)
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
-    if (web_->committing() || web_->saving())
+    if (web_->committing() || web_->saving() || web_->faking())
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     for (const auto& p : peers_) {
         if (!p->web || p->s->closed())

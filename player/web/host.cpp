@@ -153,7 +153,7 @@ void WebHost::tick(const WebWant& w, int64_t now)
         stop(now);
     if (!running_ && !sticky_ && auth_ && auth_->ready())
         address_.clear();
-    if (!running_ && want && pid_ <= 0 && (bind_at_ < 0 || now >= bind_at_))
+    if (!running_ && want && !auth_->faking() && pid_ <= 0 && (bind_at_ < 0 || now >= bind_at_))
         start(w.ip, now);
 }
 

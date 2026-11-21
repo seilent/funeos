@@ -1354,7 +1354,7 @@ void Engine::decode_loop()
     std::string prime_path;
     std::shared_ptr<StreamSource> prime_src;
     bool stalled = false, stall_timeout = false, fresh = false, gap_end = false, gap_due = false, reopen_cur = false,
-         parked = false;
+         parked = false, in_rec = false;
     int64_t stall_t0 = 0;
     uint32_t stall_resume = 0, stall_key = 0, stream_fails = 0;
     struct Pending {
@@ -1518,9 +1518,9 @@ void Engine::decode_loop()
             if (ring_.used_bytes() && ring_ms() >= kStallMarkMs)
                 return;
             if (fresh) {
-                if (!gap_end)
+                if (!gap_end && !in_rec)
                     gap_end = write_gap();
-                if (!gap_end || ring_.used_bytes())
+                if ((!gap_end && !in_rec) || ring_.used_bytes())
                     return;
             }
             stalled = true;
@@ -2703,7 +2703,9 @@ void Engine::decode_loop()
                     uint32_t room = 0;
                     uint8_t* in = stage.input(room);
                     uint32_t k = uint32_t(std::min<uint64_t>(std::min(frames, room), span - frame));
+                    in_rec = true;
                     n = k ? dec->read(in, k) : 0;
+                    in_rec = false;
                     if (n == kReadAgain)
                         break;
                     if (k && n <= 0) {
@@ -2757,7 +2759,9 @@ void Engine::decode_loop()
             stage_eof = false;
             n = stage_n;
         } else {
+            in_rec = true;
             n = dec->read(rec_payload(r), frames);
+            in_rec = false;
         }
         if (n == kReadAgain)
             continue;

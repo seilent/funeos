@@ -187,7 +187,7 @@ void BtPage::build(int64_t now)
     v.push_back(search);
     std::vector<HRow> heads;
     for (const BtDevice& d : m_.devices) {
-        if (!d.paired || !bt_sink(d) || d.path == m_.companion_phone)
+        if (!d.paired || !bt_sink(d) || (m_.companion && d.path == m_.companion_phone))
             continue;
         HRow h;
         h.path = d.path;

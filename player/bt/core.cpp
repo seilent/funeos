@@ -157,7 +157,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)
     m_.output_bt = s.output_bt;
     headsets_ = !s.last_headset.empty();
     m_.companion = s.companion;
-    m_.companion_phone = s.companion ? s.companion_phone : "";
+    m_.companion_phone = s.companion_phone;
     ldac_sink_ = s.ldac_sink;
     report_ready_ = s.report_ready;
     rx_a2dp_ = s.rx_a2dp;

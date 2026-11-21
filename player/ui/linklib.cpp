@@ -181,7 +181,7 @@ void App::bind_end(bool yes, bool reply, int64_t now)
         return;
     bind_asked_ = bind_wait_ = false;
     bind_out_.clear();
-    if (yes && bind_device_ == bt_.companion_phone && bind_make(bind_device_, bind_out_)) {
+    if (yes && link_bind_phone(bind_device_) && bind_make(bind_device_, bind_out_)) {
         bind_cool_ms_ = 0;
         bind_cool_until_ = -1;
         bind_code_ = 0;

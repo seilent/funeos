@@ -4776,8 +4776,8 @@ void App::track_play()
         }
         Scrobble to = prefs().scrobble;
         uint8_t comp = cardlog_ ? cardlog_->comp() : 0;
-        if (to == Scrobble::Card && !e.live_seen && playlog_ &&
-            (comp == 1 || (!comp && prefs().companion && !prefs().companion_phone.empty())))
+        if (to == Scrobble::Card && !e.live_seen && playlog_ && prefs().companion &&
+            (comp == 1 || (!comp && !prefs().companion_phone.empty())))
             to = Scrobble::Phone;
         PlayLog* log = to == Scrobble::Phone ? playlog_ : to == Scrobble::Card && cardlog_ ? &cardlog_->store() : nullptr;
         if (!log) {

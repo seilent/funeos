@@ -460,7 +460,10 @@ public:
     void set_bind_file(const std::string& path);
     void set_bind_random(std::function<ssize_t(void*, size_t)> f) { bind_random_ = std::move(f); }
     bool link_bind_issue(const std::string& device, std::string& token);
-    bool link_bind_phone(const std::string& device) const { return !device.empty() && device == bt_.companion_phone; }
+    bool link_bind_phone(const std::string& device) const
+    {
+        return bt_.companion && !device.empty() && device == bt_.companion_phone;
+    }
     bool link_bind_held(const std::string& device) const;
     bool link_bind_match(const std::string& token) const;
     uint8_t link_bind_ask(const std::string& device, int64_t now, const char*& text);

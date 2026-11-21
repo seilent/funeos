@@ -2,13 +2,19 @@
 
 #include <cerrno>
 #include <csignal>
+#if defined(__SANITIZE_THREAD__)
+#include <dlfcn.h>
+#endif
 #include <fcntl.h>
-#include <spawn.h>
+#include <sched.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <system_error>
 #include <thread>
 #include <unistd.h>
+
+#include "../core/fds.h"
 
 extern char** environ;
 
@@ -21,6 +27,68 @@ void spawn_limit()
         rl.rlim_cur = 4096;
         setrlimit(RLIMIT_NOFILE, &rl);
     }
+}
+
+namespace {
+
+struct Child {
+    char* const* argv;
+    int out_fd, keep_fd;
+    int reset[_NSIG];
+    int nreset;
+    volatile int err;
+};
+
+__attribute__((no_sanitize("address", "thread", "undefined")))
+bool null_to(int target, long flags)
+{
+    long f = syscall(SYS_openat, (long)AT_FDCWD, "/dev/null", flags);
+    if (f < 0 || f == target)
+        return f == target;
+    bool ok = syscall(SYS_dup3, f, (long)target, 0L) == target;
+    syscall(SYS_close, f);
+    return ok;
+}
+
+__attribute__((no_sanitize("address", "thread", "undefined")))
+bool move_to(int src, int target)
+{
+    return src == target ? syscall(SYS_fcntl, (long)target, (long)F_SETFD, 0L) == 0
+                         : syscall(SYS_dup3, (long)src, (long)target, 0L) == target;
+}
+
+__attribute__((no_sanitize("address", "thread", "undefined")))
+int child_main(void* p)
+{
+    Child& c = *(Child*)p;
+    unsigned long zero[32] = {};
+    for (int k = 0; k < c.nreset; k++)
+        syscall(SYS_rt_sigaction, (long)c.reset[k], zero, nullptr, (long)(_NSIG / 8));
+    if (syscall(SYS_setsid) >= 0 && syscall(SYS_chdir, "/") == 0 && null_to(0, O_RDONLY) &&
+        (c.out_fd >= 0 ? move_to(c.out_fd, 1) : null_to(1, O_WRONLY)) && null_to(2, O_WRONLY) &&
+        (c.keep_fd < 0 || move_to(c.keep_fd, 3)) && close_from(c.keep_fd >= 0 ? 4 : 3) &&
+        syscall(SYS_rt_sigprocmask, (long)SIG_SETMASK, zero, nullptr, (long)(_NSIG / 8)) == 0)
+        syscall(SYS_execve, c.argv[0], c.argv, environ);
+    c.err = errno ? errno : EIO;
+    syscall(SYS_exit, 127L);
+    return 127;
+}
+
+using CloneFn = int (*)(int (*)(void*), void*, int, void*, ...);
+
+CloneFn libc_clone()
+{
+#if defined(__SANITIZE_THREAD__)
+    static const CloneFn f = [] {
+        void* h = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
+        return h ? (CloneFn)dlsym(h, "clone") : nullptr;
+    }();
+    return f;
+#else
+    return &clone;
+#endif
+}
+
 }
 
 pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd, int nice)
@@ -38,44 +106,44 @@ pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd, int n
         }
         return pid;
     }
-    posix_spawn_file_actions_t fa;
-    posix_spawnattr_t at;
-    if (posix_spawn_file_actions_init(&fa) != 0)
-        return -1;
-    if (posix_spawnattr_init(&at) != 0) {
-        posix_spawn_file_actions_destroy(&fa);
+    CloneFn cl = libc_clone();
+    if (!cl) {
+        errno = ENOSYS;
         return -1;
     }
-    sigset_t none, def;
-    sigemptyset(&none);
-    sigemptyset(&def);
-    for (int sig : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGUSR1, SIGUSR2, SIGCHLD})
-        sigaddset(&def, sig);
-    posix_spawnattr_setsigmask(&at, &none);
-    posix_spawnattr_setsigdefault(&at, &def);
-    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
-    posix_spawn_file_actions_addchdir_np(&fa, "/");
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    if (out_fd >= 0)
-        posix_spawn_file_actions_adddup2(&fa, out_fd, 1);
-    else
-        posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-    if (keep_fd >= 0)
-        posix_spawn_file_actions_adddup2(&fa, keep_fd, 3);
-    rlimit rl;
-    int top = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY ? (int)rl.rlim_cur : 4096;
-    for (int f = keep_fd >= 0 ? 4 : 3; f < top; f++)
-        posix_spawn_file_actions_addclose(&fa, f);
     std::vector<char*> args;
     for (auto& a : argv)
         args.push_back(const_cast<char*>(a.c_str()));
     args.push_back(nullptr);
-    pid_t pid = -1;
-    int r = posix_spawn(&pid, args[0], &fa, &at, args.data(), environ);
-    posix_spawn_file_actions_destroy(&fa);
-    posix_spawnattr_destroy(&at);
-    return r == 0 ? pid : -1;
+    Child c{args.data(), out_fd, keep_fd, {}, 0, 0};
+    for (int sig = 1; sig < _NSIG; sig++) {
+        struct sigaction sa {};
+        bool listed = false;
+        for (int d : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGUSR1, SIGUSR2, SIGCHLD})
+            listed = listed || sig == d;
+        if (listed || (sig != SIGKILL && sig != SIGSTOP && sigaction(sig, nullptr, &sa) == 0 && sa.sa_handler != SIG_DFL &&
+                       sa.sa_handler != SIG_IGN))
+            c.reset[c.nreset++] = sig;
+    }
+    alignas(16) unsigned char stack[16384];
+    sigset_t all, was;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &was);
+    pid_t pid = cl(child_main, stack + sizeof stack, CLONE_VM | CLONE_VFORK | SIGCHLD, &c);
+    int ce = errno;
+    pthread_sigmask(SIG_SETMASK, &was, nullptr);
+    if (pid < 0) {
+        errno = ce;
+        return -1;
+    }
+    if (c.err) {
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+        }
+        errno = c.err;
+        return -1;
+    }
+    return pid;
 }
 
 int spawn_wait(const std::vector<std::string>& argv, std::string* out)

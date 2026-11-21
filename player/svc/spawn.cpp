@@ -1,6 +1,5 @@
 #include "spawn.h"
 
-#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -10,17 +9,11 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "../core/fds.h"
+
 namespace fd {
 
 namespace {
-
-struct Dirent64 {
-    uint64_t d_ino;
-    int64_t d_off;
-    unsigned short d_reclen;
-    unsigned char d_type;
-    char d_name[1];
-};
 
 void put_text(char* b, size_t& n, size_t cap, const char* s)
 {
@@ -77,9 +70,6 @@ pid_t svc_spawn(const SvcSpawn& s)
     std::vector<Lim> lims;
     for (const SvcLimit& l : s.limits)
         lims.push_back({l.res, {l.value, l.value}});
-    rlimit nf;
-    int top = getrlimit(RLIMIT_NOFILE, &nf) == 0 && nf.rlim_cur != RLIM_INFINITY ? (int)std::min<rlim_t>(nf.rlim_cur, 65536)
-                                                                                 : 4096;
     uid_t uid = s.uid;
     gid_t gid = s.gid;
     pid_t parent = getpid();
@@ -106,32 +96,8 @@ pid_t svc_spawn(const SvcSpawn& s)
         _exit(111);
     if (data < 0 && payload >= 0)
         ::close(4);
-    int low = payload >= 0 ? 6 : data >= 0 ? 5 : 4;
-    int pd = ::open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (pd >= 0) {
-        for (bool more = true; more;) {
-            more = false;
-            lseek(pd, 0, SEEK_SET);
-            alignas(8) char buf[1024];
-            long n;
-            while ((n = syscall(SYS_getdents64, pd, buf, sizeof buf)) > 0)
-                for (long off = 0; off < n;) {
-                    Dirent64* e = (Dirent64*)(buf + off);
-                    off += e->d_reclen;
-                    int f = 0;
-                    const char* c = e->d_name;
-                    for (; *c >= '0' && *c <= '9'; c++)
-                        f = f * 10 + (*c - '0');
-                    if (!*c && c != e->d_name && f >= low && f != exe && f != pd && ::close(f) == 0)
-                        more = true;
-                }
-        }
-        ::close(pd);
-    } else {
-        for (int f = low; f < top; f++)
-            if (f != exe)
-                ::close(f);
-    }
+    if (!close_from(payload >= 0 ? 6 : data >= 0 ? 5 : 4, exe))
+        child_exit(121, "close_from");
     int adj = ::open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
     if (adj < 0 || write(adj, oom, (size_t)oom_n) != oom_n)
         child_exit(112, "oom_score_adj");

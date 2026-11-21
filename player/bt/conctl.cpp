@@ -7,11 +7,11 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/socket.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "../con/proto.h"
+#include "../core/fds.h"
 
 namespace fd {
 
@@ -65,44 +65,6 @@ int con_probe_bind(const std::string& addr, int channel)
 
 namespace {
 
-struct Dirent64 {
-    uint64_t d_ino;
-    int64_t d_off;
-    unsigned short d_reclen;
-    unsigned char d_type;
-    char d_name[1];
-};
-
-}
-
-bool con_close_fds(const char* dir, int lowest, int keep)
-{
-    int pd = ::open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (pd < 0)
-        return false;
-    for (bool more = true; more;) {
-        more = false;
-        lseek(pd, 0, SEEK_SET);
-        alignas(8) char buf[1024];
-        long n;
-        while ((n = syscall(SYS_getdents64, pd, buf, sizeof buf)) > 0)
-            for (long off = 0; off < n;) {
-                Dirent64* e = (Dirent64*)(buf + off);
-                off += e->d_reclen;
-                int f = 0;
-                const char* c = e->d_name;
-                for (; *c >= '0' && *c <= '9'; c++)
-                    f = f * 10 + (*c - '0');
-                if (!*c && c != e->d_name && f >= lowest && f != keep && f != pd && ::close(f) == 0)
-                    more = true;
-            }
-    }
-    ::close(pd);
-    return true;
-}
-
-namespace {
-
 pid_t default_spawn(const ConSpawn& s)
 {
     pid_t pid = fork();
@@ -125,7 +87,7 @@ pid_t default_spawn(const ConSpawn& s)
     if (null < 0 || dup2(null, 0) != 0 || dup2(null, 1) != 1 || dup2(null, 2) != 2 || dup2(sock, 3) != 3 ||
         dup2(log, 4) != 4)
         _exit(111);
-    if (!con_close_fds("/proc/self/fd", 5, exe))
+    if (!close_from(5, exe))
         _exit(113);
     if (chdir("/") != 0)
         _exit(112);

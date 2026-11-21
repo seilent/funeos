@@ -19,7 +19,6 @@ constexpr int64_t kConStopMs = 10000;
 
 const char* con_build_tag();
 int con_probe_bind(const std::string& addr, int channel);
-bool con_close_fds(const char* dir, int lowest, int keep);
 
 struct ConSpawn {
     int helper = -1, sock = -1, status_w = -1;

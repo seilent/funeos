@@ -87,7 +87,7 @@ hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg=
 rums=0
 rlogo=0
 rcrash=0
-rbusy=0
+rbusy=
 safe1=0
 
 say() {
@@ -2020,11 +2020,17 @@ rexport() {
     else
         dock_off - "$r/dev/mmcblk0p1"
     fi
-    if lun_set; then
+    if lun_set && bound; then
         rrec exported
         return 0
     fi
-    say "rescue usb storage not set"
+    if lun_set; then
+        say "rescue usb storage not bound, the lun set"
+        lun_clear
+        rbusy="usb storage not bound"
+    else
+        say "rescue usb storage not set"
+    fi
     return 1
 }
 
@@ -2149,7 +2155,7 @@ rexit() {
                     rums=1
                 else
                     rums=0
-                    rbusy=1
+                    rbusy=${rbusy:-card busy}
                 fi
                 return 0
                 ;;
@@ -2180,9 +2186,9 @@ rpass() {
     if [ $rums = 0 ]; then
         rcard
         lun_set && rums=1
-        if [ $rbusy = 1 ]; then
-            rbusy=0
-            rrec busy card busy
+        if [ -n "$rbusy" ]; then
+            rrec busy "$rbusy"
+            rbusy=
         fi
     fi
     rm -f "$t/funeos.hb" "$t/funeos.home" "$t/funeos.healthy" "$t/funeos.stop" "$t/funeos.rescue"

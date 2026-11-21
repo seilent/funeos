@@ -32,6 +32,7 @@ CH=/sys/class/power_supply/bq25898-charger/online
 LK=/tmp/funeos-devlock
 GID=1030
 GR=/etc/group
+FV=/etc/funeos/version
 PLD=/mnt/sd_0/Playlists
 SL=/mnt/sd_0/.scrobbler.log
 HS=/sys/devices/platform/hold_switch/state
@@ -402,6 +403,20 @@ bt_seen() {
         esac
     done
     echo "no match"
+}
+
+img_keep() {
+    ik=0
+    for ikx in "$D"/bt/companion.token*; do
+        [ -e "$ikx" ] && ik=1
+    done
+    [ "$1" = match ] || [ "$2" = match ] || [ $ik = 1 ] || return 0
+    iv=$(head -n 1 "$FV" 2> /dev/null)
+    if [ -z "$iv" ]; then
+        say "WALK_STOP the image keeps no companion phone or token through a companion off start; flash an image from main 5fc740228e or later first"
+        return 1
+    fi
+    say "WALK_BT image version $iv"
 }
 
 pending() {
@@ -3423,6 +3438,7 @@ quiet 60 || { say "WALK_STOP the touch IRQ moved in the 60 s watch, someone is o
 bc=$(bt_seen companionPhone)
 bl=$(bt_seen btLastPhone)
 say "WALK_BT companionPhone $bc, btLastPhone $bl"
+img_keep "$bc" "$bl" || exit 5
 [ "$bc" = match ] && say "WALK_NOTE companionPhone is a WALK_NOBT phone: the walk runs with companion=off and the restore starts funeOS with companion=off, the one change to settings.ini"
 [ "$bl" = "no match" ] || { say "WALK_STOP btLastPhone is a WALK_NOBT phone: set it to the run's peer with funeOS stopped first"; exit 5; }
 pending

@@ -1806,6 +1806,7 @@ GpuPost DrmPresenter::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint
                 return GpuPost::Gone;
             }
     seq = ++seq_;
+    flat_seq_ = seq;
     table_->commit(seq, c);
     flat_.push_back(seq);
     gpu_done_store();
@@ -1821,6 +1822,12 @@ uint32_t DrmPresenter::gpu_posted_seq() const
 {
     std::lock_guard<std::mutex> lk(mu_);
     return gpu_seq_;
+}
+
+uint32_t DrmPresenter::last_flat_seq() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return flat_seq_;
 }
 
 GpuWhy DrmPresenter::gpu_why() const

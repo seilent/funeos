@@ -564,6 +564,7 @@ public:
     GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     uint32_t gpu_posted_seq() const;
+    uint32_t last_flat_seq() const;
     GpuWhy gpu_why() const;
     GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
@@ -680,7 +681,7 @@ private:
     int front_ = 0;
     bool pending_ = false;
     int pend_buf_ = 0;
-    uint32_t pend_seq_ = 0, front_seq_ = 0, gpu_seq_ = 0;
+    uint32_t pend_seq_ = 0, front_seq_ = 0, gpu_seq_ = 0, flat_seq_ = 0;
     uint32_t seq_ = 0;
     int64_t flip_ns_ = 0;
     int64_t conv_ns_ = 0;

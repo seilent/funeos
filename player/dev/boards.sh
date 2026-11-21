@@ -143,7 +143,12 @@ board_find() {
             fi
             ;;
         usb)
-            s=${s:-usb:${FUNEOS_R1_USB:-5-2}}
+            if [[ -z $s ]]; then
+                s=${FUNEOS_R1_USB:-}
+                [[ -n $s || ! -f ~/.config/funeos/r1-usb ]] || read -r s < ~/.config/funeos/r1-usb || true
+                [[ -n $s ]] || { echo "$who: no R1 usb path: set FUNEOS_R1_USB or ~/.config/funeos/r1-usb" >&2; return 1; }
+                s=usb:$s
+            fi
             [[ $s == usb:?* ]] || board_ours "$s" ||
                 { echo "$who: want usb:PATH or a ${board_serial//,/ or } serial for the $want, got '$s'" >&2; return 1; }
             ;;

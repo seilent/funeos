@@ -12187,6 +12187,7 @@ int main(int argc, char** argv)
             if (depth > 1 && app.gpu_frames())
                 at = p.gpu_due(a) / 1000000;
 #endif
+            uint32_t none0 = app.none_ticks();
             app.frame(a / 1000000, p, at);
             frames_drawn++;
 #ifdef FD_BOARD_A105
@@ -12233,8 +12234,10 @@ int main(int argc, char** argv)
                     }
                 }
             }
+            st.scrim(app.frame_scratch().scrim_spans, app.frame_scratch().scrim_gaps);
             st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
-                     app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move);
+                     app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move,
+                     app.none_ticks() != none0);
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))
                 st.pace(ph, pace_f);

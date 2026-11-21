@@ -10175,6 +10175,7 @@ void App::vol_behind(int64_t now)
         Rect r = np_.update(c, now);
         fonts_.begin_frame(kGlyphCap);
         if (!r.empty()) {
+            behind_log_.add(layer0_gen_, layer0_gen_ + 1, r);
             layer0_gen_++;
             behind_rows_ += (uint32_t)(r.y1 - r.y0);
             behind_passes_++;
@@ -10210,6 +10211,7 @@ void App::vol_behind(int64_t now)
     fonts_.begin_frame(kGlyphCap);
     if (behind_ < n)
         return;
+    behind_log_.add(layer0_gen_, layer0_gen_ + 1, kScreen);
     layer0_gen_++;
     {
         prof::Scope pc(prof::BehindCopy);
@@ -10346,6 +10348,11 @@ bool App::HudSrc::layer(uint16_t id, LayerRef& r) const
     r.oy = at.y0;
     r.gen = adjust ? app->adj_hud_.part_version(i) : app->vol_.part_version(i);
     return true;
+}
+
+bool App::HudSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
+{
+    return !adjust && id == op_ids(OpFamily::Hud).first && app->behind_log_.span(v0, v1, r);
 }
 
 fx App::wake_scale(int band, int64_t now) const
@@ -24885,6 +24892,7 @@ void App::open_volume(int64_t now)
         over_closing_ = false;
         over_start_ = now;
         snapshot_page(now, false, false);
+        behind_log_.clear();
         behind_ = -1;
         behind_again_ = false;
         behind_sec_ = np_sec();
@@ -36857,6 +36865,7 @@ void App::vol_ops(int64_t now, Presenter& p)
     if (!vol_.visible(now)) {
         mini_hide_ = mini_hide_ || mini_;
         vol_.release();
+        behind_log_.clear();
         over_ = Over::None;
         full_redraw("vol_ops");
         if (!mini_)
@@ -36872,12 +36881,15 @@ void App::vol_ops(int64_t now, Presenter& p)
     fonts_.begin_frame(-1);
     if (!mini_) {
         vol_frame(over_fr_, now, false);
-        over_fr_.flags |= kFrameFull;
-        over_fr_.damage = kScreen;
         HudHooks h(*this, false);
-        fd::Shown shown = show(over_fr_, hud_src(false), p, now, h);
+        ShowOpts o;
+        o.commit = true;
+        o.extra = page_full_ ? kScreen : Rect{};
+        page_full_ = false;
+        fd::Shown shown = show(over_fr_, hud_src(false), p, now, h, o);
         if (shown == fd::Shown::Cpu)
-            p.present(kScreen);
+            p.present(over_fr_.damage);
+        none_ticks_ += shown == fd::Shown::None;
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = shown != fd::Shown::Cpu && backend_.due();
         return;

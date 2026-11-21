@@ -390,6 +390,7 @@ public:
         const App* app = nullptr;
         bool adjust = false;
         bool layer(uint16_t id, LayerRef& r) const override;
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
     };
     void vol_frame(Frame& f, int64_t now, bool track = true);
     void adjust_frame(Frame& f, int64_t now);
@@ -811,6 +812,7 @@ public:
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_reglyphs() const { return move_reglyphs_; }
     uint32_t shows() const { return shows_; }
+    uint32_t none_ticks() const { return none_ticks_; }
     uint32_t move_serial() const { return move_.serial(); }
     uint32_t move_slices() const { return move_slices_; }
     int64_t move_shown_at() const { return mv_.shown; }
@@ -3976,6 +3978,7 @@ private:
     bool np_src_status_ = false;
     uint32_t np_src_ground_ = tok::key_layer, np_src_slices_ = 0, np_shifts_ = 0;
     uint32_t behind_passes_ = 0, behind_rows_ = 0;
+    DamageLog behind_log_;
     bool behind_again_ = false;
     uint32_t starts_seen_ = 0, start_key_ = kNone;
     bool start_cut_ = false;
@@ -4707,7 +4710,7 @@ private:
     void toast_step(int64_t t);
     void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;
     Backend backend_;
-    uint32_t shows_ = 0;
+    uint32_t shows_ = 0, none_ticks_ = 0;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     bool swipe_home_ = false;
     Tween pan_, peek_enter_;

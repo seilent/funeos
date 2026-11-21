@@ -12324,7 +12324,7 @@ void App::web_act(LedPage::Act a, int64_t now)
     case K::WebAccount:
         if (web_m_.ready && web_m_.unsaved && web_send_)
             web_send_->save();
-        if (web_m_.ready && web_m_.user.empty() && web_m_.slowed)
+        else if (web_m_.ready && web_m_.user.empty() && web_m_.slowed)
             open_web_info(now);
         else if (web_m_.ready && !web_m_.user.empty())
             open_sheet(now);

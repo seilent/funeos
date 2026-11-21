@@ -3181,6 +3181,60 @@ t3c_open() {
     return 0
 }
 
+tg_report() {
+    tgg=0
+    tgc=0
+    tgl=
+    sed -n 's/^.*funeos: frames \([a-z0-9-]*\): [0-9]* frames, .* gpuf \([0-9]*\), cpuf \([0-9]*\).*$/\1 \2 \3/p' "$R/$k-$1.frames" > "$R/$k-$1.gc"
+    while read -r tglb tggn tgcn; do
+        tgg=$((tgg + tggn))
+        tgc=$((tgc + tgcn))
+        [ "$tgcn" -gt 0 ] && tgl="$tgl $tglb:$tgcn"
+    done < "$R/$k-$1.gc"
+    tgw=$(grep -ac "funeos: gl cpu" "$R/$k-$1.log")
+    say "WALK_TILEGLOW $1: cpu frames $tgc (gl cpu lines $tgw${tgl:+, by label$tgl}), gpu frames $tgg"
+}
+
+tg_press() {
+    cancel "$2" "$3"
+    shot "$1" "$4" none "$5"
+    [ "$4" = home ] && qp_is "$1" front
+    tg_report "$1"
+}
+
+tileglow_route() {
+    wake
+    keepfb=0
+    home_from_np start
+    shot start home
+    qp_is start rest
+    gpu_wait
+    lg=$gl0
+    noplay start
+    wait_log "$gl0" "funeos: restored [1-9][0-9]* tracks" 15 ||
+        { say "WALK_STOP tileglow: no 'funeos: restored' line with tracks, the Playing tile wants a queue"; exit 4; }
+    kit swrfd14
+    tgp=$(since "$gl0" | sed -n 's/^.*funeos: qp lists .* \([0-9][0-9]*\) pins .*$/\1/p' | tail -n 1)
+    tg_press tg-playing 326 529 home -
+    if [ -z "$tgp" ]; then
+        say "WALK_TILEGLOW tg-pin: skipped, no 'funeos: qp lists' line since the start gives the pins"
+    elif [ "$tgp" -gt 0 ]; then
+        tg_press tg-pin 212 1038 home -
+    else
+        say "WALK_TILEGLOW tg-pin: skipped, the pins list is empty"
+    fi
+    kit swlfd14
+    ry=$(row music)
+    tap 400 "$ry"
+    keepfb=1
+    shot tg-hub hub none 0
+    keepfb=0
+    say "WALK_TILEGLOW tg-hub: cell 1 at 360 457 can be a letter tile (a cancel acts on neither kind); its kind reads from $R/$k-tg-hub.fb"
+    tg_press tg-hubtile 360 457 hub 0
+    noplay tg-hubtile
+    say "WALK_TILEGLOW done: a CPU frame is the defect on every step; the hub tile's are owed to the G5 rest conversion"
+}
+
 t3cold_route() {
     wake
     home_from_np start
@@ -3576,15 +3630,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold | chain) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press, t3cold or chain"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold | chain | tileglow) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press, t3cold, chain or tileglow"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold | chain)
+soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold | chain | tileglow)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -3803,6 +3857,7 @@ album) album_route ;;
 t5press) t5press_route ;;
 chain) chain_route ;;
 t3cold) t3cold_route ;;
+tileglow) tileglow_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

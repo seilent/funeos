@@ -222,7 +222,7 @@ snapshot() {
             echo "$f" >> "$S/trip.absent"
         fi
     done
-    [ -e "$S/trip/state.json" ] && sed -i 's/"volume":[0-9]*/"volume":0/' "$S/trip/state.json"
+    [ -e "$S/trip/state.json" ] && sed -i 's/"volume":[[:space:]]*[0-9]*/"volume":0/' "$S/trip/state.json"
     echo ok > "$S/trip.done"
     say "WALK_SNAPSHOT the save set as it was at the trip; settings, pins, history and queue changed after it stay"
 }
@@ -613,7 +613,7 @@ stash() {
     else
         cp -p "$1" "$2" || return 1
     fi
-    case $2 in */state.json) sed -i 's/"volume":[0-9]*/"volume":0/' "$2" ;; esac
+    case $2 in */state.json) sed -i 's/"volume":[[:space:]]*[0-9]*/"volume":0/' "$2" ;; esac
     return 0
 }
 
@@ -899,7 +899,7 @@ deadman() {
     : > "$V/nullsink"
     volume0
     start_player
-    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]; run: $(rcmd)"
+    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]; run: $(rcmd)"
 }
 
 dm_off() {

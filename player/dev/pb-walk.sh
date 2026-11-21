@@ -582,7 +582,7 @@ stash() {
     else
         cp -p "$1" "$2" || return 1
     fi
-    case $2 in */state.json) sed -i 's/"volume":[0-9]*/"volume":0/' "$2" ;; esac
+    case $2 in */state.json) sed -i 's/"volume":[[:space:]]*[0-9]*/"volume":0/' "$2" ;; esac
     return 0
 }
 

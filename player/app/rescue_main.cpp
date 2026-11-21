@@ -299,6 +299,12 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     RescueArgs a;
     if (head == "top")
         a.entry = tail.empty() || tail == "nostart" ? "key" : tail;
+    bool known = ask || tail == "keepold" || tail == "nocard" || tail == "cardunknown" || tail == "nodata" ||
+                 tail == "on" || tail == "confirm";
+    if (head == "top" && a.entry != "key" && !known && rescue_line(a).empty()) {
+        fprintf(stderr, "funeos-rescue: shot %s names no entry\n", name.c_str());
+        return 1;
+    }
     if (tail == "nostart")
         v.start = false;
     if (tail == "keepold")

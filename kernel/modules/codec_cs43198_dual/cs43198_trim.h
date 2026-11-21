@@ -3,6 +3,7 @@
 #define CS43198_TRIM_H
 
 #ifdef __KERNEL__
+#include <linux/errno.h>
 #include <linux/types.h>
 #define CS43198_RULE(r)		1
 #else
@@ -406,16 +407,20 @@ static inline int cs43198_side_write(void *p, int (*pair)(void *p, unsigned int 
 	return ret;
 }
 
-static inline void cs43198_vol_put(u8 *shadow, int *dirty, long v, int (*side)(void *p, u8 v), void *p)
+static inline int cs43198_vol_put(u8 *shadow, int *dirty, long v, int (*side)(void *p, u8 v), void *p)
 {
-	int err;
+	int err, changed;
 
+	if (v < 0 || v > 0xff)
+		return -EINVAL;
 	if ((!CS43198_RULE(NEW) || v == *shadow) && !*dirty)
-		return;
+		return 0;
+	changed = v != *shadow;
 	*shadow = v;
 	err = side(p, v);
 	if (err ? CS43198_RULE(DIRTY) : CS43198_RULE(CLEAN))
 		*dirty = !!err;
+	return changed;
 }
 
 static inline int cs43198_bracket(int shutdown, int rail, int loaded, int clocked)

@@ -12,15 +12,6 @@
 //   cs43198_pwr_gpio      power of both DACs, active high (-1: none)
 //   cs43198_*_en_level, cs43198_mute_gpio, cs43198_po_sel_gpio   not read
 //
-// Mixer controls (reading any of them but Output Full Scale returns 0):
-//   Left/Right Playback Volume   0..255, the attenuation register value
-//   Output Full Scale   3: 2 V, 1: 1 V, 0: 0.5 V; taken at the next stream start
-//   Digital Filter   PCM filter 0..3 (fast/slow roll-off, low latency or
-//                    phase compensated)
-//   NOS_EN           1: PCM filter off (non-oversampling)
-//   DRE_EN           dynamic range enhancement
-//   Mute Output, Soft Mute   accepted, no effect
-//
 // Write-only sysfs files on the I2C device:
 //   write_reg_val    "REG VAL" in hex: write VAL to REG on both DACs
 //   reg_val          "w REG VAL": the same; "r REG N": read N registers of
@@ -59,6 +50,7 @@ extern struct i2c_client *i2c_register_device(struct i2c_board_info *info, int b
 #define CS43198_ASP_RATE	0x01000b
 #define CS43198_POWER		0x020000
 #define CS43198_DSD_PATH_2	0x070004
+#define CS43198_DSD_PATH_3	0x070006
 #define CS43198_PCM_PATH_2	0x090004
 #define CS43198_DSD_VOL_B	0x070000
 #define CS43198_DSD_VOL_A	0x070001
@@ -150,6 +142,8 @@ static const u16 cs43198_addrs[] = { CS43198_ADDR_RIGHT, CS43198_ADDR_LEFT };
 static int lr_flag;
 static int nos_enable;
 static int dre_enable = 1;
+static int mute_output;
+static int soft_mute;
 static u8 filter_value = 0x02;
 static u8 user_volume_left = 0xff;
 static u8 user_volume_right = 0xff;
@@ -753,10 +747,9 @@ void cs43198_rail_off(void)
 }
 EXPORT_SYMBOL(cs43198_rail_off);
 
-// --- mixer controls ---------------------------------------------------------
-
-static int cs43198_dummy_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+static int cs43198_vol_left_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
+	ucontrol->value.integer.value[0] = user_volume_left;
 	return 0;
 }
 
@@ -764,12 +757,19 @@ static int cs43198_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_el
 {
 	long v = ucontrol->value.integer.value[0];
 	u16 addr = CS43198_ADDR_LEFT;
+	int ret;
 
 	mutex_lock(&g_cs43198->reg_mutex);
 	cs43198_take(g_cs43198);
-	cs43198_vol_put(&user_volume_left, &vol_dirty_left, v, cs43198_vol_write, &addr);
+	ret = cs43198_vol_put(&user_volume_left, &vol_dirty_left, v, cs43198_vol_write, &addr);
 	cs43198_give(g_cs43198, "left");
 	mutex_unlock(&g_cs43198->reg_mutex);
+	return ret;
+}
+
+static int cs43198_vol_right_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = user_volume_right;
 	return 0;
 }
 
@@ -777,17 +777,37 @@ static int cs43198_vol_right_put(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 {
 	long v = ucontrol->value.integer.value[0];
 	u16 addr = CS43198_ADDR_RIGHT;
+	int ret;
 
 	mutex_lock(&g_cs43198->reg_mutex);
 	cs43198_take(g_cs43198);
-	cs43198_vol_put(&user_volume_right, &vol_dirty_right, v, cs43198_vol_write, &addr);
+	ret = cs43198_vol_put(&user_volume_right, &vol_dirty_right, v, cs43198_vol_write, &addr);
 	cs43198_give(g_cs43198, "right");
 	mutex_unlock(&g_cs43198->reg_mutex);
+	return ret;
+}
+
+static int cs43198_mute_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = mute_output;
 	return 0;
 }
 
 static int cs43198_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
+	unsigned long v = ucontrol->value.integer.value[0];
+
+	if (v >= 2)
+		v = 0;
+	if (mute_output == v)
+		return 0;
+	mute_output = v;
+	return 1;
+}
+
+static int cs43198_digital_filter_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = filter_value >> 6;
 	return 0;
 }
 
@@ -807,9 +827,22 @@ static int cs43198_digital_filter_put(struct snd_kcontrol *kcontrol, struct snd_
 	return 0;
 }
 
+static int cs43198_soft_mute_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = soft_mute;
+	return 0;
+}
+
 static int cs43198_soft_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
-	return 0;
+	unsigned long v = ucontrol->value.integer.value[0];
+
+	if (v >= 2)
+		v = 0;
+	if (soft_mute == v)
+		return 0;
+	soft_mute = v;
+	return 1;
 }
 
 static int cs43198_nos_en_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
@@ -830,6 +863,12 @@ static int cs43198_nos_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 	nos_enable = v;
 	cs43198_give(g_cs43198, "nos");
 	mutex_unlock(&g_cs43198->reg_mutex);
+	return 0;
+}
+
+static int cs43198_dre_en_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = dre_enable;
 	return 0;
 }
 
@@ -870,13 +909,13 @@ static int cs43198_fs_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_val
 }
 
 static const struct snd_kcontrol_new cs43198_snd_controls[] = {
-	SOC_SINGLE_EXT("Left Playback Volume", 0, 0, 255, 0, cs43198_dummy_get, cs43198_vol_left_put),
-	SOC_SINGLE_EXT("Right Playback Volume", 0, 0, 255, 0, cs43198_dummy_get, cs43198_vol_right_put),
-	SOC_SINGLE_EXT("Mute Output", 0, 0, 1, 0, cs43198_dummy_get, cs43198_mute_put),
-	SOC_SINGLE_EXT("Digital Filter", 0, 0, 4, 0, cs43198_dummy_get, cs43198_digital_filter_put),
-	SOC_SINGLE_EXT("Soft Mute", 0, 0, 1, 0, cs43198_dummy_get, cs43198_soft_mute_put),
+	SOC_SINGLE_EXT("Left Playback Volume", 0, 0, 255, 0, cs43198_vol_left_get, cs43198_vol_left_put),
+	SOC_SINGLE_EXT("Right Playback Volume", 0, 0, 255, 0, cs43198_vol_right_get, cs43198_vol_right_put),
+	SOC_SINGLE_EXT("Mute Output", 0, 0, 1, 0, cs43198_mute_get, cs43198_mute_put),
+	SOC_SINGLE_EXT("Digital Filter", 0, 0, 4, 0, cs43198_digital_filter_get, cs43198_digital_filter_put),
+	SOC_SINGLE_EXT("Soft Mute", 0, 0, 1, 0, cs43198_soft_mute_get, cs43198_soft_mute_put),
 	SOC_SINGLE_EXT("NOS_EN", 0, 0, 1, 0, cs43198_nos_en_get, cs43198_nos_en_put),
-	SOC_SINGLE_EXT("DRE_EN", 0, 0, 1, 0, cs43198_dummy_get, cs43198_dre_en_put),
+	SOC_SINGLE_EXT("DRE_EN", 0, 0, 1, 0, cs43198_dre_en_get, cs43198_dre_en_put),
 	SOC_SINGLE_EXT("Output Full Scale", 0, 0, 3, 0, cs43198_fs_get, cs43198_fs_put),
 };
 
@@ -1239,16 +1278,16 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		grp = ret ? grp : "dre";
 		ret = ret ?: __cs43198_dre_enable(dre_enable);
 		grp = ret ? grp : "dsd";
-		ret = ret ?: __cs43198_write_both(0x070006, 0x89);
+		ret = ret ?: __cs43198_write_both(CS43198_DSD_PATH_3, 0x89);
 		if (rate == 352800)
 			speed = 1;
 		else if (rate == 705600)
 			speed = 2;
 		else
 			speed = 0;
-		ret = ret ?: __cs43198_write_both(0x010006, 0x04);
+		ret = ret ?: __cs43198_write_both(CS43198_CLK_CTL, 0x04);
 		grp = ret ? grp : "rate";
-		ret = ret ?: __cs43198_write_both(0x070004, (speed << 2) | 0x12);
+		ret = ret ?: __cs43198_write_both(CS43198_DSD_PATH_2, (speed << 2) | 0x12);
 		grp = ret ? grp : "power";
 		if (!hold)
 			ret = ret ?: __cs43198_write_both(CS43198_POWER, 0xce);

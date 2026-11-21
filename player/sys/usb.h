@@ -111,7 +111,7 @@ private:
     void adb_spawn(const char* verb);
     void adb_done(int code);
     void debug_rebind();
-    bool running(const char* comm) const;
+    pid_t running(const char* comm) const;
     bool adb_off_running() const { return off_pending_ || (adb_pid_ > 0 && adb_off_); }
 
     UsbPaths p_;
@@ -135,8 +135,8 @@ private:
     bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false;
     bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false, adb_down_ = false, off_owed_ = false;
     bool storage_waits_ = false, storage_failed_ = false;
-    int lone_ = 0;
-    pid_t adb_pid_ = 0;
+    int lone_ = 0, adb_polls_ = 0;
+    pid_t adb_pid_ = 0, adb_seen_ = 0;
     int64_t adb_at_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
     std::deque<UsbEvent> ev_;

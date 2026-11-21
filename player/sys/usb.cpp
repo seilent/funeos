@@ -126,17 +126,17 @@ void Usb::unbound_check()
         fprintf(stderr, "funeos: usb udc unbound, adb linked, no adbd bind\n");
 }
 
-bool Usb::running(const char* comm) const
+pid_t Usb::running(const char* comm) const
 {
     DIR* d = opendir(p_.proc.c_str());
     if (!d)
-        return false;
-    bool hit = false;
+        return 0;
+    pid_t hit = 0;
     while (dirent* e = readdir(d)) {
         if (e->d_name[0] < '1' || e->d_name[0] > '9')
             continue;
         if (trim(read_small(p_.proc + "/" + e->d_name + "/comm")) == comm) {
-            hit = true;
+            hit = (pid_t)atoi(e->d_name);
             break;
         }
     }
@@ -323,6 +323,15 @@ void Usb::poll()
         adb_stash_ = false;
     dock_file_ = exists(p_.dock);
     debug_step();
+    if (board::kAdbToggle && debug_ && adb_pid_ == 0 && ++adb_polls_ % 5 == 0) {
+        std::string c = adb_seen_ > 0 ? trim(read_small(p_.proc + "/" + std::to_string(adb_seen_) + "/comm")) : "";
+        if (c != "adbserver.sh" && c != "adbd") {
+            adb_seen_ = running("adbserver.sh");
+            if (!adb_seen_)
+                adb_seen_ = running("adbd");
+        }
+        adb_down_ = !adb_seen_;
+    }
     watchdog();
     unbound_check();
     std::string online = trim(read_small(p_.online));

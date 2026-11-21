@@ -41,7 +41,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-w SECS] restore BUILD
        funeos-cardfw [-w SECS] stopped BOARD
        funeos-cardfw [-c CARD] unmark [stale]
-       funeos-cardfw [-c CARD] [-w SECS] dropsig BOARD NAME JUDGE
+       funeos-cardfw [-c CARD] [-w SECS] dropsig BOARD NAME JUDGE | dropsig back|gone BOARD NAME...
        funeos-cardfw flashed TWIN MD5 BUILD
        funeos-cardfw [-c CARD] [-w SECS] backup | logs
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
@@ -267,7 +267,7 @@ put_record() {
 }
 
 cmd_check() {
-    local b f n m bad=0 id= names= own
+    local b f n m w bad=0 id= names= own
     if [ "${1:-}" = --drop ]; then
         shift
         sync
@@ -322,6 +322,15 @@ cmd_check() {
             fi
         fi
     done
+    for f in "$c"/v1.upt*.sig.bad "$c"/r1.upt*.sig.bad; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f##*/}
+        n=${n%.bad}
+        b=${n%%.*}
+        w=
+        [ "$b" = "$own" ] || w="on the $b, "
+        say "$n held as $n.bad: ${w}funeos-cardfw dropsig back $b $n puts it back, funeos-cardfw dropsig gone $b $n removes it"
+    done
     for f in "$c"/v1.upt.*.bak "$c"/r1.upt.*.bak; do
         [ -e "$f" ] || [ -L "$f" ] || continue
         n=${f##*/}
@@ -334,20 +343,70 @@ cmd_check() {
     say "check ok"
 }
 
+sig_ok() {
+    case $2 in
+        */* | *[!A-Za-z0-9._+-]*) say "$2 refused"; return 1 ;;
+        "$1".upt*.sig) ;;
+        *) say "$2 is not a $1.upt .sig, kept"; return 1 ;;
+    esac
+}
+
+held_sigs() {
+    local w=$1 b=$2 n f own bad=0
+    shift 2
+    [ $# -gt 0 ] || usage
+    read -r own 2> /dev/null < "$r/etc/funeos/board"
+    [ "$b" = "$own" ] || { say "$b is not this unit's board"; return 1; }
+    writable || return 1
+    for n in "$@"; do
+        sig_ok "$b" "$n" || { bad=$((bad + 1)); continue; }
+        f=$c/$n
+        if [ ! -f "$f.bad" ] || [ -L "$f.bad" ]; then
+            say "$n.bad is not a regular file"
+            bad=$((bad + 1))
+        elif [ "$w" = gone ]; then
+            if rm -f "${f:?}.bad"; then
+                say "$n.bad removed"
+            else
+                say "$n.bad not removed"
+                bad=$((bad + 1))
+            fi
+        elif [ -e "$f" ] || [ -L "$f" ]; then
+            say "$n is on the card, $n.bad kept"
+            bad=$((bad + 1))
+        elif [ "$n" = "$b.upt.sig" ] && { ! rec_read "$c/$b.upt.k" "$b" 5 || [ "$(md5of "$c/$b.upt")" != "$kmd5" ]; }; then
+            say "$b.upt is not K, $n stays $n.bad"
+            bad=$((bad + 1))
+        elif mv "$f.bad" "$f"; then
+            say "$n put back"
+        else
+            say "$n not put back"
+            bad=$((bad + 1))
+        fi
+    done
+    sync
+    [ $bad = 0 ]
+}
+
 cmd_dropsig() {
-    local b=$1 n=$2 j=${3:-} f own rc=0
+    local b=${1:-} n=${2:-} j=${3:-} f own rc=0
+    case $b in
+        back | gone)
+            [ $# -ge 3 ] && board_ok "$2" || usage
+            held_sigs "$@"
+            return
+            ;;
+    esac
     [ $# = 3 ] && board_ok "$b" || usage
     read -r own 2> /dev/null < "$r/etc/funeos/board"
     [ "$b" = "$own" ] || { say "$b is not this unit's board, $n kept"; return 1; }
-    case $n in
-        */*) say "$n refused"; return 1 ;;
-        "$b".upt*.sig) ;;
-        *) say "$n is not a $b.upt .sig, kept"; return 1 ;;
-    esac
+    sig_ok "$b" "$n" || return 1
     f=$c/$n
     writable || return 1
     [ -f "$f" ] && [ ! -L "$f" ] || { say "$n is not a regular file, kept"; return 1; }
-    [ -f "$j" ] && [ ! -L "$j" ] && [ -x "$j" ] || { say "judge $j is not an executable file, $n kept"; return 1; }
+    [ ! -e "$f.bad" ] && [ ! -L "$f.bad" ] || { say "$n.bad is on the card, $n kept"; return 1; }
+    [ "$j" = "$r/tmp/funeos-xfwsig" ] && [ "$(find "$j" -maxdepth 0 -type f -user "$(id -u)" -perm 700 2> /dev/null)" = "$j" ] ||
+        { say "judge $j is not the pushed $r/tmp/funeos-xfwsig, mode 700 of uid $(id -u), $n kept"; return 1; }
     say "$n judged by $j"
     "$j" --sidecar "${f%.sig}" "$f" 0 > /dev/null 2>&1 || rc=$?
     if [ $rc = 64 ]; then
@@ -363,9 +422,9 @@ cmd_dropsig() {
             ;;
         *) say "$n: funeos-fwsig $rc, no verdict, kept"; return 1 ;;
     esac
-    rm -f "${f:?}" || { say "$n not removed"; return 1; }
+    mv "$f" "$f.bad" || { say "$n not held"; return 1; }
     sync
-    say "$n removed, funeos-fwsig $rc"
+    say "$n held as $n.bad, funeos-fwsig $rc"
 }
 
 cmd_twin() {

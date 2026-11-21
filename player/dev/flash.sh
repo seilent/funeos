@@ -29,7 +29,7 @@ lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
-x_fwsig= xj= judged=
+x_fwsig= xj= judged= held=
 
 usage() {
     cat >&2 << EOF
@@ -199,28 +199,57 @@ judge_drop() {
 }
 
 judge_sigs() {
-    local img=$1 desc=$2 sigs n out rc
-    [[ $x_testkey != "$(fact testkey)" ]] || return 0
-    sigs=$(D "ls $R$card 2> /dev/null; true" | grep -x "$board\.upt.*\.sig" || true)
+    local desc=$1 utk=$2 sigs n out rc
+    [[ $x_testkey != "$utk" ]] || return 0
+    sigs=$(D "for f in $R$card/$board.upt*.sig; do [ -e \"\$f\" ] || [ -L \"\$f\" ] && echo \"\${f##*/}\"; done; true") ||
+        die "the card's .sig files not listed over adb, not flashed"
     [[ -n $sigs ]] || return 0
-    say "X marker $x_testkey on a marker $(fact testkey) unit: X's funeos-fwsig judges $(tr '\n' ' ' <<< "$sigs")before the flash"
+    while IFS= read -r n; do
+        [[ $n =~ ^$board\.upt[A-Za-z0-9._+-]*\.sig$ ]] || die "the card holds '$n', not a $board.upt .sig name flash.sh takes, not flashed"
+    done <<< "$sigs"
+    say "X marker $x_testkey on a marker $utk unit: X's funeos-fwsig judges $(tr '\n' ' ' <<< "$sigs")before the flash"
     [[ $x_fwsig =~ ^[0-9a-f]{32}$ ]] || die "$desc carries no funeos-fwsig to judge the card's .sig files, not flashed"
-    xj=$stmp/flashjudge.$$
-    S "cd $tree && t=\$(mktemp -d $stmp/flashinfo.XXXXXX) && { TMPDIR=\$t FUNEOS_INFO_FWSIG=$xj build/$board/fw.sh info $(printf '%q' "$img") $(printf '%q' "$desc") > /dev/null; rc=\$?; rmdir \$t; exit \$rc; }" ||
-        die "the funeos-fwsig of $img not read, not flashed"
     [[ $(S "md5sum < $xj" | cut -c1-32) == "$x_fwsig" ]] || die "the copy of $desc's funeos-fwsig is not $x_fwsig, not flashed"
     judged=1
+    D "rm -f $R/tmp/funeos-xfwsig; true" > /dev/null || die "the unit's /tmp/funeos-xfwsig not cleared over adb, not flashed"
     S "timeout $adb_s $sadb -s $ser push $xj /tmp/funeos-xfwsig > /dev/null" || die "$desc's funeos-fwsig not pushed, not flashed"
     [[ $(D "chmod 700 $R/tmp/funeos-xfwsig && md5sum < $R/tmp/funeos-xfwsig; true" | cut -c1-32) == "$x_fwsig" ]] ||
         die "$desc's funeos-fwsig on the unit is not $x_fwsig, not flashed"
-    while read -r n; do
-        out=$(D "sh $H dropsig $board $n $R/tmp/funeos-xfwsig; echo rc \$?")
+    while IFS= read -r n; do
+        out=$(D "sh $H dropsig $board $n $R/tmp/funeos-xfwsig; echo rc \$?") || die "dropsig $n got no answer over adb, not flashed"
         rc=$(sed -n 's/^rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1)
         sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
-        [[ $rc == 0 || ( $rc == 1 && $out == *"cardfw: $n checks, kept"* ) ]] ||
+        if [[ $rc == 0 ]]; then
+            held+=${held:+ }$n
+        elif [[ $rc != 1 || $out != *"cardfw: $n checks, kept"* ]]; then
+            [[ $(D "[ -e $R$card/$n.bad ] && [ ! -e $R$card/$n ] && echo held; true") != held ]] || held+=${held:+ }$n
             die "$desc's funeos-fwsig gave no verdict on $n, not flashed"
+        fi
     done <<< "$sigs"
-    judge_drop
+}
+
+sig_held() {
+    local out n=$held
+    held=
+    out=$(D "sh $H dropsig $1 $board $n; echo rc \$?") || return 1
+    sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
+    [[ $(sed -n 's/^rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1) == 0 ]]
+}
+
+sig_back() {
+    local n=$held u=0 b=
+    [[ -n $n ]] || return 0
+    up && u=1 && b=$(D "md5sum < $R/usr/bin/funeos 2> /dev/null; true" | cut -c1-32)
+    if [[ $b == "$x_build" ]]; then
+        held=
+        say "the unit runs X $x_build, whose funeos-fwsig refuses $n: kept as .bad on the card; funeos-cardfw dropsig back $board $n once K runs again, funeos-cardfw dropsig gone $board $n to keep X" >&2
+        return 0
+    fi
+    if ((locked && u)) && sig_held back; then
+        return 0
+    fi
+    held=
+    say "$n held as .bad on the card, not all put back: funeos-cardfw dropsig back $board $n" >&2
 }
 
 helper_drop() {
@@ -281,7 +310,7 @@ sync_tree() {
 info() {
     local out
     sync_tree
-    out=$(S "cd $tree && t=\$(mktemp -d $stmp/flashinfo.XXXXXX) && { TMPDIR=\$t build/$board/fw.sh info $(printf '%q' "$1") $(printf '%q' "$2"); rc=\$?; rmdir \$t; exit \$rc; }") ||
+    out=$(S "cd $tree && t=\$(mktemp -d $stmp/flashinfo.XXXXXX) && { TMPDIR=\$t${xj:+ FUNEOS_INFO_FWSIG=$xj} build/$board/fw.sh info $(printf '%q' "$1") $(printf '%q' "$2"); rc=\$?; rmdir \$t; exit \$rc; }") ||
         die "fw.sh info $1 $2 failed"
     [[ $(awk '$1 == "board" {print $2}' <<< "$out") == "$board" ]] || die "$1 is not a $board image"
     [[ $(awk '$1 == "version" {print $2}' <<< "$out") == "$2" ]] || die "$1 does not carry $2"
@@ -465,6 +494,7 @@ finish() {
     local rc=$?
     set +e
     [[ -z $x_left ]] || say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board" >&2
+    sig_back
     dock_off
     judge_drop
     helper_drop
@@ -660,7 +690,10 @@ usbdebug_pin() {
 }
 
 cmd_flash() {
-    local img=$1 desc=$2 b0 t0
+    local img=$1 desc=$2 b0 t0 utk
+    trap judge_drop EXIT
+    trap 'exit 1' HUP INT TERM
+    xj=$(S "mktemp $stmp/flashjudge.XXXXXX") && [[ -n $xj ]] || die "no tmp file in $stmp on the build host"
     info "$img" "$desc"
     pre copy
     stale_dock
@@ -672,8 +705,10 @@ cmd_flash() {
     [[ $x_build != "$(fact bin)" && $x_build != "$(fact build)" ]] || die "$desc is the running build, nothing to flash"
     [[ $x_twin != "$(awk '{print $3}' <<< "$k_line")" ]] || die "$desc is K"
     (($(fact cardfree) * 1024 >= 2 * x_size + 67108864)) || die "card free $(fact cardfree) KB, want two images and 64 MB"
-    judge_sigs "$img" "$desc"
+    utk=$(fact testkey)
     dock_on
+    judge_sigs "$desc" "$utk"
+    judge_drop
     push_twin "$img" "$x_twin" "$x_md5"
     D "sh $H mark $board $x_build" | sed 's/^/  /'
     [[ $(D "sh $H unit" | awk '$1 == "marker" {print $NF}') == "$x_build" ]] || die "restore marker not written"
@@ -720,6 +755,12 @@ cmd_flash() {
     restore_wait
     x_left=
     after
+    if [[ -n $held && $(fact card) != rw ]]; then
+        say "card $(fact card) after the flash: $held kept as .bad on the card, funeos-cardfw dropsig gone $board $held removes them" >&2
+        held=
+    elif [[ -n $held ]] && ! sig_held gone; then
+        die "the .sig files held as .bad not all removed after the flash, see above"
+    fi
     tar_pull "$desc"
     say "flashed $desc, K $(awk '{print $3}' <<< "$k_line") on the card"
 }

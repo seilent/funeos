@@ -415,18 +415,19 @@ void LinkServer::web_auth(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     WebToken* t = web_->token(id);
+    const WebToken* held = t ? t : web_->evicting(id);
     uint8_t want[32];
     auto by = [&](const WebKey& k) {
         return web_proof(k, w.nonce.data(), hello_.boot_id, want) && web_same(want, proof.data(), sizeof want);
     };
     WebKey none{};
     bool cur = by(t ? t->cur : none), next = by(t && t->has_next ? t->next : none),
-         old = by(t && t->has_old ? t->old : none);
+         old = by(held && held->has_old ? held->old : none);
     next = next && t && t->has_next;
-    old = old && t && t->has_old;
+    old = old && held && held->has_old;
     link_wipe(want, sizeof want);
     if (!t || (!cur && !next)) {
-        if (t && old) {
+        if (old) {
             web_->drop(id);
             web_bye([id](const Peer& o) { return o.web->token == id; }, proto::val::BYE_REASON::refused, now);
             web_->save();
@@ -646,7 +647,7 @@ void LinkServer::web_bye(const std::function<bool(const Peer&)>& which, uint8_t 
 
 void LinkServer::web_forget(uint32_t id, int64_t now)
 {
-    if (!web_ || !web_->token(id))
+    if (!web_ || !id)
         return;
     web_->drop(id);
     web_bye([id](const Peer& o) { return o.web->token == id; }, proto::val::BYE_REASON::refused, now);
@@ -742,7 +743,7 @@ void LinkServer::web_done(Peer& p, int64_t now)
         w.step = WebPeer::authed;
         web_key(p, w.key, false);
         if (!web_bound(p, w.token, now)) {
-            web_->drop(w.token);
+            web_->unadmit(w.token);
             web_->save();
             return web_full(p, w.c, now);
         }

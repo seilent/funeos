@@ -177,6 +177,8 @@ public:
     uint32_t add(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall, WebToken* evicted = nullptr);
     bool put(const WebToken& t);
     std::shared_ptr<WebOp> admit(uint32_t id, const WebKey& cur, const std::string& label, int64_t wall);
+    void unadmit(uint32_t id);
+    const WebToken* evicting(uint32_t id) const;
     std::vector<uint32_t> take_evicted() { return std::exchange(evicted_, {}); }
     uint32_t new_id();
     void drop(uint32_t id);
@@ -217,7 +219,7 @@ private:
     std::vector<WebToken> tokens_, kept_tokens_;
     std::shared_ptr<WebOp> kept_op_, faking_;
     std::deque<Saving> saving_;
-    std::deque<Admit> admits_;
+    std::deque<Admit> admits_, landed_;
     std::vector<uint32_t> evicted_;
     uint32_t epoch_ = 0, kept_epoch_ = 0, kept_own_ = 0;
     uint8_t failed_ = 0;

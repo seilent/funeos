@@ -550,6 +550,7 @@ void WebAuth::poll()
 {
     if (faking_ && faking_->ready())
         fake_done();
+    landed_.clear();
     while (!saving_.empty() && saving_.front().op->ready()) {
         Saving s = std::move(saving_.front());
         saving_.pop_front();
@@ -568,6 +569,7 @@ void WebAuth::poll()
         if (a.op->ok) {
             if (a.evicted.id)
                 evicted_.push_back(a.evicted.id);
+            landed_.push_back(a);
             continue;
         }
         bool back = epoch_ == a.epoch;
@@ -647,6 +649,32 @@ std::shared_ptr<WebOp> WebAuth::admit(uint32_t id, const WebKey& cur, const std:
     if (got)
         admits_.push_back({op, got, epoch_, evicted});
     return op;
+}
+
+void WebAuth::unadmit(uint32_t id)
+{
+    WebToken back;
+    for (std::deque<Admit>* q : {&landed_, &admits_}) {
+        auto it = std::find_if(q->begin(), q->end(), [&](const Admit& a) { return a.id == id; });
+        if (it == q->end())
+            continue;
+        if (it->epoch == epoch_)
+            back = it->evicted;
+        q->erase(it);
+    }
+    tokens_.erase(std::remove_if(tokens_.begin(), tokens_.end(), [&](const WebToken& t) { return t.id == id; }),
+                  tokens_.end());
+    dirty_tokens_ = true;
+    put(back);
+}
+
+const WebToken* WebAuth::evicting(uint32_t id) const
+{
+    for (const std::deque<Admit>* q : {&landed_, &admits_})
+        for (const Admit& a : *q)
+            if (id && a.evicted.id == id && a.epoch == epoch_)
+                return &a.evicted;
+    return nullptr;
 }
 
 bool WebAuth::put(const WebToken& t)

@@ -15815,6 +15815,10 @@ void App::close_overlay(int64_t now)
 {
     if (over_ == Over::None || over_closing_)
         return;
+    if (over_ == Over::Volume || over_ == Over::PullDown || over_ == Over::Adjust) {
+        overlay_back(now);
+        return;
+    }
     if (over_ == Over::Jump)
         jump_.stop_scroll();
     if (menu_.glow_key() >= 0)

@@ -105,15 +105,22 @@ off() {
     return 0
 }
 
+ready() {
+    [ -e "$ffs/adb/ep1" ] && { [ ! -L "$g/configs/c.1/ffs.mtp" ] || [ -e "$r/dev/ffs-mtp/ep1" ]; }
+}
+
 bind() {
     local i=0 u
-    while [ $i -lt 50 ]; do
-        [ -e "$ffs/adb/ep1" ] && { [ ! -L "$g/configs/c.1/ffs.mtp" ] || [ -e "$r/dev/ffs-mtp/ep1" ]; } && break
+    until ready || [ $i -ge 50 ]; do
         sleep 0.1
         i=$((i + 1))
     done
-    if [ $i = 50 ]; then
-        echo "S440adb: bind given up, ep1 not up in 5 s" 2> /dev/null > "$r/dev/kmsg"
+    if ! ready; then
+        if [ -e "$ffs/adb/ep1" ]; then
+            echo "S440adb: bind given up, mtp ep1 not up in 5 s" 2> /dev/null > "$r/dev/kmsg"
+        else
+            echo "S440adb: bind given up, ep1 not up in 5 s" 2> /dev/null > "$r/dev/kmsg"
+        fi
         return 0
     fi
     [ -e "$g/configs/c.1/ffs.adb" ] || return 0

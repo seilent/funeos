@@ -218,6 +218,7 @@ static int vol_dirty_left;
 static int vol_dirty_right;
 static u8 filter_value = 0x02;
 static int nos_enable;
+static int soft_mute;
 
 static struct cs43131_reg cs43131_default_regs[] = {
 	{ 0x020052, 0x06 }, { 0x01000b, 0x01 }, { 0x01000c, 0x00 },
@@ -1040,11 +1041,6 @@ int cs43131_port_power(int on)
 }
 EXPORT_SYMBOL(cs43131_port_power);
 
-static int cs43131_dummy_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
-{
-	return 0;
-}
-
 static int cs43131_vol_left_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	ucontrol->value.integer.value[0] = user_volume_left;
@@ -1060,18 +1056,21 @@ static int cs43131_vol_right_get(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 static int cs43131_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	struct cs43131_priv *c = g_cs43131;
-	long v = clamp_t(long, ucontrol->value.integer.value[0], 0, 255);
-	int ret = 0;
+	long v = ucontrol->value.integer.value[0];
+	int ret = 0, changed;
 
+	if (v < 0 || v > 255)
+		return -EINVAL;
 	mutex_lock(&c->reg_mutex);
 	if (v != user_volume_left || vol_dirty_left) {
+		changed = v != user_volume_left;
 		user_volume_left = v;
 		ret = __cs43131_write_vol(1, v);
 		vol_dirty_left = !!ret;
 		if (ret && c->powered)
 			__cs43131_mute_paths(1);
 		else
-			ret = 0;
+			ret = changed;
 	}
 	mutex_unlock(&c->reg_mutex);
 	return ret;
@@ -1080,18 +1079,21 @@ static int cs43131_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_el
 static int cs43131_vol_right_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	struct cs43131_priv *c = g_cs43131;
-	long v = clamp_t(long, ucontrol->value.integer.value[0], 0, 255);
-	int ret = 0;
+	long v = ucontrol->value.integer.value[0];
+	int ret = 0, changed;
 
+	if (v < 0 || v > 255)
+		return -EINVAL;
 	mutex_lock(&c->reg_mutex);
 	if (v != user_volume_right || vol_dirty_right) {
+		changed = v != user_volume_right;
 		user_volume_right = v;
 		ret = __cs43131_write_vol(0, v);
 		vol_dirty_right = !!ret;
 		if (ret && c->powered)
 			__cs43131_mute_paths(1);
 		else
-			ret = 0;
+			ret = changed;
 	}
 	mutex_unlock(&c->reg_mutex);
 	return ret;
@@ -1137,6 +1139,12 @@ static int cs43131_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_v
 	return 0;
 }
 
+static int cs43131_digital_filter_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = filter_value >> 6;
+	return 0;
+}
+
 static int cs43131_digital_filter_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	unsigned long v = ucontrol->value.integer.value[0];
@@ -1151,9 +1159,20 @@ static int cs43131_digital_filter_put(struct snd_kcontrol *kcontrol, struct snd_
 	return 0;
 }
 
+static int cs43131_soft_mute_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = soft_mute;
+	return 0;
+}
+
 static int cs43131_soft_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
-	return 0;
+	int v = !!ucontrol->value.integer.value[0];
+
+	if (v == soft_mute)
+		return 0;
+	soft_mute = v;
+	return 1;
 }
 
 static int cs43131_nos_en_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
@@ -1191,12 +1210,20 @@ static int cs43131_nos_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 	return 0;
 }
 
+static int cs43131_dop_req_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = READ_ONCE(g_cs43131->dop_req);
+	return 0;
+}
+
 static int cs43131_dop_req_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	int v = !!ucontrol->value.integer.value[0];
 
+	if (v == READ_ONCE(g_cs43131->dop_req))
+		return 0;
 	WRITE_ONCE(g_cs43131->dop_req, v);
-	return 0;
+	return 1;
 }
 
 static int cs43131_fs_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
@@ -1244,10 +1271,10 @@ static const struct snd_kcontrol_new cs43131_snd_controls[] = {
 	SOC_SINGLE_EXT("Left Playback Volume", 0, 0, 255, 0, cs43131_vol_left_get, cs43131_vol_left_put),
 	SOC_SINGLE_EXT("Right Playback Volume", 0, 0, 255, 0, cs43131_vol_right_get, cs43131_vol_right_put),
 	SOC_SINGLE_EXT("Mute Output", 0, 0, 1, 0, cs43131_mute_get, cs43131_mute_put),
-	SOC_SINGLE_EXT("Digital Filter", 0, 0, 4, 0, cs43131_dummy_get, cs43131_digital_filter_put),
+	SOC_SINGLE_EXT("Digital Filter", 0, 0, 4, 0, cs43131_digital_filter_get, cs43131_digital_filter_put),
 	SOC_SINGLE_EXT("NOS_EN", 0, 0, 1, 0, cs43131_nos_en_get, cs43131_nos_en_put),
-	SOC_SINGLE_EXT("Soft Mute", 0, 0, 1, 0, cs43131_dummy_get, cs43131_soft_mute_put),
-	SOC_SINGLE_EXT("DOP_EN", 0, 0, 1, 0, cs43131_dummy_get, cs43131_dop_req_put),
+	SOC_SINGLE_EXT("Soft Mute", 0, 0, 1, 0, cs43131_soft_mute_get, cs43131_soft_mute_put),
+	SOC_SINGLE_EXT("DOP_EN", 0, 0, 1, 0, cs43131_dop_req_get, cs43131_dop_req_put),
 	SOC_SINGLE_EXT("DRE_EN", 0, 0, 1, 0, cs43131_dre_get, cs43131_dre_put),
 	SOC_SINGLE_EXT("Output Full Scale", 0, 0, 3, 0, cs43131_fs_get, cs43131_fs_put),
 	{

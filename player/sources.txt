@@ -290,7 +290,7 @@ tests tests/light_test.cpp
 tests ui/gllower.cpp !gl
 tests tests/drm_test.cpp drm_presenter
 tests tests/fakedrm.cpp drm_presenter
-tests tests/cpuboost_test.cpp cpuboost&gl
+tests tests/cpuboost_test.cpp cpuboost
 tests tests/ab_test.cpp ab
 tests tests/kernels_test.cpp gl
 tests tests/gpt_test.cpp ab

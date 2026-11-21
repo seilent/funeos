@@ -159,6 +159,7 @@ public:
     void hold_builds(bool on);
     void set_append_hook(std::function<void(const std::atomic<bool>& cancel)> f);
     void set_encode_hook(std::function<void()> f) { encode_hook_ = std::move(f); }
+    void set_start_hook(std::function<void()> f) { start_hook_ = std::move(f); }
     void set_art_hold(std::function<void(bool)> f) { art_hold_fn_ = std::move(f); }
     bool art_held() const { return art_on_; }
     void release_art(bool build = false);
@@ -166,6 +167,7 @@ public:
     int start_up_commit() const { return start_up_[0]; }
     int start_up_sample() const { return start_up_[1]; }
     int start_held() const { return start_up_[2]; }
+    bool starting() const { return session_.starting() && !start_failed_; }
     void start_from(int64_t up_us, bool postpone = false)
     {
         start_up_us_ = up_us;
@@ -662,6 +664,7 @@ private:
     std::function<void()> build_hook_;
     std::function<void(const std::atomic<bool>&)> append_hook_;
     std::function<void()> encode_hook_;
+    std::function<void()> start_hook_;
     std::function<void(bool)> art_hold_fn_;
     uint64_t art_seq_ = 0;
     int art_restoring_ = 0;
@@ -678,7 +681,7 @@ private:
     int start_ms_[8] = {}, start_n_ = 0;
     uint32_t start_key_ = 0;
     int start_allow_ = 0;
-    bool start_opened_ = false;
+    bool start_opened_ = false, start_failed_ = false;
     int start_lines_ = 0;
     int start_up_[3] = {-1, -1, -1};
     std::function<bool()> start_hold_;

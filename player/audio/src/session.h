@@ -45,6 +45,7 @@ public:
     void set_resolve(std::function<void(uint32_t)> f) { resolve_ = std::move(f); }
     void set_index(std::function<std::shared_ptr<const Mp3Index>(uint32_t)> f) { index_ = std::move(f); }
     void set_exact(std::function<bool(uint32_t)> f) { exact_ = std::move(f); }
+    void set_start_hook(std::function<void()> f) { start_hook_ = std::move(f); }
     void yield();
     void park(uint32_t key);
     bool yielded() const { return yielded_; }
@@ -57,6 +58,7 @@ public:
     PlayState snapshot() const;
 
     Status status() const { return status_; }
+    bool starting() const { return status_ == Status::Playing && expecting_ && start_fed_ && !post_.on && !yielded_; }
     uint64_t position() const;
     uint32_t position_rate() const { return pos_valid_ ? stream_rate_ : start_pos_rate_; }
     uint32_t speed() const;
@@ -112,6 +114,7 @@ private:
     std::function<void(uint32_t)> resolve_;
     std::function<std::shared_ptr<const Mp3Index>(uint32_t)> index_;
     std::function<bool(uint32_t)> exact_;
+    std::function<void()> start_hook_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 
     struct Fed {
@@ -125,7 +128,7 @@ private:
     Status status_ = Status::Stopped;
     uint32_t cur_key_ = 0;
     uint32_t last_slot_ = 0;
-    bool expecting_ = false;
+    bool expecting_ = false, start_fed_ = false;
     bool pos_valid_ = false;
     bool yielded_ = false;
     bool ended_ = false;

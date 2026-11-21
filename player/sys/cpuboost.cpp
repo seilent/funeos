@@ -95,15 +95,27 @@ void CpuBoost::tick(int64_t now, bool drawing)
         log_info("funeos: cpu boost on, min %s\n", max_.c_str());
         return;
     }
-    if (on_ && now - last_ >= kBoostIdleMs) {
+    if (on_ && !start_hold_ && now - last_ >= kBoostIdleMs) {
         on_ = false;
         if (put(min_))
             log_info("funeos: cpu boost off, min %s\n", min_.c_str());
     }
 }
 
+void CpuBoost::hold(int64_t now, bool on)
+{
+    if (on == start_hold_)
+        return;
+    start_hold_ = on;
+    if (on)
+        tick(now, true);
+    else
+        last_ = now;
+}
+
 void CpuBoost::stop()
 {
+    start_hold_ = false;
     if (path_.empty() || !on_)
         return;
     on_ = false;

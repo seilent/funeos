@@ -45,8 +45,11 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
         held_old_ = false;
         stop_count_ = q_->count();
         floor_gen_ = eng_->written_gen();
+        if (status_ == Status::Playing && start_hook_)
+            start_hook_();
         eng_->play(entries, 0, frame, &keys, rate);
         expecting_ = true;
+        start_fed_ = true;
         pos_valid_ = false;
         start_pos_ = frame;
         start_pos_rate_ = rate;
@@ -153,6 +156,7 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
         status_ = paused ? Status::Paused : Status::Playing;
         cur_key_ = decoding_key_ = q_->key(q_->row_at(slot));
         expecting_ = true;
+        start_fed_ = false;
         pos_valid_ = false;
         start_pos_ = frame;
         start_pos_rate_ = rate;
@@ -268,6 +272,8 @@ void Session::resume()
         return;
     }
     if (status_ == Status::Paused) {
+        if (start_hook_)
+            start_hook_();
         eng_->resume();
         status_ = Status::Playing;
     } else if (status_ == Status::Stopped && !q_->empty()) {

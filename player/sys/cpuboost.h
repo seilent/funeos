@@ -15,7 +15,8 @@ class CpuBoost {
 public:
     bool open(const char* policy);
     void tick(int64_t now_ms, bool drawing);
-    int64_t next_at() const { return on_ ? last_ + kBoostIdleMs : -1; }
+    void hold(int64_t now_ms, bool on);
+    int64_t next_at() const { return on_ && !start_hold_ ? last_ + kBoostIdleMs : -1; }
     void stop();
     bool on() const { return on_; }
     int errors() const { return errors_; }
@@ -25,7 +26,7 @@ private:
     bool put(const std::string& v);
 
     std::string dir_, path_, max_, min_;
-    bool on_ = false, held_ = false;
+    bool on_ = false, held_ = false, start_hold_ = false;
     int errors_ = 0, lead_ = 0;
     int64_t last_ = 0;
 };
@@ -33,6 +34,7 @@ private:
 struct NoBoost {
     bool open(const char*) { return false; }
     void tick(int64_t, bool) {}
+    void hold(int64_t, bool) {}
     int64_t next_at() const { return -1; }
     void stop() {}
     int lead_ms() const { return 0; }
@@ -86,6 +88,18 @@ template <class B> bool boost_input(B& boost, const std::vector<Event>& evs, int
             return true;
         }
     return false;
+}
+
+template <class B> void boost_keys(B& boost, const std::vector<Event>& evs, int64_t now_ms)
+{
+    if constexpr (board::kBoostMovesOnly)
+        boost_input(boost, evs, now_ms);
+}
+
+template <class B> void boost_frame(B& boost, int64_t now_ms, bool starting, bool drawn, bool move)
+{
+    boost.hold(now_ms, starting);
+    boost.tick(now_ms, drawn && (!board::kBoostMovesOnly || move));
 }
 
 }

@@ -10699,9 +10699,11 @@ int main(int argc, char** argv)
     arm(t0);
     Boost boost;
 #ifdef FD_ALSA
-    if constexpr (board::kCpuBoost)
+    if constexpr (board::kCpuBoost) {
         if (boost.open("/sys/devices/system/cpu/cpufreq/policy0") && board::kBoostMovesOnly)
             app.set_boost_lead(boost.lead_ms());
+        player.set_start_hook([&] { boost.hold(now_ns() / 1000000, true); });
+    }
 #endif
     UiSched rt;
     bool radios_up = false, restore_up = false;
@@ -11387,8 +11389,8 @@ int main(int argc, char** argv)
                     persist.write(dst + "/" + f.first, std::move(f.second));
         }
 #endif
+        boost_keys(boost, evs, nms);
         if constexpr (board::kBoostMovesOnly) {
-            boost_input(boost, evs, nms);
             int64_t ahead = app.lyric_boost_at();
             if (ahead >= 0 && nms >= ahead)
                 boost.tick(nms, true);
@@ -11656,19 +11658,17 @@ int main(int argc, char** argv)
                 }
                 rt.decide(ri);
             }
-        if (!app.animating() || app.frame_held(nms) || app.frames_hidden()) {
-            if constexpr (board::kCpuBoost)
-                boost.tick(now_ns() / 1000000, false);
+        bool still = !app.animating() || app.frame_held(nms) || app.frames_hidden();
+        if constexpr (board::kCpuBoost)
+            boost_frame(boost, now_ns() / 1000000, player.starting(), !still && (frame || want_frame),
+                        app.move_boost());
+        if (still) {
             want_frame = false;
             prof::idle();
         } else if ((frame || want_frame) && !p.claim()) {
-            if constexpr (board::kCpuBoost)
-                boost.tick(now_ns() / 1000000, !board::kBoostMovesOnly || app.move_boost());
             want_frame = true;
             prof::ev_open();
         } else if (frame || want_frame) {
-            if constexpr (board::kCpuBoost)
-                boost.tick(now_ns() / 1000000, !board::kBoostMovesOnly || app.move_boost());
             want_frame = false;
             std::string ph = stats_label(app, nms);
             uint8_t np_move = ph == "nowplaying" ? np_motion_label(app, nms) : kMoveNone;
@@ -11795,8 +11795,6 @@ int main(int argc, char** argv)
                 first = false;
             }
         } else {
-            if constexpr (board::kCpuBoost)
-                boost.tick(now_ns() / 1000000, false);
             prof::ev_open();
         }
         light.percent(app.prefs().brightness);
@@ -11886,8 +11884,10 @@ int main(int argc, char** argv)
         sys->leave();
     if (sleep_run)
         sleep_run->stop();
-    if constexpr (board::kCpuBoost)
+    if constexpr (board::kCpuBoost) {
+        player.set_start_hook(nullptr);
         boost.stop();
+    }
     art.set_ui_fifo(nullptr);
     rt.stop();
     canary.stop();

@@ -228,6 +228,11 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
         uint32_t a;
         return books_on() && chapter_of(track_of_row(row), a);
     });
+    session_.set_start_hook([this] {
+        start_failed_ = false;
+        if (start_hook_)
+            start_hook_();
+    });
     remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
     if (eng_)
         build_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -3103,6 +3108,8 @@ void Player::drain()
                 save_state();
             }
         } else if (ev.type == fa::EngineEvent::OpenFailed) {
+            if (!ev.gen || !eng_->stale(ev.gen))
+                start_failed_ = true;
             int row = ev.gen ? q_.row_of_key(ev.track) : -1;
             fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
                     ev.track == fa::kLiveTrack ? "live" : row < 0 ? "?" : q_.path((uint32_t)row).c_str());

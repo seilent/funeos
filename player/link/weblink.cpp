@@ -357,7 +357,10 @@ void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
     std::shared_ptr<WebOp> op = std::move(w.op);
     bool match = web_same(confirm.data(), op->confirm_p.data(), confirm.size());
     link_wipe(confirm.data(), confirm.size());
-    if (!match || !w.known) {
+    const WebAccount* a = web_->account();
+    WebKey none{};
+    bool same = web_same((a ? a->w0 : none).data(), op->w0.data(), op->w0.size()) && w.known;
+    if (!match || !same) {
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
     }

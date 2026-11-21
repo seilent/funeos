@@ -4647,7 +4647,7 @@ private:
     struct SvcFavWrite {
         std::string id, path, title;
         uint64_t key = 0;
-        bool on = false;
+        bool on = false, link = false;
     };
     struct SvcActWrite {
         std::string id, title;

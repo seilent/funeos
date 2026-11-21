@@ -659,6 +659,8 @@ void App::link_closed()
     m.gen = gen;
     m.defs = defs;
     m.builds = builds;
+    qp_full_ = QpLists();
+    qp_full_ok_ = false;
 }
 
 const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich) const

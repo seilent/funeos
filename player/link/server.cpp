@@ -2111,7 +2111,7 @@ LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
     bool track = c.body.has("track"), album = c.body.has("album");
     if (!c.body.has("snapRev") || !c.body.has("bootId") || track == album || (album && !c.body.has("count")))
         return LinkResult(proto::err::badValue);
-    if (c.body.u("bootId") != hello_.boot_id)
+    if (!hello_.boot_id || c.body.u("bootId") != hello_.boot_id)
         return LinkResult(proto::err::staleRev, "library changed");
     LinkLib lib = app_.link_lib();
     if (!lib.snap)
@@ -2196,7 +2196,7 @@ LinkResult LinkServer::pl_edit(Peer& p, LinkCommand& c, int64_t now)
         return LinkResult(proto::err::badValue);
     if (op == o::rename && (b.str("name").empty() || b.str("name").size() > kLinkNameBytes))
         return LinkResult(proto::err::badValue, "name not allowed");
-    if (op == o::drop && b.u("bootId") != hello_.boot_id)
+    if (op == o::drop && (!hello_.boot_id || b.u("bootId") != hello_.boot_id))
         return LinkResult(proto::err::staleRev, "library changed");
     if (!app_.link_library())
         return LinkResult(proto::err::noLibrary);
@@ -2889,10 +2889,15 @@ uint64_t link_boot_id(const std::string& counter, const std::string& kernel)
     if (read_file(counter, raw, 32))
         n = strtoull(std::string(raw.begin(), raw.end()).c_str(), nullptr, 10);
     std::string next = std::to_string(n + 1) + "\n";
-    write_atomic(counter, next.data(), next.size());
+    if (!write_atomic(counter, next.data(), next.size())) {
+        fprintf(stderr, "funeos: link boot id: %s not written, no id for this start\n", counter.c_str());
+        return 0;
+    }
     std::vector<uint8_t> boot;
-    if (!read_file(kernel, boot, 64) || boot.empty())
-        fprintf(stderr, "funeos: link boot id: no kernel boot id in %s\n", kernel.c_str());
+    if (!read_file(kernel, boot, 64) || boot.empty()) {
+        fprintf(stderr, "funeos: link boot id: no kernel boot id in %s, no id for this start\n", kernel.c_str());
+        return 0;
+    }
     uint64_t v = hash64(std::string(boot.begin(), boot.end()) + " " + std::to_string(n));
     return v ? v : 1;
 }

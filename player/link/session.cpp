@@ -815,7 +815,7 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
         std::fill(hello_.bind_token.begin(), hello_.bind_token.end(), 0);
         hello_.bind_token.clear();
     }
-    if (((hello_.features >> proto::feature::libDelete) & 1) && app_bit(proto::feature::libDelete))
+    if (((hello_.features >> proto::feature::libDelete) & 1) && app_bit(proto::feature::libDelete) && hello_.boot_id)
         w.u64(t::bootId, hello_.boot_id);
     if (!hello_.web_nonce.empty())
         w.bytes(t::webNonce, hello_.web_nonce.data(), hello_.web_nonce.size())

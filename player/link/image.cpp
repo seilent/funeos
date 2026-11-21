@@ -11,7 +11,7 @@ static_assert(kSrcMaxSide == proto::imgSrcMaxSide && kSrcMaxBytes == proto::imgS
 
 namespace {
 
-uint8_t err_of(PushCode c)
+uint8_t err_of(PushCode c, bool named)
 {
     switch (c) {
     case PushCode::Ok:
@@ -27,7 +27,7 @@ uint8_t err_of(PushCode c)
     case PushCode::Busy:
         return proto::err::busy;
     case PushCode::WriteError:
-        return proto::err::readOnly;
+        return named ? proto::err::readOnly : proto::err::busy;
     case PushCode::Refused:
         return proto::err::refused;
     case PushCode::NotFound:
@@ -221,8 +221,9 @@ void LinkServer::image_done(PushDone& d, int64_t now)
         return;
     }
     if (d.code != PushCode::Ok) {
-        uint8_t code = err_of(d.code);
-        const char* text = d.code == PushCode::WriteError ? kLinkWriteError : link_err_text(code);
+        uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
+        const char* text =
+            d.code == PushCode::WriteError && code == proto::err::readOnly ? kLinkWriteError : link_err_text(code);
         log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, text);
         p->s->fail(q.c, code, text, now);
         tick(*p, now);

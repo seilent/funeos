@@ -576,11 +576,15 @@ bool App::link_svc_art(const std::string& id, uint64_t key, std::string& ref, bo
             return !ref.empty();
         }
     }
-    for (const QpEntry& e : qp_lists_.history)
-        if (e.svc && e.keyed && e.service == id && e.svc_key == key) {
-            ref = e.art;
-            return !ref.empty();
-        }
+    for (const QpLists* l : {&qp_lists_, &qp_full_}) {
+        if (l == &qp_full_ && !qp_full_ok_)
+            continue;
+        for (const QpEntry& e : l->history)
+            if (e.svc && e.keyed && e.service == id && e.svc_key == key) {
+                ref = e.art;
+                return !ref.empty();
+            }
+    }
     return false;
 }
 
@@ -620,7 +624,7 @@ LinkResult App::link_svc_favorite(const std::string& id, uint64_t key, int64_t n
     uint32_t a = svc_send_->favorite_set(id, key, on);
     if (!a)
         return LinkResult(proto::err::busy);
-    fav_writes_[a] = SvcFavWrite{id, v->path, v->title, key, on};
+    fav_writes_[a] = SvcFavWrite{id, v->path, v->title, key, on, true};
     return LinkResult();
 }
 

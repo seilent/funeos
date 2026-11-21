@@ -17,7 +17,7 @@ bool hex32(const std::string& s)
            });
 }
 
-uint8_t err_of(UpdCode c)
+uint8_t err_of(UpdCode c, bool named)
 {
     switch (c) {
     case UpdCode::Ok:
@@ -25,13 +25,15 @@ uint8_t err_of(UpdCode c)
     case UpdCode::BadValue:
     case UpdCode::Other:
     case UpdCode::Kept:
-    case UpdCode::Offset:
         return proto::err::badValue;
+    case UpdCode::Offset:
+        return named ? proto::err::badValue : proto::err::busy;
     case UpdCode::NoSpace:
         return proto::err::noSpace;
     case UpdCode::ReadOnly:
-    case UpdCode::WriteError:
         return proto::err::readOnly;
+    case UpdCode::WriteError:
+        return named ? proto::err::readOnly : proto::err::busy;
     case UpdCode::Busy:
         return proto::err::busy;
     case UpdCode::Md5:
@@ -83,7 +85,7 @@ std::string text_of(UpdCode c, uint8_t code)
         return "signature";
     if (c == UpdCode::Older)
         return "older";
-    if (c == UpdCode::WriteError)
+    if (c == UpdCode::WriteError && code == proto::err::readOnly)
         return kLinkWriteError;
     return link_err_text(code);
 }
@@ -209,7 +211,7 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
     if (d.code == UpdCode::Busy && card_cause()) {
         fail_card(*p, q.c, now);
     } else if (d.code != UpdCode::Ok) {
-        uint8_t code = err_of(d.code);
+        uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
         p->s->fail(q.c, code, text_of(d.code, code), now);
     } else {
         LinkWriter w;

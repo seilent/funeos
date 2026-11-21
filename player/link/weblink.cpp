@@ -344,6 +344,11 @@ void LinkServer::web_login_begin(Peer& p, LinkCommand& c, int64_t now)
 void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
 {
     WebPeer& w = *p.web;
+    if (!hello_.boot_id) {
+        fprintf(stderr, "funeos: web: no boot id for this start, WEB_LOGIN_END refused\n");
+        p.s->fail(c, proto::err::refused, "refused", now);
+        return;
+    }
     if (w.step != WebPeer::proof) {
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
@@ -403,6 +408,11 @@ void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
 void LinkServer::web_auth(Peer& p, LinkCommand& c, int64_t now)
 {
     WebPeer& w = *p.web;
+    if (!hello_.boot_id) {
+        fprintf(stderr, "funeos: web: no boot id for this start, WEB_AUTH refused\n");
+        p.s->fail(c, proto::err::refused, "refused", now);
+        return;
+    }
     if (w.step != WebPeer::idle) {
         p.s->fail(c, proto::err::refused, "refused", now);
         return;

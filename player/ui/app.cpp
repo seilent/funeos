@@ -5403,16 +5403,18 @@ void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
             np_fav_.state = w.on ? 1 : 0;
             np_.favorite_changed();
         }
-        toast_.show(now, w.on ? "added to favorites" : "removed from favorites", w.title);
+        if (!w.link)
+            toast_.show(now, w.on ? "added to favorites" : "removed from favorites", w.title);
         for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
             pg->changed(r.id, r.changed);
         return;
     }
-    toast_.show(now, r.err == SvcFavErr::NoNetwork   ? "no network"
-                     : r.err == SvcFavErr::SignedOut ? "not signed in"
-                     : r.err == SvcFavErr::NoCard    ? kCardUnavailable
-                                                     : kFavsUnchanged,
-                "");
+    if (!w.link)
+        toast_.show(now, r.err == SvcFavErr::NoNetwork   ? "no network"
+                         : r.err == SvcFavErr::SignedOut ? "not signed in"
+                         : r.err == SvcFavErr::NoCard    ? kCardUnavailable
+                                                         : kFavsUnchanged,
+                    "");
     if (drawn && svc_send_)
         np_fav_.get = svc_send_->favorite_get(w.id, w.key);
 }
@@ -38067,7 +38069,8 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.scan_failed = scan_failed_;
     std::shared_ptr<const Folders> f = hub_.folders();
     s.folders = lib && f && f->stamp() == lib->head().paths_stamp;
-    if (remote_track(i) && np_fav_.state >= 0 && !np_fav_.path.empty() && player_->info(i).path == np_fav_.path)
+    const TrackView* rv = remote_track(i) ? player_->remote().get(i) : nullptr;
+    if (rv && np_fav_.state >= 0 && !np_fav_.path.empty() && rv->path == np_fav_.path)
         s.svc_fav = np_fav_.state;
     return s;
 }

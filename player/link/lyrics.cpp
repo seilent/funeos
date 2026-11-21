@@ -14,7 +14,7 @@ static_assert(proto::lyrOffsetMaxMs == kLyrOffsetMax);
 
 namespace {
 
-uint8_t err_of(LrcCode c)
+uint8_t err_of(LrcCode c, bool named)
 {
     switch (c) {
     case LrcCode::Ok:
@@ -24,8 +24,9 @@ uint8_t err_of(LrcCode c)
     case LrcCode::NoSpace:
         return proto::err::noSpace;
     case LrcCode::ReadOnly:
-    case LrcCode::WriteError:
         return proto::err::readOnly;
+    case LrcCode::WriteError:
+        return named ? proto::err::readOnly : proto::err::busy;
     case LrcCode::Busy:
         return proto::err::busy;
     case LrcCode::Synced:
@@ -36,7 +37,7 @@ uint8_t err_of(LrcCode c)
 
 const char* text_of(LrcCode c, uint8_t code)
 {
-    return c == LrcCode::WriteError ? kLinkWriteError : link_err_text(code);
+    return c == LrcCode::WriteError && code == proto::err::readOnly ? kLinkWriteError : link_err_text(code);
 }
 
 }
@@ -154,7 +155,7 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
     Peer* p = peer(q.gen);
     if (!p)
         return;
-    uint8_t code = d.code == LrcCode::Ok ? 0 : err_of(d.code);
+    uint8_t code = d.code == LrcCode::Ok ? 0 : err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
     log_info("funeos: companion %s seq %u, %s\n", d.kind == LrcJob::Put ? "LRC_PUT" : "LRC_DEL", q.c.seq,
              code ? link_err_text(code) : "ok");
     LinkWriter w;
@@ -358,7 +359,8 @@ void LinkServer::lyr_get_done(LrcDone& d, int64_t now)
     if (!ok && d.code == LrcCode::Busy && card_cause()) {
         fail_card(*p, q.c, now);
     } else if (!ok) {
-        uint8_t code = d.code == LrcCode::Ok ? (uint8_t)proto::err::busy : err_of(d.code);
+        uint8_t code =
+            d.code == LrcCode::Ok ? (uint8_t)proto::err::busy : err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
         p->s->fail(q.c, code, text_of(d.code, code), now);
     } else {
         lyr_reply(*p, q.c, d.lines, d.plain, crc, shift, q.offset, q.has_have, q.have, now);

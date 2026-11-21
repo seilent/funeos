@@ -11,14 +11,19 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../link/proto.h"
+
 namespace {
+
+namespace pr = fd::proto;
+namespace m = pr::msg;
+namespace tg = pr::tag;
 
 using Bytes = std::vector<uint8_t>;
 
-constexpr uint8_t kHello = 0x01, kPing = 0x02, kLib = 0x15, kLibGet = 0x27, kLibIndex = 0x6d;
-constexpr uint8_t kReply = 0x01, kError = 0x02, kWant = 0x04;
-constexpr uint32_t kMagic = 0x50434446;
-constexpr uint64_t kFeatures = 1ull << 2 | 1ull << 47 | 1ull << 51;
+constexpr uint8_t kReply = pr::flagReply, kError = pr::flagError, kWant = pr::flagWant;
+constexpr uint64_t kFeatures =
+    1ull << pr::feature::library | 1ull << pr::feature::artistSongs | 1ull << pr::feature::libPages;
 
 int64_t mono_ms()
 {
@@ -127,8 +132,8 @@ public:
                     f.seq = (uint16_t)(buf_[4] | buf_[5] << 8);
                     f.body.assign(buf_.begin() + 6, buf_.begin() + 6 + (long)len);
                     buf_.erase(buf_.begin(), buf_.begin() + 6 + (long)len);
-                    if (f.type == kPing && (f.flags & kWant) && !(f.flags & (kReply | kError))) {
-                        send(kPing, kReply, f.seq, {});
+                    if (f.type == m::PING && (f.flags & kWant) && !(f.flags & (kReply | kError))) {
+                        send(m::PING, kReply, f.seq, {});
                         continue;
                     }
                     return true;
@@ -168,16 +173,20 @@ std::string last_key(Peer& p, uint16_t& seq, uint8_t view, const std::string& pa
     uint32_t total = 0;
     for (int pass = 0; pass < 2; pass++) {
         Writer w;
-        w.u8(1, view).str(2, parent).u32(3, pass ? total - 1 : 0).u32(4, 1).u32(5, lib);
+        w.u8(tg::LIB_GET::view, view)
+            .str(tg::LIB_GET::parent, parent)
+            .u32(tg::LIB_GET::offset, pass ? total - 1 : 0)
+            .u32(tg::LIB_GET::count, 1)
+            .u32(tg::LIB_GET::libRev, lib);
         uint16_t s = ++seq;
         std::vector<Frame> pushes;
         Frame f;
-        if (!p.send(kLibGet, kWant, s, w.b) || !p.reply(kLibGet, s, f, mono_ms() + 10000, &pushes))
+        if (!p.send(m::LIB_GET, kWant, s, w.b) || !p.reply(m::LIB_GET, s, f, mono_ms() + 10000, &pushes))
             return "";
         for (const Frame& x : pushes) {
-            if (x.type != kLib)
+            if (x.type != m::LIB)
                 continue;
-            total = (uint32_t)num(x.body, 5);
+            total = (uint32_t)num(x.body, tg::LIB::total);
             size_t at = 0, n = 0;
             if (pass && total && find(x.body, 7, at, n)) {
                 Bytes row(x.body.begin() + (long)at, x.body.begin() + (long)(at + n));
@@ -209,15 +218,19 @@ int main(int argc, char** argv)
         return 1;
     }
     Writer h;
-    h.u32(1, kMagic).u16(2, 1).u16(3, 22).str(4, "linkpeer").u64(5, kFeatures);
+    h.u32(tg::HELLO::magic, (uint32_t)pr::magic)
+        .u16(tg::HELLO::major, (uint16_t)pr::major)
+        .u16(tg::HELLO::minor, (uint16_t)pr::minor)
+        .str(tg::HELLO::appVersion, "linkpeer")
+        .u64(tg::HELLO::features, kFeatures);
     Frame f;
     uint16_t seq = 1;
-    if (!p.send(kHello, kWant, seq, h.b) || !p.reply(kHello, seq, f, mono_ms() + 5000) || (f.flags & kError)) {
+    if (!p.send(m::HELLO, kWant, seq, h.b) || !p.reply(m::HELLO, seq, f, mono_ms() + 5000) || (f.flags & kError)) {
         fprintf(stderr, "linkpeer: no HELLO reply\n");
         return 1;
     }
-    uint32_t lib = (uint32_t)num(f.body, 14);
-    if (!((num(f.body, 13) >> 51) & 1)) {
+    uint32_t lib = (uint32_t)num(f.body, tg::HELLO_reply::libRev);
+    if (!((num(f.body, tg::HELLO_reply::features) >> pr::feature::libPages) & 1)) {
         fprintf(stderr, "linkpeer: the device has no bit 51\n");
         return 1;
     }
@@ -232,23 +245,25 @@ int main(int argc, char** argv)
     int bad = 0;
     for (int i = 0; i < count; i++) {
         Writer w;
-        w.u8(1, view);
+        w.u8(tg::LIB_INDEX::view, view);
         if (!parent.empty())
-            w.str(2, parent);
-        w.str(3, key).u32(4, lib);
+            w.str(tg::LIB_INDEX::parent, parent);
+        w.str(tg::LIB_INDEX::key, key).u32(tg::LIB_INDEX::libRev, lib);
         uint16_t s = ++seq;
         int64_t t0 = mono_ms();
-        if (!p.send(kLibIndex, kWant, s, w.b) || !p.reply(kLibIndex, s, f, t0 + 15000)) {
+        if (!p.send(m::LIB_INDEX, kWant, s, w.b) || !p.reply(m::LIB_INDEX, s, f, t0 + 15000)) {
             fprintf(stderr, "linkpeer: request %d got no reply\n", i);
             return 1;
         }
         int64_t ms = mono_ms() - t0;
         if (f.flags & kError) {
             bad++;
-            printf("linkpeer: %d code %llu in %lld ms\n", i, (unsigned long long)num(f.body, 1), (long long)ms);
+            printf("linkpeer: %d code %llu in %lld ms\n", i, (unsigned long long)num(f.body, tg::error::code),
+                   (long long)ms);
         } else {
-            printf("linkpeer: %d row %llu of %llu in %lld ms\n", i, (unsigned long long)num(f.body, 1),
-                   (unsigned long long)num(f.body, 2), (long long)ms);
+            printf("linkpeer: %d row %llu of %llu in %lld ms\n", i,
+                   (unsigned long long)num(f.body, tg::LIB_INDEX_reply::offset),
+                   (unsigned long long)num(f.body, tg::LIB_INDEX_reply::total), (long long)ms);
         }
         fflush(stdout);
         if (gap > 0)

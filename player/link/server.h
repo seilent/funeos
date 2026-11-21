@@ -32,6 +32,7 @@ constexpr const char* kLinkNewerPlay = "a newer play";
 constexpr const char* kLinkQueueCleared = "queue cleared";
 constexpr const char* kLinkQueueJump = "a queue jump";
 constexpr uint16_t kLinkNoCardMinor = 15;
+constexpr uint16_t kLinkErrMinor = 22;
 constexpr int64_t kLinkSvcMarginMs = 2000;
 constexpr uint32_t kLinkAppHoldRoom = (uint32_t)(kLinkReadBytes + 2 * proto::updChunk);
 constexpr size_t kLinkAppResultsMax = 16;

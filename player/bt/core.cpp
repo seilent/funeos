@@ -4191,6 +4191,24 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     if (v == w.last)
         return;
     bool source = c.transport == "A2DP-source";
+    if (!source) {
+        auto owed = w.owed.end();
+        for (auto o = w.owed.begin(); o != w.owed.end(); ++o)
+            if (now - o->first < kBtEchoMs && std::abs(peak - o->second) <= kBtSettleV &&
+                (owed == w.owed.end() || std::abs(peak - o->second) < std::abs(peak - owed->second)))
+                owed = o;
+        if (owed != w.owed.end()) {
+            bool latest = owed->first == w.at;
+            w.owed.erase(owed);
+            if (!near) {
+                if (latest)
+                    w.settle = false;
+                return;
+            }
+        } else if (!near) {
+            w.owed.clear();
+        }
+    }
     int n = source ? to_n(peak) : board::kVolumeCurve ? to_num(peak) : to_n(peak, m_.volume_cap);
     bool settled = near;
     w.settle = false;
@@ -4235,6 +4253,7 @@ void BtCore::set_volume(int n, int64_t now, int cap, int num)
             continue;
         writes_[c.path].pending = pcm_level(c);
         writes_[c.path].retry = false;
+        writes_[c.path].knob = true;
     }
     write_volume(now);
 }
@@ -4246,10 +4265,20 @@ void BtCore::write_volume(int64_t now)
         if (it == writes_.end())
             continue;
         Write& w = it->second;
-        if (w.pending < 0 || w.id != 0 || now - w.at < kBtVolumeGapMs)
+        bool sink = c.transport == "A2DP-sink";
+        w.gap = sink ? kBtSinkGapMs : kBtVolumeGapMs;
+        if (w.pending < 0 || w.id != 0 || now - w.at < w.gap)
             continue;
         if (w.retry)
             w.pending = pcm_level(c);
+        bool knob = w.knob;
+        w.knob = false;
+        bool turn = sink && knob && w.knob_sent && now - w.at < kBtEchoMs;
+        w.knob_sent = knob;
+        if (!turn)
+            w.owed.clear();
+        else if (w.settle && w.written >= 0 && (w.owed.empty() || w.owed.back().first != w.at))
+            w.owed.emplace_back(w.at, w.written);
         w.last = volume_bytes(c, w.pending);
         w.sent = w.pending;
         w.retried = w.retry;
@@ -4260,6 +4289,8 @@ void BtCore::write_volume(int64_t now)
         w.picked = false;
         w.arm = w.armed = !c.volume_ready;
         w.written = w.last.empty() ? -1 : (w.last[0] & 0x80) ? 0 : (int)(w.last[0] & 0x7f);
+        if (turn)
+            w.owed.emplace_back(now, w.written);
         w.id = set(kBluealsa, c.path, "org.bluealsa.PCM1", "Volume", BtArg::var(w.last));
     }
 }
@@ -4970,7 +5001,7 @@ int64_t BtCore::next_at() const
     }
     for (auto& w : writes_)
         if (w.second.pending >= 0 && w.second.id == 0)
-            min(w.second.at + kBtVolumeGapMs);
+            min(w.second.at + w.second.gap);
     min(poll_at_);
     if (con_probe_at_ >= 0)
         min(con_probe_at_);

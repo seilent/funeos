@@ -28,6 +28,8 @@ constexpr int64_t kBtAdapterMs = 10000;
 constexpr int64_t kBtConnectWindowMs = 3000;
 constexpr int64_t kBtVolumeGapMs = 100;
 constexpr int64_t kBtVolumeSettleMs = 1000;
+constexpr int64_t kBtSinkGapMs = 300;
+constexpr int64_t kBtEchoMs = 1500;
 constexpr int kBtSettleV = 8;
 constexpr int kBtPickupV = 13;
 constexpr int64_t kBtPositionMs = 1000;
@@ -347,10 +349,12 @@ private:
     };
     struct Write {
         uint32_t id = 0;
-        int64_t at = -1000000;
+        int64_t at = -1000000, gap = kBtVolumeGapMs;
         int pending = -1, sent = -1, written = -1, held = -1;
         bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false;
+        bool knob = false, knob_sent = false;
         std::vector<uint8_t> last;
+        std::vector<std::pair<int64_t, int>> owed;
     };
 
     BtDevice* dev(const std::string& path);

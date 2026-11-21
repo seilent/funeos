@@ -1552,7 +1552,7 @@ gadget_off() {
 }
 
 gadget_v1() {
-    local u x i=0 w=0 mtp=0 up=0 how=ep1 c=$k/configs/c.1 e
+    local u x i=0 w=0 mtp=0 up=0 fresh=0 how=ep1 c=$k/configs/c.1 e
     if ! adb_want; then
         gadget_off
         return 0
@@ -1585,7 +1585,10 @@ gadget_v1() {
     [ -n "$u" ] && up=1
     [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
     [ -n "$u" ] || u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
-    [ -e "$c/ffs.adb" ] || ln -s "$k/functions/ffs.adb" "$c/ffs.adb"
+    if [ ! -e "$c/ffs.adb" ]; then
+        ln -s "$k/functions/ffs.adb" "$c/ffs.adb"
+        fresh=$up
+    fi
     ids_v1
     [ $mtp = 1 ] && mtp_down
     set --
@@ -1594,7 +1597,7 @@ gadget_v1() {
     [ -e "$c/ffs.mtp" ] && set -- "$@" "$c/ffs.mtp"
     if [ $# -gt 0 ]; then
         rm -f "$@"
-    elif [ $up = 1 ] && [ $mtp = 0 ]; then
+    elif [ $up = 1 ] && { [ $mtp = 0 ] || { [ $fresh = 1 ] && bound; }; }; then
         echo 2> /dev/null > "$k/UDC"
     fi
     [ $mtp = 1 ] && mtp_fn

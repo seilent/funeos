@@ -3010,6 +3010,7 @@ private:
     void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
+    fx ring_level() const;
     int ring_alpha(int64_t now) const;
     void render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a = -1, bool presses = true);
     void front_ring(Canvas& c, int64_t now);

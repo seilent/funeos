@@ -655,10 +655,9 @@ fx App::peek_alpha(int64_t now) const { return fx_mul(kHome.peek_alpha, peek_ent
 
 void App::knob_focus(int64_t now, bool on) { knob_at_ = on ? now : -1; }
 
-int App::ring_alpha(int64_t now) const
-{
-    return alpha256(fx_mul(np_track() || home_press_.held() ? tok::alpha_full : tok::alpha_mid, peek_enter_.at(now)));
-}
+fx App::ring_level() const { return np_track() || home_press_.held() ? tok::alpha_full : tok::alpha_mid; }
+
+int App::ring_alpha(int64_t now) const { return alpha256(fx_mul(ring_level(), peek_enter_.at(now))); }
 
 namespace {
 
@@ -28984,7 +28983,7 @@ bool App::move_home_ops(RetainedOps& out)
         q->clip = kNoClip;
         q->version = mark_ver_;
     }
-    int ra = alpha256(fx_mul(tok::alpha_mid, ha));
+    int ra = alpha256(fx_mul(ring_level(), ha));
     Rect rr = home_ring_rect(home_off());
     if (ra > 0) {
         const GpuLayer& l = gpu_ring_;
@@ -33318,7 +33317,7 @@ bool App::move_paint(const Op& o, Canvas& c)
         Rect pk = peek_sprite_.r;
         peek_sprite_.r = Rect{pk.x0 + dx, pk.y0, pk.x1 + dx, pk.y1};
         render_home(c, at, recs, true, alpha256(fx_mul(role::watermark.alpha, ha)), -1, peek, false,
-                    alpha256(fx_mul(tok::alpha_mid, ha)));
+                    alpha256(fx_mul(ring_level(), ha)));
         peek_sprite_.r = pk;
         return true;
     }

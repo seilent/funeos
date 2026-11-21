@@ -13,11 +13,11 @@
 #include "../lib/cardlog.h"
 #include "../lib/persist.h"
 #include "../lib/playlog.h"
+#include "../lib/seal.h"
 #include "../lib/util.h"
 #include "../link/proto.h"
 #include "../link/server.h"
 #include "../svc/store.h"
-#include "../svc/tidal/keys.h"
 #include "../sys/sys.h"
 #include "../ui/app.h"
 
@@ -28,6 +28,7 @@ namespace {
 constexpr uint32_t kAuthMagic = 0x31415346;
 constexpr uint32_t kStateMagic = 0x31535346;
 constexpr const char* kAuthContext = "scrob/auth.bin";
+constexpr SealKind kAuthSeal{7, "funeos scrob auth.bin 1"};
 constexpr int64_t kDayS = 86400;
 const int kOrder[kScrobSvcs] = {kScrobLastFm, kScrobListenBrainz};
 const char* const kSvcName[kScrobSvcs] = {"lastfm", "listenbrainz"};
@@ -208,6 +209,16 @@ void scrob_auth_wipe(ScrobAuthSet& a)
     a.phone.clear();
 }
 
+bool scrob_auth_seal(const SealKey& key, const std::string& plain, std::string& sealed)
+{
+    return key.seal(kAuthSeal, kAuthContext, plain, sealed);
+}
+
+bool scrob_auth_open(const SealKey& key, const std::string& sealed, std::string& plain)
+{
+    return key.open(kAuthSeal, kAuthContext, sealed, plain);
+}
+
 std::vector<uint8_t> scrob_state_bytes(const ScrobState& s)
 {
     std::vector<uint8_t> b;
@@ -350,12 +361,12 @@ void ScrobSend::start(int64_t now)
         ScrobState st;
         ScrobOwnRec rec[kScrobSvcs];
         bool has_set = false;
-        if (read_file(file(dir, "auth.key"), key, 64) && key.size() == kTidalKeyBytes &&
+        if (read_file(file(dir, "auth.key"), key, 64) && key.size() == kSealKeyBytes &&
             read_file(file(dir, "auth.bin"), sealed, 64 * 1024)) {
-            TidalVault v;
+            SealKey v;
             std::string plain;
             v.set(key.data(), key.size());
-            if (v.open(TidalFile::Scrob, kAuthContext, std::string(sealed.begin(), sealed.end()), plain))
+            if (scrob_auth_open(v, std::string(sealed.begin(), sealed.end()), plain))
                 has_set = scrob_auth_parse(plain, set);
             svc_wipe(plain);
         }
@@ -688,21 +699,21 @@ void ScrobSend::write_set(const ScrobAuthSet& set)
         own_dir(dir);
         std::vector<uint8_t> key;
         std::string kp = file(dir, "auth.key");
-        if (!read_file(kp, key, 64) || key.size() != kTidalKeyBytes) {
-            key.assign(kTidalKeyBytes, 0);
-            if (!tidal_random(key.data(), key.size()) || !write_secret(kp, key.data(), key.size())) {
+        if (!read_file(kp, key, 64) || key.size() != kSealKeyBytes) {
+            key.assign(kSealKeyBytes, 0);
+            if (!seal_random(key.data(), key.size()) || !write_secret(kp, key.data(), key.size())) {
                 wipe_bytes(key);
                 scrob_auth_wipe(j->set);
                 j->done = true;
                 return;
             }
         }
-        TidalVault v;
+        SealKey v;
         v.set(key.data(), key.size());
         wipe_bytes(key);
         std::string plain = scrob_auth_bytes(j->set), sealed;
         scrob_auth_wipe(j->set);
-        j->ok = v.seal(TidalFile::Scrob, kAuthContext, plain, sealed) &&
+        j->ok = scrob_auth_seal(v, plain, sealed) &&
                 write_secret(file(dir, "auth.bin"), sealed.data(), sealed.size());
         svc_wipe(plain);
         j->done = true;

@@ -30,8 +30,8 @@ jobs:
       - id: key
         run: |
           echo "img=$(sha256sum < build/ci/Containerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
-          echo "pins=$(grep -hoE '[0-9a-f]{64}|https?://[^ "]+' player/build.sh player/audio/build.sh player/bt/build.sh \
-            player/audio/tests/fixtures.sh | sort -u | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "pins=$(grep -hoE '[0-9a-f]{64}|https?://[^ "]+' player/build.sh player/pins.sh player/audio/build.sh \
+            player/bt/build.sh player/audio/tests/fixtures.sh | sort -u | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - id: hit
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

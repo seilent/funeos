@@ -59,7 +59,7 @@ awk -F'|' '
 sort -u "$tmp/list" > "$tmp/assets"
 [[ -s $tmp/assets ]] || die "no source assets in THIRD_PARTY.md"
 
-scripts=("$repo"/player/build.sh "$repo"/player/*/build.sh "$repo"/build/*/*.sh "$repo"/build/pkg/*/build.sh)
+scripts=("$repo"/player/build.sh "$repo"/player/pins.sh "$repo"/player/*/build.sh "$repo"/build/*/*.sh "$repo"/build/pkg/*/build.sh)
 grep -ohE '\b[0-9a-f]{64}\b' "${scripts[@]}" | sort -u > "$tmp/pins"
 pincheck() {
     local f=$1 n=${2%%.tar.*} s own

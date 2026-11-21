@@ -145,10 +145,7 @@ font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Rel
 font_sha=3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423
 ofl_url=https://raw.githubusercontent.com/microsoft/Selawik/89362e84731d1f5777fa078fd4d5ebbd339e4378/LICENSE.txt
 ofl_sha=77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c
-musl_url="https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v1.2.6"
-musl_sha=b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b
-musl_src_url=https://musl.libc.org/releases/musl-1.2.6.tar.gz
-musl_src_sha=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
+. "$here/pins.sh"
 jpeg_ver=2.1.5.1
 jpeg_url=https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/${jpeg_ver}.tar.gz
 jpeg_sha=61846251941e5791005fb7face196eec24541fce04f12570c308557529e92c75
@@ -191,9 +188,6 @@ cjk_lic_url=https://raw.githubusercontent.com/googlefonts/noto-cjk/a384263c8b32e
 cjk_lic_sha=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 hangul_lic_url=https://sources.debian.org/data/main/f/fonts-nanum/20140930-1/debian/copyright
 hangul_lic_sha=22fec9ba9c9eee012d05bfe0ea0c8f75ad5fec4a557e3506e94cacde04b4dba0
-mbt_ver=3.6.7
-mbt_url=https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${mbt_ver}/mbedtls-${mbt_ver}.tar.bz2
-mbt_sha=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
 mpl_url=https://www.mozilla.org/media/MPL/2.0/index.txt
 mpl_sha=3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04
 uni_rev=ddc6b66926bfac6036144ca9902992a0d6d50af9
@@ -278,7 +272,7 @@ unpack() {
 
 if [[ $what == source ]]; then
     mkdir -p "$cache"
-    fetch "$musl_src_url" "$cache/musl-1.2.6.tar.gz" "$musl_src_sha"
+    fetch "$musl_src_url" "$cache/musl-$musl_ver.tar.gz" "$musl_src_sha"
     fetch "$cjk_lic_url" "$cache/noto-cjk-a384263c-LICENSE" "$cjk_lic_sha"
     fetch "$hangul_lic_url" "$cache/fonts-nanum-20140930-1-copyright" "$hangul_lic_sha"
     fetch "$xdg_url" "$cache/xdg-shell-1.41.xml" "$xdg_sha"
@@ -484,7 +478,7 @@ deps() {
     done
     fetch "$uni_url" "$cache/icu-$uni_rev-LICENSE" "$uni_sha"
     shaper_src
-    fetch "$musl_url" "$cache/musl-1.2.6-COPYRIGHT" "$musl_sha"
+    fetch "$musl_url" "$cache/musl-$musl_ver-COPYRIGHT" "$musl_sha"
     fetch "$bs2b_url" "$cache/libbs2b-3.1.0.tar.gz" "$bs2b_sha"
     if [[ $fall == "$cache/fallback" ]]; then
         mkdir -p "$fall"
@@ -525,7 +519,7 @@ deps() {
     fi
     rm -rf "$out/licenses"
     mkdir -p "$out/licenses"
-    cp "$cache/musl-1.2.6-COPYRIGHT" "$out/licenses/musl.txt"
+    cp "$cache/musl-$musl_ver-COPYRIGHT" "$out/licenses/musl.txt"
     cp "$jpeg_dir/LICENSE.md" "$out/licenses/libjpeg-turbo.txt"
     cp "$jpeg_dir/README.ijg" "$out/licenses/libjpeg-turbo-ijg.txt"
     cp "$spng_dir/LICENSE" "$out/licenses/libspng.txt"
@@ -845,6 +839,9 @@ compile() {
             [[ $f == -I* ]] && ei+=("$f")
         done
         "$here/tools/generic.sh" --set engine --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}"
+        "$here/tools/generic.sh" --set app "$here" "$out" -I"$mbt_dir/include" -I"$mbt_dir/library" -I"$here/net"
+        "$here/tools/generic.sh" --set apptest --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}" \
+            -I"$mbt_dir/include" -I"$mbt_dir/library" -I"$here/net" -I"$out/sig"
         "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
         "$here/tools/npsites.sh" "$here"
         "$here/tools/palcheck.sh" "$here"
@@ -950,8 +947,8 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
-        [[ $s == svc/tidal/* || $s == tests/tidal*_test.cpp || $s == link/webauth.cpp || $s == tests/web*_test.cpp ||
-            $s == web/srv/http.cpp ]] && extra=("${mflags[@]}")
+        [[ $s == svc/tidal/* || $s == lib/seal.cpp || $s == tests/tidal*_test.cpp || $s == link/webauth.cpp ||
+            $s == tests/web*_test.cpp || $s == web/srv/http.cpp ]] && extra=("${mflags[@]}")
         [[ $s == svc/tidal/main.cpp && $dir == "$host" ]] && extra+=(-DFD_TIDAL_BASE)
         [[ $s == svc/tidal/embedded.cpp ]] && extra+=(-I"$out/tests/tidal/fake")
         [[ $s == tests/tidal_test.cpp ]] && extra+=(-I"$out/tests/tidal")
@@ -1078,8 +1075,8 @@ compile() {
             "$ob"/svc_tidal_{vault,vaultio,dlindex,offline,vaultplay,download}.cpp.o \
             "$ob/tidal0_embedded.cpp.o" "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob"/{link_frame,net_url,net_clock,net_sntp,net_dns,net_http,net_net}.cpp.o \
-            "$ob"/{core_jpeg,core_json,core_log,lib_util,lib_lrc}.cpp.o "$ob/net0_tls.cpp.o" "${mobj0[@]}" "$eqo" \
-            -lpthread -Wl,--gc-sections
+            "$ob"/{core_jpeg,core_json,core_log,lib_util,lib_lrc,lib_seal}.cpp.o "$ob/net0_tls.cpp.o" "${mobj0[@]}" \
+            "$eqo" -lpthread -Wl,--gc-sections
         [[ $dir == "$host" ]] && pool binary "$dir/funeos-svcimage" "$cxx" "$@" "$ob/tools_svcimage.cpp.o" \
             "$ob"/svc_{builtin,manifest,ipc}.cpp.o "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo"
         local xarch=()
@@ -1155,6 +1152,8 @@ build_host() {
     if [[ $board == v1 && $htarget == host ]]; then
         generic_out
         engine_out
+        app_out
+        apptest_out
     fi
     echo "build.sh: $host/funeos"
 }
@@ -1282,6 +1281,104 @@ engine_out() {
     cmp -s "$e/tube_tables.h" "$aout/gen/tube_tables.h" ||
         { echo "build.sh: engine profile: tubegen output differs from $aout/gen/tube_tables.h" >&2; exit 1; }
     echo "build.sh: $e/funeos-engine (engine profile $((SECONDS - t0)) s)"
+}
+
+app_out() {
+    local a=$out/app ob=$out/app/obj ver s o p c line deps t0=$SECONDS
+    local list=() objs=() mbt=() bad=()
+    local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers "${board_flags[@]}" "${mflags[@]}")
+    declare -A ok=([tools/app.cpp]=1)
+    mapfile -t list < "$here/appset.txt"
+    lconf=$board-app
+    out_dir=$a
+    if ((lsmode == 0)); then
+        ver=$(g++ --version | head -n 1)
+        mkdir -p "$ob"
+        stale "$a"
+    fi
+    for s in "${list[@]}" tools/app.cpp; do
+        ok[$s]=1
+        o=$ob/${s//\//_}.o
+        if [[ $s == *.cpp ]]; then
+            pool object "$o" g++ "${cflags[@]}" -c "$here/$s"
+        elif [[ $s == *.c ]]; then
+            pool object "$o" gcc -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" \
+                -c "$here/$s"
+        else
+            continue
+        fi
+        objs+=("$o")
+    done
+    drain
+    for o in "${objs[@]}"; do
+        ((lsmode == 0)) || break
+        line=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' -e q "$o.d")
+        read -r -a deps <<< "${line#*:}"
+        mapfile -t deps < <(realpath -ms -- "${deps[@]}")
+        for p in "${deps[@]}"; do
+            [[ $p == "$here"/* && -z ${ok[${p#"$here"/}]:-} ]] && bad+=("${o##*/} includes ${p#"$here"/}")
+        done
+    done
+    if ((${#bad[@]})); then
+        printf "build.sh: app set: %s\n" "${bad[@]}" >&2
+        exit 1
+    fi
+    for c in "$mbt_dir"/library/*.c; do
+        c=${c##*/}
+        mbt+=("$host/obj/mbt0_${c%.c}.o")
+    done
+    if ((lsmode == 0)); then
+        rm -f "$ob/libmbt.a"
+        ar rcsD "$ob/libmbt.a" "${mbt[@]}"
+    fi
+    pool binary "$a/funeos-app" g++ "${objs[@]}" "$ob/libmbt.a" -lpthread -lm
+    drain
+    ((lsmode == 0)) || return 0
+    echo "build.sh: $a/funeos-app (app set $((SECONDS - t0)) s)"
+}
+
+apptest_out() {
+    local a=$out/apptest ob=$out/apptest/obj h=$aout/host/obj ver s m o t0=$SECONDS
+    local list=() objs=("$ob/tools_apptest.cpp.o") third=()
+    declare -A seen=()
+    lconf=$board-apptest
+    out_dir=$a
+    if ((lsmode == 0)); then
+        ver=$(g++ --version | head -n 1)
+        mkdir -p "$ob"
+        stale "$a"
+    fi
+    pool object "$ob/tools_apptest.cpp.o" g++ "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=1 -I"$out/sig" \
+        "${dbus_inc[@]}" -c "$here/tools/apptest.cpp"
+    drain
+    mapfile -t list < <(cat "$here/apptest.txt" "$here/appset.txt" "$here/engine.txt")
+    for s in "${list[@]}"; do
+        [[ -z ${seen[$s]:-} ]] || continue
+        seen[$s]=1
+        m=${s##*/}
+        case $s in
+            net/tls.cpp | tests/fakehttps.cpp) o=$host/obj/net1_${s//\//_}.o ;;
+            sig/sig.cpp) o=$host/obj/sig1_sig_sig.cpp.o ;;
+            net/mbedtls_alt.c) o=$host/obj/mbt1_mbedtls_alt.o ;;
+            audio/src/*.cpp) o=$h/fa/${m%.cpp}.o ;;
+            audio/tests/*.cpp) o=$h/tests/${m%.cpp}.o ;;
+            audio/tools/*) continue ;;
+            *.cpp) o=$host/obj/${s//\//_}.o ;;
+            *) continue ;;
+        esac
+        objs+=("$o")
+    done
+    if ((lsmode == 0)); then
+        mapfile -t third < <({ find "$host/obj" -maxdepth 1 -name 'mbt1_*.o' ! -name mbt1_mbedtls_alt.o
+            find "$h/fdk" "$h/mad" "$h/alac" "$h/ogg" "$h/tremor" "$h/opus" "$h/opusfile" "$h/demac" \
+                -name '*.o'; } | sort)
+        rm -f "$ob/libthird.a"
+        ar rcsD "$ob/libthird.a" "${third[@]}"
+    fi
+    pool binary "$a/funeos-apptest" g++ "${objs[@]}" "$ob/libthird.a" -lpthread -lm
+    drain
+    ((lsmode == 0)) || return 0
+    echo "build.sh: $a/funeos-apptest (app test set $((SECONDS - t0)) s)"
 }
 
 elf_check() {
@@ -1454,7 +1551,7 @@ svc_out() {
     mapfile -t srcs < <(printf '%s\n' "${srcs[@]}" | awk '!seen[$0]++')
     for s in "${srcs[@]}"; do
         extra=()
-        [[ $s == svc/tidal/* || $s == net/tls.cpp ]] && extra=("${mflags[@]}")
+        [[ $s == svc/tidal/* || $s == lib/seal.cpp || $s == net/tls.cpp ]] && extra=("${mflags[@]}")
         [[ $s == svc/tidal/embedded.cpp ]] && extra+=(-I"$out/tests/tidal/none")
         pool object "$ob/${s//\//_}.o" g++ "${flags[@]}" "${extra[@]}" -c "$here/$s"
     done
@@ -1710,6 +1807,8 @@ run_tests() {
     fi
     "$here/tests/generic.sh"
     "$here/tests/engine.sh"
+    "$here/tests/app.sh"
+    "$here/tests/apptest.sh"
     "$here/tests/nocursor.sh"
     "$here/tests/npsites.sh"
     "$here/tests/palcheck.sh"

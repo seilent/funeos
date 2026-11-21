@@ -45,7 +45,7 @@ Output: \$FUNEOS_INSTALLER_OUT (default installer/out). The last line is "instal
 EOF
 }
 
-pin() { sed -n "s/^$1=//p" "$repo/player/build.sh" | head -n 1; }
+pin() { sed -n "s/^$1=//p" "$repo/player/pins.sh" | head -n 1; }
 
 mbt_ver=$(pin mbt_ver)
 mbt_url=$(pin mbt_url)
@@ -111,7 +111,7 @@ unpack() {
 
 sources() {
     [[ $mbt_ver =~ ^[0-9]+(\.[0-9]+)+$ && $mbt_sha =~ ^[0-9a-f]{64}$ && $mbt_url == https://* ]] ||
-        { echo "installer: no Mbed TLS pin in player/build.sh" >&2; return 1; }
+        { echo "installer: no Mbed TLS pin in player/pins.sh" >&2; return 1; }
     [[ $usb_ver =~ ^[0-9]+(\.[0-9]+)+$ && $usb_sha =~ ^[0-9a-f]{64}$ && $usb_url == https://* ]] ||
         { echo "installer: no libusb row in installer/deps.txt" >&2; return 1; }
     [[ $wdi_ver =~ ^[0-9]+(\.[0-9]+)+$ && $wdi_sha =~ ^[0-9a-f]{64}$ && $wdi_url == https://* ]] ||

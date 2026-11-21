@@ -18,6 +18,7 @@ class App;
 class CardLog;
 class LinkServer;
 class Persist;
+class SealKey;
 class Sys;
 struct PlayEntry;
 
@@ -93,6 +94,8 @@ ScrobFacts scrob_facts(const App& app, const LinkServer& link, const NetService*
 std::string scrob_auth_bytes(const ScrobAuthSet& a);
 bool scrob_auth_parse(const std::string& b, ScrobAuthSet& a);
 void scrob_auth_wipe(ScrobAuthSet& a);
+bool scrob_auth_seal(const SealKey& key, const std::string& plain, std::string& sealed);
+bool scrob_auth_open(const SealKey& key, const std::string& sealed, std::string& plain);
 
 struct ScrobMarks {
     uint64_t log = 0;

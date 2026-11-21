@@ -199,7 +199,7 @@ lib svc/view.cpp net
 lib svc/bundle.cpp net
 lib svc/floor.cpp net
 lib svc/install.cpp net
-lib svc/tidal/keys.cpp net
+lib lib/seal.cpp net
 lib net/scrob.cpp net
 lib app/scrobsend.cpp net
 lib link/webauth.cpp net
@@ -318,6 +318,7 @@ tests tests/tidalvault_test.cpp net
 tests tests/tidaldl_test.cpp net
 tests tests/scrob_test.cpp net
 tests tests/scrobsend_test.cpp net
+tests tests/seal_test.cpp net
 tests tests/webauth_test.cpp net
 tests tests/weblogin_test.cpp net
 tests tests/webgate_test.cpp net
@@ -379,6 +380,7 @@ net_src net/dns.cpp
 net_src net/http.cpp
 net_src net/net.cpp
 net_src core/json.cpp
+tidal_src svc/tidal/keys.cpp
 tidal_src svc/tidal/creds.cpp
 tidal_src svc/tidal/port.cpp
 tidal_src svc/tidal/store.cpp
@@ -425,10 +427,10 @@ svc.svcdemo svc/demo/manifest.cpp
 svc.canvastest svc/canvastest/manifest.cpp
 svc.canvastest svc/canvastest/write.cpp
 svc.tidal svc/tidal/main.cpp
-svc.tidal svc/tidal/keys.cpp
 svc.tidal @tidal_src
 svc.tidal @svc_net
 svc.tidal lib/lrc.cpp
+svc.tidal lib/seal.cpp
 rec_lib core/clock.cpp
 rec_lib core/curves.cpp
 rec_lib core/gesture.cpp

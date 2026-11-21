@@ -119,24 +119,24 @@ static int route_on(int val)
 static int codec_board_ot_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	int val = ucontrol->value.integer.value[0];
+	bool same_path;
 
+	if (val < 0 || val > ROUTE_SPDIF)
+		return -EINVAL;
 	mutex_lock(&out_lock);
-	if (out_shutdown) {
+	if (out_shutdown || val == codec_board_ot) {
 		mutex_unlock(&out_lock);
 		return 0;
 	}
-	if ((val == ROUTE_HP && codec_board_ot == ROUTE_HEADSET) ||
-	    (val == ROUTE_HEADSET && codec_board_ot == ROUTE_HP) || val == codec_board_ot) {
-		mutex_unlock(&out_lock);
-		return 0;
-	}
-	if (route_on(val) == -EIO) {
+	same_path = (val == ROUTE_HP && codec_board_ot == ROUTE_HEADSET) ||
+		    (val == ROUTE_HEADSET && codec_board_ot == ROUTE_HP);
+	if (!same_path && route_on(val) == -EIO) {
 		mutex_unlock(&out_lock);
 		return -EIO;
 	}
 	codec_board_ot = val;
 	mutex_unlock(&out_lock);
-	return 0;
+	return 1;
 }
 
 static int codec_board_suspend_pre(struct snd_soc_card *card)
@@ -162,13 +162,20 @@ static int codec_board_resume_post(struct snd_soc_card *card)
 
 static int dop_en_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
+	ucontrol->value.integer.value[0] = dop_en;
 	return 0;
 }
 
 static int dop_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
-	dop_en = ucontrol->value.integer.value[0];
-	return 0;
+	long v = ucontrol->value.integer.value[0];
+
+	if (v < 0 || v > 1)
+		return -EINVAL;
+	if (v == dop_en)
+		return 0;
+	dop_en = v;
+	return 1;
 }
 
 static const struct snd_kcontrol_new codec_board_controls[] = {
@@ -381,6 +388,10 @@ err_gpio:
 
 static int codec_board_remove(struct platform_device *pdev)
 {
+	mutex_lock(&out_lock);
+	if (!out_shutdown)
+		dac_off();
+	mutex_unlock(&out_lock);
 	snd_soc_unregister_card(&codec_snd_card);
 	cs43198_rail_off();
 	aic_slave_trigger(NULL, NULL);

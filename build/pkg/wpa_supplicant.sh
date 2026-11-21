@@ -16,6 +16,8 @@ fi
 pkg_fetch "$url" "$tar" "$sha"
 pkg_unpack "$tar"
 cd "$src/wpa_supplicant"
+grep -qx '#define DEFAULT_BSS_MAX_COUNT 1000' config.h ||
+    { echo "$me: no DEFAULT_BSS_MAX_COUNT 1000 in $src/wpa_supplicant/config.h (funeos-wifi bss_wpa)" >&2; exit 1; }
 cat > .config <<'CFG'
 CONFIG_DRIVER_NL80211=y
 CONFIG_LIBNL32=y

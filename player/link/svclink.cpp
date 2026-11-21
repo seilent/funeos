@@ -710,12 +710,18 @@ void LinkServer::svc_waits(int64_t now)
     }
 }
 
-bool LinkServer::svc_end(Peer& p, const std::string& id, const SvcRelay& r, uint8_t result, int64_t now)
+bool LinkServer::svc_end(Peer& p, const std::string& id, const SvcRelay& r, uint8_t result, const std::string& reason,
+                         int64_t now)
 {
+    namespace res = proto::val::SVC_LOGIN_RESULT;
+    if (result == res::failed && p.s->app_minor() < kLinkFailedMinor)
+        result = res::cancelled;
     LinkWriter w;
     w.str(proto::tag::SVC_LOGIN_END::service, id)
         .u32(proto::tag::SVC_LOGIN_END::seq, r.seq)
         .u8(proto::tag::SVC_LOGIN_END::result, result);
+    if (result == res::failed)
+        w.str(proto::tag::SVC_LOGIN_END::reason, reason);
     log_info("funeos: companion SVC_LOGIN_END %s seq %u\n", id.c_str(), r.seq);
     bool sent = p.s->push(proto::msg::SVC_LOGIN_END, w, now);
     if (r.phone && r.asked && ask_gen_ == p.gen && ask_type_ == proto::msg::SVC_PKCE && pkce_id_ == id &&
@@ -761,13 +767,14 @@ void LinkServer::svc_relay(int64_t now)
             continue;
         }
         if (it->second.open)
-            sent = svc_end(*p, it->first, it->second, res::cancelled, now) || sent;
+            sent = svc_end(*p, it->first, it->second, res::cancelled, std::string(), now) || sent;
         it = relay_.erase(it);
     }
     for (const LinkSvcLogin& l : all) {
         SvcRelay& r = relay_[l.service];
         if (r.open && (!l.open || l.seq != r.seq)) {
-            sent = svc_end(*p, l.service, r, l.seq == r.seq ? l.result : (uint8_t)res::cancelled, now) || sent;
+            sent = svc_end(*p, l.service, r, l.seq == r.seq ? l.result : (uint8_t)res::cancelled, l.reason, now) ||
+                   sent;
             r = SvcRelay();
         }
         auto held = asked_.find(l.service);

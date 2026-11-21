@@ -789,9 +789,12 @@ std::vector<LinkSvcLogin> SvcLink::logins() const
         x.phone = l.phone;
         x.redirected = m->redirected(b.id);
         x.open = l.status == SvcLoginStatus::Pending;
-        x.result = l.status == SvcLoginStatus::Done                                 ? r::done
+        x.result = l.status == SvcLoginStatus::Done                              ? r::done
                    : l.status == SvcLoginStatus::Failed && l.reason == "expired" ? r::expired
+                   : l.status == SvcLoginStatus::Failed                          ? r::failed
                                                                                  : r::cancelled;
+        if (x.result == r::failed)
+            x.reason = l.reason;
         if (x.open) {
             x.uri = l.uri;
             x.code = l.code;

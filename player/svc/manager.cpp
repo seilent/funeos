@@ -2533,6 +2533,7 @@ void SvcManager::finish(Run& r, int64_t now)
         login_wipe(s);
         s.login = SvcLogin();
         s.login.status = SvcLoginStatus::Failed;
+        s.login.reason = "exit";
         s.login.seq = q;
         need(r.id, kNeedLogin, !s.login_out.empty(), now);
         rev_++;

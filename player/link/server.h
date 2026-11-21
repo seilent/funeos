@@ -33,6 +33,7 @@ constexpr const char* kLinkQueueCleared = "queue cleared";
 constexpr const char* kLinkQueueJump = "a queue jump";
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr uint16_t kLinkErrMinor = 22;
+constexpr uint16_t kLinkFailedMinor = 22;
 constexpr int64_t kLinkSvcMarginMs = 2000;
 constexpr uint32_t kLinkAppHoldRoom = (uint32_t)(kLinkReadBytes + 2 * proto::updChunk);
 constexpr size_t kLinkAppResultsMax = 16;
@@ -646,7 +647,8 @@ private:
         int64_t expires_at = 0;
         bool held = false, ended = false;
     };
-    bool svc_end(Peer& p, const std::string& id, const SvcRelay& r, uint8_t result, int64_t now);
+    bool svc_end(Peer& p, const std::string& id, const SvcRelay& r, uint8_t result, const std::string& reason,
+                 int64_t now);
     struct LyrCache {
         bool ok = false;
         uint64_t track = 0;

@@ -9,7 +9,7 @@ namespace fd {
 constexpr int kLinkWait = -1;
 
 struct LinkSvcLogin {
-    std::string service, uri, host, code, authorize, redirect_prefix;
+    std::string service, uri, host, code, authorize, redirect_prefix, reason;
     bool open = false, phone = false, redirected = false;
     uint8_t result = 0;
     uint32_t seq = 0;

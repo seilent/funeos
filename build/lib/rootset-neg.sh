@@ -415,7 +415,7 @@ devcase "a keep matching ! rule before a rule that makes the node" "etc/mdev.con
 devroot a105
 rm "$d/etc/mdev.conf"
 devcase "mdev with no mdev.conf" "sbin/mdev with no etc/mdev.conf, mdev makes and removes every node"
-for o in FEATURE_MDEV_CONF FEATURE_MDEV_RENAME; do
+for o in MDEV FEATURE_MDEV_CONF FEATURE_MDEV_RENAME; do
     devroot a105
     bc=$t/busybox.config
     sed "/^CONFIG_$o=y\$/d" "$repo/build/pkg/busybox-x1600.config" > "$bc"

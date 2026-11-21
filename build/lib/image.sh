@@ -551,7 +551,7 @@ strict_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id web faces f mo inits bs reports
+    local bad s92 as p type mode from base want have got id web faces f mo inits bs reports
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -672,8 +672,8 @@ EOF
     for p in "${execs[@]}"; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
-    sudo -n strings -n 5 "$t/rn/usr/bin/adbd" | grep -qxF /sbin/usb_adb_enable.sh ||
-        die "usr/bin/adbd does not run /sbin/usb_adb_enable.sh"
+    as=$(sudo -n strings -n 5 "$t/rn/usr/bin/adbd") || die "strings of usr/bin/adbd failed"
+    grep -qxF /sbin/usb_adb_enable.sh <<< "$as" || die "usr/bin/adbd does not run /sbin/usb_adb_enable.sh"
     id=$(mtp_id)
     sudo -n grep -qx "mtp:x:$id:$id:mtp:/:/bin/false" "$t/rn/etc/passwd" && sudo -n grep -qx "mtp:x:$id:" "$t/rn/etc/group" ||
         die "no mtp user and group $id in the image"

@@ -1263,8 +1263,6 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Companion:
         p.companion = v != 0;
-        if (!p.companion)
-            p.companion_phone.clear();
         break;
     case Key::Streaming:
         p.streaming = v != 0;

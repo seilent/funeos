@@ -1215,7 +1215,7 @@ void BtCore::set_companion(bool on, const std::string& phone_path, int64_t now)
         drop_hold();
         close_companion("");
     }
-    std::string p = on ? phone_path : "";
+    std::string p = on ? phone_path : m_.companion_phone;
     if (on && m_.companion && !p.empty() && !m_.companion_phone.empty() && p != m_.companion_phone) {
         printf("funeos: bluetooth companion bind of a second phone ignored\n");
         return;

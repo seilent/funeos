@@ -65,8 +65,8 @@ if [[ $kind == stock ]]; then
     read -r -a coex <<< "$(conf nvram)"
     nvram=${coex[0]}
     coex=("${coex[@]:1}")
-    read -r wpa wpa_md5 <<< "$(conf wpa_stock)"
-    [[ -n $wpa && $wpa_md5 =~ ^[0-9a-f]{32}$ ]] || die "$recipe wpa_stock is not PATH MD5"
+    read -r wpa_path wpa_md5 <<< "$(conf wpa_stock)"
+    [[ -n $wpa_path && $wpa_md5 =~ ^[0-9a-f]{32}$ ]] || die "$recipe wpa_stock is not PATH MD5"
     read -r -a execs <<< "$(conf exec)"
 elif [[ $kind == stage ]]; then
     need dirs fonts fallback
@@ -728,9 +728,10 @@ EOF
             die "$nvram does not hold exactly one $f"
     done
     echo "fw-$b: $nvram holds ${coex[*]}"
-    have=$(sudo -n md5sum < "$t/rn/$wpa" | cut -c1-32)
-    [[ $have == "$wpa_md5" ]] || die "$wpa md5 $have, funeos-wifi's bss_wpa 200 is the default of the stock $wpa_md5"
-    echo "fw-$b: $wpa is the stock $wpa_md5"
+    have=$(sudo -n md5sum < "$t/rn/$wpa_path" | cut -c1-32)
+    [[ $have == "$wpa_md5" ]] ||
+        die "$wpa_path md5 $have, funeos-wifi's bss_wpa 200 is the default of the stock $wpa_md5"
+    echo "fw-$b: $wpa_path is the stock $wpa_md5"
     f=$(tag_of <(sudo -n cat "$t/rn/usr/bin/funeos"))
     [[ -n $f && $(sudo -n cat "$t/rn/etc/funeos/version") == "$f" ]] ||
         die "/etc/funeos/version is not the FUNEOS_VERSION ${f:-none} of usr/bin/funeos"

@@ -4856,7 +4856,7 @@ void App::link_card_read(bool first)
 
 void App::link_comp(const std::string& device, uint8_t comp)
 {
-    if (cardlog_ && !device.empty() && device == bt_.companion_phone)
+    if (cardlog_ && link_bind_phone(device))
         cardlog_->set_comp(comp);
 }
 

@@ -29,7 +29,7 @@ lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
-x_fwsig= xj= judged= held=
+x_fwsig= xj= judged= held= tlpid= tlw= tlr=
 
 usage() {
     cat >&2 << EOF
@@ -88,7 +88,13 @@ D() {
     [[ -z $out ]] || printf '%s\n' "$out" | tr -d '\r'
 }
 up() { [[ $(A get-state 2> /dev/null | tr -d '\r') == device ]]; }
-S() { "${bh[@]}" "$1" < /dev/null; }
+S() {
+    if [[ -n $tlpid ]]; then
+        "${bh[@]}" "$1" < /dev/null {tlw}>&- {tlr}<&-
+    else
+        "${bh[@]}" "$1" < /dev/null
+    fi
+}
 
 devices() {
     if [[ $1 == laptop ]]; then
@@ -178,8 +184,8 @@ table_put() {
     local t=$tree/player/out/$board/datatable b="nice -n 10 env BOARD=$board player/build.sh table" want have
     ((${#bh[@]})) && [[ -n $tree ]] || die "the unit has no /etc/funeos/datatable and its tar needs this tree's, built in the" \
         "build host tree: set flash_cmd and flash_tree in $(lp "$conf"); no tar taken"
+    tree_lock
     if [[ -z $tabled ]]; then
-        sync_tree
         S "cd $tree && { if command -v systemd-run > /dev/null 2>&1; then $lite $b; else $b; fi; } > /dev/null" ||
             die "BOARD=$board player/build.sh table failed in the build host tree $tree"
         tabled=1
@@ -188,6 +194,7 @@ table_put() {
     [[ $want =~ ^[0-9a-f]{32}$ ]] || die "no data table $t on the build host"
     T=$R/tmp/funeos-datatable
     S "timeout $adb_s $sadb -s $ser push $t /tmp/funeos-datatable > /dev/null" || die "the data table of $tree not pushed"
+    tree_free
     have=$(D "chmod 600 $R/tmp/funeos-datatable && md5sum < $R/tmp/funeos-datatable; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed data table md5 ${have:-none}, the tree's has $want"
 }
@@ -286,10 +293,35 @@ job() {
     return 1
 }
 
+tree_lock() {
+    local d l who= waited=0 lk
+    [[ -n $shost || $(realpath -m "$tree") != "$repo" ]] || return 0
+    need tmp
+    lk=$stmp/$(basename "$tree")/tree.lock
+    d=$(mktemp -d "${TMPDIR:-/tmp}/flashtree.XXXXXX") && mkfifo "$d/i" "$d/o" || die "no lock fifos in ${TMPDIR:-/tmp}"
+    "${bh[@]}" "mkdir -p -m 700 ${lk%/*} && exec 9>> $lk || exit 1; if ! flock -n 9; then echo \"wait \$(head -n 1 $lk)\"; flock -w $job_s 9 || exit 1; fi; echo '$owner $board pid $$' > $lk; echo locked; exec timeout $job_s cat > /dev/null" \
+        < "$d/i" > "$d/o" 2>&1 &
+    tlpid=$!
+    exec {tlw}> "$d/i" {tlr}< "$d/o"
+    rm -rf "${d:?}"
+    while IFS= read -r l <&"$tlr"; do
+        [[ $l == "wait "* ]] || break
+        who=${l#wait } waited=1
+        say "the build host tree $tree is held by ${who:-another run}: waiting"
+    done
+    [[ $l == locked ]] || ((waited == 0)) || die "the build host tree $tree still held by ${who:-another run} after $job_s s"
+    [[ $l == locked ]] || die "the build host tree $tree not locked${l:+: $l}"
+    sync_tree
+}
+
+tree_free() {
+    [[ -n $tlpid ]] || return 0
+    exec {tlw}>&- {tlr}<&-
+    wait "$tlpid" || true
+    tlpid=
+}
+
 sync_tree() {
-    if [[ -z $shost && $(realpath -m "$tree") == "$repo" ]]; then
-        return 0
-    fi
     S "[ ! -e $tree ] || [ -f $tree/player/dev/flash.sh ] || [ -z \"\$(ls -A $tree 2> /dev/null)\" ]" ||
         die "the build host tree $tree is neither empty nor a funeos tree, not synced: set flash_tree in $(lp "$conf")"
     S "mkdir -p $tree" || die "the build host tree $tree not made"
@@ -298,7 +330,7 @@ sync_tree() {
     rsync -a --delete --exclude .git --exclude-from="$ex" \
         --exclude bench/out --exclude player/out --exclude player/bt/out --exclude player/bt/out-a64 --exclude player/audio/out \
         --exclude player/mtp/out --exclude build/pkg/out --exclude build/pkg/out-a64 --exclude work \
-        "$repo/" "${shost:+$shost:}$tree/" || die "the tree $(lp "$repo") not synced to the build host tree $tree"
+        "$repo/" "${shost:+$shost:}$tree/" {tlw}>&- {tlr}<&- || die "the tree $(lp "$repo") not synced to the build host tree $tree"
     if ! S "[ -e $tree/work ] || [ -L $tree/work ]"; then
         [[ -n $stock ]] || die "the build host tree $tree has no work/: set flash_stock in $(lp "$conf") (or FUNEOS_FLASH_STOCK) to the stock unpack dir"
         S "ln -s $stock $tree/work" || die "work/ of $tree not linked to $stock"
@@ -309,9 +341,10 @@ sync_tree() {
 
 info() {
     local out
-    sync_tree
+    tree_lock
     out=$(S "cd $tree && t=\$(mktemp -d $stmp/flashinfo.XXXXXX) && { TMPDIR=\$t${xj:+ FUNEOS_INFO_FWSIG=$xj} build/$board/fw.sh info $(printf '%q' "$1") $(printf '%q' "$2"); rc=\$?; rmdir \$t; exit \$rc; }") ||
         die "fw.sh info $1 $2 failed"
+    tree_free
     [[ $(awk '$1 == "board" {print $2}' <<< "$out") == "$board" ]] || die "$1 is not a $board image"
     [[ $(awk '$1 == "version" {print $2}' <<< "$out") == "$2" ]] || die "$1 does not carry $2"
     if [[ $(awk '$1 == "tag" {print $2}' <<< "$out") != yes ]]; then
@@ -493,6 +526,7 @@ upt_now() {
 finish() {
     local rc=$?
     set +e
+    tree_free
     [[ -z $x_left ]] || say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board" >&2
     sig_back
     dock_off
@@ -672,7 +706,8 @@ tar_pull() {
 }
 
 map_image() {
-    S "[ ! -x $tree/player/dev/mapkeep.sh ] || $tree/player/dev/mapkeep.sh --promote image $1" | sed 's/^/  /' || true
+    (tree_lock && S "[ ! -x $tree/player/dev/mapkeep.sh ] || $tree/player/dev/mapkeep.sh --promote image $1" | sed 's/^/  /') ||
+        say "the map of $1 not kept"
 }
 
 usbdebug_pin() {
@@ -815,8 +850,10 @@ cmd_first() {
     [[ $x_testkey == 1 ]] && tk=1
     if [[ $x_trailer == yes ]]; then
         S "test -f $(printf '%q' "$img.sig")" || die "$img carries its statement in the file and has no $img.sig: K keeps S2 beside it"
+        tree_lock
         S "cd $tree && python3 build/sign/fwstate.py check --image $(printf '%q' "$img") --statement $(printf '%q' "$img.sig") --board $board${tk:+ --testkey}" ||
             die "$img.sig does not verify over $img as a whole file statement: K keeps a good S2 beside it"
+        tree_free
     fi
     push_twin "$img" "$twin" "$x_md5"
     job place "$board" K --first "$twin" "$x_md5" "$x_build" || die "first record not written"
@@ -824,6 +861,7 @@ cmd_first() {
 }
 
 cmd_tar() {
+    need tmp
     pre copy
     tar_pull "$1"
 }

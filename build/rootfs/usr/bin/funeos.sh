@@ -2399,7 +2399,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         seen_h=0
         seen_s=0
         rm -f "$d/crash.seen"
-        put_n $((n + 1))
+        put_n $((n + 1)) || data_stop || continue
         gadget
         if [ $fam = x1600 ] && [ $first = 1 ]; then
             rec card start

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <ctime>
 #include <tuple>
+#include <fcntl.h>
 #include <sched.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12670,9 +12671,15 @@ const char kWebHookMark[] = "FUNEOS_WEB_HOOKS 1";
 bool web_dev_file(const std::string& path, bool dir, std::string& why)
 {
     struct stat st;
-    if (lstat(path.c_str(), &st) != 0)
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | (dir ? O_DIRECTORY : 0));
+    bool got = fd >= 0 && fstat(fd, &st) == 0;
+    if (!got)
         why = strerror(errno);
-    else if (dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))
+    if (fd >= 0)
+        ::close(fd);
+    if (!got)
+        return false;
+    if (dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))
         why = dir ? "not a directory" : "not a regular file";
     else if (st.st_uid != 0)
         why = "not root owned";

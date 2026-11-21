@@ -11,6 +11,7 @@
 #include <sys/epoll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -175,15 +176,22 @@ void WebHost::start(const std::string& ip, int64_t now)
         return;
     }
     bind_from_ = bind_at_ = -1;
-    int exe = ::open(o_.exe.c_str(), O_RDONLY | O_CLOEXEC);
+    int exe = ::open(o_.exe.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     int sv[2] = {-1, -1};
-    if (exe < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
-        std::string e = strerror(errno);
-        fprintf(stderr, "funeos: web helper %s not started: %s\n", o_.exe.c_str(), e.c_str());
+    struct stat st;
+    std::string why;
+    if (exe < 0 || fstat(exe, &st) != 0)
+        why = strerror(errno);
+    else if (!S_ISREG(st.st_mode))
+        why = "not a regular file";
+    else if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
+        why = strerror(errno);
+    if (!why.empty()) {
+        fprintf(stderr, "funeos: web helper %s not started: %s\n", o_.exe.c_str(), why.c_str());
         if (exe >= 0)
             ::close(exe);
         ::close(lfd);
-        address_ = "stopped: " + e;
+        address_ = "stopped: " + why;
         sticky_ = true;
         return;
     }

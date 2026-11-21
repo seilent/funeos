@@ -3097,6 +3097,8 @@ struct ZmSrc : FrameSources {
     std::vector<uint32_t> grad;
     std::vector<uint8_t> head_cov;
     Rect head, head_ink;
+    DamageLog log;
+    uint16_t logged = UINT16_MAX;
 
     bool layer(uint16_t id, LayerRef& r) const override
     {
@@ -3104,6 +3106,10 @@ struct ZmSrc : FrameSources {
             return false;
         r = refs[id];
         return true;
+    }
+    bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override
+    {
+        return id == logged && log.span(v0, v1, r);
     }
     bool rects(uint16_t id, const Rect*& out, int& n) const override
     {
@@ -3690,6 +3696,142 @@ void zm_forms()
         f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
         t12_rows(0);
         zm_report("overlay-ops t12 rows only", zm_draw("zm overlay-ops t12 rows only", f, out, src, sc), {0, 0, 0});
+    }
+
+    {
+        PlateSet ps;
+        Layer vpage, plate;
+        for (auto& p : vpage.buf.pix)
+            p = LiveF::pack(rnd() & 0xFFFFFF);
+        std::copy(ps.mask.begin(), ps.mask.end(), plate.mask.begin());
+        LayerRef pr, cr;
+        pr.s = vpage.surface();
+        pr.key = tok::color_black;
+        pr.fmt = LayerFmt::Opaque;
+        cr.s = plate.surface();
+        cr.mask = plate.mask.data();
+        cr.fmt = LayerFmt::Cover;
+        src.refs.push_back(pr);
+        src.refs.push_back(cr);
+        const uint16_t vp = (uint16_t)(src.refs.size() - 2), pp = (uint16_t)(src.refs.size() - 1);
+        src.logged = vp;
+        src.log.clear();
+        double h2[9];
+        std::copy(ps.h, ps.h + 9, h2);
+        h2[2] += 3;
+        const int sa = alpha256(tok::scrim_overlay_alpha);
+        const Rect times{0, px(tok::npProgressY), px(fx_int(60)),
+                         std::min(h, px(tok::npProgressY + tok::npTimeBaseline) + 3)};
+        uint32_t pv = 1;
+        auto page_step = [&](Rect r) {
+            Canvas c(vpage.surface());
+            c.fill(r, rnd() & 0xFFFFFF);
+            src.log.add(pv, pv + 1, r);
+            pv++;
+        };
+        struct VolState {
+            int tilt = 0, cross = 0;
+        };
+        auto vol_ops = [&](Frame& fr, uint32_t flags, const VolState& st) {
+            fr.reset(tok::color_black, "vol", 0, 0, flags);
+            if (Op* o = fr.add(OpKind::Quad, 1)) {
+                o->layer = vp;
+                o->src = kScreen;
+                o->version = pv;
+            }
+            if (Op* o = fr.add(OpKind::Fill, 2)) {
+                o->src = kScreen;
+                o->rgb = tok::color_black;
+                o->a = sa;
+            }
+            const Hom* hm = st.tilt ? fr.homography(st.tilt > 0 ? ps.h : h2) : nullptr;
+            for (int i = 0; i < PlateSet::kPlate + PlateSet::kFlat; i++)
+                if (!ps.boxes[i].empty())
+                    if (Op* o = fr.add(OpKind::Quad, (uint16_t)(3 + i))) {
+                        o->layer = pp;
+                        o->src = ps.boxes[i];
+                        o->rgb = 0xFFFFFF;
+                        o->a = ps.alpha[i];
+                        o->version = 1;
+                        if (hm && i < PlateSet::kPlate) {
+                            o->xf = Xform::homography(hm);
+                            o->sample = Sample::Linear;
+                        } else if (i > PlateSet::kPlate && st.cross) {
+                            o->xf = Xform::at(fx_int(st.cross), 0);
+                            o->a = ps.alpha[i] * (8 - st.cross) / 8;
+                        }
+                    }
+        };
+        auto frames = std::make_unique<Frame[]>(2);
+        auto vol_form = [&](const char* form, const char* const* phases,
+                            const std::function<int(int, VolState&)>& step) {
+            for (bool full : {true, false}) {
+                FrameScratch vs;
+                std::vector<int64_t> t[2];
+                uint32_t direct = 0, built = 0, copied = 0, runs = 0;
+                for (int run = 0; run < kRuns + 4; run++) {
+                    VolState st;
+                    int phase = step(run, st);
+                    Frame& fr = frames[run & 1];
+                    vol_ops(fr, full ? kFrameFull : 0, st);
+                    Rect clip = full || run == 0 ? kScreen : frame_damage(frames[(run + 1) & 1], fr, src);
+                    uint32_t d0 = vs.scrim_rows_direct, b0 = vs.scrim_rows_built, c0 = vs.scrim_rows_copied;
+                    Canvas c(out.surface());
+                    c.set_clip(clip);
+                    int64_t a = now_ns();
+                    frame_draw(fr, c, src, vs);
+                    int64_t d = now_ns() - a;
+                    if (run < 4)
+                        continue;
+                    t[phase].push_back(d);
+                    direct += vs.scrim_rows_direct - d0;
+                    built += vs.scrim_rows_built - b0;
+                    copied += vs.scrim_rows_copied - c0;
+                    runs++;
+                }
+                for (int ph = 0; ph < 2; ph++) {
+                    if (t[ph].empty())
+                        continue;
+                    std::sort(t[ph].begin(), t[ph].end());
+                    int64_t med = t[ph][t[ph].size() / 2];
+                    snprintf(name, sizeof name, "vol %s %s%s%s", form, full ? "full" : "damage", phases ? " " : "",
+                             phases ? phases[ph] : "");
+                    printf("zm %-30s p50 %7.2f ms  min %7.2f ms  max %7.2f ms over %zu runs\n", name, med / 1e6,
+                           t[ph].front() / 1e6, t[ph].back() / 1e6, t[ph].size());
+                    zm_report(name, med, {0, 0, 0});
+                }
+                printf("zm vol %s %s: scrim rows per run direct %.1f built %.1f copied %.1f\n", form,
+                       full ? "full" : "damage", runs ? (double)direct / runs : 0.0, runs ? (double)built / runs : 0.0,
+                       runs ? (double)copied / runs : 0.0);
+                fflush(stdout);
+            }
+        };
+        vol_form("tick", nullptr, [&](int, VolState&) {
+            page_step(times);
+            return 0;
+        });
+        vol_form("cross", nullptr, [&](int run, VolState& st) {
+            st.cross = run & 1 ? 4 : 2;
+            return 0;
+        });
+        vol_form("behind", nullptr, [&](int, VolState&) {
+            page_step(kScreen);
+            return 0;
+        });
+        const char* const after[] = {"copy", "after"};
+        vol_form("after", after, [&](int run, VolState& st) {
+            st.cross = run & 1 ? 4 : 2;
+            if (run & 1)
+                return 1;
+            page_step(kScreen);
+            return 0;
+        });
+        vol_form("tilt", nullptr, [&](int run, VolState& st) {
+            st.tilt = run & 1 ? 1 : -1;
+            return 0;
+        });
+        printf("zm vol forms: the HUD's page, scrim and plate parts from the vol tokens as PlateSet builds them, full "
+               "is kFrameFull over the whole clip, damage the diff's clip; no presenter, no App work\n");
     }
 }
 

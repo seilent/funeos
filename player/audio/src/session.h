@@ -75,7 +75,7 @@ public:
     uint32_t decoding_key() const { return decoding_key_; }
 
 private:
-    void feed(bool fresh, uint64_t frame, uint32_t rate = 0);
+    void feed(bool fresh, uint64_t frame, uint32_t rate = 0, bool start = false);
     void top_up();
     void stop_all();
     void follow_stop(uint32_t slot);

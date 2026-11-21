@@ -345,7 +345,8 @@ public:
 
     void play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame = 0,
               const std::vector<uint32_t>* keys = nullptr, uint32_t rate = 0);
-    void edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys = nullptr);
+    void edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys = nullptr,
+              uint64_t frame = 0, uint32_t rate = 0, bool start = false);
     void extend(const std::vector<QueueEntry>& more, const std::vector<uint32_t>* keys = nullptr);
     void seek(uint64_t frame);
     void seek_key(uint64_t frame, uint32_t key, uint32_t rate = 0);
@@ -555,7 +556,7 @@ private:
     bool mix_wait(uint32_t seq);
     void want_volume(int v);
     void push_out(const OutputCmd& c);
-    void push_cmd(DecodeCmd c, bool req = false);
+    void push_cmd(DecodeCmd c, bool req = false, bool begin = false);
     uint32_t next_start();
     uint32_t next_req();
     void take_pre(bool wait);

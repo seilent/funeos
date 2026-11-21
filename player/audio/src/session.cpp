@@ -5,7 +5,7 @@
 
 namespace fa {
 
-void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
+void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
 {
     if (q_->empty())
         return;
@@ -52,7 +52,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
         start_pos_rate_ = rate;
     } else {
         stop_count_ = std::max(stop_count_, q_->count());
-        eng_->edit(entries, 0, &keys);
+        eng_->edit(entries, 0, &keys, frame, rate, start);
     }
 }
 
@@ -367,8 +367,7 @@ void Session::respeed()
         play_slot(q_->current_slot(), at, true, rate);
         return;
     }
-    feed(false, 0);
-    seek(at, rate);
+    feed(false, at, rate, true);
 }
 
 void Session::stop_after(uint32_t key)
@@ -382,14 +381,7 @@ void Session::stop_after(uint32_t key)
         play_slot(q_->current_slot(), position(), true, position_rate());
         return;
     }
-    if (pos_valid_) {
-        feed(false, 0);
-        return;
-    }
-    uint64_t at = position();
-    uint32_t rate = position_rate();
-    feed(false, 0);
-    seek(at, rate);
+    feed(false, position(), position_rate());
 }
 
 void Session::stop_all()

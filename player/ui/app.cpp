@@ -10244,6 +10244,7 @@ void App::vol_prep(int64_t now)
         vol_owed_ = true;
         if (moved)
             near();
+        prof::Scope ps(prof::VolStep);
         vol_.step(fonts_, glyphs_, now);
         return;
     }
@@ -10278,6 +10279,7 @@ bool App::vol_track(int64_t now)
 {
     if (!player_)
         return false;
+    prof::Scope pt(prof::VolText);
     std::string artist, title;
     track_text(artist, title);
     return vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
@@ -10293,7 +10295,10 @@ void App::vol_frame(Frame& f, int64_t now, bool track)
     if (track)
         vol_track(now);
     vol_.tilt_frame(now);
-    vol_.step(fonts_, glyphs_, now);
+    {
+        prof::Scope ps(prof::VolStep);
+        vol_.step(fonts_, glyphs_, now);
+    }
     uint16_t first = op_ids(OpFamily::Hud).first;
     hud_page(f, "vol", first);
     vol_.ops(f, now, first);
@@ -11091,7 +11096,10 @@ void App::np_changed(int64_t now)
         np_.track_changed(now);
         return;
     }
-    np_.sync(now);
+    {
+        prof::Scope ps(prof::NpSync);
+        np_.sync(now);
+    }
     if (now < wake_.t0 + ms(tok::motion_npWakeContentDelay))
         np_src_ = 0;
 }
@@ -18714,17 +18722,21 @@ void App::transport(const Event& e, int64_t now)
             toast_.show(now, kCardUnavailable, "");
         return;
     }
-    if (e.kind == Ev::Play) {
-        play_owed_ = 0;
-        player_->toggle();
-    } else if (e.kind == Ev::Prev) {
-        player_->prev();
-    } else {
-        player_->next();
+    {
+        prof::Scope ps(prof::PlaySkip);
+        if (e.kind == Ev::Play) {
+            play_owed_ = 0;
+            player_->toggle();
+        } else if (e.kind == Ev::Prev) {
+            player_->prev();
+        } else {
+            player_->next();
+        }
+        poll_player(now);
     }
-    poll_player(now);
     np_.invalidate("transport");
     if (over_ == Over::Volume) {
+        prof::Scope pt(prof::VolText);
         std::string artist, title;
         track_text(artist, title);
         vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
@@ -22316,8 +22328,10 @@ void App::poll_player(int64_t now)
     }
     playing_rows();
     bool np = phase_ == Phase::Np;
-    if ((np || saver_.shown()) && !off_)
+    if ((np || saver_.shown()) && !off_) {
+        prof::Scope pa(prof::ArtAsk);
         ask_art();
+    }
     if (np && holds()) {
         np_hold_next_ = false;
         hold_np(now);

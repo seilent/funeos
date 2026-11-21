@@ -114,6 +114,11 @@ enum Sec : uint8_t {
     GroundCopy,
     LayBand,
     NpSlice,
+    PlaySkip,
+    VolText,
+    NpSync,
+    ArtAsk,
+    VolStep,
     kSecs
 };
 
@@ -141,7 +146,7 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "frame_rows", "frame_group", "frame_scrim", "frame_paint",
                                                 "frame_plan", "frame_diff", "np_step", "np_ops", "twin_thumbs",
                                                 "np_source", "np_behind", "behind_copy", "ground_copy", "lay_band",
-                                                "np_slice"};
+                                                "np_slice", "play_skip", "vol_text", "np_sync", "art_ask", "vol_step"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {

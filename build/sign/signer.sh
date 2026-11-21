@@ -86,8 +86,11 @@ ids() {
     echo "$p: $n keys.txt: $(paste -sd , "$1/build/sign/keys.txt" 2> /dev/null)" >&2
 }
 keytables() {
-    local m d x t tt
-    for m in "$a" "$b"; do
+    local g=${1:-$gitdir} r=${2:-$tagrev} n=${3:-$tag} m d x t tt who="the mirrors'" ms=("${@:4}")
+    ((${#ms[@]})) || ms=("$a" "$b")
+    ktree=${ms[0]}
+    ((${#ms[@]} == 2)) || who="the funeOS tree's"
+    for m in "${ms[@]}"; do
         for d in fw-keys svc-keys; do
             [[ ! -L $m/build/sign/$d ]] || die "$m/build/sign/$d is a symlink, want a directory"
             [[ -d $m/build/sign/$d ]] || continue
@@ -96,27 +99,29 @@ keytables() {
         done
         [[ -f $m/build/sign/keys.txt && ! -L $m/build/sign/keys.txt ]] || die "no $m/build/sign/keys.txt, want a regular file"
     done
-    cmp -s "$a/build/sign/keys.txt" "$b/build/sign/keys.txt" || { ids "$a"; ids "$b"; die "the mirrors' keys.txt differ"; }
-    kt=$(tables "$a")
-    [[ $kt == "$(tables "$b")" ]] || { ids "$a"; ids "$b"; die "the mirrors' key tables differ"; }
+    if ((${#ms[@]} == 2)); then
+        cmp -s "${ms[0]}/build/sign/keys.txt" "${ms[1]}/build/sign/keys.txt" || { ids "${ms[0]}"; ids "${ms[1]}"; die "the mirrors' keys.txt differ"; }
+    fi
+    kt=$(tables "${ms[0]}")
+    [[ ${#ms[@]} == 1 || $kt == "$(tables "${ms[1]}")" ]] || { ids "${ms[0]}"; ids "${ms[1]}"; die "the mirrors' key tables differ"; }
     [[ -z $rot || $rot == "$kt" ]] ||
-        { ids "$a"; die "FUNEOS_SIGN_ROTATION $rot is not the key table hash of the mirrors"; }
+        { ids "${ms[0]}"; die "FUNEOS_SIGN_ROTATION $rot is not the key table hash of $who"; }
     t=$(mktemp -d)
-    if ! git -C "$gitdir" archive "$tagrev" build/sign 2> /dev/null | tar -x -C "$t" || [[ ! -f $t/build/sign/keys.txt ]]; then
+    if ! git -C "$g" archive "$r" build/sign 2> /dev/null | tar -x -C "$t" || [[ ! -f $t/build/sign/keys.txt ]]; then
         rm -rf "${t:?}"
-        die "the tag $tag has no build/sign/keys.txt in $gitdir"
+        die "the tag $n has no build/sign/keys.txt in $g"
     fi
     tt=$(tables "$t") || { rm -rf "${t:?}"; die "cannot hash the tag's build/sign"; }
-    [[ $tt == "$kt" ]] || { ids "$a"; ids "$t" "tag $tag"; rm -rf "${t:?}"; die "the mirrors' key tables or keys.txt are not the tag's"; }
+    [[ $tt == "$kt" ]] || { ids "${ms[0]}"; ids "$t" "tag $n"; rm -rf "${t:?}"; die "$who key tables or keys.txt are not the tag's"; }
     rm -rf "${t:?}"
 }
 key_row() {
     local r name purpose role
-    r=$(awk -v k="$kid" '$2 == k' "$a/build/sign/keys.txt")
-    [[ -n $r && $r != *$'\n'* ]] || die "the key $kid has no row in $a/build/sign/keys.txt"
+    r=$(awk -v k="$kid" '$2 == k' "$ktree/build/sign/keys.txt")
+    [[ -n $r && $r != *$'\n'* ]] || die "the key $kid has no row in $ktree/build/sign/keys.txt"
     read -r name _ purpose role <<< "$r"
     [[ $purpose == "$1" && $role == sign ]] ||
-        die "the key $kid is $name, $purpose $role in $a/build/sign/keys.txt, not $1 sign"
+        die "the key $kid is $name, $purpose $role in $ktree/build/sign/keys.txt, not $1 sign"
 }
 ledger_open() {
     local mine bad

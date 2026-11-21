@@ -123,7 +123,10 @@ int body(int argc, char** argv)
         fprintf(stderr, "funeos-svcpkg: cannot write %s\n", argv[5]);
         return 1;
     }
-    printf("app %s %u\n", st.app.c_str(), st.version);
+    std::string boards;
+    for (uint8_t b : st.boards)
+        boards += (boards.empty() ? "" : ",") + std::to_string(b);
+    printf("app %s %u boards %s\n", st.app.c_str(), st.version, boards.c_str());
     return 0;
 }
 

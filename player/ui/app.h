@@ -2653,6 +2653,7 @@ private:
     void np_glyph_tick();
     LayerRef np_arrive_ref();
     void np_ahead();
+    void np_home_ahead();
     void turn_chrome();
     void turn_slice(int64_t at, bool all);
     void turn_home(int64_t at, Rect band);
@@ -4164,7 +4165,8 @@ private:
         bool np_artist = false;
         bool turn = false, home_whole = false, subs_drawn = false;
         int home_slice = 0, turn_hinge = 0, turn_d = 1, turn_eye = 0, turn_in_d = 1, turn_in_eye = 0, turn_cx = 0;
-        std::vector<Rect> sub_bands;
+        std::vector<Rect> sub_bands, sub_ink;
+        uint32_t sub_gen = 0;
     };
     static_assert(kMoveNpEnd - kMoveNpUnder == 4 + MoveCtx::kBands,
                   "the T8 page parts are the header, the album artist and title lines, the head and the bands");

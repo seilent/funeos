@@ -32757,12 +32757,16 @@ LayerRef App::np_arrive_ref()
 void App::np_ahead()
 {
     const MoveCtx& m = mv_;
-    if (!m.np || !m.np_whole || move_.kind() == MoveKind::T8)
+    if (!m.np || !m.np_whole)
         return;
 #ifdef FD_BOARD_A105
     if (gpu_frames())
         return;
 #endif
+    if (move_.kind() == MoveKind::T8) {
+        np_home_ahead();
+        return;
+    }
     uint16_t arrive = pane_id(true);
     for (int j = 0; j < move_fr_.n; j++) {
         const Op& o = move_fr_.ops[j];
@@ -32784,6 +32788,43 @@ void App::np_ahead()
             (y0 < np_marked_.y1 && y1 > np_marked_.y0))
             continue;
         ink_cols_of(sc, r, y0, y1);
+        if (sc.ink_frame == sc.frames)
+            return;
+    }
+}
+
+void App::np_home_ahead()
+{
+    MoveCtx& m = mv_;
+    if (!m.to_home || m.np_form == NpForm::Front)
+        return;
+    LayerBuf& lb = move_buf(m.leave);
+    if (m.subs_drawn && (m.sub_ink.size() != m.sub_bands.size() || m.sub_gen != buf_gen(lb))) {
+        Surface ls = lb.surface();
+        const uint8_t* lm = mask_of(lb);
+        m.sub_ink.clear();
+        for (const Rect& band : m.sub_bands) {
+            Rect b = band.intersect(ls.rect()), k{b.x1, b.y1, b.x0, b.y0};
+            for (int y = b.y0; lm && y < b.y1; y++)
+                for (int x = b.x0; x < b.x1; x++)
+                    if (lm[ls.index(x, y)])
+                        k = {std::min(k.x0, x), std::min(k.y0, y), std::max(k.x1, x + 1), std::max(k.y1, y + 1)};
+            m.sub_ink.push_back(!lm ? band : k.empty() ? Rect{} : k);
+        }
+        m.sub_gen = buf_gen(lb);
+    }
+    FrameScratch& sc = backend_.scratch();
+    LayerRef r = np_arrive_ref();
+    std::vector<Rect> bands = m.np_bands;
+    if (!m.np_peek_r.empty())
+        bands.push_back(m.np_peek_r);
+    if (!sc.ink_cols || !sc.ink_cols->matches(r, r.gen))
+        ink_cols_land(sc, r, 0, bands.data(), (int)bands.size(), 0, kPortraitH);
+    auto area = [](const Rect& b) { return (int64_t)(b.x1 - b.x0) * (b.y1 - b.y0); };
+    std::stable_sort(bands.begin(), bands.end(), [&](const Rect& a, const Rect& b) { return area(a) > area(b); });
+    prof::Scope pt(prof::MoveTable);
+    for (const Rect& b : bands) {
+        ink_cols_of(sc, r, b.y0, b.y1);
         if (sc.ink_frame == sc.frames)
             return;
     }
@@ -33296,13 +33337,15 @@ bool App::np_ops(Frame& f, int64_t at)
         for (size_t i = 0; i < m.np_bands.size() && i < m.np_legs.size(); i++)
             quad(pane_id(true), (uint16_t)(kMoveNpUnder + i), m.np_bands[i],
                  m.np_artist && m.np_legs[i] == Part::NpURows ? Xform{} : in, v.at(m.np_legs[i], Prop::A, at), true);
-        bool subs = m.to_home && m.subs_drawn;
+        bool subs = m.to_home && m.subs_drawn,
+             ink = m.sub_ink.size() == m.sub_bands.size() && m.sub_gen == buf_gen(move_buf(m.leave));
 #ifdef FD_BOARD_A105
         subs = subs && np_band_owed_.empty();
+        ink = ink && !gpu_frames();
 #endif
         for (size_t i = 0; subs && i < m.sub_bands.size() && i < (size_t)MoveCtx::kBands; i++)
-            quad(pane_id(false), (uint16_t)(kMoveLeaveBand + i), m.sub_bands[i], in, v.at(Part::Sub, Prop::A, at),
-                 true);
+            quad(pane_id(false), (uint16_t)(kMoveLeaveBand + i), ink ? m.sub_ink[i] : m.sub_bands[i], in,
+                 v.at(Part::Sub, Prop::A, at), true);
         return true;
     }
     bool front = m.np_form == NpForm::Front;

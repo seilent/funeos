@@ -4206,7 +4206,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += 800;
         }
         bool photo = how == "npphoto" || how == "artsheet" || how == "keysheet";
-        if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics" || heart || photo) {
+        bool nout = how == "npnooutput" || how == "npnooutputpaused";
+        if (how == "np" || how == "npbuffering" || nout || how == "queue" || how == "lyrics" || heart || photo) {
             key(at, Ev::KnobSelect);
             acts.push_back({at + 300, [&player, &broken, how, kind, name = shot_fx.name](int) {
                                 TrackView v = player.info(player.track());
@@ -4225,6 +4226,12 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += 1600;
             if (how == "npbuffering")
                 acts.push_back({at, [&player](int) { player.shot_buffering(true); }});
+            if (nout)
+                acts.push_back({at, [&player, how](int) {
+                                    if (how == "npnooutputpaused")
+                                        player.pause();
+                                    player.shot_no_output(true);
+                                }});
             if (how == "queue") {
                 std_tap(at, np_lay().text_x + fx_int(46), np_lay().title_y + fx_int(2));
                 at += 1000;
@@ -5090,6 +5097,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"fourthkey", K::FourthKey},
                 {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
                 {"dsdoutput", K::DsdOutput},     {"crossfeed", K::Crossfeed},   {"tube", K::Tube},
+                {"samplerate", K::SampleRate},
                 {"width", K::Width},
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},
                 {"quickplay", K::Quickplay},
@@ -5133,6 +5141,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 fprintf(stderr, "shot: unknown settings focus %s\n", which.c_str());
                 return 2;
             }
+            if (std::find(f.begin(), f.end(), "nooutput") != f.end())
+                acts.push_back({at - 300, [&player](int) { player.shot_no_output(true); }});
             acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
             at += 600;
         } else if (how == "sleep") {
@@ -8994,6 +9004,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 if (out == "bt" || out == "sheet2")
                     acts.push_back({at - 500, [&app](int t) { app.bt_model(shot_bt({"headphones"}, t), t); }});
             }
+            if (out == "nooutput")
+                acts.push_back({at - 300, [&player](int) { player.shot_no_output(true); }});
             acts.push_back({at, [&app](int t) { app.usb_dac_page().switch_pivot(UsbDacPage::Settings, t); }});
             at += 1000;
             if (state == "feedback")

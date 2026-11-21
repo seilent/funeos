@@ -12234,8 +12234,9 @@ void App::usb_dac_rows()
     bool gain = board::kHasFullScale && player_ && player_->has_full_scale();
     const BtDevice* d = bt_connected(bt_);
     bool headset = d && bt_.role == BtRole::Headphones;
-    int key = (((gain ? 1 + (int)prefs().output_gain : 0) * 2 + (prefs().usb_feedback ? 1 : 0)) * 2 +
-               (int)prefs().usb_output) * 2 + (headset ? 1 : 0);
+    bool nout = player_ && player_->no_output();
+    int key = ((((gain ? 1 + (int)prefs().output_gain : 0) * 2 + (prefs().usb_feedback ? 1 : 0)) * 2 +
+                (int)prefs().usb_output) * 2 + (headset ? 1 : 0)) * 2 + (nout ? 1 : 0);
     if (key == usb_dac_rows_key_)
         return;
     usb_dac_rows_key_ = key;
@@ -12246,9 +12247,11 @@ void App::usb_dac_rows()
     if (board::kUacFeedback)
         r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off",
                      row_desc(K::UsbFeedback, bt_.role).words});
-    if (kUsbBtOutput)
-        r.push_back({UsbDacPage::Act::Output, "output", usb_output_word(prefs(), headset),
-                     row_desc(K::UsbOutput, bt_.role).words});
+    if (kUsbBtOutput) {
+        bool jack = prefs().usb_output != UsbOutput::Bluetooth || !headset;
+        const char* v = nout && jack ? "no audio output" : usb_output_word(prefs(), headset);
+        r.push_back({UsbDacPage::Act::Output, "output", v, row_desc(K::UsbOutput, bt_.role).words});
+    }
     usb_dac_page_.set_rows(r);
 }
 
@@ -12924,6 +12927,7 @@ SettingsInfo App::settings_info() const
     const BtDevice* d = bt_connected(bt_);
     i.headset = d && bt_.role == BtRole::Headphones;
     i.full_scale = player_ && player_->has_full_scale();
+    i.no_output = player_ && player_->no_output();
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
     i.led = led_ok_;
     i.charge = charge_ok_;

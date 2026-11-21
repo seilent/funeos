@@ -128,7 +128,7 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     if (slot != was)
         follow_stop(slot);
     ended_ = false;
-    if (paused && live_held()) {
+    if ((paused && live_held()) || eng_->down()) {
         status_ = Status::Paused;
         cur_key_ = q_->key(q_->row_at(slot));
         expecting_ = false;
@@ -252,6 +252,8 @@ void Session::park(uint32_t key)
 
 void Session::resume()
 {
+    if (eng_->down())
+        return;
     if (post_.on) {
         if (post_.paused) {
             post_.paused = false;

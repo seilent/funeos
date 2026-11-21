@@ -34,6 +34,7 @@ struct SettingsInfo {
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
+    bool no_output = false;
     int sleep_left = 0;
     bool sleep_end = false, end_track = false;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
@@ -56,7 +57,7 @@ struct SettingsInfo {
                bt_role == o.bt_role && headset == o.headset &&
                nos == o.nos &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
-               end_track == o.end_track && sleep == o.sleep &&
+               no_output == o.no_output && end_track == o.end_track && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy &&
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&

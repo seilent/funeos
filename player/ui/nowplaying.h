@@ -500,6 +500,7 @@ public:
     const Image* backdrop_old() const { return bd_prev_.get(); }
     const Image* shot_mix() const { return mix_.get(); }
     std::string shot_ticks_left(int64_t now) const { return ticks_at(now).left; }
+    std::string shot_ticks_rem(int64_t now) const { return ticks_at(now).rem; }
     int shot_ticks_fill(int64_t now) const { return ticks_at(now).fill; }
     PlayState shot_status_play() const { return status_play(); }
 #ifndef FD_ALSA
@@ -883,6 +884,8 @@ private:
         return !variant_ && !seeking_ && !key_seeking() && player_ && player_->buffering() &&
                player_->playing();
     }
+    bool no_output_shown() const { return !seeking_ && !key_seeking() && player_ && player_->no_output(); }
+    bool nout_at(int64_t now) const { return slide_held(now) ? held_nout_ : no_output_shown(); }
     Rect bar_rect() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_status_bar(Canvas& c, int64_t now);
@@ -970,7 +973,7 @@ private:
     NpParts parts_;
     Shown shown_, held_;
     int64_t held_pos_ = 0;
-    bool held_buf_ = false, held_mark_ = false;
+    bool held_buf_ = false, held_nout_ = false, held_mark_ = false, nout_drawn_ = false;
     bool nav_ = false;
     uint32_t next_rev_ = 0, next_remote_ = 0;
     int next_repeat_ = -1;

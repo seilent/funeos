@@ -3105,7 +3105,7 @@ void Player::drain()
         } else if (ev.type == fa::EngineEvent::OpenFailed) {
             int row = ev.gen ? q_.row_of_key(ev.track) : -1;
             fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
-                    row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+                    ev.track == fa::kLiveTrack ? "live" : row < 0 ? "?" : q_.path((uint32_t)row).c_str());
         }
         if (!asking_ && !held_fails_.empty())
             for (const fa::EngineEvent& h : std::exchange(held_fails_, {})) {
@@ -3157,7 +3157,8 @@ bool Player::tick(int64_t now)
         if (session_.stop_hit())
             cancel_append();
         take_indexes();
-        if (uint32_t w = eng_->loss_word(); w != lost_done_) {
+        uint32_t w = eng_->loss_word(), first = eng_->first_word();
+        if (w != lost_done_) {
             lost_done_ = w;
             session_.lost(w);
             bool pressed = w == press_word_;
@@ -3171,6 +3172,9 @@ bool Player::tick(int64_t now)
                     eng_->resume();
             }
         }
+        take_words(w, first);
+        if (eng_->down() && playing())
+            pause();
     }
     if (want_ && build_->ready)
         finish();
@@ -3811,6 +3815,26 @@ void Player::take_indexes()
     const std::string& qd = cards_ ? card_ : dir_;
     if (!idx_job_ && !idx_new_.empty() && persist_ && !qd.empty())
         write_indexes(qd);
+}
+
+void Player::take_words(uint32_t loss, uint32_t first)
+{
+    const uint32_t raw[2] = {loss, first}, q[2] = {loss >> 8, first & 0xffffff};
+    bool fresh[2] = {};
+    for (int i : {0, 1}) {
+        fresh[i] = raw[i] != word_raw_[i] && fa::seq_after(q[i], word_seq_);
+        word_raw_[i] = raw[i];
+    }
+    int a = fresh[0] && fresh[1] && fa::seq_after(q[0], q[1]) ? 1 : 0;
+    for (int i : {a, 1 - a}) {
+        if (!fresh[i])
+            continue;
+        word_seq_ = q[i];
+        if (i)
+            no_output_ = false;
+        else if ((loss & 0xff) == fa::LostOpen || (loss & 0xff) == fa::LostStuck)
+            no_output_ = true;
+    }
 }
 
 bool Player::in_root(const std::string& p) const

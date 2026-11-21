@@ -350,7 +350,10 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     if (board::kDop)
         row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);
     row(Key::SampleRate, "sample rate",
-        info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) + (info_.pcm_format == "DOP" ? " DOP" : "") : "auto",
+        info_.no_output ? "no audio output"
+        : info_.pcm_rate
+            ? "auto " + std::to_string(info_.pcm_rate) + (info_.pcm_format == "DOP" ? " DOP" : "")
+            : "auto",
         true);
     pv = Pivot::Effects;
     row(Key::EarEq, "correction eq", info_.ear_eq.empty() ? "off" : info_.ear_eq, true);

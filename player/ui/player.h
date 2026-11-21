@@ -288,6 +288,8 @@ public:
         rate_key_ = current_key();
     }
     void shot_buffering(bool on) { buffering_ = on; }
+    void shot_no_output(bool on) { no_output_ = on; }
+    void shot_words(uint32_t loss, uint32_t first) { take_words(loss, first); }
     void shot_held(bool on) { held_shot_ = on; }
     void shot_edge(PlayEdge::Kind k, bool fresh) { edge(k, current_key(), position_ms(), 0, fresh); }
     void shot_fail(uint32_t slot) { count_fail(q_.row_at(slot)); }
@@ -381,6 +383,7 @@ public:
     bool restore_only() const { return restore_only_; }
     std::vector<std::string> remote_paths() const;
     bool buffering() const { return buffering_; }
+    bool no_output() const { return no_output_ || (eng_ && eng_->down()); }
     bool dsd_source() const;
     uint32_t live_delay(uint32_t token) const { return token && token == live_tok_ ? live_frames_ : UINT32_MAX; }
     void clear_live_delay() { live_tok_ = 0; }
@@ -554,6 +557,7 @@ private:
     std::shared_ptr<const fa::Mp3Index> seek_index(uint32_t row);
     void keep_index(std::shared_ptr<const fa::Mp3Index> x);
     void take_indexes();
+    void take_words(uint32_t loss, uint32_t first);
     void write_indexes(const std::string& qd);
 
     fa::Engine* eng_ = nullptr;
@@ -578,7 +582,7 @@ private:
     uint32_t link_off_ = 0;
     mutable int64_t link_high_ = -1;
     mutable std::unordered_set<uint64_t> missing_;
-    bool buffering_ = false;
+    bool buffering_ = false, no_output_ = false;
     PlayThrough through_ = PlayThrough::Off;
     uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;
@@ -684,7 +688,8 @@ private:
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, idle_at_ = 0;
-    uint32_t lost_done_ = 0, press_word_ = 0;
+    uint32_t lost_done_ = 0, press_word_ = 0, word_seq_ = 0;
+    uint32_t word_raw_[2] = {};
     std::function<int64_t()> shot_now_;
     std::vector<int64_t> shot_durs_;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;

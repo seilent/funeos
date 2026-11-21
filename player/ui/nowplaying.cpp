@@ -310,6 +310,7 @@ bool NowPlaying::slide_commit(int dir, int64_t cap)
     held_mark_ = mark_shown();
     held_pos_ = player_->position_ms();
     held_buf_ = buffering_shown();
+    held_nout_ = no_output_shown();
     mark(kSiteSlideCommit);
     return true;
 }
@@ -1363,15 +1364,16 @@ NowPlaying::Ticks NowPlaying::ticks_at(int64_t now) const
                                      : 0;
     int64_t dur = key_seeking() && !seeking_ ? key_seek_->dur : shown_.dur;
     bool held = held_times(now, pos, dur);
-    if (variant_ && dur <= 0)
+    bool nout = held ? held_nout_ : no_output_shown();
+    if (variant_ && dur <= 0 && !nout)
         return k;
     Rect bar = bar_rect();
     int w = bar.x1 - bar.x0;
     k.on = true;
     k.fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    bool buffering = held ? held_buf_ : buffering_shown();
-    k.left = buffering ? "BUFFERING" : format_time(pos);
-    if (dur > 0 && !buffering)
+    bool buffering = !nout && (held ? held_buf_ : buffering_shown());
+    k.left = nout ? "NO AUDIO OUTPUT" : buffering ? "BUFFERING" : format_time(pos);
+    if (dur > 0 && !buffering && !nout)
         k.rem = "-" + format_time(dur - std::min(pos, dur));
     k.wide = dur >= kHourMs;
     return k;
@@ -1402,6 +1404,7 @@ void NowPlaying::draw_times(Canvas& c, int64_t now, int oy)
 {
     prof::Scope pn(prof::NpTimes);
     paint_ticks(c, ticks_at(now), oy);
+    nout_drawn_ = nout_at(now);
     next_tick_ = now + kTickMs;
 }
 
@@ -1882,7 +1885,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         plain_thumb_ = t;
         return r;
     }
-    if (lyrics_shown() || (!seek_dirty_ && (!ticking() || now < next_tick_)))
+    if (lyrics_shown() || (!seek_dirty_ && nout_at(now) == nout_drawn_ && (!ticking() || now < next_tick_)))
         return {};
     seek_dirty_ = false;
     TextStyle ts = time_role().style();
@@ -2154,7 +2157,7 @@ int64_t NowPlaying::motion_end(int64_t now) const
 bool NowPlaying::moving(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
-    return dirty_ || seek_dirty_ ||
+    return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) ||
            (lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
            backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now) || slide_busy();
@@ -3060,8 +3063,9 @@ void NowPlaying::step(int64_t now)
     }
     if (!by_ops())
         return;
-    if (full || seek_dirty_ || (ticking() && now >= next_tick_)) {
+    if (full || seek_dirty_ || nout_at(now) != nout_drawn_ || (ticking() && now >= next_tick_)) {
         Ticks k = ticks_at(now);
+        nout_drawn_ = nout_at(now);
         next_tick_ = now + kTickMs;
         seek_dirty_ = false;
         if (!(k == ticks_)) {

@@ -180,7 +180,7 @@ Each script builds static aarch64 binaries with the a64 player toolchain from so
 | hiby-custom-kernel module `sa_sound_switch` with changes (set `remote`); module `keyboard_adc` from the R3 Pro II `keyboard_adc`, with changes, one source with the R1 `keyboard_adc_multifunc` (set `keys`); module `leds_sgm31324_add` from the R3 Pro II `leds_sgm31324_add`, with changes (set `led`); module `cw2015` with changes (set `gauge`); module `cst8xx_touch` from the R1 `cst8xx_touch`, with changes, one source with the R1 build (set `touch`) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` |
 | funeOS kernel modules (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver (SDK `drivers/power/cw2015_battery.c`, `include/linux/power/cw2015_battery.h`), which module `cw2015` comes from through hiby-custom-kernel (set `gauge`) | 4.4.94 | GPL-2.0-only | the Ingenic SDK above | `funeos-kernel-<tree hash>.tar.gz` |
-| `hbc3000.fw` (HBC3000 FPGA configuration, `kernel/hbc3000/`) | this repo | GPL-3.0-or-later | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| `hbc3000.fw` (HBC3000 FPGA configuration, `kernel/hbc3000/`, built by `kernel/hbc3000/build.sh` with yowasp-yosys 0.71.0.0.post1285, yowasp-nextpnr-himbaechel-gowin 0.11.1.89.post871.dev0 and apycula 0.35) | this repo | GPL-3.0-or-later | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 
 `kernel/build.sh source DIR` writes both tarballs (`gzip -n`, fixed tar order and times) and prints their sha256;
 each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GPL-2.0 text.

@@ -234,7 +234,8 @@ rm -rf "${o:?}/kstub"
 mkdir -p "$o/kstub/linux"
 for h in $(sed -n 's|^#include <linux/\(.*\)>$|\1|p' "$k/modules/sa_sound_switch/sa_sound_switch.c" \
     "$k/modules/keyboard_adc/keyboard_adc.c" "$k/modules/leds_sgm31324_add/leds_sgm31324_add.c" \
-    "$k/modules/cw2015/cw2015.c" "$k/modules/cst8xx_touch/cst8xx_touch.c"); do
+    "$k/modules/cw2015/cw2015.c" "$k/modules/cst8xx_touch/cst8xx_touch.c" \
+    "$k/modules/sa_sound_hbc3000/sa_sound_hbc3000.c"); do
     mkdir -p "$(dirname "$o/kstub/linux/$h")"
     : > "$o/kstub/linux/$h"
 done
@@ -242,6 +243,10 @@ gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/
     -o "$o/switch_test"
 "$o/switch_test" > "$o/switch_test.txt" || { grep FAIL "$o/switch_test.txt"; echo "kernel: switch_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/switch_test.txt")"
+gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -std=gnu99 -I"$o/kstub" \
+    "$k/modules/sa_sound_hbc3000/load_test.c" -o "$o/load_test"
+"$o/load_test" > "$o/load_test.txt" || { grep FAIL "$o/load_test.txt"; echo "kernel: load_test failed" >&2; exit 1; }
+echo "kernel: $(tail -n 1 "$o/load_test.txt")"
 gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/modules/keyboard_adc/keys_test.c" \
     -o "$o/keys_test"
 "$o/keys_test" > "$o/keys_test.txt" || { grep FAIL "$o/keys_test.txt"; echo "kernel: keys_test failed" >&2; exit 1; }

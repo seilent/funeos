@@ -36,14 +36,19 @@
 //
 // Loaded after utils.ko, which provides the pin names such as "PA30".
 
+#include <linux/cpufreq.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/gpio.h>
+#include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
+#include <linux/sched.h>
+#include <linux/sched/rt.h>
 #include <linux/slab.h>
 #include "hbc3000_rates.h"
 
@@ -80,6 +85,15 @@ extern const struct kernel_param_ops param_gpio_ops;
 #define MISC_CLK_OFF		BIT(5)
 
 #define PROGRAM_TRIES		3
+
+#define HBC3000_OFF_MS		1000
+#define HBC3000_BURST_NS	(8 * NSEC_PER_MSEC)
+
+#define HBC3000_GPIO_BASE	0x10010000
+#define HBC3000_GPIO_PORT	0x100
+#define PXPIN			0x00
+#define PXPAT0S			0x44
+#define PXPAT0C			0x48
 
 // The DACs the clock tables are made for (hbc3000_set_codec_type()).
 enum {
@@ -135,6 +149,10 @@ struct hbc3000 {
 	int power;			// the FPGA's supply
 	int held[12];			// the pins requested
 	int nheld;
+	void __iomem *port;
+	u32 tck_bit, tdi_bit;
+	ktime_t off_at;
+	bool off_known;
 
 	const u8 *fw;			// the configuration, a multiple of 256 bytes
 	size_t fw_size;
@@ -263,13 +281,34 @@ static void hbc3000_set_id_code(u32 id)
 		hbc3000_id_code = id;
 }
 
+static inline void hbc3000_edge(struct hbc3000 *h, u32 bit, int on)
+{
+	writel(bit, h->port + (on ? PXPAT0S : PXPAT0C));
+	readl(h->port + PXPIN);
+}
+
+static void hbc3000_page_end(struct hbc3000 *h, bool rt, ktime_t *burst, ktime_t *page)
+{
+	ktime_t now = ktime_get();
+	s64 last = ktime_to_ns(ktime_sub(now, *page));
+
+	*page = now;
+	if (!rt || ktime_to_ns(ktime_sub(now, *burst)) + last <= HBC3000_BURST_NS)
+		return;
+	hbc3000_edge(h, h->tck_bit, 0);
+	usleep_range(8000, 8500);
+	*burst = *page = ktime_get();
+}
+
 // Loads the configuration into the FPGA's SRAM, unless its user code shows it
 // is there already. 0 when the FPGA is configured.
 static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 {
+	ktime_t burst, page;
 	u32 id, code;
 	int last, bit;
 	size_t i;
+	bool rt;
 	u8 b;
 
 	jtag_reset();
@@ -303,18 +342,23 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 	// MSB first; TDI is only written when the bit changes, and once at the
 	// start of every 256-byte page.
 	gpio_set_value(TMS, 0);
+	rt = rt_task(current);
+	burst = page = ktime_get();
 	last = -1;
 	for (i = 0; i < h->fw_size; i++) {
-		if (!(i % 256))
+		if (!(i % 256)) {
+			if (i)
+				hbc3000_page_end(h, rt, &burst, &page);
 			last = -1;
+		}
 		b = h->fw[i];
 		for (bit = 0; bit < 8; bit++) {
-			gpio_set_value(TCK, 0);
+			hbc3000_edge(h, h->tck_bit, 0);
 			if ((b & 0x80) != last) {
 				last = b & 0x80;
-				gpio_set_value(TDI, last ? 1 : 0);
+				hbc3000_edge(h, h->tdi_bit, last);
 			}
-			gpio_set_value(TCK, 1);
+			hbc3000_edge(h, h->tck_bit, 1);
 			b <<= 1;
 		}
 	}
@@ -370,9 +414,14 @@ static void hbc3000_spi_write(u16 word)
 	hbc3000_spi_write_lock_or_unlock(word, true);
 }
 
-static void hbc3000_write_misc(void)
+static void hbc3000_misc_update(u16 clear, u16 set)
 {
-	hbc3000_spi_write(REG_MISC | hbc3000_misc_cfg);
+	struct hbc3000 *h = g_hbc3000;
+
+	mutex_lock(&h->spi_mutex);
+	hbc3000_misc_cfg = (hbc3000_misc_cfg & ~clear) | set;
+	hbc3000_spi_write_lock_or_unlock(REG_MISC | hbc3000_misc_cfg, false);
+	mutex_unlock(&h->spi_mutex);
 }
 
 static void hbc3000_restore_gpo(void)
@@ -405,8 +454,26 @@ static void hbc3000_set_jtag_io_func(int func)
 
 static void hbc3000_power_enable(struct hbc3000 *h, bool on)
 {
-	if (h->power >= 0)
-		gpio_set_value(h->power, on);
+	if (h->power < 0)
+		return;
+	gpio_set_value(h->power, on);
+	if (!on) {
+		h->off_at = ktime_get_boottime();
+		h->off_known = true;
+	}
+}
+
+static void hbc3000_wait_off(struct hbc3000 *h)
+{
+	s64 off;
+
+	if (!h->off_known)
+		return;
+	off = ktime_ms_delta(ktime_get_boottime(), h->off_at);
+	if (off >= HBC3000_OFF_MS)
+		return;
+	printk(KERN_INFO "hbc3000: off %lld ms, waiting %lld ms\n", off, HBC3000_OFF_MS - off);
+	msleep(HBC3000_OFF_MS - off);
 }
 
 // Requests a pin, as an output unless out is negative. A pin that cannot be
@@ -596,16 +663,11 @@ int hbc3000_set_samplerate(int rate, int mode)
 	hbc3000_stop();
 	// Both crystals on while switching; the sound card powers the unused one
 	// down once playback runs.
-	if (hbc3000_xtal_delay_power_down) {
-		hbc3000_misc_cfg &= ~(MISC_XTAL1_PD | MISC_XTAL2_PD);
-		hbc3000_write_misc();
-	}
+	if (hbc3000_xtal_delay_power_down)
+		hbc3000_misc_update(MISC_XTAL1_PD | MISC_XTAL2_PD, 0);
 	hbc3000_spi_write(word);
-	if (!hbc3000_xtal_delay_power_down) {
-		hbc3000_misc_cfg &= ~(MISC_XTAL1_PD | MISC_XTAL2_PD);
-		hbc3000_misc_cfg |= t->xtal ? MISC_XTAL1_PD : MISC_XTAL2_PD;
-		hbc3000_write_misc();
-	}
+	if (!hbc3000_xtal_delay_power_down)
+		hbc3000_misc_update(MISC_XTAL1_PD | MISC_XTAL2_PD, t->xtal ? MISC_XTAL1_PD : MISC_XTAL2_PD);
 	printk(KERN_INFO "hbc3000: rate %d set, clock word %#06x\n", t->rate, word);
 	return t->xtal;
 }
@@ -687,9 +749,10 @@ int hbc3000_set_gpo(int gpo, int value)
 }
 EXPORT_SYMBOL_GPL(hbc3000_set_gpo);
 
-// Powers the FPGA (or, already on, takes it out of power-down), loads the
-// configuration, up to three times with a power cycle between them, then
-// restores the GPOs and the clocks.
+// Already on, takes the FPGA out of power-down and loads nothing; otherwise
+// powers it after at least HBC3000_OFF_MS off and loads the configuration, up
+// to three times with a power cycle between them. Then restores the GPOs and
+// the clocks.
 int hbc3000_enable(void)
 {
 	struct hbc3000 *h = g_hbc3000;
@@ -699,42 +762,39 @@ int hbc3000_enable(void)
 		return -ENODEV;
 
 	if (hbc3000_enabled) {
-		hbc3000_misc_cfg &= ~(MISC_XTAL2_PD | MISC_XTAL1_PD | MISC_MODULE_PD | MISC_CLK_OFF);
-		hbc3000_misc_cfg |= MISC_LOADED;
-		hbc3000_write_misc();
+		hbc3000_misc_update(MISC_XTAL2_PD | MISC_XTAL1_PD | MISC_MODULE_PD | MISC_CLK_OFF, MISC_LOADED);
 		printk(KERN_INFO "hbc3000: on\n");
 	} else {
+		hbc3000_wait_off(h);
 		hbc3000_power_enable(h, true);
-		mdelay(50);
-	}
+		msleep(50);
 
-	mutex_lock(&h->spi_mutex);
-	for (i = 0; i < PROGRAM_TRIES; i++) {
-		printk(KERN_INFO "hbc3000: load try %d\n", i);
-		hbc3000_set_jtag_io_func(0);
-		ret = hbc3000_jtag_program_ram(h);
-		hbc3000_set_jtag_io_func(1);
-		if (!ret)
-			break;
-		hbc3000_power_enable(h, false);
-		msleep(1000);
-		hbc3000_power_enable(h, true);
-		mdelay(50);
-	}
-	mutex_unlock(&h->spi_mutex);
+		mutex_lock(&h->spi_mutex);
+		for (i = 0; i < PROGRAM_TRIES; i++) {
+			printk(KERN_INFO "hbc3000: load try %d, cpu0 %u kHz\n", i, cpufreq_quick_get(0));
+			hbc3000_set_jtag_io_func(0);
+			ret = hbc3000_jtag_program_ram(h);
+			hbc3000_set_jtag_io_func(1);
+			if (!ret)
+				break;
+			hbc3000_power_enable(h, false);
+			msleep(1000);
+			hbc3000_power_enable(h, true);
+			mdelay(50);
+		}
+		mutex_unlock(&h->spi_mutex);
 
-	if (i == PROGRAM_TRIES) {
-		hbc3000_power_enable(h, false);
-		printk(KERN_INFO "hbc3000: load failed\n");
-		return 0;
+		if (i == PROGRAM_TRIES) {
+			hbc3000_power_enable(h, false);
+			printk(KERN_INFO "hbc3000: load failed\n");
+			return 0;
+		}
 	}
 
 	hbc3000_restore_gpo();
-	hbc3000_misc_cfg &= ~(MISC_XTAL2_PD | MISC_XTAL1_PD | MISC_MODULE_PD);
-	hbc3000_misc_cfg |= MISC_LOADED;
-	hbc3000_write_misc();
+	hbc3000_misc_update(MISC_XTAL2_PD | MISC_XTAL1_PD | MISC_MODULE_PD, MISC_LOADED);
 	hbc3000_start();
-	udelay(1000);
+	usleep_range(1000, 1200);
 	hbc3000_stop();
 	hbc3000_enabled = true;
 	printk(KERN_INFO "hbc3000: on\n");
@@ -798,6 +858,31 @@ static int hbc3000_load_firmware(struct device *dev, struct hbc3000 *h)
 	return 0;
 }
 
+static bool hbc3000_held(struct hbc3000 *h, int gpio)
+{
+	int i;
+
+	for (i = 0; i < h->nheld; i++)
+		if (h->held[i] == gpio)
+			return true;
+	return false;
+}
+
+static int hbc3000_map_port(struct device *dev, struct hbc3000 *h)
+{
+	if (h->tck < 0 || h->tdi < 0 || h->tck / 32 != h->tdi / 32 || !hbc3000_held(h, h->tck) ||
+	    !hbc3000_held(h, h->tdi)) {
+		dev_err(dev, "tck %d and tdi %d are not held pins of one port\n", h->tck, h->tdi);
+		return -EINVAL;
+	}
+	h->port = devm_ioremap(dev, HBC3000_GPIO_BASE + h->tck / 32 * HBC3000_GPIO_PORT, HBC3000_GPIO_PORT);
+	if (!h->port)
+		return -ENOMEM;
+	h->tck_bit = BIT(h->tck % 32);
+	h->tdi_bit = BIT(h->tdi % 32);
+	return 0;
+}
+
 static int hbc3000_probe(struct platform_device *pdev)
 {
 	struct hbc3000 *h;
@@ -831,6 +916,12 @@ static int hbc3000_probe(struct platform_device *pdev)
 
 	mutex_init(&h->spi_mutex);
 	hbc3000_gpio_init(h);
+	ret = hbc3000_map_port(&pdev->dev, h);
+	if (ret) {
+		while (h->nheld)
+			gpio_free(h->held[--h->nheld]);
+		return ret;
+	}
 	TDO = h->tdo;
 	TDI = h->tdi;
 	TCK = h->tck;
@@ -853,6 +944,7 @@ static int hbc3000_remove(struct platform_device *pdev)
 	hbc3000_power_enable(h, false);
 	hbc3000_enabled = false;
 	g_hbc3000 = NULL;
+	msleep(HBC3000_OFF_MS);
 	while (h->nheld)
 		gpio_free(h->held[--h->nheld]);
 	return 0;

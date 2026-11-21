@@ -81,9 +81,9 @@ static void dac_off(void)
 
 static void dac_on(void)
 {
-	udelay(2000);
+	usleep_range(2000, 2500);
 	gpio_set_value(GPIO_DAC_PWR_EN, 1);
-	mdelay(10);
+	msleep(10);
 	out_set(1);
 	cs43198_rail_on();
 }

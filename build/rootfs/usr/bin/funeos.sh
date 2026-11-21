@@ -845,19 +845,19 @@ recovery_gate() {
     done < "$r/proc/mounts"
     if [ -n "$v" ]; then
         bounded "$r/bin/mount" -o remount,ro "$v" ||
-            { gate_msg "card $v not remounted read only" "card busy"; return 1; }
+            { gate_msg "card $v not remounted read only" "The card is busy."; return 1; }
     else
         x=
         read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"
-        [ -z "$x" ] || { gate_msg "card exported" "card in use by USB"; return 1; }
-        [ $hung = 0 ] || { gate_msg "card device hung" "card does not answer"; return 1; }
+        [ -z "$x" ] || { gate_msg "card exported" "The card is in use by USB."; return 1; }
+        [ $hung = 0 ] || { gate_msg "card device hung" "The card does not answer."; return 1; }
         dev=$r/dev/mmcblk0p1
         [ -e "$dev" ] || dev=$r/dev/mmcblk0
-        [ -e "$dev" ] || { gate_msg "no card" "no card"; return 1; }
+        [ -e "$dev" ] || { gate_msg "no card" "There is no card."; return 1; }
         v=$t/funeos.recmnt
         mkdir -p "$v"
         bounded "$r/bin/mount" -o ro "$dev" "$v" ||
-            { gate_msg "card $dev not mounted read only" "card does not mount"; return 1; }
+            { gate_msg "card $dev not mounted read only" "The card does not mount."; return 1; }
         own=1
     fi
     for n in $rnames; do
@@ -868,9 +868,9 @@ recovery_gate() {
         [ $rc = 0 ] && continue
         [ -n "$own" ] && umount "$v" 2> /dev/null
         case $rc in
-            4) gate_msg "$n for another board" "$n for another board" ;;
-            6) gate_msg "$n older, seq under $seq" "$n is older" ;;
-            *) gate_msg "$n not signed, funeos-fwsig $rc" "$n not signed" ;;
+            4) gate_msg "$n for another board" "$n on the card is for another board." ;;
+            6) gate_msg "$n older, seq under $seq" "$n on the card is older." ;;
+            *) gate_msg "$n not signed, funeos-fwsig $rc" "$n on the card is not signed." ;;
         esac
         return 1
     done
@@ -2379,7 +2379,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 say "n $n, recovery"
                 recovery
             else
-                gate_msg "runs not written" "run count not written"
+                gate_msg "runs not written" "The run count is not written."
                 quit "crash net"
             fi
         fi

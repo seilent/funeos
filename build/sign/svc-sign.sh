@@ -82,6 +82,10 @@ if [[ -n $line ]]; then
     echo "svc-sign: $out $id $version from $held, its line in $ledger and its backup host copy"
     exit 0
 fi
+over=
+[[ ! -f $ledger ]] || over=$(awk -v i="$id" -v v="$version" -v b="$boards" 'BEGIN {n = split(b, w, ","); for (k = 1; k <= n; k++) s[w[k]] = 1}
+    $1 == i && $2 == v {m = split($6, x, ","); for (k = 1; k <= m; k++) if (x[k] in s) {print $6; exit}}' "$ledger")
+[[ -z $over ]] || die "$id $version on boards $boards shares a board with its signing for boards $over in $ledger"
 [[ ! -f $ledger ]] || ledger_newest 3 5
 [[ ! -e $held ]] || die "$held is left from a signing that $ledger does not hold; read it, then remove it"
 python3 "$repo/build/sign/fwstate.py" raw --key "$key" --body "$w/body" --out "$w/sig"

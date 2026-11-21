@@ -154,11 +154,11 @@ ledger_newest() {
     lkt=$(awk -v c="$2" '{print $c}' <<< "$newest")
     [[ $lkid =~ ^[0-9a-f]{16}$ && $lkt =~ ^[0-9a-f]{64}$ ]] || die "the newest line of $ledger is not a signing: $newest"
     [[ $lkid == "$kid" || -n $rot ]] || {
-        ids "$a"
+        ids "$ktree"
         die "the signing key changed since $(awk '{print $1, $2}' <<< "$newest") ($lkid to $kid); a planned rotation sets FUNEOS_SIGN_ROTATION to the reviewed table hash"
     }
     [[ $lkt == "$kt" || -n $rot ]] || {
-        ids "$a"
+        ids "$ktree"
         die "key tables changed since $(awk '{print $1, $2}' <<< "$newest"); a planned rotation sets FUNEOS_SIGN_ROTATION to the reviewed table hash"
     }
 }

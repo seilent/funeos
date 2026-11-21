@@ -563,6 +563,7 @@ void WebAuth::poll()
         dirty_tokens_ = dirty_tokens_ || (s.files & kFileTokens);
         dirty_login_ = dirty_login_ || (s.files & kFileLogin);
     }
+    bool undone = false;
     while (!admits_.empty() && admits_.front().op->ready()) {
         Admit a = std::move(admits_.front());
         admits_.pop_front();
@@ -578,7 +579,10 @@ void WebAuth::poll()
         dirty_tokens_ = true;
         if (back)
             put(a.evicted);
+        undone = true;
     }
+    if (undone)
+        save();
     if (!kept_op_ || !kept_op_->ready())
         return;
     bool ok = kept_op_->ok;

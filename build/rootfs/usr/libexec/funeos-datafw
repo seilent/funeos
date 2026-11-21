@@ -726,9 +726,9 @@ cmd_restore() {
             { ini pick "user device" "$n/settings.ini"; ini pick "secret keep unknown loud" "$d/settings.ini"; } > "$w/settings.ini"
     ) && chmod 600 "$w/settings.ini" && mv "$w/settings.ini" "$n/settings.ini" || { say "settings not merged"; return 1; }
     if [ -f "$n/state.json" ]; then
-        x=$(grep -o '"volume":[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
-        [ -n "$x" ] || x='"volume":0'
-        sed "s/\"volume\":[0-9]*/$x/" "$n/state.json" > "$w/state.json" &&
+        x=$(grep -o '"volume" *: *[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
+        x=${x##*[!0-9]}
+        sed "s/\"volume\" *: *[0-9]*/\"volume\":${x:-0}/" "$n/state.json" > "$w/state.json" &&
             mv "$w/state.json" "$n/state.json" || { say "state.json volume not kept"; return 1; }
     fi
     sync

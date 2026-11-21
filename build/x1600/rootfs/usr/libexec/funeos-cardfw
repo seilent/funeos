@@ -632,7 +632,7 @@ cmd_restore() {
         pick_clean
         return 0
     fi
-    while [ -n "$(players)" ] && grep -q '"status":"playing"' "$d/state.json" 2> /dev/null; do
+    while [ -n "$(players)" ] && grep -q '"status" *: *"playing"' "$d/state.json" 2> /dev/null; do
         sleep 2
     done
     lock || { once "card writer lock busy"; return 1; }
@@ -1455,7 +1455,7 @@ usb_word() { sed -n 's/^usbDebug=//p' "$1" 2> /dev/null | tail -n 1 | tr -d '\r 
 
 vol0() {
     [ -f "$d/state.json" ] || return 0
-    sed 's/"volume":[0-9]*/"volume":0/' "$d/state.json" > "$d/state.json.tmp" && mv -f "$d/state.json.tmp" "$d/state.json"
+    sed 's/"volume" *: *[0-9]*/"volume":0/' "$d/state.json" > "$d/state.json.tmp" && mv -f "$d/state.json.tmp" "$d/state.json"
 }
 
 cmd_usbdebug() {
@@ -1628,11 +1628,11 @@ cmd_unit() {
     x=
     read -r x 2> /dev/null < "$r/etc/funeos/seq"
     echo "seq ${x:-none}"
-    x=$(grep -o '"volume":[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
-    echo "volume ${x#*:}"
-    x=$(grep -o '"status":"[a-z]*"' "$d/state.json" 2> /dev/null | head -n 1)
-    x=${x#*:\"}
-    echo "status ${x%\"}"
+    x=$(grep -o '"volume" *: *[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
+    echo "volume ${x##*[!0-9]}"
+    x=$(grep -o '"status" *: *"[a-z]*"' "$d/state.json" 2> /dev/null | head -n 1)
+    x=${x%\"}
+    echo "status ${x##*\"}"
     x=$(usb_word "$d/settings.ini")
     case $x in on | off) ;; *) x=none ;; esac
     echo "usbdebug $x"

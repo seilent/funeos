@@ -611,8 +611,11 @@ bool Usb::storage(bool from_dialog)
     if (sd_.state() == SdState::Exported)
         return true;
     if (adb_off_running() || off_retry_) {
-        if (!storage_waits_)
+        if (!storage_waits_) {
             log_info("funeos: usb storage waits for adb off\n");
+            storage_failed_ = false;
+            tries_ = 0;
+        }
         storage_waits_ = true;
         return true;
     }

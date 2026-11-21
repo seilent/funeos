@@ -22,6 +22,10 @@ struct LedPwm {
     bool breathe = false;
 };
 
+struct LedLight {
+    int base, lamp;
+};
+
 struct LedPick {
     const char* key;
     const char* word;

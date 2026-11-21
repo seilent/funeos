@@ -191,13 +191,16 @@ void App::link_cancel(int64_t now)
 {
     now = step_time(now);
     idle_from_ = std::max(idle_from_, now);
-    bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.playlists || row_field() || over_ == Over::Adjust;
+    bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.led || sheet_.playlists || row_field() ||
+               over_ == Over::Adjust;
     adjust_close(true, now);
     close_value_sheet(true, true, now);
     if (sheet_.choice || sheet_.playlists)
         close_row_sheet(true, now);
     else if (sheet_.type)
         type_close(false, false, now);
+    else if (sheet_.led)
+        led_form_close(false, false, now);
     else if (row_field())
         row_drop(now);
     row_return_ = {};
@@ -268,9 +271,12 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         } else if (ok) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             int8_t pick = 0;
+            LedLevel level = LedLevel::High;
             for (int i = 0; i < kLedSlots; i++)
                 if (k == led_slot_key((LedSlot)i))
                     ok = led_pick_of((LedSlot)i, v, pick);
+                else if (k == led_slot_level_key((LedSlot)i))
+                    ok = led_level_of(v, level);
         }
         if (ok && k == "saverSeconds")
             seconds = trim(std::string_view(line).substr(eq + 1));
@@ -339,8 +345,10 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
         extra = {"saverMode", "saverSeconds"};
     link_gen(now);
     if (rich && link_led_rows())
-        for (int i = 0; i < kLedSlots; i++)
+        for (int i = 0; i < kLedSlots; i++) {
             extra.push_back(led_slot_key((LedSlot)i));
+            extra.push_back(led_slot_level_key((LedSlot)i));
+        }
     uint8_t r = merge_prefs(text, extra, kept, refused, now, true, false, web);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
@@ -736,6 +744,17 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
                 w.str(r::word, row_upper(led_pick_word(s, p)));
             w.u8(r::flag, flag::boardOnly);
             out.rows.back().rows.push_back(std::move(w));
+            LinkWriter b;
+            b.str(r::key, led_slot_level_key(s))
+                .str(r::label, row_upper(std::string(led_slot_title(s)) + " brightness"))
+                .str(r::pivot, "led")
+                .u8(r::kind, kind::choice);
+            for (LedLevel l : {LedLevel::Low, LedLevel::Mid, LedLevel::High})
+                b.str(r::value, led_word(l));
+            for (LedLevel l : {LedLevel::Low, LedLevel::Mid, LedLevel::High})
+                b.str(r::word, row_upper(led_word(l)));
+            b.u8(r::flag, flag::boardOnly);
+            out.rows.back().rows.push_back(std::move(b));
         }
     }
     for (const std::string& l : live)
@@ -766,8 +785,10 @@ std::string App::link_settings(int64_t now, bool web, bool rich) const
         if (x.d.ini && (!web || x.d.web))
             keys.push_back(x.d.id);
     if (rich && link_led_rows())
-        for (int i = 0; i < kLedSlots; i++)
+        for (int i = 0; i < kLedSlots; i++) {
             keys.push_back(led_slot_key((LedSlot)i));
+            keys.push_back(led_slot_level_key((LedSlot)i));
+        }
     Prefs shown = prefs();
     if (usb_dac_on())
         shown.usb_mode = UsbMode::Audio;

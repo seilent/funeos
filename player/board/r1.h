@@ -143,7 +143,8 @@ constexpr LedKind kLedKind = LedKind::Pwm2;
 constexpr const char* kLedRed = "red";
 constexpr const char* kLedBlue = "blue";
 constexpr bool kLedLampLevels = true;
-constexpr std::array<LedPwm, 34> kLedPwm{{
+constexpr int kLedPatterns = 0;
+constexpr std::array<LedPwm, 67> kLedPwm{{
     {0, 0, false}, {0, 100, false}, {0, 100, false}, {100, 100, false},
     {100, 100, false}, {100, 0, false}, {0, 0, true}, {0, 0, false},
     {0, 100, false}, {0, 100, false}, {100, 100, false}, {0, 40, false},
@@ -152,8 +153,18 @@ constexpr std::array<LedPwm, 34> kLedPwm{{
     {40, 40, false}, {0, 10, false}, {0, 10, false}, {10, 10, false},
     {10, 10, false}, {10, 0, false}, {0, 0, true}, {0, 0, false},
     {0, 10, false}, {0, 10, false}, {10, 10, false}, {100, 100, false},
-    {40, 40, false}, {10, 10, false},
+    {40, 40, false}, {10, 10, false}, {0, 16, false}, {0, 16, false},
+    {16, 16, false}, {16, 16, false}, {16, 0, false}, {0, 0, true},
+    {0, 0, false}, {0, 16, false}, {0, 16, false}, {16, 16, false},
+    {0, 4, false}, {0, 4, false}, {4, 4, false}, {4, 4, false},
+    {4, 0, false}, {0, 0, true}, {0, 0, false}, {0, 4, false},
+    {0, 4, false}, {4, 4, false}, {0, 1, false}, {0, 1, false},
+    {1, 1, false}, {1, 1, false}, {1, 0, false}, {0, 0, true},
+    {0, 0, false}, {0, 1, false}, {0, 1, false}, {1, 1, false},
+    {16, 16, false}, {4, 4, false}, {1, 1, false},
 }};
+constexpr std::array<std::array<uint8_t, 3>, 3> kLedLights{{{{0, 1, 2}}, {{1, 3, 4}}, {{2, 4, 5}}}};
+constexpr std::array<LedLight, 6> kLedBlocks{{{0, 31}, {10, 32}, {20, 33}, {33, 64}, {43, 65}, {53, 66}}};
 constexpr std::array<LedPick, 5> kLedPicks{{
     {"blue", "blue", 1}, {"red", "red", 5}, {"magenta", "magenta", 3}, {"redPulse", "red pulse", 6}, {"off", "off", 0},
 }};

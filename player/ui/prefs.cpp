@@ -38,14 +38,26 @@ const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search"
 const char* kSaverModes[] = {"off", "on", "charge"};
 const char* kLedSlotKeys[] = {"ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
                              "ledAacAptx", "ledLdac", "ledPhone", "ledUsbAudio", "ledCharging"};
+const char* kLedLevelKeys[] = {"ledIdleLevel", "ledUpTo48kLevel", "ledUpTo192kLevel", "ledHigherLevel",
+                               "ledDsdLevel", "ledSbcLevel", "ledAacAptxLevel", "ledLdacLevel",
+                               "ledPhoneLevel", "ledUsbAudioLevel", "ledChargingLevel"};
 const char* kLedSlotTitles[] = {"idle", "up to 48k", "up to 192k", "higher", "dsd", "sbc",
                                 "aac and aptx", "ldac", "phone stream", "usb audio", "charging"};
-static_assert(std::size(kLedSlotKeys) == (size_t)kLedSlots && std::size(kLedSlotTitles) == (size_t)kLedSlots);
+static_assert(std::size(kLedSlotKeys) == (size_t)kLedSlots && std::size(kLedSlotTitles) == (size_t)kLedSlots &&
+              std::size(kLedLevelKeys) == (size_t)kLedSlots);
 
 int led_slot_of(const std::string& k)
 {
     for (int i = 0; i < kLedSlots; i++)
         if (k == kLedSlotKeys[i])
+            return i;
+    return -1;
+}
+
+int led_level_slot_of(const std::string& k)
+{
+    for (int i = 0; i < kLedSlots; i++)
+        if (k == kLedLevelKeys[i])
             return i;
     return -1;
 }
@@ -105,6 +117,8 @@ const char* led_word(LedLevel l)
 
 const char* led_slot_key(LedSlot s) { return kLedSlotKeys[(int)s]; }
 
+const char* led_slot_level_key(LedSlot s) { return kLedLevelKeys[(int)s]; }
+
 const char* led_slot_title(LedSlot s) { return kLedSlotTitles[(int)s]; }
 
 bool led_pick_of(LedSlot s, const std::string& word, int8_t& out)
@@ -116,6 +130,16 @@ bool led_pick_of(LedSlot s, const std::string& word, int8_t& out)
     for (size_t i = 0; i < board::kLedPicks.size(); i++)
         if (word == board::kLedPicks[i].key) {
             out = (int)i == board::kLedDefaults[(size_t)s] ? -1 : (int8_t)i;
+            return true;
+        }
+    return false;
+}
+
+bool led_level_of(const std::string& word, LedLevel& out)
+{
+    for (LedLevel l : {LedLevel::Low, LedLevel::Mid, LedLevel::High})
+        if (word == led_word(l)) {
+            out = l;
             return true;
         }
     return false;
@@ -382,6 +406,8 @@ std::string prefs_text(const Prefs& p)
         kv("led", led_word(p.led));
         for (int i = 0; i < kLedSlots; i++)
             kv(kLedSlotKeys[i], led_pick_key((LedSlot)i, p.led_map[(size_t)i]));
+        for (int i = 0; i < kLedSlots; i++)
+            kv(kLedLevelKeys[i], led_word(p.led_levels[(size_t)i]));
     }
     if (board::kDop)
         kv("dsdOutput", p.dsd_output == DsdOutput::Pcm ? "pcm" : "dop");
@@ -623,6 +649,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (int i = led_slot_of(k); i >= 0) {
             if (*board::kLed)
                 led_pick_of((LedSlot)i, v, p.led_map[(size_t)i]);
+        } else if (int j = led_level_slot_of(k); j >= 0) {
+            if (*board::kLed)
+                led_level_of(v, p.led_levels[(size_t)j]);
         } else if (k == "outputGain") {
             for (OutputGain g : {OutputGain::Low, OutputGain::Mid, OutputGain::High})
                 if (board::kHasFullScale && v == gain_word(g))

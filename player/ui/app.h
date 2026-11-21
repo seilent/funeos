@@ -798,6 +798,9 @@ public:
     const FrameSources& over_sources() const { return over_src_; }
     bool move_frame_ok() const { return move_ok_; }
     void test_np_gate(int ms) { np_gate_ = ms; }
+    void test_pop_page(int64_t now) { pop_page(now); }
+    void test_card_close(int64_t now) { close_card_overlays(now); }
+    void test_mode_leave(int64_t now) { mode_leave(now); }
     Event test_move_map(Event e)
     {
         move_touch(e);
@@ -1836,7 +1839,7 @@ private:
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
-             album = false, np_keys = false, firmware = false, web = false;
+             album = false, np_keys = false, firmware = false, web = false, led = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2138,6 +2141,8 @@ private:
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
     void led_rows();
     void open_led_sheet(SettingsPage::Key k, int64_t now);
+    void open_led_form(SettingsPage::Key k, int64_t now);
+    void led_form_close(bool keep, bool motion, int64_t now);
     void led_act(LedPage::Act a, int64_t now);
     void web_rows();
     std::string web_address() const;

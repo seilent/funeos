@@ -228,10 +228,17 @@ std::string fmt(const board::LedPwm& v)
     return "{" + fmt(v.red) + "," + fmt(v.blue) + "," + fmt(v.breathe) + "}";
 }
 
+std::string fmt(const board::LedLight& v)
+{
+    return "{" + fmt(v.base) + "," + fmt(v.lamp) + "}";
+}
+
 std::string fmt(const board::LedPick& v)
 {
     return "{" + fmt(v.key) + "," + fmt(v.word) + "," + fmt(v.id) + "}";
 }
+
+template <class T, size_t N> std::string fmt(const std::array<T, N>& v);
 
 template <class T> std::string list(const T* v, size_t n)
 {
@@ -325,7 +332,8 @@ int values()
     FD_TRAIT(kLpaPeriodMs) FD_TRAIT(kLpaWakeMarginMs) FD_TRAIT(kLpaNoStepMs) FD_TRAIT(kDop) FD_TRAIT(kDopMaxRate)
     FD_TRAIT(kStartPace) FD_TRAIT(kStartPostpone) FD_TRAIT(kStartCostPct) FD_TRAIT(kFilters) FD_TRAIT(kBacklight)
     FD_TRAIT(kBacklightMax) FD_TRAIT(kBacklightTop) FD_TRAIT(kLed) FD_TRAIT(kLedKind) FD_TRAIT(kLedRed)
-    FD_TRAIT(kLedBlue) FD_TRAIT(kLedLampLevels) FD_TRAIT(kLedPwm) FD_TRAIT(kLedPicks) FD_TRAIT(kLedDefaults)
+    FD_TRAIT(kLedBlue) FD_TRAIT(kLedLampLevels) FD_TRAIT(kLedPatterns) FD_TRAIT(kLedPwm) FD_TRAIT(kLedPicks)
+    FD_TRAIT(kLedDefaults) FD_TRAIT(kLedLights) FD_TRAIT(kLedBlocks)
     FD_TRAIT(kBatterySupply) FD_TRAIT(kAcOnline) FD_TRAIT(kUsbOnline) FD_TRAIT(kAxpReg) FD_TRAIT(kAxpVoltage)
     FD_TRAIT(kChargeCurrent) FD_TRAIT(kChargeNormal) FD_TRAIT(kCardPresent) FD_TRAIT(kCardHost) FD_TRAIT(kGadget)
     FD_TRAIT(kGadgetPath) FD_TRAIT(kGadgetLun) FD_TRAIT(kGadgetInquiry) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)

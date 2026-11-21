@@ -6900,6 +6900,8 @@ void App::pop_page(int64_t now, bool morph)
     pd_value_ = SettingsPage::Key::None;
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
         q->keep_pick();
+    if (sheet_.led)
+        settings_.end_pick(false, now);
     close_row_sheet(true, now);
     row_return_ = {};
     page_leave(top(), now);
@@ -12164,10 +12166,51 @@ void App::open_led_sheet(SettingsPage::Key k, int64_t now)
         return;
     settings_.set_prefs(prefs(), now);
     settings_.set_info(settings_info(), now);
+    if (SettingsPage::led_state_key(k)) {
+        led_page_.set_edit(k);
+        open_row_sheet(k, k, now);
+        return;
+    }
     if (!settings_.begin_key_pick(k, now))
         return;
     led_page_.set_edit(k);
-    show_value_sheet(now, SettingsPage::led_state_key(k) ? led_slot_title(SettingsPage::led_slot_of(k)) : "level");
+    show_value_sheet(now, "level");
+}
+
+void App::open_led_form(SettingsPage::Key k, int64_t now)
+{
+    settings_.set_prefs(prefs(), now);
+    settings_.set_info(settings_info(), now);
+    if (!settings_.begin_key_pick(k, now))
+        return;
+    sheet_.led = true;
+    sheet_.title = SettingsPage::led_level_key(k) ? "brightness" : "color";
+    value_menu(-1, now);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+    motion_begin(now);
+}
+
+void App::led_form_close(bool keep, bool motion, int64_t now)
+{
+    SettingsPage::Key k = settings_.edit_key();
+    sheet_.led = false;
+    if (keep)
+        settings_.pick(menu_.focus() - sheet_.lead, now);
+    else
+        settings_.end_pick(true, now);
+    settings_apply(now);
+    sheet_.title = lower(settings_.title_of(sheet_.row_key));
+    row_items_ = row_group();
+    row_menu({k}, now);
+    over_dirty_ = true;
+    if (motion) {
+        over_closing_ = false;
+        over_moving_ = true;
+        over_start_ = now;
+        motion_begin(now);
+    }
 }
 
 void App::led_act(LedPage::Act a, int64_t now)
@@ -12840,9 +12883,9 @@ LedState App::led_state() const
             s.phone_rate = p.rate;
     }
     s.pick = prefs().led_map;
-    if (over_ == Over::Sheet && !over_closing_ && sheet_.value && settings_.editing() &&
-        SettingsPage::led_state_key(settings_.edit_key()))
-        s.show = (int8_t)SettingsPage::led_slot_of(settings_.edit_key());
+    s.levels = prefs().led_levels;
+    if (over_ == Over::Sheet && !over_closing_ && sheet_.row && SettingsPage::led_state_key(sheet_.row_key))
+        s.show = (int8_t)SettingsPage::led_slot_of(sheet_.row_key);
     return s;
 }
 
@@ -13179,7 +13222,7 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
 std::vector<std::string> App::sheet_values() const
 {
     std::vector<std::string> out;
-    if (rows_open() && !sheet_.type && !sheet_.choice)
+    if (rows_open() && !sheet_.type && !sheet_.choice && !sheet_.led)
         for (const RowItem& it : row_items_)
             out.push_back(it.value);
     return out;
@@ -13504,7 +13547,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
 
 void App::row_tick(int64_t now)
 {
-    if (!rows_open() || over_ != Over::Sheet || over_closing_)
+    if (!rows_open() || over_ != Over::Sheet || over_closing_ || sheet_.led)
         return;
     if (sheet_.lyrics && !lyrics_sheet_ok()) {
         close_row_sheet(false, now);
@@ -13544,12 +13587,18 @@ void App::close_row_sheet(bool instant, int64_t now)
     if (!rows_open())
         return;
     settings_.end_field();
+    if (sheet_.led) {
+        settings_.end_pick(true, now);
+        settings_apply(now);
+    }
+    if (sheet_.row && SettingsPage::led_state_key(sheet_.row_key))
+        led_page_.set_edit(SettingsPage::Key::None);
     EqPane* q = sheet_.band || sheet_.choice ? band_pane() : nullptr;
     if (q && (sheet_.choice ? q->end_pick(now) : q->end_field(now)))
         eq_changed(now);
     bool draft = sheet_.lyrics && lyr_field_.editing();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
-        sheet_.pictures = sheet_.playlists = sheet_.firmware = false;
+        sheet_.pictures = sheet_.playlists = sheet_.firmware = sheet_.led = false;
 #ifdef FD_BOARD_A105
     reboot_sheet_ = false;
 #endif
@@ -13600,6 +13649,10 @@ void App::row_drop(int64_t now)
 
 void App::row_accept(int64_t now)
 {
+    if (sheet_.led) {
+        led_form_close(true, true, now);
+        return;
+    }
     if (sheet_.type) {
         type_close(true, true, now);
         return;
@@ -13726,6 +13779,10 @@ void App::row_accept(int64_t now)
         row_tick(now);
         return;
     }
+    if (sheet_.row && SettingsPage::led_state_key(sheet_.row_key)) {
+        open_led_form(it.key, now);
+        return;
+    }
     if (it.key == SettingsPage::Key::Update) {
         if (!settings_info().updating)
             settings_act(SettingsPage::Act::Update, now);
@@ -13737,6 +13794,10 @@ void App::row_accept(int64_t now)
 
 void App::row_step(int d, int64_t now)
 {
+    if (sheet_.led) {
+        value_step(d, nav_rep_ != 0, now);
+        return;
+    }
     if (sheet_.type || sheet_.choice) {
         type_step(d, nav_rep_ != 0, now);
         return;
@@ -13778,7 +13839,8 @@ void App::row_tap(int i, int64_t now)
 bool App::row_typed(int i) const
 {
     if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.playlists || sheet_.type ||
-        sheet_.choice || sheet_.firmware || i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
+        sheet_.choice || sheet_.firmware || sheet_.led || i < 0 || i >= (int)row_items_.size() ||
+        row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
     if (sheet_.lyrics)
@@ -13819,7 +13881,9 @@ void App::row_keyboard(int i, int64_t now)
 
 void App::row_back(int64_t now)
 {
-    if (sheet_.type)
+    if (sheet_.led)
+        led_form_close(false, true, now);
+    else if (sheet_.type)
         type_close(false, true, now);
     else if (sheet_.choice)
         choice_close(false, now);
@@ -17635,7 +17699,8 @@ void App::adjust_check(int64_t now)
         open_adjust(Adj::Eq, now);
         return;
     }
-    if (over_ == Over::Sheet && !over_moving_ && rows_open() && !sheet_.type && !sheet_.choice && row_field())
+    if (over_ == Over::Sheet && !over_moving_ && rows_open() && !sheet_.type && !sheet_.choice && !sheet_.led &&
+        row_field())
         open_adjust(Adj::Field, now);
 }
 
@@ -23438,6 +23503,8 @@ void App::screen_off(int64_t now)
     close_value_sheet(false, true, now);
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
         q->keep_pick();
+    if (sheet_.led)
+        settings_.end_pick(false, now);
     close_row_sheet(true, now);
     row_return_ = {};
     if (over_ == Over::Volume) {
@@ -33869,6 +33936,8 @@ void App::close_card_overlays(int64_t now)
     close_value_sheet(false, true, now);
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
         q->keep_pick();
+    if (sheet_.led)
+        settings_.end_pick(false, now);
     close_row_sheet(true, now);
     sheet_ = SheetTarget{};
     sheet_verbs_.clear();

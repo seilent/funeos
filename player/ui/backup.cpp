@@ -26,7 +26,10 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetoot
                                               "ledUpTo48k",          "ledUpTo192k",         "ledHigher",
                                               "ledDsd",              "ledSbc",              "ledAacAptx",
                                               "ledLdac",             "ledPhone",            "ledUsbAudio",
-                                              "ledCharging"};
+                                              "ledCharging",         "ledIdleLevel",        "ledUpTo48kLevel",
+                                              "ledUpTo192kLevel",    "ledHigherLevel",      "ledDsdLevel",
+                                              "ledSbcLevel",         "ledAacAptxLevel",     "ledLdacLevel",
+                                              "ledPhoneLevel",       "ledUsbAudioLevel",    "ledChargingLevel"};
 
 std::string folded(std::string s)
 {
@@ -269,9 +272,12 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         }
         bool led_ok = true;
         int8_t pick = -1;
+        LedLevel level = LedLevel::High;
         for (int i = 0; i < kLedSlots; i++)
             if (k == led_slot_key((LedSlot)i))
                 led_ok = led_pick_of((LedSlot)i, kv.second, pick);
+            else if (k == led_slot_level_key((LedSlot)i))
+                led_ok = led_level_of(kv.second, level);
         if (!led_ok) {
             stayed = true;
             continue;

@@ -149,9 +149,12 @@ trait kLedKind Pattern
 trait kLedRed ""
 trait kLedBlue ""
 trait kLedLampLevels 0
+trait kLedPatterns 0
 trait kLedPwm {}
 trait kLedPicks {}
 trait kLedDefaults {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}
+trait kLedLights {{0,1,2},{1,2,3},{2,3,4}}
+trait kLedBlocks {{0,31},{10,31},{20,31},{31,31},{41,31}}
 trait kBatterySupply "/sys/class/power_supply/battery"
 trait kAcOnline "/sys/class/power_supply/ac/online"
 trait kUsbOnline "/sys/class/power_supply/usb/online"

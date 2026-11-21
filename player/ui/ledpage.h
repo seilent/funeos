@@ -51,6 +51,7 @@ public:
         dirty_ = dirty_ || k != edit_;
         edit_ = k;
     }
+    Key edit() const { return edit_; }
     const std::vector<LRow>& rows() const { return rows_.v; }
     ListView& list() { return list_; }
     const ListView& list() const { return list_; }

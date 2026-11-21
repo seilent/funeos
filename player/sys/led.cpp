@@ -40,6 +40,47 @@ LedSlot codec_slot(const std::string& c)
 constexpr int kSlotIds[kLedSlots] = {1, 2, 3, 4, kLedLamp, 8, 9, 10, 1, 1, 6};
 static_assert(board::kLedDefaults.size() == (size_t)kLedSlots);
 
+constexpr bool led_blocks_hold()
+{
+    for (const auto& row : board::kLedLights)
+        for (uint8_t b : row)
+            if (b >= board::kLedBlocks.size())
+                return false;
+    return true;
+}
+
+constexpr int led_top()
+{
+    return board::kLedKind == board::LedKind::Pwm2 ? (int)board::kLedPwm.size() - 1 : board::kLedPatterns;
+}
+
+constexpr bool led_ids_hold()
+{
+    if (!board::kLed[0])
+        return true;
+    int c = 0;
+    for (int id : kSlotIds)
+        if (id != kLedLamp && id > c)
+            c = id;
+    for (const board::LedPick& p : board::kLedPicks)
+        if (p.id != kLedLamp && p.id > c)
+            c = p.id;
+    if (!board::kLedLampLevels && kLedLamp > led_top())
+        return false;
+    for (const auto& row : board::kLedLights)
+        for (uint8_t b : row) {
+            if (b >= board::kLedBlocks.size())
+                return false;
+            const board::LedLight& l = board::kLedBlocks[b];
+            if (l.base < 0 || l.base + c > led_top() || (board::kLedLampLevels && (l.lamp < 0 || l.lamp > led_top())))
+                return false;
+        }
+    return true;
+}
+
+static_assert(led_blocks_hold(), "every kLedLights entry indexes inside kLedBlocks");
+static_assert(led_ids_hold(), "every id led_id returns is inside the board's LED rows");
+
 }
 
 LedSlot led_slot(const LedState& s)
@@ -59,28 +100,40 @@ LedSlot led_slot(const LedState& s)
     return LedSlot::Idle;
 }
 
+int led_color(LedSlot slot, int8_t pick)
+{
+    int p = pick < (int)board::kLedPicks.size() ? pick : -1;
+    if (p < 0 && (slot == LedSlot::Phone || slot == LedSlot::Usb))
+        return -1;
+    int c = kSlotIds[(size_t)slot];
+    if constexpr (!board::kLedPicks.empty())
+        if (p >= 0)
+            c = board::kLedPicks[(size_t)p].id;
+    return c;
+}
+
+bool led_dims(LedSlot slot, int8_t pick)
+{
+    int c = led_color(slot, pick);
+    return c > 0 && c != kLedPulse && (c != kLedLamp || board::kLedLampLevels);
+}
+
 int led_id(const LedState& s)
 {
     if (s.level == LedLevel::Off)
         return 0;
-    auto picked = [&s](LedSlot l) {
-        int p = s.pick[(size_t)l];
-        return p < (int)board::kLedPicks.size() ? p : -1;
-    };
     LedSlot slot = s.show >= 0 && s.show < kLedSlots ? (LedSlot)s.show : led_slot(s);
-    int pick = picked(slot);
-    if (pick < 0 && (slot == LedSlot::Phone || slot == LedSlot::Usb)) {
+    int c = led_color(slot, s.pick[(size_t)slot]);
+    if (c < 0) {
         slot = rate_slot(slot == LedSlot::Phone ? (s.phone ? s.phone_rate : 0) : (s.usb_live ? s.usb_rate : 0));
-        pick = picked(slot);
+        c = led_color(slot, s.pick[(size_t)slot]);
     }
-    int c = kSlotIds[(size_t)slot];
-    if constexpr (!board::kLedPicks.empty())
-        if (pick >= 0)
-            c = board::kLedPicks[(size_t)pick].id;
     if (c == 0 || (c == kLedLamp && !board::kLedLampLevels))
         return c;
-    int lv = s.level == LedLevel::High ? 0 : s.level == LedLevel::Mid ? 1 : 2;
-    return c == kLedLamp ? c + lv : c + 10 * lv;
+    auto index = [](LedLevel l) { return l == LedLevel::High ? 0 : l == LedLevel::Mid ? 1 : 2; };
+    int step = c == kLedPulse ? 0 : index(s.levels[(size_t)slot]);
+    const board::LedLight& b = board::kLedBlocks[board::kLedLights[(size_t)index(s.level)][(size_t)step]];
+    return c == kLedLamp ? b.lamp : b.base + c;
 }
 
 Led::~Led() { close(-1); }

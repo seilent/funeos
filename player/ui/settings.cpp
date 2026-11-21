@@ -27,6 +27,7 @@ int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits);
 const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
 static_assert((int)SettingsPage::Key::LedCharging - (int)SettingsPage::Key::LedIdle + 1 == kLedSlots);
+static_assert((int)SettingsPage::Key::LedChargingLevel - (int)SettingsPage::Key::LedIdleLevel + 1 == kLedSlots);
 constexpr int kDropped = board::kHosted ? (int)SettingsPage::Pivot::Connect : -1;
 
 int shown_of(int p) { return kDropped >= 0 && p > kDropped ? p - 1 : p; }
@@ -152,6 +153,14 @@ int SettingsPage::row_of(Key k, const std::string& svc) const
 const std::string& SettingsPage::title_of(Key k, const std::string& svc) const
 {
     static const std::string kEmpty;
+    static const std::vector<std::string> kLedTitles = [] {
+        std::vector<std::string> v;
+        for (int i = 0; i < kLedSlots; i++)
+            v.push_back(led_slot_title((LedSlot)i));
+        return v;
+    }();
+    if (led_state_key(k))
+        return kLedTitles[(size_t)led_slot_of(k)];
     for (const SRow& r : all_)
         if (matches(r, k, svc))
             return r.title;
@@ -936,6 +945,17 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::LedPhone:
     case Key::LedUsb:
     case Key::LedCharging:
+    case Key::LedIdleLevel:
+    case Key::LedUpTo48kLevel:
+    case Key::LedUpTo192kLevel:
+    case Key::LedHigherLevel:
+    case Key::LedDsdLevel:
+    case Key::LedSbcLevel:
+    case Key::LedAacLevel:
+    case Key::LedLdacLevel:
+    case Key::LedPhoneLevel:
+    case Key::LedUsbLevel:
+    case Key::LedChargingLevel:
         return RowKind::Live;
     case Key::MaxVolume:
     case Key::Replaygain:
@@ -1073,6 +1093,8 @@ std::vector<int> SettingsPage::codes(Key k) const
                 c.push_back(i);
             return c;
         }
+        if (led_level_key(k))
+            return {(int)LedLevel::Low, (int)LedLevel::Mid, (int)LedLevel::High};
         break;
     }
     for (int i = 0; i < n; i++)
@@ -1194,6 +1216,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
             int v = p.led_map[i];
             return v >= 0 && v < (int)board::kLedPicks.size() ? v : board::kLedDefaults[i];
         }
+        if (led_level_key(k))
+            return (int)p.led_levels[(size_t)led_level_slot_of(k)];
         return 0;
     }
 }
@@ -1351,6 +1375,8 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
             size_t i = (size_t)led_slot_of(k);
             p.led_map[i] = v == board::kLedDefaults[i] ? -1 : (int8_t)v;
         }
+        if (led_level_key(k) && v >= (int)LedLevel::Low && v <= (int)LedLevel::High)
+            p.led_levels[(size_t)led_level_slot_of(k)] = (LedLevel)v;
         break;
     }
 }
@@ -1368,6 +1394,9 @@ SettingsPage::Values SettingsPage::values(Key k) const
     if (led_state_key(k))
         for (int i : c)
             w.push_back(row_upper(led_pick_word(led_slot_of(k), (int8_t)i)));
+    if (led_level_key(k))
+        for (int i : c)
+            w.push_back(row_upper(led_word((LedLevel)i)));
     if (c.empty() || w.size() < c.size())
         return out;
     if (k == Key::OutputPriority || k == Key::UsbDebug) {
@@ -1390,7 +1419,7 @@ SettingsPage::Values SettingsPage::values(Key k) const
     out.words = std::move(w);
     out.focus = at;
     out.mark = listed ? at : -1;
-    out.wrap = k != Key::MaxVolume && k != Key::PowerOnVolume && k != Key::Brightness;
+    out.wrap = k != Key::MaxVolume && k != Key::PowerOnVolume && k != Key::Brightness && !led_level_key(k);
     return out;
 }
 
@@ -1568,6 +1597,13 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         break;
     }
     default:
+        if (led_state_key(opener)) {
+            LedSlot s = led_slot_of(opener);
+            int8_t pick = prefs_.led_map[(size_t)s];
+            out.push_back({opener, "color", led_pick_word(s, pick)});
+            if (led_dims(s, pick))
+                out.push_back({led_level_key_of(s), "brightness", led_word(prefs_.led_levels[(size_t)s])});
+        }
         break;
     }
     return out;

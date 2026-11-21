@@ -175,6 +175,17 @@ public:
         LedPhone,
         LedUsb,
         LedCharging,
+        LedIdleLevel,
+        LedUpTo48kLevel,
+        LedUpTo192kLevel,
+        LedHigherLevel,
+        LedDsdLevel,
+        LedSbcLevel,
+        LedAacLevel,
+        LedLdacLevel,
+        LedPhoneLevel,
+        LedUsbLevel,
+        LedChargingLevel,
         WebUi,
         WebAddress,
         WebPair,
@@ -316,6 +327,9 @@ public:
     static LedSlot led_slot_of(Key k) { return (LedSlot)((int)k - (int)Key::LedIdle); }
     static Key led_key_of(LedSlot s) { return (Key)((int)Key::LedIdle + (int)s); }
     static bool led_state_key(Key k) { return k >= Key::LedIdle && k <= Key::LedCharging; }
+    static bool led_level_key(Key k) { return k >= Key::LedIdleLevel && k <= Key::LedChargingLevel; }
+    static LedSlot led_level_slot_of(Key k) { return (LedSlot)((int)k - (int)Key::LedIdleLevel); }
+    static Key led_level_key_of(LedSlot s) { return (Key)((int)Key::LedIdleLevel + (int)s); }
     fx sub_alpha(int row, int64_t now) const;
     const std::string& title_of(Key k, const std::string& svc = std::string()) const;
     const std::string& value_of(Key k, const std::string& svc = std::string()) const;

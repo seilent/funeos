@@ -102,6 +102,10 @@ stockset() {
         "$t/copy/player/board"
     cp "$repo/build/lib/rootset.py" "$repo/build/lib/svc.txt" "$t/copy/build/lib/"
     cp "$repo/player/board/boards.txt" "$t/copy/player/board/"
+    echo "name=negs out=negs" >> "$t/copy/player/board/boards.txt"
+    cp "$repo/build/lib/trait.sh" "$t/copy/build/lib/"
+    mkdir -p "$t/po/negs"
+    printf 'kRescue=0\nkLateStage=0\nkHasWifi=0\nkBtCleared=0\nkCompanionCleared=0\n' > "$t/po/negs/board.facts"
     printf 'rootset_roots usr/bin/stocktool usr/bin/amixer\nrootset_replaced usr/bin/amixer\nrootset_dirs module_driver\noverlay negs build/negs/rootfs\n' > \
         "$t/copy/build/negs/image.conf"
     echo 'stock tool' > "$s/usr/bin/stocktool"
@@ -113,6 +117,8 @@ stockset() {
     done
     echo 'boot kept.sh' > "$o/etc/funeos/modules.order"
     cp -a "$s" "$t/img"
+    printf '#!/bin/sh\n' > "$t/img/usr/bin/funeos-fbmsg"
+    chmod 755 "$t/img/usr/bin/funeos-fbmsg"
     rm "$t/img/usr/bin/gonetool" "$t/img/module_driver/gone.sh" "$t/img/module_driver/gone.ko"
     echo 'our amixer, names /usr/bin/gonetool' > "$t/img/usr/bin/amixer"
     mkdir -p "$t/img/etc/funeos" && cp "$o/etc/funeos/modules.order" "$t/img/etc/funeos/"
@@ -348,17 +354,24 @@ stockset
 echo 'late gone.sh' | tee -a "$t/copy/build/negs/rootfs/etc/funeos/modules.order" "$t/img/etc/funeos/modules.order" > /dev/null
 run "a module table row that names a deleted script" "module_driver/gone.sh: deleted but named by overlay etc/funeos/modules.order"
 stockset
-ok "a recipe whose variant has no boards.txt row needs no trait helper (no funeos-fbmsg in the image)"
+sed -i '/^name=negs /d' "$t/copy/player/board/boards.txt"
+run "a recipe whose variant has no boards.txt row" \
+    "rootset: negs: no name=negs row in $t/copy/player/board/boards.txt, its trait helpers come from it"
+stockset
+sed -i 's/^name=negs /# &/' "$t/copy/player/board/boards.txt"
+run "a recipe whose variant row is a comment" \
+    "rootset: negs: no name=negs row in $t/copy/player/board/boards.txt, its trait helpers come from it"
 stockset
 rm "$t/copy/player/board/boards.txt"
 run "a recipe in a tree with no boards.txt" "rootset: negs: no $t/copy/player/board/boards.txt, the boards come from it"
 stockset
-echo "name=negs out=negs" >> "$t/copy/player/board/boards.txt"
-cp "$repo/build/lib/trait.sh" "$t/copy/build/lib/"
-mkdir -p "$t/po/negs"
-printf 'kRescue=0\nkLateStage=1\nkHasWifi=0\nkBtCleared=0\nkCompanionCleared=0\n' > "$t/po/negs/board.facts"
+sed -i 's/^kLateStage=0$/kLateStage=1/' "$t/po/negs/board.facts"
 run "a board's recipe needs its trait helpers in the image" \
     "usr/libexec/funeos-late: not an executable file in the image (kLateStage is 1)"
+stockset
+rm "$t/img/usr/bin/funeos-fbmsg"
+run "a board's recipe needs the dead end tool in the image" \
+    "usr/bin/funeos-fbmsg: not an executable file in the image (the launcher draws its dead ends with it)"
 stock=
 devroot() {
     d=$t/dev

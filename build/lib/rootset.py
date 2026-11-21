@@ -825,8 +825,11 @@ if os.path.isfile(recipe):
         print(f"rootset: {variant}: no {boards}, the boards come from it")
         sys.exit(1)
     with open(boards) as f:
-        board = any(f"name={variant}" in line.split() for line in f)
-    for p, why in sorted(trait_helpers(variant).items() if board else ()):
+        board = any(f"name={variant}" in line.split() for line in f if not line.lstrip().startswith("#"))
+    if not board:
+        print(f"rootset: {variant}: no name={variant} row in {boards}, its trait helpers come from it")
+        sys.exit(1)
+    for p, why in sorted(trait_helpers(variant).items()):
         if p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
             bad.append(f"{p}: not an executable file in the image ({why})")
 

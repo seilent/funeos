@@ -1,4 +1,8 @@
 hardware fact	v1:module_driver/sa_sound_hbc3000.ko	.rodata+0xcc-0x6ac	module_driver/sa_sound_hbc3000.ko	the GPO pin, S/PDIF and DSD and I2S clock tables, hbc3000_rates.h
+hardware fact	v1:module_driver/sa_sound_hbc3000.ko	.data+0x0-0x40	lib/firmware/hbc3000.fw	the GW1N-1 container header and device ID code record
+hardware fact	v1:module_driver/sa_sound_hbc3000.ko	.data+0x1c0-0x200	lib/firmware/hbc3000.fw	configuration frames of tiles set as the stock sets them (the same IO and option fuses)
+hardware fact	v1:module_driver/sa_sound_hbc3000.ko	.data+0x240-0x2c0	lib/firmware/hbc3000.fw	configuration frames of tiles set as the stock sets them (the same IO and option fuses)
+hardware fact	v1:module_driver/sa_sound_hbc3000.ko	.data+0xa940-0xaa00	lib/firmware/hbc3000.fw	configuration frames of tiles set as the stock sets them (the same IO and option fuses)
 hardware fact	v1:module_driver/codec_cs43198_dual.ko	.data+0x3fc-0x64c	module_driver/codec_cs43198_dual.ko	the CS43198 register default, mono disable and mono enable tables
 interface names	v1:module_driver/codec_cs43198_dual.ko	.rodata+0x20c-0x2d0	module_driver/codec_cs43198_dual.ko	the module parameter names
 interface names	v1:module_driver/codec_cs43198_dual.ko	.rodata.str1.4+0x3c8-0x478	module_driver/codec_cs43198_dual.ko	the I2C id, sysfs attribute, mixer control, DAI and stream names

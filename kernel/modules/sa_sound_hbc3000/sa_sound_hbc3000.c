@@ -20,9 +20,7 @@
 //   hbc3000_set_gpo()         one GPO pin
 //   hbc3000_set_power_down()  the crystals and the module power-down bits
 //
-// The configuration is HiBy's and is not part of this source: it is loaded
-// with request_firmware() from hbc3000.fw, the vendor module's FS_data array
-// taken out of the stock firmware. It goes in over JTAG into
+// It goes in over JTAG into
 // the FPGA's SRAM, so it is lost whenever the FPGA loses power; the user code
 // it sets tells whether it is already there.
 //

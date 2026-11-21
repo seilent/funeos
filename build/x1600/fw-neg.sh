@@ -326,7 +326,7 @@ apimage() {
         mkdir -p "$(dirname "$f")"
         case $p in
             */) cp -a "$bt/alsa" "$f" ;;
-            lib/firmware/hbc3000.fw) python3 "$tree/kernel/hbc3000fw.py" "$s/module_driver/sa_sound_hbc3000.ko" "$f" > /dev/null ;;
+            lib/firmware/hbc3000.fw) cp "$tree/kernel/hbc3000/hbc3000.fw" "$f" ;;
             *.ko)
                 if [[ ${p##*/} == "$ko" ]]; then synth ko "$f" "$plant"; else synth ko "$f"; fi &&
                     echo "module ${p##*/} $(md5sum < "$f" | cut -c1-32)" >> "$c/report.txt"
@@ -342,10 +342,10 @@ audiopath() {
     local b=$1 c=$k/ap-$b s d t m tab want
     if [[ $b == v1 ]]; then
         s=${FUNEOS_V1_STOCK_DIR:-$tree/work/tempotec-v1}/rootfs
-        tab=(sa_sound_hbc3000.ko .rodata 17c 204 "128 bytes as v1:module_driver/sa_sound_hbc3000.ko .rodata+0x180 (dsd_i2s_table_ak4493+0x4)" "hardware fact")
+        tab=(sa_sound_hbc3000.ko .rodata 17c 204 "128 bytes as v1:module_driver/sa_sound_hbc3000.ko .rodata+0x180 (dsd_i2s_table_ak4493+0x4)" "hardware fact" 9)
     else
         s=${FUNEOS_R1_UNPACK:-$tree/work/hiby-r1}/rootfs
-        tab=(codec_cs43131.ko .rodata 1dc 2a0 "128 bytes as r1:module_driver/codec_cs43131.ko .rodata+0x200 (__param_str_cs43131_po_sel_gpio+0xc)" "interface names")
+        tab=(codec_cs43131.ko .rodata 1dc 2a0 "128 bytes as r1:module_driver/codec_cs43131.ko .rodata+0x200 (__param_str_cs43131_po_sel_gpio+0xc)" "interface names" 2)
     fi
     if [[ ! -f $s/module_driver/soc_aic.ko || ! -f $bt/alsa/alsa.conf ]]; then
         echo "FAIL $side $b audio path cases: no stock rootfs in $s or no $bt/alsa, run player/bt/build.sh"
@@ -358,16 +358,17 @@ audiopath() {
     holds "$b audio path: a clean image, dpl.conf by its pin" \
         "usr/share/alsa/pcm/dpl.conf: the bytes of v1,r1,r3proii:usr/share/alsa/pcm/dpl.conf, upstream alsa-lib-1.2.16.1.tar.bz2 alsa-lib-1.2.16.1/src/conf/pcm/dpl.conf (pin f740db7f)" \
         python3 "$tree/build/lib/audiopath.py" "$b" "$c/rn" "$c/overlay" "$s" "$c/report.txt"
-    holds "$b audio path: a clean image, the ${tab[0]} table window by its row" "2 windows allowed (${tab[5]} 2)" \
+    holds "$b audio path: a clean image, the ${tab[0]} table window by its row" "${tab[6]} windows allowed (${tab[5]} ${tab[6]})" \
         python3 "$tree/build/lib/audiopath.py" "$b" "$c/rn" "$c/overlay" "$s" "$c/report.txt"
     if [[ $b == v1 ]]; then
-        holds "v1 audio path: the derived hbc3000.fw in a dev image" \
-            "lib/firmware/hbc3000.fw: md5 39b2664980a1cf0459ed3cce8c825db7, the dev only file, refused in a release" \
-            python3 "$tree/build/lib/audiopath.py" "$b" "$c/rn" "$c/overlay" "$s" "$c/report.txt"
         copy release
         echo 3 > "$d/rn/etc/funeos/seq"
-        run "v1 audio path: the derived hbc3000.fw in a release" \
-            "lib/firmware/hbc3000.fw: md5 39b2664980a1cf0459ed3cce8c825db7 is the dev only file, refused in a release image (seq 3)" \
+        holds "v1 audio path: our hbc3000.fw in a release" "9 windows allowed (hardware fact 9)" \
+            python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
+        copy vendorfw
+        slice "$s/module_driver/sa_sound_hbc3000.ko" .data 0 ac00 "$d/rn/lib/firmware/hbc3000.fw" || missing "no FS_data in $s"
+        run "v1 audio path: the vendor FS_data as hbc3000.fw" \
+            "lib/firmware/hbc3000.fw+0x40: 64 bytes as v1:module_driver/sa_sound_hbc3000.ko .data+0x40 (FS_data+0x40), no allow row" \
             python3 "$tree/build/lib/audiopath.py" "$b" "$d/rn" "$d/overlay" "$s" "$d/report.txt"
         slice "$s/module_driver/sa_sound_hbc3000.ko" .data 1 80 "$k/ap-$b.plant" || missing "no FS_data in $s"
         want="bytes as v1:module_driver/sa_sound_hbc3000.ko .data+0x40 (FS_data+0x40), no allow row"

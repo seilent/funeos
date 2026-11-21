@@ -180,7 +180,7 @@ Each script builds static aarch64 binaries with the a64 player toolchain from so
 | hiby-custom-kernel module `sa_sound_switch` with changes (set `remote`); module `keyboard_adc` from the R3 Pro II `keyboard_adc`, with changes, one source with the R1 `keyboard_adc_multifunc` (set `keys`); module `leds_sgm31324_add` from the R3 Pro II `leds_sgm31324_add`, with changes (set `led`); module `cw2015` with changes (set `gauge`); module `cst8xx_touch` from the R1 `cst8xx_touch`, with changes, one source with the R1 build (set `touch`) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` |
 | funeOS kernel modules (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver (SDK `drivers/power/cw2015_battery.c`, `include/linux/power/cw2015_battery.h`), which module `cw2015` comes from through hiby-custom-kernel (set `gauge`) | 4.4.94 | GPL-2.0-only | the Ingenic SDK above | `funeos-kernel-<tree hash>.tar.gz` |
-| `hbc3000.fw` (HBC3000 FPGA image) | from the stock V1 `sa_sound_hbc3000.ko` | TempoTec, no license stated | stock V1 firmware | not attached (taken from the stock image at build) |
+| `hbc3000.fw` (HBC3000 FPGA configuration, `kernel/hbc3000/`) | this repo | GPL-3.0-or-later | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 
 `kernel/build.sh source DIR` writes both tarballs (`gzip -n`, fixed tar order and times) and prints their sha256;
 each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GPL-2.0 text.
@@ -350,8 +350,8 @@ The release ships as built:
 - The TempoTec V1 `.upt` carries a kernel built here from the Ingenic SDK. It loads the stock binary modules in
   `/module_driver` that no set replaces (`license=GPL` in their modinfo, no source published) and carries the stock
   rootfs less `build/v1/stock.delete`: glibc and the rest of the stock userland, the Wi-Fi and Bluetooth chip firmware
-  and the fonts. An image with the `audio-core` set (the default) also carries `hbc3000.fw` from the stock
-  `sa_sound_hbc3000.ko`.
+  and the fonts. An image with the `audio-core` set (the default) also carries `hbc3000.fw`, built here from
+  `kernel/hbc3000/`.
 - The HiBy R1 `.upt` carries the kernel built here. It loads the stock binary modules in `/module_driver` that no set
   replaces (`license` GPL, GPL v2, or GPL and additional rights for `cywdhd` in their modinfo, no source published)
   and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1.

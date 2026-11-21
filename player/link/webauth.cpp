@@ -682,7 +682,8 @@ void WebAuth::unadmit(uint32_t id)
         std::remove_if(kept_tokens_.begin(), kept_tokens_.end(), [&](const WebToken& t) { return t.id == id; }),
         kept_tokens_.end());
     dirty_tokens_ = true;
-    put(back);
+    if (put(back))
+        evicted_.erase(std::remove(evicted_.begin(), evicted_.end(), back.id), evicted_.end());
 }
 
 const WebToken* WebAuth::evicting(uint32_t id) const

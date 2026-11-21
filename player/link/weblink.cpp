@@ -791,8 +791,6 @@ void LinkServer::web_poll(int64_t now)
     if (!web_)
         return;
     web_->poll();
-    for (uint32_t id : web_->take_evicted())
-        web_bye([id](const Peer& o) { return o.web->token == id; }, proto::val::BYE_REASON::refused, now);
     if (web_login_ && web_login_->ready())
         web_login_.reset();
     if (web_ask_.gen && (!peer(web_ask_.gen) || now >= web_ask_.until))
@@ -825,6 +823,8 @@ void LinkServer::web_poll(int64_t now)
             }
         }
     }
+    for (uint32_t id : web_->take_evicted())
+        web_bye([id](const Peer& o) { return o.web->token == id; }, proto::val::BYE_REASON::refused, now);
 }
 
 void LinkServer::web_wake(int64_t now)

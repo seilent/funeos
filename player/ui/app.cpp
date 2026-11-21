@@ -12604,6 +12604,8 @@ bool web_dev_file(const std::string& path, bool dir, std::string& why)
         why = "not root owned";
     else if (st.st_mode & (S_IWGRP | S_IWOTH))
         why = "group or world writable";
+    else if (dir && !(st.st_mode & S_IXOTH) && !(st.st_gid == (gid_t)board::kWebId && (st.st_mode & S_IXGRP)))
+        why = "not searchable by uid " + std::to_string(board::kWebId);
     else
         return true;
     return false;

@@ -745,7 +745,7 @@ EOF
 }
 
 cmd_info() {
-    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag tk id=no tr=no bad
+    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag tk fs id=no tr=no bad
     [[ -f $img ]] || die "info: no image ${img:-given}"
     [[ -f $u/iso/ota_config.in && -f $u/iso/ota_v0/ota_update.in ]] || die "info: no stock iso in $u/iso, run build/$b/fw.sh unpack"
     it=$(mktemp -d "${TMPDIR:-$work}/fwinfo.XXXXXX")
@@ -775,8 +775,14 @@ cmd_info() {
     bld=$(cat "$it/rn/etc/funeos/build")
     seq=$(cat "$it/rn/etc/funeos/seq")
     unsquashfs -q -d "$it/rk" "$it/rootfs.squashfs" etc/funeos/testkey etc/funeos/version etc/funeos/board etc/funeos/build \
-        etc/funeos/seq usr/libexec/funeos-cardfw usr/bin/funeos-rescue > /dev/null 2>&1 || true
+        etc/funeos/seq usr/libexec/funeos-cardfw usr/bin/funeos-rescue usr/bin/funeos-fwsig > /dev/null 2>&1 || true
     tk=$(cat "$it/rk/etc/funeos/testkey" 2> /dev/null) || tk=none
+    fs=none
+    if [[ -f $it/rk/usr/bin/funeos-fwsig ]]; then
+        fs=$(md5sum < "$it/rk/usr/bin/funeos-fwsig" | cut -c1-32)
+        [[ -z ${FUNEOS_INFO_FWSIG:-} ]] || cp "$it/rk/usr/bin/funeos-fwsig" "$FUNEOS_INFO_FWSIG" ||
+            die "info: usr/bin/funeos-fwsig of $img not copied to $FUNEOS_INFO_FWSIG"
+    fi
     bin=$(md5sum < "$it/rn/usr/bin/funeos" | cut -c1-32)
     [[ $ib == "$b" ]] || die "info: $img is for board '$ib', not $b"
     [[ $bld == "$bin" ]] || die "info: $img etc/funeos/build $bld is not the md5 $bin of usr/bin/funeos"
@@ -811,6 +817,7 @@ cmd_info() {
     echo "size $(stat -c %s "$img")"
     echo "id $id"
     echo "trailer $tr"
+    echo "fwsig $fs"
 }
 
 stage_inputs() {

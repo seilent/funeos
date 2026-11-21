@@ -29,6 +29,7 @@ lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
+x_fwsig= xj= judged=
 
 usage() {
     cat >&2 << EOF
@@ -191,6 +192,37 @@ table_put() {
     [[ $have == "$want" ]] || die "pushed data table md5 ${have:-none}, the tree's has $want"
 }
 
+judge_drop() {
+    [[ -z $judged ]] || D "rm -f $R/tmp/funeos-xfwsig; true" > /dev/null
+    [[ -z $xj ]] || S "rm -f $xj" > /dev/null
+    judged= xj=
+}
+
+judge_sigs() {
+    local img=$1 desc=$2 sigs n out rc
+    [[ $x_testkey != "$(fact testkey)" ]] || return 0
+    sigs=$(D "ls $R$card 2> /dev/null; true" | grep -x "$board\.upt.*\.sig" || true)
+    [[ -n $sigs ]] || return 0
+    say "X marker $x_testkey on a marker $(fact testkey) unit: X's funeos-fwsig judges $(tr '\n' ' ' <<< "$sigs")before the flash"
+    [[ $x_fwsig =~ ^[0-9a-f]{32}$ ]] || die "$desc carries no funeos-fwsig to judge the card's .sig files, not flashed"
+    xj=$stmp/flashjudge.$$
+    S "cd $tree && t=\$(mktemp -d $stmp/flashinfo.XXXXXX) && { TMPDIR=\$t FUNEOS_INFO_FWSIG=$xj build/$board/fw.sh info $(printf '%q' "$img") $(printf '%q' "$desc") > /dev/null; rc=\$?; rmdir \$t; exit \$rc; }" ||
+        die "the funeos-fwsig of $img not read, not flashed"
+    [[ $(S "md5sum < $xj" | cut -c1-32) == "$x_fwsig" ]] || die "the copy of $desc's funeos-fwsig is not $x_fwsig, not flashed"
+    judged=1
+    S "timeout $adb_s $sadb -s $ser push $xj /tmp/funeos-xfwsig > /dev/null" || die "$desc's funeos-fwsig not pushed, not flashed"
+    [[ $(D "chmod 700 $R/tmp/funeos-xfwsig && md5sum < $R/tmp/funeos-xfwsig; true" | cut -c1-32) == "$x_fwsig" ]] ||
+        die "$desc's funeos-fwsig on the unit is not $x_fwsig, not flashed"
+    while read -r n; do
+        out=$(D "sh $H dropsig $board $n $R/tmp/funeos-xfwsig; echo rc \$?")
+        rc=$(sed -n 's/^rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1)
+        sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
+        [[ $rc == 0 || ( $rc == 1 && $out == *"cardfw: $n checks, kept"* ) ]] ||
+            die "$desc's funeos-fwsig gave no verdict on $n, not flashed"
+    done <<< "$sigs"
+    judge_drop
+}
+
 helper_drop() {
     [[ -n $pushed || -n $T ]] || return 0
     D "rm -f $R/tmp/funeos-cardfw $R/tmp/funeos-datatable; true" > /dev/null
@@ -262,6 +294,7 @@ info() {
     x_size=$(awk '$1 == "size" {print $2}' <<< "$out")
     x_testkey=$(awk '$1 == "testkey" {print $2}' <<< "$out")
     x_trailer=$(awk '$1 == "trailer" {print $2}' <<< "$out")
+    x_fwsig=$(awk '$1 == "fwsig" {print $2}' <<< "$out")
     [[ $x_md5 =~ ^[0-9a-f]{32}$ && $x_build =~ ^[0-9a-f]{32}$ && $x_size =~ ^[0-9]+$ ]] || die "fw.sh info $1: $out"
     x_twin=$board.upt.$2-${x_md5:0:8}.bak
     [[ $x_twin =~ ^$board\.upt\.[A-Za-z0-9._+-]+\.bak$ ]] || die "twin name $x_twin"
@@ -433,6 +466,7 @@ finish() {
     set +e
     [[ -z $x_left ]] || say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board" >&2
     dock_off
+    judge_drop
     helper_drop
     lock_free
     return $rc
@@ -638,6 +672,7 @@ cmd_flash() {
     [[ $x_build != "$(fact bin)" && $x_build != "$(fact build)" ]] || die "$desc is the running build, nothing to flash"
     [[ $x_twin != "$(awk '{print $3}' <<< "$k_line")" ]] || die "$desc is K"
     (($(fact cardfree) * 1024 >= 2 * x_size + 67108864)) || die "card free $(fact cardfree) KB, want two images and 64 MB"
+    judge_sigs "$img" "$desc"
     dock_on
     push_twin "$img" "$x_twin" "$x_md5"
     D "sh $H mark $board $x_build" | sed 's/^/  /'

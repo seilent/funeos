@@ -536,6 +536,9 @@ void WebAuth::keep()
 {
     kept_account_ = account_;
     kept_tokens_ = tokens_;
+    for (const Admit& a : admits_)
+        if (a.evicted.id && a.epoch == epoch_)
+            kept_tokens_.push_back(a.evicted);
 }
 
 std::shared_ptr<WebOp> WebAuth::commit(uint32_t own)
@@ -568,8 +571,12 @@ void WebAuth::poll()
         Admit a = std::move(admits_.front());
         admits_.pop_front();
         if (a.op->ok) {
-            if (a.evicted.id)
+            if (a.evicted.id) {
                 evicted_.push_back(a.evicted.id);
+                kept_tokens_.erase(std::remove_if(kept_tokens_.begin(), kept_tokens_.end(),
+                                                  [&](const WebToken& t) { return t.id == a.evicted.id; }),
+                                   kept_tokens_.end());
+            }
             landed_.push_back(a);
             continue;
         }

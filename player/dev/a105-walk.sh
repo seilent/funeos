@@ -76,6 +76,7 @@ say() {
     "WALK_GPU CHANGED"*) VR="$VR gpu" ;;
     "WALK_PLAYLISTS CHANGED"*) VR="$VR playlists" ;;
     "WALK_BT companion left off"*) VR="$VR companion-off" ;;
+    "WALK_BT "*" dropped, gone "*) VR="$VR token-dropped" ;;
     "WALK_SCROBBLE CHANGED"*) VR="$VR scrobble" ;;
     "WALK_LOG KEPT-ASIDE"*) VR="$VR kept-aside" ;;
     WALK_LOG*MISMATCH*) VR="$VR log-mismatch" ;;
@@ -511,6 +512,82 @@ logs_back() {
     return $lb
 }
 
+tok_sum() {
+    tksm=$(md5sum "$1" 2> /dev/null | cut -d' ' -f1)
+    [ -n "$tksm" ] && echo "$tksm $(ls -ln "$1" | tr -s ' ' | cut -d' ' -f1,3,4)"
+}
+
+tok_aside() {
+    tkc=0
+    for tkx in "$D"/bt/companion.token*; do
+        [ -e "$tkx" ] || continue
+        if [ $tkc = 0 ]; then
+            mkdir "$S/token" && chmod 700 "$S/token" && true > "$S/token.list" && chmod 600 "$S/token.list" || return 1
+        fi
+        tks=$(tok_sum "$tkx") || return 1
+        echo "$tks ${tkx##*/}" >> "$S/token.list" || return 1
+        mv "$tkx" "$S/token/${tkx##*/}" || return 1
+        tkc=$((tkc + 1))
+    done
+    if [ $tkc = 0 ]; then
+        say "WALK_BT companion.token none in $D/bt, nothing moved aside"
+    else
+        say "WALK_BT companion.token moved aside: $tkc files [$(cut -d' ' -f5 "$S/token.list" | tr '\n' ' ')] in $S/token"
+    fi
+}
+
+tok_back() {
+    tkb=""
+    [ -d "$S/token" ] || return 0
+    tkf=0
+    true > "$S/token.owe" && chmod 600 "$S/token.owe" || return 1
+    while read -r tkm tkp tku tkg tkn; do
+        tke=""
+        if [ -e "$S/token/$tkn" ]; then
+            if [ "$(tok_sum "$S/token/$tkn")" != "$tkm $tkp $tku $tkg" ]; then
+                tke="MISMATCH in $S/token: md5, mode or owner differ from its list, kept there"
+            elif [ -e "$D/bt/$tkn" ]; then
+                tke="is in $D/bt with funeOS stopped and the saved one in $S/token: compare the two and keep one; to keep the saved one remove $D/bt/$tkn, to keep the other remove $S/token/$tkn and its $S/token.list line; then run: $(rcmd)"
+            elif ! mv "$S/token/$tkn" "$D/bt/$tkn"; then
+                tke="move back to $D/bt failed, kept in $S/token"
+            fi
+        elif [ ! -e "$D/bt/$tkn" ]; then
+            tke="missing in both $S/token and $D/bt"
+        fi
+        if [ -z "$tke" ] && [ "$(tok_sum "$D/bt/$tkn")" != "$tkm $tkp $tku $tkg" ]; then
+            tke="MISMATCH after the move back to $D/bt: md5, mode or owner differ from its list"
+            mv "$D/bt/$tkn" "$S/token/$tkn" 2> /dev/null && tke="$tke, moved to $S/token again"
+        fi
+        if [ -n "$tke" ]; then
+            say "WALK_BT $tkn $tke"
+            echo "$tkm $tkp $tku $tkg $tkn" >> "$S/token.owe"
+            tkf=1
+        else
+            say "WALK_BT $tkn back in $D/bt, md5, mode $tkp and owner $tku:$tkg as saved"
+            tkb="$tkb $tkn"
+        fi
+    done < "$S/token.list"
+    if [ $tkf = 0 ] && rmdir "$S/token"; then
+        rm -f "${S:?}/token.list" "${S:?}/token.owe"
+        return 0
+    fi
+    [ $tkf = 1 ] || say "WALK_BT $S/token holds files its list does not name, kept"
+    mv "$S/token.owe" "$S/token.list"
+    return 1
+}
+
+tok_kept() {
+    [ -n "$tkb" ] || return 0
+    tkv=$(sed -n 's/^companion=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)
+    for tkn in $tkb; do
+        if [ -e "$D/bt/$tkn" ]; then
+            say "WALK_BT $tkn present $1 (companion ${tkv:-unset})"
+        else
+            say "WALK_BT $tkn dropped, gone $1 (companion ${tkv:-unset})"
+        fi
+    done
+}
+
 urgent() {
     say "WALK_URGENT $1; the watchdog may reset the unit from about uptime $((${fed:-${stop_at:-0}} + 70)) s (last feed plus 70 s)"
 }
@@ -642,7 +719,7 @@ restore() {
         rm -f "${S:?}/madebin" "${S:?}/madegl" "${S:?}/nodev"
         echo "$FL" | tr ' ' '\n' > "$S/dev"
         volume0
-        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay, the play logs in $S/f and the walk keys in settings.ini; after the reset run: $(rcmd)"
+        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay, the play logs in $S/f$([ -d "$S/token" ] && echo ", the companion token in $S/token") and the walk keys in settings.ini; after the reset run: $(rcmd)"
         return 2
     fi
     ok=1
@@ -721,7 +798,9 @@ restore() {
             say "WALK_BT companion left off: companionPhone $rb, btLastPhone $rl${rn:+, ${rn% }}"
         fi
     fi
+    tok_back || ok=0
     start_player || ok=0
+    tok_kept "5 s after the start"
     if [ $ok = 1 ] && [ -e "$S/applied" ]; then
         if stash "$S/f" "$KP/save" mv; then
             say "WALK_KEPT the save the incomplete restore applied is in $KP/save"
@@ -736,6 +815,7 @@ restore() {
     fi
     if [ $ok = 1 ]; then
         rm -rf "${S:?}"
+        tok_kept "at WALK_RESTORED"
         say "WALK_RESTORED player $(pidof funeos) ${rn}$(grep -oE '"(status|position|volume)":("[a-z]*"|[0-9]*)' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" 2>&1)]"
         return 0
     fi
@@ -899,7 +979,7 @@ deadman() {
     : > "$V/nullsink"
     volume0
     start_player
-    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]; run: $(rcmd)"
+    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]$([ -d "$S/token" ] && echo ", the companion token stays in $S/token"); run: $(rcmd)"
 }
 
 dm_off() {
@@ -3400,6 +3480,7 @@ if [ ! -e "$V/noscrob" ]; then
 fi
 stop_player || { stopfail=1; say "WALK_STOP funeos still running after the stop"; exit 5; }
 logs_aside || { say "WALK_STOP the play log aside failed, the restore puts back what moved"; exit 5; }
+tok_aside || { say "WALK_STOP the companion token move aside failed, the restore puts back what moved"; exit 5; }
 if [ ! -d "$V" ]; then
     mkdir "$V" && chmod 755 "$V"
 fi

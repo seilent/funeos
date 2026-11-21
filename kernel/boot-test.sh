@@ -1060,6 +1060,34 @@ gauge_case() {
 t_v1_gauge() { gauge_case v1_gauge "$here/rootfs/module_driver" -1; }
 t_r1_gauge() { gauge_case r1_gauge "$r1mod" PA09; }
 
+stock_touch() {
+    echo "cst_i2c_bus_num=1 cst_i2c_addr=0x15 cst_x_coords_min=0 cst_y_coords_min=0 cst_x_coords_max=$1" \
+        "cst_y_coords_max=$2 cst_x_coords_flip=0 cst_y_coords_flip=0 cst_x_y_coords_exchange=0 cst_reset_gpio=PA17" \
+        "cst_irq_gpio=PA16 cst_power_en_gpio=-1 cst_power_en_level=1 cst_max_touch_number=1 cst_regulator_name=aldo2"
+}
+
+touch_loads() {
+    cp "$2/cst8xx_touch.sh" "$root/module_driver/"
+    loader cst8xx_touch.sh
+    expect "exit 0" eq "$rc" 0
+    expect "the open module, the stock values" eq "$(cat "$root/ev/loads")" "insmod cst8xx_touch.ko $(stock_touch "$3" "$4")"
+    stub insmod 'exit 1'
+    loader cst8xx_touch.sh
+    expect "a failed load: its rc" eq "$rc" 1
+    expect "a failed load: no stock module" eq "$(cut -d' ' -f1,2 "$root/ev/loads")" "insmod cst8xx_touch.ko"
+    finish "$1"
+}
+
+t_v1_touch() {
+    mkroot v1_touch
+    touch_loads v1_touch "$here/rootfs/module_driver" 240 320
+}
+
+t_r1_touch() {
+    r1root r1_touch
+    touch_loads r1_touch "$r1mod" 480 800
+}
+
 psroot() {
     mkroot "$1"
     mkdir -p "$root/sys/fs/pstore" "$root/proc/sys/kernel" "$root/usr/bin" "$root/ev/reg"

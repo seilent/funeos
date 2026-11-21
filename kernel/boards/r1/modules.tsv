@@ -22,3 +22,5 @@ keys	keyboard_adc_multifunc	-	module_driver/keyboard_adc_multifunc.ko	out:module
 keys	-	-	module_driver/keyboard_adc_multifunc.sh	kernel/boards/r1/rootfs/module_driver/keyboard_adc_multifunc.sh
 gauge	cw2015	-	module_driver/cw2015.ko	out:modules/cw2015.ko
 gauge	-	-	module_driver/cw2015.sh	kernel/boards/r1/rootfs/module_driver/cw2015.sh
+touch	cst8xx_touch	-	module_driver/cst8xx_touch.ko	out:r1/modules/cst8xx_touch.ko
+touch	-	-	module_driver/cst8xx_touch.sh	kernel/boards/r1/rootfs/module_driver/cst8xx_touch.sh

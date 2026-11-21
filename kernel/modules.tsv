@@ -28,3 +28,5 @@ fb	-	-	module_driver/soc_fb.sh	kernel/rootfs/module_driver/soc_fb.sh
 fb	-	-	module_driver/lcd_st7789_8080_8bit.sh	kernel/rootfs/module_driver/lcd_st7789_8080_8bit.sh
 msc	soc_msc	module_driver/soc_msc.ko	module_driver/soc_msc.ko	out:modules/soc_msc.ko
 msc	-	-	module_driver/soc_msc.sh	kernel/rootfs/module_driver/soc_msc.sh
+touch	cst8xx_touch	-	module_driver/cst8xx_touch.ko	out:modules/cst8xx_touch.ko
+touch	-	-	module_driver/cst8xx_touch.sh	kernel/rootfs/module_driver/cst8xx_touch.sh

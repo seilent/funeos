@@ -186,6 +186,17 @@ if [[ $level == all ]]; then
         { echo "kernel: r1 soc_aic.ko: drain params '$syms', ingenic_dma_read_dtc imports $dtc" >&2; exit 1; }
     aicdrain="drain params ${syms% }, imports ingenic_dma_read_dtc"
     echo "check: r1: soc_aic.ko: $aicdrain"
+    cp -r "$k/modules/cst8xx_touch" "$o/ext/r1-cst8xx_touch"
+    echo 'ccflags-y += -DCST_R1' >> "$o/ext/r1-cst8xx_touch/Makefile"
+    "${MK[@]}" M="$o/ext/r1-cst8xx_touch" modules
+    cp "$o/ext/r1-cst8xx_touch/cst8xx_touch.ko" "$r1mods/"
+    for f in "$mods/cst8xx_touch.ko:TempoTec V1" "$r1mods/cst8xx_touch.ko:HiBy R1"; do
+        desc=$(mips-linux-gnu-objcopy -O binary --only-section=.modinfo "${f%%:*}" /dev/stdout | tr '\0' '\n' |
+            sed -n 's/^description=//p')
+        [[ $desc == "CST8xx touch panel of the ${f#*:}" ]] ||
+            { echo "kernel: ${f%%:*}: description '$desc', want the ${f#*:} build" >&2; exit 1; }
+    done
+    echo "check: r1: cst8xx_touch.ko: the CST_R1 build, the V1 build in modules"
 fi
 rm -rf "$o/test.new"
 if [[ $level == all ]]; then
@@ -221,7 +232,8 @@ rm -rf "${o:?}/kstub"
 mkdir -p "$o/kstub/linux"
 for h in $(sed -n 's|^#include <linux/\(.*\)>$|\1|p' "$k/modules/sa_sound_switch/sa_sound_switch.c" \
     "$k/modules/keyboard_adc/keyboard_adc.c" "$k/modules/leds_sgm31324_add/leds_sgm31324_add.c" \
-    "$k/modules/cw2015/cw2015.c"); do
+    "$k/modules/cw2015/cw2015.c" "$k/modules/cst8xx_touch/cst8xx_touch.c"); do
+    mkdir -p "$(dirname "$o/kstub/linux/$h")"
     : > "$o/kstub/linux/$h"
 done
 gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/modules/sa_sound_switch/switch_test.c" \
@@ -245,6 +257,13 @@ gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -I"$o/kstub" "$k/
     -o "$o/gauge_test"
 "$o/gauge_test" > "$o/gauge_test.txt" || { grep FAIL "$o/gauge_test.txt"; echo "kernel: gauge_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/gauge_test.txt")"
+for t in touch_test:-UCST_R1 touch_r1_test:-DCST_R1; do
+    n=${t%%:*}
+    gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 "${t#*:}" -I"$o/kstub" \
+        "$k/modules/cst8xx_touch/touch_test.c" -o "$o/$n"
+    "$o/$n" > "$o/$n.txt" || { grep FAIL "$o/$n.txt"; echo "kernel: $n failed" >&2; exit 1; }
+    echo "kernel: $(tail -n 1 "$o/$n.txt")"
+done
 if [[ $level == all ]]; then
     python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
@@ -328,6 +347,8 @@ mv "$o/xImage.new" "$o/xImage"
     echo "$(tail -n 1 "$o/keys_plain_test.txt" | sed 's/^keys_plain_test: /keys_plain_test /')"
     echo "$(tail -n 1 "$o/led_test.txt" | sed 's/^led_test: /led_test /')"
     echo "$(tail -n 1 "$o/gauge_test.txt" | sed 's/^gauge_test: /gauge_test /')"
+    echo "$(tail -n 1 "$o/touch_test.txt" | sed 's/^touch_test: /touch_test /')"
+    echo "$(tail -n 1 "$o/touch_r1_test.txt" | sed 's/^touch_r1_test: /touch_r1_test /')"
     [[ $level != all ]] || sed -n 's/^check: //p' "$o/dtcheck.txt"
     for m in "$o"/modules/*.ko; do
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"

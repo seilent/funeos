@@ -735,6 +735,7 @@ quit() {
         if [ -f $d/state.json ]; then
             sed 's/"volume":[[:space:]]*[0-9]*/"volume":0/' $d/state.json > $d/state.json.tmp && chmod 644 $d/state.json.tmp &&
                 mv -f $d/state.json.tmp $d/state.json
+            ! grep -q '"volume":[[:space:]]*[1-9]' $d/state.json || res="${res:-the pin script ended early}, state.json keeps a volume above 0"
         fi
         sync
         (umask 022 && /usr/bin/funeos.sh restart < /dev/null > /dev/null 2>&1)

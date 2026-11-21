@@ -49,7 +49,6 @@ Bt::Bt(const BtOptions& o)
 
 bool Bt::start()
 {
-    spawn_limit();
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0 || wake_ < 0) {

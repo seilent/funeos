@@ -20,15 +20,6 @@ extern char** environ;
 
 namespace fd {
 
-void spawn_limit()
-{
-    rlimit rl;
-    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 4096)) {
-        rl.rlim_cur = 4096;
-        setrlimit(RLIMIT_NOFILE, &rl);
-    }
-}
-
 namespace {
 
 struct Child {

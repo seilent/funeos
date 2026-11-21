@@ -869,7 +869,7 @@ bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, con
 }
 
 bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
-                FrameScratch& sc, const Plan* pl)
+                const FrameSources& src, FrameScratch& sc, const Plan* pl)
 {
     Rect r;
     if (!scrim_fits(f, q, l, n, t, oc, nc, dx, dy, r))
@@ -879,36 +879,117 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
     if (r.empty())
         return true;
     const uint8_t* skip = pl && pl->cover ? sc.row_cover.data() : nullptr;
-    FrameScratch::ScrimKey k{l.s.px, q.version, l.gen, n.rgb, n.a};
-    size_t area = (size_t)t.s.w * t.s.h;
     if constexpr (kRowsLayout) {
+        constexpr uint8_t kBuilt = FrameScratch::kRowBuilt, kSeen = FrameScratch::kRowSeen;
+        FrameScratch::ScrimKey k{l.s.px, 0, 0, n.rgb, n.a};
+        size_t area = (size_t)t.s.w * t.s.h;
         bool lent = sc.lent_ok[1] && sc.lent[1].bytes >= area * sizeof(Pix);
-        const void* store = lent ? sc.lent[1].px : static_cast<const void*>(sc.scrim.data());
-        bool held = sc.scrim_held == k && sc.scrim_store == store && (lent || sc.scrim.size() == area);
-        if (!held && sc.scrim_seen == k) {
-            if (!lent)
-                sc.scrim.resize(area);
-            store = lent ? sc.lent[1].px : static_cast<const void*>(sc.scrim.data());
-            Surface cs = surface_of(static_cast<Pix*>(const_cast<void*>(store)), t.s.w, t.s.h);
-            scrim(l.s, cs, cs.rect(), n.rgb, n.a, false);
-            if (sc.held)
-                sc.held->comp_valid = false;
+        const void* store = lent ? sc.lent[1].px : nullptr;
+        if (!lent && sc.scrim.size() == area)
+            store = sc.scrim.data();
+        if (sc.scrim_rows.size() != (size_t)t.s.h) {
+            sc.scrim_rows.assign((size_t)t.s.h, 0);
+            sc.scrim_held = sc.scrim_seen = FrameScratch::ScrimKey{};
+        }
+        uint8_t* st = sc.scrim_rows.data();
+        auto stale = [&](uint8_t bit, int y0, int y1) {
+            for (int y = std::max(y0, 0); y < std::min(y1, t.s.h); y++)
+                st[y] &= (uint8_t)~bit;
+        };
+        uint32_t asked = 0;
+        int how = 0;
+        Rect d;
+        auto move = [&](uint8_t bit, uint32_t& ver, uint32_t& gen) {
+            if (q.version != ver) {
+                if (!how || asked != ver) {
+                    bool known = src.damage(q.layer, ver, q.version, d);
+                    how = known ? 1 : 2;
+                    asked = ver;
+                    (known ? sc.scrim_spans : sc.scrim_gaps)++;
+                }
+                if (how == 1)
+                    stale(bit, d.y0, d.y1);
+                else
+                    stale(bit, 0, t.s.h);
+            } else if (l.gen != gen) {
+                stale(bit, 0, t.s.h);
+            }
+            ver = q.version;
+            gen = l.gen;
+        };
+        if (sc.scrim_held == k && sc.scrim_store != store) {
+            stale(kBuilt, 0, t.s.h);
+            sc.scrim_store = store;
+            sc.scrim_ver = q.version;
+            sc.scrim_gen = l.gen;
+        } else if (sc.scrim_held == k) {
+            move(kBuilt, sc.scrim_ver, sc.scrim_gen);
+        }
+        if (sc.scrim_seen == k) {
+            move(kSeen, sc.scrim_seen_ver, sc.scrim_seen_gen);
+        } else {
+            stale(kSeen, 0, t.s.h);
+            sc.scrim_seen = k;
+            sc.scrim_seen_ver = q.version;
+            sc.scrim_seen_gen = l.gen;
+        }
+        bool mine = sc.scrim_held == k, build = false;
+        for (int y = r.y0; y < r.y1 && !build; y++)
+            build = (!skip || !skip[y]) && (st[y] & kSeen) && !(mine && (st[y] & kBuilt));
+        if (build && !mine) {
+            stale(kBuilt, 0, t.s.h);
             sc.scrim_held = k;
             sc.scrim_store = store;
-            sc.scrim_builds++;
-            sc.lent_written[1] = sc.lent_written[1] || lent;
-            held = true;
-        } else if (held) {
-            sc.scrim_hits++;
+            sc.scrim_ver = q.version;
+            sc.scrim_gen = l.gen;
+            mine = true;
         }
-        sc.scrim_seen = k;
-        if (held) {
-            Surface cs = surface_of(static_cast<Pix*>(const_cast<void*>(store)), t.s.w, t.s.h);
-            for (int y = r.y0; y < r.y1; y++)
-                if (!skip || !skip[y])
-                    copy_px(t.s.px + t.s.index(r.x0, y), cs.px + cs.index(r.x0, y), r.x1 - r.x0);
-            return true;
+        if (build && !store) {
+            sc.scrim.resize(area);
+            store = sc.scrim.data();
+            sc.scrim_store = store;
         }
+        Surface cs = surface_of(static_cast<Pix*>(const_cast<void*>(store)), t.s.w, t.s.h);
+        auto act = [&](int y) { return mine && (st[y] & kBuilt) ? 0 : (st[y] & kSeen) ? 1 : 2; };
+        bool direct = false, built = false, copied = false;
+        for (int y = r.y0; y < r.y1;) {
+            if (skip && skip[y]) {
+                y++;
+                continue;
+            }
+            int a = act(y), e = y + 1;
+            while (e < r.y1 && !(skip && skip[e]) && act(e) == a)
+                e++;
+            if (a == 2) {
+                scrim(l.s, t.s, Rect{r.x0, y, r.x1, e}, n.rgb, n.a, false);
+                for (int j = y; j < e; j++)
+                    st[j] |= kSeen;
+                sc.scrim_rows_direct += (uint32_t)(e - y);
+                sc.scrim_runs++;
+                direct = true;
+            } else {
+                if (a == 1) {
+                    scrim(l.s, cs, Rect{0, y, t.s.w, e}, n.rgb, n.a, false);
+                    for (int j = y; j < e; j++)
+                        st[j] |= kBuilt;
+                    if (sc.held)
+                        sc.held->comp_valid = false;
+                    sc.lent_written[1] = sc.lent_written[1] || lent;
+                    sc.scrim_rows_built += (uint32_t)(e - y);
+                    sc.scrim_runs++;
+                    built = true;
+                } else {
+                    sc.scrim_rows_copied += (uint32_t)(e - y);
+                    copied = true;
+                }
+                for (int j = y; j < e; j++)
+                    copy_px(t.s.px + t.s.index(r.x0, j), cs.px + cs.index(r.x0, j), r.x1 - r.x0);
+            }
+            y = e;
+        }
+        sc.scrim_builds += built;
+        sc.scrim_hits += copied && !built && !direct;
+        return true;
     }
     for (int y = r.y0; y < r.y1;) {
         if (skip && skip[y]) {
@@ -2166,7 +2247,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             }
             if (i == first && i + 1 < i1 &&
                 page_scrim(f, q, lr, f.ops[i + 1], t, oc, shift(f.ops[i + 1].clip, dx, dy).intersect(clip), dx, dy,
-                           sc, pl)) {
+                           src, sc, pl)) {
                 i++;
                 continue;
             }
@@ -2336,7 +2417,7 @@ size_t FrameScratch::bytes() const
                leave_idx.capacity() + part_rows.r16.capacity() * sizeof(PartRow<uint16_t>) +
                part_rows.r32.capacity() * sizeof(PartRow<uint32_t>) +
                (map_x.capacity() + map_y.capacity() + over_x.capacity() + over_y.capacity()) * sizeof(int) +
-               scrim.capacity() * sizeof(Pix) + skip.capacity() * sizeof(ColSpan);
+               scrim.capacity() * sizeof(Pix) + scrim_rows.capacity() + skip.capacity() * sizeof(ColSpan);
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();

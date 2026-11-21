@@ -9,8 +9,7 @@ log=$r/tmp/funeos/funeos-wifi.log
 script=$here/udhcpc.script
 bin=$r/usr/sbin
 resolv=$r/etc/resolv.conf
-bss_wpa=1000
-bss_max=$bss_wpa
+bss_max=1000
 if [ "${FUNEOS_WIFI_DEV:-}" = 1 ]; then
     run=${FUNEOS_WIFI_RUN:-$run}
     conf=${FUNEOS_WIFI_CONF:-$conf}
@@ -24,7 +23,8 @@ lock=$run/lock
 own=0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 case $board in
-    v1 | r1 | a105) hname=fune-$board ;;
+    v1 | r1) hname=fune-$board bss_wpa=200 ;;
+    a105) hname=fune-$board bss_wpa=1000 ;;
     *) hname= ;;
 esac
 wl=30b40000.mmc

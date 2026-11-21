@@ -50,7 +50,7 @@ read -r kind stock_md5 unpack <<< "$(conf base)"
 read -r fs comp block fsmax <<< "$(conf fs)"
 read -r -a tools <<< "$(conf tools)"
 if [[ $kind == stock ]]; then
-    need ximax chunk delete alsa mtdtools nvram exec pack rootroom
+    need ximax chunk delete alsa mtdtools nvram wpa_stock exec pack rootroom
     [[ -n $stock_md5 && ($unpack == scratch || $unpack == kept) ]] || die "$recipe base is not stock MD5 scratch|kept"
     [[ $fs == squashfs && $(conf pack) == ota ]] || die "$recipe is not a squashfs ota recipe"
     mtd2=$fsmax
@@ -65,6 +65,8 @@ if [[ $kind == stock ]]; then
     read -r -a coex <<< "$(conf nvram)"
     nvram=${coex[0]}
     coex=("${coex[@]:1}")
+    read -r wpa wpa_md5 <<< "$(conf wpa_stock)"
+    [[ -n $wpa && $wpa_md5 =~ ^[0-9a-f]{32}$ ]] || die "$recipe wpa_stock is not PATH MD5"
     read -r -a execs <<< "$(conf exec)"
 elif [[ $kind == stage ]]; then
     need dirs fonts fallback
@@ -726,6 +728,9 @@ EOF
             die "$nvram does not hold exactly one $f"
     done
     echo "fw-$b: $nvram holds ${coex[*]}"
+    have=$(sudo -n md5sum < "$t/rn/$wpa" | cut -c1-32)
+    [[ $have == "$wpa_md5" ]] || die "$wpa md5 $have, funeos-wifi's bss_wpa 200 is the default of the stock $wpa_md5"
+    echo "fw-$b: $wpa is the stock $wpa_md5"
     f=$(tag_of <(sudo -n cat "$t/rn/usr/bin/funeos"))
     [[ -n $f && $(sudo -n cat "$t/rn/etc/funeos/version") == "$f" ]] ||
         die "/etc/funeos/version is not the FUNEOS_VERSION ${f:-none} of usr/bin/funeos"

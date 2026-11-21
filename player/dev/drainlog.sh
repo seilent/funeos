@@ -109,9 +109,12 @@ status)
     ;;
 pull)
     dir=$(D "sh $dev/drain.sh dir 2>/dev/null; true")
-    [[ $dir == /*/funeos/drain ]] || { echo "drainlog.sh: no card mounted on $serial" >&2; exit 1; }
-    mapfile -t csvs < <(D "ls $dir/*.csv 2>/dev/null; true")
+    [[ $dir =~ ^/[A-Za-z0-9._/-]+/funeos/drain$ ]] || { echo "drainlog.sh: no card mounted on $serial" >&2; exit 1; }
+    mapfile -t csvs < <(D "for f in $dir/*.csv; do [ -f \"\$f\" ] && echo \"\$f\"; done; true")
     ((${#csvs[@]})) || { echo "drainlog.sh: no CSV in $dir" >&2; exit 1; }
+    for f in "${csvs[@]}"; do
+        [[ ${f%/*} == "$dir" && ${f##*/} =~ ^[A-Za-z0-9._+-]+\.csv$ ]] || { echo "drainlog.sh: '$f' in $dir is not a CSV name drainlog.sh pulls" >&2; exit 1; }
+    done
     if [[ $at == local ]]; then
         dest=$repo/bench/out/drain
         mkdir -p "$dest"

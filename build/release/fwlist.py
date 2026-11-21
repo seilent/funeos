@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FWSEQ = os.path.join(HERE, "..", "sign", "fwseq.sh")
+FWSTATE = os.path.join(HERE, "..", "sign", "fwstate.py")
+MAGIC = b"FNFWSIG1"
+END = b"FNFWEND1"
+STATEMENT_MAX = 512
+LIST_MAX = 64 * 1024
+RELEASE_MAX = 32
+N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+NO_UTC = "1970-01-01T00:00:00Z"
+seqs = {}
+
+
+def fail(msg):
+    print("fwlist.py: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def fwseq(v):
+    if v not in seqs:
+        r = subprocess.run(["bash", FWSEQ, v], capture_output=True, text=True)
+        if r.returncode != 0 or not re.fullmatch(r"[0-9]+\n", r.stdout):
+            fail(f"fwseq.sh {v!r} failed: {r.stderr.strip()}")
+        seqs[v] = int(r.stdout)
+    return seqs[v]
+
+
+def printable(b):
+    return all(0x21 <= c <= 0x7E for c in b)
+
+
+def parse(b):
+    if len(b) > STATEMENT_MAX or b[:8] != MAGIC or len(b) < 16:
+        return None
+    at = 16
+    f = {"key": b[8:16].hex()}
+    for k in ("board", "version"):
+        if at >= len(b) or b[at] > len(b) - at - 1:
+            return None
+        n = b[at]
+        f[k] = b[at + 1 : at + 1 + n]
+        at += 1 + n
+    if len(b) != at + 12 + 32 + 64:
+        return None
+    if not f["board"] or not printable(f["board"]) or not f["version"] or len(f["version"]) > 64:
+        return None
+    if not printable(f["version"]):
+        return None
+    f["board"], f["version"] = f["board"].decode(), f["version"].decode()
+    f["seq"], f["size"] = struct.unpack_from("<IQ", b, at)
+    f["sha"] = b[at + 12 : at + 44].hex()
+    f["r"] = int.from_bytes(b[-64:-32], "big")
+    f["s"] = int.from_bytes(b[-32:], "big")
+    return f
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def statement(path):
+    f = parse(read(path))
+    if f is None:
+        fail(f"{path} is not an FNFWSIG1 statement")
+    return f
+
+
+def utc(path):
+    t = read(path).decode(errors="replace")
+    if not t.endswith("\n") or not UTC.fullmatch(t[:-1]):
+        fail(f"{path} is not one UTC line")
+    return t[:-1]
+
+
+def site(path):
+    boards, keys = {}, []
+    for n, line in enumerate(read(path).decode().splitlines(), 1):
+        w = line.split()
+        if (len(w) == 2 or len(w) == 3 and w[1] == "listed") and re.fullmatch(r"[a-z0-9]+", w[0]) and \
+                w[1] in ("listed", "held") and w[0] != "key":
+            if w[0] in boards:
+                fail(f"{path}:{n} names {w[0]} twice")
+            if len(w) == 3 and fwseq(w[2]) == 0:
+                fail(f"{path}:{n}: {w[0]} listed from {w[2]}, outside fwseq.sh's rule or seq 0")
+            boards[w[0]] = (w[1], fwseq(w[2]) if len(w) == 3 else 0)
+        elif len(w) == 2 and w[0] == "key" and re.fullmatch(r"[0-9a-f]{16}", w[1]):
+            keys.append(w[1])
+        else:
+            fail(f"{path}:{n} is not a board or key line: {line!r}")
+    if not any(s == "listed" for s, _ in boards.values()):
+        fail(f"{path} lists no board")
+    return boards, keys
+
+
+def sizes(path):
+    out = {}
+    for n, line in enumerate(read(path).decode().splitlines(), 1):
+        w = line.split(" ", 3)
+        if len(w) != 4 or w[0] not in ("f", "d", "l"):
+            fail(f"{path}:{n} is not a list line")
+        if w[0] == "f":
+            if not w[1].isdigit():
+                fail(f"{path}:{n} has no size")
+            out[w[3]] = int(w[1])
+    return out
+
+
+def version_dir(fw, v, boards, have):
+    d = os.path.join(fw, v)
+    if not os.path.isdir(d) or os.path.islink(d):
+        fail(f"{d} is not a version dir")
+    seq = fwseq(v)
+    if seq == 0:
+        fail(f"{d}: {v} is outside fwseq.sh's rule or seq 0")
+    held = [b for b, (s, _) in boards.items() if s == "held"]
+    e = {"version": v, "seq": seq}
+    if not os.path.isfile(os.path.join(d, "published")):
+        fail(f"{d} has no published")
+    e["published"] = utc(os.path.join(d, "published"))
+    if os.path.lexists(os.path.join(d, "promoted")):
+        e["promoted"] = utc(os.path.join(d, "promoted"))
+    for p in sorted(have):
+        if p.startswith(f"fw/{v}/") and any(p[len(v) + 4 :].startswith(b + ".") for b in held):
+            fail(f"{p} is a file of a held board")
+    got = {}
+    for name in sorted(os.listdir(d)):
+        for b in held:
+            if name.startswith(b + "."):
+                fail(f"{d}/{name} is a file of {b}, held")
+        if not name.endswith(".sig"):
+            continue
+        st = statement(os.path.join(d, name))
+        img = name[:-4]
+        if boards.get(st["board"], ("",))[0] != "listed":
+            fail(f"{d}/{name} is a statement for {st['board']}, not a listed board")
+        if st["board"] in got:
+            fail(f"{d} holds two statements for {st['board']}")
+        if st["version"] != v or st["seq"] != seq:
+            fail(f"{d}/{name} names {st['version']} seq {st['seq']}, the dir is {v} seq {seq}")
+        p = f"fw/{v}/{img}"
+        if p not in have:
+            fail(f"{d}/{name}: no {p} on the site")
+        if have[p] != st["size"]:
+            fail(f"{d}/{name} says {st['size']} bytes, {p} is {have[p]}")
+        sig = read(os.path.join(d, name))
+        got[st["board"]] = {"size": st["size"], "sha256": st["sha"], "sigSize": len(sig),
+                            "sigSha256": hashlib.sha256(sig).hexdigest()}
+    for b, (s, since) in boards.items():
+        if s == "listed" and since <= seq and b not in got:
+            fail(f"{d} has no statement for {b}")
+    e["boards"] = {b: got[b] for b in sorted(got)}
+    return e
+
+
+def build(a):
+    boards, _ = site(a.site)
+    have = sizes(a.list)
+    dirs = []
+    if os.path.isdir(a.fw):
+        for v in sorted(os.listdir(a.fw)):
+            dirs.append(version_dir(a.fw, v, boards, have))
+    rel = sorted((e for e in dirs if "promoted" in e), key=lambda e: -e["seq"])
+    top = max((e["seq"] for e in rel), default=0)
+    rest = sorted((e for e in dirs if "promoted" not in e), key=lambda e: -e["seq"])
+    early = [rest[0]] if rest and rest[0]["seq"] > top else []
+    stamps = [e["published"] for e in dirs] + [e["promoted"] for e in rel]
+    o = {"format": 1, "built": max(stamps, default=NO_UTC), "release": rel[:RELEASE_MAX], "early": early}
+    data = (json.dumps(o, indent=2) + "\n").encode()
+    reader(data, "the list")
+    tmp = a.out + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, a.out)
+    print(f"fwlist.py: {a.out} release {' '.join(e['version'] for e in rel[:RELEASE_MAX]) or '-'} early "
+          f"{' '.join(e['version'] for e in early) or '-'}")
+
+
+def jint(v):
+    return type(v) is int
+
+
+def reader(data, what):
+    if len(data) > LIST_MAX:
+        fail(f"{what} is {len(data)} bytes, over {LIST_MAX}")
+    try:
+        o = json.loads(data)
+    except ValueError as e:
+        fail(f"{what} does not parse: {e}")
+    if not isinstance(o, dict) or not jint(o.get("format")) or o["format"] != 1:
+        fail(f"{what} is not format 1")
+    seen = set()
+    for ch in ("release", "early"):
+        es = o.get(ch)
+        if not isinstance(es, list):
+            fail(f"{what} has no {ch} list")
+        if ch == "early" and len(es) > 1:
+            fail(f"{what} has {len(es)} early entries")
+        for e in es:
+            if not isinstance(e, dict) or not isinstance(e.get("version"), str):
+                fail(f"{what}: a {ch} entry with no version")
+            v = e["version"]
+            if fwseq(v) == 0:
+                fail(f"{what}: {v!r} is outside fwseq.sh's rule or seq 0")
+            if not jint(e.get("seq")) or e["seq"] != fwseq(v):
+                fail(f"{what}: {v} seq {e.get('seq')!r}, want {fwseq(v)}")
+            if v in seen:
+                fail(f"{what}: {v} twice")
+            seen.add(v)
+            bs = e.get("boards")
+            if not isinstance(bs, dict) or not bs:
+                fail(f"{what}: {v} has no boards")
+            for b, f in bs.items():
+                if not isinstance(f, dict) or not jint(f.get("size")) or not jint(f.get("sigSize")):
+                    fail(f"{what}: {v} {b} size or sigSize is not an integer")
+                if not all(isinstance(f.get(k), str) and HEX64.fullmatch(f[k]) for k in ("sha256", "sigSha256")):
+                    fail(f"{what}: {v} {b} sha256 or sigSha256 is not 64 hex")
+    return o
+
+
+def check(a):
+    reader(read(a.file), a.file)
+    print(f"fwlist.py: {a.file} reads")
+
+
+def show(a):
+    f = statement(a.statement)
+    print(f["key"], f["board"], f["version"], f["seq"], f["size"], f["sha"])
+
+
+def s1(a):
+    with open(a.image, "rb") as f:
+        size = f.seek(0, 2)
+        if size < 12:
+            fail(f"{a.image} has no trailer")
+        f.seek(size - 12)
+        tail = f.read(12)
+        n = struct.unpack("<I", tail[:4])[0]
+        if tail[4:] != END or n > STATEMENT_MAX or n > size - 12:
+            fail(f"{a.image} has no trailer")
+        f.seek(size - 12 - n)
+        b = f.read(n)
+    st = parse(b)
+    if st is None or st["size"] != size - 12 - n or st["size"] % 2048:
+        fail(f"{a.image} has a damaged trailer")
+    tmp = a.out + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(b)
+    os.replace(tmp, a.out)
+
+
+def lax(b):
+    at = 16
+    f = {}
+    for k in ("board", "version"):
+        n = b[at]
+        f[k] = b[at + 1 : at + 1 + n]
+        at += 1 + n
+    return f
+
+
+SHAPES = {
+    "plain": lambda f, b, p: True,
+    "key2": lambda f, b, p: True,
+    "flip": lambda f, b, p: True,
+    "swap": lambda f, b, p: True,
+    "unknown": lambda f, b, p: True,
+    "r-high": lambda f, b, p: b[-64] >= 0x80,
+    "r-lead0": lambda f, b, p: b[-64] == 0,
+    "s-high": lambda f, b, p: b[-32] >= 0x80,
+    "s-lead0": lambda f, b, p: b[-32] == 0,
+    "r-zero": lambda f, b, p: f["r"] == 0,
+    "s-zero": lambda f, b, p: f["s"] == 0,
+    "r-n": lambda f, b, p: f["r"] == N,
+    "s-n": lambda f, b, p: f["s"] == N,
+    "s-max": lambda f, b, p: f["s"] == (1 << 256) - 1,
+    "version65": lambda f, b, p: len(lax(b)["version"]) == 65,
+    "version-ctl": lambda f, b, p: any(c < 0x21 for c in lax(b)["version"]),
+    "version-empty": lambda f, b, p: lax(b)["version"] == b"",
+    "board-empty": lambda f, b, p: lax(b)["board"] == b"",
+    "long": lambda f, b, p: b == p + b"\0",
+    "short": lambda f, b, p: b == p[:-1],
+}
+
+
+def vectors_fwseq(lines):
+    out = []
+    for n, line in enumerate(lines, 1):
+        w = line.split()
+        if len(w) == 3 and w[0] == "fwseq":
+            out.append(f"fwseq {w[1]} {fwseq(w[1])}")
+        elif len(w) == 4 and w[0] == "device":
+            head = w[1].split("-", 1)[0]
+            s = fwseq(head)
+            out.append(f"device {w[1]} {s} {'none' if s == 0 else 'exact' if head == w[1] else 'suffixed'}")
+        else:
+            fail(f"line {n} is not a fwseq or device line")
+    return out
+
+
+def vectors_fwsig(lines):
+    out, keys, image, plain = [], {}, None, None
+    with tempfile.TemporaryDirectory() as d:
+        for n, line in enumerate(lines, 1):
+            w = line.split()
+            if len(w) == 4 and w[0] == "image":
+                body = bytes.fromhex(w[2]) * int(w[1])
+                image = os.path.join(d, "image")
+                with open(image, "wb") as f:
+                    f.write(body)
+                out.append(f"image {len(body)} {w[2]} {hashlib.sha256(body).hexdigest()}")
+            elif len(w) == 4 and w[0] == "key":
+                pem = os.path.join(d, "key.pem")
+                subprocess.run(["python3", FWSTATE, "test-key", "--seed", w[3], "--out", pem], check=True)
+                kid, point = subprocess.run(["python3", FWSTATE, "pub", "--key", pem], check=True, capture_output=True,
+                                            text=True).stdout.split()
+                keys[kid] = point
+                out.append(f"key {kid} {point} {w[3]}")
+            elif len(w) == 3 and w[1] in SHAPES and image:
+                b = bytes.fromhex(w[2])
+                if w[1] == "plain":
+                    plain = b
+                f = parse(b)
+                if f is None:
+                    o = "layout"
+                elif f["key"] not in keys:
+                    o = "key"
+                else:
+                    st = os.path.join(d, "st")
+                    with open(st, "wb") as x:
+                        x.write(b)
+                    r = subprocess.run(["python3", FWSTATE, "check", "--testkey", "--image", image, "--statement", st,
+                                        "--board", f["board"]], capture_output=True, text=True)
+                    if r.returncode == 0:
+                        o = "ok"
+                    elif r.stderr.strip().endswith("signature does not verify"):
+                        o = "signature"
+                    else:
+                        fail(f"line {n} {w[1]}: {r.stderr.strip()}")
+                if plain is None or not SHAPES[w[1]](f, b, plain):
+                    fail(f"line {n} {w[1]} is not the statement its name says")
+                out.append(f"{o} {w[1]} {w[2]}")
+            else:
+                fail(f"line {n} is not an image, key or known vector line, or comes before the image line")
+    return out
+
+
+def vectors(a):
+    lines = read(a.file).decode().splitlines()
+    out = vectors_fwseq(lines) if a.kind == "fwseq" else vectors_fwsig(lines)
+    sys.stdout.write("\n".join(out) + "\n")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="fwlist.py")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build")
+    b.add_argument("--site", required=True)
+    b.add_argument("--fw", required=True)
+    b.add_argument("--list", required=True)
+    b.add_argument("--out", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("file")
+    s = sub.add_parser("show")
+    s.add_argument("statement")
+    t = sub.add_parser("s1")
+    t.add_argument("--image", required=True)
+    t.add_argument("--out", required=True)
+    v = sub.add_parser("vectors")
+    v.add_argument("kind", choices=("fwseq", "fwsig"))
+    v.add_argument("file")
+    a = p.parse_args()
+    {"build": build, "check": check, "show": show, "s1": s1, "vectors": vectors}[a.cmd](a)
+
+
+main()

@@ -1,0 +1,71 @@
+--- a/profiles/audio/avrcp.c
++++ b/profiles/audio/avrcp.c
+@@ -3681,8 +3681,7 @@
+ 		player = create_ct_player(session, id);
+ 		if (player == NULL)
+ 			return NULL;
+-	} else if (player->features != NULL)
+-		return player;
++	}
+ 
+ 	mp = player->user_data;
+ 
+@@ -3692,6 +3691,17 @@
+ 
+ 	media_player_set_subtype(mp, subtype_to_string(subtype));
+ 
++	namelen = get_be16(&operands[26]);
++	if (namelen > 0 && namelen + 28 == len) {
++		namelen = MIN(namelen, sizeof(name) - 1);
++		memcpy(name, &operands[28], namelen);
++		name[namelen] = '\0';
++		media_player_set_name(mp, name);
++	}
++
++	if (player->features != NULL)
++		return player;
++
+ 	curval = media_player_get_status(mp);
+ 	strval = status_to_string(operands[7]);
+ 
+@@ -3702,14 +3712,6 @@
+ 
+ 	avrcp_player_parse_features(player, &operands[8]);
+ 
+-	namelen = get_be16(&operands[26]);
+-	if (namelen > 0 && namelen + 28 == len) {
+-		namelen = MIN(namelen, sizeof(name) - 1);
+-		memcpy(name, &operands[28], namelen);
+-		name[namelen] = '\0';
+-		media_player_set_name(mp, name);
+-	}
+-
+ 	if (player->addressed)
+ 		set_browsed_player(session, player);
+ 
+--- a/profiles/audio/player.c
++++ b/profiles/audio/player.c
+@@ -1486,6 +1486,7 @@
+ 
+ 	DBG("%s", type);
+ 
++	g_free(mp->type);
+ 	mp->type = g_strdup(type);
+ 
+ 	g_dbus_emit_property_changed(btd_get_dbus_connection(),
+@@ -1500,6 +1501,7 @@
+ 
+ 	DBG("%s", subtype);
+ 
++	g_free(mp->subtype);
+ 	mp->subtype = g_strdup(subtype);
+ 
+ 	g_dbus_emit_property_changed(btd_get_dbus_connection(),
+@@ -1514,6 +1516,7 @@
+ 
+ 	DBG("%s", name);
+ 
++	g_free(mp->name);
+ 	mp->name = g_strdup(name);
+ 
+ 	g_dbus_emit_property_changed(btd_get_dbus_connection(),

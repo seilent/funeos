@@ -23,6 +23,12 @@ constexpr size_t kSideReadCap = 64u << 10;
 constexpr size_t kSideIdMax = 12;
 constexpr size_t kRecordMax = 1u << 20;
 constexpr int64_t kJobPollMs = 1000;
+constexpr int64_t kRxLenMax = 86400000;
+constexpr int64_t kRxBackMs = 600000;
+constexpr int64_t kRxBackSlackMs = 5000;
+constexpr int64_t kRxRepeatEndMs = 10000;
+constexpr int64_t kRxRepeatStartMs = 5000;
+constexpr std::string_view kRxUnknown = "<unknown>";
 
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
 {
@@ -108,6 +114,8 @@ uint64_t random_id()
     return v ? v : 1;
 }
 
+bool rx_len_ok(int64_t dur) { return play_len_ok(dur) && dur <= kRxLenMax; }
+
 }
 
 std::string play_text(const std::string& s)
@@ -118,6 +126,16 @@ std::string play_text(const std::string& s)
     while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80)
         n--;
     return s.substr(0, n);
+}
+
+std::string_view play_trim(std::string_view s)
+{
+    size_t a = 0, b = s.size();
+    while (a < b && (unsigned char)s[a] <= ' ')
+        a++;
+    while (b > a && (unsigned char)s[b - 1] <= ' ')
+        b--;
+    return s.substr(a, b - a);
 }
 
 std::vector<uint8_t> play_record(const PlayEntry& e)
@@ -611,14 +629,14 @@ void PlayTracker::add(int64_t pos, int64_t boot, bool live)
 
 void PlayTracker::cross(int64_t pos, bool live)
 {
-    if (crossed_ || dur_ <= 30000 || (int64_t)played_ < rule_ms(dur_))
+    if (crossed_ || !play_len_ok(dur_) || (int64_t)played_ < play_rule_ms(dur_))
         return;
     crossed_ = true;
     PlayEntry e = entry_;
     e.played_ms = played_;
     if (!e.dur_ms)
         e.dur_ms = (uint32_t)dur_;
-    e.live_seen = live && linked_ + std::max<int64_t>(0, dur_ - pos) >= rule_ms(dur_);
+    e.live_seen = live && linked_ + std::max<int64_t>(0, dur_ - pos) >= play_rule_ms(dur_);
     e.boot_open = boot_open_;
     done_.push_back(std::move(e));
 }
@@ -681,9 +699,97 @@ void PlayTracker::sample(const PlaySample& s)
 
 int64_t PlayTracker::due(int64_t now) const
 {
-    if (!open_ || crossed_ || !counting_ || dur_ <= 30000)
+    if (!open_ || crossed_ || !counting_ || !play_len_ok(dur_))
         return -1;
-    return now + std::max<int64_t>(0, rule_ms(dur_) - (int64_t)played_);
+    return now + std::max<int64_t>(0, play_rule_ms(dur_) - (int64_t)played_);
+}
+
+bool RxPlays::same(const RxSample& s, std::string_view title, std::string_view artist) const
+{
+    return device_ == s.device && name_ == s.name && title_ == title && artist_ == artist;
+}
+
+bool RxPlays::back(const RxSample& s) const
+{
+    return s.boot_ms - left_boot_ <= kRxBackMs && (pos_ < 0 || s.pos_ms < 0 || s.pos_ms >= pos_ - kRxBackSlackMs);
+}
+
+bool RxPlays::repeat(const RxSample& s) const
+{
+    return dur_ > 0 && pos_ >= dur_ - kRxRepeatEndMs && s.pos_ms >= 0 && s.pos_ms < pos_ &&
+           s.pos_ms < kRxRepeatStartMs;
+}
+
+void RxPlays::start(const RxSample& s, std::string_view title, std::string_view artist)
+{
+    open_ = true;
+    crossed_ = false;
+    played_ = 0;
+    boot_open_ = s.boot_ms;
+    device_.assign(s.device);
+    name_.assign(s.name);
+    title_.assign(title);
+    artist_.assign(artist);
+}
+
+void RxPlays::cross()
+{
+    if (crossed_ || !rx_len_ok(dur_) || (int64_t)played_ < play_rule_ms(dur_))
+        return;
+    crossed_ = true;
+    RxPlay p;
+    p.entry.title = play_text(title_);
+    p.entry.artist = play_text(artist_);
+    p.entry.album = play_text(album_);
+    p.entry.dur_ms = (uint32_t)dur_;
+    p.entry.played_ms = played_;
+    p.entry.boot_open = boot_open_;
+    p.name = name_;
+    done_.push_back(std::move(p));
+}
+
+void RxPlays::sample(const RxSample& s)
+{
+    if (open_ && counting_) {
+        played_ += (uint32_t)std::max<int64_t>(0, s.mono_ms - mono_);
+        cross();
+    }
+    mono_ = s.mono_ms;
+    counting_ = false;
+    if (!s.present) {
+        if (open_ && !left_) {
+            left_ = true;
+            left_boot_ = s.boot_ms;
+        }
+        return;
+    }
+    std::string_view title = play_trim(s.title), artist = play_trim(s.artist), album = play_trim(s.album);
+    if (title.empty() || artist.empty() || artist == kRxUnknown)
+        return;
+    if (open_ && !play_trim(name_).empty() && play_trim(s.name).empty())
+        return;
+    if (open_)
+        open_ = same(s, title, artist) && (left_ ? back(s) : !repeat(s));
+    left_ = false;
+    bool counting = s.active && s.playing;
+    if (!open_) {
+        if (!counting)
+            return;
+        start(s, title, artist);
+    }
+    if (album_ != album)
+        album_.assign(album);
+    dur_ = s.dur_ms;
+    pos_ = s.pos_ms;
+    counting_ = counting;
+    cross();
+}
+
+int64_t RxPlays::due(int64_t now) const
+{
+    if (!open_ || crossed_ || !counting_ || !rx_len_ok(dur_))
+        return -1;
+    return now + std::max<int64_t>(0, play_rule_ms(dur_) - (int64_t)played_);
 }
 
 }

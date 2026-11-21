@@ -1331,6 +1331,24 @@ BtPlayer* BtCore::player_at(const std::string& path)
     return nullptr;
 }
 
+BtPlayer* BtCore::addressed(const std::string& device)
+{
+    BtDevice* d = dev(device);
+    return d ? player_at(d->player) : nullptr;
+}
+
+void BtCore::readdress(BtDevice& d, const BtProps& p, int64_t now)
+{
+    std::string was = d.player;
+    if (!str(p, "Player", d.player) || d.player == was)
+        return;
+    if (const BtPlayer* pl = player_at(d.player)) {
+        watch_status(*pl, "", now);
+        if (pl->status == "playing" && poll_at_ < 0)
+            poll_at_ = now + kBtPositionMs;
+    }
+}
+
 bool BtCore::any_connected() const
 {
     for (auto& d : m_.devices)
@@ -1938,9 +1956,9 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         if (!device.empty() && device == watch_.dev && watch_.transport.empty() && now <= watch_.until) {
             watch_.transport = path;
             watch_.a2dp_at = now;
-            for (const BtPlayer& pl : m_.players)
-                if (pl.device == device && pl.status == "playing" && watch_.playing_at < 0)
-                    watch_.playing_at = now;
+            const BtPlayer* pl = addressed(device);
+            if (pl && pl->status == "playing" && watch_.playing_at < 0)
+                watch_.playing_at = now;
         }
         transport_state(path, p, now);
         if (BtDevice* d = dev(device))
@@ -1954,6 +1972,8 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
             d->avrcp = true;
             d->avrcp_at = now;
         }
+        if (d)
+            readdress(*d, p, now);
         return;
     }
     if (iface == "org.bluez.MediaPlayer1") {
@@ -2154,10 +2174,14 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
     if (iface == "org.bluez.MediaControl1") {
         BtDevice* d = dev(path);
         bool c = false;
+        if (d)
+            readdress(*d, p, now);
         if (d && flag(p, "Connected", c)) {
             if (c && !d->avrcp)
                 d->avrcp_at = now;
             d->avrcp = c;
+            if (!c)
+                d->player.clear();
         }
         return;
     }
@@ -3220,9 +3244,9 @@ void BtCore::arm(const std::string& path, bool busy, int64_t now)
             if (st != states_.end() && st->second != "idle")
                 watch_.started = now;
         }
-    for (const BtPlayer& pl : m_.players)
-        if (pl.device == path && pl.status == "playing")
-            watch_.playing_at = now;
+    const BtPlayer* pl = addressed(path);
+    if (pl && pl->status == "playing")
+        watch_.playing_at = now;
 }
 
 void BtCore::watch_start(const std::string& path, int64_t now)
@@ -3245,17 +3269,17 @@ void BtCore::watch_stop(const std::string& path, int64_t now)
     }
     watch_.started = -1;
     watch_.ran = ran;
-    for (const BtPlayer& pl : m_.players)
-        if (pl.device == path && pl.status == "playing") {
-            phone_waits(now);
-            return;
-        }
+    const BtPlayer* pl = addressed(path);
+    if (pl && pl->status == "playing") {
+        phone_waits(now);
+        return;
+    }
     watch_.suspended = now;
 }
 
 void BtCore::watch_status(const BtPlayer& pl, const std::string& was, int64_t now)
 {
-    if (pl.device.empty() || pl.device != watch_.dev || pl.status == was)
+    if (pl.device.empty() || pl.device != watch_.dev || pl.status == was || addressed(pl.device) != &pl)
         return;
     if (pl.status != "playing") {
         watch_.playing_at = -1;
@@ -4018,6 +4042,7 @@ void BtCore::apply_player(BtPlayer& pl, const BtProps& p, int64_t now)
             break;
         }
     num(p, "ObexPort", pl.obex_port);
+    str(p, "Name", pl.name);
     str(p, "Track.Title", pl.title);
     str(p, "Track.Artist", pl.artist);
     str(p, "Track.Album", pl.album);
@@ -4325,7 +4350,8 @@ void BtCore::player(const std::string& method)
         return;
     for (auto& pl : m_.players) {
         BtDevice* d = dev(pl.device);
-        if (!d || !d->connected || (m_.role == BtRole::Receiver && !m_.last_phone.empty() && d->path != m_.last_phone))
+        if (!d || !d->connected || pl.path != d->player ||
+            (m_.role == BtRole::Receiver && !m_.last_phone.empty() && d->path != m_.last_phone))
             continue;
         call(kBluez, pl.path, "org.bluez.MediaPlayer1", method);
     }
@@ -4337,7 +4363,8 @@ void BtCore::player_set(const std::string& prop, const std::string& value)
         return;
     for (auto& pl : m_.players) {
         BtDevice* d = dev(pl.device);
-        if (d && d->connected && (m_.role != BtRole::Receiver || m_.last_phone.empty() || d->path == m_.last_phone))
+        if (d && d->connected && pl.path == d->player &&
+            (m_.role != BtRole::Receiver || m_.last_phone.empty() || d->path == m_.last_phone))
             set(kBluez, pl.path, "org.bluez.MediaPlayer1", prop, BtArg::var_str(value));
     }
 }
@@ -4939,7 +4966,7 @@ void BtCore::tick(int64_t now)
     if (poll_at_ >= 0 && now >= poll_at_) {
         poll_at_ = -1;
         for (auto& pl : m_.players)
-            if (pl.status == "playing") {
+            if (pl.status == "playing" && addressed(pl.device) == &pl) {
                 polls_[call(kBluez, pl.path, kProps, "Get",
                             {BtArg::str("org.bluez.MediaPlayer1"), BtArg::str("Position")})] = pl.path;
                 poll_at_ = now + kBtPositionMs;

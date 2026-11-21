@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../bt/bt.h"
+#include "../lib/playlog.h"
 
 namespace fd {
 
@@ -17,9 +18,9 @@ int64_t BtPhone::position_ms(int64_t now) const
 bool BtPhone::operator==(const BtPhone& o) const
 {
     return connected == o.connected && active == o.active && player == o.player && path == o.path && address == o.address &&
-           name == o.name && title == o.title && artist == o.artist && album == o.album && status == o.status &&
-           shuffle == o.shuffle && repeat == o.repeat && has_shuffle == o.has_shuffle && has_repeat == o.has_repeat &&
-           img == o.img && track == o.track && tracks == o.tracks &&
+           name == o.name && app == o.app && title == o.title && artist == o.artist && album == o.album &&
+           status == o.status && shuffle == o.shuffle && repeat == o.repeat && has_shuffle == o.has_shuffle &&
+           has_repeat == o.has_repeat && img == o.img && track == o.track && tracks == o.tracks &&
            duration == o.duration && position == o.position && psm == o.psm && position_at == o.position_at;
 }
 
@@ -35,9 +36,22 @@ bool bt_audio_sink(const BtDevice& d) { return bt_sink(d) || ((d.cls >> 8) & 0x1
 
 namespace {
 
+const char* const kSkippedApps[] = {"youtube", "youtube kids"};
+const char* const kUnnamedApps[] = {"", "bluetooth player"};
+
 bool other_phone(const BtModel& m, const BtDevice& d)
 {
     return m.role == BtRole::Receiver && !m.last_phone.empty() && d.path != m.last_phone;
+}
+
+bool app_is(const std::string& name, const char* want)
+{
+    std::string_view s = play_trim(name);
+    size_t i = 0;
+    for (; i < s.size() && *want; i++, want++)
+        if ((s[i] >= 'A' && s[i] <= 'Z' ? s[i] - 'A' + 'a' : s[i]) != *want)
+            return false;
+    return i == s.size() && !*want;
 }
 
 }
@@ -87,8 +101,9 @@ BtPhone bt_phone(const BtModel& m, bool scope)
         if (c.transport == "A2DP-sink" && c.running && c.device == d->path)
             p.active = true;
     for (const BtPlayer& pl : m.players)
-        if (pl.device == d->path) {
+        if (pl.device == d->path && pl.path == d->player) {
             p.player = true;
+            p.app = pl.name;
             p.title = pl.title;
             p.artist = pl.artist;
             p.album = pl.album;
@@ -175,6 +190,17 @@ int bt_repeat_mode(const std::string& v)
     if (v == "singletrack")
         return 2;
     return v == "alltracks" || v == "group" ? 1 : 0;
+}
+
+BtApp bt_app(const std::string& name)
+{
+    for (const char* k : kSkippedApps)
+        if (app_is(name, k))
+            return BtApp::Skipped;
+    for (const char* k : kUnnamedApps)
+        if (app_is(name, k))
+            return BtApp::Unnamed;
+    return BtApp::Named;
 }
 
 }

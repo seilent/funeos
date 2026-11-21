@@ -12,7 +12,7 @@ class BtSend;
 
 struct BtPhone {
     bool connected = false, active = false, player = false, has_shuffle = false, has_repeat = false;
-    std::string path, address, name, title, artist, album, status, shuffle = "off", repeat = "off", img;
+    std::string path, address, name, app, title, artist, album, status, shuffle = "off", repeat = "off", img;
     uint32_t track = 0, tracks = 0, duration = 0, position = 0, psm = 0;
     int64_t position_at = 0;
 
@@ -37,6 +37,8 @@ struct PhoneArt {
     bool matches(const BtPhone& p) const { return matches(p.address, p.img); }
 };
 
+enum class BtApp { Named, Skipped, Unnamed };
+
 const BtDevice* bt_device(const BtModel& m, const std::string& path);
 const BtDevice* bt_connected(const BtModel& m, bool scope = true);
 const BtDevice* bt_audio_peer(const BtModel& m);
@@ -51,5 +53,6 @@ std::string bt_path(const std::string& address);
 void bt_phone_set(BtSend& s, const std::string& prop, const std::string& value);
 bool bt_shuffle_on(const std::string& v);
 int bt_repeat_mode(const std::string& v);
+BtApp bt_app(const std::string& name);
 
 }

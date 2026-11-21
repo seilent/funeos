@@ -67,7 +67,7 @@ struct BtRx {
 };
 
 struct BtDevice {
-    std::string path, address, alias, modalias;
+    std::string path, address, alias, modalias, player;
     uint32_t cls = 0;
     bool paired = false, trusted = false, connected = false, resolved = false, avrcp = false;
     std::vector<std::string> uuids;
@@ -101,7 +101,7 @@ struct BtPcm {
 };
 
 struct BtPlayer {
-    std::string path, device, title, artist, album, status, shuffle, repeat, img;
+    std::string path, device, name, title, artist, album, status, shuffle, repeat, img;
     uint32_t track = 0, tracks = 0, duration = 0, position = 0, obex_port = 0;
     int64_t position_at = 0;
 };
@@ -362,6 +362,8 @@ private:
     void set_absolute(BtDevice& d, bool on, int64_t now);
     BtPcm* pcm(const std::string& path);
     BtPlayer* player_at(const std::string& path);
+    BtPlayer* addressed(const std::string& device);
+    void readdress(BtDevice& d, const BtProps& p, int64_t now);
     const char* role_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSinkUuid : kBtSourceUuid; }
     const char* peer_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSourceUuid : kBtSinkUuid; }
     bool has(const std::vector<std::string>& u, const char* id) const;

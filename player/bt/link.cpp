@@ -215,9 +215,13 @@ void BtLink::engine_ended(int64_t now, const char* trigger)
     for (auto& c : m_.pcms)
         if (c.path == live_path_ && !c.device.empty())
             phone = c.device;
+    std::string addressed;
+    for (auto& d : m_.devices)
+        if (d.path == phone)
+            addressed = d.player;
     bool playing = false;
     for (auto& p : m_.players)
-        playing = playing || (p.device == phone && p.status == "playing");
+        playing = playing || (p.device == phone && p.path == addressed && p.status == "playing");
     bool taken = (player_ && player_->live_taken(live_token_)) || engine_->live_owner() != 0;
     bool running = pcm_running(live_path_);
     if (!m_.live || taken || !(running || playing)) {

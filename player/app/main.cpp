@@ -1197,6 +1197,7 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
                 pl.obex_port = 0x1001;
             }
             m.players.push_back(pl);
+            m.devices.back().player = pl.path;
         }
         if (has("two") || has("phones")) {
             const char* names[] = {"Galaxy S24", "iPhone 15", "Pixel 7a", "OnePlus 12", "Xperia 1 VI", "Moto Edge 50"};

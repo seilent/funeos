@@ -4768,6 +4768,25 @@ void App::track_play()
             e.track = 0;
         }
     }
+    if (bt_.role != BtRole::Receiver || tracker_.open()) {
+        rx_plays_.end();
+    } else {
+        const BtPhone& ph = phone_view_;
+        RxSample r;
+        r.mono_ms = now_;
+        r.boot_ms = s.boot_ms;
+        r.dur_ms = ph.duration;
+        r.pos_ms = ph.position_at > 0 && ph.position != 0xFFFFFFFFu ? ph.position_ms(now_) : -1;
+        r.device = ph.path;
+        r.name = ph.app;
+        r.title = ph.title;
+        r.artist = ph.artist;
+        r.album = ph.album;
+        r.present = ph.player;
+        r.active = ph.active;
+        r.playing = ph.playing();
+        rx_plays_.sample(r);
+    }
     for (PlayEntry& e : tracker_.take()) {
         if (!e.service.empty()) {
             const RemoteRows& rr = player_->remote();
@@ -4783,39 +4802,58 @@ void App::track_play()
             log_info("funeos: play past the rule with no artist tag, not logged\n");
             continue;
         }
-        Scrobble to = prefs().scrobble;
-        uint8_t comp = cardlog_ ? cardlog_->comp() : 0;
-        if (to == Scrobble::Card && !e.live_seen && playlog_ && prefs().companion &&
-            (comp == 1 || (!comp && !prefs().companion_phone.empty())))
-            to = Scrobble::Phone;
-        PlayLog* log = to == Scrobble::Phone ? playlog_ : to == Scrobble::Card && cardlog_ ? &cardlog_->store() : nullptr;
-        if (!log) {
-            log_info("funeos: play past the rule, scrobble off\n");
-            continue;
-        }
-        if (to == Scrobble::Card && e.live_seen) {
-            log_info("funeos: play past the rule seen live by the phone app, not queued for the card\n");
-            continue;
-        }
-        e.this_boot = true;
-        int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
-        if (wall_year_ok(wall)) {
-            e.timed = true;
-            e.start_local_s = wall - (s.boot_ms - e.boot_open) / 1000;
-            e.has_zone = log->has_zone();
-            e.zone_s = log->zone_s();
-            if (zone_of_) {
-                e.zone_s = zone_of_(e.start_local_s);
-                e.has_zone = true;
-                e.start_local_s += e.zone_s;
-            }
-        }
-        if (to == Scrobble::Card)
-            e.card = base_of(card_dir_);
-        uint32_t seq = log->append(e);
-        log_info("funeos: %s %u: %s, %u of %u ms%s%s\n", to == Scrobble::Card ? "scrobbler log" : "play log", seq,
-                 e.title.c_str(), e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
+        write_play(e, s.boot_ms, false);
     }
+    for (RxPlay& p : rx_plays_.take()) {
+        switch (bt_app(p.name)) {
+        case BtApp::Skipped:
+            log_info("funeos: received play past the rule from %s, not logged\n", p.name.c_str());
+            continue;
+        case BtApp::Unnamed:
+            log_info("funeos: received play past the rule from an unnamed player, not logged\n");
+            continue;
+        case BtApp::Named:
+            break;
+        }
+        write_play(p.entry, s.boot_ms, true);
+    }
+}
+
+void App::write_play(PlayEntry& e, int64_t boot, bool rx)
+{
+    const char* from = rx ? "received " : "";
+    Scrobble to = prefs().scrobble;
+    uint8_t comp = cardlog_ ? cardlog_->comp() : 0;
+    if (to == Scrobble::Card && !e.live_seen && playlog_ && prefs().companion &&
+        (comp == 1 || (!comp && !prefs().companion_phone.empty())))
+        to = Scrobble::Phone;
+    PlayLog* log = to == Scrobble::Phone ? playlog_ : to == Scrobble::Card && cardlog_ ? &cardlog_->store() : nullptr;
+    if (!log) {
+        log_info("funeos: %splay past the rule, scrobble off\n", from);
+        return;
+    }
+    if (to == Scrobble::Card && e.live_seen) {
+        log_info("funeos: play past the rule seen live by the phone app, not queued for the card\n");
+        return;
+    }
+    e.this_boot = true;
+    int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    if (wall_year_ok(wall)) {
+        e.timed = true;
+        e.start_local_s = wall - (boot - e.boot_open) / 1000;
+        e.has_zone = log->has_zone();
+        e.zone_s = log->zone_s();
+        if (zone_of_) {
+            e.zone_s = zone_of_(e.start_local_s);
+            e.has_zone = true;
+            e.start_local_s += e.zone_s;
+        }
+    }
+    if (to == Scrobble::Card)
+        e.card = base_of(card_dir_);
+    uint32_t seq = log->append(e);
+    log_info("funeos: %s%s %u: %s, %u of %u ms%s%s\n", from, to == Scrobble::Card ? "scrobbler log" : "play log", seq,
+             e.title.c_str(), e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
 }
 
 void App::card_log_tick(int64_t now)
@@ -21369,6 +21407,7 @@ int64_t App::wake_step() const
     take(gpu_ahead_wake());
 #endif
     take(tracker_.due(now_));
+    take(rx_plays_.due(now_));
     if (first_draw_ >= 0 && held_at(now_))
         take(first_draw_ + kBootAnswerMs);
     if (playlog_)
@@ -38372,8 +38411,9 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         namespace tc = v::TRANSPORT_CMD;
         bool player = false, sink = false;
         const std::string& sel = bt_.last_phone.empty() ? phone_.path : bt_.last_phone;
+        const BtDevice* d = bt_device(bt_, sel);
         for (const BtPlayer& pl : bt_.players)
-            player = player || (!sel.empty() && pl.device == sel);
+            player = player || (d && pl.device == sel && pl.path == d->player);
         for (const BtPcm& pc : bt_.pcms)
             sink = sink || (!sel.empty() && pc.device == sel && pc.transport == "A2DP-sink");
         if (cmd == tc::toggle || cmd == tc::play) {

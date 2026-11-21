@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -43,6 +44,7 @@ struct PlayEntry {
 };
 
 std::string play_text(const std::string& s);
+std::string_view play_trim(std::string_view s);
 std::vector<uint8_t> play_record(const PlayEntry& e);
 bool play_parse(const uint8_t* p, size_t n, PlayEntry& e);
 
@@ -148,6 +150,9 @@ struct PlaySample {
     bool playing = false, held = false, local = true, live = false;
 };
 
+inline bool play_len_ok(int64_t dur) { return dur > 30000; }
+inline int64_t play_rule_ms(int64_t dur) { return std::min<int64_t>(dur / 2, 240000); }
+
 class PlayTracker {
 public:
     void edge(const PlayEdge& e);
@@ -166,7 +171,6 @@ private:
     void start(uint32_t key, uint64_t track, int64_t pos, int64_t boot);
     void add(int64_t pos, int64_t boot, bool live);
     void cross(int64_t pos, bool live);
-    static int64_t rule_ms(int64_t dur) { return std::min<int64_t>(dur / 2, 240000); }
 
     bool open_ = false, crossed_ = false, counting_ = false, rebase_ = false, seek_ = false, need_text_ = false;
     bool live_ = false;
@@ -175,6 +179,38 @@ private:
     int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0;
     PlayEntry entry_;
     std::vector<PlayEntry> done_;
+};
+
+struct RxSample {
+    int64_t mono_ms = 0, boot_ms = 0, dur_ms = 0, pos_ms = -1;
+    std::string_view device, name, title, artist, album;
+    bool present = false, active = false, playing = false;
+};
+
+struct RxPlay {
+    PlayEntry entry;
+    std::string name;
+};
+
+class RxPlays {
+public:
+    void sample(const RxSample& s);
+    void end() { open_ = left_ = false; }
+    int64_t due(int64_t now) const;
+    std::vector<RxPlay> take() { return std::exchange(done_, {}); }
+
+private:
+    bool same(const RxSample& s, std::string_view title, std::string_view artist) const;
+    bool back(const RxSample& s) const;
+    bool repeat(const RxSample& s) const;
+    void start(const RxSample& s, std::string_view title, std::string_view artist);
+    void cross();
+
+    bool open_ = false, crossed_ = false, counting_ = false, left_ = false;
+    std::string device_, name_, title_, artist_, album_;
+    uint32_t played_ = 0;
+    int64_t dur_ = 0, pos_ = -1, mono_ = 0, boot_open_ = -1, left_boot_ = 0;
+    std::vector<RxPlay> done_;
 };
 
 }

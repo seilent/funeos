@@ -3226,6 +3226,7 @@ private:
     bool qp_same(const QpTile& t) const;
     void record_play();
     void track_play();
+    void write_play(PlayEntry& e, int64_t boot, bool rx);
     bool svc_play_row(uint32_t key, SvcPlayRow& row) const;
     void svc_plays_send(bool quit);
     void card_log_tick(int64_t now);
@@ -3812,6 +3813,7 @@ private:
     PlayLog* playlog_ = nullptr;
     CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;
+    RxPlays rx_plays_;
     SvcPlays svc_plays_{svc_boot_hash()};
     mutable GenreCache genre_cache_;
     std::function<int64_t()> boot_;

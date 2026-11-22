@@ -435,7 +435,8 @@ bool named(const std::vector<TreeEnt>& ents, const std::string& name)
     return it != ents.end() && it->name == name;
 }
 
-template <class Known> TreeRes posix_list(const std::string& abs, bool trust, std::vector<TreeEnt>& out, Known known)
+template <class Known, class Stop>
+TreeRes posix_list(const std::string& abs, bool trust, std::vector<TreeEnt>& out, Known known, Stop stop)
 {
     out.clear();
     DIR* d = opendir(abs.c_str());
@@ -443,7 +444,14 @@ template <class Known> TreeRes posix_list(const std::string& abs, bool trust, st
         int err = errno;
         return {tree_class(err), err};
     }
+    auto cut = [&](int err) {
+        closedir(d);
+        out.clear();
+        return TreeRes{tree_class(err), err};
+    };
     for (;;) {
+        if (stop())
+            return cut(ECANCELED);
         errno = 0;
         dirent* e = readdir(d);
         if (!e)
@@ -452,14 +460,13 @@ template <class Known> TreeRes posix_list(const std::string& abs, bool trust, st
             out.push_back({e->d_name, e->d_type, 0, 0, {TreeErr::Ok, 0}});
     }
     int rerr = errno;
-    if (rerr) {
-        closedir(d);
-        out.clear();
-        return {tree_class(rerr), rerr};
-    }
+    if (rerr)
+        return cut(rerr);
     std::sort(out.begin(), out.end(), by_name);
     int dfd = dirfd(d);
     for (size_t k = 0; k < out.size(); k++) {
+        if (stop())
+            return cut(ECANCELED);
         TreeEnt& t = out[k];
         uint8_t type = t.kind;
         t.kind = kEntOther;
@@ -1513,14 +1520,18 @@ bool Scan::walk()
         stack.pop_back();
         std::string abs = rel.empty() ? o_.root : o_.root + "/" + rel;
         TreeRes lr{TreeErr::Gone, 0};
+        bool stopped = false;
         if (std::count(rel.begin(), rel.end(), '/') >= kScanDepth)
             fprintf(stderr, "funeos: scan: %s: more than %d dirs deep, not read\n", rel.c_str(), kScanDepth);
         else if (o_.fs)
             lr = fs_list(*o_.fs, abs, ents);
         else
-            lr = posix_list(abs, o_.partial && !touched(rel), ents, [&](TreeEnt& t) {
-                return known(rel.empty() ? t.name : rel + "/" + t.name, t.mtime, t.size);
-            });
+            lr = posix_list(
+                abs, o_.partial && !touched(rel), ents,
+                [&](TreeEnt& t) { return known(rel.empty() ? t.name : rel + "/" + t.name, t.mtime, t.size); },
+                [&] { return stopped = cancelled(); });
+        if (stopped)
+            return false;
         if (lr.cls != TreeErr::Ok) {
             Act a = fault(lr, rel);
             if (a == Act::Stop)
@@ -1583,6 +1594,8 @@ bool Scan::walk()
         bool cue_unread = false;
         int cue_err = 0;
         for (const TreeEnt* c : cues) {
+            if (cancelled())
+                return false;
             Sheet sh;
             sh.name = c->name;
             sh.mtime = c->mtime;

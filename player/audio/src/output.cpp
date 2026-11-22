@@ -450,6 +450,9 @@ void Engine::output_loop()
         ev.delay = loss_seq << 8 | why;
         post(ev);
     };
+    bool ph_on = false, ph_due = false;
+    int64_t ph_from = 0, prep_end_cpu = 0, prep_end_wall = 0;
+    auto ph_pre = [&]() { return ph_on && !ph_due; };
     auto put_cost = [&]() {
         cost_due = false;
         cost.paces = out_paces_.load(std::memory_order_relaxed) - cost_paces0;
@@ -470,10 +473,20 @@ void Engine::output_loop()
             cost_mu_.unlock();
         }
     };
+    auto put_phases = [&]() {
+        ph_on = ph_due = false;
+        char line[StartCost::kLine];
+        if (cost.phases(line, sizeof line) > 0)
+            fprintf(stderr, "%s", line);
+    };
     auto arm_cost = [&]() {
         if (cost_due)
             put_cost();
+        if (ph_due)
+            put_phases();
         cost_on = debug_.load(std::memory_order_relaxed);
+        ph_on = cost_on;
+        ph_from = prep_end_wall = 0;
         cost = StartCost{};
         cost_paces0 = out_paces_.load(std::memory_order_relaxed);
         cost_arms0 = out_arms_.load(std::memory_order_relaxed);
@@ -494,6 +507,13 @@ void Engine::output_loop()
         prep_flush++;
         bool ok = sink_->flush();
         dl_arm();
+        if (ph_on) {
+            cost.ph_cpu[StartCost::PhStop] = cost.cpu[StartCost::Stop];
+            cost.ph_wall[StartCost::PhStop] = cost.wall[StartCost::Stop];
+            cost.ph_cpu[StartCost::PhPrep] = cost.cpu[StartCost::Prepare];
+            cost.ph_wall[StartCost::PhPrep] = cost.wall[StartCost::Prepare];
+            StartCost::now(prep_end_cpu, prep_end_wall);
+        }
         return ok || !sink_->own_dac();
     };
     bool blk_bypass = true;
@@ -628,6 +648,11 @@ void Engine::output_loop()
             if (w >> 31 && (w & 0x7fffffff) == rs_ps)
                 return;
             rs_settle();
+            if (!ph_on || !ph_from || cost.paired >= 0)
+                return;
+            cost.paired = mono_ns() - ph_from;
+            if (ph_due && !cost_due)
+                put_phases();
         }
     };
     auto rs_mark = [&]() {
@@ -1067,12 +1092,17 @@ void Engine::output_loop()
         if (posted && cost_on && cost.wall[StartCost::Dsp] >= 0) {
             cost.rate = playing.fmt.rate;
             cost.set(StartCost::Start, cost_cpu0, cost_wall0);
+            if (ph_pre() && prep_end_wall)
+                cost.add(StartCost::PhFill, prep_end_cpu, prep_end_wall);
+            ph_due = ph_on;
             cost_on = false;
             cost_due = true;
             sink_->time_start(nullptr);
         }
         if (cost_due && !pace_on)
             put_cost();
+        if (ph_due && !cost_due && cost.paired >= 0)
+            put_phases();
         if (started)
             if (void (*fn)() = bound_fn_.load(std::memory_order_relaxed))
                 fn();
@@ -1422,7 +1452,13 @@ void Engine::output_loop()
             if (!cur_stat.fade_in_at)
                 cur_stat.fade_in_at = written;
             fade_publish();
+            bool ph = ph_on;
+            int64_t c0 = 0, w0 = 0;
+            if (ph)
+                StartCost::now(c0, w0);
             mix_sync(MixFade, FadeIn);
+            if (ph)
+                cost.add(StartCost::PhFadein, c0, w0);
         }
     };
 
@@ -1684,6 +1720,13 @@ void Engine::output_loop()
 
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{},
                         bool geometry = false) {
+        bool ph = ph_pre();
+        int64_t pc = 0, pw = 0;
+        if (ph) {
+            StartCost::now(pc, pw);
+            if (!ph_from)
+                ph_from = pw;
+        }
         refused = mix_refused = false;
         rs_begin(true);
         mix_sync(MixMute, 1);
@@ -1699,10 +1742,14 @@ void Engine::output_loop()
             mix_refused = true;
             return false;
         }
+        if (ph)
+            cost.add(StartCost::PhMix, pc, pw);
         if (!sink_->open(f, si, req)) {
             refused = sink_->open_refused();
             return false;
         }
+        if (ph)
+            cost.add(StartCost::PhOpen, pc, pw);
         start_frames = req.start_one ? si.period : req.start ? req.start : si.buffer / 2;
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
@@ -1737,6 +1784,8 @@ void Engine::output_loop()
             vol_cur = 0;
         if (vol_cur >= 0)
             want_volume(vol_cur);
+        if (ph)
+            cost.add(StartCost::PhMix, pc, pw);
         bool cost_prep = cost_on && cost.wall[StartCost::Prepare] < 0;
         int64_t prep_cpu0 = 0, prep_wall0 = 0;
         if (cost_prep)
@@ -1744,6 +1793,11 @@ void Engine::output_loop()
         bool prepped = sink_->prepare();
         if (cost_prep)
             cost.set(StartCost::Prepare, prep_cpu0, prep_wall0);
+        if (ph) {
+            cost.add(StartCost::PhOprep, pc, pw);
+            prep_end_cpu = pc;
+            prep_end_wall = pw;
+        }
         if (!prepped && !geometry) {
             mix_sync(MixMute, 1);
             sink_->close();
@@ -1786,6 +1840,12 @@ void Engine::output_loop()
     auto dac_shut = [&]() {
         if (cost_due)
             put_cost();
+        if (ph_due)
+            put_phases();
+        bool ph = ph_pre();
+        int64_t sc = 0, sw = 0;
+        if (ph)
+            StartCost::now(sc, sw);
         mix_sync(MixMute, 1);
         close_stat();
         sink_->close();
@@ -1798,10 +1858,16 @@ void Engine::output_loop()
         if constexpr (fd::board::kLpaSleep)
             lpa_on_.store(false, std::memory_order_relaxed);
         lp_publish();
+        if (ph)
+            cost.add(StartCost::PhShut, sc, sw);
     };
 
     auto dac_close = [&](bool drain) {
         if (drain) {
+            bool ph = ph_pre();
+            int64_t dc = 0, dw = 0;
+            if (ph)
+                StartCost::now(dc, dw);
             if (fade_at && written) {
                 fade_at = 0;
                 fade_publish();
@@ -1818,6 +1884,8 @@ void Engine::output_loop()
                 timed(EngineEvent::Drained, t0, drain_end);
             update_position();
             mix_sync(MixFade, FadeHold);
+            if (ph && ph_pre())
+                cost.add(StartCost::PhDrain, dc, dw);
         } else {
             fade_out();
         }
@@ -1849,6 +1917,10 @@ void Engine::output_loop()
             return false;
         bool dbg = drop && debug_.load(std::memory_order_relaxed);
         int64_t t0 = drop ? mono_ns() : 0, faded = 0;
+        bool ph = drop && ph_pre();
+        int64_t dc = 0, dw = 0;
+        if (ph)
+            StartCost::now(dc, dw);
         if (drop) {
             fade_out();
             faded = mono_ns();
@@ -1859,6 +1931,8 @@ void Engine::output_loop()
             int wait = drop_wait_ms_.load(std::memory_order_relaxed);
             sleep_us(long(wait) * 1000);
             int64_t ramped = mono_ns();
+            if (ph)
+                cost.add(StartCost::PhDrain, dc, dw);
             dac_shut();
             drain_end = dbg ? mono_ns() : 0;
             if (dbg)
@@ -1871,6 +1945,8 @@ void Engine::output_loop()
             if (dbg)
                 fprintf(stderr, "funeos: output: rate drop, mute ack refused at %lld us, drain\n",
                         (long long)((mono_ns() - t0) / 1000));
+            if (ph)
+                cost.add(StartCost::PhDrain, dc, dw);
             if (!dac_close(true))
                 return false;
         }
@@ -2190,6 +2266,8 @@ void Engine::output_loop()
     auto do_pause = [&]() {
         if (cost_due)
             put_cost();
+        if (ph_due)
+            put_phases();
         paused = true;
         reopen_from = 0;
         if (!open)
@@ -2395,8 +2473,19 @@ void Engine::output_loop()
                     rs_begin(true);
                 else
                     rs_stop();
+                bool ph = debug_.load(std::memory_order_relaxed);
+                int64_t c0 = 0, w0 = 0, c1 = 0, w1 = 0;
+                if (ph)
+                    StartCost::now(c0, w0);
                 fade_out();
+                if (ph)
+                    StartCost::now(c1, w1);
                 lost = !flush_sink();
+                if (ph && ph_on) {
+                    cost.ph_cpu[StartCost::PhFadeout] = c1 - c0;
+                    cost.ph_wall[StartCost::PhFadeout] = w1 - w0;
+                    ph_from = w0;
+                }
                 rs_mark();
             } else if (c.value == DropTrack) {
                 arm_cost();

@@ -103,10 +103,14 @@ inline SinkRequest lpa_request(uint32_t rate, uint32_t block, uint32_t buffer_ms
 
 struct StartCost {
     enum Step { Stop, Prepare, Dsp, Write, Start, kSteps };
+    enum Phase { PhFadeout, PhStop, PhPrep, PhDrain, PhShut, PhOpen, PhMix, PhOprep, PhFill, PhFadein, kPhases };
     static constexpr size_t kLine = 384;
     uint32_t rate = 0, paces = 0, arms = 0, resume_preps = 0, open_preps = 0, flush_preps = 0, waits = 0;
     int32_t first_ms = -1;
     int64_t cpu[kSteps] = {-1, -1, -1, -1, -1}, wall[kSteps] = {-1, -1, -1, -1, -1};
+    int64_t ph_cpu[kPhases] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    int64_t ph_wall[kPhases] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    int64_t paired = -1;
 
     static void now(int64_t& cpu_ns, int64_t& wall_ns)
     {
@@ -122,6 +126,15 @@ struct StartCost {
         now(c, w);
         cpu[s] = c - cpu0;
         wall[s] = w - wall0;
+    }
+    void add(Phase p, int64_t& cpu0, int64_t& wall0)
+    {
+        int64_t c, w;
+        now(c, w);
+        ph_cpu[p] = std::max<int64_t>(ph_cpu[p], 0) + c - cpu0;
+        ph_wall[p] = std::max<int64_t>(ph_wall[p], 0) + w - wall0;
+        cpu0 = c;
+        wall0 = w;
     }
     int line(char* b, size_t n) const
     {
@@ -142,6 +155,21 @@ struct StartCost {
                                 : snprintf(b + at, n - size_t(at), "first move - ms, ");
         if (at >= 0 && size_t(at) < n)
             at += snprintf(b + at, n - size_t(at), "may sleep: stop prepare write start\n");
+        return at;
+    }
+    int phases(char* b, size_t n) const
+    {
+        static const char* const kName[kPhases] = {"fadeout", "stop", "prep",  "drain", "shut",
+                                                   "open",    "mix",  "oprep", "fill",  "fadein"};
+        int at = snprintf(b, n, "funeos: output phases %u", rate);
+        for (int p = 0; p < kPhases && at >= 0 && size_t(at) < n; p++)
+            at += ph_cpu[p] >= 0 && ph_wall[p] >= 0
+                      ? snprintf(b + at, n - size_t(at), " %s %lld/%lld", kName[p], (long long)(ph_cpu[p] / 1000),
+                                 (long long)(ph_wall[p] / 1000))
+                      : snprintf(b + at, n - size_t(at), " %s -/-", kName[p]);
+        if (at >= 0 && size_t(at) < n)
+            at += paired >= 0 ? snprintf(b + at, n - size_t(at), " paired %lld us\n", (long long)(paired / 1000000))
+                              : snprintf(b + at, n - size_t(at), " paired - us\n");
         return at;
     }
 };

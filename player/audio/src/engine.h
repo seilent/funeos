@@ -203,6 +203,42 @@ struct StartStat {
     bool up = false;
 };
 
+struct MixCost {
+    enum Op { OpFadeout, OpMute, OpDre, OpPort, OpHold, OpUnmute, OpFadein, OpVol, OpOther, kOps };
+    static constexpr size_t kLine = 400;
+    uint32_t rate = 0, n[kOps] = {}, out_k = 0, in_k = 0;
+    int64_t cpu[kOps] = {}, wall[kOps] = {};
+
+    static void begin(int64_t& cpu_ns, int64_t& wall_ns)
+    {
+        timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        wall_ns = int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+        cpu_ns = int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+    }
+    void add(Op op, int64_t cpu0, int64_t wall0)
+    {
+        int64_t c, w;
+        StartCost::now(c, w);
+        n[op]++;
+        cpu[op] += c - cpu0;
+        wall[op] += w - wall0;
+    }
+    int line(char* b, size_t len) const
+    {
+        static const char* const kName[kOps] = {"fadeout", "mute",   "dre", "port", "hold",
+                                                "unmute",  "fadein", "vol", "other"};
+        int at = snprintf(b, len, "funeos: mixer start %u", rate);
+        for (int i = 0; i < kOps && at >= 0 && size_t(at) < len; i++)
+            at += snprintf(b + at, len - size_t(at), " %s %u %lld/%lld", kName[i], n[i], (long long)(cpu[i] / 1000),
+                           (long long)(wall[i] / 1000));
+        if (at >= 0 && size_t(at) < len)
+            at += snprintf(b + at, len - size_t(at), " us, fade writes out %u in %u\n", out_k, in_k);
+        return at;
+    }
+};
+
 struct PlayPos {
     uint64_t frame = 0;
     uint32_t gen = 0;

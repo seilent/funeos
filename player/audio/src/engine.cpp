@@ -1108,6 +1108,8 @@ void Engine::mixer_loop()
     int filter = -1;
     int balance = 0;
     int trim = 0;
+    MixCost mc;
+    bool mc_on = false;
     auto w = [&](int v) { return v > 0 ? std::max(1, v - dop_trim_.load()) : 0; };
     auto prefs_moved = [&]() {
         int f = filter_want_.load();
@@ -1158,6 +1160,8 @@ void Engine::mixer_loop()
             if (v != last) {
                 mixer_->set_volume(w(v));
                 last = v;
+                if (mc_on)
+                    ++(up ? mc.in_k : mc.out_k);
             }
             if (ms >= kFadeMs)
                 return;
@@ -1166,9 +1170,35 @@ void Engine::mixer_loop()
             sleep_us(kFadeStepUs);
         }
     };
+    auto mix_op = [](int op, int arg) {
+        if (op == MixMute)
+            return arg ? MixCost::OpMute : MixCost::OpUnmute;
+        if (op == MixDre)
+            return MixCost::OpDre;
+        if (op == MixPort)
+            return MixCost::OpPort;
+        if (op == MixVolume)
+            return MixCost::OpVol;
+        if (op != MixFade)
+            return MixCost::OpOther;
+        return arg == FadeOut ? MixCost::OpFadeout : arg == FadeIn ? MixCost::OpFadein : MixCost::OpHold;
+    };
+    auto put_mix = [&]() {
+        uint32_t fw[4];
+        fade_words_.load(fw);
+        mc.rate = fw[0];
+        char line[MixCost::kLine];
+        if (mc.line(line, sizeof line) > 0)
+            fprintf(stderr, "%s", line);
+    };
     auto run = [&](int cmd) {
         int op = cmd >> 16;
         int arg = cmd & 0xffff;
+        MixCost::Op k = mix_op(op, arg);
+        mc_on = debug_.load(std::memory_order_relaxed);
+        int64_t c0 = 0, w0 = 0;
+        if (mc_on)
+            MixCost::begin(c0, w0);
         if (op == MixMute) {
             mixer_->set_mute(arg != 0);
         } else if (op == MixDop) {
@@ -1212,9 +1242,16 @@ void Engine::mixer_loop()
             mixer_->set_volume(w(arg));
             last = arg;
         }
+        if (mc_on)
+            mc.add(k, c0, w0);
         mix_done_.store(mix_done_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         out_w_.wake(WakeAck);
         mix_w_.worked();
+        if (k != MixCost::OpFadein)
+            return;
+        if (mc_on)
+            put_mix();
+        mc = MixCost{};
     };
     int cmd = 0;
     while (!mix_quit_) {
@@ -1223,15 +1260,33 @@ void Engine::mixer_loop()
             int v = mix_want_.load();
             return mix_quit_.load() || !mix_q_.empty() || prefs_moved() || (!gated && v >= 0 && v != last);
         });
+        mc_on = debug_.load(std::memory_order_relaxed);
+        bool moved = mc_on && prefs_moved();
+        int64_t c0 = 0, w0 = 0;
+        if (moved)
+            MixCost::begin(c0, w0);
         dac_prefs();
+        if (moved)
+            mc.add(MixCost::OpOther, c0, w0);
         while (mix_q_.pop(cmd))
             run(cmd);
-        if (settle_watch_.load(std::memory_order_relaxed))
+        if (settle_watch_.load(std::memory_order_relaxed)) {
+            mc_on = debug_.load(std::memory_order_relaxed);
+            if (mc_on)
+                MixCost::begin(c0, w0);
             settled();
+            if (mc_on)
+                mc.add(MixCost::OpOther, c0, w0);
+        }
         int v = mix_want_.load();
         if (!gated && v >= 0 && v != last) {
+            mc_on = debug_.load(std::memory_order_relaxed);
+            if (mc_on)
+                MixCost::begin(c0, w0);
             mixer_->set_volume(w(v));
             last = v;
+            if (mc_on)
+                mc.add(MixCost::OpVol, c0, w0);
             mix_w_.worked();
         }
     }

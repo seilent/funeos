@@ -74,7 +74,7 @@ build() {
     for s in "$src"/src/*.c "$src"/src/mtp_operations/*.c; do
         o=$obj/$(basename "${s%.c}").o
         objs+=("$o")
-        pool compile "$o" "$cc" "${fl[@]}" -I"$src/inc" -Wall -c "$s"
+        pool compile "$o" "$cc" "${fl[@]}" -std=gnu23 -I"$src/inc" -Wall -c "$s"
     done
     drain
     "$cc" "${fl[@]}" -o "$out/$target/umtprd" "${objs[@]}" "${lf[@]}" -lpthread -lrt

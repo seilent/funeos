@@ -419,7 +419,7 @@ wl_gen() {
         > "$t/wayland-version.h"
     printf '%s\n' '#define BYTEORDER 1234' '#define HAVE_GETRANDOM 1' '#define XML_CONTEXT_BYTES 1024' '#define XML_DTD 1' \
         '#define XML_GE 1' '#define XML_NS 1' > "$t/expat_config.h"
-    gcc -O2 -w -DHAVE_STRNDUP=1 -I"$t" -I"$s/src" -I"$x/lib" -o "$t/wayland-scanner" "$s/src/scanner.c" \
+    gcc -std=gnu23 -O2 -w -DHAVE_STRNDUP=1 -I"$t" -I"$s/src" -I"$x/lib" -o "$t/wayland-scanner" "$s/src/scanner.c" \
         "$s/src/wayland-util.c" "$x/lib/xmlparse.c" "$x/lib/xmltok.c" "$x/lib/xmlrole.c" "$x/lib/xcs.c" \
         "$x/lib/random_getrandom.c" || { rm -rf "${t:?}"; echo "build.sh: wayland-scanner failed" >&2; exit 1; }
     cp "$cache/xdg-shell-1.41.xml" "$t/xdg-shell.xml"
@@ -660,7 +660,7 @@ pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-im
     pixman-gradient-walker pixman-image pixman-implementation pixman-linear-gradient pixman-matrix pixman-mips pixman-noop
     pixman-ppc pixman-radial-gradient pixman-region16 pixman-region32 pixman-region64f pixman-riscv pixman-solid-fill
     pixman-timer pixman-trap pixman-utils pixman-x86)
-pixman_flags=(-O2 -w -DPACKAGE=\"pixman\" -DHAVE_PTHREADS=1 -DTLS=__thread -DSIZEOF_LONG=8 -DHAVE_BUILTIN_CLZ=1
+pixman_flags=(-std=gnu23 -O2 -w -DPACKAGE=\"pixman\" -DHAVE_PTHREADS=1 -DTLS=__thread -DSIZEOF_LONG=8 -DHAVE_BUILTIN_CLZ=1
     -DHAVE_GCC_VECTOR_EXTENSIONS=1 -DHAVE_POSIX_MEMALIGN=1 -DHAVE_SYS_MMAN_H=1 -DHAVE_FENV_H=1 -DHAVE_UNISTD_H=1
     -DTOOLCHAIN_SUPPORTS_ATTRIBUTE_CONSTRUCTOR=1 -DTOOLCHAIN_SUPPORTS_ATTRIBUTE_DESTRUCTOR=1 -DASM_HAVE_FUNC_DIRECTIVE=1)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
@@ -673,9 +673,9 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
     -DSPNG_STATIC "${board_flags[@]}")
 [[ $board == a105 ]] && flags+=(-I"$out/gen")
 [[ $board == pb ]] && flags+=(-I"$wl_dir")
-cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
+cflags=(-std=gnu23 -O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
-fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1
+fbflags=(-std=gnu23 -I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1
     -DHAVE_STRINGIZE=1 -DHAVE_MEMMOVE=1 -DHAVE_MEMSET=1 -DHAVE_STRDUP=1 -DFRIBIDI_BUILD -DFRIBIDI_LIB_STATIC)
 src_set svc_link
 svc_link=("${took[@]}")
@@ -852,7 +852,7 @@ compile() {
     done
     pool object "$dir/obj/spng.o" "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c"
     pool object "$dir/obj/qrcodegen.o" "$cc" "${cflags[@]}" "$@" -c "$qr_dir/qrcodegen.c"
-    pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
+    pool object "$dir/obj/jmemarena.o" "$cc" -std=gnu23 -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/qrcodegen.o" "$dir/obj/jmemarena.o")
     local nobj=() tobj=() mobj0=() mobj1=() xobj=() pobj=() m v
     for c in "$fb_dir"/lib/*.c; do
@@ -860,8 +860,8 @@ compile() {
         pool object "$dir/obj/fb_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${fbflags[@]}" "$@" -c "$c"
         xobj+=("$dir/obj/fb_$m.o")
     done
-    pool object "$dir/obj/harfbuzz.o" "$cxx" -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections \
-        "$@" -c "$hb_dir/src/harfbuzz.cc"
+    pool object "$dir/obj/harfbuzz.o" "$cxx" -std=gnu++17 -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections \
+        -fdata-sections "$@" -c "$hb_dir/src/harfbuzz.cc"
     xobj+=("$dir/obj/harfbuzz.o")
     if [[ $board == a105 ]]; then
         local pf=("${pixman_flags[@]}") ps=("${pixman_c[@]/%/.c}")
@@ -876,7 +876,7 @@ compile() {
     fi
     if [[ $board == pb ]]; then
         for c in "${wl_proto[@]}"; do
-            pool object "$dir/obj/wl_$c.o" "$cc" -O2 -w "$@" -c "$wl_dir/$c-protocol.c"
+            pool object "$dir/obj/wl_$c.o" "$cc" -std=gnu23 -O2 -w "$@" -c "$wl_dir/$c-protocol.c"
             xobj+=("$dir/obj/wl_$c.o")
         done
     fi
@@ -884,7 +884,7 @@ compile() {
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
             for v in 0 1; do
-                pool object "$dir/obj/mbt${v}_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" \
+                pool object "$dir/obj/mbt${v}_$m.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" \
                     -I"$mbt_dir/library" -DFD_NET_TEST=$v "$@" -c "$c"
             done
             mobj0+=("$dir/obj/mbt0_$m.o")
@@ -898,7 +898,7 @@ compile() {
         done
     else
         for m in "${sig_c[@]}"; do
-            pool object "$dir/obj/mbs_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${sflags[@]}" \
+            pool object "$dir/obj/mbs_$m.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${sflags[@]}" \
                 -I"$mbt_dir/library" "$@" -c "$mbt_dir/library/$m.c"
             mobj0+=("$dir/obj/mbs_$m.o")
         done
@@ -1058,10 +1058,10 @@ compile() {
             "$ob"/svc_{builtin,manifest,ipc}.cpp.o "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo"
         local xarch=()
         [[ $dir == "$host" ]] || xarch=("${tc_cpu[@]}")
-        pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
+        pool binary "$dir/funeos-svcexe" "$cc" -std=gnu23 -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
         pool binary "$dir/funeos-web" "$cxx" "$@" "${web_objs[@]}" "$ob"/{core_clock,lib_util}.cpp.o "${mobj0[@]}" \
             -Wl,--gc-sections
-        pool binary "$dir/funeos-canvastest" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/svc/canvastest/canvastest.c"
+        pool binary "$dir/funeos-canvastest" "$cc" -std=gnu23 -O2 -Wall -static "${xarch[@]}" "$here/svc/canvastest/canvastest.c"
     fi
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp,xform}.cpp.o \
         "${kern[@]}" "$ob/core_curves.cpp.o" -lpthread
@@ -1152,7 +1152,7 @@ generic_out() {
         stale "$g/land"
     fi
     for p in "${wl_proto[@]}"; do
-        pool object "$g/obj/wl_$p.o" gcc -O2 -w -c "$wl_dir/$p-protocol.c"
+        pool object "$g/obj/wl_$p.o" gcc -std=gnu23 -O2 -w -c "$wl_dir/$p-protocol.c"
         wl+=("$g/obj/wl_$p.o")
     done
     libs=("${wl[@]}" "$h/harfbuzz.o" "$h"/fb_*.o "$h/spng.o" "$h"/zlib_*.o "$h/qrcodegen.o" -lwayland-client -lpthread
@@ -1279,7 +1279,7 @@ app_out() {
         if [[ $s == *.cpp ]]; then
             pool object "$o" g++ "${cflags[@]}" -c "$here/$s"
         elif [[ $s == *.c ]]; then
-            pool object "$o" gcc -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" \
+            pool object "$o" gcc -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" \
                 -c "$here/$s"
         else
             continue
@@ -1498,7 +1498,7 @@ qjs_build() {
     fetch "$qjs_url" "$cache/quickjs-$qjs_ver.tar.xz" "$qjs_sha"
     t=$(mktemp -d "$qjs_dir.part.XXXXXX")
     tar -C "$t" --strip-components=1 -xJf "$cache/quickjs-$qjs_ver.tar.xz"
-    make -C "$t" -j"$jobs" qjs > "$t/make.log" 2>&1 ||
+    make -C "$t" -j"$jobs" CC="gcc -std=gnu23" HOST_CC="gcc -std=gnu23" qjs > "$t/make.log" 2>&1 ||
         { tail -n 20 "$t/make.log" >&2; rm -rf "${t:?}"; echo "build.sh: qjs $qjs_ver failed to build" >&2; exit 1; }
     mv -T "$t" "$qjs_dir" 2> /dev/null || rm -rf "${t:?}"
     [[ -x $qjs_dir/qjs ]] || { echo "build.sh: no $qjs_dir/qjs after the qjs $qjs_ver build" >&2; exit 1; }
@@ -1599,8 +1599,8 @@ rec_compile() {
         pool object "$ob/fb_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${fbflags[@]}" "$@" -c "$c"
         xobj+=("$ob/fb_$m.o")
     done
-    pool object "$ob/harfbuzz.o" "$cxx" -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections \
-        "$@" -c "$hb_dir/src/harfbuzz.cc"
+    pool object "$ob/harfbuzz.o" "$cxx" -std=gnu++17 -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections \
+        -fdata-sections "$@" -c "$hb_dir/src/harfbuzz.cc"
     xobj+=("$ob/harfbuzz.o")
     srcs=("${rec_lib[@]}" rec/main.cpp)
     if [[ $kind == host ]]; then

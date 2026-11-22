@@ -105,7 +105,7 @@ unpack() {
 env_for() {
     local opt="$1 $arch"
     export CC=$H-gcc CXX=$H-g++ AR=$H-ar RANLIB=$H-ranlib STRIP=$H-strip NM=$H-nm
-    export CFLAGS="$opt -I$P/usr/include" CXXFLAGS="$opt -I$P/usr/include" CPPFLAGS="-I$P/usr/include"
+    export CFLAGS="-std=gnu23 $opt -I$P/usr/include" CXXFLAGS="$opt -I$P/usr/include" CPPFLAGS="-I$P/usr/include"
     export LDFLAGS="-L$P/usr/lib -Wl,--gc-sections"
     cat > "$B/cross-$1.ini" <<EOF
 [binaries]
@@ -196,7 +196,7 @@ st_dbus() {
     unpack dbus-1.16.2.tar.xz dbus-1.16.2
     rm -rf "$B/dbus"
     meson setup "$B/dbus" "$S/dbus-1.16.2" --cross-file "$cross" --prefix=/usr --libdir=lib --buildtype=plain \
-        --localstatedir=/var --sysconfdir=/etc -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
+        --localstatedir=/var --sysconfdir=/etc -Dc_std=gnu23 -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
     ninja -C "$B/dbus"
     rm -rf "$out/stage/dbus"
     DESTDIR=$out/stage/dbus ninja -C "$B/dbus" install
@@ -251,8 +251,8 @@ fdk_build() {
     rm -rf "$dir" && mkdir -p "$dir" && cd "$dir"
     cmake "$S/fdk-aac-2.0.3" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=$cpu_family -DCMAKE_C_COMPILER="$CC" \
         -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
-        -DBUILD_SHARED_LIBS=OFF -DBUILD_PROGRAMS=OFF -DCMAKE_BUILD_TYPE="$type" -DCMAKE_C_FLAGS="$arch" \
-        -DCMAKE_CXX_FLAGS="$arch"
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_PROGRAMS=OFF -DCMAKE_BUILD_TYPE="$type" -DCMAKE_C_FLAGS="-std=gnu23 $arch" \
+        -DCMAKE_CXX_FLAGS="-std=gnu++20 $arch"
     make -j"$J"
     make install DESTDIR="$dest"
 }
@@ -307,7 +307,7 @@ dec_lib() {
     shift 3
     rm -rf "$dir" && mkdir -p "$dir"
     for f in ldaclib ldacBT; do
-        (cd "$V/src" && "$cc" "$@" -D_DECODE_ONLY -D_32BIT_FIXED_POINT -I"$V/inc" -I"$V/src" -c -o "$dir/$f.o" "$f.c") ||
+        (cd "$V/src" && "$cc" "$@" -std=gnu23 -D_DECODE_ONLY -D_32BIT_FIXED_POINT -I"$V/inc" -I"$V/src" -c -o "$dir/$f.o" "$f.c") ||
             exit 1
     done
     rm -f "$dir/raw.a"
@@ -324,7 +324,7 @@ enc_lib() {
     shift 2
     mkdir -p "$dir"
     for f in ldaclib ldacBT; do
-        (cd "$l/src" && "$cc" "$@" -D_32BIT_FIXED_POINT -I"$l/inc" -c -o "$dir/enc-$f.o" "$f.c") || exit 1
+        (cd "$l/src" && "$cc" "$@" -std=gnu23 -D_32BIT_FIXED_POINT -I"$l/inc" -c -o "$dir/enc-$f.o" "$f.c") || exit 1
     done
     rm -f "$dir/libldacBT_enc.a"
     ar rcs "$dir/libldacBT_enc.a" "$dir/enc-ldaclib.o" "$dir/enc-ldacBT.o"
@@ -446,12 +446,12 @@ st_host() {
     unpack dbus-1.16.2.tar.xz dbus-1.16.2
     rm -rf "$B/host-expat" "$B/host-dbus" "$h"
     mkdir -p "$B/host-expat"
-    (cd "$B/host-expat" && env -u CC -u CFLAGS -u CPPFLAGS -u LDFLAGS "$S/expat-2.9.0/configure" --prefix="$h" \
+    (cd "$B/host-expat" && env -u CC -u CPPFLAGS -u LDFLAGS CFLAGS="-g -O2 -std=gnu23" "$S/expat-2.9.0/configure" --prefix="$h" \
         --enable-static --disable-shared --without-docbook --without-examples --without-tests &&
         env -u CFLAGS make -j"$J" && make install)
     env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS -u PKG_CONFIG_SYSROOT_DIR \
         PKG_CONFIG_LIBDIR="$h/lib/pkgconfig" meson setup "$B/host-dbus" "$S/dbus-1.16.2" --prefix="$h" --libdir=lib \
-        --buildtype=plain -Dc_args=-O2 -Ddefault_library=static -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
+        --buildtype=plain -Dc_args=-O2 -Dc_std=gnu23 -Ddefault_library=static -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
     ninja -C "$B/host-dbus"
     rm -rf "$out/stage/host-dbus"
     DESTDIR=$out/stage/host-dbus ninja -C "$B/host-dbus" install
@@ -459,6 +459,7 @@ st_host() {
 }
 
 btcc() {
+    [[ $1 == cc || $1 == *-gcc ]] && set -- "$1" -std=gnu23 "${@:2}"
     if ((lsmode == 0)); then
         $ccache "$@"
         return

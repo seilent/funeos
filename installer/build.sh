@@ -192,7 +192,7 @@ libwdi() {
     printf '%s\n' "${config[@]}" > "$src/config.h"
     "$mingw-gcc" "${flags[@]}" -static -s -o "$src/installer_x64.exe" "$src/installer.c" -lsetupapi -lnewdev -lole32
     imports_check "$src/installer_x64.exe" newdev
-    gcc -w -I"$src" -o "$src/embedder" "$src/embedder.c"
+    gcc -std=gnu23 -w -I"$src" -o "$src/embedder" "$src/embedder.c"
     (cd "$src" && ./embedder embedded.h > embedder.log)
     for c in logging tokenizer vid_data pki libwdi_dlg libwdi; do
         "$mingw-gcc" "${flags[@]}" -ffunction-sections -fdata-sections -c -o "$src/$c.o" "$src/$c.c"
@@ -242,7 +242,8 @@ objects() {
     objs=() fobjs=() tobjs=()
     for c in "$mbt_dir"/library/*.c; do
         o=$dir/obj/mbt_$(basename "$c" .c).o
-        pool object "$o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" "$@" -c "$c"
+        pool object "$o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" "$@" \
+            -c "$c"
         objs+=("$o")
     done
     for s in "${core[@]}"; do

@@ -243,10 +243,10 @@ build() {
     fi
 
     for s in "$fdk"/{libAACdec,libArithCoding,libDRCdec,libFDK,libMpegTPDec,libPCMutils,libSACdec,libSBRdec,libSYS}/src/*.cpp; do
-        list+=("$cxx|$s|$obj/fdk/${s#$fdk/}.o|-w ${fdk_inc[*]}")
+        list+=("$cxx|$s|$obj/fdk/${s#$fdk/}.o|-std=gnu++20 -w ${fdk_inc[*]}")
     done
     for s in bit fixed frame huffman layer12 layer3 stream synth timer version; do
-        list+=("$cc|$mad/$s.c|$obj/mad/$s.o|-w -include stdlib.h -DFPM_64BIT -DOPT_ACCURACY -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 -I$mad")
+        list+=("$cc|$mad/$s.c|$obj/mad/$s.o|-std=gnu23 -w -include stdlib.h -DFPM_64BIT -DOPT_ACCURACY -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 -I$mad")
     done
     local agen=$out/$target/gen/alac
     if ((lsmode == 0)); then
@@ -258,9 +258,9 @@ build() {
         cmp -s "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp" 2>/dev/null && rm "$agen/ALACDecoder.cpp.tmp" ||
             mv "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp"
     fi
-    list+=("$cxx|$agen/ALACDecoder.cpp|$obj/alac/ALACDecoder.cpp.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
+    list+=("$cxx|$agen/ALACDecoder.cpp|$obj/alac/ALACDecoder.cpp.o|-std=gnu++17 -w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     for s in ALACBitUtilities.c ag_dec.c dp_dec.c matrix_dec.c EndianPortable.c; do
-        list+=("$cc|$alac/$s|$obj/alac/$s.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
+        list+=("$cc|$alac/$s|$obj/alac/$s.o|-std=gnu23 -w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     done
     local dgen=$out/$target/gen/demac
     if ((lsmode == 0)); then
@@ -273,9 +273,9 @@ build() {
             { echo "build.sh: entropy.c patch failed" >&2; exit 1; }
         cmp -s "$dgen/entropy.c.tmp" "$dgen/entropy.c" 2>/dev/null && rm "$dgen/entropy.c.tmp" || mv "$dgen/entropy.c.tmp" "$dgen/entropy.c"
     fi
-    list+=("$cc|$dgen/entropy.c|$obj/demac/entropy.o|-w -fwrapv -I$demac")
+    list+=("$cc|$dgen/entropy.c|$obj/demac/entropy.o|-std=gnu23 -w -fwrapv -I$demac")
     for s in crc decoder filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11 parser predictor; do
-        list+=("$cc|$demac/$s.c|$obj/demac/$s.o|-w -fwrapv -I$demac")
+        list+=("$cc|$demac/$s.c|$obj/demac/$s.o|-std=gnu23 -w -fwrapv -I$demac")
     done
     local ogen=$out/$target/gen/ogg
     if ((lsmode == 0)); then
@@ -289,7 +289,7 @@ build() {
     fi
     local ogginc="-I$ogen -I$ogg/include"
     for s in bitwise framing; do
-        list+=("$cc|$ogg/src/$s.c|$obj/ogg/$s.o|-w $ogginc")
+        list+=("$cc|$ogg/src/$s.c|$obj/ogg/$s.o|-std=gnu23 -w $ogginc")
     done
     local tgen=$out/$target/gen/tremor
     if ((lsmode == 0)); then
@@ -299,17 +299,17 @@ build() {
         cmp -s "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c" 2>/dev/null && rm "$tgen/vorbisfile.c.tmp" ||
             mv "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c"
     fi
-    list+=("$cc|$tgen/vorbisfile.c|$obj/tremor/vorbisfile.o|-w -I$tremor $ogginc")
+    list+=("$cc|$tgen/vorbisfile.c|$obj/tremor/vorbisfile.o|-std=gnu23 -w -I$tremor $ogginc")
     for s in mdct block window synthesis info floor1 floor0 res012 mapping0 registry codebook sharedbook; do
-        list+=("$cc|$tremor/$s.c|$obj/tremor/$s.o|-w -I$tremor $ogginc")
+        list+=("$cc|$tremor/$s.c|$obj/tremor/$s.o|-std=gnu23 -w -I$tremor $ogginc")
     done
-    local oflags="-w -DOPUS_BUILD -DFIXED_POINT -DDISABLE_FLOAT_API -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF -I$opus/include -I$opus/celt -I$opus/silk -I$opus/silk/fixed"
+    local oflags="-std=gnu23 -w -DOPUS_BUILD -DFIXED_POINT -DDISABLE_FLOAT_API -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF -I$opus/include -I$opus/celt -I$opus/silk -I$opus/silk/fixed"
     for s in $(mk_list "$opus/opus_sources.mk" OPUS_SOURCES) $(mk_list "$opus/silk_sources.mk" SILK_SOURCES) \
         $(mk_list "$opus/silk_sources.mk" SILK_SOURCES_FIXED) $(mk_list "$opus/celt_sources.mk" CELT_SOURCES); do
         list+=("$cc|$opus/$s|$obj/opus/${s%.c}.o|$oflags")
     done
     for s in info internal opusfile stream; do
-        list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
+        list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-std=gnu23 -w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     local fadef="-DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8" faf
@@ -359,14 +359,14 @@ build() {
             cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
         fi
         local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
-        list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-w $tinc")
-        list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-Wextra -Wno-unused-parameter $tinc")
-        list+=("$cc|$here/tests/fakemixer.c|$obj/tests/fakemixer.o|-Wextra -Wno-unused-parameter $tinc")
+        list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-std=gnu23 -w $tinc")
+        list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-std=gnu23 -Wextra -Wno-unused-parameter $tinc")
+        list+=("$cc|$here/tests/fakemixer.c|$obj/tests/fakemixer.o|-std=gnu23 -Wextra -Wno-unused-parameter $tinc")
         list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
 
         if ((dev)); then
             for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
-                list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
+                list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-std=gnu23 -w $tinc")
             done
             list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
         fi

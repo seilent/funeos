@@ -76,53 +76,95 @@ inline int32_t tab(const int32_t* t, Ix v)
         return t[v];
 }
 
-template <int S, int C, typename Ix, int... g>
-inline void two(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, int32_t* a0, int32_t* a1,
-                std::integer_sequence<int, g...>)
+template <int M>
+inline int32_t put(int32_t* a, int32_t s)
 {
-    a0[0] += ((tab(t + 256 * g, q0[-g]) + tab(t + 256 * g, p0[g])) + ...);
-    a0[1] += ((tab(t + 256 * g, q0[S - g]) + tab(t + 256 * g, p0[S + g])) + ...);
-    if constexpr (C == 2) {
-        a1[0] += ((tab(t + 256 * g, q1[-g]) + tab(t + 256 * g, p1[g])) + ...);
-        a1[1] += ((tab(t + 256 * g, q1[S - g]) + tab(t + 256 * g, p1[S + g])) + ...);
+    if constexpr (M == 0)
+        return a[0] += s;
+    else if constexpr (M == 1)
+        return a[0] = s;
+    else
+        return a[0] = ((M == 2 ? a[0] + s : s) + 16) >> 5;
+}
+
+template <int M>
+inline void over(int32_t& peak, int32_t l, int32_t r)
+{
+    if constexpr (M >= 2) {
+        int32_t p = std::max(std::abs(l), std::abs(r));
+        peak = std::max(peak, p);
     }
 }
 
-template <int C, typename Ix, int... g>
-inline void one(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, int32_t* a0, int32_t* a1,
-                std::integer_sequence<int, g...>)
+template <int S, int C, int M, typename Ix, int... g>
+inline void two(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, int32_t* a0, int32_t* a1,
+                int32_t& peak, std::integer_sequence<int, g...>)
 {
-    a0[0] += ((tab(t + 256 * g, q0[-g]) + tab(t + 256 * g, p0[g])) + ...);
-    if constexpr (C == 2)
-        a1[0] += ((tab(t + 256 * g, q1[-g]) + tab(t + 256 * g, p1[g])) + ...);
+    int32_t l0 = put<M>(a0, ((tab(t + 256 * g, q0[-g]) + tab(t + 256 * g, p0[g])) + ...));
+    int32_t l1 = put<M>(a0 + 1, ((tab(t + 256 * g, q0[S - g]) + tab(t + 256 * g, p0[S + g])) + ...));
+    int32_t r0 = 0, r1 = 0;
+    if constexpr (C == 2) {
+        r0 = put<M>(a1, ((tab(t + 256 * g, q1[-g]) + tab(t + 256 * g, p1[g])) + ...));
+        r1 = put<M>(a1 + 1, ((tab(t + 256 * g, q1[S - g]) + tab(t + 256 * g, p1[S + g])) + ...));
+    }
+    over<M>(peak, l0, r0);
+    over<M>(peak, l1, r1);
 }
 
-template <int S, int G, int C, typename Ix>
-void pass(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, uint32_t n, int32_t* a0,
-          int32_t* a1)
+template <int C, int M, typename Ix, int... g>
+inline void one(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, int32_t* a0, int32_t* a1,
+                int32_t& peak, std::integer_sequence<int, g...>)
+{
+    int32_t l = put<M>(a0, ((tab(t + 256 * g, q0[-g]) + tab(t + 256 * g, p0[g])) + ...));
+    int32_t r = 0;
+    if constexpr (C == 2)
+        r = put<M>(a1, ((tab(t + 256 * g, q1[-g]) + tab(t + 256 * g, p1[g])) + ...));
+    over<M>(peak, l, r);
+}
+
+template <int S, int G, int C, int M, typename Ix>
+int32_t pass(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, uint32_t n, int32_t* a0,
+             int32_t* a1)
 {
     constexpr auto seq = std::make_integer_sequence<int, 2 * G>();
+    int32_t peak = 0;
     uint32_t i = 0;
     for (; i + 2 <= n; i += 2, q0 += 2 * S, p0 += 2 * S, q1 += 2 * S, p1 += 2 * S)
-        two<S, C>(q0, p0, q1, p1, t, a0 + i, a1 + i, seq);
+        two<S, C, M>(q0, p0, q1, p1, t, a0 + i, a1 + i, peak, seq);
     if (i < n)
-        one<C>(q0, p0, q1, p1, t, a0 + i, a1 + i, seq);
+        one<C, M>(q0, p0, q1, p1, t, a0 + i, a1 + i, peak, seq);
+    return peak;
 }
 
 template <int S, int G, int C, typename Ix>
-void sums(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, uint32_t half, uint32_t n,
-          int32_t* a0, int32_t* a1)
+int32_t pass_at(bool first, bool last, const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t,
+                uint32_t n, int32_t* a0, int32_t* a1)
 {
+    if (first)
+        return last ? pass<S, G, C, 3>(q0, p0, q1, p1, t, n, a0, a1)
+                    : pass<S, G, C, 1>(q0, p0, q1, p1, t, n, a0, a1);
+    return last ? pass<S, G, C, 2>(q0, p0, q1, p1, t, n, a0, a1)
+                : pass<S, G, C, 0>(q0, p0, q1, p1, t, n, a0, a1);
+}
+
+template <int S, int G, int C, typename Ix>
+int32_t sums(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, uint32_t half, uint32_t n,
+             int32_t* a0, int32_t* a1)
+{
+    int32_t peak = 0;
     uint32_t j = 0;
     for (; j + 2 * G <= half; j += 2 * G)
-        pass<S, G, C>(q0 - j, p0 + j, q1 - j, p1 + j, t + 256 * size_t(j), n, a0, a1);
+        peak = std::max(peak, pass_at<S, G, C>(j == 0, j + 2 * G == half, q0 - j, p0 + j, q1 - j, p1 + j,
+                                               t + 256 * size_t(j), n, a0, a1));
     for (; j < half; j += 4)
-        pass<S, 2, C>(q0 - j, p0 + j, q1 - j, p1 + j, t + 256 * size_t(j), n, a0, a1);
+        peak = std::max(peak, pass_at<S, 2, C>(j == 0, j + 4 >= half, q0 - j, p0 + j, q1 - j, p1 + j,
+                                               t + 256 * size_t(j), n, a0, a1));
+    return peak;
 }
 
 template <typename Ix>
-using Sums = void (*)(const Ix*, const Ix*, const Ix*, const Ix*, const int32_t*, uint32_t, uint32_t, int32_t*,
-                      int32_t*);
+using Sums = int32_t (*)(const Ix*, const Ix*, const Ix*, const Ix*, const int32_t*, uint32_t, uint32_t, int32_t*,
+                         int32_t*);
 
 template <int C, typename Ix>
 Sums<Ix> pick_sums(uint32_t step)
@@ -362,19 +404,8 @@ private:
     int32_t filter(uint32_t n, int32_t* d0, int32_t* d1)
     {
         const uint32_t step = step_;
-        for (uint32_t c = 0; c < channels_; c++)
-            memset(acc_[c], 0, n * sizeof(int32_t));
-        sums_(w_[0].data() + at_ + step - 1, r_[0].data() + at_ + step - taps_, w_[1].data() + at_ + step - 1,
-              r_[1].data() + at_ + step - taps_, table_.data(), taps_ / 2, n, acc_[0], acc_[1]);
-        int32_t* d[2] = {d0, d1};
-        int32_t peak = 0;
-        for (uint32_t c = 0; c < channels_; c++)
-            for (uint32_t i = 0; i < n; i++) {
-                int32_t v = (acc_[c][i] + 16) >> 5;
-                d[c][i] = v;
-                peak = std::max(peak, std::abs(v));
-            }
-        return peak;
+        return sums_(w_[0].data() + at_ + step - 1, r_[0].data() + at_ + step - taps_, w_[1].data() + at_ + step - 1,
+                     r_[1].data() + at_ + step - taps_, table_.data(), taps_ / 2, n, d0, d1);
     }
     int64_t read_dop(int32_t* o, uint32_t frames)
     {
@@ -739,7 +770,6 @@ private:
     uint8_t runv_[2] = {kSilence, kSilence};
     std::vector<int32_t> table_;
     Sums<Ix> sums_ = nullptr;
-    int32_t acc_[2][kBlock];
     int32_t px_[2][2][kBlock], pg_[2][kBlock], m_[kAhead], ob_[2 * kBlock];
     uint32_t pn_[2] = {0, 0}, lim_[2] = {0, 0}, pf_ = 0, on_ = 0, oat_ = 0, hold_ = 0, qh_ = 0, qn_ = 0;
     int32_t rise_ = 0, g_ = kUnity, bpeak_[2] = {0, 0}, mp_ = 0, mg_ = kUnity;

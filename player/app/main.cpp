@@ -3412,6 +3412,12 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     bool broken = false;
     Image boot_img;
     bool lit = false;
+    auto gestures_on = [&] {
+        Prefs pr = shot_prefs.get();
+        pr.gestures = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    };
     auto enter_hub = [&](int pivot) {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         if (pivot != kAlbumPivot)
@@ -6728,6 +6734,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else if (kind == "gswipe") {
         std::string how = f.size() > 2 ? f[2] : "hub";
         int at = 2800;
+        if (how == "edge" || how == "edger" || how == "npup") {
+            gestures_on();
+        }
         if (how == "hub" || how == "cancel") {
             enter_hub(kArtistPivot);
             if (how == "hub")
@@ -6849,6 +6858,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += 1000;
             acts.push_back({at, [&](int t) { app.close_overlay(t); }});
         } else if (how == "edge") {
+            gestures_on();
             at = drag(at + 1000, 6, 200, line(6, 200, 126, 200, 4));
         }
         end = at + num(1, 0);
@@ -7742,6 +7752,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({up, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
         };
         auto swipe = [&](int up) {
+            gestures_on();
             int b = ix(tok::gesture_edge) / 2, down = up - 4 * kStep;
             acts.push_back({down, [&app, b](int t) { app.event({Ev::TouchDown, t, fx_int(b), fx_int(200)}, t); }});
             for (int i = 1; i <= 4; i++)

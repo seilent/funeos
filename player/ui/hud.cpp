@@ -461,7 +461,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
     Scope scope(Fit::Kept, "vol");
     Event e = scoped(in);
     if (e.kind == Ev::TouchDown) {
-        if (!visible(now) || closing(now) || e.y >= canvas_h() - std_u(tok::gesture_bottom))
+        if (!visible(now) || closing(now) || (bottom_band_ && e.y >= canvas_h() - std_u(tok::gesture_bottom)))
             return Act::Pass;
         Look lk = look(now);
         if (fade_at_ >= 0 && now >= fade_at_)

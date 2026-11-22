@@ -406,6 +406,7 @@ std::string prefs_text(const Prefs& p)
     kv("navBar", p.nav_bar ? "on" : "off");
     kv("navOrder", kNavOrders[(int)p.nav_order]);
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
+    kv("gestures", p.gestures ? "on" : "off");
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
@@ -670,6 +671,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (size_t i = 0; i < std::size(kNavButtonWords); i++)
                 if (v == kNavButtonWords[i])
                     p.nav_button = (NavButton)i;
+        } else if (k == "gestures") {
+            if (v == "on" || v == "off")
+                p.gestures = v == "on";
         } else if (k == "led") {
             for (LedLevel l : {LedLevel::Off, LedLevel::Low, LedLevel::Mid, LedLevel::High})
                 if (*board::kLed && v == led_word(l))

@@ -273,6 +273,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::NavBar:
     case Key::NavOrder:
     case Key::NavButton:
+    case Key::Gestures:
     case Key::PlayThrough:
     case Key::Resume:
     case Key::UsbMode:
@@ -408,6 +409,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
         row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
     }
+    row(Key::Gestures, "gestures", prefs_.gestures ? "on" : "off", false);
     row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
     if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV)
         row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
@@ -950,6 +952,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::NavBar:
     case Key::NavOrder:
     case Key::NavButton:
+    case Key::Gestures:
     case Key::LockKnob:
     case Key::Remote:
     case Key::WhenIdle:
@@ -1074,6 +1077,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::ArtistPhoto:
     case Key::NavBar:
     case Key::NavOrder:
+    case Key::Gestures:
     case Key::LockKnob:
     case Key::Remote:
     case Key::ChargeLimit:
@@ -1215,6 +1219,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.nav_order;
     case Key::NavButton:
         return (int)p.nav_button;
+    case Key::Gestures:
+        return p.gestures;
     case Key::LockKnob:
         return p.lock_knob;
     case Key::Remote:
@@ -1365,6 +1371,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::NavButton:
         p.nav_button = (NavButton)v;
+        break;
+    case Key::Gestures:
+        p.gestures = v != 0;
         break;
     case Key::LockKnob:
         p.lock_knob = v != 0;

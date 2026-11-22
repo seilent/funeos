@@ -18499,6 +18499,7 @@ void App::vol_touch(const Event& e, int64_t now)
     if (phase_ == Phase::Np)
         np_.touched(now);
     vol_.set_step(player_->volume_step_pct());
+    vol_.set_bottom_band(nav_on() || gestures_on());
     switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->percent(), at)) {
     case VolumeHud::Act::Pass:
         if (mini_) {
@@ -19962,7 +19963,7 @@ bool App::hold_starts(const Event& e, int64_t now) const
         return e.kind == Ev::SelectDown;
     if (!reversible())
         return false;
-    bool band = edge_band(e.x) != Gesture::Edge::None && over_ != Over::Keyboard &&
+    bool band = gestures_on() && edge_band(e.x) != Gesture::Edge::None && over_ != Over::Keyboard &&
                 !(bar_over() && e.y >= NavBar::top());
     return e.kind == Ev::SelectDown || (e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || band));
 }
@@ -20020,7 +20021,7 @@ bool App::hold_event(const Event& e, int64_t now)
     if (held_seg_ < 0) {
         if (hold_starts(e, now)) {
             held_target_ = e.kind == Ev::TouchDown && back_target(e.x, e.y, now);
-            held_band_ = e.kind == Ev::TouchDown && edge_band(e.x) != Gesture::Edge::None;
+            held_band_ = e.kind == Ev::TouchDown && gestures_on() && edge_band(e.x) != Gesture::Edge::None;
             held_seq_ = motion_seq_;
             held_dev_ = phase_ == Phase::PageExit && popping_ && device_pop_;
             held_seg_ = (int)held_.size();
@@ -20928,6 +20929,7 @@ void App::handle(Event e, int64_t now)
     if (phase_ == Phase::Np) {
         np_.set_mark_live(var_at_ < 0);
         np_.set_slide_ok(!dac_held());
+        np_.set_bottom_band(nav_on() || gestures_on());
         switch (np_.event(e, now)) {
         case NowPlaying::Act::Back:
             np_back(now);
@@ -39934,7 +39936,7 @@ bool App::swipe_ok()
 
 bool App::edge_ok()
 {
-    if (phase_ != Phase::Page || (top() == PageId::Settings && settings_.editing()))
+    if (!gestures_on() || phase_ != Phase::Page || (top() == PageId::Settings && settings_.editing()))
         return false;
     EqPane* q = eq_pane();
     return !q || !q->editing();
@@ -39957,7 +39959,7 @@ void App::swipe_watch(const Event& in, int64_t now)
         swipe_.reset();
         swipe_over_ = Over::None;
         if (over_ != Over::None) {
-            Gesture::Edge edge = edge_band(e.x);
+            Gesture::Edge edge = gestures_on() ? edge_band(e.x) : Gesture::Edge::None;
             bool kind = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump ||
                         (over_ == Over::PullDown && !pull_.moving(now));
             if (kind && !over_moving_ && edge != Gesture::Edge::None && !(bar_over() && e.y >= NavBar::top())) {
@@ -39979,7 +39981,7 @@ void App::swipe_watch(const Event& in, int64_t now)
         if (nav_on() && (band || swipe_strip_))
             swipe_.arm_vertical(e.x, e.y, swipe_strip_, e.ms);
         else
-            swipe_.arm(e.x, e.y, edge, band && !np_.lyrics_shown(), turn, e.ms);
+            swipe_.arm(e.x, e.y, edge, band && gestures_on() && !np_.lyrics_shown(), turn, e.ms);
         swipe_phase_ = phase_;
         swipe_variant_ = np_.variant();
         swipe_qp_ = qp_front_;

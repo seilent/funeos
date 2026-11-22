@@ -132,6 +132,7 @@ public:
     int hit(fx x, fx y, fx k = kOne, fx size = kOne) const;
     Act event(const Event& in, int64_t now, int percent, const Pos& at);
     void set_step(int pct) { step_ = pct; }
+    void set_bottom_band(bool on) { bottom_band_ = on; }
     void set_near(int below, int above, int below2, int above2)
     {
         near_[0] = below;
@@ -297,7 +298,7 @@ private:
     static constexpr int kLookKey = 19;
     int drawn_look_[kLookKey] = {};
     Line out_from_[2] = {{kOne, 0}, {kOne, 0}};
-    bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false;
+    bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false, bottom_band_ = true;
     Drag drag_ = Drag::Tap;
     int hit_ = None, from_ = 0, to_ = 0, keep_ = -1, label_px_ = 0, step_ = (int)(tok::volume_stepDefault >> kFxBits);
     fx x0_ = 0, y0_ = 0, ax_ = 0, ay_ = 0, ly_ = 0;

@@ -614,6 +614,7 @@ public:
             drag_ = Slide{};
     }
     void set_slide_ok(bool on) { slide_ok_ = on; }
+    void set_bottom_band(bool on) { bottom_band_ = on; }
     bool slide_live() const { return drag_.live; }
     bool slide_touch() const { return drag_.touch; }
     uint32_t slide_start() const { return drag_.start; }
@@ -1132,7 +1133,7 @@ private:
     uint32_t seek_track_ = 0xFFFFFFFFu;
     fx seek_x_ = 0;
     Slide drag_;
-    bool slide_ok_ = true;
+    bool slide_ok_ = true, bottom_band_ = true;
     struct TwinKeep {
         Tween fade;
         NpParts parts;

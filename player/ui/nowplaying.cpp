@@ -2245,7 +2245,9 @@ int64_t NowPlaying::press_due(int64_t now) const
 int NowPlaying::ring_hit(fx x, fx y) const
 {
     fx lo = kRingX[0] - (kRingX[1] - kRingX[0]) / 2, hi = kRingX[2] + (kRingX[2] - kRingX[1]) / 2;
-    fx top = title_bottom(), bottom = std::min(2 * ring_y() - top, tok::canvasH - tok::gesture_bottom);
+    fx top = title_bottom(), bottom = 2 * ring_y() - top;
+    if (bottom_band_)
+        bottom = std::min(bottom, tok::canvasH - tok::gesture_bottom);
     if (x < lo || x >= hi || y < top || y >= bottom)
         return -1;
     int i = x < (kRingX[0] + kRingX[1]) / 2 ? 0 : x < (kRingX[1] + kRingX[2]) / 2 ? 1 : 2;
@@ -2605,7 +2607,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         drag_.touch = drag_.armed = !pending && slide_ok_ && !variant_ && player_ && shown_.track != kNone &&
-                                    e.y < canvas_h() - std_u(tok::gesture_bottom);
+                                    (!bottom_band_ || e.y < canvas_h() - std_u(tok::gesture_bottom));
         if (!pending)
             drag_.start = drag_.armed ? shown_.track : kNone;
         if (drag_.armed) {

@@ -38,6 +38,7 @@ screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
 screens|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||
 screens|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT||||
 screens|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
+screens|gestures|gestures|toggle|GESTURES|off,on|OFF,ON||||
 screens|lyricsStyle|lyricsStyle|choice|LYRICS STYLE|text,mv|TEXT,STATIC MV||||
 screens|noSyncedLyrics|noSyncedLyrics|choice|NO SYNCED LYRICS|saver,text|SAVER,TEXT||||
 power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,10,30,60,120,300,600,1800|OFF,10 S,30 S,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||

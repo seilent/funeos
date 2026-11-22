@@ -1245,6 +1245,7 @@ public:
     void pd_reference(const Surface& dst, int64_t now, int inset = 0);
 #endif
     bool nav_on() const { return nav_held_ || prefs().nav_bar; }
+    bool gestures_on() const { return prefs().gestures; }
     bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }
     fx nav_strip_eased(int64_t now) const { return strip_.eased(now); }
     const NavBar& nav_bar() const { return nav_; }

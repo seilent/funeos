@@ -160,6 +160,7 @@ public:
         NavBar,
         NavOrder,
         NavButton,
+        Gestures,
         EarEq,
         Service,
         ChargeSpeed,

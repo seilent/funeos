@@ -167,7 +167,6 @@ private:
     Step now();
     Step stop(const std::string& code, const std::string& text);
     Step fail(const std::string& text);
-    Step soft_fail(const std::string& text);
     Step fb_fault(Fastboot& fb, const std::string& part = "");
     Step done(const std::string& key, const std::string& text = "");
     Step told(Outcome o, const std::string& code, const std::string& text, const std::string& state);
@@ -275,7 +274,7 @@ private:
     bool walked_ = false, hb_moved_ = false;
     std::string hb_, lock_owner_, unread_id_, boot_, pid_, net_;
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
-    int soft_ = 0, unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
+    int unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
     uint64_t boot_wait_at_ = 0;
     bool model_checked_ = false;
     std::string wait_name_;

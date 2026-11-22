@@ -431,18 +431,6 @@ Flow::Step Flow::fail(const std::string& text)
     return s;
 }
 
-Flow::Step Flow::soft_fail(const std::string& text)
-{
-    if (lost())
-        return reconnect();
-    if (++soft_ < 3) {
-        io_.log.line("again after: " + text);
-        return again(kSlowMs);
-    }
-    soft_ = 0;
-    return fail(text);
-}
-
 Flow::Step Flow::fb_fault(Fastboot& fb, const std::string& part)
 {
     if (lost() || fb.fault().status == FbStatus::Okay)
@@ -1902,7 +1890,6 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
     fb.reboot();
     j_.add("flash_F", "done " + rel.sha_hex);
     j_.copy();
-    soft_ = 0;
     return again();
 }
 

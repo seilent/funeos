@@ -24,6 +24,7 @@ struct Options {
 
 void set_options(const Options& o);
 void opened(const void* ra, int slot, const std::string& path);
+void stop();
 void closed(const void* ra, int slot);
 void rotated(const void* ra);
 void reading(const void* ra, int slot, int64_t pos);

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <map>
 #include <mutex>
+#include <pthread.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -36,7 +37,8 @@ struct State {
     std::condition_variable cv;
     std::map<Key, File> files;
     Options o;
-    bool off = false, started = false;
+    bool off = false, started = false, quit = false;
+    std::thread worker;
     uint64_t next_id = 1;
     std::atomic<int> fds{0};
     std::atomic<pid_t> tid{0};
@@ -91,6 +93,8 @@ void run()
     int64_t paced = 0;
     std::unique_lock<std::mutex> l(s.mu);
     for (;;) {
+        if (s.quit)
+            break;
         int64_t now = now_ms(), wake = -1, avail = -1;
         File* pick = nullptr;
         Key pk{nullptr, 0};
@@ -176,6 +180,12 @@ void run()
         fd::mem::count(fd::mem::Count::BurstBytes, (size_t)r);
         paced = s.off ? 0 : now_ms() + s.o.pace_ms;
     }
+    if (fd >= 0) {
+        close(fd);
+        s.fds--;
+        s.cv.notify_all();
+    }
+    s.tid = 0;
 }
 
 }
@@ -194,7 +204,8 @@ void opened(const void* ra, int slot, const std::string& path)
     if (stat(path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode))
         return;
     State& s = st();
-    std::lock_guard<std::mutex> l(s.mu);
+    std::unique_lock<std::mutex> l(s.mu);
+    s.cv.wait(l, [&] { return !s.quit; });
     File f;
     f.path = path;
     f.id = s.next_id++;
@@ -203,8 +214,26 @@ void opened(const void* ra, int slot, const std::string& path)
     s.files[{ra, slot}] = f;
     if (!s.started) {
         s.started = true;
-        std::thread(run).detach();
+        s.worker = std::thread(run);
+        pthread_setname_np(s.worker.native_handle(), "fd-prefetch");
     }
+    s.cv.notify_all();
+}
+
+void stop()
+{
+    State& s = st();
+    std::unique_lock<std::mutex> l(s.mu);
+    if (!s.started || s.quit)
+        return;
+    s.quit = true;
+    s.cv.notify_all();
+    std::thread t = std::move(s.worker);
+    l.unlock();
+    t.join();
+    l.lock();
+    s.quit = false;
+    s.started = false;
     s.cv.notify_all();
 }
 

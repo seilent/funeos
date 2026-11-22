@@ -20,6 +20,7 @@ audio/src/dec_ogg.cpp
 audio/src/decoder.cpp
 audio/src/decoder.h
 audio/src/dither.h
+audio/src/dsd512fir.h
 audio/src/dsdrate.h
 audio/src/engine.cpp
 audio/src/engine.h

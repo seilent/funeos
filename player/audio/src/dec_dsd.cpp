@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 #include "decoder.h"
+#include "dsd512fir.h"
 
 namespace fa {
 
@@ -33,11 +34,49 @@ uint8_t reverse(uint8_t b)
     return uint8_t((b & 0xaa) >> 1 | (b & 0x55) << 1);
 }
 
+constexpr uint32_t kFirTaps = sizeof kDsd512Fir / sizeof kDsd512Fir[0];
+static_assert(kFirTaps % 32 == 0, "each half of the taps fills whole table pairs");
+
+bool fir512(uint32_t k, uint32_t d)
+{
+    return d < 2 && k >= 8;
+}
+
 uint32_t table_bytes(uint32_t k, uint32_t d)
 {
+    if (fir512(k, d))
+        return kFirTaps / 8;
     if (d >= 2)
         return k >= 8 ? 160 : k >= 4 ? 80 : k >= 2 ? 40 : 24;
-    return k >= 8 ? 64 : k >= 4 ? 48 : k >= 2 ? 32 : 24;
+    return k >= 4 ? 48 : k >= 2 ? 32 : 24;
+}
+
+std::vector<double> dsd_coefs(uint32_t rate, uint32_t k, uint32_t d)
+{
+    const uint32_t n = table_bytes(k, d) * 8;
+    std::vector<double> h(n);
+    double sum = 0;
+    if (fir512(k, d)) {
+        for (uint32_t t = 0; t < n; t++) {
+            h[t] = kDsd512Fir[t];
+            sum += h[t];
+        }
+    } else {
+        double fs = double(rate);
+        double fc = (20000.0 + 3.0 * fs / n) / fs;
+        double c = (n - 1) / 2.0;
+        for (uint32_t t = 0; t < n; t++) {
+            double x = t - c;
+            double s = x == 0 ? 2 * fc : sin(2 * kPi * fc * x) / (kPi * x);
+            double a = 2 * kPi * (t + 0.5) / n;
+            double w = 0.35875 - 0.48829 * cos(a) + 0.14128 * cos(2 * a) - 0.01168 * cos(3 * a);
+            h[t] = s * w;
+            sum += h[t];
+        }
+    }
+    for (double& v : h)
+        v /= sum;
+    return h;
 }
 
 #ifdef __aarch64__
@@ -158,8 +197,11 @@ int32_t sums(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32
     for (; j + 2 * G <= half; j += 2 * G)
         peak = std::max(peak, pass_at<S, G, C>(j == 0, j + 2 * G == half, q0 - j, p0 + j, q1 - j, p1 + j,
                                                t + 256 * size_t(j), n, a0, a1, k));
-    for (; j < half; j += 4)
-        peak = std::max(peak, pass_at<S, 2, C>(j == 0, j + 4 >= half, q0 - j, p0 + j, q1 - j, p1 + j,
+    for (; j + 4 <= half; j += 4)
+        peak = std::max(peak, pass_at<S, 2, C>(j == 0, j + 4 == half, q0 - j, p0 + j, q1 - j, p1 + j,
+                                               t + 256 * size_t(j), n, a0, a1, k));
+    for (; j < half; j += 2)
+        peak = std::max(peak, pass_at<S, 1, C>(j == 0, j + 2 == half, q0 - j, p0 + j, q1 - j, p1 + j,
                                                t + 256 * size_t(j), n, a0, a1, k));
     return peak;
 }
@@ -381,25 +423,13 @@ public:
 private:
     void design()
     {
-        uint32_t n = taps_ * 8;
-        double fs = double(dsd_rate_);
-        double fc = (20000.0 + 3.0 * fs / n) / fs;
-        std::vector<double> h(n);
-        double c = (n - 1) / 2.0, sum = 0;
-        for (uint32_t t = 0; t < n; t++) {
-            double x = t - c;
-            double s = x == 0 ? 2 * fc : sin(2 * kPi * fc * x) / (kPi * x);
-            double a = 2 * kPi * (t + 0.5) / n;
-            double w = 0.35875 - 0.48829 * cos(a) + 0.14128 * cos(2 * a) - 0.01168 * cos(3 * a);
-            h[t] = s * w;
-            sum += h[t];
-        }
+        std::vector<double> h = dsd_coefs(dsd_rate_, k_, step_ / k_);
         table_.resize(size_t(taps_ / 2) * 256);
         for (uint32_t j = 0; j < taps_ / 2; j++)
             for (uint32_t b = 0; b < 256; b++) {
                 double v = 0;
                 for (uint32_t i = 0; i < 8; i++)
-                    v += (b >> i & 1 ? h[8 * j + i] : -h[8 * j + i]) / sum;
+                    v += b >> i & 1 ? h[8 * j + i] : -h[8 * j + i];
                 table_[size_t(j) * 256 + b] = int32_t(lrint(v * double(1 << 29)));
             }
     }

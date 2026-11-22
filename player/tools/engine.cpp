@@ -7,6 +7,7 @@
 #include "../audio/src/chunks.h"
 #include "../audio/src/decoder.h"
 #include "../audio/src/dither.h"
+#include "../audio/src/dsd512fir.h"
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/engine.h"
 #include "../audio/src/eq.h"

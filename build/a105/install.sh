@@ -30,6 +30,7 @@ slot_a=(vbmeta_a dtbo_a m4_os_a vendor_a boot_a system_a)
 own_a=(vbmeta_a dtbo_a boot_a system_a)
 declare -A part_bytes=([vbmeta_a]=1048576 [dtbo_a]=4194304 [boot_a]=50331648 [system_a]=3145728000)
 dry=0
+dry_at=
 mode=install
 serial=
 gpt=
@@ -49,14 +50,16 @@ declare -A isum
 
 usage() {
     cat >&2 <<EOF
-usage: build/a105/install.sh -s <serial> [--dry-run] [--boot-b <proof> [--dev]] [--keep-dev-boot-b]   install funeOS to slot a
-       build/a105/install.sh -s <serial> [--dry-run] --way-back [--boot-b-back <img>]   set slot b (stock) active
-       build/a105/install.sh -s <serial> [--dry-run] --unsplit <gpt>                    one userdata again from the saved primary
-       build/a105/install.sh -s <serial> [--dry-run] --restore [--boot-b-back <img>]    slot a from the backup
-       build/a105/install.sh -s <serial> [--dry-run] --push-upt                         a105.upt to the card and /data again
+usage: build/a105/install.sh -s <serial> [--dry-run[=<state>]] [--boot-b <proof> [--dev]] [--keep-dev-boot-b]   install funeOS to slot a
+       build/a105/install.sh -s <serial> [--dry-run[=<state>]] --way-back [--boot-b-back <img>]   set slot b (stock) active
+       build/a105/install.sh -s <serial> [--dry-run[=<state>]] --unsplit <gpt>                    one userdata again from the saved primary
+       build/a105/install.sh -s <serial> [--dry-run[=<state>]] --restore [--boot-b-back <img>]    slot a from the backup
+       build/a105/install.sh -s <serial> [--dry-run[=<state>]] --push-upt                         a105.upt to the card and /data again
        build/a105/install.sh -s <serial> --unlock                      print the unlock steps
 <serial> is the stock serial (fastboot devices) or the funeOS one (fune_a105_<last 4>, adb devices; funeos_a105_<last 4>
 on older images).
+--dry-run takes the unit as in the first state its mode starts from, --dry-run=<state> as in that one (stock, funeos or
+fastboot; install starts from stock or funeos).
 --dev takes a seq 0 (dev) boot_b.img for --boot-b. --keep-dev-boot-b installs a release image with a dev boot_b on
 the unit (its update engine accepts test signed updates).
 EOF
@@ -149,6 +152,7 @@ await() {
 }
 
 fune_seen() {
+    ((dry)) && return 0
     if seen "$adb_bin" "$fnew" device; then
         fserial=$fnew
     elif seen "$adb_bin" "$fold" device; then
@@ -453,8 +457,10 @@ enter() {
 locate() {
     local at ok=" $* " list="$*" a
     if ((dry)); then
-        say "dry run: the unit is taken as in $1, nothing is sent to it" >&2
-        echo "$1"
+        at=${dry_at:-$1}
+        [[ $ok == *" $at "* ]] || die "a dry run of ${mode//_/ } starts from ${list// / or }, not $at"
+        say "dry run: the unit is taken as in $at, nothing is sent to it" >&2
+        echo "$at"
         return
     fi
     at=$(where)
@@ -875,11 +881,15 @@ cmd_install() {
     done
     at=$(locate stock funeos)
     [[ $at != funeos ]] || fune_seen
-    if [[ $at == funeos ]]; then
-        model=$(ash "$fserial" 'sed -n "s/^ro.product.vendor.name=//p" /vendor/build.prop') || model=
-    elif ((dry)); then
+    if ((dry)); then
         model=icx1293_000
-        adb_want "$serial" "getprop ro.product.vendor.name" "$model"
+        if [[ $at == funeos ]]; then
+            show "$adb_bin -s $fserial shell sed -n s/^ro.product.vendor.name=//p /vendor/build.prop    want $model"
+        else
+            adb_want "$serial" "getprop ro.product.vendor.name" "$model"
+        fi
+    elif [[ $at == funeos ]]; then
+        model=$(ash "$fserial" 'sed -n "s/^ro.product.vendor.name=//p" /vendor/build.prop') || model=
     else
         model=$(ash "$serial" 'getprop ro.product.vendor.name') || model=
     fi
@@ -889,7 +899,7 @@ cmd_install() {
     if [[ $at == stock ]]; then
         adb_want "$serial" "getprop ro.boot.slot_suffix" _b
         adb_want "$serial" "getprop ro.build.display.id" "$stock_build"
-    else
+    elif ((!dry)); then
         c=$(ash "$fserial" 'cat /proc/cmdline') || c=
         s=$(slot_of "$c") || s=
         [[ $s == _a ]] || die "androidboot.slot_suffix in /proc/cmdline reads ${s:-nothing}, want _a"
@@ -922,10 +932,10 @@ cmd_install() {
         fi
     fi
     release_bootb "$at"
-    ((dry)) && say "from funeOS: $adb_bin -s $fserial shell sh /tmp/a105-install.XXXXXX/pin.sh /tmp/a105-install.XXXXXX    usbDebug=on, read back"
+    ((dry)) && [[ $at != funeos ]] && say "from funeOS: $adb_bin -s $fserial shell sh /tmp/a105-install.XXXXXX/pin.sh /tmp/a105-install.XXXXXX    usbDebug=on, read back"
     [[ $at != funeos ]] || pin "nothing flashed"
     misc_before "$at"
-    ((dry)) && say "from funeOS: $adb_bin -s $fserial shell 'funeos-abrefill bootloader && reboot'"
+    ((dry)) && [[ $at != funeos ]] && say "from funeOS: $adb_bin -s $fserial shell 'funeos-abrefill bootloader && reboot'"
     enter "$at" clear
     want unlocked yes
     info product
@@ -1217,6 +1227,12 @@ main() {
         case $1 in
             -s) serial=${2:-}; shift 2 || usage ;;
             --dry-run) dry=1; shift ;;
+            --dry-run=*)
+                dry=1 dry_at=${1#--dry-run=}
+                [[ $dry_at == stock || $dry_at == funeos || $dry_at == fastboot ]] ||
+                    die "--dry-run=$dry_at: the state is stock, funeos or fastboot"
+                shift
+                ;;
             --way-back) mode=way_back; shift ;;
             --unsplit) mode=unsplit; gpt=${2:-}; shift 2 || usage ;;
             --restore) mode=restore; shift ;;

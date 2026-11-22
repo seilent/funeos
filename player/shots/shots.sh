@@ -51,6 +51,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:1200:scrobble:parked:unfocused settings:500:editkey:scrobble:parked
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:1000:vol clock:1000:percent:vol clock:1000:album:vol clock:1000:album:percent:vol
+    clock:1000:link
     settings:500:editkey:statvol:1 settings:500:sleep settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
     settings:500:format:done settings:500:format:fail settings:500:check settings:500:check:confirm
@@ -94,7 +95,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btnp:1000:paused:nostream:art btvar:150:in btvar:450:in btvar:200:out
     btvar:600:out bttoast:150
-    bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones btguard:500:toast btguard:500:settings btguard:500:np
+    bttoast:2000 linktoast:2000:up linktoast:2000:down btwrong:1000 btguard:500 btguard:500:headphones btguard:500:toast btguard:500:settings btguard:500:np
     bteq:500 bteq:500:custom bteq:500:file bteq:500:band
     bteq:500:edit bteq:500:goff bteq:500:graphic bteq:150:t5 bteq:500:headphones bteq:500:headphones:edit
     bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type
@@ -288,7 +289,8 @@ rtl_list=(lymode:1000:he lymode:1000:hepoint lymode:1000:ar lymode:1000:armix ly
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
-    lyind:1000:fullstatus:vol:nopct lyind:1000:press lyind:1000:tap)
+    lyind:1000:fullstatus:vol:nopct lyind:1000:fullstatus:link lyind:1000:fullstatus:vol:link lyind:1000:press
+    lyind:1000:tap)
 shot_list+=("${lyind_list[@]}")
 ringpress_list=()
 for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do

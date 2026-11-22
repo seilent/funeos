@@ -1868,6 +1868,7 @@ NowPlaying::StatusSeen NowPlaying::status_live() const
     l.volume = volume_ ? *volume_ : -1;
     l.heart = svc_heart_ ? svc_heart() : -1;
     l.bt = bt_glyph_ && *bt_glyph_;
+    l.link = link_glyph_ && *link_glyph_;
     l.percent = percent_ && *percent_;
     l.clock = clock_ ? *clock_ : std::string();
     l.play = status_play();
@@ -1891,16 +1892,19 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     PlayState ps = status_play();
     int bat = battery_ ? *battery_ : -1;
     bool bt = bt_glyph_ && *bt_glyph_;
+    bool link = link_glyph_ && *link_glyph_;
     int wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
     clock_drawn_ = clock_ ? *clock_ : "";
     percent_drawn_ = percent_ && *percent_;
     volume_drawn_ = volume_ ? *volume_ : -1;
     int sa = (alpha256(paint_idle_ >= 0 ? paint_idle_ : idle_alpha(now)) * parts_.content >> 8) * parts_.status >> 8;
-    if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus))
+    if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus,
+                     link))
         mark(kSiteDrawStatus);
     play_drawn_ = ps;
     battery_drawn_ = bat;
     bt_drawn_ = bt;
+    link_drawn_ = link;
     wifi_drawn_ = wifi;
 }
 
@@ -2020,6 +2024,7 @@ void NowPlaying::twin_begin()
     k.by_n = by_n_;
     k.seek = seek_dirty_;
     k.bt = bt_drawn_;
+    k.link = link_drawn_;
     k.percent = percent_drawn_;
     k.tick = next_tick_;
     k.battery = battery_drawn_;
@@ -2096,6 +2101,7 @@ void NowPlaying::twin_end()
     rest_owed_ = k.rest_owed;
     seek_dirty_ = k.seek;
     bt_drawn_ = k.bt;
+    link_drawn_ = k.link;
     percent_drawn_ = k.percent;
     next_tick_ = k.tick;
     battery_drawn_ = k.battery;
@@ -3623,6 +3629,7 @@ void NowPlaying::np_kept(uint16_t id, uint32_t v)
         return;
     battery_drawn_ = status_seen_.battery;
     bt_drawn_ = status_seen_.bt;
+    link_drawn_ = status_seen_.link;
     wifi_drawn_ = status_seen_.wifi;
     clock_drawn_ = status_seen_.clock;
     percent_drawn_ = status_seen_.percent;

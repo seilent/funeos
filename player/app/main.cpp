@@ -5869,7 +5869,15 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         app.set_prefs(&shot_prefs);
         if (has("old"))
             shot_wall = kShotOldWall;
+#ifndef FD_ALSA
+        if (has("link"))
+            acts.push_back({500, [&app](int) { app.shot_link_glyph(); }});
+#endif
         int at = has("album") ? detail(kAlbumPivot, "1") : now_playing(kAlbumPivot, 1);
+        if (has("paused"))
+            acts.push_back({at + 100, [&player](int) { player.pause(); }});
+        if (has("seek"))
+            key(at + 100, Ev::NextHold);
         end = at + num(1, 1000);
     } else if (kind == "eqrows") {
         int at = knob(1000, 5) + 120;
@@ -7588,6 +7596,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
             }
             acts.push_back({500, [&app](int) { app.shot_bt_glyph(); }});
+            if (std::find(f.begin() + 3, f.end(), "link") != f.end())
+                acts.push_back({500, [&app](int) { app.shot_link_glyph(); }});
         }
         if (how == "white" && snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
@@ -8759,6 +8769,30 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             fprintf(stderr, "funeos: bluetooth shot %s unknown\n", kind.c_str());
             return 2;
         }
+    } else if (kind == "linktoast") {
+        app.set_bt(&shot_bt_send);
+        std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
+        auto has = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
+        std::string path = bt_path("AA:BB:CC:00:00:01");
+        std::string alias = has("long") ? "An Extremely Long Phone Name That Clips"
+                            : has("cjk") ? "山田のスマートフォン"
+                            : has("rtl") ? "הטלפון של דנה"
+                                         : "";
+        bool up = !has("down");
+        int at = has("np") ? now_playing(kAlbumPivot, 1) + 500 : 500;
+        acts.push_back({at, [&app, path, alias](int t) {
+                            BtModel m = shot_bt({"headphones"}, t);
+                            m.companion = true;
+                            m.companion_phone = path;
+                            for (BtDevice& d : m.devices)
+                                if (d.path == path && !alias.empty())
+                                    d.alias = alias;
+                            app.bt_model(m, t);
+                        }});
+        if (!up)
+            acts.push_back({at + 100, [&app, path](int t) { app.link_live(path, false, t); }});
+        acts.push_back({at + 500, [&app, path, up](int t) { app.link_live(up ? path : std::string(), false, t); }});
+        end = at + 500 + num(1, 500);
     } else if (kind == "kb") {
         std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
         auto flag = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };

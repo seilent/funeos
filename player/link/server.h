@@ -505,6 +505,8 @@ private:
                    uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
     Peer* ask_peer(uint8_t type) const;
+    const Peer* phone_peer() const;
+    void phone_edge(int64_t now);
     bool ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now,
              int64_t timeout_ms = proto::requestTimeoutMs);
     void answers(int64_t now);
@@ -722,6 +724,9 @@ private:
     Peer* ticking_ = nullptr;
     int ep_ = -1;
     uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, stat_rev_ = 0, fav_rev_ = 0, qp_rev_ = 0;
+    std::string phone_dev_;
+    uint32_t phone_gen_ = 0;
+    bool phone_quiet_ = false;
     LinkQpSig qp_sig_;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;

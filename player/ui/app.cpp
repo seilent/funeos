@@ -538,6 +538,7 @@ void App::start(int64_t now)
     np_.set_freed([this] { room_freed(); });
     saver_.set_freed([this] { room_freed(); });
     np_.set_bluetooth(&bt_glyph_);
+    np_.set_link(&link_glyph_);
     np_.set_wifi(&wifi_glyph_);
     np_.set_key_seek(&key_seek_);
     np_.set_clock(&status_clock_, &status_percent_, &status_volume_);
@@ -2985,8 +2986,9 @@ void App::icon_step()
 void App::turn_bump(TurnSite t)
 {
     static const char* const kSite[] = {"accent", "wifi", "card", "ready", "clock", "percent",
-                                        "library", "bt", "nav", "art", "scan"};
-    if (t == TurnSite::Wifi || t == TurnSite::Clock || t == TurnSite::Percent || t == TurnSite::Bt)
+                                        "library", "bt", "nav", "art", "scan", "link"};
+    if (t == TurnSite::Wifi || t == TurnSite::Clock || t == TurnSite::Percent || t == TurnSite::Bt ||
+        t == TurnSite::Link)
         status_turn_++;
     else if (t == TurnSite::Art)
         art_turn_++;
@@ -40658,15 +40660,11 @@ void App::bt_event(const BtEvent& e, int64_t now)
         pair_yes_ = false;
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && pair_show_ && e.path == pair_path_)
         pin_show_end(now);
-    auto pair_name = [&] {
-        const BtDevice* d = bt_device(bt_, e.path);
-        return printable(d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path));
-    };
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && in_stack(PageId::Bt) &&
         !in_stack(PageId::CompanionPair)) {
         bool paired = e.type == BtEvent::Paired;
         if (!off_)
-            toast_.show(now, pair_name(), paired ? "paired" : e.value.empty() ? "pair failed" : e.value);
+            toast_.show(now, bt_name(e.path), paired ? "paired" : e.value.empty() ? "pair failed" : e.value);
         if (paired || pair_watch_ == e.path)
             pair_watch_ = paired ? e.path : "";
         if (paired && e.headset)
@@ -40682,7 +40680,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
             if (pair_page_.bound_phone() == e.path)
                 pair_page_.unbind(now);
             if (!off_)
-                toast_.show(now, pair_name(), "paired");
+                toast_.show(now, bt_name(e.path), "paired");
             pair_watch_ = e.path;
         }
         bt_post(BtCommand::Connect, e.path);
@@ -41095,6 +41093,27 @@ bool App::link_hello(const std::string& device, int64_t now)
     c.path = device;
     bt_send_->post(c);
     return true;
+}
+
+std::string App::bt_name(const std::string& path) const
+{
+    const BtDevice* d = bt_device(bt_, path);
+    return printable(d ? (d->alias.empty() ? d->address : d->alias) : bt_address(path));
+}
+
+void App::link_live(const std::string& device, bool quiet, int64_t now)
+{
+    now = step_time(now);
+    if (link_glyph_ != !device.empty()) {
+        link_glyph_ = !device.empty();
+        turn_bump(TurnSite::Link);
+        np_.invalidate("link_live");
+    }
+    if (!device.empty())
+        link_name_ = bt_name(device);
+    if (off_ || in_stack(PageId::CompanionPair) || (device.empty() && quiet))
+        return;
+    toast_.show(now, device.empty() ? "phone app not linked" : "phone app linked", link_name_);
 }
 
 const PhoneArt* App::link_phone_art() const

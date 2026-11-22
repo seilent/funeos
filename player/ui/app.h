@@ -508,6 +508,7 @@ public:
     uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row,
                             uint32_t& genre_row) const;
     bool link_hello(const std::string& device, int64_t now);
+    void link_live(const std::string& device, bool quiet, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
                      int64_t now, bool web = false, bool rich = false);
@@ -1218,6 +1219,11 @@ public:
         bt_glyph_ = true;
         np_.invalidate("shot_bt_glyph");
     }
+    void shot_link_glyph()
+    {
+        link_glyph_ = true;
+        np_.invalidate("shot_link_glyph");
+    }
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_typed(int64_t now, const std::string& text) { toast_.show(now, text, "", false, true); }
@@ -1878,6 +1884,7 @@ public:
     bool guarded(PageId id) const { return id == PageId::Bt || id == PageId::UsbDac; }
     bool exit_gated(PageId id) const;
     bool bt_glyph() const { return bt_glyph_; }
+    bool link_glyph() const { return link_glyph_; }
     void set_battery_source(std::function<int()> f) { battery_src_ = std::move(f); }
     void set_battery(int percent, int64_t now)
     {
@@ -3475,6 +3482,7 @@ private:
         toast_hold_.on = false;
     }
     void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
+    std::string bt_name(const std::string& path) const;
     void phone_set(const std::string& prop, const std::string& value);
     bool phone_key(const Event& e);
     bool pivot_key(const Event& e, int64_t now);
@@ -4198,7 +4206,7 @@ private:
     PageId pdrag_id_ = PageId::Hub;
     bool pdrag_ = false;
     uint32_t turn_gen_ = 0, status_turn_ = 0, art_turn_ = 0;
-    enum class TurnSite { Accent, Wifi, Card, Ready, Clock, Percent, Library, Bt, Nav, Art, Scan };
+    enum class TurnSite { Accent, Wifi, Card, Ready, Clock, Percent, Library, Bt, Nav, Art, Scan, Link };
     void turn_bump(TurnSite t);
     struct WordSet {
         struct Glyph {
@@ -5064,6 +5072,8 @@ private:
     BtTap tap_;
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_holding_ = false, bt_glyph_ = false, bt_lost_ = false;
+    bool link_glyph_ = false;
+    std::string link_name_;
     bool force_scope_ = false, scope_sent_ = false, was_playing_ = false, output_sent_ = true;
     BtPhone phone_, phone_view_, nudge_phone_;
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;

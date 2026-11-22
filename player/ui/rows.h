@@ -321,7 +321,7 @@ inline constexpr StatusBox kNpStatus{tok::npStatusTop, tok::npStatusHeight, tok:
 Rect status_rect(const StatusBox& box = kStatus);
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false,
                  const std::string& clock = "", bool percent = false, int wifi = -1, int volume = -1,
-                 const StatusBox& box = kStatus);
+                 const StatusBox& box = kStatus, bool phone = false);
 void status_icons(std::vector<Icon>& out, const StatusBox& box = kStatus);
 void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256);
 void wifi_icons(std::vector<Icon>& out, int size);

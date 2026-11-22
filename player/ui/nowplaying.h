@@ -635,6 +635,7 @@ public:
     void unidle(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
+    void set_link(const bool* glyph) { link_glyph_ = glyph; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }
     void set_key_seek(const KeySeek* k) { key_seek_ = k; }
     void key_seek_moved() { seek_dirty_ = true; }
@@ -1003,6 +1004,8 @@ private:
     int battery_drawn_ = -2;
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
+    const bool* link_glyph_ = nullptr;
+    bool link_drawn_ = false;
     const int* wifi_glyph_ = nullptr;
     int wifi_drawn_ = -1;
     const KeySeek* key_seek_ = nullptr;
@@ -1016,13 +1019,13 @@ private:
     PlayState play_drawn_ = PlayState::None;
     struct StatusSeen {
         int battery = -2, wifi = -2, volume = -2, heart = -2, accent = -2;
-        bool bt = false, percent = false, accent_off = false;
+        bool bt = false, link = false, percent = false, accent_off = false;
         std::string clock;
         PlayState play = PlayState::None;
         bool operator==(const StatusSeen& o) const
         {
             return battery == o.battery && wifi == o.wifi && volume == o.volume && heart == o.heart && bt == o.bt &&
-                   percent == o.percent && clock == o.clock && play == o.play && accent == o.accent &&
+                   link == o.link && percent == o.percent && clock == o.clock && play == o.play && accent == o.accent &&
                    accent_off == o.accent_off;
         }
     } status_seen_;
@@ -1030,6 +1033,7 @@ private:
     bool status_stale() const
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
+               (link_glyph_ && *link_glyph_ != link_drawn_) ||
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
                (volume_ && *volume_ != volume_drawn_) || (svc_heart_ && svc_heart() != heart_drawn_) ||
                status_play() != play_drawn_;
@@ -1132,7 +1136,7 @@ private:
     struct TwinKeep {
         Tween fade;
         NpParts parts;
-        bool dirty = false, rest_owed = false, seek = false, bt = false, percent = false, lyr = false;
+        bool dirty = false, rest_owed = false, seek = false, bt = false, link = false, percent = false, lyr = false;
         std::array<uint64_t, 2> sites{};
         const char* by[4] = {};
         bool by_full[4] = {};

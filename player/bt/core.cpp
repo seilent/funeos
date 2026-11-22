@@ -1528,7 +1528,7 @@ void BtCore::start(bool safe, int64_t now)
     connected_ = true;
 }
 
-void BtCore::drop_stack(bool lost)
+void BtCore::drop_stack(bool lost, const char* end)
 {
     redo_target_.clear();
     agent_on_ = false;
@@ -1578,7 +1578,7 @@ void BtCore::drop_stack(bool lost)
         m_.profile = false;
         BtEvent e;
         e.type = BtEvent::CompanionEnd;
-        e.value = "stack down";
+        e.value = end;
         ev_.push_back(e);
     }
     m_.allow.clear();
@@ -1625,12 +1625,12 @@ void BtCore::fail(BtRow row, int64_t now)
         post(BtEvent::Lost, "");
         dirty_ = true;
     } else {
-        drop_stack();
+        drop_stack(true, kBtStackLost);
     }
     if (restarts_.size() >= 3) {
         m_.off = true;
         redo_at_ = -1;
-        drop_stack();
+        drop_stack(true, kBtStackLost);
         return;
     }
     row_ = light ? BtRow::Bluealsad : row;

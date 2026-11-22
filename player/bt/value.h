@@ -7,6 +7,8 @@
 namespace fd {
 
 inline constexpr const char* kBtProfilePath = "/funeos/companion";
+inline constexpr const char* kBtStackDown = "stack down";
+inline constexpr const char* kBtStackLost = "stack lost";
 
 struct BtValue {
     enum Type { None, Bool, Int, Str, List, Bytes } type = None;

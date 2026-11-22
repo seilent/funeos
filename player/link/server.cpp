@@ -169,22 +169,31 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
 void LinkServer::replace(const std::string& device, int64_t now)
 {
     for (auto& p : peers_)
-        if (p->cls == LinkClass::bt && p->device != device && !p->refused && !p->s->closed())
+        if (p->cls == LinkClass::bt && p->device != device && !p->refused && !p->s->closed()) {
+            if (p->gen == phone_gen_)
+                phone_quiet_ = true;
             p->s->bye(proto::val::BYE_REASON::replaced, now);
+        }
 }
 
 void LinkServer::end(const std::string& device, const std::string& why)
 {
     for (auto& p : peers_)
-        if ((device.empty() || p->device == device) && !p->s->closed())
+        if ((device.empty() || p->device == device) && !p->s->closed()) {
+            if (p->gen == phone_gen_ && why != kBtStackLost)
+                phone_quiet_ = true;
             p->s->close(why);
+        }
 }
 
 void LinkServer::bye(uint8_t reason, int64_t now)
 {
     for (auto& p : peers_)
-        if (!p->s->closed() && (reason != proto::val::BYE_REASON::companionOff || comp(*p)))
+        if (!p->s->closed() && (reason != proto::val::BYE_REASON::companionOff || comp(*p))) {
+            if (p->gen == phone_gen_)
+                phone_quiet_ = true;
             p->s->bye(reason, now);
+        }
     poll(now);
     flush(now);
 }
@@ -228,6 +237,30 @@ bool LinkServer::connected() const
         if (p->hello && !p->refused && p->s->open() && !p->s->web_pending())
             return true;
     return false;
+}
+
+const LinkServer::Peer* LinkServer::phone_peer() const
+{
+    for (auto it = peers_.rbegin(); it != peers_.rend(); ++it)
+        if ((*it)->cls == LinkClass::bt && (*it)->hello && !(*it)->refused && (*it)->s->open())
+            return it->get();
+    return nullptr;
+}
+
+void LinkServer::phone_edge(int64_t now)
+{
+    const Peer* p = phone_peer();
+    uint32_t gen = p ? p->gen : 0;
+    if (gen == phone_gen_)
+        return;
+    bool quiet = phone_quiet_;
+    std::string dev = p ? p->device : std::string();
+    phone_gen_ = gen;
+    phone_quiet_ = false;
+    if (dev == phone_dev_)
+        return;
+    phone_dev_ = dev;
+    app_.link_live(dev, quiet, now);
 }
 
 int64_t LinkServer::hold_until(int64_t now)
@@ -660,6 +693,7 @@ void LinkServer::poll(int64_t now)
             ++it;
         }
     }
+    phone_edge(now);
     if (svc_)
         svc_poll(now);
     for (const auto& p : peers_)
@@ -825,12 +859,15 @@ void LinkServer::answers(int64_t now)
                      : a.kind == LinkAnswer::Timeout ? "timeout"
                                                      : "closed",
                      a.code);
-            if (a.type == proto::msg::SVC_PKCE)
+            if (a.type == proto::msg::SVC_PKCE) {
                 svc_answer(a);
-            else if (a.type == proto::msg::PHONE_ART)
+            } else if (a.type == proto::msg::PHONE_ART) {
                 phone_art_done(a, now);
-            else
+            } else {
+                if (a.kind == LinkAnswer::Closed && p->gen == phone_gen_)
+                    phone_quiet_ = true;
                 app_.link_ask_done(a, now);
+            }
         }
     }
     if (ask_gen_ && !peer(ask_gen_)) {

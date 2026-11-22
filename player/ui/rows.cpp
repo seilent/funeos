@@ -1236,7 +1236,7 @@ Rect status_rect(const StatusBox& box)
 }
 
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth,
-                 const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box)
+                 const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box, bool phone)
 {
     int size = px(box.height), top = px(box.top), gap = px(box.gap);
     int right = px(canvas_w() - box.right);
@@ -1289,6 +1289,10 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
         draw_centered(c, g.glyph("bluetooth", size), right - size / 2, top + size / 2, kWhite, a);
         right -= size + gap;
     }
+    if (phone) {
+        draw_centered(c, g.glyph("phone", size), right - size / 2, top + size / 2, kWhite, a);
+        right -= size + gap;
+    }
     if (st != PlayState::None) {
         bool seek = st == PlayState::SeekForward || st == PlayState::SeekBack;
         const char* name = st == PlayState::Playing  ? "play"
@@ -1323,7 +1327,8 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
 void status_icons(std::vector<Icon>& out, const StatusBox& box)
 {
     int size = px(box.height);
-    for (const char* n : {"battery", "bluetooth", "play", "pause", "seekForward", "seekBack", "speaker", "speakerWaves"})
+    for (const char* n :
+         {"battery", "bluetooth", "phone", "play", "pause", "seekForward", "seekBack", "speaker", "speakerWaves"})
         out.push_back({n, size});
     wifi_icons(out, size);
 }

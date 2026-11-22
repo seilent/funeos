@@ -434,7 +434,7 @@ private:
     void fail(BtRow row, int64_t now);
     void switch_fail(int64_t now);
     void redo(int64_t now);
-    void drop_stack(bool lost = true);
+    void drop_stack(bool lost = true, const char* end = kBtStackDown);
     void open_companion(int64_t now);
     void close_companion(const std::string& keep, bool live = true);
     int64_t window_due() const;

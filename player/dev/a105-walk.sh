@@ -38,6 +38,7 @@ SL=/mnt/sd_0/.scrobbler.log
 HS=/sys/devices/platform/hold_switch/state
 PR=${WALK_PENDING_ROOT:-/data/local/tmp}
 NOBT=${WALK_NOBT:-}
+BX=${WALK_BTX:-/usr/libexec/funeos-bt/funeos-bt}
 umask 077
 LA=${WALK_LOGS_ASIDE_ROOT:-/data}
 ka=""
@@ -603,6 +604,30 @@ tok_kept() {
     done
 }
 
+bt_left() {
+    btl=""
+    for btn in bluetoothd bluealsad dbus-daemon; do
+        pidof "$btn" > /dev/null && btl="$btl $btn"
+    done
+    [ -z "$btl" ]
+}
+
+bt_down() {
+    ( setsid sh "$BX" stop < /dev/null > /dev/null 2>&1 6>&- 8>&- & )
+    btw=0
+    until bt_left; do
+        if [ $btw -ge 15 ]; then
+            say "WALK_BT stack still up after funeos-bt stop:$btl"
+            return 1
+        fi
+        feed
+        nap 1000
+        btw=$((btw + 1))
+    done
+    feed
+    say "WALK_BT stack down after funeos-bt stop, $btw s"
+}
+
 urgent() {
     say "WALK_URGENT $1; the watchdog may reset the unit from about uptime $((${fed:-${stop_at:-0}} + 70)) s (last feed plus 70 s)"
 }
@@ -736,6 +761,11 @@ restore() {
         volume0
         say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay, the play logs in $S/f$([ -d "$S/token" ] && echo ", the companion token in $S/token") and the walk keys in settings.ini; after the reset run: $(rcmd)"
         return 2
+    fi
+    if ! bt_down; then
+        urgent "the Bluetooth stack is up with funeOS stopped"
+        say "WALK_STOP restore: nothing copied with the Bluetooth stack up, the save and the lock stay$([ -d "$S/token" ] && echo ", the companion token in $S/token"); run: $(rcmd)"
+        return 1
     fi
     ok=1
     rk=""
@@ -3495,6 +3525,7 @@ if [ ! -e "$V/noscrob" ]; then
     pidof funeos > /dev/null && kill -HUP $(pidof funeos)
 fi
 stop_player || { stopfail=1; say "WALK_STOP funeos still running after the stop"; exit 5; }
+bt_down || { say "WALK_STOP the Bluetooth stack is up after the walk's stop, nothing else changed"; exit 5; }
 logs_aside || { say "WALK_STOP the play log aside failed, the restore puts back what moved"; exit 5; }
 tok_aside || { say "WALK_STOP the companion token move aside failed, the restore puts back what moved"; exit 5; }
 if [ ! -d "$V" ]; then

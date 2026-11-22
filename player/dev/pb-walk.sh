@@ -551,7 +551,7 @@ setkey() {
 }
 
 walk_settings() {
-    wk="saverMode=off screenOffSeconds=0 scrobble=off"
+    wk="saverMode=off screenOffSeconds=0 scrobble=off gestures=on"
     [ "$RT" = motion ] && wk="$wk saverLyricsScene=off saverBlur=off"
     for kv in $wk; do
         setkey "$kv"

@@ -826,8 +826,8 @@ setkey() {
 }
 
 walk_settings() {
-    wk="saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft companion=off"
-    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft companion=off"
+    wk="saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
+    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     [ "$RT" = t3cold ] && wk="$wk accentOff=on"
     for kv in $wk; do
@@ -864,7 +864,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder accentOff companion; do
+    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder gestures accentOff companion; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done

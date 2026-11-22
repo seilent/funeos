@@ -3039,9 +3039,10 @@ void Engine::output_loop()
                 continue;
             }
             user_flush = false;
+            bool live_end = r->track == kLiveTrack;
             ring_.release();
             consumed = 0;
-            if (r->track != kLiveTrack)
+            if (!live_end)
                 post(ev);
             else
                 live_from = 0;

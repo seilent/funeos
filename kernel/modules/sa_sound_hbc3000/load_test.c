@@ -348,6 +348,7 @@ enum { P_TMS = 28, P_TDO = 29, P_TDI = 30, P_TCK = 31, P_POWER = 14 };
 
 static int level[256];
 static int powered, loaded, running, state, tdo;
+static int flip_once, flip_all;
 static s64 off_at = -1000000000000LL, survive_ns = 200000000;
 static u32 dr, ir, ir_shift;
 static u8 bits[sizeof(fw_data) * 8 + 64];
@@ -432,8 +433,11 @@ static void tap_rise(void)
 	if (state == CAPDR)
 		dr = ir == JTAG_IDCODE ? (idcodes++, IDCODE_GW1N_1) : 0;
 	else if (state == SHDR) {
-		if (ir == JTAG_WRITE_SRAM && nbits < sizeof(bits))
-			bits[nbits++] = level[P_TDI];
+		if (ir == JTAG_WRITE_SRAM && nbits < sizeof(bits)) {
+			bits[nbits] = level[P_TDI] ^ (nbits == 100 && (flip_once || flip_all));
+			if (nbits++ == 100)
+				flip_once = 0;
+		}
 		dr = dr >> 1 | (u32)level[P_TDI] << 31;
 	} else if (state == SHIR)
 		ir_shift = ir_shift >> 1 | (u32)level[P_TDI] << 7;
@@ -601,6 +605,7 @@ static void reset(void)
 	slow_page = -1;
 	rt_caller = 0;
 	gpio_fail = -1;
+	flip_once = flip_all = 0;
 	g_hbc3000 = NULL;
 	hbc3000_enabled = false;
 	hbc3000_jtag_tck_gpio = P_TCK;
@@ -667,6 +672,35 @@ static void no_reload(void)
 	CHECK(last_misc == (REG_MISC | hbc3000_misc_cfg) && (last_misc & MISC_LOADED), "the misc word %#x is misc_cfg %#x",
 	      last_misc, REG_MISC | hbc3000_misc_cfg);
 	CHECK(mutex_bad == 0 && spi_unlocked == 0, "SPI words inside spi_mutex");
+	hbc3000_remove(&sa_sound_hbc3000_dev);
+}
+
+static void nostart(void)
+{
+	int before;
+
+	reset();
+	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	advance(2000000000LL);
+	flip_once = 1;
+	CHECK(hbc3000_enable() >= 0, "enable with one bit flipped in the first write");
+	CHECK(lines("hbc3000: user code 0 after the load") == 1, "the part that did not start reads user code 0: %s", kmsg);
+	CHECK(lines("hbc3000: load try 1, ") == 1 && sessions == 3 && running && hbc3000_enabled,
+	      "a load that does not start is not taken, try 1 loads: %d sessions: %s", sessions, kmsg);
+	hbc3000_remove(&sa_sound_hbc3000_dev);
+
+	reset();
+	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	advance(2000000000LL);
+	flip_all = 1;
+	CHECK(hbc3000_enable() >= 0, "enable with every write flipped");
+	CHECK(lines("hbc3000: load failed\n") == 1 && !hbc3000_enabled && !running && !level[P_POWER],
+	      "three loads that do not start: load failed, off, not on: %s", kmsg);
+	flip_all = 0;
+	before = sessions;
+	CHECK(hbc3000_enable() >= 0, "the next enable");
+	CHECK(sessions == before + 1 && running && hbc3000_enabled, "the next enable loads again, no skip: %d sessions",
+	      sessions - before);
 	hbc3000_remove(&sa_sound_hbc3000_dev);
 }
 
@@ -766,6 +800,7 @@ int main(void)
 	boot_ns = mono_ns = 5000000000LL;
 	init_and_exit();
 	no_reload();
+	nostart();
 	survive_model();
 	off_wait();
 	rmmod_on();

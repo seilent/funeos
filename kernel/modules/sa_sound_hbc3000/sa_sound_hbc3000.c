@@ -379,7 +379,7 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 	       h->usercode & 0xff);
 	printk("hbc3000: status %x\n", jtag_read_code(JTAG_STATUS));
 	// The GW1N-1 reports a user code that does not match and works.
-	return id == IDCODE_GW1N_1 ? 0 : -1;
+	return id == IDCODE_GW1N_1 && code == 0xffffffff ? 0 : -1;
 }
 
 // ---- The SPI ----

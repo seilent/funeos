@@ -87,7 +87,7 @@ chain() {
         mv "$o/$part" "$o/$part.$md5"
         md5=$next
     done
-    printf 'img_type=%s\nimg_name=%s\nimg_size=%s\nimg_md5=%s\n\n' "$type" "$name" "$(stat -c %s "$file")" "$first"
+    printf 'img_type=%s\nimg_name=%s\nimg_size=%s\nimg_md5=%s\n\n' "$type" "$name" "$(stat -L -c %s "$file")" "$first"
 }
 
 ota() {
@@ -208,6 +208,10 @@ light() {
     else
         fake ximage r1 0 $((cap + 1))
         run "r1 pack uImage cap" "fw-r1: $k/ximage/k/xImage $((cap + 1)) bytes, $lim" "${args[@]}"
+        fake ximagelink r1 0 $((cap + 1))
+        mv "$k/ximagelink/k/xImage" "$k/ximagelink/xImage" && ln -s "$k/ximagelink/xImage" "$k/ximagelink/k/xImage" ||
+            missing "$k/ximagelink uImage not linked"
+        run "r1 pack uImage cap through a link" "fw-r1: $k/ximagelink/k/xImage $((cap + 1)) bytes, $lim" "${args[@]}"
         fake nosets r1 0 4096
         run "r1 empty FUNEOS_R1_SETS" "fw-r1: FUNEOS_R1_SETS '' has no kernel set" \
             "${args[@]/#FUNEOS_R1_SETS=kernel,touch/FUNEOS_R1_SETS=}"
@@ -635,6 +639,35 @@ builtcases() {
         awk -v m="$(md5sum < "$c/k/xImage" | cut -c1-32)" '$1 == "xImage" {$3 = m} {print}' "$kernel/report.txt" > "$c/k/report.txt"
         mkiso "$c" "$c/k/xImage" "$d/rootfs.new" "$u/iso" "$c/w/out/v1.upt" || missing "$c image not made"
         run "v1 verify xImage cap" "fw-v1: xImage above $cap bytes" FUNEOS_V1_KERNEL="$c/k" "${nargs[@]}" verify
+        sudo -n rm -rf "${c:?}"
+
+        c=$k/v1-ximagelink
+        place v1 "$c" || missing "$c not placed"
+        mkdir -p "$c/k"
+        cp "$kernel/sets-need.txt" "$c/k/" && truncate -s $((cap + 1)) "$c/xImage" && ln -s "$c/xImage" "$c/k/" ||
+            missing "$c kernel not made"
+        awk -v m="$(md5sum < "$c/xImage" | cut -c1-32)" '$1 == "xImage" {$3 = m} {print}' "$kernel/report.txt" > "$c/k/report.txt"
+        run "v1 pack xImage cap through a link" "fw-v1: xImage $((cap + 1)) bytes, the V1 limit is $cap" \
+            FUNEOS_V1_KERNEL="$c/k" "${nargs[@]}" pack
+        sudo -n rm -rf "${c:?}"
+
+        c=$k/v1-ximagelinkok
+        place v1 "$c" || missing "$c not placed"
+        mkdir -p "$c/k" || missing "$c kernel not made"
+        for f in "$kernel"/*; do
+            ln -s "$(realpath -e "$f")" "$c/k/${f##*/}" || missing "$c kernel link ${f##*/} not made"
+        done
+        rc=0
+        out=$(env FUNEOS_V1_KERNEL="$c/k" "${nargs[@]}" pack < /dev/null 2>&1) &&
+            out=$(env FUNEOS_V1_KERNEL="$c/k" "${nargs[@]}" verify < /dev/null 2>&1) || rc=$?
+        if ((rc == 0)) && [[ -L $c/k/xImage && $out == *"fw-v1: verify ok "* ]]; then
+            echo "PASS $side v1 pack and verify with a linked xImage under the cap: $(grep -F -m 1 'fw-v1: verify ok ' <<< "$out")"
+            pass=$((pass + 1))
+        else
+            echo "FAIL $side v1 pack and verify with a linked xImage under the cap (rc $rc)"
+            tail -3 <<< "$out"
+            fail=$((fail + 1))
+        fi
         sudo -n rm -rf "${c:?}"
 
         c=$k/v1-nomemavail

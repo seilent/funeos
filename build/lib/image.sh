@@ -476,7 +476,7 @@ cmd_pack() {
             mv "$iso/ota_v0/$part" "$iso/ota_v0/$part.$md5"
             md5=$next
         done
-        printf 'img_type=%s\nimg_name=%s\nimg_size=%s\nimg_md5=%s\n\n' "$3" "$name" "$(stat -c %s "$file")" "$first"
+        printf 'img_type=%s\nimg_name=%s\nimg_size=%s\nimg_md5=%s\n\n' "$3" "$name" "$(stat -L -c %s "$file")" "$first"
     }
     {
         printf 'ota_version=0\n\n'

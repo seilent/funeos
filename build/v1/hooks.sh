@@ -25,8 +25,8 @@ hook_kernel() {
             done < "$kernel/sets-need.txt"
             ;;
         prep)
-            (( $(stat -c %s "$(hook_kernel ximage)") <= ximax )) ||
-                die "xImage $(stat -c %s "$(hook_kernel ximage)") bytes, the V1 limit is $ximax"
+            (( $(stat -L -c %s "$(hook_kernel ximage)") <= ximax )) ||
+                die "xImage $(stat -L -c %s "$(hook_kernel ximage)") bytes, the V1 limit is $ximax"
             ;;
         rows)
             for s in kernel $(tr , '\n' <<< "$ksets" | grep -vx kernel); do
@@ -67,7 +67,7 @@ hook_kernel() {
             [[ $have == "${want:-none}" ]] || die "$out packed with sets '$have', FUNEOS_V1_SETS gives '${want:-none}'"
             ;;
         image)
-            (( $(stat -c %s "$2") <= ximax )) || die "xImage above $ximax bytes"
+            (( $(stat -L -c %s "$2") <= ximax )) || die "xImage above $ximax bytes"
             ;;
         as)
             echo "$kernel ($(md5sum < "$2" | cut -c1-8))"

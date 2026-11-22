@@ -18,7 +18,7 @@ hook_kernel() {
         image)
             x=$2
             h=$(od -An -tx1 -N24 "$x" | tr -d ' \n')
-            size=$(stat -c %s "$x")
+            size=$(stat -L -c %s "$x")
             [[ ${h:0:8} == 27051956 ]] || die "$x is not a uImage"
             (( 16#${h:24:8} + 64 == size )) || die "$x uImage data size $((16#${h:24:8})), file $size bytes"
             [[ ${h:32:8} == "$load" && ${h:40:8} == "$load" ]] || die "$x load ${h:32:8} entry ${h:40:8}, want $load"

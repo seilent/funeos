@@ -81,6 +81,8 @@ say() {
     "WALK_PLAYLISTS CHANGED"*) VR="$VR playlists" ;;
     "WALK_BT companion left off"*) VR="$VR companion-off" ;;
     "WALK_BT "*" dropped, gone "*) VR="$VR token-dropped" ;;
+    "WALK_BT companion token kept aside"*) VR="$VR token-kept" ;;
+    "WALK_BT companionPhone back from the save"*) VR="$VR phone-back" ;;
     "WALK_SCROBBLE CHANGED"*) VR="$VR scrobble" ;;
     "WALK_LOG KEPT-ASIDE"*) VR="$VR kept-aside" ;;
     WALK_LOG*MISMATCH*) VR="$VR log-mismatch" ;;
@@ -508,11 +510,20 @@ pending() {
     [ $gr = 0 ] || { keep=1; say "WALK_STOP the play logs of $pd could not be kept aside, nothing restored; the lock stays, run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
     say "WALK_PENDING $pd: a cut walk's save, restored before this walk"
     say "WALK_PENDING files [$(cd "$pd/f" && find . -type f | sed 's|^\./||' | tr '\n' ' ')] absent [$(tr '\n' ' ' < "$pd/absent")] flags kept [$(tr '\n' ' ' < "$pd/dev")] made [$([ -s "$pd/madebin" ] && echo dev/funeos)$([ -s "$pd/madegl" ] && echo ' dev/funeos-gl')] gpu before [$(tr '\n' ';' < "$pd/gpu.before")]"
+    pvr=$W/pending.vr
+    rm -f "${pvr:?}"
     (
         W=${pd%/save}
         S=$pd
         restore
-    ) || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
+        prc=$?
+        echo "$VR" > "$pvr"
+        exit $prc
+    )
+    prc=$?
+    [ -s "$pvr" ] && VR="$VR $(cat "$pvr")"
+    rm -f "${pvr:?}"
+    [ $prc = 0 ] || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
     [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd, the lock stays; run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
     say "WALK_PENDING done: dev [$(ls "$V" 2> /dev/null | tr '\n' ' ')] $(gpu_state | tr '\n' ';')"
 }
@@ -618,9 +629,32 @@ tok_aside() {
     fi
 }
 
+tok_hold() {
+    if ! mkdir -p "$KP" || ! chmod 700 "${KP%/*}" "$KP" || ! mv "$S/token" "$KP/token"; then
+        say "WALK_BT companion token could not move to $KP, kept in $S/token"
+        return 1
+    fi
+    if ! mv "$S/token.list" "$KP/token.list"; then
+        tkw=$KP/token
+        mv "$KP/token" "$S/token" 2> /dev/null && tkw=$S/token
+        say "WALK_BT companion token list could not move to $KP: the token is in $tkw, its list in $S/token.list"
+        return 1
+    fi
+    rm -f "${S:?}/token.hold"
+    say "WALK_BT companion token kept aside in $KP/token: [$(cut -d' ' -f5 "$KP/token.list" | tr '\n' ' ')] the kept settings.ini does not name its phone as the save does, so a start would drop it; put it back in $D/bt with funeOS stopped and the Bluetooth stack down once its phone is the companion again"
+}
+
 tok_back() {
     tkb=""
-    [ -d "$S/token" ] || return 0
+    if [ ! -d "$S/token" ]; then
+        [ -e "$S/token.list" ] || return 0
+        say "WALK_BT $S/token.list names tokens no longer in $S/token: an earlier WALK_BT line names where they are; put them back or remove the list by hand, then run: $(rcmd)"
+        return 1
+    fi
+    if [ "${tkh:-0}" = 1 ] || [ -e "$S/token.hold" ]; then
+        tok_hold
+        return $?
+    fi
     tkf=0
     true > "$S/token.owe" && chmod 600 "$S/token.owe" || return 1
     while read -r tkm tkp tku tkg tkn; do
@@ -805,6 +839,17 @@ walk_keys() {
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
+    wkp=$(sed -n 's/^companionPhone=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)
+    wkt=$(sed -n 's/^companionPhone=//p' "$S/trip/settings.ini" 2> /dev/null | tail -n 1)
+    wks=$(sed -n 's/^companionPhone=//p' "$S/f/settings.ini" 2> /dev/null | tail -n 1)
+    if [ -z "$wkp" ] && [ -z "$wkt" ] && [ -n "$wks" ]; then
+        setkey "companionPhone=$wks" || return 1
+        say "WALK_BT companionPhone back from the save in the kept settings.ini: the walk's own start left none and none was set after the trip"
+    elif [ "$wkp" != "$wks" ]; then
+        tkh=1
+        true > "$S/token.hold" || return 1
+        say "WALK_BT companionPhone in the kept settings.ini differs from the save's, kept as set$([ -d "$S/token" ] && echo ", the companion token stays aside")"
+    fi
     return 0
 }
 
@@ -835,6 +880,7 @@ restore() {
     fi
     ok=1
     rk=""
+    tkh=0
     if grep -qx "gpu.pend absent" "$S/gpu.before" 2> /dev/null && [ -e "$D/gpu.pend" ]; then
         say "WALK_GPU CHANGED after the stop: gpu.pend [$(tr '\n' ' ' < "$D/gpu.pend")] left by the stopped player, absent in the save"
     fi
@@ -847,7 +893,7 @@ restore() {
             if [ -e "$S/trip.done" ] && changed "$f"; then
                 if person "$f"; then
                     [ "$f" = settings.ini ] && rk=kept
-                    [ "$f" = settings.ini ] && [ -e "$D/settings.ini" ] && { walk_keys || ok=0; }
+                    [ "$f" = settings.ini ] && [ -e "$D/settings.ini" ] && { walk_keys || { ok=0; tkh=1; true > "$S/token.hold"; }; }
                     if [ -e "$S/f/$f" ]; then
                         stash "$S/f/$f" "$KP/save/$f" mv || ok=0
                         say "WALK_KEPT $f changed after the trip, kept as it is; its copy from before the walk is in $KP/save/$f"

@@ -1,0 +1,85 @@
+--- a/core/adbd/services.c
++++ b/core/adbd/services.c
+@@ -27,6 +27,7 @@
+ #define  TRACE_TAG  TRACE_SERVICES
+ #include "adb.h"
+ #include "file_sync_service.h"
++#include "subproc_wait.h"
+ 
+ #if ADB_HOST
+ #  ifndef HAVE_WINSOCK
+@@ -388,25 +389,10 @@
+ static void subproc_waiter_service(int fd, void *cookie)
+ {
+     pid_t pid = (pid_t)cookie;
++    int status;
+ 
+     D("entered. fd=%d of pid=%d\n", fd, pid);
+-    for (;;) {
+-        int status;
+-        pid_t p = waitpid(pid, &status, 0);
+-        if (p == pid) {
+-            D("fd=%d, post waitpid(pid=%d) status=%04x\n", fd, p, status);
+-            if (WIFSIGNALED(status)) {
+-                D("*** Killed by signal %d\n", WTERMSIG(status));
+-                break;
+-            } else if (!WIFEXITED(status)) {
+-                D("*** Didn't exit!!. status %d\n", status);
+-                break;
+-            } else if (WEXITSTATUS(status) >= 0) {
+-                D("*** Exit code %d\n", WEXITSTATUS(status));
+-                break;
+-            }
+-         }
+-    }
++    subproc_wait(pid, &status);
+     D("shell exited fd=%d of pid=%d err=%d\n", fd, pid, errno);
+     if (SHELL_EXIT_NOTIFY_FD >=0) {
+       int res;
+--- /dev/null
++++ b/core/adbd/subproc_wait.c
+@@ -0,0 +1,31 @@
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include "subproc_wait.h"
++
++const char *subproc_kmsg = "/dev/kmsg";
++
++int subproc_wait(pid_t pid, int *status)
++{
++    pid_t p;
++
++    while ((p = waitpid(pid, status, 0)) != pid) {
++        if (p == -1 && errno != EINTR) {
++            char line[64];
++            int err = errno;
++            int n = snprintf(line, sizeof(line), "adbd: waitpid %d errno %d\n", (int)pid, err);
++            int fd = open(subproc_kmsg, O_WRONLY | O_APPEND | O_CLOEXEC);
++            if (fd >= 0) {
++                write(fd, line, n);
++                close(fd);
++            }
++            errno = err;
++            return -1;
++        }
++    }
++    return 0;
++}
+--- /dev/null
++++ b/core/adbd/subproc_wait.h
+@@ -0,0 +1,10 @@
++#ifndef SUBPROC_WAIT_H
++#define SUBPROC_WAIT_H
++
++#include <sys/types.h>
++
++extern const char *subproc_kmsg;
++
++int subproc_wait(pid_t pid, int *status);
++
++#endif

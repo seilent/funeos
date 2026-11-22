@@ -1204,7 +1204,7 @@ EOF
     python3 "$repo/build/lib/rootset.py" "$t/rn" - "$b" - "$dir/$b.files"
     FUNEOS_SVC_OWNER=$(stat -c %u "$t/rn") FUNEOS_SVC_GROUP=$(stat -c %g "$t/rn") \
         "$repo/build/lib/svcpack.sh" verify "$b" "$o" "$t/rn"
-    "$repo/build/lib/adbdcheck.sh" "$t/rn/usr/bin/adbd"
+    "$repo/build/lib/adbdcheck.sh" "$t/rn/usr/bin/adbd" "$arch"
     hook_pack verify
     echo "fw-$b: verify ok, kernel $(hook_kernel name)"
     hook_pack summary

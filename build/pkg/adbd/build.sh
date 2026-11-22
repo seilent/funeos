@@ -44,11 +44,12 @@ mc_files=(
 srcs=(adbd/adb.c adbd/backup_service.c adbd/fdevent.c adbd/transport.c adbd/transport_local.c adbd/transport_usb.c
     adbd/adb_auth_client.c adbd/sockets.c adbd/services.c adbd/file_sync_service.c adbd/jdwp_service.c
     adbd/framebuffer_service.c adbd/remount_service.c adbd/usb_linux_client.c adbd/log_service.c adbd/utils.c
-    adbd/base64.c libcutils/abort_socket.c libcutils/socket_inaddr_any_server.c libcutils/socket_local_client.c
-    libcutils/socket_local_server.c libcutils/socket_loopback_client.c libcutils/socket_loopback_server.c
-    libcutils/socket_network_client.c libcutils/list.c libcutils/load_file.c libcutils/android_reboot.c
-    libmincrypt/rsa.c libmincrypt/rsa_e_3.c libmincrypt/rsa_e_f4.c libmincrypt/sha.c)
+    adbd/base64.c adbd/subproc_wait.c libcutils/abort_socket.c libcutils/socket_inaddr_any_server.c
+    libcutils/socket_local_client.c libcutils/socket_local_server.c libcutils/socket_loopback_client.c
+    libcutils/socket_loopback_server.c libcutils/socket_network_client.c libcutils/list.c libcutils/load_file.c
+    libcutils/android_reboot.c libmincrypt/rsa.c libmincrypt/rsa_e_3.c libmincrypt/rsa_e_f4.c libmincrypt/sha.c)
 export SOURCE_DATE_EPOCH=1361145600
+src=$out/src
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -64,8 +65,13 @@ fetch() {
     mv "$dst.part" "$dst"
 }
 
+srcstamp() {
+    (echo "$at_sha $deb_sha"; printf '%s\n' "${br_patches[@]}" "${mc_files[@]}"; cat "$here"/patches/*.patch) |
+        md5sum | cut -c1-32
+}
+
 prepare() {
-    local d=$cache/adbd e p stamp
+    local d=$cache/adbd e p stamp f
     fetch "$at_url/$at.orig.tar.xz" "$d/$at.orig.tar.xz" "$at_sha"
     fetch "$at_url/$deb" "$d/$deb" "$deb_sha"
     for e in "${br_patches[@]}"; do
@@ -74,9 +80,7 @@ prepare() {
     for e in "${mc_files[@]}"; do
         fetch "$mc_url/${e%%:*}?format=TEXT" "$d/mincrypt/${e%%:*}" "${e#*:}"
     done
-    stamp=$( (echo "$at_sha $deb_sha"; printf '%s\n' "${br_patches[@]}" "${mc_files[@]}"; cat "$here"/patches/*.patch) |
-        md5sum | cut -c1-32)
-    src=$out/src
+    stamp=$(srcstamp)
     if [[ ! -f $src/.stamp || $(cat "$src/.stamp") != "$stamp" ]]; then
         rm -rf "${out:?}/src" "${out:?}/src.part"
         mkdir -p "$out/src.part"
@@ -102,24 +106,39 @@ prepare() {
         mv "$out/src.part" "$src"
     fi
     mkdir -p "$out/licenses"
-    cp "$src/debian/copyright" "$out/licenses/android-tools.txt"
-    cp "$src/core/libmincrypt/NOTICE" "$out/licenses/mincrypt.txt"
+    for f in debian/copyright:android-tools.txt core/libmincrypt/NOTICE:mincrypt.txt; do
+        cmp -s "$src/${f%%:*}" "$out/licenses/${f#*:}" || cp "$src/${f%%:*}" "$out/licenses/${f#*:}"
+    done
 }
 
 . "$repo/player/objects.sh"
 
-build() {
-    local arch=$1 obj=$out/obj/$1 cc strip s o objs=()
-    tc_vars "$arch"
-    fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-    tc_unpack
+setup() {
+    tc_vars "$1"
     cc=$cache/$tc_name/bin/$tc_host-gcc
     strip=$cache/$tc_name/bin/$tc_host-strip
-    local fl=("${tc_cpu[@]}" -O2 -ffunction-sections -fdata-sections -ffile-prefix-map="$src"=. -Wall
+    fl=("${tc_cpu[@]}" -O2 -ffunction-sections -fdata-sections -ffile-prefix-map="$src"=. -Wall
         -Wno-unused-parameter -DADB_HOST=0 -DHAVE_FORKEXEC=1 -D_XOPEN_SOURCE -D_GNU_SOURCE -DALLOW_ADBD_ROOT=1
         -DHAVE_SYMLINKS -DBOARD_ALWAYS_INSECURE -DHAVE_TERMIO_H -DADBD_NON_ANDROID -I"$src/core/adbd"
         -I"$src/core/include")
+    [[ $1 != a64 ]] || fl+=(-DADBD_MS_OS)
+    ver= stamp=
+    [[ -x $cc ]] || return 0
     ver="$("$cc" --version | head -n 1) ${fl[*]} $SOURCE_DATE_EPOCH"
+    stamp=$( (echo "$(srcstamp) $ver"; cat "$0" "$repo/build/lib/adbdcheck.sh") | md5sum | cut -c1-32)
+}
+
+fresh() {
+    setup "$1"
+    [[ -n $stamp && -f $out/$1/adbd && $(cat "$out/$1/adbd.stamp" 2> /dev/null) == "$stamp" ]]
+}
+
+build() {
+    local arch=$1 obj=$out/obj/$1 part=$out/$1/adbd.part f s o objs=()
+    tc_vars "$arch"
+    fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
+    tc_unpack
+    setup "$arch"
     mkdir -p "$obj" "$out/$arch"
     for s in "${srcs[@]}"; do
         o=$obj/${s//\//_}.o
@@ -127,23 +146,42 @@ build() {
         pool object "$o" "$cc" "${fl[@]}" -c "$src/core/$s"
     done
     drain
-    "$cc" "${fl[@]}" -static -Wl,--gc-sections -o "$out/$arch/adbd" "${objs[@]}" -lpthread
-    s=$("${strip%strip}nm" "$out/$arch/adbd" | awk '{print $NF}')
-    grep -qx usb_init <<<"$s" || { echo "adbd/build.sh: no usb_init in the nm of $out/$arch/adbd" >&2; exit 1; }
+    "$cc" "${fl[@]}" -static -Wl,--gc-sections -o "$part" "${objs[@]}" -lpthread
+    s=$("${strip%strip}nm" "$part" | awk '{print $NF}')
+    for f in usb_init subproc_wait; do
+        grep -qx "$f" <<<"$s" || { echo "adbd/build.sh: no $f in the nm of $part" >&2; exit 1; }
+    done
     s=$(grep -xE 'listen|local_init|socket_(loopback|inaddr_any|local)_server|init_jdwp|jdwp_control_init' <<<"$s" || true)
-    [[ -z $s ]] || { echo "adbd/build.sh: $out/$arch/adbd links a listener: $(echo $s)" >&2; exit 1; }
-    "$strip" "$out/$arch/adbd"
-    repro_check "$src" "$cache" "$out" -- "$out/$arch/adbd"
-    "$repo/build/lib/adbdcheck.sh" "$out/$arch/adbd"
+    [[ -z $s ]] || { echo "adbd/build.sh: $part links a listener: $(echo $s)" >&2; exit 1; }
+    "$strip" "$part"
+    repro_check "$src" "$cache" "$out" -- "$part"
+    "$repo/build/lib/adbdcheck.sh" "$part" "$arch"
+    mv "$part" "$out/$arch/adbd"
+    echo "$stamp" > "$out/$arch/adbd.stamp"
     echo "adbd/build.sh: $out/$arch/adbd $(wc -c < "$out/$arch/adbd") bytes"
 }
 
 case $what in
     a64 | mips) archs=("$what") ;;
     all) archs=(a64 mips) ;;
-    *) echo "adbd/build.sh: $what, want a64, mips or all" >&2; exit 2 ;;
+    src) archs=() ;;
+    *) echo "adbd/build.sh: $what, want a64, mips, all or src" >&2; exit 2 ;;
 esac
-prepare
+todo=()
 for a in "${archs[@]}"; do
-    build "$a"
+    fresh "$a" || todo+=("$a")
+done
+if [[ $what == src ]] || ((${#todo[@]})); then
+    mkdir -p "$out"
+    exec 9> "$out/lock"
+    flock 9
+    prepare
+fi
+[[ $what != src ]] || echo "adbd/build.sh: $src stamp $(cat "$src/.stamp")"
+for a in "${archs[@]}"; do
+    if fresh "$a"; then
+        echo "adbd/build.sh: $out/$a/adbd is fresh, $(wc -c < "$out/$a/adbd") bytes"
+    else
+        build "$a"
+    fi
 done

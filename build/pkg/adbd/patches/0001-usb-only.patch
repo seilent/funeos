@@ -11,7 +11,7 @@
      if(!strncmp("tcp:", name, 4)){
          int  ret;
          port = atoi(name + 4);
-@@ -1297,42 +1301,13 @@
+@@ -1297,42 +1301,19 @@
          syscall(SYS_capset, &header, cap);
  
          D("Local port disabled\n");
@@ -52,8 +52,14 @@
 -    init_jdwp();
 -    D("adb_main(): post init_jdwp()\n");
 +    if (access(USB_ADB_PATH, F_OK) != 0 && access(USB_FFS_ADB_EP0, F_OK) != 0) {
-+        fprintf(stderr, "adbd: no %s and no %s\n", USB_FFS_ADB_EP0, USB_ADB_PATH);
-+        exit(1);
++        static const char line[] = "adbd: no " USB_FFS_ADB_EP0 " and no " USB_ADB_PATH ", waiting\n";
++        int fd = adb_open("/dev/kmsg", O_WRONLY);
++        if (fd >= 0) {
++            adb_write(fd, line, sizeof(line) - 1);
++            adb_close(fd);
++        }
++        while (access(USB_ADB_PATH, F_OK) != 0 && access(USB_FFS_ADB_EP0, F_OK) != 0)
++            adb_sleep_ms(1000);
 +    }
 +    usb_init();
  #endif

@@ -68,10 +68,11 @@
          struct usb_interface_descriptor intf;
          struct usb_endpoint_descriptor_no_audio source;
          struct usb_endpoint_descriptor_no_audio sink;
-@@ -132,6 +132,64 @@
+@@ -132,6 +132,81 @@
      },
  };
  
++#ifdef ADBD_MS_OS
 +#define WINUSB_GUID_NAME "DeviceInterfaceGUID"
 +#define WINUSB_GUID "{99976949-2152-4273-AEE4-9B6B29ACF769}"
 +
@@ -129,24 +130,56 @@
 +        .data = WINUSB_GUID,
 +    },
 +};
++#else
++static struct {
++    struct usb_functionfs_descs_head_v2 header;
++    __le32 fs_count;
++    __le32 hs_count;
++    struct func_desc fs_descs, hs_descs;
++} __attribute__((packed)) v2_descriptors = {
++    .header = {
++        .magic = cpu_to_le32(FUNCTIONFS_DESCRIPTORS_MAGIC_V2),
++        .length = cpu_to_le32(sizeof(v2_descriptors)),
++        .flags = cpu_to_le32(FUNCTIONFS_HAS_FS_DESC | FUNCTIONFS_HAS_HS_DESC),
++    },
++    .fs_count = cpu_to_le32(3),
++    .hs_count = cpu_to_le32(3),
++};
++#endif
 +
  #define STR_INTERFACE_ "ADB Interface"
  
  static const struct {
-@@ -280,7 +338,11 @@
+@@ -271,6 +346,7 @@
+ 
+ static void init_functionfs(struct usb_handle *h)
+ {
++    static int refused;
+     ssize_t ret;
+ 
+     D("OPENING %s\n", USB_FFS_ADB_EP0);
+@@ -280,9 +356,19 @@
          goto err;
      }
  
 -    ret = adb_write(h->control, &descriptors, sizeof(descriptors));
 +    ret = adb_write(h->control, &v2_descriptors, sizeof(v2_descriptors));
-+    if (ret < 0) {
-+        D("[ %s: write v2 descriptors failed: errno=%d ]\n", USB_FFS_ADB_EP0, errno);
-+        ret = adb_write(h->control, &descriptors, sizeof(descriptors));
-+    }
      if (ret < 0) {
          D("[ %s: write descriptors failed: errno=%d ]\n", USB_FFS_ADB_EP0, errno);
++        if (!refused) {
++            char line[80];
++            int n = snprintf(line, sizeof(line), "adbd: %s refused the descriptors, errno %d\n", USB_FFS_ADB_EP0, errno);
++            int fd = adb_open("/dev/kmsg", O_WRONLY);
++            refused = 1;
++            if (fd >= 0) {
++                adb_write(fd, line, n);
++                adb_close(fd);
++            }
++        }
          goto err;
-@@ -463,6 +525,9 @@
+     }
+ 
+@@ -463,6 +549,9 @@
      h->bulk_out = -1;
      h->bulk_out = -1;
  

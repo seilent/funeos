@@ -88,17 +88,19 @@ inline int32_t put(int32_t* a, int32_t s)
 }
 
 template <int M>
-inline void over(int32_t& peak, int32_t l, int32_t r)
+inline void over(int32_t* k, uint32_t i, int32_t& peak, int32_t l, int32_t r)
 {
     if constexpr (M >= 2) {
         int32_t p = std::max(std::abs(l), std::abs(r));
         peak = std::max(peak, p);
+        if (p > kCeil)
+            k[i] = p;
     }
 }
 
 template <int S, int C, int M, typename Ix, int... g>
 inline void two(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, int32_t* a0, int32_t* a1,
-                int32_t& peak, std::integer_sequence<int, g...>)
+                int32_t* k, uint32_t i, int32_t& peak, std::integer_sequence<int, g...>)
 {
     int32_t l0 = put<M>(a0, ((tab(t + 256 * g, q0[-g]) + tab(t + 256 * g, p0[g])) + ...));
     int32_t l1 = put<M>(a0 + 1, ((tab(t + 256 * g, q0[S - g]) + tab(t + 256 * g, p0[S + g])) + ...));
@@ -107,64 +109,64 @@ inline void two(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const in
         r0 = put<M>(a1, ((tab(t + 256 * g, q1[-g]) + tab(t + 256 * g, p1[g])) + ...));
         r1 = put<M>(a1 + 1, ((tab(t + 256 * g, q1[S - g]) + tab(t + 256 * g, p1[S + g])) + ...));
     }
-    over<M>(peak, l0, r0);
-    over<M>(peak, l1, r1);
+    over<M>(k, i, peak, l0, r0);
+    over<M>(k, i + 1, peak, l1, r1);
 }
 
 template <int C, int M, typename Ix, int... g>
 inline void one(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, int32_t* a0, int32_t* a1,
-                int32_t& peak, std::integer_sequence<int, g...>)
+                int32_t* k, uint32_t i, int32_t& peak, std::integer_sequence<int, g...>)
 {
     int32_t l = put<M>(a0, ((tab(t + 256 * g, q0[-g]) + tab(t + 256 * g, p0[g])) + ...));
     int32_t r = 0;
     if constexpr (C == 2)
         r = put<M>(a1, ((tab(t + 256 * g, q1[-g]) + tab(t + 256 * g, p1[g])) + ...));
-    over<M>(peak, l, r);
+    over<M>(k, i, peak, l, r);
 }
 
 template <int S, int G, int C, int M, typename Ix>
 int32_t pass(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, uint32_t n, int32_t* a0,
-             int32_t* a1)
+             int32_t* a1, int32_t* k)
 {
     constexpr auto seq = std::make_integer_sequence<int, 2 * G>();
     int32_t peak = 0;
     uint32_t i = 0;
     for (; i + 2 <= n; i += 2, q0 += 2 * S, p0 += 2 * S, q1 += 2 * S, p1 += 2 * S)
-        two<S, C, M>(q0, p0, q1, p1, t, a0 + i, a1 + i, peak, seq);
+        two<S, C, M>(q0, p0, q1, p1, t, a0 + i, a1 + i, k, i, peak, seq);
     if (i < n)
-        one<C, M>(q0, p0, q1, p1, t, a0 + i, a1 + i, peak, seq);
+        one<C, M>(q0, p0, q1, p1, t, a0 + i, a1 + i, k, i, peak, seq);
     return peak;
 }
 
 template <int S, int G, int C, typename Ix>
 int32_t pass_at(bool first, bool last, const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t,
-                uint32_t n, int32_t* a0, int32_t* a1)
+                uint32_t n, int32_t* a0, int32_t* a1, int32_t* k)
 {
     if (first)
-        return last ? pass<S, G, C, 3>(q0, p0, q1, p1, t, n, a0, a1)
-                    : pass<S, G, C, 1>(q0, p0, q1, p1, t, n, a0, a1);
-    return last ? pass<S, G, C, 2>(q0, p0, q1, p1, t, n, a0, a1)
-                : pass<S, G, C, 0>(q0, p0, q1, p1, t, n, a0, a1);
+        return last ? pass<S, G, C, 3>(q0, p0, q1, p1, t, n, a0, a1, k)
+                    : pass<S, G, C, 1>(q0, p0, q1, p1, t, n, a0, a1, k);
+    return last ? pass<S, G, C, 2>(q0, p0, q1, p1, t, n, a0, a1, k)
+                : pass<S, G, C, 0>(q0, p0, q1, p1, t, n, a0, a1, k);
 }
 
 template <int S, int G, int C, typename Ix>
 int32_t sums(const Ix* q0, const Ix* p0, const Ix* q1, const Ix* p1, const int32_t* t, uint32_t half, uint32_t n,
-             int32_t* a0, int32_t* a1)
+             int32_t* a0, int32_t* a1, int32_t* k)
 {
     int32_t peak = 0;
     uint32_t j = 0;
     for (; j + 2 * G <= half; j += 2 * G)
         peak = std::max(peak, pass_at<S, G, C>(j == 0, j + 2 * G == half, q0 - j, p0 + j, q1 - j, p1 + j,
-                                               t + 256 * size_t(j), n, a0, a1));
+                                               t + 256 * size_t(j), n, a0, a1, k));
     for (; j < half; j += 4)
         peak = std::max(peak, pass_at<S, 2, C>(j == 0, j + 4 >= half, q0 - j, p0 + j, q1 - j, p1 + j,
-                                               t + 256 * size_t(j), n, a0, a1));
+                                               t + 256 * size_t(j), n, a0, a1, k));
     return peak;
 }
 
 template <typename Ix>
 using Sums = int32_t (*)(const Ix*, const Ix*, const Ix*, const Ix*, const int32_t*, uint32_t, uint32_t, int32_t*,
-                         int32_t*);
+                         int32_t*, int32_t*);
 
 template <int C, typename Ix>
 Sums<Ix> pick_sums(uint32_t step)
@@ -401,11 +403,11 @@ private:
                 table_[size_t(j) * 256 + b] = int32_t(lrint(v * double(1 << 29)));
             }
     }
-    int32_t filter(uint32_t n, int32_t* d0, int32_t* d1)
+    int32_t filter(uint32_t n, int32_t* d0, int32_t* d1, int32_t* pk)
     {
         const uint32_t step = step_;
         return sums_(w_[0].data() + at_ + step - 1, r_[0].data() + at_ + step - taps_, w_[1].data() + at_ + step - 1,
-                     r_[1].data() + at_ + step - taps_, table_.data(), taps_ / 2, n, d0, d1);
+                     r_[1].data() + at_ + step - taps_, table_.data(), taps_ / 2, n, d0, d1, pk);
     }
     int64_t read_dop(int32_t* o, uint32_t frames)
     {
@@ -447,6 +449,7 @@ private:
         qh_ = qn_ = 0;
         std::fill(m_, m_ + kAhead, kUnity);
         msum_ = int64_t(kAhead) * kUnity;
+        tg_ = kUnity;
         g_ = kUnity;
         fed_ = 0;
         kb_ = eb_ = 0;
@@ -455,25 +458,27 @@ private:
         end_ = false;
         lim_[0] = lim_[1] = 0;
         bpeak_[0] = bpeak_[1] = 0;
+        std::fill(&pk_[0][0], &pk_[0][0] + 2 * kBlock, 0);
         mp_ = 0;
         mg_ = kUnity;
-        run(kQuiet, kQuiet, kAhead - 1);
+        run(kQuiet, kAhead - 1);
     }
     bool clean() const { return g_ == kUnity && msum_ == int64_t(kAhead) * kUnity && (!qn_ || !qv_[qh_]); }
-    void run(const int32_t* l, const int32_t* r, uint32_t n)
+    void run(const int32_t* pk, uint32_t n)
     {
         const uint32_t warm = 2 * kAhead - 2, hold = hold_;
         uint32_t i = uint32_t(fed_), qh = qh_, qn = qn_;
         uint32_t seen = fed_ < warm ? uint32_t(fed_) : warm;
-        int32_t g = g_, mp = mp_, mg = mg_;
+        int32_t g = g_, mp = mp_, mg = mg_, tg = tg_;
         const int32_t rise = rise_;
         int64_t msum = msum_;
         uint32_t* qi = qi_.data();
         int32_t* qv = qv_.data();
         int32_t* m = m_;
         auto push = [&](uint32_t t) {
-            int32_t p = std::max(std::abs(l[t]), std::abs(r[t]));
-            p = p > kCeil ? p : 0;
+            int32_t p = pk[t];
+            if (!p)
+                return;
             while (qn && qv[(qh + qn - 1) & (kQueue - 1)] <= p)
                 qn--;
             uint32_t at = (qh + qn) & (kQueue - 1);
@@ -483,18 +488,22 @@ private:
         };
         auto gain = [&] {
             uint32_t j = i - (kAhead - 1);
-            while (int32_t(j - qi[qh]) > int32_t(hold)) {
+            while (qn && int32_t(j - qi[qh]) > int32_t(hold)) {
                 qh = (qh + 1) & (kQueue - 1);
                 qn--;
             }
-            if (qv[qh] != mp) {
-                mp = qv[qh];
+            int32_t f = qn ? qv[qh] : 0;
+            if (f != mp) {
+                mp = f;
                 mg = mp ? int32_t((int64_t(kCeil) << 30) / mp) : kUnity;
             }
             int32_t& slot = m[j & (kAhead - 1)];
-            msum += mg - slot;
-            slot = mg;
-            g = std::min(int32_t(msum >> 8), g + rise);
+            if (slot != mg) {
+                msum += mg - slot;
+                slot = mg;
+                tg = int32_t(msum >> 8);
+            }
+            g = std::min(tg, g + rise);
         };
         uint32_t t = 0;
         for (; t < n && seen < warm; t++, i++) {
@@ -521,12 +530,11 @@ private:
         g_ = g;
         mp_ = mp;
         mg_ = mg;
+        tg_ = tg;
         msum_ = msum;
     }
     void feed(uint32_t s, uint32_t n)
     {
-        const int32_t* l = px_[s][0];
-        const int32_t* r = px_[s][channels_ > 1];
         if (bpeak_[s] <= kCeil && clean()) {
             uint64_t from = std::max<uint64_t>(fed_, 2 * kAhead - 2) - (2 * kAhead - 2);
             fed_ += n;
@@ -538,7 +546,8 @@ private:
             qn_ = 0;
             return;
         }
-        run(l, r, n);
+        run(pk_[s], n);
+        std::fill(pk_[s], pk_[s] + n, 0);
     }
     void produce()
     {
@@ -566,7 +575,7 @@ private:
             }
             uint32_t n = uint32_t(std::min<uint64_t>(std::min<uint64_t>(kBlock - pf_, (fill_ - at_) / step_),
                                                      length_ - prod_));
-            bpeak_[s] = std::max(bpeak_[s], filter(n, px_[s][0] + pf_, px_[s][1] + pf_));
+            bpeak_[s] = std::max(bpeak_[s], filter(n, px_[s][0] + pf_, px_[s][1] + pf_, pk_[s] + pf_));
             if (probe_)
                 probe_->frames(px_[s][0] + pf_, px_[s][channels_ > 1] + pf_, n);
             at_ += n * step_;
@@ -580,7 +589,7 @@ private:
             pf_ = 0;
         }
         if (!more) {
-            run(kQuiet, kQuiet, kAhead - 1);
+            run(kQuiet, kAhead - 1);
             end_ = true;
         }
     }
@@ -772,6 +781,8 @@ private:
     Sums<Ix> sums_ = nullptr;
     int32_t px_[2][2][kBlock], pg_[2][kBlock], m_[kAhead], ob_[2 * kBlock];
     uint32_t pn_[2] = {0, 0}, lim_[2] = {0, 0}, pf_ = 0, on_ = 0, oat_ = 0, hold_ = 0, qh_ = 0, qn_ = 0;
+    int32_t pk_[2][kBlock] = {};
+    int32_t tg_ = kUnity;
     int32_t rise_ = 0, g_ = kUnity, bpeak_[2] = {0, 0}, mp_ = 0, mg_ = kUnity;
     int64_t msum_ = 0;
     uint64_t prod_ = 0, drop_ = 0, roll_ = 0, fed_ = 0, kb_ = 0, eb_ = 0;

@@ -721,6 +721,15 @@ on_req() {
     asked=1
 }
 
+bt_stop() {
+    [ -e "$t/funeos-bt.ok" ] || return 0
+    (
+        FUNEOS_BT_WAIT=1
+        export FUNEOS_BT_WAIT
+        bounded_for 4 sh "$r/usr/libexec/funeos-bt/funeos-bt" stop
+    ) || say "funeos-bt stop failed, exit $?"
+}
+
 quit() {
     say "$1"
     wd_release
@@ -736,6 +745,7 @@ quit() {
         sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1 ||
             say "funeos-wifi down failed, exit $?"
     fi
+    bt_stop
     rm -f "$t/funeos.restart"
     rm -rf "$lock"
     exit 0
@@ -2538,13 +2548,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             say "exit $status, restart"
             continue
         fi
-        if [ -e "$t/funeos.stop" ]; then
-            say "exit $status, stopped"
-            [ $fam != ap80 ] && gadget_v1
-            wd_release
-            rm -rf "$lock"
-            exit 0
-        fi
+        [ -e "$t/funeos.stop" ] && quit "exit $status, stopped"
         if [ "$status" = 137 ] && [ $killed = 0 ] && [ $crec = 0 ] && [ -e "$t/funeos.rtkill" ]; then
             rtk=$((rtk + 1))
             say "rt bound kill counted, $rtk, $(cat "$t/funeos.rtkill" 2> /dev/null)"

@@ -114,7 +114,7 @@ struct TreeCapture {
 struct TreePass {
     TreeCapture* capture = nullptr;
     bool covered = false;
-    std::string why, env;
+    std::string why, env, src;
     std::vector<TreeDir> dirs;
     uint64_t read_bytes = 0, entries = 0, files = 0, after_zero = 0, clusters = 0, faults = 0;
     int64_t ms = 0, sync_ms = 0;

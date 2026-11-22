@@ -524,6 +524,14 @@ void log_pass(char name, const TreePass& p, const TreeCapture* c = nullptr, bool
              (unsigned long long)(c ? c->held : 0), c && c->capped ? " capped" : "", rest ? "" : " not at rest");
 }
 
+bool raw_logic(const std::string& why)
+{
+    for (const char* w : {"sector", "cluster", "geometry", "short", "syncfs", "sub"})
+        if (why == w)
+            return true;
+    return false;
+}
+
 bool walk_uses(const std::string& n)
 {
     return format_of(n.c_str()) != Format::None || art_rank(n.c_str()) > 0 ||
@@ -632,6 +640,7 @@ private:
                            : card_mtp() != mtp0  ? "mtp event"
                            : card_gen() != gen0_ ? "persist write"
                                                  : nullptr;
+        rest_ = !trig;
         log_pass('A', pass_a_, &cap_, !trig);
         if (pass_a_.covered && pass_a_.bound)
             fprintf(stderr, "funeos: scan: raw listing bound: %s after %zu dirs, listing through the driver\n",
@@ -640,7 +649,7 @@ private:
             fprintf(stderr,
                     "funeos: scan: raw listing capture cap: %llu entries, %llu bytes, listing through the driver\n",
                     (unsigned long long)cap_.held, (unsigned long long)cap_.stop_bytes);
-        else if (pass_a_.covered && have_a_ && trig)
+        else if (pass_a_.covered && trig)
             fprintf(stderr, "funeos: scan: raw listing not used: %s during pass A, listing through the driver\n", trig);
         else
             use_cap_ = pass_a_.covered && have_a_;
@@ -709,6 +718,7 @@ private:
     TreePass pass_a_;
     TreeCapture cap_;
     bool have_a_ = false, busy0_ = false, stage_log_ = false, use_cap_ = false, cap_miss_ = false;
+    bool rest_ = true;
     Stages stages_;
     uint64_t gen0_ = 0;
     std::vector<std::pair<std::string, uint64_t>> cues_;
@@ -2217,6 +2227,20 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         have_a_ = o_.tree_pass(o_.root, o_.cancel, pass_a_);
         pass_a_.capture = nullptr;
         raw_use(mtp0);
+        if (!have_a_ && pass_a_.covered && !pass_a_.bound && rest_ && !cancelled() && !raw_logic(pass_a_.why)) {
+            struct stat bs;
+            if (!root_answers() || (!pass_a_.src.empty() && (stat(pass_a_.src.c_str(), &bs) != 0 ||
+                                                             !S_ISBLK(bs.st_mode) || bs.st_rdev != dev0_))) {
+                st_.error = o_.root + " not mounted";
+                fprintf(stderr, "funeos: scan: raw listing: %s, card gone\n", pass_a_.why.c_str());
+                done(ScanStatus::CardOut);
+                return nullptr;
+            }
+            st_.error = "raw listing: " + pass_a_.why;
+            fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+            done(ScanStatus::Failed);
+            return nullptr;
+        }
         st_.raw_ms = pass_a_.ms;
         st_.raw_sync_ms = pass_a_.sync_ms;
         if (cancelled()) {

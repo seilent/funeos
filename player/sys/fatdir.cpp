@@ -1493,6 +1493,7 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
 {
     out.dirs.clear();
     out.failed = false;
+    out.src = src;
     std::string kept;
     bool rw = false;
     for (size_t a = 0; a <= opts.size();) {

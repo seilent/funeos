@@ -825,7 +825,7 @@ void Library::run()
                 answer_ = st.status;
                 answer_ok_ = st.status == ScanStatus::Done && st.error.empty();
             }
-            fails_ += !again && st.status == ScanStatus::Failed;
+            fails_ += !again && now_card && st.status == ScanStatus::Failed;
             rebuilding_ = 0;
             if (again) {
                 this->want(so.confirm);

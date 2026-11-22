@@ -70,6 +70,9 @@ std::string inquiry_of()
 
 }
 
+static_assert(board::kGadget != board::Gadget::Configfs || board::kUsbOnline[0],
+              "a configfs board needs kUsbOnline: an unbound UDC's state is no cable signal");
+
 UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const std::string& dev_dir)
 {
     UsbPaths p;
@@ -335,7 +338,8 @@ void Usb::poll()
     watchdog();
     unbound_check();
     std::string online = trim(read_small(p_.online));
-    bool gone = state_ == "DISCONNECTED" || online == "0";
+    bool cfs = board::kGadget == board::Gadget::Configfs;
+    bool gone = online == "0" || (state_ == "DISCONNECTED" && (!cfs || was_bound_));
     int64_t now = ops_.now_ms();
     if (gone || online != "1" || state_ != "addressed" || !bound())
         stuck_ms_ = -1;

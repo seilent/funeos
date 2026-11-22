@@ -10242,6 +10242,11 @@ bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, Tr
         out.why = no;
         return false;
     }
+    out.covered = m.type == "exfat" && exfat_tree_covered(m.opts, read_small("/sys/fs/exfat/version"));
+    if (TreeCapture* cap = out.covered ? out.capture : nullptr)
+        o.on_list = [cap](const std::string& rel, int fault, std::vector<TreeEnt>& ents) {
+            cap->add(rel, fault, ents);
+        };
     return fat_tree_mounted(root, m.src, m.opts, cancel, out, o);
 }
 
@@ -10643,6 +10648,7 @@ int main(int argc, char** argv)
     }
     std::atomic<bool> card_up{false}, mtp_up{false};
     so.card_gen = [&persist, &rd] { return persist.card_writes() + rd.mtp_events.load(); };
+    so.card_mtp = [&rd] { return rd.mtp_events.load(); };
     so.card_busy = [&mtp_up] { return mtp_up.load(); };
     if (sys_on) {
         so.writer_mark = dirs.data + "/sd.writer";

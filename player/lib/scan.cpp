@@ -516,10 +516,19 @@ std::string dir_part(const std::string& rel)
     return cut == std::string::npos ? std::string() : rel.substr(0, cut);
 }
 
-void log_pass(char name, const TreePass& p)
+void log_pass(char name, const TreePass& p, const TreeCapture* c = nullptr, bool rest = true)
 {
-    log_info("funeos: scan pass %c read %llu dirs %zu clusters %llu\n", name, (unsigned long long)p.read_bytes,
-             p.dirs.size(), (unsigned long long)p.clusters);
+    log_info("funeos: scan pass %c read %llu dirs %zu clusters %llu faults %llu capture %llu bytes %llu entries%s%s\n",
+             name, (unsigned long long)p.read_bytes, p.dirs.size(), (unsigned long long)p.clusters,
+             (unsigned long long)p.faults, (unsigned long long)(c ? (c->capped ? c->stop_bytes : c->bytes()) : 0),
+             (unsigned long long)(c ? c->held : 0), c && c->capped ? " capped" : "", rest ? "" : " not at rest");
+}
+
+bool walk_uses(const std::string& n)
+{
+    return format_of(n.c_str()) != Format::None || art_rank(n.c_str()) > 0 ||
+           (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0) || is_playlist(n.c_str()) ||
+           !lone_tmp(n).empty() || eq_file_kind(n.c_str());
 }
 
 struct StageSpan {
@@ -605,6 +614,50 @@ private:
     void close_window(uint64_t stamp, Persist* persist);
     uint64_t card_gen() const { return o_.card_gen ? o_.card_gen() : 0; }
     bool card_busy() const { return o_.card_busy && o_.card_busy(); }
+    uint64_t card_mtp() const { return o_.card_mtp ? o_.card_mtp() : 0; }
+
+    void raw_use(uint64_t mtp0)
+    {
+        use_cap_ = false;
+        uint64_t n = 0;
+        std::string d;
+        for (int i = 0; i < kDropKinds; i++)
+            if (pass_a_.dropped[i]) {
+                n += pass_a_.dropped[i];
+                d += std::string(" ") + kTreeDropWhy[i] + " " + std::to_string(pass_a_.dropped[i]);
+            }
+        if (n)
+            fprintf(stderr, "funeos: scan: raw listing dropped %llu names:%s\n", (unsigned long long)n, d.c_str());
+        const char* trig = busy0_ || card_busy() ? "mtp session"
+                           : card_mtp() != mtp0  ? "mtp event"
+                           : card_gen() != gen0_ ? "persist write"
+                                                 : nullptr;
+        log_pass('A', pass_a_, &cap_, !trig);
+        if (pass_a_.covered && pass_a_.bound)
+            fprintf(stderr, "funeos: scan: raw listing bound: %s after %zu dirs, listing through the driver\n",
+                    pass_a_.why.c_str(), pass_a_.dirs.size());
+        else if (pass_a_.covered && have_a_ && cap_.capped)
+            fprintf(stderr,
+                    "funeos: scan: raw listing capture cap: %llu entries, %llu bytes, listing through the driver\n",
+                    (unsigned long long)cap_.held, (unsigned long long)cap_.stop_bytes);
+        else if (pass_a_.covered && have_a_ && trig)
+            fprintf(stderr, "funeos: scan: raw listing not used: %s during pass A, listing through the driver\n", trig);
+        else
+            use_cap_ = pass_a_.covered && have_a_;
+        if (!use_cap_)
+            cap_.clear();
+    }
+
+    TreeRes cap_list(const std::string& rel, std::vector<TreeEnt>& out)
+    {
+        int r = cap_.list(rel, out);
+        if (r >= 0)
+            return r ? TreeRes{TreeErr::Fail, r} : TreeRes{TreeErr::Ok, 0};
+        cap_miss_ = true;
+        st_.error = "raw listing: " + rel + " not captured";
+        fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+        return {TreeErr::Fail, EIO};
+    }
     bool touched(const std::string& rel) const;
     bool known(const std::string& rel, int64_t& mtime, int64_t& size) const;
     bool walk();
@@ -654,7 +707,8 @@ private:
     ScanOptions o_;
     std::shared_ptr<const Snapshot> old_;
     TreePass pass_a_;
-    bool have_a_ = false, busy0_ = false, stage_log_ = false;
+    TreeCapture cap_;
+    bool have_a_ = false, busy0_ = false, stage_log_ = false, use_cap_ = false, cap_miss_ = false;
     Stages stages_;
     uint64_t gen0_ = 0;
     std::vector<std::pair<std::string, uint64_t>> cues_;
@@ -1444,6 +1498,8 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
         return no("not read");
     if (!st_.error.empty())
         return no("error");
+    if (pass_a_.faults)
+        return no("faults");
     if (busy0_)
         return no("mtp at start");
     TreePass b;
@@ -1637,6 +1693,8 @@ bool Scan::walk()
             fprintf(stderr, "funeos: scan: %s: more than %d dirs deep, not read\n", rel.c_str(), kTreeDepth);
         else if (o_.fs)
             lr = staged(stages_.list, [&] { return fs_list(*o_.fs, abs, ents); });
+        else if (use_cap_)
+            lr = staged(stages_.list, [&] { return cap_list(rel, ents); });
         else
             lr = staged(stages_.list, [&] {
                 return posix_list(
@@ -1644,7 +1702,7 @@ bool Scan::walk()
                     [&](TreeEnt& t) { return known(rel.empty() ? t.name : rel + "/" + t.name, t.mtime, t.size); },
                     [&] { return stopped = cancelled(); });
             });
-        if (stopped)
+        if (stopped || cap_miss_)
             return false;
         if (lr.cls != TreeErr::Ok) {
             Act a = fault(lr, rel);
@@ -2151,10 +2209,14 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {
         gen0_ = card_gen();
         busy0_ = card_busy();
+        uint64_t mtp0 = card_mtp();
         if (found_ && old_)
             found_->store((int)old_->tracks(), std::memory_order_relaxed);
+        cap_.keep = [](const std::string& n, uint8_t kind) { return kind == kEntDir || walk_uses(n); };
+        pass_a_.capture = &cap_;
         have_a_ = o_.tree_pass(o_.root, o_.cancel, pass_a_);
-        log_pass('A', pass_a_);
+        pass_a_.capture = nullptr;
+        raw_use(mtp0);
         st_.raw_ms = pass_a_.ms;
         st_.raw_sync_ms = pass_a_.sync_ms;
         if (cancelled()) {
@@ -2202,12 +2264,14 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         pool_.data.reserve(old_->head().n_pool + 4096);
     }
     bool ok = staged(stages_.walk, [&] { return walk(); });
+    cap_.clear();
+    use_cap_ = false;
     sample();
     if (!ok) {
         paths_.abort();
-        if (!write_failed_ && st_.error != "cancelled")
+        if (!write_failed_ && !cap_miss_ && st_.error != "cancelled")
             fprintf(stderr, "funeos: scan stopped: %s\n", st_.error.c_str());
-        done(write_failed_ || ours_ ? ScanStatus::Failed : ScanStatus::CardOut);
+        done(write_failed_ || ours_ || cap_miss_ ? ScanStatus::Failed : ScanStatus::CardOut);
         return nullptr;
     }
     std::sort(st_.not_read.begin(), st_.not_read.end());

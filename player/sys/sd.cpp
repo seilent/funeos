@@ -409,6 +409,14 @@ const char* exfat_tree_why(const std::string& opts, bool* utf8)
     return nullptr;
 }
 
+bool exfat_tree_covered(const std::string& opts, const std::string& version)
+{
+    std::string t = "," + opts + ",";
+    bool utf8 = true;
+    return !exfat_tree_why(opts, &utf8) && !utf8 && t.find(",namecase=0,") != std::string::npos &&
+           t.find(",tz=UTC,") == std::string::npos && trim(version) == "FS Version 2.2.0-3arter97";
+}
+
 uint8_t part_type(const uint8_t* s, uint64_t start, uint64_t size, const FatVolume& v, bool wide)
 {
     if (s[510] != 0x55 || s[511] != 0xAA)

@@ -30,6 +30,7 @@ struct ScanOptions {
     std::vector<std::string> touched;
     TreePassFn tree_pass;
     std::function<uint64_t()> card_gen;
+    std::function<uint64_t()> card_mtp;
     std::function<bool()> card_busy;
     bool raw_partial = true;
     size_t raw_touched_max = 4096;

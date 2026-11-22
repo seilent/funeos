@@ -277,6 +277,7 @@ private:
             int e = r_.read(g_.cluster_off(c), buf_.data() + at, g_.csize());
             if (e)
                 return fail_io(e);
+            out_.clusters++;
             if (!cap())
                 return false;
             uint32_t n = 0;
@@ -675,6 +676,7 @@ private:
                 fail_io(e);
                 return -1;
             }
+            out_.clusters += at % cs == 0;
             if (!cap())
                 return -1;
         }
@@ -1021,7 +1023,7 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     int64_t t0 = now_ms();
     out.dirs.clear();
     out.why.clear();
-    out.entries = out.files = out.after_zero = 0;
+    out.entries = out.files = out.after_zero = out.clusters = 0;
     posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
     PassReader r(fd, o.drop_new);
     uint8_t s[512];

@@ -19,7 +19,7 @@ struct TreeDir {
 struct TreePass {
     std::string why, env;
     std::vector<TreeDir> dirs;
-    uint64_t read_bytes = 0, entries = 0, files = 0, after_zero = 0;
+    uint64_t read_bytes = 0, entries = 0, files = 0, after_zero = 0, clusters = 0;
     int64_t ms = 0, sync_ms = 0;
 };
 

@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../core/log.h"
 #include "cue.h"
 #include "library.h"
 #include "persist.h"
@@ -512,6 +513,12 @@ std::string dir_part(const std::string& rel)
 {
     size_t cut = rel.rfind('/');
     return cut == std::string::npos ? std::string() : rel.substr(0, cut);
+}
+
+void log_pass(char name, const TreePass& p)
+{
+    log_info("funeos: scan pass %c read %llu dirs %zu clusters %llu\n", name, (unsigned long long)p.read_bytes,
+             p.dirs.size(), (unsigned long long)p.clusters);
 }
 
 class Marker {
@@ -1349,6 +1356,7 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
         return no("mtp at start");
     TreePass b;
     bool ok = o_.tree_pass(o_.root, o_.cancel, b);
+    log_pass('B', b);
     st_.raw_ms += b.ms;
     st_.raw_sync_ms += b.sync_ms;
     uint64_t gen = card_gen();
@@ -2024,6 +2032,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         if (found_ && old_)
             found_->store((int)old_->tracks(), std::memory_order_relaxed);
         have_a_ = o_.tree_pass(o_.root, o_.cancel, pass_a_);
+        log_pass('A', pass_a_);
         st_.raw_ms = pass_a_.ms;
         st_.raw_sync_ms = pass_a_.sync_ms;
         if (cancelled()) {

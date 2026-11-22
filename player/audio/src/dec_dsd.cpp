@@ -461,6 +461,7 @@ private:
         std::fill(&pk_[0][0], &pk_[0][0] + 2 * kBlock, 0);
         mp_ = 0;
         mg_ = kUnity;
+        lastev_ = 0;
         run(kQuiet, kAhead - 1);
     }
     bool clean() const { return g_ == kUnity && msum_ == int64_t(kAhead) * kUnity && (!qn_ || !qv_[qh_]); }
@@ -470,6 +471,7 @@ private:
         uint32_t i = uint32_t(fed_), qh = qh_, qn = qn_;
         uint32_t seen = fed_ < warm ? uint32_t(fed_) : warm;
         int32_t g = g_, mp = mp_, mg = mg_, tg = tg_;
+        uint32_t lastev = lastev_;
         const int32_t rise = rise_;
         int64_t msum = msum_;
         uint32_t* qi = qi_.data();
@@ -496,6 +498,7 @@ private:
             if (f != mp) {
                 mp = f;
                 mg = mp ? int32_t((int64_t(kCeil) << 30) / mp) : kUnity;
+                lastev = j;
             }
             int32_t& slot = m[j & (kAhead - 1)];
             if (slot != mg) {
@@ -516,13 +519,63 @@ private:
             uint32_t f = i - warm, b = (f / kBlock) & 1, k = f % kBlock;
             uint32_t e = std::min(n - t, kBlock - k), c = 0;
             int32_t* pg = pg_[b] + k;
-            for (uint32_t u = 0; u < e; u++, t++, i++) {
-                push(t);
-                gain();
+            const uint32_t t0 = t, i0 = i;
+            int32_t pm = 0, dv = qn ? qv[qh] : 0;
+            uint32_t qe = qn ? qi[qh] + hold : 0;
+            uint32_t rec[kBlock], nr = 0;
+            int32_t top = 0;
+            for (uint32_t x = t0 + e; x-- > t0;)
+                if (pk[x] > top) {
+                    top = pk[x];
+                    rec[nr++] = x;
+                }
+            const uint32_t jf = i0 - (kAhead - 1), jl = jf + e - 1;
+            if (top <= mp && dv == mp && (!qn || int32_t(jl - qe) <= 0) && int32_t(jf - lastev) >= int32_t(kAhead)) {
+                for (uint32_t u = 0; u < e; u++) {
+                    g = std::min(tg, g + rise);
+                    pg[u] = g;
+                    c += g != kUnity;
+                }
+                t += e;
+                i += e;
+                lastev = jl + 1 - kAhead;
+            }
+            for (uint32_t u = 0; t < t0 + e; u++, t++, i++) {
+                pm = std::max(pm, pk[t]);
+                uint32_t j = i - (kAhead - 1);
+                while (qn && int32_t(j - qe) > 0) {
+                    qh = (qh + 1) & (kQueue - 1);
+                    qn--;
+                    dv = qn ? qv[qh] : 0;
+                    qe = qn ? qi[qh] + hold : 0;
+                }
+                int32_t fv = std::max(dv, pm);
+                if (fv != mp) {
+                    mp = fv;
+                    mg = mp ? int32_t((int64_t(kCeil) << 30) / mp) : kUnity;
+                    lastev = j;
+                }
+                int32_t& slot = m[j & (kAhead - 1)];
+                if (slot != mg) {
+                    msum += mg - slot;
+                    slot = mg;
+                    tg = int32_t(msum >> 8);
+                }
+                g = std::min(tg, g + rise);
                 pg[u] = g;
                 c += g != kUnity;
             }
             lim_[b] += c;
+            while (nr) {
+                uint32_t x = rec[--nr];
+                int32_t p = pk[x];
+                while (qn && qv[(qh + qn - 1) & (kQueue - 1)] <= p)
+                    qn--;
+                uint32_t at = (qh + qn) & (kQueue - 1);
+                qi[at] = i0 + (x - t0);
+                qv[at] = p;
+                qn++;
+            }
         }
         fed_ += n;
         qh_ = qh;
@@ -531,6 +584,7 @@ private:
         mp_ = mp;
         mg_ = mg;
         tg_ = tg;
+        lastev_ = lastev;
         msum_ = msum;
     }
     void feed(uint32_t s, uint32_t n)
@@ -781,6 +835,7 @@ private:
     Sums<Ix> sums_ = nullptr;
     int32_t px_[2][2][kBlock], pg_[2][kBlock], m_[kAhead], ob_[2 * kBlock];
     uint32_t pn_[2] = {0, 0}, lim_[2] = {0, 0}, pf_ = 0, on_ = 0, oat_ = 0, hold_ = 0, qh_ = 0, qn_ = 0;
+    uint32_t lastev_ = 0;
     int32_t pk_[2][kBlock] = {};
     int32_t tg_ = kUnity;
     int32_t rise_ = 0, g_ = kUnity, bpeak_[2] = {0, 0}, mp_ = 0, mg_ = kUnity;

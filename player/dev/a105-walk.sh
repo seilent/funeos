@@ -32,7 +32,9 @@ CH=/sys/class/power_supply/bq25898-charger/online
 LK=/tmp/funeos-devlock
 GID=1030
 GR=/etc/group
-FV=/etc/funeos/version
+UB=/usr/bin/funeos
+WK=${WALK_KEEPS:-}
+KC="e88ab8b40ad9da92e1b49a8dd5c0026ef327e501 35575fa80979a400740d6d6c955ed7ce466da389"
 PLD=/mnt/sd_0/Playlists
 SL=/mnt/sd_0/.scrobbler.log
 HS=/sys/devices/platform/hold_switch/state
@@ -412,12 +414,76 @@ img_keep() {
         [ -e "$ikx" ] && ik=1
     done
     [ "$1" = match ] || [ "$2" = match ] || [ $ik = 1 ] || return 0
-    iv=$(head -n 1 "$FV" 2> /dev/null)
-    if [ -z "$iv" ]; then
-        say "WALK_STOP the image keeps no companion phone or token through a companion off start; flash an image from main 5fc740228e or later first"
+    ikt=""
+    ikf=""
+    ikm=""
+    for ikd in "$PR"/*/save/madebin; do
+        [ -s "$ikd" ] && [ -f "${ikd%/madebin}/done" ] && ikm="$ikm $(cat "$ikd")"
+    done
+    for ikb in "$UB" "$V/funeos"; do
+        if [ "$ikb" != "$UB" ]; then
+            [ -f "$ikb" ] || continue
+            case " $ikm " in
+            *" $(md5sum "$ikb" | cut -d' ' -f1) "*) continue ;;
+            esac
+        fi
+        ikv=$(grep -ao 'FUNEOS_VERSION [A-Za-z0-9._+-]*' "$ikb" 2> /dev/null | sort -u | sed 's/^FUNEOS_VERSION //' | tr '\n' ' ')
+        ikv=${ikv% }
+        case $ikv in
+        "" | *" "*)
+            ikf="$ikf $ikb (no single FUNEOS_VERSION tag)"
+            continue
+            ;;
+        esac
+        ikt="$ikt $ikv"
+        case " $WK " in
+        *" $ikv "*) ;;
+        *) ikf="$ikf $ikb ($ikv)" ;;
+        esac
+    done
+    if [ -n "$ikf" ]; then
+        say "WALK_STOP a companion phone or token is on the unit and WALK_KEEPS proves no compkeep for$ikf${ikt:+: run sh player/dev/a105-walk.sh keeps$ikt on a host with the repo and pass its output as WALK_KEEPS}"
         return 1
     fi
-    say "WALK_BT image version $iv"
+    say "WALK_BT the players keep the companion phone and token:$ikt"
+}
+
+keeps() {
+    [ $# -gt 0 ] || { echo "usage: a105-walk.sh keeps TAG..." >&2; return 2; }
+    kr=${WALK_REPO:-$(cd "$(dirname "$ME")/../.." && pwd)}
+    krc=0
+    kout=""
+    for kt in "$@"; do
+        kc=""
+        case $kt in
+        *-dirty) ;;
+        *-[0-9]*-g*)
+            kc=${kt##*-g}
+            case $kc in *[!0-9a-f]*) kc="" ;; esac
+            [ ${#kc} -ge 7 ] || kc=""
+            ;;
+        ?*) kc=refs/tags/$kt ;;
+        esac
+        kh=""
+        [ -n "$kc" ] && kh=$(git -C "$kr" rev-parse -q --verify "$kc^{commit}" 2> /dev/null)
+        if [ -z "$kh" ]; then
+            echo "walk keeps: $kt names no commit of $kr" >&2
+            krc=1
+            continue
+        fi
+        kok=1
+        for kk in $KC; do
+            git -C "$kr" merge-base --is-ancestor "$kk" "$kh" 2> /dev/null || kok=0
+        done
+        if [ $kok = 0 ]; then
+            echo "walk keeps: $kt ($kh) has no compkeep, $KC" >&2
+            krc=1
+            continue
+        fi
+        kout="$kout $kt"
+    done
+    echo "${kout# }"
+    return $krc
 }
 
 pending() {
@@ -3385,6 +3451,11 @@ ups() {
 }
 
 [ -n "${WALK_LIB:-}" ] && return 0
+if [ "$mode" = keeps ]; then
+    shift
+    keeps "$@"
+    exit $?
+fi
 wok=0
 case $W in
 *..*) ;;

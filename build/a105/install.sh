@@ -679,13 +679,31 @@ settle() {
                 continue
             fi
         else
-            show "$adb_bin -s $fserial shell umask 077; mkdir -p $dir"
-            ((dry)) || ash "$fserial" "umask 077; mkdir -p $dir" > /dev/null || die "mkdir $dir failed"
+            show "$adb_bin -s $fserial shell umask 077; mkdir -p $dir && chmod 700 $dir && find $dir -maxdepth 0 -type d -perm 700"
+            if ((!dry)); then
+                got=$(ash "$fserial" "umask 077; mkdir -p $dir && chmod 700 $dir && find $dir -maxdepth 0 -type d -perm 700") || got=
+                if [[ $got != "$dir" ]]; then
+                    got=$(ash "$fserial" "ls -ld $dir") || got=
+                    got=${got%% *}
+                    die "$dir reads mode ${got:-nothing} after mkdir and chmod 700, want drwx------"
+                fi
+            fi
         fi
         for p in a105.upt a105.upt.sig; do
             f=$upt
             [[ $p == a105.upt ]] || f=$upt.sig
             run "$flash_s" "$adb_bin" -s "$fserial" push "$f" "$dir/$p.part" || die "push $p to $dir failed"
+            if [[ $dir != /mnt/sd_0 ]]; then
+                show "$adb_bin -s $fserial shell chmod 600 $dir/$p.part && find $dir/$p.part -maxdepth 0 -type f -perm 600"
+                if ((!dry)); then
+                    got=$(ash "$fserial" "chmod 600 $dir/$p.part && find $dir/$p.part -maxdepth 0 -type f -perm 600") || got=
+                    if [[ $got != "$dir/$p.part" ]]; then
+                        got=$(ash "$fserial" "ls -ld $dir/$p.part") || got=
+                        got=${got%% *}
+                        die "$dir/$p.part reads mode ${got:-nothing} after chmod 600, want -rw-------"
+                    fi
+                fi
+            fi
             show "$adb_bin -s $fserial shell sha256sum $dir/$p.part"
             if ((!dry)); then
                 sum=$(sha256sum < "$f" | cut -c1-64)

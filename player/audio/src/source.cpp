@@ -363,7 +363,7 @@ uint64_t ReadAhead::end_abs() const
 void ReadAhead::reclaim()
 {
     Slot& a = slot_[0];
-    int64_t keep = std::min(std::max(a.pos, a.file_lo), a.file_hi);
+    int64_t keep = std::min(std::max(a.hold >= 0 ? std::min(a.hold, a.pos) : a.pos, a.file_lo), a.file_hi);
     int64_t d = keep - a.file_lo;
     if (d > 0) {
         a.file_lo += d;
@@ -436,6 +436,7 @@ void ReadAhead::reset_at(int64_t pos)
 int64_t ReadAhead::Stream::read(void* dst, int64_t n)
 {
     Slot& a = ra_->slot_[0];
+    a.hold = -1;
     if (a.fd < 0)
         return -1;
     uint8_t* out = static_cast<uint8_t*>(dst);
@@ -467,8 +468,32 @@ bool ReadAhead::Stream::seek(int64_t pos)
     Slot& a = ra_->slot_[0];
     if (a.fd < 0 || pos < 0 || pos > a.size)
         return false;
+    a.hold = -1;
     a.pos = pos;
     return true;
+}
+
+const uint8_t* ReadAhead::Stream::borrow(int64_t n)
+{
+    Slot& a = ra_->slot_[0];
+    if (a.fd < 0 || n <= 0 || n > int64_t(ra_->cap_) || a.pos + n > a.size)
+        return nullptr;
+    while (a.pos < a.file_lo || a.pos + n > a.file_hi) {
+        if (a.pos < a.file_lo || a.pos > a.file_hi) {
+            if (a.hold >= 0)
+                return nullptr;
+            ra_->reset_at(a.pos);
+        }
+        ra_->reclaim();
+        if (!ra_->fill(a, a.ring_lo + uint64_t(a.file_hi - a.file_lo)))
+            return nullptr;
+    }
+    uint64_t off = (a.ring_lo + uint64_t(a.pos - a.file_lo)) % ra_->cap_;
+    if (off + uint64_t(n) > ra_->cap_)
+        return nullptr;
+    a.hold = a.pos;
+    a.pos += n;
+    return ra_->buf_ + off;
 }
 
 int64_t ReadAhead::Stream::tell() const

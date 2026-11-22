@@ -707,6 +707,7 @@ private:
         if (dsf_) {
             uint64_t set = byte / block_;
             within_ = uint32_t(byte % block_);
+            keep_block();
             return src_->seek(int64_t(data_ + set * block_ * channels_));
         }
         return src_->seek(int64_t(data_ + byte * channels_));
@@ -732,11 +733,17 @@ private:
                 blk_.resize(size_t(block_) * channels_);
             if (blk_at_ >= block_ || !blk_ok_) {
                 int64_t want = int64_t(blk_.size()), got = 0;
-                while (got < want) {
-                    int64_t r = src_->read(blk_.data() + got, want - got);
-                    if (r <= 0)
-                        break;
-                    got += r;
+                if (const uint8_t* b = src_->borrow(want)) {
+                    lent_ = b;
+                    got = want;
+                } else {
+                    keep_block();
+                    while (got < want) {
+                        int64_t r = src_->read(blk_.data() + got, want - got);
+                        if (r <= 0)
+                            break;
+                        got += r;
+                    }
                 }
                 if (got < int64_t(block_) * (channels_ - 1) + 1)
                     return false;
@@ -759,8 +766,9 @@ private:
             if (!m)
                 return false;
         }
+        const uint8_t* g = lent_ ? lent_ : blk_.data();
         for (uint32_t c = 0; c < channels_; c++) {
-            const uint8_t* s = dsf_ ? blk_.data() + size_t(c) * block_ + blk_at_ : raw_.data() + c;
+            const uint8_t* s = dsf_ ? g + size_t(c) * block_ + blk_at_ : raw_.data() + c;
             uint32_t stride = dsf_ ? 1 : channels_;
             if (lsb_ && dop_)
                 take<true, true>(c, s, stride, m);
@@ -776,6 +784,12 @@ private:
         fill_ += m;
         pos_ += m;
         return true;
+    }
+    void keep_block()
+    {
+        if (lent_)
+            memcpy(blk_.data(), lent_, blk_.size());
+        lent_ = nullptr;
     }
     template <bool Lsb, bool Dop>
     void take(uint32_t c, const uint8_t* s, uint32_t stride, uint32_t m)
@@ -846,6 +860,7 @@ private:
     std::vector<int32_t> qv_;
     std::vector<Ix> w_[2], r_[2];
     std::vector<uint8_t> blk_, raw_;
+    const uint8_t* lent_ = nullptr;
     struct Rev {
         uint8_t v[256];
         Rev()

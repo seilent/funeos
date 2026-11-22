@@ -18,6 +18,7 @@ public:
     virtual int64_t tell() const = 0;
     virtual int64_t size() const = 0;
     virtual int64_t pread(void* dst, int64_t n, int64_t off) = 0;
+    virtual const uint8_t* borrow(int64_t) { return nullptr; }
 };
 
 enum class Ready : uint8_t { Yes, Wait, End, Failed, Moved, Changed };
@@ -127,6 +128,7 @@ private:
         int64_t bytes = 0;
         int64_t mtime = 0;
         int64_t pos = 0;
+        int64_t hold = -1;
         int64_t file_lo = 0;
         int64_t file_hi = 0;
         uint64_t ring_lo = 0;
@@ -143,6 +145,7 @@ private:
         int64_t tell() const override;
         int64_t size() const override;
         int64_t pread(void* dst, int64_t n, int64_t off) override;
+        const uint8_t* borrow(int64_t n) override;
 
     private:
         ReadAhead* ra_;

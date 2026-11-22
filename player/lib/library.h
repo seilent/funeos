@@ -126,6 +126,8 @@ public:
     bool scan_ok() const;
     uint32_t scan_not_read() const;
     uint32_t scan_fails() const;
+    uint32_t scan_raw_faults() const;
+    std::string scan_card() const;
     void hold(bool on);
     void card(const CardReq& r);
     void mounted(const std::string& names);
@@ -204,6 +206,8 @@ private:
     std::string names_;
     std::vector<CardId> formatted_;
     uint32_t card_gen_ = 0, lists_gen_ = 0, eq_gen_ = 0, asked_ = 0, answered_ = 0, not_read_n_ = 0, fails_ = 0;
+    uint32_t raw_faults_ = 0;
+    std::string raw_card_;
     ScanStatus answer_ = ScanStatus::Done;
     bool answer_ok_ = true;
     CardView ready_card_;

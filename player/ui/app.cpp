@@ -14441,6 +14441,7 @@ SettingsInfo App::settings_info() const
     std::shared_ptr<const Snapshot> lib = hub_.library();
     i.songs = lib ? (int)lib->music_tracks() : 0;
     i.not_read = (int)scan_not_read_;
+    i.scan_failed = scan_status_ == ScanStatus::Failed;
     i.scanning = hub_.scanning();
     i.eq = eqs_.on(eq_output()) ? eqs_.profile_text(eq_output()) : "off";
     i.ear_eq = eqs_.on(eq_correction_slot(eq_output())) ? eqs_.profile_text(eq_correction_slot(eq_output())) : "off";

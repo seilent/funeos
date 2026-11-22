@@ -653,6 +653,8 @@ private:
             fprintf(stderr, "funeos: scan: raw listing not used: %s during pass A, listing through the driver\n", trig);
         else
             use_cap_ = pass_a_.covered && have_a_;
+        if (use_cap_ || (pass_a_.covered && have_a_ && cap_.capped))
+            st_.raw_faults = (uint32_t)pass_a_.faults;
         if (!use_cap_)
             cap_.clear();
     }
@@ -663,6 +665,7 @@ private:
         if (r >= 0)
             return r ? TreeRes{TreeErr::Fail, r} : TreeRes{TreeErr::Ok, 0};
         cap_miss_ = true;
+        st_.raw_defect = true;
         st_.error = "raw listing: " + rel + " not captured";
         fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
         return {TreeErr::Fail, EIO};
@@ -2237,6 +2240,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                 return nullptr;
             }
             st_.error = "raw listing: " + pass_a_.why;
+            st_.raw_defect = true;
             fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
             done(ScanStatus::Failed);
             return nullptr;

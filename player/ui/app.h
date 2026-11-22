@@ -1289,7 +1289,8 @@ public:
     unsigned nav_set() const;
     void go_home(int64_t now);
     void set_scan(bool scanning, int found, uint32_t requested = 0, uint32_t done = 0,
-                  ScanStatus status = ScanStatus::Done, bool ok = true, uint32_t not_read = 0, uint32_t fails = 0)
+                  ScanStatus status = ScanStatus::Done, bool ok = true, uint32_t not_read = 0, uint32_t fails = 0,
+                  uint32_t raw_faults = 0, const std::string& card = "")
     {
         bool was = hub_.scanning();
         hub_.set_scan(scanning, found);
@@ -1305,6 +1306,11 @@ public:
         scan_not_read_ = not_read;
         scan_fail_owed_ = scan_fail_owed_ || fails > scan_fails_;
         scan_fails_ = fails;
+        if (raw_faults && !card.empty() &&
+            std::find(errors_shown_.begin(), errors_shown_.end(), card) == errors_shown_.end()) {
+            errors_shown_.push_back(card);
+            sys_event({SysEvent::Toast, SdNote::CheckErrors}, now_);
+        }
     }
     void set_sys(SysLink* s) { sys_ = s; }
     bool usb_debug_to(bool on, int64_t now);
@@ -4974,6 +4980,7 @@ private:
     std::function<int32_t(int64_t)> zone_of_;
     std::function<uint32_t()> rescan_, rebuild_;
     uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0, scan_not_read_ = 0, scan_fails_ = 0;
+    std::vector<std::string> errors_shown_;
     ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;
     bool rebuild_ended_ = false;
     std::string rebuild_card_;

@@ -5828,6 +5828,14 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 app.settings_page().focus_on(k, t);
                             }});
             at += 600;
+        } else if (how == "scanfailed" || how == "errors") {
+            bool errors = how == "errors";
+            acts.push_back({at, [&app, errors](int t) {
+                                app.set_scan(false, 1234, 0, 0, errors ? ScanStatus::Done : ScanStatus::Failed, errors,
+                                             0, 0, errors, errors ? "shot" : "");
+                                app.settings_page().focus_on(K::Rescan, t);
+                            }});
+            at += 600;
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "lift") {
@@ -12383,8 +12391,10 @@ int main(int argc, char** argv)
         Event drag_ev{Ev::TouchMove};
         if (drag.live && drag.take(frames_drawn, nms, p.period_ms(), drag_ev))
             evs.push_back(drag_ev);
+        uint32_t raw_faults = library.scan_raw_faults();
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
-                     library.scan_ok(), library.scan_not_read(), library.scan_fails());
+                     library.scan_ok(), library.scan_not_read(), library.scan_fails(), raw_faults,
+                     raw_faults ? library.scan_card() : std::string());
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;

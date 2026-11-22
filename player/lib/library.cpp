@@ -259,6 +259,18 @@ uint32_t Library::scan_fails() const
     return fails_;
 }
 
+uint32_t Library::scan_raw_faults() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return raw_faults_;
+}
+
+std::string Library::scan_card() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return raw_card_;
+}
+
 void Library::rescan_paths(const std::vector<std::string>& paths)
 {
     {
@@ -316,6 +328,7 @@ void Library::card(const CardReq& r)
         mount_want_ = false;
         scan_ok_ = false;
         close_asks(ScanStatus::CardOut, false);
+        answer_ = ScanStatus::CardOut;
         confirm_ = true;
         touched_.clear();
         full_ = false;
@@ -330,6 +343,8 @@ void Library::card(const CardReq& r)
         last_not_read_.clear();
         last_held_.clear();
         not_read_n_ = 0;
+        raw_faults_ = 0;
+        raw_card_.clear();
         lists_.reset();
         eq_.reset();
         done_ = ArtistKeys{};
@@ -776,6 +791,10 @@ void Library::run()
             now_card = gen == card_gen_;
             fresh = fresh && now_card;
             last_ = st;
+            if (now_card && (st.status == ScanStatus::Done || st.raw_defect)) {
+                raw_faults_ = st.raw_faults;
+                raw_card_ = dir_;
+            }
             if (done && now_card) {
                 if (based_dir_ != dir_) {
                     based_ = std::move(base);

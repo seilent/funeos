@@ -305,7 +305,8 @@ private:
     void node_ready();
     void volume_done(SdJob& j);
     void mount_now(bool need, bool ro_only);
-    void mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need, bool ro_only);
+    void mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need, bool ro_only,
+                    bool wp);
     int repair_wanted(SdJob& j);
     void read_volume();
     void repair_claimed(SdJob& j);
@@ -319,7 +320,7 @@ private:
     bool adopt_fix();
     bool pend_has(const FatVolume& v) const;
     bool fix_child(pid_t pid) const;
-    void adopt_done(SdJob& j, bool rw, bool mode);
+    void adopt_done(SdJob& j, bool rw, bool mode, bool wp);
     void dirs(bool rw, bool n_dir, bool o_dir, int shared, int err, bool live);
     void rename_done(int e);
     void format_note(bool ok);

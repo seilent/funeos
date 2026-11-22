@@ -952,7 +952,7 @@ void SdMachine::mount_prepare()
             if (adopt_ == Adopt::None)
                 adopt_ = Adopt::Check;
             MountOpts o = mount_opts(m.opts);
-            bool rw = !(o.flags & MS_RDONLY), mode = exfat_ro(m.type);
+            bool rw = !(o.flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m.type) || wp;
             std::string part = p_.dev + "/" + d + "p1", mnt = p_.mnt, cid = p_.block + "/" + d + "/device/cid";
             mstep_ = Mstep::Tail;
             io("adopt",
@@ -962,7 +962,7 @@ void SdMachine::mount_prepare()
                    j.cid = trim(read_small(cid));
                    probe_dirs(mnt, rw && (!mode || e), j);
                },
-               [this, rw, mode](SdJob& j) { adopt_done(j, rw, mode); });
+               [this, rw, mode, wp](SdJob& j) { adopt_done(j, rw, mode, wp); });
             return;
         }
         mount_exit(SdState::Unmounted);
@@ -1104,8 +1104,9 @@ void SdMachine::mount_now(bool need, bool ro_only)
     tries.push_back({"vfat", mount_opts(board::kCardMask)});
     if (!exfat && read_small(p_.filesystems).find("\texfat") != std::string::npos)
         tries.push_back({"exfat", mount_opts(board::kCardGroup)});
+    bool wp = hw_ro();
     for (auto& t : tries)
-        if (exfat_ro(t.first))
+        if (wp || exfat_ro(t.first))
             t.second.flags |= MS_RDONLY;
     unsigned long flags = need || ro_only ? (unsigned long)MS_RDONLY : 0ul;
     std::string part = part_, mnt = p_.mnt;
@@ -1121,11 +1122,11 @@ void SdMachine::mount_now(bool need, bool ro_only)
                }
            }
        },
-       [this, tries, need, ro_only](SdJob& j) { mount_done(j, tries, need, ro_only); });
+       [this, tries, need, ro_only, wp](SdJob& j) { mount_done(j, tries, need, ro_only, wp); });
 }
 
 void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need,
-                           bool ro_only)
+                           bool ro_only, bool wp)
 {
     if (state_ != SdState::Mounting)
         return;
@@ -1185,13 +1186,18 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         }
     } else {
         opened();
-        if (exfat_ro(tries[j.rc.size() - 1].first))
+        if (wp) {
+            log_info("funeos: sd %s is write protected, mounted read only\n", disk_.c_str());
+            hooks_.note(SdNote::ReadOnly);
             mode_ro();
+        } else if (exfat_ro(tries[j.rc.size() - 1].first)) {
+            mode_ro();
+        }
     }
     dirs(rw, j.dir_new, j.dir_old, j.shared, j.shared_err, false);
 }
 
-void SdMachine::adopt_done(SdJob& j, bool rw, bool mode)
+void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
 {
     if (state_ != SdState::Mounting)
         return;
@@ -1239,8 +1245,13 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode)
             return;
         }
     }
-    if (mode && !rw)
+    if (mode && !rw) {
+        if (wp && !ro_noted_) {
+            log_info("funeos: sd %s is write protected, mounted read only\n", disk_.c_str());
+            hooks_.note(SdNote::ReadOnly);
+        }
         mode_ro();
+    }
     dirs(rw, j.dir_new, j.dir_old, j.shared, j.shared_err, false);
 }
 

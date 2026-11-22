@@ -170,6 +170,11 @@ hangul_lic_url=https://sources.debian.org/data/main/f/fonts-nanum/20140930-1/deb
 hangul_lic_sha=22fec9ba9c9eee012d05bfe0ea0c8f75ad5fec4a557e3506e94cacde04b4dba0
 mpl_url=https://www.mozilla.org/media/MPL/2.0/index.txt
 mpl_sha=3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04
+ccby_url=https://raw.githubusercontent.com/spdx/license-list-data/d685a936bed3dbdd9b668c51f5e0f467ed5d1bd5/text/CC-BY-4.0.txt
+ccby_sha=d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744
+upcase_url=https://github.com/MicrosoftDocs/win32/blob/8ea4fb742b61a0fcc85672f30cf433ba087bb1a0/desktop-src/FileIO/exfat-specification.md
+upcase_raw=https://raw.githubusercontent.com/MicrosoftDocs/win32/8ea4fb742b61a0fcc85672f30cf433ba087bb1a0/desktop-src/FileIO/exfat-specification.md
+upcase_sha=09454c9663cbd7b33c6dfe3ad37baa1351779ad5ab73034c53fcf864ccdee825
 uni_rev=ddc6b66926bfac6036144ca9902992a0d6d50af9
 uni_url=https://raw.githubusercontent.com/unicode-org/icu/$uni_rev/LICENSE
 uni_sha=e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d
@@ -269,6 +274,7 @@ if [[ $what == source ]]; then
     fetch "$wlr_url" "$cache/wlr-layer-shell-${wlr_rev:0:8}.xml" "$wlr_sha"
     fetch "$pt_url" "$cache/presentation-time-1.41.xml" "$pt_sha"
     fetch "$expat_url" "$cache/expat-$expat_ver.tar.xz" "$expat_sha"
+    fetch "$upcase_raw" "$cache/exfat-specification.md" "$upcase_sha"
     exit 0
 fi
 
@@ -478,6 +484,7 @@ deps() {
     shaper_src
     fetch "$musl_url" "$cache/musl-$musl_ver-COPYRIGHT" "$musl_sha"
     fetch "$bs2b_url" "$cache/libbs2b-3.1.0.tar.gz" "$bs2b_sha"
+    fetch "$ccby_url" "$cache/spdx-d685a936-CC-BY-4.0.txt" "$ccby_sha"
     if [[ $fall == "$cache/fallback" ]]; then
         mkdir -p "$fall"
         fetch "$cjk_url" "$fall/default.otf" "$cjk_sha"
@@ -523,6 +530,12 @@ deps() {
     cp "$fb_dir/COPYING" "$out/licenses/fribidi.txt"
     cat "$hb_dir/COPYING" "$hb_dir/src/ms-use/COPYING" > "$out/licenses/harfbuzz.txt"
     sed -n '1,/^SPDX-License-Identifier: Unicode-3.0$/p' "$cache/icu-$uni_rev-LICENSE" > "$out/licenses/unicode.txt"
+    {
+        printf 'exFAT recommended up-case table (/usr/bin/funeos, Table 25 as bytes):\n'
+        printf 'exFAT File System Specification, Copyright (c) Microsoft Corporation\n'
+        printf '(%s), under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).\n\n' "$upcase_url"
+        cat "$cache/spdx-d685a936-CC-BY-4.0.txt"
+    } > "$out/licenses/exfat-upcase.txt"
     if ((net)); then
         cp "$cache/MPL-2.0.txt" "$out/licenses/ca-certificates.txt"
     fi

@@ -10,18 +10,27 @@
 
 namespace fd {
 
+constexpr int kTreeDepth = 64;
+
 struct TreeDir {
     uint64_t key = 0, digest = 0, names = 0;
     uint32_t parent = ~0u;
+    int fault = 0;
     std::string name;
 };
+
+enum TreeDrop { kDropSet, kDropLength, kDropHash, kDropSurrogate, kDropDots, kDropSlash, kDropTwin, kDropKinds };
+
+inline constexpr const char* kTreeDropWhy[kDropKinds] = {"set", "length", "hash", "surrogate", "dots", "slash", "twin"};
 
 struct TreePass {
     std::string why, env;
     std::vector<TreeDir> dirs;
-    uint64_t read_bytes = 0, entries = 0, files = 0, after_zero = 0, clusters = 0;
+    uint64_t read_bytes = 0, entries = 0, files = 0, after_zero = 0, clusters = 0, faults = 0;
     int64_t ms = 0, sync_ms = 0;
     bool failed = false;
+    uint64_t dropped[kDropKinds] = {};
+    bool bound = false;
 };
 
 using TreePassFn = std::function<bool(const std::string& root, const std::atomic<bool>* cancel, TreePass& out)>;

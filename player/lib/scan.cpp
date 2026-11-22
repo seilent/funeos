@@ -29,7 +29,6 @@ namespace fd {
 
 namespace {
 
-constexpr int kScanDepth = 64;
 constexpr size_t kLineCap = 4200;
 
 size_t not_read_at(const std::vector<std::string>& set, const std::string& rel)
@@ -1634,8 +1633,8 @@ bool Scan::walk()
         std::string abs = rel.empty() ? o_.root : o_.root + "/" + rel;
         TreeRes lr{TreeErr::Gone, 0};
         bool stopped = false;
-        if (std::count(rel.begin(), rel.end(), '/') >= kScanDepth)
-            fprintf(stderr, "funeos: scan: %s: more than %d dirs deep, not read\n", rel.c_str(), kScanDepth);
+        if (std::count(rel.begin(), rel.end(), '/') >= kTreeDepth)
+            fprintf(stderr, "funeos: scan: %s: more than %d dirs deep, not read\n", rel.c_str(), kTreeDepth);
         else if (o_.fs)
             lr = staged(stages_.list, [&] { return fs_list(*o_.fs, abs, ents); });
         else

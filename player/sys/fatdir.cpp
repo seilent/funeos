@@ -13,9 +13,11 @@
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+#include "exfatup.h"
 #include "fat.h"
 
 namespace fd {
@@ -490,7 +492,8 @@ private:
     std::unordered_set<uint64_t> keys_;
 };
 
-constexpr uint32_t kExfatEnd = 0xFFFFFFFFu;
+constexpr uint32_t kExfatEnd = 0xFFFFFFF8u;
+constexpr size_t kExfatNameMax = 255;
 
 bool exfat_name(const uint16_t* u, int n, bool utf8, std::string& out)
 {
@@ -498,18 +501,35 @@ bool exfat_name(const uint16_t* u, int n, bool utf8, std::string& out)
     for (int i = 0; i < n; i++) {
         uint32_t c = u[i];
         if (c >= 0xD800 && c < 0xE000) {
+            if (!utf8) {
+                out += '_';
+                continue;
+            }
             if (c >= 0xDC00 || i + 1 >= n || u[i + 1] < 0xDC00 || u[i + 1] >= 0xE000)
                 return false;
             i++;
-            if (!utf8) {
-                out += "__";
-                continue;
-            }
             c = 0x10000 + ((c - 0xD800) << 10) + (uint32_t)(u[i] - 0xDC00);
         }
         put_utf8(out, c);
     }
     return true;
+}
+
+int64_t exfat_mtime(uint32_t stamp, int tz)
+{
+    static const int32_t accum[16] = {0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 0, 0, 0};
+    int32_t time = (int32_t)(stamp & 0xFFFF), date = (int32_t)(stamp >> 16);
+    int32_t sec = (time & 0x1F) * 2, min = time >> 5 & 0x3F, hour = time >> 11;
+    int32_t day = date & 0x1F, month = date >> 5 & 0xF, year = date >> 9;
+    int32_t leap = (year + 3) / 4;
+    if (year > 120)
+        leap--;
+    if (year % 4 == 0 && year != 120 && month > 2)
+        leap++;
+    int32_t days = year * 365 + leap + accum[month] + day - 1 + 3652;
+    uint32_t s =
+        (uint32_t)sec + (uint32_t)min * 60 + (uint32_t)hour * 3600 + (uint32_t)days * 86400 + (uint32_t)tz * 60;
+    return (int32_t)s;
 }
 
 struct ExPending {
@@ -525,9 +545,9 @@ struct ExPending {
 
 class ExfatWalker {
 public:
-    ExfatWalker(PassReader& r, const ExfatGeom& g, const std::atomic<bool>* cancel, const FatTreeOpts& o,
-                TreePass& out)
-        : r_(r), g_(g), cancel_(cancel), o_(o), out_(out)
+    ExfatWalker(PassReader& r, const ExfatGeom& g, uint64_t dev, int tz, const std::atomic<bool>* cancel,
+                const FatTreeOpts& o, TreePass& out)
+        : r_(r), g_(g), dev_(dev), tz_(tz), cancel_(cancel), o_(o), out_(out), strict_(!o.subs.empty())
     {
     }
 
@@ -545,30 +565,65 @@ public:
                 return stop("cancelled");
             if (o_.on_dir)
                 o_.on_dir();
-            if (p.depth > kTreeDepth)
+            if (strict_ && p.depth > kTreeDepth)
                 return stop("depth");
             bool way = !p.want.empty();
             TreeDir d;
             d.key = tree_path_key(p.rel);
             if (!way && !keys_.insert(d.key).second)
-                return fail("duplicate");
-            if (!extent(p) || (p.root && !tables()) || !marked())
-                return false;
-            std::vector<ExPending> subs;
+                return strict_ ? fail("duplicate") : bound("key");
             d.parent = p.parent;
             d.name = p.name;
             uint32_t self = (uint32_t)out_.dirs.size();
-            if (!parse(p, self, d, subs))
+            std::vector<ExPending> subs;
+            int x = strict_ ? strict_extent(p) ? 0 : -1 : extent(p);
+            int t = x < 0 || !p.root ? 0 : tables();
+            if (x < 0 || t < 0)
                 return false;
-            if (!way)
+            if (!x && t)
+                x = fault();
+            if (!x && !o_.subs.empty() && !marked())
+                return false;
+            if (!x) {
+                x = parse(p, self, d, subs);
+                if (x < 0)
+                    return false;
+            }
+            if (x) {
+                mark(d, p.rel, way);
+                subs.clear();
+            }
+            if (!way) {
+                run_.resize((size_t)std::min<uint64_t>(run_.size(), ceil_));
+                std::sort(run_.begin(), run_.end());
+                chains_.push_back(run_);
                 out_.dirs.push_back(std::move(d));
+            }
             for (auto it = subs.rbegin(); it != subs.rend(); ++it)
                 stack.push_back(std::move(*it));
+        }
+        for (const ReadOn& r : reads_) {
+            TreeDir& d = out_.dirs[r.dir];
+            for (size_t j = 0; j < chains_.size() && !d.fault; j++)
+                if (j != r.dir && std::binary_search(chains_[j].begin(), chains_[j].end(), r.cluster))
+                    mark(d, r.rel, false);
         }
         return true;
     }
 
 private:
+    void mark(TreeDir& d, const std::string& rel, bool way)
+    {
+        d.fault = EIO;
+        d.digest = hash64("fault");
+        d.names = 0;
+        out_.faults++;
+        if (o_.on_list && !way) {
+            std::vector<TreeEnt> none;
+            o_.on_list(rel, EIO, none);
+        }
+    }
+
     bool stop(const char* why)
     {
         out_.why = why;
@@ -592,14 +647,15 @@ private:
         return false;
     }
 
-    bool cap()
+    bool bound(const char* why)
     {
-        if (r_.bytes > o_.read_cap)
-            return stop("read cap");
-        return true;
+        out_.bound = true;
+        return stop(why);
     }
 
-    bool next(uint32_t c, uint32_t& n)
+    bool cap() { return r_.bytes <= o_.read_cap || bound("read cap"); }
+
+    int next(uint32_t c, uint32_t& n)
     {
         uint64_t off = ((uint64_t)g_.fat_off << 9) + (uint64_t)c * 4;
         uint64_t block = off & ~4095ull;
@@ -607,76 +663,176 @@ private:
             uint64_t end_fat = ((uint64_t)g_.fat_off + g_.fat_len) << 9;
             size_t len = (size_t)std::min<uint64_t>(4096, end_fat - block);
             fat_.resize(len);
-            int e = r_.read(block, fat_.data(), len);
-            if (e)
-                return fail_io(e);
+            fat_at_ = ~0ull;
+            if (int e = r_.read(block, fat_.data(), len))
+                return e;
             fat_at_ = block;
             if (!cap())
-                return false;
+                return -1;
         }
         n = le32(fat_.data() + (off - block));
-        return true;
+        return 0;
     }
 
-    uint32_t cluster(uint64_t i) const { return contig_ ? (uint32_t)(first_ + i) : run_[(size_t)i]; }
+    uint32_t cluster(uint64_t i) const { return run_[(size_t)i]; }
 
-    bool extent(const ExPending& p)
+    int fault() { return 1; }
+
+    bool cycle(const ExPending& p) const
+    {
+        size_t own = (size_t)std::min<uint64_t>(run_.size(), ceil_);
+        for (uint32_t a = p.parent; a < chains_.size(); a = out_.dirs[a].parent)
+            for (size_t i = 0; i < own; i++)
+                if (std::binary_search(chains_[a].begin(), chains_[a].end(), run_[i]))
+                    return true;
+        return false;
+    }
+
+    int extent(const ExPending& p)
     {
         buf_.clear();
         run_.clear();
-        contig_ = false;
-        uint64_t cs = g_.csize();
-        if (p.root) {
+        count_ = 0;
+        ceil_ = ~0ull;
+        tail_bad_ = false;
+        uint64_t cs = g_.csize(), most = kTreeDirBytes / cs + 1;
+        if (!p.root && p.flags == 0x03) {
+            uint64_t floor = p.size / cs, n = floor + (p.size % cs != 0);
+            if (!g_.in_heap(p.cluster) || (floor && !g_.in_heap(p.cluster + floor - 1)))
+                return fault();
+            if (n > most) {
+                bound("dir cap");
+                return -1;
+            }
+            if (floor && n > floor && !g_.in_heap(p.cluster + floor))
+                n = floor;
+            for (uint64_t i = 0; i < n; i++)
+                run_.push_back((uint32_t)(p.cluster + i));
+        } else {
+            if (!p.root)
+                ceil_ = (p.size + cs - 1) / cs;
+            std::unordered_set<uint32_t> seen;
             for (uint32_t c = p.cluster;;) {
                 if (!g_.in_heap(c))
+                    return fault();
+                if (!seen.insert(c).second)
+                    return fault();
+                if (run_.size() >= most) {
+                    bound("dir cap");
+                    return -1;
+                }
+                run_.push_back(c);
+                uint32_t n = 0;
+                int e = next(c, n);
+                if (e)
+                    return e < 0 ? -1 : fault();
+                if (n >= kExfatEnd)
+                    break;
+                if (n == 0xFFFFFFF7u || !g_.in_heap(n)) {
+                    if (run_.size() < ceil_)
+                        return fault();
+                    tail_bad_ = true;
+                    break;
+                }
+                c = n;
+            }
+        }
+        if (cycle(p))
+            return fault();
+        count_ = run_.size();
+        return 0;
+    }
+
+    bool strict_extent(const ExPending& p)
+    {
+        buf_.clear();
+        run_.clear();
+        count_ = 0;
+        uint64_t cs = g_.csize();
+        auto chain = [&](uint32_t c, bool root) {
+            for (;;) {
+                if (root && !g_.in_heap(c))
                     return fail("cluster");
-                if ((uint64_t)run_.size() * cs > kTreeDirBytes)
+                if (root && (uint64_t)run_.size() * cs > kTreeDirBytes)
                     return fail("chain");
                 if (!seen_.insert(c).second)
                     return fail("loop");
                 run_.push_back(c);
                 uint32_t n = 0;
-                if (!next(c, n))
-                    return false;
-                if (n == kExfatEnd)
-                    break;
+                if (int e = next(c, n))
+                    return e < 0 ? false : fail_io(e);
+                if (n == 0xFFFFFFFFu)
+                    return root || run_.size() == count_ || fail("dir size");
+                if (!root && !g_.in_heap(n))
+                    return fail("cluster");
+                if (!root && run_.size() == count_)
+                    return fail("dir size");
                 c = n;
             }
+        };
+        if (p.root) {
+            bool ok = chain(p.cluster, true);
             count_ = run_.size();
-            return true;
+            return ok;
         }
         if ((p.flags != 0x01 && p.flags != 0x03) || p.size != p.alloc || !p.size || p.size % cs)
             return fail("dir size");
-        count_ = p.size / cs;
+        uint64_t n = p.size / cs;
         if (!g_.in_heap(p.cluster))
             return fail("cluster");
-        if ((count_ - 1) * cs > kTreeDirBytes)
+        if ((n - 1) * cs > kTreeDirBytes)
             return fail("chain");
         if (p.flags == 0x03) {
-            if (!g_.in_heap(p.cluster + count_ - 1))
+            if (!g_.in_heap(p.cluster + n - 1))
                 return fail("cluster");
-            contig_ = true;
-            first_ = p.cluster;
-            for (uint64_t i = 0; i < count_; i++)
-                if (!seen_.insert((uint32_t)(first_ + i)).second)
+            for (uint64_t i = 0; i < n; i++) {
+                if (!seen_.insert((uint32_t)(p.cluster + i)).second)
                     return fail("loop");
+                run_.push_back((uint32_t)(p.cluster + i));
+            }
+            count_ = n;
             return true;
         }
-        for (uint32_t c = p.cluster;;) {
-            if (!seen_.insert(c).second)
-                return fail("loop");
-            run_.push_back(c);
-            uint32_t n = 0;
-            if (!next(c, n))
-                return false;
-            if (n == kExfatEnd)
-                return run_.size() == count_ || fail("dir size");
-            if (!g_.in_heap(n))
-                return fail("cluster");
-            if (run_.size() == count_)
-                return fail("dir size");
-            c = n;
+        count_ = n;
+        return chain(p.cluster, false);
+    }
+
+    const char* strict_set(uint64_t at, uint64_t end) const
+    {
+        const uint8_t* e = buf_.data() + at;
+        const uint8_t* s = e + 32;
+        int k = e[1];
+        if (k < 2 || k > 18 || at + 32 * (uint64_t)(k + 1) > end || s[0] != 0xC0)
+            return "entry set";
+        for (int j = 2; j <= k; j++)
+            if (e[32 * j] != 0xC1)
+                return "entry set";
+        int len = s[3];
+        if (!len || (len + 14) / 15 != k - 1)
+            return "entry set";
+        for (int j = 0; j < len; j++) {
+            uint16_t c = le16(e + 64 + 32 * (j / 15) + 2 + 2 * (j % 15));
+            uint16_t n = j + 1 < len ? le16(e + 64 + 32 * ((j + 1) / 15) + 2 + 2 * ((j + 1) % 15)) : 0;
+            uint16_t b = j ? le16(e + 64 + 32 * ((j - 1) / 15) + 2 + 2 * ((j - 1) % 15)) : 0;
+            if (!c || (c >= 0xD800 && c < 0xDC00 && !(n >= 0xDC00 && n < 0xE000)) ||
+                (c >= 0xDC00 && c < 0xE000 && !(b >= 0xD800 && b < 0xDC00)))
+                return "entry set";
         }
+        if (len % 15 && le16(e + 64 + 32 * (len / 15) + 2 + 2 * (len % 15)))
+            return "entry set";
+        uint16_t sc = 0;
+        for (int j = 0; j < 32 * (k + 1); j++)
+            if (j != 2 && j != 3)
+                sc = (uint16_t)((sc & 1 ? 0x8000 : 0) + (sc >> 1) + e[j]);
+        uint16_t attr = le16(e + 4);
+        if (sc != le16(e + 2) || (attr & 0x40))
+            return "entry set";
+        uint64_t valid = le64(s + 8), cs = g_.csize();
+        if (!(attr & 0x10) && valid && !g_.in_heap(le32(s + 20)))
+            return "cluster";
+        if (valid >> 63 || (valid + cs - 1) / cs > used_)
+            return "size";
+        return nullptr;
     }
 
     int have(uint64_t want)
@@ -687,14 +843,15 @@ private:
             if (at >= count_ * cs)
                 return 0;
             if (at + step > kTreeDirBytes) {
-                fail("chain");
+                bound("dir cap");
                 return -1;
             }
             buf_.resize((size_t)(at + step));
-            int e = r_.read(g_.cluster_off(cluster(at / cs)) + at % cs, buf_.data() + at, (size_t)step);
-            if (e) {
-                fail_io(e);
-                return -1;
+            if ((rerr_ = r_.read(g_.cluster_off(cluster(at / cs)) + at % cs, buf_.data() + at, (size_t)step))) {
+                buf_.resize((size_t)at);
+                if (strict_)
+                    fail_io(rerr_);
+                return strict_ ? -1 : -2;
             }
             out_.clusters += at % cs == 0;
             if (!cap())
@@ -705,88 +862,30 @@ private:
 
     bool span(uint32_t c, uint64_t bytes) const { return g_.in_heap(c) && g_.in_heap(c + (bytes - 1) / g_.csize()); }
 
-    bool tables()
-    {
-        uint64_t bmp = ~0ull, up = ~0ull;
-        for (uint64_t at = 0;; at += 32) {
-            int h = have(at + 32);
-            if (h < 0)
-                return false;
-            if (!h || !buf_[(size_t)at])
-                break;
-            uint8_t type = buf_[(size_t)at];
-            if (type == 0x81 && !buf_[(size_t)at + 1] && bmp == ~0ull)
-                bmp = at;
-            if (type == 0x82 && up == ~0ull)
-                up = at;
-        }
-        if (bmp == ~0ull)
-            return fail("bitmap");
-        if (up == ~0ull)
-            return fail("upcase");
-        uint8_t e[32];
-        memcpy(e, buf_.data() + bmp, 32);
-        uint32_t c = le32(e + 20);
-        uint64_t need = ((uint64_t)g_.clusters + 7) / 8;
-        bmp_len_ = (need + 511) / 512 * 512;
-        if (!span(c, bmp_len_) || le64(e + 24) < need)
-            return fail("bitmap");
-        bmp_off_ = g_.cluster_off(c);
-        int64_t t0 = now_ms();
-        used_ = 0;
-        std::vector<uint8_t> b;
-        for (uint64_t o = 0; o < need; o += 4096) {
-            size_t n = (size_t)std::min<uint64_t>(4096, bmp_len_ - o);
-            b.resize(n);
-            int err = r_.read(bmp_off_ + o, b.data(), n);
-            if (err)
-                return fail_io(err);
-            if (!cap())
-                return false;
-            for (size_t i = 0; i < n && o + i < need; i++) {
-                uint32_t v = b[i];
-                if (o + i == need - 1 && g_.clusters % 8)
-                    v &= (1u << (g_.clusters % 8)) - 1;
-                used_ += (uint64_t)__builtin_popcount(v);
-            }
-        }
-        if (o_.on_bitmap)
-            o_.on_bitmap(bmp_len_, now_ms() - t0, used_);
-        memcpy(e, buf_.data() + up, 32);
-        c = le32(e + 20);
-        uint64_t len = le64(e + 24);
-        if (!len || len > 128 * 1024)
-            return fail("upcase");
-        len = ((len - 1) / 512 + 1) * 512;
-        if (!span(c, len))
-            return fail("upcase");
-        std::vector<uint8_t> t((size_t)len);
-        for (uint64_t o = 0; o < len; o += 4096) {
-            int err = r_.read(g_.cluster_off(c) + o, t.data() + o, (size_t)std::min<uint64_t>(4096, len - o));
-            if (err)
-                return fail_io(err);
-            if (!cap())
-                return false;
-        }
-        table_ = "U";
-        table_.append((const char*)e, 32);
-        table_.append((const char*)t.data(), t.size());
-        if (o_.subs.empty())
-            return true;
-        if (!upcase(t, le32(e + 4)))
-            return fail("upcase");
-        char hex[17];
-        snprintf(hex, sizeof hex, "%016llx",
-                 (unsigned long long)hash64(std::string_view((const char*)t.data(), t.size())));
-        out_.env += std::string("\nupcase ") + hex;
-        return true;
-    }
-
-    bool upcase(const std::vector<uint8_t>& t, uint32_t want)
+    void decode(const uint8_t* t, size_t n)
     {
         up_.resize(0x10000);
         for (uint32_t i = 0; i < 0x10000; i++)
             up_[i] = (uint16_t)i;
+        uint32_t index = 0;
+        bool skip = false;
+        for (size_t i = 0; i + 1 < n && index <= 0xFFFF; i += 2) {
+            uint16_t uni = le16(t + i);
+            if (skip) {
+                index += uni;
+                skip = false;
+            } else if (uni == index) {
+                index++;
+            } else if (uni == 0xFFFF) {
+                skip = true;
+            } else {
+                up_[index++] = uni;
+            }
+        }
+    }
+
+    bool card_table(const std::vector<uint8_t>& t, uint32_t want)
+    {
         uint32_t index = 0, sum = 0;
         bool skip = false;
         for (size_t i = 0; i + 1 < t.size() && index <= 0xFFFF; i += 2) {
@@ -801,10 +900,118 @@ private:
             } else if (uni == 0xFFFF) {
                 skip = true;
             } else {
-                up_[index++] = uni;
+                index++;
             }
         }
-        return index >= 0xFFFF && sum == want;
+        if (index < 0xFFFF || sum != want)
+            return false;
+        decode(t.data(), t.size());
+        return true;
+    }
+
+    int tables()
+    {
+        uint64_t cs = g_.csize(), bmp = ~0ull, up = ~0ull;
+        bool ended = false, subs = !o_.subs.empty();
+        for (uint64_t ci = 0; ci < count_ && (up == ~0ull || (subs && bmp == ~0ull && !ended)); ci++) {
+            int h = 1;
+            for (uint64_t at = ci * cs; at < (ci + 1) * cs; at += 32) {
+                h = have(at + 32);
+                if (h == -1)
+                    return -1;
+                if (h == -2)
+                    return 1;
+                if (!h)
+                    break;
+                uint8_t type = buf_[(size_t)at];
+                if (!type) {
+                    ended = true;
+                    break;
+                }
+                if (type == 0x81 && !buf_[(size_t)at + 1] && bmp == ~0ull && !ended)
+                    bmp = at;
+                if (type == 0x82 && up == ~0ull)
+                    up = at;
+            }
+            if (!h)
+                break;
+        }
+        if (!o_.subs.empty() && !bitmap(bmp))
+            return -1;
+        bool card = false;
+        std::vector<uint8_t> t;
+        if (up != ~0ull) {
+            uint8_t e[32];
+            memcpy(e, buf_.data() + up, 32);
+            uint32_t c = le32(e + 20);
+            uint64_t len = le64(e + 24), whole = (len + 511) / 512 * 512;
+            uint64_t off = c >= 2 ? g_.cluster_off(c) : ~0ull;
+            if (!len || off >= dev_ || whole > dev_ - off) {
+                fail("upcase");
+                return -1;
+            }
+            t.resize((size_t)whole);
+            for (uint64_t o = 0; o < whole; o += 4096) {
+                int err = r_.read(off + o, t.data() + o, (size_t)std::min<uint64_t>(4096, whole - o));
+                if (err) {
+                    fail_io(err);
+                    return -1;
+                }
+                if (!cap())
+                    return -1;
+            }
+            table_ = "U";
+            table_.append((const char*)e, 32);
+            table_.append((const char*)t.data(), t.size());
+            card = card_table(t, le32(e + 4));
+        }
+        if (!card) {
+            decode(kExfatUpcase, sizeof kExfatUpcase);
+            t.assign(kExfatUpcase, kExfatUpcase + sizeof kExfatUpcase);
+        }
+        if (o_.subs.empty())
+            return 0;
+        char hex[17];
+        snprintf(hex, sizeof hex, "%016llx",
+                 (unsigned long long)hash64(std::string_view((const char*)t.data(), t.size())));
+        out_.env += std::string("\nupcase ") + hex;
+        return 0;
+    }
+
+    bool bitmap(uint64_t bmp)
+    {
+        if (bmp == ~0ull)
+            return fail("bitmap");
+        uint8_t e[32];
+        memcpy(e, buf_.data() + bmp, 32);
+        uint32_t c = le32(e + 20);
+        uint64_t need = ((uint64_t)g_.clusters + 7) / 8;
+        bmp_len_ = (need + 511) / 512 * 512;
+        if (!span(c, bmp_len_) || le64(e + 24) < need)
+            return fail("bitmap");
+        bmp_off_ = g_.cluster_off(c);
+        int64_t t0 = now_ms();
+        uint64_t used = 0;
+        std::vector<uint8_t> b;
+        for (uint64_t o = 0; o < need; o += 4096) {
+            size_t n = (size_t)std::min<uint64_t>(4096, bmp_len_ - o);
+            b.resize(n);
+            int err = r_.read(bmp_off_ + o, b.data(), n);
+            if (err)
+                return fail_io(err);
+            if (!cap())
+                return false;
+            for (size_t i = 0; i < n && o + i < need; i++) {
+                uint32_t v = b[i];
+                if (o + i == need - 1 && g_.clusters % 8)
+                    v &= (1u << (g_.clusters % 8)) - 1;
+                used += (uint64_t)__builtin_popcount(v);
+            }
+        }
+        if (o_.on_bitmap)
+            o_.on_bitmap(bmp_len_, now_ms() - t0, used);
+        used_ = used;
+        return true;
     }
 
     bool marked()
@@ -873,83 +1080,211 @@ private:
         return true;
     }
 
-    bool parse(const ExPending& p, uint32_t self, TreeDir& d, std::vector<ExPending>& subs)
+    int set_read(uint64_t at, uint64_t end) const
     {
+        int n = (uint8_t)(buf_[(size_t)at + 1] + 1), mode = 0;
+        if (at + 32 * (uint64_t)n > end)
+            return -1;
+        for (int j = 0; j < n; j++) {
+            uint8_t t = buf_[(size_t)(at + 32 * (uint64_t)j)];
+            bool sec = t >= 0xC2 && t <= 0xDF;
+            if (t < 0x80)
+                return -1;
+            if (mode == 0 && t == 0x85)
+                mode = 1;
+            else if (mode == 1 && t == 0xC0)
+                mode = 2;
+            else if ((mode == 2 || mode == 3) && t == 0xC1)
+                mode = 3;
+            else if ((mode == 3 || mode == 4) && sec)
+                mode = 4;
+            else
+                return -1;
+        }
+        return n;
+    }
+
+    bool name_units(uint64_t at, int n, std::vector<uint16_t>& u) const
+    {
+        u.clear();
+        for (int j = 2; j < n && u.size() < kExfatNameMax; j++) {
+            const uint8_t* e = buf_.data() + at + 32 * (uint64_t)j;
+            if (e[0] != 0xC1)
+                break;
+            int k = 0;
+            while (k < 15 && le16(e + 2 + 2 * k))
+                u.push_back(le16(e + 2 + 2 * k++));
+            if (k < 15)
+                break;
+        }
+        if (u.size() > kExfatNameMax)
+            u.resize(kExfatNameMax);
+        return !u.empty();
+    }
+
+    int lookup(uint64_t from, uint64_t end, const std::vector<uint16_t>& want, uint16_t hash, uint64_t& found) const
+    {
+        auto it = want.size() > 0xFF ? sets_.end() : sets_.find((uint32_t)hash << 8 | (uint32_t)want.size());
+        if (it == sets_.end())
+            return 0;
+        const std::vector<uint64_t>& starts = it->second;
+        auto mid = std::lower_bound(starts.begin(), starts.end(), from);
+        for (int pass = 0; pass < 2; pass++) {
+            uint64_t b = pass ? from : end;
+            for (auto c = pass ? starts.begin() : mid; c != (pass ? mid : starts.end()); ++c) {
+                int step = 0, order = 0, ext = 0;
+                size_t len = 0;
+                uint64_t open = 0;
+                for (uint64_t at = *c; at < b; at += 32) {
+                    const uint8_t* e = buf_.data() + at;
+                    uint8_t t = e[0];
+                    if (at > *c && (t == 0x85 || !step))
+                        break;
+                    if (t < 0x80) {
+                        step = 0;
+                    } else if (t == 0x85) {
+                        step = 1;
+                        ext = e[1];
+                        open = at;
+                    } else if (t == 0xC0) {
+                        if (step == 1 && le16(e + 4) == hash && e[3] == want.size()) {
+                            step = 2;
+                            order = 1;
+                            len = 0;
+                        } else {
+                            step = 0;
+                        }
+                    } else if (t == 0xC1) {
+                        if (step != 2) {
+                            step = 0;
+                            continue;
+                        }
+                        size_t base = 15 * (size_t)(++order - 2), k = 0;
+                        while (k < 15 && le16(e + 2 + 2 * k))
+                            k++;
+                        bool same = true;
+                        for (size_t i = 0; same && i < k; i++)
+                            same = base + i < want.size() && up_[want[base + i]] == up_[le16(e + 2 + 2 * i)];
+                        len += k;
+                        if (!same) {
+                            step = 0;
+                        } else if (len == want.size()) {
+                            if (order == ext) {
+                                found = open;
+                                return 1;
+                            }
+                            step = 3;
+                        }
+                    } else if (t >= 0xC0 && step == 3) {
+                        if (++order == ext) {
+                            found = open;
+                            return 1;
+                        }
+                    } else {
+                        step = 0;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+
+    TreeEnt entry_of(const std::string& name, uint64_t at) const
+    {
+        const uint8_t* e = buf_.data() + at;
+        const uint8_t* s = e + 32;
+        uint16_t attr = le16(e + 4);
+        TreeEnt t;
+        t.name = name;
+        t.kind = attr & 0x10 ? kEntDir : attr & 0x40 ? kEntOther : kEntFile;
+        t.size = (int64_t)le64(s + 8);
+        t.mtime = exfat_mtime(le32(e + 12), tz_);
+        if (!le32(s + 20) && (t.kind == kEntDir || le64(s + 8)))
+            t.res = {TreeErr::Fail, EIO};
+        return t;
+    }
+
+    int parse(const ExPending& p, uint32_t self, TreeDir& d, std::vector<ExPending>& subs)
+    {
+        uint64_t end = 0;
+        for (;;) {
+            int h = have(end + 32);
+            if (h == -1)
+                return -1;
+            if (h == -2)
+                return fault();
+            if (!h || !buf_[(size_t)end])
+                break;
+            end += 32;
+        }
+        if (tail_bad_ && end == buf_.size())
+            return fault();
+        uint64_t cs = g_.csize(), size = p.root ? count_ * cs : p.size, own = std::min<uint64_t>(run_.size(), ceil_);
+        uint64_t cur = 0, stop = end;
+        for (uint64_t at = 0; at < end; at += 32) {
+            if (buf_[(size_t)at] != 0x85)
+                continue;
+            if (cur >= size) {
+                stop = at;
+                break;
+            }
+            cur = at + 32;
+        }
+        if (!p.root && p.flags == 0x03 && p.size % cs && cur < size && end >= p.size / cs * cs)
+            return fault();
+        if (tail_bad_ && ((cur + 512) & ~511ull) < size)
+            return fault();
+        for (uint64_t k = own; k < run_.size() && k * cs < cur; k++)
+            reads_.push_back({self, cluster(k), p.rel});
+        sets_.clear();
+        for (uint64_t at = 0; at + 64 <= end; at += 32)
+            if (buf_[(size_t)at] == 0x85 && buf_[(size_t)at + 32] == 0xC0)
+                sets_[(uint32_t)le16(buf_.data() + at + 36) << 8 | buf_[(size_t)at + 35]].push_back(at);
+        if (strict_ && end < buf_.size() && end / g_.csize() + 1 < count_) {
+            fail("zero");
+            return -1;
+        }
         std::string sum, name;
         std::vector<std::string> names;
+        std::unordered_set<std::string> seen;
         std::vector<Cand> cands;
+        std::vector<TreeEnt> ents;
+        std::vector<uint16_t> u, want;
         bool way = !p.want.empty();
-        uint16_t u[255];
-        uint64_t cs = g_.csize();
         if (p.root && !way)
             sum = table_;
-        for (uint64_t at = 0;; at += 32) {
-            int h = have(at + 32);
-            if (h < 0)
-                return false;
-            if (!h)
-                break;
-            uint8_t type = buf_[(size_t)at];
-            if (!type) {
-                if (at / cs + 1 < count_)
-                    return fail("zero");
-                break;
-            }
-            if (type != 0x85)
-                continue;
-            int k = buf_[(size_t)at + 1];
-            if (k < 2 || k > 18)
-                return fail("entry set");
-            h = have(at + 32 * (uint64_t)(k + 1));
-            if (h < 0)
-                return false;
-            if (!h)
-                return fail("entry set");
+        for (uint64_t at = 0; at < stop; at += 32) {
             const uint8_t* e = buf_.data() + at;
-            const uint8_t* s = e + 32;
-            if (s[0] != 0xC0)
-                return fail("entry set");
-            for (int j = 2; j <= k; j++)
-                if (e[32 * j] != 0xC1)
-                    return fail("entry set");
-            int len = s[3];
-            if (!len || (len + 14) / 15 != k - 1)
-                return fail("entry set");
-            for (int j = 0; j < len; j++) {
-                u[j] = le16(e + 64 + 32 * (j / 15) + 2 + 2 * (j % 15));
-                if (!u[j])
-                    return fail("entry set");
+            if (e[0] != 0x85)
+                continue;
+            if (const char* w = strict_ ? strict_set(at, end) : nullptr) {
+                fail(w);
+                return -1;
             }
-            if (len % 15 && le16(e + 64 + 32 * (len / 15) + 2 + 2 * (len % 15)))
-                return fail("entry set");
-            uint16_t sc = 0;
-            for (int j = 0; j < 32 * (k + 1); j++)
-                if (j != 2 && j != 3)
-                    sc = (uint16_t)((sc & 1 ? 0x8000 : 0) + (sc >> 1) + e[j]);
-            uint16_t attr = le16(e + 4);
-            if (sc != le16(e + 2) || (attr & 0x40) || !exfat_name(u, len, o_.utf8, name))
-                return fail("entry set");
-            bool dir = attr & 0x10;
-            uint64_t valid = le64(s + 8);
-            if (!dir && valid && !g_.in_heap(le32(s + 20)))
-                return fail("cluster");
-            if (valid >> 63 || (valid + cs - 1) / cs > used_)
-                return fail("size");
+            int n = set_read(at, end);
+            bool dir = le16(e + 4) & 0x10;
+            bool units = n >= 3 && name_units(at, n, u);
+            bool named = units && exfat_name(u.data(), (int)u.size(), o_.utf8, name);
+            if (units && !named) {
+                fail("entry set");
+                return -1;
+            }
             if (way) {
-                cands.push_back({std::vector<uint16_t>(u, u + len), name, dir, le32(s + 20), s[1], valid, le64(s + 24),
-                                 le16(s + 4)});
+                if (named)
+                    cands.push_back({u, name, dir, le32(e + 52), e[33], le64(e + 40), le64(e + 56), le16(e + 36)});
                 continue;
             }
-            if (name[0] == '.')
+            if (named && name[0] == '.')
                 continue;
-            bool enter = dir, untimed = false;
-            if (o_.rule) {
+            bool enter = true, untimed = false;
+            if (named && o_.rule) {
                 enter = false;
                 if (!o_.rule(name, dir, p.depth, enter, untimed))
                     continue;
                 enter = enter && dir;
             }
-            std::string set((const char*)e, 32 * (size_t)(k + 1));
+            size_t have_n = (size_t)std::min<uint64_t>((uint64_t)e[1] + 1, (end - at) / 32);
+            std::string set((const char*)e, 32 * have_n);
             set[2] = set[3] = set[24] = 0;
             memset(&set[16], 0, 4);
             if (dir) {
@@ -962,35 +1297,96 @@ private:
             }
             sum += dir ? 'D' : 'F';
             sum += set;
+            if (!named) {
+                names.push_back(std::string((const char*)e, 32));
+                out_.dropped[kDropSet]++;
+                continue;
+            }
+            names.push_back(name);
+            if (strict_) {
+                std::string rel = p.rel.empty() ? name : p.rel + "/" + name;
+                out_.entries++;
+                out_.files += !dir;
+                if (o_.on_entry)
+                    o_.on_entry(rel, dir, le64(e + 40), le32(e + 12));
+                if (enter && dir)
+                    subs.push_back({le32(e + 52), self, p.depth + 1, e[33], le64(e + 40), le64(e + 56), rel, name,
+                                    false, {}, p.base});
+                continue;
+            }
+            if (name.find('/') != std::string::npos) {
+                out_.dropped[kDropSlash]++;
+                continue;
+            }
+            if (!seen.insert(name).second) {
+                out_.dropped[kDropTwin]++;
+                continue;
+            }
+            bool sur = false;
+            want.clear();
+            for (uint16_t x : u) {
+                sur = sur || (x >= 0xD800 && x < 0xE000 && !o_.utf8);
+                want.push_back(x >= 0xD800 && x < 0xE000 && !o_.utf8 ? 0x5F : x);
+            }
+            size_t full = want.size();
+            while (!want.empty() && want.back() == 0x2E)
+                want.pop_back();
+            uint16_t hash = 0;
+            for (uint16_t x : want)
+                for (uint8_t b : {(uint8_t)up_[x], (uint8_t)(up_[x] >> 8)})
+                    hash = (uint16_t)((hash & 1 ? 0x8000 : 0) + (hash >> 1) + b);
+            uint64_t hit = 0;
+            if (want.empty() || !lookup(at, end, want, hash, hit)) {
+                out_.dropped[sur                              ? kDropSurrogate
+                             : want.size() != full            ? kDropDots
+                             : le16(e + 36) != hash           ? kDropHash
+                                                              : kDropLength]++;
+                continue;
+            }
+            TreeEnt t = entry_of(name, hit);
             std::string rel = p.rel.empty() ? name : p.rel + "/" + name;
             out_.entries++;
-            out_.files += !dir;
+            out_.files += t.kind != kEntDir;
             if (o_.on_entry)
-                o_.on_entry(rel, dir, valid, le32(e + 12));
-            names.push_back(name);
-            if (enter)
-                subs.push_back(
-                    {le32(s + 20), self, p.depth + 1, s[1], valid, le64(s + 24), rel, name, false, {}, p.base});
+                o_.on_entry(rel, t.kind == kEntDir, (uint64_t)t.size, le32(buf_.data() + hit + 12));
+            const uint8_t* s = buf_.data() + hit + 32;
+            if (enter && t.kind == kEntDir && t.res.cls == TreeErr::Ok && p.depth < kTreeDepth)
+                subs.push_back({le32(s + 20), self, p.depth + 1, s[1], le64(s + 8), le64(s + 24), rel, name, false, {},
+                                p.base});
+            ents.push_back(std::move(t));
         }
         if (way)
-            return find(p, cands, subs);
+            return find(p, cands, subs) ? 0 : -1;
         d.digest = hash64(sum);
         d.names = tree_names_hash(std::move(names));
-        return true;
+        if (o_.on_list) {
+            std::sort(ents.begin(), ents.end(), [](const TreeEnt& a, const TreeEnt& b) { return a.name < b.name; });
+            o_.on_list(p.rel, 0, ents);
+        }
+        return 0;
     }
 
     PassReader& r_;
     const ExfatGeom& g_;
+    uint64_t dev_;
+    int tz_;
     const std::atomic<bool>* cancel_;
     const FatTreeOpts& o_;
     TreePass& out_;
     std::vector<uint8_t> buf_, fat_, bmpb_;
     std::vector<uint32_t> run_;
+    std::vector<std::vector<uint32_t>> chains_;
     std::string table_;
     std::vector<uint16_t> up_;
-    uint64_t fat_at_ = ~0ull, count_ = 0, bmp_off_ = 0, bmp_len_ = 0, bmp_at_ = ~0ull, used_ = 0;
-    uint32_t first_ = 0;
-    bool contig_ = false;
+    std::unordered_map<uint32_t, std::vector<uint64_t>> sets_;
+    struct ReadOn {
+        uint32_t dir, cluster;
+        std::string rel;
+    };
+    std::vector<ReadOn> reads_;
+    uint64_t fat_at_ = ~0ull, count_ = 0, ceil_ = ~0ull, bmp_off_ = 0, bmp_len_ = 0, bmp_at_ = ~0ull, used_ = 0;
+    int rerr_ = 0;
+    bool strict_, tail_bad_ = false;
     std::string at_;
     std::unordered_set<uint32_t> seen_;
     std::unordered_set<uint64_t> keys_;
@@ -1005,19 +1401,12 @@ bool exfat_geom(const uint8_t* s, uint64_t size, ExfatGeom* g, std::string* why)
         *why = w;
         return false;
     };
-    uint16_t flags = le16(s + 106);
     if (s[510] != 0x55 || s[511] != 0xAA)
         return bad("signature");
     if (s[108] != 9)
         return bad("sector");
     if (s[109] > 16)
         return bad("cluster");
-    if (s[110] != 1 || (flags & 1))
-        return bad("fats");
-    if (s[105] != 1)
-        return bad("revision");
-    if (flags & 4)
-        return bad("media");
     g->shift = s[109];
     g->volume = le64(s + 72);
     g->fat_off = le32(s + 80);
@@ -1025,8 +1414,6 @@ bool exfat_geom(const uint8_t* s, uint64_t size, ExfatGeom* g, std::string* why)
     g->heap_off = le32(s + 88);
     g->clusters = le32(s + 92);
     g->root_cluster = le32(s + 96);
-    if (g->clusters > kFatClusterCap)
-        return bad("cap");
     if (!g->in_heap(g->root_cluster))
         return bad("rootcluster");
     if (g->fat_off < 24 || ((uint64_t)g->fat_len << 9) < ((uint64_t)g->clusters + 2) * 4 ||
@@ -1069,7 +1456,10 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     bool ok;
     if (exfat) {
         out.env = "exfat\n" + out.env;
-        ExfatWalker w(r, x, cancel, o, out);
+        struct timeval tv;
+        struct timezone tz {};
+        int west = gettimeofday(&tv, &tz) == 0 ? tz.tz_minuteswest : 0;
+        ExfatWalker w(r, x, size, west, cancel, o, out);
         ok = w.run();
     } else {
         Walker w(r, g, cancel, o, out);

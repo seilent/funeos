@@ -47,7 +47,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
        funeos-cardfw [-c CARD] [-w SECS] flash BOARD PATH [--unsigned] [--nok] | moveupdate BOARD
        funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | dock on NAME | dock off
-       funeos-cardfw usbdebug pin
+       funeos-cardfw usbdebug pin [XBUILD] | undo [settle] | drop
 EOF
     exit 2
 }
@@ -1458,18 +1458,105 @@ vol0() {
     sed 's/"volume" *: *[0-9]*/"volume":0/' "$d/state.json" > "$d/state.json.tmp" && mv -f "$d/state.json.tmp" "$d/state.json"
 }
 
+start_as() {
+    if [ "$1" != run ]; then
+        echo "left stopped, as found"
+    elif "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1; then
+        echo restarted
+    else
+        echo "restart failed, exit $?"
+    fi
+}
+
+pin_read() {
+    pm= ran= pp= px=
+    read -r pm ran pp px x 2> /dev/null < "$d/cardfw.pin"
+    case $ran in run | stop) ;; *) return 1 ;; esac
+    { [ "$pm" = none ] || hex32 "$pm"; } && hex32 "$pp" && { [ "$px" = none ] || hex32 "$px"; }
+}
+
+unpin() {
+    local f=$d/settings.ini b=$d/settings.ini.pin q=$d/cardfw.pin pm ran pp px x now=stop c rs why=
+    [ $# = 0 ] || [ "$1" = settle ] || usage
+    [ -e "$q" ] || { say "no usbDebug pin to undo"; return 0; }
+    pin_read || { say "cardfw.pin reads '$(head -c 200 "$q" | head -n 1)': settings.ini, settings.ini.pin and cardfw.pin kept"; return 1; }
+    if [ "$px" != none ] && [ "$(md5of "$r/usr/bin/funeos")" = "$px" ]; then
+        rm -f "${b:?}" "$d/dev/usbdebug.pin" && rm -f "${q:?}" && sync || { say "unit runs X $px, the usbDebug pin backup not removed"; return 1; }
+        say "unit runs X $px with usbDebug=on kept (pin), settings.ini not restored"
+        return 4
+    fi
+    if [ -d "$t/funeos.launcher.lock" ] || [ -n "$(players)" ]; then
+        now=run
+        "$r/usr/bin/funeos.sh" stop < /dev/null > /dev/null 2>&1
+        [ -z "$(players)" ] || { say "funeos still runs after the stop, settings.ini left as it is"; return 1; }
+    fi
+    rs=$ran
+    if [ "${1:-}" = settle ] && [ $ran = run ]; then
+        why=", it ran before the pin"
+    elif [ "${1:-}" = settle ] && [ $now = run ]; then
+        rs=run why=", it ran before the settle"
+    fi
+    c=$(md5of "$f")
+    if [ "${c:-none}" != "$pp" ]; then
+        vol0
+        sync
+        say "settings.ini md5 ${c:-none} is not the pinned $pp, changed since the pin: settings.ini, settings.ini.pin and cardfw.pin kept, funeos $(start_as $now)"
+        return 1
+    fi
+    if [ "$pm" = none ]; then
+        rm -f "$f"
+    elif ! ( umask 077 && cat "$b" > "$f.tmp" ) 2> /dev/null || ! chmod 600 "$f.tmp" || [ "$(md5of "$f.tmp")" != "$pm" ] ||
+        ! mv -f "$f.tmp" "$f"; then
+        rm -f "$f.tmp" 2> /dev/null
+        vol0
+        sync
+        say "settings.ini.pin does not read back as md5 $pm: settings.ini left with the pin, the backup kept, funeos $(start_as "$rs")$why"
+        return 1
+    fi
+    rm -f "${b:?}" "$d/dev/usbdebug.pin" && rm -f "${q:?}" && sync
+    vol0
+    sync
+    x="settings.ini back as md5 $pm"
+    [ "$pm" != none ] || x="settings.ini removed, none before the pin"
+    say "$x, funeos $(start_as "$rs")$why"
+}
+
 cmd_usbdebug() {
-    local f=$d/settings.ini p=$d/dev/usbdebug.pin b=$d/settings.ini.pin w had=0
-    [ $# = 1 ] && [ "$1" = pin ] || usage
-    rm -f "$p" "$b"
+    local f=$d/settings.ini p=$d/dev/usbdebug.pin b=$d/settings.ini.pin q=$d/cardfw.pin w had=0 m=none ran=stop xb pm pp px x
+    case ${1:-} in
+        pin) [ $# -le 2 ] || usage; xb=${2:-none}; { [ "$xb" = none ] || hex32 "$xb"; } || usage ;;
+        undo) [ $# -le 2 ] || usage; shift; unpin "$@"; return ;;
+        drop)
+            [ $# = 1 ] || usage
+            rm -f "${b:?}" "${p:?}" && rm -f "${q:?}" && sync || { say "usbDebug pin backup not removed"; return 1; }
+            say "usbDebug pin backup removed"
+            return 0
+            ;;
+        *) usage ;;
+    esac
+    rm -f "$p"
+    if [ -e "$q" ]; then
+        if pin_read; then
+            say "an earlier usbDebug pin is on the unit (cardfw.pin $pm $ran $pp $px): flash.sh place-k puts settings.ini back, flash.sh pindrop keeps the current one; not pinned"
+        else
+            say "cardfw.pin reads '$(head -c 200 "$q" | head -n 1)': check settings.ini, then flash.sh pindrop removes it; not pinned"
+        fi
+        return 3
+    fi
+    if [ -e "$b" ] || [ -L "$b" ]; then
+        say "settings.ini.pin is on the unit with no cardfw.pin, the settings before an earlier pin: check it against settings.ini, then flash.sh pindrop removes it; not pinned"
+        return 3
+    fi
+    { [ -d "$t/funeos.launcher.lock" ] || [ -n "$(players)" ]; } && ran=run
     "$r/usr/bin/funeos.sh" stop < /dev/null > /dev/null 2>&1
     [ -z "$(players)" ] || { say "funeos still runs after the stop"; return 1; }
     if [ -f "$f" ]; then
-        if ! (umask 077 && cp -p "$f" "$b"); then
+        if ! m=$(md5of "$f") || ! ( umask 077 && cat "$f" > "$b.tmp" ) 2> /dev/null || ! chmod 600 "$b.tmp" ||
+            [ "$(md5of "$b.tmp")" != "$m" ] || ! mv -f "$b.tmp" "$b"; then
+            rm -f "$b.tmp" 2> /dev/null
             vol0
             sync
-            "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1
-            say "settings.ini not backed up, funeos restarted"
+            say "settings.ini not backed up, funeos $(start_as $ran)"
             return 1
         fi
         had=1
@@ -1485,14 +1572,21 @@ cmd_usbdebug() {
     fi
     w=$(usb_word "$f")
     case $w in on | off) ;; *) w=none ;; esac
-    mkdir -p "$d/dev"
-    echo "$w" > "$p.tmp" && mv -f "$p.tmp" "$p"
     if [ "$w" = on ]; then
-        rm -f "$b"
-        vol0
-        sync
-        say "usbDebug on, funeos stopped"
-        return 0
+        pp=$(md5of "$f")
+        if hex32 "$pp" && ( umask 077 && echo "$m $ran $pp $xb" > "$q.tmp" ) 2> /dev/null && chmod 600 "$q.tmp" && mv -f "$q.tmp" "$q"; then
+            mkdir -p "$d/dev"
+            echo "$w" > "$p.tmp" && mv -f "$p.tmp" "$p"
+            vol0
+            sync
+            say "usbDebug on, funeos stopped"
+            return 0
+        fi
+        rm -f "$q.tmp" 2> /dev/null
+        w="on with no cardfw.pin"
+    else
+        mkdir -p "$d/dev"
+        echo "$w" > "$p.tmp" && mv -f "$p.tmp" "$p"
     fi
     if [ $had = 1 ]; then
         mv -f "$b" "$f"
@@ -1502,8 +1596,7 @@ cmd_usbdebug() {
     sync
     vol0
     sync
-    "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1
-    say "usbDebug $w, settings.ini as it was, funeos restarted"
+    say "usbDebug $w, settings.ini as it was, funeos $(start_as $ran)"
     return 1
 }
 
@@ -1670,6 +1763,16 @@ cmd_unit() {
         [ -e "$c/$x.upt.k" ] && l="$l $x"
     done
     echo "records${l:- none}"
+    x=$(head -c 200 "$d/cardfw.pin" 2> /dev/null | head -n 1 | tr -s ' \t' '  ')
+    if [ -n "${x# }" ]; then
+        echo "pin $x"
+    elif [ -e "$d/cardfw.pin" ] || [ -L "$d/cardfw.pin" ]; then
+        echo "pin empty"
+    elif [ -e "$d/settings.ini.pin" ] || [ -L "$d/settings.ini.pin" ]; then
+        echo "pin lone"
+    else
+        echo "pin none"
+    fi
     x=
     read -r x 2> /dev/null < "$r/sys/class/power_supply/battery/capacity"
     echo "battery ${x:-none}"

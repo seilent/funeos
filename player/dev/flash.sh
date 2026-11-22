@@ -29,7 +29,7 @@ lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
-x_fwsig= xj= judged= held= tlpid= tlw= tlr=
+x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet=
 
 usage() {
     cat >&2 << EOF
@@ -39,6 +39,7 @@ usage: player/dev/flash.sh plan BOARD
        player/dev/flash.sh place-k BOARD
        player/dev/flash.sh first BOARD TWIN IMG DESCRIBE
        player/dev/flash.sh tar BOARD DESCRIBE
+       player/dev/flash.sh pindrop BOARD
 BOARD is a row of player/board/boards.txt with a flash_rest. IMG is a path on the build host, DESCRIBE the version it carries.
 The build host, its tmp dir, the data store, the build host tree this tree is synced to before fw.sh info and the stock
 unpack linked as its work/ come from ~/.config/funeos/flash.conf (flash_cmd, flash_host, flash_tmp, flash_data,
@@ -132,9 +133,24 @@ ident() {
 }
 
 lock_try() {
-    [[ $(D "mkdir $R$lock 2> /dev/null && echo $owner > $R$lock/owner; [ \"\$(cat $R$lock/owner 2> /dev/null)\" = $owner ] && echo ok; true") == ok ]] ||
-        { say "device lock held by '$(D "cat $R$lock/owner 2> /dev/null; true")'" >&2; return 1; }
-    locked=1
+    local w a
+    w=$(D "mkdir $R$lock 2> /dev/null && { echo $owner > $R$lock/owner || rm -rf $R$lock; }; cat $R$lock/owner 2> /dev/null; true") || w=
+    if [[ $w == "$owner" ]]; then
+        locked=1
+        return 0
+    fi
+    a=$(D "[ \"\$(cat $R$lock/owner 2> /dev/null)\" = $owner ] && rm -rf $R$lock && echo removed; true") || a=
+    if [[ $a == removed && -z $w ]]; then
+        say "device lock owner not read back: $owner's own lock removed" >&2
+    elif [[ $a == removed ]]; then
+        say "device lock owner read back as '$w': $owner's own lock removed" >&2
+    elif [[ -n $w ]]; then
+        say "device lock held by '$w'" >&2
+        return 1
+    else
+        say "device lock owner not read back, nothing removed" >&2
+    fi
+    return 2
 }
 
 lock_take() {
@@ -142,9 +158,19 @@ lock_take() {
 }
 
 lock_free() {
+    local a
     ((locked)) || return 0
-    [[ $(D "[ \"\$(cat $R$lock/owner 2> /dev/null)\" = $owner ] && rm -rf $R$lock && echo ok; true") == ok ]] ||
-        say "device lock not released, owner is not $owner" >&2
+    if ! a=$(D "w=\$(cat $R$lock/owner 2> /dev/null); if [ ! -e $R$lock ]; then echo gone; elif [ \"\$w\" = $owner ]; then rm -rf $R$lock; [ -e $R$lock ] && echo kept || echo ok; else echo \"owner \$w\"; fi; true"); then
+        say "device lock not released: no read, adb gone" >&2
+    elif [[ $a == kept ]]; then
+        say "device lock not released: $owner's own lock did not remove" >&2
+    elif [[ $a == gone ]]; then
+        say "device lock already gone, not released by $owner" >&2
+    elif [[ $a == "owner "* ]]; then
+        say "device lock not released, its owner is '${a#owner }', not $owner" >&2
+    elif [[ $a != ok ]]; then
+        say "device lock not released: no read, the answer '$a'" >&2
+    fi
     locked=0
 }
 
@@ -278,8 +304,11 @@ job() {
     local t0 out rc
     D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
     A shell "umask 077; cd / && sh -c 'nohup setsid sh $H $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
-    [[ $(D "[ -e $R/tmp/cardfw-job.log ] && echo started; true") == started ]] ||
-        { say "funeos-cardfw $* did not start" >&2; return 1; }
+    if ! out=$(D "[ -e $R/tmp/cardfw-job.log ] && echo started; true"); then
+        say "funeos-cardfw $*: its start not read, adb gone" >&2
+        return 1
+    fi
+    [[ $out == started ]] || { say "funeos-cardfw $* did not start" >&2; return 1; }
     t0=$SECONDS
     while ((SECONDS - t0 < job_s)); do
         out=$(D "cat $R/tmp/cardfw-job.log 2> /dev/null; true") || out=
@@ -498,6 +527,11 @@ dock_on() {
 dock_off() {
     local t0=$SECONDS
     ((docked)) || return 0
+    if ((!locked)); then
+        docked=0
+        say "the dock flag stays on the unit, written only under the device lock: flash.sh plan $board removes it" >&2
+        return 0
+    fi
     while ((SECONDS - t0 < 60)); do
         if up && [[ $(D "sh $H dock off >/dev/null && echo ok; true") == ok ]]; then
             docked=0
@@ -530,6 +564,8 @@ finish() {
     set +e
     tree_free
     [[ -z $x_left ]] || say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board" >&2
+    [[ -z $pinned ]] || ! pin_kept ||
+        say "the usbDebug pin stays on the unit: settings.ini keeps usbDebug=on, settings.ini.pin and cardfw.pin kept: flash.sh place-k $board settles it" >&2
     sig_back
     dock_off
     judge_drop
@@ -567,6 +603,13 @@ plan_checks() {
     [[ $out != *"  cardfw: $board.upt md5 "* ]] || say "$board.upt is not K: run flash.sh place-k $board"
     [[ -n $k_line ]] && say "record $k_line" || { say "no K record for $board, run flash.sh first"; bad=1; }
     [[ $(fact marker) == none ]] || say "restore marker $(fact marker)"
+    if [[ $(fact pin) == lone ]]; then
+        say "settings.ini.pin is on the unit with no cardfw.pin (pin lone): check it against settings.ini, then flash.sh pindrop $board removes it"
+        bad=1
+    elif [[ $(fact pin) != none ]]; then
+        say "a usbDebug pin from an earlier run is on the unit (pin $(fact pin)): flash.sh place-k $board puts settings.ini back, flash.sh pindrop $board keeps the current one"
+        bad=1
+    fi
     return $bad
 }
 
@@ -574,6 +617,7 @@ cmd_plan() {
     pre
     stale_dock
     D "sh $H unmark stale" | sed 's/^/  /'
+    pin_left || true
     unit
     local rc=0
     plan_checks || rc=1
@@ -590,8 +634,25 @@ boot_mode() {
     grep -qx "cardfw: bootmode.sh $1 rc 0, mtd5 reads $2" <<< "$m"
 }
 
+pin_kept() {
+    local a=
+    [[ -n $quiet ]] || a=$(D "[ -e $R/data/funeos/cardfw.pin ] && echo kept || echo none; true") || a=
+    [[ -n $a ]] || { [[ $pinrc == 0 ]] && a=kept; }
+    [[ $a == kept ]]
+}
+
+pin_left() {
+    local rc=0
+    [[ $(fact pin) != none && $(fact pin) != lone ]] || return 0
+    say "a usbDebug pin from an earlier run is on the unit (pin $(fact pin))"
+    job usbdebug undo settle || rc=$?
+    ((rc != 0 && rc != 4)) || return 0
+    say "the usbDebug pin kept, see above: flash.sh pindrop $board keeps the current settings.ini" >&2
+    return 1
+}
+
 revert() {
-    local why=$1 ok=1
+    local why=$1 ok=1 rc kp=
     say "flash failed: $why, putting K back"
     if ! up; then
         say "unit not on adb, K not put back: run flash.sh place-k $board when it is" >&2
@@ -612,7 +673,21 @@ revert() {
         x_left=
         ok=0
     fi
+    if [[ -n $pinned ]]; then
+        rc=0
+        job usbdebug undo || rc=$?
+        if ((rc == 4)); then
+            kp="unit runs X $x_build with usbDebug=on kept (pin), settings.ini not restored"
+            pinned=
+        elif ((rc == 0)); then
+            pinned=
+        else
+            say "settings.ini not put back from its usbDebug pin backup, see above" >&2
+            ok=0
+        fi
+    fi
     ((ok)) || say "revert incomplete, see above" >&2
+    [[ -z $kp ]] || say "$kp" >&2
     exit 1
 }
 
@@ -713,21 +788,28 @@ map_image() {
 }
 
 usbdebug_pin() {
-    local w t0
+    local w t0 rc
     say "$x_build is not a test image (marker ${x_testkey:-none}): usbDebug=on pinned before the reboot"
-    job usbdebug pin || true
+    pinned=1
+    rc=0
+    job usbdebug pin "$x_build" || rc=$?
+    pinrc=$rc
+    if ((rc == 3)); then
+        pinned=
+        revert "an earlier usbDebug pin is on the unit, not pinned"
+    fi
     t0=$SECONDS
     until up; do
         ((SECONDS - t0 < back_s)) || revert "adb not back $back_s s after the usbDebug pin"
         sleep "$poll"
     done
-    w=$(D "cat $R/data/funeos/dev/usbdebug.pin 2> /dev/null; rm -f $R/data/funeos/dev/usbdebug.pin; true")
+    w=$(D "cat $R/data/funeos/dev/usbdebug.pin 2> /dev/null; rm -f $R/data/funeos/dev/usbdebug.pin; true") || w=
     say "usbDebug pin ${w:-none}"
     [[ $w == on ]] || revert "usbDebug pin ${w:-none}"
 }
 
 cmd_flash() {
-    local img=$1 desc=$2 b0 t0 utk w rb= ok=
+    local img=$1 desc=$2 b0 t0 utk w rb= ok= lr a
     trap judge_drop EXIT
     trap 'exit 1' HUP INT TERM
     xj=$(S "mktemp $stmp/flashjudge.XXXXXX") && [[ -n $xj ]] || die "no tmp file in $stmp on the build host"
@@ -781,17 +863,19 @@ cmd_flash() {
         elif [[ -n $w ]]; then
             rb=
             if ((!locked)); then
-                lock_try || { say "K is not back: run flash.sh place-k $board once the lock is free" >&2; x_left=; exit 75; }
-                helper
+                lr=0
+                lock_try || lr=$?
+                ((lr != 1)) || { say "K is not back: run flash.sh place-k $board once the lock is free" >&2; x_left=; exit 75; }
+                ((lr != 0)) || helper
             fi
-            unit && ok=1 && [[ $(fact version) != none ]] && break
+            ((locked)) && unit && ok=1 && [[ $(fact version) != none ]] && break
         fi
         ((SECONDS - t0 < back_s)) || break
         sleep "$poll"
     done
     if [[ -n $rb ]]; then
         say "still in the recovery boot $back_s s after adb came back: nothing written, $board.upt is X and the restore marker stays: run flash.sh plan $board once funeOS boots" >&2
-        docked=0 x_left=
+        docked=0 x_left= quiet=1
         exit 1
     fi
     [[ -n $ok ]] || { say "no complete unit read from funeOS $back_s s after adb came back: K is not back, run flash.sh place-k $board" >&2; x_left=; exit 1; }
@@ -803,6 +887,17 @@ cmd_flash() {
     say "booted $desc, mtd5 ota:kernel, /usr/bin/funeos $x_build"
     map_image "$x_build"
     D "sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'
+    if [[ -n $pinned ]]; then
+        a=$(D "sh $H usbdebug drop") || a=
+        [[ -z $a ]] || sed 's/^/  /' <<< "$a"
+        if [[ $a == *"cardfw: end usbdebug rc 0"* ]]; then
+            pinned=
+        elif [[ -n $a ]]; then
+            say "the usbDebug pin backup not dropped, see above: X keeps usbDebug=on" >&2
+        else
+            say "the usbDebug pin backup not dropped, no read: X keeps usbDebug=on" >&2
+        fi
+    fi
     restore_wait
     x_left=
     after
@@ -854,6 +949,7 @@ cmd_place_k() {
         blocked "card $(fact card) with funeOS running"
     fi
     say "$board.upt is K"
+    pin_left
 }
 
 cmd_first() {
@@ -874,6 +970,15 @@ cmd_first() {
     push_twin "$img" "$twin" "$x_md5"
     job place "$board" K --first "$twin" "$x_md5" "$x_build" || die "first record not written"
     say "first record $(D "cat $R$card/$board.upt.k")"
+}
+
+cmd_pindrop() {
+    local a
+    pre
+    a=$(D "sh $H usbdebug drop") || a=
+    [[ -z $a ]] || sed 's/^/  /' <<< "$a"
+    [[ $a == *"cardfw: end usbdebug rc 0"* ]] || die "the usbDebug pin backup not dropped${a:+, see above}"
+    say "settings.ini kept as it is, its usbDebug pin backup and record removed"
 }
 
 cmd_tar() {
@@ -898,5 +1003,6 @@ case $v in
     place-k) (($# == 2)) || usage; cmd_place_k ;;
     first) (($# == 5)) || usage; need host tmp tree; cmd_first "$3" "$4" "$5" ;;
     tar) (($# == 3)) || usage; need host data; cmd_tar "$3" ;;
+    pindrop) (($# == 2)) || usage; cmd_pindrop ;;
     *) usage ;;
 esac

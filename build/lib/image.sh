@@ -270,7 +270,8 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
-    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id web mtd bb ver fl face lic p rows k
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
+    local id web mtd bb ver fl face lic p rows k
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
         "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
@@ -358,6 +359,8 @@ player_files() {
         install -D -m 664 "$o/web/$f" "$g/usr/share/funeos/web/$f"
     done
     install -D -m 775 -t "$g/usr/bin" "$mtp/$arch/umtprd"
+    "$repo/build/pkg/adbd/build.sh" "$arch" || die "build/pkg/adbd/build.sh $arch failed"
+    install -D -m 775 "$adbd/$arch/adbd" "$g/usr/bin/adbd"
     mtd=$("$repo/build/pkg/mtd-utils.sh" | tail -n 1) || die "build/pkg/mtd-utils.sh failed"
     for f in "${mtdtools[@]}"; do
         [[ -f $u/rootfs/usr/sbin/$f ]] || die "no stock usr/sbin/$f"
@@ -373,7 +376,7 @@ player_files() {
     chmod 664 "$g/etc/passwd" "$g/etc/group"
     sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
     chmod 600 "$g/etc/shadow"
-    for d in "$o/licenses" "$o/audio/$b/licenses" "$bt/licenses" "$mtp/licenses" "$mtd/licenses"; do
+    for d in "$o/licenses" "$o/audio/$b/licenses" "$bt/licenses" "$mtp/licenses" "$adbd/licenses" "$mtd/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
@@ -569,7 +572,7 @@ strict_check() {
 }
 
 cmd_verify() {
-    local bad s92 as p type mode from base want have got id web faces f mo inits bs reports
+    local bad s92 p type mode from base want have got id web faces f mo inits bs reports
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -699,8 +702,7 @@ EOF
     for p in "${execs[@]}"; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
-    as=$(sudo -n strings -n 5 "$t/rn/usr/bin/adbd") || die "strings of usr/bin/adbd failed"
-    grep -qxF /sbin/usb_adb_enable.sh <<< "$as" || die "usr/bin/adbd does not run /sbin/usb_adb_enable.sh"
+    "$repo/build/lib/adbdcheck.sh" "$t/rn/usr/bin/adbd" "$arch" || die "usr/bin/adbd fails adbdcheck"
     id=$(mtp_id)
     sudo -n grep -qx "mtp:x:$id:$id:mtp:/:/bin/false" "$t/rn/etc/passwd" && sudo -n grep -qx "mtp:x:$id:" "$t/rn/etc/group" ||
         die "no mtp user and group $id in the image"

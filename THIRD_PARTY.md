@@ -148,7 +148,7 @@ Each script builds one static MIPS binary set with the player toolchain from sou
 |---|---|---|---|---|---|
 | `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` (built by `build/pkg/mtd-utils.sh` with `build/pkg/pkg.sh` and `player/objects.sh`) |
 | `busybox` | BusyBox, config `build/pkg/busybox-x1600.config`, `stime` calls replaced by `build/pkg/busybox.sh` | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh` with `build/pkg/busybox-x1600.config` and `build/pkg/pkg.sh`) |
-| `adbd` (in no image: the V1 and R1 images ship the stock adbd; the aarch64 build is under Sony NW-A105 Tools) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0 | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz`, the patches, `build/pkg/adbd/build.sh` |
+| `adbd` (the aarch64 build is under Sony NW-A105 Tools) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0 | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz`, the patches, `build/pkg/adbd/build.sh` |
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
@@ -346,7 +346,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `mbedtls.txt` | Mbed TLS `LICENSE` (Apache-2.0) |
 | `mtd-utils.txt` | mtd-utils `COPYING` (GPL-2.0) |
 | `busybox.txt` | BusyBox `LICENSE` (GPL-2.0) |
-| `android-tools.txt`, `mincrypt.txt` | android-tools `debian/copyright` (Apache-2.0), libmincrypt `NOTICE` (NW-A105) |
+| `android-tools.txt`, `mincrypt.txt` | android-tools `debian/copyright` (Apache-2.0), libmincrypt `NOTICE` (V1, R1 and NW-A105) |
 | `e2fsprogs.txt` | e2fsprogs `NOTICE` (GPL-2.0, NW-A105) |
 | `wpa_supplicant.txt`, `libnl.txt` | the license section of wpa_supplicant `README`, libnl `COPYING` (LGPL-2.1, NW-A105) |
 | `expat.txt`, `readline.txt`, `ncurses.txt` | Expat `COPYING`, Readline `COPYING` (GPL-3.0), ncurses `COPYING` (NW-A105) |

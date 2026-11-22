@@ -296,7 +296,7 @@ static void hbc3000_page_end(struct hbc3000 *h, bool rt, ktime_t *burst, ktime_t
 	if (!rt || ktime_to_ns(ktime_sub(now, *burst)) + last <= HBC3000_BURST_NS)
 		return;
 	hbc3000_edge(h, h->tck_bit, 0);
-	usleep_range(8000, 8500);
+	usleep_range(5000, 5500);
 	*burst = *page = ktime_get();
 }
 
@@ -767,7 +767,7 @@ int hbc3000_enable(void)
 	} else {
 		hbc3000_wait_off(h);
 		hbc3000_power_enable(h, true);
-		msleep(50);
+		usleep_range(50000, 50500);
 
 		mutex_lock(&h->spi_mutex);
 		for (i = 0; i < PROGRAM_TRIES; i++) {

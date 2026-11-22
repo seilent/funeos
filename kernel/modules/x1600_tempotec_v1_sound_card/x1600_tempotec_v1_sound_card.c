@@ -83,7 +83,7 @@ static void dac_on(void)
 {
 	usleep_range(2000, 2500);
 	gpio_set_value(GPIO_DAC_PWR_EN, 1);
-	msleep(10);
+	usleep_range(10000, 10500);
 	out_set(1);
 	cs43198_rail_on();
 }

@@ -537,7 +537,7 @@ static void usleep_range(unsigned long min, unsigned long max)
 		return;
 	}
 	sleeps++;
-	if (min != 8000 || max != 8500)
+	if (min != 5000 || max != 5500)
 		sleep_range_bad++;
 	if (level[P_TCK])
 		sleep_tck_high++;
@@ -635,7 +635,8 @@ static void init_and_exit(void)
 	CHECK(bits_match(), "the bitstream on TDI is the file, MSB first, %zu bits", nbits);
 	CHECK(lines("hbc3000: load try 0, cpu0 1104000 kHz\n") == 1 && lines("hbc3000: load try 1, ") == 0,
 	      "one try, the clock in the load line: %s", kmsg);
-	CHECK(strstr(events, "power 1\nmsleep 50\n") != NULL, "the power on settles in msleep(50): %s", events);
+	CHECK(strstr(events, "power 1\nusleep 50000 50500\n") != NULL,
+	      "the power on settles in usleep_range(50000, 50500): %s", events);
 	CHECK(strstr(events, "usleep 1000 1200\n") != NULL, "the start pulse is usleep_range(1000, 1200): %s", events);
 	CHECK(lines("waiting") == 0, "no off wait at the first probe");
 	CHECK(!level[P_POWER] && !hbc3000_enabled, "the probe leaves the FPGA off");
@@ -689,8 +690,8 @@ static void off_wait(void)
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
 	advance(300000000);
 	CHECK(hbc3000_enable() >= 0, "enable 300 ms after the probe's power off");
-	CHECK(strstr(events, "msleep 700\npower 1\nmsleep 50\n") != NULL, "waits the 700 ms left of 1000, then powers on: %s",
-	      events);
+	CHECK(strstr(events, "msleep 700\npower 1\nusleep 50000 50500\n") != NULL,
+	      "waits the 700 ms left of 1000, then powers on: %s", events);
 	CHECK(lines("hbc3000: off 300 ms, waiting 700 ms\n") == 1, "the wait line: %s", kmsg);
 	CHECK(sessions == 2 && lines("hbc3000: load try 1, ") == 0, "loads on try 0");
 	hbc3000_suspend(&sa_sound_hbc3000_dev.dev);
@@ -731,7 +732,7 @@ static void bursts(void)
 	CHECK(sleeps > 0, "sleeps between bursts: %d", sleeps);
 	CHECK(burst_bad == 0, "bursts of two or more regular pages stay within 8 ms");
 	CHECK(sleep_tck_high == 0, "TCK parked low at every sleep");
-	CHECK(sleep_range_bad == 0, "usleep_range(8000, 8500)");
+	CHECK(sleep_range_bad == 0, "usleep_range(5000, 5500)");
 	CHECK(sleep_after_slow == 1, "the page over 8 ms ends its burst");
 	CHECK(order_bad == 0 && mask_bad == 0, "edges ordered");
 	hbc3000_remove(&sa_sound_hbc3000_dev);

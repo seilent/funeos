@@ -825,6 +825,10 @@ static void frame_case(void)
 	      "two contacts: %s", events);
 	put(1, 1, 30, 40, 1, 0, 0);
 	CHECK(!strcmp(irq_frame(1), "K14a=1 S\n"), "the second lifts, the first held: %s", events);
+	put(0, 0, 15, 25, 0, 0, 0);
+	put(1, 0, 35, 45, 1, 0, 0);
+	CHECK(!strcmp(irq_frame(1), "A39=0 A3a=63 A30=9 A35=15 A36=25 M K14a=1 S\n"),
+	      "two slots down, a frame that counts one: only slot 0 goes out: %s", events);
 	hyn_exit();
 	released("two contacts");
 }
@@ -936,11 +940,18 @@ static void hold_blank_case(void)
 	put(0, 1, x, y, 0, 0, 0);
 	irq_frame(0);
 	put(0, 0, 50, 60, 0, 0, 0);
-	CHECK(!strcmp(irq_frame(0), "A39=0 A3a=63 A30=9 A35=50 A36=60 M K14a=0 M S\n"),
-	      "a frame that counts no contact: %s", events);
+	CHECK(!strcmp(irq_frame(0), "K14a=0 M S\n"), "a frame that counts no contact reports no slot: %s", events);
 	put(0, 0, 70, 80, 0, 0, 0);
 	CHECK(!strcmp(irq_frame(1), "A39=0 A3a=63 A30=9 A35=70 A36=80 M K14a=1 S\n"),
 	      "after BTN_TOUCH 0 the next touch reports at once: %s", events);
+
+	blank(FB_BLANK_POWERDOWN);
+	blank(FB_BLANK_UNBLANK);
+	run_resume();
+	memset(frame, 0, sizeof(frame));
+	CHECK(!strcmp(irq_frame(0), "K14a=0 M S\n"), "the first frame after an unblank, all zero: no contact: %s", events);
+	put(0, 0, x, y, 0, 0, 0);
+	CHECK(!strcmp(irq_frame(1), want), "then a touch reports at its position: %s", events);
 	hyn_exit();
 	released("hold blank");
 }

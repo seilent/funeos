@@ -205,7 +205,7 @@ static irqreturn_t hyn_irq(int irq, void *data)
 	}
 	for (i = 0; i < n; i++) {
 		c = &ts->contacts[i];
-		if (c->flag & ~2) {
+		if (i >= points || (c->flag & ~2)) {
 			c->down = 0;
 			continue;
 		}

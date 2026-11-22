@@ -268,6 +268,8 @@ helper_drop() {
 unit() {
     local f
     f=$(D "sh $H unit ${1:-}") && [[ -n $f ]] || return 1
+    [[ ${f##*$'\n'} == "cardlock "* ]] ||
+        { say "a unit read of $(printf %s "$f" | wc -c) bytes ends at '${f##*$'\n'}', not its cardlock line: not taken"; return 1; }
     facts=$f
 }
 fact() { awk -v k="$1" '$1 == k {sub(/^[^ ]+ ?/, ""); print; exit}' <<< "$facts"; }
@@ -546,7 +548,7 @@ pre() {
     trap finish EXIT
     trap 'exit 1' HUP INT TERM
     helper
-    unit
+    unit || die "no complete unit read, stopped"
     k_line=$(D "cat $R$card/$board.upt.k 2> /dev/null; true")
 }
 
@@ -671,7 +673,7 @@ stopped_place() {
 
 after() {
     local m
-    unit
+    unit || die "no complete unit read after the flash: not checked, no tar taken"
     if [[ -n $parked && $(fact card) == none ]]; then
         say "card not mounted with funeOS stopped: checked on the private mount of the stopped place K"
     else
@@ -725,7 +727,7 @@ usbdebug_pin() {
 }
 
 cmd_flash() {
-    local img=$1 desc=$2 b0 t0 utk
+    local img=$1 desc=$2 b0 t0 utk w rb= ok=
     trap judge_drop EXIT
     trap 'exit 1' HUP INT TERM
     xj=$(S "mktemp $stmp/flashjudge.XXXXXX") && [[ -n $xj ]] || die "no tmp file in $stmp on the build host"
@@ -733,7 +735,7 @@ cmd_flash() {
     pre copy
     stale_dock
     D "sh $H unmark stale" | sed 's/^/  /'
-    unit
+    unit || die "no complete unit read, not flashed"
     plan_checks || die "plan checks failed, not flashed"
     distance "$(awk '{print $3}' <<< "$k_line")" "$desc"
     promo || true
@@ -750,9 +752,9 @@ cmd_flash() {
     say "do not pull the card until this run ends"
     x_left=1
     job place "$board" X "$x_twin" "$x_md5" || revert "place X failed"
-    [[ $x_testkey == 1 ]] || usbdebug_pin
-    unit
+    unit || revert "no complete unit read before the reboot"
     b0=$(fact bootid)
+    [[ $x_testkey == 1 ]] || usbdebug_pin
     boot_mode Recovery ota:kernel2 || revert "mtd5 not set to ota:kernel2"
     helper_drop
     say "sync; reboot"
@@ -770,15 +772,29 @@ cmd_flash() {
     done
     say "adb back after $((SECONDS - t0)) s"
     locked=0
-    lock_try || { say "K is not back: run flash.sh place-k $board once the lock is free" >&2; x_left=; exit 75; }
-    helper
     t0=$SECONDS
     while :; do
-        unit && [[ $(fact version) != none ]] && break
+        w=$(D "cat $R/etc/funeos/board 2> /dev/null || echo none" | head -n 1) || w=
+        if [[ -n $w && $w != "$board" ]]; then
+            [[ -n $rb ]] || say "adb answers in a boot whose /etc/funeos/board reads $w, the recovery boot: nothing written until funeOS boots"
+            rb=1
+        elif [[ -n $w ]]; then
+            rb=
+            if ((!locked)); then
+                lock_try || { say "K is not back: run flash.sh place-k $board once the lock is free" >&2; x_left=; exit 75; }
+                helper
+            fi
+            unit && ok=1 && [[ $(fact version) != none ]] && break
+        fi
         ((SECONDS - t0 < back_s)) || break
         sleep "$poll"
     done
-    unit
+    if [[ -n $rb ]]; then
+        say "still in the recovery boot $back_s s after adb came back: nothing written, $board.upt is X and the restore marker stays: run flash.sh plan $board once funeOS boots" >&2
+        docked=0 x_left=
+        exit 1
+    fi
+    [[ -n $ok ]] || { say "no complete unit read from funeOS $back_s s after adb came back: K is not back, run flash.sh place-k $board" >&2; x_left=; exit 1; }
     [[ $(fact bootid) != "$b0" && $(fact bootid) != none ]] || revert "boot_id unchanged, no reboot"
     [[ $(fact mtd5) == ota:kernel ]] || revert "mtd5 reads $(fact mtd5) after the boot"
     [[ $(fact bin) == "$x_build" ]] || revert "/usr/bin/funeos $(fact bin) is not X's build $x_build"

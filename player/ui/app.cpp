@@ -36963,7 +36963,13 @@ void App::overlay_layer(int64_t now)
             lc.set_clip(band);
             menu_.render(lc, fonts_, now, false);
             over_log_.add(over_ver_, over_ver_ + 1, band);
+            uint32_t was = over_ver_;
             over_ver_++;
+            LayerRef g;
+            g.s = layer_[1].surface();
+            g.mask = mask_of(layer_[1]);
+            g.gen = over_ver_;
+            groups_land(backend_.scratch(), g, was, band.y0, band.y1);
             over_press_drawn_ = menu_.pressed();
             over_band_ = band;
             over_banded_ = true;
@@ -37067,6 +37073,7 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
     r.mask = mask_of(b);
     r.key = tok::key_layer;
     r.fmt = id == kOvCover ? LayerFmt::Cover : r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+    r.gen = !panel && app->layer1_gen_ == app->over_gen_ ? app->over_ver_ : 0;
     return true;
 }
 

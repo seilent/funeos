@@ -706,7 +706,7 @@ tok_kept() {
 
 bt_left() {
     btl=""
-    for btn in bluetoothd bluealsad dbus-daemon; do
+    for btn in bluetoothd bluealsad dbus-daemon btattach; do
         pidof "$btn" > /dev/null && btl="$btl $btn"
     done
     [ -z "$btl" ]

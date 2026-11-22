@@ -157,6 +157,8 @@ struct hbc3000 {
 	u32 tck_bit, tdi_bit;
 	ktime_t off_at;
 	bool off_known;
+	s64 page_ns;
+	unsigned int page_khz;
 
 	const u8 *fw;			// the configuration, a multiple of 256 bytes
 	size_t fw_size;
@@ -292,30 +294,38 @@ static inline void hbc3000_edge(struct hbc3000 *h, u32 bit, int on)
 	readl(h->port + PXPIN);
 }
 
-static void hbc3000_page_end(struct hbc3000 *h, bool rt, ktime_t *burst, ktime_t *page)
+static s64 hbc3000_page_end(struct hbc3000 *h, bool rt, ktime_t *burst, ktime_t *page, s64 next)
 {
 	ktime_t now = ktime_get();
 	s64 last = ktime_to_ns(ktime_sub(now, *page));
 
 	*page = now;
-	if (!rt || ktime_to_ns(ktime_sub(now, *burst)) + last <= HBC3000_BURST_NS)
-		return;
+	if (!rt || ktime_to_ns(ktime_sub(now, *burst)) + (next > last ? next : last) <= HBC3000_BURST_NS)
+		return last;
 	hbc3000_edge(h, h->tck_bit, 0);
 	usleep_range(5000, 5500);
 	*burst = *page = ktime_get();
+	return last;
 }
 
 // Loads the configuration into the FPGA's SRAM, unless its user code shows it
 // is there already. 0 when the FPGA is configured.
 static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 {
+	static const u8 prologue[] = {
+		JTAG_REPROGRAM, JTAG_REPROGRAM, JTAG_CONFIG_ENABLE, JTAG_ERASE_SRAM,
+		JTAG_ERASE_SRAM, JTAG_CONFIG_DISABLE, JTAG_CONFIG_ENABLE, JTAG_WRITE_SRAM,
+	};
+	bool rt = rt_task(current);
 	ktime_t burst, page;
+	unsigned int khz;
 	u32 id, code;
 	int last, bit;
+	s64 inst, next;
 	size_t i;
-	bool rt;
 	u8 b;
 
+	burst = page = ktime_get();
 	jtag_reset();
 	id = jtag_read_code(JTAG_IDCODE);
 	printk("hbc3000: idcode %#x\n", id);
@@ -324,6 +334,7 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 		return -1;
 	}
 	hbc3000_set_id_code(id);
+	hbc3000_page_end(h, rt, &burst, &page, 0);
 
 	code = jtag_read_code(JTAG_USERCODE);
 	if (h->usercode && code == h->usercode) {
@@ -331,29 +342,28 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 		return 0;
 	}
 	printk("hbc3000: user code %x before the load\n", code);
+	hbc3000_page_end(h, rt, &burst, &page, 0);
 
 	jtag_reset();
-	jtag_write_inst(JTAG_REPROGRAM);
-	jtag_write_inst(JTAG_REPROGRAM);
-	jtag_write_inst(JTAG_CONFIG_ENABLE);
-	jtag_write_inst(JTAG_ERASE_SRAM);
-	jtag_write_inst(JTAG_ERASE_SRAM);
-	jtag_write_inst(JTAG_CONFIG_DISABLE);
-	jtag_write_inst(JTAG_CONFIG_ENABLE);
-	jtag_write_inst(JTAG_WRITE_SRAM);
+	for (i = 0; i < ARRAY_SIZE(prologue); i++) {
+		jtag_write_inst(prologue[i]);
+		inst = hbc3000_page_end(h, rt, &burst, &page, 0);
+	}
 	idle_to_shift_dr();
 	udelay(500);
+	khz = cpufreq_quick_get(0);
+	next = khz && h->page_khz > khz ? div_s64(h->page_ns * h->page_khz, khz) : h->page_ns;
+	hbc3000_page_end(h, rt, &burst, &page, next);
 
-	// MSB first; TDI is only written when the bit changes, and once at the
-	// start of every 256-byte page.
 	gpio_set_value(TMS, 0);
-	rt = rt_task(current);
-	burst = page = ktime_get();
 	last = -1;
 	for (i = 0; i < h->fw_size; i++) {
 		if (!(i % 256)) {
-			if (i)
-				hbc3000_page_end(h, rt, &burst, &page);
+			if (i) {
+				khz = cpufreq_quick_get(0);
+				h->page_ns = hbc3000_page_end(h, rt, &burst, &page, 0);
+				h->page_khz = khz;
+			}
 			last = -1;
 		}
 		b = h->fw[i];
@@ -367,29 +377,36 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 			b <<= 1;
 		}
 	}
+	hbc3000_page_end(h, rt, &burst, &page, inst);
 	udelay(500);
 	jtag_tms(1);
 	jtag_tms(1);
 	jtag_tms(0);
+	hbc3000_page_end(h, rt, &burst, &page, inst);
 	if (id == IDCODE_GW1N_1) {
 		code = jtag_read_code(JTAG_STATUS);
 		if ((code & STATUS_CRC_ERROR) || !(code & STATUS_DONE_FINAL) || !(code & STATUS_READY)) {
 			printk(KERN_ERR "hbc3000: load try %d: status %x\n", hbc3000_load_try, code);
 			return -1;
 		}
+		hbc3000_page_end(h, rt, &burst, &page, inst);
 	}
 	jtag_write_inst(JTAG_CONFIG_DISABLE);
+	hbc3000_page_end(h, rt, &burst, &page, inst);
 	jtag_write_inst(JTAG_NOOP);
+	hbc3000_page_end(h, rt, &burst, &page, inst);
 	jtag_reset();
 
 	if (id == IDCODE_GW1N_1) {
 		code = jtag_read_code(JTAG_IDCODE);
+		hbc3000_page_end(h, rt, &burst, &page, inst);
 		if (code != IDCODE_GW1N_1)
 			return 0;
 		printk(KERN_ERR "hbc3000: load try %d: idcode %#x after the load\n", hbc3000_load_try, code);
 		return -1;
 	}
 	code = jtag_read_code(JTAG_USERCODE);
+	hbc3000_page_end(h, rt, &burst, &page, inst);
 	if (!h->usercode || code == h->usercode) {
 		printk("hbc3000: user code %x after the load\n", code);
 		return 0;
@@ -799,7 +816,7 @@ int hbc3000_enable(void)
 			hbc3000_power_enable(h, false);
 			msleep(1000);
 			hbc3000_power_enable(h, true);
-			mdelay(50);
+			usleep_range(50000, 50500);
 		}
 		mutex_unlock(&h->spi_mutex);
 
@@ -872,6 +889,7 @@ static int hbc3000_load_firmware(struct device *dev, struct hbc3000 *h)
 	if (!h->fw)
 		return -ENOMEM;
 	h->usercode = hbc3000_fw_usercode(h->fw, h->fw_size);
+	h->page_ns = HBC3000_BURST_NS;
 	if (!h->usercode)
 		dev_warn(dev, "%s has no user code: loaded at every enable\n", HBC3000_FIRMWARE);
 	return 0;

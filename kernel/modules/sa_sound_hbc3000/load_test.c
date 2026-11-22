@@ -156,14 +156,14 @@ static s64 ktime_ms_delta(ktime_t later, ktime_t earlier)
 	return (later - earlier) / 1000000;
 }
 
+static s64 div_s64(s64 dividend, int divisor)
+{
+	return dividend / divisor;
+}
+
 static void udelay(unsigned long us)
 {
 	advance((s64)us * 1000);
-}
-
-static void mdelay(unsigned long ms)
-{
-	advance((s64)ms * 1000000);
 }
 
 static int msleeps;

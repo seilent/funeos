@@ -38489,7 +38489,7 @@ LinkResult App::link_book(const LinkCommand& c, int64_t now)
         return LinkResult(proto::err::refused, kLinkUsbDac);
     if (player_->empty() || phone_track() || !player_->book() || (!skip && !player_->stretches()))
         return LinkResult(proto::err::refused);
-    if (link_card_busy() || !card_queue_ok())
+    if (link_play_busy())
         return LinkResult(proto::err::busy, kCardUnavailable);
     if (skip ? !player_->skip_ms(ms) : !player_->set_book_speed((uint32_t)pct))
         return LinkResult(proto::err::refused);

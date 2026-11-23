@@ -72,6 +72,8 @@ struct WebCardJob;
 enum class DelWhy : uint8_t;
 struct WebChange;
 struct WebTrashSum;
+struct WebPart;
+struct WebPutReq;
 
 struct LinkTime {
     int64_t mono = 0, boot = 0;
@@ -413,7 +415,20 @@ private:
     std::shared_ptr<WebCardJob> restore_step();
     std::shared_ptr<WebCardJob> empty_step();
     std::string web_label(const Peer& p) const;
-    void web_closed(const Peer& p);
+    void web_closed(const Peer& p, int64_t now);
+    bool upload_command(Peer& p, LinkCommand& c, int64_t now);
+    void put_cmd(Peer& p, LinkCommand& c, int64_t now);
+    void data_cmd(Peer& p, const LinkCommand& c, int64_t now);
+    void mark_cmd(Peer& p, LinkCommand& c, int64_t now);
+    void end_cmd(Peer& p, LinkCommand& c, const std::string& sha);
+    void up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now);
+    void up_data(uint64_t offset, std::string data);
+    void up_poll(int64_t now);
+    void up_watch(int64_t now);
+    void up_end(uint8_t code, const char* text, const char* why, int64_t now);
+    void up_free(const char* why, int64_t now);
+    void up_keep(uint32_t gen, uint32_t id, const std::string& name, uint64_t key);
+    bool up_held(const Peer& p) const;
     void phone_list(Peer& p, LinkCommand& c, int64_t now);
     void pull_poll(int64_t now);
     void pull_check(int64_t now);
@@ -803,13 +818,42 @@ private:
         uint8_t op = 0;
         LinkCommand c;
         std::shared_ptr<WebCardJob> job;
-        std::string source;
+        std::string source, made;
     };
     void card_done(CardWait& w, int64_t now);
     struct RunSess {
         uint32_t gen = 0;
-        std::string label, ip;
-        uint32_t moved = 0, made = 0, trashed = 0;
+        std::string label, ip, uploading;
+        uint32_t moved = 0, made = 0, trashed = 0, uploaded = 0;
+        std::vector<std::string> dirs;
+    };
+    struct Upload {
+        uint32_t id = 0, gen = 0, appends = 0;
+        std::string path, name, ended, sha;
+        uint64_t size = 0, next = 0, due = 0, key = 0, wrote = 0;
+        int64_t last = 0;
+        int usb = -1;
+        bool open = false, sealing = false;
+        std::shared_ptr<WebPart> part;
+        std::optional<LinkCommand> end;
+    };
+    enum class UpStep : uint8_t { Check, Open, Data, Mark, End, Close, Cancel, Release };
+    struct UpJob {
+        UpStep step = UpStep::Check;
+        uint32_t gen = 0, id = 0;
+        LinkCommand c;
+        std::shared_ptr<WebCardJob> job;
+        std::shared_ptr<WebPart> part;
+        std::shared_ptr<WebPutReq> q;
+        std::vector<std::string> paths;
+        std::vector<uint8_t> whys;
+        uint8_t code = 0;
+        std::string text, ended;
+    };
+    struct UpGone {
+        uint32_t id = 0;
+        std::string name;
+        uint64_t key = 0;
     };
     struct WebRun {
         bool open = false, all = false;
@@ -835,6 +879,11 @@ private:
     TrashRun restore_run_, empty_run_;
     std::function<void(const std::vector<std::string>&, bool)> web_rescan_;
     std::function<uint64_t()> booked_;
+    std::unique_ptr<Upload> up_;
+    std::vector<UpJob> up_jobs_, put_checks_;
+    std::map<uint32_t, std::vector<UpGone>> up_gone_;
+    std::set<uint32_t> up_waits_;
+    uint32_t up_seq_ = 0;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

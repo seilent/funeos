@@ -19,6 +19,7 @@ namespace fd {
 
 class Persist;
 class Snapshot;
+struct WebPart;
 
 constexpr int kWebDepthMax = 64;
 constexpr size_t kWebNameUnits = 255;
@@ -55,6 +56,7 @@ public:
     virtual ssize_t pread(int fd, void* p, size_t n, off_t at);
     virtual int fstatvfs(int fd, struct statvfs* st);
     virtual bool list(int dir, std::vector<WebEntry>& out);
+    virtual int sync_range(int fd, off_t at, off_t n);
 };
 
 WebCardOps& web_card_ops();
@@ -138,6 +140,21 @@ struct WebOpReq {
     uint64_t key = 0;
 };
 
+struct WebPutReq {
+    std::string path;
+    uint64_t size = 0, booked = 0;
+    int64_t mtime = 0;
+    bool replace = false, restart = false;
+    uint32_t mtp = 0;
+    std::vector<std::string> busy;
+};
+
+struct WebCancel {
+    std::string name;
+    uint32_t id = 0;
+    uint64_t key = 0;
+};
+
 struct WebPlanReq {
     std::string dir;
     uint64_t bytes = 0, booked = 0;
@@ -156,8 +173,9 @@ struct WebCardJob {
     std::vector<uint8_t> failed_why;
     std::vector<WebMove> moved;
     bool fold = false;
-    std::vector<uint32_t> drop_tracks;
+    std::vector<uint32_t> drop_tracks, uploads;
     bool data_low = false, more = false;
+    uint64_t offset = 0, durable = 0;
 
     bool ready()
     {
@@ -187,8 +205,18 @@ struct WebTrashSum {
     uint32_t gen = 0;
 };
 
-std::vector<uint8_t> web_slot_bytes(uint64_t seq, uint32_t counter, const std::vector<WebTrashEntry>& entries);
-bool web_slot_parse(const uint8_t* p, size_t n, uint64_t& seq, uint32_t& counter, std::vector<WebTrashEntry>& out);
+void web_put_le(std::vector<uint8_t>& v, uint64_t x, int n);
+void web_set_le(uint8_t* p, uint64_t x, int n);
+uint64_t web_get_le(const uint8_t* p, int n);
+struct WebSeen {
+    std::string name;
+    uint32_t seq = 0, idle = 0;
+};
+
+std::vector<uint8_t> web_slot_bytes(uint64_t seq, uint32_t counter, const std::vector<WebTrashEntry>& entries,
+                                    const std::vector<WebSeen>& seen = {});
+bool web_slot_parse(const uint8_t* p, size_t n, uint64_t& seq, uint32_t& counter, std::vector<WebTrashEntry>& out,
+                    std::vector<WebSeen>* seen = nullptr);
 
 struct WebSums {
     uint64_t lyrics = 0, art = 0, parts = 0, trash = 0;
@@ -222,6 +250,14 @@ public:
     std::shared_ptr<WebCardJob> sum();
     WebTrashSum trash_head() const;
     std::shared_ptr<WebCardJob> drain(uint32_t mtp);
+    std::shared_ptr<WebCardJob> put_check(WebPutReq q);
+    std::shared_ptr<WebCardJob> put_open(WebPutReq q, std::shared_ptr<WebPart> part);
+    std::shared_ptr<WebCardJob> put_data(std::shared_ptr<WebPart> part, uint64_t offset, std::string data);
+    std::shared_ptr<WebCardJob> put_mark(std::shared_ptr<WebPart> part, uint64_t offset, std::string sha);
+    std::shared_ptr<WebCardJob> put_end(std::shared_ptr<WebPart> part, std::string sha, WebOpReq trash);
+    std::shared_ptr<WebCardJob> put_close(std::shared_ptr<WebPart> part, bool sync);
+    std::shared_ptr<WebCardJob> put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs, uint32_t mtp);
+    void set_build(uint64_t build);
     WebTrashSum trash_sum() const;
     std::vector<std::pair<uint32_t, std::string>> tracks(const Snapshot* s, const std::vector<std::string>& rels,
                                                          const std::vector<std::string>& busy) const;

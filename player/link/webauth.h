@@ -155,6 +155,24 @@ private:
     void* ctx_;
 };
 
+constexpr size_t kWebHashBytes = 104;
+
+class WebHash {
+public:
+    WebHash();
+    ~WebHash();
+    WebHash(const WebHash& o);
+    WebHash& operator=(const WebHash& o);
+    void reset();
+    void add(const void* p, size_t n);
+    bool end(uint8_t* out) const;
+    void save(uint8_t* out) const;
+    void load(const uint8_t* in);
+
+private:
+    void* ctx_;
+};
+
 class WebAuth {
 public:
     WebAuth(std::string dir, Persist* persist);
@@ -233,6 +251,7 @@ private:
 };
 
 std::string web_clean(const std::string& s);
+std::string web_clean(const std::string& s, size_t most);
 std::string web_fold(const std::string& s);
 bool web_sha256(const void* p, size_t n, uint8_t* out);
 bool web_hmac(const uint8_t* key, size_t kn, const void* p, size_t n, uint8_t* out);

@@ -52,6 +52,7 @@ const webMacBytes 16
 const webSasDigits 6
 const fileChunk 16320
 const fileMarkBytes 4194304
+const fileWindowBytes 131072
 const fileListMax 256
 const fileOpMax 4096
 const fileReserveBytes 67108864
@@ -891,6 +892,7 @@ tag CARD_ACK 1 id u32 one
 tag CARD_ACK 2 durable u64 one
 tag CARD_ACK 3 code ABORT_CODE one
 tag CARD_ACK 4 text str one
+tag CARD_ACK 5 wrote u64 one
 msg WEB_ACCOUNT 0x65 app req
 tag WEB_ACCOUNT 1 user str one
 tag WEB_ACCOUNT 2 salt bytes one

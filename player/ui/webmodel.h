@@ -41,9 +41,12 @@ struct WebPairAsk {
 struct WebChange {
     std::string label, ip;
     uint32_t moved = 0, made = 0, trashed = 0;
+    std::string uploading;
+    uint32_t uploaded = 0;
     bool operator==(const WebChange& o) const
     {
-        return label == o.label && ip == o.ip && moved == o.moved && made == o.made && trashed == o.trashed;
+        return label == o.label && ip == o.ip && moved == o.moved && made == o.made && trashed == o.trashed &&
+               uploading == o.uploading && uploaded == o.uploaded;
     }
 };
 

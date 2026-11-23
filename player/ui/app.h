@@ -557,6 +557,8 @@ public:
     bool link_card_ro() const;
     bool dap_audible() const;
     LinkResult web_card_work(bool run_open);
+    bool web_card_playing() const;
+    int link_usb() const { return sys_ ? (int)sys_->usb_row() : -1; }
     std::vector<std::string> web_busy() const;
     std::vector<uint32_t> web_queue() const;
     uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold) { return pled_.relink(moved, fold); }

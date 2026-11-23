@@ -206,6 +206,7 @@ lib link/webauth.cpp net
 lib link/weblink.cpp net
 lib web/host.cpp net
 lib web/cardfs.cpp net
+lib web/upload.cpp net
 lib svc/spawn.cpp net|drm_presenter
 con_helper con/exec.cpp
 con_helper con/helper.cpp

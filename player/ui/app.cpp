@@ -13019,6 +13019,8 @@ LinkResult App::web_card_work(bool run_open)
     return LinkResult();
 }
 
+bool App::web_card_playing() const { return player_ && player_->will_play(); }
+
 std::vector<std::string> App::web_busy() const
 {
     std::vector<std::string> out;
@@ -13598,13 +13600,17 @@ void App::open_web_changes(int64_t now)
     };
     for (const WebChange& c : web_m_.changes) {
         add(c.label.empty() ? c.ip : c.ip + " ", c.label, true);
+        if (!c.uploading.empty())
+            add(row_upper("uploading "), c.uploading, true);
+        if (c.uploaded)
+            add("", std::to_string(c.uploaded) + " uploaded", false);
         if (c.moved)
             add("", std::to_string(c.moved) + " moved or renamed", false);
         if (c.made)
             add("", count_label(c.made, "folder", "folders") + " made", false);
         if (c.trashed)
             add("", std::to_string(c.trashed) + " moved to trash", false);
-        if (!c.moved && !c.made && !c.trashed)
+        if (c.uploading.empty() && !c.uploaded && !c.moved && !c.made && !c.trashed)
             add("", "no changes yet", false);
     }
     if (web_m_.trash.gone && web_card()) {

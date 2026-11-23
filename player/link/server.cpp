@@ -306,6 +306,9 @@ uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need)
 void LinkServer::tick(Peer& p, int64_t now)
 {
     bool held = (art_ && art_->push_backlog() > kLinkQueueBytes) || app_held(p);
+#if FD_NET
+    held = held || up_held(p);
+#endif
     if (held == p.s->reading())
         log_info("funeos: companion read %s at %lld ms, backlog %zu\n", held ? "held" : "resumed",
                  (long long)clock_ms(CLOCK_MONOTONIC), art_ ? art_->push_backlog() : (size_t)0);
@@ -597,8 +600,11 @@ void LinkServer::poll(int64_t now)
         if (p->s->closed())
             continue;
         p->stage.expire(now);
-        int64_t quiet =
-            ep_ >= 0 && p->events >= 0 && !p->ready && !backlog && !app_held(*p) ? p->s->quiet_until(now) : -1;
+        bool held = app_held(*p);
+#if FD_NET
+        held = held || up_held(*p);
+#endif
+        int64_t quiet = ep_ >= 0 && p->events >= 0 && !p->ready && !backlog && !held ? p->s->quiet_until(now) : -1;
         if (quiet > now) {
             if (next_at_ < 0 || quiet < next_at_)
                 next_at_ = quiet;
@@ -613,6 +619,10 @@ void LinkServer::poll(int64_t now)
                 next_at_ = now;
         }
     }
+#if FD_NET
+    if (cards_)
+        up_watch(now);
+#endif
     if (art_ && connected() && feature(proto::feature::lyrics))
         probe_lyrics(now);
     polling_ = false;
@@ -630,7 +640,7 @@ void LinkServer::poll(int64_t now)
             bool was = comp(**it);
 #if FD_NET
             if ((*it)->web)
-                web_closed(**it);
+                web_closed(**it, now);
 #endif
             it = peers_.erase(it);
             if (was && std::none_of(peers_.begin(), peers_.end(), [](const auto& o) { return comp(*o); })) {

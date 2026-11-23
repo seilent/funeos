@@ -10,6 +10,7 @@
 #include "../sys/mtp.h"
 #include "../ui/webmodel.h"
 #include "../web/cardfs.h"
+#include "../web/upload.h"
 #include "webop.h"
 #include "server.h"
 
@@ -36,6 +37,27 @@ std::string boot_le(uint64_t v)
     for (int i = 0; i < 8; i++)
         s.push_back((char)(v >> (8 * i)));
     return s;
+}
+
+LinkWriter op_body(uint32_t done, uint32_t failed, const std::vector<std::string>& paths,
+                   const std::vector<uint8_t>& whys, uint32_t dropped, uint32_t lists)
+{
+    namespace t = proto::tag::CARD_OP_reply;
+    LinkWriter w;
+    w.u32(t::done, done).u32(t::failed, failed);
+    size_t used = w.size(), n = 0;
+    for (; n < paths.size() && n < whys.size(); n++) {
+        size_t more = paths[n].size() + 2 * proto::tlvHeaderBytes + 1;
+        if (used + more + 2 * (proto::tlvHeaderBytes + 4) > (size_t)proto::maxPayload)
+            break;
+        used += more;
+    }
+    for (size_t i = 0; i < n; i++)
+        w.str(t::failedPath, paths[i]);
+    for (size_t i = 0; i < n; i++)
+        w.u8(t::failedWhy, whys[i]);
+    w.u32(t::dropped, dropped).u32(t::lists, lists);
+    return w;
 }
 
 }
@@ -106,6 +128,11 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::TRASH_LIST:
     case m::DEV_NAME:
         return card_command(p, c, now);
+    case m::CARD_PUT:
+    case m::CARD_DATA:
+    case m::CARD_MARK:
+    case m::CARD_END:
+        return upload_command(p, c, now);
     default:
         return false;
     }
@@ -141,17 +168,22 @@ std::string LinkServer::web_label(const Peer& p) const
     return t ? t->label : std::string();
 }
 
-void LinkServer::web_closed(const Peer& p)
+void LinkServer::web_closed(const Peer& p, int64_t now)
 {
-    if (cards_)
-        cards_->forget(p.gen);
+    if (!cards_)
+        return;
+    cards_->forget(p.gen);
+    if (up_ && up_->gen == p.gen)
+        up_end(proto::val::ABORT_CODE::busy, "", "session", now);
+    up_gone_.erase(p.gen);
+    up_waits_.erase(p.gen);
 }
 
 std::vector<WebChange> LinkServer::web_changes() const
 {
     std::vector<WebChange> out;
     for (const RunSess& r : run_.sess)
-        out.push_back({r.label, r.ip, r.moved, r.made, r.trashed});
+        out.push_back({r.label, r.ip, r.moved, r.made, r.trashed, r.uploading, r.uploaded});
     return out;
 }
 
@@ -174,6 +206,10 @@ size_t LinkServer::card_queued(uint32_t gen) const
     size_t n = 0;
     for (const CardWait& w : card_waits_)
         n += w.gen == gen;
+    for (const UpJob& j : put_checks_)
+        n += j.gen == gen;
+    for (const UpJob& j : up_jobs_)
+        n += j.gen == gen && (j.step == UpStep::Close || j.step == UpStep::Cancel);
     return n;
 }
 
@@ -246,7 +282,7 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
             return true;
         }
         if (op == k::cancel || op == k::close) {
-            p.s->fail(c, proto::err::refused, "not your upload", now);
+            up_ops(p, c, op == k::cancel, now);
             return true;
         }
         LinkResult g = card_write(p, now);
@@ -280,6 +316,8 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
         q.cached = app_.web_lists_held();
         w.op = q.op;
         w.run = run_.id;
+        if (q.op == k::mkdir)
+            w.made = q.paths[0];
         w.job = cards_->op(std::move(q));
         run_.jobs++;
     } else if (uint8_t e = card_gate(text)) {
@@ -345,9 +383,10 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
     for (RunSess& r : run_.sess) {
         if (!cur || r.gen != gen)
             continue;
-        if (op == k::mkdir && !job.code)
+        if (op == k::mkdir && !job.code) {
             r.made += job.count;
-        else if (op == k::rename || op == k::move)
+            r.dirs.push_back(cw.made);
+        } else if (op == k::rename || op == k::move)
             r.moved += (uint32_t)job.moved.size();
         else if (op == k::trash)
             r.trashed += job.files;
@@ -376,20 +415,7 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         p->s->reply(c, w, now);
         return;
     }
-    w.u32(t::done, job.count).u32(t::failed, job.failed);
-    size_t used = w.size(), n = 0;
-    for (; n < job.failed_paths.size() && n < job.failed_why.size(); n++) {
-        size_t more = job.failed_paths[n].size() + 2 * proto::tlvHeaderBytes + 1;
-        if (used + more + 2 * (proto::tlvHeaderBytes + 4) > (size_t)proto::maxPayload)
-            break;
-        used += more;
-    }
-    for (size_t i = 0; i < n; i++)
-        w.str(t::failedPath, job.failed_paths[i]);
-    for (size_t i = 0; i < n; i++)
-        w.u8(t::failedWhy, job.failed_why[i]);
-    w.u32(t::dropped, cw.dropped + dropped).u32(t::lists, lists);
-    p->s->reply(c, w, now);
+    p->s->reply(c, op_body(job.count, job.failed, job.failed_paths, job.failed_why, cw.dropped + dropped, lists), now);
 }
 
 bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
@@ -525,7 +551,7 @@ void LinkServer::card_prep(int64_t now)
         sum_ = cards_->sum();
     }
     drain_tick(now);
-    if (run_.open && !run_.jobs && now - run_.last >= kBatchQuietMs)
+    if (run_.open && !run_.jobs && !up_ && now - run_.last >= kBatchQuietMs)
         run_end();
 }
 
@@ -616,8 +642,8 @@ std::shared_ptr<WebCardJob> LinkServer::empty_step()
 
 void LinkServer::drain_tick(int64_t now)
 {
-    bool audible = app_.dap_audible();
-    cards_->set_hold(audible);
+    bool hold = app_.dap_audible() || up_;
+    cards_->set_hold(hold);
     if (empty_ && empty_->ready()) {
         empty_run_.failed += empty_->failed;
         if (empty_->code)
@@ -659,7 +685,7 @@ void LinkServer::drain_tick(int64_t now)
     }
     if (drain_ && drain_->ready())
         drain_.reset();
-    if (drain_due_ && !drain_ && !prep_ && !audible && !app_.link_card_busy() && !app_.link_mtp() &&
+    if (drain_due_ && !drain_ && !prep_ && !hold && !app_.link_card_busy() && !app_.link_mtp() &&
         !cards_->cardfw_held()) {
         drain_due_ = false;
         drain_ = cards_->drain(cards_->mtp());
@@ -1388,8 +1414,10 @@ void LinkServer::web_poll(int64_t now)
     if (!web_)
         return;
     card_poll(now);
-    if (cards_)
+    if (cards_) {
+        up_poll(now);
         card_prep(now);
+    }
     web_->poll();
     if (web_login_ && web_login_->ready())
         web_login_.reset();
@@ -1432,13 +1460,15 @@ void LinkServer::web_wake(int64_t now)
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
-    bool drain = drain_due_ && !app_.dap_audible() && !app_.link_card_busy() && !app_.link_mtp() &&
+    bool drain = drain_due_ && !app_.dap_audible() && !up_ && !app_.link_card_busy() && !app_.link_mtp() &&
                  !cards_->cardfw_held();
     if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || prep_ || drain_ || empty_ ||
-        restore_ || sum_ || drain)
+        restore_ || sum_ || drain || !up_jobs_.empty() || !put_checks_.empty())
         t = t < 0 ? now + 50 : std::min(t, now + 50);
-    if (run_.open && !run_.jobs)
+    if (run_.open && !run_.jobs && !up_)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);
+    if (up_ && up_->open)
+        t = t < 0 ? up_->last + kWebUploadIdleMs : std::min(t, up_->last + kWebUploadIdleMs);
     for (const auto& p : peers_) {
         if (!p->web || p->s->closed())
             continue;
@@ -1451,6 +1481,617 @@ void LinkServer::web_wake(int64_t now)
     }
     if (t >= 0 && (next_at_ < 0 || t < next_at_))
         next_at_ = t;
+}
+
+namespace {
+
+LinkWriter ack_body(uint32_t id, uint8_t code, const std::string& text)
+{
+    namespace t = proto::tag::CARD_ACK;
+    LinkWriter w;
+    w.u32(t::id, id).u8(t::code, code);
+    if (!text.empty())
+        w.str(t::text, text);
+    return w;
+}
+
+uint8_t ack_code(uint8_t err, const std::string& text)
+{
+    namespace a = proto::val::ABORT_CODE;
+    switch (err) {
+    case proto::err::noSpace:
+        return a::noSpace;
+    case proto::err::noCard:
+        return a::noCard;
+    case proto::err::busy:
+        return text == "mtp" ? a::superseded : a::busy;
+    case proto::err::badValue:
+        return a::offsetMismatch;
+    default:
+        return a::writeError;
+    }
+}
+
+std::string ack_text(uint8_t err, const std::string& text)
+{
+    if (err == proto::err::readOnly)
+        return "readOnly";
+    if (err == proto::err::busy || err == proto::err::noSpace)
+        return text;
+    return err == proto::err::noCard ? std::string() : err == proto::err::badValue ? "offset" : "io";
+}
+
+const char* end_why(const WebCardJob& job)
+{
+    if (job.code == proto::err::busy && job.text == "hold")
+        return "hold";
+    return job.code == proto::err::busy && job.text == "mtp" ? "mtp" : "done";
+}
+
+}
+
+bool LinkServer::upload_command(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    if (!cards_)
+        return false;
+    switch (c.type) {
+    case m::CARD_PUT:
+        put_cmd(p, c, now);
+        return true;
+    case m::CARD_DATA:
+        data_cmd(p, c, now);
+        return true;
+    case m::CARD_MARK:
+        mark_cmd(p, c, now);
+        return true;
+    case m::CARD_END: {
+        const LinkField* sha = c.body.get("sha256");
+        if (!up_ || up_->gen != p.gen || up_->id != (uint32_t)c.body.u("id") || !up_->open) {
+            p.s->fail(c, proto::err::refused, "no upload", now);
+            return true;
+        }
+        if (!sha || sha->s.size() != 32 || up_->end || up_->sealing) {
+            p.s->fail(c, proto::err::badValue, "bad value", now);
+            return true;
+        }
+        up_->last = now;
+        if (up_->due) {
+            up_->end = c;
+            up_->end->body = LinkBody();
+            up_->sha = sha->s;
+            c.deferred = true;
+            return true;
+        }
+        end_cmd(p, c, sha->s);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void LinkServer::put_cmd(Peer& p, LinkCommand& c, int64_t now)
+{
+    const char* text = nullptr;
+    if (!c.body.has("path") || !c.body.has("size") || !c.body.has("mtime")) {
+        p.s->fail(c, proto::err::badValue, "bad value", now);
+        return;
+    }
+    if (uint8_t e = card_gate(text)) {
+        p.s->fail(c, e, text, now);
+        return;
+    }
+    if (app_.link_mtp() || cards_->cardfw_held() || app_.link_card_ro()) {
+        bool ro = !app_.link_mtp() && !cards_->cardfw_held();
+        p.s->fail(c, ro ? proto::err::readOnly : proto::err::busy,
+                  ro ? "card is read only" : app_.link_mtp() ? "mtp" : "cardfw", now);
+        return;
+    }
+    if (up_) {
+        up_waits_.insert(p.gen);
+        p.s->fail(c, proto::err::busy, "upload running", now);
+        return;
+    }
+    if (card_queued(p.gen) >= kWebCardWaits) {
+        p.s->fail(c, proto::err::busy, "busy", now);
+        return;
+    }
+    auto q = std::make_shared<WebPutReq>();
+    q->path = c.body.str("path");
+    q->size = c.body.u("size");
+    q->mtime = c.body.i("mtime");
+    q->replace = c.body.u("replace") != 0;
+    q->restart = c.body.u("restart") != 0;
+    q->mtp = cards_->mtp();
+    q->busy = app_.web_busy();
+    q->booked = booked_ ? booked_() : 0;
+    UpJob j;
+    j.step = UpStep::Check;
+    j.gen = p.gen;
+    j.c = c;
+    j.c.body = LinkBody();
+    j.q = q;
+    j.job = cards_->put_check(*q);
+    put_checks_.push_back(std::move(j));
+    c.deferred = true;
+}
+
+void LinkServer::data_cmd(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace a = proto::val::ABORT_CODE;
+    uint32_t id = (uint32_t)c.body.u("id");
+    if (!up_ || up_->gen != p.gen || up_->id != id || !up_->open) {
+        log_info("funeos: web data for upload %u dropped, not open\n", id);
+        return;
+    }
+    Upload& u = *up_;
+    uint64_t offset = c.body.u("offset"), mark = (uint64_t)proto::fileMarkBytes;
+    std::string data = c.body.str("data");
+    uint64_t n = data.size();
+    if (u.due) {
+        up_end(a::badValue, "", "done", now);
+        return;
+    }
+    if (offset != u.next) {
+        up_end(a::offsetMismatch, "offset", "done", now);
+        return;
+    }
+    if (!n || n > (uint64_t)proto::fileChunk || offset + n > u.size || offset / mark != (offset + n - 1) / mark) {
+        up_end(a::badValue, "", "done", now);
+        return;
+    }
+    u.last = now;
+    u.next += n;
+    up_data(offset, std::move(data));
+}
+
+void LinkServer::up_data(uint64_t offset, std::string data)
+{
+    Upload& u = *up_;
+    uint64_t end = offset + data.size();
+    UpJob j;
+    j.step = UpStep::Data;
+    j.gen = u.gen;
+    j.id = u.id;
+    j.part = u.part;
+    j.job = cards_->put_data(u.part, offset, std::move(data));
+    up_jobs_.push_back(std::move(j));
+    u.appends++;
+    if (end % (uint64_t)proto::fileMarkBytes == 0)
+        u.due = end;
+}
+
+void LinkServer::mark_cmd(Peer& p, LinkCommand& c, int64_t now)
+{
+    const LinkField* sha = c.body.get("sha256");
+    if (!up_ || up_->gen != p.gen || up_->id != (uint32_t)c.body.u("id") || !up_->open) {
+        p.s->fail(c, proto::err::refused, "no upload", now);
+        return;
+    }
+    if (!sha || sha->s.size() != 32 || !up_->due || c.body.u("offset") != up_->due) {
+        p.s->fail(c, proto::err::badValue, "no mark due", now);
+        return;
+    }
+    up_->last = now;
+    UpJob j;
+    j.step = UpStep::Mark;
+    j.gen = p.gen;
+    j.id = up_->id;
+    j.c = c;
+    j.c.body = LinkBody();
+    j.part = up_->part;
+    j.job = cards_->put_mark(up_->part, up_->due, sha->s);
+    up_jobs_.push_back(std::move(j));
+    c.deferred = true;
+}
+
+void LinkServer::end_cmd(Peer& p, LinkCommand& c, const std::string& sha)
+{
+    Upload& u = *up_;
+    u.sealing = true;
+    WebOpReq q;
+    q.op = proto::val::CARD_OP_KIND::trash;
+    q.origin = WebOrigin::Tracks;
+    q.paths = {u.path};
+    q.peer = p.gen;
+    q.mtp = cards_->mtp();
+    q.busy = app_.web_busy();
+    q.queue = app_.web_queue();
+    q.snap = app_.link_library();
+    UpJob j;
+    j.step = UpStep::End;
+    j.gen = p.gen;
+    j.id = u.id;
+    j.c = c;
+    j.c.body = LinkBody();
+    j.part = u.part;
+    j.job = cards_->put_end(u.part, sha, std::move(q));
+    up_jobs_.push_back(std::move(j));
+    c.deferred = true;
+}
+
+void LinkServer::up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now)
+{
+    namespace f = proto::val::CARD_OP_FAIL;
+    std::vector<const LinkField*> ids = c.body.all("upload"), paths = c.body.all("path");
+    if (!cancel && (ids.empty() || !paths.empty())) {
+        p.s->fail(c, proto::err::badValue, "bad value", now);
+        return;
+    }
+    std::vector<UpGone>& gone = up_gone_[p.gen];
+    bool open = false;
+    std::vector<WebCancel> parts;
+    for (const LinkField* x : ids) {
+        uint32_t id = (uint32_t)x->u;
+        bool mine = up_ && up_->id == id && up_->gen == p.gen && up_->open;
+        auto was = std::find_if(gone.begin(), gone.end(), [&](const UpGone& g) { return g.id == id; });
+        if (!mine && (!cancel || was == gone.end())) {
+            p.s->fail(c, proto::err::refused, "not your upload", now);
+            return;
+        }
+        open = open || mine;
+        if (!mine)
+            parts.push_back({was->name, id, was->key});
+    }
+    if (cancel) {
+        const char* text = nullptr;
+        if (uint8_t e = card_gate(text)) {
+            p.s->fail(c, e, text, now);
+            return;
+        }
+        if (app_.link_mtp() || cards_->cardfw_held()) {
+            p.s->fail(c, proto::err::busy, app_.link_mtp() ? "mtp" : "cardfw", now);
+            return;
+        }
+    }
+    UpJob j;
+    j.step = cancel ? UpStep::Cancel : UpStep::Close;
+    j.gen = p.gen;
+    j.c = c;
+    j.c.body = LinkBody();
+    if (open) {
+        Upload& u = *up_;
+        u.part->closed = 1;
+        up_keep(p.gen, u.id, u.name, u.key);
+        if (cancel)
+            parts.push_back({u.name, u.id, u.key});
+        log_info("funeos: web upload %s ended: %s\n", u.path.c_str(), cancel ? "cancel" : "close");
+        for (RunSess& r : run_.sess)
+            if (r.gen == u.gen)
+                r.uploading.clear();
+        if (u.end)
+            p.s->fail(*u.end, proto::err::busy, cancel ? "cancelled" : "closed", now);
+        j.part = u.part;
+    }
+    if (cancel) {
+        const RunSess* mine = nullptr;
+        for (const RunSess& r : run_.sess)
+            if (run_.open && r.gen == p.gen)
+                mine = &r;
+        std::vector<std::string> dirs;
+        for (const LinkField* x : paths) {
+            if (mine && std::find(mine->dirs.begin(), mine->dirs.end(), x->s) != mine->dirs.end()) {
+                dirs.push_back(x->s);
+                continue;
+            }
+            j.paths.push_back(x->s);
+            j.whys.push_back(f::notMade);
+        }
+        j.job = cards_->put_cancel(std::move(parts), std::move(dirs), cards_->mtp());
+    } else {
+        j.job = cards_->put_close(j.part, true);
+    }
+    if (open) {
+        up_.reset();
+        run_.last = now;
+    }
+    up_jobs_.push_back(std::move(j));
+    c.deferred = true;
+}
+
+void LinkServer::up_end(uint8_t code, const char* text, const char* why, int64_t now)
+{
+    if (!up_)
+        return;
+    Upload& u = *up_;
+    u.part->closed = 1;
+    if (!u.open) {
+        if (u.ended.empty())
+            u.ended = why;
+        return;
+    }
+    Peer* p = peer(u.gen);
+    bool live = p && p->s->open();
+    if (u.end && live)
+        p->s->fail(*u.end, proto::err::busy, why, now);
+    auto seal = std::find_if(up_jobs_.begin(), up_jobs_.end(),
+                             [&](const UpJob& x) { return u.sealing && x.step == UpStep::End && x.id == u.id; });
+    if (seal != up_jobs_.end()) {
+        seal->code = code;
+        seal->text = text;
+        seal->ended = why;
+    } else {
+        log_info("funeos: web upload %s ended: %s\n", u.path.c_str(), why);
+        if (live && strcmp(why, "session") != 0) {
+            p->s->push(proto::msg::CARD_ACK, ack_body(u.id, code, text), now);
+            up_keep(u.gen, u.id, u.name, u.key);
+        }
+    }
+    UpJob j;
+    j.step = UpStep::Release;
+    j.gen = u.gen;
+    j.part = u.part;
+    j.job = cards_->put_close(u.part, false);
+    up_jobs_.push_back(std::move(j));
+    for (RunSess& r : run_.sess)
+        if (r.gen == u.gen)
+            r.uploading.clear();
+    up_.reset();
+    run_.last = now;
+    up_free(why, now);
+}
+
+void LinkServer::up_keep(uint32_t gen, uint32_t id, const std::string& name, uint64_t key)
+{
+    std::vector<UpGone>& gone = up_gone_[gen];
+    gone.push_back({id, name, key});
+    if (gone.size() > kWebUpKept)
+        gone.erase(gone.begin(), gone.end() - (long)kWebUpKept);
+}
+
+void LinkServer::up_free(const char* why, int64_t now)
+{
+    namespace t = proto::tag::CARD_ACK;
+    for (uint32_t gen : up_waits_) {
+        Peer* p = peer(gen);
+        if (!p || !p->s->open())
+            continue;
+        LinkWriter w;
+        w.u32(t::id, 0).str(t::text, why);
+        p->s->push(proto::msg::CARD_ACK, w, now);
+    }
+    up_waits_.clear();
+}
+
+bool LinkServer::up_held(const Peer& p) const
+{
+    return up_ && up_->open && up_->gen == p.gen && up_->appends >= kWebUpQueue;
+}
+
+void LinkServer::up_poll(int64_t now)
+{
+    namespace a = proto::val::ABORT_CODE;
+    for (size_t i = 0; i < put_checks_.size();) {
+        if (!put_checks_[i].job->ready()) {
+            i++;
+            continue;
+        }
+        UpJob j = std::move(put_checks_[i]);
+        put_checks_.erase(put_checks_.begin() + (long)i);
+        Peer* p = peer(j.gen);
+        if (!p || !p->s->open())
+            continue;
+        const WebCardJob& job = *j.job;
+        if (job.code) {
+            p->s->fail(j.c, job.code, job.text, now);
+            continue;
+        }
+        if (up_) {
+            up_waits_.insert(p->gen);
+            p->s->fail(j.c, proto::err::busy, "upload running", now);
+            continue;
+        }
+        LinkResult g = card_write(*p, now);
+        if (g.code) {
+            p->s->fail(j.c, g.code, g.text ? g.text : link_err_text(g.code), now);
+            continue;
+        }
+        up_ = std::make_unique<Upload>();
+        Upload& u = *up_;
+        if (++up_seq_ == 0)
+            up_seq_ = 1;
+        u.id = up_seq_;
+        u.gen = p->gen;
+        u.path = j.q->path;
+        u.name = web_part_name(j.q->path, j.q->size, j.q->mtime);
+        u.size = j.q->size;
+        u.key = cards_->key();
+        u.usb = app_.link_usb();
+        u.part = std::make_shared<WebPart>();
+        j.q->mtp = cards_->mtp();
+        j.q->busy = app_.web_busy();
+        j.q->booked = booked_ ? booked_() : 0;
+        UpJob o;
+        o.step = UpStep::Open;
+        o.gen = p->gen;
+        o.id = u.id;
+        o.c = j.c;
+        o.part = u.part;
+        o.q = j.q;
+        o.job = cards_->put_open(*j.q, u.part);
+        up_jobs_.push_back(std::move(o));
+    }
+    while (!up_jobs_.empty() && up_jobs_.front().job->ready()) {
+        UpJob j = std::move(up_jobs_.front());
+        up_jobs_.erase(up_jobs_.begin());
+        const WebCardJob& job = *j.job;
+        Peer* p = peer(j.gen);
+        bool live = p && p->s->open();
+        bool cur = up_ && up_->id == j.id && j.id;
+        drain_due_ = drain_due_ || job.more;
+        switch (j.step) {
+        case UpStep::Open: {
+            std::string ended = cur ? up_->ended : std::string("session");
+            if (ended.empty() && !job.code) {
+                Upload& u = *up_;
+                u.open = true;
+                u.next = u.wrote = job.offset;
+                u.last = now;
+                for (auto& [gen, gone] : up_gone_)
+                    gone.erase(std::remove_if(gone.begin(), gone.end(),
+                                              [&](const UpGone& g) { return g.name == u.name && g.key == u.key; }),
+                               gone.end());
+                for (RunSess& r : run_.sess)
+                    if (r.gen == u.gen)
+                        r.uploading = web_clean(base_of(u.path), SIZE_MAX);
+                LinkWriter w;
+                w.u32(proto::tag::CARD_PUT_reply::id, u.id).u64(proto::tag::CARD_PUT_reply::offset, job.offset);
+                if (live)
+                    p->s->reply(j.c, w, now);
+                break;
+            }
+            if (!job.code) {
+                UpJob r;
+                r.step = UpStep::Release;
+                r.part = j.part;
+                r.job = cards_->put_close(j.part, false);
+                up_jobs_.push_back(std::move(r));
+            }
+            if (live)
+                p->s->fail(j.c, ended.empty() ? job.code : proto::err::busy, ended.empty() ? job.text : ended, now);
+            if (cur)
+                up_.reset();
+            if (!up_)
+                up_free(ended.empty() ? "done" : ended.c_str(), now);
+            break;
+        }
+        case UpStep::Data: {
+            if (!cur)
+                break;
+            Upload& u = *up_;
+            u.appends -= std::min<uint32_t>(u.appends, 1);
+            if (job.code) {
+                up_end(ack_code(job.code, job.text), ack_text(job.code, job.text).c_str(), end_why(job), now);
+                break;
+            }
+            if (!live || (!job.durable && job.offset < u.wrote + kWebWroteBytes))
+                break;
+            LinkWriter w;
+            w.u32(proto::tag::CARD_ACK::id, j.id).u64(proto::tag::CARD_ACK::wrote, job.offset);
+            if (job.durable)
+                w.u64(proto::tag::CARD_ACK::durable, job.durable);
+            p->s->push(proto::msg::CARD_ACK, w, now);
+            u.wrote = job.offset;
+            break;
+        }
+        case UpStep::Mark: {
+            if (job.code) {
+                if (live)
+                    p->s->fail(j.c, job.code, job.text, now);
+                if (cur && job.code != proto::err::badValue)
+                    up_end(ack_code(job.code, job.text), ack_text(job.code, job.text).c_str(), end_why(job), now);
+                break;
+            }
+            if (live) {
+                LinkWriter w;
+                w.u64(proto::tag::CARD_MARK_reply::good, job.offset);
+                p->s->reply(j.c, w, now);
+            }
+            if (!cur)
+                break;
+            Upload& u = *up_;
+            u.due = 0;
+            if (!job.count)
+                u.next = u.wrote = job.offset;
+            if (!u.end)
+                break;
+            LinkCommand held = std::move(*u.end);
+            u.end.reset();
+            if (live && job.count)
+                end_cmd(*p, held, u.sha);
+            else if (live)
+                p->s->fail(held, proto::err::badValue, "mark missed", now);
+            break;
+        }
+        case UpStep::End: {
+            if (live && job.code)
+                p->s->fail(j.c, job.code, job.text, now);
+            else if (live)
+                p->s->reply(j.c, job.body, now);
+            bool told = job.code && !j.ended.empty() && j.ended != "session";
+            if (live && told)
+                p->s->push(proto::msg::CARD_ACK, ack_body(j.id, j.code, j.text), now);
+            if (live && (told || (cur && job.code && job.code != proto::err::crc)))
+                up_keep(j.gen, j.id, j.part->name, j.part->key);
+            for (RunSess& r : run_.sess)
+                if (r.gen == j.gen) {
+                    if (cur)
+                        r.uploading.clear();
+                    r.uploaded += !job.code;
+                    r.trashed += job.trashed.empty() ? 0 : job.files;
+                }
+            if (!job.drop_tracks.empty())
+                app_.web_drop(job.drop_tracks, job.drop_paths);
+            run_changed(job.changed);
+            if (!job.trashed.empty())
+                trashed_ = true;
+            run_.last = now;
+            if (cur || !j.ended.empty())
+                log_info("funeos: web upload %s ended: %s\n", j.part->path.c_str(),
+                         !job.code ? "done" : told ? j.ended.c_str() : job.text.c_str());
+            if (!cur)
+                break;
+            up_.reset();
+            up_free("done", now);
+            break;
+        }
+        case UpStep::Close:
+        case UpStep::Cancel: {
+            auto kept = up_gone_.find(j.gen);
+            if (j.step == UpStep::Cancel && kept != up_gone_.end()) {
+                std::vector<UpGone>& gone = kept->second;
+                for (uint32_t id : job.uploads)
+                    gone.erase(std::remove_if(gone.begin(), gone.end(), [&](const UpGone& g) { return g.id == id; }),
+                               gone.end());
+            }
+            if (live && job.code) {
+                p->s->fail(j.c, job.code, job.text, now);
+            } else if (live) {
+                std::vector<std::string> paths = job.failed_paths;
+                std::vector<uint8_t> whys = job.failed_why;
+                paths.insert(paths.end(), j.paths.begin(), j.paths.end());
+                whys.insert(whys.end(), j.whys.begin(), j.whys.end());
+                uint32_t done = j.step == UpStep::Close ? 1 : job.count;
+                p->s->reply(j.c, op_body(done, job.failed + (uint32_t)j.paths.size(), paths, whys, 0, 0), now);
+            }
+            if (!up_)
+                up_free("done", now);
+            break;
+        }
+        case UpStep::Release:
+        case UpStep::Check:
+            break;
+        }
+    }
+    up_watch(now);
+}
+
+void LinkServer::up_watch(int64_t now)
+{
+    namespace a = proto::val::ABORT_CODE;
+    if (up_ && !page_)
+        up_end(a::busy, "", "session", now);
+    if (!up_)
+        return;
+    Upload& u = *up_;
+    if (app_.link_card_none()) {
+        up_end(a::noCard, "", "hold", now);
+    } else if (app_.link_card_busy()) {
+        up_end(a::busy, "hold", "hold", now);
+    } else if (app_.link_mtp()) {
+        up_end(a::superseded, "mtp", "mtp", now);
+    } else if (app_.link_usb() != u.usb) {
+        up_end(a::busy, "usb", "usb", now);
+    } else if (app_.web_card_playing()) {
+        up_end(a::busy, "playing", "playing", now);
+    } else if (u.open) {
+        Peer* p = peer(u.gen);
+        if (u.appends || u.sealing || (p && up_held(*p)))
+            u.last = now;
+        else if (now - u.last >= kWebUploadIdleMs)
+            up_end(a::busy, "idle", "idle", now);
+    }
 }
 
 }

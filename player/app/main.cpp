@@ -10647,6 +10647,7 @@ int main(int argc, char** argv)
         companion.set_cards(cards.get());
         companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all) { rd.web_paths(paths, all); });
         companion.set_booked([m = svc.get()] { return m ? m->booked() : 0; });
+        cards->set_build(hash64(FUNEOS_VERSION));
         WebHostOptions wo;
         wo.dir = dirs.data + "/web";
         wo.persist = &persist;

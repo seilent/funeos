@@ -94,6 +94,7 @@ inline constexpr Const kConsts[] = {
     {"webSasDigits", "6"},
     {"fileChunk", "16320"},
     {"fileMarkBytes", "4194304"},
+    {"fileWindowBytes", "131072"},
     {"fileListMax", "256"},
     {"fileOpMax", "4096"},
     {"fileReserveBytes", "67108864"},
@@ -117,7 +118,7 @@ inline constexpr Const kConsts[] = {
     {"webAccountMs", "300000"},
     {"webSampleMs", "5000"},
 };
-inline constexpr int kConstCount = 76;
+inline constexpr int kConstCount = 77;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -962,6 +963,7 @@ inline constexpr Tag kTags[] = {
     {"CARD_ACK", 2, "durable", "u64", Kind::U64, false},
     {"CARD_ACK", 3, "code", "ABORT_CODE", Kind::Enum, false},
     {"CARD_ACK", 4, "text", "str", Kind::Str, false},
+    {"CARD_ACK", 5, "wrote", "u64", Kind::U64, false},
     {"WEB_ACCOUNT", 1, "user", "str", Kind::Str, false},
     {"WEB_ACCOUNT", 2, "salt", "bytes", Kind::Bytes, false},
     {"WEB_ACCOUNT", 3, "iterations", "u32", Kind::U32, false},
@@ -1160,7 +1162,7 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 710;
+inline constexpr int kTagCount = 711;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1216,6 +1218,7 @@ inline constexpr int64_t webMacBytes = 16;
 inline constexpr int64_t webSasDigits = 6;
 inline constexpr int64_t fileChunk = 16320;
 inline constexpr int64_t fileMarkBytes = 4194304;
+inline constexpr int64_t fileWindowBytes = 131072;
 inline constexpr int64_t fileListMax = 256;
 inline constexpr int64_t fileOpMax = 4096;
 inline constexpr int64_t fileReserveBytes = 67108864;
@@ -2367,6 +2370,7 @@ inline constexpr uint8_t id = 1;
 inline constexpr uint8_t durable = 2;
 inline constexpr uint8_t code = 3;
 inline constexpr uint8_t text = 4;
+inline constexpr uint8_t wrote = 5;
 }
 namespace WEB_ACCOUNT {
 inline constexpr uint8_t user = 1;

@@ -804,7 +804,9 @@ std::shared_ptr<WebOp> WebAuth::run(std::function<bool(WebOp&)> fn, std::shared_
     return op;
 }
 
-std::string web_clean(const std::string& s)
+std::string web_clean(const std::string& s) { return web_clean(s, (size_t)proto::webLabelMaxBytes); }
+
+std::string web_clean(const std::string& s, size_t most)
 {
     std::string out, one;
     const char* p = s.data();
@@ -817,7 +819,7 @@ std::string web_clean(const std::string& s)
             continue;
         one.clear();
         utf8_put(one, c);
-        if (out.size() + one.size() > (size_t)proto::webLabelMaxBytes)
+        if (out.size() + one.size() > most)
             break;
         out += one;
     }
@@ -836,6 +838,80 @@ std::string web_fold(const std::string& s)
 bool web_sha256(const void* p, size_t n, uint8_t* out)
 {
     return !(web_inject_fail & kWebFailHash) && mbedtls_sha256((const uint8_t*)p, n, out, 0) == 0;
+}
+
+WebHash::WebHash() : ctx_(new mbedtls_sha256_context) { reset(); }
+
+WebHash::~WebHash()
+{
+    mbedtls_sha256_free((mbedtls_sha256_context*)ctx_);
+    delete (mbedtls_sha256_context*)ctx_;
+}
+
+WebHash::WebHash(const WebHash& o) : ctx_(new mbedtls_sha256_context)
+{
+    mbedtls_sha256_init((mbedtls_sha256_context*)ctx_);
+    mbedtls_sha256_clone((mbedtls_sha256_context*)ctx_, (const mbedtls_sha256_context*)o.ctx_);
+}
+
+WebHash& WebHash::operator=(const WebHash& o)
+{
+    if (this != &o)
+        mbedtls_sha256_clone((mbedtls_sha256_context*)ctx_, (const mbedtls_sha256_context*)o.ctx_);
+    return *this;
+}
+
+void WebHash::reset()
+{
+    auto* c = (mbedtls_sha256_context*)ctx_;
+    mbedtls_sha256_init(c);
+    mbedtls_sha256_starts(c, 0);
+}
+
+void WebHash::add(const void* p, size_t n)
+{
+    mbedtls_sha256_update((mbedtls_sha256_context*)ctx_, (const uint8_t*)p, n);
+}
+
+bool WebHash::end(uint8_t* out) const
+{
+    mbedtls_sha256_context c;
+    mbedtls_sha256_init(&c);
+    mbedtls_sha256_clone(&c, (const mbedtls_sha256_context*)ctx_);
+    bool ok = !(web_inject_fail & kWebFailHash) && mbedtls_sha256_finish(&c, out) == 0;
+    mbedtls_sha256_free(&c);
+    return ok;
+}
+
+void WebHash::save(uint8_t* out) const
+{
+    const auto* c = (const mbedtls_sha256_context*)ctx_;
+    for (int i = 0; i < 8; i++)
+        for (int k = 0; k < 4; k++)
+            out[i * 4 + k] = (uint8_t)(c->MBEDTLS_PRIVATE(state)[i] >> (8 * k));
+    for (int i = 0; i < 2; i++)
+        for (int k = 0; k < 4; k++)
+            out[32 + i * 4 + k] = (uint8_t)(c->MBEDTLS_PRIVATE(total)[i] >> (8 * k));
+    memcpy(out + 40, c->MBEDTLS_PRIVATE(buffer), 64);
+}
+
+void WebHash::load(const uint8_t* in)
+{
+    reset();
+    auto* c = (mbedtls_sha256_context*)ctx_;
+    for (int i = 0; i < 8; i++) {
+        uint32_t v = 0;
+        for (int k = 4; k-- > 0;)
+            v = v << 8 | in[i * 4 + k];
+        c->MBEDTLS_PRIVATE(state)[i] = v;
+    }
+    for (int i = 0; i < 2; i++) {
+        uint32_t v = 0;
+        for (int k = 4; k-- > 0;)
+            v = v << 8 | in[32 + i * 4 + k];
+        c->MBEDTLS_PRIVATE(total)[i] = v;
+    }
+    memcpy(c->MBEDTLS_PRIVATE(buffer), in + 40, 64);
 }
 
 bool web_hmac(const uint8_t* key, size_t kn, const void* p, size_t n, uint8_t* out)

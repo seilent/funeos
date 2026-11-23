@@ -177,6 +177,21 @@ std::string driver_text(const DriverPkg& p)
     return s + (p.from >= 0 ? " present " : " staged ") + p.inf + " (" + p.dev.desc + ")";
 }
 
+std::string driver_other(const std::string& log)
+{
+    const std::string key = "other driver ";
+    size_t at = log.rfind(key);
+    if (at == std::string::npos || (at > 0 && log[at - 1] != '\n'))
+        return "";
+    size_t end = log.find('\n', at);
+    size_t stop = end == std::string::npos ? log.size() : end;
+    std::string name = log.substr(at + key.size(), stop - at - key.size());
+    if (name.empty())
+        return "";
+    return "Windows uses another driver (" + name + ") for the player's connection. In Device Manager, uninstall the "
+           "player's device with its driver, then connect the player again.";
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -239,6 +254,33 @@ std::string scratch(std::string& why)
     return dir;
 }
 
+struct PipeRead {
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    ULONG client = 0;
+    std::string text;
+};
+
+DWORD WINAPI pipe_read(void* arg)
+{
+    PipeRead* r = (PipeRead*)arg;
+    if (!ConnectNamedPipe(r->pipe, nullptr) && GetLastError() != ERROR_PIPE_CONNECTED)
+        return 1;
+    if (!GetNamedPipeClientProcessId(r->pipe, &r->client))
+        r->client = 0;
+    char b[4096];
+    DWORD got = 0;
+    while (ReadFile(r->pipe, b, sizeof b, &got, nullptr) && got)
+        r->text.append(b, got);
+    return 0;
+}
+
+void pipe_stop(HANDLE th)
+{
+    while (WaitForSingleObject(th, 100) == WAIT_TIMEOUT)
+        CancelSynchronousIo(th);
+    CloseHandle(th);
+}
+
 int install_all(std::string& log, const std::vector<DriverDev>& wanted)
 {
     if (!IsUserAnAdmin()) {
@@ -278,6 +320,31 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     for (const DriverDev& d : wanted)
         log += "wanted " + driver_id(d) + "\n";
     std::vector<DriverPkg> plan = driver_plan(devs, wanted, DriverPolicy());
+    std::string other;
+    if (plan.empty() && !wanted.empty()) {
+        wdi_device_info* all = nullptr;
+        wdi_options_create_list la = {};
+        la.list_all = TRUE;
+        la.trim_whitespaces = TRUE;
+        int ar = wdi_create_list(&all, &la);
+        if (ar != WDI_SUCCESS)
+            log += std::string("list all: ") + wdi_strerror(ar) + "\n";
+        if (ar == WDI_SUCCESS) {
+            for (wdi_device_info* p = all; p; p = p->next) {
+                DriverDev d;
+                d.vid = p->vid;
+                d.pid = p->pid;
+                d.mi = p->mi;
+                d.composite = p->is_composite != FALSE;
+                std::string drv = p->driver ? p->driver : "";
+                for (const DriverDev& x : wanted)
+                    if (same_id(d, x) && !drv.empty() && !same_text(drv, "WinUSB"))
+                        other = drv;
+            }
+            wdi_destroy_list(all);
+        }
+        drain(w);
+    }
     std::string why, dir = plan.empty() ? "" : scratch(why);
     if (!plan.empty() && dir.empty())
         log += "temp dir: " + why + "\n";
@@ -323,6 +390,10 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
         DestroyWindow(w);
     }
     g_log = nullptr;
+    if (plan.empty() && !other.empty()) {
+        log += "other driver " + other + "\n";
+        return 5;
+    }
     if (plan.empty()) {
         log += "no device to install\n";
         return 3;
@@ -353,20 +424,61 @@ int drivers_main(const std::vector<std::string>& args, bool dll_dirs)
     else
         log += "SetDefaultDllDirectories failed\n";
     if (!out.empty())
-        write_file(out, log);
+        drivers_pipe_write(out, log);
     return rc;
 }
 
-bool drivers_elevate(void* owner, const std::string& data, const DriverDev& dev, std::string& log, std::string& why)
+bool drivers_pipe_write(const std::string& pipe, const std::string& text)
+{
+    if (pipe.rfind("\\\\.\\pipe\\", 0) != 0)
+        return false;
+    HANDLE h = CreateFileW(wide(pipe).c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD n = 0;
+    bool ok = GetFileType(h) == FILE_TYPE_PIPE && WriteFile(h, text.data(), (DWORD)text.size(), &n, nullptr) &&
+              n == text.size();
+    CloseHandle(h);
+    return ok;
+}
+
+bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::string& why)
 {
     std::vector<wchar_t> exe(32768);
     DWORD n = GetModuleFileNameW(nullptr, exe.data(), (DWORD)exe.size());
-    std::string out = path_join(path_join(data, "logs"), "drivers-" + random_hex(4) + ".txt");
-    if (!n || n >= exe.size() || !make_dirs(dir_of(out))) {
+    if (!n || n >= exe.size()) {
+        log += "pipe: GetModuleFileNameW error " + std::to_string(GetLastError()) + "\n";
         why = kDriverFailed;
         return false;
     }
-    std::wstring params = L"--drivers --out \"" + wide(out) + L"\"";
+    std::string pipe = "\\\\.\\pipe\\funeos-drivers-" + random_hex(8);
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)",
+                                                              SDDL_REVISION_1, &sd, nullptr)) {
+        log += "pipe: security descriptor error " + std::to_string(GetLastError()) + "\n";
+        why = kDriverFailed;
+        return false;
+    }
+    SECURITY_ATTRIBUTES sa = {sizeof sa, sd, FALSE};
+    PipeRead pr;
+    pr.pipe = CreateNamedPipeW(wide(pipe).c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                               PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 1 << 16, 0, &sa);
+    DWORD pe = pr.pipe == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    LocalFree(sd);
+    if (pr.pipe == INVALID_HANDLE_VALUE) {
+        log += "pipe: error " + std::to_string(pe) + "\n";
+        why = kDriverFailed;
+        return false;
+    }
+    HANDLE th = CreateThread(nullptr, 0, pipe_read, &pr, 0, nullptr);
+    if (!th) {
+        log += "pipe: thread error " + std::to_string(GetLastError()) + "\n";
+        CloseHandle(pr.pipe);
+        why = kDriverFailed;
+        return false;
+    }
+    std::wstring params = L"--drivers --out \"" + wide(pipe) + L"\"";
     if (dev.vid)
         params += L" --dev " + wide(driver_id(dev));
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -383,6 +495,8 @@ bool drivers_elevate(void* owner, const std::string& data, const DriverDev& dev,
     if (SUCCEEDED(co))
         CoUninitialize();
     if (!ran || !sei.hProcess) {
+        pipe_stop(th);
+        CloseHandle(pr.pipe);
         log += "elevation: error " + std::to_string(err) + "\n";
         why = kDriverDecline;
         return false;
@@ -391,20 +505,27 @@ bool drivers_elevate(void* owner, const std::string& data, const DriverDev& dev,
     bool ended = WaitForSingleObject(sei.hProcess, kDriverWaitMs) == WAIT_OBJECT_0;
     if (ended)
         GetExitCodeProcess(sei.hProcess, &code);
+    DWORD child = GetProcessId(sei.hProcess);
     CloseHandle(sei.hProcess);
+    pipe_stop(th);
+    CloseHandle(pr.pipe);
+    bool reported = !pr.text.empty() && pr.client == child;
+    if (reported)
+        log += pr.text;
+    else if (!pr.text.empty())
+        log += "pipe: a report from process " + std::to_string(pr.client) + ", not the driver run, dropped\n";
+    else
+        log += "pipe: no report from the driver run\n";
     if (!ended) {
         log += "drivers: no exit in " + std::to_string(kDriverWaitMs / 60000) + " minutes\n";
         why = kDriverFailed;
         return false;
     }
-    std::string text;
-    if (read_file(out, text))
-        log += text;
-    remove_file(out);
     log += "drivers exit " + std::to_string(code) + "\n";
     if (code == 0)
         return true;
-    why = code == 2 ? kDriverDecline : kDriverFailed;
+    std::string other = code == 5 && reported ? driver_other(pr.text) : "";
+    why = code == 2 ? kDriverDecline : !other.empty() ? other : kDriverFailed;
     return false;
 }
 

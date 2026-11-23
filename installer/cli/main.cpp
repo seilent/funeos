@@ -185,7 +185,7 @@ private:
         if (read_line() != "yes")
             return;
         std::string log, why;
-        bool ok = drivers_elevate(nullptr, data_, dev_, log, why);
+        bool ok = drivers_elevate(nullptr, dev_, log, why);
         for (const std::string& l : lines_of(log))
             log_.line("driver: " + l);
         if (!ok)

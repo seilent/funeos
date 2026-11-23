@@ -256,7 +256,7 @@ DWORD WINAPI driver_work(void*)
     EnterCriticalSection(&g->lock);
     DriverDev dev = g->driver_dev;
     LeaveCriticalSection(&g->lock);
-    drivers_elevate(g->sheet, g->args.data, dev, log, why);
+    drivers_elevate(g->sheet, dev, log, why);
     EnterCriticalSection(&g->lock);
     for (const std::string& l : lines_of(log))
         g->driver_log.push_back(l);

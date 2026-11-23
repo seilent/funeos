@@ -40,10 +40,12 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
                                    const DriverPolicy& policy);
 std::string driver_text(const DriverPkg& p);
 std::string driver_refused(const std::string& arg);
+std::string driver_other(const std::string& log);
 
 #ifdef _WIN32
 int drivers_main(const std::vector<std::string>& args, bool dll_dirs);
-bool drivers_elevate(void* owner, const std::string& data, const DriverDev& dev, std::string& log, std::string& why);
+bool drivers_pipe_write(const std::string& pipe, const std::string& text);
+bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::string& why);
 #endif
 
 }

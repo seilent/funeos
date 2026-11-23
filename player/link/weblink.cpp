@@ -2,15 +2,18 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <unistd.h>
 
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../ui/app.h"
 #include "../lib/playlists.h"
+#include "../lib/tags.h"
 #include "../sys/mtp.h"
 #include "../ui/webmodel.h"
 #include "../web/cardfs.h"
 #include "../web/upload.h"
+#include "../web/host.h"
 #include "webop.h"
 #include "server.h"
 
@@ -58,6 +61,37 @@ LinkWriter op_body(uint32_t done, uint32_t failed, const std::vector<std::string
         w.u8(t::failedWhy, whys[i]);
     w.u32(t::dropped, dropped).u32(t::lists, lists);
     return w;
+}
+
+const char* web_mime(uint8_t codec)
+{
+    switch ((Codec)codec) {
+    case Codec::Mp3:
+        return "audio/mpeg";
+    case Codec::Flac:
+        return "audio/flac";
+    case Codec::Aac:
+        return "audio/mp4; codecs=\"mp4a.40.2\"";
+    case Codec::Alac:
+        return "audio/mp4; codecs=\"alac\"";
+    case Codec::Wav:
+        return "audio/wav";
+    case Codec::Aiff:
+        return "audio/aiff";
+    case Codec::Caf:
+        return "audio/x-caf";
+    case Codec::Opus:
+        return "audio/ogg; codecs=\"opus\"";
+    case Codec::Vorbis:
+        return "audio/ogg; codecs=\"vorbis\"";
+    default:
+        return nullptr;
+    }
+}
+
+uint64_t web_want(const WebPlay& w, const PlayEntry& e)
+{
+    return w.file_ms ? w.size * e.played_ms / w.file_ms : w.size;
 }
 
 }
@@ -133,6 +167,15 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::CARD_MARK:
     case m::CARD_END:
         return upload_command(p, c, now);
+    case m::WEB_PLAY:
+        web_play(p, c, now);
+        return true;
+    case m::WEB_PLAYED:
+        web_played(p, c);
+        return true;
+    case m::WEB_PLAY_END:
+        web_play_end(p, c);
+        return true;
     default:
         return false;
     }
@@ -153,6 +196,7 @@ void LinkServer::web_page(bool open)
         data_low_ = trashed_ = false;
         return;
     }
+    end_plays([](const WebPlay&) { return true; }, "the page left");
     run_end();
     prep_due_ = false;
     map_gen_ = 0;
@@ -171,6 +215,7 @@ std::string LinkServer::web_label(const Peer& p) const
 
 void LinkServer::web_closed(const Peer& p, int64_t now)
 {
+    end_plays([&](const WebPlay& w) { return w.gen == p.gen; }, "its session closed");
     if (!cards_)
         return;
     cards_->forget(p.gen);
@@ -178,6 +223,286 @@ void LinkServer::web_closed(const Peer& p, int64_t now)
         up_end(proto::val::ABORT_CODE::busy, "", "session", now);
     up_gone_.erase(p.gen);
     up_waits_.erase(p.gen);
+}
+
+void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
+{
+    auto fail = [&](uint8_t code, const char* text) { p.s->fail(c, code, text, now); };
+    const char* text = nullptr;
+    if (!cards_ || !streams_)
+        return fail(proto::err::busy, "no helper");
+    if (!c.body.has("track") || !c.body.has("snapRev"))
+        return fail(proto::err::badValue, "bad value");
+    if (std::count_if(web_waits_.begin(), web_waits_.end(), [&](const WebWait& x) { return x.gen == p.gen; }) +
+            std::count_if(web_swept_.begin(), web_swept_.end(), [&](const WebSwept& x) { return x.gen == p.gen; }) >=
+        proto::webStreamsMax + 2)
+        return fail(proto::err::busy, "too many plays");
+    std::shared_ptr<const Snapshot> s = app_.link_library();
+    if (!s)
+        return fail(proto::err::noLibrary, "no library");
+    if (c.body.u("snapRev") != snap_rev())
+        return fail(proto::err::staleRev, "library changed");
+    uint32_t t = link_tracks(*s, {c.body.u("track")})[0];
+    if (t == kNone)
+        return fail(proto::err::notFound, "not found");
+    const LibTrack& tr = s->track(t);
+    const char* mime = web_mime(tr.codec);
+    if (!mime)
+        return fail(proto::err::badValue, "not playable");
+    if (uint8_t e = card_gate(text))
+        return fail(e, text);
+    PathRec rec;
+    if (!read_path_rec(s->paths_fd(), tr.path, rec))
+        return fail(proto::err::notFound, "not found");
+    WebWait w;
+    WebPlay& pl = w.play;
+    pl.stream.assign((size_t)proto::webStreamIdBytes, '\0');
+    if (!web_->random(&pl.stream[0], pl.stream.size()))
+        return fail(proto::err::busy, "random");
+    LinkResult g = app_.web_play_gate(w.paused);
+    if (g.code)
+        return fail(g.code, g.text);
+    end_plays([&](const WebPlay& x) { return x.gen != p.gen; }, "another session plays");
+    auto own = [&](const auto& x) { return x.gen == p.gen; };
+    int64_t held = std::count_if(plays_.begin(), plays_.end(), own);
+    int64_t mine = std::count_if(web_waits_.begin(), web_waits_.end(), own);
+    for (size_t i = 0; i < web_waits_.size();) {
+        WebWait& x = web_waits_[i];
+        bool same = own(x);
+        if (same && held + mine < proto::webStreamsMax) {
+            i++;
+            continue;
+        }
+        const char* why = same ? "a newer play" : "another browser";
+        mine -= same;
+        {
+            std::lock_guard<std::mutex> l(x.job->mu);
+            x.job->cancel = true;
+        }
+        Peer* q = peer(x.gen);
+        if (q && q->web && q->s->open() && !q->s->ending())
+            q->s->fail(x.c, proto::err::busy, why, now);
+        log_info("funeos: web play %u superseded, %s\n", x.play.id, why);
+        w.paused = w.paused || x.paused;
+        web_swept_.push_back({x.gen, x.job, x.play.rel});
+        web_waits_.erase(web_waits_.begin() + (long)i);
+    }
+    if (!++play_ids_)
+        ++play_ids_;
+    pl.gen = p.gen;
+    pl.id = play_ids_;
+    pl.play_gen = app_.audible_gen();
+    pl.rel = rec.path;
+    pl.mime = mime;
+    pl.track = tr.id;
+    pl.dur_ms = tr.dur_ms;
+    pl.file_ms = tr.dur_ms;
+    if (track_sub(tr)) {
+        pl.begin_ms = tr.begin_ms;
+        pl.end_ms = tr.begin_ms + tr.dur_ms;
+        for (uint32_t i = 0; i < s->tracks(); i++)
+            if (s->track(i).path == tr.path)
+                pl.file_ms = std::max<uint64_t>(pl.file_ms, (uint64_t)s->track(i).begin_ms + s->track(i).dur_ms);
+    }
+    if (!link_play_entry(*s, t, pl.text))
+        pl.text.track = 0;
+    w.gen = p.gen;
+    w.holds = cards_->holds();
+    w.c = c;
+    w.c.body = LinkBody();
+    w.job = cards_->open_stream(pl.rel);
+    log_info("funeos: web play %u for session %u queued%s\n", pl.id, p.gen,
+             w.paused ? ", the card player paused" : "");
+    web_waits_.push_back(std::move(w));
+    c.deferred = true;
+}
+
+void LinkServer::web_waits(int64_t now)
+{
+    namespace t = proto::tag::WEB_PLAY_reply;
+    auto unpaused = [&](const WebWait& d, bool moved) {
+        if (!d.paused || moved)
+            return;
+        if (!web_waits_.empty())
+            web_waits_.back().paused = true;
+        else if (plays_.empty() && !up_ && !run_.open)
+            app_.web_play_resume();
+    };
+    for (size_t i = 0; i < web_swept_.size();) {
+        WebSwept& x = web_swept_[i];
+        if (!x.job->ready()) {
+            i++;
+            continue;
+        }
+        if (x.job->fd >= 0)
+            cards_->close_stream(x.job->fd, x.rel);
+        web_swept_.erase(web_swept_.begin() + (long)i);
+    }
+    for (size_t i = 0; i < web_waits_.size();) {
+        if (!web_waits_[i].job->ready()) {
+            i++;
+            continue;
+        }
+        WebWait d = std::move(web_waits_[i]);
+        web_waits_.erase(web_waits_.begin() + (long)i);
+        Peer* p = peer(d.gen);
+        bool live = p && p->web && p->s->open() && !p->s->ending(), moved = app_.audible_gen() != d.play.play_gen;
+        WebOpenJob& job = *d.job;
+        const char* why = job.code ? nullptr
+                          : !live ? "its session closed"
+                          : !p->s->owes(d.c) ? "its reply deadline"
+                          : moved ? "playing"
+                          : cards_->holds() != d.holds ? "hold"
+                                                       : nullptr;
+        if (job.code || why) {
+            if (job.fd >= 0)
+                cards_->close_stream(job.fd, d.play.rel);
+            if (why)
+                log_info("funeos: web play %u closed before its reply, %s\n", d.play.id, why);
+            else
+                log_info("funeos: web play %u not opened: %s\n", d.play.id, job.text.c_str());
+            if (live)
+                p->s->fail(d.c, why ? proto::err::busy : job.code, why ? std::string(why) : job.text, now);
+            unpaused(d, moved);
+            continue;
+        }
+        auto held = [&](const WebPlay& x) { return x.gen == d.gen; };
+        while (std::count_if(plays_.begin(), plays_.end(), held) >= proto::webStreamsMax) {
+            uint32_t old = std::find_if(plays_.begin(), plays_.end(), held)->id;
+            end_plays([&](const WebPlay& x) { return held(x) && x.id == old; }, "a newer play");
+        }
+        if (!streams_ || !streams_->stream_open(d.play.stream, job.fd, job.size, p->web->ip, d.play.mime)) {
+            cards_->close_stream(job.fd, d.play.rel);
+            p->s->fail(d.c, proto::err::busy, "stopped", now);
+            unpaused(d, moved);
+            continue;
+        }
+        cards_->close_fd(job.fd);
+        job.fd = -1;
+        d.play.size = job.size;
+        LinkWriter r;
+        r.bytes(t::stream, d.play.stream.data(), d.play.stream.size())
+            .str(t::mime, d.play.mime)
+            .u64(t::size, job.size)
+            .u32(t::playId, d.play.id)
+            .u32(t::durationMs, d.play.dur_ms);
+        if (d.play.end_ms)
+            r.u32(t::beginMs, d.play.begin_ms).u32(t::endMs, d.play.end_ms);
+        log_info("funeos: web play %u streams to session %u, %llu bytes\n", d.play.id, d.gen,
+                 (unsigned long long)job.size);
+        plays_.push_back(std::move(d.play));
+        p->s->reply(d.c, r, now);
+    }
+}
+
+void LinkServer::web_played(Peer& p, const LinkCommand& c)
+{
+    uint32_t id = (uint32_t)c.body.u("playId");
+    auto it =
+        std::find_if(plays_.begin(), plays_.end(), [&](const WebPlay& w) { return w.gen == p.gen && w.id == id; });
+    if (it == plays_.end()) {
+        log_info("funeos: web played sample for play %u of session %u with no stream, dropped\n", id, p.gen);
+        return;
+    }
+    WebPlay& w = *it;
+    PlaySample s;
+    s.boot_ms = clock_().boot;
+    s.key = w.id;
+    s.track = w.track;
+    s.pos_ms = (int64_t)c.body.u("positionMs");
+    s.dur_ms = w.dur_ms;
+    s.playing = c.body.u("playing") != 0;
+    s.seek = c.body.u("seek") != 0;
+    w.playing = s.playing;
+    w.tracker.sample(s);
+    if (w.size && w.file_ms)
+        log_info("funeos: web play %u lead %lld ms, %llu of %llu bytes served\n", w.id,
+                 (long long)((int64_t)(w.served * w.file_ms / w.size) - (int64_t)w.begin_ms - s.pos_ms),
+                 (unsigned long long)w.served, (unsigned long long)w.size);
+    if (w.tracker.need_text())
+        w.tracker.text() = w.text;
+    for (PlayEntry& e : w.tracker.take()) {
+        if (!e.track) {
+            log_info("funeos: browser play past the rule with no artist tag, not logged\n");
+            continue;
+        }
+        e.web = true;
+        w.owed.push_back(e);
+    }
+    web_owed(w);
+}
+
+void LinkServer::web_owed(WebPlay& w)
+{
+    for (size_t i = 0; i < w.owed.size();) {
+        if (w.served * 2 < web_want(w, w.owed[i])) {
+            i++;
+            continue;
+        }
+        app_.web_play_log(w.owed[i], clock_().boot);
+        w.owed.erase(w.owed.begin() + (long)i);
+    }
+}
+
+void LinkServer::web_play_end(Peer& p, const LinkCommand& c)
+{
+    uint32_t id = (uint32_t)c.body.u("playId");
+    end_plays([&](const WebPlay& w) { return w.gen == p.gen && w.id == id; }, "its end");
+}
+
+void LinkServer::end_plays(const std::function<bool(const WebPlay&)>& which, const char* why, bool tell)
+{
+    for (size_t i = 0; i < plays_.size();) {
+        if (!which(plays_[i])) {
+            i++;
+            continue;
+        }
+        WebPlay w = std::move(plays_[i]);
+        plays_.erase(plays_.begin() + (long)i);
+        log_info("funeos: web play %u of session %u closed, %s\n", w.id, w.gen, why);
+        for (const PlayEntry& e : w.owed)
+            log_info("funeos: browser play past the rule with %llu of %llu bytes served, not logged\n",
+                     (unsigned long long)w.served, (unsigned long long)web_want(w, e));
+        if (tell && streams_)
+            streams_->stream_end(w.stream);
+        if (cards_)
+            cards_->unstream(w.rel);
+    }
+}
+
+void LinkServer::web_served(const std::string& id, uint64_t bytes)
+{
+    for (WebPlay& w : plays_)
+        if (w.stream == id) {
+            w.served = std::max(w.served, std::min(bytes, w.size));
+            web_owed(w);
+        }
+}
+
+void LinkServer::web_plays_dropped()
+{
+    end_plays([](const WebPlay&) { return true; }, "a card hold", false);
+    for (WebWait& w : web_waits_)
+        if (cards_ && w.job->ready() && w.job->fd >= 0) {
+            cards_->close_stream(w.job->fd, w.play.rel);
+            w.job->fd = -1;
+        }
+    for (WebSwept& x : web_swept_)
+        if (cards_ && x.job->ready() && x.job->fd >= 0) {
+            cards_->close_stream(x.job->fd, x.rel);
+            x.job->fd = -1;
+        }
+}
+
+std::string LinkServer::web_browser() const
+{
+    for (const WebPlay& w : plays_)
+        for (const auto& p : peers_)
+            if (p->gen == w.gen && p->web) {
+                std::string label = web_label(*p);
+                return label.empty() ? p->web->ip : label;
+            }
+    return std::string();
 }
 
 std::vector<WebChange> LinkServer::web_changes() const
@@ -469,7 +794,8 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
         q.origin = WebOrigin::List;
         q.paths = {source};
     }
-    std::vector<std::string> busy = app_.web_busy();
+    std::vector<std::string> busy = app_.web_busy(), open = cards_->streamed();
+    busy.insert(busy.end(), open.begin(), open.end());
     for (const std::string& r : q.paths)
         for (const std::string& b : busy)
             if (b == r || (b.size() > r.size() && b.compare(0, r.size(), r) == 0 && b[r.size()] == '/'))
@@ -677,7 +1003,7 @@ std::shared_ptr<WebCardJob> LinkServer::empty_step()
 
 void LinkServer::drain_tick(int64_t now)
 {
-    bool hold = app_.dap_audible() || up_;
+    bool hold = app_.dap_audible() || up_ || web_streaming();
     cards_->set_hold(hold);
     if (empty_ && empty_->ready()) {
         empty_run_.failed += empty_->failed;
@@ -1449,6 +1775,11 @@ void LinkServer::web_poll(int64_t now)
     if (!web_)
         return;
     card_poll(now);
+    web_waits(now);
+    if (!plays_.empty()) {
+        uint32_t g = app_.audible_gen();
+        end_plays([g](const WebPlay& w) { return w.play_gen != g; }, "a play start on the device");
+    }
     if (cards_) {
         up_poll(now);
         card_prep(now);
@@ -1495,10 +1826,11 @@ void LinkServer::web_wake(int64_t now)
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
-    bool drain = drain_due_ && !app_.dap_audible() && !up_ && !app_.link_card_busy() && !app_.link_mtp() &&
-                 !cards_->cardfw_held();
-    if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || prep_ || drain_ || empty_ ||
-        restore_ || sum_ || map_ || drain || !up_jobs_.empty() || !put_checks_.empty())
+    bool drain = cards_ && drain_due_ && !app_.dap_audible() && !up_ && !web_streaming() && !app_.link_card_busy() &&
+                 !app_.link_mtp() && !cards_->cardfw_held();
+    if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || !web_waits_.empty() ||
+        !web_swept_.empty() || prep_ || drain_ || empty_ || restore_ || sum_ || map_ || drain || !up_jobs_.empty() ||
+        !put_checks_.empty())
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     if (run_.open && !run_.jobs && !up_)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);

@@ -127,6 +127,7 @@ public:
     void sync(int64_t now);
     void track_changed(int64_t now);
     void rows_changed();
+    void from_changed();
     bool next_moved();
     void next_changed();
     enum Site : uint8_t {
@@ -501,6 +502,7 @@ public:
         return {b.a, b.old_a, b.dim, b.hand};
     }
     bool test_hand_timed() const { return handed_from_ >= 0 || handed_out_ >= 0; }
+    const std::string& test_from() const { return shown_.from; }
     BackdropProgram test_program(int64_t now) const { return backdrop_program(backdrop(now)); }
     const Image* backdrop_old() const { return bd_prev_.get(); }
     const Image* shot_mix() const { return mix_.get(); }
@@ -760,6 +762,7 @@ public:
     }
     void set_phone_track(bool on) { phone_track_ = on; }
     void set_switching(bool on) { switching_ = on; }
+    void set_browser(const std::string* line) { browser_ = line; }
     bool want_variant() const { return phone_ && phone_track_; }
     bool variant() const { return variant_; }
     void set_variant(bool v, int64_t now);
@@ -1040,6 +1043,7 @@ private:
                status_play() != play_drawn_;
     }
     const BtPhone* phone_ = nullptr;
+    const std::string* browser_ = nullptr;
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;
     const int* svc_heart_ = nullptr;

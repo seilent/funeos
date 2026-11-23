@@ -1002,6 +1002,11 @@ bool LinkSession::answer(const LinkCommand& c, uint8_t flags, const std::vector<
     return fd_ >= 0;
 }
 
+bool LinkSession::owes(const LinkCommand& c) const
+{
+    return std::any_of(opens_.begin(), opens_.end(), [&](const Open& o) { return o.seq == c.seq && o.type == c.type; });
+}
+
 bool LinkSession::reply(const LinkCommand& c, const LinkWriter& body, int64_t now)
 {
     return answer(c, proto::flagReply, body.data(), now);

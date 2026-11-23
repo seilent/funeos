@@ -549,9 +549,17 @@ public:
     bool link_mtp() const { return sys_ && sys_->usb_mtp_busy(); }
     bool link_card_ro() const;
     bool dap_audible() const;
+    uint32_t audible_gen()
+    {
+        play_edge();
+        return audible_gen_;
+    }
     LinkResult web_card_work(bool run_open);
     bool web_card_playing() const;
     int link_usb() const { return sys_ ? (int)sys_->usb_row() : -1; }
+    LinkResult web_play_gate(bool& paused);
+    void web_play_resume();
+    void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
     std::vector<uint32_t> web_queue() const;
     uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold) { return pled_.relink(moved, fold); }
@@ -2240,6 +2248,7 @@ private:
     void web_trash_tick(int64_t now);
     void open_web_pair(int64_t now);
     std::string web_card_value() const;
+    void play_edge();
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Brightness, Search, Wifi, UsbDac, UsbAnswer
     };
@@ -4909,10 +4918,11 @@ private:
     LedPage web_page_;
     WebSend* web_send_ = nullptr;
     WebModel web_m_;
+    std::string np_browser_;
     std::vector<uint32_t> web_forget_;
     std::vector<std::string> web_values_;
     uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0;
-    bool web_ask_wait_ = false;
+    bool web_ask_wait_ = false, audible_ = false;
     std::vector<uint32_t> web_empty_ids_;
     uint64_t web_empty_key_ = 0;
     uint32_t web_empty_gen_ = 0, web_sheet_gone_ = 0;
@@ -4920,6 +4930,7 @@ private:
     int web_reopen_ = 0;
     int64_t web_trash_at_ = -1;
     WebModel web_changes_shown_;
+    uint32_t audible_gen_ = 0;
     int64_t web_opened_at_ = -1, web_pair_at_ = -1;
     PairPage pair_page_;
     WifiPage wifi_page_;

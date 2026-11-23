@@ -21,6 +21,7 @@
 #include "../lib/section.h"
 #include "../lib/util.h"
 #include "../ui/pledit.h"
+#include "host.h"
 #include "upload.h"
 
 namespace fd {
@@ -728,6 +729,15 @@ struct WebCards::State {
     bool loaded = false;
     std::atomic<bool> hold{false};
     WebTrashSum sum;
+    std::vector<std::string> streams;
+    uint32_t fds = 0;
+
+    std::vector<std::string> busy(std::vector<std::string> b)
+    {
+        std::lock_guard<std::mutex> l(mu);
+        b.insert(b.end(), streams.begin(), streams.end());
+        return b;
+    }
 
     void publish(uint64_t card)
     {
@@ -1140,11 +1150,35 @@ void WebCards::close_fat(bool held)
     });
 }
 
-void WebCards::card_hold() { close_fat(true); }
+void WebCards::card_hold()
+{
+    holds_++;
+    close_fat(true);
+    if (streams_)
+        streams_->streams_drop();
+}
 
-bool WebCards::card_held() { return st_->closed.load(); }
+bool WebCards::card_held()
+{
+    uint32_t fds;
+    {
+        std::lock_guard<std::mutex> l(st_->mu);
+        fds = st_->fds;
+    }
+    return st_->closed.load() && !fds && (!streams_ || streams_->streams_dropped());
+}
 
-pid_t WebCards::card_holder() { return persist_ ? persist_->tid() : 0; }
+pid_t WebCards::card_holder()
+{
+    if (!st_->closed.load() || !streams_)
+        return persist_ ? persist_->tid() : 0;
+    {
+        std::lock_guard<std::mutex> l(st_->mu);
+        if (st_->fds)
+            return getpid();
+    }
+    return streams_->streams_pid();
+}
 
 void WebCards::page_close() { close_fat(false); }
 
@@ -2478,8 +2512,10 @@ std::vector<std::pair<uint32_t, std::string>> WebCards::tracks(const Snapshot* s
     if (!map || !s || map->gen != s->gen())
         return out;
     std::vector<bool> inner = nested(rels);
+    std::vector<std::string> held = busy, open = streamed();
+    held.insert(held.end(), open.begin(), open.end());
     for (size_t i = 0; i < rels.size(); i++) {
-        uint32_t t = inner[i] || in_use(busy, rels[i]) ? kNone : lib_track(map.get(), s, rels[i]);
+        uint32_t t = inner[i] || in_use(held, rels[i]) ? kNone : lib_track(map.get(), s, rels[i]);
         if (t != kNone)
             out.push_back({t, rels[i]});
     }
@@ -2505,12 +2541,97 @@ std::shared_ptr<const WebPathMap> WebCards::path_map() const
     return st_->map;
 }
 
+std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
+{
+    auto job = std::make_shared<WebOpenJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, rel] {
+        WebCardOps& o = *st->ops;
+        bool cancel;
+        {
+            std::lock_guard<std::mutex> l(job->mu);
+            cancel = job->cancel;
+        }
+        if (cancel)
+            return job->fail(proto::err::busy, "a newer play");
+        std::vector<std::string> parts;
+        if (!web_split(rel, parts) || parts.empty())
+            return job->fail(proto::err::badValue, "bad path");
+        int root = open_root(o, c, *job);
+        if (root < 0)
+            return;
+        int fd = -1, err = 0;
+        struct stat s {};
+        {
+            WebWalk w(o, root);
+            int dir = w.dir(parts, parts.size() - 1, err);
+            const WebEntry* e = dir >= 0 ? w.has(dir, parts.back()) : nullptr;
+            if (dir >= 0 && !e)
+                err = ENOENT;
+            else if (e && e->dir)
+                err = EISDIR;
+            else if (e && (fd = o.openat(dir, parts.back().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0)) < 0)
+                err = errno;
+            else if (fd >= 0 && fstat(fd, &s) != 0)
+                err = errno;
+            else if (fd >= 0 && !S_ISREG(s.st_mode))
+                err = EINVAL;
+        }
+        o.close(root);
+        if (err || fd < 0) {
+            if (fd >= 0)
+                o.close(fd);
+            if (err != ENOENT && err != ENOTDIR)
+                fprintf(stderr, "funeos: web stream %s: %s\n", rel.c_str(), strerror(err ? err : EIO));
+            return job->fail(walk_code(err ? err : EIO), err ? strerror(err) : "open");
+        }
+        {
+            std::lock_guard<std::mutex> l(st->mu);
+            st->streams.push_back(rel);
+            st->fds++;
+        }
+        job->fd = fd;
+        job->size = (uint64_t)s.st_size;
+        job->finish();
+    });
+    return job;
+}
+
+void WebCards::close_stream(int fd, const std::string& rel)
+{
+    close_fd(fd);
+    unstream(rel);
+}
+
+void WebCards::close_fd(int fd)
+{
+    if (fd < 0)
+        return;
+    st_->ops->close(fd);
+    std::lock_guard<std::mutex> l(st_->mu);
+    st_->fds--;
+}
+
+void WebCards::unstream(const std::string& rel)
+{
+    std::lock_guard<std::mutex> l(st_->mu);
+    auto it = std::find(st_->streams.begin(), st_->streams.end(), rel);
+    if (it != st_->streams.end())
+        st_->streams.erase(it);
+}
+
+std::vector<std::string> WebCards::streamed() const { return st_->busy({}); }
+
 std::shared_ptr<WebCardJob> WebCards::op(WebOpReq q)
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, q] { run_op(*st, c, q, *job); });
+    queue(c, job, [st, job, c, q]() mutable {
+        q.busy = st->busy(std::move(q.busy));
+        run_op(*st, c, q, *job);
+    });
     return job;
 }
 
@@ -2891,8 +3012,9 @@ std::shared_ptr<WebCardJob> WebCards::put_check(WebPutReq q)
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, q] {
+    queue(c, job, [st, job, c, q]() mutable {
         WebCardOps& o = *st->ops;
+        q.busy = st->busy(std::move(q.busy));
         if (!card_ok(*st, c, q.mtp, *job))
             return;
         int root = open_root(o, c, *job);
@@ -2928,8 +3050,9 @@ std::shared_ptr<WebCardJob> WebCards::put_open(WebPutReq q, std::shared_ptr<WebP
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, q, part] {
+    queue(c, job, [st, job, c, q, part]() mutable {
         WebCardOps& o = *st->ops;
+        q.busy = st->busy(std::move(q.busy));
         if (part->closed.load())
             return job->fail(proto::err::busy, "ended");
         if (!card_ok(*st, c, q.mtp, *job))
@@ -3055,8 +3178,9 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, part, sha, tq] {
+    queue(c, job, [st, job, c, part, sha, tq]() mutable {
         WebCardOps& o = *st->ops;
+        tq.busy = st->busy(std::move(tq.busy));
         if (part->closed.load())
             return job->fail(proto::err::busy, "ended");
         auto done = [&] {

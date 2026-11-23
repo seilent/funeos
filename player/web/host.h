@@ -21,6 +21,7 @@ constexpr int64_t kWebBindMs = 2000;
 constexpr int64_t kWebBindStepMs = 100;
 constexpr int64_t kWebStopMs = 2000;
 constexpr int64_t kWebSaveStepMs = 50;
+constexpr int64_t kWebDropMs = 5000;
 constexpr int kWebCtlBatch = 8;
 constexpr int kWebSockBuf = 65536;
 constexpr uint64_t kWebHelperAs = 16ull << 20;
@@ -29,6 +30,17 @@ constexpr const char* kWebHelperRoot = "/usr/share/funeos";
 
 static_assert(board::kWebPeers == 0 || board::kWebId > 0,
               "a board with web peers runs funeos-web as its kWebId, never as root");
+
+class WebStreams {
+public:
+    virtual ~WebStreams() {}
+    virtual bool stream_open(const std::string& id, int fd, uint64_t size, const std::string& ip,
+                             const std::string& mime) = 0;
+    virtual void stream_end(const std::string& id) = 0;
+    virtual void streams_drop() = 0;
+    virtual bool streams_dropped() const = 0;
+    virtual pid_t streams_pid() const = 0;
+};
 
 class WebOps {
 public:
@@ -51,7 +63,7 @@ struct WebHostOptions {
     std::function<void(bool)> hold;
 };
 
-class WebHost : public WebSend {
+class WebHost : public WebSend, public WebStreams {
 public:
     WebHost(LinkServer& link, WebHostOptions o);
     ~WebHost() override;
@@ -81,6 +93,13 @@ public:
     WebAnswer restore_all() override;
     std::vector<uint32_t> trash_ids(WebTrash& sum) override;
 
+    bool stream_open(const std::string& id, int fd, uint64_t size, const std::string& ip,
+                     const std::string& mime) override;
+    void stream_end(const std::string& id) override;
+    void streams_drop() override;
+    bool streams_dropped() const override { return !dropping_; }
+    pid_t streams_pid() const override { return dropping_ ? pid_ : 0; }
+
 private:
     void opened();
     bool ready() const;
@@ -104,10 +123,13 @@ private:
     uint32_t opening_ = 0, builds_ = 0;
     int lfd_ = -1, ctl_ = -1;
     pid_t pid_ = 0;
-    bool held_ = false, stopping_ = false, killed_ = false, running_ = false, sticky_ = false;
-    int64_t kill_at_ = -1, bind_from_ = -1, bind_at_ = -1;
+    bool held_ = false, stopping_ = false, killed_ = false, running_ = false, sticky_ = false, dropping_ = false;
+    bool late_ = false;
+    int drops_ = 0;
+    int64_t kill_at_ = -1, bind_from_ = -1, bind_at_ = -1, drop_at_ = -1, last_ = 0;
 };
 
 std::string web_exit_text(int st);
+std::string web_hex(const std::string& raw);
 
 }

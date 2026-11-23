@@ -543,6 +543,7 @@ void App::start(int64_t now)
     np_.set_key_seek(&key_seek_);
     np_.set_clock(&status_clock_, &status_percent_, &status_volume_);
     np_.set_phone(&phone_view_, bt_present_ ? &tap_ : nullptr);
+    np_.set_browser(&np_browser_);
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
     lock_.set_phone_art(&art_, &phone_);
@@ -4977,7 +4978,7 @@ void App::track_play()
 
 void App::write_play(PlayEntry& e, int64_t boot, bool rx)
 {
-    const char* from = rx ? "received " : "";
+    const char* from = e.web ? "browser " : rx ? "received " : "";
     if (prefs().scrobble == Scrobble::Off) {
         log_info("funeos: %splay past the rule, scrobble off\n", from);
         return;
@@ -13174,6 +13175,14 @@ bool App::dap_audible() const
     return (player_ && player_->will_play()) || (phone_.active && phone_.playing()) || dac_held();
 }
 
+void App::play_edge()
+{
+    bool a = dap_audible();
+    if (a && !audible_)
+        audible_gen_++;
+    audible_ = a;
+}
+
 LinkResult App::web_card_work(bool run_open)
 {
     if (!player_ || !player_->will_play())
@@ -13187,6 +13196,27 @@ LinkResult App::web_card_work(bool run_open)
 }
 
 bool App::web_card_playing() const { return player_ && player_->will_play(); }
+
+LinkResult App::web_play_gate(bool& paused)
+{
+    paused = false;
+    if (phone_.active || dac_held())
+        return LinkResult(proto::err::busy, "receiver");
+    if (!player_ || !player_->will_play())
+        return LinkResult();
+    play_owed_ = 0;
+    player_->pause();
+    paused = true;
+    return LinkResult();
+}
+
+void App::web_play_resume()
+{
+    if (!player_ || player_->will_play() || link_play_busy())
+        return;
+    log_info("funeos: web play failed, the card player resumes\n");
+    player_->resume();
+}
 
 std::vector<std::string> App::web_busy() const
 {
@@ -13299,6 +13329,14 @@ void App::set_web_model(const WebModel& m, int64_t now)
         web_trash_at_ = now;
     if (m != web_m_)
         web_m_ = m;
+    std::string line = m.browser.empty() ? std::string() : "playing in browser " + m.browser;
+    if (line == np_browser_)
+        return;
+    np_browser_ = line;
+    if (np_frozen())
+        np_owed_ = true;
+    else
+        np_.from_changed();
 }
 
 std::string App::web_address() const
@@ -13434,7 +13472,8 @@ void App::web_rows()
         web_m_.armed ? "waiting for browser" : !web_m_.running ? "unavailable" : "",
         user + suffix,
         !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
-        c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none",
+        (c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none") +
+            (web_m_.browser.empty() ? "" : ", playing in browser"),
         web_card_value(),
         web_trash_value()};
     if (values == web_values_)
@@ -13452,7 +13491,7 @@ void App::web_rows()
     bool named = web_m_.ready && !web_m_.user.empty();
     row(K::WebAccount, "account", user, account, named ? row_upper(suffix) : suffix, named);
     row(K::WebBrowsers, "browsers", values[3], browsers);
-    row(K::WebConnected, "connected", values[4], {});
+    row(K::WebConnected, "connected", values[4], {"4 browsers, playing in browser"});
     std::string count = erasing_count(kWebFitCount);
     std::vector<std::string> changes = {"none", "4 browsers, data low", "255.255.255.255, " + count + ", data low",
                                         std::string((size_t)proto::webLabelMaxBytes, 'w') + ", " + count +
@@ -13889,6 +13928,7 @@ bool App::web_leave(int64_t now)
 
 void App::web_tick(int64_t now)
 {
+    play_edge();
     if (!web_send_ || !in_stack(PageId::Web)) {
         web_ask_wait_ = false;
         return;

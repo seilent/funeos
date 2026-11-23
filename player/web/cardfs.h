@@ -19,6 +19,7 @@ namespace fd {
 
 class Persist;
 class Snapshot;
+class WebStreams;
 struct WebPart;
 
 constexpr int kWebDepthMax = 64;
@@ -189,6 +190,12 @@ struct WebCardJob {
     void finish();
 };
 
+struct WebOpenJob : WebCardJob {
+    int fd = -1;
+    uint64_t size = 0;
+    bool cancel = false;
+};
+
 struct WebTrashEntry {
     uint32_t seq = 0;
     WebOrigin origin = WebOrigin::File;
@@ -262,6 +269,13 @@ public:
     void set_build(uint64_t build);
     std::shared_ptr<WebCardJob> map(std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<const WebPathMap> path_map() const;
+    std::shared_ptr<WebOpenJob> open_stream(const std::string& rel);
+    void close_stream(int fd, const std::string& rel);
+    void close_fd(int fd);
+    void unstream(const std::string& rel);
+    std::vector<std::string> streamed() const;
+    void set_streams(WebStreams* s) { streams_ = s; }
+    uint32_t holds() const { return holds_; }
     WebTrashSum trash_sum() const;
     std::vector<std::pair<uint32_t, std::string>> tracks(const Snapshot* s, const std::vector<std::string>& rels,
                                                          const std::vector<std::string>& busy) const;
@@ -290,6 +304,8 @@ private:
     void close_fat(bool held);
 
     Persist* persist_;
+    WebStreams* streams_ = nullptr;
+    uint32_t holds_ = 0;
     std::function<WebCard()> card_;
     std::shared_ptr<State> st_;
     std::string dir_;

@@ -143,6 +143,8 @@ NowPlaying::Shown NowPlaying::current() const
         s.img = phone_->img;
         return s;
     }
+    if (browser_)
+        s.from = *browser_;
     if (!player_)
         return s;
     s.key = player_->key();
@@ -269,6 +271,15 @@ void NowPlaying::rows_changed()
         mark_ = has_lyrics();
         mark(kSiteRowsChanged);
     }
+}
+
+void NowPlaying::from_changed()
+{
+    Scope scope(Fit::Kept, "np");
+    if (variant_)
+        return;
+    shown_.from = browser_ ? *browser_ : std::string();
+    mark(kSiteRowsChanged);
 }
 
 void NowPlaying::slide_lock()
@@ -1560,7 +1571,7 @@ void NowPlaying::warm_shown(std::vector<WarmText>& out) const
 {
     Scope scope(Fit::Kept, "np");
     Shown s = current();
-    if (variant_)
+    if (variant_ || !s.from.empty())
         warm_add(out, from_role().style(), s.from);
     std::vector<std::string> next{s.next};
     for (int i = 1; i < next_lines(); i++)
@@ -1668,7 +1679,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
     int top_dy = fx_round(to_px(parts.top_dy));
-    if (variant_)
+    if (variant_ || (!shown_.from.empty() && !lyrics_shown()))
         draw_text(c, from_role().style(), shown_.from, to64(kLay.text_x), px(kLay.from_y) + top_dy,
                   alpha256(from_role().alpha) * parts.top >> 8, text_clip);
     if (lyrics_shown()) {
@@ -1768,7 +1779,7 @@ void NowPlaying::part_rects(Rect* out) const
     Scope scope(Fit::Kept, "np");
     int ap = artist_role().style().px, lp = album_role().style().px;
     int top = px(tok::npArtistY) - fonts_.ascent(ap);
-    if (variant_)
+    if (variant_ || !shown_.from.empty())
         top = std::min(top, px(tok::npFromBaseline) - fonts_.ascent(from_role().style().px));
     int mid = (px(tok::npArtistY) + fonts_.descent(ap) + px(tok::npAlbumY) - fonts_.ascent(lp) + 1) / 2;
     Rect bar = bar_rect();

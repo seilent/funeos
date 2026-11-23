@@ -10788,8 +10788,8 @@ int main(int argc, char** argv)
         watch(scrob->event_fd());
     }
     companion.set_scrob(scrob.get());
-    std::unique_ptr<WebCards> cards;
     std::unique_ptr<WebHost> web;
+    std::unique_ptr<WebCards> cards;
     if (net && kWebUi) {
         cards = std::make_unique<WebCards>(&persist);
         cards->set_card([&sys, &library, root = dirs.root] {
@@ -10821,6 +10821,7 @@ int main(int argc, char** argv)
         web_dev_spawn(dev_dir, wo.exe, wo.root);
 #endif
         web = std::make_unique<WebHost>(companion, wo);
+        cards->set_streams(web.get());
         app.set_web(web.get());
     }
     auto scrob_dev = [&]() {

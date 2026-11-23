@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -31,6 +32,36 @@ std::string web_exit_text(int st)
     if (WIFSIGNALED(st))
         return "signal " + std::to_string(WTERMSIG(st));
     return "gone";
+}
+
+std::string web_hex(const std::string& raw)
+{
+    static const char* d = "0123456789abcdef";
+    std::string s;
+    for (unsigned char ch : raw) {
+        s += d[ch >> 4];
+        s += d[ch & 15];
+    }
+    return s;
+}
+
+namespace {
+
+bool served_line(const std::string& msg, std::string& id, uint64_t& bytes)
+{
+    if (msg.size() < 7 + 32 + 2 || msg.compare(0, 7, "served ") || msg[7 + 32] != ' ')
+        return false;
+    std::string hex = msg.substr(7, 32), n = msg.substr(7 + 33);
+    if (hex.find_first_not_of("0123456789abcdef") != std::string::npos || n.empty() || n.size() > 19 ||
+        n.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    id.clear();
+    for (size_t i = 0; i < hex.size(); i += 2)
+        id.push_back((char)strtol(hex.substr(i, 2).c_str(), nullptr, 16));
+    bytes = strtoull(n.c_str(), nullptr, 10);
+    return true;
+}
+
 }
 
 bool WebOps::reap(pid_t pid, int* st)
@@ -72,10 +103,12 @@ int WebOps::sockopt(int fd, int opt, int value) { return setsockopt(fd, SOL_SOCK
 
 WebHost::WebHost(LinkServer& link, WebHostOptions o) : link_(link), o_(std::move(o)), ops_(o_.ops ? o_.ops : &own_ops_)
 {
+    link_.set_streams(this);
 }
 
 WebHost::~WebHost()
 {
+    link_.set_streams(nullptr);
     link_.set_web(nullptr);
     close_ctl();
     close_listen();
@@ -125,7 +158,12 @@ void WebHost::opened()
 
 void WebHost::tick(const WebWant& w, int64_t now)
 {
+    last_ = now;
     reap(now);
+    if (dropping_ && drop_at_ < 0)
+        drop_at_ = now + kWebDropMs;
+    if (dropping_ && running_ && now >= drop_at_)
+        fault("drop: no answer in " + std::to_string(kWebDropMs / 1000) + " s", now);
     if (stopping_ && pid_ > 0 && !killed_ && now >= kill_at_) {
         ops_->signal(pid_, SIGKILL);
         killed_ = true;
@@ -300,6 +338,9 @@ void WebHost::exited(int st, int64_t now)
 {
     pid_t was = pid_;
     pid_ = 0;
+    dropping_ = late_ = false;
+    drops_ = 0;
+    drop_at_ = -1;
     bool asked = stopping_;
     stopping_ = killed_ = false;
     kill_at_ = -1;
@@ -385,6 +426,7 @@ void WebHost::admit(const std::string& ip, int64_t now)
 
 void WebHost::ctl_read(int64_t now)
 {
+    last_ = now;
     for (int k = 0; k < kWebCtlBatch && ctl_ >= 0; k++) {
         char buf[64];
         alignas(cmsghdr) char cb[CMSG_SPACE(sizeof(int) * 4)];
@@ -417,7 +459,21 @@ void WebHost::ctl_read(int64_t now)
             close_ctl();
             return;
         }
-        std::string msg(buf, (size_t)n), ip = msg.size() > 5 ? msg.substr(5) : "";
+        std::string msg(buf, (size_t)n), ip = msg.size() > 5 ? msg.substr(5) : "", id;
+        uint64_t bytes = 0;
+        bool whole = n > 0 && !fds && !(m.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
+        if (whole && msg == "dropped" && dropping_) {
+            if (--drops_ > 0)
+                continue;
+            dropping_ = false;
+            drop_at_ = -1;
+            log_info("funeos: web helper dropped its streams\n");
+            continue;
+        }
+        if (whole && served_line(msg, id, bytes)) {
+            link_.web_served(id, bytes);
+            continue;
+        }
         in_addr a{};
         char text[INET_ADDRSTRLEN] = {};
         if (n == 0 || fds || (m.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || msg.compare(0, 5, "open ") != 0 ||
@@ -439,6 +495,8 @@ int64_t WebHost::next_at(int64_t now) const
     };
     if (stopping_ && !killed_)
         at(kill_at_);
+    if (dropping_)
+        at(drop_at_ >= 0 ? drop_at_ : now);
     at(bind_at_);
     if (held_ && saved_ && !saved_->ready())
         at(now + kWebSaveStepMs);
@@ -471,6 +529,7 @@ WebModel WebHost::model(int64_t now)
     m.used = link_.web_used();
     m.changes = link_.web_changes();
     m.data_low = link_.web_data_low();
+    m.browser = link_.web_browser();
     m.trash = web_trash_of(link_.web_trash_head());
     m.trashed = link_.web_trashed();
     if (const WebAsk* k = link_.web_ask())
@@ -514,6 +573,42 @@ std::vector<uint32_t> WebHost::trash_ids(WebTrash& sum)
     WebTrashSum t = link_.web_trash();
     sum = web_trash_of(t);
     return t.ids;
+}
+
+bool WebHost::stream_open(const std::string& id, int fd, uint64_t size, const std::string& ip,
+                          const std::string& mime)
+{
+    if (!running_ || ctl_ < 0)
+        return false;
+    std::string msg = "stream " + web_hex(id) + " " + std::to_string(size) + " " + ip + " " + mime;
+    if (reply(msg.c_str(), fd)) {
+        late_ = late_ || dropping_;
+        return true;
+    }
+    fault("control socket: " + std::string(strerror(errno)), last_);
+    return false;
+}
+
+void WebHost::stream_end(const std::string& id)
+{
+    if (!running_ || ctl_ < 0)
+        return;
+    std::string msg = "end " + web_hex(id);
+    if (!reply(msg.c_str(), -1))
+        fault("control socket: " + std::string(strerror(errno)), last_);
+}
+
+void WebHost::streams_drop()
+{
+    link_.web_plays_dropped();
+    if (pid_ <= 0 || (dropping_ && !late_))
+        return;
+    dropping_ = true;
+    late_ = false;
+    drops_++;
+    drop_at_ = -1;
+    if (running_ && ctl_ >= 0 && !reply("drop", -1))
+        fault("control socket: " + std::string(strerror(errno)), last_);
 }
 
 void WebHost::save()

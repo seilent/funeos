@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <ctime>
 #include <deque>
@@ -69,6 +70,8 @@ struct BtEvent;
 struct PlayEntry;
 class WebCards;
 struct WebCardJob;
+struct WebOpenJob;
+class WebStreams;
 enum class DelWhy : uint8_t;
 struct WebChange;
 struct WebTrashSum;
@@ -197,6 +200,16 @@ struct LinkEq {
     std::string headset;
 };
 
+struct WebPlay {
+    uint32_t gen = 0, id = 0, play_gen = 0, dur_ms = 0, begin_ms = 0, end_ms = 0;
+    uint64_t track = 0, size = 0, served = 0, file_ms = 0;
+    std::string stream, rel, mime;
+    PlayEntry text;
+    PlayTracker tracker{true};
+    std::vector<PlayEntry> owed;
+    bool playing = false;
+};
+
 class LinkServer : public LinkHandler {
 public:
     LinkServer(App& app, const LinkHello& hello, LinkClock clock);
@@ -230,8 +243,16 @@ public:
     void set_cards(WebCards* c);
     void set_web_rescan(std::function<void(const std::vector<std::string>&, bool)> f) { web_rescan_ = std::move(f); }
     void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
+    void set_streams(WebStreams* s) { streams_ = s; }
     void web_page(bool open);
-    bool web_active() const { return run_.open; }
+    bool web_active() const { return run_.open || web_streaming(); }
+    bool web_streaming() const
+    {
+        return std::any_of(plays_.begin(), plays_.end(), [](const WebPlay& w) { return w.playing; });
+    }
+    void web_served(const std::string& id, uint64_t bytes);
+    void web_plays_dropped();
+    std::string web_browser() const;
     bool web_data_low() const { return data_low_; }
     LinkResult web_empty(const std::vector<uint32_t>& ids, uint64_t key);
     LinkResult web_restore_all();
@@ -605,6 +626,12 @@ private:
     bool web_trash(Peer& p, LinkCommand& c, int64_t now);
     std::shared_ptr<const std::vector<int64_t>> web_added(const Snapshot& s) const;
     std::shared_ptr<const std::vector<uint32_t>> web_newest(const Snapshot& s) const;
+    void web_play(Peer& p, LinkCommand& c, int64_t now);
+    void web_played(Peer& p, const LinkCommand& c);
+    void web_owed(WebPlay& w);
+    void web_play_end(Peer& p, const LinkCommand& c);
+    void web_waits(int64_t now);
+    void end_plays(const std::function<bool(const WebPlay&)>& which, const char* why, bool tell = true);
     void del_poll(int64_t now);
     LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
     void pl_poll(int64_t now);
@@ -881,6 +908,23 @@ private:
     bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
     std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_;
     uint32_t map_gen_ = 0, added_gen_ = 0, web_rev_ = 0;
+    struct WebWait {
+        uint32_t gen = 0, holds = 0;
+        bool paused = false;
+        LinkCommand c;
+        std::shared_ptr<WebOpenJob> job;
+        WebPlay play;
+    };
+    struct WebSwept {
+        uint32_t gen = 0;
+        std::shared_ptr<WebOpenJob> job;
+        std::string rel;
+    };
+    std::vector<WebPlay> plays_;
+    std::vector<WebWait> web_waits_;
+    std::vector<WebSwept> web_swept_;
+    uint32_t play_ids_ = 0;
+    WebStreams* streams_ = nullptr;
     std::optional<uint64_t> sum_for_;
     bool drain_due_ = false, trashed_ = false;
     TrashRun restore_run_, empty_run_;

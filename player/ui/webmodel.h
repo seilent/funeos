@@ -69,7 +69,7 @@ struct WebAnswer {
 };
 
 struct WebModel {
-    std::string address, user;
+    std::string address, user, browser;
     bool ready = false, running = false, armed = false, slowed = false, unsaved = false;
     int sessions = 0, tries = 0;
     int64_t wait = 0;
@@ -82,11 +82,11 @@ struct WebModel {
     bool data_low = false, trashed = false;
     bool operator==(const WebModel& o) const
     {
-        return address == o.address && user == o.user && ready == o.ready && running == o.running &&
-               armed == o.armed && slowed == o.slowed && unsaved == o.unsaved && sessions == o.sessions &&
-               tries == o.tries && wait == o.wait && ips == o.ips && browsers == o.browsers && ask == o.ask &&
-               used == o.used && changes == o.changes && trash == o.trash && data_low == o.data_low &&
-               trashed == o.trashed;
+        return address == o.address && user == o.user && browser == o.browser && ready == o.ready &&
+               running == o.running && armed == o.armed && slowed == o.slowed && unsaved == o.unsaved &&
+               sessions == o.sessions && tries == o.tries && wait == o.wait && ips == o.ips &&
+               browsers == o.browsers && ask == o.ask && used == o.used && changes == o.changes &&
+               trash == o.trash && data_low == o.data_low && trashed == o.trashed;
     }
     bool operator!=(const WebModel& o) const { return !(*this == o); }
 };

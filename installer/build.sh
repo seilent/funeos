@@ -93,8 +93,7 @@ fetch() {
     if [[ -f $dst ]] && echo "$sha  $dst" | sha256sum -c --status; then
         return
     fi
-    curl -sSfL --retry 4 --retry-all-errors -o "$dst.part.$$" "$url" ||
-        curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part.$$" "$url" ||
+    curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part.$$" "$url" ||
         { echo "installer: download failed for $url" >&2; return 1; }
     echo "$sha  $dst.part.$$" | sha256sum -c --status || { echo "installer: sha256 mismatch for $url" >&2; return 1; }
     mv "$dst.part.$$" "$dst"

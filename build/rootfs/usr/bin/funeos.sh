@@ -364,6 +364,35 @@ crash_sign() {
     return 1
 }
 
+pmu_read() {
+    local l= v
+    echo "$1" 2> /dev/null > "$axp" || return 1
+    read -r l 2> /dev/null < "$axp"
+    v=${l#"REG[0x$1]=0x"}
+    [ "$v" != "$l" ] || return 1
+    case $v in
+        [0-9a-fA-F]) echo "0$v" ;;
+        [0-9a-fA-F][0-9a-fA-F]) echo "$v" ;;
+        *) return 1 ;;
+    esac
+}
+
+pmu_boot() {
+    local axp=$r/sys/class/axp/axp_reg a b k= x= v
+    [ -e "$axp" ] || return 0
+    a=$(pmu_read 20)
+    b=$(pmu_read 21)
+    echo 00 2> /dev/null > "$axp"
+    while read -r x v; do
+        [ "$x" = kind ] && k=$v
+    done 2> /dev/null < "$r/tmp/funeos-pstore-state"
+    if [ -n "$a" ] && [ -n "$b" ]; then
+        tell "pmu on 0x$a off 0x$b kind ${k:-none}"
+    else
+        tell "pmu on/off source not read (on ${a:-none} off ${b:-none})"
+    fi
+}
+
 tefail_add() {
     put "$d/tefail" $(($(num "$d/tefail") + 1))
 }
@@ -2399,6 +2428,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     fi
     crash_take left
     taint_notice
+    [ $first = 0 ] || pmu_boot
     if [ $fam = x1600 ] && [ $first = 1 ] && [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0

@@ -134,7 +134,8 @@ struct WebOpReq {
     std::vector<std::string> busy, cached;
     std::vector<uint32_t> queue;
     std::shared_ptr<const Snapshot> snap;
-    bool album = false;
+    bool album = false, keyed = false;
+    uint64_t key = 0;
 };
 
 struct WebPlanReq {
@@ -179,8 +180,10 @@ struct WebTrashEntry {
 
 struct WebTrashSum {
     uint32_t entries = 0, files = 0, gone = 0;
-    uint64_t bytes = 0, gone_bytes = 0;
+    uint64_t bytes = 0, gone_bytes = 0, card = 0;
     std::vector<uint32_t> ids;
+    bool read = false;
+    uint32_t gen = 0;
 };
 
 std::vector<uint8_t> web_slot_bytes(uint64_t seq, uint32_t counter, const std::vector<WebTrashEntry>& entries);
@@ -214,7 +217,9 @@ public:
     std::shared_ptr<WebCardJob> plan(WebPlanReq q);
     std::shared_ptr<WebCardJob> prep(uint32_t mtp, std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<WebCardJob> trash_list(uint32_t offset);
-    std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint32_t mtp);
+    std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint64_t key, uint32_t mtp);
+    std::shared_ptr<WebCardJob> sum();
+    WebTrashSum trash_head() const;
     std::shared_ptr<WebCardJob> drain(uint32_t mtp);
     WebTrashSum trash_sum() const;
     std::vector<std::pair<uint32_t, std::string>> tracks(const Snapshot* s, const std::vector<std::string>& rels,
@@ -225,6 +230,7 @@ public:
     uint32_t mtp() const;
     bool take_resumed() { return std::exchange(resumed_, false); }
     bool writable() const { return writable_; }
+    uint64_t key() const { return key_; }
 
     void card_hold() override;
     bool card_held() override;
@@ -240,7 +246,7 @@ public:
 private:
     WebCard card() const;
     uint64_t queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn);
-    void close_fat();
+    void close_fat(bool held);
 
     Persist* persist_;
     std::function<WebCard()> card_;

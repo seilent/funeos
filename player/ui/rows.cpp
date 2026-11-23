@@ -906,11 +906,13 @@ void mic_icons(std::vector<Icon>& out, int size)
 }
 
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::string& value, bool editable)
+                                              const std::string& value, bool editable, bool mixed)
 {
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
     if (editable)
         accent_bold(vs);
+    if (mixed)
+        vs.tcase = Case::Mixed;
     int right64 = to64(canvas_w() - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
     auto fits = [&](int w64) { return end64 + (px(tok::gutter) << 6) + w64 <= right64; };
     if (fits(f.width64(vs, value.c_str())))
@@ -930,20 +932,9 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
     return best;
 }
 
-std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::vector<std::string>& values, bool editable)
+std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const std::string& title)
 {
-    TextStyle ts = role.style(), vs = sz().settingsValue.style();
-    if (editable)
-        accent_bold(vs);
-    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
-    auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
-    int whole = f.width64(ts, title.c_str());
-    bool need = false;
-    for (const std::string& v : values)
-        need = need || (!fits(whole, v) && settings_value_lines(f, role, title, v, editable).size() < 2);
-    if (!need)
-        return {title};
+    TextStyle ts = role.style();
     std::vector<std::string> best{title};
     int narrow = 0;
     for (size_t sp = title.find(' '); sp != std::string::npos; sp = title.find(' ', sp + 1)) {
@@ -956,11 +947,32 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
             best = {l0, l1};
         }
     }
+    return best;
+}
+
+std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
+                                              const std::vector<std::string>& values, bool editable, bool mixed)
+{
+    TextStyle ts = role.style(), vs = sz().settingsValue.style();
+    if (editable)
+        accent_bold(vs);
+    if (mixed)
+        vs.tcase = Case::Mixed;
+    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
+    auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
+    int whole = f.width64(ts, title.c_str());
+    bool need = false;
+    for (const std::string& v : values)
+        need = need || (!fits(whole, v) && settings_value_lines(f, role, title, v, editable, mixed).size() < 2);
+    if (!need)
+        return {title};
+    std::vector<std::string> best = settings_title_split(f, role, title);
     if (best.size() < 2)
         return best;
     const std::string& wide = settings_wide_line(f, role, best);
+    int narrow = f.width64(ts, wide.c_str());
     for (const std::string& v : values)
-        if (!fits(narrow, v) && settings_value_lines(f, role, wide, v, editable).size() < 2)
+        if (!fits(narrow, v) && settings_value_lines(f, role, wide, v, editable, mixed).size() < 2)
             return {title};
     return best;
 }
@@ -973,16 +985,18 @@ const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vec
 
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
                          int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit, bool editable,
-                         int title_lines)
+                         int title_lines, bool mixed)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
     if (edit)
         accent_bold(vs);
+    if (mixed)
+        vs.tcase = Case::Mixed;
     int right64 = to64(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines =
-        split ? settings_value_lines(f, role, title, value, editable) : std::vector<std::string>{value};
+        split ? settings_value_lines(f, role, title, value, editable, mixed) : std::vector<std::string>{value};
     int vasc = f.ascent(vs.px), vdesc = f.descent(vs.px);
     int pitch = lines.size() < 2 ? 0 : vasc + vdesc;
     int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;
@@ -1023,17 +1037,18 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
 }
 
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
-                       fx focus, const std::vector<std::string>& words, bool lit, PressGlow* glow, int64_t now, bool edit)
+                       fx focus, const std::vector<std::string>& words, bool lit, PressGlow* glow, int64_t now,
+                       bool edit, bool mixed)
 {
     fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
     std::vector<std::string> cands = words;
     cands.push_back(value);
-    std::vector<std::string> lines = settings_title_lines(f, role, title, cands);
+    std::vector<std::string> lines = settings_title_lines(f, role, title, cands, true, mixed);
     int clip_x = 0;
     bool ok = draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top,
                                   edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, -1, edit,
-                                  true, (int)lines.size());
+                                  true, (int)lines.size(), mixed);
     return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, -1, glow, now) && ok;
 }
 

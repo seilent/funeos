@@ -23,6 +23,7 @@
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/playlists.h"
+#include "../lib/sizeword.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "../svc/proto.h"
@@ -34,6 +35,7 @@
 #include "qppan.h"
 #include "rowdesc.h"
 #include "size.h"
+#include "steps.h"
 #include "switchwords.h"
 
 namespace fd {
@@ -8990,6 +8992,8 @@ bool App::confirm_dialog() const
     case DialogKind::WebPair:
     case DialogKind::WebForgetAll:
     case DialogKind::WebDrop:
+    case DialogKind::WebEmpty:
+    case DialogKind::WebLeave:
     case DialogKind::SvcSignOut:
     case DialogKind::WifiForget:
         return true;
@@ -9011,6 +9015,8 @@ void App::dialog_cancel(int64_t now)
         pair_answer(false);
     if (dialog_ == DialogKind::WebPair && web_send_)
         web_send_->answer(web_asked_, false, now);
+    if (dialog_ == DialogKind::WebEmpty || dialog_ == DialogKind::WebLeave)
+        web_empty_ids_.clear();
     if (dialog_ == DialogKind::BindAsk)
         bind_end(false, true, now);
     if (dialog_ == DialogKind::SvcKeys)
@@ -9077,6 +9083,16 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::WebDrop) {
         if (item == "delete account" && web_send_)
             web_send_->drop_account(now);
+        return;
+    }
+    if (dialog_ == DialogKind::WebEmpty || dialog_ == DialogKind::WebLeave) {
+        WebAnswer r;
+        if (item == "empty trash" && web_send_)
+            r = web_send_->empty_trash(web_empty_ids_, web_empty_key_);
+        if (!r.ok)
+            toast_.show(now, "trash not emptied", web_cause(r.code, r.text));
+        web_empty_ids_.clear();
+        web_pop_ = dialog_ == DialogKind::WebLeave;
         return;
     }
     if (dialog_ == DialogKind::BootLogo) {
@@ -13032,15 +13048,67 @@ uint32_t App::web_drop(const std::vector<uint32_t>& tracks, const std::vector<st
     return n;
 }
 
+constexpr uint64_t kTrashLeastBytes = 50000;
+constexpr uint32_t kWebFitCount = 4096;
+constexpr uint64_t kWebFitBytes = 9999900000ull;
+
+static std::string trash_words(const WebTrash& t)
+{
+    if (!t.files)
+        return count_label(t.entries, "empty folder", "empty folders");
+    return count_label(t.files, "file", "files") + ", " +
+           size_mb_word(t.bytes ? std::max(t.bytes, kTrashLeastBytes) : 0);
+}
+
+static std::string erasing_words(uint32_t gone)
+{
+    return "erasing " + count_label(gone, "file", "files") + " when playback pauses";
+}
+
+static std::string erasing_count(uint32_t gone) { return "erasing " + std::to_string(gone); }
+
+static std::string joined(const std::vector<std::string>& parts)
+{
+    std::string v;
+    for (const std::string& p : parts)
+        v += (v.empty() ? "" : ", ") + p;
+    return v.empty() ? "none" : v;
+}
+
+bool App::web_card() const { return !link_card_none() && !link_card_busy(); }
+
+std::string App::web_trash_value() const
+{
+    if (link_card_none())
+        return "no card";
+    if (sys_ && sys_->formatting())
+        return "card format";
+    if (link_card_busy())
+        return "not ready";
+    const WebTrash& t = web_m_.trash;
+    if (!t.read)
+        return "not ready";
+    std::vector<std::string> parts;
+    if (t.entries)
+        parts.push_back(trash_words(t));
+    if (t.gone)
+        parts.push_back(erasing_count(t.gone));
+    return joined(parts);
+}
+
 std::string App::web_card_value() const
 {
     const std::vector<WebChange>& c = web_m_.changes;
-    std::string v = c.empty()     ? (web_m_.data_low ? "" : "none")
-                    : c.size() == 1 ? (c[0].label.empty() ? c[0].ip : c[0].label)
-                                    : std::to_string(c.size()) + " browsers";
+    std::vector<std::string> parts;
+    if (c.size() > 1)
+        parts.push_back(count_label((uint32_t)c.size(), "browser", "browsers"));
+    else if (c.size() == 1)
+        parts.push_back(c[0].label.empty() ? c[0].ip : c[0].label);
+    if (web_m_.trash.gone && web_card())
+        parts.push_back(erasing_count(web_m_.trash.gone));
     if (web_m_.data_low)
-        v += v.empty() ? "data low" : ", data low";
-    return v;
+        parts.push_back("data low");
+    return joined(parts);
 }
 
 WebWant App::web_want() const
@@ -13057,7 +13125,9 @@ WebWant App::web_want() const
 
 void App::set_web_model(const WebModel& m, int64_t now)
 {
-    (void)now;
+    const WebTrash& t = m.trash;
+    if (t.gen != web_m_.trash.gen || t.card != web_m_.trash.card || t.read != web_m_.trash.read)
+        web_trash_at_ = now;
     if (m != web_m_)
         web_m_ = m;
 }
@@ -13100,24 +13170,35 @@ template <class F> std::string web_cut(const std::string& value, const std::stri
 
 }
 
-std::string App::web_fit(const std::string& title, const std::string& value, const std::vector<std::string>& words,
-                         const std::string& tail)
+std::string App::web_fit(const std::string& title, const std::string& value, std::vector<std::string>& words,
+                         const std::string& tail, bool mixed)
 {
     const Role& role = role::pageRowTitle;
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
-    std::vector<std::string> cands = words;
-    cands.push_back(value + tail);
-    std::vector<std::string> lines = settings_title_lines(fonts_, role, title, cands);
-    const std::string& wide = settings_wide_line(fonts_, role, lines);
-    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6) -
-                 fonts_.width64(ts, wide.c_str());
-    auto fits = [&](const std::string& v) {
-        for (const std::string& l : settings_value_lines(fonts_, role, wide, v, false))
-            if (fonts_.width64(vs, l.c_str()) > room64)
-                return false;
-        return true;
+    if (mixed)
+        vs.tcase = Case::Mixed;
+    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
+    auto cut = [&](const std::string& line, const std::string& v, const std::string& t, bool editable) {
+        TextStyle es = vs;
+        if (editable)
+            accent_bold(es);
+        int left64 = room64 - fonts_.width64(ts, line.c_str());
+        auto fits = [&](const std::string& x) {
+            for (const std::string& l : settings_value_lines(fonts_, role, line, x, editable, mixed))
+                if (fonts_.width64(es, l.c_str()) > left64)
+                    return false;
+            return true;
+        };
+        return web_cut(v, t, fits);
     };
-    return web_cut(value, tail, fits);
+    std::vector<std::string> split = settings_title_split(fonts_, role, title);
+    const std::string& narrow = settings_wide_line(fonts_, role, split);
+    for (std::string& w : words)
+        w = cut(narrow, w, "", true);
+    std::vector<std::string> cands = words;
+    cands.push_back(cut(narrow, value, tail, true));
+    std::vector<std::string> lines = settings_title_lines(fonts_, role, title, cands, true, mixed);
+    return cut(settings_wide_line(fonts_, role, lines), value, tail, false);
 }
 
 void App::web_toast(int64_t now)
@@ -13184,20 +13265,38 @@ void App::web_rows()
         user + suffix,
         !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
         c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none",
-        web_card_value()};
+        web_card_value(),
+        web_trash_value()};
     if (values == web_values_)
         return;
     web_values_ = values;
-    auto row = [&](K k, const char* title, const std::string& value, const std::vector<std::string>& words,
-                   const std::string& tail = "") {
-        r.push_back({k, title, web_fit(title, value, words, tail), words});
+    auto row = [&](K k, const char* title, const std::string& value, std::vector<std::string> words,
+                   const std::string& tail = "", bool mixed = false) {
+        if (mixed)
+            for (std::string& w : words)
+                w = row_upper(w);
+        r.push_back({k, title, web_fit(title, value, words, tail, mixed), words, mixed});
     };
     row(K::WebAddress, "address", values[0], address);
     row(K::WebPair, "pair browser", values[1], pair);
     row(K::WebAccount, "account", user, account, suffix);
     row(K::WebBrowsers, "browsers", values[3], browsers);
     row(K::WebConnected, "connected", values[4], {});
-    row(K::WebChanges, "card changes", values[5], {"none", "4 browsers, data low"});
+    std::string count = erasing_count(kWebFitCount);
+    std::vector<std::string> changes = {"none", "4 browsers, data low", "255.255.255.255, " + count + ", data low",
+                                        std::string((size_t)proto::webLabelMaxBytes, 'w') + ", " + count +
+                                            ", data low"};
+    std::string label = web_m_.changes.size() == 1 ? web_m_.changes[0].label : "";
+    if (label.empty())
+        row(K::WebChanges, "card changes", values[5], changes);
+    else
+        row(K::WebChanges, "card changes", label + row_upper(values[5].substr(label.size())), changes, "", true);
+    WebTrash folders, files;
+    folders.entries = kWebFitCount;
+    files.files = kWebFitCount;
+    files.bytes = kWebFitBytes;
+    row(K::WebTrash, "trash", values[6],
+        {"none", "no card", "card format", "not ready", trash_words(folders), trash_words(files) + ", " + count});
     web_page_.set_rows(r, now_);
 }
 
@@ -13205,7 +13304,10 @@ void App::web_act(LedPage::Act a, int64_t now)
 {
     using K = SettingsPage::Key;
     if (a == LedPage::Act::Back) {
-        pop_page(now);
+        if (web_send_ && web_m_.trashed && web_m_.trash.entries && web_card() && over_ == Over::None)
+            open_web_empty(true, now);
+        else
+            pop_page(now);
         return;
     }
     if (a != LedPage::Act::Pick)
@@ -13233,8 +13335,12 @@ void App::web_act(LedPage::Act a, int64_t now)
             open_web_browsers(0, now);
         return;
     case K::WebChanges:
-        if (!web_m_.changes.empty() || web_m_.data_low)
+        if (!web_m_.changes.empty() || web_m_.data_low || (web_m_.trash.gone && web_card()))
             open_web_changes(now);
+        return;
+    case K::WebTrash:
+        if (web_m_.trash.entries && web_card())
+            open_sheet(now);
         return;
     default:
         return;
@@ -13244,6 +13350,23 @@ void App::web_act(LedPage::Act a, int64_t now)
 bool App::web_sheet(SheetTarget& t)
 {
     using K = SettingsPage::Key;
+    if (web_page_.focus_key() == K::WebTrash && web_m_.trash.entries && web_card()) {
+        t.web = true;
+        t.row_key = K::WebTrash;
+        t.title = "trash";
+        web_sheet_gone_ = web_m_.trash.gone;
+        if (web_m_.trash.gone) {
+            TextStyle st = sz().dialogItem.style();
+            int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+            std::string words = erasing_words(web_m_.trash.gone);
+            size_t most = (size_t)std::count(words.begin(), words.end(), ' ') + 1;
+            sheet_verbs_ = wrap_lines(fonts_, st, words, max64, most);
+        }
+        t.lead = (int)sheet_verbs_.size();
+        sheet_verbs_.push_back("empty trash");
+        sheet_verbs_.push_back("restore all");
+        return true;
+    }
     if (web_page_.focus_key() != K::WebAccount || web_m_.user.empty())
         return false;
     t.web = true;
@@ -13313,12 +13436,19 @@ bool App::web_sheet_pick(int i, const std::string& verb, int64_t now)
         return true;
     }
     bool all = list && (size_t)i == web_forget_.size(), drop = sheet_.row_key == K::WebAccount && verb == "delete account";
-    if (!all && !drop)
+    bool empty = sheet_.row_key == K::WebTrash && verb == "empty trash";
+    if (empty && (!web_m_.trash.entries || !web_card())) {
+        close_overlay(now);
+        return true;
+    }
+    if (!all && !drop && !empty)
         return false;
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     full_redraw("web_sheet_pick");
-    if (all)
+    if (empty)
+        open_web_empty(false, now);
+    else if (all)
         open_dialog(DialogKind::WebForgetAll, "forget all browsers?", {"forget all", "keep browsers"}, 1, now);
     else
         open_dialog(DialogKind::WebDrop, "delete account?", {"delete account", "keep account"}, 1, now);
@@ -13335,6 +13465,89 @@ void App::web_verb(const std::string& verb, int64_t now)
         web_toast(now);
     else if (sheet_.row_key == SettingsPage::Key::WebAccount && verb == "change password")
         web_send_->arm(now);
+    else if (sheet_.row_key == SettingsPage::Key::WebTrash && verb == "restore all") {
+        WebAnswer r = web_send_->restore_all();
+        if (!r.ok)
+            toast_.show(now, "trash not restored", web_cause(r.code, r.text));
+    }
+}
+
+void App::open_web_empty(bool leave, int64_t now)
+{
+    web_reopen_ = 0;
+    WebTrash t;
+    std::vector<uint32_t> ids = web_send_->trash_ids(t);
+    bool changed = !web_empty_ids_.empty() && (web_empty_ids_ != ids || web_empty_key_ != t.card);
+    web_empty_ids_ = std::move(ids);
+    web_empty_key_ = t.card;
+    web_empty_gen_ = t.gen;
+    std::string n = trash_words(t);
+    apps_ask(changed ? "trash changed" : "empty trash?", {leave ? "all " + n : n}, "empty trash", "keep in trash",
+             leave ? DialogKind::WebLeave : DialogKind::WebEmpty, false, now);
+}
+
+void App::web_trash_tick(int64_t now)
+{
+    using K = SettingsPage::Key;
+    if (phase_ != Phase::Page)
+        web_pop_ = false;
+    if (web_pop_ && phase_ == Phase::Page && top() == PageId::Web && over_ == Over::None && page_settled()) {
+        web_pop_ = false;
+        pop_page(now);
+        return;
+    }
+    if (web_reopen_ && (over_ == Over::Sheet || over_ == Over::Dialog) && !over_closing_)
+        web_reopen_ = 0;
+    if (web_reopen_ && over_ == Over::None && page_settled() && now - web_trash_at_ >= kWebTrashStillMs) {
+        bool leave = web_reopen_ == 2;
+        web_reopen_ = 0;
+        if (web_m_.trash.entries && web_card())
+            open_web_empty(leave, now);
+        else
+            web_pop_ = leave;
+        return;
+    }
+    if (over_closing_)
+        return;
+    if (over_ == Over::Sheet && sheet_.web && sheet_.row_key == K::WebTrash &&
+        (!web_m_.trash.entries || !web_card())) {
+        close_overlay(now);
+        return;
+    }
+    if (over_ == Over::Sheet && sheet_.web && sheet_.row_key == K::WebTrash && web_sheet_gone_ != web_m_.trash.gone) {
+        int keep = menu_.focus() - sheet_.lead;
+        sheet_ = SheetTarget{};
+        sheet_verbs_.clear();
+        if (!web_sheet(sheet_)) {
+            close_overlay(now);
+            return;
+        }
+        ThumbFade fade = menu_.thumb_fade();
+        menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, false, sheet_.lead);
+        menu_.list().set_focus(std::clamp(sheet_.lead + keep, sheet_.lead, (int)sheet_verbs_.size() - 1), 0, now,
+                               false);
+        menu_.thumb_fade() = fade;
+        sheet_swapped(now);
+        over_dirty_ = true;
+        return;
+    }
+    bool shown = web_changes_shown_.changes != web_m_.changes || web_changes_shown_.data_low != web_m_.data_low ||
+                 web_changes_shown_.trash.gone != web_m_.trash.gone;
+    if (over_ == Over::Sheet && sheet_.web && sheet_.row_key == K::WebChanges && shown) {
+        if (web_m_.changes.empty() && !web_m_.data_low && !(web_m_.trash.gone && web_card()))
+            close_overlay(now);
+        else
+            open_web_changes(now);
+        return;
+    }
+    bool open = over_ == Over::Dialog && (dialog_ == DialogKind::WebEmpty || dialog_ == DialogKind::WebLeave);
+    if (!open || (web_m_.trash.read && web_m_.trash.card == web_empty_key_ &&
+                  (int32_t)(web_m_.trash.gen - web_empty_gen_) <= 0 && web_card()))
+        return;
+    web_reopen_ = dialog_ == DialogKind::WebLeave ? 2 : 1;
+    if (!web_m_.trash.entries || !web_card())
+        web_empty_ids_.clear();
+    close_overlay(now);
 }
 
 void App::open_web_info(int64_t now)
@@ -13370,33 +13583,40 @@ void App::open_web_changes(int64_t now)
     sheet_.row_key = SettingsPage::Key::WebChanges;
     sheet_.title = "card changes";
     sheet_verbs_.clear();
-    TextStyle ms = sz().dialogItem.style();
-    ms.tcase = Case::Mixed;
+    web_changes_shown_ = web_m_;
     int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-    auto fit = [&](const std::string& v) {
-        return web_cut(v, "", [&](const std::string& t) { return fonts_.width64(ms, t.c_str()) <= max64; });
-    };
-    auto count = [](uint32_t n, const char* one, const char* many, const char* what) {
-        return std::to_string(n) + " " + (n == 1 ? one : many) + what;
-    };
     std::vector<bool> mixed;
+    auto add = [&](const std::string& head, const std::string& v, bool own) {
+        TextStyle st = sz().dialogItem.style();
+        if (own)
+            st.tcase = Case::Mixed;
+        auto fits = [&](const std::string& t) { return fonts_.width64(st, (head + t).c_str()) <= max64; };
+        sheet_verbs_.push_back(v.empty() ? head : head + web_cut(v, "", fits));
+        mixed.push_back(own);
+    };
     for (const WebChange& c : web_m_.changes) {
-        sheet_verbs_.push_back(fit(c.label.empty() ? c.ip : c.ip + " " + c.label));
-        mixed.push_back(true);
-        std::string what;
+        add(c.label.empty() ? c.ip : c.ip + " ", c.label, true);
         if (c.moved)
-            what = count(c.moved, "file", "files", " moved or renamed");
+            add("", std::to_string(c.moved) + " moved or renamed", false);
         if (c.made)
-            what += (what.empty() ? "" : ", ") + count(c.made, "folder", "folders", " made");
+            add("", count_label(c.made, "folder", "folders") + " made", false);
         if (c.trashed)
-            what += (what.empty() ? "" : ", ") + count(c.trashed, "file", "files", " moved to trash");
-        sheet_verbs_.push_back(fit(what.empty() ? std::string("no changes yet") : what));
-        mixed.push_back(false);
+            add("", std::to_string(c.trashed) + " moved to trash", false);
+        if (!c.moved && !c.made && !c.trashed)
+            add("", "no changes yet", false);
     }
-    if (web_m_.data_low) {
-        sheet_verbs_.push_back("data low");
-        mixed.push_back(false);
+    if (web_m_.trash.gone && web_card()) {
+        TextStyle st = sz().dialogItem.style();
+        st.tcase = Case::Mixed;
+        std::string words = row_upper(erasing_words(web_m_.trash.gone));
+        size_t most = (size_t)std::count(words.begin(), words.end(), ' ') + 1;
+        for (std::string& v : wrap_lines(fonts_, st, words, max64, most)) {
+            sheet_verbs_.push_back(std::move(v));
+            mixed.push_back(true);
+        }
     }
+    if (web_m_.data_low)
+        add("", "data low", false);
     sheet_path_row_ = -1;
     int first = menu_.first();
     ThumbFade fade = menu_.thumb_fade();
@@ -13449,6 +13669,8 @@ void App::web_open_page(int64_t now)
     if (!web_send_ || in_stack(PageId::Web) || !page_settled() || over_ != Over::None)
         return;
     web_rows();
+    web_pop_ = false;
+    web_reopen_ = 0;
     web_page_.open(now);
     web_opens_++;
     web_opened_at_ = now;
@@ -13461,7 +13683,10 @@ bool App::web_leave(int64_t now)
 {
     if (!in_stack(PageId::Web) || (phase_ != Phase::Page && phase_ != Phase::Np))
         return false;
-    if (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) {
+    web_pop_ = false;
+    web_reopen_ = 0;
+    if (over_ == Over::Dialog &&
+        (dialog_ == DialogKind::WebPair || dialog_ == DialogKind::WebEmpty || dialog_ == DialogKind::WebLeave)) {
         dialog_dismiss(now);
         return false;
     }
@@ -13539,6 +13764,7 @@ void App::web_tick(int64_t now)
         web_ask_wait_ = false;
         open_web_pair(now);
     }
+    web_trash_tick(now);
 }
 
 #if FD_WEB_HOOKS
@@ -13601,6 +13827,26 @@ void App::web_press_answer(bool ok, int64_t now)
     accept_menu(now);
 }
 
+void App::web_press_back(int64_t now)
+{
+    if (phase_ == Phase::Np && in_stack(PageId::Web))
+        np_back(now);
+    else if (phase_ == Phase::Page && top() == PageId::Web && over_ == Over::None && page_settled())
+        web_act(LedPage::Act::Back, now);
+}
+
+void App::web_press_trash(bool empty, int64_t now)
+{
+    bool open = over_ == Over::Dialog && (dialog_ == DialogKind::WebEmpty || dialog_ == DialogKind::WebLeave);
+    if (!open || over_closing_ || over_moving_)
+        return;
+    auto it = std::find(dialog_items_.begin(), dialog_items_.end(), empty ? "empty trash" : "keep in trash");
+    if (it == dialog_items_.end())
+        return;
+    menu_.list().set_focus((int)(it - dialog_items_.begin()), 0, now, false);
+    accept_menu(now);
+}
+
 void App::web_hooks(const std::string& text, int64_t now)
 {
     size_t at = 0;
@@ -13619,6 +13865,10 @@ void App::web_hooks(const std::string& text, int64_t now)
             web_press_pair(now);
         else if (verb == "press ok" || verb == "press cancel")
             web_press_answer(verb == "press ok", now);
+        else if (verb == "press back")
+            web_press_back(now);
+        else if (verb == "press empty" || verb == "press keep")
+            web_press_trash(verb == "press empty", now);
         else
             fprintf(stderr, "funeos: web hook %s unknown, %s\n", verb.c_str(), kWebHookMark);
     }
@@ -13940,6 +14190,8 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         if (phase_ != Phase::Page || over_ != Over::None || !web_send_)
             return;
         web_rows();
+        web_pop_ = false;
+        web_reopen_ = 0;
         if (!press_take(PageId::Web, (int)SettingsPage::Key::WebUi))
             web_page_.open(now);
         push_row_ = settings_.focus_row();
@@ -15928,7 +16180,7 @@ void App::open_sheet(int64_t now)
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
-               sheet_.wifi || sheet_.stream || sheet_.apps || sheet_.named);
+               sheet_.wifi || sheet_.stream || sheet_.apps || sheet_.named, sheet_.lead);
     begin_overlay(Over::Sheet, now);
 }
 
@@ -22740,6 +22992,8 @@ int64_t App::wake_step() const
         take(last_input_ + np_return_ms_);
     if (web_send_ && in_stack(PageId::Web))
         take(std::max({last_input_, web_opened_at_, web_m_.used}) + kWebIdleMs);
+    if (web_send_ && web_reopen_)
+        take(std::max(now_ + 16, web_trash_at_ + kWebTrashStillMs));
     if ((flip_ready() && np_open_armed()) || rx_leave_due())
         take(now_ + 1);
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&

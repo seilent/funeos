@@ -212,6 +212,7 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
 [[ $board == a105 ]] && shot_list+=(settings:500:focus:hold
     settings:500:editkey:hold settings:500:focus:swapkeys settings:500:editkey:swapkeys settings:500:about:gpuoff
     "${wifi_list[@]}" "${keys_list[@]}" holdlock:1000 holdlock:1000:menu)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webui:500:row webui:500:erase webui:500:rise)
 if [[ $board == a105 ]]; then
     a105_shots=()
     for sh in "${shot_list[@]}"; do

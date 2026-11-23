@@ -122,7 +122,8 @@ void LinkServer::web_page(bool open)
         cards_->page_open();
         told_.clear();
         prep_due_ = true;
-        data_low_ = false;
+        sum_for_.reset();
+        data_low_ = trashed_ = false;
         return;
     }
     run_end();
@@ -351,6 +352,8 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         else if (op == k::trash)
             r.trashed += job.files;
     }
+    if (op == k::trash && !job.code && job.count)
+        trashed_ = true;
     if (!live)
         return;
     if (job.code) {
@@ -491,7 +494,8 @@ void LinkServer::card_prep(int64_t now)
     mtp_was_ = mtp;
     if (cards_->take_resumed()) {
         prep_due_ = prep_due_ || page_;
-        drain_due_ = drain_due_ || cards_->trash_sum().gone > 0;
+        drain_due_ = true;
+        sum_for_.reset();
     }
     if (prep_ && prep_->ready()) {
         if (page_ && !prep_->code && prep_->data_low && !data_low_)
@@ -508,18 +512,102 @@ void LinkServer::card_prep(int64_t now)
         prep_due_ = false;
         prep_ = cards_->prep(cards_->mtp(), app_.link_library());
     }
+    if (sum_ && sum_->ready())
+        sum_.reset();
+    uint64_t key = cards_->key();
+    if (page_ && !prep_ && !sum_ && sum_for_ != key && !web_trash().read && !app_.link_card_none() &&
+        !app_.link_card_busy()) {
+        sum_for_ = key;
+        sum_ = cards_->sum();
+    }
     drain_tick(now);
     if (run_.open && !run_.jobs && now - run_.last >= kBatchQuietMs)
         run_end();
 }
 
-bool LinkServer::web_empty(const std::vector<uint32_t>& ids)
+WebTrashSum LinkServer::web_trash() const
 {
-    if (!cards_ || !page_ || empty_ || app_.link_card_none() || app_.link_card_busy() || app_.link_mtp() ||
-        cards_->cardfw_held())
-        return false;
-    empty_ = cards_->empty(ids, cards_->mtp());
-    return true;
+    if (!cards_)
+        return WebTrashSum();
+    WebTrashSum t = cards_->trash_sum();
+    return t.read && t.card == cards_->key() ? t : WebTrashSum();
+}
+
+WebTrashSum LinkServer::web_trash_head() const
+{
+    if (!cards_)
+        return WebTrashSum();
+    WebTrashSum t = cards_->trash_head();
+    return t.read && t.card == cards_->key() ? t : WebTrashSum();
+}
+
+LinkResult LinkServer::web_restore_all()
+{
+    const char* text = nullptr;
+    if (!cards_ || !page_)
+        return LinkResult(proto::err::busy);
+    if (restore_)
+        return LinkResult(proto::err::busy, "queued");
+    if (uint8_t e = card_gate(text))
+        return LinkResult(e, text);
+    if (app_.link_mtp())
+        return LinkResult(proto::err::busy, "mtp");
+    if (cards_->cardfw_held())
+        return LinkResult(proto::err::busy, "cardfw");
+    if (app_.link_card_ro())
+        return LinkResult(proto::err::readOnly);
+    WebTrashSum t = web_trash();
+    if (!t.read)
+        return LinkResult(proto::err::busy, "card");
+    restore_run_ = {t.ids, t.card, cards_->mtp()};
+    restore_ = restore_step();
+    return LinkResult();
+}
+
+std::shared_ptr<WebCardJob> LinkServer::restore_step()
+{
+    TrashRun& r = restore_run_;
+    size_t n = std::min(r.ids.size(), (size_t)proto::fileOpMax);
+    WebOpReq q;
+    q.op = proto::val::CARD_OP_KIND::restore;
+    q.ids.assign(r.ids.begin(), r.ids.begin() + (long)n);
+    r.ids.erase(r.ids.begin(), r.ids.begin() + (long)n);
+    q.keyed = true;
+    q.key = r.key;
+    q.mtp = r.mtp;
+    q.busy = app_.web_busy();
+    q.queue = app_.web_queue();
+    q.snap = app_.link_library();
+    return cards_->op(std::move(q));
+}
+
+LinkResult LinkServer::web_empty(const std::vector<uint32_t>& ids, uint64_t key)
+{
+    const char* text = nullptr;
+    if (!cards_ || !page_)
+        return LinkResult(proto::err::busy);
+    if (empty_)
+        return LinkResult(proto::err::busy, "queued");
+    if (uint8_t e = card_gate(text))
+        return LinkResult(e, text);
+    if (app_.link_mtp())
+        return LinkResult(proto::err::busy, "mtp");
+    if (cards_->cardfw_held())
+        return LinkResult(proto::err::busy, "cardfw");
+    if (app_.link_card_ro())
+        return LinkResult(proto::err::readOnly);
+    empty_run_ = {ids, key, cards_->mtp()};
+    empty_ = empty_step();
+    return LinkResult();
+}
+
+std::shared_ptr<WebCardJob> LinkServer::empty_step()
+{
+    TrashRun& r = empty_run_;
+    size_t n = std::min(r.ids.size(), (size_t)proto::fileOpMax);
+    std::vector<uint32_t> ids(r.ids.begin(), r.ids.begin() + (long)n);
+    r.ids.erase(r.ids.begin(), r.ids.begin() + (long)n);
+    return cards_->empty(std::move(ids), r.key, r.mtp);
 }
 
 void LinkServer::drain_tick(int64_t now)
@@ -527,22 +615,48 @@ void LinkServer::drain_tick(int64_t now)
     bool audible = app_.dap_audible();
     cards_->set_hold(audible);
     if (empty_ && empty_->ready()) {
+        empty_run_.failed += empty_->failed;
         if (empty_->code)
             fprintf(stderr, "funeos: web empty trash: %s\n", empty_->text.c_str());
-        if (empty_->code || empty_->failed)
+        if (empty_->code)
+            empty_run_.ids.clear();
+        if (empty_run_.ids.empty() && (empty_->code || empty_run_.failed))
             app_.web_trash_note("trash not emptied", empty_->code, empty_->text, now);
         drain_due_ = drain_due_ || empty_->more;
     }
     if (empty_ && empty_->ready())
         empty_.reset();
+    if (!empty_ && !empty_run_.ids.empty())
+        empty_ = empty_step();
+    if (restore_ && restore_->ready()) {
+        restore_run_.done += restore_->count;
+        restore_run_.failed += restore_->failed;
+        if (restore_->code)
+            fprintf(stderr, "funeos: web restore all: %s\n", restore_->text.c_str());
+        if (restore_->code)
+            restore_run_.ids.clear();
+        const char* what = restore_run_.done ? "trash partly restored" : "trash not restored";
+        if (restore_->code)
+            app_.web_trash_note(what, restore_->code, restore_->text, now);
+        else if (restore_run_.failed && restore_run_.ids.empty())
+            app_.web_trash_note(what, proto::err::exists, "", now);
+        if (restore_->lists)
+            app_.web_lists_changed();
+        run_changed(restore_->changed);
+    }
+    if (restore_ && restore_->ready())
+        restore_.reset();
+    if (!restore_ && !restore_run_.ids.empty())
+        restore_ = restore_step();
     if (drain_ && drain_->ready()) {
         if (drain_->code)
             fprintf(stderr, "funeos: web drain stopped: %s\n", drain_->text.c_str());
-        drain_due_ = !drain_->code && drain_->more;
+        drain_due_ = drain_->code ? drain_->text == "cardfw" : drain_->more;
     }
     if (drain_ && drain_->ready())
         drain_.reset();
-    if (drain_due_ && !drain_ && !prep_ && !audible && !app_.link_card_busy() && !app_.link_mtp()) {
+    if (drain_due_ && !drain_ && !prep_ && !audible && !app_.link_card_busy() && !app_.link_mtp() &&
+        !cards_->cardfw_held()) {
         drain_due_ = false;
         drain_ = cards_->drain(cards_->mtp());
     }
@@ -1314,8 +1428,10 @@ void LinkServer::web_wake(int64_t now)
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
+    bool drain = drain_due_ && !app_.dap_audible() && !app_.link_card_busy() && !app_.link_mtp() &&
+                 !cards_->cardfw_held();
     if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || prep_ || drain_ || empty_ ||
-        (drain_due_ && !app_.dap_audible()))
+        restore_ || sum_ || drain)
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     if (run_.open && !run_.jobs)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);

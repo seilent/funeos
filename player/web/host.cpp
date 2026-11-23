@@ -18,6 +18,7 @@
 #include "../core/log.h"
 #include "../link/server.h"
 #include "../link/webauth.h"
+#include "cardfs.h"
 
 namespace fd {
 
@@ -444,6 +445,11 @@ int64_t WebHost::next_at(int64_t now) const
     return t;
 }
 
+static WebTrash web_trash_of(const WebTrashSum& t)
+{
+    return {t.entries, t.files, t.gone, t.bytes, t.card, t.gen, t.read};
+}
+
 WebModel WebHost::model(int64_t now)
 {
     WebModel m;
@@ -465,6 +471,8 @@ WebModel WebHost::model(int64_t now)
     m.used = link_.web_used();
     m.changes = link_.web_changes();
     m.data_low = link_.web_data_low();
+    m.trash = web_trash_of(link_.web_trash_head());
+    m.trashed = link_.web_trashed();
     if (const WebAsk* k = link_.web_ask())
         m.ask = {k->gen, k->label, k->ip, k->sas, k->reset};
     return m;
@@ -488,6 +496,25 @@ void WebHost::forget(uint32_t id, int64_t now) { link_.web_forget(id, now); }
 void WebHost::forget_all(int64_t now) { link_.web_forget_all(now); }
 
 void WebHost::drop_account(int64_t now) { link_.web_drop_account(now); }
+
+WebAnswer WebHost::empty_trash(const std::vector<uint32_t>& ids, uint64_t card)
+{
+    LinkResult r = link_.web_empty(ids, card);
+    return {!r.code, r.code, r.text ? r.text : ""};
+}
+
+WebAnswer WebHost::restore_all()
+{
+    LinkResult r = link_.web_restore_all();
+    return {!r.code, r.code, r.text ? r.text : ""};
+}
+
+std::vector<uint32_t> WebHost::trash_ids(WebTrash& sum)
+{
+    WebTrashSum t = link_.web_trash();
+    sum = web_trash_of(t);
+    return t.ids;
+}
 
 void WebHost::save()
 {

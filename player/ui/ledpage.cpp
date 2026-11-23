@@ -113,7 +113,7 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
             back_glow_.clear();
         PressGlow* g = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         ok = draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
-                               r.words, lit_.on(i, now), g, now, r.key == edit_) &&
+                               r.words, lit_.on(i, now), g, now, r.key == edit_, r.mixed) &&
              ok;
     }
     return ok;

@@ -415,6 +415,8 @@ public:
     void web_close_page(int64_t now);
     void web_press_pair(int64_t now);
     void web_press_answer(bool ok, int64_t now);
+    void web_press_back(int64_t now);
+    void web_press_trash(bool empty, int64_t now);
     void web_hooks(const std::string& text, int64_t now);
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
     bool usb_dac_scope() const;
@@ -1899,7 +1901,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, BindAsk, EqUpdate, EqReset, FwPick, FwKeep, WebPair,
-        WebForgetAll, WebDrop, SvcSignOut, WifiForget,
+        WebForgetAll, WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -2217,8 +2219,8 @@ private:
     void led_act(LedPage::Act a, int64_t now);
     void web_rows();
     std::string web_address() const;
-    std::string web_fit(const std::string& title, const std::string& value, const std::vector<std::string>& words,
-                        const std::string& tail = "");
+    std::string web_fit(const std::string& title, const std::string& value, std::vector<std::string>& words,
+                        const std::string& tail = "", bool mixed = false);
     void web_toast(int64_t now);
     void web_act(LedPage::Act a, int64_t now);
     void web_tick(int64_t now);
@@ -2229,6 +2231,10 @@ private:
     void web_verb(const std::string& verb, int64_t now);
     void open_web_info(int64_t now);
     void open_web_changes(int64_t now);
+    void open_web_empty(bool leave, int64_t now);
+    std::string web_trash_value() const;
+    bool web_card() const;
+    void web_trash_tick(int64_t now);
     void open_web_pair(int64_t now);
     std::string web_card_value() const;
     enum class GuardGo : uint8_t {
@@ -4878,6 +4884,13 @@ private:
     std::vector<std::string> web_values_;
     uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0;
     bool web_ask_wait_ = false;
+    std::vector<uint32_t> web_empty_ids_;
+    uint64_t web_empty_key_ = 0;
+    uint32_t web_empty_gen_ = 0, web_sheet_gone_ = 0;
+    bool web_pop_ = false;
+    int web_reopen_ = 0;
+    int64_t web_trash_at_ = -1;
+    WebModel web_changes_shown_;
     int64_t web_opened_at_ = -1, web_pair_at_ = -1;
     PairPage pair_page_;
     WifiPage wifi_page_;

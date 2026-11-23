@@ -198,6 +198,7 @@ public:
         WebBrowsers,
         WebConnected,
         WebChanges,
+        WebTrash,
         CardSpace,
 #ifdef FD_BOARD_A105
         RestoreAndroid,

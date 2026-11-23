@@ -77,6 +77,9 @@ public:
     void forget_all(int64_t now) override;
     void drop_account(int64_t now) override;
     void save() override;
+    WebAnswer empty_trash(const std::vector<uint32_t>& ids, uint64_t card) override;
+    WebAnswer restore_all() override;
+    std::vector<uint32_t> trash_ids(WebTrash& sum) override;
 
 private:
     void opened();

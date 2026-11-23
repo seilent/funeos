@@ -563,6 +563,33 @@ struct ShotWifi : WifiSend {
     void post(const WifiCommand& c) override { sent.push_back(c); }
 };
 
+struct ShotWeb : WebSend {
+    void arm(int64_t) override {}
+    void answer(uint32_t, bool, int64_t) override {}
+    void forget(uint32_t, int64_t) override {}
+    void forget_all(int64_t) override {}
+    void drop_account(int64_t) override {}
+    void save() override {}
+    WebAnswer empty_trash(const std::vector<uint32_t>&, uint64_t) override { return {}; }
+    WebAnswer restore_all() override { return {}; }
+    std::vector<uint32_t> trash_ids(WebTrash&) override { return {}; }
+};
+
+WebModel shot_web(bool row, uint32_t gone)
+{
+    WebModel m;
+    m.address = "192.0.2.20";
+    m.ready = m.running = true;
+    m.sessions = 1;
+    WebChange c;
+    c.label = row ? "PixelEightProWorkProfileTabTwo01" : "Tab 2";
+    c.ip = "192.0.2.30";
+    c.trashed = 3;
+    m.changes = {c};
+    m.trash = {1, 2, gone, 200000, 1, 1, true};
+    return m;
+}
+
 WifiModel shot_wifi(const std::string& how)
 {
     WifiModel m;
@@ -3184,6 +3211,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     MountSeq shot_seq;
     ShotBt shot_bt_send;
     ShotWifi shot_wifi_send;
+    ShotWeb shot_web_send;
     app.set_player(&player);
     app.set_marks(&marks);
     Favorites favs;
@@ -8874,6 +8902,26 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                             app.svc_note(k, t);
                         }});
         end = 1000 + num(1, 500);
+    } else if (kind == "webui") {
+        std::string how = f.size() > 2 ? f[2] : "erase";
+        bool row = how == "row", rise = how == "rise";
+        uint32_t gone = row ? 0 : rise ? 1 : 12;
+        app.set_web(&shot_web_send);
+        acts.push_back({500, [&app, row, gone](int t) { app.set_web_model(shot_web(row, gone), t); }});
+        acts.push_back({600, [&app](int t) { app.web_open_page(t); }});
+        int at = 2400;
+        if (row) {
+            acts.push_back({at, [&app](int t) { app.web_page().focus_on(SettingsPage::Key::WebChanges, t); }});
+        } else {
+            acts.push_back({at, [&app](int t) {
+                                app.web_page().focus_on(SettingsPage::Key::WebChanges, t);
+                                app.event({Ev::KnobSelect, t}, t);
+                            }});
+            at += rise ? 100 : 1200;
+            for (int g = (int)gone - 1; g >= 0; g--, at += 100)
+                acts.push_back({at, [&app, g](int t) { app.set_web_model(shot_web(false, (uint32_t)g), t); }});
+        }
+        end = at + num(1, 0);
     } else if (kind == "wifi" && f.size() > 2 && f[2].compare(0, 3, "txt") == 0) {
         std::string how = f[2];
         app.set_wifi(&shot_wifi_send);
@@ -9304,7 +9352,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");

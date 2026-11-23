@@ -19,9 +19,10 @@ public:
         Key key = Key::None;
         std::string title, value;
         std::vector<std::string> words;
+        bool mixed = false;
         bool operator==(const LRow& o) const
         {
-            return key == o.key && title == o.title && value == o.value && words == o.words;
+            return key == o.key && title == o.title && value == o.value && words == o.words && mixed == o.mixed;
         }
     };
 

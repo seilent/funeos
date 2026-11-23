@@ -8,6 +8,7 @@ namespace fd {
 
 constexpr int64_t kWebIdleMs = 1800000;
 constexpr int64_t kWebCapIdleMs = 60000;
+constexpr int64_t kWebTrashStillMs = 1000;
 constexpr int kWebLowBattery = 10;
 constexpr size_t kWebSlowIps = 3;
 
@@ -46,6 +47,24 @@ struct WebChange {
     }
 };
 
+struct WebTrash {
+    uint32_t entries = 0, files = 0, gone = 0;
+    uint64_t bytes = 0, card = 0;
+    uint32_t gen = 0;
+    bool read = false;
+    bool operator==(const WebTrash& o) const
+    {
+        return entries == o.entries && files == o.files && gone == o.gone && bytes == o.bytes && card == o.card &&
+               gen == o.gen && read == o.read;
+    }
+};
+
+struct WebAnswer {
+    bool ok = true;
+    uint8_t code = 0;
+    std::string text;
+};
+
 struct WebModel {
     std::string address, user;
     bool ready = false, running = false, armed = false, slowed = false, unsaved = false;
@@ -56,13 +75,15 @@ struct WebModel {
     WebPairAsk ask;
     int64_t used = -1;
     std::vector<WebChange> changes;
-    bool data_low = false;
+    WebTrash trash;
+    bool data_low = false, trashed = false;
     bool operator==(const WebModel& o) const
     {
         return address == o.address && user == o.user && ready == o.ready && running == o.running &&
                armed == o.armed && slowed == o.slowed && unsaved == o.unsaved && sessions == o.sessions &&
                tries == o.tries && wait == o.wait && ips == o.ips && browsers == o.browsers && ask == o.ask &&
-               used == o.used && changes == o.changes && data_low == o.data_low;
+               used == o.used && changes == o.changes && trash == o.trash && data_low == o.data_low &&
+               trashed == o.trashed;
     }
     bool operator!=(const WebModel& o) const { return !(*this == o); }
 };
@@ -76,6 +97,9 @@ public:
     virtual void forget_all(int64_t now) = 0;
     virtual void drop_account(int64_t now) = 0;
     virtual void save() = 0;
+    virtual WebAnswer empty_trash(const std::vector<uint32_t>& ids, uint64_t card) = 0;
+    virtual WebAnswer restore_all() = 0;
+    virtual std::vector<uint32_t> trash_ids(WebTrash& sum) = 0;
 };
 
 }

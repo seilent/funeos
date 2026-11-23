@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -70,6 +71,7 @@ class WebCards;
 struct WebCardJob;
 enum class DelWhy : uint8_t;
 struct WebChange;
+struct WebTrashSum;
 
 struct LinkTime {
     int64_t mono = 0, boot = 0;
@@ -229,7 +231,11 @@ public:
     void web_page(bool open);
     bool web_active() const { return run_.open; }
     bool web_data_low() const { return data_low_; }
-    bool web_empty(const std::vector<uint32_t>& ids);
+    LinkResult web_empty(const std::vector<uint32_t>& ids, uint64_t key);
+    LinkResult web_restore_all();
+    WebTrashSum web_trash() const;
+    WebTrashSum web_trash_head() const;
+    bool web_trashed() const { return trashed_; }
     std::vector<WebChange> web_changes() const;
     void web_arm(int64_t now) { web_arm_ = now + proto::webArmMs; }
     bool web_armed(int64_t now) const { return web_arm_ > now; }
@@ -404,6 +410,8 @@ private:
     void card_prep(int64_t now);
     void run_end();
     void run_changed(const std::vector<std::string>& changed);
+    std::shared_ptr<WebCardJob> restore_step();
+    std::shared_ptr<WebCardJob> empty_step();
     std::string web_label(const Peer& p) const;
     void web_closed(const Peer& p);
     void phone_list(Peer& p, LinkCommand& c, int64_t now);
@@ -810,14 +818,21 @@ private:
         std::vector<RunSess> sess;
         std::vector<std::string> paths;
     };
+    struct TrashRun {
+        std::vector<uint32_t> ids;
+        uint64_t key = 0;
+        uint32_t mtp = 0, done = 0, failed = 0;
+    };
     WebCards* cards_ = nullptr;
     std::vector<CardWait> card_waits_;
     WebRun run_;
     uint32_t run_seq_ = 0;
     std::set<uint32_t> told_;
     bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
-    std::shared_ptr<WebCardJob> prep_, drain_, empty_;
-    bool drain_due_ = false;
+    std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_;
+    std::optional<uint64_t> sum_for_;
+    bool drain_due_ = false, trashed_ = false;
+    TrashRun restore_run_, empty_run_;
     std::function<void(const std::vector<std::string>&, bool)> web_rescan_;
     std::function<uint64_t()> booked_;
 };

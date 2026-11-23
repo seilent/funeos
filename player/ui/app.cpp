@@ -13161,8 +13161,9 @@ template <class F> std::string web_cut(const std::string& value, const std::stri
         return value + tail;
     std::string v = value;
     while (!v.empty() && !fits(v + "..." + tail)) {
-        v.pop_back();
         while (!v.empty() && ((uint8_t)v.back() & 0xc0) == 0x80)
+            v.pop_back();
+        if (!v.empty())
             v.pop_back();
     }
     return v + "..." + tail;
@@ -13279,7 +13280,8 @@ void App::web_rows()
     };
     row(K::WebAddress, "address", values[0], address);
     row(K::WebPair, "pair browser", values[1], pair);
-    row(K::WebAccount, "account", user, account, suffix);
+    bool named = web_m_.ready && !web_m_.user.empty();
+    row(K::WebAccount, "account", user, account, named ? row_upper(suffix) : suffix, named);
     row(K::WebBrowsers, "browsers", values[3], browsers);
     row(K::WebConnected, "connected", values[4], {});
     std::string count = erasing_count(kWebFitCount);
@@ -13642,8 +13644,9 @@ void App::open_web_pair(int64_t now)
         stream_split_clip(k.label, room64, [&](const std::string& x) { return fonts_.width64(cs, x.c_str()); });
     std::string label = cut.empty() ? std::string() : cut[0];
     while (!label.empty() && fonts_.width64(cs, label.c_str()) > room64) {
-        label.pop_back();
         while (!label.empty() && ((uint8_t)label.back() & 0xc0) == 0x80)
+            label.pop_back();
+        if (!label.empty())
             label.pop_back();
     }
     std::string who = label.empty() ? k.ip : k.ip + " " + label;

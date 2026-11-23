@@ -45,6 +45,7 @@ dev=0
 keep_dev=0
 misc_zero=
 img_seq=
+upt_signed=1
 img_mark=
 misc_find="for u in /sys/class/block/mmcblk2p*/uevent; do grep -qx PARTNAME=misc \$u && d=\${u%/uevent}; done"
 declare -A isum
@@ -62,7 +63,8 @@ on older images).
 --dry-run takes the unit as in the first state its mode starts from, --dry-run=<state> as in that one (stock, funeos or
 fastboot; install starts from stock or funeos).
 --dev takes a seq 0 (dev) boot_b.img for --boot-b. --keep-dev-boot-b installs a release image with a dev boot_b on
-the unit (its update engine accepts test signed updates).
+the unit (its update engine accepts test signed updates). A seq 0 class release a105.upt has no a105.upt.sig and is
+copied to neither the card nor /data.
 EOF
     exit 2
 }
@@ -551,7 +553,15 @@ with open(upt, "rb") as f:
 print(seq)
 EOF
 ) || die "$upt refused, nothing flashed"
-    [[ -f $upt.sig ]] || die "no $upt.sig"
+    img_mark=$(rd_seq "$images/boot.img" etc/funeos/testkey) || img_mark=none
+    [[ $img_seq != 0 || $img_mark == 0 || $img_mark == 1 ]] ||
+        die "boot.img testkey marker $img_mark: a seq 0 image reads 0 (class release) or 1 (testkey, fwtest)"
+    if [[ $img_seq == 0 && $img_mark == 0 ]]; then
+        [[ ! -e $upt.sig ]] || die "$upt.sig beside a class release seq 0 container"
+        upt_signed=0
+    else
+        [[ -f $upt.sig ]] || die "no $upt.sig"
+    fi
     say "$upt seq $img_seq, entries equal to system.img, dtbo.img, dtbo-004.img, vbmeta.img, boot.img"
 }
 
@@ -663,8 +673,54 @@ card_mounted() {
     done
 }
 
+seq0_clear() {
+    local dir got left gone=
+    left=
+    for dir in /mnt/sd_0 /data/funeos/update; do
+        if [[ $dir == /mnt/sd_0 ]]; then
+            show "$adb_bin -s $fserial shell $card_ready    up to $card_s s while a card is on 30b50000.mmc"
+            if ((!dry)) && ! card_mounted; then
+                say "warning: the card on /mnt/sd_0: $card_left; a seq 0 a105.upt an earlier install left there not looked for"
+                continue
+            fi
+        fi
+        show "$adb_bin -s $fserial shell dd if=$dir/a105.upt bs=24 count=1 | od -An -tx1    the header of a105.upt when there is one"
+        ((dry)) && continue
+        got=$(ash "$fserial" "if [ -e $dir/a105.upt ]; then printf 'head '; dd if=$dir/a105.upt bs=24 count=1 2> /dev/null | od -An -tx1 | tr -d ' \n'; echo; else echo absent; fi") || got=
+        if [[ $got == absent ]]; then
+            continue
+        elif [[ $got != "head "?* ]]; then
+            say "warning: the header of $dir/a105.upt did not read; a seq 0 a105.upt an earlier install left there not looked for"
+        elif [[ ${got:5:16} == 464e413130355531 && ${got:37} == 0000000000000000 ]]; then
+            left+=" $dir"
+        fi
+    done
+    ((dry)) || [[ -n $left ]] || return 0
+    show "$adb_bin -s $fserial shell funeos-abrefill show    a removal wants record none, no update or install in flight"
+    if ((dry)); then
+        show "$adb_bin -s $fserial shell rm -f <dir>/a105.upt <dir>/a105.upt.sig && sync    in each dir whose a105.upt header reads seq 0"
+        return 0
+    fi
+    got=$(ash "$fserial" 'funeos-abrefill show; true' | grep '^record ') || got=
+    if [[ $got != "record none" ]]; then
+        say "sector 0 reads ${got:-no record line}, the seq 0 a105.upt left in$left"
+        return 0
+    fi
+    for dir in $left; do
+        show "$adb_bin -s $fserial shell rm -f $dir/a105.upt $dir/a105.upt.sig && sync"
+        got=$(ash "$fserial" "rm -f $dir/a105.upt $dir/a105.upt.sig && sync && [ ! -e $dir/a105.upt ] && [ ! -e $dir/a105.upt.sig ] && echo gone") || got=
+        if [[ $got != gone ]]; then
+            [[ -z $gone ]] || say "removed the seq 0 a105.upt and a105.upt.sig an earlier install left:$gone"
+            die "$dir/a105.upt seq 0 from an earlier install: after rm, it or its .sig is still there"
+        fi
+        gone+=" $dir/a105.upt $dir/a105.upt.sig"
+    done
+    say "removed the seq 0 a105.upt and a105.upt.sig an earlier install left:$gone"
+}
+
 settle() {
     local end=$((SECONDS + wait_s)) m= dir p f sum got
+    ((upt_signed)) || say "a105.upt seq 0 class release is unsigned, not copied to the card or /data"
     show "$adb_bin -s $fserial shell cat /tmp/funeos/funeos.mode    wait for normal, up to $wait_s s"
     if ((!dry)); then
         until [[ $m == normal ]]; do
@@ -672,11 +728,22 @@ settle() {
             [[ $m == normal ]] && break
             if ((SECONDS >= end)); then
                 [[ $mode == push_upt ]] && die "funeos.mode reads ${m:-nothing}, want normal; no a105.upt copied"
-                say "warning: funeos.mode reads ${m:-nothing} $wait_s s after the boot, no a105.upt copied; when funeOS is set up run: $0 -s $fserial --push-upt"
+                if ((upt_signed)); then
+                    say "warning: funeos.mode reads ${m:-nothing} $wait_s s after the boot, no a105.upt copied; when funeOS is set up run: $0 -s $fserial --push-upt"
+                else
+                    say "warning: funeos.mode reads ${m:-nothing} $wait_s s after the boot; a seq 0 a105.upt an earlier install left on the card or in /data not looked for"
+                    say "no /data reflash copy on the unit for this image; its way back is $0 -s $fserial (an install from this host)"
+                fi
                 return 0
             fi
             sleep "$poll"
         done
+    fi
+    if ((upt_signed == 0)); then
+        seq0_clear
+        [[ $mode != install ]] || gl_up
+        say "no /data reflash copy on the unit for this image; its way back is $0 -s $fserial (an install from this host)"
+        return 0
     fi
     for dir in /mnt/sd_0 /data/funeos/update; do
         if [[ $dir == /mnt/sd_0 ]]; then
@@ -867,6 +934,7 @@ EOF
 cmd_push_upt() {
     check_images
     check_upt
+    ((upt_signed)) || die "$upt seq 0 class release is unsigned, nothing to copy"
     locate funeos > /dev/null
     pin "no a105.upt copied"
     settle
@@ -877,7 +945,6 @@ cmd_install() {
     [[ -z $bootb_proof || -f $bootb_proof ]] || die "no $bootb_proof"
     check_images
     check_upt
-    img_mark=$(rd_seq "$images/boot.img" etc/funeos/testkey) || img_mark=none
     misc_zero=$tmp/misc-zero.img
     head -c 512 /dev/zero > "$misc_zero"
     if [[ -n $bootb_proof ]]; then

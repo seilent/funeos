@@ -469,11 +469,12 @@ hook_pack() {
             [[ -x $f ]] || die "no $f, run BOARD=a105 player/build.sh host"
             tc=$(trust_class "$o") || exit 1
             if [[ $tc == release ]]; then
+                [[ ! -e $upt.sig ]] || die "$upt.sig beside a class release seq 0 container"
                 python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$f" ||
                     die "$f carries a test key, it is not built like the device binaries"
                 "$f" "$upt" "$upt.sig" 0 > /dev/null || rc=$?
-                ((rc == 3)) || die "$f gives ${upt##*/} rc $rc, want 3 (key): a class release unit refuses it"
-                echo "fw-a105: ${upt##*/} refused by key by the host funeos-fwsig of class release, as on the unit"
+                ((rc == 1)) || die "$f gives ${upt##*/} with no .sig rc $rc, want 1 (unsigned), as a class release unit reads it"
+                echo "fw-a105: ${upt##*/} seq 0 class release, unsigned, read unsigned by the host funeos-fwsig of class release, as on the unit"
                 return 0
             fi
             python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$f" ||
@@ -483,7 +484,7 @@ hook_pack() {
             echo "fw-a105: ${upt##*/} accepted by the host funeos-fwsig built with the device flags"
             ;;
         upt)
-            local p seq ver sha md5 note
+            local p seq ver sha md5 note tc
             for p in system boot dtbo dtbo-004 vbmeta; do
                 [[ -f $out/$p.img ]] || die "no $out/$p.img, run build/a105/fw.sh pack"
             done
@@ -519,12 +520,16 @@ EOF
             rm -f "$upt.sig"
             note=
             if [[ $seq == 0 ]]; then
-                note=", test signed"
-                ver=
-                [[ -f $repo/.funeos-release ]] && ver=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
-                python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"
-                python3 "$repo/build/sign/fwstate.py" sign --key "$dir/fw-test.pem" --board a105 --version "${ver:-dev}" --seq 0 \
-                    --image "$upt" --out "$upt.sig" > /dev/null
+                tc=$(trust_class "$o") || exit 1
+                note=", unsigned"
+                if [[ $tc != release ]]; then
+                    note=", test signed"
+                    ver=
+                    [[ -f $repo/.funeos-release ]] && ver=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
+                    python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"
+                    python3 "$repo/build/sign/fwstate.py" sign --key "$dir/fw-test.pem" --board a105 --version "${ver:-dev}" \
+                        --seq 0 --image "$upt" --out "$upt.sig" > /dev/null
+                fi
                 hook_pack self
             fi
             sha=$(sha256sum < "$upt" | cut -c1-64)
@@ -534,9 +539,11 @@ EOF
             echo "fw-a105: $upt $(stat -c %s "$upt") bytes, seq $seq, sha256 $sha$note"
             ;;
         check)
-            python3 - "$upt" "$out/build.txt" "$(cat "$o/seq")" "$release" "$out" <<'EOF' || die "${upt##*/} check failed"
+            local tc
+            tc=$(trust_class "$o") || exit 1
+            python3 - "$upt" "$out/build.txt" "$(cat "$o/seq")" "$release" "$out" "$tc" <<'EOF' || die "${upt##*/} check failed"
 import hashlib, os, struct, sys, zlib
-upt, build, seq, release, out = sys.argv[1:6]
+upt, build, seq, release, out, cls = sys.argv[1:7]
 seq = int(seq)
 name = os.path.basename(upt)
 d = open(upt, "rb").read()
@@ -562,6 +569,7 @@ lines = [l.split() for l in open(build)]
 assert ["upt", name, "sha256", sha, "md5", md5] in lines, f"build.txt has no {name} line for these bytes"
 sig = ""
 if os.path.exists(upt + ".sig"):
+    assert seq != 0 or cls != "release", f"{name}.sig beside a class release seq 0 container"
     b = open(upt + ".sig", "rb").read()
     assert b[:8] == b"FNFWSIG1", "statement magic"
     at = 16
@@ -573,7 +581,9 @@ if os.path.exists(upt + ".sig"):
     assert board == "a105" and sseq == seq and ssize == len(d) and b[at + 12:at + 44] == bytes.fromhex(sha), \
         f"{name}.sig is for board {board} seq {sseq} size {ssize}, not these bytes"
     sig = f", {name}.sig key {b[8:16].hex()} version {version}"
-assert seq != 0 or sig, f"seq 0 with no {name}.sig"
+assert seq != 0 or sig or cls == "release", f"seq 0 class {cls} with no {name}.sig"
+if seq == 0 and cls == "release":
+    sig = ", unsigned, class release"
 print(f"fw-a105: {name} container v2, seq {seq}, release {release}, system dtbo dtbo-004 vbmeta boot equal to the packed images, {len(d)} bytes, sha256 {sha}{sig}")
 EOF
             ;;

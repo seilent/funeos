@@ -47,7 +47,8 @@ the unit's slot b boot image with the recovery ramdisk in place of its own, kept
 slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; any
 image of a bootb row in build/a105/stock.txt). upt writes \$FUNEOS_WORK/out/a105.upt (a105-bringup.upt
 for a bring up build), container v2, from the packed system, dtbo, dtbo-004, vbmeta and boot images; a seq 0 build
-signs it with the test key into a105.upt.sig, a release build is signed by fw-sign.sh. pack also writes dtbo-004.img
+of class testkey or fwtest signs it with the test key into a105.upt.sig, a seq 0 build of class release leaves it
+unsigned, a tagged release (seq above 0) is signed by fw-sign.sh. pack also writes dtbo-004.img
 for icx1293_004: the six DTBs with the u32 property of build/a105/dtbo-004.txt (node path, name, value) added by
 fdtput.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.

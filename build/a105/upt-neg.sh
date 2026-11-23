@@ -15,13 +15,16 @@ missing() {
 
 [[ -f $u && -f $s/a105.files ]] || missing "no $u or $s/a105.files, run build/a105/fw.sh all"
 k=$(mktemp -d) || missing "no scratch dir"
-cp "$u" "$k/upt" && cp "$o/build.txt" "$k/build.txt" || { rm -rf "${k:?}"; missing "$u or $o/build.txt not copied"; }
+cp "$u" "$k/upt" && cp "$o/build.txt" "$k/build.txt" && { [[ ! -f $u.sig ]] || cp "$u.sig" "$k/sig"; } ||
+    { rm -rf "${k:?}"; missing "$u, $u.sig or $o/build.txt not copied"; }
 pass=0 fail=0 step=verify
-tc=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105/a64/funeos") ||
+p=${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105
+tc=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$p/a64/funeos") ||
     { rm -rf "${k:?}"; missing "keys.py --trust refuses the build's a64/funeos"; }
 
 restore() {
-    cp "$k/upt" "$u" && cp "$k/build.txt" "$o/build.txt" && rm -rf "${n:?}"
+    cp "$k/upt" "$u" && cp "$k/build.txt" "$o/build.txt" && rm -rf "${n:?}" &&
+        if [[ -f $k/sig ]]; then cp "$k/sig" "$u.sig"; else rm -f "${u:?}.sig"; fi
 }
 trap 'restore && rm -rf "${k:?}" || echo "a105-upt-neg: restore failed, copies in $k" >&2' EXIT
 
@@ -112,6 +115,13 @@ sed -i '/^upt /d' "$o/build.txt"
 run "a container absent from build.txt" "build.txt has no a105.upt line"
 rm -f "$u"
 run "no container" "a105.upt"
+if [[ $(cat "$p/seq") == 0 && $tc == release ]]; then
+    printf FNFWSIG1 > "$u.sig"
+    run "a .sig beside a seq 0 class release container" "a105.upt.sig beside a class release seq 0 container"
+elif [[ $(cat "$p/seq") == 0 ]]; then
+    rm -f "${u:?}.sig"
+    run "a seq 0 class $tc container with no .sig" "seq 0 class $tc with no a105.upt.sig"
+fi
 for c in "a105.files usr/bin/funeos" "a105.files usr/bin/funeos-fwsig" "a105.files usr/bin/funeos-abrefill" \
     "ramdisk.files usr/bin/funeos" "ramdisk-b.files usr/bin/funeos"; do
     set -- $c

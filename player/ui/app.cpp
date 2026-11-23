@@ -9023,6 +9023,29 @@ void App::dialog_dismiss(int64_t now)
     close_overlay(now);
 }
 
+static const char* web_cause(uint8_t code, const std::string& text)
+{
+    if (code == proto::err::noCard)
+        return "no card";
+    if (code == proto::err::readOnly)
+        return "card is read only";
+    if (code == proto::err::noSpace)
+        return "card full";
+    if (code == proto::err::exists)
+        return "already there";
+    if (text == "mtp")
+        return "mtp on";
+    if (text == "cardfw")
+        return "card being written";
+    if (code == proto::err::busy && (text == "card" || text == "hold"))
+        return kCardUnavailable;
+    if (code == proto::err::busy && text == "queued")
+        return "already queued";
+    if (code == proto::err::unknown)
+        return "card error";
+    return "";
+}
+
 void App::dialog_accept(int64_t now)
 {
     int i = menu_.focus();
@@ -13134,6 +13157,12 @@ void App::web_data_low(int64_t now)
         toast_.show(now, "web ui", "data low");
 }
 
+void App::web_trash_note(const char* what, uint8_t code, const std::string& text, int64_t now)
+{
+    if (!off_)
+        toast_.show(now, what, web_cause(code, text));
+}
+
 void App::web_rows()
 {
     using K = SettingsPage::Key;
@@ -13359,6 +13388,8 @@ void App::open_web_changes(int64_t now)
             what = count(c.moved, "file", "files", " moved or renamed");
         if (c.made)
             what += (what.empty() ? "" : ", ") + count(c.made, "folder", "folders", " made");
+        if (c.trashed)
+            what += (what.empty() ? "" : ", ") + count(c.trashed, "file", "files", " moved to trash");
         sheet_verbs_.push_back(fit(what.empty() ? std::string("no changes yet") : what));
         mixed.push_back(false);
     }
@@ -17626,12 +17657,12 @@ bool App::delete_refused(const char* what, const std::string& title, DelWhy w, i
     return true;
 }
 
-DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
+DelWhy App::delete_paths(const DelAsk& a, DelOrigin o, std::vector<uint32_t>& tracks, std::vector<std::string>& rel)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (!lib || a.snap != lib)
         return DelWhy::Changed;
-    std::vector<uint32_t> tracks;
+    tracks.clear();
     if (a.album) {
         if (a.index >= lib->albums())
             return DelWhy::Missing;
@@ -17651,16 +17682,23 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
             return track_sub(lib->track(t)) != 0 || (o == DelOrigin::Link && lib->track(t).kind);
         }))
         return DelWhy::Cue;
-    std::vector<std::string> rel, paths, dirs;
     std::vector<uint8_t> ok;
     bool clean = (!a.album || album_deletable(lib, a.index, tracks)) && lib->paths(tracks, rel, ok) &&
                  std::find(ok.begin(), ok.end(), 0) == ok.end();
-    for (size_t i = 0; clean && i < rel.size(); i++) {
+    for (size_t i = 0; clean && i < rel.size(); i++)
         clean = card_rel(rel[i]);
-        paths.push_back(root_ + "/" + rel[i]);
-    }
-    if (!clean)
-        return DelWhy::Path;
+    return clean ? DelWhy::Ok : DelWhy::Path;
+}
+
+DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    std::vector<uint32_t> tracks;
+    std::vector<std::string> rel, paths, dirs;
+    if (DelWhy w = delete_paths(a, o, tracks, rel); w != DelWhy::Ok)
+        return w;
+    for (const std::string& r : rel)
+        paths.push_back(root_ + "/" + r);
     for (size_t i = 0; a.album && i < rel.size(); i++) {
         const std::string& r = rel[i];
         size_t k = r.rfind('/');

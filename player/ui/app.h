@@ -563,6 +563,12 @@ public:
     void web_changing(const std::string& label, const std::string& ip, int64_t now);
     void web_data_low(int64_t now);
     void web_lists_changed() { pled_.reread(); }
+    const std::string& link_card_root() const { return root_; }
+    DelWhy link_trash(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
+                      std::vector<uint32_t>& tracks, std::vector<std::string>& rel);
+    LinkResult web_list_drop(const std::string& source, int64_t now);
+    void web_list_gone(const std::string& source);
+    void web_trash_note(const char* what, uint8_t code, const std::string& text, int64_t now);
     std::string dev_name() const { return prefs().dev_name.empty() ? board::kDeviceName : prefs().dev_name; }
     void link_dev_name(const std::string& name, int64_t now);
     bool link_card_mounted() const { return !link_card_busy(); }
@@ -2057,6 +2063,7 @@ private:
     void delete_album(int64_t now);
     void delete_exits(int64_t now);
     DelWhy delete_check(const std::string& card, uint32_t gen);
+    DelWhy delete_paths(const DelAsk& a, DelOrigin o, std::vector<uint32_t>& tracks, std::vector<std::string>& rel);
     DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
     bool delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now);
     bool bind_make(const std::string& device, std::string& out);

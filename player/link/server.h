@@ -68,6 +68,7 @@ struct BtEvent;
 struct PlayEntry;
 class WebCards;
 struct WebCardJob;
+enum class DelWhy : uint8_t;
 struct WebChange;
 
 struct LinkTime {
@@ -228,6 +229,7 @@ public:
     void web_page(bool open);
     bool web_active() const { return run_.open; }
     bool web_data_low() const { return data_low_; }
+    bool web_empty(const std::vector<uint32_t>& ids);
     std::vector<WebChange> web_changes() const;
     void web_arm(int64_t now) { web_arm_ = now + proto::webArmMs; }
     bool web_armed(int64_t now) const { return web_arm_ > now; }
@@ -398,7 +400,7 @@ private:
     size_t card_queued(uint32_t gen) const;
     LinkResult card_write(Peer& p, int64_t now);
     void card_poll(int64_t now);
-    void card_done(uint32_t gen, uint8_t op, const LinkCommand& c, WebCardJob& job, int64_t now);
+    void drain_tick(int64_t now);
     void card_prep(int64_t now);
     void run_end();
     void run_changed(const std::vector<std::string>& changed);
@@ -572,6 +574,9 @@ private:
     void idx_poll(int64_t now);
     void ren_poll(int64_t now);
     LinkResult lib_delete(Peer& p, LinkCommand& c);
+    LinkResult del_target(const LinkCommand& c, LinkLib& lib, bool& album, uint32_t& index);
+    static LinkResult del_why(DelWhy w);
+    bool web_trash(Peer& p, LinkCommand& c, int64_t now);
     void del_poll(int64_t now);
     LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
     void pl_poll(int64_t now);
@@ -796,7 +801,7 @@ private:
     struct RunSess {
         uint32_t gen = 0;
         std::string label, ip;
-        uint32_t moved = 0, made = 0;
+        uint32_t moved = 0, made = 0, trashed = 0;
     };
     struct WebRun {
         bool open = false, all = false;
@@ -811,7 +816,8 @@ private:
     uint32_t run_seq_ = 0;
     std::set<uint32_t> told_;
     bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
-    std::shared_ptr<WebCardJob> prep_;
+    std::shared_ptr<WebCardJob> prep_, drain_, empty_;
+    bool drain_due_ = false;
     std::function<void(const std::vector<std::string>&, bool)> web_rescan_;
     std::function<uint64_t()> booked_;
 };

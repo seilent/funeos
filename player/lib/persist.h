@@ -37,6 +37,7 @@ struct PersistBatch {
 int rename_excl(int dir, const char* from, const char* to);
 int rename_list(int dir, const char* from, const char* to, bool noreplace);
 bool list_taken(int dir, const std::string& from, const std::string& to);
+bool persist_leftover(const std::string& name);
 
 class Persist {
 public:

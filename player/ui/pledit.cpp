@@ -397,7 +397,7 @@ long PlaylistEdits::move_to(const std::string& source, size_t row, uint32_t trac
     return at;
 }
 
-bool PlaylistEdits::drop(const std::string& source)
+bool PlaylistEdits::drop(const std::string& source, bool unlink_file)
 {
     if (!writable_list(source))
         return false;
@@ -408,7 +408,7 @@ bool PlaylistEdits::drop(const std::string& source)
     e.d.doc = M3u{};
     e.d.index();
     rev_++;
-    if (!e.moving)
+    if (!e.moving && unlink_file)
         unlink(e);
     return true;
 }

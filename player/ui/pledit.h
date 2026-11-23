@@ -76,7 +76,7 @@ public:
     bool remove_row(const std::string& source, size_t row, uint32_t track);
     long move_row(const std::string& source, size_t row, uint32_t track, int d);
     long move_to(const std::string& source, size_t row, uint32_t track, size_t to);
-    bool drop(const std::string& source);
+    bool drop(const std::string& source, bool unlink_file = true);
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
     bool pending() const { return waits_.pending(); }

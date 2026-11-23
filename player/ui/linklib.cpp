@@ -78,6 +78,17 @@ DelWhy App::link_delete(const std::shared_ptr<const Snapshot>& snap, bool album,
     return delete_run({snap, album, index, count, lib_card_, title}, DelOrigin::Link, token);
 }
 
+DelWhy App::link_trash(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
+                       std::vector<uint32_t>& tracks, std::vector<std::string>& rel)
+{
+    DelWhy w = delete_check(lib_card_, lib_gen_);
+    if (w != DelWhy::Ok)
+        return w;
+    if (!snap || index >= (album ? snap->albums() : snap->tracks()))
+        return DelWhy::Missing;
+    return delete_paths({snap, album, index, count, lib_card_, std::string()}, DelOrigin::Link, tracks, rel);
+}
+
 namespace {
 
 constexpr int64_t kBindCoolMs = 60000;
@@ -650,6 +661,36 @@ LinkResult App::link_favs_ready()
     return LinkResult();
 }
 
+namespace {
+
+LinkResult list_result(ListEdit w)
+{
+    switch (w) {
+    case ListEdit::Ok:
+        return LinkResult();
+    case ListEdit::Card:
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    case ListEdit::ReadOnly:
+        return LinkResult(proto::err::readOnly, "card read only");
+    case ListEdit::FavsUnreadable:
+        return LinkResult(proto::err::busy, kFavsUnreadable);
+    case ListEdit::Unreadable:
+        return LinkResult(proto::err::busy, "playlist not readable");
+    case ListEdit::TooBig:
+        return LinkResult(proto::err::tooBig);
+    case ListEdit::NoSongs:
+    case ListEdit::End:
+        return LinkResult(proto::err::badValue);
+    case ListEdit::Gone:
+        return LinkResult(proto::err::staleRev);
+    case ListEdit::Failed:
+        break;
+    }
+    return LinkResult(proto::err::busy);
+}
+
+}
+
 LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
 {
     namespace op = proto::val::PL_OP;
@@ -677,28 +718,23 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
                 e.made = l.source;
     e.added = (uint32_t)std::max(added, 0);
     e.to = (uint32_t)std::max(to, 0l);
-    switch (w) {
-    case ListEdit::Ok:
-        return LinkResult();
-    case ListEdit::Card:
-        return LinkResult(proto::err::busy, kCardUnavailable);
-    case ListEdit::ReadOnly:
-        return LinkResult(proto::err::readOnly, "card read only");
-    case ListEdit::FavsUnreadable:
-        return LinkResult(proto::err::busy, kFavsUnreadable);
-    case ListEdit::Unreadable:
-        return LinkResult(proto::err::busy, "playlist not readable");
-    case ListEdit::TooBig:
-        return LinkResult(proto::err::tooBig);
-    case ListEdit::NoSongs:
-    case ListEdit::End:
-        return LinkResult(proto::err::badValue);
-    case ListEdit::Gone:
-        return LinkResult(proto::err::staleRev);
-    case ListEdit::Failed:
-        break;
-    }
-    return LinkResult(proto::err::busy);
+    return list_result(w);
+}
+
+LinkResult App::web_list_drop(const std::string& source, int64_t now)
+{
+    ListEdit w = list_check("");
+    if (w == ListEdit::Ok && !pled_.drop(source, false))
+        w = ListEdit::Failed;
+    if (pled_.rev() != pled_rev_)
+        show_lists(now);
+    return list_result(w);
+}
+
+void App::web_list_gone(const std::string& source)
+{
+    if (player_)
+        player_->clear_origin(source);
 }
 
 LinkResult App::link_list_rename(const std::string& source, const std::string& name, std::string& to, bool& moving,

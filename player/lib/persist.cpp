@@ -163,11 +163,7 @@ bool list_folder(int fd, std::vector<std::string>& names)
 bool removable(int fd, const std::string& n)
 {
     struct stat st;
-    if (n[0] == '.' || fstatat(fd, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) ||
-        format_of(n.c_str()) != Format::None)
-        return false;
-    const char* ext = n.size() > 4 ? n.c_str() + n.size() - 4 : "";
-    return art_rank(n.c_str()) > 0 || strcasecmp(ext, ".lrc") == 0 || strcasecmp(ext, ".cue") == 0;
+    return persist_leftover(n) && fstatat(fd, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode);
 }
 
 int folder_failed(const std::string& dir, const std::string& op, int err)
@@ -192,6 +188,14 @@ constexpr unsigned kNoReplace = 1;
 
 bool same_inode(const struct stat& a, const struct stat& b) { return a.st_dev == b.st_dev && a.st_ino == b.st_ino; }
 
+}
+
+bool persist_leftover(const std::string& n)
+{
+    if (n.empty() || n[0] == '.' || format_of(n.c_str()) != Format::None)
+        return false;
+    const char* ext = n.size() > 4 ? n.c_str() + n.size() - 4 : "";
+    return art_rank(n.c_str()) > 0 || strcasecmp(ext, ".lrc") == 0 || strcasecmp(ext, ".cue") == 0;
 }
 
 int rename_excl(int dir, const char* from, const char* to)

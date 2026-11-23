@@ -1681,6 +1681,10 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN || pl ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
     bool web = p.cls == LinkClass::web;
+#if FD_NET
+    if (web && cards_ && !p.refused && (c.type == m::LIB_DELETE || (drop && pl_bit(p))))
+        return web_trash(p, c, now);
+#endif
     LinkResult r, token;
     if (c.type == m::LIB_DELETE && !p.refused)
         token = web ? LinkResult(proto::err::refused, kLinkNoTrash) : bind_check(p, c, "LIB_DELETE", p.token_said_del);
@@ -2128,21 +2132,22 @@ LinkResult LinkServer::qp_pin(Peer& p, const LinkCommand& c, int64_t now)
     return LinkResult(kReplied);
 }
 
-LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
+LinkResult LinkServer::del_target(const LinkCommand& c, LinkLib& lib, bool& album, uint32_t& index)
 {
-    bool track = c.body.has("track"), album = c.body.has("album");
+    bool track = c.body.has("track");
+    album = c.body.has("album");
     if (!c.body.has("snapRev") || !c.body.has("bootId") || track == album || (album && !c.body.has("count")))
         return LinkResult(proto::err::badValue);
     if (!hello_.boot_id || c.body.u("bootId") != hello_.boot_id)
         return LinkResult(proto::err::staleRev, "library changed");
-    LinkLib lib = app_.link_lib();
+    lib = app_.link_lib();
     if (!lib.snap)
         return LinkResult(proto::err::noLibrary);
     if (c.body.u("snapRev") != snap_rev())
         return LinkResult(proto::err::staleRev, "library changed");
     const Snapshot& s = *lib.snap;
     uint64_t id = c.body.u(album ? "album" : "track");
-    uint32_t index = kNone;
+    index = kNone;
     if (album) {
         for (uint32_t a = 0; a < s.albums() && index == kNone; a++)
             if (s.album(a).count && s.track(s.album_track(s.album(a).first)).id == id)
@@ -2152,10 +2157,14 @@ LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
     }
     if (index == kNone)
         return LinkResult(proto::err::notFound);
-    uint64_t token = 0;
-    switch (app_.link_delete(lib.snap, album, index, (uint32_t)c.body.u("count"), token)) {
+    return LinkResult();
+}
+
+LinkResult LinkServer::del_why(DelWhy w)
+{
+    switch (w) {
     case DelWhy::Ok:
-        break;
+        return LinkResult();
     case DelWhy::Changed:
         return LinkResult(proto::err::staleRev, "library changed");
     case DelWhy::Card:
@@ -2173,6 +2182,19 @@ LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
     case DelWhy::Running:
         return LinkResult(proto::err::busy, "delete waiting");
     }
+    return LinkResult(proto::err::refused);
+}
+
+LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
+{
+    LinkLib lib;
+    bool album = false;
+    uint32_t index = kNone;
+    if (LinkResult r = del_target(c, lib, album, index); r.code)
+        return r;
+    uint64_t token = 0;
+    if (LinkResult r = del_why(app_.link_delete(lib.snap, album, index, (uint32_t)c.body.u("count"), token)); r.code)
+        return r;
     del_.gen = p.gen;
     del_.token = token;
     del_.c = c;

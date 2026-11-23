@@ -29,6 +29,16 @@ constexpr const char* kWebDir = "web";
 constexpr const char* kWebFatSync = "fat.sync";
 constexpr uint64_t kWebDataMargin = 1 << 20;
 constexpr uint64_t kWebPathRecBytes = 100;
+constexpr const char* kWebTrashDir = "trash";
+constexpr const char* kWebGoneDir = "gone";
+constexpr const char* kWebSlots[2] = {"idx.a", "idx.b"};
+constexpr uint64_t kWebSlotBytes = 1 << 20;
+constexpr size_t kWebTrashBytes = 1 << 20;
+constexpr size_t kWebSlotHead = 32;
+constexpr const char kWebSlotMagic[] = "FWTRASH1";
+
+enum class WebOrigin : uint8_t { File, List, Tracks };
+enum class WebState : uint8_t { Intent, Done, Recovered };
 
 enum class WebFs : uint8_t { Vfat, Exfat, Other };
 
@@ -105,6 +115,7 @@ uint32_t web_track(const WebPathMap* m, const Snapshot* s, const std::string& re
 
 struct WebCard {
     std::string root, dir, id, data;
+    uint64_t key = 0;
     std::function<std::string()> cid;
     std::function<uint64_t()> need;
     bool same() const { return !cid || cid() == id; }
@@ -114,7 +125,9 @@ using WebMove = M3uMove;
 
 struct WebOpReq {
     uint8_t op = 0;
+    WebOrigin origin = WebOrigin::File;
     std::vector<std::string> paths;
+    std::vector<uint32_t> ids;
     std::string to;
     bool has_rev = false;
     uint32_t rev = 0, peer = 0, mtp = 0;
@@ -137,12 +150,12 @@ struct WebCardJob {
     uint8_t code = 0;
     std::string text;
     LinkWriter body;
-    uint32_t count = 0, failed = 0, lists = 0;
-    std::vector<std::string> failed_paths, changed, drop_paths;
+    uint32_t count = 0, failed = 0, lists = 0, files = 0;
+    std::vector<std::string> failed_paths, changed, drop_paths, trashed;
     std::vector<WebMove> moved;
     bool fold = false;
     std::vector<uint32_t> drop_tracks;
-    bool data_low = false;
+    bool data_low = false, more = false;
 
     bool ready()
     {
@@ -153,6 +166,25 @@ struct WebCardJob {
     void finish(LinkWriter w);
     void finish();
 };
+
+struct WebTrashEntry {
+    uint32_t seq = 0;
+    WebOrigin origin = WebOrigin::File;
+    WebState state = WebState::Intent;
+    bool dir = false;
+    uint64_t bytes = 0, card = 0;
+    uint32_t files = 0;
+    std::vector<std::string> paths;
+};
+
+struct WebTrashSum {
+    uint32_t entries = 0, files = 0, gone = 0;
+    uint64_t bytes = 0, gone_bytes = 0;
+    std::vector<uint32_t> ids;
+};
+
+std::vector<uint8_t> web_slot_bytes(uint64_t seq, uint32_t counter, const std::vector<WebTrashEntry>& entries);
+bool web_slot_parse(const uint8_t* p, size_t n, uint64_t& seq, uint32_t& counter, std::vector<WebTrashEntry>& out);
 
 struct WebSums {
     uint64_t lyrics = 0, art = 0, parts = 0, trash = 0;
@@ -180,7 +212,14 @@ public:
     std::shared_ptr<WebCardJob> storage(std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<WebCardJob> op(WebOpReq q);
     std::shared_ptr<WebCardJob> plan(WebPlanReq q);
-    std::shared_ptr<WebCardJob> prep();
+    std::shared_ptr<WebCardJob> prep(uint32_t mtp, std::shared_ptr<const Snapshot> snap);
+    std::shared_ptr<WebCardJob> trash_list(uint32_t offset);
+    std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint32_t mtp);
+    std::shared_ptr<WebCardJob> drain(uint32_t mtp);
+    WebTrashSum trash_sum() const;
+    std::vector<std::pair<uint32_t, std::string>> tracks(const Snapshot* s, const std::vector<std::string>& rels,
+                                                         const std::vector<std::string>& busy) const;
+    void set_hold(bool on);
     void page_close();
     void mtp_start();
     uint32_t mtp() const;
@@ -194,7 +233,7 @@ public:
     void card_dir(const std::string& path) override { dir_ = path; }
     void card_writable(bool on) override { writable_ = on; }
     void card_masked(bool on) override { (void)on; }
-    void card_key(uint64_t key) override { (void)key; }
+    void card_key(uint64_t key) override { key_ = key; }
 
     struct State;
 
@@ -207,6 +246,7 @@ private:
     std::function<WebCard()> card_;
     std::shared_ptr<State> st_;
     std::string dir_;
+    uint64_t key_ = 0;
     bool writable_ = true, resumed_ = false;
 };
 

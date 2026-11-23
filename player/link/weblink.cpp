@@ -377,13 +377,17 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         return;
     }
     w.u32(t::done, job.count).u32(t::failed, job.failed);
-    size_t used = w.size();
-    for (const std::string& f : job.failed_paths) {
-        if (used + f.size() + 2 * proto::tlvHeaderBytes + 16 > (size_t)proto::maxPayload)
+    size_t used = w.size(), n = 0;
+    for (; n < job.failed_paths.size() && n < job.failed_why.size(); n++) {
+        size_t more = job.failed_paths[n].size() + 2 * proto::tlvHeaderBytes + 1;
+        if (used + more + 2 * (proto::tlvHeaderBytes + 4) > (size_t)proto::maxPayload)
             break;
-        w.str(t::failedPath, f);
-        used = w.size();
+        used += more;
     }
+    for (size_t i = 0; i < n; i++)
+        w.str(t::failedPath, job.failed_paths[i]);
+    for (size_t i = 0; i < n; i++)
+        w.u8(t::failedWhy, job.failed_why[i]);
     w.u32(t::dropped, cw.dropped + dropped).u32(t::lists, lists);
     p->s->reply(c, w, now);
 }

@@ -7878,6 +7878,18 @@ dec card_op_restore_reply 0.body.done 0
 dec card_op_restore_reply 0.body.failed 1
 dec card_op_restore_reply 0.body.failedPath[0] Music/Old/a.flac
 act card_op_restore_reply accept
+vec card_op_why_reply dev
+hex card_op_why_reply 25005f01a20001040000000000020400010000000310004d757369632f4f6c642f612e666c616306010004
+re card_op_why_reply card_op_restore
+dec card_op_why_reply 0.len 37
+dec card_op_why_reply 0.type CARD_OP
+dec card_op_why_reply 0.flags 0x01
+dec card_op_why_reply 0.seq 162
+dec card_op_why_reply 0.body.done 0
+dec card_op_why_reply 0.body.failed 1
+dec card_op_why_reply 0.body.failedPath[0] Music/Old/a.flac
+dec card_op_why_reply 0.body.failedWhy[0] exists
+act card_op_why_reply accept
 vec card_put app
 hex card_put 3200600495000111004d757369632f4e65772f30312e666c6163020800c0a5cb0100000000030800901c1c69000000000401000005010000
 dec card_put 0.len 50

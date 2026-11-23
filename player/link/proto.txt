@@ -289,6 +289,18 @@ enum CARD_OP_KIND 6 close
 enum CARD_FS 0 vfat
 enum CARD_FS 1 exfat
 enum CARD_FS 2 other
+enum CARD_OP_FAIL 0 overCap
+enum CARD_OP_FAIL 1 locked
+enum CARD_OP_FAIL 2 busy
+enum CARD_OP_FAIL 3 notFound
+enum CARD_OP_FAIL 4 exists
+enum CARD_OP_FAIL 5 io
+enum CARD_OP_FAIL 6 badName
+enum CARD_OP_FAIL 7 nested
+enum CARD_OP_FAIL 8 intoSelf
+enum CARD_OP_FAIL 9 cueSub
+enum CARD_OP_FAIL 10 recovered
+enum CARD_OP_FAIL 11 notMade
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -800,6 +812,7 @@ tag TRACK_INFO.reply 1 line str list
 tag TRACK_INFO.reply 2 pathRow u32 one
 tag TRACK_INFO.reply 3 snapRev u32 one
 tag TRACK_INFO.reply 4 genreRow u32 one
+tag TRACK_INFO.reply 5 key str list
 msg WEB_PAIR_BEGIN 0x57 app req
 tag WEB_PAIR_BEGIN 1 commit bytes one
 tag WEB_PAIR_BEGIN.reply 1 key bytes one
@@ -851,6 +864,7 @@ tag CARD_OP.reply 2 failed u32 one
 tag CARD_OP.reply 3 failedPath str list
 tag CARD_OP.reply 4 dropped u32 one
 tag CARD_OP.reply 5 lists u32 one
+tag CARD_OP.reply 6 failedWhy CARD_OP_FAIL list
 msg CARD_PUT 0x60 app req
 tag CARD_PUT 1 path str one
 tag CARD_PUT 2 size u64 one

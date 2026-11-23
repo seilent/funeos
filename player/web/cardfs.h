@@ -153,6 +153,7 @@ struct WebCardJob {
     LinkWriter body;
     uint32_t count = 0, failed = 0, lists = 0, files = 0;
     std::vector<std::string> failed_paths, changed, drop_paths, trashed;
+    std::vector<uint8_t> failed_why;
     std::vector<WebMove> moved;
     bool fold = false;
     std::vector<uint32_t> drop_tracks;

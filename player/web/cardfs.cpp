@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+#include <unordered_map>
 
 #include "../lib/art.h"
 #include "../lib/index.h"
@@ -181,12 +182,20 @@ void sync_note(int err, const char* op, const std::string& rel)
         fprintf(stderr, "funeos: web %s %s: fsync: %s\n", op, rel.c_str(), strerror(err));
 }
 
-bool nested(const std::vector<std::string>& paths, size_t i)
+std::vector<bool> nested(const std::vector<std::string>& paths)
 {
-    for (size_t k = 0; k < paths.size(); k++)
-        if (k != i && under(paths[i], paths[k]))
-            return true;
-    return false;
+    std::unordered_map<std::string, size_t> seen;
+    for (const std::string& p : paths)
+        seen[p]++;
+    std::vector<bool> out(paths.size());
+    for (size_t i = 0; i < paths.size(); i++) {
+        const std::string& p = paths[i];
+        bool hit = seen[p] > 1;
+        for (size_t at = p.find('/'); !hit && at != std::string::npos; at = p.find('/', at + 1))
+            hit = seen.count(p.substr(0, at)) != 0;
+        out[i] = hit;
+    }
+    return out;
 }
 
 std::string abs_of(const WebCard& c, const std::string& rel) { return rel.empty() ? c.root : c.root + "/" + rel; }
@@ -865,6 +874,17 @@ int open_root(WebCardOps& o, const WebCard& c, WebCardJob& job)
 
 uint8_t walk_code(int err) { return err == ENOENT || err == ENOTDIR ? proto::err::notFound : proto::err::unknown; }
 
+uint8_t walk_why(int err)
+{
+    namespace f = proto::val::CARD_OP_FAIL;
+    return err == ENOENT || err == ENOTDIR ? f::notFound : err == EMFILE ? f::overCap : f::io;
+}
+
+uint8_t count_why(uint32_t files)
+{
+    return files > (uint32_t)proto::fileOpMax ? proto::val::CARD_OP_FAIL::overCap : proto::val::CARD_OP_FAIL::io;
+}
+
 }
 
 std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offset, bool has_rev, uint32_t rev,
@@ -1279,14 +1299,16 @@ struct OpRun {
         text = t;
         return code;
     }
-    void miss(const std::string& path)
+    void miss(const std::string& path, uint8_t why)
     {
         job.failed++;
         size_t used = 0;
         for (const std::string& f : job.failed_paths)
-            used += f.size() + proto::tlvHeaderBytes;
-        if (used + path.size() + proto::tlvHeaderBytes < (size_t)proto::maxPayload / 2)
+            used += f.size() + 2 * proto::tlvHeaderBytes + 1;
+        if (used + path.size() + 2 * proto::tlvHeaderBytes + 1 < (size_t)proto::maxPayload / 2) {
             job.failed_paths.push_back(path);
+            job.failed_why.push_back(why);
+        }
     }
     void moved(const std::string& from, const std::string& to)
     {
@@ -1421,11 +1443,17 @@ uint8_t OpRun::move()
     if (to < 0)
         return refuse(walk_code(err), strerror(err));
     std::string top = web_join(dest, dest.size());
+    std::vector<bool> inner = nested(q.paths);
     for (size_t i = 0; i < q.paths.size(); i++) {
+        namespace f = proto::val::CARD_OP_FAIL;
         const std::string& path = q.paths[i];
         std::vector<std::string> parts;
-        if (!web_split(path, parts) || parts.empty() || web_locked(parts) || nested(q.paths, i)) {
-            miss(path);
+        if (!web_split(path, parts) || parts.empty()) {
+            miss(path, f::badName);
+            continue;
+        }
+        if (web_locked(parts) || inner[i]) {
+            miss(path, web_locked(parts) ? f::locked : f::nested);
             continue;
         }
         int parent = w.dir(parts, parts.size() - 1, err);
@@ -1434,16 +1462,23 @@ uint8_t OpRun::move()
         std::string rel = web_join(parts, parts.size());
         std::vector<std::string> target = dest;
         target.push_back(name);
-        if (!e || parent == to || web_locked(target) || in_use(q.busy, rel) || under(top, rel) || w.taken(to, name) ||
-            !absent(o, to, name)) {
-            miss(path);
+        int why = parent < 0                                   ? walk_why(err)
+                  : !e                                         ? f::notFound
+                  : parent == to || under(top, rel)            ? f::intoSelf
+                  : web_locked(target)                         ? f::locked
+                  : in_use(q.busy, rel)                        ? f::busy
+                  : !web_name_ok(name, vfat)                   ? f::badName
+                  : w.taken(to, name) || !absent(o, to, name)  ? f::exists
+                                                               : -1;
+        if (why >= 0) {
+            miss(path, (uint8_t)why);
             continue;
         }
         bool dir = e->dir, landed = false;
         int r = sync_rename(o, parent, name, to, name, &landed);
         if (!landed) {
             fprintf(stderr, "funeos: web move %s: %s\n", rel.c_str(), strerror(r));
-            miss(path);
+            miss(path, f::io);
             continue;
         }
         sync_note(r, "move", rel);
@@ -1490,19 +1525,29 @@ uint8_t OpRun::trash(Trash& t)
         uint32_t asked = 1;
     };
     std::vector<Plan> plans;
+    namespace f = proto::val::CARD_OP_FAIL;
+    uint8_t why = f::io;
     auto member = [&](const std::string& path, Member& m, bool& dir, uint64_t& bytes, uint32_t& files) {
         std::vector<std::string> parts;
-        if (!web_split(path, parts) || parts.empty() || (q.origin != WebOrigin::List && web_locked(parts)))
+        why = f::badName;
+        if (!web_split(path, parts) || parts.empty())
+            return false;
+        why = f::locked;
+        if (q.origin != WebOrigin::List && web_locked(parts))
             return false;
         int err = 0;
         m.parent = w.dir(parts, parts.size() - 1, err);
         m.name = parts.back();
         m.rel = web_join(parts, parts.size());
         const WebEntry* e = m.parent >= 0 ? w.has(m.parent, m.name) : nullptr;
+        why = m.parent < 0 ? walk_why(err) : !e ? f::notFound : f::busy;
         if (!e || in_use(q.busy, m.rel))
             return false;
         dir = e->dir;
-        return count_tree(o, m.parent, m.name, bytes, files, 1);
+        if (count_tree(o, m.parent, m.name, bytes, files, 1))
+            return true;
+        why = count_why(files);
+        return false;
     };
     auto pair_cue = [&](Plan& p) {
         const std::string& n = p.m[0].name;
@@ -1521,6 +1566,7 @@ uint8_t OpRun::trash(Trash& t)
             if (cue ? xcue || format_of(x.name.c_str()) == Format::None : !xcue)
                 continue;
             Member m{p.m[0].parent, x.name, p.m[0].rel.substr(0, p.m[0].rel.size() - n.size()) + x.name};
+            why = f::cueSub;
             if (in_use(q.busy, m.rel) || !count_tree(o, m.parent, m.name, p.e.bytes, p.e.files, 1))
                 return false;
             p.m.push_back(m);
@@ -1556,8 +1602,10 @@ uint8_t OpRun::trash(Trash& t)
             if (above < 0)
                 continue;
             for (const Member& m : extra) {
-                if (!count_tree(o, m.parent, m.name, p.e.bytes, p.e.files, 1))
+                if (!count_tree(o, m.parent, m.name, p.e.bytes, p.e.files, 1)) {
+                    why = count_why(p.e.files);
                     return false;
+                }
                 p.m.push_back(m);
                 p.e.paths.push_back(m.rel);
             }
@@ -1573,7 +1621,7 @@ uint8_t OpRun::trash(Trash& t)
         for (const std::string& path : paths) {
             Member m;
             if (!member(path, m, dir, p.e.bytes, p.e.files)) {
-                miss(p.path);
+                miss(p.path, why);
                 job.failed += p.asked - 1;
                 return;
             }
@@ -1581,7 +1629,7 @@ uint8_t OpRun::trash(Trash& t)
             p.e.paths.push_back(m.rel);
         }
         if ((origin == WebOrigin::File && p.m.size() == 1 && !dir && !pair_cue(p)) || (q.album && !leftovers(p))) {
-            miss(p.path);
+            miss(p.path, why);
             job.failed += p.asked - 1;
             return;
         }
@@ -1592,9 +1640,10 @@ uint8_t OpRun::trash(Trash& t)
     };
     if (q.origin == WebOrigin::File) {
         std::shared_ptr<const WebPathMap> map = st.map_for(q.snap.get());
+        std::vector<bool> inner = nested(q.paths);
         for (size_t i = 0; i < q.paths.size(); i++) {
-            if (nested(q.paths, i))
-                miss(q.paths[i]);
+            if (inner[i])
+                miss(q.paths[i], f::nested);
             else
                 add({q.paths[i]},
                     lib_track(map.get(), q.snap.get(), q.paths[i]) != kNone ? WebOrigin::Tracks : WebOrigin::File);
@@ -1657,7 +1706,7 @@ uint8_t OpRun::trash(Trash& t)
         }
         if (err) {
             fprintf(stderr, "funeos: web trash %s: %s\n", p.path.c_str(), strerror(err));
-            miss(p.path);
+            miss(p.path, f::io);
             job.failed += p.asked - 1;
             if (kept)
                 stuck.push_back(i);
@@ -1743,6 +1792,13 @@ uint8_t OpRun::restore(Trash& t)
 {
     if (q.keyed && q.key != c.key)
         return refuse(proto::err::noCard, "card changed");
+    namespace f = proto::val::CARD_OP_FAIL;
+    auto locked = [](const WebTrashEntry& e, const std::vector<std::string>& parts, const std::string& rel) {
+        if (e.origin != WebOrigin::List)
+            return web_locked(parts);
+        return parts.size() < 2 || fold_lower(parts[0]) != "playlists" || !writable_list(rel) ||
+               std::any_of(parts.begin(), parts.end(), [](const std::string& p) { return p[0] == '.'; });
+    };
     std::vector<uint32_t> gone_ids;
     for (uint32_t id : q.ids) {
         if (w.held() + (size_t)kWebDepthMax > kWebWalkDirs)
@@ -1750,7 +1806,9 @@ uint8_t OpRun::restore(Trash& t)
         auto it = std::find_if(st.trash.begin(), st.trash.end(),
                                [&](const WebTrashEntry& e) { return e.seq == id && e.card == c.key; });
         if (it == st.trash.end() || it->state != WebState::Done || it->paths.empty()) {
-            miss(it == st.trash.end() || it->paths.empty() ? std::to_string(id) : it->paths[0]);
+            bool kept = it != st.trash.end() && (it->state == WebState::Recovered || it->paths.empty());
+            miss(it == st.trash.end() || it->paths.empty() ? std::to_string(id) : it->paths[0],
+                 kept ? f::recovered : f::notFound);
             continue;
         }
         size_t at = (size_t)(it - st.trash.begin());
@@ -1763,18 +1821,29 @@ uint8_t OpRun::restore(Trash& t)
         for (size_t k = 0; !err && k < e.paths.size(); k++)
             if (!multi || !absent(o, sd, std::to_string(k)))
                 want.push_back(k);
-        bool free = !err;
+        bool free = !err && !want.empty();
+        uint8_t why = err ? f::io : want.empty() ? f::notFound : f::exists;
         for (size_t k : want) {
             std::vector<std::string> parts;
             int e2 = 0;
-            int parent = web_split(e.paths[k], parts) && !parts.empty() ? w.dir(parts, parts.size() - 1, e2) : -1;
-            if (parent < 0 ? e2 != ENOENT : w.taken(parent, parts.back()) || !absent(o, parent, parts.back()))
+            bool shaped = web_split(e.paths[k], parts) && !parts.empty();
+            if (shaped && locked(e, parts, e.paths[k])) {
+                if (free)
+                    why = f::locked;
                 free = false;
+                continue;
+            }
+            int parent = shaped ? w.dir(parts, parts.size() - 1, e2) : -1;
+            if (parent < 0 ? e2 != ENOENT : w.taken(parent, parts.back()) || !absent(o, parent, parts.back())) {
+                if (free && parent < 0 && e2 != ENOTDIR)
+                    why = walk_why(e2);
+                free = false;
+            }
         }
         if (!free) {
             if (sd >= 0 && sd != t.dir)
                 o.close(sd);
-            miss(e.paths[0]);
+            miss(e.paths[0], why);
             continue;
         }
         std::vector<size_t> out;
@@ -1815,7 +1884,7 @@ uint8_t OpRun::restore(Trash& t)
             if (sd >= 0 && sd != t.dir)
                 o.close(sd);
             fprintf(stderr, "funeos: web restore %s: %s\n", e.paths[0].c_str(), strerror(err));
-            miss(e.paths[0]);
+            miss(e.paths[0], err == EEXIST ? f::exists : f::io);
             continue;
         }
         if (sd >= 0 && sd != t.dir)
@@ -2332,8 +2401,9 @@ std::vector<std::pair<uint32_t, std::string>> WebCards::tracks(const Snapshot* s
     std::vector<std::pair<uint32_t, std::string>> out;
     if (!map || !s || map->gen != s->gen())
         return out;
+    std::vector<bool> inner = nested(rels);
     for (size_t i = 0; i < rels.size(); i++) {
-        uint32_t t = nested(rels, i) || in_use(busy, rels[i]) ? kNone : lib_track(map.get(), s, rels[i]);
+        uint32_t t = inner[i] || in_use(busy, rels[i]) ? kNone : lib_track(map.get(), s, rels[i]);
         if (t != kNone)
             out.push_back({t, rels[i]});
     }

@@ -343,8 +343,20 @@ inline constexpr EnumValue kEnums[] = {
     {"CARD_FS", 0, "vfat"},
     {"CARD_FS", 1, "exfat"},
     {"CARD_FS", 2, "other"},
+    {"CARD_OP_FAIL", 0, "overCap"},
+    {"CARD_OP_FAIL", 1, "locked"},
+    {"CARD_OP_FAIL", 2, "busy"},
+    {"CARD_OP_FAIL", 3, "notFound"},
+    {"CARD_OP_FAIL", 4, "exists"},
+    {"CARD_OP_FAIL", 5, "io"},
+    {"CARD_OP_FAIL", 6, "badName"},
+    {"CARD_OP_FAIL", 7, "nested"},
+    {"CARD_OP_FAIL", 8, "intoSelf"},
+    {"CARD_OP_FAIL", 9, "cueSub"},
+    {"CARD_OP_FAIL", 10, "recovered"},
+    {"CARD_OP_FAIL", 11, "notMade"},
 };
-inline constexpr int kEnumCount = 147;
+inline constexpr int kEnumCount = 159;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -885,6 +897,7 @@ inline constexpr Tag kTags[] = {
     {"TRACK_INFO.reply", 2, "pathRow", "u32", Kind::U32, false},
     {"TRACK_INFO.reply", 3, "snapRev", "u32", Kind::U32, false},
     {"TRACK_INFO.reply", 4, "genreRow", "u32", Kind::U32, false},
+    {"TRACK_INFO.reply", 5, "key", "str", Kind::Str, true},
     {"WEB_PAIR_BEGIN", 1, "commit", "bytes", Kind::Bytes, false},
     {"WEB_PAIR_BEGIN.reply", 1, "key", "bytes", Kind::Bytes, false},
     {"WEB_PAIR_BEGIN.reply", 2, "nonce", "bytes", Kind::Bytes, false},
@@ -927,6 +940,7 @@ inline constexpr Tag kTags[] = {
     {"CARD_OP.reply", 3, "failedPath", "str", Kind::Str, true},
     {"CARD_OP.reply", 4, "dropped", "u32", Kind::U32, false},
     {"CARD_OP.reply", 5, "lists", "u32", Kind::U32, false},
+    {"CARD_OP.reply", 6, "failedWhy", "CARD_OP_FAIL", Kind::Enum, true},
     {"CARD_PUT", 1, "path", "str", Kind::Str, false},
     {"CARD_PUT", 2, "size", "u64", Kind::U64, false},
     {"CARD_PUT", 3, "mtime", "i64", Kind::I64, false},
@@ -1146,7 +1160,7 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 708;
+inline constexpr int kTagCount = 710;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1599,6 +1613,20 @@ namespace CARD_FS {
 inline constexpr uint8_t vfat = 0;
 inline constexpr uint8_t exfat = 1;
 inline constexpr uint8_t other = 2;
+}
+namespace CARD_OP_FAIL {
+inline constexpr uint8_t overCap = 0;
+inline constexpr uint8_t locked = 1;
+inline constexpr uint8_t busy = 2;
+inline constexpr uint8_t notFound = 3;
+inline constexpr uint8_t exists = 4;
+inline constexpr uint8_t io = 5;
+inline constexpr uint8_t badName = 6;
+inline constexpr uint8_t nested = 7;
+inline constexpr uint8_t intoSelf = 8;
+inline constexpr uint8_t cueSub = 9;
+inline constexpr uint8_t recovered = 10;
+inline constexpr uint8_t notMade = 11;
 }
 }
 
@@ -2226,6 +2254,7 @@ inline constexpr uint8_t line = 1;
 inline constexpr uint8_t pathRow = 2;
 inline constexpr uint8_t snapRev = 3;
 inline constexpr uint8_t genreRow = 4;
+inline constexpr uint8_t key = 5;
 }
 namespace WEB_PAIR_BEGIN {
 inline constexpr uint8_t commit = 1;
@@ -2300,6 +2329,7 @@ inline constexpr uint8_t failed = 2;
 inline constexpr uint8_t failedPath = 3;
 inline constexpr uint8_t dropped = 4;
 inline constexpr uint8_t lists = 5;
+inline constexpr uint8_t failedWhy = 6;
 }
 namespace CARD_PUT {
 inline constexpr uint8_t path = 1;

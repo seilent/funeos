@@ -774,6 +774,14 @@ bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
         w = fail("The player's loader did not answer " + silent_what() + ". Run " + rerun_word() + " again.");
         return false;
     }
+    std::string known = s.dev.id + " " + lowered(s.dev.serial);
+    if (p == FbProbe::Ours && !fb.busy_unlock() && !s.dev.serial.empty() && known != fb_known_) {
+        if (!fb.probe_clean())
+            fb.drain();
+        p = fb.identify(serial_);
+        if (p == FbProbe::Ours)
+            fb_known_ = known;
+    }
     if (p == FbProbe::Ours)
         return true;
     if (p == FbProbe::Desync) {

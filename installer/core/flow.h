@@ -268,7 +268,7 @@ private:
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
     bool r2_refused_ = false;
     std::vector<std::string> reads_;
-    std::string noserial_id_;
+    std::string noserial_id_, fb_known_;
     uint64_t noserial_at_ = 0;
     std::vector<DeviceFile> walk_;
     bool walked_ = false, hb_moved_ = false;

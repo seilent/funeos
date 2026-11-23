@@ -4,9 +4,69 @@ W=$(cd "$(dirname "$0")" && pwd)
 chmod 700 "$W" || exit 1
 ME=$W/web-legs-unit.sh
 S=$W/save
+FOLLOW=$W/follow.log
+FOLLOW_AWK='
+BEGIN {
+    pend = 1
+    n = 0
+    up = 0
+    if ((getline s < st) > 0) {
+        split(s, a, " ")
+        pend = a[1] + 0
+        n = a[2] + 0
+        up = a[3] + 0
+    }
+    close(st)
+}
+function flush() {
+    if (hold != "")
+        print hold
+    hold = ""
+}
+function count(why) {
+    print "follow: " n " append lines not copied" why
+    n = 0
+    up = 0
+}
+function take(l) {
+    if (l ~ /^funeos: web append [0-9]+ at [0-9]+ queued, audible -?[0-9]+$/ || l ~ /^funeos: web append .* at [0-9]+, [0-9]+ bytes$/) {
+        up = 1
+        if (pend) {
+            pend = 0
+            print l
+        } else if (l ~ / bytes$/) {
+            if (hold != "")
+                n++
+            hold = l
+        } else {
+            n++
+        }
+        return
+    }
+    flush()
+    pend = 1
+    if (l ~ /^funeos: web upload .* ended: /)
+        count("")
+    else if (l ~ /^funeos: start / && up)
+        count(", the upload had no end line before this player start")
+    print l
+}
+NR > 1 { take(prev) }
+{ prev = $0 }
+END {
+    if (NR > 0) {
+        if (part)
+            printf "%s", prev > carry
+        else
+            take(prev)
+    }
+    flush()
+    print pend, n, up > st
+}'
 D=${WEBLEG_DATA:?}/funeos
 V=$D/dev
 M=${WEBLEG_MOUNT:?}
+J=$M/funeos/devtest/webui
 B=${WEBLEG_BOARD:?}
 NOBT=${WEBLEG_NOBT:?}
 O=${WEBLEG_OWNER:?}
@@ -16,7 +76,7 @@ lock=/tmp/funeos-devlock
 T=/tmp/funeos
 SAVED="settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc runs crash.seen crash.log crash.log.1"
 [ "$B" = a105 ] && SAVED="$SAVED gpufail gpu.hang gpu.pend"
-FLAGS="log noscrob"
+FLAGS="log noscrob webparts"
 BEAT_S=300
 
 say() {
@@ -36,8 +96,9 @@ files() {
         [ -d "$c" ] || continue
         c=${c#"$D"/cards/}
         c=${c%/}
-        echo "cards/$c/queue.bin"
-        echo "cards/$c/spot.json"
+        for f in queue.bin history.bin spot.json pins.bin books.bin seekidx.bin playlists.bin lyroff.bin; do
+            echo "cards/$c/$f"
+        done
     done
 }
 
@@ -218,6 +279,285 @@ wpa_level() {
     fi
 }
 
+cardprep() {
+    [ -e "$S/done" ] || { say "WEBLEG_STOP nothing saved"; return 1; }
+    ! pidof funeos > /dev/null || { say "WEBLEG_STOP funeos runs, the card prep needs it stopped"; return 1; }
+    [ ! -e "$J" ] || { say "WEBLEG_STOP $J is there from an earlier run"; return 3; }
+    [ ! -e "$M/webleg-canary" ] || { say "WEBLEG_STOP $M/webleg-canary is there from an earlier run"; return 3; }
+    true > "$S/jail.made" && true > "$S/jail" || { fail write "$S/jail"; return 1; }
+    for d in "$M/funeos" "$M/funeos/devtest" "$J"; do
+        [ -d "$d" ] && continue
+        echo "$d" >> "$S/jail.made" && mkdir "$d" || { fail mkdir "$d"; return 1; }
+    done
+    mkdir -p "$J/locks/.hidden" "$J/locks/Long Name Folder" || { fail mkdir "$J/locks"; return 1; }
+    true > "$V/webparts" || { fail write "$V/webparts"; return 1; }
+    pl=
+    for d in "$M"/*/; do
+        n=${d%/}
+        n=${n##*/}
+        [ "$(echo "$n" | tr A-Z a-z)" = playlists ] && pl=$M/$n
+    done
+    if [ -z "$pl" ]; then
+        pl=$M/Playlists
+        echo "$pl" > "$S/lists.made" && mkdir "$pl" || { fail mkdir "$pl"; return 1; }
+    fi
+    echo "$pl" > "$S/lists.dir" || { fail write "$S/lists.dir"; return 1; }
+    mkdir "$S/lists" || { fail mkdir "$S/lists"; return 1; }
+    (cd "$pl" && for f in *; do [ ! -f "$f" ] || { cp -p "$f" "$S/lists/" && md5sum "$f"; } || exit 1; done) > "$S/lists.md5" ||
+        { fail copy "$pl"; return 1; }
+    say "WEBLEG_CARDPREP $J made, $V/webparts set, $(wc -l < "$S/lists.md5") playlists in $pl kept by md5, $(grep ' '"$M"' ' /proc/mounts | cut -d' ' -f3,4), free $(df -Pk "$M" | awk 'NR == 2 {print $4}') KiB"
+}
+
+cardlists() {
+    pl=$(cat "$S/lists.dir") || { fail read "$S/lists.dir"; return 1; }
+    for x in a b; do
+        f=$pl/webleg-$x.m3u8
+        [ ! -e "$f" ] || { say "WEBLEG_STOP $f is there"; return 1; }
+        echo "$f" >> "$S/lists.ours" || { fail write "$S/lists.ours"; return 1; }
+        { echo '#EXTM3U'; for t in "$J"/lib200/*.flac; do echo "../funeos/devtest/webui/lib200/${t##*/}"; done; } > "$f" ||
+            { fail write "$f"; return 1; }
+    done
+    say "WEBLEG_LISTS $(grep -c lib200/ "$pl/webleg-a.m3u8") tracks in each of $pl/webleg-a.m3u8 and webleg-b.m3u8"
+}
+
+partsflag() {
+    [ -e "$S/done" ] || { say "WEBLEG_STOP nothing saved"; return 1; }
+    true > "$V/webparts" || { fail write "$V/webparts"; return 1; }
+    say "WEBLEG_PARTS $V/webparts set with no test folder on the card: every web card write fails"
+}
+
+sample_stop() {
+    read -r sp sb < "$W/sample.pid" 2> /dev/null || sp=
+    if alive "$sp" && [ "$sb" = "$(bootid)" ] && tr '\0' ' ' < "/proc/$sp/cmdline" 2> /dev/null | grep -q 'web-legs-unit.sh sample '; then
+        kill "$sp" 2> /dev/null
+    fi
+    rm -f "$W/sample.pid"
+    return 0
+}
+
+gone_n() {
+    gd=$1
+    set -- "$gd"/*
+    [ "$#$1" != "1$gd/*" ] || [ -e "$1" ] || set --
+    g=$#
+    set -- "$gd"/*/*
+    [ "$#$1" != "1$gd/*/*" ] || [ -e "$1" ] || set --
+    g=$((g + $#))
+}
+
+sample() {
+    out=$W/$1 period=$2 pid=$3 gone=${4:-}
+    sample_stop
+    echo "$$ $(bootid)" > "$W/sample.pid"
+    rm -f "$W/sample.stop" "$out"
+    d=$(awk -v p="$period" 'BEGIN { printf "%.3f", p / 1000 }')
+    sleep "$d" 2> /dev/null || d=1
+    rs=$(sed -n 's/^VmRSS: *\([0-9]*\).*/\1/p' "/proc/$pid/status")
+    read -r sz res x < "/proc/$pid/statm"
+    pg=4
+    [ -z "$rs" ] || [ "${res:-0}" -le 0 ] || pg=$(((rs + res / 2) / res))
+    echo "# uptime anon_kib memavail_kib gone_entries count_end_uptime, period $d s, anon (statm resident less shared) x $pg KiB pages, gone_entries the entries of the gone dir and of its folders by a glob with no stat" > "$out"
+    i=0
+    while [ ! -e "$W/sample.stop" ] && [ -d "$W" ] && alive "$pid" && [ $i -lt 20000 ]; do
+        read -r u x < /proc/uptime
+        g=- u1=-
+        if [ -n "$gone" ]; then
+            gone_n "$gone"
+            read -r u1 x < /proc/uptime
+        fi
+        rs=0 sh=0
+        read -r sz rs sh x < "/proc/$pid/statm" 2> /dev/null
+        av=$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)
+        echo "$u $(((rs - sh) * pg)) ${av:-0} $g $u1" >> "$out"
+        sleep "$d"
+        i=$((i + 1))
+    done
+    [ "$(cut -d' ' -f1 "$W/sample.pid" 2> /dev/null)" != $$ ] || rm -f "$W/sample.pid"
+}
+
+follow_id() {
+    set -- $(ls -iLn "/proc/self/fd/$1" 2> /dev/null)
+    echo "${1:--} ${6:-0}"
+}
+
+follow_alive() {
+    [ -e "$W/follow.pid" ] || { fp=; return 1; }
+    read -r fp fb < "$W/follow.pid" || { fp=; return 1; }
+    alive "$fp" && [ "$fb" = "$(bootid)" ] && tr '\0' ' ' < "/proc/$fp/cmdline" 2> /dev/null | grep -q 'web-legs-unit.sh followloop'
+}
+
+follow_lock() {
+    k=0
+    while ! mkdir "$W/follow.lock" 2> /dev/null; do
+        k=$((k + 1))
+        [ $k -lt 100 ] || return 1
+        lp=$(cat "$W/follow.lock/pid" 2> /dev/null)
+        if [ -n "$lp" ] && ! alive "$lp"; then
+            follow_unlock
+            continue
+        fi
+        sleep 0.1
+    done
+    echo $$ > "$W/follow.lock/pid"
+}
+
+follow_unlock() {
+    rm -f "${W:?}/follow.lock/pid"
+    rmdir "$W/follow.lock" 2> /dev/null
+    return 0
+}
+
+follow_room() {
+    [ ! -e "$W/follow.full" ] || return 1
+    floor=$(($(cat "$W/need" 2> /dev/null || echo 0) + 1024))
+    free=$(df -Pk "$WEBLEG_DATA" | awk 'NR == 2 {print $4}')
+    [ "${free:-0}" -lt $floor ] || return 0
+    echo "$WEBLEG_DATA has ${free:-?} KiB free, under the card need and 1024 KiB spare ($floor KiB), at follow line $(wc -l < "$FOLLOW")" > "$W/follow.full"
+    return 1
+}
+
+follow_copy() {
+    [ "$3" -gt "$2" ] || [ "$4" = last ] || return 0
+    {
+        [ ! -f "$W/follow.carry" ] || cat "$W/follow.carry"
+        [ "$3" -le "$2" ] || tail -c +$(($2 + 1)) "/proc/self/fd/$1" | head -c $(($3 - $2))
+    } > "$W/follow.chunk" || return 1
+    rm -f "${W:?}/follow.carry"
+    [ -s "$W/follow.chunk" ] || return 0
+    part=0
+    [ "$4" = last ] || [ "$(tail -c 1 "$W/follow.chunk" | wc -l)" -gt 0 ] || part=1
+    awk -v part=$part -v carry="$W/follow.carry" -v st="$W/follow.app" "$FOLLOW_AWK" "$W/follow.chunk" >> "$FOLLOW"
+}
+
+follow_pass() {
+    read -r si so < "$W/follow.state" || return 1
+    k=0
+    until { command exec 4< "$T/funeos.log"; } 2> /dev/null; do
+        [ "$si" != - ] || return 0
+        if { command exec 5< "$T/funeos.log.1"; } 2> /dev/null; then
+            id=$(follow_id 5)
+            if [ "${id% *}" = "$si" ]; then
+                follow_copy 5 "$so" "${id#* }" last || { exec 5<&-; return 1; }
+                exec 5<&-
+                echo "$(wc -l < "$FOLLOW") $si -" >> "$W/follow.rot"
+                echo "- 0" > "$W/follow.state"
+                return 0
+            fi
+            exec 5<&-
+        fi
+        k=$((k + 1))
+        [ $k -lt 20 ] || return 4
+        sleep 0.05
+    done
+    id=$(follow_id 4)
+    ni=${id% *} sz=${id#* }
+    [ "$ni" != - ] || { exec 4<&-; return 1; }
+    if [ "$ni" != "$si" ]; then
+        if [ "$si" != - ]; then
+            oi=-
+            if { command exec 5< "$T/funeos.log.1"; } 2> /dev/null; then
+                id=$(follow_id 5)
+                oi=${id% *}
+            fi
+            if [ "$oi" = "$si" ]; then
+                follow_copy 5 "$so" "${id#* }" last || { exec 4<&- 5<&-; return 1; }
+                echo "$(wc -l < "$FOLLOW") $si $ni" >> "$W/follow.rot"
+            else
+                echo "funeos.log went from inode $si to $ni while funeos.log.1 is inode $oi, so the lines of a file between them are lost, at follow line $(wc -l < "$FOLLOW")" >> "$W/follow.gap"
+            fi
+            exec 5<&-
+        fi
+        so=0
+        echo "$ni 0" > "$W/follow.state"
+    elif [ "$sz" -lt "$so" ]; then
+        echo "funeos.log inode $ni shrank from $so to $sz bytes, at follow line $(wc -l < "$FOLLOW")" >> "$W/follow.gap"
+        so=0
+    fi
+    follow_copy 4 "$so" "$sz" || { exec 4<&-; return 1; }
+    exec 4<&-
+    echo "$ni $sz" > "$W/follow.state"
+}
+
+followloop() {
+    echo "$$ $(bootid)" > "$W/follow.pid"
+    i=0
+    while [ ! -e "$W/follow.stop" ] && [ -d "$S" ]; do
+        if follow_lock; then
+            perr=$(follow_pass 2>&1)
+            prc=$?
+            follow_unlock
+            [ $prc = 0 ] || [ $prc = 4 ] || echo "pass rc $prc at follow line $(wc -l < "$FOLLOW"): $(printf '%s\n' "$perr" | tail -n 1)" >> "$W/follow.err"
+        fi
+        i=$((i + 1))
+        [ $((i % 10)) != 0 ] || follow_room || break
+        sleep 1
+    done
+}
+
+follow() {
+    case $1 in end | all) ;; *) say "WEBLEG_FOLLOW follow takes end or all, not '$1'"; return 2 ;; esac
+    [ -e "$S/done" ] || { say "WEBLEG_STOP nothing saved"; return 1; }
+    if follow_alive; then
+        say "WEBLEG_FOLLOW pid $fp follows already"
+        return 1
+    fi
+    rm -f "${W:?}/follow.pid" "$W/follow.stop" "$W/follow.app" "$W/follow.carry" "$W/follow.chunk"
+    follow_unlock
+    [ -e "$FOLLOW" ] || true > "$FOLLOW" || { fail write "$FOLLOW"; return 1; }
+    st="- 0"
+    if [ "$1" = end ] && { command exec 4< "$T/funeos.log"; } 2> /dev/null; then
+        st=$(follow_id 4)
+        exec 4<&-
+    fi
+    echo "$st" > "$W/follow.state" || { fail write "$W/follow.state"; return 1; }
+    at=$(wc -l < "$FOLLOW")
+    nohup setsid sh "$ME" followloop > "$W/follow.out" 2>&1 < /dev/null &
+    i=0
+    fp=
+    while [ $i -lt 50 ]; do
+        { read -r fp fb < "$W/follow.pid"; } 2> /dev/null && break
+        fp=
+        sleep 0.1
+        i=$((i + 1))
+    done
+    alive "$fp" || { say "WEBLEG_FOLLOW no follower pid in $W/follow.pid 5 s after its start"; return 1; }
+    say "WEBLEG_FOLLOW pid $fp follows $T/funeos.log into $FOLLOW from line $at, $([ "$1" = end ] && echo "at the log's end (inode ${st% *} at ${st#* } bytes)" || echo "from the log's start")"
+}
+
+followed() {
+    follow_room || { say "WEBLEG_FOLLOW stopped copying: $(cat "$W/follow.full")"; return 3; }
+    follow_alive || { say "WEBLEG_FOLLOW no follower runs: pid ${fp:-none} in $W/follow.pid"; return 3; }
+    [ ! -s "$W/follow.err" ] || { say "WEBLEG_FOLLOW the follower's pass failed: $(tail -n 1 "$W/follow.err")"; return 3; }
+    follow_lock || { say "WEBLEG_FOLLOW $W/follow.lock held by pid $(cat "$W/follow.lock/pid" 2> /dev/null) for 10 s"; return 3; }
+    perr=$(follow_pass 2>&1)
+    prc=$?
+    follow_unlock
+    [ $prc = 0 ] || { say "WEBLEG_FOLLOW the pass over $T/funeos.log failed rc $prc$([ $prc = 4 ] && echo ", funeos.log absent for 1 s"): $(printf '%s\n' "$perr" | tail -n 1)"; return 3; }
+    [ ! -e "$W/follow.gap" ] || { say "WEBLEG_FOLLOW lost lines: $(tail -n 1 "$W/follow.gap")"; return 3; }
+    case $1 in
+        count) wc -l < "$FOLLOW" ;;
+        rots) if [ -f "$W/follow.rot" ]; then wc -l < "$W/follow.rot"; else echo 0; fi ;;
+        '' | *[!0-9]*) say "WEBLEG_FOLLOW no line count '$1'"; return 2 ;;
+        *) tail -n +$(($1 + 1)) "$FOLLOW" ;;
+    esac
+}
+
+follow_stop() {
+    [ -e "$W/follow.pid" ] || return 0
+    true > "$W/follow.stop"
+    if follow_alive; then
+        kill "$fp" 2> /dev/null
+        i=0
+        while alive "$fp" && [ $i -lt 10 ]; do
+            sleep 0.5
+            i=$((i + 1))
+        done
+        ! alive "$fp" || { say "WEBLEG_FOLLOW pid $fp still runs 5 s after its TERM"; return 1; }
+    fi
+    rm -f "${W:?}/follow.pid" "$W/follow.state" "$W/follow.app" "$W/follow.carry" "$W/follow.chunk"
+    follow_unlock
+}
+
 deadman_start() {
     beat
     rm -f "$W/deadman.stop"
@@ -231,6 +571,7 @@ save() {
     [ "$(bt_seen companionPhone)" = match ] && cm=1 || cm=0
     files > "$W/plan.set"
     room "$1" "$2" "$3" || { say "WEBLEG_STOP not enough room on $WEBLEG_DATA for the save and the push"; return 4; }
+    echo "$need" > "$W/need" || { fail write "$W/need"; return 1; }
     mkdir -m 700 "$S" || { fail mkdir "$S"; return 1; }
     mv "$W/plan.set" "$S/set" || { fail mv "$S/set"; return 1; }
     deadman_start
@@ -285,7 +626,7 @@ save() {
         say "WEBLEG_COMPANION off for the run ($([ $cm = 1 ] && echo "a WEB_LEGS_NOBT companionPhone" || echo "the R1"))"
     fi
     while read -r f; do
-        case $f in cards/*) rm -f "${D:?}/$f" ;; esac
+        case $f in cards/*/queue.bin | cards/*/spot.json) rm -f "${D:?}/$f" ;; esac
     done < "$S/set"
     if [ -e "$S/f/state.json" ]; then
         cp -p "$S/f/state.json" "$D/state.json" || { fail cp "$D/state.json"; return 1; }
@@ -418,8 +759,36 @@ restore() {
     [ ! -e "$W/wifidebug" ] || wpa_level INFO 0
     [ -e "$S/done" ] || { say "WEBLEG_RESTORE nothing saved in $S"; return 0; }
     ok=1
+    follow_stop || { fail stop "the log follower"; ok=0; }
     stop_player || { say "WEBLEG_URGENT funeos did not stop, nothing restored, $S kept"; return 1; }
     reap || { fail reap "uid $ID"; ok=0; }
+    sample_stop
+    if [ -e "$S/jail" ]; then
+        rm -rf "${J:?}"
+        [ ! -e "$J" ] || { fail rm "$J"; ok=0; }
+        rmdir "$M/webleg-canary" 2> /dev/null
+        [ ! -e "$S/lists.ours" ] || while read -r f; do rm -f "${f:?}"; done < "$S/lists.ours"
+        sort -r "$S/jail.made" | while read -r d; do rmdir "$d" 2> /dev/null; done
+        pl=$(cat "$S/lists.dir" 2> /dev/null)
+        if [ -n "$pl" ] && [ -s "$S/lists.md5" ] && ! (cd "$pl" && md5sum -c "$S/lists.md5" > "$S/lists.pre" 2>&1); then
+            grep -v ': OK$' "$S/lists.pre" | while read -r x; do say "WEBLEG_BAD playlist changed by the run, put back from the save: $x"; done
+        fi
+        if [ -n "$pl" ] && [ -d "$S/lists" ]; then
+            for f in "$S"/lists/*; do
+                [ ! -f "$f" ] || cp -p "$f" "$pl/" || { fail cp "$pl/${f##*/}"; ok=0; }
+            done
+        fi
+        [ ! -e "$S/lists.made" ] || rmdir "$(cat "$S/lists.made")" 2> /dev/null
+        if [ -z "$pl" ] || [ ! -s "$S/lists.md5" ]; then
+            say "WEBLEG_LISTS no playlist was kept by md5"
+        elif (cd "$pl" && md5sum -c "$S/lists.md5" > "$S/lists.check" 2>&1); then
+            say "WEBLEG_LISTS ok $(wc -l < "$S/lists.md5") playlists"
+        else
+            ok=0
+            say "WEBLEG_LISTS differs: $(grep -v ': OK$' "$S/lists.check" | tr '\n' ' ')"
+        fi
+        say "WEBLEG_JAIL $J removed, our playlists removed, made dirs [$(tr '\n' ' ' < "$S/jail.made")] removed when empty"
+    fi
     find "$D" "$M/.funeos" -newer "$S/done" -type f 2> /dev/null | head -n 200 | sed 's/^/WEBLEG_NEWER /'
     rm -f "${V:?}/web" "${V:?}/funeos.tmp" "${V:?}/funeos-web.tmp" "${V:?}/funeos-web"
     rm -rf "${V:?}/webroot"
@@ -490,6 +859,7 @@ deadman() {
     done
     if [ "$(cat "$lock/owner" 2> /dev/null)" != "$O" ] && [ "$(cat "$lock/busy" 2> /dev/null)" != "$O" ]; then
         say "WEBLEG_DEADMAN no host beat for $BEAT_S s, but the device lock is not $O's: no restore, $S stays"
+        follow_stop
         return 1
     fi
     say "WEBLEG_DEADMAN no host beat for $BEAT_S s, restoring"
@@ -538,6 +908,20 @@ case $verb in
     reap) reap ;;
     helper) helper "$@" ;;
     loglevel) wpa_level "$@" ;;
+    cardprep | cardlists | partsflag)
+        busy_take "$verb" || exit 1
+        $verb
+        rc=$?
+        busy_drop
+        say "WEBLEG_END $verb rc $rc"
+        exit $rc
+        ;;
+    sample) sample "$@" ;;
+    samplestop) sample_stop ;;
+    follow) follow "$@" ;;
+    followloop) followloop ;;
+    followed) followed "$@" ;;
+    followstop) follow_stop ;;
     imagever) imagever ;;
-    *) echo "usage: web-legs-unit.sh save DEV_KIB OTHER_KIB EXEMPT|start|restore|deadman|arm|btcheck|wifi|uids|reap|helper PID|loglevel LEVEL SECS" >&2; exit 2 ;;
+    *) echo "usage: web-legs-unit.sh save DEV_KIB OTHER_KIB EXEMPT|start|restore|deadman|arm|btcheck|wifi|uids|reap|helper PID|loglevel LEVEL SECS|cardprep|cardlists|partsflag|sample OUT PERIOD_MS PID [GONE_DIR]|samplestop|follow end|all|followed count|rots|LINES|followstop" >&2; exit 2 ;;
 esac

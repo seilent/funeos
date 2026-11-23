@@ -410,6 +410,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kHosted", board::kHosted);
     flag("kHasWifi", board::kHasWifi);
     num("kWebPeers", board::kWebPeers);
+    flag("kPcmNeedsJack", board::kPcmNeedsJack);
     flag("kRescue", board::kRescue);
     flag("kBtCleared", board::kBtCleared);
     flag("kCompanionCleared", board::kCompanionCleared);

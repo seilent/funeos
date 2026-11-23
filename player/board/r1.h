@@ -171,6 +171,7 @@ constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr const char* kAxpReg = "/sys/class/axp/axp_reg";
 constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";
+constexpr const char* kCellVoltage = "/sys/class/power_supply/battery/voltage_now";
 constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";
 constexpr int kChargeNormal = 780;
 constexpr const char* kCardPresent = "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present";

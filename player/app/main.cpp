@@ -11780,6 +11780,8 @@ int main(int argc, char** argv)
         if (st.ring.live())
             st.loop_end(now_ns());
     }
+    if (sys)
+        sys->leave();
     if (sleep_run)
         sleep_run->stop();
     if constexpr (board::kCpuBoost)

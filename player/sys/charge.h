@@ -11,20 +11,29 @@ public:
     virtual int select_read(int reg) = 0;
     virtual bool put(const char* s) = 0;
     virtual int param() = 0;
+    virtual int cell_mv() = 0;
+    virtual bool mark_read(std::string* side) = 0;
+    virtual bool mark_write(const char* side) = 0;
+    virtual bool mark_clear() = 0;
 };
 
 using WriteFn = ssize_t (*)(int, const void*, size_t);
 
 class AxpOps : public ChargeOps {
 public:
-    AxpOps(const std::string& reg, const std::string& param, WriteFn w = nullptr);
+    AxpOps(const std::string& reg, const std::string& param, const std::string& mark, const std::string& cell,
+           WriteFn w = nullptr);
     bool exists() override;
     int select_read(int reg) override;
     bool put(const char* s) override;
     int param() override;
+    int cell_mv() override;
+    bool mark_read(std::string* side) override;
+    bool mark_write(const char* side) override;
+    bool mark_clear() override;
 
 private:
-    std::string reg_, param_;
+    std::string reg_, param_, mark_, cell_;
     WriteFn write_;
 };
 
@@ -32,31 +41,62 @@ const char* charge_string(const char* s);
 const char* charge_code_string(int code);
 int charge_param_code(int mv);
 bool axp_parse(const std::string& line, int reg, int* v);
+bool charge_mark_read(const std::string& path, std::string* side);
+bool charge_mark_write(const std::string& path, const char* side);
+bool charge_mark_clear(const std::string& path);
 
 class Charge {
 public:
+    enum class Side { none, held, restart };
+
     explicit Charge(ChargeOps& ops) : ops_(ops) {}
     void start(bool cable);
     void set(bool on, bool cable);
     void cable(bool cable);
     void poll(bool cable);
+    void leave(bool pmu_on);
     bool available() const { return avail_; }
     bool active() const { return avail_ && on_; }
-    bool done() const { return avail_ && on_ && done_; }
+    bool done() const { return avail_ && on_ && (done_ || side_ == Side::held); }
     bool stopped() const { return stopped_; }
+    bool marked() const { return side_ != Side::none || clear_ || owed_; }
 
 private:
-    void check(bool cable);
-    void enforce(int code);
+    void check(bool cable, bool start);
+    void enforce(int code, int state, bool start);
+    void follow(bool cable);
+    void held();
+    void watch();
+    void decide();
+    bool hold(int t);
+    bool stop18();
+    void giveup();
+    void release();
+    void restart(int code);
+    void resume(int r, bool cable);
+    void off(int r);
+    bool close();
+    void unmark();
+    bool mark(const char* side);
     void restore();
     int read_target();
-    void write(int code);
+    int sel(int reg);
+    int cell();
+    int r18();
+    int w18(bool on);
+    bool write(int code);
+    void failed(const char* s, const char* why);
     void reset();
+    void begin();
+    void logcheck();
 
     ChargeOps& ops_;
-    int stock_ = 0, target_ = 0, last_ = -1, fails_ = 0;
-    bool started_ = false, avail_ = false, on_ = false, done_ = false, stopped_ = false;
-    bool bad_logged_ = false, zero_logged_ = false;
+    Side side_ = Side::none;
+    int stock_ = 0, target_ = 0, last_ = -1, fails_ = 0, wait_ = 0, cell_ = -1, said18_ = -2, said01_ = -2;
+    int seen64_ = -1, seen01_ = -1, seen18_ = -1, seencell_ = -1, blind_ = 0;
+    bool started_ = false, avail_ = false, on_ = false, done_ = false, stopped_ = false, found_ = false, clear_ = false;
+    bool owed_ = false;
+    bool bad_logged_ = false, zero_logged_ = false, said_cell_ = false, said_mark_ = false;
 };
 
 class SpeedOps {

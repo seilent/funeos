@@ -164,6 +164,7 @@ constexpr const char* kUsbOnline = "/sys/class/power_supply/bq25898-charger/onli
 constexpr const char* kSetupDisk = "/dev/mmcblk2";
 constexpr const char* kAxpReg = "";
 constexpr const char* kAxpVoltage = "";
+constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
 constexpr const char* kCardPresent = "";

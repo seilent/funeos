@@ -207,6 +207,7 @@ public:
         cable_ = cable();
         charge_.set(on, cable_);
     }
+    void leave();
     bool speed_ok() const { return speed_.available(); }
     void set_charge_speed(int ma) { speed_.set(ma); }
 

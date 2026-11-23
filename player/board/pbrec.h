@@ -151,6 +151,7 @@ constexpr const char* kUsbOnline = "/sys/class/power_supply/mtk-master-charger/o
 constexpr const char* kSetupDisk = "";
 constexpr const char* kAxpReg = "";
 constexpr const char* kAxpVoltage = "";
+constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
 constexpr const char* kCardPresent = "";

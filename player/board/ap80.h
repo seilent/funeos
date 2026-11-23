@@ -152,6 +152,7 @@ constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr const char* kAxpReg = "";
 constexpr const char* kAxpVoltage = "";
+constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
 constexpr const char* kCardPresent = "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present";

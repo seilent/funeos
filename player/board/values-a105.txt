@@ -157,6 +157,7 @@ trait kAcOnline ""
 trait kUsbOnline "/sys/class/power_supply/bq25898-charger/online"
 trait kAxpReg ""
 trait kAxpVoltage ""
+trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardPresent ""

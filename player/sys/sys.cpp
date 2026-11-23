@@ -57,7 +57,8 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
          SysOps& ops, SysReaders& r, ChargeOps* charge, SpeedOps* speed)
     : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
       usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_),
-      batt_(BatteryPaths::at(root, dev_dir)), axp_(root + board::kAxpReg, root + board::kAxpVoltage),
+      batt_(BatteryPaths::at(root, dev_dir)),
+      axp_(root + board::kAxpReg, root + board::kAxpVoltage, data_dir + "/charge.mark", root + board::kCellVoltage),
       charge_(charge ? *charge : axp_), speed_ops_(root + board::kChargeCurrent),
       speed_(speed ? *speed : speed_ops_, board::kChargeNormal), upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
@@ -207,7 +208,7 @@ void Sys::dispatch(const Uevent& e)
         sd_.uevent(e);
     else if (e.subsystem == "power_supply") {
         batt_.read();
-        if (charge_.active())
+        if (charge_.active() || charge_.marked())
             charge_cable();
     } else if (e.subsystem == "platform" && !e.hold.empty()) {
         read_hold();
@@ -218,6 +219,12 @@ void Sys::read_hold()
 {
     if (!hold_path_.empty())
         hold_ = trim(read_small(hold_path_)) == "1";
+}
+
+void Sys::leave()
+{
+    if (*board::kAxpReg)
+        charge_.leave(recovery_ || !poweroff_);
 }
 
 bool Sys::charge_cable()
@@ -437,11 +444,11 @@ void Sys::tick(int64_t now)
         read_hold();
         mtp_card();
         usb_.poll();
-        bool changed = charge_.active() && charge_cable();
+        bool changed = (charge_.active() || charge_.marked()) && charge_cable();
         if (polls_++ % 5 == 0) {
             batt_.poll(now);
-            if (!changed && cable_)
-                charge_.poll(true);
+            if (!changed && ((charge_.active() && cable_) || charge_.marked()))
+                charge_.poll(cable_);
         }
     }
     mtp_events(now);

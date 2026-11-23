@@ -1,6 +1,7 @@
 #include "charge.h"
 
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,8 +16,21 @@ namespace fd {
 
 namespace {
 
-const char* const kStrings[] = {"00\n", "01\n", "64\n", "6401\n", "6402\n", "6403\n", "6404\n", "6405\n"};
+const char* const kStrings[] = {"00\n", "01\n", "64\n", "6401\n", "6402\n", "6403\n", "6404\n", "6405\n",
+                                "18\n", "1808\n", "180a\n"};
 const char* const kSpeeds[] = {"780\n", "500\n", "300\n"};
+const char* const kSides[] = {"none", "held", "restart"};
+constexpr int kMarginMv = 4180, kReleaseMv = 4100, kLoweredMv = 4230, kCellMinMv = 2500, kCellMaxMv = 4600;
+constexpr int kRestPolls = 3, kUnread = -9, kBlindReads = 3;
+
+std::string shown(int v, const char* f)
+{
+    char b[16];
+    if (v < 0)
+        return "-";
+    snprintf(b, sizeof b, f, v);
+    return b;
+}
 
 bool hex2(const std::string& s, size_t& at, int& v)
 {
@@ -78,8 +92,24 @@ bool axp_parse(const std::string& line, int reg, int* v)
     return true;
 }
 
-AxpOps::AxpOps(const std::string& reg, const std::string& param, WriteFn w)
-    : reg_(reg), param_(param), write_(w ? w : ::write)
+bool charge_mark_read(const std::string& path, std::string* side)
+{
+    if (access(path.c_str(), F_OK) != 0)
+        return false;
+    *side = trim(read_small(path));
+    return true;
+}
+
+bool charge_mark_write(const std::string& path, const char* side) { return write_atomic(path, side, strlen(side)); }
+
+bool charge_mark_clear(const std::string& path)
+{
+    return (::unlink(path.c_str()) == 0 || errno == ENOENT) && fsync_dir(dir_of(path));
+}
+
+AxpOps::AxpOps(const std::string& reg, const std::string& param, const std::string& mark, const std::string& cell,
+               WriteFn w)
+    : reg_(reg), param_(param), mark_(mark), cell_(cell), write_(w ? w : ::write)
 {
 }
 
@@ -101,7 +131,11 @@ bool AxpOps::put(const char* s)
 
 int AxpOps::select_read(int reg)
 {
-    const char* sel = reg == 0x00 ? "00\n" : reg == 0x01 ? "01\n" : reg == 0x64 ? "64\n" : nullptr;
+    const char* sel = reg == 0x00   ? "00\n"
+                      : reg == 0x01 ? "01\n"
+                      : reg == 0x18 ? "18\n"
+                      : reg == 0x64 ? "64\n"
+                                    : nullptr;
     if (!sel || !put(sel))
         return -1;
     int fd = ::open(reg_.c_str(), O_RDONLY | O_CLOEXEC);
@@ -124,6 +158,20 @@ int AxpOps::param()
     return atoi(s.c_str());
 }
 
+int AxpOps::cell_mv()
+{
+    std::string s = trim(read_small(cell_));
+    if (s.empty() || s.size() > 8 || s.find_first_not_of("0123456789") != std::string::npos)
+        return -1;
+    return atoi(s.c_str()) / 1000;
+}
+
+bool AxpOps::mark_read(std::string* side) { return charge_mark_read(mark_, side); }
+
+bool AxpOps::mark_write(const char* side) { return charge_mark_write(mark_, side); }
+
+bool AxpOps::mark_clear() { return charge_mark_clear(mark_); }
+
 void Charge::start(bool cable)
 {
     started_ = true;
@@ -138,8 +186,16 @@ void Charge::start(bool cable)
         return;
     }
     target_ = stock_ < 3 ? stock_ : 3;
-    if (on_)
-        check(cable);
+    begin();
+    std::string m;
+    if (ops_.mark_read(&m))
+        side_ = m == "restart" ? Side::restart : Side::held;
+    int r = r18();
+    if (side_ != Side::none)
+        resume(r, cable);
+    else if (on_)
+        check(cable, true);
+    logcheck();
 }
 
 void Charge::reset()
@@ -154,14 +210,19 @@ void Charge::set(bool on, bool cable)
         return;
     on_ = on;
     done_ = false;
+    owed_ = false;
     if (!started_ || !avail_)
         return;
     reset();
     last_ = -1;
+    begin();
     if (on)
-        check(cable);
+        check(cable, false);
+    else if (side_ != Side::none)
+        off(r18());
     else
         restore();
+    logcheck();
 }
 
 void Charge::cable(bool cable)
@@ -170,19 +231,77 @@ void Charge::cable(bool cable)
     if (!avail_)
         return;
     reset();
+    begin();
     if (on_)
-        check(cable);
+        check(cable, false);
+    else if (side_ != Side::none)
+        off(r18());
+    logcheck();
 }
 
 void Charge::poll(bool cable)
 {
-    if (avail_ && on_ && cable)
-        check(cable);
+    if (!avail_)
+        return;
+    if (clear_ && side_ == Side::none)
+        unmark();
+    if (side_ == Side::none && !owed_ && !(on_ && cable))
+        return;
+    begin();
+    if (!on_)
+        off(r18());
+    else if (wait_ > 0 && --wait_ == 0)
+        decide();
+    else if (wait_ > 0)
+        watch();
+    else
+        check(cable, false);
+    logcheck();
+}
+
+void Charge::leave(bool pmu_on)
+{
+    if (!avail_ || !pmu_on || side_ == Side::none)
+        return;
+    begin();
+    off(r18());
+    logcheck();
+}
+
+void Charge::begin() { seen64_ = seen01_ = seen18_ = seencell_ = kUnread; }
+
+void Charge::logcheck()
+{
+    if (!log_info_on())
+        return;
+    if (seen64_ == kUnread)
+        sel(0x64);
+    if (seen01_ == kUnread)
+        sel(0x01);
+    if (seen18_ == kUnread)
+        sel(0x18);
+    if (seencell_ == kUnread) {
+        int mv = ops_.cell_mv();
+        seencell_ = mv >= kCellMinMv && mv <= kCellMaxMv ? mv : -1;
+    }
+    std::string m;
+    bool has = ops_.mark_read(&m);
+    log_info("funeos: charge check 64 %s 01 %s 18 %s cell %s side %s mark %s\n", shown(seen64_, "%d").c_str(),
+             shown(seen01_, "0x%02x").c_str(), shown(seen18_, "0x%02x").c_str(), shown(seencell_, "%d").c_str(),
+             kSides[(int)side_], has ? (m.empty() ? "empty" : m.c_str()) : "none");
+}
+
+int Charge::sel(int reg)
+{
+    int r = ops_.select_read(reg);
+    int& seen = reg == 0x64 ? seen64_ : reg == 0x01 ? seen01_ : seen18_;
+    seen = r;
+    return r;
 }
 
 int Charge::read_target()
 {
-    int r = ops_.select_read(0x64);
+    int r = sel(0x64);
     if (r < 0 || (r & ~7)) {
         if (!bad_logged_)
             fprintf(stderr, "funeos: charge target unreadable\n");
@@ -193,28 +312,306 @@ int Charge::read_target()
     return r;
 }
 
-void Charge::check(bool cable)
+int Charge::cell()
 {
-    int r = read_target();
-    if (r >= 0)
-        enforce(r);
-    int s = cable ? ops_.select_read(0x01) : -1;
-    done_ = s >= 0 && (s & 7) == 4;
+    int mv = ops_.cell_mv();
+    if (mv >= kCellMinMv && mv <= kCellMaxMv) {
+        said_cell_ = false;
+        blind_ = 0;
+        return seencell_ = cell_ = mv;
+    }
+    if (!said_cell_)
+        fprintf(stderr, "funeos: charge cell voltage unreadable\n");
+    said_cell_ = true;
+    blind_++;
+    return seencell_ = -1;
 }
 
-void Charge::enforce(int r)
+int Charge::r18()
+{
+    int r = sel(0x18);
+    if (r == 0x0a || (r == 0x08 && side_ != Side::none)) {
+        said18_ = -2;
+    } else if (r != said18_) {
+        said18_ = r;
+        if (r < 0)
+            fprintf(stderr, "funeos: charge REG18h unreadable\n");
+        else
+            fprintf(stderr, "funeos: charge REG18h reads 0x%02x%s\n", r, r == 0x08 ? ", not ours" : "");
+    }
+    return r;
+}
+
+void Charge::check(bool cable, bool start)
+{
+    if (side_ != Side::none) {
+        follow(cable);
+        return;
+    }
+    int r = read_target();
+    bool row = start || owed_;
+    bool ask = r >= 0 && stock_ > target_ && (row || r == 0 || r > target_);
+    int s = cable || ask ? sel(0x01) : -1;
+    if (r >= 0)
+        enforce(r, s, row);
+    else
+        owed_ = row;
+    done_ = side_ == Side::none && cable && s >= 0 && (s & 7) == 4;
+}
+
+void Charge::enforce(int r, int s, bool start)
 {
     if (r == 0 && !zero_logged_)
         fprintf(stderr, "funeos: charge target reads code 0 (5.0 V)\n");
     zero_logged_ = r == 0;
-    if (r >= 1 && r <= target_) {
-        last_ = r;
-        return;
-    }
-    if (last_ == target_ && r != 0)
+    owed_ = false;
+    bool under = r >= 1 && r <= target_;
+    if (!under && last_ == target_ && r != 0)
         fprintf(stderr, "funeos: charge target reverted to code %d\n", r);
     last_ = r;
-    write(target_);
+    if (stock_ <= target_) {
+        if (!under && !stopped_)
+            write(target_);
+        return;
+    }
+    if (under) {
+        bool row = start && r == target_;
+        int st = s < 0 ? -1 : s & 7, c = row ? cell() : -1;
+        bool want = ((st == 4 || st == 5) && c > kMarginMv) || ((st == 2 || st == 3) && c > kLoweredMv);
+        owed_ = row && (st < 0 || st > 5 || c < 0 || (want && !hold(r)));
+        return;
+    }
+    int st = s < 0 ? -1 : s & 7;
+    if (st < 0 || st > 5) {
+        if (s != said01_ && s < 0)
+            fprintf(stderr, "funeos: charge REG01h unreadable\n");
+        else if (s != said01_)
+            fprintf(stderr, "funeos: charge REG01h reads 0x%02x\n", s);
+        said01_ = s;
+        return;
+    }
+    said01_ = -2;
+    if (st >= 2 && (cell() >= 0 || blind_ < kBlindReads))
+        hold(r);
+}
+
+bool Charge::hold(int t)
+{
+    if (stopped_ || r18() != 0x0a || !mark("held"))
+        return false;
+    side_ = Side::held;
+    if (!stop18())
+        return false;
+    wait_ = kRestPolls;
+    if (t >= 1 && t <= target_)
+        write(stock_);
+    return true;
+}
+
+bool Charge::stop18()
+{
+    if (w18(false) == 0x08)
+        return true;
+    close();
+    return false;
+}
+
+void Charge::giveup()
+{
+    fprintf(stderr, "funeos: charge gauge unreadable %d times, charging at the stock code\n", kBlindReads);
+    off(0x08);
+}
+
+void Charge::follow(bool cable)
+{
+    if (wait_ > 0)
+        return;
+    int r = r18();
+    if (found_) {
+        resume(r, cable);
+        return;
+    }
+    if (r < 0)
+        return;
+    if (r != 0x08 && r != 0x0a) {
+        unmark();
+        return;
+    }
+    if (side_ == Side::restart) {
+        if (r == 0x08)
+            restart(read_target());
+        else
+            unmark();
+        return;
+    }
+    if (r == 0x0a) {
+        if (stopped_)
+            unmark();
+        else
+            stop18();
+        return;
+    }
+    held();
+}
+
+void Charge::held()
+{
+    int c = cell();
+    if (c < 0 && blind_ >= kBlindReads) {
+        giveup();
+        return;
+    }
+    if (c < 0)
+        return;
+    if (c <= kReleaseMv) {
+        release();
+        return;
+    }
+    int t = read_target();
+    if (t >= 1 && t < stock_ && !stopped_)
+        write(stock_);
+}
+
+void Charge::watch()
+{
+    int r = r18();
+    if (r == 0x0a)
+        stop18();
+    else if (r >= 0 && r != 0x08)
+        unmark();
+}
+
+void Charge::decide()
+{
+    int r = r18();
+    if (r == 0x0a) {
+        if (stop18())
+            wait_ = 1;
+        return;
+    }
+    if (r >= 0 && r != 0x08) {
+        unmark();
+        return;
+    }
+    int c = r < 0 ? -1 : cell();
+    if (r >= 0 && c < 0 && blind_ >= kBlindReads) {
+        giveup();
+        return;
+    }
+    int t = c < 0 ? -1 : read_target();
+    if (t < 0) {
+        wait_ = 1;
+        return;
+    }
+    if (c > kMarginMv) {
+        if (t >= 1 && t < stock_ && !stopped_ && !write(stock_))
+            wait_ = 1;
+    } else if (!stopped_) {
+        restart(t);
+    } else if (c <= kReleaseMv) {
+        release();
+    } else {
+        wait_ = 1;
+    }
+}
+
+void Charge::release()
+{
+    if (!write(target_) && !stopped_)
+        return;
+    close();
+}
+
+void Charge::restart(int t)
+{
+    if (side_ != Side::restart) {
+        mark("restart");
+        side_ = Side::restart;
+    }
+    if (t != target_ && !write(target_) && !stopped_)
+        return;
+    int r = r18();
+    if (r == 0x0a) {
+        w18(false);
+    } else if (r >= 0 && r != 0x08) {
+        unmark();
+        return;
+    }
+    close();
+}
+
+void Charge::resume(int r, bool cable)
+{
+    found_ = r < 0;
+    if (found_)
+        return;
+    if (r == 0x0a) {
+        unmark();
+        if (on_)
+            check(cable, true);
+        return;
+    }
+    if (r != 0x08) {
+        unmark();
+        return;
+    }
+    if (!on_) {
+        off(r);
+        return;
+    }
+    if (side_ == Side::restart)
+        restart(read_target());
+    else
+        held();
+}
+
+void Charge::off(int r)
+{
+    found_ = r < 0;
+    if (found_)
+        return;
+    if (r != 0x08) {
+        unmark();
+        restore();
+        return;
+    }
+    if (read_target() != stock_ && !write(stock_)) {
+        int t = read_target();
+        bool above = t == 0 || t > target_;
+        int c = above ? -1 : cell();
+        if (!above && (c < 0 || c > kMarginMv))
+            return;
+    }
+    close();
+}
+
+bool Charge::close()
+{
+    if (w18(true) != 0x0a)
+        return false;
+    unmark();
+    return true;
+}
+
+void Charge::unmark()
+{
+    bool ok = ops_.mark_clear();
+    if (!ok && !clear_)
+        fprintf(stderr, "funeos: charge marker not removed\n");
+    clear_ = !ok;
+    side_ = Side::none;
+    wait_ = 0;
+    found_ = false;
+}
+
+bool Charge::mark(const char* side)
+{
+    bool ok = ops_.mark_write(side);
+    if (!ok && !said_mark_)
+        fprintf(stderr, "funeos: charge marker %s not written\n", side);
+    said_mark_ = !ok;
+    clear_ = clear_ && !ok;
+    return ok;
 }
 
 void Charge::restore()
@@ -224,17 +621,17 @@ void Charge::restore()
         write(stock_);
 }
 
-void Charge::write(int code)
+bool Charge::write(int code)
 {
     const char* s = charge_code_string(code);
-    if (stopped_ || !s)
-        return;
-    log_info("funeos: charge write %.4s\n", s);
+    if (!s)
+        return false;
+    log_info("funeos: charge %.4s side %s cell %d\n", s, kSides[(int)side_], cell_);
     const char* why = nullptr;
     if (!ops_.put(s)) {
         why = "short write";
     } else {
-        int r = ops_.select_read(0x64);
+        int r = sel(0x64);
         if (r < 0 || (r & ~7))
             why = "readback unreadable";
         else if (r != code)
@@ -244,8 +641,35 @@ void Charge::write(int code)
     }
     if (!why) {
         fails_ = 0;
-        return;
+        return true;
     }
+    failed(s, why);
+    return false;
+}
+
+int Charge::w18(bool on)
+{
+    const char* s = on ? "180a\n" : "1808\n";
+    log_info("funeos: charge %.4s side %s cell %d\n", s, kSides[(int)side_], cell_);
+    const char* why = nullptr;
+    int r = -1;
+    if (!ops_.put(s))
+        why = "short write";
+    else if ((r = sel(0x18)) < 0)
+        why = "readback unreadable";
+    else if (r != (on ? 0x0a : 0x08))
+        why = "readback differs";
+    if (why)
+        failed(s, why);
+    else if (!on)
+        fails_ = 0;
+    return r;
+}
+
+void Charge::failed(const char* s, const char* why)
+{
+    if (stopped_)
+        return;
     fprintf(stderr, "funeos: charge write %.4s failed, %s\n", s, why);
     if (++fails_ < 3)
         return;

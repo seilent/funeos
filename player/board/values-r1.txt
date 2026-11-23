@@ -157,6 +157,7 @@ trait kAcOnline "/sys/class/power_supply/ac/online"
 trait kUsbOnline "/sys/class/power_supply/usb/online"
 trait kAxpReg "/sys/class/axp/axp_reg"
 trait kAxpVoltage "/sys/module/axp2101/parameters/charge_voltage_limit"
+trait kCellVoltage "/sys/class/power_supply/battery/voltage_now"
 trait kChargeCurrent "/sys/class/power_supply/usb/constant_charge_current_max"
 trait kChargeNormal 780
 trait kCardPresent "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present"

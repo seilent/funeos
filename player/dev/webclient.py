@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import fcntl
 import hashlib
 import hmac
+import math
 import os
 import secrets
+import select
+import shlex
 import socket
 import struct
 import sys
@@ -19,6 +23,7 @@ WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 WIDTH = {'u8': 1, 'bool': 1, 'u16': 2, 'u32': 4, 'i32': 4, 'u64': 8, 'i64': 8}
 CONTEXT = b'funeos-web login 1'
 REPLY_S = 95
+SYNC_BYTES = 262144
 
 P25519 = 2 ** 255 - 19
 P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
@@ -74,6 +79,7 @@ class Proto:
                 elif w[0] == 'tag':
                     self.tags[(w[1], int(w[2]))] = (w[3], w[4], w[5] == 'list')
                     self.nums[(w[1], w[3])] = (int(w[2]), w[4])
+        self.errname = {v: k for k, v in self.err.items()}
 
     def num(self, name):
         return int(self.const[name], 0)
@@ -472,7 +478,8 @@ def http_head(s, buf=b''):
 
 class Ws:
     def __init__(self, ip, port, timeout):
-        self.s = socket.create_connection((ip, port), timeout)
+        host, _, at = ip.partition(':')
+        self.s = socket.create_connection((host, int(at or port)), timeout)
         key = base64.b64encode(secrets.token_bytes(16)).decode()
         req = ('GET /link HTTP/1.1\r\nHost: %s\r\nOrigin: http://%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
                'Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: %s\r\n\r\n'
@@ -496,35 +503,63 @@ class Ws:
         else:
             h = struct.pack('!BBQ', 0x80 | op, 0x80 | 127, n)
         m = secrets.token_bytes(4)
-        self.s.settimeout(10)
-        self.s.sendall(h + m + ws_mask(data, m))
+        try:
+            self.s.settimeout(10)
+            self.s.sendall(h + m + ws_mask(data, m))
+        except socket.timeout:
+            raise LinkError('send timed out')
+        except OSError as e:
+            raise LinkError('send: %s' % e)
 
-    def need(self, n, until):
-        while len(self.buf) < n:
-            left = until - time.monotonic()
-            if left <= 0:
-                raise socket.timeout()
+    def fill(self, until):
+        left = until - time.monotonic()
+        if left <= 0:
+            raise socket.timeout()
+        try:
             self.s.settimeout(left)
             b = self.s.recv(65536)
-            if not b:
-                raise LinkError('connection closed')
-            self.buf += b
-        out = self.buf[:n]
-        self.buf = self.buf[n:]
-        return out
+        except socket.timeout:
+            raise
+        except OSError as e:
+            raise LinkError('recv: %s' % e)
+        if not b:
+            raise LinkError('connection closed')
+        self.buf += b
+
+    def take_ready(self):
+        return bool(self.buf)
+
+    def take(self):
+        b = self.buf
+        if len(b) < 2:
+            return None
+        op, n, at = b[0] & 0x0f, b[1] & 0x7f, 2
+        if n == 126:
+            if len(b) < 4:
+                return None
+            n, at = struct.unpack('!H', b[2:4])[0], 4
+        elif n == 127:
+            if len(b) < 10:
+                return None
+            n, at = struct.unpack('!Q', b[2:10])[0], 10
+        m = None
+        if b[1] & 0x80:
+            if len(b) < at + 4:
+                return None
+            m, at = b[at:at + 4], at + 4
+        if len(b) < at + n:
+            return None
+        data = b[at:at + n]
+        self.buf = b[at + n:]
+        return op, ws_mask(data, m) if m else data
 
     def recv(self, until):
         while True:
-            h = self.need(2, until)
-            op, n = h[0] & 0x0f, h[1] & 0x7f
-            if n == 126:
-                n = struct.unpack('!H', self.need(2, until))[0]
-            elif n == 127:
-                n = struct.unpack('!Q', self.need(8, until))[0]
-            m = self.need(4, until) if h[1] & 0x80 else None
-            data = self.need(n, until)
-            if m:
-                data = ws_mask(data, m)
+            got = self.take()
+            if got is None:
+                self.fill(until)
+                continue
+            op, data = got
             if op in (0, 2):
                 return data
             if op == 9:
@@ -538,7 +573,7 @@ class Ws:
     def close(self):
         try:
             self.put(8, struct.pack('!H', 1000))
-        except OSError:
+        except (OSError, LinkError):
             pass
         self.s.close()
 
@@ -553,6 +588,7 @@ class Link:
         self.ctr = 0
         self.pushes = []
         self.hello = None
+        self.at = 0.0
 
     def next_seq(self):
         self.seq = self.seq % 65535 + 1
@@ -565,12 +601,13 @@ class Link:
         self.ws.put(2, frame(t, flags, seq, build(self.p, name, pairs)))
         return seq
 
-    def sealed(self, name, pairs):
+    def sealed(self, name, pairs, flags=None):
         if self.key is None:
             raise LinkError('no session key for %s' % name)
         t = self.p.types[name]
         seq = self.next_seq()
-        inner = frame(t, self.p.num('flagWant'), seq, build(self.p, name, pairs))
+        flags = self.p.num('flagWant') if flags is None else flags
+        inner = frame(t, flags, seq, build(self.p, name, pairs))
         if len(inner) > self.p.num('maxPayload') - 32:
             raise LinkError('%s over the sealed size' % name)
         self.ctr += 1
@@ -604,23 +641,30 @@ class Link:
                 r = get(fields, 'reason')
                 self.pushes.extend(got)
                 raise LinkError('BYE %s' % self.p.enums['BYE_REASON'].get(r, r))
-            got.append((t, flags, seq, fields))
+            got.append((t, flags, seq, fields, time.monotonic()))
 
     def wait(self, name, seq, secs):
         t = self.p.types[name]
+        rf = self.p.num('flagReply') | self.p.num('flagError')
         until = time.monotonic() + secs
+        got = [g for g in self.pushes if g[0] == t and g[2] == seq and g[1] & rf][:1]
+        if got:
+            self.pushes.remove(got[0])
         while True:
-            try:
-                got = self.pump(until)
-            except socket.timeout:
-                raise LinkError('no %s reply in %d s' % (name, secs))
+            if not got:
+                try:
+                    got = self.pump(until)
+                except socket.timeout:
+                    raise LinkError('no %s reply in %d s' % (name, secs))
             for i, g in enumerate(got):
-                if g[0] == t and g[2] == seq and g[1] & (self.p.num('flagReply') | self.p.num('flagError')):
+                if g[0] == t and g[2] == seq and g[1] & rf:
                     self.pushes.extend(got[i + 1:])
+                    self.at = g[4]
                     if g[1] & self.p.num('flagError'):
                         raise Refused(get(g[3], 'code', 0), (get(g[3], 'text') or b'').decode('utf-8', 'replace'))
                     return g[3]
                 self.pushes.append(g)
+            got = []
 
     def ask(self, name, pairs, secs=10):
         return self.wait(name, self.put(name, pairs), secs)
@@ -640,12 +684,14 @@ class Link:
     def open(self):
         p = self.p
         r = self.ask('HELLO', [('magic', p.num('magic')), ('major', p.num('major')), ('minor', p.num('minor')),
-                               ('appVersion', 'webclient'), ('features', 1 << p.feature['web'])])
+                               ('appVersion', 'webclient'),
+                               ('features', 1 << p.feature['web'] | 1 << p.feature['libDelete'])])
         nonce, web_id = get(r, 'webNonce'), get(r, 'webId')
         if not nonce or len(nonce) != p.num('webNonceBytes') or not web_id or len(web_id) != p.num('webIdBytes'):
             raise LinkError('HELLO reply has no web nonce or web id')
         self.hello = {'nonce': nonce, 'id': web_id, 'boot': get(r, 'bootId', 0), 'account': get(r, 'webAccount', 0),
-                      'board': (get(r, 'board') or b'').decode(), 'version': (get(r, 'version') or b'').decode()}
+                      'board': (get(r, 'board') or b'').decode(), 'version': (get(r, 'version') or b'').decode(),
+                      'snap': get(r, 'snapRev', 0)}
         return self.hello
 
     def close(self):
@@ -718,6 +764,13 @@ def cmd_account(p, a):
     link.close()
 
 
+def login_hello(link):
+    h = link.open()
+    if not h['boot']:
+        raise LinkError('HELLO reply has no bootId: no session key')
+    return h
+
+
 def do_login(p, a):
     check_user(a.user)
     pw = password(a.user)
@@ -731,7 +784,7 @@ def do_login(p, a):
     idp = fold(a.user).encode('utf-8')
     w0, w1 = derive_w(pw, idp, h['id'], salt, it)
     link = Link(p, a.ip)
-    h2 = link.open()
+    h2 = login_hello(link)
     if h2['id'] != h['id']:
         raise LinkError('the web id changed between the two sessions')
     x = secrets.randbelow(N - 1) + 1
@@ -753,17 +806,129 @@ def do_login(p, a):
     link.key = session_key(k['shared'], h2['nonce'], h2['boot'])
     link.ctr = 0
     tid = get(r, 'tokenId')
+    if a.remember and a.token_file:
+        if tid is None:
+            raise LinkError('WEB_LOGIN_END remembered no session: no tokenId in its reply')
+        with TokenLock(a.token_file):
+            token_write(a.token_file, {'tokenId': tid, 'cur': remembered_token(k['shared']), 'next': None})
     say('login %s name %s%s' % (a.user, (get(r, 'name') or b'').decode('utf-8', 'replace'),
                                  ' tokenId %d' % tid if tid is not None else ''))
     return link
 
 
+def remembered_token(shared):
+    return hkdf(b'', shared, b'funeos-web token 1', 32)
+
+
+def token_dir_ok(path):
+    d = os.path.dirname(os.path.abspath(path))
+    mode = os.stat(d).st_mode & 0o777
+    if mode & 0o077:
+        raise LinkError('the token dir %s is mode %o, want 700' % (d, mode))
+
+
+def token_read(path):
+    token_dir_ok(path)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, encoding='ascii') as f:
+        if os.fstat(f.fileno()).st_mode & 0o077:
+            raise LinkError('the token file %s is open to others' % path)
+        rec = dict(line.strip().partition(' ')[::2] for line in f if line.strip())
+    try:
+        return {'tokenId': int(rec['tokenId']), 'cur': bytes.fromhex(rec['cur']),
+                'next': bytes.fromhex(rec['next']) if rec.get('next') else None}
+    except (KeyError, ValueError):
+        raise LinkError('the token file %s is malformed' % path)
+
+
+def token_write(path, rec):
+    token_dir_ok(path)
+    tmp = path + '.new'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w', encoding='ascii') as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write('tokenId %d\ncur %s\n' % (rec['tokenId'], rec['cur'].hex()))
+        if rec['next']:
+            f.write('next %s\n' % rec['next'].hex())
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+class TokenLock:
+    def __init__(self, path, secs=2 * (10 + 2 * REPLY_S)):
+        self.path = path + '.lock'
+        self.secs = secs
+        self.fd = None
+
+    def __enter__(self):
+        token_dir_ok(self.path)
+        self.fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        until = time.monotonic() + self.secs
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    os.close(self.fd)
+                    raise LinkError('%s held by another run for %d s' % (self.path, self.secs))
+                time.sleep(0.1)
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+
+
+def auth_order(rec):
+    return [rec['next'], rec['cur']] if rec['next'] else [rec['cur']]
+
+
+def do_auth(p, a, mk=None):
+    mk = mk or (lambda: Link(p, a.ip))
+    with TokenLock(a.token_file):
+        rec = token_read(a.token_file)
+        if rec is None:
+            raise LinkError('no remembered session in %s' % a.token_file)
+        last = None
+        for t in auth_order(rec):
+            link = mk()
+            h = login_hello(link)
+            try:
+                r = link.ask('WEB_AUTH', [('tokenId', rec['tokenId']), ('proof', proof(t, h['nonce'], h['boot']))],
+                             REPLY_S)
+            except Refused as e:
+                link.close()
+                if e.code != p.err['refused']:
+                    raise LinkError('auth %s' % e)
+                last = e
+                continue
+            nxt = rotate(t, h['nonce'])
+            token_write(a.token_file, {'tokenId': rec['tokenId'], 'cur': t, 'next': nxt})
+            link.key = session_key(nxt, h['nonce'], h['boot'])
+            link.ctr = 0
+            link.wait('DEV_NAME', link.sealed('DEV_NAME', []), REPLY_S)
+            token_write(a.token_file, {'tokenId': rec['tokenId'], 'cur': nxt, 'next': None})
+            say('login %s name %s tokenId %d by token' % (a.user, (get(r, 'name') or b'').decode('utf-8', 'replace'),
+                                                        rec['tokenId']))
+            return link
+        raise LinkError('auth %s for tokenId %d, and no password login after it' % (last, rec['tokenId']))
+
+
+def do_session(p, a):
+    if a.token_file and not a.remember:
+        return do_auth(p, a)
+    return do_login(p, a)
+
+
 def cmd_login(p, a):
-    do_login(p, a).close()
+    do_session(p, a).close()
 
 
 def cmd_state(p, a):
-    link = do_login(p, a)
+    link = do_session(p, a)
     out = []
     render(p, link.push('STATE', a.wait), '', out)
     for k, v in out:
@@ -794,6 +959,817 @@ def cmd_get(p, a):
         if method == 'GET':
             say('  body %d bytes' % len(body))
     return 0
+
+
+def ms_since(t0):
+    return (time.monotonic() - t0) * 1000
+
+
+def quant(v, q):
+    if not v:
+        return 0.0
+    s = sorted(v)
+    return s[max(0, math.ceil(q * len(s)) - 1)]
+
+
+def range_get(ip, path, a, b, secs):
+    s = socket.create_connection((ip, 80), secs)
+    s.settimeout(secs)
+    s.sendall(('GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%d-%d\r\nConnection: close\r\n\r\n'
+               % (path, ip, a, b)).encode())
+    line, status, headers, rest = http_head(s)
+    n = len(rest)
+    while True:
+        x = s.recv(65536)
+        if not x:
+            break
+        n += len(x)
+    s.close()
+    return status, n
+
+
+class Opts:
+    def __init__(self, words):
+        self.pos = [w for w in words if '=' not in w]
+        self.kv = dict(w.split('=', 1) for w in words if '=' in w)
+
+    def get(self, k, d=None):
+        return self.kv.get(k, d)
+
+    def num(self, k, d):
+        return float(self.kv[k]) if k in self.kv else d
+
+
+class Run:
+    def __init__(self, p, link, ip):
+        self.p = p
+        self.link = link
+        self.ip = ip
+        self.n = 0
+        self.snap = link.hello.get('snap', 0)
+        self.state = {}
+        self.trash = []
+        self.names = {}
+        self.bg = []
+        self.kept = None
+        self.acked = None
+        self.window = {}
+        self.rf = p.num('flagReply') | p.num('flagError')
+
+    def out(self, verb, code, t, *kv):
+        say('step %d %s %s ms %.1f%s at %.3f' % (self.n, verb, code, t,
+                                                  ''.join(' %s %s' % (kv[i], kv[i + 1]) for i in range(0, len(kv), 2)),
+                                                  time.time()))
+
+    def enum(self, e, name):
+        for k, v in self.p.enums[e].items():
+            if v == name:
+                return k
+        raise LinkError('%s has no %s' % (e, name))
+
+    def code(self, e):
+        return '%s:%s' % (self.p.errname.get(e.code, e.code), e.text.replace(' ', '_') or '-')
+
+    def reply(self, name, seq, t0, secs=REPLY_S):
+        try:
+            r = self.link.wait(name, seq, secs)
+            return r, 'ok', (self.link.at - t0) * 1000
+        except Refused as e:
+            return None, self.code(e), (self.link.at - t0) * 1000
+
+    def send(self, name, pairs, sealed):
+        return self.link.sealed(name, pairs) if sealed else self.link.put(name, pairs)
+
+    def call(self, name, pairs, sealed, secs=REPLY_S):
+        t0 = time.monotonic()
+        return self.reply(name, self.send(name, pairs, sealed), t0, secs)
+
+    def poll(self, secs):
+        until = time.monotonic() + secs
+        while True:
+            try:
+                self.link.pushes.extend(self.link.pump(until))
+            except socket.timeout:
+                return
+
+    def peek(self):
+        if self.link.ws.take_ready() or select.select([self.link.ws.s], [], [], 0)[0]:
+            self.poll(0.005)
+
+    def take(self, name):
+        t = self.p.types[name]
+        got = [g for g in self.link.pushes if g[0] == t and not g[1] & self.rf]
+        self.link.pushes = [g for g in self.link.pushes if not (g[0] == t and not g[1] & self.rf)]
+        return got
+
+    def seen(self, f):
+        out = []
+        render(self.p, f, '', out)
+        d = dict(out)
+        self.state.update(d)
+        if 'snapRev' in d:
+            self.snap = int(d['snapRev'])
+        return d
+
+    def states(self):
+        for g in self.take('STATE'):
+            self.seen(g[3])
+
+    def track(self, w):
+        if w.startswith('@'):
+            if w[1:] not in self.names:
+                raise LinkError('no row named %s found' % w[1:])
+            return self.names[w[1:]][0]
+        return int(w)
+
+    def step(self, text):
+        self.n += 1
+        w = shlex.split(text)
+        if w[0] == 'bg':
+            return self.st_bg(w[1:])
+        getattr(self, 'st_' + w[0])(w[1:])
+
+    def st_sleep(self, w):
+        t0 = time.monotonic()
+        end = t0 + float(w[0])
+        while time.monotonic() < end:
+            self.poll(min(0.5, end - time.monotonic()))
+        self.states()
+        self.out('sleep', 'ok', ms_since(t0))
+
+    def st_state(self, w):
+        t0 = time.monotonic()
+        secs = float(w[0]) if w else 15
+        self.poll(0.3)
+        got = self.take('STATE')
+        while not got and time.monotonic() < t0 + secs:
+            self.poll(min(0.5, t0 + secs - time.monotonic()))
+            got = self.take('STATE')
+        for g in got:
+            self.seen(g[3])
+        keys = ('source', 'output', 'playing', 'track', 'positionMs', 'volume', 'libRev', 'snapRev', 'cardFreeMiB')
+        self.out('state', 'ok' if got else 'none', ms_since(t0),
+                 *[x for k in keys if k in self.state for x in (k, self.state[k])])
+
+    def st_until(self, w):
+        t0 = time.monotonic()
+        key, want = w[0], w[1]
+        secs = float(w[2]) if len(w) > 2 else 15
+        at = None
+        while at is None and time.monotonic() < t0 + secs:
+            for g in self.take('STATE'):
+                if self.seen(g[3]).get(key) == want and at is None:
+                    at = (g[4] - t0) * 1000
+            if at is None:
+                self.poll(min(0.25, t0 + secs - time.monotonic()))
+        self.out('until', 'ok' if at is not None else 'none', at if at is not None else ms_since(t0), key, want)
+
+    def st_storage(self, w):
+        r, code, t = self.call('STORAGE_GET', [], False)
+        out = []
+        if r is not None:
+            render(self.p, r, '', out)
+        self.out('storage', code, t, *[x for kv in out for x in kv])
+
+    def st_list(self, w):
+        d = w[0] if w else ''
+        rows, pages, offset, rev, total, code = [], 0, 0, None, 0, 'ok'
+        t0 = time.monotonic()
+        while True:
+            pairs = [('dir', d), ('offset', offset)] + ([('rev', rev)] if rev is not None else [])
+            r, code, _ = self.call('CARD_LIST', pairs, False)
+            if r is None:
+                break
+            pages += 1
+            rev, total = get(r, 'rev', 0), get(r, 'total', 0)
+            got = [f.value for f in r if f.name == 'entry']
+            rows += got
+            offset += len(got)
+            if not get(r, 'more', 0) or not got:
+                break
+        t = ms_since(t0)
+        if len(w) > 1:
+            with open(w[1], 'w', encoding='utf-8', errors='surrogateescape') as f:
+                for e in rows:
+                    f.write('%s\t%s\t%d\t%s\n' % ((get(e, 'name') or b'').decode('utf-8', 'surrogateescape'),
+                                                 'dir' if get(e, 'dir', 0) else 'file', get(e, 'size', 0),
+                                                 'locked' if get(e, 'locked', 0) else '-'))
+        self.out('list', code, t, 'dir', d or '/', 'pages', pages, 'entries', len(rows), 'total', total)
+
+    def st_trash(self, w):
+        rows, total, code = [], 0, 'ok'
+        t0 = time.monotonic()
+        while True:
+            r, code, _ = self.call('TRASH_LIST', [('offset', len(rows))], False)
+            if r is None:
+                break
+            total = get(r, 'total', 0)
+            got = [f.value for f in r if f.name == 'entry']
+            rows += got
+            if not get(r, 'more', 0) or not got:
+                break
+        self.trash = [get(e, 'id', 0) for e in rows]
+        for e in rows:
+            path = esc((get(e, 'path') or b'').decode('utf-8', 'replace'))
+            say('trash %d %s size %d files %d' % (get(e, 'id', 0), path, get(e, 'size', 0), get(e, 'files', 0)))
+        self.out('trash', code, ms_since(t0), 'entries', len(rows), 'total', total)
+
+    def op_pairs(self, w):
+        o = Opts(w)
+        kind = o.pos[0]
+        pairs = [('op', self.enum('CARD_OP_KIND', kind))]
+        rest = o.pos[1:]
+        if kind == 'restore':
+            ids = self.trash if rest == ['all'] else [int(x) for x in rest]
+            pairs += [('trash', i) for i in ids]
+        else:
+            pairs += [('path', x) for x in rest]
+        if o.get('to') is not None:
+            pairs.append(('to', o.get('to')))
+        if o.get('rev') is not None:
+            pairs.append(('rev', int(o.get('rev'))))
+        for u in (o.get('upload') or '').split(','):
+            if u:
+                pairs.append(('upload', int(u)))
+        return kind, pairs
+
+    def op_out(self, verb, r, code, t, kind):
+        kv = ['kind', kind]
+        if r is not None:
+            kv += ['done', get(r, 'done', 0), 'failed', get(r, 'failed', 0), 'dropped', get(r, 'dropped', 0),
+                   'lists', get(r, 'lists', 0)]
+            fp = [esc((f.value or b'').decode('utf-8', 'replace')) for f in r if f.name == 'failedPath']
+            fw = [self.p.enums['CARD_OP_FAIL'].get(f.value, str(f.value)) for f in r if f.name == 'failedWhy']
+            for i, x in enumerate(fp):
+                kv += ['failedPath', '%s:%s' % (x.replace(' ', '_'), fw[i] if i < len(fw) else '-')]
+        self.out(verb, code, t, *kv)
+
+    def st_op(self, w):
+        kind, pairs = self.op_pairs(w)
+        r, code, t = self.call('CARD_OP', pairs, True)
+        self.op_out('op', r, code, t, kind)
+
+    def st_bg(self, w):
+        t0 = time.monotonic()
+        if w[0] == 'op':
+            kind, pairs = self.op_pairs(w[1:])
+            self.bg.append((self.n, 'op', 'CARD_OP', self.send('CARD_OP', pairs, True), t0, kind))
+        elif w[0] == 'transport':
+            self.bg.append((self.n, 'transport', 'TRANSPORT', self.transport(w[1:]), t0, w[1]))
+        else:
+            raise LinkError('bg takes op or transport, not %s' % w[0])
+        self.out('bg', 'sent', 0.0, 'verb', w[0], 'what', w[1])
+
+    def st_join(self, w):
+        for n, verb, name, seq, t0, what in self.bg:
+            r, code, t = self.reply(name, seq, t0)
+            self.n, keep = n, self.n
+            if verb == 'op':
+                self.op_out('op', r, code, t, what)
+            else:
+                self.out('transport', code, t, 'cmd', what)
+            self.n = keep
+        self.bg = []
+
+    def transport(self, w):
+        pairs = [('cmd', self.enum('TRANSPORT_CMD', w[0]))]
+        if len(w) > 1:
+            pairs.append(('seekMs', int(w[1])))
+        return self.send('TRANSPORT', pairs, True)
+
+    def st_transport(self, w):
+        t0 = time.monotonic()
+        r, code, t = self.reply('TRANSPORT', self.transport(w), t0)
+        self.out('transport', code, t, 'cmd', w[0])
+
+    def st_plan(self, w):
+        r, code, t = self.call('CARD_PLAN', [('dir', w[0]), ('bytes', int(w[1])), ('files', int(w[2])),
+                                             ('dirs', int(w[3]))], True)
+        kv = []
+        if r is not None:
+            for k in ('ok', 'free', 'shortfall', 'dataShortfall'):
+                kv += [k, get(r, k, 0)]
+        self.out('plan', code, t, *kv)
+
+    def lib_page(self, view, parent, offset, count):
+        pairs = [('view', view), ('offset', offset), ('count', count)]
+        if parent:
+            pairs.append(('parent', parent))
+        r, code, t = self.call('LIB_GET', pairs, False)
+        libs = self.take('LIB')
+        if r is not None and not libs:
+            self.poll(0.5)
+            libs = self.take('LIB')
+        rows, total = [], 0
+        for g in libs:
+            total = get(g[3], 'total', total)
+            if get(g[3], 'snapRev') is not None:
+                self.snap = get(g[3], 'snapRev')
+            rows += [f.value for f in g[3] if f.name == 'row']
+        nxt = get(r, 'next') if r is not None else None
+        return code, t, rows, total, nxt
+
+    def st_lib(self, w):
+        o = Opts(w)
+        view = self.enum('VIEW', o.pos[0])
+        pages, count = int(o.num('pages', 1)), int(o.num('count', 50))
+        offset, times, nrows, total, code = 0, [], 0, 0, 'ok'
+        t0 = time.monotonic()
+        dump = open(o.get('rows'), 'w', encoding='utf-8', errors='replace') if o.get('rows') else None
+        for i in range(pages):
+            code, t, rows, total, nxt = self.lib_page(view, o.get('parent'), offset, count)
+            if code != 'ok':
+                break
+            times.append(t)
+            nrows += len(rows)
+            for r in rows:
+                name = (get(r, 'name') or b'').decode('utf-8', 'replace')
+                self.names.setdefault(name, (get(r, 'first', 0), get(r, 'count', 0)))
+                if dump:
+                    dump.write('%s\t%d\t%d\t%d\t%d\n' % (name, get(r, 'first', 0), get(r, 'count', 0),
+                                                         get(r, 'durationMs', 0), get(r, 'added', 0)))
+            offset = nxt if nxt is not None else 0
+        if dump:
+            dump.close()
+        self.out('lib', code, ms_since(t0), 'view', o.pos[0], 'pages', len(times), 'rows', nrows, 'total', total,
+                 'p50', '%.1f' % quant(times, 0.5), 'p95', '%.1f' % quant(times, 0.95),
+                 'max', '%.1f' % max(times or [0]))
+
+    def st_find(self, w):
+        o = Opts(w)
+        view = self.enum('VIEW', o.pos[0])
+        want = o.pos[1:]
+        wait = o.num('wait', 0)
+        offset, code, tries, n = 0, 'ok', 0, 1
+        t0 = time.monotonic()
+        while True:
+            while any(x not in self.names for x in want):
+                code, t, rows, total, nxt = self.lib_page(view, o.get('parent'), offset, 50)
+                if code.startswith('busy') and tries < 20:
+                    tries += 1
+                    self.poll(1)
+                    continue
+                if code != 'ok' or not rows:
+                    break
+                for r in rows:
+                    name = (get(r, 'name') or b'').decode('utf-8', 'replace')
+                    if name in want:
+                        self.names[name] = (get(r, 'first', 0), get(r, 'count', 0))
+                offset += len(rows)
+                if nxt is None and offset >= total:
+                    break
+            if all(x in self.names for x in want) or time.monotonic() - t0 >= wait:
+                break
+            self.out('find.try', 'missing' if code == 'ok' else code, ms_since(t0), 'try', n)
+            n += 1
+            offset, tries = 0, 0
+            self.poll(1)
+        kv = []
+        for x in want:
+            kv += [x.replace(' ', '_'), '%d:%d' % self.names[x] if x in self.names else 'missing']
+        if wait:
+            kv += ['tries', n]
+        self.out('find', code if all(x in self.names for x in want) else 'missing', ms_since(t0), *kv)
+
+    def st_dap(self, w):
+        o = Opts(w)
+        ids = [self.track(x) for x in o.pos[0].split(',')]
+        r, code, t = self.call('PLAY', [('track', i) for i in ids] + [('start', int(o.num('start', 0)))], True)
+        self.out('dap', code, t, 'tracks', len(ids))
+
+    def st_libdel(self, w):
+        o = Opts(w)
+        self.poll(0.2)
+        self.states()
+        pairs = [('snapRev', self.snap), ('bootId', self.link.hello['boot'])]
+        if o.get('album'):
+            pairs += [('album', self.track(o.get('album'))), ('count', int(o.get('count')))]
+        else:
+            pairs.append(('track', self.track(o.get('track'))))
+        r, code, t = self.call('LIB_DELETE', pairs, True)
+        kv = ['deleted', get(r, 'deleted', 0), 'failed', get(r, 'failed', 0)] if r is not None else []
+        self.out('libdel', code, t, *kv)
+
+    def ack(self, uid, at, secs):
+        until = time.monotonic() + secs
+        best = None
+        seen = self.window.setdefault(uid, [0, 0])
+        while True:
+            for g in self.take('CARD_ACK'):
+                if get(g[3], 'id', 0) != uid:
+                    continue
+                c = get(g[3], 'code')
+                if c is not None:
+                    text = (get(g[3], 'text') or b'').decode('utf-8', 'replace') or '-'
+                    return 'abort', self.p.enums['ABORT_CODE'].get(c, str(c)), text, get(g[3], 'durable', 0), g[4]
+                best = max(best or 0, get(g[3], 'durable', 0))
+                if get(g[3], 'durable') is not None:
+                    self.acked = (g[4], get(g[3], 'durable', 0))
+                seen[0] = max(seen[0], get(g[3], 'durable', 0))
+                seen[1] = max(seen[1], get(g[3], 'wrote', 0))
+            if at is None or (best is not None and best >= at) or seen[0] >= at:
+                return 'ok', None, None, best or 0, None
+            left = until - time.monotonic()
+            if left <= 0:
+                return 'wait', None, None, best or 0, None
+            self.poll(min(left, 0.5))
+
+    def room(self, uid, need, secs):
+        until = time.monotonic() + secs
+        while True:
+            k = self.ack(uid, None, 0)
+            if k[0] == 'abort' or self.window[uid][1] >= need:
+                return k
+            left = until - time.monotonic()
+            if left <= 0:
+                return 'wait', None, None, k[3], None
+            self.poll(min(left, 0.05))
+
+    def abort_wait(self, uid, secs):
+        until = time.monotonic() + secs
+        while time.monotonic() < until:
+            k = self.ack(uid, None, 0)
+            if k[0] == 'abort':
+                return k
+            self.poll(0.1)
+        return None
+
+    def upload(self, local, remote, o):
+        size, mtime = os.path.getsize(local), int(os.stat(local).st_mtime)
+        mark, chunk, window = self.p.num('fileMarkBytes'), self.p.num('fileChunk'), self.p.num('fileWindowBytes')
+        restart = 'restart' in o.pos
+        t0 = time.monotonic()
+        while True:
+            pairs = [('path', remote), ('size', size), ('mtime', mtime)]
+            if 'replace' in o.pos:
+                pairs.append(('replace', True))
+            if restart:
+                pairs.append(('restart', True))
+            r, code, t = self.call('CARD_PUT', pairs, True)
+            if r is None:
+                return code, {'path': remote, 'put_ms': '%.1f' % t}
+            uid, at = get(r, 'id', 0), get(r, 'offset', 0)
+            self.window[uid] = [0, at]
+            info = {'id': uid, 'from': at, 'size': size, 'put_ms': '%.1f' % t}
+            self.out('put.open', 'ok', t, 'id', uid, 'from', at, 'size', size, 'path', remote.replace(' ', '_'))
+            if 'probe' in o.pos:
+                c, code, tc = self.call('CARD_OP', [('op', self.enum('CARD_OP_KIND', 'close')), ('upload', uid)], True)
+                info.update({'probed': 1, 'close': code, 'sent': 0})
+                return 'ok', info
+            h = hashlib.sha256()
+            f = open(local, 'rb')
+            left = at
+            while left:
+                b = f.read(min(1 << 20, left))
+                if not b:
+                    raise LinkError('%s is shorter than the offset %d' % (local, at))
+                h.update(b)
+                left -= len(b)
+            good, miss, sent0, waits, marks, played = at, None, at, [], [], None
+            t1 = time.monotonic()
+            cut, play, until, pmark = int(o.num('cut', 0)), o.get('play'), o.num('until', 0), int(o.num('pmark', 1))
+            result = None
+            try:
+                while result is None:
+                    end = min(size, good + mark)
+                    while at < end:
+                        n = min(chunk, end - at)
+                        k = self.room(uid, at + n - window, REPLY_S)
+                        if k[0] == 'ok':
+                            data = f.read(n)
+                            if play == 'before' and played is None and at + n == end and end == pmark * mark:
+                                played = (self.transport(['play']), time.monotonic())
+                            self.link.put('CARD_DATA', [('id', uid), ('offset', at), ('data', data)], 0)
+                            h.update(data)
+                            at += n
+                            if (play == 'sync' and played is None and at > (pmark - 1) * mark and
+                                    at // SYNC_BYTES != (at - n) // SYNC_BYTES):
+                                played = (self.transport(['play']), time.monotonic())
+                            if cut and at >= cut:
+                                say('put cut at %d of %d, id %d, the client exits with no close' % (at, size, uid))
+                                os._exit(9)
+                            self.peek()
+                            k = self.ack(uid, None, 0)
+                        if k[0] != 'ok':
+                            result = 'ack_timeout'
+                            if k[0] == 'abort':
+                                result = 'aborted:%s:%s' % (k[1], k[2].replace(' ', '_'))
+                            info.update({'durable': k[3], 'abort_at': at})
+                            if played and k[0] == 'abort':
+                                info['play_to_abort_ms'] = '%.1f' % ((k[4] - played[1]) * 1000)
+                            break
+                        if until and time.monotonic() >= until:
+                            c, code, tc = self.call('CARD_OP', [('op', self.enum('CARD_OP_KIND', 'close')),
+                                                                ('upload', uid)], True)
+                            result = 'stopped'
+                            info['close'] = code
+                            break
+                    if result is not None:
+                        break
+                    if at > good and at % mark == 0:
+                        tw = time.monotonic()
+                        k = self.ack(uid, at, REPLY_S)
+                        waits.append(ms_since(tw))
+                        if k[0] != 'ok':
+                            result = 'ack_timeout'
+                            if k[0] == 'abort':
+                                result = 'aborted:%s:%s' % (k[1], k[2].replace(' ', '_'))
+                            info.update({'durable': k[3], 'abort_at': at})
+                            if played and k[0] == 'abort':
+                                info['play_to_abort_ms'] = '%.1f' % ((k[4] - played[1]) * 1000)
+                            break
+                        pairs = [('id', uid), ('offset', at), ('sha256', h.copy().digest())]
+                        if play == 'during' and played is None:
+                            tm0 = time.monotonic()
+                            ms = self.send('CARD_MARK', pairs, True)
+                            played = (self.transport(['play']), time.monotonic())
+                            m, code, tm = self.reply('CARD_MARK', ms, tm0)
+                            info.update({'mark': code, 'mark_good': get(m, 'good', 0) if m is not None else '-',
+                                         'mark_at': at})
+                            k = self.abort_wait(uid, 5)
+                            result = 'no_abort'
+                            if k is not None:
+                                result = 'aborted:%s:%s' % (k[1], k[2].replace(' ', '_'))
+                                info.update({'durable': k[3], 'abort_at': at,
+                                             'play_to_abort_ms': '%.1f' % ((k[4] - played[1]) * 1000)})
+                            break
+                        m, code, tm = self.call('CARD_MARK', pairs, True)
+                        marks.append(tm)
+                        if m is None:
+                            result = 'mark:' + code
+                            break
+                        g = get(m, 'good', 0)
+                        if g == at:
+                            good = at
+                        elif miss == good:
+                            result = 'mark_miss_twice'
+                            break
+                        else:
+                            miss, good, at = good, g, g
+                            self.window[uid] = [g, g]
+                            f.seek(0)
+                            h = hashlib.sha256()
+                            left = g
+                            while left:
+                                b = f.read(min(1 << 20, left))
+                                if not b:
+                                    raise LinkError('%s is shorter than the good offset %d' % (local, g))
+                                h.update(b)
+                                left -= len(b)
+                            info['rewound'] = g
+                            continue
+                    if at >= size:
+                        e, code, te = self.call('CARD_END', [('id', uid), ('sha256', h.digest())], True)
+                        info['end_ms'] = '%.1f' % te
+                        if e is None and code.startswith('crc') and not restart:
+                            restart = True
+                            info['crc_restart'] = 1
+                            break
+                        result = code
+                        if e is not None:
+                            info['landed'] = esc((get(e, 'path') or b'').decode('utf-8', 'replace')).replace(' ', '_')
+            except LinkError as e:
+                info.update({'sent': at - sent0, 'good': good})
+                self.out('put', 'link_lost', ms_since(t0), *[x for k in sorted(info) for x in (k, info[k])])
+                say('put link lost at %d of %d, good %d, id %d: %s' % (at, size, good, uid, e))
+                raise
+            finally:
+                f.close()
+            if result is None:
+                continue
+            secs = time.monotonic() - t1
+            info.update({'sent': at - sent0, 'secs': '%.2f' % secs,
+                         'MBps': '%.2f' % ((at - sent0) / 1e6 / secs if secs > 0 else 0),
+                         'mark_wait_p95': '%.1f' % quant(waits, 0.95), 'mark_p95': '%.1f' % quant(marks, 0.95),
+                         'total_ms': '%.1f' % ms_since(t0)})
+            if played:
+                r2, c2, t2 = self.reply('TRANSPORT', played[0], played[1])
+                info.update({'play': c2, 'play_ms': '%.1f' % t2})
+                start = None
+                until = time.monotonic() + 5
+                while start is None and time.monotonic() < until:
+                    for g in self.take('STATE'):
+                        if self.seen(g[3]).get('playing') == 'true' and g[4] > played[1] and start is None:
+                            start = (g[4] - played[1]) * 1000
+                    if start is None:
+                        self.poll(0.1)
+                info['play_to_state_ms'] = '%.1f' % start if start is not None else 'none'
+                self.ack(uid, None, 0)
+                if self.acked and self.acked[0] > played[1]:
+                    info.update({'late_durable': self.acked[1],
+                                 'play_to_durable_ms': '%.1f' % ((self.acked[0] - played[1]) * 1000)})
+                else:
+                    info['play_to_durable_ms'] = 'none'
+            return result, info
+
+    def st_put(self, w):
+        o = Opts(w)
+        code, info = self.upload(o.pos[0], o.pos[1], o)
+        self.out('put', code, float(info.get('total_ms', info.get('put_ms', 0))),
+                 *[x for k in sorted(info) for x in (k, info[k])])
+
+    def st_putloop(self, w):
+        o = Opts(w)
+        secs, cap = o.num('secs', 600), int(o.num('max', 2 << 30))
+        start, t0 = time.time(), time.monotonic()
+        stop = t0 + secs
+        n, files, sent, code = 0, 0, 0, 'ok'
+        while time.monotonic() < stop and sent < cap:
+            c, info = self.upload(o.pos[0], '%s.%d' % (o.pos[1], n), Opts(['until=%f' % stop]))
+            n += 1
+            sent += int(info.get('sent', 0))
+            if c == 'ok':
+                files += 1
+            elif c != 'stopped':
+                code = c
+                break
+        secs = time.monotonic() - t0
+        self.out('putloop', code, secs * 1000, 'files', files, 'uploads', n, 'bytes', sent,
+                 'MBps', '%.2f' % (sent / 1e6 / secs if secs > 0 else 0), 'capped', int(sent >= cap),
+                 'start_at', '%.3f' % start, 'end_at', '%.3f' % time.time())
+
+    def st_require(self, w):
+        t0 = time.monotonic()
+        self.poll(0.3)
+        self.states()
+        if w[0] not in self.state:
+            self.st_state(['5'])
+        have, want = self.state.get(w[0], '-'), w[1].split(',')
+        self.out('require', 'ok' if have in want else 'mismatch', ms_since(t0), w[0], have, 'want', w[1])
+        if have not in want:
+            raise LinkError('STATE %s is %s, not one of %s' % (w[0], have, w[1]))
+
+    def st_batch(self, w):
+        o = Opts(w)
+        src, dest = o.pos[0].rstrip('/'), o.pos[1].rstrip('/')
+        dirs, files = [dest], []
+        for root, ds, fs in os.walk(src):
+            ds.sort()
+            rel = os.path.relpath(root, src)
+            base = dest if rel == '.' else dest + '/' + rel.replace(os.sep, '/')
+            dirs += [base + '/' + d for d in ds]
+            files += [(os.path.join(root, x), base + '/' + x) for x in sorted(fs)]
+        dirs.sort(key=lambda d: d.count('/'))
+        nbytes = sum(os.path.getsize(x[0]) for x in files)
+        parent = dest.rsplit('/', 1)[0] if '/' in dest else ''
+        t0 = time.monotonic()
+        r, code, t = self.call('CARD_LIST', [('dir', parent), ('offset', 0)], False)
+        self.out('batch.list', code, t, 'dir', parent or '/')
+        r, code, t = self.call('CARD_PLAN', [('dir', parent), ('bytes', nbytes), ('files', len(files)),
+                                             ('dirs', len(dirs))], True)
+        self.out('batch.plan', code, t, 'ok', get(r, 'ok', 0) if r is not None else '-', 'bytes', nbytes,
+                 'files', len(files), 'dirs', len(dirs))
+        if r is None or not get(r, 'ok', 0):
+            return
+        tm, bad = time.monotonic(), 0
+        for d in dirs:
+            m, code, t = self.call('CARD_OP', [('op', self.enum('CARD_OP_KIND', 'mkdir')), ('path', d)], True)
+            bad += code != 'ok'
+        self.out('batch.mkdir', 'ok' if not bad else 'failed:%d' % bad, ms_since(tm), 'dirs', len(dirs))
+        tp, done, sent = time.monotonic(), 0, 0
+        opens, datas, ends = [], [], []
+        code = 'ok'
+        for local, remote in files:
+            code, info = self.upload(local, remote, Opts([]))
+            if code != 'ok':
+                break
+            done += 1
+            sent += int(info.get('sent', 0))
+            end = float(info.get('end_ms', 0))
+            opens.append(float(info['put_ms']))
+            datas.append(float(info['secs']) * 1000 - end)
+            ends.append(end)
+        secs = time.monotonic() - tp
+        kv = []
+        for k, v in (('open', opens), ('data', datas), ('end', ends)):
+            kv += [k + '_mean', '%.1f' % (sum(v) / len(v) if v else 0), k + '_p95', '%.1f' % quant(v, 0.95)]
+        self.out('batch.put', code, secs * 1000, 'files', done, 'of', len(files), 'bytes', sent,
+                 'MBps', '%.2f' % (sent / 1e6 / secs if secs > 0 else 0), *kv)
+        self.out('batch', code, ms_since(t0), 'files', done, 'bytes', nbytes)
+
+    def web_play(self, track):
+        self.poll(0.1)
+        self.states()
+        r, code, t = self.call('WEB_PLAY', [('track', track), ('snapRev', self.snap)], True)
+        if r is None:
+            self.out('play.open', code, t, 'track', track)
+            return None
+        s = {'id': get(r, 'playId', 0), 'url': '/s/' + (get(r, 'stream') or b'').hex(), 'size': get(r, 'size', 0),
+             'dur': get(r, 'durationMs', 0), 'served': 0, 'track': track}
+        s['rate'] = s['size'] / s['dur'] if s['dur'] else 0
+        self.out('play.open', code, t, 'track', track, 'playId', s['id'], 'size', s['size'], 'durationMs', s['dur'],
+                 'mime', (get(r, 'mime') or b'').decode())
+        return s
+
+    def st_play(self, w):
+        o = Opts(w)
+        tracks = [self.track(x) for x in o.pos[0].split(',')]
+        each, ahead, pre = o.num('each', 0) * 1000, o.num('ahead', 30) * 1000, o.num('pre', 20) * 1000
+        chunk, sample = int(o.num('chunk', 262144)), self.p.num('webSampleMs')
+        t0 = time.monotonic()
+        cur = self.web_play(tracks[0])
+        if cur is None:
+            return
+        nxt, left, tried = None, tracks[1:], False
+        clock, last, playing, first, waiting, low, low_b, sent_at = 0.0, time.monotonic(), False, None, 0, None, None, 0
+        reads, codes, changes, plays, first_at, change_at = [], {}, 0, 1, 0.0, 0.0
+        while True:
+            now = time.monotonic()
+            if playing:
+                clock += (now - last) * 1000
+            last = now
+            limit = min(cur['dur'], each) if each else cur['dur']
+            if clock >= limit:
+                if not left and 'keep' in o.pos:
+                    self.kept = cur
+                else:
+                    self.link.sealed('WEB_PLAY_END', [('playId', cur['id'])], 0)
+                if not left:
+                    break
+                cur, nxt, left, clock, tried = nxt, None, left[1:], 0.0, False
+                if cur is None:
+                    break
+                changes += 1
+                plays += 1
+                change_at = change_at or time.time()
+                sent_at = 0
+                continue
+            lead = cur['served'] / cur['rate'] - clock if cur['rate'] else 0
+            if playing and lead <= 0 and cur['served'] < cur['size']:
+                playing = False
+                waiting += first is not None
+                say('play waiting at %d ms of play %d, %d bytes served' % (clock, cur['id'], cur['served']))
+            if not playing and (cur['served'] >= cur['size'] or cur['served'] >= (clock + 2000) * cur['rate']):
+                playing = True
+                if first is None:
+                    first, first_at = ms_since(t0), time.time()
+            if playing and first is not None:
+                if low is None or lead < low:
+                    low, low_b = lead, cur['served'] - int(clock * cur['rate'])
+            if playing and (now - sent_at) * 1000 >= sample:
+                pairs = [('playId', cur['id']), ('positionMs', int(clock)), ('playing', True)]
+                self.link.sealed('WEB_PLAYED', pairs, 0)
+                sent_at = now
+            if left and not tried and limit - clock <= pre:
+                tried = True
+                nxt = self.web_play(left[0])
+                plays += nxt is not None
+            s = None
+            if cur['served'] < cur['size'] and cur['served'] < (clock + ahead) * cur['rate']:
+                s = cur
+            elif nxt and nxt['served'] < min(nxt['size'], ahead * nxt['rate']):
+                s = nxt
+            if s is None:
+                self.poll(0.05)
+                continue
+            tr = time.monotonic()
+            b = min(s['size'], s['served'] + chunk) - 1
+            try:
+                status, n = range_get(self.ip, s['url'], s['served'], b, 10)
+            except (OSError, LinkError) as e:
+                status, n = 'err:%s' % type(e).__name__, 0
+            reads.append(ms_since(tr))
+            codes[status] = codes.get(status, 0) + 1
+            if status != 206:
+                say('play read %s at %d of play %d' % (status, s['served'], s['id']))
+                break
+            s['served'] += n
+        self.states()
+        self.out('play', 'ok' if not codes or set(codes) == {206} else 'read_failed', ms_since(t0),
+                 'dap_playing', self.state.get('playing', '-'), 'plays', plays,
+                 'changes', changes, 'first_ms', '%.1f' % (first or 0), 'first_at', '%.3f' % first_at,
+                 'change_at', '%.3f' % change_at, 'waiting', waiting,
+                 'low_lead_ms', '%.0f' % (low or 0), 'low_lead_bytes', low_b or 0, 'reads', len(reads),
+                 'read_p95', '%.1f' % quant(reads, 0.95),
+                 'statuses', ','.join('%s:%d' % kv for kv in sorted(codes.items(), key=str)))
+
+    def st_range(self, w):
+        t0 = time.monotonic()
+        if self.kept is None:
+            return self.out('range', 'no_stream', 0.0)
+        a = int(w[0]) if w else 0
+        try:
+            status, n = range_get(self.ip, self.kept['url'], a, a + 65535, 5)
+        except (OSError, LinkError) as e:
+            status, n = 'err:%s' % type(e).__name__, 0
+        self.out('range', status, ms_since(t0), 'playId', self.kept['id'], 'bytes', n)
+
+    def st_end(self, w):
+        t0 = time.monotonic()
+        if self.kept is not None:
+            self.link.sealed('WEB_PLAY_END', [('playId', self.kept['id'])], 0)
+            self.kept = None
+        self.out('end', 'ok', ms_since(t0))
+
+
+def cmd_run(p, a):
+    link = do_session(p, a)
+    r = Run(p, link, a.ip)
+    try:
+        for s in a.steps:
+            r.step(s)
+    finally:
+        link.close()
 
 
 def load_vectors(path):
@@ -1104,7 +2080,7 @@ def main(argv):
     g.add_argument('ip')
     g.add_argument('path')
     g.add_argument('--wait', type=float, default=5)
-    for name in ('pair', 'account', 'login', 'state'):
+    for name in ('pair', 'account', 'login', 'state', 'run'):
         s = sub.add_parser(name)
         s.add_argument('ip')
         s.add_argument('--label', default='webclient')
@@ -1112,10 +2088,13 @@ def main(argv):
             s.add_argument('--user', required=True)
         if name == 'account':
             s.add_argument('--iterations', type=int, default=0)
-        if name in ('login', 'state'):
+        if name in ('login', 'state', 'run'):
             s.add_argument('--remember', action='store_true')
+            s.add_argument('--token-file')
         if name == 'state':
             s.add_argument('--wait', type=float, default=15)
+        if name == 'run':
+            s.add_argument('steps', nargs='+')
     a = ap.parse_args(argv)
     p = Proto(PROTO)
     if a.selftest:
@@ -1128,7 +2107,7 @@ def main(argv):
     try:
         if a.verb == 'get':
             return cmd_get(p, a)
-        {'pair': cmd_pair, 'account': cmd_account, 'login': cmd_login, 'state': cmd_state}[a.verb](p, a)
+        {'pair': cmd_pair, 'account': cmd_account, 'login': cmd_login, 'state': cmd_state, 'run': cmd_run}[a.verb](p, a)
     except (LinkError, OSError) as e:
         print('webclient.py: %s %s: %s' % (a.verb, a.ip, e), file=sys.stderr)
         return 1

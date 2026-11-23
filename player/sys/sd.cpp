@@ -2801,12 +2801,12 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
         else if (k == "redo_drop")
             dropped = true;
     }
-    bool veto = (why == "veto" || why == "lostdir" || why == "cap") && !crc.empty();
+    bool veto = (why == "veto" || why == "lostdir" || why == "cap") && !crc.empty(), pending = pend_has(v);
     rec(v, [&](FatRecord& r) {
         bool had = r.fix;
         r.closed.clear();
         r.fix = false;
-        if (dropped)
+        if (dropped && !pending)
             r.fixfail = 0;
         if (veto) {
             r.veto = why;
@@ -2838,7 +2838,7 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
         default:
             r.cls = "deep";
             r.fix = had;
-            if (why == "readback" || why == "neighbour")
+            if (why == "readback" || why == "neighbour" || (cls < 0 && pending))
                 r.fixfail++;
             return;
         }
@@ -2851,6 +2851,8 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
         fprintf(stderr, "funeos: sd repair: %s lost freed, %s writes\n", lost.c_str(), writes.c_str());
     else if (cls == kFatBlocking && why == "torn")
         fprintf(stderr, "funeos: sd repair stopped: a torn sector, card read only\n");
+    else if (cls < 0)
+        fprintf(stderr, "funeos: sd repair ended with no result\n");
     else if (!why.empty())
         fprintf(stderr, "funeos: sd repair ended %d: %s\n", cls, why.c_str());
     else

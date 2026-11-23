@@ -413,6 +413,26 @@ bool PlaylistEdits::drop(const std::string& source)
     return true;
 }
 
+uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold)
+{
+    uint32_t n = 0;
+    for (auto& e : edits_)
+        if (!e.second.gone && m3u_relink(e.second.d.doc, e.second.d.dir, moved, fold)) {
+            e.second.d.resolve(snap_.get(), data_, not_read_);
+            save(e.second);
+            n++;
+        }
+    return n;
+}
+
+std::vector<std::string> PlaylistEdits::held() const
+{
+    std::vector<std::string> out;
+    for (const auto& e : edits_)
+        out.push_back(e.first);
+    return out;
+}
+
 void PlaylistEdits::unlink(const Edit& e)
 {
     if (!persist_)

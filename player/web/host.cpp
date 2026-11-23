@@ -133,6 +133,8 @@ void WebHost::tick(const WebWant& w, int64_t now)
         held_ = w.hold;
         if (o_.hold)
             o_.hold(held_);
+        if (!held_)
+            link_.web_page(false);
     }
     if (sticky_ && !busy_ip_.empty() && w.ip != busy_ip_) {
         sticky_ = false;
@@ -144,7 +146,7 @@ void WebHost::tick(const WebWant& w, int64_t now)
         if (running_)
             stop(now);
         opened();
-        link_.web_page();
+        link_.web_page(true);
     }
     if (saved_ && !ready() && saved_->ready() && !sticky_) {
         address_ = "not ready: " + (auth_->ready() ? std::string("id not written") : auth_->why());
@@ -279,6 +281,8 @@ void WebHost::shutdown(int64_t now)
         stop(now);
     if (held_ && o_.hold)
         o_.hold(false);
+    if (held_)
+        link_.web_page(false);
     held_ = false;
 }
 
@@ -459,6 +463,8 @@ WebModel WebHost::model(int64_t now)
     m.armed = link_.web_armed(now);
     m.sessions = (int)link_.web_sessions();
     m.used = link_.web_used();
+    m.changes = link_.web_changes();
+    m.data_low = link_.web_data_low();
     if (const WebAsk* k = link_.web_ask())
         m.ask = {k->gen, k->label, k->ip, k->sas, k->reset};
     return m;

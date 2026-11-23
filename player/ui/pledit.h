@@ -63,6 +63,8 @@ public:
     void attach_card(const std::string& dir);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
+    uint32_t relink(const std::vector<M3uMove>& moved, bool fold);
+    std::vector<std::string> held() const;
     uint32_t rev() const { return rev_; }
     std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned) const;
     bool open(const std::string& source) { return load(source) != nullptr; }

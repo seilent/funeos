@@ -36,6 +36,7 @@ struct Readers : SysReaders {
     Markers* mk = nullptr;
     Wifi* wifi = nullptr;
     CardUser* svc = nullptr;
+    CardUser* web = nullptr;
     std::string prefix, pause_file;
     bool safe = false, holding = false, stopped = false;
     std::atomic<bool> raw_ok_{true};
@@ -61,6 +62,7 @@ struct Readers : SysReaders {
     void card_formatting() override;
     void card_error() override;
     void mtp_paths(const std::vector<std::string>& paths, bool all) override;
+    void web_paths(const std::vector<std::string>& paths, bool all);
     void mtp_end(const MtpEnd& e, bool mounted) override;
 
 private:

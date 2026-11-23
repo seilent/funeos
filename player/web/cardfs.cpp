@@ -11,10 +11,14 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 
+#include "../lib/art.h"
 #include "../lib/index.h"
+#include "../lib/m3u.h"
 #include "../lib/persist.h"
+#include "../lib/playlists.h"
 #include "../lib/section.h"
 #include "../lib/util.h"
+#include "../ui/pledit.h"
 
 namespace fd {
 
@@ -102,7 +106,93 @@ bool walk_path(WebCardOps& o, const std::string& dir, uint64_t& bytes, uint32_t&
 
 uint32_t mib(uint64_t bytes) { return (uint32_t)std::min<uint64_t>(bytes >> 20, UINT32_MAX); }
 
+uint8_t io_code(int e)
+{
+    switch (e) {
+    case EROFS:
+        return proto::err::readOnly;
+    case ENOSPC:
+        return proto::err::noSpace;
+    case EEXIST:
+    case ENOTEMPTY:
+        return proto::err::exists;
+    case ENOENT:
+    case ENOTDIR:
+        return proto::err::notFound;
+    default:
+        return proto::err::unknown;
+    }
 }
+
+std::string io_text(int e)
+{
+    if (e == EROFS)
+        return "card is read only";
+    if (e == ENOSPC)
+        return "card full";
+    return strerror(e);
+}
+
+bool under(const std::string& rel, const std::string& top)
+{
+    return rel == top || (rel.size() > top.size() && rel.compare(0, top.size(), top) == 0 && rel[top.size()] == '/');
+}
+
+std::string moved_to(const std::string& rel, const std::vector<WebMove>& moved)
+{
+    for (const WebMove& m : moved)
+        if (under(rel, m.from))
+            return m.to + rel.substr(m.from.size());
+    return std::string();
+}
+
+bool in_use(const std::vector<std::string>& busy, const std::string& rel)
+{
+    for (const std::string& b : busy)
+        if (under(b, rel))
+            return true;
+    return false;
+}
+
+bool absent(WebCardOps& o, int dir, const std::string& name)
+{
+    struct stat st;
+    return o.fstatat(dir, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
+}
+
+int sync_rename(WebCardOps& o, int from, const std::string& a, int to, const std::string& b, bool* landed = nullptr)
+{
+    if (landed)
+        *landed = false;
+    if (o.renameat(from, a.c_str(), to, b.c_str()) != 0)
+        return errno;
+    if (landed)
+        *landed = true;
+    if (o.fsync(to) != 0)
+        return errno;
+    if (to != from && o.fsync(from) != 0)
+        return errno;
+    return 0;
+}
+
+void sync_note(int err, const char* op, const std::string& rel)
+{
+    if (err)
+        fprintf(stderr, "funeos: web %s %s: fsync: %s\n", op, rel.c_str(), strerror(err));
+}
+
+bool nested(const std::vector<std::string>& paths, size_t i)
+{
+    for (size_t k = 0; k < paths.size(); k++)
+        if (k != i && under(paths[i], paths[k]))
+            return true;
+    return false;
+}
+
+std::string abs_of(const WebCard& c, const std::string& rel) { return rel.empty() ? c.root : c.root + "/" + rel; }
+
+}
+
 
 int WebCardOps::renameat(int from, const char* a, int to, const char* b) { return ::renameat(from, a, to, b); }
 
@@ -334,6 +424,22 @@ bool WebWalk::taken(int dir, const std::string& name)
     return false;
 }
 
+void WebWalk::added(int dir, const WebEntry& e)
+{
+    Dir* d = find(dir);
+    if (d && d->listed)
+        d->names.push_back(e);
+}
+
+void WebWalk::removed(int dir, const std::string& name)
+{
+    Dir* d = find(dir);
+    if (!d || !d->listed)
+        return;
+    d->names.erase(std::remove_if(d->names.begin(), d->names.end(), [&](const WebEntry& e) { return e.name == name; }),
+                   d->names.end());
+}
+
 int WebWalk::dir(const std::vector<std::string>& parts, size_t n, int& err)
 {
     err = 0;
@@ -438,16 +544,99 @@ void WebCardJob::finish(LinkWriter w)
     done = true;
 }
 
+void WebCardJob::finish()
+{
+    std::lock_guard<std::mutex> l(mu);
+    done = true;
+}
+
 struct WebCards::State {
     WebCardOps* ops = nullptr;
-    Persist* persist = nullptr;
     std::mutex mu;
     std::shared_ptr<const WebPathMap> map;
     WebSums sums;
     uint32_t page = 0, total = 0;
     std::map<uint32_t, uint32_t> by;
     std::function<uint32_t()> outer;
-    std::atomic<uint32_t> queued{0};
+    std::atomic<uint32_t> mtp{0};
+    std::string lock = kWebCardfwLock, proc = "/proc";
+    std::atomic<bool> closed{true};
+    int fat = -1;
+
+    ~State()
+    {
+        if (fat >= 0)
+            ops->close(fat);
+    }
+    void wrote(uint32_t peer)
+    {
+        std::lock_guard<std::mutex> l(mu);
+        total++;
+        by[peer]++;
+    }
+    WebSums sums_for(const WebCard& c)
+    {
+        WebSums out;
+        uint32_t want;
+        {
+            std::lock_guard<std::mutex> l(mu);
+            out = sums;
+            want = page;
+        }
+        if (out.walked && out.page == want)
+            return out;
+        out = WebSums();
+        walk_path(*ops, c.dir + "/lyrics", out.lyrics, out.lyrics_files);
+        walk_path(*ops, c.dir + "/art", out.art, out.art_files);
+        out.page = want;
+        out.walked = true;
+        std::lock_guard<std::mutex> l(mu);
+        sums = out;
+        return out;
+    }
+    bool open_fat(const WebCard& c, std::string& why)
+    {
+        if (fat >= 0)
+            return true;
+        WebCardOps& o = *ops;
+        int cd = o.openat(AT_FDCWD, c.dir.c_str(), kDirOpen, 0);
+        if (cd < 0) {
+            why = c.dir + ": " + strerror(errno);
+            return false;
+        }
+        int wd = o.openat(cd, kWebDir, kDirOpen, 0);
+        if (wd < 0 && errno == ENOENT && o.mkdirat(cd, kWebDir, 0755) == 0) {
+            if (o.fsync(cd) != 0) {
+                why = std::string(kWebDir) + " fsync: " + strerror(errno);
+                o.close(cd);
+                return false;
+            }
+            wd = o.openat(cd, kWebDir, kDirOpen, 0);
+        }
+        int e = errno;
+        o.close(cd);
+        if (wd < 0) {
+            why = std::string(kWebDir) + ": " + strerror(e);
+            return false;
+        }
+        const int ro = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+        int f = o.openat(wd, kWebFatSync, ro, 0);
+        if (f < 0 && errno == ENOENT) {
+            int made = o.openat(wd, kWebFatSync, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY, 0660);
+            if (made >= 0) {
+                o.close(made);
+                f = o.fsync(wd) == 0 ? o.openat(wd, kWebFatSync, ro, 0) : -1;
+            }
+        }
+        e = errno;
+        o.close(wd);
+        if (f < 0) {
+            why = std::string(kWebFatSync) + ": " + strerror(e);
+            return false;
+        }
+        fat = f;
+        return true;
+    }
 
     uint32_t rev(uint32_t peer)
     {
@@ -475,7 +664,6 @@ struct WebCards::State {
 WebCards::WebCards(Persist* persist, WebCardOps* ops) : persist_(persist), st_(std::make_shared<State>())
 {
     st_->ops = ops ? ops : &web_card_ops();
-    st_->persist = persist;
 }
 
 WebCards::~WebCards() = default;
@@ -485,6 +673,10 @@ void WebCards::set_outer(std::function<uint32_t()> f)
     std::lock_guard<std::mutex> l(st_->mu);
     st_->outer = std::move(f);
 }
+
+bool WebCards::cardfw_held() const { return web_cardfw_held(st_->lock, st_->proc); }
+
+bool WebCards::held() const { return persist_ && persist_->holding(); }
 
 void WebCards::page_open()
 {
@@ -500,25 +692,15 @@ void WebCards::forget(uint32_t peer)
     st_->by.erase(peer);
 }
 
-uint32_t WebCards::jobs() const { return st_->queued.load(); }
-
 uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn)
 {
     if (c.root.empty() || !persist_) {
         job->fail(proto::err::noCard, "no card");
         return 0;
     }
-    std::shared_ptr<State> st = st_;
-    st->queued++;
-    auto failed = [st, job] {
-        job->fail(proto::err::busy, st->persist->holding() ? "hold" : "mtp");
-        st->queued--;
-    };
-    auto run = [st, fn = std::move(fn)] {
-        fn();
-        st->queued--;
-    };
-    return persist_->call(c.dir + "/" + kWebDir, std::move(run), std::move(failed));
+    Persist* p = persist_;
+    auto failed = [p, job] { job->fail(proto::err::busy, p->holding() ? "hold" : "mtp"); };
+    return persist_->call(c.dir + "/" + kWebDir, std::move(fn), std::move(failed));
 }
 
 namespace {
@@ -543,7 +725,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
                                            uint32_t peer, std::shared_ptr<const Snapshot> snap)
 {
     auto job = std::make_shared<WebCardJob>();
-    WebCard c = card_ ? card_() : WebCard();
+    WebCard c = card();
     std::shared_ptr<State> st = st_;
     queue(c, job, [st, job, c, dir, offset, has_rev, rev, peer, snap] {
         namespace t = proto::tag::CARD_LIST_reply;
@@ -624,7 +806,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
 std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> snap)
 {
     auto job = std::make_shared<WebCardJob>();
-    WebCard c = card_ ? card_() : WebCard();
+    WebCard c = card();
     std::shared_ptr<State> st = st_;
     queue(c, job, [st, job, c, snap] {
         namespace t = proto::tag::STORAGE_GET_reply;
@@ -643,22 +825,7 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
             return job->fail(proto::err::unknown, "io");
         }
         std::shared_ptr<const WebPathMap> map = st->map_for(snap.get());
-        WebSums sums;
-        uint32_t page;
-        {
-            std::lock_guard<std::mutex> l(st->mu);
-            sums = st->sums;
-            page = st->page;
-        }
-        if (!sums.walked || sums.page != page) {
-            sums = WebSums();
-            walk_path(o, c.dir + "/lyrics", sums.lyrics, sums.lyrics_files);
-            walk_path(o, c.dir + "/art", sums.art, sums.art_files);
-            sums.page = page;
-            sums.walked = true;
-            std::lock_guard<std::mutex> l(st->mu);
-            st->sums = sums;
-        }
+        WebSums sums = st->sums_for(c);
         uint64_t lists = 0;
         uint32_t list_files = 0;
         std::vector<WebEntry> top;
@@ -697,6 +864,433 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
                                             : proto::val::CARD_FS::other);
         o.close(root);
         job->finish(std::move(body));
+    });
+    return job;
+}
+
+
+WebCard WebCards::card() const
+{
+    WebCard c = card_ ? card_() : WebCard();
+    if (!c.root.empty() && !dir_.empty())
+        c.dir = dir_;
+    return c;
+}
+
+void WebCards::close_fat()
+{
+    std::shared_ptr<State> st = st_;
+    st->closed = false;
+    if (!persist_) {
+        st->closed = true;
+        return;
+    }
+    persist_->call([st] {
+        if (st->fat >= 0)
+            st->ops->close(st->fat);
+        st->fat = -1;
+        st->closed = true;
+    });
+}
+
+void WebCards::card_hold() { close_fat(); }
+
+bool WebCards::card_held() { return st_->closed.load(); }
+
+pid_t WebCards::card_holder() { return persist_ ? persist_->tid() : 0; }
+
+void WebCards::page_close() { close_fat(); }
+
+void WebCards::mtp_start() { st_->mtp++; }
+
+uint32_t WebCards::mtp() const { return st_->mtp.load(); }
+
+namespace {
+
+struct OpRun {
+    WebCards::State& st;
+    WebCardOps& o;
+    const WebCard& c;
+    const WebOpReq& q;
+    WebCardJob& job;
+    WebWalk& w;
+    bool vfat;
+    std::string text;
+    bool wrote = false;
+
+    uint8_t refuse(uint8_t code, const std::string& t)
+    {
+        text = t;
+        return code;
+    }
+    void miss(const std::string& path)
+    {
+        job.failed++;
+        size_t used = 0;
+        for (const std::string& f : job.failed_paths)
+            used += f.size() + proto::tlvHeaderBytes;
+        if (used + path.size() + proto::tlvHeaderBytes < (size_t)proto::maxPayload / 2)
+            job.failed_paths.push_back(path);
+    }
+    void moved(const std::string& from, const std::string& to)
+    {
+        job.moved.push_back({from, to});
+        job.changed.push_back(abs_of(c, from));
+        job.changed.push_back(abs_of(c, to));
+        job.count++;
+        wrote = true;
+    }
+    uint8_t mkdir();
+    uint8_t rename();
+    uint8_t move();
+    void lists(int root);
+    void drops();
+};
+
+uint8_t OpRun::mkdir()
+{
+    std::vector<std::string> parts;
+    if (q.paths.size() != 1 || !web_split(q.paths[0], parts) || parts.empty())
+        return refuse(proto::err::badValue, "bad path");
+    if (web_locked(parts))
+        return refuse(proto::err::refused, "locked");
+    const std::string& name = parts.back();
+    if (!web_name_ok(name, vfat))
+        return refuse(proto::err::badValue, "bad name");
+    int err = 0;
+    int parent = w.dir(parts, parts.size() - 1, err);
+    if (parent < 0)
+        return refuse(walk_code(err), strerror(err));
+    if (w.taken(parent, name) || !absent(o, parent, name))
+        return refuse(proto::err::exists, "exists");
+    if (o.mkdirat(parent, name.c_str(), 0755) != 0) {
+        int e = errno;
+        return refuse(io_code(e), io_text(e));
+    }
+    w.added(parent, {name, true});
+    job.count = 1;
+    wrote = true;
+    job.changed.push_back(abs_of(c, q.paths[0]));
+    sync_note(o.fsync(st.fat) != 0 || o.fsync(parent) != 0 ? errno : 0, "mkdir", q.paths[0]);
+    return 0;
+}
+
+uint8_t OpRun::rename()
+{
+    std::vector<std::string> parts;
+    if (q.paths.size() != 1 || !web_split(q.paths[0], parts) || parts.empty())
+        return refuse(proto::err::badValue, "bad path");
+    std::vector<std::string> next = parts;
+    next.back() = q.to;
+    if (web_locked(parts) || web_locked(next))
+        return refuse(proto::err::refused, "locked");
+    if (!web_name_ok(q.to, vfat))
+        return refuse(proto::err::badValue, "bad name");
+    int err = 0;
+    int parent = w.dir(parts, parts.size() - 1, err);
+    if (parent < 0)
+        return refuse(walk_code(err), strerror(err));
+    const std::string name = parts.back();
+    const WebEntry* e = w.has(parent, name);
+    if (!e)
+        return refuse(proto::err::notFound, "not found");
+    bool dir = e->dir;
+    std::string rel = web_join(parts, parts.size()), to = web_join(next, next.size());
+    if (in_use(q.busy, rel))
+        return refuse(proto::err::busy, "in use");
+    if (q.to == name) {
+        job.count = 1;
+        return 0;
+    }
+    bool landed = false;
+    if (fold_lower(q.to) == fold_lower(name)) {
+        std::string tmp = q.to;
+        while (web_units(tmp) + 4 > kWebNameUnits) {
+            while (!tmp.empty() && ((uint8_t)tmp.back() & 0xc0) == 0x80)
+                tmp.pop_back();
+            if (!tmp.empty())
+                tmp.pop_back();
+        }
+        tmp += ".tmp";
+        std::vector<std::string> mid = parts;
+        mid.back() = tmp;
+        if (web_locked(mid))
+            return refuse(proto::err::refused, "locked");
+        if (w.taken(parent, tmp) || !absent(o, parent, tmp))
+            return refuse(proto::err::exists, "exists");
+        int r = sync_rename(o, parent, name, parent, tmp, &landed);
+        if (!landed)
+            return refuse(io_code(r), io_text(r));
+        sync_note(r, "rename", rel);
+        r = sync_rename(o, parent, tmp, parent, q.to, &landed);
+        if (!landed) {
+            bool back = false;
+            sync_rename(o, parent, tmp, parent, name, &back);
+            if (!back) {
+                fprintf(stderr, "funeos: web rename %s left as %s: %s\n", rel.c_str(), tmp.c_str(), strerror(r));
+                std::string up = web_join(parts, parts.size() - 1);
+                w.removed(parent, name);
+                w.added(parent, {tmp, dir});
+                moved(rel, up.empty() ? tmp : up + "/" + tmp);
+            }
+            return refuse(io_code(r), io_text(r));
+        }
+        sync_note(r, "rename", rel);
+    } else {
+        if (w.taken(parent, q.to) || !absent(o, parent, q.to))
+            return refuse(proto::err::exists, "exists");
+        int r = sync_rename(o, parent, name, parent, q.to, &landed);
+        if (!landed)
+            return refuse(io_code(r), io_text(r));
+        sync_note(r, "rename", rel);
+    }
+    w.removed(parent, name);
+    w.added(parent, {q.to, dir});
+    moved(rel, to);
+    return 0;
+}
+
+uint8_t OpRun::move()
+{
+    std::vector<std::string> dest;
+    if (q.paths.empty() || !web_split(q.to, dest))
+        return refuse(proto::err::badValue, "bad path");
+    if (web_locked(dest))
+        return refuse(proto::err::refused, "locked");
+    int err = 0;
+    int to = w.dir(dest, dest.size(), err);
+    if (to < 0)
+        return refuse(walk_code(err), strerror(err));
+    std::string top = web_join(dest, dest.size());
+    for (size_t i = 0; i < q.paths.size(); i++) {
+        const std::string& path = q.paths[i];
+        std::vector<std::string> parts;
+        if (!web_split(path, parts) || parts.empty() || web_locked(parts) || nested(q.paths, i)) {
+            miss(path);
+            continue;
+        }
+        int parent = w.dir(parts, parts.size() - 1, err);
+        const std::string name = parts.back();
+        const WebEntry* e = parent >= 0 ? w.has(parent, name) : nullptr;
+        std::string rel = web_join(parts, parts.size());
+        std::vector<std::string> target = dest;
+        target.push_back(name);
+        if (!e || parent == to || web_locked(target) || in_use(q.busy, rel) || under(top, rel) || w.taken(to, name) ||
+            !absent(o, to, name)) {
+            miss(path);
+            continue;
+        }
+        bool dir = e->dir, landed = false;
+        int r = sync_rename(o, parent, name, to, name, &landed);
+        if (!landed) {
+            fprintf(stderr, "funeos: web move %s: %s\n", rel.c_str(), strerror(r));
+            miss(path);
+            continue;
+        }
+        sync_note(r, "move", rel);
+        w.removed(parent, name);
+        w.added(to, {name, dir});
+        moved(rel, top.empty() ? name : top + "/" + name);
+    }
+    return 0;
+}
+
+void OpRun::lists(int root)
+{
+    std::vector<WebEntry> top;
+    if (job.moved.empty() || !o.list(root, top))
+        return;
+    for (const WebEntry& t : top) {
+        if (!t.dir || fold_lower(t.name) != "playlists")
+            continue;
+        int d = o.openat(root, t.name.c_str(), kDirOpen, 0);
+        std::vector<WebEntry> files;
+        bool listed = d >= 0 && o.list(d, files);
+        if (d >= 0)
+            o.close(d);
+        if (!listed)
+            continue;
+        for (const WebEntry& f : files) {
+            std::string source = t.name + "/" + f.name, path = abs_of(c, source);
+            struct stat sb;
+            if (f.dir || !writable_list(source) ||
+                std::find(q.cached.begin(), q.cached.end(), m3u_fold(source)) != q.cached.end() ||
+                stat(path.c_str(), &sb) != 0)
+                continue;
+            std::vector<uint8_t> raw;
+            if ((size_t)sb.st_size > kListReadMax || !read_file(path, raw, kListReadMax)) {
+                job.failed++;
+                continue;
+            }
+            M3u m = m3u_parse(raw, t.name, c.root);
+            if (!m3u_relink(m, t.name, job.moved, job.fold))
+                continue;
+            std::vector<uint8_t> out = m3u_bytes(m);
+            if (write_atomic(path, out.data(), out.size())) {
+                job.lists++;
+                job.changed.push_back(path);
+            } else {
+                fprintf(stderr, "funeos: web playlist %s not rewritten: %s\n", source.c_str(), strerror(errno));
+                job.failed++;
+            }
+        }
+    }
+}
+
+void OpRun::drops()
+{
+    if (job.moved.empty() || !q.snap || q.queue.empty())
+        return;
+    std::vector<std::string> rel;
+    std::vector<uint8_t> ok;
+    if (!q.snap->paths(q.queue, rel, ok))
+        return;
+    for (size_t i = 0; i < rel.size(); i++)
+        if (ok[i] && !moved_to(rel[i], job.moved).empty() &&
+            std::find(job.drop_tracks.begin(), job.drop_tracks.end(), q.queue[i]) == job.drop_tracks.end()) {
+            job.drop_tracks.push_back(q.queue[i]);
+            job.drop_paths.push_back(abs_of(c, rel[i]));
+        }
+}
+
+uint64_t data_short(const WebCard& c, const WebPlanReq& q)
+{
+    struct statvfs dv {};
+    if (c.data.empty() || statvfs(c.data.c_str(), &dv) != 0)
+        return 0;
+    uint32_t tracks = q.snap ? q.snap->tracks() : 0;
+    uint64_t files = 0;
+    for (const char* n : {kLibFile, kPathsFile}) {
+        struct stat sb;
+        if (stat((c.data + "/" + n).c_str(), &sb) == 0)
+            files += (uint64_t)sb.st_size;
+    }
+    uint64_t per = tracks ? files / tracks : sizeof(LibTrack) + kWebPathRecBytes;
+    uint64_t dfree = (uint64_t)dv.f_bavail * dv.f_frsize, grow = per * q.files;
+    uint64_t floor = (c.need ? c.need() : 0) + kWebDataMargin, left = dfree > grow ? dfree - grow : 0;
+    return left < floor ? floor - left : 0;
+}
+
+void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob& job)
+{
+    namespace k = proto::val::CARD_OP_KIND;
+    WebCardOps& o = *st.ops;
+    if (st.mtp.load() != q.mtp)
+        return job.fail(proto::err::busy, "mtp");
+    if (web_cardfw_held(st.lock, st.proc))
+        return job.fail(proto::err::busy, "cardfw");
+    int root = open_root(o, c, job);
+    if (root < 0)
+        return;
+    struct statfs f {};
+    std::string why;
+    uint8_t code = 0;
+    if (o.fstatfs(root, &f) != 0) {
+        fprintf(stderr, "funeos: web card op on %s: fstatfs: %s\n", c.root.c_str(), strerror(errno));
+        code = proto::err::unknown;
+        why = "io";
+    } else if (q.has_rev && q.rev != st.rev(q.peer)) {
+        code = proto::err::staleRev;
+        why = "card changed";
+    } else if (!st.open_fat(c, why)) {
+        fprintf(stderr, "funeos: web card op: %s\n", why.c_str());
+        code = proto::err::unknown;
+        why = "io";
+    }
+    if (code) {
+        o.close(root);
+        return job.fail(code, why);
+    }
+    job.fold = web_fs((long)f.f_type) != WebFs::Other;
+    {
+        WebWalk w(o, root);
+        OpRun r{st, o, c, q, job, w, web_fs((long)f.f_type) == WebFs::Vfat, std::string(), false};
+        code = q.op == k::mkdir    ? r.mkdir()
+               : q.op == k::rename ? r.rename()
+               : q.op == k::move   ? r.move()
+                                   : r.refuse(proto::err::badValue, "bad value");
+        if (r.wrote)
+            st.wrote(q.peer);
+        r.lists(root);
+        r.drops();
+        why = r.text;
+    }
+    o.close(root);
+    if (code)
+        return job.fail(code, why);
+    job.finish();
+}
+
+}
+
+std::shared_ptr<WebCardJob> WebCards::op(WebOpReq q)
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, q] { run_op(*st, c, q, *job); });
+    return job;
+}
+
+std::shared_ptr<WebCardJob> WebCards::plan(WebPlanReq q)
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, q] {
+        namespace t = proto::tag::CARD_PLAN_reply;
+        WebCardOps& o = *st->ops;
+        std::vector<std::string> parts;
+        if (!web_split(q.dir, parts))
+            return job->fail(proto::err::badValue, "bad path");
+        if (web_locked(parts))
+            return job->fail(proto::err::refused, "locked");
+        int root = open_root(o, c, *job);
+        if (root < 0)
+            return;
+        struct statvfs v {};
+        int got = o.fstatvfs(root, &v);
+        int e = errno;
+        o.close(root);
+        if (got != 0) {
+            fprintf(stderr, "funeos: web plan on %s: %s\n", c.root.c_str(), strerror(e));
+            return job->fail(proto::err::unknown, "io");
+        }
+        uint64_t cluster = v.f_bsize ? (uint64_t)v.f_bsize : 1, free = (uint64_t)v.f_bavail * v.f_frsize;
+        uint64_t meta = ((uint64_t)q.files + q.dirs) * cluster;
+        uint64_t need = q.bytes > UINT64_MAX - meta ? UINT64_MAX : q.bytes + meta;
+        uint64_t keep = (uint64_t)proto::fileReserveBytes + q.booked;
+        uint64_t room = free > keep ? free - keep : 0;
+        uint64_t shortfall = need > room ? need - room : 0;
+        uint64_t data = data_short(c, q);
+        LinkWriter w;
+        w.flag(t::ok, !shortfall && !data).u64(t::free, room).u64(t::shortfall, shortfall).u64(t::dataShortfall, data);
+        job->finish(std::move(w));
+    });
+    return job;
+}
+
+std::shared_ptr<WebCardJob> WebCards::prep()
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c] {
+        WebCardOps& o = *st->ops;
+        int root = open_root(o, c, *job);
+        if (root < 0)
+            return;
+        o.close(root);
+        std::string why;
+        if (!st->open_fat(c, why)) {
+            fprintf(stderr, "funeos: web card prep: %s\n", why.c_str());
+            return job->fail(proto::err::unknown, why);
+        }
+        st->sums_for(c);
+        struct statvfs dv {};
+        if (!c.data.empty() && c.need && statvfs(c.data.c_str(), &dv) == 0)
+            job->data_low = (uint64_t)dv.f_bavail * dv.f_frsize < 2 * c.need();
+        job->finish();
     });
     return job;
 }

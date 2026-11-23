@@ -4349,6 +4349,12 @@ void SvcManager::io_loop()
                 return true;
         return false;
     };
+    auto publish = [&] {
+        uint64_t b = 0;
+        for (Sess& x : sess)
+            b += x.broker.booked();
+        booked_ = (uint32_t)std::min<uint64_t>((b + 0xffff) >> 16, UINT32_MAX);
+    };
     SvcTracks tracks;
     auto tsave = std::chrono::steady_clock::now();
     auto saved = std::chrono::steady_clock::time_point();
@@ -4405,6 +4411,7 @@ void SvcManager::io_loop()
                 }
                 deliver(std::move(s));
             }
+            publish();
             if (tick && tracks.dirty() && std::chrono::steady_clock::now() >= tsave) {
                 if (ours())
                     save_tracks();
@@ -4725,6 +4732,7 @@ void SvcManager::io_loop()
             break;
         }
         svc_wipe(j.body);
+        publish();
         deliver(std::move(d));
     }
     if (ours())
@@ -4733,6 +4741,7 @@ void SvcManager::io_loop()
         c.broker.end();
         c.store.end();
     }
+    booked_ = 0;
 }
 
 void SvcManager::deliver(Done&& d)

@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "../lib/hold.h"
+#include "../lib/m3u.h"
 #include "../link/frame.h"
 #include "../svc/builtin.h"
 
@@ -24,6 +26,9 @@ constexpr int kWebWalkDepth = 16;
 constexpr size_t kWebWalkDirs = 256;
 constexpr const char* kWebCardfwLock = "/tmp/funeos-cardfw.lock";
 constexpr const char* kWebDir = "web";
+constexpr const char* kWebFatSync = "fat.sync";
+constexpr uint64_t kWebDataMargin = 1 << 20;
+constexpr uint64_t kWebPathRecBytes = 100;
 
 enum class WebFs : uint8_t { Vfat, Exfat, Other };
 
@@ -64,6 +69,8 @@ public:
     const std::vector<WebEntry>* entries(int dir);
     const WebEntry* has(int dir, const std::string& name);
     bool taken(int dir, const std::string& name);
+    void added(int dir, const WebEntry& e);
+    void removed(int dir, const std::string& name);
     WebCardOps& ops() { return o_; }
     int root() const { return root_; }
     uint32_t lists() const { return lists_; }
@@ -97,9 +104,31 @@ std::shared_ptr<const WebPathMap> web_path_map(const Snapshot& s);
 uint32_t web_track(const WebPathMap* m, const Snapshot* s, const std::string& rel);
 
 struct WebCard {
-    std::string root, dir, id;
+    std::string root, dir, id, data;
     std::function<std::string()> cid;
+    std::function<uint64_t()> need;
     bool same() const { return !cid || cid() == id; }
+};
+
+using WebMove = M3uMove;
+
+struct WebOpReq {
+    uint8_t op = 0;
+    std::vector<std::string> paths;
+    std::string to;
+    bool has_rev = false;
+    uint32_t rev = 0, peer = 0, mtp = 0;
+    std::vector<std::string> busy, cached;
+    std::vector<uint32_t> queue;
+    std::shared_ptr<const Snapshot> snap;
+    bool album = false;
+};
+
+struct WebPlanReq {
+    std::string dir;
+    uint64_t bytes = 0, booked = 0;
+    uint32_t files = 0, dirs = 0;
+    std::shared_ptr<const Snapshot> snap;
 };
 
 struct WebCardJob {
@@ -108,6 +137,12 @@ struct WebCardJob {
     uint8_t code = 0;
     std::string text;
     LinkWriter body;
+    uint32_t count = 0, failed = 0, lists = 0;
+    std::vector<std::string> failed_paths, changed, drop_paths;
+    std::vector<WebMove> moved;
+    bool fold = false;
+    std::vector<uint32_t> drop_tracks;
+    bool data_low = false;
 
     bool ready()
     {
@@ -116,6 +151,7 @@ struct WebCardJob {
     }
     void fail(uint8_t c, const std::string& t);
     void finish(LinkWriter w);
+    void finish();
 };
 
 struct WebSums {
@@ -125,31 +161,53 @@ struct WebSums {
     bool walked = false;
 };
 
-class WebCards {
+class WebCards : public CardUser {
 public:
     WebCards(Persist* persist, WebCardOps* ops = nullptr);
-    ~WebCards();
+    ~WebCards() override;
     WebCards(const WebCards&) = delete;
     WebCards& operator=(const WebCards&) = delete;
 
     void set_card(std::function<WebCard()> f) { card_ = std::move(f); }
     void set_outer(std::function<uint32_t()> f);
+    bool cardfw_held() const;
+    bool held() const;
     void page_open();
     uint32_t rev(uint32_t peer) const;
     void forget(uint32_t peer);
     std::shared_ptr<WebCardJob> list(const std::string& dir, uint32_t offset, bool has_rev, uint32_t rev,
                                      uint32_t peer, std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<WebCardJob> storage(std::shared_ptr<const Snapshot> snap);
-    uint32_t jobs() const;
+    std::shared_ptr<WebCardJob> op(WebOpReq q);
+    std::shared_ptr<WebCardJob> plan(WebPlanReq q);
+    std::shared_ptr<WebCardJob> prep();
+    void page_close();
+    void mtp_start();
+    uint32_t mtp() const;
+    bool take_resumed() { return std::exchange(resumed_, false); }
+    bool writable() const { return writable_; }
+
+    void card_hold() override;
+    bool card_held() override;
+    pid_t card_holder() override;
+    void card_resume() override { resumed_ = true; }
+    void card_dir(const std::string& path) override { dir_ = path; }
+    void card_writable(bool on) override { writable_ = on; }
+    void card_masked(bool on) override { (void)on; }
+    void card_key(uint64_t key) override { (void)key; }
 
     struct State;
 
 private:
+    WebCard card() const;
     uint64_t queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn);
+    void close_fat();
 
     Persist* persist_;
     std::function<WebCard()> card_;
     std::shared_ptr<State> st_;
+    std::string dir_;
+    bool writable_ = true, resumed_ = false;
 };
 
 }

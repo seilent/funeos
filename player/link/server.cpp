@@ -628,6 +628,10 @@ void LinkServer::poll(int64_t now)
             if (phone_ && (*it)->port)
                 phone_->detach((*it)->port.get(), now);
             bool was = comp(**it);
+#if FD_NET
+            if ((*it)->web)
+                web_closed(**it);
+#endif
             it = peers_.erase(it);
             if (was && std::none_of(peers_.begin(), peers_.end(), [](const auto& o) { return comp(*o); })) {
                 app_.link_queue_served(0, 0);

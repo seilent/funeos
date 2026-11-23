@@ -12956,6 +12956,70 @@ void App::link_dev_name(const std::string& name, int64_t now)
     apply_prefs(p, now);
 }
 
+bool App::link_card_ro() const
+{
+    errno = 0;
+    int w = root_access_ ? root_access_(root_.c_str(), W_OK) : ::access(root_.c_str(), W_OK);
+    return w != 0 && errno == EROFS;
+}
+
+bool App::dap_audible() const
+{
+    return (player_ && player_->will_play()) || (phone_.active && phone_.playing()) || dac_held();
+}
+
+LinkResult App::web_card_work(bool run_open)
+{
+    if (!player_ || !player_->will_play())
+        return LinkResult();
+    if (run_open)
+        return LinkResult(proto::err::busy, "playing");
+    play_owed_ = 0;
+    player_->pause();
+    log_info("funeos: web card work paused the card player\n");
+    return LinkResult();
+}
+
+std::vector<std::string> App::web_busy() const
+{
+    std::vector<std::string> out;
+    std::string p = player_ ? player_->path() : std::string(), head = root_ + "/";
+    if (!root_.empty() && p.size() > head.size() && p.compare(0, head.size(), head) == 0)
+        out.push_back(p.substr(head.size()));
+    return out;
+}
+
+std::vector<uint32_t> App::web_queue() const
+{
+    std::vector<uint32_t> out;
+    for (uint32_t s = 0; player_ && s < player_->slots(); s++)
+        if (player_->track_at(s) != kNone)
+            out.push_back(player_->track_at(s));
+    return out;
+}
+
+uint32_t App::web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths)
+{
+    if (!player_)
+        return 0;
+    uint32_t n = 0;
+    for (uint32_t s = 0; s < player_->slots(); s++)
+        n += std::find(tracks.begin(), tracks.end(), player_->track_at(s)) != tracks.end();
+    player_->drop_tracks(tracks, paths);
+    return n;
+}
+
+std::string App::web_card_value() const
+{
+    const std::vector<WebChange>& c = web_m_.changes;
+    std::string v = c.empty()     ? (web_m_.data_low ? "" : "none")
+                    : c.size() == 1 ? (c[0].label.empty() ? c[0].ip : c[0].label)
+                                    : std::to_string(c.size()) + " browsers";
+    if (web_m_.data_low)
+        v += v.empty() ? "data low" : ", data low";
+    return v;
+}
+
 WebWant App::web_want() const
 {
     WebWant w;
@@ -13042,6 +13106,34 @@ void App::web_toast(int64_t now)
     toast_.show(now, "web ui", web_cut(web_address(), "", fits));
 }
 
+void App::web_changing(const std::string& label, const std::string& ip, int64_t now)
+{
+    if (off_)
+        return;
+    Scope scope(Fit::Page, "web changing");
+    TextStyle s = sz().toastTitle.style();
+    int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    auto fits = [&](const std::string& v) { return fonts_.width64(s, v.c_str()) <= room64; };
+    if (!label.empty()) {
+        toast_.show(now, "web ui", web_cut(label, " is changing files", fits));
+        return;
+    }
+    const std::string words = " is changing files";
+    std::string shown = ip;
+    for (size_t n = words.size(); n > 0 && shown == ip; n = words.rfind(' ', n - 1)) {
+        std::string t = n == words.size() ? words : words.substr(0, n) + "...";
+        if (fits(ip + t))
+            shown = ip + t;
+    }
+    toast_.show(now, "web ui", shown);
+}
+
+void App::web_data_low(int64_t now)
+{
+    if (!off_)
+        toast_.show(now, "web ui", "data low");
+}
+
 void App::web_rows()
 {
     using K = SettingsPage::Key;
@@ -13063,7 +13155,7 @@ void App::web_rows()
         user + suffix,
         !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
         c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none",
-        "none"};
+        web_card_value()};
     if (values == web_values_)
         return;
     web_values_ = values;
@@ -13076,7 +13168,7 @@ void App::web_rows()
     row(K::WebAccount, "account", user, account, suffix);
     row(K::WebBrowsers, "browsers", values[3], browsers);
     row(K::WebConnected, "connected", values[4], {});
-    row(K::WebChanges, "card changes", values[5], {});
+    row(K::WebChanges, "card changes", values[5], {"none", "4 browsers, data low"});
     web_page_.set_rows(r, now_);
 }
 
@@ -13110,6 +13202,10 @@ void App::web_act(LedPage::Act a, int64_t now)
     case K::WebBrowsers:
         if (web_m_.ready && !web_m_.browsers.empty())
             open_web_browsers(0, now);
+        return;
+    case K::WebChanges:
+        if (!web_m_.changes.empty() || web_m_.data_low)
+            open_web_changes(now);
         return;
     default:
         return;
@@ -13233,6 +13329,56 @@ void App::open_web_info(int64_t now)
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
     motion_begin(now);
+}
+
+void App::open_web_changes(int64_t now)
+{
+    bool shown = over_ == Over::Sheet;
+    if (!shown && (!page_settled() || over_ != Over::None))
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.info = sheet_.web = true;
+    sheet_.row_key = SettingsPage::Key::WebChanges;
+    sheet_.title = "card changes";
+    sheet_verbs_.clear();
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    auto fit = [&](const std::string& v) {
+        return web_cut(v, "", [&](const std::string& t) { return fonts_.width64(ms, t.c_str()) <= max64; });
+    };
+    auto count = [](uint32_t n, const char* one, const char* many, const char* what) {
+        return std::to_string(n) + " " + (n == 1 ? one : many) + what;
+    };
+    std::vector<bool> mixed;
+    for (const WebChange& c : web_m_.changes) {
+        sheet_verbs_.push_back(fit(c.label.empty() ? c.ip : c.ip + " " + c.label));
+        mixed.push_back(true);
+        std::string what;
+        if (c.moved)
+            what = count(c.moved, "file", "files", " moved or renamed");
+        if (c.made)
+            what += (what.empty() ? "" : ", ") + count(c.made, "folder", "folders", " made");
+        sheet_verbs_.push_back(fit(what.empty() ? std::string("no changes yet") : what));
+        mixed.push_back(false);
+    }
+    if (web_m_.data_low) {
+        sheet_verbs_.push_back("data low");
+        mixed.push_back(false);
+    }
+    sheet_path_row_ = -1;
+    int first = menu_.first();
+    ThumbFade fade = menu_.thumb_fade();
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, sheet_path_row_, false);
+    menu_.mixed_rows(std::move(mixed));
+    if (!shown) {
+        begin_overlay(Over::Sheet, now);
+        return;
+    }
+    menu_.free_at(first);
+    menu_.thumb_fade() = fade;
+    sheet_swapped(now);
+    over_dirty_ = true;
 }
 
 void App::open_web_pair(int64_t now)
@@ -16535,7 +16681,7 @@ void App::close_overlay(int64_t now)
     } else if (over_ == Over::Keyboard) {
         kb_from_ = over_moving_ ? kb_look(now - over_start_) : PanelLook{0, kOne};
     } else if (over_ == Over::Sheet) {
-        sheet_from_ = over_moving_ ? sheet_in(now - over_start_) : SheetLook{};
+        sheet_from_ = over_moving_ ? sheet_look(now - over_start_) : SheetLook{};
     }
     over_closing_ = true;
     over_moving_ = true;
@@ -18236,7 +18382,7 @@ void App::power_tick(int64_t now)
         settings_.set_info(settings_info(), now);
     }
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
-        (sys_ && sys_->formatting()) || card)
+        (link_ && link_->web_active()) || (sys_ && sys_->formatting()) || card)
         idle_from_ = now;
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)
@@ -19478,7 +19624,7 @@ bool App::back_target(fx x, fx y, int64_t now) const
     bool band = bar_over() && y >= NavBar::top();
     if (over_ == Over::Sheet && over_motion() && !over_closing_ && !band) {
         int h = menu_.panel_h();
-        fx p = sheet_in(now - over_start_).rise;
+        fx p = sheet_look(now - over_start_).rise;
         if (y < fx_div(fx_int(menu_.bottom_px() - h + fx_round(fx_mul(kOne - p, fx_int(h)))), ppu()))
             return true;
     }
@@ -35212,6 +35358,22 @@ int App::over_ms(Over k, bool closing) const
                                       std::max(ms(tok::motion_jumpRiseIn), ms(tok::motion_jumpIn)));
 }
 
+void App::sheet_swapped(int64_t now)
+{
+    if (!over_moving_ || now <= over_start_)
+        return;
+    swap_h_ = menu_.panel_h();
+    swap_at_ = over_start_;
+}
+
+SheetLook App::sheet_look(int64_t e) const
+{
+    SheetLook l = sheet_in(e);
+    if (over_risen_ == over_start_)
+        l.rise = kOne;
+    return l;
+}
+
 int App::overlay_dur() const
 {
     if (over_ == Over::Sheet && over_closing_)
@@ -35262,6 +35424,8 @@ void App::over_tail_ops(Frame& f, bool toast, int64_t now)
 void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
 {
     overlay_layer(now);
+    if (over_ == Over::Sheet && swap_at_ == over_start_ && menu_.panel_h() != swap_h_)
+        over_risen_ = over_start_;
     int dur = overlay_dur();
     done = e >= dur;
     bool rest = !over_closing_ && done;
@@ -35317,7 +35481,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     over_panel_ = {};
     over_need_ = 0;
     if (over_ == Over::Sheet) {
-        SheetLook l = over_closing_ ? sheet_out(e, sheet_from_) : sheet_in(e);
+        SheetLook l = over_closing_ ? sheet_out(e, sheet_from_) : sheet_look(e);
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         lifted();

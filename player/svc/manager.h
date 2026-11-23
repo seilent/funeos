@@ -382,6 +382,7 @@ public:
     uint32_t track_reads() const { return track_reads_.load(); }
     uint32_t track_asks() const { return track_asks_.load(); }
     size_t track_ram() const { return track_ram_.load(); }
+    uint64_t booked() const { return (uint64_t)booked_.load() << 16; }
     uint32_t track_unwritten() const { return track_unwritten_.load(); }
     uint32_t track_puts() const { return track_puts_.load(); }
     bool track_dirty() const { return track_dirty_.load(); }
@@ -878,6 +879,7 @@ private:
     std::atomic<uint32_t> track_reads_{0};
     std::atomic<uint32_t> track_asks_{0};
     std::atomic<size_t> track_ram_{0};
+    std::atomic<uint32_t> booked_{0};
     std::atomic<uint32_t> track_unwritten_{0};
     std::atomic<uint32_t> track_puts_{0};
     std::atomic<bool> track_dirty_{false};

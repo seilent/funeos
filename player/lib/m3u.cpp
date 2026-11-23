@@ -205,6 +205,34 @@ std::string m3u_relative(const std::string& rel, const std::string& dir)
     return lead(up + rel);
 }
 
+bool m3u_relink(M3u& m, const std::string& dir, const std::vector<M3uMove>& moved, bool fold)
+{
+    bool hit = false;
+    for (M3uItem& it : m.items) {
+        if (!it.entry)
+            continue;
+        std::string rel = fold ? m3u_fold(it.rel) : it.rel;
+        for (const M3uMove& mv : moved) {
+            std::string from = fold ? m3u_fold(mv.from) : mv.from;
+            if (rel != from && (rel.size() <= from.size() || rel.compare(0, from.size(), from) != 0 ||
+                                rel[from.size()] != '/'))
+                continue;
+            std::string next = mv.to + it.rel.substr(from.size());
+            std::string& t = it.text;
+            size_t end = t.size();
+            while (end && (t[end - 1] == '\n' || t[end - 1] == '\r'))
+                end--;
+            size_t start = end ? t.rfind('\n', end - 1) : std::string::npos;
+            start = start == std::string::npos ? 0 : start + 1;
+            t = t.substr(0, start) + m3u_relative(next, dir) + t.substr(end);
+            it.rel = next;
+            hit = true;
+            break;
+        }
+    }
+    return hit;
+}
+
 size_t m3u_unit(const M3u& m, size_t i)
 {
     size_t at = i;

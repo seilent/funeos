@@ -48,6 +48,7 @@ constexpr int64_t kPlEditWaitMs = 1000;
 constexpr size_t kLinkDevPeers = 4;
 constexpr size_t kWebPending = 2;
 constexpr size_t kWebOpensMax = 10;
+constexpr size_t kWebCardWaits = 4;
 constexpr uint32_t kLinkIndexSlice = 2048;
 constexpr int64_t kLinkIndexGapMs = 16;
 constexpr size_t kLinkNameBytes = 64;
@@ -67,6 +68,7 @@ struct BtEvent;
 struct PlayEntry;
 class WebCards;
 struct WebCardJob;
+struct WebChange;
 
 struct LinkTime {
     int64_t mono = 0, boot = 0;
@@ -221,7 +223,12 @@ public:
     void open_web(int fd, const std::string& ip, int64_t now);
     void set_web(WebAuth* w);
     void set_cards(WebCards* c);
-    void web_page();
+    void set_web_rescan(std::function<void(const std::vector<std::string>&, bool)> f) { web_rescan_ = std::move(f); }
+    void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
+    void web_page(bool open);
+    bool web_active() const { return run_.open; }
+    bool web_data_low() const { return data_low_; }
+    std::vector<WebChange> web_changes() const;
     void web_arm(int64_t now) { web_arm_ = now + proto::webArmMs; }
     bool web_armed(int64_t now) const { return web_arm_ > now; }
     const WebAsk* web_ask() const { return web_ask_.gen ? &web_ask_ : nullptr; }
@@ -388,7 +395,15 @@ private:
     void web_wake(int64_t now);
     bool card_command(Peer& p, LinkCommand& c, int64_t now);
     uint8_t card_gate(const char*& text) const;
+    size_t card_queued(uint32_t gen) const;
+    LinkResult card_write(Peer& p, int64_t now);
     void card_poll(int64_t now);
+    void card_done(uint32_t gen, uint8_t op, const LinkCommand& c, WebCardJob& job, int64_t now);
+    void card_prep(int64_t now);
+    void run_end();
+    void run_changed(const std::vector<std::string>& changed);
+    std::string web_label(const Peer& p) const;
+    void web_closed(const Peer& p);
     void phone_list(Peer& p, LinkCommand& c, int64_t now);
     void pull_poll(int64_t now);
     void pull_check(int64_t now);
@@ -771,12 +786,34 @@ private:
     std::deque<int64_t> web_all_;
     bool web_all_said_ = false;
     struct CardWait {
-        uint32_t gen = 0;
+        uint32_t gen = 0, run = 0, dropped = 0;
+        uint8_t op = 0;
         LinkCommand c;
         std::shared_ptr<WebCardJob> job;
+        std::string source;
+    };
+    void card_done(CardWait& w, int64_t now);
+    struct RunSess {
+        uint32_t gen = 0;
+        std::string label, ip;
+        uint32_t moved = 0, made = 0;
+    };
+    struct WebRun {
+        bool open = false, all = false;
+        int64_t last = -1;
+        uint32_t jobs = 0, id = 0;
+        std::vector<RunSess> sess;
+        std::vector<std::string> paths;
     };
     WebCards* cards_ = nullptr;
     std::vector<CardWait> card_waits_;
+    WebRun run_;
+    uint32_t run_seq_ = 0;
+    std::set<uint32_t> told_;
+    bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
+    std::shared_ptr<WebCardJob> prep_;
+    std::function<void(const std::vector<std::string>&, bool)> web_rescan_;
+    std::function<uint64_t()> booked_;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

@@ -10582,7 +10582,7 @@ int main(int argc, char** argv)
     std::unique_ptr<WebHost> web;
     if (net && kWebUi) {
         cards = std::make_unique<WebCards>(&persist);
-        cards->set_card([&sys, root = dirs.root] {
+        cards->set_card([&sys, &library, root = dirs.root] {
             WebCard c;
             if (sys && sys->sd_state() != SdState::Mounted)
                 return c;
@@ -10590,10 +10590,15 @@ int main(int argc, char** argv)
             c.dir = root + "/" + kCardDir;
             c.id = sys ? sys->card_id() : std::string();
             c.cid = sys ? sys->card_cid() : nullptr;
+            c.data = library.card_data_dir();
+            c.need = [&library, d = c.data] { return library.store().floor_for(d); };
             return c;
         });
         cards->set_outer([&persist, &rd] { return (uint32_t)persist.card_writes() + rd.mtp_events.load(); });
+        rd.web = cards.get();
         companion.set_cards(cards.get());
+        companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all) { rd.web_paths(paths, all); });
+        companion.set_booked([m = svc.get()] { return m ? m->booked() : 0; });
         WebHostOptions wo;
         wo.dir = dirs.data + "/web";
         wo.persist = &persist;

@@ -21,9 +21,9 @@ namespace fd {
 
 namespace {
 
-enum { kEngine, kPersist, kEq, kArt, kLibrary, kWifi, kSvc, kReaders };
+enum { kEngine, kPersist, kEq, kArt, kLibrary, kWifi, kSvc, kWeb, kReaders };
 
-const char* const kNames[kReaders] = {"engine", "persist", "eq", "art", "library", "wifi", "svc"};
+const char* const kNames[kReaders] = {"engine", "persist", "eq", "art", "library", "wifi", "svc", "web"};
 
 }
 
@@ -33,6 +33,8 @@ void Readers::hold(HoldKind k)
         return;
     if (svc)
         svc->card_hold();
+    if (web)
+        web->card_hold();
     if (wifi)
         wifi->card(false);
     if (player && !holding)
@@ -72,6 +74,8 @@ bool Readers::acked(int r) const
         return !wifi || wifi->card_idle();
     case kSvc:
         return !svc || svc->card_held();
+    case kWeb:
+        return !web || web->card_held();
     }
     return true;
 }
@@ -100,6 +104,7 @@ std::vector<SdTask> Readers::unheld()
                     : r == kLibrary ? library->tid()
                     : r == kWifi    ? wifi->tid()
                     : r == kSvc     ? svc->card_holder()
+                    : r == kWeb     ? web->card_holder()
                                     : 0;
         if constexpr (fd::board::kMem.prefetch > 0)
             if (r == kEngine && fa::prefetch::open_fds() > 0)
@@ -141,6 +146,10 @@ void Readers::release(int r)
     case kSvc:
         if (svc)
             svc->card_resume();
+        return;
+    case kWeb:
+        if (web)
+            web->card_resume();
         return;
     }
 }
@@ -192,6 +201,8 @@ void Readers::card_writable(bool on)
         art->set_writable(on);
     if (svc)
         svc->card_writable(on);
+    if (web)
+        web->card_writable(on);
 }
 
 void Readers::rescan()
@@ -208,6 +219,8 @@ void Readers::card_dir(const std::string& name)
     art->set_card_dir(prefix + name);
     if (svc)
         svc->card_dir(prefix + name);
+    if (web)
+        web->card_dir(prefix + name);
 }
 
 namespace {
@@ -237,6 +250,8 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
         card_ = key;
         if (svc)
             svc->card_key(hash64(key));
+        if (web)
+            web->card_key(hash64(key));
         art->set_card_id(key, library->store().find(r.id) + "/" + kArtSumFile);
     }
     library->card(r);
@@ -264,6 +279,16 @@ void Readers::card_error() { art->set_card_id(""); }
 void Readers::mtp_paths(const std::vector<std::string>& paths, bool all)
 {
     mtp_events++;
+    if (safe || stopped)
+        return;
+    if (all)
+        library->rescan();
+    else
+        library->rescan_paths(paths);
+}
+
+void Readers::web_paths(const std::vector<std::string>& paths, bool all)
+{
     if (safe || stopped)
         return;
     if (all)

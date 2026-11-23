@@ -551,6 +551,18 @@ public:
     }
     bool link_card_busy() const { return link_card_off() || (sys_ && sys_->card_run()); }
     bool link_card_none() const { return sys_ && sys_->card_out(); }
+    bool link_mtp() const { return sys_ && sys_->usb_mtp_busy(); }
+    bool link_card_ro() const;
+    bool dap_audible() const;
+    LinkResult web_card_work(bool run_open);
+    std::vector<std::string> web_busy() const;
+    std::vector<uint32_t> web_queue() const;
+    uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold) { return pled_.relink(moved, fold); }
+    std::vector<std::string> web_lists_held() const { return pled_.held(); }
+    uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
+    void web_changing(const std::string& label, const std::string& ip, int64_t now);
+    void web_data_low(int64_t now);
+    void web_lists_changed() { pled_.reread(); }
     std::string dev_name() const { return prefs().dev_name.empty() ? board::kDeviceName : prefs().dev_name; }
     void link_dev_name(const std::string& name, int64_t now);
     bool link_card_mounted() const { return !link_card_busy(); }
@@ -2209,7 +2221,9 @@ private:
     bool web_sheet_pick(int i, const std::string& verb, int64_t now);
     void web_verb(const std::string& verb, int64_t now);
     void open_web_info(int64_t now);
+    void open_web_changes(int64_t now);
     void open_web_pair(int64_t now);
+    std::string web_card_value() const;
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Search, Wifi, UsbDac, UsbAnswer
     };
@@ -2851,6 +2865,8 @@ private:
     void overlay_layer(int64_t now);
     Rect over_render(LayerBuf& b, int64_t now);
     int overlay_dur() const;
+    SheetLook sheet_look(int64_t e) const;
+    void sheet_swapped(int64_t now);
     struct JumpLook {
         fx page = kOne, alpha = kOne;
         int dy = 0;
@@ -3771,7 +3787,8 @@ private:
     Over over_drawn_ = Over::None;
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;
-    int64_t over_start_ = 0, rise_end_ = -1;
+    int64_t over_start_ = 0, rise_end_ = -1, over_risen_ = INT64_MIN, swap_at_ = INT64_MIN;
+    int swap_h_ = 0;
     bool rise_tag_ = false, own_open_ = false;
     int rise_seq_ = -1, back_ms_ = -1;
     fx back_from_ = 0, back_o_ = 0;

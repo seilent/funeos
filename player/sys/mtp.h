@@ -12,6 +12,9 @@
 
 namespace fd {
 
+constexpr int kBatchQuietMs = 2000;
+constexpr size_t kBatchMax = 4096;
+
 struct MtpPaths {
     std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount;
     static MtpPaths at(const std::string& root, const std::string& run_dir);

@@ -18,6 +18,10 @@ struct M3u {
     std::vector<M3uItem> items;
 };
 
+struct M3uMove {
+    std::string from, to;
+};
+
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";
 constexpr const char* kLegacyCueDirective = "#FLATDAP-CUE:";
 
@@ -35,5 +39,6 @@ void m3u_erase(M3u& m, size_t i);
 size_t m3u_remove(M3u& m, const std::string& rel);
 void m3u_swap(M3u& m, size_t a, size_t b);
 void m3u_split(M3u& m, size_t i, const std::vector<int>& cues);
+bool m3u_relink(M3u& m, const std::string& dir, const std::vector<M3uMove>& moved, bool fold);
 
 }

@@ -6,8 +6,10 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../ui/app.h"
+#include "../sys/mtp.h"
 #include "../ui/webmodel.h"
 #include "../web/cardfs.h"
+#include "webop.h"
 #include "server.h"
 
 namespace fd {
@@ -97,6 +99,8 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
         return true;
     case m::CARD_LIST:
     case m::STORAGE_GET:
+    case m::CARD_OP:
+    case m::CARD_PLAN:
     case m::DEV_NAME:
         return card_command(p, c, now);
     default:
@@ -104,10 +108,47 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     }
 }
 
-void LinkServer::web_page()
+void LinkServer::web_page(bool open)
+{
+    if (open == page_ && !open)
+        return;
+    page_ = open;
+    if (!cards_)
+        return;
+    if (open) {
+        cards_->page_open();
+        told_.clear();
+        prep_due_ = true;
+        data_low_ = false;
+        return;
+    }
+    run_end();
+    prep_due_ = false;
+    cards_->page_close();
+}
+
+std::string LinkServer::web_label(const Peer& p) const
+{
+    if (!p.web)
+        return std::string();
+    if (!p.web->label.empty())
+        return p.web->label;
+    WebToken* t = web_ && p.web->token ? web_->token(p.web->token) : nullptr;
+    return t ? t->label : std::string();
+}
+
+void LinkServer::web_closed(const Peer& p)
 {
     if (cards_)
-        cards_->page_open();
+        cards_->forget(p.gen);
+}
+
+std::vector<WebChange> LinkServer::web_changes() const
+{
+    std::vector<WebChange> out;
+    for (const RunSess& r : run_.sess)
+        out.push_back({r.label, r.ip, r.moved, r.made});
+    return out;
 }
 
 uint8_t LinkServer::card_gate(const char*& text) const
@@ -124,9 +165,46 @@ uint8_t LinkServer::card_gate(const char*& text) const
     return 0;
 }
 
+size_t LinkServer::card_queued(uint32_t gen) const
+{
+    size_t n = 0;
+    for (const CardWait& w : card_waits_)
+        n += w.gen == gen;
+    return n;
+}
+
+LinkResult LinkServer::card_write(Peer& p, int64_t now)
+{
+    const char* text = nullptr;
+    if (uint8_t e = card_gate(text))
+        return LinkResult(e, text);
+    if (app_.link_mtp())
+        return LinkResult(proto::err::busy, "mtp");
+    if (cards_->cardfw_held())
+        return LinkResult(proto::err::busy, "cardfw");
+    if (app_.link_card_ro())
+        return LinkResult(proto::err::readOnly, "card is read only");
+    LinkResult r = app_.web_card_work(run_.open);
+    if (r.code)
+        return r;
+    if (!run_.open) {
+        log_info("funeos: web write run from session %u\n", p.gen);
+        run_.id = ++run_seq_;
+    }
+    run_.open = true;
+    run_.last = now;
+    std::string label = web_label(p);
+    if (told_.insert(p.gen).second)
+        app_.web_changing(label, p.web->ip, now);
+    if (std::none_of(run_.sess.begin(), run_.sess.end(), [&](const RunSess& x) { return x.gen == p.gen; }))
+        run_.sess.push_back({p.gen, label, p.web->ip, 0, 0});
+    return LinkResult();
+}
+
 bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
 {
     namespace m = proto::msg;
+    namespace k = proto::val::CARD_OP_KIND;
     if (c.type == m::DEV_NAME) {
         if (c.body.has("name")) {
             std::string name = web_clean(c.body.str("name"));
@@ -143,43 +221,198 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
     }
     if (!cards_)
         return false;
-    const char* text = nullptr;
-    if (uint8_t e = card_gate(text)) {
-        p.s->fail(c, e, text, now);
+    if (card_queued(p.gen) >= kWebCardWaits) {
+        p.s->fail(c, proto::err::busy, "busy", now);
         return true;
     }
-    std::shared_ptr<WebCardJob> job;
-    if (c.type == m::CARD_LIST)
-        job = cards_->list(c.body.str("dir"), (uint32_t)c.body.u("offset"), c.body.has("rev"),
-                           (uint32_t)c.body.u("rev"), p.gen, app_.link_library());
-    else
-        job = cards_->storage(app_.link_library());
     CardWait w;
     w.gen = p.gen;
     w.c = c;
     w.c.body = LinkBody();
-    w.job = std::move(job);
+    const char* text = nullptr;
+    if (c.type == m::CARD_OP) {
+        uint64_t op = c.body.u("op", 255);
+        std::vector<const LinkField*> paths = c.body.all("path");
+        bool to = c.body.has("to");
+        bool shape = (op == k::mkdir && paths.size() == 1 && !to) || (op == k::rename && paths.size() == 1 && to) ||
+                     (op == k::move && !paths.empty() && to) || op == k::trash || op == k::restore ||
+                     op == k::cancel || op == k::close;
+        if (!shape || paths.size() > (size_t)proto::fileOpMax) {
+            p.s->fail(c, proto::err::badValue, "bad value", now);
+            return true;
+        }
+        if (op == k::cancel || op == k::close) {
+            p.s->fail(c, proto::err::refused, "not your upload", now);
+            return true;
+        }
+        if (op == k::trash || op == k::restore) {
+            p.s->fail(c, proto::err::refused, kLinkNoTrash, now);
+            return true;
+        }
+        LinkResult g = card_write(p, now);
+        if (g.code) {
+            p.s->fail(c, g.code, g.text ? g.text : link_err_text(g.code), now);
+            return true;
+        }
+        WebOpReq q;
+        q.op = (uint8_t)op;
+        for (const LinkField* f : paths)
+            q.paths.push_back(f->s);
+        q.to = c.body.str("to");
+        q.has_rev = c.body.has("rev");
+        q.rev = (uint32_t)c.body.u("rev");
+        q.peer = p.gen;
+        q.mtp = cards_->mtp();
+        q.busy = app_.web_busy();
+        q.queue = app_.web_queue();
+        q.cached = app_.web_lists_held();
+        q.snap = app_.link_library();
+        w.op = q.op;
+        w.run = run_.id;
+        w.job = cards_->op(std::move(q));
+        run_.jobs++;
+    } else if (uint8_t e = card_gate(text)) {
+        p.s->fail(c, e, text, now);
+        return true;
+    } else if (c.type == m::CARD_PLAN) {
+        if (app_.link_card_ro()) {
+            p.s->fail(c, proto::err::readOnly, "card is read only", now);
+            return true;
+        }
+        WebPlanReq q;
+        q.dir = c.body.str("dir");
+        q.bytes = c.body.u("bytes");
+        q.files = (uint32_t)c.body.u("files");
+        q.dirs = (uint32_t)c.body.u("dirs");
+        q.booked = booked_ ? booked_() : 0;
+        q.snap = app_.link_library();
+        w.job = cards_->plan(std::move(q));
+    } else if (c.type == m::CARD_LIST) {
+        w.job = cards_->list(c.body.str("dir"), (uint32_t)c.body.u("offset"), c.body.has("rev"),
+                             (uint32_t)c.body.u("rev"), p.gen, app_.link_library());
+    } else {
+        w.job = cards_->storage(app_.link_library());
+    }
     card_waits_.push_back(std::move(w));
     c.deferred = true;
     return true;
 }
 
+void LinkServer::card_done(CardWait& cw, int64_t now)
+{
+    namespace t = proto::tag::CARD_OP_reply;
+    namespace k = proto::val::CARD_OP_KIND;
+    uint32_t gen = cw.gen;
+    uint8_t op = cw.op;
+    const LinkCommand& c = cw.c;
+    const WebCardJob& job = *cw.job;
+    Peer* p = peer(gen);
+    bool live = p && p->s->open();
+    if (c.type != proto::msg::CARD_OP) {
+        if (live && job.code)
+            p->s->fail(c, job.code, job.text, now);
+        else if (live)
+            p->s->reply(c, job.body, now);
+        return;
+    }
+    bool cur = run_.open && cw.run == run_.id;
+    if (cur && run_.jobs)
+        run_.jobs--;
+    if (cur)
+        run_.last = now;
+    uint32_t lists = job.lists + (job.moved.empty() ? 0 : app_.web_relink(job.moved, job.fold));
+    uint32_t dropped = job.drop_tracks.empty() ? 0 : app_.web_drop(job.drop_tracks, job.drop_paths);
+    if (job.lists)
+        app_.web_lists_changed();
+    run_changed(job.changed);
+    for (RunSess& r : run_.sess) {
+        if (!cur || r.gen != gen)
+            continue;
+        if (op == k::mkdir && !job.code)
+            r.made += job.count;
+        else if (op == k::rename || op == k::move)
+            r.moved += (uint32_t)job.moved.size();
+    }
+    if (!live)
+        return;
+    if (job.code) {
+        p->s->fail(c, job.code, job.text, now);
+        return;
+    }
+    LinkWriter w;
+    w.u32(t::done, job.count).u32(t::failed, job.failed);
+    size_t used = w.size();
+    for (const std::string& f : job.failed_paths) {
+        if (used + f.size() + 2 * proto::tlvHeaderBytes + 16 > (size_t)proto::maxPayload)
+            break;
+        w.str(t::failedPath, f);
+        used = w.size();
+    }
+    w.u32(t::dropped, cw.dropped + dropped).u32(t::lists, lists);
+    p->s->reply(c, w, now);
+}
+
 void LinkServer::card_poll(int64_t now)
 {
-    for (auto it = card_waits_.begin(); it != card_waits_.end();) {
-        if (!it->job->ready()) {
-            ++it;
+    for (size_t i = 0; i < card_waits_.size();) {
+        CardWait& w = card_waits_[i];
+        if (!w.job->ready()) {
+            i++;
             continue;
         }
-        Peer* p = peer(it->gen);
-        if (p && p->s->open()) {
-            std::lock_guard<std::mutex> l(it->job->mu);
-            if (it->job->code)
-                p->s->fail(it->c, it->job->code, it->job->text.c_str(), now);
-            else
-                p->s->reply(it->c, it->job->body, now);
-        }
-        it = card_waits_.erase(it);
+        card_done(w, now);
+        card_waits_.erase(card_waits_.begin() + (long)i);
+    }
+}
+
+void LinkServer::card_prep(int64_t now)
+{
+    bool mtp = app_.link_mtp();
+    if (mtp && !mtp_was_)
+        cards_->mtp_start();
+    mtp_was_ = mtp;
+    if (!page_)
+        return;
+    if (cards_->take_resumed())
+        prep_due_ = true;
+    if (prep_ && prep_->ready()) {
+        if (page_ && !prep_->code && prep_->data_low && !data_low_)
+            app_.web_data_low(now);
+        prep_due_ = prep_due_ || (page_ && prep_->code == proto::err::busy);
+        if (!prep_->code)
+            data_low_ = prep_->data_low;
+    }
+    if (prep_ && prep_->ready())
+        prep_.reset();
+    if (prep_due_ && !prep_ && cards_->writable() && !app_.link_card_none() && !app_.link_card_busy() &&
+        !app_.link_card_ro()) {
+        prep_due_ = false;
+        prep_ = cards_->prep();
+    }
+    if (run_.open && !run_.jobs && now - run_.last >= kBatchQuietMs)
+        run_end();
+}
+
+void LinkServer::run_end()
+{
+    if (!run_.open)
+        return;
+    log_info("funeos: web write run ended, %zu paths%s\n", run_.paths.size(), run_.all ? ", full rescan" : "");
+    if (web_rescan_ && (run_.all || !run_.paths.empty()))
+        web_rescan_(run_.paths, run_.all);
+    run_ = WebRun();
+}
+
+void LinkServer::run_changed(const std::vector<std::string>& changed)
+{
+    if (!run_.open) {
+        if (web_rescan_ && !changed.empty())
+            web_rescan_(changed, changed.size() > kBatchMax);
+    } else if (run_.paths.size() + changed.size() > kBatchMax) {
+        run_.all = true;
+        std::vector<std::string>().swap(run_.paths);
+    } else if (!run_.all) {
+        run_.paths.insert(run_.paths.end(), changed.begin(), changed.end());
     }
 }
 
@@ -882,6 +1115,8 @@ void LinkServer::web_poll(int64_t now)
     if (!web_)
         return;
     card_poll(now);
+    if (cards_)
+        card_prep(now);
     web_->poll();
     if (web_login_ && web_login_->ready())
         web_login_.reset();
@@ -924,8 +1159,10 @@ void LinkServer::web_wake(int64_t now)
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
-    if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty())
+    if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || prep_)
         t = t < 0 ? now + 50 : std::min(t, now + 50);
+    if (run_.open && !run_.jobs)
+        t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);
     for (const auto& p : peers_) {
         if (!p->web || p->s->closed())
             continue;

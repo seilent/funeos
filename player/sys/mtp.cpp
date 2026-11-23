@@ -28,12 +28,10 @@ constexpr int kReadyMs = 3000;
 constexpr int kHoldCloseMs = 5000;
 constexpr int kHoldKillMs = 7000;
 constexpr int kGoneKillMs = 2000;
-constexpr int kBatchQuietMs = 2000;
 constexpr int kBatchCapMs = 30000;
 constexpr long kFloorKb = 8192;
 constexpr size_t kReadBytes = 65536;
 constexpr int kReadLines = 512;
-constexpr size_t kBatchMax = 4096;
 
 bool private_dir(const std::string& dir)
 {

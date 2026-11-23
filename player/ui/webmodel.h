@@ -37,6 +37,15 @@ struct WebPairAsk {
     }
 };
 
+struct WebChange {
+    std::string label, ip;
+    uint32_t moved = 0, made = 0;
+    bool operator==(const WebChange& o) const
+    {
+        return label == o.label && ip == o.ip && moved == o.moved && made == o.made;
+    }
+};
+
 struct WebModel {
     std::string address, user;
     bool ready = false, running = false, armed = false, slowed = false, unsaved = false;
@@ -46,12 +55,14 @@ struct WebModel {
     std::vector<WebBrowser> browsers;
     WebPairAsk ask;
     int64_t used = -1;
+    std::vector<WebChange> changes;
+    bool data_low = false;
     bool operator==(const WebModel& o) const
     {
         return address == o.address && user == o.user && ready == o.ready && running == o.running &&
                armed == o.armed && slowed == o.slowed && unsaved == o.unsaved && sessions == o.sessions &&
                tries == o.tries && wait == o.wait && ips == o.ips && browsers == o.browsers && ask == o.ask &&
-               used == o.used;
+               used == o.used && changes == o.changes && data_low == o.data_low;
     }
     bool operator!=(const WebModel& o) const { return !(*this == o); }
 };

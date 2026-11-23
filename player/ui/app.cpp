@@ -39307,7 +39307,7 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         }
     }
     uint32_t left = sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0;
-    if (s.sleep_end && player_) {
+    if (s.sleep_end && player_ && player_->end_key()) {
         int64_t ms = std::max<int64_t>(0, player_->duration_ms() - player_->position_ms());
         left = (uint32_t)((ms * 100 / std::max<uint32_t>(s.speed, 1) + 999) / 1000);
     }

@@ -150,7 +150,7 @@ void show_sector(const uint8_t* s)
     fd::UpdRecord r;
     fd::RecRead rd = fd::rec_decode(s, r);
     if (rd == fd::RecRead::None) {
-        printf("record none\n");
+        printf(fd::rec_magic(s) ? "record bad crc\n" : "record none\n");
         return;
     }
     if (rd == fd::RecRead::Unknown) {

@@ -50,7 +50,7 @@ UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size,
                  UptSig& out);
 int upt_pick(const UptHead& h, const std::function<bool(uint64_t n, uint8_t* sha)>& table, const std::string& model);
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
-                        uint32_t floor);
+                        uint32_t floor, const UpdEnv* env = nullptr);
 
 int dir_space(const std::string& dir, uint64_t& avail, uint64_t& total);
 
@@ -67,6 +67,8 @@ std::string upt_result_title(const std::string& word);
 std::string upt_arm_text(const std::string& why);
 std::string upt_keep_text(const std::string& why);
 std::string upt_confirm_text(const UptInfo& info);
+std::string upt_same_title(const UptInfo& info);
+std::string upt_same_text(const UptInfo& info);
 void upt_drop_on_ok(const std::string& word, const std::string& dir);
 
 }

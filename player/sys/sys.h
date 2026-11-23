@@ -186,6 +186,7 @@ public:
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
 #ifdef FD_BOARD_A105
     void set_keep_io(const UptKeepIo& io) { keep_io_ = io; }
+    void set_upd_env(const UpdEnv* env) { upd_env_ = env; }
 #endif
     bool update_run();
     bool recovery_wanted() const { return recovery_; }
@@ -243,6 +244,7 @@ private:
     void collect();
     void poll_update();
     void update_note(UpdateNote n, const char* why, const UptInfo& info = UptInfo());
+    void update_note(UpdateNote n, const UptInfo& info);
     void died(const std::string& then);
     void mtp_card();
     void mtp_events(int64_t now);
@@ -275,6 +277,7 @@ private:
     UptInfo upt_info_;
     uint32_t upt_floor_ = sig::running_seq();
     bool upt_ok_ = false;
+    const UpdEnv* upd_env_ = nullptr;
 #ifdef FD_BOARD_A105
     UptKeepIo keep_io_;
 #endif

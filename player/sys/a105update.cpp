@@ -33,7 +33,7 @@ bool size_of(const std::string& path, uint64_t& out)
 }
 
 bool range_sha(const std::string& dev, uint64_t from, uint64_t n, uint8_t* sha, const std::function<void()>& tick,
-               const MiscIo& io)
+               const MiscIo& io, const std::atomic<bool>* cancel = nullptr)
 {
     int fd = io.open(dev.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
     if (fd < 0)
@@ -42,6 +42,10 @@ bool range_sha(const std::string& dev, uint64_t from, uint64_t n, uint8_t* sha, 
     sig::Sha256 h;
     bool ok = buf != nullptr;
     for (uint64_t at = 0; ok && at < n;) {
+        if (cancel && cancel->load()) {
+            ok = false;
+            break;
+        }
         if (tick)
             tick();
         size_t left = (size_t)std::min<uint64_t>(kChunk, n - at), want = (left + 511) / 512 * 512;
@@ -109,9 +113,10 @@ uint64_t part_bytes(const UpdEnv& env, const std::string& dev)
     return end && end != t.c_str() && (*end == '\n' || *end == 0) ? (uint64_t)n * 512 : 0;
 }
 
-bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::function<void()>& tick, const MiscIo& io)
+bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::function<void()>& tick, const MiscIo& io,
+              const std::atomic<bool>* cancel)
 {
-    return range_sha(dev, 0, n, sha, tick, io);
+    return range_sha(dev, 0, n, sha, tick, io, cancel);
 }
 
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha)
@@ -580,19 +585,21 @@ bool Engine::battery(UpdEnd& end)
     }
 }
 
-bool copy_file(const std::string& from, const std::string& to, sig::Sha256* h, uint64_t& total,
+enum class Copy { Ok, Unread, Unwritten };
+
+Copy copy_file(const std::string& from, const std::string& to, sig::Sha256* h, uint64_t& total,
                const std::function<void()>& feed)
 {
     int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
     if (in < 0)
-        return false;
+        return Copy::Unread;
     int out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (out < 0) {
         close(in);
-        return false;
+        return Copy::Unwritten;
     }
     std::vector<uint8_t> buf(kChunk);
-    bool ok = true;
+    Copy c = Copy::Ok;
     for (;;) {
         if (feed)
             feed();
@@ -600,11 +607,12 @@ bool copy_file(const std::string& from, const std::string& to, sig::Sha256* h, u
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0) {
-            ok = n == 0;
+            if (n < 0)
+                c = Copy::Unread;
             break;
         }
         if (write(out, buf.data(), (size_t)n) != n) {
-            ok = false;
+            c = Copy::Unwritten;
             break;
         }
         if (h)
@@ -613,7 +621,7 @@ bool copy_file(const std::string& from, const std::string& to, sig::Sha256* h, u
     }
     close(in);
     close(out);
-    return ok;
+    return c;
 }
 
 bool Engine::fetch(uint8_t src)
@@ -629,15 +637,18 @@ bool Engine::fetch(uint8_t src)
     copy_ = env_.tmp_dir + "/" + r_.file;
     sig::Sha256 h;
     uint64_t total = 0, sig_bytes = 0;
-    bool ok = copy_file(from, copy_, &h, total, h_.feed);
-    if (!copy_file(from + ".sig", copy_ + ".sig", nullptr, sig_bytes, h_.feed))
+    Copy c = copy_file(from, copy_, &h, total, h_.feed);
+    bool gone = c == Copy::Unread && !exists(from);
+    if (copy_file(from + ".sig", copy_ + ".sig", nullptr, sig_bytes, h_.feed) != Copy::Ok)
         unlink((copy_ + ".sig").c_str());
     if (h_.umount)
         h_.umount(src);
     uint8_t sha[32];
     h.end(sha);
-    if (!ok)
-        log(std::string(name) + " copy not read");
+    if (c == Copy::Unwritten)
+        log(copy_ + " not written");
+    else if (c == Copy::Unread)
+        log(std::string(name) + (gone ? " copy missing, " : " copy not read, ") + from);
     else if (total != r_.file_size || memcmp(sha, r_.file_sha, 32) != 0)
         log(std::string(name) + " copy differs from the record");
     else

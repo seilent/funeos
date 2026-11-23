@@ -11,6 +11,8 @@
 
 namespace fd {
 
+struct UpdEnv;
+
 enum class UptSign { Unsigned, Signed, TestSigned, Older };
 
 struct UptStamp {
@@ -22,6 +24,7 @@ struct UptStamp {
 struct UptInfo {
     UptSign sign = UptSign::Unsigned;
     std::string name, version, other, why, title;
+    bool running = false;
 };
 
 inline int update_battery_min() { return tok::update_batteryMin >> 16; }
@@ -30,7 +33,7 @@ bool upt_stamp(const std::string& path, UptStamp& out);
 std::vector<std::string> recovery_pick(const std::string& card_root);
 const char* upt_sign_name(UptSign s);
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel = nullptr, UptStamp* stamp = nullptr,
-                   UptInfo* info = nullptr, uint32_t floor = 0);
+                   UptInfo* info = nullptr, uint32_t floor = 0, const UpdEnv* env = nullptr);
 
 UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std::atomic<bool>* cancel = nullptr);
 FwList fw_list(const std::string& card, const char* board, uint32_t floor, const std::string& running, FwClock now,
@@ -61,7 +64,7 @@ private:
 class UptChecker {
 public:
     ~UptChecker();
-    bool start(const std::string& card_root, uint32_t floor);
+    bool start(const std::string& card_root, uint32_t floor, const UpdEnv* env = nullptr);
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }

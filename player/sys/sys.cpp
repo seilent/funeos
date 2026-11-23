@@ -277,6 +277,11 @@ bool Sys::battery_ok() const
 void Sys::update_note(UpdateNote n, const char* why, const UptInfo& info)
 {
     fprintf(stderr, "funeos: update %s\n", why);
+    update_note(n, info);
+}
+
+void Sys::update_note(UpdateNote n, const UptInfo& info)
+{
     SysEvent e{SysEvent::UpdateFailed};
     e.update = n;
     e.upt = info;
@@ -347,9 +352,26 @@ void Sys::poll_update()
         return;
     }
     if (r != UptCheck::Ok) {
+        if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+            if (r == UptCheck::Bad && !info.why.empty()) {
+                info.title = std::string(board::kUpdateFile) + " did not check";
+                info.other = info.why;
+                update_note(UpdateNote::Result, ("bad file, " + info.why).c_str(), info);
+                return;
+            }
+        }
         bool gone = r == UptCheck::Missing;
         update_note(gone ? UpdateNote::Missing : UpdateNote::Bad, gone ? "no file" : "bad file");
         return;
+    }
+    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        if (info.running) {
+            info.title = upt_same_title(info);
+            info.other = upt_same_text(info);
+            log_info("funeos: update same as the running firmware, %s\n", upt_sign_name(info.sign));
+            update_note(UpdateNote::Result, info);
+            return;
+        }
     }
     if (!battery_ok()) {
         update_note(UpdateNote::Battery, "battery low");
@@ -378,7 +400,7 @@ bool Sys::update_check()
     upt_ok_ = false;
     if (card_changing() || card_run())
         return false;
-    return upt_.start(upt_root_, upt_floor_);
+    return upt_.start(upt_root_, upt_floor_, upd_env_);
 }
 
 bool Sys::update_run()

@@ -108,6 +108,7 @@ BcbCrash bcb_crash(const uint8_t* sector);
 const char* bcb_crash_word(BcbCrash c);
 void rec_encode(const UpdRecord& r, uint8_t* sector);
 RecRead rec_decode(const uint8_t* sector, UpdRecord& out);
+bool rec_magic(const uint8_t* sector);
 int funeos_slot(const AbConfig& cfg);
 bool stock_bootable(const uint8_t* raw, int slot);
 std::string read_text(const std::string& path);

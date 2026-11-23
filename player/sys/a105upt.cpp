@@ -12,6 +12,7 @@
 #include "../board/board.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
+#include "a105update.h"
 
 namespace fd {
 
@@ -204,8 +205,51 @@ int upt_pick(const UptHead& h, const std::function<bool(uint64_t n, uint8_t* sha
     return -1;
 }
 
+namespace {
+
+enum class SlotMatch { Same, Other, Failed, Cancelled };
+
+SlotMatch slot_same(const UptHead& h, const UpdEnv& env, const std::atomic<bool>* cancel, std::string& why)
+{
+    if (slot_of(env.cmdline) < 0) {
+        why = "slot suffix not read";
+        return SlotMatch::Failed;
+    }
+    AbConfig cfg;
+    int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
+    if (fs < 0) {
+        why = "ab.conf not read";
+        return SlotMatch::Failed;
+    }
+    if (fs != cfg.own)
+        return SlotMatch::Other;
+    for (size_t i : {kRecEntries - 1, (size_t)1, (size_t)2, (size_t)0}) {
+        std::string dev = slot_part(env, kRecNames[i], fs);
+        uint64_t room = dev.empty() ? 0 : part_bytes(env, dev);
+        bool hit = false, read = room > 0;
+        for (size_t c = upt_entry(i, kUptDtbo); read && !hit && c <= upt_entry(i, kUptDtbo004); c++) {
+            uint8_t sha[32];
+            if (h.e[c].size > room)
+                continue;
+            read = part_sha(dev, h.e[c].size, sha, {}, env.io, cancel);
+            hit = read && memcmp(sha, h.e[c].sha, sizeof(sha)) == 0;
+        }
+        if (cancel && cancel->load())
+            return SlotMatch::Cancelled;
+        if (!read) {
+            why = std::string(kRecNames[i]) + slot_suffix(fs) + " not read";
+            return SlotMatch::Failed;
+        }
+        if (!hit)
+            return SlotMatch::Other;
+    }
+    return SlotMatch::Same;
+}
+
+}
+
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
-                        uint32_t floor)
+                        uint32_t floor, const UpdEnv* env)
 {
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -227,11 +271,21 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         return UptCheck::Ok;
     info->version.clear();
     UptSig s;
-    if (upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s) != UptError::Ok)
+    UptError e = upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s);
+    std::string why;
+    SlotMatch m = slot_same(head, env ? *env : upd_env(), cancel, why);
+    if (m == SlotMatch::Cancelled)
+        return UptCheck::Cancelled;
+    if (m == SlotMatch::Failed) {
+        info->why = why;
+        return UptCheck::Bad;
+    }
+    info->running = m == SlotMatch::Same;
+    if (e != UptError::Ok && !info->running)
         return UptCheck::Bad;
     info->sign = s.sign;
     info->version = s.version;
-    info->why = s.why;
+    info->why = e == UptError::Ok ? s.why : upt_error_name(e);
     return UptCheck::Ok;
 }
 
@@ -327,7 +381,19 @@ std::string upt_confirm_text(const UptInfo& info)
         return upt_result_text("seq");
     if (info.why == "statement key")
         return std::string(board::kUpdateFile) + " has an unknown key";
+    if (info.why == upt_error_name(UptError::Seq))
+        return std::string(board::kUpdateFile) + " does not check";
     return upt_result_text("badsig");
+}
+
+std::string upt_same_title(const UptInfo& info)
+{
+    return upt_confirm(info).empty() ? "no update" : "same as the running firmware";
+}
+
+std::string upt_same_text(const UptInfo& info)
+{
+    return upt_confirm(info).empty() ? "same as the running firmware" : upt_confirm_text(info);
 }
 
 void upt_drop_on_ok(const std::string& word, const std::string& dir)

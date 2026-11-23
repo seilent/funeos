@@ -192,10 +192,10 @@ bool upt_stamp(const std::string& path, UptStamp& out)
 }
 
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
-                   uint32_t floor)
+                   uint32_t floor, const UpdEnv* env)
 {
     if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab)
-        return a105_check_upt(path, cancel, stamp, info, floor);
+        return a105_check_upt(path, cancel, stamp, info, floor, env);
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return UptCheck::Missing;
@@ -340,7 +340,7 @@ void UptChecker::stop()
         th_.join();
 }
 
-bool UptChecker::start(const std::string& card_root, uint32_t floor)
+bool UptChecker::start(const std::string& card_root, uint32_t floor, const UpdEnv* env)
 {
     if (th_.joinable() && !done_.load())
         return false;
@@ -348,7 +348,7 @@ bool UptChecker::start(const std::string& card_root, uint32_t floor)
         th_.join();
     done_ = false;
     cancel_ = false;
-    th_ = std::thread([this, card_root, floor] {
+    th_ = std::thread([this, card_root, floor, env] {
         lower_priority(10, true);
         stamp_ = UptStamp{};
         info_ = UptInfo{};
@@ -361,7 +361,7 @@ bool UptChecker::start(const std::string& card_root, uint32_t floor)
             result_ = UptCheck::Other;
         } else {
             info_.name = names[0];
-            result_ = check_upt(card_root + "/" + names[0], &cancel_, &stamp_, &info_, floor);
+            result_ = check_upt(card_root + "/" + names[0], &cancel_, &stamp_, &info_, floor, env);
         }
         done_ = true;
     });

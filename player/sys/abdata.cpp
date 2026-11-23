@@ -532,11 +532,17 @@ void rec_encode(const UpdRecord& r, uint8_t* sector)
     put32(p + 444, crc32(p, 444));
 }
 
+bool rec_magic(const uint8_t* sector)
+{
+    const uint8_t* p = sector + kRecordAt;
+    return memcmp(p, kRecMagic, sizeof(kRecMagic)) == 0 && p[8] != 0;
+}
+
 RecRead rec_decode(const uint8_t* sector, UpdRecord& out)
 {
     out = UpdRecord{};
     const uint8_t* p = sector + kRecordAt;
-    if (memcmp(p, kRecMagic, sizeof(kRecMagic)) != 0 || p[8] == 0)
+    if (!rec_magic(sector))
         return RecRead::None;
     out.version = p[8];
     if (p[8] != kRecVersion)

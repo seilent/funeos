@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -87,7 +88,7 @@ UpdEnv upd_env();
 std::string slot_part(const UpdEnv& env, const char* name, int slot);
 uint64_t part_bytes(const UpdEnv& env, const std::string& dev);
 bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::function<void()>& tick = {},
-              const MiscIo& io = {});
+              const MiscIo& io = {}, const std::atomic<bool>* cancel = nullptr);
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 bool charger_boot(const std::string& cmdline);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file);

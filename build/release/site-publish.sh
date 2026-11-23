@@ -34,13 +34,7 @@ if [[ -n ${FUNEOS_SITE_TEST:-} ]]; then
 else
     conf=$HOME/.config/funeos/site.conf sitetxt=$here/site.txt review=$HOME/review/funeos/release keys=$HOME/keystores
 fi
-served=$t/var/www/funeos-dl
-sstage=$t/var/www/funeos-dl-stage
-kept=$t/srv/build/out/funeos/release
-work=$t/srv/build/work/funeos/sitepub
-bdir=$t/srv/funeos-release-backup
-lhost='keys-backup'
-ldir=$t/srv/keys-backup/ledger
+served= sstage= kept= work= bdir= lhost= ldir=
 mutable=(pub/published pub/promoted pub/release-notes.md rec/placed rec/notes.log)
 sitelogin= backlogin= genrepo= gencommit= gitco= run= tmpk=
 listed=() keyids=()
@@ -115,29 +109,56 @@ onbackup() { ssh -o BatchMode=yes "$backlogin" "bash -s" < "$run/$1.sh" 8>&-; }
 tosite() { rsync -a --chmod=D755,F644 "$@" 8>&-; }
 
 conf_read() {
-    local k a b x
-    [[ -f $conf ]] || die "no $conf (site, backup, gen and git lines)"
+    local k a b x v
+    local -A seen=()
+    [[ -f $conf ]] || die "no $conf (site, backup, gen, git, served, stage, kept, work, backupdir and ledger lines)"
     [[ $(stat -c %a "$conf") == 600 ]] || die "$conf is not mode 600"
-    while read -r k a b x; do
+    while read -r k a b x || [[ -n $k ]]; do
         [[ -z $x ]] || die "$conf: the $k line has more fields"
+        if [[ -n $k ]]; then
+            [[ -z ${seen[$k]:-} ]] || die "$conf: two $k lines"
+            seen[$k]=1
+        fi
         case $k in
             site | backup)
                 [[ -z $b && $a =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]] || die "$conf: $k $a, want one login"
                 if [[ $k == site ]]; then sitelogin=$a; else backlogin=$a; fi
                 ;;
+            served | stage | kept | work | backupdir)
+                [[ -z $b && $a =~ ^/[A-Za-z0-9._/-]+$ && $a/ != */../* ]] || die "$conf: $k $a, want one dir"
+                [[ -z $t || $(realpath -m "$a") == "$t"/* ]] || die "$conf: $k $a is not under $t"
+                case $k in
+                    served) served=$a ;;
+                    stage) sstage=$a ;;
+                    kept) kept=$a ;;
+                    work) work=$a ;;
+                    backupdir) bdir=$a ;;
+                esac
+                ;;
+            ledger)
+                [[ $a =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$ && $b =~ ^/[A-Za-z0-9._/-]+$ && $b/ != */../* ]] ||
+                    die "$conf: ledger $a $b, want a login and the dir of the signing ledger copies"
+                [[ -z $t || $(realpath -m "$b") == "$t"/* ]] || die "$conf: ledger $b is not under $t"
+                lhost=$a ldir=$b
+                ;;
             gen)
-                [[ $a =~ ^/[A-Za-z0-9._/-]+$ && $b =~ ^[0-9a-f]{40}$ ]] || die "$conf: gen $a $b, want a funesite repo and a commit"
+                [[ $a =~ ^/[A-Za-z0-9._/-]+$ && $a/ != */../* && $b =~ ^[0-9a-f]{40}$ ]] ||
+                    die "$conf: gen $a $b, want a funesite repo and a commit"
                 genrepo=$a gencommit=$b
                 ;;
             git)
-                [[ -z $b && $a =~ ^/[A-Za-z0-9._/-]+$ ]] || die "$conf: git $a, want the funeOS checkout"
+                [[ -z $b && $a =~ ^/[A-Za-z0-9._/-]+$ && $a/ != */../* ]] || die "$conf: git $a, want the funeOS checkout"
                 gitco=$a
                 ;;
             '') ;;
             *) die "$conf: unknown line $k" ;;
         esac
     done < "$conf"
-    [[ -n $sitelogin && -n $backlogin && -n $genrepo && -n $gitco ]] || die "$conf needs site, backup, gen and git lines"
+    for v in sitelogin:site backlogin:backup genrepo:gen gitco:git served:served sstage:stage kept:kept work:work bdir:backupdir \
+        ldir:ledger; do
+        k=${v%%:*}
+        [[ -n ${!k} ]] || die "$conf has no ${v#*:} line"
+    done
 }
 site_read() {
     local a b c x

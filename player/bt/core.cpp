@@ -4919,6 +4919,12 @@ void BtCore::release_pcm(const std::string& path, bool reopen)
     }
 }
 
+void BtCore::ready_pcm(const std::string& path)
+{
+    if (BtPcm* c = pcm(path))
+        pcm_ready(*c);
+}
+
 void BtCore::client_delay(const std::string& path, uint32_t tenth_ms)
 {
     if (pcm(path))

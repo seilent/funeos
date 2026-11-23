@@ -8881,6 +8881,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             model(0, has(fl, "pulse") ? std::vector<std::string>{"none"} : fl);
             if (has(fl, "jackin"))
                 acts.push_back({0, [&app](int t) { app.jack_edge(JackState::In, t); }});
+            if (has(fl, "nooutput"))
+                acts.push_back({0, [&player](int) { player.shot_no_output(true); }});
             if (has(fl, "aptx") || has(fl, "ldac")) {
                 Prefs pr = shot_prefs.get();
                 if (has(fl, "aptx"))
@@ -11113,6 +11115,7 @@ int main(int argc, char** argv)
     app.force_bt_scope(bt_scope);
     app.jack_edge(jack.state(), start_ms);
     app.set_bt(bt.get(), board::kBtCleared);
+    app.set_bt_held([&bt_link](const std::string& p) { return bt_link.held(p); });
     app.set_wifi(wifi.get());
 #if FD_NET
     if (net)

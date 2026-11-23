@@ -63,6 +63,7 @@ public:
     bool phone_active() const;
 
     bool receiving() const { return !live_path_.empty(); }
+    bool held(const std::string& phone) const { return !hold_.phone.empty() && hold_.phone == phone; }
     bool sending() const { return !src_path_.empty(); }
     bool holding() const { return held_; }
     bool bt_audio() const;
@@ -82,6 +83,8 @@ private:
     void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false, bool loud = false);
     int reopens_in(const std::string& path, int64_t now);
     void engine_ended(int64_t now, const char* trigger);
+    std::string phone_of(const std::string& path) const;
+    std::string status_of(const std::string& phone) const;
     bool pcm_running(const std::string& path) const;
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
@@ -106,6 +109,12 @@ private:
     BtModel m_;
     std::set<std::string> connected_;
     std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_, route_addr_;
+    struct PhoneNote {
+        std::string phone, status;
+        bool played = false;
+    };
+    PhoneNote lost_, hold_;
+    std::string refused_;
     int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1, gap_at_ = -1;
     int retries_ = 0;
     std::vector<std::pair<std::string, int64_t>> reopens_;

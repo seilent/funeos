@@ -73,6 +73,7 @@ public:
     Rect pane_area() const { return content_rect(); }
     void set_visible(bool v) { visible_ = v; }
     void set_jack_first(bool on, int64_t now);
+    void set_no_output(bool on, int64_t now);
     Act event(const Event& e, int64_t now);
     bool play_key();
     Act back_key() { return header_action(); }
@@ -253,7 +254,7 @@ private:
     BtWindow shown_window_ = BtWindow::None;
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
     std::string shown_name_;
-    bool dirty_ = true, retry_ = false, jack_first_ = false, twin_ = false;
+    bool dirty_ = true, retry_ = false, jack_first_ = false, no_output_ = false, twin_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

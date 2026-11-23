@@ -36,6 +36,14 @@ void UacLink::tick(bool audio, bool configured, int64_t now)
         live_ = false;
         log_info("funeos: usb audio relay off\n");
     }
+    if (!live_)
+        return;
+    uint32_t why = eng_->loss_word() & 0xff;
+    if ((why == fa::LostStuck || why == fa::LostOpen) && eng_->loss_token() == token_ && eng_->live_owner() == token_) {
+        eng_->live_end(token_);
+        live_ = false;
+        printf("funeos: usb audio live end, %s\n", why == fa::LostStuck ? "output stuck" : "output open failed");
+    }
 }
 
 void UacLink::on_event(int64_t now)

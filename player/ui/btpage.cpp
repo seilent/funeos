@@ -133,6 +133,17 @@ void BtPage::set_jack_first(bool on, int64_t now)
     build(now);
 }
 
+void BtPage::set_no_output(bool on, int64_t now)
+{
+    if (on == no_output_)
+        return;
+    no_output_ = on;
+    std::string was = state_;
+    build(now);
+    if (state_ != was)
+        rev_++;
+}
+
 void BtPage::build(int64_t now)
 {
     std::string was = state_;
@@ -155,6 +166,8 @@ void BtPage::build(int64_t now)
     bool link = rx && bd && bt_audio_peer(m_) == bd && bd->path != m_.handoff_hold;
     if (down_)
         state_ = "unavailable";
+    else if (rx && no_output_ && (phone_.active || link))
+        state_ = "no audio output";
     else if (phone_.active)
         state_ = "audio active";
     else if (link)

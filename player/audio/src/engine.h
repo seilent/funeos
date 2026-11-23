@@ -392,6 +392,7 @@ public:
     void pause();
     void resume();
     uint32_t loss_word() const { return loss_word_.load(std::memory_order_acquire); }
+    uint32_t loss_token() const { return loss_tok_.load(std::memory_order_acquire); }
     uint32_t first_word() const { return first_word_.load(std::memory_order_acquire); }
     uint32_t reopen_word() const { return reopen_word_.load(std::memory_order_acquire); }
     uint32_t stuck_lines() const { return stuck_lines_.load(std::memory_order_relaxed); }
@@ -774,6 +775,7 @@ private:
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
     std::atomic<uint32_t> loss_word_{0};
+    std::atomic<uint32_t> loss_tok_{0};
     std::atomic<uint32_t> first_word_{0};
     std::atomic<uint32_t> reopen_word_{0};
     std::atomic<uint32_t> stuck_lines_{0};

@@ -423,7 +423,7 @@ void Engine::output_loop()
     enum : uint32_t { StuckNone, StuckStart, StuckMove, StuckShort, StuckError, StuckPrepare };
     static const char* const kStuckWhy[] = {"", "the start window", "the move window", "a short take", "an error",
                                            "a failed prepare"};
-    bool stuck = false, dl_own = false, dl_moved = false, dl_base = false, dl_pend = false, dl_logged = false;
+    bool stuck = false, dl_own = false, dl_moved = false, dl_base = false, dl_pend = false;
     uint32_t stuck_why = StuckNone, owed = 0, dl_fill = 0, dl_skip = 0, dl_drop0 = 0, loss_seq = 0;
     bool first_due = false, first_based = false, open_parked = false;
     uint64_t first_base = 0;
@@ -439,7 +439,8 @@ void Engine::output_loop()
             loss_seq = 1;
         return loss_seq;
     };
-    auto loss_post = [&](uint32_t why, bool pause = true) {
+    auto loss_post = [&](uint32_t why, bool pause = true, uint32_t tok = 0) {
+        loss_tok_.store(tok, std::memory_order_relaxed);
         loss_word_.store(next_seq() << 8 | why, std::memory_order_release);
         open_parked = true;
         if (pause)
@@ -1274,16 +1275,7 @@ void Engine::output_loop()
                       1000000;
         if (now - (dl_moved ? dl_move : dl_set) <= lim)
             return;
-        if (!live) {
-            stuck_mark(dl_moved ? StuckMove : StuckStart);
-            return;
-        }
-        if (dl_logged)
-            return;
-        dl_logged = true;
-        stuck_why = dl_moved ? StuckMove : StuckStart;
-        stuck_log(now);
-        stuck_why = StuckNone;
+        stuck_mark(dl_moved ? StuckMove : StuckStart);
     };
     auto dl_seen = [&](uint64_t hw) {
         if (dl_base) {
@@ -1807,7 +1799,7 @@ void Engine::output_loop()
             sink_->close();
             return false;
         }
-        stuck = dl_logged = false;
+        stuck = false;
         stuck_why = StuckNone;
         owed = 0;
         dl_own = on_dac && sink_->own_dac();
@@ -2128,7 +2120,7 @@ void Engine::output_loop()
                 paused = true;
                 loss_post(LostOpen);
             } else if (lv && !refused && sink_->own_dac()) {
-                loss_post(LostOpen, false);
+                loss_post(LostOpen, false, r->gen == tok_gen ? tok_val : 0);
             }
             return false;
         }
@@ -2315,11 +2307,20 @@ void Engine::output_loop()
     };
 
     auto sink_lost = [&](uint32_t why) {
+        uint32_t tok = live ? live_tok : 0;
         do_pause();
-        loss_post(why);
+        loss_post(why, true, tok);
     };
     auto stuck_lost = [&]() {
         stuck_log(dl_now());
+        if (live) {
+            loss_post(LostStuck, false, live_tok);
+            add_drop(live_gen, live_gen + 1);
+            fill = 0;
+            dac_close(false);
+            forget_stream();
+            return;
+        }
         loss_post(LostStuck);
         do_pause();
     };
@@ -2410,7 +2411,7 @@ void Engine::output_loop()
                 return;
             }
             if (lv && !refused && sink_->own_dac())
-                loss_post(LostOpen, false);
+                loss_post(LostOpen, false, live_tok);
             if (lv)
                 add_drop(live_gen, live_gen + 1);
             forget_stream();
@@ -3243,7 +3244,7 @@ void Engine::output_loop()
                         note_event();
                     gap.rate = 0;
                 }
-                while (written < prime_to)
+                while (written < prime_to && !stuck)
                     silence();
                 if (!live_paced) {
                     live_trim_.fetch_add(live_skip(live_start ? live_cap : live_t));
@@ -3275,6 +3276,8 @@ void Engine::output_loop()
                 if (trim)
                     ramp(false);
                 write_block(block, false);
+                if (stuck)
+                    continue;
                 if (check_lost())
                     continue;
                 if (settled)

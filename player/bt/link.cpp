@@ -231,12 +231,29 @@ int BtLink::reopens_in(const std::string& path, int64_t now)
     return n;
 }
 
+std::string BtLink::phone_of(const std::string& path) const
+{
+    for (auto& c : m_.pcms)
+        if (c.path == path && !c.device.empty())
+            return c.device;
+    return path;
+}
+
+std::string BtLink::status_of(const std::string& phone) const
+{
+    std::string addressed;
+    for (auto& d : m_.devices)
+        if (d.path == phone)
+            addressed = d.player;
+    for (auto& pl : m_.players)
+        if (pl.device == phone && pl.path == addressed)
+            return pl.status;
+    return "";
+}
+
 void BtLink::engine_ended(int64_t now, const char* trigger)
 {
-    std::string phone = live_path_;
-    for (auto& c : m_.pcms)
-        if (c.path == live_path_ && !c.device.empty())
-            phone = c.device;
+    std::string phone = phone_of(live_path_);
     std::string addressed;
     for (auto& d : m_.devices)
         if (d.path == phone)
@@ -267,7 +284,7 @@ void BtLink::engine_ended(int64_t now, const char* trigger)
     end_live(false, why, now, true, true);
 }
 
-void BtLink::on_model(const BtModel& m, int64_t)
+void BtLink::on_model(const BtModel& m, int64_t now)
 {
     if (m.role != m_.role) {
         clamped_.clear();
@@ -282,6 +299,19 @@ void BtLink::on_model(const BtModel& m, int64_t)
     for (auto& p : conn)
         fresh = fresh || !connected_.count(p);
     connected_ = conn;
+    for (PhoneNote* n : {&lost_, &hold_}) {
+        if (n->phone.empty())
+            continue;
+        std::string s = status_of(n->phone);
+        if (s != n->status) {
+            n->played = n->played || s == "playing";
+            n->status = s;
+            if (n->played && (s == "paused" || s == "stopped"))
+                n->phone.clear();
+        }
+        if (!conn.count(n->phone))
+            n->phone.clear();
+    }
     if (!clamped_.empty() && !conn.count(clamped_)) {
         bool pcm = false;
         for (auto& c : m_.pcms)
@@ -308,6 +338,21 @@ void BtLink::on_model(const BtModel& m, int64_t)
             pcm_delay_ = c.delay;
             pipe_->set_delay(c.delay);
         }
+    if (hold_.phone.empty() && !refused_.empty()) {
+        std::string phone = phone_of(refused_);
+        if (!conn.count(phone) || !pcm_running(refused_)) {
+            refused_.clear();
+        } else if (status_of(phone) == "playing") {
+            if (live_path_.empty()) {
+                log_info("funeos: bluetooth receive replay at %lld ms, %s\n", (long long)now, refused_.c_str());
+                BtCommand c;
+                c.type = BtCommand::Ready;
+                c.path = refused_;
+                bt_->post(c);
+            }
+            refused_.clear();
+        }
+    }
 }
 
 void BtLink::on_event(BtEvent& e, int64_t now)
@@ -317,6 +362,13 @@ void BtLink::on_event(BtEvent& e, int64_t now)
     case BtEvent::Ready:
         if (!engine_)
             break;
+        if (e.sink && !hold_.phone.empty() && phone_of(e.path) == hold_.phone) {
+            log_info("funeos: bluetooth receive refused at %lld ms, %s, output held\n", (long long)now, e.path.c_str());
+            refused_ = e.path;
+            break;
+        }
+        if (e.path == refused_)
+            refused_.clear();
         if (e.sink && player_)
             player_->yield_to_live();
         if (!e.sink && wired_) {
@@ -613,6 +665,19 @@ void BtLink::poll(int64_t now)
             } else if (player_ && player_->playing())
                 engine_->resume();
             stale_loss_ = false;
+        } else if (((w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen) && !live_path_.empty() &&
+                   engine_->loss_token() == live_token_) {
+            const char* why = (w & 0xff) == fa::LostStuck ? "output stuck" : "output open failed";
+            std::string phone = phone_of(live_path_);
+            bool spent = phone == lost_.phone;
+            lost_ = PhoneNote{phone, status_of(phone), false};
+            end_live(true, why, now, false, true);
+            if (spent) {
+                hold_ = lost_;
+                printf("funeos: bluetooth receive held at %lld ms, %s again, the phone's transports refused until it "
+                       "plays and pauses, or reconnects\n",
+                       (long long)now, why);
+            }
         }
     }
     if (route_wait_ >= 0 && src_path_.empty())

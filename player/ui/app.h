@@ -910,6 +910,7 @@ public:
     uint32_t np_ring_renders() const { return np_ring_renders_; }
     void set_leave_clock(std::function<int64_t()> c) { leave_clock_ = std::move(c); }
     void set_input_waiting(std::function<bool()> f) { input_waiting_ = std::move(f); }
+    void set_bt_held(std::function<bool(const std::string&)> f) { bt_held_ = std::move(f); }
     void set_leave_warm(bool on)
     {
         leave_.on = on;
@@ -3905,6 +3906,7 @@ private:
     } leave_;
     std::function<int64_t()> leave_clock_;
     std::function<bool()> input_waiting_;
+    std::function<bool(const std::string&)> bt_held_;
     bool shown_gpu_ = false;
     Rect shown_home_;
     int64_t lat_at_ = -1;

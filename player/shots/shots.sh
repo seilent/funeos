@@ -84,6 +84,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     saver:k:5000 saver:p:5000 saver:r:5000 saver:j:5000 saver:l:5000 saver:m:5000 saver:n:5000 saver:q:5000
     saver:interlude:600 saver:interlude:3000 saver:gap
     saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
+    bt:500:phone:nooutput bt:500:phone:active:nooutput bt:500:phone:long:active:nooutput
+    bt:500:phone:active:codec:nooutput
     bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
     bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:pairing:none:companion
     bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones

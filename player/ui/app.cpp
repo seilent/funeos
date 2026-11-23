@@ -23121,6 +23121,7 @@ void App::tick_at(int64_t now)
         pick_up_ = pick_gone_ = false;
     post_output();
     bt_page_.set_jack_first(!audio_off() && jack_detect_ && output_effective(), now);
+    bt_page_.set_no_output(player_ && player_->no_output(), now);
     if (eq_waiting_ && eq_wait_at_ < 0) {
         eq_wait_at_ = now;
     } else if (eq_waiting_ && now - eq_wait_at_ >= kEqWaitMs && player_) {
@@ -41974,7 +41975,8 @@ void App::bt_stall(int64_t now)
     if (local)
         stall_armed_ = false;
     bool held = pause_at_ >= 0 && now - pause_at_ < kBtStallMs;
-    if (!here || !phone_.playing() || phone_.active || nudge_ != Nudge::Idle || local || held) {
+    bool link_held = bt_held_ && bt_held_(phone_.path);
+    if (!here || !phone_.playing() || phone_.active || nudge_ != Nudge::Idle || local || held || link_held) {
         stall_at_ = -1;
         return;
     }

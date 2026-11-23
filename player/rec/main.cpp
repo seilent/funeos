@@ -43,12 +43,12 @@ RecState shot_state()
     return s;
 }
 
-const char* const kShots[] = {"menu", "confirmwipe", "slotb", "fallback", "foreignwipe", "invalid", "writing", "failed",
+const char* const kShots[] = {"menu", "slotb", "fallback", "foreignwipe", "invalid", "writing", "failed",
                               "park", "noslot", "tools", "install", "installcard", "rootold", "statefail",
                               "statefailinstall", "erase", "progress40", "progressdots", "progresspaused",
                               "progresswake", "progressend", "done", "failedlong", "stopped", "norow", "mount",
                               "mountdialog", "mountsure", "mounthead", "mountlong", "bcblong", "reasonlong",
-                              "slotahost", "fourpivots", "confirmblockie"};
+                              "fourpivots", "confirmblockie"};
 const char* const kMotions[] = {"motion-pivot", "motion-pivotdrag", "motion-dialog", "motion-toast", "motion-glow",
                                 "motion-dots", "motion-push", "motion-pop", "motion-flash",
                                 "motion-scroll", "motion-fling", "motion-flashmount"};
@@ -88,14 +88,12 @@ int shot(const std::string& how, const std::string& path)
     v.bcb.reason = "menu";
     v.tools = {true, true, true, true, true};
     v.rs = shot_state();
-    if (how == "slotb" || how == "confirmblockie") {
+    if (how == "slotb" || how == "confirmblockie" || how == "motion-dialog") {
         v.slot = 'b';
         v.table.a = {14, 2, 0, 0, true};
         v.table.b = {15, 1, 1, 0, true};
     } else if (how == "fallback") {
         v.bcb.reason = "fallback";
-    } else if (how == "slotahost") {
-        v.keys_return = false;
     } else if (how == "foreignwipe") {
         v.bcb = Bcb{BcbKind::Foreign, "user", Ask::Wipe};
     } else if (how == "bcblong") {
@@ -143,9 +141,7 @@ int shot(const std::string& how, const std::string& path)
     };
     int64_t end = 500;
     std::function<void(int64_t)> drive;
-    if (how == "confirmwipe") {
-        page.tap_row(at(Row::Wipe), 0);
-    } else if (how == "confirmblockie") {
+    if (how == "confirmblockie") {
         page.tap_row(at(Row::Blockie), 0);
     } else if (how == "writing") {
         page.working(row_title(Row::Blockie));
@@ -221,6 +217,18 @@ int shot(const std::string& how, const std::string& path)
         int frames = 90;
         std::function<void(int, int64_t)> at_frame;
         fx y2 = tok::page_contentTop + sz().settingsPitch * 2 + sz().settingsPitch / 2;
+        auto eight_mounts = [&] {
+            RecState rs = v.rs;
+            MountLine m = rs.mounts.empty() ? MountLine{} : rs.mounts[0];
+            rs.mounts.clear();
+            for (int i = 1; i <= 8; i++) {
+                m.node = "/dev/mmcblk1p" + std::to_string(i);
+                m.name = "part " + std::to_string(i);
+                rs.mounts.push_back(m);
+            }
+            page.hub(line, rows.page, at(Row::Mount));
+            page.open_page(row_title(Row::Mount), mount_items(rs), at(Row::Mount), -2000);
+        };
         if (how == "motion-pivot") {
             at_frame = [&](int n, int64_t t) {
                 if (n == 6)
@@ -239,7 +247,7 @@ int shot(const std::string& how, const std::string& path)
         } else if (how == "motion-dialog") {
             at_frame = [&](int n, int64_t t) {
                 if (n == 6)
-                    page.tap_row(at(Row::Android), t);
+                    page.tap_row(at(Row::Blockie), t);
             };
         } else if (how == "motion-toast") {
             frames = 270;
@@ -261,10 +269,11 @@ int shot(const std::string& how, const std::string& path)
                     page.event({Ev::PowerTap, t}, t);
             };
         } else if (how == "motion-scroll") {
+            eight_mounts();
             frames = 30;
             at_frame = [&](int n, int64_t t) {
                 if (n == 6)
-                    for (int i = 0; i < 3; i++)
+                    for (int i = 0; i < 7; i++)
                         page.event({Ev::VolDown, t}, t);
             };
         } else if (how == "motion-flashmount") {
@@ -276,16 +285,7 @@ int shot(const std::string& how, const std::string& path)
                     page.event({Ev::PowerTap, t}, t);
             };
         } else if (how == "motion-fling") {
-            RecState rs = v.rs;
-            MountLine m = rs.mounts.empty() ? MountLine{} : rs.mounts[0];
-            rs.mounts.clear();
-            for (int i = 1; i <= 8; i++) {
-                m.node = "/dev/mmcblk1p" + std::to_string(i);
-                m.name = "part " + std::to_string(i);
-                rs.mounts.push_back(m);
-            }
-            page.hub(line, rows.page, at(Row::Mount));
-            page.open_page(row_title(Row::Mount), mount_items(rs), at(Row::Mount), -2000);
+            eight_mounts();
             frames = 60;
             fx y = page.sub_y(5);
             at_frame = [&, y](int n, int64_t t) {

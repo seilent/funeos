@@ -1320,7 +1320,7 @@ rec_shots() {
     [[ -x $host/funeos-pbrec ]] || { echo "build.sh: no $host/funeos-pbrec, run build.sh host" >&2; return 1; }
     rm -rf "${out:?}/shots"
     mkdir -p "$out/shots"
-    for s in menu confirmwipe slotb fallback foreignwipe invalid writing failed park noslot tools install installcard \
+    for s in menu slotb fallback foreignwipe invalid writing failed park noslot tools install installcard \
         rootold statefail statefailinstall erase progress40 progressdots progresspaused progresswake progressend done \
         failedlong stopped norow mount mountdialog mountsure mounthead mountlong bcblong reasonlong confirmblockie; do
         env BLOCKIE_REC_FONTS="$out/fonts" "$host/funeos-pbrec" --shot "$s" "$out/shots/pbrec-$s.png" ||

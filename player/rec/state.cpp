@@ -417,7 +417,7 @@ std::string slot_line(const View& v)
         return "slot a blockie";
     }
     if (v.slot == 'b')
-        return "slot b android";
+        return "slot b recovery";
     return "no slot in bootconfig";
 }
 
@@ -725,7 +725,7 @@ bool wipe_shown(const View& v)
            v.table.merge != 3;
 }
 
-bool android_shown(const View& v) { return v.slot == 'b' || v.keys_return; }
+bool android_shown(const View&) { return false; }
 
 bool blockie_shown(const View& v)
 {

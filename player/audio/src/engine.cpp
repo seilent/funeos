@@ -2366,17 +2366,20 @@ void Engine::decode_loop()
                     flush_all(c.index < queue.size());
                     open_track(c.index, c.frame, c.rate, !same || gen_fresh);
                 } else if (kh && c.index < queue.size() && queue[c.index].speed != kh->speed) {
+                    uint32_t fl = floor_gen;
                     drop_tail();
                     flush_all(true);
                     while (flushes() != flush_sent() && !quit_)
                         sleep_us(1000);
                     PlayPos p = play_pos();
-                    Hist* ph = p.gen > keep ? find_hist(p.gen) : nullptr;
+                    Hist* ph = p.gen >= fl ? find_hist(p.gen) : nullptr;
                     uint32_t to = c.index + 1;
                     while (ph && to < queue.size() && key_of(to) != ph->key)
                         to++;
-                    if (p.gen <= keep)
-                        open_track(c.index, p.gen == keep ? p.frame : kh->at, kh->rate, false);
+                    if (ph && ph->key == key_of(c.index))
+                        open_track(c.index, p.frame, ph->rate, false);
+                    else if (p.gen <= keep)
+                        open_track(c.index, kh->at, kh->rate, false);
                     else if (ph && to < queue.size())
                         open_track(to, p.frame, ph->rate, false);
                     else

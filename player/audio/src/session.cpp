@@ -351,8 +351,10 @@ void Session::requeue()
         return;
     if (q_->row_of_key(cur_key_) < 0)
         play_slot(q_->current_slot(), 0, status_ == Status::Paused, 1000);
-    else
+    else if (q_->key(q_->row_at(q_->current_slot())) != cur_key_)
         feed(false, 0);
+    else
+        feed(false, position(), position_rate());
 }
 
 void Session::regain()
@@ -377,7 +379,13 @@ void Session::respeed()
         play_slot(q_->current_slot(), at, true, rate);
         return;
     }
+    uint32_t was = cur_speed_;
     feed(false, at, rate, true);
+    if (cur_speed_ == was)
+        return;
+    pos_valid_ = false;
+    start_pos_ = at;
+    start_pos_rate_ = rate;
 }
 
 void Session::stop_after(uint32_t key)
@@ -447,8 +455,12 @@ bool Session::handle(const EngineEvent& ev)
         pos_gen_ = ev.gen;
         pos_last_ = ev.frame;
         pos_speed_ = ev.speed;
-        if (q_->select_key(ev.track))
+        if (q_->select_key(ev.track)) {
+            auto it = fed_.find(ev.track);
+            if (ev.track != cur_key_)
+                cur_speed_ = it != fed_.end() ? it->second.speed : speed_ ? speed_(q_->current_row()) : kStretchUnity;
             cur_key_ = ev.track;
+        }
         top_up();
         return true;
     } else if (ev.type == EngineEvent::Decoding) {

@@ -10,7 +10,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAYER = os.path.dirname(HERE)
-FONTS = ('selawkl.ttf', 'selawksl.ttf', 'selawk.ttf', 'selawkb.ttf')
+FONTS = ('selawkl.ttf', 'selawk.ttf', 'selawksb.ttf', 'selawkb.ttf')
 TYPES = {
     '.html': 'text/html;charset=utf-8',
     '.js': 'text/javascript;charset=utf-8',

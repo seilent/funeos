@@ -285,7 +285,7 @@ player_files() {
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
     local id web mtd bb ver fl face lic p rows k
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
-        "$o/fonts/OFL.txt"
+        "$o/fonts/selawksb.ttf" "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
         "$o/fonts/NotoSansHebrew-OFL.txt" "$o"/fonts/NotoSerifJP-*.otf "$o/fonts/NotoSerifJP-OFL.txt")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx" \

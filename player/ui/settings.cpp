@@ -885,6 +885,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.companion = keep.companion;
         prefs_.bt_audio = keep.bt_audio;
         prefs_.companion_phone = keep.companion_phone;
+        prefs_.dev_name = keep.dev_name;
         prefs_.lyrics_mode = keep.lyrics_mode;
         std::copy(std::begin(keep.eq), std::end(keep.eq), prefs_.eq);
         std::copy(std::begin(keep.eq_graphic), std::end(keep.eq_graphic), prefs_.eq_graphic);

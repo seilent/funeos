@@ -65,6 +65,8 @@ struct GetDone;
 struct UpdDone;
 struct BtEvent;
 struct PlayEntry;
+class WebCards;
+struct WebCardJob;
 
 struct LinkTime {
     int64_t mono = 0, boot = 0;
@@ -218,6 +220,8 @@ public:
     void open(int fd, const std::string& device, bool refused, int64_t now);
     void open_web(int fd, const std::string& ip, int64_t now);
     void set_web(WebAuth* w);
+    void set_cards(WebCards* c);
+    void web_page();
     void web_arm(int64_t now) { web_arm_ = now + proto::webArmMs; }
     bool web_armed(int64_t now) const { return web_arm_ > now; }
     const WebAsk* web_ask() const { return web_ask_.gen ? &web_ask_ : nullptr; }
@@ -382,6 +386,9 @@ private:
     void web_bye(const std::function<bool(const Peer&)>& which, uint8_t reason, int64_t now);
     void web_poll(int64_t now);
     void web_wake(int64_t now);
+    bool card_command(Peer& p, LinkCommand& c, int64_t now);
+    uint8_t card_gate(const char*& text) const;
+    void card_poll(int64_t now);
     void phone_list(Peer& p, LinkCommand& c, int64_t now);
     void pull_poll(int64_t now);
     void pull_check(int64_t now);
@@ -763,6 +770,13 @@ private:
     std::map<std::string, std::deque<int64_t>> web_opens_;
     std::deque<int64_t> web_all_;
     bool web_all_said_ = false;
+    struct CardWait {
+        uint32_t gen = 0;
+        LinkCommand c;
+        std::shared_ptr<WebCardJob> job;
+    };
+    WebCards* cards_ = nullptr;
+    std::vector<CardWait> card_waits_;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

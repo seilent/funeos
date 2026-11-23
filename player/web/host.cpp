@@ -144,6 +144,7 @@ void WebHost::tick(const WebWant& w, int64_t now)
         if (running_)
             stop(now);
         opened();
+        link_.web_page();
     }
     if (saved_ && !ready() && saved_->ready() && !sticky_) {
         address_ = "not ready: " + (auth_->ready() ? std::string("id not written") : auth_->why());

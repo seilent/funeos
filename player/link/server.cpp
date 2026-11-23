@@ -1913,7 +1913,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
     bool years = keyed && (view == vw::albums || view == vw::artistAlbums || view == vw::searchAlbums ||
                            view == vw::genreAlbums);
-    bool times = keyed && view == vw::albumTracks;
+    bool times = keyed && view == vw::albumTracks, web = p.cls == LinkClass::web;
     if (del) {
         std::vector<uint32_t> albums;
         for (uint32_t i = at; i < end; i++)
@@ -1940,7 +1940,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.str(r::album, row.album).str(r::albumKey, row.album_key).str(r::albumArtist, row.album_artist);
         if (lists && writable_list(row.key))
             w.flag(r::writable, true);
-        if (times && row.dur_ms)
+        if (row.dur_ms && (times || (web && row.track != kNone)))
             w.u32(r::durationMs, row.dur_ms);
         if (years && row.year)
             w.u16(r::year, row.year);

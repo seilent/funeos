@@ -7,6 +7,7 @@
 #include "../core/log.h"
 #include "../ui/app.h"
 #include "../ui/webmodel.h"
+#include "../web/cardfs.h"
 #include "server.h"
 
 namespace fd {
@@ -41,6 +42,13 @@ void LinkServer::set_web(WebAuth* w)
     web_ = w;
     uint64_t bit = 1ull << proto::feature::web;
     hello_.features = w ? hello_.features | bit : hello_.features & ~bit;
+}
+
+void LinkServer::set_cards(WebCards* c)
+{
+    cards_ = c;
+    uint64_t bit = 1ull << proto::feature::cardFiles;
+    hello_.features = c ? hello_.features | bit : hello_.features & ~bit;
 }
 
 void LinkServer::web_open(Peer& p)
@@ -87,8 +95,91 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::WEB_LOGIN_END:
         web_login_end(p, c, now);
         return true;
+    case m::CARD_LIST:
+    case m::STORAGE_GET:
+    case m::DEV_NAME:
+        return card_command(p, c, now);
     default:
         return false;
+    }
+}
+
+void LinkServer::web_page()
+{
+    if (cards_)
+        cards_->page_open();
+}
+
+uint8_t LinkServer::card_gate(const char*& text) const
+{
+    text = nullptr;
+    if (app_.link_card_none()) {
+        text = "no card";
+        return proto::err::noCard;
+    }
+    if (app_.link_card_busy()) {
+        text = "card";
+        return proto::err::busy;
+    }
+    return 0;
+}
+
+bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    if (c.type == m::DEV_NAME) {
+        if (c.body.has("name")) {
+            std::string name = web_clean(c.body.str("name"));
+            if (name.empty()) {
+                p.s->fail(c, proto::err::badValue, "bad value", now);
+                return true;
+            }
+            app_.link_dev_name(name, now);
+        }
+        LinkWriter r;
+        r.str(proto::tag::DEV_NAME_reply::name, app_.dev_name());
+        p.s->reply(c, r, now);
+        return true;
+    }
+    if (!cards_)
+        return false;
+    const char* text = nullptr;
+    if (uint8_t e = card_gate(text)) {
+        p.s->fail(c, e, text, now);
+        return true;
+    }
+    std::shared_ptr<WebCardJob> job;
+    if (c.type == m::CARD_LIST)
+        job = cards_->list(c.body.str("dir"), (uint32_t)c.body.u("offset"), c.body.has("rev"),
+                           (uint32_t)c.body.u("rev"), p.gen, app_.link_library());
+    else
+        job = cards_->storage(app_.link_library());
+    CardWait w;
+    w.gen = p.gen;
+    w.c = c;
+    w.c.body = LinkBody();
+    w.job = std::move(job);
+    card_waits_.push_back(std::move(w));
+    c.deferred = true;
+    return true;
+}
+
+void LinkServer::card_poll(int64_t now)
+{
+    for (auto it = card_waits_.begin(); it != card_waits_.end();) {
+        if (!it->job->ready()) {
+            ++it;
+            continue;
+        }
+        Peer* p = peer(it->gen);
+        if (p && p->s->open()) {
+            std::lock_guard<std::mutex> l(it->job->mu);
+            if (it->job->code)
+                p->s->fail(it->c, it->job->code, it->job->text.c_str(), now);
+            else
+                p->s->reply(it->c, it->job->body, now);
+        }
+        it = card_waits_.erase(it);
     }
 }
 
@@ -390,7 +481,7 @@ void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
         if (!web_seat(p, now))
             return web_full(p, c, now);
         LinkWriter r;
-        r.str(proto::tag::WEB_LOGIN_END_reply::name, board::kDeviceName);
+        r.str(proto::tag::WEB_LOGIN_END_reply::name, app_.dev_name());
         p.s->reply(c, r, now);
         return;
     }
@@ -760,7 +851,7 @@ void LinkServer::web_done(Peer& p, int64_t now)
             web_->save();
             return web_full(p, w.c, now);
         }
-        r.str(proto::tag::WEB_LOGIN_END_reply::name, board::kDeviceName)
+        r.str(proto::tag::WEB_LOGIN_END_reply::name, app_.dev_name())
             .u32(proto::tag::WEB_LOGIN_END_reply::tokenId, w.token);
         p.s->reply(w.c, r, now);
         return;
@@ -774,7 +865,7 @@ void LinkServer::web_done(Peer& p, int64_t now)
         w.confirm = true;
         if (!web_bound(p, w.token, now))
             return web_full(p, w.c, now);
-        r.str(proto::tag::WEB_AUTH_reply::name, board::kDeviceName);
+        r.str(proto::tag::WEB_AUTH_reply::name, app_.dev_name());
         p.s->reply(w.c, r, now);
         return;
     case WebPeer::sealing:
@@ -790,6 +881,7 @@ void LinkServer::web_poll(int64_t now)
 {
     if (!web_)
         return;
+    card_poll(now);
     web_->poll();
     if (web_login_ && web_login_->ready())
         web_login_.reset();
@@ -832,7 +924,7 @@ void LinkServer::web_wake(int64_t now)
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
-    if (web_->committing() || web_->saving() || web_->faking())
+    if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty())
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     for (const auto& p : peers_) {
         if (!p->web || p->s->closed())

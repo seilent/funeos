@@ -107,7 +107,7 @@ struct Prefs {
     Resume resume = Resume::Position;
     bool companion = false;
     bool bt_audio = true;
-    std::string companion_phone;
+    std::string companion_phone, dev_name;
     Scrobble scrobble = Scrobble::On;
     bool streaming = false;
     bool lyrics_mode = false;
@@ -129,7 +129,8 @@ struct Prefs {
                dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
-               companion == o.companion && companion_phone == o.companion_phone && bt_audio == o.bt_audio && scrobble == o.scrobble &&
+               companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
+               bt_audio == o.bt_audio && scrobble == o.scrobble &&
                streaming == o.streaming && lyrics_mode == o.lyrics_mode;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }

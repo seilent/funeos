@@ -69,6 +69,7 @@
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
+#include "../web/cardfs.h"
 #include "../web/host.h"
 #endif
 #include "../svc/proto.h"
@@ -10577,8 +10578,22 @@ int main(int argc, char** argv)
         watch(scrob->event_fd());
     }
     companion.set_scrob(scrob.get());
+    std::unique_ptr<WebCards> cards;
     std::unique_ptr<WebHost> web;
     if (net && kWebUi) {
+        cards = std::make_unique<WebCards>(&persist);
+        cards->set_card([&sys, root = dirs.root] {
+            WebCard c;
+            if (sys && sys->sd_state() != SdState::Mounted)
+                return c;
+            c.root = root;
+            c.dir = root + "/" + kCardDir;
+            c.id = sys ? sys->card_id() : std::string();
+            c.cid = sys ? sys->card_cid() : nullptr;
+            return c;
+        });
+        cards->set_outer([&persist, &rd] { return (uint32_t)persist.card_writes() + rd.mtp_events.load(); });
+        companion.set_cards(cards.get());
         WebHostOptions wo;
         wo.dir = dirs.data + "/web";
         wo.persist = &persist;

@@ -550,6 +550,9 @@ public:
         return sys_ && (!sys_->mounted() || sys_->exported() || sys_->formatting() || sys_->card_changing());
     }
     bool link_card_busy() const { return link_card_off() || (sys_ && sys_->card_run()); }
+    bool link_card_none() const { return sys_ && sys_->card_out(); }
+    std::string dev_name() const { return prefs().dev_name.empty() ? board::kDeviceName : prefs().dev_name; }
+    void link_dev_name(const std::string& name, int64_t now);
     bool link_card_mounted() const { return !link_card_busy(); }
     bool link_play_busy() const;
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }

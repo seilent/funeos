@@ -12947,6 +12947,15 @@ void App::led_act(LedPage::Act a, int64_t now)
         open_led_sheet(led_page_.focus_key(), now);
 }
 
+void App::link_dev_name(const std::string& name, int64_t now)
+{
+    Prefs p = prefs();
+    p.dev_name = name == board::kDeviceName ? std::string() : name;
+    if (p != prefs())
+        log_info("funeos: settings devName %s\n", name.c_str());
+    apply_prefs(p, now);
+}
+
 WebWant App::web_want() const
 {
     WebWant w;

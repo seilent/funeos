@@ -13,6 +13,7 @@
 #include "../board/board.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "../link/proto.h"
 #include "accent.h"
 #include "player.h"
 
@@ -79,6 +80,13 @@ bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
             return true;
         }
     return false;
+}
+
+bool dev_name_ok(const std::string& v)
+{
+    if (v.empty() || v.size() > (size_t)proto::webLabelMaxBytes)
+        return false;
+    return std::none_of(v.begin(), v.end(), [](char c) { return (uint8_t)c < 0x20 || c == 0x7f; });
 }
 
 bool address(const std::string& v)
@@ -464,6 +472,8 @@ std::string prefs_text(const Prefs& p)
     }
     if (!p.companion_phone.empty())
         kv("companionPhone", p.companion_phone);
+    if (!p.dev_name.empty())
+        kv("devName", p.dev_name);
     if (p.lyrics_mode)
         kv("lyricsMode", "on");
     return o;
@@ -478,6 +488,7 @@ std::string prefs_backup_text(const Prefs& p)
     q.bt_phones_a2dp.clear();
     q.bt_pick = false;
     q.companion_phone.clear();
+    q.dev_name.clear();
     q.lyrics_mode = false;
     std::string t = prefs_text(q), form = "saverLyricsForm=words\n";
     size_t at = t.find(form);
@@ -597,6 +608,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                 p.companion_phone = v;
         } else if (k == "lyricsMode") {
             p.lyrics_mode = v == "on";
+        } else if (k == "devName") {
+            if (dev_name_ok(v))
+                p.dev_name = v;
         } else if (k == "companion") {
             if (v == "on" || v == "off")
                 p.companion = v == "on";

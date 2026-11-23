@@ -59,8 +59,28 @@ wdi_dir=$cache/src/libwdi-$wdi_ver
 known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32 psapi rpcrt4 sechost setupapi shell32
     shlwapi user32 ws2_32)
 winsrc=()
-tool_ver=${FUNEOS_INSTALL_VERSION:-$(git -C "$repo" describe --tags --always --dirty 2> /dev/null || echo dev)}
-[[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] || tool_ver=dev
+tool_ver=${FUNEOS_INSTALL_VERSION:-}
+desc_err=
+desc_failed=0
+no_ver=$((lsmode != 0))
+if ((no_ver == 0 && $# > 0)); then
+    no_ver=1
+    for t in "$@"; do
+        [[ $t == gen ]] || no_ver=0
+    done
+fi
+if [[ -z $tool_ver ]] && ((no_ver == 0)); then
+    desc_file=$(mktemp) || { echo "installer: mktemp failed" >&2; exit 1; }
+    if tool_ver=$(git -C "$repo" describe --tags --always --dirty 2> "$desc_file"); then
+        [[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] ||
+            { echo "installer: git describe gives '$tool_ver', not a version" >&2; rm -f "${desc_file:?}"; exit 1; }
+    else
+        desc_failed=1
+        desc_err=$(head -n 1 "$desc_file")
+        tool_ver=dev
+    fi
+    rm -f "${desc_file:?}"
+fi
 ((lsmode == 0)) || tool_ver=@version
 
 release_ver() {
@@ -493,6 +513,8 @@ fi
 (($#)) || { usage; failed=1; exit 2; }
 for t in "$@"; do
     [[ $t != release ]] || release_ver || { failed=1; exit 1; }
+    [[ $t != linux-release && $t != win64-release ]] || ((desc_failed == 0)) ||
+        { echo "installer: $t needs a version: git describe failed (${desc_err:-no message})" >&2; failed=1; exit 1; }
 done
 env_ver || { failed=1; exit 1; }
 mkdir -p "$out" "$tmp"

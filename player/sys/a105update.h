@@ -8,7 +8,7 @@
 
 namespace fd {
 
-constexpr uint8_t kArmTriesMin = 5, kUpdBoots = 3, kInstallTries = 2, kInstallCount = 4;
+constexpr uint8_t kArmTriesMin = 5, kUpdBoots = 3, kInstallTries = 2;
 constexpr int kInstallLowBattery = 10;
 constexpr const char* kUpdDataDir = "/data/funeos/update";
 constexpr const char* kUpdDataRel = "/funeos/update";

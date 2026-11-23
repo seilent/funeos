@@ -421,9 +421,8 @@ UpdEnd Engine::install_boot()
         say("writing 1 of " + std::to_string(kRecEntries));
         return UpdEnd::Install;
     }
-    if (have_ab_ ? !a.successful && a.tries <= kInstallTries : r_.count > kInstallCount)
-        return install_exit(have_ab_ ? std::to_string(a.tries) + " boot tries left"
-                                     : "count " + std::to_string(r_.count));
+    if (!a.successful && a.tries <= kInstallTries)
+        return install_exit(std::to_string(a.tries) + " boot tries left");
     say(r_.reserved[0] & kRecHoldDone ? "card checking" : "hold");
     return UpdEnd::Install;
 }
@@ -893,7 +892,12 @@ UpdEnd Engine::run()
     }
     if (stop("count"))
         return UpdEnd::Reboot;
-    have_ab_ = ab_read(env_.misc, ab_, env_.io) == AbError::Ok;
+    AbError ae = ab_read(env_.misc, ab_, env_.io);
+    have_ab_ = ae == AbError::Ok;
+    if (r_.kind == RecKind::Install && r_.state == RecState::Armed && !have_ab_) {
+        log(std::string("install armed, a/b data not read: ") + ab_error_name(ae));
+        return refuse(std::string("a/b data: ") + ab_error_name(ae));
+    }
     if (r_.kind == RecKind::Install)
         return install_boot();
     bool equal[kRecEntries] = {};

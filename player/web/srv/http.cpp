@@ -71,7 +71,7 @@ bool request_line(std::string_view s, Request& r)
     return true;
 }
 
-bool header_line(std::string_view s, Request& r, bool& host, bool& origin, bool& key, bool& version)
+bool header_line(std::string_view s, Request& r, bool& host, bool& origin, bool& key, bool& version, bool& range)
 {
     size_t c = 0;
     while (c < s.size() && tchar((unsigned char)s[c]))
@@ -100,6 +100,8 @@ bool header_line(std::string_view s, Request& r, bool& host, bool& origin, bool&
         return once(key, r.key);
     if (same(name, "sec-websocket-version"))
         return once(version, r.version);
+    if (same(name, "range"))
+        return once(range, r.range);
     if (same(name, "upgrade"))
         join(r.upgrade, v);
     else if (same(name, "connection"))
@@ -185,7 +187,7 @@ Head head_parse(const char* p, size_t n, Request& r, size_t& used)
         return n >= kHeadMax ? Head::Big : Head::More;
     used = end;
     r = Request();
-    bool first = true, host = false, origin = false, key = false, version = false;
+    bool first = true, host = false, origin = false, key = false, version = false, range = false;
     for (size_t at = 0;;) {
         size_t e = at;
         while (p[e] != '\r')
@@ -195,7 +197,7 @@ Head head_parse(const char* p, size_t n, Request& r, size_t& used)
         if (e == at)
             break;
         std::string_view line(p + at, e - at);
-        if (first ? !request_line(line, r) : !header_line(line, r, host, origin, key, version))
+        if (first ? !request_line(line, r) : !header_line(line, r, host, origin, key, version, range))
             return Head::Bad;
         first = false;
         at = e + 2;
@@ -217,6 +219,43 @@ bool etag_match(const std::string& list, const std::string& etag)
             t.erase(0, 2);
         return t.size() == etag.size() + 2 && t.front() == '"' && t.back() == '"' && !t.compare(1, etag.size(), etag);
     });
+}
+
+Range range_parse(const std::string& v, uint64_t size, uint64_t& from, uint64_t& to)
+{
+    auto num = [](std::string_view s, uint64_t& out) {
+        if (s.empty() || s.size() > 19 || s.find_first_not_of("0123456789") != std::string_view::npos)
+            return false;
+        out = 0;
+        for (char c : s)
+            out = out * 10 + (uint64_t)(c - '0');
+        return true;
+    };
+    size_t eq = v.find('=');
+    if (eq == std::string::npos || !same(trim(std::string_view(v).substr(0, eq)), "bytes"))
+        return Range::Whole;
+    std::string spec = trim(std::string_view(v).substr(eq + 1));
+    size_t dash = spec.find('-');
+    if (spec.find(',') != std::string::npos || dash == std::string::npos)
+        return Range::Whole;
+    std::string_view a = std::string_view(spec).substr(0, dash), b = std::string_view(spec).substr(dash + 1);
+    uint64_t x = 0, y = 0;
+    if (a.empty()) {
+        if (!num(b, y))
+            return Range::Whole;
+        if (!y || !size)
+            return Range::Bad;
+        from = y >= size ? 0 : size - y;
+        to = size - 1;
+        return Range::Part;
+    }
+    if (!num(a, x) || (!b.empty() && (!num(b, y) || y < x)))
+        return Range::Whole;
+    if (x >= size)
+        return Range::Bad;
+    from = x;
+    to = b.empty() ? size - 1 : std::min(y, size - 1);
+    return Range::Part;
 }
 
 bool manifest_parse(const std::string& text, std::vector<File>& out, std::string& why)

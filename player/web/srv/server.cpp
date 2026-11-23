@@ -12,6 +12,7 @@
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <string_view>
 #include <unistd.h>
 
 #include "../../core/clock.h"
@@ -31,6 +32,8 @@ const char* reason(int code)
     switch (code) {
     case 200:
         return "OK";
+    case 206:
+        return "Partial Content";
     case 304:
         return "Not Modified";
     case 400:
@@ -45,6 +48,8 @@ const char* reason(int code)
         return "Misdirected Request";
     case 426:
         return "Upgrade Required";
+    case 416:
+        return "Range Not Satisfiable";
     case 431:
         return "Request Header Fields Too Large";
     case 500:
@@ -72,6 +77,26 @@ bool nonblock(int fd)
 bool again()
 {
     return errno == EAGAIN || errno == EWOULDBLOCK;
+}
+
+bool hex_id(std::string_view s)
+{
+    if (s.size() != kStreamIdHex)
+        return false;
+    for (char c : s)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return false;
+    return true;
+}
+
+bool mime_ok(std::string_view s)
+{
+    if (s.empty() || s.size() > 127 || s.find('/') == std::string_view::npos)
+        return false;
+    for (unsigned char c : s)
+        if (c < ' ' || c >= 0x7f)
+            return false;
+    return true;
 }
 
 }
@@ -108,6 +133,8 @@ Server::~Server()
 {
     for (auto& c : conns_)
         kill(*c);
+    for (Stream& s : streams_)
+        ::close(s.fd);
     if (ep_ >= 0)
         ::close(ep_);
 }
@@ -182,13 +209,16 @@ int Server::wait_ms(int timeout_ms) const
     int64_t t = timeout_ms < 0 ? INT64_MAX : timeout_ms;
     for (const auto& p : conns_) {
         const Conn& c = *p;
-        if (c.dead || c.state == State::Ws)
+        if (c.dead || c.state == State::Ws || (c.state == State::Http && c.shared))
             continue;
         int64_t due = c.state == State::Closing ? c.since + lim_.linger_ms : c.last + lim_.idle_ms;
         t = std::min(t, std::max<int64_t>(0, due - now_));
     }
     if (accept_off_)
         t = std::min(t, std::max<int64_t>(0, accept_at_ - now_));
+    for (const Stream& s : streams_)
+        if (s.owe)
+            t = std::min<int64_t>(t, kTellRetryMs);
     return t == INT64_MAX ? -1 : (int)std::min<int64_t>(t, INT_MAX);
 }
 
@@ -261,7 +291,7 @@ void Server::admit(int s, uint32_t ip)
             all++;
             same += c->ip == ip;
         }
-    if (same >= kConnPerIp) {
+    if (same >= (streaming(ip) ? kConnStreamIp : kConnPerIp)) {
         if (!evict(ip, true)) {
             ::close(s);
             return;
@@ -292,7 +322,7 @@ bool Server::evict(uint32_t ip, bool same_ip)
 {
     Conn* old = nullptr;
     for (auto& c : conns_)
-        if (!c->dead && c->state != State::Ws && (!same_ip || c->ip == ip) && (!old || c->id < old->id))
+        if (!c->dead && c->state != State::Ws && !live(*c) && (!same_ip || c->ip == ip) && (!old || c->id < old->id))
             old = c.get();
     if (old)
         kill(*old);
@@ -302,7 +332,7 @@ bool Server::evict(uint32_t ip, bool same_ip)
 void Server::ctl_read()
 {
     for (;;) {
-        char buf[64];
+        char buf[256];
         alignas(cmsghdr) char cb[CMSG_SPACE(sizeof(int) * 4)];
         iovec iv {buf, sizeof buf};
         msghdr m {};
@@ -332,6 +362,16 @@ void Server::ctl_read()
             return;
         }
         std::string msg(buf, (size_t)n);
+        if (!(m.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) &&
+            (!msg.compare(0, 7, "stream ") || !msg.compare(0, 4, "end ") || msg == "drop")) {
+            if (!ctl_stream(msg, fds)) {
+                for (int f : fds)
+                    ::close(f);
+                fault("a stream message out of the protocol");
+                return;
+            }
+            continue;
+        }
         bool link = msg == "ok" && fds.size() == 1, full = msg == "full" && fds.empty();
         int type = 0;
         socklen_t tl = sizeof type;
@@ -363,6 +403,106 @@ void Server::ctl_read()
         }
         drive(*c);
     }
+}
+
+bool Server::ctl_stream(const std::string& msg, const std::vector<int>& fds)
+{
+    if (msg == "drop") {
+        if (!fds.empty())
+            return false;
+        while (!streams_.empty())
+            end_stream(streams_.front().id);
+        ssize_t n = send(ctl_, "dropped", 7, MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (n < 0 && (errno == EPIPE || errno == ECONNRESET))
+            stop_ = true;
+        else if (n != 7)
+            fault(std::string("control socket: ") + (n < 0 ? strerror(errno) : "short send"));
+        return true;
+    }
+    if (!msg.compare(0, 4, "end ")) {
+        if (!fds.empty() || !hex_id(std::string_view(msg).substr(4)))
+            return false;
+        end_stream(msg.substr(4));
+        return true;
+    }
+    std::string_view v(msg);
+    v.remove_prefix(7);
+    size_t a = v.find(' '), b = a == std::string_view::npos ? a : v.find(' ', a + 1);
+    size_t e = b == std::string_view::npos ? b : v.find(' ', b + 1);
+    if (fds.size() != 1 || e == std::string_view::npos)
+        return false;
+    std::string id(v.substr(0, a)), size(v.substr(a + 1, b - a - 1)), ip(v.substr(b + 1, e - b - 1));
+    std::string mime(v.substr(e + 1));
+    in_addr addr {};
+    char text[INET_ADDRSTRLEN] = {};
+    struct stat st;
+    if (!hex_id(id) || size.empty() || size.size() > 19 || size.find_first_not_of("0123456789") != std::string::npos ||
+        !mime_ok(mime) || inet_pton(AF_INET, ip.c_str(), &addr) != 1 || !inet_ntop(AF_INET, &addr, text, sizeof text) ||
+        ip != text || stream(id) || (int)streams_.size() >= kStreamMax || fstat(fds[0], &st) != 0 ||
+        !S_ISREG(st.st_mode) || std::to_string((uint64_t)st.st_size) != size ||
+        (fcntl(fds[0], F_GETFL) & O_ACCMODE) != O_RDONLY)
+        return false;
+    Stream s;
+    s.id = id;
+    s.mime = mime;
+    s.fd = fds[0];
+    s.ip = addr.s_addr;
+    s.size = (uint64_t)st.st_size;
+    streams_.push_back(s);
+    return true;
+}
+
+Server::Stream* Server::stream(const std::string& id)
+{
+    for (Stream& s : streams_)
+        if (s.id == id)
+            return &s;
+    return nullptr;
+}
+
+bool Server::streaming(uint32_t ip) const
+{
+    for (const Stream& s : streams_)
+        if (s.ip == ip)
+            return true;
+    return false;
+}
+
+bool Server::live(const Conn& c) const
+{
+    for (const Stream& s : streams_)
+        if (!c.stream.empty() && s.id == c.stream)
+            return true;
+    return false;
+}
+
+void Server::end_stream(const std::string& id)
+{
+    for (auto& c : conns_)
+        if (!c->dead && c->stream == id) {
+            if (c->shared && c->file >= 0)
+                kill(*c);
+            c->stream.clear();
+        }
+    for (size_t i = 0; i < streams_.size(); i++)
+        if (streams_[i].id == id) {
+            ::close(streams_[i].fd);
+            streams_.erase(streams_.begin() + (long)i);
+            return;
+        }
+}
+
+void Server::tell(Stream& s)
+{
+    std::string msg = "served " + s.id + " " + std::to_string(s.served);
+    ssize_t n = send(ctl_, msg.data(), msg.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
+    s.owe = n != (ssize_t)msg.size();
+    if (n == (ssize_t)msg.size())
+        s.told = s.served;
+    else if (n < 0 && (errno == EPIPE || errno == ECONNRESET))
+        stop_ = true;
+    else if (n < 0 && !again())
+        fault(std::string("control socket: ") + strerror(errno));
 }
 
 void Server::on_tcp(Conn& c, uint32_t ev)
@@ -463,6 +603,10 @@ void Server::serve(Conn& c, const Request& r)
             upgrade(c, r);
         return;
     }
+    if (!r.target.compare(0, 3, "/s/")) {
+        serve_stream(c, r, head, close);
+        return;
+    }
     size_t i = 0;
     while (i < files_.size() && files_[i].name != r.target)
         i++;
@@ -501,6 +645,52 @@ void Server::serve(Conn& c, const Request& r)
     c.file = fd;
     c.file_off = 0;
     c.file_left = f->size;
+}
+
+void Server::serve_stream(Conn& c, const Request& r, bool head, bool close)
+{
+    Stream* s = stream(r.target.substr(3));
+    if (!s || s->ip != c.ip) {
+        respond(c, 404, close);
+        return;
+    }
+    uint64_t from = 0, to = 0;
+    Range k = range_parse(r.range, s->size, from, to);
+    std::string tag = std::string("Accept-Ranges: bytes\r\nCache-Control: no-store\r\n") + kSafe;
+    if (close)
+        tag += "Connection: close\r\n";
+    c.close = close;
+    if (k == Range::Bad) {
+        c.tx += "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + std::to_string(s->size) +
+                "\r\nContent-Length: 0\r\n" + tag + "\r\n";
+        return;
+    }
+    if (k == Range::Whole) {
+        from = 0;
+        to = s->size ? s->size - 1 : 0;
+    }
+    uint64_t n = s->size ? to - from + 1 : 0;
+    c.tx += k == Range::Part ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + std::to_string(from) + "-" +
+                                   std::to_string(to) + "/" + std::to_string(s->size) + "\r\n"
+                             : std::string("HTTP/1.1 200 OK\r\n");
+    c.tx += "Content-Type: " + s->mime + "\r\nContent-Length: " + std::to_string(n) + "\r\n" + tag + "\r\n";
+    if (head || !n)
+        return;
+    Conn* old = nullptr;
+    int serving = 0;
+    for (auto& o : conns_)
+        if (o.get() != &c && !o->dead && o->shared && o->stream == s->id) {
+            serving++;
+            if (!old || o->id < old->id)
+                old = o.get();
+        }
+    if (serving >= kStreamConns)
+        kill(*old);
+    c.stream = s->id;
+    c.file = s->fd;
+    c.shared = true;
+    c.file_off = from;
+    c.file_left = n;
 }
 
 void Server::upgrade(Conn& c, const Request& r)
@@ -637,8 +827,11 @@ void Server::write_tcp(Conn& c)
     }
     while (c.file >= 0) {
         if (!c.file_left) {
-            ::close(c.file);
+            if (!c.shared)
+                ::close(c.file);
             c.file = -1;
+            c.shared = false;
+            c.stream.clear();
             return;
         }
         off_t o = (off_t)c.file_off;
@@ -647,6 +840,8 @@ void Server::write_tcp(Conn& c)
             c.file_off += (uint64_t)n;
             c.file_left -= (uint64_t)n;
             c.last = now_;
+            if (Stream* s = c.shared ? stream(c.stream) : nullptr)
+                s->served += (uint64_t)n;
         } else if (n < 0 && again()) {
             return;
         } else if (!(n < 0 && errno == EINTR)) {
@@ -677,6 +872,10 @@ void Server::closing(Conn& c)
 
 void Server::kill(Conn& c)
 {
+    if (c.shared)
+        c.file = -1;
+    c.shared = false;
+    c.stream.clear();
     for (int* f : {&c.fd, &c.link, &c.file})
         if (*f >= 0) {
             ::close(*f);
@@ -733,10 +932,17 @@ void Server::expire()
         listen_on(true);
     for (auto& p : conns_) {
         Conn& c = *p;
-        if (c.dead || c.state == State::Ws)
+        if (c.dead || c.state == State::Ws || (c.state == State::Http && c.shared))
             continue;
         if (c.state == State::Closing ? now_ - c.since >= lim_.linger_ms : now_ - c.last >= lim_.idle_ms)
             kill(c);
+    }
+    for (Stream& s : streams_) {
+        bool sending = false;
+        for (const auto& c : conns_)
+            sending = sending || (!c->dead && c->shared && c->stream == s.id);
+        if (s.served != s.told && (!sending || s.served - s.told >= kServedStep) && !stop_)
+            tell(s);
     }
 }
 

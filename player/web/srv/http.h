@@ -13,7 +13,7 @@ constexpr int kManifestRows = 256;
 constexpr const char* kSubprotocol = "funeos-link.1";
 
 struct Request {
-    std::string method, target, host, origin, upgrade, connection, key, version, protocol, match;
+    std::string method, target, host, origin, upgrade, connection, key, version, protocol, match, range;
     int minor = 0;
     bool body = false;
 };
@@ -23,6 +23,10 @@ enum class Head : uint8_t { More, Done, Big, Bad };
 Head head_parse(const char* p, size_t n, Request& r, size_t& used);
 bool has_token(const std::string& list, const char* token);
 bool etag_match(const std::string& list, const std::string& etag);
+
+enum class Range : uint8_t { Whole, Part, Bad };
+
+Range range_parse(const std::string& v, uint64_t size, uint64_t& from, uint64_t& to);
 
 struct File {
     std::string name, type, etag, path;

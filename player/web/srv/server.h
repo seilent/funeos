@@ -15,6 +15,12 @@ constexpr size_t kBufMax = 65536;
 constexpr size_t kRxMax = 8192;
 constexpr int kConnMax = 8;
 constexpr int kConnPerIp = 2;
+constexpr int kConnStreamIp = 4;
+constexpr int kStreamMax = 2;
+constexpr int kStreamConns = 2;
+constexpr int64_t kTellRetryMs = 100;
+constexpr size_t kStreamIdHex = 32;
+constexpr uint64_t kServedStep = 262144;
 constexpr int kSockBuf = 65536;
 constexpr int64_t kIdleMs = 30000;
 constexpr int64_t kLingerMs = 1000;
@@ -37,6 +43,7 @@ public:
     int run();
     int conns() const;
     size_t held() const;
+    size_t streams() const { return streams_.size(); }
 
 private:
     enum class State : uint8_t { Http, Open, Ws, Closing };
@@ -46,11 +53,19 @@ private:
         int fd = -1, link = -1, file = -1;
         uint32_t ip = 0, fd_mask = 0, link_mask = 0;
         State state = State::Http;
-        std::string rx, tx, up, accept;
+        std::string rx, tx, up, accept, stream;
         WsReader ws;
         uint64_t file_off = 0, file_left = 0;
         int64_t last = 0, since = 0;
-        bool close = false, eof = false, shut = false, link_armed = false, dead = false;
+        bool close = false, eof = false, shut = false, link_armed = false, dead = false, shared = false;
+    };
+
+    struct Stream {
+        std::string id, mime;
+        int fd = -1;
+        uint32_t ip = 0;
+        uint64_t size = 0, served = 0, told = 0;
+        bool owe = false;
     };
 
     Conn* find(uint64_t id);
@@ -66,6 +81,13 @@ private:
     void drive(Conn& c);
     bool next_request(Conn& c);
     void serve(Conn& c, const Request& r);
+    void serve_stream(Conn& c, const Request& r, bool head, bool close);
+    Stream* stream(const std::string& id);
+    bool streaming(uint32_t ip) const;
+    bool live(const Conn& c) const;
+    bool ctl_stream(const std::string& msg, const std::vector<int>& fds);
+    void end_stream(const std::string& id);
+    void tell(Stream& s);
     void upgrade(Conn& c, const Request& r);
     void respond(Conn& c, int code, bool close, const char* extra = "");
     void frame(Conn& c, uint8_t op, const void* p, size_t n);
@@ -86,6 +108,7 @@ private:
     Limits lim_;
     std::string host_, host_port_, origin_;
     std::vector<std::unique_ptr<Conn>> conns_;
+    std::vector<Stream> streams_;
     std::deque<uint64_t> opens_;
     std::vector<uint8_t> scratch_;
     uint64_t next_ = 1;

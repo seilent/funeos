@@ -130,21 +130,28 @@ bool same_phase(Page a, Page b)
     return a == b || (early(a) && early(b));
 }
 
-int gate_picture(Gate g)
+int page_picture(Page p, Gate g, unsigned dpi)
 {
+    bool big = dpi >= 192;
     switch (g) {
     case Gate::RecMenu:
-        return IDB_G_RECMENU;
+        return big ? IDB_G_RECMENU_192 : IDB_G_RECMENU;
     case Gate::ToFastboot:
-        return IDB_G_TO_FASTBOOT;
+        return big ? IDB_G_TO_FASTBOOT_192 : IDB_G_TO_FASTBOOT;
     case Gate::RestoreUnit:
-        return IDB_G_RESTORE_UNIT;
+        return big ? IDB_G_RESTORE_UNIT_192 : IDB_G_RESTORE_UNIT;
     case Gate::Charger:
         return IDB_G_CHARGER;
+    case Gate::None:
+        return p != Page::Handoff ? 0 : big ? IDB_HANDOFF_192 : IDB_HANDOFF;
     default:
         break;
     }
     return 0;
 }
+
+Gate end_gate(const FlowResult& r) { return r.code == "handed" ? Gate::None : Gate::Wait; }
+
+bool has_picture(Page p, Gate g) { return page_picture(p, g, 96) != 0; }
 
 }

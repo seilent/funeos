@@ -6,6 +6,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -28,8 +29,9 @@ namespace fd::inst {
 
 namespace {
 
-constexpr UINT kEventMsg = WM_APP + 1;
+constexpr UINT kEventMsg = WM_APP + 1, kApplyMsg = WM_APP + 2;
 constexpr int kPages = (int)Page::Count;
+constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
 const char* const kIntro = "Installs funeOS on a Sony NW-A105, or puts Android back on it.";
 const char* const kStopsAfter = "Stops after this step.";
@@ -65,6 +67,7 @@ struct App {
     HINSTANCE inst = nullptr;
     HWND sheet = nullptr, sink = nullptr;
     HWND pages[kPages] = {};
+    int pictures[kPages] = {};
     PageState state[kPages];
     Page shown = Page::Welcome, target = Page::Welcome;
     std::vector<Page> trail;
@@ -78,6 +81,7 @@ struct App {
     DriverDev driver_dev;
     Journal last_journal;
     ReportIn last;
+    std::string last_log;
     bool have_last = false;
 };
 
@@ -216,6 +220,7 @@ DWORD WINAPI work(void*)
     if (!why.empty()) {
         log.line("error: " + why);
         end->result = {Outcome::Failed, "start", why, "Nothing on the player was changed."};
+        g->last_log = log.path();
         post(end);
         return 0;
     }
@@ -246,6 +251,7 @@ DWORD WINAPI work(void*)
     g->last = in;
     g->last.journal = &g->last_journal;
     g->have_last = true;
+    g->last_log = log.path();
     post(end);
     return 0;
 }
@@ -270,6 +276,110 @@ DWORD WINAPI driver_work(void*)
 
 void set_text(HWND h, int id, const std::string& s) { SetDlgItemTextW(h, id, wide(s).c_str()); }
 
+RECT child_rect(HWND h, HWND c)
+{
+    RECT r = {};
+    GetWindowRect(c, &r);
+    MapWindowPoints(nullptr, h, (POINT*)&r, 2);
+    return r;
+}
+
+int dlu_y(HWND h, int dlu)
+{
+    RECT r = {0, 0, 0, dlu};
+    MapDialogRect(h, &r);
+    return r.bottom;
+}
+
+int text_rows(HWND c)
+{
+    int n = GetWindowTextLengthW(c);
+    std::wstring t(n + 1, L'\0');
+    GetWindowTextW(c, &t[0], n + 1);
+    RECT r = {};
+    GetClientRect(c, &r);
+    r.bottom = 0;
+    HDC dc = GetDC(c);
+    HGDIOBJ old = SelectObject(dc, (HGDIOBJ)SendMessageW(c, WM_GETFONT, 0, 0));
+    TEXTMETRICW tm = {};
+    GetTextMetricsW(dc, &tm);
+    DrawTextW(dc, t.c_str(), n, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(c, dc);
+    LONG line = std::max<LONG>(tm.tmHeight, 1);
+    return (int)std::max<LONG>((r.bottom + line - 1) / line, 1) * 8;
+}
+
+std::wstring fit_paths(HWND c, const std::string& text)
+{
+    RECT r = {};
+    GetClientRect(c, &r);
+    HDC dc = GetDC(c);
+    HDC mem = CreateCompatibleDC(dc);
+    HGDIOBJ old = SelectObject(mem, (HGDIOBJ)SendMessageW(c, WM_GETFONT, 0, 0));
+    std::wstring out;
+    for (const std::string& l : lines_of(text)) {
+        std::wstring w = wide(l);
+        if (w.find(L'\\') != std::wstring::npos) {
+            int n = (int)w.size();
+            w.append(4, L'\0');
+            RECT fit = {0, 0, r.right, r.bottom};
+            DrawTextW(mem, &w[0], n, &fit, DT_PATH_ELLIPSIS | DT_MODIFYSTRING | DT_SINGLELINE | DT_NOPREFIX);
+            w.resize(w.find(L'\0'));
+        }
+        out += w + L"\n";
+    }
+    if (!out.empty())
+        out.pop_back();
+    SelectObject(mem, old);
+    DeleteDC(mem);
+    ReleaseDC(c, dc);
+    return out;
+}
+
+int put_row(HWND h, HWND c, int top, int height, bool size)
+{
+    RECT r = child_rect(h, c);
+    SetWindowPos(c, nullptr, r.left, dlu_y(h, top), r.right - r.left, dlu_y(h, height),
+                 SWP_NOZORDER | SWP_NOACTIVATE | (size ? 0 : SWP_NOSIZE));
+    return top + height;
+}
+
+void place_rows(HWND h, HWND pic)
+{
+    HWND text = GetDlgItem(h, IDC_TEXT), status = GetDlgItem(h, IDC_STATUS);
+    int cy = dlu_y(h, 8);
+    if (!text || !status || cy <= 0)
+        return;
+    int y = put_row(h, text, MulDiv(child_rect(h, text).top, 8, cy), text_rows(text), true);
+    HANDLE b = pic ? (HANDLE)SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0) : nullptr;
+    BITMAP bm = {};
+    if (b && GetObjectW(b, sizeof bm, &bm)) {
+        y = put_row(h, pic, y + kRelated, (bm.bmHeight * 8 + cy - 1) / cy, false);
+        SetWindowPos(pic, nullptr, 0, 0, bm.bmWidth, bm.bmHeight, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    y = put_row(h, status, y + kUnrelated, text_rows(status), true);
+    struct Row {
+        int ids[2], gap, height;
+    } rows[] = {{{IDC_PROGRESS, 0}, kRelated, 8},
+                {{IDC_DRIVER, 0}, kUnrelated, 14},
+                {{IDC_AWAKE, 0}, kUnrelated, 8},
+                {{IDC_RETRY, IDC_LOAD}, kUnrelated, 14},
+                {{IDC_TO_RESTORE, 0}, kUnrelated, 14}};
+    for (const Row& row : rows) {
+        bool placed = false;
+        for (int id : row.ids) {
+            HWND c = id ? GetDlgItem(h, id) : nullptr;
+            if (c && (GetWindowLongW(c, GWL_STYLE) & WS_VISIBLE)) {
+                put_row(h, c, y + row.gap, row.height, true);
+                placed = true;
+            }
+        }
+        if (placed)
+            y += row.gap + row.height;
+    }
+}
+
 bool event_page(Page p)
 {
     return page_works(p) || p == Page::Erase || p == Page::Confirm || p == Page::Handoff || p == Page::Done ||
@@ -283,9 +393,6 @@ void apply(Page p)
         return;
     const PageState& s = st(p);
     set_text(h, IDC_TEXT, s.text);
-    set_text(h, IDC_STATUS, g->worker && g->cancel     ? kStopsAfter
-                            : g->quit && g->driver_busy ? kDriverWait
-                                                        : s.status.c_str());
     HWND d = GetDlgItem(h, IDC_DRIVER);
     if (d) {
         ShowWindow(d, s.gate == Gate::Driver ? SW_SHOW : SW_HIDE);
@@ -293,14 +400,26 @@ void apply(Page p)
     }
     HWND pic = GetDlgItem(h, IDC_PICTURE);
     if (pic) {
-        int id = gate_picture(s.gate);
-        HANDLE b = id ? LoadImageW(g->inst, MAKEINTRESOURCEW(id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION) : nullptr;
-        HANDLE old = (HANDLE)SendMessageW(pic, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)b);
-        if (old)
-            DeleteObject(old);
-        if (b && (HANDLE)SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0) != b)
-            DeleteObject(b);
+        int id = page_picture(p, s.gate, GetDpiForWindow(h));
+        if (id != g->pictures[(int)p]) {
+            HANDLE b =
+                id ? LoadImageW(g->inst, MAKEINTRESOURCEW(id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION) : nullptr;
+            HANDLE old = (HANDLE)SendMessageW(pic, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)b);
+            if (old)
+                DeleteObject(old);
+            if (b && (HANDLE)SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0) != b)
+                DeleteObject(b);
+            g->pictures[(int)p] = id;
+        }
+        ShowWindow(pic, SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0) ? SW_SHOW : SW_HIDE);
     }
+    HWND status = GetDlgItem(h, IDC_STATUS);
+    if (status) {
+        std::string t = g->worker && g->cancel ? kStopsAfter : g->quit && g->driver_busy ? kDriverWait : s.status;
+        bool fit = pic && SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0);
+        SetWindowTextW(status, (fit ? fit_paths(status, t) : wide(t)).c_str());
+    }
+    place_rows(h, pic);
 }
 
 Page back_to(Page p)
@@ -348,6 +467,7 @@ void start()
 {
     for (PageState& s : g->state)
         s = PageState();
+    st(Page::Handoff).gate = Gate::Wait;
     InterlockedExchange(&g->cancel, 0);
     InterlockedExchange(&g->report, 0);
     g->waiting = false;
@@ -459,12 +579,29 @@ void read_choices(HWND h)
                                                                               : PartSet::Small;
 }
 
+void log_after_end()
+{
+    Log log(system_clock());
+    if (g->last_log.empty() || !log.open(g->last_log))
+        return;
+    std::vector<std::string> lines;
+    EnterCriticalSection(&g->lock);
+    lines.swap(g->driver_log);
+    LeaveCriticalSection(&g->lock);
+    for (const std::string& l : lines)
+        log.line("driver: " + l);
+    for (const std::string& l : log.tail())
+        g->last.log.push_back(l);
+}
+
 void handle(const Event& e)
 {
     switch (e.kind) {
     case Ev::Show:
         st(e.page).text = e.text;
         st(e.page).gate = e.gate;
+        if (has_picture(e.page, e.gate))
+            st(e.page).status.clear();
         apply(e.page);
         navigate(e.page);
         break;
@@ -513,6 +650,7 @@ void handle(const Event& e)
         const FlowResult& r = e.result;
         if (r.outcome == Outcome::Done && g->mode == "install" && !r.text.empty()) {
             st(Page::Handoff).text = r.text;
+            st(Page::Handoff).gate = end_gate(r);
             st(Page::Handoff).status = r.state + "\n" + kFolderLine + e.extra;
             apply(Page::Handoff);
             navigate(Page::Handoff);
@@ -540,8 +678,15 @@ void handle(const Event& e)
         g->driver = nullptr;
         g->driver_busy = false;
         g->quit = false;
-        if (!e.text.empty())
+        if (!e.text.empty() && !has_picture(g->target, st(g->target).gate)) {
             st(g->target).status = e.text;
+        } else if (!e.text.empty()) {
+            EnterCriticalSection(&g->lock);
+            g->driver_log.push_back("result not shown under the picture: " + e.text);
+            LeaveCriticalSection(&g->lock);
+        }
+        if (!g->worker)
+            log_after_end();
         apply(g->target);
         buttons(g->shown);
         break;
@@ -711,6 +856,14 @@ INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return TRUE;
     }
     Page p = (Page)GetWindowLongPtrW(h, GWLP_USERDATA);
+    if (m == WM_DPICHANGED_AFTERPARENT) {
+        PostMessageW(h, kApplyMsg, 0, 0);
+        return FALSE;
+    }
+    if (m == kApplyMsg) {
+        apply(p);
+        return TRUE;
+    }
     if (m == WM_COMMAND && HIWORD(w) == BN_CLICKED) {
         command(h, p, LOWORD(w));
         return TRUE;

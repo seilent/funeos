@@ -228,8 +228,8 @@ setup_list=(setup:500:offer setup:500:offer:0 setup:500:sheet setup:500:confirm 
     settings:500:restore:confirm settings:1200:pivot:power:sleepflag settings:500:focus:whenidle:sleepflag)
 for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
 [[ $board == a105 ]] && shot_list+=("${setup_list[@]}")
-[[ $board == a105 ]] && shot_list+=(recovery:500:menu recovery:500:menu:1 recovery:500:menu:3 recovery:500:confirm
-    recovery:500:slotb recovery:500:slotbconfirm recovery:500:menub
+[[ $board == a105 ]] && shot_list+=(recovery:500:menu recovery:500:menu:1 recovery:500:menu:2 recovery:500:menu:3
+    recovery:500:confirm recovery:500:slotb recovery:500:slotbconfirm recovery:500:menub
     recovery:500:restarting recovery:500:checking recovery:500:writing recovery:500:battery recovery:500:batterywriting
     recovery:500:finished recovery:500:hold recovery:500:hold:copy recovery:500:hold:confirm recovery:500:install
     recovery:500:install:confirm recovery:500:install:card:0 recovery:500:install:card:1 recovery:500:install:card:2

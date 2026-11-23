@@ -34,6 +34,8 @@ Page ask_page(Ask a);
 bool ask_on_page(Ask a);
 bool page_works(Page p);
 bool same_phase(Page a, Page b);
-int gate_picture(Gate g);
+int page_picture(Page p, Gate g, unsigned dpi);
+Gate end_gate(const FlowResult& r);
+bool has_picture(Page p, Gate g);
 
 }

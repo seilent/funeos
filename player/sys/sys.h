@@ -115,6 +115,7 @@ public:
     UsbMode usb_row() const { return usb_.pick(); }
     bool usb_audio() const { return usb_.audio_up(); }
     bool usb_failed() const { return usb_.failed(); }
+    bool usb_switch_failed() const { return usb_.switch_failed(); }
     void set_usb_feedback(bool on) { usb_.set_feedback(on); }
     bool usb_dock_file() const { return usb_.dock_file(); }
     bool usb_debug_ok() const { return sd_.state() != SdState::Exported; }

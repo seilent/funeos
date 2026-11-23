@@ -435,7 +435,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     bool dock = !board::kUsbCleared || info_.dock_file;
     if (!host)
-        row(Key::UsbMode, "usb mode", dock ? "dock" : kUsbNames[(int)um], dock);
+        row(Key::UsbMode, "usb mode",
+            dock ? "dock"
+                 : std::string(kUsbNames[(int)um]) +
+                       (info_.usb_failed && !(editing_ && edit_key_ == Key::UsbMode) ? " (failed)" : ""),
+            dock);
     if (!host && info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
     bool debug = editing_ && edit_key_ == Key::UsbDebug ? debug_draft_ : info_.usb_debug_held || prefs_.usb_debug;

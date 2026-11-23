@@ -30,6 +30,7 @@ public:
     }
     virtual bool usb_mtp_up() const { return false; }
     virtual bool usb_mtp_busy() const { return false; }
+    virtual bool usb_switch_failed() const { return false; }
     virtual void keep_playing() = 0;
     virtual void usb_audio_answer() {}
     virtual bool leave_storage(UsbLeave why) = 0;
@@ -101,6 +102,7 @@ public:
     bool usb_mtp(bool from_dialog) override { return s_.usb_mtp(from_dialog); }
     bool usb_mtp_up() const override { return s_.usb_mtp_up(); }
     bool usb_mtp_busy() const override { return s_.usb_mtp_busy(); }
+    bool usb_switch_failed() const override { return s_.usb_switch_failed(); }
     void keep_playing() override { s_.keep_playing(); }
     void usb_audio_answer() override { s_.usb_audio_answer(); }
     bool leave_storage(UsbLeave why) override { return s_.leave_storage(why); }

@@ -28,7 +28,7 @@ struct SettingsInfo {
     bool jack_detect = board::kJackKind != board::JackKind::None;
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
     int songs = 0, not_read = 0, wifi_saved = -1;
-    bool scanning = false;
+    bool scanning = false, usb_failed = false;
     uint32_t pcm_rate = 0;
     std::string pcm_format, version, binary, root, eq, ear_eq;
     int64_t wall = 0;
@@ -50,7 +50,7 @@ struct SettingsInfo {
                formattable == o.formattable &&
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
                kbd_test == o.kbd_test && songs == o.songs && not_read == o.not_read && wifi_saved == o.wifi_saved &&
-               scanning == o.scanning &&
+               scanning == o.scanning && usb_failed == o.usb_failed &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset &&

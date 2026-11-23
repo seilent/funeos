@@ -66,6 +66,7 @@ public:
     bool take(UsbEvent& e);
     bool audio_up() const { return current_ == UsbMode::Audio; }
     bool failed() const { return failed_; }
+    bool switch_failed() const { return switch_failed_; }
     void set_feedback(bool on);
     bool unplugged() const { return read_state() == "DISCONNECTED"; }
     void set_debug(bool on, bool user);
@@ -106,6 +107,8 @@ private:
     int bind_mtp();
     void mtp_failed(const std::string& why);
     std::string links() const;
+    void switch_state(UsbMode to, const std::string& why, bool watched);
+    void switch_record(const std::string& what);
     std::string serial() const;
     void debug_step();
     void link_step();
@@ -125,7 +128,8 @@ private:
     int gone_ = 0;
     bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
-    bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false;
+    bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false, switch_noted_ = false, switch_failed_ = false;
+    bool switch_recorded_ = false;
     bool answer_owed_ = false;
     bool names_ = false, inquiry_noted_ = false;
     int fb_written_ = -1;

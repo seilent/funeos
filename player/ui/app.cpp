@@ -12860,6 +12860,7 @@ SettingsInfo App::settings_info() const
         i.adb_off = sys_->usb_adb_down();
     }
     i.usb_dac = usb_dac_on();
+    i.usb_failed = sys_ && sys_->usb_switch_failed();
     i.jack_detect = jack_detect_;
     i.sleep = sleep_facts_.flag;
     std::shared_ptr<const Snapshot> lib = hub_.library();

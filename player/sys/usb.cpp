@@ -117,8 +117,11 @@ void Usb::watchdog()
     if (adb_off_running() || !watch_ || --watch_ > 0 || bound())
         return;
     tries_ = 2;
-    failed_ = failed_ || mode() == UsbMode::Audio;
     fprintf(stderr, "funeos: usb udc unbound after the switch, %s\n", functions_of(target(), debug_));
+    if (!switch_recorded_)
+        switch_record(std::string("udc unbound after the switch ") + functions_of(target(), debug_) + " down " + links());
+    switch_recorded_ = false;
+    switch_state(target(), "udc unbound after the switch", true);
 }
 
 void Usb::unbound_check()
@@ -126,8 +129,10 @@ void Usb::unbound_check()
     bool lone = board::kGadget == board::Gadget::Configfs && debug_ && !watch_ && !adb_off_running() && !bound() &&
                 exists(p_.gadget + "/configs/c.1/ffs.adb");
     lone_ = lone ? lone_ + 1 : 0;
-    if (lone_ == 3)
+    if (lone_ == 3) {
         fprintf(stderr, "funeos: usb udc unbound, adb linked, no adbd bind\n");
+        switch_record("udc unbound, adb linked, no adbd bind");
+    }
 }
 
 pid_t Usb::running(const char* comm) const
@@ -257,6 +262,7 @@ void Usb::debug_step()
     adb_down_ = false;
     off_owed_ = false;
     debug_ = want_debug_;
+    tries_ = 0;
     if (debug_) {
         adb_spawn("on");
         return;
@@ -267,7 +273,7 @@ void Usb::debug_step()
 
 void Usb::link_step()
 {
-    if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running())
+    if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running() || tries_ >= 2)
         return;
     std::string c = p_.gadget + "/configs/c.1/";
     if (!exists(p_.gadget + "/functions/ffs.adb") || !exists(p_.ffs + "/ep1") || exists(c + "ffs.adb") ||
@@ -355,6 +361,8 @@ void Usb::poll()
         unplug_error_ = false;
     if (!gone_ && configured() && !plugged_) {
         plugged_ = true;
+        tries_ = 0;
+        switch_noted_ = false;
         answer_owed_ = answer() == "storage";
     }
     if (gone_ && dialog_) {
@@ -365,7 +373,8 @@ void Usb::poll()
         stuck_logged_ = false;
         unlink(p_.session.c_str());
         plugged_ = mtp_blocked_ = mtp_noted_ = storage_failed_ = false;
-        answer_owed_ = false;
+        answer_owed_ = switch_noted_ = false;
+        tries_ = 0;
         log_info("funeos: usb disconnected, plug session ends\n");
         if (sd_.state() == SdState::Exported)
             ev_.push_back({UsbEvent::ConfirmClose});
@@ -440,15 +449,19 @@ void Usb::mtp_failed(const std::string& why)
 
 std::string Usb::links() const
 {
-    std::string out;
+    std::vector<std::string> names;
     if (DIR* d = opendir((p_.gadget + "/configs/c.1").c_str())) {
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
             if (n != "." && n != ".." && n.find('.') != std::string::npos)
-                out += (out.empty() ? "" : ",") + n;
+                names.push_back(n);
         }
         closedir(d);
     }
+    std::sort(names.begin(), names.end());
+    std::string out;
+    for (const std::string& n : names)
+        out += (out.empty() ? "" : ",") + n;
     return out.empty() ? "none" : out;
 }
 
@@ -473,6 +486,7 @@ void Usb::mtp_poll()
     mtp_->remove();
     current_ = current();
     watch_ = 3;
+    switch_recorded_ = false;
     if (!x.expected) {
         fprintf(stderr, "funeos: usb mtp %s, %s until the next plug or pick\n",
                 x.ready ? "server exited" : "server did not start", debug_ ? "adb alone" : "dock");
@@ -518,11 +532,11 @@ void Usb::mtp_step()
     if (current() == UsbMode::Mtp || !mtp_->ready() || mtp_->stopping())
         return;
     watch_ = 3;
-    UsbMode was = current();
+    switch_recorded_ = false;
     if (int e = bind_mtp()) {
-        std::string set = bound() && current() == was ? std::string(functions_of(was, debug_)) + " kept"
-                                                        : "udc unbound, " + links();
+        std::string set = bound() ? links() + " kept" : "udc unbound, " + links();
         fprintf(stderr, "funeos: usb mtp switch failed, %s\n", set.c_str());
+        switch_recorded_ = true;
         mtp_->stop(now, 2000);
         mtp_failed("switch " + std::string(strerror(e)) + ", " + set);
     }
@@ -666,7 +680,7 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
         mtp_blocked_ = false;
         answer_owed_ = false;
     }
-    failed_ = false;
+    failed_ = switch_failed_ = false;
     row_ = board::kUsbCleared ? m : UsbMode::Dock;
     ask_ = ask;
     row_set_ = true;
@@ -845,19 +859,60 @@ int Usb::bind_set(UsbMode to, Owner own)
 
 void Usb::gadget(UsbMode to, bool cls)
 {
-    bool cfs = board::kGadget == board::Gadget::Configfs;
-    if (cfs)
-        watch_ = 3;
-    if (cfs ? bind_set(to) : write_set(functions_of(to), cls, to == UsbMode::Audio)) {
-        fprintf(stderr, "funeos: usb switch failed, falling back to %s\n", debug_ ? "adb" : "dock");
-        failed_ = failed_ || to == UsbMode::Audio;
-        storage_failed_ = storage_failed_ || to == UsbMode::Storage;
-        if (cfs)
-            bind_set(UsbMode::Dock);
-        else
-            write_set("adb", true, false);
-    } else if (to == UsbMode::Storage) {
-        storage_failed_ = false;
+    tried_mode_ = to;
+    if (board::kGadget != board::Gadget::Configfs) {
+        if (write_set(functions_of(to), cls, to == UsbMode::Audio)) {
+            fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to));
+            failed_ = failed_ || to == UsbMode::Audio;
+            storage_failed_ = storage_failed_ || to == UsbMode::Storage;
+        } else if (to == UsbMode::Storage) {
+            storage_failed_ = false;
+        }
+        return;
+    }
+    watch_ = 3;
+    switch_recorded_ = false;
+    int e = bind_set(to);
+    if (!e) {
+        if (to == UsbMode::Storage)
+            storage_failed_ = false;
+        return;
+    }
+    bool up = bound();
+    std::string ls = links(), set = up ? ls + " kept" : "udc unbound, " + ls;
+    fprintf(stderr, "funeos: usb switch to %s failed, %s\n", functions_of(to, debug_), set.c_str());
+    switch_record("switch " + std::string(functions_of(to, debug_)) + " " + std::to_string(e) + " bound " +
+                  (up ? "1 kept " + ls : "0 kept none down " + ls));
+    tries_ = 2;
+    switch_recorded_ = true;
+    storage_failed_ = storage_failed_ || to == UsbMode::Storage;
+    current_ = current();
+    switch_state(to, "switch failed, " + set, false);
+}
+
+void Usb::switch_record(const std::string& what)
+{
+    fail_record(p_.fail, "usb",
+                what + " debug " + (debug_ ? "on" : "off") + " cfg " + (host_cfg_ ? "1" : "0") + " stash " +
+                    (adb_stash_ ? "1" : "0"));
+}
+
+void Usb::switch_state(UsbMode to, const std::string& why, bool watched)
+{
+    switch_failed_ = true;
+    bool store = to == UsbMode::Storage && !(bound() && current() == UsbMode::Storage) &&
+                 (!watched || answer() == "storage");
+    if (to == UsbMode::Audio) {
+        failed_ = true;
+    } else if (to == UsbMode::Mtp && watched) {
+        if (!mtp_noted_)
+            ev_.push_back({UsbEvent::Note, SdNote::MtpUnavailable});
+        mtp_noted_ = true;
+    } else if (to == UsbMode::Mtp) {
+        mtp_failed(why);
+    } else if (store && !switch_noted_) {
+        switch_noted_ = true;
+        ev_.push_back({UsbEvent::Note, SdNote::ExportFailed});
     }
 }
 
@@ -881,18 +936,26 @@ void Usb::apply()
     bool held = board::kGadget == board::Gadget::Configfs && !bound();
     bool match = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
     bool same = match && !held;
-    if (match && held && !watch_ && tries_ < 2)
+    if (match && held && !watch_ && tries_ == 0) {
         fprintf(stderr, "funeos: usb udc found unbound, %s\n", functions_of(want, debug_));
+        switch_record(std::string("udc found unbound ") + functions_of(want, debug_));
+    }
     bool change = (!same || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
+    bool whole = !debug_ || exists(p_.gadget + "/configs/c.1/ffs.adb") || !exists(p_.gadget + "/functions/ffs.adb");
     if (!change) {
-        tries_ = 0;
+        if (held) {
+            tries_ = std::max(tries_, 1);
+        } else if (whole) {
+            tries_ = 0;
+            switch_failed_ = false;
+        }
         failed_ = failed_ && want != UsbMode::Audio;
         names();
         return;
     }
     if (tried_mode_ != want)
         tries_ = 0;
-    if (tries_ >= 2)
+    if (tries_ >= 2 || (board::kGadget == board::Gadget::Configfs && trim(read_small(p_.online)) != "1"))
         return;
     tries_++;
     tried_mode_ = want;

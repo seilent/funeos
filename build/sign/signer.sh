@@ -1,3 +1,4 @@
+. "$repo/build/sign/signhost.sh"
 scratch=$(realpath -m "$repo/bench/out")
 gitdir=${FUNEOS_SIGN_GIT:-$repo}
 first=${FUNEOS_SIGN_FIRST:-}
@@ -16,7 +17,6 @@ signer_paths() {
     done
     lname=$1
     ledger=$HOME/keystores/ledger/$lname
-    host=keys-backup:/srv/keys-backup/ledger
     if [[ -n ${FUNEOS_SIGN_LEDGER:-} ]]; then
         inscratch "$FUNEOS_SIGN_LEDGER" ||
             die "FUNEOS_SIGN_LEDGER $FUNEOS_SIGN_LEDGER is not under fw-sign-test.sh's scratch dir $scratch/fwsign.*"
@@ -26,15 +26,18 @@ signer_paths() {
         [[ $FUNEOS_SIGN_HOST == local:* ]] && inscratch "${FUNEOS_SIGN_HOST#local:}" ||
             die "FUNEOS_SIGN_HOST $FUNEOS_SIGN_HOST is not local:DIR under fw-sign-test.sh's scratch dir $scratch/fwsign.*"
         host=local:$(realpath -m "${FUNEOS_SIGN_HOST#local:}")
+    else
+        backup_dest
+        host=$dest/ledger
     fi
-    [[ ${host#*:} =~ ^/[A-Za-z0-9._/-]+$ ]] || die "the backup host ledger dir ${host#*:}"
+    [[ ${host#*:} =~ ^/[A-Za-z0-9._/-]+$ ]] || die "backup host ledger dir ${host#*:}"
     if [[ $host == local:* ]]; then
         restore="cp ${host#local:}/$lname $ledger" push="cp $ledger ${host#local:}/$lname"
     else
         restore="scp $host/$lname $ledger" push="scp $ledger $host/$lname"
     fi
 }
-backuphost() {
+backup_host() {
     if [[ $host == local:* ]]; then
         bash -c "$1" 9>&-
     else
@@ -43,13 +46,13 @@ backuphost() {
 }
 copy_sum() {
     local d=${host#*:} got
-    got=$(backuphost "if [ -e '$d/$lname' ]; then sha256sum < '$d/$lname'; elif ls '${d%/*}'/*-key-*.tar > /dev/null 2>&1; then echo none; else echo nokeys; fi" < /dev/null) || return 1
+    got=$(backup_host "if [ -e '$d/$lname' ]; then sha256sum < '$d/$lname'; elif ls '${d%/*}'/*-key-*.tar > /dev/null 2>&1; then echo none; else echo nokeys; fi" < /dev/null) || return 1
     [[ $got == none || $got =~ ^[0-9a-f]{64}[[:space:]]+-$ ]] || return 1
     echo "${got:0:64}"
 }
 copy_put() {
     local d=${host#*:}
-    backuphost "umask 077; mkdir -p '$d' && chmod 700 '$d' || exit 1; if [ -e '$d/$lname' ]; then c=\$(sha256sum < '$d/$lname' | cut -c1-64); else c=none; fi; [ \"\$c\" = '$1' ] || exit 3; cat > '$d/$lname.part' && mv '$d/$lname.part' '$d/$lname'" < "$ledger"
+    backup_host "umask 077; mkdir -p '$d' && chmod 700 '$d' || exit 1; if [ -e '$d/$lname' ]; then c=\$(sha256sum < '$d/$lname' | cut -c1-64); else c=none; fi; [ \"\$c\" = '$1' ] || exit 3; cat > '$d/$lname.part' && mv '$d/$lname.part' '$d/$lname'" < "$ledger"
 }
 field() { awk -v k="$2" '$1 == k {print $2}' "$1/.funeos-release" 2> /dev/null; }
 mirrors() {

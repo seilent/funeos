@@ -11,11 +11,9 @@ name=$1 host=$2 rks=${3:-keystores}
 dst=${FUNEOS_KEY_LOCAL:-$HOME/keystores/backup}
 rows=${FUNEOS_KEY_REPO:-$repo}/build/sign/keys.txt
 lpd=${FUNEOS_PROTON_DRIVE:-$HOME/.local/bin/proton-drive}
-case ${host#*@} in
-    bhost | bhost) die "$host is the signing host: a next key is never staged, pulled or checked there" ;;
-esac
-[[ -x $lpd ]] || die "no proton-drive at $lpd: the Proton check of a next key runs on this host, never on the signing host"
 . "$repo/build/sign/signhost.sh"
+nokey_host "$host" "every pull is refused" "$host is a signing host: a next key is never staged, pulled or checked there"
+[[ -x $lpd ]] || die "no proton-drive at $lpd: the Proton check of a next key runs on this host, never on the signing host"
 local_disk "$dst" "the local backup dir"
 [[ $name =~ ^funeos-[a-z0-9-]+$ ]] || die "name $name is not a funeOS next key"
 row=$(awk -v n="$name" '$1 == n' "$rows" 2> /dev/null) || die "no $rows"
@@ -50,6 +48,8 @@ safe='^[A-Za-z0-9._/:@-]+$'
 [[ $osum == "$want" ]] || die "staged.ok names sha256 $osum, the tar is $want"
 [[ $orow == "$row" ]] || die "the host staged $name as ${orow:-no row}, $rows has $row"
 [[ $ohost =~ $safe && $oprot =~ $safe && $oprot != none ]] || die "bad staged.ok: $okf"
+[[ $ohost == local:* ]] || nokey_host "$ohost" "every pull is refused" \
+    "the backup host $ohost is a signing host: a next key is never copied to a signing host"
 ohsh() {
     if [[ $ohost == local:* ]]; then
         rsh "$1"

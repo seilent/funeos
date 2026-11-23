@@ -10,8 +10,17 @@ die() {
 name=$1
 root=${2:-$HOME/keystores}
 store=$root/$name
-host=${FUNEOS_KEY_HOST:-keys-backup:/srv/keys-backup}
-proton=${FUNEOS_KEY_PROTON:-/my-files/Keys/Signing}
+. "$repo/build/sign/signhost.sh"
+host=${FUNEOS_KEY_HOST:-}
+if [[ -z $host ]]; then
+    backup_dest
+    host=$dest
+fi
+proton=${FUNEOS_KEY_PROTON:-}
+if [[ -z $proton ]]; then
+    proton=$(sign_conf proton-dir '^/[A-Za-z0-9._/-]+$') && [[ $proton != *$'\n'* ]] ||
+        die "want one proton-dir line in $signconf"
+fi
 pd=${FUNEOS_PROTON_DRIVE:-$HOME/.local/bin/proton-drive}
 rows=${FUNEOS_KEY_REPO:-$repo}/build/sign/keys.txt
 [[ $name =~ ^funeos-[a-z0-9-]+$ ]] || die "name $name is not a funeOS signing key"
@@ -19,9 +28,10 @@ row=$(awk -v n="$name" '$1 == n' "$rows" 2> /dev/null) || die "no $rows"
 [[ -n $row && $row != *$'\n'* ]] || die "$name has no row in $rows"
 read -r _ rid _ role <<< "$row"
 [[ $role == sign || $role == next ]] || die "$name is $role in $rows; a retired key keeps the copies it has"
-. "$repo/build/sign/signhost.sh"
 hsh() { ssh -- "${host%%:*}" "$1"; }
 if [[ $role == next ]]; then
+    [[ $host == local:* ]] || nokey_host "$host" "every next key backup to a remote host is refused" \
+        "the backup host $host is a signing host: a next key is never copied to a signing host"
     local_disk "$root" "the keystore"
     [[ $host != local:* ]] || local_disk "${host#local:}" "the backup host dir"
     sk=$(sign_pems lsh "$root") || die "cannot read $root"

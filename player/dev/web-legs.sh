@@ -406,6 +406,8 @@ cleanup() {
     fi
     say "web-legs.sh $board end rc $rc, record $log"
 }
+"$here/mapkeep.sh" --store > /dev/null ||
+    { say "WEBLEG_STOP no map store made: set FUNEOS_MAPS or write the store dir as the first line of ~/.config/funeos/maps"; exit 1; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 

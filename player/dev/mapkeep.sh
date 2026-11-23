@@ -1,7 +1,17 @@
 #!/bin/sh
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-store=${FUNEOS_MAPS:-/srv/build/out/funeos/maps}
+nostore() {
+    echo "mapkeep: $*" >&2
+    exit 3
+}
+conf=$HOME/.config/funeos/maps
+store=${FUNEOS_MAPS:-$(head -n 1 "$conf" 2> /dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')}
+[ -n "$store" ] || nostore "no map store: set FUNEOS_MAPS or write the store dir as the first line of $conf"
+case $store in
+    /*) ;;
+    *) nostore "map store $store is not an absolute path (FUNEOS_MAPS or the first line of $conf)" ;;
+esac
 cap_kb=${FUNEOS_MAPS_CAP_KB:-5242880}
 day=86400
 
@@ -78,7 +88,7 @@ keep() {
     [ -f "$out/funeos" ] || quit "no $out/funeos, nothing kept"
     [ -f "$out/funeos.map" ] || quit "no $out/funeos.map, nothing kept"
     md5=$(md5sum < "$out/funeos" | cut -c1-32)
-    mkdir -p "$store" || quit "store $store not made"
+    mkdir -p "$store" || nostore "store $store not made"
     k=$store/$md5
     if [ ! -d "$k" ]; then
         t=$store/.tmp.$md5.$$
@@ -89,10 +99,10 @@ keep() {
             mv -T "$t" "$k" 2> /dev/null || rm -rf "${t:?}"
         else
             rm -rf "${t:?}"
-            quit "$md5 not written to $store"
+            nostore "$md5 not written to $store"
         fi
     fi
-    [ -d "$k" ] || quit "$md5 not in $store"
+    [ -d "$k" ] || nostore "$md5 not in $store"
     lock
     raise "$k" "$1"
     prune "$k"
@@ -114,6 +124,12 @@ promote() {
 case ${1:-} in
     --class) keep "${2:-}" "${3:-}" ;;
     --promote) promote "${2:-}" "${3:-}" ;;
-    *) quit "usage: mapkeep.sh --class rest|push|image <out dir> | --promote image <md5>" ;;
+    --store)
+        mkdir -p "$store" || nostore "store $store not made"
+        p=$store/.tmp.probe.$$
+        { mkdir "$p" && rmdir "$p"; } 2> /dev/null || nostore "store $store is not writable"
+        echo "$store"
+        ;;
+    *) quit "usage: mapkeep.sh --class rest|push|image <out dir> | --promote image <md5> | --store" ;;
 esac
 exit 0

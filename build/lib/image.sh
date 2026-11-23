@@ -1235,11 +1235,12 @@ image_main() {
             verify) stage_verify ;;
             imglist) cmd_imglist ;;
             all)
+                "$repo/player/dev/mapkeep.sh" --store > /dev/null || (($? != 3))
                 stage_rootfs
                 hook_kernel pack
                 hook_pack upt
                 stage_verify
-                "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/$arch" || true
+                "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/$arch" || (($? != 3))
                 ;;
             *) usage ;;
         esac
@@ -1257,6 +1258,7 @@ image_main() {
         info) shift; cmd_info "$@" ;;
         imglist) cmd_imglist ;;
         all)
+            "$repo/player/dev/mapkeep.sh" --store > /dev/null || (($? != 3))
             if [[ $unpack == scratch ]]; then
                 [[ -d $u/rootfs && -f $u/stock.md5 ]] || { hook_kernel check; cmd_unpack; }
             else
@@ -1266,7 +1268,7 @@ image_main() {
             fi
             cmd_pack
             cmd_verify
-            "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/$arch" || true
+            "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/$arch" || (($? != 3))
             ;;
         *) usage ;;
     esac

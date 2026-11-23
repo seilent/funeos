@@ -14,7 +14,23 @@ INSEC = re.compile(r'^ (\.\S+)(\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+\S.*)?$')
 
 
 def store():
-    return os.environ.get('FUNEOS_MAPS', '/srv/build/out/funeos/maps')
+    conf = os.path.expanduser('~/.config/funeos/maps')
+    s = os.environ.get('FUNEOS_MAPS', '')
+    if not s:
+        try:
+            with open(conf) as f:
+                s = f.readline().strip()
+        except OSError:
+            s = ''
+    if not s:
+        print('crashmap: no map store: set FUNEOS_MAPS or write the store dir as the first line of %s' % conf,
+              file=sys.stderr)
+        sys.exit(3)
+    if not s.startswith('/'):
+        print('crashmap: map store %s is not an absolute path (FUNEOS_MAPS or the first line of %s)' % (s, conf),
+              file=sys.stderr)
+        sys.exit(3)
+    return s
 
 
 def clean(s):
@@ -268,6 +284,8 @@ def main(argv):
     blocks = parse(path)
     if last > 0:
         blocks = blocks[-last:]
+    if forced is None and any(b['recs'] for b in blocks):
+        store()
     for b in blocks:
         show(b, forced)
     return 0

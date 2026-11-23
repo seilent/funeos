@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>funeOS</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="shell.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<div id="scaler">
+  <div id="frame">
+    <div id="backdrop"></div>
+    <div id="content"></div>
+    <div id="top">
+      <button id="back" class="press" aria-label="Back" disabled></button>
+      <nav id="pivots">
+        <div class="pivrow" id="pivrow" role="tablist"></div>
+        <div class="pivrow sub" id="subrow" role="tablist"></div>
+      </nav>
+      <div id="links" class="f-caps7"></div>
+      <div id="signin">
+        <div id="user" class="f-caps10"></div>
+        <div id="dap" class="f-caps7"></div>
+      </div>
+      <nav id="views" role="tablist"></nav>
+    </div>
+    <div id="bottom">
+      <button id="devicon" aria-label="Device"></button>
+      <button id="plicon" aria-label="Playlists"></button>
+      <div id="label" class="f-sb8" role="status"></div>
+      <div id="mini" title="Now playing">
+        <div class="art"></div>
+        <div class="t f-sb9"></div>
+        <div class="sk"><i></i></div>
+        <span class="p0 f-sb8"></span>
+        <span class="p1 f-sb8"></span>
+      </div>
+      <div id="transport">
+        <button id="tp-list" class="tg press" aria-label="Show list"></button>
+        <button id="tp-rep" class="tg press" aria-label="Repeat"></button>
+        <button id="tp-shuf" class="tg press" aria-label="Shuffle"></button>
+        <button id="tp-back" class="tp press" aria-label="Previous"></button>
+        <button id="tp-play" class="tp press" aria-label="Play"></button>
+        <button id="tp-fwd" class="tp press" aria-label="Next"></button>
+        <button id="tp-np" class="press" aria-label="Now playing"></button>
+        <div id="vol">
+          <span class="static f-caps7" id="vol-static"></span>
+          <span class="dyn">
+            <button id="vol-mute" class="tg" aria-label="Mute"></button>
+            <span id="vol-slider" role="slider" aria-label="Volume" tabindex="0"><span id="vol-thumb"></span></span>
+            <span id="vol-val" class="f-sb8"></span>
+          </span>
+        </div>
+      </div>
+    </div>
+    <div id="overlay"></div>
+  </div>
+</div>
+</body>
+</html>

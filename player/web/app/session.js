@@ -1,0 +1,254 @@
+import * as L from './link.js';
+
+const SLOW = new Set(['WEB_PAIR_BEGIN', 'WEB_PAIR_END', 'WEB_AUTH', 'WEB_ACCOUNT', 'WEB_LOGIN_BEGIN', 'WEB_LOGIN_END',
+  'WEB_PLAY', 'CARD_OP', 'CARD_PLAN', 'CARD_PUT', 'CARD_MARK', 'CARD_END', 'CARD_LIST', 'STORAGE_GET', 'TRASH_LIST']);
+const MARGIN_MS = 2000;
+
+export const APP_FEATURES = ['settings', 'eq', 'library', 'queue', 'art', 'lyrics', 'eqPresets', 'lyricsGet', 'stateClock',
+  'eqSlots', 'eqGraphic', 'eqPass', 'outputKinds', 'rowConfirm', 'search', 'lyricsOffset', 'genres', 'queueAdd', 'eqStages',
+  'liveRows', 'libSections', 'trackArtist', 'libNext', 'libDelete', 'quickplay', 'playlistEdit', 'trackInfo', 'artistSongs',
+  'books', 'web', 'cardFiles'];
+
+export const featureMask = (names) => names.reduce((m, n) => m | 1n << BigInt(L.F[n]), 0n);
+
+export class LinkError extends Error {
+  constructor(name, code, why, refused) {
+    super(name + ': ' + (why || 'error ' + code));
+    this.code = code;
+    this.why = why || '';
+    this.refused = refused || [];
+  }
+}
+
+export function deadlineMs(name) {
+  if (name === 'LIB_DELETE')
+    return L.C.libDeleteMs;
+  return SLOW.has(name) ? L.C.svcReplyMs : L.C.requestTimeoutMs;
+}
+
+export class Session {
+  constructor(url, hooks) {
+    this.url = url;
+    this.hooks = hooks;
+    this.ws = null;
+    this.reader = new L.Reader();
+    this.seq = 0;
+    this.open = new Map();
+    this.hello = null;
+    this.closed = false;
+    this.why = '';
+    this.sealer = null;
+    this.rx = Date.now();
+    this.busyAt = 0;
+    this.pinged = 0;
+    this.timer = 0;
+  }
+
+  start(appVersion) {
+    return new Promise((resolve, reject) => {
+      this.ready = { resolve, reject };
+      let ws;
+      try {
+        ws = new WebSocket(this.url, 'funeos-link.1');
+      } catch (e) {
+        this.close('socket ' + e.message);
+        return;
+      }
+      ws.binaryType = 'arraybuffer';
+      this.ws = ws;
+      ws.onopen = () => {
+        this.rx = Date.now();
+        setTimeout(() => {
+          if (!this.hello)
+            this.close('no HELLO reply in ' + L.C.helloTimeoutMs + ' ms');
+        }, L.C.helloTimeoutMs);
+        this.raw('HELLO', L.WANT, this.next(), {
+          magic: L.C.magic, major: L.C.major, minor: L.C.minor, appVersion,
+          features: featureMask(APP_FEATURES),
+        }, true);
+        this.tick();
+      };
+      ws.onmessage = (ev) => this.read(new Uint8Array(ev.data));
+      ws.onclose = (ev) => this.close(this.why || 'closed ' + ev.code);
+      ws.onerror = () => this.close(this.why || 'socket error');
+    });
+  }
+
+  next() {
+    this.seq = this.seq >= 0xffff ? 1 : this.seq + 1;
+    return this.seq;
+  }
+
+  raw(name, flags, seq, body, plain) {
+    const m = L.msg(name);
+    const f = L.frame(m.id, flags, seq, L.encode(flags & L.REPLY ? name + '.reply' : name, body));
+    if (this.sealer && !plain && !(flags & L.REPLY)) {
+      const s = L.msg('WEB_SEALED');
+      this.ws.send(L.frame(s.id, 0, this.next(), L.encode('WEB_SEALED', this.sealer.wrap(f))));
+    } else {
+      this.ws.send(f);
+    }
+  }
+
+  request(name, body = {}, opt = {}) {
+    if (this.closed || !this.hello)
+      return Promise.reject(new LinkError(name, 0, this.why || 'not open'));
+    const seq = this.next();
+    return new Promise((resolve, reject) => {
+      const ms = (opt.timeoutMs || deadlineMs(name)) + MARGIN_MS;
+      const t = setTimeout(() => {
+        this.open.delete(seq);
+        reject(new LinkError(name, 0, 'no reply in ' + ms + ' ms'));
+        this.tick();
+      }, ms);
+      this.open.set(seq, { name, resolve, reject, t });
+      try {
+        this.raw(name, L.WANT, seq, body, opt.plain);
+      } catch (e) {
+        clearTimeout(t);
+        this.open.delete(seq);
+        reject(e);
+        return;
+      }
+      this.tick();
+    });
+  }
+
+  push(name, body = {}) {
+    if (this.closed || !this.hello)
+      return false;
+    this.raw(name, 0, this.next(), body);
+    return true;
+  }
+
+  buffered() {
+    return this.ws ? this.ws.bufferedAmount : 0;
+  }
+
+  read(b) {
+    this.rx = Date.now();
+    this.pinged = 0;
+    this.reader.feed(b);
+    for (;;) {
+      if (this.closed)
+        return;
+      const f = this.reader.next();
+      if (this.reader.fault) {
+        this.close('fault ' + this.reader.fault);
+        return;
+      }
+      if (!f)
+        break;
+      let fields;
+      try {
+        fields = L.decodeFrame(f);
+      } catch (e) {
+        this.close(e.fault ? 'fault ' + e.fault : e.message);
+        return;
+      }
+      this.frame(f, fields);
+    }
+    this.tick();
+  }
+
+  frame(f, fields) {
+    const m = L.msg(f.type);
+    const body = L.view(fields);
+    if (f.flags & (L.REPLY | L.ERROR)) {
+      if (m && m.name === 'HELLO' && !this.hello) {
+        if (f.flags & L.ERROR) {
+          this.close('hello refused ' + (body.text || body.code));
+          return;
+        }
+        this.hello = body;
+        this.ready.resolve(body);
+        return;
+      }
+      const o = this.open.get(f.seq);
+      if (!o || !m || o.name !== m.name)
+        return;
+      this.open.delete(f.seq);
+      clearTimeout(o.t);
+      if (f.flags & L.ERROR)
+        o.reject(new LinkError(o.name, body.code, body.text, body.refused));
+      else
+        o.resolve(body);
+      return;
+    }
+    if (!this.hello) {
+      if (m && m.name === 'BYE')
+        this.close('bye ' + body.reason);
+      return;
+    }
+    if (f.flags & L.WANT) {
+      if (m && m.name === 'PING')
+        this.raw('PING', L.REPLY, f.seq, {}, true);
+      else
+        this.ws.send(L.frame(f.type, L.REPLY | L.ERROR, f.seq, L.encode('error', { code: L.E.unknown, text: 'unknown' })));
+      return;
+    }
+    if (!m)
+      return;
+    if (m.name === 'BYE') {
+      this.close('bye ' + body.reason);
+      return;
+    }
+    this.hooks.push(m.name, body, fields);
+  }
+
+  interval() {
+    const h = this.hello || {};
+    return this.open.size ? h.busyMs || L.C.keepaliveBusyMs : h.idleMs || L.C.keepaliveIdleMs;
+  }
+
+  tick() {
+    clearTimeout(this.timer);
+    if (this.closed)
+      return;
+    const now = Date.now();
+    const iv = this.interval();
+    const busy = this.open.size > 0;
+    if (busy !== this.busyAt > 0) {
+      this.busyAt = busy ? now : 0;
+      this.pinged = 0;
+      if (this.busyAt && this.hello && now - this.rx >= iv && !document.hidden)
+        this.raw('PING', L.WANT, this.next(), {}, true);
+    }
+    const quiet = now - Math.max(this.rx, this.busyAt);
+    if (quiet >= L.C.deadIntervals * iv) {
+      this.close('dead');
+      return;
+    }
+    if (this.hello && quiet >= iv * (this.pinged + 1) && !document.hidden) {
+      this.pinged++;
+      const seq = this.next();
+      this.raw('PING', L.WANT, seq, {}, true);
+    }
+    this.timer = setTimeout(() => this.tick(), Math.max(50, Math.min(iv * (this.pinged + 1), L.C.deadIntervals * iv) - quiet));
+  }
+
+  close(why) {
+    if (this.closed)
+      return;
+    this.closed = true;
+    this.why = why;
+    clearTimeout(this.timer);
+    if (this.ws) {
+      this.ws.onmessage = null;
+      this.ws.onclose = null;
+      this.ws.onerror = null;
+      this.ws.close();
+    }
+    for (const o of this.open.values()) {
+      clearTimeout(o.t);
+      o.reject(new LinkError(o.name, 0, why));
+    }
+    this.open.clear();
+    if (this.sealer)
+      this.sealer.drop();
+    this.reader = new L.Reader();
+    if (this.ready && !this.hello)
+      this.ready.reject(new LinkError('HELLO', 0, why));
+    this.hooks.close(why);
+  }
+}

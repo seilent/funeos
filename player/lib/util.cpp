@@ -259,7 +259,27 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap)
     if (fd < 0)
         return false;
     struct stat st;
-    if (fstat(fd, &st) || st.st_size < 0 || (size_t)st.st_size > cap) {
+    if (fstat(fd, &st) || st.st_size < 0) {
+        ::close(fd);
+        return false;
+    }
+    if (S_ISREG(st.st_mode) && st.st_blocks == 0) {
+        uint8_t buf[4096];
+        ssize_t r;
+        while ((r = read(fd, buf, sizeof buf)) != 0) {
+            if (r < 0 && errno == EINTR)
+                continue;
+            if (r < 0 || (size_t)r > cap - out.size()) {
+                ::close(fd);
+                out.clear();
+                return false;
+            }
+            out.insert(out.end(), buf, buf + r);
+        }
+        ::close(fd);
+        return true;
+    }
+    if ((size_t)st.st_size > cap) {
         ::close(fd);
         return false;
     }

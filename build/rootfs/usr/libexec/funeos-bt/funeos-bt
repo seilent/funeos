@@ -25,6 +25,7 @@ dname="fune $board"
 for f in "$r"/sys/class/rfkill/rfkill*/type; do
     [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/type}/state && break
 done
+radio=$(awk '$3 == "radio" {sub(/\.sh$/, "", $2); print $2; exit}' "$r/etc/funeos/modules.order" 2>/dev/null)
 
 rotate() {
     local n
@@ -158,12 +159,25 @@ wait_for() {
     return 0
 }
 
+rf_ok() {
+    local m s c d st x
+    [ -n "$radio" ] || return 0
+    while read -r m s c d st x; do
+        [ "$m" = "$radio" ] && [ "$st" = Live ] && return 0
+    done < "$r/proc/modules"
+    say "rfkill not written, the Wi-Fi driver $radio is not loaded"
+    return 1
+}
+
 rf_off() {
+    rf_ok || return 1
     [ "$(cat "$rfkill" 2>/dev/null)" = 0 ] || echo 0 > "$rfkill" 2>/dev/null
+    return 0
 }
 
 rf_unblock() {
     local f d n
+    rf_ok || return 0
     for f in "$r"/sys/class/rfkill/rfkill*/type; do
         [ "$(cat "$f" 2>/dev/null)" = bluetooth ] || continue
         d=${f%/type}
@@ -190,8 +204,7 @@ stop_body() {
     reap bluealsad bluetoothd hciattach bus
     rm -f "$run/bluealsad.role" "$sock"
     [ $fam = a105 ] && uart_wake disabled
-    rf_off
-    say "rfkill 0"
+    rf_off && say "rfkill 0"
     rm -f "$ok"
 }
 
@@ -340,6 +353,7 @@ cmd_init() {
         say "init: stack already up"
         exit 0
     fi
+    rf_ok || exit 1
     true > "$ok" || failed "$ok not written"
     mkdir -p "$run" "$(dirname "$sock")"
     reap bluealsad bluetoothd hciattach bus

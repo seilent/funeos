@@ -73,6 +73,14 @@ sound() {
     return 1
 }
 
+radio_check() {
+    local m s c d st x
+    while read -r m s c d st x; do
+        [ "$m" = "${1%.sh}" ] && [ "$st" = Live ] && return 0
+    done < "$r/proc/modules"
+    kmsg "Wi-Fi driver load failed, Bluetooth off"
+}
+
 audio_row() {
     if [ -n "$aud" ]; then
         left="$left $1"
@@ -121,6 +129,7 @@ radio_end() {
     local rc=0
     wait "$radio_pid" || rc=$?
     rec "$radio end $rc"
+    radio_check "$radio"
     rows="$rows$radio-end $rc
 "
     radio=
@@ -141,6 +150,8 @@ if cd "$r/module_driver"; then
         if [ "$flag" = radio ] && [ $hit = 1 ]; then
             radio=$f
             radio_pid=$bounded_pid
+        elif [ "$flag" = radio ]; then
+            radio_check "$f"
         fi
     done < "$r/etc/funeos/modules.order"
 else

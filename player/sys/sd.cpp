@@ -1178,10 +1178,13 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         ro_noted_ = ro_by_check_ = true;
         if (!start_check(part_)) {
             bool n = j.dir_new, o = j.dir_old;
-            remount_rw([this, n, o](bool ok) {
-                if (state_ == SdState::Mounting)
-                    dirs(ok, n, o, 0, 0, false);
-            });
+            if (have_vol_ && pend_has(vol_))
+                dirs(false, n, o, 0, 0, false);
+            else
+                remount_rw([this, n, o](bool ok) {
+                    if (state_ == SdState::Mounting)
+                        dirs(ok, n, o, 0, 0, false);
+                });
             return;
         }
     } else {
@@ -1238,10 +1241,15 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
             ro_noted_ = ro_by_check_ = true;
         } else if (again && !rw) {
             bool n = j.dir_new, o = j.dir_old;
-            remount_rw([this, n, o](bool ok) {
-                if (state_ == SdState::Mounting)
-                    dirs(ok, n, o, 0, 0, false);
-            });
+            if (have_vol_ && pend_has(vol_)) {
+                ro_noted_ = ro_by_check_ = true;
+                dirs(false, n, o, 0, 0, false);
+            } else {
+                remount_rw([this, n, o](bool ok) {
+                    if (state_ == SdState::Mounting)
+                        dirs(ok, n, o, 0, 0, false);
+                });
+            }
             return;
         }
     }
@@ -2447,6 +2455,14 @@ void SdMachine::check_end()
         check_note(SdNote::CheckErrors, forced);
         return;
     }
+    auto held = [this, cls, forced] {
+        fprintf(stderr, "funeos: sd check ended %d with a repair pending, card read only\n", cls);
+        hooks_.append_ok(false);
+        if (forced)
+            hooks_.note(SdNote::NotChecked);
+        else
+            check_note(SdNote::CheckErrors, false);
+    };
     switch (cls) {
     case kFatClean:
         remount_rw([this, dirty, forced, fixed, mark](bool) {
@@ -2482,26 +2498,40 @@ void SdMachine::check_end()
             });
         check_note(SdNote::CheckErrors, forced);
         return;
-    case kFatNotChecked:
+    case kFatNotChecked: {
         fprintf(stderr, "funeos: sd check not done: %s\n", why.c_str());
-        remount_rw([this, why, forced](bool) {
-            if (why != "budget")
-                record("");
-            else if (have_vol_)
-                rec(vol_, [](FatRecord& r) {
-                    r.cls = "partial";
+        bool budget = why == "budget";
+        auto kept = [this, budget] {
+            if (have_vol_)
+                rec(vol_, [budget](FatRecord& r) {
+                    r.cls = budget ? "partial" : "deep";
                     r.closed.clear();
+                    if (!budget && !r.fix && !r.torn && !r.fixfail && r.veto.empty() && r.rerun.empty())
+                        r = FatRecord{};
                 });
-            hooks_.append_ok(why != "budget");
+        };
+        if (have_vol_ && pend_has(vol_)) {
+            kept();
+            held();
+            return;
+        }
+        remount_rw([this, budget, forced, kept](bool) {
+            kept();
+            hooks_.append_ok(!budget && appendable());
             if (forced)
                 hooks_.note(SdNote::NotChecked);
         });
         return;
+    }
     default:
         fprintf(stderr, "funeos: sd check ended %s%s\n", cls < 0 ? "with no result" : "with exit 4: ",
                 cls < 0 ? "" : why.c_str());
         if (cls < 0)
             see("unknown");
+        if (have_vol_ && pend_has(vol_)) {
+            held();
+            return;
+        }
         remount_rw([this, forced](bool) {
             hooks_.append_ok(false);
             if (forced)

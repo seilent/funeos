@@ -57,7 +57,7 @@ fetch() {
         return
     fi
     mkdir -p "$(dirname "$dst")"
-    curl -sSfL --retry 4 --retry-all-errors -o "$dst.part" "$url" || curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part" "$url"
+    curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part" "$url"
     if [[ $url == *'?format=TEXT' ]]; then
         base64 -d < "$dst.part" > "$dst.dec" && mv "$dst.dec" "$dst.part"
     fi

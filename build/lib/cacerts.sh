@@ -19,8 +19,7 @@ else
     out=$1 pem=$cache/$ca_name
     mkdir -p "$cache"
     if ! { [[ -f $pem ]] && echo "$ca_sha  $pem" | sha256sum -c --status; }; then
-        curl -sSfL --retry 4 --retry-all-errors -o "$pem.part" "$ca_url" ||
-            curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$pem.part" "$ca_url" ||
+        curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$pem.part" "$ca_url" ||
             { echo "cacerts.sh: download failed for $ca_url" >&2; exit 1; }
         echo "$ca_sha  $pem.part" | sha256sum -c --status || { echo "cacerts.sh: sha256 mismatch for $ca_url" >&2; exit 1; }
         mv "$pem.part" "$pem"

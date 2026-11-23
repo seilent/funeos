@@ -21,8 +21,7 @@ pkg_fetch() {
         return
     fi
     mkdir -p "$(dirname "$dst")"
-    curl -sSfL --retry 4 --retry-all-errors -o "$dst.part" "$url" ||
-        curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part" "$url" || { echo "$me: download failed for $url" >&2; exit 1; }
+    curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part" "$url" || { echo "$me: download failed for $url" >&2; exit 1; }
     echo "$sha  $dst.part" | sha256sum -c --status || { echo "$me: sha256 mismatch for $url" >&2; exit 1; }
     mv "$dst.part" "$dst"
 }

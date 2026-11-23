@@ -242,8 +242,7 @@ fetch() {
         return
     fi
     local part=$dst.part.$$
-    curl -sSfL --retry 4 --retry-all-errors -o "$part" "$url" ||
-        curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
+    curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
     echo "$sha  $part" | sha256sum -c --status || { rm -f "$part"; echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
     mv "$part" "$dst"
 }

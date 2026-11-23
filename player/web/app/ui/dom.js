@@ -60,6 +60,13 @@ export function icon(name, look) {
   return s;
 }
 
+export function noart(box) {
+  const n = el('div', 'noart');
+  n.appendChild(icon('fune'));
+  clear(box).appendChild(n);
+  return box;
+}
+
 export function setIcon(host, name, look) {
   clear(host).appendChild(icon(name, look));
 }

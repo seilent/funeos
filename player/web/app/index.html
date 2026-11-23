@@ -4,11 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>funeOS</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="shell.css">
 <link rel="stylesheet" href="forms.css">
+<link rel="stylesheet" href="music.css">
+<link rel="stylesheet" href="quickplay.css">
+<link rel="stylesheet" href="nowplaying.css">
+<link rel="stylesheet" href="wash.css">
+<link rel="stylesheet" href="settings.css">
 <script type="module" src="main.js"></script>
 </head>
 <body>
@@ -28,6 +34,7 @@
         <div id="dap" class="f-caps7"></div>
       </div>
       <nav id="views" role="tablist"></nav>
+      <form id="search" role="search"><input id="q" type="search" placeholder="search" aria-label="Search" maxlength="128" spellcheck="false"><button class="icon" aria-label="Search"></button></form>
     </div>
     <div id="bottom">
       <button id="devicon" aria-label="Device"></button>

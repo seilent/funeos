@@ -1,0 +1,566 @@
+import { el, add, clear, icon } from './dom.js';
+import * as themes from './themes.js';
+import { ROW, scrollbar } from './list.js';
+
+const THEMES = [['system', 'follow system'], ['dark', 'dark'], ['light', 'light']];
+const GROUPS = [['software', 'software'], ['device', 'device']];
+const WORDS = new Map([['eq', 'EQ'], ['usb', 'USB'], ['dsd', 'DSD'], ['dop', 'DoP'], ['pcm', 'PCM'], ['mtp', 'MTP'],
+  ['led', 'LED'], ['dac', 'DAC'], ['wi-fi', 'Wi-Fi'], ['ui', 'UI'], ['adb', 'ADB'], ['gpu', 'GPU'], ['hz', 'Hz'],
+  ['khz', 'kHz'], ['db', 'dB'], ['pin', 'PIN'], ['tidal', 'TIDAL'], ['sd', 'SD'], ['replaygain', 'ReplayGain'],
+  ['chu', 'Chu'], ['moy', 'Moy'], ['jan', 'Jan'], ['meier', 'Meier']]);
+const CONFIRM = { rescan: 'The device reads the card again and rebuilds its library.' };
+
+export function sentence(text) {
+  let first = true;
+  return String(text || '').toLowerCase().replace(/[a-z0-9]+(?:-[a-z0-9]+)*/g, (w) => {
+    const kept = WORDS.get(w);
+    const out = kept || (first ? w.charAt(0).toUpperCase() + w.slice(1) : w);
+    first = false;
+    return out;
+  });
+}
+
+function lines(text) {
+  const out = new Map();
+  for (const ln of (text || '').split('\n')) {
+    const at = ln.indexOf('=');
+    if (at > 0)
+      out.set(ln.slice(0, at), ln.slice(at + 1));
+  }
+  return out;
+}
+
+function choice(cls, label, on, pick, disabled, key) {
+  const c = el('span', cls + ' f-sb10' + (on ? ' on' : '') + (disabled ? ' off' : ''));
+  c.tabIndex = disabled ? -1 : 0;
+  c.dataset.key = key;
+  c.setAttribute('role', cls === 'radio' ? 'radio' : 'checkbox');
+  c.setAttribute('aria-checked', String(on));
+  const box = el('span', 'box');
+  if (cls === 'check')
+    box.appendChild(icon('check'));
+  add(c, box, document.createTextNode(label));
+  if (!disabled) {
+    c.onclick = pick;
+    c.onkeydown = (e) => {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        pick();
+      }
+    };
+  }
+  return c;
+}
+
+const SIXTH = [65536, 73562, 82570, 92682, 104032, 116772];
+
+export function bandHz(grid) {
+  const k = grid - 34;
+  const oct = k >= 0 ? Math.floor(k / 6) : -Math.floor((-k + 5) / 6);
+  const v = 1000000 * SIXTH[k - oct * 6];
+  const mhz = Math.floor(((oct >= 0 ? v * 2 ** oct : Math.floor((v + 2 ** (-oct - 1)) / 2 ** -oct)) + 32768) / 65536);
+  const hz = Math.floor((mhz + 500) / 1000);
+  if (hz < 1000)
+    return hz + ' Hz';
+  const d = Math.floor((mhz + 50000) / 100000);
+  return Math.floor(d / 10) + (d % 10 ? '.' + (d % 10) : '') + ' kHz';
+}
+
+export function gainText(g10) {
+  return (g10 > 0 ? '+' : '') + (g10 / 10).toFixed(1) + ' dB';
+}
+
+function slider(n, at, word, set, key, raw, ends) {
+  const wrap = el('div', ends ? 'srow ends' : 'srow');
+  const s = el('span', ends ? 'slider short' : 'slider');
+  s.tabIndex = 0;
+  s.dataset.key = key;
+  s.setAttribute('role', 'slider');
+  const fill = el('i', 'fill');
+  const thumb = el('b', 'thumb');
+  add(s, fill, thumb);
+  const out = el(ends ? 'div' : 'span', ends ? 'sval f-sb10' : 'val f-sb10');
+  const clamp = (k) => Math.max(0, Math.min(n - 1, k));
+  const known = Number.isFinite(at) && at >= 0;
+  let cur = known ? clamp(at) : -1;
+  const draw = (k) => {
+    const x = 'calc((100% - 1px) * ' + (n > 1 ? k / (n - 1) : 0) + ')';
+    s.classList.remove('unset');
+    fill.style.width = x;
+    thumb.style.left = x;
+    out.textContent = word(k);
+    s.setAttribute('aria-valuenow', String(k));
+    s.setAttribute('aria-valuetext', word(k));
+  };
+  if (known) {
+    draw(cur);
+    if (raw !== undefined)
+      out.textContent = raw;
+  } else {
+    s.classList.add('unset');
+    out.textContent = raw || '';
+  }
+  const go = (k) => {
+    k = clamp(k);
+    draw(k);
+    if (k !== cur) {
+      cur = k;
+      set(k);
+    }
+  };
+  s.onpointerdown = (e) => {
+    const r = s.getBoundingClientRect();
+    const pos = (ev) => Math.round(((ev.clientX - r.left) / r.width) * (n - 1));
+    let k = pos(e);
+    s.classList.add('drag');
+    draw(Math.max(0, Math.min(n - 1, k)));
+    const move = (ev) => {
+      k = Math.max(0, Math.min(n - 1, pos(ev)));
+      draw(k);
+    };
+    const up = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+      s.classList.remove('drag');
+      go(k);
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  };
+  s.onkeydown = (e) => {
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+    if (!d)
+      return;
+    e.preventDefault();
+    go(cur < 0 ? 0 : cur + d);
+  };
+  if (ends) {
+    add(wrap, el('span', 'val f-sb10', word(0)), s, el('span', 'val f-sb10', word(n - 1)));
+    wrap.line = out;
+  } else {
+    add(wrap, s, out);
+  }
+  return wrap;
+}
+
+export class Settings {
+  constructor(app) {
+    this.app = app;
+    this.pivot = null;
+    this.word = 'settings';
+    this.host = null;
+    this.reset();
+    app.on('SCHEMA', (b) => this.schema(b));
+    app.on('SETTINGS', (b) => {
+      this.values = lines(b.text);
+      this.redraw();
+    });
+    app.on('LIVE', (b) => {
+      this.live = lines(b.text);
+      this.redraw();
+    });
+    app.on('EQ', (b) => this.eqPush(b));
+    app.on('lost', () => this.reset());
+    themes.onLook(() => this.redraw());
+  }
+
+  reset() {
+    this.rev = undefined;
+    this.pivots = [];
+    this.values = new Map();
+    this.live = new Map();
+    this.eqs = new Map();
+    this.drop();
+  }
+
+  drop() {
+    this.staged = new Map();
+    this.eqStaged = new Map();
+    this.themeStaged = undefined;
+  }
+
+  on() {
+    const c = this.app.shell.cur;
+    return !!this.host && !!c && c.page === 'settings';
+  }
+
+  leave() {
+    this.host = null;
+  }
+
+  schema(b) {
+    if (b.rev !== this.rev) {
+      this.rev = b.rev;
+      this.pivots = [];
+    }
+    const i = b.pivotIndex || 0;
+    if (!this.pivots[i] || this.pivots[i].name !== b.pivot)
+      this.pivots[i] = { name: b.pivot, rows: [] };
+    const p = this.pivots[i];
+    const rows = b.row || [];
+    for (let k = 0; k < rows.length; k++)
+      p.rows[(b.offset || 0) + k] = rows[k];
+    p.count = b.pivotCount;
+    if (!b.more)
+      this.redraw();
+  }
+
+  eqPush(b) {
+    const slot = b.slot !== undefined ? b.slot : String(b.output);
+    const prev = this.eqs.get(slot) || { profiles: [], graphics: [] };
+    const e = Object.assign({}, prev, { key: b.key, mode: b.mode, graphicKey: b.graphicKey, on: b.on });
+    for (const k of ['gains', 'gainMin10', 'gainMax10'])
+      if (b[k] !== undefined)
+        e[k] = b[k];
+    if (b.total !== undefined && b.profile)
+      for (let k = 0; k < b.profile.length; k++)
+        e.profiles[(b.offset || 0) + k] = b.profile[k];
+    if (b.total !== undefined)
+      e.profiles.length = Math.min(e.profiles.length, b.total);
+    if (b.graphicName)
+      for (let k = 0; k < b.graphicName.length; k++)
+        e.graphics[(b.graphicOffset || 0) + k] = b.graphicName[k];
+    if (b.graphicTotal !== undefined)
+      e.graphics.length = Math.min(e.graphics.length, b.graphicTotal);
+    this.eqs.set(slot, e);
+    if (!b.more)
+      this.redraw();
+  }
+
+  redraw() {
+    if (this.on() && !this.host.querySelector('.slider.drag'))
+      this.draw(this.app.shell.cur.args);
+  }
+
+  groups() {
+    const device = this.pivots.filter(Boolean).map((p) => [p.name, p.name]);
+    if (this.app.hello && (this.app.hello.eqSlot || []).length)
+      device.push(['eq', 'eq']);
+    return { software: [['theme', 'theme']], device };
+  }
+
+  subs() {
+    return GROUPS.map(([k, label]) => [k, label, () => this.app.shell.go('settings', { group: k })]);
+  }
+
+  sub(args) {
+    return GROUPS.some(([k]) => k === args.group) ? args.group : GROUPS[0][0];
+  }
+
+  render(host, args) {
+    this.host = host;
+    this.draw(args);
+  }
+
+  draw(args) {
+    const host = this.host;
+    const group = this.sub(args);
+    const panes = this.groups()[group];
+    const cur = panes.some(([k]) => k === args.pane) ? args.pane : (panes[0] || [])[0];
+    const shown = group + ':' + (cur || '');
+    const top = this.body && this.shown === shown ? this.body.scrollTop : 0;
+    const a = globalThis.document.activeElement;
+    const focus = a && host.contains(a) && a.dataset ? a.dataset.key : undefined;
+    clear(host);
+    const nav = el('nav', 'snav');
+    for (const [k, label] of panes) {
+      const b = el('button', 'sitem f-b7' + (k === cur ? ' sel' : ''), label);
+      b.setAttribute('role', 'tab');
+      b.dataset.key = 'nav:' + k;
+      b.onclick = () => this.app.shell.replace({ pane: k });
+      if (k === cur)
+        b.appendChild(icon('arrow'));
+      nav.appendChild(b);
+    }
+    const body = el('div', 'sbody' + (shown !== this.shown ? ' change' : ''));
+    this.shown = shown;
+    this.body = body;
+    add(host, nav, el('div', 'sdiv'), body, this.buttons());
+    scrollbar(host, nav, { beside: -9, step: ROW });
+    scrollbar(host, body, { beside: 0, step: ROW, line: true });
+    if (cur === 'theme')
+      this.theme(body);
+    else if (cur === 'eq')
+      this.eq(body);
+    else if (cur)
+      this.form(body, this.pivots.find((p) => p && p.name === cur));
+    else
+      body.appendChild(el('div', 'sval f-sb10', 'The device has not sent its settings yet.'));
+    body.scrollTop = top;
+    const again = focus && [...host.querySelectorAll('[data-key]')].find((x) => x.dataset.key === focus);
+    if (again)
+      again.focus();
+  }
+
+  buttons() {
+    const ok = el('button', 'btn big f-b8 press', 'ok');
+    const no = el('button', 'btn big f-b8 press', 'cancel');
+    ok.dataset.key = 'ok';
+    no.dataset.key = 'cancel';
+    ok.onclick = () => this.ok();
+    no.onclick = () => this.close();
+    return add(el('div', 'sbtns'), ok, no);
+  }
+
+  pending() {
+    return this.staged.size > 0 || this.eqStaged.size > 0 || this.themeStaged !== undefined;
+  }
+
+  hold(to, again) {
+    if (to === 'settings' || !this.pending())
+      return false;
+    this.app.shell.dialog((box, close) => {
+      box.classList.add('msg');
+      const yes = el('button', 'btn big f-b8 press hov', 'yes');
+      const no = el('button', 'btn big f-b8 press hov', 'no');
+      const stay = el('button', 'btn big f-b8 press hov', 'cancel');
+      yes.onclick = () => {
+        close();
+        this.apply();
+        again();
+      };
+      no.onclick = () => {
+        close();
+        this.drop();
+        again();
+      };
+      stay.onclick = close;
+      add(box, el('div', 'head f-uc21', 'save changes'),
+        el('div', 'txt f-sb10', 'You\'re about to leave Settings. Do you want to save your changes?'),
+        add(el('div', 'btns'), yes, no, stay));
+      stay.focus();
+    });
+    return true;
+  }
+
+  ok() {
+    this.apply();
+    this.close();
+  }
+
+  apply() {
+    const text = [...this.staged].map(([k, v]) => k + '=' + v + '\n').join('');
+    const eqs = [...this.eqStaged];
+    const theme = this.themeStaged;
+    this.drop();
+    if (theme !== undefined)
+      themes.setPick(theme);
+    if (text)
+      this.app.request('SET', { text }).then((rep) => {
+        for (const k of rep.refused || [])
+          this.app.fail(this.label(k), { why: 'refused' });
+      }, (e) => this.app.fail('settings', e));
+    for (const [slot, f] of eqs)
+      this.app.request('EQ_SET', Object.assign({ slot }, f)).catch((e) => this.app.fail('EQ', e));
+  }
+
+  close() {
+    const sh = this.app.shell;
+    this.drop();
+    while (sh.history.length && sh.history[sh.history.length - 1].page === 'settings')
+      sh.history.pop();
+    if (sh.history.length)
+      sh.back();
+    else
+      sh.go('quickplay', {}, false);
+  }
+
+  label(key) {
+    for (const p of this.pivots)
+      for (const r of (p && p.rows) || [])
+        if (r && r.key === key)
+          return sentence(r.label || key);
+    return key;
+  }
+
+  form(body, p) {
+    let last = null;
+    for (const r of p.rows) {
+      if (!r)
+        continue;
+      const box = this.row(r);
+      if (last && last.classList.contains('tog') && box.classList.contains('tog'))
+        last.appendChild(box.firstChild);
+      else
+        body.appendChild(last = box);
+    }
+  }
+
+  value(r) {
+    return this.staged.has(r.key) ? this.staged.get(r.key) : this.values.get(r.key);
+  }
+
+  row(r) {
+    const box = el('div', 'srowbox');
+    const label = sentence(r.label || r.key);
+    const flags = r.flag || [];
+    const ro = flags.includes('readOnly');
+    const values = r.value || [];
+    const words = r.word || [];
+    const v = this.value(r);
+    const at = values.indexOf(v);
+    const word = (k) => sentence(words[k] || values[k] || '');
+    if (r.kind === 'toggle' && !ro) {
+      const on = v === values[1];
+      box.classList.add('tog');
+      box.appendChild(choice('check', label, on, () => this.set(r, on ? values[0] : values[1]), false, r.key));
+      return box;
+    }
+    if (r.kind === 'action') {
+      const b = el('button', 'btn f-b7 press', label);
+      b.dataset.key = r.key;
+      b.disabled = r.key !== 'rescan';
+      b.onclick = () => this.confirm(r, () => this.app.request('ACTION', { cmd: 'rescan' })
+        .catch((e) => this.app.fail(label, e)));
+      box.appendChild(b);
+      return box;
+    }
+    box.appendChild(el('div', 'slabel f-sb14', label));
+    if (r.kind === 'info' || ro) {
+      const text = this.live.get(r.key) || (at >= 0 ? word(at) : v || words.map(sentence).join(', '));
+      box.appendChild(el('div', 'sval f-sb10', text || ''));
+      return box;
+    }
+    if (r.kind === 'range') {
+      const lo = r.min || 0;
+      const step = r.step || 1;
+      const n = Math.floor(((r.max || 0) - lo) / step) + 1;
+      const k = v === undefined || v === '' ? NaN : Math.round((Number(v) - lo) / step);
+      const val = (i) => String(lo + i * step);
+      const raw = Number.isFinite(k) && (k < 0 || k >= n) ? String(v) : undefined;
+      const sl = slider(n, Number.isFinite(k) ? Math.max(0, k) : k, val, (i) => this.set(r, val(i)), r.key, raw, true);
+      add(box, sl, sl.line);
+      return box;
+    }
+    if (r.kind === 'steps') {
+      const sl = slider(values.length, at, word, (i) => this.set(r, values[i]), r.key, at < 0 ? v : undefined, true);
+      add(box, sl, sl.line);
+      return box;
+    }
+    const opts = el('div', 'opts');
+    values.forEach((val, k) => opts.appendChild(choice('radio', word(k), k === at, () => this.set(r, val), false,
+      r.key + '=' + val)));
+    box.appendChild(opts);
+    return box;
+  }
+
+  confirm(r, go) {
+    if (!(r.flag || []).includes('confirm')) {
+      go();
+      return;
+    }
+    this.app.shell.dialog((box, close) => {
+      box.classList.add('msg');
+      const yes = el('button', 'btn big f-b8 press', 'ok');
+      const no = el('button', 'btn big f-b8 press dflt', 'cancel');
+      yes.onclick = () => {
+        close();
+        go();
+      };
+      no.onclick = close;
+      add(box, el('div', 'head f-uc21', r.label || r.key),
+        el('div', 'txt f-sb10', CONFIRM[r.key] || 'The device does this at once.'), add(el('div', 'btns'), yes, no));
+      no.focus();
+    });
+  }
+
+  set(r, value) {
+    this.confirm(r, () => {
+      if (value === this.values.get(r.key))
+        this.staged.delete(r.key);
+      else
+        this.staged.set(r.key, value);
+      this.redraw();
+    });
+  }
+
+  eqView(slot) {
+    const e = this.eqs.get(slot);
+    const st = this.eqStaged.get(slot);
+    if (!e || !st)
+      return e;
+    const v = Object.assign({}, e, st);
+    if (st.graphicKey !== undefined && st.graphicKey !== e.graphicKey && !st.gains)
+      v.gains = undefined;
+    return v;
+  }
+
+  eqStage(slot, extra) {
+    const st = Object.assign({}, this.eqStaged.get(slot), extra);
+    if (extra.gains)
+      delete st.graphicKey;
+    if (extra.graphicKey !== undefined)
+      delete st.gains;
+    this.eqStaged.set(slot, st);
+    this.redraw();
+  }
+
+  eq(body) {
+    let any = false;
+    for (const s of (this.app.hello && this.app.hello.eqSlot) || []) {
+      const e = this.eqView(s.key);
+      if (!e)
+        continue;
+      any = true;
+      const box = el('div', 'srowbox');
+      box.appendChild(el('div', 'slabel f-sb14', sentence(s.label || s.key)));
+      const send = (extra) => this.eqStage(s.key, extra);
+      if (e.on !== undefined)
+        box.appendChild(choice('check', 'On', !!e.on, () => send({ on: !e.on }), false, s.key + ':on'));
+      if (e.mode !== undefined) {
+        const modes = el('div', 'opts');
+        for (const m of ['parametric', 'graphic'])
+          modes.appendChild(choice('radio', sentence(m), e.mode === m, () => send({ mode: m }), false,
+            s.key + ':mode:' + m));
+        box.appendChild(modes);
+      }
+      const graphic = e.mode === 'graphic';
+      const names = graphic ? e.graphics : e.profiles;
+      const cur = graphic ? e.graphicKey : e.key;
+      const opts = el('div', 'opts');
+      for (const n of names)
+        if (n)
+          opts.appendChild(choice('radio', n.name, n.key === cur,
+            () => send(graphic ? { graphicKey: n.key } : { key: n.key }), false, s.key + ':profile:' + n.key));
+      box.appendChild(opts);
+      if (graphic && cur !== 'off' && e.gains && e.gainMin10 !== undefined && e.gainMax10 !== undefined)
+        box.appendChild(this.bands(e, send, s.key));
+      body.appendChild(box);
+    }
+    if (!any)
+      body.appendChild(el('div', 'sval f-sb10', 'The device has not sent its EQ yet.'));
+  }
+
+  bands(e, send, slot) {
+    const lo = e.gainMin10;
+    const hi = e.gainMax10;
+    const bands = e.gains.band || [];
+    const out = el('div', 'opts');
+    bands.forEach((b, k) => {
+      const at = Math.max(0, Math.min(hi, b.gain10 || 0) - lo);
+      const set = (i) => send({
+        gains: { band: bands.map((x, j) => ({ grid: x.grid, gain10: j === k ? lo + i : x.gain10 || 0 })) },
+      });
+      const row = slider(hi - lo + 1, at, (i) => gainText(lo + i), set, slot + ':band' + k);
+      row.insertBefore(el('span', 'band f-sb12', bandHz(b.grid)), row.firstChild);
+      out.appendChild(row);
+    });
+    return out;
+  }
+
+  theme(body) {
+    const p = this.themeStaged !== undefined ? this.themeStaged : themes.pick();
+    const box = el('div', 'srowbox');
+    const opts = el('div', 'opts');
+    for (const [k, label] of THEMES)
+      opts.appendChild(choice('radio', sentence(label), p === k, () => {
+        this.themeStaged = k === themes.pick() ? undefined : k;
+        this.redraw();
+      }, false, 'theme=' + k));
+    add(box, el('div', 'slabel f-sb14', 'Theme'), opts,
+      el('div', 'note f-sb10', themes.kept() ? 'Kept in this browser.' : 'Kept for this session only.'));
+    body.appendChild(box);
+  }
+}

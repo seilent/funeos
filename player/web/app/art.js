@@ -1,0 +1,174 @@
+import * as L from './link.js';
+import { concat } from './bytes.js';
+
+const FLIGHT = 2;
+const KEEP = 400;
+const STEPS = [64, 96, 128, 192, 256, 384, 512];
+const NONE = 0;
+const BUSY = 1;
+
+export function side(px, dpr) {
+  const want = Math.ceil(px * (dpr || 1));
+  const step = STEPS.find((s) => s >= want) || STEPS[STEPS.length - 1];
+  return Math.max(L.C.artMinPx, Math.min(L.C.artMaxPx, step));
+}
+
+export class Art {
+  constructor(app) {
+    this.app = app;
+    this.cache = new Map();
+    this.wait = new Map();
+    this.queue = [];
+    this.busy = 0;
+    this.gen = 0;
+    this.ears = new Set();
+    this.later = new Set();
+    this.lib = undefined;
+    this.watch();
+    app.on('STATE', (s) => this.state(s));
+  }
+
+  state(s) {
+    if (s.libRev === this.lib)
+      return;
+    this.lib = s.libRev;
+    if (!this.later.size)
+      return;
+    this.later.clear();
+    for (const fn of this.ears)
+      fn();
+  }
+
+  watch() {
+    this.dpr = globalThis.devicePixelRatio || 1;
+    if (!globalThis.matchMedia)
+      return;
+    const mq = matchMedia('(resolution: ' + this.dpr + 'dppx)');
+    const moved = () => {
+      mq.removeEventListener('change', moved);
+      this.watch();
+      for (const fn of this.ears)
+        fn();
+    };
+    mq.addEventListener('change', moved);
+  }
+
+  on(fn) {
+    this.ears.add(fn);
+    return () => this.ears.delete(fn);
+  }
+
+  key(track, px) {
+    return String(track) + ':' + side(px, this.dpr);
+  }
+
+  peek(track, px) {
+    const c = this.cache.get(this.key(track, px));
+    return c ? c.url : undefined;
+  }
+
+  get(track, px) {
+    if (track === undefined || track === null)
+      return Promise.resolve(null);
+    const k = this.key(track, px);
+    const c = this.cache.get(k);
+    if (c) {
+      this.cache.delete(k);
+      this.cache.set(k, c);
+      return Promise.resolve(c.url);
+    }
+    if (this.wait.has(k))
+      return this.wait.get(k).p;
+    let done;
+    const p = new Promise((resolve) => {
+      done = resolve;
+    });
+    this.wait.set(k, { p, done });
+    this.queue.push({ k, track, px: side(px, this.dpr) });
+    this.pump();
+    return p;
+  }
+
+  forget() {
+    this.gen++;
+    this.queue = [];
+    this.later.clear();
+    for (const w of this.wait.values())
+      w.done(null);
+    this.wait.clear();
+    for (const c of this.cache.values())
+      if (c.url)
+        URL.revokeObjectURL(c.url);
+    this.cache.clear();
+  }
+
+  pump() {
+    while (this.busy < FLIGHT && this.queue.length) {
+      const j = this.queue.pop();
+      const gen = this.gen;
+      this.busy++;
+      this.load(j).then((got) => {
+        this.busy--;
+        const url = typeof got === 'string' ? got : null;
+        if (gen !== this.gen) {
+          if (url)
+            URL.revokeObjectURL(url);
+          this.pump();
+          return;
+        }
+        const w = this.wait.get(j.k);
+        this.wait.delete(j.k);
+        if (url || got === NONE)
+          this.keep(j.k, url);
+        else if (got === BUSY)
+          this.later.add(j.k);
+        if (w)
+          w.done(url);
+        this.pump();
+      });
+    }
+  }
+
+  keep(k, url) {
+    this.cache.set(k, { url });
+    while (this.cache.size > KEEP) {
+      const [old, c] = this.cache.entries().next().value;
+      this.cache.delete(old);
+      if (c.url)
+        URL.revokeObjectURL(c.url);
+    }
+  }
+
+  async load(j) {
+    let crc;
+    let total = 0;
+    let parts = [];
+    let got = 0;
+    for (let tries = 0; tries < 3;) {
+      const body = { track: j.track, px: j.px, offset: got };
+      if (got)
+        body.have = crc;
+      let r;
+      try {
+        r = await this.app.request('ART_GET', body);
+      } catch (e) {
+        return e.code === L.E.notFound ? NONE : e.code === L.E.busy ? BUSY : null;
+      }
+      if ((r.offset || 0) === 0 && r.crc !== undefined) {
+        if (got)
+          tries++;
+        crc = r.crc;
+        total = r.total || 0;
+        parts = [];
+        got = 0;
+      }
+      if (!r.data || !r.data.length)
+        break;
+      parts.push(r.data);
+      got += r.data.length;
+      if (got >= total)
+        return URL.createObjectURL(new Blob([concat(...parts)], { type: 'image/jpeg' }));
+    }
+    return null;
+  }
+}

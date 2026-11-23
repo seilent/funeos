@@ -85,6 +85,9 @@
 #mini .art { position: absolute; left: 0; top: 0; width: 48px; height: 48px; }
 #mini .art img { width: 48px; height: 48px; }
 #mini .art::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px var(--mini-border); }
+.noart { position: absolute; inset: 0; background: var(--noart); box-shadow: inset 0 0 0 1px var(--noart-frame); }
+.noart svg { position: absolute; left: 50%; top: 50%; width: calc(100% * 40 / 88 * 98.88 / 132.25); height: calc(100% * 40 / 88); transform: translate(-50%, -50%); }
+.noart path { fill: var(--noart-mark); }
 #mini .t {
   position: absolute; left: 55px; top: -2px; width: calc(100% - 74px); color: var(--mini-title); white-space: nowrap; overflow: hidden;
   -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 16px); mask-image: linear-gradient(to left, transparent, var(--mask) 16px);

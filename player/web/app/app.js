@@ -7,7 +7,15 @@ import { Shell } from './ui/shell.js';
 import { Transport } from './ui/transport.js';
 import { Login } from './ui/login.js';
 import * as themes from './ui/themes.js';
-import { el } from './ui/dom.js';
+import { el, setIcon } from './ui/dom.js';
+import { utf8 } from './bytes.js';
+import { Music } from './music.js';
+import { Menu } from './ui/menu.js';
+import { Backdrop } from './ui/backdrop.js';
+import { Quickplay } from './ui/quickplay.js';
+import { Collection } from './ui/collection.js';
+import { NowPlaying } from './ui/nowplaying.js';
+import { Settings } from './ui/settings.js';
 
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const NOTE_MS = 10000;
@@ -26,6 +34,13 @@ export class App {
     this.shell = new Shell();
     this.transport = new Transport(this);
     this.login = new Login(this);
+    this.music = new Music(this);
+    this.menu = new Menu(document.getElementById('frame'));
+    this.backdrop = new Backdrop(this);
+    this.shell.addPage('quickplay', new Quickplay(this));
+    this.shell.addPage('collection', new Collection(this));
+    this.shell.addPage('nowplaying', new NowPlaying(this));
+    this.shell.addPage('settings', new Settings(this));
     this.lease = new Lease({
       store: store.area(),
       now: () => Date.now(),
@@ -40,6 +55,7 @@ export class App {
         this.begin();
     });
     this.links();
+    this.search();
   }
 
   start() {
@@ -61,12 +77,35 @@ export class App {
 
   links() {
     const row = document.getElementById('links');
+    const set = el('button', 'set', 'settings');
+    set.onclick = () => this.shell.go('settings');
     const out = el('button', '', 'sign out');
     out.title = SIGNED_OUT;
     out.onclick = () => this.signOut();
+    row.appendChild(set);
     row.appendChild(out);
     this.outBtn = out;
+    this.setBtn = set;
     out.hidden = true;
+    set.hidden = true;
+  }
+
+  search() {
+    const form = document.getElementById('search');
+    const q = document.getElementById('q');
+    const go = form.querySelector('.icon');
+    this.shell.onLook((l) => setIcon(go, 'search', l));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const text = q.value.trim();
+      if (!text || !this.main)
+        return;
+      if (utf8(text).length > L.C.searchMaxBytes) {
+        this.fail('search', { why: 'over ' + L.C.searchMaxBytes + ' bytes' });
+        return;
+      }
+      this.shell.go('collection', { view: 'search', q: text });
+    };
   }
 
   async claim() {
@@ -181,6 +220,11 @@ export class App {
     }
     document.getElementById('user').textContent = r.user || '';
     this.outBtn.hidden = false;
+    this.setBtn.hidden = false;
+    if (!this.shell.cur)
+      this.shell.go('quickplay', {}, false);
+    else
+      this.shell.render(false);
     this.shell.say('store', r.kept === false ? 'browser storage blocked' : '');
     this.emit('authed', r);
     const early = r.s.early || [];
@@ -193,6 +237,7 @@ export class App {
     this.state = {};
     this.transport.update({});
     this.outBtn.hidden = true;
+    this.setBtn.hidden = true;
     document.getElementById('user').textContent = '';
     document.getElementById('dap').textContent = '';
     document.title = TITLE;

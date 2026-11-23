@@ -1,10 +1,11 @@
-import { setIcon } from './dom.js';
+import { el, clear, setIcon, noart } from './dom.js';
 
 const HOLD_MS = 500;
 const SEEK_STEP_MS = 250;
 const SEEK_JUMP_MS = 5000;
 const VOL_HIDE_MS = 1000;
 const VOL_SEND_MS = 150;
+const ART = 48;
 
 export function clock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -33,6 +34,8 @@ export class Transport {
     this.thumb = document.getElementById('vol-thumb');
     this.mute = document.getElementById('vol-mute');
     this.mini = document.getElementById('mini');
+    this.artBox = noart(this.mini.querySelector('.art'));
+    this.artTrack = undefined;
     this.title = this.mini.querySelector('.t');
     this.fill = this.mini.querySelector('.sk i');
     this.p0 = this.mini.querySelector('.p0');
@@ -202,6 +205,31 @@ export class Transport {
       this.draw(this.look);
     this.volumeView();
     this.times();
+    this.art(st.track);
+  }
+
+  reart() {
+    const t = this.artTrack;
+    this.artTrack = undefined;
+    this.art(t);
+  }
+
+  art(track) {
+    if (track === this.artTrack)
+      return;
+    this.artTrack = track;
+    noart(this.artBox);
+    const m = this.app.music;
+    if (track === undefined || !m)
+      return;
+    m.art.get(track, ART).then((url) => {
+      if (!url || this.artTrack !== track)
+        return;
+      const img = el('img');
+      img.alt = '';
+      img.src = url;
+      clear(this.artBox).appendChild(img);
+    });
   }
 
   volumeView() {

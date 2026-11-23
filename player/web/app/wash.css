@@ -1,0 +1,78 @@
+.wash .tint { position: absolute; inset: 0; }
+.wash .tint i { position: absolute; inset: 0; opacity: 0; transition: opacity 4s linear; }
+.wash .light .mood-fill { background: radial-gradient(closest-side, var(--mood-fill), transparent); }
+.wash .tint .mood-r1-p { background: var(--mood-r1-p); }
+.wash .light .mood-r1-h1 { background: radial-gradient(closest-side, var(--mood-r1-h1), transparent); }
+.wash .light .mood-r1-h2 { background: radial-gradient(closest-side, var(--mood-r1-h2), transparent); }
+.wash .tint .mood-r2-p { background: var(--mood-r2-p); }
+.wash .light .mood-r2-h1 { background: radial-gradient(closest-side, var(--mood-r2-h1), transparent); }
+.wash .light .mood-r2-h2 { background: radial-gradient(closest-side, var(--mood-r2-h2), transparent); }
+.wash .tint .mood-r3-p { background: var(--mood-r3-p); }
+.wash .light .mood-r3-h1 { background: radial-gradient(closest-side, var(--mood-r3-h1), transparent); }
+.wash .light .mood-r3-h2 { background: radial-gradient(closest-side, var(--mood-r3-h2), transparent); }
+.wash .tint .mood-r4-p { background: var(--mood-r4-p); }
+.wash .light .mood-r4-h1 { background: radial-gradient(closest-side, var(--mood-r4-h1), transparent); }
+.wash .light .mood-r4-h2 { background: radial-gradient(closest-side, var(--mood-r4-h2), transparent); }
+.wash .tint .mood-r5-p { background: var(--mood-r5-p); }
+.wash .light .mood-r5-h1 { background: radial-gradient(closest-side, var(--mood-r5-h1), transparent); }
+.wash .light .mood-r5-h2 { background: radial-gradient(closest-side, var(--mood-r5-h2), transparent); }
+.wash .tint .mood-p1-p { background: var(--mood-p1-p); }
+.wash .light .mood-p1-h1 { background: radial-gradient(closest-side, var(--mood-p1-h1), transparent); }
+.wash .light .mood-p1-h2 { background: radial-gradient(closest-side, var(--mood-p1-h2), transparent); }
+.wash .tint .mood-p2-p { background: var(--mood-p2-p); }
+.wash .light .mood-p2-h1 { background: radial-gradient(closest-side, var(--mood-p2-h1), transparent); }
+.wash .light .mood-p2-h2 { background: radial-gradient(closest-side, var(--mood-p2-h2), transparent); }
+.wash .tint .mood-p3-p { background: var(--mood-p3-p); }
+.wash .light .mood-p3-h1 { background: radial-gradient(closest-side, var(--mood-p3-h1), transparent); }
+.wash .light .mood-p3-h2 { background: radial-gradient(closest-side, var(--mood-p3-h2), transparent); }
+.wash .tint .mood-p4-p { background: var(--mood-p4-p); }
+.wash .light .mood-p4-h1 { background: radial-gradient(closest-side, var(--mood-p4-h1), transparent); }
+.wash .light .mood-p4-h2 { background: radial-gradient(closest-side, var(--mood-p4-h2), transparent); }
+.wash .tint .mood-p5-p { background: var(--mood-p5-p); }
+.wash .light .mood-p5-h1 { background: radial-gradient(closest-side, var(--mood-p5-h1), transparent); }
+.wash .light .mood-p5-h2 { background: radial-gradient(closest-side, var(--mood-p5-h2), transparent); }
+.wash .tint .mood-s1-p { background: var(--mood-s1-p); }
+.wash .light .mood-s1-h1 { background: radial-gradient(closest-side, var(--mood-s1-h1), transparent); }
+.wash .light .mood-s1-h2 { background: radial-gradient(closest-side, var(--mood-s1-h2), transparent); }
+.wash .tint .mood-s2-p { background: var(--mood-s2-p); }
+.wash .light .mood-s2-h1 { background: radial-gradient(closest-side, var(--mood-s2-h1), transparent); }
+.wash .light .mood-s2-h2 { background: radial-gradient(closest-side, var(--mood-s2-h2), transparent); }
+.wash .tint .mood-s3-p { background: var(--mood-s3-p); }
+.wash .light .mood-s3-h1 { background: radial-gradient(closest-side, var(--mood-s3-h1), transparent); }
+.wash .light .mood-s3-h2 { background: radial-gradient(closest-side, var(--mood-s3-h2), transparent); }
+.wash .tint .mood-s4-p { background: var(--mood-s4-p); }
+.wash .light .mood-s4-h1 { background: radial-gradient(closest-side, var(--mood-s4-h1), transparent); }
+.wash .light .mood-s4-h2 { background: radial-gradient(closest-side, var(--mood-s4-h2), transparent); }
+.wash .tint .mood-s5-p { background: var(--mood-s5-p); }
+.wash .light .mood-s5-h1 { background: radial-gradient(closest-side, var(--mood-s5-h1), transparent); }
+.wash .light .mood-s5-h2 { background: radial-gradient(closest-side, var(--mood-s5-h2), transparent); }
+.wash .tint .mood-e1-p { background: var(--mood-e1-p); }
+.wash .light .mood-e1-h1 { background: radial-gradient(closest-side, var(--mood-e1-h1), transparent); }
+.wash .light .mood-e1-h2 { background: radial-gradient(closest-side, var(--mood-e1-h2), transparent); }
+.wash .tint .mood-e2-p { background: var(--mood-e2-p); }
+.wash .light .mood-e2-h1 { background: radial-gradient(closest-side, var(--mood-e2-h1), transparent); }
+.wash .light .mood-e2-h2 { background: radial-gradient(closest-side, var(--mood-e2-h2), transparent); }
+.wash .tint .mood-e3-p { background: var(--mood-e3-p); }
+.wash .light .mood-e3-h1 { background: radial-gradient(closest-side, var(--mood-e3-h1), transparent); }
+.wash .light .mood-e3-h2 { background: radial-gradient(closest-side, var(--mood-e3-h2), transparent); }
+.wash .tint .mood-e4-p { background: var(--mood-e4-p); }
+.wash .light .mood-e4-h1 { background: radial-gradient(closest-side, var(--mood-e4-h1), transparent); }
+.wash .light .mood-e4-h2 { background: radial-gradient(closest-side, var(--mood-e4-h2), transparent); }
+.wash .tint .mood-e5-p { background: var(--mood-e5-p); }
+.wash .light .mood-e5-h1 { background: radial-gradient(closest-side, var(--mood-e5-h1), transparent); }
+.wash .light .mood-e5-h2 { background: radial-gradient(closest-side, var(--mood-e5-h2), transparent); }
+.wash .tint .mood-d1-p { background: var(--mood-d1-p); }
+.wash .light .mood-d1-h1 { background: radial-gradient(closest-side, var(--mood-d1-h1), transparent); }
+.wash .light .mood-d1-h2 { background: radial-gradient(closest-side, var(--mood-d1-h2), transparent); }
+.wash .tint .mood-d2-p { background: var(--mood-d2-p); }
+.wash .light .mood-d2-h1 { background: radial-gradient(closest-side, var(--mood-d2-h1), transparent); }
+.wash .light .mood-d2-h2 { background: radial-gradient(closest-side, var(--mood-d2-h2), transparent); }
+.wash .tint .mood-d3-p { background: var(--mood-d3-p); }
+.wash .light .mood-d3-h1 { background: radial-gradient(closest-side, var(--mood-d3-h1), transparent); }
+.wash .light .mood-d3-h2 { background: radial-gradient(closest-side, var(--mood-d3-h2), transparent); }
+.wash .tint .mood-d4-p { background: var(--mood-d4-p); }
+.wash .light .mood-d4-h1 { background: radial-gradient(closest-side, var(--mood-d4-h1), transparent); }
+.wash .light .mood-d4-h2 { background: radial-gradient(closest-side, var(--mood-d4-h2), transparent); }
+.wash .tint .mood-d5-p { background: var(--mood-d5-p); }
+.wash .light .mood-d5-h1 { background: radial-gradient(closest-side, var(--mood-d5-h1), transparent); }
+.wash .light .mood-d5-h2 { background: radial-gradient(closest-side, var(--mood-d5-h2), transparent); }

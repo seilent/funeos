@@ -516,20 +516,29 @@ std::shared_ptr<const WebPathMap> web_path_map(const Snapshot& s)
         offs.push_back({s.track(t).path, t});
     std::stable_sort(offs.begin(), offs.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     m->v.reserve(offs.size());
+    m->added.assign(s.albums(), INT64_MIN);
     PathRec rec;
+    bool read = false;
     for (size_t i = 0; i < offs.size(); i++) {
-        if (i && offs[i].first == offs[i - 1].first)
-            continue;
-        if (!read_path_rec(s.paths_fd(), offs[i].first, rec))
-            continue;
-        uint32_t t = offs[i].second;
-        m->v.push_back({hash64(rec.path), t});
-        uint32_t al = s.track(t).album;
-        bool book = al < s.albums() && s.book_album(al);
-        (book ? m->books : m->music) += rec.size > 0 ? (uint64_t)rec.size : 0;
-        (book ? m->book_files : m->music_files)++;
+        uint32_t t = offs[i].second, al = s.track(t).album;
+        if (!i || offs[i].first != offs[i - 1].first) {
+            read = read_path_rec(s.paths_fd(), offs[i].first, rec);
+            if (!read)
+                continue;
+            m->v.push_back({hash64(rec.path), t});
+            bool book = al < s.albums() && s.book_album(al);
+            (book ? m->books : m->music) += rec.size > 0 ? (uint64_t)rec.size : 0;
+            (book ? m->book_files : m->music_files)++;
+        }
+        if (read && al < s.albums())
+            m->added[al] = std::max(m->added[al], rec.mtime * 1000);
     }
     std::sort(m->v.begin(), m->v.end());
+    for (uint32_t i = 0; i < s.music_albums(); i++)
+        m->newest.push_back(s.album_order(i));
+    std::sort(m->newest.begin(), m->newest.end(), [&](uint32_t x, uint32_t y) {
+        return m->added[x] != m->added[y] ? m->added[x] > m->added[y] : x > y;
+    });
     return m;
 }
 
@@ -2478,6 +2487,23 @@ std::vector<std::pair<uint32_t, std::string>> WebCards::tracks(const Snapshot* s
 }
 
 void WebCards::set_hold(bool on) { st_->hold = on; }
+
+std::shared_ptr<WebCardJob> WebCards::map(std::shared_ptr<const Snapshot> snap)
+{
+    auto job = std::make_shared<WebCardJob>();
+    std::shared_ptr<State> st = st_;
+    queue(card(), job, [st, job, snap] {
+        st->map_for(snap.get());
+        job->finish();
+    });
+    return job;
+}
+
+std::shared_ptr<const WebPathMap> WebCards::path_map() const
+{
+    std::lock_guard<std::mutex> l(st_->mu);
+    return st_->map;
+}
 
 std::shared_ptr<WebCardJob> WebCards::op(WebOpReq q)
 {

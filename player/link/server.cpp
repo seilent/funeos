@@ -117,7 +117,7 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
     p->refused = refused;
     p->gen = ++gen_;
     p->fd = fd;
-    hello_.lib_rev = lib_rev();
+    hello_.lib_rev = lib_rev(p->cls == LinkClass::web);
     hello_.snap_rev = snap_rev_;
     refresh(now, false, false, p->cls == LinkClass::web);
     hello_.settings_rev = rows_[p->cls == LinkClass::web].settings_rev;
@@ -291,7 +291,7 @@ uint32_t LinkServer::snap_rev()
     return snap_rev_;
 }
 
-uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need)
+uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need, bool web)
 {
     bool snap = b.has("snapRev");
     if (snap && list && !b.has("libRev"))
@@ -300,7 +300,7 @@ uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need)
         return b.u("snapRev") == snap_rev() ? 0 : proto::err::staleRev;
     if (!b.has("libRev"))
         return need ? proto::err::staleRev : 0;
-    return b.u("libRev") == lib_rev() ? 0 : proto::err::staleRev;
+    return b.u("libRev") == lib_rev(web) ? 0 : proto::err::staleRev;
 }
 
 void LinkServer::tick(Peer& p, int64_t now)
@@ -437,9 +437,9 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     LinkSig sig = poll_sig(now);
     bool moved = sig.position != p.seen;
     p.seen = sig.position;
-    uint32_t rev = poll_rev();
-    if (art_ && p.sent_at >= 0 && rev != p.sent_rev && rev != stat_rev_) {
-        stat_rev_ = rev;
+    uint32_t base = poll_rev(), rev = base + (p.cls == LinkClass::web ? web_rev_ : 0);
+    if (art_ && p.sent_at >= 0 && rev != p.sent_rev && base != stat_rev_) {
+        stat_rev_ = base;
         art_->card_stat();
     }
     bool qp = qp_bit(p);
@@ -1425,6 +1425,8 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
             if (!q.headset.empty())
                 w.str(t::headset, q.headset);
         }
+        if (p.cls == LinkClass::web)
+            w.i32(t::gainMin10, kEqGainMin10).i32(t::gainMax10, kEqGainMax10);
     };
     auto tail = [&](LinkWriter& w, uint32_t offset, bool more) {
         w.rec(t::ints, q.ints).u32(t::offset, offset).u32(t::total, (uint32_t)q.names.size()).flag(t::more, more);
@@ -1658,6 +1660,8 @@ bool paged_view(uint8_t view)
     return view == v::genreAlbums || view == v::folderTracks || view == v::books;
 }
 
+bool web_view(bool web, uint8_t view) { return web && view == proto::val::VIEW::genreAlbums; }
+
 }
 
 bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
@@ -1765,7 +1769,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
 }
 
 uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                           bool edit, bool play, bool keyed)
+                           bool edit, bool play, bool keyed, bool web)
 {
     namespace v = proto::val::VIEW;
     origin.clear();
@@ -1794,11 +1798,11 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         return proto::err::badValue;
     uint8_t view = (uint8_t)c.body.u("view");
     std::string parent = c.body.str("parent");
-    if ((view == v::artistSongs && !songs) || (paged_view(view) && !keyed))
+    if ((view == v::artistSongs && !songs) || (paged_view(view) && !keyed && !web_view(web, view)))
         return proto::err::badValue;
     if (edit && !edit_view(view, parent))
         return proto::err::badValue;
-    if (uint8_t e = rev_code(c.body, list_view(view), true))
+    if (uint8_t e = rev_code(c.body, list_view(view), true, web))
         return e;
     LinkView lv;
     if (uint8_t e = lv.open(lib, view, parent, keyed))
@@ -1822,7 +1826,7 @@ LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
     std::string origin;
     bool from = c.body.has("track") || c.body.has("view");
     if (from)
-        if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, false, pages_bit(p)))
+        if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, false, pages_bit(p), p.cls == LinkClass::web))
             return LinkResult(e);
     uint32_t added = 0;
     LinkResult r = app_.link_queue(c, from ? &tracks : nullptr, added, now, origin);
@@ -1886,18 +1890,27 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     if (!c.body.has("view"))
         return proto::err::badValue;
     uint8_t view = (uint8_t)c.body.u("view");
-    bool keyed = pages_bit(p);
-    if ((view == proto::val::VIEW::artistSongs && !songs_bit(p)) || (paged_view(view) && !keyed))
+    bool keyed = pages_bit(p), web = p.cls == LinkClass::web;
+    if ((view == proto::val::VIEW::artistSongs && !songs_bit(p)) ||
+        (paged_view(view) && !keyed && !web_view(web, view)))
         return proto::err::badValue;
-    if (uint8_t e = rev_code(c.body, list_view(view), false))
+    if (uint8_t e = rev_code(c.body, list_view(view), false, web))
         return e;
-    uint32_t rev = lib_rev();
+    uint32_t rev = lib_rev(web);
     LinkLib lib = app_.link_lib();
     if (!lib.snap || (keyed && !lib.keys))
         return proto::err::noLibrary;
     std::string parent = c.body.str("parent");
+    std::shared_ptr<const std::vector<uint32_t>> newest;
+#if FD_NET
+    if (web && view == proto::val::VIEW::albumsAdded) {
+        newest = web_newest(*lib.snap);
+        if (!newest)
+            return proto::err::busy;
+    }
+#endif
     LinkView v;
-    if (uint8_t e = v.open(lib, view, parent, keyed))
+    if (uint8_t e = v.open(lib, view, parent, keyed, newest.get()))
         return e;
     uint64_t offset = c.body.u("offset");
     if (offset > v.total())
@@ -1929,9 +1942,14 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     bool albums = songs_bit(p) && view != proto::val::VIEW::albumTracks;
     bool lists = pl_bit(p) && view == proto::val::VIEW::playlists && parent.empty();
     bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
-    bool years = keyed && (view == vw::albums || view == vw::artistAlbums || view == vw::searchAlbums ||
-                           view == vw::genreAlbums);
-    bool times = keyed && view == vw::albumTracks, web = p.cls == LinkClass::web;
+    bool years = (keyed || web) && (view == vw::albums || view == vw::artistAlbums || view == vw::searchAlbums ||
+                                    view == vw::genreAlbums || view == vw::albumsAdded);
+    bool times = keyed && view == vw::albumTracks;
+    std::shared_ptr<const std::vector<int64_t>> added;
+#if FD_NET
+    if (web)
+        added = web_added(*lib.snap);
+#endif
     if (del) {
         std::vector<uint32_t> albums;
         for (uint32_t i = at; i < end; i++)
@@ -1960,8 +1978,19 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.flag(r::writable, true);
         if (row.dur_ms && (times || (web && row.track != kNone)))
             w.u32(r::durationMs, row.dur_ms);
+        if (web && row.track != kNone) {
+            const LibTrack& tr = lib.snap->track(row.track);
+            w.u8(r::codec, tr.codec);
+            if (tr.track_no)
+                w.u16(r::trackNo, tr.track_no);
+            if (tr.genre)
+                w.str(r::genre, play_text(lib.snap->str(tr.genre)));
+        }
         if (years && row.year)
             w.u16(r::year, row.year);
+        uint32_t al = added ? v.album_at(i) : kNone;
+        if (added && al < added->size() && (*added)[al] != INT64_MIN)
+            w.i64(r::added, (*added)[al]);
         if (keyed && row.track != kNone && lib.favorite && lib.favorite(row.track))
             w.flag(r::favorite, true);
     }, now, t::section, sects.empty() ? nullptr : &sects);
@@ -2337,7 +2366,8 @@ void LinkServer::ren_poll(int64_t now)
     if (p && p->s->open()) {
         if (ok) {
             LinkWriter w;
-            w.str(proto::tag::PL_EDIT_reply::source, ren_.to).u32(proto::tag::PL_EDIT_reply::libRev, lib_rev());
+            w.str(proto::tag::PL_EDIT_reply::source, ren_.to)
+                .u32(proto::tag::PL_EDIT_reply::libRev, lib_rev(p->cls == LinkClass::web));
             p->s->reply(ren_.c, w, now);
         } else {
             p->s->fail(ren_.c, proto::err::busy, "playlist not renamed", now);
@@ -2358,7 +2388,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
         if (LinkResult r = app_.link_favs_ready(); r.code)
             return r;
     bool add = q.op == o::add || q.op == o::create;
-    if (!add && q.lib != lib_rev())
+    if (!add && q.lib != lib_rev(p.cls == LinkClass::web))
         return LinkResult(proto::err::staleRev);
     LinkListEdit e;
     e.op = q.op;
@@ -2375,7 +2405,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
         LinkCommand sc;
         sc.body = q.songs;
         std::string origin;
-        if (uint8_t err = source(sc, e.tracks, origin, songs_bit(p), true, false, q.keyed))
+        if (uint8_t err = source(sc, e.tracks, origin, songs_bit(p), true, false, q.keyed, p.cls == LinkClass::web))
             return LinkResult(err);
         if (e.tracks.empty())
             return LinkResult(proto::err::badValue);
@@ -2404,7 +2434,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
             ren_wait_ = true;
             return LinkResult(kReplied);
         }
-        w.str(t::source, q.source).u32(t::libRev, lib_rev());
+        w.str(t::source, q.source).u32(t::libRev, lib_rev(p.cls == LinkClass::web));
         return LinkResult();
     }
     if (!add) {
@@ -2419,7 +2449,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
         w.str(t::source, e.made);
     if (q.op == o::move)
         w.u32(t::row, e.to);
-    w.u32(t::libRev, lib_rev());
+    w.u32(t::libRev, lib_rev(p.cls == LinkClass::web));
     return LinkResult();
 }
 
@@ -2548,7 +2578,7 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
     }
     std::vector<uint32_t> tracks;
     std::string origin;
-    if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, true, pages_bit(p)))
+    if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, true, pages_bit(p), p.cls == LinkClass::web))
         return LinkResult(e);
     uint64_t start = c.body.u("start");
     if (tracks.empty() || start >= tracks.size())

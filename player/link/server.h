@@ -509,8 +509,9 @@ private:
              int64_t timeout_ms = proto::requestTimeoutMs);
     void answers(int64_t now);
     uint32_t lib_rev();
+    uint32_t lib_rev(bool web) { return lib_rev() + (web ? web_rev_ : 0); }
     uint32_t snap_rev();
-    uint8_t rev_code(const LinkBody& b, bool list, bool need);
+    uint8_t rev_code(const LinkBody& b, bool list, bool need, bool web = false);
     bool feature(int bit) const { return (hello_.features >> bit) & 1; }
     bool slots(const Peer& p) const;
     bool live_rows(const Peer& p) const
@@ -600,6 +601,8 @@ private:
     LinkResult del_target(const LinkCommand& c, LinkLib& lib, bool& album, uint32_t& index);
     static LinkResult del_why(DelWhy w);
     bool web_trash(Peer& p, LinkCommand& c, int64_t now);
+    std::shared_ptr<const std::vector<int64_t>> web_added(const Snapshot& s) const;
+    std::shared_ptr<const std::vector<uint32_t>> web_newest(const Snapshot& s) const;
     void del_poll(int64_t now);
     LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
     void pl_poll(int64_t now);
@@ -613,7 +616,7 @@ private:
     LinkResult play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r);
     void play_poll(int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                   bool edit = false, bool play = false, bool keyed = false);
+                   bool edit = false, bool play = false, bool keyed = false, bool web = false);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
@@ -873,7 +876,8 @@ private:
     uint32_t run_seq_ = 0;
     std::set<uint32_t> told_;
     bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
-    std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_;
+    std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_;
+    uint32_t map_gen_ = 0, added_gen_ = 0, web_rev_ = 0;
     std::optional<uint64_t> sum_for_;
     bool drain_due_ = false, trashed_ = false;
     TrashRun restore_run_, empty_run_;

@@ -257,6 +257,7 @@ inline constexpr EnumValue kEnums[] = {
     {"VIEW", 13, "genreAlbums"},
     {"VIEW", 14, "folderTracks"},
     {"VIEW", 15, "books"},
+    {"VIEW", 16, "albumsAdded"},
     {"TRANSPORT_CMD", 0, "toggle"},
     {"TRANSPORT_CMD", 1, "play"},
     {"TRANSPORT_CMD", 2, "pause"},
@@ -357,7 +358,7 @@ inline constexpr EnumValue kEnums[] = {
     {"CARD_OP_FAIL", 10, "recovered"},
     {"CARD_OP_FAIL", 11, "notMade"},
 };
-inline constexpr int kEnumCount = 159;
+inline constexpr int kEnumCount = 160;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -582,6 +583,8 @@ inline constexpr Tag kTags[] = {
     {"EQ", 15, "on", "bool", Kind::Bool, false},
     {"EQ", 16, "target", "u32", Kind::U32, false},
     {"EQ", 17, "headset", "str", Kind::Str, false},
+    {"EQ", 18, "gainMin10", "i32", Kind::I32, false},
+    {"EQ", 19, "gainMax10", "i32", Kind::I32, false},
     {"QUEUE", 1, "rev", "u32", Kind::U32, false},
     {"QUEUE", 2, "offset", "u32", Kind::U32, false},
     {"QUEUE", 3, "total", "u32", Kind::U32, false},
@@ -1066,6 +1069,9 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 16, "year", "u16", Kind::U16, false},
     {"LibRow", 17, "favorite", "bool", Kind::Bool, false},
     {"LibRow", 18, "spotMs", "u32", Kind::U32, false},
+    {"LibRow", 19, "trackNo", "u16", Kind::U16, false},
+    {"LibRow", 20, "genre", "str", Kind::Str, false},
+    {"LibRow", 21, "added", "i64", Kind::I64, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
@@ -1162,7 +1168,7 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 711;
+inline constexpr int kTagCount = 716;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1487,6 +1493,7 @@ inline constexpr uint8_t artistSongs = 12;
 inline constexpr uint8_t genreAlbums = 13;
 inline constexpr uint8_t folderTracks = 14;
 inline constexpr uint8_t books = 15;
+inline constexpr uint8_t albumsAdded = 16;
 }
 namespace TRANSPORT_CMD {
 inline constexpr uint8_t toggle = 0;
@@ -1779,6 +1786,8 @@ inline constexpr uint8_t graphicTotal = 14;
 inline constexpr uint8_t on = 15;
 inline constexpr uint8_t target = 16;
 inline constexpr uint8_t headset = 17;
+inline constexpr uint8_t gainMin10 = 18;
+inline constexpr uint8_t gainMax10 = 19;
 }
 namespace QUEUE {
 inline constexpr uint8_t rev = 1;
@@ -2519,6 +2528,9 @@ inline constexpr uint8_t durationMs = 15;
 inline constexpr uint8_t year = 16;
 inline constexpr uint8_t favorite = 17;
 inline constexpr uint8_t spotMs = 18;
+inline constexpr uint8_t trackNo = 19;
+inline constexpr uint8_t genre = 20;
+inline constexpr uint8_t added = 21;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;

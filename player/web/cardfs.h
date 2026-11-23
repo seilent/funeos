@@ -106,6 +106,8 @@ private:
 
 struct WebPathMap {
     std::vector<std::pair<uint64_t, uint32_t>> v;
+    std::vector<int64_t> added;
+    std::vector<uint32_t> newest;
     uint64_t music = 0, books = 0;
     uint32_t music_files = 0, book_files = 0;
     uint32_t gen = 0;
@@ -258,6 +260,8 @@ public:
     std::shared_ptr<WebCardJob> put_close(std::shared_ptr<WebPart> part, bool sync);
     std::shared_ptr<WebCardJob> put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs, uint32_t mtp);
     void set_build(uint64_t build);
+    std::shared_ptr<WebCardJob> map(std::shared_ptr<const Snapshot> snap);
+    std::shared_ptr<const WebPathMap> path_map() const;
     WebTrashSum trash_sum() const;
     std::vector<std::pair<uint32_t, std::string>> tracks(const Snapshot* s, const std::vector<std::string>& rels,
                                                          const std::vector<std::string>& busy) const;

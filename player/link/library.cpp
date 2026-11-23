@@ -212,7 +212,8 @@ bool link_play_text(const TrackView& v, PlayEntry& e)
     return true;
 }
 
-uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& parent, bool keyed)
+uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& parent, bool keyed,
+                       const std::vector<uint32_t>* order)
 {
     lib_ = &lib;
     s_ = lib.snap.get();
@@ -235,6 +236,12 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         return parent.empty() ? 0 : proto::err::badValue;
     case v::albums:
         total_ = s.music_albums();
+        return parent.empty() ? 0 : proto::err::badValue;
+    case v::albumsAdded:
+        if (!order)
+            return proto::err::badValue;
+        albums_ = *order;
+        total_ = (uint32_t)albums_.size();
         return parent.empty() ? 0 : proto::err::badValue;
     case v::songs:
         total_ = s.music_tracks();
@@ -791,6 +798,7 @@ uint32_t LinkView::album_at(uint32_t i) const
     case v::albums:
         return s_->album_order(i);
     case v::artistAlbums:
+    case v::albumsAdded:
         return albums_[i];
     case v::searchAlbums:
         return hits_->albums[i];
@@ -828,6 +836,7 @@ void LinkView::row(uint32_t i, LinkRow& out) const
         link_track_row(s, s.song_order(i), out, k);
         return;
     case v::artistAlbums:
+    case v::albumsAdded:
         link_album_row(s, albums_[i], out, k);
         return;
     case v::genreAlbums:

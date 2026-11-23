@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../audio/src/eq.h"
+#include "tokens.h"
 
 namespace fd {
 
@@ -22,6 +23,7 @@ constexpr int kEqSlots = 2 * kEqOutputs;
 
 inline int eq_correction_slot(int out) { return out + kEqOutputs; }
 constexpr int kEqGrid = 61;
+constexpr int kEqGainMin10 = (tok::eq_gainMin * 10) >> 16, kEqGainMax10 = (tok::eq_gainMax * 10) >> 16;
 
 struct EqBandI {
     fa::BandType type = fa::BandType::Peak;

@@ -62,7 +62,7 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::badValue;
     else if (put && text->s.size() > (size_t)proto::lrcMaxBytes)
         code = proto::err::tooBig;
-    else if (uint8_t e = put ? rev_code(c.body, false, true) : 0)
+    else if (uint8_t e = put ? rev_code(c.body, false, true, p.cls == LinkClass::web) : 0)
         code = e;
     else if (put && crc32((const uint8_t*)text->s.data(), text->s.size()) != (uint32_t)c.body.u("crc"))
         code = proto::err::crc;

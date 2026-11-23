@@ -203,6 +203,7 @@ enum VIEW 12 artistSongs
 enum VIEW 13 genreAlbums
 enum VIEW 14 folderTracks
 enum VIEW 15 books
+enum VIEW 16 albumsAdded
 enum TRANSPORT_CMD 0 toggle
 enum TRANSPORT_CMD 1 play
 enum TRANSPORT_CMD 2 pause
@@ -441,6 +442,8 @@ tag EQ 14 graphicTotal u32 one
 tag EQ 15 on bool one
 tag EQ 16 target u32 one
 tag EQ 17 headset str one
+tag EQ 18 gainMin10 i32 one
+tag EQ 19 gainMax10 i32 one
 msg QUEUE 0x14 dev push
 tag QUEUE 1 rev u32 one
 tag QUEUE 2 offset u32 one
@@ -1004,6 +1007,9 @@ tag LibRow 15 durationMs u32 one
 tag LibRow 16 year u16 one
 tag LibRow 17 favorite bool one
 tag LibRow 18 spotMs u32 one
+tag LibRow 19 trackNo u16 one
+tag LibRow 20 genre str one
+tag LibRow 21 added i64 one
 tag ImgEntry 1 name str one
 tag ImgEntry 2 mbid str one
 tag ImgEntry 3 origin IMG_ORIGIN list

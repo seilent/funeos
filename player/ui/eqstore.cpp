@@ -32,7 +32,7 @@ bool refuse(EqRefusal* why, EqRefusal r)
 }
 
 constexpr int kPreampMin = (tok::eq_preampMin * 10) >> 16, kPreampMax = (tok::eq_preampMax * 10) >> 16;
-constexpr int kGainMin = (tok::eq_gainMin * 10) >> 16, kGainMax = (tok::eq_gainMax * 10) >> 16;
+constexpr int kGainMin = kEqGainMin10, kGainMax = kEqGainMax10;
 constexpr int kQMin = (tok::eq_qMin * 100 + 32768) >> 16, kQMax = (tok::eq_qMax * 100) >> 16;
 constexpr int64_t kDelay = tok::settings_writeDelay >> 16;
 const char* kOutNames[kEqOutputs] = {"headphones", "bluetooth"};

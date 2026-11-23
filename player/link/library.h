@@ -46,7 +46,8 @@ struct LinkSection {
 
 class LinkView {
 public:
-    uint8_t open(const LinkLib& lib, uint8_t view, const std::string& parent, bool keyed = false);
+    uint8_t open(const LinkLib& lib, uint8_t view, const std::string& parent, bool keyed = false,
+                 const std::vector<uint32_t>* order = nullptr);
     uint32_t total() const { return total_; }
     void row(uint32_t i, LinkRow& out) const;
     uint32_t album_at(uint32_t i) const;

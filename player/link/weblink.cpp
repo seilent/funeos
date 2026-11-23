@@ -155,6 +155,7 @@ void LinkServer::web_page(bool open)
     }
     run_end();
     prep_due_ = false;
+    map_gen_ = 0;
     cards_->page_close();
 }
 
@@ -411,7 +412,7 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
             p->s->fail(c, proto::err::busy, "not moved to trash", now);
             return;
         }
-        w.u32(proto::tag::PL_EDIT_reply::libRev, lib_rev());
+        w.u32(proto::tag::PL_EDIT_reply::libRev, lib_rev(true));
         p->s->reply(c, w, now);
         return;
     }
@@ -455,7 +456,7 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
         if (!hello_.boot_id || b.u("bootId") != hello_.boot_id)
             return fail(LinkResult(proto::err::staleRev, "library changed"));
         app_.link_lists_current(now);
-        if (b.u("libRev") != lib_rev())
+        if (b.u("libRev") != lib_rev(true))
             return fail(LinkResult(proto::err::staleRev));
         std::shared_ptr<const PlaylistSet> l = app_.link_lists();
         std::shared_ptr<const Snapshot> s = app_.link_library();
@@ -533,14 +534,32 @@ void LinkServer::card_prep(int64_t now)
         prep_due_ = prep_due_ || (page_ && prep_->code == proto::err::busy);
         if (!prep_->code)
             data_low_ = prep_->data_low;
+        else
+            map_gen_ = 0;
         drain_due_ = drain_due_ || (!prep_->code && prep_->more);
     }
     if (prep_ && prep_->ready())
         prep_.reset();
+    std::shared_ptr<const Snapshot> snap = app_.link_library();
     if (page_ && prep_due_ && !prep_ && cards_->writable() && !app_.link_card_none() && !app_.link_card_busy() &&
         !app_.link_card_ro() && !mtp && !cards_->cardfw_held() && !cards_->held()) {
         prep_due_ = false;
-        prep_ = cards_->prep(cards_->mtp(), app_.link_library());
+        prep_ = cards_->prep(cards_->mtp(), snap);
+        map_gen_ = snap ? snap->gen() : 0;
+    }
+    if (map_ && map_->ready() && map_->code)
+        map_gen_ = 0;
+    if (map_ && map_->ready())
+        map_.reset();
+    if (page_ && !prep_ && !map_ && snap && snap->gen() != map_gen_ && !mtp && !app_.link_card_none() &&
+        !app_.link_card_busy()) {
+        map_gen_ = snap->gen();
+        map_ = cards_->map(snap);
+    }
+    std::shared_ptr<const WebPathMap> map = cards_->path_map();
+    if (map && snap && map->gen == snap->gen() && map->gen != added_gen_) {
+        added_gen_ = map->gen;
+        web_rev_++;
     }
     if (sum_ && sum_->ready())
         sum_.reset();
@@ -553,6 +572,22 @@ void LinkServer::card_prep(int64_t now)
     drain_tick(now);
     if (run_.open && !run_.jobs && !up_ && now - run_.last >= kBatchQuietMs)
         run_end();
+}
+
+std::shared_ptr<const std::vector<int64_t>> LinkServer::web_added(const Snapshot& s) const
+{
+    std::shared_ptr<const WebPathMap> m = cards_ ? cards_->path_map() : nullptr;
+    if (!m || m->gen != s.gen())
+        return nullptr;
+    return std::shared_ptr<const std::vector<int64_t>>(m, &m->added);
+}
+
+std::shared_ptr<const std::vector<uint32_t>> LinkServer::web_newest(const Snapshot& s) const
+{
+    std::shared_ptr<const WebPathMap> m = cards_ ? cards_->path_map() : nullptr;
+    if (!m || m->gen != s.gen())
+        return nullptr;
+    return std::shared_ptr<const std::vector<uint32_t>>(m, &m->newest);
 }
 
 WebTrashSum LinkServer::web_trash() const
@@ -1463,7 +1498,7 @@ void LinkServer::web_wake(int64_t now)
     bool drain = drain_due_ && !app_.dap_audible() && !up_ && !app_.link_card_busy() && !app_.link_mtp() &&
                  !cards_->cardfw_held();
     if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || prep_ || drain_ || empty_ ||
-        restore_ || sum_ || drain || !up_jobs_.empty() || !put_checks_.empty())
+        restore_ || sum_ || map_ || drain || !up_jobs_.empty() || !put_checks_.empty())
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     if (run_.open && !run_.jobs && !up_)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);

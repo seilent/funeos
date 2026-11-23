@@ -5,6 +5,7 @@ gfx/drm.cpp 1 warn
 gfx/mip.cpp 2 warn
 gfx/present.h 3 warn
 lib/art.cpp 7 warn
+link/server.cpp 14 warn
 sys/sleeprun.cpp 3 warn
 sys/sleeprun.h 3 warn
 sys/sys.cpp 1 warn

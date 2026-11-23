@@ -124,10 +124,10 @@ export class Session {
     });
   }
 
-  push(name, body = {}) {
+  push(name, body = {}, plain = false) {
     if (this.closed || !this.hello)
       return false;
-    this.raw(name, 0, this.next(), body);
+    this.raw(name, 0, this.next(), body, plain);
     return true;
   }
 

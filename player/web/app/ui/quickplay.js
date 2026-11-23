@@ -1,22 +1,40 @@
 import * as L from '../link.js';
-import { el, add, clear, place, icon, noart } from './dom.js';
+import { el, clear, place, icon } from './dom.js';
 
 const MAX = 6;
 const STEP = 300;
+const NOTCH = 100;
 const BIG = 150;
 const SMALL = 84;
 const PITCH = 88;
-const WIDE = BIG + 4 + 2 * PITCH + SMALL;
+const START = 14;
+const GAP = 34;
+const SHOW_MS = 1200;
 const MODULES = [
-  ['pins', 'pins', 14, 411, 'qp-empty', 'To add something to Quickplay, right-click it and select Pin to Quickplay.'],
-  ['newAlbums', 'new', 467, 414, 'qp-empty-new', ''],
-  ['history', 'history', 913, 439, 'qp-empty-new', 'Here\'s where you\'ll see things you\'ve played recently'],
+  ['pins', 'pins', 411, 'qp-empty', 'To add something to Quickplay, right-click it and select Pin to Quickplay.'],
+  ['newAlbums', 'new', 439, 'qp-empty-new', 'Here\'s where you\'ll see things you\'ve added recently'],
+  ['history', 'history', 439, 'qp-empty-new', 'Here\'s where you\'ll see things you\'ve played recently'],
 ];
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 
-export function reach(w) {
-  const [, , x, mw] = MODULES[MODULES.length - 1];
-  return Math.max(STEP, x + mw + MODULES[0][2] - w);
+function drawn(n, empty) {
+  if (!n)
+    return empty;
+  return n === 1 ? BIG : BIG + 4 + Math.min(3, n - 1) * PITCH - 4;
+}
+
+export function layout(counts) {
+  let x = START;
+  return MODULES.map(([, , empty], k) => {
+    const m = { x, w: drawn(counts[k], empty) };
+    x += m.w + GAP;
+    return m;
+  });
+}
+
+export function reach(w, end) {
+  const over = end + START - w;
+  return over > 0 ? Math.max(STEP, over) : 0;
 }
 
 export class Quickplay {
@@ -28,11 +46,17 @@ export class Quickplay {
     this.host = null;
     this.tries = 0;
     this.loading = null;
+    this.failed = false;
+    this.showing = false;
+    this.off = 0;
+    this.acc = 0;
+    this.songs = [];
     this.music.on('qp', () => this.reload());
     this.music.on('snap', () => this.reload());
     app.on('lost', () => {
       this.items = null;
     });
+    app.player.on(() => this.grey());
   }
 
   on() {
@@ -42,6 +66,15 @@ export class Quickplay {
 
   leave() {
     this.host = null;
+    this.songs = [];
+    this.failed = false;
+    this.showing = false;
+    clearTimeout(this.showT);
+  }
+
+  resized() {
+    if (this.on())
+      this.scroll(this.off);
   }
 
   reload() {
@@ -84,7 +117,10 @@ export class Quickplay {
           setTimeout(() => this.reload(), BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)]);
           return;
         }
+        this.failed = true;
         this.app.fail('quickplay', e);
+        if (this.on())
+          this.app.shell.render(false);
         return;
       }
       if (r.waiting) {
@@ -98,38 +134,88 @@ export class Quickplay {
         break;
     }
     this.tries = 0;
+    this.failed = false;
     this.items = out.filter((it) => it.kind !== 'service');
     if (this.on())
       this.app.shell.render(false);
   }
 
-  render(host) {
+  render(host, args, entering) {
     this.host = host;
-    const strip = el('div', 'qpstrip');
+    this.songs = [];
+    if (entering && !(globalThis.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      this.showing = true;
+      clearTimeout(this.showT);
+      this.showT = setTimeout(() => {
+        this.showing = false;
+        if (this.strip)
+          this.strip.inert = false;
+      }, SHOW_MS);
+    }
+    const strip = el('div', 'qpstrip' + (this.showing ? ' show' : ''));
+    strip.inert = this.showing;
     const row = el('div', 'qprow');
-    for (const [section, name, x, w, empty, text] of MODULES) {
-      const m = el('div', 'qpmod' + (section === 'newAlbums' ? ' raised' : ''));
-      const items = (this.items || []).filter((it) => it.section === section).slice(0, MAX);
-      place(m, x, null, items.length && section === 'pins' ? WIDE : w);
+    const sets = MODULES.map(([section]) => (this.items || []).filter((it) => it.section === section).slice(0, MAX));
+    const at = layout(sets.map((x) => x.length));
+    MODULES.forEach(([section, name, , empty, text], k) => {
+      const m = el('div', 'qpmod');
+      place(m, at[k].x, null, at[k].w);
       m.appendChild(el('div', 'qphead f-light36', name));
       const body = el('div', 'qpbody');
-      if (items.length)
-        items.forEach((it, i) => body.appendChild(this.tile(it, i, section === 'pins')));
+      if (sets[k].length)
+        sets[k].forEach((it, i) => body.appendChild(this.tile(it, i, section === 'pins' ? at[k].w : 0)));
       else
-        body.appendChild(this.empty(empty, text, section === 'pins'));
+        body.appendChild(this.empty(empty, this.failed ? '' : text, section === 'pins'));
       m.appendChild(body);
       row.appendChild(m);
-    }
+    });
+    this.end = at[at.length - 1].x + at[at.length - 1].w;
+    this.strip = strip;
+    this.band = row;
     strip.appendChild(row);
     host.appendChild(strip);
-    let off = 0;
+    this.scroll(this.off);
     strip.addEventListener('wheel', (e) => {
       e.preventDefault();
-      off = Math.max(-STEP, Math.min(reach(host.clientWidth), off + (e.deltaY + e.deltaX > 0 ? STEP : -STEP)));
-      row.style.translate = -off + 'px 0';
+      const px = (e.deltaY + e.deltaX) * (e.deltaMode === 1 ? 100 / 3 : e.deltaMode === 2 ? host.clientWidth : 1);
+      this.acc = Math.sign(px) === Math.sign(this.acc) ? this.acc + px : px;
+      if (Math.abs(this.acc) < NOTCH)
+        return;
+      this.scroll(this.off + Math.sign(this.acc) * STEP);
+      this.acc = 0;
     }, { passive: false });
-    if (!this.items)
+    row.addEventListener('focusin', (e) => this.reveal(e.target));
+    if (!this.items && !this.failed)
       this.load();
+  }
+
+  scroll(to) {
+    const max = reach(this.host.clientWidth, this.end);
+    this.off = Math.max(max ? -STEP : 0, Math.min(max, to));
+    this.band.style.translate = -this.off + 'px 0';
+  }
+
+  reveal(t) {
+    const m = t.parentNode && t.parentNode.parentNode;
+    if (!m || !t.classList.contains('qtile'))
+      return;
+    this.strip.scrollLeft = 0;
+    const x = parseFloat(m.style.left) + parseFloat(t.style.left);
+    const w = parseFloat(t.style.width);
+    const seen = this.host.clientWidth;
+    if (x < this.off)
+      this.scroll(x - START);
+    else if (x + w > this.off + seen)
+      this.scroll(x + w + START - seen);
+  }
+
+  grey() {
+    const p = this.app.player;
+    for (const [t, it] of this.songs) {
+      const off = p.blocked(this.row(it));
+      t.classList.toggle('off', off);
+      t.onclick = off ? null : () => this.play(it);
+    }
   }
 
   empty(name, text, right) {
@@ -140,15 +226,13 @@ export class Quickplay {
     return e;
   }
 
-  tile(it, i, right) {
+  tile(it, i, mirror) {
     const size = i === 0 ? BIG : SMALL;
     const t = el('button', 'qtile press' + (i === 0 ? ' big' : ''));
-    const col = (i - 1) % 3;
-    if (i === 0)
-      place(t, right ? WIDE - BIG : 0, 0, size, size);
-    else
-      place(t, right ? (2 - col) * PITCH : BIG + 4 + col * PITCH, Math.floor((i - 1) / 3) * PITCH, size, size);
-    const box = noart(el('div', 'art'));
+    t.style.animationDelay = i * 0.03 + 's';
+    const x = i === 0 ? 0 : BIG + 4 + ((i - 1) % 3) * PITCH;
+    place(t, mirror ? mirror - x - size : x, i === 0 ? 0 : Math.floor((i - 1) / 3) * PITCH, size, size);
+    const box = el('div', 'art');
     t.appendChild(box);
     if (it.first !== undefined)
       this.music.art.get(it.first, size).then((url) => {
@@ -158,12 +242,20 @@ export class Quickplay {
         img.alt = '';
         img.src = url;
         clear(box).appendChild(img);
+        t.classList.add('has');
       });
-    t.appendChild(el('span', 'lbl', it.name || ''));
+    t.appendChild(el('span', 'lbl f-caps11', it.name || ''));
     t.onclick = () => this.play(it);
+    if (it.kind === 'song') {
+      this.songs.push([t, it]);
+      if (this.app.player.blocked(this.row(it))) {
+        t.classList.add('off');
+        t.onclick = null;
+      }
+    }
     t.oncontextmenu = (e) => this.app.menu.open(e, [
       ['Play', () => this.play(it)],
-      ['Add to Now Playing', () => this.music.queue(this.src(it))],
+      ['Add to Now Playing', () => this.music.queue(this.src(it), [this.row(it)])],
       it.section === 'pins' ? ['Unpin from Quickplay', () => this.music.pin(it.kind, it.key, false)]
         : ['Pin to Quickplay', () => this.music.pin(it.kind, it.key, true)],
     ]);
@@ -178,10 +270,14 @@ export class Quickplay {
     return { track: [it.first] };
   }
 
+  row(it) {
+    return { first: it.first, name: it.name || '', artist: it.artist || '' };
+  }
+
   play(it) {
     const s = this.src(it);
     if (s.track)
-      this.music.playTracks(s.track, 0);
+      this.music.playTracks(s.track, 0, [this.row(it)]);
     else
       this.music.play(s.view, s.parent, 0);
   }

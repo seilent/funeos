@@ -1,0 +1,1137 @@
+import * as L from '../link.js';
+import * as card from '../card.js';
+import * as codec from '../codec.js';
+import { utf8 } from '../bytes.js';
+import { el, add, clear, place, icon } from './dom.js';
+import { ROW, keyed, scrollbar } from './list.js';
+import { walk, picked, entries, TooMany } from '../upload/walk.js';
+import { plan, musicDir } from '../upload/plan.js';
+import { join, split, pathWhy, nameWhy, locked } from '../upload/names.js';
+import { PLAYING } from '../upload/run.js';
+import { SLEEPS } from '../player.js';
+import { clock } from './transport.js';
+
+const KINDS = ['music', 'playlists', 'lyrics', 'art', 'parts', 'books', 'other', 'trash'];
+const BOARDS = { a105: 'NW-A105', pb: 'Pocket Block' };
+const LOW = 0.05;
+const FILL_MIN = 150;
+const GAUGE_W = 495;
+const PICK_ROW = 22;
+const PATH_ROW = 20;
+const TYPES = {
+  flac: 'FLAC audio', mp3: 'MP3 audio', m4a: 'AAC audio', aac: 'AAC audio', ogg: 'Ogg audio', opus: 'Opus audio',
+  wav: 'WAV audio', aif: 'AIFF audio', aiff: 'AIFF audio', dsf: 'DSD audio', dff: 'DSD audio', ape: 'APE audio',
+  wv: 'WavPack audio', cue: 'Cue sheet', jpg: 'Image', jpeg: 'Image', png: 'Image', lrc: 'Lyrics', m3u8: 'Playlist',
+  m3u: 'Playlist', m4b: 'Audiobook', txt: 'Text',
+};
+const STATES = { queued: 'queued', active: 'uploading', done: 'done', failed: 'failed', cancelled: 'cancelled' };
+const WHY = {
+  overCap: 'more than ' + L.C.fileOpMax + ' files: move its folders one at a time',
+  locked: 'another card change holds it',
+  busy: 'in use by the player',
+  notFound: 'not on the card',
+  exists: 'there on the card',
+  io: 'card error',
+  badName: 'a name the card does not take',
+  nested: 'inside another item of this change',
+  intoSelf: 'cannot go into itself',
+  cueSub: 'part of a cue image: change the image',
+  recovered: 'a recovered entry with no original path',
+  notMade: 'not made by this upload',
+};
+
+function type(name) {
+  const m = /\.([^.]+)$/.exec(name);
+  return (m && TYPES[m[1].toLowerCase()]) || 'File';
+}
+
+function mib(n) {
+  return card.size(Number(n || 0) * 1048576);
+}
+
+function link(text, fn) {
+  const l = el('span', 'link f-sb9', text);
+  l.tabIndex = 0;
+  l.onclick = fn;
+  l.onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fn();
+    }
+  };
+  return l;
+}
+
+function button(text, fn) {
+  const b = el('button', 'btn f-b7 press', text);
+  b.onclick = fn;
+  return b;
+}
+
+function dlgButton(text, fn) {
+  const b = el('button', 'btn big f-b8 press', text);
+  b.onclick = fn;
+  return b;
+}
+
+export function board(key) {
+  return BOARDS[key] || String(key || '').toUpperCase();
+}
+
+export class Device {
+  constructor(app) {
+    this.app = app;
+    this.pivot = 'device';
+    this.host = null;
+    this.listing = null;
+    this.sel = new Set();
+    this.store = null;
+    this.held = null;
+    this.refusedPlaying = false;
+    this.uqAt = 0;
+    this.uqT = 0;
+    app.uploads.on(() => {
+      this.uqSoon();
+      if (this.noteBox && this.noteBox.isConnected)
+        this.drawNote();
+    });
+    app.player.on(() => {
+      if (this.on() && this.args().sub === 'queue')
+        this.redraw();
+    });
+    app.on('STATE', (s) => this.state(s));
+    app.on('lost', () => {
+      this.store = null;
+      this.held = null;
+      this.refusedPlaying = false;
+      if (this.clashGone)
+        this.clashGone();
+    });
+  }
+
+  state(s) {
+    if (!s.playing) {
+      this.refusedPlaying = false;
+      if (this.held) {
+        const h = this.held;
+        this.held = null;
+        this.cardOp(h.what, h.kind, h.base, h.paths);
+      }
+    }
+    this.drawWork();
+    this.uqSoon();
+  }
+
+  args() {
+    const c = this.app.shell.cur;
+    return c && c.page === 'device' ? c.args : {};
+  }
+
+  on() {
+    const c = this.app.shell.cur;
+    return !!this.host && !!c && c.page === 'device';
+  }
+
+  subs() {
+    const trash = (b) => this.app.drag.target(b, {
+      accept: (c) => !!c.drag && c.drag.kind === 'files',
+      drop: (c) => this.toTrash(c.drag.paths),
+    });
+    const all = [['summary', 'summary'], ['card', 'card files'], ['trash', 'trash'], ['queue', 'browser queue']];
+    return all.filter(([k]) => card.on(this.app) || k === 'summary' || k === 'queue').map(([k, label]) =>
+      [k, label, () => this.app.shell.go('device', { sub: k, dir: k === 'card' ? this.args().dir || '' : undefined }),
+        k === 'trash' ? trash : null]);
+  }
+
+  sub(args) {
+    return args.sub || 'summary';
+  }
+
+  leave() {
+    this.host = null;
+  }
+
+  redraw() {
+    if (this.on())
+      this.app.shell.render(false);
+  }
+
+  render(host, args, entering) {
+    this.host = host;
+    const dev = el('div', 'dev');
+    host.appendChild(dev);
+    this.box = dev;
+    const name = el('div', 'devname f-caps30');
+    const nm = el('span', 'nm', this.app.devName || '');
+    nm.dir = 'auto';
+    nm.title = 'rename';
+    nm.onclick = () => this.rename();
+    dev.appendChild(add(name, nm));
+    this.workBox = el('div', 'devwork');
+    dev.appendChild(this.workBox);
+    this.drawWork();
+    const s = this.sub(args);
+    if (!card.on(this.app)) {
+      dev.appendChild(el('div', 'note f-z10', 'This device has no card files on the web.'));
+      if (s === 'card' || s === 'trash')
+        return;
+    }
+    if (s === 'summary')
+      this.summary(dev);
+    else if (s === 'card')
+      this.files(dev, args.dir || '', entering);
+    else if (s === 'trash')
+      this.trash(dev, entering);
+    else
+      this.queue(dev, entering);
+  }
+
+  async rename() {
+    const app = this.app;
+    app.shell.dialog((box, close) => {
+      const input = el('input', 'edit');
+      input.maxLength = L.C.webLabelMaxBytes;
+      input.value = app.devName || '';
+      place(input, null, null, 270);
+      const err = el('div', 'err f-sb10');
+      const long = () => utf8(input.value.trim()).length > L.C.webLabelMaxBytes;
+      const say = () => {
+        err.textContent = long() ? 'a name of at most ' + L.C.webLabelMaxBytes + ' bytes' : '';
+      };
+      input.oninput = say;
+      const ok = dlgButton('ok', async () => {
+        const v = input.value.trim();
+        if (!v || long()) {
+          say();
+          return;
+        }
+        try {
+          const r = await app.request('DEV_NAME', { name: v });
+          app.setName(r.name || v);
+          close();
+          this.redraw();
+        } catch (e) {
+          err.textContent = e.why || e.message;
+        }
+      });
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter')
+          ok.click();
+      };
+      add(box, el('div', 'head f-uc21', 'device name'), input, err,
+        add(el('div', 'btns'), ok, dlgButton('cancel', close)));
+      input.focus();
+    });
+  }
+
+  async summary(dev) {
+    const body = el('div', 'devbody');
+    const hero = el('div', 'devhero');
+    hero.appendChild(icon('device-hero', this.app.shell.look));
+    const main = el('div', 'devmain');
+    add(body, hero, main);
+    dev.appendChild(body);
+    const h = this.app.hello || {};
+    const data = el('div', 'data');
+    const rows = [['Model', board(h.board)], ['Firmware', h.version || ''], ['Address', location.hostname]];
+    const cardOn = card.on(this.app);
+    if (cardOn)
+      rows.splice(2, 0, ['Card', '']);
+    const wait = el('div', 'gauge wait');
+    main.appendChild(data);
+    const put = () => {
+      clear(data);
+      for (const [k, v] of rows)
+        add(data, el('div', 'k f-b9', k), el('div', 'v f-z9', v));
+    };
+    put();
+    if (!cardOn)
+      return;
+    main.insertBefore(wait, data);
+    let st;
+    try {
+      st = await card.storage(this.app);
+    } catch (e) {
+      rows.splice(2, 1);
+      put();
+      main.replaceChild(el('div', 'err f-sb10', 'storage: ' + (e.why || e.message)), wait);
+      return;
+    }
+    this.store = st;
+    const fs = st.fs === 'vfat' ? 'FAT32' : st.fs === 'exfat' ? 'exFAT' : 'other';
+    rows[2][1] = mib(st.totalMiB) + ', ' + fs;
+    put();
+    main.replaceChild(this.gauge(st), wait);
+  }
+
+  gauge(st) {
+    const g = el('div', 'gauge');
+    const bar = el('div', 'gbar');
+    const read = el('div', 'gread');
+    const l = el('span', 'f-b8');
+    const total = Math.max(1, st.totalMiB || 0);
+    const free = el('span', 'free f-z8' + ((st.freeMiB || 0) < LOW * total ? ' low' : ''), mib(st.freeMiB) + ' free');
+    add(read, l, free);
+    const parts = new Map((st.part || []).map((p) => [p.kind, p]));
+    const segs = new Map();
+    const focus = (k) => {
+      for (const [n, s] of segs)
+        s.classList.toggle('focus', n === k && n !== 'other' && n !== 'trash');
+      const p = segs.has(k) && parts.get(k);
+      l.textContent = p ? k + ' ' + mib(p.mib) : '';
+    };
+    for (const k of KINDS) {
+      const p = parts.get(k);
+      if (!p || p.mib * GAUGE_W < total)
+        continue;
+      const s = el('div', 'gseg' + (k === 'other' ? ' other' : k === 'trash' ? ' trash' : ''));
+      s.style.width = (p.mib * 100) / total + '%';
+      s.onmouseenter = () => focus(k);
+      s.onclick = () => this.app.shell.go('device', { sub: k === 'trash' ? 'trash' : 'card', dir: '' });
+      segs.set(k, s);
+      bar.appendChild(s);
+    }
+    const sheen = icon('gauge-sheen');
+    sheen.setAttribute('preserveAspectRatio', 'none');
+    sheen.classList.add('gsheen');
+    const left = icon('gauge-left');
+    left.classList.add('gleft');
+    const right = icon('gauge-right');
+    right.classList.add('gright');
+    add(bar, sheen, left, right);
+    const drawn = [...segs.keys()];
+    const first = segs.has('music') ? 'music' : drawn.sort((a, b) => parts.get(b).mib - parts.get(a).mib)[0];
+    bar.onmouseleave = () => focus(first);
+    focus(first);
+    add(g, bar, read);
+    return g;
+  }
+
+  sheet(cols, rows, opt = {}) {
+    const wrap = el('div', 'sheet');
+    if (opt.target)
+      this.app.drag.target(wrap, opt.target);
+    if (opt.empty && !rows.length) {
+      const none = add(el('div', 'empty'), el('div', 'eh f-uc26', opt.empty));
+      for (const [label, fn] of opt.acts || []) {
+        const a = el('span', 'act f-sb14', label);
+        a.tabIndex = 0;
+        a.onclick = fn;
+        a.onkeydown = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            fn();
+          }
+        };
+        none.appendChild(a);
+      }
+      wrap.appendChild(none);
+      return wrap;
+    }
+    const inner = cols.reduce((a, c) => a + (c.fill ? FILL_MIN : c.w), 0) + 'px';
+    const hdr = el('div', 'hdr f-caps8');
+    const hin = el('div', 'hin');
+    hin.style.minWidth = inner;
+    for (const c of cols) {
+      const h = el('div', 'c' + (c.fill ? ' fill' : '') + (c.num ? ' num' : ''), c.label || '');
+      if (!c.fill)
+        place(h, null, null, c.w);
+      hin.appendChild(h);
+    }
+    hdr.appendChild(hin);
+    const body = el('div', 'rows' + (opt.anim ? ' list-in' : ''));
+    body.addEventListener('scroll', () => {
+      hin.style.translate = -body.scrollLeft + 'px 0';
+    });
+    rows.forEach((r, i) => {
+      const row = el('div', 'row f-sb10' + (r.cls ? ' ' + r.cls : ''));
+      row.style.minWidth = inner;
+      for (const c of cols) {
+        const cell = el('div', 'c' + (c.fill ? ' fill' : '') + (c.num ? ' num' : '') + (c.cls ? ' ' + c.cls : ''));
+        if (c.bidi)
+          cell.dir = 'auto';
+        if (!c.fill)
+          place(cell, null, null, c.w);
+        const v = c.get(r.item, i);
+        if (v && v.nodeType)
+          cell.appendChild(v);
+        else
+          cell.textContent = v === undefined || v === null ? '' : String(v);
+        row.appendChild(cell);
+      }
+      if (r.click)
+        row.onclick = (e) => r.click(e, row);
+      if (r.dbl)
+        row.ondblclick = r.dbl;
+      if (r.menu)
+        row.oncontextmenu = (e) => this.app.menu.open(e, r.menu());
+      if (r.drag) {
+        row.draggable = true;
+        row.addEventListener('dragstart', (e) => r.drag(e));
+      }
+      if (r.target)
+        this.app.drag.target(row, r.target);
+      if (r.reorder)
+        this.app.drag.rows(row, r.reorder.list, i, r.reorder.label, r.reorder.move);
+      body.appendChild(keyed(row));
+    });
+    add(wrap, hdr, body);
+    scrollbar(wrap, body, { beside: 10, step: ROW, line: true });
+    scrollbar(wrap, body, { beside: 1, step: ROW, across: true, line: true });
+    return wrap;
+  }
+
+  async files(dev, dir, entering) {
+    const app = this.app;
+    const tb = el('div', 'toolbar');
+    const files = this.chooser(false, (got) => this.upload(dir, got));
+    const folder = this.chooser(true, (got) => this.upload(dir, got));
+    const sel = () => [...this.sel];
+    const nf = button('new folder', () => this.ask('new folder', '', (v) =>
+      this.named(dir, v) || this.one('mkdir', { path: [join(dir, v)] })));
+    const rn = button('rename', () => {
+      const n = sel()[0];
+      this.ask('rename', split(n)[1], (v) => this.named(dir, v) || this.one('rename', { path: [n], to: v }));
+    });
+    const mv = button('move', () => this.pickDir(sel()));
+    const tr = button('move to trash', () => this.toTrash(sel()));
+    const sync = () => {
+      const count = this.sel.size;
+      rn.disabled = count !== 1;
+      mv.disabled = !count;
+      tr.disabled = !count;
+    };
+    sync();
+    add(tb, button('upload files', () => files.click()), button('upload folder', () => folder.click()), nf, rn, mv, tr,
+      files, folder);
+    dev.appendChild(tb);
+    const crumbs = el('div', 'crumbs f-sb9');
+    const parts = dir ? dir.split('/') : [];
+    for (let i = 0; i <= parts.length; i++) {
+      const path = parts.slice(0, i).join('/');
+      if (i)
+        crumbs.appendChild(el('span', 'sep', '>'));
+      const s = el('span', i === parts.length ? 'on' : 'go', i ? parts[i - 1] : 'card');
+      if (i < parts.length) {
+        s.onclick = () => this.cd(path);
+        this.app.drag.target(s, this.dirTarget(path));
+      }
+      crumbs.appendChild(s);
+    }
+    dev.appendChild(crumbs);
+    this.uqBox = el('div', 'uq');
+    dev.appendChild(this.uqBox);
+    this.uq();
+    const hold = el('div', 'sheetbox');
+    dev.appendChild(hold);
+    if (!this.store || entering)
+      card.storage(app).then((st) => {
+        this.store = st;
+      }, () => {});
+    let got;
+    try {
+      got = await card.list(app, dir);
+    } catch (e) {
+      hold.appendChild(el('div', 'err f-sb10', 'card files: ' + (e.why || e.message)));
+      return;
+    }
+    if (!this.on())
+      return;
+    this.listing = got;
+    const playing = (app.state || {}).track;
+    const cols = [
+      { w: 29, get: (r) => {
+        const c = el('span', 'check' + (this.sel.has(join(dir, r.name)) ? ' on' : '') + (r.locked ? ' off' : ''));
+        const box = el('span', 'box');
+        box.appendChild(icon('check'));
+        c.appendChild(box);
+        return c;
+      } },
+      { fill: true, label: 'name', bidi: true, get: (r) => r.name },
+      { w: 140, label: 'type', get: (r) => (r.dir ? 'Folder' : type(r.name)) },
+      { w: 85, num: true, label: 'size', get: (r) => (r.dir ? '' : card.size(r.size)) },
+    ];
+    hold.appendChild(this.sheet(cols, got.rows.map((r) => {
+      const path = join(dir, r.name);
+      return {
+        item: r,
+        cls: (this.sel.has(path) ? 'sel' : '') + (r.locked ? ' off locked' : '') +
+          (r.track !== undefined && r.track === playing ? ' playing' : ''),
+        click: (e, row) => {
+          if (r.dir && !r.locked && !e.target.closest('.check')) {
+            this.cd(path);
+            return;
+          }
+          if (r.locked)
+            return;
+          if (this.sel.has(path))
+            this.sel.delete(path);
+          else
+            this.sel.add(path);
+          const on = this.sel.has(path);
+          row.classList.toggle('sel', on);
+          for (const c of row.querySelectorAll('.check'))
+            c.classList.toggle('on', on);
+          sync();
+        },
+        menu: r.locked ? null : () => [
+          r.dir ? ['Open', () => this.cd(path)] : null,
+          ['Rename', () => this.ask('rename', r.name, (v) => this.named(dir, v) || this.one('rename', { path: [path], to: v }))],
+          ['Move to', () => this.pickDir([path])],
+          ['Move to trash', () => this.toTrash([path])],
+        ],
+        drag: r.locked ? null : (e) => {
+          const list = this.sel.has(path) ? sel() : [path];
+          app.drag.begin(e, { kind: 'files', paths: list }, list.length === 1 ? r.name : list.length + ' items');
+        },
+        target: r.dir && !r.locked ? this.dirTarget(path) : null,
+      };
+    }), { anim: entering, target: this.dirTarget(dir, true), empty: 'this folder is empty',
+      acts: [['upload files', () => files.click()], ['upload folder', () => folder.click()]] }));
+  }
+
+  fs() {
+    return this.store ? this.store.fs : '';
+  }
+
+  named(dir, v) {
+    const vfat = this.fs() === 'vfat';
+    return nameWhy(v, vfat) || pathWhy(join(dir, v), vfat);
+  }
+
+  async one(kind, body) {
+    try {
+      await card.op(this.app, kind, body, this.listing && this.listing.rev);
+    } catch (e) {
+      if (e.code === L.E.busy && e.why === 'playing') {
+        this.refusedPlaying = true;
+        this.drawWork();
+        return PLAYING;
+      }
+      return e.why || e.message;
+    }
+    this.drawWork();
+    return '';
+  }
+
+  chooser(folder, fn) {
+    const input = el('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.hidden = true;
+    input.webkitdirectory = folder;
+    input.onchange = () => {
+      let got;
+      try {
+        got = picked(input.files);
+      } catch (e) {
+        input.value = '';
+        this.app.fail('upload', { why: e.message });
+        return;
+      }
+      input.value = '';
+      fn(got);
+    };
+    return input;
+  }
+
+  upnote() {
+    this.noteBox = el('div', 'upnote f-z9');
+    this.noteKey = null;
+    this.drawNote();
+    return this.noteBox;
+  }
+
+  drawNote() {
+    const box = this.noteBox;
+    const u = this.app.uploads;
+    const t = u.totals();
+    const key = u.busy() + ':' + t.done + ':' + t.files + ':' + card.on(this.app);
+    if (key === this.noteKey)
+      return;
+    this.noteKey = key;
+    clear(box);
+    if (u.busy()) {
+      add(box, el('span', '', t.done + ' of ' + t.files + ' files uploaded.'),
+        link('show uploads', () => this.app.shell.go('device', { sub: 'card', dir: u.batch.target })));
+      return;
+    }
+    if (!card.on(this.app))
+      return;
+    const files = this.chooser(false, (got) => this.toMusic(got));
+    const folder = this.chooser(true, (got) => this.toMusic(got));
+    add(box, link('upload files', () => files.click()), link('upload folder', () => folder.click()), files, folder);
+  }
+
+  cd(path) {
+    this.sel.clear();
+    this.app.shell.go('device', { sub: 'card', dir: path });
+  }
+
+  dirTarget(dir, area) {
+    return {
+      area,
+      accept: (c) => c.ext || (c.drag && c.drag.kind === 'files' &&
+        c.drag.paths.every((p) => p !== dir && !dir.startsWith(p + '/') && split(p)[0] !== dir)),
+      drop: (c) => {
+        if (c.ext)
+          this.dropped(c.e.dataTransfer, dir);
+        else
+          this.move(c.drag.paths, dir);
+      },
+    };
+  }
+
+  dropped(dt, dir) {
+    const es = entries(dt);
+    if (!es) {
+      this.info('upload', ['drop is not supported in this browser: use upload folder']);
+      return;
+    }
+    walk(es).then((got) => this.upload(dir, got), (e) => this.tooMany(e));
+  }
+
+  tooMany(e) {
+    const why = e instanceof TooMany ? 'this drop holds ' + e.count + ' entries, more than 10000' : e.message;
+    this.app.fail('upload', { why });
+  }
+
+  async dropMusic(dt) {
+    const es = entries(dt);
+    if (!es) {
+      this.dropped(dt, '');
+      return;
+    }
+    let got;
+    try {
+      got = await walk(es);
+    } catch (e) {
+      this.tooMany(e);
+      return;
+    }
+    this.toMusic(got);
+  }
+
+  async toMusic(got) {
+    let root;
+    try {
+      root = await card.list(this.app, '');
+    } catch (e) {
+      this.app.fail('upload', e);
+      return;
+    }
+    const m = musicDir(root.rows);
+    this.upload(m.name, got, m.make);
+  }
+
+  async upload(dir, got, make) {
+    const app = this.app;
+    if (!card.on(app)) {
+      app.fail('upload', { why: 'this device has no card files on the web' });
+      return;
+    }
+    if (app.uploads.rematch(got))
+      return;
+    if (app.uploads.busy()) {
+      app.fail('upload', { why: 'an upload is running: wait for it, or cancel it' });
+      return;
+    }
+    let st;
+    try {
+      st = this.store = await card.storage(app);
+    } catch (e) {
+      app.fail('upload', e);
+      return;
+    }
+    let r;
+    try {
+      r = await plan(got, dir, {
+        fs: st.fs,
+        list: async (p) => {
+          if (make && p === dir)
+            return [];
+          try {
+            return (await card.list(app, p)).rows;
+          } catch (e) {
+            if (e.code === L.E.notFound)
+              return [];
+            throw e;
+          }
+        },
+        ask: (f, to) => this.clash(f, to),
+      });
+    } catch (e) {
+      app.fail('upload', e);
+      return;
+    }
+    if (make)
+      r.mkdir.unshift(dir);
+    if (!r.files.length && !r.mkdir.length) {
+      this.note('nothing to upload' + (r.skipped.length ? ': ' + r.skipped.length + ' skipped' : ''));
+      return;
+    }
+    const bytes = r.files.reduce((a, f) => a + f.size, 0);
+    let p;
+    try {
+      p = await card.plan(app, dir, bytes, r.files.length, r.mkdir.length);
+    } catch (e) {
+      app.fail('upload', e);
+      return;
+    }
+    if (!p.ok) {
+      const lines = [];
+      const trash = (st.part || []).find((x) => x.kind === 'trash');
+      if (p.shortfall)
+        lines.push('The card needs ' + card.size(p.shortfall) + ' more for this batch, and the trash holds ' +
+          mib(trash ? trash.mib : 0) + ': empty the trash on the DAP.');
+      if (p.dataShortfall)
+        lines.push('The device needs ' + card.size(p.dataShortfall) + ' more room for its library files.');
+      this.info('not enough space', lines.length ? lines : ['The device refused the batch.']);
+      return;
+    }
+    r.card = { total: st.totalMiB || 0, free: st.freeMiB || 0 };
+    if (!app.uploads.start(dir, r))
+      app.fail('upload', { why: 'an upload is running: wait for it, or cancel it' });
+  }
+
+  clash(f, to) {
+    return new Promise((resolve, reject) => {
+      let all = false;
+      const gone = () => {
+        this.clashGone = null;
+        reject(new Error('the file exists question was closed'));
+      };
+      this.clashGone = gone;
+      this.app.shell.dialog((box, close) => {
+        box.classList.add('msg');
+        const pick = (act) => {
+          this.clashGone = null;
+          close();
+          resolve({ act, all });
+        };
+        const apply = el('span', 'check f-sb10');
+        apply.tabIndex = 0;
+        const ab = el('span', 'box');
+        ab.appendChild(icon('check'));
+        add(apply, ab, document.createTextNode('apply to all'));
+        apply.onclick = () => {
+          all = !all;
+          apply.classList.toggle('on', all);
+        };
+        const at = el('div', 'txt f-sb10', to);
+        at.dir = 'auto';
+        add(box, el('div', 'head f-uc21', 'file exists'), at,
+          el('div', 'note f-sb8', card.size(f.size) + ' new. Replace moves the card file to the trash.'), apply,
+          add(el('div', 'btns'), dlgButton('replace', () => pick('replace')),
+            dlgButton('keep both', () => pick('keep')), dlgButton('skip', () => pick('skip'))));
+      }, gone);
+    });
+  }
+
+  info(head, lines, rest) {
+    this.app.shell.dialog((box, close) => {
+      box.classList.add('msg');
+      box.appendChild(el('div', 'head f-uc21', head));
+      for (const l of lines)
+        box.appendChild(el('div', 'txt f-sb10', l));
+      const list = rest && rest.length ? el('div', 'props') : null;
+      if (list) {
+        for (const l of rest) {
+          const t = el('div', 'txt f-sb10', l);
+          t.dir = 'auto';
+          list.appendChild(t);
+        }
+        box.appendChild(list);
+      }
+      const ok = dlgButton('ok', close);
+      ok.classList.add('dflt');
+      box.appendChild(add(el('div', 'btns'), ok));
+      if (list)
+        scrollbar(box, list, { beside: 0, step: PATH_ROW });
+      ok.focus();
+    });
+  }
+
+  note(text) {
+    this.app.shell.say('upload', text);
+    clearTimeout(this.noteT);
+    this.noteT = setTimeout(() => this.app.shell.say('upload', ''), 10000);
+  }
+
+  ask(head, value, fn) {
+    this.app.shell.dialog((box, close) => {
+      const input = el('input', 'edit');
+      input.value = value;
+      const err = el('div', 'err f-sb10');
+      const ok = dlgButton('ok', async () => {
+        const v = input.value.trim();
+        if (!v)
+          return;
+        let why;
+        try {
+          why = await fn(v);
+        } catch (e) {
+          why = e.why || e.message;
+        }
+        if (why) {
+          err.textContent = why;
+          return;
+        }
+        close();
+        this.sel.clear();
+        this.redraw();
+      });
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter')
+          ok.click();
+      };
+      add(box, el('div', 'head f-uc21', head), input, err, add(el('div', 'btns'), ok, dlgButton('cancel', close)));
+      input.focus();
+    });
+  }
+
+  async pickDir(paths) {
+    const app = this.app;
+    const moving = new Set(paths);
+    let dir = '';
+    let got;
+    try {
+      got = await card.list(app, dir);
+    } catch (e) {
+      app.fail('move', e);
+      return;
+    }
+    app.shell.dialog((box, close) => {
+      const at = el('div', 'txt f-sb10');
+      at.dir = 'auto';
+      const list = el('div', 'picks');
+      const here = dlgButton('move here', () => {
+        close();
+        this.move(paths, dir);
+      });
+      const no = dlgButton('cancel', close);
+      no.classList.add('dflt');
+      let seq = 0;
+      const go = async (to) => {
+        const n = ++seq;
+        let next;
+        try {
+          next = await card.list(app, to);
+        } catch (e) {
+          app.fail('move', e);
+          return;
+        }
+        if (n !== seq)
+          return;
+        dir = to;
+        fill(next.rows);
+      };
+      const pick = (name, to) => {
+        const b = el('button', 'pick f-sb10', name);
+        b.dir = 'auto';
+        b.onclick = () => go(to);
+        list.appendChild(b);
+      };
+      const fill = (rows) => {
+        at.textContent = dir || 'card';
+        clear(list);
+        if (dir)
+          pick('..', split(dir)[0]);
+        for (const r of rows)
+          if (r.dir && !r.locked && !moving.has(join(dir, r.name)))
+            pick(r.name, join(dir, r.name));
+        here.disabled = paths.every((p) => split(p)[0] === dir);
+        list.scrollTop = 0;
+      };
+      fill(got.rows);
+      add(box, el('div', 'head f-uc21', 'move to'), at, list, add(el('div', 'btns'), here, no));
+      scrollbar(box, list, { beside: 0, step: PICK_ROW });
+      no.focus();
+    });
+  }
+
+  async move(paths, dir) {
+    if (locked(dir ? dir.split('/') : [])) {
+      this.app.fail('move', { why: 'a folder the device keeps for itself' });
+      return;
+    }
+    await this.cardOp('move', 'move', { to: dir }, paths);
+  }
+
+  toTrash(paths) {
+    return this.cardOp('move to trash', 'trash', {}, paths);
+  }
+
+  async cardOp(what, kind, base, paths) {
+    try {
+      const r = await card.ops(this.app, kind, base, 'path', paths, this.listing && this.listing.rev);
+      this.opDone(what, r, base.to);
+    } catch (e) {
+      if (e.code === L.E.busy && e.why === 'playing')
+        this.held = { what, kind, base, paths };
+      else
+        this.app.fail(what, e);
+    }
+    this.sel.clear();
+    this.drawWork();
+    this.redraw();
+  }
+
+  drawWork() {
+    const box = this.workBox;
+    if (!box)
+      return;
+    clear(box);
+    const st = this.app.state || {};
+    const b = this.app.uploads.batch;
+    const tp = (cmd, what) => () => this.app.request('TRANSPORT', { cmd }).catch((e) => this.app.fail(what, e));
+    const waiting = this.held || this.refusedPlaying || (b && b.state === 'waiting' && b.why === PLAYING);
+    if (waiting && st.playing)
+      add(box, el('span', 'note f-z9', PLAYING), button('pause device', tp('pause', 'pause device')));
+    box.hidden = !box.firstChild;
+  }
+
+  opDone(what, r, to) {
+    if (!r || !r.failed)
+      return;
+    const why = r.failedWhy || [];
+    const word = (p, w) => (w === 'intoSelf' && to !== undefined && split(p)[0] === to ? 'already in this folder'
+      : WHY[w]);
+    const paths = (r.failedPath || []).map((p, i) => (word(p, why[i]) ? p + ': ' + word(p, why[i]) : p));
+    this.info(what, [r.failed + (r.failed === 1 ? ' item' : ' items') + ' not done.'], paths);
+  }
+
+  async trash(dev, entering) {
+    const hold = el('div', 'sheetbox');
+    dev.appendChild(hold);
+    let t;
+    try {
+      t = await card.trash(this.app);
+    } catch (e) {
+      hold.appendChild(el('div', 'err f-sb10', 'trash: ' + (e.why || e.message)));
+      return;
+    }
+    if (!this.on())
+      return;
+    const files = t.rows.reduce((a, r) => a + (r.files || (r.dir ? 0 : 1)), 0);
+    const bytes = t.rows.reduce((a, r) => a + Number(r.size || 0), 0);
+    hold.appendChild(el('div', 'note f-sb10', files + (files === 1 ? ' file, ' : ' files, ') + card.size(bytes) +
+      ' in the trash. Emptying the trash happens on the DAP: WEB UI page, TRASH.'));
+    const cols = [
+      { fill: true, label: 'original path', bidi: true, get: (r) => r.path },
+      { w: 55, num: true, label: 'files', get: (r) => r.files || '' },
+      { w: 85, num: true, label: 'size', get: (r) => card.size(r.size) },
+      { w: 85, get: (r) => button('restore', () => this.restore(r)) },
+    ];
+    hold.appendChild(this.sheet(cols, t.rows.map((r) => ({ item: r })),
+      { anim: entering, empty: 'the trash is empty' }));
+  }
+
+  async restore(r) {
+    try {
+      const rep = await card.op(this.app, 'restore', { trash: [r.id] });
+      const why = rep && rep.failed ? (rep.failedWhy || [])[0] : undefined;
+      if (rep && rep.failed)
+        this.info('restore', [!why || why === 'exists' ? r.path + ' is there on the card. The entry stays in the trash.' :
+          r.path + ': ' + (WHY[why] || 'not restored') + '. The entry stays in the trash.']);
+    } catch (e) {
+      if (e.code === L.E.busy && e.why === 'playing')
+        this.refusedPlaying = true;
+      else
+        this.app.fail('restore', e);
+    }
+    this.redraw();
+  }
+
+  queue(dev, entering) {
+    const p = this.app.player;
+    const tb = el('div', 'toolbar');
+    const off = p.queue.filter((r) => p.blocked(r)).length;
+    const play = button('play in browser', () => {
+      p.go(Math.max(0, p.at));
+      this.app.nowPlaying();
+    });
+    play.disabled = !p.queue.length;
+    const sleeps = [[null, 'sleep off'], ...SLEEPS.map((m) => [m, 'sleep after ' + m + ' min']),
+      ['track', 'sleep at the end of the track']];
+    const at = Math.max(0, sleeps.findIndex(([v]) => v === p.sleep));
+    const sleep = el('button', 'combo f-sb10', sleeps[at][1]);
+    sleep.setAttribute('aria-haspopup', 'menu');
+    sleep.onclick = () => {
+      const r = sleep.getBoundingClientRect();
+      this.app.menu.open({ clientX: r.left, clientY: r.bottom, preventDefault: () => {} },
+        sleeps.map(([v, label]) => [label, () => p.setSleep(v)]), { minWidth: r.width, current: at });
+    };
+    sleep.onkeydown = (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        sleep.onclick();
+      }
+    };
+    const note = off ? el('span', 'note f-z9', off + ' of ' + p.queue.length + ' songs not playable in this browser') : null;
+    add(tb, play, sleep, note);
+    dev.appendChild(tb);
+    const cols = [
+      { w: 55, num: true, label: '#', get: (r, i) => i + 1 },
+      { w: 180, label: 'song', bidi: true, get: (r) => r.name },
+      { w: 130, label: 'artist', bidi: true, get: (r) => r.artist || '' },
+      { w: 130, label: 'album', bidi: true, get: (r) => r.album || '' },
+      { w: 55, num: true, label: 'time', get: (r) => (r.durationMs ? clock(r.durationMs) : '') },
+      { fill: true, label: 'format', cls: 'why', get: (r) => {
+        const n = codec.name(r.codec);
+        return p.blocked(r) ? (n ? n + ', ' : '') + (r.why || 'not playable here') : n;
+      } },
+    ];
+    const move = (i, j) => {
+      this.qsel = j;
+      p.move(i, j);
+    };
+    dev.appendChild(this.sheet(cols, p.queue.map((r, i) => ({
+      item: r,
+      cls: (p.blocked(r) ? 'off' : '') + (p.active() && i === p.at ? ' playing' : '') + (i === this.qsel ? ' sel' : ''),
+      click: () => {
+        this.qsel = i;
+        this.redraw();
+      },
+      reorder: { list: 'queue', label: r.name, move },
+      dbl: p.blocked(r) ? null : () => p.go(i),
+      menu: () => [
+        ['Play', p.blocked(r) ? null : () => p.go(i)],
+        ['Move up', i > 0 ? () => move(i, i - 1) : null],
+        ['Move down', i + 1 < p.queue.length ? () => move(i, i + 1) : null],
+        ['Remove', () => {
+          this.qsel = undefined;
+          p.remove(i);
+        }],
+      ],
+    })), { anim: entering, empty: 'you have no songs in the browser queue',
+      acts: [['play songs from the collection', () => this.app.shell.go('collection')]] }));
+  }
+
+  nudge(d) {
+    const p = this.app.player;
+    if (!this.on() || this.sub(this.args()) !== 'queue' || this.qsel === undefined)
+      return;
+    const i = this.qsel;
+    const j = i + d;
+    if (j < 0 || j >= p.queue.length)
+      return;
+    this.qsel = j;
+    p.move(i, j);
+  }
+
+  uqSoon() {
+    const now = Date.now();
+    if (now - this.uqAt >= 250) {
+      clearTimeout(this.uqT);
+      this.uqT = 0;
+      this.uq();
+      return;
+    }
+    if (!this.uqT)
+      this.uqT = setTimeout(() => {
+        this.uqT = 0;
+        this.uq();
+      }, 250 - (now - this.uqAt));
+  }
+
+  uq() {
+    this.uqAt = Date.now();
+    this.drawWork();
+    const box = this.uqBox;
+    if (!box || !box.isConnected)
+      return;
+    const u = this.app.uploads;
+    const b = u.batch;
+    if (!b) {
+      clear(box);
+      this.uqKey = null;
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const t = u.totals();
+    const rate = u.rate();
+    let say = t.done + ' of ' + t.files + ' files, ' + card.size(t.got) + ' of ' + card.size(t.bytes);
+    if (t.skipped)
+      say += ', ' + t.skipped + ' skipped';
+    if (t.failed)
+      say += ', ' + t.failed + ' failed';
+    if (b.state === 'running' && rate)
+      say += ', ' + card.size(rate) + '/s';
+    const key = [b.state, b.why, b.kept, b.left, b.skipped.length, b.files.length,
+      b.files.map((f) => f.state + (f.why || '') + f.to).join('\n')].join('|');
+    if (key === this.uqKey && this.uqRows && this.uqBatch === b) {
+      this.uqSay.textContent = say;
+      for (const f of b.files)
+        if (f.state === 'active')
+          this.progress(f);
+      return;
+    }
+    this.uqKey = key;
+    this.uqBatch = b;
+    this.uqRows = new Map();
+    clear(box);
+    const head = el('div', 'uqhead');
+    this.uqSay = el('span', 'f-sb9', say);
+    add(head, this.uqSay, el('span', 'sp'));
+    if (b.state === 'running')
+      head.appendChild(link('pause', () => u.pause()));
+    if (b.state === 'paused' || (b.state === 'waiting' && b.why !== PLAYING))
+      head.appendChild(link('resume', () => u.resume()));
+    if (u.busy())
+      head.appendChild(link('cancel', () => u.cancel()));
+    else
+      head.appendChild(link('clear', () => u.clear()));
+    box.appendChild(head);
+    if (b.why)
+      box.appendChild(el('div', 'note f-z9' + (b.state === 'paused' ? ' err' : ''), b.why));
+    if (!b.kept)
+      box.appendChild(el('div', 'note f-z9', 'this batch will not survive a reload'));
+    if (b.left)
+      box.appendChild(el('div', 'note f-z9', b.left === 1 ? '1 part stays on the card until the device sweeps it' :
+        b.left + ' parts stay on the card until the device sweeps them'));
+    const rows = el('div', 'uqrows');
+    for (const f of b.files) {
+      const r = el('div', 'uqrow' + (f.state === 'cancelled' ? ' off' : ''));
+      const pr = el('div', 'prog');
+      const bar = el('div', 'bar');
+      pr.appendChild(bar);
+      const acts = el('span', 'acts');
+      if (f.state === 'queued' || f.state === 'active')
+        acts.appendChild(link('cancel', () => u.cancel(f)));
+      else if (f.state === 'failed' && f.file)
+        acts.appendChild(link('retry', () => u.retry(f)));
+      const sz = el('span', 'sz f-z9');
+      const what = f.state === 'failed' ? 'failed, ' + f.why : STATES[f.state] || f.state;
+      const nm = el('span', 'nm f-sb10', f.to);
+      nm.dir = 'auto';
+      const st = el('span', 'st f-z9' + (f.state === 'failed' ? ' err' : ''), what);
+      st.title = what;
+      add(r, pr, nm, sz, st, acts);
+      this.uqRows.set(f, { bar, sz });
+      this.progress(f);
+      rows.appendChild(r);
+    }
+    for (const s of b.skipped) {
+      const r = el('div', 'uqrow off');
+      const nm = el('span', 'nm f-sb10', s.path);
+      nm.dir = 'auto';
+      add(r, el('span', 'pspace'), nm, el('span', 'sz f-z9', ''), el('span', 'st f-z9', 'skipped, ' + s.why),
+        el('span', 'acts'));
+      rows.appendChild(r);
+    }
+    box.appendChild(rows);
+    scrollbar(box, rows, { beside: 10, step: ROW });
+  }
+
+  progress(f) {
+    const r = this.uqRows && this.uqRows.get(f);
+    if (!r)
+      return;
+    const got = f.state === 'done' ? f.size : f.got || 0;
+    place(r.bar, null, null, Math.round((got / Math.max(1, f.size)) * 97));
+    r.sz.textContent = card.size(got) + ' of ' + card.size(f.size);
+  }
+}
+

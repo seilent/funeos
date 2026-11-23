@@ -1,3 +1,4 @@
+import * as L from '../link.js';
 import * as store from '../store.js';
 
 export const VERSION = 1;
@@ -8,19 +9,23 @@ export function key(webId) {
   return store.key(webId) + '/queue';
 }
 
-function text(q, files) {
+const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+
+function text(q, files, skipped) {
   return JSON.stringify({
-    v: VERSION, target: q.target,
+    v: VERSION, target: q.target, mkdir: q.mkdir || [], made: q.made || [], skipped,
     files: files.map((f) => ({
-      path: f.path, to: f.to, size: f.size, mtime: f.mtime, replace: !!f.replace, state: f.state,
+      path: f.path, to: f.to, name: f.name, keep: f.keep || 0, size: f.size, mtime: f.mtime, replace: !!f.replace,
+      state: f.state, why: f.why || '', part: !!f.part, good: f.good || 0, ended: !!f.ended,
+      restartNext: !!f.restartNext, restarted: !!f.restarted,
     })),
   });
 }
 
 export function save(webId, q) {
-  let t = text(q, q.files);
+  let t = text(q, q.files, q.skipped || []);
   if (t.length * 2 > CAP)
-    t = text(q, q.files.filter((f) => OPEN.has(f.state)));
+    t = text(q, q.files.filter((f) => OPEN.has(f.state)), []);
   if (t.length * 2 > CAP || !store.save(key(webId), t)) {
     store.forget(key(webId));
     return false;
@@ -42,7 +47,11 @@ export function load(webId) {
     return null;
   const files = o.files.filter((f) => f && typeof f.path === 'string' && typeof f.to === 'string' &&
     Number.isFinite(f.size) && Number.isFinite(f.mtime) && typeof f.state === 'string');
-  return { target: o.target, files };
+  for (const f of files)
+    if (!Number.isSafeInteger(f.good) || f.good < 0 || f.good > f.size || f.good % L.C.fileMarkBytes)
+      f.good = 0;
+  const skipped = Array.isArray(o.skipped) ? o.skipped.filter((s) => s && typeof s.path === 'string') : [];
+  return { target: o.target, mkdir: strs(o.mkdir), made: strs(o.made), skipped, files };
 }
 
 export function drop(webId) {

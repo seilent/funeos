@@ -1,4 +1,4 @@
-import { Pages, revs, source } from './lib.js';
+import { Pages, revs } from './lib.js';
 import { Art } from './art.js';
 import { el, add } from './ui/dom.js';
 import { ROW, scrollbar } from './ui/list.js';
@@ -101,7 +101,7 @@ export class Music {
   }
 
   playing(row) {
-    return !!row && row.first !== undefined && row.first === this.track;
+    return !!row && row.first !== undefined && row.first === this.app.view().track;
   }
 
   fav(id) {
@@ -112,24 +112,34 @@ export class Music {
     return (e) => this.app.fail(what, e);
   }
 
-  play(view, parent, start, shuffle) {
-    const body = Object.assign(source(view, parent), revs(this.app, view), { start: start || 0 });
-    if (shuffle)
-      body.shuffle = true;
-    return this.app.request('PLAY', body).catch(this.fail('play'));
+  play(view, parent, start) {
+    return this.app.player.playView(view, parent, start).catch(this.fail('play in browser'));
   }
 
-  playTracks(ids, start) {
-    return this.app.request('PLAY', { track: ids, start: start || 0 }).catch(this.fail('play'));
+  playTracks(ids, start, rows) {
+    this.app.player.playRows(rows || ids.map((id) => ({ first: id, name: '' })), start || 0);
+    return Promise.resolve();
   }
 
-  queue(src) {
-    const body = Object.assign({ cmd: 'add' }, src, src.view ? revs(this.app, src.view) : {});
-    return this.app.request('QUEUE_OP', body).catch(this.fail('add to now playing'));
+  queue(src, rows) {
+    if (src.view)
+      return this.app.player.addView(src.view, src.parent).catch(this.fail('add to now playing'));
+    this.app.player.add(rows || src.track.map((id) => ({ first: id, name: '' })));
+    return Promise.resolve();
   }
 
   toggle(id) {
     return this.app.request('ACTION', { cmd: 'favorite', track: id }).catch(this.fail('favorite'));
+  }
+
+  trash(row, album) {
+    const h = this.app.hello || {};
+    const body = album ? { album: row.first, count: row.count } : { track: row.first };
+    Object.assign(body, { snapRev: this.snap, bootId: h.bootId });
+    return this.app.request('LIB_DELETE', body).then((r) => {
+      if (r.failed)
+        this.app.fail('move to trash', { why: r.failed + ' not moved' });
+    }, this.fail('move to trash'));
   }
 
   pin(kind, key, on) {
@@ -166,7 +176,12 @@ export class Music {
     });
   }
 
-  async addTo(src) {
+  addInto(list, src) {
+    const extra = src.view ? revs(this.app, src.view) : {};
+    return this.app.request('PL_EDIT', Object.assign({ op: 'add', source: list }, src, extra)).catch(this.fail('add to playlist'));
+  }
+
+  addTo(src) {
     const lists = new Pages(this.app, 'playlists');
     this.app.shell.dialog((box, close) => {
       const pick = el('div', 'picks');

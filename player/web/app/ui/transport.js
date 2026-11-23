@@ -1,11 +1,12 @@
-import { el, clear, setIcon, noart } from './dom.js';
+import { el, clear, icon, setIcon, noart } from './dom.js';
 
 const HOLD_MS = 500;
 const SEEK_STEP_MS = 250;
 const SEEK_JUMP_MS = 5000;
 const VOL_HIDE_MS = 1000;
 const VOL_SEND_MS = 150;
-const ART = 48;
+const ROTATE_MS = 4000;
+const ART = 42;
 
 export function clock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -24,7 +25,7 @@ export class Transport {
     this.volTimer = 0;
     this.before = 0;
     this.b = {};
-    for (const k of ['play', 'back', 'fwd', 'rep', 'shuf', 'list', 'np'])
+    for (const k of ['play', 'back', 'fwd', 'rep', 'shuf', 'list', 'np', 'full', 'exit'])
       this.b[k] = document.getElementById('tp-' + k);
     this.frame = document.getElementById('frame');
     this.vol = document.getElementById('vol');
@@ -37,10 +38,16 @@ export class Transport {
     this.artBox = noart(this.mini.querySelector('.art'));
     this.artTrack = undefined;
     this.title = this.mini.querySelector('.t');
+    this.heart = this.mini.querySelector('.fav');
+    this.heart.appendChild(icon('heart'));
+    this.rot = 0;
+    this.rotT = 0;
+    this.rotTrack = undefined;
     this.fill = this.mini.querySelector('.sk i');
     this.p0 = this.mini.querySelector('.p0');
     this.p1 = this.mini.querySelector('.p1');
     app.shell.onLook((l) => this.draw(l));
+    document.addEventListener('fullscreenchange', () => this.draw(this.look));
     this.bind();
     this.update({});
     setInterval(() => this.times(), 500);
@@ -54,11 +61,20 @@ export class Transport {
     setIcon(this.b.shuf, 'shuffle', look);
     setIcon(this.b.list, 'list', look);
     setIcon(this.b.np, 'nowplaying', look);
+    const full = !!document.fullscreenElement;
+    setIcon(this.b.full, full ? 'fullscreen-exit' : 'fullscreen', look);
+    this.b.full.setAttribute('aria-label', full ? 'Exit full screen' : 'Full screen');
+    setIcon(this.b.exit, 'np-close', look);
     setIcon(this.mute, this.muted() ? 'mute-on' : 'mute-off', look);
     setIcon(this.b.play, this.st.playing ? 'pause' : 'play', look);
   }
 
   send(cmd, extra = {}) {
+    const p = this.app.player;
+    if (p && p.active() && ['toggle', 'next', 'prev', 'seek'].includes(cmd)) {
+      p.cmd(cmd, extra);
+      return Promise.resolve();
+    }
     return this.app.request('TRANSPORT', Object.assign({ cmd }, extra)).catch((e) => this.app.fail('transport', e));
   }
 
@@ -99,7 +115,17 @@ export class Transport {
     this.b.rep.onclick = () => this.send('repeat', { repeat: this.st.repeat && this.st.repeat !== 'off' ? 'off' : 'all' });
     this.b.shuf.onclick = () => this.send('shuffle', { on: !this.st.shuffle });
     this.b.np.onclick = () => this.app.nowPlaying();
+    this.b.full.onclick = () => {
+      const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+      p.catch((e) => this.app.fail('full screen', e));
+    };
+    this.b.exit.onclick = () => this.app.shell.back();
     this.mini.onclick = () => this.app.nowPlaying();
+    this.heart.onclick = (e) => {
+      e.stopPropagation();
+      if (this.app.music && this.st.track !== undefined)
+        this.app.music.toggle(this.st.track);
+    };
     this.mini.querySelector('.sk').onclick = (e) => {
       e.stopPropagation();
       const r = e.currentTarget.getBoundingClientRect();
@@ -107,13 +133,16 @@ export class Transport {
       if (d)
         this.send('seek', { seekMs: Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d) });
     };
-    this.vol.onmouseenter = () => {
-      clearTimeout(this.volTimer);
-      this.vol.classList.add('open');
-    };
+    this.vol.onmouseenter = () => this.volOpen();
     this.vol.onmouseleave = () => {
-      this.volTimer = setTimeout(() => this.vol.classList.remove('open'), VOL_HIDE_MS);
+      if (!this.vol.contains(document.activeElement))
+        this.volClose();
     };
+    this.vol.addEventListener('focusin', () => this.volOpen());
+    this.vol.addEventListener('focusout', (e) => {
+      if (!this.vol.contains(e.relatedTarget) && !this.vol.matches(':hover'))
+        this.volClose();
+    });
     this.slider.onpointerdown = (e) => {
       const r = this.slider.getBoundingClientRect();
       const move = (ev) => this.setVolume(((ev.clientX - r.left) / r.width) * this.maxPct());
@@ -152,6 +181,15 @@ export class Transport {
     };
   }
 
+  volOpen() {
+    clearTimeout(this.volTimer);
+    this.vol.classList.add('open');
+  }
+
+  volClose() {
+    this.volTimer = setTimeout(() => this.vol.classList.remove('open'), VOL_HIDE_MS);
+  }
+
   maxPct() {
     return this.st.maxVolumePct || 100;
   }
@@ -166,6 +204,10 @@ export class Transport {
       return;
     this.st.volumePct = n;
     this.volumeView();
+    if (this.st.browser) {
+      this.app.player.volume(n);
+      return;
+    }
     this.volWant = n;
     if (this.volSendT)
       return;
@@ -184,6 +226,8 @@ export class Transport {
 
   position() {
     const s = this.st;
+    if (s.browser)
+      return this.app.player.position();
     let p = s.positionMs || 0;
     if (s.playing && !s.positionHeld)
       p += performance.now() - this.at + Number((s.sentMs || 0n) - (s.sampleMs || 0n));
@@ -200,12 +244,41 @@ export class Transport {
     this.frame.classList.toggle('playing', !!st.playing);
     this.b.rep.classList.toggle('on', !!st.repeat && st.repeat !== 'off');
     this.b.shuf.classList.toggle('on', !!st.shuffle);
+    const only = st.browser ? 'only for ' + (this.app.devName || '') : '';
+    for (const [k, name] of [['rep', 'Repeat'], ['shuf', 'Shuffle']]) {
+      this.b[k].disabled = !!st.browser;
+      this.b[k].title = only;
+      this.b[k].setAttribute('aria-label', only ? name + ', ' + only : name);
+    }
     this.b.play.setAttribute('aria-label', st.playing ? 'Pause' : 'Play');
     if (this.look)
       this.draw(this.look);
     this.volumeView();
+    this.rotate(st.track);
     this.times();
     this.art(st.track);
+    this.favView();
+  }
+
+  rotate(track) {
+    if (track === this.rotTrack)
+      return;
+    this.rotTrack = track;
+    this.rot = 0;
+    clearInterval(this.rotT);
+    this.rotT = track === undefined ? 0 : setInterval(() => {
+      this.rot++;
+      this.times();
+    }, ROTATE_MS);
+  }
+
+  favView() {
+    const m = this.app.music;
+    if (m && !this.favEar)
+      this.favEar = m.on('favs', () => this.favView());
+    const on = !!m && this.st.track !== undefined && m.fav(this.st.track);
+    this.heart.classList.toggle('on', on);
+    this.heart.setAttribute('aria-label', on ? 'Remove from favorites' : 'Favorite');
   }
 
   reart() {
@@ -246,8 +319,8 @@ export class Transport {
 
   times() {
     const s = this.st;
-    const np = this.frame.dataset.page === 'nowplaying';
-    this.title.textContent = np ? s.album || '' : s.title || '';
+    const lines = [s.title, s.artist].filter(Boolean);
+    this.title.textContent = lines.length ? lines[this.rot % lines.length] : '';
     const d = s.durationMs || 0;
     const p = this.position();
     this.p0.textContent = clock(p);

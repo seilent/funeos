@@ -76,8 +76,13 @@
 .results .lrow.none, .results .lrow.none:hover { background: none; color: var(--text-soft); pointer-events: none; }
 .lrow.off, .lrow.off:hover, .results .lrow.off { color: var(--text-off); cursor: default; }
 .lrow .t { flex: 1; min-width: 0; overflow: hidden; }
-.lrow .t.side, .vlist.names .lrow .t, .vlist.songs .c1, .atile .t, .atile .a {
+.lrow .t.side, .vlist.names .lrow .t, .vlist.songs .c1, .vlist.songs .c2, .vlist.songs .c3, .vlist.songs .c4, .vlist.plsongs .p2,
+.vlist.plsongs .p3, .vlist.plsongs .p4, .atile .t, .atile .a, .qhead {
   -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 16px); mask-image: linear-gradient(to left, transparent, var(--mask) 16px);
+}
+:is(.lrow .t.side, .vlist.names .lrow .t, .vlist.songs .c, .vlist.plsongs .p2, .vlist.plsongs .p3, .vlist.plsongs .p4, .atile .t,
+.atile .a):dir(rtl) {
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--mask) 16px); mask-image: linear-gradient(to right, transparent, var(--mask) 16px);
 }
 .lrow .t.side { flex: none; width: 230px; }
 .lrow .tn { position: relative; top: -3px; flex: none; width: 30px; }
@@ -87,7 +92,7 @@
 .lrow .fav { flex: none; margin-left: 10px; }
 .lrow.ghead { padding-top: 0; }
 .lrow.ghead:hover { background: none; }
-.vlist.names .lrow { padding-left: 26px; }
+.vlist.names .lrow, .vlist.side .lrow { padding-left: 26px; }
 .vlist.songs .lrow, .vlist.plsongs .lrow { padding-left: 0; }
 .vlist.songs .c, .vlist.plsongs .c { position: absolute; top: 0; height: 25px; line-height: 25px; overflow: hidden; }
 .vlist.songs .c1 { left: 26px; width: 228px; }
@@ -95,10 +100,13 @@
 .vlist.songs .c3 { left: 474px; width: 180px; }
 .vlist.songs .c4 { left: 674px; width: 120px; }
 .vlist.songs .c5 { position: absolute; left: 806px; top: 5px; margin: 0; }
-.vlist.plsongs .p1 { left: 7px; width: 30px; color: var(--text-soft); }
-.vlist.plsongs .p2 { left: 37px; width: 300px; }
-.vlist.plsongs .p3 { left: 357px; width: 200px; }
-.vlist.plsongs .p4 { left: 577px; width: 60px; }
+.vlist.plsongs .p1 { left: 28px; width: 43px; color: var(--text-soft); }
+.vlist.plsongs .lrow.off .p1 { color: var(--text-off); }
+.vlist.plsongs .p2 { left: 91px; width: 132px; }
+.vlist.plsongs .p3 { left: 243px; width: 85px; }
+.vlist.plsongs .p4 { left: 348px; width: 90px; }
+.vlist.plsongs .p5 { left: 458px; width: 46px; }
+.vlist.plsongs .p6 { position: absolute; left: 510px; top: 5px; margin: 0; }
 .vlist .empty { position: absolute; left: 7px; top: 4px; color: var(--text-soft); }
 .shead { position: absolute; left: 0; top: 164px; }
 .choose { position: absolute; right: 55px; bottom: 115px; }
@@ -148,7 +156,7 @@
 .atile.framed .t { margin-top: 14px; }
 .emptycoll { position: absolute; left: 55px; top: 147px; width: 650px; }
 .emptycoll .eh { color: var(--text-strong); }
-.emptycoll .enote { margin-top: 10px; color: var(--text); }
+.emptycoll .enote { margin: 5px 0 5px 3px; max-width: 600px; color: var(--text-strong); text-transform: lowercase; }
 
 .fav { width: 17px; height: 15px; opacity: 0; }
 .lrow:hover .fav, .fav.on { opacity: 1; }

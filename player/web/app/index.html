@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="nowplaying.css">
 <link rel="stylesheet" href="wash.css">
 <link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="device.css">
 <script type="module" src="main.js"></script>
 </head>
 <body>
@@ -39,10 +40,13 @@
     <div id="bottom">
       <button id="devicon" aria-label="Device"></button>
       <button id="plicon" aria-label="Playlists"></button>
+      <div id="player" class="f-caps7"></div>
       <div id="label" class="f-sb8" role="status"></div>
+      <div id="mgauge" aria-hidden="true"></div>
       <div id="mini" title="Now playing">
         <div class="art"></div>
         <div class="t f-sb9"></div>
+        <button class="fav" aria-label="Favorite"></button>
         <div class="sk"><i></i></div>
         <span class="p0 f-sb8"></span>
         <span class="p1 f-sb8"></span>
@@ -55,6 +59,8 @@
         <button id="tp-play" class="tp press" aria-label="Play"></button>
         <button id="tp-fwd" class="tp press" aria-label="Next"></button>
         <button id="tp-np" class="press" aria-label="Now playing"></button>
+        <button id="tp-full" class="press" aria-label="Full screen"></button>
+        <button id="tp-exit" class="press" aria-label="Exit now playing"></button>
         <div id="vol">
           <span class="static f-caps7" id="vol-static"></span>
           <span class="dyn">

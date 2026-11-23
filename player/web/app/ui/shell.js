@@ -44,8 +44,12 @@ export class Shell {
     addEventListener('resize', () => this.resized());
     themes.onLook((l) => this.relook(l));
     this.backBtn.onclick = () => this.back();
-    addEventListener('keydown', (e) => this.key(e));
-    this.frame.addEventListener('mousemove', () => this.wake());
+    addEventListener('keydown', (e) => {
+      this.wake();
+      this.key(e);
+    });
+    this.frame.addEventListener('mousemove', (e) => this.moved(e));
+    this.frame.addEventListener('focusin', () => this.wake());
     this.drawBack();
   }
 
@@ -141,48 +145,71 @@ export class Shell {
     if (e.key === 'Backspace' || e.key === 'Escape' || (e.altKey && e.key === 'ArrowLeft')) {
       e.preventDefault();
       this.back();
+      return;
+    }
+    const p = this.cur && this.pages.get(this.cur.page);
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && p && p.nudge) {
+      e.preventDefault();
+      p.nudge(e.key === 'ArrowUp' ? -1 : 1);
     }
   }
 
   render(entering) {
     const p = this.pages.get(this.cur.page);
     this.frame.dataset.page = this.cur.page;
+    if (this.cur.page !== 'nowplaying' && document.fullscreenElement)
+      document.exitFullscreen();
     this.drawPivots();
     this.drawBack();
     clear(this.content);
     const host = el('div', 'page' + (entering ? ' enter' : ''));
     this.content.appendChild(host);
     p.render(host, this.cur.args, entering);
-    this.wake();
+    if (entering)
+      this.wake();
   }
 
   drawPivots() {
+    const rows = [this.pivrow, this.subrow, this.views];
+    const had = document.activeElement;
+    const focus = had && rows.some((r) => r.contains(had)) ? had.dataset.key : undefined;
     clear(this.pivrow);
     clear(this.subrow);
     clear(this.views);
     const cur = this.cur ? this.cur.page : '';
     const p = this.pages.get(cur);
-    for (const name of this.order) {
-      const q = this.pages.get(name);
-      const b = el('button', 'piv f-zlc17' + (name === (p && p.pivot) ? ' sel' : ''), q.pivot);
+    const solo = p && !p.pivot && p.word ? [p.word] : null;
+    for (const name of solo || this.order) {
+      const b = el('button', 'piv f-zlc17' + (solo || name === (p && p.pivot) ? ' sel' : ''), solo ? name : this.pages.get(name).pivot);
       b.setAttribute('role', 'tab');
-      b.onclick = () => this.go(name);
+      b.dataset.key = 'p:' + name;
+      if (!solo)
+        b.onclick = () => this.go(name);
       this.pivrow.appendChild(b);
     }
     if (p && p.subs)
-      for (const [key, label, onclick] of p.subs(this.cur.args)) {
+      for (const [key, label, onclick, decorate] of p.subs(this.cur.args)) {
         const b = el('button', 'tab f-uc8' + (key === p.sub(this.cur.args) ? ' sel' : ''), label);
         b.setAttribute('role', 'tab');
+        b.dataset.key = 's:' + key;
         b.onclick = onclick;
+        if (decorate)
+          decorate(b);
         this.subrow.appendChild(b);
       }
     if (p && p.views)
-      for (const [key, label, onclick] of p.views(this.cur.args)) {
+      for (const [key, label, onclick, decorate] of p.views(this.cur.args)) {
         const b = el('button', 'tab f-uc12' + (key === p.view(this.cur.args) ? ' sel' : ''), label);
         b.setAttribute('role', 'tab');
+        b.dataset.key = 'v:' + key;
         b.onclick = onclick;
+        if (decorate)
+          decorate(b);
         this.views.appendChild(b);
       }
+    const back = focus && rows.flatMap((r) => [...r.children]).find((b) => b.dataset.key === focus);
+    if (back)
+      back.focus();
     this.cutPivots();
   }
 
@@ -210,7 +237,15 @@ export class Shell {
     let last = '';
     for (const t of this.lines.values())
       last = t;
-    this.labelEl.textContent = last;
+    this.labelEl.textContent = this.lines.get('link') || last;
+  }
+
+  moved(e) {
+    if (e.clientX === this.mx && e.clientY === this.my)
+      return;
+    this.mx = e.clientX;
+    this.my = e.clientY;
+    this.wake();
   }
 
   wake() {
@@ -220,9 +255,16 @@ export class Shell {
       this.idleT = setTimeout(() => this.frame.classList.add('idle'), IDLE_MS);
   }
 
-  dialog(build) {
-    if (this.overlay.classList.contains('wizard'))
+  dialog(build, gone) {
+    if (this.overlay.classList.contains('wizard')) {
+      if (gone)
+        gone();
       return () => {};
+    }
+    const prev = this.gone;
+    this.gone = null;
+    if (prev)
+      prev();
     clear(this.overlay);
     const scrim = el('div', 'scrim');
     const box = el('div', 'dlg');
@@ -230,10 +272,14 @@ export class Shell {
     this.overlay.classList.add('on');
     this.wake();
     let open = true;
+    const mine = gone || null;
+    this.gone = mine;
     const close = () => {
       if (!open)
         return;
       open = false;
+      if (this.gone === mine)
+        this.gone = null;
       box.classList.add('out');
       setTimeout(() => {
         if (this.overlay.contains(box)) {
@@ -242,12 +288,18 @@ export class Shell {
         }
       }, 150);
     };
+    const dismiss = () => {
+      const g = this.gone === mine ? mine : null;
+      close();
+      if (g)
+        g();
+    };
     box.tabIndex = -1;
     box.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        close();
+        dismiss();
       } else if (e.key === 'Tab') {
         const all = [...box.querySelectorAll('button:not(:disabled), input, [tabindex="0"]')];
         if (!all.length)

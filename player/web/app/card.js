@@ -1,0 +1,126 @@
+import * as L from './link.js';
+
+const RETRIES = 3;
+const INNER_MAX = L.C.maxPayload - 32;
+
+export function on(app) {
+  const f = app.hello ? app.hello.features : undefined;
+  return f !== undefined && ((BigInt(f) >> BigInt(L.F.cardFiles)) & 1n) === 1n;
+}
+
+export async function list(app, dir) {
+  for (let tries = 0; ; tries++) {
+    const rows = [];
+    let rev;
+    let at = 0;
+    let stale = false;
+    for (;;) {
+      const body = { dir, offset: at };
+      if (rev !== undefined)
+        body.rev = rev;
+      let r;
+      try {
+        r = await app.request('CARD_LIST', body);
+      } catch (e) {
+        if (e.code === L.E.staleRev && at > 0 && tries < RETRIES) {
+          stale = true;
+          break;
+        }
+        throw e;
+      }
+      rev = r.rev;
+      const got = r.entry || [];
+      rows.push(...got);
+      at += got.length;
+      if (!r.more || !got.length)
+        break;
+    }
+    if (!stale)
+      return { rev, rows };
+  }
+}
+
+export function storage(app) {
+  return app.request('STORAGE_GET', {});
+}
+
+export async function trash(app) {
+  const rows = [];
+  for (;;) {
+    const r = await app.request('TRASH_LIST', { offset: rows.length });
+    const got = r.entry || [];
+    rows.push(...got);
+    if (!r.more || !got.length)
+      return { rows, total: r.total === undefined ? rows.length : r.total };
+  }
+}
+
+export function op(app, kind, body, rev) {
+  const b = Object.assign({ op: kind }, body);
+  if (rev !== undefined)
+    b.rev = rev;
+  return app.request('CARD_OP', b);
+}
+
+function bytes(body) {
+  return L.frame(L.msg('CARD_OP').id, L.WANT, 1, L.encode('CARD_OP', body)).length;
+}
+
+export function fits(body) {
+  return bytes(body) <= INNER_MAX;
+}
+
+export function split(base, key, list, first) {
+  const out = [];
+  let cur = Object.assign({}, base, first, { [key]: [] });
+  let n = bytes(cur);
+  for (const p of list) {
+    const add = L.encode('CARD_OP', { [key]: [p] }).length;
+    if (cur[key].length && (cur[key].length >= L.C.fileOpMax || n + add > INNER_MAX)) {
+      out.push(cur);
+      cur = Object.assign({}, base, { [key]: [] });
+      n = bytes(cur);
+    }
+    cur[key].push(p);
+    n += add;
+  }
+  if (cur[key].length || !out.length)
+    out.push(cur);
+  return out;
+}
+
+export async function ops(app, kind, base, key, list, rev, first) {
+  const all = { done: 0, failed: 0, failedPath: [], failedWhy: [], dropped: 0, lists: 0 };
+  const parts = split(Object.assign({ op: kind }, base), key, list, Object.assign({}, first, rev === undefined ? {} : { rev }));
+  for (const b of parts) {
+    if (!b[key].length)
+      delete b[key];
+    const r = await app.request('CARD_OP', b);
+    for (const k of ['done', 'failed', 'dropped', 'lists'])
+      all[k] += r[k] || 0;
+    const why = r.failedWhy || [];
+    for (const [i, p] of (r.failedPath || []).entries()) {
+      all.failedPath.push(p);
+      all.failedWhy.push(why[i]);
+    }
+  }
+  return all;
+}
+
+export function plan(app, dir, bytes, files, dirs) {
+  return app.request('CARD_PLAN', { dir, bytes, files, dirs });
+}
+
+export function size(n) {
+  const v = Number(n || 0);
+  if (v < 1024)
+    return v + ' bytes';
+  const u = ['KB', 'MB', 'GB', 'TB'];
+  let x = v / 1024;
+  let i = 0;
+  while (x >= 1024 && i < u.length - 1) {
+    x /= 1024;
+    i++;
+  }
+  return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10) + ' ' + u[i];
+}

@@ -94,6 +94,7 @@ export async function plan(drop, target, opt) {
       continue;
     }
     let to = name;
+    let keep = 0;
     let replace = false;
     if (there) {
       let act = all;
@@ -114,12 +115,13 @@ export async function plan(drop, target, opt) {
         while (d.has(bothName(name, n)))
           n++;
         to = bothName(name, n);
+        keep = n;
       }
     }
     d.taken.set(fold(to), { name: to, size: f.size, mine: true });
     if (to !== name && !d.taken.has(fold(name)))
       d.taken.set(fold(name), { name, size: f.size, mine: true });
-    out.files.push({ path: f.path, to: join(at, to), size: f.size, mtime: f.mtime, file: f.file, replace });
+    out.files.push({ path: f.path, to: join(at, to), name, keep, size: f.size, mtime: f.mtime, file: f.file, replace });
   }
   return out;
 }

@@ -102,8 +102,29 @@
 .tlrow.off { cursor: default; }
 .tlrow.off .tt, .tlrow.off .ta { color: var(--text-off); }
 #frame[data-look="light"] .tracklist .tri { display: none; }
-.tlrow .rt { width: 30px; flex: none; display: flex; justify-content: center; }
-.lyr { padding: 20px 10px; display: flex; flex-direction: column; gap: 5px; }
+.tlrow .rt { width: 30px; flex: none; display: flex; justify-content: center; margin-right: 60px; }
+.tlrow .nprate { width: 27px; height: 27px; visibility: hidden; }
+.tlrow:hover .nprate, .tlrow .nprate.on, .tlrow .nprate.now { visibility: visible; }
+.nprate .rim { fill: none; stroke: var(--nprate-rim); }
+.nprate:hover .rim { stroke: var(--nprate-rim-hover); }
+.nprate:hover .glow { stroke: var(--nprate-glow); stroke-width: 2.5px; }
+.nprate:active .glow { stroke: var(--nprate-glow-press); stroke-width: 5px; }
+.nprate .ring { fill: var(--nprate-off-ring); }
+.nprate .face { fill: var(--npfav-off-face); }
+.nprate:hover .ring { fill: var(--nprate-off-ring-hover); }
+.nprate.on .ring, .nprate.on .face { fill: var(--nprate-on); }
+.nprate.on:hover .ring, .nprate.on:hover .face { fill: var(--nprate-on-hover); }
+.nprate.now .rim { stroke: var(--npfav-rim); }
+.nprate.now:hover .rim { stroke: var(--npfav-rim-hover); }
+.nprate.now:hover .glow { stroke: var(--npfav-glow); }
+.nprate.now:active .glow { stroke: var(--npfav-glow-press); }
+.nprate.now .ring { fill: var(--npfav-off-ring); }
+.nprate.now:hover .ring { fill: var(--npfav-off-ring-hover); }
+.nprate.now.on .ring, .nprate.now.on .face { fill: var(--npfav-on); }
+.nprate.now.on:hover .ring, .nprate.now.on:hover .face { fill: var(--npfav-on-hover); }
+.nprate.now.on:hover:not(:active) .disc { fill: none; }
+.tlsec { position: absolute; left: 0; right: 0; height: 50px; display: flex; align-items: center; padding: 0 6px; white-space: nowrap; overflow: hidden; color: var(--text); }
+.lyr { padding: 1px 0 3px 23px; display: flex; flex-direction: column; gap: 5px; }
 .ly { color: var(--text); }
 .ly.now { color: var(--playing); }
 .ly.off { color: var(--text-soft); }

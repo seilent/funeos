@@ -16,6 +16,11 @@ import { Quickplay } from './ui/quickplay.js';
 import { Collection } from './ui/collection.js';
 import { NowPlaying } from './ui/nowplaying.js';
 import { Settings } from './ui/settings.js';
+import { Device } from './ui/device.js';
+import { Drag } from './ui/drag.js';
+import { Player } from './player.js';
+import { Uploads } from './upload/run.js';
+import { MiniGauge } from './ui/gauge.js';
 
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const NOTE_MS = 10000;
@@ -36,9 +41,16 @@ export class App {
     this.login = new Login(this);
     this.music = new Music(this);
     this.menu = new Menu(document.getElementById('frame'));
+    this.drag = new Drag(document.getElementById('frame'));
+    this.player = new Player(this);
+    this.uploads = new Uploads(this);
+    this.gauge = new MiniGauge(this);
+    this.player.on(() => this.transport.update(this.view()));
     this.backdrop = new Backdrop(this);
     this.shell.addPage('quickplay', new Quickplay(this));
     this.shell.addPage('collection', new Collection(this));
+    this.device = new Device(this);
+    this.shell.addPage('device', this.device);
     this.shell.addPage('nowplaying', new NowPlaying(this));
     this.shell.addPage('settings', new Settings(this));
     this.lease = new Lease({
@@ -56,6 +68,34 @@ export class App {
     });
     this.links();
     this.search();
+    this.bar();
+    this.music.art.on(() => this.reart());
+  }
+
+  reart() {
+    this.transport.reart();
+    if (this.main && this.shell.cur)
+      this.shell.render(false);
+  }
+
+  bar() {
+    const dev = document.getElementById('devicon');
+    const pl = document.getElementById('plicon');
+    dev.onclick = () => this.shell.go('device');
+    pl.onclick = () => this.shell.go('collection', { view: 'playlists' });
+    this.drag.target(dev, { accept: (c) => c.ext, drop: (c) => this.device.dropMusic(c.e.dataTransfer) });
+    this.drag.target(pl, { accept: (c) => !!c.drag && c.drag.kind === 'tracks', drop: (c) => this.music.addTo(c.drag.src) });
+    this.drag.onExt = (on) => {
+      setIcon(dev, on ? 'device-drag' : 'device', this.shell.look);
+      dev.classList.toggle('drag', on);
+    };
+    this.player.on(() => this.who());
+    this.who();
+  }
+
+  who() {
+    document.getElementById('player').textContent = this.player.active() ? 'in this browser' :
+      this.devName ? 'on ' + this.devName : '';
   }
 
   start() {
@@ -213,11 +253,7 @@ export class App {
       this.lost(r.s.why);
       return;
     }
-    const name = auth.clean(r.name || '');
-    if (name) {
-      document.getElementById('dap').textContent = name;
-      document.title = name;
-    }
+    this.setName(r.name || '');
     document.getElementById('user').textContent = r.user || '';
     this.outBtn.hidden = false;
     this.setBtn.hidden = false;
@@ -241,7 +277,23 @@ export class App {
     document.getElementById('user').textContent = '';
     document.getElementById('dap').textContent = '';
     document.title = TITLE;
+    this.devName = '';
+    this.who();
     this.emit('lost');
+  }
+
+  setName(raw) {
+    const name = auth.clean(raw);
+    if (!name)
+      return;
+    this.devName = name;
+    document.getElementById('dap').textContent = name;
+    document.title = name;
+    this.who();
+  }
+
+  view() {
+    return this.player.active() ? this.player.view() : this.state;
   }
 
   lost(why) {
@@ -271,7 +323,7 @@ export class App {
   pushed(name, body, fields) {
     if (name === 'STATE') {
       this.state = body;
-      this.transport.update(body);
+      this.transport.update(this.view());
     }
     this.emit(name, body, fields);
   }
@@ -282,8 +334,12 @@ export class App {
     return this.main.request(name, body, opt);
   }
 
-  push(name, body) {
-    return this.main ? this.main.push(name, body) : false;
+  push(name, body, plain) {
+    return this.main ? this.main.push(name, body, plain) : false;
+  }
+
+  buffered() {
+    return this.main ? this.main.buffered() : 0;
   }
 
   fail(what, e) {

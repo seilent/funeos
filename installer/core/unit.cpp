@@ -453,11 +453,18 @@ std::string udev_command()
                          "ATTR{product}==\"NW-A100Series\"",
                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"d002\"",
                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\""};
+    const char* matches[] = {"idVendor=054c --property-match='ID_USB_INTERFACES=*:ff4201:*'",
+                             "idVendor=0525 --attr-match=idProduct=a4a5",
+                             "idVendor=18d1 --attr-match=idProduct=4ee7 --attr-match=manufacturer=Sony "
+                             "--attr-match=product=NW-A100Series",
+                             "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2"};
     std::string c = "printf '%s\\n'";
     for (const char* i : ids)
         c += std::string(" 'SUBSYSTEM==\"usb\", ") + i + ", TAG+=\"uaccess\"'";
-    return c + " | sudo tee /etc/udev/rules.d/70-funeos-a105.rules > /dev/null && sudo udevadm control --reload && " +
-           "sudo udevadm trigger";
+    c += " | sudo tee /etc/udev/rules.d/70-funeos-a105.rules > /dev/null && sudo udevadm control --reload";
+    for (const char* m : matches)
+        c += std::string(" && sudo udevadm trigger --subsystem-match=usb --attr-match=") + m;
+    return c;
 }
 
 std::string lower(std::string s)

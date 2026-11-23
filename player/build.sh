@@ -2217,7 +2217,8 @@ case $what in
             [[ $arch != a64g ]] || { sysroot_unpack; dbus_for "$sysroot/usr"; }
         fi
         "$here/audio/build.sh" "$what" "$out/audio" > "$out/audio-$what.log" 2>&1 ||
-            { tail -n 20 "$out/audio-$what.log" >&2; exit 1; } ;;
+            { tail -n 20 "$out/audio-$what.log" >&2; exit 1; }
+        "$here/tools/tokens.sh" land "$out/generic/land/ui" > /dev/null ;;
     probe) probe ;;
     table) table_out ;;
     test) run_tests ;;

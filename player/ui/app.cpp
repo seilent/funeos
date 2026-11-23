@@ -1064,6 +1064,20 @@ void App::move_peek(int64_t now)
 #endif
 }
 
+void App::peek_live(int64_t now)
+{
+    if (qp_front_ || !prefs().quickplay || !peek_stale_ ||
+        (!peek_run_.stage && (peek_holds(now) || (peek_tried_ && peek_stamp(now) == peek_tried_))))
+        return;
+    if (board::kMipPan && qp_back()) {
+        peek_slices(now, true);
+        return;
+    }
+    fonts_.begin_frame(-1);
+    build_peek(now, layer_[1], "t8");
+    fonts_.begin_frame(kGlyphCap);
+}
+
 bool App::sprite_fits(int64_t cost, int bands, bool whole) const
 {
     if (input_waiting_ && input_waiting_())
@@ -1089,19 +1103,25 @@ bool App::peek_home_next() const
     return stack_.empty() || (stack_.size() == 1 && stack_[0].id == PageId::Np);
 }
 
+bool App::peek_t8() const
+{
+    return phase_ == Phase::NpExit && move_.live() && move_.kind() == MoveKind::T8 && mv_.to_home && !qp_front_ &&
+           mv_.np_slice == 0 && !mv_.np_whole;
+}
+
 bool App::sprite_due(int64_t now)
 {
     sprite_wake_ = -1;
     if (!prefs().quickplay || (!peek_run_.stage && !peek_stale_))
         return false;
-    bool home = phase_ == Phase::Home && stack_.empty() && !qp_front_;
-    if (!home && phase_ != Phase::Np && !(phase_ == Phase::Page && !stack_.empty()))
+    bool home = phase_ == Phase::Home && stack_.empty() && !qp_front_, t8 = peek_t8();
+    if (!home && !t8 && phase_ != Phase::Np && !(phase_ == Phase::Page && !stack_.empty()))
         return false;
     bool off = !board::kMipPan || !prebuild_on_ || sprite_bands_ == 0, next = peek_home_next();
     if (off && !home)
         return false;
-    if (!off && (over_ != Over::None || move_.live() || pan_moving_ || pan_drag_ || finger_ || off_ ||
-                 saver_.shown() || lock_shown_ || !presses_rest(now)))
+    if (!off && (over_ != Over::None || (move_.live() && !t8) || pan_moving_ || pan_drag_ || finger_ || off_ ||
+                 saver_.shown() || lock_shown_ || (!presses_rest(now) && !t8)))
         return false;
     if (!off && !next && now < prebuild_at()) {
         sprite_wake_ = prebuild_at();
@@ -1138,7 +1158,7 @@ bool App::sprite_due(int64_t now)
     }
     sprite_wake_ = next ? now + 16 : std::max(now + 16, prebuild_at());
     SpriteRun& r = peek_run_;
-    bool whole = next && r.stage == 3;
+    bool whole = next && r.stage == 3 && !t8;
     if (sprite_fits(r.ns[whole ? 3 : r.stage ? r.stage - 1 : 0], 0, whole))
         return true;
     if (!whole || sprite_bands_ >= 0 || animating() || (input_waiting_ && input_waiting_()))
@@ -1202,12 +1222,12 @@ void App::peek_slices(int64_t now, bool all)
         Rect sr = projected_bounds(panel, pr).intersect(kScreen);
         int band = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
         int rows = std::max(1, (sr.y1 - sr.y0 + kSpriteBands - 1) / kSpriteBands);
-        bool next = peek_home_next();
+        bool next = peek_home_next(), t8 = peek_t8();
         int64_t t0 = prof::mono_ns();
         int n = 0;
         fonts_.begin_frame(-1);
         for (; r.stage; n++) {
-            bool whole = next && r.stage == 3;
+            bool whole = next && r.stage == 3 && !t8;
             int k = whole ? 3 : r.stage - 1;
             if (!all && !sprite_fits(r.ns[k], n, whole))
                 break;
@@ -34707,6 +34727,11 @@ bool App::np_slice(int64_t at, bool all)
         int64_t due = ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) - period_ns_ / 1000000;
         if (!all && e < due && m.np_slice == 0 && np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH)
             return true;
+        if (home && !qp_front_ && m.np_slice == 0 && !all && peek_run_.stage &&
+            e < due - m.np_slices * (period_ns_ / 1000000))
+            return true;
+        if (home)
+            peek_live(move_.t0());
         uint64_t key = home ? np_home_key(move_.t0()) : 0;
         bool restart = m.np_slice > 0 && key != np_t8_key_;
         if (restart) {
@@ -34767,6 +34792,8 @@ bool App::np_slice(int64_t at, bool all)
         return true;
     if (t8 && !home && !rest && m.np_slice == 0 && np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH)
         return true;
+    if (home)
+        peek_live(move_.t0());
     bool front = home && stack_.empty() && qp_front_;
     const char* snap = front ? front_snap_term(move_.t0()) : "home";
     if (t8 && snap)

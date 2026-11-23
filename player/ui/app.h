@@ -3394,9 +3394,11 @@ private:
     bool menu_holds(int64_t now);
     void build_peek(int64_t now, LayerBuf& l, const char* site);
     void move_peek(int64_t now);
+    void peek_live(int64_t now);
     bool sprite_due(int64_t now);
     bool sprite_fits(int64_t cost, int bands, bool whole = false) const;
     bool peek_home_next() const;
+    bool peek_t8() const;
     const char* peek_whole(int64_t now);
     void peek_slices(int64_t now, bool all);
     void peek_finish(int64_t now);

@@ -28,6 +28,8 @@ constexpr int kWebWalkDepth = 16;
 constexpr size_t kWebWalkDirs = 256;
 constexpr const char* kWebCardfwLock = "/tmp/funeos-cardfw.lock";
 constexpr const char* kWebDir = "web";
+constexpr const char* kWebDevJail = "funeos/devtest/webui";
+constexpr const char* kWebDevDir = ".web";
 constexpr const char* kWebFatSync = "fat.sync";
 constexpr uint64_t kWebDataMargin = 1 << 20;
 constexpr uint64_t kWebPathRecBytes = 100;
@@ -119,11 +121,15 @@ std::shared_ptr<const WebPathMap> web_path_map(const Snapshot& s);
 uint32_t web_track(const WebPathMap* m, const Snapshot* s, const std::string& rel);
 
 struct WebCard {
-    std::string root, dir, id, data;
+    std::string root, dir, id, data, jail;
     uint64_t key = 0;
     std::function<std::string()> cid;
     std::function<uint64_t()> need;
     bool same() const { return !cid || cid() == id; }
+    std::string web_parent() const { return jail.empty() ? dir : root + "/" + jail; }
+    const char* web_name() const { return jail.empty() ? kWebDir : kWebDevDir; }
+    std::string web() const { return web_parent() + "/" + web_name(); }
+    bool inside(const std::string& rel, bool self = false) const;
 };
 
 using WebMove = M3uMove;
@@ -265,8 +271,10 @@ public:
     std::shared_ptr<WebCardJob> put_mark(std::shared_ptr<WebPart> part, uint64_t offset, std::string sha);
     std::shared_ptr<WebCardJob> put_end(std::shared_ptr<WebPart> part, std::string sha, WebOpReq trash);
     std::shared_ptr<WebCardJob> put_close(std::shared_ptr<WebPart> part, bool sync);
-    std::shared_ptr<WebCardJob> put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs, uint32_t mtp);
+    std::shared_ptr<WebCardJob> put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs,
+                                           std::vector<std::string> named, uint32_t mtp);
     void set_build(uint64_t build);
+    void set_jail(std::string rel) { jail_ = std::move(rel); }
     std::shared_ptr<WebCardJob> map(std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<const WebPathMap> path_map() const;
     std::shared_ptr<WebOpenJob> open_stream(const std::string& rel);
@@ -308,7 +316,7 @@ private:
     uint32_t holds_ = 0;
     std::function<WebCard()> card_;
     std::shared_ptr<State> st_;
-    std::string dir_;
+    std::string dir_, jail_;
     uint64_t key_ = 0;
     bool writable_ = true, resumed_ = false;
 };

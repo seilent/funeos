@@ -2136,8 +2136,9 @@ void LinkServer::up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now)
         for (const RunSess& r : run_.sess)
             if (run_.open && r.gen == p.gen)
                 mine = &r;
-        std::vector<std::string> dirs;
+        std::vector<std::string> dirs, named;
         for (const LinkField* x : paths) {
+            named.push_back(x->s);
             if (mine && std::find(mine->dirs.begin(), mine->dirs.end(), x->s) != mine->dirs.end()) {
                 dirs.push_back(x->s);
                 continue;
@@ -2145,7 +2146,7 @@ void LinkServer::up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now)
             j.paths.push_back(x->s);
             j.whys.push_back(f::notMade);
         }
-        j.job = cards_->put_cancel(std::move(parts), std::move(dirs), cards_->mtp());
+        j.job = cards_->put_cancel(std::move(parts), std::move(dirs), std::move(named), cards_->mtp());
     } else {
         j.job = cards_->put_close(j.part, true);
     }

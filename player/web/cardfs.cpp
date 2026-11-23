@@ -300,6 +300,16 @@ bool web_locked(const std::vector<std::string>& parts)
     return top.find(".part.") != std::string::npos;
 }
 
+bool WebCard::inside(const std::string& rel, bool self) const
+{
+    if (jail.empty())
+        return true;
+    std::vector<std::string> parts, top;
+    if (!web_split(rel, parts) || !web_split(jail, top) || parts.size() < top.size() + (self ? 0 : 1))
+        return false;
+    return std::equal(top.begin(), top.end(), parts.begin());
+}
+
 bool web_alias_shape(const std::string& name)
 {
     size_t dot = name.rfind('.');
@@ -836,24 +846,25 @@ struct WebCards::State {
         if (fat >= 0)
             return true;
         WebCardOps& o = *ops;
-        int cd = o.openat(AT_FDCWD, c.dir.c_str(), kDirOpen, 0);
+        std::string up = c.web_parent();
+        int cd = o.openat(AT_FDCWD, up.c_str(), kDirOpen, 0);
         if (cd < 0) {
-            why = c.dir + ": " + strerror(errno);
+            why = up + ": " + strerror(errno);
             return false;
         }
-        int wd = o.openat(cd, kWebDir, kDirOpen, 0);
-        if (wd < 0 && errno == ENOENT && o.mkdirat(cd, kWebDir, 0755) == 0) {
+        int wd = o.openat(cd, c.web_name(), kDirOpen, 0);
+        if (wd < 0 && errno == ENOENT && o.mkdirat(cd, c.web_name(), 0755) == 0) {
             if (o.fsync(cd) != 0) {
-                why = std::string(kWebDir) + " fsync: " + strerror(errno);
+                why = std::string(c.web_name()) + " fsync: " + strerror(errno);
                 o.close(cd);
                 return false;
             }
-            wd = o.openat(cd, kWebDir, kDirOpen, 0);
+            wd = o.openat(cd, c.web_name(), kDirOpen, 0);
         }
         int e = errno;
         o.close(cd);
         if (wd < 0) {
-            why = std::string(kWebDir) + ": " + strerror(e);
+            why = std::string(c.web_name()) + ": " + strerror(e);
             return false;
         }
         const int ro = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
@@ -937,7 +948,7 @@ uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std:
     }
     Persist* p = persist_;
     auto failed = [p, job] { job->fail(proto::err::busy, p->holding() ? "hold" : "mtp"); };
-    return persist_->call(c.dir + "/" + kWebDir, std::move(fn), std::move(failed));
+    return persist_->call(c.web(), std::move(fn), std::move(failed));
 }
 
 namespace {
@@ -1122,6 +1133,7 @@ WebCard WebCards::card() const
     WebCard c = card_ ? card_() : WebCard();
     if (!c.root.empty() && !dir_.empty())
         c.dir = dir_;
+    c.jail = jail_;
     c.key = key_;
     return c;
 }
@@ -1351,7 +1363,7 @@ struct Trash {
 int open_trash(WebCards::State& st, WebCardOps& o, const WebCard& c, Trash& t, bool make)
 {
     t.o = &o;
-    t.web = o.openat(AT_FDCWD, (c.dir + "/" + kWebDir).c_str(), kDirOpen, 0);
+    t.web = o.openat(AT_FDCWD, c.web().c_str(), kDirOpen, 0);
     if (t.web < 0)
         return errno;
     for (const char* n : {kWebTrashDir, kWebGoneDir})
@@ -2110,6 +2122,9 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
 {
     namespace k = proto::val::CARD_OP_KIND;
     WebCardOps& o = *st.ops;
+    if ((q.op == k::move && !c.inside(q.to, true)) ||
+        !std::all_of(q.paths.begin(), q.paths.end(), [&c](const std::string& p) { return c.inside(p); }))
+        return job.fail(proto::err::refused, "outside devtest");
     if (st.mtp.load() != q.mtp)
         return job.fail(proto::err::busy, "mtp");
     if (web_cardfw_held(st.lock, st.proc))
@@ -2884,6 +2899,8 @@ uint8_t PutRun::check(int wd)
         return refuse(proto::err::badValue, "bad path");
     if (web_locked(parts))
         return refuse(proto::err::refused, "locked");
+    if (!c.inside(q.path))
+        return refuse(proto::err::refused, "outside devtest");
     name = parts.back();
     if (!web_name_ok(name, vfat))
         return refuse(proto::err::badValue, "bad name");
@@ -2995,7 +3012,7 @@ int open_part(WebCards::State& st, WebCardOps& o, PutRun& r, WebPart& p, int wd,
             return e;
         st.part_size[slot] = web_inf_size(q.path.size());
     }
-    p.dir = o.openat(AT_FDCWD, (r.c.dir + "/" + kWebDir).c_str(), kDirOpen, 0);
+    p.dir = o.openat(AT_FDCWD, r.c.web().c_str(), kDirOpen, 0);
     if (p.dir < 0)
         return errno;
     st.part_size[file] = std::max<uint64_t>((uint64_t)sb.st_size, p.at);
@@ -3021,7 +3038,7 @@ std::shared_ptr<WebCardJob> WebCards::put_check(WebPutReq q)
         if (root < 0)
             return;
         struct statfs f {};
-        int wd = o.openat(AT_FDCWD, (c.dir + "/" + kWebDir).c_str(), kDirOpen, 0);
+        int wd = o.openat(AT_FDCWD, c.web().c_str(), kDirOpen, 0);
         uint8_t code = 0;
         std::string text;
         if (o.fstatfs(root, &f) != 0 || (wd < 0 && errno != ENOENT)) {
@@ -3345,14 +3362,16 @@ std::shared_ptr<WebCardJob> WebCards::put_close(std::shared_ptr<WebPart> part, b
 }
 
 std::shared_ptr<WebCardJob> WebCards::put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs,
-                                                 uint32_t mtp)
+                                                 std::vector<std::string> named, uint32_t mtp)
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, parts, dirs, mtp] {
+    queue(c, job, [st, job, c, parts, dirs, named, mtp] {
         namespace f = proto::val::CARD_OP_FAIL;
         WebCardOps& o = *st->ops;
+        if (!std::all_of(named.begin(), named.end(), [&c](const std::string& d) { return c.inside(d); }))
+            return job->fail(proto::err::refused, "outside devtest");
         for (const WebCancel& x : parts)
             if (st->part && st->part->name == x.name)
                 st->drop_part();

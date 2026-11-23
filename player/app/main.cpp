@@ -10819,6 +10819,10 @@ int main(int argc, char** argv)
         wo.hold = [n = net.get()](bool on) { n->hold(kNetHoldWeb, on); };
 #if FD_WEB_HOOKS
         web_dev_spawn(dev_dir, wo.exe, wo.root);
+        if (access((dev_dir + "/webparts").c_str(), F_OK) == 0) {
+            cards->set_jail(kWebDevJail);
+            log_info("funeos: web card writes only under %s, the web dir in %s\n", kWebDevJail, kWebDevDir);
+        }
 #endif
         web = std::make_unique<WebHost>(companion, wo);
         cards->set_streams(web.get());

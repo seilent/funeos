@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef HBC3000_RATES_H
 #define HBC3000_RATES_H
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef AIC_DRAIN_H
 #define AIC_DRAIN_H
 

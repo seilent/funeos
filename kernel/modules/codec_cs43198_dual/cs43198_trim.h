@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef CS43198_TRIM_H
 #define CS43198_TRIM_H
 

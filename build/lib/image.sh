@@ -135,6 +135,18 @@ web_list() {
     done
 }
 
+web_budget() {
+    local o=$1 f n=0 h
+    web_list "$o/web"
+    for f in "${webfiles[@]}"; do
+        [[ $f == manifest ]] || n=$((n + $(stat -c %s "$o/web/$f")))
+    done
+    ((n <= 229376)) || die "$o/web holds $n gz bytes, over the 229376 byte (224 KiB) web budget"
+    h=$(stat -c %s "$o/$arch/funeos-web")
+    ((h <= 524288)) || die "$o/$arch/funeos-web is $h bytes stripped, over the 524288 byte (512 KiB) helper budget"
+    echo "fw-$b: web $n of 229376 gz bytes, helper $h of 524288 bytes"
+}
+
 id_of() {
     printf 'format 1\nboard %s\nversion %s\nseq %s\nbuild %s\ncardfw %s\nrescue %s\n' "$@"
 }
@@ -280,6 +292,7 @@ player_files() {
         "$o/$arch/funeos-web" "$o/web/manifest"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
+    web_budget "$o"
     release_keys "$o"
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf ]] ||
@@ -915,6 +928,7 @@ stage_inputs() {
         "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
+    web_budget "$o"
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
     for f in "${tools[@]}"; do
         size_check "$o/$arch/$f"

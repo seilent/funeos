@@ -1373,9 +1373,8 @@ build_dev() {
 web_out() {
     ((lsmode == 0)) || return 0
     rm -rf "${out:?}/web"
-    mkdir -p "$out/web"
-    : > "$out/web/manifest"
-    echo "build.sh: $out/web, empty manifest"
+    python3 "$here/web/build.py" --fonts "$out/fonts" --out "$out/web"
+    echo "build.sh: $out/web"
 }
 
 svc_out() {

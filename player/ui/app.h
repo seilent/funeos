@@ -3755,7 +3755,7 @@ private:
     int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1, np_return_at_ = -1;
     bool powered_was_ = false, host_powered_ = false;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
-    bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
+    bool idle_hold_ = false, con_active_ = false, con_hold_ = false, end_off_ = false;
     int holds_ = 0, seek_holds_ = 0;
     bool phone_swallow_ = false;
     bool saver_touch_ = false;

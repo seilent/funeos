@@ -277,9 +277,9 @@ public:
     bool set_book_speed(uint32_t pct);
     void save_spot() { write_spot(-1, true); }
     void arm_end(bool on);
-    bool end_armed() const { return eng_ && session_.stop_key() != 0; }
+    bool end_armed() const { return eng_ && (session_.stop_key() != 0 || session_.stop_hit()); }
     uint32_t end_key() const { return eng_ ? session_.stop_key() : 0; }
-    bool take_end() { return eng_ && session_.take_stop(); }
+    bool take_end() { return eng_ && !(build_ && want_) && session_.take_stop(); }
     int64_t duration_ms() const;
     bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
     void shot_output(uint32_t rate, fa::OutFormat format, bool dop = false)
@@ -402,7 +402,7 @@ private:
         enum Kind : uint8_t {
             Pause, Resume, Yield, Next, Prev, Add, Shuffle, ShuffleTo, Cycle, RepeatTo, Drop, Unorigin, Reorigin
         } kind;
-        bool on = false;
+        bool on = false, hit = false;
         fa::Repeat repeat = fa::Repeat::Off;
         std::vector<std::string> paths;
         std::vector<fa::Span> spans;

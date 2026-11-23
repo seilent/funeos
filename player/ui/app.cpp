@@ -17604,15 +17604,18 @@ void App::power_tick(int64_t now)
             player_->pause();
         if (!board::kHosted)
             sleep_off_at_ = now + kSleepFadeMs;
+        end_off_ = false;
     }
     if (player_ && player_->end_armed() && !end_track_ok()) {
         player_->arm_end(false);
         settings_.set_info(settings_info(), now);
     }
-    if (player_ && player_->take_end()) {
+    if (player_ && !np_commit_ && !play_asked_ && !held_play_ && !row_req_ && !qp_.pressed_tile() &&
+        player_->take_end()) {
         log_info("funeos: sleep timer end of track\n");
         if (!board::kHosted)
             sleep_off_at_ = now + kSleepFadeMs;
+        end_off_ = true;
         settings_.set_info(settings_info(), now);
     }
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
@@ -21056,8 +21059,11 @@ void App::poll_player(int64_t now)
     if (player_->take_refused())
         play_refused(now);
     bool playing = player_->playing();
-    if (playing && !was_playing_)
+    if (playing && !was_playing_) {
         bt_want(false);
+        if (std::exchange(end_off_, false))
+            sleep_off_at_ = -1;
+    }
     was_playing_ = playing;
     uint32_t key = player_->track();
     bool keyed = key != start_key_, started = player_->starts() != starts_seen_, fire = keyed;

@@ -1273,6 +1273,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
         start_allow_ = std::max(board::kNpStartMs, start_max());
         press_word_ = eng_->loss_word();
         push_start(q_.current_slot(), false, std::exchange(start_up_us_, -1), post, nullptr, ms);
+        session_.take_stop();
     } else {
         shown_ = fa::Session::Status::Playing;
     }
@@ -1752,10 +1753,16 @@ Commit Player::finish()
         art_hold();
         return done_;
     }
+    bool hit = eng_ && session_.take_stop();
     if (b->arm_gen == arm_gen_)
         end_clear();
     uint32_t rev = std::max(b->rev, q_.rev() + 1);
-    write_spot(-1, true);
+    if ((hit || session_.ended()) && stopped() && last_status_ == fa::Session::Status::Playing) {
+        int row = q_.row_of_key(last_key_);
+        book_end(session_.ended() ? track() : row >= 0 ? track_at(q_.slot_of((uint32_t)row)) : kNone);
+    } else {
+        write_spot(-1, true);
+    }
     if (b->kept >= 0)
         keep_music((fa::Repeat)b->kept);
     drop_paths();
@@ -1783,6 +1790,8 @@ Commit Player::finish()
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
         push_start(q_.current_slot(), !run, std::exchange(start_up_us_, -1), post, b.get(), b->start_ms);
+        if (hit && b->arm_gen != arm_gen_)
+            session_.stop_after(current_key());
     } else {
         shown_ = run ? fa::Session::Status::Playing : fa::Session::Status::Paused;
     }
@@ -1820,6 +1829,7 @@ bool Player::hold(Held h)
 {
     if (!build_)
         return false;
+    h.hit = eng_ && session_.stop_hit();
     build_->held.push_back(std::move(h));
     return true;
 }
@@ -1828,11 +1838,15 @@ void Player::run_held(std::vector<Held> list, bool swap)
 {
     if (list.empty())
         return;
-    bool was = batch_;
+    bool was = batch_, early = false, late = false;
     batch_ = true;
     for (const Held& h : list) {
         if (swap ? h.transport() : h.edit())
             continue;
+        if (h.kind == Held::Resume || h.kind == Held::Next || h.kind == Held::Prev) {
+            early = early || !h.hit;
+            late = late || h.hit;
+        }
         switch (h.kind) {
         case Held::Pause:
             pause();
@@ -1879,6 +1893,8 @@ void Player::run_held(std::vector<Held> list, bool swap)
         }
     }
     batch_ = was;
+    if (eng_ && playing() && session_.take_stop() && early && !late)
+        session_.stop_after(current_key());
     if (!was) {
         save_queue();
         save_state();
@@ -2312,6 +2328,7 @@ bool Player::play_entry(uint32_t key)
             press_word_ = eng_->loss_word();
             start_key_ = key;
             push_start((uint32_t)s, false, up, post);
+            session_.take_stop();
         } else {
             q_.select_slot((uint32_t)s);
             shown_ = fa::Session::Status::Playing;
@@ -2905,6 +2922,8 @@ bool Player::skip_ms(int64_t ms)
 
 void Player::arm_end(bool on)
 {
+    if (eng_ && !on)
+        session_.take_stop();
     if (!eng_ || (!on && !session_.stop_key()))
         return;
     if (on) {

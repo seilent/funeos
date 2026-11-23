@@ -179,7 +179,7 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v);
 int fat_backup_volume(FatReader& r, uint64_t size, FatVolume* v);
 
 struct FatRecord {
-    std::string cls, veto, veto_crc, closed;
+    std::string cls, veto, veto_crc, rerun, closed;
     bool fix = false, torn = false;
     int fixfail = 0;
 };

@@ -2411,23 +2411,28 @@ void SdMachine::check_end()
             r.cls = c;
             r.closed.clear();
             r.fix = fix;
-            if (!r.veto.empty() && r.veto_crc != crc)
+            if (!r.veto.empty() && !crc.empty() && r.veto_crc != crc)
                 r.veto = r.veto_crc = "";
         });
     };
     if ((cls == kFatClean || cls == kFatReport) && have_vol_ && pend_has(vol_)) {
         bool clean = cls == kFatClean && !dirty;
+        std::string state = (crc.empty() ? "-" : crc) + (clean ? "/c" : "/d");
         if (was.fixfail >= 2 && was.veto == "spent" && ((!crc.empty() && crc != was.veto_crc) || clean)) {
-            fprintf(stderr, "funeos: sd card changed since the repair stopped, the repair runs once more\n");
-            rec(vol_, [](FatRecord& r) {
-                r.fixfail = 1;
-                r.veto = r.veto_crc = "";
-            });
-            if (state_ == SdState::Mounted) {
-                rerun_ = true;
-                begin_release(SdThen::Check);
+            if (was.rerun != state) {
+                log_info("funeos: sd repair runs once more for this card state\n");
+                rec(vol_, [&](FatRecord& r) {
+                    r.fixfail = 1;
+                    r.veto = r.veto_crc = "";
+                    r.rerun = state;
+                });
+                if (state_ == SdState::Mounted) {
+                    rerun_ = true;
+                    begin_release(SdThen::Check);
+                }
+                return;
             }
-            return;
+            log_info("funeos: sd repair ran once more for this card state, not run again\n");
         }
         fprintf(stderr, "funeos: sd check ended %d with a repair pending, card read only\n", cls);
         mark(cls == kFatReport ? "reported" : dirty ? "checked" : "deep");
@@ -2435,6 +2440,8 @@ void SdMachine::check_end()
             rec(vol_, [&](FatRecord& r) {
                 r.veto = "spent";
                 r.veto_crc = crc;
+                if (!r.rerun.empty())
+                    r.rerun = state;
             });
         hooks_.append_ok(false);
         check_note(SdNote::CheckErrors, forced);

@@ -2880,7 +2880,9 @@ FatRecord fat_record(const std::string& rest)
             r.veto = w[i + 1];
             r.veto_crc = w[i + 2];
             i += 2;
-        } else if (w[i] == "closed" && i + 1 < w.size())
+        } else if (w[i] == "rerun" && i + 1 < w.size())
+            r.rerun = w[++i];
+        else if (w[i] == "closed" && i + 1 < w.size())
             r.closed = w[++i];
     }
     return r;
@@ -2899,6 +2901,8 @@ std::string fat_record_text(const FatRecord& r)
         o += " torn";
     if (!r.veto.empty())
         o += " veto " + r.veto + " " + r.veto_crc;
+    if (!r.rerun.empty())
+        o += " rerun " + r.rerun;
     if (!r.closed.empty())
         o += " closed " + r.closed;
     return o;

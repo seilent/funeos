@@ -8,12 +8,12 @@ top=$(cd "$1" && pwd)
 list=$top/tools/boardifs.txt
 [[ -f $list ]] || { echo "boardifs.sh: no $list" >&2; exit 2; }
 re='^[[:space:]]*#[[:space:]]*(el)?if(n?def)?([^A-Za-z0-9_].*)?[^A-Za-z0-9_](FD_BOARD_[A-Z0-9_]+|FD_NET|FD_PREFETCH)([^A-Za-z0-9_]|$)'
-declare -A row=() step=() mode=() have=()
-while read -r f n s m rest; do
-    [[ -n $f && $n =~ ^[0-9]+$ && $s =~ ^[A-Za-z0-9]+$ && ($m == warn || $m == fail) && -z $rest ]] ||
-        { echo "boardifs.sh: bad row '$f $n $s $m${rest:+ $rest}' in tools/boardifs.txt" >&2; exit 2; }
+declare -A row=() mode=() have=()
+while read -r f n m rest; do
+    [[ -n $f && $n =~ ^[0-9]+$ && ($m == warn || $m == fail) && -z $rest ]] ||
+        { echo "boardifs.sh: bad row '$f $n $m${rest:+ $rest}' in tools/boardifs.txt" >&2; exit 2; }
     [[ -z ${row[$f]:-} ]] || { echo "boardifs.sh: $f has two rows in tools/boardifs.txt" >&2; exit 2; }
-    row[$f]=$n step[$f]=$s mode[$f]=$m
+    row[$f]=$n mode[$f]=$m
 done < "$list"
 files=()
 while IFS= read -r -d '' f; do
@@ -38,10 +38,10 @@ for f in "${keys[@]}"; do
         echo "boardifs.sh: warning: $f has $n board lines and no row in tools/boardifs.txt" >&2
     elif ((n > ${row[$f]})); then
         if [[ ${mode[$f]} == fail ]]; then
-            echo "boardifs.sh: $f has $n board lines, its row allows ${row[$f]} (${step[$f]})" >&2
+            echo "boardifs.sh: $f has $n board lines, its row allows ${row[$f]}" >&2
             fail=1
         else
-            echo "boardifs.sh: warning: $f has $n board lines, its row says ${row[$f]} (${step[$f]})" >&2
+            echo "boardifs.sh: warning: $f has $n board lines, its row says ${row[$f]}" >&2
         fi
     fi
 done

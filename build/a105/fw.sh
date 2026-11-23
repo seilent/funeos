@@ -50,7 +50,7 @@ for a bring up build), container v2, from the packed system, dtbo, dtbo-004, vbm
 signs it with the test key into a105.upt.sig, a release build is signed by fw-sign.sh. pack also writes dtbo-004.img
 for icx1293_004: the six DTBs with the u32 property of build/a105/dtbo-004.txt (node path, name, value) added by
 fdtput.
-imglist prints the path of each file the gate's image compare reads, relative to \$FUNEOS_WORK.
+imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.
 EOF
     exit 2
 }

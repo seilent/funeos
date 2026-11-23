@@ -1,40 +1,40 @@
-app/main.cpp 81 B6b warn
-app/stats.h 12 B6b warn
-audio/src/prefetch.h 2 B6b warn
-audio/tests/audio_tests.cpp 25 Bset warn
-gfx/drm.cpp 1 render warn
-gfx/mip.cpp 2 render warn
-gfx/present.h 3 render warn
-lib/art.cpp 6 B6b warn
-sys/sleeprun.cpp 3 B6b warn
-sys/sleeprun.h 3 B6b warn
-sys/sys.cpp 1 B2 warn
-sys/sys.h 3 B2 warn
-tests/aicopen_test.cpp 3 B1 warn
-tests/art_test.cpp 12 B6b warn
-tests/backend_test.cpp 3 render warn
-tests/btui_test.cpp 8 B6b warn
-tests/check.h 5 B6b warn
-tests/conform_test.cpp 6 render warn
-tests/drm_test.cpp 4 render warn
-tests/eq_test.cpp 3 B6b warn
-tests/framestat_test.cpp 5 render warn
-tests/gesture_test.cpp 6 B6b warn
-tests/jack_test.cpp 5 B2 warn
-tests/linkset_test.cpp 1 B6b warn
-tests/pages_test.cpp 17 B6b warn
-tests/player_test.cpp 6 B1 warn
-tests/scene_test.cpp 3 render warn
-tests/screens_test.cpp 13 B6b warn
-tests/settings_test.cpp 4 B6b warn
-tests/sleep_test.cpp 8 B1 warn
-tests/sys_test.cpp 16 B2 warn
-tests/sysui_test.cpp 7 B6b warn
-tests/test.cpp 16 B6b warn
-tests/usbdac_test.cpp 1 render warn
-tools/generic.cpp 3 render warn
-ui/app.cpp 101 B6b warn
-ui/app.h 22 B6b warn
-ui/settings.cpp 4 B6b warn
-ui/settings.h 4 B6b warn
-ui/tokens.h 5 render warn
+app/main.cpp 81 warn
+app/stats.h 12 warn
+audio/src/prefetch.h 2 warn
+audio/tests/audio_tests.cpp 25 warn
+gfx/drm.cpp 1 warn
+gfx/mip.cpp 2 warn
+gfx/present.h 3 warn
+lib/art.cpp 6 warn
+sys/sleeprun.cpp 3 warn
+sys/sleeprun.h 3 warn
+sys/sys.cpp 1 warn
+sys/sys.h 3 warn
+tests/aicopen_test.cpp 3 warn
+tests/art_test.cpp 12 warn
+tests/backend_test.cpp 3 warn
+tests/btui_test.cpp 8 warn
+tests/check.h 5 warn
+tests/conform_test.cpp 6 warn
+tests/drm_test.cpp 4 warn
+tests/eq_test.cpp 3 warn
+tests/framestat_test.cpp 5 warn
+tests/gesture_test.cpp 6 warn
+tests/jack_test.cpp 5 warn
+tests/linkset_test.cpp 1 warn
+tests/pages_test.cpp 17 warn
+tests/player_test.cpp 6 warn
+tests/scene_test.cpp 3 warn
+tests/screens_test.cpp 13 warn
+tests/settings_test.cpp 4 warn
+tests/sleep_test.cpp 8 warn
+tests/sys_test.cpp 16 warn
+tests/sysui_test.cpp 7 warn
+tests/test.cpp 16 warn
+tests/usbdac_test.cpp 1 warn
+tools/generic.cpp 3 warn
+ui/app.cpp 101 warn
+ui/app.h 22 warn
+ui/settings.cpp 4 warn
+ui/settings.h 4 warn
+ui/tokens.h 5 warn

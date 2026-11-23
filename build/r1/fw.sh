@@ -30,7 +30,7 @@ Stock image: \$FUNEOS_R1_STOCK (default work/r1/stock-v1.6-r1.upt), unpacked onc
 Kernel: the xImage of \$FUNEOS_R1_KERNEL (default the kernel/build.sh default output). \$FUNEOS_R1_SETS (default
 $(conf ksets | awk '$1 == "kernel" {print $2}'), kernel and touch always among them) installs the sets of
 kernel/boards/r1/modules.tsv from \$FUNEOS_R1_KERNEL.
-imglist prints the path of each file the gate's image compare reads, relative to \$FUNEOS_WORK. info prints the
+imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK. info prints the
 md5 of the image's usr/bin/funeos-fwsig as fwsig (none without one) and copies it to \$FUNEOS_INFO_FWSIG when set.
 EOF
     exit 2

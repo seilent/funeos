@@ -24,7 +24,7 @@ constexpr int64_t kPlayLogRetryMaxMs = 600000;
 
 struct PlayEntry {
     uint32_t seq = 0;
-    bool timed = false, has_zone = false, live_seen = false;
+    bool timed = false, has_zone = false, live_seen = false, web = false;
     int64_t start_local_s = 0;
     int32_t zone_s = 0;
     uint32_t played_ms = 0, dur_ms = 0;
@@ -146,14 +146,17 @@ struct PlaySample {
     int64_t boot_ms = 0, pos_ms = 0, dur_ms = 0;
     uint32_t key = 0;
     uint64_t track = 0;
-    bool playing = false, held = false, local = true, live = false;
+    bool playing = false, held = false, local = true, live = false, seek = false;
 };
 
 inline bool play_len_ok(int64_t dur) { return dur > 30000; }
 inline int64_t play_rule_ms(int64_t dur) { return std::min<int64_t>(dur / 2, 240000); }
 
+constexpr int64_t kPlayTotalSlackMs = 1000;
+
 class PlayTracker {
 public:
+    explicit PlayTracker(bool total = false) : total_(total) {}
     void edge(const PlayEdge& e);
     void sample(const PlaySample& s);
     int64_t due(int64_t now) const;
@@ -172,10 +175,10 @@ private:
     void cross(int64_t pos, bool live);
 
     bool open_ = false, crossed_ = false, counting_ = false, rebase_ = false, seek_ = false, need_text_ = false;
-    bool live_ = false;
+    bool live_ = false, total_ = false;
     uint32_t key_ = 0, played_ = 0;
     uint64_t track_ = 0;
-    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0;
+    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, first_ = -1;
     PlayEntry entry_;
     std::vector<PlayEntry> done_;
 };

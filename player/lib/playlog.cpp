@@ -142,7 +142,7 @@ std::vector<uint8_t> play_record(const PlayEntry& e)
 {
     std::vector<uint8_t> b;
     put(b, e.seq);
-    put(b, (uint8_t)((e.timed ? 1 : 0) | (e.has_zone ? 2 : 0) | (e.live_seen ? 4 : 0)));
+    put(b, (uint8_t)((e.timed ? 1 : 0) | (e.has_zone ? 2 : 0) | (e.live_seen ? 4 : 0) | (e.web ? 8 : 0)));
     put(b, e.start_local_s);
     put(b, e.zone_s);
     put(b, e.played_ms);
@@ -172,6 +172,7 @@ bool play_parse(const uint8_t* p, size_t n, PlayEntry& e)
     e.timed = f & 1;
     e.has_zone = f & 2;
     e.live_seen = f & 4;
+    e.web = f & 8;
     e.start_local_s = c.get<int64_t>();
     e.zone_s = c.get<int32_t>();
     e.played_ms = c.get<uint32_t>();
@@ -621,7 +622,8 @@ void PlayTracker::start(uint32_t key, uint64_t track, int64_t pos, int64_t boot)
 
 void PlayTracker::add(int64_t pos, int64_t boot, bool live)
 {
-    int64_t n = std::clamp<int64_t>(pos - pos_, 0, std::max<int64_t>(0, boot - boot_ + 50));
+    int64_t room = total_ ? boot - first_ + kPlayTotalSlackMs - (int64_t)played_ : boot - boot_ + 50;
+    int64_t n = std::clamp<int64_t>(pos - pos_, 0, std::max<int64_t>(0, room));
     played_ += (uint32_t)n;
     if (live)
         linked_ += n;
@@ -672,6 +674,8 @@ void PlayTracker::sample(const PlaySample& s)
         open_ = false;
         return;
     }
+    if (total_ && first_ < 0)
+        first_ = s.boot_ms;
     if (open_ && (s.key != key_ || (track_ && s.track != track_)))
         open_ = false;
     if (!open_) {
@@ -682,7 +686,7 @@ void PlayTracker::sample(const PlaySample& s)
     track_ = s.track;
     dur_ = s.dur_ms;
     live_ = s.live;
-    if (s.held || rebase_) {
+    if (s.held || rebase_ || s.seek) {
         rebase_ = s.held;
         pos_ = s.pos_ms;
         boot_ = s.boot_ms;

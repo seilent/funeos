@@ -1,31 +1,50 @@
 import * as L from './link.js';
-import { Session } from './session.js';
+import * as auth from './auth.js';
+import * as store from './store.js';
+import { Session, LinkError } from './session.js';
+import { Lease, KEY as LEASE, RENEW_MS } from './lease.js';
 import { Shell } from './ui/shell.js';
 import { Transport } from './ui/transport.js';
+import { Login } from './ui/login.js';
 import * as themes from './ui/themes.js';
+import { el } from './ui/dom.js';
 
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const NOTE_MS = 10000;
+const TITLE = 'funeOS';
+const SIGNED_OUT = 'forgets this browser here; FORGET on the device revokes it';
 
 export class App {
   constructor() {
     this.ears = new Map();
-    this.session = null;
+    this.main = null;
     this.hello = null;
     this.state = {};
     this.tries = 0;
     this.waiting = 0;
+    this.name = auth.label(navigator.userAgent);
     this.shell = new Shell();
     this.transport = new Transport(this);
+    this.login = new Login(this);
+    this.lease = new Lease({
+      store: store.area(),
+      now: () => Date.now(),
+      later: (fn, ms) => setTimeout(fn, ms),
+      stop: (t) => clearTimeout(t),
+    });
+    this.lease.lost = () => this.elsewhere();
+    addEventListener('storage', (e) => this.storage(e));
+    addEventListener('pagehide', () => this.lease.release());
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && this.waiting === -1)
-        this.connect();
+        this.begin();
     });
+    this.links();
   }
 
   start() {
     themes.watch();
-    this.connect();
+    this.claim();
   }
 
   on(name, fn) {
@@ -40,41 +59,168 @@ export class App {
       fn(...args);
   }
 
-  connect() {
+  links() {
+    const row = document.getElementById('links');
+    const out = el('button', '', 'sign out');
+    out.title = SIGNED_OUT;
+    out.onclick = () => this.signOut();
+    row.appendChild(out);
+    this.outBtn = out;
+    out.hidden = true;
+  }
+
+  async claim() {
+    clearTimeout(this.claimT);
+    if (this.lease.held || this.claiming)
+      return;
+    this.claiming = true;
+    const ok = await this.lease.acquire();
+    this.claiming = false;
+    if (ok) {
+      this.begin();
+      return;
+    }
+    this.login.show('tab');
+    this.claimT = setTimeout(() => this.claim(), RENEW_MS);
+  }
+
+  storage(e) {
+    this.lease.changed(e.key, e.newValue);
+    if (e.key === LEASE && !this.lease.held && this.lease.free())
+      this.claim();
+  }
+
+  elsewhere() {
+    const m = this.main;
+    this.main = null;
+    if (m)
+      m.close('another tab');
+    this.reset();
+    this.login.show('tab');
+    clearTimeout(this.claimT);
+    this.claimT = setTimeout(() => this.claim(), RENEW_MS);
+  }
+
+  session() {
+    return new Promise((resolve, reject) => {
+      const s = new Session('ws://' + location.host + '/link', {
+        push: (name, body, fields) => {
+          if (s === this.main)
+            this.pushed(name, body, fields);
+          else if (s.early)
+            s.early.push([name, body, fields]);
+        },
+        close: (why) => {
+          if (s === this.main)
+            this.lost(why);
+        },
+      });
+      s.early = [];
+      s.start('web').then((hello) => resolve({ s, hello }), (e) => reject(e));
+    });
+  }
+
+  async begin() {
     clearTimeout(this.waiting);
     this.waiting = 0;
-    const s = new Session('ws://' + location.host + '/link', {
-      push: (name, body, fields) => this.pushed(name, body, fields),
-      close: (why) => this.closed(s, why),
-    });
-    this.session = s;
-    s.start('web').then((hello) => this.opened(s, hello), () => {});
-  }
-
-  opened(s, hello) {
-    if (s !== this.session)
+    if (!this.lease.held)
       return;
-    this.hello = hello;
+    let first;
+    try {
+      first = await this.session();
+    } catch (e) {
+      this.retry();
+      return;
+    }
     this.tries = 0;
     this.shell.say('link', '');
-    this.emit('open', hello);
+    this.hello = first.hello;
+    let r = null;
+    try {
+      r = await auth.remembered(this, first);
+    } catch (e) {
+      this.retry(e.code === L.E.busy && e.why === 'full' ? 'the device has no room for another browser' : '');
+      return;
+    }
+    if (r) {
+      this.adopt(r);
+      return;
+    }
+    first.s.close('no token');
+    this.login.show(first.hello.webAccount ? 'login' : 'first');
   }
 
-  closed(s, why) {
-    if (s !== this.session)
-      return;
-    this.hello = null;
-    this.state = {};
-    this.transport.update({});
-    this.emit('close', why);
-    this.shell.say('link', 'open WEB UI on the device');
+  retry(why) {
+    this.shell.say('link', why || 'open WEB UI on the device');
     if (document.hidden) {
       this.waiting = -1;
       return;
     }
     const ms = BACKOFF[Math.min(this.tries, BACKOFF.length - 1)];
     this.tries++;
-    this.waiting = setTimeout(() => this.connect(), ms);
+    this.waiting = setTimeout(() => this.begin(), ms);
+  }
+
+  adopt(r) {
+    if (!this.lease.held) {
+      r.s.close('another tab');
+      return;
+    }
+    this.main = r.s;
+    this.hello = r.hello;
+    this.remembered = !!store.read(r.hello.webId);
+    this.login.hide();
+    if (r.s.closed) {
+      this.lost(r.s.why);
+      return;
+    }
+    const name = auth.clean(r.name || '');
+    if (name) {
+      document.getElementById('dap').textContent = name;
+      document.title = name;
+    }
+    document.getElementById('user').textContent = r.user || '';
+    this.outBtn.hidden = false;
+    this.shell.say('store', r.kept === false ? 'browser storage blocked' : '');
+    this.emit('authed', r);
+    const early = r.s.early || [];
+    r.s.early = null;
+    for (const [name, body, fields] of early)
+      this.pushed(name, body, fields);
+  }
+
+  reset() {
+    this.state = {};
+    this.transport.update({});
+    this.outBtn.hidden = true;
+    document.getElementById('user').textContent = '';
+    document.getElementById('dap').textContent = '';
+    document.title = TITLE;
+    this.emit('lost');
+  }
+
+  lost(why) {
+    this.main = null;
+    this.reset();
+    if (!this.lease.held)
+      return;
+    if (this.remembered && why !== 'bye replaced') {
+      this.retry();
+      return;
+    }
+    this.login.show(this.hello && this.hello.webAccount ? 'login' : 'first', 'the link to the device closed: ' + why);
+  }
+
+  signOut() {
+    if (this.hello)
+      store.drop(this.hello.webId);
+    this.remembered = false;
+    const m = this.main;
+    this.main = null;
+    if (m)
+      m.close('sign out');
+    this.reset();
+    this.login.show('login', '', SIGNED_OUT);
   }
 
   pushed(name, body, fields) {
@@ -86,13 +232,13 @@ export class App {
   }
 
   request(name, body, opt) {
-    if (!this.session)
-      return Promise.reject(new Error('no link'));
-    return this.session.request(name, body, opt);
+    if (!this.main)
+      return Promise.reject(new LinkError(name, 0, 'not signed in'));
+    return this.main.request(name, body, opt);
   }
 
   push(name, body) {
-    return this.session ? this.session.push(name, body) : false;
+    return this.main ? this.main.push(name, body) : false;
   }
 
   fail(what, e) {

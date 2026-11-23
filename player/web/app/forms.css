@@ -1,0 +1,99 @@
+.btn {
+  position: relative; isolation: isolate; min-width: 75px; height: 21px; padding: 0 11px 0 10px;
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+  color: var(--btn-text); --t: var(--btn-top); --b: var(--btn-bottom); --e: var(--btn-edge); text-transform: uppercase;
+}
+.btn::before {
+  content: ""; position: absolute; z-index: -1; inset: 3px 2px 2px; border-radius: 4px;
+  border: 1px solid var(--e); background: linear-gradient(var(--t), var(--b));
+}
+.btn:hover { color: var(--btn-text-hover); --t: var(--btn-top-hover); --b: var(--btn-bottom-hover); --e: var(--btn-edge-hover); }
+.btn:focus-visible:not(:active), .btn.dflt:focus:not(:active) {
+  outline: 0; --t: var(--dv-btn-top-focus); --b: var(--dv-btn-bottom-focus); --e: var(--dv-btn-focus);
+}
+.btn:focus-visible::before, .btn.dflt:focus::before { box-shadow: 0 0 0 1px var(--dv-btn-focus-halo); }
+.btn:active { color: var(--btn-text-press); --t: var(--btn-top-press); --b: var(--btn-bottom-press); --e: var(--btn-edge-press); }
+.btn:disabled, .btn:disabled:hover {
+  color: var(--btn-off-text); --t: var(--btn-off-top); --b: var(--btn-off-bottom); --e: var(--btn-off-edge);
+}
+.btn.big, .wiz .btn { height: 24px; font-size: 11px; }
+.btn.big::before, .wiz .btn::before { inset: 0; }
+.btn.big { min-width: 71px; }
+.btn.hov:focus:not(:active) { outline: 0; --t: var(--btn-top-hover); --b: var(--btn-bottom-hover); --e: var(--btn-edge-hover); }
+.btn.hov:focus::before { box-shadow: none; }
+#frame[data-look="dark"] .btn { height: 24px; }
+#frame[data-look="dark"] .btn::before { border-radius: 7px; }
+#frame[data-look="light"] .btn::before { background-clip: padding-box; }
+
+.edit {
+  min-width: 200px; height: 22px; padding: 0 4px; outline: 0;
+  background: var(--edit); border: 1px solid var(--edit-border); color: var(--text);
+  font-weight: 600; font-size: 13px;
+}
+.edit:focus { border-color: var(--edit-focus); }
+
+.check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
+.check .box { position: relative; width: 18px; height: 18px; flex: none; }
+.check .box::before {
+  content: ""; position: absolute; left: 3px; top: 2px; width: 13px; height: 13px; box-sizing: border-box;
+  border: 1px solid var(--dv-check-edge); background: linear-gradient(var(--dv-check-top), var(--dv-check-bottom));
+}
+.check:focus-visible { outline: 0; }
+.check:hover .box::before, .check:focus-visible .box::before { border-color: var(--dv-check-edge-focus); }
+.check .box svg { position: absolute; left: 0; top: 0; }
+.check .box .mark { fill: var(--dv-check-mark); }
+.check.on:hover .box .mark { fill: var(--dv-check-mark-hover); }
+.check.off .box::before, .check.off:hover .box::before {
+  border-color: var(--dv-check-edge-off); background: linear-gradient(var(--dv-check-top-off), var(--dv-check-bottom-off));
+}
+.check:not(.on) .box svg { display: none; }
+
+.dlg .txt { overflow-wrap: anywhere; }
+.dlg > .err:empty { display: none; }
+.dlg > :not(.head) + :not(.btns):not(.picks):not(.sbar) { margin-top: 10px; }
+.dlg > :not(.head) + .picks { margin-top: 8px; }
+
+.link { color: var(--link); font-weight: 600; font-size: 12px; cursor: pointer; }
+.link:hover { color: var(--link-hover); }
+.link:focus-visible { color: var(--link-focus); outline: 0; }
+
+#overlay.wizard { align-items: flex-start; justify-content: flex-start; background: var(--wiz-surround); }
+.wiz { width: 620px; margin: 35px 0 0 55px; display: flex; flex-direction: column; gap: 13px; }
+.wiz.bare { margin-top: 60px; }
+#frame[data-look="dark"] .wiz {
+  width: 627px; min-height: 100%; margin: 0 0 0 97px; padding: 65px 40px 0; box-shadow: 0 0 7px var(--wiz-shadow);
+  background: var(--wiz-panel) left bottom / 627px 539px no-repeat;
+  background-image: radial-gradient(305.5px 176.5px at 373px 519px, var(--wiz-glow-1), transparent),
+    radial-gradient(118px 579.5px at 63.5px 642px, var(--wiz-glow-2), transparent),
+    radial-gradient(264px 169.5px at 524.5px 390px, var(--wiz-glow-3), transparent);
+}
+#frame[data-look="dark"] .wiz.bare { margin-top: 0; padding-top: 90px; }
+.wiz .step { color: var(--text-soft); }
+.wiz .head { color: var(--text); }
+.wiz .say { color: var(--text-strong); }
+.wiz .err { color: var(--error); }
+.wiz .note { color: var(--text-soft); }
+.wiz .digits { color: var(--text); }
+.wiz .field { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; color: var(--text); }
+.wiz .btns { display: flex; gap: 14px; margin-top: 13px; }
+.wiz .btns.choices { flex-direction: column; align-items: flex-start; }
+.wiz .btn { min-width: 76px; }
+.wiz .err:empty { display: none; }
+#frame[data-look="dark"] .wiz .head { font-weight: 400; font-size: 31px; line-height: 34px; margin-bottom: 13px; }
+#frame[data-look="dark"] .wiz .say { font-weight: 600; }
+#frame[data-look="dark"] .wiz .err { color: var(--wiz-error); }
+#frame[data-look="dark"] .wiz .note { color: var(--wiz-note); }
+#frame[data-look="dark"] .wiz .edit { background: var(--wiz-edit); border-color: var(--wiz-edit-border); color: var(--wiz-edit-text); }
+#frame[data-look="dark"] .wiz .edit:focus { border-color: var(--edit-focus); }
+#frame[data-look="dark"] .wiz .btn {
+  min-width: 71px; color: var(--wiz-btn-text); --t: var(--wiz-btn-top); --b: var(--wiz-btn-bottom); --e: var(--wiz-btn-edge);
+}
+#frame[data-look="dark"] .wiz .btn::before { border-radius: 4px; background-clip: padding-box; box-shadow: 0 0 0 1px var(--wiz-btn-glow); }
+#frame[data-look="dark"] .wiz .btn:hover, #frame[data-look="dark"] .wiz .btn:focus-visible:not(:active) {
+  --t: var(--wiz-btn-top-hover); --b: var(--wiz-btn-bottom-hover); --e: var(--wiz-btn-edge-hover);
+}
+#frame[data-look="dark"] .wiz .btn:active { --t: var(--wiz-btn-top-press); --b: var(--wiz-btn-bottom-press); --e: var(--wiz-btn-edge-press); }
+#frame[data-look="dark"] .wiz .btn:disabled, #frame[data-look="dark"] .wiz .btn:disabled:hover {
+  color: var(--wiz-btn-text-off); --t: var(--wiz-btn-top-off); --b: var(--wiz-btn-bottom-off); --e: transparent;
+}
+#frame[data-look="dark"] .wiz .btn:disabled::before { box-shadow: none; }

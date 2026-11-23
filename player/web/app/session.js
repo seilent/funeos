@@ -38,6 +38,8 @@ export class Session {
     this.closed = false;
     this.why = '';
     this.sealer = null;
+    this.sealed = new Set();
+    this.onSealed = null;
     this.rx = Date.now();
     this.busyAt = 0;
     this.pinged = 0;
@@ -83,8 +85,15 @@ export class Session {
     const m = L.msg(name);
     const f = L.frame(m.id, flags, seq, L.encode(flags & L.REPLY ? name + '.reply' : name, body));
     if (this.sealer && !plain && !(flags & L.REPLY)) {
+      if (flags & L.WANT)
+        this.sealed.add(seq);
+      const w = this.sealer.wrap(f);
+      if (!w) {
+        this.close('seal counter at its end');
+        return;
+      }
       const s = L.msg('WEB_SEALED');
-      this.ws.send(L.frame(s.id, 0, this.next(), L.encode('WEB_SEALED', this.sealer.wrap(f))));
+      this.ws.send(L.frame(s.id, 0, this.next(), L.encode('WEB_SEALED', w)));
     } else {
       this.ws.send(f);
     }
@@ -98,6 +107,7 @@ export class Session {
       const ms = (opt.timeoutMs || deadlineMs(name)) + MARGIN_MS;
       const t = setTimeout(() => {
         this.open.delete(seq);
+        this.sealed.delete(seq);
         reject(new LinkError(name, 0, 'no reply in ' + ms + ' ms'));
         this.tick();
       }, ms);
@@ -168,6 +178,11 @@ export class Session {
       if (!o || !m || o.name !== m.name)
         return;
       this.open.delete(f.seq);
+      if (this.sealed.delete(f.seq) && this.onSealed) {
+        const fn = this.onSealed;
+        this.onSealed = null;
+        fn();
+      }
       clearTimeout(o.t);
       if (f.flags & L.ERROR)
         o.reject(new LinkError(o.name, body.code, body.text, body.refused));

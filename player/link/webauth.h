@@ -52,7 +52,12 @@ struct WebToken {
     std::string label;
     int64_t first = 0, last = 0;
 
-    ~WebToken();
+    ~WebToken()
+    {
+        link_wipe(cur.data(), cur.size());
+        link_wipe(next.data(), next.size());
+        link_wipe(old.data(), old.size());
+    }
 };
 
 struct WebAccount {

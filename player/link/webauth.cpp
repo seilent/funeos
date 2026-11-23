@@ -236,13 +236,6 @@ bool account_tag(const WebAccount& a, WebKey& tag)
 
 }
 
-WebToken::~WebToken()
-{
-    link_wipe(cur.data(), cur.size());
-    link_wipe(next.data(), next.size());
-    link_wipe(old.data(), old.size());
-}
-
 WebAccount::~WebAccount()
 {
     link_wipe(w0.data(), w0.size());

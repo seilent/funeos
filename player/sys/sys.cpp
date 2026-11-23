@@ -119,7 +119,7 @@ void Sys::died(const std::string& then)
     fprintf(stderr, "funeos: sd release died in the previous run (%s)\n", then.c_str());
     if (then == sd_then_name(SdThen::Export)) {
         note(SdNote::ExportFailed);
-        if (usb_.answer().empty())
+        if (usb_.answer().empty() || usb_.answer() == "storage")
             usb_.keep_playing();
     } else if (then == sd_then_name(SdThen::Format)) {
         note(SdNote::FormatFailed);

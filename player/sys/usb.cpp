@@ -352,8 +352,10 @@ void Usb::poll()
     gone_ = gone ? gone_ + 1 : 0;
     if (!gone_)
         unplug_error_ = false;
-    if (!gone_ && configured())
+    if (!gone_ && configured() && !plugged_) {
         plugged_ = true;
+        answer_owed_ = answer() == "storage";
+    }
     if (gone_ && dialog_) {
         dialog_ = false;
         ev_.push_back({UsbEvent::DialogClose});
@@ -363,6 +365,7 @@ void Usb::poll()
         unlink(p_.session.c_str());
         plugged_ = mtp_blocked_ = mtp_noted_ = storage_failed_ = false;
         mtp_tries_ = 0;
+        answer_owed_ = false;
         log_info("funeos: usb disconnected, plug session ends\n");
         if (sd_.state() == SdState::Exported)
             ev_.push_back({UsbEvent::ConfirmClose});
@@ -387,11 +390,16 @@ void Usb::poll()
         storage_waits_ = false;
         storage(false);
     }
-    if (names_done() && offered() && !dialog_ && answer().empty()) {
-        if (ask_) {
+    if (sd_.take_eject() && answer() == "storage")
+        keep_playing();
+    if (answer_owed_ && sd_.state() == SdState::Exported)
+        answer_owed_ = false;
+    if (names_done() && offered() && !dialog_ && (answer().empty() || answer_owed_)) {
+        if (ask_ && !answer_owed_) {
             dialog_ = true;
             ev_.push_back({UsbEvent::Dialog});
         } else {
+            answer_owed_ = false;
             storage(false);
         }
     }
@@ -647,6 +655,7 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
     if (user) {
         tries_ = 0;
         mtp_blocked_ = false;
+        answer_owed_ = false;
         mtp_tries_ = 0;
     }
     failed_ = false;
@@ -676,6 +685,9 @@ bool Usb::leave(UsbLeave why)
     storage_waits_ = false;
     if (sd_.state() == SdState::Exported && !sd_.unexport(why != UsbLeave::PowerOff, false))
         return false;
+    answer_owed_ = false;
+    if (answer() == "storage")
+        keep_playing();
     if (why == UsbLeave::Dock) {
         row_ = UsbMode::Dock;
         apply();

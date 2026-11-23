@@ -125,6 +125,7 @@ private:
     bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
     bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false;
+    bool answer_owed_ = false;
     bool names_ = false, inquiry_noted_ = false;
     int mtp_tries_ = 0;
     int fb_written_ = -1;

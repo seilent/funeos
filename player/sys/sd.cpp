@@ -1925,6 +1925,7 @@ void SdMachine::check()
     case SdState::Exported:
         if (!clearing_ && lun_empty()) {
             log_info("funeos: sd lun empty, host eject\n");
+            ejected_ = true;
             set(SdState::Unmounted);
             begin_mount(Adopt::None, RunTrigger::ExportEnd);
         }

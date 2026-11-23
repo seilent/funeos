@@ -232,6 +232,12 @@ public:
     bool export_card();
     bool unexport(bool remount, bool quiet);
     bool clearing() const { return clearing_; }
+    bool take_eject()
+    {
+        bool e = ejected_;
+        ejected_ = false;
+        return e;
+    }
     bool clear_refused() const { return clear_refused_; }
     void check();
     void poll();
@@ -369,6 +375,7 @@ private:
     bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false, mount_failed_ = false;
     bool busy_logged_ = false, ro_noted_ = false, ro_by_check_ = false, forced_ = false, check_own_ = false;
     bool have_vol_ = false, left_ = true, clearing_ = false, clear_refused_ = false, detaching_ = false;
+    bool ejected_ = false;
     bool detached_present_ = false, held_logged_ = false;
     FatVolume vol_;
     pid_t mkfs_ = 0, orphan_ = 0, check_ = 0;

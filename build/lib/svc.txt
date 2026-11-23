@@ -1,3 +1,2 @@
 svcdemo dev
-tidal dev
 canvastest dev

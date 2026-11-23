@@ -314,10 +314,6 @@ tests tests/svcsink_fuzz.cpp net
 tests tests/svcsig_test.cpp net
 tests tests/svcsig_fuzz.cpp net
 tests tests/svcsig_inst.cpp net
-tests tests/tidal_test.cpp net
-tests tests/tidalstream_test.cpp net
-tests tests/tidalvault_test.cpp net
-tests tests/tidaldl_test.cpp net
 tests tests/scrob_test.cpp net
 tests tests/scrobsend_test.cpp net
 tests tests/seal_test.cpp net
@@ -327,7 +323,6 @@ tests tests/webgate_test.cpp net
 tests tests/webd_test.cpp net
 tests tests/webd_fuzz.cpp net
 tests tests/webpage_test.cpp net
-tests @tidal_src net
 tools tools/fwsig.cpp
 tools tools/gen.cpp
 tools tools/libdump.cpp
@@ -374,7 +369,6 @@ tools svc/demo/streams.cpp net
 tools svc/demo/manifest.cpp net
 tools svc/canvastest/manifest.cpp net
 tools svc/canvastest/write.cpp net
-tools svc/tidal/main.cpp net
 net_src net/clock.cpp
 net_src net/sntp.cpp
 net_src net/url.cpp
@@ -382,57 +376,16 @@ net_src net/dns.cpp
 net_src net/http.cpp
 net_src net/net.cpp
 net_src core/json.cpp
-tidal_src svc/tidal/keys.cpp
-tidal_src svc/tidal/creds.cpp
-tidal_src svc/tidal/port.cpp
-tidal_src svc/tidal/store.cpp
-tidal_src svc/tidal/auth.cpp
-tidal_src svc/tidal/api.cpp
-tidal_src svc/tidal/service.cpp
-tidal_src svc/tidal/catalog.cpp
-tidal_src svc/tidal/rows.cpp
-tidal_src svc/tidal/embedded.cpp
-tidal_src svc/tidal/manifest.cpp
-tidal_src svc/tidal/fmp4.cpp
-tidal_src svc/tidal/mp4idx.cpp
-tidal_src svc/tidal/adts.cpp
-tidal_src svc/tidal/flacseek.cpp
-tidal_src svc/tidal/stream.cpp
-tidal_src svc/tidal/quality.cpp
-tidal_src svc/tidal/art.cpp
-tidal_src svc/tidal/report.cpp
-tidal_src svc/tidal/lyrics.cpp
-tidal_src svc/tidal/vault.cpp
-tidal_src svc/tidal/vaultio.cpp
-tidal_src svc/tidal/dlindex.cpp
-tidal_src svc/tidal/offline.cpp
-tidal_src svc/tidal/vaultplay.cpp
-tidal_src svc/tidal/download.cpp
 svc_link svc/ipc.cpp
 svc_link svc/manifest.cpp
 svc_link link/frame.cpp
 svc_link net/url.cpp
 svc_link audio/src/eq.cpp
-svc_net net/clock.cpp
-svc_net net/sntp.cpp
-svc_net net/dns.cpp
-svc_net net/http.cpp
-svc_net net/net.cpp
-svc_net net/tls.cpp
-svc_net core/jpeg.cpp
-svc_net core/json.cpp
-svc_net core/log.cpp
-svc_net lib/util.cpp
 svc.svcdemo svc/demo/demo.cpp
 svc.svcdemo svc/demo/streams.cpp
 svc.svcdemo svc/demo/manifest.cpp
 svc.canvastest svc/canvastest/manifest.cpp
 svc.canvastest svc/canvastest/write.cpp
-svc.tidal svc/tidal/main.cpp
-svc.tidal @tidal_src
-svc.tidal @svc_net
-svc.tidal lib/lrc.cpp
-svc.tidal lib/seal.cpp
 rec_lib core/clock.cpp
 rec_lib core/curves.cpp
 rec_lib core/gesture.cpp

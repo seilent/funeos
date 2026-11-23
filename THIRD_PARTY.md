@@ -135,8 +135,8 @@ the recovery with no signature check, so a rebuilt `umtprd` installs the same wa
 
 ## Service Helpers (`/usr/libexec/funeos-svc/<id>/funeos-<id>`, TempoTec V1, HiBy R1 and Sony NW-A105)
 
-Each `release` helper in `build/lib/svc.txt` gets a table here from its link map, as `funeos` does, and its binary joins
-the link map list above. `dev` helpers (`funeos-svcdemo`) go into test key images and get no table.
+The helpers in `build/lib/svc.txt` (`funeos-svcdemo`, `funeos-canvastest`) are `dev` only: they go into test key images
+and get no table. Apps carry their notices beside their packages on funeos.com.
 
 ## Static Tools (`build/pkg/`, TempoTec V1 and HiBy R1)
 

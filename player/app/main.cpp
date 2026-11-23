@@ -823,12 +823,15 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     return {v};
 }
 
-SvcView shot_svc_fixture(const std::string& dir)
+bool shot_svc_fixture(const std::string& dir, SvcView& v)
 {
-    SvcView v;
     std::vector<uint8_t> b;
-    if (dir.empty() || !read_file(dir + "/view.txt", b, 1u << 16))
-        return v;
+    if (dir.empty())
+        return true;
+    if (!read_file(dir + "/view.txt", b, 1u << 16)) {
+        fprintf(stderr, "funeos: shot svc rows %s/view.txt not readable\n", dir.c_str());
+        return false;
+    }
     for (const std::string& line : split(std::string(b.begin(), b.end()), '\n')) {
         std::vector<std::string> f = split(line, '\t');
         if (f[0] == "id" && f.size() > 1)
@@ -846,7 +849,7 @@ SvcView shot_svc_fixture(const std::string& dir)
         else if (f[0] == "setting" && f.size() > 3)
             v.settings.push_back({f[1], f[2], {f.begin() + 4, f.end()}, atoi(f[3].c_str())});
     }
-    return v;
+    return true;
 }
 
 struct ShotSvc : SvcSend {
@@ -2972,7 +2975,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
 [[maybe_unused]] int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 {
     std::string screen = asked;
-    SvcView shot_fx = shot_svc_fixture(env("FUNEOS_SHOT_SVCROWS", ""));
+    SvcView shot_fx;
+    if (!shot_svc_fixture(env("FUNEOS_SHOT_SVCROWS", ""), shot_fx))
+        return 1;
 #ifndef FD_ALSA
     if (screen.compare(0, 6, "ffrev:") == 0)
         return run_ffrev(fonts, path, split(screen));

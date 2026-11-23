@@ -171,6 +171,24 @@ Each script builds static aarch64 binaries with the a64 player toolchain from so
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
+## Installer (`funeos-install`, `funeos-install.exe`)
+
+`installer/build.sh deps` fetches libusb, libwdi and Mbed TLS and checks them by sha256 (`installer/deps.txt`,
+`player/pins.sh`). The C and C++ runtimes come with the toolchains and are linked statically: `funeos-install` with
+`g++ -static` in the Alpine 3.24 image of `installer/container/Containerfile`, `funeos-install.exe` with
+`x86_64-w64-mingw32-g++ -static -static-libgcc -static-libstdc++` (UCRT).
+
+| Binary | Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|---|
+| `funeos-install`, `funeos-install.exe` | libusb | 1.0.30 | LGPL-2.1-or-later | https://github.com/libusb/libusb | `libusb-1.0.30.tar.bz2` |
+| `funeos-install.exe` | libwdi, patched with `installer/patches/libwdi-winusb-inbox.patch` | 1.5.1 | LGPL-3.0-or-later | https://github.com/pbatard/libwdi | `libwdi-1.5.1.tar.gz` |
+| `funeos-install`, `funeos-install.exe` | Mbed TLS, config `installer/core/installer_mbedtls.h` | 3.6.7 | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
+| `funeos-install` | musl | 1.2.6 | MIT | https://musl.libc.org/ | not attached |
+| `funeos-install` | libstdc++, libgcc, libgcc_eh | GCC 15.2.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
+| `funeos-install.exe` | mingw-w64 runtime (UCRT) | 14.0.0 | ZPL-2.1, with parts in the public domain or under BSD style licenses | https://www.mingw-w64.org/ | not attached |
+| `funeos-install.exe` | winpthreads (mingw-w64) | 14.0.0 | MIT, `pthread.h` BSD-3-Clause, parts in the public domain | https://www.mingw-w64.org/ | not attached |
+| `funeos-install.exe` | libstdc++, libgcc, libgcc_eh | GCC 16.2.0 (mingw-w64-gcc) | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
+
 ## TempoTec V1 Kernel (`v1.upt`)
 
 | Component | Version | License | Upstream | Source asset |

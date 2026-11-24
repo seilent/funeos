@@ -21,7 +21,7 @@ lockcheck=${WEB_LEGS_LOCKCHECK:-}
 sid=${WEB_LEGS_SESSION_ID:-}
 lock=/tmp/funeos-devlock
 user=webleg
-usage="usage: WEB_LEGS_SESSION_ID=ID WEB_LEGS_NOBT='ADDR ..' WEB_LEGS_LOCKCHECK=CMD|none [WEB_LEGS_HEADS=FILE] [WEB_LEGS_FIXTURES=DIR] web-legs.sh BOARD [SERIAL] [--boot] [--check] [--card 3a,3b,3c,cap], BOARD a row of player/board/boards.txt with web peers (v1, r1, a105), CMD one executable run as CMD BOARD, no arguments of its own"
+usage="usage: WEB_LEGS_SESSION_ID=ID WEB_LEGS_NOBT='ADDR ..' WEB_LEGS_LOCKCHECK=CMD|none [FUNEOS_GIT_DIR=DIR] [WEB_LEGS_HEADS=FILE] [WEB_LEGS_FIXTURES=DIR] web-legs.sh BOARD [SERIAL] [--boot] [--check] [--card 3a,3b,3c,cap], BOARD a row of player/board/boards.txt with web peers (v1, r1, a105), CMD one executable run as CMD BOARD, no arguments of its own"
 . "$here/boards.sh"
 
 [[ -n $board ]] && board_facts "$board" || { echo "$usage" >&2; exit 2; }
@@ -52,6 +52,11 @@ if [[ -n $cards ]]; then
     [[ -f $fxsrc ]] || { echo "web-legs.sh: no $fxsrc: bash player/audio/tests/fixtures.sh \$PWD/player/audio/out/fixtures" >&2; exit 2; }
     command -v ffmpeg > /dev/null || { echo "web-legs.sh: the card legs make their tracks with ffmpeg" >&2; exit 2; }
 fi
+heads=${WEB_LEGS_HEADS:-}
+[[ -z $heads || -r $heads ]] || { echo "web-legs.sh: WEB_LEGS_HEADS $heads is not a readable file" >&2; exit 2; }
+gitdir=${FUNEOS_GIT_DIR:-$repo}
+git -C "$gitdir" rev-parse --git-dir > /dev/null 2>&1 ||
+    { echo "web-legs.sh: $gitdir is no git tree: set FUNEOS_GIT_DIR to a funeOS clone" >&2; exit 2; }
 claim="WEB_LEGS_LOCKCHECK=none, the unit lock alone"
 if [[ $lockcheck != none ]]; then
     claim=$("$lockcheck" "$board" 2>&1) || { echo "web-legs.sh: $lockcheck $board refused the run: $claim" >&2; exit 75; }
@@ -83,10 +88,6 @@ if [[ $board == a105 ]]; then
 fi
 wifidebug=${WEB_LEGS_WIFIDEBUG:-0}
 [[ $wifidebug == 0 || $wifidebug == 1 ]] || { echo "web-legs.sh: WEB_LEGS_WIFIDEBUG $wifidebug, want 0 or 1" >&2; exit 2; }
-heads=${WEB_LEGS_HEADS:-}
-[[ -z $heads || -r $heads ]] || { echo "web-legs.sh: WEB_LEGS_HEADS $heads is not a readable file" >&2; exit 2; }
-gitdir=${FUNEOS_GIT_DIR:-$repo}
-git -C "$gitdir" rev-parse --git-dir > /dev/null 2>&1 || gitdir=$HOME/pers/funeos
 rec=${FUNEOS_WEB_LEGS_OUT:-$repo/bench/out/weblegs/$board-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$rec"
 log=$rec/legs.txt

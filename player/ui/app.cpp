@@ -14297,7 +14297,7 @@ void App::hide_saver(int64_t now, Hide h)
         if (h == Hide::Wake) {
             bool blur = saver_blur_ground() && ground_fail_ != ground_photo();
             wake_ground_ = board::kSaverGroundCut ? ground_laid_ != 0 && saver_.laid_ground()
-                                                  : ground_photo() && saver_ground_latched();
+                                                  : saver_.laid_ground() && saver_ground_latched();
             bool sharp = board::kSaverGroundCut && prefs().saver_blur && wake_ground_ && qp_loan_ && lay_key_ &&
                          lay_key_ == ground_laid_ && saver_.laid_frame() && saver_.laid_frame() != qp_loan_.get();
             w.blur = (!board::kSaverGroundCut && blur && wake_ground_ && saver_.laid_frame()) || sharp;

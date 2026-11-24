@@ -377,7 +377,8 @@ bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out)
         if (!r.ok || k > (in.size() - r.at) / 4)
             return false;
         p.tracks.resize(k);
-        memcpy(p.tracks.data(), in.data() + r.at, (size_t)k * 4);
+        if (k)
+            memcpy(p.tracks.data(), in.data() + r.at, (size_t)k * 4);
         r.at += (size_t)k * 4;
         set.lists.push_back(std::move(p));
     }

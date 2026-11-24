@@ -340,8 +340,9 @@ private:
     void read_volume();
     void repair_claimed(SdJob& j);
     void repair_poll();
+    bool stall_fd(const std::string& pd, std::string* on) const;
     void repair_end();
-    int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need);
+    int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need, bool* card = nullptr);
     void stop_fix();
     void fold_launcher();
     void lend();
@@ -387,6 +388,7 @@ private:
     bool appendable() const;
     void record(const std::string& rest);
     void rec(const FatVolume& v, const std::function<void(FatRecord&)>& edit);
+    void count_fail(const FatVolume& v);
     std::string record_line() const;
     int seen(const std::string& what) const;
     void see(const std::string& what);
@@ -440,7 +442,9 @@ private:
     uint64_t dev_ = 0;
     pid_t fix_ = 0;
     bool fix_own_ = false, fix_card_ = false, fix_need_ = false, fix_adopted_ = false, pend_tried_ = false;
-    bool fix_prog_ = false;
+    bool fix_prog_ = false, fix_killed_ = false, fix_counted_ = false, ioend_pending_ = false;
+    pid_t ioend_check_ = 0;
+    FatVolume ioend_vol_;
     bool reread_ = false, reread_need_ = false, reread_ro_ = false, rerun_ = false;
     int64_t fix_until_ = 0;
     FatVolume fix_vol_;

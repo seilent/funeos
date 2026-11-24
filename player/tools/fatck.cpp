@@ -180,6 +180,8 @@ bool read_only(int f)
         fclose(adj);
     }
     fd::FatFdWriter w(f, blk);
+    if (blk && !w.bounce)
+        stop(out, fd::kFatIo, "nomem");
     fd::FatFileStore store;
     fd::FatAlloc a;
     finish(out, fd::fat_repair(r, w, store, size, a, o));

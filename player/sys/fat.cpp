@@ -2683,6 +2683,7 @@ FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p)
     } else if (g != kFatClean) {
         c.exit = g;
     } else {
+        c.vol = fat_vol(c.g.serial, c.g.total);
         c.dirty_state = c.g.state & 1;
         size_t limit = a.limit;
         if (a.limit == SIZE_MAX)

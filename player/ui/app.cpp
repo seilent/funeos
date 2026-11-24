@@ -2109,6 +2109,7 @@ void App::show_quickplay(bool front, int64_t now)
     turns_++;
     qp_front_ = front;
     pan_moving_ = true;
+    qp_.drop_press();
     motion_begin(now);
     pan_window();
     pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::EaseOut);

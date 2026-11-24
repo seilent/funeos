@@ -161,6 +161,7 @@ public:
         press_.drop();
         scroll_.end_drag();
     }
+    void drop_press() { press_.drop(); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void hold_presses(int64_t now)
     {

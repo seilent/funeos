@@ -16,6 +16,11 @@
 
 namespace {
 
+#ifdef FD_FATCK_SIZE
+constexpr char kSizeMark[] = "FUNEOS_FATCK_SIZE 1";
+uint64_t size_seam = 0;
+#endif
+
 int usage()
 {
     fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE] [--progress FILE]\n"
@@ -33,6 +38,13 @@ int size_of(int fd, uint64_t* size, bool need_blk)
         return fd::kFatIo;
     if (S_ISREG(st.st_mode) && !need_blk) {
         *size = (uint64_t)st.st_size;
+#ifdef FD_FATCK_SIZE
+        if (size_seam) {
+            fprintf(stderr, "funeos-fatck: %s, size %llu for a %llu byte file\n", kSizeMark,
+                    (unsigned long long)size_seam, (unsigned long long)st.st_size);
+            *size = size_seam;
+        }
+#endif
         return 0;
     }
     if (!S_ISBLK(st.st_mode))
@@ -224,6 +236,10 @@ int main(int argc, char** argv)
             progress = v;
         else if (a == "--key")
             key_path = v;
+#ifdef FD_FATCK_SIZE
+        else if (a == "--size" && !v.empty() && v.size() < 20 && v.find_first_not_of("0123456789") == std::string::npos)
+            size_seam = strtoull(v.c_str(), nullptr, 10);
+#endif
         else
             return usage();
     }

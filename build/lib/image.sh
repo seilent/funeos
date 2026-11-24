@@ -112,6 +112,13 @@ hooks_check() {
     ((rc == 1)) || die "$2: read failed"
 }
 
+size_check() {
+    local rc=0
+    grep -qaF 'FUNEOS_FATCK_SIZE 1' "$1" || rc=$?
+    ((rc != 0)) || die "$1 carries the fatck test size seam (FUNEOS_FATCK_SIZE 1)"
+    ((rc == 1)) || die "$1: read failed"
+}
+
 web_list() {
     local l f
     l=$(cd "$1" && find . -mindepth 1 ! -type d -printf '%P\n' | LC_ALL=C sort) || die "$1 does not list"
@@ -285,6 +292,9 @@ player_files() {
     awk -F: -v id="$web" '$1 == "web" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
         die "gid $web or the name web is taken in the stock /etc/group"
     rm -rf "$g"
+    for f in "${tools[@]}"; do
+        size_check "$o/$arch/$f"
+    done
     install -D -m 775 -t "$g/usr/bin" "${tools[@]/#/$o/$arch/}"
     if [[ -f $o/con && $(cat "$o/con") == 1 ]]; then
         [[ -f $o/$arch/funeos-con ]] || die "FUNEOS_CON=1 build with no $o/$arch/funeos-con"
@@ -875,6 +885,9 @@ stage_inputs() {
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
+    for f in "${tools[@]}"; do
+        size_check "$o/$arch/$f"
+    done
     BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     [[ -f $adbd/$arch/adbd ]] || die "no $adbd/$arch/adbd, run build/pkg/adbd/build.sh"
     [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run BOARD=$b player/mtp/build.sh $arch"

@@ -60,6 +60,15 @@ cp "${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105/a64/funeos" "$po/a105/a64/funeos
 printf '\0FUNEOS_WEB_HOOKS 1\0' >> "$po/a105/a64/funeos"
 FUNEOS_PLAYER_OUT=$po run "a player out funeos with the web dev hooks" "$po/a105/a64/funeos carries the web dev hooks"
 rm -rf "${po:?}"
+fresh
+mkdir -p "$po"
+cp -rs "${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105" "$po/a105"
+rm -f "$po/a105/a64/funeos-fatck"
+cp "${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105/a64/funeos-fatck" "$po/a105/a64/funeos-fatck"
+printf '\0FUNEOS_FATCK_SIZE 1\0' >> "$po/a105/a64/funeos-fatck"
+FUNEOS_PLAYER_OUT=$po run "a player out funeos-fatck with the fatck size seam" \
+    "$po/a105/a64/funeos-fatck carries the fatck test size seam"
+rm -rf "${po:?}"
 rm -rf "${kn:?}"
 mkdir -p "$kn"
 sed '/^CONFIG_EXFAT_FS=y$/d' "$k/config" > "$kn/config"

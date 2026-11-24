@@ -246,6 +246,12 @@ light() {
         printf '\0FUNEOS_WEB_HOOKS 1\0' >> "$k/hooks/$b/mips/funeos"
         run "$b player with the web dev hooks" "fw-$b: $k/hooks/$b/mips/funeos carries the web dev hooks" "${args[@]}"
     fi
+    if check_case "$b player with the fatck size seam" 'FUNEOS_FATCK_SIZE 1'; then
+        fake seam "$b" 0 4096
+        printf '\0FUNEOS_FATCK_SIZE 1\0' >> "$k/seam/$b/mips/funeos-fatck"
+        run "$b player with the fatck size seam" \
+            "fw-$b: $k/seam/$b/mips/funeos-fatck carries the fatck test size seam" "${args[@]}"
+    fi
     if [[ ! -f $bt/stamp/out ]]; then
         echo "FAIL $side $b funeCON cases: no Bluetooth build in $bt, run player/bt/build.sh"
         fail=$((fail + 1))

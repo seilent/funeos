@@ -22442,16 +22442,17 @@ void App::tick_at(int64_t now)
 #ifdef FD_BOARD_A105
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
     if (!pan_moving_ && !pan_drag_) {
-        bool up = gpu_p_ && gpu_p_->gpu_up();
-        backend_.tick(animating());
+        bool up = gpu_p_ && gpu_p_->gpu_up(), moving = animating();
+        backend_.tick(moving);
         bool lag = up && gpu_lag(),
-             run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed();
+             run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
+             press = moving && !presses_rest(now);
         tick_lag_ = lag;
         tick_stale_ = log_info_on() && home_layers_stale();
         tick_ahead_ = false;
         if (log_info_on())
             np_rest_note(lag, run, now);
-        if (lag && run) {
+        if (lag && (run || press)) {
             gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
         } else if (lag && now >= gpu_ahead_at_ && !down_tick_) {
             tick_ahead_ = true;

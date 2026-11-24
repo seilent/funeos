@@ -18,9 +18,10 @@ board=${1:-}
 owner=${FUNEOS_DEVLOCK_OWNER:-web-legs}
 nobt=${WEB_LEGS_NOBT:-}
 lockcheck=${WEB_LEGS_LOCKCHECK:-}
+sid=${WEB_LEGS_SESSION_ID:-}
 lock=/tmp/funeos-devlock
 user=webleg
-usage="usage: WEB_LEGS_NOBT='ADDR ..' WEB_LEGS_LOCKCHECK=CMD|none [WEB_LEGS_HEADS=FILE] [WEB_LEGS_FIXTURES=DIR] web-legs.sh BOARD [SERIAL] [--boot] [--check] [--card 3a,3b,3c,cap], BOARD a row of player/board/boards.txt with web peers (v1, r1, a105), CMD one executable run as CMD BOARD, no arguments of its own"
+usage="usage: WEB_LEGS_SESSION_ID=ID WEB_LEGS_NOBT='ADDR ..' WEB_LEGS_LOCKCHECK=CMD|none [WEB_LEGS_HEADS=FILE] [WEB_LEGS_FIXTURES=DIR] web-legs.sh BOARD [SERIAL] [--boot] [--check] [--card 3a,3b,3c,cap], BOARD a row of player/board/boards.txt with web peers (v1, r1, a105), CMD one executable run as CMD BOARD, no arguments of its own"
 . "$here/boards.sh"
 
 [[ -n $board ]] && board_facts "$board" || { echo "$usage" >&2; exit 2; }
@@ -30,6 +31,8 @@ board_facts "$board" "$(board_factspath)" || exit 1
     { echo "web-legs.sh: WEB_LEGS_NOBT names no phone address to keep out of companionPhone and btLastPhone" >&2; exit 2; }
 [[ -n $lockcheck ]] ||
     { echo "web-legs.sh: WEB_LEGS_LOCKCHECK is not set: name the host lock check, one executable run as CMD BOARD, or none for the unit lock alone" >&2; exit 2; }
+[[ $sid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    { echo "web-legs.sh: WEB_LEGS_SESSION_ID is not set to the run owner's live session id, which a hold reports blocked with" >&2; exit 2; }
 [[ $board_pick != - && $board_data != - ]] || { echo "web-legs.sh: the $board has no device pick" >&2; exit 2; }
 peers=$("$repo/build/lib/trait.sh" "$board" kWebPeers) || exit 1
 ((peers > 0)) || { echo "web-legs.sh: the $board has no web peers (kWebPeers $peers)" >&2; exit 2; }
@@ -209,7 +212,7 @@ guard() {
 }
 
 mkenv() {
-    env="WEBLEG_DATA=$board_data WEBLEG_MOUNT=$board_mount WEBLEG_BOARD=$board WEBLEG_NOBT='$nobt' WEBLEG_OWNER=$owner WEBLEG_MADE=$made WEBLEG_WEBID=$webid WEBLEG_PCMJACK=$pcmjack"
+    env="WEBLEG_DATA=$board_data WEBLEG_MOUNT=$board_mount WEBLEG_BOARD=$board WEBLEG_NOBT='$nobt' WEBLEG_OWNER=$owner WEBLEG_MADE=$made WEBLEG_WEBID=$webid WEBLEG_PCMJACK=$pcmjack WEBLEG_PROOF=$proofid"
 }
 
 rebooted() {
@@ -264,7 +267,18 @@ has_prune() {
 }
 
 restore_done() {
-    [[ $urc == 0 && $(sh1 "[ -e $W/save ] && echo held || echo gone") == gone ]]
+    [[ $urc == 0 && $(sh1 "[ -e $W/save ] && echo held || echo gone") == gone &&
+        $(sh1 "p=$W/proven; { [ \"\$(grep -c '' \$p)\" = 1 ] && grep -qx 'WEBLEG_MARKS .*, proof $proofid' \$p && { grep -qxF -f \$p $W/restore.log || { grep -q '^WEBLEG_RESTORE nothing saved in ' $W/restore.log && { grep -qxF -f \$p $W/restore.log.old || grep -qxF -f \$p $W/save.log; }; }; }; } 2> /dev/null && echo mine; true") == mine ]]
+}
+
+held() {
+    local why="$board restore not proven, held: claim and devlock kept by $owner"
+    if command -v devlock > /dev/null && devlock report --session "$sid" blocked weblegs "$why" > /dev/null 2>&1; then
+        say "WEBLEG_HOLD devlock report blocked weblegs: $why"
+    else
+        say "WEBLEG_HOLD devlock report blocked weblegs did not go: report it by hand ($why)"
+    fi
+    say "WEBLEG_HOLD for the run's owner: the $board keeps its claim and device lock and funeOS as the restore left it; check the unit and $log, then release both"
 }
 
 wait_end() {
@@ -295,6 +309,25 @@ deadman_off() {
         sleep 1
     done
     return 1
+}
+
+dm_pull() {
+    local f o r=0 c=()
+    for f in deadman.log proven; do
+        o=$(sh1 "if [ -f $W/$f ]; then cat $W/$f && echo webleg read; else echo webleg absent; fi") || o=
+        case $o in
+            *'webleg read') printf '%s' "${o%webleg read}" | grep -v -i -E "$logdrop" > "$rec/$f" || true ;;
+            'webleg absent') ;;
+            *) r=1 ;;
+        esac
+    done
+    for f in deadman.log proven; do
+        o=no
+        [[ ! -f $rec/$f ]] || o=$(grep -c . "$rec/$f" || true)
+        c+=("$o")
+    done
+    say "dead man record: ${c[0]} lines in $rec/deadman.log, ${c[1]} in $rec/proven$( ((r == 0)) || echo "; $W/deadman.log or $W/proven not read, the record keeps its last copy")"
+    return $r
 }
 
 beat_loop() {
@@ -1408,17 +1441,27 @@ card_legs() {
         v1 | r1)
             for k in ${cards//,/ }; do
                 case $k in
-                    3a) leg3a ;;
+                    3a)
+                        guard
+                        leg3a
+                        ;;
                     3b)
+                        guard
                         if [[ $board == r1 ]]; then leg3b_up r1 "$fx/up50.bin"; else leg3b_up v1 "$fx/up200.bin"; fi
                         b4_rate=$(sv "$rec/3b-up4.out" put MBps)
+                        guard
                         leg3b_mark
+                        guard
                         leg3b_cycle
+                        guard
                         leg3b_batch
+                        guard
                         ((streamed)) || { legstream; streamed=1; }
                         ;;
                     3c)
+                        guard
                         leg3c
+                        guard
                         ((streamed)) || { legstream; streamed=1; }
                         ;;
                     cap) legcap ;;
@@ -1427,6 +1470,7 @@ card_legs() {
             ;;
         a105)
             say "WEBLEG_NOTE the A105 with a writable $cardfs card runs the 3b pause leg only (no kill, no reboot); --card $cards asked"
+            guard
             leg3b_up a105 "$fx/up50.bin"
             ;;
         *)
@@ -1443,8 +1487,9 @@ markb=$(awk '$1 == "const" && $2 == "fileMarkBytes" { print $3 }' "$repo/player/
 passms=
 [[ $board != r1 ]] || passms=50
 route="require output wired,speaker"
+proofid=$board-$(date +%Y%m%d-%H%M%S)-$$
 cleanup() {
-    local rc=$? last
+    local rc=$? last kept=0
     trap '' HUP INT TERM
     [[ -z $client_pid ]] || kill "$client_pid" 2> /dev/null || true
     if ((rc && rc != 75 && locked)) && ! grep -q 'WEBLEG_REDS\|WEBLEG_STOP\|WEBLEG_HOLD\|WEBLEG_URGENT\|WEBLEG_DONE' "$log" 2> /dev/null; then
@@ -1454,7 +1499,6 @@ cleanup() {
     if ((saved && !restored && !hold)) && back 60; then
         [[ -z $inflight ]] || wait_end "$inflight" "$inflight_s" > /dev/null || say "the unit's $inflight did not end"
         deadman_off || say "dead man not confirmed stopped"
-        keep_log
         unit restore "$rtime" || say "restore rc ${urc:-none}"
         restore_done && restored=1
     fi
@@ -1462,10 +1506,14 @@ cleanup() {
     [[ -z $fx ]] || rm -rf "${fx:?}"
     [[ -z $tok ]] || rm -rf "${tok:?}"
     ((!saved)) || ! back 10 || sh1 "[ ! -d $W ] || { cd $W && $env sh web-legs-unit.sh samplestop; $env sh web-legs-unit.sh followstop; }; true" > /dev/null || true
+    if ((saved)) && back 30; then
+        keep_log && kept=1
+        dm_pull || kept=0
+    fi
     if ((saved && !restored)); then
-        dm="no dead man is armed"
-        back 30 && arm > /dev/null 2>&1 && dm="a dead man is armed again and restores 300 s after the last beat"
+        dm="no dead man is armed, so the hold stays as it is"
         say "WEBLEG_URGENT not restored: the save and the lock stay on the unit, $dm; restore by hand with: adb -s $S shell \"cd $W && $env sh web-legs-unit.sh restore\""
+        held
     else
         if ((saved)) && back 30; then
             deadman_off && sh1 "[ -e $W/save ] || rm -rf ${W:?}" > /dev/null || say "left to undo: adb -s $S shell \"[ -e $W/save ] || rm -rf $W\""
@@ -1513,7 +1561,7 @@ if [[ -n $cards ]]; then
 fi
 say "WEBLEG_NOTE the first password login of each lane (the foreground runs, the background run beside them) remembers its own session, every later run of that lane logs in by WEB_AUTH from its token file in a 700 host scratch dir removed at the end, and a run stops before an 11th password login since a player start (the device cap is 10)"
 say "WEBLEG_NOTE the helper runs as the dev helper $V/funeos-web chrooted in the dev root $V/webroot (only an empty web/manifest), not the image's /usr/libexec/funeos-web in /usr/share/funeos; the production root check (/usr/share/funeos), the launcher's uid 1061 sweep, the web passwd and group lines and the web dir install need an image built from this stack and are not checked here"
-say "WEBLEG_NOTE at the end the unit is left as found (funeOS started only if it ran, companion untouched) when no WEB_LEGS_NOBT phone matched; on a companionPhone match the V1 and R1 are left restored with funeOS stopped and the A105 restarts with companion=off left in settings.ini (WEBLEG_LEFT names it)"
+say "WEBLEG_NOTE at the end the unit gets its settings back by md5 as found (the phone as companion, last phone or token included) and funeOS restarted with its start marks and kernel state read; a restore not proven or a refused restart holds the unit: claim and device lock kept, devlock report blocked"
 [[ $board != r1 ]] || say "WEBLEG_NOTE the R1 stops and starts the player about 4 times in this run; no adbd wedge recorder runs, an adb that does not come back stops the leg and the unit's dead man restores"
 [[ $(sh1 "[ -d $T ] && echo ok; true") == ok ]] || { say "WEBLEG_STOP no $T: the image is older than the dev binary's run dir"; exit 1; }
 [[ $(sh1 "grep -q ' $board_mount ' /proc/mounts && echo ok; true") == ok ]] || { say "WEBLEG_STOP $board_mount is not mounted"; exit 1; }
@@ -1555,6 +1603,7 @@ if ! unit save 180 "$bin_kib" "$helper_kib" "$exempt"; then
         3) saved=0; say "WEBLEG_STOP a save is there from an earlier run" ;;
         4) saved=0; say "WEBLEG_STOP not enough room on $board_data" ;;
         5) say "WEBLEG_STOP the Bluetooth check after the stop refuses the run" ;;
+        6) say "WEBLEG_STOP the save failed and its undo is not proven" ;;
         *) say "WEBLEG_STOP save failed rc ${urc:-none}" ;;
     esac
     ((saved)) || { sh1 "[ -e $W/save ] || rm -rf ${W:?}" > /dev/null || true; }
@@ -1690,7 +1739,6 @@ say "crash.log after the kill: $(wc -l < "$rec/crash.log") lines in $rec/crash.l
 
 guard
 deadman_off || say "dead man not confirmed stopped before the restore"
-keep_log
 unit restore "$rtime" || say "WEBLEG_BAD restore rc ${urc:-none}"
 restore_done && restored=1
 ((restored)) || { say "WEBLEG_STOP restore incomplete"; exit 1; }

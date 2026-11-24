@@ -72,12 +72,17 @@ NOBT=${WEBLEG_NOBT:?}
 O=${WEBLEG_OWNER:?}
 MADE=${WEBLEG_MADE:-0}
 ID=${WEBLEG_WEBID:?}
-lock=/tmp/funeos-devlock
-T=/tmp/funeos
+PCMJACK=${WEBLEG_PCMJACK:?}
+lock=${WEBLEG_LOCK:-/tmp/funeos-devlock}
+T=${WEBLEG_RUN:-/tmp/funeos}
+FSH=${WEBLEG_FUNEOS_SH:-/usr/bin/funeos.sh}
+TAINT=${WEBLEG_TAINT:-/proc/sys/kernel/tainted}
+MARK_S=${WEBLEG_MARK_S:-120}
+START_S=${WEBLEG_START_S:-30}
 SAVED="settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc runs crash.seen crash.log crash.log.1"
 [ "$B" = a105 ] && SAVED="$SAVED gpufail gpu.hang gpu.pend"
-FLAGS="log noscrob webparts"
-BEAT_S=300
+FLAGS="log noaudio nullsink noscrob webparts"
+BEAT_S=${WEBLEG_BEAT_S:-300}
 
 say() {
     echo "$*"
@@ -171,19 +176,18 @@ bt_safe() {
 }
 
 stop_player() {
-    pidof funeos > /dev/null || return 0
-    /usr/bin/funeos.sh stop > /dev/null 2>&1
-    i=0
-    while pidof funeos > /dev/null && [ $i -lt 30 ]; do
+    read -r sp0 x < /proc/uptime
+    "$FSH" stop > /dev/null 2>&1
+    while pidof funeos > /dev/null || alive "$(cat "$T/funeos.launcher.lock/pid" 2> /dev/null)"; do
+        read -r sp1 x < /proc/uptime
+        [ $((${sp1%%.*} - ${sp0%%.*})) -lt 120 ] || return 1
         sleep 1
-        i=$((i + 1))
     done
-    ! pidof funeos > /dev/null
 }
 
 start_player() {
     bt_safe || return 5
-    /usr/bin/funeos.sh restart > /dev/null 2>&1
+    "$FSH" restart > /dev/null 2>&1
     i=0
     while ! pidof funeos > /dev/null && [ $i -lt 30 ]; do
         sleep 1
@@ -289,8 +293,12 @@ cardprep() {
         [ -d "$d" ] && continue
         echo "$d" >> "$S/jail.made" && mkdir "$d" || { fail mkdir "$d"; return 1; }
     done
-    mkdir -p "$J/locks/.hidden" "$J/locks/Long Name Folder" || { fail mkdir "$J/locks"; return 1; }
+    mkdir -p "$J/locks/.hidden" "$J/locks/Long Name Folder" "$J/up" || { fail mkdir "$J/locks"; return 1; }
     true > "$V/webparts" || { fail write "$V/webparts"; return 1; }
+    if [ "$PCMJACK" = 1 ]; then
+        true > "$V/noaudio" || { fail write "$V/noaudio"; return 1; }
+        true > "$V/nullsink" || { fail write "$V/nullsink"; return 1; }
+    fi
     pl=
     for d in "$M"/*/; do
         n=${d%/}
@@ -305,7 +313,7 @@ cardprep() {
     mkdir "$S/lists" || { fail mkdir "$S/lists"; return 1; }
     (cd "$pl" && for f in *; do [ ! -f "$f" ] || { cp -p "$f" "$S/lists/" && md5sum "$f"; } || exit 1; done) > "$S/lists.md5" ||
         { fail copy "$pl"; return 1; }
-    say "WEBLEG_CARDPREP $J made, $V/webparts set, $(wc -l < "$S/lists.md5") playlists in $pl kept by md5, $(grep ' '"$M"' ' /proc/mounts | cut -d' ' -f3,4), free $(df -Pk "$M" | awk 'NR == 2 {print $4}') KiB"
+    say "WEBLEG_CARDPREP $J made, $V/webparts set$([ "$PCMJACK" = 1 ] && echo ", noaudio and nullsink set (the $B PCM needs the jack)"), $(wc -l < "$S/lists.md5") playlists in $pl kept by md5, $(grep ' '"$M"' ' /proc/mounts | cut -d' ' -f3,4), free $(df -Pk "$M" | awk 'NR == 2 {print $4}') KiB"
 }
 
 cardlists() {
@@ -327,7 +335,8 @@ partsflag() {
 }
 
 sample_stop() {
-    read -r sp sb < "$W/sample.pid" 2> /dev/null || sp=
+    [ -e "$W/sample.pid" ] || return 0
+    read -r sp sb < "$W/sample.pid" || sp=
     if alive "$sp" && [ "$sb" = "$(bootid)" ] && tr '\0' ' ' < "/proc/$sp/cmdline" 2> /dev/null | grep -q 'web-legs-unit.sh sample '; then
         kill "$sp" 2> /dev/null
     fi
@@ -567,12 +576,15 @@ deadman_start() {
 
 save() {
     [ ! -e "$S" ] || { say "WEBLEG_STOP $S is there from an earlier run: restore it first"; return 3; }
+    rm -f "$W/proven"
     bt_run || return 5
     [ "$(bt_seen companionPhone)" = match ] && cm=1 || cm=0
     files > "$W/plan.set"
     room "$1" "$2" "$3" || { say "WEBLEG_STOP not enough room on $WEBLEG_DATA for the save and the push"; return 4; }
     echo "$need" > "$W/need" || { fail write "$W/need"; return 1; }
     mkdir -m 700 "$S" || { fail mkdir "$S"; return 1; }
+    read -r u x < /proc/uptime
+    echo "$(bootid) ${u%%.*} $(cat "$TAINT" 2> /dev/null || echo 0)" > "$S/run0" || { fail write "$S/run0"; return 1; }
     mv "$W/plan.set" "$S/set" || { fail mv "$S/set"; return 1; }
     deadman_start
     if pidof funeos > /dev/null; then
@@ -713,25 +725,51 @@ reap() {
     [ -z "$ps1" ] || { say "WEBLEG_REAP left: $(echo "$ps1" | tr '\n' ';')"; return 1; }
 }
 
+start_found() {
+    "$FSH" restart > /dev/null 2>&1
+    i=0
+    while ! pidof funeos > /dev/null && [ $i -lt "$START_S" ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    pidof funeos > /dev/null
+}
+
+marks() {
+    i=0
+    while [ $i -lt "$MARK_S" ]; do
+        p=$(pidof funeos)
+        mode=$(cat "$T/funeos.mode" 2> /dev/null)
+        [ -n "$p" ] && [ -e "$T/funeos.home" ] && { [ "$B" != a105 ] || [ "$mode" = normal ]; } && break
+        sleep 1
+        i=$((i + 1))
+    done
+    if [ $i -ge "$MARK_S" ]; then
+        say "WEBLEG_HOLD no start marks $MARK_S s after the start: pid ${p:-none}, $T/funeos.home $([ -e "$T/funeos.home" ] && echo there || echo absent)$([ "$B" = a105 ] && echo ", funeos.mode ${mode:-absent}")"
+        return 1
+    fi
+    read -r b0 u0 t0 x < "$S/run0" 2> /dev/null || b0=
+    tn=$(cat "$TAINT" 2> /dev/null)
+    case $tn in '' | *[!0-9]*) tn=0 ;; esac
+    case $t0 in '' | *[!0-9]*) t0=0 ;; esac
+    [ "$b0" = "$(bootid)" ] || u0=0
+    oops=$(dmesg 2> /dev/null | awk -v u="${u0:-0}" '/Oops/ { t = $0; sub(/^\[ */, "", t); sub(/\].*/, "", t); if (t + 0 >= u) n++ } END { print n + 0 }')
+    if [ $((tn & 128)) != 0 ] && [ $((t0 & 128)) = 0 ] || [ "$oops" != 0 ]; then
+        say "WEBLEG_HOLD the kernel after the run: tainted $tn (was $t0 at the save), $oops Oops lines since the run's start"
+        return 1
+    fi
+    proof="WEBLEG_MARKS pid $p, $T/funeos.home there$([ "$B" = a105 ] && echo ", funeos.mode normal"), tainted $tn, no Oops since the run's start, proof ${WEBLEG_PROOF:-none}"
+    say "$proof"
+}
+
 finish() {
-    if [ "$fm" = 0 ] && [ "$(bt_seen btLastPhone)" = "no match" ]; then
-        if [ "$fr" = 0 ]; then
-            say "WEBLEG_LEFT funeos stopped on the $B, as found; companion untouched"
-            return 0
-        fi
-        start_player || { say "WEBLEG_LEFT funeos did not start on the $B"; return 1; }
-        say "WEBLEG_LEFT funeos started on the $B as found, pid $(pidof funeos); companion untouched"
-        return 0
+    start_found || { say "WEBLEG_HOLD funeos did not start on the $B after the restore"; return 1; }
+    if ! marks; then
+        stop_player || say "WEBLEG_HOLD funeos did not stop after the marks failed"
+        say "WEBLEG_HOLD funeos stopped on the $B for the hold"
+        return 1
     fi
-    if [ "$B" = a105 ] && [ "$(bt_seen btLastPhone)" = "no match" ]; then
-        was=$(sed -n 's/^companion=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)
-        setkey companion=off || { fail setkey companion=off; return 1; }
-        say "WEBLEG_LEFT the A105 keeps companion=off in settings.ini (was ${was:-unset}, a WEB_LEGS_NOBT companionPhone), set it back by hand with funeOS stopped"
-        start_player || { say "WEBLEG_LEFT funeos stopped on the A105"; return 1; }
-        say "WEBLEG_LEFT funeos started on the A105, pid $(pidof funeos)"
-        return 0
-    fi
-    say "WEBLEG_LEFT funeos stopped on the $B (a WEB_LEGS_NOBT phone in companionPhone or btLastPhone): start it with /usr/bin/funeos.sh restart once both are safe"
+    say "WEBLEG_LEFT funeos started on the $B with its settings as found, pid $(pidof funeos)$([ "$fm" = 1 ] && echo ', companion back as found with its WEB_LEGS_NOBT phone')"
 }
 
 found() {
@@ -746,9 +784,9 @@ undo() {
     grep -qx noscrob "$S/flags" 2> /dev/null || rm -f "${V:?}/noscrob"
     [ -e "$S/nodev" ] && rmdir "$V" 2> /dev/null
     found
+    finish || { say "WEBLEG_HOLD the undo is not proven: $S kept"; return 1; }
     rm -rf "${S:?}"
-    pidof funeos > /dev/null && return 0
-    finish
+    echo "$proof" > "$W/proven"
 }
 
 restore() {
@@ -758,6 +796,7 @@ restore() {
     fi
     [ ! -e "$W/wifidebug" ] || wpa_level INFO 0
     [ -e "$S/done" ] || { say "WEBLEG_RESTORE nothing saved in $S"; return 0; }
+    rm -f "$W/proven"
     ok=1
     follow_stop || { fail stop "the log follower"; ok=0; }
     stop_player || { say "WEBLEG_URGENT funeos did not stop, nothing restored, $S kept"; return 1; }
@@ -843,9 +882,10 @@ restore() {
     say "WEBLEG_WIFI before $(cat "$S/wifi.before"), after $(wifi_state)"
     [ $ok = 1 ] || { say "WEBLEG_STOP restore incomplete, $S kept, funeos stopped"; return 1; }
     found
+    finish || { say "WEBLEG_HOLD restore not proven: $S kept, a rerun of restore redoes it"; return 1; }
     rm -rf "${S:?}"
+    echo "$proof" > "$W/proven"
     say "WEBLEG_RESTORED dev [$(ls "$V" 2>&1 | tr '\n' ' ')]"
-    finish
 }
 
 deadman() {
@@ -864,8 +904,14 @@ deadman() {
     fi
     say "WEBLEG_DEADMAN no host beat for $BEAT_S s, restoring"
     busy_take restore || return 1
+    proof=
     restore
+    rc=$?
     busy_drop
+    if [ $rc != 0 ] || [ -z "$proof" ] || [ "$(cat "$W/proven" 2> /dev/null)" != "$proof" ]; then
+        say "WEBLEG_DEADMAN restore rc $rc, not proven$([ $rc != 0 ] || echo ": no proof of its own in $W/proven"), the device lock stays $O's"
+        return 1
+    fi
     if [ "$MADE" = 1 ] && [ "$(cat "$lock/owner" 2> /dev/null)" = "$O" ]; then
         rm -rf "$lock"
     elif [ "$(cat "$lock/busy" 2> /dev/null)" = "$O" ]; then
@@ -894,7 +940,9 @@ case $verb in
         $verb "$@"
         rc=$?
         if [ $verb = save ] && [ $rc != 0 ] && [ $rc != 3 ] && [ -e "$S" ] && [ ! -e "$S/done" ]; then
-            undo
+            if ! undo; then
+                rc=6
+            fi
         fi
         busy_drop
         say "WEBLEG_END $verb rc $rc"

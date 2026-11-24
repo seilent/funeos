@@ -763,6 +763,30 @@ start_player() {
     pidof funeos > /dev/null
 }
 
+start_marks() {
+    i=0
+    while [ $i -lt 120 ]; do
+        if pidof funeos > /dev/null && [ -e /tmp/funeos/funeos.home ] &&
+            [ "$(cat /tmp/funeos/funeos.mode 2> /dev/null)" = normal ]; then
+            return 0
+        fi
+        feed
+        nap 1000
+        i=$((i + 1))
+    done
+    say "WALK_PROOF no start marks after 120 s: pid '$(pidof funeos)', home $([ -e /tmp/funeos/funeos.home ] && echo yes || echo no), mode '$(cat /tmp/funeos/funeos.mode 2> /dev/null)'"
+    return 1
+}
+
+kernel_ok() {
+    kt=$(cat /proc/sys/kernel/tainted 2> /dev/null)
+    oops=$(dmesg 2> /dev/null | tail -n +$((kd0 + 1)) | grep -c -E 'Oops|BUG:|Internal error')
+    say "WALK_KERNEL tainted ${kt0:-unread} to ${kt:-unread}, $oops oops lines since the start"
+    [ -n "$kt" ] && [ -n "$kt0" ] || return 1
+    [ "$oops" = 0 ] || return 1
+    [ $((kt & 128)) = 0 ] || [ $((kt0 & 128)) != 0 ]
+}
+
 state_default() {
     printf '{"index":0,"position":0,"shuffle":false,"repeat":"off","status":"paused","queueRev":0,"volume":0}\n' > "$D/state.json"
 }
@@ -1173,6 +1197,7 @@ crash_new() {
 }
 
 fin() {
+    rc0=$?
     trap ':' INT TERM HUP
     release
     wt_flush
@@ -1182,6 +1207,7 @@ fin() {
     exec 3>&- 4>&- 5>&-
     fds=0
     hold_lock=0
+    proof=0
     unmarked=0
     if [ $own = 1 ]; then
         [ "$mode" = walk ] && [ -d "$R" ] && frames "" "$R/zz-end.log" > /dev/null
@@ -1202,10 +1228,22 @@ fin() {
                     wait_quiet
                 fi
             fi
-            restore || { hold_lock=1; VR="$VR restore"; }
+            if ! restore; then
+                hold_lock=1
+                VR="$VR restore"
+            fi
             [ $mdmade = 1 ] && rm -rf "${T:?}/motiondump"
         elif [ $keep = 1 ]; then
             hold_lock=1
+        fi
+        proof=0
+        if [ $hold_lock = 0 ]; then
+            [ $saved = 0 ] || start_marks || proof=1
+            [ $proof = 1 ] || kernel_ok || proof=1
+            if [ $proof = 1 ]; then
+                hold_lock=1
+                VR="$VR proof"
+            fi
         fi
         if [ $hold_lock = 1 ]; then
             say "WALK_LOCKED $LK stays with owner $O while walk state is on the unit"
@@ -1221,7 +1259,13 @@ fin() {
     echo WALKDONE
     [ -n "$DONEFD" ] && { echo "$vline" >&8; echo WALKDONE >&8; }
     [ $unmarked = 0 ] || exit 75
-    return 0
+    [ $hold_lock = 0 ] && return 0
+    if [ $proof = 1 ]; then
+        "$I" stop 6>&- 8>&-
+        say "WALK_HOLD funeos stopped and the lock kept for the owner: the end is not proven"
+    fi
+    [ $rc0 = 0 ] || exit $rc0
+    exit 3
 }
 
 Z='\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'
@@ -3510,6 +3554,8 @@ else
     echo "$O" > "$LK/busy" || { say "WALK_LOCKED cannot mark $LK/busy"; echo WALKDONE; exit 75; }
 fi
 own=1
+kt0=$(cat /proc/sys/kernel/tainted 2> /dev/null)
+kd0=$(dmesg 2> /dev/null | wc -l)
 trap fin EXIT
 trap 'exit 130' INT TERM HUP
 mkdir -p "$W"

@@ -9,18 +9,47 @@ if ! mkdir /tmp/funeos-devlock 2> /dev/null; then
 fi
 stopped=0
 pp=""
+kt0=$(cat /proc/sys/kernel/tainted 2> /dev/null)
+kd0=$(dmesg 2> /dev/null | wc -l)
+marks() {
+    i=0
+    while [ $i -lt 120 ]; do
+        pidof funeos > /dev/null && [ -e /tmp/funeos/funeos.home ] &&
+            [ "$(cat /tmp/funeos/funeos.mode 2> /dev/null)" = normal ] && return 0
+        sleep 1
+        i=$((i + 1))
+    done
+    echo "RESULT ramp no start marks after 120 s: pid '$(pidof funeos)', mode '$(cat /tmp/funeos/funeos.mode 2> /dev/null)'"
+    return 1
+}
+kernel_ok() {
+    kt=$(cat /proc/sys/kernel/tainted 2> /dev/null)
+    oops=$(dmesg 2> /dev/null | tail -n +$((kd0 + 1)) | grep -c -E 'Oops|BUG:|Internal error')
+    echo "RESULT ramp kernel tainted ${kt0:-unread} to ${kt:-unread}, $oops oops lines since the start"
+    [ -n "$kt" ] && [ -n "$kt0" ] || return 1
+    [ "$oops" = 0 ] || return 1
+    [ $((kt & 128)) = 0 ] || [ $((kt0 & 128)) != 0 ]
+}
 restore() {
     [ -n "$pp" ] && kill -9 "$pp" 2> /dev/null
+    held=0
     if [ $stopped = 1 ]; then
         if grep -q '"volume":' "$st" 2> /dev/null; then
             sed -i 's/"volume":[[:space:]]*[0-9]*/"volume":0/' "$st"
             grep -q '"volume":0[,}]' "$st" || echo "RESULT ramp volume 0 not read back from $st"
         fi
-        /usr/bin/funeos.sh restart
+        /usr/bin/funeos.sh restart || held=1
+        [ $held = 1 ] || marks || held=1
     fi
-    rm -rf /tmp/funeos-devlock
-    echo "RAMPDONE player $(pidof funeos)"
-    return 0
+    [ $held = 1 ] || kernel_ok || held=1
+    if [ $held = 0 ]; then
+        rm -rf /tmp/funeos-devlock
+        echo "RAMPDONE player $(pidof funeos)"
+        return 0
+    fi
+    /usr/bin/funeos.sh stop
+    echo "RAMPHOLD funeos stopped, /tmp/funeos-devlock kept for the owner: the end is not proven"
+    exit 3
 }
 trap restore EXIT
 trap 'exit 1' HUP INT TERM

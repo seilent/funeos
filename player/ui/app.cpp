@@ -13321,7 +13321,7 @@ void App::wake_ground_end(int64_t now)
         bool loan = g && g.get() == qp_loan_.get();
         if (!loan || a1_ || lay_key_ == want_photo()) {
             np_.hand(g, key, blur && !wake_sharp_, from);
-            if (gone_at_ >= 0)
+            if (gone_at_ >= 0 && key)
                 np_.fade_handed(gone_at_);
             loan_shown_ = loan_shown_ || loan;
         }
@@ -14296,8 +14296,10 @@ void App::hide_saver(int64_t now, Hide h)
         }
         if (h == Hide::Wake) {
             bool blur = saver_blur_ground() && ground_fail_ != ground_photo();
-            wake_ground_ = board::kSaverGroundCut ? ground_laid_ != 0 && saver_.laid_ground()
-                                                  : saver_.laid_ground() && saver_ground_latched();
+            wake_ground_ = board::kSaverGroundCut
+                               ? saver_.laid_ground() &&
+                                     (ground_laid_ != 0 || (loan_cover_ && saver_.laid_ground() == qp_loan_.get()))
+                               : saver_.laid_ground() && saver_ground_latched();
             bool sharp = board::kSaverGroundCut && prefs().saver_blur && wake_ground_ && qp_loan_ && lay_key_ &&
                          lay_key_ == ground_laid_ && saver_.laid_frame() && saver_.laid_frame() != qp_loan_.get();
             w.blur = (!board::kSaverGroundCut && blur && wake_ground_ && saver_.laid_frame()) || sharp;

@@ -99,6 +99,7 @@ private:
     bool names_done();
     void names();
     bool bound() const;
+    bool cable_waits() const;
     void watchdog();
     void feedback();
     UsbMode target() const;

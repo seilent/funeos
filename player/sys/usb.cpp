@@ -112,6 +112,11 @@ bool Usb::gadget_ready() const
 
 bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); }
 
+bool Usb::cable_waits() const
+{
+    return board::kGadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
+}
+
 void Usb::watchdog()
 {
     if (adb_off_running() || !watch_ || --watch_ > 0 || bound())
@@ -273,7 +278,7 @@ void Usb::debug_step()
 
 void Usb::link_step()
 {
-    if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running() || tries_ >= 2)
+    if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running() || tries_ >= 2 || cable_waits())
         return;
     std::string c = p_.gadget + "/configs/c.1/";
     if (!exists(p_.gadget + "/functions/ffs.adb") || !exists(p_.ffs + "/ep1") || exists(c + "ffs.adb") ||
@@ -934,7 +939,7 @@ void Usb::apply()
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio ? 239 : 0);
     bool held = board::kGadget == board::Gadget::Configfs && !bound();
-    bool waits = board::kGadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
+    bool waits = cable_waits();
     bool match = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
     bool same = match && !held;
     if (match && held && !watch_ && tries_ == 0 && !waits) {

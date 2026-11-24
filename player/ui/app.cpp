@@ -1600,10 +1600,8 @@ bool App::pan_layers(bool front, int64_t now)
     }
     if (!qp_back())
         return false;
-#ifdef FD_BOARD_A105
     if (front && qp_rebuild_due())
         rebuild_quickplay();
-#endif
     if (!peek_run_.rows)
         peek_run_.stage = 0;
     bool level = qp_run_.kept && qp_run_.stage == 2;

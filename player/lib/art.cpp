@@ -4121,8 +4121,15 @@ void ArtService::ground_job(GroundAsk& a)
     std::lock_guard<std::mutex> l(mu_);
     if (d.ok)
         grounds_built_++;
-    if (ground_want_ == a.id)
+    if (ground_want_ == a.id) {
+        if (ground_pending_ && ground_ask_.id == a.id) {
+            if (!d.ok)
+                return;
+            ground_pending_ = false;
+            ground_ask_ = GroundAsk{};
+        }
         ground_done_.push_back(std::move(d));
+    }
 }
 
 void ArtService::fold(FoldAsk a)
@@ -4161,6 +4168,8 @@ bool ArtService::take_fold(FoldDone& out)
 
 void ArtService::fold_job(FoldAsk& a)
 {
+    if (opts_.on_fold)
+        opts_.on_fold();
     int64_t t0 = timing_ns();
     const int* fold;
     uint32_t bg;
@@ -4212,8 +4221,15 @@ void ArtService::fold_job(FoldAsk& a)
     std::lock_guard<std::mutex> l(mu_);
     if (d.ok)
         folds_built_++;
-    if (fold_want_ == a.id)
+    if (fold_want_ == a.id) {
+        if (fold_pending_ && fold_ask_.id == a.id) {
+            if (!d.ok)
+                return;
+            fold_pending_ = false;
+            fold_ask_ = FoldAsk{};
+        }
         fold_done_.push_back(std::move(d));
+    }
 }
 
 long lay_need_kb() { return 96; }

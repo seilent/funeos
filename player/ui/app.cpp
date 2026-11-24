@@ -33861,6 +33861,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
         }
         if (np_.by_ops())
             return np_show(now, p);
+        backend_.drop_held();
     }
 #endif
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
@@ -33961,6 +33962,8 @@ Rect App::np_show(int64_t now, Presenter& p)
     o.extra = page_full_ ? kScreen : Rect{};
     page_full_ = false;
     fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
+    if (sh == fd::Shown::Held && !o.extra.empty())
+        page_full_ = true;
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
     toast_tailed_ = true;

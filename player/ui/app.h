@@ -1293,6 +1293,7 @@ public:
     const Chrome* header_chrome(PageId id) const { return const_cast<App*>(this)->chrome_of(id); }
     void shot_page_paint(Canvas& c);
     void shot_page_full() { page_full_ = true; }
+    bool shot_page_full_owed() const { return page_full_; }
     void shot_page(PageId id)
     {
         stack_push(id, top());

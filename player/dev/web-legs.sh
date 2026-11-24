@@ -55,6 +55,7 @@ fi
 heads=${WEB_LEGS_HEADS:-}
 [[ -z $heads || -r $heads ]] || { echo "web-legs.sh: WEB_LEGS_HEADS $heads is not a readable file" >&2; exit 2; }
 gitdir=${FUNEOS_GIT_DIR:-$repo}
+prune_commit=ce230f1067
 git -C "$gitdir" rev-parse --git-dir > /dev/null 2>&1 ||
     { echo "web-legs.sh: $gitdir is no git tree: set FUNEOS_GIT_DIR to a funeOS clone" >&2; exit 2; }
 claim="WEB_LEGS_LOCKCHECK=none, the unit lock alone"
@@ -252,7 +253,7 @@ head_of() {
 }
 
 has_prune() {
-    local v=$1 h=$2 l y
+    local v=$1 h=$2 l y c
     if [[ -n $heads ]]; then
         while read -r l y; do
             [[ -n $v && $l == "$v" ]] || [[ $h =~ ^[0-9a-f]{7,40}$ && $l =~ ^[0-9a-f]{7,40}$ && ($l == "$h"* || $h == "$l"*) ]] ||
@@ -263,8 +264,8 @@ has_prune() {
         return 1
     fi
     [[ $h =~ ^[0-9a-f]{7,40}$ ]] || return 1
-    git -C "$gitdir" merge-base --is-ancestor 21d08196e "$h" 2> /dev/null ||
-        git -C "$gitdir" merge-base --is-ancestor 89f6becf1 "$h" 2> /dev/null
+    c=$(git -C "$gitdir" cherry "$h" "$prune_commit" "$prune_commit^" 2> /dev/null) || return 1
+    [[ -z $c || $c == -* ]]
 }
 
 restore_done() {

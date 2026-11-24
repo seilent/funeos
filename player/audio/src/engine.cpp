@@ -1584,6 +1584,8 @@ void Engine::decode_loop()
         if (!stalled) {
             if (ring_.used_bytes() && ring_ms() >= kStallMarkMs)
                 return;
+            if (fd::board::kLpaSleep && ring_ms() + lpa_ms() >= kStallMarkMs)
+                return;
             if (fresh) {
                 if (!gap_end && !in_rec)
                     gap_end = write_gap();

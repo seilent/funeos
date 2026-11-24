@@ -618,6 +618,11 @@ private:
     uint32_t refill_mark(uint64_t rate, bool raised = true) const;
     uint32_t start_high(uint64_t rate, uint32_t speed = kStretchUnity) const;
     bool batch_on() const { return screen_off_.load() && dac_route_.load(); }
+    uint64_t lpa_ms() const
+    {
+        LpaSample s;
+        return lpa_sample(s) && s.on ? uint64_t(lpa_remaining_ms(s, clock_ns(CLOCK_BOOTTIME))) : 0;
+    }
 
     void post(const EngineEvent& ev);
     void note_event()

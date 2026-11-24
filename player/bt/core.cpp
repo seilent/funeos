@@ -4375,6 +4375,11 @@ void BtCore::set_codec(BtRole r, BtCodec c, int64_t now)
     } else {
         m_.headphones_codec = c;
         src_mem_.clear();
+        for (BtPcm& p : m_.pcms)
+            if (p.transport == "A2DP-source" && !stray(p)) {
+                p.selected = false;
+                pcm_ready(p);
+            }
     }
     dirty_ = true;
 }

@@ -2446,8 +2446,14 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             bool quiet = r.error == "org.freedesktop.DBus.Error.NoReply" ||
                          r.error == "org.freedesktop.DBus.Error.UnknownMethod";
             SrcMem* mem = d ? &src_mem(*d) : nullptr;
-            if (mem && (!quiet || ++mem->fails[s.codec] >= 2) && mem->refused.insert(s.codec).second)
+            if (mem && (!quiet || ++mem->fails[s.codec] >= 2) && mem->refused.insert(s.codec).second) {
                 printf("funeos: bluetooth codec %s %s refused\n", addr, s.codec.c_str());
+                BtEvent e;
+                e.type = BtEvent::CodecRefused;
+                e.path = s.device;
+                e.value = lower(s.codec);
+                ev_.push_back(e);
+            }
         }
         if (BtPcm* c = pcm(s.path))
             pcm_ready(*c);
@@ -2487,6 +2493,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             e.value = r.ok && c && !shut && !c->supported ? "pcm unsupported" : r.error;
         }
         ev_.push_back(e);
+        if (e.type == BtEvent::OpenFailed && c && c->transport == "A2DP-source")
+            post(BtEvent::AudioFailed, c->device);
         dirty_ = true;
         return;
     }

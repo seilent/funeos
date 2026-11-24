@@ -38492,7 +38492,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
         return;
     }
     if ((e.type != BtEvent::WrongRole && e.type != BtEvent::PhoneWaits && e.type != BtEvent::PickAgain &&
-         e.type != BtEvent::CodeNeeded) ||
+         e.type != BtEvent::CodeNeeded && e.type != BtEvent::CodecRefused && e.type != BtEvent::AudioFailed) ||
         off_)
         return;
     const BtDevice* d = bt_device(bt_, e.path);
@@ -38503,6 +38503,10 @@ void App::bt_event(const BtEvent& e, int64_t now)
         toast_.show(now, name, "use pair phone app");
     else if (e.type == BtEvent::PickAgain)
         toast_.show(now, name, e.value + " still playing");
+    else if (e.type == BtEvent::CodecRefused)
+        toast_.show(now, name, e.value + " refused");
+    else if (e.type == BtEvent::AudioFailed)
+        toast_.show(now, name, "audio failed");
     else
         toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the transmitter pivot" : "use the receiver pivot");
 }

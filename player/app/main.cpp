@@ -1219,7 +1219,8 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
         for (int i = 0; i < n; i++) {
             char a[32];
             snprintf(a, sizeof a, "BB:BB:BB:00:00:%02d", i + 1);
-            std::string hp = dev(a, names[i], true, i == 0 && !has("idle"));
+            std::string hp = dev(a, i == 0 && has("longalias") ? "Sennheiser Momentum 4 Wireless Headphones" : names[i],
+                                 true, i == 0 && !has("idle"));
             if (i == 0 && !has("idle")) {
                 m.last_headset = hp;
                 if (has("active") || has("codec")) {
@@ -8053,6 +8054,25 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     e.type = BtEvent::PickAgain;
                                     e.path = bt_path("AA:BB:CC:00:00:02");
                                     e.value = "Pixel 8";
+                                    app.bt_event(e, t);
+                                }});
+                end = 2600 + ms;
+            }
+            if (has(fl, "codecrefused")) {
+                acts.push_back({2600, [&app](int t) {
+                                    BtEvent e;
+                                    e.type = BtEvent::CodecRefused;
+                                    e.path = bt_path("BB:BB:BB:00:00:01");
+                                    e.value = "ldac";
+                                    app.bt_event(e, t);
+                                }});
+                end = 2600 + ms;
+            }
+            if (has(fl, "audiofailed")) {
+                acts.push_back({2600, [&app](int t) {
+                                    BtEvent e;
+                                    e.type = BtEvent::AudioFailed;
+                                    e.path = bt_path("BB:BB:BB:00:00:01");
                                     app.bt_event(e, t);
                                 }});
                 end = 2600 + ms;

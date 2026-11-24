@@ -10704,7 +10704,7 @@ bool App::saver_blur_ground() const { return prefs().saver_blur && ground_photo(
 uint64_t App::shown_photo() const
 {
     uint64_t g = ground_photo();
-    return g ? g : lay_key_;
+    return g ? g : lay_key_ == want_photo() ? lay_key_ : 0;
 }
 
 bool App::loan_consumer() const

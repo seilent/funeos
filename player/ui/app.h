@@ -1664,6 +1664,7 @@ public:
     const void* qp_pix_data();
     const void* content_mask_data();
     uint64_t shot_lay_key() const { return lay_key_; }
+    uint64_t shot_want_photo() const { return want_photo(); }
     uint64_t shot_a1_key() const { return a1_key_; }
     const Image* shot_loan() const { return qp_loan_.get(); }
     const Image* shot_a1_frame() const { return a1_frame_.get(); }

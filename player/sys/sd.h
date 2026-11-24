@@ -157,6 +157,7 @@ struct SdJob {
     bool dir_new = false, dir_old = false;
     int shared = 0, shared_err = 0;
     int fd = -1;
+    bool failed = false;
     std::atomic<bool> done{false};
 };
 
@@ -244,7 +245,7 @@ public:
 
 class SdMachine {
 public:
-    SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks);
+    SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks, SdIo::Spawn spawn = nullptr);
     SdState state() const { return state_; }
     const SdPaths& paths() const { return p_; }
     SdIo& io() { return io_; }
@@ -403,7 +404,7 @@ private:
     std::function<void(SdJob&)> after_;
     std::deque<std::pair<std::shared_ptr<SdJob>, std::function<void(SdJob&)>>> waiting_;
     int64_t io_at_ = 0;
-    bool io_late_ = false;
+    bool io_late_ = false, io_failed_ = false;
     SdState state_ = SdState::CardOut;
     std::string disk_, last_disk_, dir_key_, saved_key_, rename_key_;
     const char* dir_;

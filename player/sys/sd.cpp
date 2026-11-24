@@ -661,6 +661,8 @@ void SdIo::start(const std::shared_ptr<SdJob>& j)
     fprintf(stderr, "funeos: sd io %s refused, %s\n", j->name, why.c_str());
     if (!fail_.empty())
         fail_record(fail_, "sd", std::string("io ") + j->name + " refused, " + why);
+    j->failed = true;
+    j->done = true;
 }
 
 bool SdIo::unpark()
@@ -682,8 +684,9 @@ std::shared_ptr<SdJob> SdIo::take()
     return j;
 }
 
-SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks)
-    : p_(p), ops_(ops), hooks_(hooks), io_(ops, p_.fail), clock_([] { return clock_ms(CLOCK_MONOTONIC); }), dir_(kCardDir)
+SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks, SdIo::Spawn spawn)
+    : p_(p), ops_(ops), hooks_(hooks), io_(ops, p_.fail, std::move(spawn)),
+      clock_([] { return clock_ms(CLOCK_MONOTONIC); }), dir_(kCardDir)
 {
 }
 
@@ -706,7 +709,7 @@ void SdMachine::set(SdState s)
         hooks_.card_writable(mounted(&m) && !(mount_opts(m.opts).flags & MS_RDONLY));
     }
     if (s == SdState::CardOut) {
-        pend_tried_ = false;
+        pend_tried_ = io_failed_ = false;
         refused_.clear();
         made_.clear();
         reused_ = noted_ = busy_noted_ = false;
@@ -758,6 +761,14 @@ void SdMachine::io_done()
     }
     std::function<void(SdJob&)> after;
     after.swap(after_);
+    if (j->failed) {
+        abandon();
+        clearing_ = false;
+        io_failed_ = true;
+        mount_exit(SdState::Unmounted);
+        hooks_.note(SdNote::CardError);
+        return;
+    }
     if (after)
         after(*j);
     if (j->fd >= 0) {
@@ -951,6 +962,7 @@ void SdMachine::begin_mount(Adopt a, RunTrigger t)
         run_begin(t);
     kick_ = false;
     mount_failed_ = false;
+    io_failed_ = false;
     reread_ = false;
     adopt_ = a;
     mstep_ = Mstep::Wait;
@@ -1819,7 +1831,7 @@ void SdMachine::power_release(int64_t bound, bool repair)
         io_.start(c);
         wait();
         fprintf(stderr, "funeos: sd power off with the lun set, clear: %s\n",
-                !c->done.load() ? "still running" : c->rc[0] ? strerror(c->rc[0]) : "ok");
+                c->failed ? "refused" : !c->done.load() ? "still running" : c->rc[0] ? strerror(c->rc[0]) : "ok");
     }
     auto held = [this](const std::string& why) {
         std::string h = holders(), hn = h.empty() ? "none" : h, text = hn + "\n";
@@ -1848,12 +1860,13 @@ void SdMachine::power_release(int64_t bound, bool repair)
         end = std::min(cap, std::max(end, clock_ms(CLOCK_MONOTONIC) + 1000));
         while (io_.running() && clock_ms(CLOCK_MONOTONIC) < end)
             usleep(20000);
-        bool done = j->done.load();
+        bool done = j->done.load() && !j->failed;
         if (!done || j->rc[0]) {
-            std::string hn = held(done ? "" : "umount running, ");
+            std::string hn = held(done ? "" : j->failed ? "umount refused, " : "umount running, ");
             int e = ops_.detach(mnt);
             fprintf(stderr, "funeos: sd power off umount %s, held by %s, detach: %s\n",
-                    done ? strerror(j->rc[0]) : "still running", hn.c_str(), e ? strerror(e) : "ok");
+                    done ? strerror(j->rc[0]) : j->failed ? "refused" : "still running", hn.c_str(),
+                    e ? strerror(e) : "ok");
         }
         if (done && !j->rc[0] && j->rc[1] == kFatClean && fat_key(j->vol) == fat_key(vol_)) {
             FatRecord was = fat_record(line);
@@ -2281,7 +2294,7 @@ void SdMachine::check()
             advance_mount();
         return;
     case SdState::Unmounted:
-        if (detaching_ || holding(mt ? &m : nullptr, pres))
+        if (detaching_ || (io_failed_ && !kick) || holding(mt ? &m : nullptr, pres))
             return;
         if (mt && pres && !moved && dev_match(d) == DevMatch::Same && !exists(p_.marker))
             begin_mount(Adopt::Check);

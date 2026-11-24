@@ -514,6 +514,7 @@ private:
     const BtPcm* sink_of(const std::string& dev) const;
     RxMem& rx_mem(const BtDevice& d);
     bool rx_idle(const BtDevice& d) const;
+    int64_t settle_at(const BtDevice& d, const BtPcm& c) const;
     bool rx_selecting(const std::string& except) const;
     void rx_start(BtDevice& d, int64_t now);
     int64_t rx_due(const BtDevice& d) const;
@@ -526,6 +527,11 @@ private:
     void rx_strand(const BtDevice& d, int64_t now);
     void rx_abandon(const std::string& keep, int64_t now);
     void rx_clear();
+    bool connect_pending(const std::string& path) const;
+    std::string src_pick(const BtPcm& c) const;
+    bool src_selecting(const std::string& device) const;
+    int64_t src_due(const BtDevice& d) const;
+    void src_select(BtDevice& d, int64_t now);
     void pcm_ready(BtPcm& c);
     static const char* codec_name(BtCodec c);
 

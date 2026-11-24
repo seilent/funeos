@@ -2008,7 +2008,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         d->seps.erase(std::remove_if(d->seps.begin(), d->seps.end(), [&](const BtSep& o) { return o.path == path; }),
                       d->seps.end());
         d->seps.push_back(s);
-        if (!s.sink)
+        if (s.sink != (m_.role == BtRole::Receiver))
             d->rx.sep_at = now;
         return;
     }
@@ -4018,7 +4018,7 @@ void BtCore::transport_state(const std::string& path, const BtProps& p, int64_t 
            (long long)now);
     auto t = transports_.find(path);
     if (BtDevice* d = s == "idle" && t != transports_.end() ? dev(t->second) : nullptr)
-        if (d->rx.started)
+        if (d->rx.started || m_.role == BtRole::Headphones)
             d->rx.idle_at = now;
     if (watch_.transport != path)
         return;
@@ -4466,6 +4466,14 @@ bool BtCore::rx_idle(const BtDevice& d) const
     return true;
 }
 
+int64_t BtCore::settle_at(const BtDevice& d, const BtPcm& c) const
+{
+    if (c.running || !rx_idle(d))
+        return -1;
+    int64_t at = std::max(d.rx.sep_at, d.rx.idle_at);
+    return at < 0 ? 0 : at + kBtSettleMs;
+}
+
 bool BtCore::rx_selecting(const std::string& except) const
 {
     for (auto& d : m_.devices)
@@ -4494,12 +4502,12 @@ int64_t BtCore::rx_due(const BtDevice& d) const
         min(d.rx.recover_by);
     if (d.rx.started && !d.rx.selecting) {
         const BtPcm* c = sink_of(d.path);
-        int64_t at = std::max(d.rx.sep_at, d.rx.idle_at);
         if (!c)
             min(d.rx.by);
-        else if (!c->running && rx_idle(d))
-            min(at < 0 ? 0 : at + kBtSettleMs);
+        else
+            min(settle_at(d, *c));
     }
+    min(src_due(d));
     return t;
 }
 
@@ -4519,6 +4527,9 @@ void BtCore::rx_tick(BtDevice& d, int64_t now)
     }
     if (d.rx.started && !d.rx.selecting)
         rx_decide(d, now);
+    int64_t at = src_due(d);
+    if (at >= 0 && now >= at)
+        src_select(d, now);
 }
 
 void BtCore::rx_decide(BtDevice& d, int64_t now)
@@ -4529,7 +4540,7 @@ void BtCore::rx_decide(BtDevice& d, int64_t now)
             d.rx.started = false;
         return;
     }
-    if (c->running || !rx_idle(d))
+    if (settle_at(d, *c) < 0)
         return;
     d.rx.started = false;
     bool retry = d.rx.retrying;
@@ -4666,6 +4677,78 @@ void BtCore::rx_clear()
         d.rx = BtRx();
 }
 
+bool BtCore::connect_pending(const std::string& path) const
+{
+    for (auto& c : connects_)
+        if (c.second == path)
+            return true;
+    return run_.active && run_.call && run_.target == path;
+}
+
+std::string BtCore::src_pick(const BtPcm& c) const
+{
+    std::string want = codec_name(m_.headphones_codec);
+    if (want.empty() || lower(c.codec).rfind(lower(want), 0) == 0)
+        return "";
+    for (const BtDevice& d : m_.devices) {
+        if (d.path != c.device)
+            continue;
+        bool listed = false, offered = false;
+        for (const BtSep& s : d.seps)
+            if (s.sink) {
+                listed = true;
+                offered = offered || s.codec == want;
+            }
+        return offered || !listed ? want : "";
+    }
+    return "";
+}
+
+bool BtCore::src_selecting(const std::string& device) const
+{
+    for (auto& s : selects_)
+        for (const BtPcm& c : m_.pcms)
+            if (c.path == s.second && c.device == device)
+                return true;
+    return false;
+}
+
+int64_t BtCore::src_due(const BtDevice& d) const
+{
+    if (m_.role != BtRole::Headphones || sink_gated() || connect_pending(d.path) || src_selecting(d.path))
+        return -1;
+    bool transport = false;
+    for (auto& t : transports_)
+        transport = transport || t.second == d.path;
+    for (const BtPcm& c : m_.pcms)
+        if (c.transport == "A2DP-source" && c.device == d.path && !c.selected && !stray(c))
+            return transport ? settle_at(d, c) : -1;
+    return -1;
+}
+
+void BtCore::src_select(BtDevice& d, int64_t now)
+{
+    for (BtPcm& c : m_.pcms) {
+        if (c.transport != "A2DP-source" || c.device != d.path || c.selected || stray(c))
+            continue;
+        c.selected = true;
+        std::string want = src_pick(c);
+        if (want.empty()) {
+            pcm_ready(c);
+            return;
+        }
+        log_info("funeos: bluetooth codec %s %s to %s at %lld ms\n",
+                 d.address.empty() ? d.path.c_str() : d.address.c_str(), c.codec.empty() ? "?" : c.codec.c_str(),
+                 want.c_str(), (long long)now);
+        if (uint32_t id = call(kBluealsa, c.path, "org.bluealsa.PCM1", "SelectCodec",
+                               {BtArg::str(want), BtArg::empty_dict()}))
+            selects_[id] = c.path;
+        else
+            pcm_ready(c);
+        return;
+    }
+}
+
 void BtCore::pcm_ready(BtPcm& c)
 {
     if (stray(c))
@@ -4678,24 +4761,8 @@ void BtCore::pcm_ready(BtPcm& c)
     if (const BtDevice* d = sink ? dev(c.device) : nullptr)
         if (d->rx.selecting || d->rx.readd)
             return;
-    if (!sink && !c.selected) {
+    if (!sink && !c.selected && src_pick(c).empty())
         c.selected = true;
-        bool listed = false, offered = false;
-        if (const BtDevice* d = dev(c.device))
-            for (const BtSep& s : d->seps)
-                if (s.sink) {
-                    listed = true;
-                    offered = offered || s.codec == codec_name(m_.headphones_codec);
-                }
-        if (m_.headphones_codec != BtCodec::Auto && (offered || !listed)) {
-            selects_[call(kBluealsa, c.path, "org.bluealsa.PCM1", "SelectCodec",
-                          {BtArg::str(codec_name(m_.headphones_codec)), BtArg::empty_dict()})] = c.path;
-            return;
-        }
-    }
-    for (auto& sel : selects_)
-        if (sel.second == c.path)
-            return;
     if (c.opened && (c.format != c.ready_format || c.rate != c.ready_rate)) {
         c.opened = false;
         BtEvent e;
@@ -4711,6 +4778,8 @@ void BtCore::pcm_ready(BtPcm& c)
     for (auto& o : opens_)
         if (o.second == c.path)
             return;
+    if (!sink && (!c.selected || src_selecting(c.device)))
+        return;
     BtEvent e;
     e.type = BtEvent::Ready;
     e.path = c.path;
@@ -4727,7 +4796,8 @@ void BtCore::pcm_ready(BtPcm& c)
 void BtCore::open_pcm(const std::string& path)
 {
     BtPcm* c = pcm(path);
-    if (!c || c->opened || !c->supported || (c->transport == "A2DP-sink" && sink_gated()) || blocked(*c))
+    if (!c || c->opened || !c->supported || (c->transport == "A2DP-sink" && sink_gated()) || blocked(*c) ||
+        (c->transport == "A2DP-source" && (!c->selected || src_selecting(c->device))))
         return;
     for (auto& o : opens_)
         if (o.second == path)

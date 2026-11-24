@@ -934,9 +934,10 @@ void Usb::apply()
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio ? 239 : 0);
     bool held = board::kGadget == board::Gadget::Configfs && !bound();
+    bool waits = board::kGadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
     bool match = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
     bool same = match && !held;
-    if (match && held && !watch_ && tries_ == 0) {
+    if (match && held && !watch_ && tries_ == 0 && !waits) {
         fprintf(stderr, "funeos: usb udc found unbound, %s\n", functions_of(want, debug_));
         switch_record(std::string("udc found unbound ") + functions_of(want, debug_));
     }
@@ -955,7 +956,7 @@ void Usb::apply()
     }
     if (tried_mode_ != want)
         tries_ = 0;
-    if (tries_ >= 2 || (board::kGadget == board::Gadget::Configfs && trim(read_small(p_.online)) != "1"))
+    if (tries_ >= 2 || waits)
         return;
     tries_++;
     tried_mode_ = want;

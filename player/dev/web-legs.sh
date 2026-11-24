@@ -32,7 +32,7 @@ peers=$("$repo/build/lib/trait.sh" "$board" kWebPeers) || exit 1
 webid=$("$repo/build/lib/trait.sh" "$board" kWebId) || exit 1
 [[ $webid =~ ^[1-9][0-9]*$ ]] || { echo "web-legs.sh: the $board has no web id (kWebId $webid)" >&2; exit 2; }
 ((boot == 0)) || [[ $board == v1 || $board == r1 ]] ||
-    { echo "web-legs.sh: --boot reboots the v1 and r1 only (sync; reboot, DEVICE.md ADB)" >&2; exit 2; }
+    { echo "web-legs.sh: --boot reboots the v1 and r1 only (sync; reboot)" >&2; exit 2; }
 claim="no WEB_LEGS_LOCKCHECK, the unit lock alone"
 if [[ -n $lockcheck ]]; then
     claim=$("$lockcheck" "$board" 2>&1) || { echo "web-legs.sh: $lockcheck $board refused the run: $claim" >&2; exit 75; }

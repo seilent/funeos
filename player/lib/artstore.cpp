@@ -544,6 +544,8 @@ void ArtistStore::load_blocks()
     if (!read_file(art_ + "/svcblock.bin", b, 6 + kSvcBlocks * 8) || b.size() < 6 || (b.size() - 6) % 8 ||
         memcmp(b.data(), kBlockMagic, 6) != 0)
         return;
+    if (b.size() == 6)
+        return;
     blocks_.resize((b.size() - 6) / 8);
     memcpy(blocks_.data(), b.data() + 6, blocks_.size() * 8);
 }

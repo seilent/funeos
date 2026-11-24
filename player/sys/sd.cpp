@@ -471,7 +471,10 @@ void RealOps::syncfs(const std::string& path)
     ::close(fd);
 }
 
-pid_t RealOps::spawn(const std::vector<std::string>& argv, int keep) { return fd::spawn(argv, -1, keep); }
+pid_t RealOps::spawn(const std::vector<std::string>& argv, int keep, bool oom)
+{
+    return fd::spawn(argv, -1, keep, 0, oom);
+}
 
 bool RealOps::reap(pid_t pid, int* code)
 {
@@ -2406,7 +2409,7 @@ int SdMachine::format_tail()
     }
     if (have_vol_)
         record("");
-    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", board::kMkfsLabel, part}, claim);
+    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", board::kMkfsLabel, part}, claim, true);
     ops_.drop(claim);
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd format: spawn %s failed\n", kMkfs);
@@ -2414,9 +2417,7 @@ int SdMachine::format_tail()
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return EIO;
     }
-    std::string pd = p_.proc + "/" + std::to_string(pid);
-    bool adj = is_mkfs(pid, part) && ops_.put(pd + "/oom_score_adj", "-1000\n") == 0;
-    if (!adj && !read_small(pd + "/cmdline").empty())
+    if (trim(read_small(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj")) != "-1000")
         fprintf(stderr, "funeos: sd format: oom_score_adj of %d not set\n", (int)pid);
     std::string text = std::to_string(pid) + "\n";
     if (!write_atomic(p_.marker, text.data(), text.size())) {
@@ -2616,16 +2617,14 @@ bool SdMachine::start_check(const std::string& part)
         forced_ = false;
         return false;
     }
-    pid_t pid = ops_.spawn({kFatck, "--out", p_.check_out}, fd);
+    pid_t pid = ops_.spawn({kFatck, "--out", p_.check_out}, fd, true);
     ops_.drop(fd);
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd check: spawn %s failed\n", kFatck);
         forced_ = false;
         return false;
     }
-    std::string pd = p_.proc + "/" + std::to_string(pid);
-    if (!(is_child(pid, kFatck, "") && ops_.put(pd + "/oom_score_adj", "-1000\n") == 0) &&
-        !read_small(pd + "/cmdline").empty())
+    if (trim(read_small(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj")) != "-1000")
         fprintf(stderr, "funeos: sd check: oom_score_adj of %d not set\n", (int)pid);
     std::string text = std::to_string(pid) + "\n";
     if (!write_atomic(p_.check_marker, text.data(), text.size())) {
@@ -3025,7 +3024,7 @@ void SdMachine::repair_claimed(SdJob& j)
         mount_now(fix_need_, false);
         return;
     }
-    pid_t pid = ops_.spawn(argv, fd);
+    pid_t pid = ops_.spawn(argv, fd, true);
     ops_.drop(fd);
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd repair: spawn %s failed, mounted as for a check\n", kFatck);
@@ -3033,8 +3032,7 @@ void SdMachine::repair_claimed(SdJob& j)
         mount_now(fix_need_, false);
         return;
     }
-    std::string pd = p_.proc + "/" + std::to_string(pid);
-    if (!(fix_child(pid) && ops_.put(pd + "/oom_score_adj", "-1000\n") == 0) && !read_small(pd + "/cmdline").empty())
+    if (trim(read_small(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj")) != "-1000")
         fprintf(stderr, "funeos: sd repair: oom_score_adj of %d not set\n", (int)pid);
     text = std::to_string(pid) + "\n" + line + "\n";
     if (!write_atomic(p_.fix_marker, text.data(), text.size()))

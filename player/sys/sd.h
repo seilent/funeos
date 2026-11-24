@@ -103,7 +103,7 @@ public:
     virtual int rename(const std::string& from, const std::string& to) = 0;
     virtual void sync() = 0;
     virtual void syncfs(const std::string& path) = 0;
-    virtual pid_t spawn(const std::vector<std::string>& argv, int keep) = 0;
+    virtual pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom = false) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void stop(pid_t pid) = 0;
     virtual void kill_uid(int uid) { (void)uid; }
@@ -135,7 +135,7 @@ public:
     int rename(const std::string& from, const std::string& to) override;
     void sync() override;
     void syncfs(const std::string& path) override;
-    pid_t spawn(const std::vector<std::string>& argv, int keep) override;
+    pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom) override;
     bool reap(pid_t pid, int* code) override;
     void stop(pid_t pid) override;
     void kill_uid(int uid) override;

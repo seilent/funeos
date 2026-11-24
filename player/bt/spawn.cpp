@@ -25,6 +25,7 @@ namespace {
 struct Child {
     char* const* argv;
     int out_fd, keep_fd;
+    bool oom;
     int reset[_NSIG];
     int nreset;
     volatile int err;
@@ -49,12 +50,24 @@ bool move_to(int src, int target)
 }
 
 __attribute__((no_sanitize("address", "thread", "undefined")))
+void oom_floor()
+{
+    long f = syscall(SYS_openat, (long)AT_FDCWD, "/proc/self/oom_score_adj", (long)(O_WRONLY | O_CLOEXEC));
+    if (f < 0)
+        return;
+    syscall(SYS_write, f, "-1000\n", 6L);
+    syscall(SYS_close, f);
+}
+
+__attribute__((no_sanitize("address", "thread", "undefined")))
 int child_main(void* p)
 {
     Child& c = *(Child*)p;
     unsigned long zero[32] = {};
     for (int k = 0; k < c.nreset; k++)
         syscall(SYS_rt_sigaction, (long)c.reset[k], zero, nullptr, (long)(_NSIG / 8));
+    if (c.oom)
+        oom_floor();
     if (syscall(SYS_setsid) >= 0 && syscall(SYS_chdir, "/") == 0 && null_to(0, O_RDONLY) &&
         (c.out_fd >= 0 ? move_to(c.out_fd, 1) : null_to(1, O_WRONLY)) && null_to(2, O_WRONLY) &&
         (c.keep_fd < 0 || move_to(c.keep_fd, 3)) && close_from(c.keep_fd >= 0 ? 4 : 3) &&
@@ -82,14 +95,14 @@ CloneFn libc_clone()
 
 }
 
-pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd, int nice)
+pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd, int nice, bool oom)
 {
     if (nice > 0) {
         pid_t pid = -1;
         try {
             std::thread t([&] {
                 setpriority(PRIO_PROCESS, 0, nice);
-                pid = spawn(argv, out_fd, keep_fd);
+                pid = spawn(argv, out_fd, keep_fd, 0, oom);
             });
             t.join();
         } catch (const std::system_error&) {
@@ -106,7 +119,7 @@ pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd, int n
     for (auto& a : argv)
         args.push_back(const_cast<char*>(a.c_str()));
     args.push_back(nullptr);
-    Child c{args.data(), out_fd, keep_fd, {}, 0, 0};
+    Child c{args.data(), out_fd, keep_fd, oom, {}, 0, 0};
     for (int sig = 1; sig < _NSIG; sig++) {
         struct sigaction sa {};
         bool listed = false;

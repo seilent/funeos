@@ -199,6 +199,7 @@ public:
     std::string line(int pivot) const;
     bool scanning() const { return scanning_; }
     int found() const { return found_; }
+    bool hub_status_shown() const;
     bool scan_shown() const;
     bool scan_stale(int64_t now) const;
     int64_t scan_wake() const;

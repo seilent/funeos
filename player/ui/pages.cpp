@@ -680,7 +680,7 @@ int HistoryPage::pivot_rows(int64_t now, Rect* out, int cap) const
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
         motion_.rows(area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), put);
-    else if (status_.empty() && ready_)
+    else if (!status_.empty() || ready_)
         motion_.rows(area, p.top(), p.pitch(), 0, 0, 0, put);
     return n;
 }

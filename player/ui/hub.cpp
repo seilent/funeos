@@ -925,7 +925,7 @@ template <class F> void Hub::each_row_thumb(const Row& r, F&& f)
 template <class F> void Hub::each_art(F&& f)
 {
     ListView& pane = panes_[pivot_];
-    if ((!status_.empty() && set_ != HubSet::Search) || !pane.model() || scan_shown() || pane.model()->count() <= 0)
+    if (hub_status_shown() || !pane.model() || scan_shown() || pane.model()->count() <= 0)
         return;
     bool grid = grid_pivot(pivot_);
     int first = pane.first_visible();
@@ -989,6 +989,8 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
                   alpha256(caption_role().alpha), cap, {}, kWhite);
     }
 }
+
+bool Hub::hub_status_shown() const { return !status_.empty() && set_ != HubSet::Search; }
 
 bool Hub::scan_shown() const { return scanning_ && snap_ && snap_->tracks() == 0 && status_.empty(); }
 
@@ -1100,7 +1102,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     c.set_clip(edge.intersect(keep));
     page_ground(c, edge, ui_scheme());
     c.set_clip(area.intersect(keep));
-    if (!status_.empty() && set_ != HubSet::Search) {
+    if (hub_status_shown()) {
         draw_text(c, role::quickplayHint.style(), status_, to64(tok::hubEdge),
                   px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area, {},
                   kWhite);
@@ -1396,7 +1398,7 @@ int Hub::pivot_rows(int64_t now, Rect* out, int cap) const
     if (pane.model() && pane.model()->count())
         motion_.rows(area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_drawn(), pane.last_visible(),
                      put);
-    else if (!line(shown).empty())
+    else if (hub_status_shown() || !line(shown).empty())
         motion_.rows(area, tok::page_contentTop, pane.pitch(), 0, 0, 0, put);
     return n;
 }
@@ -1424,7 +1426,7 @@ uint64_t Hub::pane_version() const
 Thumb Hub::thumb(int64_t now)
 {
     const ListView& pane = panes_[pivot_];
-    Thumb t = (!status_.empty() && set_ != HubSet::Search) || scan_shown() ? Thumb{} : thumb_of(pane);
+    Thumb t = hub_status_shown() || scan_shown() ? Thumb{} : thumb_of(pane);
     fade_.track(t.on(), pane.moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }

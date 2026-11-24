@@ -22,6 +22,7 @@ enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init, Policy };
 
 constexpr int64_t kBtWindowMs = 120000;
 constexpr int64_t kBtSettleMs = 300;
+constexpr size_t kBtSourceSelects = 2;
 constexpr int64_t kBtSwitchMs = 5000;
 constexpr int64_t kBtResolveMs = 10000;
 constexpr int64_t kBtAdapterMs = 10000;
@@ -349,6 +350,14 @@ private:
         std::map<std::string, int> fails;
         std::deque<int64_t> sent;
     };
+    struct SrcMem {
+        std::set<std::string> refused;
+        std::map<std::string, int> fails;
+        size_t sent = 0;
+    };
+    struct SrcSel {
+        std::string path, device, codec;
+    };
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000, gap = kBtVolumeGapMs;
@@ -513,6 +522,7 @@ private:
     void finish_suspend();
     const BtPcm* sink_of(const std::string& dev) const;
     RxMem& rx_mem(const BtDevice& d);
+    SrcMem& src_mem(const BtDevice& d);
     bool rx_idle(const BtDevice& d) const;
     int64_t settle_at(const BtDevice& d, const BtPcm& c) const;
     bool rx_selecting(const std::string& except) const;
@@ -530,6 +540,7 @@ private:
     bool connect_pending(const std::string& path) const;
     std::string src_pick(const BtPcm& c) const;
     bool src_selecting(const std::string& device) const;
+    void src_unbook(const std::string& device);
     int64_t src_due(const BtDevice& d) const;
     void src_select(BtDevice& d, int64_t now);
     void pcm_ready(BtPcm& c);
@@ -573,6 +584,7 @@ private:
     std::deque<int64_t> conns_;
     std::map<std::string, Write> writes_;
     std::map<std::string, RxMem> rx_mem_;
+    std::map<std::string, SrcMem> src_mem_;
     std::deque<BtEvent> ev_;
     std::deque<int64_t> restarts_;
     BtRow row_ = BtRow::Init;
@@ -586,7 +598,8 @@ private:
     bool fast_ = false, fast_ok_ = true;
     std::string allowed_headset_, search_resume_, phone_held_, redo_target_;
     std::function<int64_t(int64_t)> jitter_;
-    std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
+    std::map<uint32_t, std::string> connects_, polls_, opens_, pairs_;
+    std::map<uint32_t, SrcSel> selects_;
     bool hosted_ = false, trust_own_ = false, agent_on_ = false, user_ = false;
     uint32_t agent_call_ = 0;
     std::string agent_cap_;

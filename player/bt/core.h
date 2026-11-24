@@ -96,6 +96,7 @@ struct BtPcm {
     uint32_t format = 0, rate = 0, channels = 0;
     bool supported = false;
     int64_t appeared_at = 0;
+    uint32_t seq = 0;
     bool selected = false, opened = false, released = false, stray = false;
     uint32_t ready_format = 0, ready_rate = 0, delay = 0;
     bool volume_ready = false;
@@ -598,8 +599,10 @@ private:
     bool fast_ = false, fast_ok_ = true;
     std::string allowed_headset_, search_resume_, phone_held_, redo_target_;
     std::function<int64_t(int64_t)> jitter_;
-    std::map<uint32_t, std::string> connects_, polls_, opens_, pairs_;
+    std::map<uint32_t, std::string> connects_, polls_, pairs_;
+    std::map<uint32_t, std::pair<std::string, uint32_t>> opens_;
     std::map<uint32_t, SrcSel> selects_;
+    uint32_t pcm_seq_ = 0;
     bool hosted_ = false, trust_own_ = false, agent_on_ = false, user_ = false;
     uint32_t agent_call_ = 0;
     std::string agent_cap_;

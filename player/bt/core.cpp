@@ -2025,6 +2025,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
             c = &m_.pcms.back();
             c->path = path;
             c->appeared_at = now;
+            c->seq = ++pcm_seq_;
         }
         apply_pcm(*c, p, now);
         if (stray(*c)) {
@@ -2454,10 +2455,17 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     }
     auto op = opens_.find(id);
     if (op != opens_.end()) {
-        BtPcm* c = pcm(op->second);
+        BtPcm* c = pcm(op->second.first);
         BtEvent e;
-        e.path = op->second;
+        e.path = op->second.first;
+        bool stale = c && c->seq != op->second.second;
         opens_.erase(op);
+        if (stale) {
+            for (int f : r.fds)
+                ::close(f);
+            log_info("funeos: bluetooth open reply for a removed pcm %s dropped\n", e.path.c_str());
+            return;
+        }
         bool shut = c && c->transport == "A2DP-sink" && sink_gated();
         if (shut)
             c->released = true;
@@ -4815,7 +4823,7 @@ void BtCore::pcm_ready(BtPcm& c)
         blocked(c))
         return;
     for (auto& o : opens_)
-        if (o.second == c.path)
+        if (o.second.first == c.path && o.second.second == c.seq)
             return;
     if (!sink && (!c.selected || src_selecting(c.device)))
         return;
@@ -4839,9 +4847,10 @@ void BtCore::open_pcm(const std::string& path)
         (c->transport == "A2DP-source" && (!c->selected || src_selecting(c->device))))
         return;
     for (auto& o : opens_)
-        if (o.second == path)
+        if (o.second.first == path && o.second.second == c->seq)
             return;
-    opens_[call(kBluealsa, path, "org.bluealsa.PCM1", "Open")] = path;
+    if (uint32_t id = call(kBluealsa, path, "org.bluealsa.PCM1", "Open"))
+        opens_[id] = {path, c->seq};
 }
 
 void BtCore::release_pcm(const std::string& path, bool reopen)

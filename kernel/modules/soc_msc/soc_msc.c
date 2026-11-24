@@ -174,10 +174,9 @@ int jzmmc_of_parse_voltage(int index, u32 *mask);
 
 // --- driver -----------------------------------------------------------------
 
-#define TIMEOUT_PERIOD		3000	// ms between request timeout checks
-#define DATA_TIMEOUT_MS		60000
-#define CMD_TIMEOUT_MS		6000
-#define PIO_THRESHOLD		64	// a single segment below this goes by PIO
+#define TIMEOUT_PERIOD		3000
+#define REQUEST_TIMEOUT_MS	6000
+#define PIO_THRESHOLD		64
 #define CLK_RATE		24000000
 #define MAX_SEGS		128
 #define MSC_PINS		6	// clk, cmd, d0..d3
@@ -269,7 +268,6 @@ struct ingenic_mmc_host {
 	unsigned int req_seq;
 	unsigned int done_seq;
 	unsigned int timeout_seq;
-	bool shutting_down;
 	struct list_head list;		// on manual_list, for MANUAL hosts
 	struct ingenic_mmc_pdata *pdata;
 	struct desc_hd decshds[MAX_SEGS];
@@ -1141,8 +1139,7 @@ static void ingenic_mmc_request_timeout(unsigned long arg)
 	struct ingenic_mmc_host *host = (struct ingenic_mmc_host *)arg;
 	unsigned int status = msc_readl(host, STAT);
 	int state = host->state;
-	bool slow = host->data && host->pdata->removal != MANUAL && !READ_ONCE(host->shutting_down);
-	int limit = (slow ? DATA_TIMEOUT_MS : CMD_TIMEOUT_MS) / TIMEOUT_PERIOD - 1;
+	int limit = REQUEST_TIMEOUT_MS / TIMEOUT_PERIOD - 1;
 
 	if (host->timeout_cnt++ < limit) {
 		if (host->timeout_cnt == 1)
@@ -2102,7 +2099,6 @@ static void mmc_ingenic_shutdown(struct platform_device *pdev)
 	struct ingenic_mmc_host *host = platform_get_drvdata(pdev);
 	struct card_gpio *card_gpio = host->pdata->gpio;
 
-	WRITE_ONCE(host->shutting_down, true);
 	host->retry_scans = 0;
 	if (host->mmc->card && !mmc_card_sdio(host->mmc->card)) {
 		if (gpio_is_valid(card_gpio->rst.num))

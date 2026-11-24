@@ -67,6 +67,9 @@ if [[ $kind == stock ]]; then
     coex=("${coex[@]:1}")
     read -r wpa_path wpa_md5 <<< "$(conf wpa_stock)"
     [[ -n $wpa_path && $wpa_md5 =~ ^[0-9a-f]{32}$ ]] || die "$recipe wpa_stock is not PATH MD5"
+    read -r compat compat_md5 <<< "$(conf ota_compat)"
+    [[ -z $compat || ($compat_md5 =~ ^[0-9a-f]{32}$ && $(printf '%s\n' "$compat" | md5sum | cut -c1-32) == "$compat_md5") ]] ||
+        die "$recipe ota_compat is not LINE MD5, MD5 the md5 of the line and its newline"
     read -r -a execs <<< "$(conf exec)"
 elif [[ $kind == stage ]]; then
     need dirs fonts fallback
@@ -495,6 +498,7 @@ cmd_pack() {
     } > "$iso/ota_v0/ota_update.in"
     cp "$u/iso/ota_v0/ota_v0.ok" "$iso/ota_v0/ota_v0.ok"
     cp "$u/iso/ota_config.in" "$iso/ota_config.in"
+    [[ -z $compat ]] || printf '%s\n' "$compat" > "$iso/ota_v0/ota_compatibility.in"
     id_root "$stage" > "$iso/funeos.id"
     mkdir -p "$(dirname "$out")"
     rm -f "$dir/$b.iso"
@@ -572,7 +576,14 @@ cmd_verify() {
     trap 'release "$dir"' EXIT
     iso_mount "$out" "$t/iso"
     files() { (cd "$1" && find . -type f | sed -E 's/\.[0-9a-f]{32}$//; s/\.[0-9]{4}$/.N/' | LC_ALL=C sort -u); }
-    diff <({ files "$u/iso"; echo ./funeos.id; } | LC_ALL=C sort -u) <(files "$t/iso") || die "iso file set differs from stock and funeos.id"
+    if [[ -n $compat ]]; then
+        cmp -s <(printf '%s\n' "$compat") "$t/iso/ota_v0/ota_compatibility.in" ||
+            die "ota_v0/ota_compatibility.in is not the ota_compat line of $recipe"
+    else
+        [[ ! -e $t/iso/ota_v0/ota_compatibility.in ]] || die "ota_v0/ota_compatibility.in in the image, $recipe has no ota_compat line"
+    fi
+    diff <({ files "$u/iso"; echo ./funeos.id; [[ -z $compat ]] || echo ./ota_v0/ota_compatibility.in; } | LC_ALL=C sort -u) \
+        <(files "$t/iso") || die "iso file set differs from stock and funeos.id"
     cmp -s "$u/iso/ota_config.in" "$t/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$t/iso/ota_v0/ota_v0.ok" ||
         die "ota_config.in or ota_v0.ok differs from stock"
     mask() {
@@ -580,7 +591,7 @@ cmd_verify() {
     }
     diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$t/iso/ota_v0/ota_update.in") ||
         die "ota_update.in differs from stock beyond the rootfs and kernel size and md5"
-    echo "fw-$b: iso file set as stock with funeos.id, ota_config.in, ota_v0.ok and ota_update.in as stock"
+    echo "fw-$b: iso file set as stock with funeos.id${compat:+ and ota_v0/ota_compatibility.in}, ota_config.in, ota_v0.ok and ota_update.in as stock"
     walk "$t/iso/ota_v0" xImage "$t/xImage"
     walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
     cmp -s "$t/xImage" "$(hook_kernel ximage)" || die "xImage differs from $(hook_kernel ximage)"
@@ -794,7 +805,13 @@ cmd_info() {
     sudo -n mount -o loop,ro "$img" "$it/iso" || die "info: $img does not mount"
     files() { (cd "$1" && find . -type f | sed -E 's/\.[0-9a-f]{32}$//; s/\.[0-9]{4}$/.N/' | LC_ALL=C sort -u); }
     [[ -f $it/iso/funeos.id ]] && id=yes
-    diff <(files "$u/iso") <(files "$it/iso" | grep -vxF ./funeos.id) > /dev/null ||
+    if [[ -e $it/iso/ota_v0/ota_compatibility.in ]]; then
+        [[ -n $compat ]] || die "info: $img carries ota_v0/ota_compatibility.in, $recipe has no ota_compat line"
+        cmp -s <(printf '%s\n' "$compat") "$it/iso/ota_v0/ota_compatibility.in" ||
+            die "info: $img ota_v0/ota_compatibility.in is not the ota_compat line of $recipe"
+    fi
+    diff <(files "$u/iso" | grep -vxF ./ota_v0/ota_compatibility.in) \
+        <(files "$it/iso" | grep -vxF -e ./funeos.id -e ./ota_v0/ota_compatibility.in) > /dev/null ||
         die "info: $img iso file set differs from stock and funeos.id"
     cmp -s "$u/iso/ota_config.in" "$it/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$it/iso/ota_v0/ota_v0.ok" ||
         die "info: $img ota_config.in or ota_v0.ok differs from stock"

@@ -235,6 +235,15 @@ light() {
         rm -f "${k:?}"/tree/build/sign/fw-keys/*.pub
     fake nokey "$b" 3 4096 "$k/tree"
     run "$b release with no release key" "fw-$b: release version (seq 3) with no build/sign/fw-keys key" "${args[@]}"
+    if check_case "$b ota_compat line other than its md5" 'conf ota_compat'; then
+        rm -rf "${k:?}/tree"
+        mkdir -p "$k/tree/player"
+        cp -a "$tree/build" "$k/tree/build" && cp -a "$tree/kernel" "$k/tree/kernel" && cp -a "$tree/player/sig" "$k/tree/player/sig" &&
+            awk '$1 == "ota_compat" {$2 = $2 "x"; f = 1} {print} END {exit !f}' "$tree/build/$b/image.conf" > \
+                "$k/tree/build/$b/image.conf" || missing "$k/tree not made"
+        fake compat "$b" 0 4096 "$k/tree"
+        run "$b ota_compat line other than its md5" "fw-$b: $k/tree/build/$b/image.conf ota_compat is not LINE MD5" "${args[@]}"
+    fi
     fake testkey "$b" 3 4096
     for point in "$tree"/build/sign/fw-keys/test/*.pub; do
         python3 -c 'import sys; open(sys.argv[2], "ab").write(bytes.fromhex(open(sys.argv[1]).read().strip()))' \
@@ -527,10 +536,11 @@ squash() {
 }
 
 mkiso() {
-    local c=$1 x=$2 r=$3 s=$4 o=$5 id=${6:-$d/isotree/funeos.id}
+    local c=$1 x=$2 r=$3 s=$4 o=$5 id=${6:-$d/isotree/funeos.id} oc=${7:-$d/isotree/ota_v0/ota_compatibility.in}
     rm -rf "${c:?}/isotree"
     ota "$c/isotree" "$x" "$r"
     { [[ ! -f $id ]] || cp "$id" "$c/isotree/funeos.id"; } &&
+        { [[ ! -f $oc ]] || cp "$oc" "$c/isotree/ota_v0/ota_compatibility.in"; } &&
         cp "$s/ota_v0/ota_v0.ok" "$c/isotree/ota_v0/ota_v0.ok" && cp "$s/ota_config.in" "$c/isotree/ota_config.in" &&
         "${pm[@]}" run --rm --network none -v "$c:/w" "$image" xorriso -as mkisofs -quiet -J -r -V CDROM -sysid LINUX \
             -o /w/neg.iso /w/isotree && mkdir -p "$(dirname "$o")" && mv "$c/neg.iso" "$o"
@@ -581,7 +591,7 @@ packfill() {
 }
 
 builtcases() {
-    local b=$1 c x m
+    local b=$1 c x m o
     if [[ $b == v1 ]]; then
         d=$work/v1 u=$d
         kernel=${FUNEOS_V1_KERNEL:-${FUNEOS_KERNEL_OUT:-$tree-kernel-out}}
@@ -726,6 +736,33 @@ builtcases() {
         run "$b info, funeos.id ${m%% *} line differs" "funeos.id differs from its rootfs: " "${nargs[@]}" info "$c/w/out/$b.upt"
         sudo -n rm -rf "${c:?}"
     done
+
+    if check_case "$b ota_compatibility.in cases" 'conf ota_compat'; then
+        c=$k/$b-compat
+        o=$([[ $b == v1 ]] && echo r1 || echo v1)
+        place "$b" "$c" || missing "$c not placed"
+        [[ -f $d/isotree/ota_v0/ota_compatibility.in ]] && head -c -1 "$d/isotree/ota_v0/ota_compatibility.in" > "$c/short" &&
+            awk '$1 == "ota_compat" {print $2; f = 1} END {exit !f}' "$tree/build/$o/image.conf" > "$c/other" &&
+            ! cmp -s "$c/other" "$d/isotree/ota_v0/ota_compatibility.in" &&
+            mkiso "$c" "$x" "$d/rootfs.new" "$u/iso" "$c/w/out/$b.upt" "$d/isotree/funeos.id" "$c/none" ||
+            missing "$c image not made"
+        run "$b verify without ota_compatibility.in" "fw-$b: ota_v0/ota_compatibility.in is not the ota_compat line of " \
+            "${nargs[@]}" verify
+        holds "$b info without ota_compatibility.in, an older image" "board $b" "${nargs[@]}" info "$c/w/out/$b.upt"
+        for m in "short:its line without the newline" "other:the $o line"; do
+            mkiso "$c" "$x" "$d/rootfs.new" "$u/iso" "$c/w/out/$b.upt" "$d/isotree/funeos.id" "$c/${m%%:*}" ||
+                missing "$c image not made"
+            run "$b verify with ${m#*:} as ota_compatibility.in" "fw-$b: ota_v0/ota_compatibility.in is not the ota_compat line of " \
+                "${nargs[@]}" verify
+            run "$b info with ${m#*:} as ota_compatibility.in" \
+                "fw-$b: info: $c/w/out/$b.upt ota_v0/ota_compatibility.in is not the ota_compat line of " \
+                "${nargs[@]}" info "$c/w/out/$b.upt"
+        done
+        cp "$work/out/$b.upt" "$c/w/out/$b.upt" || missing "$c image not copied"
+        holds "$b verify of the built image" "fw-$b: iso file set as stock with funeos.id and ota_v0/ota_compatibility.in, " \
+            "${nargs[@]}" verify
+        sudo -n rm -rf "${c:?}"
+    fi
 
     c=$k/$b-con
     place "$b" "$c" || missing "$c not placed"

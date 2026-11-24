@@ -1859,6 +1859,8 @@ int Saver::ground_a(int64_t now) const
     return leg(Leg::Content, now - z);
 }
 
+uint32_t Saver::ground_under(int64_t now) const { return ground_a(now) < 256 ? under_ : palette(dark_scheme()).bg; }
+
 int Saver::pair_f(int64_t now) const
 {
     int64_t fade = ms(tok::motion_saverFade);
@@ -1917,6 +1919,7 @@ void Saver::grounded(int64_t now)
                    (st == Stage::Cut || (st == Stage::In && now < np_zoom() + ms(tok::motion_npWakeContentDelay)));
     leg_ = content ? GLeg::Content : GLeg::Landing;
     leg_at_ = content ? -1 : now;
+    under_ = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap ? palette(dark_scheme()).bg : tok::color_black;
 }
 
 [[gnu::section(".saverstart.lay_wanted")]]
@@ -8377,7 +8380,7 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
         c.blit(*g, 0, 0);
         return;
     }
-    c.fill(r, scene || g ? palette(dark_scheme()).bg : tok::color_black);
+    c.fill(r, g ? ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black);
     if (g && a1 > 0)
         c.blit(*g, 0, 0, a1);
     if ((paired() || ramped()) && a2 > 0)

@@ -235,7 +235,8 @@ ui/saver.cpp|constexpr uint32_t kMvShade = tok::color_black;|1
 ui/saver.cpp|c.spans(gr->cov.data(), gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);|1
 ui/saver.cpp|c.coverage_turn(gr->cov.data(), gr->w, gr->h, o.x + gr->yoff, o.y - gr->xoff - gr->w, kWhite, a);|1
 ui/saver.cpp|c.coverage(gr->cov.data(), gr->w, gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);|1
-ui/saver.cpp|c.fill(r, scene || g ? palette(dark_scheme()).bg : tok::color_black);|1
+ui/saver.cpp|c.fill(r, g ? ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black);|1
+ui/saver.cpp|under_ = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap ? palette(dark_scheme()).bg : tok::color_black;|1
 ui/scrollbar.cpp|c.blend(t.r, kWhite, alpha256(t.a));|1
 ui/settings.cpp|ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,|1
 ui/settings.cpp|{}, kWhite) &&|1
@@ -261,8 +262,8 @@ ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1
 ui/app.cpp|r.under = tok::color_tile;|1
 ui/app.cpp|o->rgb = tok::color_tile;|1
-ui/app.cpp|f.reset(saver_.laid_ground() ? palette(dark_scheme()).bg : tok::color_black, black ? "saver-black" : "saver-np",|1
-ui/app.cpp|np_.render(c, now, false, false, q.ground ? palette(dark_scheme()).bg : tok::color_black, q);|1
+ui/app.cpp|f.reset(saver_.laid_ground() ? saver_.ground_under(now) : tok::color_black, black ? "saver-black" : "saver-np",|1
+ui/app.cpp|np_.render(c, now, false, false, q.ground ? saver_.ground_under(now) : tok::color_black, q);|1
 ui/app.cpp|c.fill(band, tok::color_bgElevated);|1
 ui/app.cpp|bool ok = fonts_.draw(c, ms, "WB", to64(tok::edge), base, kWhite, a);|1
 ui/app.cpp|ok = fonts_.draw(c, ts, v.c_str(), vx, base, kWhite, a) && ok;|1

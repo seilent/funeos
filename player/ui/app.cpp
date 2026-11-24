@@ -13057,7 +13057,7 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
         f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
     } else if (saver_behind() && wake_.t0 >= 0) {
-        f.reset(bg, "vol-wake", (int)phase_, (int)over_, kFrameFull);
+        f.reset(wake_under(now), "vol-wake", (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
         wake_frame_ops(f, now);
     } else if (mv_behind()) {
@@ -13928,12 +13928,17 @@ bool App::draw_wake(int64_t now, Presenter& p)
     if (!wake_prep(now))
         return false;
     Frame& f = saver_fr_;
-    f.reset(palette(dark_scheme()).bg, "wake", (int)phase_, (int)over_, kFrameFull);
+    f.reset(wake_under(now), "wake", (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
     wake_frame_ops(f, now);
     saver_tail(f, now);
     saver_show(f, p, now);
     return true;
+}
+
+uint32_t App::wake_under(int64_t now) const
+{
+    return wake_ground_ && saver_.laid_ground() ? saver_.ground_under(now) : palette(dark_scheme()).bg;
 }
 
 bool App::saver_np_ops(Frame& f, int64_t now)
@@ -13942,7 +13947,7 @@ bool App::saver_np_ops(Frame& f, int64_t now)
     bool out = st == Saver::Stage::Out, black = st == Saver::Stage::Black;
     if (!black && (!saver_.np_shown(now) || (!out && !np_zooming(now) && !np_rest(now))))
         return false;
-    f.reset(saver_.laid_ground() ? palette(dark_scheme()).bg : tok::color_black, black ? "saver-black" : "saver-np",
+    f.reset(saver_.laid_ground() ? saver_.ground_under(now) : tok::color_black, black ? "saver-black" : "saver-np",
             (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
     if (out)
@@ -15185,7 +15190,7 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
         NpParts q = saver_.np_parts(now);
         q.ground = saver_.laid_ground();
         q.ground_a = q.ground ? saver_.ground_a(now) : 0;
-        np_.render(c, now, false, false, q.ground ? palette(dark_scheme()).bg : tok::color_black, q);
+        np_.render(c, now, false, false, q.ground ? saver_.ground_under(now) : tok::color_black, q);
     }
     saver_.drew(now);
 }

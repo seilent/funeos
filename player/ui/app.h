@@ -3045,6 +3045,7 @@ private:
     bool wake_input(const Event& e);
     bool exit_input(const Event& e);
     bool draw_wake(int64_t now, Presenter& p);
+    uint32_t wake_under(int64_t now) const;
     bool wake_prep(int64_t now);
     void wake_frame_ops(Frame& f, int64_t now);
     void np_changed(int64_t now);

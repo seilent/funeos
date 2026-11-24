@@ -147,6 +147,7 @@ public:
     std::shared_ptr<const Image> take_own();
     void own_ground(std::unique_ptr<Image> g);
     int ground_a(int64_t now) const;
+    uint32_t ground_under(int64_t now) const;
     int pair_f(int64_t now) const;
     int first_f(int64_t now) const;
     void pair_a(int64_t now, int& a1, int& a2, int f = -1) const;
@@ -1560,6 +1561,7 @@ private:
     uint32_t builds_ = 0;
     enum class GLeg : uint8_t { None, Content, Landing };
     GLeg leg_ = GLeg::None;
+    uint32_t under_ = 0;
     bool stepped_ = false, lay_room_ = false, sharp_ = false;
     int lay_n_ = -1;
     int64_t lay_at_ = -1, leg_at_ = -1, laid_at_ = -1;

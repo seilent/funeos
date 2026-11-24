@@ -24088,6 +24088,7 @@ void App::open_now_playing(int64_t now)
     int64_t leave_ns = 0, p0 = prof::mono_ns(), p1 = p0, p2 = p0;
     np_under_ = Layer(0, 0);
     np_delta_ok_ = home_delta_ok_ = false;
+    np_snap_tries_ = 0;
     PrepStamp under;
     bool warm = false;
     Rect pband;
@@ -24841,9 +24842,11 @@ void App::close_now_playing(int64_t now)
     }
 #ifdef FD_BOARD_A105
     np_snap_failed_ = false;
+    uint32_t ver = gpu_mv_[gl::Np - gl::MvB0].ver;
     np_delta_ok_ = np_snap_now();
     if (np_snap_failed_)
         fprintf(stderr, "funeos: t8 now playing snapshot failed: %s\n", backend_.snap_why().c_str());
+    np_snap_tries_ = np_delta_ok_ || gpu_mv_[gl::Np - gl::MvB0].ver != ver ? 0 : kGpuHolds;
     if (!np_delta_ok_ && gpu_p_ && gpu_p_->gpu_up()) {
         GpuPaths& g = backend_.paths();
         g.npstale++;
@@ -28408,12 +28411,30 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     if (a.move_.kind() == MoveKind::T8) {
         GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
         int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
+        uint64_t sent = a.backend_.stats().upload;
         if (!a.np_delta_ok_ && n.painted && n.rows < std::min(n.t.h, n.avail)) {
             int64_t room = slack;
             a.backend_.upload(gl::Np, n, room);
             budget = std::min(budget, room);
         }
         a.np_band_put(n, budget, slack);
+#ifndef FD_ROT
+        if (!a.np_delta_ok_ && a.np_snap_tries_ > 0 && a.np_.by_ops() && !a.np_.backdrop_fading(a.now_)) {
+            a.np_snap_tries_--;
+            int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
+                                              a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});
+            if (rest > 0)
+                a.backend_.paint_ahead(a.np_rest_src_, kNpRestLayers,
+                                       (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]), rest);
+            uint32_t ver = n.ver;
+            a.np_snap_failed_ = false;
+            a.np_delta_ok_ = a.np_snap_now();
+            if (a.np_delta_ok_ || n.ver != ver)
+                a.np_snap_tries_ = 0;
+            if (a.np_snap_failed_)
+                fprintf(stderr, "funeos: t8 now playing snapshot failed: %s\n", a.backend_.snap_why().c_str());
+        }
+#endif
         return;
     }
     if (np_move(a.move_.kind()))

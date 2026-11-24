@@ -608,6 +608,16 @@ builtcases() {
     run "$b verify rootfs cap" "fw-$b: rootfs above $mtd2 bytes" "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
 
+    if check_case "$b verify logmask" 'funeos-logmask.sed is not the build/rootfs one'; then
+        c=$k/$b-logmask
+        place "$b" "$c" || missing "$c not placed"
+        sudo -n cp -a "$d/stage" "$c/stage" && sudo -n rm -f "$c/stage/usr/libexec/funeos-logmask.sed" &&
+            squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" ||
+            missing "$c image not made"
+        run "$b verify logmask" "fw-$b: usr/libexec/funeos-logmask.sed is not the build/rootfs one" "${nargs[@]}" verify
+        sudo -n rm -rf "${c:?}"
+    fi
+
     c=$k/$b-super
     place "$b" "$c" || missing "$c not placed"
     sudo -n cp -a "$d/stage" "$c/stage" && squash "$c" stage gzip.sq "$blk" gzip &&

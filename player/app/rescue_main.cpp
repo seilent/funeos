@@ -284,6 +284,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                : ask->page == RescuePage::Settings ? "settings"
                : ask->page == RescuePage::Reset    ? "reset"
                : ask->page == RescuePage::Usb     ? "usb"
+               : ask->page == RescuePage::Logs    ? "logs"
                : ask->page == RescuePage::Backups ? "backups"
                                                   : "top";
     if (sheet)
@@ -292,6 +293,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                     : head == "data"     ? RescuePage::Data
                     : head == "reset"    ? RescuePage::Reset
                     : head == "usb"      ? RescuePage::Usb
+                    : head == "logs"     ? RescuePage::Logs
                     : head == "firmware" ? RescuePage::Firmware
                     : head == "backups"  ? RescuePage::Backups
                     : head == "storage"  ? RescuePage::Storage
@@ -428,12 +430,16 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         page.status_page("recovery", "still working 40 s. keep the card in", {{"installing v0.5.1", ""}});
     } else if (head == "toast") {
         VerbDone d;
-        d.rc = tail == "fail" || tail == "flash" ? 1 : 0;
-        d.out = tail == "fail"    ? "datafw: data dir busy\n"
-                : tail == "flash" ? "cardfw: v0.5.1 not installed: card full, needs 60 MB\n"
-                                  : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
+        bool logs = tail == "fulllogs" || tail == "fulllogsfull";
+        d.rc = tail == "fail" || tail == "flash" || tail == "fulllogsfull" ? 1 : 0;
+        d.out = tail == "fail"           ? "datafw: data dir busy\n"
+                : tail == "flash"        ? "cardfw: v0.5.1 not installed: card full, needs 60 MB\n"
+                : tail == "fulllogs"     ? "datafw: logs v1-full-20261124-101500, 41 files\n"
+                : tail == "fulllogsfull" ? "datafw: card free 900 KB, the logs need 24576 KB\n"
+                                         : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
         std::string l, sub;
-        rescue_toast(tail == "flash" ? "flash" : "backup", tail == "flash" ? "v0.5.1" : "backup to card", d, l, sub);
+        rescue_toast(tail == "flash" ? "flash" : logs ? "fulllogs" : "backup",
+                     tail == "flash" ? "v0.5.1" : logs ? "copy full logs" : "backup to card", d, l, sub);
         page.toast(l, sub, 0);
     } else if (head == "powerdialog") {
         page.open_list("power", {"screen off", "power off", "reboot"}, 0, 0);

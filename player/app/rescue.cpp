@@ -236,6 +236,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     if (d.rc == 0) {
         line = id == "backup"        ? "backed up"
                : id == "logs"        ? "logs copied"
+               : id == "fulllogs"    ? "full logs copied"
                : id == "restoretar"  ? "restored"
                : id == "keepold"     ? "older copy in use"
                : id == "factory"     ? "factory reset done"
@@ -243,10 +244,10 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "resetdevice" ? "settings reset"
                : id == "resetuser"   ? "settings reset"
                                      : title + " done";
-        sub = id == "logs"         ? "in funeos-logs on the card"
-              : id == "restoretar" ? "start funeos to use it"
-              : id == "keepold"    ? "the newer copy is kept aside"
-              : id == "usbdebug"   ? "adb comes at the next start"
+        sub = id == "logs" || id == "fulllogs" ? "in funeos-logs on the card"
+              : id == "restoretar"             ? "start funeos to use it"
+              : id == "keepold"                ? "the newer copy is kept aside"
+              : id == "usbdebug"               ? "adb comes at the next start"
               : id == "factory" || id == "resetdevice" || id == "resetuser" ? "at the next start"
                                                                              : "";
         if (id == "backup" && head(l, "backup ")) {
@@ -258,9 +259,10 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     line = title + " not done";
     bool busy = head(l, "data dir busy") || head(l, "card writer lock held by");
     bool part = has(" not moved") || head(l, "funeos.new not marked complete");
-    if (id == "backup" || id == "logs") {
+    if (id == "backup" || id == "logs" || id == "fulllogs") {
+        bool full = head(l, "card free ") && (has(", the backup needs ") || has(", the logs need "));
         sub = busy                                                  ? "try again in a minute"
-              : head(l, "card free ") && has(", the backup needs ") ? "card full"
+              : full                                                ? "card full"
               : head(l, "card ") && has(" not mounted rw")          ? "card not writable"
               : id == "backup"                                      ? "not saved"
                                                                     : "not copied";
@@ -708,6 +710,8 @@ std::string Rescue::line_for(RescuePage p) const
         return view_.data ? "" : data_.why;
     case RescuePage::Usb:
         return view_.card ? "" : card_line(card_);
+    case RescuePage::Logs:
+        return view_.data ? card_line(card_) : data_.why;
     case RescuePage::Storage:
         return "usb storage on. eject the card on the computer, then stop";
     case RescuePage::Backups:

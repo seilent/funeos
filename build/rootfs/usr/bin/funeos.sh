@@ -982,7 +982,7 @@ EOF
 }
 
 dead_logs() {
-    local f x m y o=$sd/funeos-logs w= ty=
+    local f x m y o=$sd/funeos-logs w= ty= mk=$r/usr/libexec/funeos-logmask.sed
     while read -r x m y x; do
         [ "$m" = "$sd" ] && ty=$y
     done < "$r/proc/mounts"
@@ -992,14 +992,17 @@ dead_logs() {
         w="the card is not mounted read write"
     elif [ "$ty" != vfat ] && [ "$ty" != exfat ]; then
         w="the card is $ty, not vfat or exfat"
+    elif [ ! -s "$mk" ]; then
+        w="no log mask"
     fi
     if [ -z "$w" ]; then
         mkdir -p "$o" 2> /dev/null || w="no funeos-logs dir"
     fi
     for f in crash.log hang.log; do
-        [ -z "$w" ] && [ -f "$d/$f" ] || continue
-        bounded sh -c 'tail -c 65536 "$1" > "$2.tmp" && mv -f "$2.tmp" "$2" && sync' sh "$d/$f" "$o/$f" ||
-            w="$f not written"
+        [ -z "$w" ] && [ -f "$d/$f" ] && [ ! -L "$d/$f" ] || continue
+        bounded sh -c 'e=; [ "$(wc -c < "$1")" -le 65536 ] || e=1d
+            tail -c 65536 "$1" | sed ${e:+-e "$e"} -f "$3" > "$2.tmp" && mv -f "$2.tmp" "$2" && sync' sh "$d/$f" "$o/$f" \
+            "$mk" || w="$f not written"
     done
     if [ -n "$w" ]; then
         say "dead end logs not copied, $w"

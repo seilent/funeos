@@ -596,6 +596,8 @@ EOF
     sudo -n mount -t squashfs -o loop,ro "$t/rootfs.squashfs" "$t/rn"
     listing "$t/rs" "$t/orig"
     listing "$t/rn" "$t/$b"
+    sudo -n cmp -s "$t/rn/usr/libexec/funeos-logmask.sed" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" ||
+        die "usr/libexec/funeos-logmask.sed is not the build/rootfs one"
     { awk '{print $1}' "$dir/$b.overlay"; sed 's/ [^ ]*$//' "$dir/$b.deleted" "$dir/$b.modes"; } > "$t/files"
     while IFS= read -r p; do
         while [[ $p != . ]]; do
@@ -1157,6 +1159,8 @@ EOF
         die "vfat.opts or card.opts differs from player/board/$b.h"
     echo "fw-$b: passwords locked, board $b, init scripts end in exit 0, card options as the board"
     "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
+    cmp -s "$t/rn/usr/libexec/funeos-logmask.sed" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" ||
+        die "usr/libexec/funeos-logmask.sed is not the build/rootfs one"
     "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
     python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"
 import os

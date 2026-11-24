@@ -48,8 +48,7 @@ const std::vector<RescueRow> kTable = {
     {"restore", "restore", kRescueVR, P::Data, S::Restore, K::Page, 0, P::Backups, nullptr, {}, 0, {}, A::Row},
     {"keepold", "use the older copy", kRescueVR, P::Data, S::KeepOld, K::Write, 0, P::None, kDatafw, {"takeold"}, 30,
      {"use the older copy?"}, A::Row, "the newer copy is kept aside", "use older copy", "cancel"},
-    {"logs", "copy logs", kRescueVR, P::Data, S::DataCard, K::Write, 0, P::None, kCardfw, {"logs"}, 60,
-     {"copy logs to the card?"}, A::Row, "into funeos-logs on the card", "copy logs", "cancel"},
+    {"logspage", "logs", kRescueVR, P::Data, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"usb", "usb", kRescueVR, P::Data, S::Always, K::Page, 0, P::Usb, nullptr, {}, 0, {}, A::Row},
     {"databack", "back", kRescueVR, P::Data, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
@@ -70,6 +69,13 @@ const std::vector<RescueRow> kTable = {
     {"usbdebug", "usb debugging", kRescueVR, P::Usb, S::Data, K::Write, 0, P::None, kDatafw,
      {"usbdebug", "on"}, 10, {"usb debugging on?"}, A::Row, "adb comes at the next start", "turn on", "cancel"},
     {"usbback", "back", kRescueVR, P::Usb, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
+
+    {"logs", "copy logs", kRescueVR, P::Logs, S::DataCard, K::Write, 0, P::None, kCardfw, {"logs"}, 60,
+     {"copy logs to the card?"}, A::Row, "into funeos-logs on the card", "copy logs", "cancel"},
+    {"fulllogs", "copy full logs", kRescueVR, P::Logs, S::DataCard, K::Write, 0, P::None, kCardfw, {"logs", "full"},
+     180, {"copy full logs?"}, A::Row, "every log the unit keeps, into funeos-logs", "copy logs", "cancel",
+     "pairings, logins, Wi-Fi keys stay out"},
+    {"logsback", "back", kRescueVR, P::Logs, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
     {"stopstorage", "stop usb storage", kRescueVR, P::Storage, S::Always, K::Exit, 14, P::None, nullptr, {}, 0, {},
      A::Row},
@@ -136,6 +142,8 @@ const char* rescue_page_name(RescuePage p)
         return "backups";
     case P::Storage:
         return "storage";
+    case P::Logs:
+        return "logs";
     case P::None:
         return "none";
     }

@@ -8,7 +8,7 @@
 
 namespace fd {
 
-enum class RescuePage : uint8_t { Top, Settings, Data, Reset, Usb, Firmware, Backups, Storage, None };
+enum class RescuePage : uint8_t { Top, Settings, Data, Reset, Usb, Firmware, Backups, Storage, Logs, None };
 enum class RescueKind : uint8_t { Exit, Read, Write, Page, Back, More, Boot, Set };
 enum class RescueShow : uint8_t {
     Always,

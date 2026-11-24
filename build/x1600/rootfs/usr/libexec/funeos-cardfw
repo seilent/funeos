@@ -43,7 +43,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] unmark [stale]
        funeos-cardfw [-c CARD] [-w SECS] dropsig BOARD NAME JUDGE | dropsig back|gone BOARD NAME...
        funeos-cardfw flashed TWIN MD5 BUILD
-       funeos-cardfw [-c CARD] [-w SECS] backup | logs
+       funeos-cardfw [-c CARD] [-w SECS] backup | logs [full]
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
        funeos-cardfw [-c CARD] [-w SECS] flash BOARD PATH [--unsigned] [--nok] | moveupdate BOARD
        funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | dock on NAME | dock off
@@ -1647,9 +1647,9 @@ cmd_backup() {
 }
 
 cmd_logs() {
-    [ $# = 0 ] || usage
+    case $#${1:-} in 0 | 1full) ;; *) usage ;; esac
     writable || return 1
-    datafw logs "$c/funeos-logs"
+    datafw logs "$c/funeos-logs" ${1:+"$1"}
 }
 
 unit_light() {

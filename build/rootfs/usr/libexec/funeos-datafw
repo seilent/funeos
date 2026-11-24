@@ -10,6 +10,8 @@ o=$dt/funeos.old
 t=$r/tmp/funeos
 lk=$r/tmp/funeos-datafw.lock
 tab=$r/etc/funeos/datatable
+mk=$r/usr/libexec/funeos-logmask.sed
+tw=$r/tmp/funeos-datafw.$$.w
 ps=$r/sys/class/power_supply
 board=
 read -r board 2> /dev/null < "$r/etc/funeos/board"
@@ -30,7 +32,7 @@ say() {
 usage() {
     cat >&2 << EOF
 usage: funeos-datafw journal [mark]
-       funeos-datafw backup DIR | logs DIR | restore TAR | takeold | reset device|user | factory | battery
+       funeos-datafw backup DIR | logs DIR [full] | restore TAR | takeold | reset device|user | factory | battery
        funeos-datafw usbdebug on | set KEY VALUE
 EOF
     exit 1
@@ -562,17 +564,48 @@ cmd_backup() {
 }
 
 masked() {
-    sed -e 's/[0-9A-Fa-f][0-9A-Fa-f]\(:[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx:xx:xx:xx:xx:xx/g' \
-        -e 's/[0-9A-Fa-f][0-9A-Fa-f]\(_[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx_xx_xx_xx_xx_xx/g' "$1" > "$2"
+    sed ${3:+-e "$3"} -f "$mk" "$1" > "$2"
+}
+
+capped() {
+    local x=$tw/cap rc=0 n e=
+    ( umask 077 && tail -c "$3" "$1" > "$x" ) || rc=1
+    n=$(wc -c < "$1" 2> /dev/null)
+    [ $n -le "$3" ] 2> /dev/null || e=1d
+    [ $rc = 0 ] && masked "$x" "$2" $e || rc=1
+    rm -f "$x"
+    return $rc
+}
+
+one() {
+    local l
+    [ -f "$1" ] && [ ! -L "$1" ] || return 0
+    case $1 in
+        "$d"/*)
+            l=$(printf '%s\n' "${1#"$d"/}" | classify)
+            case ${l%% *} in secret | never) return 0 ;; esac
+            ;;
+    esac
+    capped "$@"
+}
+
+rec() {
+    local f
+    real "$1" || return 0
+    mkdir "$2" || return 1
+    for f in "$1"/info "$1"/kernel-state "$1"/dmesg-ramoops-[0-9]* "$1"/console-ramoops-[0-9]* \
+        "$1"/pmsg-ramoops-[0-9]*; do
+        one "$f" "$2/${f##*/}" "$3" || return 1
+    done
 }
 
 copy_logs() {
-    local p=$1 f
+    local p=$1 c=$2 f k s u
+    ( umask 077 && mkdir "$tw" ) || return 1
     for f in "$d/crash.log" "$d/crash.log.1" "$d/hang.log" "$d/hang.log.1" "$t/funeos.log" "$t/funeos.log.1" \
         "$r/tmp/funeos-boot" "$r/tmp/funeos-kernel-state" "$d/runs" "$d/crashnet" "$d/crashnet.build" \
         "$d/cardfw.flashed"; do
-        [ -f "$f" ] && [ ! -L "$f" ] || continue
-        masked "$f" "$p/${f##*/}" || return 1
+        one "$f" "$p/${f##*/}" "$c" || return 1
     done
     if [ -f "$d/crash.rec" ] && [ ! -L "$d/crash.rec" ]; then
         cp "$d/crash.rec" "$p/crash.rec" || return 1
@@ -580,33 +613,108 @@ copy_logs() {
     if real "$d/kcrash"; then
         mkdir "$p/kcrash" || return 1
         for f in "$d"/kcrash/*; do
-            [ -f "$f" ] && [ ! -L "$f" ] || continue
-            masked "$f" "$p/kcrash/${f##*/}" || return 1
+            one "$f" "$p/kcrash/${f##*/}" "$c" || return 1
+        done
+        k=
+        for f in "$d"/kcrash/k[0-9][0-9][0-9][0-9][0-9][0-9]; do
+            real "$f" && k=$f
+        done
+        [ -z "$k" ] || rec "$k" "$p/kcrash/${k##*/}" "$c" || return 1
+    fi
+    if [ ! -L "$d/settings.ini" ]; then
+        s=$tw/s
+        ( umask 077 && ini drop secret "$d/settings.ini" > "$s" ) && masked "$s" "$p/settings.ini" ||
+            { rm -f "$s"; return 1; }
+        rm -f "$s"
+    fi
+    if [ -f "$r/usr/libexec/funeos-cardfw" ]; then
+        u=$tw/u
+        ( umask 077 && sh "$r/usr/libexec/funeos-cardfw" unit > "$u" 2>&1 )
+        masked "$u" "$p/unit.txt" || { rm -f "$u"; return 1; }
+        rm -f "$u"
+    fi
+    for f in "$t/funeos-bt.log" "$t/funeos-bt.log.1"; do
+        one "$f" "$p/${f##*/}" "$c" || return 1
+    done
+    if real "$t/funeos-bt"; then
+        mkdir "$p/funeos-bt" || return 1
+        for f in bluealsad.log bluealsad.log.1 bluetoothd.log bluetoothd.log.1 hciattach.log bus.log btmgmt.log; do
+            one "$t/funeos-bt/$f" "$p/funeos-bt/$f" "$c" || return 1
         done
     fi
-    ini drop secret "$d/settings.ini" > "$p/settings.ini.tmp" && masked "$p/settings.ini.tmp" "$p/settings.ini" ||
-        return 1
-    rm -f "$p/settings.ini.tmp"
-    if [ -f "$r/usr/libexec/funeos-cardfw" ]; then
-        sh "$r/usr/libexec/funeos-cardfw" unit > "$p/unit.tmp" 2>&1
-        masked "$p/unit.tmp" "$p/unit.txt" || return 1
-        rm -f "$p/unit.tmp"
+    k=$tw/k
+    ( umask 077 && "$r/bin/dmesg" < /dev/null > "$k" 2>&1 )
+    capped "$k" "$p/dmesg.txt" "$c" || { rm -f "$k"; return 1; }
+    rm -f "$k"
+    sync
+}
+
+copy_full() {
+    local p=$1 c=524288 f k
+    copy_logs "$p" "$c" || return 1
+    if real "$t/funeos-bt"; then
+        for f in hciattach.log.1 bus.log.1 btmgmt.log.1; do
+            one "$t/funeos-bt/$f" "$p/funeos-bt/$f" "$c" || return 1
+        done
     fi
+    for f in "$t/funeos-wifi.log" "$d/fatfix.log" "$d/fatfix.log.1" "$d/fatfix.out" "$t/funeos.fatck.out" \
+        "$t/funeos.fatfix.out" "$d/sleep.log" "$r/tmp/funeos-pstore-state" "$r/tmp/funeos-rescue.key" "$d/tefail" \
+        "$d/tefail.boot" "$d/tefail.session" "$d/dreboot" "$d/taintreboot" "$d/crash.seen" "$d/shutdown.id" \
+        "$d/kstrike" "$d/fatcheck.vol" "$d/sd.writer" "$t/funeos.crashes" "$d/gpufail" "$d/gpu.hang" \
+        "$t/funeos-gl.log" "$t/funeos-gl.log.1"; do
+        one "$f" "$p/${f##*/}" "$c" || return 1
+    done
+    if real "$r/run/funeos-wifi"; then
+        mkdir "$p/funeos-wifi" || return 1
+        for f in wpa_supplicant.log wpa_supplicant.log.1 udhcpc.log udhcpc.log.1; do
+            one "$r/run/funeos-wifi/$f" "$p/funeos-wifi/$f" "$c" || return 1
+        done
+    fi
+    if real "$d/kcrash"; then
+        for k in "$d"/kcrash/k[0-9][0-9][0-9][0-9][0-9][0-9]; do
+            [ -e "$p/kcrash/${k##*/}" ] || rec "$k" "$p/kcrash/${k##*/}" "$c" || return 1
+        done
+    fi
+    if real "$r/sys/fs/pstore"; then
+        mkdir "$p/pstore" || return 1
+        for f in "$r"/sys/fs/pstore/dmesg-ramoops-[0-9]* "$r"/sys/fs/pstore/console-ramoops-[0-9]* \
+            "$r"/sys/fs/pstore/pmsg-ramoops-[0-9]*; do
+            one "$f" "$p/pstore/${f##*/}" "$c" || return 1
+        done
+    fi
+    f=
+    read -r f 2> /dev/null < "$r/proc/sys/kernel/tainted"
+    [ -z "$f" ] || printf '%s\n' "$f" > "$p/tainted" || return 1
     sync
 }
 
 cmd_logs() {
-    local out=${1:-} x
-    [ $# = 1 ] || usage
+    local out=${1:-} f=${2:-} x free
+    case $#$f in 1 | 2full) ;; *) usage ;; esac
+    [ -s "$mk" ] || { say "no log mask $mk"; return 1; }
     begin
     [ $? != 1 ] || return 1
     table_ok || return 1
     real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
     real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
-    x=$(stamp "$out" "$board" "")
+    if [ -n "$f" ]; then
+        free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
+        case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
+        if [ "$free" -lt 24576 ]; then
+            say "card free ${free} KB, the logs need 24576 KB"
+            return 1
+        fi
+        x=$(stamp "$out" "$board-full" "")
+    else
+        x=$(stamp "$out" "$board" "")
+    fi
     part=$x.part.$$
     mkdir "$part" || { say "${part##*/} not made"; part=; return 1; }
-    step 55 copy_logs "$part" || { say "logs not copied"; return 1; }
+    if [ -n "$f" ]; then
+        step 170 copy_full "$part" || { say "logs not copied"; return 1; }
+    else
+        step 55 copy_logs "$part" 262144 || { say "logs not copied"; return 1; }
+    fi
     none "$x" && mv "$part" "$x" || { say "${x##*/} not placed"; return 1; }
     part=
     sync
@@ -981,6 +1089,7 @@ on_exit() {
     local rc=$?
     trap - EXIT
     [ -z "$part" ] || rm -rf "${part:?}"
+    rm -rf "${tw:?}"
     [ $rc = 0 ] || [ $run = 0 ] || journal
     unlock
     if [ $left = 1 ]; then

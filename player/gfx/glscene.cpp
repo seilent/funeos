@@ -179,6 +179,8 @@ bool GlsWriter::flush()
     if (!fam_on_ || !ok_)
         return ok_;
     fam_on_ = false;
+    if (frames_ == 0)
+        return ok_ = false;
     std::vector<uint8_t> raw, out;
     put32(raw, frames_);
     raw.insert(raw.end(), fam_.begin(), fam_.end());
@@ -335,7 +337,7 @@ bool GlsReader::read(uint32_t& type, uint32_t& raw)
         why_ = "unknown record type " + std::to_string(type);
         return false;
     }
-    if (raw > limit || (type == kFrame && raw != limit) || packed > compressBound(raw)) {
+    if (raw > limit || (type == kFrame && raw != limit) || packed == 0 || packed > compressBound(raw)) {
         why_ = "record " + std::to_string(type) + " sizes out of range";
         return false;
     }

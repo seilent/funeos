@@ -1,13 +1,14 @@
 # Third Party Components
 
-funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The `player` image and its
-binaries contain the components below, taken from the link maps of `funeos`, `funeos-fbmsg`, `funeos-fatck`,
-`funeos-syncfs`, `funeos-fwsig`, `funeos-abrefill`, `funeos-wdt`, `funeos-drmprobe`, `funeos-gl`, `bluetoothd`,
-`bluealsad`, `amixer` and `umtprd`. Each release attaches the source asset named in the tables; `player/build.sh`,
-`player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`, `build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`,
-`build/pkg/e2fsprogs.sh`, `build/pkg/wpa_supplicant.sh`, `build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`,
-`kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and check them by sha256. The image carries the
-license text of each component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
+funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The images and their
+binaries contain the components below, taken from the link maps and link lines of `funeos`, `funeos-rescue`,
+`funeos-fbmsg`, `funeos-fatck`, `funeos-syncfs`, `funeos-fwsig`, `funeos-abrefill`, `funeos-wdt`, `funeos-drmprobe`,
+`funeos-gl`, `funeos-web`, `bluetoothd`, `bluealsad`, `amixer` and `umtprd`. Each release attaches the source asset
+named in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`,
+`build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`, `build/pkg/e2fsprogs.sh`, `build/pkg/wpa_supplicant.sh`,
+`build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`, `kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and
+check them by sha256. Each image carries the license texts of its components in `/usr/share/doc/funeos/licenses/`,
+copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
 
@@ -21,7 +22,7 @@ license text of each component in `/usr/share/doc/funeos/licenses/`, copied from
 | Tremor | `820fb323`, `vorbisfile.c` patched with `player/audio/patches/tremor-rescale64.patch` | BSD-3-Clause | https://gitlab.xiph.org/xiph/tremor | `tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz` |
 | Opus | 1.5.2 | BSD-3-Clause | https://opus-codec.org/ | `opus-1.5.2.tar.gz` |
 | opusfile | 0.12 | BSD-3-Clause | https://opus-codec.org/ | `opusfile-0.12.tar.gz` |
-| tinyalsa | 2.0.0 | BSD-3-Clause | https://github.com/tinyalsa/tinyalsa | `tinyalsa-2.0.0.tar.gz` |
+| tinyalsa | 2.0.0, `pcm.c` patched by `player/audio/build.sh` | BSD-3-Clause | https://github.com/tinyalsa/tinyalsa | `tinyalsa-2.0.0.tar.gz` |
 | libjpeg-turbo | 2.1.5.1 | IJG and BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo | `libjpeg-turbo-2.1.5.1.tar.gz` |
 | libspng | 0.7.4 | BSD-2-Clause | https://github.com/randy408/libspng | `libspng-0.7.4.tar.gz` |
 | zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |
@@ -32,13 +33,13 @@ license text of each component in `/usr/share/doc/funeos/licenses/`, copied from
 | QR Code generator (C) | 1.8.0 (`720f62bd`) | MIT | https://github.com/nayuki/QR-Code-generator | `qrcodegen.c`, `qrcodegen.h` |
 | bs2b filter (ported) | 3.1.0 | MIT | https://sourceforge.net/projects/bs2b/ | `libbs2b-3.1.0.tar.gz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
-| Mbed TLS | 3.6.7, config `player/net/funeos_net_mbedtls.h` (TempoTec V1, HiBy R1, Sony NW-A105), `player/sig/mbedtls_sig_config.h` (Hidizs AP80) | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
+| Mbed TLS | 3.6.7, config `player/net/funeos_net_mbedtls.h` (TempoTec V1, HiBy R1, Sony NW-A105), `player/sig/mbedtls_sig_config.h` (Hidizs AP80, Pocket Block) | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
 
-## funeos on the Pocket Block (`BOARD=pb`, not in a Blockie image yet)
+## funeos on the Pocket Block (`BOARD=pb`, not in a Blockie image)
 
-The `pb` build links the table above, except musl and tinyalsa, with the GCC 14.3.0 runtime of
+The `pb` build links the table above, except musl, tinyalsa and libdbus, with the GCC 14.3.0 runtime of
 `aarch64--glibc--stable-2025.08-1` (libstdc++, libgcc and libgcc_eh linked statically, GPL-3.0-or-later with the GCC
 Runtime Library Exception), and links these Fedora 44 libraries dynamically, as `build/pb/sysroot.txt` pins them:
 
@@ -77,8 +78,8 @@ One static binary built with `aarch64--musl--stable-2026.08-1`. It links:
 | HarfBuzz, built with `HB_TINY` | 14.3.0 | Old MIT; the USE table data from `src/ms-use/` MIT | https://github.com/harfbuzz/harfbuzz | `harfbuzz-14.3.0.tar.xz` (sha256 `16070d77cfc4ba1f1e7327e83bf9b3f55898081cabdb94e56a33e04fc8874eae`) |
 | stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
 
-The Blockie image that ships `pbrec` ships the funeOS source of the commit it is built from, as it does for `pb`. The
-Selawik faces (Fonts) come beside the binary in `fonts/` with `OFL.txt`.
+The Blockie image that ships `pbrec` ships the funeOS source of the commit it is built from. The Selawik faces (Fonts)
+come beside the binary in `fonts/` with `OFL.txt`.
 
 ## bluetoothd (`/usr/libexec/funeos-bt/bluetoothd`)
 
@@ -110,7 +111,7 @@ Selawik faces (Fonts) come beside the binary in `fonts/` with `OFL.txt`.
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 `player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
-assets of `bluetoothd`, `bluealsad` and `amixer` and prints their sha256.
+assets of `bluetoothd`, `bluealsad`, `amixer` and the Sony NW-A105 BlueZ and D-Bus tools and prints their sha256.
 
 ## amixer (`/usr/bin/amixer`, TempoTec V1 and HiBy R1)
 
@@ -125,13 +126,14 @@ assets of `bluetoothd`, `bluealsad` and `amixer` and prints their sha256.
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| uMTP-Responder | 1.8.1 with `player/mtp/patches/0001-names-part-files-write-errors.patch`, `0002-funeos-channel.patch`, `0003-scrobbler-log-visible.patch` and `0004-ffs-io-thread-survives-an-endpoint-reset.patch` | GPL-3.0-or-later | https://github.com/viveris/uMTP-Responder | `umtprd-1.8.1-funeos-src.tar.gz` (the upstream `umtprd-1.8.1.tar.gz`, the patches, the tests and `player/mtp/build.sh`) |
+| uMTP-Responder | 1.8.1 with `player/mtp/patches/0001-names-part-files-write-errors.patch`, `0002-funeos-channel.patch`, `0003-scrobbler-log-visible.patch` and `0004-ffs-io-thread-survives-an-endpoint-reset.patch` | GPL-3.0-or-later | https://github.com/viveris/uMTP-Responder | `umtprd-1.8.1-funeos-src.tar.gz` (the upstream `umtprd-1.8.1.tar.gz`, the patches, the tests, `player/mtp/build.sh`, `player/objects.sh` and `player/jobs.sh`) |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 `player/mtp/build.sh src` writes `umtprd-1.8.1-funeos-src.tar.gz` (`gzip`, fixed tar order, owner and times). Its
-`build.sh mips` (bash 5.1 or later) builds the same static binary from it; the image installs from the card through
-the recovery with no signature check, so a rebuilt `umtprd` installs the same way.
+`build.sh mips` (bash 5.1 or later) builds the same static binary from it; the V1 and R1 images install from the card
+through the recovery with no signature check, so a rebuilt `umtprd` installs the same way. `BOARD=a105 build.sh a64`
+builds the NW-A105 binary from it.
 
 ## Service Helpers (`/usr/libexec/funeos-svc/<id>/funeos-<id>`, TempoTec V1, HiBy R1 and Sony NW-A105)
 
@@ -146,7 +148,7 @@ Each script builds one static MIPS binary set with the player toolchain from sou
 |---|---|---|---|---|---|
 | `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` (built by `build/pkg/mtd-utils.sh` with `build/pkg/pkg.sh` and `player/objects.sh`) |
 | `busybox` | BusyBox, config `build/pkg/busybox-x1600.config`, `stime` calls replaced by `build/pkg/busybox.sh` | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh` with `build/pkg/busybox-x1600.config` and `build/pkg/pkg.sh`) |
-| `adbd` (not in an image yet: the V1 and R1 images ship the stock adbd; the aarch64 build is under Sony NW-A105 Tools) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0 | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz`, the patches, `build/pkg/adbd/build.sh` |
+| `adbd` (in no image: the V1 and R1 images ship the stock adbd; the aarch64 build is under Sony NW-A105 Tools) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0 | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz`, the patches, `build/pkg/adbd/build.sh` |
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
@@ -194,9 +196,11 @@ Each script builds static aarch64 binaries with the a64 player toolchain from so
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Linux, Ingenic X1600 SDK v6.0 (`xImage`) | 4.4.94 | GPL-2.0-only | ftp://ftp.ingenic.com.cn/DevSupport/X1600/01_SW/06_kernel4.4.94_X1600-sdk_v6.0-20240606/ (user `ingenic_public`, password `BFdg2f9B12`) | `ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz` (the SDK `kernel/kernel-4.4.94` tree) |
-| hiby-custom-kernel patches 0001 to 0018, `compare.py`, `Containerfile`, module `soc_fb`; modules `sa_sound_hbc3000` and `codec_cs43198_dual` with changes; module `x1600_tempotec_v1_sound_card` from the R3 Pro II `x1600_hiby_r3proii_sound_card`; module `soc_aic` from `e1c5915` with changes; module `soc_msc` with changes; module `sa_earpods_adc` (set `remote`) | `4c7d47e` | GPL-2.0-only | https://github.com/Jepl4r/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and `kernel/dts/` with the device tree source the xImage was built from, decompiled from the stock V1 kernel) |
-| hiby-custom-kernel module `sa_sound_switch` with changes (set `remote`); module `keyboard_adc` from the R3 Pro II `keyboard_adc`, with changes, one source with the R1 `keyboard_adc_multifunc` (set `keys`); module `leds_sgm31324_add` from the R3 Pro II `leds_sgm31324_add`, with changes (set `led`); module `cw2015` with changes (set `gauge`); module `cst8xx_touch` from the R1 `cst8xx_touch`, with changes, one source with the R1 build (set `touch`) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` |
-| funeOS kernel modules (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| hiby-custom-kernel patches 0001 to 0018, `compare.py`, module `soc_msc` with changes (set `msc`, not in the default) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and `kernel/dts/` with the device tree source the xImage was built from, decompiled from the stock V1 kernel) |
+| `Containerfile` (the kernel build environment) | unpinned | GPL-2.0 (repository LICENSE) | https://github.com/MatthewBriggs/hiby-r1-linux-kernel-compiling | `funeos-kernel-<tree hash>.tar.gz` |
+| hiby-custom-kernel modules, with changes: `soc_fb`; `sa_sound_hbc3000`; `codec_cs43198_dual`; `x1600_tempotec_v1_sound_card` from the R3 Pro II `x1600_hiby_r3proii_sound_card`; `soc_aic`; `sa_earpods_adc` (set `remote`); `sa_sound_switch` (set `remote`); `keyboard_adc` from the R3 Pro II `keyboard_adc`, one source with the R1 `keyboard_adc_multifunc` (set `keys`); `leds_sgm31324_add` from the R3 Pro II `leds_sgm31324_add` (set `led`); `cw2015` (set `gauge`); `cst8xx_touch` from the R1 `cst8xx_touch`, one source with the R1 build (set `touch`) | unpinned | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel (a later copy of the original repository) | `funeos-kernel-<tree hash>.tar.gz` |
+| funeOS kernel patches 0019 to 0023, `v1-kbuild-gzip-n.patch`, `v1-x1600-cpufreq.patch` and module `v1_cpufreq` (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| Linux commit `9564a8cf422d`, backported as `v1-kbuild-pound.patch` | `9564a8cf422d` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=9564a8cf422d | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver (SDK `drivers/power/cw2015_battery.c`, `include/linux/power/cw2015_battery.h`), which module `cw2015` comes from through hiby-custom-kernel (set `gauge`) | 4.4.94 | GPL-2.0-only | the Ingenic SDK above | `funeos-kernel-<tree hash>.tar.gz` |
 | `hbc3000.fw` (HBC3000 FPGA configuration, `kernel/hbc3000/`, built by `kernel/hbc3000/build.sh` with yowasp-yosys 0.71.0.0.post1285, yowasp-nextpnr-himbaechel-gowin 0.11.1.89.post871.dev0 and apycula 0.35) | this repo | GPL-3.0-or-later | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 
@@ -208,9 +212,11 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Linux, Ingenic X1600 SDK v6.0 (`xImage`), the same build as the V1 kernel | 4.4.94 | GPL-2.0-only | ftp://ftp.ingenic.com.cn/DevSupport/X1600/01_SW/06_kernel4.4.94_X1600-sdk_v6.0-20240606/ (user `ingenic_public`, password `BFdg2f9B12`) | `ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz` (the SDK `kernel/kernel-4.4.94` tree) |
-| hiby-custom-kernel patches 0001 to 0018, `compare.py`, `Containerfile`, module `soc_fb`; module `soc_aic` from `e1c5915` with changes; module `soc_msc` with changes (set `msc`, not in the default); modules `codec_cs43131` and `x1600_hiby_r1_sound_card` built on the V1 `codec_cs43198_dual` and `x1600_tempotec_v1_sound_card` (set `codec`); module `sa_earpods_adc` (set `remote`) | `4c7d47e` | GPL-2.0-only | https://github.com/Jepl4r/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/` with `kernel/boards/r1/`, and `kernel/dts/`; the stock R1 device tree is the V1 one) |
-| hiby-custom-kernel module `sa_sound_switch` with changes (set `remote`); module `keyboard_adc_multifunc` with changes, one source with the R3 Pro II `keyboard_adc` (set `keys`); module `cw2015` with changes (set `gauge`); module `cst8xx_touch` with changes, one source with the V1 build (set `touch`) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` |
-| funeOS kernel modules (`kernel/modules/`; set `cpufreq` not in the R1 default) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| hiby-custom-kernel patches 0001 to 0018, `compare.py`, module `soc_msc` with changes (set `msc`, not in the default) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/` with `kernel/boards/r1/`, and `kernel/dts/`; the stock R1 device tree is the V1 one) |
+| `Containerfile` (the kernel build environment) | unpinned | GPL-2.0 (repository LICENSE) | https://github.com/MatthewBriggs/hiby-r1-linux-kernel-compiling | `funeos-kernel-<tree hash>.tar.gz` |
+| hiby-custom-kernel modules, with changes: `soc_fb`; `soc_aic`; `codec_cs43131` and `x1600_hiby_r1_sound_card` in `kernel/boards/r1/modules/` (set `codec`); `sa_earpods_adc` (set `remote`); `sa_sound_switch` (set `remote`); `keyboard_adc_multifunc`, one source with the R3 Pro II `keyboard_adc` (set `keys`); `cw2015` (set `gauge`); `cst8xx_touch`, one source with the V1 build (set `touch`) | unpinned | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel (a later copy of the original repository) | `funeos-kernel-<tree hash>.tar.gz` |
+| funeOS kernel patches 0019 to 0023, `v1-kbuild-gzip-n.patch`, `v1-x1600-cpufreq.patch` and module `v1_cpufreq` (`kernel/modules/`; set `cpufreq` not in the R1 default) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| Linux commit `9564a8cf422d`, backported as `v1-kbuild-pound.patch` | `9564a8cf422d` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=9564a8cf422d | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver (SDK `drivers/power/cw2015_battery.c`, `include/linux/power/cw2015_battery.h`), which module `cw2015` comes from through hiby-custom-kernel (set `gauge`) | 4.4.94 | GPL-2.0-only | the Ingenic SDK above | `funeos-kernel-<tree hash>.tar.gz` |
 
 `kernel/build.sh source DIR` writes the same two tarballs; each release with an R1 image attaches them.
@@ -320,6 +326,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `libspng.txt` | libspng `LICENSE` |
 | `zlib.txt` | zlib `LICENSE` |
 | `bs2b.txt` | libbs2b `COPYING` |
+| `qrcodegen.txt` | the license comment at the top of `qrcodegen.h` |
 | `stb_truetype.txt`, `dr_libs.txt` | the license section at the end of `stb_truetype.h` and `dr_flac.h` |
 | `fribidi.txt` | GNU FriBidi `COPYING` (LGPL-2.1) |
 | `harfbuzz.txt` | HarfBuzz `COPYING` (Old MIT), then `src/ms-use/COPYING` (MIT) |
@@ -374,8 +381,8 @@ The release ships as built:
   replaces (`license` GPL, GPL v2, or GPL and additional rights for `cywdhd` in their modinfo, no source published)
   and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
-- No Blockie image ships the `pb` `funeos` yet. When one does, it carries libmad, libdemac and FDK AAC, with the source
-  of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.
+- The `pb` `funeos` links libmad, libdemac and FDK AAC together. No Blockie image ships it; one that does carries the
+  source of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.
 - `bluealsad` links libbluetooth (GPL-2.0-or-later) and libopenaptx (GPL-3.0-or-later) together with FDK AAC.
 - libopenaptx's README adds use restrictions beyond GPL-3.0-or-later; `bluealsad` ships with it as built.
 

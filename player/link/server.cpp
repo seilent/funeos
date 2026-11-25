@@ -459,7 +459,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     uint32_t key = (uint32_t)p.cls | (uint32_t)svc_open(p) << 2 | (uint32_t)kinds_bit(p) << 3 |
                    (uint32_t)slots(p) << 4 | (uint32_t)p.card_log << 5 | (uint32_t)scrob_bit(p) << 6 |
                    (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10 |
-                   (uint32_t)now_scan << 13 | (uint32_t)pages_bit(p) << 14;
+                   (uint32_t)now_scan << 13 | (uint32_t)pages_bit(p) << 14 | (uint32_t)about_bit(p) << 15;
     StateBody one;
     StateBody* b = nullptr;
     for (StateBody& x : bodies_)
@@ -503,6 +503,19 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         if (sig.card_free >= 0)
             w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
                 .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
+        if (about_bit(p)) {
+            for (const LinkAboutLine& a : app_.link_about(true))
+                w.rec(proto::tag::STATE::aboutLine, link_about_rec(a));
+            if constexpr (board::kHasWifi)
+                w.str(proto::tag::STATE::appsWord, app_.link_apps_word());
+            if (sig.scrob_parked) {
+                Scrobble mode = (Scrobble)sig.scrob_mode;
+                std::string word = scrobble_shown(mode, true);
+                w.u8(proto::tag::STATE::scrobParked, sig.scrob_parked);
+                if (word != scrobble_shown(mode))
+                    w.str(proto::tag::STATE::scrobWord, word);
+            }
+        }
     }
     LinkWriter w = b->w;
     int64_t sent = clock_().boot;
@@ -708,6 +721,14 @@ bool LinkServer::card_reader() const
 {
     for (const auto& p : peers_)
         if (comp(*p) && p->card_read && p->hello && !p->refused && p->s->open())
+            return true;
+    return false;
+}
+
+bool LinkServer::about_linked() const
+{
+    for (const auto& p : peers_)
+        if (about_bit(*p) && p->hello && !p->refused && p->s->open())
             return true;
     return false;
 }
@@ -2841,7 +2862,8 @@ uint64_t link_features(bool art)
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
                  1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay |
                  1ull << f::outputKinds | 1ull << f::libSections | 1ull << f::playlistEdit | 1ull << f::trackInfo |
-                 1ull << f::artistSongs | 1ull << f::libPages | 1ull << f::nowState | 1ull << f::rowPages;
+                 1ull << f::artistSongs | 1ull << f::libPages | 1ull << f::nowState | 1ull << f::rowPages |
+                 1ull << f::about;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (art)

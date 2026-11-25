@@ -355,6 +355,7 @@ public:
     }
     const std::string& sheet_title() const { return sheet_.title; }
     std::vector<std::string> sheet_values() const;
+    std::vector<SettingsPage::Item> sheet_lines() const;
     int sheet_edit() const { return menu_.edit(); }
     int sheet_panel_h() const { return menu_.panel_h(); }
     bool menu_read_only() const { return menu_.read_only(); }
@@ -447,6 +448,8 @@ public:
                        bool books, bool now_bit = false, bool keyed = false) const;
     LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
+    std::vector<LinkAboutLine> link_about(bool live) const;
+    const std::string& link_apps_word() const { return apps_sub_; }
     uint32_t link_sigs() const { return link_sigs_; }
     std::shared_ptr<const Snapshot> link_library() const;
     LinkQpSig link_qp_sig() const;
@@ -4711,6 +4714,7 @@ private:
     AppsSend* apps_send_ = nullptr;
     AppsModel apps_m_;
     std::string apps_sub_ = "no apps", apps_target_, apps_file_, apps_ask_id_;
+    uint32_t apps_rev_ = 0;
     uint8_t scrob_parked_ = 0;
     std::vector<uint8_t> apps_sha_, apps_asked_sha_;
     std::string apps_asked_;

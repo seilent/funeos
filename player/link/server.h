@@ -91,6 +91,11 @@ struct LinkSig {
     uint32_t ahead_ms = 0;
     bool book = false, stretch = false, sleep_end = false;
     uint32_t speed = 100;
+    uint32_t pcm_rate = 0, apps = 0;
+    int pcm_format = 0, scrob_mode = 0;
+    bool pcm_dop = false, adb_off = false, gpu_off = false, about_large = false;
+    uint8_t scrob_parked = 0;
+    int64_t about_free = -1, about_total = -1;
 
     bool same(const LinkSig& o) const
     {
@@ -107,7 +112,10 @@ struct LinkSig {
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
                upd_hold == o.upd_hold && buffering == o.buffering && book == o.book && stretch == o.stretch &&
                sleep_end == o.sleep_end && speed == o.speed && scan_failed == o.scan_failed &&
-               folders == o.folders && svc_fav == o.svc_fav;
+               folders == o.folders && svc_fav == o.svc_fav && pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
+               pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && apps == o.apps &&
+               scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode && about_free == o.about_free &&
+               about_total == o.about_total && about_large == o.about_large;
     }
 };
 
@@ -235,6 +243,7 @@ public:
     bool live_peer(const std::string& device) const;
     bool card_reader() const;
     bool card_linked() const;
+    bool about_linked() const;
     bool scrob_defer(int64_t now) const;
     size_t sessions() const { return peers_.size(); }
     size_t play_waits() const { return play_waits_.size(); }
@@ -507,6 +516,10 @@ private:
     bool now_bit(const Peer& p) const
     {
         return feature(proto::feature::nowState) && p.s->app_bit(proto::feature::nowState);
+    }
+    bool about_bit(const Peer& p) const
+    {
+        return comp(p) && feature(proto::feature::about) && p.s->app_bit(proto::feature::about);
     }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);

@@ -97,6 +97,7 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
 #endif
         return;
     }
+    reply.about = app_.link_about(false);
     if (svc_)
         reply.services = svc_->services();
     bind_issue(reply, app_features);

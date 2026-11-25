@@ -19,6 +19,14 @@ struct LinkEqSlot {
     std::string key, label;
 };
 
+struct LinkAboutLine {
+    std::string title, value;
+    bool mixed = false;
+    bool operator==(const LinkAboutLine& o) const { return title == o.title && value == o.value && mixed == o.mixed; }
+};
+
+LinkWriter link_about_rec(const LinkAboutLine& a);
+
 struct LinkHello {
     std::string board, version;
     uint16_t screen_w = 0, screen_h = 0, backdrop_w = 0, backdrop_h = 0;
@@ -35,6 +43,7 @@ struct LinkHello {
     uint64_t boot_id = 0;
     std::string web_nonce, web_id;
     bool web_account = false;
+    std::vector<LinkAboutLine> about;
 };
 
 struct LinkCommand {

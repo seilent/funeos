@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "22"},
+    {"minor", "23"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -191,8 +191,9 @@ inline constexpr Code kFeatures[] = {
     {"libPages", 51},
     {"nowState", 52},
     {"rowPages", 53},
+    {"about", 54},
 };
-inline constexpr int kFeatureCount = 51;
+inline constexpr int kFeatureCount = 52;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -468,6 +469,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 25, "webNonce", "bytes", Kind::Bytes, false},
     {"HELLO.reply", 26, "webId", "bytes", Kind::Bytes, false},
     {"HELLO.reply", 27, "webAccount", "bool", Kind::Bool, false},
+    {"HELLO.reply", 28, "aboutLine", "AboutLine", Kind::Rec, true},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -536,6 +538,10 @@ inline constexpr Tag kTags[] = {
     {"STATE", 63, "genre", "str", Kind::Str, false},
     {"STATE", 64, "folder", "str", Kind::Str, false},
     {"STATE", 65, "albumKey", "str", Kind::Str, false},
+    {"STATE", 66, "aboutLine", "AboutLine", Kind::Rec, true},
+    {"STATE", 67, "appsWord", "str", Kind::Str, false},
+    {"STATE", 68, "scrobParked", "u8", Kind::U8, false},
+    {"STATE", 69, "scrobWord", "str", Kind::Str, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -1135,13 +1141,16 @@ inline constexpr Tag kTags[] = {
     {"TrashRow", 3, "dir", "bool", Kind::Bool, false},
     {"TrashRow", 4, "size", "u64", Kind::U64, false},
     {"TrashRow", 5, "files", "u32", Kind::U32, false},
+    {"AboutLine", 1, "title", "str", Kind::Str, false},
+    {"AboutLine", 2, "value", "str", Kind::Str, false},
+    {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 699;
+inline constexpr int kTagCount = 707;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 22;
+inline constexpr int64_t minor = 23;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1286,6 +1295,7 @@ inline constexpr int cardFiles = 50;
 inline constexpr int libPages = 51;
 inline constexpr int nowState = 52;
 inline constexpr int rowPages = 53;
+inline constexpr int about = 54;
 }
 
 namespace msg {
@@ -1627,6 +1637,7 @@ inline constexpr uint8_t bootId = 24;
 inline constexpr uint8_t webNonce = 25;
 inline constexpr uint8_t webId = 26;
 inline constexpr uint8_t webAccount = 27;
+inline constexpr uint8_t aboutLine = 28;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -1699,6 +1710,10 @@ inline constexpr uint8_t listKey = 62;
 inline constexpr uint8_t genre = 63;
 inline constexpr uint8_t folder = 64;
 inline constexpr uint8_t albumKey = 65;
+inline constexpr uint8_t aboutLine = 66;
+inline constexpr uint8_t appsWord = 67;
+inline constexpr uint8_t scrobParked = 68;
+inline constexpr uint8_t scrobWord = 69;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -2592,6 +2607,11 @@ inline constexpr uint8_t path = 2;
 inline constexpr uint8_t dir = 3;
 inline constexpr uint8_t size = 4;
 inline constexpr uint8_t files = 5;
+}
+namespace AboutLine {
+inline constexpr uint8_t title = 1;
+inline constexpr uint8_t value = 2;
+inline constexpr uint8_t mixed = 3;
 }
 }
 

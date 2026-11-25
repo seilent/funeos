@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 22
+const minor 23
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -141,6 +141,7 @@ feature cardFiles 50
 feature libPages 51
 feature nowState 52
 feature rowPages 53
+feature about 54
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -321,6 +322,7 @@ tag HELLO.reply 24 bootId u64 one
 tag HELLO.reply 25 webNonce bytes one
 tag HELLO.reply 26 webId bytes one
 tag HELLO.reply 27 webAccount bool one
+tag HELLO.reply 28 aboutLine AboutLine list
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -392,6 +394,10 @@ tag STATE 62 listKey str one
 tag STATE 63 genre str one
 tag STATE 64 folder str one
 tag STATE 65 albumKey str one
+tag STATE 66 aboutLine AboutLine list
+tag STATE 67 appsWord str one
+tag STATE 68 scrobParked u8 one
+tag STATE 69 scrobWord str one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -1073,3 +1079,6 @@ tag TrashRow 2 path str one
 tag TrashRow 3 dir bool one
 tag TrashRow 4 size u64 one
 tag TrashRow 5 files u32 one
+tag AboutLine 1 title str one
+tag AboutLine 2 value str one
+tag AboutLine 3 mixed bool one

@@ -5073,6 +5073,7 @@ void App::apps_sub()
     if (sub == apps_sub_)
         return;
     apps_sub_ = sub;
+    apps_rev_++;
     bool shown = false;
     for (Item& it : items_)
         if (strcmp(it.name, "apps") == 0) {
@@ -13428,6 +13429,16 @@ std::vector<std::string> App::sheet_values() const
     return out;
 }
 
+std::vector<SettingsPage::Item> App::sheet_lines() const
+{
+    std::vector<SettingsPage::Item> out;
+    if (rows_open())
+        for (const RowItem& it : row_items_)
+            if (it.line)
+                out.push_back({it.key, it.title, it.value, true, it.mixed});
+    return out;
+}
+
 std::vector<App::RowItem> App::row_group()
 {
     std::vector<RowItem> out;
@@ -21654,8 +21665,9 @@ void App::tick_at(int64_t now)
     int64_t off_ms = (int64_t)off_after_s() * 1000;
     if (!off_ && !po_ && off_ms > 0 && now - screen_off_from() >= off_ms && !screen_hold(now))
         screen_off(now);
-    if (over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About && !over_closing_ &&
-        now - card_read_at_ >= 1000)
+    if (now - card_read_at_ >= 1000 &&
+        ((over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About && !over_closing_) ||
+         (link_ && link_->about_linked())))
         about_card(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
@@ -39079,6 +39091,21 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
                : bt_sending_ ? proto::val::OUTPUT::btHeadset
                              : proto::val::OUTPUT::wired;
     s.eq_out = eq_output();
+    fa::OutFormat fmt;
+    if (player_ && player_->output(s.pcm_rate, fmt, s.pcm_dop))
+        s.pcm_format = (int)fmt;
+    s.adb_off = sys_ && sys_->usb_adb_down();
+#ifdef FD_BOARD_A105
+    s.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
+#endif
+    bool card_in = !storage_ && card_mounted();
+    s.about_free = card_in ? card_free_mib_ : -1;
+    s.about_total = card_in ? card_total_mib_ : -1;
+    s.about_large = size_large();
+    s.apps = apps_rev_;
+    s.scrob_parked = scrob_parked_;
+    if (s.scrob_parked)
+        s.scrob_mode = (int)prefs().scrobble;
     if (player_) {
         s.volume = player_->volume();
         s.max_volume = player_->volume_cap();
@@ -39140,6 +39167,20 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     if (rv && np_fav_.state >= 0 && !np_fav_.path.empty() && rv->path == np_fav_.path)
         s.svc_fav = np_fav_.state;
     return s;
+}
+
+std::vector<LinkAboutLine> App::link_about(bool live) const
+{
+    using K = SettingsPage::Key;
+    SettingsInfo i;
+    about_info(i);
+    std::vector<LinkAboutLine> out;
+    for (const SettingsPage::Item& it : SettingsPage::about_items(i, fonts_)) {
+        bool fixed = it.key == K::Version || it.key == K::Credit || it.key == K::Binary;
+        if (it.line && fixed != live)
+            out.push_back({it.title, it.value, it.mixed});
+    }
+    return out;
 }
 
 std::string App::link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_t t) const

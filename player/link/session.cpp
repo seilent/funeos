@@ -186,6 +186,14 @@ std::vector<uint8_t> error_body(uint8_t code, const std::string& text, const std
 
 }
 
+LinkWriter link_about_rec(const LinkAboutLine& a)
+{
+    namespace t = proto::tag::AboutLine;
+    LinkWriter r;
+    r.str(t::title, a.title).str(t::value, a.value).flag(t::mixed, a.mixed);
+    return r;
+}
+
 LinkSession::LinkSession(int fd, const LinkHello& hello, LinkHandler* handler, int64_t now)
     : fd_(fd), hello_(hello), handler_(handler), start_(now), last_rx_(now), last_tx_(now), anchor_(now)
 {
@@ -821,6 +829,9 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
         w.bytes(t::webNonce, hello_.web_nonce.data(), hello_.web_nonce.size())
             .bytes(t::webId, hello_.web_id.data(), hello_.web_id.size())
             .flag(t::webAccount, hello_.web_account);
+    if (((hello_.features >> proto::feature::about) & 1) && app_bit(proto::feature::about))
+        for (const LinkAboutLine& a : hello_.about)
+            w.rec(t::aboutLine, link_about_rec(a));
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     gate_at_ = now;

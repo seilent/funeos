@@ -4566,7 +4566,8 @@ void ArtService::stat_card()
     if (opts_.on_stat)
         opts_.on_stat();
     struct statvfs v {};
-    bool ok = !card_root_.empty() && statvfs(card_root_.c_str(), &v) == 0;
+    bool ok = !card_root_.empty() &&
+              (opts_.card_fs_stat ? opts_.card_fs_stat(card_root_, v) : statvfs(card_root_.c_str(), &v)) == 0;
     int64_t af = artists_ && !store_.sources().empty() ? art_free() : -1;
     std::lock_guard<std::mutex> l(mu_);
     if (af >= 0 && (uint64_t)af < kArtReserve)

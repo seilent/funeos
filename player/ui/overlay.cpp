@@ -235,25 +235,13 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     flow_ = false;
     if (n > 0) {
         auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : px(tok::contentTop); };
+        auto over = [&](int t) { return 2 * edge + t + pin_h + (n - pin_) * pitch > max_panel_; };
+        if (capped_ && !read_only_ && over(title_h) && !over(0))
+            title_h = 0;
         int room_h = bottom_px_ - head();
         bool flow = read_only_;
         if (!read_only_) {
             vis = std::clamp(pin_ + (room_h - pin_h) / pitch, std::min(n, pin_ + 1), n);
-            if (capped_) {
-                int fit = vis, least = std::min(n, pin_ + 1);
-                auto over = [&] { return 2 * edge + title_h + pin_h + (vis - pin_) * pitch > max_panel_; };
-                vis = std::clamp(pin_ + (max_panel_ - 2 * edge - title_h - pin_h) / pitch, least, fit);
-                if (title_h > 0 && over()) {
-                    title_h = 0;
-                    vis = std::clamp(pin_ + (max_panel_ - 2 * edge - pin_h) / pitch, least, fit);
-                }
-                if (pin_ > 0 && over()) {
-                    int rows = std::max(1, std::min(n - pin_, fit - pin_));
-                    pin_ = 0;
-                    pin_h = 0;
-                    vis = std::clamp((max_panel_ - 2 * edge) / pitch, 1, rows);
-                }
-            }
             if (pin_ > 0 && head() + pin_h + (vis - pin_) * pitch > bottom_px_) {
                 pin_ = 0;
                 pin_h = 0;

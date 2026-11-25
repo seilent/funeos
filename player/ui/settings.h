@@ -39,7 +39,7 @@ struct SettingsInfo {
     bool sleep_end = false, end_track = false;
     int64_t card_free = -1, card_total = -1;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
-    bool usb_debug_held = false, web = false, adb_off = false, radio_off = false;
+    bool usb_debug_held = false, web = false, adb_off = false, radio_off = false, scrob_parked = false;
     std::string radio_chip;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
@@ -63,7 +63,7 @@ struct SettingsInfo {
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy && card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
-               radio_off == o.radio_off && radio_chip == o.radio_chip && services == o.services
+               radio_off == o.radio_off && radio_chip == o.radio_chip && scrob_parked == o.scrob_parked && services == o.services
 #ifdef FD_BOARD_A105
                && restorable == o.restorable && gpu_off == o.gpu_off
 #endif

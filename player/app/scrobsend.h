@@ -157,6 +157,7 @@ public:
     int auth_result() override;
     uint32_t auth_rev() const override { return set_.rev; }
     uint8_t refused() const override;
+    uint8_t parked() const;
     uint8_t sent_to(uint64_t log, uint32_t seq) const override;
     bool uncertain(uint64_t log, uint32_t seq) const override;
     void served(uint64_t log, uint32_t up_to) override;

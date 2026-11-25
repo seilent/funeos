@@ -4950,6 +4950,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             }
             if (which == "sleep999")
                 acts.push_back({at - 100, [&app](int t) { app.start_sleep(999, t); }});
+            bool parked = which == "scrobble" && f.size() > 4 && f[4] == "parked";
+            if (parked)
+                acts.push_back({at - 100, [&app](int t) { app.set_scrob_parked(1, t); }});
             if (which == "sleep45") {
                 open(at, K::Sleep);
                 for (int i = 0; i < 3; i++)
@@ -4958,7 +4961,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 at += 1400;
             }
             open(at, k);
-            int turns = num(4, 0);
+            int turns = parked ? 0 : num(4, 0);
             if (turns > 0) {
                 for (int i = 0; i < turns; i++)
                     key(at + 500 + i * 120, Ev::KnobCcw);
@@ -5375,7 +5378,12 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             pr.scrobble = Scrobble::On;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
-            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Scrobble, t); }});
+            uint8_t parked = f.size() > 3 && f[3] == "parked" ? 1 : 0;
+            K fk = parked && f.size() > 4 && f[4] == "unfocused" ? K::About : K::Scrobble;
+            acts.push_back({at, [&app, parked, fk](int t) {
+                                app.set_scrob_parked(parked, t);
+                                app.settings_page().focus_on(fk, t);
+                            }});
         } else if (how == "scanning") {
             acts.push_back({at, [&app](int t) {
                                 app.set_scan(true, 1234);
@@ -9051,7 +9059,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked]|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
@@ -11581,6 +11589,8 @@ int main(int argc, char** argv)
             svc_apps_rev = svc->rev();
             app.apps_model(svc_apps_model(*svc, apps_icons), nms);
         }
+        if (scrob)
+            app.set_scrob_parked(scrob->parked(), nms);
 #endif
         app.set_led(led.writable());
         LedState ls = app.led_state();

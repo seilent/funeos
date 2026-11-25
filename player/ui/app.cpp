@@ -12988,6 +12988,7 @@ SettingsInfo App::settings_info() const
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     i.sleep_end = player_ && player_->end_armed();
     i.end_track = end_track_ok();
+    i.scrob_parked = scrob_parked_ != 0;
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
                               v.prefs_bad         ? "settings not read"
@@ -13023,6 +13024,14 @@ void App::about_info(SettingsInfo& i) const
 #ifdef FD_BOARD_A105
     i.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
 #endif
+}
+
+void App::set_scrob_parked(uint8_t bits, int64_t now)
+{
+    if (bits == scrob_parked_)
+        return;
+    scrob_parked_ = bits;
+    settings_.set_info(settings_info(), now);
 }
 
 std::string App::codec_value() const

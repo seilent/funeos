@@ -146,6 +146,7 @@ const char* priority_word(OutputPriority v);
 const char* priority_shown(OutputPriority v);
 const char* scrobble_word(Scrobble v);
 const char* scrobble_shown(Scrobble v);
+std::string scrobble_shown(Scrobble v, bool parked);
 const char* nav_order_shown(NavOrder v);
 const char* nav_button_shown(NavButton v);
 bool output_bt(const Prefs& p, bool jack_in);

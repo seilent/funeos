@@ -196,6 +196,11 @@ const char* scrobble_shown(Scrobble v)
     return w[(int)v];
 }
 
+std::string scrobble_shown(Scrobble v, bool parked)
+{
+    return std::string(scrobble_shown(v)) + (parked && v == Scrobble::On ? " (stopped)" : "");
+}
+
 const char* nav_order_shown(NavOrder v)
 {
     static const char* const w[] = {"back left", "back right"};

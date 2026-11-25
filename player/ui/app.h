@@ -435,6 +435,7 @@ public:
     bool radio_possible() const;
     bool wifi_busy() const { return wifi_page_.model().up || wifi_page_.model().starting; }
     bool scrob_idle(int64_t now, int64_t quiet_ms) const;
+    void set_scrob_parked(uint8_t bits, int64_t now);
     static bool wall_known(int64_t wall);
     int wifi_glyph() const { return wifi_glyph_; }
     void set_bt(BtSend* s, bool page = true);
@@ -4710,6 +4711,7 @@ private:
     AppsSend* apps_send_ = nullptr;
     AppsModel apps_m_;
     std::string apps_sub_ = "no apps", apps_target_, apps_file_, apps_ask_id_;
+    uint8_t scrob_parked_ = 0;
     std::vector<uint8_t> apps_sha_, apps_asked_sha_;
     std::string apps_asked_;
     std::vector<std::vector<std::string>> apps_errors_;

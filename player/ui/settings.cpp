@@ -483,7 +483,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)
         row(Key::CompanionPair, "pair phone app", "", true);
-    row(Key::Scrobble, "scrobble", scrobble_shown(prefs_.scrobble), false);
+    row(Key::Scrobble, "scrobble",
+        scrobble_shown(prefs_.scrobble, info_.scrob_parked && !(editing_ && edit_key_ == Key::Scrobble)), false);
     if (info_.kbd_test)
         row(Key::KeyboardTest, "keyboard test", "", true);
 #ifdef FD_BOARD_A105
@@ -525,6 +526,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             r.words.push_back("checking");
         else if (r.key == Key::Rescan)
             r.words.push_back("scanning");
+        else if (r.key == Key::Scrobble && info_.scrob_parked)
+            r.words.push_back(scrobble_shown(prefs_.scrobble, true));
         if (r.key == Key::Rescan && info_.not_read)
             r.words.push_back(unread);
         std::vector<std::string> cands = r.words;

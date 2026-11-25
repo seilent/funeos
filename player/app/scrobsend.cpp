@@ -481,6 +481,15 @@ uint8_t ScrobSend::refused() const
     return b;
 }
 
+uint8_t ScrobSend::parked() const
+{
+    uint8_t b = 0;
+    for (int s = 0; s < kScrobSvcs; s++)
+        if (parked_now(s, wall_))
+            b |= (uint8_t)(1u << s);
+    return b;
+}
+
 int64_t ScrobSend::utc(int64_t wall) const
 {
     if (o_.hosted || !o_.log || !o_.log->store().has_zone())

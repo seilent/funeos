@@ -1690,6 +1690,17 @@ void GlBackend::drop_held()
         log_info("funeos: gl drop held %s: try %u why %u\n", run_.label, (unsigned)held_.t, (unsigned)held_.why);
     }
     due_ = false;
+    owed_ = {};
+}
+
+void GlBackend::supersede(Rect r)
+{
+    if (!due_ || owed_.empty() || r.x0 > owed_.x0 || r.y0 > owed_.y0 || r.x1 < owed_.x1 || r.y1 < owed_.y1)
+        return;
+    paths_.superseded++;
+    log_info("funeos: gl superseded %s: try %u why %u\n", run_.label, (unsigned)held_.t, (unsigned)held_.why);
+    due_ = false;
+    owed_ = {};
 }
 
 void GlBackend::count(Try r)
@@ -1729,6 +1740,7 @@ bool GlBackend::land_skip(Presenter& p, bool& ended)
     due_ = l == GpuLand::Wait;
     if (due_)
         return true;
+    owed_ = {};
     run.post = 0;
     ended = true;
     if (l == GpuLand::Gone) {
@@ -1802,6 +1814,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     std::fill_n(spent_, 3, 0);
     framed_ = true;
     bool lowered = t == Try::Ok || t == Try::Stale, post = false;
+    auto owe = [&] { return (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen); };
     auto held = [&] {
         held_ = GlHeld{why_, (uint8_t)t, miss_, -1, 0, ups_};
         for (int i = 0; i < f.n && held_.stale_op < 0; i++)
@@ -1811,6 +1824,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             }
         paths_.hold++;
         due_ = true;
+        owed_ = owed_.unite(owe());
         return Shown::Held;
     };
 #ifndef FD_ALSA
@@ -1851,6 +1865,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             paths_.failed[fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat]++;
             paths_.hold++;
             due_ = true;
+            owed_ = owed_.unite(owe());
             return Shown::Held;
         }
         group_posted(fseq);
@@ -1914,11 +1929,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             gl_mark_stale(f, stale);
             paths_.stale += stale.any();
             due_ = stale.any();
+            owed_ = due_ ? owe() : Rect{};
             cmd_at_ = now;
             return Shown::Gpu;
         }
         if (r == GpuPost::Skip) {
             due_ = true;
+            owed_ = owed_.unite(owe());
             return Shown::Held;
         }
         tally_post(r, p.gpu_why());
@@ -1948,6 +1965,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             say_cpu(f, t, &stale);
     }
     due_ = false;
+    owed_ = {};
     if (full || p.gpu_after()) {
         f.flags |= kFrameFull;
         f.damage = kScreen;
@@ -1959,7 +1977,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
 {
     if (o.commit) {
         f.damage = cpu_.diff(f, src, o.extra);
-        if (f.damage.empty())
+        if (f.damage.empty() && !due_)
             return Shown::None;
     }
     Shown s = Shown::Cpu;
@@ -1978,6 +1996,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         drawn = cpu_.cpu(f, src, p, now, h);
         posted_.clear();
         posted_seq_ = 0;
+        supersede(drawn);
     }
     cpu_.shown(f, o.commit, drawn);
     return s;

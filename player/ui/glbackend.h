@@ -355,7 +355,11 @@ public:
     {
         return cpu_.cpu(f, src, p, now, h);
     }
-    void direct(Rect r) { cpu_.direct(r); }
+    void direct(Rect r)
+    {
+        cpu_.direct(r);
+        supersede(r);
+    }
     void lend(FramePlane level, FramePlane composite)
     {
         if (run_.path == GpuPath::Cpu)
@@ -604,6 +608,7 @@ private:
     void tally_post(GpuPost r, GpuWhy w);
     int chain_key(const Op& o) const;
     void say_cpu(const Frame& f, Try t, const GlStale* stale = nullptr);
+    void supersede(Rect r);
     bool open();
     bool resident(int key) const;
     bool bind(int key, int tiers);
@@ -666,6 +671,7 @@ private:
     int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[3] = {};
     GlUps ups_;
     bool due_ = false, framed_ = false, rest_ = false;
+    Rect owed_;
     uint32_t probe_ = 0;
     bool probe_none_ = false;
     GlMiss miss_;

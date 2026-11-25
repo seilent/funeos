@@ -4478,7 +4478,7 @@ private:
     int alb_h_ = 0, alb_fade_[4] = {}, alb_nfade_ = 0, alb_v0_ = 0;
     const Image* alb_art_ = nullptr;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
-    bool alb_owed_ = true, alb_lag_on_ = false;
+    bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false;
     AlbumQuads alb_lag_q_;
     pos64 alb_lag_off_ = 0;
     uint32_t alb_run_ = 0, alb_rows_ = 0, alb_w7n_ = 0, alb_pressn_ = 0;

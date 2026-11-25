@@ -43,7 +43,7 @@ inline constexpr const char* kGpuFailName[kGpuFails] = {"prep", "twins", "unread
 struct GpuPaths {
     uint32_t cap = 0, paint = 0, slot = 0, lost = 0, path = 0, hold = 0, stale = 0, begin50 = 0;
     uint32_t npdelta = 0, npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0;
-    uint32_t direct = 0, pool = 0, warmmiss = 0;
+    uint32_t direct = 0, pool = 0, warmmiss = 0, superseded = 0;
     uint32_t cpu = 0, noform = 0, moved = 0, down = 0, failed[kGpuFails] = {};
 };
 

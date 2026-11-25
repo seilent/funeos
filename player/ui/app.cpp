@@ -25079,12 +25079,14 @@ Rect App::draw_home(int64_t now, Presenter& p)
         h.front_live = front_keep_on_;
         uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
         fd::Shown sh = show(f, home_src_, p, now, h);
-        if (sh == fd::Shown::Held)
+        if (sh == fd::Shown::Held) {
+            front_dirty_ = true;
             return {};
+        }
         shown_home_ = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
         qp_.unmark_done();
         toast_tailed_ = true;
-        front_dirty_ = qp_.animating(now) && qp_.press_damage().empty();
+        front_dirty_ = (qp_.animating(now) && qp_.press_damage().empty()) || (sh == fd::Shown::Gpu && backend_.due());
         full_ = false;
         bool cpu = sh == fd::Shown::Cpu;
         FrontDrawn& d = front_drawn_;
@@ -34960,7 +34962,7 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
     fd::Shown shown = show(over_fr_, over_src_, p, now, h);
     if (shown == fd::Shown::Cpu)
         p.present(over_fr_.damage.empty() ? kScreen : over_fr_.damage);
-    else if (shown == fd::Shown::Held)
+    else if (backend_.due())
         over_dirty_ = true;
 #endif
 }
@@ -35256,7 +35258,7 @@ void App::adjust_ops(int64_t now, Presenter& p)
         if (shown == fd::Shown::Cpu)
             p.present(kScreen);
         fonts_.begin_frame(kGlyphCap);
-        over_dirty_ = shown == fd::Shown::Held;
+        over_dirty_ = shown != fd::Shown::Cpu && backend_.due();
     }
 }
 
@@ -35287,7 +35289,7 @@ void App::vol_ops(int64_t now, Presenter& p)
         if (shown == fd::Shown::Cpu)
             p.present(kScreen);
         fonts_.begin_frame(kGlyphCap);
-        over_dirty_ = shown == fd::Shown::Held;
+        over_dirty_ = shown != fd::Shown::Cpu && backend_.due();
         return;
     }
     p.begin_full();
@@ -37656,6 +37658,13 @@ bool App::album_rest(int64_t& budget)
         ok = album_window(ap, q, now_, false);
         ok = album_w7(ap) && ok;
         ok = album_ahead(ap, q, now_) && ok;
+        if (ap.has_rings()) {
+            AlbumQuads pq = q;
+            pq.press_ring = ap.ring();
+            pq.press_a = 256;
+            pq.press_focused = true;
+            ok = album_press(ap, pq) && ok;
+        }
         if (!ok)
             alb_retry_at_ = now_ + kQuietMs;
     }
@@ -37683,7 +37692,10 @@ bool App::album_lag() const
                backend_.held(gl::Tile, gpu_key(gl::Tile, gpu_alb_art_), gpu_alb_art_.ver);
     bool pane = piv_lseen_[0] == layer0_gen_ &&
                 backend_.held(gl::PaneA, gpu_key(gl::PaneA, gpu_pane_a_), piv_lver_[0]);
-    return alb_owed_ || !art || !pane || alb_rev_ != tiles_.rev() || !alb_lag_on_ ||
+    bool press = !album_.has_rings() || alb_lag_q_.ring_a < 256 ||
+                 (alb_press_.on && alb_press_.gen == layer0_gen_ &&
+                  alb_press_.version == stamp_mix({album_.press_version(album_.ring(), true), (uint64_t)alb_h_}));
+    return alb_owed_ || !art || !pane || !press || alb_rev_ != tiles_.rev() || !alb_lag_on_ ||
            album_.pane().offset() != alb_lag_off_ || album_marks(album_, alb_lag_q_) != 0 || alb_ahead_live_ ||
            (album_.on_rings() && !album_ahead_ok(album_, alb_lag_q_));
 }
@@ -38277,12 +38289,13 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
 bool App::album_frame(int64_t now, Presenter& p, Rect& d)
 {
     bool on = backend_.rest_warm() && phase_ == Phase::Page && !stack_.empty() && top() == PageId::Album &&
-              over_ == Over::None && !move_.live() && press_from_ == PressFrom::None && album_.moving(now);
+              over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
+              (album_.moving(now) || alb_due_);
 #ifdef FD_BOARD_A105
     on = on && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_;
 #endif
     if (!on) {
-        alb_live_ = false;
+        alb_live_ = alb_due_ = false;
         return false;
     }
     AlbumPage& ap = album_;
@@ -38297,7 +38310,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
         backend_.paths().failed[kFailAlbum]++;
 #endif
         alb_fault_ = rule;
-        alb_live_ = false;
+        alb_live_ = alb_due_ = false;
         return false;
     };
     if (!album_layout(ap, album_ring_h(ap)))
@@ -38354,6 +38367,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     }
     ShowOpts o;
     fd::Shown s = show(f, pivot_src_, p, now, hooks, o);
+    alb_due_ = s != fd::Shown::Cpu && backend_.due();
     if (s != fd::Shown::Held && alb_start_) {
         if (s == fd::Shown::Cpu)
             album_lock_note(13, marks, travel, now);

@@ -3,6 +3,7 @@ boot rmem_manager.sh
 boot soc_utils.sh
 boot soc_i2c.sh
 boot i2c_gpio_add.sh
+boot soc_efuse.sh
 boot axp2101.sh
 boot cw2015.sh
 boot keyboard_gpio_add.sh
@@ -16,7 +17,6 @@ boot sa_sound_switch.sh
 boot cst8xx_touch.sh
 boot keyboard_adc_multifunc.sh
 boot sa_earpods_adc.sh
-boot soc_efuse.sh
 boot tcs1421.sh
 late soc_aic.sh audio
 late codec_cs43131.sh audio

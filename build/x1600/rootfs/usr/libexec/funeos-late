@@ -12,6 +12,7 @@ aud=
 aud_pid=
 left=
 hit=0
+soc=
 . "$r/usr/libexec/funeos-bounded.sh"
 
 rec() {
@@ -71,6 +72,23 @@ sound() {
         i=$((i + 1))
     done
     return 1
+}
+
+noradio() {
+    local brd id up item ev x
+    read -r brd 2> /dev/null < "$r/etc/funeos/board"
+    [ "$brd" = r1 ] || return 0
+    id=
+    while read -r up item ev x; do
+        [ "$item" != socid ] || id=$ev
+    done 2> /dev/null < "$b"
+    case $id in
+        0x4a00) soc=X1600EN ;;
+        0x4900) soc=X1600HN ;;
+        *) return 0 ;;
+    esac
+    kmsg "$soc SoC $id, AIC8800D40 radio, cywdhd.sh and funeos-mac skipped, Wi-Fi and Bluetooth off"
+    echo "$soc $id AIC8800D40" > "$t/funeos.noradio.tmp" && mv -f "$t/funeos.noradio.tmp" "$t/funeos.noradio"
 }
 
 radio_check() {
@@ -137,6 +155,7 @@ radio_end() {
     put funeos.late
 }
 
+noradio
 if cd "$r/module_driver"; then
     while read -r stage f flag; do
         [ "$stage" = late ] && [ "$flag" = audio ] && audio_row "$f"
@@ -146,6 +165,7 @@ if cd "$r/module_driver"; then
     [ -n "$aud" ] || rec audio done
     while read -r stage f flag; do
         [ "$stage" = late ] && [ "$flag" != audio ] || continue
+        [ "$flag" != radio ] || [ -z "$soc" ] || continue
         item "$f" nice -n 10 sh "$f"
         if [ "$flag" = radio ] && [ $hit = 1 ]; then
             radio=$f
@@ -157,7 +177,7 @@ if cd "$r/module_driver"; then
 else
     put funeos.audio
 fi
-[ -n "$radio" ] || item mac nice -n 10 "$r/usr/libexec/funeos-mac"
+[ -n "$radio" ] || [ -n "$soc" ] || item mac nice -n 10 "$r/usr/libexec/funeos-mac"
 put funeos.late "$radio"
 rec late done
 [ ! -f "$r/etc/init.d/S13_funeos_cpufreq" ] || item governor nice -n 10 sh "$r/etc/init.d/S13_funeos_cpufreq" governor

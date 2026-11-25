@@ -1308,6 +1308,7 @@ mod_state() {
     [ -f "$o" ] && [ -f "$b" ] || { echo none; return 0; }
     while read -r stage f kind; do
         case $stage in boot | late) ;; *) continue ;; esac
+        [ "$kind" != radio ] || [ ! -e "$t/funeos.noradio" ] || continue
         [ "$kind" != audio ] || audio=1
         x=$(grep -F " $f end " "$b" 2> /dev/null | tail -n 1)
         [ -n "$x" ] && [ "${x##* }" = 0 ] || bad="$bad $f"
@@ -1316,6 +1317,8 @@ mod_state() {
         x=$(grep -F " sound end " "$b" 2> /dev/null | tail -n 1)
         [ -n "$x" ] && [ "${x##* }" = 0 ] || bad="$bad sound"
     fi
+    x=$(grep -F " socid " "$b" 2> /dev/null | tail -n 1)
+    [ "${x##* }" != unread ] || bad="$bad socid"
     if [ -n "$bad" ]; then echo "no$bad"; else echo ok; fi
 }
 

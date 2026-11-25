@@ -29,6 +29,12 @@ hook_kernel() {
             [[ $want == "insmod lcd_lg35583.ko "* &&
                 $(grep -cF "$want" "$repo/build/r1/rootfs/module_driver/lcd_lg35583.sh") == 1 ]] ||
                 die "build/r1/rootfs/module_driver/lcd_lg35583.sh does not load the panel as the stock lcd_lg35583.sh"
+            want=$(head -n 1 "$u/rootfs/module_driver/axp2101.sh" | sed 's/ *$//')
+            have=$(grep '^insmod axp2101.ko ' "$repo/build/r1/rootfs/module_driver/axp2101.sh" |
+                sed 's/\$v/1200000/g; s/\$bv/2800000/g')
+            [[ $want == "insmod axp2101.ko "* && $have == "$want" &&
+                $(grep -c . "$u/rootfs/module_driver/axp2101.sh") == 1 ]] ||
+                die "build/r1/rootfs/module_driver/axp2101.sh at DCDC4 1200000 is not the stock axp2101.sh line"
             [[ -z ${FUNEOS_R1_XIMAGE+x} ]] || die "FUNEOS_R1_XIMAGE is no option, the image takes the xImage of \$FUNEOS_R1_KERNEL"
             [[ -z $codec || $codec == dev ]] || die "FUNEOS_R1_CODEC '$codec', want dev or nothing"
             [[ -f $(hook_kernel ximage) ]] || die "no $(hook_kernel ximage), run kernel/build.sh all"

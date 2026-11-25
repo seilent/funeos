@@ -42,6 +42,12 @@ public:
     void set_send(BtSend* s) { send_ = s; }
     void set_eq(EqStore* s) { eqs_ = s; }
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
+    void set_no_radio()
+    {
+        no_radio_ = true;
+        rev_++;
+        dirty_ = true;
+    }
     static void warm_phone(const BtPhone& p, std::vector<WarmText>& out);
     void open(int pivot, int64_t now);
     void set_scratch(Surface s, Surface leave = {})
@@ -228,7 +234,7 @@ private:
     GlyphCache& glyphs_;
     BtSend* send_ = nullptr;
     BtModel m_;
-    bool present_ = false, down_ = false;
+    bool present_ = false, down_ = false, no_radio_ = false;
     Chrome chrome_;
     PivotMotion motion_;
     Surface scratch_;

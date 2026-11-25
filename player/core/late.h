@@ -7,6 +7,30 @@ namespace fd {
 constexpr int64_t kLateWaitMs = 30000;
 constexpr int64_t kLatePollMs = 1000;
 
+struct NoRadio {
+    bool off = false;
+    std::string soc, id, radio;
+};
+
+struct RadioStart {
+    bool bt = false, wifi = false;
+};
+
+template <class B, class W> RadioStart radio_start(B* bt, W* wifi, const NoRadio& nr)
+{
+    RadioStart s;
+    if (nr.off) {
+        if (bt)
+            bt->stop();
+        if (wifi)
+            wifi->stop();
+        return s;
+    }
+    s.bt = bt && bt->start();
+    s.wifi = wifi && wifi->start();
+    return s;
+}
+
 class LateGate {
 public:
     ~LateGate() { close(); }
@@ -19,6 +43,7 @@ public:
     int64_t next_at() const;
     bool late() const { return late_; }
     bool audio_marked() const { return audio_mark_; }
+    NoRadio no_radio() const;
 
 private:
     enum class Mark { Missing, Waits, Done };

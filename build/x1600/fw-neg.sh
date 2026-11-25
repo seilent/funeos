@@ -129,7 +129,7 @@ kout() {
 player() {
     local o=$1/$2 seq=$3 f
     mkdir -p "$o/mips" "$o/fonts" "$o/ca" "$o/web"
-    for f in funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-web; do
+    for f in funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-socid funeos-web; do
         echo "$f" > "$o/mips/$f"
     done
     for f in selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf OFL.txt NotoSansArabic-Regular.ttf NotoSansHebrew-Regular.ttf \
@@ -154,6 +154,8 @@ stockroot() {
     echo 'root:x:0:' > "$1/etc/group"
     grep -m 1 '^insmod lcd_lg35583.ko ' "$tree/build/r1/rootfs/module_driver/lcd_lg35583.sh" > \
         "$1/module_driver/lcd_lg35583.sh"
+    grep -m 1 '^insmod axp2101.ko ' "$tree/build/r1/rootfs/module_driver/axp2101.sh" |
+        sed 's/\$v/1200000/g; s/\$bv/2800000/g' > "$1/module_driver/axp2101.sh"
 }
 
 fake() {
@@ -183,7 +185,7 @@ fake() {
 }
 
 light() {
-    local b=$1 c lim point
+    local b=$1 c lim point ax
     lim="the V1 limit is $cap"
     [[ $b == r1 ]] && lim="the R1 limit is $cap"
     if [[ $b == v1 ]]; then
@@ -221,6 +223,14 @@ light() {
             fake notouch r1 0 4096
             run "r1 FUNEOS_R1_SETS without touch" "fw-r1: FUNEOS_R1_SETS 'kernel' has no touch set" \
                 "${args[@]/#FUNEOS_R1_SETS=kernel,touch/FUNEOS_R1_SETS=kernel}"
+            ax="fw-r1: build/r1/rootfs/module_driver/axp2101.sh at DCDC4 1200000 is not the stock axp2101.sh line"
+            fake axptwo r1 0 4096
+            echo 'sleep 0.01' >> "$k/axptwo/u/rootfs/module_driver/axp2101.sh"
+            run "r1 stock axp2101.sh of two lines" "$ax" "${args[@]}"
+            fake axpdcdc4 r1 0 4096
+            sed -i 's/\(regulator_name=dcdc4 boot_on=enable work_voltage=\)1200000 suspend_volage=1200000/\11800000 suspend_volage=1800000/' \
+                "$k/axpdcdc4/u/rootfs/module_driver/axp2101.sh"
+            run "r1 stock axp2101.sh with DCDC4 at 1800000" "$ax" "${args[@]}"
         fi
     fi
     fake con "$b" 3 4096

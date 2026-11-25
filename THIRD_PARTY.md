@@ -2,13 +2,13 @@
 
 funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The images and their
 binaries contain the components below, taken from the link maps and link lines of `funeos`, `funeos-rescue`,
-`funeos-fbmsg`, `funeos-fatck`, `funeos-syncfs`, `funeos-fwsig`, `funeos-abrefill`, `funeos-wdt`, `funeos-drmprobe`,
-`funeos-gl`, `funeos-web`, `bluetoothd`, `bluealsad`, `amixer` and `umtprd`. Each release attaches the source asset
-named in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`,
-`build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`, `build/pkg/e2fsprogs.sh`, `build/pkg/wpa_supplicant.sh`,
-`build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`, `kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and
-check them by sha256. Each image carries the license texts of its components in `/usr/share/doc/funeos/licenses/`,
-copied from these sources.
+`funeos-fbmsg`, `funeos-fatck`, `funeos-syncfs`, `funeos-fwsig`, `funeos-socid`, `funeos-abrefill`, `funeos-wdt`,
+`funeos-drmprobe`, `funeos-gl`, `funeos-web`, `bluetoothd`, `bluealsad`, `amixer` and `umtprd`. Each release
+attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`,
+`player/mtp/build.sh`, `build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`, `build/pkg/e2fsprogs.sh`,
+`build/pkg/wpa_supplicant.sh`, `build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`, `kernel/fetch.sh` and
+`build/lib/cacerts.sh` fetch the same files and check them by sha256. Each image carries the license texts of its
+components in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
 

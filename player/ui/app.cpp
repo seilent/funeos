@@ -12988,6 +12988,8 @@ SettingsInfo App::settings_info() const
     i.kbd_test = dev_kbd_;
     i.streaming = !stream_m_.rows.empty();
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
+    i.radio_off = no_radio_;
+    i.radio_chip = no_radio_chip_;
     i.web = web_send_ != nullptr;
     i.card = !storage_ && card_mounted();
     i.card_free = i.card ? card_free_mib_ : -1;
@@ -23973,8 +23975,11 @@ void App::pulldown_act(int item, int64_t now)
     case PullDown::Bluetooth:
     case PullDown::Wifi:
         pull_.close(now);
-        if (item == PullDown::Wifi && !wifi_send_)
+        if (item == PullDown::Wifi && !wifi_send_) {
+            if (no_radio_)
+                toast_.show(now, "wi-fi", kRadioOff);
             return;
+        }
         drop_pulldown();
         if (item == PullDown::Bluetooth)
             open_bt_page(now);
@@ -38146,7 +38151,7 @@ bool App::phone_key(const Event& e)
 void App::refresh_bt_sub(int64_t now)
 {
     Scope scope(Fit::Std, "home");
-    std::string sub = bt_home_sub(bt_, bt_present_, bt_lost_, now, bt_scope());
+    std::string sub = no_radio_ ? kRadioOff : bt_home_sub(bt_, bt_present_, bt_lost_, now, bt_scope());
     if (sub == bt_sub_)
         return;
     bt_sub_ = sub;
@@ -38159,6 +38164,17 @@ void App::refresh_bt_sub(int64_t now)
         warm_home();
     menu_stale_ = pan_stale_ = staled("refresh_bt_sub");
     full_ = true;
+}
+
+void App::set_no_radio(const std::string& radio)
+{
+    no_radio_ = true;
+    no_radio_chip_ = radio;
+    bt_page_.set_no_radio();
+    bt_page_.set_model(bt_, bt_present_, bt_lost_, now_);
+    refresh_bt_sub(now_);
+    if (started_)
+        settings_.set_info(settings_info(), now_);
 }
 
 void App::apply_bt_prefs(int64_t now)

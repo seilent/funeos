@@ -12,6 +12,7 @@ namespace {
 
 constexpr const char* kLate = "funeos.late";
 constexpr const char* kAudio = "funeos.audio";
+constexpr const char* kNoRadio = "funeos.noradio";
 
 }
 
@@ -43,6 +44,24 @@ LateGate::Mark LateGate::mark(const char* name) const
         waits = waits || strncmp(line, "wait ", 5) == 0;
     fclose(f);
     return waits ? Mark::Waits : Mark::Done;
+}
+
+NoRadio LateGate::no_radio() const
+{
+    NoRadio n;
+    FILE* f = fopen((dir_ + "/" + kNoRadio).c_str(), "r");
+    if (!f)
+        return n;
+    n.off = true;
+    char soc[32] = "", id[32] = "", radio[32] = "";
+    char line[128];
+    if (fgets(line, sizeof line, f) && sscanf(line, "%31s %31s %31s", soc, id, radio) == 3) {
+        n.soc = soc;
+        n.id = id;
+        n.radio = radio;
+    }
+    fclose(f);
+    return n;
 }
 
 void LateGate::check()

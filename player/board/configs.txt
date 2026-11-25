@@ -377,6 +377,7 @@ v1-host o @out/host/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 v1-host o @out/host/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 v1-host o @out/host/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 v1-host o @out/host/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+v1-host o @out/host/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 v1-host o @out/host/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 v1-host o @out/host/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 v1-host o @out/host/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -420,6 +421,7 @@ v1-host l @out/host/funeos-fblogo g++ -I@btout/host/include/dbus-1.0 -I@btout/ho
 v1-host l @out/host/funeos-fatck g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatck.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/lib_util.cpp.o
 v1-host l @out/host/funeos-fatls g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatls.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/sys_fatdir.cpp.o @out/host/obj/lib_util.cpp.o
 v1-host l @out/host/funeos-syncfs g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_syncfs.cpp.o
+v1-host l @out/host/funeos-socid g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_socid.cpp.o
 v1-host l @out/host/funeos-gfxbench g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_gfxbench.cpp.o @out/host/obj/gfx_backdrop.cpp.o @out/host/obj/gfx_canvas.cpp.o @out/host/obj/gfx_compose.cpp.o @out/host/obj/gfx_glyph.cpp.o @out/host/obj/gfx_mip.cpp.o @out/host/obj/gfx_present.cpp.o @out/host/obj/gfx_stb.cpp.o @out/host/obj/gfx_warp.cpp.o @out/host/obj/gfx_xform.cpp.o @out/host/obj/core_curves.cpp.o @out/host/obj/ui_frame.cpp.o -lpthread
 v1-host l @out/host/funeos-flipprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_flipprobe.cpp.o
 v1-host l @out/host/funeos-tornprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_tornprobe.cpp.o
@@ -968,6 +970,7 @@ v1-asan o @out/asan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 v1-asan o @out/asan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 v1-asan o @out/asan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 v1-asan o @out/asan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+v1-asan o @out/asan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 v1-asan o @out/asan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 v1-asan o @out/asan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 v1-asan o @out/asan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -1011,6 +1014,7 @@ v1-asan l @out/asan/funeos-fblogo g++ -fsanitize=address,undefined -fno-sanitize
 v1-asan l @out/asan/funeos-fatck g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatck.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/lib_util.cpp.o
 v1-asan l @out/asan/funeos-fatls g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatls.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/sys_fatdir.cpp.o @out/asan/obj/lib_util.cpp.o
 v1-asan l @out/asan/funeos-syncfs g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_syncfs.cpp.o
+v1-asan l @out/asan/funeos-socid g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_socid.cpp.o
 v1-asan l @out/asan/funeos-gfxbench g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_gfxbench.cpp.o @out/asan/obj/gfx_backdrop.cpp.o @out/asan/obj/gfx_canvas.cpp.o @out/asan/obj/gfx_compose.cpp.o @out/asan/obj/gfx_glyph.cpp.o @out/asan/obj/gfx_mip.cpp.o @out/asan/obj/gfx_present.cpp.o @out/asan/obj/gfx_stb.cpp.o @out/asan/obj/gfx_warp.cpp.o @out/asan/obj/gfx_xform.cpp.o @out/asan/obj/core_curves.cpp.o @out/asan/obj/ui_frame.cpp.o -lpthread
 v1-asan l @out/asan/funeos-flipprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_flipprobe.cpp.o
 v1-asan l @out/asan/funeos-tornprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_tornprobe.cpp.o
@@ -1399,6 +1403,7 @@ v1-tsan o @out/tsan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 v1-tsan o @out/tsan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 v1-tsan o @out/tsan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 v1-tsan o @out/tsan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+v1-tsan o @out/tsan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 v1-tsan o @out/tsan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 v1-tsan o @out/tsan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 v1-tsan o @out/tsan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -1442,6 +1447,7 @@ v1-tsan l @out/tsan/funeos-fblogo g++ -fsanitize=thread -fno-omit-frame-pointer 
 v1-tsan l @out/tsan/funeos-fatck g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatck.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/lib_util.cpp.o
 v1-tsan l @out/tsan/funeos-fatls g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatls.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/sys_fatdir.cpp.o @out/tsan/obj/lib_util.cpp.o
 v1-tsan l @out/tsan/funeos-syncfs g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_syncfs.cpp.o
+v1-tsan l @out/tsan/funeos-socid g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_socid.cpp.o
 v1-tsan l @out/tsan/funeos-gfxbench g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_gfxbench.cpp.o @out/tsan/obj/gfx_backdrop.cpp.o @out/tsan/obj/gfx_canvas.cpp.o @out/tsan/obj/gfx_compose.cpp.o @out/tsan/obj/gfx_glyph.cpp.o @out/tsan/obj/gfx_mip.cpp.o @out/tsan/obj/gfx_present.cpp.o @out/tsan/obj/gfx_stb.cpp.o @out/tsan/obj/gfx_warp.cpp.o @out/tsan/obj/gfx_xform.cpp.o @out/tsan/obj/core_curves.cpp.o @out/tsan/obj/ui_frame.cpp.o -lpthread
 v1-tsan l @out/tsan/funeos-flipprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_flipprobe.cpp.o
 v1-tsan l @out/tsan/funeos-tornprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_tornprobe.cpp.o
@@ -1837,6 +1843,7 @@ v1-mips o @out/mips/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 v1-mips o @out/mips/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 v1-mips o @out/mips/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 v1-mips o @out/mips/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+v1-mips o @out/mips/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 v1-mips o @out/mips/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 v1-mips o @out/mips/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 v1-mips o @out/mips/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -1877,6 +1884,7 @@ v1-mips l @out/mips/funeos-fblogo @cache/mips32el--musl--stable-2026.08-1/bin/mi
 v1-mips l @out/mips/funeos-fatck @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_fatck.cpp.o @out/mips/obj/sys_fat.cpp.o @out/mips/obj/lib_util.cpp.o
 v1-mips l @out/mips/funeos-fatls @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_fatls.cpp.o @out/mips/obj/sys_fat.cpp.o @out/mips/obj/sys_fatdir.cpp.o @out/mips/obj/lib_util.cpp.o
 v1-mips l @out/mips/funeos-syncfs @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_syncfs.cpp.o
+v1-mips l @out/mips/funeos-socid @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_socid.cpp.o
 v1-mips l @out/mips/funeos-gfxbench @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_gfxbench.cpp.o @out/mips/obj/gfx_backdrop.cpp.o @out/mips/obj/gfx_canvas.cpp.o @out/mips/obj/gfx_compose.cpp.o @out/mips/obj/gfx_glyph.cpp.o @out/mips/obj/gfx_mip.cpp.o @out/mips/obj/gfx_present.cpp.o @out/mips/obj/gfx_stb.cpp.o @out/mips/obj/gfx_warp.cpp.o @out/mips/obj/gfx_xform.cpp.o @out/mips/obj/core_curves.cpp.o @out/mips/obj/ui_frame.cpp.o -lpthread
 v1-mips l @out/mips/funeos-flipprobe @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_flipprobe.cpp.o
 v1-mips l @out/mips/funeos-tornprobe @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_tornprobe.cpp.o
@@ -2298,6 +2306,7 @@ r1-host o @out/host/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 r1-host o @out/host/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 r1-host o @out/host/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 r1-host o @out/host/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+r1-host o @out/host/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 r1-host o @out/host/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 r1-host o @out/host/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 r1-host o @out/host/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -2341,6 +2350,7 @@ r1-host l @out/host/funeos-fblogo g++ -I@btout/host/include/dbus-1.0 -I@btout/ho
 r1-host l @out/host/funeos-fatck g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatck.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/lib_util.cpp.o
 r1-host l @out/host/funeos-fatls g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatls.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/sys_fatdir.cpp.o @out/host/obj/lib_util.cpp.o
 r1-host l @out/host/funeos-syncfs g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_syncfs.cpp.o
+r1-host l @out/host/funeos-socid g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_socid.cpp.o
 r1-host l @out/host/funeos-gfxbench g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_gfxbench.cpp.o @out/host/obj/gfx_backdrop.cpp.o @out/host/obj/gfx_canvas.cpp.o @out/host/obj/gfx_compose.cpp.o @out/host/obj/gfx_glyph.cpp.o @out/host/obj/gfx_mip.cpp.o @out/host/obj/gfx_present.cpp.o @out/host/obj/gfx_stb.cpp.o @out/host/obj/gfx_warp.cpp.o @out/host/obj/gfx_xform.cpp.o @out/host/obj/core_curves.cpp.o @out/host/obj/ui_frame.cpp.o -lpthread
 r1-host l @out/host/funeos-flipprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_flipprobe.cpp.o
 r1-host l @out/host/funeos-tornprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_tornprobe.cpp.o
@@ -2730,6 +2740,7 @@ r1-asan o @out/asan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 r1-asan o @out/asan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 r1-asan o @out/asan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 r1-asan o @out/asan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+r1-asan o @out/asan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 r1-asan o @out/asan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 r1-asan o @out/asan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 r1-asan o @out/asan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -2773,6 +2784,7 @@ r1-asan l @out/asan/funeos-fblogo g++ -fsanitize=address,undefined -fno-sanitize
 r1-asan l @out/asan/funeos-fatck g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatck.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/lib_util.cpp.o
 r1-asan l @out/asan/funeos-fatls g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatls.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/sys_fatdir.cpp.o @out/asan/obj/lib_util.cpp.o
 r1-asan l @out/asan/funeos-syncfs g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_syncfs.cpp.o
+r1-asan l @out/asan/funeos-socid g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_socid.cpp.o
 r1-asan l @out/asan/funeos-gfxbench g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_gfxbench.cpp.o @out/asan/obj/gfx_backdrop.cpp.o @out/asan/obj/gfx_canvas.cpp.o @out/asan/obj/gfx_compose.cpp.o @out/asan/obj/gfx_glyph.cpp.o @out/asan/obj/gfx_mip.cpp.o @out/asan/obj/gfx_present.cpp.o @out/asan/obj/gfx_stb.cpp.o @out/asan/obj/gfx_warp.cpp.o @out/asan/obj/gfx_xform.cpp.o @out/asan/obj/core_curves.cpp.o @out/asan/obj/ui_frame.cpp.o -lpthread
 r1-asan l @out/asan/funeos-flipprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_flipprobe.cpp.o
 r1-asan l @out/asan/funeos-tornprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_tornprobe.cpp.o
@@ -3159,6 +3171,7 @@ r1-tsan o @out/tsan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 r1-tsan o @out/tsan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 r1-tsan o @out/tsan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 r1-tsan o @out/tsan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+r1-tsan o @out/tsan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 r1-tsan o @out/tsan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 r1-tsan o @out/tsan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 r1-tsan o @out/tsan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -3202,6 +3215,7 @@ r1-tsan l @out/tsan/funeos-fblogo g++ -fsanitize=thread -fno-omit-frame-pointer 
 r1-tsan l @out/tsan/funeos-fatck g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatck.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/lib_util.cpp.o
 r1-tsan l @out/tsan/funeos-fatls g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatls.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/sys_fatdir.cpp.o @out/tsan/obj/lib_util.cpp.o
 r1-tsan l @out/tsan/funeos-syncfs g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_syncfs.cpp.o
+r1-tsan l @out/tsan/funeos-socid g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_socid.cpp.o
 r1-tsan l @out/tsan/funeos-gfxbench g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_gfxbench.cpp.o @out/tsan/obj/gfx_backdrop.cpp.o @out/tsan/obj/gfx_canvas.cpp.o @out/tsan/obj/gfx_compose.cpp.o @out/tsan/obj/gfx_glyph.cpp.o @out/tsan/obj/gfx_mip.cpp.o @out/tsan/obj/gfx_present.cpp.o @out/tsan/obj/gfx_stb.cpp.o @out/tsan/obj/gfx_warp.cpp.o @out/tsan/obj/gfx_xform.cpp.o @out/tsan/obj/core_curves.cpp.o @out/tsan/obj/ui_frame.cpp.o -lpthread
 r1-tsan l @out/tsan/funeos-flipprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_flipprobe.cpp.o
 r1-tsan l @out/tsan/funeos-tornprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_tornprobe.cpp.o
@@ -3595,6 +3609,7 @@ r1-mips o @out/mips/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 r1-mips o @out/mips/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 r1-mips o @out/mips/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 r1-mips o @out/mips/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+r1-mips o @out/mips/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 r1-mips o @out/mips/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 r1-mips o @out/mips/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 r1-mips o @out/mips/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -3635,6 +3650,7 @@ r1-mips l @out/mips/funeos-fblogo @cache/mips32el--musl--stable-2026.08-1/bin/mi
 r1-mips l @out/mips/funeos-fatck @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_fatck.cpp.o @out/mips/obj/sys_fat.cpp.o @out/mips/obj/lib_util.cpp.o
 r1-mips l @out/mips/funeos-fatls @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_fatls.cpp.o @out/mips/obj/sys_fat.cpp.o @out/mips/obj/sys_fatdir.cpp.o @out/mips/obj/lib_util.cpp.o
 r1-mips l @out/mips/funeos-syncfs @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_syncfs.cpp.o
+r1-mips l @out/mips/funeos-socid @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_socid.cpp.o
 r1-mips l @out/mips/funeos-gfxbench @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_gfxbench.cpp.o @out/mips/obj/gfx_backdrop.cpp.o @out/mips/obj/gfx_canvas.cpp.o @out/mips/obj/gfx_compose.cpp.o @out/mips/obj/gfx_glyph.cpp.o @out/mips/obj/gfx_mip.cpp.o @out/mips/obj/gfx_present.cpp.o @out/mips/obj/gfx_stb.cpp.o @out/mips/obj/gfx_warp.cpp.o @out/mips/obj/gfx_xform.cpp.o @out/mips/obj/core_curves.cpp.o @out/mips/obj/ui_frame.cpp.o -lpthread
 r1-mips l @out/mips/funeos-flipprobe @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_flipprobe.cpp.o
 r1-mips l @out/mips/funeos-tornprobe @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_tornprobe.cpp.o
@@ -4119,6 +4135,7 @@ a105-host o @out/host/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 a105-host o @out/host/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 a105-host o @out/host/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 a105-host o @out/host/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+a105-host o @out/host/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 a105-host o @out/host/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 a105-host o @out/host/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 a105-host o @out/host/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -4172,6 +4189,7 @@ a105-host l @out/host/funeos-fblogo g++ -I@btout/host/include/dbus-1.0 -I@btout/
 a105-host l @out/host/funeos-fatck g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatck.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/lib_util.cpp.o
 a105-host l @out/host/funeos-fatls g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatls.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/sys_fatdir.cpp.o @out/host/obj/lib_util.cpp.o
 a105-host l @out/host/funeos-syncfs g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_syncfs.cpp.o
+a105-host l @out/host/funeos-socid g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_socid.cpp.o
 a105-host l @out/host/funeos-gfxbench g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_gfxbench.cpp.o @out/host/obj/gfx_backdrop.cpp.o @out/host/obj/gfx_canvas.cpp.o @out/host/obj/gfx_compose.cpp.o @out/host/obj/gfx_glyph.cpp.o @out/host/obj/gfx_mip.cpp.o @out/host/obj/gfx_present.cpp.o @out/host/obj/gfx_stb.cpp.o @out/host/obj/gfx_warp.cpp.o @out/host/obj/gfx_xform.cpp.o @out/host/obj/gfx_kernels.cpp.o @out/host/obj/core_curves.cpp.o @out/host/obj/ui_frame.cpp.o -lpthread
 a105-host l @out/host/funeos-flipprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_flipprobe.cpp.o
 a105-host l @out/host/funeos-tornprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_tornprobe.cpp.o
@@ -4631,6 +4649,7 @@ a105-asan o @out/asan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 a105-asan o @out/asan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 a105-asan o @out/asan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 a105-asan o @out/asan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+a105-asan o @out/asan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 a105-asan o @out/asan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 a105-asan o @out/asan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 a105-asan o @out/asan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -4684,6 +4703,7 @@ a105-asan l @out/asan/funeos-fblogo g++ -fsanitize=address,undefined -fno-saniti
 a105-asan l @out/asan/funeos-fatck g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatck.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/lib_util.cpp.o
 a105-asan l @out/asan/funeos-fatls g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatls.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/sys_fatdir.cpp.o @out/asan/obj/lib_util.cpp.o
 a105-asan l @out/asan/funeos-syncfs g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_syncfs.cpp.o
+a105-asan l @out/asan/funeos-socid g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_socid.cpp.o
 a105-asan l @out/asan/funeos-gfxbench g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_gfxbench.cpp.o @out/asan/obj/gfx_backdrop.cpp.o @out/asan/obj/gfx_canvas.cpp.o @out/asan/obj/gfx_compose.cpp.o @out/asan/obj/gfx_glyph.cpp.o @out/asan/obj/gfx_mip.cpp.o @out/asan/obj/gfx_present.cpp.o @out/asan/obj/gfx_stb.cpp.o @out/asan/obj/gfx_warp.cpp.o @out/asan/obj/gfx_xform.cpp.o @out/asan/obj/gfx_kernels.cpp.o @out/asan/obj/core_curves.cpp.o @out/asan/obj/ui_frame.cpp.o -lpthread
 a105-asan l @out/asan/funeos-flipprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_flipprobe.cpp.o
 a105-asan l @out/asan/funeos-tornprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_tornprobe.cpp.o
@@ -5140,6 +5160,7 @@ a105-tsan o @out/tsan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 a105-tsan o @out/tsan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 a105-tsan o @out/tsan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 a105-tsan o @out/tsan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+a105-tsan o @out/tsan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 a105-tsan o @out/tsan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 a105-tsan o @out/tsan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 a105-tsan o @out/tsan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -5193,6 +5214,7 @@ a105-tsan l @out/tsan/funeos-fblogo g++ -fsanitize=thread -fno-omit-frame-pointe
 a105-tsan l @out/tsan/funeos-fatck g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatck.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/lib_util.cpp.o
 a105-tsan l @out/tsan/funeos-fatls g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatls.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/sys_fatdir.cpp.o @out/tsan/obj/lib_util.cpp.o
 a105-tsan l @out/tsan/funeos-syncfs g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_syncfs.cpp.o
+a105-tsan l @out/tsan/funeos-socid g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_socid.cpp.o
 a105-tsan l @out/tsan/funeos-gfxbench g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_gfxbench.cpp.o @out/tsan/obj/gfx_backdrop.cpp.o @out/tsan/obj/gfx_canvas.cpp.o @out/tsan/obj/gfx_compose.cpp.o @out/tsan/obj/gfx_glyph.cpp.o @out/tsan/obj/gfx_mip.cpp.o @out/tsan/obj/gfx_present.cpp.o @out/tsan/obj/gfx_stb.cpp.o @out/tsan/obj/gfx_warp.cpp.o @out/tsan/obj/gfx_xform.cpp.o @out/tsan/obj/gfx_kernels.cpp.o @out/tsan/obj/core_curves.cpp.o @out/tsan/obj/ui_frame.cpp.o -lpthread
 a105-tsan l @out/tsan/funeos-flipprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_flipprobe.cpp.o
 a105-tsan l @out/tsan/funeos-tornprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_tornprobe.cpp.o
@@ -5659,6 +5681,7 @@ a105-a64 o @out/a64/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 a105-a64 o @out/a64/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 a105-a64 o @out/a64/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 a105-a64 o @out/a64/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+a105-a64 o @out/a64/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 a105-a64 o @out/a64/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 a105-a64 o @out/a64/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 a105-a64 o @out/a64/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -5709,6 +5732,7 @@ a105-a64 l @out/a64/funeos-fblogo @cache/aarch64--musl--stable-2026.08-1/bin/aar
 a105-a64 l @out/a64/funeos-fatck @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_fatck.cpp.o @out/a64/obj/sys_fat.cpp.o @out/a64/obj/lib_util.cpp.o
 a105-a64 l @out/a64/funeos-fatls @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_fatls.cpp.o @out/a64/obj/sys_fat.cpp.o @out/a64/obj/sys_fatdir.cpp.o @out/a64/obj/lib_util.cpp.o
 a105-a64 l @out/a64/funeos-syncfs @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_syncfs.cpp.o
+a105-a64 l @out/a64/funeos-socid @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_socid.cpp.o
 a105-a64 l @out/a64/funeos-gfxbench @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_gfxbench.cpp.o @out/a64/obj/gfx_backdrop.cpp.o @out/a64/obj/gfx_canvas.cpp.o @out/a64/obj/gfx_compose.cpp.o @out/a64/obj/gfx_glyph.cpp.o @out/a64/obj/gfx_mip.cpp.o @out/a64/obj/gfx_present.cpp.o @out/a64/obj/gfx_stb.cpp.o @out/a64/obj/gfx_warp.cpp.o @out/a64/obj/gfx_xform.cpp.o @out/a64/obj/gfx_kernels.cpp.o @out/a64/obj/core_curves.cpp.o @out/a64/obj/ui_frame.cpp.o -lpthread
 a105-a64 l @out/a64/funeos-flipprobe @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_flipprobe.cpp.o
 a105-a64 l @out/a64/funeos-tornprobe @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_tornprobe.cpp.o
@@ -6119,6 +6143,7 @@ pb-host o @out/host/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 pb-host o @out/host/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 pb-host o @out/host/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 pb-host o @out/host/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+pb-host o @out/host/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 pb-host o @out/host/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 pb-host o @out/host/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 pb-host o @out/host/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -6149,6 +6174,7 @@ pb-host l @out/host/funeos-fblogo g++ -I@btout/host/include/dbus-1.0 -I@btout/ho
 pb-host l @out/host/funeos-fatck g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatck.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/lib_util.cpp.o
 pb-host l @out/host/funeos-fatls g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatls.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/sys_fatdir.cpp.o @out/host/obj/lib_util.cpp.o
 pb-host l @out/host/funeos-syncfs g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_syncfs.cpp.o
+pb-host l @out/host/funeos-socid g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_socid.cpp.o
 pb-host l @out/host/funeos-gfxbench g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_gfxbench.cpp.o @out/host/obj/gfx_backdrop.cpp.o @out/host/obj/gfx_canvas.cpp.o @out/host/obj/gfx_compose.cpp.o @out/host/obj/gfx_glyph.cpp.o @out/host/obj/gfx_mip.cpp.o @out/host/obj/gfx_present.cpp.o @out/host/obj/gfx_stb.cpp.o @out/host/obj/gfx_warp.cpp.o @out/host/obj/gfx_xform.cpp.o @out/host/obj/core_curves.cpp.o @out/host/obj/ui_frame.cpp.o -lpthread
 pb-host l @out/host/funeos-flipprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_flipprobe.cpp.o
 pb-host l @out/host/funeos-tornprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_tornprobe.cpp.o
@@ -6501,6 +6527,7 @@ pb-asan o @out/asan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 pb-asan o @out/asan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 pb-asan o @out/asan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 pb-asan o @out/asan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+pb-asan o @out/asan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 pb-asan o @out/asan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 pb-asan o @out/asan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 pb-asan o @out/asan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -6531,6 +6558,7 @@ pb-asan l @out/asan/funeos-fblogo g++ -fsanitize=address,undefined -fno-sanitize
 pb-asan l @out/asan/funeos-fatck g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatck.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/lib_util.cpp.o
 pb-asan l @out/asan/funeos-fatls g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatls.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/sys_fatdir.cpp.o @out/asan/obj/lib_util.cpp.o
 pb-asan l @out/asan/funeos-syncfs g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_syncfs.cpp.o
+pb-asan l @out/asan/funeos-socid g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_socid.cpp.o
 pb-asan l @out/asan/funeos-gfxbench g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_gfxbench.cpp.o @out/asan/obj/gfx_backdrop.cpp.o @out/asan/obj/gfx_canvas.cpp.o @out/asan/obj/gfx_compose.cpp.o @out/asan/obj/gfx_glyph.cpp.o @out/asan/obj/gfx_mip.cpp.o @out/asan/obj/gfx_present.cpp.o @out/asan/obj/gfx_stb.cpp.o @out/asan/obj/gfx_warp.cpp.o @out/asan/obj/gfx_xform.cpp.o @out/asan/obj/core_curves.cpp.o @out/asan/obj/ui_frame.cpp.o -lpthread
 pb-asan l @out/asan/funeos-flipprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_flipprobe.cpp.o
 pb-asan l @out/asan/funeos-tornprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_tornprobe.cpp.o
@@ -6883,6 +6911,7 @@ pb-tsan o @out/tsan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 pb-tsan o @out/tsan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 pb-tsan o @out/tsan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 pb-tsan o @out/tsan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+pb-tsan o @out/tsan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 pb-tsan o @out/tsan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 pb-tsan o @out/tsan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 pb-tsan o @out/tsan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -6913,6 +6942,7 @@ pb-tsan l @out/tsan/funeos-fblogo g++ -fsanitize=thread -fno-omit-frame-pointer 
 pb-tsan l @out/tsan/funeos-fatck g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatck.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/lib_util.cpp.o
 pb-tsan l @out/tsan/funeos-fatls g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatls.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/sys_fatdir.cpp.o @out/tsan/obj/lib_util.cpp.o
 pb-tsan l @out/tsan/funeos-syncfs g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_syncfs.cpp.o
+pb-tsan l @out/tsan/funeos-socid g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_socid.cpp.o
 pb-tsan l @out/tsan/funeos-gfxbench g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_gfxbench.cpp.o @out/tsan/obj/gfx_backdrop.cpp.o @out/tsan/obj/gfx_canvas.cpp.o @out/tsan/obj/gfx_compose.cpp.o @out/tsan/obj/gfx_glyph.cpp.o @out/tsan/obj/gfx_mip.cpp.o @out/tsan/obj/gfx_present.cpp.o @out/tsan/obj/gfx_stb.cpp.o @out/tsan/obj/gfx_warp.cpp.o @out/tsan/obj/gfx_xform.cpp.o @out/tsan/obj/core_curves.cpp.o @out/tsan/obj/ui_frame.cpp.o -lpthread
 pb-tsan l @out/tsan/funeos-flipprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_flipprobe.cpp.o
 pb-tsan l @out/tsan/funeos-tornprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_tornprobe.cpp.o
@@ -7272,6 +7302,7 @@ pb-a64g o @out/a64g/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 pb-a64g o @out/a64g/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 pb-a64g o @out/a64g/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 pb-a64g o @out/a64g/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+pb-a64g o @out/a64g/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 pb-a64g o @out/a64g/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 pb-a64g o @out/a64g/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 pb-a64g o @out/a64g/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -7299,6 +7330,7 @@ pb-a64g l @out/a64g/funeos-fblogo @cache/aarch64--glibc--stable-2025.08-1/bin/aa
 pb-a64g l @out/a64g/funeos-fatck @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include @out/a64g/obj/tools_fatck.cpp.o @out/a64g/obj/sys_fat.cpp.o @out/a64g/obj/lib_util.cpp.o
 pb-a64g l @out/a64g/funeos-fatls @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include @out/a64g/obj/tools_fatls.cpp.o @out/a64g/obj/sys_fat.cpp.o @out/a64g/obj/sys_fatdir.cpp.o @out/a64g/obj/lib_util.cpp.o
 pb-a64g l @out/a64g/funeos-syncfs @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include @out/a64g/obj/tools_syncfs.cpp.o
+pb-a64g l @out/a64g/funeos-socid @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include @out/a64g/obj/tools_socid.cpp.o
 pb-a64g l @out/a64g/funeos-gfxbench @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include @out/a64g/obj/tools_gfxbench.cpp.o @out/a64g/obj/gfx_backdrop.cpp.o @out/a64g/obj/gfx_canvas.cpp.o @out/a64g/obj/gfx_compose.cpp.o @out/a64g/obj/gfx_glyph.cpp.o @out/a64g/obj/gfx_mip.cpp.o @out/a64g/obj/gfx_present.cpp.o @out/a64g/obj/gfx_stb.cpp.o @out/a64g/obj/gfx_warp.cpp.o @out/a64g/obj/gfx_xform.cpp.o @out/a64g/obj/core_curves.cpp.o @out/a64g/obj/ui_frame.cpp.o -lpthread
 pb-a64g l @out/a64g/funeos-flipprobe @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include @out/a64g/obj/tools_flipprobe.cpp.o
 pb-a64g l @out/a64g/funeos-tornprobe @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include @out/a64g/obj/tools_tornprobe.cpp.o
@@ -7870,6 +7902,7 @@ ap80-host o @out/host/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 ap80-host o @out/host/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 ap80-host o @out/host/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 ap80-host o @out/host/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+ap80-host o @out/host/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 ap80-host o @out/host/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 ap80-host o @out/host/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 ap80-host o @out/host/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -7899,6 +7932,7 @@ ap80-host l @out/host/funeos-fblogo g++ -I@btout/host/include/dbus-1.0 -I@btout/
 ap80-host l @out/host/funeos-fatck g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatck.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/lib_util.cpp.o
 ap80-host l @out/host/funeos-fatls g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_fatls.cpp.o @out/host/obj/sys_fat.cpp.o @out/host/obj/sys_fatdir.cpp.o @out/host/obj/lib_util.cpp.o
 ap80-host l @out/host/funeos-syncfs g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_syncfs.cpp.o
+ap80-host l @out/host/funeos-socid g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_socid.cpp.o
 ap80-host l @out/host/funeos-gfxbench g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_gfxbench.cpp.o @out/host/obj/gfx_backdrop.cpp.o @out/host/obj/gfx_canvas.cpp.o @out/host/obj/gfx_compose.cpp.o @out/host/obj/gfx_glyph.cpp.o @out/host/obj/gfx_mip.cpp.o @out/host/obj/gfx_present.cpp.o @out/host/obj/gfx_stb.cpp.o @out/host/obj/gfx_warp.cpp.o @out/host/obj/gfx_xform.cpp.o @out/host/obj/core_curves.cpp.o @out/host/obj/ui_frame.cpp.o -lpthread
 ap80-host l @out/host/funeos-flipprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_flipprobe.cpp.o
 ap80-host l @out/host/funeos-tornprobe g++ -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/host/obj/tools_tornprobe.cpp.o
@@ -8233,6 +8267,7 @@ ap80-asan o @out/asan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 ap80-asan o @out/asan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 ap80-asan o @out/asan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 ap80-asan o @out/asan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+ap80-asan o @out/asan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 ap80-asan o @out/asan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 ap80-asan o @out/asan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 ap80-asan o @out/asan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -8262,6 +8297,7 @@ ap80-asan l @out/asan/funeos-fblogo g++ -fsanitize=address,undefined -fno-saniti
 ap80-asan l @out/asan/funeos-fatck g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatck.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/lib_util.cpp.o
 ap80-asan l @out/asan/funeos-fatls g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_fatls.cpp.o @out/asan/obj/sys_fat.cpp.o @out/asan/obj/sys_fatdir.cpp.o @out/asan/obj/lib_util.cpp.o
 ap80-asan l @out/asan/funeos-syncfs g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_syncfs.cpp.o
+ap80-asan l @out/asan/funeos-socid g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_socid.cpp.o
 ap80-asan l @out/asan/funeos-gfxbench g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_gfxbench.cpp.o @out/asan/obj/gfx_backdrop.cpp.o @out/asan/obj/gfx_canvas.cpp.o @out/asan/obj/gfx_compose.cpp.o @out/asan/obj/gfx_glyph.cpp.o @out/asan/obj/gfx_mip.cpp.o @out/asan/obj/gfx_present.cpp.o @out/asan/obj/gfx_stb.cpp.o @out/asan/obj/gfx_warp.cpp.o @out/asan/obj/gfx_xform.cpp.o @out/asan/obj/core_curves.cpp.o @out/asan/obj/ui_frame.cpp.o -lpthread
 ap80-asan l @out/asan/funeos-flipprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_flipprobe.cpp.o
 ap80-asan l @out/asan/funeos-tornprobe g++ -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/asan/obj/tools_tornprobe.cpp.o
@@ -8596,6 +8632,7 @@ ap80-tsan o @out/tsan/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 ap80-tsan o @out/tsan/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 ap80-tsan o @out/tsan/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 ap80-tsan o @out/tsan/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+ap80-tsan o @out/tsan/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 ap80-tsan o @out/tsan/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 ap80-tsan o @out/tsan/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 ap80-tsan o @out/tsan/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -8625,6 +8662,7 @@ ap80-tsan l @out/tsan/funeos-fblogo g++ -fsanitize=thread -fno-omit-frame-pointe
 ap80-tsan l @out/tsan/funeos-fatck g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatck.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/lib_util.cpp.o
 ap80-tsan l @out/tsan/funeos-fatls g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_fatls.cpp.o @out/tsan/obj/sys_fat.cpp.o @out/tsan/obj/sys_fatdir.cpp.o @out/tsan/obj/lib_util.cpp.o
 ap80-tsan l @out/tsan/funeos-syncfs g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_syncfs.cpp.o
+ap80-tsan l @out/tsan/funeos-socid g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_socid.cpp.o
 ap80-tsan l @out/tsan/funeos-gfxbench g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_gfxbench.cpp.o @out/tsan/obj/gfx_backdrop.cpp.o @out/tsan/obj/gfx_canvas.cpp.o @out/tsan/obj/gfx_compose.cpp.o @out/tsan/obj/gfx_glyph.cpp.o @out/tsan/obj/gfx_mip.cpp.o @out/tsan/obj/gfx_present.cpp.o @out/tsan/obj/gfx_stb.cpp.o @out/tsan/obj/gfx_warp.cpp.o @out/tsan/obj/gfx_xform.cpp.o @out/tsan/obj/core_curves.cpp.o @out/tsan/obj/ui_frame.cpp.o -lpthread
 ap80-tsan l @out/tsan/funeos-flipprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_flipprobe.cpp.o
 ap80-tsan l @out/tsan/funeos-tornprobe g++ -fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=@repo=. -I@btout/host/include/dbus-1.0 -I@btout/host/@lib/dbus-1.0/include @out/tsan/obj/tools_tornprobe.cpp.o
@@ -8966,6 +9004,7 @@ ap80-mips o @out/mips/obj/tools_fbmsg.cpp.o = -c @repo/player/tools/fbmsg.cpp
 ap80-mips o @out/mips/obj/tools_fatck.cpp.o = -c @repo/player/tools/fatck.cpp
 ap80-mips o @out/mips/obj/tools_fatls.cpp.o = -c @repo/player/tools/fatls.cpp
 ap80-mips o @out/mips/obj/tools_syncfs.cpp.o = -c @repo/player/tools/syncfs.cpp
+ap80-mips o @out/mips/obj/tools_socid.cpp.o = -c @repo/player/tools/socid.cpp
 ap80-mips o @out/mips/obj/tools_gfxbench.cpp.o = -c @repo/player/tools/gfxbench.cpp
 ap80-mips o @out/mips/obj/tools_mipbench.cpp.o = -c @repo/player/tools/mipbench.cpp
 ap80-mips o @out/mips/obj/tools_flipprobe.cpp.o = -c @repo/player/tools/flipprobe.cpp
@@ -8992,6 +9031,7 @@ ap80-mips l @out/mips/funeos-fblogo @cache/mips32el--musl--stable-2026.08-1/bin/
 ap80-mips l @out/mips/funeos-fatck @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_fatck.cpp.o @out/mips/obj/sys_fat.cpp.o @out/mips/obj/lib_util.cpp.o
 ap80-mips l @out/mips/funeos-fatls @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_fatls.cpp.o @out/mips/obj/sys_fat.cpp.o @out/mips/obj/sys_fatdir.cpp.o @out/mips/obj/lib_util.cpp.o
 ap80-mips l @out/mips/funeos-syncfs @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_syncfs.cpp.o
+ap80-mips l @out/mips/funeos-socid @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_socid.cpp.o
 ap80-mips l @out/mips/funeos-gfxbench @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_gfxbench.cpp.o @out/mips/obj/gfx_backdrop.cpp.o @out/mips/obj/gfx_canvas.cpp.o @out/mips/obj/gfx_compose.cpp.o @out/mips/obj/gfx_glyph.cpp.o @out/mips/obj/gfx_mip.cpp.o @out/mips/obj/gfx_present.cpp.o @out/mips/obj/gfx_stb.cpp.o @out/mips/obj/gfx_warp.cpp.o @out/mips/obj/gfx_xform.cpp.o @out/mips/obj/core_curves.cpp.o @out/mips/obj/ui_frame.cpp.o -lpthread
 ap80-mips l @out/mips/funeos-flipprobe @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_flipprobe.cpp.o
 ap80-mips l @out/mips/funeos-tornprobe @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/mips/obj/tools_tornprobe.cpp.o

@@ -154,7 +154,7 @@ void BtPage::build(int64_t now)
     bool role_switch = m_.switching && m_.role_switch;
     bool link = rx && bd && bt_audio_peer(m_) == bd && bd->path != m_.handoff_hold;
     if (down_)
-        state_ = "unavailable";
+        state_ = no_radio_ ? kRadioOff : "unavailable";
     else if (phone_.active)
         state_ = "audio active";
     else if (link)
@@ -179,7 +179,7 @@ void BtPage::build(int64_t now)
     search.search = true;
     search.name = "search";
     if (down_)
-        search.state = "unavailable";
+        search.state = no_radio_ ? kRadioOff : "unavailable";
     else if (off())
         search.state = "bluetooth off";
     else if (m_.window == BtWindow::Source)
@@ -665,7 +665,7 @@ bool BtPage::headset_target(std::string& path, std::string& name) const
 std::string BtPage::pairing_state(int64_t now) const
 {
     if (down_)
-        return "unavailable";
+        return no_radio_ ? kRadioOff : "unavailable";
     if (m_.window == BtWindow::Receiver)
         return "pairing " + std::to_string(bt_seconds(m_, now));
     return bond_pending() ? "pairing" : "";
@@ -680,7 +680,7 @@ bool BtPage::bond_pending() const
 std::string BtPage::hint() const
 {
     if (down_)
-        return "bluetooth unavailable";
+        return no_radio_ ? std::string("bluetooth ") + kRadioOff : "bluetooth unavailable";
     std::string h;
     if (m_.window == BtWindow::Receiver)
         h = "pair from your device, tap bluetooth to stop. ";

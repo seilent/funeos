@@ -4279,6 +4279,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             app.set_prefs(&shot_prefs);
         } else if (f.size() > 2 && f[2] == "knob") {
             end = knob(1000, num(3, 1)) + 1000;
+        } else if (f.size() > 2 && f[2] == "noradio") {
+            acts.push_back({0, [&app](int) { app.set_no_radio("AIC8800D40"); }});
         } else if (f.size() > 2 && (f[2] == "slide" || f[2] == "slideup")) {
             key(1000, Ev::KnobCw);
             end = 1000 + num(3, 1000);
@@ -7987,7 +7989,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             end = at + 650 + num(1, 0);
         }
     } else if (kind.rfind("bt", 0) == 0) {
-        app.set_bt(&shot_bt_send);
+        bool noradio = std::find(f.begin(), f.end(), "noradio") != f.end();
+        app.set_bt(noradio ? nullptr : &shot_bt_send);
+        if (noradio)
+            app.set_no_radio("AIC8800D40");
         int ms = num(1, 500);
         auto model = [&](int at, std::vector<std::string> fl) {
             acts.push_back({at, [&app, fl](int t) { shot_model(app, fl, t); }});
@@ -8645,8 +8650,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({500, [&player](int) { player.play({0, 1, 2}, 0); }});
             how = "list";
         }
-        app.set_wifi(&shot_wifi_send);
-        acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("starting"), t); }});
+        if (how == "noradio") {
+            acts.push_back({500, [&app](int) { app.set_no_radio("AIC8800D40"); }});
+            how = "row";
+        } else {
+            app.set_wifi(&shot_wifi_send);
+            acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("starting"), t); }});
+        }
         int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
@@ -10440,14 +10450,21 @@ int main(int argc, char** argv)
 #endif
     };
     auto start_radios = [&] {
+        NoRadio nr = late.no_radio();
+        if (nr.off) {
+            printf("funeos: %s SoC %s, %s radio, Wi-Fi and Bluetooth off\n", nr.soc.c_str(), nr.id.c_str(),
+                   nr.radio.c_str());
+            app.set_no_radio(nr.radio);
+        }
+        RadioStart rs = radio_start(bt.get(), wifi.get(), nr);
         if (bt) {
-            if (bt->start())
+            if (rs.bt)
                 watch(bt->event_fd());
             else
                 app.set_bt(nullptr, board::kBtCleared);
         }
         if (wifi) {
-            if (wifi->start()) {
+            if (rs.wifi) {
                 watch(wifi->event_fd());
             } else {
                 rd.wifi = nullptr;

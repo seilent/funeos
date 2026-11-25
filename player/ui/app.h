@@ -429,6 +429,7 @@ public:
         wifi_page_.set_send(s);
     }
     void wifi_model(const WifiModel& m, int64_t now);
+    void set_no_radio(const std::string& radio);
     void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
     bool radio_possible() const;
     bool wifi_busy() const { return wifi_page_.model().up || wifi_page_.model().starting; }
@@ -4924,6 +4925,8 @@ private:
     std::function<void(bool, int64_t)> play_then_, play_ask_then_;
     int64_t svc_verb_at_ = -1;
     std::string bt_sub_;
+    bool no_radio_ = false;
+    std::string no_radio_chip_;
     int64_t var_at_ = -1, lyr_back_at_ = -1;
     bool var_in_ = false, lyr_fade_ = false;
     std::string sheet_bt_path_;

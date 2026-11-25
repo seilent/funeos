@@ -37,6 +37,8 @@ struct PhoneArt {
     bool matches(const BtPhone& p) const { return matches(p.address, p.img); }
 };
 
+constexpr const char* kRadioOff = "not supported on this unit";
+
 enum class BtApp { Named, Skipped, Unnamed };
 
 const BtDevice* bt_device(const BtModel& m, const std::string& path);

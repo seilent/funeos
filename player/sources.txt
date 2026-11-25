@@ -334,6 +334,7 @@ tools tools/fbmsg.cpp
 tools tools/fatck.cpp
 tools tools/fatls.cpp
 tools tools/syncfs.cpp
+tools tools/socid.cpp
 tools tools/gfxbench.cpp
 tools tools/mipbench.cpp
 tools tools/flipprobe.cpp

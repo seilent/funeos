@@ -1596,6 +1596,34 @@ std::string card_size_word(uint64_t mib)
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " gb";
 }
 
+std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& info, Fonts& fonts)
+{
+    std::vector<Item> out;
+    out.push_back({Key::Version, "fune " + info.version, "", true, true});
+    out.push_back({Key::Credit, "seilent", "", true, true});
+    out.push_back({Key::Binary, info.binary, "", true, true});
+    if (info.card && info.card_free >= 0 && info.card_total > 0) {
+        std::string left = card_size_word((uint64_t)info.card_free);
+        std::string v = left + " free of " + card_size_word((uint64_t)info.card_total);
+        if (to64(tok::edge) + fonts.width64(sz().dialogItem.style(), "card") + to64(tok::gutter) +
+                fonts.width64(sz().settingsValue.style(), v.c_str()) >
+            to64(canvas_w() - tok::edge))
+            v = left + " free";
+        out.push_back({Key::CardSpace, "card", v, true});
+    }
+    if (info.pcm_rate && !info.pcm_format.empty())
+        out.push_back({Key::Pcm, "output", std::to_string(info.pcm_rate) + " " + info.pcm_format, true});
+#ifdef FD_BOARD_A105
+    if (info.gpu_off)
+        out.push_back({Key::Gpu, "gpu", "off", true});
+#endif
+    if (info.adb_off)
+        out.push_back({Key::Adb, "adb", "off", true});
+    if (info.sys)
+        out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
+    return out;
+}
+
 std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
 {
     std::vector<Item> out;
@@ -1605,28 +1633,7 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         out.push_back({Key::None, "folders starting with . are left out", "", true, true});
         break;
     case Key::About:
-        out.push_back({Key::Version, "fune " + info_.version, "", true, true});
-        out.push_back({Key::Credit, "seilent", "", true, true});
-        out.push_back({Key::Binary, info_.binary, "", true, true});
-        if (info_.card && info_.card_free >= 0 && info_.card_total > 0) {
-            std::string left = card_size_word((uint64_t)info_.card_free);
-            std::string v = left + " free of " + card_size_word((uint64_t)info_.card_total);
-            if (to64(tok::edge) + fonts_.width64(sz().dialogItem.style(), "card") + to64(tok::gutter) +
-                    fonts_.width64(sz().settingsValue.style(), v.c_str()) >
-                to64(canvas_w() - tok::edge))
-                v = left + " free";
-            out.push_back({Key::CardSpace, "card", v, true});
-        }
-        if (info_.pcm_rate && !info_.pcm_format.empty())
-            out.push_back({Key::Pcm, "output", std::to_string(info_.pcm_rate) + " " + info_.pcm_format, true});
-#ifdef FD_BOARD_A105
-        if (info_.gpu_off)
-            out.push_back({Key::Gpu, "gpu", "off", true});
-#endif
-        if (info_.adb_off)
-            out.push_back({Key::Adb, "adb", "off", true});
-        if (info_.sys)
-            out.push_back({Key::Update, info_.updating ? "checking" : "update firmware", ""});
+        out = about_items(info_, fonts_);
         break;
     case Key::DateTime: {
         const char* names[] = {"year", "month", "day", "hour", "minute"};

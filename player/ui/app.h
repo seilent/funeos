@@ -415,6 +415,7 @@ public:
     bool usb_dac_scope() const;
     bool usb_dac_on() const;
     SettingsInfo settings_info() const;
+    void about_info(SettingsInfo& i) const;
     bool bt_wired() const;
     bool audio_off() const;
     bool output_effective() const;

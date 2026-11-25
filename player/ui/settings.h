@@ -292,6 +292,7 @@ public:
     void end_pick(bool revert, int64_t now);
     Key edit_key() const { return edit_key_; }
     std::vector<Item> group(Key opener) const;
+    static std::vector<Item> about_items(const SettingsInfo& info, Fonts& fonts);
     bool begin_field(Key k);
     void field_step(int d);
     Act apply_field();

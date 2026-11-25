@@ -12951,8 +12951,8 @@ SettingsInfo App::settings_info() const
         i.card_checkable = sys_->card_checkable();
         i.card_checking = sys_->card_checking();
         i.usb_debug_held = sys_->usb_debug_held();
-        i.adb_off = sys_->usb_adb_down();
     }
+    about_info(i);
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && sys_->usb_switch_failed();
     i.jack_detect = jack_detect_;
@@ -12961,12 +12961,6 @@ SettingsInfo App::settings_info() const
     i.songs = lib ? (int)lib->music_tracks() : 0;
     i.not_read = (int)scan_not_read_;
     i.scanning = hub_.scanning();
-    if (player_) {
-        fa::OutFormat f;
-        bool dop = false;
-        if (player_->output(i.pcm_rate, f, dop))
-            i.pcm_format = dop ? "DOP" : f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
-    }
     i.eq = eqs_.on(eq_output()) ? eqs_.profile_text(eq_output()) : "off";
     i.ear_eq = eqs_.on(eq_correction_slot(eq_output())) ? eqs_.profile_text(eq_correction_slot(eq_output())) : "off";
     i.bt_role = bt_.role;
@@ -12978,11 +12972,6 @@ SettingsInfo App::settings_info() const
     i.led = led_ok_;
     i.charge = charge_ok_;
     i.speed = speed_ok_;
-    i.version = version_;
-    i.binary = binary_;
-#ifdef FD_BOARD_A105
-    i.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
-#endif
     i.root = root_;
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
     i.kbd_test = dev_kbd_;
@@ -12991,9 +12980,6 @@ SettingsInfo App::settings_info() const
     i.radio_off = no_radio_;
     i.radio_chip = no_radio_chip_;
     i.web = web_send_ != nullptr;
-    i.card = !storage_ && card_mounted();
-    i.card_free = i.card ? card_free_mib_ : -1;
-    i.card_total = i.card ? card_total_mib_ : -1;
     i.backups = !eqs_.backups().empty();
     i.boot_busy = boot_listing_ || boot_converting_;
 #ifdef FD_BOARD_A105
@@ -13018,6 +13004,25 @@ void App::about_card(int64_t now)
     card_read_at_ = now;
     card_free_mib_ = known ? (int64_t)f : -1;
     card_total_mib_ = known ? (int64_t)t : -1;
+}
+
+void App::about_info(SettingsInfo& i) const
+{
+    i.version = version_;
+    i.binary = binary_;
+    i.card = !storage_ && card_mounted();
+    i.card_free = i.card ? card_free_mib_ : -1;
+    i.card_total = i.card ? card_total_mib_ : -1;
+    if (player_) {
+        fa::OutFormat f;
+        bool dop = false;
+        if (player_->output(i.pcm_rate, f, dop))
+            i.pcm_format = dop ? "DOP" : f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
+    }
+    i.adb_off = sys_ && sys_->usb_adb_down();
+#ifdef FD_BOARD_A105
+    i.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
+#endif
 }
 
 std::string App::codec_value() const

@@ -1878,7 +1878,7 @@ private:
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
-             album = false, np_keys = false, firmware = false, web = false, led = false;
+             album = false, np_keys = false, firmware = false, web = false, led = false, named = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;

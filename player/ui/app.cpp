@@ -14712,6 +14712,7 @@ bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
         return false;
     t.kind = k;
     t.index = index;
+    t.named = true;
     t.tracks.clear();
     if (k == Kind::Song) {
         if (index >= lib->tracks())
@@ -15184,7 +15185,7 @@ void App::open_sheet(int64_t now)
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
-               sheet_.wifi || sheet_.stream || sheet_.apps);
+               sheet_.wifi || sheet_.stream || sheet_.apps || sheet_.named);
     begin_overlay(Over::Sheet, now);
 }
 
@@ -16686,7 +16687,7 @@ void App::open_track_artists(int64_t now)
         return;
     sheet_.go_artist = true;
     sheet_verbs_ = names;
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.named);
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
@@ -17088,7 +17089,7 @@ void App::open_picker(int64_t now)
             }
     sheet_.pick = true;
     sheet_verbs_ = items;
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.named);
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;

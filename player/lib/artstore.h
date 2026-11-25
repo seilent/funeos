@@ -64,7 +64,7 @@ inline bool art_tree_rule(const std::string& name, bool, int depth, bool& enter,
     return true;
 }
 
-constexpr size_t kSvcBlocks = 1024;
+constexpr size_t kSvcBlocks = 1024, kPhoneBlocks = 1024;
 
 struct ArtOptions {
     std::function<void(const std::atomic<bool>&)> on_dir;
@@ -117,6 +117,7 @@ public:
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc);
     bool remove(const std::string& name);
+    PushCode ban(const std::string& name, uint32_t crc);
     bool tag(const std::string& name, uint8_t bits);
     uint8_t origin(uint64_t key) const;
     std::vector<ArtistEntry> listed() const;
@@ -187,6 +188,10 @@ private:
         uint32_t len = 0, crc = 0, scan = 0;
         bool sof = false;
     };
+    struct Ban {
+        uint64_t key = 0;
+        uint32_t crc = 0, size = 0;
+    };
 
     void fail(int e, const std::string& path);
     Part* part(uint64_t key, bool full);
@@ -197,6 +202,8 @@ private:
     void load_blocks();
     void save_blocks();
     void unblock(uint64_t key);
+    void load_bans();
+    bool banned(uint64_t key, uint32_t crc, uint32_t size);
     bool cut(Part& p, uint32_t len);
     bool write_info(const ArtistEntry& e);
     bool write_src_info(const ArtistEntry& e);
@@ -252,6 +259,8 @@ private:
     std::vector<uint64_t> touched_;
     std::vector<uint64_t> blocks_;
     bool blocks_loaded_ = false;
+    std::vector<Ban> bans_;
+    bool bans_loaded_ = false, bans_bad_ = false;
     std::string error_;
     bool ours_ = false;
 };

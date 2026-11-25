@@ -2417,6 +2417,7 @@ private:
     void album_span(const std::shared_ptr<const Snapshot>& lib, const std::vector<uint32_t>& albums) const;
     bool art_sheet(SheetTarget& t);
     void art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std::string& mbid, int64_t now);
+    void block_local(const std::string& name, uint32_t crc, int64_t now);
     void open_artists(int64_t now);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
     void run_sheet_verb(const std::string& verb, int64_t now);
@@ -4871,6 +4872,7 @@ private:
     struct ArtAsk {
         uint8_t type = 0, cmd = 0;
         std::string name;
+        uint32_t crc = 0;
     } art_ask_;
     const Snapshot* bd_lib_ = nullptr;
     NpForm np_req_ = NpForm::Page;

@@ -151,7 +151,7 @@ struct FileRead {
 };
 
 struct PushJob {
-    enum Kind : uint8_t { Begin, Data, End, List, Del, Tag, Import, Block, SvcClear };
+    enum Kind : uint8_t { Begin, Data, End, List, Del, Tag, Import, Block, SvcClear, Ban };
     Kind kind = Begin;
     uint32_t id = 0, push = 0, offset = 0, crc = 0;
     ImgHead head;
@@ -163,6 +163,12 @@ struct PushJob {
 struct ImportDone {
     std::string id, ref;
     PushCode code = PushCode::Ok;
+};
+
+struct BanDone {
+    std::string name;
+    PushCode code = PushCode::Ok;
+    int err = 0;
 };
 
 struct PushDone {
@@ -437,6 +443,8 @@ public:
     void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
     bool take_import(ImportDone& out);
     bool block_svc(const std::string& name);
+    bool block_phone(const std::string& name, uint32_t crc);
+    bool take_ban(BanDone& out);
     void clear_svc(const std::string& id);
     bool blocked(uint64_t key)
     {
@@ -723,6 +731,7 @@ private:
     ArtistKeys prune_;
     std::deque<PushDone> push_done_;
     std::deque<ImportDone> import_done_;
+    std::deque<BanDone> ban_done_;
     std::vector<uint64_t> blocked_;
     std::atomic<uint32_t> imports_{0}, floor_steps_{0};
     std::deque<BackdropDone> bd_done_;

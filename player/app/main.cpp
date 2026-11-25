@@ -6820,6 +6820,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool apk = kind == "apk";
         bool fallback = apk && (how == "one" || how == "multi" || how == "artists");
         bool split = apk && (how == "multi" || how == "artists");
+        bool nolink = !apk && (how.rfind("nolink", 0) == 0 || how == "keys");
         std::vector<uint8_t> jpg;
         read_file(env("FUNEOS_SHOT_BACKDROP", ""), jpg, (size_t)proto::imgMaxBytes);
         if (snap && !fallback)
@@ -6837,7 +6838,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         lh.features = link_features(true);
         link = std::make_unique<LinkServer>(app, lh, [&link_t] { return LinkTime{link_t, link_t}; });
         app.set_link(link.get());
-        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, phone.fd) == 0) {
+        if (!nolink && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, phone.fd) == 0) {
             link->open(phone.fd[0], kLinkDevDevice, false, 0);
             namespace h = proto::tag::HELLO;
             LinkWriter w;
@@ -6860,7 +6861,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({at, [&app](int t) { shot_model(app, {"active"}, t); }});
             at += 600;
         } else {
-            bool longname = how == "long";
+            bool longname = how == "long" || how == "nolinklong" || how == "nolinklongok";
             acts.push_back({500, [&player, &snap, longname, split](int) {
                                 for (uint32_t i = 0; snap && i < snap->tracks(); i++) {
                                     const LibTrack& tr = snap->track(i);
@@ -6882,12 +6883,60 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                 if (e.name.empty() || !shot_push(art, e.name, jpg, !one, "Wikimedia Commons", credit))
                                     fprintf(stderr, "funeos: shot backdrop meta push failed\n");
                             }});
-        std_ev(at + 2400, Ev::TouchDown, fx_int(200), fx_int(150));
-        std_ev(at + 2900, Ev::TouchUp, fx_int(200), fx_int(150));
+        if (how == "keys") {
+            key(at + 2400, Ev::PlayHold);
+            acts.push_back({at + 2900, [&app, &broken](int t) {
+                                const std::vector<std::string>& v = app.sheet_verbs();
+                                bool rows = true;
+                                for (const char* row : {"block image", "wrong artist"})
+                                    if (std::find(v.begin(), v.end(), row) == v.end()) {
+                                        fprintf(stderr, "funeos: abl keys: no %s row in the key sheet\n", row);
+                                        rows = false;
+                                    }
+                                if (!rows) {
+                                    broken = true;
+                                    return;
+                                }
+                                for (size_t i = 0; i < v.size() && v[i] != "wrong artist"; i++)
+                                    app.event({Ev::KnobCw, t}, t);
+                            }});
+        } else {
+            std_ev(at + 2400, Ev::TouchDown, fx_int(200), fx_int(150));
+            std_ev(at + 2900, Ev::TouchUp, fx_int(200), fx_int(150));
+        }
         end = at + 2900 + num(1, 500);
         bool sheet = how == "sheet" || how == "one" || how == "long" || how == "bt" || how == "photo" ||
-                     how == "photoold" || how == "pickonly" || how == "multi";
-        if (how == "artists") {
+                     how == "photoold" || how == "pickonly" || how == "multi" || how == "nolink" ||
+                     how == "nolinklong" || how == "keys";
+        if (how == "nolinkstale")
+            acts.push_back({at + 3100, [&art, &broken, jpg, credit](int) {
+                                ArtistEntry e = art.backdrop_entry();
+                                std::vector<uint8_t> moved = jpg;
+                                moved.push_back(0);
+                                if (e.name.empty() ||
+                                    !shot_push(art, e.name, moved, true, "Wikimedia Commons", credit)) {
+                                    fprintf(stderr, "funeos: abl nolinkstale: the changed photo push failed\n");
+                                    broken = true;
+                                }
+                            }});
+        if (how == "nolinkfull")
+            acts.push_back({at + 3100, [&dirs, &broken](int) {
+                                std::string tmp = dirs.art + "/phoneblock.bin.tmp";
+                                if (access("/dev/full", W_OK) != 0 || symlink("/dev/full", tmp.c_str()) != 0) {
+                                    fprintf(stderr, "funeos: abl nolinkfull: no full device at %s\n", tmp.c_str());
+                                    broken = true;
+                                }
+                            }});
+        if (how == "nolinkfull")
+            acts.push_back({at + 3650, [&app, &broken](int) {
+                                if (app.toast_text().rfind("card full / ", 0) != 0) {
+                                    fprintf(stderr, "funeos: abl nolinkfull: the toast reads %s\n",
+                                            app.toast_text().c_str());
+                                    broken = true;
+                                }
+                            }});
+        if (how == "artists" || how == "nolinkok" || how == "nolinkstale" || how == "nolinkfull" ||
+            how == "nolinklongok") {
             key(at + 3400, Ev::KnobSelect);
             end = at + 3400 + num(1, 500);
         } else if (!sheet) {
@@ -9076,7 +9125,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");

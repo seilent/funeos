@@ -31,6 +31,7 @@ constexpr char kInfoMagic2[6] = {'F', 'D', 'A', 'R', 'T', '2'};
 constexpr char kSrcMagic[6] = {'F', 'D', 'S', 'R', 'C', '1'};
 constexpr char kOriginMagic[6] = {'F', 'D', 'O', 'R', 'G', '1'};
 constexpr char kBlockMagic[6] = {'F', 'D', 'S', 'B', 'K', '1'};
+constexpr char kPhoneBlockMagic[6] = {'F', 'D', 'P', 'B', 'K', '1'};
 constexpr char kIndexMagic[6] = {'F', 'D', 'A', 'I', 'X', '1'};
 constexpr char kSrcIndexMagic[6] = {'F', 'D', 'S', 'I', 'X', '1'};
 constexpr char kSumMagic[7] = {'F', 'D', 'A', 'S', 'U', 'M', '1'};
@@ -389,6 +390,8 @@ void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uin
     h_ = h;
     blocks_.clear();
     blocks_loaded_ = false;
+    bans_.clear();
+    bans_loaded_ = false;
     chunk_ = std::max<uint32_t>(1, chunk);
     max_ = max_bytes;
     cap_ = cap;
@@ -441,7 +444,7 @@ void ArtistStore::clear()
     src_trusted_ = true;
     lib_.clear();
     lib_known_ = false;
-    blocks_loaded_ = false;
+    blocks_loaded_ = bans_loaded_ = false;
     have_a_ = mtimes_stale_ = sum_ok_ = sum_due_ = false;
     pass_a_ = TreePass{};
     fresh_.clear();
@@ -605,6 +608,82 @@ bool ArtistStore::block(uint64_t key)
         blocks_.erase(blocks_.begin());
     save_blocks();
     return gone;
+}
+
+void ArtistStore::load_bans()
+{
+    if (bans_loaded_)
+        return;
+    bans_loaded_ = true;
+    bans_bad_ = false;
+    bans_.clear();
+    std::string path = art_ + "/phoneblock.bin";
+    std::vector<uint8_t> b;
+    errno = 0;
+    bool got = read_file(path, b, 6 + kPhoneBlocks * sizeof(Ban));
+    int err = errno;
+    if (!got && err == ENOENT)
+        return;
+    if (!got || b.size() < 6 || (b.size() - 6) % sizeof(Ban) || memcmp(b.data(), kPhoneBlockMagic, 6) != 0) {
+        bans_bad_ = true;
+        fprintf(stderr, "funeos: art %s not read: %s\n", path.c_str(),
+                got ? "not a phone block list" : err ? strerror(err) : "too big or short");
+        return;
+    }
+    bans_.resize((b.size() - 6) / sizeof(Ban));
+    memcpy(bans_.data(), b.data() + 6, bans_.size() * sizeof(Ban));
+}
+
+bool ArtistStore::banned(uint64_t key, uint32_t crc, uint32_t size)
+{
+    load_bans();
+    return std::any_of(bans_.begin(), bans_.end(),
+                       [&](const Ban& b) { return b.key == key && b.crc == crc && b.size == size; });
+}
+
+PushCode ArtistStore::ban(const std::string& name, uint32_t crc)
+{
+    uint64_t key = artist_key(name);
+    auto art = find_key(entries_, key);
+    auto src = find_key(sources_, key);
+    if (!(art != entries_.end() && art->crc == crc) && !(src != sources_.end() && src->crc == crc))
+        return PushCode::NotFound;
+    load_bans();
+    std::vector<Ban> was = bans_;
+    auto add = [&](const ArtistEntry& e) {
+        Ban n{key, e.crc, e.size};
+        bans_.erase(std::remove_if(bans_.begin(), bans_.end(),
+                                   [&](const Ban& b) { return b.key == n.key && b.crc == n.crc && b.size == n.size; }),
+                    bans_.end());
+        bans_.push_back(n);
+    };
+    if (art != entries_.end())
+        add(*art);
+    if (src != sources_.end())
+        add(*src);
+    while (bans_.size() > kPhoneBlocks)
+        bans_.erase(bans_.begin());
+    std::string path = art_ + "/phoneblock.bin";
+    std::vector<uint8_t> b(kPhoneBlockMagic, kPhoneBlockMagic + 6);
+    b.resize(6 + bans_.size() * sizeof(Ban));
+    memcpy(b.data() + 6, bans_.data(), bans_.size() * sizeof(Ban));
+    if (bans_bad_ && rename(path.c_str(), (path + ".bad").c_str()) != 0 && errno != ENOENT) {
+        int err = errno;
+        bans_ = std::move(was);
+        fprintf(stderr, "funeos: art %s not set aside: %s\n", path.c_str(), strerror(err));
+        errno = err;
+        return PushCode::WriteError;
+    }
+    bans_bad_ = false;
+    if (!write_atomic(path, b.data(), b.size(), path + ".tmp")) {
+        int err = errno;
+        bans_ = std::move(was);
+        fprintf(stderr, "funeos: art %s not written\n", path.c_str());
+        errno = err;
+        return PushCode::WriteError;
+    }
+    remove(name);
+    return PushCode::Ok;
 }
 
 uint32_t ArtistStore::drop_svc(const std::string& source)
@@ -1323,6 +1402,8 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
             (h.fx == kNoFocus) != (h.fy == kNoFocus) || (h.fx != kNoFocus && (h.fx > 1000 || h.fy > 1000)))
             return PushCode::BadValue;
     }
+    if (banned(key, h.crc, h.total))
+        return PushCode::Refused;
     auto art = find_key(entries_, key);
     auto src = find_key(sources_, key);
     if (art != entries_.end() || src != sources_.end())

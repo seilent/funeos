@@ -15009,7 +15009,7 @@ bool App::art_sheet(SheetTarget& t)
     art_mbids_.clear();
     if (!prefs().artist_photo || cover_shown_)
         return false;
-    bool block = link_ && link_->can_ask(m::ART_BLOCK), pick = link_ && link_->can_ask(m::ART_PICK);
+    bool pick = link_ && link_->can_ask(m::ART_PICK);
     if (bd_src_ && bd_shown_ && np_.backdrop_image()) {
         ArtistEntry e = bd_src_->backdrop_entry();
         if (svc_source(e.source) && e.key == bd_shown_ && e.crc == bd_shown_crc_ && e.crc && !trim(e.name).empty()) {
@@ -15029,8 +15029,6 @@ bool App::art_sheet(SheetTarget& t)
             return true;
         }
     }
-    if (!block && !pick)
-        return false;
     std::vector<std::string> names, mbids;
     std::string tagged;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
@@ -15060,11 +15058,9 @@ bool App::art_sheet(SheetTarget& t)
             sheet_verbs_.push_back(e.credit.empty() ? e.source : e.source + ", " + e.credit);
             t.lead = 1;
         }
-        if (block) {
-            sheet_verbs_.push_back("block image");
-            if (e.wrong && !tagged_mbid)
-                sheet_verbs_.push_back("wrong artist");
-        }
+        sheet_verbs_.push_back("block image");
+        if (e.wrong && !tagged_mbid)
+            sheet_verbs_.push_back("wrong artist");
         if (pick) {
             sheet_verbs_.push_back("pick image");
             art_names_ = {name};
@@ -15098,7 +15094,13 @@ void App::art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std:
         toast_.show(now, "phone app not linked", name);
         return;
     }
-    art_ask_ = {type, cmd, name};
+    art_ask_ = {type, cmd, name, art_entry_.crc};
+}
+
+void App::block_local(const std::string& name, uint32_t crc, int64_t now)
+{
+    if (!bd_src_ || !bd_src_->block_phone(name, crc))
+        toast_.show(now, "card not available", name);
 }
 
 void App::open_artists(int64_t now)
@@ -15119,6 +15121,10 @@ void App::link_ask_done(const LinkAnswer& a, int64_t now)
     namespace e = proto::err;
     std::string text = "phone did not answer", said = trim(cap_meta(a.body.str("text")));
     bool pick = a.type == proto::msg::ART_PICK;
+    if (!pick && a.kind == LinkAnswer::Error && a.code == e::notFound) {
+        block_local(art_ask_.name, art_ask_.crc, now);
+        return;
+    }
     if (a.kind == LinkAnswer::Closed)
         text = "phone app not linked";
     else if (a.kind == LinkAnswer::Error && a.code == e::busy)
@@ -15131,8 +15137,6 @@ void App::link_ask_done(const LinkAnswer& a, int64_t now)
         text = art_ask_.cmd == proto::val::BLOCK_CMD::wrongArtist ? "marked wrong artist" : "image blocked";
     else if (!pick && a.kind == LinkAnswer::Error && a.code == e::staleRev)
         text = "photo changed";
-    else if (!pick && a.kind == LinkAnswer::Error && a.code == e::notFound)
-        text = "photo not on phone";
     else if (!pick && a.kind == LinkAnswer::Error && a.code == e::refused)
         text = "wrong artist not offered";
     toast_.show(now, text, art_ask_.name);
@@ -15192,6 +15196,8 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
                 toast_.show(now, "image blocked", art_entry_.name);
         } else if (verb == "pick image" && !art_names_.empty())
             art_ask(proto::msg::ART_PICK, 0, art_names_[0], art_mbids_[0], now);
+        else if ((verb == "block image" || verb == "wrong artist") && !(link_ && link_->can_ask(proto::msg::ART_BLOCK)))
+            block_local(art_entry_.name, art_entry_.crc, now);
         else if (verb == "block image" || verb == "wrong artist")
             art_ask(proto::msg::ART_BLOCK,
                     verb == "wrong artist" ? proto::val::BLOCK_CMD::wrongArtist : proto::val::BLOCK_CMD::blockImage,
@@ -22078,6 +22084,13 @@ void App::backdrop_tick(int64_t now)
         return;
     bool phone = phone_track(), waking = wake_.t0 >= 0;
     bd_src_->set_bt_playing((phone || bt_sending_) && (phone ? phone_view_.playing() : player_ && player_->playing()));
+    for (BanDone ban; bd_src_->take_ban(ban);)
+        toast_.show(now,
+                    ban.code == PushCode::Ok         ? "image blocked"
+                    : ban.code == PushCode::NotFound ? "photo changed"
+                    : ban.err == ENOSPC              ? "card full"
+                                                     : eq_card_note(ban.err).first,
+                    ban.name);
     bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;

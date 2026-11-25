@@ -3157,6 +3157,10 @@ void ArtService::push_busy(const PushJob& j)
         import_done_.push_back({j.head.source.substr(4), j.ref, PushCode::Busy});
         return;
     }
+    if (j.kind == PushJob::Ban) {
+        ban_done_.push_back({j.name, PushCode::Busy});
+        return;
+    }
     if (j.kind == PushJob::Block || j.kind == PushJob::SvcClear)
         return;
     if (j.kind == PushJob::Data && (j.push != active_push_ || !active_push_))
@@ -3285,6 +3289,28 @@ bool ArtService::block_svc(const std::string& name)
     return true;
 }
 
+bool ArtService::block_phone(const std::string& name, uint32_t crc)
+{
+    if (!artists_)
+        return false;
+    PushJob j;
+    j.kind = PushJob::Ban;
+    j.name = name;
+    j.crc = crc;
+    push(std::move(j));
+    return true;
+}
+
+bool ArtService::take_ban(BanDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (ban_done_.empty())
+        return false;
+    out = std::move(ban_done_.front());
+    ban_done_.pop_front();
+    return true;
+}
+
 void ArtService::clear_svc(const std::string& id)
 {
     PushJob j;
@@ -3357,6 +3383,7 @@ void ArtService::push_job(PushJob& j)
     d.kind = j.kind;
     d.id = j.id;
     d.push = j.push;
+    BanDone ban;
     bool post = true, keys = false;
     PushGate gate = [this](uint64_t key, uint64_t need) { return floor_gate(key, need); };
     switch (j.kind) {
@@ -3446,6 +3473,18 @@ void ArtService::push_job(PushJob& j)
         keys = store_.drop_svc(j.head.source) > 0;
         publish_blocks();
         break;
+    case PushJob::Ban: {
+        post = false;
+        PushCode c = store_.ban(j.name, j.crc);
+        int err = c == PushCode::WriteError ? errno : 0;
+        ban = {j.name, c, err};
+        keys = c == PushCode::Ok;
+        uint64_t key = artist_key(j.name);
+        std::lock_guard<std::mutex> l(mu_);
+        if (keys)
+            renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
+        break;
+    }
     }
     if (sync_ && artists_)
         store_.flush_origins();
@@ -3460,6 +3499,8 @@ void ArtService::push_job(PushJob& j)
     std::lock_guard<std::mutex> l(mu_);
     if (post)
         push_done_.push_back(std::move(d));
+    if (j.kind == PushJob::Ban)
+        ban_done_.push_back(std::move(ban));
 }
 
 int64_t ArtService::art_free()

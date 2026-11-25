@@ -493,6 +493,7 @@ public:
     }
     bool header_hit(fx x, fx y) const;
     bool head_hit(fx x, fx y) const;
+    bool art_hit(fx x, fx y) const;
     Rect art_rect() const;
     const Image* art_image() const;
     void hide_art(bool on) { no_art_ = on; }
@@ -537,7 +538,7 @@ public:
         head_touch_ = false;
         DetailPage::cancel_touch();
     }
-    bool pressing(int64_t now) const override { return rings_.pressing(now); }
+    bool pressing(int64_t now) const override { return ring_alpha() == 256 && rings_.pressing(now); }
     void hold_presses(int64_t now) override
     {
         rings_.hold(now);
@@ -590,6 +591,7 @@ private:
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
     bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false, head_sheet_ = false;
+    bool art_touch_ = false;
     uint64_t key_ = 0;
     TrackRows rows_;
     ListView list_;

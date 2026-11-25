@@ -37398,6 +37398,7 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
 namespace {
 
 constexpr int kAlbRingSlack = 2;
+constexpr int kAlbLeadRows = (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)sizeof(uint32_t)) * 3 / 4);
 
 }
 
@@ -37449,9 +37450,10 @@ bool App::album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown)
 bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool frame)
 {
     AlbumMark& m = alb_mark_;
-    int v0 = q.rows_clip.y0 - q.pane_y, v1 = q.rows_clip.y1 - q.pane_y;
+    int v0 = std::max(0, q.rows_clip.y0 - q.pane_y), v1 = q.rows_clip.y1 - q.pane_y;
     if (v1 - v0 > alb_h_)
         return false;
+    uint32_t rows0 = alb_rows_;
     uint64_t rv = ap.rows_base_version();
     uint32_t owed = fonts_.owed_epoch();
     int budget = fonts_.budget();
@@ -37507,6 +37509,16 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
         row(fade[i]);
     std::copy(fade, fade + nf, alb_fade_);
     alb_nfade_ = nf;
+    const Scroll& s = ap.pane().scroll();
+    int room = kAlbLeadRows - (int)(alb_rows_ - rows0);
+    if (frame && s.animating() && !ap.pressing(now) && room > 0) {
+        int to = std::min({q.rows_clip.y1 - px64((pos64)ap.pane().top() - s.target()), m.top + m.h, ap.rows_reach()});
+        if (to > m.bottom) {
+            int end = std::min(to, m.bottom + room);
+            ok = album_paint(ap, m.bottom, end, now, q.rows_focus) && ok;
+            m.bottom = end;
+        }
+    }
     fonts_.begin_frame(budget);
     m.on = m.on && ok && fonts_.owed_epoch() == owed;
     return m.on;
@@ -37563,7 +37575,7 @@ bool App::album_press(AlbumPage& ap, const AlbumQuads& q)
 int App::album_marks(const AlbumPage& ap, const AlbumQuads& q) const
 {
     const AlbumMark& m = alb_mark_;
-    int v0 = q.rows_clip.y0 - q.pane_y, v1 = q.rows_clip.y1 - q.pane_y;
+    int v0 = std::max(0, q.rows_clip.y0 - q.pane_y), v1 = q.rows_clip.y1 - q.pane_y;
     bool rows = m.on && m.page == PageId::Album && m.album == ap.album() && m.rows_version == ap.rows_base_version() &&
                 m.h == alb_h_ && m.gen == layer0_gen_ && m.top <= v0 && m.bottom >= v1 && m.shown == q.rows_focus &&
                 m.focus == ap.pane().focus_row() && m.rings == ap.on_rings();
@@ -37614,7 +37626,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
         }
     };
     const AlbumMark& m = alb_mark_;
-    int v0 = q.rows_clip.y0 - q.pane_y, v1 = q.rows_clip.y1 - q.pane_y;
+    int v0 = std::max(0, q.rows_clip.y0 - q.pane_y), v1 = q.rows_clip.y1 - q.pane_y;
     for (int i = 0, y = v0; y < v1 && i < 2; i++) {
         int r = ((y - m.base) % m.h + m.h) % m.h, n = std::min(v1 - y, m.h - r);
         quad((uint16_t)(10 + i), Rect{0, r, kPortraitW, r + n}, 0, q.pane_y + y - r, q.rows_clip, 256);

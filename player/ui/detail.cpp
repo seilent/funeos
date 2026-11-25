@@ -1241,16 +1241,22 @@ void AlbumPage::draw_art(Canvas& c)
 
 bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, kAlbum.header_right); }
 
+bool AlbumPage::art_hit(fx x, fx y) const
+{
+    int hx = px(x), hy = px(y);
+    Rect art = art_rect();
+    return hx >= art.x0 && hx < art.x1 && hy >= art.y0 && hy < art.y1;
+}
+
 bool AlbumPage::head_hit(fx x, fx y) const
 {
     if (header_hit(x, y))
         return false;
     int hx = px(x), hy = px(y), lx = px64(text_x()), top = lines_top();
-    Rect art = art_rect();
+    bool art = art_hit(x, y);
     Scope scope(Fit::Std, "album.block");
     int right = px(canvas_w() - tok::edge), bottom = px(tok::npAlbumBaseline) + fonts_.descent(role::npAlbum.style().px);
-    return (hx >= art.x0 && hx < art.x1 && hy >= art.y0 && hy < art.y1) ||
-           (hx >= lx && hx < right && hy >= top && hy < bottom);
+    return art || (hx >= lx && hx < right && hy >= top && hy < bottom);
 }
 
 void AlbumPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
@@ -1554,7 +1560,7 @@ bool AlbumPage::moving(int64_t now) const
 {
     bool scroll = list_.moving();
     bool focus = list_.focus_moving(now);
-    bool press = rings_.pressing(now) || list_.press_stale(now);
+    bool press = pressing(now) || list_.press_stale(now);
     bool glow = list_.glow_live(now);
     return scroll || focus || press || glow;
 }
@@ -1714,6 +1720,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         touch_list_ = (pos64)e.y >= rows_top();
         rings_.touch = ring_hit(e.x, e.y);
         head_touch_ = !touch_list_ && rings_.touch < 0 && head_hit(e.x, e.y);
+        art_touch_ = head_touch_ && art_hit(e.x, e.y);
         head_sheet_ = false;
         if (rings_.touch >= 0) {
             rings_.on = true;
@@ -1743,7 +1750,8 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
-        touch_down_ = head_touch_ = false;
+        bool art = art_touch_;
+        touch_down_ = head_touch_ = art_touch_ = false;
         int ring = rings_.touch;
         bool tap = touch_tap(touch_x_, touch_y_, e.x, e.y);
         rings_.touch = -1;
@@ -1762,6 +1770,11 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         }
         if (touch_tap(touch_x_, touch_y_, e.x, e.y) && header_hit(touch_x_, touch_y_))
             return Act::Back;
+        pos64 docked = std::min<pos64>(list_.collapse(), list_.scroll().limit());
+        if (tap && art && list_.scroll().target() < docked) {
+            list_.scroll().animate(now, docked, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+            dirty_ = true;
+        }
         return Act::None;
     }
     default:

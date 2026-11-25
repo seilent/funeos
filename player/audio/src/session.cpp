@@ -419,7 +419,9 @@ void Session::stop_all()
 
 bool Session::run_stops(uint32_t run, uint32_t key)
 {
-    if (!run || run < std::max(stop_count_, q_->count()))
+    bool one = q_->repeat() == Repeat::One && key == cur_key_;
+    uint32_t bound = std::max(stop_count_, q_->count());
+    if (!run || run < (one ? 2u : bound))
         return false;
     q_->select_key(key);
     cur_key_ = key;
@@ -473,7 +475,7 @@ bool Session::handle(const EngineEvent& ev)
         bool now = !eng_->stale(ev.token);
         if (now && expecting_ && ev.track == cur_key_)
             expecting_ = false;
-        if (now && run_stops(ev.delay, ev.stream))
+        if (now && !ev.parks && run_stops(ev.delay, ev.stream))
             return false;
         top_up();
     } else if (ev.type == EngineEvent::OpenFailed) {

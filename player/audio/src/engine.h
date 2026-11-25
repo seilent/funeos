@@ -70,6 +70,7 @@ struct EngineEvent {
     uint32_t ms = 0;
     uint32_t stream = 0;
     bool fresh = false;
+    bool parks = false;
     uint16_t speed = kStretchUnity;
     uint64_t frame = 0;
     int64_t at_us = 0;
@@ -760,6 +761,7 @@ private:
     bool silent_ = false;
     std::atomic<uint32_t> req_period_{0};
     std::atomic<uint32_t> req_count_{0};
+    std::atomic<uint32_t> sink_period_ns_{0};
     std::atomic<bool> tap_{false};
     std::atomic<bool> dop_{false};
     size_t rt_bytes_ = 0;

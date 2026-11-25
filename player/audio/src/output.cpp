@@ -2141,6 +2141,7 @@ void Engine::output_loop()
         end_keep();
         info = si;
         fmt = r->fmt;
+        sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
         fill = 0;
         blk_tube = r->tube;
@@ -2416,6 +2417,7 @@ void Engine::output_loop()
             return;
         }
         info = si;
+        sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
         lng = lw;
         if (lng)
             lp_rebase();
@@ -3114,6 +3116,7 @@ void Engine::output_loop()
                 if (t0)
                     timed(EngineEvent::Retuned, t0, mono_ns());
                 info = si;
+                sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
                 anchored = false;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
                 ra_t = ra_over = 0;

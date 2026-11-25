@@ -1374,6 +1374,7 @@ void Engine::decode_loop()
     uint32_t floor_gen = 1;
     uint32_t dry = 0, dry_key = 0;
     bool wrote = false;
+    uint64_t reach = 0;
     uint32_t put_due = 0, put_gen = 0;
     uint32_t done = 0;
     struct Hist {
@@ -1501,9 +1502,13 @@ void Engine::decode_loop()
         ring_.commit(r);
         if (r->kind == REC_DATA)
             ring_put_ += r->frames * frame_bytes(r->fmt);
-        if (r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
-            dry = 0;
-            wrote = true;
+        if (!wrote && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
+            reach += r->frames;
+            uint64_t need = uint64_t(sink_period_ns_.load(std::memory_order_relaxed)) * r->fmt.rate;
+            if (reach >= (need + 999999999) / 1000000000) {
+                dry = 0;
+                wrote = true;
+            }
         }
         if (put_due && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag) &&
             int32_t(r->gen - put_gen) >= 0) {
@@ -1523,13 +1528,14 @@ void Engine::decode_loop()
         out_w_.wake(WakeCmd);
     };
     bool quieted = false;
-    auto event = [&](EngineEvent::Type t, uint32_t track) {
+    auto event = [&](EngineEvent::Type t, uint32_t track, bool parks = false) {
         EngineEvent ev;
         ev.type = t;
         ev.track = track;
         ev.token = floor_gen;
         ev.delay = dry;
         ev.stream = dry_key;
+        ev.parks = parks;
         events_dec_.push(ev);
         note_event();
     };
@@ -1867,6 +1873,7 @@ void Engine::decode_loop()
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
         wrote = false;
+        reach = at;
         cur = i;
         gen = next_gen++;
         StreamSource* bs = ra->current_stream();
@@ -2180,7 +2187,7 @@ void Engine::decode_loop()
             prepare_next(i);
             if (!ok) {
                 dry_up(key_of(i));
-                event(EngineEvent::ReadFailed, key_of(i));
+                event(EngineEvent::ReadFailed, key_of(i), stream && stream_fails);
                 if (failed(stream))
                     return;
                 i++;
@@ -2230,7 +2237,7 @@ void Engine::decode_loop()
             if (!dec) {
                 fprintf(stderr, "funeos: decode %s: %s\n", p.c_str(), err.c_str());
                 dry_up(key_of(i));
-                event(EngineEvent::DecodeFailed, key_of(i));
+                event(EngineEvent::DecodeFailed, key_of(i), stream && stream_fails);
                 if (failed(stream))
                     return;
                 i++;
@@ -2454,6 +2461,7 @@ void Engine::decode_loop()
                     post_index(dec_sd, cur);
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate, queue[cur].speed};
                     frame = at;
+                    reach = at;
                     stage_open(cur, at);
                     if (deferred)
                         preload_next();
@@ -2834,7 +2842,8 @@ void Engine::decode_loop()
                 pace.from = -1;
                 fresh = false;
                 gap_end = false;
-                stream_fails = 0;
+                if (wrote)
+                    stream_fails = 0;
             }
             if (gone) {
                 pace.from = -1;
@@ -2868,7 +2877,7 @@ void Engine::decode_loop()
             if (n < 0 || (dec->length() && ends < dec->length() && dec->length() - ends > dec->end_slack())) {
                 fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].path.c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
-                event(EngineEvent::DecodeFailed, key_of(cur));
+                event(EngineEvent::DecodeFailed, key_of(cur), cs && stream_fails);
                 if (cs && stream_fails) {
                     drop_tail();
                     park(cur);
@@ -2922,7 +2931,8 @@ void Engine::decode_loop()
         frame += uint64_t(n);
         fresh = false;
         gap_end = false;
-        stream_fails = 0;
+        if (wrote)
+            stream_fails = 0;
     }
     end_live(LiveEnd::None, 0);
     drop_tail();

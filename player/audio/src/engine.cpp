@@ -1566,7 +1566,8 @@ void Engine::decode_loop()
         put(r);
         if (dec) {
             gen = next_gen++;
-            hist[hn++ % 32] = Hist{gen, cur, key_of(cur), frame, dec->format().rate, queue[cur].speed};
+            hist[hn++ % 32] = Hist{gen, cur, key_of(cur), frame, dec->format().rate,
+                                   cur < queue.size() ? queue[cur].speed : kStretchUnity};
         }
         return true;
     };
@@ -1838,7 +1839,7 @@ void Engine::decode_loop()
         return rate && to && rate != to ? at * to / rate : at;
     };
     auto in_len = [&](uint32_t i, uint64_t at) {
-        if (!dec)
+        if (!dec || i >= queue.size())
             return at;
         uint64_t len = dec->length(), lo = at_ms(queue[i].begin_ms);
         uint64_t hi = queue[i].end_ms ? at_ms(queue[i].end_ms) : len;
@@ -2391,7 +2392,7 @@ void Engine::decode_loop()
                     } else {
                         if (keep != gen)
                             drop_tail();
-                        if (dec && gen == keep) {
+                        if (dec && gen == keep && c.index < queue.size()) {
                             cur = c.index;
                             preload_next();
                         } else {
@@ -2434,7 +2435,7 @@ void Engine::decode_loop()
                 if (c.req)
                     req_done_.store(c.req, std::memory_order_release);
                 uint64_t at = in_len(cur, in_dec(c.frame, rate));
-                bool here = dec && target && gen == target;
+                bool here = dec && target && gen == target && cur < queue.size();
                 StreamSource* cs = ra->current_stream();
                 if (here && dec->seek(at_ms(queue[cur].begin_ms) + at)) {
                     gen = next_gen++;

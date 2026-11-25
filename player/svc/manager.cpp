@@ -3747,7 +3747,8 @@ int64_t SvcManager::next_at(int64_t now) const
         default:
             break;
         }
-        at(r.sample_at);
+        if (!r.sample_out)
+            at(r.sample_at);
         if (r.hup && r.phase != SvcPhase::Kill)
             at(r.hup_by);
         auto it = slots_.find(r.id);

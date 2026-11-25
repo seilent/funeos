@@ -15108,7 +15108,7 @@ void App::open_artists(int64_t now)
     sheet_.art = false;
     sheet_.artists = true;
     sheet_verbs_ = art_names_;
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, true);
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
@@ -15832,7 +15832,7 @@ void App::long_press(int64_t now)
             return;
         cancel_touch();
         np_.clear_title_focus();
-        menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, false, sheet_.lead);
+        menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, true, sheet_.lead);
         begin_overlay(Over::Sheet, now);
         return;
     }

@@ -8663,3 +8663,47 @@ dec state_about 0.body.appsWord tidal
 dec state_about 0.body.scrobParked 1
 dec state_about 0.body.scrobWord on (stopped)
 act state_about accept
+vec playlog_get_reply_zone dev
+hex playlog_get_reply_zone 76003d015000010800f1d2440be9c3175a0204002a0000000504002a000000090400907e0000044f000104002a00000002080080c2d96a00000000030400c0d4
+hex playlog_get_reply_zone 010004040068ad03000508002d0100000000000006110053616c7477696e64204f76657274757265070500546f6d6573080500546f6d657303010000
+re playlog_get_reply_zone playlog_get
+dec playlog_get_reply_zone 0.len 118
+dec playlog_get_reply_zone 0.type PLAYLOG_GET
+dec playlog_get_reply_zone 0.flags 0x01
+dec playlog_get_reply_zone 0.seq 80
+dec playlog_get_reply_zone 0.body.log 6491872793561715441
+dec playlog_get_reply_zone 0.body.newest 42
+dec playlog_get_reply_zone 0.body.first 42
+dec playlog_get_reply_zone 0.body.zoneS 32400
+dec playlog_get_reply_zone 0.body.entry[0].seq 42
+dec playlog_get_reply_zone 0.body.entry[0].startLocalS 1792656000
+dec playlog_get_reply_zone 0.body.entry[0].playedMs 120000
+dec playlog_get_reply_zone 0.body.entry[0].durationMs 241000
+dec playlog_get_reply_zone 0.body.entry[0].track 301
+dec playlog_get_reply_zone 0.body.entry[0].title Saltwind Overture
+dec playlog_get_reply_zone 0.body.entry[0].artist Tomes
+dec playlog_get_reply_zone 0.body.entry[0].artists[0] Tomes
+dec playlog_get_reply_zone 0.body.more false
+act playlog_get_reply_zone accept
+vec playlog_get_reply_zone_negative dev
+hex playlog_get_reply_zone_negative 6d003d015000010800f1d2440be9c3175a0204002a0000000504002a000000090400b0b9ffff0446000104002a00000002080080c2d96a0000000003040080a9
+hex playlog_get_reply_zone_negative 030004040000d007000508002e010000000000000608004c61726b73707572070500546f6d6573080500546f6d657303010000
+re playlog_get_reply_zone_negative playlog_get
+dec playlog_get_reply_zone_negative 0.len 109
+dec playlog_get_reply_zone_negative 0.type PLAYLOG_GET
+dec playlog_get_reply_zone_negative 0.flags 0x01
+dec playlog_get_reply_zone_negative 0.seq 80
+dec playlog_get_reply_zone_negative 0.body.log 6491872793561715441
+dec playlog_get_reply_zone_negative 0.body.newest 42
+dec playlog_get_reply_zone_negative 0.body.first 42
+dec playlog_get_reply_zone_negative 0.body.zoneS -18000
+dec playlog_get_reply_zone_negative 0.body.entry[0].seq 42
+dec playlog_get_reply_zone_negative 0.body.entry[0].startLocalS 1792656000
+dec playlog_get_reply_zone_negative 0.body.entry[0].playedMs 240000
+dec playlog_get_reply_zone_negative 0.body.entry[0].durationMs 512000
+dec playlog_get_reply_zone_negative 0.body.entry[0].track 302
+dec playlog_get_reply_zone_negative 0.body.entry[0].title Larkspur
+dec playlog_get_reply_zone_negative 0.body.entry[0].artist Tomes
+dec playlog_get_reply_zone_negative 0.body.entry[0].artists[0] Tomes
+dec playlog_get_reply_zone_negative 0.body.more false
+act playlog_get_reply_zone_negative accept

@@ -762,6 +762,7 @@ inline constexpr Tag kTags[] = {
     {"PLAYLOG_GET.reply", 6, "held", "u32", Kind::U32, false},
     {"PLAYLOG_GET.reply", 7, "done", "ScrobDone", Kind::Rec, true},
     {"PLAYLOG_GET.reply", 8, "doneLost", "bool", Kind::Bool, false},
+    {"PLAYLOG_GET.reply", 9, "zoneS", "i32", Kind::I32, false},
     {"PLAYLOG_ACK", 1, "log", "u64", Kind::U64, false},
     {"PLAYLOG_ACK", 2, "upTo", "u32", Kind::U32, false},
     {"PLAYLOG_ACK", 3, "card", "bool", Kind::Bool, false},
@@ -1145,7 +1146,7 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 707;
+inline constexpr int kTagCount = 708;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -2034,6 +2035,7 @@ inline constexpr uint8_t first = 5;
 inline constexpr uint8_t held = 6;
 inline constexpr uint8_t done = 7;
 inline constexpr uint8_t doneLost = 8;
+inline constexpr uint8_t zoneS = 9;
 }
 namespace PLAYLOG_ACK {
 inline constexpr uint8_t log = 1;

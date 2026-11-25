@@ -2695,6 +2695,8 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
         w.u32(t::newest, newest);
     if (first)
         w.u32(t::first, first);
+    if (log->has_zone())
+        w.i32(t::zoneS, log->zone_s());
     size_t used = w.size() + proto::tlvHeaderBytes + 1;
     uint32_t sent = 0, last = (uint32_t)after;
     bool more = false;
@@ -2786,6 +2788,8 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
     w.u32(t::newest, newest);
     if (held)
         w.u32(t::held, held);
+    if (log->store().has_zone())
+        w.i32(t::zoneS, log->store().zone_s());
     size_t used = w.size() + proto::tlvHeaderBytes + 1;
     uint32_t sent = 0, last = (uint32_t)std::min<uint64_t>(after, UINT32_MAX);
     bool more = false;

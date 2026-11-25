@@ -653,6 +653,7 @@ tag PLAYLOG_GET.reply 5 first u32 one
 tag PLAYLOG_GET.reply 6 held u32 one
 tag PLAYLOG_GET.reply 7 done ScrobDone list
 tag PLAYLOG_GET.reply 8 doneLost bool one
+tag PLAYLOG_GET.reply 9 zoneS i32 one
 msg PLAYLOG_ACK 0x3e app req
 tag PLAYLOG_ACK 1 log u64 one
 tag PLAYLOG_ACK 2 upTo u32 one

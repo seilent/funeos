@@ -247,8 +247,6 @@ struct UpdDone {
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
 constexpr uint64_t kUpdReserve = 64u << 20;
-constexpr uint64_t kArtReserve = 1ull << 30;
-constexpr uint32_t kFloorUnlinks = 64;
 
 struct BootJob {
     enum Kind : uint8_t { List, Convert, Keep, Drop, Clear, State };
@@ -436,7 +434,7 @@ public:
     uint32_t encoded() const { return encoded_.load(); }
     bool running() const { return th_.joinable(); }
     bool take_file(FileRead& out);
-    void set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap);
+    void set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes);
     void push(PushJob j);
     void prune(ArtistKeys k);
     bool take_push(PushDone& out);
@@ -452,17 +450,11 @@ public:
         return std::binary_search(blocked_.begin(), blocked_.end(), key);
     }
     uint32_t imports() const { return imports_.load(); }
-    uint32_t floor_steps() const { return floor_steps_.load(); }
     void set_bt_playing(bool on) { bt_play_ = on; }
     void set_art_free(int64_t bytes)
     {
         std::lock_guard<std::mutex> l(mu_);
         art_free_ = bytes;
-    }
-    size_t renders_queued()
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        return renders_.size();
     }
     uint32_t renders_done() const { return renders_done_.load(); }
     size_t push_backlog() const { return backlog_.load(); }
@@ -643,7 +635,7 @@ private:
     void lay_job(LayAsk& a);
     void lay_post(LayDone d);
     void queue_render(uint64_t key);
-    PushCode floor_gate(uint64_t key, uint64_t need);
+    PushCode full_gate();
     int64_t art_free();
     void stat_card();
     void lrc_job(LrcJob& j);
@@ -706,7 +698,7 @@ private:
     uint32_t sync_bd_crc_ = 0;
     bool sync_hold_ = false;
     int64_t art_free_ = -1;
-    bool floor_due_ = false, sweep_due_ = false, bd_yield_ = false, evicted_ = false;
+    bool sweep_due_ = false, bd_yield_ = false;
     CutWhy cut_why_ = CutWhy::None;
     bool rendered_ = false;
     ArtistEntry bd_mem_e_;
@@ -733,7 +725,7 @@ private:
     std::deque<ImportDone> import_done_;
     std::deque<BanDone> ban_done_;
     std::vector<uint64_t> blocked_;
-    std::atomic<uint32_t> imports_{0}, floor_steps_{0};
+    std::atomic<uint32_t> imports_{0};
     std::deque<BackdropDone> bd_done_;
     CoverAsk cover_ask_;
     uint64_t cover_want_ = 0;
@@ -797,7 +789,7 @@ private:
     std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
     ArtistEntry bd_entry_;
-    uint64_t bd_want_ = 0, bd_key_ = 0, bd_keep_ = 0, cap_ = 0;
+    uint64_t bd_want_ = 0, bd_key_ = 0, bd_keep_ = 0;
     int bd_w_ = 0, bd_h_ = 0;
     uint32_t chunk_ = 0, max_bytes_ = 0, bd_want_crc_ = 0;
     uint32_t active_push_ = 0, failed_push_ = 0;

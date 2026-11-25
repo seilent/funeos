@@ -275,10 +275,8 @@ void LinkServer::image_done(PushDone& d, int64_t now)
         if (!src) {
             w.u64(t::bytes, d.bytes).u64(t::cap, d.cap);
         } else {
-            uint64_t bytes = d.bytes + d.src_bytes;
-            uint64_t room = d.free > 0 && (uint64_t)d.free > kArtReserve ? (uint64_t)d.free - kArtReserve : 0;
-            uint64_t art_room = d.cap > d.bytes ? d.cap - d.bytes : 0;
-            w.u64(t::bytes, bytes).u64(t::cap, bytes + std::max(room, art_room)).u64(t::srcRoom, room);
+            uint64_t bytes = d.bytes + d.src_bytes, room = d.free > 0 ? (uint64_t)d.free : 0;
+            w.u64(t::bytes, bytes).u64(t::cap, bytes + room).u64(t::srcRoom, room);
         }
     }
     p->s->reply(q.c, w, now);

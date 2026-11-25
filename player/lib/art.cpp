@@ -1534,7 +1534,7 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     data_ = data_dir;
     persist_ = persist;
     if (artists_)
-        store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
+        store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_);
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0 || !arena_.init(kArtArena))
         return false;
@@ -1559,7 +1559,7 @@ bool ArtService::start_sync(const std::string& cache_root, const std::string& da
     sync_ = true;
     recover();
     if (artists_) {
-        store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
+        store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_);
         store_.reset();
         publish_keys();
     }
@@ -2032,7 +2032,7 @@ void ArtService::apply_dir()
         if (artists_) {
             store_.walk_stop();
             store_.close();
-            store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
+            store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_);
             reindex_ = clear_ = true;
         }
     }
@@ -3119,13 +3119,12 @@ void ArtService::wake()
     (void)n;
 }
 
-void ArtService::set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap)
+void ArtService::set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes)
 {
     bd_w_ = w;
     bd_h_ = h;
     chunk_ = chunk;
     max_bytes_ = max_bytes;
-    cap_ = cap;
     artists_ = true;
 }
 
@@ -3385,7 +3384,7 @@ void ArtService::push_job(PushJob& j)
     d.push = j.push;
     BanDone ban;
     bool post = true, keys = false;
-    PushGate gate = [this](uint64_t key, uint64_t need) { return floor_gate(key, need); };
+    PushGate gate = [this] { return full_gate(); };
     switch (j.kind) {
     case PushJob::Begin: {
         uint64_t key = artist_key(j.head.name);
@@ -3437,9 +3436,9 @@ void ArtService::push_job(PushJob& j)
                                        [](const ArtistEntry& e) { return svc_source(e.source); }),
                         d.entries.end());
         d.bytes = store_.bytes() - store_.svc_bytes();
-        d.cap = store_.cap();
         d.src_bytes = store_.src_bytes();
         d.free = art_free();
+        d.cap = d.bytes + (d.free > 0 ? (uint64_t)d.free : 0);
         break;
     case PushJob::Del: {
         keys = store_.remove(j.name);
@@ -3491,8 +3490,7 @@ void ArtService::push_job(PushJob& j)
     uint64_t sk = store_.take_stored();
     if (sk && store_.shows_source(sk))
         queue_render(sk);
-    if (keys || evicted_) {
-        evicted_ = false;
+    if (keys) {
         publish_keys();
         stat_card();
     }
@@ -3531,36 +3529,9 @@ int64_t ArtService::art_free()
     return (int64_t)((uint64_t)v.f_bavail * v.f_frsize);
 }
 
-PushCode ArtService::floor_gate(uint64_t key, uint64_t need)
+PushCode ArtService::full_gate()
 {
-    if (bt_play_.load())
-        return PushCode::Busy;
-    int64_t free = art_free();
-    if (free < 0)
-        return PushCode::Busy;
-    uint32_t left = kFloorUnlinks;
-    while ((uint64_t)free < need + kArtReserve) {
-        if (!left) {
-            std::lock_guard<std::mutex> l(mu_);
-            floor_due_ = true;
-            return PushCode::Busy;
-        }
-        uint64_t freed = 0;
-        uint32_t n = 0;
-        uint64_t gone = 0;
-        floor_steps_++;
-        if (!store_.floor_step(key, freed, n, &gone))
-            return PushCode::NoSpace;
-        evicted_ = true;
-        free += (int64_t)freed;
-        left = n >= left ? 0 : left - n;
-        std::lock_guard<std::mutex> l(mu_);
-        if (gone)
-            renders_.erase(std::remove(renders_.begin(), renders_.end(), gone), renders_.end());
-        if (art_free_ >= 0)
-            art_free_ += (int64_t)freed;
-    }
-    return PushCode::Ok;
+    return bt_play_.load() || art_free() < 0 ? PushCode::Busy : PushCode::Ok;
 }
 
 void ArtService::queue_render(uint64_t key)
@@ -4609,10 +4580,7 @@ void ArtService::stat_card()
     struct statvfs v {};
     bool ok = !card_root_.empty() &&
               (opts_.card_fs_stat ? opts_.card_fs_stat(card_root_, v) : statvfs(card_root_.c_str(), &v)) == 0;
-    int64_t af = artists_ && !store_.sources().empty() ? art_free() : -1;
     std::lock_guard<std::mutex> l(mu_);
-    if (af >= 0 && (uint64_t)af < kArtReserve)
-        floor_due_ = true;
     if (gen != card_id_gen_)
         return;
     card_known_ = ok;
@@ -5369,7 +5337,7 @@ void ArtService::run()
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
                          upd_sweep_ ||
-                         (artists_ && store_.walking()) || (writable_ && (floor_due_ || sweep_due_))) &&
+                         (artists_ && store_.walking()) || (writable_ && sweep_due_)) &&
                         !held_);
             };
             bool idle = false;
@@ -5563,8 +5531,6 @@ void ArtService::run()
                     rk = renders_.front();
                     renders_.pop_front();
                     low = 1;
-                } else if (writable_ && floor_due_ && !walking) {
-                    low = 2;
                 } else if (writable_ && sweep_due_) {
                     low = 3;
                 } else if (dec && preload_ok_ && !preloads_.empty() && now >= pre_next_) {
@@ -5727,23 +5693,6 @@ void ArtService::run()
                 }
             }
             wake();
-            continue;
-        }
-        if (low == 2) {
-            int64_t free = art_free();
-            uint64_t freed = 0;
-            uint32_t n = 0;
-            uint64_t gone = 0;
-            bool more = free >= 0 && (uint64_t)free < kArtReserve &&
-                        store_.floor_step(store_.pushing_key(), freed, n, &gone);
-            if (more)
-                publish_keys();
-            std::lock_guard<std::mutex> l(mu_);
-            if (gone)
-                renders_.erase(std::remove(renders_.begin(), renders_.end(), gone), renders_.end());
-            if (more && art_free_ >= 0)
-                art_free_ += (int64_t)freed;
-            floor_due_ = more;
             continue;
         }
         if (low == 3) {

@@ -309,14 +309,6 @@ int64_t file_mtime(const std::string& path)
     return stat(path.c_str(), &st) == 0 ? (int64_t)st.st_mtime : 0;
 }
 
-uint64_t unlink_size(const std::string& path)
-{
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0)
-        return 0;
-    return unlink(path.c_str()) == 0 ? (uint64_t)st.st_size : 0;
-}
-
 int byte_of(const std::string& name)
 {
     auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
@@ -382,8 +374,7 @@ bool jpeg_frame(const uint8_t* b, size_t n, int& w, int& h)
     return jpeg_info(b, n, w, h, progressive) && !progressive;
 }
 
-void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap,
-                       uint32_t src_max)
+void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint32_t src_max)
 {
     art_ = art;
     w_ = w;
@@ -394,7 +385,6 @@ void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uin
     bans_loaded_ = false;
     chunk_ = std::max<uint32_t>(1, chunk);
     max_ = max_bytes;
-    cap_ = cap;
     src_max_ = src_max;
 }
 
@@ -442,8 +432,6 @@ void ArtistStore::clear()
     origins_.clear();
     origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = false;
     src_trusted_ = true;
-    lib_.clear();
-    lib_known_ = false;
     blocks_loaded_ = bans_loaded_ = false;
     have_a_ = mtimes_stale_ = sum_ok_ = sum_due_ = false;
     pass_a_ = TreePass{};
@@ -1292,8 +1280,6 @@ uint32_t ArtistStore::prune(std::vector<uint64_t> keep, const std::vector<uint64
         drop_origin(key);
         n++;
     }
-    lib_ = std::move(keep);
-    lib_known_ = true;
     return n;
 }
 
@@ -1313,6 +1299,15 @@ void ArtistStore::drop_part(uint64_t key, bool full)
     parts_.erase(std::remove_if(parts_.begin(), parts_.end(),
                                 [&](const Part& p) { return p.key == key && p.head.full == full; }),
                  parts_.end());
+}
+
+bool ArtistStore::make_dirs(const std::string& path)
+{
+    if (int e = fail_mkdirs_ ? fail_mkdirs_(path) : 0) {
+        errno = e;
+        return false;
+    }
+    return mkdirs(path);
 }
 
 bool ArtistStore::pushing_full() const { return cur_ != 0 && cur_full_; }
@@ -1448,21 +1443,13 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
         prefix_crc = h.crc;
         return PushCode::Ok;
     }
-    if (!h.full && !room(key, h.total, svc_source(h.source))) {
-        drop_part(key, false);
-        return PushCode::NoSpace;
-    }
     if (h.full && gate && *gate) {
-        Part* p = part(key, true);
-        uint64_t had = p && same_head(p->head, h) ? p->len : 0;
-        uint64_t old = src != sources_.end() ? src->size : 0;
-        uint64_t need = h.total > had + old ? h.total - had - old : 0;
-        PushCode g = (*gate)(key, need);
+        PushCode g = (*gate)();
         if (g != PushCode::Ok)
             return g;
     }
-    if (!mkdirs(art_ + "/push"))
-        return PushCode::Busy;
+    if (!make_dirs(art_ + "/push"))
+        return errno == ENOSPC ? PushCode::NoSpace : PushCode::Busy;
     Part* p = part(key, h.full);
     if (p && !same_head(p->head, h)) {
         drop_part(key, h.full);
@@ -1612,9 +1599,10 @@ PushCode ArtistStore::end_source(Part& part)
     }
     std::string jpg = source_path(key), inf = jpg.substr(0, jpg.size() - 4) + ".inf";
     mark(true, key);
-    if (!mkdirs(dir_of(jpg))) {
+    if (!make_dirs(dir_of(jpg))) {
+        int err = errno;
         close();
-        return PushCode::Busy;
+        return err == ENOSPC ? PushCode::NoSpace : PushCode::Busy;
     }
     auto art = find_key(entries_, key);
     ArtistEntry e;
@@ -1685,10 +1673,6 @@ PushCode ArtistStore::end(uint32_t crc)
     if (head.full)
         return end_source(*p);
     bool svc = svc_source(head.source);
-    if (!room(key, head.total, svc)) {
-        drop_part(key, false);
-        return PushCode::NoSpace;
-    }
     std::vector<uint8_t> b(head.total);
     bool got = pread_all(fd_, b.data(), b.size(), 0);
     int w = 0, h = 0;
@@ -1702,9 +1686,10 @@ PushCode ArtistStore::end(uint32_t crc)
     }
     std::string jpg = image_path(key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
     mark(false, key);
-    if (!mkdirs(dir_of(jpg))) {
+    if (!make_dirs(dir_of(jpg))) {
+        int err = errno;
         close();
-        return PushCode::Busy;
+        return err == ENOSPC ? PushCode::NoSpace : PushCode::Busy;
     }
     ArtistEntry e;
     e.key = key;
@@ -1745,86 +1730,7 @@ PushCode ArtistStore::end(uint32_t crc)
     stored_ = key;
     if (!svc)
         unblock(key);
-    evict(key);
     return PushCode::Ok;
-}
-
-bool ArtistStore::in_library(uint64_t key) const
-{
-    return lib_known_ && std::binary_search(lib_.begin(), lib_.end(), key);
-}
-
-bool ArtistStore::room(uint64_t key, uint64_t size, bool svc) const
-{
-    uint64_t total = size;
-    if (svc) {
-        for (const ArtistEntry& e : entries_)
-            if (e.key != key && !svc_source(e.source))
-                total += e.size;
-        return total <= cap_;
-    }
-    if (!lib_known_ || in_library(key))
-        return true;
-    for (const ArtistEntry& e : entries_)
-        if (e.key != key && in_library(e.key))
-            total += e.size;
-    return total <= cap_;
-}
-
-void ArtistStore::evict(uint64_t keep)
-{
-    uint64_t total = bytes();
-    int64_t now = (int64_t)time(nullptr);
-    bool push_lib = !lib_known_ || in_library(keep);
-    auto kept = find_key(entries_, keep);
-    bool push_svc = kept != entries_.end() && svc_source(kept->source);
-    while (total > cap_) {
-        if (mtimes_stale_)
-            refresh_mtimes();
-        auto old = entries_.end();
-        bool old_lib = false, old_svc = false;
-        for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-            bool svc = svc_source(it->source);
-            if (it->key == keep || (push_svc && !svc))
-                continue;
-            bool lib = in_library(it->key);
-            bool better = old == entries_.end();
-            if (!better) {
-                bool older = std::min(it->mtime, now) < std::min(old->mtime, now);
-                better = (svc && !old_svc) || (svc == old_svc && ((old_lib && !lib) || (old_lib == lib && older)));
-            }
-            if (better) {
-                old = it;
-                old_lib = lib;
-                old_svc = svc;
-            }
-        }
-        if (old == entries_.end() || (old_lib && !old_svc && !push_lib))
-            return;
-        uint64_t key = old->key;
-        uint32_t crc = old->crc;
-        std::string jpg = image_path(key);
-        mark(false, key);
-        unlink(jpg.c_str());
-        unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
-        total -= old->size;
-        entries_.erase(old);
-        drop_renders(key, &crc);
-        index_dirty_ = true;
-        auto src = find_key(sources_, key);
-        if (src == sources_.end()) {
-            drop_origin(key);
-            continue;
-        }
-        if (src->art_crc || src->art_size) {
-            ArtistEntry n = *src;
-            n.art_crc = n.art_size = 0;
-            if (write_src_info(n)) {
-                *src = n;
-                src_dirty_ = true;
-            }
-        }
-    }
 }
 
 void ArtistStore::touch(uint64_t key, int64_t now_s)
@@ -1972,82 +1878,6 @@ bool ArtistStore::sweep_step()
         closedir(bd);
     }
     rmdir(sub.c_str());
-    return true;
-}
-
-bool ArtistStore::floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, uint64_t* gone)
-{
-    freed = 0;
-    unlinks = 0;
-    if (gone)
-        *gone = 0;
-    char own[32];
-    snprintf(own, sizeof own, "%dx%d-", w_, h_);
-    std::string root = art_ + "/backdrop", mine = std::string(own) + render_rules();
-    if (DIR* d = opendir(root.c_str())) {
-        std::string pick;
-        int64_t best = 0;
-        while (dirent* e = readdir(d)) {
-            std::string n = e->d_name;
-            if (n[0] == '.' || n == mine)
-                continue;
-            int64_t t = file_mtime(root + "/" + n);
-            if (pick.empty() || t < best) {
-                pick = n;
-                best = t;
-            }
-        }
-        closedir(d);
-        if (!pick.empty()) {
-            std::string dir = root + "/" + pick, sub;
-            if (DIR* sd = opendir(dir.c_str())) {
-                while (dirent* e = readdir(sd))
-                    if (e->d_name[0] != '.') {
-                        sub = dir + "/" + e->d_name;
-                        break;
-                    }
-                closedir(sd);
-            }
-            if (sub.empty()) {
-                rmdir(dir.c_str());
-                unlinks++;
-                return true;
-            }
-            if (DIR* bd = opendir(sub.c_str())) {
-                while (dirent* f = readdir(bd))
-                    if (f->d_name[0] != '.') {
-                        freed += unlink_size(sub + "/" + f->d_name);
-                        unlinks++;
-                    }
-                closedir(bd);
-            }
-            rmdir(sub.c_str());
-            return true;
-        }
-    }
-    if (mtimes_stale_)
-        refresh_mtimes();
-    bool push_lib = !keep || !lib_known_ || in_library(keep);
-    const ArtistEntry* pick = nullptr;
-    for (int pass = 0; pass < 3 && !pick; pass++)
-        for (const ArtistEntry& s : sources_) {
-            if (s.key == keep)
-                continue;
-            bool lib = in_library(s.key);
-            bool bad = !s.aside && demoted(s);
-            if ((lib && !push_lib) || (pass == 0) != bad || (pass == 1 && lib) || (pass == 2 && !lib))
-                continue;
-            if (!pick || s.mtime < pick->mtime)
-                pick = &s;
-        }
-    if (!pick)
-        return false;
-    uint64_t key = pick->key;
-    if (gone)
-        *gone = key;
-    freed += pick->size;
-    unlinks += 2;
-    drop_full(key);
     return true;
 }
 

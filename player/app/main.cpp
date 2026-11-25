@@ -140,7 +140,6 @@ constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 constexpr int64_t kShotWall = 1791726660;
 constexpr int64_t kShotOldWall = 1530590760;
 constexpr int64_t kShotNovWall = 1794405060;
-constexpr uint64_t kArtistCap = 128ull << 20;
 std::atomic<bool> shot_fit_go{false};
 
 static_assert(board::kHasWifi == bool(FD_NET));
@@ -3011,7 +3010,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     TileCache tiles;
     Persist shot_persist;
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
-                    (uint32_t)proto::imgMaxBytes, kArtistCap);
+                    (uint32_t)proto::imgMaxBytes);
     if (art.start_sync(dirs.art, dirs.data))
         tiles.set_service(&art, dirs.root);
     App app(fonts, tiles);
@@ -9808,7 +9807,7 @@ int main(int argc, char** argv)
         watch(library.event_fd());
     auto mount_poll = [&] { mount_watch.poll(); };
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
-                    (uint32_t)proto::imgMaxBytes, kArtistCap);
+                    (uint32_t)proto::imgMaxBytes);
     if constexpr (board::kHosted)
         art.set_card(dirs.root, dirs.data + "/card");
     else

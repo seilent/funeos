@@ -102,12 +102,12 @@ bool parse_index(const std::vector<uint8_t>& b, std::vector<ArtistEntry>& out, b
 std::string info_bytes(const ArtistEntry& e, bool src = false);
 bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e, bool src = false);
 
-using PushGate = std::function<PushCode(uint64_t key, uint64_t need)>;
+using PushGate = std::function<PushCode()>;
 
 class ArtistStore {
 public:
     ~ArtistStore() { close(); }
-    void open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap,
+    void open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes,
               uint32_t src_max = kSrcMaxBytes);
     Rebuild reset(const std::atomic<bool>* stop = nullptr, const ArtOptions* o = nullptr);
     void close();
@@ -127,7 +127,6 @@ public:
     bool demoted(const ArtistEntry& src) const;
     uint64_t take_stored();
     bool pushing_full() const;
-    bool floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, uint64_t* gone = nullptr);
     bool sweep_step();
     std::string render_path(const ArtistEntry& drawn) const;
     bool write_render(const ArtistEntry& drawn, const std::vector<uint8_t>& b);
@@ -168,18 +167,17 @@ public:
     void drop_full(uint64_t key);
     void touch(uint64_t key, int64_t now_s);
     bool pushing() const { return cur_ != 0; }
-    uint64_t pushing_key() const { return cur_; }
     const std::vector<ArtistEntry>& entries() const { return entries_; }
     std::vector<std::pair<uint64_t, uint32_t>> keys() const;
     std::string image_path(uint64_t key) const;
     std::string part_path(uint64_t key, bool full = false) const;
     uint64_t bytes() const;
     uint64_t svc_bytes() const;
-    uint64_t cap() const { return cap_; }
     bool block(uint64_t key);
     bool blocked(uint64_t key);
     const std::vector<uint64_t>& blocks();
     uint32_t drop_svc(const std::string& source);
+    void fail_mkdirs(std::function<int(const std::string&)> f) { fail_mkdirs_ = std::move(f); }
 
 private:
     struct Part {
@@ -196,9 +194,7 @@ private:
     void fail(int e, const std::string& path);
     Part* part(uint64_t key, bool full);
     void drop_part(uint64_t key, bool full);
-    void evict(uint64_t keep);
-    bool in_library(uint64_t key) const;
-    bool room(uint64_t key, uint64_t size, bool svc) const;
+    bool make_dirs(const std::string& path);
     void load_blocks();
     void save_blocks();
     void unblock(uint64_t key);
@@ -232,17 +228,16 @@ private:
     std::string art_;
     int w_ = 0, h_ = 0;
     uint32_t chunk_ = 1, max_ = 0;
-    uint64_t cap_ = 0, seq_ = 0, cur_ = 0, stored_ = 0;
+    uint64_t seq_ = 0, cur_ = 0, stored_ = 0;
     uint32_t src_max_ = kSrcMaxBytes;
     bool cur_full_ = false;
     int fd_ = -1;
     Arena hdr_;
     std::vector<Part> parts_;
+    std::function<int(const std::string&)> fail_mkdirs_;
     std::vector<ArtistEntry> entries_, sources_, found_src_;
     bool src_dirty_ = false, src_trusted_ = true;
     std::vector<std::pair<uint64_t, uint8_t>> origins_;
-    std::vector<uint64_t> lib_;
-    bool lib_known_ = false;
     bool origins_dirty_ = false, origins_failed_ = false;
     bool index_dirty_ = false, index_failed_ = false, walking_ = false, walk_cut_ = false, trusted_ = false;
     bool walk_kept_ = false;

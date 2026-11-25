@@ -169,7 +169,7 @@ trait kGadgetInquiry "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_stor
 trait kUacFeedback 1
 trait kSdManaged 1
 trait kUsbRole "/sys/devices/platform/tcs1421/tcs1421_cfg"
-trait kMem {gate=Total,gate_total_kb=24576,gate_net_kb=0,ledger=0,tiles=2796202,glyphs=1048576,glyphs_scaled=262144,search=4,search_bytes=0,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=0}
+trait kMem {gate=Total,gate_total_kb=26624,gate_net_kb=0,ledger=0,tiles=2796202,glyphs=1048576,glyphs_scaled=262144,search=4,search_bytes=0,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=0}
 trait kArtAhead 1
 trait kAheadFloorKb 9984
 trait kAheadSwitchKb 12800

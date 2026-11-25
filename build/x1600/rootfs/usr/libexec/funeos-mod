@@ -12,5 +12,10 @@ while read -r stage f x; do
     read up x < /proc/uptime
     echo "$up $f end $rc" >> "$b"
     [ $rc = 0 ] || echo "funeos-mod: $f rc $rc" 2> /dev/null >> "$r/dev/kmsg"
+    [ "$f" = tcs1421.sh ] && [ $rc = 0 ] || continue
+    echo Sink 2> /dev/null > "$r/sys/devices/platform/tcs1421/tcs1421_cfg" && continue
+    read up x < /proc/uptime
+    echo "$up tcs1421_cfg end 1" >> "$b"
+    echo "funeos-mod: tcs1421 Sink not written" 2> /dev/null >> "$r/dev/kmsg"
 done < "$r/etc/funeos/modules.order"
 exit 0

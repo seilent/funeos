@@ -88,6 +88,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.proc = root + "/proc";
     p.script = *board::kAdbScript ? root + board::kAdbScript : "";
     p.fail = run_dir + "/funeos.fail";
+    p.role = *board::kUsbRole ? root + board::kUsbRole : "";
     return p;
 }
 
@@ -115,6 +116,25 @@ bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); 
 bool Usb::cable_waits() const
 {
     return board::kGadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
+}
+
+void Usb::sink(bool at_resume)
+{
+    if (!*board::kUsbRole || !exists(p_.role))
+        return;
+    std::string w = trim(read_small(p_.role));
+    if (w == "Sink" && !at_resume)
+        return;
+    if (int e = ops_.put(p_.role, "Sink")) {
+        if (!sink_noted_) {
+            fprintf(stderr, "funeos: usb port role %s, Sink not written: %s\n", w.c_str(), strerror(e));
+            fail_record(p_.fail, "usb", "role " + w + " " + strerror(e));
+        }
+        sink_noted_ = true;
+        return;
+    }
+    sink_noted_ = false;
+    log_info("funeos: usb port role %s, Sink written%s\n", w.c_str(), at_resume ? " at resume" : "");
 }
 
 void Usb::watchdog()
@@ -421,6 +441,7 @@ void Usb::poll()
     mtp_step();
     apply();
     feedback();
+    sink();
 }
 
 UsbMode Usb::effective() const
@@ -582,6 +603,7 @@ bool Usb::mtp(bool from_dialog)
 
 int Usb::bind_mtp()
 {
+    sink();
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool up = bound(), kick = kick_now();
     UsbMode was = current();
@@ -831,6 +853,7 @@ int Usb::bind_set(UsbMode to, Owner own)
 {
     if (to == UsbMode::Mtp)
         return bind_mtp();
+    sink();
     const char* fn = fn_of(to, debug_);
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool audio = to == UsbMode::Audio, store = fn && !audio, up = bound();

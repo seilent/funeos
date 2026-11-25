@@ -9295,6 +9295,11 @@ struct RunPorts : SleepPorts {
         bt_->post(c);
     }
     void heartbeat() override { mk->heartbeat(now_ns() / 1000000); }
+    void resumed() override
+    {
+        if (sys)
+            sys->usb_resumed();
+    }
     bool input_pending() override
     {
         std::vector<pollfd> fds;

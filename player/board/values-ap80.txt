@@ -169,6 +169,7 @@ trait kGadgetLun "/sys/class/android_usb/android0/f_mass_storage/lun/file"
 trait kGadgetInquiry "/sys/class/android_usb/android0/f_mass_storage/inquiry_string"
 trait kUacFeedback 0
 trait kSdManaged 1
+trait kUsbRole ""
 trait kMem {gate=Total,gate_total_kb=24576,gate_net_kb=0,ledger=0,tiles=1572864,glyphs=1048576,glyphs_scaled=262144,search=4,search_bytes=0,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3614884,bt_art_source=469156,ram_kb=0}
 trait kArtAhead 0
 trait kAheadFloorKb 12288

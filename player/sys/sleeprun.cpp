@@ -225,6 +225,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     e = s_.enter();
     int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
     p_.heartbeat();
+    p_.resumed();
     if (e) {
         if (e == EINVAL || e == ENOENT)
             off_boot_ = true;
@@ -296,6 +297,7 @@ SleepWake SleepRun::enter_play(const std::string& count)
     e = s_.enter();
     int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
     p_.heartbeat();
+    p_.resumed();
     if (e) {
         if (e == EINVAL || e == ENOENT)
             off_boot_ = true;

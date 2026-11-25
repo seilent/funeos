@@ -28,7 +28,7 @@ inline std::vector<UsbMode> usb_picks()
 enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry, ffs, proc, script, fail;
+    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry, ffs, proc, script, fail, role;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -75,6 +75,7 @@ public:
     bool debug_held() const { return held_; }
     bool storage_waits() const { return storage_waits_; }
     bool adb_down() const { return adb_down_; }
+    void resumed() { sink(true); }
 
 private:
     std::function<bool()> mtp_hook_;
@@ -100,6 +101,7 @@ private:
     void names();
     bool bound() const;
     bool cable_waits() const;
+    void sink(bool at_resume = false);
     void watchdog();
     void feedback();
     UsbMode target() const;
@@ -140,7 +142,7 @@ private:
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
     bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false;
     bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false, adb_down_ = false, off_owed_ = false;
-    bool storage_waits_ = false, storage_failed_ = false;
+    bool storage_waits_ = false, storage_failed_ = false, sink_noted_ = false;
     int lone_ = 0, adb_polls_ = 0;
     pid_t adb_pid_ = 0, adb_seen_ = 0;
     int64_t adb_at_ = 0;

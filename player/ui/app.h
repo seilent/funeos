@@ -1951,6 +1951,7 @@ private:
         const char* sub;
         Tween enter, alpha;
         int sub_w64 = 0, name_w64 = 0;
+        fx drop = tok::homeSubtitleDrop;
     };
     struct Rec {
         Rect r;
@@ -2763,7 +2764,7 @@ private:
     void page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p);
     void np_out_srcs();
     void np_home_render(Rect band);
-    Rect home_sub_row(const Rec& r);
+    Rect home_sub_row(const Rec& r, const Item& it);
     int64_t np_out_area(int64_t at) const;
     Xform np_cam(Part p, int d, int64_t at) const;
     Xform np_under_xf(int64_t at) const;
@@ -2995,6 +2996,8 @@ private:
     bool menu_peek_hit(const Event& e) const;
     int home_hit(const Event& e) const;
     Rect item_rect(const Item& it, int x64, int base) const;
+    void item_measure(Item& it);
+    int item_sub_drop(const Item& it) const;
     bool page_settled() const
     {
         return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;

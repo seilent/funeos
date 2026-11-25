@@ -491,10 +491,8 @@ void App::start(int64_t now)
     {
         Scope scope(Fit::Std, "home");
         TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
-        for (Item& it : items_) {
-            it.name_w64 = fonts_.width64(ts, it.name);
-            it.sub_w64 = fonts_.width64(ss, it.sub);
-        }
+        for (Item& it : items_)
+            item_measure(it);
         layer0_gen_++;
         Canvas warm(layer_[0].surface());
         for (Item& it : items_) {
@@ -5035,7 +5033,7 @@ void App::stream_model(const StreamModel& m, int64_t now)
             for (Item& it : items_)
                 if (strcmp(it.name, "streaming") == 0) {
                     it.sub = stream_sub_.c_str();
-                    it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+                    item_measure(it);
                 }
             menu_stale_ = pan_stale_ = staled("stream_sub");
             full_ = true;
@@ -5084,7 +5082,7 @@ void App::apps_sub()
     for (Item& it : items_)
         if (strcmp(it.name, "apps") == 0) {
             it.sub = apps_sub_.c_str();
-            it.sub_w64 = fonts_.width64(hs, it.sub);
+            item_measure(it);
             shown = true;
         }
     if (!shown)
@@ -6347,8 +6345,7 @@ void App::stream_tick(int64_t now)
     Scope scope(Fit::Std, "home");
     if (on) {
         Item it{"streaming", stream_sub_.c_str()};
-        it.name_w64 = fonts_.width64(role::homeItem.style(), it.name);
-        it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+        item_measure(it);
         it.enter.set(kOne);
         it.alpha.set(tok::type_homeItem_alphaDim);
         items_.insert(items_.begin() + 1, it);
@@ -9467,7 +9464,7 @@ void App::lists_sub()
     for (Item& it : items_)
         if (strcmp(it.name, "playlists") == 0) {
             it.sub = idx_wait_ ? "" : lists_sub_.c_str();
-            it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+            item_measure(it);
         }
     if (faces_warmed_)
         warm_home();
@@ -21486,6 +21483,16 @@ void App::warm_tick(int64_t now)
     }
     if (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) {
         faces_warmed_ = true;
+        bool dropped = false;
+        for (Item& it : items_) {
+            fx was = it.drop;
+            item_measure(it);
+            dropped = dropped || it.drop != was;
+        }
+        if (dropped) {
+            menu_stale_ = pan_stale_ = staled("home_measure");
+            full_ = true;
+        }
         if (player_ && !off_) {
             warm_cur_ = player_->track();
             warm_rev_ = player_->queue_rev();
@@ -25506,11 +25513,43 @@ bool App::animating(bool pan) const
     return false;
 }
 
+void App::item_measure(Item& it)
+{
+    Scope scope(Fit::Std, "home");
+    TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
+    it.name_w64 = fonts_.width64(ts, it.name);
+    it.sub_w64 = fonts_.width64(ss, it.sub);
+    it.drop = tok::homeSubtitleDrop;
+    if (!*it.sub)
+        return;
+    int left = 0, right = 0, top = 0, bottom = 0;
+    fonts_.ink64(ss, it.sub, left, right);
+    fonts_.ink_rows(ss, it.sub, top, bottom);
+    int x0 = to64(tok::homeSubtitleX) + left, x1 = to64(tok::homeSubtitleX) + right;
+    int y0 = item_sub_drop(it) + top;
+    GlyphRun run = fonts_.run(ts, it.name, Dir::Auto);
+    for (const GlyphRun::G& g : run.g) {
+        Rect b;
+        if (!fonts_.glyph_box(g.face, ts.px, (int)g.gid, b) || b.empty())
+            continue;
+        int gx = g.x64 + g.dx64;
+        if (b.y1 + (g.dy64 >> 6) > y0 && gx + 64 * b.x1 > x0 && gx + 64 * b.x0 < x1) {
+            it.drop = tok::homeSubtitleTailDrop;
+            return;
+        }
+    }
+}
+
+int App::item_sub_drop(const Item& it) const
+{
+    return px(it.drop + fx_mul(tok::capHeight, role::homeSubtitle.size));
+}
+
 Rect App::item_rect(const Item& it, int x64, int base) const
 {
     Scope scope(Fit::Std, "home");
     int ip = text_px(role::homeItem.size), sp = text_px(role::homeSubtitle.size);
-    int sub_base = base + px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
+    int sub_base = base + item_sub_drop(it);
     int x = x64 >> 6;
     int reach = home_glow_reach();
     int w = std::max(it.name_w64 + 64 * reach, to64(tok::homeSubtitleX) + it.sub_w64) >> 6;
@@ -25577,11 +25616,11 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
     if (peek && !home_ring_rect(home_off()).intersect(dmg).empty())
         draw_home_ring(c, ring_a < 0 ? ring_alpha(now) : ring_a, home_press_.look(ring_at < 0 ? now : ring_at), 0, 0);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
-    int sub_drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
     for (size_t i = 0; i < items_.size(); i++) {
         const Rec& r = recs[i];
         if (r.r.intersect(walk).empty())
             continue;
+        int sub_drop = item_sub_drop(items_[i]);
         fx gl = press_at < 0 ? 0 : home_items_.look((int)i, press_at);
         PressGlow* hg = home_glow_.key() == (int)i        ? &home_glow_
                         : home_back_glow_.key() == (int)i ? &home_back_glow_
@@ -26654,6 +26693,7 @@ void App::shot_home_sub(size_t i, const std::string& s)
         return;
     shot_subs_.push_back(std::make_unique<std::string>(s));
     items_[i].sub = shot_subs_.back()->c_str();
+    item_measure(items_[i]);
     full_ = true;
 }
 
@@ -26735,7 +26775,6 @@ void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
 {
     Scope scope(Fit::Std, "home");
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
-    int sub_drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
     for (int i = 0; i < f.n; i++) {
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
@@ -26763,9 +26802,10 @@ void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
             const Role& rl = part ? role::homeSubtitle : role::homeItem;
             int pen_y = item_pen_y(rl), add = part ? to64(tok::homeSubtitleX) : 0;
             int frac = (to64(tok::homeTextX) + add) & 63;
+            int oy = (part ? item_sub_drop(items_[it]) : 0) - pen_y;
             if (part == 0)
                 gpu_glow_layer((int)it, ts, frac, live, now);
-            if (l.painted && !l.owed && l.text == text) {
+            if (l.painted && !l.owed && l.text == text && l.oy == oy) {
                 if (part == 0 && l.rows >= l.t.h && !l.px.buf.pix.empty()) {
                     l.px = Layer(0, 0);
                     l.v = {};
@@ -26779,7 +26819,7 @@ void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
             l.text = text;
             l.owed = !ok;
             l.ox = add - frac - item_pad() * 64;
-            l.oy = (part ? sub_drop : 0) - pen_y;
+            l.oy = oy;
             retry_ = retry_ || !ok;
         }
     }
@@ -28946,7 +28986,8 @@ bool App::move_home_ops(RetainedOps& out)
                 return false;
             const GpuLayer& l = gpu_items_[k];
             const char* text = part ? items_[i].sub : items_[i].name;
-            if (!l.painted || l.over || l.owed || l.text != text)
+            if (!l.painted || l.over || l.owed || l.text != text ||
+                (part && l.oy != item_sub_drop(items_[i]) - item_pen_y(role::homeSubtitle)))
                 return false;
             Xform xf = Xform::at((fx)r.x64 * 1024 + (fx)l.ox * 1024, fx_int(r.base + l.oy));
             if (!quad((uint16_t)(kLayerItem + k), l, xf, al))
@@ -32668,13 +32709,12 @@ void App::turn_sub_bands(int64_t at)
     std::vector<Rec> recs;
     home_recs(at, recs);
     TextStyle ss = role::homeSubtitle.style();
-    int drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
     Canvas c = layer_canvas(b);
     c.set_keyed(true);
     m.sub_bands.clear();
     for (size_t i = 0; i < recs.size(); i++) {
-        int base = recs[i].base + drop;
-        Rect r = home_sub_row(recs[i]);
+        int base = recs[i].base + item_sub_drop(items_[i]);
+        Rect r = home_sub_row(recs[i], items_[i]);
         if (r.empty())
             continue;
         c.set_bound(r);
@@ -34915,11 +34955,11 @@ int64_t App::np_out_area(int64_t at) const
     return area;
 }
 
-Rect App::home_sub_row(const Rec& r)
+Rect App::home_sub_row(const Rec& r, const Item& it)
 {
     Scope scope(Fit::Std, "home");
     TextStyle ss = role::homeSubtitle.style();
-    int base = r.base + px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
+    int base = r.base + item_sub_drop(it);
     return Rect{0, base - fonts_.ascent(ss.px), kPortraitW, base + fonts_.descent(ss.px)}.intersect(kScreen);
 }
 
@@ -34943,8 +34983,8 @@ void App::np_home_render(Rect band)
         render_home(c, t0, bare, true, wa, t0);
         return;
     }
-    for (const Rec& r : recs) {
-        Rect s = home_sub_row(r).intersect(band);
+    for (size_t i = 0; i < recs.size(); i++) {
+        Rect s = home_sub_row(recs[i], items_[i]).intersect(band);
         if (s.empty())
             continue;
         c.set_clip(s);
@@ -40212,7 +40252,7 @@ void App::refresh_bt_sub(int64_t now)
     for (Item& it : items_)
         if (strcmp(it.name, "bluetooth") == 0) {
             it.sub = bt_sub_.c_str();
-            it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+            item_measure(it);
         }
     if (faces_warmed_)
         warm_home();

@@ -398,6 +398,7 @@ homePitch 55 u
 homeFirstBaseline 48 u
 homeSubtitleX 10 u
 homeSubtitleDrop 8 u
+homeSubtitleTailDrop 8 u
 homeWatermarkBaseline 304 u
 qpPeekScale 0.30 ratio
 qpPeekX 0 u

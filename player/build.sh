@@ -1784,6 +1784,7 @@ run_tests() {
     "$here/tests/palcheck.sh"
     ((net)) && "$here/tests/scroblog.sh"
     "$here/tests/hwname.sh"
+    [[ $board == a105 ]] && "$here/tests/tlspad.sh"
     python3 "$here/tools/cases.py" check "$here"
     local names t sum list rc n=0 f=0 bad=() want=() s
     guard

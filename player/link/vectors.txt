@@ -8136,18 +8136,29 @@ dec card_plan 0.body.files 12
 dec card_plan 0.body.dirs 1
 act card_plan accept
 vec card_plan_reply dev
-hex card_plan_reply 30006c01a100010100010208000092b2e304000000030800000000000000000004080000000000000000000508000000000000000000
+hex card_plan_reply 25006c01a100010100010208000092b2e30400000003080000000000000000000508000000000000000000
 re card_plan_reply card_plan
-dec card_plan_reply 0.len 48
+dec card_plan_reply 0.len 37
 dec card_plan_reply 0.type CARD_PLAN
 dec card_plan_reply 0.flags 0x01
 dec card_plan_reply 0.seq 161
 dec card_plan_reply 0.body.ok true
 dec card_plan_reply 0.body.free 21000000000
 dec card_plan_reply 0.body.shortfall 0
-dec card_plan_reply 0.body.artShortfall 0
 dec card_plan_reply 0.body.dataShortfall 0
 act card_plan_reply accept
+vec card_plan_reply_tag4 dev
+hex card_plan_reply_tag4 30006c01a100010100000208000092b2e304000000030800000000000000000004080000000020000000000508000010000000000000
+dec card_plan_reply_tag4 0.len 48
+dec card_plan_reply_tag4 0.type CARD_PLAN
+dec card_plan_reply_tag4 0.flags 0x01
+dec card_plan_reply_tag4 0.seq 161
+dec card_plan_reply_tag4 0.body.ok false
+dec card_plan_reply_tag4 0.body.free 21000000000
+dec card_plan_reply_tag4 0.body.shortfall 0
+dec card_plan_reply_tag4 0.body.@unknown[0] 4
+dec card_plan_reply_tag4 0.body.dataShortfall 4096
+act card_plan_reply_tag4 accept
 vec hello_reply_web dev
 hex hello_reply_web 5700010101000104004644435002020001000302001600040200763105060076302e342e340d08006fca356384f3020018080088776655443322111910002021
 hex hello_reply_web 22232425262728292a2b2c2d2e2f1a080001020304050607081b010001

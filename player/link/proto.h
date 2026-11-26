@@ -1004,7 +1004,6 @@ inline constexpr Tag kTags[] = {
     {"CARD_PLAN.reply", 1, "ok", "bool", Kind::Bool, false},
     {"CARD_PLAN.reply", 2, "free", "u64", Kind::U64, false},
     {"CARD_PLAN.reply", 3, "shortfall", "u64", Kind::U64, false},
-    {"CARD_PLAN.reply", 4, "artShortfall", "u64", Kind::U64, false},
     {"CARD_PLAN.reply", 5, "dataShortfall", "u64", Kind::U64, false},
     {"LIB_INDEX", 1, "view", "VIEW", Kind::Enum, false},
     {"LIB_INDEX", 2, "parent", "str", Kind::Str, false},
@@ -1167,7 +1166,7 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 716;
+inline constexpr int kTagCount = 715;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -2444,7 +2443,6 @@ namespace CARD_PLAN_reply {
 inline constexpr uint8_t ok = 1;
 inline constexpr uint8_t free = 2;
 inline constexpr uint8_t shortfall = 3;
-inline constexpr uint8_t artShortfall = 4;
 inline constexpr uint8_t dataShortfall = 5;
 }
 namespace LIB_INDEX {

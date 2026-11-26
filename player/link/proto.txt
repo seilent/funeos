@@ -941,7 +941,6 @@ tag CARD_PLAN 4 dirs u32 one
 tag CARD_PLAN.reply 1 ok bool one
 tag CARD_PLAN.reply 2 free u64 one
 tag CARD_PLAN.reply 3 shortfall u64 one
-tag CARD_PLAN.reply 4 artShortfall u64 one
 tag CARD_PLAN.reply 5 dataShortfall u64 one
 msg LIB_INDEX 0x6d app req
 tag LIB_INDEX 1 view VIEW one

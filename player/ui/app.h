@@ -506,8 +506,8 @@ public:
     LinkResult link_list_rename(const std::string& source, const std::string& name, std::string& to, bool& moving,
                                 int64_t now);
     bool link_renamed(const std::string& to, bool& ok);
-    uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row,
-                            uint32_t& genre_row) const;
+    uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, std::vector<std::string>& keys,
+                            uint32_t& path_row, uint32_t& genre_row) const;
     bool link_hello(const std::string& device, int64_t now);
     void link_live(const std::string& device, bool quiet, int64_t now);
     void link_cancel(int64_t now);
@@ -2272,7 +2272,7 @@ private:
     void open_picker(int64_t now);
     void open_info(int64_t now);
     static std::vector<std::string> info_text(const Snapshot& lib, uint32_t track, int& path_row,
-                                              int* genre_row = nullptr);
+                                              int* genre_row = nullptr, std::vector<std::string>* keys = nullptr);
     std::vector<std::string> info_lines(const Snapshot& lib, uint32_t track, int& path_row);
     void list_stamp();
     ListEdit list_check(const std::string& src);

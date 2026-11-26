@@ -660,8 +660,8 @@ bool App::link_renamed(const std::string& to, bool& ok)
     return true;
 }
 
-uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, uint32_t& path_row,
-                             uint32_t& genre_row) const
+uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, std::vector<std::string>& keys,
+                             uint32_t& path_row, uint32_t& genre_row) const
 {
     std::shared_ptr<const Snapshot> s = link_library();
     if (!s)
@@ -670,7 +670,7 @@ uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, uint3
     if (t == kNone)
         return proto::err::staleRev;
     int row = -1, genre = -1;
-    lines = info_text(*s, t, row, &genre);
+    lines = info_text(*s, t, row, &genre, &keys);
     for (std::string& l : lines)
         if (l.size() > kLinkInfoLineMax) {
             size_t n = kLinkInfoLineMax;

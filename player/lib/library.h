@@ -67,7 +67,8 @@ public:
 private:
     std::shared_ptr<const GenreList> list_;
 };
-std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path, int* genre_row = nullptr);
+std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path, int* genre_row = nullptr,
+                                    std::vector<std::string>* keys = nullptr);
 
 struct CardReq {
     bool present = false;

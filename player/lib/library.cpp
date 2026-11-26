@@ -1059,38 +1059,46 @@ std::vector<uint32_t> artist_albums(const Snapshot& s, uint32_t artist)
     return out;
 }
 
-std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path, int* genre_row)
+std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path, int* genre_row,
+                                    std::vector<std::string>* keys)
 {
     static const char* const kCodec[] = {"", "flac", "alac", "mp3", "aac", "wav", "ape", "dsf", "dff", "vorbis",
                                          "opus", "wavpack", "aiff", "caf"};
     std::vector<std::string> out;
+    auto put = [&](const char* key, std::string line) {
+        if (keys)
+            keys->push_back(key);
+        out.push_back(std::move(line));
+    };
     path.clear();
+    if (keys)
+        keys->clear();
     if (genre_row)
         *genre_row = -1;
     if (track >= s.tracks())
         return out;
     const LibTrack& t = s.track(track);
     if (t.album < s.albums() && *s.str(s.album(t.album).title))
-        out.push_back(s.str(s.album(t.album).title));
+        put("album", s.str(s.album(t.album).title));
     if (t.genre && *s.str(t.genre)) {
         if (genre_row)
             *genre_row = (int)out.size();
-        out.push_back(s.str(t.genre));
+        put("genre", s.str(t.genre));
     }
     if (t.year)
-        out.push_back(std::to_string(t.year));
+        put("year", std::to_string(t.year));
     if (t.codec && t.codec < sizeof kCodec / sizeof *kCodec)
-        out.push_back(kCodec[t.codec]);
+        put("format", kCodec[t.codec]);
     if (t.rate)
-        out.push_back(std::to_string(t.rate) + " hz");
+        put("rate", std::to_string(t.rate) + " hz");
     Codec c = (Codec)t.codec;
     if ((c == Codec::Dsf || c == Codec::Dff) && t.rate >= 44100)
-        out.push_back("dsd" + std::to_string(t.rate / 44100));
+        put("dsd", "dsd" + std::to_string(t.rate / 44100));
     else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff ||
               c == Codec::Caf) && t.depth)
-        out.push_back(std::to_string(t.depth) + " bit");
+        put("bits", std::to_string(t.depth) + " bit");
     if (t.channels)
-        out.push_back(std::to_string(t.channels) + " ch");
+        put("channels", std::to_string(t.channels) + " ch");
     PathRec rec;
     if (!s.path(track, rec))
         return out;
@@ -1102,14 +1110,14 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
                 file_ms = o.dur_ms ? std::max<uint64_t>(file_ms, (uint64_t)o.begin_ms + o.dur_ms) : 0;
         }
     if (file_ms && rec.size > 0)
-        out.push_back(std::to_string(((uint64_t)rec.size * 8 + file_ms / 2) / file_ms) + " kbps");
+        put("bitrate", std::to_string(((uint64_t)rec.size * 8 + file_ms / 2) / file_ms) + " kbps");
     if (t.dur_ms) {
         char d[32];
         snprintf(d, sizeof d, "%u:%02u", t.dur_ms / 60000, t.dur_ms / 1000 % 60);
-        out.push_back(d);
+        put("duration", d);
     }
     if (rec.size >= 0)
-        out.push_back(size_mb_word((uint64_t)rec.size));
+        put("size", size_mb_word((uint64_t)rec.size));
     path = rec.path;
     return out;
 }

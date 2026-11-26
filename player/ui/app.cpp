@@ -18296,10 +18296,11 @@ bool App::card_writable(int64_t now)
     return false;
 }
 
-std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int& path_row, int* genre_row)
+std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int& path_row, int* genre_row,
+                                        std::vector<std::string>* keys)
 {
     std::string path;
-    std::vector<std::string> lines = track_info(lib, track, path, genre_row);
+    std::vector<std::string> lines = track_info(lib, track, path, genre_row, keys);
     path_row = -1;
     if (path.empty())
         return lines;
@@ -18310,6 +18311,8 @@ std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int
     }
     path_row = (int)lines.size();
     lines.push_back(shown);
+    if (keys)
+        keys->push_back("path");
     return lines;
 }
 

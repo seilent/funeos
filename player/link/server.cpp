@@ -2504,9 +2504,9 @@ LinkResult LinkServer::track_info(Peer& p, const LinkCommand& c, int64_t now)
     namespace t = proto::tag::TRACK_INFO_reply;
     if (!c.body.has("track"))
         return LinkResult(proto::err::badValue);
-    std::vector<std::string> lines;
+    std::vector<std::string> lines, keys;
     uint32_t row = UINT32_MAX, genre = UINT32_MAX;
-    if (uint8_t e = app_.link_track_info(c.body.u("track"), lines, row, genre))
+    if (uint8_t e = app_.link_track_info(c.body.u("track"), lines, keys, row, genre))
         return LinkResult(e);
     uint32_t snap = snap_rev();
     log_info("funeos: companion TRACK_INFO snapRev %lld of %u, %zu lines\n",
@@ -2514,6 +2514,8 @@ LinkResult LinkServer::track_info(Peer& p, const LinkCommand& c, int64_t now)
     LinkWriter w;
     for (const std::string& l : lines)
         w.str(t::line, l);
+    for (const std::string& k : keys)
+        w.str(t::key, k);
     if (row != UINT32_MAX)
         w.u32(t::pathRow, row);
     w.u32(t::snapRev, snap);

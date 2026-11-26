@@ -20,7 +20,7 @@ namespace {
 
 constexpr uint64_t kAllowMs = 1000, kBatteryMs = 30000, kSpaceMs = 5000, kSlowMs = 2000, kConnectMs = 5000;
 constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kSayMs = 30000;
-constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000;
+constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000, kGlUpMs = 3000;
 constexpr uint64_t kSpaceSpare = 1ull << 30;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
@@ -2301,7 +2301,54 @@ Flow::Step Flow::past_handoff(Adb& a, const Orientation& o, const std::string& m
     if (!refused.empty())
         return told(Outcome::Stopped, "stockcopy", "funeOS could not copy Android's vendor parts (" + refused + ").",
                     "funeOS is on the player.");
+    Step w;
+    if (!gl_up(a, w))
+        return w;
     return told(Outcome::Done, "handed", "", "funeOS runs on the player.");
+}
+
+bool Flow::gl_up(Adb& a, Step& w)
+{
+    std::string out, got[2];
+    std::string cmd = "echo p; pidof funeos-gl; echo f; grep -E 'funeos: gl (init failed|off)' " +
+                      run_file("funeos.log");
+    int rc = -1;
+    size_t k = 0;
+    if (sh(a, cmd, out, rc))
+        for (const std::string& l : lines_of(out)) {
+            std::string t = trimmed(l);
+            if (k < 2 && t == (k ? "f" : "p"))
+                k++;
+            else if (k && got[k - 1].empty())
+                got[k - 1] = t;
+        }
+    uint64_t t = io_.clock.now_ms();
+    if (!gl_at_)
+        gl_at_ = t;
+    if (k < 2 && lost()) {
+        w = reconnect();
+        return false;
+    }
+    if (!got[1].empty()) {
+        w = told(Outcome::Stopped, "gl", "funeOS on the player runs without its GPU helper (" + got[1] + ").",
+                 "funeOS is on the player.");
+        return false;
+    }
+    if (k == 2 && !got[0].empty() && got[0] == gl_pid_ && t - gl_seen_ >= kGlUpMs)
+        return true;
+    if (k == 2 && !got[0].empty() && got[0] != gl_pid_) {
+        gl_pid_ = got[0];
+        gl_seen_ = t;
+    }
+    if (t - gl_at_ >= kStartMs) {
+        w = told(Outcome::Stopped, "gl",
+                 "funeOS on the player started no GPU helper in " + std::to_string(kStartMs / 1000) + " s.",
+                 "funeOS is on the player.");
+        return false;
+    }
+    wait_line("funeOS is starting.");
+    w = again(gl_pid_.empty() ? kSlowMs : kGlUpMs);
+    return false;
 }
 
 void Flow::hand(const Orientation& o)

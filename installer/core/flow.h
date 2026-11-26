@@ -237,6 +237,7 @@ private:
     Step parts_step(Adb& a, const Orientation& o, PartSet set);
     Step reinstall(Adb& a, const Orientation& o);
     bool crash_net(Adb& a, Step& w);
+    bool gl_up(Adb& a, Step& w);
     Step to_fastboot(Adb& a);
     UnitLock lock_take(Adb& a, std::string& why);
     bool unit_lock(Adb& a, Step& w);
@@ -276,6 +277,8 @@ private:
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
     int unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
     uint64_t boot_wait_at_ = 0;
+    std::string gl_pid_;
+    uint64_t gl_at_ = 0, gl_seen_ = 0;
     bool model_checked_ = false;
     std::string wait_name_;
     uint64_t wait_at_ = 0;

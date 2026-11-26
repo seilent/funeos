@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../../board/board.h"
 #include "../../lib/util.h"
 #include "server.h"
 
@@ -31,6 +32,8 @@ int main()
         fprintf(stderr, "funeos-web: cannot open the web root\n");
         return 1;
     }
-    fd::web::Server s(4, 3, root, std::move(files));
+    fd::web::Limits lim;
+    lim.conns = fd::board::kWebPeers * fd::web::kConnPerIp;
+    fd::web::Server s(4, 3, root, std::move(files), lim);
     return s.ok() ? s.run() : 1;
 }

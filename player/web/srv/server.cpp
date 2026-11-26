@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/epoll.h>
+#include <sys/ioctl.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -183,7 +184,15 @@ int Server::conns() const
 {
     int n = 0;
     for (const auto& c : conns_)
-        n += !c->dead;
+        n += !c->dead && !c->refused;
+    return n;
+}
+
+int Server::refused() const
+{
+    int n = 0;
+    for (const auto& c : conns_)
+        n += !c->dead && c->refused;
     return n;
 }
 
@@ -285,24 +294,27 @@ void Server::admit(int s, uint32_t ip)
         return;
     }
     buf_err_ = 0;
-    int all = 0, same = 0;
+    int all = 0, same = 0, refused = 0;
     for (const auto& c : conns_)
-        if (!c->dead) {
+        if (!c->dead && c->refused) {
+            refused++;
+        } else if (!c->dead) {
             all++;
             same += c->ip == ip;
         }
-    if (same >= (streaming(ip) ? kConnStreamIp : kConnPerIp)) {
-        if (!evict(ip, true)) {
-            ::close(s);
-            return;
-        }
-        all--;
+    bool full = false;
+    if (same >= kConnPerIp) {
+        full = !evict(ip, true);
+        all -= !full;
     }
-    if (all >= kConnMax && !evict(ip, false)) {
+    if (!full && all >= lim_.conns)
+        full = !evict(ip, false);
+    if (full && refused >= kRefuseMax) {
         ::close(s);
         return;
     }
     auto c = std::make_unique<Conn>();
+    c->refused = full;
     c->id = next_++;
     c->fd = s;
     c->ip = ip;
@@ -316,14 +328,24 @@ void Server::admit(int s, uint32_t ip)
         return;
     }
     conns_.push_back(std::move(c));
+    if (full) {
+        Conn& r = *conns_.back();
+        respond(r, 503, true);
+        drive(r);
+    }
 }
 
 bool Server::evict(uint32_t ip, bool same_ip)
 {
     Conn* old = nullptr;
-    for (auto& c : conns_)
-        if (!c->dead && c->state != State::Ws && !live(*c) && (!same_ip || c->ip == ip) && (!old || c->id < old->id))
+    int best = 0;
+    for (auto& c : conns_) {
+        int k = same_ip && c->ip != ip ? 0 : spare(*c);
+        if (k > best) {
             old = c.get();
+            best = k;
+        }
+    }
     if (old)
         kill(*old);
     return old;
@@ -460,20 +482,30 @@ Server::Stream* Server::stream(const std::string& id)
     return nullptr;
 }
 
-bool Server::streaming(uint32_t ip) const
-{
-    for (const Stream& s : streams_)
-        if (s.ip == ip)
-            return true;
-    return false;
-}
-
 bool Server::live(const Conn& c) const
 {
     for (const Stream& s : streams_)
         if (!c.stream.empty() && s.id == c.stream)
             return true;
     return false;
+}
+
+int Server::spare(const Conn& c) const
+{
+    if (c.dead || c.refused || c.state == State::Ws || live(c))
+        return 0;
+    if (c.state == State::Closing)
+        return c.tx.empty() && c.file < 0 ? 2 : 0;
+    if (c.state == State::Open)
+        return now_ - c.since >= lim_.head_ms;
+    if (!c.tx.empty() || c.file >= 0)
+        return now_ - c.serve_at >= lim_.serve_ms;
+    if (!c.rx.empty())
+        return now_ - c.head_at >= lim_.head_ms;
+    int queued = 0;
+    if (ioctl(c.fd, FIONREAD, &queued) != 0 || queued > 0)
+        return 0;
+    return c.answered || now_ - c.last >= lim_.quiet_ms ? 2 : 0;
 }
 
 void Server::end_stream(const std::string& id)
@@ -572,6 +604,9 @@ bool Server::next_request(Conn& c)
         respond(c, 400, true);
     } else {
         c.rx.erase(0, used);
+        c.answered = true;
+        c.serve_at = now_;
+        c.head_at = c.rx.empty() ? 0 : now_;
         serve(c, r);
     }
     return true;
@@ -706,6 +741,7 @@ void Server::upgrade(Conn& c, const Request& r)
     if (n == (ssize_t)msg.size()) {
         c.accept = std::move(accept);
         c.state = State::Open;
+        c.since = now_;
         opens_.push_back(c.id);
     } else if (n < 0 && (errno == EPIPE || errno == ECONNRESET)) {
         stop_ = true;
@@ -782,6 +818,8 @@ void Server::read_tcp(Conn& c)
         size_t want = discard ? scratch_.size() : kRxMax - c.rx.size();
         ssize_t n = recv(c.fd, scratch_.data(), want, MSG_DONTWAIT);
         if (n > 0) {
+            if (!discard && c.rx.empty())
+                c.head_at = now_;
             if (!discard)
                 c.rx.append((const char*)scratch_.data(), (size_t)n);
             c.last = now_;

@@ -13,21 +13,25 @@ namespace fd::web {
 
 constexpr size_t kBufMax = 65536;
 constexpr size_t kRxMax = 8192;
-constexpr int kConnMax = 8;
-constexpr int kConnPerIp = 2;
-constexpr int kConnStreamIp = 4;
 constexpr int kStreamMax = 2;
 constexpr int kStreamConns = 2;
+constexpr int kBrowserGets = 6;
+constexpr int kConnPerIp = kBrowserGets + 1 + kStreamConns;
+constexpr int kRefuseMax = 4;
 constexpr int64_t kTellRetryMs = 100;
 constexpr size_t kStreamIdHex = 32;
 constexpr uint64_t kServedStep = 262144;
 constexpr int kSockBuf = 65536;
 constexpr int64_t kIdleMs = 30000;
 constexpr int64_t kLingerMs = 1000;
+constexpr int64_t kQuietMs = 1000;
+constexpr int64_t kHeadMs = 5000;
+constexpr int64_t kServeMs = 10000;
 constexpr int64_t kAcceptPauseMs = 100;
 
 struct Limits {
-    int64_t idle_ms = kIdleMs, linger_ms = kLingerMs;
+    int64_t idle_ms = kIdleMs, linger_ms = kLingerMs, quiet_ms = kQuietMs, head_ms = kHeadMs, serve_ms = kServeMs;
+    int conns = kConnPerIp;
     int (*sockopt)(int, int, int, const void*, socklen_t) = ::setsockopt;
 };
 
@@ -42,6 +46,7 @@ public:
     bool step(int timeout_ms);
     int run();
     int conns() const;
+    int refused() const;
     size_t held() const;
     size_t streams() const { return streams_.size(); }
 
@@ -56,8 +61,9 @@ private:
         std::string rx, tx, up, accept, stream;
         WsReader ws;
         uint64_t file_off = 0, file_left = 0;
-        int64_t last = 0, since = 0;
+        int64_t last = 0, since = 0, head_at = 0, serve_at = 0;
         bool close = false, eof = false, shut = false, link_armed = false, dead = false, shared = false;
+        bool answered = false, refused = false;
     };
 
     struct Stream {
@@ -83,8 +89,8 @@ private:
     void serve(Conn& c, const Request& r);
     void serve_stream(Conn& c, const Request& r, bool head, bool close);
     Stream* stream(const std::string& id);
-    bool streaming(uint32_t ip) const;
     bool live(const Conn& c) const;
+    int spare(const Conn& c) const;
     bool ctl_stream(const std::string& msg, const std::vector<int>& fds);
     void end_stream(const std::string& id);
     void tell(Stream& s);

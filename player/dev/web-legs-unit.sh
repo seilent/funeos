@@ -142,7 +142,7 @@ busy_drop() {
 
 beat() {
     read -r u x < /proc/uptime
-    echo "${u%%.*}" > "$W/beat"
+    echo "${u%%.*}" > "$W/beat.$$" && mv "$W/beat.$$" "$W/beat"
 }
 
 bt_seen() {
@@ -568,9 +568,9 @@ follow_stop() {
 }
 
 deadman_start() {
-    beat
+    beat || return 1
     rm -f "$W/deadman.stop"
-    nohup setsid sh "$ME" deadman > "$W/deadman.log" 2>&1 < /dev/null &
+    nohup setsid sh "$ME" deadman >> "$W/deadman.log" 2>&1 < /dev/null &
     echo $! > "$W/deadman.pid"
 }
 
@@ -586,7 +586,7 @@ save() {
     read -r u x < /proc/uptime
     echo "$(bootid) ${u%%.*} $(cat "$TAINT" 2> /dev/null || echo 0)" > "$S/run0" || { fail write "$S/run0"; return 1; }
     mv "$W/plan.set" "$S/set" || { fail mv "$S/set"; return 1; }
-    deadman_start
+    deadman_start || { fail write "$W/beat"; return 1; }
     if pidof funeos > /dev/null; then
         true > "$S/running" || { fail write "$S/running"; return 1; }
     fi
@@ -889,14 +889,28 @@ restore() {
 }
 
 deadman() {
+    un=0
     while :; do
+        [ -d "$W" ] || return 0
         [ -e "$W/deadman.stop" ] && { say "WEBLEG_DEADMAN stopped"; return 0; }
         read -r u x < /proc/uptime
+        u=${u%%.*}
         b=$(cat "$W/beat" 2> /dev/null)
-        case $b in '' | *[!0-9]*) b=0 ;; esac
-        [ $((${u%%.*} - b)) -lt $BEAT_S ] || break
+        case $b in
+            '' | *[!0-9]*)
+                [ $un = 1 ] || say "WEBLEG_DEADMAN beat read '$b' at uptime $u, not a number: read again"
+                un=1
+                sleep 1
+                continue
+                ;;
+        esac
+        un=0
+        [ $((u - b)) -lt "$BEAT_S" ] || break
         sleep 5
     done
+    say "WEBLEG_DEADMAN beat $b read at uptime $u: age $((u - b)) s, the bound $BEAT_S s"
+    { echo "uptime $u, beat $b, age $((u - b)) s" > "$W/deadman.fired.$$" && mv "$W/deadman.fired.$$" "$W/deadman.fired"; } ||
+        say "WEBLEG_DEADMAN $W/deadman.fired not written"
     if [ "$(cat "$lock/owner" 2> /dev/null)" != "$O" ] && [ "$(cat "$lock/busy" 2> /dev/null)" != "$O" ]; then
         say "WEBLEG_DEADMAN no host beat for $BEAT_S s, but the device lock is not $O's: no restore, $S stays"
         follow_stop
@@ -913,9 +927,13 @@ deadman() {
         return 1
     fi
     if [ "$MADE" = 1 ] && [ "$(cat "$lock/owner" 2> /dev/null)" = "$O" ]; then
-        rm -rf "$lock"
+        rm -rf "${lock:?}"
+        say "WEBLEG_DEADMAN restore proven, the device lock freed"
     elif [ "$(cat "$lock/busy" 2> /dev/null)" = "$O" ]; then
-        rm -f "$lock/busy"
+        rm -f "${lock:?}/busy"
+        say "WEBLEG_DEADMAN restore proven, the busy mark freed"
+    else
+        say "WEBLEG_DEADMAN restore proven, the device lock no longer $O's"
     fi
 }
 

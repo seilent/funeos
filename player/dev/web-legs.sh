@@ -105,6 +105,7 @@ S=$board_unit
 D=$board_data/funeos
 V=$D/dev
 W=$board_data/funeos-weblegs
+beatw="read -r bu bx < /proc/uptime && echo \${bu%%.*} > $W/beat.\$\$ && mv $W/beat.\$\$ $W/beat"
 T=/tmp/funeos
 jr=funeos/devtest/webui
 J=$board_mount/$jr
@@ -119,7 +120,9 @@ a() {
 }
 
 sh1() {
-    a shell "umask 077; $1" | tr -d '\r'
+    local b=
+    ((!beat_on)) || b="[ ! -d $W ] || { $beatw; } 2> /dev/null; "
+    a shell "umask 077; $b$1" | tr -d '\r'
 }
 
 now_ms() {
@@ -210,6 +213,7 @@ guard() {
     [[ -n $b ]] || { say "WEBLEG_STOP no boot_id read in 3 tries"; exit 1; }
     o=$(sh1 "cat $lock/owner 2> /dev/null; true") || o=
     [[ $b == "$b0" ]] || { rebooted; say "WEBLEG_STOP the unit rebooted (boot_id $b0 to ${b:-none})"; exit 1; }
+    ! dm_fired || { dm_judge; exit 1; }
     [[ $o == "$owner" ]] || { say "WEBLEG_STOP the device lock reads '$o', not $owner"; hold=1; exit 1; }
 }
 
@@ -313,6 +317,17 @@ deadman_off() {
     return 1
 }
 
+dm_fired() {
+    local o i
+    for ((i = 0; i < 3; i++)); do
+        o=$(sh1 "if [ -e $W/deadman.fired ]; then echo fired; cat $W/deadman.fired; else echo none; fi") || o=
+        [[ $o != none ]] || return 1
+        [[ $o != fired* ]] || { dm_mark=${o#fired}; dm_mark=${dm_mark#$'\n'}; dm_mark=${dm_mark//$'\n'/; }; return 0; }
+        sleep 2
+    done
+    return 2
+}
+
 dm_pull() {
     local f o r=0 c=()
     for f in deadman.log proven; do
@@ -332,9 +347,56 @@ dm_pull() {
     return $r
 }
 
+dm_judge() {
+    local i p
+    say "WEBLEG_STOP the unit's dead man fired ($dm_mark): it restores the unit itself, so the run stops here"
+    p=$(sh1 "cat $W/deadman.pid 2> /dev/null; true") || p=
+    for ((i = 0; i < rtime; i += 5)); do
+        [[ $p =~ ^[0-9]+$ && $(sh1 "kill -0 $p 2> /dev/null && echo alive; true") == alive ]] || break
+        sleep 5
+    done
+    ((i < rtime)) || { hold=1; say "WEBLEG_HOLD the dead man $p still runs $rtime s after its mark: its restore is not judged"; return 0; }
+    dm_pull || { hold=1; say "WEBLEG_HOLD the dead man's log and proof were not read: its restore is not judged"; return 0; }
+    { grep '^WEBLEG_' "$rec/deadman.log" 2> /dev/null || true; } | sed 's/^/  deadman: /' | tee -a "$log"
+    { grep '^WEBLEG_' "$rec/proven" 2> /dev/null || true; } | sed 's/^/  proven: /' | tee -a "$log"
+    if grep -q '^WEBLEG_DEADMAN restore proven' "$rec/deadman.log" 2> /dev/null && [[ $(grep -c '' "$rec/proven" 2> /dev/null) == 1 ]] &&
+        grep -q '^WEBLEG_MARKS ' "$rec/proven" && grep -qxF -f "$rec/proven" "$rec/deadman.log"; then
+        restored=1
+        ! grep -q '^WEBLEG_DEADMAN restore proven, the \(device lock\|busy mark\) freed$' "$rec/deadman.log" || locked=0
+        say "WEBLEG_NOTE the dead man's restore is proven by its own marks line, so the unit is back as found and the claim is released$( ((locked)) || echo ", the dead man freed the device lock")"
+    else
+        hold=1
+        say "WEBLEG_HOLD the dead man's restore is not proven (no restore proven line with its own marks line in $rec/proven): the unit holds"
+    fi
+}
+
+dm_unfired() {
+    local f=0
+    [[ -z $inflight ]] || wait_end "$inflight" "$inflight_s" > /dev/null || say "the unit's $inflight did not end"
+    deadman_off || say "dead man not confirmed stopped"
+    dm_fired || f=$?
+    ((f != 0)) || dm_judge
+    ((f != 2)) || say "the dead man's mark not read: no restore from the host"
+    ((f == 1))
+}
+
 beat_loop() {
+    local t0 ms o rc fails=0 good=none at
+    beat_on=0
     while kill -0 $$ 2> /dev/null; do
-        sh1 "read -r u x < /proc/uptime; echo \${u%%.*} > $W/beat" > /dev/null 2>&1 || true
+        t0=$(now_ms) rc=0
+        o=$(sh1 "$beatw && echo beat ok" 2>&1) || rc=$?
+        ms=$(($(now_ms) - t0)) at=$(date +%H:%M:%S)
+        if [[ $o == "beat ok" ]]; then
+            ((fails == 0)) || echo "$at beat back after $fails failed, rc $rc in $ms ms" >> "$rec/beat.txt"
+            ((ms <= 5000)) || echo "$at beat slow, rc $rc in $ms ms" >> "$rec/beat.txt"
+            fails=0 good=$at
+        else
+            o=${o//$'\n'/; }
+            echo "$at beat failed, rc $rc in $ms ms: ${o:0:200}" >> "$rec/beat.txt"
+            ((fails++)) ||
+                say "WEBLEG_NOTE the host beat failed at $at, rc $rc in $ms ms, the last good one at $good (the unit's dead man restores 300 s after it); every failed or slow beat in $rec/beat.txt"
+        fi
         sleep 20
     done
 }
@@ -1485,6 +1547,7 @@ card_legs() {
 logdrop='psk|passphrase|password|SET_NETWORK|ADD_NETWORK|network=|key_mgmt|PMK|PTK|GTK|hexdump'
 locked=0 made=0 shared=0 saved=0 restored=0 hold=0 client_pid= open_id= open_seq=0 beat_pid= dstate= pout= inflight= inflight_s=0
 lo= urc= ln0=0 ln_start=0 b0= env= fx= tok= targs=() off=0 offe=0 streamed=0 b4_rate= cardfs= cardro=0 loopcap=0 rtime=240
+beat_on=0 dm_mark=
 markb=$(awk '$1 == "const" && $2 == "fileMarkBytes" { print $3 }' "$repo/player/link/proto.txt")
 passms=
 [[ $board != r1 ]] || passms=50
@@ -1498,9 +1561,7 @@ cleanup() {
         last=$(grep -E '^[0-9:]{8} WEBLEG_|^  [^ ]+: step ' "$log" 2> /dev/null | tail -n 1 | sed -E 's/^[0-9:]{8} //; s/^  //')
         say "WEBLEG_STOP web-legs.sh ended rc $rc with no verdict after ${last:-the run start}"
     fi
-    if ((saved && !restored && !hold)) && back 60; then
-        [[ -z $inflight ]] || wait_end "$inflight" "$inflight_s" > /dev/null || say "the unit's $inflight did not end"
-        deadman_off || say "dead man not confirmed stopped"
+    if ((saved && !restored && !hold)) && back 60 && dm_unfired; then
         unit restore "$rtime" || say "restore rc ${urc:-none}"
         restore_done && restored=1
     fi
@@ -1518,7 +1579,8 @@ cleanup() {
         held
     else
         if ((saved)) && back 30; then
-            deadman_off && sh1 "[ -e $W/save ] || rm -rf ${W:?}" > /dev/null || say "left to undo: adb -s $S shell \"[ -e $W/save ] || rm -rf $W\""
+            ((kept)) && deadman_off && sh1 "[ -e $W/save ] || rm -rf ${W:?}" > /dev/null ||
+                say "left to undo: adb -s $S shell \"[ -e $W/save ] || rm -rf $W\"$( ((kept)) || echo ", once $W/follow.log, deadman.log and proven are in the record")"
         fi
         if ((locked && !hold)) && back 30; then
             if ((made)); then
@@ -1597,6 +1659,7 @@ bh=$(head_of "$version") || bh=
 exempt=0
 has_prune "$iv" "$ih" && has_prune "$version" "$bh" && exempt=1
 say "dev binary prune rule: image start ${iv:-unknown} (${ih:-no head}), dev build $version (${bh:-no head}), checked by ${heads:-git in $gitdir}: the dev binary counts $( ((exempt)) && echo free || echo used)"
+beat_on=1
 beat_loop &
 beat_pid=$!
 saved=1

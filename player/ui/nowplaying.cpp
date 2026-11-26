@@ -1443,7 +1443,7 @@ void NowPlaying::ring_states(bool* on, const char** names) const
     }
 }
 
-void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
+void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
 {
     prof::Scope pn(prof::NpRings);
     int size = px(tok::npRing), cy = px(ring_y());
@@ -1451,11 +1451,11 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     bool on[3];
     const char* names[3];
     ring_states(on, names);
-    fx idle = idle_alpha(now);
+    fx idle = kQuadDim ? alpha256(idle_alpha(now)) << 8 : idle_alpha(now);
     for (int i = 0; i < (heart_shown() ? 3 : 2); i++) {
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
-        fx ra = fx_mul(focused ? kOne : idle, parts_.rings << 8);
+        fx ra = fx_mul(rest ? rest_look_.ring[i].ra : focused ? kOne : idle, parts_.rings << 8);
         fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
         int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
         draw_ring_press(c, glyphs_, size, stroke, cx, cy, press_[i].look(now), parts_.rings);
@@ -2863,18 +2863,15 @@ std::string NowPlaying::text_key() const
 
 void NowPlaying::status_step(int64_t now, bool first)
 {
-    bool fade = !idle_fade_.done(now);
     int sa = alpha256(idle_alpha(now));
-    status_a_ = fade ? sa : 256;
-    fx sidle = fade ? kOne : idle_alpha(now);
     StatusSeen live = status_live();
-    if (first || !(live == status_seen_) || fade != status_fade_ || sidle != status_idle_) {
+    bool seen = first || !(live == status_seen_);
+    if (seen)
         status_ver_++;
+    if (seen || sa != status_a_)
         ops_gen_++;
-    }
+    status_a_ = sa;
     status_seen_ = std::move(live);
-    status_fade_ = fade;
-    status_idle_ = sidle;
 }
 
 void NowPlaying::covers(int64_t now)
@@ -3139,7 +3136,7 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
     l.mark_on = mark_on_;
     l.size = px(tok::npRing);
     l.ring_y = px(ring_y());
-    l.idle = idle_alpha(now);
+    fx idle = idle_alpha(now), idle_q = kQuadDim ? alpha256(idle) << 8 : idle;
     bool on[3];
     const char* names[3];
     ring_states(on, names);
@@ -3151,6 +3148,9 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
         r.lit = on[i];
         r.one = !strcmp(names[i], "repeatOne");
         r.name = names[i];
+        r.q = quad_dim_ && !r.focus && r.look == 0;
+        r.ra = r.focus || r.q ? kOne : idle_q;
+        r.qa = r.q ? alpha256(idle) : 256;
     }
     return l;
 }
@@ -3175,8 +3175,8 @@ Rect NowPlaying::rest_damage(const RestLook& a, const RestLook& b) const
     for (int i = 0; i < b.n; i++) {
         const RingLook& x = a.ring[i];
         const RingLook& y = b.ring[i];
-        bool idle = !y.focus && a.idle != b.idle;
-        if (x.look != y.look || x.focus != y.focus || x.lit != y.lit || x.one != y.one || x.name != y.name || idle) {
+        if (x.look != y.look || x.focus != y.focus || x.lit != y.lit || x.one != y.one || x.name != y.name ||
+            x.ra != y.ra) {
             int cx = px(kRingX[i]), h = ring / 2 + 2 + (x.look > 0 || y.look > 0 ? ring_halo(ring) : 0);
             d = d.unite(Rect{cx - h, cy - h, cx + h, cy + h});
             if (x.one || y.one) {
@@ -3329,7 +3329,18 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
         id++;
     else
         quad(text, text_ver_[text_slot_], text_down);
-    quad(kNpRest, rest_ver_, Rect{0, rt, kPortraitW, kPortraitH});
+    if (quad_dim_) {
+        int x0 = 0;
+        for (int i = 0; i < 3; i++) {
+            int x1 = i < 2 ? px((kRingX[i] + kRingX[i + 1]) / 2) : kPortraitW;
+            if (Op* o = quad(kNpRest, rest_ver_, Rect{x0, rt, x1, kPortraitH}))
+                o->a = rest_look_.ring[i].qa;
+            x0 = x1;
+        }
+    } else {
+        quad(kNpRest, rest_ver_, Rect{0, rt, kPortraitW, kPortraitH});
+        id += 2;
+    }
     if (Op* o = quad(kTailNpStatus, status_ver_, status_box()))
         o->a = status_a_;
 }
@@ -3364,7 +3375,6 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
 bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
 {
     Scope scope(Fit::Kept, "np");
-    bool overlap = true;
     switch (id) {
     case kTailNpTicks:
         e.r = ticks_rect();
@@ -3375,7 +3385,6 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
         e.version = status_ver_;
         e.copy = true;
         e.epoch = fonts_.owed_epoch();
-        overlap = (wifi_glyph_ && *wifi_glyph_ >= 0) || (volume_ && *volume_ >= 0);
         break;
     case kTailNpShade:
         if (!x888_shade(bd_drawn_))
@@ -3405,7 +3414,6 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
     }
     bool boxed = id == kNpGlow || id == kNpText0 || id == kNpText0 + 1;
     e.gen = boxed ? (uint32_t)((e.r.y0 & 0xFF) << 8 | (e.r.y1 & 0xFF)) : 0;
-    e.overlap = overlap;
     return true;
 }
 
@@ -3443,7 +3451,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     case kTailNpStatus:
         parts_ = {};
         parts_.status = std::clamp(a, 0, 256);
-        paint_idle_ = status_idle_;
+        paint_idle_ = kOne;
         draw_status_bar(c, rest_at_);
         paint_idle_ = -1;
         break;
@@ -3458,7 +3466,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         draw_back_ring(c, glyphs_, false, press_[kBackPress].look(rest_at_), kNpBackRing, parts_.back);
         if (mark_on_)
             draw_mark(c, ax, ay, side, press_[kMarkPress].draw(rest_at_));
-        draw_rings(c, rest_at_, false);
+        draw_rings(c, rest_at_, false, true);
         break;
     case kNpGlow: {
         const Shown& t = text_held_ ? held_ : shown_;

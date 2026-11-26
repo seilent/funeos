@@ -10582,7 +10582,6 @@ bool App::ToastSrc::extent(uint16_t id, PaintedExt& e) const
     e.r = {0, 0, kPortraitW, app->toast_look_.h};
     e.version = glow ? app->toast_glow_ver_ : app->toast_ver_;
     e.gen = app->toast_gen_;
-    e.overlap = false;
     return true;
 }
 
@@ -38337,7 +38336,6 @@ bool App::PivotSrc::extent(uint16_t id, PaintedExt& e) const
         e.version = app->piv_strip_[k].ver;
         e.gen = app->piv_strip_gen_[k];
     }
-    e.overlap = false;
     return true;
 }
 

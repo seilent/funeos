@@ -41,6 +41,8 @@ struct KeySeek {
     int64_t pos = -1, dur = 0;
 };
 
+constexpr bool kQuadDim = board::kBackend == board::BackendKind::Gl;
+
 struct NpParts {
     int content = 256, back = 256, rings = 256, status = 256, title = 256, top = 256;
     fx top_dy = 0;
@@ -880,7 +882,7 @@ private:
     bool no_output_shown() const { return !seeking_ && !key_seeking() && player_ && player_->no_output(); }
     bool nout_at(int64_t now) const { return slide_held(now) ? held_nout_ : no_output_shown(); }
     Rect bar_rect() const;
-    void draw_rings(Canvas& c, int64_t now, bool hide_focus);
+    void draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest = false);
     void draw_status_bar(Canvas& c, int64_t now);
     PlayState status_play() const;
     void toggle_ring(int i);
@@ -1152,12 +1154,13 @@ private:
     bool cover_due(const Cover& c) const;
     const Image* cover_img(int j) const;
     struct RingLook {
-        fx look = 0;
-        bool focus = false, lit = false, one = false;
+        fx look = 0, ra = kOne;
+        bool focus = false, lit = false, one = false, q = false;
+        int qa = 256;
         const char* name = nullptr;
     };
     struct RestLook {
-        fx back = 0, mark = 0, idle = 0;
+        fx back = 0, mark = 0;
         bool mark_on = false;
         int n = 0, size = 0, ring_y = 0;
         RingLook ring[3];
@@ -1169,9 +1172,9 @@ private:
     RestLook rest_look_;
     DamageLog rest_log_;
     std::string slot_key_[2];
-    bool looked_ = false, ahead_ = false, glow_moved_ = false, status_fade_ = false;
+    bool looked_ = false, ahead_ = false, glow_moved_ = false, quad_dim_ = kQuadDim;
     int glow_key_ = -1, status_a_ = 256;
-    fx status_idle_ = kOne, paint_idle_ = -1;
+    fx paint_idle_ = -1;
     static constexpr int kCovers = 3;
     Cover cover_[kCovers];
     bool text_held_ = false, mark_on_ = false, covers_ahead_ = false;

@@ -204,7 +204,6 @@ struct RetainedOps {
 struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
-    bool overlap = false;
     bool copy = false;
     uint32_t epoch = 0;
 };

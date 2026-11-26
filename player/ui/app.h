@@ -3274,6 +3274,7 @@ private:
     void tile_glow_paint(int gi, int item, const GlowRec& g, const std::vector<Rect>& holes, uint64_t key);
     int tile_glow_slot(int item, int other, int used) const;
     bool tile_glow_owed() const;
+    bool qp_panel_owed() const;
     bool gpu_tile_glow_rest();
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);

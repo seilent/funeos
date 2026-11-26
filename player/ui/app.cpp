@@ -2786,7 +2786,14 @@ void App::fonts_ui(int64_t now)
     fonts_.set_ui(fonts_busy(), prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due());
 }
 
-int64_t App::prebuild_at() const { return std::max(last_input_, qp_changed_at_) + kPrebuildMs; }
+int64_t App::prebuild_at() const
+{
+#ifdef FD_BOARD_A105
+    if (qp_front_ && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !qp_ready(false))
+        return qp_changed_at_;
+#endif
+    return std::max(last_input_, qp_changed_at_) + kPrebuildMs;
+}
 
 bool App::menu_due() const { return qp_front_ ? !menu_stale_ && !menu_level_ok_ : menu_stale_ || menu_moved_; }
 
@@ -7435,6 +7442,10 @@ void App::np_end()
 #ifdef FD_BOARD_A105
     if (!np_pose_)
         np_band_drop();
+    if (phase_ == Phase::NpExit && qp_front_ && peek_run_.stage && !peek_run_.rows && peek_home_next()) {
+        peek_run_.stage = 0;
+        log_info("funeos: sprite build peek drop, t8\n");
+    }
 #endif
     mv_.np_faces.clear();
     mv_.np_glyph_due = mv_.np_glyph_home = mv_.np_strips_glyph = false;
@@ -25676,9 +25687,14 @@ bool App::animating(bool pan) const
     if (home_scroll_.moving() || home_drag_)
         return true;
     bool land = landscape();
-    if (qp_front_)
+    if (qp_front_) {
+#ifdef FD_BOARD_A105
+        if (qp_panel_owed())
+            return true;
+#endif
         return front_dirty_ || qp_.animating(now_) || (land && home_press_.stale(now_)) ||
                (qp_stale() && !pan_drag_ && !qp_.pressed());
+    }
     if (land && (qp_.others_moving() || (peek_stale_ && prefs().quickplay)))
         return true;
     if (home_press_.stale(now_) || home_items_.stale(now_))
@@ -27202,6 +27218,14 @@ bool App::tile_glow_owed() const
     const GpuLayer& l = gpu_tile_glow_[0];
     return !l.painted || l.owed || l.key != item || tile_glow_sig_[0] != tile_glow_key(g, tile_holes_) ||
            (!l.over && l.rows < l.t.h);
+}
+
+bool App::qp_panel_owed() const
+{
+    if (!qp_front_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || !prebuild_rest(now_) || qp_.scrolling() ||
+        menu_run_.stage || peek_run_.stage)
+        return false;
+    return !qp_ready(false) || (gpu_rest_ready(0) && !gpu_rest_held(0));
 }
 
 bool App::gpu_tile_glow_rest()

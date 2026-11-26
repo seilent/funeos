@@ -577,6 +577,24 @@ reap() {
     sh1 "cd $W && $env sh web-legs-unit.sh reap; echo rc \$?" | sed 's/^/  reap: /' | tee -a "$log"
 }
 
+port80() {
+    local t0 s e l lo= hi=
+    t0=$(now_ms)
+    while (($(now_ms) - t0 < 5000)); do
+        s=$(now_ms)
+        l=$(sh1 "grep -c ':0050 00000000:0000 0A' /proc/net/tcp; true") || l=
+        e=$(now_ms)
+        [[ $l != 0 ]] || { hi=$((e - t0)); break; }
+        [[ ! $l =~ ^[1-9][0-9]*$ ]] || lo=$((s - t0))
+        sleep 0.25
+    done
+    case $(bracket "${lo:--1}" "${hi:-1000000000}" 3000) in
+        ok) say "WEBLEG_OK no port 80 listener in /proc/net/tcp $hi ms after the close hook (bound 3000), the last read with one $([[ -n $lo ]] && echo "at $lo ms" || echo none)" ;;
+        bad) say "WEBLEG_BAD port 80 listener in /proc/net/tcp at $lo ms after the close hook (bound 3000), $([[ -n $hi ]] && echo "gone by $hi ms" || echo "still there 5 s after it"): $(sh1 "grep ':0050 ' /proc/net/tcp | tr '\n' ';'; true")" ;;
+        *) say "WEBLEG_STOP the port 80 listener's close after the close hook lies in (${lo:-before the first read}, ${hi:-past 5000}] ms: the reads, 250 ms apart and each an adb round trip, leave the 3000 ms bound undecided" ;;
+    esac
+}
+
 ff() {
     ffmpeg -nostdin -hide_banner -loglevel error -y "$@"
 }
@@ -1762,21 +1780,11 @@ say "state: rc $rc, $(grep -c '^STATE ' "$rec/state.txt" || true) fields in $rec
 
 guard
 say "hook close: $(hook close | tr '\n' ' ')"
-t0=$(date +%s%N) freed=
-while (($(date +%s%N) - t0 < 5000000000)); do
-    l=$(sh1 "grep -c ':0050 00000000:0000 0A' /proc/net/tcp; true") || l=
-    [[ $l == 0 ]] && { freed=$((($(date +%s%N) - t0) / 1000000)); break; }
-    sleep 0.25
-done
+port80
 rc=0
 client get "$ip" / --wait 1 > /dev/null 2>&1 || rc=$?
 sh1 "rm -f $V/web" > /dev/null
 say "after close: client get rc $rc (3 refused, 1 no answer), $(sh1 "cd $W && $env sh web-legs-unit.sh wifi")"
-if [[ -n $freed ]] && ((freed <= 3000)); then
-    say "WEBLEG_OK no port 80 listener in /proc/net/tcp ${freed} ms after the close hook"
-else
-    say "WEBLEG_BAD port 80 listener in /proc/net/tcp ${freed:+until ${freed} ms}${freed:-still 5 s} after the close hook: $(sh1 "grep ':0050 ' /proc/net/tcp | tr '\n' ';'; true")"
-fi
 u=$(uids)
 [[ -z $u ]] && say "WEBLEG_OK no uid 1061 process after close" || { say "WEBLEG_BAD uid 1061 after close: ${u//$'\n'/;}"; reap; }
 

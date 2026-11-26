@@ -4,6 +4,7 @@
 #include <cstddef>
 
 #include "../core/prof.h"
+#include "../ui/tokens.h"
 #include "pairs.h"
 
 namespace fd {
@@ -124,7 +125,7 @@ template <class F, class L>
 void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom)
 {
     if (keyed_) {
-        ground(r, base);
+        ground(r, tok::key_layer);
         return;
     }
     Rect p = r.intersect(clip_);

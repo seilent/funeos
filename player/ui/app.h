@@ -3956,7 +3956,7 @@ private:
     int64_t np_src_at_ = -1, behind_sec_ = -1;
     int np_src_ = 0, behind_ = -1;
     bool np_src_status_ = false;
-    uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0, np_shifts_ = 0;
+    uint32_t np_src_ground_ = tok::key_layer, np_src_slices_ = 0, np_shifts_ = 0;
     uint32_t behind_passes_ = 0, behind_rows_ = 0;
     bool behind_again_ = false;
     uint32_t starts_seen_ = 0, start_key_ = kNone;

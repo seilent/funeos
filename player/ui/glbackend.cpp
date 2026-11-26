@@ -162,7 +162,7 @@ SpanRows span_rows(const GpuWrite& w, int tex_w, int tex_h, GpuSlotSize slot, in
 
 MipView painted_view(Layer& l, Rect at)
 {
-    MipView v = mip_view(l.surface(), l.mask.data(), l.surface().rect(), tok::color_bg);
+    MipView v = mip_view(l.surface(), l.mask.data(), l.surface().rect(), tok::key_layer);
     v.ox = at.x0;
     v.oy = at.y0;
     v.r = v.src = Rect{at.x0, at.y0, at.x0 + v.r.x1, at.y0 + v.r.y1};
@@ -950,7 +950,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         int64_t up = 0;
         for (int i = 0; i < sr.n; i++) {
             Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + sr.y0[i], l.v.r.x1 + 1, l.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]};
-            up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold);
+            up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, tok::color_bg);
         }
         wrote(key, sr.dirty(l.t.w), sr.done, up, &sr.paid);
         budget -= std::max<int64_t>(up, row);
@@ -978,7 +978,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             up += sprite_rows(*l.sprite, l.rows, l.rows + n, w.px[j], w.stride);
     } else {
         Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + l.rows, l.v.r.x1 + 1, l.v.r.y0 - 1 + l.rows + n};
-        up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold);
+        up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, tok::color_bg);
     }
     l.rows += n;
     GpuSlotSize slot = shape(key);
@@ -1015,7 +1015,7 @@ bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect ho
     if (!write(s + 1, (uint32_t)s + 1, pan_ver_[s] + (done == 0), true, w))
         return false;
     pan_ver_[s] += done == 0;
-    int64_t up = gl_pan_write_rect(v, true, rows, w.px, 2, w.stride, w.fold);
+    int64_t up = gl_pan_cover_rect(v, rows, w.px, 2, w.stride, w.fold);
     if (!hole.empty())
         up += gl_pan_clear_rect(v, hole.intersect(rows), w.px, 2, w.stride, w.fold);
     wrote(s + 1, {0, done, rows.x1 - rows.x0, to}, to >= h, up);
@@ -1040,14 +1040,14 @@ bool GlBackend::pan_put(int s, const MipView& v, const Rect* rs, int n, bool bot
             inside = inside ||
                      (rs[k].x0 <= owed.x0 && rs[k].y0 <= owed.y0 && rs[k].x1 >= owed.x1 && rs[k].y1 >= owed.y1);
         if (!due.empty() && !inside) {
-            int64_t o = gl_pan_write_rect(v, true, owed, &d, 1, w.stride, w.fold);
+            int64_t o = gl_pan_cover_rect(v, owed, &d, 1, w.stride, w.fold);
             up += o;
             put_owed_ += o;
         }
         all = due.empty() ? Rect{} : owed;
         paid = paid.unite(due);
         for (int k = 0; k < n; k++) {
-            up += gl_pan_write_rect(v, true, rs[k], &d, 1, w.stride, w.fold);
+            up += gl_pan_cover_rect(v, rs[k], &d, 1, w.stride, w.fold);
             all = all.unite(rs[k]);
             dirty = dirty.unite(rs[k]);
         }
@@ -1088,7 +1088,7 @@ bool GlBackend::pan_flat(int s, const MipView& v)
     for (uint32_t* b : w.px)
         for (int y = 0; y < rows; y++)
             std::fill_n(b + (size_t)y * w.stride, t.w, 0u);
-    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), w.px, 2, w.stride, w.fold);
+    int64_t up = gl_pan_cover_rect(v, v.r.grow(1), w.px, 2, w.stride, w.fold);
     wrote(s + 1, {0, 0, t.w, t.h}, true, up + (int64_t)t.w * rows * 2 * (int64_t)sizeof(uint32_t));
     pan_rows_[s] = t.h;
     return true;
@@ -1210,10 +1210,10 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     MasterRec& m = master_[(size_t)key];
     m.prev_ver = m.ver;
     m.prev_lver = m.l.ver;
-    m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::color_bg);
+    m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
     m.l.t = gl_pan_geom(m.l.v);
     if (gpu_half(key)) {
-        mip_build(r.s, nullptr, r.s.rect(), tok::color_bg, m.half);
+        mip_build(r.s, nullptr, r.s.rect(), tok::key_layer, m.half);
         m.l.t = GlPanTex{};
         m.l.t.w = kGpuPackW;
         m.l.t.h = kGpuPackH;
@@ -1345,7 +1345,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     {
         prof::Scope pp(prof::Paint);
         Canvas c(sc);
-        c.ground(sc.surface().rect(), tok::color_bg);
+        c.ground(sc.surface().rect(), tok::key_layer);
         a = src.content(gpu_key_def(key).layer, e.version, c, -e.r.x0, -e.r.y0, 256);
     }
     int64_t t1 = prof::mono_ns();
@@ -1361,7 +1361,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     if (!write(key, id, a == Painted::Owed ? e.version ^ 0x80000000u : e.version, false, wr))
         return;
     prof::Scope pc(prof::Copy);
-    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), wr.px, wr.n, wr.stride, wr.fold);
+    int64_t up = gl_pan_cover_rect(v, v.r.grow(1), wr.px, wr.n, wr.stride, wr.fold);
     scratch_copy_ns_ += prof::mono_ns() - t1;
     Rect paid{0, 0, slot.w, slot.h};
     wrote(key, {0, 0, t.w, t.h}, true, up, &paid);
@@ -1422,7 +1422,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
                 prof::Scope pp(prof::Paint);
                 Canvas c(r.px);
                 Rect lb{band.x0 - e.r.x0, band.y0 - e.r.y0, band.x1 - e.r.x0, band.y1 - e.r.y0};
-                c.ground(lb, tok::color_bg);
+                c.ground(lb, tok::key_layer);
                 c.set_clip(lb);
                 a = src.content(layer, r.want, c, -e.r.x0, -e.r.y0, 256);
             }
@@ -1476,7 +1476,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     prof::Scope pc(prof::Copy);
     int64_t up = 0;
     for (int i = 0; i < sr.n; i++)
-        up += gl_pan_write_rect(r.v, true,
+        up += gl_pan_cover_rect(r.v,
                                 Rect{r.v.r.x0 - 1 + sr.x0[i], r.v.r.y0 - 1 + sr.y0[i], r.v.r.x0 - 1 + sr.x1[i],
                                      r.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]},
                                 wr.px, wr.n, wr.stride, wr.fold);

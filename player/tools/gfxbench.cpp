@@ -2958,15 +2958,15 @@ void zk_header(Surface ds, Canvas& dc, MipScratch& sc)
         char name[96];
         snprintf(name, sizeof name, "zk word header build color %s", w.name);
         bench(name, wd.w * wd.h, [&] {
-            mip_build(word.surface(), word.mask.data(), wr, tok::color_bg, c1);
-            mip_blocks(word.surface(), word.mask.data(), wr, tok::color_bg, wr, c0);
+            mip_build(word.surface(), word.mask.data(), wr, tok::key_layer, c1);
+            mip_blocks(word.surface(), word.mask.data(), wr, tok::key_layer, wr, c0);
         });
         snprintf(name, sizeof name, "zk word header build tint %s", w.name);
         bench(name, wd.w * wd.h, [&] {
             mip_build(wd.cov.data(), (size_t)wd.w, wr, 0xFFFFFF, t1);
             mip_blocks(wd.cov.data(), (size_t)wd.w, wr, wr, b0);
         });
-        MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::color_bg, &c0), mip_view(c1)};
+        MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::key_layer, &c0), mip_view(c1)};
         MipLayer tint{mip_cover(wd.cov.data(), (size_t)wd.w, wr, 0xFFFFFF, &b0), mip_view(t1)};
         fx rx = fx_int(px(w.pen) + wd.x0), ry = fx_int(px(tok::page_headerBaseline) + wd.y0);
         for (int k = 0; k < w.n; k++) {
@@ -3059,14 +3059,14 @@ void zk_forms()
     MipLevel c1, t1;
     MipBlocks c0, b0;
     bench("zk word build color", ww * wh, [&] {
-        mip_build(word.surface(), word.mask.data(), wr, tok::color_bg, c1);
-        mip_blocks(word.surface(), word.mask.data(), wr, tok::color_bg, wr, c0);
+        mip_build(word.surface(), word.mask.data(), wr, tok::key_layer, c1);
+        mip_blocks(word.surface(), word.mask.data(), wr, tok::key_layer, wr, c0);
     });
     bench("zk word build tint", ww * wh, [&] {
         mip_build(cov.data(), (size_t)ww, wr, 0xFFFFFF, t1);
         mip_blocks(cov.data(), (size_t)ww, wr, wr, b0);
     });
-    MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::color_bg, &c0), mip_view(c1)};
+    MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::key_layer, &c0), mip_view(c1)};
     MipLayer tint{mip_cover(cov.data(), (size_t)ww, wr, 0xFFFFFF, &b0), mip_view(t1)};
     MipScratch sc;
     for (double s : {1.0, 0.96, 0.6, 0.3}) {
@@ -3152,7 +3152,7 @@ LayerRef zm_ref(Layer& l, LayerFmt fmt)
     LayerRef r;
     r.s = l.surface();
     r.mask = fmt == LayerFmt::Opaque ? nullptr : l.mask.data();
-    r.key = tok::color_bg;
+    r.key = tok::key_layer;
     r.fmt = fmt;
     return r;
 }
@@ -4048,12 +4048,12 @@ void zm_pan_box(const MipLayer& qp, const MipLayer& menu, const Surface& dst, co
                                                               : Rect{};
     Rect over = mb.unite(rb).intersect(qb);
     if (over.empty())
-        mip_qp(qp, dst, pq, qa, qf, ql, sc);
+        mip_qp(qp, dst, pq, qa, qf, ql, tok::color_bg, sc);
     else
         for (Rect r : {Rect{qb.x0, qb.y0, over.x0, qb.y1}, Rect{over.x1, qb.y0, qb.x1, qb.y1},
                        Rect{over.x0, qb.y0, over.x1, over.y0}, Rect{over.x0, over.y1, over.x1, qb.y1}})
             if (!r.empty())
-                mip_qp(qp, dst, pq, qa, qf, ql, sc, r);
+                mip_qp(qp, dst, pq, qa, qf, ql, tok::color_bg, sc, r);
     Pix k = LiveF::pack(std::is_same_v<LiveF, X888> ? ground & 0xFFFFFF : ground);
     auto fill = [&](Rect r) {
         for (int y = r.y0; y < r.y1; y++)
@@ -4126,10 +4126,10 @@ void zm_pan_lines()
     Surface qs = qp.surface(), ms = menu.surface();
     MipLevel q1, m1;
     MipBlocks q0, m0;
-    mip_build(qs, qp.mask.data(), panel, tok::color_bg, q1);
-    mip_blocks(qs, qp.mask.data(), panel, tok::color_bg, panel, q0);
-    mip_build(ms, menu.mask.data(), kScreen, tok::color_bg, m1);
-    mip_blocks(ms, menu.mask.data(), kScreen, tok::color_bg, kScreen, m0);
+    mip_build(qs, qp.mask.data(), panel, tok::key_layer, q1);
+    mip_blocks(qs, qp.mask.data(), panel, tok::key_layer, panel, q0);
+    mip_build(ms, menu.mask.data(), kScreen, tok::key_layer, m1);
+    mip_blocks(ms, menu.mask.data(), kScreen, tok::key_layer, kScreen, m0);
     {
         int flat = 0, quads = 0;
         for (int j = q1.r.y0; j + 1 < q1.r.y1; j++)
@@ -4139,9 +4139,9 @@ void zm_pan_lines()
             }
         printf("zm census pan qp level 1: flat quads %.1f %%\n", quads ? 100.0 * flat / quads : 0.0);
     }
-    MipLayer lq{mip_view(qs, qp.mask.data(), panel, tok::color_bg, &q0), mip_view(q1)};
-    MipLayer lm{mip_view(ms, menu.mask.data(), kScreen, tok::color_bg, &m0), mip_view(m1)};
-    MipLayer lr{mip_view(ring.surface(), ring.mask.data(), rcx - rr, rcy - rr, tok::color_bg), MipView{}};
+    MipLayer lq{mip_view(qs, qp.mask.data(), panel, tok::key_layer, &q0), mip_view(q1)};
+    MipLayer lm{mip_view(ms, menu.mask.data(), kScreen, tok::key_layer, &m0), mip_view(m1)};
+    MipLayer lr{mip_view(ring.surface(), ring.mask.data(), rcx - rr, rcy - rr, tok::key_layer), MipView{}};
     MipLayer mink = lm;
     mink.l0.src = mink.l0.src.intersect(ink);
     Buffer out;
@@ -4170,7 +4170,7 @@ void zm_pan_lines()
                 else if (k == 1)
                     mip_menu(mink, ds, pm, ma, fm, ml, sc, Rect{});
                 else if (k == 2)
-                    mip_qp(lq, ds, pq, qa, fq, ql, sc);
+                    mip_qp(lq, ds, pq, qa, fq, ql, tok::color_bg, sc);
                 else if (k == 3)
                     mip_ground(ds, qb, tok::color_bg);
                 else if (!over.empty())
@@ -4209,9 +4209,9 @@ void zm_pan_lines()
     Surface hs = home.surface();
     MipLevel h1;
     MipBlocks h0;
-    mip_build(hs, home.mask.data(), kScreen, tok::color_bg, h1);
-    mip_blocks(hs, home.mask.data(), kScreen, tok::color_bg, kScreen, h0);
-    MipLayer hl{mip_view(hs, home.mask.data(), kScreen, tok::color_bg, &h0), mip_view(h1)};
+    mip_build(hs, home.mask.data(), kScreen, tok::key_layer, h1);
+    mip_blocks(hs, home.mask.data(), kScreen, tok::key_layer, kScreen, h0);
+    MipLayer hl{mip_view(hs, home.mask.data(), kScreen, tok::key_layer, &h0), mip_view(h1)};
     hl.l0.src = hl.l0.src.intersect(hink);
     MipLayer cut, none;
     cut.l0 = mip_cover(lq.l0.m, lq.l0.stride, lq.l0.src, tok::color_bg, lq.l0.blocks);
@@ -4295,7 +4295,7 @@ void zm_pan_lines()
                         else if (k == 4)
                             mip_menu(hl, ds, pm, ma, fm, ml, sc, Rect{});
                         else if (k == 5)
-                            mip_qp(lq, ds, pq, qa, fq, ql, sc);
+                            mip_qp(lq, ds, pq, qa, fq, ql, tok::color_bg, sc);
                         else if (k == 6)
                             mip_ground(ds, qb, tok::color_bg);
                     },

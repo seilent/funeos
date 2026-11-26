@@ -808,7 +808,7 @@ void App::sprite_menu(const PanForm& f, Sprite& out)
         uint8_t* m = mask_of(layer_[1]);
         {
             prof::Scope pb(prof::MipBuild);
-            mip_build(s, m, kScreen, tok::color_bg, menu1_);
+            mip_build(s, m, kScreen, tok::key_layer, menu1_);
             menu_level_ok_ = false;
 #ifdef FD_BOARD_A105
             backend_.pan_stale(2);
@@ -816,13 +816,13 @@ void App::sprite_menu(const PanForm& f, Sprite& out)
             gpu_focus_.clear();
 #endif
         }
-        MipLayer l{mip_view(s, m, kScreen, tok::color_bg), mip_view(menu1_)};
+        MipLayer l{mip_view(s, m, kScreen, tok::key_layer), mip_view(menu1_)};
         Projection pr = menu_projection(kOne);
         prof::Scope ps(prof::MipSprite);
         mip_sprite(l, pr, f.menu, mip_pick(kScreen, pr, f.sw), mip_sc_, out);
     } else {
         with_mask(layer_[1], [&](const Surface& s, auto... m) {
-            project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, out);
+            project_sprite(s, m..., kScreen, menu_projection(kOne), tok::key_layer, out);
         });
     }
 }
@@ -833,16 +833,16 @@ void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
         Rect panel = qp_.panel();
         {
             prof::Scope pb(prof::MipBuild);
-            mip_build(s, nullptr, panel, tok::color_bg, qp1_);
+            mip_build(s, nullptr, panel, tok::key_layer, qp1_);
             qpb_.ok = false;
         }
-        MipLayer l{mip_view(s, nullptr, panel, tok::color_bg), mip_view(qp1_)};
+        MipLayer l{mip_view(s, nullptr, panel, tok::key_layer), mip_view(qp1_)};
         Projection pr = qp_projection(0);
         prof::Scope ps(prof::MipSprite);
         mip_sprite(l, pr, f.qp, mip_pick(panel, pr, f.sw), mip_sc_, out);
         peek_off_ = qp_.offset();
     } else {
-        project_sprite(s, qp_.panel(), qp_projection(0), tok::color_bg, out);
+        project_sprite(s, qp_.panel(), qp_projection(0), tok::key_layer, out);
     }
 }
 
@@ -853,6 +853,7 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
     Owed o(fonts_, menu_owed_);
     layer1_gen_++;
     Canvas c = layer_canvas(layer_[1]);
+    c.set_keyed(true);
     c.set_clip(kScreen);
     std::vector<Rec> recs;
     home_recs(now, recs);
@@ -916,6 +917,7 @@ bool App::menu_held(int64_t now, int watermark_a)
         layer1_gen_++;
         for (int k = 0; k < n; k++) {
             Canvas c = layer_canvas(layer_[1]);
+            c.set_keyed(true);
             c.set_clip(rs[k]);
             render_home(c, now, recs, false, watermark_a, -1);
         }
@@ -1013,7 +1015,7 @@ void App::build_peek(int64_t now, LayerBuf& l, const char* site)
             menu_scratch();
         Canvas c = layer_canvas(l);
         c.set_clip(kScreen);
-        c.ground(kScreen, tok::color_bg);
+        c.ground(kScreen, tok::key_layer);
         qp_.render(c, now, false, false);
     }
     sprite_peek(l.surface(), pan_form_, peek_sprite_);
@@ -1221,7 +1223,7 @@ void App::peek_slices(int64_t now, bool all)
                     prof::Scope pl(prof::Layer1);
                     Canvas c = layer_canvas(qpl_);
                     c.set_clip(b);
-                    c.ground(b, tok::color_bg);
+                    c.ground(b, tok::key_layer);
                     qp_.render(c, now, false, false);
                 }
                 r.retry = r.retry || qp_.retrying();
@@ -1244,7 +1246,7 @@ void App::peek_slices(int64_t now, bool all)
                     r.retry = r.near = false;
                     continue;
                 }
-                MipLayer l{mip_view(qpl_.surface(), nullptr, panel, tok::color_bg), mip_view(qp1_)};
+                MipLayer l{mip_view(qpl_.surface(), nullptr, panel, tok::key_layer), mip_view(qp1_)};
                 if (r.row == 0)
                     peek_side_on_ = phase_ == Phase::Home && stack_.empty() && !qp_front_ &&
                                     !peek_sprite_.px.empty() &&
@@ -1384,7 +1386,7 @@ void App::menu_slices(int64_t now, bool drawn)
                     r.row = 0;
                 }
             } else {
-                MipLayer l{mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};
+                MipLayer l{mip_view(ms, mm, kScreen, tok::key_layer), mip_view(menu1_)};
                 int to = r.row + rows;
                 {
                     prof::Scope ps(prof::MipSprite);
@@ -1402,7 +1404,7 @@ void App::menu_slices(int64_t now, bool drawn)
                     menu_sig_ = menu_owed_ ? 0 : r.sig;
 #ifdef FD_BOARD_A105
                     if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
-                        gpu_fill(2, mip_view(ms, mm, kScreen, tok::color_bg), INT_MAX, INT_MAX);
+                        gpu_fill(2, mip_view(ms, mm, kScreen, tok::key_layer), INT_MAX, INT_MAX);
                         gpu_fill(3, mip_view(menu1_), INT_MAX, INT_MAX);
                     }
 #endif
@@ -1430,7 +1432,7 @@ void App::shot_sprite_whole(bool front, int64_t now, Sprite& out)
         menu_scratch();
         Canvas c = layer_canvas(layer_[1]);
         c.set_clip(kScreen);
-        c.ground(kScreen, tok::color_bg);
+        c.ground(kScreen, tok::key_layer);
         qp_.render(c, now, false, false);
         sprite_peek(layer_[1].surface(), pan_form_, out);
     }
@@ -1451,7 +1453,7 @@ void App::shot_qp_whole(int64_t now, bool active)
             Owed o(fonts_, owed);
             Canvas c = layer_canvas(qpl_);
             c.set_clip(kScreen);
-            c.ground(kScreen, tok::color_bg);
+            c.ground(kScreen, tok::key_layer);
             qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
         }
         qpb_recs_ = qp_.recs();
@@ -1463,8 +1465,8 @@ void App::shot_qp_whole(int64_t now, bool active)
         uint8_t* qm = mask_of(qpl_);
         {
             prof::Scope pb(prof::MipBuild);
-            mip_build(qs, qm, panel, tok::color_bg, qp1_);
-            mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
+            mip_build(qs, qm, panel, tok::key_layer, qp1_);
+            mip_blocks(qs, qm, panel, tok::key_layer, panel, qp0_);
         }
         QpView v = active ? qp_.pan_view() : qp_.view();
         qpb_ = {true, active, qp_gen_, v, qp_.stamp(now, v.pos, false), tiles_.rev()};
@@ -1472,7 +1474,7 @@ void App::shot_qp_whole(int64_t now, bool active)
         backend_.pan_stale(0);
         backend_.pan_stale(1);
         if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
-            gpu_fill(0, mip_view(qs, qm, panel, tok::color_bg), INT_MAX, INT_MAX);
+            gpu_fill(0, mip_view(qs, qm, panel, tok::key_layer), INT_MAX, INT_MAX);
             gpu_fill(1, mip_view(qp1_), INT_MAX, INT_MAX);
         }
 #endif
@@ -1614,7 +1616,7 @@ bool App::pan_layers(bool front, int64_t now)
         prof::Scope pl(prof::Layer0);
         Canvas c = layer_canvas(qp_layer());
         c.set_clip(kScreen);
-        c.ground(kScreen, tok::color_bg);
+        c.ground(kScreen, tok::key_layer);
         qp_.render_at(c, now, front, false, qp_.offset(), !board::kMipPan);
     }
     fonts_.begin_frame(kGlyphCap);
@@ -1655,9 +1657,9 @@ void App::pan_ring()
         if (ring_.buf.w != rr.x1 - rr.x0 || ring_.buf.h != rr.y1 - rr.y0)
             ring_ = Layer(rr.x1 - rr.x0, rr.y1 - rr.y0);
         Canvas rc(ring_);
-        rc.ground(rc.surface().rect(), tok::color_bg);
+        rc.ground(rc.surface().rect(), tok::key_layer);
         draw_home_ring(rc, alpha256(lit ? tok::alpha_full : tok::alpha_mid), 0, rr.x0, rr.y0);
-        lr_.l0 = mip_view(ring_.surface(), ring_.mask.data(), rr.x0, rr.y0, tok::color_bg);
+        lr_.l0 = mip_view(ring_.surface(), ring_.mask.data(), rr.x0, rr.y0, tok::key_layer);
     }
 }
 
@@ -1753,12 +1755,13 @@ void App::pan_press(int64_t now)
     bool owed = false;
     {
         Canvas c = layer_canvas(l);
+        c.set_keyed(true);
         c.set_clip(box);
         if (pp.layer == 2) {
             Owed o(fonts_, owed);
             render_home(c, pp.at, recs_, false, wa, now, -1, true, -1, pp.r);
         } else {
-            c.ground(pp.r, tok::color_bg);
+            c.ground(pp.r, tok::key_layer);
             qp_.render_at(c, now, pan_front_, false, pp.off, true);
         }
     }
@@ -1783,11 +1786,11 @@ void App::pan_press(int64_t now)
         uint8_t* m = mask_of(l);
         if (pp.layer == 2) {
             mip_update(s, m, box, menu1_);
-            mip_blocks(s, m, kScreen, tok::color_bg, box, menu0_);
+            mip_blocks(s, m, kScreen, tok::key_layer, box, menu0_);
             lm_.l1 = mip_view(menu1_);
         } else {
             mip_update(s, m, box, qp1_);
-            mip_blocks(s, m, qp_.panel(), tok::color_bg, box, qp0_);
+            mip_blocks(s, m, qp_.panel(), tok::key_layer, box, qp0_);
             lq_.l1 = mip_view(qp1_);
         }
     }
@@ -1828,17 +1831,17 @@ void App::shot_pan_qp_at(int64_t at, bool presses)
         {
             Canvas c = layer_canvas(qp_layer());
             c.set_clip(kScreen);
-            c.ground(kScreen, tok::color_bg);
+            c.ground(kScreen, tok::key_layer);
             qp_.render_at(c, at, pan_front_, false, pan_front_ ? qp_.visible_pos() : qp_.offset(), presses);
         }
         fonts_.begin_frame(kGlyphCap);
         Rect panel = qp_.panel();
         Surface qs = qp_layer().surface();
         uint8_t* qm = mask_of(qp_layer());
-        mip_build(qs, qm, panel, tok::color_bg, qp1_);
-        mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
+        mip_build(qs, qm, panel, tok::key_layer, qp1_);
+        mip_blocks(qs, qm, panel, tok::key_layer, panel, qp0_);
         qp_band_ = -1;
-        lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), mip_view(qp1_)};
+        lq_ = {mip_view(qs, qm, panel, tok::key_layer, &qp0_), mip_view(qp1_)};
         qpb_.ok = false;
     }
 }
@@ -1852,11 +1855,11 @@ void App::shot_pan_menu_at(int64_t at, int64_t press_at)
         fonts_.begin_frame(kGlyphCap);
         Surface ms = layer_[1].surface();
         uint8_t* mm = mask_of(layer_[1]);
-        mip_build(ms, mm, kScreen, tok::color_bg, menu1_);
-        mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
+        mip_build(ms, mm, kScreen, tok::key_layer, menu1_);
+        mip_blocks(ms, mm, kScreen, tok::key_layer, kScreen, menu0_);
         menu_band_ = menu1_.r.y1;
         menu_level_ok_ = false;
-        lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+        lm_ = {mip_view(ms, mm, kScreen, tok::key_layer, &menu0_), mip_view(menu1_)};
     }
 }
 
@@ -1936,16 +1939,16 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
             layer1_gen_++;
             Canvas c = layer_canvas(layer_[1]);
             c.set_clip(kScreen);
-            c.ground(kScreen, tok::color_bg);
+            c.ground(kScreen, tok::key_layer);
             qp_.render(c, end, false, false);
         }
         fonts_.begin_frame(kGlyphCap);
         if (nf && nf->project) {
             with_mask(layer_[1], [&](const Surface& s, auto... m) {
                 if (front)
-                    project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, sp);
+                    project_sprite(s, m..., kScreen, menu_projection(kOne), tok::key_layer, sp);
                 else
-                    project_sprite(s, m..., panel, qp_projection(0), tok::color_bg, sp);
+                    project_sprite(s, m..., panel, qp_projection(0), tok::key_layer, sp);
             });
         } else if (front) {
             sprite_menu(nf ? nf->f : live, sp);
@@ -2164,14 +2167,14 @@ Rect App::pan_watermark(fx t)
     int wb = px(watermark_baseline() - home_off());
     Rect wr = watermark_rect();
     lc.set_clip(wr);
-    lc.ground(wr, tok::color_bg);
+    lc.ground(wr, tok::key_layer);
     fonts_.draw(lc, ws, kOsName, to64(kHome.text_x), wb, kWhite, mark_alpha(t));
     if constexpr (board::kMipPan) {
         if (pan_built_) {
             Surface ms = layer_[1].surface();
             uint8_t* mm = mask_of(layer_[1]);
             mip_update(ms, mm, wr, menu1_);
-            mip_blocks(ms, mm, kScreen, tok::color_bg, wr, menu0_);
+            mip_blocks(ms, mm, kScreen, tok::key_layer, wr, menu0_);
             lm_.l1 = mip_view(menu1_);
         }
     }
@@ -2186,7 +2189,7 @@ void App::level_start(MipLevel& lv, Rect src, bool coverage, int& done)
             mip_alloc(lv, src, coverage);
         lv.src = src;
         lv.r = t;
-        lv.k = MipT<LiveF>::pack(tok::color_bg);
+        lv.k = MipT<LiveF>::pack(tok::key_layer);
         lv.built = true;
         done = t.y0;
     }
@@ -2203,7 +2206,7 @@ bool App::level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* 
         Rect band{lv.src.x0, std::max(lv.src.y0, 2 * done), lv.src.x1, std::min(lv.src.y1, 2 * to)};
         mip_update(s, m, band, lv);
         if (b0)
-            mip_blocks(s, m, lv.src, tok::color_bg, band, *b0);
+            mip_blocks(s, m, lv.src, tok::key_layer, band, *b0);
         done = to;
         return done >= rows;
     }
@@ -2221,11 +2224,11 @@ void App::pan_levels()
         uint8_t* qm = mask_of(qp_layer());
         qp_band_ = -1;
         if (qp_kept_) {
-            lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), mip_view(qp1_)};
+            lq_ = {mip_view(qs, qm, panel, tok::key_layer, &qp0_), mip_view(qp1_)};
         } else {
             mip_drop(qp1_);
-            mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
-            lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), MipView{}};
+            mip_blocks(qs, qm, panel, tok::key_layer, panel, qp0_);
+            lq_ = {mip_view(qs, qm, panel, tok::key_layer, &qp0_), MipView{}};
             if (!pan_front_)
                 level_start(qp1_, panel, true, qp_band_);
         }
@@ -2246,24 +2249,24 @@ void App::pan_levels()
 #endif
         if (menu_kept) {
             menu_band_ = menu1_.r.y1;
-            lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+            lm_ = {mip_view(ms, mm, kScreen, tok::key_layer, &menu0_), mip_view(menu1_)};
         } else if (pan_front_) {
             menu_level_ok_ = false;
             level_start(menu1_, kScreen, true, menu_band_);
             if constexpr (kPanFront) {
-                mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
-                lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+                mip_blocks(ms, mm, kScreen, tok::key_layer, kScreen, menu0_);
+                lm_ = {mip_view(ms, mm, kScreen, tok::key_layer, &menu0_), mip_view(menu1_)};
             } else {
-                lm_ = {mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};
+                lm_ = {mip_view(ms, mm, kScreen, tok::key_layer), mip_view(menu1_)};
             }
         } else {
-            mip_build(ms, mm, kScreen, tok::color_bg, menu1_);
-            mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
+            mip_build(ms, mm, kScreen, tok::key_layer, menu1_);
+            mip_blocks(ms, mm, kScreen, tok::key_layer, kScreen, menu0_);
             menu_band_ = menu1_.r.y1;
             menu_level_ok_ = !pan_stale_ && !pan_focus_;
             if (menu_level_ok_)
                 menu_moved_ = 0;
-            lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+            lm_ = {mip_view(ms, mm, kScreen, tok::key_layer, &menu0_), mip_view(menu1_)};
         }
     }
     pan_built_ = true;
@@ -2292,6 +2295,7 @@ int App::menu_focus_levels(int64_t render_at, Rect* out)
                 layer1_gen_++;
                 for (int k = 0; k < n; k++) {
                     Canvas c = layer_canvas(layer_[1]);
+                    c.set_keyed(true);
                     c.set_clip(rs[k]);
                     render_home(c, render_at, recs, false, 0, render_at);
                 }
@@ -2301,7 +2305,7 @@ int App::menu_focus_levels(int64_t render_at, Rect* out)
         }
         for (int k = 0; k < n; k++) {
             mip_update(ms, mm, rs[k], menu1_);
-            mip_blocks(ms, mm, kScreen, tok::color_bg, rs[k], menu0_);
+            mip_blocks(ms, mm, kScreen, tok::key_layer, rs[k], menu0_);
         }
 #ifdef FD_BOARD_A105
         auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
@@ -2319,7 +2323,7 @@ int App::menu_focus_levels(int64_t render_at, Rect* out)
             }
         }
 #endif
-        lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+        lm_ = {mip_view(ms, mm, kScreen, tok::key_layer, &menu0_), mip_view(menu1_)};
         return n;
     }
     return 0;
@@ -2335,7 +2339,7 @@ void App::menu_bands(bool all)
         bool done = level_bands(menu1_, menu_band_, ms, mm, kPanFront ? nullptr : &menu0_, all);
         lm_.l1 = mip_view(menu1_);
         if (done) {
-            lm_.l0 = mip_view(ms, mm, kScreen, tok::color_bg, &menu0_);
+            lm_.l0 = mip_view(ms, mm, kScreen, tok::key_layer, &menu0_);
             menu_level_ok_ = !pan_stale_ && !pan_focus_;
             if (menu_level_ok_)
                 menu_moved_ = 0;
@@ -2350,7 +2354,7 @@ void App::qp_level(bool all)
         if (qp_band_ < 0) {
             if (all && !qp1_.built) {
                 prof::Scope pb(prof::MipBuild);
-                mip_build(qp_layer().surface(), mask_of(qp_layer()), panel, tok::color_bg, qp1_);
+                mip_build(qp_layer().surface(), mask_of(qp_layer()), panel, tok::key_layer, qp1_);
                 lq_.l1 = mip_view(qp1_);
             }
             return;
@@ -2539,6 +2543,7 @@ void App::warm_bands(int64_t now)
             prof::Scope pl(prof::Layer1);
             Owed o(fonts_, owed);
             Canvas c = layer_canvas(layer_[1]);
+            c.set_keyed(true);
             c.set_clip(Rect{0, w.band * rows, kPortraitW, std::min(kPortraitH, (w.band + 1) * rows)});
             render_home(c, w.at, w.recs, false, w.wa, -1);
         }
@@ -2831,7 +2836,7 @@ void App::qp_slices(int64_t now, bool active)
                     Owed o(fonts_, owed);
                     Canvas c = layer_canvas(qpl_);
                     c.set_clip(b);
-                    c.ground(b, tok::color_bg);
+                    c.ground(b, tok::key_layer);
                     qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
                 }
                 r.owed = r.owed || owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
@@ -2857,7 +2862,7 @@ void App::qp_slices(int64_t now, bool active)
                 }
             } else {
 #ifdef FD_BOARD_A105
-                MipView mv = r.row == 0 ? mip_view(qs, qm, panel, tok::color_bg) : mip_view(qp1_);
+                MipView mv = r.row == 0 ? mip_view(qs, qm, panel, tok::key_layer) : mip_view(qp1_);
                 int was = backend_.pan_rows(r.row);
                 if (gpu_fill(r.row, mv, INT_MAX, kGpuBandRows))
                     r.row++;
@@ -2909,7 +2914,7 @@ void App::prebuild_menu(int64_t now)
             front_dirty_ = true;
         {
             prof::Scope pb(prof::MipBuild);
-            mip_blocks(layer_[1].surface(), mask_of(layer_[1]), kScreen, tok::color_bg, kScreen, menu0_);
+            mip_blocks(layer_[1].surface(), mask_of(layer_[1]), kScreen, tok::key_layer, kScreen, menu0_);
         }
         menu_stale_ = false;
         menu_level_ok_ = true;
@@ -2918,7 +2923,7 @@ void App::prebuild_menu(int64_t now)
         if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
             int64_t a = prof::mono_ns();
             Surface ms = layer_[1].surface();
-            MipView l0 = mip_view(ms, mask_of(layer_[1]), kScreen, tok::color_bg), l1 = mip_view(menu1_);
+            MipView l0 = mip_view(ms, mask_of(layer_[1]), kScreen, tok::key_layer), l1 = mip_view(menu1_);
             gpu_fill(2, l0, INT_MAX, INT_MAX);
             gpu_fill(3, l1, INT_MAX, INT_MAX);
             log_info("funeos: gl menu textures %.2f ms\n", (prof::mono_ns() - a) / 1e6);
@@ -3026,10 +3031,10 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
     fx peek = peek_enter_.at(now);
     fx am = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
     with_mask(layer_[1], [&](const Surface& s, auto... m) {
-        project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg, alpha256(am));
+        project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::key_layer, alpha256(am));
     });
     with_mask(qp_layer(), [&](const Surface& s, auto... m) {
-        project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
+        project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::key_layer,
                 alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek)));
     });
 }
@@ -3132,8 +3137,8 @@ void App::pan_finish(int64_t now)
                 Surface s = layer_[1].surface();
                 uint8_t* m = mask_of(layer_[1]);
                 prof::Scope pb(prof::MipBuild);
-                mip_build(s, m, kScreen, tok::color_bg, menu1_);
-                mip_blocks(s, m, kScreen, tok::color_bg, kScreen, menu0_);
+                mip_build(s, m, kScreen, tok::key_layer, menu1_);
+                mip_blocks(s, m, kScreen, tok::key_layer, kScreen, menu0_);
 #ifdef FD_BOARD_A105
                 backend_.pan_stale(2);
                 backend_.pan_stale(3);
@@ -3143,22 +3148,22 @@ void App::pan_finish(int64_t now)
                 menu_level_ok_ = !home_moving(now);
                 if (menu_level_ok_)
                     menu_moved_ = 0;
-                lm_ = {mip_view(s, m, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+                lm_ = {mip_view(s, m, kScreen, tok::key_layer, &menu0_), mip_view(menu1_)};
             } else {
                 {
                     prof::Scope pl(prof::Layer1);
                     menu_scratch();
                     Canvas c = layer_canvas(layer_[1]);
                     c.set_clip(kScreen);
-                    c.ground(kScreen, tok::color_bg);
+                    c.ground(kScreen, tok::key_layer);
                     qp_.render(c, now, false, false);
                 }
                 Surface s = layer_[1].surface();
                 prof::Scope pb(prof::MipBuild);
-                mip_build(s, nullptr, qp_.panel(), tok::color_bg, qp1_);
+                mip_build(s, nullptr, qp_.panel(), tok::key_layer, qp1_);
                 qpb_.ok = false;
                 qp_band_ = -1;
-                lq_ = {mip_view(s, nullptr, qp_.panel(), tok::color_bg), mip_view(qp1_)};
+                lq_ = {mip_view(s, nullptr, qp_.panel(), tok::key_layer), mip_view(qp1_)};
             }
             fonts_.begin_frame(kGlyphCap);
             pan_end_built_ = true;
@@ -3577,7 +3582,7 @@ int App::shot_gpu_textures(int& bad, std::string* why) const
         if (!views[s]->v || backend_.pan_rows(s) < views[s]->r.y1 - views[s]->r.y0 + 2)
             continue;
         GlPanTex ref;
-        gl_pan_texture(*views[s], true, ref);
+        gl_pan_cover_texture(*views[s], ref);
         bool press = s < 4 && pan_press_.gpu > 0 && (pan_press_.layer == 2) == (s >= 2);
         int fold = gpu_fold_rows(backend_.shape(s + 1));
         for (int other = 0; other < 2; other++) {
@@ -3737,7 +3742,7 @@ void App::gpu_focus_put(Presenter&, int64_t budget)
         return;
     Scope scope(Fit::Std, "home");
     Surface ms = layer_[1].surface();
-    MipView views[2] = {mip_view(ms, mask_of(layer_[1]), kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+    MipView views[2] = {mip_view(ms, mask_of(layer_[1]), kScreen, tok::key_layer, &menu0_), mip_view(menu1_)};
     while (!gpu_focus_.empty() && budget > 0) {
         auto& [s, r] = gpu_focus_.front();
         if (!backend_.pan_rows(s) || (s == 2 && !menu_master_) || r.empty()) {
@@ -3922,8 +3927,8 @@ void App::gpu_ahead(Presenter& p)
         if (backend_.pan_rows(s) >= gpu_rest_rows(s))
             backend_.pan_stale(s);
         LayerBuf& l = s < 2 ? qpl_ : layer_[1];
-        MipView v = s == 0   ? mip_view(l.surface(), mask_of(l), qp_.panel(), tok::color_bg)
-                    : s == 2 ? mip_view(l.surface(), mask_of(l), kScreen, tok::color_bg)
+        MipView v = s == 0   ? mip_view(l.surface(), mask_of(l), qp_.panel(), tok::key_layer)
+                    : s == 2 ? mip_view(l.surface(), mask_of(l), kScreen, tok::key_layer)
                              : mip_view(s == 1 ? qp1_ : menu1_);
         gpu_fill(s, v, INT_MAX, kGpuBandRows);
         return;
@@ -3985,7 +3990,7 @@ void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
 {
     if (!up_probe_on_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
         return;
-    MipView v = mip_view(b.surface(), mask_of(b), kScreen, tok::color_bg);
+    MipView v = mip_view(b.surface(), mask_of(b), kScreen, tok::key_layer);
     GlPanTex t = gl_pan_geom(v);
     GpuSlotSize want = gpu_size(kUpProbeSlot);
     if (!v.v || t.w != want.w || t.h != want.h)
@@ -3995,7 +4000,7 @@ void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
     if (!backend_.write(kUpProbeSlot, kUpProbeSlot, up_ver_ + 1, false, w))
         return;
     up_ver_++;
-    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), w.px, w.n, w.stride);
+    int64_t up = gl_pan_cover_rect(v, v.r.grow(1), w.px, w.n, w.stride);
     backend_.wrote(kUpProbeSlot, {0, 0, t.w, t.h}, false, up);
     int kind = (int)move_.kind();
     std::vector<UpProbe>& ps = up_probe_[arrive][kind];
@@ -4062,12 +4067,12 @@ bool App::mark_tex(MarkTex& mt)
     {
         Canvas c(s, mt.m.data());
         c.set_clip(s.rect());
-        c.ground(s.rect(), tok::color_bg);
+        c.ground(s.rect(), tok::key_layer);
         ok = fonts_.draw(c, role::watermark.style(), kOsName, to64(kHome.text_x) - 64 * mt.x0,
                          px(watermark_baseline()) - mt.y0, kWhite, 256);
     }
-    mip_build(s, mt.m.data(), local, tok::color_bg, mt.l1);
-    mt.v0 = mip_view(s, mt.m.data(), local, tok::color_bg);
+    mip_build(s, mt.m.data(), local, tok::key_layer, mt.l1);
+    mt.v0 = mip_view(s, mt.m.data(), local, tok::key_layer);
     mt.v1 = mip_view(mt.l1);
     GlPanTex t0 = gl_pan_geom(mt.v0), t1 = gl_pan_geom(mt.v1);
     mt.src[0] = GlSrc{gl::Mark, 0, 0, t0.w, t0.h, t0.x0 + mt.x0, t0.y0 + mt.y0, 1, GlFmt::Premul};
@@ -4077,9 +4082,9 @@ bool App::mark_tex(MarkTex& mt)
 
 int64_t App::mark_write(const MarkTex& mt, uint32_t* const* dst, int n, int stride)
 {
-    int64_t up = gl_pan_write_rect(mt.v0, true, mt.v0.r.grow(1), dst, n, stride);
+    int64_t up = gl_pan_cover_rect(mt.v0, mt.v0.r.grow(1), dst, n, stride);
     uint32_t* right[2] = {dst[0] + mt.src[1].tx, n > 1 ? dst[1] + mt.src[1].tx : nullptr};
-    return up + gl_pan_write_rect(mt.v1, true, mt.v1.r.grow(1), right, n, stride);
+    return up + gl_pan_cover_rect(mt.v1, mt.v1.r.grow(1), right, n, stride);
 }
 
 bool App::panel_put(Presenter& p, int64_t& budget)
@@ -4175,9 +4180,9 @@ bool App::gpu_paint(GpuLayer& l, int role, int w, int h)
     if (l.px.buf.w != w || l.px.buf.h != h)
         l.px = Layer(w, h);
     Canvas c(l.px);
-    c.ground(l.px.surface().rect(), tok::color_bg);
+    c.ground(l.px.surface().rect(), tok::key_layer);
     l.sprite = nullptr;
-    l.v = mip_view(l.px.surface(), l.px.mask.data(), 0, 0, tok::color_bg);
+    l.v = mip_view(l.px.surface(), l.px.mask.data(), 0, 0, tok::key_layer);
     l.t = gl_pan_geom(l.v);
     l.at = l.v.r;
     backend_.fit(l, role);
@@ -10084,7 +10089,7 @@ void App::vol_behind(int64_t now)
         for (; behind_ < k; behind_++) {
             Canvas c = layer_canvas(content_);
             Rect band{0, kPortraitH * behind_ / n, kPortraitW, kPortraitH * (behind_ + 1) / n};
-            np_.render(c, now, false, true, tok::color_bg, {}, band);
+            np_.render(c, now, false, true, tok::key_layer, {}, band);
             behind_rows_ += (uint32_t)(band.y1 - band.y0);
         }
     }
@@ -10499,7 +10504,7 @@ void App::t16_times(int64_t now)
     content_ver_++;
 #endif
     Canvas c = layer_canvas(content_);
-    np_.render(c, now, false, false, tok::color_bg, q, band);
+    np_.render(c, now, false, false, tok::key_layer, q, band);
     fonts_.begin_frame(kGlyphCap);
 }
 
@@ -10515,10 +10520,10 @@ void App::t16_layer(int64_t now)
     content_ver_++;
 #endif
     Canvas c = layer_canvas(content_);
-    np_.render(c, now, false, false, tok::color_bg, q);
+    np_.render(c, now, false, false, tok::key_layer, q);
     fonts_.begin_frame(kGlyphCap);
     np_src_ = 0;
-    np_src_ground_ = tok::color_bg;
+    np_src_ground_ = tok::key_layer;
     np_ring_render();
     t16_backdrop(now);
 }
@@ -10797,7 +10802,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
             r.s = Surface{px, g->h, g->w, g->h};
         else
             r.s = Surface{px, g->w, g->w, g->h};
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
         return true;
     };
@@ -10814,7 +10819,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
             return false;
         r.s = app->np_ring_.surface();
         r.mask = app->np_ring_.mask.data();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Cover;
         r.ox = app->mv_.np_ring.x0;
         r.oy = app->mv_.np_ring.y0;
@@ -10828,7 +10833,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
     case kSvSaver:
         r.s = app->layer_[1].surface();
         r.mask = mask_of(app->layer_[1]);
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Masked;
         return r.mask != nullptr;
     case kSvBackdrop:
@@ -10842,13 +10847,13 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         if (!app->t16_bd_live())
             return false;
         r.s = app->layer_[1].surface();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
         r.gen = app->t16_bd_gen_;
         return true;
     case kSvPage:
         r.s = app->layer_[0].surface();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
 #ifndef FD_BOARD_A105
         r.gen = app->layer0_gen_;
@@ -10868,7 +10873,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         r.s = Surface{const_cast<Pix*>(t->mem.data()), std::is_same_v<LiveL, Rot> ? t->h : t->w, t->w, t->h};
         bool upright = app->saver_.lane_spec(n / Saver::kPhases).angle == 0;
         r.mask = cov;
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = !cov ? LayerFmt::Opaque : upright ? LayerFmt::Edges : LayerFmt::Masked;
         return true;
     }
@@ -10898,7 +10903,7 @@ bool App::draw_wake(int64_t now, Presenter& p)
     bool held = s == Saver::Stage::In || s == Saver::Stage::Hold || s == Saver::Stage::Out;
     np_mask(true);
     if (!np_whole())
-        np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::color_bg);
+        np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::key_layer);
     Frame& f = saver_fr_;
     f.reset(tok::color_bg, "wake", (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
@@ -24490,7 +24495,7 @@ LayerRef App::leave_layer()
     LayerRef r;
     r.s = b.surface();
     r.mask = mask_of(b);
-    r.key = tok::color_bg;
+    r.key = tok::key_layer;
     r.fmt = LayerFmt::Masked;
     r.gen = buf_gen(b);
     return r;
@@ -24659,7 +24664,7 @@ void App::close_now_playing(int64_t now)
     {
         Canvas c = layer_canvas(content_);
         band_begin(BandLeave);
-        np_.render(c, now, false, false, tok::color_bg);
+        np_.render(c, now, false, false, tok::key_layer);
         leave_owed = band_end();
     }
 #ifdef FD_BOARD_A105
@@ -25594,7 +25599,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
     if (walk.empty())
         walk = dmg;
     if (ground)
-        c.ground(dmg, tok::color_bg);
+        c.ground(dmg, c.keyed() ? tok::key_layer : tok::color_bg);
     int pa = peek_a < 0 ? alpha256(peek_alpha(now)) : peek_a;
     if (peek && prefs().quickplay && landscape()) {
         Rect panel = qp_.panel().intersect(dmg);
@@ -25961,7 +25966,7 @@ bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
     LayerBuf& l = id == kLayerMenu ? app->layer_[1] : app->qp_layer();
     r.s = l.surface();
     r.mask = mask_of(l);
-    r.key = tok::color_bg;
+    r.key = tok::key_layer;
     r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
     return true;
 }
@@ -26710,7 +26715,7 @@ bool App::shot_pan_lowered(GlFrameCmd& c, std::vector<GlPanTex>& tex)
         if (!views[s]->v)
             continue;
         GlPanTex tx;
-        gl_pan_texture(*views[s], true, tx);
+        gl_pan_cover_texture(*views[s], tx);
         uint32_t* d = tx.px.data();
         if (s == 2 || s == 3)
             gl_pan_clear_rect(*views[s], gpu_hole(s - 2), &d, 1, tx.w);
@@ -26849,12 +26854,12 @@ void App::gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int
         if (l.px.buf.w != kPortraitW || l.px.buf.h != h)
             l.px = Layer(kPortraitW, h);
         Canvas c(l.px);
-        c.ground(l.px.surface().rect(), tok::color_bg);
+        c.ground(l.px.surface().rect(), tok::key_layer);
         Rect clip = item_rect(items_[(size_t)item], item_pad() * 64 + frac, pen_y);
         bool ok = hg->raster(c, fonts_, {{st, text, item_pad() * 64 + frac, pen_y}}, clip);
         Rect r = hg->rect(clip).intersect(l.px.surface().rect());
         l.sprite = nullptr;
-        l.v = mip_view(l.px.surface(), l.px.mask.data(), r, tok::color_bg);
+        l.v = mip_view(l.px.surface(), l.px.mask.data(), r, tok::key_layer);
         l.t = gl_pan_geom(l.v);
         l.at = l.v.r;
         backend_.fit(l, gl::Glow0 + gi);
@@ -27685,7 +27690,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         LayerBuf& b = app->move_buf(leave ? m.leave : m.arrive);
         r.s = b.surface();
         r.mask = (leave ? m.leave_opaque : m.arrive_opaque) ? nullptr : mask_of(b);
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         r.gen = app->buf_gen(b);
         return true;
@@ -27696,7 +27701,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         Layer& t = app->mv_.tail;
         r.s = t.surface();
         r.mask = t.mask.data();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Masked;
         r.oy = m.tail_y;
         r.gen = app->tail_gen_;
@@ -27708,7 +27713,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         Layer& p = app->mv_.pivrow;
         r.s = p.surface();
         r.mask = p.mask.data();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Masked;
         r.oy = m.pivrow_y;
         return true;
@@ -27718,7 +27723,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
             return false;
         r.s = app->np_ring_.surface();
         r.mask = app->np_ring_.mask.data();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Cover;
         r.ox = m.np_ring.x0;
         r.oy = m.np_ring.y0;
@@ -27748,7 +27753,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
             return false;
         r.s = l.surface();
         r.mask = l.mask.data();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Masked;
         r.oy = at.y0;
         return true;
@@ -27759,7 +27764,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         Image& t = app->mv_.tile;
         r.s = Surface{t.mem.data(), t.w, t.w, t.h};
         r.mask = m.tile_mask.data();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Masked;
         return true;
     }
@@ -27887,7 +27892,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         l.avail = 1 << 30;
         if (role == gl::Tile) {
             Image& t = mv_.tile;
-            l.v = mip_view(Surface{t.mem.data(), t.w, t.w, t.h}, mv_.tile_mask.data(), 0, 0, tok::color_bg);
+            l.v = mip_view(Surface{t.mem.data(), t.w, t.w, t.h}, mv_.tile_mask.data(), 0, 0, tok::key_layer);
         } else if (role == gl::PivRow) {
             if (!mv_.pivrow_on || mv_.pivrow.buf.pix.empty()) {
                 l.painted = false;
@@ -27895,7 +27900,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
             }
             Surface ps = mv_.pivrow.surface();
             Rect ink = mv_.pivrow_ink.empty() ? ps.rect() : mv_.pivrow_ink;
-            l.v = mip_view(ps, mv_.pivrow.mask.data(), ps.rect(), tok::color_bg);
+            l.v = mip_view(ps, mv_.pivrow.mask.data(), ps.rect(), tok::key_layer);
             l.v.oy = mv_.pivrow_y;
             l.v.r = l.v.src = Rect{ink.x0, mv_.pivrow_y + ink.y0, ink.x1, mv_.pivrow_y + ink.y1};
             stamp = pivrow_gen_;
@@ -27905,7 +27910,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 return;
             }
             Surface ts = mv_.tail.surface();
-            l.v = mip_view(ts, mv_.tail.mask.data(), ts.rect(), tok::color_bg);
+            l.v = mip_view(ts, mv_.tail.mask.data(), ts.rect(), tok::key_layer);
             l.v.oy = mv_.tail_y;
             l.v.r = l.v.src = Rect{0, mv_.tail_y, ts.w, mv_.tail_y + ts.h};
             stamp = tail_gen_;
@@ -27917,7 +27922,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 l.painted = false;
                 return;
             }
-            l.v = mip_view(s.surface(), s.mask.data(), ring ? at.x0 : 0, at.y0, tok::color_bg);
+            l.v = mip_view(s.surface(), s.mask.data(), ring ? at.x0 : 0, at.y0, tok::key_layer);
             stamp = ring ? ring_gen_ : ticks ? ticks_gen_ : status_gen_;
         } else {
             bool opaque = mv_leave(layer) ? mv_.leave_opaque : mv_.arrive_opaque;
@@ -27950,7 +27955,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 if (t8 && !kept && !mv_.np_whole)
                     l.avail = mv_.np_slice * kPortraitH / std::max(1, mv_.np_slices) + 1;
             }
-            l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen, tok::color_bg);
+            l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen, tok::key_layer);
             if ((role == gl::Np && t8 && np_delta_ok_) || (role == gl::MvB0 && kind == MoveKind::T7 && home_delta_ok_))
                 return;
             stamp = gen << 4 | tag << 1 | (opaque ? 1u : 0u);
@@ -28136,7 +28141,7 @@ bool App::gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<R
             r.x1 = kPortraitW + 1;
         if (r.y1 >= kPortraitH)
             r.y1 = kPortraitH + 1;
-        up += gl_pan_write_rect(v, true, r, w.px, w.n, w.stride);
+        up += gl_pan_cover_rect(v, r, w.px, w.n, w.stride);
         Rect t{r.x0 + 1, r.y0 + 1, r.x1 + 1, r.y1 + 1};
         all = all.empty() ? t : all.unite(t);
     }
@@ -28163,7 +28168,7 @@ bool App::np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* 
         return false;
     int64_t up = 0;
     if (!rs.empty()) {
-        MipView v = mip_view(cpu, cm, kScreen, tok::color_bg);
+        MipView v = mip_view(cpu, cm, kScreen, tok::key_layer);
         int rows = l.rows;
         l.rows = l.t.h;
         if (!gpu_rects(role, l, v, rs, up)) {
@@ -28190,7 +28195,7 @@ bool App::np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* 
 void App::under_owe(Rect band)
 {
     GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
-    MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::color_bg);
+    MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::key_layer);
     int64_t up = 0;
     if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && l.painted && !l.over && l.rows >= l.t.h &&
         l.stamp == (under_gen_ << 4 | 3u << 1 | 1u) && gpu_rects(gl::Under, l, v, {band}, up)) {
@@ -28275,7 +28280,7 @@ bool App::np_snap_step(bool leaving)
     AppSrc src(*this, np_rest_src_);
     Rect d = base ? frame_damage(*np_snap_fr_, f, src) : Rect{};
     if (!base) {
-        l.v = mip_view(content_.surface(), nullptr, kScreen, tok::color_bg);
+        l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);
         l.sprite = nullptr;
         l.avail = 1 << 30;
         l.band = false;
@@ -28413,7 +28418,7 @@ void App::np_home_step(Presenter&)
         warmed_on_ = true;
         home_owed_.clear();
     }
-    l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, tok::color_bg);
+    l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, tok::key_layer);
     l.avail = 1 << 30;
     if (!l.painted || l.stamp != warm_stamp_np()) {
         l.sprite = nullptr;
@@ -28564,7 +28569,7 @@ void App::np_page_step(Presenter&)
             np_page_thumb_ = thumb_key(top());
         }
         under_gen_++;
-        l.v = mip_view(np_page_.surface(), nullptr, kScreen, tok::color_bg);
+        l.v = mip_view(np_page_.surface(), nullptr, kScreen, tok::key_layer);
         l.avail = 1 << 30;
         l.band = false;
         l.sprite = nullptr;
@@ -29343,7 +29348,7 @@ bool App::move_source(const Op& o, GlSrc& s) const
 
 void App::gpu_bind_arrive(GpuLayer& l, bool opaque)
 {
-    l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::color_bg);
+    l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::key_layer);
     l.avail = content_rows_ >= kPortraitH ? 1 << 30 : content_rows_ + 1;
     uint32_t stamp = arrive_stamp(opaque);
     if (l.painted && l.stamp == stamp && l.opaque == opaque)
@@ -29359,7 +29364,7 @@ void App::gpu_bind_arrive(GpuLayer& l, bool opaque)
 void App::gpu_bind_twin(GpuLayer& l)
 {
     bool opaque = move_.live() && mv_.leave_opaque;
-    l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::color_bg);
+    l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::key_layer);
     l.avail = leave_rows_ >= kPortraitH ? 1 << 30 : leave_rows_ + 1;
     if (l.painted && l.stamp == twin_stamp() && l.opaque == opaque)
         return;
@@ -29465,7 +29470,7 @@ bool App::gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t&
     Rect all;
     auto put = [&](Rect r) {
         r = texture_rect(r);
-        up += gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride);
+        up += gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, tok::color_bg);
         Rect t{r.x0 + 1, r.y0 + 1, r.x1 + 1, r.y1 + 1};
         all = all.empty() ? t : all.unite(t);
     };
@@ -29713,7 +29718,7 @@ void App::twin_step(Presenter& p)
         int rows = (int)std::max<int64_t>(1, budget / std::max(1, (o.x1 - o.x0) * 4));
         int y1 = o.empty() ? 0 : std::min(o.y1, o.y0 + rows);
         Rect r = o.empty() ? Rect{} : texture_rect(Rect{o.x0 - 1, o.y0 - 1, o.x1 - 1, y1 - 1});
-        int64_t up = r.empty() ? 0 : gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride);
+        int64_t up = r.empty() ? 0 : gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, tok::color_bg);
         Rect paid{o.x0, o.y0, o.x1, y1};
         backend_.wrote(gl::MvB0, Rect{}, !o.empty() && y1 >= o.y1, up, &paid);
         budget -= std::max<int64_t>(up, 1);
@@ -30442,12 +30447,12 @@ void App::word_compose(WordSet::Raster* rs)
         if constexpr (board::kWordColor) {
             r.color = Layer(r.w, r.h);
             Canvas c(r.color);
-            c.ground(area, tok::color_bg);
+            c.ground(area, tok::key_layer);
             c.coverage(r.cov.data(), r.w, r.h, 0, 0, kWhite, 256);
             std::vector<uint8_t>().swap(r.cov);
             Surface s = r.color.surface();
-            mip_build(s, r.color.mask.data(), area, tok::color_bg, r.l1);
-            mip_blocks(s, r.color.mask.data(), area, tok::color_bg, area, r.b0);
+            mip_build(s, r.color.mask.data(), area, tok::key_layer, r.l1);
+            mip_blocks(s, r.color.mask.data(), area, tok::key_layer, area, r.b0);
         } else {
             mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);
             mip_blocks(r.cov.data(), (size_t)r.w, area, area, r.b0);
@@ -30580,7 +30585,7 @@ const MipLayer* App::word_view(WordSet::Raster& r)
 {
     Rect area{0, 0, r.w, r.h};
     if constexpr (board::kWordColor)
-        r.layer = {mip_view(r.color.surface(), r.color.mask.data(), area, tok::color_bg, &r.b0), mip_view(r.l1)};
+        r.layer = {mip_view(r.color.surface(), r.color.mask.data(), area, tok::key_layer, &r.b0), mip_view(r.l1)};
     else
         r.layer = {mip_cover(r.cov.data(), (size_t)r.w, area, kWhite, &r.b0), mip_view(r.l1)};
     return &r.layer;
@@ -30644,7 +30649,7 @@ void App::move_tables()
         LayerRef r;
         r.s = o.b->surface();
         r.mask = mask_of(*o.b);
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         r.gen = buf_gen(*o.b);
         table_land(backend_.scratch(), r, r.gen == o.gen ? o.was : 0, o.y0, o.y1);
@@ -30722,7 +30727,7 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
         c.set_bound(band);
         c.set_clip(band);
         c.set_keyed(true);
-        c.ground(band, tok::color_bg);
+        c.ground(band, tok::key_layer);
         bool art = id == PageId::Album && move_.kind() == MoveKind::T3m && mv_.tile_on;
         album_.hide_art(art);
         albcol_hide(id);
@@ -31535,7 +31540,7 @@ void App::pivrow_render(PageId id, int w)
 #endif
     Canvas c(m.pivrow);
     c.set_keyed(true);
-    c.ground(Rect{0, 0, w, y1 - y0}, tok::color_bg);
+    c.ground(Rect{0, 0, w, y1 - y0}, tok::key_layer);
     ChromePart hidden;
     hidden.hidden = true;
     ch->set_header_part(hidden);
@@ -32719,7 +32724,7 @@ void App::turn_sub_bands(int64_t at)
             continue;
         c.set_bound(r);
         c.set_clip(r);
-        c.ground(r, tok::color_bg);
+        c.ground(r, tok::key_layer);
         if (!fonts_.draw(c, ss, items_[i].sub, to64(tok::homeTextX) + to64(tok::homeSubtitleX), base, kWhite,
                          alpha256(role::homeSubtitle.alpha)))
             retry_ = true;
@@ -33891,7 +33896,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         if (int64_t u = np_.render_ground(); u >= 0)
             snprintf(g, sizeof g, "%06x", (unsigned)u);
         log_info("funeos: np leave t8 move %u: ground %s key %06x fmt %s bd %d handed %d mix %d\n", m.seq, g,
-                 (unsigned)tok::color_bg, m.leave_opaque ? "Opaque" : "Masked", np_.backdrop_ref() != nullptr,
+                 (unsigned)tok::key_layer, m.leave_opaque ? "Opaque" : "Masked", np_.backdrop_ref() != nullptr,
                  np_.handed(), np_.shot_mix() != nullptr);
     }
     m.np_mask_owed = !board::kMoveMaskResident && !t8;
@@ -34173,7 +34178,7 @@ void App::np_out_srcs()
     m.np_outs.clear();
     m.np_out_parts.clear();
     Surface s = content_.surface();
-    Pix g = LiveF::pack(tok::color_bg);
+    Pix g = LiveF::pack(tok::key_layer);
     Rect ring = m.np_ring;
     auto ink = [&](Rect r) {
         r = r.intersect(s.rect());
@@ -34250,7 +34255,7 @@ void App::np_ring_render()
     ring_gen_++;
 #endif
     Canvas c(np_ring_);
-    c.ground(c.surface().rect(), tok::color_bg);
+    c.ground(c.surface().rect(), tok::key_layer);
     draw_back_ring(c, glyphs_, false, 0, BackRing{r.size, 0, 0, r.stroke, r.glyph});
     m.np_ring = {ox, oy, ox + s, oy + s};
 }
@@ -34488,7 +34493,7 @@ LayerRef App::np_arrive_ref()
     LayerRef r;
     r.s = b.surface();
     r.mask = mask_of(b);
-    r.key = tok::color_bg;
+    r.key = tok::key_layer;
     r.fmt = LayerFmt::Masked;
     r.gen = buf_gen(b);
     return r;
@@ -34659,7 +34664,7 @@ void App::np_band(int y0, int y1)
     } else {
         NpParts q;
         q.back = 0;
-        np_.render(c, now_, false, false, tok::color_bg, q, band);
+        np_.render(c, now_, false, false, tok::key_layer, q, band);
     }
     if (band_end())
         m.np_glyph_r = m.np_glyph_r.unite(band);
@@ -34823,7 +34828,7 @@ void App::np_glyph_tick()
             c.set_bound(b);
             c.set_clip(b);
             band_begin(BandLeave);
-            np_.render(c, m.np_leave_at, false, false, tok::color_bg, NpParts{}, b);
+            np_.render(c, m.np_leave_at, false, false, tok::key_layer, NpParts{}, b);
             if (band_end())
                 m.np_leave_r = m.np_leave_r.unite(b);
         }
@@ -35615,7 +35620,7 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
 {
     if (id == kOvPage) {
         r.s = app->layer_[0].surface();
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
         r.gen = app->layer0_gen_;
 #ifdef FD_BOARD_A105
@@ -35632,7 +35637,7 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         LayerBuf& d = *app->sthumb_;
         r.s = d.surface();
         r.mask = mask_of(d);
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         r.ox = app->sthumb_at_.x0;
         r.oy = app->sthumb_at_.y0;
@@ -35645,7 +35650,7 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         LayerBuf& d = *app->jdeco_[k];
         r.s = d.surface();
         r.mask = mask_of(d);
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         r.ox = app->jdeco_at_[k].x0;
         r.oy = app->jdeco_at_[k].y0;
@@ -35656,7 +35661,7 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
     LayerBuf& b = panel ? *panel : app->layer_[1];
     r.s = b.surface();
     r.mask = mask_of(b);
-    r.key = tok::color_bg;
+    r.key = tok::key_layer;
     r.fmt = id == kOvCover ? LayerFmt::Cover : r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
     return true;
 }
@@ -36043,7 +36048,7 @@ bool App::panel_bind(Rect at)
         return false;
     GpuLayer& l = gpu_panel_;
     const uint8_t* m = mask_of(layer_[1]);
-    MipView v = mip_view(layer_[1].surface(), m, at, tok::color_bg);
+    MipView v = mip_view(layer_[1].surface(), m, at, tok::key_layer);
     bool same = l.painted && l.opaque == !m && l.at.x0 == v.r.x0 && l.at.y0 == v.r.y0 && l.at.x1 == v.r.x1 &&
                 l.at.y1 == v.r.y1;
     l.sprite = nullptr;
@@ -38644,7 +38649,7 @@ void App::pane_bind(int k)
         piv_lseen_[k] = buf_gen(b);
     }
     l.sprite = nullptr;
-    l.v = mip_view(b.surface(), nullptr, kScreen, tok::color_bg);
+    l.v = mip_view(b.surface(), nullptr, kScreen, tok::key_layer);
     l.t = gl_pan_geom(l.v);
     l.at = l.v.r;
     l.ver = piv_lver_[k];
@@ -38684,7 +38689,7 @@ void App::ovpage_bind()
     if (!l.painted)
         l.gen++;
     l.sprite = nullptr;
-    l.v = mip_view(ovpage_.surface(), nullptr, kScreen, tok::color_bg);
+    l.v = mip_view(ovpage_.surface(), nullptr, kScreen, tok::key_layer);
     l.t = gl_pan_geom(l.v);
     l.at = l.v.r;
     l.ver = ovpage_ver_;
@@ -39081,7 +39086,7 @@ bool App::album_bind_art()
                                                       (uint64_t)(uintptr_t)t}) &
                                            0x7FFFFFFFu);
     Surface s{const_cast<decltype(Surface{}.px)>(t->mem.data()), t->w, t->w, t->h};
-    l.v = mip_view(s, nullptr, 0, 0, tok::color_bg);
+    l.v = mip_view(s, nullptr, 0, 0, tok::key_layer);
     if (l.painted && l.stamp == stamp &&
         (l.rows < l.t.h || backend_.held(gl::Tile, gpu_key(gl::Tile, l), l.ver)))
         return true;
@@ -39209,7 +39214,7 @@ bool App::PivotSrc::layer(uint16_t id, LayerRef& r) const
         if (!t)
             return false;
         r.s = Surface{const_cast<decltype(r.s.px)>(t->mem.data()), t->w, t->w, t->h};
-        r.key = tok::color_bg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
         r.keyed = false;
         r.gen = app->gpu_alb_art_.stamp;
@@ -39219,7 +39224,7 @@ bool App::PivotSrc::layer(uint16_t id, LayerRef& r) const
     if (!b)
         return false;
     r.s = b->surface();
-    r.key = tok::color_bg;
+    r.key = tok::key_layer;
     r.fmt = LayerFmt::Opaque;
     r.keyed = false;
     r.gen = app->buf_gen(*b);

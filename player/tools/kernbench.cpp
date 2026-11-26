@@ -200,11 +200,11 @@ int main(int argc, char** argv)
         for (MipForm f : {MipForm::Bilinear, MipForm::Nearest}) {
             snprintf(nm, sizeof nm, "frame t%d/4 mip %s L%d L%d", q, f == MipForm::Bilinear ? "bil" : "near", lq, lm);
             bench(nm, [&] {
-                MipDraw d = mip_qp(mlq, rpb, p, pa, f, lq, msc);
+                MipDraw d = mip_qp(mlq, rpb, p, pa, f, lq, tok::color_bg, msc);
                 mip_ground(rpb, d.r, bg);
                 mip_menu(mlm, rpb, m, ma, f, lm, msc, d.r);
             });
-            MipDraw dq = mip_qp(mlq, rpb, p, pa, f, lq, msc);
+            MipDraw dq = mip_qp(mlq, rpb, p, pa, f, lq, tok::color_bg, msc);
             mip_ground(rpb, dq.r, bg);
             std::vector<uint32_t> page = rb;
             if (q == 1 && f == MipForm::Bilinear)
@@ -223,7 +223,7 @@ int main(int argc, char** argv)
         if (q == 2) {
             frame_new(rpq, rpm, rpb);
             std::vector<uint32_t> ref = rb;
-            MipDraw d = mip_qp(mlq, rpb, p, pa, MipForm::Bilinear, lq, msc);
+            MipDraw d = mip_qp(mlq, rpb, p, pa, MipForm::Bilinear, lq, tok::color_bg, msc);
             mip_ground(rpb, d.r, bg);
             mip_menu(mlm, rpb, m, ma, MipForm::Bilinear, lm, msc, d.r);
             int64_t sum = 0, far = 0;

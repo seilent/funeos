@@ -733,8 +733,10 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
     bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
-    if (first && whole && l.fmt == LayerFmt::Opaque && l.keyed && l.mix >= 256 && q.sample == Sample::Nearest &&
-        xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
+    bool turn = first && whole && l.fmt == LayerFmt::Opaque && l.keyed && l.mix >= 256 &&
+                q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() &&
+                xf.scale == kOne && px_whole;
+    if (turn && LiveF::pack(l.key) == LiveF::pack(f.ground)) {
         warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip, sc.prefetch);
         uint32_t cut = 0;
         for (int x = 0; skip && x < t.s.w; x++)
@@ -1401,13 +1403,17 @@ void plan_mix(const Frame& f, const FrameSources& src, const bool* top, int firs
     pl.ground = false;
 }
 
-bool keyed_cover(const Op& o, const LayerRef& l, Rect clip, uint32_t ground)
+bool keyed_shape(const Op& o, const LayerRef& l, Rect clip)
 {
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
     return o.blend == Blend::Over && o.a > 0 && !toned(o) && l.fmt == LayerFmt::Opaque && l.keyed && !l.ox && !l.oy &&
            o.xf.plain() && !o.xf.swivel && !o.xf.x && !o.xf.y && o.sample == Sample::Nearest &&
-           LiveF::pack(l.key) == LiveF::pack(ground) && covers(o.src.intersect(have), clip) &&
-           covers(o.clip.intersect(kScreen), clip);
+           covers(o.src.intersect(have), clip) && covers(o.clip.intersect(kScreen), clip);
+}
+
+bool keyed_cover(const Op& o, const LayerRef& l, Rect clip, uint32_t ground)
+{
+    return keyed_shape(o, l, clip) && LiveF::pack(l.key) == LiveF::pack(ground);
 }
 
 void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, const bool* top, int first, Rect clip,
@@ -1415,8 +1421,11 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
 {
     int n = 0;
     while (n < 2 && first + n < f.n && top[first + n] && f.ops[first + n].kind == OpKind::Quad &&
-           src.layer(f.ops[first + n].layer, pl.ql[n]) && keyed_cover(f.ops[first + n], pl.ql[n], clip, f.ground))
+           src.layer(f.ops[first + n].layer, pl.ql[n]) && keyed_shape(f.ops[first + n], pl.ql[n], clip)) {
+        if (LiveF::pack(pl.ql[n].key) != LiveF::pack(f.ground))
+            break;
         n++;
+    }
     if (!n)
         return;
     pl.q0 = first;
@@ -1654,13 +1663,12 @@ void run_draw(const Plan& pl, const Frame& f, Tgt& t, FrameScratch& sc)
 {
     if constexpr (kRowsLayout) {
         Rect c = t.clip.intersect(t.s.rect());
-        GroundRunT<LiveF, LiveL> g;
+        GroundRunT<LiveF, LiveL> g(pl.ql[0].key, f.ground);
         g.n = pl.q1 - pl.q0;
         for (int k = 0; k < g.n; k++) {
             g.s[k] = pl.ql[k].s;
             g.a[k] = f.ops[pl.q0 + k].a;
         }
-        g.key = f.ground;
         g.bound = pl.bound;
         GroundBandT<LiveF, LiveL> b;
         if (pl.w >= 0) {

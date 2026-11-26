@@ -735,7 +735,7 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now, bool boxed)
 {
     Scope scope(Fit::Kept, "jump");
     boxed_ = boxed;
-    c.ground(kScreen, tok::color_bg);
+    c.ground(kScreen, tok::key_layer);
     if (cell_rect(kExit).y1 > 0)
         draw_exit(c, f);
     if (cell_rect(kSearch).y1 > 0)
@@ -801,7 +801,7 @@ void JumpGrid::render_deco(Canvas& c, Fonts& f, int i, int64_t now, int ox, int 
     if (opaque)
         c.fill(c.clip(), tok::color_bg);
     else
-        c.ground(c.clip(), tok::color_bg);
+        c.ground(c.clip(), tok::key_layer);
     deco_ = true;
     dx_ = ox;
     dy_ = oy;

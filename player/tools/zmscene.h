@@ -254,7 +254,7 @@ struct ZmSlot {
     LayerFmt fmt = LayerFmt::Opaque;
     const MipLayer* mip = nullptr;
     int ox = 0, oy = 0;
-    uint32_t key = tok::color_bg, gen = 0;
+    uint32_t key = tok::key_layer, gen = 0;
     bool on = false;
 };
 
@@ -807,9 +807,9 @@ inline void zm_raster_mip(ZmRaster& r)
         Canvas c(r.color);
         c.ground(area, tok::color_bg);
         c.coverage(r.cov.data(), r.w, r.h, 0, 0, 0xFFFFFF, 256);
-        mip_build(r.color.surface(), r.color.mask.data(), area, tok::color_bg, r.l1);
-        mip_blocks(r.color.surface(), r.color.mask.data(), area, tok::color_bg, area, r.b0);
-        r.layer = {mip_view(r.color.surface(), r.color.mask.data(), area, tok::color_bg, &r.b0), mip_view(r.l1)};
+        mip_build(r.color.surface(), r.color.mask.data(), area, tok::key_layer, r.l1);
+        mip_blocks(r.color.surface(), r.color.mask.data(), area, tok::key_layer, area, r.b0);
+        r.layer = {mip_view(r.color.surface(), r.color.mask.data(), area, tok::key_layer, &r.b0), mip_view(r.l1)};
     } else {
         mip_build(r.cov.data(), (size_t)r.w, area, 0xFFFFFF, r.l1);
         mip_blocks(r.cov.data(), (size_t)r.w, area, area, r.b0);

@@ -3181,9 +3181,9 @@ struct Run565 {
     Mix565 m;
     uint32_t keys = 0;
 
-    Run565(uint16_t k, int a1, int a2, bool mix)
-        : key(k), pre(a1 < 256 && !mix), mixed(mix), f1(k, 256 - a1),
-          m(mix ? Mix565(k, 256 - run_w1(a1, a2) - a2, run_w1(a1, a2), a2, 0) : Mix565(k, 0, 256 - a2, a2, 0))
+    Run565(uint16_t k, uint16_t g, int a1, int a2, bool mix)
+        : key(k), pre(a1 < 256 && !mix), mixed(mix), f1(g, 256 - a1),
+          m(mix ? Mix565(g, 256 - run_w1(a1, a2) - a2, run_w1(a1, a2), a2, 0) : Mix565(g, 0, 256 - a2, a2, 0))
     {
     }
     uint32_t pair(uint32_t g1, uint32_t g2)
@@ -3295,10 +3295,10 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
                       const GroundBandT<R565, Rows>* band)
 {
     GroundRunCount out;
-    uint16_t key = pack565(g.key);
+    uint16_t key = pack565(g.key), ground = pack565(g.ground);
     int a1 = std::clamp(g.a[0], 0, 256), a2 = std::clamp(g.a[1], 0, 256), n = c.x1 - c.x0;
     if (g.n == 1) {
-        Blend565 f1(key, 256 - a1);
+        Blend565 f1(ground, 256 - a1);
         for (int y = c.y0; y < c.y1; y++) {
             if (a1 >= 256)
                 copy_px(dst.row(y) + c.x0, g.s[0].row(y) + c.x0, n);
@@ -3308,11 +3308,12 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
         return out;
     }
     bool mixed = g.bound && a1 < 256;
-    Run565 k(key, a1, a2, mixed);
+    Run565 k(key, ground, a1, a2, mixed);
     int ba = band ? std::clamp(band->a, 0, 256) : 0, wb = 8 * alpha5(ba), s = 256 - wb;
     int w1 = mixed ? run_w1(a1, a2) : 256 - a2;
     int u2 = (a2 * s + 128) >> 8, u12 = ((w1 + a2) * s + 128) >> 8, v1 = (a1 * s + 128) >> 8;
-    Join565 b(Mix565(key, s - u12, u12 - u2, u2, wb), Mix565(key, s - v1, v1, wb, 0), band ? band->key : 0, ba);
+    Join565 b(Mix565(ground, s - u12, u12 - u2, u2, wb), Mix565(ground, s - v1, v1, wb, 0), band ? band->key : 0,
+              ba);
     int xa = c.x1, xb = c.x1, ya = c.y1, yb = c.y1;
     if (band && g.bound && ba > 0 && band->mask && band->map_x && band->map_y) {
         Rect bc = band->clip.intersect(c), bs = band->src.intersect(band->s.rect());
@@ -3354,11 +3355,11 @@ GroundRunCount run888(const SurfaceT<X888, Rows>& dst, Rect c, const GroundRunT<
             copy_px(d, p, n);
         } else if (g.n == 1) {
             for (int i = 0; i < n; i++)
-                d[i] = blend_px(g.key, p[i], a1);
+                d[i] = blend_px(g.ground, p[i], a1);
         } else {
             const uint32_t* q = g.s[1].row(y) + c.x0;
             for (int i = 0; i < n; i++) {
-                uint32_t u = a1 >= 256 ? p[i] : blend_px(g.key, p[i], a1);
+                uint32_t u = a1 >= 256 ? p[i] : blend_px(g.ground, p[i], a1);
                 if (q[i] == g.key)
                     out.key++;
                 d[i] = q[i] == g.key ? u : a2 >= 256 ? q[i] : blend_px(u, q[i], a2);

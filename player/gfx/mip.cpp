@@ -916,7 +916,7 @@ int mip_pick(Rect src, const Projection& pr, fx sw) { return mip_step(src, pr) >
 
 template <class F, class L>
 MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
-               int level, MipScratch& sc, Rect clip)
+               int level, uint32_t ground, MipScratch& sc, Rect clip)
 {
     static_assert(std::is_same_v<L, Rows>, "mip levels are rows");
     using T = typename F::T;
@@ -929,7 +929,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
     if (!lv.v)
         return {};
     MipDraw out{o, used(l, level)};
-    T k = lv.k;
+    T g = ground_px<F>(ground);
     int w = o.x1 - o.x0, sh = lv.shift;
     bool near = form == MipForm::Nearest;
     T keep = keep_of<F>(pr, near);
@@ -966,14 +966,14 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
     }
     if (a <= 0 || !step) {
         for (int y = o.y0; y < o.y1; y++)
-            fill_row(dst.row(y) + o.x0, k, w);
+            fill_row(dst.row(y) + o.x0, g, w);
         return out;
     }
     if (xb < xa)
         xa = xb = o.x0;
     MipAcc s = acc(map.row(o.y0, step)), inc = (MipAcc)step;
-    auto lp = lerp_of(k, a);
-    Memo<decltype(lp), T> mo(lp, k);
+    auto lp = lerp_of(g, a);
+    Memo<decltype(lp), T> mo(lp, g);
     bool copy = a >= kMipOpaque<F>;
     const MipCol* cols = sc.cols.data();
     int pt = INT32_MIN;
@@ -992,7 +992,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             T* d = dst.row(y);
             int j = near_a(s, sh);
             if (j < lv.r.y0 || j >= lv.r.y1) {
-                fill_row(d + o.x0, k, w);
+                fill_row(d + o.x0, g, w);
                 pt = INT32_MIN;
                 continue;
             }
@@ -1004,8 +1004,8 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             pt = j;
             pd = d;
             const T* p = lv.v + (size_t)(j - lv.oy) * lv.stride;
-            fill_row(d + o.x0, k, xa - o.x0);
-            fill_row(d + xb, k, o.x1 - xb);
+            fill_row(d + o.x0, g, xa - o.x0);
+            fill_row(d + xb, g, o.x1 - xb);
             if (runs) {
                 for (const MipRun& r : sc.runs) {
                     if (copy) {
@@ -1046,7 +1046,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
         bool rows = j >= lv.r.y0 && j + 1 < lv.r.y1;
         int fa = rows ? xa : o.x1, fb = rows ? xb : o.x1;
         for (int x = o.x0; x < fa; x++) {
-            T v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : k;
+            T v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : g;
             d[x] = copy ? v : lp(v);
         }
         if (rows) {
@@ -1065,7 +1065,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             }
         }
         for (int x = fb; x < o.x1; x++) {
-            T v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : k;
+            T v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : g;
             d[x] = copy ? v : lp(v);
         }
     }
@@ -1391,7 +1391,7 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
     }
     {
         prof::Scope ps(prof::MipQp);
-        mip_qp(qp, dst, pq, qa, qf, ql, sc);
+        mip_qp(qp, dst, pq, qa, qf, ql, ground, sc);
     }
     typename F::T k = ground_px<F>(ground);
     {
@@ -1531,7 +1531,8 @@ template void mip_update<R565, Rows>(const S16&, const uint8_t*, Rect, MipLevelT
 template void mip_blocks<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, Rect, MipBlocks&);
 template MipViewT<R565> mip_view<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, const MipBlocks*);
 template MipViewT<R565> mip_view<R565, Rows>(const S16&, const uint8_t*, int, int, uint32_t);
-template MipDraw mip_qp<R565, Rows>(const L16&, const S16&, const Projection&, int, MipForm, int, MipScratch&, Rect);
+template MipDraw mip_qp<R565, Rows>(const L16&, const S16&, const Projection&, int, MipForm, int, uint32_t, MipScratch&,
+                                    Rect);
 template void mip_ground<R565, Rows>(const S16&, Rect, uint32_t);
 template int mip_menu<R565, Rows>(const L16&, const S16&, const Projection&, int, MipForm, int, MipScratch&, Rect,
                                   Rect);
@@ -1553,7 +1554,8 @@ template void mip_update<X888, Rows>(const S32&, const uint8_t*, Rect, MipLevelT
 template void mip_blocks<X888, Rows>(const S32&, const uint8_t*, Rect, uint32_t, Rect, MipBlocks&);
 template MipViewT<X888> mip_view<X888, Rows>(const S32&, const uint8_t*, Rect, uint32_t, const MipBlocks*);
 template MipViewT<X888> mip_view<X888, Rows>(const S32&, const uint8_t*, int, int, uint32_t);
-template MipDraw mip_qp<X888, Rows>(const L32&, const S32&, const Projection&, int, MipForm, int, MipScratch&, Rect);
+template MipDraw mip_qp<X888, Rows>(const L32&, const S32&, const Projection&, int, MipForm, int, uint32_t, MipScratch&,
+                                    Rect);
 template void mip_ground<X888, Rows>(const S32&, Rect, uint32_t);
 template int mip_menu<X888, Rows>(const L32&, const S32&, const Projection&, int, MipForm, int, MipScratch&, Rect,
                                   Rect);

@@ -178,8 +178,10 @@ template <class F = LiveF, class L = LiveL> struct GroundRunT {
     SurfaceT<F, L> s[2]{};
     int a[2] = {0, 0};
     int n = 0;
-    uint32_t key = 0;
+    uint32_t key, ground;
     bool bound = false;
+
+    GroundRunT(uint32_t k, uint32_t g) : key(k), ground(g) {}
 };
 template <class F = LiveF, class L = LiveL> struct GroundBandT {
     SurfaceT<F, L> s{};

@@ -20,79 +20,38 @@ ui/albcol.cpp|c.ground(kScreen, tok::color_bg);|1
 ui/app.cpp|fonts_.draw(warm, ts, it.name, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);|1
-ui/app.cpp|mip_build(s, m, kScreen, tok::color_bg, menu1_);|2
-ui/app.cpp|MipLayer l{mip_view(s, m, kScreen, tok::color_bg), mip_view(menu1_)};|1
-ui/app.cpp|project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, out);|1
-ui/app.cpp|mip_build(s, nullptr, panel, tok::color_bg, qp1_);|1
-ui/app.cpp|MipLayer l{mip_view(s, nullptr, panel, tok::color_bg), mip_view(qp1_)};|1
-ui/app.cpp|MipLayer l{mip_view(qpl_.surface(), nullptr, panel, tok::color_bg), mip_view(qp1_)};|1
-ui/app.cpp|project_sprite(s, qp_.panel(), qp_projection(0), tok::color_bg, out);|1
-ui/app.cpp|c.ground(kScreen, tok::color_bg);|9
+ui/app.cpp|mip_build(s, nullptr, panel, tok::key_layer, qp1_);|1
+ui/app.cpp|MipLayer l{mip_view(s, nullptr, panel, tok::key_layer), mip_view(qp1_)};|1
+ui/app.cpp|MipLayer l{mip_view(qpl_.surface(), nullptr, panel, tok::key_layer), mip_view(qp1_)};|1
+ui/app.cpp|c.ground(kScreen, tok::color_bg);|2
 ui/app.cpp|c.ground(clip, tok::color_bg);|1
-ui/app.cpp|rc.ground(rc.surface().rect(), tok::color_bg);|1
-ui/app.cpp|lr_.l0 = mip_view(ring_.surface(), ring_.mask.data(), rr.x0, rr.y0, tok::color_bg);|1
-ui/app.cpp|c.ground(pp.r, tok::color_bg);|1
-ui/app.cpp|mip_blocks(s, m, kScreen, tok::color_bg, box, menu0_);|1
-ui/app.cpp|mip_blocks(s, m, qp_.panel(), tok::color_bg, box, qp0_);|1
-ui/app.cpp|mip_build(qs, qm, panel, tok::color_bg, qp1_);|2
-ui/app.cpp|mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);|3
-ui/app.cpp|lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), mip_view(qp1_)};|2
-ui/app.cpp|mip_build(ms, mm, kScreen, tok::color_bg, menu1_);|2
-ui/app.cpp|mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);|3
-ui/app.cpp|lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};|5
-ui/app.cpp|project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, sp);|1
-ui/app.cpp|project_sprite(s, m..., panel, qp_projection(0), tok::color_bg, sp);|1
-ui/app.cpp|lc.ground(wr, tok::color_bg);|1
 ui/app.cpp|fonts_.draw(lc, ws, kOsName, to64(kHome.text_x), wb, kWhite, mark_alpha(t));|1
-ui/app.cpp|mip_blocks(ms, mm, kScreen, tok::color_bg, wr, menu0_);|1
-ui/app.cpp|lv.k = MipT<LiveF>::pack(tok::color_bg);|1
-ui/app.cpp|mip_blocks(s, m, lv.src, tok::color_bg, band, *b0);|1
-ui/app.cpp|lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), MipView{}};|1
-ui/app.cpp|lm_ = {mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};|1
-ui/app.cpp|mip_blocks(ms, mm, kScreen, tok::color_bg, rs[k], menu0_);|1
-ui/app.cpp|lm_.l0 = mip_view(ms, mm, kScreen, tok::color_bg, &menu0_);|1
-ui/app.cpp|mip_build(qp_layer().surface(), mask_of(qp_layer()), panel, tok::color_bg, qp1_);|1
-ui/app.cpp|gpu_fill(0, mip_view(qs, qm, panel, tok::color_bg), INT_MAX, INT_MAX);|1
-ui/app.cpp|MipView mv = r.row == 0 ? mip_view(qs, qm, panel, tok::color_bg) : mip_view(qp1_);|1
-ui/app.cpp|mip_blocks(layer_[1].surface(), mask_of(layer_[1]), kScreen, tok::color_bg, kScreen, menu0_);|1
-ui/app.cpp|MipView l0 = mip_view(ms, mask_of(layer_[1]), kScreen, tok::color_bg), l1 = mip_view(menu1_);|1
-ui/app.cpp|project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg, alpha256(am));|1
-ui/app.cpp|project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,|1
 ui/app.cpp|mip_pan(lq_, ink, dst, pq, mip_alpha<LiveF>(aq), fq, lq, pm, mip_alpha<LiveF>(am), fm, lm, tok::color_bg,|1
-ui/app.cpp|mip_blocks(s, m, kScreen, tok::color_bg, kScreen, menu0_);|1
-ui/app.cpp|lm_ = {mip_view(s, m, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};|1
-ui/app.cpp|mip_build(s, nullptr, qp_.panel(), tok::color_bg, qp1_);|1
-ui/app.cpp|lq_ = {mip_view(s, nullptr, qp_.panel(), tok::color_bg), mip_view(qp1_)};|1
+ui/app.cpp|mip_build(s, nullptr, qp_.panel(), tok::key_layer, qp1_);|1
+ui/app.cpp|lq_ = {mip_view(s, nullptr, qp_.panel(), tok::key_layer), mip_view(qp1_)};|1
 ui/app.cpp|key.l0.m = key.l1.m = nullptr;|1
-ui/app.cpp|MipView views[2] = {mip_view(ms, mask_of(layer_[1]), kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};|1
-ui/app.cpp|MipView v = s == 0   ? mip_view(l.surface(), mask_of(l), qp_.panel(), tok::color_bg)|1
-ui/app.cpp|: s == 2 ? mip_view(l.surface(), mask_of(l), kScreen, tok::color_bg)|1
-ui/app.cpp|MipView v = mip_view(b.surface(), mask_of(b), kScreen, tok::color_bg);|1
-ui/app.cpp|c.ground(s.rect(), tok::color_bg);|1
 ui/app.cpp|px(watermark_baseline()) - mt.y0, kWhite, 256);|1
-ui/app.cpp|mip_build(s, mt.m.data(), local, tok::color_bg, mt.l1);|1
-ui/app.cpp|mt.v0 = mip_view(s, mt.m.data(), local, tok::color_bg);|1
-ui/app.cpp|MipView v = mip_view(layer_[1].surface(), m, at, tok::color_bg);|1
 ui/app.cpp|over_fr_.reset(tok::color_bg, "overland", (int)phase_, (int)Over::None, 0);|1
-ui/app.cpp|c.ground(l.px.surface().rect(), tok::color_bg);|2
-ui/app.cpp|l.v = mip_view(l.px.surface(), l.px.mask.data(), 0, 0, tok::color_bg);|1
 ui/app.cpp|np_source(now, true, tok::color_black);|2
 ui/app.cpp|np_source(now, false, tok::color_black);|2
-ui/app.cpp|np_.render(c, now, false, true, tok::color_bg, {}, band);|1
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|r.key = tok::color_black;|1
-ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q, band);|1
-ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q);|1
-ui/app.cpp|np_src_ground_ = tok::color_bg;|1
 ui/app.cpp|o->rgb = kWhite;|9
-ui/app.cpp|r.key = tok::color_bg;|22
-ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(ovpage_.surface(), nullptr, kScreen, tok::color_bg);|1
+ui/app.cpp|c.ground(dmg, c.keyed() ? tok::key_layer : tok::color_bg);|1
+ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen, tok::key_layer);|1
+ui/app.cpp|MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::key_layer);|1
+ui/app.cpp|l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);|1
+ui/app.cpp|l.v = mip_view(np_page_.surface(), nullptr, kScreen, tok::key_layer);|1
+ui/app.cpp|l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::key_layer);|1
+ui/app.cpp|l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::key_layer);|1
+ui/app.cpp|up += gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, tok::color_bg);|1
+ui/app.cpp|int64_t up = r.empty() ? 0 : gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, tok::color_bg);|1
+ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::key_layer);|1
+ui/app.cpp|l.v = mip_view(s, nullptr, 0, 0, tok::key_layer);|1
 ui/app.cpp|rgb = app->piv_flat_ ? tok::color_bg : blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));|1
 ui/app.cpp|s.flat = piv_flat_ ? (int)(tok::color_bg & 0xFFFFFF) : l->flat;|1
 ui/app.cpp|l.flat = gradient_a(0) == 0 ? (int)(tok::color_bg & 0xFFFFFF) : -1;|1
 ui/app.cpp|f.reset(tok::color_bg, "t5", (int)phase_, (int)over_, kFrameFull);|1
-ui/app.cpp|np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::color_bg);|1
 ui/app.cpp|f.reset(tok::color_bg, "wake", (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|f.reset(saver_.laid_ground() ? tok::color_bg : tok::color_black, black ? "saver-black" : "saver-np", (int)phase_,|1
 ui/app.cpp|np_source(now, true, tok::color_black, true);|1
@@ -117,49 +76,26 @@ ui/app.cpp|lc.fill(kScreen, tok::color_bgElevated);|1
 ui/app.cpp|fonts_.draw(c, es, "close", x64, base, kWhite, a);|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_black);|1
 ui/app.cpp|np_.render(wc, now, false, false, kWhite);|1
-ui/app.cpp|np_.render(c, now, false, false, tok::color_bg);|1
 ui/app.cpp|draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);|1
 ui/app.cpp|draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);|1
-ui/app.cpp|c.ground(dmg, tok::color_bg);|1
 ui/app.cpp|kWhite, watermark_a))|1
 ui/app.cpp|ok = fonts_.draw(c, ts, items_[i].name, r.x64, r.base, kWhite, r.a) && ok;|1
 ui/app.cpp|ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v) && ok;|1
 ui/app.cpp|bool ok = fonts_.draw(c, part ? ss : ts, text, item_pad() * 64 + frac, pen_y, kWhite, 256);|1
-ui/app.cpp|l.v = mip_view(l.px.surface(), l.px.mask.data(), r, tok::color_bg);|1
 ui/app.cpp|f.reset(tok::color_bg, "home", (int)Phase::Home, (int)Over::None, full ? kFrameFull : 0u);|1
 ui/app.cpp|f.reset(tok::color_bg, "home", (int)Phase::Home, (int)Over::None, kFrameFront | (damage.empty() ? kFrameFull : 0));|1
 ui/app.cpp|f.reset(tok::color_bg, "pan", (int)Phase::Home, (int)Over::None, kFrameFull | kFramePan);|1
 ui/app.cpp|rgb = blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));|1
 ui/app.cpp|blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(std::clamp(y - 1, 0, kPortraitH - 1)));|1
-ui/app.cpp|l.v = mip_view(Surface{t.mem.data(), t.w, t.w, t.h}, mv_.tile_mask.data(), 0, 0, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(ps, mv_.pivrow.mask.data(), ps.rect(), tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(ts, mv_.tail.mask.data(), ts.rect(), tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(s.surface(), s.mask.data(), ring ? at.x0 : 0, at.y0, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen, tok::color_bg);|1
-ui/app.cpp|MipView v = mip_view(cpu, cm, kScreen, tok::color_bg);|1
-ui/app.cpp|MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(content_.surface(), nullptr, kScreen, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(np_page_.surface(), nullptr, kScreen, tok::color_bg);|1
 ui/app.cpp|Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader)|1
-ui/app.cpp|l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::color_bg);|1
-ui/app.cpp|c.ground(area, tok::color_bg);|1
 ui/app.cpp|c.coverage(r.cov.data(), r.w, r.h, 0, 0, kWhite, 256);|1
-ui/app.cpp|mip_build(s, r.color.mask.data(), area, tok::color_bg, r.l1);|1
-ui/app.cpp|mip_blocks(s, r.color.mask.data(), area, tok::color_bg, area, r.b0);|1
 ui/app.cpp|mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);|1
-ui/app.cpp|r.layer = {mip_view(r.color.surface(), r.color.mask.data(), area, tok::color_bg, &r.b0), mip_view(r.l1)};|1
 ui/app.cpp|r.layer = {mip_cover(r.cov.data(), (size_t)r.w, area, kWhite, &r.b0), mip_view(r.l1)};|1
-ui/app.cpp|c.ground(band, tok::color_bg);|3
-ui/app.cpp|c.ground(Rect{0, 0, w, y1 - y0}, tok::color_bg);|1
+ui/app.cpp|c.ground(band, tok::color_bg);|2
 ui/app.cpp|f.reset(tok::color_bg, "move", (int)phase_, (int)Over::None, kFrameFull);|2
 ui/app.cpp|{0, 0, kPortraitW, std_px(tok::pivotTop)}, {}, tok::color_pageHeader);|1
 ui/app.cpp|kScreen, {}, kWhite) &&|1
 ui/app.cpp|m.tile.mem.assign((size_t)grid * grid, LiveF::pack(tok::color_tile));|1
-ui/app.cpp|c.ground(c.surface().rect(), tok::color_bg);|1
-ui/app.cpp|np_.render(c, now_, false, false, tok::color_bg, q, band);|1
-ui/app.cpp|np_.render(c, m.np_leave_at, false, false, tok::color_bg, NpParts{}, b);|1
 ui/app.cpp|np_.render(c, at, false, false, tok::color_bg, q, band);|1
 ui/app.cpp|f.reset(tok::color_bg, "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|fill(kOverBand, band, tok::color_bg, 256);|1
@@ -175,10 +111,9 @@ ui/app.cpp|Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);|1
 ui/app.cpp|c.fill(kScreen, tok::color_black);|1
 ui/app.cpp|c.fill(b, tok::color_bg);|1
 ui/app.cpp|c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,|1
-ui/app.cpp|c.ground(r, tok::color_bg);|2
+ui/app.cpp|c.ground(r, tok::color_bg);|1
 ui/app.cpp|if (!fonts_.draw(c, ss, items_[i].sub, to64(tok::homeTextX) + to64(tok::homeSubtitleX), base, kWhite,|1
 ui/app.h|a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), tok::color_bg);|1
-ui/app.h|uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0, np_shifts_ = 0;|1
 ui/appspage.cpp|draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));|1
 ui/appspage.cpp|clip, {}, kWhite))|1
 ui/appspage.cpp|{tx, top, right, top + px(tok::detailRow)}, {}, kWhite))|1
@@ -213,11 +148,9 @@ ui/eqpane.cpp|ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitc
 ui/eqpane.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256);|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256, z);|1
-ui/glbackend.cpp|c.ground(sc.surface().rect(), tok::color_bg);|1
-ui/glbackend.cpp|MipView v = mip_view(l.surface(), l.mask.data(), l.surface().rect(), tok::color_bg);|1
-ui/glbackend.cpp|c.ground(lb, tok::color_bg);|1
-ui/glbackend.cpp|m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::color_bg);|1
-ui/glbackend.cpp|mip_build(r.s, nullptr, r.s.rect(), tok::color_bg, m.half);|1
+ui/glbackend.cpp|up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, tok::color_bg);|1
+ui/glbackend.cpp|up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, tok::color_bg);|1
+ui/glbackend.cpp|mip_build(r.s, nullptr, r.s.rect(), tok::key_layer, m.half);|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
 ui/hub.cpp|cell.accent ? accent(ui_scheme()) : kWhite);|1
 ui/hub.cpp|alpha256(caption_role().alpha), cap, {}, kWhite);|1
@@ -274,7 +207,6 @@ ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], size
 ui/nowplaying.cpp|c.blend(band, tok::color_bg, parts.ground_a);|1
 ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);|1
 ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|2
-ui/nowplaying.cpp|c.ground(c.bound(), tok::color_bg);|2
 ui/nowplaying.cpp|render(c, now, false, false, tok::color_bg, NpParts{}, band);|1
 ui/nowplaying.cpp|f->rgb = tok::color_bg;|1
 ui/nowplaying.h|void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,|1
@@ -285,10 +217,8 @@ ui/overlay.cpp|f.draw(c, value_style(i), v.c_str(), vx[(size_t)i], vb, i == edit
 ui/overlay.cpp|uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;|1
 ui/overlay.cpp|border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));|1
 ui/overlay.cpp|kWhite, alpha256(sz().listCount.alpha));|1
-ui/overlay.cpp|c.ground(kScreen, tok::color_bg);|1
 ui/overlay.cpp|f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focused ? tok::alpha_full : role::jumpExit.alpha));|1
 ui/overlay.cpp|c.fill(c.clip(), tok::color_bg);|1
-ui/overlay.cpp|c.ground(c.clip(), tok::color_bg);|1
 ui/overlay.cpp|border(c, t, bw, kWhite, ba);|2
 ui/overlay.cpp|draw_centered(c, glyphs_->glyph("searchRing", g), cx, cy, kWhite, a);|1
 ui/overlay.cpp|draw_centered(c, glyphs_->glyph("searchHandle", g), cx, cy, kWhite, a);|1
@@ -408,26 +338,21 @@ ui/svcpage.cpp|c.fill(band, tok::color_bg);|1
 ui/svcpage.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1
-ui/app.cpp|c.ground(b, tok::color_bg);|2
 ui/app.cpp|c.ground(fr, tok::color_bg);|1
-ui/app.cpp|MipLayer l{mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};|1
-ui/app.cpp|gpu_fill(2, mip_view(ms, mm, kScreen, tok::color_bg), INT_MAX, INT_MAX);|1
 ui/app.cpp|c.ground(sr, tok::color_bg);|1
 ui/app.cpp|c.ground(strip, tok::color_bg);|1
 ui/detail.h|PaneGround pivot_ground() const { return PaneGround::flat(tok::color_bg); }|1
 ui/svcpage.h|return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg);|1
 ui/app.cpp|cut.l0 = mip_cover(lq_.l0.m, lq_.l0.stride, lq_.l0.src, tok::color_bg, lq_.l0.blocks);|1
 ui/app.cpp|r.under = tok::color_tile;|1
-ui/app.cpp|l.v = mip_view(s, nullptr, 0, 0, tok::color_bg);|1
 ui/app.cpp|c.fill(band, tok::color_bg);|1
 ui/app.cpp|c.fill(at, tok::color_bg);|2
 ui/app.cpp|f.reset(tok::color_bg, "album", (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|o->rgb = tok::color_tile;|1
-ui/app.cpp|(unsigned)tok::color_bg, m.leave_opaque ? "Opaque" : "Masked", np_.backdrop_ref() != nullptr,|1
 ui/app.cpp|bc.fill(Rect{0, 0, kPortraitW, 2 * n}, tok::color_bg);|1
 ui/app.cpp|c.fill(alb_ahead_at_, tok::color_bg);|1
 ui/app.cpp|c.fill(pband, tok::color_bg);|1
 ui/app.cpp|c.fill(Rect{0, top, kPortraitW, kPortraitH}, tok::color_black);|1
 ui/app.cpp|c.ground(panel, tok::color_bg);|1
 ui/app.cpp|c.blend(panel, tok::color_bg, 256 - pa);|1
-ui/app.cpp|Pix g = LiveF::pack(tok::color_bg);|1
+ui/app.cpp|l.v = mip_view(ovpage_.surface(), nullptr, kScreen, tok::key_layer);|1

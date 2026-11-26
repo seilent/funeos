@@ -46,10 +46,10 @@ bool gl_pan_map(const double* m, double x, double y, double* u, double* v)
     return true;
 }
 
-uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j)
+uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j, uint32_t ground)
 {
     if (i < lv.r.x0 || i >= lv.r.x1 || j < lv.r.y0 || j >= lv.r.y1)
-        return coverage ? 0u : 0xFF000000u | (lv.k & 0xFFFFFF);
+        return coverage ? 0u : 0xFF000000u | (ground & 0xFFFFFF);
     size_t a = (size_t)(j - lv.oy) * lv.stride + (size_t)(i - lv.ox);
     uint32_t v = lv.v[a] & 0xFFFFFF;
     if (!coverage)
@@ -79,14 +79,16 @@ GlPanTex gl_pan_geom(const MipViewT<X888>& lv)
     return t;
 }
 
-void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out)
+void gl_pan_cover_texture(const MipViewT<X888>& lv, GlPanTex& out) { gl_pan_texture(lv, true, out, 0); }
+
+void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out, uint32_t ground)
 {
     Rect r = lv.r;
     out = gl_pan_geom(lv);
     out.px.resize((size_t)out.w * out.h);
     for (int j = 0; j < out.h; j++)
         for (int i = 0; i < out.w; i++)
-            out.px[(size_t)j * out.w + i] = gl_pan_texel(lv, coverage, r.x0 - 1 + i, r.y0 - 1 + j);
+            out.px[(size_t)j * out.w + i] = gl_pan_texel(lv, coverage, r.x0 - 1 + i, r.y0 - 1 + j, ground);
 }
 
 void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst, int n, int stride, int fold)
@@ -104,13 +106,13 @@ void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst,
 }
 
 int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride,
-                          int fold)
+                          int fold, uint32_t ground)
 {
     Rect r = lv.r;
     texels = texels.intersect({r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1});
     if (texels.empty())
         return 0;
-    uint32_t k = lv.k & 0xFFFFFF, edge = coverage ? 0u : 0xFF000000u | k;
+    uint32_t k = lv.k & 0xFFFFFF, edge = coverage ? 0u : 0xFF000000u | (ground & 0xFFFFFF);
     uint32_t sub[256];
     if (coverage)
         for (int m = 0; m < 256; m++) {
@@ -164,9 +166,15 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
     return (int64_t)w * (texels.y1 - texels.y0) * n * (int64_t)sizeof(uint32_t);
 }
 
-int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride)
+int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride,
+                          uint32_t ground)
 {
-    return gl_pan_write_rect(lv, coverage, texels, &dst, 1, stride);
+    return gl_pan_write_rect(lv, coverage, texels, &dst, 1, stride, 0, ground);
+}
+
+int64_t gl_pan_cover_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold)
+{
+    return gl_pan_write_rect(lv, true, texels, dst, n, stride, fold, 0);
 }
 
 int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold)

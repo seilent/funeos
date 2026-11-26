@@ -1848,7 +1848,7 @@ void NowPlaying::render_ticks(Canvas& c, int64_t now, int oy)
 {
     Scope scope(Fit::Kept, "np");
     parts_ = {};
-    c.ground(c.bound(), tok::color_bg);
+    c.ground(c.bound(), tok::key_layer);
     draw_times(c, now, oy);
 }
 
@@ -1856,7 +1856,7 @@ void NowPlaying::render_status(Canvas& c, int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     parts_ = {};
-    c.ground(c.bound(), tok::color_bg);
+    c.ground(c.bound(), tok::key_layer);
     draw_status_bar(c, now);
 }
 

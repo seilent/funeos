@@ -20,11 +20,14 @@ void gl_pan_inverse(const Projection& pr, double* m);
 void gl_pan_forward(const Projection& pr, const GlPanTex& t, double* h);
 bool gl_pan_map(const double* m, double x, double y, double* u, double* v);
 GlPanTex gl_pan_geom(const MipViewT<X888>& lv);
-void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out);
-uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j);
-int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride);
+void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out, uint32_t ground);
+void gl_pan_cover_texture(const MipViewT<X888>& lv, GlPanTex& out);
+uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j, uint32_t ground);
+int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride,
+                          uint32_t ground);
 int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride,
-                          int fold = 0);
+                          int fold, uint32_t ground);
+int64_t gl_pan_cover_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold = 0);
 int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold = 0);
 void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst, int n, int stride, int fold);
 

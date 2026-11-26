@@ -45,7 +45,7 @@ Pix page_ground_row(const Canvas& c, Scheme s, int y)
 {
     uint32_t bg = palette(s).bg;
     if (c.keyed())
-        return LiveF::pack(bg);
+        return LiveF::pack(tok::key_layer);
     int a = g_off ? 0 : alpha256(tok::pageSurface_alphaTop), span = std::max(1, kPortraitH);
     return LiveF::pack(blend_px(bg, accent(s), a - a * std::clamp(y, 0, span) / span));
 }

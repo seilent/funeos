@@ -140,7 +140,7 @@ int main(int argc, char** argv)
     std::string outdir = argv[3];
     mkdir(outdir.c_str(), 0755);
     size_t n = (size_t)kPortraitW * kPortraitH;
-    uint32_t bg = tok::color_bg & 0xFFFFFF;
+    uint32_t key = tok::key_layer & 0xFFFFFF, bg = tok::color_bg & 0xFFFFFF;
     std::vector<uint32_t> rm(n), rq(n), rb(n);
     if (!load_raw(argv[1], rm) || !load_raw(argv[2], rq)) {
         printf("RESULT glerr want menu and qp as %dx%d XRGB rows\n", kPortraitW, kPortraitH);
@@ -153,20 +153,20 @@ int main(int argc, char** argv)
     bool masks = load_mask(dir + "/menu.mask", mm) && load_mask(dir + "/qp.mask", qm);
     if (!masks)
         for (size_t i = 0; i < n; i++) {
-            mm[i] = rm[i] == bg ? 0 : 255;
-            qm[i] = rq[i] == bg ? 0 : 255;
+            mm[i] = rm[i] == key ? 0 : 255;
+            qm[i] = rq[i] == key ? 0 : 255;
         }
     MipLevelT<X888> mq1, mm1;
     MipBlocks mm0, mq0;
     MipScratch msc;
     mip_alloc(mq1, qpr, true);
     mip_alloc(mm1, kScreen, true);
-    mip_build(sm, mm.data(), kScreen, bg, mm1);
-    mip_blocks(sm, mm.data(), kScreen, bg, kScreen, mm0);
-    mip_build(sq, qm.data(), qpr, bg, mq1);
-    mip_blocks(sq, qm.data(), qpr, bg, qpr, mq0);
-    MipLayerT<X888> lq{mip_view(sq, qm.data(), qpr, bg, &mq0), mip_view(mq1)};
-    MipLayerT<X888> lm{mip_view(sm, mm.data(), kScreen, bg, &mm0), mip_view(mm1)};
+    mip_build(sm, mm.data(), kScreen, key, mm1);
+    mip_blocks(sm, mm.data(), kScreen, key, kScreen, mm0);
+    mip_build(sq, qm.data(), qpr, key, mq1);
+    mip_blocks(sq, qm.data(), qpr, key, qpr, mq0);
+    MipLayerT<X888> lq{mip_view(sq, qm.data(), qpr, key, &mq0), mip_view(mq1)};
+    MipLayerT<X888> lm{mip_view(sm, mm.data(), kScreen, key, &mm0), mip_view(mm1)};
     printf("RESULT glerr layers %s %s bg %06x qp %dx%d, masks %s\n", argv[1], argv[2], bg, qpr.x1, qpr.y1,
            masks ? "menu.mask qp.mask" : "binary (not bg)");
 
@@ -209,12 +209,12 @@ int main(int argc, char** argv)
     gl.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     PanLayer q, m, qo;
-    gl_pan_texture(lq.l0, true, q.tex[0]);
-    gl_pan_texture(lq.l1, true, q.tex[1]);
-    gl_pan_texture(lm.l0, true, m.tex[0]);
-    gl_pan_texture(lm.l1, true, m.tex[1]);
-    gl_pan_texture(lq.l0, false, qo.tex[0]);
-    gl_pan_texture(lq.l1, false, qo.tex[1]);
+    gl_pan_texture(lq.l0, true, q.tex[0], bg);
+    gl_pan_texture(lq.l1, true, q.tex[1], bg);
+    gl_pan_texture(lm.l0, true, m.tex[0], bg);
+    gl_pan_texture(lm.l1, true, m.tex[1], bg);
+    gl_pan_texture(lq.l0, false, qo.tex[0], bg);
+    gl_pan_texture(lq.l1, false, qo.tex[1], bg);
     for (PanLayer* l : {&q, &m, &qo})
         for (int i = 0; i < 2; i++)
             l->id[i] = upload(gl, l->tex[i]);
@@ -230,7 +230,7 @@ int main(int argc, char** argv)
         for (int r = 0; ok && r < kTimes; r++) {
             int64_t a = now_ns();
             for (int i = 0; i < 4; i++)
-                gl_pan_write_rect(*views[i], cov[i], views[i]->r.grow(1), maps[i].px, (int)(maps[i].pitch / 4));
+                gl_pan_write_rect(*views[i], cov[i], views[i]->r.grow(1), maps[i].px, (int)(maps[i].pitch / 4), bg);
             tw.push_back(now_ns() - a);
         }
         bool same = ok;

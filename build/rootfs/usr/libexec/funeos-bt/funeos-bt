@@ -122,30 +122,46 @@ take() {
     trap 'exit 1' TERM INT
 }
 
+left_after() {
+    local s=$1 t0 n left still
+    shift
+    left=$*
+    t0=$(cs)
+    while [ -n "$left" ] && [ $(($(cs) - t0)) -lt $s ]; do
+        sleep 0.1
+        still=
+        for n in $left; do
+            named "${n#*:}" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && still="$still $n"
+        done
+        left=$still
+    done
+    echo $left
+}
+
 reap() {
-    local n p left= i
+    local s=$1 n p left=
+    shift
     for n in "$@"; do
         p=$(pid_of "$n") || continue
         kill -TERM "$p" 2> /dev/null
         say "term $n $p"
         left="$left $n:$p"
     done
-    for i in 1 2 3 4 5 6 7 8 9 10; do
-        [ -n "$left" ] || break
-        local still=
-        for n in $left; do
-            named "${n#*:}" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && still="$still $n"
-        done
-        left=$still
-        [ -n "$left" ] && sleep 0.2
-    done
+    left=$(left_after "$s" $left)
     for n in $left; do
         p=${n#*:}
         named "$p" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && kill -9 "$p" 2> /dev/null && say "kill ${n%%:*} $p"
     done
+    left_after 10 $left > /dev/null
     for n in "$@"; do
         rm -f "$run/$n.pid"
     done
+}
+
+down() {
+    reap 60 bluealsad
+    reap 100 bluetoothd
+    reap 40 hciattach bus
 }
 
 wait_for() {
@@ -201,7 +217,7 @@ uart_wake() {
 }
 
 stop_body() {
-    reap bluealsad bluetoothd hciattach bus
+    down
     rm -f "$run/bluealsad.role" "$sock"
     [ $fam = a105 ] && uart_wake disabled
     rf_off && say "rfkill 0"
@@ -356,7 +372,7 @@ cmd_init() {
     rf_ok || exit 1
     true > "$ok" || failed "$ok not written"
     mkdir -p "$run" "$(dirname "$sock")"
-    reap bluealsad bluetoothd hciattach bus
+    down
     rm -f "$run/bluealsad.role"
     rf_off
     sleep "$off"
@@ -410,7 +426,7 @@ cmd_role() {
         *) echo "usage: funeos-bt role sink|source|none [ARGS] | --query" >&2; exit 2 ;;
     esac
     take "$wait" || exit 1
-    reap bluealsad
+    reap 200 bluealsad
     rm -f "$run/bluealsad.role"
     [ $role = none ] && exit 0
     [ -e "$ok" ] && pid_of bluetoothd > /dev/null || { say "role $role refused, no stack"; exit 1; }

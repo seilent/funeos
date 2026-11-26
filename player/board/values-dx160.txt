@@ -91,8 +91,7 @@ trait kMoveMaskResident 1
 trait kPressArriveHome 0
 trait kTilePrewarm 0
 trait kHasNav 0
-trait kHasSize 1
-trait kKeptSheet 0
+trait kScaleRow 0
 trait kBootLogo 0
 trait kRescue 0
 trait kRescueKey -1
@@ -231,7 +230,6 @@ type Pix 4
 type Presenter fd::DrmPresenter
 type Backend fd::CpuBackend
 tok u 4.5
-tok size.largeScale 120
 pred ab 0
 pred cpuboost 0
 pred drm_presenter 1

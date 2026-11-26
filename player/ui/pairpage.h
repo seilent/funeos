@@ -30,8 +30,8 @@ public:
 
 private:
     int lift_ = 0;
-    std::vector<std::string> hint_lines_[2];
-    std::string hint_for_[2];
+    std::vector<std::string> hint_lines_;
+    std::string hint_for_;
     Coverage arc_;
     bool arc_have_ = false;
     int arc_sweep_ = -1;

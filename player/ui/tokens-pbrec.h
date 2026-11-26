@@ -1769,13 +1769,6 @@ inline constexpr Token kTokens[] = {
     {"npLyricPitch", "31.2", "u", 2044723},
     {"npLyricBottom", "256", "u", 16777216},
     {"lockLyricBaseline", "224", "u", 14680064},
-    {"size.largeScale", "120", "pct", 7864320},
-    {"large.type.npTitle.size", "32", "u", 2097152},
-    {"large.type.npNext.size", "16", "u", 1048576},
-    {"large.type.npAlbum.size", "22", "u", 1441792},
-    {"large.npLyricPitch", "38.2", "u", 2503475},
-    {"large.npNextPitch", "22", "u", 1441792},
-    {"large.npAlbumPitch", "26", "u", 1703936},
     {"wifi.levelHigh", "-60", "dbm", -3932160},
     {"wifi.levelMid", "-70", "dbm", -4587520},
     {"gesture.swipe", "45", "u", 2949120},
@@ -1790,22 +1783,7 @@ inline constexpr Token kTokens[] = {
     {"adjustNumberDrop", "0.35", "ratio", 22938},
     {"backdrop.coverSigma", "6", "u", 393216},
     {"backdrop.coverGrid", "0.25", "ratio", 16384},
-    {"size.keptTextMax", "16.8", "u", 1101005},
-    {"npNextDropLarge", "16.52", "u", 1082655},
-    {"npNextLinePitchLarge", "14.16", "u", 927990},
-    {"npNextCountLarge", "1", "count", 65536},
-    {"npNextNavCountLarge", "0", "count", 0},
-    {"npTimeBaselineLarge", "17.79", "u", 1165885},
     {"npTimePairGap", "2", "u", 131072},
-    {"tileCaptionDropLarge", "13.2", "u", 865075},
-    {"tileCaptionPitchLarge", "13.2", "u", 865075},
-    {"tileCaptionBandLarge", "28.8", "u", 1887437},
-    {"tileCellHLarge", "93.8", "u", 6147277},
-    {"tileRowPitchLarge", "105.8", "u", 6933709},
-    {"qpHintBaseLarge", "13.44", "u", 880804},
-    {"qpHintStepLarge", "12.0", "u", 786432},
-    {"detailTitlePitchLarge", "18", "u", 1179648},
-    {"detailSubPitchLarge", "15.6", "u", 1022362},
     {"homeMenuXLand", "240", "u", 15728640},
     {"homePitchLand", "48", "u", 3145728},
     {"homeFirstBaselineLand", "48", "u", 3145728},
@@ -1861,7 +1839,7 @@ inline constexpr Token kTokens[] = {
     {"npSeekBandX1Land", "192", "u", 12582912},
     {"npSeekBandBottomLand", "267.8", "u", 17550541},
 };
-inline constexpr int kTokenCount = 1849;
+inline constexpr int kTokenCount = 1827;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -3621,96 +3599,74 @@ inline constexpr int32_t npMarkHit = (int32_t)kTokens[1754].num;
 inline constexpr int32_t npLyricPitch = (int32_t)kTokens[1755].num;
 inline constexpr int32_t npLyricBottom = (int32_t)kTokens[1756].num;
 inline constexpr int32_t lockLyricBaseline = (int32_t)kTokens[1757].num;
-inline constexpr int32_t size_largeScale = (int32_t)kTokens[1758].num;
-inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[1759].num;
-inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[1760].num;
-inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[1761].num;
-inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[1762].num;
-inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[1763].num;
-inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[1764].num;
-inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[1765].num;
-inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[1766].num;
-inline constexpr int32_t gesture_swipe = (int32_t)kTokens[1767].num;
-inline constexpr int32_t gesture_edge = (int32_t)kTokens[1768].num;
-inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[1769].num;
-inline constexpr int32_t gesture_bottom = (int32_t)kTokens[1770].num;
-inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[1771].num;
-inline constexpr int32_t navH = (int32_t)kTokens[1772].num;
-inline constexpr int32_t navGlyph = (int32_t)kTokens[1773].num;
-inline constexpr int32_t adjustExit = (int32_t)kTokens[1774].num;
-inline constexpr int32_t adjustColumn = (int32_t)kTokens[1775].num;
-inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[1776].num;
-inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[1777].num;
-inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[1778].num;
-inline constexpr int32_t size_keptTextMax = (int32_t)kTokens[1779].num;
-inline constexpr int32_t npNextDropLarge = (int32_t)kTokens[1780].num;
-inline constexpr int32_t npNextLinePitchLarge = (int32_t)kTokens[1781].num;
-inline constexpr int32_t npNextCountLarge = (int32_t)kTokens[1782].num;
-inline constexpr int32_t npNextNavCountLarge = (int32_t)kTokens[1783].num;
-inline constexpr int32_t npTimeBaselineLarge = (int32_t)kTokens[1784].num;
-inline constexpr int32_t npTimePairGap = (int32_t)kTokens[1785].num;
-inline constexpr int32_t tileCaptionDropLarge = (int32_t)kTokens[1786].num;
-inline constexpr int32_t tileCaptionPitchLarge = (int32_t)kTokens[1787].num;
-inline constexpr int32_t tileCaptionBandLarge = (int32_t)kTokens[1788].num;
-inline constexpr int32_t tileCellHLarge = (int32_t)kTokens[1789].num;
-inline constexpr int32_t tileRowPitchLarge = (int32_t)kTokens[1790].num;
-inline constexpr int32_t qpHintBaseLarge = (int32_t)kTokens[1791].num;
-inline constexpr int32_t qpHintStepLarge = (int32_t)kTokens[1792].num;
-inline constexpr int32_t detailTitlePitchLarge = (int32_t)kTokens[1793].num;
-inline constexpr int32_t detailSubPitchLarge = (int32_t)kTokens[1794].num;
-inline constexpr int32_t homeMenuXLand = (int32_t)kTokens[1795].num;
-inline constexpr int32_t homePitchLand = (int32_t)kTokens[1796].num;
-inline constexpr int32_t homeFirstBaselineLand = (int32_t)kTokens[1797].num;
-inline constexpr int32_t qpEdgeLand = (int32_t)kTokens[1798].num;
-inline constexpr int32_t qpTileLand = (int32_t)kTokens[1799].num;
-inline constexpr int32_t qpWLand = (int32_t)kTokens[1800].num;
-inline constexpr int32_t gridXLand = (int32_t)kTokens[1801].num;
-inline constexpr int32_t gridTileLand = (int32_t)kTokens[1802].num;
-inline constexpr int32_t gridGapLand = (int32_t)kTokens[1803].num;
-inline constexpr int32_t gridColsLand = (int32_t)kTokens[1804].num;
-inline constexpr int32_t tileCellHLand = (int32_t)kTokens[1805].num;
-inline constexpr int32_t jumpColsLand = (int32_t)kTokens[1806].num;
-inline constexpr int32_t jumpGapLand = (int32_t)kTokens[1807].num;
-inline constexpr int32_t jumpLeftLand = (int32_t)kTokens[1808].num;
-inline constexpr int32_t jumpPitchLand = (int32_t)kTokens[1809].num;
-inline constexpr int32_t jumpTopLand = (int32_t)kTokens[1810].num;
-inline constexpr int32_t detailNameWLand = (int32_t)kTokens[1811].num;
-inline constexpr int32_t detailRingTopLand = (int32_t)kTokens[1812].num;
-inline constexpr int32_t detailListXLand = (int32_t)kTokens[1813].num;
-inline constexpr int32_t detailLabelXLand = (int32_t)kTokens[1814].num;
-inline constexpr int32_t detailLabelBaselineLand = (int32_t)kTokens[1815].num;
-inline constexpr int32_t detailRowsTopLand = (int32_t)kTokens[1816].num;
-inline constexpr int32_t albumArtTopLand = (int32_t)kTokens[1817].num;
-inline constexpr int32_t albumTextXLand = (int32_t)kTokens[1818].num;
-inline constexpr int32_t albumArtistBaselineLand = (int32_t)kTokens[1819].num;
-inline constexpr int32_t albumTitleBaselineLand = (int32_t)kTokens[1820].num;
-inline constexpr int32_t albumRowsXLand = (int32_t)kTokens[1821].num;
-inline constexpr int32_t albumRowsTopLand = (int32_t)kTokens[1822].num;
-inline constexpr int32_t npArtLand = (int32_t)kTokens[1823].num;
-inline constexpr int32_t npArtXLand = (int32_t)kTokens[1824].num;
-inline constexpr int32_t npArtTopLand = (int32_t)kTokens[1825].num;
-inline constexpr int32_t npProgressYLand = (int32_t)kTokens[1826].num;
-inline constexpr int32_t npTimeBaselineLand = (int32_t)kTokens[1827].num;
-inline constexpr int32_t npTextXLand = (int32_t)kTokens[1828].num;
-inline constexpr int32_t npArtistYLand = (int32_t)kTokens[1829].num;
-inline constexpr int32_t npAlbumYLand = (int32_t)kTokens[1830].num;
-inline constexpr int32_t npTitleYLand = (int32_t)kTokens[1831].num;
-inline constexpr int32_t npNextBaselineLand = (int32_t)kTokens[1832].num;
-inline constexpr int32_t npNextIndentLand = (int32_t)kTokens[1833].num;
-inline constexpr int32_t npNextLinePitchLand = (int32_t)kTokens[1834].num;
-inline constexpr int32_t npNextCountLand = (int32_t)kTokens[1835].num;
-inline constexpr int32_t npRingYLand = (int32_t)kTokens[1836].num;
-inline constexpr int32_t npRingCx0Land = (int32_t)kTokens[1837].num;
-inline constexpr int32_t npRingCx1Land = (int32_t)kTokens[1838].num;
-inline constexpr int32_t npRingCx2Land = (int32_t)kTokens[1839].num;
-inline constexpr int32_t npLyricTopLand = (int32_t)kTokens[1840].num;
-inline constexpr int32_t npLyricBottomLand = (int32_t)kTokens[1841].num;
-inline constexpr int32_t vol_ringYLand = (int32_t)kTokens[1842].num;
-inline constexpr int32_t vol_minusYLand = (int32_t)kTokens[1843].num;
-inline constexpr int32_t homeWatermarkBaselineLand = (int32_t)kTokens[1844].num;
-inline constexpr int32_t npFromBaselineLand = (int32_t)kTokens[1845].num;
-inline constexpr int32_t npSeekBandX0Land = (int32_t)kTokens[1846].num;
-inline constexpr int32_t npSeekBandX1Land = (int32_t)kTokens[1847].num;
-inline constexpr int32_t npSeekBandBottomLand = (int32_t)kTokens[1848].num;
+inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[1758].num;
+inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[1759].num;
+inline constexpr int32_t gesture_swipe = (int32_t)kTokens[1760].num;
+inline constexpr int32_t gesture_edge = (int32_t)kTokens[1761].num;
+inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[1762].num;
+inline constexpr int32_t gesture_bottom = (int32_t)kTokens[1763].num;
+inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[1764].num;
+inline constexpr int32_t navH = (int32_t)kTokens[1765].num;
+inline constexpr int32_t navGlyph = (int32_t)kTokens[1766].num;
+inline constexpr int32_t adjustExit = (int32_t)kTokens[1767].num;
+inline constexpr int32_t adjustColumn = (int32_t)kTokens[1768].num;
+inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[1769].num;
+inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[1770].num;
+inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[1771].num;
+inline constexpr int32_t npTimePairGap = (int32_t)kTokens[1772].num;
+inline constexpr int32_t homeMenuXLand = (int32_t)kTokens[1773].num;
+inline constexpr int32_t homePitchLand = (int32_t)kTokens[1774].num;
+inline constexpr int32_t homeFirstBaselineLand = (int32_t)kTokens[1775].num;
+inline constexpr int32_t qpEdgeLand = (int32_t)kTokens[1776].num;
+inline constexpr int32_t qpTileLand = (int32_t)kTokens[1777].num;
+inline constexpr int32_t qpWLand = (int32_t)kTokens[1778].num;
+inline constexpr int32_t gridXLand = (int32_t)kTokens[1779].num;
+inline constexpr int32_t gridTileLand = (int32_t)kTokens[1780].num;
+inline constexpr int32_t gridGapLand = (int32_t)kTokens[1781].num;
+inline constexpr int32_t gridColsLand = (int32_t)kTokens[1782].num;
+inline constexpr int32_t tileCellHLand = (int32_t)kTokens[1783].num;
+inline constexpr int32_t jumpColsLand = (int32_t)kTokens[1784].num;
+inline constexpr int32_t jumpGapLand = (int32_t)kTokens[1785].num;
+inline constexpr int32_t jumpLeftLand = (int32_t)kTokens[1786].num;
+inline constexpr int32_t jumpPitchLand = (int32_t)kTokens[1787].num;
+inline constexpr int32_t jumpTopLand = (int32_t)kTokens[1788].num;
+inline constexpr int32_t detailNameWLand = (int32_t)kTokens[1789].num;
+inline constexpr int32_t detailRingTopLand = (int32_t)kTokens[1790].num;
+inline constexpr int32_t detailListXLand = (int32_t)kTokens[1791].num;
+inline constexpr int32_t detailLabelXLand = (int32_t)kTokens[1792].num;
+inline constexpr int32_t detailLabelBaselineLand = (int32_t)kTokens[1793].num;
+inline constexpr int32_t detailRowsTopLand = (int32_t)kTokens[1794].num;
+inline constexpr int32_t albumArtTopLand = (int32_t)kTokens[1795].num;
+inline constexpr int32_t albumTextXLand = (int32_t)kTokens[1796].num;
+inline constexpr int32_t albumArtistBaselineLand = (int32_t)kTokens[1797].num;
+inline constexpr int32_t albumTitleBaselineLand = (int32_t)kTokens[1798].num;
+inline constexpr int32_t albumRowsXLand = (int32_t)kTokens[1799].num;
+inline constexpr int32_t albumRowsTopLand = (int32_t)kTokens[1800].num;
+inline constexpr int32_t npArtLand = (int32_t)kTokens[1801].num;
+inline constexpr int32_t npArtXLand = (int32_t)kTokens[1802].num;
+inline constexpr int32_t npArtTopLand = (int32_t)kTokens[1803].num;
+inline constexpr int32_t npProgressYLand = (int32_t)kTokens[1804].num;
+inline constexpr int32_t npTimeBaselineLand = (int32_t)kTokens[1805].num;
+inline constexpr int32_t npTextXLand = (int32_t)kTokens[1806].num;
+inline constexpr int32_t npArtistYLand = (int32_t)kTokens[1807].num;
+inline constexpr int32_t npAlbumYLand = (int32_t)kTokens[1808].num;
+inline constexpr int32_t npTitleYLand = (int32_t)kTokens[1809].num;
+inline constexpr int32_t npNextBaselineLand = (int32_t)kTokens[1810].num;
+inline constexpr int32_t npNextIndentLand = (int32_t)kTokens[1811].num;
+inline constexpr int32_t npNextLinePitchLand = (int32_t)kTokens[1812].num;
+inline constexpr int32_t npNextCountLand = (int32_t)kTokens[1813].num;
+inline constexpr int32_t npRingYLand = (int32_t)kTokens[1814].num;
+inline constexpr int32_t npRingCx0Land = (int32_t)kTokens[1815].num;
+inline constexpr int32_t npRingCx1Land = (int32_t)kTokens[1816].num;
+inline constexpr int32_t npRingCx2Land = (int32_t)kTokens[1817].num;
+inline constexpr int32_t npLyricTopLand = (int32_t)kTokens[1818].num;
+inline constexpr int32_t npLyricBottomLand = (int32_t)kTokens[1819].num;
+inline constexpr int32_t vol_ringYLand = (int32_t)kTokens[1820].num;
+inline constexpr int32_t vol_minusYLand = (int32_t)kTokens[1821].num;
+inline constexpr int32_t homeWatermarkBaselineLand = (int32_t)kTokens[1822].num;
+inline constexpr int32_t npFromBaselineLand = (int32_t)kTokens[1823].num;
+inline constexpr int32_t npSeekBandX0Land = (int32_t)kTokens[1824].num;
+inline constexpr int32_t npSeekBandX1Land = (int32_t)kTokens[1825].num;
+inline constexpr int32_t npSeekBandBottomLand = (int32_t)kTokens[1826].num;
 
 }

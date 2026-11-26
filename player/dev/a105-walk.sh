@@ -840,7 +840,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size accentOff companion; do
+    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder accentOff companion; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -3169,17 +3169,6 @@ t5press_route() {
     t5p_rep t5-r2a 560 772 160 2
     t5p_rep t5-r4 160 1102 560 1
     t5p_rep t5-r2b 560 772 160 2
-    say "WALK_T5 LARGE: restart with size=large, the walk's restore puts settings.ini back"
-    restart "" size=large
-    wake
-    home_from_np large-start
-    shot large-start home
-    qp_is large-start rest
-    gpu_wait
-    lg=$gl0
-    noplay large-start
-    t5p_hub L-t5
-    t5p_rep L-t5-r2 560 772 160 2
 }
 
 chain_case() {
@@ -3273,25 +3262,8 @@ album_route() {
     alb_collapse p32 32
     alb_press p32 89 735
     alb_back p32-back 32
-    say "WALK_ALBUM LARGE: restart with size=large, the walk's restore puts settings.ini back"
-    restart "" size=large
-    wake
-    home_from_np large-start
-    shot large-start home
-    qp_is large-start rest
-    gpu_wait
-    lg=$gl0
-    noplay large-start
-    alb_open L
-    tap 360 831
-    shot L-open album
-    alb_keep L-open
-    alb_collapse L 0 115
-    alb_back L-back 115
-    alb_press L-p0 89 831
     alb_cmp c-back c-0
     alb_cmp fling-back c-0
-    alb_cmp L-back L-0
     for fb in "$R"/album/*.fb; do
         [ -s "$fb" ] || continue
         nm=${fb##*/}
@@ -3645,8 +3617,6 @@ if [ -n "$GL" ] && [ "$(sed -n 's/^gl:x:\([0-9][0-9]*\):.*/\1/p' "$GR")" != "$GI
     exit 5
 fi
 case $W in "$PR"/*/*) say "WALK_STOP WALK_DIR $W is more than one level under $PR, where no later walk sees its save"; exit 2 ;; esac
-sz=$(sed -n 's/^size=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)
-[ "${sz:-standard}" = standard ] || { say "WALK_STOP settings.ini size=$sz, the row table holds the size=standard rows"; exit 5; }
 save || { say "WALK_STOP save failed"; exit 5; }
 saved=1
 rm -rf "${R:?}"

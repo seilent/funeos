@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <climits>
-#include <optional>
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
@@ -173,9 +172,6 @@ void Menu::cells(std::vector<std::string> values, std::vector<bool> mixed, int e
 
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
 {
-    std::optional<Scope> std_scope;
-    if (kept_)
-        std_scope.emplace(Fit::Kept, "menu");
     TextStyle ts = role::dialogTitle.std_style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style(),
               cs = sz().listCount.style();
     Rect keep = c.clip();
@@ -235,9 +231,6 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     flow_ = false;
     if (n > 0) {
         auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : px(tok::contentTop); };
-        auto over = [&](int t) { return 2 * edge + t + pin_h + (n - pin_) * pitch > max_panel_; };
-        if (capped_ && !read_only_ && over(title_h) && !over(0))
-            title_h = 0;
         int room_h = bottom_px_ - head();
         bool flow = read_only_;
         if (!read_only_) {
@@ -478,12 +471,10 @@ int Menu::dialog_end(Fonts& f, int rows, const std::vector<std::string>& wraps, 
     return end;
 }
 
-fx Menu::row_pitch() const { return kept_ ? kept_u(sz().settingsPitch) : sz().settingsPitch; }
+fx Menu::row_pitch() const { return sz().settingsPitch; }
 
 int Menu::row_at(fx y) const
 {
-    if (kept_)
-        y = fx_div(fx_mul(y, ppu()), tok::u);
     if (y < items_top_)
         return -1;
     fx rel = y - items_top_;

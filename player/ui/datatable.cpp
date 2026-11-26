@@ -109,7 +109,6 @@ const std::vector<DataKey>& data_keys()
         {"ledUsbAudioLevel", D, true},
         {"ledChargingLevel", D, true},
         {"dsdOutput", D, false, true},
-        {"size", D, true},
         {"balance", D, true, false, true},
         {"volumeLaw", D},
         {"maxVolume", D, true, false, true},

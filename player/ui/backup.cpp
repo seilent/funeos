@@ -18,18 +18,18 @@ namespace fd {
 
 namespace {
 
-const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
-                                              "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
-                                              "size",                "btCodec",             "btCodecHeadphones",
-                                              "powerOnScale",        "screenOffKeys",       "inlineRemote",
-                                              "saverMode",           "saverSeconds",        "ledIdle",
-                                              "ledUpTo48k",          "ledUpTo192k",         "ledHigher",
-                                              "ledDsd",              "ledSbc",              "ledAacAptx",
-                                              "ledLdac",             "ledPhone",            "ledUsbAudio",
-                                              "ledCharging",         "ledIdleLevel",        "ledUpTo48kLevel",
-                                              "ledUpTo192kLevel",    "ledHigherLevel",      "ledDsdLevel",
-                                              "ledSbcLevel",         "ledAacAptxLevel",     "ledLdacLevel",
-                                              "ledPhoneLevel",       "ledUsbAudioLevel",    "ledChargingLevel"};
+const std::vector<std::string> kImportKeys = {"eqHeadphones",     "eqBluetooth",         "eqModeHeadphones",
+                                              "eqModeBluetooth",  "eqGraphicHeadphones", "eqGraphicBluetooth",
+                                              "btCodec",          "btCodecHeadphones",   "powerOnScale",
+                                              "screenOffKeys",    "inlineRemote",        "saverMode",
+                                              "saverSeconds",     "ledIdle",             "ledUpTo48k",
+                                              "ledUpTo192k",      "ledHigher",           "ledDsd",
+                                              "ledSbc",           "ledAacAptx",          "ledLdac",
+                                              "ledPhone",         "ledUsbAudio",         "ledCharging",
+                                              "ledIdleLevel",     "ledUpTo48kLevel",     "ledUpTo192kLevel",
+                                              "ledHigherLevel",   "ledDsdLevel",         "ledSbcLevel",
+                                              "ledAacAptxLevel",  "ledLdacLevel",        "ledPhoneLevel",
+                                              "ledUsbAudioLevel", "ledChargingLevel"};
 
 std::string folded(std::string s)
 {
@@ -277,8 +277,6 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             stayed = true;
             continue;
         }
-        if (k == "size" && kv.second == "large")
-            kv.second = "standard";
         if (k == "bootLogo" && kv.second == "stock")
             kv.second = "fune";
         bool differs = known[k] != kv.second;
@@ -506,8 +504,6 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         eqs_.apply_ear(name, e, now);
     }
     eq_changed(now);
-    if (prefs().size != cur.size)
-        restart_ = true;
     BtCodec was = bt_.role == BtRole::Receiver ? cur.bt_codec : cur.bt_codec_headphones,
             now_codec = bt_.role == BtRole::Receiver ? prefs().bt_codec : prefs().bt_codec_headphones;
     if (now_codec != was && bt_present_ && bt_send_) {

@@ -94,7 +94,7 @@ struct LinkSig {
     uint32_t speed = 100;
     uint32_t pcm_rate = 0, apps = 0;
     int pcm_format = 0, scrob_mode = 0;
-    bool pcm_dop = false, adb_off = false, gpu_off = false, about_large = false;
+    bool pcm_dop = false, adb_off = false, gpu_off = false;
     uint8_t scrob_parked = 0;
     int64_t about_free = -1, about_total = -1;
 
@@ -116,7 +116,7 @@ struct LinkSig {
                folders == o.folders && svc_fav == o.svc_fav && pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && apps == o.apps &&
                scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode && about_free == o.about_free &&
-               about_total == o.about_total && about_large == o.about_large;
+               about_total == o.about_total;
     }
 };
 

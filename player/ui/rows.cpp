@@ -293,7 +293,7 @@ int Chrome::strip_h_max()
 {
     int p = 0;
     for (const Role* r : {&role::pivotActive, &role::pivotInactive})
-        p = std::max({p, std_text_px(r->size), fx_round(fx_mul(r->size, large_ppu()))});
+        p = std::max(p, std_text_px(r->size));
     return p + p / 4 + 2;
 }
 

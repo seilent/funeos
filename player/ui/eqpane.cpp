@@ -56,14 +56,6 @@ std::string eq_cap_text(uint32_t cap)
     return rate_text(fa::eq_cap_rate(cap));
 }
 
-std::string band_value(const EqBandI& b)
-{
-    if (!size_large() || b.type == fa::BandType::Off)
-        return eq_band_text(b);
-    return eq_type_text(b.type, true) + " " + eq_freq_text(b.milli_hz, b.grid) + "\n" + eq_gain_text(b.gain10, true) + " q " +
-           eq_q_text(b.q100);
-}
-
 }
 
 uint64_t EqPane::Rows::key(int row, int) const { return row_key(v[(size_t)row]); }
@@ -196,7 +188,7 @@ void EqPane::build(int64_t now, uint64_t focus)
         if (peaked)
             out.push_back(peak);
         for (int i = 0; i < pr.count; i++)
-            out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), band_value(pr.bands[i])});
+            out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), eq_band_text(pr.bands[i])});
         if (pr.count < fa::kEqStageBands)
             out.push_back({ERow::AddBand, -1, EqField::Type, "add band", ""});
         if (pr.count > 1)

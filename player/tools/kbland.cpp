@@ -185,7 +185,7 @@ bool word_at(Keyboard& kb, Fonts& fonts, int& x64, int& w64)
     fonts.record_draws(&recs);
     paint(kb, none, fonts, b);
     fonts.record_draws(nullptr);
-    int want = kept_text(role::listCount).style().px;
+    int want = role::listCount.style().px;
     for (const Fonts::DrawRec& d : recs)
         if (d.px == want && d.base > px(tok::kb_fieldTop) && d.base < px(tok::kb_fieldTop + tok::kb_fieldH)) {
             x64 = d.x64;

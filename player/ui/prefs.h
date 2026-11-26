@@ -30,7 +30,6 @@ enum class Tube : uint8_t { Off, Low, Mid, High };
 enum class LyricsStyle : uint8_t { Text, MV };
 enum class NoSynced : uint8_t { Saver, Text };
 enum class Resume : uint8_t { Off, Track, Position };
-enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class SaverMode : uint8_t { Off, On, Charge };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
@@ -43,7 +42,7 @@ constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 bool usb_debug_default();
 void set_usb_debug_marker(const std::string& path);
 bool settings_trusted(const std::string& dir);
-constexpr const char* kRetiredKeys[] = {"autoNowPlaying", "scrobbleCard"};
+constexpr const char* kRetiredKeys[] = {"autoNowPlaying", "scrobbleCard", "size"};
 
 struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;
@@ -111,7 +110,6 @@ struct Prefs {
     std::string companion_phone;
     Scrobble scrobble = Scrobble::On;
     bool streaming = false;
-    UiSize size = UiSize::Standard;
     bool lyrics_mode = false;
 
     bool operator==(const Prefs& o) const
@@ -132,7 +130,7 @@ struct Prefs {
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && bt_audio == o.bt_audio && scrobble == o.scrobble &&
-               streaming == o.streaming && size == o.size && lyrics_mode == o.lyrics_mode;
+               streaming == o.streaming && lyrics_mode == o.lyrics_mode;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };
@@ -185,7 +183,6 @@ struct PrefsRead {
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
 bool fit_audio(Prefs& p, const PrefsRead& read);
 bool fit_priority(Prefs& p, const PrefsRead& read, bool detect);
-bool fit_size(Prefs& p);
 
 class PrefStore {
 public:

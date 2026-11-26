@@ -202,11 +202,6 @@ RowDesc desc(K k, BtRole role)
         return steps("brightness", k, percent_word);
     case K::Scale:
         return fixed("scale", kind::info, {flag::readOnly});
-    case K::Size: {
-        RowDesc d = words("size", kind::draft, true, {"standard", "large"}, {"STANDARD", "LARGE"});
-        d.flags = {flag::readOnly, flag::boardOnly, flag::restart};
-        return d;
-    }
     case K::Saver:
         return words("saverMode", kind::choice, true, {"off", "on", "charge"}, {"OFF", "ON", "CHARGE"});
     case K::ClockFormat:

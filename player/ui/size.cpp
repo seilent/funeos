@@ -4,12 +4,6 @@ namespace fd {
 
 namespace {
 
-constexpr Role sized(Role r, fx size)
-{
-    r.size = size;
-    return r;
-}
-
 constexpr Role mixed(Role r)
 {
     r.tcase = Case::Mixed;
@@ -51,22 +45,6 @@ constexpr SizeTable kStandard{tok::rowHeight,
                               tok::npNextPitch,
                               tok::npAlbumBaseline - tok::npTextTop};
 
-constexpr SizeTable lyrics_large(SizeTable t)
-{
-    t.npLyric = sized(role::npTitle, tok::large_type_npTitle_size);
-    t.npLyricNext = sized(role::npNext, tok::large_type_npNext_size);
-    t.npPlainAlbum = sized(mixed(role::npAlbum), tok::large_type_npAlbum_size);
-    t.npLyricPitch = tok::large_npLyricPitch;
-    t.npNextPitch = tok::large_npNextPitch;
-    t.npAlbumPitch = tok::large_npAlbumPitch;
-    return t;
-}
-
-constexpr SizeTable kLarge = lyrics_large(kStandard);
-
-constexpr fx kLargePpu = (fx)(((int64_t)tok::u * tok::size_largeScale + fx_int(100) - 1) / fx_int(100));
-
-const SizeTable* g_size = &kStandard;
 thread_local fx tl_page = tok::u;
 fx g_bottom = tok::canvasH, g_bottom_ppu = tok::u;
 thread_local int tl_kept = 0;
@@ -77,20 +55,7 @@ thread_local int tl_leaks = 0;
 
 }
 
-const SizeTable& sz() { return *g_size; }
-
-bool size_large() { return g_size == &kLarge; }
-
-void set_size(bool large)
-{
-    g_size = large ? &kLarge : &kStandard;
-    tl_page = large ? kLargePpu : tok::u;
-    tl_ppu = tl_page;
-}
-
-fx large_ppu() { return kLargePpu; }
-
-fx page_ppu() { return tl_page; }
+const SizeTable& sz() { return kStandard; }
 
 fx canvas_w() { return tl_ppu == tok::u ? tok::canvasW : fx_div(fx_int(kPortraitW), tl_ppu); }
 
@@ -110,15 +75,6 @@ void set_content_bottom(fx bottom)
 {
     g_bottom = bottom;
     g_bottom_ppu = tl_ppu;
-}
-
-Role kept_text(const Role& r)
-{
-    if (!size_large() || r.size >= tok::size_keptTextMax)
-        return r;
-    Role k = r;
-    k.size = (fx)((int64_t)r.size * tok::size_largeScale / fx_int(100));
-    return k;
 }
 
 Scope::Scope(Fit f, const char* site) : prev_(tl_ppu), kept_(f == Fit::Kept)

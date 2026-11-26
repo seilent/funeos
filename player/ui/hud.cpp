@@ -2150,7 +2150,7 @@ int Toast::height_max()
 {
     Scope scope(Fit::Std, "toast max");
     fx h = std::max(tok::toastHeight, tok::toastLineHeight);
-    return std::max(px(h), fx_round(fx_mul(h, large_ppu())));
+    return px(h);
 }
 
 bool Toast::line_fits(Fonts& f, const std::string& s)

@@ -4,7 +4,7 @@
 #include <utility>
 #include <vector>
 
-inline std::vector<std::pair<int, std::string>> slide_case(const std::string& how, int gap, bool large, int& from)
+inline std::vector<std::pair<int, std::string>> slide_case(const std::string& how, int gap, int& from)
 {
     std::vector<std::pair<int, std::string>> v;
     std::string four = "We held on dancing towards the rain until the mill flares were low";
@@ -20,7 +20,7 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
              {8000 + gap, "لا ضياع لنرتاح"}};
     else if (how == "long4")
         v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
-             {6000, large ? "We held on dancing towards the" : four}, {9000, "Sparks off"},
+             {6000, four}, {9000, "Sparks off"},
              {10000, "Behind the still grove"}};
     else if (how == "fromlong")
         v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, four},
@@ -44,7 +44,7 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
              {6000, "Nothing lost to rest"}};
     else if (how == "oneto1" || how == "oneto2" || how == "line01" || how == "twoto1" || how == "twoto2" ||
              how == "first2" || how == "partfit") {
-        static const std::map<char, std::vector<std::string>> std_pool = {
+        static const std::map<char, std::vector<std::string>> pool = {
             {'a', {"Frost on the glade", "Sparks off", "Sew my head again", "Nothing lost to rest", "Under the last glint",
                    "Hang on", "Broad dome", "Still grove", "Hum with us", "One more step"}},
             {'b', {"Every wave sings once more", "Under a broad dome", "Behind the still grove", "Hang on until the evening"}},
@@ -53,20 +53,10 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
             {'e', {four, "Every wave sings once more, hang on until the evening comes"}},
             {'f', {"When the stone falls to glass and the last ferry leaves the bank, I will find you at the gate"}},
             {'g', {"We held on dancing towards the rain until the mill flares were low and the evening came slow"}}};
-        static const std::map<char, std::vector<std::string>> large_pool = {
-            {'a', {"Sparks off", "Hang on", "Sew my head", "Broad dome", "Still grove", "Nothing lost", "Hum with us",
-                   "One more step", "Every wave", "Once more"}},
-            {'b', {"Frost on the glade", "Sew my head again", "Under a broad dome", "Nothing lost to rest"}},
-            {'c', {"Every wave sings once more", "Sew my head again, say it slow"}},
-            {'d', {"Hang on until the evening comes", "We were proud and the shore was kind"}},
-            {'e', {"We held on dancing towards the rain", "Frost on the glade, we were proud and the shore was kind"}},
-            {'f', {"When the stone falls to glass and the last ferry leaves the bank"}},
-            {'g', {four, "Every wave sings once more, hang on until the evening comes"}}};
         const std::map<std::string, std::string> codes = {
             {"oneto1", "aaaaaaaaa"}, {"oneto2", "aaabaaaaa"}, {"line01", "abaaaaaa"}, {"twoto1", "aabaaaaaa"},
-            {"twoto2", "aabbaaaaa"}, {"first2", "baaaaaaa"}, {"partfit", large ? "aabcdabdacag" : "aabcaaebeaac"}};
+            {"twoto2", "aabbaaaaa"}, {"first2", "baaaaaaa"}, {"partfit", "aabcaaebeaac"}};
         std::string code = codes.at(how);
-        const auto& pool = large ? large_pool : std_pool;
         from = how == "line01" ? 0 : how == "first2" ? -1 : 2;
         std::map<char, size_t> used;
         int t = from < 0 ? 6000 : 0;

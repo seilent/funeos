@@ -174,7 +174,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     if (!draw_art_tile(c, fonts_, img, missing, r.name, art, 0, list_.press_frame(row, 0, now), role::boxCaptionLib,
                        tok::boxLines >> kFxBits, list_.press_ring(row, 0, now)))
         retry_ = true;
-    TextStyle ts = kept_text(role::detailTitle).style();
+    TextStyle ts = role::detailTitle.style();
     int tx = px(tok::detailTextX);
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(role::detailTitle.style().px)));
     int cap = fx_round(fx_mul(tok::capHeight, fx_int(ts.px)));
@@ -186,8 +186,8 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
         wrap_lines(fonts_, ts, r.name, right * 64 - nx64, (size_t)(tok::detailTitleLines >> kFxBits));
     fx al = list_.row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     Rect clip{tx, top, right, top + px(tok::detailRow)};
-    fx pitch = size_large() ? tok::detailTitlePitchLarge : tok::detailTitlePitch;
-    fx subp = size_large() ? tok::detailSubPitchLarge : tok::detailSubPitch;
+    fx pitch = tok::detailTitlePitch;
+    fx subp = tok::detailSubPitch;
     PressGlow* glow = list_.glow(row, now);
     std::vector<GlowText> gt;
     for (size_t i = 0; glow && i < lines.size(); i++)
@@ -201,7 +201,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     if (r.word.empty())
         return;
     int n = std::max<int>(1, (int)lines.size());
-    TextStyle ws = kept_text(role::detailSub).style();
+    TextStyle ws = role::detailSub.style();
     std::vector<std::string> words =
         wrap_lines(fonts_, ws, r.word, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
     for (size_t i = 0; i < words.size(); i++) {

@@ -28,7 +28,7 @@ constexpr int kTickMs = ms(tok::motion_progress);
 constexpr int kMixBandCount = 4;
 constexpr int64_t kHourMs = 3600000;
 
-Role from_role() { return kept_text(role::sectionLabel); }
+Role from_role() { return role::sectionLabel; }
 
 const Role& artist_role() { return NowPlaying::kArtistRole; }
 
@@ -36,14 +36,14 @@ const Role& album_role() { return NowPlaying::kAlbumRole; }
 
 const Role& title_role() { return NowPlaying::kTitleRole; }
 
-Role next_role(bool variant) { return kept_text(variant ? role::npCount : NowPlaying::kNextRole); }
+Role next_role(bool variant) { return variant ? role::npCount : NowPlaying::kNextRole; }
 
-Role time_role() { return kept_text(NowPlaying::kTimeRole); }
+Role time_role() { return NowPlaying::kTimeRole; }
 
 constexpr NpLay kLay = np_lay();
 static_assert(kNpArt == kLay.art, "the now playing thumbnail is the drawn art");
 
-fx time_base() { return size_large() ? tok::npTimeBaselineLarge : kLay.time_y; }
+fx time_base() { return kLay.time_y; }
 
 const Role& lyric_role(bool big) { return big ? sz().npLyric : sz().npLyricNext; }
 
@@ -55,9 +55,6 @@ constexpr int kNextLines = kLay.next_count;
 constexpr fx kTitleTop = kLay.title_y - fx_mul(tok::capHeight, tok::type_npViewTitle_size);
 static_assert(kNextLines >= 1 && kNextLines <= 3, "next lines fit Shown::later");
 static_assert(tok::npNextNavCount >= 0 && tok::npNextNavCount <= tok::npNextCount, "NAV BAR ON next lines");
-static_assert(tok::npNextCountLarge <= tok::npNextCount && tok::npNextNavCountLarge >= 0 &&
-                  tok::npNextNavCountLarge <= tok::npNextCountLarge,
-              "LARGE next lines");
 
 struct Shade {
     int a[kPortraitH];

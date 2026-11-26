@@ -861,17 +861,8 @@ private:
     Shown current() const;
     void fill_later(Shown& s) const;
     fx ring_y() const { return nav_ ? np_lay().ring_nav_y : np_lay().ring_y; }
-    int next_lines() const
-    {
-        if (!size_large())
-            return nav_ ? np_lay().next_nav_count : np_lay().next_count;
-        return (nav_ ? tok::npNextNavCountLarge : tok::npNextCountLarge) >> kFxBits;
-    }
-    fx next_base(int i) const
-    {
-        return size_large() ? np_lay().title_y + tok::npNextDropLarge + i * tok::npNextLinePitchLarge
-                            : np_lay().next_y + i * np_lay().next_pitch;
-    }
+    int next_lines() const { return nav_ ? np_lay().next_nav_count : np_lay().next_count; }
+    fx next_base(int i) const { return np_lay().next_y + i * np_lay().next_pitch; }
     fx title_bottom() const { return next_base(std::max(next_lines() - 1, 0)); }
     void note_next();
     void slide_lock();

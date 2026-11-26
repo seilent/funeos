@@ -320,8 +320,8 @@ int values()
     FD_TRAIT(kPanNearMove) FD_TRAIT(kScrollNearMove) FD_TRAIT(kMipPan) FD_TRAIT(kWarpPrefetch) FD_TRAIT(kNpStartMs)
     FD_TRAIT(kBackend) FD_TRAIT(kGlyphsAhead) FD_TRAIT(kFontCopyLock) FD_TRAIT(kCpuBoost) FD_TRAIT(kBoostMovesOnly)
     FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
-    FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kHasSize)
-    FD_TRAIT(kKeptSheet) FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kHasWifi)
+    FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kScaleRow)
+    FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kHasWifi)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
     FD_TRAIT(kMixerStrict) FD_TRAIT(kMixerReadback) FD_TRAIT(kMuteByVolume) FD_TRAIT(kVolumeLaw)
@@ -360,7 +360,7 @@ int values()
     printf("type Presenter %s\n", type_name<Presenter>().c_str());
     printf("type Backend %s\n", type_name<Backend>().c_str());
     for (const tok::Token& t : tok::kTokens)
-        if (!strcmp(t.name, "u") || !strcmp(t.name, "size.largeScale"))
+        if (!strcmp(t.name, "u"))
             printf("tok %s %s\n", t.name, t.value);
     pred("ab", board::kUpdateKind == board::UpdateKind::A105Ab);
     pred("cpuboost", board::kCpuBoost);

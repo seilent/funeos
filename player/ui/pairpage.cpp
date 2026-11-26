@@ -64,28 +64,13 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     int above = state.empty() ? px(kPairNameBase) + fonts.descent(role::npArtist.style().px)
                               : px(tok::page_contentTop + sz().btStateDrop) + fonts.descent(sz().listCount.style().px);
     TextStyle st = role::listCount.style();
-    bool down = false;
-    int std_base = cy + px(fx_mul(tok::backRing / 2, tok::motion_pulse_s2)) + std_px(tok::qpHintDrop);
-    auto line_base = [&](size_t i) {
-        return down ? std_base + (int)i * std_px(tok::qpHintPitch) : px(kPairHintBase + (fx)i * tok::qpHintPitch);
-    };
-    auto lay = [&]() -> const std::vector<std::string>& {
-        std::vector<std::string>& cached = hint_lines_[down];
-        if (h != hint_for_[down]) {
-            hint_for_[down] = h;
-            cached = pair_hint_lines(fonts, st, h);
-        }
-        int last = line_base(std::max<size_t>(1, cached.size()) - 1) + fonts.descent(st.px);
-        lift_ = cached.empty() ? 0 : std::clamp(last - px(content_bottom()), 0, std::max(0, cy - base / 2 - above));
-        return cached;
-    };
-    const std::vector<std::string>* lines = &lay();
-    int over = lines->empty() ? 0 : line_base(lines->size() - 1) + fonts.descent(st.px) - lift_ - px(content_bottom());
-    if (over > 0 && role::listCount.std_style().px != st.px) {
-        st = role::listCount.std_style();
-        down = true;
-        lines = &lay();
+    auto line_base = [&](size_t i) { return px(kPairHintBase + (fx)i * tok::qpHintPitch); };
+    if (h != hint_for_) {
+        hint_for_ = h;
+        hint_lines_ = pair_hint_lines(fonts, st, h);
     }
+    int last = line_base(std::max<size_t>(1, hint_lines_.size()) - 1) + fonts.descent(st.px);
+    lift_ = hint_lines_.empty() ? 0 : std::clamp(last - px(content_bottom()), 0, std::max(0, cy - base / 2 - above));
     cy -= lift_;
     int ring_a = (sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256) * ring_alpha >> 8;
     if (scale == kOne) {
@@ -130,9 +115,9 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         }
     }
     int center64 = to64(canvas_w() / 2);
-    for (size_t i = 0; i < lines->size(); i++) {
-        int w = fonts.width64(st, (*lines)[i].c_str());
-        ok = text(st, (*lines)[i], center64 - w / 2, line_base(i) - lift_, alpha256(role::listCount.alpha)) && ok;
+    for (size_t i = 0; i < hint_lines_.size(); i++) {
+        int w = fonts.width64(st, hint_lines_[i].c_str());
+        ok = text(st, hint_lines_[i], center64 - w / 2, line_base(i) - lift_, alpha256(role::listCount.alpha)) && ok;
     }
     return ok;
 }

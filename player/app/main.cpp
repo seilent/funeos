@@ -1539,9 +1539,9 @@ Lyrics shot_lyric(const std::string& how)
     return l;
 }
 
-Lyrics slide_lyric(const std::string& how, int gap, bool large, int& from)
+Lyrics slide_lyric(const std::string& how, int gap, int& from)
 {
-    std::vector<std::pair<int, std::string>> v = slide_case(how, gap, large, from);
+    std::vector<std::pair<int, std::string>> v = slide_case(how, gap, from);
     std::string lrc;
     for (auto& [t, text] : v) {
         char b[32];
@@ -3154,7 +3154,6 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None) || lyr || blur)
             shot_prefs.set(fit, 0);
     }
-    set_size(shot_prefs.get().size == UiSize::Large);
     ArtService art;
     TileCache tiles;
     Persist shot_persist;
@@ -7496,7 +7495,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         std::string how = f.size() > 2 ? f[2] : "short";
         bool cue = how == "cue";
         int from = 0;
-        Lyrics lyr = cue ? shot_lyric("cue") : slide_lyric(how, num(3, 1000), shot_prefs.get().size == UiSize::Large, from);
+        Lyrics lyr = cue ? shot_lyric("cue") : slide_lyric(how, num(3, 1000), from);
         std::vector<int64_t> stamps;
         int64_t a_pos;
         int at;
@@ -9827,7 +9826,7 @@ int main(int argc, char** argv)
         mem::start_line(mem::meminfo_kb("/proc/meminfo", "MemTotal:"));
         mem::g_fill = env("FUNEOS_FILLCAPS", "0") == "1";
     }
-    bool gate_exit = false, restarted = false, present_lost = false;
+    bool gate_exit = false, present_lost = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
     int r1_cycles = atoi(env("FUNEOS_AUTO_R1", "0").c_str());
@@ -10154,11 +10153,9 @@ int main(int argc, char** argv)
     {
         Prefs fit = prefs.get();
         bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
-        bool size = fit_size(fit);
-        if (audio || priority || size)
+        if (audio || priority)
             prefs.fit(fit);
     }
-    set_size(prefs.get().size == UiSize::Large);
     int jack_fd = -1;
     auto jack_watch = [&] {
         if (jack.fd() == jack_fd)
@@ -11864,11 +11861,6 @@ int main(int argc, char** argv)
         if (running && !powered_off && boot_req.take(dirs.run))
             running = false;
 #endif
-        if (running && !powered_off && !app.power_shown() && app.restart_wanted()) {
-            mk.restart();
-            running = false;
-            restarted = true;
-        }
         if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
             std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n";
             if (!write_atomic(dirs.run + "/funeos.rescue", hand.data(), hand.size()))
@@ -12224,7 +12216,7 @@ int main(int argc, char** argv)
            art.peak_anon_kb());
 #ifdef FD_BOARD_PB
     playing_mark.set(false);
-    return host_exit(gate_exit || restarted, p.activated(), p.lost());
+    return host_exit(gate_exit, p.activated(), p.lost());
 #endif
     return present_lost ? 1 : gate_exit ? 3 : 0;
 }

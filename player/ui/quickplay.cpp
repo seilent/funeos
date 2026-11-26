@@ -27,9 +27,9 @@ const char* kHeaders[3] = {"Pins", "History", "New"};
 
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
-fx hint_base() { return size_large() ? tok::qpHintBaseLarge : tok::qpHintBase; }
+fx hint_base() { return tok::qpHintBase; }
 
-fx hint_step() { return size_large() ? tok::qpHintStepLarge : tok::qpHintStep; }
+fx hint_step() { return tok::qpHintStep; }
 
 constexpr HomeLay kHome = home_lay();
 static_assert(kQpTile == kHome.qp_tile, "the Quickplay thumbnail is the drawn tile");
@@ -270,7 +270,7 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
 void Quickplay::wrap_hint()
 {
     hint_.clear();
-    TextStyle st = kept_text(role::qpHint).style();
+    TextStyle st = role::qpHint.style();
     int limit = to64(tok::qpHintW);
     std::string line, word;
     std::string text = status_.empty() ? kHint : status_;
@@ -383,7 +383,7 @@ void Quickplay::cut_rows(std::vector<Rect>& out) const
     for (int s = 0; s < 3; s++)
         line(hs, (pos64)section_top(s));
     if (counts_[0] == 0 && !waiting_) {
-        TextStyle ts = kept_text(role::qpHint).style();
+        TextStyle ts = role::qpHint.style();
         for (size_t i = 0; i < hint_.size(); i++)
             line(ts, (pos64)section_top(0) + hint_base() + (fx)i * hint_step());
     }
@@ -462,7 +462,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         for (int s = 0; s < 3; s++)
             fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s) - off), kWhite, ha);
         if (counts_[0] == 0 && !waiting_) {
-            TextStyle ts = kept_text(role::qpHint).style();
+            TextStyle ts = role::qpHint.style();
             for (size_t i = 0; i < hint_.size(); i++)
                 fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpTextX),
                             px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,
@@ -486,7 +486,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         if (t.section != kPlayingSection) {
             prof::Scope ps(prof::QpTiles);
             q.ok = draw_art_tile(c, fonts_, q.img, q.cover == CoverTile::None, t.title, r, q.border, frame,
-                                 kept_text(role::boxCaption), tok::boxLines >> kFxBits, ring_a);
+                                 role::boxCaption, tok::boxLines >> kFxBits, ring_a);
         } else if (q.img) {
             {
                 prof::Scope ps(prof::PlayBase);
@@ -504,7 +504,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             prof::Scope ps(prof::PlayBase);
             free_art("thumb");
             q.ok = draw_art_tile(c, fonts_, nullptr, q.cover == CoverTile::None, t.title, r, q.border, frame,
-                                 kept_text(role::boxCaption), tok::boxLinesPlaying >> kFxBits, ring_a);
+                                 role::boxCaption, tok::boxLinesPlaying >> kFxBits, ring_a);
         }
         ok = ok && q.ok;
     }

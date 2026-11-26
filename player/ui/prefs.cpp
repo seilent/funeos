@@ -432,8 +432,6 @@ std::string prefs_text(const Prefs& p)
     }
     if (board::kDop)
         kv("dsdOutput", p.dsd_output == DsdOutput::Pcm ? "pcm" : "dop");
-    if (board::kHasSize)
-        kv("size", p.size == UiSize::Large ? "large" : "standard");
     kv("balance", std::to_string(p.balance));
     if (board::kVolumeCurve)
         kv("volumeLaw", "steps");
@@ -528,14 +526,6 @@ bool fit_priority(Prefs& p, const PrefsRead& read, bool detect)
     if (want == p.output_priority && read.output == OutputWord::None)
         return false;
     p.output_priority = want;
-    return true;
-}
-
-bool fit_size(Prefs& p)
-{
-    if (p.size == UiSize::Standard)
-        return false;
-    p.size = UiSize::Standard;
     return true;
 }
 
@@ -690,9 +680,6 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             p.charge_limit = *board::kAxpReg && v == "4200";
         } else if (k == "chargeSpeed") {
             p.charge_speed = *board::kChargeCurrent && (v == "500" || v == "300") ? atoi(v.c_str()) : 0;
-        } else if (k == "size") {
-            if (board::kHasSize && (v == "standard" || v == "large"))
-                p.size = v == "large" ? UiSize::Large : UiSize::Standard;
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)
                 if (v == kClocks[i])

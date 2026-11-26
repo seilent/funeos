@@ -1768,7 +1768,6 @@ public:
     bool power_shown() const { return po_; }
     bool power_update() const { return po_update_; }
     void render_power(Canvas& c);
-    bool restart_wanted() const { return restart_; }
     bool rescue_wanted() const { return rescue_; }
     const std::string& rescue_line() const { return rescue_line_; }
     void set_keepk(bool own, std::function<bool()> healthy)
@@ -2030,10 +2029,7 @@ private:
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
-                     int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {},
-                     bool kept = false);
-    bool keep_dialog(int verbs, const std::vector<std::string>& wraps, const std::vector<std::string>& subs,
-                     const std::function<void()>& build, int* end);
+                     int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {});
     enum class DelOrigin : uint8_t { Sheet, Link };
     struct DelAsk {
         std::shared_ptr<const Snapshot> snap;
@@ -4023,11 +4019,10 @@ private:
         uint32_t gen = 0, status = 0, queue = 0, track = 0, slot = 0, favs = 0;
         uint64_t art = 0;
         bool playing = false;
-        UiSize size = UiSize::Standard;
         bool operator==(const WarmStamp& o) const
         {
             return lib == o.lib && gen == o.gen && status == o.status && art == o.art && queue == o.queue &&
-                   track == o.track && slot == o.slot && favs == o.favs && playing == o.playing && size == o.size;
+                   track == o.track && slot == o.slot && favs == o.favs && playing == o.playing;
         }
     };
     WarmStamp warm_stamp() const;
@@ -4443,7 +4438,7 @@ private:
     };
     struct ToastKey {
         std::string text;
-        int large = -1, h = -1;
+        int h = -1;
         fx lit = -1;
     };
     ToastSrc toast_src_;
@@ -4688,7 +4683,7 @@ private:
     bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
     bool jack_detect_ = board::kJackKind != board::JackKind::None;
     std::string pick_path_;
-    bool restart_ = false, rescue_ = false;
+    bool rescue_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<int32_t(int64_t)> zone_of_;

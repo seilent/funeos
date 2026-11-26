@@ -284,7 +284,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::NavButton:
     case Key::PlayThrough:
     case Key::Resume:
-    case Key::Size:
     case Key::UsbMode:
     case Key::UsbDebug:
     case Key::Companion:
@@ -399,7 +398,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     out.back().swatch = true;
     if (!host && board::kBootLogo)
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
-    if (!board::kHasSize)
+    if (board::kScaleRow)
         row(Key::Scale, "scale", "1.5", true);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
@@ -872,7 +871,6 @@ void SettingsPage::begin_edit(int64_t now, Key k)
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
     debug_draft_ = info_.usb_debug_held || prefs_.usb_debug;
-    size_draft_ = prefs_.size;
     codec_draft_ = active_codec();
     gain_draft_ = prefs_.output_gain;
     sleep_draft_ = info_.sleep_end ? kSleepEnd : step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
@@ -999,7 +997,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::UsbMode:
     case Key::BtCodec:
     case Key::BtAudio:
-    case Key::Size:
     case Key::Gain:
     case Key::DsdOutput:
     case Key::LedLevel:
@@ -1073,7 +1070,6 @@ std::vector<int> SettingsPage::codes(Key k) const
             return {1};
         n = 2;
         break;
-    case Key::Size:
     case Key::Companion:
     case Key::Streaming:
     case Key::Scrobble:
@@ -1185,8 +1181,6 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return info_.usb_debug_held || p.usb_debug;
     case Key::BtCodec:
         return (int)(info_.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones);
-    case Key::Size:
-        return (int)p.size;
     case Key::Gain:
         return (int)p.output_gain;
     case Key::Led:
@@ -1482,9 +1476,6 @@ void SettingsPage::set_index(Key k, int i)
     case Key::UsbDebug:
         debug_draft_ = v != 0;
         break;
-    case Key::Size:
-        size_draft_ = (UiSize)v;
-        break;
     case Key::BtCodec:
         codec_draft_ = (BtCodec)v;
         break;
@@ -1551,9 +1542,6 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
     set_index(k, i);
     if (k == Key::MaxVolume)
         power_on_keep(prefs_, original_);
-    bool size = k == Key::Size && size_draft_ != prefs_.size;
-    if (size)
-        prefs_.size = size_draft_;
     bool codec = k == Key::BtCodec && codec_draft_ != active_codec();
     bool gain = k == Key::Gain && gain_draft_ != prefs_.output_gain;
     bool sleep = k == Key::Sleep && (sleep_draft_ != 0 || info_.sleep_left > 0 || info_.sleep_end);
@@ -1565,8 +1553,6 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
         return Act::BootPicture;
     if (playlist)
         return Act::ThroughPick;
-    if (size)
-        return Act::Size;
     if (k == Key::UsbMode)
         return Act::UsbMode;
     if (k == Key::UsbDebug)

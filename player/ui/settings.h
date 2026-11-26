@@ -78,7 +78,7 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
+        KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
@@ -140,7 +140,6 @@ public:
         Format,
         Companion,
         CompanionPair,
-        Size,
         KeyboardTest,
         Wifi,
         Streaming,
@@ -442,7 +441,6 @@ private:
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
     bool debug_draft_ = true;
-    UiSize size_draft_ = UiSize::Standard;
     BtCodec codec_draft_ = BtCodec::Auto;
     OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;

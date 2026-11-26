@@ -617,15 +617,15 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     if (album != hidden || hidden_ring_)
         draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
                   ring, focused, ring_lit);
-    TextStyle ts = kept_text(role::detailTitle).style();
+    TextStyle ts = role::detailTitle.style();
     int tx = px(tok::detailTextX + kArtist.list_x), right = px(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (right - tx) * 64,
                                                 (size_t)(tok::detailTitleLines >> kFxBits));
     fx al = rings_.on ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     bool lit = lit_.album(album);
     Rect clip{tx, top, right, top + px(tok::detailRow)};
-    fx pitch = size_large() ? tok::detailTitlePitchLarge : tok::detailTitlePitch;
-    fx sub = size_large() ? tok::detailSubPitchLarge : tok::detailSubPitch;
+    fx pitch = tok::detailTitlePitch;
+    fx sub = tok::detailSubPitch;
     PressGlow* glow = lit && !accent_off() ? nullptr : pane().glow(row, now);
     std::vector<GlowText> gt;
     for (size_t i = 0; glow && i < lines.size(); i++)
@@ -639,7 +639,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     if (a.year) {
         int n = std::max<int>(1, (int)lines.size());
         int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
-        if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), std::to_string(a.year), tx * 64, base,
+        if (!draw_clipped(c, fonts_, role::detailSub.style(), std::to_string(a.year), tx * 64, base,
                           alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
             retry_ = true;
     }
@@ -700,7 +700,7 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
     {
         Scope scope(Fit::Std, "artist.block");
         draw_rings(c, now, hide_focus);
-        if (!fonts_.draw(c, kept_text(role::detailLabel).style(), "in collection", to64(tok::hubEdge),
+        if (!fonts_.draw(c, role::detailLabel.style(), "in collection", to64(tok::hubEdge),
                          px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)))
             retry_ = true;
     }
@@ -763,7 +763,7 @@ int ArtistPage::block_bands(Rect* out, int cap) const
     put(Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1});
     put(ring_band());
     Scope scope(Fit::Std, "artist.block");
-    int lp = kept_text(role::detailLabel).style().px, lb = px(tok::detailLabelBaseline);
+    int lp = role::detailLabel.style().px, lb = px(tok::detailLabelBaseline);
     put(Rect{0, lb - fonts_.ascent(lp) - 1, kPortraitW, lb + fonts_.descent(lp) + 1});
     return n;
 }
@@ -789,7 +789,7 @@ bool ArtistPage::block_draw(Canvas& c, bool focused)
         ok = draw_name(c, 0) && ok;
         block_rings(c, 0, false);
         Scope scope(Fit::Std, "artist.block");
-        ok = fonts_.draw(c, kept_text(role::detailLabel).style(), "in collection", to64(tok::hubEdge),
+        ok = fonts_.draw(c, role::detailLabel.style(), "in collection", to64(tok::hubEdge),
                          px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)) &&
              ok;
     }
@@ -800,7 +800,7 @@ bool ArtistPage::block_draw(Canvas& c, bool focused)
 uint64_t ArtistPage::block_version() const
 {
     std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
-    return stamp_text(stamp_mix({(uint64_t)size_large(), (uint64_t)ui_scheme()}), name);
+    return stamp_text(stamp_mix({(uint64_t)ui_scheme()}), name);
 }
 
 Rect ArtistPage::draw_press(Canvas& c, int64_t now)
@@ -1572,8 +1572,8 @@ int AlbumPage::rows_reach() const { return px64((pos64)rows_.count() * list_.pit
 
 uint64_t AlbumPage::rows_base_version() const
 {
-    return stamp_mix({(uint64_t)list_.gen(), (uint64_t)size_large(), (uint64_t)ui_scheme(), (uint64_t)accent_hue(),
-                      (uint64_t)accent_off(), (uint64_t)(int64_t)list_.hide_title});
+    return stamp_mix({(uint64_t)list_.gen(), (uint64_t)ui_scheme(), (uint64_t)accent_hue(), (uint64_t)accent_off(),
+                      (uint64_t)(int64_t)list_.hide_title});
 }
 
 uint64_t AlbumPage::rows_version() const
@@ -1595,12 +1595,12 @@ uint64_t AlbumPage::raster_version() const
     bool on = snap_ && album_ < snap_->albums();
     const LibAlbum* a = on ? &snap_->album(album_) : nullptr;
     uint64_t text = a ? hash64_join(snap_->str(a->artist), '\n', snap_->str(a->title)) : 0;
-    return stamp_mix({(uint64_t)size_large(), (uint64_t)ui_scheme(), (uint64_t)fonts_.owed_epoch(), text});
+    return stamp_mix({(uint64_t)ui_scheme(), (uint64_t)fonts_.owed_epoch(), text});
 }
 
 uint64_t AlbumPage::press_version(int ring, bool focused) const
 {
-    return stamp_mix({(uint64_t)(int64_t)ring, (uint64_t)focused, (uint64_t)size_large(), (uint64_t)ui_scheme(),
+    return stamp_mix({(uint64_t)(int64_t)ring, (uint64_t)focused, (uint64_t)ui_scheme(),
                       (uint64_t)fonts_.owed_epoch()});
 }
 

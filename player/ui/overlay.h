@@ -83,13 +83,6 @@ public:
         free_ = true;
     }
     bool at_top() const { return first_ <= pin_; }
-    void set_kept(bool kept, bool capped, int max_panel)
-    {
-        kept_ = kept;
-        capped_ = kept && capped;
-        max_panel_ = capped_ ? max_panel : 0;
-    }
-    bool kept() const { return kept_; }
     void set_title_clip(bool on) { title_clip_ = on; }
     bool title_shown() const { return title_shown_; }
     int shown() const { return shown_; }
@@ -155,8 +148,7 @@ private:
     int drawn_first_ = 0;
     bool held_ = false;
     bool free_ = false, flow_ = false;
-    bool kept_ = false, capped_ = false, title_shown_ = false, title_clip_ = false;
-    int max_panel_ = 0;
+    bool title_shown_ = false, title_clip_ = false;
     int press_ = -1;
     bool unglow_ = false;
     PressGlow glow_;

@@ -925,8 +925,8 @@ bool App::menu_held(int64_t now, int watermark_a)
 
 uint64_t App::qp_terms(uint64_t h) const
 {
-    for (uint64_t v : {(uint64_t)pan_form_.qp, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)prefs().size,
-                       (uint64_t)(int64_t)accent_hue(), (uint64_t)accent_off(), tiles_.gen()})
+    for (uint64_t v : {(uint64_t)pan_form_.qp, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)(int64_t)accent_hue(),
+                       (uint64_t)accent_off(), tiles_.gen()})
         h = (h ^ v) * 1099511628211ull;
     return h;
 }
@@ -983,7 +983,7 @@ uint64_t App::menu_sig(int64_t now, bool glows)
                 mix((unsigned char)*c);
             mix(0x100);
         }
-    for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)prefs().size})
+    for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)(int64_t)pan_form_.sw})
         mix(v);
     return h ? h : 1;
 }
@@ -2940,11 +2940,6 @@ void App::start_icons()
     back_ring_icons(icons_);
     status_icons(icons_);
     JumpGrid::icons(icons_);
-    if (page_ppu() != tok::u) {
-        Scope scope(Fit::Std, "np.strip");
-        NavBar::icons(icons_);
-        status_icons(icons_);
-    }
     icon_press_at_ = icons_.size();
     std::vector<Icon> pressed;
     back_ring_press_icons(pressed);
@@ -3007,7 +3002,6 @@ App::WarmStamp App::warm_stamp() const
         w.slot = player_->slot();
         w.playing = player_->playing();
     }
-    w.size = prefs().size;
     return w;
 }
 
@@ -5172,27 +5166,19 @@ void App::apps_ask(const std::string& title, std::vector<std::string> leads, con
                    const std::string& no, DialogKind k, bool focus_yes, int64_t now)
 {
     std::vector<std::string> items, wraps, whole;
-    int end = 0;
-    bool kept = keep_dialog(
-        no.empty() ? 1 : 2, wraps, {},
-        [&] {
-            TextStyle ms = sz().dialogItem.style();
-            ms.tcase = Case::Mixed;
-            int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-            items.clear();
-            wraps.clear();
-            whole.clear();
-            for (const std::string& l : leads) {
-                std::vector<std::string> parts =
-                    stream_split_clip(l, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
-                if (parts.empty())
-                    continue;
-                whole.push_back(l);
-                items.push_back(parts[0]);
-                wraps.push_back(parts.size() > 1 ? parts[1] : "");
-            }
-        },
-        &end);
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    for (const std::string& l : leads) {
+        std::vector<std::string> parts =
+            stream_split_clip(l, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+        if (parts.empty())
+            continue;
+        whole.push_back(l);
+        items.push_back(parts[0]);
+        wraps.push_back(parts.size() > 1 ? parts[1] : "");
+    }
+    int end = Menu::dialog_end(fonts_, (int)wraps.size() + (no.empty() ? 1 : 2), wraps, {});
     if (end > px(surface_bottom())) {
         items = whole;
         wraps.assign(wraps.size(), "");
@@ -5201,7 +5187,7 @@ void App::apps_ask(const std::string& title, std::vector<std::string> leads, con
     items.push_back(yes);
     if (!no.empty())
         items.push_back(no);
-    open_dialog(k, title.c_str(), items, focus_yes || no.empty() ? lead : lead + 1, now, lead, wraps, {}, kept);
+    open_dialog(k, title.c_str(), items, focus_yes || no.empty() ? lead : lead + 1, now, lead, wraps, {});
     if (lead)
         menu_.cells({}, std::vector<bool>((size_t)lead, true), -1);
 }
@@ -6225,21 +6211,16 @@ void App::svc_name_ask(DialogKind kind, const char* title, const std::string& na
                        int64_t now)
 {
     std::vector<std::string> lines, wraps;
-    bool kept = keep_dialog(
-        2, wraps, {},
-        [&] {
-            TextStyle ms = sz().dialogItem.style();
-            ms.tcase = Case::Mixed;
-            lines = stream_split_clip(name, to64(canvas_w() - tok::edge) - to64(tok::edge),
-                                      [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
-            wraps.assign(lines.empty() ? 0 : 1, lines.size() > 1 ? lines[1] : "");
-        },
-        nullptr);
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    lines = stream_split_clip(name, to64(canvas_w() - tok::edge) - to64(tok::edge),
+                              [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+    wraps.assign(lines.empty() ? 0 : 1, lines.size() > 1 ? lines[1] : "");
     if (lines.empty()) {
         open_dialog(kind, title, {yes, no}, 1, now);
         return;
     }
-    open_dialog(kind, title, {lines[0], yes, no}, 2, now, 1, wraps, {}, kept);
+    open_dialog(kind, title, {lines[0], yes, no}, 2, now, 1, wraps, {});
 }
 
 void App::keys_answer(bool yes)
@@ -6273,22 +6254,17 @@ void App::keys_tick(int64_t now)
         !stream_send_)
         return;
     std::vector<std::string> name, wraps, subs;
-    bool kept = keep_dialog(
-        2, wraps, subs,
-        [&] {
-            TextStyle ms = sz().dialogItem.style(), cs = sz().listCount.style();
-            ms.tcase = Case::Mixed;
-            int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-            name = stream_split(k.name, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
-            std::string sub;
-            for (const std::string& f : k.fields)
-                sub += (sub.empty() ? "" : ", ") + f;
-            if (fonts_.width64(cs, sub.c_str()) > max64)
-                sub = std::to_string(k.fields.size()) + " keys";
-            wraps.assign(name.empty() ? 0 : 1, name.size() > 1 ? name[1] : "");
-            subs.assign(name.empty() ? 0 : 1, sub);
-        },
-        nullptr);
+    TextStyle ms = sz().dialogItem.style(), cs = sz().listCount.style();
+    ms.tcase = Case::Mixed;
+    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    name = stream_split(k.name, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+    std::string sub;
+    for (const std::string& f : k.fields)
+        sub += (sub.empty() ? "" : ", ") + f;
+    if (fonts_.width64(cs, sub.c_str()) > max64)
+        sub = std::to_string(k.fields.size()) + " keys";
+    wraps.assign(name.empty() ? 0 : 1, name.size() > 1 ? name[1] : "");
+    subs.assign(name.empty() ? 0 : 1, sub);
     for (auto s = keys_sessions_.begin(); s != keys_sessions_.end();) {
         if (now - s->second >= kSvcAskMs || (link_ && !link_->linked(s->first)))
             s = keys_sessions_.erase(s);
@@ -6307,8 +6283,8 @@ void App::keys_tick(int64_t now)
     keys_drop_ = false;
     keys_touch_ = touch_live_;
     stream_send_->keys_shown(k.id);
-    open_dialog(DialogKind::SvcKeys, "replace keys?", {name[0], "replace keys", "keep current"}, 2, now, 1, wraps, subs,
-                kept);
+    open_dialog(DialogKind::SvcKeys, "replace keys?", {name[0], "replace keys", "keep current"}, 2, now, 1, wraps,
+                subs);
 }
 
 bool App::keys_guard(const Event& e, int64_t now)
@@ -8655,26 +8631,6 @@ void App::begin_overlay(Over k, int64_t now)
     jump_pick_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
-    bool large = board::kKeptSheet && size_large();
-    bool kept = large && lift_open_, capped = false;
-    int room = 0;
-    if (kept) {
-        EqPane* q = eq_pane();
-        if (top() == PageId::Settings && settings_.row_count() > 0) {
-            room = fx_floor(to_px(bottom - tok::page_contentTop - settings_.row_height(settings_.focus_row()) - tok::gutter));
-            capped = true;
-        } else if (q) {
-            room = fx_floor(to_px(bottom - q->list().top() - q->list().pitch() - tok::gutter));
-            capped = true;
-        } else if (top() == PageId::Led) {
-            room = fx_floor(to_px(bottom - led_page_.list().top() - led_page_.list().pitch() - tok::gutter));
-            capped = true;
-        }
-    }
-    if (large && k == Over::Dialog &&
-        Menu::dialog_end(fonts_, (int)menu_.items().size(), menu_.wraps(), menu_.subs()) > px(bottom))
-        kept = true;
-    menu_.set_kept(kept, capped, room);
     lifting_ = lift_owed_ = false;
     lift_band_ = {};
     snapshot_page(now, k == Over::Dialog || k == Over::Guard,
@@ -8713,24 +8669,8 @@ void App::lift_opener(int64_t now)
     over_start_ = now + ms(tok::motion_scroll);
 }
 
-bool App::keep_dialog(int verbs, const std::vector<std::string>& wraps, const std::vector<std::string>& subs,
-                      const std::function<void()>& build, int* end)
-{
-    build();
-    int bottom = px(surface_bottom()), at = Menu::dialog_end(fonts_, (int)wraps.size() + verbs, wraps, subs);
-    bool kept = board::kKeptSheet && size_large() && at > bottom;
-    if (kept) {
-        Scope scope(Fit::Kept, "dialog");
-        build();
-        at = Menu::dialog_end(fonts_, (int)wraps.size() + verbs, wraps, subs);
-    }
-    if (end)
-        *end = at;
-    return kept;
-}
-
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead,
-                      std::vector<std::string> wraps, std::vector<std::string> subs, bool kept)
+                      std::vector<std::string> wraps, std::vector<std::string> subs)
 {
     land_saver();
     saver_touch_ = false;
@@ -8740,8 +8680,6 @@ void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> 
     menu_.lead_parts(std::move(wraps), std::move(subs));
     menu_.list().set_focus(focus, 0, now, false);
     begin_overlay(Over::Dialog, now);
-    if (kept && !menu_.kept())
-        menu_.set_kept(true, false, 0);
 }
 
 void App::open_power(int64_t now)
@@ -10589,15 +10527,14 @@ void App::toast_step(int64_t t)
     if (!toast_on_)
         return;
     std::string text = toast_.line(0) + "\n" + toast_.line(1);
-    int large = size_large();
-    if (text != toast_key_.text || large != toast_key_.large || toast_look_.h != toast_key_.h) {
+    if (text != toast_key_.text || toast_look_.h != toast_key_.h) {
         toast_gen_++;
         toast_ver_++;
         toast_glow_ver_++;
     } else if (toast_look_.lit != toast_key_.lit) {
         toast_glow_ver_++;
     }
-    toast_key_ = ToastKey{std::move(text), large, toast_look_.h, toast_look_.lit};
+    toast_key_ = ToastKey{std::move(text), toast_look_.h, toast_look_.lit};
 }
 
 void App::toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const
@@ -13568,10 +13505,6 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::Changed:
         apply_prefs(settings_.prefs(), now);
         return;
-    case SettingsPage::Act::Size:
-        apply_prefs(settings_.prefs(), now);
-        restart_ = true;
-        return;
     case SettingsPage::Act::Rescan:
         open_rescan(now);
         return;
@@ -14063,28 +13996,23 @@ void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::st
                     const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now)
 {
     std::vector<std::string> lines, wraps, subs;
-    bool kept = keep_dialog(
-        2, wraps, subs,
-        [&] {
-            TextStyle ms = sz().dialogItem.style();
-            ms.tcase = Case::Mixed;
-            int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-            lines = wrap_lines(fonts_, ms, body.first, max64, 3);
-            if (lines.size() > 2 && shorter) {
-                body = shorter();
-                lines = wrap_lines(fonts_, ms, body.first, max64, 3);
-            }
-            if (lines.size() > 2)
-                lines.resize(2);
-            wraps.assign(lines.empty() ? 0 : 1, lines.size() > 1 ? lines[1] : "");
-            subs.assign(lines.empty() ? 0 : 1, body.second);
-        },
-        nullptr);
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    lines = wrap_lines(fonts_, ms, body.first, max64, 3);
+    if (lines.size() > 2 && shorter) {
+        body = shorter();
+        lines = wrap_lines(fonts_, ms, body.first, max64, 3);
+    }
+    if (lines.size() > 2)
+        lines.resize(2);
+    wraps.assign(lines.empty() ? 0 : 1, lines.size() > 1 ? lines[1] : "");
+    subs.assign(lines.empty() ? 0 : 1, body.second);
     if (lines.empty()) {
         open_dialog(kind, title.c_str(), {yes, no}, 1, now);
         return;
     }
-    open_dialog(kind, title.c_str(), {lines[0], yes, no}, 2, now, 1, wraps, subs, kept);
+    open_dialog(kind, title.c_str(), {lines[0], yes, no}, 2, now, 1, wraps, subs);
 }
 
 void App::fw_ask(const FwImage& m, bool keep, int64_t now)
@@ -29032,11 +28960,11 @@ void App::twin_key_note(const char* at, const PrepStamp& k)
 {
     if (!log_info_on())
         return;
-    log_info("funeos: twin key %s %s lib %p gen %u art %llx queue %u track %u slot %u favs %u playing %d size %d "
-             "page %d scroll %lld rev %u gen %u lib %u role %d eq %d\n",
+    log_info("funeos: twin key %s %s lib %p gen %u art %llx queue %u track %u slot %u favs %u playing %d page %d "
+             "scroll %lld rev %u gen %u lib %u role %d eq %d\n",
              page_name(), at, k.warm.lib, k.warm.gen, (unsigned long long)k.warm.art, k.warm.queue, k.warm.track,
-             k.warm.slot, k.warm.favs, (int)k.warm.playing, (int)k.warm.size, (int)k.page, (long long)k.scroll, k.rev,
-             k.gen, k.lib, k.role, k.eq);
+             k.warm.slot, k.warm.favs, (int)k.warm.playing, (int)k.page, (long long)k.scroll, k.rev, k.gen, k.lib,
+             k.role, k.eq);
 }
 
 void App::twin_keep()
@@ -37257,7 +37185,7 @@ int App::head_slot(PageId id)
     const Chrome* ch = album ? nullptr : chrome_of(id);
     if (!album && !ch)
         return -1;
-    uint64_t key = stamp_mix({(uint64_t)id, (uint64_t)album, ch ? ch->header_stamp() : 0, (uint64_t)size_large(),
+    uint64_t key = stamp_mix({(uint64_t)id, (uint64_t)album, ch ? ch->header_stamp() : 0,
                               (uint64_t)accent(ui_scheme())});
     int pick = 0;
     for (int k = 0; k < 2; k++) {
@@ -37889,7 +37817,7 @@ Painted App::PivotSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
 
 int App::strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row)
 {
-    uint64_t key = stamp_mix({(uint64_t)id, ch.strip_stamp(layout, travel), (uint64_t)row, (uint64_t)size_large(),
+    uint64_t key = stamp_mix({(uint64_t)id, ch.strip_stamp(layout, travel), (uint64_t)row,
                               (uint64_t)accent(ui_scheme())});
     int pick = 0;
     for (int k = 0; k < 6; k++) {
@@ -39768,7 +39696,6 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     bool card_in = !storage_ && card_mounted();
     s.about_free = card_in ? card_free_mib_ : -1;
     s.about_total = card_in ? card_total_mib_ : -1;
-    s.about_large = size_large();
     s.apps = apps_rev_;
     s.scrob_parked = scrob_parked_;
     if (s.scrob_parked)

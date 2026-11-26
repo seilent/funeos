@@ -1646,15 +1646,6 @@ demo_cue() {
     "$out/host/funeos" --scan "$r" "$out/demo-cue/data" "$out/demo-cue" > /dev/null
 }
 
-demo_large() {
-    local d
-    for d in demo demo-props demo-big demo-cue demo-group demo-lybg; do
-        rm -rf "$out/$d-large"
-        cp -a "$out/$d" "$out/$d-large"
-        echo size=large > "$out/$d-large/data/settings.ini"
-    done
-}
-
 demo_big() {
     rm -rf "$out/demo-big"
     mkdir -p "$out/demo-big"
@@ -1689,7 +1680,7 @@ demo_props() {
 }
 
 shot() {
-    local bin=$1 file=$2 screen=$3 size=${4:-}
+    local bin=$1 file=$2 screen=$3
     local bat=$out/demo/battery d=$out/demo
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
     [[ $screen == lyind:*:fullstatus* ]] && bat=$out/demo/battery-full
@@ -1704,7 +1695,6 @@ shot() {
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}
     [[ $screen == cue:* ]] && d=$out/demo-cue screen=${screen#cue:}
-    d=$d$size
     local art=art
     [[ $screen == bd* || $screen == abl* || $screen == lydim* || $screen == lyfade* ]] && art=art-bd
     [[ $screen == lyind:*:white ]] && art=art-white
@@ -1737,34 +1727,19 @@ shot_todo() {
     todo=()
     local s j f g hit keep=()
     for s in "${shot_list[@]}"; do
-        todo+=("$out/shots/${s//:/-}.png|$s|")
+        todo+=("$out/shots/${s//:/-}.png|$s")
     done
     for s in "${big_list[@]}"; do
-        todo+=("$out/shots/${s%%=*}.png|big:${s#*=}|")
-    done
-    for s in "${large_list[@]}"; do
-        todo+=("$out/shots/large-${s//:/-}.png|$s|-large")
-    done
-    for s in "${large_big_list[@]}"; do
-        todo+=("$out/shots/large-${s%%=*}.png|big:${s#*=}|-large")
+        todo+=("$out/shots/${s%%=*}.png|big:${s#*=}")
     done
     for s in "${group_list[@]}"; do
-        todo+=("$out/shots/${s%%=*}.png|group:${s#*=}|")
-    done
-    for s in "${large_group_list[@]}"; do
-        todo+=("$out/shots/large-${s%%=*}.png|group:${s#*=}|-large")
+        todo+=("$out/shots/${s%%=*}.png|group:${s#*=}")
     done
     for s in "${cue_list[@]}"; do
-        todo+=("$out/shots/${s%%=*}.png|cue:${s#*=}|")
-    done
-    for s in "${large_cue_list[@]}"; do
-        todo+=("$out/shots/large-${s%%=*}.png|cue:${s#*=}|-large")
+        todo+=("$out/shots/${s%%=*}.png|cue:${s#*=}")
     done
     for s in "${nav_list[@]}"; do
-        todo+=("$out/shots/navbar-${s%%=*}.png|${s#*=}|")
-    done
-    for s in "${large_nav_list[@]}"; do
-        todo+=("$out/shots/large-navbar-${s%%=*}.png|${s#*=}|-large")
+        todo+=("$out/shots/navbar-${s%%=*}.png|${s#*=}")
     done
     local dup
     dup=$(for j in "${todo[@]}"; do f=${j%%|*}; echo "${f##*/}"; done | sort | uniq -d)
@@ -1799,29 +1774,26 @@ shots() {
     demo_big
     demo_cue
     demo_group
-    ((${#large_list[@]})) && demo_large
     rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
     mkdir -p "$out/shots"
-    local pooled=() failed=0 j file screen size
+    local pooled=() failed=0 j file screen
     for j in "${todo[@]}"; do
-        IFS='|' read -r file screen size <<< "$j"
+        IFS='|' read -r file screen <<< "$j"
         ((${#pooled[@]} < jobs)) || wait_one || failed=1
-        slot shot "$out/host/funeos" "$file" "$screen" "$size"
+        slot shot "$out/host/funeos" "$file" "$screen"
         pooled+=("$!")
     done
     while ((${#pooled[@]})); do
         wait_one || failed=1
     done
     ((!failed)) || { echo "build.sh: a shot failed" >&2; return 1; }
-    local pre f sums
-    for pre in "" large-; do
-        sums=()
-        for f in "$out/shots/${pre}settings-500.png" "$out/shots/${pre}settings-1200-pivot-"{effects,library,display,screens,power,connect,system}.png; do
-            [[ -f $f ]] && sums+=("$(md5sum < "$f")")
-        done
-        (($(printf '%s\n' "${sums[@]}" | sort -u | grep -c .) == ${#sums[@]})) ||
-            { echo "build.sh: two ${pre}settings pivot shots are the same picture" >&2; return 1; }
+    local f sums=()
+    for f in "$out/shots/settings-500.png" \
+        "$out/shots/settings-1200-pivot-"{effects,library,display,screens,power,connect,system}.png; do
+        [[ -f $f ]] && sums+=("$(md5sum < "$f")")
     done
+    (($(printf '%s\n' "${sums[@]}" | sort -u | grep -c .) == ${#sums[@]})) ||
+        { echo "build.sh: two settings pivot shots are the same picture" >&2; return 1; }
 }
 
 if ((lsmode)); then

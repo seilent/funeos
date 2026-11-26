@@ -94,8 +94,7 @@ constexpr int kGpuCounts[] = {14, 2, 2, 2, 2, 8, 4, 16, 4, 2, 6, 2, 2, 2, 2, 2, 
                                1};
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = false;
-constexpr bool kHasSize = true;
-constexpr bool kKeptSheet = false;
+constexpr bool kScaleRow = false;
 constexpr bool kBootLogo = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;

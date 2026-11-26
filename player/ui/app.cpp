@@ -701,6 +701,7 @@ constexpr int kWholeDecays = 3;
 #ifdef FD_BOARD_A105
 constexpr int kGpuBandRows = 160;
 constexpr int64_t kGpuAheadMs = 16;
+constexpr int64_t kNpExitWaitMs = 1000;
 constexpr int64_t kTwinScanMs = 1000;
 constexpr int kGpuPrepHolds = 2;
 #endif
@@ -3807,6 +3808,8 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
     } else if (ph == Phase::Np) {
         add(gl::Np);
         add(stack_.size() > 1 ? gl::Under : gl::MvB0);
+        add(gl::NpRest);
+        add(gl::NpBdRest);
     } else if (ph == Phase::Home) {
         for (int k = gl::QpL0; k <= gl::Glow1; k++)
             add(k);
@@ -3858,29 +3861,21 @@ void App::gpu_ahead(Presenter& p)
         uint64_t sent = backend_.stats().upload;
 #ifndef FD_ROT
         int64_t rest = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
-        if (rest > 0 && np_.by_ops()) {
-            backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), rest);
-            np_.cover_ahead(now_);
-            uint16_t art[kNpArts];
-            uint32_t ver[kNpArts];
-            for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
-                backend_.master_warm(np_rest_src_, art[i], ver[i], rest);
-            backend_.masters_ahead(np_rest_src_, rest);
+        if (rest > 0 && over_ == Over::None && (np_.by_ops() || np_exit_pend() || np_.lyrics_shown())) {
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             int64_t allow = !touch_held() && !np_.interacting(now_) ? rest : -1;
             ahead_np_++;
-            backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
-                                 rest, allow);
+            np_fill(rest, allow);
             backend_.take_scratch_ns(pn, cn);
             if (backend_.painted() != painted)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
                          (long long)(backend_.painted() - painted), pn / 1e6, cn / 1e6, (int)np_.backdrop_fading(now_));
         }
-        if (np_.by_ops())
+        if (np_.by_ops() && !np_pose_ && !off_)
             np_snap_step();
         int64_t left = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
-        if (left > 0 && np_home_stale()) {
+        if (left > 0 && !off_ && np_home_stale()) {
             const Frame& f = home_frame();
             int budget = fonts_.budget();
             fonts_.begin_frame(-1);
@@ -7249,8 +7244,10 @@ void App::turn_land(int64_t now)
         exit_stack();
     move_drop_held();
     move_stop();
-    if (np_moving())
+    if (np_moving()) {
+        np_pose_take();
         np_end();
+    }
     if (stack_.empty()) {
         for (Item& it : items_)
             it.enter.set(kOne);
@@ -7280,7 +7277,8 @@ void App::np_end()
     mv_.np_glyph_q.clear();
     mv_.np_leave_q.clear();
 #ifdef FD_BOARD_A105
-    np_band_drop();
+    if (!np_pose_)
+        np_band_drop();
 #endif
     mv_.np_faces.clear();
     mv_.np_glyph_due = mv_.np_glyph_home = mv_.np_strips_glyph = false;
@@ -7397,6 +7395,7 @@ void App::np_bind_tick(int64_t now)
     np_.set_lyrics_mode(lyrics_target());
     np_.set_dim(np_.lyrics_shown(), now);
     np_.sync(now);
+    np_first_step(now);
     np_.part_rects(mv_.np_part);
     std::vector<WarmText> warm;
     np_.warm_shown(warm);
@@ -7979,6 +7978,12 @@ void App::set_lyrics_want(bool on, int64_t now)
 
 void App::lyrics_fade(int64_t now, bool key)
 {
+    bool shown = np_.lyrics_shown(), pend = shown && lyr_exit_;
+    key = key || (pend && lyr_exit_key_);
+    lyr_exit_ = shown && np_exit_held(pend, lyr_exit_at_, now, "lyrics");
+    lyr_exit_key_ = lyr_exit_ && key;
+    if (lyr_exit_)
+        return;
     if (key) {
         np_.touched(now);
         np_.cancel_touch();
@@ -8016,6 +8021,9 @@ void App::lyrics_follow(int64_t now)
     if (!lyrics_follow_due())
         return;
     if (off_ || saver_.shown() || lock_shown_) {
+        lyr_exit_ = np_.lyrics_shown() && np_exit_held(lyr_exit_, lyr_exit_at_, now, "lyrics");
+        if (lyr_exit_)
+            return;
         np_.set_lyrics_mode(!np_.lyrics_mode());
         np_.set_dim(np_.lyrics_shown(), 0);
         return;
@@ -21670,6 +21678,14 @@ void App::tick_at(int64_t now)
             gpu_ahead_at_ = now + kGpuAheadMs;
             lag = gpu_lag();
         }
+        if (lyr_exit_ && (phase_ != Phase::Np || !np_.lyrics_shown()))
+            lyr_exit_ = false;
+        if (lyr_exit_ && over_ == Over::None && !off_ && !saver_.shown() && !lock_shown_)
+            lyrics_fade(now, lyr_exit_key_);
+        if (np_.want_variant() == np_.variant())
+            var_exit_at_ = -1;
+        else if (!np_wait_)
+            np_variant_switch(now);
         gpu_ahead_due_ = lag;
         gpu_live_ = up && !gpu_pan_lag();
         if (!touch_down_) {
@@ -23436,14 +23452,8 @@ void App::open_now_playing(int64_t now)
         if (player_ && !player_->empty() && !off_)
             ask_art();
     }
-#if defined(FD_BOARD_A105) && !defined(FD_ROT)
-    if (!pend && np_.by_ops()) {
-        bool seen = np_.backdrop_seen();
-        np_.step(now);
-        if (!seen)
-            np_.backdrop_unseen();
-    }
-#endif
+    if (!pend)
+        np_first_step(now);
     turn_from_ = top();
     mv_ = MoveCtx{};
     mv_.from_home = home;
@@ -24838,7 +24848,7 @@ bool App::animating(bool pan) const
         return lock_due();
     if (storage_ && page_settled())
         return page_full_ || mount_due(now_, pan);
-    if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && var_at_ >= 0))
+    if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && (var_at_ >= 0 || np_pose_)))
         return true;
     if (lyrics_follow_due() && !np_.touching() && !lyr_art_wait_)
         return true;
@@ -27366,9 +27376,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
 #ifndef FD_ROT
         int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
                                           a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});
-        if (a.mv_.np_afters++ > 0 && rest > 0 && a.np_.by_ops())
-            a.backend_.paint_ahead(a.np_rest_src_, kNpRestLayers,
-                                   (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]), rest);
+        if (rest > 0 && !a.np_pend_ && a.np_.by_ops())
+            a.np_fill(rest, -1);
 #endif
         return;
     }
@@ -27951,13 +27960,11 @@ void App::np_pin()
     backend_.pin(&k, on ? 1 : 0);
 }
 
-bool App::np_ops_owed() const
+bool App::np_keys_owed() const
 {
 #ifdef FD_ROT
     return false;
 #else
-    if (!np_.by_ops())
-        return false;
     if (backend_.masters_owed(np_rest_src_) || np_.cover_owed())
         return true;
     uint16_t art[kNpArts];
@@ -27967,20 +27974,155 @@ bool App::np_ops_owed() const
             return true;
     for (uint16_t id : kNpRestLayers) {
         PaintedExt e;
-        if (np_.np_extent(id, e) && !backend_.layer_whole(id, e.version))
+        if (np_.np_extent(id, e) &&
+            (id == kNpRest ? !backend_.pair_held(gl::NpRest, e.version) : !backend_.layer_whole(id, e.version)))
             return true;
     }
     return false;
 #endif
 }
 
+bool App::np_ops_owed() const
+{
+#ifdef FD_ROT
+    return false;
+#else
+    if (np_.by_ops() || np_exit_pend())
+        return np_keys_owed();
+    if (!np_.lyrics_shown())
+        return false;
+    PaintedExt e;
+    return (np_.np_extent(kNpRest, e) && !backend_.pair_held(gl::NpRest, e.version)) ||
+           (np_.np_extent(kTailNpTicks, e) && !backend_.layer_whole(kTailNpTicks, e.version));
+#endif
+}
+
+bool App::np_exit_pend() const
+{
+    return lyr_exit_ || (np_.variant() && !np_.want_variant() && !np_.lyrics_mode());
+}
+
+bool App::np_exit_wait() const
+{
+    return !(gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !(nav_on() && !stack_.empty())) || !np_keys_owed();
+}
+
+bool App::np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what)
+{
+    if (!pend)
+        asked = now;
+    if (np_exit_wait())
+        return false;
+    if (now - asked < kNpExitWaitMs)
+        return true;
+    PaintedExt e;
+    bool rest = np_.np_extent(kNpRest, e) && !backend_.pair_held(gl::NpRest, e.version);
+    log_info("funeos: np %s exit lands %lld ms past its ask with keys owed: masters %d, rest %d\n", what,
+             (long long)(now - asked), (int)backend_.masters_owed(np_rest_src_), (int)rest);
+    return false;
+}
+
+bool App::np_ops_gate() const
+{
+    return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && np_.by_ops() && !(nav_on() && !stack_.empty());
+}
+
+bool App::np_land_gate() const
+{
+    return phase_ == Phase::NpEnter && mv_.to == PageId::Np && np_ops_gate();
+}
+
+void App::np_pose_take()
+{
+    if (np_land_gate() && (np_owed_ || np_ops_owed()))
+        np_pose_ = true;
+}
+
+void App::np_pose_end()
+{
+    if (std::exchange(np_pose_, false))
+        np_band_drop();
+}
+
+void App::np_fill(int64_t& budget, int64_t allow)
+{
+#ifndef FD_ROT
+    if (np_.by_ops() || np_exit_pend()) {
+        backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
+        np_.cover_ahead(now_);
+        uint16_t art[kNpArts];
+        uint32_t ver[kNpArts];
+        for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
+            backend_.master_warm(np_rest_src_, art[i], ver[i], budget);
+        backend_.masters_ahead(np_rest_src_, budget);
+        backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
+                             budget, allow);
+    } else if (np_.lyrics_shown()) {
+        static constexpr uint16_t kLyricKeys[] = {kNpRest, kTailNpTicks};
+        backend_.paint_ahead(np_rest_src_, kLyricKeys, 2, budget, allow);
+    }
+#endif
+}
+
+void App::np_first_step(int64_t now)
+{
+#ifndef FD_ROT
+    if (!np_.by_ops())
+        return;
+    bool seen = np_.backdrop_seen();
+    np_.step(now);
+    if (!seen)
+        np_.backdrop_unseen();
+#endif
+}
+
+Rect App::np_pose_show(int64_t now, Presenter& p)
+{
+    Frame& f = backend_.next();
+    f.reset(palette(Scheme::Dark).bg, "np pose", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
+    if (Op* o = f.add(OpKind::Quad, op_ids(OpFamily::Np).first)) {
+        o->layer = kMvNpArrive;
+        o->src = kScreen;
+    }
+    struct PoseHooks : FrameHooks {
+        App& a;
+        explicit PoseHooks(App& app) : a(app) {}
+        int gpu(Presenter&) override
+        {
+            GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
+            int64_t budget = a.backend_.tick_budget();
+            if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
+                a.backend_.upload(gl::Np, n, budget);
+            a.np_band_put(n, budget, budget);
+            return 1;
+        }
+        int land(uint16_t* keys, int cap) override { return a.rest_keys(keys, cap, Phase::Np); }
+        void after(Presenter&, int64_t& budget) override
+        {
+            int64_t rest = std::min<int64_t>(budget, a.gpu_rest_tick_ - a.backend_.ahead_used());
+            if (rest > 0)
+                a.np_fill(rest, -1);
+        }
+    } h(*this);
+    ShowOpts o;
+    o.commit = true;
+    o.extra = page_full_ ? kScreen : Rect{};
+    page_full_ = false;
+    fd::Shown sh = show(f, move_src_, p, now, h, o);
+    if (sh == fd::Shown::None || sh == fd::Shown::Held)
+        return {};
+    return sh == fd::Shown::Cpu ? f.damage : Rect{};
+}
+
 bool App::np_rest_lag() const
 {
-    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || off_ || move_.live())
+    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || move_.live())
         return false;
     if (phase_ == Phase::Np)
-        return np_ops_owed() || (np_.by_ops() && !np_snap_current()) || !np_band_owed_.empty() || np_home_stale();
-    if (!np_home_ready())
+        return np_ops_owed() ||
+               (!off_ && ((np_.by_ops() && !np_pose_ && !np_snap_current()) || !np_band_owed_.empty() ||
+                          np_home_stale()));
+    if (off_ || !np_home_ready())
         return false;
     const GpuLayer& w = gpu_mv_[0];
     return np_warm_stale() || w.stamp != warm_stamp_np() || w.rows < w.t.h;
@@ -28436,7 +28578,7 @@ bool App::move_source(const Op& o, GlSrc& s) const
     int role = move_role(o.layer);
     const GpuLayer* l = role ? &gpu_mv_[role - gl::MvB0] : nullptr;
     if (!l || !l->painted || l->over || !gpu_p_ ||
-        (role == gl::Np && !np_band_owed_.empty() && move_.kind() != MoveKind::T7))
+        (role == gl::Np && !np_band_owed_.empty() && move_.kind() != MoveKind::T7 && !np_pose_))
         return false;
     if (o.kind == OpKind::Strip)
         s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
@@ -31253,6 +31395,9 @@ void App::scroll_land_move(MoveCtx& m)
 void App::move_start(MoveKind k, int64_t now)
 {
     prof::Scope pq(prof::MoveStart);
+#ifdef FD_BOARD_A105
+    np_pose_end();
+#endif
     if (move_.live())
         move_stop();
     if (mv_.to_home && !np_move(k)) {
@@ -34362,7 +34507,7 @@ void App::draw_move(int64_t at, Presenter& p)
 #else
     MoveHooks h(*this);
     ShowOpts o;
-    o.land = !np_wait_ && wall >= move_.end_at();
+    o.land = !np_wait_ && np_rest_ready() && wall >= move_.end_at();
 #if defined(FD_BOARD_A105) && !defined(FD_ALSA)
     if (shot_land_ && o.land) {
         Canvas c(shot_land_->surface());
@@ -34471,6 +34616,11 @@ Rect App::draw_page(int64_t now, Presenter& p)
             prof::Scope ps(prof::NpStep);
             np_.step(now);
         }
+#ifdef FD_BOARD_A105
+        if (np_pose_ && np_ops_gate() && np_ops_owed())
+            return np_pose_show(now, p);
+        np_pose_end();
+#endif
         if (np_.by_ops())
             return np_show(now, p);
         backend_.drop_held();
@@ -36385,6 +36535,7 @@ void App::frame_at(int64_t now, Presenter& p)
         move_.live() && !storage_ && !np_wait_ && p.show_at(now, false) >= move_.end_at()) {
         move_drop_held();
         move_stop();
+        np_pose_take();
         np_end();
         settle_phase();
     }
@@ -36481,7 +36632,12 @@ void App::frame_at(int64_t now, Presenter& p)
         if (move_.live()) {
             draw_move(at, p);
             bool np = np_moving();
-            bool late = at >= move_.end_at() && !np_wait_;
+            bool late = at >= move_.end_at() && !np_wait_ && np_rest_ready();
+#ifdef FD_BOARD_A105
+            if (at >= move_.end_at() && !np_wait_ && !late && !std::exchange(mv_.np_wait_said, true))
+                log_info("funeos: np land waits past T7's end: keys %d, masters %d, cover %d\n",
+                         (int)np_keys_owed(), (int)backend_.masters_owed(np_rest_src_), (int)np_.cover_owed());
+#endif
             if (!late || !move_held_)
                 move_held_at_ = -1;
             else if (move_held_at_ < 0)
@@ -36491,6 +36647,7 @@ void App::frame_at(int64_t now, Presenter& p)
                 move_drop_held();
                 move_stop();
                 if (np) {
+                    np_pose_take();
                     np_end();
                     settle_phase();
                 } else if (phase_ == Phase::PageEnter) {
@@ -39402,6 +39559,36 @@ void App::bt_model(const BtModel& m, int64_t now, bool pos_only)
     take_bt(m, now, pos_only);
 }
 
+void App::np_variant_switch(int64_t now)
+{
+    if (np_.want_variant() == np_.variant() || np_wait_)
+        return;
+    if (phase_ == Phase::NpEnter && move_.live())
+        turn_land(now);
+    if (np_.variant() && !np_.want_variant() && !np_.lyrics_mode() &&
+        np_exit_held(var_exit_at_ >= 0, var_exit_at_, now, "variant"))
+        return;
+    var_exit_at_ = -1;
+    if (phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_) {
+        fonts_.begin_frame(-1);
+        layer0_gen_++;
+        np_content(layer_[0], var_alpha_, now);
+        np_.set_variant(np_.want_variant(), now);
+        np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_nowPlayingFade), Curve::Pop);
+        menu_scratch();
+        np_content(layer_[1], np_alpha_, now);
+        fonts_.begin_frame(kGlyphCap);
+        var_in_ = np_.variant();
+        var_at_ = now;
+        lyr_fade_ = false;
+        lyr_back_at_ = -1;
+    } else {
+        np_.set_variant(np_.want_variant(), now);
+        if (phase_ != Phase::NpExit)
+            np_.set_dim(np_.lyrics_shown(), now);
+    }
+}
+
 void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
 {
     now_ = now;
@@ -39487,27 +39674,8 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
         if (!off_ && page)
             track_toast(now, "from " + phone_view_.name, phone_view_.title, true);
     }
-    if (phase_ == Phase::NpEnter && move_.live() && !np_wait_ && np_.want_variant() != np_.variant())
-        turn_land(now);
     if (np_.want_variant() != np_.variant() && !np_wait_) {
-        if (phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_) {
-            fonts_.begin_frame(-1);
-            layer0_gen_++;
-            np_content(layer_[0], var_alpha_, now);
-            np_.set_variant(np_.want_variant(), now);
-            np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_nowPlayingFade), Curve::Pop);
-            menu_scratch();
-            np_content(layer_[1], np_alpha_, now);
-            fonts_.begin_frame(kGlyphCap);
-            var_in_ = np_.variant();
-            var_at_ = now;
-            lyr_fade_ = false;
-            lyr_back_at_ = -1;
-        } else {
-            np_.set_variant(np_.want_variant(), now);
-            if (phase_ != Phase::NpExit)
-                np_.set_dim(np_.lyrics_shown(), now);
-        }
+        np_variant_switch(now);
     } else if (np_.variant() && phone_view_ != was_view) {
         bool track = phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
                      phone_view_.album != was_view.album || phone_view_.img != was_view.img;

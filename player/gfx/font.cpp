@@ -1413,6 +1413,43 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         right64 = pen;
 }
 
+bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline, int from, Rect& box)
+{
+    box = {};
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
+        return false;
+    int pen = x64, prev_face = -1, prev_gid = 0, i = 0;
+    while (*s) {
+        uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
+        int fi, gid;
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
+        if (fi < 0)
+            continue;
+        Face& f = face(fi);
+        int u = upem_at(f, st.px);
+        if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+        if (u != f.upem_raw)
+            pen = x64 + round64(pen - x64);
+        if (i++ >= from) {
+            Rect g;
+            if (!glyph_box(fi, st.px, gid, g))
+                return false;
+            int gx = (pen + 32) >> 6;
+            if (!g.empty())
+                box = box.unite(Rect{gx + g.x0, baseline + g.y0, gx + g.x1, baseline + g.y1});
+        }
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        prev_face = fi;
+        prev_gid = gid;
+    }
+    return true;
+}
+
 void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
 {
     top = -ascent(st.px);

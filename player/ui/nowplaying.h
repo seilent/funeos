@@ -289,6 +289,7 @@ public:
     }
     uint32_t ops_gen() const { return ops_gen_; }
     bool np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
+    bool np_gap(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
     Rect status_rect() const;
     Rect status_box() const;
     void ops(Frame& f, OpsMode m, uint16_t first) const;
@@ -950,7 +951,11 @@ private:
         }
     };
     Ticks ticks_at(int64_t now) const;
+    Ticks ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const;
     void paint_ticks(Canvas& c, const Ticks& k, int oy);
+    int rem_x64(const Ticks& k);
+    bool ticks_damage(const Ticks& a, const Ticks& b, Rect& d);
+    void ticks_slots(const Ticks& k);
     Rect ticks_rect() const;
     std::string text_key() const;
     const Image* bd_frame(int i) const;
@@ -1167,10 +1172,13 @@ private:
     };
     RestLook rest_look(int64_t now);
     Rect rest_damage(const RestLook& a, const RestLook& b) const;
+    Rect rest_boxes() const;
     void ring_states(bool* on, const char** names) const;
     std::string shown_key() const;
     RestLook rest_look_;
-    DamageLog rest_log_;
+    DamageLog rest_log_, ticks_log_;
+    uint32_t rest_mark_ = 0, ticks_mark_ = 0;
+    Rect ticks_slot_[2];
     std::string slot_key_[2];
     bool looked_ = false, ahead_ = false, glow_moved_ = false, quad_dim_ = kQuadDim;
     int glow_key_ = -1, status_a_ = 256;
@@ -1209,7 +1217,7 @@ struct NpSrc : FrameSources {
     bool extent(uint16_t id, PaintedExt& e) const override { return np && np->np_extent(id, e); }
     bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override
     {
-        return np && np->np_damage(id, v0, v1, r);
+        return np && (np->np_damage(id, v0, v1, r) || (kQuadDim && np->np_gap(id, v0, v1, r)));
     }
     Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
     {

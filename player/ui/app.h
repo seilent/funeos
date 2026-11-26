@@ -3146,6 +3146,18 @@ private:
     bool np_snap_step(bool leaving = false);
     bool np_rest_lag() const;
     bool np_ops_owed() const;
+    bool np_keys_owed() const;
+    bool np_exit_pend() const;
+    bool np_exit_wait() const;
+    bool np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what);
+    bool np_ops_gate() const;
+    bool np_land_gate() const;
+    bool np_rest_ready() const { return !np_land_gate() || !np_ops_owed(); }
+    void np_pose_take();
+    void np_pose_end();
+    Rect np_pose_show(int64_t now, Presenter& p);
+    void np_fill(int64_t& budget, int64_t allow);
+    void np_first_step(int64_t now);
     void np_pin();
     bool np_home_stale() const;
     bool np_home_ready() const;
@@ -3235,6 +3247,10 @@ private:
     void menu_scratch();
 #else
     void menu_scratch() { layer1_gen_++; }
+    static constexpr bool np_exit_held(bool, int64_t&, int64_t, const char*) { return false; }
+    static constexpr bool np_rest_ready() { return true; }
+    static constexpr void np_pose_take() {}
+    static constexpr void np_first_step(int64_t) {}
 #ifndef FD_ROT
     using MoveHooks = HomeHooks;
 #endif
@@ -3606,6 +3622,7 @@ private:
     int64_t pair_leave_at(int64_t now) const;
     void pair_leave(int64_t now);
     void take_bt(const BtModel& m, int64_t now, bool pos_only = false);
+    void np_variant_switch(int64_t now);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
 
@@ -4186,7 +4203,7 @@ private:
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
         bool swapped = false, held = false, leave_held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0;
-        int np_afters = 0;
+        bool np_wait_said = false;
         std::string word, zoom, leave_word;
         TextStyle word_st, zoom_st, leave_word_st;
         bool morph = false, leave_sprite = false, arrive_sprite = false;
@@ -4988,8 +5005,9 @@ private:
     const Snapshot* bd_lib_ = nullptr;
     NpForm np_req_ = NpForm::Page;
     int np_gate_ = 0;
-    bool np_owed_ = false;
+    bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, lyr_exit_key_ = false;
     uint32_t np_strip_renders_ = 0;
+    int64_t lyr_exit_at_ = -1, var_exit_at_ = -1;
     std::vector<uint8_t> np_alpha_, var_alpha_;
     std::string bind_;
     BtTap tap_;

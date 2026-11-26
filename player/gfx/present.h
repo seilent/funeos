@@ -421,7 +421,7 @@ public:
                const SlotDamage* d = nullptr, bool cells = false);
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
-                        uint32_t* layer = nullptr) const;
+                        uint32_t* layer = nullptr, bool* whole = nullptr) const;
     bool held(int slot, uint32_t layer, uint32_t version) const;
     int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
     uint32_t buf_id(int slot, int j) const;

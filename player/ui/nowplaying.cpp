@@ -1369,11 +1369,16 @@ NowPlaying::Ticks NowPlaying::ticks_at(int64_t now) const
     bool nout = held ? held_nout_ : no_output_shown();
     if (variant_ && dur <= 0 && !nout)
         return k;
+    return ticks_of(pos, dur, !nout && (held ? held_buf_ : buffering_shown()), nout);
+}
+
+NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const
+{
+    Ticks k;
     Rect bar = bar_rect();
     int w = bar.x1 - bar.x0;
     k.on = true;
     k.fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    bool buffering = !nout && (held ? held_buf_ : buffering_shown());
     k.left = nout ? "NO AUDIO OUTPUT" : buffering ? "BUFFERING" : format_time(pos);
     if (dur > 0 && !buffering && !nout)
         k.rem = "-" + format_time(dur - std::min(pos, dur));
@@ -1395,11 +1400,56 @@ void NowPlaying::paint_ticks(Canvas& c, const Ticks& k, int oy)
     int base = px(tok::npProgressY + time_base()) - oy;
     int sx = to64(tok::npArtX);
     draw_text(c, ts, k.left, sx, base, a, kScreen);
-    if (!k.rem.empty()) {
-        int pair = fonts_.width64(ts, k.left.c_str()) + to64(tok::npTimePairGap) + fonts_.width64(ts, k.rem.c_str());
-        fx right = k.wide || pair > to64(tok::npArt) ? tok::canvasW - tok::edge : tok::npArtX + tok::npArt;
-        draw_text(c, ts, k.rem, to64(right) - fonts_.width64(ts, k.rem.c_str()), base, a, kScreen);
-    }
+    if (!k.rem.empty())
+        draw_text(c, ts, k.rem, rem_x64(k), base, a, kScreen);
+}
+
+int NowPlaying::rem_x64(const Ticks& k)
+{
+    TextStyle ts = time_role().style();
+    int pair = fonts_.width64(ts, k.left.c_str()) + to64(tok::npTimePairGap) + fonts_.width64(ts, k.rem.c_str());
+    fx right = k.wide || pair > to64(tok::npArt) ? tok::canvasW - tok::edge : tok::npArtX + tok::npArt;
+    return to64(right) - fonts_.width64(ts, k.rem.c_str());
+}
+
+bool NowPlaying::ticks_damage(const Ticks& a, const Ticks& b, Rect& d)
+{
+    Scope scope(Fit::Kept, "np");
+    d = {};
+    if (a.on != b.on)
+        return false;
+    Rect bar = bar_rect();
+    if (a.fill != b.fill)
+        d = Rect{bar.x0 + std::min(a.fill, b.fill), bar.y0, bar.x0 + std::max(a.fill, b.fill), bar.y1};
+    TextStyle ts = time_role().style();
+    int base = px(tok::npProgressY + time_base());
+    auto run = [&](const std::string& s0, int x0, const std::string& s1, int x1) {
+        if (s0 == s1 && x0 == x1)
+            return true;
+        int from = 0;
+        while (x0 == x1 && from < (int)std::min(s0.size(), s1.size()) && s0[(size_t)from] == s1[(size_t)from])
+            from++;
+        Rect r0, r1;
+        if (!fonts_.raster_box(ts, s0.c_str(), x0, base, from, r0) ||
+            !fonts_.raster_box(ts, s1.c_str(), x1, base, from, r1))
+            return false;
+        d = d.unite(r0).unite(r1);
+        return true;
+    };
+    int x = to64(tok::npArtX);
+    return run(a.left, x, b.left, x) && run(a.rem, rem_x64(a), b.rem, rem_x64(b));
+}
+
+void NowPlaying::ticks_slots(const Ticks& k)
+{
+    Scope scope(Fit::Kept, "np");
+    TextStyle ts = time_role().style();
+    int base = px(tok::npProgressY + time_base());
+    Rect r;
+    if (fonts_.raster_box(ts, k.left.c_str(), to64(tok::npArtX), base, 0, r))
+        ticks_slot_[0] = ticks_slot_[0].unite(r);
+    if (fonts_.raster_box(ts, k.rem.c_str(), rem_x64(k), base, 0, r))
+        ticks_slot_[1] = ticks_slot_[1].unite(r);
 }
 
 void NowPlaying::draw_times(Canvas& c, int64_t now, int oy)
@@ -2993,7 +3043,7 @@ const Image* NowPlaying::cover_img(int j) const
 
 bool NowPlaying::cover_owed() const
 {
-    if (drag_.live || drag_.d != 0 || slide_busy())
+    if (!by_ops() || drag_.live || drag_.d != 0 || slide_busy())
         return false;
     for (const Cover& c : cover_)
         if (c.track != kNone && !c.drawn && (c.ask || cover_due(c)))
@@ -3060,7 +3110,7 @@ void NowPlaying::step(int64_t now)
         shade_bd_ = bd_ver_[0];
         shade_ver_++;
     }
-    if (!by_ops())
+    if (!by_ops() && !(kQuadDim && full && !looked_))
         return;
     if (full || seek_dirty_ || nout_at(now) != nout_drawn_ || (ticking() && now >= next_tick_)) {
         Ticks k = ticks_at(now);
@@ -3068,8 +3118,16 @@ void NowPlaying::step(int64_t now)
         next_tick_ = now + kTickMs;
         seek_dirty_ = false;
         if (!(k == ticks_)) {
+            Rect d;
+            if (!ticks_damage(ticks_, k, d)) {
+                d = ticks_rect();
+                ticks_mark_ = ticks_ver_ + 1;
+                ticks_slot_[0] = ticks_slot_[1] = Rect{};
+            }
+            ticks_log_.add(ticks_ver_, ticks_ver_ + 1, d);
             ticks_ = k;
             ticks_ver_++;
+            ticks_slots(k);
         }
     }
     if (!full)
@@ -3114,6 +3172,8 @@ void NowPlaying::step(int64_t now)
     if (!d.empty()) {
         rest_log_.add(rest_ver_, rest_ver_ + 1, d);
         rest_ver_++;
+        if (d.x0 <= 0 && d.y0 <= 0 && d.x1 >= kPortraitW && d.y1 >= kPortraitH)
+            rest_mark_ = rest_ver_;
     }
     seek_dirty_ = rest_owed_ = false;
     if (!idle_fade_.done(now))
@@ -3193,7 +3253,35 @@ Rect NowPlaying::rest_damage(const RestLook& a, const RestLook& b) const
 
 bool NowPlaying::np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
-    return id == kNpRest && rest_log_.span(v0, v1, r);
+    return (id == kNpRest && rest_log_.span(v0, v1, r)) || (id == kTailNpTicks && ticks_log_.span(v0, v1, r));
+}
+
+bool NowPlaying::np_gap(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
+{
+    if (id == kNpRest && rest_mark_ && v0 >= rest_mark_ && v0 <= v1 && v1 == rest_ver_) {
+        r = rest_boxes();
+        return true;
+    }
+    if (id == kTailNpTicks && ticks_mark_ && v0 >= ticks_mark_ && v0 <= v1 && v1 == ticks_ver_) {
+        r = bar_rect().unite(ticks_slot_[0]).unite(ticks_slot_[1]);
+        return true;
+    }
+    return false;
+}
+
+Rect NowPlaying::rest_boxes() const
+{
+    RestLook a, b;
+    a.size = b.size = rest_look_.size;
+    a.ring_y = b.ring_y = rest_look_.ring_y;
+    a.n = b.n = 3;
+    b.back = b.mark = kOne;
+    b.mark_on = true;
+    for (RingLook& g : b.ring) {
+        g.look = kOne;
+        g.one = true;
+    }
+    return rest_damage(a, b);
 }
 
 std::string NowPlaying::shown_key() const

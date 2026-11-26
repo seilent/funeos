@@ -96,6 +96,7 @@ struct GpuKeyDef {
     GpuKind kind = GpuKind::Twin;
     uint16_t layer = 0;
     bool packed = false;
+    bool nostale = false;
 };
 
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
@@ -196,7 +197,7 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case gl::PivHeadArrive:
         return {kClsHead, 1, true, GpuKind::Scratch, kPivHeadArrive};
     case gl::NpRest:
-        return {kClsScreen, 2, true, GpuKind::Painted, kNpRest};
+        return {kClsScreen, 2, true, GpuKind::Painted, kNpRest, false, true};
     case gl::NpText0:
         return {kClsNpText, 1, true, GpuKind::Painted, kNpText0};
     case gl::NpText1:
@@ -396,6 +397,7 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version) const;
+    bool pair_held(int key, uint32_t version) const;
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     static constexpr bool rest_warm() { return true; }
@@ -559,7 +561,7 @@ private:
         int holds = 0;
         bool lost = false, moved = false;
         uint32_t run = 0, post = 0;
-        bool post_stale = false, land = false;
+        bool post_stale = false, land = false, nostale_said = false;
         int posts = 0;
     };
     struct Src : GlSources {
@@ -596,7 +598,7 @@ private:
     };
     struct PaintRec {
         PaintedExt e;
-        bool known = false, have = false, dirty = false, said = false;
+        bool known = false, have = false, dirty = false, said = false, both = false;
         Layer px{0, 0};
         MipView v;
         GlPanTex t;
@@ -642,7 +644,9 @@ private:
     GlTwins* twins_ = nullptr;
     std::vector<GpuSlotSize> classes_;
     GpuClassMask evict_ = 0;
-    bool open_ = false, pool_fail_ = false;
+    bool open_ = false, pool_fail_ = false, nostale_held_ = false;
+    int nostale_key_ = 0;
+    uint32_t nostale_ver_ = 0;
     SlotTable table_;
     std::vector<SlotBuf> pool_;
     std::vector<int> pool_cls_, owner_;

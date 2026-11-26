@@ -1519,7 +1519,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
 }
 
 const uint32_t* SlotTable::now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
-                               uint32_t* layer) const
+                               uint32_t* layer, bool* whole) const
 {
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0 || (other && slots_[slot - 1].n < 2))
         return nullptr;
@@ -1531,6 +1531,8 @@ const uint32_t* SlotTable::now(int slot, int* stride, bool other, Rect* owed, ui
         *version = b.version;
     if (layer)
         *layer = b.layer;
+    if (whole)
+        *whole = b.whole;
     return b.px;
 }
 

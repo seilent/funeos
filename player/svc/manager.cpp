@@ -3810,7 +3810,7 @@ int64_t SvcManager::next_at(int64_t now) const
     }
     if (!retired_.empty())
         at(now + 50);
-    if (holding_ && !live_uids_.empty() && runs_.empty())
+    if (holding_ && !live_uids_.empty() && runs_.empty() && !sweeps_out_)
         at(held_check_at_);
     if (events_.dirty())
         at(events_retry_at_);

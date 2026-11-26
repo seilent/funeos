@@ -405,7 +405,9 @@ const char* last_error() { return g_err; }
 
 namespace {
 
-__thread uint64_t g_tls_pad[16];
+constexpr uint64_t kTlsFill = 0xdeadbeefcafef00dull;
+
+__thread uint64_t g_tls_pad[16] = {kTlsFill};
 
 char g_trace[16384];
 const size_t kTraceLostRoom = 24;
@@ -848,7 +850,7 @@ void* shim_lookup(const char* name)
 void thread_init()
 {
     for (uint64_t& v : g_tls_pad)
-        v = 0xdeadbeefcafef00dull;
+        v = kTlsFill;
 }
 
 const char* trace()

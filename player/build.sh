@@ -1029,19 +1029,19 @@ compile() {
     [[ $board == a105 ]] && pool binary "$dir/funeos-gc2d" "$cxx" "$@" "$ob/tools_gc2d.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-blitbench" "$cxx" "$@" "$ob/tools_blitbench.cpp.o" "${pobj[@]}" \
         -lpthread -lm
-    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-galprobe" "$cxx" "$@" "$ob/tools_galprobe.cpp.o" \
-        "$ob/gfx_bgal.cpp.o" -lpthread -lm
+    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-galprobe" "$cxx" "$@" "$ob/gfx_bgal.cpp.o" \
+        "$ob/tools_galprobe.cpp.o" -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glesprobe" "$cxx" "$@" \
-        "$ob/tools_glesprobe.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" -lpthread -lm
+        "$ob/gfx_bgal.cpp.o" "$ob/tools_glesprobe.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glhelper" "$cxx" "$@" \
-        "$ob/tools_glhelper.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" -lpthread -lm
+        "$ob/gfx_bgal.cpp.o" "$ob/tools_glhelper.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
-        "$ob/tools_gl.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" -lpthread -lm
+        "$ob/gfx_bgal.cpp.o" "$ob/tools_gl.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
         "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,svc_spawn,lib_util,core_log}.cpp.o "$ob"/zlib_*.o \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glerr" "$cxx" "$@" \
-        "$ob/tools_glerr.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" \
+        "$ob/gfx_bgal.cpp.o" "$ob/tools_glerr.cpp.o" "$ob/tools_glcommon.cpp.o" \
         "$ob"/gfx_{glpan,mip,warp,xform,canvas,compose,kernels,png}.cpp.o "$ob/core_curves.cpp.o" -lpthread -lm
     [[ $board == a105 ]] && pool binary "$dir/funeos-glfake" "$cxx" "$@" "$ob/tools_glfake.cpp.o"
     if ((net)); then

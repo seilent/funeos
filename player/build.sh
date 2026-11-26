@@ -744,7 +744,7 @@ if [[ $what == arch ]]; then
 fi
 
 binary() {
-    local b=$1 f x c k new=0
+    local b=$1 f x c k new=0 pad=0
     local -a h=()
     shift
     [[ -z ${link_only+x} || " ${link_only[*]} " == *" $b "* ]] || return 0
@@ -756,6 +756,7 @@ binary() {
                     [[ ! -f $x ]] || h+=("$x")
                 done ;;
             -Wl,-T,*) h+=("${f#-Wl,-T,}") ;;
+            */gfx_bgal.cpp.o) pad=1 ;;
             -* | *.o) ;;
             */*) h+=("$f") ;;
         esac
@@ -769,7 +770,9 @@ binary() {
         ((new)) || return 0
     fi
     mkdir -p "${k%/*}"
-    $ccache "$@" -o "$b.$BASHPID.tmp" && mv "$b.$BASHPID.tmp" "$b" && printf '%s\n' "$c" > "$k"
+    $ccache "$@" -o "$b.$BASHPID.tmp" &&
+        { ((pad == 0)) || "$here/tools/tlspad.sh" "$cache/$tc_name/bin/$tc_host-readelf" "$b.$BASHPID.tmp" "$b"; } &&
+        mv "$b.$BASHPID.tmp" "$b" && printf '%s\n' "$c" > "$k"
 }
 
 stale() {

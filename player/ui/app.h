@@ -4324,7 +4324,7 @@ private:
             np_reach;
         Rect np_peek_cut[2];
         Rect np_part[NowPlaying::kParts];
-        bool np_mask_owed = false, np_ring_owed = false, np_strips_owed = false, np_pct = false, np_art = false;
+        bool np_mask_tick = false, np_ring_owed = false, np_strips_owed = false, np_pct = false, np_art = false;
         bool np_glyph_due = false, np_glyph_home = false, np_strips_glyph = false;
         Rect np_glyph_r, np_leave_r, np_reband_r, np_reband_lv;
         std::vector<Rect> np_glyph_q, np_leave_q, np_cut;

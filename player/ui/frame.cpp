@@ -534,13 +534,13 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
                 sc.lin = std::make_unique<LinearScratch>();
             Rect in{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
             const uint8_t* mask = masked ? l.mask : nullptr;
-            const FrameInk* ink = table_of(sc, l);
+            const FrameInk* ink = mask || l.keyed ? table_of(sc, l) : nullptr;
             if (ink && !ink->matches(l.s, mask, l.key, l.gen))
                 ink = nullptr;
             for (int j = std::max(in.y0, 0); ink && j < std::min(in.y1, ink->h); j++)
                 sc.table_rows += ink->first[(size_t)j] >= 0;
             blend_scaled_linear(l.s, mask, in, t.s, c, xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key,
-                                q.a, *sc.lin, ink, band ? band->under : nullptr, band ? band->fill : nullptr);
+                                l.keyed, q.a, *sc.lin, ink, band ? band->under : nullptr, band ? band->fill : nullptr);
             return true;
         }
     }
@@ -676,7 +676,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
     if (xf.hom)
         return affine_quad(q, l, t, c, sc) || hom_mix(q, l, t, c, sc) || (!toned(q) && hom_quad(q, l, t, c));
-    if (q.part && l.keyed && part_quad(q, l, t, c, sc, band, skip))
+    if (q.part && (l.keyed || l.fmt == LayerFmt::Opaque) && part_quad(q, l, t, c, sc, band, skip))
         return true;
     if (toned(q) && !(kRowsLayout && mix_quad(q, l)))
         return false;
@@ -733,10 +733,9 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
     bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
-    bool turn = first && whole && l.fmt == LayerFmt::Opaque && l.keyed && l.mix >= 256 &&
-                q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() &&
-                xf.scale == kOne && px_whole;
-    if (turn && LiveF::pack(l.key) == LiveF::pack(f.ground)) {
+    bool turn = first && whole && l.fmt == LayerFmt::Opaque && l.mix >= 256 && q.sample == Sample::Nearest &&
+                xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole;
+    if (turn && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(f.ground))) {
         warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip, sc.prefetch);
         uint32_t cut = 0;
         for (int x = 0; skip && x < t.s.w; x++)
@@ -754,15 +753,15 @@ bool cover_op(const Op& o, const LayerRef& l, const Tgt& t)
     return o.kind == OpKind::Quad && o.part && o.a >= 256 && o.sample == Sample::Nearest && !toned(o) && !xf.hom &&
            !xf.swivel && xf.angle != 0 && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole &&
            t.s.w == kPortraitW && t.s.h == kPortraitH &&
-           ((l.fmt == LayerFmt::Opaque && l.keyed) || (l.fmt == LayerFmt::Masked && l.mask));
+           (l.fmt == LayerFmt::Opaque || (l.fmt == LayerFmt::Masked && l.mask));
 }
 
 const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, const Tgt& t, const FrameSources& src,
                         FrameScratch& sc)
 {
     const Xform& xf = q.xf;
-    if (!kRowsLayout || !sc.extents || t.m || toned(q) || l.fmt != LayerFmt::Opaque || !l.keyed || xf.hom ||
-        xf.swivel || xf.angle == 0 || q.sample != Sample::Nearest)
+    if (!kRowsLayout || !sc.extents || t.m || toned(q) || l.fmt != LayerFmt::Opaque || xf.hom || xf.swivel ||
+        xf.angle == 0 || q.sample != Sample::Nearest)
         return nullptr;
     Rect tc = t.clip.intersect(t.s.rect()), qs = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
     bool any = false;
@@ -862,7 +861,7 @@ bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, con
     Rect have{0, 0, l.s.w, l.s.h};
     if (t.m || toned(q) || n.kind != OpKind::Fill || n.layer || !opaque_fmt(l.fmt) || !q.xf.plain() || q.xf.swivel ||
         q.xf.x || q.xf.y || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy || l.s.w != t.s.w ||
-        l.s.h != t.s.h || (l.fmt == LayerFmt::Opaque && (!l.keyed || LiveF::pack(l.key) != LiveF::pack(f.ground))) ||
+        l.s.h != t.s.h || (l.fmt == LayerFmt::Opaque && l.keyed && LiveF::pack(l.key) != LiveF::pack(f.ground)) ||
         !same_rect(q.src.intersect(have), have) || !same_rect(oc, nc))
         return false;
     r = oc.intersect(t.clip).intersect(t.s.rect());
@@ -1177,7 +1176,7 @@ void plan_under(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         if (o.kind == OpKind::Quad && src.layer(o.layer, kl) && band_op(o, kl))
             break;
     }
-    if (k0 >= f.n || !kl.keyed || LiveF::pack(kl.key) != LiveF::pack(f.ground))
+    if (k0 >= f.n || (kl.keyed && LiveF::pack(kl.key) != LiveF::pack(f.ground)))
         return;
     Rect u, span;
     int k1 = set_end(f, k0, top, u);
@@ -1406,14 +1405,14 @@ void plan_mix(const Frame& f, const FrameSources& src, const bool* top, int firs
 bool keyed_shape(const Op& o, const LayerRef& l, Rect clip)
 {
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
-    return o.blend == Blend::Over && o.a > 0 && !toned(o) && l.fmt == LayerFmt::Opaque && l.keyed && !l.ox && !l.oy &&
+    return o.blend == Blend::Over && o.a > 0 && !toned(o) && l.fmt == LayerFmt::Opaque && !l.ox && !l.oy &&
            o.xf.plain() && !o.xf.swivel && !o.xf.x && !o.xf.y && o.sample == Sample::Nearest &&
            covers(o.src.intersect(have), clip) && covers(o.clip.intersect(kScreen), clip);
 }
 
 bool keyed_cover(const Op& o, const LayerRef& l, Rect clip, uint32_t ground)
 {
-    return keyed_shape(o, l, clip) && LiveF::pack(l.key) == LiveF::pack(ground);
+    return keyed_shape(o, l, clip) && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(ground));
 }
 
 void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, const bool* top, int first, Rect clip,
@@ -1422,7 +1421,7 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
     int n = 0;
     while (n < 2 && first + n < f.n && top[first + n] && f.ops[first + n].kind == OpKind::Quad &&
            src.layer(f.ops[first + n].layer, pl.ql[n]) && keyed_shape(f.ops[first + n], pl.ql[n], clip)) {
-        if (LiveF::pack(pl.ql[n].key) != LiveF::pack(f.ground))
+        if (pl.ql[n].keyed && LiveF::pack(pl.ql[n].key) != LiveF::pack(f.ground))
             break;
         n++;
     }
@@ -1663,8 +1662,9 @@ void run_draw(const Plan& pl, const Frame& f, Tgt& t, FrameScratch& sc)
 {
     if constexpr (kRowsLayout) {
         Rect c = t.clip.intersect(t.s.rect());
-        GroundRunT<LiveF, LiveL> g(pl.ql[0].key, f.ground);
-        g.n = pl.q1 - pl.q0;
+        int top = pl.q1 - pl.q0 - 1;
+        GroundRunT<LiveF, LiveL> g(pl.ql[top].key, f.ground, pl.ql[top].keyed);
+        g.n = top + 1;
         for (int k = 0; k < g.n; k++) {
             g.s[k] = pl.ql[k].s;
             g.a[k] = f.ops[pl.q0 + k].a;

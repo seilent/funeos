@@ -156,7 +156,7 @@ struct LinearScratch {
 };
 template <class F = LiveF, class L = LiveL>
 void blend_scaled_linear(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst,
-                         Rect clip, fx scale, fx tx, fx ty, uint32_t ground, int a256, LinearScratch& sc,
+                         Rect clip, fx scale, fx tx, fx ty, uint32_t ground, bool keyed, int a256, LinearScratch& sc,
                          const typename InkRowsT<F, L>::Self* ink = nullptr, const typename F::T* under = nullptr,
                          const uint8_t* fill = nullptr);
 template <class F = LiveF, class L = LiveL> struct RowSet {
@@ -179,9 +179,9 @@ template <class F = LiveF, class L = LiveL> struct GroundRunT {
     int a[2] = {0, 0};
     int n = 0;
     uint32_t key, ground;
-    bool bound = false;
+    bool bound = false, keyed;
 
-    GroundRunT(uint32_t k, uint32_t g) : key(k), ground(g) {}
+    GroundRunT(uint32_t k, uint32_t g, bool kd) : key(k), ground(g), keyed(kd) {}
 };
 template <class F = LiveF, class L = LiveL> struct GroundBandT {
     SurfaceT<F, L> s{};

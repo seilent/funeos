@@ -944,7 +944,7 @@ int lin_pass_a(const uint64_t* S0, const uint64_t* S1, const uint8_t* m0, const 
 }
 #endif
 
-template <class F>
+template <class F, bool Solid>
 [[gnu::noinline]] void lin_a_row(const typename Lanes<typename F::T>::W* S0, const typename Lanes<typename F::T>::W* S1,
                                  const uint8_t* m0, const uint8_t* m1, typename Lanes<typename F::T>::W* V,
                                  uint16_t* Mv, const int* u, size_t nu, int s0, int fy,
@@ -957,7 +957,7 @@ template <class F>
         if (!fy) {
             for (int i = i0; i < i1; i++) {
                 V[i] = S0[i];
-                Mv[i] = (uint16_t)((m0 ? m0[i] : S0[i] != kw ? 255 : 0) << 5);
+                Mv[i] = (uint16_t)((m0 ? m0[i] : Solid || S0[i] != kw ? 255 : 0) << 5);
             }
             continue;
         }
@@ -977,7 +977,7 @@ template <class F>
         for (; i < i1; i++) {
             W a0 = S0[i], a1 = S1[i];
             V[i] = lerp_w(a0, a1, fy, Ln::kMask, Ln::kRound);
-            int k0 = a0 != kw ? 255 : 0, k1 = a1 != kw ? 255 : 0;
+            int k0 = Solid || a0 != kw ? 255 : 0, k1 = Solid || a1 != kw ? 255 : 0;
             Mv[i] = (uint16_t)((k0 << kLinFrac) + (k1 - k0) * fy);
         }
     }
@@ -1042,7 +1042,7 @@ void lin_b_row(const LinRow<F>& r, typename F::T* d, const int* u, size_t nu, ty
 template <class F, class L>
 void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
                  fx tx, fx ty, uint32_t ground, int a, LinearScratch& sc, const InkRowsT<F, L>* ink,
-                 const typename F::T* under, const uint8_t* fill)
+                 const typename F::T* under, const uint8_t* fill, bool keyed)
 {
     using T = typename F::T;
     using Ln = Lanes<T>;
@@ -1097,7 +1097,7 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         LinBufs<W>::q(sc).resize((size_t)span);
         Q = LinBufs<W>::q(sc).data();
     }
-    bool table = ink && ink->same(layer, mask, ground), scan = true;
+    bool solid = !keyed && !mask, table = !solid && ink && ink->same(layer, mask, ground), scan = !solid;
     int held[2] = {INT32_MIN, INT32_MIN}, seen = 0;
     long inked = 0;
     auto load = [&](int b, int j) {
@@ -1112,7 +1112,7 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         const uint8_t* m = mask ? mask + layer.index(0, j) : nullptr;
         auto put = [&](int e0, int e1) {
             for (int e = e0; e < e1; e++)
-                S[e - s0] = (m ? m[e] != 0 : p[e] != key) ? Ln::spread(p[e]) : kw;
+                S[e - s0] = (solid || (m ? m[e] != 0 : p[e] != key)) ? Ln::spread(p[e]) : kw;
             add_run(R, std::max(e0 - 1, s0), std::min(e1 + 1, s1));
         };
         const Run* tr = nullptr;
@@ -1198,7 +1198,10 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         const uint8_t* m1 = mask ? mask + layer.index(0, j1) + s0 : nullptr;
         size_t nu = U->size();
         const int* u = U->data();
-        lin_a_row<F>(S0, S1, m0, m1, V, Mv, u, nu, s0, fy, kw);
+        if (solid)
+            lin_a_row<F, true>(S0, S1, m0, m1, V, Mv, u, nu, s0, fy, kw);
+        else
+            lin_a_row<F, false>(S0, S1, m0, m1, V, Mv, u, nu, s0, fy, kw);
         if (gr) {
             if (!dbuilt || G != dg) {
                 for (int mm = 0; mm < 256; mm++) {
@@ -3056,12 +3059,12 @@ void blend_scaled_maps(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect sr
 
 template <class F, class L>
 void blend_scaled_linear(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst,
-                         Rect clip, fx scale, fx tx, fx ty, uint32_t ground, int a, LinearScratch& sc,
+                         Rect clip, fx scale, fx tx, fx ty, uint32_t ground, bool keyed, int a, LinearScratch& sc,
                          const typename InkRowsT<F, L>::Self* ink, const typename F::T* under, const uint8_t* fill)
 {
     static_assert(std::is_same_v<L, Rows>, "the linear kernel reads rows");
     prof::Scope ps(prof::BlendScaledLinear);
-    linear_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, sc, ink, under, fill);
+    linear_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, sc, ink, under, fill, keyed);
 }
 
 size_t LinearScratch::bytes() const
@@ -3174,14 +3177,16 @@ struct Mix565 {
 
 int run_w1(int a1, int a2) { return (a1 * (256 - a2) + 128) >> 8; }
 
+constexpr uint32_t kNoKey565 = 0x10000u;
+
 struct Run565 {
-    uint16_t key;
+    uint32_t key;
     bool pre, mixed;
     Blend565 f1;
     Mix565 m;
     uint32_t keys = 0;
 
-    Run565(uint16_t k, uint16_t g, int a1, int a2, bool mix)
+    Run565(uint32_t k, uint16_t g, int a1, int a2, bool mix)
         : key(k), pre(a1 < 256 && !mix), mixed(mix), f1(g, 256 - a1),
           m(mix ? Mix565(g, 256 - run_w1(a1, a2) - a2, run_w1(a1, a2), a2, 0) : Mix565(g, 0, 256 - a2, a2, 0))
     {
@@ -3202,8 +3207,8 @@ struct Run565 {
     }
     uint16_t one(uint16_t g1, uint16_t g2)
     {
-        uint32_t c = pre || (mixed && g2 == key) ? f1.pair(g1) : g1;
-        if (g2 == key) {
+        uint32_t c = pre || (mixed && (uint32_t)g2 == key) ? f1.pair(g1) : g1;
+        if ((uint32_t)g2 == key) {
             keys++;
             return (uint16_t)c;
         }
@@ -3223,7 +3228,7 @@ struct Join565 {
     {
         int s = mx[x], mm = m[s];
         if (mm == 255) {
-            if (g2 == k.key) {
+            if ((uint32_t)g2 == k.key) {
                 k.keys++;
                 return (uint16_t)jf.two(g1, v[s]);
             }
@@ -3308,7 +3313,7 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
         return out;
     }
     bool mixed = g.bound && a1 < 256;
-    Run565 k(key, ground, a1, a2, mixed);
+    Run565 k(g.keyed ? key : kNoKey565, ground, a1, a2, mixed);
     int ba = band ? std::clamp(band->a, 0, 256) : 0, wb = 8 * alpha5(ba), s = 256 - wb;
     int w1 = mixed ? run_w1(a1, a2) : 256 - a2;
     int u2 = (a2 * s + 128) >> 8, u12 = ((w1 + a2) * s + 128) >> 8, v1 = (a1 * s + 128) >> 8;
@@ -3360,9 +3365,9 @@ GroundRunCount run888(const SurfaceT<X888, Rows>& dst, Rect c, const GroundRunT<
             const uint32_t* q = g.s[1].row(y) + c.x0;
             for (int i = 0; i < n; i++) {
                 uint32_t u = a1 >= 256 ? p[i] : blend_px(g.ground, p[i], a1);
-                if (q[i] == g.key)
-                    out.key++;
-                d[i] = q[i] == g.key ? u : a2 >= 256 ? q[i] : blend_px(u, q[i], a2);
+                bool hole = g.keyed && q[i] == g.key;
+                out.key += hole;
+                d[i] = hole ? u : a2 >= 256 ? q[i] : blend_px(u, q[i], a2);
             }
         }
     }
@@ -4420,7 +4425,7 @@ FD_COMPOSE_KEYED(R565, Rows)
     template void image_homography<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*,     \
                                          bool);                                                                       \
     template void blend_scaled_linear<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect, \
-                                            fx, fx, fx, uint32_t, int, LinearScratch&, const InkRowsT<F, L>*,         \
+                                            fx, fx, fx, uint32_t, bool, int, LinearScratch&, const InkRowsT<F, L>*,   \
                                             const F::T*, const uint8_t*);                                             \
     template void ink_rows_build<F, L>(InkRowsT<F, L>&, const SurfaceT<F, L>&, const uint8_t*, uint32_t, uint32_t,    \
                                        int, int);                                                                     \

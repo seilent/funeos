@@ -10209,6 +10209,7 @@ bool App::HudSrc::layer(uint16_t id, LayerRef& r) const
         r.s = const_cast<App*>(app)->layer_[0].surface();
         r.fmt = LayerFmt::Opaque;
         r.key = tok::color_black;
+        r.keyed = false;
         r.gen = app->layer0_gen_;
         return true;
     }
@@ -10804,6 +10805,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
             r.s = Surface{px, g->w, g->w, g->h};
         r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
+        r.keyed = false;
         return true;
     };
     switch (id) {
@@ -10849,12 +10851,14 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         r.s = app->layer_[1].surface();
         r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
+        r.keyed = false;
         r.gen = app->t16_bd_gen_;
         return true;
     case kSvPage:
         r.s = app->layer_[0].surface();
         r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
+        r.keyed = false;
 #ifndef FD_BOARD_A105
         r.gen = app->layer0_gen_;
 #endif
@@ -10875,6 +10879,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         r.mask = cov;
         r.key = tok::key_layer;
         r.fmt = !cov ? LayerFmt::Opaque : upright ? LayerFmt::Edges : LayerFmt::Masked;
+        r.keyed = cov != nullptr;
         return true;
     }
     return false;
@@ -24125,6 +24130,7 @@ void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
     }
 #endif
     Canvas c = layer_canvas(dst);
+    c.set_keyed(&dst != &layer_[0]);
     c.set_bound(band);
     c.set_clip(band);
     if (qp_front_) {
@@ -27686,12 +27692,16 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
 {
     const MoveCtx& m = app->mv_;
     if (mv_pane(id)) {
+        if (!app->move_.live() || (id == kMvArrive && !m.np && m.to_home && !m.turn))
+            return false;
         bool leave = mv_leave(id);
         LayerBuf& b = app->move_buf(leave ? m.leave : m.arrive);
         r.s = b.surface();
-        r.mask = (leave ? m.leave_opaque : m.arrive_opaque) ? nullptr : mask_of(b);
+        bool opaque = leave ? m.leave_opaque : m.arrive_opaque;
+        r.mask = opaque ? nullptr : mask_of(b);
         r.key = tok::key_layer;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+        r.keyed = !opaque;
         r.gen = app->buf_gen(b);
         return true;
     }
@@ -27740,6 +27750,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
             r.s = app->np_art_.surface();
         }
         r.fmt = LayerFmt::Opaque;
+        r.keyed = false;
         r.ox = m.np_art_r.x0;
         r.oy = m.np_art_r.y0;
         r.gen = app->np_art_gen_;
@@ -33899,7 +33910,17 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
                  (unsigned)tok::key_layer, m.leave_opaque ? "Opaque" : "Masked", np_.backdrop_ref() != nullptr,
                  np_.handed(), np_.shot_mix() != nullptr);
     }
-    m.np_mask_owed = !board::kMoveMaskResident && !t8;
+    m.np_mask_tick = !board::kMoveMaskResident && !t8;
+    if (m.np_mask_tick) {
+        if (mask_size(content_) == 0 && np_pre_.size() && np_pre_.capacity() >= content_.buf.pix.size()) {
+            np_pre_.resize(content_.buf.pix.size(), 0);
+            content_.mask.swap(np_pre_);
+        } else {
+            mask_alloc(content_);
+        }
+        np_pre_drop();
+        content_gen_++;
+    }
     m.leave = t8 ? 1 : 0;
     m.arrive = t8 ? 0 : 1;
     m.zoom.clear();
@@ -34273,19 +34294,8 @@ bool App::np_slice(int64_t at, bool all)
     int64_t e = at - move_.t0();
     if (!t8 && !all && !move_.clocked())
         return true;
-    if (m.np_mask_owed) {
-        if (mask_size(content_) == 0 && np_pre_.size() && np_pre_.capacity() >= content_.buf.pix.size()) {
-            np_pre_.resize(content_.buf.pix.size(), 0);
-            content_.mask.swap(np_pre_);
-        } else {
-            mask_alloc(content_);
-        }
-        np_pre_drop();
-        content_gen_++;
-        m.np_mask_owed = false;
-        if (!all)
-            return true;
-    }
+    if (std::exchange(m.np_mask_tick, false) && !all)
+        return true;
     np_glyph_tick();
     if (t8 && m.to_home && !qp_front_ && !m.subs_drawn && (all || e >= ms(tok::motion_t8OutEnd))) {
         m.np_leave_q.clear();
@@ -35622,6 +35632,7 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.s = app->layer_[0].surface();
         r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
+        r.keyed = false;
         r.gen = app->layer0_gen_;
 #ifdef FD_BOARD_A105
         if (app->over_landing_) {

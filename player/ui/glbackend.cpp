@@ -41,16 +41,22 @@ Rect band_left(Rect left, Rect band)
 }
 
 struct SpanRows {
-    int n = 0, y0[2 * kGpuBands] = {}, rows[2 * kGpuBands] = {};
+    int n = 0, y0[2 * kGpuBands] = {}, rows[2 * kGpuBands] = {}, x0[2 * kGpuBands] = {}, x1[2 * kGpuBands] = {};
     bool done = false;
     Rect paid;
     int top = 0;
-    Rect dirty(int w) const { return n ? Rect{0, y0[0], w, y0[n - 1] + rows[n - 1]} : Rect{0, top, w, top}; }
+    Rect dirty(int w) const
+    {
+        int end = top;
+        for (int i = 0; i < n; i++)
+            end = std::max(end, y0[i] + rows[i]);
+        return n ? Rect{0, y0[0], w, end} : Rect{0, top, w, top};
+    }
 };
 
-SpanRows span_rows(const GpuWrite& w, int tex_h, GpuSlotSize slot, int64_t budget, int64_t row)
+SpanRows span_rows(const GpuWrite& w, int tex_w, int tex_h, GpuSlotSize slot, int64_t budget, int64_t row, bool cols)
 {
-    Rect clip{0, 0, slot.w, tex_h}, need[2 * kGpuBands];
+    Rect clip{0, 0, cols ? tex_w : slot.w, tex_h}, need[2 * kGpuBands];
     int k = 0;
     auto add = [&](Rect r) {
         if (Rect c = r.intersect(clip); !c.empty())
@@ -62,8 +68,41 @@ SpanRows span_rows(const GpuWrite& w, int tex_h, GpuSlotSize slot, int64_t budge
         if (!w.bands[j])
             add(w.owed[j]);
     }
-    std::sort(need, need + k, [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
     SpanRows s;
+    if (cols) {
+        for (bool merged = true; merged;) {
+            merged = false;
+            for (int i = 0; i < k && !merged; i++)
+                for (int j = i + 1; j < k && !merged; j++)
+                    if (need[i].x0 <= need[j].x1 && need[j].x0 <= need[i].x1 && need[i].y0 <= need[j].y1 &&
+                        need[j].y0 <= need[i].y1) {
+                        need[i] = need[i].unite(need[j]);
+                        need[j] = need[--k];
+                        merged = true;
+                    }
+        }
+        std::sort(need, need + k,
+                  [](const Rect& a, const Rect& b) { return a.y0 != b.y0 ? a.y0 < b.y0 : a.x0 < b.x0; });
+        s.top = k ? need[0].y0 : 0;
+        int unpaid = -1;
+        for (int i = 0; i < k && unpaid < 0; i++) {
+            int64_t cost = (int64_t)(need[i].x1 - need[i].x0) * w.n * (int64_t)sizeof(uint32_t);
+            int take = (int)std::min<int64_t>(need[i].y1 - need[i].y0, budget / cost);
+            if (take > 0) {
+                s.x0[s.n] = need[i].x0;
+                s.x1[s.n] = need[i].x1;
+                s.y0[s.n] = need[i].y0;
+                s.rows[s.n++] = take;
+            }
+            budget -= take * cost;
+            if (take < need[i].y1 - need[i].y0)
+                unpaid = i + 1 < k ? std::min(need[i].y0 + take, need[i + 1].y0) : need[i].y0 + take;
+        }
+        s.done = unpaid < 0;
+        s.paid = {0, s.top, slot.w, s.done ? slot.h : unpaid};
+        return s;
+    }
+    std::sort(need, need + k, [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
     s.top = k ? need[0].y0 : 0;
     int64_t left = budget / row;
     int end = s.top, unpaid = -1;
@@ -128,7 +167,7 @@ bool GpuSpan::base(const void* ctx, uint32_t layer, Rect& out, uint32_t& version
 int GpuSpan::bands(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect* out, int cap)
 {
     const GpuSpan& t = *static_cast<const GpuSpan*>(ctx);
-    int n = t.log ? t.log->bands(v0, v1, out, cap) : -1, m = 0;
+    int n = t.log ? t.log->bands(v0, v1, out, cap, t.cols) : -1, m = 0;
     for (int i = 0; i < n; i++)
         if (Rect r = span_place(t, out[i]); !r.empty())
             out[m++] = r;
@@ -846,7 +885,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         GpuWrite w;
         if (budget < row || !write(key, id, l.ver, both && !cur, w, true, d))
             return false;
-        SpanRows sr = span_rows(w, l.t.h, shape(key), budget, row);
+        SpanRows sr = span_rows(w, l.t.w, l.t.h, shape(key), budget, row, false);
         prof::Scope pc(prof::Copy);
         int64_t up = 0;
         for (int i = 0; i < sr.n; i++) {
@@ -1342,18 +1381,19 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     int64_t urow = (int64_t)r.t.w * (int64_t)sizeof(uint32_t);
     if (budget < urow)
         return;
-    GpuSpan ts{&r.log, all, Rect{0, 0, r.t.w, r.t.h}};
+    GpuSpan ts{&r.log, all, Rect{0, 0, r.t.w, r.t.h}, true};
     SlotDamage sd = ts.damage();
     GpuWrite wr;
     if (!write(key, id, r.ram, false, wr, true, &sd))
         return;
-    SpanRows sr = span_rows(wr, r.t.h, slot, budget, urow);
+    SpanRows sr = span_rows(wr, r.t.w, r.t.h, slot, budget, urow, ts.cols);
     prof::Scope pc(prof::Copy);
     int64_t up = 0;
     for (int i = 0; i < sr.n; i++)
-        up += gl_pan_write_rect(
-            r.v, true, Rect{r.v.r.x0 - 1, r.v.r.y0 - 1 + sr.y0[i], r.v.r.x1 + 1, r.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]},
-            wr.px, wr.n, wr.stride, wr.fold);
+        up += gl_pan_write_rect(r.v, true,
+                                Rect{r.v.r.x0 - 1 + sr.x0[i], r.v.r.y0 - 1 + sr.y0[i], r.v.r.x0 - 1 + sr.x1[i],
+                                     r.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]},
+                                wr.px, wr.n, wr.stride, wr.fold);
     wrote(key, sr.dirty(r.t.w), sr.done, up, &sr.paid);
     if (layer == kNpText0 || layer == kNpText0 + 1)
         ink_scan(key, r.v, {}, id, r.ram);

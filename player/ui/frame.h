@@ -227,7 +227,7 @@ struct DamageLog {
     int n = 0, at = 0;
     void add(uint32_t from, uint32_t to, Rect r);
     bool span(uint32_t v0, uint32_t v1, Rect& out) const;
-    int bands(uint32_t v0, uint32_t v1, Rect* out, int cap) const;
+    int bands(uint32_t v0, uint32_t v1, Rect* out, int cap, bool cols = false) const;
     void clear()
     {
         n = 0;

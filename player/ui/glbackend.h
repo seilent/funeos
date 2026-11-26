@@ -285,6 +285,7 @@ static_assert(3 + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <= (int)kGl
 struct GpuSpan {
     const DamageLog* log = nullptr;
     Rect at, slot;
+    bool cols = false;
     static bool span(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out);
     static int bands(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap);
     static bool base(const void* ctx, uint32_t layer, Rect& out, uint32_t& version);

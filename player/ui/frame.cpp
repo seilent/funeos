@@ -3048,7 +3048,7 @@ bool DamageLog::span(uint32_t v0, uint32_t v1, Rect& out) const
     return want == v0;
 }
 
-int DamageLog::bands(uint32_t v0, uint32_t v1, Rect* out, int cap) const
+int DamageLog::bands(uint32_t v0, uint32_t v1, Rect* out, int cap, bool cols) const
 {
     if (cap < 1)
         return -1;
@@ -3057,7 +3057,7 @@ int DamageLog::bands(uint32_t v0, uint32_t v1, Rect* out, int cap) const
         for (;;) {
             bool merged = false;
             for (int i = 0; i < m && !merged; i++)
-                if (r.y0 <= out[i].y1 && out[i].y0 <= r.y1) {
+                if (r.y0 <= out[i].y1 && out[i].y0 <= r.y1 && (!cols || (r.x0 <= out[i].x1 && out[i].x0 <= r.x1))) {
                     r = r.unite(out[i]);
                     out[i] = out[--m];
                     merged = true;

@@ -3749,7 +3749,7 @@ int64_t SvcManager::next_at(int64_t now) const
         }
         if (!r.sample_out && r.phase != SvcPhase::Kill)
             at(r.sample_at);
-        if (r.hup && r.phase != SvcPhase::Kill)
+        if (r.hup && r.phase != SvcPhase::Kill && r.phase != SvcPhase::Quit)
             at(r.hup_by);
         auto it = slots_.find(r.id);
         if (it != slots_.end() && (r.phase == SvcPhase::Ready || r.phase == SvcPhase::Hello) && !it->second.needs &&

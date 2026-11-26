@@ -40,6 +40,39 @@ Rect band_left(Rect left, Rect band)
     return band.y1 >= left.y1 ? Rect{} : Rect{left.x0, band.y1, left.x1, left.y1};
 }
 
+}
+
+void GpuBandList::add(Rect b)
+{
+    if (b.empty())
+        return;
+    for (int i = 0; i < n; i++)
+        if (b.x0 <= r[i].x1 && r[i].x0 <= b.x1 && b.y0 <= r[i].y1 && r[i].y0 <= b.y1) {
+            Rect u = b.unite(r[i]);
+            r[i] = r[--n];
+            add(u);
+            return;
+        }
+    if (n < kGpuBands) {
+        r[n++] = b;
+        return;
+    }
+    int near = 0;
+    int64_t gap = -1;
+    for (int i = 0; i < n; i++) {
+        int64_t g = std::max({0, r[i].x0 - b.x1, b.x0 - r[i].x1}) + std::max({0, r[i].y0 - b.y1, b.y0 - r[i].y1});
+        if (gap < 0 || g < gap) {
+            gap = g;
+            near = i;
+        }
+    }
+    Rect u = b.unite(r[near]);
+    r[near] = r[--n];
+    add(u);
+}
+
+namespace {
+
 struct SpanRows {
     int n = 0, y0[2 * kGpuBands] = {}, rows[2 * kGpuBands] = {}, x0[2 * kGpuBands] = {}, x1[2 * kGpuBands] = {};
     bool done = false;
@@ -714,7 +747,7 @@ bool GlBackend::painted_twin(int key, uint32_t& ram, uint32_t& want, Rect& left)
     const PaintRec& r = paint_[(size_t)key];
     ram = r.ram;
     want = r.want;
-    left = r.left;
+    left = r.left.all();
     return r.have;
 }
 
@@ -1075,7 +1108,8 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
         s.hold = !s.stale;
     }
     uint16_t layer = gpu_key_def(key).layer;
-    if (!s.stale && !s.hold && (layer == kNpRest || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
+    if (!s.stale && !s.hold &&
+        (layer == kNpRest || layer == kTailNpRest1 || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
         s.ink = ink(key, s.bins);
     return true;
 }
@@ -1300,7 +1334,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
             fprintf(stderr, "funeos: gl painted key %d is %dx%d, its class %dx%d\n", key, w + 2, h + 2, slot.w, slot.h);
         return;
     }
-    if (left < bytes || budget < up_bytes)
+    if (left < bytes || budget < up_bytes + (joint_ ? bytes : 0))
         return;
     int cls = gpu_key_def(key).cls;
     Layer& sc = scratch_[(size_t)cls];
@@ -1341,7 +1375,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
 {
     const PaintedExt& e = r.e;
     uint16_t layer = gpu_key_def(key).layer;
-    bool pair = layer == kNpRest || layer == kTailNpTicks;
+    bool pair = layer == kNpRest || layer == kTailNpRest1 || layer == kTailNpTicks;
     int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
     Rect all{e.r.x0, e.r.y0, e.r.x1, e.r.y1};
     uint32_t id = gpu_painted_id(key, e.gen);
@@ -1351,26 +1385,38 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         r.have = r.dirty = false;
         r.gen = e.gen;
         r.want = e.version;
-        r.left = all;
-        r.acc = all;
+        r.left.clear();
+        r.left.add(all);
+        r.acc.clear();
+        r.acc.add(all);
         r.log.clear();
     } else if (e.version != r.want) {
-        Rect d;
-        if (src.damage(layer, r.want, e.version, d))
-            r.left = r.left.unite(d.intersect(all));
-        else if (r.have && src.damage(layer, r.ram, e.version, d))
-            r.left = r.left.unite(d.intersect(all));
-        else
-            r.left = all;
-        r.acc = r.acc.unite(r.left);
+        auto owe = [&](uint32_t from) {
+            Rect parts[kGpuBands], d;
+            int n = src.damage_bands(layer, from, e.version, parts, kGpuBands);
+            if (n < 0 && src.damage(layer, from, e.version, d)) {
+                parts[0] = d;
+                n = 1;
+            }
+            for (int i = 0; i < n; i++)
+                r.left.add(parts[i].intersect(all));
+            return n >= 0;
+        };
+        if (!owe(r.want) && !(r.have && owe(r.ram))) {
+            r.left.clear();
+            r.left.add(all);
+        }
+        for (int i = 0; i < r.left.n; i++)
+            r.acc.add(r.left.r[i]);
         r.want = e.version;
     }
-    int64_t row = (int64_t)w * (int64_t)sizeof(uint32_t);
     bool writing = r.have && rows(key, id, r.ram) >= 0;
     if (!r.left.empty() && !writing) {
-        while (!r.left.empty() && left >= row) {
-            int n = (int)std::min<int64_t>(r.left.y1 - r.left.y0, left / row);
-            Rect band{r.left.x0, r.left.y0, r.left.x1, r.left.y0 + n};
+        while (!r.left.empty() && left >= (int64_t)(r.left.r[0].x1 - r.left.r[0].x0) * (int64_t)sizeof(uint32_t)) {
+            Rect& part = r.left.r[0];
+            int64_t row = (int64_t)(part.x1 - part.x0) * (int64_t)sizeof(uint32_t);
+            int n = (int)std::min<int64_t>(part.y1 - part.y0, left / row);
+            Rect band{part.x0, part.y0, part.x1, part.y0 + n};
             Painted a;
             {
                 prof::Scope pp(prof::Paint);
@@ -1388,17 +1434,20 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
                 return;
             if (a == Painted::Owed)
                 break;
-            r.left = band_left(r.left, band);
+            part = band_left(part, band);
+            if (part.empty())
+                r.left.r[0] = r.left.r[--r.left.n];
         }
         if (r.left.empty()) {
+            Rect acc = r.acc.all();
             if (r.have)
-                r.log.add(r.ram, r.want, r.acc);
-            if (pair && r.acc.x0 <= all.x0 && r.acc.y0 <= all.y0 && r.acc.x1 >= all.x1 && r.acc.y1 >= all.y1)
+                r.log.add(r.ram, r.want, r.acc.r, r.acc.n);
+            if (pair && acc.x0 <= all.x0 && acc.y0 <= all.y0 && acc.x1 >= all.x1 && acc.y1 >= all.y1)
                 r.both = true;
             r.ram = r.want;
             r.have = true;
             r.dirty = false;
-            r.acc = {};
+            r.acc.clear();
             r.v = painted_view(r.px, e.r);
             r.t = gl_pan_geom(r.v);
         }
@@ -1437,6 +1486,8 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     if (layer == kNpText0 || layer == kNpText0 + 1)
         ink_scan(key, r.v, {}, id, r.ram);
     budget -= std::max(up, urow);
+    if (sr.done && writing && !r.left.empty())
+        paint_twin(key, r, src, budget, left);
 }
 
 void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
@@ -1493,9 +1544,9 @@ void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* w
             continue;
         PaintRec& r = paint_[(size_t)picks[j].key];
         if (gpu_key_def(picks[j].key).kind == GpuKind::Scratch)
-            paint_scratch(picks[j].key, r, src, budget, left);
+            paint_scratch(picks[j].key, r, src, budget, joint_ ? budget : left);
         else
-            paint_twin(picks[j].key, r, src, budget, left);
+            paint_twin(picks[j].key, r, src, budget, joint_ ? budget : left);
     }
 }
 
@@ -1869,6 +1920,9 @@ void GlBackend::tick(bool animating)
     if (!animating || !framed_) {
         ahead_used_ = 0;
         std::fill_n(spent_, 3, 0);
+    } else {
+        ahead_used_ -= spent_[(int)Spend::Ahead];
+        spent_[(int)Spend::Ahead] = 0;
     }
 }
 
@@ -2021,6 +2075,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             }
             run.path = GpuPath::Gpu;
             run.holds = 0;
+            directed_ = false;
             run.post = p.gpu_posted_seq();
             if (seq) {
                 posted_seq_ = seq;

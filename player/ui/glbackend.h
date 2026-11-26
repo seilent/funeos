@@ -198,6 +198,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsHead, 1, true, GpuKind::Scratch, kPivHeadArrive};
     case gl::NpRest:
         return {kClsScreen, 2, true, GpuKind::Painted, kNpRest, false, true};
+    case gl::NpRest1:
+        return {kClsScreen, 2, false, GpuKind::Painted, kTailNpRest1, false, true};
     case gl::NpText0:
         return {kClsNpText, 1, true, GpuKind::Painted, kNpText0};
     case gl::NpText1:
@@ -270,6 +272,7 @@ static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] == kGpuClas
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
                   gpu_painted_key(kTailProbe) == kGpuTwinKey && gpu_painted_key(kNpRest) == gl::NpRest &&
+                  gpu_painted_key(kTailNpRest1) == gl::NpRest1 &&
                   gpu_painted_key(kNpText0 + 1) == gl::NpText1 && gpu_painted_key(kTailNpTicks) == gl::NpTime &&
                   gpu_painted_key(kTailNpStatus) == gl::NpBar && gpu_painted_key(kNpBd0) == 0 &&
                   gpu_painted_key(1) == 0,
@@ -282,6 +285,21 @@ static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBu
               "the helper's fds for the targets and the pool fit its NOFILE");
 static_assert(3 + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <= (int)kGlSockBurst,
               "the import burst and the frames in flight fit the socket buffers");
+
+struct GpuBandList {
+    Rect r[kGpuBands];
+    int n = 0;
+    bool empty() const { return n == 0; }
+    void clear() { n = 0; }
+    Rect all() const
+    {
+        Rect u;
+        for (int i = 0; i < n; i++)
+            u = u.unite(r[i]);
+        return u;
+    }
+    void add(Rect b);
+};
 
 struct GpuSpan {
     const DamageLog* log = nullptr;
@@ -364,7 +382,12 @@ public:
     {
         cpu_.direct(r);
         supersede(r);
+        directed_ = directed_ || !r.empty();
+        directs_ += !r.empty();
     }
+    bool directed() const { return directed_; }
+    uint32_t directs() const { return directs_; }
+    uint32_t table_skips() const { return table_.skips(); }
     void lend(FramePlane level, FramePlane composite)
     {
         if (run_.path == GpuPath::Cpu)
@@ -436,6 +459,7 @@ public:
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
     int64_t paint_budget() const { return paint_tick_; }
+    void joint(bool on) { joint_ = on; }
     int64_t painted() const { return painted_; }
     void spend(int64_t bytes, Spend kind = Spend::Other)
     {
@@ -486,10 +510,11 @@ public:
             return "no painted key";
         const PaintRec& r = paint_[(size_t)key];
         GpuSlotSize s = shape(key);
+        Rect owed = r.left.all();
         char b[220];
         std::snprintf(b, sizeof b,
                       "key %d known %d have %d dirty %d want %u ram %u left %d rows calls %u tex %dx%d slot %dx%d held %d",
-                      key, (int)r.known, (int)r.have, (int)r.dirty, r.want, r.ram, r.left.y1 - r.left.y0, r.calls, r.t.w,
+                      key, (int)r.known, (int)r.have, (int)r.dirty, r.want, r.ram, owed.y1 - owed.y0, r.calls, r.t.w,
                       r.t.h, s.w, s.h, (int)held(key, gpu_painted_id(key, r.e.gen), r.ram));
         return b;
     }
@@ -603,7 +628,7 @@ private:
         MipView v;
         GlPanTex t;
         uint32_t ram = 0, want = 0, gen = 0, calls = 0;
-        Rect left, acc;
+        GpuBandList left, acc;
         DamageLog log;
     };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
@@ -644,9 +669,9 @@ private:
     GlTwins* twins_ = nullptr;
     std::vector<GpuSlotSize> classes_;
     GpuClassMask evict_ = 0;
-    bool open_ = false, pool_fail_ = false, nostale_held_ = false;
+    bool open_ = false, pool_fail_ = false, nostale_held_ = false, directed_ = false;
     int nostale_key_ = 0;
-    uint32_t nostale_ver_ = 0;
+    uint32_t nostale_ver_ = 0, directs_ = 0;
     SlotTable table_;
     std::vector<SlotBuf> pool_;
     std::vector<int> pool_cls_, owner_;
@@ -679,7 +704,7 @@ private:
     fx cmd_t_ = 0;
     int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[3] = {};
     GlUps ups_;
-    bool due_ = false, framed_ = false, rest_ = false;
+    bool due_ = false, framed_ = false, rest_ = false, joint_ = false;
     Rect owed_;
     uint32_t probe_ = 0;
     bool probe_none_ = false;

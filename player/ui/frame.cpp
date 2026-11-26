@@ -3027,9 +3027,19 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src,
     return damage_of(prev, next, src, sc.walks->prev, sc.walks->next, out);
 }
 
-void DamageLog::add(uint32_t from, uint32_t to, Rect r)
+void DamageLog::add(uint32_t from, uint32_t to, Rect r) { add(from, to, &r, 1); }
+
+void DamageLog::add(uint32_t from, uint32_t to, const Rect* parts, int k)
 {
-    steps[at] = Step{from, to, r};
+    Step& s = steps[at];
+    s = Step{from, to, {}, {}, 0};
+    for (int i = 0; i < k; i++) {
+        s.r = s.r.unite(parts[i]);
+        if (s.parts < kParts)
+            s.part[s.parts++] = parts[i];
+        else
+            s.part[kParts - 1] = s.part[kParts - 1].unite(parts[i]);
+    }
     at = (at + 1) % kDepth;
     n = std::min(n + 1, kDepth);
 }
@@ -3084,8 +3094,9 @@ int DamageLog::bands(uint32_t v0, uint32_t v1, Rect* out, int cap, bool cols) co
         const Step& s = steps[(at - 1 - k + kDepth) % kDepth];
         if (s.to != want)
             return -1;
-        if (!s.r.empty())
-            put(s.r);
+        for (int i = 0; i < s.parts; i++)
+            if (!s.part[i].empty())
+                put(s.part[i]);
         want = s.from;
     }
     return want == v0 ? m : -1;

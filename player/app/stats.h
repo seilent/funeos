@@ -682,7 +682,8 @@ struct PhaseStats {
     std::vector<int> pan_us;
 #ifdef FD_BOARD_A105
     std::vector<int> gpu_us, ready_us, begin_us, flip_us;
-    int skips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0, stale = 0, mixed = 0;
+    int skips = 0, tskips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0;
+    int stale = 0, mixed = 0;
     int npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0, direct = 0, pool = 0, warmmiss = 0;
     int noform = 0, moved = 0, down = 0, failed[kGpuFails] = {};
     int64_t upload = 0, npdelta = 0;
@@ -908,6 +909,18 @@ struct Stats {
     {
         if (active())
             at(k).skips++;
+    }
+    void tskip(const std::string& k, int n)
+    {
+        if (active())
+            at(k).tskips += n;
+    }
+    static std::string skip_text(int skips, int tskips)
+    {
+        std::string s = skips ? "skips " + std::to_string(skips) : "";
+        if (tskips)
+            s += (s.empty() ? "tskips " : " tskips ") + std::to_string(tskips);
+        return s;
     }
     void motion_begun(const char* label, int64_t ms)
     {
@@ -1581,7 +1594,7 @@ struct Stats {
 #ifdef FD_BOARD_A105
             part("begin", e.second.begin_us, "");
             part("gpu", e.second.gpu_us, "");
-            part("ready", e.second.ready_us, e.second.skips ? "skips " + std::to_string(e.second.skips) : "");
+            part("ready", e.second.ready_us, skip_text(e.second.skips, e.second.tskips));
             part("flip", e.second.flip_us, "");
 #endif
             part("frame", e.second.gap_us, "");
@@ -1615,7 +1628,7 @@ struct Stats {
 #ifdef FD_BOARD_A105
             line("begin", s.begin_us);
             line("gpu", s.gpu_us);
-            line("ready", s.ready_us, s.skips ? "skips " + std::to_string(s.skips) : "");
+            line("ready", s.ready_us, skip_text(s.skips, s.tskips));
             line("flip", s.flip_us);
             printf("  gl     %s\n", gpu_counts(s).c_str());
 #endif

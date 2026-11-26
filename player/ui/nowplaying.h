@@ -290,6 +290,8 @@ public:
     uint32_t ops_gen() const { return ops_gen_; }
     bool np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
     bool np_gap(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
+    int np_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const;
+    int np_gap_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const;
     Rect status_rect() const;
     Rect status_box() const;
     void ops(Frame& f, OpsMode m, uint16_t first) const;
@@ -725,10 +727,25 @@ public:
     }
     void set_nav(bool on)
     {
+        if (pend_on_)
+            drop_pend();
         if (on != nav_)
             mark(kSiteSetNav);
         nav_ = on;
     }
+    bool nav() const { return nav_; }
+    bool nav_pending() const { return pend_on_; }
+    void set_nav_pend(bool on, int64_t now);
+    void drop_pend();
+    void nav_land();
+    uint16_t rest_layer() const;
+    struct PendLook {
+        NowPlaying& np;
+        explicit PendLook(NowPlaying& n) : np(n) { np.pend_swap(); }
+        ~PendLook() { np.pend_swap(); }
+        PendLook(const PendLook&) = delete;
+        PendLook& operator=(const PendLook&) = delete;
+    };
     std::string shown_path() const { return variant_ ? std::string() : shown_.path; }
     std::string shown_service() const { return variant_ ? std::string() : shown_.service; }
     std::string shown_art() const { return variant_ ? std::string() : shown_.art; }
@@ -954,7 +971,7 @@ private:
     Ticks ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const;
     void paint_ticks(Canvas& c, const Ticks& k, int oy);
     int rem_x64(const Ticks& k);
-    bool ticks_damage(const Ticks& a, const Ticks& b, Rect& d);
+    int ticks_damage(const Ticks& a, const Ticks& b, Rect* out);
     void ticks_slots(const Ticks& k);
     Rect ticks_rect() const;
     std::string text_key() const;
@@ -1171,8 +1188,23 @@ private:
         RingLook ring[3];
     };
     RestLook rest_look(int64_t now);
-    Rect rest_damage(const RestLook& a, const RestLook& b) const;
-    Rect rest_boxes() const;
+    int rest_damage(const RestLook& a, const RestLook& b, Rect* out) const;
+    int rest_boxes(Rect* out) const;
+    void rest_add(const Rect* parts, int n);
+    void pend_step(int64_t now);
+    void pend_swap();
+    struct NavLook {
+        bool nav = false, slot = false;
+        RestLook rest;
+        DamageLog log;
+        uint32_t ver = 0, mark = 0;
+        std::string text_key, slot_key[2];
+        int text_slot = 0;
+        uint32_t text_ver[2] = {};
+    };
+    NavLook pend_;
+    bool pend_on_ = false, rest_slot_ = false;
+    uint32_t rest_next_ = 1, text_next_[2] = {1, 1};
     void ring_states(bool* on, const char** names) const;
     std::string shown_key() const;
     RestLook rest_look_;
@@ -1218,6 +1250,13 @@ struct NpSrc : FrameSources {
     bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override
     {
         return np && (np->np_damage(id, v0, v1, r) || (kQuadDim && np->np_gap(id, v0, v1, r)));
+    }
+    int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override
+    {
+        if (!np)
+            return -1;
+        int n = np->np_bands(id, v0, v1, out, cap);
+        return n >= 0 || !kQuadDim ? n : np->np_gap_bands(id, v0, v1, out, cap);
     }
     Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
     {

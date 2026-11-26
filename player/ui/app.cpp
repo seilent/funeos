@@ -3808,7 +3808,7 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
     } else if (ph == Phase::Np) {
         add(gl::Np);
         add(stack_.size() > 1 ? gl::Under : gl::MvB0);
-        add(gl::NpRest);
+        add(backend_.painted_key(np_.rest_layer()));
         add(gl::NpBdRest);
     } else if (ph == Phase::Home) {
         for (int k = gl::QpL0; k <= gl::Glow1; k++)
@@ -3823,19 +3823,31 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
 
 namespace {
 
-constexpr uint16_t kNpRestLayers[] = {kNpRest, kNpText0, kNpText0 + 1, kNpGlow, kTailNpTicks, kTailNpStatus};
+constexpr uint16_t kNpRestLayers[] = {kNpRest, kTailNpRest1, kNpText0, kNpText0 + 1, kNpGlow, kTailNpTicks,
+                                      kTailNpStatus};
 
+}
+
+int64_t App::ahead_left(uint64_t sent) const
+{
+    if (ahead_cap_ < 0)
+        return gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
+    return ahead_cap_ - (int64_t)(backend_.stats().upload - ahead_sent_) - (backend_.painted() - ahead_painted_);
 }
 
 void App::gpu_ahead(Presenter& p)
 {
+    if (nav_held_ && phase_ == Phase::Np && nav_ready()) {
+        nav_land();
+        return;
+    }
     uint16_t keys[gl::Glow1 + 6];
     backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::Glow1 + 6, phase_));
     if (over_lag()) {
         over_ahead();
         return;
     }
-    int64_t atlas = gpu_rest_tick_ - backend_.ahead_used();
+    int64_t atlas = ahead_left();
     bool put = false;
     for (int k = 0; k < 4; k++)
         put = hud_atlas_put(k, atlas) || put;
@@ -3845,7 +3857,7 @@ void App::gpu_ahead(Presenter& p)
     }
     if (phase_ == Phase::Page) {
         ahead_page_++;
-        int64_t chrome = gpu_rest_tick_ - backend_.ahead_used();
+        int64_t chrome = ahead_left();
         if (chrome_ready() && chrome > 0)
             pivot_rest(chrome);
         if (chrome > 0)
@@ -3860,13 +3872,12 @@ void App::gpu_ahead(Presenter& p)
     if (phase_ == Phase::Np) {
         uint64_t sent = backend_.stats().upload;
 #ifndef FD_ROT
-        int64_t rest = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
+        int64_t rest = ahead_left(sent);
         if (rest > 0 && over_ == Over::None && (np_.by_ops() || np_exit_pend() || np_.lyrics_shown())) {
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
-            int64_t allow = !touch_held() && !np_.interacting(now_) ? rest : -1;
             ahead_np_++;
-            np_fill(rest, allow);
+            np_fill(rest, rest);
             backend_.take_scratch_ns(pn, cn);
             if (backend_.painted() != painted)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
@@ -3874,7 +3885,7 @@ void App::gpu_ahead(Presenter& p)
         }
         if (np_.by_ops() && !np_pose_ && !off_)
             np_snap_step();
-        int64_t left = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
+        int64_t left = ahead_left(sent);
         if (left > 0 && !off_ && np_home_stale()) {
             const Frame& f = home_frame();
             int budget = fonts_.budget();
@@ -3899,9 +3910,11 @@ void App::gpu_ahead(Presenter& p)
     if (!gpu_focus_.empty() && (finger_ || !presses_rest(now_)))
         return;
     if (!gpu_focus_.empty()) {
-        gpu_focus_put(p, animating() ? backend_.tick_budget() : gpu_rest_tick_ - backend_.ahead_used());
+        gpu_focus_put(p, animating() && ahead_cap_ < 0 ? backend_.tick_budget() : ahead_left());
         return;
     }
+    if (ahead_cap_ >= 0)
+        return;
     for (int s = 0; s < 4; s++) {
         if (!gpu_rest_ready(s) || gpu_rest_held(s))
             continue;
@@ -12443,13 +12456,27 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         full_redraw("apply_prefs");
     }
     nav_.set_order(p.nav_order);
-    np_.set_nav(p.nav_bar);
-    if (!p.nav_bar)
+#ifdef FD_BOARD_A105
+    bool shows = phase_ == Phase::Np || (phase_ == Phase::NpEnter && mv_.to == PageId::Np);
+    nav_held_ = !p.nav_bar && np_.nav() && shows && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_;
+    if (!nav_held_)
+        nav_apply(p.nav_bar);
+    else if (!np_.nav_pending())
+        np_.set_nav_pend(false, now);
+#else
+    nav_apply(p.nav_bar);
+#endif
+    if (p.nav_order != nav_order || p.nav_button != nav_button)
+        full_redraw("apply_prefs_2");
+}
+
+void App::nav_apply(bool on)
+{
+    np_.set_nav(on);
+    if (!on)
         strip_.drop();
     if (nav_bottom() != content_bottom())
         nav_layout();
-    if (p.nav_order != nav_order || p.nav_button != nav_button)
-        full_redraw("apply_prefs_2");
 }
 
 void App::pick_to(bool on, int64_t now)
@@ -19154,6 +19181,10 @@ void App::event(const Event& in, int64_t now)
 {
     if (pad_only(in) && !pad_keyboard())
         return;
+#ifdef FD_BOARD_A105
+    if (in.kind == Ev::TouchDown)
+        down_tick_ = true;
+#endif
     Event e = scoped(in);
     prof::Scope pe(e.kind == Ev::TouchDown   ? prof::TouchDown
                    : e.kind == Ev::TouchMove ? prof::TouchMove
@@ -21666,18 +21697,32 @@ void App::tick_at(int64_t now)
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up();
         backend_.tick(animating());
-        bool lag = up && gpu_lag(), run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0;
+        bool lag = up && gpu_lag(),
+             run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed();
         if (log_info_on())
             np_rest_note(lag, run, now);
         if (lag && run) {
             gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
-        } else if (lag && now >= gpu_ahead_at_) {
+        } else if (lag && now >= gpu_ahead_at_ && !down_tick_) {
             uint64_t sent = backend_.stats().upload;
+            uint32_t skips = backend_.table_skips();
+            bool touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
+            ahead_cap_ = touch || (animating() && backend_.directed())
+                             ? std::max<int64_t>(backend_.tick_budget() - backend_.ahead_used(), 0)
+                             : -1;
+            ahead_sent_ = sent;
+            ahead_painted_ = backend_.painted();
+            backend_.joint(ahead_cap_ >= 0);
             gpu_ahead(*gpu_p_);
+            backend_.joint(false);
+            ahead_cap_ = -1;
             backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
+            ahead_tskips_ += backend_.table_skips() != skips;
             gpu_ahead_at_ = now + kGpuAheadMs;
             lag = gpu_lag();
         }
+        if (down_tick_ && !animating())
+            down_tick_ = false;
         if (lyr_exit_ && (phase_ != Phase::Np || !np_.lyrics_shown()))
             lyr_exit_ = false;
         if (lyr_exit_ && over_ == Over::None && !off_ && !saver_.shown() && !lock_shown_)
@@ -25252,7 +25297,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if (layer_in(LayerBlock::Overlay, id))
         return &app.over_src_;
     if (layer_in(LayerBlock::Np, id) || id == kTailNpTicks || id == kTailNpStatus || id == kTailNpShade ||
-        id == kTailNpBdRest)
+        id == kTailNpBdRest || id == kTailNpRest1)
         return &app.np_rest_src_;
     if (layer_in(LayerBlock::Tail, id))
         return &app.toast_src_;
@@ -25285,6 +25330,12 @@ bool App::AppSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
     const FrameSources* s = of(id);
     return s && s->damage(id, v0, v1, r);
+}
+
+int App::AppSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    const FrameSources* s = of(id);
+    return s ? s->damage_bands(id, v0, v1, out, cap) : -1;
 }
 
 bool App::AppSrc::extent(uint16_t id, PaintedExt& e) const
@@ -27761,7 +27812,7 @@ void App::np_home_step(Presenter&)
         backend_.fit(l, gl::MvB0);
         return;
     }
-    int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
+    int64_t budget = ahead_left();
     if (l.rows < l.t.h)
         backend_.upload(gl::MvB0, l, budget, true);
 }
@@ -27883,7 +27934,7 @@ void App::np_page_step(Presenter&)
         np_page_focus_ = page_focus(top());
     }
     if (held && !np_under_owed_.empty()) {
-        int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
+        int64_t budget = ahead_left();
         gpu_put_rects(gl::Under, l, np_under_owed_, budget, true);
         return;
     }
@@ -27914,7 +27965,7 @@ void App::np_page_step(Presenter&)
         np_rest_step("fit", prof::mono_ns() - f0, 0);
         return;
     }
-    int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
+    int64_t budget = ahead_left();
     if (l.rows < l.t.h) {
         uint64_t u0 = backend_.stats().upload;
         int64_t t0 = prof::mono_ns();
@@ -27975,7 +28026,8 @@ bool App::np_keys_owed() const
     for (uint16_t id : kNpRestLayers) {
         PaintedExt e;
         if (np_.np_extent(id, e) &&
-            (id == kNpRest ? !backend_.pair_held(gl::NpRest, e.version) : !backend_.layer_whole(id, e.version)))
+            (id == kNpRest || id == kTailNpRest1 ? !backend_.pair_held(backend_.painted_key(id), e.version)
+                                                 : !backend_.layer_whole(id, e.version)))
             return true;
     }
     return false;
@@ -27992,7 +28044,8 @@ bool App::np_ops_owed() const
     if (!np_.lyrics_shown())
         return false;
     PaintedExt e;
-    return (np_.np_extent(kNpRest, e) && !backend_.pair_held(gl::NpRest, e.version)) ||
+    uint16_t rest = np_.rest_layer();
+    return (np_.np_extent(rest, e) && !backend_.pair_held(backend_.painted_key(rest), e.version)) ||
            (np_.np_extent(kTailNpTicks, e) && !backend_.layer_whole(kTailNpTicks, e.version));
 #endif
 }
@@ -28016,7 +28069,8 @@ bool App::np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what)
     if (now - asked < kNpExitWaitMs)
         return true;
     PaintedExt e;
-    bool rest = np_.np_extent(kNpRest, e) && !backend_.pair_held(gl::NpRest, e.version);
+    uint16_t layer = np_.rest_layer();
+    bool rest = np_.np_extent(layer, e) && !backend_.pair_held(backend_.painted_key(layer), e.version);
     log_info("funeos: np %s exit lands %lld ms past its ask with keys owed: masters %d, rest %d\n", what,
              (long long)(now - asked), (int)backend_.masters_owed(np_rest_src_), (int)rest);
     return false;
@@ -28047,6 +28101,14 @@ void App::np_pose_end()
 void App::np_fill(int64_t& budget, int64_t allow)
 {
 #ifndef FD_ROT
+    if (nav_held_ && phase_ == Phase::Np) {
+        static constexpr uint16_t kShownKeys[] = {kNpGlow, kTailNpTicks, kTailNpStatus};
+        backend_.paint_ahead(np_rest_src_, kShownKeys, 3, budget, allow);
+        NowPlaying::PendLook pend(np_);
+        uint16_t keys[] = {np_.rest_layer(), kNpText0, (uint16_t)(kNpText0 + 1)};
+        backend_.paint_ahead(np_rest_src_, keys, 3, budget, allow);
+        return;
+    }
     if (np_.by_ops() || np_exit_pend()) {
         backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
         np_.cover_ahead(now_);
@@ -28058,10 +28120,41 @@ void App::np_fill(int64_t& budget, int64_t allow)
         backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
                              budget, allow);
     } else if (np_.lyrics_shown()) {
-        static constexpr uint16_t kLyricKeys[] = {kNpRest, kTailNpTicks};
-        backend_.paint_ahead(np_rest_src_, kLyricKeys, 2, budget, allow);
+        uint16_t keys[] = {np_.rest_layer(), kTailNpTicks};
+        backend_.paint_ahead(np_rest_src_, keys, 2, budget, allow);
     }
 #endif
+}
+
+bool App::nav_ready()
+{
+    if (touch_held() || np_.interacting(now_) || backend_.ahead_used() != 0 || backend_.masters_owed(np_rest_src_) ||
+        np_.cover_owed())
+        return false;
+    uint16_t art[kNpArts];
+    uint32_t ver[kNpArts];
+    for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
+        if (!backend_.master_whole(np_rest_src_, art[i], ver[i]))
+            return false;
+    PaintedExt e;
+    for (uint16_t id : {kNpGlow, kTailNpTicks, kTailNpStatus})
+        if (np_.np_extent(id, e) && !backend_.layer_whole(id, e.version))
+            return false;
+    NowPlaying::PendLook pend(np_);
+    uint16_t rest = np_.rest_layer();
+    bool held = np_.np_extent(rest, e) && backend_.pair_held(backend_.painted_key(rest), e.version);
+    for (uint16_t id : {kNpText0, (uint16_t)(kNpText0 + 1)})
+        held = held && (!np_.np_extent(id, e) || backend_.layer_whole(id, e.version));
+    return held;
+}
+
+void App::nav_land()
+{
+    nav_held_ = false;
+    np_.nav_land();
+    strip_.drop();
+    if (nav_bottom() != content_bottom())
+        nav_layout();
 }
 
 void App::np_first_step(int64_t now)
@@ -28119,7 +28212,7 @@ bool App::np_rest_lag() const
     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || move_.live())
         return false;
     if (phase_ == Phase::Np)
-        return np_ops_owed() ||
+        return nav_held_ || np_ops_owed() ||
                (!off_ && ((np_.by_ops() && !np_pose_ && !np_snap_current()) || !np_band_owed_.empty() ||
                           np_home_stale()));
     if (off_ || !np_home_ready())
@@ -28956,7 +29049,7 @@ void App::twin_step(Presenter& p)
         np_rest_step("twin bands", prof::mono_ns() - t0, bands);
     if (!(twin_key(id) == key))
         twin_owed_bands_ = kTwinAll;
-    int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
+    int64_t budget = ahead_left();
     GpuLayer& l = gpu_mv_[0];
     gpu_bind_twin(l);
     uint64_t u0 = backend_.stats().upload;
@@ -31397,6 +31490,8 @@ void App::move_start(MoveKind k, int64_t now)
     prof::Scope pq(prof::MoveStart);
 #ifdef FD_BOARD_A105
     np_pose_end();
+    if (std::exchange(nav_held_, false))
+        nav_apply(false);
 #endif
     if (move_.live())
         move_stop();
@@ -36280,11 +36375,13 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
 #ifdef FD_BOARD_A105
         backend_.set_framed(false);
+        uint32_t directs = backend_.directs();
 #endif
         frame_at(t, p);
         frame_ns_ = prof::mono_ns() - f0;
         gpu_force_ = false;
 #ifdef FD_BOARD_A105
+        down_tick_ = down_tick_ && !backend_.framed() && backend_.directs() == directs;
         backend_.rest(!animating());
         gpu_ahead_owe();
 #endif
@@ -36299,12 +36396,14 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
 #ifdef FD_BOARD_A105
     backend_.set_framed(false);
+    uint32_t directs = backend_.directs();
 #endif
     frame_at(t, p);
     frame_ns_ = prof::mono_ns() - f0;
     gpu_force_ = false;
     step_n_++;
 #ifdef FD_BOARD_A105
+    down_tick_ = down_tick_ && !backend_.framed() && backend_.directs() == directs;
     backend_.rest(!animating());
     gpu_ahead_owe();
 #endif

@@ -1412,15 +1412,15 @@ int NowPlaying::rem_x64(const Ticks& k)
     return to64(right) - fonts_.width64(ts, k.rem.c_str());
 }
 
-bool NowPlaying::ticks_damage(const Ticks& a, const Ticks& b, Rect& d)
+int NowPlaying::ticks_damage(const Ticks& a, const Ticks& b, Rect* out)
 {
     Scope scope(Fit::Kept, "np");
-    d = {};
     if (a.on != b.on)
-        return false;
+        return -1;
+    int n = 0;
     Rect bar = bar_rect();
     if (a.fill != b.fill)
-        d = Rect{bar.x0 + std::min(a.fill, b.fill), bar.y0, bar.x0 + std::max(a.fill, b.fill), bar.y1};
+        out[n++] = Rect{bar.x0 + std::min(a.fill, b.fill), bar.y0, bar.x0 + std::max(a.fill, b.fill), bar.y1};
     TextStyle ts = time_role().style();
     int base = px(tok::npProgressY + time_base());
     auto run = [&](const std::string& s0, int x0, const std::string& s1, int x1) {
@@ -1433,11 +1433,12 @@ bool NowPlaying::ticks_damage(const Ticks& a, const Ticks& b, Rect& d)
         if (!fonts_.raster_box(ts, s0.c_str(), x0, base, from, r0) ||
             !fonts_.raster_box(ts, s1.c_str(), x1, base, from, r1))
             return false;
-        d = d.unite(r0).unite(r1);
+        if (Rect r = r0.unite(r1); !r.empty())
+            out[n++] = r;
         return true;
     };
     int x = to64(tok::npArtX);
-    return run(a.left, x, b.left, x) && run(a.rem, rem_x64(a), b.rem, rem_x64(b));
+    return run(a.left, x, b.left, x) && run(a.rem, rem_x64(a), b.rem, rem_x64(b)) ? n : -1;
 }
 
 void NowPlaying::ticks_slots(const Ticks& k)
@@ -3118,13 +3119,15 @@ void NowPlaying::step(int64_t now)
         next_tick_ = now + kTickMs;
         seek_dirty_ = false;
         if (!(k == ticks_)) {
-            Rect d;
-            if (!ticks_damage(ticks_, k, d)) {
-                d = ticks_rect();
+            Rect parts[DamageLog::kParts];
+            int n = ticks_damage(ticks_, k, parts);
+            if (n < 0) {
+                parts[0] = ticks_rect();
+                n = 1;
                 ticks_mark_ = ticks_ver_ + 1;
                 ticks_slot_[0] = ticks_slot_[1] = Rect{};
             }
-            ticks_log_.add(ticks_ver_, ticks_ver_ + 1, d);
+            ticks_log_.add(ticks_ver_, ticks_ver_ + 1, parts, n);
             ticks_ = k;
             ticks_ver_++;
             ticks_slots(k);
@@ -3146,7 +3149,7 @@ void NowPlaying::step(int64_t now)
         text_slot_ ^= 1;
         if (slot_key_[text_slot_] != k) {
             slot_key_[text_slot_] = k;
-            text_ver_[text_slot_]++;
+            text_ver_[text_slot_] = ++text_next_[text_slot_];
         }
     }
     ahead_ = false;
@@ -3156,7 +3159,7 @@ void NowPlaying::step(int64_t now)
         ahead_ = in != k;
         if (ahead_ && slot_key_[o] != in) {
             slot_key_[o] = in;
-            text_ver_[o]++;
+            text_ver_[o] = ++text_next_[o];
         }
     }
     rest_at_ = now;
@@ -3167,14 +3170,14 @@ void NowPlaying::step(int64_t now)
     glow_key_ = title_glow_.key();
     status_step(now, first);
     RestLook l = rest_look(now);
-    Rect d = first ? kScreen : rest_damage(rest_look_, l);
+    Rect parts[DamageLog::kParts];
+    int n = first ? 1 : rest_damage(rest_look_, l, parts);
+    if (first)
+        parts[0] = kScreen;
     rest_look_ = l;
-    if (!d.empty()) {
-        rest_log_.add(rest_ver_, rest_ver_ + 1, d);
-        rest_ver_++;
-        if (d.x0 <= 0 && d.y0 <= 0 && d.x1 >= kPortraitW && d.y1 >= kPortraitH)
-            rest_mark_ = rest_ver_;
-    }
+    rest_add(parts, n);
+    if (pend_on_)
+        pend_step(now);
     seek_dirty_ = rest_owed_ = false;
     if (!idle_fade_.done(now))
         mark(kSiteStepEndIdle);
@@ -3215,61 +3218,167 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
     return l;
 }
 
-Rect NowPlaying::rest_damage(const RestLook& a, const RestLook& b) const
+int NowPlaying::rest_damage(const RestLook& a, const RestLook& b, Rect* out) const
 {
     Scope scope(Fit::Kept, "np");
-    if (a.size != b.size || a.n != b.n || a.ring_y != b.ring_y)
-        return kScreen;
-    int ring = px(tok::npRing), grow = px(tok::ringStrokeFocused) + px(tok::npRepeatOne) + 4;
-    Rect d;
-    if (a.back != b.back) {
-        const BackRing& br = kNpBackRing;
-        d = d.unite(Rect{0, 0, px(br.x + br.size) + 4, px(br.y + br.size) + 4});
+    if (a.size != b.size || a.ring_y != b.ring_y) {
+        out[0] = kScreen;
+        return 1;
     }
+    int ring = px(tok::npRing), n = 0;
+    auto put = [&](Rect r) {
+        if (Rect c = r.intersect(kScreen); !c.empty())
+            out[n++] = c;
+    };
+    if (a.back != b.back)
+        put(back_ring_clip(kNpBackRing));
     if (a.mark != b.mark || a.mark_on != b.mark_on) {
         Rect ar = art_rect();
-        int cx = ar.x1 + px(tok::tileLGutter) + ring / 2, cy = ar.y1 - (ring + 1) / 2;
-        d = d.unite(Rect{cx - ring / 2 - grow, cy - ring / 2 - grow, cx + ring / 2 + grow, cy + ring / 2 + grow});
+        int s = std::max(2, ring), cx = ar.x1 + px(tok::tileLGutter) + ring / 2, cy = ar.y1 - (ring + 1) / 2;
+        put(Rect{cx - s / 2 - 2, cy - s / 2 - 2, cx + s / 2 + 2, cy + s / 2 + 2});
     }
     int cy = px(ring_y());
-    for (int i = 0; i < b.n; i++) {
+    for (int i = 0; i < std::max(a.n, b.n); i++) {
         const RingLook& x = a.ring[i];
         const RingLook& y = b.ring[i];
         if (x.look != y.look || x.focus != y.focus || x.lit != y.lit || x.one != y.one || x.name != y.name ||
             x.ra != y.ra) {
             int cx = px(kRingX[i]), h = ring / 2 + 2 + (x.look > 0 || y.look > 0 ? ring_halo(ring) : 0);
-            d = d.unite(Rect{cx - h, cy - h, cx + h, cy + h});
+            Rect r{cx - h, cy - h, cx + h, cy + h};
             if (x.one || y.one) {
                 double at = tok::npRepeatOneAt / 65536.0 * 3.14159265358979323846 / 180,
-                       r = to_px(tok::npRepeatOneR) / 65536.0;
-                int gx = cx + (int)std::lround(r * std::sin(at)), gy = cy - (int)std::lround(r * std::cos(at)),
+                       rad = to_px(tok::npRepeatOneR) / 65536.0;
+                int gx = cx + (int)std::lround(rad * std::sin(at)), gy = cy - (int)std::lround(rad * std::cos(at)),
                     g = px(tok::npRepeatOne) / 2 + 2;
-                d = d.unite(Rect{gx - g, gy - g, gx + g, gy + g});
+                r = r.unite(Rect{gx - g, gy - g, gx + g, gy + g});
             }
+            put(r);
         }
     }
-    return d.intersect(kScreen);
+    return n;
 }
 
 bool NowPlaying::np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
-    return (id == kNpRest && rest_log_.span(v0, v1, r)) || (id == kTailNpTicks && ticks_log_.span(v0, v1, r));
+    return (id == rest_layer() && rest_log_.span(v0, v1, r)) || (id == kTailNpTicks && ticks_log_.span(v0, v1, r));
+}
+
+void NowPlaying::rest_add(const Rect* parts, int n)
+{
+    if (n <= 0)
+        return;
+    Rect d;
+    for (int i = 0; i < n; i++)
+        d = d.unite(parts[i]);
+    uint32_t v = ++rest_next_;
+    rest_log_.add(rest_ver_, v, parts, n);
+    rest_ver_ = v;
+    if (d.x0 <= 0 && d.y0 <= 0 && d.x1 >= kPortraitW && d.y1 >= kPortraitH)
+        rest_mark_ = v;
+}
+
+void NowPlaying::pend_swap()
+{
+    std::swap(nav_, pend_.nav);
+    std::swap(rest_slot_, pend_.slot);
+    std::swap(rest_look_, pend_.rest);
+    std::swap(rest_log_, pend_.log);
+    std::swap(rest_ver_, pend_.ver);
+    std::swap(rest_mark_, pend_.mark);
+    std::swap(text_key_, pend_.text_key);
+    std::swap(slot_key_[0], pend_.slot_key[0]);
+    std::swap(slot_key_[1], pend_.slot_key[1]);
+    std::swap(text_slot_, pend_.text_slot);
+    std::swap(text_ver_[0], pend_.text_ver[0]);
+    std::swap(text_ver_[1], pend_.text_ver[1]);
+}
+
+void NowPlaying::set_nav_pend(bool on, int64_t now)
+{
+    pend_.nav = on;
+    pend_.slot = !rest_slot_;
+    pend_.rest = rest_look_;
+    pend_.log = rest_log_;
+    pend_.ver = rest_ver_;
+    pend_.mark = rest_mark_;
+    pend_.text_key = text_key_;
+    pend_.text_slot = text_slot_;
+    for (int i = 0; i < 2; i++) {
+        pend_.slot_key[i] = slot_key_[i];
+        pend_.text_ver[i] = text_ver_[i];
+    }
+    pend_on_ = true;
+    pend_step(now);
+}
+
+void NowPlaying::drop_pend() { pend_on_ = false; }
+
+uint16_t NowPlaying::rest_layer() const { return rest_slot_ ? kTailNpRest1 : kNpRest; }
+
+void NowPlaying::nav_land()
+{
+    if (!pend_on_)
+        return;
+    pend_swap();
+    pend_on_ = false;
+    mark(kSiteSetNav);
+}
+
+void NowPlaying::pend_step(int64_t now)
+{
+    pend_swap();
+    std::string k = text_key();
+    if (k != text_key_) {
+        text_key_ = k;
+        text_slot_ ^= 1;
+        if (slot_key_[text_slot_] != k) {
+            slot_key_[text_slot_] = k;
+            text_ver_[text_slot_] = ++text_next_[text_slot_];
+        }
+    }
+    RestLook l = rest_look(now);
+    Rect parts[DamageLog::kParts];
+    int n = rest_damage(rest_look_, l, parts);
+    rest_look_ = l;
+    rest_add(parts, n);
+    pend_swap();
+}
+
+int NowPlaying::np_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    if (id == rest_layer())
+        return rest_log_.bands(v0, v1, out, cap, true);
+    if (id == kTailNpTicks)
+        return ticks_log_.bands(v0, v1, out, cap, true);
+    return -1;
+}
+
+int NowPlaying::np_gap_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    if (cap < DamageLog::kParts)
+        return -1;
+    if (id == rest_layer() && rest_mark_ && v0 >= rest_mark_ && v0 <= v1 && v1 == rest_ver_)
+        return rest_boxes(out);
+    if (id == kTailNpTicks && ticks_mark_ && v0 >= ticks_mark_ && v0 <= v1 && v1 == ticks_ver_) {
+        out[0] = bar_rect();
+        out[1] = ticks_slot_[0];
+        out[2] = ticks_slot_[1];
+        return 3;
+    }
+    return -1;
 }
 
 bool NowPlaying::np_gap(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
-    if (id == kNpRest && rest_mark_ && v0 >= rest_mark_ && v0 <= v1 && v1 == rest_ver_) {
-        r = rest_boxes();
-        return true;
-    }
-    if (id == kTailNpTicks && ticks_mark_ && v0 >= ticks_mark_ && v0 <= v1 && v1 == ticks_ver_) {
-        r = bar_rect().unite(ticks_slot_[0]).unite(ticks_slot_[1]);
-        return true;
-    }
-    return false;
+    Rect parts[DamageLog::kParts];
+    int n = np_gap_bands(id, v0, v1, parts, DamageLog::kParts);
+    r = {};
+    for (int i = 0; i < n; i++)
+        r = r.unite(parts[i]);
+    return n >= 0;
 }
 
-Rect NowPlaying::rest_boxes() const
+int NowPlaying::rest_boxes(Rect* out) const
 {
     RestLook a, b;
     a.size = b.size = rest_look_.size;
@@ -3281,7 +3390,7 @@ Rect NowPlaying::rest_boxes() const
         g.look = kOne;
         g.one = true;
     }
-    return rest_damage(a, b);
+    return rest_damage(a, b, out);
 }
 
 std::string NowPlaying::shown_key() const
@@ -3368,7 +3477,7 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
     }
     Rect ar = art_rect();
     int rt = std::clamp(px(ring_y() - tok::npRing / 2 - tok::npRingStroke), ar.y1, kPortraitH);
-    uint16_t text = (uint16_t)(kNpText0 + text_slot_);
+    uint16_t text = (uint16_t)(kNpText0 + text_slot_), rest = rest_layer();
     Rect tb = text_box(), text_up = Rect{0, 0, kPortraitW, ar.y1}.intersect(tb),
          text_down = Rect{0, ar.y1, kPortraitW, kPortraitH}.intersect(tb);
     Rect top{0, 0, kPortraitW, ar.y0}, st = status_box().intersect(top);
@@ -3379,9 +3488,9 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
             if (r.empty())
                 id++;
             else
-                quad(kNpRest, rest_ver_, r);
+                quad(rest, rest_ver_, r);
     } else {
-        quad(kNpRest, rest_ver_, top);
+        quad(rest, rest_ver_, top);
         id += 3;
     }
     if (text_up.empty())
@@ -3407,7 +3516,7 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
             id++;
         }
     }
-    quad(kNpRest, rest_ver_, Rect{0, ar.y0, kPortraitW, rt});
+    quad(rest, rest_ver_, Rect{0, ar.y0, kPortraitW, rt});
     quad(kTailNpTicks, ticks_ver_, ticks_rect());
     if (title_glow_.key() >= 0)
         quad(kNpGlow, glow_ver_, glow_box());
@@ -3421,12 +3530,12 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
         int x0 = 0;
         for (int i = 0; i < 3; i++) {
             int x1 = i < 2 ? px((kRingX[i] + kRingX[i + 1]) / 2) : kPortraitW;
-            if (Op* o = quad(kNpRest, rest_ver_, Rect{x0, rt, x1, kPortraitH}))
+            if (Op* o = quad(rest, rest_ver_, Rect{x0, rt, x1, kPortraitH}))
                 o->a = rest_look_.ring[i].qa;
             x0 = x1;
         }
     } else {
-        quad(kNpRest, rest_ver_, Rect{0, rt, kPortraitW, kPortraitH});
+        quad(rest, rest_ver_, Rect{0, rt, kPortraitW, kPortraitH});
         id += 2;
     }
     if (Op* o = quad(kTailNpStatus, status_ver_, status_box()))
@@ -3481,6 +3590,9 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
         e.version = shade_ver_;
         break;
     case kNpRest:
+    case kTailNpRest1:
+        if (id != rest_layer())
+            return false;
         e.r = kScreen;
         e.version = rest_ver_;
         break;
@@ -3551,6 +3663,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         break;
     }
     case kNpRest:
+    case kTailNpRest1:
         draw_back_ring(c, glyphs_, false, press_[kBackPress].look(rest_at_), kNpBackRing, parts_.back);
         if (mark_on_)
             draw_mark(c, ax, ay, side, press_[kMarkPress].draw(rest_at_));

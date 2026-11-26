@@ -663,6 +663,7 @@ inline constexpr BackRing kNpBackRing{tok::npBackRing, tok::npBackRingX, tok::np
                                       tok::npBackGlyph};
 void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx lit = 0, const BackRing& r = kBackRing,
                     int a256 = 256);
+Rect back_ring_clip(const BackRing& r);
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);

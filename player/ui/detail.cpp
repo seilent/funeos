@@ -121,13 +121,19 @@ void RingRow::key_up(int64_t now)
         press[i].key_up(now);
 }
 
+Rect back_ring_clip(const BackRing& r)
+{
+    Scope scope(Fit::Std, "backring");
+    int h = ring_halo(px(r.size));
+    return Rect{0, 0, px(r.x + r.size) + h, px(r.y + r.size) + h};
+}
+
 void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx lit, const BackRing& r, int a256)
 {
     Scope scope(Fit::Std, "backring");
     Rect keep = c.clip();
-    int d = px(r.size), stroke = px(hide_focus ? tok::ringStrokeIdle : r.stroke), h = ring_halo(d);
-    Rect back{0, 0, px(r.x + r.size) + h, px(r.y + r.size) + h};
-    c.set_clip(back.intersect(keep));
+    int d = px(r.size), stroke = px(hide_focus ? tok::ringStrokeIdle : r.stroke);
+    c.set_clip(back_ring_clip(r).intersect(keep));
     int bcx = px(r.x + r.size / 2), bcy = px(r.y + r.size / 2);
     int ba = alpha256(hide_focus ? tok::alpha_mid : tok::alpha_full) * a256 >> 8;
     draw_ring_press(c, g, d, stroke, bcx, bcy, lit, a256);

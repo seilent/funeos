@@ -1223,7 +1223,7 @@ public:
     uint32_t snap_copies() const { return snap_copies_; }
     void pd_reference(const Surface& dst, int64_t now, int inset = 0);
 #endif
-    bool nav_on() const { return prefs().nav_bar; }
+    bool nav_on() const { return nav_held_ || prefs().nav_bar; }
     bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }
     fx nav_strip_eased(int64_t now) const { return strip_.eased(now); }
     const NavBar& nav_bar() const { return nav_; }
@@ -1352,6 +1352,8 @@ public:
     bool gpu_frames() const { return backend_.frames(frame_seq_); }
     int gpu_depth() const { return backend_.depth(); }
     GpuPaths gpu_paths() const { return backend_.paths(); }
+    uint32_t table_skips() const { return backend_.table_skips(); }
+    uint32_t ahead_tskips() const { return ahead_tskips_; }
     GlHeld gpu_held() const { return backend_.held(); }
     GlPanUps gpu_pan_ups() const { return pan_ups_; }
     int shot_gpu_textures(int& bad, std::string* why = nullptr) const;
@@ -2997,6 +2999,7 @@ private:
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
         void kept(uint16_t id, uint32_t v) const override;
@@ -3151,6 +3154,10 @@ private:
     bool np_exit_wait() const;
     bool np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what);
     bool np_ops_gate() const;
+    bool nav_ready();
+    void nav_land();
+    int64_t ahead_left(uint64_t sent) const;
+    int64_t ahead_left() const { return ahead_left(backend_.stats().upload); }
     bool np_land_gate() const;
     bool np_rest_ready() const { return !np_land_gate() || !np_ops_owed(); }
     void np_pose_take();
@@ -3623,6 +3630,7 @@ private:
     void pair_leave(int64_t now);
     void take_bt(const BtModel& m, int64_t now, bool pos_only = false);
     void np_variant_switch(int64_t now);
+    void nav_apply(bool on);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
 
@@ -5005,7 +5013,13 @@ private:
     const Snapshot* bd_lib_ = nullptr;
     NpForm np_req_ = NpForm::Page;
     int np_gate_ = 0;
-    bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, lyr_exit_key_ = false;
+    bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, lyr_exit_key_ = false, nav_held_ = false;
+#ifdef FD_BOARD_A105
+    bool down_tick_ = false;
+    uint32_t ahead_tskips_ = 0;
+    int64_t ahead_cap_ = -1, ahead_painted_ = 0;
+    uint64_t ahead_sent_ = 0;
+#endif
     uint32_t np_strip_renders_ = 0;
     int64_t lyr_exit_at_ = -1, var_exit_at_ = -1;
     std::vector<uint8_t> np_alpha_, var_alpha_;

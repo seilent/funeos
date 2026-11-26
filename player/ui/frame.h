@@ -211,10 +211,12 @@ struct PaintedExt {
 enum class Painted : uint8_t { Done, Owed, Gone };
 
 struct DamageLog {
-    static constexpr int kDepth = 8;
+    static constexpr int kDepth = 8, kParts = 5;
     struct Step {
         uint32_t from = 0, to = 0;
         Rect r;
+        Rect part[kParts];
+        int parts = 0;
     };
     struct Base {
         uint32_t id = 0, v = 0;
@@ -225,6 +227,7 @@ struct DamageLog {
     Base base;
     int n = 0, at = 0;
     void add(uint32_t from, uint32_t to, Rect r);
+    void add(uint32_t from, uint32_t to, const Rect* parts, int n);
     bool span(uint32_t v0, uint32_t v1, Rect& out) const;
     int bands(uint32_t v0, uint32_t v1, Rect* out, int cap, bool cols = false) const;
     void clear()
@@ -240,6 +243,7 @@ struct FrameSources {
     virtual bool strip(uint16_t, int, uint32_t&, int&) const { return false; }
     virtual bool rects(uint16_t, const Rect*&, int&) const { return false; }
     virtual bool damage(uint16_t, uint32_t, uint32_t, Rect&) const { return false; }
+    virtual int damage_bands(uint16_t, uint32_t, uint32_t, Rect*, int) const { return -1; }
     virtual bool paint(const Op&, Canvas&) const { return false; }
     virtual bool retained(const Op&, RetainedOps&) const { return false; }
     virtual bool extent(uint16_t, PaintedExt&) const { return false; }

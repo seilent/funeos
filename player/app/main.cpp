@@ -10475,6 +10475,9 @@ int main(int argc, char** argv)
     DragFeed drag;
     std::string drag_path = dev_dir + "/drag";
     uint32_t frames_drawn = 0;
+#ifdef FD_BOARD_A105
+    uint32_t ahead_tskips_seen = 0;
+#endif
     if (drag.open_fifo(drag_path))
         watch(drag.fd);
 #if FD_NET
@@ -11958,6 +11961,7 @@ int main(int argc, char** argv)
             p.begin_frame(a, frame ? frame_target : -1);
 #ifdef FD_BOARD_A105
             GpuStats g0 = app.gpu_stats();
+            uint32_t ts0 = app.table_skips();
             if (depth > 1 && app.gpu_frames())
                 at = p.gpu_due(a) / 1000000;
 #endif
@@ -11981,6 +11985,10 @@ int main(int argc, char** argv)
             GpuStats g1 = app.gpu_stats();
             if (g1.skips != g0.skips)
                 st.skip(ph);
+            int tsk = (app.table_skips() != ts0) + (int)(app.ahead_tskips() - ahead_tskips_seen);
+            ahead_tskips_seen = app.ahead_tskips();
+            if (tsk)
+                st.tskip(ph, tsk);
             st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0, app.gpu_paths());
             App::Motion pm = app.motion(App::MotionId::Pan);
             st.motion_begun(pm.label, pm.begin);

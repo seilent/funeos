@@ -3772,9 +3772,12 @@ int64_t SvcManager::next_at(int64_t now) const
                 (!reserved || e.first == slot_for_) && (!full || (!wait && victim(need_class(e.second.needs)))))
                 at(e.second.retry_at);
     }
-    for (const auto& e : pends_)
-        if (e.second.due && !e.second.posted)
+    for (const auto& e : pends_) {
+        const Run* pr = run_of(e.first);
+        if (e.second.due && !e.second.posted && pr && pr->m.kind != sp::val::KIND::canvas &&
+            e.second.quit_gen != pr->gen)
             at(e.second.due_at + o_.update_deadline_ms);
+    }
     for (const auto& e : slots_) {
         const Slot& s = e.second;
         if (s.clearing && s.wiped && !s.forgetting && s.clear_uid >= 0 && live_uids_.count(s.clear_uid))

@@ -1746,6 +1746,7 @@ walk() {
     wake
     home_from_np start
     shot start home
+    gpu_wait
     swipe 360 900 360 600 6
     shot home-drag home
     swipe 150 1000 600 1000 16
@@ -1885,7 +1886,15 @@ since() {
 
 logsize() { wc -c < "$G" 2> /dev/null || echo 0; }
 
-gl_up() { [ -n "$(pidof funeos-gl)" ] && since "$gl0" | grep -aq "funeos: gl up"; }
+gl_up() {
+    gh=$(pidof funeos-gl)
+    [ -n "$gh" ] || return 1
+    since "$gl0" | grep -aqE "funeos: gl (init failed|off)" && return 1
+    since "$gl0" | grep -aq "funeos: gl up" && return 0
+    [ "$gh" = "$gh0" ] && [ $(($(up_s) - gh0at)) -ge 3 ] && return 0
+    [ "$gh" = "$gh0" ] || { gh0=$gh; gh0at=$(up_s); }
+    return 1
+}
 
 gl_mode() {
     set -- $(ls -ln "$V/funeos-gl" 2> /dev/null)
@@ -1905,6 +1914,8 @@ gl_check() {
 
 gpu_wait() {
     i=0
+    gh0=
+    gh0at=0
     while ! gl_up && [ $i -lt 10 ]; do
         nap 1000
         i=$((i + 1))
@@ -2400,6 +2411,7 @@ volfade_route() {
     home_from_np start
     shot start home
     qp_is start rest
+    gpu_wait
     say "WALK_GPU helper [$(pidof funeos-gl)] binary $X"
     wait_log "$gl0" "funeos: restored [1-9][0-9]* tracks" 15 ||
         { say "WALK_STOP volfade: no 'funeos: restored' line with tracks, the Playing tile wants a queue"; exit 4; }
@@ -2448,6 +2460,7 @@ albcol_route() {
     home_from_np start
     shot start home
     qp_is start rest
+    gpu_wait
     say "WALK_GPU helper [$(pidof funeos-gl)] binary $X player $P reps $RP albcol $AV dump $DU"
     lg=$gl0
     noplay start

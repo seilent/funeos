@@ -13,6 +13,7 @@ fb_bin=${FUNEOS_FASTBOOT:-fastboot}
 adb_bin=${FUNEOS_ADB:-adb}
 wait_s=${FUNEOS_A105_WAIT:-180}
 card_s=${FUNEOS_A105_CARD_WAIT:-270}
+gl_s=${FUNEOS_A105_GL_SETTLE:-3}
 card_run="/tmp/funeos/funeos.fatck /tmp/funeos/funeos.fatfix /tmp/funeos/funeos.mkfs /tmp/funeos/funeos.sdrel"
 card_dev='for b in /sys/block/mmcblk*; do case $(readlink $b) in */30b50000.mmc/*) echo dev; break ;; esac; done'
 card_ready="grep -q ' /mnt/sd_0 [^ ]* rw,' /proc/mounts && ! ls $card_run 2> /dev/null | grep -q . && echo card"
@@ -720,6 +721,25 @@ settle() {
             ((dry)) || [[ $(ash "$fserial" "mv $dir/$p.part $dir/$p && sync && echo moved") == moved ]] || die "rename of $dir/$p.part failed"
         done
         say "a105.upt and a105.upt.sig in $dir, sha256 read back"
+    done
+    [[ $mode != install ]] || gl_up
+}
+
+gl_up() {
+    local end=$((SECONDS + wait_s)) h h0= at=0 f
+    show "$adb_bin -s $fserial shell pidof funeos-gl    one helper on two reads $gl_s s apart, no gl init failed or gl off line in funeos.log, up to $wait_s s"
+    ((dry)) && return 0
+    while :; do
+        f=$(ash "$fserial" "grep -E 'funeos: gl (init failed|off)' /tmp/funeos/funeos.log 2> /dev/null | head -n 1") || f=
+        [[ -z $f ]] || die "funeOS runs without its GPU helper: $f"
+        h=$(ash "$fserial" 'pidof funeos-gl') || h=
+        if [[ -n $h && $h == "$h0" ]] && ((SECONDS - at >= gl_s)); then
+            say "funeos-gl helper $h up, no gl init failed or gl off line in funeos.log"
+            return 0
+        fi
+        [[ -z $h || $h == "$h0" ]] || h0=$h at=$SECONDS
+        ((SECONDS < end)) || die "no funeos-gl helper on two reads $gl_s s apart in $wait_s s after funeos.mode normal"
+        sleep "$poll"
     done
 }
 

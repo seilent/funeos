@@ -3267,6 +3267,12 @@ private:
     void gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now);
     int64_t gpu_ahead_room() const;
     void gpu_tile_glows(int64_t now);
+    bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
+    uint64_t tile_glow_key(const GlowRec& g, const std::vector<Rect>& holes) const;
+    void tile_glow_paint(int gi, int item, const GlowRec& g, const std::vector<Rect>& holes, uint64_t key);
+    int tile_glow_slot(int item, int other, int used) const;
+    bool tile_glow_owed() const;
+    bool gpu_tile_glow_rest();
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     bool gpu_fill(int s, const MipView& v, int avail, int budget);

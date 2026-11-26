@@ -362,14 +362,23 @@ GlowRec Quickplay::glow_of(int i, fx level) const
     return art_tile(i) ? GlowRec{q.r, 0, 0, level} : tile_glow(nullptr, q.cover == CoverTile::None, q.r, level);
 }
 
-GlowRec Quickplay::glow_rec(int item, int64_t now, std::vector<Rect>& holes) const
+GlowRec Quickplay::glow_at_rest(int item, std::vector<Rect>& holes) const
 {
-    if (waiting_ || item < 0 || item >= count() || !recs_[(size_t)item].shown || press_.ring(item, now) <= 0)
+    if (waiting_ || recs_.size() != (size_t)count() || item < 0 || item >= count() || !recs_[(size_t)item].shown)
         return {};
-    for (int i = 0; i < count(); i++)
+    for (int i = 0; i < (int)recs_.size(); i++)
         if (i != item && recs_[(size_t)i].shown && art_tile(i))
             holes.push_back(recs_[(size_t)i].r);
-    return glow_of(item, press_.lit_shown(item));
+    return glow_of(item, kOne);
+}
+
+GlowRec Quickplay::glow_rec(int item, int64_t now, std::vector<Rect>& holes) const
+{
+    if (item < 0 || item >= count() || press_.ring(item, now) <= 0)
+        return {};
+    GlowRec g = glow_at_rest(item, holes);
+    g.level = press_.lit_shown(item);
+    return g;
 }
 
 pos64 Quickplay::content_limit() const

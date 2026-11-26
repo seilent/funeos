@@ -3818,7 +3818,7 @@ bool App::gpu_lag() const
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
         return false;
-    if (!gpu_focus_.empty() || gpu_focus_due())
+    if (!gpu_focus_.empty() || gpu_focus_due() || tile_glow_owed())
         return true;
 #ifndef FD_ROT
     const Frame& f = backend_.base();
@@ -4046,6 +4046,8 @@ void App::gpu_ahead(Presenter& p)
         gpu_fill(s, v, INT_MAX, kGpuBandRows);
         return;
     }
+    if (gpu_tile_glow_rest())
+        return;
     uint32_t mark = gpu_mark_up_;
     if (!gpu_mark() || gpu_mark_up_ != mark)
         return;
@@ -27068,42 +27070,115 @@ void App::gpu_tile_glows(int64_t now)
             continue;
         }
         if (gi < 0)
-            gi = used >= 0 ? 1 - used : gpu_tile_glow_[0].painted && gpu_tile_glow_[0].key == items[1] ? 1 : 0;
+            gi = tile_glow_slot(item, item == items[0] ? items[1] : items[0], used);
         used = gi;
         GpuLayer& l = gpu_tile_glow_[gi];
-        int reach = tile_glow_reach();
-        Rect box = g.r.grow(reach);
-        int sig[6] = {g.r.x0, g.r.y0, g.r.x1, g.r.y1, g.src, g.hole};
-        uint64_t key = hash64(std::string_view((const char*)sig, sizeof sig));
-        for (const Rect& o : tile_holes_)
-            if (!o.intersect(box).empty()) {
-                int q[4] = {o.x0, o.y0, o.x1, o.y1};
-                key = hash64(std::string_view((const char*)q, sizeof q), key);
-            }
-        if (!l.painted || l.owed || l.key != item || tile_glow_sig_[gi] != key) {
-            int w = box.x1 - box.x0, h = box.y1 - box.y0;
-            if (l.px.buf.w != w || l.px.buf.h != h)
-                l.px = Layer(w, h);
-            Canvas c(l.px);
-            c.ground(l.px.surface().rect(), tok::key_layer);
-            tile_at_.clear();
-            for (const Rect& o : tile_holes_)
-                tile_at_.push_back({o.x0 - box.x0, o.y0 - box.y0, o.x1 - box.x0, o.y1 - box.y0});
-            paint_press_glow(c, {{reach, reach, reach + g.r.x1 - g.r.x0, reach + g.r.y1 - g.r.y0}, g.src, g.hole, kOne},
-                             tile_at_, 256);
-            l.sprite = nullptr;
-            l.v = mip_view(l.px.surface(), l.px.mask.data(), l.px.surface().rect(), tok::key_layer);
-            l.t = gl_pan_geom(l.v);
-            l.t.x0 += box.x0;
-            l.t.y0 += box.y0;
-            l.at = {l.v.r.x0 + box.x0, l.v.r.y0 + box.y0, l.v.r.x1 + box.x0, l.v.r.y1 + box.y0};
-            backend_.fit(l, gl::TileGlow0 + gi);
-            l.key = item;
-            tile_glow_sig_[gi] = key;
-            l.owed = false;
-        }
+        uint64_t key = tile_glow_key(g, tile_holes_);
+        if (!l.painted || l.owed || l.key != item || tile_glow_sig_[gi] != key)
+            tile_glow_paint(gi, item, g, tile_holes_, key);
         l.zoom = l.at.empty() ? 0 : g.level;
     }
+}
+
+uint64_t App::tile_glow_key(const GlowRec& g, const std::vector<Rect>& holes) const
+{
+    Rect box = g.r.grow(tile_glow_reach());
+    int sig[6] = {g.r.x0, g.r.y0, g.r.x1, g.r.y1, g.src, g.hole};
+    uint64_t key = hash64(std::string_view((const char*)sig, sizeof sig));
+    for (const Rect& o : holes)
+        if (!o.intersect(box).empty()) {
+            int q[4] = {o.x0, o.y0, o.x1, o.y1};
+            key = hash64(std::string_view((const char*)q, sizeof q), key);
+        }
+    return key;
+}
+
+void App::tile_glow_paint(int gi, int item, const GlowRec& g, const std::vector<Rect>& holes, uint64_t key)
+{
+    GpuLayer& l = gpu_tile_glow_[gi];
+    int reach = tile_glow_reach();
+    Rect box = g.r.grow(reach);
+    int w = box.x1 - box.x0, h = box.y1 - box.y0;
+    if (l.px.buf.w != w || l.px.buf.h != h)
+        l.px = Layer(w, h);
+    Canvas c(l.px);
+    c.ground(l.px.surface().rect(), tok::key_layer);
+    tile_at_.clear();
+    for (const Rect& o : holes)
+        tile_at_.push_back({o.x0 - box.x0, o.y0 - box.y0, o.x1 - box.x0, o.y1 - box.y0});
+    paint_press_glow(c, {{reach, reach, reach + g.r.x1 - g.r.x0, reach + g.r.y1 - g.r.y0}, g.src, g.hole, kOne},
+                     tile_at_, 256);
+    l.sprite = nullptr;
+    l.v = mip_view(l.px.surface(), l.px.mask.data(), l.px.surface().rect(), tok::key_layer);
+    l.t = gl_pan_geom(l.v);
+    l.t.x0 += box.x0;
+    l.t.y0 += box.y0;
+    l.at = {l.v.r.x0 + box.x0, l.v.r.y0 + box.y0, l.v.r.x1 + box.x0, l.v.r.y1 + box.y0};
+    backend_.fit(l, gl::TileGlow0 + gi);
+    l.key = item;
+    tile_glow_sig_[gi] = key;
+    l.owed = false;
+}
+
+int App::tile_glow_slot(int item, int other, int used) const
+{
+    const QpTile* t = qp_.tile(item);
+    int want = t && t->section == kPlayingSection ? 0 : 1, taken = used;
+    for (int k = 0; k < 2; k++)
+        if (other >= 0 && gpu_tile_glow_[k].painted && gpu_tile_glow_[k].key == other)
+            taken = k;
+    return want == taken ? 1 - want : want;
+}
+
+bool App::tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const
+{
+    item = -1;
+    if (!qp_front_ || !qp_.playing_shown())
+        return false;
+    for (int i = 0; i < qp_.count() && item < 0; i++)
+        if (const QpTile* t = qp_.tile(i); t && t->section == kPlayingSection)
+            item = i;
+    if (item < 0)
+        return false;
+    g = qp_.glow_at_rest(item, holes);
+    return !g.r.empty();
+}
+
+bool App::tile_glow_owed() const
+{
+    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || finger_ || !presses_rest(now_) || saver_.shown() || lock_shown_)
+        return false;
+    Scope scope(Fit::Kept, "qp");
+    int item = -1;
+    GlowRec g;
+    tile_holes_.clear();
+    if (!tile_glow_rest_shape(item, g, tile_holes_))
+        return false;
+    const GpuLayer& l = gpu_tile_glow_[0];
+    return !l.painted || l.owed || l.key != item || tile_glow_sig_[0] != tile_glow_key(g, tile_holes_) ||
+           (!l.over && l.rows < l.t.h);
+}
+
+bool App::gpu_tile_glow_rest()
+{
+    if (!tile_glow_owed())
+        return false;
+    Scope scope(Fit::Kept, "qp");
+    int item = -1;
+    GlowRec g;
+    tile_holes_.clear();
+    tile_glow_rest_shape(item, g, tile_holes_);
+    GpuLayer& l = gpu_tile_glow_[0];
+    uint64_t key = tile_glow_key(g, tile_holes_);
+    if (!l.painted || l.owed || l.key != item || tile_glow_sig_[0] != key)
+        tile_glow_paint(0, item, g, tile_holes_, key);
+    l.zoom = 0;
+    int64_t budget = gpu_ahead_room();
+    uint64_t sent = backend_.stats().upload;
+    backend_.upload(gl::TileGlow0, l, budget);
+    int64_t up = (int64_t)(backend_.stats().upload - sent);
+    backend_.spend(up, Backend::Spend::Ahead);
+    return up > 0;
 }
 
 bool App::gpu_land_skip(Presenter& p)

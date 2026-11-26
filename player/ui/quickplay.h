@@ -187,6 +187,7 @@ public:
     const PressSlots& presses() const { return press_; }
     static fx playing_art();
     GlowRec glow_rec(int item, int64_t now, std::vector<Rect>& holes) const;
+    GlowRec glow_at_rest(int item, std::vector<Rect>& holes) const;
     void presses_drawn(int64_t now)
     {
         press_.draw(press_.on.item, now);

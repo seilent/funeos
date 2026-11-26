@@ -43,7 +43,7 @@ case $target in
     mips)
         [[ -n $cfg ]] || { echo "busybox.sh: target mips is for BOARD=v1 or r1" >&2; exit 2; }
         . "$repo/build/pkg/pkg.sh"
-        cpu=("${tc_cpu[@]}")
+        cpu=("${tc_cpu[@]}" -fno-delayed-branch)
         dst=$cache/busybox-x1600-mips-$bb_ver
         ;;
     *) echo "busybox.sh: target $target, want host, a64 or mips" >&2; exit 2 ;;

@@ -481,6 +481,7 @@ public:
     uint32_t update_verifies() const { return upd_verifies_.load(); }
     void art_get(GetJob j);
     bool take_get(GetDone& out);
+    bool take_started(uint32_t& id);
     void card_put(CardPut j);
     uint32_t card_puts() const { return card_puts_.load(); }
     void boot_logo(BootJob j);
@@ -863,6 +864,7 @@ private:
     std::atomic<uint32_t> card_puts_{0};
     void put_job(CardPut& j);
     std::deque<GetDone> get_done_;
+    std::deque<uint32_t> gets_started_;
     std::deque<BootJob> boots_;
     std::deque<BootDone> boot_done_;
     std::atomic<bool> boot_stop_{false};

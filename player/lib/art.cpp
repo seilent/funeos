@@ -2876,6 +2876,16 @@ void ArtService::put_job(CardPut& j)
     card_puts_++;
 }
 
+bool ArtService::take_started(uint32_t& id)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (gets_started_.empty())
+        return false;
+    id = gets_started_.front();
+    gets_started_.pop_front();
+    return true;
+}
+
 bool ArtService::take_get(GetDone& out)
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -6053,6 +6063,7 @@ void ArtService::run()
             } else if (dec && !gets_.empty() && aged(gets_.front().at)) {
                 gj = std::move(gets_.front());
                 gets_.pop_front();
+                gets_started_.push_back(gj.id);
                 task = 6;
             } else if (dec && first_on_) {
                 j = std::move(first_);
@@ -6273,6 +6284,7 @@ void ArtService::run()
         } else if (task == 5) {
             lrc_job(lj);
         } else if (task == 6) {
+            wake();
             get_job(gj);
         } else if (task == 17) {
             put_job(cp);

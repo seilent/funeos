@@ -294,6 +294,9 @@ void LinkServer::art_done(int64_t now)
     LrcDone ld;
     while (art_->take_lyrics(ld))
         lyrics_done(ld, now);
+    uint32_t started = 0;
+    while (art_->take_started(started))
+        art_get_started(started, now);
     GetDone gd;
     while (art_->take_get(gd))
         art_get_done(gd, now);

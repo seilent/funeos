@@ -522,6 +522,7 @@ private:
                      uint32_t offset, bool has_have, uint32_t have, int64_t now);
     LinkResult svc_favorite(Peer& p, const LinkCommand& c, int64_t now);
     void art_get_done(GetDone& d, int64_t now);
+    void art_get_started(uint32_t id, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, const std::vector<uint8_t>& bytes, uint32_t crc, int w, int h,
                    uint32_t offset, bool has_have, uint32_t have, int64_t now);

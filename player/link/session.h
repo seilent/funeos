@@ -137,6 +137,7 @@ public:
     bool read_ready() const { return !reads_done_.empty(); }
     bool take_read(LinkRead& out);
     bool reply(const LinkCommand& c, const LinkWriter& body, int64_t now);
+    void started(const LinkCommand& c, int64_t now);
     bool owes(const LinkCommand& c) const;
     bool fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
               const std::vector<std::string>& refused = {});

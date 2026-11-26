@@ -112,6 +112,16 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
     art_->art_get(std::move(j));
 }
 
+void LinkServer::art_get_started(uint32_t id, int64_t now)
+{
+    auto it = std::find_if(pending_.begin(), pending_.end(),
+                           [&](const Pending& q) { return q.id == id && q.c.type == proto::msg::ART_GET; });
+    if (it == pending_.end())
+        return;
+    if (Peer* p = peer(it->gen))
+        p->s->started(it->c, now);
+}
+
 void LinkServer::art_get_done(GetDone& d, int64_t now)
 {
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });

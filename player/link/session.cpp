@@ -880,6 +880,8 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
                 o.deadline = now + proto::svcReplyMs;
             else if (c.type == proto::msg::LIB_DELETE)
                 o.deadline = now + proto::libDeleteMs;
+            else if (c.type == proto::msg::ART_GET && web_)
+                o.deadline = now + proto::svcReplyMs;
             else
                 o.deadline = now + (c.type == proto::msg::IMG_END ? proto::imgEndReplyMs : proto::requestTimeoutMs);
             return;
@@ -976,6 +978,13 @@ bool LinkSession::push(uint8_t type, const LinkWriter& body, int64_t now)
     }
     send(type, 0, next_seq(), body.data(), now);
     return fd_ >= 0;
+}
+
+void LinkSession::started(const LinkCommand& c, int64_t now)
+{
+    for (Open& o : opens_)
+        if (o.seq == c.seq && o.type == c.type && o.deadline > 0)
+            o.deadline = std::min(o.deadline, now + proto::requestTimeoutMs);
 }
 
 bool LinkSession::answer(const LinkCommand& c, uint8_t flags, const std::vector<uint8_t>& body, int64_t now)

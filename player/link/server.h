@@ -260,8 +260,9 @@ public:
     WebTrashSum web_trash_head() const;
     bool web_trashed() const { return trashed_; }
     std::vector<WebChange> web_changes() const;
-    void web_arm(int64_t now) { web_arm_ = now + proto::webArmMs; }
-    bool web_armed(int64_t now) const { return web_arm_ > now; }
+    void web_arm() { web_arm_ = true; }
+    void web_disarm() { web_arm_ = false; }
+    bool web_armed() const { return web_arm_; }
     const WebAsk* web_ask() const { return web_ask_.gen ? &web_ask_ : nullptr; }
     void web_answer(bool ok, int64_t now);
     void web_forget(uint32_t id, int64_t now);
@@ -841,7 +842,7 @@ private:
     WebAuth* web_ = nullptr;
     WebAsk web_ask_;
     std::shared_ptr<WebOp> web_login_;
-    int64_t web_arm_ = 0;
+    bool web_arm_ = false;
     uint32_t web_n_ = 0;
     std::map<std::string, std::deque<int64_t>> web_opens_;
     std::deque<int64_t> web_all_;

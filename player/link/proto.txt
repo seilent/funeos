@@ -71,7 +71,6 @@ const webIterationsMin 100000
 const webIterationsMax 10000000
 const webStreamIdBytes 16
 const webStreamsMax 2
-const webArmMs 60000
 const webPairEndMs 10000
 const webAccountMs 300000
 const webSampleMs 5000

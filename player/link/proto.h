@@ -113,12 +113,11 @@ inline constexpr Const kConsts[] = {
     {"webIterationsMax", "10000000"},
     {"webStreamIdBytes", "16"},
     {"webStreamsMax", "2"},
-    {"webArmMs", "60000"},
     {"webPairEndMs", "10000"},
     {"webAccountMs", "300000"},
     {"webSampleMs", "5000"},
 };
-inline constexpr int kConstCount = 77;
+inline constexpr int kConstCount = 76;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -1243,7 +1242,6 @@ inline constexpr int64_t webIterationsMin = 100000;
 inline constexpr int64_t webIterationsMax = 10000000;
 inline constexpr int64_t webStreamIdBytes = 16;
 inline constexpr int64_t webStreamsMax = 2;
-inline constexpr int64_t webArmMs = 60000;
 inline constexpr int64_t webPairEndMs = 10000;
 inline constexpr int64_t webAccountMs = 300000;
 inline constexpr int64_t webSampleMs = 5000;

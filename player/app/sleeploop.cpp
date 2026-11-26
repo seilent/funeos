@@ -37,6 +37,8 @@ bool SleepLoop::start(int64_t now, bool menu, bool playing)
     SleepMode mode = f.lpa_on && playing ? SleepMode::Play : SleepMode::Idle;
     if (!run_.start(now, ms < 0 ? -1 : now + ms, f.flag, mode, f.ride))
         return false;
+    if (link_)
+        link_->web_disarm();
     menu_ = menu;
     reset_held();
     return true;

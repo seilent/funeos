@@ -508,7 +508,7 @@ static WebTrash web_trash_of(const WebTrashSum& t)
     return {t.entries, t.files, t.gone, t.bytes, t.card, t.gen, t.read};
 }
 
-WebModel WebHost::model(int64_t now)
+WebModel WebHost::model(int64_t)
 {
     WebModel m;
     m.address = address_;
@@ -524,7 +524,7 @@ WebModel WebHost::model(int64_t now)
     size_t tries = 0;
     m.slowed = link_.web_slowed(tries, m.wait, m.ips);
     m.tries = (int)tries;
-    m.armed = link_.web_armed(now);
+    m.armed = link_.web_armed();
     m.sessions = (int)link_.web_sessions();
     m.used = link_.web_used();
     m.changes = link_.web_changes();
@@ -537,10 +537,10 @@ WebModel WebHost::model(int64_t now)
     return m;
 }
 
-void WebHost::arm(int64_t now)
+void WebHost::arm(int64_t)
 {
     if (running_)
-        link_.web_arm(now);
+        link_.web_arm();
 }
 
 void WebHost::answer(uint32_t gen, bool ok, int64_t now)

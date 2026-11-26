@@ -1101,7 +1101,7 @@ void LinkServer::web_pair_begin(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::busy, "pairing", now);
         return;
     }
-    if (w.step != WebPeer::idle || !web_armed(now) || web_->pair_cool.until(w.ip, t) ||
+    if (w.step != WebPeer::idle || !web_armed() || web_->pair_cool.until(w.ip, t) ||
         web_->pair_cool.full(w.ip, t)) {
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
@@ -1110,7 +1110,7 @@ void LinkServer::web_pair_begin(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::badValue, "bad value", now);
         return;
     }
-    web_arm_ = 0;
+    web_arm_ = false;
     web_defer(p, c, WebPeer::begin, web_->run([](WebOp& o) {
         WebRandom r;
         return r.fill(o.sk.data(), o.sk.size()) && r.fill(o.nd.data(), o.nd.size()) &&
@@ -1601,7 +1601,7 @@ bool LinkServer::web_admit(const std::string& ip, int64_t now)
 void LinkServer::web_end(int64_t now)
 {
     web_ask_ = WebAsk();
-    web_arm_ = 0;
+    web_arm_ = false;
     web_bye([](const Peer&) { return true; }, proto::val::BYE_REASON::refused, now);
 }
 

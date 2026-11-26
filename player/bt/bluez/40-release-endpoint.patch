@@ -1,0 +1,40 @@
+clear_endpoint returns false when a transport's removal freed the endpoint, and
+release_endpoint then returns at once, sending no Release and removing nothing again.
+A transport removal frees the endpoint when its A2DP sep was removed while a stream
+held it locked: the unlock unregisters the sep, whose destroy releases and frees the
+endpoint.
+
+--- a/profiles/audio/media.c
++++ b/profiles/audio/media.c
+@@ -374,12 +374,19 @@
+ 	endpoint_remove_transport(endpoint, transport);
+ }
+ 
+-static void clear_endpoint(struct media_endpoint *endpoint)
++static bool clear_endpoint(struct media_endpoint *endpoint)
+ {
++	struct media_adapter *adapter = endpoint->adapter;
++
+ 	media_endpoint_cancel_all(endpoint);
+ 
+-	while (endpoint->transports != NULL)
++	while (endpoint->transports != NULL) {
+ 		clear_configuration(endpoint, endpoint->transports->data);
++		if (!g_slist_find(adapter->endpoints, endpoint))
++			return false;
++	}
++
++	return true;
+ }
+ 
+ static void endpoint_reply(DBusPendingCall *call, void *user_data)
+@@ -623,7 +630,8 @@
+ 	if (endpoint->watch == 0)
+ 		goto done;
+ 
+-	clear_endpoint(endpoint);
++	if (!clear_endpoint(endpoint))
++		return;
+ 
+ 	msg = dbus_message_new_method_call(endpoint->sender, endpoint->path,
+ 						MEDIA_ENDPOINT_INTERFACE,

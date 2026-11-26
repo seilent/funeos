@@ -25399,7 +25399,8 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
     if (o.id == kOpPeek)
         return quad(kLayerPeek, a.gpu_peek_, Xform::at(0, 0), o.a, o.clip);
     if (o.id == kOpQp && o.layer == 0) {
-        if (!a.gpu_p_ || a.qp_.animating(a.now_) || a.qp_.pressed() || !a.qp_ready(true) || !a.gpu_rest_held(0))
+        if (!a.gpu_p_ || a.qp_.animating(a.now_) || a.qp_.pressed() ||
+            !(a.qp_ready(true) || (a.qp_ready(false) && !a.qp_.key_focus())) || !a.gpu_rest_held(0))
             return false;
         Rect panel = a.qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
         int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);

@@ -44,7 +44,7 @@ bool PairingDraw::ring_hit(fx x, fx y) const
 }
 
 bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
-                       const std::string& h, int sweep, fx scale, fx lit)
+                       const std::string& h, int sweep, fx scale, fx lit, int ring_alpha)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
@@ -87,7 +87,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         lines = &lay();
     }
     cy -= lift_;
-    int ring_a = sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256;
+    int ring_a = (sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256) * ring_alpha >> 8;
     if (scale == kOne) {
         draw_ring_press(c, glyphs, d, stroke, cx, cy, lit);
     } else if (lit > 0) {
@@ -104,13 +104,13 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     }
     if (scale == kOne) {
         draw_centered(c, glyphs.ring(d, stroke), cx, cy, kWhite, ring_a);
-        draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);
+        draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, ring_alpha);
     } else {
         Coverage rc, gc;
         scale_coverage(glyphs.ring(base, stroke), d, rc);
         scale_coverage(glyphs.glyph("bluetooth", base / 2), d / 2, gc);
         draw_centered(c, rc, cx, cy, kWhite, ring_a);
-        draw_centered(c, gc, cx, cy, kWhite, 256);
+        draw_centered(c, gc, cx, cy, kWhite, ring_alpha);
     }
     if (sweep > 0) {
         if (sweep != arc_sweep_) {

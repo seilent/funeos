@@ -24,7 +24,7 @@ std::string bt_own_name(const BtModel& m);
 class PairingDraw {
 public:
     bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
-              const std::string& hint, int sweep, fx scale, fx lit = 0);
+              const std::string& hint, int sweep, fx scale, fx lit = 0, int ring_alpha = 256);
     bool ring_hit(fx x, fx y) const;
     int ring_lift() const { return lift_; }
 

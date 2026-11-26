@@ -294,9 +294,9 @@ ui/pairpage.cpp|bool ok = c.clip().empty() || fonts.draw(c, st, s.c_str(), x64, 
 ui/pairpage.cpp|draw_centered(c, hc, cx, cy, kWhite, alpha256(lit));|1
 ui/pairpage.cpp|draw_centered(c, dc, cx, cy, kWhite, alpha256(fx_mul(lit, tok::vol_discAlpha)));|1
 ui/pairpage.cpp|draw_centered(c, glyphs.ring(d, stroke), cx, cy, kWhite, ring_a);|1
-ui/pairpage.cpp|draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);|1
+ui/pairpage.cpp|draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, ring_alpha);|1
 ui/pairpage.cpp|draw_centered(c, rc, cx, cy, kWhite, ring_a);|1
-ui/pairpage.cpp|draw_centered(c, gc, cx, cy, kWhite, 256);|1
+ui/pairpage.cpp|draw_centered(c, gc, cx, cy, kWhite, ring_alpha);|1
 ui/pairpage.cpp|kWhite, alpha256(role::listCount.alpha)))|1
 ui/pulldown.cpp|f.draw(c, s, t, x64, base, kWhite, a);|1
 ui/pulldown.cpp|f.draw(c, s, t, (r.x1 - px(tok::letterInsetX)) * 64 - f.width64(s, t), r.y1 - px(tok::letterInsetBaseline), kWhite,|1

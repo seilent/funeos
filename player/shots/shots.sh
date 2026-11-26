@@ -316,6 +316,7 @@ pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:bt pulldown:50
 for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r" "pulldown:500:cancel:$r"); done
 pd_list+=(pulldown:500:tap:dim pulldown:500:tap:bright pulldown:500:tap:play pulldown:500:close)
 shot_list+=("${pd_list[@]}")
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(wifi:500:dropped pulldown:500:wifidown)
 usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:active usbdac:500:host:active:384000
     usbdac:500:host:dop usbdac:500:host:failed usbdac:500:host:guard usbdac:500:host:toast usbdac:500:pull:guard usbdac:500:eq
     usbdac:500:eq:edit)

@@ -431,15 +431,12 @@ public:
     void media_key(const Event& e, int64_t now);
     PairPage& pair_page() { return pair_page_; }
     WifiPage& wifi_page() { return wifi_page_; }
-    void set_wifi(WifiSend* s)
-    {
-        wifi_send_ = s;
-        wifi_page_.set_send(s);
-    }
+    void set_wifi(WifiSend* s);
     void wifi_model(const WifiModel& m, int64_t now);
     void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
     bool radio_possible() const;
     bool wifi_busy() const { return wifi_page_.model().up || wifi_page_.model().starting; }
+    bool wifi_held() const { return wifi_held_; }
     bool scrob_idle(int64_t now, int64_t quiet_ms) const;
     void set_scrob_parked(uint8_t bits, int64_t now);
     static bool wall_known(int64_t wall);

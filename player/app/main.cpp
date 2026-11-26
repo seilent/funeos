@@ -8951,7 +8951,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         if (how != "row") {
             key(at + 20, Ev::KnobSelect);
             at += 1800;
-            std::string base = how == "none" ? "scanning"
+            std::string base = how == "none"      ? "scanning"
+                               : how == "dropped" ? "starting"
                                : how == "info" || how == "sheet" || how == "forget" || how == "kb" || how == "security" ||
                                        how == "other"
                                    ? "list"
@@ -8960,6 +8961,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += 100;
             if (how == "none") {
                 acts.push_back({at, [&app](int t) { app.wifi_model(shot_wifi("none"), t); }});
+                at += 100;
+            }
+            if (how == "dropped") {
+                acts.push_back({at, [&app](int) { app.set_wifi(nullptr); }});
                 at += 100;
             }
             int row = how == "info" || how == "sheet" ? 1
@@ -9168,6 +9173,11 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             app.set_wifi(&shot_wifi_send);
             acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
         }
+        if (how == "wifidown") {
+            item = "wifi";
+            app.set_wifi(&shot_wifi_send);
+            acts.push_back({500, [&app](int) { app.set_wifi(nullptr); }});
+        }
         if (how == "sleep")
             acts.push_back({at - 100, [&app](int t) { app.start_sleep(45, t); }});
         fx x = canvas_w() / 2;
@@ -9179,7 +9189,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
         bool series = how == "close" && item == "series";
         at += 60 + (series ? 500 : num(1, 500));
-        if (how == "press" || how == "cancel" || how == "tap") {
+        if (how == "press" || how == "cancel" || how == "tap" || how == "wifidown") {
             static const char* const names[] = {"bt",         "wifi", "gain", "sleep", "dim", "bright",
                                                 "brightness", "prev", "play", "next",  "track"};
             static_assert(sizeof names / sizeof *names == PullDown::kItems, "a name per pull down item");
@@ -9205,6 +9215,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             } else if (how == "tap") {
                 acts.push_back({at + 50, touch(Ev::TouchUp, 0)});
                 at += 50 + (int)(tok::motion_touchReturnDelay >> kFxBits) + (int)(tok::motion_press >> kFxBits) / 2;
+            } else if (how == "wifidown") {
+                acts.push_back({at + 50, touch(Ev::TouchUp, 0)});
+                at += 50 + panel_close_ms();
             } else
                 at += 150;
         }

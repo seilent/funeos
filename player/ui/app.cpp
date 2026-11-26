@@ -22218,6 +22218,21 @@ void App::poll_player(int64_t now)
     track_toast(now, v.artist, v.title);
 }
 
+void App::set_wifi(WifiSend* s)
+{
+    wifi_send_ = s;
+    wifi_page_.set_send(s);
+    if (s)
+        return;
+    wifi_held_ = false;
+    if (!in_stack(PageId::Wifi))
+        return;
+    WifiModel m = wifi_page_.model();
+    m.up = m.starting = m.connected = false;
+    m.lost = true;
+    wifi_page_.set_model(m, now_);
+}
+
 void App::wifi_model(const WifiModel& m, int64_t now)
 {
     now = step_time(now);
@@ -25196,8 +25211,10 @@ void App::pulldown_act(int item, int64_t now)
     case PullDown::Bluetooth:
     case PullDown::Wifi:
         pull_.close(now);
-        if (item == PullDown::Wifi && !wifi_send_)
+        if (item == PullDown::Wifi && !wifi_send_) {
+            toast_.show(now, "wi-fi", "unavailable");
             return;
+        }
         drop_pulldown();
         if (item == PullDown::Bluetooth)
             open_bt_page(now);

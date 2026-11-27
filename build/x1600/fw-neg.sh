@@ -133,7 +133,7 @@ player() {
         echo "$f" > "$o/mips/$f"
     done
     for f in selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf OFL.txt NotoSansArabic-Regular.ttf NotoSansHebrew-Regular.ttf \
-        NotoSansArabic-OFL.txt NotoSansHebrew-OFL.txt; do
+        NotoSansArabic-OFL.txt NotoSansHebrew-OFL.txt NotoSerifJP-Regular.otf NotoSerifJP-OFL.txt; do
         echo "$f" > "$o/fonts/$f"
     done
     echo der > "$o/ca/ca.der"

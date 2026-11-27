@@ -15,6 +15,7 @@
 #include "../lib/memres.h"
 #include "../gfx/shape.h"
 #include "../lib/art.h"
+#include "frame.h"
 #include "nowplaying.h"
 
 namespace fd {
@@ -137,6 +138,9 @@ public:
         std::string text;
         std::vector<uint32_t> at;
         std::vector<int64_t> ms;
+        std::vector<int32_t> end;
+        std::vector<uint32_t> wat;
+        std::vector<LrcWord> words;
         int64_t dur = 0;
         int lines() const { return at.empty() ? 0 : (int)at.size() - 1; }
         std::string_view line(int i) const
@@ -147,7 +151,87 @@ public:
     void set_words(std::shared_ptr<const Words> w) { want_words_ = std::move(w); }
     void set_position_at(std::function<int64_t(int64_t at)> f) { pos_at_ = std::move(f); }
     void set_art(std::function<const Image*()> f) { art_ = std::move(f); }
+    static constexpr uint16_t kMvGround = 199, kMvCardOld = 200, kMvLine = 201, kMvSlots = 3, kMvCard = 204,
+                              kMvEdge = 205, kMvLeak = 206, kMvGrain = 207, kMvEnd = 208, kMvRule = 272;
+    static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
+    enum class MvKind : uint8_t { Vert, Lead, Big, Small };
+    struct MvLine {
+        int64_t ms = 0, hold = 0, sung = 0, reveal = 0;
+        int main = -1, sub = -1, pair = -1;
+        MvKind kind = MvKind::Small;
+        bool chorus = false, entry = false, gap = false, blank = true, cut = false;
+    };
+    struct MvSpan {
+        int64_t a = 0, b = 0;
+    };
+    struct MvPlan {
+        std::vector<MvLine> lines;
+        std::vector<int> of;
+        std::vector<MvSpan> gaps;
+        std::vector<int64_t> sections;
+        std::vector<uint8_t> chorus;
+        int64_t median = 0, end = 0;
+        int first = -1, last = -1;
+        bool dense = false, kana = false;
+    };
+    struct MvPose {
+        fx scale = kOne, drift = 0, tilt = 0;
+    };
+    static MvPlan mv_plan(const Words& w);
+    static int mv_line_at(const MvPlan& p, int64_t pos);
+    static int mv_flash(const MvPlan& p, int64_t pos);
+    static int mv_open(const MvPlan& p, int64_t pos);
+    static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
+    static MvPose mv_pose(const MvPlan& p, int64_t pos);
+    static Xform mv_frame(const MvPose& ps);
+    static void mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
+                           std::vector<int64_t>& at, int64_t median = 0);
+    void set_mv(bool on, bool known, int64_t now);
+    bool mv() const { return mv_on_; }
+    void mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::vector<uint32_t>& map, int64_t now);
+    const Image* mv_ground_image() const { return mv_g_.get(); }
+    std::weak_ptr<const Image> mv_ground_ref() const { return mv_g_; }
+    uint64_t mv_ground_key() const { return mv_key_; }
+    int mv_ground_a(int64_t now) const;
+    void mv_dip(int64_t now);
+    const MvPlan* mv_planned() const { return mv_plan_.get(); }
+    struct MvPick {
+        uint32_t ink = 0, halo = 0;
+        int halo_a = 0;
+        bool dark = false, glow = false;
+        double L = 0, H = 0, C = 0, contrast = 0, low = 0, ring0 = 0, ring1 = 0;
+    };
+    struct MvLaid {
+        int phrase = -1, px = 0, rows = 0;
+        bool vert = false, cut = false;
+        Rect ink;
+        MvKind kind = MvKind::Small;
+        int lead = 0;
+        MvPick pick;
+        std::vector<Rect> rules;
+        std::vector<std::pair<int8_t, int8_t>> sides;
+        int track = 0, units = 0;
+        bool grouped = false, widen = false;
+        Rect glyphs;
+        int64_t leave = -1, lag = 0;
+        uint32_t ground = 0;
+        int turned = 0;
+        std::vector<Rect> subs;
+        Rect main;
+        int ink0 = 0, ink1 = 0;
+    };
+    MvLaid mv_laid(int slot) const;
+    int64_t mv_pos(int64_t now) const;
+    MvLaid mv_card_laid() const;
+    uint16_t mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
+    uint16_t mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
+    void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) const;
+    void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
+    bool mv_layer(uint16_t id, LayerRef& r) const;
+    static int mv_w();
+    static int mv_h();
     void set_seed(uint32_t s) { seed_ = s; }
+    void set_freed(std::function<void()> f) { freed_ = std::move(f); }
     uint32_t seed() const { return seed_; }
     void track_start(int64_t now, bool local = false);
     void skip(int64_t now, int64_t window);
@@ -341,7 +425,16 @@ public:
     }
     const Image* laid_frame() const { return frame_.get(); }
     const Image* laid_ground() const { return ground_ ? ground_.get() : whole_ ? whole_.get() : frame_.get(); }
-    bool holds() const { return ground_ || whole_ || frame_ || !window_.empty() || tile_bytes(); }
+    bool holds() const
+    {
+        return ground_ || whole_ || frame_ || mv_g_ || !window_.empty() || tile_bytes() || mv_bytes();
+    }
+    size_t mv_bytes() const;
+    size_t mv_text_bytes() const;
+    static size_t mv_section_of(const MvPlan& p, int64_t ms);
+    static int64_t mv_section_end(const MvPlan& p, size_t j);
+    uint32_t mv_drops() const { return mv_drop_; }
+    uint32_t mv_ground_gen() const { return mv_gen_; }
 
 private:
     struct G {
@@ -555,6 +648,120 @@ private:
     void draw_ground(Canvas& c, Rect r, int64_t now);
     bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
     bool changed(int64_t now) const;
+    struct MvGlyph {
+        uint16_t face = 0;
+        int16_t angle = 0;
+        uint32_t gid = 0, byte = 0;
+        int px = 0, ox = 0, oy = 0, run = 0, along = 0, mid = 0;
+        int8_t sx = 0, sy = 0;
+        Rect box;
+        bool sub = false;
+        int64_t at = 0;
+    };
+    struct MvAtlas {
+        std::vector<MvGlyph> g;
+        std::vector<GlyphRaster> r;
+        std::vector<Rect> rules;
+        Rect ink, pill;
+        int w = 0, h = 0, lw = 0, lh = 0, pad = 0, shade = 0, line = 0;
+        double ring0 = 0, ring1 = 0;
+        int rad[kMvLevels] = {};
+        bool cells = true;
+        std::vector<uint8_t> cov;
+        CoverRuns runs;
+        std::vector<Rect> cell[kMvLevels];
+        std::vector<int> unit;
+        std::vector<Rect> ubox, hcell;
+        Rect whole[kMvLevels];
+        std::atomic<bool> done{false};
+    };
+    struct MvSlot {
+        int phrase = -1;
+        uint32_t gen = 0;
+        std::vector<MvGlyph> g, mate;
+        int section = -1;
+        bool held = false;
+        int x = 0, y = 0, px = 0, rows = 0, lead = 0, colx = 0, top = 0, track = 0;
+        MvKind kind = MvKind::Small;
+        bool vert = false, cut = false, picked = false, grouped = false, widen = false;
+        MvPick pick;
+        Rect ink, glyphs;
+        int64_t reveal = 0, leave = -1, cut_e = 0, lag = 0, settle = 0;
+        uint32_t ground = 0;
+        std::shared_ptr<const MvPlan> plan;
+        bool posted = false, ready = false;
+        std::shared_ptr<MvAtlas> job, wide;
+        mutable bool use_wide = false;
+        int ink0 = 0, ink1 = 0;
+    };
+    struct MvRules {
+        std::shared_ptr<const MvPlan> plan;
+        size_t section = 0;
+        int phrase = -1, top = 0;
+        Rect rule[2];
+        int64_t from = -1, until = -1, at = 0;
+        MvPick pick;
+        bool picked = false;
+    };
+    std::vector<MvRules> mv_rules_;
+    std::vector<uint8_t> mv_rule_cov_;
+    CoverRuns mv_rule_runs_;
+    void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;
+    struct MvPlanJob {
+        std::shared_ptr<const Words> w;
+        MvPlan plan;
+        std::atomic<bool> done{false};
+    };
+    struct MvFx {
+        int ew = 0, eh = 0, lw = 0, lh = 0, gw = 0, gh = 0;
+        std::vector<uint8_t> edge, leak, grain;
+        CoverRuns edge_runs, leak_runs, grain_runs;
+        std::atomic<bool> done{false};
+    };
+    void mv_begin();
+    void mv_drop();
+    void mv_drop_ground();
+    void mv_text_drop();
+    void mv_leave(int64_t now);
+    const MvSlot* mv_find(int phrase) const;
+    void mv_card_swap(int64_t now, int64_t pos);
+    void mv_step(int64_t now);
+    void mv_track(int64_t now);
+    void mv_want(int64_t now);
+    MvPose mv_now(int64_t now) const;
+    struct MvRow {
+        uint32_t b = 0;
+        GlyphRun run;
+    };
+    bool mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out);
+    GlyphRun mv_dots(const TextStyle& st, std::string_view t, int width);
+    bool mv_lay(MvSlot& s, int phrase, size_t from = 0);
+    struct MvLab {
+        std::vector<uint8_t> lab;
+        int w = 0, h = 0, cell = 0;
+        std::atomic<bool> done{false};
+    };
+    std::shared_ptr<MvLab> mv_lab_, mv_card_lab_;
+    void mv_lab_start();
+    static void mv_lab_build(MvLab& j, const Image& g);
+    double mv_gain(const Rect& r) const;
+    MvPick mv_pick(const Rect& box, int phrase) const;
+    bool mv_take_pick(MvSlot& s);
+    bool mv_lay_card(MvSlot& s);
+    void mv_hold(MvSlot& s, bool sync);
+    int64_t mv_raw(int64_t now) const;
+    bool mv_moving(int64_t now) const;
+    int mv_card_a(int64_t pos) const;
+    int64_t mv_off(int phrase) const;
+    int64_t mv_off_in(const MvPlan& p, int phrase) const;
+    int64_t mv_out() const;
+    void mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
+    void mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
+    void mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;
+    static void mv_fx_build(MvFx& j);
+    Xform mv_xf(int64_t now) const;
+    Xform mv_rest() const;
+    static void mv_build(MvAtlas& j);
 
     Fonts& fonts_;
     bool shown_ = false, bluetooth_ = false;
@@ -610,7 +817,34 @@ private:
     Stage drawn_stage_ = Stage::Scene;
     int drawn_scene_ = -1;
     int64_t drawn_scene_at_ = -1;
-    bool full_ = true, ilude_ = false;
+    bool full_ = true, ilude_ = false, ilude_scene_ = false;
+    bool mv_on_ = false, mv_want_ = false, mv_laid_ = false, mv_fresh_ = false;
+    std::shared_ptr<const Image> mv_g_;
+    std::vector<uint32_t> mv_map_;
+    uint64_t mv_key_ = 0;
+    uint32_t mv_gen_ = 0, mv_slot_gen_ = 0;
+    mutable uint32_t mv_drop_ = 0;
+    mutable int mv_cut_said_ = 3;
+    mutable bool mv_whole_said_ = false;
+    mutable std::vector<Rect> mv_spans_;
+    int64_t mv_dip_at_ = -1, mv_up_at_ = -1, mv_drawn_ = INT64_MIN;
+    int64_t mv_push_from_ = -1, mv_seek_ = -1, mv_last_pos_ = -1, mv_last_now_ = -1, mv_card_at_ = -1,
+            mv_card_ready_at_ = -1, mv_clk_pos_ = -1, mv_clk_at_ = -1, mv_clk_top_ = -1, mv_clk_step_ = 0,
+            mv_last_raw_ = -1;
+    bool mv_clk_run_ = false;
+    int mv_card_was_ = 0;
+    bool mv_await_ = false;
+    MvPose mv_last_, mv_turn_;
+    int64_t mv_turn_at_ = -1;
+    std::shared_ptr<const Words> mv_words_;
+    std::shared_ptr<MvPlanJob> mv_job_;
+    std::shared_ptr<const MvPlan> mv_plan_;
+    MvSlot mv_slot_[kMvSlots], mv_card_, mv_card_old_;
+    std::shared_ptr<MvFx> mv_fx_;
+    bool mv_fx_seen_ = false;
+    std::string mv_card_key_;
+    uint32_t mv_card_gen_ = 0;
+    std::function<void()> freed_;
 };
 
 }

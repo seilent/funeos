@@ -54,6 +54,8 @@ const char* key_sub(SettingsPage::Key k)
     case K::Saver: return "CHARGE shows it on external power";
     case K::SaverLyricsScene: return "lyrics as the saver text";
     case K::SaverBlur: return "blurs the photo behind the saver";
+    case K::LyricsStyle: return "the look of lyrics mode";
+    case K::NoSynced: return "lyrics mode with no synced lyrics";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
     case K::NavButton: return "assignable button on the nav bar";
@@ -273,6 +275,8 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::ScreenLock:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
+    case Key::LyricsStyle:
+    case Key::NoSynced:
     case Key::Quickplay:
     case Key::ArtistPhoto:
     case Key::NavBar:
@@ -414,6 +418,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
         row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
     }
+    row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
+    if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV)
+        row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
     pv = Pivot::Power;
     if (!host)
         row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
@@ -950,6 +957,8 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ScreenLock:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
+    case Key::LyricsStyle:
+    case Key::NoSynced:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -1075,6 +1084,8 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::ScreenLock:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
+    case Key::LyricsStyle:
+    case Key::NoSynced:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -1205,6 +1216,10 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.saver_lyrics_scene;
     case Key::SaverBlur:
         return p.saver_blur;
+    case Key::LyricsStyle:
+        return (int)p.lyrics_style;
+    case Key::NoSynced:
+        return (int)p.no_synced;
     case Key::BatteryPercent:
         return p.battery_percent;
     case Key::StatusVolume:
@@ -1342,6 +1357,12 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::SaverBlur:
         p.saver_blur = v != 0;
+        break;
+    case Key::LyricsStyle:
+        p.lyrics_style = (LyricsStyle)v;
+        break;
+    case Key::NoSynced:
+        p.no_synced = (NoSynced)v;
         break;
     case Key::BatteryPercent:
         p.battery_percent = v != 0;

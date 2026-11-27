@@ -19,15 +19,18 @@ need() {
 }
 
 face_files() {
-    local prim rtl f lic=()
+    local prim rtl serif f lic=()
     prim=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
     [[ -n $prim ]] || die "no kFaceFiles list in player/gfx/font.cpp"
     rtl=$(sed -n '/^std::vector<RangedFace> rtl_faces(/,/^}/s|.*dir + "/\([^"]*\)".*|\1|p' "$repo/player/gfx/shape.cpp" | paste -sd' ')
     [[ -n $rtl ]] || die "no rtl_faces list in player/gfx/shape.cpp"
-    for f in $rtl; do
+    serif=$(sed -n 's/^const char\* kSerifFace = "\([^"]*\)";$/\1/p' "$repo/player/gfx/font.cpp")
+    [[ -n $serif ]] || die "no kSerifFace in player/gfx/font.cpp"
+    [[ ${1:-} != ramdisk ]] || serif=
+    for f in $rtl $serif; do
         lic+=("${f%-*}-OFL.txt")
     done
-    echo "$prim $rtl ${lic[*]}"
+    echo "$prim $rtl${serif:+ $serif} ${lic[*]}"
 }
 
 need container
@@ -72,10 +75,11 @@ if [[ $kind == stock ]]; then
         die "$recipe ota_compat is not LINE MD5, MD5 the md5 of the line and its newline"
     read -r -a execs <<< "$(conf exec)"
 elif [[ $kind == stage ]]; then
-    need dirs fonts fallback
+    need dirs fonts system_fonts fallback
     [[ $fs == squashfs ]] || die "$recipe is not a squashfs recipe"
     read -r -a dirs <<< "$(conf dirs)"
     read -r -a fontnames <<< "$(conf fonts)"
+    read -r -a sysfontnames <<< "$(conf system_fonts)"
     read -r -a fallnames <<< "$(conf fallback)"
 else
     die "$recipe base is not stock or stage"
@@ -270,7 +274,7 @@ player_files() {
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
         "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
-        "$o/fonts/NotoSansHebrew-OFL.txt")
+        "$o/fonts/NotoSansHebrew-OFL.txt" "$o"/fonts/NotoSerifJP-*.otf "$o/fonts/NotoSerifJP-OFL.txt")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx" \
         "$o/$arch/funeos-web" "$o/web/manifest"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
@@ -893,12 +897,13 @@ stage_inputs() {
     BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     hook_kernel inputs
     fonts=("${fontnames[@]/#/$o/fonts/}")
+    sysfonts=("${sysfontnames[@]/#/$o/fonts/}")
     fall=()
     for f in "${fallnames[@]}"; do
         fall+=("$o/fallback/${f%%:*}")
     done
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${fall[@]}" "$o/ca/ca.der" "$o/ca/ca.idx" \
-        "$o/$arch/funeos-web" "$o/web/manifest"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}" "$o/ca/ca.der" \
+        "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
@@ -1020,7 +1025,7 @@ stage_rootfs() {
     while read -r p a m; do
         link "$p" "/vendor/$a"
     done < "$repo/$(conf vendor)"
-    for f in "${fonts[@]}"; do
+    for f in "${fonts[@]}" "${sysfonts[@]}"; do
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
     done
     for f in "${fall[@]}"; do

@@ -43,12 +43,14 @@ constexpr int kDirect = 0xFE;
 constexpr int kTurnCw = 0xFD;
 constexpr int kTurnCcw = 0xFC;
 constexpr int kPhase = 0xC0;
+constexpr int kQuarter = 0xB0;
 constexpr int kWarmNice = 10;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
 constexpr size_t kTableCap = 64;
 
 const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf"};
+const char* kSerifFace = "NotoSerifJP-Regular.otf";
 static_assert((int)Weight::SemiLight + 1 == Fonts::kPrimFaces);
 
 const struct {
@@ -150,7 +152,10 @@ int key_gid(uint64_t k) { return (int)(k & 0xFFFFFF); }
 
 int direct_bucket(int angle, int phase = 0)
 {
-    if (phase > 0 && phase < Fonts::kPhaseSteps * Fonts::kPhaseSteps)
+    bool fine = phase > 0 && phase < Fonts::kPhaseSteps * Fonts::kPhaseSteps;
+    if (angle == 90)
+        return kQuarter + (fine ? phase : 0);
+    if (fine)
         return kPhase + (angle > 0 ? 16 : angle < 0 ? 32 : 0) + phase;
     return angle > 0 ? kTurnCw : angle < 0 ? kTurnCcw : kDirect;
 }
@@ -159,10 +164,17 @@ void bucket_shift(int b, int& angle, float& sx, float& sy)
 {
     angle = b == kTurnCw ? 45 : b == kTurnCcw ? -45 : 0;
     sx = sy = 0;
-    if (b < kPhase || b >= kPhase + 48)
+    int q = 0;
+    if (b >= kQuarter && b < kQuarter + 16) {
+        angle = 90;
+        q = b - kQuarter;
+    } else if (b >= kPhase && b < kPhase + 48) {
+        int kind = (b - kPhase) / 16;
+        angle = kind == 1 ? 45 : kind == 2 ? -45 : 0;
+        q = (b - kPhase) % 16;
+    } else {
         return;
-    int kind = (b - kPhase) / 16, q = (b - kPhase) % 16;
-    angle = kind == 1 ? 45 : kind == 2 ? -45 : 0;
+    }
     sx = (float)(q / Fonts::kPhaseSteps) / Fonts::kPhaseSteps;
     sy = (float)(q % Fonts::kPhaseSteps) / Fonts::kPhaseSteps;
 }
@@ -345,7 +357,9 @@ bool Fonts::load_face(Face& f, bool worker)
     if (ok) {
         f.draw = lock_ranges((const uint8_t*)f.map, f.len, f.ranged);
         lock_face(f);
-    } else
+    } else if (f.serif)
+        fprintf(stderr, "funeos: font %s unavailable, mv lyrics drawn in the regular face\n", f.path.c_str());
+    else
         fprintf(stderr, "funeos: fallback font %s unavailable\n", f.path.c_str());
     if (ok && f.ranged) {
         f.box.assign((size_t)f.info->numGlyphs * 4, 0);
@@ -522,6 +536,20 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
     return ok;
 }
 
+bool Fonts::open_serif(const std::string& dir)
+{
+    std::string path = dir + "/" + kSerifFace;
+    if (access(path.c_str(), R_OK) != 0) {
+        fprintf(stderr, "funeos: font %s missing, mv lyrics drawn in the regular face\n", path.c_str());
+        return false;
+    }
+    serif_at_ = (int)fall_.size();
+    fall_.emplace_back();
+    fall_.back().path = path;
+    fall_.back().serif = true;
+    return true;
+}
+
 void Fonts::use_copy(const std::string& image, const std::string& dir)
 {
     std::lock_guard<std::mutex> lk(copy_mu_);
@@ -661,18 +689,10 @@ bool Fonts::cpu_clock(clockid_t& id) { return th_.joinable() && pthread_getcpucl
 
 Fonts::Face& Fonts::face(int i) { return i < kPrimFaces ? prim_[i] : fall_[(size_t)(i - kPrimFaces)]; }
 
-bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver)
+bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver, bool serif)
 {
     if (band_)
-        return resolve_ready(w, cp, fi, gid, ranged, saver);
-    int p = prim_at_[(int)w];
-    if (prim_[p].state.load(std::memory_order_acquire) == 1) {
-        gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
-        if (gid) {
-            fi = p;
-            return true;
-        }
-    }
+        return resolve_ready(w, cp, fi, gid, ranged, saver, serif);
     auto take = [&](size_t i) {
         Face& f = fall_[i];
         int s = f.state.load(std::memory_order_acquire);
@@ -692,9 +712,19 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool 
         fi = kPrimFaces + (int)i;
         return true;
     };
+    if (serif && serif_at_ >= 0 && take((size_t)serif_at_))
+        return true;
+    int p = prim_at_[(int)w];
+    if (prim_[p].state.load(std::memory_order_acquire) == 1) {
+        gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
+        if (gid) {
+            fi = p;
+            return true;
+        }
+    }
     for (size_t i = 0; i < fall_.size(); i++) {
         Face& f = fall_[i];
-        if (f.saver || (saver && f.limited))
+        if (f.saver || f.serif || (saver && f.limited))
             continue;
         for (size_t v = saver ? saver_at_ : fall_.size(); v < fall_.size(); v++)
             if (fall_[v].owner == (int)i && in_ranges(fall_[v], cp) && take(v))
@@ -709,7 +739,7 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool 
     return false;
 }
 
-bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver)
+bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver, bool serif)
 {
     int p = prim_at_[(int)w];
     fi = -1;
@@ -718,21 +748,20 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged,
         band_face(p, 2);
         return false;
     }
-    if (prim_[p].state.load(std::memory_order_acquire) == 1) {
-        gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
-        if (gid) {
-            fi = p;
-            return true;
-        }
-    }
     auto take = [&](size_t i) {
         Face& f = fall_[i];
         int s = f.state.load(std::memory_order_acquire);
         if (band_ && face_hold_ == 1 && s == 1)
             s = 2;
         if (s == 0 || s == 2) {
-            if (band_)
+            if (band_) {
                 band_face(kPrimFaces + (int)i, s);
+            } else if (s == 0 && f.serif && th_.joinable()) {
+                std::lock_guard<std::mutex> lk(mu_);
+                if (std::find(loads_.begin(), loads_.end(), kPrimFaces + (int)i) == loads_.end())
+                    loads_.push_back(kPrimFaces + (int)i);
+                cv_.notify_one();
+            }
             return -1;
         }
         if (s != 1)
@@ -743,9 +772,21 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged,
         fi = kPrimFaces + (int)i;
         return 1;
     };
+    if (serif && serif_at_ >= 0) {
+        int t = take((size_t)serif_at_);
+        if (t)
+            return t > 0;
+    }
+    if (prim_[p].state.load(std::memory_order_acquire) == 1) {
+        gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
+        if (gid) {
+            fi = p;
+            return true;
+        }
+    }
     for (size_t i = 0; i < fall_.size(); i++) {
         Face& f = fall_[i];
-        if (f.saver || (saver && f.limited))
+        if (f.saver || f.serif || (saver && f.limited))
             continue;
         for (size_t v = saver ? saver_at_ : fall_.size(); v < fall_.size(); v++) {
             if (fall_[v].owner != (int)i || !in_ranges(fall_[v], cp))
@@ -931,7 +972,7 @@ bool Fonts::glyph_hbox(int fi, int px, int gid, int& x0, int& x1)
 bool Fonts::direct_key(uint64_t key)
 {
     int b = key_bucket(key);
-    return (b >= kTurnCcw && b <= kDirect) || (b >= kPhase && b < kPhase + 48);
+    return (b >= kTurnCcw && b <= kDirect) || (b >= kPhase && b < kPhase + 48) || (b >= kQuarter && b < kQuarter + 16);
 }
 
 void Fonts::ahead_round()
@@ -1314,7 +1355,7 @@ int Fonts::width64(const TextStyle& st, const char* s)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid, false, st.saver);
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1346,7 +1387,7 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid, false, st.saver);
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1385,7 +1426,7 @@ void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid, false, st.saver);
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
         Rect r;
@@ -1426,7 +1467,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid, false, st.saver);
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1490,7 +1531,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        resolve(st.weight, cp, fi, gid, false, st.saver);
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
         Face& f = face(fi);
@@ -1543,9 +1584,10 @@ bool Fonts::outside(const Rect& clip, int baseline, const TextStyle& st, const c
     for (const Face& f : prim_)
         if (f.state.load(std::memory_order_acquire) == 1)
             take(f);
-    bool ascii = printable(s) && prim_[prim_at_[(int)st.weight]].state.load(std::memory_order_acquire) == 1;
+    bool ascii =
+        !st.serif && printable(s) && prim_[prim_at_[(int)st.weight]].state.load(std::memory_order_acquire) == 1;
     for (const Face& f : fall_) {
-        if (f.ranged)
+        if (f.ranged || (f.serif && !st.serif))
             continue;
         int state = f.state.load(std::memory_order_acquire);
         if (state == 1)
@@ -1827,7 +1869,7 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        if (!resolve_ready(st.weight, cp, fi, gid, false, st.saver)) {
+        if (!resolve_ready(st.weight, cp, fi, gid, false, st.saver, st.serif)) {
             all = false;
             continue;
         }
@@ -1853,7 +1895,7 @@ bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
         if (bidi_ignorable(cp))
             continue;
         int fi, gid;
-        if (!resolve_ready(st.weight, cp, fi, gid, false, st.saver))
+        if (!resolve_ready(st.weight, cp, fi, gid, false, st.saver, st.serif))
             return false;
         if (fi >= 0 && !(bucket ? scaled_ : plain_).map.count(key_of(bucket, fi, st.px, gid)))
             return false;
@@ -1884,10 +1926,24 @@ void Fonts::preload()
         return;
     std::lock_guard<std::mutex> lk(mu_);
     for (size_t i = 0; i < fall_.size(); i++)
-        if (!fall_[i].saver && fall_[i].state.load(std::memory_order_acquire) == 0 &&
+        if (!fall_[i].saver && !fall_[i].serif && fall_[i].state.load(std::memory_order_acquire) == 0 &&
             std::find(loads_.begin(), loads_.end(), kPrimFaces + (int)i) == loads_.end())
             loads_.push_back(kPrimFaces + (int)i);
     cv_.notify_one();
+}
+
+bool Fonts::serif_ready()
+{
+    if (serif_at_ < 0 || !th_.joinable())
+        return true;
+    int s = fall_[(size_t)serif_at_].state.load(std::memory_order_acquire);
+    if (s == 0) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (std::find(loads_.begin(), loads_.end(), kPrimFaces + serif_at_) == loads_.end())
+            loads_.push_back(kPrimFaces + serif_at_);
+        cv_.notify_one();
+    }
+    return s == 1 || s == -1;
 }
 
 void Fonts::band_face(int fi, int state)
@@ -1915,7 +1971,7 @@ bool Fonts::face_settled(int fi) const
 bool Fonts::faces_ready() const
 {
     for (const Face& f : fall_) {
-        if (f.ranged)
+        if (f.ranged || f.serif)
             continue;
         int s = f.state.load(std::memory_order_acquire);
         if (s == 0 || s == 2)
@@ -2359,7 +2415,7 @@ int Fonts::ink_ascent(int px) const
 {
     int m = ascent(px);
     auto each = [&](const Face& f) {
-        if (f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
+        if (f.serif || f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
             return;
         int a, d, g, u = upem_at(f, px);
         stbtt_GetFontVMetrics(f.info, &a, &d, &g);
@@ -2376,7 +2432,7 @@ int Fonts::ink_descent(int px) const
 {
     int m = descent(px);
     auto each = [&](const Face& f) {
-        if (f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
+        if (f.serif || f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
             return;
         int a, d, g, u = upem_at(f, px);
         stbtt_GetFontVMetrics(f.info, &a, &d, &g);

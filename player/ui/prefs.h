@@ -27,6 +27,8 @@ enum class ClockMode : uint8_t { H24, H12, Off };
 enum class ReplayGain : uint8_t { Off, Track, Album };
 enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
 enum class Tube : uint8_t { Off, Low, Mid, High };
+enum class LyricsStyle : uint8_t { Text, MV };
+enum class NoSynced : uint8_t { Saver, Text };
 enum class Resume : uint8_t { Off, Track, Position };
 enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
@@ -70,6 +72,8 @@ struct Prefs {
     bool saver_blur = false;
     bool quickplay = true;
     bool artist_photo = true;
+    LyricsStyle lyrics_style = LyricsStyle::Text;
+    NoSynced no_synced = NoSynced::Saver;
     bool nav_bar = false;
     NavOrder nav_order = NavOrder::BackLeft;
     NavButton nav_button = NavButton::Play;
@@ -116,7 +120,7 @@ struct Prefs {
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && quickplay == o.quickplay &&
-               artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
+               artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                eq_on[0] == o.eq_on[0] && eq_on[1] == o.eq_on[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
@@ -148,6 +152,8 @@ const char* scrobble_word(Scrobble v);
 const char* scrobble_shown(Scrobble v);
 std::string scrobble_shown(Scrobble v, bool parked);
 const char* nav_order_shown(NavOrder v);
+const char* lyrics_style_shown(LyricsStyle v);
+const char* no_synced_shown(NoSynced v);
 const char* nav_button_shown(NavButton v);
 bool output_bt(const Prefs& p, bool jack_in);
 bool pick_stands(const Prefs& p, bool detect);

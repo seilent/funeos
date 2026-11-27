@@ -43,7 +43,8 @@ bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int
         if (v[i].type == STBTT_vcubic)
             most(v[i].cx1, v[i].cy1);
     }
-    const float k = std::min(8.0f, 23000.0f / (float)m), r = 0.70710678f, s = angle > 0 ? r : -r;
+    const float k = std::min(8.0f, 23000.0f / (float)m), r = angle == 90 ? 0.0f : 0.70710678f,
+                s = angle == 90 ? 1.0f : angle > 0 ? r : -r;
     const uint8_t* cv = cover_curve();
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     auto turn = [&](short& x, short& y) {

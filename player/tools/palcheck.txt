@@ -100,6 +100,8 @@ ui/app.cpp|std::fill(copy_dst_->mem.data() + a, copy_dst_->mem.data() + b, LiveF
 ui/app.cpp|a.bg = tok::color_bg;|3
 ui/app.cpp|np_.render(c, now, false, false, q.ground ? tok::color_bg : tok::color_black, q);|1
 ui/app.cpp|f.reset(tok::color_bg, "t16page", (int)phase_, (int)over_, kFrameFull);|1
+ui/app.cpp|f.reset(tok::color_bg, "mv", (int)phase_, (int)over_, kFrameFull);|1
+ui/app.cpp|f.reset(tok::color_bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|scrim(layer_[0].surface(), dst, tok::color_bg, 0);|1
 ui/app.cpp|colors.push_back(w == "off" ? kWhite : accent_for(atoi(w.c_str()), ui_scheme()));|1
 ui/app.cpp|std_px(tok::headerXHeightBottom), kWhite, alpha256(role::hubHeader.alpha));|1
@@ -364,6 +366,10 @@ ui/rows.cpp|ok = f.draw(c, ts, clock.c_str(), right * 64 - w64, base, kWhite, ta
 ui/rows.cpp|ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, kWhite, ta) && ok;|1
 ui/rows.cpp|draw_centered(c, g.glyph("speaker", size), right - size / 2, top + size / 2, kWhite, a);|1
 ui/rows.cpp|draw_centered(c, g.glyph("speakerWaves", size), right - size / 2, top + size / 2, kWhite, a);|1
+ui/saver.cpp|constexpr uint32_t kMvBg = tok::color_bg;|1
+ui/saver.cpp|constexpr uint32_t kMvInk = kWhite;|1
+ui/saver.cpp|constexpr uint32_t kMvWhite = tok::color_mvWhite;|1
+ui/saver.cpp|constexpr uint32_t kMvShade = tok::color_black;|1
 ui/saver.cpp|gc.fill(band, tok::color_bg);|1
 ui/saver.cpp|gc.fill(kScreen, tok::color_bg);|1
 ui/saver.cpp|c.fill(r, scene || g ? tok::color_bg : tok::color_black);|1

@@ -511,6 +511,7 @@ public:
     const BdImage* test_shown() const { return bd_.get(); }
     void set_mix_bands(bool on) { mix_bands_ = on; }
     void set_fold_room(std::function<bool()> room) { fold_room_ = std::move(room); }
+    void set_freed(std::function<void()> f) { freed_ = std::move(f); }
     bool prev_fold_held() const { return bd_prev_fold_ != nullptr; }
     bool mix_band_due() const { return band_.f != nullptr; }
     int64_t mix_band_t1() const { return band_.t1; }
@@ -745,6 +746,7 @@ public:
     bool title_focused() const { return title_focus_; }
     bool title_pressed() const;
     bool backdrop_pressed() const;
+    bool mark_pressed() const { return touch_down_ && mark_down_ && !seeking_ && mark_live_ && mark_shown(); }
     void hold_presses(int64_t now)
     {
         for (Press& p : press_)
@@ -1083,6 +1085,7 @@ private:
     std::shared_ptr<BdImage> bd_;
     std::shared_ptr<const Image> bd_prev_, bd_prev_fold_;
     std::function<bool()> fold_room_;
+    std::function<void()> freed_;
     std::unique_ptr<Image> mix_;
     std::shared_ptr<const Image> handed_, next_;
     uint64_t handed_key_ = 0, next_key_ = 0;

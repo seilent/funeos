@@ -34,6 +34,8 @@ const char* kTubes[] = {"off", "low", "mid", "high"};
 const char* kPlayThrough[] = {"off", "folders", "albums", "playlist", "library"};
 const char* kResumes[] = {"off", "track", "position"};
 const char* kNavOrders[] = {"backLeft", "backRight"};
+const char* kLyricsStyles[] = {"text", "mv"};
+const char* kNoSynced[] = {"saver", "text"};
 const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search", "settings"};
 const char* kSaverModes[] = {"off", "on", "charge"};
 const char* kLedSlotKeys[] = {"ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
@@ -199,6 +201,18 @@ const char* scrobble_shown(Scrobble v)
 std::string scrobble_shown(Scrobble v, bool parked)
 {
     return std::string(scrobble_shown(v)) + (parked && v == Scrobble::On ? " (stopped)" : "");
+}
+
+const char* lyrics_style_shown(LyricsStyle v)
+{
+    static const char* const w[] = {"text", "static mv"};
+    return w[(int)v];
+}
+
+const char* no_synced_shown(NoSynced v)
+{
+    static const char* const w[] = {"saver", "text"};
+    return w[(int)v];
 }
 
 const char* nav_order_shown(NavOrder v)
@@ -379,6 +393,8 @@ std::string prefs_text(const Prefs& p)
     kv("statusVolume", p.status_volume ? "on" : "off");
     kv("quickplay", p.quickplay ? "on" : "off");
     kv("artistPhoto", p.artist_photo ? "on" : "off");
+    kv("lyricsStyle", kLyricsStyles[(int)p.lyrics_style]);
+    kv("noSyncedLyrics", kNoSynced[(int)p.no_synced]);
     kv("navBar", p.nav_bar ? "on" : "off");
     kv("navOrder", kNavOrders[(int)p.nav_order]);
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
@@ -631,6 +647,14 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";
+        } else if (k == "lyricsStyle") {
+            for (size_t i = 0; i < std::size(kLyricsStyles); i++)
+                if (v == kLyricsStyles[i])
+                    p.lyrics_style = (LyricsStyle)i;
+        } else if (k == "noSyncedLyrics") {
+            for (size_t i = 0; i < std::size(kNoSynced); i++)
+                if (v == kNoSynced[i])
+                    p.no_synced = (NoSynced)i;
         } else if (k == "navBar") {
             if (v == "on" || v == "off")
                 p.nav_bar = v == "on";

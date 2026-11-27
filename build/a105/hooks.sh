@@ -403,7 +403,7 @@ EOF
             [[ $(stat -c %s "$out/vbmeta-zero.img") == "$vbmeta_max" && -z $(tr -d '\0' < "$out/vbmeta-zero.img" | head -c 1) ]] ||
                 die "vbmeta-zero.img is not $vbmeta_max zero bytes"
             echo "fw-a105: vbmeta.img libavb 1.0, flags 3, algorithm NONE, rollback 0, no descriptors; vbmeta-zero.img $vbmeta_max zero bytes"
-            faces=$(face_files) || exit 1
+            faces=$(face_files ramdisk) || exit 1
             for f in $faces; do
                 for rd in "$dir/ramdisk.files" "$dir/ramdisk-b.files"; do
                     grep -q "^\./usr/share/funeos/fonts/$f f " "$rd" || die "usr/share/funeos/fonts/$f, a font file Fonts::open needs, is not in ${rd##*/}"

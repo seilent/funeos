@@ -193,6 +193,7 @@ enum class OpFamily : uint8_t {
     Hud,
     MoveRows,
     Adjust,
+    Mv,
     Count
 };
 
@@ -204,13 +205,14 @@ struct OpIds {
     constexpr bool apart(OpIds o) const { return end() <= o.first || o.end() <= first; }
 };
 
-inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},  {16, 64}, {1, 15},   {16, 12}, {28, 12},
-                                                       {40, 40}, {80, 48}, {128, 32}, {160, 4}, {164, 16}};
+inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},  {16, 64}, {1, 15},   {16, 12}, {28, 12}, {40, 40},
+                                                       {80, 48}, {128, 32}, {160, 4}, {164, 16}, {180, 72}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,    OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,      OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust};
+inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
 
@@ -226,13 +228,13 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
     return true;
 }
 
-static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
+static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
 enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Pivot, Np, Count };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
-                                                            {128, 32}, {160, 2},  {164, 16}, {192, 80},
+                                                            {128, 32}, {160, 2},  {164, 16}, {192, 81},
                                                             {80, 16},  {96, 16},  {112, 16}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
@@ -1047,8 +1049,13 @@ public:
     uint32_t lyrics_texts() const { return lyr_texts_; }
     int32_t lyric_offset(uint64_t id) const;
     void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now);
+    enum class LyricsForm : uint8_t { Normal, Text, Mv, Zune };
     bool lyrics_key() const;
     bool lyrics_hold() const;
+    LyricsForm lyrics_form() const;
+    bool mv_session() const { return mv_session_; }
+    const Image* mv_held_ground() const { return mv_img_.get(); }
+    void shot_lyrics_open(bool other, int64_t now) { lyrics_open(other, now); }
     int64_t code_end(int64_t now) const;
     bool screen_hold(int64_t now) const;
     int64_t saver_line_due() const;
@@ -1178,6 +1185,7 @@ public:
     }
     bool shot_pan_dump(bool front, int64_t now, const std::string& dir);
     void shot_lyrics(Lyrics l, bool mode);
+    void shot_lyrics_load(Lyrics l);
     void shot_plain_middle();
     void shot_plain_end();
     void shot_np_text(const std::string& title, const std::string& next, bool set_next)
@@ -1697,6 +1705,7 @@ public:
                               kSaverOpToast = kSaverOpLayer + 1;
     static_assert(kSaverOpToast + 2 < op_ids(OpFamily::Np).end(),
                   "the saver ops and the toast ops fit the np op block");
+    static constexpr uint16_t kMvOp = op_ids(OpFamily::Mv).first, kMvOpEnd = op_ids(OpFamily::Mv).end();
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
     const LockPage& lock() const { return lock_; }
@@ -2285,6 +2294,11 @@ private:
     void leave_pages(size_t from, size_t to, int64_t now);
     void home_under(int64_t now);
     bool saver_armed() const;
+    bool saver_mv_due() const;
+    bool mv_known() const;
+    uint64_t mv_key() const;
+    void mv_tick(int64_t now);
+    void draw_mv(int64_t now, Presenter& p);
     bool np_open_armed() const;
     bool np_return_armed() const;
     bool flip_ready() const;
@@ -2365,6 +2379,9 @@ private:
     static_assert(layer_in(LayerBlock::Saver, kSvNp) && layer_in(LayerBlock::Saver, kSvBackdrop) &&
                       layer_in(LayerBlock::Saver, kSvTile) && layer_in(LayerBlock::Saver, kSvTile + kSvTiles - 1),
                   "the saver layer ids sit in the Saver block");
+    static_assert(Saver::kMvGround > kSvBackdrop && Saver::kMvEnd <= kSvTile &&
+                      Saver::kMvRule == kSvTile + kSvTiles && layer_in(LayerBlock::Saver, Saver::kMvRule),
+                  "the mv layer ids sit between the saver's, the rule strip after its tiles");
     void np_mask(bool on);
     void np_pre_tick(int64_t now);
     void np_pre_drop();
@@ -2590,7 +2607,14 @@ private:
     bool lyrics_read() const;
     bool lyrics_timed() const;
     bool lyrics_any() const;
-    bool lyrics_target() const { return prefs().lyrics_mode && lyrics_timed(); }
+    bool lyrics_target() const { return lyrics_form() == LyricsForm::Text; }
+    LyricsStyle lyrics_style() const;
+    bool lyrics_on() const;
+    bool mv_up() const;
+    bool mv_ahead() const;
+    void mv_follow(int64_t now);
+    void mv_end(int64_t now);
+    void lyrics_open(bool other, int64_t now);
     void set_lyrics_want(bool on, int64_t now);
     void lyrics_fade(int64_t now, bool key);
     bool lyrics_follow_due() const;
@@ -2603,7 +2627,18 @@ private:
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
     bool cover_view() const;
-    bool cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile, bool yield = true);
+    bool cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile, bool yield = true,
+                    bool log = true, bool fresh = true);
+    struct RoomWait {
+        uint64_t id = 0;
+        long need = 0;
+        uint32_t seq = 0;
+        bool held = false, yield = false, unread = false;
+    };
+    bool room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, long need, bool yield,
+                   const Image* tile = nullptr);
+    bool room_still() const;
+    void room_freed();
     long fold_ask_kb() const;
     void cover_drop();
     void show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now);
@@ -3784,7 +3819,13 @@ private:
         int ground_f = 256;
     };
     Wake wake_;
-    bool wake_ground_ = false;
+    bool wake_ground_ = false, wake_mv_ = false;
+    std::shared_ptr<const Image> mv_img_;
+    std::vector<uint32_t> mv_map_;
+    uint64_t mv_img_key_ = 0, mv_asked_ = 0, mv_rushed_ = 0, mv_fail_ = 0, mv_held_ = 0;
+    bool mv_img_set_ = false;
+    int64_t mv_held_until_ = -1, mv_held_ms_ = kAheadReadMs, mv_ask_ns_ = 0;
+    uint64_t mv_ask_key_ = 0;
     uint64_t ground_laid_ = 0;
     SaverSrc saver_src_;
     Frame saver_fr_;
@@ -3913,7 +3954,7 @@ private:
     int64_t lyrics_hold_at_ = -1;
     uint32_t lyr_hand_track_ = kNone, lyr_hold_hand_ = kNone;
     int lyr_want_hold_ = -1;
-    bool lyr_hold_toast_ = false, lyr_art_wait_ = false;
+    bool lyr_hold_toast_ = false, lyr_art_wait_ = false, lyr_other_ = false, mv_session_ = false;
     int64_t pos_seen_ = -1, pos_seen_at_ = -1, lyr_save_at_ = -1;
     LyricsOffsetField lyr_field_;
     bool screen_held_ = false;
@@ -4849,7 +4890,9 @@ private:
     uint64_t cover_key_ = 0, cover_pic_ = 0, cover_img_id_ = 0, cover_img_key_ = 0, cover_ask_key_ = 0;
     const Image* cover_tile_ = nullptr;
     std::shared_ptr<BdImage> cover_img_;
-    int64_t cover_read_at_ = -1000000, cover_wait_ms_ = kAheadReadMs;
+    int64_t cover_read_at_ = -1000000, cover_wait_ms_ = kAheadReadMs, cover_held_at_ = -1000000;
+    uint32_t room_seq_ = 0;
+    RoomWait mv_room_;
     uint64_t fold_want_ = 0, fold_asked_ = 0, fold_held_ = 0, fold_fail_ = 0;
     int64_t fold_at_ = -1, fold_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;

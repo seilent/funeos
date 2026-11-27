@@ -53,6 +53,28 @@ struct TextPrefix {
     bool span64(const TextLayout& l, size_t b, size_t e, int& w) const;
 };
 
+struct VerticalLine {
+    struct G {
+        uint16_t face = 0;
+        int16_t angle = 0;
+        uint8_t col = 0;
+        uint32_t gid = 0, byte = 0;
+        int32_t x64 = 0, y64 = 0;
+        Rect box;
+    };
+    struct Col {
+        uint32_t b = 0, e = 0;
+        int32_t x64 = 0, len64 = 0;
+    };
+    TextStyle st;
+    std::vector<G> g;
+    std::vector<Col> cols;
+    int width64 = 0, height64 = 0;
+    bool complete = true, fits = true;
+};
+
+bool vertical_text(std::string_view s);
+
 std::vector<RangedFace> rtl_faces(const std::string& dir);
 
 }

@@ -1771,6 +1771,20 @@ std::shared_ptr<const Snapshot> rev_library(const std::string& flac, const std::
     return snap;
 }
 
+struct ShotScratch {
+    std::string dir;
+    explicit ShotScratch(const char* name)
+    {
+        const char* tmp = getenv("TMPDIR");
+        dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/funeos-" + name + "-" + std::to_string(getpid());
+    }
+    ~ShotScratch()
+    {
+        if (system(("rm -rf '" + dir + "'").c_str()) != 0)
+            fprintf(stderr, "funeos: %s not removed\n", dir.c_str());
+    }
+};
+
 int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::string>& f)
 {
     std::string cs = f.size() > 1 ? f[1] : "", home = f.size() > 2 ? f[2] : "fh2";
@@ -1783,16 +1797,8 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
                         "FUNEOS_SHOT the frames dir\n");
         return 2;
     }
-    const char* tmp = getenv("TMPDIR");
-    std::string base = std::string(tmp && *tmp ? tmp : "/tmp") + "/funeos-ffrev-" + std::to_string(getpid());
-    struct Scratch {
-        std::string dir;
-        ~Scratch()
-        {
-            if (system(("rm -rf '" + dir + "'").c_str()) != 0)
-                fprintf(stderr, "funeos: %s not removed\n", dir.c_str());
-        }
-    } scratch{base};
+    ShotScratch scratch("ffrev");
+    std::string base = scratch.dir;
     std::vector<uint32_t> order;
     std::shared_ptr<const Snapshot> snap = rev_library(paths().root + "/flac/cjk.flac", base, 40, order);
     Presenter p;
@@ -1939,6 +1945,148 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     }
     printf("funeos: ffrev %s %s%s: %d frames, %u inline fallback rasters -> %s\n", cs.c_str(), home.c_str(),
            has("nohold") ? " nohold" : "", idx, inl, out.c_str());
+    return 0;
+}
+
+int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::string>& f)
+{
+    int secs = f.size() > 1 ? atoi(f[1].c_str()) : 40;
+    bool latin = f.size() > 2 && f[2] == "latin";
+    if (f.size() > 3 || (f.size() > 2 && !latin) || secs <= 0) {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin]], FUNEOS_SHOT the frames dir\n");
+        return 2;
+    }
+    int64_t to = (int64_t)secs * 1000;
+    ShotScratch scratch("mvclip");
+    std::string root = scratch.dir + "/root", data = scratch.dir + "/data", run = scratch.dir + "/run",
+                arts = scratch.dir + "/art", cover = env("FUNEOS_SHOT_PICTURES", "") + "/../render/base.jpg";
+    const std::string kana_cue = "TITLE \"海辺の手紙\"\nPERFORMER \"灯台\"\nFILE \"mv.flac\" WAVE\n  TRACK 01 AUDIO\n"
+                                 "    TITLE \"夜明けの駅\"\n    PERFORMER \"灯台\"\n    INDEX 01 00:00:00\n";
+    const std::string latin_cue = "TITLE \"Harbour Letters\"\nPERFORMER \"Lantern Hill\"\nFILE \"mv.flac\" WAVE\n"
+                                  "  TRACK 01 AUDIO\n    TITLE \"Morning Platform\"\n    PERFORMER \"Lantern Hill\"\n"
+                                  "    INDEX 01 00:00:00\n";
+    const std::string latin_lrc = "[00:04.00]Wild\n"
+                                  "[00:06.80]Her salt flora\n"
+                                  "[00:09.60]Lost spray sailboat up her lull egos gray eon by eon\n"
+                                  "[00:12.40]I knot ruby tinsel\n"
+                                  "[00:15.00]Do\n"
+                                  "[00:17.00]Magical surface gardens\n"
+                                  "[00:19.00]Do\n"
+                                  "[00:21.00]Magical surface gardens\n"
+                                  "[00:31.00]Kerosine dream\n";
+    const std::string kana_lrc = "[00:04.00]夜明け前の駅で\n"
+                                 "[00:06.80]白い息をひとつ数えた\n"
+                                 "[00:09.60]遠くで汽笛が呼んでいる\n"
+                                 "[00:12.40]まだ名前のない朝へ\n"
+                                 "[00:15.00]風が止んだら\n"
+                                 "[00:15.00]When the wind falls still\n"
+                                 "[00:17.00]星の上へ渡ろう\n"
+                                 "[00:19.00]ふたりの影を連れて\n"
+                                 "[00:27.20]線路沿いの坂道を君と歩いた日の、ちいさな約束を今もまだ覚えている\n"
+                                 "[00:29.80]星の上へ渡ろう\n"
+                                 "[00:31.60]ふたりの影を連れて\n";
+    const std::string &cue = latin ? latin_cue : kana_cue, &lrc = latin ? latin_lrc : kana_lrc;
+    std::vector<uint8_t> flac, jpg;
+    bool built = mkdirs(root) && mkdirs(data) && mkdirs(run) && mkdirs(arts) &&
+                 read_file(paths().root + "/flac/cjk.flac", flac, 64 << 20) && read_file(cover, jpg, 64 << 20) &&
+                 write_atomic(root + "/mv.flac", flac.data(), flac.size()) &&
+                 write_atomic(root + "/cover.jpg", jpg.data(), jpg.size()) &&
+                 write_atomic(root + "/mv.cue", cue.data(), cue.size());
+    ScanStats st;
+    std::shared_ptr<const Snapshot> snap =
+        built ? scan_library({root, data, run, false, ~0ull}, nullptr, nullptr, nullptr, st) : nullptr;
+    bool art_on = snap && snap->tracks() == 1 &&
+                  (snap->track(0).art_kind ||
+                   (snap->track(0).album < snap->albums() && snap->album(snap->track(0).album).art_kind));
+    Presenter p;
+    if (!art_on || !mkdirs(out) || !p.open(env("FD_PRESENT", "warp+kick"), false)) {
+        fprintf(stderr, "funeos: mvclip library with the cover %s or frames dir %s not ready\n", cover.c_str(),
+                out.c_str());
+        return 1;
+    }
+    PrefStore prefs;
+    prefs.attach(nullptr, data);
+    Prefs pr = prefs.get();
+    pr.screen_off_s = 0;
+    pr.saver_mode = SaverMode::Off;
+    pr.lyrics_style = LyricsStyle::MV;
+    pr.lyrics_mode = true;
+    prefs.set(pr, 0);
+    ArtService art;
+    art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
+                    (uint32_t)proto::imgMaxBytes);
+    if (!art.start_sync(arts, data)) {
+        fprintf(stderr, "funeos: mvclip art service on %s not started\n", arts.c_str());
+        return 1;
+    }
+    art.set_card(root);
+    TileCache tiles;
+    tiles.set_service(&art, root);
+    App app(fonts, tiles);
+    app.set_backdrops(&art);
+    int64_t t = 0;
+    Player player(nullptr, (uint32_t)kShotWall);
+    player.attach(nullptr, data, root);
+    player.set_library(snap);
+    player.shot_clock([&t] { return t; }, {to + 1000});
+    app.set_player(&player);
+    app.set_prefs(&prefs);
+    app.set_clock([] { return kShotWall; }, [](int64_t) { return true; });
+    app.start(0);
+    app.set_library(snap);
+    Lyrics l;
+    l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
+    int64_t from = -1, k0 = -1;
+    int idx = 0;
+    uint64_t first = 0;
+    bool moved = false, ground = false;
+    for (int64_t k = 0; from < 0 || t <= from + to; t = ++k * 1000 / 60) {
+        app.drain(t);
+        if (from < 0 && t >= 1000) {
+            from = t;
+            k0 = k;
+            player.play(std::vector<uint32_t>{0}, 0);
+            app.shot_lyrics_load(l);
+            app.open_now_playing(t);
+        }
+        if (from >= 0 && t == from + 2000 && !app.saver().mv()) {
+            fprintf(stderr, "funeos: mvclip: lyrics mode did not show STATIC MV\n");
+            return 1;
+        }
+        if (fonts.pump())
+            app.fonts_ready();
+        if (tiles.pump())
+            app.art_ready();
+        app.fonts_ui(t);
+        app.tick(t);
+        if (app.animating() && !app.frame_held(t)) {
+            app.frame(t, p);
+            p.flip();
+        }
+        ground = ground || (from >= 0 && app.saver().mv() && app.saver().mv_ground_image());
+        for (; k0 >= 0 && 2 * idx <= k - k0 && idx * 1000 / 30 <= to; idx++) {
+            char name[32];
+            snprintf(name, sizeof name, "/f%04d.png", idx);
+            p.flush();
+            auto s = p.screen();
+            uint64_t h = 1469598103934665603ull;
+            for (int y = 0; y < s.h; y++)
+                for (int x = 0; x < s.w; x++)
+                    h = (h ^ (uint32_t)s.at(x, y)) * 1099511628211ull;
+            first = idx ? first : h;
+            moved = moved || h != first;
+            if (!write_png(out + name, s)) {
+                fprintf(stderr, "funeos: cannot write %s%s\n", out.c_str(), name);
+                return 1;
+            }
+        }
+    }
+    if (!ground || !moved) {
+        fprintf(stderr, "funeos: mvclip %d s: %s\n", secs,
+                !ground ? "the saver laid no mv ground" : "every frame is the same");
+        return 1;
+    }
+    printf("funeos: mvclip %d s: %d frames -> %s\n", secs, idx, out.c_str());
     return 0;
 }
 #endif
@@ -2980,6 +3128,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
 #ifndef FD_ALSA
     if (screen.compare(0, 6, "ffrev:") == 0)
         return run_ffrev(fonts, path, split(screen));
+    if (screen == "mvclip" || screen.compare(0, 7, "mvclip:") == 0)
+        return run_mvclip(fonts, path, split(screen));
     std::vector<std::string> lw = split(asked);
     if (lw.size() > 2 && lw[0] == "lybg" && !shot_fx.id.empty() && lw[2] == shot_fx.id)
         screen = shot_fx.id + ":" + lw[1] + ":lyrics";
@@ -4956,6 +5106,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"chargespeed", K::ChargeSpeed},
                 {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},   {"hold", K::Hold},
                 {"swapkeys", K::SwapKeys},       {"fourthkey", K::FourthKey},
+                {"lyricsstyle", K::LyricsStyle}, {"nosynced", K::NoSynced},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -4965,9 +5116,12 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 fprintf(stderr, "shot: unknown settings key %s\n", which.c_str());
                 return 2;
             }
-            if (which == "usbmodemtp") {
+            if (which == "usbmodemtp" || which == "nosynced") {
                 Prefs pr = shot_prefs.get();
-                pr.usb_mode = UsbMode::Mtp;
+                if (which == "usbmodemtp")
+                    pr.usb_mode = UsbMode::Mtp;
+                else
+                    pr.lyrics_style = LyricsStyle::MV;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             }
@@ -5456,7 +5610,18 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 fprintf(stderr, "shot: unknown settings pivot %s\n", word.c_str());
                 return 2;
             }
+            if (std::find(f.begin(), f.end(), "lyricsmv") != f.end()) {
+                Prefs pr = shot_prefs.get();
+                pr.lyrics_style = LyricsStyle::MV;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
             acts.push_back({at, [&app, n](int t) { app.settings_page().switch_pivot(n, t); }});
+            std::string steps = f.size() > 4 ? f[4] : "";
+            if (steps == "bottom")
+                at = knob(at + 600, 30);
+            else if (!steps.empty() && std::all_of(steps.begin(), steps.end(), ::isdigit))
+                at = knob(at + 600, atoi(steps.c_str()));
         } else {
             at = knob(at, num(2, 0));
         }
@@ -9131,7 +9296,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked]|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked]|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
@@ -9575,6 +9740,7 @@ int main(int argc, char** argv)
     if (argc > 1 && strcmp(argv[1], "--chargewait") == 0)
         return run_chargewait(fonts);
 #endif
+    fonts.open_serif(font_dir);
 #ifndef FD_ALSA
     std::string shot = env("FUNEOS_SHOT", "");
     if (!shot.empty())
@@ -10858,6 +11024,7 @@ int main(int argc, char** argv)
     int volume_seen = -1;
     auto prof_on = [&] {
         prof::set(log_info_on());
+        prof::g_faults = prof::g_on && access((dev_dir + "/proffault").c_str(), F_OK) == 0;
         if (!prof::g_on) {
             st.vm.close_freq();
             return;

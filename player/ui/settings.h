@@ -128,6 +128,8 @@ public:
         ScreenLock,
         SaverLyricsScene,
         SaverBlur,
+        LyricsStyle,
+        NoSynced,
         ClockFormat,
         BatteryPercent,
         StatusVolume,

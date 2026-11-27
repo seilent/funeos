@@ -11,7 +11,7 @@ sys/sleeprun.h 3 warn
 sys/sys.cpp 1 warn
 sys/sys.h 3 warn
 tests/aicopen_test.cpp 3 warn
-tests/art_test.cpp 12 warn
+tests/art_test.cpp 18 warn
 tests/backend_test.cpp 3 warn
 tests/btui_test.cpp 8 warn
 tests/check.h 5 warn

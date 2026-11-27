@@ -1178,6 +1178,8 @@ NowPlaying::Backdrop NowPlaying::backdrop_step(int64_t now)
         bd_prev_fold_.reset();
         if (!bd_ || b.a >= 256)
             bd_fade_at_ = -1;
+        if (freed_)
+            freed_();
     }
     if (handed_ && bd_ && b.old_a == 0)
         handed_.reset();
@@ -1215,6 +1217,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
     if (std::exchange(land_next_, false) || cut) {
         bool leg = !bd_ && handed_ && handed_from_ >= 0 && now - handed_from_ < ms(tok::motion_backdropFade);
         int64_t from = leg ? handed_from_ : -1;
+        bool held = bd_ || mix_ || bd_prev_ || bd_prev_fold_ || handed_;
         bd_ = std::move(img);
         mix_.reset();
         bd_prev_.reset();
@@ -1225,6 +1228,8 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         bd_deferred_ = false;
         bd_seen_ = true;
         mark(kSiteBackdropSet);
+        if (held && freed_)
+            freed_();
         return;
     }
     Backdrop cur = backdrop(now);

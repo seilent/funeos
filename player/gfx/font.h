@@ -40,6 +40,7 @@ struct TextStyle {
     int track64 = 0;
     Case tcase = Case::Mixed;
     bool saver = false;
+    bool serif = false;
 };
 
 inline constexpr std::pair<uint32_t, uint32_t> kCjkRanges[] = {{0x1100, 0x11FF}, {0x2E80, 0x9FFF}, {0xAC00, 0xD7AF},
@@ -74,6 +75,7 @@ struct RangedFace {
 struct TextLayout;
 struct GlyphRun;
 struct TextPrefix;
+struct VerticalLine;
 
 struct GlyphRaster {
     int w = 0, h = 0, xoff = 0, yoff = 0;
@@ -107,6 +109,7 @@ public:
 
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
     bool open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged);
+    bool open_serif(const std::string& dir);
     void use_copy(const std::string& image, const std::string& dir);
     uint64_t drop_copy();
     void set_copy_card(const std::string& dir);
@@ -145,6 +148,7 @@ public:
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
     void unhold(Need to = Need::Predicted);
     void preload();
+    bool serif_ready();
     bool faces_ready() const;
     void drop_warm();
     void begin_frame(int raster_cap)
@@ -209,6 +213,7 @@ public:
     std::shared_ptr<const TextLayout> layout(const TextStyle& st, std::string_view s, Dir d, int keep = 1);
     GlyphRun run(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     GlyphRun run(const TextStyle& st, std::string_view s, Dir d);
+    VerticalLine vertical(const TextStyle& st, std::string_view s, int max64, int pitch64);
     int span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     bool prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p);
     bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256);
@@ -228,6 +233,7 @@ public:
     bool take_direct(int face, int px, int gid, GlyphRaster& out, int angle = 0, int phase = 0);
     void drop_direct(int face, int px, int gid, int angle = 0, int phase = 0);
     void post(std::function<void()> task);
+    void boost();
     bool ahead_take(int kind, uint32_t px = 0);
     void post_ahead(std::function<bool()> task, uint32_t px);
     uint32_t tasks_run() const { return tasks_run_.load(); }
@@ -309,7 +315,7 @@ private:
         std::vector<std::pair<size_t, size_t>> draw;
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
         uint32_t script = 0;
-        bool ranged = false, joined = false, limited = false, saver = false;
+        bool ranged = false, joined = false, limited = false, saver = false, serif = false;
         std::vector<int16_t> box;
         hb_blob_t* blob = nullptr;
         hb_face_t* hface = nullptr;
@@ -322,6 +328,7 @@ private:
         Case tcase = Case::Mixed;
         Dir dir = Dir::Auto;
         bool saver = false;
+        bool serif = false;
         size_t bytes = 0;
         std::shared_ptr<const TextLayout> l;
     };
@@ -369,8 +376,8 @@ private:
     void copy_end();
     bool open_faces(const std::string& dir, const std::vector<std::string>& fallback);
     void add_saver_views();
-    bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false, bool saver = false);
-    bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false, bool saver = false);
+    bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged, bool saver, bool serif);
+    bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged, bool saver, bool serif);
     void band_face(int fi, int state);
     static bool in_ranges(const Face& f, uint32_t cp);
     static bool han_on(const Face& f, int px);
@@ -400,7 +407,6 @@ private:
     void ask(uint64_t key, Need n, bool owed, bool kept, int x, int y);
     void note(const Rect& clip, int x0, int x1, int baseline, int px);
     bool outside(const Rect& clip, int baseline, const TextStyle& st, const char* s) const;
-    void boost();
     void signal();
     void cost_note(int kind, uint32_t us, uint32_t px);
     bool take_in(uint64_t key, int angle, GlyphRaster& out);
@@ -413,6 +419,7 @@ private:
     int prim_at_[kPrimFaces] = {0, 1, 2, 3};
     std::deque<Face> fall_;
     size_t saver_at_ = 0;
+    int serif_at_ = -1;
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;
     uint32_t deferrals_ = 0;

@@ -60,6 +60,8 @@ const std::vector<DataKey>& data_keys()
         {"statusVolume", U},
         {"quickplay", U},
         {"artistPhoto", U},
+        {"lyricsStyle", U},
+        {"noSyncedLyrics", U},
         {"navBar", U},
         {"navOrder", U},
         {"navButton", U},

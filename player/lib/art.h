@@ -337,6 +337,25 @@ struct LayDone {
     std::shared_ptr<Image> dst;
 };
 
+constexpr int kMvGrid = tok::mvGrid >> kFxBits;
+
+struct MvAsk {
+    uint64_t id = 0;
+    std::shared_ptr<const Snapshot> snap;
+    uint32_t track = ~0u;
+    int w = 0, h = 0, vw = 0, vh = 0;
+    long need = 0;
+    int64_t at = 0;
+};
+
+struct MvDone {
+    uint64_t id = 0;
+    bool ok = false, none = false, held = false, room = false;
+    std::string why;
+    std::shared_ptr<const Image> img;
+    std::vector<uint32_t> map;
+};
+
 long cover_need_kb(int w, int h);
 long ground_need_kb(int w, int h, bool frame);
 long backdrop_need_kb(int w, int h);
@@ -480,6 +499,9 @@ public:
     void lay(LayAsk a);
     bool take_lay(LayDone& out);
     bool lay_busy(const Image* dst);
+    void mv(MvAsk a);
+    void mv_rush(uint64_t id);
+    bool take_mv(MvDone& out);
     size_t lay_peak() const { return lay_peak_.load(); }
     size_t lay_render_peak() const { return lay_render_peak_.load(); }
     size_t lay_render_bytes() const { return lay_render_bytes_.load(); }
@@ -622,7 +644,7 @@ private:
     bool source_failed(const char* kind, uint64_t key, const ArtistEntry& dr, const std::string& path, const char* what,
                        const std::string& why, bool data);
     ArtStatus decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why);
-    bool cover_room(const char* what, uint64_t id, long need);
+    bool cover_room(const char* what, uint64_t id, long need, long* seen = nullptr);
     bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak);
     void cover_job(CoverAsk& a);
     void fold_job(FoldAsk& a);
@@ -634,6 +656,9 @@ private:
     static bool lay_render_cut(void* p);
     void lay_job(LayAsk& a);
     void lay_post(LayDone d);
+    std::vector<ArtSource> track_sources(const Snapshot* s, uint32_t track, uint64_t* id);
+    static bool mv_cut(void* p);
+    void mv_job(MvAsk& a);
     void queue_render(uint64_t key);
     PushCode full_gate();
     int64_t art_free();
@@ -757,6 +782,10 @@ private:
     int lay_polls_ = 0;
     bool lay_yield_ = false;
     std::atomic<uint32_t> lays_{0};
+    MvAsk mv_ask_;
+    uint64_t mv_want_ = 0, mv_rush_ = 0;
+    bool mv_pending_ = false;
+    std::deque<MvDone> mv_done_;
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};

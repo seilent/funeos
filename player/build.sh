@@ -176,10 +176,20 @@ noto_ar_sha=1301aceaea84c501cf2e6dcfb3182e2328c8eae5725817fcb239672bda7154f1
 noto_he=NotoSansHebrew-v3.001
 noto_he_url=https://github.com/notofonts/hebrew/releases/download/$noto_he/$noto_he.zip
 noto_he_sha=df0a71814b4e63644cf40fcc4529111b61266b7a2dafbe95068b29a7520cc3cb
+serif=NotoSerifJP-Regular
+serif_rel=Serif2.003
+serif_url=https://github.com/notofonts/noto-cjk/releases/download/$serif_rel/12_NotoSerifJP.zip
+serif_sha=53bdd2a6e4eb63bf24f7890e018dddb94366e3555d0814c72b74fbb128f328f0
+serif_cut_sha=684948188a1ebbbcac8952e5884fd9aa636e76f75d4fe47d85130dd0ca0bc90d
+ft_ver=4.63.0
+ft_url=https://files.pythonhosted.org/packages/2c/47/c99d5268f354002ce80f8d029cd9d7d872969da1de8b93d32de4dc56d6f4/fonttools-$ft_ver-py3-none-any.whl
+ft_sha=445af2eab030a16b9171ea8bdda7ebf7d96bda2df88ee182a464252f6e05e20d
 declare -A noto_sha=([NotoSansArabic-Light.ttf]=5d3a69f96142d4e11b27f65704f75d00fc69775b78fa041378a9f907af28fe01
     [NotoSansArabic-OFL.txt]=a7a5a25eb188bf1cd96982030d53e23c33485c69b1044a562254226857ee13af
     [NotoSansHebrew-Light.ttf]=3b0373eb776e76628e63b82e1698938f3174d7b45fc7f1a1abb761c23774f52c
-    [NotoSansHebrew-OFL.txt]=9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47)
+    [NotoSansHebrew-OFL.txt]=9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47
+    [NotoSerifJP-Regular.otf]=2c9a12dbd4f2408c4610c7ee84a108b62d7236c3775baed618c64d9cb44b2f04
+    [NotoSerifJP-OFL.txt]=6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2)
 fb_ver=1.0.16
 fb_url=https://github.com/fribidi/fribidi/releases/download/v${fb_ver}/fribidi-${fb_ver}.tar.xz
 fb_sha=1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
@@ -257,6 +267,21 @@ noto_get() {
     unzip -p "$zip" "$name" > "$dst.part" || { echo "build.sh: no $name in $zip" >&2; exit 1; }
     echo "$sha  $dst.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $name in $zip" >&2; exit 1; }
     mv "$dst.part" "$dst"
+}
+
+serif_cut() {
+    local dst=$cache/$serif-cut.otf whl=$cache/fonttools-$ft_ver-py3-none-any.whl part
+    if [[ -f $dst ]] && echo "$serif_cut_sha  $dst" | sha256sum -c --status; then
+        return
+    fi
+    fetch "$ft_url" "$whl" "$ft_sha"
+    part=$dst.part.$$
+    env LC_ALL=C PYTHONPATH="$whl" python3 -s -m fontTools.subset "$cache/$serif.otf" --output-file="$part" \
+        --unicodes-file="$here/gfx/fontserif.txt" --layout-features=vert,vrt2,vkna,kern,palt,vpal --no-hinting ||
+        { rm -f "$part"; echo "build.sh: fontTools $ft_ver could not subset $serif.otf" >&2; exit 1; }
+    echo "$serif_cut_sha  $part" | sha256sum -c --status ||
+        { rm -f "$part"; echo "build.sh: sha256 mismatch for the $serif.otf subset of player/gfx/fontserif.txt" >&2; exit 1; }
+    mv "$part" "$dst"
 }
 
 unpack() {
@@ -468,7 +493,8 @@ deps() {
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
     fetch "$noto_ar_url" "$cache/$noto_ar.zip" "$noto_ar_sha"
     fetch "$noto_he_url" "$cache/$noto_he.zip" "$noto_he_sha"
-    rm -f "${out:?}"/fonts/NotoSans*
+    fetch "$serif_url" "$cache/NotoSerifJP-$serif_rel.zip" "$serif_sha"
+    rm -f "${out:?}"/fonts/Noto*
     local s z
     for s in Arabic Hebrew; do
         z=$cache/$noto_ar.zip
@@ -477,6 +503,11 @@ deps() {
         noto_get "$z" OFL.txt "NotoSans$s-OFL.txt"
         cp "$cache/NotoSans$s-$noto_w.ttf" "$cache/NotoSans$s-OFL.txt" "$out/fonts/"
     done
+    noto_get "$cache/NotoSerifJP-$serif_rel.zip" "SubsetOTF/JP/$serif.otf" "$serif.otf"
+    noto_get "$cache/NotoSerifJP-$serif_rel.zip" LICENSE NotoSerifJP-OFL.txt
+    serif_cut
+    cp "$cache/$serif-cut.otf" "$out/fonts/$serif.otf"
+    cp "$cache/NotoSerifJP-OFL.txt" "$out/fonts/"
     fetch "$uni_url" "$cache/icu-$uni_rev-LICENSE" "$uni_sha"
     shaper_src
     fetch "$musl_url" "$cache/musl-$musl_ver-COPYRIGHT" "$musl_sha"

@@ -2511,26 +2511,69 @@ void Engine::output_loop()
         }
         if (!open && !have_resume)
             return;
+        auto drop_started = [&]() {
+            user_flush = true;
+            end_keep();
+            reopen_from = 0;
+            if (lng != lp_allowed(fmt) || (lng && long_want_.load(std::memory_order_relaxed))) {
+                dac_close(false);
+                forget_stream();
+                return;
+            }
+            rs_begin(true);
+            fade_out();
+            bool lost = !flush_sink();
+            rs_mark();
+            forget_stream();
+            if (lost)
+                flush_lost();
+            if (open)
+                arm_fade();
+            if (open)
+                pace_arm();
+            if (open && dop)
+                dop_idle(block);
+            if (open && lng)
+                lp_reset();
+        };
+        if (open && !have_resume && have_playing && dead(playing.gen)) {
+            drop_started();
+            return;
+        }
         for (uint32_t i = 0; i < nb; i++) {
             if (!dead(bounds[i].gen))
                 continue;
             uint64_t ahead = written + replay;
-            if (bounds[i].pos >= ahead) {
-                fill = uint32_t(bounds[i].pos - ahead);
+            uint64_t pos = bounds[i].pos;
+            if (pos >= ahead) {
+                fill = uint32_t(pos - ahead);
             } else {
                 fill = 0;
                 if (have_resume) {
-                    uint32_t keep = bounds[i].pos > written ? uint32_t(bounds[i].pos - written) : 0;
+                    uint32_t keep = pos > written ? uint32_t(pos - written) : 0;
                     cut_history(replay - keep);
                     replay = keep;
-                } else if (lng && !lp_replay()) {
-                    if (bounds[i].pos > lp_est()) {
-                        rebuffer(LpaEdit, !long_want_.load(std::memory_order_relaxed));
+                } else {
+                    uint32_t gen = bounds[i].gen;
+                    bool deep = lng && !lp_replay();
+                    if (lng) {
+                        i = 0;
+                        while (i < nb && bounds[i].gen != gen)
+                            i++;
+                        if (i == nb) {
+                            drop_started();
+                            return;
+                        }
+                    }
+                    if (deep) {
+                        if (pos > lp_est()) {
+                            rebuffer(LpaEdit, !long_want_.load(std::memory_order_relaxed));
+                            return;
+                        }
+                        drop_started();
                         return;
                     }
-                } else {
                     uint64_t hw = lng ? lp_est() : hw_frames();
-                    uint64_t pos = bounds[i].pos;
                     if (pos > hw && written - hw <= hist_count) {
                         if (dop)
                             fade_out();
@@ -2574,6 +2617,9 @@ void Engine::output_loop()
                             if (dop)
                                 dop_idle(block);
                         }
+                    } else {
+                        drop_started();
+                        return;
                     }
                 }
             }

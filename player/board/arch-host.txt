@@ -18,6 +18,7 @@ macro __SIZEOF_SIZE_T__ 8
 macro __SIZEOF_WCHAR_T__ 4
 macro __SIZEOF_WINT_T__ 4
 macro __aarch64__ -
+macro __arm__ -
 macro __cplusplus 201703L
 macro __linux__ 1
 macro __mips__ -

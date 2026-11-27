@@ -226,6 +226,23 @@ inline bool regs(Out& o, void* ucv, uint64_t& sp)
     for (int i = 0; i < 32; i++)
         o.reg('r', i, m.gregs[i]);
     return true;
+#elif defined(__arm__)
+    const auto& m = uc->uc_mcontext;
+    sp = m.arm_sp;
+    o.key("pc", m.arm_pc);
+    o.put(" ");
+    o.key("sp", m.arm_sp);
+    o.put(" ");
+    o.key("lr", m.arm_lr);
+    o.put("\n");
+    const unsigned long rs[] = {m.arm_r0, m.arm_r1, m.arm_r2, m.arm_r3, m.arm_r4, m.arm_r5, m.arm_r6,
+                                m.arm_r7, m.arm_r8, m.arm_r9, m.arm_r10, m.arm_fp, m.arm_ip};
+    for (int i = 0; i < 13; i++)
+        o.reg('r', i, rs[i]);
+    o.put("\n");
+    o.key("cpsr", m.arm_cpsr);
+    o.put("\n");
+    return true;
 #elif defined(__x86_64__)
     const greg_t* g = uc->uc_mcontext.gregs;
     sp = (uint64_t)g[REG_RSP];

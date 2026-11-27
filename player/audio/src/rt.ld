@@ -117,6 +117,16 @@ SECTIONS
         *libgcc.a:_floatundidf.o(.text .text.* .rodata .rodata.*)
         *libgcc.a:_udivdi3.o(.text .text.* .rodata .rodata.*)
         *libgcc.a:_umoddi3.o(.text .text.* .rodata .rodata.*)
+        *musleabihf*libc.a:block.lo(.rodata.app_mask)
+        *musleabihf*libc.a:block.lo(.text.__block_app_sigs)
+        *musleabihf*libc.a:block.lo(.text.__restore_sigs)
+        *musleabihf*libc.a:raise.lo(.text.raise)
+        *musleabihf*libgcc.a:_aeabi_uldivmod.o(.text)
+        *musleabihf*libgcc.a:_dvmd_lnx.o(.text)
+        *musleabihf*libgcc.a:_udivmoddi4.o(.text)
+        *musleabihf*libgcc.a:_udivsi3.o(.text)
+        *musleabihf*libgcc.a:_aeabi_ldivmod.o(.text)
+        *musleabihf*libgcc.a:_arm_addsubdf3.o(.text)
         . = ALIGN(4096);
         __rt_end = .;
     }

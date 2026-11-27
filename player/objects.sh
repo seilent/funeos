@@ -38,7 +38,10 @@ tc_vars() {
         a64g) tc_name=aarch64--glibc--stable-2025.08-1 tc_host=aarch64-linux tc_reloc=R_AARCH64_ABS64 tc_long=8
             tc_sha=dfb47eee874eef9e8a7fc042eee4e0a183f444b6bcde6a82fef8f009918389c9
             tc_cpu=(-mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics) ;;
-        *) echo "build.sh: arch $1, want mips, a64 or a64g" >&2; exit 2 ;;
+        a32) tc_name=armv7-eabihf--musl--stable-2026.08-1 tc_host=arm-linux tc_reloc=R_ARM_ABS32 tc_long=4
+            tc_sha=9147bafae4aa272321a3c6440d04d83b7e23411b2d344f875541d84c4444ba9b
+            tc_cpu=(-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard) ;;
+        *) echo "build.sh: arch $1, want mips, a64, a64g or a32" >&2; exit 2 ;;
     esac
     tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/${tc_name%%--*}/tarballs/$tc_name.tar.xz
 }

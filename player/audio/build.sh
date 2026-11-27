@@ -335,7 +335,7 @@ build() {
         local gen=$out/$target/gen
         if ((lsmode == 0)); then
             local psed=(-e 's/int err = pcm_sync_ptr(pcm, 0);/int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);/')
-            if [[ $target == mips ]]; then
+            if [[ $target == mips || $target == a32 ]]; then
                 mkdir -p "$gen/inc/sound"
                 local sysroot
                 sysroot=$("$cc" -print-sysroot)
@@ -348,7 +348,7 @@ build() {
             mkdir -p "$gen"
             sed "${psed[@]}" "$tinyalsa/src/pcm.c" > "$gen/pcm.c.tmp"
             [[ $(grep -c 'pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN)' "$gen/pcm.c.tmp") == 1 ]] &&
-                [[ $target != mips || $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] ||
+                [[ ($target != mips && $target != a32) || $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] ||
                 { echo "build.sh: pcm.c patch failed" >&2; exit 1; }
             cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
         fi

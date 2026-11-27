@@ -631,7 +631,7 @@ tools() {
 bt_lists() {
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
-    if [[ $bt_arch != a64g ]]; then
+    if [[ $bt_arch != a64g && $bt_arch != a32 ]]; then
         (st_ldacrt && st_aptxrt && st_asrsrt && tools) > "$lsdir/raw"
     else
         : > "$lsdir/raw"
@@ -763,6 +763,10 @@ all() {
         host_only
         return 0
     fi
+    if [[ $bt_arch == a32 ]]; then
+        host_only expat dbus
+        return 0
+    fi
     deps
     [[ -f $P/.usr ]] || rm -rf "${P:?}" "${out:?}/stamp"
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp" "$out/hostbin"
@@ -788,15 +792,21 @@ all() {
 }
 
 host_only() {
-    local e name url sha f
+    local e name url sha f s
     for e in "${sources[@]}"; do
         read -r name url sha <<< "$e"
         case $name in expat-* | dbus-*) fetch "$url" "$cache/$name" "$sha" ;; esac
     done
+    if (($#)); then
+        fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
+        tc_unpack
+    fi
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp"
     rm -f "$out/stamp/out"
     export TMPDIR=$out/tmp
-    stage host
+    for s in "$@" host; do
+        stage "$s"
+    done
     for f in "$out/host/bin/dbus-daemon" "$out/host/lib/libdbus-1.a"; do
         [[ -f $f ]] || { echo "bt/build.sh: no $f" >&2; exit 1; }
         echo "bt/build.sh: $f $(stat -c %s "$f") bytes $(md5sum < "$f" | cut -c1-32)"

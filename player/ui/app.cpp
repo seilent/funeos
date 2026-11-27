@@ -15159,6 +15159,7 @@ bool App::sheet_target(SheetTarget& t)
             return false;
         t.title = lib->str(lib->track(track).title);
         t.info = true;
+        t.named = true;
         sheet_verbs_ = info_lines(*lib, track, sheet_path_row_);
         return true;
     }
@@ -15227,6 +15228,7 @@ bool App::sheet_target(SheetTarget& t)
             sheet_verbs_.push_back("info");
         t.title = queue_.pane().slot(i).primary;
         t.queue = true;
+        t.named = true;
         t.slot = (uint32_t)i;
         return true;
     }
@@ -15273,6 +15275,7 @@ bool App::sheet_target(SheetTarget& t)
         t.startable = true;
         t.title = lib->str(lib->track(track).title);
         t.entry = true;
+        t.named = true;
         t.slot = row;
         t.index = track;
         t.source = list_page_.source();
@@ -15289,6 +15292,7 @@ bool App::sheet_target(SheetTarget& t)
             return false;
         t.kind = Kind::Album;
         t.title = hub.pane().slot(hub.pane().focus_row()).primary;
+        t.named = true;
         sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
         sheet_verbs_.push_back("add to playlist");
         return true;
@@ -15559,6 +15563,7 @@ bool App::list_sheet(const Playlist* pl, SheetTarget& t)
     t.kind = Kind::Album;
     t.tracks = pl->tracks;
     t.title = pl->name;
+    t.named = true;
     t.source = pl->source;
     if (!pl->tracks.empty())
         sheet_verbs_ = {"play", "play next", "add to now playing", "add to playlist", "shuffle"};
@@ -17509,7 +17514,7 @@ void App::open_info(int64_t now)
     sheet_.info = true;
     sheet_.title = lib->str(lib->track(track).title);
     sheet_verbs_ = info_lines(*lib, track, sheet_path_row_);
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, sheet_path_row_);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, sheet_path_row_, true);
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
@@ -18318,9 +18323,9 @@ void App::open_np_keys(int64_t now)
     bool local = lib && track < lib->tracks();
     sheet_ = SheetTarget{};
     sheet_.np_keys = true;
-    sheet_.title = local                                       ? lib->str(lib->track(track).title)
-                   : np_.variant() || np_.shown_title().empty() ? "now playing"
-                                                                : np_.shown_title();
+    bool word = !local && (np_.variant() || np_.shown_title().empty());
+    sheet_.title = local ? lib->str(lib->track(track).title) : word ? "now playing" : np_.shown_title();
+    sheet_.named = !word;
     sheet_verbs_ = {std::string("repeat ") + np_.repeat_word(), std::string("shuffle ") + np_.shuffle_word()};
     if (!np_.variant()) {
         if (const char* fav = np_.fav_verb())
@@ -18333,7 +18338,7 @@ void App::open_np_keys(int64_t now)
             sheet_verbs_.push_back("lyrics offset");
     }
     np_.cancel_touch();
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.named);
     begin_overlay(Over::Sheet, now);
 }
 

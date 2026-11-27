@@ -22,6 +22,7 @@ constexpr bool kFbTe = false;
 constexpr Display kDisplay = Display::Drm;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
+constexpr bool kGetrandom = true;
 
 constexpr const char* kInputTouch = "himax-touchscreen";
 constexpr const char* kInputKeys = "gpio-keys";

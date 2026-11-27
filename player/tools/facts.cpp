@@ -354,6 +354,7 @@ int values()
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
     FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
+    FD_TRAIT(kGetrandom)
     macro("FD_DRM", FD_STR(FD_DRM));
     macro("FD_GL", FD_STR(FD_GL));
     macro("FD_NET", FD_STR(FD_NET));

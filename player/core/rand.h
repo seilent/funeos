@@ -1,15 +1,50 @@
 #pragma once
 #include <cstdint>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/random.h>
 #include <unistd.h>
 
+#include "../board/board.h"
+
 namespace fd {
+
+inline ssize_t urandom_fill(void* b, size_t n)
+{
+    int fd = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return -1;
+    pollfd p{fd, POLLIN, 0};
+    int ready = poll(&p, 1, 0);
+    close(fd);
+    if (ready != 1)
+        return -1;
+    fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, (char*)b + got, n - got);
+        if (r <= 0)
+            break;
+        got += (size_t)r;
+    }
+    close(fd);
+    return got == n ? (ssize_t)n : -1;
+}
+
+inline ssize_t rand_fill(void* b, size_t n)
+{
+    if constexpr (board::kGetrandom)
+        return getrandom(b, n, GRND_NONBLOCK);
+    else
+        return urandom_fill(b, n);
+}
 
 inline bool rand64(uint64_t& v)
 {
     v = 0;
-    return getrandom(&v, sizeof v, GRND_NONBLOCK) == (ssize_t)sizeof v;
+    return rand_fill(&v, sizeof v) == (ssize_t)sizeof v;
 }
 
 inline uint64_t rnd64()

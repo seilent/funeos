@@ -22,6 +22,7 @@ constexpr bool kFbTe = false;
 constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
+constexpr bool kGetrandom = false;
 
 constexpr const char* kInputTouch = "himax-hx8526-icx";
 constexpr const char* kInputKeys = "mtk-kpd";

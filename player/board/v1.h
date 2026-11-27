@@ -22,6 +22,7 @@ constexpr bool kFbTe = false;
 constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
+constexpr bool kGetrandom = true;
 
 constexpr const char* kInputTouch = "hyn_ts";
 constexpr const char* kInputKeys = "md-gpio-keys";

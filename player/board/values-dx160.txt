@@ -225,6 +225,7 @@ trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
+trait kGetrandom 1
 macro FD_DRM 1
 macro FD_GL -
 macro FD_NET 0

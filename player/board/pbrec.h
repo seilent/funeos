@@ -23,6 +23,7 @@ constexpr bool kFbTe = false;
 constexpr Display kDisplay = Display::Drm;
 constexpr int kOutputW = 960, kOutputH = 720;
 constexpr bool kHosted = false;
+constexpr bool kGetrandom = true;
 
 constexpr const char* kInputTouch = "hyn_ts";
 constexpr const char* kInputKeys = "";

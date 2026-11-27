@@ -212,7 +212,7 @@ struct State {
     Use u0, ev0;
 };
 
-inline bool g_on = false;
+inline bool g_on = false, g_faults = false;
 inline State g;
 inline thread_local bool tl_main = false;
 
@@ -281,7 +281,7 @@ inline void flt_base(const Use& u)
 
 inline void flt_mark()
 {
-    if (!g.depth)
+    if (!g_faults || !g.depth)
         return;
     rusage r;
     bool ok = getrusage(RUSAGE_THREAD, &r) == 0;

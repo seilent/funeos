@@ -131,7 +131,6 @@ namespace {
 
 const char kVersionTag[] = "FUNEOS_VERSION " FUNEOS_VERSION;
 const char* const kVersion = kVersionTag + sizeof("FUNEOS_VERSION ") - 1;
-constexpr int64_t kFrameNs = 16666667;
 constexpr int64_t kLightDelayMs = 100;
 static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
 constexpr int kStep = 16;

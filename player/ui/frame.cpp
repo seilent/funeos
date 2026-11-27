@@ -599,7 +599,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         coverage_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
-                      xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, !q.rest);
+                      xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, !q.rest, l.dither);
         return true;
     }
     if (l.fmt == LayerFmt::Mip) {
@@ -757,6 +757,7 @@ struct Plan {
     BackdropProgram mix;
     Rect mix_r[kMixRects];
     int mix_n = -1;
+    int v0 = -1, v1 = -1, vf = -1;
 };
 
 bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, const Tgt& t, Rect oc, Rect nc, fx dx,
@@ -1352,6 +1353,32 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
     pl.wy1 = y1;
 }
 
+bool cover_quad(const Op& q, const LayerRef& l)
+{
+    return q.kind == OpKind::Quad && l.fmt == LayerFmt::Cover && !q.xf.hom && q.xf.angle == 0 && !q.xf.swivel &&
+           q.xf.scale > 0 && q.sample == Sample::Nearest && !(q.part && l.keyed);
+}
+
+void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first, Rect clip, Plan& pl)
+{
+    if (pl.m0 >= 0 || pl.q0 >= 0 || pl.fuse || pl.under || pl.strips || pl.page || first >= f.n)
+        return;
+    const Op& g = f.ops[first];
+    LayerRef gl, l;
+    if (!top[first] || !src.layer(g.layer, gl) || !gl.keyed || g.a < 256 || gl.mix < 256 || !copy_covers(g, gl, clip))
+        return;
+    int i = first + 1;
+    while (i < f.n && top[i] && src.layer(f.ops[i].layer, l) && cover_quad(f.ops[i], l))
+        i++;
+    if (i == first + 1)
+        return;
+    pl.v0 = first;
+    pl.v1 = i;
+    if (i < f.n && top[i] && f.ops[i].kind == OpKind::Fill && !f.ops[i].layer && f.ops[i].a > 0 && f.ops[i].a < 256 &&
+        covers(f.ops[i].src.intersect(f.ops[i].clip.intersect(kScreen)), clip))
+        pl.vf = i;
+}
+
 void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
     sc.row_k_px = nullptr;
@@ -1413,6 +1440,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     plan_pane(f, t, src, sc, top, clip, pl);
     if (sc.row_k_px)
         strip_rows(f, t, src, sc, first, clip, pl, sc.row_k);
+    plan_mv(f, src, top, first, clip, pl);
 }
 
 void quad_rows(const Frame& f, const Op& o, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc, bool& ok,
@@ -1845,6 +1873,49 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
             continue;
+        if (pl && i == pl->v0) {
+            if constexpr (kRowsLayout) {
+                prof::Scope pw(prof::FrameRows);
+                Rect r = clip.intersect(t.clip).intersect(t.s.rect());
+                if (!sc.mv_rows)
+                    sc.mv_rows = std::make_unique<CoverRows>();
+                CoverRows& cr = *sc.mv_rows;
+                cover_rows_begin(cr, t.s, r);
+                for (int k = pl->v0; k < pl->v1; k++) {
+                    const Op& q = f.ops[k];
+                    Rect gk = geom(q).intersect(r);
+                    LayerRef lr;
+                    if (gk.empty())
+                        continue;
+                    if (!src.layer(q.layer, lr)) {
+                        ok = false;
+                        continue;
+                    }
+                    Rect s = q.src.intersect(Rect{lr.ox, lr.oy, lr.ox + lr.s.w, lr.oy + lr.s.h});
+                    Rect p{s.x0 - lr.ox, s.y0 - lr.oy, s.x1 - lr.ox, s.y1 - lr.oy};
+                    fx tx = q.xf.x + q.xf.scale * lr.ox, ty = q.xf.y + q.xf.scale * lr.oy;
+                    if (k == pl->v0)
+                        cover_rows_copy(cr, lr.s, p, gk, q.xf.scale, tx, ty);
+                    else
+                        cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, !q.rest, lr.runs,
+                                       lr.dither);
+                }
+                const Op* fl = pl->vf >= 0 ? &f.ops[pl->vf] : nullptr;
+                Rect fr = fl ? fl->src.intersect(fl->clip).intersect(r) : Rect{};
+                for (int y = r.y0; y < r.y1; y++) {
+                    Pix* row = cover_rows_draw(cr, y);
+                    if (y >= fr.y0 && y < fr.y1) {
+                        Canvas rc(Surface{row, t.s.w, t.s.w, 1});
+                        rc.blend(Rect{fr.x0, 0, fr.x1, 1}, fl->rgb, fl->a);
+                    }
+                    cover_rows_put(cr, y);
+                }
+                sc.mv_runs++;
+                sc.mv_folds += pl->vf >= 0;
+                i = pl->vf >= 0 ? pl->vf : pl->v1 - 1;
+                continue;
+            }
+        }
         if (pl && i == pl->m0) {
             prof::Scope pm(prof::FrameMix);
             Canvas c(t.s, t.m);
@@ -2138,6 +2209,8 @@ size_t FrameScratch::bytes() const
              mip->idx.capacity() * sizeof(int);
     if (lin)
         n += lin->bytes();
+    if (mv_rows)
+        n += mv_rows->bytes();
     if (fresh)
         n += fresh->bytes();
     n += table_bytes(*this) + stale.capacity() * sizeof(stale[0]) +
@@ -2178,6 +2251,7 @@ void FrameScratch::release()
     map_scale = 0;
     mip.reset();
     lin.reset();
+    mv_rows.reset();
     fresh.reset();
     std::vector<Table>().swap(tables);
     ink_cols.reset();

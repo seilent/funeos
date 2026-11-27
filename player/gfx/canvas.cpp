@@ -84,6 +84,21 @@ template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int 
         return;
     }
     T v = F::pack(rgb);
+    if constexpr (std::is_same_v<F, R565>) {
+        if (!mask_) {
+            Blend565 k(v, a);
+            if constexpr (std::is_same_v<L, Rot>) {
+                Rect m = s_.mem_rect(r.intersect(clip_));
+                for (int row = m.y0; row < m.y1; row++)
+                    k.span(s_.mem_row(row) + m.x0, s_.mem_row(row) + m.x0, m.x1 - m.x0);
+            } else {
+                Rect p = r.intersect(clip_);
+                for (int y = p.y0; y < p.y1; y++)
+                    k.span(s_.row(y) + p.x0, s_.row(y) + p.x0, p.x1 - p.x0);
+            }
+            return;
+        }
+    }
     if constexpr (std::is_same_v<L, Rot>) {
         Rect m = s_.mem_rect(r.intersect(clip_));
         for (int row = m.y0; row < m.y1; row++) {

@@ -337,7 +337,31 @@ inline void copy_px(uint16_t* dst, const uint16_t* s, int n)
         return;
     if (((uintptr_t)dst ^ (uintptr_t)s) & 2) {
         volatile uint16_t* d = dst;
-        for (int i = 0; i < n; i++)
+        int i = (uintptr_t)s & 2 ? 1 : 0;
+        if (i)
+            d[0] = s[0];
+        if (n - i >= 4) {
+            const PixPair* p = (const PixPair*)(s + i);
+            volatile PixPair* q = (PixPair*)(dst + i + 1);
+            uint32_t cur = p[0];
+            d[i] = (uint16_t)cur;
+            int k = 0, m = (n - i - 2) >> 1;
+            for (; k + 4 <= m; k += 4) {
+                uint32_t a = p[k + 1], b = p[k + 2], c = p[k + 3], e = p[k + 4];
+                q[k] = cur >> 16 | a << 16;
+                q[k + 1] = a >> 16 | b << 16;
+                q[k + 2] = b >> 16 | c << 16;
+                q[k + 3] = c >> 16 | e << 16;
+                cur = e;
+            }
+            for (; k < m; k++) {
+                uint32_t a = p[k + 1];
+                q[k] = cur >> 16 | a << 16;
+                cur = a;
+            }
+            i += 1 + 2 * m;
+        }
+        for (; i < n; i++)
             d[i] = s[i];
         return;
     }

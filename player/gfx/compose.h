@@ -196,10 +196,53 @@ void blend_scaled_maps(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect sr
                        const MapsForms* forms = nullptr);
 template <class F = LiveF, class L = LiveL>
 void coverage_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                   fx scale, fx tx, fx ty, uint32_t color, int a256, bool motion = false);
+                   fx scale, fx tx, fx ty, uint32_t color, int a256, bool motion = false, bool dither = false);
 template <class F = LiveF, class L = LiveL>
 void copy_scaled_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, fx scale, fx tx,
                         fx ty, uint32_t toward, int a256);
+struct CoverRuns {
+    std::vector<uint32_t> at;
+    std::vector<uint16_t> x;
+    int w = 0, stride = 0;
+
+    size_t bytes() const { return at.capacity() * sizeof(uint32_t) + x.capacity() * sizeof(uint16_t); }
+};
+void cover_runs_build(CoverRuns& r, const uint8_t* mask, int w, int h, int stride);
+template <class F = LiveF, class L = LiveL> struct CoverRowsT {
+    using T = typename F::T;
+    struct Op {
+        SurfaceT<F, L> s{};
+        const uint8_t* mask = nullptr;
+        const CoverRuns* runs = nullptr;
+        int xa = 0, xb = 0, ya = 0, yb = 0, last = -1, a = 0;
+        size_t sx = 0, sy = 0, tab = 0, inv = 0, span = 0, nspan = 0, keep = 0;
+        T v = 0;
+        bool copy = false, motion = false, hold = false, dither = false;
+    };
+    SurfaceT<F, L> dst{};
+    Rect r;
+    std::vector<Op> ops;
+    std::vector<int> taps, spans;
+    std::vector<int16_t> tabs;
+    std::vector<T> row, held;
+
+    size_t bytes() const
+    {
+        return ops.capacity() * sizeof(Op) + (taps.capacity() + spans.capacity()) * sizeof(int) +
+               tabs.capacity() * sizeof(int16_t) + (row.capacity() + held.capacity()) * sizeof(T);
+    }
+};
+using CoverRows = CoverRowsT<>;
+template <class F = LiveF, class L = LiveL>
+void cover_rows_begin(CoverRowsT<F, L>& c, const SurfaceT<F, L>& dst, Rect clip);
+template <class F = LiveF, class L = LiveL>
+void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty);
+template <class F = LiveF, class L = LiveL>
+void cover_rows_add(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, Rect clip,
+                    fx scale, fx tx, fx ty, uint32_t color, int a256, bool motion, const CoverRuns* runs = nullptr,
+                    bool dither = false);
+template <class F = LiveF, class L = LiveL> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, int y);
+template <class F = LiveF, class L = LiveL> void cover_rows_put(CoverRowsT<F, L>& c, int y);
 template <class F = LiveF, class L = LiveL>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
                   int a256, bool motion = false);

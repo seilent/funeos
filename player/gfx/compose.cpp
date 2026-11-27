@@ -1378,6 +1378,88 @@ bool fuse_impl(const RowSet<F, L>& under, const RowSet<F, L>& over, const Surfac
     return true;
 }
 
+void tap_runs(const int* at, int i0, int i1, std::vector<int>& out)
+{
+    for (int i = i0; i < i1;) {
+        int e = i + 1;
+        while (e < i1 && at[e] == at[e - 1] + 1)
+            e++;
+        out.insert(out.end(), {i, at[i], e - i});
+        i = e;
+    }
+}
+
+template <class T> void copy_tap_runs(T* d, const T* l, const int* r, size_t n)
+{
+    for (size_t k = 0; k < n; k += 3)
+        copy_px(d + r[k], l + r[k + 1], r[k + 2]);
+}
+
+constexpr uint8_t kDither4[4][4] = {{8, 136, 40, 168}, {200, 72, 232, 104}, {56, 184, 24, 152}, {248, 120, 216, 88}};
+
+void dither_row(uint8_t* th, int x0, int y)
+{
+    for (int i = 0; i < 4; i++)
+        th[i] = kDither4[y & 3][(x0 + i) & 3];
+}
+
+template <class F> struct CoverPx {
+    using T = typename F::T;
+    T v;
+    int a;
+    bool motion, dither;
+
+    static int cover(const T* l, const uint8_t* m, int i) { return m ? (int)m[i] : (int)(F::unpack(l[i]) >> 8 & 0xFF); }
+    bool dithers() const { return std::is_same_v<F, R565> && motion && dither; }
+    int16_t weight(int cov) const
+    {
+        if (!cov)
+            return -1;
+        int aa = (cov + 1) * a >> 8;
+        if constexpr (std::is_same_v<F, R565>)
+            return (int16_t)(!motion ? aa : dither ? 32 * aa : alpha5(aa));
+        else
+            return (int16_t)aa;
+    }
+    T put(T d, int k) const
+    {
+        if constexpr (std::is_same_v<F, R565>)
+            return motion ? lerp565(d, v, k) : blend565(d, v, k);
+        else
+            return F::blend(d, v, k);
+    }
+};
+
+template <class F>
+void cover_span(typename F::T* d, const typename F::T* l, const uint8_t* m, const int* sx, int x0, int x1,
+                int16_t* tab, bool hold, bool fresh, const CoverPx<F>& px, const uint8_t* th = nullptr)
+{
+    if (!hold && th) {
+        for (int x = x0; x < x1; x++)
+            if (int k = px.weight(px.cover(l, m, sx[x])); k >= 0)
+                d[x] = px.put(d[x], (k + th[x & 3]) >> 8);
+        return;
+    }
+    if (!hold) {
+        for (int x = x0; x < x1; x++)
+            if (int k = px.weight(px.cover(l, m, sx[x])); k >= 0)
+                d[x] = px.put(d[x], k);
+        return;
+    }
+    if (fresh)
+        for (int x = x0; x < x1; x++)
+            tab[x] = px.weight(px.cover(l, m, sx[x]));
+    if (th) {
+        for (int x = x0; x < x1; x++)
+            if (int k = tab[x]; k >= 0)
+                d[x] = px.put(d[x], (k + th[x & 3]) >> 8);
+        return;
+    }
+    for (int x = x0; x < x1; x++)
+        if (int k = tab[x]; k >= 0)
+            d[x] = px.put(d[x], k);
+}
+
 template <class F, class L>
 void toward_impl(const SurfaceT<F, L>& layer, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale, fx tx, fx ty,
                  uint32_t toward, int a)
@@ -1416,7 +1498,18 @@ void toward_impl(const SurfaceT<F, L>& layer, Rect s, const SurfaceT<F, L>& dst,
         }
     };
     if (a >= 256) {
-        run([](T v) { return v; });
+        thread_local std::vector<int> runs;
+        runs.clear();
+        if constexpr (std::is_same_v<L, Rot>) {
+            tap_runs(&sy[0], ya, yb, runs);
+            for (int x = xa; x < xb; x++)
+                copy_tap_runs(dst.mem_row(dst.w - 1 - x), layer.px + (size_t)(layer.w - 1 - sx[x]) * layer.stride,
+                              runs.data(), runs.size());
+        } else {
+            tap_runs(&sx[0], xa, xb, runs);
+            for (int y = ya; y < yb; y++)
+                copy_tap_runs(dst.row(y), layer.row(sy[y]), runs.data(), runs.size());
+        }
     } else if (a <= 0) {
         run([&](T) { return g; });
     } else if constexpr (std::is_same_v<F, R565>) {
@@ -1429,7 +1522,7 @@ void toward_impl(const SurfaceT<F, L>& layer, Rect s, const SurfaceT<F, L>& dst,
 
 template <class F, class L>
 void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
-                fx tx, fx ty, uint32_t color, int a, bool motion)
+                fx tx, fx ty, uint32_t color, int a, bool motion, bool dither)
 {
     using T = typename F::T;
     s = s.intersect(layer.rect());
@@ -1443,36 +1536,34 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
     int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
     if (xa >= xb || ya >= yb)
         return;
-    T v = F::pack(color);
-    auto px = [&](T d, int cov) -> T {
-        if (!cov)
-            return d;
-        int aa = (cov + 1) * a >> 8;
-        if constexpr (std::is_same_v<F, R565>)
-            return motion ? lerp565(d, v, alpha5(aa)) : blend565(d, v, aa);
-        else
-            return F::blend(d, v, aa);
-    };
-    auto cover = [&](const T* l, const uint8_t* m, int i) {
-        return m ? (int)m[i] : (int)(F::unpack(l[i]) >> 8 & 0xFF);
-    };
+    CoverPx<F> px{F::pack(color), a, motion, dither && std::is_same_v<L, Rows>};
+    thread_local std::vector<int16_t> tab;
     if constexpr (std::is_same_v<L, Rot>) {
+        tab.resize((size_t)(yb - ya));
+        int last = -1;
         for (int x = xa; x < xb; x++) {
             size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
-            const T* l = mask ? nullptr : layer.px + col;
-            const uint8_t* m = mask ? mask + col : nullptr;
+            if (sx[x] != last) {
+                last = sx[x];
+                const T* l = mask ? nullptr : layer.px + col;
+                const uint8_t* m = mask ? mask + col : nullptr;
+                for (int y = ya; y < yb; y++)
+                    tab[(size_t)(y - ya)] = px.weight(px.cover(l, m, sy[y]));
+            }
             T* row = dst.mem_row(dst.w - 1 - x);
             for (int y = ya; y < yb; y++)
-                row[y] = px(row[y], cover(l, m, sy[y]));
+                if (int k = tab[(size_t)(y - ya)]; k >= 0)
+                    row[y] = px.put(row[y], k);
         }
     } else {
+        tab.resize((size_t)(xb - xa));
+        uint8_t th[4];
         for (int y = ya; y < yb; y++) {
             size_t at = layer.index(0, sy[y]);
-            const T* l = mask ? nullptr : layer.px + at;
-            const uint8_t* m = mask ? mask + at : nullptr;
-            T* d = dst.row(y);
-            for (int x = xa; x < xb; x++)
-                d[x] = px(d[x], cover(l, m, sx[x]));
+            if (px.dithers())
+                dither_row(th, xa, y);
+            cover_span(dst.row(y) + xa, mask ? nullptr : layer.px + at, mask ? mask + at : nullptr, &sx[xa], 0,
+                       xb - xa, tab.data(), true, y == ya || sy[y] != sy[y - 1], px, px.dithers() ? th : nullptr);
         }
     }
 }
@@ -3078,10 +3169,10 @@ GroundRunCount ground_run(const SurfaceT<F, L>& dst, Rect clip, const GroundRunT
 
 template <class F, class L>
 void coverage_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                   fx scale, fx tx, fx ty, uint32_t color, int a, bool motion)
+                   fx scale, fx tx, fx ty, uint32_t color, int a, bool motion, bool dither)
 {
     prof::Scope ps(prof::Coverage);
-    cover_impl(layer, mask, src, dst, clip, scale, tx, ty, color, a, motion);
+    cover_impl(layer, mask, src, dst, clip, scale, tx, ty, color, a, motion, dither);
 }
 
 template <class F, class L>
@@ -3090,6 +3181,189 @@ void copy_scaled_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F,
 {
     prof::Scope ps(prof::BlendScaled);
     toward_impl(layer, src, dst, clip, scale, tx, ty, toward, a);
+}
+
+void cover_runs_build(CoverRuns& r, const uint8_t* mask, int w, int h, int stride)
+{
+    constexpr int kGap = 8;
+    r.at.clear();
+    r.x.clear();
+    if (!mask || w <= 0 || h <= 0 || w > UINT16_MAX)
+        return;
+    r.w = w;
+    r.stride = stride;
+    r.at.reserve((size_t)h + 1);
+    r.at.push_back(0);
+    for (int y = 0; y < h; y++) {
+        const uint8_t* m = mask + (size_t)y * stride;
+        size_t row = r.x.size();
+        for (int x = 0; x < w;) {
+            if (!m[x]) {
+                x++;
+                continue;
+            }
+            int e = x + 1;
+            while (e < w && m[e])
+                e++;
+            if (r.x.size() > row && x - r.x.back() < kGap) {
+                r.x.back() = (uint16_t)e;
+            } else {
+                r.x.push_back((uint16_t)x);
+                r.x.push_back((uint16_t)e);
+            }
+            x = e;
+        }
+        r.at.push_back((uint32_t)r.x.size());
+    }
+}
+
+template <class F, class L> void cover_rows_begin(CoverRowsT<F, L>& c, const SurfaceT<F, L>& dst, Rect clip)
+{
+    c.dst = dst;
+    c.r = clip.intersect(dst.rect());
+    c.ops.clear();
+    c.taps.clear();
+    c.tabs.clear();
+    c.spans.clear();
+    c.held.clear();
+    if (c.row.size() < (size_t)dst.w)
+        c.row.resize((size_t)dst.w);
+}
+
+namespace {
+
+template <class F, class L>
+bool rows_op(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const SurfaceT<F, L>& layer, Rect s, Rect clip,
+             fx scale, fx tx, fx ty)
+{
+    s = s.intersect(layer.rect());
+    clip = clip.intersect(c.r);
+    if (s.empty() || clip.empty() || scale <= 0)
+        return false;
+    Taps sx(c.dst.w), sy(c.dst.h);
+    int xb = rect_taps(sx, clip.x0, clip.x1, s.x0, s.x1, tx, scale, o.xa);
+    int yb = rect_taps(sy, clip.y0, clip.y1, s.y0, s.y1, ty, scale, o.ya);
+    if (o.xa >= xb || o.ya >= yb)
+        return false;
+    o.s = layer;
+    o.xb = xb;
+    o.yb = yb;
+    o.sx = c.taps.size();
+    c.taps.insert(c.taps.end(), &sx[o.xa], &sx[o.xa] + (xb - o.xa));
+    o.sy = c.taps.size();
+    c.taps.insert(c.taps.end(), &sy[o.ya], &sy[o.ya] + (yb - o.ya));
+    return true;
+}
+
+}
+
+template <class F, class L>
+void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty)
+{
+    typename CoverRowsT<F, L>::Op o;
+    if (!rows_op(c, o, layer, src, clip, scale, tx, ty))
+        return;
+    o.copy = true;
+    o.hold = scale > kOne;
+    o.span = c.spans.size();
+    tap_runs(c.taps.data() + o.sx, 0, o.xb - o.xa, c.spans);
+    o.nspan = c.spans.size() - o.span;
+    o.keep = c.held.size();
+    if (o.hold)
+        c.held.resize(o.keep + (size_t)(o.xb - o.xa));
+    c.ops.push_back(o);
+}
+
+template <class F, class L>
+void cover_rows_add(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, Rect clip,
+                    fx scale, fx tx, fx ty, uint32_t color, int a, bool motion, const CoverRuns* runs, bool dither)
+{
+    typename CoverRowsT<F, L>::Op o;
+    if (a <= 0 || !rows_op(c, o, layer, src, clip, scale, tx, ty))
+        return;
+    o.mask = mask;
+    o.v = F::pack(color);
+    o.a = std::min(a, 256);
+    o.motion = motion;
+    o.dither = dither;
+    o.hold = scale > kOne;
+    if (o.hold) {
+        o.tab = c.tabs.size();
+        c.tabs.resize(o.tab + (size_t)(o.xb - o.xa));
+    }
+    if (mask && runs && runs->at.size() == (size_t)layer.h + 1 && runs->w == layer.w && runs->stride == layer.stride) {
+        o.runs = runs;
+        o.inv = c.taps.size();
+        int n = o.xb - o.xa, lo = c.taps[o.sx], hi = c.taps[o.sx + (size_t)n - 1] + 1;
+        for (int u = lo, x = 0; u <= hi; u++) {
+            while (x < n && c.taps[o.sx + (size_t)x] < u)
+                x++;
+            c.taps.push_back(x);
+        }
+    }
+    c.ops.push_back(o);
+}
+
+template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, int y)
+{
+    using T = typename F::T;
+    T* row = c.row.data();
+    Rect r = c.r;
+    const auto* g = c.ops.empty() ? nullptr : &c.ops[0];
+    if (!g || !g->copy || y < g->ya || y >= g->yb || g->xa > r.x0 || g->xb < r.x1)
+        std::copy(c.dst.row(y) + r.x0, c.dst.row(y) + r.x1, row + r.x0);
+    for (auto& o : c.ops) {
+        if (y < o.ya || y >= o.yb)
+            continue;
+        const int* sx = c.taps.data() + o.sx;
+        int j = c.taps[o.sy + (size_t)(y - o.ya)], n = o.xb - o.xa;
+        T* d = row + o.xa;
+        if (!o.copy) {
+            CoverPx<F> px{o.v, o.a, o.motion, o.dither};
+            size_t at = o.s.index(0, j);
+            const T* l = o.mask ? nullptr : o.s.px + at;
+            const uint8_t* m = o.mask ? o.mask + at : nullptr;
+            int16_t* tab = c.tabs.data() + o.tab;
+            bool fresh = j != o.last;
+            o.last = j;
+            uint8_t th[4];
+            const uint8_t* t = nullptr;
+            if (px.dithers()) {
+                dither_row(th, o.xa, y);
+                t = th;
+            }
+            if (!o.runs) {
+                cover_span(d, l, m, sx, 0, n, tab, o.hold, fresh, px, t);
+                continue;
+            }
+            const int* inv = c.taps.data() + o.inv;
+            const uint16_t* u = o.runs->x.data();
+            int lo = sx[0], hi = sx[n - 1] + 1;
+            for (uint32_t k = o.runs->at[(size_t)j]; k < o.runs->at[(size_t)j + 1] && u[k] < hi; k += 2) {
+                int u0 = std::max<int>(u[k], lo), u1 = std::min<int>(u[k + 1], hi);
+                if (u0 < u1)
+                    cover_span(d, l, m, sx, inv[u0 - lo], inv[u1 - lo], tab, o.hold, fresh, px, t);
+            }
+            continue;
+        }
+        T* held = c.held.data() + o.keep;
+        if (o.hold && j == o.last) {
+            std::memcpy(d, held, (size_t)n * sizeof(T));
+            continue;
+        }
+        copy_tap_runs(d, o.s.row(j), c.spans.data() + o.span, o.nspan);
+        o.last = -1;
+        if (o.hold && y + 1 < o.yb && c.taps[o.sy + (size_t)(y + 1 - o.ya)] == j) {
+            std::memcpy(held, d, (size_t)n * sizeof(T));
+            o.last = j;
+        }
+    }
+    return row;
+}
+
+template <class F, class L> void cover_rows_put(CoverRowsT<F, L>& c, int y)
+{
+    copy_px(c.dst.row(y) + c.r.x0, c.row.data() + c.r.x0, c.r.x1 - c.r.x0);
 }
 
 template <class F, class L>
@@ -3524,7 +3798,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void copy_scaled_toward<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, fx, fx, fx,      \
                                            uint32_t, int);                                                            \
     template void coverage_rect<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect, fx,   \
-                                      fx, fx, uint32_t, int, bool);
+                                      fx, fx, uint32_t, int, bool, bool);
 
 #define FD_COMPOSE_KEYED(F, L)                                                                                        \
     template void coverage_scaled<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, fx, int, int, uint32_t,   \
@@ -3555,7 +3829,13 @@ FD_COMPOSE_KEYED(R565, Rows)
     template void ink_rows_build<F, L>(InkRowsT<F, L>&, const SurfaceT<F, L>&, const uint8_t*, uint32_t, uint32_t,    \
                                        int, int);                                                                     \
     template bool fuse_rows<F, L>(const RowSet<F, L>&, const RowSet<F, L>&, const SurfaceT<F, L>&, Rect,              \
-                                  const F::T*, LinearScratch&);
+                                  const F::T*, LinearScratch&);                                                       \
+    template void cover_rows_begin<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect);                             \
+    template void cover_rows_copy<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, fx, fx, fx);           \
+    template void cover_rows_add<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, const uint8_t*, Rect, Rect, fx, fx,  \
+                                       fx, uint32_t, int, bool, const CoverRuns*, bool);                              \
+    template F::T* cover_rows_draw<F, L>(CoverRowsT<F, L>&, int);                                                     \
+    template void cover_rows_put<F, L>(CoverRowsT<F, L>&, int);
 
 FD_COMPOSE_ROWS(X888, Rows)
 FD_COMPOSE_ROWS(R565, Rows)

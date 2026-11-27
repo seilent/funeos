@@ -6,7 +6,7 @@ ui=$here/../ui
 
 names() { LC_ALL=C awk 'NF { print $1 }' "$1"; }
 
-for f in tokens-v1.txt tokens-r1.txt tokens-a105.txt tokens-pb.txt tokens-pbrec.txt; do
+for f in tokens-v1.txt tokens-r1.txt tokens-a105.txt tokens-pb.txt tokens-pbrec.txt tokens-dx160.txt; do
     if ! cmp -s <(names "$ui/tokens.txt") <(names "$ui/$f"); then
         echo "tokens.sh: tokens.txt and $f name different tokens or order them differently" >&2
         exit 1
@@ -29,8 +29,8 @@ if ((n > landscape_sites)); then
 fi
 
 gen() {
-    local src=$1 out=$2 alt=$3 r1=$4 a105=$5 pb=$6 pbrec=$7
-    LC_ALL=C awk -v alt="$alt" -v r1="$r1" -v a105="$a105" -v pb="$pb" -v pbrec="$pbrec" '
+    local src=$1 out=$2 alt=$3 r1=$4 a105=$5 pb=$6 pbrec=$7 dx160=$8
+    LC_ALL=C awk -v alt="$alt" -v r1="$r1" -v a105="$a105" -v pb="$pb" -v pbrec="$pbrec" -v dx160="$dx160" '
 BEGIN { n = 0 }
 NF == 0 { next }
 NF != 3 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1 }
@@ -65,6 +65,8 @@ END {
         printf "#include \"%s\"\n", pb
         print "#elif defined(FD_BOARD_PBREC)"
         printf "#include \"%s\"\n", pbrec
+        print "#elif defined(FD_BOARD_DX160)"
+        printf "#include \"%s\"\n", dx160
         print "#else"
     }
     print "#include <cstdint>"
@@ -118,13 +120,14 @@ if [[ ${1:-} == land ]]; then
         echo "tokens.sh: tokens.txt and tokens-land.txt name different tokens or order them differently" >&2
         exit 1
     fi
-    gen "$2/tokens-land.txt" "$2/tokens-land.h" "" "" "" "" ""
+    gen "$2/tokens-land.txt" "$2/tokens-land.h" "" "" "" "" "" ""
     exit 0
 fi
 
-gen "$ui/tokens.txt" "$ui/tokens.h" tokens-v1.h tokens-r1.h tokens-a105.h tokens-pb.h tokens-pbrec.h
-gen "$ui/tokens-v1.txt" "$ui/tokens-v1.h" "" "" "" "" ""
-gen "$ui/tokens-r1.txt" "$ui/tokens-r1.h" "" "" "" "" ""
-gen "$ui/tokens-a105.txt" "$ui/tokens-a105.h" "" "" "" "" ""
-gen "$ui/tokens-pb.txt" "$ui/tokens-pb.h" "" "" "" "" ""
-gen "$ui/tokens-pbrec.txt" "$ui/tokens-pbrec.h" "" "" "" "" ""
+gen "$ui/tokens.txt" "$ui/tokens.h" tokens-v1.h tokens-r1.h tokens-a105.h tokens-pb.h tokens-pbrec.h tokens-dx160.h
+gen "$ui/tokens-v1.txt" "$ui/tokens-v1.h" "" "" "" "" "" ""
+gen "$ui/tokens-r1.txt" "$ui/tokens-r1.h" "" "" "" "" "" ""
+gen "$ui/tokens-a105.txt" "$ui/tokens-a105.h" "" "" "" "" "" ""
+gen "$ui/tokens-pb.txt" "$ui/tokens-pb.h" "" "" "" "" "" ""
+gen "$ui/tokens-pbrec.txt" "$ui/tokens-pbrec.h" "" "" "" "" "" ""
+gen "$ui/tokens-dx160.txt" "$ui/tokens-dx160.h" "" "" "" "" "" ""

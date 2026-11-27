@@ -733,7 +733,7 @@ constexpr bool kGpuSet =
 
 static_assert(kGpuSet<DrmPresenter>, "the drm presenter keeps the gpu device set");
 
-#if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC)
+#if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC) || defined(FD_BOARD_DX160)
 static_assert(board::kDisplay == board::Display::Drm, "this board presents through drm");
 using Presenter = DrmPresenter;
 #else

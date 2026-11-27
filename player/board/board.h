@@ -19,6 +19,9 @@
 #elif defined(FD_BOARD_PBREC)
 #include "pbrec.h"
 #define FD_DRM 1
+#elif defined(FD_BOARD_DX160)
+#include "dx160.h"
+#define FD_DRM 1
 #else
 #include "ap80.h"
 #define FD_ROT 1

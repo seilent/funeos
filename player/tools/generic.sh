@@ -18,9 +18,10 @@ case $sel in
     generic) lsts=(generic.txt) main=tools/generic.cpp extra=(gfx/present.h) refs=() gens=() ;;
     engine) lsts=(engine.txt) main=tools/engine.cpp extra=() refs=(board/v1.h) gens=(tube_tables.h) ;;
     app) lsts=(appset.txt) main=tools/app.cpp extra=() gens=() hooks=()
-        refs=(board/a105.h board/ap80.h board/pb.h board/pbrec.h board/r1.h board/v1.h net/funeos_net_mbedtls.h) ;;
+        refs=(board/a105.h board/ap80.h board/dx160.h board/pb.h board/pbrec.h board/r1.h board/v1.h
+            net/funeos_net_mbedtls.h) ;;
     apptest) lsts=(apptest.txt appset.txt engine.txt) main=tools/apptest.cpp extra=() gens=(tube_tables.h) hooks=()
-        refs=(ui/tokens-a105.h ui/tokens-pb.h ui/tokens-pbrec.h ui/tokens-r1.h ui/tokens-v1.h)
+        refs=(ui/tokens-a105.h ui/tokens-dx160.h ui/tokens-pb.h ui/tokens-pbrec.h ui/tokens-r1.h ui/tokens-v1.h)
         outs=(sig/keys.inc sig/svcmin.inc) ;;
     *) echo "generic.sh: --set $sel, want generic, engine, app or apptest" >&2; exit 2 ;;
 esac

@@ -16,7 +16,8 @@ case $board in
     r1) board_flags=(-DFD_BOARD_R1 -DFD_NET=1) out=${2:-$here/out}/r1 arch=mips ;;
     a105) board_flags=(-DFD_BOARD_A105 -DFD_NET=1) out=${2:-$here/out}/a105 arch=a64 ;;
     pb) board_flags=(-DFD_BOARD_PB -DFD_NET=0) out=${2:-$here/out}/pb arch=a64g ;;
-    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105 or pb" >&2; exit 2 ;;
+    dx160) board_flags=(-DFD_BOARD_DX160 -DFD_NET=0) out=${2:-$here/out}/dx160 arch=a64 ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb or dx160" >&2; exit 2 ;;
 esac
 
 fa_srcs=(eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output

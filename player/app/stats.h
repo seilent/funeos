@@ -31,6 +31,8 @@ constexpr uint32_t kFrameBudgetUs = 15680;
 constexpr uint32_t kFrameBudgetUs = 14800;
 #elif defined(FD_BOARD_A105)
 constexpr uint32_t kFrameBudgetUs = 15150;
+#elif defined(FD_BOARD_DX160)
+constexpr uint32_t kFrameBudgetUs = 15950;
 #else
 constexpr uint32_t kFrameBudgetUs = 0;
 #endif

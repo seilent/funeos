@@ -205,7 +205,7 @@ lib app/scrobsend.cpp net
 lib link/webauth.cpp net
 lib link/weblink.cpp net
 lib web/host.cpp net
-lib svc/spawn.cpp net|hosted|gl
+lib svc/spawn.cpp net|drm_presenter
 con_helper con/exec.cpp
 con_helper con/helper.cpp
 web_srv web/srv/http.cpp

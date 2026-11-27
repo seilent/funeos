@@ -11,6 +11,8 @@
 #include "tokens-pb.h"
 #elif defined(FD_BOARD_PBREC)
 #include "tokens-pbrec.h"
+#elif defined(FD_BOARD_DX160)
+#include "tokens-dx160.h"
 #else
 #include <cstdint>
 

@@ -6,6 +6,7 @@ audio/src/format.h
 audio/src/source.h
 audio/src/waker.h
 board/a105.h
+board/a30.h
 board/ap80.h
 board/board.h
 board/dx160.h

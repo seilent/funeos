@@ -22,6 +22,8 @@
 #elif defined(FD_BOARD_DX160)
 #include "dx160.h"
 #define FD_DRM 1
+#elif defined(FD_BOARD_A30)
+#include "a30.h"
 #else
 #include "ap80.h"
 #define FD_ROT 1

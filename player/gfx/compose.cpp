@@ -2779,6 +2779,65 @@ void image_homography(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L
     image_hom_run(src, dst, clip, h, nearest, [&](int x, int y) -> uint32_t { return F::unpack(layer.at(x, y)); });
 }
 
+template <class F, class L>
+void copy_affine_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, const double* h,
+                        uint32_t toward, int a)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    prof::Scope ps(prof::BlendScaled);
+    using T = typename F::T;
+    double inv[9];
+    src = src.intersect(layer.rect());
+    if (src.empty() || !mat3_invert(h, inv))
+        return;
+    Rect b = homography_bounds(h, src).intersect(clip).intersect(dst.rect());
+    if (b.empty())
+        return;
+    a = std::clamp(a, 0, 256);
+    T g = F::pack(toward);
+    int k5 = 0;
+    if constexpr (std::is_same_v<F, R565>)
+        k5 = alpha5(a);
+    const int64_t du = std::llround(inv[0] * 65536), dv = std::llround(inv[3] * 65536);
+    auto span = [&](double k, double c, int s0, int s1, int& xa, int& xb) {
+        auto at = [&](double q) { return (int)std::clamp(q, (double)b.x0, (double)b.x1); };
+        if (std::abs(k) < 1e-9) {
+            if (c < s0 || c >= s1)
+                xb = xa;
+        } else if (k > 0) {
+            xa = std::max(xa, at(std::ceil((s0 - c) / k)));
+            xb = std::min(xb, at(std::ceil((s1 - c) / k)));
+        } else {
+            xa = std::max(xa, at(std::floor((s1 - c) / k) + 1));
+            xb = std::min(xb, at(std::floor((s0 - c) / k) + 1));
+        }
+    };
+    for (int y = b.y0; y < b.y1; y++) {
+        double cu = inv[0] * 0.5 + inv[1] * (y + 0.5) + inv[2], cv = inv[3] * 0.5 + inv[4] * (y + 0.5) + inv[5];
+        int xa = b.x0, xb = b.x1;
+        span(inv[0], cu, src.x0, src.x1, xa, xb);
+        span(inv[3], cv, src.y0, src.y1, xa, xb);
+        if (xa >= xb)
+            continue;
+        int64_t u = std::llround((inv[0] * xa + cu) * 65536), v = std::llround((inv[3] * xa + cv) * 65536);
+        T* d = dst.row(y);
+        auto put = [&](auto px) {
+            for (int x = xa; x < xb; x++, u += du, v += dv) {
+                int i = std::clamp((int)(u >> 16), src.x0, src.x1 - 1), j = std::clamp((int)(v >> 16), src.y0, src.y1 - 1);
+                d[x] = px(layer.row(j)[i]);
+            }
+        };
+        if (a >= 256)
+            put([](T p) { return p; });
+        else if (a <= 0)
+            put([&](T) { return g; });
+        else if constexpr (std::is_same_v<F, R565>)
+            put([&](T p) { return lerp565(g, p, k5); });
+        else
+            put([&](T p) { return F::blend(g, p, a); });
+    }
+}
+
 void scale_taps(int* out, int n, fx t, fx scale)
 {
     if (n <= 0 || scale <= 0)
@@ -3821,6 +3880,8 @@ FD_COMPOSE_KEYED(R565, Rows)
     template void coverage_homography<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, Rect, Rect, \
                                             const double*, uint32_t, int, bool, bool);                              \
     template void image_homography<F, L>(const ImageT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*, bool); \
+    template void copy_affine_toward<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*,   \
+                                           uint32_t, int);                                                            \
     template void image_homography<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*,     \
                                          bool);                                                                       \
     template void blend_scaled_linear<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect, \

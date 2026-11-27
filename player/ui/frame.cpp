@@ -424,6 +424,26 @@ bool hom_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
     }
 }
 
+bool affine_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
+{
+    if constexpr (!kRowsLayout) {
+        return false;
+    } else {
+        if (q.blend != Blend::Copy || !opaque_fmt(l.fmt) || l.mix < 256 || q.sample != Sample::Nearest)
+            return false;
+        double fw[9], h[9];
+        q.xf.forward(fw);
+        const double at[9] = {1, 0, (double)l.ox, 0, 1, (double)l.oy, 0, 0, 1};
+        mat3_mul(fw, at, h);
+        if (h[6] != 0 || h[7] != 0 || h[8] != 1)
+            return false;
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        if (!s.empty() && !c.empty())
+            copy_affine_toward(l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h, q.rgb, q.a);
+        return true;
+    }
+}
+
 struct Band {
     const Pix* under = nullptr;
     const uint8_t* fill = nullptr;
@@ -593,7 +613,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     const Xform& xf = q.xf;
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
     if (xf.hom)
-        return hom_quad(q, l, t, c);
+        return affine_quad(q, l, t, c) || hom_quad(q, l, t, c);
     if (q.part && l.keyed && part_quad(q, l, t, c, sc, band, skip))
         return true;
     if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {

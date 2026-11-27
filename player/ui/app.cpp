@@ -9503,7 +9503,7 @@ void App::mv_tick(int64_t now)
     bool clear = !saver_.mv_ground_image() || saver_.mv_ground_key() == want;
     if (!mv_img_set_ && clear && mv_asked_ != want && mv_fail_ != want && (mv_held_ != want || now >= mv_held_until_)) {
         int w = Saver::mv_w(), h = Saver::mv_h();
-        long need = ground_need_kb(w, h, true);
+        long need = mv_need_kb(w, h);
         if (!room_wait(now, mv_room_, "mv ground", want, need, true))
             return;
         MvAsk a;
@@ -9512,8 +9512,8 @@ void App::mv_tick(int64_t now)
         a.track = player_->track();
         a.w = w;
         a.h = h;
-        a.vw = kPortraitW;
-        a.vh = kPortraitH;
+        a.vw = w;
+        a.vh = h;
         a.need = need;
         mv_asked_ = want;
         mv_rushed_ = 0;
@@ -9538,7 +9538,7 @@ void App::mv_tick(int64_t now)
             mv_held_until_ = now + mv_held_ms_;
             mv_room_ = RoomWait{};
         } else if (d.room) {
-            mv_room_ = RoomWait{d.id, ground_need_kb(Saver::mv_w(), Saver::mv_h(), true), room_seq_, true, true};
+            mv_room_ = RoomWait{d.id, mv_need_kb(Saver::mv_w(), Saver::mv_h()), room_seq_, true, true};
         } else {
             bare(d.id, d.why);
         }

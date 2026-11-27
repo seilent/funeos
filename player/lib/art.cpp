@@ -3907,6 +3907,8 @@ long ground_need_kb(int w, int h, bool frame)
     return 256 + (frame ? (long)(((uint64_t)w * h * sizeof(Pix)) >> 10) : 0);
 }
 
+long mv_need_kb(int w, int h) { return ground_need_kb(w, h, true) + (long)(((uint64_t)w * h) >> 11); }
+
 long backdrop_need_kb(int w, int h)
 {
     if constexpr (board::kBackdropRows)

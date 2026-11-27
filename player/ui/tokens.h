@@ -1082,7 +1082,6 @@ inline constexpr Token kTokens[] = {
     {"motion.saverWordEntry", "450", "ms", 29491200},
     {"motion.saverWordEntryShift", "66.7", "u", 4371251},
     {"motion.saverWordFadeIn", "425", "ms", 27852800},
-    {"mvOverscan", "1.25", "ratio", 81920},
     {"mvLyric", "24", "u", 1572864},
     {"mvChorus", "30", "u", 1966080},
     {"mvBigMax", "60", "u", 3932160},
@@ -1122,9 +1121,8 @@ inline constexpr Token kTokens[] = {
     {"motion.mvSmallIn", "250", "ms", 16384000},
     {"motion.mvOut", "250", "ms", 16384000},
     {"motion.mvOverlap", "83", "ms", 5439488},
-    {"mvZoom", "1.08", "ratio", 70779},
+    {"mvZoom", "1.35", "ratio", 88474},
     {"motion.mvGap", "12000", "ms", 786432000},
-    {"mvGapScale", "0.85", "ratio", 55706},
     {"motion.mvGapPull", "3000", "ms", 196608000},
     {"motion.mvCut", "125", "ms", 8192000},
     {"motion.mvOpen", "1790", "ms", 117309440},
@@ -1132,9 +1130,10 @@ inline constexpr Token kTokens[] = {
     {"mvReframe", "1.61", "ratio", 105513},
     {"motion.mvReframe", "1950", "ms", 127795200},
     {"motion.mvReframeEnd", "7000", "ms", 458752000},
-    {"mvTilt", "0.125", "ratio", 8192},
+    {"mvTilt", "0.26", "ratio", 17039},
     {"motion.mvTilt", "1600", "ms", 104857600},
-    {"motion.mvTurn", "1000", "ms", 65536000},
+    {"mvRoll", "8.3", "deg", 543949},
+    {"motion.mvRoll", "2750", "ms", 180224000},
     {"motion.mvDense", "2500", "ms", 163840000},
     {"mvChorusRun", "2", "count", 131072},
     {"mvBlurLevels", "3", "count", 196608},
@@ -1151,7 +1150,8 @@ inline constexpr Token kTokens[] = {
     {"mvHaloFade", "1.6", "u", 104858},
     {"mvHaloDark", "20", "luma", 1310720},
     {"mvGlowR", "1", "u", 65536},
-    {"mvGrid", "8", "count", 524288},
+    {"mvGrid", "16", "count", 1048576},
+    {"mvBands", "8", "count", 524288},
     {"mvFlash", "0.97", "alpha", 63570},
     {"motion.mvFlashUp", "125", "ms", 8192000},
     {"motion.mvFlashHold", "83", "ms", 5439488},
@@ -2912,76 +2912,76 @@ inline constexpr int32_t motion_saverWordDelayMax = (int32_t)kTokens[1052].num;
 inline constexpr int32_t motion_saverWordEntry = (int32_t)kTokens[1053].num;
 inline constexpr int32_t motion_saverWordEntryShift = (int32_t)kTokens[1054].num;
 inline constexpr int32_t motion_saverWordFadeIn = (int32_t)kTokens[1055].num;
-inline constexpr int32_t mvOverscan = (int32_t)kTokens[1056].num;
-inline constexpr int32_t mvLyric = (int32_t)kTokens[1057].num;
-inline constexpr int32_t mvChorus = (int32_t)kTokens[1058].num;
-inline constexpr int32_t mvBigMax = (int32_t)kTokens[1059].num;
-inline constexpr int32_t mvBigRows = (int32_t)kTokens[1060].num;
-inline constexpr int32_t mvBigBand = (int32_t)kTokens[1061].num;
-inline constexpr int32_t mvLead = (int32_t)kTokens[1062].num;
-inline constexpr int32_t mvLeadGap = (int32_t)kTokens[1063].num;
-inline constexpr int32_t mvBigY = (int32_t)kTokens[1064].num;
-inline constexpr int32_t mvSmallY = (int32_t)kTokens[1065].num;
-inline constexpr int32_t mvWiden = (int32_t)kTokens[1066].num;
-inline constexpr int32_t motion_mvWiden = (int32_t)kTokens[1067].num;
-inline constexpr int32_t mvSub = (int32_t)kTokens[1068].num;
-inline constexpr int32_t mvStep = (int32_t)kTokens[1069].num;
-inline constexpr int32_t mvVertTrack = (int32_t)kTokens[1070].num;
-inline constexpr int32_t mvBlockX = (int32_t)kTokens[1071].num;
-inline constexpr int32_t mvBlockY = (int32_t)kTokens[1072].num;
-inline constexpr int32_t mvRule = (int32_t)kTokens[1073].num;
-inline constexpr int32_t mvRuleGap = (int32_t)kTokens[1074].num;
-inline constexpr int32_t mvRuleOver = (int32_t)kTokens[1075].num;
-inline constexpr int32_t mvRuleA = (int32_t)kTokens[1076].num;
-inline constexpr int32_t mvCard = (int32_t)kTokens[1077].num;
-inline constexpr int32_t mvCardTracking = (int32_t)kTokens[1078].num;
-inline constexpr int32_t mvCardRule = (int32_t)kTokens[1079].num;
-inline constexpr int32_t mvCardNameTracking = (int32_t)kTokens[1080].num;
-inline constexpr int32_t mvCardY = (int32_t)kTokens[1081].num;
-inline constexpr int32_t mvPillPadX = (int32_t)kTokens[1082].num;
-inline constexpr int32_t mvPillPadY = (int32_t)kTokens[1083].num;
-inline constexpr int32_t motion_mvCardFade = (int32_t)kTokens[1084].num;
-inline constexpr int32_t motion_mvStagger = (int32_t)kTokens[1085].num;
-inline constexpr int32_t motion_mvLeadStep = (int32_t)kTokens[1086].num;
-inline constexpr int32_t motion_mvLeadType = (int32_t)kTokens[1087].num;
-inline constexpr int32_t mvSpread = (int32_t)kTokens[1088].num;
-inline constexpr int32_t mvDenseSpread = (int32_t)kTokens[1089].num;
-inline constexpr int32_t mvScatter = (int32_t)kTokens[1090].num;
-inline constexpr int32_t motion_mvScatterIn = (int32_t)kTokens[1091].num;
-inline constexpr int32_t motion_mvScatterMove = (int32_t)kTokens[1092].num;
-inline constexpr int32_t motion_mvSmallIn = (int32_t)kTokens[1093].num;
-inline constexpr int32_t motion_mvOut = (int32_t)kTokens[1094].num;
-inline constexpr int32_t motion_mvOverlap = (int32_t)kTokens[1095].num;
-inline constexpr int32_t mvZoom = (int32_t)kTokens[1096].num;
-inline constexpr int32_t motion_mvGap = (int32_t)kTokens[1097].num;
-inline constexpr int32_t mvGapScale = (int32_t)kTokens[1098].num;
-inline constexpr int32_t motion_mvGapPull = (int32_t)kTokens[1099].num;
-inline constexpr int32_t motion_mvCut = (int32_t)kTokens[1100].num;
-inline constexpr int32_t motion_mvOpen = (int32_t)kTokens[1101].num;
-inline constexpr int32_t mvHoldPan = (int32_t)kTokens[1102].num;
-inline constexpr int32_t mvReframe = (int32_t)kTokens[1103].num;
-inline constexpr int32_t motion_mvReframe = (int32_t)kTokens[1104].num;
-inline constexpr int32_t motion_mvReframeEnd = (int32_t)kTokens[1105].num;
-inline constexpr int32_t mvTilt = (int32_t)kTokens[1106].num;
-inline constexpr int32_t motion_mvTilt = (int32_t)kTokens[1107].num;
-inline constexpr int32_t motion_mvTurn = (int32_t)kTokens[1108].num;
-inline constexpr int32_t motion_mvDense = (int32_t)kTokens[1109].num;
-inline constexpr int32_t mvChorusRun = (int32_t)kTokens[1110].num;
-inline constexpr int32_t mvBlurLevels = (int32_t)kTokens[1111].num;
-inline constexpr int32_t mvBlur = (int32_t)kTokens[1112].num;
-inline constexpr uint32_t color_mvWhite = (uint32_t)kTokens[1113].num;
-inline constexpr int32_t mvDarkL = (int32_t)kTokens[1114].num;
-inline constexpr int32_t mvDarkC = (int32_t)kTokens[1115].num;
-inline constexpr int32_t mvDarkCOver = (int32_t)kTokens[1116].num;
-inline constexpr int32_t mvDarkL0 = (int32_t)kTokens[1117].num;
-inline constexpr int32_t mvDarkMin = (int32_t)kTokens[1118].num;
-inline constexpr int32_t mvDarkStep = (int32_t)kTokens[1119].num;
-inline constexpr int32_t mvContrast = (int32_t)kTokens[1120].num;
-inline constexpr int32_t mvHalo = (int32_t)kTokens[1121].num;
-inline constexpr int32_t mvHaloFade = (int32_t)kTokens[1122].num;
-inline constexpr int32_t mvHaloDark = (int32_t)kTokens[1123].num;
-inline constexpr int32_t mvGlowR = (int32_t)kTokens[1124].num;
-inline constexpr int32_t mvGrid = (int32_t)kTokens[1125].num;
+inline constexpr int32_t mvLyric = (int32_t)kTokens[1056].num;
+inline constexpr int32_t mvChorus = (int32_t)kTokens[1057].num;
+inline constexpr int32_t mvBigMax = (int32_t)kTokens[1058].num;
+inline constexpr int32_t mvBigRows = (int32_t)kTokens[1059].num;
+inline constexpr int32_t mvBigBand = (int32_t)kTokens[1060].num;
+inline constexpr int32_t mvLead = (int32_t)kTokens[1061].num;
+inline constexpr int32_t mvLeadGap = (int32_t)kTokens[1062].num;
+inline constexpr int32_t mvBigY = (int32_t)kTokens[1063].num;
+inline constexpr int32_t mvSmallY = (int32_t)kTokens[1064].num;
+inline constexpr int32_t mvWiden = (int32_t)kTokens[1065].num;
+inline constexpr int32_t motion_mvWiden = (int32_t)kTokens[1066].num;
+inline constexpr int32_t mvSub = (int32_t)kTokens[1067].num;
+inline constexpr int32_t mvStep = (int32_t)kTokens[1068].num;
+inline constexpr int32_t mvVertTrack = (int32_t)kTokens[1069].num;
+inline constexpr int32_t mvBlockX = (int32_t)kTokens[1070].num;
+inline constexpr int32_t mvBlockY = (int32_t)kTokens[1071].num;
+inline constexpr int32_t mvRule = (int32_t)kTokens[1072].num;
+inline constexpr int32_t mvRuleGap = (int32_t)kTokens[1073].num;
+inline constexpr int32_t mvRuleOver = (int32_t)kTokens[1074].num;
+inline constexpr int32_t mvRuleA = (int32_t)kTokens[1075].num;
+inline constexpr int32_t mvCard = (int32_t)kTokens[1076].num;
+inline constexpr int32_t mvCardTracking = (int32_t)kTokens[1077].num;
+inline constexpr int32_t mvCardRule = (int32_t)kTokens[1078].num;
+inline constexpr int32_t mvCardNameTracking = (int32_t)kTokens[1079].num;
+inline constexpr int32_t mvCardY = (int32_t)kTokens[1080].num;
+inline constexpr int32_t mvPillPadX = (int32_t)kTokens[1081].num;
+inline constexpr int32_t mvPillPadY = (int32_t)kTokens[1082].num;
+inline constexpr int32_t motion_mvCardFade = (int32_t)kTokens[1083].num;
+inline constexpr int32_t motion_mvStagger = (int32_t)kTokens[1084].num;
+inline constexpr int32_t motion_mvLeadStep = (int32_t)kTokens[1085].num;
+inline constexpr int32_t motion_mvLeadType = (int32_t)kTokens[1086].num;
+inline constexpr int32_t mvSpread = (int32_t)kTokens[1087].num;
+inline constexpr int32_t mvDenseSpread = (int32_t)kTokens[1088].num;
+inline constexpr int32_t mvScatter = (int32_t)kTokens[1089].num;
+inline constexpr int32_t motion_mvScatterIn = (int32_t)kTokens[1090].num;
+inline constexpr int32_t motion_mvScatterMove = (int32_t)kTokens[1091].num;
+inline constexpr int32_t motion_mvSmallIn = (int32_t)kTokens[1092].num;
+inline constexpr int32_t motion_mvOut = (int32_t)kTokens[1093].num;
+inline constexpr int32_t motion_mvOverlap = (int32_t)kTokens[1094].num;
+inline constexpr int32_t mvZoom = (int32_t)kTokens[1095].num;
+inline constexpr int32_t motion_mvGap = (int32_t)kTokens[1096].num;
+inline constexpr int32_t motion_mvGapPull = (int32_t)kTokens[1097].num;
+inline constexpr int32_t motion_mvCut = (int32_t)kTokens[1098].num;
+inline constexpr int32_t motion_mvOpen = (int32_t)kTokens[1099].num;
+inline constexpr int32_t mvHoldPan = (int32_t)kTokens[1100].num;
+inline constexpr int32_t mvReframe = (int32_t)kTokens[1101].num;
+inline constexpr int32_t motion_mvReframe = (int32_t)kTokens[1102].num;
+inline constexpr int32_t motion_mvReframeEnd = (int32_t)kTokens[1103].num;
+inline constexpr int32_t mvTilt = (int32_t)kTokens[1104].num;
+inline constexpr int32_t motion_mvTilt = (int32_t)kTokens[1105].num;
+inline constexpr int32_t mvRoll = (int32_t)kTokens[1106].num;
+inline constexpr int32_t motion_mvRoll = (int32_t)kTokens[1107].num;
+inline constexpr int32_t motion_mvDense = (int32_t)kTokens[1108].num;
+inline constexpr int32_t mvChorusRun = (int32_t)kTokens[1109].num;
+inline constexpr int32_t mvBlurLevels = (int32_t)kTokens[1110].num;
+inline constexpr int32_t mvBlur = (int32_t)kTokens[1111].num;
+inline constexpr uint32_t color_mvWhite = (uint32_t)kTokens[1112].num;
+inline constexpr int32_t mvDarkL = (int32_t)kTokens[1113].num;
+inline constexpr int32_t mvDarkC = (int32_t)kTokens[1114].num;
+inline constexpr int32_t mvDarkCOver = (int32_t)kTokens[1115].num;
+inline constexpr int32_t mvDarkL0 = (int32_t)kTokens[1116].num;
+inline constexpr int32_t mvDarkMin = (int32_t)kTokens[1117].num;
+inline constexpr int32_t mvDarkStep = (int32_t)kTokens[1118].num;
+inline constexpr int32_t mvContrast = (int32_t)kTokens[1119].num;
+inline constexpr int32_t mvHalo = (int32_t)kTokens[1120].num;
+inline constexpr int32_t mvHaloFade = (int32_t)kTokens[1121].num;
+inline constexpr int32_t mvHaloDark = (int32_t)kTokens[1122].num;
+inline constexpr int32_t mvGlowR = (int32_t)kTokens[1123].num;
+inline constexpr int32_t mvGrid = (int32_t)kTokens[1124].num;
+inline constexpr int32_t mvBands = (int32_t)kTokens[1125].num;
 inline constexpr int32_t mvFlash = (int32_t)kTokens[1126].num;
 inline constexpr int32_t motion_mvFlashUp = (int32_t)kTokens[1127].num;
 inline constexpr int32_t motion_mvFlashHold = (int32_t)kTokens[1128].num;

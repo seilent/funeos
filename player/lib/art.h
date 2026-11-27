@@ -358,6 +358,7 @@ struct MvDone {
 
 long cover_need_kb(int w, int h);
 long ground_need_kb(int w, int h, bool frame);
+long mv_need_kb(int w, int h);
 long backdrop_need_kb(int w, int h);
 long fold_need_kb(int w, int h);
 long lay_need_kb();

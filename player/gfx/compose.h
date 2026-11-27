@@ -200,6 +200,9 @@ void coverage_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, c
 template <class F = LiveF, class L = LiveL>
 void copy_scaled_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, fx scale, fx tx,
                         fx ty, uint32_t toward, int a256);
+template <class F = LiveF, class L = LiveL>
+void copy_affine_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, const double* h,
+                        uint32_t toward, int a256);
 struct CoverRuns {
     std::vector<uint32_t> at;
     std::vector<uint16_t> x;

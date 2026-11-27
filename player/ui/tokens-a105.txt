@@ -1054,7 +1054,6 @@ motion.saverWordDelayMax 1420 ms
 motion.saverWordEntry 450 ms
 motion.saverWordEntryShift 88.9 u
 motion.saverWordFadeIn 425 ms
-mvOverscan 1.25 ratio
 mvLyric 24 u
 mvChorus 30 u
 mvBigMax 60 u
@@ -1094,9 +1093,8 @@ motion.mvScatterMove 600 ms
 motion.mvSmallIn 250 ms
 motion.mvOut 250 ms
 motion.mvOverlap 83 ms
-mvZoom 1.08 ratio
+mvZoom 1.35 ratio
 motion.mvGap 12000 ms
-mvGapScale 0.85 ratio
 motion.mvGapPull 3000 ms
 motion.mvCut 125 ms
 motion.mvOpen 1790 ms
@@ -1104,9 +1102,10 @@ mvHoldPan 0.0065 ratio
 mvReframe 1.61 ratio
 motion.mvReframe 1950 ms
 motion.mvReframeEnd 7000 ms
-mvTilt 0.125 ratio
+mvTilt 0.26 ratio
 motion.mvTilt 1600 ms
-motion.mvTurn 1000 ms
+mvRoll 8.3 deg
+motion.mvRoll 2750 ms
 motion.mvDense 2500 ms
 mvChorusRun 2 count
 mvBlurLevels 3 count
@@ -1123,7 +1122,8 @@ mvHalo 0.75 u
 mvHaloFade 1.6 u
 mvHaloDark 20 luma
 mvGlowR 1 u
-mvGrid 8 count
+mvGrid 16 count
+mvBands 8 count
 mvFlash 0.97 alpha
 motion.mvFlashUp 125 ms
 motion.mvFlashHold 83 ms

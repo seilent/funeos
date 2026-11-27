@@ -159,7 +159,7 @@ public:
         int64_t ms = 0, hold = 0, sung = 0, reveal = 0;
         int main = -1, sub = -1, pair = -1;
         MvKind kind = MvKind::Small;
-        bool chorus = false, entry = false, gap = false, blank = true, cut = false;
+        bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false;
     };
     struct MvSpan {
         int64_t a = 0, b = 0;
@@ -175,15 +175,24 @@ public:
         bool dense = false, kana = false;
     };
     struct MvPose {
-        fx scale = kOne, drift = 0, tilt = 0;
+        fx scale = kOne, sx = 0, sy = 0, ax = 0, ay = 0, roll = 0;
+    };
+    struct MvWalk {
+        std::vector<std::pair<int, int>> subjects, corners;
+        int64_t landed = -1;
     };
     static MvPlan mv_plan(const Words& w);
     static int mv_line_at(const MvPlan& p, int64_t pos);
-    static int mv_flash(const MvPlan& p, int64_t pos);
-    static int mv_open(const MvPlan& p, int64_t pos);
+    static int mv_flash(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256);
+    static int mv_open(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256);
+    int mv_card_in(int64_t now) const;
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
-    static MvPose mv_pose(const MvPlan& p, int64_t pos);
-    static Xform mv_frame(const MvPose& ps);
+    static MvPose mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos);
+    static Xform mv_frame(const MvPose& ps, Frame* f = nullptr);
+    static void mv_unview(const MvPose& ps, double qx, double qy, double& px, double& py);
+    static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
+    static MvWalk mv_walk(const std::vector<uint32_t>& map);
+    static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
     static void mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
                            std::vector<int64_t>& at, int64_t median = 0);
     void set_mv(bool on, bool known, int64_t now);
@@ -663,8 +672,8 @@ private:
         std::vector<GlyphRaster> r;
         std::vector<Rect> rules;
         Rect ink, pill;
-        int w = 0, h = 0, lw = 0, lh = 0, pad = 0, shade = 0, line = 0;
-        double ring0 = 0, ring1 = 0;
+        int w = 0, h = 0, lw = 0, lh = 0, pad = 0, shade = 0, line = 0, cut = 0;
+        double ring0 = 0, ring1 = 0, low0 = 0, low1 = 0;
         int rad[kMvLevels] = {};
         bool cells = true;
         std::vector<uint8_t> cov;
@@ -684,7 +693,7 @@ private:
         int x = 0, y = 0, px = 0, rows = 0, lead = 0, colx = 0, top = 0, track = 0;
         MvKind kind = MvKind::Small;
         bool vert = false, cut = false, picked = false, grouped = false, widen = false;
-        MvPick pick;
+        MvPick pick, lower;
         Rect ink, glyphs;
         int64_t reveal = 0, leave = -1, cut_e = 0, lag = 0, settle = 0;
         uint32_t ground = 0;
@@ -745,9 +754,10 @@ private:
     void mv_lab_start();
     static void mv_lab_build(MvLab& j, const Image& g);
     double mv_gain(const Rect& r) const;
-    MvPick mv_pick(const Rect& box, int phrase) const;
+    MvPick mv_pick(const Rect& box, int phrase, const std::vector<MvPose>& poses) const;
     bool mv_take_pick(MvSlot& s);
     bool mv_lay_card(MvSlot& s);
+    static Rect mv_card_line(const MvSlot& s, bool low);
     void mv_hold(MvSlot& s, bool sync);
     int64_t mv_raw(int64_t now) const;
     bool mv_moving(int64_t now) const;
@@ -759,7 +769,6 @@ private:
     void mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
     void mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;
     static void mv_fx_build(MvFx& j);
-    Xform mv_xf(int64_t now) const;
     Xform mv_rest() const;
     static void mv_build(MvAtlas& j);
 
@@ -835,7 +844,8 @@ private:
     int mv_card_was_ = 0;
     bool mv_await_ = false;
     MvPose mv_last_, mv_turn_;
-    int64_t mv_turn_at_ = -1;
+    MvWalk mv_walk_;
+    int64_t mv_turn_at_ = -1, mv_in_at_ = -1;
     std::shared_ptr<const Words> mv_words_;
     std::shared_ptr<MvPlanJob> mv_job_;
     std::shared_ptr<const MvPlan> mv_plan_;

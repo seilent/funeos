@@ -1425,6 +1425,24 @@ mtp_fn() {
     fi
 }
 
+mtp_cut() {
+    local u x
+    u=
+    read -r u x 2> /dev/null < "$k/UDC"
+    [ -z "$u" ] || echo 2> /dev/null > "$k/UDC"
+    mtp_down
+    rm -f "$k/configs/c.1/ffs.mtp"
+    mtp_fn
+    if [ -z "$u" ]; then
+        return 0
+    elif echo "$u" 2> /dev/null > "$k/UDC"; then
+        say "gadget restored, mtp off"
+    else
+        say "gadget bind failed, mtp off"
+        return 1
+    fi
+}
+
 adb_want() {
     local v= m= f=$d/settings.ini
     [ $fam = ap80 ] && return 0
@@ -1883,6 +1901,7 @@ rrec() {
 mtp_stop() {
     umtprd_on || return 0
     gadget_v1
+    ! umtprd_on || mtp_cut
 }
 
 rcard() {

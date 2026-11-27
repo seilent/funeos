@@ -231,7 +231,7 @@ macro FD_PIX16 -
 macro FD_PREFETCH -
 macro FD_ROT -
 type Pix 4
-type Presenter fd::PresenterT<fd::X888, fd::Rows>
+type Presenter fd::FbCopyPresenter
 type Backend fd::CpuBackend
 tok u 2.0
 pred ab 0

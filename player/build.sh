@@ -50,6 +50,8 @@ bt_out=$here/bt/out
 bt_out=${FUNEOS_BT_OUT:-$bt_out}
 version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
+((lsmode)) || [[ $board != a30 || $version == dev ]] ||
+    { echo "build.sh: BOARD=a30 builds only as dev, for no image or release, not FUNEOS_VERSION $version" >&2; exit 2; }
 rules=@rules art_rules=@artrules
 if ((lsmode == 0)); then
     rules=$("$here/tools/rulesid.sh" "$here")

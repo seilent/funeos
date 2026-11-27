@@ -638,6 +638,9 @@ using Presenter = DrmPresenter;
 class HostPresenter;
 using Presenter = HostPresenter;
 #endif
+#elif defined(FD_BOARD_A30)
+class FbCopyPresenter;
+using Presenter = FbCopyPresenter;
 #elif !defined(FD_BOARD_HEADER)
 using Presenter = PresenterT<LiveF, LiveL>;
 #endif
@@ -646,4 +649,7 @@ using Presenter = PresenterT<LiveF, LiveL>;
 
 #ifdef FD_BOARD_PB
 #include "hostpresent.h"
+#endif
+#ifdef FD_BOARD_A30
+#include "fbcopy.h"
 #endif

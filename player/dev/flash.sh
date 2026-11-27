@@ -134,12 +134,12 @@ ident() {
 
 lock_try() {
     local w a
-    w=$(D "mkdir $R$lock 2> /dev/null && { echo $owner > $R$lock/owner || rm -rf $R$lock; }; cat $R$lock/owner 2> /dev/null; true") || w=
+    w=$(D "mkdir $R$lock 2> /dev/null && { echo $owner 2> /dev/null > $R$lock/owner || rm -rf $R$lock 2> /dev/null; }; cat $R$lock/owner 2> /dev/null; true") || w=
     if [[ $w == "$owner" ]]; then
         locked=1
         return 0
     fi
-    a=$(D "[ \"\$(cat $R$lock/owner 2> /dev/null)\" = $owner ] && rm -rf $R$lock && echo removed; true") || a=
+    a=$(D "[ \"\$(cat $R$lock/owner 2> /dev/null)\" = $owner ] && rm -rf $R$lock 2> /dev/null && echo removed; true") || a=
     if [[ $a == removed && -z $w ]]; then
         say "device lock owner not read back: $owner's own lock removed" >&2
     elif [[ $a == removed ]]; then
@@ -160,7 +160,7 @@ lock_take() {
 lock_free() {
     local a
     ((locked)) || return 0
-    if ! a=$(D "w=\$(cat $R$lock/owner 2> /dev/null); if [ ! -e $R$lock ]; then echo gone; elif [ \"\$w\" = $owner ]; then rm -rf $R$lock; [ -e $R$lock ] && echo kept || echo ok; else echo \"owner \$w\"; fi; true"); then
+    if ! a=$(D "w=\$(cat $R$lock/owner 2> /dev/null); if [ ! -e $R$lock ]; then echo gone; elif [ \"\$w\" = $owner ]; then rm -rf $R$lock 2> /dev/null; [ -e $R$lock ] && echo kept || echo ok; else echo \"owner \$w\"; fi; true"); then
         say "device lock not released: no read, adb gone" >&2
     elif [[ $a == kept ]]; then
         say "device lock not released: $owner's own lock did not remove" >&2

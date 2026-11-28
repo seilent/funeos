@@ -150,6 +150,9 @@ reap() {
         named "$p" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && kill -9 "$p" 2> /dev/null && say "kill ${n%%:*} $p"
     done
     left_after 10
+    for n in $left; do
+        say "${n%%:*} ${n#*:} alive after its kill"
+    done
     for n in "$@"; do
         rm -f "$run/$n.pid"
     done

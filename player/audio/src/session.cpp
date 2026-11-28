@@ -456,9 +456,10 @@ bool Session::handle(const EngineEvent& ev)
         pos_last_ = ev.frame;
         pos_speed_ = ev.speed;
         if (q_->select_key(ev.track)) {
-            auto it = fed_.find(ev.track);
-            if (ev.track != cur_key_)
+            if (ev.track != cur_key_) {
+                auto it = fed_.find(ev.track);
                 cur_speed_ = it != fed_.end() ? it->second.speed : speed_ ? speed_(q_->current_row()) : kStretchUnity;
+            }
             cur_key_ = ev.track;
         }
         top_up();

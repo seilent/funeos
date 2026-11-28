@@ -32,6 +32,8 @@ usage: installer/build.sh TARGET...
   linux    static x86_64 funeos-install in the Alpine container (podman)
   win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers)
   linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>
+  sign     out/win64-signed/funeos-install.exe: win64-release's exe signed with the funeos-install-win key in
+           \$FUNEOS_WIN_KEYS (default ~/keystores/funeos-install-win) and an RFC 3161 time stamp, then verified
   release  the release archives, versioned only by FUNEOS_INSTALL_VERSION or .funeos-release
   version  print the version a build stamps and exit, "version release" the release's
   lists    the compile and link lines of every target, as player/board/configs.txt holds them
@@ -375,6 +377,35 @@ release_win64() {
     win64_build
 }
 
+sign_win64() {
+    local src=$out/win64-release/funeos-install.exe dir=$out/win64-signed kind=-release crt=$here/win/funeos-install-win.crt
+    local keys=${FUNEOS_WIN_KEYS:-$HOME/keystores/funeos-install-win} tool=${FUNEOS_OSSLSIGNCODE:-osslsigncode}
+    local tsa=http://timestamp.digicert.com tsaca=${FUNEOS_TSA_CA:-/etc/ssl/certs/ca-certificates.crt} leaf got
+    rm -f "$dir/funeos-install.exe" "$dir/funeos-install.exe.part"
+    [[ -f $src ]] || { echo "installer: sign needs $src, build win64-release first" >&2; return 1; }
+    command -v "$tool" > /dev/null || { echo "installer: sign needs $tool" >&2; return 1; }
+    command -v openssl > /dev/null || { echo "installer: sign needs openssl" >&2; return 1; }
+    [[ -f $keys/key.pem && -f $keys/cert.pem ]] || { echo "installer: sign needs key.pem and cert.pem in $keys" >&2; return 1; }
+    leaf=$(openssl x509 -in "$crt" -outform DER | sha256sum | cut -c1-64) ||
+        { echo "installer: $crt does not read as a certificate" >&2; return 1; }
+    got=$(openssl x509 -in "$keys/cert.pem" -outform DER | sha256sum | cut -c1-64) ||
+        { echo "installer: $keys/cert.pem does not read as a certificate" >&2; return 1; }
+    [[ $got == "$leaf" ]] || { echo "installer: $keys/cert.pem is not the certificate in $crt" >&2; return 1; }
+    trust_check "$src" || return 1
+    mkdir -p "$dir" || return 1
+    "$tool" sign -certs "$keys/cert.pem" -key "$keys/key.pem" -h sha256 -n "funeOS installer" -i https://funeos.com \
+        -ts "$tsa" -in "$src" -out "$dir/funeos-install.exe.part" > "$dir/sign.log" 2>&1 ||
+        { cat "$dir/sign.log" >&2; rm -f "$dir/funeos-install.exe.part"; echo "installer: sign failed at $tsa" >&2; return 1; }
+    "$tool" verify -CAfile "$crt" -TSA-CAfile "$tsaca" -require-leaf-hash "sha256:$leaf" \
+        -in "$dir/funeos-install.exe.part" > "$dir/verify.log" 2>&1 &&
+        grep -qx 'Timestamp Server Signature verification: ok' "$dir/verify.log" ||
+        { cat "$dir/verify.log" >&2; rm -f "$dir/funeos-install.exe.part"
+            echo "installer: the signed exe does not verify with $crt and a time stamp" >&2; return 1; }
+    mv "$dir/funeos-install.exe.part" "$dir/funeos-install.exe" || return 1
+    echo "installer: sign $dir/funeos-install.exe $(stat -c %s "$dir/funeos-install.exe") bytes, funeos-install-win," \
+        "time stamp $tsa"
+}
+
 if [[ ${1:-} == linux-in ]]; then
     inner=1
     [[ ${FUNEOS_INSTALLER_INNER:-} == 1 ]] || { echo "installer: linux-in runs inside the build container" >&2; exit 2; }
@@ -435,6 +466,7 @@ for t in "$@"; do
         win64) step win64 win64_build ;;
         linux-release) step linux-release release_linux ;;
         win64-release) step win64-release release_win64 ;;
+        sign) step sign sign_win64 ;;
         gen) step gen gen_all ;;
         release) echo "installer: release is not built yet (Step 7)"; failed=$((failed + 1)) ;;
         *) usage; failed=$((failed + 1)) ;;

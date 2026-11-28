@@ -519,11 +519,10 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
         TrackView v = player_->info(t);
         if (!v.valid)
             return false;
-        out.title = v.title;
-        out.album = v.album;
+        out.title = play_text(v.title);
+        out.album = play_text(v.album);
         out.dur_ms = v.dur_ms;
-        out.artists = v.artists;
-        out.mbids = v.mbids;
+        link_item_names(v.artists, v.mbids, out.artists, out.mbids);
         if (svc_path_key(v.service, v.path, out.service_key))
             out.service = v.service;
         return true;
@@ -532,9 +531,9 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
         return false;
     const LibTrack& tr = lib->track(t);
     out.id = tr.id;
-    out.title = lib->str(tr.title);
+    out.title = play_text(lib->str(tr.title));
     if (tr.album < lib->albums())
-        out.album = lib->str(lib->album(tr.album).title);
+        out.album = play_text(lib->str(lib->album(tr.album).title));
     out.dur_ms = tr.dur_ms;
     out.book = books_on() && tr.kind != 0;
     link_item_artists(*lib, t, out.artists, out.mbids);

@@ -39812,8 +39812,10 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
     w.u8(t::source, (uint8_t)s.source).u8(t::output, (uint8_t)(s.output == o::usbDac && !kinds ? o::wired : s.output));
     bool phone = s.source == proto::val::SOURCE::phone;
     if (phone) {
-        w.u64(t::track, 0).str(t::title, s.title).str(t::artist, s.artist);
-        for (const std::string& a : split_artists({s.artist}, ""))
+        w.u64(t::track, 0).str(t::title, play_text(s.title)).str(t::artist, play_text(s.artist));
+        std::vector<std::string> names, ids;
+        link_item_names(split_artists({s.artist}, ""), {}, names, ids);
+        for (const std::string& a : names)
             w.str(t::artists, a);
         w.u32(t::durationMs, s.duration).u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));
     } else if (player_) {
@@ -39821,19 +39823,23 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         uint32_t i = player_->track();
         if (lib && i < lib->tracks()) {
             const LibTrack& tr = lib->track(i);
-            w.u64(t::track, tr.id).str(t::title, lib->str(tr.title)).str(t::artist, lib->str(tr.artist));
+            w.u64(t::track, tr.id)
+                .str(t::title, play_text(lib->str(tr.title)))
+                .str(t::artist, play_text(lib->str(tr.artist)));
             std::vector<std::string> names, mbids;
-            link_artists(*lib, i, names, mbids);
+            link_item_artists(*lib, i, names, mbids);
             for (const std::string& a : names)
                 w.str(t::artists, a);
             for (const std::string& id : mbids)
                 w.str(t::mbids, id);
         } else if (remote_track(i)) {
             TrackView v = player_->info(i);
-            w.str(t::title, v.title).str(t::artist, v.artist);
-            for (const std::string& a : v.artists)
+            w.str(t::title, play_text(v.title)).str(t::artist, play_text(v.artist));
+            std::vector<std::string> names, mbids;
+            link_item_names(v.artists, v.mbids, names, mbids);
+            for (const std::string& a : names)
                 w.str(t::artists, a);
-            for (const std::string& id : v.mbids)
+            for (const std::string& id : mbids)
                 w.str(t::mbids, id);
             uint64_t key = 0;
             if (svc && svc_path_key(v.service, v.path, key))

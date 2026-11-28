@@ -87,13 +87,43 @@ uint32_t link_album_from(const Snapshot& s, const KeyTable* keys, const std::str
     return keys->albums[a] == k ? a : kNone;
 }
 
+namespace {
+
+static_assert(2 * kLinkKeyMax + 4 * kPlayTextMax <= (size_t)(proto::maxPayload * proto::pageFillPct / 100));
+
+bool link_cut_of(const char* full, uint64_t want)
+{
+    return strlen(full) > kPlayTextMax && artist_key(play_text(full)) == want;
+}
+
+template <class F> uint32_t link_name_of(uint32_t n, const std::string& parent, const F& name)
+{
+    uint64_t want = artist_key(parent);
+    uint32_t cut = kNone, cuts = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const char* x = name(i);
+        uint64_t key = artist_key(x);
+        if (key == want)
+            return i;
+        if (link_cut_of(x, want) && (cut == kNone || artist_key(name(cut)) != key)) {
+            cut = i;
+            cuts++;
+        }
+    }
+    return cuts == 1 ? cut : kNone;
+}
+
+void link_name_key(const std::string& full, LinkRow& out)
+{
+    out.name = play_text(full);
+    out.key = full.size() <= kLinkKeyMax ? full : out.name;
+}
+
+}
+
 uint32_t link_artist_of(const Snapshot& s, const std::string& name)
 {
-    uint64_t key = artist_key(name);
-    for (uint32_t a = 0; a < s.artists(); a++)
-        if (key == artist_key(s.str(s.artist(a).name)))
-            return a;
-    return kNone;
+    return link_name_of(s.artists(), name, [&](uint32_t a) { return s.str(s.artist(a).name); });
 }
 
 std::vector<std::string> link_mbids(const std::string& joined, size_t artists)
@@ -120,20 +150,27 @@ void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& n
     mbids = link_mbids(s.str(tr.mbid), names.size());
 }
 
-void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& artists,
-                       std::vector<std::string>& mbids)
+void link_item_names(const std::vector<std::string>& names, const std::vector<std::string>& ids,
+                     std::vector<std::string>& artists, std::vector<std::string>& mbids)
 {
-    std::vector<std::string> names, ids;
-    link_artists(s, track, names, ids);
+    bool par = ids.size() == names.size() && std::all_of(ids.begin(), ids.end(), uuid_ok);
     artists.clear();
     mbids.clear();
     for (size_t i = 0; i < names.size() && artists.size() < kLinkQueueArtists; i++) {
         if (names[i].size() > kLinkNameMax)
             continue;
         artists.push_back(names[i]);
-        if (!ids.empty())
+        if (par)
             mbids.push_back(ids[i]);
     }
+}
+
+void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& artists,
+                       std::vector<std::string>& mbids)
+{
+    std::vector<std::string> names, ids;
+    link_artists(s, track, names, ids);
+    link_item_names(names, ids, artists, mbids);
 }
 
 bool link_play_entry(const Snapshot& s, uint32_t track, PlayEntry& e)
@@ -292,10 +329,7 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
             total_ = (uint32_t)rows.size();
             return 0;
         }
-        uint64_t key = artist_key(parent);
-        for (uint32_t g = 0; g < rows.size() && item_ == kNone; g++)
-            if (key == artist_key(s.str(rows[g].name)))
-                item_ = g;
+        item_ = link_name_of((uint32_t)rows.size(), parent, [&](uint32_t g) { return s.str(rows[g].name); });
         if (item_ == kNone)
             return proto::err::staleRev;
         tracks_ = genre_tracks(s, rows[item_].name);
@@ -305,9 +339,7 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
     case v::genreAlbums: {
         genres_ = lib.genres && lib.genres->snap.lock() == lib.snap ? lib.genres : genre_list(lib.snap);
         const std::vector<Genre>& rows = genres_->rows;
-        for (uint32_t g = 0; g < rows.size() && item_ == kNone; g++)
-            if (parent == s.str(rows[g].name))
-                item_ = g;
+        item_ = link_name_of((uint32_t)rows.size(), parent, [&](uint32_t g) { return s.str(rows[g].name); });
         if (item_ == kNone)
             return proto::err::staleRev;
         total_ = (uint32_t)genres_->albums[item_].size();
@@ -330,8 +362,8 @@ uint8_t LinkIndex::start(LinkLib lib, uint8_t view, const std::string& parent, c
     parent_ = parent;
     key_ = key;
     phase_ = Parent;
-    i_ = total_ = pos_ = 0;
-    item_ = target_ = offset_ = last_ = kNone;
+    i_ = total_ = pos_ = cuts_ = 0;
+    item_ = target_ = offset_ = last_ = cut_ = kNone;
     hits_.reset();
     genres_ = lib_.genres && lib_.genres->snap.lock() == lib_.snap ? lib_.genres : nullptr;
     if (!lib_.snap || !lib_.keys)
@@ -532,12 +564,21 @@ LinkIndex::Step LinkIndex::step(uint32_t& budget)
             Step r = Running;
             switch (view_) {
             case v::artistAlbums:
-            case v::artistSongs:
-                for (; budget > 0 && i_ < s.artists() && item_ == kNone; i_++, budget--)
-                    if (parent_ == s.str(s.artist(i_).name))
+            case v::artistSongs: {
+                uint64_t want = artist_key(parent_);
+                for (; budget > 0 && i_ < s.artists() && item_ == kNone; i_++, budget--) {
+                    const char* x = s.str(s.artist(i_).name);
+                    uint64_t key = artist_key(x);
+                    if (key == want)
                         item_ = i_;
+                    else if (link_cut_of(x, want) && (cut_ == kNone || artist_key(s.str(s.artist(cut_).name)) != key))
+                        cut_ = cuts_++ ? kNone : i_;
+                }
+                if (item_ == kNone && i_ >= s.artists())
+                    item_ = cut_;
                 r = item_ != kNone ? Found : i_ < s.artists() ? Running : Missing;
                 break;
+            }
             case v::albumTracks:
                 r = album_target(budget);
                 break;
@@ -554,12 +595,22 @@ LinkIndex::Step LinkIndex::step(uint32_t& budget)
                 r = item_ == kNone ? Missing : Found;
                 break;
             case v::genres:
-            case v::genreAlbums:
-                for (; budget > 0 && i_ < genres_->rows.size() && item_ == kNone; i_++, budget--)
-                    if (parent_ == s.str(genres_->rows[i_].name))
+            case v::genreAlbums: {
+                uint64_t want = artist_key(parent_);
+                for (; budget > 0 && i_ < genres_->rows.size() && item_ == kNone; i_++, budget--) {
+                    const char* x = s.str(genres_->rows[i_].name);
+                    uint64_t key = artist_key(x);
+                    if (key == want)
                         item_ = i_;
+                    else if (link_cut_of(x, want) &&
+                             (cut_ == kNone || artist_key(s.str(genres_->rows[cut_].name)) != key))
+                        cut_ = cuts_++ ? kNone : i_;
+                }
+                if (item_ == kNone && i_ >= genres_->rows.size())
+                    item_ = cut_;
                 r = item_ != kNone ? Found : i_ < genres_->rows.size() ? Running : Missing;
                 break;
+            }
             }
             if (r == Running)
                 return Running;
@@ -662,7 +713,7 @@ LinkIndex::Step LinkIndex::step(uint32_t& budget)
 void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out, const KeyTable* keys)
 {
     const LibTrack& tr = s.track(t);
-    out.name = s.str(tr.title);
+    out.name = play_text(s.str(tr.title));
     out.key = link_id(tr.id);
     out.count = 1;
     out.first = tr.id;
@@ -673,9 +724,9 @@ void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out, const KeyTable*
     if (tr.album < s.albums()) {
         LinkRow a;
         link_album_row(s, tr.album, a, keys);
-        out.album = std::move(a.name);
+        out.album = s.str(s.album(tr.album).title);
         out.album_key = std::move(a.key);
-        out.album_artist = std::move(a.artist);
+        out.album_artist = s.str(s.album(tr.album).artist);
         out.has_album = true;
     }
 }
@@ -683,8 +734,8 @@ void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out, const KeyTable*
 void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out, const KeyTable* keys)
 {
     const LibAlbum& al = s.album(a);
-    out.name = s.str(al.title);
-    out.artist = s.str(al.artist);
+    out.name = play_text(s.str(al.title));
+    out.artist = play_text(s.str(al.artist));
     out.count = al.count;
     out.year = al.year;
     out.has_first = al.count > 0;
@@ -695,14 +746,15 @@ void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out, const KeyTable*
 void link_artist_row(const Snapshot& s, uint32_t ai, LinkRow& out)
 {
     const LibArtist& a = s.artist(ai);
-    out.name = out.key = s.str(a.name);
+    std::string full = s.str(a.name);
+    link_name_key(full, out);
     out.count = s.artist_music(ai);
     out.has_first = out.count > 0;
     out.first = out.has_first ? s.track(s.artist_track(a.first)).id : 0;
     if (out.has_first) {
         std::vector<std::string> names, mbids;
         link_artists(s, s.artist_track(a.first), names, mbids);
-        uint64_t key = artist_key(out.name);
+        uint64_t key = artist_key(full);
         for (size_t k = 0; k < mbids.size() && out.mbid.empty(); k++)
             if (artist_key(names[k]) == key)
                 out.mbid = mbids[k];
@@ -795,7 +847,7 @@ void LinkView::row(uint32_t i, LinkRow& out) const
     case v::genres:
         if (item_ == kNone) {
             const Genre& g = genres_->rows[i];
-            out.name = out.key = s.str(g.name);
+            link_name_key(s.str(g.name), out);
             out.count = g.count;
             out.first = genre_first_[i];
             out.has_first = true;

@@ -16,6 +16,7 @@ namespace fd {
 
 constexpr size_t kLinkQueueArtists = 8;
 constexpr size_t kLinkNameMax = 255;
+constexpr size_t kLinkKeyMax = 4096;
 
 struct LinkLib {
     std::shared_ptr<const Snapshot> snap;
@@ -96,6 +97,7 @@ private:
     uint8_t view_ = 0;
     Phase phase_ = Parent;
     uint32_t i_ = 0, item_ = kNone, target_ = kNone, offset_ = kNone, total_ = 0, pos_ = 0, last_ = kNone;
+    uint32_t cut_ = kNone, cuts_ = 0;
 };
 
 std::string link_id(uint64_t id);
@@ -110,6 +112,8 @@ void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out, const KeyTable*
 void link_artist_row(const Snapshot& s, uint32_t a, LinkRow& out);
 std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
 void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids);
+void link_item_names(const std::vector<std::string>& names, const std::vector<std::string>& ids,
+                     std::vector<std::string>& artists, std::vector<std::string>& mbids);
 void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& artists,
                        std::vector<std::string>& mbids);
 bool link_play_entry(const Snapshot& s, uint32_t track, PlayEntry& e);

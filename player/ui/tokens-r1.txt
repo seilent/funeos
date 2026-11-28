@@ -1151,7 +1151,6 @@ mvLeakSwing 0.25 ratio
 mvLeakY 0.35 ratio
 mvSubject 2 count
 mvBandCol 2 count
-mvBandRow 3 count
 mvCardGap 0.25 ratio
 saverGiant 267.5 u
 saverGiantDigits 172.5 u

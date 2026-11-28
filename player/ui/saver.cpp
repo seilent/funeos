@@ -402,12 +402,12 @@ int mv_busy(const std::vector<uint32_t>& map, bool cols, std::vector<uint64_t>* 
     return subject;
 }
 
-std::vector<int> mv_bands(const std::vector<uint32_t>& map, bool cols)
+std::vector<int> mv_bands(const std::vector<uint32_t>& map)
 {
     int n = kMvBands;
-    int rest = n - ((cols ? tok::mvBandCol : tok::mvBandRow) >> kFxBits);
+    int rest = n - (tok::mvBandCol >> kFxBits);
     std::vector<uint64_t> sum;
-    int subject = mv_busy(map, cols, &sum);
+    int subject = mv_busy(map, true, &sum);
     if (subject < 0)
         return sum.size() == (size_t)n && sum[(size_t)rest] > sum[(size_t)(n - 1 - rest)]
                    ? std::vector<int>{n - 1 - rest, rest}
@@ -417,7 +417,7 @@ std::vector<int> mv_bands(const std::vector<uint32_t>& map, bool cols)
         if (std::abs(k - subject) >= tok::mvSubject >> kFxBits)
             out.push_back(k);
     std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
-        return sum[(size_t)a] != sum[(size_t)b] ? sum[(size_t)a] < sum[(size_t)b] : cols && a > b;
+        return sum[(size_t)a] != sum[(size_t)b] ? sum[(size_t)a] < sum[(size_t)b] : a > b;
     });
     if (out.empty())
         out.push_back(rest);
@@ -6755,7 +6755,7 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from)
     if (const MvSlot* o = l.pair >= 0 && l.pair < phrase ? mv_find(l.pair) : nullptr; o && !o->ink.empty())
         mate = o;
     std::vector<uint32_t> view = mv_view(mv_map_, mv_pose(*mv_plan_, mv_walk_, l.ms));
-    std::vector<int> bands = mv_bands(view, vert);
+    std::vector<int> bands;
     std::vector<std::pair<int, int>> spots;
     size_t opposite = SIZE_MAX;
     auto row_at = [&](fx f) { return fx_round(fx_mul(f, fx_int(kPortraitH))) - (ink.y0 + ink.y1) / 2; };
@@ -6763,6 +6763,7 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from)
         spots.push_back({mate->colx - fx_round(fx_mul(tok::mvBlockX, fx_int(st.px))) - col0,
                          mate->top + fx_round(fx_mul(tok::mvBlockY, fx_int(st.px)))});
     } else if (vert) {
+        bands = mv_bands(view);
         bool low = kind == MvKind::Lead && mate;
         if (low) {
             bool right = (mate->ink.x0 + mate->ink.x1) / 2 > kPortraitW / 2;

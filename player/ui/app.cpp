@@ -35158,15 +35158,17 @@ bool App::over_put(int64_t& budget)
 {
     int64_t cap = std::min(budget, kGpuUpTick), was = cap;
     bool held = true;
-    for (int role : {(int)gl::OvPage, (int)gl::OvPanel}) {
-        GpuLayer& l = *over_gpu(role);
-        if (!l.painted || l.over || (role == gl::OvPanel && over_ == Over::None))
-            continue;
-        GpuSpan sp{role == gl::OvPage ? &ovpage_log_ : &over_log_, role == gl::OvPage ? kScreen : l.at,
-                   Rect{0, 0, l.t.w, l.t.h}};
-        SlotDamage d = sp.damage();
-        held = backend_.upload(role, l, cap, false, &d) && held;
-    }
+    for (int pass = 0; pass < 2 && held && (pass == 0 || cap == was); pass++)
+        for (int role : {(int)gl::OvPage, (int)gl::OvPanel}) {
+            GpuLayer& l = *over_gpu(role);
+            if (!l.painted || l.over || (role == gl::OvPanel && over_ == Over::None))
+                continue;
+            GpuSpan sp{role == gl::OvPage ? &ovpage_log_ : &over_log_, role == gl::OvPage ? kScreen : l.at,
+                       Rect{0, 0, l.t.w, l.t.h}};
+            SlotDamage d = sp.damage();
+            bool up = backend_.upload(role, l, cap, pass == 1, &d);
+            held = held && (pass == 1 || up);
+        }
     budget -= was - cap;
     return held;
 }

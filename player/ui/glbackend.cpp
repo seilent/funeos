@@ -832,11 +832,16 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
     if (!l.painted || l.over || key <= 0)
         return false;
     if (d) {
-        int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t) * (both ? 2 : 1);
-        if (held(key, gpu_key((uint16_t)key, l), l.ver))
+        uint32_t id = gpu_key((uint16_t)key, l), ver = 0, layer = 0;
+        int stride = 0;
+        Rect owed;
+        bool cur = held(key, id, l.ver);
+        bool kept = !now(key, &stride, true, &owed, &ver, &layer) || (layer == id && ver == l.ver && owed.empty());
+        if (cur && (!both || kept))
             return true;
+        int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t) * (both && !cur ? 2 : 1);
         GpuWrite w;
-        if (budget < row || !write(key, gpu_key((uint16_t)key, l), l.ver, both, w, true, d))
+        if (budget < row || !write(key, id, l.ver, both && !cur, w, true, d))
             return false;
         SpanRows sr = span_rows(w, l.t.h, shape(key), budget, row);
         prof::Scope pc(prof::Copy);

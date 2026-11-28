@@ -8497,6 +8497,12 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome)
     Owed o(fonts_, snap_owed_);
     snapshot_state(now);
     prof::Scope pl(prof::Layer0);
+#ifdef FD_BOARD_A105
+    if (pane_diffs()) {
+        pane_snap(now, hide_focus, covered, chrome);
+        return;
+    }
+#endif
     layer0_gen_++;
     render_snapshot(layer_[0].surface(), now, hide_focus, covered, chrome);
 }
@@ -37484,6 +37490,54 @@ void App::pane_bind(int k)
     GpuSlotSize want = backend_.shape(role);
     l.over = l.t.w > want.w || l.t.h > want.h;
     l.painted = true;
+}
+
+bool App::pane_diffs() const { return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_; }
+
+void App::pane_snap(int64_t now, bool hide_focus, bool covered, bool chrome)
+{
+    if (pane_scr_.pix.empty())
+        pane_scr_ = Buffer(kPortraitW, kPortraitH);
+    Surface was = layer_[0].surface(), scr = pane_scr_.surface();
+    for (int y = 0; y < kPortraitH; y++)
+        std::copy(was.row(y), was.row(y) + kPortraitW, scr.row(y));
+    render_snapshot(scr, now, hide_focus, covered, chrome);
+    pane_take(scr);
+}
+
+void App::pane_take(const Surface& fresh)
+{
+    Surface dst = layer_[0].surface();
+    std::vector<Rect> rs, bands;
+    np_diff(fresh, nullptr, dst, nullptr, 0, kScreen, rs);
+    for (const Rect& r : rs) {
+        if (!bands.empty() && r.y0 <= bands.back().y1)
+            bands.back() = bands.back().unite(r);
+        else
+            bands.push_back(r);
+    }
+    if (bands.size() > 4) {
+        Rect all;
+        for (const Rect& b : bands)
+            all = all.empty() ? b : all.unite(b);
+        bands.assign(1, all);
+    }
+    for (const Rect& b : bands) {
+        for (int y = b.y0; y < b.y1; y++)
+            std::copy(fresh.row(y) + b.x0, fresh.row(y) + b.x1, dst.row(y) + b.x0);
+        pane_line(b);
+    }
+}
+
+void App::pane_line(Rect r)
+{
+    uint32_t was = layer0_gen_;
+    bool clean = piv_lseen_[0] == was;
+    layer0_gen_++;
+    piv_log_[0].add(piv_lver_[0], piv_lver_[0] + 1, r);
+    piv_lver_[0]++;
+    if (clean)
+        piv_lseen_[0] = layer0_gen_;
 }
 
 #ifndef FD_ALSA

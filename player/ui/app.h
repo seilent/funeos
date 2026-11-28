@@ -3084,6 +3084,10 @@ private:
     void over_bind(const Frame& f);
     bool panel_bind(Rect at);
     bool over_lowers() const;
+    bool pane_diffs() const;
+    void pane_take(const Surface& fresh);
+    void pane_line(Rect r);
+    void pane_snap(int64_t now, bool hide_focus, bool covered, bool chrome);
     GpuLayer* gpu_layer(uint16_t id);
     const GpuLayer* gpu_layer(uint16_t id) const;
     GpuLayer* gpu_twin_key(int key);
@@ -4422,6 +4426,7 @@ private:
     std::vector<int> twin_bands_;
     size_t twin_next_ = 0, twin_need_ = 0;
     Buffer twin_free_{0, 0};
+    Buffer pane_scr_{0, 0};
     std::vector<uint8_t> twin_free_m_;
     std::vector<Rect> twin_free_owed_;
     uint32_t twin_free_bands_ = 0, twin_free_ver_ = 0;

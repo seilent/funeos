@@ -700,7 +700,7 @@ private:
         bool vert = false, cut = false, picked = false, grouped = false, widen = false;
         MvPick pick, lower;
         Rect ink, glyphs;
-        int64_t reveal = 0, leave = -1, cut_e = 0, lag = 0, settle = 0;
+        int64_t reveal = 0, leave = -1, cut_e = 0, lag = 0, settle = 0, wait = 0, in_at = -1, in_pos = -1, lift = 0;
         uint32_t ground = 0;
         std::shared_ptr<const MvPlan> plan;
         bool posted = false, ready = false;
@@ -715,7 +715,8 @@ private:
         Rect rule[2];
         int64_t from = -1, until = -1, at = 0;
         MvPick pick;
-        bool picked = false;
+        bool picked = false, on = false;
+        std::shared_ptr<const MvAtlas> job;
     };
     std::vector<MvRules> mv_rules_;
     std::vector<uint8_t> mv_rule_cov_;
@@ -734,11 +735,13 @@ private:
     };
     void mv_begin();
     void mv_drop();
+    void mv_late_line();
     void mv_drop_ground();
     void mv_text_drop();
     void mv_leave(int64_t now);
     const MvSlot* mv_find(int phrase) const;
     void mv_card_swap(int64_t now, int64_t pos);
+    int mv_card_fade(int64_t now) const;
     void mv_step(int64_t now);
     void mv_track(int64_t now);
     void mv_want(int64_t now);
@@ -841,6 +844,8 @@ private:
     uint64_t mv_key_ = 0;
     uint32_t mv_gen_ = 0, mv_slot_gen_ = 0;
     mutable uint32_t mv_drop_ = 0;
+    uint32_t mv_late_ = 0, mv_lost_ = 0;
+    int64_t mv_late_ms_ = 0;
     mutable int mv_cut_said_ = 3;
     mutable bool mv_whole_said_ = false;
     mutable std::vector<Rect> mv_spans_;

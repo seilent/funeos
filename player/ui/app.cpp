@@ -9504,7 +9504,7 @@ void App::mv_tick(int64_t now)
     if (!mv_img_set_ && clear && mv_asked_ != want && mv_fail_ != want && (mv_held_ != want || now >= mv_held_until_)) {
         int w = Saver::mv_w(), h = Saver::mv_h();
         long need = mv_need_kb(w, h);
-        if (!room_wait(now, mv_room_, "mv ground", want, need, true))
+        if (!room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still()))
             return;
         MvAsk a;
         a.id = want;
@@ -22764,7 +22764,7 @@ bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, cons
     return ok;
 }
 
-bool App::room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, long need, bool yield,
+bool App::room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, long need, bool yield, bool still,
                     const Image* tile)
 {
     if (w.id != id) {
@@ -22773,18 +22773,18 @@ bool App::room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, lon
         w.need = need;
         w.yield = yield;
         w.seq = room_seq_;
-        if (!room_still() && cover_anon_ < 0 && cover_avail_ < 0) {
+        if (!still && cover_anon_ < 0 && cover_avail_ < 0) {
             w.held = w.unread = true;
             return false;
         }
-        w.held = !cover_room(now, what, id, need, tile, yield, true, room_still());
+        w.held = !cover_room(now, what, id, need, tile, yield, true, still);
         w.seq = room_seq_;
         return !w.held;
     }
     if (!w.held)
         return false;
     bool stale = now - cover_read_at_ >= kAheadReadMs;
-    if ((!stale && w.seq == room_seq_ && !w.unread) || !room_still())
+    if ((!stale && w.seq == room_seq_ && !w.unread) || !still)
         return false;
     w.held = !cover_room(now, what, id, w.need, tile, w.yield, w.unread);
     w.unread = false;

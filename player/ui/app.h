@@ -2631,7 +2631,7 @@ private:
         uint32_t seq = 0;
         bool held = false, yield = false, unread = false;
     };
-    bool room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, long need, bool yield,
+    bool room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, long need, bool yield, bool still,
                    const Image* tile = nullptr);
     bool room_still() const;
     void room_freed();

@@ -579,6 +579,7 @@ private:
     struct KeyRec {
         uint32_t serial = 0, used = 0;
         int n = 0, buf[2] = {-1, -1};
+        bool said = false;
     };
     struct PackRec {
         int buf = -1;

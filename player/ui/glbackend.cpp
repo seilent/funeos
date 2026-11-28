@@ -208,8 +208,8 @@ bool GlBackend::open()
         r = KeyRec{};
     open_ = true;
     for (int k = 1; k <= kGpuLastKey; k++)
-        if (resident(k) && !bind(k, 1))
-            fprintf(stderr, "funeos: gl pool class %d is short for key %d\n", gpu_key_def(k).cls, k);
+        if (resident(k))
+            bind(k, 1);
     p_->gpu_attach(&table_);
     return true;
 }
@@ -241,8 +241,11 @@ bool GlBackend::bind(int key, int tiers)
     if (gpu_key_def(key).packed)
         return bind_packed(key, tiers);
     int cls = gpu_key_def(key).cls, need = table_.bufs(key);
-    if (!make_room(cls, need, tiers, key))
+    if (!make_room(cls, need, tiers, key)) {
+        if (!std::exchange(r.said, true))
+            fprintf(stderr, "funeos: gl pool class %d is short for key %d\n", cls, key);
         return false;
+    }
     SlotBuf got[2];
     int n = 0;
     for (size_t i = 0; i < pool_.size() && n < need; i++)

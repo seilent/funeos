@@ -1111,7 +1111,8 @@ mvChorusRun 2 count
 mvBlurLevels 3 count
 mvBlur 1.5 u
 color.mvWhite #EEF9FB rgb
-mvDarkL 52.5 lstar
+mvDarkL 70 lstar
+mvDarkFlat 15 lstar
 mvDarkC 17 chroma
 mvDarkCOver 10 chroma
 mvDarkL0 36 lstar
@@ -1121,7 +1122,6 @@ mvContrast 4.5 ratio
 mvHalo 0.75 u
 mvHaloFade 1.6 u
 mvHaloDark 20 luma
-mvGlowR 1 u
 mvGrid 16 count
 mvBands 8 count
 mvFlash 0.97 alpha

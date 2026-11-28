@@ -207,8 +207,8 @@ public:
     struct MvPick {
         uint32_t ink = 0, halo = 0;
         int halo_a = 0;
-        bool dark = false, glow = false;
-        double L = 0, H = 0, C = 0, contrast = 0, low = 0, ring0 = 0, ring1 = 0;
+        bool dark = false;
+        double L = 0, H = 0, C = 0, lo = 0, hi = 0, contrast = 0, ring0 = 0, ring1 = 0;
     };
     struct MvLaid {
         int phrase = -1, px = 0, rows = 0;
@@ -754,10 +754,11 @@ private:
     void mv_lab_start();
     static void mv_lab_build(MvLab& j, const Image& g);
     double mv_gain(const Rect& r) const;
-    MvPick mv_pick(const Rect& box, int phrase, const std::vector<MvPose>& poses) const;
+    MvPick mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses) const;
+    static std::vector<Rect> mv_boxes(const MvSlot& s, int run);
+    std::vector<MvPose> mv_path(const MvSlot& s) const;
     bool mv_take_pick(MvSlot& s);
     bool mv_lay_card(MvSlot& s);
-    static Rect mv_card_line(const MvSlot& s, bool low);
     void mv_hold(MvSlot& s, bool sync);
     int64_t mv_raw(int64_t now) const;
     bool mv_moving(int64_t now) const;

@@ -1139,7 +1139,8 @@ inline constexpr Token kTokens[] = {
     {"mvBlurLevels", "3", "count", 196608},
     {"mvBlur", "1.5", "u", 98304},
     {"color.mvWhite", "#EEF9FB", "rgb", 0xEEF9FB},
-    {"mvDarkL", "52.5", "lstar", 3440640},
+    {"mvDarkL", "70", "lstar", 4587520},
+    {"mvDarkFlat", "15", "lstar", 983040},
     {"mvDarkC", "17", "chroma", 1114112},
     {"mvDarkCOver", "10", "chroma", 655360},
     {"mvDarkL0", "36", "lstar", 2359296},
@@ -1149,7 +1150,6 @@ inline constexpr Token kTokens[] = {
     {"mvHalo", "0.75", "u", 49152},
     {"mvHaloFade", "1.6", "u", 104858},
     {"mvHaloDark", "20", "luma", 1310720},
-    {"mvGlowR", "1", "u", 65536},
     {"mvGrid", "16", "count", 1048576},
     {"mvBands", "8", "count", 524288},
     {"mvFlash", "0.97", "alpha", 63570},
@@ -2970,16 +2970,16 @@ inline constexpr int32_t mvBlurLevels = (int32_t)kTokens[1110].num;
 inline constexpr int32_t mvBlur = (int32_t)kTokens[1111].num;
 inline constexpr uint32_t color_mvWhite = (uint32_t)kTokens[1112].num;
 inline constexpr int32_t mvDarkL = (int32_t)kTokens[1113].num;
-inline constexpr int32_t mvDarkC = (int32_t)kTokens[1114].num;
-inline constexpr int32_t mvDarkCOver = (int32_t)kTokens[1115].num;
-inline constexpr int32_t mvDarkL0 = (int32_t)kTokens[1116].num;
-inline constexpr int32_t mvDarkMin = (int32_t)kTokens[1117].num;
-inline constexpr int32_t mvDarkStep = (int32_t)kTokens[1118].num;
-inline constexpr int32_t mvContrast = (int32_t)kTokens[1119].num;
-inline constexpr int32_t mvHalo = (int32_t)kTokens[1120].num;
-inline constexpr int32_t mvHaloFade = (int32_t)kTokens[1121].num;
-inline constexpr int32_t mvHaloDark = (int32_t)kTokens[1122].num;
-inline constexpr int32_t mvGlowR = (int32_t)kTokens[1123].num;
+inline constexpr int32_t mvDarkFlat = (int32_t)kTokens[1114].num;
+inline constexpr int32_t mvDarkC = (int32_t)kTokens[1115].num;
+inline constexpr int32_t mvDarkCOver = (int32_t)kTokens[1116].num;
+inline constexpr int32_t mvDarkL0 = (int32_t)kTokens[1117].num;
+inline constexpr int32_t mvDarkMin = (int32_t)kTokens[1118].num;
+inline constexpr int32_t mvDarkStep = (int32_t)kTokens[1119].num;
+inline constexpr int32_t mvContrast = (int32_t)kTokens[1120].num;
+inline constexpr int32_t mvHalo = (int32_t)kTokens[1121].num;
+inline constexpr int32_t mvHaloFade = (int32_t)kTokens[1122].num;
+inline constexpr int32_t mvHaloDark = (int32_t)kTokens[1123].num;
 inline constexpr int32_t mvGrid = (int32_t)kTokens[1124].num;
 inline constexpr int32_t mvBands = (int32_t)kTokens[1125].num;
 inline constexpr int32_t mvFlash = (int32_t)kTokens[1126].num;

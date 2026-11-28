@@ -333,7 +333,8 @@ constexpr int kMvBands = tok::mvBands >> kFxBits;
 constexpr uint32_t kMvInk = kWhite;
 constexpr uint32_t kMvWhite = tok::color_mvWhite;
 constexpr uint32_t kMvShade = tok::color_black;
-constexpr int kMvCellDiv = 2, kMvTail = 3, kMvFxDiv = 4, kMvGrainDiv = 2, kMvUnits = 10;
+constexpr int kMvCellDiv = 2, kMvTail = 3, kMvFxDiv = 4, kMvGrainDiv = 2, kMvUnits = 10, kMvPathSteps = 16;
+constexpr int64_t kMvPathMs = 100;
 
 fx ratio(int64_t t, int64_t d) { return d > 0 ? (fx)(std::clamp<int64_t>(t, 0, d) * kOne / d) : kOne; }
 
@@ -527,6 +528,14 @@ uint32_t mv_lch(double l, double c, double h)
     }
     auto q = [](double v) { return (uint32_t)std::lround(mv_gam(v)); };
     return q(r) << 16 | q(g) << 8 | q(b);
+}
+
+double mv_on(const Saver::MvPick& p, const Saver::MvPick& on)
+{
+    double y = mv_y_of(p.ink);
+    if (p.dark)
+        return on.dark ? mv_contrast(y, mv_lab_r((on.lo + 16) / 116)) : 0;
+    return mv_contrast(y, mv_lin(mv_gam(mv_lab_r((on.hi + 16) / 116)) * (1 - p.halo_a / 256.0)));
 }
 
 void mv_ring(std::vector<uint8_t>& out, const std::vector<uint8_t>& a, int w, int h, double r0, double r1)
@@ -5895,13 +5904,31 @@ Saver::MvLaid Saver::mv_card_laid() const
     return {s.phrase, s.px, s.rows, s.vert, s.cut, s.ink, s.kind, s.lead, s.pick, {}, {}, s.track, 0};
 }
 
-Rect Saver::mv_card_line(const MvSlot& s, bool low)
+std::vector<Rect> Saver::mv_boxes(const MvSlot& s, int run)
 {
-    Rect r = low || !s.job ? Rect{} : s.job->pill;
-    for (const MvGlyph& g : s.g)
-        if (g.run == (int)low)
-            r = r.empty() ? g.box : r.unite(g.box);
-    return r.empty() ? s.ink : Rect{r.x0 + s.x, r.y0 + s.y, r.x1 + s.x, r.y1 + s.y};
+    std::vector<Rect> v;
+    for (size_t k = 0; k < s.g.size(); k++) {
+        if (run >= 0 && s.g[k].run != run)
+            continue;
+        Rect b = s.wide && k < s.wide->g.size() ? s.g[k].box.unite(s.wide->g[k].box) : s.g[k].box;
+        v.push_back({b.x0 + s.x, b.y0 + s.y, b.x1 + s.x, b.y1 + s.y});
+    }
+    if (v.empty())
+        v.push_back(s.ink);
+    return v;
+}
+
+std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s) const
+{
+    if (!s.plan || s.phrase < 0 || (size_t)s.phrase >= s.plan->lines.size())
+        return {mv_last_};
+    int64_t t0 = s.plan->lines[(size_t)s.phrase].ms + s.lag,
+            t2 = std::max(t0, mv_off_in(*s.plan, s.phrase) + s.lag),
+            n = std::clamp<int64_t>((t2 - t0) / kMvPathMs, 1, kMvPathSteps);
+    std::vector<MvPose> v;
+    for (int64_t k = 0; k <= n; k++)
+        v.push_back(mv_pose(*s.plan, mv_walk_, t0 + (t2 - t0) * k / n));
+    return v;
 }
 
 size_t Saver::mv_bytes() const
@@ -6829,7 +6856,7 @@ void Saver::mv_lab_build(MvLab& j, const Image& g)
     }
 }
 
-Saver::MvPick Saver::mv_pick(const Rect& box, int phrase, const std::vector<MvPose>& poses) const
+Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses) const
 {
     const MvLab* j = mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) ? mv_lab_.get() : nullptr;
     auto lab_of = [](uint32_t c) { return mv_to_lab(mv_lin(c >> 16 & 255), mv_lin(c >> 8 & 255), mv_lin(c & 255)); };
@@ -6837,6 +6864,9 @@ Saver::MvPick Saver::mv_pick(const Rect& box, int phrase, const std::vector<MvPo
         std::nth_element(v.begin(), v.begin() + (ptrdiff_t)(v.size() / 2), v.end());
         return v[v.size() / 2];
     };
+    Rect box;
+    for (const Rect& b : boxes)
+        box = box.empty() ? b : box.unite(b);
     double gain = std::clamp(mv_gain(box), 0.0, 1.0);
     auto gained = [gain](const MvLabC& c) {
         double r = 0, g = 0, b = 0;
@@ -6854,15 +6884,22 @@ Saver::MvPick Saver::mv_pick(const Rect& box, int phrase, const std::vector<MvPo
             A.push_back(v.a);
             B.push_back(v.b);
         };
-        int step = j ? std::max(1, (int)std::lround(j->cell * ps.scale / 65536.0)) : 1;
-        for (int y = box.y0; j && y < box.y1; y += step)
-            for (int x = box.x0; x < box.x1; x += step) {
-                double px = 0, py = 0;
-                mv_unview(ps, x + 0.5, y + 0.5, px, py);
-                int cx = std::clamp((int)(px / j->cell), 0, j->w - 1), cy = std::clamp((int)(py / j->cell), 0, j->h - 1);
-                const uint8_t* c = &j->lab[3 * ((size_t)cy * j->w + cx)];
-                take({c[0] / 2.55, c[1] - 128.0, c[2] - 128.0});
-            }
+        int full = j ? std::max(1, (int)std::lround(j->cell * ps.scale / 65536.0)) : 1, step = std::max(1, full / 2);
+        std::vector<uint8_t> hit(j ? (size_t)j->w * j->h : 0, 0);
+        for (const Rect& b : boxes)
+            for (int y = b.y0; j && y < b.y1; y += step)
+                for (int x = b.x0; x < b.x1; x += step) {
+                    double px = 0, py = 0;
+                    mv_unview(ps, x + 0.5, y + 0.5, px, py);
+                    int cx = std::clamp((int)(px / j->cell), 0, j->w - 1),
+                        cy = std::clamp((int)(py / j->cell), 0, j->h - 1);
+                    size_t at = (size_t)cy * j->w + cx;
+                    if (hit[at])
+                        continue;
+                    hit[at] = 1;
+                    const uint8_t* c = &j->lab[3 * at];
+                    take({c[0] / 2.55, c[1] - 128.0, c[2] - 128.0});
+                }
         if (L.empty())
             take(lab_of(kMvBg));
         MvLabC here = gained({med(L), med(A), med(B)});
@@ -6874,51 +6911,43 @@ Saver::MvPick Saver::mv_pick(const Rect& box, int phrase, const std::vector<MvPo
         m = gained(lab_of(kMvBg));
         lo = hi = m.L;
     }
-    double yg = y_of(m.L), ylo = y_of(gained({lo, 0, 0}).L), yhi = y_of(gained({hi, 0, 0}).L);
+    double yg = y_of(m.L);
     auto num = [](int32_t v) { return v / 65536.0; };
     double floor = num(tok::mvContrast);
     MvPick p;
     p.L = m.L;
     p.C = std::hypot(m.a, m.b);
     p.H = std::fmod(std::atan2(m.b, m.a) * 180 / M_PI + 360, 360);
+    p.lo = gained({lo, 0, 0}).L;
+    p.hi = gained({hi, 0, 0}).L;
     p.halo = kMvShade;
-    if (p.L >= num(tok::mvDarkL)) {
-        p.dark = true;
+    double ylo = y_of(p.lo), yhi = y_of(p.hi);
+    if (p.lo >= num(tok::mvDarkL) && p.hi - p.lo <= num(tok::mvDarkFlat)) {
         double c = std::min(num(tok::mvDarkC), p.C + num(tok::mvDarkCOver)), h = p.H * M_PI / 180;
-        double step = std::max(0.5, num(tok::mvDarkStep)), low = num(tok::mvDarkMin), y = 0;
+        double step = std::max(0.5, num(tok::mvDarkStep)), low = num(tok::mvDarkMin);
         for (double l = num(tok::mvDarkL0);; l -= step) {
             p.ink = mv_lch(std::max(l, low), c, h);
-            y = mv_y_of(p.ink);
-            p.contrast = mv_contrast(y, yg);
+            p.contrast = mv_contrast(mv_y_of(p.ink), ylo);
             if (p.contrast >= floor || l - step < low)
                 break;
         }
-        p.low = mv_contrast(y, ylo);
-        p.glow = p.low < floor;
-        if (p.glow) {
-            double base = mv_gam(ylo), need = mv_gam(std::min(1.0, floor * (y + 0.05) - 0.05));
-            double lift = std::clamp((need - base) / std::max(1.0, 255 - base), 0.0, 1.0);
-            p.halo = kMvInk;
-            p.halo_a = std::min(256, (int)std::ceil(256 * lift));
-            p.low = mv_contrast(y, mv_lin(base + p.halo_a / 256.0 * (255 - base)));
-        }
+        p.dark = p.contrast >= floor;
         p.ring0 = 0;
-        p.ring1 = std::max(1.0, std_to_px(tok::mvGlowR) / 65536.0);
-    } else {
+        p.ring1 = 1;
+    }
+    if (!p.dark) {
         p.ink = kMvWhite;
         double yw = mv_y_of(p.ink), yf = std::max(0.0, (yw + 0.05) / floor - 0.05), lf = mv_gam(yf),
                lmed = mv_gam(yg), lmax = mv_gam(yhi);
         double a = std::max(num(tok::mvHaloDark) / std::max(1.0, lmed), lmax > lf ? 1 - lf / lmax : 0.0);
         a = std::clamp(a, 0.0, 1.0);
-        p.halo_a = (int)std::lround(256 * a);
-        p.contrast = mv_contrast(yw, mv_lin(lmax * (1 - a)));
-        p.low = p.contrast;
+        p.halo_a = std::min(256, (int)std::ceil(256 * a));
+        p.contrast = mv_contrast(yw, mv_lin(lmax * (1 - p.halo_a / 256.0)));
         p.ring0 = std::max(1.0, std_to_px(tok::mvHalo) / 65536.0);
         p.ring1 = std::max(p.ring0 + 1, std_to_px(tok::mvHaloFade) / 65536.0);
     }
-    log_info("funeos: mv: block %d L %.1f H %.0f C %.1f pick %s ink #%06X halo %d contrast %.2f low %.2f\n", phrase,
-             p.L, p.H, p.C, p.dark ? (p.glow ? "dark glow" : "dark") : "white", (unsigned)p.ink, p.halo_a, p.contrast,
-             p.low);
+    log_info("funeos: mv: block %d L %.1f H %.0f C %.1f lo %.1f hi %.1f pick %s ink #%06X halo %d contrast %.2f\n",
+             phrase, p.L, p.H, p.C, p.lo, p.hi, p.dark ? "dark" : "white", (unsigned)p.ink, p.halo_a, p.contrast);
     return p;
 }
 
@@ -6940,33 +6969,25 @@ bool Saver::mv_take_pick(MvSlot& s)
         else if (l && s.kind == MvKind::Vert && l->pair >= 0 && l->pair < s.phrase && r.phrase == l->pair)
             from = &r;
     }
-    if (from && !own) {
-        if (!from->picked)
-            return false;
-        s.pick = from->pick;
-    } else {
-        Rect box = s.ink;
-        int gap = px(tok::mvRuleGap);
-        if (own)
-            box = own->rule[0].unite(own->rule[1]);
-        else if (&s == &mv_card_)
-            box = mv_card_line(s, false);
-        else
-            box = {box.x0 - gap, box.y0 - gap, box.x1 + gap, box.y1 + gap};
-        std::vector<MvPose> poses;
-        if (l && s.plan) {
-            int64_t t0 = l->ms + s.lag, t2 = std::max(t0, mv_off_in(*s.plan, s.phrase) + s.lag);
-            for (int64_t at : {t0, std::min(t2, t0 + s.reveal), t2})
-                poses.push_back(mv_pose(*s.plan, mv_walk_, at));
-        } else {
-            poses.push_back(mv_last_);
-        }
-        s.pick = mv_pick(box, s.phrase, poses);
-        s.lower = &s == &mv_card_ ? mv_pick(mv_card_line(s, true), s.phrase, poses) : s.pick;
-        if (own) {
-            own->pick = s.pick;
-            own->picked = true;
-        }
+    if (from && !own && !from->picked)
+        return false;
+    bool card = &s == &mv_card_;
+    std::vector<MvPose> poses = mv_path(s);
+    s.pick = mv_pick(mv_boxes(s, card ? 0 : -1), s.phrase, poses);
+    double kept = from && !own ? mv_on(from->pick, s.pick) : 0;
+    if (kept >= tok::mvContrast / 65536.0) {
+        s.pick.ink = from->pick.ink;
+        s.pick.halo = from->pick.halo;
+        s.pick.halo_a = from->pick.halo_a;
+        s.pick.dark = from->pick.dark;
+        s.pick.ring0 = from->pick.ring0;
+        s.pick.ring1 = from->pick.ring1;
+        s.pick.contrast = kept;
+    }
+    s.lower = card ? mv_pick(mv_boxes(s, 1), s.phrase, poses) : s.pick;
+    if (own) {
+        own->pick = s.pick;
+        own->picked = true;
     }
     s.picked = true;
     if (&s == &mv_card_) {
@@ -7062,7 +7083,7 @@ bool Saver::mv_lay_card(MvSlot& s)
     s.x = fit(kPortraitW / 2, m - j->ink.x0, kPortraitW - m - j->ink.x1);
     s.y = fit(fx_round(fx_mul(tok::mvCardY, fx_int(kPortraitH))) - tall / 2, m - j->ink.y0, kPortraitH - m - j->ink.y1);
     s.ink = {j->ink.x0 + s.x, j->ink.y0 + s.y, j->ink.x1 + s.x, j->ink.y1 + s.y};
-    j->pad = (int)std::ceil(std::max(std_to_px(tok::mvHaloFade), std_to_px(tok::mvGlowR)) / 65536.0) + 2;
+    j->pad = (int)std::ceil(std_to_px(tok::mvHaloFade) / 65536.0) + 2;
     j->cut = title_.empty() || artist_.empty() ? 0 : tall + gap / 2 - j->ink.y0 + j->pad;
     s.job = std::move(j);
     return true;
@@ -7145,8 +7166,8 @@ void Saver::mv_want(int64_t now)
     if (mv_card_.picked && mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) &&
         mv_lab_ != mv_card_lab_) {
         mv_card_lab_ = mv_lab_;
-        flip = mv_pick(mv_card_line(mv_card_, false), -1, {mv_last_}).dark != mv_card_.pick.dark ||
-               mv_pick(mv_card_line(mv_card_, true), -1, {mv_last_}).dark != mv_card_.lower.dark;
+        flip = mv_pick(mv_boxes(mv_card_, 0), -1, {mv_last_}).dark != mv_card_.pick.dark ||
+               mv_pick(mv_boxes(mv_card_, 1), -1, {mv_last_}).dark != mv_card_.lower.dark;
     }
     if (!same || (mv_card_.job && flip)) {
         if (mv_card_.job)

@@ -180,12 +180,14 @@ std::string driver_text(const DriverPkg& p)
 std::string driver_other(const std::string& log)
 {
     const std::string key = "other driver ";
-    size_t at = log.rfind(key);
-    if (at == std::string::npos || (at > 0 && log[at - 1] != '\n'))
-        return "";
-    size_t end = log.find('\n', at);
-    size_t stop = end == std::string::npos ? log.size() : end;
-    std::string name = log.substr(at + key.size(), stop - at - key.size());
+    std::string name;
+    for (size_t at = 0; at < log.size();) {
+        size_t end = log.find('\n', at);
+        size_t stop = end == std::string::npos ? log.size() : end;
+        if (log.compare(at, key.size(), key) == 0)
+            name = log.substr(at + key.size(), stop - at - key.size());
+        at = stop + 1;
+    }
     if (name.empty())
         return "";
     return "Windows uses another driver (" + name + ") for the player's connection. In Device Manager, uninstall the "
@@ -454,7 +456,7 @@ bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::s
     }
     std::string pipe = "\\\\.\\pipe\\funeos-drivers-" + random_hex(8);
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)",
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)",
                                                               SDDL_REVISION_1, &sd, nullptr)) {
         log += "pipe: security descriptor error " + std::to_string(GetLastError()) + "\n";
         why = kDriverFailed;

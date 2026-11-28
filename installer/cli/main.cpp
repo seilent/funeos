@@ -88,7 +88,7 @@ std::string read_line()
 
 class ConsoleUi : public Ui {
 public:
-    ConsoleUi(Clock& c, Log& l, const std::string& data) : clock_(c), log_(l), data_(data) {}
+    ConsoleUi(Clock& c, Log& l) : clock_(c), log_(l) {}
 
     void gate(Gate g, const std::string& text) override
     {
@@ -197,7 +197,6 @@ private:
 #endif
     Clock& clock_;
     Log& log_;
-    std::string data_;
     uint64_t last_ = 0;
     bool told_ = false;
     std::string name_, text_;
@@ -354,7 +353,7 @@ int flow(const std::string& data, const Args& args)
     for (const std::string& w : env.warnings)
         printf("warning: %s\n", w.c_str());
     catch_stop();
-    ConsoleUi ui(clock, log, data);
+    ConsoleUi ui(clock, log);
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
     io.release = install ? &env.release : nullptr;
     io.data = data;

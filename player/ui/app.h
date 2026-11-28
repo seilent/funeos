@@ -2841,6 +2841,7 @@ private:
     bool row_reopen(int64_t now);
     void draw_overlay(int64_t now, Presenter& p);
     void overlay_layer(int64_t now);
+    Rect over_render(LayerBuf& b, int64_t now);
     int overlay_dur() const;
     struct JumpLook {
         fx page = kOne, alpha = kOne;
@@ -3081,17 +3082,21 @@ private:
     static int over_role(uint16_t layer);
     GpuLayer* over_gpu(int role);
     bool over_source(const Op& o, GlSrc& s) const;
-    bool pane_src(int role, GlSrc& s) const;
     void over_bind(const Frame& f);
     bool panel_bind(Rect at);
     bool over_lowers() const;
     bool over_page_ok() const;
     bool pane_diffs() const;
+    void ovpage_sync();
+    bool ovpage_current() const;
+    void ovpage_bind();
     void pane_take(const Surface& fresh);
-    void pane_line(Rect r);
     void pane_snap(int64_t now, bool hide_focus, bool covered, bool chrome);
+    bool panel_diffs() const;
+    void panel_take(int64_t now);
     bool over_put(int64_t& budget);
     bool over_held() const;
+    bool over_both(int role) const;
     bool panel_held() const;
     int panel_rows() const;
     int64_t panel_short(int rows) const;
@@ -3867,7 +3872,6 @@ private:
     DamageLog over_log_;
     Rect over_band_, over_panel_;
     int over_need_ = 0;
-    uint32_t over_base_[2][2] = {};
     int over_press_drawn_ = -1, over_focus_drawn_ = -1;
     bool over_press_ = false, over_banded_ = false;
     void over_whole();
@@ -4390,7 +4394,7 @@ private:
     Rect gpu_mark_r_;
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
-    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_peek_, gpu_panel_;
+    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_peek_, gpu_panel_, gpu_ovpage_;
     GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Glow1];
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};
@@ -4451,6 +4455,7 @@ private:
     size_t twin_next_ = 0, twin_need_ = 0;
     Buffer twin_free_{0, 0};
     Buffer pane_scr_{0, 0};
+    LayerBuf over_scr_{0, 0};
     std::vector<uint8_t> twin_free_m_;
     std::vector<Rect> twin_free_owed_;
     uint32_t twin_free_bands_ = 0, twin_free_ver_ = 0;
@@ -4464,6 +4469,10 @@ private:
     uint32_t word_run_ = 0;
     uint32_t peek_gen_ = 0;
     int64_t gpu_lead_ = 0;
+    Buffer ovpage_{0, 0};
+    DamageLog ovpage_log_;
+    uint32_t ovpage_ver_ = 0, ovpage_seen_ = 0;
+    bool ovpage_synced_ = false;
 #ifndef FD_ALSA
     int64_t shot_pt_ = -1;
     fx shot_t_ = 0;

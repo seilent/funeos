@@ -8503,12 +8503,6 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome)
     Owed o(fonts_, snap_owed_);
     snapshot_state(now);
     prof::Scope pl(prof::Layer0);
-#ifdef FD_BOARD_A105
-    if (pane_diffs()) {
-        pane_snap(now, hide_focus, covered, chrome);
-        return;
-    }
-#endif
     layer0_gen_++;
     render_snapshot(layer_[0].surface(), now, hide_focus, covered, chrome);
 }
@@ -25922,6 +25916,8 @@ App::GpuLayer* App::gpu_twin_key(int key)
         return &gpu_pane_a_;
     if (key == gl::OvPanel)
         return &gpu_panel_;
+    if (key == gl::OvPage)
+        return &gpu_ovpage_;
     return nullptr;
 }
 
@@ -26228,6 +26224,7 @@ void App::gpu_lost()
     n.rows = 0;
     n.stamp = 0;
     np_snap_ok_ = false;
+    gpu_ovpage_.painted = gpu_panel_.painted = false;
 #endif
     backend_.lost();
     full_redraw("gpu_lost");
@@ -34673,19 +34670,31 @@ void App::overlay_layer(int64_t now)
             over_band_ = band;
             over_banded_ = true;
         } else if (!same) {
-            menu_scratch();
-            Canvas lc = layer_canvas(layer_[1]);
-            if (over_ == Over::Keyboard) {
-                kbd_.render(lc, fonts_, false, toast_.visible(now));
-                layer_bounds_ = kScreen;
-            } else {
-                layer_bounds_ = menu_.render(lc, fonts_, now, false);
+#ifdef FD_BOARD_A105
+            if (panel_diffs()) {
+                panel_take(now);
+                fonts_.begin_frame(kGlyphCap);
+                over_dirty_ = over_press_ = false;
+                return;
             }
+#endif
+            menu_scratch();
+            layer_bounds_ = over_render(layer_[1], now);
             over_whole();
         }
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = over_press_ = false;
     }
+}
+
+Rect App::over_render(LayerBuf& b, int64_t now)
+{
+    Canvas lc = layer_canvas(b);
+    if (over_ == Over::Keyboard) {
+        kbd_.render(lc, fonts_, false, toast_.visible(now));
+        return kScreen;
+    }
+    return menu_.render(lc, fonts_, now, false);
 }
 
 Toast::Place App::toast_place(int64_t now) const
@@ -34719,6 +34728,12 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.key = tok::color_bg;
         r.fmt = LayerFmt::Opaque;
         r.gen = app->layer0_gen_;
+#ifdef FD_BOARD_A105
+        if (app->over_landing_) {
+            r.s = app->ovpage_.surface();
+            r.gen = app->ovpage_ver_ + 1;
+        }
+#endif
         return true;
     }
     if (id == kOvThumb) {
@@ -35022,7 +35037,7 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
     if (gpu) {
         over_bind(over_fr_);
         int64_t need = std::min(over_owed(gl::OvPanel), panel_short(over_need_ - gpu_panel_.at.y0));
-        o.cold = !over_leading_ && over_owed(gl::PaneA) + need > kGpuUpTick;
+        o.cold = !over_leading_ && over_owed(gl::OvPage) + need > kGpuUpTick;
     }
 #else
     HomeHooks h(*this);
@@ -35042,12 +35057,12 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
 #ifdef FD_BOARD_A105
 int App::over_role(uint16_t layer)
 {
-    return layer == kOvPage ? gl::PaneA : layer == kOvLayer || layer == kOvCover ? gl::OvPanel : 0;
+    return layer == kOvPage ? gl::OvPage : layer == kOvLayer || layer == kOvCover ? gl::OvPanel : 0;
 }
 
 App::GpuLayer* App::over_gpu(int role)
 {
-    return role == gl::PaneA ? &gpu_pane_a_ : role == gl::OvPanel ? &gpu_panel_ : nullptr;
+    return role == gl::OvPage ? &gpu_ovpage_ : role == gl::OvPanel ? &gpu_panel_ : nullptr;
 }
 
 bool App::over_lowers() const
@@ -35066,8 +35081,15 @@ bool App::over_source(const Op& o, GlSrc& s) const
     int role = over_role(o.layer);
     if (!role || o.kind != OpKind::Quad || !over_lowers())
         return false;
-    if (role == gl::PaneA)
-        return pane_src(role, s);
+    if (role == gl::OvPage) {
+        const GpuLayer& p = gpu_ovpage_;
+        if (!p.painted || p.over || !gpu_p_)
+            return false;
+        s = GlSrc{(uint32_t)role, 0, 0, p.t.w, p.t.h, p.t.x0, p.t.y0, p.t.w > 0 ? p.t.sw / p.t.w : 1, GlFmt::Opaque};
+        s.move = true;
+        s.hold = !ovpage_current() || !backend_.held(role, gpu_key((uint16_t)role, p), p.ver);
+        return true;
+    }
     const GpuLayer& l = gpu_panel_;
     if (!l.painted || l.over || !gpu_p_ || menu_master_ || layer1_gen_ != over_gen_ ||
         (o.layer == kOvCover && l.opaque))
@@ -35098,8 +35120,9 @@ void App::over_bind(const Frame& f)
         panel = panel || o.layer == kOvLayer || o.layer == kOvCover;
     }
     if (page) {
-        pane_bind(0);
-        gpu_pane_a_.rows = gpu_pane_a_.t.h;
+        if (over_ != Over::None)
+            ovpage_sync();
+        ovpage_bind();
     }
     if ((panel || over_ != Over::None) && !over_panel_.empty())
         panel_bind(over_panel_);
@@ -35135,18 +35158,11 @@ bool App::over_put(int64_t& budget)
 {
     int64_t cap = std::min(budget, kGpuUpTick), was = cap;
     bool held = true;
-    for (int role : {(int)gl::PaneA, (int)gl::OvPanel}) {
+    for (int role : {(int)gl::OvPage, (int)gl::OvPanel}) {
         GpuLayer& l = *over_gpu(role);
         if (!l.painted || l.over || (role == gl::OvPanel && over_ == Over::None))
             continue;
-        uint32_t* base = over_base_[role == gl::PaneA ? 0 : 1];
-        int stride = 0;
-        uint32_t ver = 0, layer = 0;
-        if (backend_.now(role, &stride, false, nullptr, &ver, &layer) && layer == gpu_key((uint16_t)role, l)) {
-            base[0] = layer;
-            base[1] = ver;
-        }
-        GpuSpan sp{role == gl::PaneA ? &piv_log_[0] : &over_log_, role == gl::PaneA ? kScreen : l.at,
+        GpuSpan sp{role == gl::OvPage ? &ovpage_log_ : &over_log_, role == gl::OvPage ? kScreen : l.at,
                    Rect{0, 0, l.t.w, l.t.h}};
         SlotDamage d = sp.damage();
         held = backend_.upload(role, l, cap, false, &d) && held;
@@ -35157,28 +35173,36 @@ bool App::over_put(int64_t& budget)
 
 bool App::over_held() const
 {
-    const GpuLayer& a = gpu_pane_a_;
-    return a.painted && piv_lseen_[0] == layer0_gen_ && a.ver == piv_lver_[0] &&
-           backend_.held(gl::PaneA, gpu_key(gl::PaneA, a), a.ver) && panel_held();
+    const GpuLayer& a = gpu_ovpage_;
+    return a.painted && ovpage_current() && a.ver == ovpage_ver_ &&
+           backend_.held(gl::OvPage, gpu_key(gl::OvPage, a), a.ver) && panel_held();
+}
+
+bool App::over_both(int role) const
+{
+    const GpuLayer& l = role == gl::OvPage ? gpu_ovpage_ : gpu_panel_;
+    uint32_t key = gpu_key((uint16_t)role, l), ver = 0, layer = 0;
+    int stride = 0;
+    Rect owed;
+    return l.over || (backend_.held(role, key, l.ver) && backend_.now(role, &stride, true, &owed, &ver, &layer) &&
+                      layer == key && ver == l.ver && owed.empty());
 }
 
 int64_t App::over_owed(int role) const
 {
-    const GpuLayer& l = role == gl::PaneA ? gpu_pane_a_ : gpu_panel_;
-    const DamageLog& log = role == gl::PaneA ? piv_log_[0] : over_log_;
+    const GpuLayer& l = role == gl::OvPage ? gpu_ovpage_ : gpu_panel_;
+    const DamageLog& log = role == gl::OvPage ? ovpage_log_ : over_log_;
     uint32_t key = gpu_key((uint16_t)role, l);
     if (!l.painted || l.over || backend_.held(role, key, l.ver))
         return 0;
-    const uint32_t* base = over_base_[role == gl::PaneA ? 0 : 1];
     int stride = 0, done = 0;
     uint32_t ver = 0, layer = 0;
-    Rect owed, r, area = role == gl::PaneA ? kScreen : l.at;
-    if (backend_.now(role, &stride, false, &owed, &ver, &layer) && layer == key && log.span(ver, l.ver, r)) {
+    Rect owed, r, area = role == gl::OvPage ? kScreen : l.at;
+    if (backend_.now(role, &stride, true, &owed, &ver, &layer) && layer == key && log.span(ver, l.ver, r)) {
         r = owed.empty() ? r : r.empty() ? owed : r.unite(owed);
     } else {
         done = std::clamp(backend_.rows(role, key, l.ver), 0, l.t.h);
-        if (base[0] != key || !log.span(base[1], l.ver, r))
-            r = area;
+        r = area;
     }
     r = r.intersect(area);
     int y0 = std::max(r.y0 - area.y0, done), y1 = std::min(r.y1 - area.y0 + l.t.h - (area.y1 - area.y0), l.t.h);
@@ -35214,8 +35238,9 @@ bool App::over_lead(int64_t now)
     if (!over_lowers() || over_closing_ || !pane_diffs() || lifting_ || now < over_start_ ||
         now - over_lead_at_ >= kGpuBeginMs)
         return false;
-    pane_bind(0);
-    int64_t page = over_owed(gl::PaneA), left = (kGpuBeginMs - (now - over_lead_at_) + 15) / 16 * kGpuUpTick;
+    ovpage_sync();
+    ovpage_bind();
+    int64_t page = over_owed(gl::OvPage), left = (kGpuBeginMs - (now - over_lead_at_) + 15) / 16 * kGpuUpTick;
     bool panel = (over_ == Over::Dialog || over_ == Over::Guard) && (over_dirty_ || !panel_held());
     const GpuLayer& n = gpu_panel_;
     int first = n.t.w > 0 ? std::min(n.t.h, (int)(kGpuUpTick / ((int64_t)n.t.w * (int64_t)sizeof(uint32_t)))) : 0;
@@ -35228,10 +35253,11 @@ bool App::over_lead(int64_t now)
 bool App::over_lag() const
 {
     if (!over_lowers() || over_ == Over::None || over_moving_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ ||
-        off_ || menu_master_ || layer1_gen_ != over_gen_ || gpu_pane_a_.over || gpu_panel_.over ||
+        off_ || menu_master_ || layer1_gen_ != over_gen_ || gpu_ovpage_.over || gpu_panel_.over ||
         (nav_on() && !stack_.empty()))
         return false;
-    return !over_held() || (over_cpu_ && (over_tried_[0] != piv_lver_[0] || over_tried_[1] != over_ver_));
+    return !over_held() || !over_both(gl::OvPage) || !over_both(gl::OvPanel) ||
+           (over_cpu_ && (over_tried_[0] != ovpage_ver_ || over_tried_[1] != over_ver_));
 }
 
 void App::over_ahead()
@@ -35239,9 +35265,9 @@ void App::over_ahead()
     over_bind(over_fr_);
     int64_t budget = kGpuUpTick;
     over_put(budget);
-    if (!over_held() || !over_cpu_ || (over_tried_[0] == piv_lver_[0] && over_tried_[1] == over_ver_))
+    if (!over_held() || !over_cpu_ || (over_tried_[0] == ovpage_ver_ && over_tried_[1] == over_ver_))
         return;
-    over_tried_[0] = piv_lver_[0];
+    over_tried_[0] = ovpage_ver_;
     over_tried_[1] = over_ver_;
     over_show_ = true;
 }
@@ -37716,15 +37742,52 @@ void App::pane_bind(int k)
 
 bool App::pane_diffs() const { return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_; }
 
+void App::ovpage_sync()
+{
+    if (!pane_diffs() || (ovpage_synced_ && ovpage_seen_ == layer0_gen_))
+        return;
+    if (ovpage_.pix.empty())
+        ovpage_ = Buffer(kPortraitW, kPortraitH);
+    pane_take(layer_[0].surface());
+    ovpage_seen_ = layer0_gen_;
+    ovpage_synced_ = true;
+}
+
+bool App::ovpage_current() const { return over_landing_ || (ovpage_synced_ && ovpage_seen_ == layer0_gen_); }
+
+void App::ovpage_bind()
+{
+    if (ovpage_.pix.empty())
+        return;
+    GpuLayer& l = gpu_ovpage_;
+    if (!l.painted)
+        l.gen++;
+    l.sprite = nullptr;
+    l.v = mip_view(ovpage_.surface(), nullptr, kScreen, tok::color_bg);
+    l.t = gl_pan_geom(l.v);
+    l.at = l.v.r;
+    l.ver = ovpage_ver_;
+    l.opaque = true;
+    l.band = false;
+    l.stamp = 0;
+    l.rows = l.t.h;
+    GpuSlotSize want = backend_.shape(gl::OvPage);
+    l.over = l.t.w > want.w || l.t.h > want.h;
+    l.painted = true;
+}
+
 void App::pane_snap(int64_t now, bool hide_focus, bool covered, bool chrome)
 {
     if (pane_scr_.pix.empty())
         pane_scr_ = Buffer(kPortraitW, kPortraitH);
-    Surface was = layer_[0].surface(), scr = pane_scr_.surface();
+    if (ovpage_.pix.empty())
+        ovpage_ = Buffer(kPortraitW, kPortraitH);
+    Surface was = ovpage_.surface(), scr = pane_scr_.surface();
     for (int y = 0; y < kPortraitH; y++)
         std::copy(was.row(y), was.row(y) + kPortraitW, scr.row(y));
     render_snapshot(scr, now, hide_focus, covered, chrome);
     pane_take(scr);
+    ovpage_synced_ = false;
 }
 
 bool App::over_warm_ready() const
@@ -37741,7 +37804,7 @@ bool App::over_warm_due() const
 {
     App& a = const_cast<App&>(*this);
     PageId id = top();
-    return !warm_on_ || warm_page_ != id || layer0_gen_ != warm_gen_ || leave_gen_ != warm_leave_ ||
+    return !warm_on_ || warm_page_ != id || ovpage_ver_ != warm_gen_ || leave_gen_ != warm_leave_ ||
            a.page_focus(id) != warm_focus_ || thumb_key(id) != warm_thumb_ || !(warm_key_ == a.twin_key(id));
 }
 
@@ -37751,9 +37814,8 @@ bool App::over_warm_lag() const
         return false;
     if (over_warm_due())
         return true;
-    const GpuLayer& l = gpu_pane_a_;
-    return !l.over && !(l.painted && piv_lseen_[0] == layer0_gen_ && l.ver == piv_lver_[0] &&
-                        backend_.held(gl::PaneA, gpu_key(gl::PaneA, l), l.ver));
+    const GpuLayer& l = gpu_ovpage_;
+    return !l.over && !(l.painted && l.ver == ovpage_ver_ && over_both(gl::OvPage));
 }
 
 void App::over_warm()
@@ -37766,27 +37828,26 @@ void App::over_warm()
         fonts_.begin_frame(kGlyphCap);
         warm_on_ = true;
         warm_page_ = id;
-        warm_gen_ = layer0_gen_;
+        warm_gen_ = ovpage_ver_;
         warm_leave_ = leave_gen_;
         warm_focus_ = page_focus(id);
         warm_thumb_ = thumb_key(id);
         warm_key_ = twin_key(id);
     }
-    pane_bind(0);
-    GpuLayer& l = gpu_pane_a_;
-    l.rows = l.t.h;
+    ovpage_bind();
+    GpuLayer& l = gpu_ovpage_;
     int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
-    GpuSpan sp{&piv_log_[0], kScreen, Rect{0, 0, l.t.w, l.t.h}};
+    GpuSpan sp{&ovpage_log_, kScreen, Rect{0, 0, l.t.w, l.t.h}};
     SlotDamage d = sp.damage();
     if (!l.over && budget > 0)
-        backend_.upload(gl::PaneA, l, budget, false, &d);
+        backend_.upload(gl::OvPage, l, budget, true, &d);
 }
 
-void App::pane_take(const Surface& fresh)
+namespace {
+
+std::vector<Rect> diff_bands(const std::vector<Rect>& rs)
 {
-    Surface dst = layer_[0].surface();
-    std::vector<Rect> rs, bands;
-    np_diff(fresh, nullptr, dst, nullptr, 0, kScreen, rs);
+    std::vector<Rect> bands;
     for (const Rect& r : rs) {
         if (!bands.empty() && r.y0 <= bands.back().y1)
             bands.back() = bands.back().unite(r);
@@ -37799,22 +37860,53 @@ void App::pane_take(const Surface& fresh)
             all = all.empty() ? b : all.unite(b);
         bands.assign(1, all);
     }
-    for (const Rect& b : bands) {
+    return bands;
+}
+
+}
+
+void App::pane_take(const Surface& fresh)
+{
+    Surface dst = ovpage_.surface();
+    std::vector<Rect> rs;
+    np_diff(fresh, nullptr, dst, nullptr, 0, kScreen, rs);
+    for (const Rect& b : diff_bands(rs)) {
         for (int y = b.y0; y < b.y1; y++)
             std::copy(fresh.row(y) + b.x0, fresh.row(y) + b.x1, dst.row(y) + b.x0);
-        pane_line(b);
+        ovpage_log_.add(ovpage_ver_, ovpage_ver_ + 1, b);
+        ovpage_ver_++;
     }
 }
 
-void App::pane_line(Rect r)
+bool App::panel_diffs() const
 {
-    uint32_t was = layer0_gen_;
-    bool clean = piv_lseen_[0] == was;
-    layer0_gen_++;
-    piv_log_[0].add(piv_lver_[0], piv_lver_[0] + 1, r);
-    piv_lver_[0]++;
-    if (clean)
-        piv_lseen_[0] = layer0_gen_;
+    return pane_diffs() && !menu_master_ && layer1_gen_ == over_gen_;
+}
+
+void App::panel_take(int64_t now)
+{
+    LayerBuf& l = layer_[1];
+    if (over_scr_.buf.pix.size() != l.buf.pix.size())
+        over_scr_ = LayerBuf(kPortraitW, kPortraitH);
+    over_scr_.buf.pix = l.buf.pix;
+    over_scr_.mask = l.mask;
+    layer_bounds_ = over_render(over_scr_, now);
+    Surface src = over_scr_.surface(), dst = l.surface();
+    std::vector<Rect> rs;
+    np_diff(src, over_scr_.mask.data(), dst, l.mask.data(), 0, kScreen, rs);
+    for (const Rect& b : diff_bands(rs)) {
+        for (int y = b.y0; y < b.y1; y++) {
+            size_t at = (size_t)y * kPortraitW;
+            std::copy(src.row(y) + b.x0, src.row(y) + b.x1, dst.row(y) + b.x0);
+            std::copy(over_scr_.mask.begin() + (ptrdiff_t)(at + b.x0), over_scr_.mask.begin() + (ptrdiff_t)(at + b.x1),
+                      l.mask.begin() + (ptrdiff_t)(at + b.x0));
+        }
+        over_log_.add(over_ver_, over_ver_ + 1, b);
+        over_ver_++;
+    }
+    over_stamp_ = (uint64_t)over_ << 32 | menu_.serial();
+    over_press_drawn_ = menu_.pressed();
+    over_focus_drawn_ = menu_.focus();
 }
 
 #ifndef FD_ALSA
@@ -37828,23 +37920,18 @@ void App::shot_move_cpu(const Surface& dst)
 bool App::pivot_source(const Op& o, GlSrc& s) const
 {
     int role = pivot_role(o.layer);
-    if (o.kind != OpKind::Strip)
-        return pane_src(role, s);
-    const GpuLayer* l = pivot_gpu(role);
-    if (!l || !l->painted || l->over || !gpu_p_ || role != gl::Strip0)
-        return false;
-    s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
-    s.move = true;
-    s.flat = piv_flat_ ? (int)(tok::color_bg & 0xFFFFFF) : l->flat;
-    s.hold = !backend_.held(role, gpu_key((uint16_t)role, *l), l->ver);
-    return true;
-}
-
-bool App::pane_src(int role, GlSrc& s) const
-{
     const GpuLayer* l = pivot_gpu(role);
     if (!l || !l->painted || l->over || !gpu_p_)
         return false;
+    if (o.kind == OpKind::Strip) {
+        if (role != gl::Strip0)
+            return false;
+        s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
+        s.move = true;
+        s.flat = piv_flat_ ? (int)(tok::color_bg & 0xFFFFFF) : l->flat;
+        s.hold = !backend_.held(role, gpu_key((uint16_t)role, *l), l->ver);
+        return true;
+    }
     s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, l->t.w > 0 ? l->t.sw / l->t.w : 1,
               l->opaque ? GlFmt::Opaque : GlFmt::Premul};
     s.move = true;

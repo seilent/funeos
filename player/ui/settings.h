@@ -324,7 +324,7 @@ public:
     Key key_at(int i) const { return i >= 0 && i < (int)rows_.size() ? rows_[(size_t)i].key : Key::None; }
     Key focus_key() const { return focusable(focus_) ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now, const std::string& svc = std::string());
-    bool lift_focus(fx y, int64_t now, bool to_top = false);
+    bool lift_focus(fx y, int64_t now);
     Scroll& scroll() { return scroll_; }
     int row_count() const { return (int)rows_.size(); }
     int row_of(Key k, const std::string& svc = std::string()) const;

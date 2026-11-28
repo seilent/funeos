@@ -241,13 +241,14 @@ bool ListView::to_top(int64_t now)
 
 void ListView::ensure_visible(int64_t now) { scroll_into((pos64)row_ * pitch_, pitch_, now); }
 
-bool ListView::lift_focus(fx y, int64_t now, bool to_top)
+bool ListView::lift_focus(fx y, int64_t now)
 {
     pos64 top = (pos64)row_ * pitch_, off = scroll_.target();
     pos64 by = (pos64)top_ + top + pitch_ - off - y;
-    if (to_top)
-        by = std::min(by, top - off);
-    if (!m_ || row_ >= m_->count() || by <= 0 || top - off < by)
+    if (by - (top - off) > tok::gutter)
+        return false;
+    by = std::min(by, top - off);
+    if (!m_ || row_ >= m_->count() || by <= 0)
         return false;
     pos64 to = (off + by + pitch_ - 1) / pitch_ * pitch_;
     scroll_.lift(now, to - off, ms_of(tok::motion_scroll), Curve::EaseIn);

@@ -8568,11 +8568,11 @@ void App::lift_opener(int64_t now)
     fx y = fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu()) - tok::gutter;
     EqPane* q = eq_pane();
     Scroll* s = nullptr;
-    if (top() == PageId::Settings && settings_.lift_focus(y, now, menu_.kept()))
+    if (top() == PageId::Settings && settings_.lift_focus(y, now))
         s = &settings_.scroll();
-    else if (q && q->list().lift_focus(y, now, menu_.kept()))
+    else if (q && q->list().lift_focus(y, now))
         s = &q->list().scroll();
-    else if (top() == PageId::Led && led_page_.list().lift_focus(y, now, menu_.kept()))
+    else if (top() == PageId::Led && led_page_.list().lift_focus(y, now))
         s = &led_page_.list().scroll();
     if (!s)
         return;

@@ -972,7 +972,8 @@ const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vec
 }
 
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
-                         int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit, bool editable)
+                         int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit, bool editable,
+                         int title_lines)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
@@ -985,7 +986,8 @@ bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::strin
     int vasc = f.ascent(vs.px), vdesc = f.descent(vs.px);
     int pitch = lines.size() < 2 ? 0 : vasc + vdesc;
     int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;
-    int base = top + (h - asc - pitch - desc) / 2 + asc;
+    int lead = lines.size() < 2 && title_lines > 1 ? px(sz().settingsTitlePitch) : 0;
+    int base = top + (h - asc - pitch - lead - desc) / 2 + asc;
     int left64 = right64;
     bool ok = true;
     for (size_t l = 0; l < lines.size(); l++) {
@@ -1030,7 +1032,8 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
     std::vector<std::string> lines = settings_title_lines(f, role, title, cands);
     int clip_x = 0;
     bool ok = draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top,
-                                  edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, -1, edit);
+                                  edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, -1, edit,
+                                  true, (int)lines.size());
     return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, -1, glow, now) && ok;
 }
 

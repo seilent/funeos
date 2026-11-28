@@ -123,9 +123,7 @@ take() {
 }
 
 left_after() {
-    local s=$1 t0 n left still
-    shift
-    left=$*
+    local s=$1 t0 n still
     t0=$(cs)
     while [ -n "$left" ] && [ $(($(cs) - t0)) -lt $s ]; do
         sleep 0.1
@@ -135,7 +133,6 @@ left_after() {
         done
         left=$still
     done
-    echo $left
 }
 
 reap() {
@@ -147,12 +144,12 @@ reap() {
         say "term $n $p"
         left="$left $n:$p"
     done
-    left=$(left_after "$s" $left)
+    left_after "$s"
     for n in $left; do
         p=${n#*:}
         named "$p" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && kill -9 "$p" 2> /dev/null && say "kill ${n%%:*} $p"
     done
-    left_after 10 $left > /dev/null
+    left_after 10
     for n in "$@"; do
         rm -f "$run/$n.pid"
     done

@@ -3076,6 +3076,7 @@ private:
     struct OverHooks : HomeHooks {
         using HomeHooks::HomeHooks;
         void bind(const Frame& f, Presenter&) override { a.over_bind(f); }
+        void after(Presenter&, int64_t& budget) override { a.over_put(budget); }
     };
     static int over_role(uint16_t layer);
     GpuLayer* over_gpu(int role);
@@ -3084,10 +3085,18 @@ private:
     void over_bind(const Frame& f);
     bool panel_bind(Rect at);
     bool over_lowers() const;
+    bool over_page_ok() const;
     bool pane_diffs() const;
     void pane_take(const Surface& fresh);
     void pane_line(Rect r);
     void pane_snap(int64_t now, bool hide_focus, bool covered, bool chrome);
+    bool over_put(int64_t& budget);
+    bool over_held() const;
+    bool panel_held() const;
+    int64_t over_owed(int role) const;
+    bool over_lag() const;
+    void over_ahead();
+    bool over_land_post(int64_t now, Presenter& p, Rect& d);
     GpuLayer* gpu_layer(uint16_t id);
     const GpuLayer* gpu_layer(uint16_t id) const;
     GpuLayer* gpu_twin_key(int key);
@@ -4527,6 +4536,9 @@ private:
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
 #ifdef FD_BOARD_A105
     GpuLayer gpu_pane_a_, gpu_alb_art_;
+    bool over_cpu_ = false, over_land_ = false, over_landing_ = false;
+    uint64_t over_land_seq_ = 0;
+    uint32_t over_tried_[2] = {~0u, ~0u};
     struct PivHooks : FrameHooks {
         App& a;
         uint16_t strip = 0, leave = 0;

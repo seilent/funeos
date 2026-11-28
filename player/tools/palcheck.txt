@@ -73,6 +73,7 @@ ui/app.cpp|px(watermark_baseline()) - mt.y0, kWhite, 256);|1
 ui/app.cpp|mip_build(s, mt.m.data(), local, tok::color_bg, mt.l1);|1
 ui/app.cpp|mt.v0 = mip_view(s, mt.m.data(), local, tok::color_bg);|1
 ui/app.cpp|MipView v = mip_view(layer_[1].surface(), m, at, tok::color_bg);|1
+ui/app.cpp|over_fr_.reset(tok::color_bg, "overland", (int)phase_, (int)Over::None, 0);|1
 ui/app.cpp|c.ground(l.px.surface().rect(), tok::color_bg);|2
 ui/app.cpp|l.v = mip_view(l.px.surface(), l.px.mask.data(), 0, 0, tok::color_bg);|1
 ui/app.cpp|np_source(now, true, tok::color_black);|2
@@ -83,7 +84,7 @@ ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q, band);|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q);|1
 ui/app.cpp|np_src_ground_ = tok::color_bg;|1
-ui/app.cpp|o->rgb = kWhite;|8
+ui/app.cpp|o->rgb = kWhite;|9
 ui/app.cpp|r.key = tok::color_bg;|22
 ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::color_bg);|1
 ui/app.cpp|rgb = app->piv_flat_ ? tok::color_bg : blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));|1

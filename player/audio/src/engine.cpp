@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <utility>
 #include "decoder.h"
 #include "seekidx.h"
@@ -1779,6 +1780,12 @@ void Engine::decode_loop()
         WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), 10000, cmd_ready, live_fd);
         if (e == WaitEnd::FdError) {
             short rev = dec_w_.revents();
+            int soerr = 0;
+            socklen_t sl = sizeof soerr;
+            if (!(rev & POLLNVAL) && getsockopt(live_fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 && soerr) {
+                ended(LiveEnd::ReadError, soerr);
+                return;
+            }
             fprintf(stderr, "funeos: live end, poll error: revents%s%s 0x%x\n", rev & POLLERR ? " POLLERR" : "",
                     rev & POLLNVAL ? " POLLNVAL" : "", unsigned(rev));
             ended(LiveEnd::PollError, 0);

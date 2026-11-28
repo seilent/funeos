@@ -332,7 +332,7 @@ void mbid_tag(Fields& f, const std::string& v)
     for (size_t b = 0; b <= v.size(); b++)
         if (b == v.size() || v[b] == '/' || v[b] == ';' || v[b] == ',') {
             std::string id = trim(std::string_view(v).substr(a, b - a));
-            if (!id.empty() && std::find(f.mbids.begin(), f.mbids.end(), id) == f.mbids.end())
+            if (uuid_ok(id) && std::find(f.mbids.begin(), f.mbids.end(), id) == f.mbids.end())
                 f.mbids.push_back(id);
             a = b + 1;
         }

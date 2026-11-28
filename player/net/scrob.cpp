@@ -15,19 +15,6 @@ namespace {
 
 const int kLbCounts[] = {100, 400, 1000};
 
-bool uuid(const std::string& s)
-{
-    if (s.size() != 36)
-        return false;
-    for (size_t i = 0; i < s.size(); i++) {
-        char c = s[i];
-        bool dash = i == 8 || i == 13 || i == 18 || i == 23;
-        if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
-            return false;
-    }
-    return true;
-}
-
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
 {
     const uint8_t* p = (const uint8_t*)&v;
@@ -102,7 +89,7 @@ ScrobMap scrob_map(const PlayEntry& e, bool log_zone, int32_t log_zone_s, int64_
     l.track_no = e.track_no;
     bool all = true;
     for (const std::string& m : e.mbids)
-        all = all && uuid(m);
+        all = all && uuid_ok(m);
     if (all)
         l.mbids = e.mbids;
     return ScrobMap::Send;

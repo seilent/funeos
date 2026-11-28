@@ -2635,8 +2635,9 @@ void link_play_entry_rec(const PlayEntry& e, LinkWriter& w)
     w.str(t::title, e.title).str(t::artist, e.artist);
     for (const std::string& a : e.artists)
         w.str(t::artists, a);
-    for (const std::string& m : e.mbids)
-        w.str(t::mbids, m);
+    if (std::all_of(e.mbids.begin(), e.mbids.end(), uuid_ok))
+        for (const std::string& m : e.mbids)
+            w.str(t::mbids, m);
     if (!e.album.empty())
         w.str(t::album, e.album);
     if (!e.album_artist.empty())

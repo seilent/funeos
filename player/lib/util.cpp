@@ -182,6 +182,19 @@ std::string trim(std::string_view s)
     return std::string(s.substr(a, b - a));
 }
 
+bool uuid_ok(std::string_view s)
+{
+    if (s.size() != 36)
+        return false;
+    for (size_t i = 0; i < s.size(); i++) {
+        char c = s[i];
+        bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return false;
+    }
+    return true;
+}
+
 std::string dir_of(const std::string& p)
 {
     size_t k = p.rfind('/');

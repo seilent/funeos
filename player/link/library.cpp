@@ -7,6 +7,7 @@
 #include "../lib/artstore.h"
 #include "../lib/section.h"
 #include "../lib/tags.h"
+#include "../lib/util.h"
 #include "proto.h"
 
 namespace fd {
@@ -105,7 +106,7 @@ std::vector<std::string> link_mbids(const std::string& joined, size_t artists)
                 ids.push_back(joined.substr(a, b - a));
             a = b + 1;
         }
-    if (ids.size() != artists)
+    if (ids.size() != artists || !std::all_of(ids.begin(), ids.end(), uuid_ok))
         ids.clear();
     return ids;
 }

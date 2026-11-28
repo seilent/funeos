@@ -89,6 +89,7 @@ rums=0
 rlogo=0
 rcrash=0
 rbusy=
+rtook=0
 safe1=0
 
 say() {
@@ -2154,6 +2155,7 @@ rexit() {
         lun_clear
         resc= rwhy= rums=0 rlogo=0
         data_stop && settle && data_dir
+        rtook=1
         return 0
     fi
     if [ $killed = 0 ]; then
@@ -2439,7 +2441,15 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             quit stopped
         fi
         if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
+            if [ -e "$lock/restart" ] && [ -n "$resc" ] && [ $rtook = 0 ]; then
+                say "restart between rescue passes, rescue left"
+                vwait
+                lun_clear
+                resc= rwhy= rums=0 rlogo=0 rbusy=
+                data_stop && settle && data_dir
+            fi
             rm -f "$lock/restart" "$t/funeos.restart"
+            rtook=0
             put_n 0
             put "$crashes" 0
             put "$memx" 0

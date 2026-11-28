@@ -1731,6 +1731,10 @@ void Engine::output_loop()
         rs_begin(true);
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
+        if (dop && !sink_->next_dac()) {
+            refused = true;
+            return false;
+        }
         sent = 0;
         if (out_dre_)
             mix_sync(MixDre, 1);

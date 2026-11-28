@@ -407,7 +407,8 @@ namespace {
 
 constexpr uint64_t kTlsFill = 0xdeadbeefcafef00dull;
 
-__thread uint64_t g_tls_pad[16] = {kTlsFill};
+__thread uint64_t g_tls_pad[16] = {kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill,
+                                   kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill};
 
 char g_trace[16384];
 const size_t kTraceLostRoom = 24;

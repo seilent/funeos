@@ -174,6 +174,7 @@ public:
         int first = -1, last = -1;
         bool dense = false, kana = false;
     };
+    enum class MvShot : uint8_t { Intro, Pan, EdgePan, Tilt, EdgeTilt, Hold, Entry, Half, Gap, Outro, Count };
     struct MvPose {
         fx scale = kOne, sx = 0, sy = 0, ax = 0, ay = 0, roll = 0;
     };

@@ -1099,6 +1099,12 @@ motion.mvGapPull 3000 ms
 motion.mvCut 125 ms
 motion.mvOpen 1790 ms
 mvHoldPan 0.0065 ratio
+mvDrift 0.012 ratio
+mvTiltCreep 0.0122 ratio
+mvHoldStep 0.033 ratio
+motion.mvHoldStill 2000 ms
+motion.mvStillMax 2700 ms
+motion.mvHoldStep 1000 ms
 mvReframe 1.61 ratio
 motion.mvReframe 1950 ms
 motion.mvReframeEnd 7000 ms

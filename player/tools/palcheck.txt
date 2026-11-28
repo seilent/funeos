@@ -72,7 +72,7 @@ ui/app.cpp|c.ground(s.rect(), tok::color_bg);|1
 ui/app.cpp|px(watermark_baseline()) - mt.y0, kWhite, 256);|1
 ui/app.cpp|mip_build(s, mt.m.data(), local, tok::color_bg, mt.l1);|1
 ui/app.cpp|mt.v0 = mip_view(s, mt.m.data(), local, tok::color_bg);|1
-ui/app.cpp|l.v = mip_view(layer_[1].surface(), mask_of(layer_[1]), 0, 0, tok::color_bg);|1
+ui/app.cpp|MipView v = mip_view(layer_[1].surface(), m, at, tok::color_bg);|1
 ui/app.cpp|c.ground(l.px.surface().rect(), tok::color_bg);|2
 ui/app.cpp|l.v = mip_view(l.px.surface(), l.px.mask.data(), 0, 0, tok::color_bg);|1
 ui/app.cpp|np_source(now, true, tok::color_black);|2

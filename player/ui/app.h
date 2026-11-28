@@ -1492,8 +1492,8 @@ public:
         const GpuLayer* l = gpu_layer(layer);
         return l ? l->ver : 0;
     }
-    bool shot_panel_put(Presenter& p, int key, int64_t& budget) { return panel_put(p, key, budget); }
-    uint32_t shot_panel_key(int key) const { return gpu_painted_id(key, over_gen_); }
+    bool shot_panel_put(Presenter& p, int64_t& budget) { return panel_put(p, budget); }
+    uint32_t shot_panel_key() const { return gpu_key(gl::OvPanel, gpu_panel_); }
     uint32_t shot_gpu_key(uint16_t layer) const
     {
         if (layer == kTailToast || layer == kTailToastGlow)
@@ -3073,6 +3073,17 @@ private:
         int land(uint16_t* keys, int cap) override;
         void after(Presenter& p, int64_t& budget) override;
     };
+    struct OverHooks : HomeHooks {
+        using HomeHooks::HomeHooks;
+        void bind(const Frame& f, Presenter&) override { a.over_bind(f); }
+    };
+    static int over_role(uint16_t layer);
+    GpuLayer* over_gpu(int role);
+    bool over_source(const Op& o, GlSrc& s) const;
+    bool pane_src(int role, GlSrc& s) const;
+    void over_bind(const Frame& f);
+    bool panel_bind(Rect at);
+    bool over_lowers() const;
     GpuLayer* gpu_layer(uint16_t id);
     const GpuLayer* gpu_layer(uint16_t id) const;
     GpuLayer* gpu_twin_key(int key);
@@ -3183,7 +3194,7 @@ private:
     bool mark_tex(MarkTex& mt);
     static int64_t mark_write(const MarkTex& mt, uint32_t* const* dst, int n, int stride);
     bool gpu_mark();
-    bool panel_put(Presenter& p, int key, int64_t& budget);
+    bool panel_put(Presenter& p, int64_t& budget);
     int mark_shift() const;
     int gpu_avail(int s) const;
     int gpu_rest_rows(int s) const;
@@ -3697,7 +3708,8 @@ private:
     fx adj_x_ = 0, adj_y_ = 0;
     int64_t adj_lp_at_ = -1;
     bool adj_down_ = false;
-    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, deco_dirty_ = false, over_nav_ = false;
+    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, over_show_ = false, deco_dirty_ = false,
+         over_nav_ = false;
     Over over_drawn_ = Over::None;
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;
@@ -3833,7 +3845,7 @@ private:
     uint32_t over_ver_ = 0, over_gen_ = 0;
     uint64_t over_stamp_ = 0;
     DamageLog over_log_;
-    Rect over_band_;
+    Rect over_band_, over_panel_;
     int over_press_drawn_ = -1, over_focus_drawn_ = -1;
     bool over_press_ = false, over_banded_ = false;
     void over_whole();

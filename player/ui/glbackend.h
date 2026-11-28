@@ -190,6 +190,9 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsPivot, 1, true, GpuKind::Painted, kPivStripE};
     case gl::PivStripF:
         return {kClsPivot, 1, true, GpuKind::Painted, kPivStripF};
+    case gl::OvPanel:
+    case gl::OvPage:
+        return {kClsScreen, 2, false};
     case gl::PivHeadArrive:
         return {kClsHead, 1, true, GpuKind::Scratch, kPivHeadArrive};
     case gl::NpRest:

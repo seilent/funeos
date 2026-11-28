@@ -689,11 +689,17 @@ struct Lower {
             sub = gl_sub(o, src);
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
                 return;
-            if (src.rows >= 0 && sub.y1 > src.ty + src.rows) {
+            mat3_mul(gm, qf, fw);
+            int need = sub.y1;
+            if (src.rows >= 0 && fw[1] == 0 && fw[3] == 0 && fw[6] == 0 && fw[7] == 0 && fw[8] == 1 && fw[4] > 0) {
+                Op v = o;
+                v.src.y1 = std::min(o.src.y1, (int)std::ceil((dc.y1 - fw[5]) / fw[4] - 1e-9));
+                need = v.src.y1 > v.src.y0 ? gl_sub(v, src).y1 : sub.y0;
+            }
+            if (src.rows >= 0 && need > src.ty + src.rows) {
                 fail(GlLowered::Hold, from, o, 5);
                 return;
             }
-            mat3_mul(gm, qf, fw);
             if (kernel)
                 kernel_picks(fw, q.swivel);
         }

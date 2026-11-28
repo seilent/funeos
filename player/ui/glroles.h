@@ -114,7 +114,9 @@ enum MoveKey : int {
     NpBdRest,
     PivStripE,
     PivStripF,
-    Keys = PivStripF
+    OvPanel,
+    OvPage,
+    Keys = OvPage
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;

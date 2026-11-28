@@ -3693,7 +3693,7 @@ int64_t App::gpu_ahead_wake() const
 bool App::gpu_lag() const
 {
     if (gpu_pan_lag() || np_rest_lag() || twin_lag() || chrome_lag() || np_page_lag() || hud_atlas_lag() ||
-        album_lag() || over_lag())
+        album_lag() || over_lag() || over_warm_lag())
         return true;
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
@@ -3850,6 +3850,8 @@ void App::gpu_ahead(Presenter& p)
         twin_step(p);
         if (twin_rest_done_)
             np_page_step(p);
+        if (twin_rest_done_ && !np_page_lag())
+            over_warm();
         return;
     }
     if (phase_ == Phase::Np) {
@@ -8626,6 +8628,10 @@ void App::begin_overlay(Over k, int64_t now)
         toast_.to_top(now);
     over_moving_ = true;
     over_start_ = now;
+#ifdef FD_BOARD_A105
+    over_lead_at_ = now;
+    over_land_ = false;
+#endif
     motion_begin(now);
     rise_seq_ = motion_seq_;
     rise_end_ = -1;
@@ -34892,6 +34898,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     };
     int b = menu_.bottom_px();
     over_panel_ = {};
+    over_need_ = 0;
     if (over_ == Over::Sheet) {
         SheetLook l = over_closing_ ? sheet_out(e, sheet_from_) : sheet_in(e);
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
@@ -34901,13 +34908,13 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Rect pr{0, b - h, kPortraitW, b}, vis{pr.x0, pr.y0, pr.x1, std::min(pr.y1, kPortraitH - dy)};
         Xform sx = Xform::at(0, fx_int(dy));
         over_panel_ = pr;
+        over_need_ = vis.empty() ? 0 : vis.y1;
         if (sheet_thumb(now, pr)) {
             Rect hole{sthumb_at_.x0, sthumb_at_.y0 + dy, sthumb_at_.x1, sthumb_at_.y1 + dy};
-            if (!vis.empty())
-                around(kOverPanel, kOverPanelBand, kOvLayer, vis, sx, a, hole);
+            around(kOverPanel, kOverPanelBand, kOvLayer, pr, sx, a, hole);
             quad(kOverThumb, kOvThumb, sthumb_at_, sx, a);
-        } else if (!vis.empty()) {
-            quad(kOverPanel, kOvLayer, vis, sx, a);
+        } else {
+            quad(kOverPanel, kOvLayer, pr, sx, a);
         }
     } else if (over_ == Over::Keyboard) {
         PanelLook l = kb_look(e);
@@ -34921,8 +34928,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.alpha, tok::motion_sheetScrim)));
         Rect kr{0, 0, kPortraitW, std::min(b, kPortraitH - kdy)};
         over_panel_ = Rect{0, 0, kPortraitW, b};
-        if (!kr.empty())
-            quad(kOverPanel, kOvLayer, kr, Xform::at(0, fx_int(kdy)), alpha256(l.alpha));
+        over_need_ = kr.empty() ? 0 : kr.y1;
+        quad(kOverPanel, kOvLayer, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), alpha256(l.alpha));
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         bool back = over_closing_ && back_ms_ >= 0;
         fx t = progress(e, back ? ms(tok::motion_dialogHide) : dur);
@@ -34937,6 +34944,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
         over_panel_ = layer_bounds_;
+        over_need_ = layer_bounds_.y1;
         if (Op* q = quad(kOverPanel, kOvCover, layer_bounds_, xf, alpha256(o)))
             q->rgb = kWhite;
     } else {
@@ -35013,7 +35021,8 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
     o.cpu = gpu_force_;
     if (gpu) {
         over_bind(over_fr_);
-        o.cold = over_owed(gl::PaneA) + over_owed(gl::OvPanel) > kGpuUpTick;
+        int64_t need = std::min(over_owed(gl::OvPanel), panel_short(over_need_ - gpu_panel_.at.y0));
+        o.cold = !over_leading_ && over_owed(gl::PaneA) + need > kGpuUpTick;
     }
 #else
     HomeHooks h(*this);
@@ -35092,7 +35101,7 @@ void App::over_bind(const Frame& f)
         pane_bind(0);
         gpu_pane_a_.rows = gpu_pane_a_.t.h;
     }
-    if (panel && !over_panel_.empty())
+    if ((panel || over_ != Over::None) && !over_panel_.empty())
         panel_bind(over_panel_);
 }
 
@@ -35130,6 +35139,13 @@ bool App::over_put(int64_t& budget)
         GpuLayer& l = *over_gpu(role);
         if (!l.painted || l.over || (role == gl::OvPanel && over_ == Over::None))
             continue;
+        uint32_t* base = over_base_[role == gl::PaneA ? 0 : 1];
+        int stride = 0;
+        uint32_t ver = 0, layer = 0;
+        if (backend_.now(role, &stride, false, nullptr, &ver, &layer) && layer == gpu_key((uint16_t)role, l)) {
+            base[0] = layer;
+            base[1] = ver;
+        }
         GpuSpan sp{role == gl::PaneA ? &piv_log_[0] : &over_log_, role == gl::PaneA ? kScreen : l.at,
                    Rect{0, 0, l.t.w, l.t.h}};
         SlotDamage d = sp.damage();
@@ -35153,13 +35169,20 @@ int64_t App::over_owed(int role) const
     uint32_t key = gpu_key((uint16_t)role, l);
     if (!l.painted || l.over || backend_.held(role, key, l.ver))
         return 0;
-    int stride = 0;
+    const uint32_t* base = over_base_[role == gl::PaneA ? 0 : 1];
+    int stride = 0, done = 0;
     uint32_t ver = 0, layer = 0;
-    Rect owed, r;
-    if (!backend_.now(role, &stride, false, &owed, &ver, &layer) || layer != key || !log.span(ver, l.ver, r))
-        return (int64_t)l.t.w * l.t.h * (int64_t)sizeof(uint32_t);
-    r = owed.empty() ? r : r.empty() ? owed : r.unite(owed);
-    return r.empty() ? 0 : (int64_t)(r.x1 - r.x0 + 2) * (r.y1 - r.y0 + 2) * (int64_t)sizeof(uint32_t);
+    Rect owed, r, area = role == gl::PaneA ? kScreen : l.at;
+    if (backend_.now(role, &stride, false, &owed, &ver, &layer) && layer == key && log.span(ver, l.ver, r)) {
+        r = owed.empty() ? r : r.empty() ? owed : r.unite(owed);
+    } else {
+        done = std::clamp(backend_.rows(role, key, l.ver), 0, l.t.h);
+        if (base[0] != key || !log.span(base[1], l.ver, r))
+            r = area;
+    }
+    r = r.intersect(area);
+    int y0 = std::max(r.y0 - area.y0, done), y1 = std::min(r.y1 - area.y0 + l.t.h - (area.y1 - area.y0), l.t.h);
+    return r.empty() ? 0 : (int64_t)l.t.w * std::max(y1 - y0, 0) * (int64_t)sizeof(uint32_t);
 }
 
 bool App::panel_held() const
@@ -35167,6 +35190,39 @@ bool App::panel_held() const
     const GpuLayer& n = gpu_panel_;
     return n.painted && n.ver == over_ver_ && !menu_master_ && layer1_gen_ == over_gen_ &&
            backend_.held(gl::OvPanel, gpu_key(gl::OvPanel, n), n.ver);
+}
+
+int App::panel_rows() const
+{
+    const GpuLayer& n = gpu_panel_;
+    if (!n.painted || n.over || n.ver != over_ver_ || menu_master_ || layer1_gen_ != over_gen_)
+        return 0;
+    uint32_t key = gpu_key(gl::OvPanel, n);
+    return backend_.held(gl::OvPanel, key, n.ver) ? n.t.h
+                                                  : std::clamp(backend_.rows(gl::OvPanel, key, n.ver), 0, n.t.h);
+}
+
+int64_t App::panel_short(int rows) const
+{
+    const GpuLayer& n = gpu_panel_;
+    int need = std::clamp(rows, 0, std::max(n.t.h, 0));
+    return n.over ? 0 : (int64_t)n.t.w * std::max(need - panel_rows(), 0) * (int64_t)sizeof(uint32_t);
+}
+
+bool App::over_lead(int64_t now)
+{
+    if (!over_lowers() || over_closing_ || !pane_diffs() || lifting_ || now < over_start_ ||
+        now - over_lead_at_ >= kGpuBeginMs)
+        return false;
+    pane_bind(0);
+    int64_t page = over_owed(gl::PaneA), left = (kGpuBeginMs - (now - over_lead_at_) + 15) / 16 * kGpuUpTick;
+    bool panel = (over_ == Over::Dialog || over_ == Over::Guard) && (over_dirty_ || !panel_held());
+    const GpuLayer& n = gpu_panel_;
+    int first = n.t.w > 0 ? std::min(n.t.h, (int)(kGpuUpTick / ((int64_t)n.t.w * (int64_t)sizeof(uint32_t)))) : 0;
+    int64_t band = 0;
+    if (over_ == Over::Sheet || over_ == Over::Keyboard)
+        band = first > 0 ? panel_short(first) : kGpuUpTick;
+    return (page > 0 || panel || band > 0) && page + band <= left;
 }
 
 bool App::over_lag() const
@@ -35583,6 +35639,7 @@ void App::vol_ops(int64_t now, Presenter& p)
 void App::draw_overlay(int64_t now, Presenter& p)
 {
 #ifdef FD_BOARD_A105
+    over_leading_ = false;
     if (!over_lowers())
         gpu_cpu_tick();
 #else
@@ -35653,6 +35710,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 fonts_.begin_frame(kGlyphCap);
             }
         }
+#ifdef FD_BOARD_A105
+        over_leading_ = over_lead(now);
+#endif
         bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
         bool drawn = ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) || hold;
         if (!over_closing_ && now - over_start_ >= overlay_dur()) {
@@ -37665,6 +37725,61 @@ void App::pane_snap(int64_t now, bool hide_focus, bool covered, bool chrome)
         std::copy(was.row(y), was.row(y) + kPortraitW, scr.row(y));
     render_snapshot(scr, now, hide_focus, covered, chrome);
     pane_take(scr);
+}
+
+bool App::over_warm_ready() const
+{
+    if (!pane_diffs() || !twin_rest_done_ || !over_page_ok() || over_ != Over::None || move_.live() ||
+        press_from_ != PressFrom::None || touch_down_ || nav_on() || lock_shown_ || saver_.shown() || kbd_.active() ||
+        animating(false))
+        return false;
+    const ThumbFade* f = page_fade(top());
+    return !(f && f->fading(now_));
+}
+
+bool App::over_warm_due() const
+{
+    App& a = const_cast<App&>(*this);
+    PageId id = top();
+    return !warm_on_ || warm_page_ != id || layer0_gen_ != warm_gen_ || leave_gen_ != warm_leave_ ||
+           a.page_focus(id) != warm_focus_ || thumb_key(id) != warm_thumb_ || !(warm_key_ == a.twin_key(id));
+}
+
+bool App::over_warm_lag() const
+{
+    if (!over_warm_ready())
+        return false;
+    if (over_warm_due())
+        return true;
+    const GpuLayer& l = gpu_pane_a_;
+    return !l.over && !(l.painted && piv_lseen_[0] == layer0_gen_ && l.ver == piv_lver_[0] &&
+                        backend_.held(gl::PaneA, gpu_key(gl::PaneA, l), l.ver));
+}
+
+void App::over_warm()
+{
+    if (!over_warm_ready())
+        return;
+    if (over_warm_due()) {
+        PageId id = top();
+        pane_snap(now_, true, true, true);
+        fonts_.begin_frame(kGlyphCap);
+        warm_on_ = true;
+        warm_page_ = id;
+        warm_gen_ = layer0_gen_;
+        warm_leave_ = leave_gen_;
+        warm_focus_ = page_focus(id);
+        warm_thumb_ = thumb_key(id);
+        warm_key_ = twin_key(id);
+    }
+    pane_bind(0);
+    GpuLayer& l = gpu_pane_a_;
+    l.rows = l.t.h;
+    int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
+    GpuSpan sp{&piv_log_[0], kScreen, Rect{0, 0, l.t.w, l.t.h}};
+    SlotDamage d = sp.damage();
+    if (!l.over && budget > 0)
+        backend_.upload(gl::PaneA, l, budget, false, &d);
 }
 
 void App::pane_take(const Surface& fresh)

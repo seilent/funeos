@@ -90,6 +90,7 @@ rlogo=0
 rcrash=0
 rbusy=
 rtook=0
+rran=0
 safe1=0
 
 say() {
@@ -2087,8 +2088,16 @@ rexport() {
         rrec exported
         return 0
     fi
+    if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
+        say "rescue usb storage not set, restart asked"
+        return 1
+    fi
     writer_bump
     mtp_stop
+    if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
+        say "rescue usb storage not set, restart asked during the mtp stop"
+        return 1
+    fi
     if adb_want; then
         dock_off adb "$r/dev/mmcblk0p1"
     else
@@ -2142,6 +2151,24 @@ gone_wait() {
     say "funeos.gone dirs still there after 120 s"
 }
 
+rleave() {
+    say "$1"
+    vwait
+    lun_clear
+    rbusy=
+    if lun_set; then
+        rtook=2
+        rums=1
+        rrec exported
+        say "rescue stays, usb storage held"
+        return 0
+    fi
+    rtook=1
+    resc= rwhy= rums=0 rlogo=0
+    say "rescue left"
+    data_stop && settle && data_dir
+}
+
 rexit() {
     local e=$1 rc=0
     if [ -e "$lock/stop" ]; then
@@ -2150,12 +2177,7 @@ rexit() {
         quit "rescue exit $status, stopped"
     fi
     if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
-        say "rescue exit $status, restart"
-        vwait
-        lun_clear
-        resc= rwhy= rums=0 rlogo=0
-        data_stop && settle && data_dir
-        rtook=1
+        rleave "rescue exit $status, restart"
         return 0
     fi
     if [ $killed = 0 ]; then
@@ -2302,6 +2324,7 @@ rpass() {
     child=
     rexit "$e"
     rmode=0
+    rran=1
 }
 
 cmd_rcard() {
@@ -2441,19 +2464,19 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             quit stopped
         fi
         if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
-            if [ -e "$lock/restart" ] && [ -n "$resc" ] && [ $rtook = 0 ]; then
-                say "restart between rescue passes, rescue left"
-                vwait
-                lun_clear
-                resc= rwhy= rums=0 rlogo=0 rbusy=
-                data_stop && settle && data_dir
+            if [ $rran = 1 ] && [ -n "$resc" ] && [ $rtook = 0 ]; then
+                rleave "restart between rescue passes"
+                continue
             fi
             rm -f "$lock/restart" "$t/funeos.restart"
+            if [ $rtook != 2 ]; then
+                put_n 0
+                put "$crashes" 0
+                put "$memx" 0
+            fi
             rtook=0
-            put_n 0
-            put "$crashes" 0
-            put "$memx" 0
         fi
+        rran=0
         taint_check
         n=$(num "$runs")
         c=$(num "$crashes")

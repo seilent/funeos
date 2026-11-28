@@ -5767,6 +5767,7 @@ void Saver::mv_begin()
     drop_window();
     mv_late_line();
     mv_plan_.reset();
+    mv_cols_.clear();
     mv_words_.reset();
     mv_job_.reset();
     mv_text_drop();
@@ -5867,6 +5868,7 @@ void Saver::mv_drop()
 {
     mv_late_line();
     mv_plan_.reset();
+    mv_cols_.clear();
     mv_words_.reset();
     mv_job_.reset();
     mv_fx_.reset();
@@ -5976,6 +5978,7 @@ void Saver::mv_track(int64_t now)
     mv_clk_step_ = 0;
     mv_late_line();
     mv_plan_.reset();
+    mv_cols_.clear();
     mv_words_.reset();
     mv_job_.reset();
     mv_fresh_ = true;
@@ -6194,6 +6197,7 @@ void Saver::mv_step(int64_t now)
         mv_push_from_ = push ? pos : -1;
         mv_late_line();
         mv_plan_ = std::make_shared<const MvPlan>(std::move(mv_job_->plan));
+        mv_cols_.clear();
         mv_words_ = mv_job_->w;
         mv_job_.reset();
         mv_fresh_ = false;
@@ -6394,9 +6398,10 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from)
         }
     bool vert = false;
     size_t used = from;
-    int subw = sub.empty() || kind != MvKind::Vert
-                   ? 0
-                   : (fonts_.vertical(turn(ss), sub, span * 64, pitch_of(ss.px) * 64).width64 + 63) >> 6;
+    VerticalLine subl = sub.empty() || kind != MvKind::Vert
+                            ? VerticalLine{}
+                            : fonts_.vertical(turn(ss), sub, span * 64, pitch_of(ss.px) * 64);
+    int subw = (subl.width64 + 63) >> 6;
     if (kind == MvKind::Vert || kind == MvKind::Lead)
         for (size_t k = from; k < cols && !vert; k++) {
             used = k;
@@ -6489,7 +6494,7 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from)
             left = std::min(left, q.box.x0);
         VerticalLine u;
         if (!sub.empty() && left != std::numeric_limits<int>::max()) {
-            u = fonts_.vertical(turn(ss), sub, span * 64, sp * 64);
+            u = kind == MvKind::Vert ? std::move(subl) : fonts_.vertical(turn(ss), sub, span * 64, sp * 64);
             int ux = left - ((u.width64 + 63) / 64) - (pitch - st.px);
             for (const VerticalLine::G& q : u.g)
                 if (!q.box.empty())
@@ -6557,24 +6562,31 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from)
                     if ((int)k == phrase || o.ms < s0 || o.blank || o.kind != MvKind::Vert ||
                         (o.pair >= 0 && o.pair < (int)k))
                         continue;
-                    VerticalLine ov = fonts_.vertical(turn(st), w.line(o.main), (span - 2 * over) * 64, cp * 64);
-                    int a0 = std::numeric_limits<int>::max(), a1 = std::numeric_limits<int>::min(), ol = 0;
-                    if (!ov.fits || ov.cols.empty())
-                        continue;
-                    box(ov, 0, 0, a0, a1, ol);
-                    if (o.sub >= 0 && a0 < a1) {
-                        VerticalLine ou = fonts_.vertical(turn(ss), w.line(o.sub), span * 64, sp * 64);
-                        box(ou, a0 - ((ou.width64 + 63) / 64) - (pitch - st.px), 0, a0, a1, ol);
+                    auto hit = mv_cols_.find((uint64_t)k << 16 | (uint32_t)st.px);
+                    if (hit == mv_cols_.end()) {
+                        MvCol c;
+                        c.a0 = std::numeric_limits<int>::max();
+                        c.a1 = std::numeric_limits<int>::min();
+                        VerticalLine ov = fonts_.vertical(turn(st), w.line(o.main), (span - 2 * over) * 64, cp * 64);
+                        c.ok = ov.fits && !ov.cols.empty();
+                        if (c.ok)
+                            box(ov, 0, 0, c.a0, c.a1, c.ol);
+                        if (c.ok && o.sub >= 0 && c.a0 < c.a1) {
+                            VerticalLine ou = fonts_.vertical(turn(ss), w.line(o.sub), span * 64, sp * 64);
+                            box(ou, c.a0 - ((ou.width64 + 63) / 64) - (pitch - st.px), 0, c.a0, c.a1, c.ol);
+                        }
+                        if (c.ok && o.pair > (int)k) {
+                            VerticalLine ot = fonts_.vertical(turn(st), w.line(mv_plan_->lines[(size_t)o.pair].main),
+                                                              (span - 2 * over - dy) * 64, cp * 64);
+                            box(ot, (ov.cols[0].x64 >> 6) - cp - (ot.cols.empty() ? 0 : ot.cols[0].x64 >> 6), dy,
+                                c.a0, c.a1, c.ol);
+                        }
+                        hit = mv_cols_.emplace((uint64_t)k << 16 | (uint32_t)st.px, c).first;
                     }
-                    if (o.pair > (int)k) {
-                        VerticalLine ot = fonts_.vertical(turn(st), w.line(mv_plan_->lines[(size_t)o.pair].main),
-                                                          (span - 2 * over - dy) * 64, cp * 64);
-                        box(ot, (ov.cols[0].x64 >> 6) - cp - (ot.cols.empty() ? 0 : ot.cols[0].x64 >> 6), dy, a0, a1,
-                            ol);
-                    }
-                    if (a0 < a1 && a1 - a0 + 2 * (gap + rw) <= width) {
-                        wide = std::max(wide, a1 - a0);
-                        most = std::max(most, ol);
+                    const MvCol& c = hit->second;
+                    if (c.ok && c.a0 < c.a1 && c.a1 - c.a0 + 2 * (gap + rw) <= width) {
+                        wide = std::max(wide, c.a1 - c.a0);
+                        most = std::max(most, c.ol);
                     }
                 }
                 int c0 = (x0 + x1 - wide) / 2;

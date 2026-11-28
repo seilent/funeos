@@ -719,6 +719,11 @@ private:
         std::shared_ptr<const MvAtlas> job;
     };
     std::vector<MvRules> mv_rules_;
+    struct MvCol {
+        int a0 = 0, a1 = 0, ol = 0;
+        bool ok = false;
+    };
+    std::unordered_map<uint64_t, MvCol> mv_cols_;
     std::vector<uint8_t> mv_rule_cov_;
     CoverRuns mv_rule_runs_;
     void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;

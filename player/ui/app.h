@@ -2348,6 +2348,7 @@ private:
     void saver_text();
     int64_t saver_position() const;
     int64_t saver_position_at(int64_t at) const;
+    bool saver_running() const;
     std::shared_ptr<const Saver::Words> saver_words(int64_t dur) const;
     const Image* saver_art();
     void saver_np(int64_t now);

@@ -150,6 +150,7 @@ public:
     };
     void set_words(std::shared_ptr<const Words> w) { want_words_ = std::move(w); }
     void set_position_at(std::function<int64_t(int64_t at)> f) { pos_at_ = std::move(f); }
+    void set_running(std::function<bool()> f) { run_ = std::move(f); }
     void set_art(std::function<const Image*()> f) { art_ = std::move(f); }
     static constexpr uint16_t kMvGround = 199, kMvCardOld = 200, kMvLine = 201, kMvSlots = 3, kMvCard = 204,
                               kMvEdge = 205, kMvLeak = 206, kMvGrain = 207, kMvEnd = 208, kMvRule = 272;
@@ -184,9 +185,12 @@ public:
     };
     static MvPlan mv_plan(const Words& w);
     static int mv_line_at(const MvPlan& p, int64_t pos);
-    static int mv_flash(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256);
-    static int mv_open(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256);
+    static int mv_flash(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256, int calm = 256,
+                        int on = 256);
+    static int mv_open(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256, int on = 256);
     int mv_card_in(int64_t now) const;
+    int mv_card_on(int64_t now) const;
+    int mv_calm(int64_t now) const;
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
     static MvPose mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos);
     static Xform mv_frame(const MvPose& ps, Frame* f = nullptr);
@@ -762,6 +766,7 @@ private:
     bool mv_lay_card(MvSlot& s);
     void mv_hold(MvSlot& s, bool sync);
     int64_t mv_raw(int64_t now) const;
+    int64_t mv_lift() const;
     bool mv_moving(int64_t now) const;
     int mv_card_a(int64_t pos) const;
     int64_t mv_off(int phrase) const;
@@ -793,6 +798,7 @@ private:
     static inline std::atomic<uint32_t> tile_drops_{0};
     std::function<int64_t()> pos_;
     std::function<int64_t(int64_t)> pos_at_;
+    std::function<bool()> run_;
     std::shared_ptr<const Words> want_words_, words_;
     int start_ = -1;
     int64_t start_pos_ = -1;
@@ -839,6 +845,7 @@ private:
     mutable bool mv_whole_said_ = false;
     mutable std::vector<Rect> mv_spans_;
     int64_t mv_dip_at_ = -1, mv_up_at_ = -1, mv_drawn_ = INT64_MIN;
+    int mv_drawn_calm_ = 256, mv_drawn_on_ = 256;
     int64_t mv_push_from_ = -1, mv_seek_ = -1, mv_last_pos_ = -1, mv_last_now_ = -1, mv_card_at_ = -1,
             mv_card_ready_at_ = -1, mv_clk_pos_ = -1, mv_clk_at_ = -1, mv_clk_top_ = -1, mv_clk_step_ = 0,
             mv_last_raw_ = -1;
@@ -847,7 +854,7 @@ private:
     bool mv_await_ = false;
     MvPose mv_last_, mv_turn_;
     MvWalk mv_walk_;
-    int64_t mv_turn_at_ = -1, mv_in_at_ = -1;
+    int64_t mv_turn_at_ = -1, mv_in_at_ = -1, mv_open_at_ = -1, mv_land_at_ = -1, mv_halt_at_ = -1;
     std::shared_ptr<const Words> mv_words_;
     std::shared_ptr<MvPlanJob> mv_job_;
     std::shared_ptr<const MvPlan> mv_plan_;

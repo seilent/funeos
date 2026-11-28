@@ -5024,6 +5024,8 @@ int64_t Saver::event_at(int64_t now) const
             take(scene_at_ + secs_ms(l.spec->off));
         }
     }
+    if (mv_on_)
+        take(mv_lift());
     return w;
 }
 
@@ -5119,6 +5121,8 @@ void Saver::drew(int64_t now)
     full_ = false;
     if (mv_on_) {
         mv_drawn_ = mv_pos(now);
+        mv_drawn_calm_ = mv_calm(now);
+        mv_drawn_on_ = mv_card_on(now);
         mv_last_ = mv_now(now);
     }
     drawn_stage_ = stage(now);
@@ -5773,12 +5777,13 @@ void Saver::mv_begin()
             cover_runs_build(mv_rule_runs_, mv_rule_cov_.data(), 1, kPortraitH, 1);
     }
     mv_fresh_ = !mv_plan_;
-    mv_push_from_ = mv_seek_ = mv_last_pos_ = mv_last_raw_ = mv_last_now_ = mv_clk_at_ = -1;
+    mv_push_from_ = mv_seek_ = mv_last_pos_ = mv_last_raw_ = mv_last_now_ = mv_clk_at_ = mv_halt_at_ = -1;
     mv_clk_step_ = 0;
     mv_card_old_ = MvSlot{};
     mv_card_at_ = mv_card_ready_at_ = -1;
     mv_await_ = !mv_laid_;
-    mv_turn_at_ = mv_in_at_ = -1;
+    mv_turn_at_ = mv_in_at_ = mv_open_at_ = -1;
+    mv_land_at_ = mv_laid_ ? 0 : -1;
     if (!mv_fx_) {
         auto j = std::make_shared<MvFx>();
         int band = fx_round(fx_mul(tok::mvVignetteY, fx_int(kPortraitH)));
@@ -5862,7 +5867,7 @@ void Saver::mv_dip(int64_t now)
     if (mv_on_ && visible(now) && now != shown_at_) {
         if (mv_dip_at_ < 0)
             mv_dip_at_ = now - (256 - mv_ground_a(now)) * (ms(tok::motion_backdropFade) / 2) / 256;
-        mv_up_at_ = mv_walk_.landed = -1;
+        mv_up_at_ = mv_walk_.landed = mv_land_at_ = -1;
         full_ = true;
         return;
     }
@@ -5906,6 +5911,7 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
     mv_map_ = map;
     mv_walk_ = mv_walk(map);
     mv_walk_.landed = std::max<int64_t>(0, mv_pos(now));
+    mv_land_at_ = now;
     mv_turn_at_ = -1;
     mv_gen_++;
     mv_key_ = key;
@@ -5928,15 +5934,33 @@ int Saver::mv_card_in(int64_t now) const
     return mv_in_at_ < 0 ? 256 : (int)(std::clamp<int64_t>(now - mv_in_at_ - half, 0, half) * 256 / half);
 }
 
+int Saver::mv_calm(int64_t now) const
+{
+    int64_t down = std::max<int64_t>(1, ms(tok::motion_mvFlashDown));
+    return mv_halt_at_ < 0 ? 256 : (int)(256 - 256 * std::clamp<int64_t>(now - mv_halt_at_, 0, down) / down);
+}
+
+int64_t Saver::mv_lift() const
+{
+    return mv_open_at_ < 0 || mv_land_at_ < 0 ? -1 : std::max(mv_open_at_ + ms(tok::motion_mvOpen), mv_land_at_);
+}
+
+int Saver::mv_card_on(int64_t now) const
+{
+    int64_t lift = mv_lift(), down = std::max<int64_t>(1, ms(tok::motion_mvFlashDown));
+    return lift < 0 || now < lift ? 256 : (int)(256 - 256 * std::min<int64_t>(now - lift, down) / down);
+}
+
 void Saver::mv_track(int64_t now)
 {
     mv_turn_ = mv_last_;
-    mv_turn_at_ = mv_in_at_ = now;
+    mv_turn_at_ = mv_in_at_ = mv_open_at_ = now;
     mv_walk_.landed = mv_laid_ && mv_dip_at_ < 0 ? 0 : -1;
+    mv_land_at_ = mv_walk_.landed < 0 ? -1 : now;
     mv_leave(now);
     mv_card_swap(now, std::max<int64_t>(0, mv_last_pos_));
     mv_card_key_.clear();
-    mv_last_pos_ = mv_last_raw_ = mv_last_now_ = mv_clk_at_ = -1;
+    mv_last_pos_ = mv_last_raw_ = mv_last_now_ = mv_clk_at_ = mv_halt_at_ = -1;
     mv_clk_step_ = 0;
     mv_plan_.reset();
     mv_words_.reset();
@@ -5971,8 +5995,10 @@ bool Saver::mv_moving(int64_t now) const
     bool leaving = false;
     for (const MvSlot& s : mv_slot_)
         leaving = leaving || s.leave >= 0;
+    int64_t lift = mv_lift();
     return mv_dip_at_ >= 0 || mv_up_at_ >= 0 || leaving || (mv_card_at_ >= 0 && mv_card_ready_at_ >= 0) ||
-           (mv_turn_at_ >= 0 && now < mv_turn_at_ + ms(tok::motion_backdropFade));
+           (mv_turn_at_ >= 0 && now < mv_turn_at_ + ms(tok::motion_backdropFade)) ||
+           (mv_halt_at_ >= 0 && mv_drawn_calm_ > 0) || (lift >= 0 && now >= lift && mv_drawn_on_ > 0);
 }
 
 Saver::MvLaid Saver::mv_laid(int slot) const
@@ -6084,6 +6110,8 @@ int64_t Saver::mv_section_end(const MvPlan& p, size_t j)
 
 void Saver::mv_step(int64_t now)
 {
+    if (mv_open_at_ < 0)
+        mv_open_at_ = now;
     int64_t raw = mv_raw(now), est = mv_pos(now);
     if (raw < 0 || !pos_at_) {
         mv_clk_at_ = -1;
@@ -6122,6 +6150,8 @@ void Saver::mv_step(int64_t now)
         full_ = true;
     }
     mv_last_pos_ = pos;
+    bool stopped = raw >= 0 && run_ && !run_();
+    mv_halt_at_ = !stopped ? -1 : mv_halt_at_ < 0 ? now : mv_halt_at_;
     mv_last_raw_ = raw;
     mv_last_now_ = now;
     if (want_words_ != mv_words_ && !(mv_job_ && mv_job_->w == want_words_)) {
@@ -7981,7 +8011,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) 
         return op;
     int64_t pos = mv_pos(now);
     bool card = mv_plan_ && pos >= 0 &&
-                mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now)) >= alpha256(tok::mvFlash) &&
+                mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), mv_card_on(now)) >= alpha256(tok::mvFlash) &&
                 pos < std::max<int64_t>(ms(tok::motion_mvOpen), mv_walk_.landed);
     Op* o = f.add(mv_g_ && !card ? OpKind::Quad : OpKind::Fill, op++);
     if (!o)
@@ -8003,7 +8033,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) 
 
 uint16_t Saver::mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const
 {
-    int card = mv_plan_ ? mv_open(*mv_plan_, mv_pos(now), mv_walk_.landed, mv_card_in(now)) : 0;
+    int card = mv_plan_ ? mv_open(*mv_plan_, mv_pos(now), mv_walk_.landed, mv_card_in(now), mv_card_on(now)) : 0;
     if (card <= 0 || op >= end)
         return op;
     if (Op* o = f.add(OpKind::Fill, op++)) {
@@ -8014,7 +8044,7 @@ uint16_t Saver::mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) co
     return op;
 }
 
-int Saver::mv_flash(const MvPlan& p, int64_t pos, int64_t landed, int in)
+int Saver::mv_flash(const MvPlan& p, int64_t pos, int64_t landed, int in, int calm, int on)
 {
     int i = mv_line_at(p, pos);
     int64_t up = std::max<int64_t>(1, ms(tok::motion_mvFlashUp)), hold = ms(tok::motion_mvFlashHold),
@@ -8035,10 +8065,10 @@ int Saver::mv_flash(const MvPlan& p, int64_t pos, int64_t landed, int in)
     }
     for (const MvSpan& s : p.gaps)
         flash = std::max(flash, ramp(pos - s.a, up, hold, down));
-    return std::max((int)flash, mv_open(p, pos, landed, in));
+    return std::max((int)(flash * calm / 256), mv_open(p, pos, landed, in, on));
 }
 
-int Saver::mv_open(const MvPlan& p, int64_t pos, int64_t landed, int in)
+int Saver::mv_open(const MvPlan& p, int64_t pos, int64_t landed, int in, int on)
 {
     int64_t up = std::max<int64_t>(1, ms(tok::motion_mvFlashUp)), hold = ms(tok::motion_mvFlashHold),
             down = std::max<int64_t>(1, ms(tok::motion_mvFlashDown));
@@ -8048,7 +8078,8 @@ int Saver::mv_open(const MvPlan& p, int64_t pos, int64_t landed, int in)
     int64_t peak = alpha256(tok::mvFlash), lead = l.cut ? l.ms - std::max<int64_t>(1, ms(tok::motion_mvCut) / 3) : l.ms,
             lift = std::min<int64_t>(std::max<int64_t>(ms(tok::motion_mvOpen), landed < 0 ? lead : landed), lead);
     bool drop = l.cut && lift == lead;
-    return (int)((pos < lift ? peak : !drop && pos < lift + down ? peak - peak * (pos - lift) / down : 0) * in / 256);
+    int64_t a = pos < lift ? peak : !drop && pos < lift + down ? peak - peak * (pos - lift) / down : 0;
+    return (int)(std::min(a, peak * on / 256) * in / 256);
 }
 
 void Saver::mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const
@@ -8082,8 +8113,9 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
     for (const MvSlot* s : order)
         mv_line_ops(f, *s, pos, now, a, op, end);
     mv_rule_ops(f, pos, a, op, end);
-    int flash = mv_plan_ ? mv_flash(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now)) * a >> 8 : 0;
-    bool card = mv_plan_ && mv_open(*mv_plan_, pos, mv_walk_.landed) > 0;
+    int on = mv_card_on(now),
+        flash = mv_plan_ ? mv_flash(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), mv_calm(now), on) * a >> 8 : 0;
+    bool card = mv_plan_ && mv_open(*mv_plan_, pos, mv_walk_.landed, 256, on) > 0;
     auto white = [&] {
         if (flash > 0 && op < end && f.n < Frame::kOps - kMvTail)
             if (Op* o = f.add(OpKind::Fill, op++)) {

@@ -547,6 +547,7 @@ void App::start(int64_t now)
     lock_.set_phone_art(&art_, &phone_);
     saver_.set_position([this] { return saver_position(); });
     saver_.set_position_at([this](int64_t at) { return saver_position_at(at); });
+    saver_.set_running([this] { return saver_running(); });
     saver_.set_art([this] { return saver_art(); });
     artist_.start();
     album_.start();
@@ -9737,11 +9738,15 @@ int64_t App::saver_position() const
     return player_ && !player_->empty() ? player_->position_ms() : -1;
 }
 
+bool App::saver_running() const
+{
+    return !phone_track_ && player_ && player_->playing() && !player_->position_held() && !player_->buffering();
+}
+
 int64_t App::saver_position_at(int64_t at) const
 {
     int64_t p = saver_position();
-    bool run = !phone_track_ && player_ && player_->playing() && !player_->position_held() && !player_->buffering();
-    return p >= 0 && run ? std::max<int64_t>(0, p + at - now_) : p;
+    return p >= 0 && saver_running() ? std::max<int64_t>(0, p + at - now_) : p;
 }
 
 std::shared_ptr<const Saver::Words> App::saver_words(int64_t dur) const

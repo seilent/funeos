@@ -116,6 +116,7 @@ trait kVolumeFloorDb2 0
 trait kEqCost {band=0.0106,pcm=0.0375,dsd={23.62,30.45,44.46,63.53},out={1.5,2.6,4.7,8.3,8.9},pipe={3.31,5.84,12.86,27.49,28.76},ldac=11.4,budget=60}
 trait kPcmCleared 1
 trait kUsbCleared 1
+trait kAdbdKick 1
 trait kUsbDac 1
 trait kOutputPortPcm 2
 trait kOutputPortDop 2

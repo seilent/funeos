@@ -824,7 +824,7 @@ int Usb::own_bind(const std::string& udc, bool kick, const char*& by)
 {
     std::string g = p_.gadget;
     by = "adbd binds";
-    if (kick || (debug_ && exists(g + "/configs/c.1/ffs.adb") && !exists(p_.ffs + "/ep1")))
+    if ((board::kAdbdKick && kick) || (debug_ && exists(g + "/configs/c.1/ffs.adb") && !exists(p_.ffs + "/ep1")))
         return 0;
     by = nullptr;
     int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);

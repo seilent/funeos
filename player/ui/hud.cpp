@@ -168,6 +168,8 @@ constexpr int kPlateOrder[] = {VolumeHud::PGlowPrev, VolumeHud::PGlowRing,  Volu
                                VolumeHud::PNumber};
 static_assert(std::size(kPlateOrder) == VolumeHud::kPlateParts + 1, "every plate part and the seek readout draw once");
 
+constexpr bool plate_tilts(int i) { return i != VolumeHud::PNumber && i != VolumeHud::PSeek; }
+
 }
 
 void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title)
@@ -865,7 +867,7 @@ void VolumeHud::corners(const double* h, int* out) const
     const double flat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     for (int i = 0; i < kBoxes; i++) {
         Rect r = box(i);
-        const double* m = i == BExit || i == BArtist || i == BTitle ? flat : h;
+        const double* m = i == BExit || i == BNumber || i == BArtist || i == BTitle ? flat : h;
         int j = i * 8;
         for (int y : {r.y0, r.y1})
             for (int x : {r.x0, r.x1}) {
@@ -1422,16 +1424,6 @@ Xform VolumeHud::flat_xform(int i, const Look& l) const
     return xf;
 }
 
-void VolumeHud::draw_flat(const Surface& dst, int i, const Xform& xf, int a, Rect clip) const
-{
-    const PartBuf& p = part_[i];
-    if (p.r.empty() || a <= 0)
-        return;
-    Surface s = cov_view(p.w, p.h);
-    coverage_rect(s, p.cov.data(), s.rect(), dst, clip, xf.scale, xf.x + xf.scale * p.r.x0, xf.y + xf.scale * p.r.y0,
-                  kWhite, a);
-}
-
 Rect VolumeHud::line_clip(const Look& l) const
 {
     return {px(l.cross ? tok::vol_textClip : tok::vol_textX), 0, text_right(), kPortraitH};
@@ -1473,52 +1465,6 @@ void VolumeHud::drawn(int64_t now)
     drawn_ty_ = ty_;
 }
 
-void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now)
-{
-    Scope scope(Fit::Kept, "vol");
-    step(f, g, now);
-    Look l = look(now);
-    fx k = tilt_k(now);
-    scrim(page, dst, tok::color_black, mul_a(l.scrim, tok::scrim_overlay_alpha));
-    fx pk = press_k(now);
-    bool tilted = false;
-    if constexpr (!std::is_same_v<LiveL, Rot>)
-        tilted = k != 0;
-    if (tilted) {
-        if constexpr (!std::is_same_v<LiveL, Rot>) {
-            double h[9];
-            plate(k, h);
-            const double flat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-            int c[kBoxes * 8], was[kBoxes * 8];
-            corners(h, c);
-            if (drawn_k_)
-                std::copy(corner_, corner_ + kBoxes * 8, was);
-            else
-                corners(flat, was);
-            bool motion = !std::equal(c, c + kBoxes * 8, was);
-            for (int i : kPlateOrder) {
-                const PartBuf& p = part_[i];
-                int a = part_alpha(i, l, pk);
-                if (p.r.empty() || a <= 0)
-                    continue;
-                const double at[9] = {1, 0, (double)p.r.x0, 0, 1, (double)p.r.y0, 0, 0, 1};
-                double m[9];
-                mat3_mul(h, at, m);
-                Surface s = cov_view(p.w, p.h);
-                coverage_homography(s, p.cov.data(), dst, s.rect(), dst.rect(), m, kWhite, a, false, motion);
-            }
-        }
-    } else {
-        for (int i : kPlateOrder)
-            draw_flat(dst, i, flat_xform(i, l), part_alpha(i, l, pk), dst.rect());
-    }
-    draw_flat(dst, PExitGlow, Xform{}, part_alpha(PExitGlow, l, pk), dst.rect());
-    draw_flat(dst, PExit, Xform{}, part_alpha(PExit, l, pk), dst.rect());
-    Rect clip = line_clip(l);
-    each_line(l, [&](int i, int a, fx dx) { draw_flat(dst, i, Xform::at(dx, 0), a, clip); });
-    drawn(now);
-}
-
 void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const
 {
     Scope scope(Fit::Kept, "vol");
@@ -1557,7 +1503,7 @@ void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const
     };
     for (int i : kPlateOrder) {
         int a = part_alpha(i, l, pk);
-        if (hom)
+        if (hom && plate_tilts(i))
             quad(i, a, Xform::homography(hom), Sample::Linear, kScreen);
         else
             quad(i, a, flat_xform(i, l), Sample::Nearest, kScreen);

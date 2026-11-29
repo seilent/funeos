@@ -116,7 +116,6 @@ public:
                  const std::string& title, int64_t now);
     bool prepared(int percent, const std::string& artist, const std::string& title, bool faces) const;
     void step(Fonts& f, GlyphCache& g, int64_t now);
-    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
     void ops(Frame& fr, int64_t now, uint16_t first) const;
     int op_part(int i) const { return i == PPlay && playing_ ? PPause : i; }
     void drawn(int64_t now);
@@ -282,7 +281,6 @@ private:
     int part_alpha(int i, const Look& l, fx pk) const;
     void anchor_of(int i, int& ax, int& ay) const;
     Xform flat_xform(int i, const Look& l) const;
-    void draw_flat(const Surface& dst, int i, const Xform& xf, int a, Rect clip) const;
     Rect line_clip(const Look& l) const;
     template <class F> void each_line(const Look& l, F fn) const;
     int64_t press_end() const;

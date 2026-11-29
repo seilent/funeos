@@ -105,9 +105,6 @@ ui/hud.cpp|bool ok = c.clip().empty() || f.draw(c, r.style(), s.c_str(), x64, ba
 ui/hud.cpp|return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256);|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { owed = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, base - r.y0, kWhite, 256); });|1
-ui/hud.cpp|kWhite, a);|1
-ui/hud.cpp|scrim(page, dst, tok::color_black, mul_a(l.scrim, tok::scrim_overlay_alpha));|1
-ui/hud.cpp|coverage_homography(s, p.cov.data(), dst, s.rect(), dst.rect(), m, kWhite, a, false, motion);|1
 ui/hud.cpp|o->rgb = tok::color_black;|1
 ui/hud.cpp|o->rgb = kWhite;|1
 ui/hud.cpp|miss = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, b - r.y0, kWhite, 256);|1

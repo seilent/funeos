@@ -5550,13 +5550,10 @@ int Saver::mv_line_at(const MvPlan& p, int64_t pos)
 Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
 {
     const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, rest = tok::mvZoom / 65536.0;
-    const double reframe = tok::mvReframe / 65536.0, roll = tok::mvRoll / 65536.0, creep = tok::mvDrift / 65536.0,
-                 least = std::max(sw, sh) / g, inch = sw * (tok::mvTiltCreep / 65536.0) / 1000,
-                 notch = tok::mvHoldStep / 65536.0;
+    const double reframe = tok::mvReframe / 65536.0, roll = tok::mvRoll / 65536.0;
     const int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
                   swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), open = ms(tok::motion_mvOpen),
-                  land = std::max<int64_t>(1, ms(tok::motion_mvReframeEnd)), hold_still = ms(tok::motion_mvHoldStill),
-                  hold_step = ms(tok::motion_mvHoldStep);
+                  land = std::max<int64_t>(1, ms(tok::motion_mvReframeEnd));
     const double tilt_tau = std::max(1.0, (double)ms(tok::motion_mvTilt)),
                  pull_tau = std::max(1.0, (double)ms(tok::motion_mvGapPull)),
                  roll_tau = std::max(1.0, (double)ms(tok::motion_mvRoll)),
@@ -5702,26 +5699,8 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
         double e = std::exp(-u / roll_tau), f = std::exp(-(double)land / roll_tau);
         return u >= land ? 0.0 : (e - f) / (1 - f);
     };
-    auto roam = [&](double x0, double u) {
-        double lo = sw / (2 * least), span = g - 2 * lo, v = rate / least;
-        if (span <= 0.5)
-            return g / 2;
-        double to = i + 1 < shots.size() ? shots[i + 1].sx : g / 2;
-        int dir = to > x0 + 0.5 ? 1 : to < x0 - 0.5 ? -1 : x0 * 2 < g ? 1 : -1;
-        double q = std::fmod(std::clamp(x0, lo, g - lo) - lo + dir * v * u, 2 * span);
-        q = q < 0 ? q + 2 * span : q;
-        return lo + (q <= span ? q : 2 * span - q);
-    };
-    auto drift = [&](double u, double sc) { return std::max(least, sc * std::exp(-creep * u / 1000)); };
-    auto first = [&](double hi, const std::function<double(double)>& z) {
-        double a = 0, b = hi;
-        for (int k = 0; z(hi) <= least + 1e-9 && k < 24; k++)
-            (z((a + b) / 2) > least + 1e-9 ? a : b) = (a + b) / 2;
-        return z(hi) <= least + 1e-9 ? b : -1.0;
-    };
     struct Rest {
-        double sx = 0, sy = 0, ax = 0, ay = 0, z = 0, r = 0, since = 0, floor = -1, x0 = 0;
-        bool moves = false;
+        double sx = 0, sy = 0, ax = 0, ay = 0, z = 0, r = 0;
     };
     double hx = sw / (2 * rest), hy = sh / (2 * rest);
     double cx = std::clamp(s.sx, hx, g - hx), cy = std::clamp(s.sy, hy, g - hy);
@@ -5735,7 +5714,6 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
                   : s.move == 1     ? (edge_x ? MvShot::EdgePan : MvShot::Pan)
                                     : MvShot::Hold;
     Rest k;
-    k.since = t;
     auto centred = [&](double x, double y, double z) {
         k.sx = x;
         k.sy = y;
@@ -5749,16 +5727,13 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
         double r = s.kind == Outro ? s.sign * roll * lean(t) : 0, c = std::abs(std::cos(r * M_PI / 180)),
                n = std::abs(std::sin(r * M_PI / 180)), fill = std::max(sw * c + sh * n, sw * n + sh * c) / g,
                q = 1 - std::exp(-t / pull_tau), sc = std::exp(std::log(rest) + (std::log(fill) - std::log(rest)) * q);
-        centred(roam(g / 2, std::max(0.0, t - 3 * pull_tau)), g / 2, std::max(fill, sc));
+        centred(g / 2, g / 2, std::max(fill, sc));
         k.r = r;
-        k.moves = true;
         break;
     }
     case MvShot::Entry:
     case MvShot::Half: {
-        auto scale_at = [&](double u) {
-            return drift(u, rest * (1 + (reframe - 1) * mv_settle((int64_t)u) / 65536.0));
-        };
+        auto scale_at = [&](double u) { return rest * (1 + (reframe - 1) * mv_settle((int64_t)u) / 65536.0); };
         double ax = 0, ay = 0;
         anchor(s.sx, s.sy, rest, ax, ay);
         const double times[] = {0, 458, 1000, 2000, 3500, 5000, (double)land, d};
@@ -5785,86 +5760,44 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
         k.ay = ay;
         k.z = scale_at(t);
         k.r = s.sign * roll * lean(t);
-        k.moves = true;
-        k.floor = first(t, scale_at);
-        k.x0 = s.sx + (sw / 2 - ax) / least;
         break;
     }
     case MvShot::Intro:
     case MvShot::Tilt:
     case MvShot::EdgeTilt: {
-        double room = std::max(0.0, g - sh / rest), dist = std::min(travel / rest, room), v = inch / rest;
-        auto run = [&](double u) { return dist * (1 - std::exp(-u / tilt_tau)) + v * u; };
-        auto after = [&](double cap) {
-            double a = 0, b = t;
-            for (int n = 0; run(t) > cap && n < 24; n++)
-                (run((a + b) / 2) < cap ? a : b) = (a + b) / 2;
-            return run(t) > cap ? t - b : 0.0;
-        };
+        double room = std::max(0.0, g - sh / rest), dist = std::min(travel / rest, room);
+        double run = dist * (1 - std::exp(-t / tilt_tau));
         if (edge_y) {
             int dir = s.sy <= 0 ? -1 : 1;
             double off = dist / 2;
-            centred(cx, (dir < 0 ? hy : g - hy) - dir * (off - std::min(off, run(t))), rest);
-            k.since = after(off);
+            centred(cx, (dir < 0 ? hy : g - hy) - dir * (off - std::min(off, run)), rest);
             break;
         }
         int dir = s.sy * 2 < g ? 1 : s.sy * 2 > g ? -1 : s.dir;
-        centred(cx, (dir < 0 ? g - hy : hy) + dir * std::min(room, run(t)), rest);
-        k.since = after(room);
+        centred(cx, (dir < 0 ? g - hy : hy) + dir * std::min(room, run), rest);
         break;
     }
     case MvShot::EdgePan: {
         int dir = s.sx <= 0 ? -1 : 1;
         double v = rate / rest, off = std::min(v * d / 2, std::max(0.0, g - 2 * hx));
         centred((dir < 0 ? hx : g - hx) - dir * (off - std::min(off, v * t)), cy, rest);
-        k.since = std::max(0.0, t - off / v);
         break;
     }
     case MvShot::Pan: {
         int dir = cx <= hx + 0.5 ? 1 : cx >= g - hx - 0.5 ? -1 : s.dir;
         double room = std::max(0.0, dir > 0 ? g - hx - cx : cx - hx), v = rate / rest;
         centred(cx + dir * std::min(room, v * t), cy, rest);
-        k.since = std::max(0.0, t - room / v);
         break;
     }
     case MvShot::Hold: {
-        static_assert(tok::motion_mvHoldStill < tok::motion_mvStillMax,
-                      "a Hold step stands still under the still limit");
-        auto stepped = [&](double u) {
-            double per = (double)std::max<int64_t>(1, hold_still + hold_step), n = std::floor(u / per),
-                   f = std::clamp((u - n * per - hold_still) / std::max<int64_t>(1, hold_step), 0.0, 1.0),
-                   e = f * f * (3 - 2 * f), all = notch > 0 ? std::log(rest / least) / notch : 0,
-                   last = std::max(0.0, std::floor(all) - 1),
-                   m = n < last ? n + e : n == last ? last + (all - last) * e : all;
-            return std::max(least, rest * std::exp(-notch * m));
-        };
-        k.z = stepped(t);
+        k.z = rest;
         k.sx = s.sx;
         k.sy = s.sy;
         anchor(s.sx, s.sy, k.z, k.ax, k.ay);
-        k.moves = true;
-        k.floor = first(t, stepped);
-        k.x0 = s.sx;
         break;
     }
     case MvShot::Count:
         break;
-    }
-    if (k.floor >= 0) {
-        put(roam(k.x0, t - k.floor), g / 2, sw / 2, sh / 2, least, 0);
-        return o;
-    }
-    if (!k.moves) {
-        double u = k.since, top = creep > 0 ? std::max(0.0, std::log(k.z / least) / creep * 1000) : -1,
-               x = k.sx + (sw / 2 - k.ax) / k.z, y = k.sy + (sh / 2 - k.ay) / k.z;
-        if (top >= 0 && u >= top) {
-            put(roam(x, u - top), g / 2, sw / 2, sh / 2, least, 0);
-            return o;
-        }
-        double z = drift(u, k.z), kx = sw / (2 * z), ky = sh / (2 * z);
-        put(kx * 2 >= g ? g / 2 : std::clamp(x, kx, g - kx), ky * 2 >= g ? g / 2 : std::clamp(y, ky, g - ky), sw / 2,
-            sh / 2, z, 0);
-        return o;
     }
     put(k.sx, k.sy, k.ax, k.ay, k.z, k.r);
     return o;

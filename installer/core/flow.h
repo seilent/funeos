@@ -159,6 +159,7 @@ private:
 
     Step again(uint64_t ms = 1000);
     Step bounded_wait(const std::string& name, uint64_t ms, const std::string& words, const std::string& text);
+    Step loader_wait(const std::string& text);
     void wait_done(const std::string& name);
     void mode_seen(const std::string& mode);
     Step flow_fail(const std::string& text);
@@ -273,10 +274,10 @@ private:
     uint64_t noserial_at_ = 0;
     std::vector<DeviceFile> walk_;
     bool walked_ = false, hb_moved_ = false;
-    std::string hb_, lock_owner_, unread_id_, boot_, pid_, net_;
+    std::string hb_, lock_owner_, lock_boot_, loader_boot_, unread_id_, boot_, pid_, net_;
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
     int unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
-    uint64_t boot_wait_at_ = 0;
+    uint64_t boot_wait_at_ = 0, loader_at_ = 0;
     std::string gl_pid_;
     uint64_t gl_at_ = 0, gl_seen_ = 0;
     bool model_checked_ = false;

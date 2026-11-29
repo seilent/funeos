@@ -383,6 +383,18 @@ Flow::Step Flow::bounded_wait(const std::string& name, uint64_t ms, const std::s
     return flow_fail(text);
 }
 
+Flow::Step Flow::loader_wait(const std::string& text)
+{
+    if (io_.clock.now_ms() + 1 - loader_at_ < kToFastbootMs) {
+        wait_line(kToLoader);
+        return again(kSlowMs);
+    }
+    loader_at_ = 0;
+    std::string why = text.empty() || text.back() != '.' ? text : text.substr(0, text.size() - 1);
+    return flow_fail("The player did not restart into its loader in 1 minute" + (why.empty() ? "" : " (" + why + ")") +
+                     ".");
+}
+
 Flow::Step Flow::now()
 {
     Step s;
@@ -642,12 +654,14 @@ Flow::Step Flow::wait_state(const Seen& s)
 
 bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
 {
+    bool leaving = s.kind == UnitKind::Funeos && loader_at_;
     if (s.dev.serial.empty() && s.dev.serial_named && s.dev.access != UsbError::Ok) {
         w = open_failed(s.dev.access, s.dev);
         return false;
     }
     if (s.dev.serial.empty() && s.dev.serial_named) {
-        w = flow_fail(usb_text(s.dev, "names a serial that did not read (" + s.dev.serial_error + ")."));
+        std::string text = usb_text(s.dev, "names a serial that did not read (" + s.dev.serial_error + ").");
+        w = leaving ? loader_wait(text) : flow_fail(text);
         return false;
     }
     UsbError e = a.open(s.dev);
@@ -668,13 +682,22 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         st = a.wait_allow(kAllowMs);
     }
     if (st != AdbState::Connected) {
-        std::string why = a.error();
+        std::string text = "The player's adb did not connect (" + a.error() + ").";
         a.close();
-        w = fail("The player's adb did not connect (" + why + ").");
+        w = leaving ? loader_wait(text) : fail(text);
         return false;
     }
     if (gate_ == Gate::Allow)
         gate_ = Gate::None;
+    if (leaving) {
+        std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id");
+        if (boot.empty() || loader_boot_.empty() || boot == loader_boot_) {
+            a.close();
+            w = loader_wait("");
+            return false;
+        }
+        loader_at_ = 0;
+    }
     if (s.dev.id != unread_id_) {
         unread_ = 0;
         unanswered_ = 0;
@@ -908,9 +931,15 @@ bool Flow::seen_outside(Step& w, Adb* a)
 Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d, const std::string& step)
 {
     if (e != UsbError::Busy && e != UsbError::Access && e != UsbError::NoDriver && e != UsbError::NoDevice) {
-        if (lost() || gone(d.id, kFaultGoneMs, unit_kind(d)))
-            return reconnect();
-        return flow_fail(usb_text(d, "failed at " + step + " (" + usb_error_name(e) + ")."));
+        bool leaving = unit_kind(d) == UnitKind::Funeos && loader_at_;
+        if (lost() || gone(d.id, kFaultGoneMs, unit_kind(d))) {
+            if (!leaving)
+                return reconnect();
+            wait_line(kToLoader);
+            return again(kSlowMs);
+        }
+        std::string text = usb_text(d, "failed at " + step + " (" + usb_error_name(e) + ").");
+        return leaving ? loader_wait(text) : flow_fail(text);
     }
 #ifdef _WIN32
     bool busy = e == UsbError::Busy || e == UsbError::Access;
@@ -1210,6 +1239,8 @@ Flow::Step Flow::dispatch(const Seen& s)
 {
     seen_ = true;
     none_since_ = 0;
+    if (s.kind != UnitKind::Funeos)
+        loader_at_ = 0;
     if (s.kind == UnitKind::FuneosNoAdb)
         return stop("noadb", std::string(kNoAdbNote) + ", then run " + rerun_word() + " again.");
     if (!bound_ || kind_.empty()) {
@@ -2042,10 +2073,12 @@ UnitLock Flow::lock_take(Adb& a, std::string& why)
     std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id"), holder;
     std::string owner = unit_lock_owner(run_id_, boot.empty() ? "unknown" : boot);
     UnitLock l = unit_lock_take(a, owner, holder, &why);
-    if (l == UnitLock::Ours)
+    if (l == UnitLock::Ours) {
         lock_owner_ = owner;
-    else if (l == UnitLock::Other)
+        lock_boot_ = boot;
+    } else if (l == UnitLock::Other) {
         why = "held by " + holder;
+    }
     return l;
 }
 
@@ -2111,14 +2144,11 @@ Flow::Step Flow::to_fastboot(Adb& a)
                            " && echo step slots && grep -q '^slot ' " + shown +
                            " && echo step record && ! grep -E '^record v1 ([a-z]+ writing|update|reflash) ' " + shown +
                            " && echo step bootloader && funeos-abrefill bootloader 2>&1 && reboot";
+    std::string text;
     int rc = -1;
-    if (!a.run(cmd, out, rc) || rc == 0) {
-        lock_owner_.clear();
-        none_line(kToLoader);
-        return again();
-    }
+    bool ran = a.exec(adb_wrap(cmd), into(text), kAdbMsgMs), read = ran && adb_unwrap(text, out, rc);
     std::string step, after;
-    for (const std::string& l : lines_of(out)) {
+    for (const std::string& l : lines_of(read ? out : text)) {
         std::string t = trimmed(l);
         if (t.rfind("step ", 0) == 0) {
             step = t.substr(5);
@@ -2126,6 +2156,20 @@ Flow::Step Flow::to_fastboot(Adb& a)
         } else {
             after += t + "\n";
         }
+    }
+    if (read ? rc == 0 : step == "bootloader") {
+        loader_boot_ = lock_boot_;
+        loader_at_ = io_.clock.now_ms() + 1;
+        lock_owner_.clear();
+        io_.log.line(read ? std::string("to_fastboot sent (rc 0)") : "to_fastboot sent (step bootloader, the run cut)");
+        none_line(kToLoader);
+        return again();
+    }
+    if (!read) {
+        std::string cause = ran ? std::string("no rc line") : a.error();
+        unit_unlock(a);
+        io_.log.line("to_fastboot did not read (" + cause + ")");
+        return fail("to_fastboot: the run did not read (" + cause + (step.empty() ? "" : ", last step " + step) + ")");
     }
     std::string head = first_line(after), said = head.empty() ? "" : " (" + head + ")";
     std::string why = step == "writing"      ? std::string("funeos.writing exists")

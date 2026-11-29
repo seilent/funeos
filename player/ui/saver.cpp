@@ -333,7 +333,7 @@ constexpr uint32_t kMvInk = kWhite;
 constexpr uint32_t kMvWhite = tok::color_mvWhite;
 constexpr uint32_t kMvShade = tok::color_black;
 constexpr int kMvCellDiv = 2, kMvTail = 3, kMvFxDiv = 4, kMvGrainDiv = 2, kMvUnits = 10, kMvPathSteps = 16;
-constexpr int64_t kMvPathMs = 100;
+constexpr int64_t kMvPathMs = 100, kMvWideNs = 2000000;
 
 fx ratio(int64_t t, int64_t d) { return d > 0 ? (fx)(std::clamp<int64_t>(t, 0, d) * kOne / d) : kOne; }
 
@@ -897,7 +897,7 @@ void Saver::land_lanes(int64_t now)
 
 void Saver::release()
 {
-    bool text = mv_fx_ || mv_plan_ || mv_job_ || mv_card_.job || mv_card_old_.job;
+    bool text = mv_fx_ || mv_plan_ || mv_job_ || mv_wide_ || mv_card_.job || mv_card_old_.job;
     for (const MvSlot& m : mv_slot_)
         text = text || m.job;
     if (!ground_ && !whole_ && !frame_ && !spare_ && !mv_laid_ && !text && window_.empty() && lanes_.empty())
@@ -5069,7 +5069,8 @@ bool Saver::stale(int64_t now, bool pan) const
 {
     Scope scope(Fit::Kept, "saver");
     if (mv_on_)
-        return full_ || mv_moving(now) || mv_pos(now) != mv_drawn_ || (mv_clk_run_ && !mv_card_up(now, mv_pos(now)));
+        return full_ || mv_wide_ || mv_moving(now) || mv_pos(now) != mv_drawn_ ||
+               (mv_clk_run_ && !mv_card_up(now, mv_pos(now)));
     if (changed(now))
         return true;
     if (!pan)
@@ -5247,6 +5248,7 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
 void Saver::drew(int64_t now)
 {
     full_ = false;
+    mv_wide_ran_ = false;
     if (mv_on_) {
         mv_drawn_ = mv_pos(now);
         mv_drawn_calm_ = mv_calm(now);
@@ -5344,7 +5346,7 @@ void Saver::mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32
         at[order[k]] = (int64_t)k * gap;
 }
 
-Saver::MvPlan Saver::mv_plan(const Words& w)
+Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64)
 {
     MvPlan p;
     int n = w.lines();
@@ -5508,15 +5510,81 @@ Saver::MvPlan Saver::mv_plan(const Words& w)
             bool up = p.kana && vertical_text(w.line(l.main));
             l.kind = l.chorus ? (up ? MvKind::Lead : MvKind::Big) : up ? MvKind::Vert : MvKind::Small;
         }
+    int64_t least = ms(tok::motion_mvShotMin), most = ms(tok::motion_mvShotMax);
+    auto next_of = [&](int i) {
+        int k = i + 1;
+        while (k < m && p.lines[(size_t)k].blank)
+            k++;
+        return k;
+    };
+    auto until = [&](int i) {
+        const MvLine& l = p.lines[(size_t)i];
+        int k = next_of(i);
+        return l.gap ? l.ms + l.sung : k < m ? p.lines[(size_t)k].ms : p.end;
+    };
     for (int i = 0; i + 1 < m; i++) {
         MvLine &x = p.lines[(size_t)i], &y = p.lines[(size_t)i + 1];
         if (x.blank || y.blank || x.pair >= 0 || x.gap || y.entry || x.kind != y.kind ||
-            (x.kind != MvKind::Vert && x.kind != MvKind::Lead))
+            (x.kind != MvKind::Vert && x.kind != MvKind::Lead) || until(i + 1) - x.ms > most)
             continue;
         if (x.kind == MvKind::Vert && (x.sub >= 0 || y.sub >= 0 || glyphs(x.main) > cap || glyphs(y.main) > cap))
             continue;
         x.pair = i + 1;
         y.pair = i;
+    }
+    int64_t row64 = 2 * (int64_t)(kPortraitW - 2 * px(tok::saverBottomMargin)) * 64;
+    auto wide = [&](int i) {
+        const MvLine& l = p.lines[(size_t)i];
+        if (l.kind == MvKind::Vert || l.kind == MvKind::Lead)
+            return glyphs(l.main) > cap;
+        return l.main >= 0 && (size_t)l.main < wide64.size() && wide64[(size_t)l.main] > row64;
+    };
+    auto opens = [&](int i) {
+        return i == p.first || std::binary_search(p.sections.begin(), p.sections.end(), p.lines[(size_t)i].ms);
+    };
+    struct Run {
+        int a, b, seg;
+    };
+    std::vector<Run> runs;
+    for (int i = next_of(-1), seg = -1; i < m;) {
+        seg += opens(i);
+        int j = next_of(i), b = i;
+        bool two = !wide(i) && j < m && !opens(j) && p.lines[(size_t)j].pair < j && !wide(j);
+        if (p.lines[(size_t)i].pair > i) {
+            b = p.lines[(size_t)i].pair;
+        } else if (two && until(j) - p.lines[(size_t)i].ms > most) {
+            runs.push_back({i, i, seg});
+            i = b = j;
+        } else if (two) {
+            b = j;
+        }
+        runs.push_back({i, b, seg});
+        i = next_of(b);
+    }
+    auto span = [&](size_t a, size_t b) { return until(runs[b].b) - p.lines[(size_t)runs[a].a].ms; };
+    std::vector<Run> merged;
+    for (size_t q = 0; q < runs.size();) {
+        size_t r = q;
+        if (span(q, q) < least) {
+            while (r + 1 < runs.size() && runs[r + 1].seg == runs[q].seg && span(q, r + 1) <= most &&
+                   span(q, r) < least)
+                r++;
+            if (span(q, r) < least)
+                r = q;
+            if (r == q && !merged.empty() && merged.back().seg == runs[q].seg &&
+                until(runs[q].b) - p.lines[(size_t)merged.back().a].ms <= most) {
+                merged.back().b = runs[q].b;
+                q++;
+                continue;
+            }
+        }
+        merged.push_back({runs[q].a, runs[r].b, runs[q].seg});
+        q = r + 1;
+    }
+    for (const Run& r : merged) {
+        MvLine& l = p.lines[(size_t)r.a];
+        l.shot = true;
+        p.blocks.push_back({l.ms, r.a, l.kind, !opens(r.a), l.chorus});
     }
     std::vector<uint32_t> bytes;
     std::vector<int64_t> at;
@@ -5549,9 +5617,13 @@ int Saver::mv_line_at(const MvPlan& p, int64_t pos)
 
 std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
 {
-    const double g = mv_h();
+    const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, step = tok::mvZoom / 65536.0,
+                 least = std::max(sw, sh) / g, apart = tok::mvShotApart / 65536.0,
+                 overlap = tok::mvShotOverlap / 65536.0, lo = sw / (2 * least);
     const int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
-                  swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), open = ms(tok::motion_mvOpen);
+                  swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), open = ms(tok::motion_mvOpen),
+                  lineless = std::max<int64_t>(1, ms(tok::motion_mvLineless)),
+                  piece = std::max<int64_t>(1, ms(tok::motion_mvGapShot));
     auto shot_at = [&](const MvSpan& s) {
         auto it = std::lower_bound(p.lines.begin(), p.lines.end(), s.b,
                                    [](const MvLine& l, int64_t x) { return l.ms < x; });
@@ -5596,15 +5668,59 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
         }
         if (!shots.empty())
             shots.back().end = std::min(shots.back().end, a);
-        shots.push_back({a, gap_at >= 0 ? gap_at : b, k, chorus, 0, 0, 0, g / 2, g / 2});
+        shots.push_back({a, gap_at >= 0 ? gap_at : b, k, chorus, 0, 0, 0, g / 2, g / 2, (int)j});
         if (gap_at >= 0)
-            shots.push_back({gap_at, b, outro ? MvScene::Outro : MvScene::Gap, false, 0, 0, 0, g / 2, g / 2});
+            shots.push_back({gap_at, b, outro ? MvScene::Outro : MvScene::Gap, false, 0, 0, 0, g / 2, g / 2, (int)j});
     }
     for (size_t i = 0; i + 1 < shots.size(); i++)
         shots[i].end = std::min(shots[i].end, shots[i + 1].at);
-    size_t ci = 0, si = 0;
-    int last = 0, entry_sign = 0, verses = 0, side = -1, pans = 0, tilts = card && go > fall ? 1 : 0;
-    std::vector<uint8_t> taken(w.subjects.size(), 0);
+    for (size_t k = 0, b = 0; w.landed >= 0 && !shots.empty() && b < p.blocks.size(); b++) {
+        int64_t at = p.blocks[b].ms - swap;
+        if (!p.blocks[b].hard || at < w.landed)
+            continue;
+        while (k + 1 < shots.size() && shots[k + 1].at <= at)
+            k++;
+        MvTake t = shots[k];
+        if (at <= t.at || at >= t.end ||
+            (t.kind != MvScene::White && t.kind != MvScene::Entry && t.kind != MvScene::Half))
+            continue;
+        shots[k].end = at;
+        t.at = at;
+        t.kind = MvScene::White;
+        shots.insert(shots.begin() + (ptrdiff_t)++k, t);
+    }
+    if (!shots.empty() && shots[0].kind == MvScene::Intro) {
+        int64_t a = shots[0].at, len = shots[0].end - a, n = std::max<int64_t>(1, len / lineless);
+        shots[0].end = a + len / n;
+        for (int64_t k = n - 1; k >= 1; k--)
+            shots.insert(shots.begin() + 1, {a + len * k / n, a + len * (k + 1) / n, MvScene::White, false, 2, 0, 0,
+                                             g / 2, g / 2});
+    }
+    bool roomy = (g - 2 * lo) * least / sw >= apart - 1e-9;
+    for (size_t i = 0; i < shots.size(); i++) {
+        if (shots[i].kind != MvScene::Gap && shots[i].kind != MvScene::Outro)
+            continue;
+        int64_t a = shots[i].at, len = shots[i].end - a, n = roomy ? (len + piece - 1) / piece : 1;
+        for (int64_t k = n - 1; k >= 1; k--)
+            shots.insert(shots.begin() + (ptrdiff_t)i + 1,
+                         {a + len * k / n, a + len * (k + 1) / n, MvScene::Floor, false, 0, 0, 0, g / 2, g / 2,
+                          shots[i].sec});
+        if (n > 1) {
+            shots[i].end = a + len / n;
+            shots[i].dir = shots[i].kind == MvScene::Outro && w.ends[0] < w.ends[1] ? 1 : -1;
+        }
+        i += (size_t)std::max<int64_t>(0, n - 1);
+    }
+    size_t si = 0;
+    int last = 0, entry_sign = 0, side = -1, tilts = card && go > fall ? 1 : 0;
+    for (MvTake& s : shots)
+        if (s.kind == MvScene::Entry || s.kind == MvScene::Half) {
+            entry_sign = s.kind == MvScene::Entry ? (entry_sign ? -entry_sign : 1) : entry_sign;
+            s.sign = s.kind == MvScene::Entry ? entry_sign : -entry_sign;
+        }
+    auto walks = [&](const MvTake& s) {
+        return w.landed >= 0 && s.at >= w.landed && (!w.subjects.empty() || !w.corners.empty());
+    };
     auto next_subject = [&]() -> std::pair<int, int> {
         if (w.subjects.empty())
             return {(int)(g / 2), (int)(g / 2)};
@@ -5614,63 +5730,177 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
             if (side < 0 || half != side || n + 1 == w.subjects.size()) {
                 si = k + 1;
                 side = half;
-                taken[k] = 1;
                 return w.subjects[k];
             }
         }
         return w.subjects[0];
     };
-    auto next_corner = [&]() -> std::pair<int, int> {
-        size_t n = w.corners.size(), m = n + w.subjects.size();
-        for (size_t tries = 0; tries < m && m; tries++) {
-            size_t k = ci++ % m;
-            if (k < n)
-                return w.corners[k];
-            if (!taken[k - n])
-                return w.subjects[k - n];
+    for (MvTake& s : shots)
+        if (s.kind == MvScene::Entry || s.kind == MvScene::Half) {
+            auto st = walks(s) ? next_subject() : std::make_pair((int)(g / 2), (int)(g / 2));
+            s.sx = st.first;
+            s.sy = st.second;
         }
-        return {(int)(g / 2), (int)(g / 2)};
+    std::vector<std::pair<int, int>> pool = w.corners;
+    pool.insert(pool.end(), w.subjects.begin(), w.subjects.end());
+    std::vector<size_t> corner_q;
+    for (size_t k = 0; k < w.corners.size(); k++)
+        corner_q.push_back(k);
+    std::vector<uint8_t> passed(w.corners.size(), 0);
+    std::vector<int> verse_of(p.sections.size(), 0);
+    for (size_t j = 0, n = 0; j < p.sections.size(); j++) {
+        verse_of[j] = (int)n;
+        n += j >= p.chorus.size() || !p.chorus[j];
+    }
+    auto pose_at = [&](const MvTake& t, int64_t at) { return mv_pose(p, std::vector<MvTake>{t}, at); };
+    struct Box {
+        double x0, y0, x1, y1, z;
     };
-    for (MvTake& s : shots) {
+    auto box = [&](const MvPose& ps) {
+        Box b{1e9, 1e9, -1e9, -1e9, ps.scale / 65536.0};
+        for (double qx : {0.0, sw})
+            for (double qy : {0.0, sh}) {
+                double x = 0, y = 0;
+                mv_unview(ps, qx, qy, x, y);
+                b.x0 = std::min(b.x0, x);
+                b.y0 = std::min(b.y0, y);
+                b.x1 = std::max(b.x1, x);
+                b.y1 = std::max(b.y1, y);
+            }
+        return b;
+    };
+    auto apart_of = [&](const Box& a, const Box& b) {
+        double hi = std::max(a.z, b.z), z = std::min(a.z, b.z);
+        if (hi >= z * step - 1e-9)
+            return 1e9;
+        double w = std::max(a.x1 - a.x0, b.x1 - b.x0), h = std::max(a.y1 - a.y0, b.y1 - b.y0),
+               ix = std::max(0.0, std::min(a.x1, b.x1) - std::max(a.x0, b.x0)),
+               iy = std::max(0.0, std::min(a.y1, b.y1) - std::max(a.y0, b.y0)),
+               un = (a.x1 - a.x0) * (a.y1 - a.y0) + (b.x1 - b.x0) * (b.y1 - b.y0) - ix * iy,
+               d = std::hypot((a.x0 + a.x1 - b.x0 - b.x1) / (2 * w), (a.y0 + a.y1 - b.y0 - b.y1) / (2 * h));
+        return ix * iy > overlap * un + 1e-9 ? std::min(d, apart - 1e-6) : d;
+    };
+    auto dress = [&](size_t i, std::pair<int, int> c) {
+        MvTake t = shots[i];
+        t.sx = c.first;
+        t.sy = c.second;
+        if (t.move == 2)
+            t.dir = tilts % 2 ? 1 : -1;
+        else if (!t.chorus) {
+            t.move = 1;
+            t.dir = t.sec >= 0 && verse_of[(size_t)t.sec] % 2 ? -1 : 1;
+        }
+        return t;
+    };
+    std::vector<int64_t> used(pool.size(), -1);
+    int64_t clock = 0;
+    auto choose = [&](size_t i) {
+        bool fixed =
+            i + 1 < shots.size() && (shots[i + 1].kind == MvScene::Entry || shots[i + 1].kind == MvScene::Half);
+        Box before[2], next = fixed ? box(pose_at(shots[i + 1], shots[i + 1].at)) : Box{};
+        int nb = 0;
+        for (size_t back = 1; back <= 2 && back <= i; back++, nb++) {
+            const MvTake& b = shots[i - back];
+            before[nb] = box(pose_at(b, b.end - 1));
+            if (b.kind == MvScene::Gap || b.kind == MvScene::Outro)
+                before[nb].z = least;
+        }
+        std::vector<double> sc(pool.size(), 1e9), seen(pool.size(), 1e9);
+        for (size_t k = 0; k < pool.size(); k++) {
+            MvTake t = dress(i, pool[k]);
+            Box open = box(pose_at(t, t.at));
+            if (nb > 0)
+                seen[k] = apart_of(open, before[0]);
+            if (fixed)
+                seen[k] = std::min(seen[k], apart_of(box(pose_at(t, t.end - 1)), next));
+            sc[k] = nb > 1 ? std::min(seen[k], apart_of(open, before[1])) : seen[k];
+        }
+        auto ok = [&](size_t k) { return sc[k] >= apart - 1e-9; };
+        bool pass = std::find(passed.begin(), passed.end(), 0) != passed.end();
+        int k = -1;
+        bool shown = shots[i].kind == MvScene::White && shots[i].move == 2;
+        auto score = [&](size_t n) { return n < w.card.size() ? w.card[n] : 0; };
+        for (size_t n = 0; shown && n < pool.size(); n++)
+            if (ok(n) && (k < 0 || score(n) < score((size_t)k)))
+                k = (int)n;
+        if (pass) {
+            for (size_t n = 0; k < 0 && n < corner_q.size(); n++)
+                if (!passed[corner_q[n]] && ok(corner_q[n]))
+                    k = (int)corner_q[n];
+        } else {
+            std::vector<size_t> lru;
+            for (size_t n = 0; n < pool.size(); n++)
+                lru.push_back(n);
+            std::stable_sort(lru.begin(), lru.end(), [&](size_t a, size_t b) { return used[a] < used[b]; });
+            for (size_t n = 0; k < 0 && n < lru.size(); n++)
+                if (ok(lru[n]))
+                    k = (int)lru[n];
+        }
+        for (size_t n = 0; k < 0 && n < corner_q.size(); n++)
+            if (ok(corner_q[n]))
+                k = (int)corner_q[n];
+        bool fell = k < 0;
+        auto rank = [&](size_t n) { return std::make_pair(std::min(seen[n], apart), sc[n]); };
+        for (size_t n = 0; fell && n < pool.size(); n++)
+            k = k < 0 || rank(n) > rank((size_t)k) ? (int)n : k;
+        if (k >= 0 && (size_t)k < passed.size())
+            passed[(size_t)k] = 1;
+        if (k >= 0)
+            used[(size_t)k] = clock++;
+        shots[i].fell = !fell || k < 0 ? 0 : seen[(size_t)k] >= apart - 1e-9 ? 1 : 2;
+        if (shown && k >= 0) {
+            shots[i].card = score((size_t)k);
+            shots[i].least = fell ? -1 : shots[i].card;
+        }
+        return k < 0 ? std::make_pair((int)(g / 2), (int)(g / 2)) : pool[(size_t)k];
+    };
+    bool tail = false;
+    for (size_t i = 0; i < shots.size(); i++) {
+        MvTake& s = shots[i];
         if (s.kind == MvScene::Intro || s.kind == MvScene::Gap || s.kind == MvScene::Outro) {
+            tail = s.kind == MvScene::Outro;
             if (s.kind == MvScene::Outro)
                 s.sign = last ? -last : 1;
             if (s.kind == MvScene::Outro)
                 last = s.sign;
             continue;
         }
-        bool walk = w.landed >= 0 && s.at >= w.landed && (!w.subjects.empty() || !w.corners.empty());
-        if (s.kind == MvScene::Entry || s.kind == MvScene::Half) {
-            if (s.kind == MvScene::Entry)
-                entry_sign = entry_sign ? -entry_sign : 1;
-            s.sign = s.kind == MvScene::Entry ? entry_sign : -entry_sign;
-            last = s.sign;
-            auto st = walk ? next_subject() : std::make_pair((int)(g / 2), (int)(g / 2));
-            s.sx = st.first;
-            s.sy = st.second;
-        } else {
-            auto st = walk ? next_corner() : std::make_pair((int)(g / 2), (int)(g / 2));
-            s.sx = st.first;
-            s.sy = st.second;
-            if (!s.chorus) {
-                s.move = verses++ % 2 == 0 ? 1 : 2;
-                s.dir = s.move == 1 ? (pans++ % 2 ? -1 : 1) : (tilts++ % 2 ? 1 : -1);
+        if (s.kind == MvScene::Floor) {
+            const MvTake& b = shots[i - 1];
+            double x = b.kind == MvScene::Floor ? b.sx : b.dir < 0 ? lo : b.dir > 0 ? g - lo : g / 2;
+            s.sx = x * 2 <= g ? g - lo : lo;
+            if (tail) {
+                s.card = w.ends[s.sx * 2 < g ? 0 : 1];
+                s.least = std::min(w.ends[0], w.ends[1]);
             }
+            continue;
+        }
+        if (s.kind == MvScene::Entry || s.kind == MvScene::Half) {
+            last = s.sign;
+            continue;
+        }
+        auto st = walks(s) ? choose(i) : std::make_pair((int)(g / 2), (int)(g / 2));
+        s.sx = st.first;
+        s.sy = st.second;
+        if (s.move == 2)
+            s.dir = tilts++ % 2 ? 1 : -1;
+        else if (!s.chorus) {
+            s.move = 1;
+            s.dir = s.sec >= 0 && verse_of[(size_t)s.sec] % 2 ? -1 : 1;
         }
     }
     return shots;
 }
 
-Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
+Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, int64_t pos)
 {
     const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, rest = tok::mvZoom / 65536.0;
-    const double reframe = tok::mvReframe / 65536.0, roll = tok::mvRoll / 65536.0;
+    const double reframe = tok::mvReframe / 65536.0, roll = tok::mvRoll / 65536.0, least = std::max(sw, sh) / g;
     const int64_t land = std::max<int64_t>(1, ms(tok::motion_mvReframeEnd));
     const double tilt_tau = std::max(1.0, (double)ms(tok::motion_mvTilt)),
                  pull_tau = std::max(1.0, (double)ms(tok::motion_mvGapPull)),
                  roll_tau = std::max(1.0, (double)ms(tok::motion_mvRoll)),
                  rate = sw * (tok::mvHoldPan / 65536.0) / 1000, travel = sh * (tok::mvTilt / 65536.0);
-    std::vector<MvTake> shots = mv_shots(p, w);
     MvPose o;
     auto put = [&](double sx, double sy, double ax, double ay, double s, double r) {
         o.sx = (fx)std::lround(sx * kOne);
@@ -5689,9 +5919,8 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
     put(g / 2, g / 2, sw / 2, sh / 2, rest, 0);
     if (p.sections.empty() || pos < 0 || shots.empty() || pos < shots[0].at)
         return o;
-    size_t i = 0;
-    while (i + 1 < shots.size() && shots[i + 1].at <= pos)
-        i++;
+    auto it = std::upper_bound(shots.begin(), shots.end(), pos, [](int64_t v, const MvTake& x) { return v < x.at; });
+    size_t i = (size_t)(it - shots.begin()) - 1;
     const MvTake& s = shots[i];
     double t = (double)(pos - s.at), d = (double)std::max<int64_t>(1, s.end - s.at);
     auto lean = [&](double u) {
@@ -5705,6 +5934,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
     double cx = std::clamp(s.sx, hx, g - hx), cy = std::clamp(s.sy, hy, g - hy);
     bool edge_x = s.sx <= 0 || s.sx >= g, edge_y = s.sy <= 0 || s.sy >= g;
     MvShot kind = s.kind == MvScene::Gap     ? MvShot::Gap
+                  : s.kind == MvScene::Floor ? MvShot::Floor
                   : s.kind == MvScene::Outro ? MvShot::Outro
                   : s.kind == MvScene::Entry ? MvShot::Entry
                   : s.kind == MvScene::Half  ? MvShot::Half
@@ -5726,10 +5956,15 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
         double r = s.kind == MvScene::Outro ? s.sign * roll * lean(t) : 0, c = std::abs(std::cos(r * M_PI / 180)),
                n = std::abs(std::sin(r * M_PI / 180)), fill = std::max(sw * c + sh * n, sw * n + sh * c) / g,
                q = 1 - std::exp(-t / pull_tau), sc = std::exp(std::log(rest) + (std::log(fill) - std::log(rest)) * q);
-        centred(g / 2, g / 2, std::max(fill, sc));
+        double z = std::max(fill, sc), hb = (sw * c + sh * n) / (2 * z),
+               x = g / 2 + s.dir * (g / 2 - sw / (2 * least)) * q;
+        centred(hb * 2 >= g ? g / 2 : std::clamp(x, hb, g - hb), g / 2, z);
         k.r = r;
         break;
     }
+    case MvShot::Floor:
+        centred(s.sx, g / 2, least);
+        break;
     case MvShot::Entry:
     case MvShot::Half: {
         auto scale_at = [&](double u) { return rest * (1 + (reframe - 1) * mv_settle((int64_t)u) / 65536.0); };
@@ -5831,6 +6066,7 @@ void Saver::mv_begin()
     mv_cols_.clear();
     mv_words_.reset();
     mv_job_.reset();
+    mv_wide_.reset();
     mv_text_drop();
     mv_card_ = MvSlot{};
     mv_card_key_.clear();
@@ -5933,6 +6169,7 @@ void Saver::mv_drop()
     mv_cols_.clear();
     mv_words_.reset();
     mv_job_.reset();
+    mv_wide_.reset();
     mv_fx_.reset();
     mv_turn_at_ = mv_dip_at_ = mv_up_at_ = mv_in_at_ = -1;
     mv_drop_ground();
@@ -6048,6 +6285,7 @@ void Saver::mv_track(int64_t now)
     mv_cols_.clear();
     mv_words_.reset();
     mv_job_.reset();
+    mv_wide_.reset();
     mv_fresh_ = true;
     mv_await_ = true;
     full_ = true;
@@ -6142,6 +6380,20 @@ std::vector<Rect> Saver::mv_boxes(const MvSlot& s, int run)
     return v;
 }
 
+const std::vector<Saver::MvTake>& Saver::mv_takes(const std::shared_ptr<const MvPlan>& p) const
+{
+    for (MvTakes& e : mv_takes_)
+        if (e.plan == p && e.landed == mv_walk_.landed && e.gen == mv_gen_)
+            return e.shots;
+    size_t k = mv_takes_[0].plan == p ? 0 : mv_takes_[1].plan == p || mv_takes_[0].plan == mv_plan_ ? 1 : 0;
+    MvTakes& e = mv_takes_[k];
+    e.plan = p;
+    e.landed = mv_walk_.landed;
+    e.gen = mv_gen_;
+    e.shots = p ? mv_shots(*p, mv_walk_) : std::vector<MvTake>();
+    return e.shots;
+}
+
 std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s, std::vector<MvExpo>* ex) const
 {
     if (!s.plan || s.phrase < 0 || (size_t)s.phrase >= s.plan->lines.size())
@@ -6158,7 +6410,7 @@ std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s, std::vector<MvExpo>* 
     }
     std::vector<MvPose> v;
     for (int64_t x : at) {
-        v.push_back(mv_pose(*s.plan, mv_walk_, x));
+        v.push_back(mv_pose(*s.plan, mv_takes(s.plan), x));
         if (ex)
             ex->push_back(mv_expo(*s.plan, x));
     }
@@ -6259,17 +6511,37 @@ void Saver::mv_step(int64_t now)
     mv_last_raw_ = raw;
     mv_last_now_ = now;
     if (want_words_ != mv_words_ && !(mv_job_ && mv_job_->w == want_words_)) {
-        auto j = std::make_shared<MvPlanJob>();
-        j->w = want_words_;
-        mv_job_ = j;
-        fonts_.post_ahead(
-            [j] {
-                if (j->w)
-                    j->plan = mv_plan(*j->w);
-                j->done.store(true, std::memory_order_release);
-                return false;
-            },
-            0);
+        if (!mv_wide_ || mv_wide_->w != want_words_) {
+            mv_job_.reset();
+            mv_wide_ = std::make_shared<MvPlanJob>();
+            mv_wide_->w = want_words_;
+            for (int k = 0; mv_wide_->w && k < mv_wide_->w->lines(); k++)
+                mv_wide_->kana = mv_wide_->kana || kana(mv_wide_->w->line(k));
+        }
+        std::shared_ptr<MvPlanJob> j = mv_wide_;
+        int n = j->w ? j->w->lines() : 0;
+        TextStyle st{Weight::Light, text_px(tok::mvLyric), 0, Case::Mixed, false, j->kana};
+        if (!std::exchange(mv_wide_ran_, true))
+            for (int64_t t0 = prof::mono_ns(); (int)j->wide64.size() < n && prof::mono_ns() - t0 < kMvWideNs;)
+                j->wide64.push_back(fonts_.run(st, j->w->line((int)j->wide64.size()), Dir::Auto).width64);
+        if ((int)j->wide64.size() == n) {
+            mv_wide_.reset();
+            mv_job_ = j;
+            j->walk = mv_walk_;
+            j->gen = mv_gen_;
+            fonts_.post_ahead(
+                [j] {
+                    if (j->w) {
+                        j->plan = mv_plan(*j->w, j->wide64);
+                        j->shots = mv_shots(j->plan, j->walk);
+                    }
+                    j->done.store(true, std::memory_order_release);
+                    return false;
+                },
+                0);
+        }
+    } else {
+        mv_wide_.reset();
     }
     if (mv_job_ && mv_job_->done.load(std::memory_order_acquire)) {
         bool push = !mv_fresh_ && mv_plan_;
@@ -6281,7 +6553,10 @@ void Saver::mv_step(int64_t now)
         }
         mv_push_from_ = push ? pos : -1;
         mv_late_line();
+        MvTakes& e = mv_takes_[mv_takes_[0].plan == mv_plan_ ? 1 : 0];
         mv_plan_ = std::make_shared<const MvPlan>(std::move(mv_job_->plan));
+        if (mv_job_->gen == mv_gen_ && mv_job_->walk.landed == mv_walk_.landed)
+            e = MvTakes{mv_plan_, mv_walk_.landed, mv_gen_, std::move(mv_job_->shots)};
         mv_plan_gen_++;
         mv_cols_.clear();
         mv_words_ = mv_job_->w;
@@ -6321,7 +6596,7 @@ int64_t Saver::mv_out() const
 int Saver::mv_card_a(int64_t pos) const
 {
     if (!mv_plan_ || mv_plan_->first < 0)
-        return mv_job_ || pos <= 0 ? 256 : 0;
+        return mv_job_ || mv_wide_ || pos <= 0 ? 256 : 0;
     const MvPlan& p = *mv_plan_;
     int64_t out = ms(tok::motion_mvCardFade), first = p.lines[(size_t)p.first].ms, tail = mv_off(p.last) + mv_out();
     if (pos < tail)
@@ -6869,7 +7144,7 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from)
     const MvSlot* mate = nullptr;
     if (const MvSlot* o = l.pair >= 0 && l.pair < phrase ? mv_find(l.pair) : nullptr; o && !o->ink.empty())
         mate = o;
-    std::vector<uint32_t> view = mv_view(mv_map_, mv_pose(*mv_plan_, mv_walk_, l.ms));
+    std::vector<uint32_t> view = mv_view(mv_map_, mv_pose(*mv_plan_, mv_takes(mv_plan_), l.ms));
     std::vector<int> bands;
     std::vector<std::pair<int, int>> spots;
     size_t opposite = SIZE_MAX;
@@ -7667,7 +7942,7 @@ Saver::MvPose Saver::mv_now(int64_t now) const
     if (mv_turn_at_ >= 0)
         return mv_turn_;
     int64_t pos = mv_pos(now);
-    return mv_plan_ && pos >= 0 ? mv_pose(*mv_plan_, mv_walk_, pos) : mv_pose(MvPlan{}, MvWalk{}, 0);
+    return mv_plan_ && pos >= 0 ? mv_pose(*mv_plan_, mv_takes(mv_plan_), pos) : mv_pose(MvPlan{}, {}, 0);
 }
 
 Xform Saver::mv_frame(const MvPose& ps, Frame* f)
@@ -7753,9 +8028,40 @@ Saver::MvWalk Saver::mv_walk(const std::vector<uint32_t>& map)
                 w.subjects.push_back({(k % m * 2 + 1) * g / (2 * m), (k / m * 2 + 1) * g / (2 * m)});
         }
     }
+    if (w.subjects.size() == 1)
+        w.subjects.push_back({w.subjects[0].first * 2 < g ? g * 5 / 6 : g / 6, g / 2});
     if (w.subjects.size() < 2)
         w.subjects = {{g / 6, g / 2}, {g * 5 / 6, g / 2}};
     w.corners = {{0, 0}, {g, g}, {g, 0}, {0, g}, {g / 2, 0}, {g / 2, g}};
+    const double sw = kPortraitW, sh = kPortraitH, rest = tok::mvZoom / 65536.0, least = std::max(sw, sh) / g,
+                 lo = sw / (2 * least), tall = text_px(tok::mvCard) * (1 + 2 * tok::mvPillPadY / 65536.0),
+                 high = tall * (1 + tok::mvCardGap / 65536.0) + fx_round(tok::minTextPx),
+                 top = std::min(tok::mvCardY / 65536.0 * sh - tall / 2, sh - px(tok::saverBottomMargin) - high);
+    int r0 = std::clamp((int)(top * kMvBands / sh), 0, kMvBands - 1),
+        r1 = std::clamp((int)((top + high - 1) * kMvBands / sh), r0, kMvBands - 1);
+    auto under = [&](double x, double y, double z) {
+        double hx = sw / (2 * z), hy = sh / (2 * z);
+        MvPose ps;
+        ps.scale = (fx)std::lround(z * kOne);
+        ps.sx = (fx)std::lround((hx * 2 >= g ? g / 2.0 : std::clamp(x, hx, g - hx)) * kOne);
+        ps.sy = (fx)std::lround((hy * 2 >= g ? g / 2.0 : std::clamp(y, hy, g - hy)) * kOne);
+        ps.ax = (fx)std::lround(sw / 2 * kOne);
+        ps.ay = (fx)std::lround(sh / 2 * kOne);
+        std::vector<uint32_t> v = mv_view(map, ps);
+        int64_t sum = 0;
+        for (int r = r0; !v.empty() && r <= r1; r++)
+            for (int c = 0; c < kMvBands; c++)
+                sum += v[(size_t)r * kMvBands + c];
+        return sum;
+    };
+    for (const auto& [x, y] : w.corners)
+        w.card.push_back(under(x, y, rest));
+    for (const auto& [x, y] : w.subjects)
+        w.card.push_back(under(x, y, rest));
+    w.centre = under(g / 2.0, g / 2.0, rest);
+    w.fill = under(g / 2.0, g / 2.0, least);
+    w.ends[0] = under(lo, g / 2.0, least);
+    w.ends[1] = under(g - lo, g / 2.0, least);
     return w;
 }
 
@@ -8230,7 +8536,7 @@ void Saver::mv_mix_step(int64_t now, int a)
         mv_old_seeks_ = mv_seeks_;
         mv_old_gen_ = mv_plan_gen_;
         mv_old_ok_ = mv_ground_a(now) >= 256;
-        mv_old_pose_ = mv_pose(*mv_plan_, mv_walk_, pivot - 1);
+        mv_old_pose_ = mv_pose(*mv_plan_, mv_takes(mv_plan_), pivot - 1);
         mv_next_at_ = -1;
     }
     if (mix >= 0 && mv_turn_at_ < 0 && (!mv_old_ok_ || pivot == mv_old_closed_))
@@ -8240,7 +8546,7 @@ void Saver::mv_mix_step(int64_t now, int a)
     bool froze = mix > 0 && next >= 0 && mv_turn_at_ < 0 && mv_plan_;
     if (froze && next != mv_next_at_) {
         mv_next_at_ = next;
-        mv_next_pose_ = mv_pose(*mv_plan_, mv_walk_, next - 1);
+        mv_next_pose_ = mv_pose(*mv_plan_, mv_takes(mv_plan_), next - 1);
     }
     if (mix < 0)
         mv_old_lead_ = 0;

@@ -2235,15 +2235,17 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     if (const Saver::MvPlan* pl = app.saver().mv_planned()) {
         const Saver::MvWalk& wk = app.saver().mv_walked();
         std::vector<Saver::MvTake> shots = Saver::mv_shots(*pl, wk);
-        const char* const kinds[] = {"intro", "white", "entry", "half", "gap", "outro"};
+        const char* const kinds[] = {"intro", "white", "entry", "half", "gap", "outro", "floor"};
         printf("funeos: mvclip plan %zu lines, %zu sections, end %lld ms, landed %lld ms, %zu subjects\n",
                pl->lines.size(), pl->sections.size(), (long long)pl->end, (long long)wk.landed, wk.subjects.size());
         for (const auto& [k, ev] : Saver::mv_events(*pl))
             printf("funeos: mvclip event %c %lld\n", k, (long long)ev);
         for (const Saver::MvTake& s : shots)
-            printf("funeos: mvclip shot %lld %lld %s chorus %d move %d dir %d sign %d stop %.1f %.1f scale %.4f\n",
+            printf("funeos: mvclip shot %lld %lld %s chorus %d move %d dir %d sign %d stop %.1f %.1f scale %.4f"
+                   " fell %d card %lld least %lld\n",
                    (long long)s.at, (long long)s.end, kinds[(int)s.kind], (int)s.chorus, s.move, s.dir, s.sign, s.sx,
-                   s.sy, Saver::mv_pose(*pl, wk, s.at).scale / 65536.0);
+                   s.sy, Saver::mv_pose(*pl, shots, s.at).scale / 65536.0, (int)s.fell, (long long)s.card,
+                   (long long)s.least);
         printf("funeos: mvclip %zu shots in %lld ms, %.1f a minute\n", shots.size(), (long long)pl->end,
                (double)shots.size() * 60000 / (double)std::max<int64_t>(1, pl->end));
     }

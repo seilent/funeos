@@ -1104,6 +1104,12 @@ mvZoom 1.35 ratio
 motion.mvGap 12000 ms
 motion.mvGapPull 3000 ms
 motion.mvCut 125 ms
+motion.mvShotMin 1900 ms
+motion.mvShotMax 12600 ms
+mvShotApart 0.5 ratio
+mvShotOverlap 0.3 ratio
+motion.mvLineless 3900 ms
+motion.mvGapShot 15500 ms
 motion.mvOpen 1790 ms
 mvHoldPan 0.0065 ratio
 mvReframe 1.61 ratio

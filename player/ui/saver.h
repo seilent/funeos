@@ -175,10 +175,16 @@ public:
         int64_t ms = 0, hold = 0, sung = 0, reveal = 0;
         int main = -1, sub = -1, pair = -1;
         MvKind kind = MvKind::Small;
-        bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false;
+        bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false;
     };
     struct MvSpan {
         int64_t a = 0, b = 0;
+    };
+    struct MvBlock {
+        int64_t ms = 0;
+        int line = -1;
+        MvKind kind = MvKind::Small;
+        bool hard = false, chorus = false;
     };
     struct MvPlan {
         std::vector<MvLine> lines;
@@ -186,27 +192,33 @@ public:
         std::vector<MvSpan> gaps;
         std::vector<int64_t> sections;
         std::vector<uint8_t> chorus;
+        std::vector<MvBlock> blocks;
         int64_t median = 0, end = 0;
         int first = -1, last = -1;
         bool dense = false, kana = false;
     };
-    enum class MvShot : uint8_t { Intro, Pan, EdgePan, Tilt, EdgeTilt, Hold, Entry, Half, Gap, Outro, Count };
+    enum class MvShot : uint8_t { Intro, Pan, EdgePan, Tilt, EdgeTilt, Hold, Entry, Half, Gap, Outro, Floor, Count };
     struct MvPose {
         fx scale = kOne, sx = 0, sy = 0, ax = 0, ay = 0, roll = 0;
     };
     struct MvWalk {
         std::vector<std::pair<int, int>> subjects, corners;
         int64_t landed = -1;
+        std::vector<int64_t> card;
+        int64_t centre = 0, fill = 0, ends[2] = {0, 0};
     };
-    enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro };
+    enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro, Floor };
     struct MvTake {
         int64_t at = 0, end = 0;
         MvScene kind = MvScene::White;
         bool chorus = false;
         int move = 0, sign = 0, dir = 0;
         double sx = 0, sy = 0;
+        int sec = -1;
+        int fell = 0;
+        int64_t card = -1, least = -1;
     };
-    static MvPlan mv_plan(const Words& w);
+    static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64);
     static int mv_line_at(const MvPlan& p, int64_t pos);
     struct MvExpo {
         int gain = 256, lift = 0;
@@ -221,7 +233,7 @@ public:
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
     static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w);
     static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p);
-    static MvPose mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos);
+    static MvPose mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, int64_t pos);
     static Xform mv_frame(const MvPose& ps, Frame* f = nullptr);
     static void mv_unview(const MvPose& ps, double qx, double qy, double& px, double& py);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
@@ -767,7 +779,12 @@ private:
     void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;
     struct MvPlanJob {
         std::shared_ptr<const Words> w;
+        std::vector<int32_t> wide64;
+        bool kana = false;
         MvPlan plan;
+        MvWalk walk;
+        uint32_t gen = 0;
+        std::vector<MvTake> shots;
         std::atomic<bool> done{false};
     };
     struct MvFx {
@@ -821,6 +838,7 @@ private:
                    const std::vector<MvExpo>* ex = nullptr) const;
     static std::vector<Rect> mv_boxes(const MvSlot& s, int run);
     std::vector<MvPose> mv_path(const MvSlot& s, std::vector<MvExpo>* ex = nullptr) const;
+    const std::vector<MvTake>& mv_takes(const std::shared_ptr<const MvPlan>& p) const;
     static void mv_expo_peaks(const MvPlan& p, int64_t from, int64_t to, std::vector<int64_t>& out);
     bool mv_take_pick(MvSlot& s);
     bool mv_lay_card(MvSlot& s);
@@ -919,9 +937,17 @@ private:
     bool mv_await_ = false;
     MvPose mv_last_, mv_turn_;
     MvWalk mv_walk_;
+    struct MvTakes {
+        std::shared_ptr<const MvPlan> plan;
+        int64_t landed = -1;
+        uint32_t gen = 0;
+        std::vector<MvTake> shots;
+    };
+    mutable MvTakes mv_takes_[2];
     int64_t mv_turn_at_ = -1, mv_in_at_ = -1, mv_open_at_ = -1, mv_land_at_ = -1, mv_halt_at_ = -1;
     std::shared_ptr<const Words> mv_words_;
-    std::shared_ptr<MvPlanJob> mv_job_;
+    std::shared_ptr<MvPlanJob> mv_job_, mv_wide_;
+    bool mv_wide_ran_ = false;
     std::shared_ptr<const MvPlan> mv_plan_;
     MvSlot mv_slot_[kMvSlots], mv_card_, mv_card_old_;
     std::shared_ptr<MvFx> mv_fx_;

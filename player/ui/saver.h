@@ -173,7 +173,7 @@ public:
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
         int64_t ms = 0, hold = 0, sung = 0, reveal = 0;
-        int main = -1, sub = -1, pair = -1;
+        int main = -1, sub = -1, pair = -1, tall = 0, low = 0;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false;
     };
@@ -197,7 +197,9 @@ public:
         int first = -1, last = -1;
         bool dense = false, kana = false;
     };
-    enum class MvShot : uint8_t { Intro, Pan, EdgePan, Tilt, EdgeTilt, Hold, Entry, Half, Gap, Outro, Floor, Count };
+    enum class MvShot : uint8_t {
+        Intro, Pan, EdgePan, Tilt, EdgeTilt, Hold, Entry, Half, Gap, Outro, Floor, Face, Count
+    };
     struct MvPose {
         fx scale = kOne, sx = 0, sy = 0, ax = 0, ay = 0, roll = 0;
     };
@@ -207,7 +209,7 @@ public:
         std::vector<int64_t> card;
         int64_t centre = 0, fill = 0, ends[2] = {0, 0};
     };
-    enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro, Floor };
+    enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro, Floor, Face };
     struct MvTake {
         int64_t at = 0, end = 0;
         MvScene kind = MvScene::White;
@@ -215,8 +217,10 @@ public:
         int move = 0, sign = 0, dir = 0;
         double sx = 0, sy = 0;
         int sec = -1;
-        int fell = 0;
+        int fell = 0, tall = 0;
         int64_t card = -1, least = -1;
+        double ax = 0, ay = 0;
+        bool anchored = false;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64);
     static int mv_line_at(const MvPlan& p, int64_t pos);
@@ -236,6 +240,11 @@ public:
     static MvPose mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, int64_t pos);
     static Xform mv_frame(const MvPose& ps, Frame* f = nullptr);
     static void mv_unview(const MvPose& ps, double qx, double qy, double& px, double& py);
+    static void mv_toview(const MvPose& ps, double px, double py, double& qx, double& qy);
+    static bool mv_reach(const std::vector<char>& busy, int h, int mid);
+    static std::vector<fx> mv_sizes(bool big, size_t& nbig, size_t& cols);
+    static int mv_tall(const MvLine& l, const Words& w, int32_t wide64, const std::vector<int>& pitch, int sub_pitch,
+                       int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
     static MvWalk mv_walk(const std::vector<uint32_t>& map);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
@@ -780,6 +789,8 @@ private:
     struct MvPlanJob {
         std::shared_ptr<const Words> w;
         std::vector<int32_t> wide64;
+        std::vector<int> pitch;
+        int sub_pitch = 0;
         bool kana = false;
         MvPlan plan;
         MvWalk walk;
@@ -848,8 +859,8 @@ private:
     bool mv_moving(int64_t now) const;
     int mv_card_a(int64_t pos) const;
     int64_t mv_off(int phrase) const;
-    int64_t mv_off_in(const MvPlan& p, int phrase) const;
-    int64_t mv_out() const;
+    static int64_t mv_off_in(const MvPlan& p, int phrase);
+    static int64_t mv_out();
     void mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
     void mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
     void mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;

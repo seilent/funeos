@@ -1110,6 +1110,7 @@ mvShotApart 0.5 ratio
 mvShotOverlap 0.3 ratio
 motion.mvLineless 3900 ms
 motion.mvGapShot 15500 ms
+mvFaceTilt 0.43 ratio
 motion.mvOpen 1790 ms
 mvHoldPan 0.0065 ratio
 mvReframe 1.61 ratio

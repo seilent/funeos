@@ -255,9 +255,13 @@ export async function login(app, user, password, remember, name, step) {
     throw new Error('the device sent login values out of bounds');
   const w = await spake.derive(password, fold(user), a.hello.webId, info.salt, info.iterations, step);
   const { s, hello } = await app.session();
-  if (!same(hello.webId, a.hello.webId)) {
+  if (!hello.webId || !a.hello.webId || !same(hello.webId, a.hello.webId)) {
     s.close('another device');
     throw new Error('another device answered');
+  }
+  if (!hello.webNonce || !hello.bootId) {
+    s.close('login hello');
+    throw new Error('the device sent no session values');
   }
   const x = spake.share(w.w0);
   let r;
@@ -273,6 +277,11 @@ export async function login(app, user, password, remember, name, step) {
   } catch (e) {
     s.close('login share');
     throw e;
+  }
+  if (!r.confirm) {
+    wipe(f.shared);
+    s.close('login confirm');
+    throw new Error('the device sent no login confirm');
   }
   if (!same(f.confirmV, r.confirm)) {
     wipe(f.shared);

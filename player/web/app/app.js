@@ -212,7 +212,6 @@ export class App {
       this.retry();
       return;
     }
-    this.tries = 0;
     this.shell.say('link', '');
     this.hello = first.hello;
     let r = null;
@@ -254,6 +253,7 @@ export class App {
       this.lost(r.s.why);
       return;
     }
+    this.tries = 0;
     this.setName(r.name || '');
     document.getElementById('user').textContent = r.user || '';
     this.outBtn.hidden = false;

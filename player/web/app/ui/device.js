@@ -398,6 +398,8 @@ export class Device {
       this.named(dir, v) || this.one('mkdir', { path: [join(dir, v)] })));
     const rn = button('rename', () => {
       const n = sel()[0];
+      if (!n)
+        return;
       this.ask('rename', split(n)[1], (v) => this.named(dir, v) || this.one('rename', { path: [n], to: v }));
     });
     const mv = button('move', () => this.pickDir(sel()));
@@ -442,7 +444,7 @@ export class Device {
       hold.appendChild(el('div', 'err f-sb10', 'card files: ' + (e.why || e.message)));
       return;
     }
-    if (!this.on())
+    if (!this.on() || (this.args().dir || '') !== dir)
       return;
     this.listing = got;
     const playing = (app.state || {}).track;

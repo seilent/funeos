@@ -33,6 +33,7 @@ export class App {
     this.main = null;
     this.hello = null;
     this.state = {};
+    this.stateAt = 0;
     this.tries = 0;
     this.waiting = 0;
     this.name = auth.label(navigator.userAgent);
@@ -323,6 +324,7 @@ export class App {
   pushed(name, body, fields) {
     if (name === 'STATE') {
       this.state = body;
+      this.stateAt = performance.now();
       this.transport.update(this.view());
     }
     this.emit(name, body, fields);

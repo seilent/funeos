@@ -20,7 +20,6 @@ export class Transport {
   constructor(app) {
     this.app = app;
     this.st = {};
-    this.at = 0;
     this.held = 0;
     this.volTimer = 0;
     this.before = 0;
@@ -229,14 +228,15 @@ export class Transport {
     if (s.browser)
       return this.app.player.position();
     let p = s.positionMs || 0;
-    if (s.playing && !s.positionHeld)
-      p += performance.now() - this.at + Number((s.sentMs || 0n) - (s.sampleMs || 0n));
+    if (s.playing && !s.positionHeld) {
+      const ran = performance.now() - this.app.stateAt + Number((s.sentMs || 0n) - (s.sampleMs || 0n));
+      p += ran * (s.speedPct || 100) / 100;
+    }
     return Math.min(p, s.durationMs || p);
   }
 
   update(st) {
     this.st = Object.assign({}, st);
-    this.at = performance.now();
     const has = !!st.title || st.track !== undefined;
     for (const k of ['play', 'back', 'fwd'])
       this.b[k].disabled = !has;

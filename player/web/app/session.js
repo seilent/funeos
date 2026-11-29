@@ -1,7 +1,8 @@
 import * as L from './link.js';
 
 const SLOW = new Set(['WEB_PAIR_BEGIN', 'WEB_PAIR_END', 'WEB_AUTH', 'WEB_ACCOUNT', 'WEB_LOGIN_BEGIN', 'WEB_LOGIN_END',
-  'WEB_PLAY', 'CARD_OP', 'CARD_PLAN', 'CARD_PUT', 'CARD_MARK', 'CARD_END', 'CARD_LIST', 'STORAGE_GET', 'TRASH_LIST']);
+  'WEB_PLAY', 'CARD_OP', 'CARD_PLAN', 'CARD_PUT', 'CARD_MARK', 'CARD_END', 'CARD_LIST', 'STORAGE_GET', 'TRASH_LIST',
+  'ART_GET']);
 const MARGIN_MS = 2000;
 
 export const APP_FEATURES = ['settings', 'eq', 'library', 'queue', 'art', 'lyrics', 'eqPresets', 'lyricsGet', 'stateClock',

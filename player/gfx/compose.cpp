@@ -3014,10 +3014,10 @@ void affine_put(const SurfaceT<F, L>& layer, Rect src, typename F::T* d, int xa,
             each([&](T p) { return lerp565(g, (*tone)(p), k5); });
         else
             each([&](T p) { return lerp565(g, p, k5); });
-    } else if (tone) {
-        each([&](T p) { return F::blend(g, (*tone)(p), a); });
     } else {
-        each([&](T p) { return F::blend(g, p, a); });
+        if (tone)
+            tone_span<F>(s, n, *tone);
+        kern::toward_span(s, g, a, n);
     }
 }
 
@@ -3992,7 +3992,7 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
     auto* g = c.ops.empty() ? nullptr : &c.ops[0];
     int ga = r.x0, gb = r.x0;
     int64_t gu = 0, gv = 0;
-    bool spanned = g && g->affine && !g->over && g->a >= 256 && y >= g->ya && y < g->yb;
+    bool spanned = g && g->affine && !g->over && y >= g->ya && y < g->yb;
     if (spanned) {
         ga = std::max(g->xa, r.x0);
         gb = std::min(g->xb, r.x1);
@@ -4147,8 +4147,7 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
                 for (int x = 0; x < n; x++)
                     d[x] = lerp565(o.v, d[x], k5);
             } else {
-                for (int x = 0; x < n; x++)
-                    d[x] = F::blend(o.v, d[x], o.a);
+                kern::toward_span(d, o.v, o.a, n);
             }
         }
         o.last = -1;

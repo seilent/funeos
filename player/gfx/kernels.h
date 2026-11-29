@@ -48,6 +48,18 @@ inline void mix_span(uint32_t* d, const uint32_t* s, int a256, int n)
         d[i] = blend_px(d[i], s[i], a256);
 }
 
+inline void toward_span(uint32_t* d, uint32_t v, int a256, int n)
+{
+    int i = 0;
+#if defined(__aarch64__)
+    uint32x4_t q = vdupq_n_u32(v);
+    for (; i + 4 <= n; i += 4)
+        vst1q_u32(d + i, blend4(q, vld1q_u32(d + i), (uint32_t)a256));
+#endif
+    for (; i < n; i++)
+        d[i] = blend_px(v, d[i], a256);
+}
+
 inline void cover_tab_span(uint32_t* d, const int16_t* k, uint32_t v, int n)
 {
     int i = 0;

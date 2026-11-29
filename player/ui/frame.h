@@ -325,7 +325,7 @@ struct FrameScratch {
     struct KeptRows {
         std::vector<WarpRow> rows;
         fx angle = 0;
-        int hinge = 0, d = 0, cam = 0, tx = 0;
+        int hinge = 0, d = 0, cam = 0, tx = 0, z = 0;
     };
     struct KeptTurn {
         std::vector<TurnCol> cols;

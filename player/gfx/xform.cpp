@@ -31,7 +31,7 @@ bool mat3_invert(const double* a, double* out)
 
 bool Xform::front() const
 {
-    return cos_deg(angle) + (int64_t)(camera() - hinge) * sin_deg(angle) / (d ? d : 1) > 0;
+    return turn_lift(cos_deg(angle), sin_deg(angle), camera(), hinge, d ? d : 1, -z) > 0;
 }
 
 void Xform::inverse(double* m, bool kernel) const
@@ -43,7 +43,7 @@ void Xform::inverse(double* m, bool kernel) const
             std::fill(m, m + 9, 0.0);
         return;
     }
-    if (swivel ? cam : (camera() != hinge && !front())) {
+    if (swivel ? cam : ((camera() != hinge || z) && !front())) {
         std::fill(m, m + 9, 0.0);
         return;
     }
@@ -54,10 +54,12 @@ void Xform::inverse(double* m, bool kernel) const
         s = sin_deg(angle) / 65536.0;
     }
     double h = hinge, cam_x = camera(), dd = d ? d : 1, sc = scale / 65536.0, px = x / 65536.0, py = y / 65536.0,
-           es = eye * s / dd;
+           es = eye * s / dd, cz = -z;
     double sm[9] = {1 / sc, 0, -px / sc, 0, 1 / sc, -py / sc, 0, 0, 1};
-    double ay[9] = {1 - h * s / dd, 0, h * c - h + h * cam_x * s / dd, -es, c + (cam_x - h) * s / dd, es * h, -s / dd,
-                    0, c + cam_x * s / dd};
+    double ay[9] = {1 - h * s / dd - cz * (1 - c) / dd, 0,
+                    h * c - h + h * cam_x * s / dd + cam_x * cz * (1 - c) / dd + cz * s, -es,
+                    c + (cam_x - h) * s / dd + cz * (1 - c) / dd, es * h - eye * cz * (1 - c) / dd, -s / dd, 0,
+                    c + cam_x * s / dd};
     double ax[9] = {c, 0, 0, 0, 1 - h * s / dd, h * c - h + h * h * s / dd, 0, -s / dd, c + h * s / dd};
     mat3_mul(swivel ? ax : ay, sm, m);
 }

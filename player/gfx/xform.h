@@ -38,6 +38,7 @@ struct Xform {
     const Hom* hom = nullptr;
     bool cam = false;
     int cx = 0;
+    int z = 0;
 
     static Xform at(fx x, fx y)
     {
@@ -62,7 +63,7 @@ struct Xform {
         if (!hom != !o.hom || (hom && !(*hom == *o.hom)))
             return false;
         return x == o.x && y == o.y && scale == o.scale && angle == o.angle && hinge == o.hinge && d == o.d &&
-               swivel == o.swivel && eye == o.eye && camera() == o.camera();
+               swivel == o.swivel && eye == o.eye && camera() == o.camera() && z == o.z;
     }
     bool operator!=(const Xform& o) const { return !(*this == o); }
     void inverse(double* m, bool kernel = false) const;

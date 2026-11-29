@@ -346,18 +346,19 @@ const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
     int tx = xf.x >> kFxBits;
     auto k = std::find_if(std::begin(sc.rows), std::end(sc.rows), [&](const FrameScratch::KeptRows& e) {
         return e.rows.size() == (size_t)kPortraitW && e.angle == xf.angle && e.hinge == xf.hinge && e.d == xf.d &&
-               e.cam == xf.camera() && e.tx == tx;
+               e.cam == xf.camera() && e.tx == tx && e.z == xf.z;
     });
     if (k == std::end(sc.rows)) {
         prof::Scope ps(prof::RowBuild);
         k--;
         k->rows.resize(kPortraitW);
-        turnstile_rows(xf.angle, xf.hinge, xf.d, k->rows.data(), xf.camera(), tx);
+        turnstile_rows(xf.angle, xf.hinge, xf.d, k->rows.data(), xf.camera(), tx, xf.z);
         k->angle = xf.angle;
         k->hinge = xf.hinge;
         k->d = xf.d;
         k->cam = xf.camera();
         k->tx = tx;
+        k->z = xf.z;
         sc.row_builds++;
     }
     std::rotate(std::begin(sc.rows), k, k + 1);
@@ -689,7 +690,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     }
     if (l.fmt == LayerFmt::Mip) {
         if constexpr (kMipRows) {
-            if (!l.mip || xf.swivel || xf.eye || xf.d <= 0 || (xf.angle != 0 && xf.camera() != xf.hinge))
+            if (!l.mip || xf.swivel || xf.eye || xf.d <= 0 || (xf.angle != 0 && xf.camera() != xf.hinge) || xf.z)
                 return false;
             MipLayer ink = *l.mip;
             ink.l0.src = ink.l0.src.intersect(q.src);
@@ -3406,6 +3407,7 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
     h.put(o.xf.swivel);
     h.put(o.xf.eye);
     h.put(o.xf.camera());
+    h.put(o.xf.z);
     h.put(o.xf.hom != nullptr);
     for (int k = 0; o.xf.hom && k < 9; k++)
         h.put(o.xf.hom->h[k]);

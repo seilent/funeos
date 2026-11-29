@@ -12,10 +12,11 @@
 
 namespace fd {
 
-void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx)
+void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx, int z)
 {
     fx c = cos_deg(angle_deg), sn = sin_deg(angle_deg);
-    int64_t lift = c + (int64_t)(cam_px - hinge_px) * sn / d_px;
+    int cz = -z;
+    int64_t lift = turn_lift(c, sn, cam_px, hinge_px, d_px, cz);
     for (int x = 0; x < kPortraitW; x++) {
         WarpRow& r = rows[kPortraitW - 1 - x];
         int X = x - tx - hinge_px;
@@ -24,7 +25,8 @@ void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam
             r.src = -1;
             continue;
         }
-        int64_t a = (int64_t)X * ((int64_t)1 << (2 * kFxBits)) / den;
+        int64_t num = (int64_t)X * kOne - (int64_t)(x - tx - cam_px) * cz * (kOne - c) / d_px + (int64_t)cz * sn;
+        int64_t a = num * kOne / den;
         int sx = hinge_px + (int)((a + kHalf) >> kFxBits);
         if (sx < 0 || sx >= kPortraitW) {
             r.src = -1;

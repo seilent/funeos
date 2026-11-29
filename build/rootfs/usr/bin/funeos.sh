@@ -23,10 +23,12 @@ board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
 chost=
+kick=1
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
 case $board in
-    v1 | r1) fam=x1600 ;;
+    v1) fam=x1600 ;;
+    r1) fam=x1600 kick=0 ;;
     a105)
         fam=a105 k=$r/sys/kernel/config/usb_gadget/funeos chost=30b50000.mmc
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
@@ -1571,7 +1573,7 @@ dock_off() {
     local u x a=${1:-} f=${2:-} w=${3:-} up=0 how=ep1 m=$k/functions/mass_storage.0 c=$k/configs/c.1
     read -r u x 2>/dev/null < "$k/UDC"
     [ -n "$u" ] && up=1
-    [ "$a" = adb ] && [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
+    [ "$a" = adb ] && [ $kick = 1 ] && [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
     [ -n "$u" ] || u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
     if [ ! -d "$m" ] && mkdir "$m" 2> /dev/null; then
         echo 1 2> /dev/null > "$m/lun.0/removable"
@@ -1657,7 +1659,7 @@ gadget_v1() {
     [ $i = 0 ] || how=now
     [ -n "$u" ] && [ ! -e "$c/uac_sa.a" ] && [ $mtp = 0 ] && { [ -e "$c/ffs.adb" ] || lun_set; } && return 0
     [ -n "$u" ] && up=1
-    [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
+    [ $kick = 1 ] && [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
     [ -n "$u" ] || u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
     if [ ! -e "$c/ffs.adb" ]; then
         ln -s "$k/functions/ffs.adb" "$c/ffs.adb"

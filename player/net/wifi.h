@@ -79,6 +79,7 @@ public:
     bool start();
     void stop();
     bool up() const { return th_.joinable(); }
+    void set_helper_ms(int ms) { o_.helper_ms = ms; }
     bool down() const { return down_.load(); }
     int event_fd() const { return efd_; }
     void post(const WifiCommand& c) override;

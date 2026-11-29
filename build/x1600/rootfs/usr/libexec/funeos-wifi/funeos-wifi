@@ -27,6 +27,8 @@ case $board in
     a105) hname=fune-$board bss_wpa=1000 ;;
     *) hname= ;;
 esac
+aic=
+[ "$board" = r1 ] && [ -e "$r/tmp/funeos/funeos.aic8800" ] && aic=1
 wl=30b40000.mmc
 wlhost=$r/sys/devices/platform/$wl
 wldrv=$r/sys/bus/platform/drivers/sdhci-esdhc-imx
@@ -257,8 +259,39 @@ cmd_mod() {
     esac
 }
 
+aic_loaded() {
+    grep -q '^aic8800_fdrv ' "$r/proc/modules" 2> /dev/null
+}
+
+aic_power() {
+    local fresh=
+    case $1 in
+        up)
+            if ! aic_loaded; then
+                (cd "$r/module_driver" && sh aic8800_fdrv.sh) >> "$log" 2>&1 || { say "power: aic8800_fdrv load failed"; return 1; }
+                say "power: aic8800_fdrv loaded"
+                fresh=1
+            fi
+            wait_for $load_secs wl_netdev || { say "power: no wlan0"; return 1; }
+            [ -z "$fresh" ] || "$r/usr/libexec/funeos-mac" >> "$log" 2>&1 || say "power: funeos-mac failed"
+            return 0
+            ;;
+        down)
+            aic_loaded || return 0
+            "$r/sbin/rmmod" aic8800_fdrv || { say "power: rmmod aic8800_fdrv failed"; return 1; }
+            say "power: aic8800_fdrv unloaded"
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 power() {
     local p
+    if [ -n "$aic" ]; then
+        aic_power "$1"
+        return
+    fi
     [ $board = a105 ] || return 0
     setsid sh "$here/funeos-wifi" mod "$1" 3>&- < /dev/null >> "$log" 2>&1 &
     p=$!
@@ -372,6 +405,9 @@ cmd_status() {
     for k in "$r"/sys/class/rfkill/rfkill*; do
         echo "${k##*/} $(cat "$k/type") $(cat "$k/state")"
     done
+    if [ -n "$aic" ]; then
+        aic_loaded && echo "aic8800_fdrv loaded" || echo "aic8800_fdrv unloaded"
+    fi
     if [ $board = a105 ]; then
         wl_loaded && echo "wlan loaded" || echo "wlan unloaded"
         wl_bound && echo "$wl bound" || echo "$wl unbound"

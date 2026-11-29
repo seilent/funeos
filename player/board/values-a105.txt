@@ -98,6 +98,7 @@ trait kRescueKey -1
 trait kHasWifi 1
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
+trait kAicWifiHelperMs 20000
 trait kWebPeers 4
 trait kSleep 1
 trait kLateStage 0

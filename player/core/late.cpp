@@ -12,7 +12,7 @@ namespace {
 
 constexpr const char* kLate = "funeos.late";
 constexpr const char* kAudio = "funeos.audio";
-constexpr const char* kNoRadio = "funeos.noradio";
+constexpr const char* kAic = "funeos.aic8800";
 
 }
 
@@ -46,19 +46,19 @@ LateGate::Mark LateGate::mark(const char* name) const
     return waits ? Mark::Waits : Mark::Done;
 }
 
-NoRadio LateGate::no_radio() const
+AicRadio LateGate::aic_radio() const
 {
-    NoRadio n;
-    FILE* f = fopen((dir_ + "/" + kNoRadio).c_str(), "r");
+    AicRadio n;
+    FILE* f = fopen((dir_ + "/" + kAic).c_str(), "r");
     if (!f)
         return n;
-    n.off = true;
-    char soc[32] = "", id[32] = "", radio[32] = "";
+    n.on = true;
+    char soc[32] = "", id[32] = "", chip[32] = "";
     char line[128];
-    if (fgets(line, sizeof line, f) && sscanf(line, "%31s %31s %31s", soc, id, radio) == 3) {
+    if (fgets(line, sizeof line, f) && sscanf(line, "%31s %31s %31s", soc, id, chip) == 3) {
         n.soc = soc;
         n.id = id;
-        n.radio = radio;
+        n.chip = chip;
     }
     fclose(f);
     return n;

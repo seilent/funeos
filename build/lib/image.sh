@@ -343,6 +343,10 @@ player_files() {
     fi
     "$repo/build/lib/vfatopts.sh" "$b" group > "$g/etc/funeos/card.opts"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
+    for f in $(conf bttools); do
+        [[ -f $bt/bin/$f ]] || die "no $bt/bin/$f, run player/bt/build.sh"
+        install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/$f"
+    done
     install -D -m 775 -t "$g/usr/bin" "$bt/bin/amixer"
     rows=$(python3 "$repo/build/lib/alsalist.py" "$u/rootfs/usr/share/alsa" "$bt/alsa") || die "build/lib/alsalist.py failed"
     [[ $(grep -v '^delete ' <<< "$rows") == "$(cat "$repo/$(conf alsa)")" ]] ||

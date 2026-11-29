@@ -10,7 +10,6 @@
 #include "../board/board.h"
 #include "../sys/wall.h"
 #include "accent.h"
-#include "btstate.h"
 #include "roles.h"
 #include "rowdesc.h"
 #include "size.h"
@@ -177,14 +176,6 @@ const std::string& SettingsPage::value_of(Key k, const std::string& svc) const
         if (matches(r, k, svc))
             return r.value;
     return kEmpty;
-}
-
-const char* SettingsPage::sub_at(Key k) const
-{
-    for (const SRow& r : all_)
-        if (matches(r, k, ""))
-            return r.sub;
-    return nullptr;
 }
 
 void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
@@ -463,9 +454,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     bool debug = editing_ && edit_key_ == Key::UsbDebug ? debug_draft_ : info_.usb_debug_held || prefs_.usb_debug;
     if (!host && board::kAdbToggle)
         row(Key::UsbDebug, "usb debugging", debug ? "on" : "off", false);
-    if (board::kHasWifi && info_.radio_off)
-        row(Key::Wifi, "wi-fi", kRadioOff, true);
-    else if (board::kHasWifi && info_.wifi_saved >= 0)
+    if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (kWebUi && info_.web)
         row(Key::WebUi, "web ui", "", true);
@@ -517,12 +506,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     layouts_++;
     std::vector<SRow> out = listed_rows();
     std::string unread = std::to_string(info_.not_read) + " not read";
-    radio_sub_ = info_.radio_chip;
     for (SRow& r : out) {
         r.lines = {r.title};
         r.sub = key_sub(r.key);
-        if (r.key == Key::Wifi && info_.radio_off && !radio_sub_.empty())
-            r.sub = radio_sub_.c_str();
         if (r.swatch) {
             measure(r, {});
             continue;

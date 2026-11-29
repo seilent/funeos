@@ -3,8 +3,8 @@
 funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The images and their
 binaries contain the components below, taken from the link maps and link lines of `funeos`, `funeos-rescue`,
 `funeos-fbmsg`, `funeos-fatck`, `funeos-syncfs`, `funeos-fwsig`, `funeos-socid`, `funeos-abrefill`, `funeos-wdt`,
-`funeos-drmprobe`, `funeos-gl`, `funeos-web`, `bluetoothd`, `bluealsad`, `amixer` and `umtprd`. Each release
-attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`,
+`funeos-drmprobe`, `funeos-gl`, `funeos-web`, `bluetoothd`, `bluealsad`, `btattach`, `amixer` and `umtprd`. Each
+release attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`,
 `player/mtp/build.sh`, `build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`, `build/pkg/e2fsprogs.sh`,
 `build/pkg/wpa_supplicant.sh`, `build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`, `kernel/fetch.sh` and
 `build/lib/cacerts.sh` fetch the same files and check them by sha256. Each image carries the license texts of its
@@ -111,7 +111,8 @@ come beside the binary in `fonts/` with `OFL.txt`.
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 `player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
-assets of `bluetoothd`, `bluealsad`, `amixer` and the Sony NW-A105 BlueZ and D-Bus tools and prints their sha256.
+assets of `bluetoothd`, `bluealsad`, `amixer`, `btattach` and the Sony NW-A105 BlueZ and D-Bus tools and prints their
+sha256.
 
 ## amixer (`/usr/bin/amixer`, TempoTec V1 and HiBy R1)
 
@@ -119,6 +120,14 @@ assets of `bluetoothd`, `bluealsad`, `amixer` and the Sony NW-A105 BlueZ and D-B
 |---|---|---|---|---|
 | alsa-utils (`amixer` only) | 1.2.16 | GPL-2.0-or-later | https://www.alsa-project.org/ | `alsa-utils-1.2.16.tar.bz2` (built by `player/bt/build.sh`) |
 | alsa-lib, static | 1.2.16.1 | LGPL-2.1-or-later | https://www.alsa-project.org/ | `alsa-lib-1.2.16.1.tar.bz2` (built by `player/bt/build.sh`) |
+| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
+## btattach (`/usr/libexec/funeos-bt/btattach`, HiBy R1)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| BlueZ tools (`btattach` only) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh`) |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 

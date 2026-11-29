@@ -646,6 +646,7 @@ collect() {
     mkdir -p "$bin" "$sd"
     "$st" -o "$bin/bluetoothd" "$out/stage/bluez/usr/libexec/bluetooth/bluetoothd"
     "$st" -o "$bin/bluealsad" "$out/stage/bluealsa/usr/bin/bluealsad"
+    "$st" -o "$bin/btattach" "$out/stage/bluez/usr/bin/btattach"
     for f in bluetoothctl btmon btattach; do
         "$st" -o "$sd/$f" "$out/stage/bluez/usr/bin/$f"
     done
@@ -659,7 +660,6 @@ collect() {
         cp -a "$P/usr/share/alsa" "$out/alsa"
     fi
     if [[ $bt_arch == a64 ]]; then
-        "$st" -o "$bin/btattach" "$out/stage/bluez/usr/bin/btattach"
         "$st" -o "$bin/btmgmt" "$B/bluez/tools/btmgmt"
         "$st" -o "$bin/dbus-daemon" "$P/usr/bin/dbus-daemon"
     fi

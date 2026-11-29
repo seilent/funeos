@@ -96,6 +96,7 @@ constexpr int kRescueKey = KEY_PLAYPAUSE;
 constexpr bool kHasWifi = true;
 constexpr bool kWifi24Only = true;
 constexpr int kWifiHelperMs = 10000;
+constexpr int kAicWifiHelperMs = kWifiHelperMs;
 constexpr int kWebPeers = 2;
 constexpr bool kSleep = true;
 constexpr bool kLateStage = true;

@@ -155,8 +155,7 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:bootlogo:port settings:500:bootlogo:confirm settings:500:bootlogo:reset)
 [[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag)
 [[ $board == v1 ]] && shot_list+=(settings:500:about:adboff)
-[[ $board == v1 || $board == r1 ]] && shot_list+=(home::noradio wifi:500:noradio bt:500:phone:none:noradio bt:500:headphones:none
-    bt:500:headphones:none:noradio bt:500:pairing:none:noradio)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
     hub:albums:play:accentoff album:2500:2:2:play:accentoff kb:500:petal:7:left:accentoff bt:500:pairing:open:accentoff

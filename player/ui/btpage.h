@@ -42,12 +42,6 @@ public:
     void set_send(BtSend* s) { send_ = s; }
     void set_eq(EqStore* s) { eqs_ = s; }
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
-    void set_no_radio()
-    {
-        no_radio_ = true;
-        rev_++;
-        dirty_ = true;
-    }
     static void warm_phone(const BtPhone& p, std::vector<WarmText>& out);
     void open(int pivot, int64_t now);
     void set_scratch(Surface s, Surface leave = {})
@@ -158,7 +152,6 @@ public:
     bool switching() const { return m_.switching; }
     bool starting() const { return !m_.up && !m_.switching && !down_; }
     bool off() const { return board::kHosted && !down_ && m_.up && !m_.adapter.empty() && !m_.powered; }
-    bool radio_off() const { return down_ && no_radio_; }
     void switch_pivot(int p, int64_t now);
     void land_pivot(int p, int64_t now);
     void focus_device(const std::string& path, int64_t now);
@@ -235,7 +228,7 @@ private:
     GlyphCache& glyphs_;
     BtSend* send_ = nullptr;
     BtModel m_;
-    bool present_ = false, down_ = false, no_radio_ = false;
+    bool present_ = false, down_ = false;
     Chrome chrome_;
     PivotMotion motion_;
     Surface scratch_;

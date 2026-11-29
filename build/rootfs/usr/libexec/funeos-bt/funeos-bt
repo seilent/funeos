@@ -22,10 +22,19 @@ case $board in
     *) fam= ;;
 esac
 dname="fune $board"
-for f in "$r"/sys/class/rfkill/rfkill*/type; do
-    [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/type}/state && break
-done
-radio=$(awk '$3 == "radio" {sub(/\.sh$/, "", $2); print $2; exit}' "$r/etc/funeos/modules.order" 2>/dev/null)
+aic=
+kind=radio
+[ "$board" = r1 ] && [ -e "$t/funeos.aic8800" ] && aic=1 kind=aicradio
+if [ -n "$aic" ]; then
+    for f in "$r"/sys/class/rfkill/rfkill*/name; do
+        [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/name}/state && break
+    done
+else
+    for f in "$r"/sys/class/rfkill/rfkill*/type; do
+        [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/type}/state && break
+    done
+fi
+radio=$(awk -v k=$kind '$3 == k {sub(/\.sh$/, "", $2); print $2; exit}' "$r/etc/funeos/modules.order" 2>/dev/null)
 
 rotate() {
     local n
@@ -181,7 +190,11 @@ rf_ok() {
     while read -r m s c d st x; do
         [ "$m" = "$radio" ] && [ "$st" = Live ] && return 0
     done < "$r/proc/modules"
-    say "rfkill not written, the Wi-Fi driver $radio is not loaded"
+    if [ -n "$aic" ]; then
+        say "rfkill not written, $radio is not loaded"
+    else
+        say "rfkill not written, the Wi-Fi driver $radio is not loaded"
+    fi
     return 1
 }
 
@@ -273,6 +286,21 @@ chip_v1() {
     start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 3000000 --no2bytes \
         --patchram "$r/lib/firmware/bt_bcm/$fw" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --enable_lpm \
         --bd_addr "$a"
+}
+
+sdio_aic() {
+    local v
+    for v in "$r"/sys/bus/sdio/devices/*/vendor; do
+        [ "$(cat "$v" 2>/dev/null)" = 0xc8a1 ] && return 0
+    done
+    return 1
+}
+
+chip_aic() {
+    sdio_aic || failed "no AIC8800 on the SDIO bus after the rfkill write"
+    "$r/usr/sbin/rfkill" unblock bluetooth || failed "rfkill unblock bluetooth"
+    conf "$dname"
+    start hciattach "$bin/btattach" -B "$r/dev/ttyS0" -P h4 -S 1500000
 }
 
 machine_id() {
@@ -370,6 +398,7 @@ cmd_init() {
         exit 0
     fi
     rf_ok || exit 1
+    [ -z "$aic" ] || [ -n "$rfkill" ] || { say "no aic8800_btlpm rfkill"; exit 1; }
     true > "$ok" || failed "$ok not written"
     mkdir -p "$run" "$(dirname "$sock")"
     down
@@ -384,7 +413,7 @@ cmd_init() {
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"
     case $fam in
-        x1600) chip_v1 ;;
+        x1600) if [ -n "$aic" ]; then chip_aic; else chip_v1; fi ;;
         a105) chip_a105 ;;
         *) chip_ap80 ;;
     esac

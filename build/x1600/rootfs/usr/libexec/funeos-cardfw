@@ -1308,7 +1308,8 @@ mod_state() {
     [ -f "$o" ] && [ -f "$b" ] || { echo none; return 0; }
     while read -r stage f kind; do
         case $stage in boot | late) ;; *) continue ;; esac
-        [ "$kind" != radio ] || [ ! -e "$t/funeos.noradio" ] || continue
+        [ "$kind" != radio ] || [ ! -e "$t/funeos.aic8800" ] || continue
+        [ "$kind" != aicradio ] || [ -e "$t/funeos.aic8800" ] || continue
         [ "$kind" != audio ] || audio=1
         x=$(grep -F " $f end " "$b" 2> /dev/null | tail -n 1)
         [ -n "$x" ] && [ "${x##* }" = 0 ] || bad="$bad $f"

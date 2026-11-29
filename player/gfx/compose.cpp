@@ -3594,6 +3594,12 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
     o.a = std::min(a, 256);
     o.smooth = smooth;
     o.two = smooth && scale == fx_int(2);
+    if constexpr (std::is_same_v<F, X888>)
+        if (!smooth && scale > kOne) {
+            o.hold = true;
+            o.keep = c.held.size();
+            c.held.resize(o.keep + (size_t)(o.xb - o.xa));
+        }
     if (smooth) {
         Rect s = src.intersect(layer.rect());
         o.fine = c.fine.size();
@@ -3675,12 +3681,15 @@ template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRows
         const int* sx = c.taps.data() + o.sx;
         const T* sr = o.s.row(j);
         if constexpr (std::is_same_v<F, X888>) {
-            rows_ahead(c, o, y, j, sx, n);
-            T* t = c.tmp.data();
-            for (int x = 0; x < n; x++)
-                t[x] = sr[sx[x]];
-            if (o.tone)
-                tone_span<F>(t, n, *o.tone);
+            T* t = o.hold ? c.held.data() + o.keep : c.tmp.data();
+            if (!o.hold || j != o.last) {
+                rows_ahead(c, o, y, j, sx, n);
+                for (int x = 0; x < n; x++)
+                    t[x] = sr[sx[x]];
+                if (o.tone)
+                    tone_span<F>(t, n, *o.tone);
+                o.last = j;
+            }
             kern::mix_span(d, t, o.a, n);
             return;
         }

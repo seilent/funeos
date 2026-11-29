@@ -495,7 +495,7 @@ int64_t WebHost::next_at(int64_t now) const
     };
     if (stopping_ && !killed_)
         at(kill_at_);
-    if (dropping_)
+    if (dropping_ && running_)
         at(drop_at_ >= 0 ? drop_at_ : now);
     at(bind_at_);
     if (held_ && saved_ && !saved_->ready())

@@ -150,8 +150,11 @@ export class Pages {
       }
       if (!this.asked.has(at)) {
         this.asked.add(at);
-        if (await this.fetch(at) && this.rows[at] === undefined)
+        if (await this.fetch(at) && this.rows[at] === undefined) {
+          if (this.total === null || at < this.total)
+            this.error = { why: 'the device sent no rows' };
           break;
+        }
         continue;
       }
       await new Promise((resolve) => {

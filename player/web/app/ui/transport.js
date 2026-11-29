@@ -72,6 +72,7 @@ export class Transport {
     const p = this.app.player;
     if (p && p.active() && ['toggle', 'next', 'prev', 'seek'].includes(cmd)) {
       p.cmd(cmd, extra);
+      this.times();
       return Promise.resolve();
     }
     return this.app.request('TRANSPORT', Object.assign({ cmd }, extra)).catch((e) => this.app.fail('transport', e));

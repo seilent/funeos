@@ -93,7 +93,12 @@ export class Player {
       this.app.fail('play in browser', p.error || { why: 'the library changed' });
       return;
     }
-    this.playRows(rows.slice(from, from + MAX).filter(Boolean), 0);
+    const list = rows.slice(from, from + MAX).filter(Boolean);
+    if (!list.length) {
+      this.app.fail('play in browser', { why: 'nothing to play' });
+      return;
+    }
+    this.playRows(list, 0);
   }
 
   playRows(rows, start) {
@@ -102,6 +107,10 @@ export class Player {
   }
 
   async addView(view, parent) {
+    if (this.queue.length >= MAX) {
+      this.app.fail('add to now playing', { why: 'the browser queue is full' });
+      return;
+    }
     const p = new Pages(this.app, view, parent);
     const rows = await p.range(0, MAX - this.queue.length);
     p.drop();
@@ -181,7 +190,7 @@ export class Player {
 
   async fetchNext() {
     const row = this.wanted();
-    if (this.pre && this.pre.row === row)
+    if (this.pre && this.pre.row === row && !this.pre.dead)
       return;
     this.dropPre();
     if (!row)
@@ -268,6 +277,7 @@ export class Player {
       this.dropPre();
     let rep;
     this.asking = r;
+    this.changed();
     try {
       rep = pre ? pre.rep : await this.ask(r);
     } catch (e) {
@@ -411,16 +421,18 @@ export class Player {
       } else {
         this.go(Math.max(0, this.at - 1));
       }
-    } else if (name === 'seek' && this.play) {
-      this.sample(false);
-      this.audio.currentTime = (this.play.begin + extra.seekMs) / 1000;
+    } else if (name === 'seek') {
+      if (this.play) {
+        this.sample(false);
+        this.audio.currentTime = (this.play.begin + extra.seekMs) / 1000;
+      }
+      return;
     }
     this.changed();
   }
 
   volume(pct) {
     this.audio.volume = Math.max(0, Math.min(1, pct / 100));
-    this.changed();
   }
 
   setSleep(v) {

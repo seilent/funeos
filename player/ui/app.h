@@ -3989,7 +3989,7 @@ private:
     int64_t lyrics_hold_at_ = -1;
     uint32_t lyr_hand_track_ = kNone, lyr_hold_hand_ = kNone;
     int lyr_want_hold_ = -1;
-    bool lyr_hold_toast_ = false, lyr_art_wait_ = false, lyr_other_ = false, mv_session_ = false;
+    bool lyr_hold_toast_ = false, lyr_art_wait_ = false, lyr_other_ = false, lyr_quiet_ = false, mv_session_ = false;
     int64_t pos_seen_ = -1, pos_seen_at_ = -1, lyr_save_at_ = -1;
     LyricsOffsetField lyr_field_;
     bool screen_held_ = false;

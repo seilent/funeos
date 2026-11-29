@@ -7470,6 +7470,7 @@ void App::np_return(int64_t now)
     snapshot_state(now);
     np_.hold_lines(false, now);
     np_.set_lyrics_mode(false);
+    lyr_quiet_ = false;
     leave_restart();
     bool page = np_req_ == NpForm::Page;
 #ifdef FD_BOARD_A105
@@ -7882,13 +7883,13 @@ LyricsStyle App::lyrics_style() const
 
 bool App::lyrics_on() const
 {
-    return lyr_want_hold_ >= 0 && lyrics_hold_at_ < 0 ? lyr_want_hold_ > 0 : prefs().lyrics_mode;
+    return lyr_want_hold_ >= 0 && lyrics_hold_at_ < 0 ? lyr_want_hold_ > 0 : !lyr_quiet_ && prefs().lyrics_mode;
 }
 
 App::LyricsForm App::lyrics_form() const
 {
     if (lyrics_style() == LyricsStyle::Text)
-        return prefs().lyrics_mode && lyrics_timed() ? LyricsForm::Text : LyricsForm::Normal;
+        return !lyr_quiet_ && prefs().lyrics_mode && lyrics_timed() ? LyricsForm::Text : LyricsForm::Normal;
     if (!lyrics_on())
         return LyricsForm::Normal;
     if (lyrics_timed() && !lyrics_.lines.empty())
@@ -7964,7 +7965,9 @@ void App::lyrics_open(bool other, int64_t now)
 void App::set_lyrics_want(bool on, int64_t now)
 {
     lyr_want_hold_ = -1;
-    if (!on)
+    if (on)
+        lyr_quiet_ = false;
+    else
         lyr_other_ = false;
     if (prefs().lyrics_mode == on)
         return;
@@ -23416,6 +23419,7 @@ void App::open_now_playing(int64_t now)
         }
     }
     bool pend = np_pend_;
+    lyr_quiet_ = !pend && player_ && !player_->will_play();
     np_.set_variant(phone_track_ && !pend, now);
     np_.set_lyrics_mode(lyrics_target());
     np_.set_dim(np_.lyrics_shown(), now);
@@ -24053,6 +24057,7 @@ void App::close_now_playing(int64_t now)
     if (!leave_owed)
         np_.set_lyrics_mode(false);
     lyr_hand_track_ = kNone;
+    lyr_quiet_ = false;
     fonts_.begin_frame(kGlyphCap);
     np_req_ = stack_.empty() && qp_front_ ? NpForm::Front : NpForm::Page;
     std::vector<int> faces = std::move(mv_.np_faces);

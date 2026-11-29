@@ -65,6 +65,7 @@ hook_kernel() {
             add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
             add 755 "$repo/build/a105/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh a105
             add 755 "$repo/build/a105/rootfs/etc/init.d/S05adb" etc/init.d/S05adb a105
+            add 755 "$repo/build/a105/rootfs/etc/init.d/S10_a105_early" etc/init.d/S10_a105_early a105
             add 644 "$o/seq" etc/funeos/seq player
             testkey_mark "$o" > "$dir/testkey"
             add 644 "$dir/testkey" etc/funeos/testkey player
@@ -258,17 +259,19 @@ assert want.get("etc/funeos/seq", ("",))[0] == "f" and got["etc/funeos/seq"][1].
 assert want.get("etc/funeos/datatable", ("",))[0] == "f", "no etc/funeos/datatable"
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
 assert want.get("sbin/usb_adb_enable.sh", ("",))[0] == "f", "no usb_adb_enable.sh"
+assert want.get("etc/init.d/S10_a105_early", ("",))[0] == "f" and want.get("vendor", ("",))[0] == "d", "no S10_a105_early or /vendor"
 assert want.get("etc/funeos/testkey", ("",))[0] == "f" and got["etc/funeos/testkey"][1] in (b"0\n", b"1\n"), "no etc/funeos/testkey"
 assert got["etc/funeos/testkey"][1] == (mark_want + "\n").encode(), f"ramdisk marker {got['etc/funeos/testkey'][1].strip().decode()}, the player out wants {mark_want or 'nothing'}"
 assert seq >= 0 and (seq == 0 or mark_want == "0"), f"ramdisk marker {mark_want} on a release pack (seq {seq})"
 assert b"\nadb_up < /dev/null" in got["init"][1], "init does not start adb through adb_up"
+assert b'\n"$r/etc/init.d/S10_a105_early" firmware < /dev/null' in got["init"][1], "init does not answer the firmware requests through S10_a105_early"
 lic = [f for f in sorted(os.listdir(adbd_lic)) if f.endswith(".txt")]
 assert lic and all(want.get("usr/share/doc/funeos/licenses/" + f, ("",))[0] == "f" for f in lic), "no adbd license texts"
 assert want.get("usr/share/doc/funeos/licenses/linux.txt", ("",))[0] == "f" and got["usr/share/doc/funeos/licenses/linux.txt"][1] == open(copying, "rb").read(), "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
 assert got["etc/funeos/ab.conf"][1].decode().split() == conf.split(","), f"ab.conf is not {conf}"
 for p in ("bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep",
           "usr/bin/tail", "bin/grep", "bin/ln", "bin/ls", "usr/bin/head", "bin/rmdir", "usr/bin/setsid", "bin/pidof",
-          "usr/bin/killall", "bin/cat", "bin/dd", "bin/sed"):
+          "usr/bin/killall", "bin/cat", "bin/dd", "bin/sed", "usr/bin/md5sum", "usr/bin/wc", "usr/bin/tr"):
     assert want.get(p, ("",))[0] == "l" and want[p][2].endswith("bin/busybox"), f"/{p} is not busybox"
 print(f"fw-a105: {img.rsplit('/', 1)[-1]} recovery ramdisk gzip newc, ab.conf {conf}, {len(got)} entries as built (owner 0:0, mtime {epoch}, no setuid or setgid), {elf} static aarch64 ELF, /init the recovery script, {rsz} bytes, {len(blob)} unpacked")
 EOF

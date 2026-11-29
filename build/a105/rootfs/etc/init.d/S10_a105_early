@@ -296,8 +296,25 @@ start() {
     wl_boot < /dev/null > /dev/null 2>&1 &
 }
 
+firmware() {
+    local f
+    f=$(slot)
+    if [ -n "$f" ] && grep -qx own=stock "$r/etc/funeos/ab.conf" 2> /dev/null; then
+        set -- $(parts "vendor$f")
+        if [ $# != 1 ]; then
+            say "no single vendor$f partition"
+        elif ! mount_ro "$f" "$1"; then
+            say "/dev/$1 not mounted on /vendor"
+        fi
+    else
+        vendor
+    fi
+    answer
+}
+
 case "$1" in
     start) start 2> /dev/null ;;
+    firmware) firmware 2> /dev/null ;;
 esac
 
 exit 0

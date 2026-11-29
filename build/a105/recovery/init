@@ -48,6 +48,7 @@ mkdir -p "$r/dev/pts"
 "$r/bin/mount" -t devpts devpts "$r/dev/pts" || say "devpts not mounted"
 mkdir -p -m 755 "$t"
 [ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
+"$r/etc/init.d/S10_a105_early" firmware < /dev/null > /dev/null 2>&1
 aw=1
 if [ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" != 1 ]; then
     aw=$("$r/usr/bin/funeos-abrefill" entry 2> /dev/null)

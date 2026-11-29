@@ -349,6 +349,7 @@ const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
                e.cam == xf.camera() && e.tx == tx;
     });
     if (k == std::end(sc.rows)) {
+        prof::Scope ps(prof::RowBuild);
         k--;
         k->rows.resize(kPortraitW);
         turnstile_rows(xf.angle, xf.hinge, xf.d, k->rows.data(), xf.camera(), tx);
@@ -370,6 +371,7 @@ bool turn_held(const FrameScratch::KeptTurn& k, const Xform& xf, int w, int h)
 
 void turn_build(FrameScratch& sc, std::vector<TurnCol>& v, const Xform& xf, int w, int h)
 {
+    prof::Scope ps(prof::TurnBuild);
     const WarpRow* rows = rows_of(sc, xf);
     v.resize((size_t)w);
     turn_cols(rows, w, h, xf.eye, xf.y >> kFxBits, v.data());

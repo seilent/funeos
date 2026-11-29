@@ -121,7 +121,7 @@ void fuse(GlFrameCmd& c, float tw, float th)
         return;
     GlDraw& a = c.draws[c.count - 2];
     const GlDraw& b = c.draws[c.count - 1];
-    if (a.op != GlOp::Quad || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne)
+    if (a.op != GlOp::Quad || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne || a.gain != kGlAlphaOne || a.lift)
         return;
     if (b.op != GlOp::Fill && (b.op != GlOp::Strip || b.alpha != kGlAlphaOne))
         return;
@@ -707,7 +707,7 @@ struct Lower {
                 kernel_picks(fw, q.swivel);
         }
         int folds = src.fold > 0 ? 4 : 1;
-        if (o.gain != 256 || o.lift) {
+        if ((o.gain != 256 || o.lift) && (o.kind != OpKind::Quad || src.fmt != GlFmt::Opaque || folds > 1)) {
             fail(GlLowered::Missing, from, o, 7);
             return;
         }
@@ -726,6 +726,8 @@ struct Lower {
             g->src[0] = src.slot;
             g->sub[0] = cut;
             g->alpha = (uint32_t)times(ga, o.a);
+            g->gain = (uint32_t)o.gain;
+            g->lift = o.lift;
             g->filter = o.kind == OpKind::Quad && o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
             g->fmt = folds > 1 ? gl_lane_fmt(k) : src.fmt;
             if (gl_lane(src.fmt) >= 0)

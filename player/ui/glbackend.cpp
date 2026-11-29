@@ -1723,8 +1723,8 @@ void GlBackend::say_cpu(const Frame& f, Try t, const GlStale* stale)
                                        "slot", "gone",  "moved", "direct", "pool"};
     static const char* const kWhy[] = {"",         "pan prep refused", "twins bad", "prep hold",
                                        "lowering", "unready post",     "forced",    "no quad source"};
-    static const char* const kMiss[] = {"",     "retained part", "fill rects",       "no source",
-                                        "held", "rows short",    "folded not a quad", "toned"};
+    static const char* const kMiss[] = {"",     "retained part", "fill rects",        "no source",
+                                        "held", "rows short",    "folded not a quad", "toned not opaque"};
     char more[160] = "";
     if (why_ == 4 && miss_.op >= 0) {
         Op q = f.ops[miss_.op];

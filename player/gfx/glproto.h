@@ -8,7 +8,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 7;
+constexpr uint32_t kProto = 8;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -126,6 +126,9 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
             return false;
         if (gl_lane(d.fmt) >= 0 && d.fmt != GlFmt::Cover && d.op != GlOp::Quad)
             return false;
+        if ((d.gain != kGlAlphaOne || d.lift) &&
+            (d.op != GlOp::Quad || d.fmt != GlFmt::Opaque || d.gain > kGlGainMax || d.lift < -255 || d.lift > 255))
+            return false;
         if (d.fmt == GlFmt::Ground &&
             (d.op != GlOp::Quad || d.filter != GlFilter::Nearest || d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
@@ -185,9 +188,9 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 7 && kGlMaxDraws == 96 && sizeof(GlDraw) == 204 && sizeof(Hello) == 16 + kWhy &&
+static_assert(kProto == 8 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && sizeof(Hello) == 16 + kWhy &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
-                  sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 19624,
-              "the proto 7 wire layout: a layout change needs a kProto bump");
+                  sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392,
+              "the proto 8 wire layout: a layout change needs a kProto bump");
 
 }

@@ -22,6 +22,7 @@ constexpr GlFmt gl_lane_fmt(int lane) { return lane == 3 ? GlFmt::Cover : (GlFmt
 constexpr int gl_lane_byte(int lane) { return lane == 3 ? 3 : 2 - lane; }
 
 constexpr uint32_t kGlAlphaOne = 256;
+constexpr uint32_t kGlGainMax = 4 * kGlAlphaOne;
 constexpr uint32_t kGlMaxDraws = 96;
 constexpr int kGlSrcs = 3;
 constexpr uint32_t kGlMixHalf = 1;
@@ -49,6 +50,8 @@ struct GlDraw {
     uint32_t scrim = 0;
     uint32_t scrim_k = 0;
     uint32_t mode = 0;
+    uint32_t gain = kGlAlphaOne;
+    int32_t lift = 0;
 };
 
 struct GlFrameCmd {

@@ -85,6 +85,7 @@ export class Device {
     this.host = null;
     this.listing = null;
     this.sel = new Set();
+    this.selDir = '';
     this.store = null;
     this.held = null;
     this.refusedPlaying = false;
@@ -101,6 +102,7 @@ export class Device {
     });
     app.on('STATE', (s) => this.state(s));
     app.on('lost', () => {
+      this.sel.clear();
       this.store = null;
       this.held = null;
       this.refusedPlaying = false;
@@ -149,6 +151,7 @@ export class Device {
 
   leave() {
     this.host = null;
+    this.sel.clear();
   }
 
   redraw() {
@@ -382,6 +385,10 @@ export class Device {
   }
 
   async files(dev, dir, entering) {
+    if (dir !== this.selDir) {
+      this.sel.clear();
+      this.selDir = dir;
+    }
     const app = this.app;
     const tb = el('div', 'toolbar');
     const files = this.chooser(false, (got) => this.upload(dir, got));

@@ -140,8 +140,6 @@ int page_picture(Page p, Gate g, unsigned dpi)
         return big ? IDB_G_TO_FASTBOOT_192 : IDB_G_TO_FASTBOOT;
     case Gate::RestoreUnit:
         return big ? IDB_G_RESTORE_UNIT_192 : IDB_G_RESTORE_UNIT;
-    case Gate::Charger:
-        return IDB_G_CHARGER;
     case Gate::None:
         return p != Page::Handoff ? 0 : big ? IDB_HANDOFF_192 : IDB_HANDOFF;
     default:

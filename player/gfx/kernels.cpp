@@ -214,17 +214,6 @@ void blend_span(uint32_t* d, uint32_t v, int a, int n)
         d[i] = blend1(d[i], v, (uint32_t)a);
 }
 
-void mix_span(uint32_t* d, const uint32_t* s, int a, int n)
-{
-    int i = 0;
-#if defined(__aarch64__)
-    for (; i + 4 <= n; i += 4)
-        vst1q_u32(d + i, blend4(vld1q_u32(d + i), vld1q_u32(s + i), (uint32_t)a));
-#endif
-    for (; i < n; i++)
-        d[i] = blend1(d[i], s[i], (uint32_t)a);
-}
-
 template <class L> void fill(const SurfaceT<X888, L>& p, Rect portrait, uint32_t v)
 {
     each_row(p, portrait, [&](uint32_t* d, int n) { fill_span(d, v, n); });

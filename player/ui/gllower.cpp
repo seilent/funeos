@@ -70,7 +70,8 @@ bool same(Rect a, Rect b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 
 bool joins(const Op& n, const Op& o)
 {
     if (n.kind != OpKind::Quad || n.layer != o.layer || n.level != o.level || n.xf != o.xf || n.a != o.a ||
-        n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || !same(n.clip, o.clip))
+        n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
+        !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
@@ -438,7 +439,8 @@ struct Lower {
         if (gm != kId || (ga != (int)kGlAlphaOne && b.kind != OpKind::Fill) || ga <= 0)
             return 0;
         Rect rr = shifted(b.src, dx, dy);
-        bool copy = b.kind == OpKind::Quad && b.blend == Blend::Copy && b.a >= 256 && b.xf.plain();
+        bool copy = b.kind == OpKind::Quad && b.blend == Blend::Copy && b.a >= 256 && b.xf.plain() && b.gain == 256 &&
+                    !b.lift;
         if ((!copy && !(b.kind == OpKind::Fill && b.a >= 256 && !b.layer)) || rr.empty())
             return 0;
         auto alike = [&](const Op& o) { return same(o.src, b.src) && same(o.clip, b.clip); };
@@ -451,7 +453,8 @@ struct Lower {
                 at++;
                 continue;
             }
-            if (o.kind != OpKind::Quad || o.blend != Blend::Over || !o.xf.plain() || o.a <= 0 || !alike(o))
+            if (o.kind != OpKind::Quad || o.blend != Blend::Over || !o.xf.plain() || o.a <= 0 || o.gain != 256 ||
+                o.lift || !alike(o))
                 break;
             ids[n++] = at++;
         }
@@ -704,6 +707,10 @@ struct Lower {
                 kernel_picks(fw, q.swivel);
         }
         int folds = src.fold > 0 ? 4 : 1;
+        if (o.gain != 256 || o.lift) {
+            fail(GlLowered::Missing, from, o, 7);
+            return;
+        }
         for (int k = 0; k < folds; k++) {
             GlRect cut = sub;
             if (folds > 1) {

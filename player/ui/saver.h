@@ -166,7 +166,8 @@ public:
     static bool cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile,
                     std::vector<uint8_t>* cover, const std::function<bool()>& go);
     static constexpr uint16_t kMvGround = 199, kMvCardOld = 200, kMvLine = 201, kMvSlots = 3, kMvCard = 204,
-                              kMvEdge = 205, kMvLeak = 206, kMvGrain = 207, kMvEnd = 208, kMvRule = 272;
+                              kMvEdge = 205, kMvLeak = 206, kMvGrain = 207, kMvEnd = 208, kMvRule = 272,
+                              kMvShot = kMvRule + 1;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
@@ -202,6 +203,8 @@ public:
         int gain = 256, lift = 0;
     };
     static MvExpo mv_expo(const MvPlan& p, int64_t pos, int calm = 256);
+    static int mv_shot_mix(const MvPlan& p, int64_t pos, int64_t& pivot, int64_t* next = nullptr,
+                           int64_t* end = nullptr);
     static int mv_open(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256, int on = 256);
     int mv_card_in(int64_t now) const;
     int mv_card_on(int64_t now) const;
@@ -252,6 +255,7 @@ public:
     MvLaid mv_laid(int slot) const;
     int64_t mv_pos(int64_t now) const;
     MvLaid mv_card_laid() const;
+    void mv_mix_step(int64_t now, int a = 256);
     uint16_t mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a = 256) const;
     uint16_t mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
     void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) const;
@@ -786,6 +790,17 @@ private:
         std::atomic<bool> done{false};
     };
     std::shared_ptr<MvLab> mv_lab_, mv_card_lab_;
+    MvPose mv_old_pose_, mv_next_pose_, mv_shown_;
+    int mv_last_mix_ = -1, mv_last_k_ = 256;
+    int mv_turn_mix_ = -1, mv_turn_k_ = 256;
+    MvExpo mv_last_e_;
+    MvExpo mv_turn_e_;
+    int64_t mv_old_pivot_ = -1, mv_old_landed_ = -1, mv_old_closed_ = -1, mv_old_open_ = -1, mv_old_end_ = -1,
+            mv_old_lead_ = 0, mv_shown_lead_ = 0, mv_next_at_ = -1;
+    uint32_t mv_old_gen_ = 0, mv_old_seeks_ = 0;
+    bool mv_old_ok_ = false, mv_mixing_ = false, mv_froze_ = false;
+    uint32_t mv_plan_gen_ = 0, mv_seeks_ = 0;
+    bool mv_card_up(int64_t now, int64_t pos) const;
     MvExpo mv_expo_at(int64_t now, int a) const;
     void mv_lab_start();
     static void mv_lab_build(MvLab& j, const Image& g);

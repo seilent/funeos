@@ -1239,6 +1239,9 @@ mvExpoG6L -38 luma
 motion.mvExpoG7 229 ms
 mvExpoG7G 1.00 ratio
 mvExpoG7L 0 luma
+motion.mvShotMix 125 ms
+motion.mvShotInE 42 ms
+motion.mvShotInS 125 ms
 mvVignetteY 0.30 ratio
 mvVignetteYA 0.32 alpha
 mvVignetteX 0.20 ratio

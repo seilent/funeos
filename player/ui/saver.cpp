@@ -5253,6 +5253,7 @@ void Saver::drew(int64_t now)
         mv_drawn_calm_ = mv_calm(now);
         mv_drawn_on_ = mv_card_on(now);
         mv_last_ = mv_now(now);
+        mv_shown_ = mv_mixing_ && mv_last_mix_ < 128 ? mv_old_pose_ : mv_froze_ ? mv_next_pose_ : mv_last_;
     }
     drawn_stage_ = stage(now);
     drawn_scene_ = scene_;
@@ -5909,6 +5910,7 @@ void Saver::mv_begin()
     }
     mv_fresh_ = !mv_plan_;
     mv_push_from_ = mv_seek_ = mv_last_pos_ = mv_last_raw_ = mv_last_now_ = mv_clk_at_ = mv_halt_at_ = -1;
+    mv_old_lead_ = mv_shown_lead_ = 0;
     mv_clk_step_ = 0;
     mv_card_old_ = MvSlot{};
     mv_card_at_ = mv_card_ready_at_ = -1;
@@ -6096,7 +6098,12 @@ int Saver::mv_card_on(int64_t now) const
 
 void Saver::mv_track(int64_t now)
 {
-    mv_turn_ = mv_last_;
+    mv_turn_mix_ = mv_mixing_ ? mv_last_mix_ : -1;
+    mv_turn_e_ = mv_last_e_;
+    mv_turn_k_ = mv_last_k_;
+    mv_turn_ = mv_froze_ ? mv_next_pose_ : mv_last_;
+    mv_old_closed_ = mv_mixing_ ? mv_old_pivot_ : mv_old_closed_;
+    mv_old_lead_ = mv_shown_lead_ = 0;
     mv_turn_at_ = mv_in_at_ = mv_open_at_ = now;
     mv_walk_.landed = mv_laid_ && mv_dip_at_ < 0 ? 0 : -1;
     mv_land_at_ = mv_walk_.landed < 0 ? -1 : now;
@@ -6146,7 +6153,7 @@ bool Saver::mv_moving(int64_t now) const
     int64_t lift = mv_lift();
     return mv_dip_at_ >= 0 || mv_up_at_ >= 0 || leaving || entering || (mv_card_at_ >= 0 && mv_card_ready_at_ >= 0) ||
            (mv_turn_at_ >= 0 && now < mv_turn_at_ + ms(tok::motion_backdropFade)) ||
-           (mv_halt_at_ >= 0 && mv_drawn_calm_ > 0) || (lift >= 0 && now >= lift && mv_drawn_on_ > 0);
+           (mv_halt_at_ >= 0 && (mv_drawn_calm_ > 0 || mv_mixing_)) || (lift >= 0 && now >= lift && mv_drawn_on_ > 0);
 }
 
 Saver::MvLaid Saver::mv_laid(int slot) const
@@ -6305,10 +6312,14 @@ void Saver::mv_step(int64_t now)
     if (seek) {
         mv_leave(now);
         mv_seek_ = pos;
+        mv_seeks_++;
+        mv_old_lead_ = mv_shown_lead_ = 0;
         full_ = true;
     }
     mv_last_pos_ = pos;
     bool stopped = raw >= 0 && run_ && !run_();
+    if (!stopped && !seek && mv_turn_at_ < 0 && mv_halt_at_ >= 0 && mv_mixing_)
+        mv_old_lead_ = mv_shown_lead_;
     mv_halt_at_ = !stopped ? -1 : mv_halt_at_ < 0 ? now : mv_halt_at_;
     mv_last_raw_ = raw;
     mv_last_now_ = now;
@@ -6336,6 +6347,7 @@ void Saver::mv_step(int64_t now)
         mv_push_from_ = push ? pos : -1;
         mv_late_line();
         mv_plan_ = std::make_shared<const MvPlan>(std::move(mv_job_->plan));
+        mv_plan_gen_++;
         mv_cols_.clear();
         mv_words_ = mv_job_->w;
         mv_job_.reset();
@@ -7484,8 +7496,8 @@ void Saver::mv_want(int64_t now)
     if (mv_card_.picked && mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) &&
         mv_lab_ != mv_card_lab_) {
         mv_card_lab_ = mv_lab_;
-        flip = mv_pick(mv_boxes(mv_card_, 0), -1, {mv_last_}).dark != mv_card_.pick.dark ||
-               mv_pick(mv_boxes(mv_card_, 1), -1, {mv_last_}).dark != mv_card_.lower.dark;
+        flip = mv_pick(mv_boxes(mv_card_, 0), -1, {mv_shown_}).dark != mv_card_.pick.dark ||
+               mv_pick(mv_boxes(mv_card_, 1), -1, {mv_shown_}).dark != mv_card_.lower.dark;
     }
     if (!same || (mv_card_.job && flip)) {
         if (mv_card_.job)
@@ -7875,7 +7887,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.gen = s.use_wide && s.wide ? s.gen | 0x80000000u : s.gen;
         return true;
     }
-    const Image* g = id == kMvGround ? mv_g_.get() : nullptr;
+    const Image* g = id == kMvGround || id == kMvShot ? mv_g_.get() : nullptr;
     if (!g || g->w <= 0 || g->h <= 0 || g->mem.size() != (size_t)g->w * g->h)
         return false;
     Pix* px = const_cast<Pix*>(g->mem.data());
@@ -7886,6 +7898,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
     r.key = kMvBg;
     r.fmt = LayerFmt::Opaque;
     r.gen = mv_gen_;
+    r.second = id == kMvShot;
     return true;
 }
 
@@ -8233,15 +8246,81 @@ void Saver::mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) 
     qd.add({0, o2, j->gw, o2 + band}, 0, kPortraitH - (band + o2) * kMvGrainDiv, fx_int(kMvGrainDiv), kMvInk, ga);
 }
 
+bool Saver::mv_card_up(int64_t now, int64_t pos) const
+{
+    return mv_plan_ && pos >= 0 &&
+           mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), mv_card_on(now)) >= alpha256(tok::mvFlash) &&
+           pos < std::max<int64_t>(ms(tok::motion_mvOpen), mv_walk_.landed);
+}
+
+void Saver::mv_mix_step(int64_t now, int a)
+{
+    bool was_mixing = mv_mixing_;
+    mv_mixing_ = mv_froze_ = false;
+    mv_last_mix_ = -1;
+    mv_last_k_ = 256;
+    mv_last_e_ = MvExpo{};
+    mv_shown_lead_ = 0;
+    int64_t pos = mv_pos(now);
+    if (!mv_g_ || mv_card_up(now, pos))
+        return;
+    mv_last_e_ = mv_expo_at(now, a);
+    mv_last_k_ = mv_calm(now) * a >> 8;
+    int64_t pivot = -1, next = -1, until = -1,
+            lead = mv_old_lead_ + (mv_halt_at_ >= 0 && was_mixing
+                                       ? std::max<int64_t>(0, now - std::max(mv_halt_at_, mv_old_open_))
+                                       : 0);
+    int mix = mv_plan_ && mv_turn_at_ < 0 ? mv_shot_mix(*mv_plan_, pos + lead, pivot, &next, &until) : -1;
+    bool carry = false;
+    if (lead > 0 && mv_turn_at_ < 0 && pivot != mv_old_pivot_) {
+        carry = mix >= 0 && mv_old_pivot_ >= 0 && pivot > mv_old_pivot_ && pivot < mv_old_end_;
+        mv_old_closed_ = mv_old_pivot_;
+        mix = carry ? mix : -1;
+    }
+    if (mv_turn_at_ >= 0 && mv_turn_mix_ >= 0) {
+        int64_t fade = std::max<int64_t>(1, ms(tok::motion_backdropFade));
+        mix = mv_turn_mix_ + (int)((256 - mv_turn_mix_) * std::clamp<int64_t>(now - mv_turn_at_, 0, fade) / fade);
+        pivot = mv_old_pivot_;
+    }
+    if (mix >= 0 && mv_turn_at_ < 0 && mv_plan_ &&
+        (pivot != mv_old_pivot_ || mv_walk_.landed != mv_old_landed_ || mv_plan_gen_ != mv_old_gen_ ||
+         mv_seeks_ != mv_old_seeks_)) {
+        if (mv_plan_gen_ != mv_old_gen_ || mv_seeks_ != mv_old_seeks_)
+            mv_old_closed_ = -1;
+        mv_old_pivot_ = pivot;
+        mv_old_open_ = now;
+        mv_old_lead_ = carry ? lead : 0;
+        mv_old_landed_ = mv_walk_.landed;
+        mv_old_seeks_ = mv_seeks_;
+        mv_old_gen_ = mv_plan_gen_;
+        mv_old_ok_ = mv_ground_a(now) >= 256;
+        mv_old_pose_ = mv_pose(*mv_plan_, mv_walk_, pivot - 1);
+        mv_next_at_ = -1;
+    }
+    if (mix >= 0 && mv_turn_at_ < 0 && (!mv_old_ok_ || pivot == mv_old_closed_))
+        mix = -1;
+    if (mix >= 0 && mv_turn_at_ < 0)
+        mv_old_end_ = until;
+    bool froze = mix > 0 && next >= 0 && mv_turn_at_ < 0 && mv_plan_;
+    if (froze && next != mv_next_at_) {
+        mv_next_at_ = next;
+        mv_next_pose_ = mv_pose(*mv_plan_, mv_walk_, next - 1);
+    }
+    if (mix < 0)
+        mv_old_lead_ = 0;
+    mv_mixing_ = mix >= 0;
+    mv_froze_ = froze;
+    mv_last_mix_ = mix;
+    mv_shown_lead_ = mix >= 0 && mv_turn_at_ < 0 ? lead : 0;
+}
+
 uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a) const
 {
     Scope scope(Fit::Kept, "saver");
     if (op >= end)
         return op;
     int64_t pos = mv_pos(now);
-    bool card = mv_plan_ && pos >= 0 &&
-                mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), mv_card_on(now)) >= alpha256(tok::mvFlash) &&
-                pos < std::max<int64_t>(ms(tok::motion_mvOpen), mv_walk_.landed);
+    bool card = mv_card_up(now, pos);
     Op* o = f.add(mv_g_ && !card ? OpKind::Quad : OpKind::Fill, op++);
     if (!o)
         return op;
@@ -8260,6 +8339,24 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     MvExpo e = mv_expo_at(now, a);
     o->gain = e.gain;
     o->lift = e.lift;
+    int mix = mv_last_mix_;
+    Op* q = mix > 0 ? f.add(OpKind::Quad, op++) : nullptr;
+    if (mix > 0 && !q)
+        mix = -1;
+    if (q) {
+        int on = mix * o->a >> 8;
+        q->layer = kMvShot;
+        q->src = o->src;
+        q->xf = mv_froze_ ? mv_frame(mv_next_pose_, &f) : o->xf;
+        q->rgb = kMvBg;
+        q->a = on;
+        if (o->a < 256)
+            o->a = o->a * (256 - mix) / std::max(1, 256 - on);
+        q->gain = e.gain;
+        q->lift = e.lift;
+    }
+    if (mix >= 0)
+        o->xf = mv_frame(mv_old_pose_, &f);
     return op;
 }
 
@@ -8400,6 +8497,46 @@ Saver::MvExpo Saver::mv_expo(const MvPlan& p, int64_t pos, int calm)
     return e;
 }
 
+int Saver::mv_shot_mix(const MvPlan& p, int64_t pos, int64_t& pivot, int64_t* next, int64_t* until)
+{
+    int64_t mix = std::max<int64_t>(1, ms(tok::motion_mvShotMix)), end = INT64_MIN;
+    std::pair<int64_t, int64_t> w[8];
+    size_t n = 0;
+    mv_expo_events(p, pos, pos, [&](const MvExpoKind& d, int64_t at) {
+        int64_t from = at + (&d == &kExpo[0]   ? ms(tok::motion_mvShotInE)
+                             : &d == &kExpo[1] ? ms(tok::motion_mvShotInS)
+                                               : 0);
+        if (at > pos)
+            return;
+        if (n < std::size(w)) {
+            w[n++] = {at, from};
+            return;
+        }
+        auto* old = std::min_element(w, w + n);
+        if (at > old->first)
+            *old = {at, from};
+    });
+    std::sort(w, w + n);
+    for (size_t i = 0; i < n; i++) {
+        if (i > 0 && w[i].first == w[i - 1].first)
+            continue;
+        int64_t from = std::max(w[i].second, end);
+        end = from + mix;
+        if (pos < end) {
+            size_t k = i + 1;
+            while (k < n && w[k].first == w[i].first)
+                k++;
+            pivot = w[i].first;
+            if (next)
+                *next = k < n ? w[k].first : -1;
+            if (until)
+                *until = end;
+            return (int)(std::clamp<int64_t>(pos - from, 0, mix) * 256 / mix);
+        }
+    }
+    return -1;
+}
+
 void Saver::mv_expo_peaks(const MvPlan& p, int64_t from, int64_t to, std::vector<int64_t>& out)
 {
     mv_expo_events(p, from, to, [&](const MvExpoKind& d, int64_t at) {
@@ -8418,10 +8555,16 @@ void Saver::mv_expo_peaks(const MvPlan& p, int64_t from, int64_t to, std::vector
 
 Saver::MvExpo Saver::mv_expo_at(int64_t now, int a) const
 {
-    int64_t pos = mv_pos(now);
-    if (!mv_plan_ || mv_turn_at_ >= 0 || pos < 0)
+    int64_t pos = mv_pos(now), half = std::max<int64_t>(1, ms(tok::motion_backdropFade) / 2);
+    int k = mv_calm(now) * a >> 8;
+    if (mv_turn_at_ >= 0) {
+        int d = (int)std::clamp<int64_t>(256 - (now - mv_turn_at_) * 256 / half, 0, 256) *
+                (mv_turn_k_ > 0 ? std::min(256, k * 256 / mv_turn_k_) : 0) >> 8;
+        return {256 + (mv_turn_e_.gain - 256) * d / 256, mv_turn_e_.lift * d / 256};
+    }
+    if (!mv_plan_ || pos < 0)
         return {};
-    return mv_expo(*mv_plan_, pos, mv_calm(now) * a >> 8);
+    return mv_expo(*mv_plan_, pos, k);
 }
 
 int Saver::mv_open(const MvPlan& p, int64_t pos, int64_t landed, int in, int on)

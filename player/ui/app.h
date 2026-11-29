@@ -234,7 +234,7 @@ static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(k
 enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Pivot, Np, Count };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
-                                                            {128, 32}, {160, 2},  {164, 16}, {192, 81},
+                                                            {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
@@ -1732,6 +1732,7 @@ public:
     static_assert(kSaverOpToast + 2 < op_ids(OpFamily::Np).end(),
                   "the saver ops and the toast ops fit the np op block");
     static constexpr uint16_t kMvOp = op_ids(OpFamily::Mv).first, kMvOpEnd = op_ids(OpFamily::Mv).end();
+    static_assert(kMvOpEnd - kMvOp >= 2, "the mv ops start with a ground and a second pose");
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
     const LockPage& lock() const { return lock_; }
@@ -2414,8 +2415,9 @@ private:
                       layer_in(LayerBlock::Saver, kSvTile) && layer_in(LayerBlock::Saver, kSvTile + kSvTiles - 1),
                   "the saver layer ids sit in the Saver block");
     static_assert(Saver::kMvGround > kSvBackdrop && Saver::kMvEnd <= kSvTile &&
-                      Saver::kMvRule == kSvTile + kSvTiles && layer_in(LayerBlock::Saver, Saver::kMvRule),
-                  "the mv layer ids sit between the saver's, the rule strip after its tiles");
+                      Saver::kMvRule == kSvTile + kSvTiles && layer_in(LayerBlock::Saver, Saver::kMvRule) &&
+                      layer_in(LayerBlock::Saver, Saver::kMvShot),
+                  "the mv layer ids sit between the saver's, the rule strip and the second pose after its tiles");
     void np_mask(bool on);
     void np_pre_tick(int64_t now);
     void np_pre_drop();

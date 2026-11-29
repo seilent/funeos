@@ -10860,7 +10860,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
     default:
         break;
     }
-    if ((id >= Saver::kMvGround && id < Saver::kMvEnd) || id == Saver::kMvRule)
+    if ((id >= Saver::kMvGround && id < Saver::kMvEnd) || id == Saver::kMvRule || id == Saver::kMvShot)
         return app->saver_.mv_layer(id, r);
     if (id >= kSvTile && id < kSvTile + kSvTiles) {
         const uint8_t* cov = nullptr;
@@ -12048,6 +12048,7 @@ void App::draw_mv(int64_t now, Presenter& p)
     Frame& f = saver_fr_;
     f.reset(tok::color_bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
+    saver_.mv_mix_step(p.show_at(now), a);
     uint16_t op = saver_.mv_ground_ops(f, p.show_at(now), kMvOp, kMvOpEnd, a), ground = op;
     if (mv_ask_ns_ && saver_.mv_ground_image() && saver_.mv_ground_key() == mv_ask_key_) {
         log_info("funeos: mv ground %016llx on screen %.1f ms after the ask\n", (unsigned long long)mv_ask_key_,

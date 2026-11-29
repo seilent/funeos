@@ -67,7 +67,7 @@ export class Pages {
   }
 
   want(at) {
-    if (this.asked.has(at) || this.gone || this.stale)
+    if (this.asked.has(at) || this.gone || this.stale || this.error)
       return;
     this.asked.add(at);
     this.fetch(at);

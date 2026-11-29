@@ -210,6 +210,7 @@ export class Collection {
         this.repaint();
       }
     });
+    app.on('lost', () => this.leave());
     app.on('authed', () => {
       this.noGenreAlbums = false;
       this.noAdded = false;
@@ -414,7 +415,7 @@ export class Collection {
       const kept = document.activeElement === sw;
       this.albumSort = added ? 'az' : 'added';
       this.reload();
-      const again = kept && [...this.host.querySelectorAll('[data-fk]')].find((x) => x.dataset.fk === 'albumsort');
+      const again = kept && this.host && [...this.host.querySelectorAll('[data-fk]')].find((x) => x.dataset.fk === 'albumsort');
       if (again)
         again.focus();
     };

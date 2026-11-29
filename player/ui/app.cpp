@@ -29223,27 +29223,28 @@ bool App::np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what)
 
 bool App::np_land_held(int64_t at)
 {
-    if (np_pose_ ? !np_ops_gate() || !np_ops_owed() : np_rest_ready())
+    if (mv_.np_land_said || (np_pose_ ? !np_ops_gate() || !np_ops_owed() : np_rest_ready()))
         return false;
     int64_t& asked = mv_.np_land_at;
     if (asked < 0)
         asked = std::max(at, move_.end_at());
     if (at - asked < kNpLandWaitMs)
         return true;
-    if (std::exchange(mv_.np_land_said, true))
+    mv_.np_land_said = true;
+    if (!log_info_on())
         return false;
-    std::string keys;
+    std::string arts, layers;
     uint16_t art[kNpArts];
     uint32_t ver[kNpArts];
     for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
         if (!backend_.master_whole(np_rest_src_, art[i], ver[i]))
-            keys += " " + std::to_string(art[i]);
+            arts += " " + std::to_string(art[i]);
     for (uint16_t id : kNpRestLayers)
         if (np_key_owed(id))
-            keys += " " + std::to_string(id);
-    log_info("funeos: np land %lld ms past T7's end with keys owed: masters %d, cover %d, keys%s\n",
+            layers += " " + std::to_string(id);
+    log_info("funeos: np land %lld ms past T7's end with keys owed: masters %d, cover %d, art slots%s, layers%s\n",
              (long long)(at - move_.end_at()), (int)backend_.masters_owed(np_rest_src_), (int)np_.cover_owed(),
-             keys.c_str());
+             arts.empty() ? " none" : arts.c_str(), layers.empty() ? " none" : layers.c_str());
     return false;
 }
 

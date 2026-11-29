@@ -48,6 +48,26 @@ inline void mix_span(uint32_t* d, const uint32_t* s, int a256, int n)
         d[i] = blend_px(d[i], s[i], a256);
 }
 
+inline void cover_tab_span(uint32_t* d, const int16_t* k, uint32_t v, int n)
+{
+    int i = 0;
+#if defined(__aarch64__)
+    const uint32x4_t mrb = vdupq_n_u32(0xFF00FF), mg = vdupq_n_u32(0xFF00), vrb = vdupq_n_u32(v & 0xFF00FF),
+                     vg = vdupq_n_u32(v & 0xFF00);
+    for (; i + 4 <= n; i += 4) {
+        int32x4_t w = vmovl_s16(vld1_s16(k + i));
+        uint32x4_t on = vcgezq_s32(w), a = vreinterpretq_u32_s32(vmaxq_s32(w, vdupq_n_s32(0)));
+        uint32x4_t p = vld1q_u32(d + i), rb = vandq_u32(p, mrb), g = vandq_u32(p, mg);
+        rb = vandq_u32(vaddq_u32(rb, vshrq_n_u32(vmulq_u32(vsubq_u32(vrb, rb), a), 8)), mrb);
+        g = vandq_u32(vaddq_u32(g, vshrq_n_u32(vmulq_u32(vsubq_u32(vg, g), a), 8)), mg);
+        vst1q_u32(d + i, vbslq_u32(on, vorrq_u32(rb, g), p));
+    }
+#endif
+    for (; i < n; i++)
+        if (k[i] >= 0)
+            d[i] = blend_px(d[i], v, k[i]);
+}
+
 void fill_span(uint32_t* d, uint32_t v, int n);
 void blend_span(uint32_t* d, uint32_t v, int a256, int n);
 

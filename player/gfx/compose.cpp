@@ -1494,6 +1494,10 @@ void cover_span(typename F::T* d, const typename F::T* l, const uint8_t* m, cons
                 d[x] = px.put(d[x], (k + th[x & 3]) >> 8);
         return;
     }
+    if constexpr (std::is_same_v<F, X888>) {
+        kern::cover_tab_span(d + x0, tab + x0, px.v, x1 - x0);
+        return;
+    }
     for (int x = x0; x < x1; x++)
         if (int k = tab[x]; k >= 0)
             d[x] = px.put(d[x], k);

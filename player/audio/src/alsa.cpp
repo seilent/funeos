@@ -190,7 +190,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     hi_ = ceil_ && (!rmax || rmax > ceil_) ? ceil_ : rmax;
     nrefused_ = 0;
     uint32_t down = down_rate(in, channels);
-    if (ceil_ && in.rate > ceil_ && !down) {
+    if (ceil_ && in.rate > ceil_ && !down && !(in.pad & kDopFlag)) {
         if (pp)
             pcm_params_free(pp);
         set_error("rate above the board ceiling");
@@ -231,7 +231,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         open_refused_ = params && !open_err_;
         return false;
     }
-    if (pcm_rate_ != in.rate)
+    if (pcm_rate_ != in.rate && Engine::debug())
         fprintf(stderr, "funeos: sink rate %u to %u\n", in.rate, pcm_rate_);
     rate_ = in.rate;
     in_ = in;

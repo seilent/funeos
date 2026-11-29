@@ -3615,6 +3615,18 @@ template <class F> void two_line(uint32_t* h, const typename F::T* sr, const int
         h[x] = lerp888(p, q, wa);
 }
 
+template <class F, class L>
+void rows_ahead(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, int j, const int* sx, int n)
+{
+    using T = typename F::T;
+    for (int yn = y + 1; yn < o.yb; yn++)
+        if (int jn = c.taps[o.sy + (size_t)(yn - o.ya)]; jn != j) {
+            for (const T *q = o.s.row(jn) + sx[0], *e = o.s.row(jn) + sx[n - 1]; q <= e; q += 64 / sizeof(T))
+                __builtin_prefetch(q);
+            return;
+        }
+}
+
 template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, int y, int j)
 {
     using T = typename F::T;
@@ -3624,6 +3636,7 @@ template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRows
         const int* sx = c.taps.data() + o.sx;
         const T* sr = o.s.row(j);
         if constexpr (std::is_same_v<F, X888>) {
+            rows_ahead(c, o, y, j, sx, n);
             T* t = c.tmp.data();
             for (int x = 0; x < n; x++)
                 t[x] = sr[sx[x]];
@@ -3938,14 +3951,34 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
             std::memcpy(d, held, (size_t)n * sizeof(T));
             continue;
         }
+        const T* sr = o.s.row(j);
+        rows_ahead(c, o, y, j, sx, n);
+        bool gathers = o.nspan / 3 * 8 > (size_t)n;
+        auto gather = [&] {
+            int x = 0;
+            for (; x + 4 <= n; x += 4) {
+                T p0 = sr[sx[x]], p1 = sr[sx[x + 1]], p2 = sr[sx[x + 2]], p3 = sr[sx[x + 3]];
+                d[x] = p0;
+                d[x + 1] = p1;
+                d[x + 2] = p2;
+                d[x + 3] = p3;
+            }
+            for (; x < n; x++)
+                d[x] = sr[sx[x]];
+        };
         if constexpr (std::is_same_v<F, X888>) {
-            copy_tap_runs(d, o.s.row(j), c.spans.data() + o.span, o.nspan);
+            if (gathers)
+                gather();
+            else
+                copy_tap_runs(d, sr, c.spans.data() + o.span, o.nspan);
             if (o.tone)
                 tone_span<F>(d, n, *o.tone);
         } else if (o.tone) {
-            tone_tap_runs(d, o.s.row(j), c.spans.data() + o.span, o.nspan, *o.tone);
+            tone_tap_runs(d, sr, c.spans.data() + o.span, o.nspan, *o.tone);
+        } else if (gathers) {
+            gather();
         } else {
-            copy_tap_runs(d, o.s.row(j), c.spans.data() + o.span, o.nspan);
+            copy_tap_runs(d, sr, c.spans.data() + o.span, o.nspan);
         }
         if (o.a < 256) {
             if constexpr (std::is_same_v<F, R565>) {

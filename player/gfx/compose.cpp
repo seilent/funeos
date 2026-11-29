@@ -4162,7 +4162,7 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
 
 template <class F, class L> void cover_rows_put(CoverRowsT<F, L>& c, int y)
 {
-    copy_px(c.dst.row(y) + c.r.x0, c.row.data() + c.r.x0, c.r.x1 - c.r.x0);
+    stream_px(c.dst.row(y) + c.r.x0, c.row.data() + c.r.x0, c.r.x1 - c.r.x0);
 }
 
 template <class F, class L>

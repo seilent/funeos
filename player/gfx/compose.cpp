@@ -2928,11 +2928,42 @@ void affine_walk(const SurfaceT<F, L>& layer, Rect src, int xa, int xb, int64_t 
         for (; x < e; x++, iu += su, iv += sv)
             put(x, at(0));
     };
+    auto at = [&](uint32_t k) { return p[(size_t)((iv + k * sv) >> 16) * st + ((iu + k * su) >> 16)]; };
     if (sv == 0) {
         const typename F::T* q = p + (size_t)(iv >> 16) * st;
         run([&](uint32_t k) { return q[(iu + k * su) >> 16]; });
+    } else if ((int32_t)sv > -16384 && (int32_t)sv < 16384) {
+        uint32_t r = iv >> 16;
+        const typename F::T* q = p + (size_t)r * st;
+        for (; x + 4 <= e; x += 4, iu += 4 * su, iv += 4 * sv) {
+            typename F::T q0, q1, q2, q3;
+            if (iv >> 16 == r && (iv + 3 * sv) >> 16 == r) {
+                q0 = q[iu >> 16];
+                q1 = q[(iu + su) >> 16];
+                q2 = q[(iu + 2 * su) >> 16];
+                q3 = q[(iu + 3 * su) >> 16];
+            } else {
+                __builtin_prefetch(p + (size_t)((iv + 64 * sv) >> 16) * st + ((iu + 64 * su) >> 16));
+                q0 = at(0);
+                q1 = at(1);
+                q2 = at(2);
+                q3 = at(3);
+                r = (iv + 3 * sv) >> 16;
+                q = p + (size_t)r * st;
+            }
+            put(x, q0);
+            put(x + 1, q1);
+            put(x + 2, q2);
+            put(x + 3, q3);
+        }
+        for (; x < e; x++, iu += su, iv += sv)
+            put(x, at(0));
     } else {
-        run([&](uint32_t k) { return p[(size_t)((iv + k * sv) >> 16) * st + ((iu + k * su) >> 16)]; });
+        run([&](uint32_t k) {
+            if (!k)
+                __builtin_prefetch(p + (size_t)((iv + 64 * sv) >> 16) * st + ((iu + 64 * su) >> 16));
+            return at(k);
+        });
     }
     u += (hi - lo) * du;
     v += (hi - lo) * dv;

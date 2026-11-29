@@ -220,7 +220,7 @@ snapshot() {
     [ -e "$S/done" ] && [ ! -e "$S/trip.done" ] || return 0
     rm -rf "${S:?}/trip"
     mkdir -p "$S/trip"
-    : > "$S/trip.absent"
+    true > "$S/trip.absent" || { say "WALK_SNAPSHOT the write of $S/trip.absent failed: no trip snapshot, the restore puts back the save"; return 1; }
     files | while read -r f; do
         if [ -e "$D/$f" ]; then
             case $f in */*) mkdir -p "$S/trip/${f%/*}" ;; esac
@@ -258,7 +258,7 @@ pl_check() {
     fi
     pe="" pn="" pr=""
     pls "$PLD" > "$S/pl.now"
-    : > "$S/pl.odd"
+    true > "$S/pl.odd" || return 1
     while IFS= read -r f; do
         if ! grep -Fqx -e "$f" "$S/pl.names"; then
             pn="$pn $f"
@@ -279,7 +279,7 @@ pl_check() {
     pkd=$W/kept/$(date +%Y%m%d-%H%M%S)/pl
     say "WALK_PLAYLISTS CHANGED edited [${pe# }] new [${pn# }] removed [${pr# }], the set from before the walk goes to $pkd"
     if ! { mkdir -p "${pkd%/pl}" && mv "$S/pl" "$pkd" && echo "$pkd" > "$S/pl.done"; }; then
-        : > "$S/pl.keep"
+        true > "$S/pl.keep"
         return 1
     fi
     while IFS= read -r f; do
@@ -300,7 +300,7 @@ save() {
     [ -e "$S/done" ] && { keep=1; say "WALK_STOP a save from an earlier walk is in $S, run: $(rcmd)"; return 1; }
     rm -rf "${S:?}"
     mkdir -p "$S/f"
-    : > "$S/absent"
+    true > "$S/absent" || return 1
     for f in settings.ini state.json; do
         if [ -e "$D/$f" ]; then
             cp -p "$D/$f" "$S/f/$f" || return 1
@@ -321,20 +321,20 @@ save() {
             fi
         done
     done
-    : > "$S/dev"
+    true > "$S/dev" || return 1
     for x in $FL; do
         [ -e "$V/$x" ] && echo "$x" >> "$S/dev"
     done
-    [ -d "$V" ] || : > "$S/nodev"
+    [ -d "$V" ] || true > "$S/nodev" || return 1
     mkdir -p "$S/g"
     for g in gpufail gpu.hang; do
         [ -e "$D/$g" ] && { cp -p "$D/$g" "$S/g/$g" || return 1; }
     done
-    [ -e "$T/gpuhung" ] || : > "$S/hung.absent"
+    [ -e "$T/gpuhung" ] || true > "$S/hung.absent" || return 1
     pl_save || return 1
     sl_sum > "$S/scrobble"
     gpu_state > "$S/gpu.before"
-    : > "$S/cardmark"
+    true > "$S/cardmark" || return 1
     echo ok > "$S/done"
 }
 
@@ -545,8 +545,8 @@ memline() {
 LOGS="playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc"
 
 logs_aside() {
-    : > "$S/logmd5"
-    : > "$S/logabsent"
+    true > "$S/logmd5" || return 1
+    true > "$S/logabsent" || return 1
     for f in $LOGS; do
         if [ -e "$D/$f" ]; then
             md5sum "$D/$f" | sed "s| .*| $f|" >> "$S/logmd5" || return 1
@@ -556,7 +556,7 @@ logs_aside() {
             echo "$f" >> "$S/logabsent"
         fi
     done
-    : > "$S/logs.aside"
+    true > "$S/logs.aside" || return 1
     say "WALK_LOG aside with funeOS stopped: [$(tr '\n' ' ' < "$S/logmd5")] absent [$(tr '\n' ' ' < "$S/logabsent")]"
 }
 
@@ -1165,8 +1165,8 @@ deadman() {
         urgent "the dead man's stop failed, real output may still play"
         return 0
     fi
-    : > "$V/noaudio"
-    : > "$V/nullsink"
+    true > "$V/noaudio" || urgent "the dead man's write of $V/noaudio failed, the player starts on real output at volume 0"
+    true > "$V/nullsink" || urgent "the dead man's write of $V/nullsink failed, the player starts on real output at volume 0"
     volume0
     start_player
     say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]$([ -d "$S/token" ] && echo ", the companion token stays in $S/token"); run: $(rcmd)"
@@ -1174,7 +1174,7 @@ deadman() {
 
 dm_off() {
     [ -d "$S" ] && [ -s "$S/deadman.pid" ] || return 0
-    : > "$S/deadman.off"
+    true > "$S/deadman.off"
     dp=$(cat "$S/deadman.pid")
     if [ -r "/proc/$dp/cmdline" ] && tr '\0' ' ' < "/proc/$dp/cmdline" | grep -q ' deadman '; then
         kill "$dp" 2> /dev/null
@@ -1697,7 +1697,7 @@ vol_live() {
 
 real_on() {
     queue_ok real-queue
-    : > "$S/real"
+    true > "$S/real" || { say "WALK_STOP the write of $S/real failed"; exit 5; }
     setsid sh "$ME" deadman $$ > "$W/deadman.log" 2>&1 < /dev/null 6>&- 8>&- &
     echo $! > "$S/deadman.pid"
     say "WALK_PLAY real output: the dead man $(cat "$S/deadman.pid") stops playback if the walk $$ dies"
@@ -1995,7 +1995,7 @@ gpu_wait() {
 
 restart() {
     stop_player || { say "WALK_STOP funeos did not stop for the restart"; exit 5; }
-    [ -n "$1" ] && : > "$V/$1"
+    [ -z "$1" ] || true > "$V/$1" || { say "WALK_STOP the write of $V/$1 failed"; exit 5; }
     [ -n "$2" ] && setkey "$2"
     volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the restart write"; exit 5; }
     gl0=$(logsize)
@@ -2154,7 +2154,7 @@ sim_route() {
     pp=$(pidof funeos)
     f0=$(gfail)
     lg=$(logsize)
-    : > "$S/simmark"
+    true > "$S/simmark" || { say "WALK_STOP the write of $S/simmark failed"; exit 5; }
     say "WALK_SIM dev/gpusim [$(cat "$V/gpusim")], gpufail $f0"
     hp=""
     j=1
@@ -3349,7 +3349,7 @@ album_route() {
     lg=$gl0
     noplay start
     mkdir -p "$R/album"
-    : > "$R/album/times"
+    true > "$R/album/times"
     alb_open alb
     alb_find
     say "WALK_ALBUM pick: letter $AL row $AS, rerun with WALK_ALBLETTER=$AL WALK_ALBSKIP=$AS"
@@ -3623,7 +3623,7 @@ trap fin EXIT
 trap 'exit 130' INT TERM HUP
 mkdir -p "$W"
 rm -f "$W/nap.fifo"
-mkfifo "$W/nap.fifo" 2> /dev/null && exec 6<> "$W/nap.fifo" && NAPFD=1
+mkfifo "$W/nap.fifo" 2> /dev/null && command exec 6<> "$W/nap.fifo" && NAPFD=1
 if [ "$mode" = restore ]; then
     logs_guard || { keep=1; say "WALK_STOP the play logs of $S could not be kept aside, nothing restored"; exit 5; }
     say "WALK_RESTORE mode, save in $S: $(ls "$S" 2> /dev/null | tr '\n' ' ')"
@@ -3674,7 +3674,7 @@ case $KS in
 *) say "WALK_STOP WALK_KILLSIG $KS, want a signal number or name"; exit 2 ;;
 esac
 rm -f "$W/done.fifo"
-mkfifo "$W/done.fifo" 2> /dev/null && exec 8<> "$W/done.fifo" && DONEFD=1
+mkfifo "$W/done.fifo" 2> /dev/null && command exec 8<> "$W/done.fifo" && DONEFD=1
 I0=$(irq)
 [ -n "$I0" ] || { say "WALK_STOP no himax_tp line in /proc/interrupts"; exit 5; }
 hold_ok watch
@@ -3735,7 +3735,7 @@ if [ ! -e "$V/noscrob" ]; then
     if [ ! -d "$V" ]; then
         mkdir "$V" && chmod 755 "$V"
     fi
-    : > "$V/noscrob" || { say "WALK_STOP the write of $V/noscrob failed"; exit 5; }
+    true > "$V/noscrob" || { say "WALK_STOP the write of $V/noscrob failed"; exit 5; }
     pidof funeos > /dev/null && kill -HUP $(pidof funeos)
 fi
 stop_player || { stopfail=1; say "WALK_STOP funeos still running after the stop"; exit 5; }
@@ -3745,11 +3745,11 @@ tok_aside || { say "WALK_STOP the companion token move aside failed, the restore
 if [ ! -d "$V" ]; then
     mkdir "$V" && chmod 755 "$V"
 fi
-: > "$V/noaudio"
-: > "$V/nullsink"
-: > "$V/log"
-[ "$UP" = 1 ] && : > "$V/upprobe"
-[ "${WALK_STEP:-0}" = 1 ] && : > "$V/stepclock"
+true > "$V/noaudio" || { say "WALK_STOP the write of $V/noaudio failed"; exit 5; }
+true > "$V/nullsink" || { say "WALK_STOP the write of $V/nullsink failed"; exit 5; }
+true > "$V/log" || { say "WALK_STOP the write of $V/log failed"; exit 5; }
+[ "$UP" != 1 ] || true > "$V/upprobe" || { say "WALK_STOP the write of $V/upprobe failed"; exit 5; }
+[ "${WALK_STEP:-0}" != 1 ] || true > "$V/stepclock" || { say "WALK_STOP the write of $V/stepclock failed"; exit 5; }
 if [ -n "$B" ] && [ $(($(up_s) - stop_at)) -gt 30 ]; then
     say "WALK_NOTE $(($(up_s) - stop_at)) s since the stop, no time for the install under the 35 s cap: image binary, keys off"
     K=0
@@ -3813,7 +3813,7 @@ if [ "$RT" = match ]; then
     [ -e "$T/motiondump" ] || mdmade=1
     echo "qp-pan-in qp-pan-out" > "$V/motiondump"
 fi
-[ "$DP" = 1 ] && : > "$V/depth2"
+[ "$DP" != 1 ] || true > "$V/depth2" || { say "WALK_STOP the write of $V/depth2 failed"; exit 5; }
 volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the write"; exit 5; }
 walk_settings
 gl0=$(logsize)
@@ -3838,8 +3838,8 @@ say "WALK_BEGIN player $P exe $X helper $(pidof funeos-gl) gl ${GL:-image} touch
 [ "$RT" = sim ] && say "WALK_SIM dev/gpusim [$(cat "$V/gpusim")] at the start"
 [ "$RT" = match ] && say "WALK_MATCH dev/motiondump [$(cat "$V/motiondump")] at the start"
 ups
-exec 3> "/dev/input/$ts" 5> "/dev/input/$ps"
-{ [ "$K" = 1 ] || [ "$PL" = real ]; } && exec 4> "/dev/input/$ks"
+command exec 3> "/dev/input/$ts" 5> "/dev/input/$ps" || { say "WALK_STOP the touch or power device would not open for writing"; exit 5; }
+{ [ "$K" != 1 ] && [ "$PL" != real ]; } || command exec 4> "/dev/input/$ks" || { say "WALK_STOP the keys device would not open for writing"; exit 5; }
 fds=1
 memline start
 case $RT in

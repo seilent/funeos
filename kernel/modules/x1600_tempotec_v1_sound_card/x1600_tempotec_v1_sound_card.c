@@ -89,21 +89,23 @@ static void dac_on(void)
 	cs43198_rail_on();
 }
 
-static void route_on(int val)
+static int route_on(int val)
 {
+	int ret = 0;
+
 	switch (val) {
 	case ROUTE_HP:
 	case ROUTE_HEADSET:
 	case ROUTE_BALANCED:
 		dac_off();
 		hbc3000_set_spdif_mode(0);
-		hbc3000_enable();
+		ret = hbc3000_enable();
 		dac_on();
 		break;
 	case ROUTE_SPDIF:
 		dac_off();
 		hbc3000_set_spdif_mode(1);
-		hbc3000_enable();
+		ret = hbc3000_enable();
 		break;
 	default:
 		dac_off();
@@ -111,6 +113,7 @@ static void route_on(int val)
 		hbc3000_disable();
 		break;
 	}
+	return ret;
 }
 
 static int codec_board_ot_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
@@ -127,7 +130,10 @@ static int codec_board_ot_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 		mutex_unlock(&out_lock);
 		return 0;
 	}
-	route_on(val);
+	if (route_on(val) == -EIO) {
+		mutex_unlock(&out_lock);
+		return -EIO;
+	}
 	codec_board_ot = val;
 	mutex_unlock(&out_lock);
 	return 0;
@@ -145,8 +151,11 @@ static int codec_board_suspend_pre(struct snd_soc_card *card)
 static int codec_board_resume_post(struct snd_soc_card *card)
 {
 	mutex_lock(&out_lock);
-	if (!out_shutdown && codec_board_ot >= ROUTE_HP && codec_board_ot <= ROUTE_SPDIF)
-		route_on(codec_board_ot);
+	if (!out_shutdown && codec_board_ot >= ROUTE_HP && codec_board_ot <= ROUTE_SPDIF &&
+	    route_on(codec_board_ot) == -EIO) {
+		pr_err("%s: route %d not restored\n", __func__, codec_board_ot);
+		codec_board_ot = 0;
+	}
 	mutex_unlock(&out_lock);
 	return 0;
 }

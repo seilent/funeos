@@ -84,6 +84,10 @@ extern const struct kernel_param_ops param_gpio_ops;
 #define MISC_LOADED		BIT(6)
 #define MISC_CLK_OFF		BIT(5)
 
+#define STATUS_CRC_ERROR	BIT(0)
+#define STATUS_DONE_FINAL	BIT(13)
+#define STATUS_READY		BIT(15)
+
 #define PROGRAM_TRIES		3
 
 #define HBC3000_OFF_MS		1000
@@ -164,6 +168,7 @@ static u16 hbc3000_misc_cfg;
 static u16 hbc3000_gpo_val[2];
 static bool hbc3000_spdif_enabled;
 static bool hbc3000_enabled;
+static int hbc3000_load_try;
 static int codec_dsd_mode;
 
 static u8 codec_type = 3;
@@ -366,10 +371,24 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 	jtag_tms(1);
 	jtag_tms(1);
 	jtag_tms(0);
+	if (id == IDCODE_GW1N_1) {
+		code = jtag_read_code(JTAG_STATUS);
+		if ((code & STATUS_CRC_ERROR) || !(code & STATUS_DONE_FINAL) || !(code & STATUS_READY)) {
+			printk(KERN_ERR "hbc3000: load try %d: status %x\n", hbc3000_load_try, code);
+			return -1;
+		}
+	}
 	jtag_write_inst(JTAG_CONFIG_DISABLE);
 	jtag_write_inst(JTAG_NOOP);
 	jtag_reset();
 
+	if (id == IDCODE_GW1N_1) {
+		code = jtag_read_code(JTAG_IDCODE);
+		if (code != IDCODE_GW1N_1)
+			return 0;
+		printk(KERN_ERR "hbc3000: load try %d: idcode %#x after the load\n", hbc3000_load_try, code);
+		return -1;
+	}
 	code = jtag_read_code(JTAG_USERCODE);
 	if (!h->usercode || code == h->usercode) {
 		printk("hbc3000: user code %x after the load\n", code);
@@ -378,8 +397,7 @@ static int hbc3000_jtag_program_ram(struct hbc3000 *h)
 	printk("hbc3000: user code %x after the load, want %x%x\n", code, h->usercode >> 8 & 0xff,
 	       h->usercode & 0xff);
 	printk("hbc3000: status %x\n", jtag_read_code(JTAG_STATUS));
-	// The GW1N-1 reports a user code that does not match and works.
-	return id == IDCODE_GW1N_1 && code == 0xffffffff ? 0 : -1;
+	return -1;
 }
 
 // ---- The SPI ----
@@ -772,6 +790,7 @@ int hbc3000_enable(void)
 		mutex_lock(&h->spi_mutex);
 		for (i = 0; i < PROGRAM_TRIES; i++) {
 			printk(KERN_INFO "hbc3000: load try %d, cpu0 %u kHz\n", i, cpufreq_quick_get(0));
+			hbc3000_load_try = i;
 			hbc3000_set_jtag_io_func(0);
 			ret = hbc3000_jtag_program_ram(h);
 			hbc3000_set_jtag_io_func(1);
@@ -786,8 +805,8 @@ int hbc3000_enable(void)
 
 		if (i == PROGRAM_TRIES) {
 			hbc3000_power_enable(h, false);
-			printk(KERN_INFO "hbc3000: load failed\n");
-			return 0;
+			printk(KERN_ERR "hbc3000: load failed\n");
+			return -EIO;
 		}
 	}
 
@@ -929,8 +948,9 @@ static int hbc3000_probe(struct platform_device *pdev)
 	g_hbc3000 = h;
 	platform_set_drvdata(pdev, h);
 
-	// Loaded once, then off until the sound card picks an output.
-	hbc3000_enable();
+	ret = hbc3000_enable();
+	if (ret < 0)
+		printk(KERN_ERR "hbc3000: enable failed at the probe (%d)\n", ret);
 	hbc3000_stop();
 	hbc3000_disable();
 	printk(KERN_INFO "hbc3000: probe done\n");

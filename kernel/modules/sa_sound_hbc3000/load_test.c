@@ -430,7 +430,9 @@ static void tap_rise(void)
 		spi_rise();
 		return;
 	}
-	if (state == CAPDR)
+	if (state == CAPDR && ir == JTAG_STATUS)
+		dr = bits_match() ? 0x0001f0e0 : 0x000150a1;
+	else if (state == CAPDR)
 		dr = ir == JTAG_IDCODE ? (idcodes++, IDCODE_GW1N_1) : 0;
 	else if (state == SHDR) {
 		if (ir == JTAG_WRITE_SRAM && nbits < sizeof(bits)) {
@@ -684,7 +686,7 @@ static void nostart(void)
 	advance(2000000000LL);
 	flip_once = 1;
 	CHECK(hbc3000_enable() >= 0, "enable with one bit flipped in the first write");
-	CHECK(lines("hbc3000: user code 0 after the load") == 1, "the part that did not start reads user code 0: %s", kmsg);
+	CHECK(lines("hbc3000: load try 0: status 150a1\n") == 1, "the flipped load fails on its status: %s", kmsg);
 	CHECK(lines("hbc3000: load try 1, ") == 1 && sessions == 3 && running && hbc3000_enabled,
 	      "a load that does not start is not taken, try 1 loads: %d sessions: %s", sessions, kmsg);
 	hbc3000_remove(&sa_sound_hbc3000_dev);
@@ -693,7 +695,7 @@ static void nostart(void)
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
 	advance(2000000000LL);
 	flip_all = 1;
-	CHECK(hbc3000_enable() >= 0, "enable with every write flipped");
+	CHECK(hbc3000_enable() < 0, "enable with every write flipped");
 	CHECK(lines("hbc3000: load failed\n") == 1 && !hbc3000_enabled && !running && !level[P_POWER],
 	      "three loads that do not start: load failed, off, not on: %s", kmsg);
 	flip_all = 0;

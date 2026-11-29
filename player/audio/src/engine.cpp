@@ -1212,7 +1212,8 @@ void Engine::mixer_loop()
             dac_prefs();
             mixer_->set_nos(arg != 0);
         } else if (op == MixPort) {
-            mixer_->set_port(arg);
+            if (!mixer_->set_port(arg) && fd::board::kMixerStrict)
+                fprintf(stderr, "funeos: output port %d not set\n", arg);
             if (filter >= 0)
                 mixer_->set_filter(filter);
         } else if (op == MixFade && arg == FadeIn) {

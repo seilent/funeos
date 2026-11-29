@@ -1469,10 +1469,25 @@ template <class F> struct CoverPx {
     }
 };
 
-template <class F>
+template <class F, bool Run = false>
 void cover_span(typename F::T* d, const typename F::T* l, const uint8_t* m, const int* sx, int x0, int x1,
                 int16_t* tab, bool hold, bool fresh, const CoverPx<F>& px, const uint8_t* th = nullptr)
 {
+    if constexpr (std::is_same_v<F, X888>) {
+        if (!hold) {
+            int16_t k[64];
+            for (int x = x0; x < x1; x += 64) {
+                int e = std::min(x1, x + 64);
+                for (int i = x; i < e; i++)
+                    k[i - x] = px.weight(px.cover(l, m, sx[i]));
+                if constexpr (Run)
+                    kern::cover_run_span(d + x, k, px.v, e - x);
+                else
+                    kern::cover_tab_span(d + x, k, px.v, e - x);
+            }
+            return;
+        }
+    }
     if (!hold && th) {
         for (int x = x0; x < x1; x++)
             if (int k = px.weight(px.cover(l, m, sx[x])); k >= 0)
@@ -1495,7 +1510,10 @@ void cover_span(typename F::T* d, const typename F::T* l, const uint8_t* m, cons
         return;
     }
     if constexpr (std::is_same_v<F, X888>) {
-        kern::cover_tab_span(d + x0, tab + x0, px.v, x1 - x0);
+        if constexpr (Run)
+            kern::cover_run_span(d + x0, tab + x0, px.v, x1 - x0);
+        else
+            kern::cover_tab_span(d + x0, tab + x0, px.v, x1 - x0);
         return;
     }
     for (int x = x0; x < x1; x++)
@@ -3942,7 +3960,8 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
             for (uint32_t k = o.runs->at[(size_t)j]; k < o.runs->at[(size_t)j + 1] && u[k] < hi; k += 2) {
                 int u0 = std::max<int>(u[k], lo), u1 = std::min<int>(u[k + 1], hi);
                 if (u0 < u1)
-                    cover_span(d, l, m, sx, inv[u0 - lo], inv[u1 - lo], tab, o.hold, fresh, px, t);
+                    cover_span<F, std::is_same_v<F, X888>>(d, l, m, sx, inv[u0 - lo], inv[u1 - lo], tab, o.hold,
+                                                           fresh, px, t);
             }
             continue;
         }

@@ -68,6 +68,45 @@ inline void cover_tab_span(uint32_t* d, const int16_t* k, uint32_t v, int n)
             d[i] = blend_px(d[i], v, k[i]);
 }
 
+inline void cover_run_span(uint32_t* d, const int16_t* k, uint32_t v, int n)
+{
+    int i = 0;
+#if defined(__aarch64__)
+    if (!(v & 0xFFFFFF)) {
+        static constexpr uint8_t kSpread[16] = {0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3};
+        const uint8x16_t lo = vld1q_u8(kSpread), hi = vaddq_u8(lo, vdupq_n_u8(4)),
+                         rgb = vreinterpretq_u8_u32(vdupq_n_u32(0xFFFFFF));
+        const uint16x8_t up = vdupq_n_u16(255);
+        for (; i + 8 <= n; i += 8) {
+            uint8x16_t w = vcombine_u8(vqmovun_s16(vld1q_s16(k + i)), vdup_n_u8(0)), k0 = vqtbl1q_u8(w, lo),
+                       k1 = vqtbl1q_u8(w, hi);
+            uint8x16_t p0 = vld1q_u8(reinterpret_cast<const uint8_t*>(d + i)),
+                       p1 = vld1q_u8(reinterpret_cast<const uint8_t*>(d + i + 4));
+            uint8x16_t c0 = vaddhn_high_u16(vaddhn_u16(vmull_u8(vget_low_u8(p0), vget_low_u8(k0)), up),
+                                            vmull_high_u8(p0, k0), up),
+                       c1 = vaddhn_high_u16(vaddhn_u16(vmull_u8(vget_low_u8(p1), vget_low_u8(k1)), up),
+                                            vmull_high_u8(p1, k1), up);
+            vst1q_u8(reinterpret_cast<uint8_t*>(d + i), vandq_u8(vsubq_u8(p0, c0), rgb));
+            vst1q_u8(reinterpret_cast<uint8_t*>(d + i + 4), vandq_u8(vsubq_u8(p1, c1), rgb));
+        }
+    } else {
+        const uint32x4_t mrb = vdupq_n_u32(0xFF00FF), mg = vdupq_n_u32(0xFF00), vrb = vdupq_n_u32(v & 0xFF00FF),
+                         vg = vdupq_n_u32(v & 0xFF00);
+        for (; i + 4 <= n; i += 4) {
+            uint32x4_t a = vreinterpretq_u32_s32(vmaxq_s32(vmovl_s16(vld1_s16(k + i)), vdupq_n_s32(0))),
+                       p = vld1q_u32(d + i);
+            uint32x4_t rb = vandq_u32(p, mrb), g = vandq_u32(p, mg);
+            rb = vandq_u32(vaddq_u32(rb, vshrq_n_u32(vmulq_u32(vsubq_u32(vrb, rb), a), 8)), mrb);
+            g = vandq_u32(vaddq_u32(g, vshrq_n_u32(vmulq_u32(vsubq_u32(vg, g), a), 8)), mg);
+            vst1q_u32(d + i, vorrq_u32(rb, g));
+        }
+    }
+#endif
+    for (; i < n; i++)
+        if (k[i] >= 0)
+            d[i] = blend_px(d[i], v, k[i]);
+}
+
 void fill_span(uint32_t* d, uint32_t v, int n);
 void blend_span(uint32_t* d, uint32_t v, int a256, int n);
 

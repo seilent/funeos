@@ -3295,7 +3295,13 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
                     WebOpReq rq = tq;
                     rq.ids = {old_seq};
                     OpRun r{*st, o, c, rq, *job, w, web_fs((long)f.f_type) == WebFs::Vfat, std::string(), false};
-                    r.restore(t);
+                    uint8_t rc = r.restore(t);
+                    auto kept = [&](const WebTrashEntry& e) { return e.seq == old_seq && e.card == c.key; };
+                    if (rc || std::any_of(st->trash.begin(), st->trash.end(), kept)) {
+                        fprintf(stderr, "funeos: web upload restore failed: code %u %s, the old file stayed in trash\n",
+                                (unsigned)rc, r.text.empty() ? "not restored" : r.text.c_str());
+                        why += ", old file left in trash";
+                    }
                     job->trashed.clear();
                     job->drop_tracks.clear();
                     job->drop_paths.clear();

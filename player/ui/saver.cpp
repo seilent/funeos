@@ -5069,7 +5069,7 @@ bool Saver::stale(int64_t now, bool pan) const
 {
     Scope scope(Fit::Kept, "saver");
     if (mv_on_)
-        return full_ || mv_moving(now) || mv_pos(now) != mv_drawn_;
+        return full_ || mv_moving(now) || mv_pos(now) != mv_drawn_ || (mv_clk_run_ && !mv_card_up(now, mv_pos(now)));
     if (changed(now))
         return true;
     if (!pan)
@@ -6125,7 +6125,7 @@ int64_t Saver::mv_pos(int64_t now) const
 {
     if (mv_clk_at_ < 0)
         return mv_raw(now);
-    int64_t ahead = mv_clk_run_ ? std::min(now - mv_clk_at_, mv_clk_top_ - mv_clk_pos_) : 0;
+    int64_t ahead = mv_clk_run_ ? std::min((now - mv_clk_at_) * mv_clk_rate_ / 1024, mv_clk_top_ - mv_clk_pos_) : 0;
     return mv_clk_pos_ + std::max<int64_t>(0, ahead);
 }
 
@@ -6287,9 +6287,12 @@ void Saver::mv_step(int64_t now)
             mv_clk_step_ = 0;
         else if (d > 0 && d <= kWordSlackMs)
             mv_clk_step_ = d;
-        mv_clk_pos_ = mv_clk_at_ < 0 || est < raw || est > raw + kWordSlackMs ? raw : est;
+        int64_t err = raw + mv_clk_step_ / 2 - est;
+        bool snap = mv_clk_at_ < 0 || err > kWordSlackMs || err < -kWordSlackMs || (!run && est < raw);
+        mv_clk_pos_ = snap ? raw : est;
         mv_clk_at_ = now;
-        mv_clk_top_ = raw + mv_clk_step_;
+        mv_clk_top_ = raw + kWordSlackMs;
+        mv_clk_rate_ = snap || !run ? 1024 : 1024 + (int)std::clamp<int64_t>(err * 4, -256, 256);
         mv_clk_run_ = run;
     }
     int64_t half = ms(tok::motion_backdropFade) / 2;

@@ -902,6 +902,7 @@ private:
             mv_card_ready_at_ = -1, mv_clk_pos_ = -1, mv_clk_at_ = -1, mv_clk_top_ = -1, mv_clk_step_ = 0,
             mv_last_raw_ = -1;
     bool mv_clk_run_ = false;
+    int mv_clk_rate_ = 1024;
     int mv_card_was_ = 0;
     bool mv_await_ = false;
     MvPose mv_last_, mv_turn_;

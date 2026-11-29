@@ -41,11 +41,24 @@ export class Player {
       if (a === this.audio)
         fn();
     };
-    a.addEventListener('pause', mine(() => this.sample(false)));
+    a.addEventListener('pause', mine(() => {
+      this.sample(false);
+      this.changed();
+    }));
+    a.addEventListener('play', mine(() => this.changed()));
+    a.addEventListener('durationchange', mine(() => {
+      if (this.play && !this.play.dur)
+        this.changed();
+    }));
     a.addEventListener('seeked', mine(() => this.sample(true)));
     a.addEventListener('ended', mine(() => this.ended()));
     a.addEventListener('timeupdate', mine(() => this.time()));
-    a.addEventListener('error', mine(() => this.broke()));
+    a.addEventListener('error', () => {
+      if (a === this.audio)
+        this.broke();
+      else if (a === this.spare && this.pre)
+        this.pre.dead = true;
+    });
     return a;
   }
 
@@ -72,10 +85,14 @@ export class Player {
   }
 
   async playView(view, parent, start) {
-    const p = new Pages(this.app, view, parent);
-    const rows = await p.all();
-    p.drop();
     const from = Math.max(0, start || 0);
+    const p = new Pages(this.app, view, parent);
+    const rows = await p.range(from, from + MAX);
+    p.drop();
+    if (p.error || p.stale) {
+      this.app.fail('play in browser', p.error || { why: 'the library changed' });
+      return;
+    }
     this.playRows(rows.slice(from, from + MAX).filter(Boolean), 0);
   }
 
@@ -86,8 +103,12 @@ export class Player {
 
   async addView(view, parent) {
     const p = new Pages(this.app, view, parent);
-    const rows = await p.all();
+    const rows = await p.range(0, MAX - this.queue.length);
     p.drop();
+    if (p.error || p.stale) {
+      this.app.fail('add to now playing', p.error || { why: 'the library changed' });
+      return;
+    }
     this.add(rows.filter(Boolean));
   }
 
@@ -240,7 +261,7 @@ export class Player {
     }
     this.at = i;
     const r = this.queue[i];
-    const pre = this.pre && this.pre.row === r ? this.pre : null;
+    const pre = this.pre && this.pre.row === r && !this.pre.dead ? this.pre : null;
     if (pre)
       this.pre = null;
     else
@@ -296,7 +317,12 @@ export class Player {
     this.audio.play().then(() => {
       if (begin && this.audio.currentTime * 1000 < begin - 500)
         this.audio.currentTime = begin / 1000;
-    }, () => this.changed());
+    }, () => {
+      if (this.audio.error)
+        this.broke();
+      else
+        this.changed();
+    });
     this.changed();
     this.prefetch();
   }
@@ -321,7 +347,6 @@ export class Player {
       return;
     this.sentAt = Date.now();
     this.app.push('WEB_PLAYED', { playId: this.play.id, positionMs: this.position(), playing: !this.audio.paused, seek: !!seek });
-    this.changed();
   }
 
   time() {
@@ -330,9 +355,7 @@ export class Player {
       this.ended();
     } else if (this.play && Date.now() - this.sentAt >= SAMPLE_MS) {
       this.sample(false);
-      return;
     }
-    this.changed();
   }
 
   ended() {

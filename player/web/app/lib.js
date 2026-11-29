@@ -137,9 +137,13 @@ export class Pages {
     this.changed();
   }
 
-  async all() {
-    let at = 0;
-    while (!this.gone && !this.stale && !this.error && (this.total === null || at < this.total)) {
+  all() {
+    return this.range(0, Infinity);
+  }
+
+  async range(from, to) {
+    let at = Math.floor(from / this.page) * this.page;
+    while (!this.gone && !this.stale && !this.error && at < to && (this.total === null || at < this.total)) {
       if (this.loaded.has(at)) {
         at += this.page;
         continue;

@@ -799,7 +799,7 @@ void JumpGrid::render_deco(Canvas& c, Fonts& f, int i, int64_t now, int ox, int 
 {
     Scope scope(Fit::Kept, "jump");
     if (opaque)
-        c.fill(c.clip(), tok::color_bg);
+        c.fill(c.clip(), palette(ui_scheme()).bg);
     else
         c.ground(c.clip(), tok::key_layer);
     deco_ = true;

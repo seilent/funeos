@@ -50,6 +50,8 @@ Pix page_ground_row(const Canvas& c, Scheme s, int y)
     return LiveF::pack(blend_px(bg, accent(s), a - a * std::clamp(y, 0, span) / span));
 }
 
+uint32_t flat_ground(const Canvas& c, Scheme s) { return c.keyed() ? tok::key_layer : palette(s).bg; }
+
 bool accent_bold(TextStyle& s)
 {
     if (!g_off || s.weight == Weight::Bold)

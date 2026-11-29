@@ -284,7 +284,7 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     for (size_t i = 0; i < code_lines_.size(); i++)
         text(mixed(cr), code_lines_[i], to64(tok::hubEdge), px(kPairNameBase) + (int)i * code_pitch(), alpha256(cr.alpha));
     if (qr_shown())
-        qr_draw(c, qr_, qr_box(), tok::color_bg, kWhite);
+        qr_draw(c, qr_, qr_box(), palette(ui_scheme()).bg, kWhite);
     TextStyle us = mixed(role::listCount);
     std::string a = svc_login_address(login_.uri);
     if (fonts_.width64(us, a.c_str()) > limit) {

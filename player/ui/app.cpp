@@ -1544,7 +1544,7 @@ void App::render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a, bool
     Scope scope(Fit::Std, "home");
     Rect clip = c.clip().intersect(kScreen);
     c.set_clip(clip);
-    c.ground(clip, tok::color_bg);
+    c.ground(clip, flat_ground(c, ui_scheme()));
     draw_sprite(c, menu_sprite_, menu_a < 0 ? alpha256(tok::motion_quickplayAlpha) : menu_a);
     {
         prof::Scope pr(prof::FrontRing);
@@ -1567,7 +1567,7 @@ void App::front_cut(Canvas& c, int64_t now)
         for (const QpRec& q : qp_.look_ahead(now, true, false)) {
             Rect r = q.r.intersect(rb);
             if (q.shown && !r.empty())
-                c.ground(r, tok::color_bg);
+                c.ground(r, flat_ground(c, ui_scheme()));
         }
     }
 }
@@ -2045,7 +2045,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     {
         Canvas c(out.surface());
         c.set_clip(kScreen);
-        c.ground(kScreen, tok::color_bg);
+        c.ground(kScreen, palette(ui_scheme()).bg);
         draw_sprite(c, sp, 256);
         ok = ok && write_png(d + "/sprite.png", out.surface());
     }
@@ -3153,7 +3153,7 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
     pan_watermark(t);
     Canvas c(dst);
     c.set_clip(kScreen);
-    c.ground(kScreen, tok::color_bg);
+    c.ground(kScreen, palette(ui_scheme()).bg);
     fx peek = peek_enter_.at(now);
     fx am = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
     with_mask(layer_[1], [&](const Surface& s, auto... m) {
@@ -3196,8 +3196,8 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
             prof::Scope pm5(prof::MipMenu);
             MipLayer ink = lm_;
             ink.l0.src = ink.l0.src.intersect(menu_ink_);
-            mip_pan(lq_, ink, dst, pq, mip_alpha<LiveF>(aq), fq, lq, pm, mip_alpha<LiveF>(am), fm, lm, tok::color_bg,
-                    mip_sc_, lr_, ar, !pan_front_ && pan_moved_);
+            mip_pan(lq_, ink, dst, pq, mip_alpha<LiveF>(aq), fq, lq, pm, mip_alpha<LiveF>(am), fm, lm,
+                    palette(ui_scheme()).bg, mip_sc_, lr_, ar, !pan_front_ && pan_moved_);
         }
     } else {
         pan_frame_project(now, t, dst);
@@ -8725,7 +8725,7 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
     }
     if (saver_.shown() && !under && saver_.mv()) {
         Frame f;
-        f.reset(tok::color_bg, "mv", (int)phase_, (int)over_, kFrameFull);
+        f.reset(palette(dark_scheme()).bg, "mv", (int)phase_, (int)over_, kFrameFull);
         saver_.mv_ops(f, now, 256, saver_.mv_ground_ops(f, now, kMvOp, kMvOpEnd), kMvOpEnd);
         saver_np_draw(c, f);
         saver_.invalidate();
@@ -11067,7 +11067,7 @@ bool App::draw_wake(int64_t now, Presenter& p)
     if (!np_whole())
         np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::key_layer);
     Frame& f = saver_fr_;
-    f.reset(tok::color_bg, "wake", (int)phase_, (int)over_, kFrameFull);
+    f.reset(palette(dark_scheme()).bg, "wake", (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
     wake_ground_ops(f, now);
     if (wake_mv_)
@@ -11084,8 +11084,8 @@ bool App::saver_np_ops(Frame& f, int64_t now)
     bool out = st == Saver::Stage::Out, black = st == Saver::Stage::Black;
     if (!black && (!saver_.np_shown(now) || (!out && !np_zooming(now) && !np_rest(now))))
         return false;
-    f.reset(saver_.laid_ground() ? tok::color_bg : tok::color_black, black ? "saver-black" : "saver-np", (int)phase_,
-            (int)over_, kFrameFull);
+    f.reset(saver_.laid_ground() ? palette(dark_scheme()).bg : tok::color_black, black ? "saver-black" : "saver-np",
+            (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
     if (out)
         np_out_layer(now);
@@ -11192,19 +11192,19 @@ void App::draw_t16(int64_t now, Presenter& p)
     if (t16_bd_ && !t16_bd_live())
         t16_backdrop(now);
     Frame& f = saver_fr_;
-    f.reset(tok::color_bg, "t16", (int)phase_, (int)over_, kFrameFull);
+    f.reset(palette(dark_scheme()).bg, "t16", (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
     if (blur) {
         if (Op* o = f.add(t16_bd_ ? OpKind::Quad : OpKind::Fill, kSaverOpBackdrop)) {
             o->layer = t16_bd_ ? kSvBackdrop : 0;
             o->src = o->bounds = kScreen;
-            o->rgb = tok::color_bg;
+            o->rgb = palette(dark_scheme()).bg;
         }
         if (parts.ground_a > 0)
             if (Op* o = f.add(parts.ground ? OpKind::Quad : OpKind::Fill, kSaverOpFrame)) {
                 o->layer = parts.ground ? kSvFrame : 0;
                 o->src = o->bounds = kScreen;
-                o->rgb = tok::color_bg;
+                o->rgb = palette(dark_scheme()).bg;
                 o->a = parts.ground_a;
             }
     } else if (saver_.laid_ground()) {
@@ -11577,7 +11577,7 @@ void App::copy_tick(int64_t now)
             if (copy_bd_->mem.size() == px)
                 std::copy(copy_bd_->mem.data() + a, copy_bd_->mem.data() + b, copy_dst_->mem.data() + a);
             else
-                std::fill(copy_dst_->mem.data() + a, copy_dst_->mem.data() + b, LiveF::pack(tok::color_bg));
+                std::fill(copy_dst_->mem.data() + a, copy_dst_->mem.data() + b, LiveF::pack(palette(dark_scheme()).bg));
         }
         if (++copy_band_ < n)
             return;
@@ -11724,7 +11724,7 @@ void App::lay_ask(int64_t now)
     a.crc = bd_crc_;
     a.dst = dst;
     a.shade = NowPlaying::backdrop_shade();
-    a.bg = tok::color_bg;
+    a.bg = palette(dark_scheme()).bg;
     a.need = lay_need_kb();
     lay_dst_ = dst.get();
     lay_for_ = want;
@@ -11769,7 +11769,7 @@ void App::cover_lay(int64_t now, uint64_t id)
     a.key = id;
     a.dst = dst;
     a.shade = NowPlaying::backdrop_shade();
-    a.bg = tok::color_bg;
+    a.bg = palette(dark_scheme()).bg;
     a.need = lay_cover_kb();
     a.tw = t->w;
     a.th = t->h;
@@ -11884,7 +11884,7 @@ void App::ground_tick(int64_t now, bool show)
             std::shared_ptr<const BdImage> b = np_.backdrop_ref();
             a.src = board::kBackdropRows || !b ? nullptr : b->x888;
             a.shade = NowPlaying::backdrop_shade();
-            a.bg = tok::color_bg;
+            a.bg = palette(dark_scheme()).bg;
             a.need = need;
             if constexpr (board::kBackdropRows) {
                 bool want = id == want_photo();
@@ -12113,7 +12113,7 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
         NpParts q = saver_.np_parts(now);
         q.ground = saver_.laid_ground();
         q.ground_a = q.ground ? saver_.ground_a(now) : 0;
-        np_.render(c, now, false, false, q.ground ? tok::color_bg : tok::color_black, q);
+        np_.render(c, now, false, false, q.ground ? palette(dark_scheme()).bg : tok::color_black, q);
     }
     saver_.drew(now);
 }
@@ -12147,7 +12147,7 @@ void App::draw_saver(int64_t now, Presenter& p)
         if constexpr (board::kMipPan)
             if (saver_.shown()) {
                 Frame& f = saver_fr_;
-                f.reset(tok::color_bg, "t16page", (int)phase_, (int)over_, kFrameFull);
+                f.reset(palette(dark_scheme()).bg, "t16page", (int)phase_, (int)over_, kFrameFull);
                 f.damage = kScreen;
                 if (Op* o = f.add(OpKind::Quad, kSaverOpPage)) {
                     o->layer = kSvPage;
@@ -12155,7 +12155,7 @@ void App::draw_saver(int64_t now, Presenter& p)
                     o->xf = zoom_xf(Saver::t16_scale(p.show_at(now) - saver_.shown_at()), fx_int(kPortraitW / 2),
                                     fx_int(kPortraitH / 2));
                     o->blend = Blend::Copy;
-                    o->rgb = tok::color_bg;
+                    o->rgb = palette(dark_scheme()).bg;
                     o->part = true;
                 }
                 if (Op* o = f.add(OpKind::Quad, kSaverOpLayer)) {
@@ -12169,7 +12169,7 @@ void App::draw_saver(int64_t now, Presenter& p)
             }
         p.begin_full();
         Surface dst = p.draw_target();
-        scrim(layer_[0].surface(), dst, tok::color_bg, 0);
+        scrim(layer_[0].surface(), dst, palette(dark_scheme()).bg, 0);
         blend_shifted(layer_[1].surface(), dst, kScreen, 0, alpha256(saver_.progress(now)));
         toast_drawn_ = toast_.visible(now);
         if (toast_drawn_) {
@@ -12213,7 +12213,7 @@ void App::draw_mv(int64_t now, Presenter& p)
     saver_.step(now);
     int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
     Frame& f = saver_fr_;
-    f.reset(tok::color_bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
+    f.reset(palette(dark_scheme()).bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
     saver_.mv_mix_step(p.show_at(now), a);
     uint16_t op = saver_.mv_ground_ops(f, p.show_at(now), kMvOp, kMvOpEnd, a), ground = op;
@@ -15528,7 +15528,7 @@ Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandSte
     if (whole || text)
         busy_surface(c, box);
     Frame& f = band_fr_;
-    f.reset(tok::color_bg, "band", (int)phase_, (int)over_, 0);
+    f.reset(palette(ui_scheme()).bg, "band", (int)phase_, (int)over_, 0);
     if (!c.keyed())
         if (Op* o = f.add(OpKind::Strip, kOpBandGround)) {
             o->layer = kBandStrip;
@@ -15584,7 +15584,7 @@ bool App::BandSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kBandStrip)
         return false;
-    rgb = blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(y0 + row));
+    rgb = blend_px(palette(ui_scheme()).bg, accent(ui_scheme()), gradient_a(y0 + row));
     a = 256;
     return true;
 }
@@ -24208,7 +24208,7 @@ void App::open_now_playing(int64_t now)
                 if (!pband.empty()) {
                     Canvas c = layer_canvas(layer_[0]);
                     DrawMarks keep(*this);
-                    c.fill(pband, tok::color_bg);
+                    c.fill(pband, palette(ui_scheme()).bg);
                     render_snapshot(layer_[0].surface(), shown, false, false, false, false, pband);
                 }
             }
@@ -24891,7 +24891,7 @@ void App::close_now_playing(int64_t now)
     {
         Canvas c = layer_canvas(content_);
         band_begin(BandLeave);
-        np_.render(c, now, false, false, tok::key_layer);
+        np_.render(c, now, false, false, palette(dark_scheme()).bg);
         leave_owed = band_end();
     }
 #ifdef FD_BOARD_A105
@@ -25833,16 +25833,16 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
     if (walk.empty())
         walk = dmg;
     if (ground)
-        c.ground(dmg, c.keyed() ? tok::key_layer : tok::color_bg);
+        c.ground(dmg, flat_ground(c, ui_scheme()));
     int pa = peek_a < 0 ? alpha256(peek_alpha(now)) : peek_a;
     if (peek && prefs().quickplay && landscape()) {
         Rect panel = qp_.panel().intersect(dmg);
         if (!panel.empty()) {
             c.set_clip(panel);
-            c.ground(panel, tok::color_bg);
+            c.ground(panel, flat_ground(c, ui_scheme()));
             if (pa > 0) {
                 qp_.render(c, now, false, false);
-                c.blend(panel, tok::color_bg, 256 - pa);
+                c.blend(panel, flat_ground(c, ui_scheme()), 256 - pa);
             }
             c.set_clip(dmg);
         }
@@ -27369,7 +27369,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
 {
     Scope scope(Fit::Std, "home");
     bool full = full_ || drawn_.size() != recs.size();
-    f.reset(tok::color_bg, "home", (int)Phase::Home, (int)Over::None, full ? kFrameFull : 0u);
+    f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None, full ? kFrameFull : 0u);
     fx scroll = to_px(home_off());
     item_ver_.resize(recs.size());
     if (pa != peek_drawn_) {
@@ -27470,6 +27470,8 @@ const char* App::home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int c
     n = 0;
     if (!board::kMipPan || !menu_reuse_)
         return "reuse";
+    if (LiveF::pack(palette(ui_scheme()).bg) != LiveF::pack(tok::key_layer))
+        return "ground";
     if (!menu_plain_)
         return "plain";
     if (menu_owed_)
@@ -27611,7 +27613,8 @@ void App::front_ops(Frame& f, Rect damage)
 {
     Scope scope(Fit::Std, "home");
     Rect ring = projected_bounds(home_ring_rect(home_off()), menu_projection(kOne)).grow(1);
-    f.reset(tok::color_bg, "home", (int)Phase::Home, (int)Over::None, kFrameFront | (damage.empty() ? kFrameFull : 0));
+    f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None,
+            kFrameFront | (damage.empty() ? kFrameFull : 0));
     f.damage = damage.empty() ? kScreen : damage.unite(ring).intersect(kScreen);
     if (Op* o = f.add(OpKind::Quad, kOpMenu)) {
         o->layer = kLayerMenu;
@@ -27639,7 +27642,7 @@ void App::front_ops(Frame& f, Rect damage)
     if (!cut_rects_.empty())
         if (Op* o = f.add(OpKind::Fill, kOpCutFill)) {
             o->layer = kLayerQpCut;
-            o->rgb = tok::color_bg;
+            o->rgb = palette(ui_scheme()).bg;
             o->src = rb;
         }
     if (Op* o = f.add(OpKind::Quad, kOpQp))
@@ -27729,6 +27732,8 @@ bool App::front_copy(Canvas& c, int64_t now, int menu_a)
 const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
 {
     Scope scope(Fit::Std, "home");
+    if (LiveF::pack(palette(ui_scheme()).bg) != LiveF::pack(tok::key_layer))
+        return "ground";
     const char* miss = qp_miss(true);
     bool flat = miss && std::strcmp(miss, "active") == 0 && !qp_miss(false);
     if (miss && !flat)
@@ -27758,7 +27763,7 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
         copy_px(dst.row(y) + x1, src.row(y) + x1, clip.x1 - x1);
     }
     c.set_clip(sr);
-    c.ground(sr, tok::color_bg);
+    c.ground(sr, palette(ui_scheme()).bg);
     draw_sprite(c, menu_sprite_, ma);
     front_ring(c, now);
     front_cut(c, now);
@@ -27768,7 +27773,7 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
         Rect strip = Rect{rb.x0, rb.y0, rb.x1, std::min(rb.y1, sr.y0)}.intersect(clip);
         if (!strip.empty()) {
             c.set_clip(strip);
-            c.ground(strip, tok::color_bg);
+            c.ground(strip, palette(ui_scheme()).bg);
             front_ring(c, now);
             front_cut(c, now);
             qp_.render(c, now, true, false);
@@ -27776,7 +27781,7 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
     }
     if (Rect fr = focus.intersect(clip); !fr.empty()) {
         c.set_clip(fr);
-        c.ground(fr, tok::color_bg);
+        c.ground(fr, palette(ui_scheme()).bg);
         draw_sprite(c, menu_sprite_, ma);
         front_ring(c, now);
         front_cut(c, now);
@@ -27803,7 +27808,7 @@ void App::pan_prep(int64_t now, fx t)
 
 void App::pan_head(Frame& f)
 {
-    f.reset(tok::color_bg, "pan", (int)Phase::Home, (int)Over::None, kFrameFull | kFramePan);
+    f.reset(palette(ui_scheme()).bg, "pan", (int)Phase::Home, (int)Over::None, kFrameFull | kFramePan);
 }
 
 void App::pan_ops(Frame& f, int64_t now, fx t)
@@ -27854,7 +27859,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         if (pan_ring_on_ && pan_cut_on_ && !rb.empty()) {
             if (Op* o = f.add(OpKind::Quad, kOpCut)) {
                 o->layer = kLayerQpCut;
-                o->rgb = tok::color_bg;
+                o->rgb = palette(ui_scheme()).bg;
                 o->src = panel;
                 o->xf = Xform::of(pq);
                 o->clip = rb;
@@ -27868,7 +27873,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
             if (!cut_rects_.empty())
                 if (Op* o = f.add(OpKind::Fill, kOpCutFill)) {
                     o->layer = kLayerQpCut;
-                    o->rgb = tok::color_bg;
+                    o->rgb = palette(ui_scheme()).bg;
                     o->src = rb;
                 }
         }
@@ -27908,7 +27913,7 @@ void App::pan_compose(const Frame& f, const Surface& dst)
         ink.l0.src = ink.l0.src.intersect(m->src);
         MipLayer cut;
         if (cq) {
-            cut.l0 = mip_cover(lq_.l0.m, lq_.l0.stride, lq_.l0.src, tok::color_bg, lq_.l0.blocks);
+            cut.l0 = mip_cover(lq_.l0.m, lq_.l0.stride, lq_.l0.src, palette(ui_scheme()).bg, lq_.l0.blocks);
             cut.l0.r = lq_.l0.r;
             cut.l0.ox = lq_.l0.ox;
             cut.l0.oy = lq_.l0.oy;
@@ -28223,7 +28228,7 @@ bool App::MoveSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kMvStrip)
         return false;
-    rgb = blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));
+    rgb = blend_px(palette(ui_scheme()).bg, accent(ui_scheme()), gradient_a(row));
     a = 256;
     return true;
 }
@@ -28267,6 +28272,7 @@ void App::gpu_strip0()
 {
     int role = gl::Strip0;
     GpuLayer& l = gpu_mv_[role - gl::MvB0];
+    uint32_t bg = palette(ui_scheme()).bg;
     uint32_t stamp = (accent(ui_scheme()) & 0xFFFFFF) | (accent_off() ? 1u << 24 : 0u);
     if (!l.painted || l.stamp != stamp) {
         l.stamp = stamp;
@@ -28275,15 +28281,14 @@ void App::gpu_strip0()
         l.painted = true;
         l.t.w = 3;
         l.t.h = kPortraitH + 2;
-        l.flat = gradient_a(0) == 0 ? (int)(tok::color_bg & 0xFFFFFF) : -1;
+        l.flat = gradient_a(0) == 0 ? (int)(bg & 0xFFFFFF) : -1;
     }
     GpuWrite w;
     if (l.rows >= l.t.h || !backend_.write(role, gpu_key((uint16_t)role, l), l.ver, true, w))
         return;
     for (int j = 0; j < w.n; j++)
         for (int y = 0; y < l.t.h; y++) {
-            uint32_t rgb =
-                blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(std::clamp(y - 1, 0, kPortraitH - 1)));
+            uint32_t rgb = blend_px(bg, accent(ui_scheme()), gradient_a(std::clamp(y - 1, 0, kPortraitH - 1)));
             std::fill_n(w.px[j] + (size_t)y * w.stride, l.t.w, 0xFF000000u | (rgb & 0xFFFFFF));
         }
     l.rows = l.t.h;
@@ -28669,7 +28674,7 @@ uint32_t App::np_snap_ver(const Frame& f) const
 
 void App::np_snap_frame(Frame& f) const
 {
-    f.reset(palette(Scheme::Dark).bg, "np", (int)Phase::Np, (int)Over::None, 0);
+    f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0);
     np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
 }
 
@@ -29263,7 +29268,7 @@ void App::np_first_step(int64_t now)
 Rect App::np_pose_show(int64_t now, Presenter& p)
 {
     Frame& f = backend_.next();
-    f.reset(palette(Scheme::Dark).bg, "np pose", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
+    f.reset(palette(dark_scheme()).bg, "np pose", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
     if (Op* o = f.add(OpKind::Quad, op_ids(OpFamily::Np).first)) {
         o->layer = kMvNpArrive;
         o->src = kScreen;
@@ -29915,7 +29920,7 @@ bool App::gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t&
     Rect all;
     auto put = [&](Rect r) {
         r = texture_rect(r);
-        up += gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, tok::color_bg);
+        up += gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, palette(ui_scheme()).bg);
         Rect t{r.x0 + 1, r.y0 + 1, r.x1 + 1, r.y1 + 1};
         all = all.empty() ? t : all.unite(t);
     };
@@ -30163,7 +30168,8 @@ void App::twin_step(Presenter& p)
         int rows = (int)std::max<int64_t>(1, budget / std::max(1, (o.x1 - o.x0) * 4));
         int y1 = o.empty() ? 0 : std::min(o.y1, o.y0 + rows);
         Rect r = o.empty() ? Rect{} : texture_rect(Rect{o.x0 - 1, o.y0 - 1, o.x1 - 1, y1 - 1});
-        int64_t up = r.empty() ? 0 : gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, tok::color_bg);
+        int64_t up =
+            r.empty() ? 0 : gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride, 0, palette(ui_scheme()).bg);
         Rect paid{o.x0, o.y0, o.x1, y1};
         backend_.wrote(gl::MvB0, Rect{}, !o.empty() && y1 >= o.y1, up, &paid);
         budget -= std::max<int64_t>(up, 1);
@@ -30565,6 +30571,11 @@ void App::gpu_prep_up(Presenter& p, int64_t budget)
 #endif
 
 const uint8_t* App::move_mask(bool arrive) { return mask_of(move_buf(arrive ? mv_.arrive : mv_.leave)); }
+
+Scheme App::over_scheme() const
+{
+    return phase_ == Phase::Np || (!stack_.empty() && top() == PageId::Queue) ? dark_scheme() : ui_scheme();
+}
 
 bool App::page_gradient(PageId id) const
 {
@@ -31173,8 +31184,11 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
         Canvas c = layer_canvas(b);
         c.set_bound(band);
         c.set_clip(band);
-        c.set_keyed(true);
-        c.ground(band, tok::key_layer);
+        bool opaque = move_.live() ? (&b == &move_buf(mv_.arrive) && mv_.arrive_opaque) ||
+                                         (&b == &move_buf(mv_.leave) && mv_.leave_opaque)
+                                   : &b == &content_ && press_.on && !press_.bare;
+        c.set_keyed(!opaque || LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer));
+        c.ground(band, flat_ground(c, ui_scheme()));
         bool art = id == PageId::Album && move_.kind() == MoveKind::T3m && mv_.tile_on;
         album_.hide_art(art);
         albcol_hide(id);
@@ -33373,7 +33387,7 @@ void App::move_ops(Frame& f, int64_t at)
         return;
     const MoveCtx& m = mv_;
     const PageMove& v = move_;
-    f.reset(tok::color_bg, "move", (int)phase_, (int)Over::None, kFrameFull);
+    f.reset(palette(ui_scheme()).bg, "move", (int)phase_, (int)Over::None, kFrameFull);
     fx la = v.at(Part::Leave, Prop::A, at);
     int lg = m.leave_gradient ? alpha256(v.at(Part::LeaveGround, Prop::A, at)) : 0;
     int ag = m.arrive_gradient
@@ -33560,7 +33574,7 @@ void App::move_ops(Frame& f, int64_t at)
             if (m.page_image) {
                 o->part = true;
                 o->blend = Blend::Copy;
-                o->rgb = tok::color_bg;
+                o->rgb = palette(ui_scheme()).bg;
             }
         }
     }
@@ -35131,11 +35145,11 @@ void App::shot_np_band(Surface dst, int64_t at, Rect band, bool leave)
     Canvas c(dst);
     c.set_bound(band);
     c.set_clip(band);
-    c.ground(band, tok::color_bg);
+    c.ground(band, palette(dark_scheme()).bg);
     NpParts q;
     q.back = leave ? 256 : 0;
     np_.set_art_skip(!leave && mv_.np_art);
-    np_.render(c, at, false, false, tok::color_bg, q, band);
+    np_.render(c, at, false, false, palette(dark_scheme()).bg, q, band);
     np_.set_art_skip(false);
     fonts_.begin_frame(kGlyphCap);
 }
@@ -35146,7 +35160,7 @@ void App::shot_page_band(PageId id, Surface dst, int64_t at, Rect band)
     Canvas c(dst);
     c.set_bound(band);
     c.set_clip(band);
-    c.ground(band, tok::color_bg);
+    c.ground(band, palette(ui_scheme()).bg);
     render_page(id, c, at, false, false, false);
     fonts_.begin_frame(kGlyphCap);
 }
@@ -35282,7 +35296,8 @@ void App::np_glyph_tick()
             c.set_bound(b);
             c.set_clip(b);
             band_begin(BandLeave);
-            np_.render(c, m.np_leave_at, false, false, tok::key_layer, NpParts{}, b);
+            uint32_t g = m.leave_opaque ? palette(dark_scheme()).bg : tok::key_layer;
+            np_.render(c, m.np_leave_at, false, false, g, NpParts{}, b);
             if (band_end())
                 m.np_leave_r = m.np_leave_r.unite(b);
         }
@@ -35458,7 +35473,7 @@ bool App::np_ops(Frame& f, int64_t at)
     if (!m.np)
         return false;
     const PageMove& v = move_;
-    f.reset(tok::color_bg, "move", (int)phase_, (int)Over::None, kFrameFull);
+    f.reset(palette(dark_scheme()).bg, "move", (int)phase_, (int)Over::None, kFrameFull);
     auto quad = [&](uint16_t layer, uint16_t id, Rect src, const Xform& xf, fx a, bool part) {
         int a256 = alpha256(a);
         if (a256 <= 0 || src.empty())
@@ -35893,7 +35908,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
 Rect App::np_show(int64_t now, Presenter& p)
 {
     Frame& f = backend_.next();
-    f.reset(palette(Scheme::Dark).bg, "np", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
+    f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
     {
         prof::Scope po(prof::NpOps);
         np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
@@ -36231,7 +36246,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     int dur = overlay_dur();
     done = e >= dur;
     bool rest = !over_closing_ && done;
-    f.reset(tok::color_bg, "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
+    uint32_t under = palette(over_scheme()).bg;
+    f.reset(under, "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
     auto quad = [&](uint16_t id, uint16_t layer, Rect src, Xform xf, int a) {
         Op* o = f.add(OpKind::Quad, id);
         if (o) {
@@ -36268,7 +36284,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         if (ldy <= 0 || y1 <= lift_band_.y0)
             return;
         Rect band{0, lift_band_.y0, kPortraitW, y1};
-        fill(kOverBand, band, tok::color_bg, 256);
+        fill(kOverBand, band, under, 256);
         if (Op* o = quad(kOverBandPage, kOvPage, Rect{0, band.y0 + ldy, kPortraitW, lift_band_.y1},
                          Xform::at(0, -fx_int(ldy)), 256))
             o->clip = band;
@@ -36287,7 +36303,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         lifted();
-        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
+        fill(kOverScrim, kScreen, under, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
         Rect pr{0, b - h, kPortraitW, b}, vis{pr.x0, pr.y0, pr.x1, std::min(pr.y1, kPortraitH - dy)};
         Xform sx = Xform::at(0, fx_int(dy));
         over_panel_ = pr;
@@ -36308,7 +36324,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         }
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         lifted();
-        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.alpha, tok::motion_sheetScrim)));
+        fill(kOverScrim, kScreen, under, alpha256(fx_mul(l.alpha, tok::motion_sheetScrim)));
         Rect kr{0, 0, kPortraitW, std::min(b, kPortraitH - kdy)};
         over_panel_ = Rect{0, 0, kPortraitW, b};
         over_need_ = kr.empty() ? 0 : kr.y1;
@@ -36325,7 +36341,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Xform xf = Xform::at(cx - fx_mul(s, cx), cy - fx_mul(s, cy));
         xf.scale = s;
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
-        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
+        fill(kOverScrim, kScreen, palette(dark_scheme()).bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
         over_panel_ = layer_bounds_;
         over_need_ = layer_bounds_.y1;
         if (Op* q = quad(kOverPanel, kOvCover, layer_bounds_, xf, alpha256(o)))
@@ -36360,7 +36376,7 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now)
 {
     Scope scope(Fit::Kept, "pull");
     PanelLook l = pd.look(now);
-    f.reset(tok::color_bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);
+    f.reset(palette(over_scheme()).bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);
     if (Op* o = f.add(OpKind::Quad, kOverPage)) {
         o->layer = kOvPage;
         o->src = kScreen;
@@ -36654,7 +36670,7 @@ bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
         page_full_ = true;
         return false;
     }
-    over_fr_.reset(tok::color_bg, "overland", (int)phase_, (int)Over::None, 0);
+    over_fr_.reset(palette(over_scheme()).bg, "overland", (int)phase_, (int)Over::None, 0);
     if (Op* o = over_fr_.add(OpKind::Quad, kOverPage)) {
         o->layer = kOvPage;
         o->src = kScreen;
@@ -39321,7 +39337,7 @@ bool App::pivot_source(const Op& o, GlSrc& s) const
             return false;
         s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
         s.move = true;
-        s.flat = piv_flat_ ? (int)(tok::color_bg & 0xFFFFFF) : l->flat;
+        s.flat = piv_flat_ ? (int)(palette(ui_scheme()).bg & 0xFFFFFF) : l->flat;
         s.hold = !backend_.held(role, gpu_key((uint16_t)role, *l), l->ver);
         return true;
     }
@@ -39642,7 +39658,7 @@ bool App::album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now)
     fonts_.begin_frame(-1);
     Buffer both(kPortraitW, 2 * n);
     Canvas bc(both.surface());
-    bc.fill(Rect{0, 0, kPortraitW, 2 * n}, tok::color_bg);
+    bc.fill(Rect{0, 0, kPortraitW, 2 * n}, palette(ui_scheme()).bg);
     bool ok = ap.paint_rows(bc, y0, y0 + n, 0, now, q.rows_focus) &&
               ap.paint_rows(bc, y0, y0 + n, n, now, q.rows_focus, true);
     Surface s = both.surface();
@@ -39658,7 +39674,7 @@ bool App::album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now)
         alb_ahead_at_ = Rect{0, top, kPortraitW, top + d1 - d0};
         Canvas c(layer_[0].surface());
         c.set_clip(alb_ahead_at_);
-        c.fill(alb_ahead_at_, tok::color_bg);
+        c.fill(alb_ahead_at_, palette(ui_scheme()).bg);
         ok = ap.paint_rows(c, y0 + d0, y0 + d1, top, now, q.rows_focus, true);
         pane_log(layer_[0], alb_ahead_at_, true);
     }
@@ -39702,7 +39718,8 @@ bool App::PivotSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kPivGround)
         return false;
-    rgb = app->piv_flat_ ? tok::color_bg : blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));
+    uint32_t bg = palette(ui_scheme()).bg;
+    rgb = app->piv_flat_ ? bg : blend_px(bg, accent(ui_scheme()), gradient_a(row));
     a = 256;
     return true;
 }
@@ -39789,7 +39806,7 @@ int App::strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row
 
 void App::pivot_ops(Frame& f, PageId id, int64_t now)
 {
-    f.reset(tok::color_bg, "t5", (int)phase_, (int)over_, kFrameFull);
+    f.reset(palette(ui_scheme()).bg, "t5", (int)phase_, (int)over_, kFrameFull);
     if (Op* o = f.add(OpKind::Strip, 1)) {
         o->layer = kPivGround;
         o->src = kScreen;
@@ -39961,7 +39978,7 @@ bool App::album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown)
         int r = ((y0 - m.base) % m.h + m.h) % m.h, n = std::min(y1 - y0, m.h - r);
         Rect band{0, r, kPortraitW, r + n};
         c.set_clip(band);
-        c.fill(band, tok::color_bg);
+        c.fill(band, palette(ui_scheme()).bg);
         ok = ap.paint_rows(c, y0, y0 + n, r, now, shown) && ok;
         pane_log(layer_[0], band, true);
         alb_rows_ += (uint32_t)n;
@@ -40065,7 +40082,7 @@ bool App::album_w7(AlbumPage& ap)
                           AlbumRaster::GlyphPlus, AlbumRaster::GlyphShuffle, AlbumRaster::Lines}) {
         Rect at = alb_at_[(int)r];
         c.set_clip(at);
-        c.fill(at, tok::color_bg);
+        c.fill(at, palette(ui_scheme()).bg);
         ok = ap.paint_raster(r, c, at) && ok;
         all = all.unite(at);
     }
@@ -40089,7 +40106,7 @@ bool App::album_press(AlbumPage& ap, const AlbumQuads& q)
     Rect at = alb_at_[(int)AlbumRaster::PressComposite];
     Canvas c(layer_[0].surface());
     c.set_clip(at);
-    c.fill(at, tok::color_bg);
+    c.fill(at, palette(ui_scheme()).bg);
     w.on = ap.paint_raster(AlbumRaster::PressComposite, c, at, q.press_ring, f);
     pane_log(layer_[0], at, true);
     return w.on;
@@ -40130,7 +40147,7 @@ void App::album_lock_note(int rule, int marks, int travel, int64_t now)
 
 void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
 {
-    f.reset(tok::color_bg, "album", (int)phase_, (int)over_, kFrameFull);
+    f.reset(palette(ui_scheme()).bg, "album", (int)phase_, (int)over_, kFrameFull);
     f.run = alb_run_;
     if (Op* o = f.add(OpKind::Strip, 1)) {
         o->layer = kPivGround;
@@ -42344,7 +42361,7 @@ void App::paint_band(Canvas& c)
 {
     Rect b = NavBar::band();
     if (top() == PageId::Artist || top() == PageId::Album || top() == PageId::AlbumCol)
-        c.fill(b, tok::color_bg);
+        c.fill(b, palette(ui_scheme()).bg);
     else
         page_ground(c, b, ui_scheme());
 }

@@ -638,7 +638,8 @@ const Pix* PivotMotion::fill_ground(const Canvas& c, Rect clip, PaneGround groun
         clip.y0 < 0 || clip.y1 > kMaxDim)
         return nullptr;
     for (int y = clip.y0; y < clip.y1; y++)
-        g[y] = ground.kind == PaneGround::Kind::Flat ? LiveF::pack(ground.rgb) : page_ground_row(c, ground.scheme, y);
+        g[y] = ground.kind == PaneGround::Kind::Flat ? LiveF::pack(c.keyed() ? tok::key_layer : ground.rgb)
+                                                     : page_ground_row(c, ground.scheme, y);
     return g;
 }
 
@@ -734,7 +735,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         int w = 0;
         Rect t = divider_tile(f, r, top, &w);
         draw_letter_tile(c, t, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder),
-                         alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha), {});
+                         alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha), palette(ui_scheme()).bg,
+                         {});
         return draw_clipped(c, f, st, r.primary, (t.x1 - px(tok::letterInsetX)) * 64 - w,
                             t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band, {}, kWhite);
     }
@@ -1266,10 +1268,10 @@ void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int 
                   alpha256(fx_mul(lit, tok::pressGlowAlpha)) * a256 >> 8);
 }
 
-void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z)
+void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, uint32_t ground, const Zoom& z)
 {
     if (!z.on()) {
-        c.fill(t, tok::color_bg);
+        c.fill(t, ground);
         c.blend({t.x0, t.y0, t.x1, t.y0 + bw}, kWhite, ba);
         c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, kWhite, ba);
         c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
@@ -1277,7 +1279,7 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z)
         return;
     }
     Rect64 r = Rect64::of(t, z);
-    c.fill_aa(r, tok::color_bg, 256);
+    c.fill_aa(r, ground, 256);
     c.frame_aa(r, Rect64::of(t.grow(-bw), z), kWhite, ba);
 }
 

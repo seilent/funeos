@@ -220,7 +220,7 @@ void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focuse
     Rect t{side - tile, top + side - tile, side, top + side};
     int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
     int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-    draw_letter_tile(c, t, bw, ba, {});
+    draw_letter_tile(c, t, bw, ba, palette(ui_scheme()).bg, {});
     if (frame > 0)
         glows_.push_back({t, 0, bw, frame, c.clip()});
     TextStyle ls = role::letterGlyph.style();
@@ -316,7 +316,7 @@ void AlbumColPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bo
 {
     retry_ = false;
     c.set_clip(kScreen);
-    c.ground(kScreen, tok::color_bg);
+    c.ground(kScreen, flat_ground(c, ui_scheme()));
     if (!bare && !draw_album_header(c, fonts_))
         retry_ = true;
     c.set_clip(content_rect());

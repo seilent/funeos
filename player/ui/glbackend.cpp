@@ -7,6 +7,7 @@
 
 #include "../core/log.h"
 #include "../core/prof.h"
+#include "palette.h"
 #include "tokens.h"
 
 namespace fd {
@@ -950,7 +951,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         int64_t up = 0;
         for (int i = 0; i < sr.n; i++) {
             Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + sr.y0[i], l.v.r.x1 + 1, l.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]};
-            up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, tok::color_bg);
+            up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, palette(ui_scheme()).bg);
         }
         wrote(key, sr.dirty(l.t.w), sr.done, up, &sr.paid);
         budget -= std::max<int64_t>(up, row);
@@ -978,7 +979,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             up += sprite_rows(*l.sprite, l.rows, l.rows + n, w.px[j], w.stride);
     } else {
         Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + l.rows, l.v.r.x1 + 1, l.v.r.y0 - 1 + l.rows + n};
-        up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, tok::color_bg);
+        up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, palette(ui_scheme()).bg);
     }
     l.rows += n;
     GpuSlotSize slot = shape(key);

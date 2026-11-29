@@ -5,7 +5,7 @@
 
 namespace fd {
 
-enum class Scheme : uint8_t { Dark, Light };
+enum class Scheme : uint8_t { Dark, Light, Black };
 
 inline constexpr int kHueCount = (int)(tok::accent_hueCount >> 16);
 
@@ -17,6 +17,7 @@ struct Palette {
 
 const Palette& palette(Scheme s);
 Scheme ui_scheme();
+Scheme dark_scheme();
 void set_ui_scheme(Scheme s);
 uint32_t scheme_gen();
 void set_test_palette(Scheme s, const Palette* p);

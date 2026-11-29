@@ -316,7 +316,7 @@ void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256, int halo,
                      int spread, fx halo_a);
 void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256 = 256);
-void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);
+void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, uint32_t ground, const Zoom& z);
 
 enum class PlayState { None, Playing, Paused, SeekForward, SeekBack };
 struct StatusBox {

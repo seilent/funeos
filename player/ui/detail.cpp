@@ -259,7 +259,7 @@ Rect DetailPage::update(Canvas& c, int64_t now)
         Rect keep = c.clip();
         for (const Rect& area : rows_owed_) {
             c.set_clip(area);
-            c.fill(area, tok::color_bg);
+            c.fill(area, palette(ui_scheme()).bg);
             draw_content(c, now, false, false);
             draw_thumb(c, t);
             drawn = drawn.unite(area);
@@ -455,7 +455,7 @@ void ArtistPage::leave(int64_t now)
     Canvas sc(motion_.out());
     Rect area = content_rect();
     sc.set_clip(area);
-    sc.fill(area, tok::color_bg);
+    sc.fill(area, palette(ui_scheme()).bg);
     fonts_.begin_frame(-1);
     draw_content(sc, now, false, false);
     fonts_.begin_frame(kGlyphCap);
@@ -520,7 +520,7 @@ void ArtistPage::pivot_band(int64_t now)
     if (!band.empty()) {
         Canvas sc(motion_.in());
         sc.set_clip(band);
-        sc.fill(band, tok::color_bg);
+        sc.fill(band, palette(ui_scheme()).bg);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
@@ -538,7 +538,7 @@ void ArtistPage::draw_motion(Canvas& c, int64_t now)
     Rect area = content_rect();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.fill(area, tok::color_bg);
+    c.fill(area, palette(ui_scheme()).bg);
     Rect rs[PivotMotion::kRows];
     int n = pivot_rows(now, rs, PivotMotion::kRows);
     motion_.compose(c, area, rs, n, now, pivot_ground());
@@ -709,7 +709,7 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
     bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
-    c.ground(kScreen, tok::color_bg);
+    c.ground(kScreen, flat_ground(c, ui_scheme()));
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
@@ -793,7 +793,7 @@ bool ArtistPage::block_draw(Canvas& c, bool focused)
     if (focused) {
         Rect rb = ring_band(), r{0, 0, kPortraitW, rb.y1 - rb.y0};
         c.set_clip(r.intersect(keep));
-        c.fill(r, tok::color_bg);
+        c.fill(r, palette(ui_scheme()).bg);
         bool ok = draw_name(c, -rb.y0);
         block_rings(c, -rb.y0, true);
         c.set_clip(keep);
@@ -804,7 +804,7 @@ bool ArtistPage::block_draw(Canvas& c, bool focused)
     bool ok = true;
     for (int i = 0; i < n; i++) {
         c.set_clip(bs[i].intersect(keep));
-        c.fill(bs[i], tok::color_bg);
+        c.fill(bs[i], palette(ui_scheme()).bg);
         ok = draw_name(c, 0) && ok;
         block_rings(c, 0, false);
         Scope scope(Fit::Std, "artist.block");
@@ -829,7 +829,7 @@ Rect ArtistPage::draw_press(Canvas& c, int64_t now)
     Rect area{0, top - h, kPortraitW, top + px(tok::detailBlockRing) + h};
     Rect keep = c.clip();
     c.set_clip(area);
-    c.fill(area, tok::color_bg);
+    c.fill(area, palette(ui_scheme()).bg);
     draw_rings(c, now, false);
     c.set_clip(keep);
     return area;
@@ -851,7 +851,7 @@ Rect ArtistPage::act_press(Canvas& c, int64_t now)
         return {};
     Rect keep = c.clip();
     c.set_clip(band);
-    c.fill(band, tok::color_bg);
+    c.fill(band, palette(ui_scheme()).bg);
     if (rings_.on) {
         draw_rings(c, at, false);
     } else {
@@ -1421,7 +1421,7 @@ Rect AlbumPage::draw_press(Canvas& c, int64_t now)
         return {};
     Rect keep = c.clip();
     c.set_clip(area);
-    c.fill(area, tok::color_bg);
+    c.fill(area, palette(ui_scheme()).bg);
     draw_rings(c, now, false);
     c.set_clip(keep);
     return area;
@@ -1693,7 +1693,7 @@ void AlbumPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool 
     c.set_clip(kScreen);
     {
         prof::Scope ps(prof::AlbGround);
-        c.ground(kScreen, tok::color_bg);
+        c.ground(kScreen, flat_ground(c, ui_scheme()));
     }
     bare_ = bare;
     draw_content(c, now, hide_focus, covered);
@@ -1908,7 +1908,7 @@ Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortra
 
 void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    page_ground(c, content_rect(), Scheme::Dark);
+    page_ground(c, content_rect(), dark_scheme());
     int n = rows_.count();
     if (!status_.empty()) {
         draw_card_status(c, (pos64)list_.top());
@@ -1941,7 +1941,7 @@ void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool 
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen, Scheme::Dark);
+    page_ground(c, kScreen, dark_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c);

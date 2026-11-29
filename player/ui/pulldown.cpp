@@ -415,7 +415,7 @@ void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d)
     Scope scope(Fit::Kept, "pull");
     d = d.intersect(kScreen);
     c.set_clip(d);
-    c.ground(d, tok::color_bg);
+    c.ground(d, tok::key_layer);
     mark_drawn(now);
     TextStyle ls = role::overlayLabel.style();
     int ex = to64(tok::edge), eb = px(tok::edge) + f.ascent(ls.px);

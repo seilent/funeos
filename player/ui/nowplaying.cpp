@@ -97,12 +97,12 @@ std::string_view lyric_words(std::string_view s)
 
 template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, const int* shade = kShade.a)
 {
-    shade_backdrop(img, c.surface(), c.mask(), clip, shade, tok::color_bg);
+    shade_backdrop(img, c.surface(), c.mask(), clip, shade, palette(dark_scheme()).bg);
 }
 
 template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, int a)
 {
-    shade_backdrop(img, c.surface(), clip, kShade.a, tok::color_bg, a);
+    shade_backdrop(img, c.surface(), clip, kShade.a, palette(dark_scheme()).bg, a);
 }
 
 }
@@ -1058,7 +1058,7 @@ bool NowPlaying::fold_cross(const Backdrop& b, const Image* was) const
 BackdropProgram NowPlaying::backdrop_program(const Backdrop& b) const
 {
     BackdropProgram p;
-    p.fill = p.dim = tok::color_bg;
+    p.fill = p.dim = palette(dark_scheme()).bg;
     int k = b.dim;
     const Image* was = mix_ ? mix_.get() : bd_prev_.get();
     const Image* cur = bd_ ? bd_->plain.get() : nullptr;
@@ -1673,7 +1673,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (parts.ground_a > 0 && parts.ground)
         c.blit(*parts.ground, 0, 0, parts.ground_a);
     else if (parts.ground_a > 0)
-        c.blend(band, tok::color_bg, parts.ground_a);
+        c.blend(band, palette(dark_scheme()).bg, parts.ground_a);
     parts_.ground = nullptr;
     draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].look(now), kNpBackRing, parts.back);
     fx mark_press = press_[kMarkPress].draw(now);
@@ -2088,7 +2088,7 @@ void NowPlaying::twin_begin()
 
 bool NowPlaying::twin_band(Canvas& c, int64_t now, Rect band)
 {
-    render(c, now, false, false, tok::color_bg, NpParts{}, band);
+    render(c, now, false, false, palette(dark_scheme()).bg, NpParts{}, band);
     return !dirty_;
 }
 
@@ -2788,7 +2788,7 @@ bool NowPlaying::np_retained(const Op& o, RetainedOps& out) const
     c->clip = o.clip;
     c->blend = Blend::Copy;
     c->a = 256;
-    f->rgb = tok::color_bg;
+    f->rgb = palette(dark_scheme()).bg;
     f->a = std::min(bd_drawn_.dim, 256);
     f->src = kScreen;
     f->clip = o.clip;
@@ -3521,7 +3521,7 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
                                  : Rect{};
         bool img = cover_[i].img && !r.empty();
         if (!r.empty() && (!img || art_a_ < 256))
-            fill(palette(Scheme::Dark).tile, 256, r);
+            fill(palette(dark_scheme()).tile, 256, r);
         else
             id++;
         if (img && art_a_ > 0) {

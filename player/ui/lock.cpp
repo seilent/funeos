@@ -130,7 +130,7 @@ void LockPage::ground(Canvas& c, Rect r)
     if (g)
         c.blit(*g, 0, 0);
     else
-        c.fill(r, tok::color_bg);
+        c.fill(r, palette(dark_scheme()).bg);
 }
 
 void LockPage::render(Canvas& c, int64_t now, Rect r)

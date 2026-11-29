@@ -1046,7 +1046,7 @@ public:
     {
         bd_src_ = a;
         if (a)
-            a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), tok::color_bg);
+            a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), palette(dark_scheme()).bg);
     }
     void set_ahead(bool on) { ahead_on_ = on; }
     void set_row_request(bool on) { row_on_ = on; }
@@ -2786,6 +2786,7 @@ private:
 #endif
     uint16_t pane_id(bool arrive) const;
     bool page_gradient(PageId id) const;
+    Scheme over_scheme() const;
     Chrome* chrome_of(PageId id);
     static bool album_header(PageId id)
     {

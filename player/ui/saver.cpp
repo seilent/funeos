@@ -328,7 +328,6 @@ Axes axes_of(int angle, int64_t ox, int64_t oy)
 
 using Poly = std::vector<std::pair<double, double>>;
 
-constexpr uint32_t kMvBg = tok::color_bg;
 constexpr int kMvBands = tok::mvBands >> kFxBits;
 constexpr uint32_t kMvInk = kWhite;
 constexpr uint32_t kMvWhite = tok::color_mvWhite;
@@ -4119,7 +4118,7 @@ void Saver::lay_band(int64_t now)
         prof::Scope pl(prof::LayBand);
         for (; lay_n_ < k; lay_n_++) {
             Rect band{0, kPortraitH * lay_n_ / n, kPortraitW, kPortraitH * (lay_n_ + 1) / n};
-            gc.fill(band, tok::color_bg);
+            gc.fill(band, palette(dark_scheme()).bg);
             NowPlaying::shade(gc, *b, band);
         }
     }
@@ -4144,7 +4143,7 @@ std::unique_ptr<Image> Saver::shaded(const std::shared_ptr<const Backdrop>& b, s
         return nullptr;
     std::unique_ptr<Image> img = reuse ? std::move(reuse) : screen_frame();
     Canvas gc(Surface{img->mem.data()});
-    gc.fill(kScreen, tok::color_bg);
+    gc.fill(kScreen, palette(dark_scheme()).bg);
     NowPlaying::shade(gc, *b);
     builds_++;
     return img;
@@ -5169,7 +5168,7 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
         c.blit(*g, 0, 0);
         return;
     }
-    c.fill(r, scene || g ? tok::color_bg : tok::color_black);
+    c.fill(r, scene || g ? palette(dark_scheme()).bg : tok::color_black);
     if (g && a1 > 0)
         c.blit(*g, 0, 0, a1);
     if ((paired() || ramped()) && a2 > 0)
@@ -7229,14 +7228,14 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
                     take({c[0] / 2.55, c[1] - 128.0, c[2] - 128.0});
                 }
         if (L.empty())
-            take(lab_of(kMvBg));
+            take(lab_of(palette(dark_scheme()).bg));
         MvLabC here = gained({med(L), med(A), med(B)}, e);
         m = here.L < m.L ? here : m;
         lo = std::min(lo, gained({*std::min_element(L.begin(), L.end()), 0, 0}, e).L);
         hi = std::max(hi, gained({*std::max_element(L.begin(), L.end()), 0, 0}, e).L);
     }
     if (poses.empty()) {
-        m = gained(lab_of(kMvBg), MvExpo{});
+        m = gained(lab_of(palette(dark_scheme()).bg), MvExpo{});
         lo = hi = gained({m.L, 0, 0}, MvExpo{}).L;
     }
     double yg = y_of(m.L);
@@ -7851,7 +7850,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.mask = m.data();
         r.runs = id == kMvEdge ? &j->edge_runs : id == kMvLeak ? &j->leak_runs : &j->grain_runs;
         r.dither = id == kMvEdge || id == kMvLeak;
-        r.key = kMvBg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Cover;
         r.gen = mv_gen_;
         return true;
@@ -7865,7 +7864,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
             r.s = Surface{nullptr, 1, 1, kPortraitH};
         r.mask = mv_rule_cov_.data();
         r.runs = &mv_rule_runs_;
-        r.key = kMvBg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Cover;
         r.gen = 1;
         return true;
@@ -7882,7 +7881,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
             r.s = Surface{nullptr, j->w, j->w, j->h};
         r.mask = j->cov.data();
         r.runs = &j->runs;
-        r.key = kMvBg;
+        r.key = tok::key_layer;
         r.fmt = LayerFmt::Cover;
         r.gen = s.use_wide && s.wide ? s.gen | 0x80000000u : s.gen;
         return true;
@@ -7895,7 +7894,8 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.s = Surface{px, g->h, g->w, g->h};
     else
         r.s = Surface{px, g->w, g->w, g->h};
-    r.key = kMvBg;
+    r.key = tok::key_layer;
+    r.keyed = LiveF::pack(palette(dark_scheme()).bg) == LiveF::pack(tok::key_layer);
     r.fmt = LayerFmt::Opaque;
     r.gen = mv_gen_;
     r.second = id == kMvShot;
@@ -8324,7 +8324,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     Op* o = f.add(mv_g_ && !card ? OpKind::Quad : OpKind::Fill, op++);
     if (!o)
         return op;
-    o->rgb = kMvBg;
+    o->rgb = palette(dark_scheme()).bg;
     if (!mv_g_ || card) {
         o->src = kScreen;
         return op;
@@ -8348,7 +8348,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         q->layer = kMvShot;
         q->src = o->src;
         q->xf = mv_froze_ ? mv_frame(mv_next_pose_, &f) : o->xf;
-        q->rgb = kMvBg;
+        q->rgb = palette(dark_scheme()).bg;
         q->a = on;
         if (o->a < 256)
             o->a = o->a * (256 - mix) / std::max(1, 256 - on);
@@ -8635,7 +8635,7 @@ void Saver::mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const
     Op* o = f.add(mv_g_ ? OpKind::Quad : OpKind::Fill, op);
     if (!o)
         return;
-    o->rgb = kMvBg;
+    o->rgb = palette(dark_scheme()).bg;
     if (!mv_g_) {
         o->src = kScreen;
         return;

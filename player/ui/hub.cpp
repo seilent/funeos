@@ -961,7 +961,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         if (cell.letter) {
             int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
             int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-            draw_letter_tile(c, t, bw, ba, {});
+            draw_letter_tile(c, t, bw, ba, palette(ui_scheme()).bg, {});
             if (framed > 0)
                 glows_.push_back({t, 0, bw, framed, c.clip()});
             TextStyle ls = letter_role().style();

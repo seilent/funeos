@@ -332,7 +332,7 @@ public:
     }
     int pivot_rows(int64_t now, Rect* out, int cap) const;
     Thumb pivot_tick(int64_t now);
-    PaneGround pivot_ground() const { return PaneGround::flat(tok::color_bg); }
+    PaneGround pivot_ground() const { return PaneGround::flat(palette(ui_scheme()).bg); }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }

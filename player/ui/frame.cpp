@@ -8,6 +8,7 @@
 #include "../core/prof.h"
 #include "../gfx/backdrop.h"
 #include "../gfx/compose.h"
+#include "tokens.h"
 
 namespace fd {
 
@@ -1555,8 +1556,11 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
     const Op& g = f.ops[first];
     LayerRef gl, l;
     double h[9];
-    if (!top[first] || !src.layer(g.layer, gl) || !gl.keyed || g.a <= 0 || gl.mix < 256 ||
-        !(copy_covers(g, gl, clip) || (g.part && affine_ground(g, gl) && affine_h(g, gl, h))))
+    Pix ground = LiveF::pack(f.ground);
+    bool key_ground = ground == LiveF::pack(tok::key_layer);
+    if (!top[first] || !src.layer(g.layer, gl) ||
+        (gl.keyed ? !key_ground && LiveF::pack(gl.key) != ground : key_ground) || g.a <= 0 ||
+        gl.mix < 256 || !(copy_covers(g, gl, clip) || (g.part && affine_ground(g, gl) && affine_h(g, gl, h))))
         return;
     auto in_run = [&](const Op& o) {
         if (o.kind == OpKind::Fill)

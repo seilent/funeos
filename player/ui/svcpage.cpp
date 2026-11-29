@@ -753,7 +753,7 @@ void SvcPage::leave(int64_t now)
     Rect area = content_rect();
     sc.set_clip(area);
     if (mode_ != Mode::Hub)
-        sc.ground(area, tok::color_bg);
+        sc.ground(area, palette(ui_scheme()).bg);
     fonts_.begin_frame(-1);
     draw_content(sc, now, false, false);
     fonts_.begin_frame(kGlyphCap);
@@ -809,7 +809,7 @@ void SvcPage::pivot_band(int64_t now)
         Canvas sc(motion_.in());
         sc.set_clip(band);
         if (mode_ != Mode::Hub)
-            sc.ground(band, tok::color_bg);
+            sc.ground(band, palette(ui_scheme()).bg);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
@@ -830,7 +830,7 @@ void SvcPage::draw_motion(Canvas& c, int64_t now)
     if (mode_ == Mode::Hub)
         page_ground(c, area, ui_scheme());
     else
-        c.ground(area, tok::color_bg);
+        c.ground(area, flat_ground(c, ui_scheme()));
     Rect rs[PivotMotion::kRows];
     int n = pivot_rows(now, rs, PivotMotion::kRows);
     motion_.compose(c, area, rs, n, now, pivot_ground());
@@ -1032,7 +1032,7 @@ Rect SvcPage::act_press(Canvas& c, int64_t now)
         return {};
     Rect keep = c.clip();
     c.set_clip(band);
-    c.fill(band, tok::color_bg);
+    c.fill(band, palette(ui_scheme()).bg);
     draw_content(c, at, false, false);
     c.set_clip(keep);
     return band;
@@ -1232,7 +1232,7 @@ bool SvcPage::block_draw(Canvas& c, bool focused)
     if (focused) {
         Rect rb = ring_band(), r{0, 0, kPortraitW, rb.y1 - rb.y0};
         c.set_clip(r.intersect(keep));
-        c.ground(r, tok::color_bg);
+        c.ground(r, flat_ground(c, ui_scheme()));
         bool ok = draw_name(c, -rb.y0);
         block_rings(c, -rb.y0, true);
         c.set_clip(keep);
@@ -1243,7 +1243,7 @@ bool SvcPage::block_draw(Canvas& c, bool focused)
     bool ok = true;
     for (int i = 0; i < n; i++) {
         c.set_clip(bs[i].intersect(keep));
-        c.ground(bs[i], tok::color_bg);
+        c.ground(bs[i], flat_ground(c, ui_scheme()));
         ok = draw_name(c, 0) && ok;
         block_rings(c, 0, false);
     }
@@ -1271,7 +1271,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
     retry_ = false;
     if (mode_ == Mode::Album) {
         c.set_clip(kScreen);
-        c.ground(kScreen, tok::color_bg);
+        c.ground(kScreen, flat_ground(c, ui_scheme()));
         {
             Scope scope(Fit::Std, "svc.block");
             Rect clip{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
@@ -1303,7 +1303,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
     if (mode_ == Mode::Hub)
         page_ground(c, kScreen, ui_scheme());
     else
-        c.ground(kScreen, tok::color_bg);
+        c.ground(kScreen, flat_ground(c, ui_scheme()));
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);

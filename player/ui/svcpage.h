@@ -149,7 +149,7 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const
     {
-        return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg);
+        return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(palette(ui_scheme()).bg);
     }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }

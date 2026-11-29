@@ -289,7 +289,7 @@ void SetupPage::compose(int64_t now, const Surface& dst)
     fx t = progress(e, dur);
     if (over_ == Over::Sheet) {
         SheetLook l = closing_ ? sheet_out(e) : sheet_in(e);
-        scrim(page_.surface(), dst, tok::color_bg, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
+        scrim(page_.surface(), dst, palette(ui_scheme()).bg, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
         int h = menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - l.rise, fx_int(h)));
         blend_shifted(layer_.surface(), dst, {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(l.alpha));
@@ -298,7 +298,7 @@ void SetupPage::compose(int64_t now, const Surface& dst)
     fx pop = curve(Curve::Pop, t);
     fx o = closing_ ? kOne - pop : pop;
     fx s = closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
-    scrim(page_.surface(), dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
+    scrim(page_.surface(), dst, palette(dark_scheme()).bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
     coverage_scaled(layer_.surface(), dst, bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o));
 }
 

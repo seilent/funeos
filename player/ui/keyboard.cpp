@@ -766,7 +766,7 @@ void Keyboard::draw_petal(Canvas& c, Fonts& f, const std::vector<Cell>& cells)
     for (const Cell& cell : cells) {
         Rect r = px_rect(cell.k);
         bool pick = cell.d == pick_;
-        c.fill(r, pick ? (ring ? tok::color_bg : p.accent) : p.key_pressed);
+        c.fill(r, pick ? (ring ? palette(ui_scheme()).bg : p.accent) : p.key_pressed);
         if (pick && ring)
             border(c, r, px(tok::letterTileBorderFocused), kWhite, alpha256(tok::alpha_full));
         centered(c, f, gs, utf8(cell.ch), r, pick ? p.pick_text : p.key_text, alpha256(role::letterGlyph.alpha));

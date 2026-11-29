@@ -1,0 +1,97 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] aic8800: build on the X1600 4.4 kernel
+
+Include linux/vmalloc.h where vmalloc and vfree are used, rename the PC field
+of the firmware fault record (MIPS asm/ptrace.h defines PC), and take the job
+count of the make that calls in place of nproc.
+---
+diff --git a/Makefile b/Makefile
+index 6f02ee9..c18dd83 100644
+--- a/Makefile
++++ b/Makefile
+@@ -6,8 +6,6 @@ obj-$(CONFIG_AIC8800_BTLPM_SUPPORT) += aic8800_btlpm/
+ obj-$(CONFIG_AIC8800_WLAN_SUPPORT) += aic8800_fdrv/
+ obj-$(CONFIG_AIC_WLAN_SUPPORT) += aic8800_bsp/
+ 
+-MAKEFLAGS +=-j$(shell nproc)
+-
+ ########## config option ##########
+ export CONFIG_USE_FW_REQUEST = n
+ export CONFIG_PREALLOC_RX_SKB = y
+diff --git a/aic8800_bsp/aic8800d80n_compat.c b/aic8800_bsp/aic8800d80n_compat.c
+index 0d2d753..cc4e279 100644
+--- a/aic8800_bsp/aic8800d80n_compat.c
++++ b/aic8800_bsp/aic8800d80n_compat.c
+@@ -1,3 +1,4 @@
++#include <linux/vmalloc.h>
+ #include "aic8800d80n_compat.h"
+ #include "aic_bsp_export.h"
+ 
+diff --git a/aic8800_bsp/aic8800dc_compat.c b/aic8800_bsp/aic8800dc_compat.c
+index 64fbb01..7768b54 100644
+--- a/aic8800_bsp/aic8800dc_compat.c
++++ b/aic8800_bsp/aic8800dc_compat.c
+@@ -1,4 +1,5 @@
+ #include <linux/version.h>
++#include <linux/vmalloc.h>
+ #include "aic8800dc_compat.h"
+ #include "aic_bsp_driver.h"
+ 
+diff --git a/aic8800_fdrv/Makefile b/aic8800_fdrv/Makefile
+index 033b8b4..6014760 100644
+--- a/aic8800_fdrv/Makefile
++++ b/aic8800_fdrv/Makefile
+@@ -356,7 +356,6 @@ ccflags-$(CONFIG_APF) += -DCONFIG_APF
+ ccflags-$(CONFIG_AUTO_POWERSAVE) += -DCONFIG_AUTO_POWERSAVE
+ 
+ ccflags-y += -DAIC_TRACE_INCLUDE_PATH=$(src)
+-MAKEFLAGS +=-j$(shell nproc)
+ 
+ ########## Platform support list ##########
+ CONFIG_PLATFORM_ROCKCHIP ?= n
+diff --git a/aic8800_fdrv/aic_priv_cmd.c b/aic8800_fdrv/aic_priv_cmd.c
+index 69c0475..a018a99 100644
+--- a/aic8800_fdrv/aic_priv_cmd.c
++++ b/aic8800_fdrv/aic_priv_cmd.c
+@@ -12,6 +12,7 @@
+ 
+ #include <linux/netdevice.h>
+ #include <linux/ctype.h>
++#include <linux/vmalloc.h>
+ #include "rwnx_defs.h"
+ #include "rwnx_msg_tx.h"
+ #include "rwnx_debugfs.h"
+diff --git a/aic8800_fdrv/rwnx_msg_rx.c b/aic8800_fdrv/rwnx_msg_rx.c
+index a9ba841..5628f5c 100644
+--- a/aic8800_fdrv/rwnx_msg_rx.c
++++ b/aic8800_fdrv/rwnx_msg_rx.c
+@@ -409,7 +409,7 @@ struct fault_ctxt {
+     uint32_t reg_i[13];
+     uint32_t SP;
+     uint32_t LR;
+-    uint32_t PC;
++    uint32_t pc;
+     uint32_t xPSR;
+     uint32_t PSP;
+     uint32_t MSP;
+@@ -438,7 +438,7 @@ static inline int rwnx_fw_panic_ind(struct rwnx_hw *rwnx_hw,
+         printk("REG %d = [%x]\n", i, fault.reg_i[i]);
+     printk("SP = [%x]\n", fault.SP);
+     printk("LR = [%x]\n", fault.LR);
+-    printk("PC = [%x]\n", fault.PC);
++    printk("PC = [%x]\n", fault.pc);
+     printk("PSP = [%x]\n", fault.PSP);
+     printk("xPSR = [%x]\n", fault.xPSR);
+     printk("EXC_RETURN = [%x]\n", fault.EXC_RETURN);
+diff --git a/aic8800_fdrv/rwnx_msg_tx.c b/aic8800_fdrv/rwnx_msg_tx.c
+index 7435c74..90e67c0 100644
+--- a/aic8800_fdrv/rwnx_msg_tx.c
++++ b/aic8800_fdrv/rwnx_msg_tx.c
+@@ -10,6 +10,7 @@
+  ******************************************************************************
+  */
+ 
++#include <linux/vmalloc.h>
+ #include "rwnx_msg_tx.h"
+ #include "rwnx_mod_params.h"
+ #include "reg_access.h"

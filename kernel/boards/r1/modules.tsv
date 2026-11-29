@@ -24,3 +24,15 @@ gauge	cw2015	-	module_driver/cw2015.ko	out:modules/cw2015.ko
 gauge	-	-	module_driver/cw2015.sh	kernel/boards/r1/rootfs/module_driver/cw2015.sh
 touch	cst8xx_touch	-	module_driver/cst8xx_touch.ko	out:r1/modules/cst8xx_touch.ko
 touch	-	-	module_driver/cst8xx_touch.sh	kernel/boards/r1/rootfs/module_driver/cst8xx_touch.sh
+radio	aic8800_bsp	-	module_driver/aic8800_bsp.ko	out:r1/modules/aic8800_bsp.ko
+radio	aic8800_btlpm	-	module_driver/aic8800_btlpm.ko	out:r1/modules/aic8800_btlpm.ko
+radio	aic8800_fdrv	-	module_driver/aic8800_fdrv.ko	out:r1/modules/aic8800_fdrv.ko
+radio	-	-	module_driver/aic8800_btlpm.sh	kernel/boards/r1/rootfs/module_driver/aic8800_btlpm.sh
+radio	-	-	module_driver/aic8800_fdrv.sh	kernel/boards/r1/rootfs/module_driver/aic8800_fdrv.sh
+radio	-	-	lib/firmware/aic8800D80/fw_adid_8800d80_u02.bin	out:r1/firmware/aic8800D80/fw_adid_8800d80_u02.bin
+radio	-	-	lib/firmware/aic8800D80/fw_patch_8800d80_u02.bin	out:r1/firmware/aic8800D80/fw_patch_8800d80_u02.bin
+radio	-	-	lib/firmware/aic8800D80/fw_patch_8800d80_u02_ext0.bin	out:r1/firmware/aic8800D80/fw_patch_8800d80_u02_ext0.bin
+radio	-	-	lib/firmware/aic8800D80/fw_patch_table_8800d80_u02.bin	out:r1/firmware/aic8800D80/fw_patch_table_8800d80_u02.bin
+radio	-	-	lib/firmware/aic8800D80/fmacfw_8800d80_u02.bin	out:r1/firmware/aic8800D80/fmacfw_8800d80_u02.bin
+radio	-	-	lib/firmware/aic8800D80/fmacfw_8800d80_h_u02.bin	out:r1/firmware/aic8800D80/fmacfw_8800d80_h_u02.bin
+radio	-	-	lib/firmware/aic8800D80/aic_userconfig_8800d80.txt	out:r1/firmware/aic8800D80/aic_userconfig_8800d80.txt

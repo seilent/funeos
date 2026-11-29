@@ -10,6 +10,8 @@ stock=${FUNEOS_V1_STOCK_DIR:-$work/tempotec-v1}
 r1=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}
 tar=$cache/ingenic/ingenic-linux-kernel4.4.94-x1600-v6.0-20240606.tar.bz2
 sha=3e8c101b7c12667dcfed888e2eda63cfa833c6e20f22569e2b646c40f8523641
+aic=$cache/aic8800/aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz
+aic_sha=69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4
 v2e=vmlinux-to-elf==1.3.6
 
 die() {
@@ -30,7 +32,10 @@ source_assets() {
     "${t[@]}" --exclude=.git -C "$(dirname "$k")" -c kernel-4.4.94 | gzip -n > "$dst/ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz"
     "${t[@]}" --exclude='*.pyc' --transform 's|^arch/|kernel/dts/arch/|' \
         -C "$repo" -c kernel -C "$out/tree" "$dts" | gzip -n > "$dst/funeos-kernel-$(tree_hash | cut -c1-12).tar.gz"
-    (cd "$dst" && sha256sum ingenic-linux-kernel4.4.94-*-kernel.tar.gz "funeos-kernel-$(tree_hash | cut -c1-12).tar.gz")
+    echo "$aic_sha  $aic" | sha256sum -c --status || die "sha256 mismatch for $aic, run kernel/fetch.sh"
+    cp "$aic" "$dst/"
+    (cd "$dst" && sha256sum ingenic-linux-kernel4.4.94-*-kernel.tar.gz "funeos-kernel-$(tree_hash | cut -c1-12).tar.gz" \
+        "$(basename "$aic")")
 }
 
 case ${1:-all} in
@@ -45,6 +50,8 @@ esac
 if [[ $level == all ]]; then
     [[ -f $r1/xImage && -d $r1/rootfs/module_driver ]] || die "no stock R1 xImage and rootfs in $r1, run build/fw-r1.sh unpack"
     r1=$(cd "$r1" && pwd)
+    [[ -f $aic ]] || die "no AIC8800 source $aic, run kernel/fetch.sh"
+    echo "$aic_sha  $aic" | sha256sum -c --status || die "sha256 mismatch for $aic"
 fi
 [[ $level != abineg || ( -f $out/abi/a/.ok && -f $out/abi/b/.ok ) ]] || die "no ABI scratch trees in $out/abi, run kernel/build.sh all"
 mkdir -p "$out/stock"
@@ -90,7 +97,7 @@ if [[ $level == all ]]; then
     python3 "$here/kcmp.py" "$r1/xImage" "$stock/xImage" > "$out/stock-r1/kcmp.txt" ||
         { cat "$out/stock-r1/kcmp.txt"; die "the stock R1 kernel is not the stock V1 build"; }
     md5sum < "$r1/xImage" | cut -c1-32 > "$out/stock-r1/xImage.md5"
-    mounts+=(-v "$r1/rootfs:/stock-r1:ro")
+    mounts+=(-v "$r1/rootfs:/stock-r1:ro" -v "$aic:/aic8800.tar.gz:ro")
 fi
 
 image=funeos-kernel:$(sha256sum < "$here/Containerfile" | cut -c1-12)

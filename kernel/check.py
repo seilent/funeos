@@ -294,6 +294,9 @@ if args.values:
             continue
         ref = os.path.join(stock, r["file"])
         if not os.path.exists(ref):
+            kos = [ko for ko, _ in loads(source_path(r["source"]))]
+            if kos and all(ko not in vendor and any(x["module"] == ko and x["vendor"] == "-" for x in rows) for ko in kos):
+                continue
             bad.append(f"{r['file']}: replaces no stock script in {stock}")
             continue
         want = {}

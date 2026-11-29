@@ -1,0 +1,236 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] aic8800: X1600 power on the HiBy R1, 5 GHz off by parameter
+
+The BSP holds the chip off at load and powers it for the first subsystem that
+asks: the 32 kHz clock, REG_ON low then high, then the manual card detect of
+the radio SDIO host. Off removes the card, drops REG_ON and the clock.
+sdio_clock caps the bus clock once the function is enabled. disable_5g leaves
+the 5 GHz band unregistered.
+---
+diff --git a/aic8800_bsp/Makefile b/aic8800_bsp/Makefile
+index ccc4efe..8652d69 100644
+--- a/aic8800_bsp/Makefile
++++ b/aic8800_bsp/Makefile
+@@ -94,6 +94,7 @@ CONFIG_PLATFORM_ROCKCHIP ?= n
+ CONFIG_PLATFORM_ROCKCHIP2 ?= n
+ CONFIG_PLATFORM_ALLWINNER ?=n
+ CONFIG_PLATFORM_INGENIC_T20 ?= n
++CONFIG_PLATFORM_INGENIC ?= n
+ CONFIG_PLATFORM_AMLOGIC ?= n
+ CONFIG_PLATFORM_UBUNTU ?= y
+ 
+@@ -119,6 +120,8 @@ CROSS_COMPILE ?= /home/yaya/E/Allwinner/r818/Android10/android/prebuilts/gcc/lin
+ 
+ endif
+ 
++ccflags-$(CONFIG_PLATFORM_INGENIC) += -DCONFIG_PLATFORM_INGENIC
++
+ ifeq ($(CONFIG_PLATFORM_INGENIC_T20), y)
+ KDIR ?= /home/yaya/E/T40/kernel
+ ARCH ?= mips
+diff --git a/aic8800_bsp/aic_bsp_main.c b/aic8800_bsp/aic_bsp_main.c
+index 653a021..c8ae67a 100644
+--- a/aic8800_bsp/aic_bsp_main.c
++++ b/aic8800_bsp/aic_bsp_main.c
+@@ -409,12 +409,22 @@ module_param(testmode, int, 0660);
+ module_param(adap_test, int, 0660);
+ 
+ 
++#ifdef CONFIG_PLATFORM_INGENIC
++int aicbsp_ingenic_init(void);
++void aicbsp_ingenic_exit(void);
++#endif
++
+ static int __init aicbsp_init(void)
+ {
+ 	int ret;
+ 	printk("%s\n", __func__);
+ 	printk("RELEASE_DATE:%s\r\n", RELEASE_DATE);
+ 
++#ifdef CONFIG_PLATFORM_INGENIC
++	ret = aicbsp_ingenic_init();
++	if (ret)
++		return ret;
++#endif
+ 	aicbsp_info.cpmode = testmode;
+ 
+ 	aicbsp_resv_mem_init();
+@@ -424,6 +434,9 @@ static int __init aicbsp_init(void)
+ 	ret = platform_driver_register(&aicbsp_driver);
+ 	if (ret) {
+ 		pr_err("register platform driver failed: %d\n", ret);
++#ifdef CONFIG_PLATFORM_INGENIC
++		aicbsp_ingenic_exit();
++#endif
+ 		return ret;
+ 	}
+ 
+@@ -431,12 +444,18 @@ static int __init aicbsp_init(void)
+ 	ret = platform_device_add(aicbsp_pdev);
+ 	if (ret) {
+ 		pr_err("register platform device failed: %d\n", ret);
++#ifdef CONFIG_PLATFORM_INGENIC
++		aicbsp_ingenic_exit();
++#endif
+ 		return ret;
+ 	}
+ 
+ 	ret = sysfs_create_group(&(aicbsp_pdev->dev.kobj), &aicbsp_attribute_group);
+ 	if (ret) {
+ 		pr_err("register sysfs create group failed!\n");
++#ifdef CONFIG_PLATFORM_INGENIC
++		aicbsp_ingenic_exit();
++#endif
+ 		return ret;
+ 	}
+ 
+@@ -465,6 +484,9 @@ static void __exit aicbsp_exit(void)
+ 	aicbsp_resv_mem_deinit();
+ #ifdef CONFIG_PREALLOC_TXQ
+     aicwf_prealloc_txq_free();
++#endif
++#ifdef CONFIG_PLATFORM_INGENIC
++	aicbsp_ingenic_exit();
+ #endif
+ 	printk("%s\n", __func__);
+ }
+diff --git a/aic8800_bsp/aicsdio.c b/aic8800_bsp/aicsdio.c
+index 83f45cb..412bbb1 100644
+--- a/aic8800_bsp/aicsdio.c
++++ b/aic8800_bsp/aicsdio.c
+@@ -35,6 +35,63 @@ extern int sunxi_wlan_get_bus_index(void);
+ static int aicbsp_bus_index = -1;
+ #endif
+ 
++#ifdef CONFIG_PLATFORM_INGENIC
++#include <linux/gpio.h>
++extern const struct kernel_param_ops param_gpio_ops;
++extern int jzmmc_manual_detect(int index, int on);
++extern void ingenic_rtc32k_enable(void);
++extern void ingenic_rtc32k_disable(void);
++static int wlan_mmc_num;
++static int gpio_wlan_reg_on = -1;
++static int sdio_clock;
++static bool aicbsp_rtc32k_on;
++module_param(wlan_mmc_num, int, 0444);
++module_param_cb(gpio_wlan_reg_on, &param_gpio_ops, &gpio_wlan_reg_on, 0444);
++module_param(sdio_clock, int, 0444);
++
++int aicbsp_ingenic_init(void)
++{
++	int ret;
++
++	if (gpio_wlan_reg_on < 0) {
++		pr_err("aicbsp: no gpio_wlan_reg_on\n");
++		return -EINVAL;
++	}
++	ret = gpio_request_one(gpio_wlan_reg_on, GPIOF_OUT_INIT_LOW, "aic_wlan_reg_on");
++	if (ret)
++		pr_err("aicbsp: gpio_wlan_reg_on %d request failed: %d\n", gpio_wlan_reg_on, ret);
++	return ret;
++}
++
++void aicbsp_ingenic_exit(void)
++{
++	gpio_set_value(gpio_wlan_reg_on, 0);
++	gpio_free(gpio_wlan_reg_on);
++}
++
++static int aicbsp_ingenic_power(int on)
++{
++	if (on) {
++		if (!aicbsp_rtc32k_on) {
++			ingenic_rtc32k_enable();
++			aicbsp_rtc32k_on = true;
++		}
++		gpio_set_value(gpio_wlan_reg_on, 0);
++		msleep(100);
++		gpio_set_value(gpio_wlan_reg_on, 1);
++		msleep(100);
++		return jzmmc_manual_detect(wlan_mmc_num, 1);
++	}
++	jzmmc_manual_detect(wlan_mmc_num, 0);
++	gpio_set_value(gpio_wlan_reg_on, 0);
++	if (aicbsp_rtc32k_on) {
++		ingenic_rtc32k_disable();
++		aicbsp_rtc32k_on = false;
++	}
++	return 0;
++}
++#endif
++
+ #ifdef CONFIG_PLATFORM_AMLOGIC//for AML
+ #include <linux/amlogic/aml_gpio_consumer.h>
+ extern void sdio_reinit(void);
+@@ -586,6 +643,14 @@ static int aicbsp_platform_power_on(void)
+ 	sunxi_mmc_rescan_card(aicbsp_bus_index);
+ #endif //CONFIG_PLATFORM_ALLWINNER
+ 
++#ifdef CONFIG_PLATFORM_INGENIC
++	if (aicbsp_ingenic_power(1) < 0) {
++		aicbsp_unreg_sdio_notify();
++		aicbsp_ingenic_power(0);
++		return -1;
++	}
++#endif
++
+ 	if (down_timeout(&aic_chipup_sem, msecs_to_jiffies(2000)) == 0) {
+ 		aicbsp_unreg_sdio_notify();
+ 		if(aicbsp_load_fw_in_fdrv){
+@@ -600,6 +665,10 @@ static int aicbsp_platform_power_on(void)
+ 	sunxi_wlan_set_power(0);
+ #endif //CONFIG_PLATFORM_ALLWINNER
+ 
++#ifdef CONFIG_PLATFORM_INGENIC
++	aicbsp_ingenic_power(0);
++#endif
++
+ #ifdef CONFIG_PLATFORM_AMLOGIC
+         extern_wifi_set_enable(0);
+ #endif
+@@ -637,6 +706,9 @@ static void aicbsp_platform_power_off(void)
+ 	extern_wifi_set_enable(0);
+ #endif
+ 
++#ifdef CONFIG_PLATFORM_INGENIC
++	aicbsp_ingenic_power(0);
++#endif
+ 
+ 	sdio_dbg("%s\n", __func__);
+ }
+@@ -1942,6 +2014,13 @@ int aicwf_sdiov3_func_init(struct aic_sdio_dev *sdiodev)
+ 		sdio_dbg("Set SDIO Clock %d MHz\n", host->ios.clock/1000000);
+ 	}
+ #endif
++#endif
++#ifdef CONFIG_PLATFORM_INGENIC
++	if (sdio_clock > 0 && host->ios.clock > sdio_clock) {
++		host->ios.clock = sdio_clock;
++		host->ops->set_ios(host, &host->ios);
++		sdio_dbg("Set SDIO Clock %d MHz\n", host->ios.clock / 1000000);
++	}
+ #endif
+ 	sdio_release_host(sdiodev->func);
+ 
+diff --git a/aic8800_fdrv/rwnx_main.c b/aic8800_fdrv/rwnx_main.c
+index 1e2e73d..7565b73 100644
+--- a/aic8800_fdrv/rwnx_main.c
++++ b/aic8800_fdrv/rwnx_main.c
+@@ -541,6 +541,8 @@ module_param(aicwf_dbg_level, int, 0660);
+ int dynamic_pwr = 1;
+ module_param(dynamic_pwr, int, 0660);
+ #endif
++static bool disable_5g;
++module_param(disable_5g, bool, 0444);
+ int testmode = 0;
+ char aic_fw_path[200];
+ u8 chip_sub_id = 0;
+@@ -5979,7 +5981,7 @@ int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
+ 		goto err_lmac_reqs;
+ 
+ 	AICWFDBG(LOGINFO, "is 5g support = %d, vendor_info = 0x%02X\n", set_start_cfm.is_5g_support, set_start_cfm.vendor_info);
+-	rwnx_hw->band_5g_support = set_start_cfm.is_5g_support;
++	rwnx_hw->band_5g_support = set_start_cfm.is_5g_support && !disable_5g;
+ 	rwnx_hw->vendor_info = (feature.hwinfo < 0) ? set_start_cfm.vendor_info : feature.hwinfo;
+ 
+ 	ret = rwnx_send_get_fw_version_req(rwnx_hw, &fw_version);

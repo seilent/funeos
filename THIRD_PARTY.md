@@ -218,8 +218,11 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | funeOS kernel patches 0019 to 0023, `v1-kbuild-gzip-n.patch`, `v1-x1600-cpufreq.patch` and module `v1_cpufreq` (`kernel/modules/`; set `cpufreq` not in the R1 default) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | Linux commit `9564a8cf422d`, backported as `v1-kbuild-pound.patch` | `9564a8cf422d` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=9564a8cf422d | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver (SDK `drivers/power/cw2015_battery.c`, `include/linux/power/cw2015_battery.h`), which module `cw2015` comes from through hiby-custom-kernel (set `gauge`) | 4.4.94 | GPL-2.0-only | the Ingenic SDK above | `funeos-kernel-<tree hash>.tar.gz` |
+| AICSemi AIC8800 driver, modules `aic8800_bsp`, `aic8800_btlpm` and `aic8800_fdrv` from `src/SDIO/driver_fw/driver/aic8800` (AICSemi release `2026_0123_5f7be68d`) with `kernel/boards/r1/aic8800/0001-ingenic-r1.patch` and `0002-x1600-build.patch` (set `radio`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | GPL-2.0-only | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` (sha256 `69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4`), `funeos-kernel-<tree hash>.tar.gz` |
+| AICSemi AIC8800D80 firmware in `/lib/firmware/aic8800D80/`, the files of `kernel/boards/r1/aic8800/firmware.txt` from `src/SDIO/driver_fw/fw/aic8800D80` (AICSemi release `2026_0123_5f7be68d`, set `radio`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | no license text of its own (the archive's `debian/copyright` lists `src/*` under GPL-2) | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` |
 
-`kernel/build.sh source DIR` writes the same two tarballs; each release with an R1 image attaches them.
+`kernel/build.sh source DIR` writes the same two tarballs and copies the AIC8800 archive; each release with an R1 image
+attaches all three.
 
 ## Overlay Files
 
@@ -372,7 +375,10 @@ The release ships as built:
   `kernel/hbc3000/`.
 - The HiBy R1 `.upt` carries the kernel built here. It loads the stock binary modules in `/module_driver` that no set
   replaces (`license` GPL, GPL v2, or GPL and additional rights for `cywdhd` in their modinfo, no source published)
-  and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1.
+  and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1. An image with the `radio`
+  set (the default) also carries the AIC8800D80 firmware in `/lib/firmware/aic8800D80/`, from
+  `src/SDIO/driver_fw/fw/aic8800D80` of the AIC8800 archive, with no license text. Each file is byte equal to a stock
+  R1 v2.0 file, the two fmacfw files to stock's `fmacfw_8800d80_u02_ipc.bin` and `fmacfw_8800d80_h_u02_ipc.bin`.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
 - The `pb` `funeos` links libmad, libdemac and FDK AAC together. No Blockie image ships it; one that does carries the
   source of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.

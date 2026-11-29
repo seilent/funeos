@@ -9,6 +9,19 @@ user=ingenic_public:BFdg2f9B12
 total=1060590289
 sha=3e8c101b7c12667dcfed888e2eda63cfa833c6e20f22569e2b646c40f8523641
 n=${FUNEOS_FETCH_PARTS:-16}
+aic=$cache/aic8800
+aic_name=aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz
+aic_url=https://codeload.github.com/radxa-pkg/aic8800/tar.gz/b6e136a9fe30a4babf0dde5ba9d02313e1c99c30
+aic_sha=69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4
+
+mkdir -p "$aic"
+if ! echo "$aic_sha  $aic/$aic_name" | sha256sum -c --status 2> /dev/null; then
+    curl -sfL --retry 5 -o "$aic/$aic_name.tmp" "$aic_url" || { echo "kernel/fetch.sh: $aic_url not fetched" >&2; exit 1; }
+    echo "$aic_sha  $aic/$aic_name.tmp" | sha256sum -c --status ||
+        { rm -f "$aic/$aic_name.tmp"; echo "kernel/fetch.sh: sha256 mismatch for $aic_url" >&2; exit 1; }
+    mv "$aic/$aic_name.tmp" "$aic/$aic_name"
+fi
+echo "kernel/fetch.sh: $aic/$aic_name sha256 ok"
 
 mkdir -p "$dst"
 cd "$dst"

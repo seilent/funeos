@@ -24,8 +24,12 @@ marks() {
 }
 kernel_ok() {
     kt=$(cat /proc/sys/kernel/tainted 2> /dev/null)
-    oops=$(dmesg 2> /dev/null | tail -n +$((kd0 + 1)) | grep -c -E 'Oops|BUG:|Internal error')
-    echo "RESULT ramp kernel tainted ${kt0:-unread} to ${kt:-unread}, $oops oops lines since the start"
+    kl=$(dmesg 2> /dev/null | tail -n +$((kd0 + 1)))
+    oops=$(printf '%s\n' "$kl" | grep -c -E 'Oops|BUG:|Internal error')
+    warn=$(printf '%s\n' "$kl" | grep -c 'cut here')
+    kw=unread
+    [ -n "$kt" ] && kw=$(((kt >> 9) & 1))
+    echo "RESULT ramp kernel tainted ${kt0:-unread} to ${kt:-unread} (W $kw), $oops oops and $warn warnings since the start"
     [ -n "$kt" ] && [ -n "$kt0" ] || return 1
     [ "$oops" = 0 ] || return 1
     [ $((kt & 128)) = 0 ] || [ $((kt0 & 128)) != 0 ]

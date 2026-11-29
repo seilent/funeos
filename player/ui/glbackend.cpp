@@ -1843,6 +1843,7 @@ void GlBackend::drop_held()
         paths_.failed[kFailDrop]++;
         log_info("funeos: gl drop held %s: try %u why %u\n", run_.label, (unsigned)held_.t, (unsigned)held_.why);
     }
+    run_.in_hold = false;
     due_ = false;
     owed_ = {};
 }
@@ -1974,6 +1975,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     auto owe = [&] { return (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen); };
     auto held = [&] {
         held_ = GlHeld{why_, (uint8_t)t, miss_, -1, 0, ups_};
+        held_.n = std::exchange(run.in_hold, true) ? holds_ : ++holds_;
         for (int i = 0; i < f.n && held_.stale_op < 0; i++)
             if (stale[(size_t)i]) {
                 held_.stale_op = i;
@@ -2144,6 +2146,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         s = run(f, src, p, now, h, o);
     if (s == Shown::Held)
         return s;
+    run_.in_hold = false;
     if (s == Shown::Cpu) {
         paths_.cpu++;
         if (!cls_)

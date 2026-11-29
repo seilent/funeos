@@ -350,6 +350,7 @@ struct GlHeld {
     int stale_op = -1;
     uint16_t stale_layer = 0;
     GlUps up;
+    uint32_t n = 0;
 };
 
 class GlBackend {
@@ -586,7 +587,7 @@ private:
         int holds = 0;
         bool lost = false, moved = false;
         uint32_t run = 0, post = 0;
-        bool post_stale = false, land = false, nostale_said = false;
+        bool post_stale = false, land = false, nostale_said = false, in_hold = false;
         int posts = 0;
     };
     struct Src : GlSources {
@@ -712,6 +713,7 @@ private:
     uint8_t why_ = 0;
     bool cls_ = false;
     GlHeld held_;
+    uint32_t holds_ = 0;
     struct SnapWhy {
         int step = 0, stale_op = -1;
         GlLowered lw = GlLowered::Ok;

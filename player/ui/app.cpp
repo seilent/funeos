@@ -21798,11 +21798,15 @@ void App::tick_at(int64_t now)
         backend_.tick(animating());
         bool lag = up && gpu_lag(),
              run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed();
+        tick_lag_ = lag;
+        tick_stale_ = log_info_on() && home_layers_stale();
+        tick_ahead_ = false;
         if (log_info_on())
             np_rest_note(lag, run, now);
         if (lag && run) {
             gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
         } else if (lag && now >= gpu_ahead_at_ && !down_tick_) {
+            tick_ahead_ = true;
             uint64_t sent = backend_.stats().upload;
             uint32_t skips = backend_.table_skips();
             bool touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
@@ -26409,6 +26413,19 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     fd::Shown s = backend_.show(f, AppSrc(*this, ops), p, now, h, o);
 #ifdef FD_BOARD_A105
     gpu_show_src_ = nullptr;
+    if (s == fd::Shown::Held && log_info_on()) {
+        GlHeld hd = backend_.held();
+        const GlUps& u = hd.up;
+        if (std::exchange(held_said_, hd.n) != hd.n)
+            log_info("funeos: gl held %s, hold %u: why %u try %u, stale op %d layer %u, miss op %d why %u, budget %lld "
+                     "hook %lld paint %lld twins %lld, short key %d rows %d of %d at %lld, skips %u warmmiss %u "
+                     "bindhold %u, ahead %lld tick ahead %lld prep %lld, tick lag %d home stale %d rest pass %d\n",
+                     f.label, hd.n, (unsigned)hd.why, (unsigned)hd.t, hd.stale_op, (unsigned)hd.stale_layer,
+                     hd.miss.op, (unsigned)hd.miss.why, (long long)u.budget, (long long)u.hook, (long long)u.paint,
+                     (long long)u.twins, u.miss_key, u.miss_rows, u.miss_h, (long long)u.miss_budget, u.skips,
+                     u.warmmiss, u.bindhold, (long long)u.ahead, (long long)u.tick_ahead, (long long)u.tick_prep,
+                     (int)tick_lag_, (int)tick_stale_, (int)tick_ahead_);
+    }
 #endif
     if (mt.rows != m0.rows)
         log_info("funeos: maps px %u solid %u mixed %u skipped %u repeat %u builds %u\n", mt.inked - m0.inked,

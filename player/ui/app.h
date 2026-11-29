@@ -5024,8 +5024,8 @@ private:
     int np_gate_ = 0;
     bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, lyr_exit_key_ = false, nav_held_ = false;
 #ifdef FD_BOARD_A105
-    bool down_tick_ = false;
-    uint32_t ahead_tskips_ = 0;
+    bool down_tick_ = false, tick_lag_ = false, tick_stale_ = false, tick_ahead_ = false;
+    uint32_t ahead_tskips_ = 0, held_said_ = 0;
     int64_t ahead_cap_ = -1, ahead_painted_ = 0;
     uint64_t ahead_sent_ = 0;
 #endif

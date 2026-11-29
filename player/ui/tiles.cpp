@@ -19,6 +19,9 @@ static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a pre
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
 constexpr size_t kGridBytes = thumb_pixels(std_px(kGridTile)) * sizeof(Pix);
 constexpr size_t kGridCost = board::kMem.ledger ? page_round(kGridBytes) : kGridBytes + 64;
+constexpr size_t kSlotBytes = (size_t)kSaverSlot * kSaverSlot * sizeof(Pix);
+constexpr size_t kSlotPages = board::kMem.ledger && kSlotBytes >= kOwnMapBytes ? page_round(kSlotBytes) : kSlotBytes;
+constexpr size_t kSlotCost = kSlotPages == kSlotBytes ? kSlotBytes + 64 : kSlotPages;
 
 inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
 
@@ -60,6 +63,7 @@ uint64_t TileCache::key(const ArtSource& s, int px) const
 
 void TileCache::set_library(std::shared_ptr<const Snapshot> s)
 {
+    slot_reset();
     snap_ = std::move(s);
     for (auto it = map_.begin(); it != map_.end();) {
         if (it->second.ok) {
@@ -91,6 +95,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
 
 void TileCache::reload()
 {
+    slot_reset();
     map_.clear();
     lru_.clear();
     bytes_ = 0;
@@ -643,6 +648,9 @@ void TileCache::mem_regions(std::vector<MemRegion>& out) const
 {
     for (const auto& e : map_)
         mem_region(out, "tiles", e.second.img.mem);
+    for (const std::shared_ptr<const Image>& i : {slot_.img, slot_.wait})
+        if (i)
+            mem_region(out, "tiles.saver", i->mem);
     if (snap_)
         snapshot_regions(*snap_, out);
 }
@@ -652,6 +660,17 @@ bool TileCache::pump()
     if (!svc_)
         return false;
     bool any = false;
+    DecodeDone d;
+    d.kind = DecodeFor::Saver;
+    if (svc_->take_decode(d) && slot_.asked && d.id == slot_.want) {
+        slot_.asked = false;
+        if (d.ok && d.img)
+            slot_.wait = std::move(d.img);
+        else if (d.held || d.room)
+            slot_.held = true;
+        else
+            slot_.failed = d.id;
+    }
     ArtResult r;
     while (svc_->take(r)) {
         if (r.ok && (r.img.w != r.px || r.img.h != r.px)) {
@@ -736,7 +755,7 @@ bool TileCache::pump()
     }
     if constexpr (board::kArtPreload)
         feed();
-    return any;
+    return slot_settle() || any;
 }
 
 void TileCache::drop(std::unordered_map<uint64_t, Entry>::iterator it)
@@ -843,6 +862,7 @@ size_t TileCache::yield(size_t want, const Image* keep)
         return 0;
     for (uint64_t k : out)
         drop(map_.find(k));
+    slot_settle();
     return freed;
 }
 
@@ -870,6 +890,129 @@ bool TileCache::ahead_room(size_t cost, bool evict)
         if (evict)
             drop(map_.find(k));
     return true;
+}
+
+long TileCache::saver_need_kb() { return 256 + (long)((kSlotPages + 512) >> 10); }
+
+bool TileCache::saver_source(uint32_t track, ArtSource& out)
+{
+    if (remote_track(track)) {
+        std::string id, ref;
+        return remote_ && remote_(track, id, ref) && svc_ready(id, ref, kSaverSlot, SvcArtPrio::Queue, out);
+    }
+    ArtSource alt;
+    return resolve(track, out, alt) && out.kind != ArtKind::None;
+}
+
+uint64_t TileCache::saver_key(uint32_t track)
+{
+    ArtSource s;
+    return saver_source(track, s) ? key(s, kSaverSlot) : 0;
+}
+
+uint64_t TileCache::saver_key(uint32_t serial, const std::string& handle, uint32_t crc)
+{
+    uint64_t v[3] = {serial, crc, hash64(handle)};
+    uint64_t k = hash64(std::string_view((const char*)v, sizeof v));
+    return k ? k : 1;
+}
+
+bool TileCache::saver_ask(uint32_t track)
+{
+    ArtSource s;
+    if (!svc_ || !saver_source(track, s))
+        return false;
+    DecodeAsk a;
+    a.id = key(s, kSaverSlot);
+    a.src = std::move(s);
+    return slot_want(std::move(a));
+}
+
+bool TileCache::saver_ask(uint64_t key, const std::vector<uint8_t>& jpg)
+{
+    if (!svc_ || !key || jpg.empty())
+        return false;
+    DecodeAsk a;
+    a.id = key;
+    a.bytes = jpg;
+    return slot_want(std::move(a));
+}
+
+bool TileCache::slot_want(DecodeAsk a)
+{
+    if (a.id == slot_.failed)
+        return false;
+    if (a.id != slot_.want) {
+        saver_drop();
+        a.kind = DecodeFor::Saver;
+        a.w = a.h = kSaverSlot;
+        a.need = saver_need_kb();
+        slot_.want = a.id;
+        slot_.ask = std::move(a);
+    } else if (slot_.img || slot_.wait || slot_.asked) {
+        return true;
+    }
+    slot_.held = false;
+    slot_send();
+    return true;
+}
+
+void TileCache::slot_send()
+{
+    slot_.capped = !ahead_room(kSlotCost, false);
+    if (slot_.capped)
+        return;
+    slot_.asked = true;
+    svc_->decode(slot_.ask);
+}
+
+bool TileCache::slot_settle()
+{
+    if (!slot_.wait) {
+        if (slot_.capped && !slot_.asked && svc_)
+            slot_send();
+        return false;
+    }
+    size_t c = tile_cost(*slot_.wait);
+    slot_.capped = !ahead_room(c, true);
+    if (slot_.capped)
+        return false;
+    slot_.img = std::move(slot_.wait);
+    slot_.cost = c;
+    bytes_ += c;
+    if constexpr (board::kMem.ledger)
+        publish(this, bytes_);
+    rev_++;
+    return true;
+}
+
+bool TileCache::saver_rush()
+{
+    if (!svc_ || !slot_.asked)
+        return false;
+    svc_->rush(DecodeFor::Saver, slot_.want);
+    return true;
+}
+
+void TileCache::saver_drop()
+{
+    if (svc_ && slot_.asked)
+        svc_->decode(DecodeAsk{});
+    if (slot_.img) {
+        bytes_ -= slot_.cost;
+        if constexpr (board::kMem.ledger)
+            publish(this, bytes_);
+        rev_++;
+    }
+    uint64_t failed = slot_.failed;
+    slot_ = Slot{};
+    slot_.failed = failed;
+}
+
+void TileCache::slot_reset()
+{
+    saver_drop();
+    slot_.failed = 0;
 }
 
 void TileCache::pin(uint32_t track)

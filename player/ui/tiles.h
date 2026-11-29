@@ -148,6 +148,21 @@ public:
     }
     void shot_list_ranks(std::vector<std::pair<uint32_t, int>>* out) { list_ranks_ = out; }
 #endif
+    uint64_t saver_key(uint32_t track);
+    static uint64_t saver_key(uint32_t serial, const std::string& handle, uint32_t crc);
+    bool saver_ask(uint32_t track);
+    bool saver_ask(uint64_t key, const std::vector<uint8_t>& jpg);
+    bool saver_rush();
+    void saver_drop();
+    std::shared_ptr<const Image> saver_slot(uint64_t key) const
+    {
+        return key && key == slot_.want ? slot_.img : nullptr;
+    }
+    bool saver_pending(uint64_t key) const { return key && key == slot_.want && !slot_.img; }
+    uint64_t saver_want() const { return slot_.want; }
+    bool saver_held() const { return slot_.held; }
+    bool saver_failed(uint64_t key) const { return key && key == slot_.failed; }
+    static long saver_need_kb();
     void set_preload(bool ok, uint32_t top, int gap_ms);
     void stop_preload();
     bool preload_left() const { return svc_ && svc_->running() && snap_ && pre_i_ < snap_->albums(); }
@@ -195,6 +210,18 @@ private:
     struct TrackArt {
         ArtSource src, alt;
     };
+    struct Slot {
+        uint64_t want = 0, failed = 0;
+        DecodeAsk ask;
+        bool asked = false, held = false, capped = false;
+        std::shared_ptr<const Image> img, wait;
+        size_t cost = 0;
+    };
+    bool saver_source(uint32_t track, ArtSource& out);
+    bool slot_want(DecodeAsk a);
+    void slot_send();
+    bool slot_settle();
+    void slot_reset();
     bool source(uint32_t album, ArtSource& out);
     bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
                    SvcArtState* state = nullptr);
@@ -230,6 +257,7 @@ private:
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
     size_t bytes_ = 0;
+    Slot slot_;
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;
     uint64_t first_key_ = 0;
     int first_px_ = 0;

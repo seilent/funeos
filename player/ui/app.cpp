@@ -7634,9 +7634,11 @@ void App::card_back()
     cover_img_.reset();
     cover_tile_ = nullptr;
     cover_img_id_ = cover_img_key_ = cover_key_ = cover_asked_ = cover_fail_ = cover_held_ = 0;
+    cover_room_ = RoomWait{};
     if (ground_asked_ && bd_src_)
         bd_src_->ground(GroundAsk{});
-    ground_for_ = ground_asked_ = ground_fail_ = ground_held_ = 0;
+    ground_for_ = ground_asked_ = ground_fail_ = 0;
+    ground_room_ = RoomWait{};
     if (mv_asked_ && bd_src_)
         bd_src_->mv(MvAsk{});
     mv_asked_ = mv_fail_ = mv_held_ = 0;
@@ -7647,6 +7649,10 @@ void App::card_back()
     if (fold_asked_ && bd_src_)
         bd_src_->fold(FoldAsk{});
     fold_want_ = fold_asked_ = fold_fail_ = fold_held_ = 0;
+    slot_key_ = slot_fail_ = slot_rushed_ = 0;
+    slot_track_ = kNone;
+    slot_room_ = swap_room_ = RoomWait{};
+    room_freed();
     drop_art_ask();
     lyrics_.track = kNone;
     bd_want_ = 0;
@@ -9805,11 +9811,107 @@ std::shared_ptr<const Saver::Words> App::saver_words(int64_t dur) const
     return w;
 }
 
-const Image* App::saver_art()
+const Image* App::saver_thumb()
 {
     if (phone_track_)
         return art_.matches(phone_view_) ? &art_.np : nullptr;
     return player_ ? tiles_.track(player_->track(), std_px(kNpArt)) : nullptr;
+}
+
+Saver::Art App::saver_art()
+{
+    Saver::Art a;
+    a.thumb = saver_thumb();
+    bool phone = phone_track_ && art_.matches(phone_view_) && !art_.jpg.empty() &&
+                 slot_key_ == TileCache::saver_key(art_.serial, art_.handle, art_.crc);
+    if (slot_key_ && (phone || (!phone_track_ && player_ && slot_track_ != kNone && slot_track_ == player_->track()))) {
+        a.full = tiles_.saver_slot(slot_key_);
+        a.pending = !a.full && !tiles_.saver_failed(slot_key_);
+    }
+    return a;
+}
+
+uint64_t App::saver_slot_key(int64_t now)
+{
+    int64_t lead = board::kSaverGroundCut ? kSaverGroundLeadMs : Saver::kLeadMs;
+    bool due = saver_armed() && now >= saver_from() + saver_after_ms_ - lead;
+    if (!player_ || (saver_.shown() ? saver_.mv() : !due || saver_mv_due()))
+        return 0;
+    if (phone_track_)
+        return art_.matches(phone_view_) && !art_.jpg.empty()
+                   ? TileCache::saver_key(art_.serial, art_.handle, art_.crc)
+                   : 0;
+    uint32_t t = player_->track();
+    if (t != slot_src_track_ || tiles_.gen() != slot_src_gen_ || (!slot_src_key_ && remote_track(t))) {
+        slot_src_track_ = t;
+        slot_src_gen_ = tiles_.gen();
+        slot_src_key_ = tiles_.saver_key(t);
+    }
+    return slot_src_key_;
+}
+
+void App::saver_slot_tick(int64_t now)
+{
+    uint64_t key = saver_slot_key(now);
+    if (key != slot_key_) {
+        if (slot_key_ && tiles_.saver_want() == slot_key_) {
+            tiles_.saver_drop();
+            room_freed();
+        }
+        slot_key_ = key;
+        slot_rushed_ = 0;
+        slot_room_ = RoomWait{};
+        slot_wait0_ = saver_.slot_waits();
+    }
+    slot_track_ = key && !phone_track_ ? player_->track() : kNone;
+    if (!key)
+        return;
+    bool failed = tiles_.saver_failed(key);
+    slot_fails_ += failed && slot_fail_ != key;
+    slot_fail_ = failed ? key : 0;
+    if (failed)
+        return;
+    if (tiles_.saver_want() == key && !tiles_.saver_held()) {
+        if (tiles_.saver_pending(key) && saver_.slot_waits() != slot_wait0_ && slot_rushed_ != key &&
+            tiles_.saver_rush())
+            slot_rushed_ = key;
+        return;
+    }
+    long need = TileCache::saver_need_kb() + (ground_asked_ ? ground_need_kb(kPortraitW, kPortraitH, true) : 0) +
+                (cover_asked_ ? cover_need_kb(kPortraitW, kPortraitH) : 0);
+    if (tiles_.saver_want() == key && !(slot_room_.id == key && slot_room_.held)) {
+        slot_room_ = RoomWait{key, need, room_seq_, true, true};
+        slot_holds_++;
+    }
+    bool was = slot_room_.id == key && slot_room_.held;
+    if (!room_wait(now, slot_room_, "saver art", key, need, true, saver_.shown() || room_still())) {
+        slot_holds_ += !was && slot_room_.held;
+        return;
+    }
+    if (phone_track_ ? tiles_.saver_ask(key, art_.jpg) : tiles_.saver_ask(player_->track())) {
+        slot_asks_++;
+        slot_rushed_ = 0;
+        slot_room_ = RoomWait{};
+    }
+    if (!phone_track_ && tiles_.saver_want() != key)
+        slot_src_track_ = kNone;
+}
+
+void App::saver_swap_tick(int64_t now)
+{
+    size_t bytes = 0;
+    uint64_t id = saver_.swap_want(now, bytes);
+    if (!id) {
+        swap_room_ = RoomWait{};
+        return;
+    }
+    bool was = swap_room_.id == id && swap_room_.held;
+    if (!room_wait(now, swap_room_, "saver swap", id, 256 + (long)((bytes + 512) >> 10), true,
+                   saver_.shown() || room_still())) {
+        swap_holds_ += !was && swap_room_.held;
+        return;
+    }
+    saver_.set_swap_room(id);
 }
 
 void App::saver_np(int64_t now)
@@ -9818,7 +9920,7 @@ void App::saver_np(int64_t now)
         np_restart_ = false;
     if (saver_.start_at() < 0 || (saver_.light_at() >= 0 && !np_restart_))
         return;
-    bool art = phone_track_ ? phone_view_.img.empty() || art_.matches(phone_view_) : saver_art() != nullptr;
+    bool art = phone_track_ ? phone_view_.img.empty() || art_.matches(phone_view_) : saver_thumb() != nullptr;
     if (!art && !phone_track_ && player_ && !remote_track(player_->track())) {
         const Image* tile = nullptr;
         uint64_t key = 0;
@@ -10310,11 +10412,14 @@ void App::saver_run_line(int64_t now)
         return;
     uint32_t us = fonts_.ahead_us() - saver_us0_, sync = saver_.sync_rasters() - saver_sync0_,
              tsync = saver_.tile_syncs() - saver_tsync0_, late = saver_.tile_lates() - saver_late0_,
-             held = fonts_.ahead_held() - saver_held0_;
+             held = fonts_.ahead_held() - saver_held0_, thumb = saver_.thumb_draws() - saver_thumb0_,
+             swaps = saver_.swaps() - saver_swap0_;
     int64_t span = std::max<int64_t>(1, now - saver_run_at_);
     log_info("funeos: saver run %lld ms: worker %u ms, %lld ms/s, sync rasters %u, ui thread tile builds %u, late "
-             "tile draws %u, worker asks held %u\n",
-             (long long)span, us / 1000, (long long)((int64_t)us / span), sync, tsync, late, held);
+             "tile draws %u, worker asks held %u, saver art asks %u, holds %u, failures %u, lanes first drawn from "
+             "the thumb %u, swaps %u, swap holds %u\n",
+             (long long)span, us / 1000, (long long)((int64_t)us / span), sync, tsync, late, held, slot_asks_,
+             slot_holds_, slot_fails_, thumb, swaps, swap_holds_);
     saver_run_mark(now);
 }
 
@@ -10326,6 +10431,9 @@ void App::saver_run_mark(int64_t now)
     saver_tsync0_ = saver_.tile_syncs();
     saver_late0_ = saver_.tile_lates();
     saver_held0_ = fonts_.ahead_held();
+    saver_thumb0_ = saver_.thumb_draws();
+    saver_swap0_ = saver_.swaps();
+    slot_asks_ = slot_holds_ = slot_fails_ = swap_holds_ = 0;
 }
 
 bool App::np_mask_due(int64_t now) const
@@ -10845,7 +10953,12 @@ void App::show_saver(int64_t now, uint32_t seed)
     saver_.show(now);
     mv_room_ = RoomWait{};
     mv_held_ = 0;
+    if constexpr (board::kSaverGroundCut) {
+        lay_room_ = RoomWait{};
+        saver_.set_lay_room(false);
+    }
     mv_tick(now);
+    saver_slot_tick(now);
     if (saver_.mv() && toast_.track())
         toast_.hide();
     if (t16_at_ >= 0 && t16_prep_at_ >= 0 && t16_prep_key_ == t16_key())
@@ -11011,6 +11124,7 @@ void App::hide_saver(int64_t now, Hide h)
         np_src_ = 0;
         full_redraw("hide_saver");
     }
+    saver_slot_tick(now);
     fonts_.begin_frame(kGlyphCap);
 }
 
@@ -11094,6 +11208,7 @@ void App::saver_start(int64_t now, bool local)
             saver_restore();
         }
     }
+    saver_slot_tick(now);
 }
 
 void App::saver_drop()
@@ -11213,6 +11328,7 @@ bool App::qp_back()
                 return false;
             pix_move(qp_loan_->mem, pix_of(qpl_));
             qp_loan_.reset();
+            room_freed();
             lay_key_ = loan_cover_ = 0;
             loan_shown_ = false;
             qpb_.ok = false;
@@ -11233,6 +11349,8 @@ void App::copy_cancel()
 {
     if (copy_dst_ && copy_dst_ == qp_loan_)
         lay_key_ = 0;
+    if (copy_own_ || copy_dst_)
+        room_freed();
     copy_own_.reset();
     copy_src_.reset();
     copy_bd_.reset();
@@ -11281,15 +11399,14 @@ void App::copy_tick(int64_t now)
         return;
     }
     bool due = !prefs().saver_blur && qp_loan_ && lay_key_ && saver_.shown() &&
-               saver_.laid_frame() == qp_loan_.get() && saver_ask_at_ <= now && now >= photo_at_;
-    if (!due || copy_own_)
+               saver_.laid_frame() == qp_loan_.get() && saver_ask_at_ <= now;
+    if (!due)
+        copy_room_ = RoomWait{};
+    if (!due || copy_own_ ||
+        !room_wait(now, copy_room_, "ground copy", lay_key_, (long)((px * sizeof(Pix)) >> 10), true,
+                   saver_.shown() || room_still()))
         return;
-    if (!cover_room(now, "ground copy", lay_key_, (long)((px * sizeof(Pix)) >> 10), nullptr)) {
-        photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
-        photo_at_ = now + photo_ms_;
-        return;
-    }
-    photo_ms_ = kAheadReadMs;
+    copy_room_ = RoomWait{};
     copy_own_ = screen_frame();
     copy_src_ = qp_loan_;
     copy_key_ = lay_key_;
@@ -11306,10 +11423,8 @@ void App::lay_take(LayDone& d, int64_t now)
         if (d.ok && loan) {
             loan_cover_ = id;
             ground_laid_ = 0;
-            photo_ms_ = kAheadReadMs;
         } else if (d.held) {
-            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
-            photo_at_ = now + photo_ms_;
+            photo_room_ = RoomWait{id, lay_cover_kb(), room_seq_, true, true};
         } else if (!d.ok && !d.cancelled) {
             cover_lay_none_ = id;
         }
@@ -11319,8 +11434,8 @@ void App::lay_take(LayDone& d, int64_t now)
         if (!d.held && !d.cancelled && id == want_photo())
             lay_none_ = id;
         if (d.held) {
-            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
-            photo_at_ = now + photo_ms_;
+            long frame = (long)(((size_t)kPortraitW * kPortraitH * sizeof(Pix)) >> 10);
+            photo_room_ = RoomWait{id, loan ? lay_need_kb() : lay_need_kb() + frame, room_seq_, true, true};
         }
         return;
     }
@@ -11329,7 +11444,6 @@ void App::lay_take(LayDone& d, int64_t now)
             a1_key_ = 0;
         return;
     }
-    photo_ms_ = kAheadReadMs;
     if (loan) {
         lay_key_ = id;
     } else {
@@ -11352,6 +11466,7 @@ void App::lay_take(LayDone& d, int64_t now)
     } else if (!loan) {
         a1_frame_.reset();
         a1_key_ = 0;
+        room_freed();
         return;
     } else {
         return;
@@ -11373,27 +11488,21 @@ void App::lay_ask(int64_t now)
         return;
     }
     if (lay_dst_ || !want || !consumer || bd_hold_ || phone_track() || lay_none_ == want || wait_wake_ ||
-        photo_held(want) || copy_dst_ || copy_own_ || now < photo_at_ || (np_.backdrop_ref() && ground_current()))
+        photo_held(want) || copy_dst_ || copy_own_ || (np_.backdrop_ref() && ground_current()))
         return;
     bool free = qp_loan_ ? qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get())
                          : pix_of(qpl_).size() == (size_t)kPortraitW * kPortraitH;
     std::shared_ptr<Image> dst;
     if (free) {
-        if (!cover_room(now, "lay", want, lay_need_kb(), nullptr)) {
-            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
-            photo_at_ = now + photo_ms_;
+        if (!room_wait(now, photo_room_, "lay", want, lay_need_kb(), true, saver_.shown() || room_still()))
             return;
-        }
         dst = loan_new();
     } else if (a1_) {
         bool reuse = a1_frame_ && a1_frame_.use_count() == 1 && a1_key_ != want;
         long frame = (long)(((size_t)kPortraitW * kPortraitH * sizeof(Pix)) >> 10);
         long need = reuse ? lay_need_kb() : lay_need_kb() + frame;
-        if (!cover_room(now, "lay", want, need, nullptr)) {
-            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
-            photo_at_ = now + photo_ms_;
+        if (!room_wait(now, photo_room_, "lay", want, need, true, saver_.shown() || room_still()))
             return;
-        }
         if (!reuse)
             a1_frame_ = std::shared_ptr<Image>(screen_frame());
         a1_key_ = 0;
@@ -11402,6 +11511,7 @@ void App::lay_ask(int64_t now)
     } else {
         return;
     }
+    photo_room_ = RoomWait{};
     LayAsk a;
     a.key = bd_want_;
     a.crc = bd_crc_;
@@ -11434,19 +11544,16 @@ uint64_t App::cover_lay_want()
 
 void App::cover_lay(int64_t now, uint64_t id)
 {
-    if (lay_dst_ || loan_cover_ == id || cover_lay_none_ == id || bd_hold_ || copy_dst_ || copy_own_ ||
-        now < photo_at_)
+    if (lay_dst_ || loan_cover_ == id || cover_lay_none_ == id || bd_hold_ || copy_dst_ || copy_own_)
         return;
     const Image* t = cover_tile_;
     size_t n = (size_t)t->w * t->h, px = (size_t)kPortraitW * kPortraitH;
     bool free = qp_loan_ ? qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get()) : pix_of(qpl_).size() == px;
     if (!free || t->w <= 0 || t->h <= 0 || t->mem.size() != n || n > px)
         return;
-    if (!cover_room(now, "lay", id, lay_cover_kb(), nullptr)) {
-        photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
-        photo_at_ = now + photo_ms_;
+    if (!room_wait(now, photo_room_, "lay", id, lay_cover_kb(), true, saver_.shown() || room_still()))
         return;
-    }
+    photo_room_ = RoomWait{};
     if (cover_lay_want() != id || cover_tile_ != t)
         return;
     std::shared_ptr<Image> dst = loan_new();
@@ -11471,10 +11578,6 @@ void App::cover_lay(int64_t now, uint64_t id)
 
 void App::lay_tick(int64_t now)
 {
-    bool cut = saver_.cut_pending();
-    if (cut_was_ && !cut)
-        photo_at_ = 0;
-    cut_was_ = cut;
     if (lay_none_ && lay_none_ != want_photo())
         lay_none_ = 0;
     if (cover_lay_none_ && cover_lay_none_ != cover_lay_want())
@@ -11513,6 +11616,7 @@ void App::lay_tick(int64_t now)
         a1_frame_.reset();
         a1_key_ = 0;
         a1_shown_ = false;
+        room_freed();
     }
 }
 
@@ -11538,8 +11642,8 @@ void App::ground_tick(int64_t now, bool show)
     if (id != ground_for_) {
         if (!cut) {
             ground_for_ = id;
-            ground_held_ = ground_fail_ = 0;
-            ground_wait_ms_ = kAheadReadMs;
+            ground_fail_ = 0;
+            ground_room_ = RoomWait{};
         }
         if (ground_asked_) {
             ground_asked_ = 0;
@@ -11547,6 +11651,8 @@ void App::ground_tick(int64_t now, bool show)
         }
     }
     if (ground_id_ != id) {
+        if (ground_keep_)
+            room_freed();
         ground_keep_.reset();
         ground_ref_.reset();
         ground_id_ = 0;
@@ -11554,21 +11660,18 @@ void App::ground_tick(int64_t now, bool show)
     if (!id)
         return;
     bool soon = !mv && ground_soon(now);
-    if (board::kSaverGroundCut && ground_keep_ && (saver_.latched_frame(ground_keep_) || (!at_show && !soon)))
+    if (board::kSaverGroundCut && ground_keep_ && (saver_.latched_frame(ground_keep_) || (!at_show && !soon))) {
         ground_keep_.reset();
-    if (ground_held_ && (now - ground_held_at_ >= ground_wait_ms_ ||
-                         (board::kSaverGroundCut && ground_held_lead_ && at_show)))
-        ground_held_ = 0;
+        room_freed();
+    }
+    if (!at_show && !soon)
+        ground_room_ = RoomWait{};
     bool have = ground_id_ && !ground_ref_.expired();
-    if (!have && id != ground_asked_ && id != ground_fail_ && !ground_held_ && (at_show || soon) &&
+    if (!have && id != ground_asked_ && id != ground_fail_ && (at_show || soon) &&
         (!board::kSaverGroundCut || saver_ask_at_ <= now)) {
         long need = ground_need_kb(kPortraitW, kPortraitH, true);
-        if (!cover_room(now, "ground", id, need, nullptr)) {
-            ground_held_ = id;
-            ground_held_at_ = now;
-            ground_held_lead_ = !at_show;
-            ground_wait_ms_ = std::min(ground_wait_ms_ * 2, kAheadBackoffMs);
-        } else {
+        if (room_wait(now, ground_room_, "ground", id, need, true, saver_.shown() || room_still())) {
+            ground_room_ = RoomWait{};
             GroundAsk a;
             a.id = id;
             std::shared_ptr<const BdImage> b = np_.backdrop_ref();
@@ -11596,10 +11699,7 @@ void App::ground_tick(int64_t now, bool show)
         ground_ref_ = ground_keep_;
         ground_id_ = d.id;
     } else if (d.held) {
-        ground_held_ = d.id;
-        ground_held_at_ = now;
-        ground_held_lead_ = !at_show;
-        ground_wait_ms_ = std::min(ground_wait_ms_ * 2, kAheadBackoffMs);
+        ground_room_ = RoomWait{d.id, ground_need_kb(kPortraitW, kPortraitH, true), room_seq_, true, true};
     } else {
         ground_fail_ = d.id;
     }
@@ -22102,6 +22202,7 @@ void App::tick_at(int64_t now)
     }
     powered_was_ = powered;
     ground_tick(now);
+    saver_slot_tick(now);
     mv_tick(now);
     if (saver_armed() && now - saver_from() >= saver_after_ms_ - kT16PrepMs && now - saver_from() < saver_after_ms_ &&
         t16_prep_at_ < 0 && t16_staged(now)) {
@@ -22169,17 +22270,17 @@ void App::tick_at(int64_t now)
         if (saver_.stage(now) == Saver::Stage::Hold && now >= saver_.out_at() - kOutPrepMs)
             np_out_prep(now);
         if constexpr (board::kSaverGroundCut) {
-            bool want = saver_.lay_wanted(now) && now >= lay_room_at_;
-            bool room =
-                want && cover_room(now, "ground", bd_want_, ground_need_kb(kPortraitW, kPortraitH, true), nullptr);
-            if (want && !room) {
-                lay_room_ms_ = std::min(lay_room_ms_ * 2, kAheadBackoffMs);
-                lay_room_at_ = now + lay_room_ms_;
-            } else if (room) {
-                lay_room_ms_ = kAheadReadMs;
+            if (!saver_.lay_wanted(now)) {
+                lay_room_ = RoomWait{};
+                saver_.set_lay_room(false);
+            } else if (room_wait(now, lay_room_, "ground", std::max<uint64_t>(bd_want_, 1),
+                                 ground_need_kb(kPortraitW, kPortraitH, true), true, saver_.shown() || room_still())) {
+                saver_.set_lay_room(true);
+            } else if (lay_room_.held) {
+                saver_.set_lay_room(false);
             }
-            saver_.set_lay_room(room);
         }
+        saver_swap_tick(now);
         saver_.step(now);
         saver_.ask(now);
         if constexpr (board::kSaverGroundCut) {
@@ -22203,6 +22304,10 @@ void App::tick_at(int64_t now)
             saver_restore();
     } else {
         saver_.release_lanes(now);
+        if constexpr (board::kSaverGroundCut) {
+            lay_room_ = RoomWait{};
+            saver_.set_lay_room(false);
+        }
         if (board::kSaverGroundCut && (copy_dst_ || copy_own_))
             copy_cancel();
         if (wake_.t0 < 0) {
@@ -22715,16 +22820,11 @@ void App::backdrop_tick(int64_t now)
     bool held = board::kSaverGroundCut && (saver_ask_at_ > now || (lay_wanted() && saver_.shown())), wait = false;
     if (board::kSaverGroundCut && !held && !cover && bd_ask_ && bd_want_ &&
         (np_.handed() || (waking && saver_.laid_ground())) &&
-        (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_ || !np_.backdrop_image())) {
-        wait = now < bd_room_at_ ||
-               !cover_room(now, "backdrop", bd_want_, backdrop_need_kb(kPortraitW, kPortraitH), nullptr);
-        if (wait && now >= bd_room_at_) {
-            bd_room_ms_ = std::min(bd_room_ms_ * 2, kAheadBackoffMs);
-            bd_room_at_ = now + bd_room_ms_;
-        } else if (!wait) {
-            bd_room_ms_ = kAheadReadMs;
-        }
-    }
+        (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_ || !np_.backdrop_image()))
+        wait = !room_wait(now, bd_room_, "backdrop", bd_want_, backdrop_need_kb(kPortraitW, kPortraitH), true,
+                          saver_.shown() || room_still());
+    if (!wait)
+        bd_room_ = RoomWait{};
     if (!held && !wait && (cover != bd_cover_ || (!cover && bd_ask_))) {
         bd_cover_ = cover;
         bd_ask_ = false;
@@ -22858,7 +22958,7 @@ bool App::room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, lon
         w.need = need;
         w.yield = yield;
         w.seq = room_seq_;
-        if (!still && cover_anon_ < 0 && cover_avail_ < 0) {
+        if (!still && (cover_anon_ < 0 || cover_avail_ < 0 || now - cover_read_at_ >= kAheadReadMs)) {
             w.held = w.unread = true;
             return false;
         }
@@ -22942,25 +23042,26 @@ void App::cover_tick(int64_t now)
     if (want != cover_want_) {
         cover_want_ = want;
         cover_held_ = cover_fail_ = 0;
-        cover_wait_ms_ = kAheadReadMs;
+        cover_room_ = RoomWait{};
         if (cover_asked_) {
             cover_asked_ = 0;
             bd_src_->cover(CoverAsk{});
         }
     }
     cover_wait_ = wait;
-    if (want && cover_held_ == want && now - cover_held_at_ >= cover_wait_ms_)
-        cover_held_ = 0;
-    if (!held && want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_ && !cover_held_) {
+    if (!held && want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_) {
         if (cover_img_ && cover_img_id_ == want) {
             if (!keep)
                 show_cover(cover_img_, want, now);
-        } else if (!cover_room(now, "cover", want, cover_need_kb(kPortraitW, kPortraitH), cover_tile_)) {
-            cover_held_ = want;
-            cover_held_at_ = now;
-            cover_wait_ms_ = std::min(cover_wait_ms_ * 2, kAheadBackoffMs);
-            cover_drop();
+        } else if (!room_wait(now, cover_room_, "cover", want, cover_need_kb(kPortraitW, kPortraitH), true,
+                              saver_.shown() || room_still(), cover_tile_)) {
+            if (cover_room_.held && cover_held_ != want) {
+                cover_held_ = want;
+                cover_drop();
+            }
         } else {
+            cover_held_ = 0;
+            cover_room_ = RoomWait{};
             CoverAsk a;
             a.id = want;
             a.w = kPortraitW;
@@ -22990,8 +23091,7 @@ void App::cover_tick(int64_t now)
             show_cover(cover_img_, d.id, now);
     } else if (d.held) {
         cover_held_ = d.id;
-        cover_read_at_ = cover_held_at_ = now;
-        cover_wait_ms_ = std::min(cover_wait_ms_ * 2, kAheadBackoffMs);
+        cover_room_ = RoomWait{d.id, cover_need_kb(kPortraitW, kPortraitH), room_seq_, true, true};
         cover_drop();
     } else {
         cover_fail_ = d.id;

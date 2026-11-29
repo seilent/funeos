@@ -5787,6 +5787,33 @@ void saver_forms()
         std::vector<uint8_t> none;
         tile_into(art, text_px(tok::saverTileH1), text_px(tok::saverTileH1), 0, up, none);
     }, 10);
+    std::vector<uint32_t> slot_px((size_t)kSaverSlot * kSaverSlot);
+    for (size_t i = 0; i < slot_px.size(); i++)
+        slot_px[i] = (uint32_t)(i * 2654435761u) & 0xFFFFFF;
+    Image slot = Image::from_portrait(slot_px.data(), kSaverSlot, kSaverSlot);
+    struct CutRow {
+        const char* label;
+        fx size;
+        int angle;
+    };
+    const char* const cut_forms[] = {"tile", "area", "box then area", "box then tile", "box then turn"};
+    for (const CutRow& r : {CutRow{"s6", tok::saverTileS6, 0}, CutRow{"m", tok::saverTileM, 0},
+                            CutRow{"h1", tok::saverTileH1, 0}, CutRow{"k3", tok::saverTileK3, 0},
+                            CutRow{"a5", tok::saverTileA5, 45}}) {
+        int w = std_px(r.size), s = kSaverSlot, form = cut_form(s, w, w, r.angle, true);
+        char name[96];
+        snprintf(name, sizeof name, "saver cut %s %d px from the %d px slot, %s", r.label, w, s, cut_forms[form]);
+        bench(name, w * w, [&] {
+            Image b;
+            const Image& from = cut_box(slot, form, w, w, b);
+            for (int k = 0; k < board::kSaverPhases; k++) {
+                fx sx = (fx)(k * kOne / board::kSaverPhases), sy = r.angle ? sx : 0;
+                Image t;
+                std::vector<uint8_t> cov;
+                cut_phase(from, form, w, w, r.angle, sx, sy, t, cov);
+            }
+        }, 10);
+    }
     std::vector<uint32_t> ground_px((size_t)kPx);
     for (size_t i = 0; i < ground_px.size(); i++)
         ground_px[i] = (uint32_t)(i * 40503u) & 0x3F3F3F;

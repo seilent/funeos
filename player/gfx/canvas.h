@@ -191,6 +191,17 @@ private:
 template <class F, class L>
 void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& out, std::vector<uint8_t>& cov,
                fx sx = 0, fx sy = 0, bool edges = false);
+template <class F, class L>
+void area_into(const ImageT<F, L>& src, int w, int h, ImageT<F, L>& out, std::vector<uint8_t>& cov, fx sx = 0,
+               fx sy = 0, bool edges = false);
+constexpr int kCutTile = 0, kCutArea = 1, kCutBoxArea = 2, kCutBoxUp = 3, kCutBoxTurn = 4;
+int cut_form(int side, int w, int h, int angle, bool slot);
+uint32_t cut_src(int side, int w, int h, int angle, bool slot, int phases);
+template <class F, class L>
+const ImageT<F, L>& cut_box(const ImageT<F, L>& src, int form, int w, int h, ImageT<F, L>& box);
+template <class F, class L>
+void cut_phase(const ImageT<F, L>& from, int form, int w, int h, int angle, fx sx, fx sy, ImageT<F, L>& tile,
+               std::vector<uint8_t>& cover);
 
 #ifdef FD_ROT
 Rect mem_rect(Rect portrait);

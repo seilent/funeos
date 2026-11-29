@@ -1400,6 +1400,10 @@ void shot_phone_art(App& app)
         if (img)
             thumb_image(th.mem[i].data(), th.px[i], *img);
     }
+    if (bt_jpeg_size(b.data(), b.size(), e.w, e.h)) {
+        e.crc = crc32(b.data(), b.size());
+        e.jpg = std::move(b);
+    }
     app.phone_art(e);
 }
 

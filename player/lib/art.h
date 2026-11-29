@@ -57,6 +57,8 @@ constexpr size_t thumb_work(int top)
 }
 constexpr size_t kArtArena = board::kMem.art_source + thumb_work(kThumbMax);
 constexpr size_t kBtArtArena = board::kMem.bt_art_source + thumb_work(kThumbMax);
+constexpr int kSaverLaneMax = std_px(tok::saverTileK3);
+constexpr int kSaverSlot = (kSaverLaneMax * 5 + 3) / 4;
 
 enum class ArtStatus { Ok, Capped, Failed, Io, Stopped, Memory };
 enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };
@@ -102,9 +104,19 @@ struct Thumbs {
     std::function<void()> on_size, on_read;
 };
 
+struct PixSink {
+    void (*put)(void* ctx, int y, const unsigned char* rgb) = nullptr;
+    void* ctx = nullptr;
+    bool (*start)(void* ctx, int w, int h) = nullptr;
+};
+
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why,
                      uint64_t file_size = 0);
 ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, std::string* why);
+ArtStatus decode_rows(int fd, uint64_t off, uint64_t len, ArtKind kind, int w, int h, Arena& arena,
+                      const PixSink& sink, const std::atomic<bool>* stop, std::string* why, int adam7 = 0);
+ArtStatus decode_rows_mem(const uint8_t* p, size_t n, int w, int h, Arena& arena, const PixSink& sink,
+                          const std::atomic<bool>* stop, std::string* why, int adam7 = 0);
 template <class L>
 ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, ImageT<X888, L>& out,
                           std::string* why);
@@ -356,6 +368,29 @@ struct MvDone {
     std::vector<uint32_t> map;
 };
 
+enum class DecodeFor : uint8_t { Saver };
+constexpr int kDecodeKinds = (int)DecodeFor::Saver + 1;
+
+struct DecodeAsk {
+    DecodeFor kind = DecodeFor::Saver;
+    uint64_t id = 0;
+    ArtSource src;
+    std::vector<uint8_t> bytes;
+    int w = 0, h = 0;
+    long need = 0;
+    bool urgent = false;
+};
+
+struct DecodeDone {
+    DecodeFor kind = DecodeFor::Saver;
+    uint64_t id = 0;
+    bool ok = false, held = false, room = false;
+    ArtStatus status = ArtStatus::Ok;
+    std::string why;
+    std::shared_ptr<const Image> img;
+    size_t arena_peak = 0;
+};
+
 long cover_need_kb(int w, int h);
 long ground_need_kb(int w, int h, bool frame);
 long mv_need_kb(int w, int h);
@@ -484,6 +519,9 @@ public:
     void cover(CoverAsk a);
     bool take_cover(CoverDone& out);
     uint32_t covers_built() const { return covers_built_.load(); }
+    void decode(DecodeAsk a);
+    void rush(DecodeFor kind, uint64_t id);
+    bool take_decode(DecodeDone& out);
     void set_shade(const int* plain, const int* folded, uint32_t bg)
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -648,6 +686,12 @@ private:
     bool cover_room(const char* what, uint64_t id, long need, long* seen = nullptr);
     bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak);
     void cover_job(CoverAsk& a);
+    void decode_job(DecodeAsk& a);
+    int decode_pick(bool urgent) const;
+    bool decode_any() const
+    {
+        return std::any_of(std::begin(decodes_), std::end(decodes_), [](const DecodeSlot& d) { return d.pending; });
+    }
     void fold_job(FoldAsk& a);
     bool tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, size_t& peak);
     void ground_job(GroundAsk& a);
@@ -769,6 +813,14 @@ private:
     std::function<bool(long&, long&)> cover_mem_;
     long cover_gate_kb_ = board::kMem.gate_total_kb;
     std::atomic<uint32_t> covers_built_{0};
+    struct DecodeSlot {
+        DecodeAsk ask;
+        bool pending = false;
+        uint64_t want = 0, fly = 0;
+        std::deque<DecodeDone> done;
+    };
+    DecodeSlot decodes_[kDecodeKinds];
+    std::atomic<bool> decode_stop_[kDecodeKinds] = {};
     GroundAsk ground_ask_;
     uint64_t ground_want_ = 0;
     bool ground_pending_ = false;

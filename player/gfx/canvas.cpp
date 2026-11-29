@@ -416,6 +416,180 @@ template void tile_into(const ImageT<X888, Rows>&, int, int, int, ImageT<X888, R
 template void tile_into(const ImageT<R565, Rows>&, int, int, int, ImageT<R565, Rows>&, std::vector<uint8_t>&, fx,
                         fx, bool);
 
+namespace {
+
+struct AreaTap {
+    int j0 = 0, n = 0;
+    size_t at = 0;
+    uint64_t sum = 0;
+};
+
+void area_axis(int n_out, int n_src, int len, fx s, std::vector<AreaTap>& taps, std::vector<uint32_t>& wt)
+{
+    taps.assign((size_t)n_out, AreaTap{});
+    wt.clear();
+    for (int i = 0; i < n_out; i++) {
+        AreaTap& t = taps[(size_t)i];
+        t.at = wt.size();
+        int64_t a = std::max<int64_t>((int64_t)i << 16, s);
+        int64_t b = std::min<int64_t>((int64_t)(i + 1) << 16, s + ((int64_t)len << 16));
+        if (b <= a)
+            continue;
+        int64_t sa = (a - s) * n_src / len, sb = (b - s) * n_src / len;
+        t.j0 = (int)(sa >> 16);
+        int j1 = (int)std::min<int64_t>((sb - 1) >> 16, n_src - 1);
+        for (int j = t.j0; j <= j1; j++) {
+            int64_t lo = std::max<int64_t>(sa, (int64_t)j << 16), hi = std::min<int64_t>(sb, (int64_t)(j + 1) << 16);
+            uint32_t v = (uint32_t)std::max<int64_t>(hi - lo, 0);
+            wt.push_back(v);
+            t.sum += v;
+        }
+        t.n = (int)(wt.size() - t.at);
+    }
+}
+
+}
+
+template <class F, class L>
+void area_into(const ImageT<F, L>& src, int w, int h, ImageT<F, L>& out, std::vector<uint8_t>& cov, fx sx, fx sy,
+               bool edges)
+{
+    bool shifted = sx || sy;
+    out.w = w + (sx ? 1 : 0);
+    out.h = h + (sy ? 1 : 0);
+    out.mem.assign((size_t)out.w * out.h, F::pack(0));
+    bool strip = edges && shifted && !(sx && sy);
+    cov.assign(strip ? (size_t)2 * (sx ? out.h : out.w) : shifted ? (size_t)out.w * out.h : 0, 0);
+    if (src.w <= 0 || src.h <= 0 || w <= 0 || h <= 0)
+        return;
+    auto part = [](int64_t at, int64_t lo, int64_t hi) {
+        return std::clamp<int64_t>(std::min(at + 65536, hi) - std::max(at, lo), 0, 65536);
+    };
+    std::vector<AreaTap> tx, ty;
+    std::vector<uint32_t> wx, wy;
+    area_axis(out.w, src.w, w, sx, tx, wx);
+    area_axis(out.h, src.h, h, sy, ty, wy);
+    std::vector<uint64_t> row((size_t)out.w * 3), acc((size_t)out.w * 3);
+    int have = -1;
+    for (int y = 0; y < out.h; y++) {
+        const AreaTap& t = ty[(size_t)y];
+        if (!t.n)
+            continue;
+        std::fill(acc.begin(), acc.end(), 0);
+        for (int k = 0; k < t.n; k++) {
+            int j = t.j0 + k;
+            if (j != have) {
+                for (int x = 0; x < out.w; x++) {
+                    const AreaTap& c = tx[(size_t)x];
+                    uint64_t r = 0, g = 0, b = 0;
+                    for (int i = 0; i < c.n; i++) {
+                        uint32_t p = F::unpack(src.at(c.j0 + i, j));
+                        uint64_t v = wx[c.at + (size_t)i];
+                        r += (p >> 16 & 255) * v;
+                        g += (p >> 8 & 255) * v;
+                        b += (p & 255) * v;
+                    }
+                    row[(size_t)x * 3] = r;
+                    row[(size_t)x * 3 + 1] = g;
+                    row[(size_t)x * 3 + 2] = b;
+                }
+                have = j;
+            }
+            uint64_t v = wy[t.at + (size_t)k];
+            for (size_t i = 0; i < acc.size(); i++)
+                acc[i] += row[i] * v;
+        }
+        for (int x = 0; x < out.w; x++) {
+            uint64_t den = tx[(size_t)x].sum * t.sum;
+            if (!den)
+                continue;
+            size_t k = out.index(x, y);
+            if (shifted) {
+                int64_t c = part((int64_t)x << 16, sx, sx + ((int64_t)w << 16)) *
+                                part((int64_t)y << 16, sy, sy + ((int64_t)h << 16)) >>
+                            16;
+                uint8_t v = (uint8_t)std::min<int64_t>(255, (c * 255 + 32768) >> 16);
+                if (!strip)
+                    cov[k] = v;
+                else if (sx && (x == 0 || x == out.w - 1))
+                    cov[(size_t)(x ? out.h : 0) + (size_t)y] = v;
+                else if (sy && (y == 0 || y == out.h - 1))
+                    cov[(size_t)(y ? out.w : 0) + (size_t)x] = v;
+                if (!v)
+                    continue;
+            }
+            const uint64_t* a = acc.data() + (size_t)x * 3;
+            out.mem[k] = F::pack((uint32_t)((a[0] + den / 2) / den) << 16 | (uint32_t)((a[1] + den / 2) / den) << 8 |
+                                 (uint32_t)((a[2] + den / 2) / den));
+        }
+    }
+}
+
+template void area_into(const ImageT<X888, Rot>&, int, int, ImageT<X888, Rot>&, std::vector<uint8_t>&, fx, fx, bool);
+template void area_into(const ImageT<X888, Rows>&, int, int, ImageT<X888, Rows>&, std::vector<uint8_t>&, fx, fx, bool);
+template void area_into(const ImageT<R565, Rows>&, int, int, ImageT<R565, Rows>&, std::vector<uint8_t>&, fx, fx, bool);
+
+int cut_form(int side, int w, int h, int angle, bool slot)
+{
+    int m = std::max(w, h);
+    if (!slot || side < m)
+        return kCutTile;
+    if (angle)
+        return 4 * side >= 5 * w ? kCutBoxTurn : kCutTile;
+    if (side >= 2 * m)
+        return kCutBoxArea;
+    return 20 * side >= 23 * m ? kCutArea : kCutBoxUp;
+}
+
+uint32_t cut_src(int side, int w, int h, int angle, bool slot, int phases)
+{
+    uint32_t s = (uint32_t)side * (uint32_t)side, b = (uint32_t)((5 * w + 2) / 4) * (uint32_t)((5 * h + 2) / 4);
+    switch (cut_form(side, w, h, angle, slot)) {
+    case kCutArea:
+        return (uint32_t)phases * s;
+    case kCutBoxArea:
+        return s + (uint32_t)phases * b;
+    case kCutBoxUp:
+    case kCutBoxTurn:
+        return s;
+    default:
+        return 0;
+    }
+}
+
+template <class F, class L>
+const ImageT<F, L>& cut_box(const ImageT<F, L>& src, int form, int w, int h, ImageT<F, L>& box)
+{
+    std::vector<uint8_t> none;
+    if (form == kCutBoxArea)
+        area_into(src, (5 * w + 2) / 4, (5 * h + 2) / 4, box, none);
+    else if (form == kCutBoxUp)
+        area_into(src, (4 * w + 2) / 5, (4 * h + 2) / 5, box, none);
+    else if (form == kCutBoxTurn)
+        area_into(src, (5 * w + 2) / 4, (5 * w + 2) / 4, box, none);
+    return form == kCutTile || form == kCutArea ? src : box;
+}
+
+template <class F, class L>
+void cut_phase(const ImageT<F, L>& from, int form, int w, int h, int angle, fx sx, fx sy, ImageT<F, L>& tile,
+               std::vector<uint8_t>& cover)
+{
+    if (form == kCutArea || form == kCutBoxArea)
+        area_into(from, w, h, tile, cover, sx, sy, true);
+    else
+        tile_into(from, w, h, angle, tile, cover, sx, sy, !angle);
+}
+
+template const ImageT<X888, Rot>& cut_box(const ImageT<X888, Rot>&, int, int, int, ImageT<X888, Rot>&);
+template const ImageT<X888, Rows>& cut_box(const ImageT<X888, Rows>&, int, int, int, ImageT<X888, Rows>&);
+template const ImageT<R565, Rows>& cut_box(const ImageT<R565, Rows>&, int, int, int, ImageT<R565, Rows>&);
+template void cut_phase(const ImageT<X888, Rot>&, int, int, int, int, fx, fx, ImageT<X888, Rot>&,
+                        std::vector<uint8_t>&);
+template void cut_phase(const ImageT<X888, Rows>&, int, int, int, int, fx, fx, ImageT<X888, Rows>&,
+                        std::vector<uint8_t>&);
+template void cut_phase(const ImageT<R565, Rows>&, int, int, int, int, fx, fx, ImageT<R565, Rows>&,
+                        std::vector<uint8_t>&);
+
 template <class F, class L>
 void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a)
 {

@@ -235,8 +235,8 @@ public:
     void drop_direct(int face, int px, int gid, int angle = 0, int phase = 0);
     void post(std::function<void()> task);
     void boost();
-    bool ahead_take(int kind, uint32_t px = 0);
-    void post_ahead(std::function<bool()> task, uint32_t px);
+    bool ahead_take(int kind, uint32_t px = 0, uint32_t src = 0);
+    void post_ahead(std::function<bool()> task, uint32_t px, uint32_t src = 0);
     uint32_t tasks_run() const { return tasks_run_.load(); }
     uint32_t direct_rasters() const { return direct_rasters_; }
     static bool direct_key(uint64_t key);
@@ -266,7 +266,7 @@ public:
     uint32_t ahead_held() const { return ahead_held_; }
     uint32_t round_used() const { return round_used_; }
     uint32_t round_held() const { return ahead_held_ - round_held0_; }
-    uint32_t ahead_cost(int kind, uint32_t px = 0) const;
+    uint32_t ahead_cost(int kind, uint32_t px = 0, uint32_t src = 0) const;
     void shot_ahead_cost(int kind, uint32_t us) { cost_us_[kind] = us ? us : 1; }
     void set_job_us(std::function<uint32_t(int kind)> f) { job_us_ = std::move(f); }
     void set_ahead_budget(uint32_t us) { ahead_budget_ = us; }
@@ -409,7 +409,7 @@ private:
     void note(const Rect& clip, int x0, int x1, int baseline, int px);
     bool outside(const Rect& clip, int baseline, const TextStyle& st, const char* s) const;
     void signal();
-    void cost_note(int kind, uint32_t us, uint32_t px);
+    void cost_note(int kind, uint32_t us, uint32_t px, uint32_t src = 0);
     bool take_in(uint64_t key, int angle, GlyphRaster& out);
     bool push_job(uint64_t key, Need n, bool owed, bool kept, int x, int y);
     void run();
@@ -450,7 +450,7 @@ private:
     std::vector<Job> jobs_;
     std::vector<int> loads_;
     struct Ahead {
-        uint32_t seq = 0, px = 0;
+        uint32_t seq = 0, px = 0, src = 0;
         std::function<bool()> task;
     };
     std::deque<std::function<void()>> tasks_;
@@ -478,7 +478,7 @@ private:
     void count_job(int px, int64_t t0);
     int job_need_ = 0;
     uint64_t job_key_ = 0;
-    std::atomic<uint32_t> cost_us_[kAheadTile]{kAheadBudgetUs, kAheadBudgetUs}, tile_rate_{0};
+    std::atomic<uint32_t> cost_us_[kAheadTile]{kAheadBudgetUs, kAheadBudgetUs}, tile_rate_{0}, src_rate_{0};
     uint32_t cost_n_[kAheadKinds] = {};
     std::function<uint32_t(int kind)> job_us_;
     uint32_t ahead_held_ = 0, round_mark_ = 0, round_used_ = 0, round_held0_ = 0, ahead_budget_ = 0;

@@ -3645,6 +3645,7 @@ void Saver::step(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
     step_at_ = now;
+    settle_tiles(now);
     if (!visible(now) || hiding())
         return;
     if (key_until_ >= 0 && now >= key_until_)
@@ -3796,7 +3797,7 @@ void Saver::track_start(int64_t now, bool local)
     case Stage::Hold:
         hold_at_ = now;
         ask_from_ = now;
-        lanes_.clear();
+        clear_lanes();
         ilude_ = false;
         drop_window();
         break;
@@ -3809,7 +3810,7 @@ void Saver::track_start(int64_t now, bool local)
         from_at_ = now;
         light_at_ = hold_at_ = now - lit_for(np_parts(now).content) + ms(tok::motion_npWakeLight);
         ask_from_ = now;
-        lanes_.clear();
+        clear_lanes();
         ilude_ = false;
         drop_window();
         break;
@@ -3859,10 +3860,18 @@ void Saver::cut(int64_t now)
     ready_at_ = light_at_ = hold_at_ = -1;
     black_ = uniform(rng_, tok::motion_saverNpBlackMin, tok::motion_saverNpBlackMax);
     after_change_ = true;
-    lanes_.clear();
+    clear_lanes();
     take_strings();
     drop_window();
     drop_ground();
+}
+
+void Saver::clear_lanes()
+{
+    bool swap = std::any_of(lanes_.begin(), lanes_.end(), [](const Lane& l) { return l.swap != nullptr; });
+    lanes_.clear();
+    if (swap && freed_)
+        freed_();
 }
 
 void Saver::np_ready(int64_t now)
@@ -4698,12 +4707,25 @@ void Saver::want(Lane& l, int64_t now)
     if (tile && warming_)
         return;
     if (tile && l.job && now >= lane_on(l) && !lane_in(l, now)) {
+        bool swap = l.swap != nullptr;
         l.job.reset();
+        l.swap.reset();
         l.skip = true;
+        if (swap && freed_)
+            freed_();
         return;
     }
     if (tile && tile_of(l) && l.job->art)
         l.job->art.reset();
+    if (tile && swap_room_ && swap_room_ == swap_id(l)) {
+        Art a = swap_due(l, now) && art_ ? art_() : Art{};
+        if (a.full)
+            l.swap = post_tile(l, *a.full, a.full);
+        if (l.swap || !swap_due(l, now)) {
+            swaps_ += l.swap != nullptr;
+            swap_room_ = 0;
+        }
+    }
     if (now >= l.out)
         return;
     int64_t ahead = 2 * kPhases * (int64_t)ms(tok::saver_aheadMs), next = step_at(l, now);
@@ -4786,40 +4808,140 @@ void Saver::want_all(int64_t now)
 
 bool Saver::make_tile(Lane& l)
 {
-    const Image* a = art_ ? art_() : nullptr;
-    if (!a || a->w <= 0 || a->h <= 0)
+    Art a = art_ ? art_() : Art{};
+    const Image* src = a.full ? a.full.get() : a.thumb;
+    if (!src || src->w <= 0 || src->h <= 0)
         return false;
+    l.job = post_tile(l, *src, a.full);
+    slot_waits_ += l.job && !a.full && a.pending;
+    return true;
+}
+
+std::shared_ptr<Saver::TileJob> Saver::post_tile(const Lane& l, const Image& src, std::shared_ptr<const Image> full)
+{
     int w = px(l.spec->size), h = l.spec->tall ? px(l.spec->tall) : w;
-    int angle = turned(l.spec->angle) ? l.spec->angle : 0;
+    int angle = turned(l.spec->angle) ? l.spec->angle : 0, side = std::min(src.w, src.h);
+    bool slot = full != nullptr;
     uint32_t n = (uint32_t)w * (uint32_t)(angle ? w : h) * (angle ? 2 : 1);
-    if (!fonts_.ahead_take(Fonts::kAheadTile, n))
-        return true;
+    uint32_t m = cut_src(side, w, h, angle, slot, kPhases);
+    if (!fonts_.ahead_take(Fonts::kAheadTile, n, m))
+        return nullptr;
     std::shared_ptr<TileJob> j = std::make_shared<TileJob>();
-    j->art = std::make_shared<const Image>(*a);
+    j->art = slot ? std::move(full) : std::make_shared<const Image>(src);
+    j->slot = slot;
+    j->bytes = cut_bytes(side, w, h, angle, l.dir, slot);
     j->w = w;
     j->h = h;
     j->angle = angle;
     j->dir = l.dir;
-    l.job = j;
     tile_sync_ += !fonts_.worker();
     fonts_.post_ahead(
         [j] {
-            for (int k = 0; k < kPhases; k++) {
-                if (j.use_count() == 1) {
-                    tile_drops_++;
-                    return false;
-                }
-                tile_into(*j->art, j->w, j->h, j->angle, j->tile[k], j->cover[k],
-                          (fx)(wrap(k * j->dir.x, kPhases) * kOne / kPhases),
-                          (fx)(wrap(k * j->dir.y, kPhases) * kOne / kPhases), !j->angle);
-            }
-            j->done.store(true, std::memory_order_release);
-            return true;
+            bool built = cut(*j->art, j->w, j->h, j->angle, j->dir, j->slot, j->tile, j->cover, [&j] {
+                if (j.use_count() > 1)
+                    return true;
+                tile_drops_++;
+                return false;
+            });
+            if (built)
+                j->done.store(true, std::memory_order_release);
+            return built;
         },
-        n);
+        n, m);
     if (j->done.load(std::memory_order_acquire))
         j->art.reset();
+    return j;
+}
+
+size_t Saver::cut_bytes(int side, int w, int h, int angle, Pt dir, bool slot)
+{
+    size_t p = sizeof(Pix), n;
+    if (angle) {
+        size_t box = (size_t)(((int64_t)w * 92682 + 65535) >> 16);
+        n = box * box * (p + 1) + (kPhases - 1) * (box + 1) * (box + 1) * (p + 1);
+    } else if (dir.x) {
+        n = (size_t)w * h * p + (kPhases - 1) * ((size_t)(w + 1) * h * p + 2 * (size_t)h);
+    } else {
+        n = (size_t)w * h * p + (kPhases - 1) * ((size_t)w * (h + 1) * p + 2 * (size_t)w);
+    }
+    switch (cut_form(side, w, h, angle, slot)) {
+    case kCutBoxArea:
+        return n + (size_t)((5 * w + 2) / 4) * ((5 * h + 2) / 4) * p;
+    case kCutBoxUp:
+        return n + (size_t)((4 * w + 2) / 5) * ((4 * h + 2) / 5) * p;
+    case kCutBoxTurn:
+        return n + (size_t)((5 * w + 2) / 4) * ((5 * w + 2) / 4) * p;
+    default:
+        return n;
+    }
+}
+
+bool Saver::cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile, std::vector<uint8_t>* cover,
+                const std::function<bool()>& go)
+{
+    int form = cut_form(std::min(src.w, src.h), w, h, angle, slot);
+    Image box;
+    const Image& from = cut_box(src, form, w, h, box);
+    for (int k = 0; k < kPhases; k++) {
+        if (!go())
+            return false;
+        fx sx = (fx)(wrap(k * dir.x, kPhases) * kOne / kPhases), sy = (fx)(wrap(k * dir.y, kPhases) * kOne / kPhases);
+        cut_phase(from, form, w, h, angle, sx, sy, tile[k], cover[k]);
+    }
     return true;
+}
+
+void Saver::settle_tiles(int64_t now)
+{
+    bool freed = false;
+    for (Lane& l : lanes_) {
+        if (l.spec->src != Src::Art || l.took)
+            continue;
+        if (l.swap && l.swap->done.load(std::memory_order_acquire)) {
+            l.job = std::move(l.swap);
+            freed = true;
+        }
+        if (now < lane_on(l) || !tile_of(l))
+            continue;
+        l.took = true;
+        freed = freed || l.swap != nullptr;
+        l.swap.reset();
+        thumb_draws_ += !l.job->slot;
+    }
+    if (freed && freed_)
+        freed_();
+}
+
+uint64_t Saver::swap_id(const Lane& l) const
+{
+    return (uint64_t)(scene_at_ + 1) << 8 | (uint64_t)(&l - lanes_.data() + 1);
+}
+
+bool Saver::swap_due(const Lane& l, int64_t now) const
+{
+    if (l.skip || l.took || !l.job || l.job->slot || l.swap || now >= lane_on(l))
+        return false;
+    for (const Lane& o : lanes_)
+        if (o.swap)
+            return false;
+    return true;
+}
+
+uint64_t Saver::swap_want(int64_t now, size_t& bytes) const
+{
+    bytes = 0;
+    for (const Lane& l : lanes_) {
+        if (l.spec->src != Src::Art || !swap_due(l, now))
+            continue;
+        Art a = art_ ? art_() : Art{};
+        if (!a.full)
+            return 0;
+        Scope scope(Fit::Kept, "saver");
+        int w = px(l.spec->size), h = l.spec->tall ? px(l.spec->tall) : w;
+        bytes = cut_bytes(std::min(a.full->w, a.full->h), w, h, turned(l.spec->angle) ? l.spec->angle : 0, l.dir, true);
+        return swap_id(l);
+    }
+    return 0;
 }
 
 const Image* Saver::tile_image(int i, int phase, const uint8_t** cov) const
@@ -4839,8 +4961,13 @@ size_t Saver::lane_tile_bytes(int i) const
     if (tile_of(*l))
         for (int k = 0; k < kPhases; k++)
             n += l->job->tile[k].mem.size() * sizeof(Pix) + l->job->cover[k].size();
-    else if (l->job->art)
+    else if (l->job->art && !l->job->slot)
         n += l->job->art->mem.size() * sizeof(Pix);
+    if (l->swap && l->swap->done.load(std::memory_order_acquire))
+        for (int k = 0; k < kPhases; k++)
+            n += l->swap->tile[k].mem.size() * sizeof(Pix) + l->swap->cover[k].size();
+    else if (l->swap)
+        n += l->swap->bytes;
     return n;
 }
 
@@ -4909,12 +5036,14 @@ void Saver::mem_regions(std::vector<MemRegion>& out) const
             mem_region(out, "saver.mvfx", *v);
     for (const Held& h : window_)
         mem_region(out, "saver.window", h.r.cov);
-    for (const Lane& l : lanes_)
-        if (l.job && tile_of(l))
-            for (int k = 0; k < kPhases; k++) {
-                mem_region(out, "saver.tiles", l.job->tile[k].mem);
-                mem_region(out, "saver.tiles", l.job->cover[k]);
+    for (const Lane& l : lanes_) {
+        const TileJob* swap = l.swap && l.swap->done.load(std::memory_order_acquire) ? l.swap.get() : nullptr;
+        for (const TileJob* j : {tile_of(l), swap})
+            for (int k = 0; j && k < kPhases; k++) {
+                mem_region(out, "saver.tiles", j->tile[k].mem);
+                mem_region(out, "saver.tiles", j->cover[k]);
             }
+    }
 }
 
 Rect Saver::band(int i) const

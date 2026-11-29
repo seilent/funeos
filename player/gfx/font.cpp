@@ -983,19 +983,21 @@ void Fonts::ahead_round()
     round_held0_ = ahead_held_;
 }
 
-uint32_t Fonts::ahead_cost(int kind, uint32_t px) const
+uint32_t Fonts::ahead_cost(int kind, uint32_t px, uint32_t src) const
 {
     if (kind != kAheadTile)
         return cost_us_[kind].load();
-    uint32_t r = tile_rate_.load();
-    return r ? (uint32_t)std::clamp<int64_t>((int64_t)r * px / 1000000, 1, UINT32_MAX) : kAheadBudgetUs;
+    uint32_t r = tile_rate_.load(), q = src_rate_.load();
+    if (!r || (src && !q))
+        return kAheadBudgetUs;
+    return (uint32_t)std::clamp<int64_t>(((int64_t)r * px + (int64_t)q * src) / 1000000, 1, UINT32_MAX);
 }
 
-bool Fonts::ahead_take(int kind, uint32_t px)
+bool Fonts::ahead_take(int kind, uint32_t px, uint32_t src)
 {
     if (!th_.joinable() || !ahead_budget_)
         return true;
-    uint32_t c = ahead_cost(kind, px);
+    uint32_t c = ahead_cost(kind, px, src);
     if (round_used_ > 0 && round_used_ + c > ahead_budget_) {
         ahead_held_++;
         return false;
@@ -1751,20 +1753,36 @@ void Fonts::post(std::function<void()> task)
     cv_.notify_all();
 }
 
-void Fonts::post_ahead(std::function<bool()> task, uint32_t px)
+void Fonts::post_ahead(std::function<bool()> task, uint32_t px, uint32_t src)
 {
     if (!th_.joinable()) {
         task();
         return;
     }
     std::lock_guard<std::mutex> lk(mu_);
-    ahead_tasks_.push_back({seq_++, px, std::move(task)});
+    ahead_tasks_.push_back({seq_++, px, src, std::move(task)});
     cv_.notify_all();
 }
 
-void Fonts::cost_note(int kind, uint32_t us, uint32_t px)
+void Fonts::cost_note(int kind, uint32_t us, uint32_t px, uint32_t src)
 {
     constexpr int64_t kRoll = 8;
+    if (kind == kAheadTile && src) {
+        int64_t t = (int64_t)us * 1000000, a = tile_rate_.load(), b = src_rate_.load();
+        if (!a) {
+            a = b = std::max<int64_t>(1, t / ((int64_t)px + src));
+        } else if (!b) {
+            b = std::max<int64_t>(1, (t - a * px) / src);
+        } else {
+            double e = (double)t - (double)a * px - (double)b * src, n = kRoll * ((double)px * px + (double)src * src);
+            a = (int64_t)std::clamp(a + e * px / n, 1.0, (double)UINT32_MAX);
+            b = (int64_t)std::clamp(b + e * src / n, 1.0, (double)UINT32_MAX);
+        }
+        cost_n_[kind]++;
+        tile_rate_ = (uint32_t)std::min<int64_t>(UINT32_MAX, a);
+        src_rate_ = (uint32_t)std::min<int64_t>(UINT32_MAX, b);
+        return;
+    }
     std::atomic<uint32_t>& c = kind == kAheadTile ? tile_rate_ : cost_us_[kind];
     int64_t v = std::max<int64_t>(1, kind == kAheadTile ? (int64_t)us * 1000000 / std::max<uint32_t>(px, 1) : us);
     int64_t m = c.load();
@@ -2121,7 +2139,7 @@ void Fonts::run()
             (i < 0 || jobs_[(size_t)i].need == Need::Warm ||
              (jobs_[(size_t)i].need == Need::Predicted && ahead_tasks_.front().seq < jobs_[(size_t)i].seq))) {
             std::function<bool()> task = std::move(ahead_tasks_.front().task);
-            uint32_t tpx = ahead_tasks_.front().px;
+            uint32_t tpx = ahead_tasks_.front().px, tsrc = ahead_tasks_.front().src;
             ahead_tasks_.pop_front();
             task_on_ = true;
             job_need_ = (int)Need::Warm;
@@ -2137,7 +2155,7 @@ void Fonts::run()
             ahead_us_ += us;
             busy_us_.fetch_add(us, std::memory_order_relaxed);
             if (built)
-                cost_note(kAheadTile, us, tpx);
+                cost_note(kAheadTile, us, tpx, tsrc);
             tasks_run_++;
             lk.lock();
             task_on_ = false;

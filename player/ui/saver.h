@@ -151,7 +151,20 @@ public:
     void set_words(std::shared_ptr<const Words> w) { want_words_ = std::move(w); }
     void set_position_at(std::function<int64_t(int64_t at)> f) { pos_at_ = std::move(f); }
     void set_running(std::function<bool()> f) { run_ = std::move(f); }
-    void set_art(std::function<const Image*()> f) { art_ = std::move(f); }
+    struct Art {
+        std::shared_ptr<const Image> full;
+        const Image* thumb = nullptr;
+        bool pending = false;
+    };
+    void set_art(std::function<Art()> f) { art_ = std::move(f); }
+    uint32_t slot_waits() const { return slot_waits_; }
+    uint32_t thumb_draws() const { return thumb_draws_; }
+    uint32_t swaps() const { return swaps_; }
+    uint64_t swap_want(int64_t now, size_t& bytes) const;
+    void set_swap_room(uint64_t id) { swap_room_ = id; }
+    static size_t cut_bytes(int side, int w, int h, int angle, Pt dir, bool slot);
+    static bool cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile,
+                    std::vector<uint8_t>* cover, const std::function<bool()>& go);
     static constexpr uint16_t kMvGround = 199, kMvCardOld = 200, kMvLine = 201, kMvSlots = 3, kMvCard = 204,
                               kMvEdge = 205, kMvLeak = 206, kMvGrain = 207, kMvEnd = 208, kMvRule = 272;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
@@ -503,6 +516,8 @@ private:
     };
     struct TileJob {
         std::shared_ptr<const Image> art;
+        bool slot = false;
+        size_t bytes = 0;
         int w = 0, h = 0, angle = 0;
         Pt dir;
         Image tile[kPhases];
@@ -533,8 +548,8 @@ private:
         Pt rest, dir;
         int64_t t0 = 0, u0 = 0, umin = 0, umax = 0, out = 0;
         int period = 0, count = 0;
-        bool skip = false, first = false;
-        std::shared_ptr<TileJob> job;
+        bool skip = false, first = false, took = false;
+        std::shared_ptr<TileJob> job, swap;
         Pt drawn{kNoPen, kNoPen}, drawn_f{kNoPen, kNoPen};
         int drawn_a = -1;
         int64_t across = 0, ox = 0, oy = 0;
@@ -654,6 +669,11 @@ private:
     void want(Lane& l, int64_t now);
     void prune(int64_t now);
     bool make_tile(Lane& l);
+    std::shared_ptr<TileJob> post_tile(const Lane& l, const Image& src, std::shared_ptr<const Image> full);
+    void settle_tiles(int64_t now);
+    void clear_lanes();
+    uint64_t swap_id(const Lane& l) const;
+    bool swap_due(const Lane& l, int64_t now) const;
     static const TileJob* tile_of(const Lane& l);
     std::unique_ptr<Image> shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse);
     void lay();
@@ -813,7 +833,9 @@ private:
     uint32_t word_shapes_ = 0;
     bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true,
          entry_ = true, cut_ = true;
-    std::function<const Image*()> art_;
+    std::function<Art()> art_;
+    uint32_t slot_waits_ = 0, thumb_draws_ = 0, swaps_ = 0;
+    uint64_t swap_room_ = 0;
     uint32_t seed_ = 1;
     std::mt19937 rng_;
     int scene_ = E, pin_ = -1, walk_at_ = 0;

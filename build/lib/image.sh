@@ -385,6 +385,7 @@ player_files() {
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
     install -m 664 "$bb/LICENSE" "$g/usr/share/doc/funeos/licenses/busybox.txt"
+    install -m 664 "$repo/kernel/COPYING" "$g/usr/share/doc/funeos/licenses/linux.txt"
     fl=$("$repo/build/pkg/fontlic.sh" | tail -n 1) || die "build/pkg/fontlic.sh failed"
     while read -r face lic; do
         for p in $(cd "$u/rootfs" && compgen -G "$face" || true); do
@@ -630,6 +631,8 @@ EOF
     listing "$t/rn" "$t/$b"
     sudo -n cmp -s "$t/rn/usr/libexec/funeos-logmask.sed" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" ||
         die "usr/libexec/funeos-logmask.sed is not the build/rootfs one"
+    sudo -n cmp -s "$t/rn/usr/share/doc/funeos/licenses/linux.txt" "$repo/kernel/COPYING" ||
+        die "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
     { awk '{print $1}' "$dir/$b.overlay"; sed 's/ [^ ]*$//' "$dir/$b.deleted" "$dir/$b.modes"; } > "$t/files"
     while IFS= read -r p; do
         while [[ $p != . ]]; do
@@ -1048,6 +1051,7 @@ stage_rootfs() {
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
     add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
     add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
+    add 644 "$repo/kernel/COPYING" usr/share/doc/funeos/licenses/linux.txt repo
     for d in "$o/licenses" "$o/audio/$b/licenses" "$adbd/licenses" "$mtp/licenses" "$wpa/licenses" "$bt/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         for f in "$d"/*.txt; do
@@ -1202,6 +1206,8 @@ EOF
     "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
     cmp -s "$t/rn/usr/libexec/funeos-logmask.sed" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" ||
         die "usr/libexec/funeos-logmask.sed is not the build/rootfs one"
+    cmp -s "$t/rn/usr/share/doc/funeos/licenses/linux.txt" "$repo/kernel/COPYING" ||
+        die "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
     "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
     python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"
 import os

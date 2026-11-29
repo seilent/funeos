@@ -77,6 +77,7 @@ hook_kernel() {
             add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
             add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
             add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
+            add 644 "$repo/kernel/COPYING" usr/share/doc/funeos/licenses/linux.txt repo
             for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses"; do
                 compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
                 for f in "$d"/*.txt; do
@@ -198,10 +199,10 @@ EOF
             local mk sq
             mk=$(testkey_mark "$o")
             sq=$(cat "$o/seq")
-            python3 - "$1" "$2" "$epoch" "$3" "$adbd/licenses" "$mk" "$sq" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
+            python3 - "$1" "$2" "$epoch" "$3" "$adbd/licenses" "$mk" "$sq" "$repo/kernel/COPYING" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
 import gzip, os, struct, sys
 img, manifest, epoch, conf, adbd_lic = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
-mark_want, seq = sys.argv[6], int(sys.argv[7] or "-1")
+mark_want, seq, copying = sys.argv[6], int(sys.argv[7] or "-1"), sys.argv[8]
 d = open(img, "rb").read()
 ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
 at = page + -(-ksz // page) * page
@@ -263,6 +264,7 @@ assert seq >= 0 and (seq == 0 or mark_want == "0"), f"ramdisk marker {mark_want}
 assert b"\nadb_up < /dev/null" in got["init"][1], "init does not start adb through adb_up"
 lic = [f for f in sorted(os.listdir(adbd_lic)) if f.endswith(".txt")]
 assert lic and all(want.get("usr/share/doc/funeos/licenses/" + f, ("",))[0] == "f" for f in lic), "no adbd license texts"
+assert want.get("usr/share/doc/funeos/licenses/linux.txt", ("",))[0] == "f" and got["usr/share/doc/funeos/licenses/linux.txt"][1] == open(copying, "rb").read(), "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
 assert got["etc/funeos/ab.conf"][1].decode().split() == conf.split(","), f"ab.conf is not {conf}"
 for p in ("bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep",
           "usr/bin/tail", "bin/grep", "bin/ln", "bin/ls", "usr/bin/head", "bin/rmdir", "usr/bin/setsid", "bin/pidof",

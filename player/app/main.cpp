@@ -2608,11 +2608,15 @@ int run_recovery(Fonts& fonts)
             }
         }
         in.tick(nms, evs);
-        for (const Event& e : evs)
+        for (const Event& e : evs) {
+            Event m = e;
+            if (m.kind == Ev::Play)
+                m.kind = Ev::PowerTap;
             if (ir && !ir->key(e, nms))
-                ir->act(page.event(e, nms), nms);
+                ir->act(page.event(m, nms), nms);
             else if (!ir && !rr.busy())
-                rr.act(page.event(e, nms), nms);
+                rr.act(page.event(m, nms), nms);
+        }
         if (ir)
             ir->tick(nms);
         gone = page_lost || p.lost();

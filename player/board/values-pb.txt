@@ -45,6 +45,7 @@ trait kKeyPower -1
 trait kKeyVolUp -1
 trait kKeyVolDown -1
 trait kKeyMap Nav
+trait kNextKeyAbove 0
 trait kPrevNextVol 0
 trait kCwLouder 0
 trait kAdcHoldMs 500

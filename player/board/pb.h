@@ -45,6 +45,7 @@ constexpr int kKeyPrev = -1, kKeyPlay = -1, kKeyNext = -1;
 constexpr int kKeyPower = -1;
 constexpr int kKeyVolUp = -1, kKeyVolDown = -1;
 constexpr KeyMap kKeyMap = KeyMap::Nav;
+constexpr bool kNextKeyAbove = false;
 constexpr bool kPrevNextVol = false;
 constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;

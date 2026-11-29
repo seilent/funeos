@@ -45,6 +45,7 @@ constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_POWER, kKeyNext = KEY_
 constexpr int kKeyPower = KEY_PLAYPAUSE;
 constexpr int kKeyVolUp = -1, kKeyVolDown = -1;
 constexpr KeyMap kKeyMap = KeyMap::Nav;
+constexpr bool kNextKeyAbove = false;
 constexpr bool kPrevNextVol = true;
 constexpr bool kCwLouder = true;
 constexpr int kAdcHoldMs = 400;

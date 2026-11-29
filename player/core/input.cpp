@@ -666,7 +666,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         k = 2;
     if (k < 0)
         return;
-    if (k != 1 && !avrcp && swap_)
+    if (k != 1 && !avrcp && (swap_ || pos_swap_))
         k = 2 - k;
     static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};

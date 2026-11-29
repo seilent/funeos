@@ -33,7 +33,7 @@ struct TouchCal {
 
 class Input {
 public:
-    explicit Input(KeyUse use = KeyUse::Track) : use_(use) {}
+    explicit Input(KeyUse use = KeyUse::Track) : use_(use), pos_swap_(use == KeyUse::Menu && board::kNextKeyAbove) {}
     ~Input();
     void open_all(bool log_touch);
     void adc_check() const;
@@ -120,6 +120,7 @@ private:
     int read_fd_ = -1;
     KeyUse use_;
     bool swap_ = false;
+    const bool pos_swap_;
     bool fourth_prev_ = false;
     bool key_held_[6] = {};
     int key_hold_ms_[6] = {};

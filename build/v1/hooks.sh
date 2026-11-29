@@ -25,6 +25,12 @@ hook_kernel() {
             done < "$kernel/sets-need.txt"
             ;;
         prep)
+            want=$(head -n 1 "$u/rootfs/module_driver/axp2101.sh" | sed 's/ *$//')
+            have=$(grep '^insmod axp2101.ko ' "$repo/build/v1/rootfs/module_driver/axp2101.sh" |
+                sed 's/\$v/1200000/g')
+            [[ $want == "insmod axp2101.ko "* && $have == "$want" &&
+                $(grep -c . "$u/rootfs/module_driver/axp2101.sh") == 1 ]] ||
+                die "build/v1/rootfs/module_driver/axp2101.sh at DCDC4 1200000 is not the stock axp2101.sh line"
             (( $(stat -L -c %s "$(hook_kernel ximage)") <= ximax )) ||
                 die "xImage $(stat -L -c %s "$(hook_kernel ximage)") bytes, the V1 limit is $ximax"
             ;;

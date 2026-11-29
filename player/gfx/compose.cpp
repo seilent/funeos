@@ -3520,6 +3520,7 @@ template <class F, class L> void cover_rows_begin(CoverRowsT<F, L>& c, const Sur
     c.ops.clear();
     c.taps.clear();
     c.tabs.clear();
+    c.lanes.clear();
     c.spans.clear();
     c.held.clear();
     c.fine.clear();
@@ -3556,6 +3557,24 @@ bool rows_op(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const Surfac
     return true;
 }
 
+#if defined(__aarch64__)
+int tap_quads(const int* sx, int n, int w, std::vector<uint8_t>& out)
+{
+    int q = 0;
+    for (; 4 * q + 4 <= n && sx[4 * q] + 4 <= w; q++)
+        for (int k = 0; k < 16; k++)
+            out.push_back((uint8_t)(4 * (sx[4 * q + k / 4] - sx[4 * q]) + k % 4));
+    return q;
+}
+
+int gather_quads(uint32_t* d, const uint32_t* s, const int* sx, const uint8_t* k, int q)
+{
+    for (int i = 0; i < 4 * q; i += 4, k += 16)
+        vst1q_u32(d + i, vreinterpretq_u32_u8(vqtbl1q_u8(vreinterpretq_u8_u32(vld1q_u32(s + sx[i])), vld1q_u8(k))));
+    return 4 * q;
+}
+#endif
+
 }
 
 template <class F, class L>
@@ -3573,6 +3592,14 @@ void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
     o.span = c.spans.size();
     tap_runs(c.taps.data() + o.sx, 0, o.xb - o.xa, c.spans);
     o.nspan = c.spans.size() - o.span;
+    o.gather = o.nspan / 3 * 8 > (size_t)(o.xb - o.xa);
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>)
+        if (o.hold && o.gather) {
+            o.lane = c.lanes.size();
+            o.quads = tap_quads(c.taps.data() + o.sx, o.xb - o.xa, layer.w, c.lanes);
+        }
+#endif
     o.keep = c.held.size();
     if (o.hold)
         c.held.resize(o.keep + (size_t)(o.xb - o.xa));
@@ -3626,6 +3653,10 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
             o.hold = true;
             o.keep = c.held.size();
             c.held.resize(o.keep + (size_t)(o.xb - o.xa));
+#if defined(__aarch64__)
+            o.lane = c.lanes.size();
+            o.quads = tap_quads(c.taps.data() + o.sx, o.xb - o.xa, layer.w, c.lanes);
+#endif
         }
     if (smooth) {
         Rect s = src.intersect(layer.rect());
@@ -3711,7 +3742,11 @@ template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRows
             T* t = o.hold ? c.held.data() + o.keep : c.tmp.data();
             if (!o.hold || j != o.last) {
                 rows_ahead(c, o, y, j, sx, n);
-                for (int x = 0; x < n; x++)
+                int x = 0;
+#if defined(__aarch64__)
+                x = gather_quads(t, sr, sx, c.lanes.data() + o.lane, o.quads);
+#endif
+                for (; x < n; x++)
                     t[x] = sr[sx[x]];
                 if (o.tone)
                     tone_span<F>(t, n, *o.tone);
@@ -4057,9 +4092,12 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
         }
         const T* sr = o.s.row(j);
         rows_ahead(c, o, y, j, sx, n);
-        bool gathers = o.nspan / 3 * 8 > (size_t)n;
         auto gather = [&] {
             int x = 0;
+#if defined(__aarch64__)
+            if constexpr (std::is_same_v<F, X888>)
+                x = gather_quads(d, sr, sx, c.lanes.data() + o.lane, o.quads);
+#endif
             for (; x + 4 <= n; x += 4) {
                 T p0 = sr[sx[x]], p1 = sr[sx[x + 1]], p2 = sr[sx[x + 2]], p3 = sr[sx[x + 3]];
                 d[x] = p0;
@@ -4071,7 +4109,7 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
                 d[x] = sr[sx[x]];
         };
         if constexpr (std::is_same_v<F, X888>) {
-            if (gathers)
+            if (o.gather)
                 gather();
             else
                 copy_tap_runs(d, sr, c.spans.data() + o.span, o.nspan);
@@ -4079,7 +4117,7 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
                 tone_span<F>(d, n, *o.tone);
         } else if (o.tone) {
             tone_tap_runs(d, sr, c.spans.data() + o.span, o.nspan, *o.tone);
-        } else if (gathers) {
+        } else if (o.gather) {
             gather();
         } else {
             copy_tap_runs(d, sr, c.spans.data() + o.span, o.nspan);

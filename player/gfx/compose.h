@@ -254,11 +254,11 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         SurfaceT<F, L> s{};
         const uint8_t* mask = nullptr;
         const CoverRuns* runs = nullptr;
-        int xa = 0, xb = 0, ya = 0, yb = 0, last = -1, a = 0, b0 = -1, b1 = -1, ax = 0;
-        size_t sx = 0, sy = 0, tab = 0, inv = 0, span = 0, nspan = 0, keep = 0, fine = 0, line = 0;
+        int xa = 0, xb = 0, ya = 0, yb = 0, last = -1, a = 0, b0 = -1, b1 = -1, ax = 0, quads = 0;
+        size_t sx = 0, sy = 0, tab = 0, inv = 0, span = 0, nspan = 0, keep = 0, fine = 0, line = 0, lane = 0;
         T v = 0;
         bool copy = false, motion = false, hold = false, dither = false, mix = false, smooth = false, fill = false,
-             two = false, hom = false, affine = false, near = false, over = false;
+             two = false, hom = false, affine = false, near = false, over = false, gather = false;
         Rect at;
         HomographyFx hf{};
         double back[6] = {};
@@ -272,6 +272,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
     std::vector<Op> ops;
     std::vector<int> taps, spans;
     std::vector<int16_t> tabs;
+    std::vector<uint8_t> lanes;
     std::vector<T> row, held, tmp;
     std::vector<int> fine, hu, hv;
     std::vector<uint32_t> lines;
@@ -280,8 +281,8 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
     {
         return ops.capacity() * sizeof(Op) +
                (taps.capacity() + spans.capacity() + fine.capacity() + hu.capacity() + hv.capacity()) * sizeof(int) +
-               tabs.capacity() * sizeof(int16_t) + (row.capacity() + held.capacity() + tmp.capacity()) * sizeof(T) +
-               lines.capacity() * sizeof(uint32_t);
+               tabs.capacity() * sizeof(int16_t) + lanes.capacity() +
+               (row.capacity() + held.capacity() + tmp.capacity()) * sizeof(T) + lines.capacity() * sizeof(uint32_t);
     }
 };
 using CoverRows = CoverRowsT<>;

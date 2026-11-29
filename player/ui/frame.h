@@ -322,14 +322,21 @@ struct FrameScratch {
         const void* px = nullptr;
         uint32_t seen = 0;
     };
-    static constexpr size_t kTables = 4, kStale = 64;
+    struct KeptRows {
+        std::vector<WarpRow> rows;
+        fx angle = 0;
+        int hinge = 0, d = 0, cam = 0, tx = 0;
+    };
+    struct KeptTurn {
+        std::vector<TurnCol> cols;
+        Xform xf;
+        int w = 0, h = 0;
+    };
+    static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 6;
     Level lv[kFrameDepth];
-    std::vector<WarpRow> rows;
-    fx rows_angle = 0;
-    int rows_hinge = 0, rows_d = 0, rows_cam = 0, rows_tx = 0;
-    std::vector<TurnCol> turn, work;
-    Xform turn_xf;
-    int turn_w = 0, turn_h = 0;
+    KeptRows rows[kKeptRows];
+    KeptTurn turns[kKeptTurns];
+    std::vector<TurnCol> work;
     std::vector<int> map_x, map_y;
     fx map_scale = 0, map_x0 = 0, map_y0 = 0;
     static constexpr uint8_t kRowBuilt = 1, kRowSeen = 2;
@@ -368,12 +375,10 @@ struct FrameScratch {
     std::unique_ptr<InkCols> ink_cols, leave_cols;
     uint32_t ink_builds = 0, ink_frame = UINT32_MAX;
     bool extents = true, spans = true, runs = true;
-    std::vector<TurnCol> ahead, rest, solid, leave_walk, leave_cur, part_base;
+    std::vector<TurnCol> rest, solid, leave_walk, leave_cur, part_base;
     std::vector<uint8_t> leave_idx;
     PartRows part_rows;
     bool hoist = true, zero_pairs = true, leave_copy = false, leave_land = true;
-    Xform ahead_xf;
-    int ahead_w = 0, ahead_h = 0;
     std::vector<ColSpan> skip;
     WarpTally warps;
     MapsTally maps;

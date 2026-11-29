@@ -344,23 +344,28 @@ constexpr bool kRowsLayout = std::is_same_v<LiveL, Rows>;
 const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
 {
     int tx = xf.x >> kFxBits;
-    if (sc.rows.size() != (size_t)kPortraitW || sc.rows_angle != xf.angle || sc.rows_hinge != xf.hinge ||
-        sc.rows_d != xf.d || sc.rows_cam != xf.camera() || sc.rows_tx != tx) {
-        sc.rows.resize(kPortraitW);
-        turnstile_rows(xf.angle, xf.hinge, xf.d, sc.rows.data(), xf.camera(), tx);
-        sc.rows_angle = xf.angle;
-        sc.rows_hinge = xf.hinge;
-        sc.rows_d = xf.d;
-        sc.rows_cam = xf.camera();
-        sc.rows_tx = tx;
+    auto k = std::find_if(std::begin(sc.rows), std::end(sc.rows), [&](const FrameScratch::KeptRows& e) {
+        return e.rows.size() == (size_t)kPortraitW && e.angle == xf.angle && e.hinge == xf.hinge && e.d == xf.d &&
+               e.cam == xf.camera() && e.tx == tx;
+    });
+    if (k == std::end(sc.rows)) {
+        k--;
+        k->rows.resize(kPortraitW);
+        turnstile_rows(xf.angle, xf.hinge, xf.d, k->rows.data(), xf.camera(), tx);
+        k->angle = xf.angle;
+        k->hinge = xf.hinge;
+        k->d = xf.d;
+        k->cam = xf.camera();
+        k->tx = tx;
         sc.row_builds++;
     }
-    return sc.rows.data();
+    std::rotate(std::begin(sc.rows), k, k + 1);
+    return sc.rows[0].rows.data();
 }
 
-bool turn_held(const std::vector<TurnCol>& v, const Xform& at, int vw, int vh, const Xform& xf, int w, int h)
+bool turn_held(const FrameScratch::KeptTurn& k, const Xform& xf, int w, int h)
 {
-    return v.size() == (size_t)w && vw == w && vh == h && at == xf;
+    return k.cols.size() == (size_t)w && k.w == w && k.h == h && k.xf == xf;
 }
 
 void turn_build(FrameScratch& sc, std::vector<TurnCol>& v, const Xform& xf, int w, int h)
@@ -373,35 +378,19 @@ void turn_build(FrameScratch& sc, std::vector<TurnCol>& v, const Xform& xf, int 
 
 const TurnCol* turn_of(FrameScratch& sc, const Xform& xf, int w, int h)
 {
-    if (!turn_held(sc.turn, sc.turn_xf, sc.turn_w, sc.turn_h, xf, w, h)) {
-        if (turn_held(sc.ahead, sc.ahead_xf, sc.ahead_w, sc.ahead_h, xf, w, h)) {
-            std::swap(sc.turn, sc.ahead);
-            std::swap(sc.ahead_xf, sc.turn_xf);
-            std::swap(sc.ahead_w, sc.turn_w);
-            std::swap(sc.ahead_h, sc.turn_h);
-        } else {
-            turn_build(sc, sc.turn, xf, w, h);
-            sc.turn_xf = xf;
-            sc.turn_w = w;
-            sc.turn_h = h;
-        }
+    auto k = std::find_if(std::begin(sc.turns), std::end(sc.turns),
+                          [&](const FrameScratch::KeptTurn& e) { return turn_held(e, xf, w, h); });
+    if (k == std::end(sc.turns)) {
+        k--;
+        turn_build(sc, k->cols, xf, w, h);
+        k->xf = xf;
+        k->w = w;
+        k->h = h;
     }
+    std::rotate(std::begin(sc.turns), k, k + 1);
     if (sc.work.size() < (size_t)w)
         sc.work.resize((size_t)w);
-    return sc.turn.data();
-}
-
-const TurnCol* turn_ahead(FrameScratch& sc, const Xform& xf, int w, int h)
-{
-    if (turn_held(sc.turn, sc.turn_xf, sc.turn_w, sc.turn_h, xf, w, h))
-        return sc.turn.data();
-    if (!turn_held(sc.ahead, sc.ahead_xf, sc.ahead_w, sc.ahead_h, xf, w, h)) {
-        turn_build(sc, sc.ahead, xf, w, h);
-        sc.ahead_xf = xf;
-        sc.ahead_w = w;
-        sc.ahead_h = h;
-    }
-    return sc.ahead.data();
+    return sc.turns[0].cols.data();
 }
 
 void maps_of(FrameScratch& sc, fx scale, fx tx, fx ty, int w, int h)
@@ -789,7 +778,7 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
         if (!any)
             sc.skip.assign((size_t)t.s.w, ColSpan{});
         any = true;
-        const TurnCol* cols = turn_ahead(sc, o.xf, t.s.w, t.s.h);
+        const TurnCol* cols = turn_of(sc, o.xf, t.s.w, t.s.h);
         int ir = s.y0 - lj.oy;
         for (int x = c.x0; x < c.x1; x++) {
             TurnCol r;
@@ -2417,14 +2406,17 @@ bool frame_over_scratch(const Frame& f) { return over_scratch(f, 0, f.n, 0, 0, k
 
 size_t FrameScratch::bytes() const
 {
-    size_t n = rows.capacity() * sizeof(WarpRow) +
-               (turn.capacity() + work.capacity() + ahead.capacity() + rest.capacity() + solid.capacity() +
-                leave_walk.capacity() + leave_cur.capacity() + part_base.capacity()) *
+    size_t n = (work.capacity() + rest.capacity() + solid.capacity() + leave_walk.capacity() + leave_cur.capacity() +
+                part_base.capacity()) *
                    sizeof(TurnCol) +
                leave_idx.capacity() + part_rows.r16.capacity() * sizeof(PartRow<uint16_t>) +
                part_rows.r32.capacity() * sizeof(PartRow<uint32_t>) +
                (map_x.capacity() + map_y.capacity() + over_x.capacity() + over_y.capacity()) * sizeof(int) +
                scrim.capacity() * sizeof(Pix) + scrim_rows.capacity() + skip.capacity() * sizeof(ColSpan);
+    for (const KeptRows& k : rows)
+        n += k.rows.capacity() * sizeof(WarpRow);
+    for (const KeptTurn& k : turns)
+        n += k.cols.capacity() * sizeof(TurnCol);
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
@@ -2458,10 +2450,11 @@ void FrameScratch::release()
     std::vector<Pix>().swap(copy_under);
     copy_ok = copy_owing = false;
     held.reset();
-    std::vector<WarpRow>().swap(rows);
-    std::vector<TurnCol>().swap(turn);
+    for (KeptRows& k : rows)
+        k = {};
+    for (KeptTurn& k : turns)
+        k = {};
     std::vector<TurnCol>().swap(work);
-    std::vector<TurnCol>().swap(ahead);
     std::vector<TurnCol>().swap(rest);
     std::vector<TurnCol>().swap(solid);
     std::vector<TurnCol>().swap(part_base);
@@ -2473,7 +2466,6 @@ void FrameScratch::release()
     std::vector<int>().swap(over_x);
     std::vector<int>().swap(over_y);
     drop_scrim();
-    rows_d = turn_w = turn_h = ahead_w = ahead_h = 0;
     map_scale = 0;
     mip.reset();
     lin.reset();

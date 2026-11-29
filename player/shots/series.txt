@@ -1,0 +1,344 @@
+h0 v1,r1,a105 01-qp-np qpnp:{0+55}:accentoff
+h1 v1,r1,a105,pb 01-qp-np qpnp:{0+55}:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-new qptile:{0+55}:new:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-pin qptile:{0+55}:pin:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-history qptile:{0+55}:history:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-late qptile:{0+55}:new:late:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-new-end qptile:{0+55}:new:end:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-pin-part qptile:{0+55}:pin:part:accentoff
+h1 v1,r1,a105,pb 01-qp-knob-new qpknob:{0+55}:accentoff
+h1 v1,r1,a105,pb 01-qp-np-glyph qpnp:{0+55}:glyph:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-pin-glyph qptile:{0+55}:pin:glyph:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-history-glyph qptile:{0+55}:history:glyph:accentoff
+h1 v1,r1,a105,pb 01-qp-np-glyphctl qpnp:{0+55}:glyphctl:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-pin-glyphctl qptile:{0+55}:pin:glyphctl:accentoff
+h1 v1,r1,a105,pb 01-qp-tile-history-glyphctl qptile:{0+55}:history:glyphctl:accentoff
+h0 v1,r1,a105 02-np-back t8:{0+55}:4:accentoff
+h1 v1,r1,a105 02-np-back t8:{0+55}:4:accentoff
+h0 v1,r1,a105 03-home-settings t2settings:{0+55}:accentoff
+h1 v1,r1,a105 03-home-settings t2settings:{0+55}:accentoff
+h0 v1,r1,a105 04-settings-sub t3:{0+55}:settings:accentoff
+h1 v1,r1,a105 04-settings-sub t3:{0+55}:settings:accentoff
+h0 v1,r1,a105 05-settings-sub-back t4:{0+55}:settings:accentoff
+h1 v1,r1,a105 05-settings-sub-back t4:{0+55}:settings:accentoff
+h0 v1,r1,a105 06-hub-artist t3:{0+55}:accentoff
+h1 v1,r1,a105 06-hub-artist t3:{0+55}:accentoff
+h0 v1,r1,a105 07-artist-back t4:{0+55}:accentoff
+h1 v1,r1,a105 07-artist-back t4:{0+55}:accentoff
+h0 v1,r1,a105 15-np-page np:{0+55}:accentoff
+h1 v1,r1,a105,pb 15-np-page np:{0+55}:accentoff
+h0 v1,r1,a105 17-np-back-qp t8qp:{0+55}:accentoff
+h1 v1,r1,a105 17-np-back-qp t8qp:{0+55}:accentoff
+h0 v1,r1,a105 18-settings-home t4h:{0+55}:settings:accentoff
+h1 v1,r1,a105 18-settings-home t4h:{0+55}:settings:accentoff
+h0 v1,r1,a105 19-hub-home t4h:{0+55}:accentoff
+h1 v1,r1,a105 19-hub-home t4h:{0+55}:accentoff
+h0 v1,r1,a105 20-home-music t2:{0+55}:accentoff
+h1 v1,r1,a105 20-home-music t2:{0+55}:accentoff
+h0 v1,r1,a105 21-t2n t2n:{0+55}:accentoff
+h1 v1,r1,a105,pb 21-t2n t2n:{0+55}:accentoff
+h0 v1,r1,a105 22-t4n t4n:{0+55}:accentoff
+h1 v1,r1,a105 22-t4n t4n:{0+55}:accentoff
+h1 v1,r1,a105,pb 22-t4n-turn t4nturn:{0+55}:accentoff
+h0 v1,r1,a105 22-t8home t8home:{0+55}:accentoff
+h1 v1,r1,a105,pb 22-t8home t8home:{0+55}:accentoff
+h0 v1,r1,a105 23-album t3m:{0+55}:accentoff
+h1 v1,r1,a105 23-album t3m:{0+55}:accentoff
+h0 v1,r1,a105 23-album-back t4m:{0+55}:accentoff
+h1 v1,r1,a105 23-album-back t4m:{0+55}:accentoff
+h0 v1,r1,a105 24-albcol t3c:{0+55}:accentoff
+h1 v1,r1,a105 24-albcol t3c:{0+55}:accentoff
+h0 v1,r1,a105 24-albcol-back t3c:{0+55}:back:accentoff
+h1 v1,r1,a105 24-albcol-back t3c:{0+55}:back:accentoff
+h0 v1,r1,a105 25-albcol-art t3a:{0+55}:accentoff
+h1 v1,r1,a105 25-albcol-art t3a:{0+55}:accentoff
+h0 v1,r1,a105 25-albcol-art-back t3a:{0+55}:back:accentoff
+h1 v1,r1,a105 25-albcol-art-back t3a:{0+55}:back:accentoff
+h0 v1,r1,a105 26-artist-album t3aartist:{0+55}:accentoff
+h1 v1,r1,a105 26-artist-album t3aartist:{0+55}:accentoff
+h0 v1,r1,a105 26-artist-album-tile t4mtile:{0+55}:accentoff
+h1 v1,r1,a105 26-artist-album-tile t4mtile:{0+55}:accentoff
+h0 v1,r1,a105,pb 27-t3z-artist t3zartist:{0+55}:accentoff
+h1 v1,r1,a105,pb 27-t3z-artist t3zartist:{0+55}:accentoff
+h0 v1,r1,a105,pb 27-t3z-artist-back t3zartist:{0+55}:back:accentoff
+h1 v1,r1,a105,pb 27-t3z-artist-back t3zartist:{0+55}:back:accentoff
+h0 v1,r1,a105,pb 28-apps-open apps:{0+55}:open:accentoff
+h1 v1,r1,a105,pb 28-apps-open apps:{0+55}:open:accentoff
+h0 v1,r1,a105,pb 28-apps-close apps:{0+55}:close:accentoff
+h1 v1,r1,a105,pb 28-apps-close apps:{0+55}:close:accentoff
+h0 v1,r1,a105 53-t11 queue:{0+55}:accentoff
+h1 v1,r1,a105 53-t11 queue:{0+55}:accentoff
+h1 v1,r1,a105,pb 08-hub-pivot t5:{0+22}:accentoff
+h1 v1,r1,a105,pb 08-artist-pivot t5artist:{-80+46}:accentoff
+h1 v1,r1,a105,pb 27-t5-drag gswipe:{0+46}:hub:accentoff
+h1 v1,r1,a105,pb 27-t5-cancel gswipe:{0+31}:cancel:accentoff
+h1 v1,r1,a105 47-t6-open qp:{0+34}:full:0:play:accentoff
+h1 v1,r1,a105 47-t6-close qpx:{0+34}:full:0:play:accentoff
+h1 v1,r1,a105 47-t6-drag gswipe:{0+46}:follow:play:accentoff
+h1 v1,r1,a105 47-t6-dragback gswipe:{0+46}:followback:play:accentoff
+h1 v1,r1,a105 46-qp-release qprelease:{0+28}:accentoff
+h1 v1,r1,a105 49-f7 settings:{-100+25}:rate:705600:dop:swap:accentoff
+h1 v1,r1,a105,pb 49-f12 eqrows:{0+25}:accentoff
+h1 v1,r1,a105 49-f3-row-hubsongs-rest rowpress:0:hubsongs:rest:accentoff
+h1 v1,r1,a105 49-f3-row-hubsongs-down rowpress:0:hubsongs:down:accentoff
+h1 v1,r1,a105 49-f3-row-hubsongs-held rowpress:0:hubsongs:held:accentoff
+h1 v1,r1,a105 49-f3-row-hubsongs-tap rowpress:0:hubsongs:tap:accentoff
+h1 v1,r1,a105 49-f3-row-hubsongs-up rowpress:0:hubsongs:up:accentoff
+h1 v1,r1,a105 49-f3-row-home-rest rowpress:0:home:rest:accentoff
+h1 v1,r1,a105 49-f3-row-home-down rowpress:0:home:down:accentoff
+h1 v1,r1,a105 49-f3-row-home-held rowpress:0:home:held:accentoff
+h1 v1,r1,a105 49-f3-row-home-tap rowpress:0:home:tap:accentoff
+h1 v1,r1,a105 49-f3-row-home-up rowpress:0:home:up:accentoff
+h1 v1,r1,a105 49-f3-row-quickplay-rest rowpress:0:quickplay:rest:accentoff
+h1 v1,r1,a105 49-f3-row-quickplay-down rowpress:0:quickplay:down:accentoff
+h1 v1,r1,a105 49-f3-row-quickplay-held rowpress:0:quickplay:held:accentoff
+h1 v1,r1,a105 49-f3-row-quickplay-tap rowpress:0:quickplay:tap:accentoff
+h1 v1,r1,a105 49-f3-row-quickplay-up rowpress:0:quickplay:up:accentoff
+h1 v1,r1,a105 49-f3-row-artistart-rest rowpress:0:artistart:rest:accentoff
+h1 v1,r1,a105 49-f3-row-artistart-down rowpress:0:artistart:down:accentoff
+h1 v1,r1,a105 49-f3-row-artistart-held rowpress:0:artistart:held:accentoff
+h1 v1,r1,a105 49-f3-row-artistart-tap rowpress:0:artistart:tap:accentoff
+h1 v1,r1,a105 49-f3-row-artistart-up rowpress:0:artistart:up:accentoff
+h1 v1,r1,a105 49-f3-ring-home-rest ringpress:0:home:rest:accentoff
+h1 v1,r1,a105 49-f3-ring-home-down ringpress:0:home:down:accentoff
+h1 v1,r1,a105 49-f3-ring-home-held ringpress:0:home:held:accentoff
+h1 v1,r1,a105 49-f3-ring-home-tap ringpress:0:home:tap:accentoff
+h1 v1,r1,a105 49-f3-ring-home-up ringpress:0:home:up:accentoff
+h1 v1,r1,a105 rowpress-btarc rowpress:0:btarc:rest:accentoff rowpress:0:btarc:held:accentoff
+h1 v1,r1,a105,pb 37-cover-slide gswipe:{-17+51}:np:accentoff
+h1 v1,r1,a105,pb 38-track-switch t9:{-2+55}:4:accentoff
+h1 v1,r1,a105,pb 38-t9-bd bdnext:{-2+55}:accentoff
+h1 v1,r1,a105,pb 39-f4 npone:{-1+25}:accentoff
+h1 v1,r1,a105,pb 39-f4-ring-np1-rest ringpress:0:np1:rest:accentoff
+h1 v1,r1,a105,pb 39-f4-ring-np1-down ringpress:0:np1:down:accentoff
+h1 v1,r1,a105,pb 39-f4-ring-np1-held ringpress:0:np1:held:accentoff
+h1 v1,r1,a105,pb 39-f4-ring-np1-tap ringpress:0:np1:tap:accentoff
+h1 v1,r1,a105,pb 39-f4-ring-np1-up ringpress:0:np1:up:accentoff
+h1 v1,r1,a105,pb 52-static-np npone:1000:accentoff
+h1 v1,r1,a105,pb 12-saver-start saver:{0+181}:accentoff
+h1 v1,r1,a105,pb 13-saver-scene saver:r:{49200+88}:accentoff
+h1 v1,r1,a105,pb 13-saver-b-run saver:b:20400:qm4:run60:accentoff
+h1 v1,r1,a105,pb 14-saver-wake saverwake:{-100+39}:accentoff
+h1 v1,r1,a105,pb 14-saver-wake-photo saverwake:{-100+39}:photo:accentoff
+h1 v1,r1,a105,pb 14-saver-wake-tap2 saverwake:{-100+39}:tap2:accentoff
+h1 v1,r1,a105,pb 14-saver-wake-blur saverwake:{-100+39}:photo:blur:accentoff
+h1 v1,r1,a105,pb 40-interlude-in saver:interlude:{-33+33}:accentoff
+h1 v1,r1,a105,pb 40-interlude-out saver:interlude:{5450+49}:accentoff
+h1 v1,r1,a105,pb 41-k saver:k:{-17+80}:accentoff
+h1 v1,r1,a105,pb 41-e saver:e:{0+31}:accentoff
+h1 v1,r1,a105,pb 41-p saver:p:{0+19}:accentoff
+h1 v1,r1,a105,pb 41-h saver:h:{0+43}:accentoff
+h1 v1,r1,a105,pb 42-repeats saver:k:20000:accentoff saver:k:40000:accentoff saver:k:60000:accentoff
+h1 v1,r1,a105,pb 42-repeats saver:p:20000:accentoff saver:p:40000:accentoff saver:p:60000:accentoff
+h1 v1,r1,a105,pb 42-repeats saver:h:20000:accentoff saver:h:40000:accentoff saver:h:60000:accentoff
+h1 v1,r1,a105,pb 43-gap saver:gap:accentoff saver:e:{82970+187}:accentoff
+h1 v1 whoosh-per-template saver:a:{75617+21}:accentoff saver:b:{73137+21}:accentoff saver:d:{65237+21}:accentoff
+h1 v1 whoosh-per-template saver:e:{82937+21}:accentoff saver:f:{66037+21}:accentoff saver:h:{66337+21}:accentoff
+h1 v1 whoosh-per-template saver:s1:{64767+21}:accentoff saver:k:{83367+21}:accentoff saver:p:{66067+21}:accentoff
+h1 v1 whoosh-per-template saver:r:{49167+21}:accentoff saver:j:{66267+21}:accentoff saver:l:{53207+21}:accentoff
+h1 v1 whoosh-per-template saver:m:{74337+21}:accentoff saver:n:{61277+21}:accentoff saver:q:{82417+21}:accentoff
+h1 v1,r1,a105,pb rsv4-stills saver:a:37825:accentoff saver:b:36585:accentoff saver:d:32635:accentoff
+h1 v1,r1,a105,pb rsv4-stills saver:e:41485:accentoff saver:f:33035:accentoff saver:h:33185:accentoff
+h1 v1,r1,a105,pb rsv4-stills saver:s1:32400:accentoff saver:k:41700:accentoff saver:p:33050:accentoff
+h1 v1,r1,a105,pb rsv4-stills saver:r:24600:accentoff saver:j:33150:accentoff saver:l:26620:accentoff
+h1 v1,r1,a105,pb rsv4-stills saver:m:37185:accentoff saver:n:30655:accentoff saver:q:41225:accentoff
+h1 v1,r1,a105,pb 44-t16-page t16page:{0+25}:accentoff
+h1 v1,r1,a105,pb 09-jump-open t14:{0+25}:songs:accentoff
+h1 v1,r1,a105,pb 10-jump-pick t14p:{0+55}:songs:accentoff
+h1 v1,r1,a105,pb 11-jump-close t14x:{0+19}:accentoff
+h1 v1,r1,a105,pb 28-jump-back t14back:{0+19}:accentoff
+h1 v1,r1,a105,pb 29-t12-open t12:{0+25}:accentoff
+h1 v1,r1,a105,pb 30-t13-open t13:{0+25}:accentoff
+h1 v1,r1,a105,pb 30-t13-close t13x:{0+19}:accentoff
+h1 v1,r1,a105,pb 30-usb-dialog usbdialog:{0+25}:accentoff
+h1 v1,r1,a105,pb 31-kb-open kb:{-600+25}:accentoff
+h1 v1,r1,a105,pb 32-pulldown-open pulldown:{-40+25}:accentoff
+h1 v1,r1,a105,pb 32-pulldown-close pulldown:{0+19}:close:series:accentoff
+h1 v1,r1,a105,pb 33-vol-step vol:{0+28}:accentoff
+h1 v1,r1,a105,pb 33-vol-number vol:{0+28}:full:accentoff
+h1 v1,pb 34-tilt-stills vol:300:tilt:208:155:accentoff vol:300:tilt:32:155:accentoff vol:300:tilt:120:155:accentoff
+h1 v1,pb 34-tilt-up vol:300:tiltup:208:155:{0+22}:accentoff
+h1 v1,pb vol-plus-press vol:300:tiltup:120:72:{-50+25}:accentoff
+h1 v1,pb vol-minus-press vol:300:tiltup:120:232:{-50+25}:accentoff
+h1 v1,r1,a105,pb 35-ao1 ao1:{0+28}:accentoff
+h1 v1,r1,a105,pb 36-toast-in toast:{0+19}:accentoff
+h1 v1,r1,a105,pb 36-toast-out toast:{3550+43}:accentoff
+h1 v1,r1,a105,pb 36-strip-in npstrip:{0+19}:accentoff
+h1 v1,r1,a105,pb 36-strip-out npstrip:{3550+43}:accentoff
+h1 v1,r1,a105,pb 50-busy mount:{0+265}:accentoff
+h1 r1 34-tilt-stills-r1 vol:300:tilt:208:193:accentoff vol:300:tilt:32:193:accentoff vol:300:tilt:120:193:accentoff
+h1 r1 34-tilt-up-r1 vol:300:tiltup:208:193:{0+22}:accentoff
+h1 r1 vol-plus-press-r1 vol:300:tiltup:120:90:{-50+25}:accentoff
+h1 r1 vol-minus-press-r1 vol:300:tiltup:120:290:{-50+25}:accentoff
+h1 a105 34-tilt-stills-a105 vol:300:tilt:208:206:accentoff vol:300:tilt:32:206:accentoff vol:300:tilt:120:206:accentoff
+h1 a105 34-tilt-up-a105 vol:300:tiltup:208:206:{0+22}:accentoff
+h1 a105 vol-plus-press-a105 vol:300:tiltup:120:96:{-50+25}:accentoff
+h1 a105 vol-minus-press-a105 vol:300:tiltup:120:309:{-50+25}:accentoff
+h2 v1,r1,a105,pb 08-hub-pivot t5:{0+22}:accentoff
+h2 v1,r1,a105,pb 08-artist-pivot gswipe:{0+46}:artist:accentoff
+h2 v1,r1,a105,pb 27-t5-drag gswipe:{0+46}:hub:accentoff
+h2 v1,r1,a105,pb 27-t5-cancel gswipe:{0+31}:cancel:accentoff
+h2 v1,r1,a105 47-t6-open qp:{0+34}:full:0:play:accentoff
+h2 v1,r1,a105 47-t6-close qpx:{0+34}:full:0:play:accentoff
+h2 v1,r1,a105 47-t6-drag gswipe:{0+46}:follow:play:accentoff
+h2 v1,r1,a105 47-t6-dragback gswipe:{0+46}:followback:play:accentoff
+h2 v1,r1,a105 01-qp-np qpnp:{0+55}:accentoff
+h2 v1,r1,a105 17-np-back-qp t8qp:{0+55}:accentoff
+h2 v1,r1,a105 18-qp-pin-page qppin:{0+55}:accentoff
+h2 v1,r1,a105 45-home-drag homedrag:{-336+45}:accentoff
+h2 v1,r1,a105 46-qp-release qprelease:{0+28}:accentoff
+h2 v1,r1,a105 49-f7 settings:{-100+25}:rate:705600:dop:swap:accentoff
+h2 v1,r1,a105 49-f12 eqrows:{0+25}:accentoff
+h2 v1,r1,a105 49-f12-remove eqrows:{0+25}:remove:accentoff
+h2 v1,r1,a105 49-f3-row-hubsongs-rest rowpress:0:hubsongs:rest:accentoff
+h2 v1,r1,a105 49-f3-row-hubsongs-down rowpress:0:hubsongs:down:accentoff
+h2 v1,r1,a105 49-f3-row-hubsongs-held rowpress:0:hubsongs:held:accentoff
+h2 v1,r1,a105 49-f3-row-hubsongs-tap rowpress:0:hubsongs:tap:accentoff
+h2 v1,r1,a105 49-f3-row-hubsongs-up rowpress:0:hubsongs:up:accentoff
+h2 v1,r1,a105 49-f3-row-home-rest rowpress:0:home:rest:accentoff
+h2 v1,r1,a105 49-f3-row-home-down rowpress:0:home:down:accentoff
+h2 v1,r1,a105 49-f3-row-home-held rowpress:0:home:held:accentoff
+h2 v1,r1,a105 49-f3-row-home-tap rowpress:0:home:tap:accentoff
+h2 v1,r1,a105 49-f3-row-home-up rowpress:0:home:up:accentoff
+h2 v1,r1,a105 49-f3-row-quickplay-rest rowpress:0:quickplay:rest:accentoff
+h2 v1,r1,a105 49-f3-row-quickplay-down rowpress:0:quickplay:down:accentoff
+h2 v1,r1,a105 49-f3-row-quickplay-held rowpress:0:quickplay:held:accentoff
+h2 v1,r1,a105 49-f3-row-quickplay-tap rowpress:0:quickplay:tap:accentoff
+h2 v1,r1,a105 49-f3-row-quickplay-up rowpress:0:quickplay:up:accentoff
+h2 v1,r1,a105 49-f3-row-artistart-rest rowpress:0:artistart:rest:accentoff
+h2 v1,r1,a105 49-f3-row-artistart-down rowpress:0:artistart:down:accentoff
+h2 v1,r1,a105 49-f3-row-artistart-held rowpress:0:artistart:held:accentoff
+h2 v1,r1,a105 49-f3-row-artistart-tap rowpress:0:artistart:tap:accentoff
+h2 v1,r1,a105 49-f3-row-artistart-up rowpress:0:artistart:up:accentoff
+h2 v1,r1,a105 49-f3-ring-home-rest ringpress:0:home:rest:accentoff
+h2 v1,r1,a105 49-f3-ring-home-down ringpress:0:home:down:accentoff
+h2 v1,r1,a105 49-f3-ring-home-held ringpress:0:home:held:accentoff
+h2 v1,r1,a105 49-f3-ring-home-tap ringpress:0:home:tap:accentoff
+h2 v1,r1,a105 49-f3-ring-home-up ringpress:0:home:up:accentoff
+h2 v1,r1,a105 rowpress-btarc rowpress:0:btarc:rest:accentoff rowpress:0:btarc:held:accentoff
+h2 v1,r1,a105,pb 37-cover-slide gswipe:{-17+51}:np:accentoff
+h2 v1,r1,a105,pb 38-track-switch t9:{-2+55}:4:accentoff
+h2 v1,r1,a105,pb 38-t9-bd bdnext:{-2+55}:accentoff
+h2 v1,r1,a105,pb 39-f4 npone:{-1+25}:accentoff
+h2 v1,r1,a105,pb 39-f4-ring-np1-rest ringpress:0:np1:rest:accentoff
+h2 v1,r1,a105,pb 39-f4-ring-np1-down ringpress:0:np1:down:accentoff
+h2 v1,r1,a105,pb 39-f4-ring-np1-held ringpress:0:np1:held:accentoff
+h2 v1,r1,a105,pb 39-f4-ring-np1-tap ringpress:0:np1:tap:accentoff
+h2 v1,r1,a105,pb 39-f4-ring-np1-up ringpress:0:np1:up:accentoff
+h2 v1,r1,a105,pb 52-static-np npone:1000:accentoff
+h2 v1,r1,a105,pb 12-saver-start saver:{0+181}:accentoff
+h2 v1,r1,a105,pb 13-saver-scene saver:r:{49200+88}:accentoff
+h2 v1,r1,a105,pb 14-saver-wake saverwake:{-100+39}:accentoff
+h2 v1,r1,a105,pb 14-saver-wake-photo saverwake:{-100+39}:photo:accentoff
+h2 v1,r1,a105,pb 14-saver-wake-tap2 saverwake:{-100+39}:tap2:accentoff
+h2 v1,r1,a105,pb 14-saver-wake-blur saverwake:{-100+39}:photo:blur:accentoff
+h2 v1,r1,a105,pb 40-interlude-in saver:interlude:{-33+33}:accentoff
+h2 v1,r1,a105,pb 40-interlude-out saver:interlude:{5450+49}:accentoff
+h2 v1,r1,a105,pb 41-k saver:k:{-17+80}:accentoff
+h2 v1,r1,a105,pb 41-e saver:e:{0+31}:accentoff
+h2 v1,r1,a105,pb 41-p saver:p:{0+19}:accentoff
+h2 v1,r1,a105,pb 41-h saver:h:{0+43}:accentoff
+h2 v1,r1,a105,pb 42-repeats saver:k:20000:accentoff saver:k:40000:accentoff saver:k:60000:accentoff
+h2 v1,r1,a105,pb 42-repeats saver:p:20000:accentoff saver:p:40000:accentoff saver:p:60000:accentoff
+h2 v1,r1,a105,pb 42-repeats saver:h:20000:accentoff saver:h:40000:accentoff saver:h:60000:accentoff
+h2 v1,r1,a105,pb 43-gap saver:gap:accentoff saver:e:{82970+187}:accentoff
+h2 v1 whoosh-per-template saver:a:{75617+21}:accentoff saver:b:{73747+21}:accentoff saver:d:{65947+21}:accentoff
+h2 v1 whoosh-per-template saver:e:{82937+21}:accentoff saver:f:{66037+21}:accentoff saver:h:{66337+21}:accentoff
+h2 v1 whoosh-per-template saver:s1:{64767+21}:accentoff saver:k:{83367+21}:accentoff saver:p:{66067+21}:accentoff
+h2 v1 whoosh-per-template saver:r:{49167+21}:accentoff saver:j:{66267+21}:accentoff saver:l:{53207+21}:accentoff
+h2 v1 whoosh-per-template saver:m:{74337+21}:accentoff saver:n:{61277+21}:accentoff saver:q:{82417+21}:accentoff
+h2 v1,r1,a105,pb rsv4-stills saver:a:37825:accentoff saver:b:36890:accentoff saver:d:32990:accentoff
+h2 v1,r1,a105,pb rsv4-stills saver:e:41485:accentoff saver:f:33035:accentoff saver:h:33185:accentoff
+h2 v1,r1,a105,pb rsv4-stills saver:s1:32400:accentoff saver:k:41700:accentoff saver:p:33050:accentoff
+h2 v1,r1,a105,pb rsv4-stills saver:r:24600:accentoff saver:j:33150:accentoff saver:l:26620:accentoff
+h2 v1,r1,a105,pb rsv4-stills saver:m:37185:accentoff saver:n:30655:accentoff saver:q:41225:accentoff
+h2 v1,r1,a105,pb 44-t16-page t16page:{0+25}:accentoff
+h2 v1,r1,a105,pb 09-jump-open t14:{0+25}:songs:accentoff
+h2 v1,r1,a105,pb 10-jump-pick t14p:{0+55}:songs:accentoff
+h2 v1,r1,a105,pb 11-jump-close t14x:{0+19}:accentoff
+h2 v1,r1,a105,pb 21-t2n t2n:{0+55}:accentoff
+h2 v1,r1,a105,pb 28-jump-back t14back:{0+19}:accentoff
+h2 v1,r1,a105,pb 29-t12-open t12:{0+25}:accentoff
+h2 v1,r1,a105,pb 30-t13-open t13:{0+25}:accentoff
+h2 v1,r1,a105,pb 30-t13-close t13x:{0+19}:accentoff
+h2 v1,r1,a105,pb 30-usb-dialog usbdialog:{0+25}:accentoff
+h2 v1,r1,a105,pb 31-kb-open kb:{0+25}:rise:accentoff
+h2 v1,r1,a105,pb 31-kb-close kb:{0+19}:close:accentoff
+h2 v1,r1,a105,pb 32-pulldown-open pulldown:{-40+25}:accentoff
+h2 v1,r1,a105,pb 32-pulldown-close pulldown:{0+19}:close:series:accentoff
+h2 v1,r1,a105,pb 33-vol-step vol:{0+28}:accentoff
+h2 v1,r1,a105,pb 33-vol-number vol:{0+28}:full:accentoff
+h2 v1,r1,a105,pb 33-vol-fade vol:{2300+61}:accentoff
+h2 v1,r1,a105,pb 33-vol-close vol:{0+10}:close:accentoff
+h2 v1,r1,a105,pb 33-vol-next vol:{-50+25}:next:accentoff
+h2 v1,pb 34-tilt-stills vol:300:tilt:208:159:accentoff vol:300:tilt:32:159:accentoff vol:300:tilt:120:159:accentoff
+h2 v1,pb 34-tilt-up vol:300:tiltup:208:159:{0+22}:accentoff
+h2 v1,pb vol-plus-press vol:300:tiltup:120:57:{-50+25}:accentoff
+h2 v1,pb vol-minus-press vol:300:tiltup:120:264:{-50+25}:accentoff
+h2 v1,pb 34-tilt-swipe vol:300:swipe:164:159:{0+78}:accentoff
+h2 v1 34-tilt-swipelong vol:300:swipelong:164:159:{0+102}:accentoff
+h2 v1,r1,a105,pb 35-ao1 ao1:{0+28}:accentoff
+h2 v1,r1,a105,pb 36-toast-in toast:{0+19}:accentoff
+h2 v1,r1,a105,pb 36-toast-out toast:{3550+43}:accentoff
+h2 v1,r1,a105,pb 36-strip-in npstrip:{0+19}:accentoff
+h2 v1,r1,a105,pb 36-strip-out npstrip:{3550+43}:accentoff
+h2 v1,r1,a105,pb 50-busy mount:{0+265}:accentoff
+h2 r1 34-tilt-stills-r1 vol:300:tilt:208:199:accentoff vol:300:tilt:32:199:accentoff vol:300:tilt:120:199:accentoff
+h2 r1 34-tilt-up-r1 vol:300:tiltup:208:199:{0+22}:accentoff
+h2 r1 vol-plus-press-r1 vol:300:tiltup:120:71:{-50+25}:accentoff
+h2 r1 vol-minus-press-r1 vol:300:tiltup:120:330:{-50+25}:accentoff
+h2 r1 34-tilt-swipe-r1 vol:300:swipe:164:199:{0+78}:accentoff
+h2 r1 34-tilt-swipelong-r1 vol:300:swipelong:164:199:{0+102}:accentoff
+h2 a105 34-tilt-stills-a105 vol:300:tilt:208:213:accentoff vol:300:tilt:32:213:accentoff vol:300:tilt:120:213:accentoff
+h2 a105 34-tilt-up-a105 vol:300:tiltup:208:213:{0+22}:accentoff
+h2 a105 vol-plus-press-a105 vol:300:tiltup:120:75:{-50+25}:accentoff
+h2 a105 vol-minus-press-a105 vol:300:tiltup:120:352:{-50+25}:accentoff
+h2 a105 34-tilt-swipe-a105 vol:300:swipe:164:213:{0+78}:accentoff
+h2 v1,r1,a105,pb 37-cover-cancel gswipe:{-17+51}:npcancel:accentoff
+h2 v1,r1,a105,pb 37-cover-jitter gswipe:{-17+40}:npjitter:accentoff
+h2 v1,r1,a105,pb 37-cover-jitterart gswipe:{-17+40}:npjitterart:accentoff
+h2 v1,r1,a105,pb 37-cover-vert gswipe:{-17+40}:npvert:accentoff
+h2 v1,r1,a105,pb 29-t12-close t12:{0+28}:close:accentoff
+h2 v1,r1,a105,pb 29-t12-edge t12:{0+28}:edge:accentoff
+h2 v1 49-f3-selkey selkey:{0+61}:accentoff
+h2 v1,r1,a105,pb vol-plus-tap vol:{0+25}:plus:accentoff
+h2 v1,r1,a105,pb vol-minus-tap vol:{0+25}:minus:accentoff
+h2 v1,r1,a105,pb 16-np-ring ringpress:{0+55}:home:tap:series:accentoff
+h2 v1,r1,a105 rowpress-home-rest rowpress:0:home:rest:accentoff
+h2 v1,r1,a105 rowpress-home-held rowpress:{0+37}:home:held:series:accentoff
+h2 v1,r1,a105 rowpress-home-cancel rowpress:{0+36}:home:cancel:series:accentoff
+h2 v1,r1,a105 press-home-held press:{0+37}:home:held:series:accentoff
+h2 v1,r1,a105 ringpress-hometrack-rest ringpress:0:hometrack:rest:accentoff
+h2 v1,r1,a105 ringpress-hometrack-held ringpress:{0+37}:hometrack:held:series:accentoff
+ly v1,r1,a105,pb 41-e-ly saver:e:{0+31}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb 41-h-ly saver:h:{0+43}:lyplain:p500:accentoff
+ly v1,r1,a105,pb 41-k-ly saver:k:{-17+80}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb 41-p-ly saver:p:{0+19}:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-a-in saver:a:{0+61}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-b-in saver:b:{0+61}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-d-in saver:d:{0+61}:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-f-in saver:f:{0+61}:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-s1-open saver:s1:{0+61}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-n-open saver:n:{0+61}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-q-open saver:q:{0+61}:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-s1-hand saver:s1:{9000+181}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-n-hand saver:n:{9800+121}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-q-hand saver:q:{17400+121}:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-h-h6 saver:h:{11700+121}:lyplain:p500:accentoff
+ly v1,r1,a105,pb ly-a-a6 saver:a:{63100+121}:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-line0 saver:a:65100:lylatin:accentoff saver:e:42000:lylatin:accentoff saver:h:20000:lyplain:accentoff
+ly v1,r1,a105,pb ly-line0 saver:q:3000:lycjk:accentoff saver:q:17500:lycjk:accentoff saver:n:5000:lylatin:accentoff
+ly v1,r1,a105,pb ly-line0 saver:a:67100:lylatin:accentoff saver:a:71100:lylatin:accentoff
+ly v1,r1,a105,pb ly-mid saver:a:65100:lylatin:p20000:accentoff saver:b:30000:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-mid saver:d:25000:lycjk:p20000:accentoff saver:e:42000:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-mid saver:f:45000:lycjk:p20000:accentoff saver:h:20000:lyplain:p500:accentoff
+ly v1,r1,a105,pb ly-mid saver:k:40000:ly4k:p5000:accentoff saver:s1:12000:lylatin:p20000:accentoff
+ly v1,r1,a105,pb ly-mid saver:n:5000:lylatin:p20000:accentoff saver:s1:16000:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-hand saver:q:19000:lycjk:p20000:accentoff saver:q:20000:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-hand saver:q:21000:lycjk:p20000:accentoff saver:n:11000:lycjk:p20000:accentoff
+ly v1,r1,a105,pb ly-bg lybg:1000:artist:accentoff
+ly v1,r1,a105,pb ly-photo saver:e:42000:lylatin:p20000:photo:accentoff saver:a:65100:lylatin:p20000:photo:accentoff
+zholdseek v1,r1,a105 01-key-open vol:{0+25}:holdkey:accentoff
+zholdseek v1,r1,a105 02-glyph-hold vol:{0+32}:holdglyph:accentoff
+zholdseek v1,r1,a105 03-linger vol:{0+90}:holdlinger:accentoff
+zholdseek v1,r1,a105 04-linger-vol vol:{0+30}:lingervol:accentoff

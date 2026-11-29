@@ -21,8 +21,6 @@ for n in "${names[@]}"; do
     pats+=(-e "$n")
 done
 skip[$top/tools/nocursor.sh]=1
-skip[$top/tests/nocursor.sh]=1
-skip[$top/tests/nocursor.h]=1
 files=()
 while IFS= read -r -d '' f; do
     [[ -n ${skip[$f]:-} ]] || files+=("$f")

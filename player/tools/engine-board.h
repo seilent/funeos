@@ -1,0 +1,35 @@
+#pragma once
+
+#include "../board/kinds.h"
+
+namespace fd::board {
+
+constexpr bool kDop = false;
+constexpr unsigned kDopMaxRate = 0;
+constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
+                          10.4, 60};
+constexpr bool kHasDre = false;
+constexpr bool kHasFullScale = false;
+constexpr bool kHosted = true;
+constexpr int kJackDetectMs = 0;
+constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaNoStepMs = 0;
+constexpr bool kLpaSleep = false;
+constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
+                         791700, 56972};
+constexpr bool kMixerReadback = false;
+constexpr bool kMixerStrict = false;
+constexpr int kNosFilter = -1;
+constexpr int kOutputPortDop = 0;
+constexpr int kOutputPortOff = -1;
+constexpr int kOutputPortPcm = 0;
+constexpr bool kPcmCleared = true;
+constexpr const char* kPcmName = "";
+constexpr bool kPcmNeedsJack = false;
+constexpr uint32_t kPcmRateMax = 0;
+constexpr int kStartCostPct = 0;
+constexpr bool kStartPace = false;
+constexpr bool kOutPace = false;
+constexpr uint32_t kStreamMoovKb = 2048;
+constexpr int kVolumeIndexDb2[] = {-255};
+
+}

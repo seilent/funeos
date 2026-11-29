@@ -46,7 +46,7 @@ while IFS= read -r -d '' path; do
             fail=1
         fi
     done < <(grep -nE "$tok|$white|$mask" -- "$path" || true)
-done < <(find "$top" \( -name out -o -name 'out-*' -o -name cache -o -name work -o -name .git -o -path "$top/tests" -o \
+done < <(find "$top" \( -name out -o -name 'out-*' -o -name cache -o -name work -o -name .git -o \
     -path "$top/tools" \) -prune -o -type f \( -name '*.cpp' -o -name '*.h' \) -print0 | sort -z)
 for key in "${!allow[@]}"; do
     n=${seen[$key]:-0} a=${allow[$key]}

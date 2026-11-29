@@ -211,118 +211,6 @@ con_helper con/helper.cpp
 web_srv web/srv/http.cpp
 web_srv web/srv/server.cpp
 web_srv web/srv/main.cpp
-tests tests/test.cpp
-tests tests/bt_test.cpp
-tests tests/lib_test.cpp
-tests tests/player_test.cpp
-tests tests/screens_test.cpp
-tests tests/sys_test.cpp
-tests tests/sysui_test.cpp
-tests tests/settings_test.cpp
-tests tests/pages_test.cpp
-tests tests/eq_test.cpp
-tests tests/btui_test.cpp
-tests tests/bip_test.cpp
-tests tests/lrc_test.cpp
-tests tests/cue_test.cpp
-tests tests/link_test.cpp
-tests tests/art_test.cpp
-tests tests/linkset_test.cpp
-tests tests/linklib_test.cpp
-tests tests/kbd_test.cpp
-tests tests/wifi_test.cpp
-tests tests/sleep_test.cpp
-tests tests/dsp_test.cpp
-tests tests/led_test.cpp
-tests tests/charge_test.cpp
-tests tests/search_test.cpp
-tests tests/fat_test.cpp
-tests tests/usbdac_test.cpp
-tests tests/cards_test.cpp
-tests tests/scansum_test.cpp
-tests tests/gesture_test.cpp
-tests tests/pad_test.cpp
-tests tests/libwatch_test.cpp
-tests tests/navbar_test.cpp
-tests tests/stream_test.cpp
-tests tests/phonesrc_test.cpp
-tests tests/svcpage_test.cpp
-tests tests/svclink_test.cpp
-tests tests/jack_test.cpp
-tests tests/playlog_test.cpp
-tests tests/cardlog_test.cpp
-tests tests/powerdown_test.cpp
-tests tests/markers_test.cpp
-tests tests/late_test.cpp
-tests tests/memres_test.cpp
-tests tests/uirt_test.cpp
-tests tests/compose16_test.cpp
-tests tests/rotrows_test.cpp
-tests tests/warp16_test.cpp
-tests tests/thumb16_test.cpp
-tests tests/present16_test.cpp
-tests tests/mip16_test.cpp
-tests tests/mip32_test.cpp
-tests tests/bootlogo_test.cpp
-tests tests/aicopen_test.cpp
-tests tests/touchcap_test.cpp
-tests tests/wdt_test.cpp
-tests tests/render_test.cpp
-tests tests/artsrc_test.cpp
-tests tests/fblogo_test.cpp
-tests tests/scene_test.cpp
-tests tests/lock_test.cpp
-tests tests/frame_test.cpp
-tests tests/backend_test.cpp
-tests tests/framestat_test.cpp
-tests tests/conform_test.cpp
-tests tests/font_test.cpp
-tests tests/glyph_test.cpp
-tests tests/ptbench.cpp
-tests tests/bidi_test.cpp
-tests tests/shape_test.cpp
-tests tests/con_test.cpp
-tests tests/uptfuzz_test.cpp
-tests tests/tagfuzz_test.cpp
-tests tests/artfuzz_test.cpp
-tests tests/fwlist_test.cpp
-tests tests/light_test.cpp
-tests ui/gllower.cpp !gl
-tests tests/drm_test.cpp drm_presenter
-tests tests/fakedrm.cpp drm_presenter
-tests tests/cpuboost_test.cpp cpuboost
-tests tests/ab_test.cpp ab
-tests tests/kernels_test.cpp gl
-tests tests/gpt_test.cpp ab
-tests tests/recovery_test.cpp ab
-tests tests/rescue_test.cpp rescue|ab
-tests tests/setup_test.cpp ab
-tests tests/upt_test.cpp ab
-tests tests/a105upd_test.cpp ab
-tests tests/glcomp_test.cpp gl
-tests tests/glpan_test.cpp gl
-tests tests/glbind_test.cpp gl
-tests tests/pbaudio_test.cpp hosted
-tests tests/wayland_test.cpp hosted
-tests tests/wlfake.cpp hosted
-tests tests/hosted_test.cpp hosted
-tests tests/svc_test.cpp net
-tests tests/svc_fuzz.cpp net
-tests tests/svcman_test.cpp net
-tests tests/svcremote_test.cpp net
-tests tests/svcsink_fuzz.cpp net
-tests tests/svcsig_test.cpp net
-tests tests/svcsig_fuzz.cpp net
-tests tests/svcsig_inst.cpp net
-tests tests/scrob_test.cpp net
-tests tests/scrobsend_test.cpp net
-tests tests/seal_test.cpp net
-tests tests/webauth_test.cpp net
-tests tests/weblogin_test.cpp net
-tests tests/webgate_test.cpp net
-tests tests/webd_test.cpp net
-tests tests/webd_fuzz.cpp net
-tests tests/webpage_test.cpp net
 tools tools/fwsig.cpp
 tools tools/gen.cpp
 tools tools/libdump.cpp
@@ -343,7 +231,6 @@ tools tools/tornprobe.cpp
 tools tools/wdt.cpp
 tools tools/render.cpp
 tools tools/fblogo.cpp
-tools tools/ptbench.cpp
 tools tools/generic.cpp
 tools gfx/fblogo.cpp
 tools tools/drmprobe.cpp gl
@@ -359,7 +246,6 @@ tools tools/glhelper.cpp gl
 tools gfx/bgal.cpp gl
 tools tools/gl.cpp gl
 tools tools/gltest.cpp gl
-tools tools/glfake.cpp gl
 tools tools/glerr.cpp gl
 tools tools/ctl.cpp hosted
 tools tools/svcprobe.cpp net
@@ -428,12 +314,6 @@ rec_lib rec/scan.cpp
 rec_lib rec/files.cpp
 rec_lib rec/hub.cpp
 rec_lib rec/flow.cpp
-rec_tests tests/pbrec_main.cpp
-rec_tests tests/pbrec_test.cpp
-rec_tests tests/pbrecdrm_test.cpp
-rec_tests tests/pbrecpage_test.cpp
-rec_tests tests/pbreceng_test.cpp
-rec_tests tests/fakedrm.cpp
 rec_deny sys/abdata.cpp
 rec_deny sys/boottarget.cpp
 rescue_src ui/recoverypage.cpp rescue

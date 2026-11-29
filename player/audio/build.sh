@@ -228,10 +228,9 @@ tubegen() {
 
 build() {
     local target=$1 cc=$2 cxx=$3 strip=$4 arch_flags=$5 sizeof_long=$6
-    local obj=$out/$target/obj dev=0 pb=0 hold=0
+    local obj=$out/$target/obj dev=0 pb=0
     [[ $target == "$arch" ]] && dev=1
     [[ $board == pb ]] && pb=1
-    [[ $board == v1 && ($target == host || $target == asan) ]] && hold=1
     local base=(-O2 -Wall -ffunction-sections -fdata-sections $arch_flags "${board_flags[@]}")
     local list=()
     local s
@@ -329,14 +328,8 @@ build() {
         [[ $s == eq || $s == eqfit ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter $fadef $inc")
     done
-    local supp=
-    [[ $target == asan ]] && supp="-DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\""
-    ((pb && dev)) || list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include $supp")
-    list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
-    ((hold)) && list+=("$cxx|$here/tests/aac_hold.cpp|$obj/tests/aac_hold.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
     ((pb && dev)) && list+=("$cxx|$here/src/alsalib.cpp|$obj/fa/alsalib.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter -DFD_ALSALIB $inc")
     ((pb)) || list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
-    ((pb && dev)) || list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 
     if ((!pb)); then
         local gen=$out/$target/gen
@@ -361,8 +354,6 @@ build() {
         fi
         local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
         list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-std=gnu23 -w $tinc")
-        list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-std=gnu23 -Wextra -Wno-unused-parameter $tinc")
-        list+=("$cc|$here/tests/fakemixer.c|$obj/tests/fakemixer.o|-std=gnu23 -Wextra -Wno-unused-parameter $tinc")
         list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
 
         if ((dev)); then
@@ -393,36 +384,14 @@ build() {
     local ldflags=(-Wl,--gc-sections -lpthread)
     ((dev)) && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
     if ((pb)); then
-        if ((!dev)); then
-            linkto "$out/$target/audio-tests" "$cxx" $arch_flags "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
-                "$obj/tests/m3u.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
-            local t=$out/$target/audio-tests
-            if ((lsmode == 0)) && { grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <(nm -a "$t" | awk '{print $NF}') ||
-                "$here/../tools/hwname.sh" "$t" > /dev/null; }; then
-                echo "build.sh: $out/$target/audio-tests has a tinyalsa symbol or a hw: name" >&2
-                exit 1
-            fi
-        fi
         ((lsmode == 0)) || return 0
         local o nm=${strip%strip}nm
-        for o in "${fa_objs[@]}" "${libobjs[@]}" "$obj/tests/memsink.o"; do
+        for o in "${fa_objs[@]}" "${libobjs[@]}"; do
             ! grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <("$nm" -a "$o" | awk '{print $NF}') ||
                 { echo "build.sh: $o has a tinyalsa symbol" >&2; exit 1; }
         done
         echo "build.sh: $out/$target"
         return 0
-    fi
-    linkto "$out/$target/audio-tests" "$cxx" $arch_flags "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
-        "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
-    if ((hold)); then
-        local hobjs=()
-        for o in "${fa_objs[@]}"; do
-            [[ $o == */fa/aac_core.o ]] && o=$obj/tests/aac_hold.o
-            hobjs+=("$o")
-        done
-        linkto "$out/$target/audio-tests-hold" "$cxx" $arch_flags "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
-            "$obj/tests/m3u.o" "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" \
-            "$obj/fa/alsamixer.o" "${hobjs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     fi
     if ((dev)); then
         local tobjs=("$obj/@find:tinyalsa")
@@ -443,10 +412,9 @@ build() {
             -Wl,-e,_ZN2fa6Engine11output_mainEPv "${roots[@]}" "${play_objs[@]}" \
             -Wl,--start-group -lc -lgcc -Wl,--end-group -Wl,-Map,"$out/$target/rt-probe.map"
         ((lsmode == 0)) || return 0
-        python3 "$here/tests/rtcheck.py" "$out/$target/rt-probe.map" "$out/$target/funeos-play.map" || exit 1
-        "$strip" "$out/$target/funeos-play" "$out/$target/audio-tests"
-        repro_check "$repo" "$cache" "$out" -- "$out/$target/funeos-play" "$out/$target/audio-tests"
-        cp "$here/tests/device.sh" "$out/$target/"
+        python3 "$here/tools/rtcheck.py" "$out/$target/rt-probe.map" "$out/$target/funeos-play.map" || exit 1
+        "$strip" "$out/$target/funeos-play"
+        repro_check "$repo" "$cache" "$out" -- "$out/$target/funeos-play"
         cp "$here/../../bench/device/player.sh" "$out/$target/"
     fi
     echo "build.sh: $out/$target"

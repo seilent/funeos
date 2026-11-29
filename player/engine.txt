@@ -61,10 +61,6 @@ audio/src/width.cpp
 audio/src/width.h
 audio/src/xfeed.cpp
 audio/src/xfeed.h
-audio/tests/dash2adts.py
-audio/tests/eq10.txt
-audio/tests/fixtures.sh
-audio/tests/smpb.py
 audio/tools/tubegen.cpp
 board/board.h
 board/kinds.h

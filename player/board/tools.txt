@@ -1,9 +1,3 @@
-player/audio/tests/heenc.cpp player/audio/tests/fixtures.sh
-player/mtp/tests/fault_io.c player/mtp/build.sh
-player/mtp/tests/name_test.c player/mtp/build.sh
-player/mtp/tests/op_test.c player/mtp/build.sh
 player/net/probe/wpaprobe.c player/net/probe/run.sh
-player/tests/fatcut.cpp player/tests/fatslow.sh
-player/tests/fatfuzz.cpp player/tests/fatbench.sh
 player/tools/datatable.cpp player/build.sh
 player/tools/linkpeer.cpp player/dev/linkpeer.sh

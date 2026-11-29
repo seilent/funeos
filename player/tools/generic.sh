@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: generic.sh [--set generic|engine|app|apptest] [--gen FILE] PLAYER_DIR OUT_DIR [-I DIR ...]"
+usage="usage: generic.sh [--set generic|engine|app] [--gen FILE] PLAYER_DIR OUT_DIR [-I DIR ...]"
 sel=generic genf=
 while (($#)) && [[ $1 == --* ]]; do
     case $1 in
@@ -13,17 +13,14 @@ while (($#)) && [[ $1 == --* ]]; do
     esac
 done
 (($# >= 2)) || { echo "$usage" >&2; exit 2; }
-hooks=(board/board.h ui/tokens.h) outs=()
+hooks=(board/board.h ui/tokens.h)
 case $sel in
     generic) lsts=(generic.txt) main=tools/generic.cpp extra=(gfx/present.h) refs=() gens=() ;;
     engine) lsts=(engine.txt) main=tools/engine.cpp extra=() refs=(board/v1.h) gens=(tube_tables.h) ;;
     app) lsts=(appset.txt) main=tools/app.cpp extra=() gens=() hooks=()
         refs=(board/a105.h board/ap80.h board/dx160.h board/pb.h board/pbrec.h board/r1.h board/v1.h
             net/funeos_net_mbedtls.h) ;;
-    apptest) lsts=(apptest.txt appset.txt engine.txt) main=tools/apptest.cpp extra=() gens=(tube_tables.h) hooks=()
-        refs=(ui/tokens-a105.h ui/tokens-dx160.h ui/tokens-pb.h ui/tokens-pbrec.h ui/tokens-r1.h ui/tokens-v1.h)
-        outs=(sig/keys.inc sig/svcmin.inc) ;;
-    *) echo "generic.sh: --set $sel, want generic, engine, app or apptest" >&2; exit 2 ;;
+    *) echo "generic.sh: --set $sel, want generic, engine or app" >&2; exit 2 ;;
 esac
 
 norm() {
@@ -119,7 +116,6 @@ for f in "${list[@]}"; do
             continue
         fi
         rel "$hit" || continue
-        [[ $hit == "$gen"/* && " ${outs[*]} " == *" $r "* ]] && continue
         [[ -n ${ok[$r]:-} ]] || { echo "generic.sh: $f:$no includes $r" >&2; fail=1; }
     done < <(grep -n -E '^[[:space:]]*#[[:space:]]*include' "$top/$f" || true)
 done

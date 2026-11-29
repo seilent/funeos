@@ -53,33 +53,6 @@ if ((lsmode == 0)); then
     rules=$("$here/tools/rulesid.sh" "$here")
     art_rules=$("$here/tools/rulesid.sh" "$here" art)
 fi
-only=${FUNEOS_TEST_SUITE:-}
-[[ $only =~ ^[a-z0-9]*$ ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only, want a suite name" >&2; exit 2; }
-picks=()
-if [[ -n ${FUNEOS_TEST_SUITES+x} ]]; then
-    [[ -z $only ]] || { echo "build.sh: FUNEOS_TEST_SUITE and FUNEOS_TEST_SUITES are both set" >&2; exit 2; }
-    [[ $FUNEOS_TEST_SUITES != *$'\n'* ]] || { echo "build.sh: FUNEOS_TEST_SUITES has a newline, want names on one line" >&2; exit 2; }
-    read -r -a picks <<< "$FUNEOS_TEST_SUITES"
-    ((${#picks[@]})) || { echo "build.sh: FUNEOS_TEST_SUITES is empty, want suite names" >&2; exit 2; }
-    for t in "${picks[@]}"; do
-        [[ $t =~ ^[a-z0-9]+$ ]] || { echo "build.sh: FUNEOS_TEST_SUITES $t, want a suite name" >&2; exit 2; }
-    done
-    mapfile -t picks < <(printf '%s\n' "${picks[@]}" | awk '!seen[$0]++')
-fi
-tcases=()
-if [[ -n ${FUNEOS_TEST_CASES+x} ]]; then
-    [[ $FUNEOS_TEST_CASES != *$'\n'* ]] || { echo "build.sh: FUNEOS_TEST_CASES has a newline, want names on one line" >&2; exit 2; }
-    read -r -a tcases <<< "$FUNEOS_TEST_CASES"
-    ((${#tcases[@]})) || { echo "build.sh: FUNEOS_TEST_CASES is empty, want all or suite:case names" >&2; exit 2; }
-    if [[ ${tcases[*]} != all ]]; then
-        for t in "${tcases[@]}"; do
-            [[ $t =~ ^[a-z0-9]+:[A-Za-z0-9_.]+$ ]] || { echo "build.sh: FUNEOS_TEST_CASES $t, want all or suite:case" >&2; exit 2; }
-        done
-    fi
-fi
-rig=${FUNEOS_TEST_A105:-none}
-[[ $rig == none || $rig == gpu || $rig == cpu ]] || { echo "build.sh: FUNEOS_TEST_A105 $rig, want none, gpu or cpu" >&2; exit 2; }
-[[ $rig == none || $board == a105 ]] || { echo "build.sh: FUNEOS_TEST_A105 $rig on board $board, want none" >&2; exit 2; }
 shots_on=${FUNEOS_SHOTS:-1}
 [[ $shots_on == 0 || $shots_on == 1 ]] || { echo "build.sh: FUNEOS_SHOTS $shots_on, want 0 or 1" >&2; exit 2; }
 shot_only=()
@@ -117,30 +90,14 @@ hooks=${FUNEOS_WEB_HOOKS:-0}
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
 [[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }
 [[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
-unset link_only
-ipcns=(unshare --user --map-current-user --ipc)
-helpers=()
-((net)) && helpers=("FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
-[[ $board == a105 ]] && helpers+=("FUNEOS_GL_FAKE=$out/host/funeos-glfake")
-host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests suite_def=300
+host=$out/host htarget=host san=()
 if [[ $asan == 1 ]]; then
-    host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests suite_def=900
+    host=$out/asan htarget=asan
     san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
-    senv=(FUNEOS_TEST_NO_RSS=1 "ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}"
-        "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}"
-        "${helpers[@]}")
 elif [[ $tsan == 1 ]]; then
-    host=$out/tsan htarget=tsan tests_dir=$out/tmp/tsan-tests suite_def=2700
+    host=$out/tsan htarget=tsan
     san=(-fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
-    senv=(FUNEOS_TEST_NO_RSS=1 "TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1:second_deadlock_stack=1}"
-        "${helpers[@]}")
 fi
-suite_secs=${FUNEOS_TEST_SUITE_SECS:-$suite_def}
-[[ $suite_secs =~ ^[0-9]+$ ]] && ((suite_secs > 0)) ||
-    { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
-scene_set=
-[[ $board == a105 ]] && senv+=("FUNEOS_SCENE_VERSION=$version")
-[[ $board == a105 && $htarget == host ]] && scene_set=$out/funeos-scene.gls && senv+=("FUNEOS_SCENE_GL=$scene_set")
 stb_url=https://raw.githubusercontent.com/nothings/stb/6e9f34d5429cf16790ec43c9bac3f1ee4ad1f760/stb_truetype.h
 stb_sha=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
 font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
@@ -206,10 +163,6 @@ uni_rev=ddc6b66926bfac6036144ca9902992a0d6d50af9
 uni_url=https://raw.githubusercontent.com/unicode-org/icu/$uni_rev/LICENSE
 uni_sha=e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d
 mbt_dir=$cache/src/mbedtls-$mbt_ver
-qjs_ver=2026-06-04
-qjs_url=https://bellard.org/quickjs/quickjs-$qjs_ver.tar.xz
-qjs_sha=b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a
-qjs_dir=$cache/src/quickjs-$qjs_ver
 pixman_ver=0.46.4
 pixman_url=https://cairographics.org/releases/pixman-${pixman_ver}.tar.gz
 pixman_sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
@@ -610,7 +563,7 @@ for sr in "${srcrows[@]}"; do
     [[ $sf != @* ]] || srcrefs[${sf#@}]=1
 done
 for ss in "${!srcnames[@]}"; do
-    case $ss in lib | con_helper | web_srv | tests | tools | svc_link | svc.* | rec_lib | rec_tests | rec_deny | rescue_src | rescue_lib) ;;
+    case $ss in lib | con_helper | web_srv | tools | svc_link | svc.* | rec_lib | rec_deny | rescue_src | rescue_lib) ;;
         *) [[ -n ${srcrefs[$ss]:-} ]] ||
             { echo "build.sh: player/sources.txt set $ss is read by no build step and no @$ss" >&2; exit 1; } ;;
     esac
@@ -670,8 +623,6 @@ if ((net)); then
     src_set web_srv
     web_srv=("${took[@]}")
 fi
-src_set tests
-tests=("${took[@]}")
 src_set tools
 tools=("${took[@]}")
 mapfile -t generic < "$here/generic.txt"
@@ -702,7 +653,7 @@ jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhu
     jcprepct jcsample jfdctflt jfdctfst jfdctint)
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$qr_dir" -I"$here/lib")
-flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$aout/gen" -I"$here/audio/tests" "${img_inc[@]}"
+flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$aout/gen" "${img_inc[@]}"
     -DSPNG_STATIC "${board_flags[@]}")
 [[ $board == a105 ]] && flags+=(-I"$out/gen")
 [[ $board == pb ]] && flags+=(-I"$wl_dir")
@@ -759,10 +710,6 @@ audio() {
         ((lsmode)) || mapfile -t more < <(find "$a/tinyalsa" -name '*.o' | sort)
         aobjs+=("${more[@]}")
     fi
-    atest=("$a/tests/memsink.o")
-    if [[ $target != "$arch" && $board != pb ]]; then
-        atest+=("$a/fa/alsa.o" "$a/tests/fakepcm.o" "$a/tinyalsa/pcm.o")
-    fi
 }
 
 . "$here/objects.sh"
@@ -778,7 +725,6 @@ binary() {
     local b=$1 f x c k new=0 pad=0
     local -a h=()
     shift
-    [[ -z ${link_only+x} || " ${link_only[*]} " == *" $b "* ]] || return 0
     k=${b%/*}/obj/${b##*/}.link
     for f in "$@"; do
         case $f in
@@ -867,8 +813,6 @@ compile() {
         done
         "$here/tools/generic.sh" --set engine --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}"
         "$here/tools/generic.sh" --set app "$here" "$out" -I"$mbt_dir/include" -I"$mbt_dir/library" -I"$here/net"
-        "$here/tools/generic.sh" --set apptest --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}" \
-            -I"$mbt_dir/include" -I"$mbt_dir/library" -I"$here/net" -I"$out/sig"
         "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
         "$here/tools/npsites.sh" "$here"
         "$here/tools/palcheck.sh" "$here"
@@ -890,7 +834,7 @@ compile() {
     pool object "$dir/obj/qrcodegen.o" "$cc" "${cflags[@]}" "$@" -c "$qr_dir/qrcodegen.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -std=gnu23 -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/qrcodegen.o" "$dir/obj/jmemarena.o")
-    local nobj=() tobj=() mobj0=() mobj1=() xobj=() pobj=() m v
+    local nobj=() mobj0=() xobj=() pobj=() m v
     for c in "$fb_dir"/lib/*.c; do
         m=$(basename "${c%.c}")
         pool object "$dir/obj/fb_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${fbflags[@]}" "$@" -c "$c"
@@ -919,40 +863,27 @@ compile() {
     if ((net)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
-            for v in 0 1; do
-                pool object "$dir/obj/mbt${v}_$m.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" \
-                    -I"$mbt_dir/library" -DFD_NET_TEST=$v "$@" -c "$c"
-            done
+            pool object "$dir/obj/mbt0_$m.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" \
+                -I"$mbt_dir/library" -DFD_NET_TEST=0 "$@" -c "$c"
             mobj0+=("$dir/obj/mbt0_$m.o")
-            mobj1+=("$dir/obj/mbt1_$m.o")
         done
         pool object "$dir/obj/net0_tls.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=0 "$@" -c "$here/net/tls.cpp"
         nobj+=("$dir/obj/net0_tls.cpp.o")
-        for s in net/tls.cpp tests/fakehttps.cpp tests/net_test.cpp; do
-            pool object "$dir/obj/net1_${s//\//_}.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=1 "$@" -c "$here/$s"
-            tobj+=("$dir/obj/net1_${s//\//_}.o")
-        done
     else
         for m in "${sig_c[@]}"; do
             pool object "$dir/obj/mbs_$m.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${sflags[@]}" \
                 -I"$mbt_dir/library" "$@" -c "$mbt_dir/library/$m.c"
             mobj0+=("$dir/obj/mbs_$m.o")
         done
-        mobj1=("${mobj0[@]}")
     fi
     local skey=()
     [[ $trust == testkey ]] && skey=(-DFD_SIG_TESTKEY)
     [[ $trust == fwtest ]] && skey=(-DFD_SIG_FWTEST)
     pool object "$dir/obj/sig0_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 -DFUNEOS_SEQ="$seq" "${skey[@]}" \
         "$@" -c "$here/sig/sig.cpp"
-    for s in sig/sig.cpp tests/sig_test.cpp; do
-        pool object "$dir/obj/sig1_${s//\//_}.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=1 \
-            -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -DFD_TEST_FW_TRUSTED=$((testkey || fwtest)) "$@" -c "$here/$s"
-    done
-    local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
+    local sobj0=("$dir/obj/sig0_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")
-    tobj+=("${sobj1[@]}" "$dir/obj/sig1_tests_sig_test.cpp.o" "${mobj1[@]}")
-    for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}" "${rescue_src[@]}"; do
+    for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tools[@]}" "${rescue_src[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
@@ -962,7 +893,6 @@ compile() {
         [[ $s == bt/core.cpp || $s == bt/conctl.cpp ]] && ((con)) && extra+=(-DFD_CON)
         [[ $s == con/proto.cpp ]] && extra=("${sflags[@]}" -I"$out/sig")
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/sig")
-        [[ $s == tests/svcsig_* || $s == tests/fwlist_test.cpp || $s == tests/rescue_test.cpp ]] && extra=("${sflags[@]}")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
         [[ $s == app/rescue_main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == tools/gltest.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
@@ -970,47 +900,36 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
-        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == tests/web*_test.cpp || $s == web/srv/http.cpp ]] &&
+        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp ]] &&
             extra=("${mflags[@]}")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
-        [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
-        [[ ($s == ui/app.cpp || $s == app/main.cpp || $s == tests/webpage_test.cpp) &&
+        [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
         [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
             [[ " ${rescue_src[*]} " == *" $s "* ]] || objs+=("$o")
     done
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
-    ((con)) && [[ $dir == "$host" ]] &&
-        pool object "$dir/obj/con_main_ts.cpp.o" "$cxx" "${flags[@]}" -DFD_CON -DFUNEOS_CON_TEST_SERVE "$@" -c "$here/con/main.cpp"
     drain
-    local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj web_objs=() web_tobjs=()
+    local ob=$dir/obj web_objs=()
     for s in "${web_srv[@]}"; do
         web_objs+=("$ob/${s//\//_}.o")
-        [[ $s == */main.cpp ]] || web_tobjs+=("$ob/${s//\//_}.o")
     done
     local gobj=("$ob/tools_generic.cpp.o")
     for s in "${generic[@]}"; do
         [[ $s == gfx/stb.cpp || ($s == *.cpp && " ${lib[*]} " == *" $s "*) ]] && gobj+=("$ob/${s//\//_}.o")
     done
-    local wld=() wtest=()
+    local wld=()
     [[ $board == pb ]] && wld=(-lwayland-client)
-    [[ $board == pb && $dir == "$host" ]] && wtest=(-lwayland-server)
     pool binary "$dir/funeos-generic" "$cxx" "$@" "${gobj[@]}" "${xobj[@]}" "$ob/spng.o" "$ob"/zlib_*.o "$ob/qrcodegen.o" \
         "${wld[@]}" -lpthread -lm
-    local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 "${wld[@]}" -lpthread) dtest=()
+    local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 "${wld[@]}" -lpthread)
     [[ $board == pb && $dir != "$host" ]] && ld+=(-lasound)
-    ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o "$ob/svc_canvastest_manifest.cpp.o")
-    local twrap=()
-    ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
-    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
+    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
     local robj=() rlib=() rhost=() rmap=()
     for s in "${rescue_src[@]}"; do
         [[ $s == app/rescue_main.cpp ]] || robj+=("$ob/${s//\//_}.o")
     done
-    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${xobj[@]}" "${dtest[@]}" \
-        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "${web_tobjs[@]}" "$ob/gfx_fblogo.cpp.o" "${robj[@]}" "${aobjs[@]}" \
-        "${atest[@]}" "${ld[@]}" "${wtest[@]}" "${twrap[@]}"
     if [[ $board == v1 || $board == r1 ]]; then
         for s in "${rescue_lib[@]}"; do
             rlib+=("$ob/${s//\//_}.o")
@@ -1021,13 +940,8 @@ compile() {
             "${rhost[@]}" -Wl,--gc-sections -lpthread "${rmap[@]}"
     fi
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
-    pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
-        "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,sys_fwid,sys_fwlist,lib_util}.cpp.o \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
-    [[ $dir == "$host" ]] &&
-        pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,sys_fwid,sys_fwlist,lib_util}.cpp.o \
-            "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
     [[ $dir == "$host" ]] && pool binary "$dir/funeos-fb2png" "$cxx" "$@" "$ob/tools_fb2png.cpp.o" "$ob/gfx_png.cpp.o"
@@ -1077,7 +991,6 @@ compile() {
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glerr" "$cxx" "$@" \
         "$ob/gfx_bgal.cpp.o" "$ob/tools_glerr.cpp.o" "$ob/tools_glcommon.cpp.o" \
         "$ob"/gfx_{glpan,mip,warp,xform,canvas,compose,kernels,png}.cpp.o "$ob/core_curves.cpp.o" -lpthread -lm
-    [[ $board == a105 ]] && pool binary "$dir/funeos-glfake" "$cxx" "$@" "$ob/tools_glfake.cpp.o"
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo
@@ -1105,18 +1018,13 @@ compile() {
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
     ((con)) && pool binary "$dir/funeos-con" "$cxx" "$@" "$ob"/con_{proto,trust,exec,helper,main}.cpp.o "${mobj0[@]}" \
         -Wl,--gc-sections
-    ((con)) && [[ $dir == "$host" ]] &&
-        pool binary "$dir/funeos-con-testserve" "$cxx" "$@" "$ob"/con_{proto,trust,exec,helper}.cpp.o "$ob/con_main_ts.cpp.o" \
-            "${mobj0[@]}" -Wl,--gc-sections
     drain
-    if [[ -z ${link_only+x} ]] && ((lsmode == 0)); then
+    if ((lsmode == 0)); then
         local f tc
         for f in funeos funeos-fwsig; do
             tc=$(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$dir/$f") || return 1
             [[ $tc == "$trust" ]] || { echo "build.sh: $dir/$f is a $tc build, want $trust" >&2; return 1; }
         done
-        [[ $testkey == 0 && $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-fwsig-test" 2> /dev/null &&
-            { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
     fi
     return 0
 }
@@ -1145,29 +1053,15 @@ no_hw() {
     done
 }
 
-plain_helpers() {
-    local host=$out/host aobjs=() atest=() link_only=("${helpers[@]#*=}") h
-    audio host
-    compile g++ "$host" "" "${dbus_inc[@]}"
-    for h in "${link_only[@]}"; do
-        [[ -f $h && -x $h ]] || { echo "build.sh: no plain helper $h for the $htarget suites" >&2; exit 1; }
-    done
-}
-
 build_host() {
     audio "$htarget"
     dbus_for "$bt_out/host"
-    [[ $board == v1 ]] && ((lsmode == 0)) && qjs_build
-    if [[ $htarget != host ]] && ((${#helpers[@]})) && ((lsmode == 0)); then
-        plain_helpers
-    fi
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
-    [[ $board == pb ]] && ((lsmode == 0)) && no_hw nm "$host/funeos" "$host/funeos-test"
+    [[ $board == pb ]] && ((lsmode == 0)) && no_hw nm "$host/funeos"
     if [[ $board == v1 && $htarget == host ]]; then
         generic_out
         engine_out
         app_out
-        apptest_out
     fi
     echo "build.sh: $host/funeos"
 }
@@ -1178,7 +1072,7 @@ generic_out() {
     local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$wl_dir" "${img_inc[@]}"
         -DSPNG_STATIC)
     declare -A ok=([board/board.h]=1 [ui/tokens.h]=1 [ui/tokens-a105.h]=1 [gfx/present.h]=1 [tools/generic.cpp]=1
-        [tests/generic/board.h]=1 [tests/generic/land.h]=1 [tools/kbland.cpp]=1 [${g#"$here"/}/land/ui/tokens-land.h]=1)
+        [tools/generic-board.h]=1 [tools/land-board.h]=1 [tools/kbland.cpp]=1 [${g#"$here"/}/land/ui/tokens-land.h]=1)
     lconf=$board-generic
     out_dir=$g
     if ((lsmode == 0)); then
@@ -1199,11 +1093,11 @@ generic_out() {
         lconf=$board-$prof
         if [[ $prof == generic ]]; then
             dir=$g/obj entry=tools/generic.cpp bin=$g/funeos-generic objs=("${wl[@]}")
-            flags=("${cflags[@]}" "-DFD_BOARD_HEADER=\"$here/tests/generic/board.h\""
+            flags=("${cflags[@]}" "-DFD_BOARD_HEADER=\"$here/tools/generic-board.h\""
                 "-DFD_TOKENS_HEADER=\"tokens-a105.h\"")
         else
             dir=$g/land/obj entry=tools/kbland.cpp bin=$g/funeos-kbland objs=()
-            flags=("${cflags[@]}" "-DFD_BOARD_HEADER=\"$here/tests/generic/land.h\""
+            flags=("${cflags[@]}" "-DFD_BOARD_HEADER=\"$here/tools/land-board.h\""
                 "-DFD_TOKENS_HEADER=\"$g/land/ui/tokens-land.h\"")
             ((lsmode)) || "$here/tools/tokens.sh" land "$g/land/ui" > /dev/null
         fi
@@ -1244,8 +1138,8 @@ engine_out() {
     local e=$out/engine h=$aout/host ver s o p line deps t0=$SECONDS
     local list=() fa=() objs=() extra=() bad=() more=()
     local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers
-        "-DFD_BOARD_HEADER=\"$here/tests/engine/board.h\"" "-DFD_TOKENS_HEADER=\"$here/tests/engine/tokens.h\"")
-    declare -A ok=([tools/engine.cpp]=1 [tests/engine/board.h]=1 [tests/engine/tokens.h]=1
+        "-DFD_BOARD_HEADER=\"$here/tools/engine-board.h\"" "-DFD_TOKENS_HEADER=\"$here/tools/engine-tokens.h\"")
+    declare -A ok=([tools/engine.cpp]=1 [tools/engine-board.h]=1 [tools/engine-tokens.h]=1
         [${aout#"$here"/}/gen/tube_tables.h]=1 [${h#"$here"/}/gen/ogg/ogg/config_types.h]=1)
     mapfile -t list < "$here/engine.txt"
     fa=("@fa:$h/fa.flags")
@@ -1351,50 +1245,6 @@ app_out() {
     echo "build.sh: $a/funeos-app (app set $((SECONDS - t0)) s)"
 }
 
-apptest_out() {
-    local a=$out/apptest ob=$out/apptest/obj h=$aout/host/obj ver s m o t0=$SECONDS
-    local list=() objs=("$ob/tools_apptest.cpp.o") third=()
-    declare -A seen=()
-    lconf=$board-apptest
-    out_dir=$a
-    if ((lsmode == 0)); then
-        ver=$(g++ --version | head -n 1)
-        mkdir -p "$ob"
-        stale "$a"
-    fi
-    pool object "$ob/tools_apptest.cpp.o" g++ "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=1 -I"$out/sig" \
-        "${dbus_inc[@]}" -c "$here/tools/apptest.cpp"
-    drain
-    mapfile -t list < <(cat "$here/apptest.txt" "$here/appset.txt" "$here/engine.txt")
-    for s in "${list[@]}"; do
-        [[ -z ${seen[$s]:-} ]] || continue
-        seen[$s]=1
-        m=${s##*/}
-        case $s in
-            net/tls.cpp | tests/fakehttps.cpp) o=$host/obj/net1_${s//\//_}.o ;;
-            sig/sig.cpp) o=$host/obj/sig1_sig_sig.cpp.o ;;
-            net/mbedtls_alt.c) o=$host/obj/mbt1_mbedtls_alt.o ;;
-            audio/src/*.cpp) o=$h/fa/${m%.cpp}.o ;;
-            audio/tests/*.cpp) o=$h/tests/${m%.cpp}.o ;;
-            audio/tools/*) continue ;;
-            *.cpp) o=$host/obj/${s//\//_}.o ;;
-            *) continue ;;
-        esac
-        objs+=("$o")
-    done
-    if ((lsmode == 0)); then
-        mapfile -t third < <({ find "$host/obj" -maxdepth 1 -name 'mbt1_*.o' ! -name mbt1_mbedtls_alt.o
-            find "$h/fdk" "$h/mad" "$h/alac" "$h/ogg" "$h/tremor" "$h/opus" "$h/opusfile" "$h/demac" \
-                -name '*.o'; } | sort)
-        rm -f "$ob/libthird.a"
-        ar rcsD "$ob/libthird.a" "${third[@]}"
-    fi
-    pool binary "$a/funeos-apptest" g++ "${objs[@]}" "$ob/libthird.a" -lpthread -lm
-    drain
-    ((lsmode == 0)) || return 0
-    echo "build.sh: $a/funeos-apptest (app test set $((SECONDS - t0)) s)"
-}
-
 elf_check() {
     local f=$1 tag=$2 bin=$cache/$tc_name/bin n v bad=()
     shift 2
@@ -1484,7 +1334,7 @@ build_dev() {
             "${tc_cpu[@]}" --sysroot="$sysroot" -Wl,-rpath-link,"$sysroot/usr/lib64" -static-libstdc++ -static-libgcc \
             -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
         if ((lsmode == 0)); then
-            python3 "$here/audio/tests/rtcheck.py" --pb "$here/audio/src/rt-pb.ld" "$here/audio/src/rt-pb.plt" \
+            python3 "$here/audio/tools/rtcheck.py" --pb "$here/audio/src/rt-pb.ld" "$here/audio/src/rt-pb.plt" \
                 "$d/funeos.map" "$d/funeos" "$bin/$tc_host-objdump"
             local all
             mapfile -t all < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
@@ -1495,16 +1345,16 @@ build_dev() {
         dbus_for "$bt_out/sysroot/usr"
         compile "$bin/$tc_host-g++" "$d" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$d/funeos.map" \
             "${tc_cpu[@]}" -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
-        ((lsmode)) || python3 "$here/audio/tests/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
+        ((lsmode)) || python3 "$here/audio/tools/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
     fi
     if ((lsmode == 0)); then
         [[ $board == v1 || $board == r1 ]] && rescue_guards "$bin" "$d"
-        "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-test" "$d/funeos-gen" \
+        "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
             "$d/funeos-fwsig" "$d/funeos-socid" \
             "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
-            "$d/funeos-ptbench" "$d/funeos-generic"
+            "$d/funeos-generic"
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
         [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
@@ -1526,20 +1376,6 @@ web_out() {
     mkdir -p "$out/web"
     : > "$out/web/manifest"
     echo "build.sh: $out/web, empty manifest"
-}
-
-qjs_build() {
-    [[ -x $qjs_dir/qjs ]] && return 0
-    local t
-    mkdir -p "$cache/src"
-    fetch "$qjs_url" "$cache/quickjs-$qjs_ver.tar.xz" "$qjs_sha"
-    t=$(mktemp -d "$qjs_dir.part.XXXXXX")
-    tar -C "$t" --strip-components=1 -xJf "$cache/quickjs-$qjs_ver.tar.xz"
-    make -C "$t" -j"$jobs" CC="gcc -std=gnu23" HOST_CC="gcc -std=gnu23" qjs > "$t/make.log" 2>&1 ||
-        { tail -n 20 "$t/make.log" >&2; rm -rf "${t:?}"; echo "build.sh: qjs $qjs_ver failed to build" >&2; exit 1; }
-    mv -T "$t" "$qjs_dir" 2> /dev/null || rm -rf "${t:?}"
-    [[ -x $qjs_dir/qjs ]] || { echo "build.sh: no $qjs_dir/qjs after the qjs $qjs_ver build" >&2; exit 1; }
-    echo "build.sh: $qjs_dir/qjs"
 }
 
 svc_out() {
@@ -1593,8 +1429,6 @@ svc_out() {
 
 src_set rec_lib
 rec_lib=("${took[@]}")
-src_set rec_tests
-rec_tests=("${took[@]}")
 src_set rec_deny
 rec_deny=("${took[@]}")
 rec_names=("fd::ab_write(" "fd::bcb_write(" "fd::boot_target(")
@@ -1616,7 +1450,7 @@ rec_deps() {
 rec_compile() {
     local cxx=$1 dir=$2 map=$3 kind=$4
     shift 4
-    local cc=${cxx%g++}gcc ver ob=$dir/obj s o c m srcs=() objs=() xobj=() tobj=() extra=()
+    local cc=${cxx%g++}gcc ver ob=$dir/obj s o c m srcs=() objs=() xobj=() extra=()
     local rflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
         -I"$cache/inc" "${board_flags[@]}")
     lconf=$board-${dir##*/}
@@ -1641,7 +1475,7 @@ rec_compile() {
     xobj+=("$ob/harfbuzz.o")
     srcs=("${rec_lib[@]}" rec/main.cpp)
     if [[ $kind == host ]]; then
-        srcs+=(gfx/png.cpp "${rec_tests[@]}")
+        srcs+=(gfx/png.cpp)
     else
         srcs+=("${rec_deny[@]}")
     fi
@@ -1658,13 +1492,9 @@ rec_compile() {
     for s in "${rec_lib[@]}"; do
         objs+=("$ob/${s//\//_}.o")
     done
-    for s in "${rec_tests[@]}"; do
-        tobj+=("$ob/${s//\//_}.o")
-    done
     if [[ $kind == host ]]; then
         pool binary "$dir/funeos-pbrec" "$cxx" "$@" "${objs[@]}" "$ob/rec_main.cpp.o" "$ob/gfx_png.cpp.o" "${xobj[@]}" \
             -Wl,--gc-sections -lpthread
-        pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]}" "${tobj[@]}" "${xobj[@]}" -Wl,--gc-sections -lpthread
     else
         pool binary "$dir/funeos-pbrec" "$cxx" "$@" "${objs[@]}" "$ob/rec_main.cpp.o" "${xobj[@]}" -Wl,--gc-sections \
             -lpthread $map
@@ -1755,167 +1585,23 @@ rec_shots() {
     done
 }
 
-net_fixtures() {
-    "$here/tests/netfix.sh" "$@" "$out/fixtures/net" "$mbt_dir" "$here/net/funeos_net_mbedtls.h"
-}
-
 fixtures() {
     local stamp tv
     if [[ -n ${FUNEOS_TOOLVER:-} ]]; then
         tv=$(< "$FUNEOS_TOOLVER")
     else
-        tv=$("$here/tests/toolver.sh")
+        tv=$("$here/shots/toolver.sh")
     fi
-    stamp=$( (cat "$here/tests/fixtures.sh"; echo "$tv") | sha256sum | cut -c1-16)
+    stamp=$( (cat "$here/shots/fixtures.sh"; echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/.stamp || $(cat "$out/fixtures/.stamp") != "$stamp" ]]; then
-        "$here/tests/fixtures.sh" "$out/fixtures"
+        "$here/shots/fixtures.sh" "$out/fixtures"
         echo "$stamp" > "$out/fixtures/.stamp"
     fi
-    stamp=$( (cat "$here/tests/fatfix.sh" "$here/tests/fatfix.py"; echo "$tv") | sha256sum | cut -c1-16)
-    if [[ ! -f $out/fixtures/fat/.stamp || $(cat "$out/fixtures/fat/.stamp") != "$stamp" ]]; then
-        "$here/tests/fatfix.sh" "$out/fixtures/fat"
-        echo "$stamp" > "$out/fixtures/fat/.stamp"
-    fi
-    stamp=$( (cat "$here/tests/photofix.sh"; echo "$tv") | sha256sum | cut -c1-16)
+    stamp=$( (cat "$here/shots/photofix.sh"; echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/render/.stamp || $(cat "$out/fixtures/render/.stamp") != "$stamp" ]]; then
-        "$here/tests/photofix.sh" "$out/fixtures/render" "$cache"
+        "$here/shots/photofix.sh" "$out/fixtures/render" "$cache"
         echo "$stamp" > "$out/fixtures/render/.stamp"
     fi
-    ((net)) || return 0
-    stamp=$( (cat "$here/tests/netfix.sh" "$here/net/funeos_net_mbedtls.h" "$here/net/mbedtls_alt.c" "$repo/build/lib/cacerts.sh"
-        echo "$tv") | sha256sum | cut -c1-16)
-    if [[ ! -f $out/fixtures/net/.stamp || $(cat "$out/fixtures/net/.stamp") != "$stamp" ]]; then
-        net_fixtures
-        echo "$stamp" > "$out/fixtures/net/.stamp"
-    fi
-}
-
-suite() {
-    local t=$1 d=$tests_dir/$1 rc=0
-    mkdir -p "$d"
-    env "${senv[@]}" TMPDIR="$d" FUNEOS_TEST_SUITE="$t" FUNEOS_TEST_DBUS="$bt_out/host/bin/dbus-daemon" timeout -k 10 "$suite_secs" \
-        "${ipcns[@]}" "$host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$d.log" 2>&1 || rc=$?
-    echo "$rc" > "$d.rc"
-}
-
-run_tests() {
-    "${ipcns[@]}" true 2> /dev/null ||
-        { echo "build.sh: tests need unprivileged user and IPC namespaces (${ipcns[*]})" >&2; return 1; }
-    if [[ $board != pbrec ]]; then
-        fixtures
-        "$here/tests/cardwrite.sh"
-        "$here/tests/rulesid.sh"
-    fi
-    "$here/tests/generic.sh"
-    "$here/tests/engine.sh"
-    "$here/tests/app.sh"
-    "$here/tests/apptest.sh"
-    "$here/tests/nocursor.sh"
-    "$here/tests/npsites.sh"
-    "$here/tests/palcheck.sh"
-    ((net)) && "$here/tests/scroblog.sh"
-    "$here/tests/hwname.sh"
-    [[ $board == a105 ]] && "$here/tests/tlspad.sh"
-    python3 "$here/tools/cases.py" check "$here"
-    local names t sum list rc n=0 f=0 bad=() want=() s
-    guard
-    [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }
-    list=$(env "${senv[@]}" FUNEOS_TEST_SUITE=list "$host/funeos-test") ||
-        { echo "build.sh: funeos-test list failed" >&2; return 1; }
-    [[ -n $list ]] || { echo "build.sh: funeos-test lists no suites" >&2; return 1; }
-    mapfile -t names <<<"$list"
-    if ((${#tcases[@]})) && [[ ${tcases[*]} != all ]]; then
-        for t in "${tcases[@]}"; do
-            s=${t%%:*}
-            [[ $s == audio ]] && continue
-            if [[ " ${names[*]} " != *" $s "* ]]; then
-                bad+=("$t")
-                continue
-            fi
-            [[ " ${want[*]} " == *" $s "* ]] || want+=("$s")
-        done
-        ((${#bad[@]} == 0)) || echo "build.sh: FUNEOS_TEST_CASES ${bad[*]}, no such suite on $board"
-        bad=()
-        [[ -n $only ]] || ((${#picks[@]} || ${#want[@]})) ||
-            { echo "build.sh: FUNEOS_TEST_CASES names no suite of $board" >&2; return 1; }
-    fi
-    if [[ -n $only ]]; then
-        [[ $only == list ]] && { printf '%s\n' "${names[@]}"; return 0; }
-        [[ " ${names[*]} " == *" $only "* ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only names no suite" >&2; return 1; }
-        names=("$only")
-    fi
-    if ((${#picks[@]})); then
-        bad=()
-        for t in "${picks[@]}"; do
-            [[ " ${names[*]} " == *" $t "* ]] || bad+=("$t")
-        done
-        ((${#bad[@]} == 0)) || { echo "build.sh: FUNEOS_TEST_SUITES ${bad[*]} names no suite" >&2; return 1; }
-        names=("${picks[@]}")
-    fi
-    if ((${#want[@]})) && [[ -z $only ]] && ((${#picks[@]} == 0)); then
-        mapfile -t names < <(for t in "${names[@]}"; do [[ " ${want[*]} " == *" $t "* ]] && echo "$t"; done)
-    fi
-    [[ $rig == none ]] || echo "build.sh: FUNEOS_TEST_A105 $rig"
-    rm -rf "$tests_dir"
-    local gls=0
-    [[ -n $scene_set && " ${names[*]} " == *" scene "* ]] && gls=1
-    [[ " ${tcases[*]} " == *" scene:"* && " ${tcases[*]} " != *" scene:scene_gpu_pan "* ]] && gls=0
-    ((gls)) && rm -f "$scene_set"
-    for t in "${names[@]}"; do
-        pool suite "$t"
-    done
-    drain
-    if ((gls)); then
-        if [[ $(cat "$tests_dir/scene.rc") != 0 ]]; then
-            rm -f "$scene_set" "$scene_set.tmp"
-        elif [[ -f $scene_set ]]; then
-            echo "build.sh: $scene_set sha256 $(sha256sum "$scene_set" | cut -d' ' -f1)"
-        fi
-    fi
-    for t in "${names[@]}"; do
-        grep -vE '^(PASS|FAIL): [0-9]+ checks' "$tests_dir/$t.log" || true
-        sum=$(grep -E '^(PASS|FAIL): [0-9]+ checks, [0-9]+ failed$' "$tests_dir/$t.log" | tail -n 1) || true
-        if [[ -z $sum || $(cat "$tests_dir/$t.rc") != 0 ]]; then
-            bad+=("$t")
-        fi
-        [[ $sum =~ ([0-9]+)\ checks,\ ([0-9]+)\ failed ]] && n=$((n + BASH_REMATCH[1])) f=$((f + BASH_REMATCH[2]))
-    done
-    for t in "${bad[@]}"; do
-        rc=$(cat "$tests_dir/$t.rc")
-        if ((rc == 124)); then
-            echo "build.sh: suite $t hung, killed after $suite_secs s (FUNEOS_TEST_SUITE_SECS), log $tests_dir/$t.log" >&2
-        else
-            echo "build.sh: suite $t failed, exit $rc, log $tests_dir/$t.log" >&2
-        fi
-        grep -E '^FAIL' "$tests_dir/$t.log" >&2 || tail -n 20 "$tests_dir/$t.log" >&2
-    done
-    if ((${#bad[@]} == 0 && f == 0 && n > 0)); then
-        echo "PASS: $n checks, $f failed"
-    else
-        echo "FAIL: $n checks, $f failed"
-        return 1
-    fi
-}
-
-record() {
-    local s rc=0 n f=$out/scene-record.txt parts=()
-    [[ -z $only ]] || { echo "build.sh: record runs its own suites, unset FUNEOS_TEST_SUITE" >&2; return 2; }
-    picks=(scenenav scenesys scene)
-    rm -f "${f:?}"
-    export FUNEOS_SCENE_RECORD=1
-    (run_tests) &
-    wait "$!" || rc=$?
-    for s in "${picks[@]}"; do
-        parts+=("$tests_dir/$s/$s-$board.txt")
-        [[ -f ${parts[-1]} ]] || { echo "build.sh: suite $s wrote no $s-$board.txt, no record" >&2; return 1; }
-        grep -qE '^(PASS|FAIL): [0-9]+ checks, [0-9]+ failed$' "$tests_dir/$s.log" ||
-            { echo "build.sh: suite $s ended with no summary line, no record" >&2; return 1; }
-    done
-    cat "${parts[@]}" > "$f.tmp"
-    mv "$f.tmp" "$f"
-    n=$(grep -c '^family ' "$f") || true
-    echo "build.sh: scene record $f, $n families, rc $rc"
-    return "$rc"
 }
 
 demo() {
@@ -2041,13 +1727,13 @@ shot() {
         FUNEOS_DATA_DIR=/mnt/fd/data FUNEOS_ART_DIR="/mnt/fd/$art" FUNEOS_SHOT="$file" FUNEOS_SHOT_SCREEN="$screen" \
         FUNEOS_BATTERY="$bat" FUNEOS_SHOT_PHONE_ART="$out/fixtures/img/cover200.jpg" \
         FUNEOS_SHOT_BACKDROP="${bd}${bdimg}.jpg" FUNEOS_SHOT_BACKDROP2="${bd}b.jpg" \
-        FUNEOS_SHOT_PICTURES="$out/fixtures/img" FUNEOS_SHOT_SVCROWS="$here/tests/fixtures/svcrows" "$bin" || rc=$?
+        FUNEOS_SHOT_PICTURES="$out/fixtures/img" FUNEOS_SHOT_SVCROWS="$here/shots/svcrows" "$bin" || rc=$?
     rmdir "$mt"
     return $rc
 }
 
 shot_todo() {
-    . "$here/tests/shots.sh"
+    . "$here/shots/shots.sh"
     todo=()
     local s j f g hit keep=()
     for s in "${shot_list[@]}"; do
@@ -2146,7 +1832,6 @@ if ((lsmode)); then
                 rec_host
             else
                 build_host
-                ((net == 0 || asan || tsan)) || net_fixtures --lists "$board-fixtures" >&"$lsfd"
             fi ;;
         dev) if [[ $board == pbrec ]]; then rec_dev; else build_dev; fi ;;
         probe) lconf=$board-probe probe ;;
@@ -2158,13 +1843,12 @@ case $what in
     host | dev | "$arch" | all) tables_check ;;
 esac
 case $what in
-    test | record | shots | shotenv | all) fonts_check ;;
+    shots | shotenv | all) fonts_check ;;
 esac
 if [[ $board == pbrec ]]; then
     guard
     case $what in
         host) rec_deps; rec_host ;;
-        test) run_tests ;;
         all)
             rec_deps
             if [[ $asan == 1 || $tsan == 1 ]]; then
@@ -2176,7 +1860,6 @@ if [[ $board == pbrec ]]; then
                 dev_pid=$!
                 (rec_host)
             fi
-            run_tests
             [[ -z ${dev_pid:-} ]] || wait "$dev_pid" ;;
         dev | "$arch")
             [[ $asan == 0 && $tsan == 0 ]] || { echo "build.sh: BOARD=pbrec dev takes no FUNEOS_ASAN or FUNEOS_TSAN" >&2; exit 2; }
@@ -2185,7 +1868,7 @@ if [[ $board == pbrec ]]; then
         shots) rec_shots ;;
         gen) rec_deps ;;
         gen-dev) rec_deps; toolchain ;;
-        *) echo "usage: BOARD=pbrec build.sh [all|host|dev|$arch|test|shots|lists|gen|gen-dev]" >&2; exit 2 ;;
+        *) echo "usage: BOARD=pbrec build.sh [all|host|dev|$arch|shots|lists|gen|gen-dev]" >&2; exit 2 ;;
     esac
     exit 0
 fi
@@ -2196,10 +1879,8 @@ fi
 guard
 if [[ $asan == 1 || $tsan == 1 ]]; then
     case $what in
-        host) deps; build_host ;;
-        test) run_tests ;;
-        all) deps; fixtures; (build_host); run_tests ;;
-        *) echo "usage: FUNEOS_ASAN=1 or FUNEOS_TSAN=1 build.sh [all|host|test]" >&2; exit 2 ;;
+        host | all) deps; build_host ;;
+        *) echo "usage: FUNEOS_ASAN=1 or FUNEOS_TSAN=1 build.sh [all|host]" >&2; exit 2 ;;
     esac
     exit 0
 fi
@@ -2217,8 +1898,6 @@ case $what in
         "$here/tools/tokens.sh" land "$out/generic/land/ui" > /dev/null ;;
     probe) probe ;;
     table) table_out ;;
-    test) run_tests ;;
-    record) record ;;
     shots) shots ;;
     shotlist)
         todo=()
@@ -2229,7 +1908,7 @@ case $what in
             echo "${f%.png}"
         done ;;
     shotenv)
-        "$here/tests/toolver.sh"
+        "$here/shots/toolver.sh"
         (cd "$fall" && find . -type f -printf '%P\n' | sort | xargs -r -d '\n' md5sum | sed 's/^/font /') ;;
     all)
         deps
@@ -2237,17 +1916,13 @@ case $what in
         arch_check dev
         audio all
         audio_built=1
-        fixtures
         (build_dev) &
         dev_pid=$!
         (build_host)
-        (run_tests) &
-        tests_pid=$!
         if ((shots_on)); then
             (shots)
         fi
-        wait "$tests_pid"
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|table|test|record|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|table|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
 esac

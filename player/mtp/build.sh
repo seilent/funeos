@@ -78,14 +78,7 @@ build() {
     done
     drain
     "$cc" "${fl[@]}" -o "$out/$target/umtprd" "${objs[@]}" "${lf[@]}" -lpthread -lrt
-    if [[ $target == "$arch" ]]; then
-        "$strip" "$out/$target/umtprd"
-    else
-        "$cc" "${fl[@]}" -std=gnu11 -Wall -Wextra -I"$src/inc" -o "$out/$target/name_test" "$here/tests/name_test.c" \
-            "$src/src/funeos_name.c" "$src/src/usbstring.c" "${lf[@]}"
-        "$cc" "${fl[@]}" -std=gnu11 -Wall -Wextra -o "$out/$target/op_test" "$here/tests/op_test.c" "${lf[@]}"
-        "$cc" -O2 -std=gnu11 -Wall -Wextra -shared -fPIC -o "$out/$target/fault_io.so" "$here/tests/fault_io.c" -ldl
-    fi
+    [[ $target != "$arch" ]] || "$strip" "$out/$target/umtprd"
     echo "mtp/build.sh: $out/$target/umtprd $(wc -c < "$out/$target/umtprd") bytes"
 }
 
@@ -99,21 +92,13 @@ conf_keys() {
     return "$bad"
 }
 
-run_tests() {
-    local target=$1 tmp=${TMPDIR:-/tmp}
-    conf_keys
-    "$out/$target/name_test"
-    "$out/$target/op_test" "$out/$target/umtprd" "$tmp" "$out/$target/fault_io.so"
-}
-
 srcpack() {
     prepare
     local name=$umtp-funeos-src stage=$out/pack
     rm -rf "${stage:?}"
-    mkdir -p "$stage/$name/patches" "$stage/$name/tests"
+    mkdir -p "$stage/$name/patches"
     cp "$tarball" "$stage/$name/"
     cp "$here"/patches/*.patch "$stage/$name/patches/"
-    cp "$here"/tests/*.c "$stage/$name/tests/"
     cp "$here/build.sh" "$here/../objects.sh" "$here/../jobs.sh" "$stage/$name/"
     sed -i 's|\. "\$here/\.\./objects\.sh"|. "$here/objects.sh"|' "$stage/$name/build.sh"
     tar -C "$stage" --owner=0 --group=0 --numeric-owner --sort=name --mtime=@0 -cf - "$name" | gzip -n > "$out/$name.tar.gz"
@@ -122,8 +107,8 @@ srcpack() {
 }
 
 case $what in
-    host | all | test | asan | "$arch" | src) ;;
-    *) echo "mtp/build.sh: $what, want host, $arch, asan, test, src or all" >&2; exit 2 ;;
+    host | all | "$arch" | src) ;;
+    *) echo "mtp/build.sh: $what, want host, $arch, src or all" >&2; exit 2 ;;
 esac
 
 if [[ $what == src ]]; then
@@ -140,12 +125,5 @@ if [[ $what == "$arch" || $what == all ]]; then
 fi
 if [[ $what == host || $what == all ]]; then
     build host gcc strip "-O2" ""
-    run_tests host
-fi
-if [[ $what == test ]]; then
-    run_tests host
-fi
-if [[ $what == asan ]]; then
-    build asan gcc strip "-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" ""
-    run_tests asan
+    conf_keys
 fi

@@ -126,7 +126,7 @@ assets of `bluetoothd`, `bluealsad`, `amixer` and the Sony NW-A105 BlueZ and D-B
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| uMTP-Responder | 1.8.1 with `player/mtp/patches/0001-names-part-files-write-errors.patch`, `0002-funeos-channel.patch` and `0004-ffs-io-thread-survives-an-endpoint-reset.patch` | GPL-3.0-or-later | https://github.com/viveris/uMTP-Responder | `umtprd-1.8.1-funeos-src.tar.gz` (the upstream `umtprd-1.8.1.tar.gz`, the patches, the tests, `player/mtp/build.sh`, `player/objects.sh` and `player/jobs.sh`) |
+| uMTP-Responder | 1.8.1 with `player/mtp/patches/0001-names-part-files-write-errors.patch`, `0002-funeos-channel.patch` and `0004-ffs-io-thread-survives-an-endpoint-reset.patch` | GPL-3.0-or-later | https://github.com/viveris/uMTP-Responder | `umtprd-1.8.1-funeos-src.tar.gz` (the upstream `umtprd-1.8.1.tar.gz`, the patches, `player/mtp/build.sh`, `player/objects.sh` and `player/jobs.sh`) |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
@@ -270,14 +270,6 @@ Naver NanumGothic, NanumMyeongjo, Naver NanumMyeongjo, NanumBrush, Naver NanumBr
 NanumGothicEco, NanumGothicEco, Naver NanumMyeongjoEco, NanumMyeongjoEco, Naver NanumGothicLight, NanumGothicLight,
 NanumBarunGothic, Naver NanumBarunGothic.
 
-## Test Tools (build host only)
-
-`player/build.sh` builds these on the build host for the host tests and checks their sources by sha256.
-
-| Component | Version | License | Upstream | Source asset |
-|---|---|---|---|---|
-| QuickJS (`qjs`, runs the web UI script tests) | 2026-06-04 | MIT | https://bellard.org/quickjs/ | not attached (test tool, ships nowhere) |
-
 ## Copyright Notices
 
 - ALAC: Copyright (c) 2011 Apple Inc. All rights reserved.
@@ -317,7 +309,6 @@ NanumBarunGothic, Naver NanumBarunGothic.
 - Expat: Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025 Expat
   maintainers.
 - ncurses: Copyright 2018-2024,2025 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc.
-- QuickJS: Copyright (c) 2017-2021 Fabrice Bellard, Copyright (c) 2017-2021 Charlie Gordon.
 
 License texts in `/usr/share/doc/funeos/licenses/`:
 

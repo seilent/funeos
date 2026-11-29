@@ -1,7 +1,5 @@
 arch a64g
 macro __ANDROID_API__ -
-macro __GLIBC_MINOR__ *
-macro __GLIBC__ 2
 macro __SANITIZE_ADDRESS__ -
 macro __SANITIZE_THREAD__ -
 macro __SIZEOF_DOUBLE__ 8

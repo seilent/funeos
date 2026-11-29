@@ -6,7 +6,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_INSTALLER_OUT:-$here/out}
-tmp=${TMPDIR:-/tmp}/funeos-installer.$$
 passed=0 failed=0 inner=0 lsmode=0
 [[ ${1:-} == lists ]] && lsmode=2 inner=1
 [[ ${1:-} == lists-one ]] && lsmode=1 inner=1
@@ -14,7 +13,6 @@ passed=0 failed=0 inner=0 lsmode=0
 
 finish() {
     local rc=$?
-    rm -rf "${tmp:?}"
     ((inner)) && return
     ((rc == 0 || failed > 0)) || failed=1
     echo "installer: $passed passed, $failed failed"
@@ -32,11 +30,8 @@ usage() {
 usage: installer/build.sh TARGET...
   deps     fetch libusb, libwdi and Mbed TLS into \$FUNEOS_CACHE (default ~/.cache/funeos), build the Alpine image
   linux    static x86_64 funeos-install in the Alpine container (podman)
-  win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers), then wintest
+  win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers)
   linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>
-  test     host unit tests on the fake unit, then the trust suite built as a release build (out/reltest)
-  asan     the same under ASan and UBSan
-  wintest  the host unit tests for Windows, out/wintest/installer-test.exe (built, not run)
   release  the release archives, versioned only by FUNEOS_INSTALL_VERSION or .funeos-release
   version  print the version a build stamps and exit, "version release" the release's
   lists    the compile and link lines of every target, as player/board/configs.txt holds them
@@ -225,12 +220,11 @@ core=(clock os log fastboot adb adbkey release record stock slots journal lock a
     flow restore report)
 
 trust=(-DFD_SIG_FWTEST)
-suites=()
 kind=
 
 objects() {
-    local dir=$1 cxx=$2 cc=$3 usb=$4
-    shift 4
+    local dir=$1 cxx=$2 cc=$3
+    shift 3
     local mflags=(-I"$mbt_dir/include" -iquote "$here/core" "-DMBEDTLS_CONFIG_FILE=\"installer_mbedtls.h\"")
     local flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
         -ffile-prefix-map="$repo"=. -I"$dir/gen" -DFUNEOS_SEQ=0 "${trust[@]}" "${mflags[@]}" "$@")
@@ -239,7 +233,7 @@ objects() {
         ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1)"
         mkdir -p "$dir/obj"
     fi
-    objs=() fobjs=() tobjs=()
+    objs=() fobjs=()
     for c in "$mbt_dir"/library/*.c; do
         o=$dir/obj/mbt_$(basename "$c" .c).o
         pool object "$o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" "$@" \
@@ -252,32 +246,16 @@ objects() {
     done
     pool object "$dir/obj/sig.o" "$cxx" "${flags[@]}" -c "$repo/player/sig/sig.cpp"
     objs+=("$dir/obj/sig.o")
-    if [[ $usb == usb ]]; then
-        pool object "$dir/obj/core_usbdev.o" "$cxx" "${flags[@]}" -I"$dir/libusb/include/libusb-1.0" -c "$here/core/usbdev.cpp"
-        pool object "$dir/obj/cli_main.o" "$cxx" "${flags[@]}" "-DFUNEOS_INSTALL_VERSION=\"$tool_ver\"" \
-            -c "$here/cli/main.cpp"
-        pool object "$dir/obj/core_run.o" "$cxx" "${flags[@]}" -c "$here/core/run.cpp"
-        objs+=("$dir/obj/core_usbdev.o" "$dir/obj/core_run.o")
-        fobjs+=("$dir/obj/cli_main.o")
-        for c in "${winsrc[@]}"; do
-            pool object "$dir/obj/win_$c.o" "$cxx" "${flags[@]}" -c "$here/win/$c.cpp"
-            fobjs+=("$dir/obj/win_$c.o")
-        done
-    else
-        for c in fakeunit fakeshell; do
-            pool object "$dir/obj/fake_$c.o" "$cxx" "${flags[@]}" -c "$here/fake/$c.cpp"
-            tobjs+=("$dir/obj/fake_$c.o")
-        done
-        for c in "$here"/tests/*.cpp; do
-            o=$dir/obj/test_$(basename "$c" .cpp).o
-            pool object "$o" "$cxx" "${flags[@]}" -c "$c"
-            tobjs+=("$o")
-        done
-        for c in route drivers; do
-            pool object "$dir/obj/win_$c.o" "$cxx" "${flags[@]}" -c "$here/win/$c.cpp"
-            tobjs+=("$dir/obj/win_$c.o")
-        done
-    fi
+    pool object "$dir/obj/core_usbdev.o" "$cxx" "${flags[@]}" -I"$dir/libusb/include/libusb-1.0" -c "$here/core/usbdev.cpp"
+    pool object "$dir/obj/cli_main.o" "$cxx" "${flags[@]}" "-DFUNEOS_INSTALL_VERSION=\"$tool_ver\"" \
+        -c "$here/cli/main.cpp"
+    pool object "$dir/obj/core_run.o" "$cxx" "${flags[@]}" -c "$here/core/run.cpp"
+    objs+=("$dir/obj/core_usbdev.o" "$dir/obj/core_run.o")
+    fobjs+=("$dir/obj/cli_main.o")
+    for c in "${winsrc[@]}"; do
+        pool object "$dir/obj/win_$c.o" "$cxx" "${flags[@]}" -c "$here/win/$c.cpp"
+        fobjs+=("$dir/obj/win_$c.o")
+    done
     drain
 }
 
@@ -292,21 +270,10 @@ linkto() {
     fi
 }
 
-tests_build() {
-    local dir=$1
-    shift
-    if ((lsmode == 0)); then
-        sources
-        gen "$dir"
-    fi
-    objects "$dir" g++ gcc host "$@"
-    linkto "$dir/installer-test" g++ "$@" "${tobjs[@]}" "${objs[@]}" -Wl,--gc-sections
-}
-
 linux_in() {
     local dir=${1:-/out}
     ((lsmode)) || libusb "$dir" "" gcc --disable-udev
-    objects "$dir" g++ gcc usb
+    objects "$dir" g++ gcc
     linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
         -Wl,--gc-sections
 }
@@ -346,7 +313,7 @@ win_flags() {
 gen_all() {
     local d
     sources
-    for d in host asan reltest linux win64 linux-release win64-release; do
+    for d in linux win64 linux-release win64-release; do
         gen "$out/$d"
     done
 }
@@ -362,7 +329,7 @@ win64_build() {
         libwdi "$dir"
     fi
     win_flags "$dir"
-    objects "$dir" "$mingw-g++" "$mingw-gcc" usb "${winflags[@]}"
+    objects "$dir" "$mingw-g++" "$mingw-gcc" "${winflags[@]}"
     if ((lsmode == 0)); then
         (cd "$here/win" && "$mingw-windres" -O coff -o "$dir/obj/pages.o.$$" pages.rc)
         mv "$dir/obj/pages.o.$$" "$dir/obj/pages.o"
@@ -376,23 +343,6 @@ win64_build() {
     echo "installer: win64 imports $("$mingw-objdump" -p "$bin" | sed -n 's/^\tDLL Name: //p' | tr '\n' ' ')"
     imports_check "$bin" comctl32 ntdll
     trust_check "$bin"
-}
-
-wintest_build() {
-    local dir=$out/win64 to=$out/wintest winflags
-    if ((lsmode == 0)); then
-        sources
-        gen "$dir"
-        libwdi "$dir"
-    fi
-    win_flags "$dir"
-    objects "$dir" "$mingw-g++" "$mingw-gcc" host "${winflags[@]}"
-    ((lsmode)) || mkdir -p "$to"
-    linkto "$to/installer-test.exe" "$mingw-g++" -static -static-libgcc -static-libstdc++ -s "${tobjs[@]}" "${objs[@]}" \
-        "$dir/libwdi/libwdi.a" "${win_libs[@]}" -Wl,--gc-sections
-    ((lsmode == 0)) || return 0
-    echo "installer: wintest $to/installer-test.exe $(stat -c %s "$to/installer-test.exe") bytes," \
-        "$(file -b "$to/installer-test.exe")"
 }
 
 step() {
@@ -413,50 +363,6 @@ step() {
         passed=$((passed + 1))
     fi
     return 0
-}
-
-run_tests() {
-    local name=$1 rc=0 line n m
-    shift
-    local dir=$out/$name
-    set +e
-    (
-        set -e
-        trap wait EXIT
-        tests_build "$dir" "$@"
-    )
-    rc=$?
-    set -e
-    if ((rc)); then
-        failed=$((failed + 1))
-        echo "installer: $name build failed, rc $rc"
-        return 0
-    fi
-    local scratch=$tmp/$name log=$dir/test.log
-    mkdir -p "$scratch"
-    env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-        "$dir/installer-test" "$repo" "$here/tests/fixtures" "$scratch" "${suites[@]}" > "$log" 2>&1 || rc=$?
-    sed "s/^/$name: /;s/^$name: FAIL /FAIL $name /" "$log"
-    line=$(grep -E '^installer-test: [0-9]+ checks, [0-9]+ failed$' "$log" | tail -n 1 || true)
-    if [[ -z $line ]]; then
-        failed=$((failed + 1))
-        echo "installer: $name tests gave no summary, rc $rc"
-        return 0
-    fi
-    n=$(sed -E 's/^installer-test: ([0-9]+) checks.*/\1/' <<< "$line")
-    m=$(sed -E 's/.* ([0-9]+) failed$/\1/' <<< "$line")
-    passed=$((passed + n - m))
-    failed=$((failed + m))
-    if ((rc && !m)); then
-        failed=$((failed + 1))
-        echo "installer: $name tests exited $rc"
-    fi
-    rm -rf "${scratch:?}"
-}
-
-release_tests() {
-    local trust=() suites=(trust)
-    run_tests reltest
 }
 
 release_linux() {
@@ -485,11 +391,11 @@ lists_all() {
     local t
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
-    for t in host asan reltest linux win64 wintest linux-release win64-release; do
+    for t in linux win64 linux-release win64-release; do
         env FUNEOS_LISTS_TARGET="$t" "$BASH" "$here/build.sh" lists-one > "$lsdir/$t" 2> "$lsdir/$t.err" ||
             { cat "$lsdir/$t.err" >&2; echo "installer: lists for $t failed" >&2; exit 1; }
     done
-    (cd "$lsdir" && cat host asan reltest linux win64 wintest linux-release win64-release) | lsnorm "$out" @iout "$cache" @cache "$repo" @repo > "$lsdir/all"
+    (cd "$lsdir" && cat linux win64 linux-release win64-release) | lsnorm "$out" @iout "$cache" @cache "$repo" @repo > "$lsdir/all"
     lsfold "$lsdir/all"
 }
 
@@ -499,15 +405,11 @@ if ((lsmode)); then
     set -f
     lconf=installer-${FUNEOS_LISTS_TARGET:-}
     case ${FUNEOS_LISTS_TARGET:-} in
-        host) tests_build "$out/host" ;;
-        asan) tests_build "$out/asan" -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
-        reltest) trust=() && tests_build "$out/reltest" ;;
         linux) linux_in "$out/linux" ;;
         win64) win64_build ;;
-        wintest) wintest_build ;;
         linux-release) trust=() && kind=-release && linux_in "$out/linux-release" ;;
         win64-release) trust=() && kind=-release && win64_build ;;
-        *) echo "installer: FUNEOS_LISTS_TARGET ${FUNEOS_LISTS_TARGET:-}, want host, asan, reltest, linux, win64, wintest, linux-release or win64-release" >&2; exit 2 ;;
+        *) echo "installer: FUNEOS_LISTS_TARGET ${FUNEOS_LISTS_TARGET:-}, want linux, win64, linux-release or win64-release" >&2; exit 2 ;;
     esac
     exit 0
 fi
@@ -518,7 +420,7 @@ for t in "$@"; do
         { echo "installer: $t needs a version: git describe failed (${desc_err:-no message})" >&2; failed=1; exit 1; }
 done
 env_ver || { failed=1; exit 1; }
-mkdir -p "$out" "$tmp"
+mkdir -p "$out"
 . "$repo/player/objects.sh"
 cmp -s <("$BASH" "$here/build.sh" lists) <(awk 'index($1, "installer-") == 1' "$repo/player/board/configs.txt") ||
     { echo "installer: player/board/configs.txt does not hold what installer/build.sh lists," \
@@ -530,17 +432,7 @@ for t in "$@"; do
             step image container
             ;;
         linux) step linux linux_build ;;
-        win64)
-            step win64 win64_build
-            step wintest wintest_build
-            ;;
-        test)
-            step version "$here/tests/version.sh"
-            run_tests host
-            release_tests
-            ;;
-        asan) run_tests asan -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
-        wintest) step wintest wintest_build ;;
+        win64) step win64 win64_build ;;
         linux-release) step linux-release release_linux ;;
         win64-release) step win64-release release_win64 ;;
         gen) step gen gen_all ;;

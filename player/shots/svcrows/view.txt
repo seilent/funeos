@@ -1,0 +1,13 @@
+id	tidal
+name	TIDAL
+needs_card
+favorites
+download
+pivot	favorites	favorites
+pivot	albums	albums
+pivot	artists	artists
+pivot	playlists	playlists
+pivot	mixes	mixes
+pivot	search	search
+pivot	downloads	downloads	local
+setting	quality	QUALITY	0	MAX	LOSSLESS	HIGH

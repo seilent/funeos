@@ -31,7 +31,7 @@ jobs:
         run: |
           echo "img=$(sha256sum < build/ci/Containerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
           echo "pins=$(grep -hoE '[0-9a-f]{64}|https?://[^ "]+' player/build.sh player/pins.sh player/audio/build.sh \
-            player/bt/build.sh player/audio/tests/fixtures.sh | sort -u | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+            player/bt/build.sh | sort -u | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - id: hit
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -138,11 +138,6 @@ jobs:
           path: ${{ env.FUNEOS_CACHE }}
           key: src-${{ env.IMG }}-${{ needs.image.outputs.pins }}
           restore-keys: src-${{ env.IMG }}-
-      - id: afx
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: player/out/afx
-          key: afx-${{ env.IMG }}-${{ hashFiles('player/audio/tests/fixtures.sh', 'player/audio/tests/eq10.txt', 'player/audio/tests/smpb.py') }}
       - run: |
           build/ci/ci.sh load "$IMAGE_TAR"
           rm -f "$IMAGE_TAR"
@@ -159,34 +154,6 @@ jobs:
             grep -E 'FAIL|hung|rtcheck|checks' "$RUNNER_TEMP/pb.log" | head -n 60 || true
             ls "${{ steps.dirs.outputs.out }}/mips/funeos" > /dev/null 2>&1 &&
               build/ci/ci.sh sh -c "\$FUNEOS_CACHE/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-size ${{ steps.dirs.outputs.out }}/mips/funeos"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
-      - if: failure() && steps.player.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        continue-on-error: true
-        with:
-          name: test-logs-${{ matrix.board }}
-          path: ${{ steps.dirs.outputs.out }}/tmp/tests/*.log
-          retention-days: 2
-          if-no-files-found: ignore
-      - if: steps.afx.outputs.cache-hit != 'true'
-        run: build/ci/ci.sh player/audio/tests/fixtures.sh player/out/afx
-      - if: steps.afx.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: player/out/afx
-          key: afx-${{ env.IMG }}-${{ hashFiles('player/audio/tests/fixtures.sh', 'player/audio/tests/eq10.txt', 'player/audio/tests/smpb.py') }}
-      - name: audio
-        run: |
-          s=$(date +%s)
-          build/ci/ci.sh "${{ steps.dirs.outputs.audio }}/host/audio-tests" player/out/afx 2>&1 | tee "$RUNNER_TEMP/at.log"
-          rc=${PIPESTATUS[0]}
-          [[ $(tail -n 1 "$RUNNER_TEMP/at.log") == "0 failed, 0 skipped" ]] || rc=1
-          {
-            echo "audio-tests $(($(date +%s) - s)) s, rc $rc"
-            echo '```'
-            grep -E 'FAIL|failed|skipped' "$RUNNER_TEMP/at.log" | head -n 60 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"

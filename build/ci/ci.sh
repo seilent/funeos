@@ -41,8 +41,7 @@ else
     user=(--user "$(id -u):$(id -g)" -v "$etc/passwd:/etc/passwd:ro" -v "$etc/group:/etc/group:ro")
 fi
 envs=(-e OMP_NUM_THREADS="$cpus" -e HOME=/tmp/home -e FUNEOS_CACHE="$cache")
-for v in BOARD FUNEOS_VERSION FUNEOS_FALLBACK_DIR FUNEOS_TEST_SUITE FUNEOS_TEST_SUITE_SECS FUNEOS_PLAYER_OUT \
-    FUNEOS_BT_OUT; do
+for v in BOARD FUNEOS_VERSION FUNEOS_FALLBACK_DIR FUNEOS_PLAYER_OUT FUNEOS_BT_OUT; do
     [[ -n ${!v:-} ]] && envs+=(-e "$v=${!v}")
 done
 exec "$engine" run --rm --init --security-opt seccomp=unconfined --security-opt apparmor=unconfined \

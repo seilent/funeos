@@ -6,9 +6,9 @@ binaries contain the components below, taken from the link maps and link lines o
 `funeos-drmprobe`, `funeos-gl`, `funeos-web`, `bluetoothd`, `bluealsad`, `btattach`, `amixer` and `umtprd`. Each
 release attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`,
 `player/mtp/build.sh`, `build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`, `build/pkg/e2fsprogs.sh`,
-`build/pkg/wpa_supplicant.sh`, `build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`, `kernel/fetch.sh` and
-`build/lib/cacerts.sh` fetch the same files and check them by sha256. Each image carries the license texts of its
-components in `/usr/share/doc/funeos/licenses/`, copied from these sources.
+`build/pkg/wpa_supplicant.sh`, `build/pkg/libnl.sh`, `build/pkg/adbd/build.sh`, `build/pkg/fontlic.sh`,
+`kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and check them by sha256. Each image carries the
+license texts of its components in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
 
@@ -140,9 +140,9 @@ sha256.
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 `player/mtp/build.sh src` writes `umtprd-1.8.1-funeos-src.tar.gz` (`gzip`, fixed tar order, owner and times). Its
-`build.sh mips` (bash 5.1 or later) builds the same static binary from it; the V1 and R1 images install from the card
-through the recovery with no signature check, so a rebuilt `umtprd` installs the same way. `BOARD=a105 build.sh a64`
-builds the NW-A105 binary from it.
+`build.sh mips` (bash 5.1 or later) builds the same static binary from it. The V1 and R1 recovery classes a card image
+as signed, test, older, unsigned or unknownkey and flashes an unsigned one after its confirm, so an image with a
+rebuilt `umtprd` installs that way. `BOARD=a105 build.sh a64` builds the NW-A105 binary from it.
 
 ## Service Helpers (`/usr/libexec/funeos-svc/<id>/funeos-<id>`, TempoTec V1, HiBy R1 and Sony NW-A105)
 
@@ -157,7 +157,7 @@ Each script builds one static MIPS binary set with the player toolchain from sou
 |---|---|---|---|---|---|
 | `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` (built by `build/pkg/mtd-utils.sh` with `build/pkg/pkg.sh` and `player/objects.sh`) |
 | `busybox` | BusyBox, config `build/pkg/busybox-x1600.config`, `stime` calls replaced by `build/pkg/busybox.sh` | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh` with `build/pkg/busybox-x1600.config` and `build/pkg/pkg.sh`) |
-| `adbd` (the aarch64 build is under Sony NW-A105 Tools) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0 | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz`, the patches, `build/pkg/adbd/build.sh` |
+| `adbd` (the aarch64 build is under Sony NW-A105 Tools) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0, the `3ubuntu41` debian patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (the Buildroot patches are fetched by `build/pkg/adbd/build.sh` from Buildroot 2026.08 `package/android-tools/`; the script and `build/pkg/adbd/patches/` are in this repo) |
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
@@ -169,7 +169,7 @@ Each script builds static aarch64 binaries with the a64 player toolchain from so
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
 | `busybox` | BusyBox, `defconfig` with the applet set of the stock V1 busybox, `stime` calls replaced by `build/pkg/busybox.sh` | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh a64`) |
-| `adbd` (the image and its recovery ramdisk) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0 | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz`, the patches, `build/pkg/adbd/build.sh` |
+| `adbd` (the image and its recovery ramdisk) | android-tools adbd with the Ubuntu `3ubuntu41` debian patches, Buildroot 2026.08 patches 0001 to 0017 and `build/pkg/adbd/patches/` | 4.2.2+git20130218 | Apache-2.0, the `3ubuntu41` debian patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (the Buildroot patches are fetched by `build/pkg/adbd/build.sh` from Buildroot 2026.08 `package/android-tools/`; the script and `build/pkg/adbd/patches/` are in this repo) |
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | `e2fsck`, `mke2fs` | e2fsprogs | 1.47.1 | GPL-2.0-only, with `lib/ext2fs` and `lib/e2p` LGPL-2.0-only, `lib/uuid` BSD-3-Clause and `lib/et`, `lib/ss` MIT (its `NOTICE`) | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh`) |
 | `wpa_supplicant` | wpa_supplicant, nl80211 driver, `CONFIG_TLS=internal` | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
@@ -208,7 +208,7 @@ Each script builds static aarch64 binaries with the a64 player toolchain from so
 | hiby-custom-kernel patches 0001 to 0018, `compare.py`, module `soc_msc` with changes (set `msc`, not in the default) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and `kernel/dts/` with the device tree source the xImage was built from, decompiled from the stock V1 kernel) |
 | `Containerfile` (the kernel build environment) | unpinned | GPL-2.0 (repository LICENSE) | https://github.com/MatthewBriggs/hiby-r1-linux-kernel-compiling | `funeos-kernel-<tree hash>.tar.gz` |
 | hiby-custom-kernel modules, with changes: `soc_fb`; `sa_sound_hbc3000`; `codec_cs43198_dual`; `x1600_tempotec_v1_sound_card` from the R3 Pro II `x1600_hiby_r3proii_sound_card`; `soc_aic`; `sa_earpods_adc` (set `remote`); `sa_sound_switch` (set `remote`); `keyboard_adc` from the R3 Pro II `keyboard_adc`, one source with the R1 `keyboard_adc_multifunc` (set `keys`); `leds_sgm31324_add` from the R3 Pro II `leds_sgm31324_add` (set `led`); `cw2015` (set `gauge`); `cst8xx_touch` from the R1 `cst8xx_touch`, one source with the R1 build (set `touch`) | unpinned | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel (a later copy of the original repository) | `funeos-kernel-<tree hash>.tar.gz` |
-| funeOS kernel patches 0019 to 0023, `v1-kbuild-gzip-n.patch`, `v1-x1600-cpufreq.patch` and module `v1_cpufreq` (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| funeOS kernel patches 0019 to 0024, `v1-kbuild-gzip-n.patch`, `v1-x1600-cpufreq.patch` and module `v1_cpufreq` (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | Linux commit `9564a8cf422d`, backported as `v1-kbuild-pound.patch` | `9564a8cf422d` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=9564a8cf422d | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver (SDK `drivers/power/cw2015_battery.c`, `include/linux/power/cw2015_battery.h`), which module `cw2015` comes from through hiby-custom-kernel (set `gauge`) | 4.4.94 | GPL-2.0-only | the Ingenic SDK above | `funeos-kernel-<tree hash>.tar.gz` |
 | `hbc3000.fw` (HBC3000 FPGA configuration, `kernel/hbc3000/`, built by `kernel/hbc3000/build.sh` with yowasp-yosys 0.71.0.0.post1285, yowasp-nextpnr-himbaechel-gowin 0.11.1.89.post871.dev0 and apycula 0.35) | this repo | GPL-3.0-or-later | this repo | `funeos-kernel-<tree hash>.tar.gz` |
@@ -224,10 +224,10 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | hiby-custom-kernel patches 0001 to 0018, `compare.py`, module `soc_msc` with changes (set `msc`, not in the default) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/` with `kernel/boards/r1/`, and `kernel/dts/`; the stock R1 device tree is the V1 one) |
 | `Containerfile` (the kernel build environment) | unpinned | GPL-2.0 (repository LICENSE) | https://github.com/MatthewBriggs/hiby-r1-linux-kernel-compiling | `funeos-kernel-<tree hash>.tar.gz` |
 | hiby-custom-kernel modules, with changes: `soc_fb`; `soc_aic`; `codec_cs43131` and `x1600_hiby_r1_sound_card` in `kernel/boards/r1/modules/` (set `codec`); `sa_earpods_adc` (set `remote`); `sa_sound_switch` (set `remote`); `keyboard_adc_multifunc`, one source with the R3 Pro II `keyboard_adc` (set `keys`); `cw2015` (set `gauge`); `cst8xx_touch`, one source with the V1 build (set `touch`) | unpinned | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel (a later copy of the original repository) | `funeos-kernel-<tree hash>.tar.gz` |
-| funeOS kernel patches 0019 to 0023, `v1-kbuild-gzip-n.patch`, `v1-x1600-cpufreq.patch` and module `v1_cpufreq` (`kernel/modules/`; set `cpufreq` not in the R1 default) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| funeOS kernel patches 0019 to 0024, `v1-kbuild-gzip-n.patch`, `v1-x1600-cpufreq.patch` and module `v1_cpufreq` (`kernel/modules/`; set `cpufreq` not in the R1 default) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | Linux commit `9564a8cf422d`, backported as `v1-kbuild-pound.patch` | `9564a8cf422d` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=9564a8cf422d | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver (SDK `drivers/power/cw2015_battery.c`, `include/linux/power/cw2015_battery.h`), which module `cw2015` comes from through hiby-custom-kernel (set `gauge`) | 4.4.94 | GPL-2.0-only | the Ingenic SDK above | `funeos-kernel-<tree hash>.tar.gz` |
-| AICSemi AIC8800 driver, modules `aic8800_bsp`, `aic8800_btlpm` and `aic8800_fdrv` from `src/SDIO/driver_fw/driver/aic8800` (AICSemi release `2026_0123_5f7be68d`) with `kernel/boards/r1/aic8800/0001-ingenic-r1.patch` and `0002-x1600-build.patch` (set `radio`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | GPL-2.0-only | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` (sha256 `69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4`), `funeos-kernel-<tree hash>.tar.gz` |
+| AICSemi AIC8800 driver, modules `aic8800_bsp`, `aic8800_btlpm` and `aic8800_fdrv` from `src/SDIO/driver_fw/driver/aic8800` (AICSemi release `2026_0123_5f7be68d`) with `kernel/boards/r1/aic8800/0001-ingenic-r1.patch` and `0002-x1600-build.patch` (set `radio`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | GPL-2 for `src/*` (the archive's `debian/copyright`); the modules declare `MODULE_LICENSE("GPL")` | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` (sha256 `69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4`), `funeos-kernel-<tree hash>.tar.gz` |
 | AICSemi AIC8800D80 firmware in `/lib/firmware/aic8800D80/`, the files of `kernel/boards/r1/aic8800/firmware.txt` from `src/SDIO/driver_fw/fw/aic8800D80` (AICSemi release `2026_0123_5f7be68d`, set `radio`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | no license text of its own (the archive's `debian/copyright` lists `src/*` under GPL-2) | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` |
 
 `kernel/build.sh source DIR` writes the same two tarballs and copies the AIC8800 archive; each release with an R1 image
@@ -242,6 +242,9 @@ attaches all three.
 | `/etc/funeos-bt/main.conf.in` | BlueZ 5.87 `src/main.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/system.d/org.bluealsa.conf` | bluez-alsa 5.0.0 `src/bluealsa.conf.in` | MIT |
 | `/usr/share/alsa/` (TempoTec V1 and HiBy R1) | alsa-lib 1.2.16.1 `src/conf/`, as its `make install` writes it | LGPL-2.1-or-later |
+| `/etc/inittab` (TempoTec V1 and HiBy R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen), through the stock V1 `/etc/inittab` | GPL-2.0-or-later |
+| `/etc/mdev.conf` (TempoTec V1 and HiBy R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf`, through the stock V1 `/etc/mdev.conf` | GPL-2.0-or-later |
+| `/usr/libexec/funeos-wifi/udhcpc.script` (TempoTec V1 and HiBy R1) | Buildroot 2020.02.1 `package/busybox/udhcpc.script`, the stock V1 `/usr/share/udhcpc/default.script` | GPL-2.0-or-later |
 | `/etc/mke2fs.conf` (Sony NW-A105) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, its `[defaults]` and the `ext4` type only, without `orphan_file` | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1 and Sony NW-A105)
@@ -284,6 +287,8 @@ NanumBarunGothic, Naver NanumBarunGothic.
 
 ## Copyright Notices
 
+- FDK AAC: © Copyright 1995 - 2018 Fraunhofer-Gesellschaft zur Förderung der angewandten Forschung e.V.
+  All rights reserved.
 - ALAC: Copyright (c) 2011 Apple Inc. All rights reserved.
 - libogg, Tremor: Copyright (c) 2002, Xiph.org Foundation.
 - Opus: Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory
@@ -305,6 +310,7 @@ NanumBarunGothic, Naver NanumBarunGothic.
   tables generated from Unicode data (for example `src/hb-ucd-table.hh`, `src/hb-ot-shaper-arabic-table.hh`,
   `src/hb-ot-shaper-use-table.hh`): Copyright © 1991-2026 Unicode, Inc., under the Unicode License v3 (in
   `unicode.txt`).
+- QR Code generator: Copyright (c) Project Nayuki.
 - bs2b: Copyright (c) 2005 Boris Mikhaylov.
 - musl: Copyright © 2005-2020 Rich Felker, et al.
 - bluez-alsa: Copyright (c) 2016-2025 BlueALSA developers.
@@ -316,11 +322,15 @@ NanumBarunGothic, Naver NanumBarunGothic.
 - ldacBT: Copyright 2018-2019 Huang-Huang Bao.
 - uMTP-Responder: Copyright (c) 2018 - 2025 Viveris Technologies.
 - Mbed TLS: Copyright The Mbed TLS Contributors.
+- android-tools adbd and libcutils: Copyright 2006-2012, The Android Open Source Project, Copyright 2006, Brian
+  Swetland <swetland@frotz.net>.
 - libmincrypt: Copyright 2008, The Android Open Source Project.
 - wpa_supplicant: Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors. All Rights Reserved.
 - Expat: Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025 Expat
   maintainers.
 - ncurses: Copyright 2018-2024,2025 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc.
+- AIC8800 driver: Copyright (C) AICSemi 2018-2020, Copyright (C) RivieraWaves 2012-2019, and the other holders its
+  sources name.
 
 License texts in `/usr/share/doc/funeos/licenses/`:
 
@@ -358,6 +368,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `mbedtls.txt` | Mbed TLS `LICENSE` (Apache-2.0) |
 | `mtd-utils.txt` | mtd-utils `COPYING` (GPL-2.0) |
 | `busybox.txt` | BusyBox `LICENSE` (GPL-2.0) |
+| `linux.txt` | Linux `COPYING` (GPL-2.0), for the kernel, its modules and the AIC8800 modules (V1 and R1) |
 | `android-tools.txt`, `mincrypt.txt` | android-tools `debian/copyright` (Apache-2.0), libmincrypt `NOTICE` (V1, R1 and NW-A105) |
 | `e2fsprogs.txt` | e2fsprogs `NOTICE` (GPL-2.0, NW-A105) |
 | `wpa_supplicant.txt`, `libnl.txt` | the license section of wpa_supplicant `README`, libnl `COPYING` (LGPL-2.1, NW-A105) |
@@ -386,8 +397,11 @@ The release ships as built:
   replaces (`license` GPL, GPL v2, or GPL and additional rights for `cywdhd` in their modinfo, no source published)
   and carries the stock rootfs less `build/r1/stock.delete`, with the same parts as the V1. An image with the `radio`
   set (the default) also carries the AIC8800D80 firmware in `/lib/firmware/aic8800D80/`, from
-  `src/SDIO/driver_fw/fw/aic8800D80` of the AIC8800 archive, with no license text. Each file is byte equal to a stock
-  R1 v2.0 file, the two fmacfw files to stock's `fmacfw_8800d80_u02_ipc.bin` and `fmacfw_8800d80_h_u02_ipc.bin`.
+  `src/SDIO/driver_fw/fw/aic8800D80` of the AIC8800 archive, with no license text. By md5 each of its 7 files equals a
+  stock R1 v2.0 file in `/lib/firmware/aic8800d40_sdio_fw/`: `fw_adid_8800d80_u02.bin`, `fw_patch_8800d80_u02.bin`,
+  `fw_patch_8800d80_u02_ext0.bin`, `fw_patch_table_8800d80_u02.bin` and `aic_userconfig_8800d80.txt` the stock file
+  of the same name, `fmacfw_8800d80_u02.bin` and `fmacfw_8800d80_h_u02.bin` stock's `fmacfw_8800d80_u02_ipc.bin` and
+  `fmacfw_8800d80_h_u02_ipc.bin`. Stock's own `fmacfw_8800d80_u02.bin` and `fmacfw_8800d80_h_u02.bin` differ.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
 - The `pb` `funeos` links libmad, libdemac and FDK AAC together. No Blockie image ships it; one that does carries the
   source of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.

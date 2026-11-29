@@ -12048,7 +12048,7 @@ void App::draw_mv(int64_t now, Presenter& p)
     Frame& f = saver_fr_;
     f.reset(tok::color_bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
-    uint16_t op = saver_.mv_ground_ops(f, p.show_at(now), kMvOp, kMvOpEnd), ground = op;
+    uint16_t op = saver_.mv_ground_ops(f, p.show_at(now), kMvOp, kMvOpEnd, a), ground = op;
     if (mv_ask_ns_ && saver_.mv_ground_image() && saver_.mv_ground_key() == mv_ask_key_) {
         log_info("funeos: mv ground %016llx on screen %.1f ms after the ask\n", (unsigned long long)mv_ask_key_,
                  (prof::mono_ns() - mv_ask_ns_) / 1e6);

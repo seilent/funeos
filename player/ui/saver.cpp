@@ -6204,16 +6204,26 @@ std::vector<Rect> Saver::mv_boxes(const MvSlot& s, int run)
     return v;
 }
 
-std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s) const
+std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s, std::vector<MvExpo>* ex) const
 {
     if (!s.plan || s.phrase < 0 || (size_t)s.phrase >= s.plan->lines.size())
         return {mv_last_};
     int64_t t0 = s.plan->lines[(size_t)s.phrase].ms + s.lag,
             t2 = std::max(t0, mv_off_in(*s.plan, s.phrase) + s.lag),
             n = std::clamp<int64_t>((t2 - t0) / kMvPathMs, 1, kMvPathSteps);
-    std::vector<MvPose> v;
+    std::vector<int64_t> at;
     for (int64_t k = 0; k <= n; k++)
-        v.push_back(mv_pose(*s.plan, mv_walk_, t0 + (t2 - t0) * k / n));
+        at.push_back(t0 + (t2 - t0) * k / n);
+    if (ex) {
+        mv_expo_peaks(*s.plan, t0, t2, at);
+        std::sort(at.begin(), at.end());
+    }
+    std::vector<MvPose> v;
+    for (int64_t x : at) {
+        v.push_back(mv_pose(*s.plan, mv_walk_, x));
+        if (ex)
+            ex->push_back(mv_expo(*s.plan, x));
+    }
     return v;
 }
 
@@ -7157,7 +7167,8 @@ void Saver::mv_lab_build(MvLab& j, const Image& g)
     }
 }
 
-Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses) const
+Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses,
+                             const std::vector<MvExpo>* ex) const
 {
     const MvLab* j = mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) ? mv_lab_.get() : nullptr;
     auto lab_of = [](uint32_t c) { return mv_to_lab(mv_lin(c >> 16 & 255), mv_lin(c >> 8 & 255), mv_lin(c & 255)); };
@@ -7169,16 +7180,20 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
     for (const Rect& b : boxes)
         box = box.empty() ? b : box.unite(b);
     double gain = std::clamp(mv_gain(box), 0.0, 1.0);
-    auto gained = [gain](const MvLabC& c) {
+    auto gained = [gain](const MvLabC& c, const MvExpo& e) {
         double r = 0, g = 0, b = 0;
         mv_from_lab(c, r, g, b);
-        auto k = [gain](double v) { return mv_lin(mv_gam(v) * gain); };
+        auto k = [&](double v) {
+            return mv_lin(std::clamp(mv_gam(v) * (e.gain / 256.0) + e.lift, 0.0, 255.0) * gain);
+        };
         return mv_to_lab(k(r), k(g), k(b));
     };
     auto y_of = [](double l) { return mv_lab_r((l + 16) / 116); };
     double lo = 1e9, hi = -1e9;
     MvLabC m{1e9, 0, 0};
-    for (const MvPose& ps : poses) {
+    for (size_t i = 0; i < poses.size(); i++) {
+        const MvPose& ps = poses[i];
+        MvExpo e = ex && i < ex->size() ? (*ex)[i] : MvExpo{};
         std::vector<double> L, A, B;
         auto take = [&](const MvLabC& v) {
             L.push_back(v.L);
@@ -7203,14 +7218,14 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
                 }
         if (L.empty())
             take(lab_of(kMvBg));
-        MvLabC here = gained({med(L), med(A), med(B)});
+        MvLabC here = gained({med(L), med(A), med(B)}, e);
         m = here.L < m.L ? here : m;
-        lo = std::min(lo, *std::min_element(L.begin(), L.end()));
-        hi = std::max(hi, *std::max_element(L.begin(), L.end()));
+        lo = std::min(lo, gained({*std::min_element(L.begin(), L.end()), 0, 0}, e).L);
+        hi = std::max(hi, gained({*std::max_element(L.begin(), L.end()), 0, 0}, e).L);
     }
     if (poses.empty()) {
-        m = gained(lab_of(kMvBg));
-        lo = hi = m.L;
+        m = gained(lab_of(kMvBg), MvExpo{});
+        lo = hi = gained({m.L, 0, 0}, MvExpo{}).L;
     }
     double yg = y_of(m.L);
     auto num = [](int32_t v) { return v / 65536.0; };
@@ -7219,8 +7234,8 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
     p.L = m.L;
     p.C = std::hypot(m.a, m.b);
     p.H = std::fmod(std::atan2(m.b, m.a) * 180 / M_PI + 360, 360);
-    p.lo = gained({lo, 0, 0}).L;
-    p.hi = gained({hi, 0, 0}).L;
+    p.lo = lo;
+    p.hi = hi;
     p.halo = kMvShade;
     double ylo = y_of(p.lo), yhi = y_of(p.hi);
     if (p.lo >= num(tok::mvDarkL) && p.hi - p.lo <= num(tok::mvDarkFlat)) {
@@ -7273,8 +7288,9 @@ bool Saver::mv_take_pick(MvSlot& s)
     if (from && !own && !from->picked && mv_find(from->phrase))
         return false;
     bool card = &s == &mv_card_;
-    std::vector<MvPose> poses = mv_path(s);
-    s.pick = mv_pick(mv_boxes(s, card ? 0 : -1), s.phrase, poses);
+    std::vector<MvExpo> ex;
+    std::vector<MvPose> poses = mv_path(s, &ex);
+    s.pick = mv_pick(mv_boxes(s, card ? 0 : -1), s.phrase, poses, &ex);
     double kept = from && !own ? mv_on(from->pick, s.pick) : 0;
     if (kept >= tok::mvContrast / 65536.0) {
         s.pick.ink = from->pick.ink;
@@ -7285,7 +7301,7 @@ bool Saver::mv_take_pick(MvSlot& s)
         s.pick.ring1 = from->pick.ring1;
         s.pick.contrast = kept;
     }
-    s.lower = card ? mv_pick(mv_boxes(s, 1), s.phrase, poses) : s.pick;
+    s.lower = card ? mv_pick(mv_boxes(s, 1), s.phrase, poses, &ex) : s.pick;
     if (own) {
         own->pick = s.pick;
         own->picked = true;
@@ -8217,7 +8233,7 @@ void Saver::mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) 
     qd.add({0, o2, j->gw, o2 + band}, 0, kPortraitH - (band + o2) * kMvGrainDiv, fx_int(kMvGrainDiv), kMvInk, ga);
 }
 
-uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const
+uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a) const
 {
     Scope scope(Fit::Kept, "saver");
     if (op >= end)
@@ -8241,6 +8257,9 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) 
     o->a = mv_ground_a(now);
     o->blend = Blend::Copy;
     o->part = true;
+    MvExpo e = mv_expo_at(now, a);
+    o->gain = e.gain;
+    o->lift = e.lift;
     return op;
 }
 
@@ -8257,28 +8276,152 @@ uint16_t Saver::mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) co
     return op;
 }
 
-int Saver::mv_flash(const MvPlan& p, int64_t pos, int64_t landed, int in, int calm, int on)
+namespace {
+
+struct MvExpoKey {
+    int32_t at, gain, lift;
+};
+const MvExpoKey kExpoE[] = {
+    {tok::motion_mvExpoE1, tok::mvExpoE1G, tok::mvExpoE1L},
+    {tok::motion_mvExpoE2, tok::mvExpoE2G, tok::mvExpoE2L},
+    {tok::motion_mvExpoE3, tok::mvExpoE3G, tok::mvExpoE3L},
+    {tok::motion_mvExpoE4, tok::mvExpoE4G, tok::mvExpoE4L},
+    {tok::motion_mvExpoE5, tok::mvExpoE5G, tok::mvExpoE5L},
+    {tok::motion_mvExpoE6, tok::mvExpoE6G, tok::mvExpoE6L},
+    {tok::motion_mvExpoE7, tok::mvExpoE7G, tok::mvExpoE7L},
+    {tok::motion_mvExpoE8, tok::mvExpoE8G, tok::mvExpoE8L},
+    {tok::motion_mvExpoE9, tok::mvExpoE9G, tok::mvExpoE9L},
+};
+const MvExpoKey kExpoS[] = {
+    {tok::motion_mvExpoS1, tok::mvExpoS1G, tok::mvExpoS1L},
+    {tok::motion_mvExpoS2, tok::mvExpoS2G, tok::mvExpoS2L},
+    {tok::motion_mvExpoS3, tok::mvExpoS3G, tok::mvExpoS3L},
+    {tok::motion_mvExpoS4, tok::mvExpoS4G, tok::mvExpoS4L},
+    {tok::motion_mvExpoS5, tok::mvExpoS5G, tok::mvExpoS5L},
+    {tok::motion_mvExpoS6, tok::mvExpoS6G, tok::mvExpoS6L},
+    {tok::motion_mvExpoS7, tok::mvExpoS7G, tok::mvExpoS7L},
+    {tok::motion_mvExpoS8, tok::mvExpoS8G, tok::mvExpoS8L},
+    {tok::motion_mvExpoS9, tok::mvExpoS9G, tok::mvExpoS9L},
+    {tok::motion_mvExpoS10, tok::mvExpoS10G, tok::mvExpoS10L},
+};
+const MvExpoKey kExpoC[] = {
+    {tok::motion_mvExpoC1, tok::mvExpoC1G, tok::mvExpoC1L},
+    {tok::motion_mvExpoC2, tok::mvExpoC2G, tok::mvExpoC2L},
+    {tok::motion_mvExpoC3, tok::mvExpoC3G, tok::mvExpoC3L},
+    {tok::motion_mvExpoC4, tok::mvExpoC4G, tok::mvExpoC4L},
+    {tok::motion_mvExpoC5, tok::mvExpoC5G, tok::mvExpoC5L},
+    {tok::motion_mvExpoC6, tok::mvExpoC6G, tok::mvExpoC6L},
+    {tok::motion_mvExpoC7, tok::mvExpoC7G, tok::mvExpoC7L},
+    {tok::motion_mvExpoC8, tok::mvExpoC8G, tok::mvExpoC8L},
+    {tok::motion_mvExpoC9, tok::mvExpoC9G, tok::mvExpoC9L},
+};
+const MvExpoKey kExpoG[] = {
+    {tok::motion_mvExpoG1, tok::mvExpoG1G, tok::mvExpoG1L},
+    {tok::motion_mvExpoG2, tok::mvExpoG2G, tok::mvExpoG2L},
+    {tok::motion_mvExpoG3, tok::mvExpoG3G, tok::mvExpoG3L},
+    {tok::motion_mvExpoG4, tok::mvExpoG4G, tok::mvExpoG4L},
+    {tok::motion_mvExpoG5, tok::mvExpoG5G, tok::mvExpoG5L},
+    {tok::motion_mvExpoG6, tok::mvExpoG6G, tok::mvExpoG6L},
+    {tok::motion_mvExpoG7, tok::mvExpoG7G, tok::mvExpoG7L},
+};
+struct MvExpoKind {
+    const MvExpoKey* k;
+    size_t n;
+};
+const MvExpoKind kExpo[] = {{kExpoE, std::size(kExpoE)}, {kExpoS, std::size(kExpoS)}, {kExpoC, std::size(kExpoC)},
+                        {kExpoG, std::size(kExpoG)}};
+
+int64_t mv_expo_lead(const MvExpoKind& d) { return 2 * (int64_t)ms(d.k[0].at) - ms(d.k[1].at); }
+
+template <class F> void mv_expo_events(const Saver::MvPlan& p, int64_t from, int64_t to, F visit)
 {
-    int i = mv_line_at(p, pos);
-    int64_t up = std::max<int64_t>(1, ms(tok::motion_mvFlashUp)), hold = ms(tok::motion_mvFlashHold),
-            down = std::max<int64_t>(1, ms(tok::motion_mvFlashDown)), cut = ms(tok::motion_mvCut),
-            step = std::max<int64_t>(1, cut / 3), flash = 0;
-    int peak = alpha256(tok::mvFlash);
-    auto ramp = [peak](int64_t t, int64_t u, int64_t h, int64_t d) -> int64_t {
-        if (t < 0 || t >= u + h + d)
-            return 0;
-        return t < u ? peak * t / u : t < u + h ? peak : peak - peak * (t - u - h) / d;
-    };
-    for (int k = std::max(0, i); k <= i + 1 && k < (int)p.lines.size(); k++) {
-        const MvLine& l = p.lines[(size_t)k];
-        if (l.entry && l.ms >= up + hold)
-            flash = std::max(flash, ramp(pos - (l.ms - up - hold), up, hold, down));
-        if (l.cut)
-            flash = std::max(flash, ramp(pos - (l.ms - 2 * step - cut), step, cut, step));
+    int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
+            swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), before = 0, after = 0;
+    for (const MvExpoKind& d : kExpo) {
+        before = std::max<int64_t>(before, -mv_expo_lead(d));
+        after = std::max<int64_t>(after, ms(d.k[d.n - 1].at));
     }
-    for (const MvSpan& s : p.gaps)
-        flash = std::max(flash, ramp(pos - s.a, up, hold, down));
-    return std::max((int)(flash * calm / 256), mv_open(p, pos, landed, in, on));
+    auto it = std::lower_bound(p.lines.begin(), p.lines.end(), from - after,
+                               [](const Saver::MvLine& l, int64_t x) { return l.ms < x; });
+    for (; it != p.lines.end() && it->ms - std::max(hold, swap) <= to + before; ++it) {
+        if (it->entry && it->ms >= up + hold)
+            visit(kExpo[0], it->ms - hold);
+        if (it->cut) {
+            bool end = false;
+            for (const Saver::MvSpan& g : p.gaps)
+                end = end || (g.b == it->ms && g.b < p.end);
+            visit(kExpo[end ? 3 : 2], it->ms - swap);
+        }
+    }
+    for (const Saver::MvSpan& g : p.gaps)
+        if (g.a > 0 && g.a + up >= from - after && g.a + up <= to + before)
+            visit(kExpo[1], g.a + up);
+}
+
+}
+
+Saver::MvExpo Saver::mv_expo(const MvPlan& p, int64_t pos, int calm)
+{
+    auto gain = [](const MvExpoKey& k) { return (int)std::lround(k.gain / 256.0); };
+    auto lift = [](const MvExpoKey& k) { return fx_round(k.lift); };
+    int dg = 0, dl = 0, glo = 256, ghi = 256, llo = 0, lhi = 0;
+    for (const MvExpoKind& d : kExpo)
+        for (size_t i = 0; i < d.n; i++) {
+            glo = std::min(glo, gain(d.k[i]));
+            ghi = std::max(ghi, gain(d.k[i]));
+            llo = std::min(llo, lift(d.k[i]));
+            lhi = std::max(lhi, lift(d.k[i]));
+        }
+    mv_expo_events(p, pos, pos, [&](const MvExpoKind& d, int64_t at) {
+        int64_t t = pos - at, x0 = mv_expo_lead(d);
+        if (t < x0 || t >= ms(d.k[d.n - 1].at))
+            return;
+        int g0 = 256, l0 = 0;
+        size_t i = 0;
+        for (; i < d.n && ms(d.k[i].at) <= t; i++) {
+            x0 = ms(d.k[i].at);
+            g0 = gain(d.k[i]);
+            l0 = lift(d.k[i]);
+        }
+        MvExpo x;
+        if (i < d.n) {
+            int64_t x1 = ms(d.k[i].at), span = std::max<int64_t>(1, x1 - x0);
+            x.gain = g0 + (int)((gain(d.k[i]) - g0) * (t - x0) / span);
+            x.lift = l0 + (int)((lift(d.k[i]) - l0) * (t - x0) / span);
+        }
+        dg += x.gain - 256;
+        dl += x.lift;
+    });
+    MvExpo e;
+    e.gain = std::clamp(256 + dg, glo, ghi);
+    e.lift = std::clamp(dl, llo, lhi);
+    e.gain = 256 + (e.gain - 256) * calm / 256;
+    e.lift = e.lift * calm / 256;
+    return e;
+}
+
+void Saver::mv_expo_peaks(const MvPlan& p, int64_t from, int64_t to, std::vector<int64_t>& out)
+{
+    mv_expo_events(p, from, to, [&](const MvExpoKind& d, int64_t at) {
+        size_t hi = 0, lo = 0;
+        for (size_t i = 1; i < d.n; i++) {
+            hi = d.k[i].lift > d.k[hi].lift ? i : hi;
+            lo = d.k[i].lift < d.k[lo].lift ? i : lo;
+        }
+        for (size_t i : {hi, lo}) {
+            int64_t x = at + ms(d.k[i].at);
+            if (x > from && x < to && (i == hi || d.k[i].lift < 0))
+                out.push_back(x);
+        }
+    });
+}
+
+Saver::MvExpo Saver::mv_expo_at(int64_t now, int a) const
+{
+    int64_t pos = mv_pos(now);
+    if (!mv_plan_ || mv_turn_at_ >= 0 || pos < 0)
+        return {};
+    return mv_expo(*mv_plan_, pos, mv_calm(now) * a >> 8);
 }
 
 int Saver::mv_open(const MvPlan& p, int64_t pos, int64_t landed, int in, int on)
@@ -8327,7 +8470,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
         mv_line_ops(f, *s, pos, now, a, op, end);
     mv_rule_ops(f, pos, a, op, end);
     int on = mv_card_on(now),
-        flash = mv_plan_ ? mv_flash(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), mv_calm(now), on) * a >> 8 : 0;
+        flash = mv_plan_ ? mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), on) * a >> 8 : 0;
     bool card = mv_plan_ && mv_open(*mv_plan_, pos, mv_walk_.landed, 256, on) > 0;
     auto white = [&] {
         if (flash > 0 && op < end && f.n < Frame::kOps - kMvTail)

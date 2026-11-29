@@ -198,8 +198,10 @@ public:
     };
     static MvPlan mv_plan(const Words& w);
     static int mv_line_at(const MvPlan& p, int64_t pos);
-    static int mv_flash(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256, int calm = 256,
-                        int on = 256);
+    struct MvExpo {
+        int gain = 256, lift = 0;
+    };
+    static MvExpo mv_expo(const MvPlan& p, int64_t pos, int calm = 256);
     static int mv_open(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256, int on = 256);
     int mv_card_in(int64_t now) const;
     int mv_card_on(int64_t now) const;
@@ -250,7 +252,7 @@ public:
     MvLaid mv_laid(int slot) const;
     int64_t mv_pos(int64_t now) const;
     MvLaid mv_card_laid() const;
-    uint16_t mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
+    uint16_t mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a = 256) const;
     uint16_t mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
     void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) const;
     void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
@@ -784,12 +786,15 @@ private:
         std::atomic<bool> done{false};
     };
     std::shared_ptr<MvLab> mv_lab_, mv_card_lab_;
+    MvExpo mv_expo_at(int64_t now, int a) const;
     void mv_lab_start();
     static void mv_lab_build(MvLab& j, const Image& g);
     double mv_gain(const Rect& r) const;
-    MvPick mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses) const;
+    MvPick mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses,
+                   const std::vector<MvExpo>* ex = nullptr) const;
     static std::vector<Rect> mv_boxes(const MvSlot& s, int run);
-    std::vector<MvPose> mv_path(const MvSlot& s) const;
+    std::vector<MvPose> mv_path(const MvSlot& s, std::vector<MvExpo>* ex = nullptr) const;
+    static void mv_expo_peaks(const MvPlan& p, int64_t from, int64_t to, std::vector<int64_t>& out);
     bool mv_take_pick(MvSlot& s);
     bool mv_lay_card(MvSlot& s);
     void mv_hold(MvSlot& s, bool sync);

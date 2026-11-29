@@ -47,8 +47,11 @@ restore() {
         echo "RAMPDONE player $(pidof funeos)"
         return 0
     fi
-    /usr/bin/funeos.sh stop
-    echo "RAMPHOLD funeos stopped, /tmp/funeos-devlock kept for the owner: the end is not proven"
+    if /usr/bin/funeos.sh stop; then
+        echo "RAMPHOLD funeos stopped, /tmp/funeos-devlock kept for the owner: the end is not proven"
+    else
+        echo "RAMPHOLD the stop failed, funeos pid '$(pidof funeos)', /tmp/funeos-devlock kept for the owner: the end is not proven"
+    fi
     exit 3
 }
 trap restore EXIT

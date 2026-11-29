@@ -1255,15 +1255,20 @@ fin() {
         fi
     fi
     [ -n "$ka" ] && say "WALK_LOG KEPT-ASIDE the cut walk's saved play logs are in $ka, the logs in $D were left as they are"
+    if [ $hold_lock = 1 ]; then
+        if "$I" stop 6>&- 8>&-; then
+            say "WALK_HOLD funeos stopped and the lock kept for the owner:$VR"
+        elif fp=$(pidof funeos); then
+            urgent "funeos did not stop for the hold, pid $fp, the lock kept for the owner"
+        else
+            say "WALK_HOLD the stop failed with funeos not running, the lock kept for the owner:$VR"
+        fi
+    fi
     verdict
     echo WALKDONE
     [ -n "$DONEFD" ] && { echo "$vline" >&8; echo WALKDONE >&8; }
-    [ $unmarked = 0 ] || exit 75
     [ $hold_lock = 0 ] && return 0
-    if [ $proof = 1 ]; then
-        "$I" stop 6>&- 8>&-
-        say "WALK_HOLD funeos stopped and the lock kept for the owner: the end is not proven"
-    fi
+    [ $unmarked = 0 ] || exit 75
     [ $rc0 = 0 ] || exit $rc0
     exit 3
 }

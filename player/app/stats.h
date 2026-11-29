@@ -1534,8 +1534,12 @@ struct Stats {
         if (!found)
             return;
         auto e = std::find_if(ph.begin(), ph.end(), [&](const auto& x) { return x.first == k; });
-        if (e == ph.end() || e->second.work_us.empty())
+        if (e == ph.end() || e->second.work_us.empty()) {
+            pan_end = d.end_ns;
+            pan_last = k;
+            pan_gen = gen;
             return;
+        }
         PhaseStats& s = e->second;
         if (d.write_ns >= 0)
             s.write_us.push_back((int)(d.write_ns / 1000));

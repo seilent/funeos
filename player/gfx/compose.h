@@ -25,8 +25,11 @@ template <> struct ToneT<R565> {
 };
 template <> struct ToneT<X888> {
     uint8_t c[256];
-    void build(int gain, int lift)
+    int gain = 256, lift = 0;
+    void build(int g, int l)
     {
+        gain = g;
+        lift = l;
         for (int v = 0; v < 256; v++)
             c[v] = (uint8_t)tone_level(v, gain, lift);
     }

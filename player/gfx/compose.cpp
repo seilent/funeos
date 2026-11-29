@@ -1413,6 +1413,27 @@ template <class F> void tone_span(typename F::T* d, int n, const ToneT<F>& tone)
     int i = 0;
 #if defined(__aarch64__)
     if constexpr (std::is_same_v<F, X888>) {
+        if (tone.gain >= 0 && tone.gain <= 256) {
+            const uint8x16_t keep = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000u)),
+                             up = vdupq_n_u8((uint8_t)std::clamp(tone.lift, 0, 255)),
+                             down = vdupq_n_u8((uint8_t)std::clamp(-tone.lift, 0, 255));
+            const uint8x16_t g = vdupq_n_u8((uint8_t)std::min(tone.gain, 255));
+            if (tone.gain < 256)
+                for (; i + 4 <= n; i += 4) {
+                    uint8x16_t v = vld1q_u8(reinterpret_cast<const uint8_t*>(d + i));
+                    uint8x16_t x = vrshrn_high_n_u16(vrshrn_n_u16(vmull_u8(vget_low_u8(v), vget_low_u8(g)), 8),
+                                                     vmull_high_u8(v, g), 8);
+                    vst1q_u8(reinterpret_cast<uint8_t*>(d + i), vbslq_u8(keep, v, vqsubq_u8(vqaddq_u8(x, up), down)));
+                }
+            else
+                for (; i + 4 <= n; i += 4) {
+                    uint8x16_t v = vld1q_u8(reinterpret_cast<const uint8_t*>(d + i));
+                    vst1q_u8(reinterpret_cast<uint8_t*>(d + i), vbslq_u8(keep, v, vqsubq_u8(vqaddq_u8(v, up), down)));
+                }
+            for (; i < n; i++)
+                d[i] = tone(d[i]);
+            return;
+        }
         const uint8_t* c = tone.c;
         const uint8x16x4_t t0 = {{vld1q_u8(c), vld1q_u8(c + 16), vld1q_u8(c + 32), vld1q_u8(c + 48)}},
                            t1 = {{vld1q_u8(c + 64), vld1q_u8(c + 80), vld1q_u8(c + 96), vld1q_u8(c + 112)}},

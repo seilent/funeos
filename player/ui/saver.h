@@ -198,6 +198,14 @@ public:
         std::vector<std::pair<int, int>> subjects, corners;
         int64_t landed = -1;
     };
+    enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro };
+    struct MvTake {
+        int64_t at = 0, end = 0;
+        MvScene kind = MvScene::White;
+        bool chorus = false;
+        int move = 0, sign = 0, dir = 0;
+        double sx = 0, sy = 0;
+    };
     static MvPlan mv_plan(const Words& w);
     static int mv_line_at(const MvPlan& p, int64_t pos);
     struct MvExpo {
@@ -211,6 +219,8 @@ public:
     int mv_card_on(int64_t now) const;
     int mv_calm(int64_t now) const;
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
+    static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w);
+    static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p);
     static MvPose mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos);
     static Xform mv_frame(const MvPose& ps, Frame* f = nullptr);
     static void mv_unview(const MvPose& ps, double qx, double qy, double& px, double& py);
@@ -228,6 +238,7 @@ public:
     int mv_ground_a(int64_t now) const;
     void mv_dip(int64_t now);
     const MvPlan* mv_planned() const { return mv_plan_.get(); }
+    const MvWalk& mv_walked() const { return mv_walk_; }
     struct MvPick {
         uint32_t ink = 0, halo = 0;
         int halo_a = 0;

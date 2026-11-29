@@ -1984,12 +1984,120 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     return 0;
 }
 
+std::string mvclip_song(bool latin, const std::string& form, int64_t& len)
+{
+    const char* const kana[] = {"窓辺に置いた青い瓶", "午後の光がこぼれていく", "古い地図を指でなぞる",
+                                "知らない町の名前", "坂の上から海が見えた", "風見の鳥が回っている",
+                                "ノートの隅に描いた星", "鐘の音が遠くで響く", "雨上がりの石畳",
+                                "傘をたたんで歩き出す", "水たまりに映る雲", "小さな橋を渡ったら",
+                                "灯りがひとつまたひとつ", "名前を呼ぶ声がした", "振り返れば夕焼け",
+                                "影がふたつ伸びていく", "空の向こうへ", "手を伸ばして", "光の粒を集めて",
+                                "君の歌になる", "夜が明けるまで", "ここで待っている", "時計の針が止まっても",
+                                "胸の奥で鳴り続ける", "言葉にならない思いを", "そっと風に預けた"};
+    const char* const word[] = {"Copper kettle on the sill", "Afternoon spills down the stairs",
+                                "Tracing towns on folded maps", "Names I never learned to say",
+                                "From the hill the water shows", "Weather vanes are turning round",
+                                "Stars drawn in a notebook corner", "Bells that ring across the bay",
+                                "Cobbles drying after rain", "Folding up the old umbrella",
+                                "Clouds asleep in every puddle", "Over one more narrow bridge",
+                                "Lanterns waking one by one", "Someone called my name out loud",
+                                "Turning back to amber skies", "Two long shadows on the road",
+                                "Over the edge of the sky", "Reach a little higher", "Gather every grain of light",
+                                "It turns into your song", "Until the morning breaks", "I will be waiting here",
+                                "Even if the clock stands still", "Something keeps on ringing",
+                                "All the words I could not find", "I gave them to the wind"};
+    const std::string forms[] = {"plain", "sub", "long", "blank", "dense", "burst", "sparse"};
+    if (std::find(std::begin(forms), std::end(forms), form) == std::end(forms))
+        return {};
+    const int64_t step = form == "dense" ? 1500 : form == "sparse" ? 7000 : 3500;
+    auto text = [&](int k, bool other) {
+        bool lat = latin != other;
+        const char* const* set = lat ? word : kana;
+        std::string t = set[k];
+        for (int j = 1; form == "long" && j <= (lat ? 2 : 3); j++)
+            t += std::string(lat ? ", " : "、") + set[(k + 6 * j + 1) % 26];
+        return t;
+    };
+    std::string lrc;
+    auto stamp = [&](int64_t at, const std::string& t) {
+        char tag[32];
+        snprintf(tag, sizeof tag, "[%02lld:%02lld.%02lld]", (long long)(at / 60000), (long long)(at / 1000 % 60),
+                 (long long)(at / 10 % 100));
+        lrc += tag + t + "\n";
+    };
+    int64_t at = 17000;
+    auto sing = [&](int k, int64_t next) {
+        stamp(at, text(k, false));
+        if (form == "sub")
+            stamp(at, text(k, true));
+        if (form == "blank")
+            stamp(at + next / 2, "");
+        at += next;
+    };
+    auto verse = [&](int first, bool runs, bool tail) {
+        for (int i = 0; i < 8; i++)
+            sing(first + i, runs && i >= 2 && i < 4 ? 900 : tail && i >= 5 ? 800 : step);
+    };
+    auto chorus = [&]() {
+        for (int i = 0; i < 6; i++)
+            sing(16 + i, step);
+    };
+    bool burst = form == "burst";
+    verse(0, burst, false);
+    chorus();
+    verse(8, false, burst);
+    chorus();
+    at += 20000;
+    for (int i = 0; i < 4; i++)
+        sing(22 + i, !burst ? step : i < 2 ? 600 : 6000);
+    chorus();
+    len = at + 20000;
+    return lrc;
+}
+
+bool mvclip_cover(const std::string& kind, const std::string& dir, std::vector<uint8_t>& jpg)
+{
+    const int side = 600, cell = side / 8, lo = 2 * cell + cell / 5, hi = 3 * cell - cell / 5;
+    Buffer b(side, side);
+    Surface s = b.surface();
+    for (int y = 0; y < side; y++)
+        for (int x = 0; x < side; x++) {
+            bool patch = kind == "peak" && x >= lo && x < hi && y >= lo && y < hi;
+            s.at(x, y) = LiveF::pack(!patch ? 0x7A7A7Au : (x / 6 + y / 6) % 2 ? 0xFFFFFFu : 0u);
+        }
+    std::string png = dir + "/cover.png";
+    if (!write_png(png, s))
+        return false;
+    int fd = ::open(png.c_str(), O_RDONLY | O_CLOEXEC);
+    Arena a;
+    std::string why;
+    bool ok = fd >= 0 && a.init(kArtArena) &&
+              encode_cover(fd, side, side, kArtGetQuality, a, jpg, nullptr, &why) == CoverCode::Ok;
+    if (fd >= 0)
+        ::close(fd);
+    if (!ok)
+        fprintf(stderr, "funeos: mvclip %s cover: %s\n", kind.c_str(), why.c_str());
+    return ok;
+}
+
 int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::string>& f)
 {
     int secs = f.size() > 1 ? atoi(f[1].c_str()) : 40;
-    bool latin = f.size() > 2 && f[2] == "latin";
-    if (f.size() > 3 || (f.size() > 2 && !latin) || secs <= 0) {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin]], FUNEOS_SHOT the frames dir\n");
+    size_t n = 2;
+    bool latin = f.size() > n && f[n] == "latin";
+    n += latin;
+    std::string form, look;
+    if (f.size() > n + 1 && f[n] == "song") {
+        form = f[n + 1];
+        n += 2;
+        if (f.size() > n && (f[n] == "flat" || f[n] == "peak"))
+            look = f[n++];
+    }
+    int64_t len = 0;
+    std::string song = form.empty() ? std::string() : mvclip_song(latin, form, len);
+    if (f.size() > n || (!form.empty() && song.empty()) || secs <= 0) {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:song:FORM[:flat|:peak]]], FORM plain, "
+                        "sub, long, blank, dense, burst or sparse, FUNEOS_SHOT the frames dir\n");
         return 2;
     }
     int64_t to = (int64_t)secs * 1000;
@@ -2021,10 +2129,11 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                                  "[00:27.20]線路沿いの坂道を君と歩いた日の、ちいさな約束を今もまだ覚えている\n"
                                  "[00:29.80]星の上へ渡ろう\n"
                                  "[00:31.60]ふたりの影を連れて\n";
-    const std::string &cue = latin ? latin_cue : kana_cue, &lrc = latin ? latin_lrc : kana_lrc;
+    const std::string &cue = latin ? latin_cue : kana_cue, &lrc = !song.empty() ? song : latin ? latin_lrc : kana_lrc;
     std::vector<uint8_t> flac, jpg;
     bool built = mkdirs(root) && mkdirs(data) && mkdirs(run) && mkdirs(arts) &&
-                 read_file(paths().root + "/flac/cjk.flac", flac, 64 << 20) && read_file(cover, jpg, 64 << 20) &&
+                 read_file(paths().root + "/flac/cjk.flac", flac, 64 << 20) &&
+                 (look.empty() ? read_file(cover, jpg, 64 << 20) : mvclip_cover(look, scratch.dir, jpg)) &&
                  write_atomic(root + "/mv.flac", flac.data(), flac.size()) &&
                  write_atomic(root + "/cover.jpg", jpg.data(), jpg.size()) &&
                  write_atomic(root + "/mv.cue", cue.data(), cue.size());
@@ -2064,7 +2173,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, data, root);
     player.set_library(snap);
-    player.shot_clock([&t] { return t; }, {to + 1000});
+    player.shot_clock([&t] { return t; }, {song.empty() ? to + 1000 : len});
     app.set_player(&player);
     app.set_prefs(&prefs);
     app.set_clock([] { return kShotWall; }, [](int64_t) { return true; });
@@ -2122,6 +2231,21 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         fprintf(stderr, "funeos: mvclip %d s: %s\n", secs,
                 !ground ? "the saver laid no mv ground" : "every frame is the same");
         return 1;
+    }
+    if (const Saver::MvPlan* pl = app.saver().mv_planned()) {
+        const Saver::MvWalk& wk = app.saver().mv_walked();
+        std::vector<Saver::MvTake> shots = Saver::mv_shots(*pl, wk);
+        const char* const kinds[] = {"intro", "white", "entry", "half", "gap", "outro"};
+        printf("funeos: mvclip plan %zu lines, %zu sections, end %lld ms, landed %lld ms, %zu subjects\n",
+               pl->lines.size(), pl->sections.size(), (long long)pl->end, (long long)wk.landed, wk.subjects.size());
+        for (const auto& [k, ev] : Saver::mv_events(*pl))
+            printf("funeos: mvclip event %c %lld\n", k, (long long)ev);
+        for (const Saver::MvTake& s : shots)
+            printf("funeos: mvclip shot %lld %lld %s chorus %d move %d dir %d sign %d stop %.1f %.1f scale %.4f\n",
+                   (long long)s.at, (long long)s.end, kinds[(int)s.kind], (int)s.chorus, s.move, s.dir, s.sign, s.sx,
+                   s.sy, Saver::mv_pose(*pl, wk, s.at).scale / 65536.0);
+        printf("funeos: mvclip %zu shots in %lld ms, %.1f a minute\n", shots.size(), (long long)pl->end,
+               (double)shots.size() * 60000 / (double)std::max<int64_t>(1, pl->end));
     }
     printf("funeos: mvclip %d s: %d frames -> %s\n", secs, idx, out.c_str());
     return 0;

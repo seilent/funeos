@@ -5547,25 +5547,11 @@ int Saver::mv_line_at(const MvPlan& p, int64_t pos)
     return (int)(it - p.lines.begin()) - 1;
 }
 
-Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
+std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
 {
-    const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, rest = tok::mvZoom / 65536.0;
-    const double reframe = tok::mvReframe / 65536.0, roll = tok::mvRoll / 65536.0;
+    const double g = mv_h();
     const int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
-                  swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), open = ms(tok::motion_mvOpen),
-                  land = std::max<int64_t>(1, ms(tok::motion_mvReframeEnd));
-    const double tilt_tau = std::max(1.0, (double)ms(tok::motion_mvTilt)),
-                 pull_tau = std::max(1.0, (double)ms(tok::motion_mvGapPull)),
-                 roll_tau = std::max(1.0, (double)ms(tok::motion_mvRoll)),
-                 rate = sw * (tok::mvHoldPan / 65536.0) / 1000, travel = sh * (tok::mvTilt / 65536.0);
-    enum Kind { Intro, White, Entry, Half, Gap, Outro };
-    struct Shot {
-        int64_t at = 0, end = 0;
-        Kind kind = White;
-        bool chorus = false;
-        int move = 0, sign = 0, dir = 0;
-        double sx = 0, sy = 0;
-    };
+                  swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), open = ms(tok::motion_mvOpen);
     auto shot_at = [&](const MvSpan& s) {
         auto it = std::lower_bound(p.lines.begin(), p.lines.end(), s.b,
                                    [](const MvLine& l, int64_t x) { return l.ms < x; });
@@ -5578,18 +5564,18 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
                 return &l;
         return (const MvLine*)nullptr;
     };
-    std::vector<Shot> shots;
+    std::vector<MvTake> shots;
     const MvLine* lead = p.first >= 0 ? &p.lines[(size_t)p.first] : nullptr;
     bool card = lead && lead->ms >= up + hold;
     int64_t go = !card ? 0 : lead->entry ? lead->ms - hold : lead->ms > open ? lead->ms - swap : lead->ms;
     int64_t fall = card ? std::min(std::max(open, w.landed < 0 ? go : w.landed), go) : 0;
     if (card && go > fall)
-        shots.push_back({fall, go, Intro, false, 2, 0, -1, g / 2, g / 2});
+        shots.push_back({fall, go, MvScene::Intro, false, 2, 0, -1, g / 2, g / 2});
     for (size_t j = 0; j < p.sections.size(); j++) {
         int64_t a = p.sections[j], b = j + 1 < p.sections.size() ? p.sections[j + 1] : std::max(p.end, a + 1);
         const MvLine* l = line_of(a);
         bool chorus = j < p.chorus.size() && p.chorus[j];
-        Kind k = l && l->entry ? (l->half ? Half : Entry) : White;
+        MvScene k = l && l->entry ? (l->half ? MvScene::Half : MvScene::Entry) : MvScene::White;
         if (j == 0 && card)
             a = go;
         else if (l && l->entry && l->ms >= up + hold)
@@ -5602,7 +5588,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
             if (s.a <= a && a <= s.b && s.b < p.end && j > 0) {
                 auto [at, entry] = shot_at(s);
                 a = at;
-                k = entry ? (l && l->half ? Half : Entry) : White;
+                k = entry ? (l && l->half ? MvScene::Half : MvScene::Entry) : MvScene::White;
             } else if (a < s.a && s.a < b) {
                 gap_at = s.a + up;
                 outro = s.b >= p.end;
@@ -5612,7 +5598,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
             shots.back().end = std::min(shots.back().end, a);
         shots.push_back({a, gap_at >= 0 ? gap_at : b, k, chorus, 0, 0, 0, g / 2, g / 2});
         if (gap_at >= 0)
-            shots.push_back({gap_at, b, outro ? Outro : Gap, false, 0, 0, 0, g / 2, g / 2});
+            shots.push_back({gap_at, b, outro ? MvScene::Outro : MvScene::Gap, false, 0, 0, 0, g / 2, g / 2});
     }
     for (size_t i = 0; i + 1 < shots.size(); i++)
         shots[i].end = std::min(shots[i].end, shots[i + 1].at);
@@ -5645,19 +5631,19 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
         }
         return {(int)(g / 2), (int)(g / 2)};
     };
-    for (Shot& s : shots) {
-        if (s.kind == Intro || s.kind == Gap || s.kind == Outro) {
-            if (s.kind == Outro)
+    for (MvTake& s : shots) {
+        if (s.kind == MvScene::Intro || s.kind == MvScene::Gap || s.kind == MvScene::Outro) {
+            if (s.kind == MvScene::Outro)
                 s.sign = last ? -last : 1;
-            if (s.kind == Outro)
+            if (s.kind == MvScene::Outro)
                 last = s.sign;
             continue;
         }
         bool walk = w.landed >= 0 && s.at >= w.landed && (!w.subjects.empty() || !w.corners.empty());
-        if (s.kind == Entry || s.kind == Half) {
-            if (s.kind == Entry)
+        if (s.kind == MvScene::Entry || s.kind == MvScene::Half) {
+            if (s.kind == MvScene::Entry)
                 entry_sign = entry_sign ? -entry_sign : 1;
-            s.sign = s.kind == Entry ? entry_sign : -entry_sign;
+            s.sign = s.kind == MvScene::Entry ? entry_sign : -entry_sign;
             last = s.sign;
             auto st = walk ? next_subject() : std::make_pair((int)(g / 2), (int)(g / 2));
             s.sx = st.first;
@@ -5672,6 +5658,19 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
             }
         }
     }
+    return shots;
+}
+
+Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
+{
+    const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, rest = tok::mvZoom / 65536.0;
+    const double reframe = tok::mvReframe / 65536.0, roll = tok::mvRoll / 65536.0;
+    const int64_t land = std::max<int64_t>(1, ms(tok::motion_mvReframeEnd));
+    const double tilt_tau = std::max(1.0, (double)ms(tok::motion_mvTilt)),
+                 pull_tau = std::max(1.0, (double)ms(tok::motion_mvGapPull)),
+                 roll_tau = std::max(1.0, (double)ms(tok::motion_mvRoll)),
+                 rate = sw * (tok::mvHoldPan / 65536.0) / 1000, travel = sh * (tok::mvTilt / 65536.0);
+    std::vector<MvTake> shots = mv_shots(p, w);
     MvPose o;
     auto put = [&](double sx, double sy, double ax, double ay, double s, double r) {
         o.sx = (fx)std::lround(sx * kOne);
@@ -5693,7 +5692,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
     size_t i = 0;
     while (i + 1 < shots.size() && shots[i + 1].at <= pos)
         i++;
-    const Shot& s = shots[i];
+    const MvTake& s = shots[i];
     double t = (double)(pos - s.at), d = (double)std::max<int64_t>(1, s.end - s.at);
     auto lean = [&](double u) {
         double e = std::exp(-u / roll_tau), f = std::exp(-(double)land / roll_tau);
@@ -5705,14 +5704,14 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
     double hx = sw / (2 * rest), hy = sh / (2 * rest);
     double cx = std::clamp(s.sx, hx, g - hx), cy = std::clamp(s.sy, hy, g - hy);
     bool edge_x = s.sx <= 0 || s.sx >= g, edge_y = s.sy <= 0 || s.sy >= g;
-    MvShot kind = s.kind == Gap     ? MvShot::Gap
-                  : s.kind == Outro ? MvShot::Outro
-                  : s.kind == Entry ? MvShot::Entry
-                  : s.kind == Half  ? MvShot::Half
-                  : s.kind == Intro ? MvShot::Intro
-                  : s.move == 2     ? (edge_y ? MvShot::EdgeTilt : MvShot::Tilt)
-                  : s.move == 1     ? (edge_x ? MvShot::EdgePan : MvShot::Pan)
-                                    : MvShot::Hold;
+    MvShot kind = s.kind == MvScene::Gap     ? MvShot::Gap
+                  : s.kind == MvScene::Outro ? MvShot::Outro
+                  : s.kind == MvScene::Entry ? MvShot::Entry
+                  : s.kind == MvScene::Half  ? MvShot::Half
+                  : s.kind == MvScene::Intro ? MvShot::Intro
+                  : s.move == 2              ? (edge_y ? MvShot::EdgeTilt : MvShot::Tilt)
+                  : s.move == 1              ? (edge_x ? MvShot::EdgePan : MvShot::Pan)
+                                             : MvShot::Hold;
     Rest k;
     auto centred = [&](double x, double y, double z) {
         k.sx = x;
@@ -5724,7 +5723,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const MvWalk& w, int64_t pos)
     switch (kind) {
     case MvShot::Gap:
     case MvShot::Outro: {
-        double r = s.kind == Outro ? s.sign * roll * lean(t) : 0, c = std::abs(std::cos(r * M_PI / 180)),
+        double r = s.kind == MvScene::Outro ? s.sign * roll * lean(t) : 0, c = std::abs(std::cos(r * M_PI / 180)),
                n = std::abs(std::sin(r * M_PI / 180)), fill = std::max(sw * c + sh * n, sw * n + sh * c) / g,
                q = 1 - std::exp(-t / pull_tau), sc = std::exp(std::log(rest) + (std::log(fill) - std::log(rest)) * q);
         centred(g / 2, g / 2, std::max(fill, sc));
@@ -8392,6 +8391,14 @@ template <class F> void mv_expo_events(const Saver::MvPlan& p, int64_t from, int
             visit(kExpo[1], g.a + up);
 }
 
+}
+
+std::vector<std::pair<char, int64_t>> Saver::mv_events(const MvPlan& p)
+{
+    std::vector<std::pair<char, int64_t>> v;
+    mv_expo_events(p, -kNever, kNever, [&](const MvExpoKind& d, int64_t at) { v.push_back({"ESCG"[&d - kExpo], at}); });
+    std::stable_sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
+    return v;
 }
 
 Saver::MvExpo Saver::mv_expo(const MvPlan& p, int64_t pos, int calm)

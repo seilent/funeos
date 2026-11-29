@@ -2172,7 +2172,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     }
     Rect drawn = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
     if (s == Shown::Cpu) {
-        drawn = cpu_.cpu(f, src, p, now, h);
+        drawn = cpu_.cpu(f, src, p, now, h, o.sole);
         posted_.clear();
         posted_seq_ = 0;
         supersede(drawn);

@@ -12,6 +12,21 @@ bool whole(Rect r)
     return r.x0 == 0 && r.y0 == 0 && r.x1 == kPortraitW && r.y1 == kPortraitH;
 }
 
+template <class P> void rows_take(P& p, FrameScratch& sc)
+{
+    if constexpr (kRowsOut<P>)
+        sc.rows_out = p.rows_out();
+}
+
+template <class P> void rows_give(P& p, FrameScratch& sc)
+{
+    if constexpr (kRowsOut<P>)
+        if (sc.rows_out.px)
+            p.rows_wrote(sc.rows_done);
+    sc.rows_out = {};
+    sc.rows_done = {};
+}
+
 }
 
 Rect CpuBackend::diff(const Frame& f, const FrameSources& src, Rect extra)
@@ -52,7 +67,7 @@ void CpuBackend::split(DamageList& l)
     nparts_ = n;
 }
 
-Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h)
+Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole)
 {
     bool part = !(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage);
     if (!h.begin(f, p)) {
@@ -69,7 +84,10 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
     Canvas c(p.draw_target());
     if (part)
         c.set_clip(f.damage);
+    if (sole && !part)
+        rows_take(p, sc_);
     ok_ = frame_draw(f, c, src, sc_);
+    rows_give(p, sc_);
     return part ? f.damage : kScreen;
 }
 
@@ -98,7 +116,7 @@ Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t 
         if (f.damage.empty())
             return Shown::None;
     }
-    shown(f, o.commit, cpu(f, src, p, now, h));
+    shown(f, o.commit, cpu(f, src, p, now, h, o.sole));
     return Shown::Cpu;
 }
 

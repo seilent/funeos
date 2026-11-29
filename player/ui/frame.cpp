@@ -2181,6 +2181,12 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 }
                 const Op* fl = pl->vf >= 0 ? &f.ops[pl->vf] : nullptr;
                 Rect fr = fl ? fl->src.intersect(fl->clip).intersect(r) : Rect{};
+                Surface out{};
+                int ke = pl->vf >= 0 ? pl->vf + 1 : pl->v1;
+                while (ke < i1 && f.ops[ke].kind == OpKind::End)
+                    ke++;
+                if (ke == i1 && i1 == f.n)
+                    out = sc.rows_out;
                 for (int y = r.y0; y < r.y1; y++) {
                     Pix* row = cover_rows_draw(cr, y);
                     if (y >= fr.y0 && y < fr.y1) {
@@ -2188,7 +2194,11 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                         rc.blend(Rect{fr.x0, 0, fr.x1, 1}, fl->rgb, fl->a);
                     }
                     cover_rows_put(cr, y);
+                    if (out.px)
+                        stream_px(out.row(y) + r.x0, row + r.x0, r.x1 - r.x0);
                 }
+                if (out.px)
+                    sc.rows_done = r;
                 sc.mv_runs++;
                 sc.mv_folds += pl->vf >= 0;
                 i = pl->vf >= 0 ? pl->vf : pl->v1 - 1;

@@ -433,6 +433,8 @@ public:
     void sleep(bool on);
     void flush();
     void stop();
+    S rows_out();
+    void rows_wrote(Rect r);
 
     void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);
     std::vector<SlotBuf> gpu_pool(std::vector<int>* cls = nullptr) const;
@@ -506,6 +508,7 @@ private:
     void drm_run();
     void drm_lost(const char* why);
     bool drm_done(const drm_event_vblank& e);
+    void drm_scope(std::unique_lock<std::mutex>& lk);
     void drm_frame(Rect portrait);
     void drm_post(int b);
     void drm_flip(int b);
@@ -564,7 +567,7 @@ private:
     uint32_t cpu_seq_ = 0;
     int cpu_last_ = 0;
     GpuStats gstats_;
-    Rect owed_[2];
+    Rect owed_[2], rows_;
     int front_ = 0;
     bool pending_ = false;
     int pend_buf_ = 0;

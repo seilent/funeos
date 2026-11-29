@@ -10960,6 +10960,7 @@ void App::saver_show(Frame& f, Presenter& p, int64_t now)
     HomeHooks h(*this);
     ShowOpts o;
     o.probe = saver_shows_;
+    o.sole = true;
     if (show(f, saver_src_, p, now, h, o) == fd::Shown::Cpu)
         p.present(kScreen);
 #endif

@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 
 #include "../gfx/present.h"
 #include "frame.h"
@@ -42,11 +44,15 @@ struct ShowOpts {
     bool commit = false;
     Rect extra;
     bool cpu_run_uploads = true;
-    bool cpu = false, land = false, cold = false;
+    bool cpu = false, land = false, cold = false, sole = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1;
 };
+
+template <class P, class = void> inline constexpr bool kRowsOut = false;
+template <class P>
+inline constexpr bool kRowsOut<P, std::void_t<decltype(std::declval<P&>().rows_out())>> = board::kRowsOut;
 
 class CpuBackend {
 public:
@@ -64,7 +70,7 @@ public:
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }
     Rect diff(const Frame& f, const FrameSources& src, Rect extra);
-    Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h);
+    Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole = false);
     void shown(Frame& f, bool commit, Rect drawn);
     void direct(Rect r)
     {

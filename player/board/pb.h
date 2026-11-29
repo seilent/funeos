@@ -77,6 +77,7 @@ constexpr bool kMipPan = true;
 constexpr bool kWarpPrefetch = false;
 constexpr int kNpStartMs = 120;
 constexpr BackendKind kBackend = BackendKind::Cpu;
+constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
 constexpr bool kCpuBoost = false;

@@ -29,23 +29,6 @@ namespace fd {
 
 namespace {
 
-void copy_x888(uint32_t* d, const uint32_t* s, int n)
-{
-#if defined(__aarch64__)
-    int i = 0;
-    for (; i + 16 <= n; i += 16) {
-        uint32x4_t a = vld1q_u32(s + i), b = vld1q_u32(s + i + 4), c = vld1q_u32(s + i + 8), e = vld1q_u32(s + i + 12);
-        vst1q_u32(d + i, a);
-        vst1q_u32(d + i + 4, b);
-        vst1q_u32(d + i + 8, c);
-        vst1q_u32(d + i + 12, e);
-    }
-    copy_px(d + i, s + i, n - i);
-#else
-    copy_px(d, s, n);
-#endif
-}
-
 int sys_ioctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
 
 void* sys_map(int fd, size_t len, uint64_t off)
@@ -729,6 +712,42 @@ void DrmPresenter::drm_settle(std::unique_lock<std::mutex>& lk)
     }
 }
 
+void DrmPresenter::drm_scope(std::unique_lock<std::mutex>& lk)
+{
+    if (held_)
+        return;
+    if (pending_) {
+        int64_t t0 = mono_ns();
+        drm_settle(lk);
+        waits_++;
+        wait_ns_ += mono_ns() - t0;
+    }
+    cpu_seq_ = ++seq_;
+    for (int i = 0; i < ntgt(); i++)
+        tfull_[i] = true;
+    scope_buf_ = front_ < 2 ? 1 - front_ : 1 - cpu_last_;
+    held_ = scope_;
+    conv_ns_ = 0;
+    rows_ = {};
+}
+
+DrmPresenter::S DrmPresenter::rows_out()
+{
+    std::unique_lock<std::mutex> lk(mu_);
+    if (!on_ || !scope_ || gscope_ || dark_ || lost_ || (!held_ && pending_))
+        return {};
+    drm_scope(lk);
+    retry_ = false;
+    const Buf& b = buf_[scope_buf_];
+    return b.px ? S{b.px, (int)(b.pitch / 4)} : S{};
+}
+
+void DrmPresenter::rows_wrote(Rect r)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    rows_ = r;
+}
+
 void DrmPresenter::drm_frame(Rect p)
 {
     std::unique_lock<std::mutex> lk(mu_);
@@ -740,33 +759,23 @@ void DrmPresenter::drm_frame(Rect p)
         return;
     }
     gafter_ = false;
-    if (!held_) {
-        if (pending_) {
-            int64_t t0 = mono_ns();
-            drm_settle(lk);
-            waits_++;
-            wait_ns_ += mono_ns() - t0;
-        }
-        cpu_seq_ = ++seq_;
-        for (int i = 0; i < ntgt(); i++)
-            tfull_[i] = true;
-        scope_buf_ = front_ < 2 ? 1 - front_ : 1 - cpu_last_;
-        held_ = scope_;
-        conv_ns_ = 0;
-    }
+    drm_scope(lk);
     int b = scope_buf_;
     p = p.intersect(kScreen);
     owed_[0] = owed_[0].unite(p);
     owed_[1] = owed_[1].unite(p);
     Rect r = owed_[b];
     owed_[b] = {};
+    if (!rows_.empty() && rows_.x0 <= r.x0 && rows_.y0 <= r.y0 && rows_.x1 >= r.x1 && rows_.y1 >= r.y1)
+        r = {};
+    rows_ = {};
     retry_ = false;
     lk.unlock();
     int64_t t0 = mono_ns();
     size_t line = buf_[b].pitch / 4;
     S src = mem_.screen();
     for (int y = r.y0; y < r.y1; y++)
-        copy_x888(buf_[b].px + (size_t)y * line + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
+        stream_px(buf_[b].px + (size_t)y * line + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
     int64_t t1 = mono_ns();
     lk.lock();
     convert_ns_ += t1 - t0;

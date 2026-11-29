@@ -6,6 +6,10 @@
 
 #include "../board/board.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace fd {
 
 static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "two pixels per word assume little endian");
@@ -386,6 +390,25 @@ inline void copy_px(uint16_t* dst, const uint16_t* s, int n)
     if (n & 1)
         *(volatile uint16_t*)(dst + n - 1) = s[n - 1];
 }
+
+inline void stream_px(uint32_t* d, const uint32_t* s, int n)
+{
+#if defined(__aarch64__)
+    int i = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint32x4_t a = vld1q_u32(s + i), b = vld1q_u32(s + i + 4), c = vld1q_u32(s + i + 8), e = vld1q_u32(s + i + 12);
+        vst1q_u32(d + i, a);
+        vst1q_u32(d + i + 4, b);
+        vst1q_u32(d + i + 8, c);
+        vst1q_u32(d + i + 12, e);
+    }
+    copy_px(d + i, s + i, n - i);
+#else
+    copy_px(d, s, n);
+#endif
+}
+
+inline void stream_px(uint16_t* d, const uint16_t* s, int n) { copy_px(d, s, n); }
 
 inline void fill_px(uint16_t* dst, uint16_t v, int n)
 {

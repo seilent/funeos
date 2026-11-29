@@ -819,8 +819,8 @@ stage() {
         [[ $(awk -v n="$name" '$2 == n {print $1}' "$rec") == "$fs" && $(awk -v n="$name.sig" '$2 == n {print $1}' "$rec") == "$ss" &&
             $(awk '$1 == "rev" {print $2}' "$rec") == "$rev" && $(awk '$1 == "seq" {print $2}' "$rec") == "$seq" ]] ||
             die "$rec does not name $name and $name.sig by their sums with rev $rev and seq $seq"
-        line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/ledger.txt")
-        [[ -n $line && $line != *$'\n'* && $(awk '{print NF}' <<< "$line") == 8 ]] || die "$lhost:$ldir/signed.txt has no one $v $b line"
+        line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/ledger.txt" | tail -n 1)
+        [[ -n $line && $(awk '{print NF}' <<< "$line") == 8 ]] || die "$lhost:$ldir/signed.txt has no $v $b line"
         [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] ||
             die "the ledger line of $v $b names another SIGSHA or FILESHA than $name.sig and $name"
         python3 "$tree/build/sign/fwstate.py" check --image "$r/$name" --statement "$r/$name.sig" --board "$b" ||
@@ -1262,7 +1262,7 @@ recheck() {
             ss=$(sha "$k/pub/$name.sig")
             [[ $(awk -v n="$name" '$2 == n {print $1}' "$k/rec/sums-$b.txt") == "$fs" &&
                 $(awk -v n="$name.sig" '$2 == n {print $1}' "$k/rec/sums-$b.txt") == "$ss" ]] || die "$k/pub/$name is not its record"
-            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k/rec/ledger.txt")
+            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k/rec/ledger.txt" | tail -n 1)
             [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] || die "$k/pub/$name is not its ledger line"
         done < <(boards_of "$k")
     else

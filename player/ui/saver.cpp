@@ -6213,6 +6213,7 @@ void Saver::mv_step(int64_t now)
     if (raw < 0 || !pos_at_) {
         mv_clk_at_ = -1;
         mv_clk_step_ = 0;
+        mv_clk_run_ = false;
     } else {
         bool run = pos_at_(now + 1) > raw;
         int64_t d = mv_last_raw_ >= 0 ? raw - mv_last_raw_ : 0;

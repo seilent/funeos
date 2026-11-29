@@ -3226,6 +3226,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     app.set_battery_source([&battery] { return read_battery(battery); });
     std::vector<std::string> sf = split(screen);
     bool fx_kind = !shot_fx.id.empty() && !sf.empty() && sf[0] == shot_fx.id;
+    bool fx_press = !shot_fx.id.empty() && sf.size() > 2 && sf[0] == "rowpress" && sf[2] == "svcgrid";
+    bool apps_press = sf.size() > 2 && sf[0] == "rowpress" && sf[2] == "apps";
     bool writes = sf.size() > 2 && (sf[0] == "eq" || sf[0] == "settings") && sf[2] == "export";
     if (sf.size() > 2 && sf[0] == "settings" && sf[2].compare(0, 6, "import") == 0)
         for (int seq : {1, 2}) {
@@ -3260,7 +3262,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
         if (!sf.empty() &&
-            (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "apps" || fx_kind) &&
+            (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "apps" || fx_kind ||
+             fx_press || apps_press) &&
             how != "homeoff" && how != "settingsoff" && how != "setoff" && how != "streamoff" && how != "streamtoast")
             pr.streaming = true;
         if (pr != shot_prefs.get())
@@ -3273,8 +3276,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     app.set_apps_send(&shot_apps_send);
     if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage"))
         app.stream_model(shot_stream(sf[0] == "svcpage" && sf.size() > 2 ? sf[2] : "", "tidal", "TIDAL"), 0);
-    if (!sf.empty() && sf[0] == "apps") {
-        AppsModel am = shot_apps(sf.size() > 2 ? sf[2] : "");
+    if (!sf.empty() && (sf[0] == "apps" || apps_press)) {
+        AppsModel am = shot_apps(sf.size() > 2 && !apps_press ? sf[2] : "");
         std::vector<uint8_t> png;
         read_file(env("FUNEOS_SHOT_PICTURES", "") + "/flat1000.png", png, (size_t)proto::imgMaxBytes);
         for (AppsRow& r : am.rows)
@@ -3295,7 +3298,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     }
     ShotArt shot_art;
     ShotHistory shot_hist;
-    if (fx_kind) {
+    if (fx_kind || fx_press) {
         shot_svc.rows_dir = env("FUNEOS_SHOT_SVCROWS", "");
         app.stream_model(shot_stream("", shot_fx.id, shot_fx.name), 0);
         app.set_svc_send(&shot_svc);
@@ -8039,10 +8042,93 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     app.hub().invalidate();
                                 }});
             list_row([&app]() -> ListView& { return app.hub().pane(); }, -1, item == "hubsongsend");
-        } else if (item == "hubalbums" || item == "hubletter") {
+        } else if (item == "hubalbums" || item == "hubletter" || item == "hubletterfocus") {
             enter_hub(kAlbumPivot);
             at = 3000;
-            grid_cell(item == "hubletter");
+            grid_cell(item != "hubalbums");
+            if (item == "hubletterfocus")
+                acts.push_back({at - 400, [&app](int t) {
+                                    ListView& l = app.hub().pane();
+                                    for (int r = l.first_visible(); r <= l.last_visible(); r++)
+                                        for (int c = 0; c < l.slot(r).ncells; c++)
+                                            if (l.slot(r).cells[c].letter) {
+                                                l.set_focus(r, c, t, false);
+                                                app.hub().invalidate();
+                                                return;
+                                            }
+                                }});
+        } else if (item == "svcgrid") {
+            if (!fx_press) {
+                fprintf(stderr, "funeos: rowpress svcgrid needs FUNEOS_SHOT_SVCROWS\n");
+                return 2;
+            }
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            int n = -1;
+            for (size_t i = 0; i < shot_fx.pivots.size() && n < 0; i++)
+                if (shot_fx.pivots[i].node == "albums")
+                    n = (int)i;
+            if (n >= 0)
+                acts.push_back({at, [&app, n](int t) { app.svc_page().switch_pivot(n, t); }});
+            at += 1200;
+            where = [&app](fx& x, fx& y) {
+                ListView& l = app.svc_page().pane();
+                x = l.cell_x.empty() ? 0 : l.cell_x[0] + tok::gridTile / 2;
+                y = (fx)((pos64)l.top() + (pos64)l.first_visible() * l.pitch() - l.offset()) + tok::gridTile / 2;
+            };
+        } else if (item == "apps") {
+            at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            where = [&app, row_y](fx& x, fx& y) {
+                x = tok::hubEdge + tok::tileL / 2;
+                y = row_y(app.apps_page().pane(), 0);
+            };
+        } else if (item == "albcol" || item == "albcolletter" || item == "albcolring") {
+            enter_hub(kAlbumPivot);
+            acts.push_back({2600, [&app](int t) { app.open_jump(t); }});
+            auto jp = std::make_shared<std::pair<fx, fx>>(0, 0);
+            acts.push_back({3600, [&app, &broken, jp](int t) {
+                                int cell = -1;
+                                for (int i = 0; i < kSectionCount && cell < 0; i++)
+                                    if (app.overlay() == Over::Jump && app.jump().has(i))
+                                        cell = i;
+                                if (cell < 0) {
+                                    fprintf(stderr, "funeos: rowpress albcol: no section in the jump grid\n");
+                                    broken = true;
+                                    return;
+                                }
+                                app.jump().cell_center(cell, jp->first, jp->second);
+                                app.event(std_event({Ev::TouchDown, t, jp->first, jp->second}), t);
+                            }});
+            acts.push_back(
+                {3650, [&app, jp](int t) { app.event(std_event({Ev::TouchUp, t, jp->first, jp->second}), t); }});
+            at = 5600;
+            int pick = item == "albcolletter" ? 1 : item == "albcolring" ? 2 : 0;
+            where = [&app, pick](fx& x, fx& y) {
+                AlbumColPage& col = app.albcol_page();
+                ListView& l = col.pane();
+                for (int r = l.first_visible(); r <= l.last_visible(); r++) {
+                    bool letter = col.album_at(r) == kNone;
+                    if (letter != (pick == 1) || (letter && !l.slot(r).cells[0].letter))
+                        continue;
+                    fx top = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
+                    if (pick == 1) {
+                        x = tok::tileL - tok::albcolLetter / 2;
+                        y = top + tok::tileL - tok::albcolLetter / 2;
+                    } else if (pick == 2) {
+                        x = tok::tileL - tok::albcolRingInset;
+                        y = top + tok::albcolRingDrop;
+                    } else {
+                        x = tok::tileL / 4;
+                        y = top + tok::tileL / 2;
+                    }
+                    return;
+                }
+            };
         } else if (item == "artistsongs") {
             at = detail(kArtistPivot, "1") + 1000;
             acts.push_back({at, [&app](int) { app.artist_page().set_pivot(1); }});
@@ -8116,16 +8202,25 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 x = home_lay().text_x + fx_int(20);
                 y = home_lay().first - tok::homeBarTop + home_lay().pitch / 2;
             };
-        } else if (item == "quickplay" || item == "quickplayr" || item == "qpplaying") {
+        } else if (item == "quickplay" || item == "quickplayr" || item == "qpplaying" || item == "qpplayingbox") {
             seed("full");
-            if (item == "qpplaying" && snap && snap->albums())
-                acts.push_back({500, [&player, snap](int) {
-                                    player.play({snap->album_track(snap->album(0).first)}, 0);
+            uint32_t playing = kNone;
+            for (uint32_t i = 0; snap && i < snap->albums() && playing == kNone; i++)
+                if (item == "qpplaying" ||
+                    (item == "qpplayingbox" && snap->album(i).art_kind == (uint8_t)ArtKind::None))
+                    playing = i;
+            if (item == "qpplayingbox" && playing == kNone) {
+                fprintf(stderr, "funeos: rowpress qpplayingbox: no album without art in the library\n");
+                return 2;
+            }
+            if (playing != kNone)
+                acts.push_back({500, [&player, snap, playing](int) {
+                                    player.play({snap->album_track(snap->album(playing).first)}, 0);
                                     player.pause();
                                 }});
             std_tap(1000, peek_x, peek_y);
             at = 2600;
-            int pick = item == "quickplayr" ? 1 : item == "qpplaying" ? 2 : 0;
+            int pick = item == "quickplayr" ? 1 : playing != kNone ? 2 : 0;
             where = [&app, pick](fx& x, fx& y) {
                 Quickplay& q = app.quickplay();
                 int t = 0;
@@ -8154,8 +8249,15 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += num(1, 0);
         int up = phase == "tap" ? 50 : phase == "up" || phase == "cancel" ? 150 : phase == "capture" ? 120 : -1;
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
-        bool kept = item == "quickplay" || item == "quickplayr" || item == "qpplaying" || item == "jump";
-        auto touch = [&app, pt, kept](Ev k, int t) {
+        bool kept = item == "quickplay" || item == "quickplayr" || item == "qpplaying" || item == "qpplayingbox" ||
+                    item == "jump";
+        bool by_key = item == "hubletterfocus";
+        auto touch = [&app, pt, kept, by_key](Ev k, int t) {
+            if (by_key) {
+                if (k == Ev::TouchDown || k == Ev::TouchUp)
+                    app.event({k == Ev::TouchDown ? Ev::SelectDown : Ev::SelectUp, t}, t);
+                return;
+            }
             Event e{k, t, pt->first, pt->second};
             app.event(kept ? std_event(e) : e, t);
         };
@@ -9404,7 +9506,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump:rest|down|held|tap|up|cancel|pan|capture[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "

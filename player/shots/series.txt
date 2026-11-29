@@ -370,3 +370,15 @@ zpgcrit v1,r1,a105 crit-hubalbums-rest rowpress:0:hubalbums:rest:accentoff
 zpgcrit v1,r1,a105 crit-hubletter-rest rowpress:0:hubletter:rest:accentoff
 zpgcrit v1,r1,a105 crit-artistart-rest rowpress:0:artistart:rest:accentoff
 zpgcrit v1,r1,a105 crit-ring-artist0-held ringpress:{0+36}:artist0:held:series:accentoff
+zpgcrit v1,r1,a105 crit-qpplayingbox-held rowpress:{0+36}:qpplayingbox:held:series:accentoff
+zpgcrit v1,r1,a105 crit-hubletterfocus-held rowpress:{0+36}:hubletterfocus:held:series:accentoff
+zpgcrit v1,r1,a105 crit-svcgrid-held rowpress:{0+36}:svcgrid:held:series:accentoff
+zpgcrit v1,r1,a105 crit-apps-held rowpress:{0+36}:apps:held:series:accentoff
+zpgcrit v1,r1,a105 crit-albcol-held rowpress:{0+36}:albcol:held:series:accentoff
+zpgcrit v1,r1,a105 crit-albcolletter-held rowpress:{0+36}:albcolletter:held:series:accentoff
+zpgcrit v1,r1,a105 crit-albcolring-held rowpress:{0+36}:albcolring:held:series:accentoff
+zpgcrit v1,r1,a105 crit-qpplayingbox-rest rowpress:0:qpplayingbox:rest:accentoff
+zpgcrit v1,r1,a105 crit-hubletterfocus-rest rowpress:0:hubletterfocus:rest:accentoff
+zpgcrit v1,r1,a105 crit-svcgrid-rest rowpress:0:svcgrid:rest:accentoff
+zpgcrit v1,r1,a105 crit-apps-rest rowpress:0:apps:rest:accentoff
+zpgcrit v1,r1,a105 crit-albcol-rest rowpress:0:albcol:rest:accentoff

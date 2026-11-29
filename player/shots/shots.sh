@@ -298,9 +298,10 @@ for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt 
 done
 shot_list+=("${ringpress_list[@]}")
 rowpress_list=()
-rowpress_items=(hubsongs hubsongsend hubalbums hubletter artistsongs artistart album queue playlists history favorites btphone
-    bthead btarc btpulse home quickplay quickplayr qpplaying jump)
-[[ $board == v1 || $board == r1 || $board == a105 ]] && rowpress_items+=(wifi)
+rowpress_items=(hubsongs hubsongsend hubalbums hubletter hubletterfocus artistsongs artistart album queue playlists
+    history favorites btphone bthead btarc btpulse home quickplay quickplayr qpplaying qpplayingbox albcol albcolletter
+    albcolring jump)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && rowpress_items+=(wifi apps svcgrid)
 for r in "${rowpress_items[@]}"; do
     for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
 done

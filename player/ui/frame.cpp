@@ -1119,6 +1119,24 @@ bool taps_cover(const Op& q, const LayerRef& l, Rect c)
            near_tap(c.y0, ty, xf.scale) >= p.y0 && near_tap(c.y1 - 1, ty, xf.scale) < p.y1;
 }
 
+bool affine_covers(const Op& q, const LayerRef& l, Rect c)
+{
+    double h[9], inv[9];
+    if (c.empty() || !q.part || !affine_ground(q, l) || !affine_h(q, l, h) || !mat3_invert(h, inv) ||
+        !covers(q.clip.intersect(kScreen), c))
+        return false;
+    Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    double u0 = s.x0 - l.ox + 1e-6, u1 = s.x1 - l.ox - 1e-6, v0 = s.y0 - l.oy + 1e-6, v1 = s.y1 - l.oy - 1e-6;
+    for (int y : {c.y0, c.y1 - 1})
+        for (int x : {c.x0, c.x1 - 1}) {
+            double u = inv[0] * (x + 0.5) + inv[1] * (y + 0.5) + inv[2],
+                   v = inv[3] * (x + 0.5) + inv[4] * (y + 0.5) + inv[5];
+            if (!(u >= u0 && u < u1 && v >= v0 && v < v1))
+                return false;
+        }
+    return true;
+}
+
 bool copy_covers(const Op& q, const LayerRef& l, Rect c)
 {
     const Xform& xf = q.xf;
@@ -1652,7 +1670,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         Rect r;
         fused = first + 1 < f.n && scrim_fits(f, o0, l0, f.ops[first + 1], t, o0.clip.intersect(kScreen),
                                               f.ops[first + 1].clip.intersect(kScreen), 0, 0, r);
-        if ((fused && same_rect(r, clip)) || copy_covers(o0, l0, clip))
+        if ((fused && same_rect(r, clip)) || copy_covers(o0, l0, clip) || affine_covers(o0, l0, clip))
             pl.ground = false;
     }
     if (pl.m0 < 0 && pl.ground && !fused && sc.quads)

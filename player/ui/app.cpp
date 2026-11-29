@@ -702,6 +702,7 @@ constexpr int kWholeDecays = 3;
 constexpr int kGpuBandRows = 160;
 constexpr int64_t kGpuAheadMs = 16;
 constexpr int64_t kNpExitWaitMs = 1000;
+constexpr int64_t kNpLandWaitMs = 880;
 constexpr int64_t kTwinScanMs = 1000;
 constexpr int kGpuPrepHolds = 2;
 #endif
@@ -28119,15 +28120,19 @@ bool App::np_keys_owed() const
     for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
         if (!backend_.master_whole(np_rest_src_, art[i], ver[i]))
             return true;
-    for (uint16_t id : kNpRestLayers) {
-        PaintedExt e;
-        if (np_.np_extent(id, e) &&
-            (id == kNpRest || id == kTailNpRest1 ? !backend_.pair_held(backend_.painted_key(id), e.version)
-                                                 : !backend_.layer_whole(id, e.version)))
+    for (uint16_t id : kNpRestLayers)
+        if (np_key_owed(id))
             return true;
-    }
     return false;
 #endif
+}
+
+bool App::np_key_owed(uint16_t id) const
+{
+    PaintedExt e;
+    return np_.np_extent(id, e) &&
+           (id == kNpRest || id == kTailNpRest1 ? !backend_.pair_held(backend_.painted_key(id), e.version)
+                                                : !backend_.layer_whole(id, e.version));
 }
 
 bool App::np_ops_owed() const
@@ -28169,6 +28174,32 @@ bool App::np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what)
     bool rest = np_.np_extent(layer, e) && !backend_.pair_held(backend_.painted_key(layer), e.version);
     log_info("funeos: np %s exit lands %lld ms past its ask with keys owed: masters %d, rest %d\n", what,
              (long long)(now - asked), (int)backend_.masters_owed(np_rest_src_), (int)rest);
+    return false;
+}
+
+bool App::np_land_held(int64_t at)
+{
+    if (np_pose_ ? !np_ops_gate() || !np_ops_owed() : np_rest_ready())
+        return false;
+    int64_t& asked = mv_.np_land_at;
+    if (asked < 0)
+        asked = std::max(at, move_.end_at());
+    if (at - asked < kNpLandWaitMs)
+        return true;
+    if (std::exchange(mv_.np_land_said, true))
+        return false;
+    std::string keys;
+    uint16_t art[kNpArts];
+    uint32_t ver[kNpArts];
+    for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
+        if (!backend_.master_whole(np_rest_src_, art[i], ver[i]))
+            keys += " " + std::to_string(art[i]);
+    for (uint16_t id : kNpRestLayers)
+        if (np_key_owed(id))
+            keys += " " + std::to_string(id);
+    log_info("funeos: np land %lld ms past T7's end with keys owed: masters %d, cover %d, keys%s\n",
+             (long long)(at - move_.end_at()), (int)backend_.masters_owed(np_rest_src_), (int)np_.cover_owed(),
+             keys.c_str());
     return false;
 }
 
@@ -34698,7 +34729,7 @@ void App::draw_move(int64_t at, Presenter& p)
 #else
     MoveHooks h(*this);
     ShowOpts o;
-    o.land = !np_wait_ && np_rest_ready() && wall >= move_.end_at();
+    o.land = !np_wait_ && wall >= move_.end_at() && !np_land_held(wall);
 #if defined(FD_BOARD_A105) && !defined(FD_ALSA)
     if (shot_land_ && o.land) {
         Canvas c(shot_land_->surface());
@@ -34808,7 +34839,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
             np_.step(now);
         }
 #ifdef FD_BOARD_A105
-        if (np_pose_ && np_ops_gate() && np_ops_owed())
+        if (np_pose_ && np_land_held(now))
             return np_pose_show(now, p);
         np_pose_end();
 #endif
@@ -36827,7 +36858,7 @@ void App::frame_at(int64_t now, Presenter& p)
         if (move_.live()) {
             draw_move(at, p);
             bool np = np_moving();
-            bool late = at >= move_.end_at() && !np_wait_ && np_rest_ready();
+            bool late = at >= move_.end_at() && !np_wait_ && !np_land_held(at);
 #ifdef FD_BOARD_A105
             if (at >= move_.end_at() && !np_wait_ && !late && !std::exchange(mv_.np_wait_said, true))
                 log_info("funeos: np land waits past T7's end: keys %d, masters %d, cover %d\n",

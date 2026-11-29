@@ -3153,6 +3153,7 @@ private:
     bool np_rest_lag() const;
     bool np_ops_owed() const;
     bool np_keys_owed() const;
+    bool np_key_owed(uint16_t id) const;
     bool np_exit_pend() const;
     bool np_exit_wait() const;
     bool np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what);
@@ -3163,6 +3164,7 @@ private:
     int64_t ahead_left() const { return ahead_left(backend_.stats().upload); }
     bool np_land_gate() const;
     bool np_rest_ready() const { return !np_land_gate() || !np_ops_owed(); }
+    bool np_land_held(int64_t at);
     void np_pose_take();
     void np_pose_end();
     Rect np_pose_show(int64_t now, Presenter& p);
@@ -3258,7 +3260,7 @@ private:
 #else
     void menu_scratch() { layer1_gen_++; }
     static constexpr bool np_exit_held(bool, int64_t&, int64_t, const char*) { return false; }
-    static constexpr bool np_rest_ready() { return true; }
+    static constexpr bool np_land_held(int64_t) { return false; }
     static constexpr void np_pose_take() {}
     static constexpr void np_first_step(int64_t) {}
 #ifndef FD_ROT
@@ -4217,8 +4219,8 @@ private:
         uint32_t seq = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
         bool swapped = false, held = false, leave_held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
-        int64_t swapped_at = -1, shown = -1, t0 = 0;
-        bool np_wait_said = false;
+        int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;
+        bool np_wait_said = false, np_land_said = false;
         std::string word, zoom, leave_word;
         TextStyle word_st, zoom_st, leave_word_st;
         bool morph = false, leave_sprite = false, arrive_sprite = false;

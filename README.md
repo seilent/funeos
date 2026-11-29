@@ -1,15 +1,21 @@
 # funeOS
 
-A music player firmware for the TempoTec V1 and the HiBy R1, in place of the stock player. It also builds for the Sony NW-A105 (no released installer yet). On the Pocket Block it builds as an app for the Blockie image, the library in `music/` on the data partition, and as the menu of Blockie's recovery (boot targets and card mounts). In `music/` it writes only playlists.
+Music player firmware for the TempoTec V1 and the HiBy R1. It replaces the stock player.
 
-USB debugging (adb) is off on release images: Settings > connect > usb debugging.
+It also builds for the Sony NW-A105. There is no released installer for it yet.
 
-Recovery on the V1 and R1: start safe, brightness, screen off and max volume, backup and restore to the card,
-settings and factory reset, USB storage, a log copy and firmware flashing from the card. Power menu > recovery.
-Or hold Play while it boots.
+USB debugging (adb) is off on release images. Settings > connect > usb debugging.
 
-Initially developed with the AP80 in mind, but I bought a TempoTec V1 and it's simply the better device. AP80 work
-is halted, other devices come once I have them.
+## Recovery
+
+The V1 and R1 have their own recovery: safe start, brightness, screen off and max volume, backup and restore to the
+card, settings and factory reset, USB storage, a log copy, and firmware flashing from the card. Power menu > recovery,
+or hold Play while it boots.
+
+## Devices
+
+It started on the AP80. Then I bought a TempoTec V1, which is simply the better device. AP80 work is halted. Other
+devices come once I have them.
 
 ## Install
 
@@ -47,9 +53,10 @@ The artist photo behind Now Playing is [酔シグレ](https://www.youtube.com/ch
 
 ## Issues and Pull Requests
 
-Issues and pull requests are off for now. funeOS is still in active development, with bugs and optimization left to do. Bug reports open once development slows down.
+Issues and pull requests are off for now. There are still bugs and optimization left, and development is not slowing
+down yet. Bug reports open when it does.
 
 ## License
 
-GPL-3.0-or-later with an additional permission for linking with fdk-aac and libdbus, see [LICENSE](LICENSE).
-Third party components and their licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
+GPL-3.0-or-later, with an additional permission for linking with fdk-aac and libdbus. See [LICENSE](LICENSE). Third
+party components and their licenses: [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -2882,6 +2882,14 @@ inline bool affine_span(Rect src, int y, const double* inv, int& xa, int& xb, in
     return true;
 }
 
+template <class F, class L>
+void affine_ahead(const SurfaceT<F, L>& layer, Rect src, int xa, int xb, int64_t u, int64_t v, int64_t du, int64_t dv)
+{
+    for (int x = xa; x < xb; x += 16, u += 16 * du, v += 16 * dv)
+        __builtin_prefetch(layer.row(std::clamp((int)(v >> 16), src.y0, src.y1 - 1)) +
+                           std::clamp((int)(u >> 16), src.x0, src.x1 - 1));
+}
+
 template <class F, class L, class Put>
 void affine_walk(const SurfaceT<F, L>& layer, Rect src, int xa, int xb, int64_t u, int64_t v, int64_t du, int64_t dv,
                  Put put)
@@ -2975,18 +2983,6 @@ void affine_copy(const SurfaceT<F, L>& layer, Rect src, typename F::T* out, int 
                  int64_t du, int64_t dv)
 {
     affine_walk(layer, src, xa, xb, u, v, du, dv, [out](int x, typename F::T p) { out[x] = p; });
-}
-
-template <class F, class L>
-void affine_take(const SurfaceT<F, L>& layer, Rect src, typename F::T* t, int y, int& xa, int& xb, const double* inv,
-                 int64_t du, int64_t dv)
-{
-    int64_t u = 0, v = 0;
-    if (!affine_span(src, y, inv, xa, xb, u, v)) {
-        xb = xa;
-        return;
-    }
-    affine_copy(layer, src, t, xa, xb, u, v, du, dv);
 }
 
 template <class F, class L>
@@ -3919,16 +3915,34 @@ void mix_scaled_rect(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>
 template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, int y)
 {
     using T = typename F::T;
+    using Op = typename CoverRowsT<F, L>::Op;
     T* row = c.row.data();
     Rect r = c.r;
-    const auto* g = c.ops.empty() ? nullptr : &c.ops[0];
+    auto span = [](Op& o, int y, int& xa, int& xb, int64_t& u, int64_t& v) {
+        if (o.next_y != y)
+            return affine_span(o.at, y, o.back, xa, xb, u, v);
+        xa = o.next_a;
+        xb = o.next_b;
+        u = o.next_u;
+        v = o.next_v;
+        return o.next_ok;
+    };
+    auto ahead = [](Op& o, int y) {
+        o.next_y = y + 1;
+        o.next_a = o.xa;
+        o.next_b = o.xb;
+        o.next_ok = y + 1 < o.yb && affine_span(o.at, y + 1, o.back, o.next_a, o.next_b, o.next_u, o.next_v);
+        if (o.next_ok)
+            affine_ahead(o.s, o.at, o.next_a, o.next_b, o.next_u, o.next_v, o.du, o.dv);
+    };
+    auto* g = c.ops.empty() ? nullptr : &c.ops[0];
     int ga = r.x0, gb = r.x0;
     int64_t gu = 0, gv = 0;
     bool spanned = g && g->affine && !g->over && g->a >= 256 && y >= g->ya && y < g->yb;
     if (spanned) {
         ga = std::max(g->xa, r.x0);
         gb = std::min(g->xb, r.x1);
-        if (!affine_span(g->at, y, g->back, ga, gb, gu, gv))
+        if (!span(*g, y, ga, gb, gu, gv))
             ga = gb = r.x0;
     }
     if (ga < gb) {
@@ -3959,9 +3973,12 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
             if (o.affine && o.over) {
                 T* t = c.tmp.data();
                 int xa = o.xa, xb = o.xb;
-                affine_take(o.s, o.at, t, y, xa, xb, o.back, o.du, o.dv);
-                if (xa >= xb)
+                int64_t u = 0, v = 0;
+                bool in = span(o, y, xa, xb, u, v);
+                ahead(o, y);
+                if (!in)
                     continue;
+                affine_copy(o.s, o.at, t, xa, xb, u, v, o.du, o.dv);
                 if (o.tone)
                     tone_span<F>(t + xa, xb - xa, *o.tone);
                 if (o.a >= 256)
@@ -3972,10 +3989,17 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
             }
         }
         if (o.affine) {
-            if (&o == g && spanned)
+            if (&o == g && spanned) {
+                ahead(o, y);
                 affine_put(o.s, o.at, row, ga, gb, gu, gv, o.du, o.dv, o.v, o.a, o.tone);
-            else
-                affine_row(o.s, o.at, row, y, o.xa, o.xb, o.back, o.du, o.dv, o.v, o.a, o.tone);
+                continue;
+            }
+            int xa = o.xa, xb = o.xb;
+            int64_t u = 0, v = 0;
+            bool in = span(o, y, xa, xb, u, v);
+            ahead(o, y);
+            if (in)
+                affine_put(o.s, o.at, row, xa, xb, u, v, o.du, o.dv, o.v, o.a, o.tone);
             continue;
         }
         if (o.hom && o.tone) {

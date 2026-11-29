@@ -263,6 +263,9 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         HomographyFx hf{};
         double back[6] = {};
         int64_t du = 0, dv = 0;
+        int next_y = -1, next_a = 0, next_b = 0;
+        int64_t next_u = 0, next_v = 0;
+        bool next_ok = false;
     };
     SurfaceT<F, L> dst{};
     Rect r;

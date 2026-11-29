@@ -1,7 +1,6 @@
 #include "quickplay.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <type_traits>
 #include <unordered_map>
 
@@ -33,17 +32,7 @@ fx hint_step() { return tok::qpHintStep; }
 
 constexpr HomeLay kHome = home_lay();
 static_assert(kQpTile == kHome.qp_tile, "the Quickplay thumbnail is the drawn tile");
-constexpr fx kPlayingArt = 2 * kHome.qp_tile + tok::qpGutter;
 constexpr fx kPlayingSpan = tok::qpPlayTop + kPlayingArt + tok::qpPlayGap;
-
-int playing_thumb(int side)
-{
-    int best = kThumbSizes[0];
-    for (int s : kThumbSizes)
-        if (std::abs(s - side) < std::abs(best - side))
-            best = s;
-    return best;
-}
 
 }
 
@@ -558,13 +547,11 @@ CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64
     img = nullptr;
     key = 0;
     if (t.section == kPlayingSection) {
-        int th = playing_thumb(side);
+        int th = nearest_thumb(side);
         if (!t.service.empty())
             img = tiles_.service(t.service, t.art, th, SvcArtPrio::Tile, &cover);
-        else if (t.index != kNone && th == std_px(tok::npArt))
+        else if (t.index != kNone)
             cover = tiles_.cover(t.index, th, true, img, key);
-        else if (t.album != kNone)
-            img = tiles_.get(t.album, th, &cover);
         else
             cover = CoverTile::None;
         return cover;

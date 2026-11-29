@@ -22,6 +22,16 @@ enum class CoverTile { None, Wait, Ready };
 constexpr int kAheadRows = 2;
 constexpr size_t kPreloadWindow = 4;
 constexpr size_t kPreloadReserve = 7u << 20;
+constexpr fx kPlayingArt = 2 * kQpTile + tok::qpGutter;
+
+constexpr int nearest_thumb(int side)
+{
+    int best = kThumbSizes[0];
+    for (int s : kThumbSizes)
+        if ((s > side ? s - side : side - s) < (best > side ? best - side : side - best))
+            best = s;
+    return best;
+}
 
 inline size_t tile_cost(const Image& img)
 {

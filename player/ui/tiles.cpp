@@ -39,7 +39,8 @@ constexpr uint32_t track_sizes()
 {
     uint32_t w = 0;
     for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] == std_px(kNpArt) || kThumbSizes[i] == std_px(tok::saverArt) || kThumbSizes[i] == std_px(kQpTile))
+        if (kThumbSizes[i] == std_px(kNpArt) || kThumbSizes[i] == std_px(tok::saverArt) ||
+            kThumbSizes[i] == std_px(kQpTile) || kThumbSizes[i] == nearest_thumb(std_px(kPlayingArt)))
             w |= 1u << i;
     return w;
 }

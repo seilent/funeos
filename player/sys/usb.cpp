@@ -703,6 +703,12 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
     if (m != UsbMode::Storage && sd_.state() == SdState::Exported)
         return false;
     if (user) {
+        if (m == UsbMode::Storage && row_ != UsbMode::Audio && sd_.state() != SdState::Exported &&
+            sd_.state() != SdState::Releasing) {
+            std::string a = answer();
+            if (a == "keep" || a == "storage")
+                unlink(p_.session.c_str());
+        }
         tries_ = 0;
         mtp_blocked_ = false;
         answer_owed_ = false;

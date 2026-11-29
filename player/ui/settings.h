@@ -95,6 +95,7 @@ public:
         Folders,
         Folder,
         Rescan,
+        Background,
         Accent,
         Scale,
         Saver,

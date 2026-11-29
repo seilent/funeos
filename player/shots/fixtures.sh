@@ -75,6 +75,7 @@ for s in 360x480 240x320 384x480 256x320 480x800 512x800 540x720 576x720 960x720
     ((${s%x*} < 720)) || q=75
     magick -seed 3 -size $s plasma:'#304060-#c09060' -interlace JPEG -quality $q img/bd${s%x*}prog.jpg
     magick -size $s xc:'#f0f0f0' -interlace none -quality 90 img/bd${s%x*}white.jpg
+    magick -size $s gradient:'#000000-#141414' -sampling-factor 4:4:4 -interlace none -quality 95 img/bd${s%x*}dark.jpg
     magick -seed 5 -size $s plasma:'#e0e0d0-#ffffff' -interlace none -quality 90 img/bd${s%x*}hi.jpg
     magick -size $s xc:'#40a0c0' -colorspace CMYK -interlace none -quality 90 img/bd${s%x*}cmyk.jpg
 done

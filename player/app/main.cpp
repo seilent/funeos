@@ -3350,6 +3350,14 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
+    auto black_at = std::find(f.begin() + 1, f.end(), "black");
+    if (black_at != f.end()) {
+        f.erase(black_at);
+        Prefs pr = shot_prefs.get();
+        pr.background = Background::Black;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
     std::string kind = f[0];
     if (std::find(f.begin(), f.end(), "chargeon") != f.end()) {
         Prefs pr = shot_prefs.get();
@@ -5144,6 +5152,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
                 {"chargespeed", K::ChargeSpeed},
                 {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},   {"hold", K::Hold},
+                {"background", K::Background},
                 {"swapkeys", K::SwapKeys},       {"fourthkey", K::FourthKey},
                 {"lyricsstyle", K::LyricsStyle}, {"nosynced", K::NoSynced},
             };
@@ -5186,6 +5195,11 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 key(at + 500, Ev::KnobCw);
                 at += 500;
             }
+        } else if (how == "bgpick") {
+            open(at, K::Background);
+            key(at + 500, Ev::KnobCw);
+            key(at + 620, Ev::KnobSelect);
+            at += 620;
         } else if (how == "playthrough") {
             std::string which = f.size() > 3 ? f[3] : "";
             if (which == "row" || which == "rowlib") {
@@ -5680,9 +5694,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         }
         bool interlude = form == "interlude", gap = form == "gap";
         size_t ms_at = scene >= 0 || interlude ? 2 : 1;
-        int play = now_playing(kAlbumPivot, interlude ? 4 : 1);
-        int at = play + (int)(tok::settings_saverStart >> kFxBits) * 1000;
         std::string how = f.size() > ms_at + 1 ? f[ms_at + 1] : "";
+        int play = 1000;
+        if (how == "home" && snap && snap->albums())
+            acts.push_back({500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
+        else
+            play = now_playing(kAlbumPivot, interlude ? 4 : 1);
+        int at = play + (int)(tok::settings_saverStart >> kFxBits) * 1000;
         end = at + num(ms_at, 500);
 #ifndef FD_ALSA
         if (how.compare(0, 2, "ly") == 0) {
@@ -5841,10 +5859,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         pr.screen_lock = true;
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
-        int at = now_playing(kAlbumPivot, 1) + 1500;
+        std::string how = f.size() > 2 ? f[2] : "";
+        int at = how == "bare" ? 1500 : now_playing(kAlbumPivot, 1) + 1500;
         acts.push_back({at, [&app](int t) { app.screen_off(t); }});
         acts.push_back({at + 500, [&app](int t) { app.wake(t); }});
-        std::string how = f.size() > 2 ? f[2] : "";
         int t0 = at + 500 + num(1, 500);
         end = t0;
         fx x = fx_int(120), y0 = tok::canvasH - fx_int(30);
@@ -9500,7 +9518,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked]|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
@@ -9516,7 +9534,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
-                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
+                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a black field BACKGROUND BLACK; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
     }

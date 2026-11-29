@@ -24,6 +24,7 @@ enum class OutputWord : int8_t { None = -1, Auto, Headphones, Bluetooth };
 enum class OffKeys : uint8_t { All, PlayOnly, None };
 enum class FourthKey : uint8_t { Play, Previous };
 enum class ClockMode : uint8_t { H24, H12, Off };
+enum class Background : uint8_t { Gray, Black };
 enum class ReplayGain : uint8_t { Off, Track, Album };
 enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
 enum class Tube : uint8_t { Off, Low, Mid, High };
@@ -49,6 +50,7 @@ struct Prefs {
     int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
     bool accent_off = false;
+    Background background = Background::Gray;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
     SaverMode saver_mode = SaverMode::On;
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
@@ -115,7 +117,7 @@ struct Prefs {
 
     bool operator==(const Prefs& o) const
     {
-        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && brightness == o.brightness &&
+        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && brightness == o.brightness &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && quickplay == o.quickplay &&

@@ -198,6 +198,11 @@ RowDesc desc(K k, BtRole role)
                      (int)(tok::accent_hueStep >> kFxBits));
     case K::AccentOff:
         return words("accentOff", kind::toggle, true, toggle, toggle_words);
+    case K::Background: {
+        RowDesc d = words("background", kind::choice, true, {"gray", "black"}, {"GRAY", "BLACK"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Brightness:
         return steps("brightness", k, percent_word);
     case K::Scale:

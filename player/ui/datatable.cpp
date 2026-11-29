@@ -34,6 +34,7 @@ const std::vector<DataKey>& data_keys()
     static const std::vector<DataKey> keys = {
         {"outputPriority", D, false, true},
         {"volumeStep", U},
+        {"background", U},
         {"accentOff", U},
         {"accentHue", U},
         {"brightness", D},

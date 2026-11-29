@@ -1686,6 +1686,7 @@ shot() {
     local bdimg=a
     [[ $screen == lyind:*:white ]] && bdimg=white
     [[ $screen == lydim:*:white || $screen == lydim:*:hi ]] && bdimg=${screen##*:}
+    [[ $screen == saver:*:dark* ]] && bdimg=dark
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
     [[ ($screen == lybg:* && $screen != lybg:*:tidal) || $screen == lydim:* || $screen == lyscene:lyplain* ]] &&

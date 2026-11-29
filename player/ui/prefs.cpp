@@ -29,6 +29,7 @@ const char* kBootLogos[] = {"fune", "picture"};
 const char* kHolds[] = {"screen", "keys", "both"};
 const char* kFourthKeys[] = {"play", "previous"};
 const char* kClocks[] = {"24h", "12h", "off"};
+const char* kBackgrounds[] = {"gray", "black"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
 const char* kTubes[] = {"off", "low", "mid", "high"};
@@ -364,6 +365,7 @@ std::string prefs_text(const Prefs& p)
     };
     kv("outputPriority", priority_word(p.output_priority));
     kv("volumeStep", std::to_string(p.volume_step));
+    kv("background", kBackgrounds[(int)p.background]);
     kv("accentOff", p.accent_off ? "on" : "off");
     kv("accentHue", std::to_string(p.accent_hue));
     kv("brightness", std::to_string(p.brightness));
@@ -629,6 +631,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "statusVolume") {
             if (v == "on" || v == "off")
                 p.status_volume = v == "on";
+        } else if (k == "background") {
+            for (int i = 0; i < 2; i++)
+                if (v == kBackgrounds[i])
+                    p.background = (Background)i;
         } else if (k == "accentOff") {
             if (v == "on" || v == "off")
                 p.accent_off = v == "on";

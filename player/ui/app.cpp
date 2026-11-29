@@ -12614,6 +12614,8 @@ void App::set_prefs(PrefStore* p)
     player_prefs(prefs());
     set_accent_hue(prefs().accent_hue);
     set_accent_off(prefs().accent_off);
+    scheme_want_ = pref_scheme(prefs());
+    scheme_switch(scheme_want_);
     eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset, prefs().eq_on);
     eq_card_ = card_mounted();
     eqs_.relist(eq_card_);
@@ -12772,6 +12774,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         qp_dirty();
         full_redraw("apply_prefs");
     }
+    scheme_want_ = pref_scheme(p);
     nav_.set_order(p.nav_order);
 #ifdef FD_BOARD_A105
     bool shows = phase_ == Phase::Np || (phase_ == Phase::NpEnter && mv_.to == PageId::Np);
@@ -22330,6 +22333,11 @@ void App::full_redraw(const char* site)
     usb_dac_page_.invalidate();
 }
 
+Scheme App::pref_scheme(const Prefs& p)
+{
+    return !board::kHosted && board::kMipPan && p.background == Background::Black ? Scheme::Black : Scheme::Dark;
+}
+
 void App::scheme_switch(Scheme s)
 {
     if (s == ui_scheme())
@@ -22544,6 +22552,14 @@ void App::tick_at(int64_t now)
     now_ = now;
     tick_ns_ = prof::mono_ns();
     pane_seen(now);
+#ifdef FD_BOARD_A105
+    bool landed = !gpu_p_ || !gpu_p_->gpu_up() || backend_.lands();
+#else
+    bool landed = true;
+#endif
+    if (scheme_want_ != ui_scheme() && landed && !animating(false) && !saver_shown() && !off_ && over_ == Over::None &&
+        !lock_shown_ && !kbd_.active() && !po_ && !storage_)
+        scheme_switch(scheme_want_);
 #ifdef FD_BOARD_A105
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
     if (!pan_moving_ && !pan_drag_) {

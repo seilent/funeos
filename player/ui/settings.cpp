@@ -78,6 +78,7 @@ const char* kBootLogoNames[] = {"fune", "picture"};
 const char* kHoldNames[] = {"screen only", "keys only", "both"};
 const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
+const char* kBackgroundNames[] = {"gray", "black"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
@@ -245,6 +246,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
+    case Key::Background:
     case Key::Accent:
     case Key::Saver:
     case Key::ScreenOff:
@@ -386,6 +388,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
     if (!host && *board::kLed && info_.led)
         row(Key::Led, "led", led_word(prefs_.led), false);
+    if (!host && board::kMipPan)
+        row(Key::Background, "background", kBackgroundNames[(int)prefs_.background], false);
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
     if (!host && board::kBootLogo)
@@ -1000,6 +1004,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ChargeLimit:
     case Key::ChargeSpeed:
     case Key::BootLogo:
+    case Key::Background:
     case Key::PlayThrough:
     case Key::SwapKeys:
     case Key::FourthKey:
@@ -1084,6 +1089,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::SwapKeys:
     case Key::FourthKey:
     case Key::BootLogo:
+    case Key::Background:
         n = 2;
         break;
     case Key::NavButton:
@@ -1164,6 +1170,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.off_keys;
     case Key::BootLogo:
         return p.boot_logo;
+    case Key::Background:
+        return (int)p.background;
     case Key::Hold:
         return (int)p.hold;
     case Key::UsbMode:
@@ -1308,6 +1316,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::BootLogo:
         p.boot_logo = v;
+        break;
+    case Key::Background:
+        p.background = v ? Background::Black : Background::Gray;
         break;
     case Key::Hold:
         p.hold = (HoldLock)v;

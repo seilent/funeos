@@ -162,6 +162,16 @@ accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:
     hub:albums:play:accentoff album:2500:2:2:play:accentoff kb:500:petal:7:left:accentoff bt:500:pairing:open:accentoff
     btpair:500:open:accentoff hub:songs:@夢に見せる:play:up:accentoff)
 shot_list+=("${accentoff_list[@]}")
+black_list=()
+for sh in settings:1200:pivot:display settings:500:editkey:background home qp:1000 hub album:2500 np npartist:1000 \
+    lymode:1000:short saver:4000 saver:4000:photo lock:500 usbdialog:500 kb:500:text bt:500:phone t5:450 t8:150:4 \
+    t3:450 t4:200 sheet:500:album storage:500:working rescan:500 lock:500:bare kb:500:petal:7:left \
+    svcbrowse:500:login bd:0 t4h:2500 sheet:500:qp saver:4000:home saver:4000:photo:dark t8qp:300 t8qp:1500; do
+    black_list+=("$sh:black" "$sh:black:accentoff")
+done
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=("${black_list[@]}" settings:2500:bgpick
+    settings:2500:bgpick:accentoff t3:450 settings:500:editkey:background t4h:2500 saver:4000:home
+    saver:4000:photo:dark lock:500:bare t8qp:300 t8qp:1500)
 search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
     search:500:play search:500:playalbums)

@@ -3567,11 +3567,26 @@ int tap_quads(const int* sx, int n, int w, std::vector<uint8_t>& out)
     return q;
 }
 
-int gather_quads(uint32_t* d, const uint32_t* s, const int* sx, const uint8_t* k, int q)
+int gather_quads(uint32_t* d, const uint32_t* s, const uint32_t* nr, const int* sx, const uint8_t* k, int q)
 {
-    for (int i = 0; i < 4 * q; i += 4, k += 16)
-        vst1q_u32(d + i, vreinterpretq_u32_u8(vqtbl1q_u8(vreinterpretq_u8_u32(vld1q_u32(s + sx[i])), vld1q_u8(k))));
-    return 4 * q;
+    auto quad = [&](int i) {
+        uint8x16_t p = vreinterpretq_u8_u32(vld1q_u32(s + sx[i]));
+        vst1q_u32(d + i, vreinterpretq_u32_u8(vqtbl1q_u8(p, vld1q_u8(k + 4 * i))));
+    };
+    int i = 0;
+    for (; i + 16 <= 4 * q; i += 16) {
+        if (nr)
+            __builtin_prefetch(nr + sx[i]);
+        quad(i);
+        quad(i + 4);
+        quad(i + 8);
+        quad(i + 12);
+    }
+    if (nr && i < 4 * q)
+        __builtin_prefetch(nr + sx[i]);
+    for (; i < 4 * q; i += 4)
+        quad(i);
+    return i;
 }
 #endif
 
@@ -3719,15 +3734,19 @@ template <class F> void two_line(uint32_t* h, const typename F::T* sr, const int
 }
 
 template <class F, class L>
-void rows_ahead(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, int j, const int* sx, int n)
+const typename F::T* rows_ahead(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, int j,
+                                const int* sx, int x0, int n)
 {
     using T = typename F::T;
     for (int yn = y + 1; yn < o.yb; yn++)
         if (int jn = c.taps[o.sy + (size_t)(yn - o.ya)]; jn != j) {
-            for (const T *q = o.s.row(jn) + sx[0], *e = o.s.row(jn) + sx[n - 1]; q <= e; q += 64 / sizeof(T))
+            const T *nr = o.s.row(jn), *q = nr + sx[std::min(x0, n - 1)], *e = nr + sx[n - 1];
+            for (; q < e; q += 64 / sizeof(T))
                 __builtin_prefetch(q);
-            return;
+            __builtin_prefetch(e);
+            return nr;
         }
+    return nullptr;
 }
 
 template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, int y, int j)
@@ -3741,10 +3760,10 @@ template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRows
         if constexpr (std::is_same_v<F, X888>) {
             T* t = o.hold ? c.held.data() + o.keep : c.tmp.data();
             if (!o.hold || j != o.last) {
-                rows_ahead(c, o, y, j, sx, n);
+                [[maybe_unused]] const T* nr = rows_ahead(c, o, y, j, sx, 4 * o.quads, n);
                 int x = 0;
 #if defined(__aarch64__)
-                x = gather_quads(t, sr, sx, c.lanes.data() + o.lane, o.quads);
+                x = gather_quads(t, sr, nr, sx, c.lanes.data() + o.lane, o.quads);
 #endif
                 for (; x < n; x++)
                     t[x] = sr[sx[x]];
@@ -4091,12 +4110,12 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
             continue;
         }
         const T* sr = o.s.row(j);
-        rows_ahead(c, o, y, j, sx, n);
+        [[maybe_unused]] const T* nr = rows_ahead(c, o, y, j, sx, 4 * o.quads, n);
         auto gather = [&] {
             int x = 0;
 #if defined(__aarch64__)
             if constexpr (std::is_same_v<F, X888>)
-                x = gather_quads(d, sr, sx, c.lanes.data() + o.lane, o.quads);
+                x = gather_quads(d, sr, nr, sx, c.lanes.data() + o.lane, o.quads);
 #endif
             for (; x + 4 <= n; x += 4) {
                 T p0 = sr[sx[x]], p1 = sr[sx[x + 1]], p2 = sr[sx[x + 2]], p3 = sr[sx[x + 3]];

@@ -39874,7 +39874,7 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.flag(t::charging, s.charging);
     w.u32(t::queueRev, s.queue_rev).u32(t::slot, s.slot).u32(t::slots, s.slots).u32(t::libRev, lib_rev);
     if (phone) {
-        w.str(t::album, s.album).str(t::phoneName, s.phone_name);
+        w.str(t::album, play_text(s.album)).str(t::phoneName, s.phone_name);
         if (s.track_no)
             w.u32(t::phoneTrackNo, s.track_no);
         if (s.tracks)
@@ -39883,11 +39883,11 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         std::shared_ptr<const Snapshot> lib = player_->library();
         uint32_t i = player_->track();
         if (lib && i < lib->tracks() && lib->track(i).album < lib->albums())
-            w.str(t::album, lib->str(lib->album(lib->track(i).album).title));
+            w.str(t::album, play_text(lib->str(lib->album(lib->track(i).album).title)));
         else if (remote_track(i)) {
             const TrackView* v = player_->remote().get(i);
             if (v && !v->album.empty())
-                w.str(t::album, v->album);
+                w.str(t::album, play_text(v->album));
         }
     }
     uint32_t left = sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0;
@@ -39939,8 +39939,8 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
     if (!lib || i >= lib->tracks())
         return s;
     const LibTrack& tr = lib->track(i);
-    std::string genre = tr.genre ? lib->str(tr.genre) : "";
-    if (!genre.empty() && genre.size() <= kPlayTextMax)
+    std::string genre = tr.genre ? play_text(lib->str(tr.genre)) : "";
+    if (!genre.empty())
         w.str(t::genre, genre);
     std::string dir = link_folder(lib, i);
     if (!dir.empty() && dir.size() <= kPlayTextMax)

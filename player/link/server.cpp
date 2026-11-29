@@ -1936,13 +1936,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.str(r::artist, row.track_artist);
         if (del && v.album_at(i) != kNone && !lib.album_deletable(v.album_at(i)))
             w.flag(r::noDelete, true);
-        if (albums && row.has_album) {
-            if (row.album.size() <= kPlayTextMax)
-                w.str(r::album, row.album);
-            w.str(r::albumKey, row.album_key);
-            if (row.album_artist.size() <= kPlayTextMax)
-                w.str(r::albumArtist, row.album_artist);
-        }
+        if (albums && row.has_album)
+            w.str(r::album, row.album).str(r::albumKey, row.album_key).str(r::albumArtist, row.album_artist);
         if (lists && writable_list(row.key))
             w.flag(r::writable, true);
         if (times && row.dur_ms)

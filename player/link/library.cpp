@@ -724,9 +724,9 @@ void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out, const KeyTable*
     if (tr.album < s.albums()) {
         LinkRow a;
         link_album_row(s, tr.album, a, keys);
-        out.album = s.str(s.album(tr.album).title);
+        out.album = std::move(a.name);
         out.album_key = std::move(a.key);
-        out.album_artist = s.str(s.album(tr.album).artist);
+        out.album_artist = std::move(a.artist);
         out.has_album = true;
     }
 }

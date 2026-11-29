@@ -16,6 +16,7 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/rand.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
 #include "../lib/section.h"
@@ -59,6 +60,15 @@ std::string pivot_sig(const std::vector<LinkPivot>& pivots)
     return sig;
 }
 
+}
+
+LinkServer::LinkServer(App& app, const LinkHello& hello, LinkClock clock)
+    : app_(app), hello_(hello), clock_(std::move(clock))
+{
+    while (bind_bytes_.size() < (size_t)proto::bindTokenBytes) {
+        uint64_t v = rnd64();
+        bind_bytes_.append((const char*)&v, sizeof v);
+    }
 }
 
 LinkServer::~LinkServer()
@@ -586,7 +596,6 @@ void LinkServer::poll(int64_t now)
     play_poll(now);
     ren_poll(now);
     svc_art_poll(now);
-    bind_poll(now);
     scrob_poll(now);
     idx_poll(now);
 #if FD_NET
@@ -1701,10 +1710,10 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
 #endif
     LinkResult r, token;
     if (c.type == m::LIB_DELETE && !p.refused)
-        token = web ? LinkResult(proto::err::refused, kLinkNoTrash) : bind_check(p, c, "LIB_DELETE", p.token_said_del);
+        token = web ? LinkResult(proto::err::refused, kLinkNoTrash) : bind_check(p, "LIB_DELETE", p.token_said_del);
     if (drop && !p.refused && pl_bit(p))
         token = web                 ? LinkResult(proto::err::refused, kLinkNoTrash)
-                : lib_delete_bit(p) ? bind_check(p, c, "PL_EDIT", p.token_said_pl)
+                : lib_delete_bit(p) ? bind_check(p, "PL_EDIT", p.token_said_pl)
                                     : LinkResult(proto::err::refused, "not allowed");
     if ((qp && !qp_bit(p)) || (pl && !pl_bit(p)) || (info && !info_bit(p)) || (idx && !pages_bit(p)))
         r = LinkResult(proto::err::unknown);
@@ -2483,8 +2492,8 @@ void LinkServer::bind_issue(LinkHello& reply, uint64_t app_features)
     Peer* p = ticking_;
     bool del = feature(f::libDelete) && (app_features >> f::libDelete & 1);
     bool scrob = scrob_ && feature(f::scrobWifi) && (app_features >> f::scrobWifi & 1);
-    if (p && !p->refused && (del || scrob))
-        app_.link_bind_issue(p->device, reply.bind_token);
+    if (p && !p->refused && (del || scrob) && app_.link_bind_bonded(p->device))
+        reply.bind_token = bind_bytes_;
 }
 
 void LinkServer::card_hello(LinkHello& reply, uint64_t app_features)
@@ -2497,67 +2506,35 @@ void LinkServer::card_hello(LinkHello& reply, uint64_t app_features)
         p->card_log = (reply.features & bit) && (app_features & bit);
 }
 
-LinkResult LinkServer::bind_check(Peer& p, const LinkCommand& c, const char* name, bool& said)
+LinkResult LinkServer::bind_check(Peer& p, const char* name, bool& said)
 {
-    const LinkField* f = c.body.get("bindToken");
-    LinkResult r;
-    if (!f || !app_.link_bind_held(p.device))
-        r = LinkResult(proto::err::refused, "not allowed");
-    else if (f->s.size() != (size_t)proto::bindTokenBytes)
-        r = LinkResult(proto::err::badValue);
-    else if (!app_.link_bind_match(f->s))
-        r = LinkResult(proto::err::refused, "not allowed");
-    if (r.code && !said) {
+    if (app_.link_bind_bonded(p.device))
+        return LinkResult();
+    if (!said) {
         said = true;
-        fprintf(stderr, "funeos: companion %s refused, bind token\n", name);
+        fprintf(stderr, "funeos: companion %s refused, not the bound phone\n", name);
     }
-    return r;
+    return LinkResult(proto::err::refused, "not allowed");
 }
 
 void LinkServer::bind_ask(Peer& p, LinkCommand& c, int64_t now)
 {
     const char* text = "refused";
     uint8_t code = proto::err::refused;
-    if (!p.refused && app_.link_bind_phone(p.device)) {
+    if (!p.refused && app_.link_bind_bonded(p.device)) {
+        code = 0;
+    } else if (!p.refused && app_.link_bind_pending(p.device, now)) {
         text = "busy";
-        code = bind_gen_ ? (uint8_t)proto::err::busy : app_.link_bind_ask(p.device, now, text);
+        code = proto::err::busy;
     }
-    log_info("funeos: companion BIND_ASK seq %u, %s\n", c.seq, code ? text : "asked");
+    log_info("funeos: companion BIND_ASK seq %u, %s\n", c.seq, code ? text : "allowed");
     if (code) {
         p.s->fail(c, code, text, now);
         return;
     }
-    bind_gen_ = p.gen;
-    bind_c_ = c;
-    bind_c_.body = LinkBody();
-    c.deferred = true;
-}
-
-void LinkServer::bind_poll(int64_t now)
-{
-    if (!bind_gen_)
-        return;
-    Peer* p = peer(bind_gen_);
-    if (!p || !p->s->open()) {
-        bind_gen_ = 0;
-        app_.link_bind_closed(now);
-        return;
-    }
-    uint8_t code = 0;
-    const char* text = nullptr;
-    std::string token;
-    if (!app_.link_bind_take(code, text, token))
-        return;
-    bind_gen_ = 0;
-    log_info("funeos: companion BIND_ASK seq %u, %s\n", bind_c_.seq, code ? text : "allowed");
-    if (code) {
-        p->s->fail(bind_c_, code, text, now);
-        return;
-    }
     LinkWriter w;
-    w.bytes(proto::tag::BIND_ASK_reply::bindToken, token.data(), token.size());
-    std::fill(token.begin(), token.end(), 0);
-    p->s->reply(bind_c_, w, now);
+    w.bytes(proto::tag::BIND_ASK_reply::bindToken, bind_bytes_.data(), bind_bytes_.size());
+    p.s->reply(c, w, now);
 }
 
 LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)

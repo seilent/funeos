@@ -199,7 +199,7 @@ struct LinkEq {
 
 class LinkServer : public LinkHandler {
 public:
-    LinkServer(App& app, const LinkHello& hello, LinkClock clock) : app_(app), hello_(hello), clock_(std::move(clock)) {}
+    LinkServer(App& app, const LinkHello& hello, LinkClock clock);
     ~LinkServer();
     LinkServer(const LinkServer&) = delete;
     LinkServer& operator=(const LinkServer&) = delete;
@@ -609,9 +609,8 @@ private:
     LinkResult track_info(Peer& p, const LinkCommand& c, int64_t now);
     void bind_issue(LinkHello& reply, uint64_t app_features);
     void card_hello(LinkHello& reply, uint64_t app_features);
-    LinkResult bind_check(Peer& p, const LinkCommand& c, const char* name, bool& said);
+    LinkResult bind_check(Peer& p, const char* name, bool& said);
     void bind_ask(Peer& p, LinkCommand& c, int64_t now);
-    void bind_poll(int64_t now);
     LinkResult play(const Peer& p, LinkCommand& c, int64_t now);
     LinkResult play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r);
     void play_poll(int64_t now);
@@ -802,8 +801,7 @@ private:
     bool ren_wait_ = false;
     uint32_t idx_present_ = 0;
     int64_t idx_next_ = -1;
-    uint32_t bind_gen_ = 0;
-    LinkCommand bind_c_;
+    std::string bind_bytes_;
     LinkScrob* scrob_ = nullptr;
     uint32_t scrob_gen_ = 0;
     LinkCommand scrob_c_;

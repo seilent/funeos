@@ -70,7 +70,7 @@ struct BtRx {
 struct BtDevice {
     std::string path, address, alias, modalias, player;
     uint32_t cls = 0;
-    bool paired = false, trusted = false, connected = false, resolved = false, avrcp = false;
+    bool paired = false, bonded = false, trusted = false, connected = false, resolved = false, avrcp = false;
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, checked = false;

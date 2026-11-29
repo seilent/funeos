@@ -1,5 +1,4 @@
 #pragma once
-#include <cstddef>
 #include <cstdint>
 #include <fcntl.h>
 #include <sys/random.h>
@@ -25,16 +24,6 @@ inline uint64_t rnd64()
         close(fd);
     }
     return v;
-}
-
-inline bool ct_equal(const void* a, const void* b, size_t n)
-{
-    const unsigned char* x = (const unsigned char*)a;
-    const unsigned char* y = (const unsigned char*)b;
-    unsigned char d = 0;
-    for (size_t i = 0; i < n; i++)
-        d |= (unsigned char)(x[i] ^ y[i]);
-    return d == 0;
 }
 
 }

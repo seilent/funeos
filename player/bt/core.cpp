@@ -1284,7 +1284,7 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     e.type = BtEvent::Companion;
     e.path = device;
     e.pcm_fd = fd;
-    bool refused = !m_.companion_phone.empty() ? device != m_.companion_phone : bt_sink_only(*d);
+    bool refused = !m_.companion_phone.empty() ? device != m_.companion_phone : bt_sink_only(*d) || !d->bonded;
     if ((window && !known) || gone)
         refused = true;
     e.value = rebind ? "rebind" : refused ? "refused" : "";
@@ -3797,6 +3797,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     str(p, "Modalias", d.modalias);
     num(p, "Class", d.cls);
     flag(p, "Paired", d.paired);
+    flag(p, "Bonded", d.bonded);
     flag(p, "Trusted", d.trusted);
     flag(p, "Connected", d.connected);
     flag(p, "ServicesResolved", d.resolved);
@@ -5413,7 +5414,7 @@ void BtCore::con_resort(int64_t now)
             c.path = m_.devices[i].path;
             c.address = m_.devices[i].address.empty() ? con::path_addr(c.path) : m_.devices[i].address;
             c.paired = m_.devices[i].paired;
-            c.bonded = m_.devices[i].paired;
+            c.bonded = m_.devices[i].bonded;
             c.connected = m_.devices[i].connected;
             cons_.push_back(c);
             log_info("funeos: console device %s adopted\n", c.address.empty() ? c.path.c_str() : c.address.c_str());
@@ -5429,6 +5430,7 @@ void BtCore::con_resort(int64_t now)
                 d.path = cons_[i].path;
                 d.address = cons_[i].address;
                 d.paired = cons_[i].paired;
+                d.bonded = cons_[i].bonded;
                 d.connected = cons_[i].connected;
                 m_.devices.push_back(d);
             }

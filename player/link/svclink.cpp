@@ -118,14 +118,8 @@ void LinkServer::set_scrob(LinkScrob* s)
 void LinkServer::scrob_auth(Peer& p, LinkCommand& c, int64_t now)
 {
     uint8_t code = 0;
-    const char* text = nullptr;
-    if (p.refused || !scrob_bit(p) || !app_.link_bind_phone(p.device)) {
+    if (p.refused || !scrob_bit(p) || bind_check(p, "SCROB_AUTH", p.token_said_scrob).code)
         code = proto::err::refused;
-    } else {
-        LinkResult b = bind_check(p, c, "SCROB_AUTH", p.token_said_scrob);
-        code = b.code;
-        text = b.text;
-    }
     std::vector<LinkScrobLogin> logins;
     for (const LinkField* f : c.body.all("auth")) {
         LinkBody a;
@@ -171,7 +165,7 @@ void LinkServer::scrob_auth(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     if (r)
-        p.s->fail(c, (uint8_t)r, text ? text : link_err_text((uint8_t)r), now);
+        p.s->fail(c, (uint8_t)r, link_err_text((uint8_t)r), now);
     else
         p.s->reply(c, LinkWriter(), now);
 }

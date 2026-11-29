@@ -74,7 +74,6 @@ public:
     virtual std::string fw_version() const { return ""; }
     virtual bool formattable() const = 0;
     virtual std::string card_id() const = 0;
-    virtual bool hold() const { return false; }
     virtual std::function<std::string()> card_cid() const { return {}; }
     virtual bool formatting() const = 0;
     virtual int format() = 0;
@@ -136,7 +135,6 @@ public:
     std::string fw_version() const override { return s_.fw_version(); }
     bool formattable() const override { return s_.formattable(); }
     std::string card_id() const override { return s_.card_id(); }
-    bool hold() const override { return s_.hold(); }
     std::function<std::string()> card_cid() const override { return s_.card_cid(); }
     bool formatting() const override { return s_.formatting(); }
     int format() override { return s_.format(); }

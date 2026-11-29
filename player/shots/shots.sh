@@ -126,7 +126,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:pairing:two:open:code:cancel:long
     pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     plview:500:sheet plview:500:fav plview:500:fav:play songdel:500 songdel:500:sheet songdel:500:long albumdel:500 albumdel:500:sheet props:500:flac props:500:mp3
-    props:500:dsd bindask:500 bindask:500:allow
+    props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end bd:0 bd:0:1:off bdt7:100 bdt7:200 bdt7:2500:late:240 bdt7:2500:late:900 bdre:2500
     bdt8:150 bdt10:600 bdt10:1400 bdmid:400 bdmid:900 bdnext:2600 abl:500:sheet abl:500:one abl:500:long abl:500:bt abl:500:ok abl:500:wrong

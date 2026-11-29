@@ -293,7 +293,8 @@ void UsbDacPage::pivot_release(int64_t now)
 uint64_t UsbDacPage::pane_stamp() const
 {
     const ListView& l = eq_.list();
-    return stamp_mix({rev_, (uint64_t)pivot_, l.gen(), (uint64_t)l.offset(), (uint64_t)(int64_t)focus_});
+    return stamp_mix(
+        {rev_, (uint64_t)pivot_, l.gen(), (uint64_t)l.offset(), (uint64_t)(int64_t)focus_, (uint64_t)scheme_gen()});
 }
 
 void UsbDacPage::draw_host(Canvas& c, int64_t now)

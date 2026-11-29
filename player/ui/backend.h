@@ -89,6 +89,9 @@ public:
     }
     bool due() const { return due_; }
     static constexpr void drop_held() {}
+    static constexpr void scheme_hold() {}
+    static constexpr bool scheme_holding() { return false; }
+    static constexpr void scheme_end() {}
     void lend(FramePlane level, FramePlane composite) { sc_.lend(level, composite); }
 
 private:

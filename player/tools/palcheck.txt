@@ -19,12 +19,7 @@ ui/albcol.cpp|alpha256(role::sectionLabel.alpha), clip, {}, kWhite))|1
 ui/app.cpp|fonts_.draw(warm, ts, it.name, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);|1
-ui/app.cpp|mip_build(s, nullptr, panel, tok::key_layer, qp1_);|1
-ui/app.cpp|MipLayer l{mip_view(s, nullptr, panel, tok::key_layer), mip_view(qp1_)};|1
-ui/app.cpp|MipLayer l{mip_view(qpl_.surface(), nullptr, panel, tok::key_layer), mip_view(qp1_)};|1
 ui/app.cpp|fonts_.draw(lc, ws, kOsName, to64(kHome.text_x), wb, kWhite, mark_alpha(t));|1
-ui/app.cpp|mip_build(s, nullptr, pan_qp(), tok::key_layer, qp1_);|1
-ui/app.cpp|lq_ = {mip_view(s, nullptr, pan_qp(), tok::key_layer), mip_view(qp1_)};|1
 ui/app.cpp|key.l0.m = key.l1.m = nullptr;|1
 ui/app.cpp|px(watermark_baseline()) - mt.y0, kWhite, 256);|1
 ui/app.cpp|np_source(now, true, tok::color_black);|2

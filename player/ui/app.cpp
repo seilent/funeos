@@ -828,21 +828,27 @@ void App::sprite_menu(const PanForm& f, Sprite& out)
     }
 }
 
-void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
+const uint8_t* App::peek_mask(LayerBuf& b)
+{
+    return LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer) ? nullptr : mask_of(b);
+}
+
+void App::sprite_peek(const Surface& s, const uint8_t* m, const PanForm& f, Sprite& out)
 {
     if constexpr (board::kMipPan) {
         Rect panel = pan_qp();
         {
             prof::Scope pb(prof::MipBuild);
-            mip_build(s, nullptr, panel, tok::key_layer, qp1_);
+            mip_build(s, m, panel, tok::key_layer, qp1_);
             qpb_.ok = false;
         }
-        MipLayer l{mip_view(s, nullptr, panel, tok::key_layer), mip_view(qp1_)};
+        MipLayer l{mip_view(s, m, panel, tok::key_layer), mip_view(qp1_)};
         Projection pr = qp_projection(0);
         prof::Scope ps(prof::MipSprite);
         mip_sprite(l, pr, f.qp, mip_pick(panel, pr, f.sw), mip_sc_, out);
         peek_off_ = qp_.offset();
     } else {
+        (void)m;
         project_sprite(s, pan_qp(), qp_projection(0), tok::key_layer, out);
     }
 }
@@ -932,7 +938,7 @@ bool App::menu_held(int64_t now, int watermark_a)
 uint64_t App::qp_terms(uint64_t h) const
 {
     for (uint64_t v : {(uint64_t)pan_form_.qp, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)(int64_t)accent_hue(),
-                       (uint64_t)accent_off(), tiles_.gen()})
+                       (uint64_t)accent_off(), tiles_.gen(), (uint64_t)scheme_gen()})
         h = (h ^ v) * 1099511628211ull;
     return h;
 }
@@ -1019,7 +1025,7 @@ void App::build_peek(int64_t now, LayerBuf& l, const char* site)
         c.ground(kScreen, tok::key_layer);
         qp_.render(c, now, false, false);
     }
-    sprite_peek(l.surface(), pan_form_, peek_sprite_);
+    sprite_peek(l.surface(), peek_mask(l), pan_form_, peek_sprite_);
 #ifdef FD_BOARD_A105
     peek_gen_++;
 #endif
@@ -1251,11 +1257,11 @@ void App::peek_slices(int64_t now, bool all)
                 r.near = r.near || qp_.art_near();
                 r.row = b.y1;
                 if (r.row >= kPortraitH) {
-                    level_start(qp1_, panel, false, r.done);
+                    level_start(qp1_, panel, peek_mask(qpl_) != nullptr, r.done);
                     r.stage = 2;
                 }
             } else if (r.stage == 2) {
-                if (level_bands(qp1_, r.done, qpl_.surface(), nullptr, nullptr, all)) {
+                if (level_bands(qp1_, r.done, qpl_.surface(), peek_mask(qpl_), nullptr, all)) {
                     r.stage = 3;
                     r.row = 0;
                 }
@@ -1267,7 +1273,7 @@ void App::peek_slices(int64_t now, bool all)
                     r.retry = r.near = false;
                     continue;
                 }
-                MipLayer l{mip_view(qpl_.surface(), nullptr, panel, tok::key_layer), mip_view(qp1_)};
+                MipLayer l{mip_view(qpl_.surface(), peek_mask(qpl_), panel, tok::key_layer), mip_view(qp1_)};
                 if (r.row == 0)
                     peek_side_on_ = phase_ == Phase::Home && stack_.empty() && !qp_front_ &&
                                     !peek_sprite_.px.empty() &&
@@ -1455,7 +1461,7 @@ void App::shot_sprite_whole(bool front, int64_t now, Sprite& out)
         c.set_clip(kScreen);
         c.ground(kScreen, tok::key_layer);
         qp_.render(c, now, false, false);
-        sprite_peek(layer_[1].surface(), pan_form_, out);
+        sprite_peek(layer_[1].surface(), peek_mask(layer_[1]), pan_form_, out);
     }
     fonts_.begin_frame(kGlyphCap);
 }
@@ -2014,7 +2020,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         } else if (front) {
             sprite_menu(nf ? nf->f : live, sp);
         } else {
-            sprite_peek(layer_[1].surface(), nf ? nf->f : live, sp);
+            sprite_peek(layer_[1].surface(), peek_mask(layer_[1]), nf ? nf->f : live, sp);
         }
     };
     auto settled = [&](Sprite& sp) {
@@ -3110,7 +3116,7 @@ void App::icon_step()
 void App::turn_bump(TurnSite t)
 {
     static const char* const kSite[] = {"accent", "wifi", "card", "ready", "clock", "percent",
-                                        "library", "bt", "nav", "art", "scan", "link"};
+                                        "library", "bt", "nav", "art", "scan", "link", "background"};
     if (t == TurnSite::Wifi || t == TurnSite::Clock || t == TurnSite::Percent || t == TurnSite::Bt ||
         t == TurnSite::Link)
         status_turn_++;
@@ -3285,11 +3291,12 @@ void App::pan_finish(int64_t now)
                     qp_.render(c, now, false, false);
                 }
                 Surface s = layer_[1].surface();
+                const uint8_t* m = peek_mask(layer_[1]);
                 prof::Scope pb(prof::MipBuild);
-                mip_build(s, nullptr, pan_qp(), tok::key_layer, qp1_);
+                mip_build(s, m, pan_qp(), tok::key_layer, qp1_);
                 qpb_.ok = false;
                 qp_band_ = -1;
-                lq_ = {mip_view(s, nullptr, pan_qp(), tok::key_layer), mip_view(qp1_)};
+                lq_ = {mip_view(s, m, pan_qp(), tok::key_layer), mip_view(qp1_)};
             }
             fonts_.begin_frame(kGlyphCap);
             pan_end_built_ = true;
@@ -3330,7 +3337,8 @@ void App::pan_finish(int64_t now)
             if (lv)
                 qp_level(true);
             MipLayer key = lq_;
-            key.l0.m = key.l1.m = nullptr;
+            if (!peek_mask(qp_layer()))
+                key.l0.m = key.l1.m = nullptr;
             prof::Scope ps(prof::MipSprite);
             mip_sprite(key, pr, pan_form_.qp, lv, mip_sc_, peek_sprite_);
 #ifdef FD_BOARD_A105
@@ -11376,6 +11384,7 @@ void App::land_saver(int64_t keep)
 
 void App::saver_start(int64_t now, bool local)
 {
+    backend_.scheme_end();
     if constexpr (board::kSaverGroundCut) {
         copy_cancel();
         if (local) {
@@ -20225,6 +20234,18 @@ bool App::hold_event(const Event& e, int64_t now)
             held_.push_back({e});
         return true;
     }
+    if (backend_.scheme_holding() && (e.kind == Ev::PowerTap || e.kind == Ev::PowerHold))
+        backend_.scheme_end();
+    bool vol = e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold || e.kind == Ev::VolDownHold;
+    if (backend_.scheme_holding() && !vol && !player_key(e) && !continuation(e)) {
+        if (press_end(e.kind) && !held_start(e))
+            end_arrives(e, now);
+        else
+            held_.push_back({e});
+        last_input_ = now;
+        scheme_queued_ = true;
+        return true;
+    }
     if (held_seg_ < 0 && pan_input(e, now))
         return true;
     if (held_seg_ < 0) {
@@ -20413,13 +20434,17 @@ void App::drain(int64_t now)
     if (held_seg_ >= 0 && held_[(size_t)held_seg_].e.kind == Ev::TouchDown &&
         now - held_[(size_t)held_seg_].e.ms >= ms(tok::input_keyHoldMs))
         held_due_ = true;
+    if (scheme_queued_ && !backend_.scheme_holding()) {
+        scheme_queued_ = false;
+        held_due_ = true;
+    }
     if (held_due_)
         replay(now);
 }
 
 void App::replay(int64_t now)
 {
-    if (np_wait_)
+    if (np_wait_ || backend_.scheme_holding())
         return;
     if (over_motion())
         overlay_land(now);
@@ -22303,6 +22328,34 @@ void App::full_redraw(const char* site)
     eq_.invalidate();
     bt_page_.invalidate();
     usb_dac_page_.invalidate();
+}
+
+void App::scheme_switch(Scheme s)
+{
+    if (s == ui_scheme())
+        return;
+    set_ui_scheme(s);
+    turn_bump(TurnSite::Background);
+    qp_dirty();
+    table_drop(backend_.scratch());
+    saver_.release_ground();
+    if (ground_asked_ && bd_src_)
+        bd_src_->ground(GroundAsk{});
+    if (ground_keep_)
+        room_freed();
+    ground_keep_.reset();
+    ground_ref_.reset();
+    ground_id_ = ground_asked_ = 0;
+    if (bd_src_)
+        bd_src_->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), palette(dark_scheme()).bg);
+    bd_shown_ = 0;
+    bd_ask_ = true;
+#ifdef FD_BOARD_A105
+    ovpage_synced_ = false;
+#endif
+    full_redraw("background");
+    if (started_)
+        backend_.scheme_hold();
 }
 
 void App::ask_art(uint32_t track)
@@ -25510,6 +25563,7 @@ void App::pulldown_event(const Event& e, int64_t now)
 
 void App::screen_off(int64_t now)
 {
+    backend_.scheme_end();
     albcol_drop();
     if (!off_ && turning())
         turn_land(now);
@@ -28273,7 +28327,7 @@ void App::gpu_strip0()
     int role = gl::Strip0;
     GpuLayer& l = gpu_mv_[role - gl::MvB0];
     uint32_t bg = palette(ui_scheme()).bg;
-    uint32_t stamp = (accent(ui_scheme()) & 0xFFFFFF) | (accent_off() ? 1u << 24 : 0u);
+    uint32_t stamp = (accent(ui_scheme()) & 0xFFFFFF) | (accent_off() ? 1u << 24 : 0u) | (scheme_gen() & 0x7Fu) << 25;
     if (!l.painted || l.stamp != stamp) {
         l.stamp = stamp;
         l.ver++;
@@ -36700,7 +36754,7 @@ std::string App::jump_key(const bool* avail, int section, fx bottom) const
 {
     std::string k(avail, avail + kSectionCount);
     k += std::to_string(section) + ":" + std::to_string(bottom) + ":" + std::to_string(jump_.offset()) + ":" +
-         std::to_string(ppu());
+         std::to_string(ppu()) + ":" + std::to_string(scheme_gen());
     return k;
 }
 
@@ -36710,7 +36764,7 @@ std::string App::kb_key(const KbRequest& r, bool toast, fx bottom)
            std::to_string((int)r.target) + ":" + std::to_string((int)r.kind) + ":" + std::to_string(r.min) + ":" +
            std::to_string(r.max) + ":" + std::to_string(r.decimals) + ":" + std::to_string(toast) + ":" +
            std::to_string(bottom) + ":" + std::to_string(ppu()) + ":" + std::to_string(accent(ui_scheme())) + ":" +
-           std::to_string(accent_off());
+           std::to_string(accent_off()) + ":" + std::to_string(scheme_gen());
 }
 
 std::string App::search_open_word() const
@@ -36830,7 +36884,7 @@ std::string App::jgrid_key() const
     std::string k;
     for (int i = 0; i < kSectionCount; i++)
         k += jump_.has(i) ? '1' : '0';
-    k += ":" + std::to_string(surface_bottom()) + ":" + std::to_string(ppu());
+    k += ":" + std::to_string(surface_bottom()) + ":" + std::to_string(ppu()) + ":" + std::to_string(scheme_gen());
     return k;
 }
 
@@ -38967,7 +39021,7 @@ int App::head_slot(PageId id)
     if (!album && !ch)
         return -1;
     uint64_t key = stamp_mix({(uint64_t)id, (uint64_t)album, ch ? ch->header_stamp() : 0,
-                              (uint64_t)accent(ui_scheme())});
+                              (uint64_t)accent(ui_scheme()), (uint64_t)scheme_gen()});
     int pick = 0;
     for (int k = 0; k < 2; k++) {
         PivHead& h = piv_head_[k];
@@ -39778,7 +39832,7 @@ Painted App::PivotSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
 int App::strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row)
 {
     uint64_t key = stamp_mix({(uint64_t)id, ch.strip_stamp(layout, travel), (uint64_t)row,
-                              (uint64_t)accent(ui_scheme())});
+                              (uint64_t)accent(ui_scheme()), (uint64_t)scheme_gen()});
     int pick = 0;
     for (int k = 0; k < 6; k++) {
         PivStrip& s = piv_strip_[k];

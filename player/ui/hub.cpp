@@ -1357,7 +1357,7 @@ void Hub::pivot_release(int64_t now)
 uint64_t Hub::pane_stamp() const
 {
     const ListView& pane = panes_[pivot_];
-    return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), tiles_.rev()});
+    return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), tiles_.rev(), (uint64_t)scheme_gen()});
 }
 
 void Hub::land()

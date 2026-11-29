@@ -1333,6 +1333,8 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     if (w + 2 > slot.w || h + 2 > slot.h) {
         if (!std::exchange(r.said, true))
             fprintf(stderr, "funeos: gl painted key %d is %dx%d, its class %dx%d\n", key, w + 2, h + 2, slot.w, slot.h);
+        if (std::exchange(scheme_hold_, false))
+            fprintf(stderr, "funeos: gl hold refused key %d\n", key);
         return;
     }
     if (left < bytes || budget < up_bytes + (joint_ ? bytes : 0))
@@ -1843,6 +1845,7 @@ void GlBackend::tally_try(const Frame& f, Try t, bool cold)
 
 void GlBackend::drop_held()
 {
+    scheme_held_ = false;
     if (due_) {
         paths_.failed[kFailDrop]++;
         log_info("funeos: gl drop held %s: try %u why %u\n", run_.label, (unsigned)held_.t, (unsigned)held_.why);
@@ -1911,6 +1914,7 @@ bool GlBackend::land_skip(Presenter& p, bool& ended)
 
 void GlBackend::lost()
 {
+    scheme_end();
     if (run_.path == GpuPath::Gpu) {
         run_.path = GpuPath::Cpu;
         run_.lost = true;
@@ -1998,6 +2002,14 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
 #endif
     if (!up)
         tally(bad && p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
+    scheme_hold_ = scheme_hold_ && up && run.path != GpuPath::Cpu;
+    scheme_held_ = scheme_hold_ && (t == Try::Hold || t == Try::Stale);
+    if (scheme_held_ && ++scheme_ticks_ > 15) {
+        fprintf(stderr, "funeos: gl scheme hold past 15 ticks on %s\n", f.label);
+        scheme_end();
+    }
+    if (scheme_held_)
+        return held();
     bool cold = run.path == GpuPath::None && o.cold && now - run.at < kGpuBeginMs;
     if (run.path == GpuPath::None) {
         post = t == Try::Ok;
@@ -2082,6 +2094,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             run.path = GpuPath::Gpu;
             run.holds = 0;
             directed_ = false;
+            scheme_hold_ = false;
             run.post = p.gpu_posted_seq();
             if (seq) {
                 posted_seq_ = seq;
@@ -2139,6 +2152,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
 
 Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
 {
+    scheme_held_ = false;
     if (o.commit) {
         f.damage = cpu_.diff(f, src, o.extra);
         if (f.damage.empty() && !due_)

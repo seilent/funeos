@@ -375,7 +375,7 @@ void WifiPage::pivot_release(int64_t now)
 
 uint64_t WifiPage::pane_stamp() const
 {
-    return stamp_mix({rev_, (uint64_t)pivot_, list_.gen(), (uint64_t)list_.offset()});
+    return stamp_mix({rev_, (uint64_t)pivot_, list_.gen(), (uint64_t)list_.offset(), (uint64_t)scheme_gen()});
 }
 
 WifiPage::Act WifiPage::row_action(int row)

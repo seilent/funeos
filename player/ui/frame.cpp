@@ -1223,8 +1223,10 @@ void plan_fuse(const Frame& f, const Tgt& t, const FrameSources& src, FrameScrat
     Pix key = LiveF::pack(f.ground);
     lu = lu.intersect(Rect{ll.ox, ll.oy, ll.ox + ll.s.w, ll.oy + ll.s.h});
     bu = bu.intersect(Rect{bl.ox, bl.oy, bl.ox + bl.s.w, bl.oy + bl.s.h});
-    if (!ll.keyed || !bl.keyed || LiveF::pack(ll.key) != key || LiveF::pack(bl.key) != key || lu.empty() ||
-        bu.empty() || ll.s.px == bl.s.px)
+    auto keyed = [key](const LayerRef& l) {
+        return l.keyed && (l.key == tok::key_layer || LiveF::pack(l.key) == key);
+    };
+    if (!keyed(ll) || !keyed(bl) || lu.empty() || bu.empty() || ll.s.px == bl.s.px)
         return;
     sc.row_fuse.assign((size_t)t.s.h, 0);
     mark(sc.row_fuse, clip.y0, clip.y1, 1);
@@ -1258,7 +1260,7 @@ void plan_under(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         if (o.kind == OpKind::Quad && src.layer(o.layer, kl) && band_op(o, kl))
             break;
     }
-    if (k0 >= f.n || (kl.keyed && LiveF::pack(kl.key) != LiveF::pack(f.ground)))
+    if (k0 >= f.n || (kl.keyed && kl.key != tok::key_layer && LiveF::pack(kl.key) != LiveF::pack(f.ground)))
         return;
     Rect u, span;
     int k1 = set_end(f, k0, top, u);
@@ -1494,7 +1496,8 @@ bool keyed_shape(const Op& o, const LayerRef& l, Rect clip)
 
 bool keyed_cover(const Op& o, const LayerRef& l, Rect clip, uint32_t ground)
 {
-    return keyed_shape(o, l, clip) && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(ground));
+    return keyed_shape(o, l, clip) &&
+           (!l.keyed || l.key == tok::key_layer || LiveF::pack(l.key) == LiveF::pack(ground));
 }
 
 void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, const bool* top, int first, Rect clip,
@@ -1503,7 +1506,7 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
     int n = 0;
     while (n < 2 && first + n < f.n && top[first + n] && f.ops[first + n].kind == OpKind::Quad &&
            src.layer(f.ops[first + n].layer, pl.ql[n]) && keyed_shape(f.ops[first + n], pl.ql[n], clip)) {
-        if (pl.ql[n].keyed && LiveF::pack(pl.ql[n].key) != LiveF::pack(f.ground))
+        if (pl.ql[n].keyed && pl.ql[n].key != tok::key_layer && LiveF::pack(pl.ql[n].key) != LiveF::pack(f.ground))
             break;
         n++;
     }

@@ -138,7 +138,7 @@ void EqPage::pivot_release(int64_t now)
 uint64_t EqPage::pane_stamp() const
 {
     const ListView& l = pane();
-    return stamp_mix({l.gen(), (uint64_t)pivot_, (uint64_t)l.offset()});
+    return stamp_mix({l.gen(), (uint64_t)pivot_, (uint64_t)l.offset(), (uint64_t)scheme_gen()});
 }
 
 void EqPage::cancel_touch()

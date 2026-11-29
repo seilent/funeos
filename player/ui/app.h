@@ -2842,6 +2842,7 @@ private:
     void words_free(uint32_t move);
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw(const char* site);
+    void scheme_switch(Scheme s);
     void snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome = true);
     void snapshot_lift_end(int64_t now);
     void snapshot_state(int64_t now);
@@ -3397,7 +3398,8 @@ private:
     bool preload_quiet(int64_t now) const;
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
-    void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
+    void sprite_peek(const Surface& s, const uint8_t* m, const PanForm& f, Sprite& out);
+    const uint8_t* peek_mask(LayerBuf& b);
     uint64_t qp_terms(uint64_t h) const;
     uint64_t peek_stamp(int64_t now);
     uint64_t menu_sig(int64_t now, bool glows = true);
@@ -4246,7 +4248,7 @@ private:
     PageId pdrag_id_ = PageId::Hub;
     bool pdrag_ = false;
     uint32_t turn_gen_ = 0, status_turn_ = 0, art_turn_ = 0;
-    enum class TurnSite { Accent, Wifi, Card, Ready, Clock, Percent, Library, Bt, Nav, Art, Scan, Link };
+    enum class TurnSite { Accent, Wifi, Card, Ready, Clock, Percent, Library, Bt, Nav, Art, Scan, Link, Background };
     void turn_bump(TurnSite t);
     struct WordSet {
         struct Glyph {
@@ -5186,6 +5188,7 @@ private:
     int shown_n_ = 0;
     std::vector<Held> held_;
     bool held_due_ = false, held_replay_ = false, held_target_ = false, held_band_ = false, held_tap_ = false;
+    bool scheme_queued_ = false;
     bool held_dev_ = false, held_drop_ = false, device_pop_ = false;
     int input_depth_ = 0, system_depth_ = 0;
     int held_seg_ = -1;

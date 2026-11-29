@@ -413,6 +413,13 @@ public:
             cpu_.lend({}, {});
     }
     void full_redraw() { cpu_.full_redraw(); }
+    void scheme_hold()
+    {
+        scheme_hold_ = true;
+        scheme_ticks_ = 0;
+    }
+    bool scheme_holding() const { return scheme_held_; }
+    void scheme_end() { scheme_hold_ = scheme_held_ = false; }
     bool after() const { return p_ && p_->gpu_after(); }
     void lost();
     FrameScratch& scratch() { return cpu_.scratch(); }
@@ -721,7 +728,9 @@ private:
     fx cmd_t_ = 0;
     int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[3] = {};
     GlUps ups_;
-    bool due_ = false, framed_ = false, rest_ = false, joint_ = false;
+    bool due_ = false, framed_ = false, rest_ = false, joint_ = false, scheme_hold_ = false;
+    bool scheme_held_ = false;
+    int scheme_ticks_ = 0;
     Rect owed_;
     uint32_t probe_ = 0;
     bool probe_none_ = false;

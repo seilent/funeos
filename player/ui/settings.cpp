@@ -742,7 +742,7 @@ void SettingsPage::pivot_release(int64_t now)
 
 uint64_t SettingsPage::pane_stamp() const
 {
-    return stamp_mix({info_rev_, (uint64_t)pivot_, (uint64_t)focus_, (uint64_t)scroll_.pos()});
+    return stamp_mix({info_rev_, (uint64_t)pivot_, (uint64_t)focus_, (uint64_t)scroll_.pos(), (uint64_t)scheme_gen()});
 }
 
 bool SettingsPage::focus_on(Key k, int64_t now, const std::string& svc)

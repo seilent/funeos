@@ -534,7 +534,8 @@ void BtPage::pivot_release(int64_t now)
 uint64_t BtPage::pane_stamp() const
 {
     return stamp_mix({rev_, (uint64_t)pivot_, list_.gen(), (uint64_t)list_.offset(), phones_list_.gen(),
-                      (uint64_t)phones_list_.offset(), eq_.list().gen(), (uint64_t)eq_.list().offset()});
+                      (uint64_t)phones_list_.offset(), eq_.list().gen(), (uint64_t)eq_.list().offset(),
+                      (uint64_t)scheme_gen()});
 }
 
 void BtPage::post(BtCommand::Type t, const std::string& path, const std::string& value)

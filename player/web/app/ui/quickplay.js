@@ -23,7 +23,7 @@ function drawn(n, empty) {
   return n === 1 ? BIG : BIG + 4 + Math.min(3, n - 1) * PITCH - 4;
 }
 
-export function layout(counts) {
+function layout(counts) {
   let x = START;
   return MODULES.map(([, , empty], k) => {
     const m = { x, w: drawn(counts[k], empty) };
@@ -32,7 +32,7 @@ export function layout(counts) {
   });
 }
 
-export function reach(w, end) {
+function reach(w, end) {
   const over = end + START - w;
   return over > 0 ? Math.max(STEP, over) : 0;
 }
@@ -101,7 +101,13 @@ export class Quickplay {
     return this.loading;
   }
 
+  later() {
+    clearTimeout(this.retryT);
+    this.retryT = setTimeout(() => this.reload(), BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)]);
+  }
+
   async fetch() {
+    clearTimeout(this.retryT);
     const out = [];
     let at = 0;
     let rev;
@@ -114,7 +120,7 @@ export class Quickplay {
         r = await this.app.request('QP_GET', body);
       } catch (e) {
         if (e.code === L.E.busy || e.code === L.E.staleRev) {
-          setTimeout(() => this.reload(), BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)]);
+          this.later();
           return;
         }
         this.failed = true;
@@ -124,7 +130,7 @@ export class Quickplay {
         return;
       }
       if (r.waiting) {
-        setTimeout(() => this.reload(), BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)]);
+        this.later();
         return;
       }
       rev = r.rev;
@@ -165,7 +171,7 @@ export class Quickplay {
       if (sets[k].length)
         sets[k].forEach((it, i) => body.appendChild(this.tile(it, i, section === 'pins' ? at[k].w : 0)));
       else
-        body.appendChild(this.empty(empty, this.failed ? '' : text, section === 'pins'));
+        body.appendChild(this.empty(empty, this.items ? text : '', section === 'pins'));
       m.appendChild(body);
       row.appendChild(m);
     });

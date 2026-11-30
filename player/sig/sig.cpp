@@ -538,6 +538,13 @@ PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint6
     return c == PlCheck::Ok ? verify_pl(st) : c;
 }
 
+bool pl_tail(int fd, uint64_t size)
+{
+    uint8_t end[kMagicLen];
+    return size >= kFwTrailerTail && read_tail(fd, size - kMagicLen, end, kMagicLen) &&
+           memcmp(end, kPlEnd, kMagicLen) == 0;
+}
+
 #endif
 
 }

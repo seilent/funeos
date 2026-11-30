@@ -117,5 +117,6 @@ PlCheck check_pl(const PlStatement& st, const char* board, uint64_t size);
 PlCheck verify_pl(const PlStatement& st);
 const char* pl_reason(PlCheck c);
 PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint64_t& elf_size);
+bool pl_tail(int fd, uint64_t size);
 
 }

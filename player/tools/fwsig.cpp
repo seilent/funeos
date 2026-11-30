@@ -17,7 +17,18 @@ using namespace fd::sig;
 
 namespace {
 
-enum Exit { kOk = 0, kUnsigned = 1, kSignature = 2, kKey = 3, kBoard = 4, kSize = 5, kOlder = 6, kImage = 7, kUsage = 64 };
+enum Exit {
+    kOk = 0,
+    kUnsigned = 1,
+    kSignature = 2,
+    kKey = 3,
+    kBoard = 4,
+    kSize = 5,
+    kOlder = 6,
+    kImage = 7,
+    kPackage = 8,
+    kUsage = 64
+};
 
 int done(int rc, const char* why)
 {
@@ -110,6 +121,10 @@ int main(int argc, char** argv)
     int ifd = open_regular(argv[1], &ist);
     if (ifd < 0)
         return done(kImage, "image");
+    if (pl_tail(ifd, (uint64_t)ist.st_size)) {
+        close(ifd);
+        return done(kPackage, "package");
+    }
     if (check) {
         if (fd::board::kUpdateKind != fd::board::UpdateKind::V1Ota) {
             close(ifd);

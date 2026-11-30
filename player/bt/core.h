@@ -73,7 +73,7 @@ struct BtDevice {
     bool paired = false, bonded = false, trusted = false, connected = false, resolved = false, avrcp = false;
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
-    bool window_paired = false, checked = false;
+    bool window_paired = false, source_paired = false, checked = false;
     bool absolute = false, by_run = false, by_call = false;
     std::vector<BtSep> seps;
     BtRx rx;

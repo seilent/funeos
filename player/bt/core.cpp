@@ -3885,10 +3885,11 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     if (d.paired && !was_paired && hosted_) {
         d.paired_at = now;
         d.window_paired = own(d.path);
+        d.source_paired = false;
     } else if (d.paired && !was_paired) {
         d.paired_at = now;
         bool receiver = m_.window == BtWindow::Receiver && !(fresh && kept(d.path));
-        bool source = m_.window == BtWindow::Source && (d.path == m_.pair_target || pairing(d.path));
+        bool source = (m_.window == BtWindow::Source && d.path == m_.pair_target) || pairing(d.path);
         if (fresh && pend(d.path)) {
             pend_sweep();
         } else if (m_.window == BtWindow::Companion && d.path != m_.bonding) {
@@ -3896,6 +3897,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
                 return;
         } else if (receiver || source || d.path == m_.bonding) {
             d.window_paired = true;
+            d.source_paired = source;
             if (source)
                 pend_set(d.path, false);
             if (d.path == m_.bonding)
@@ -3983,7 +3985,8 @@ void BtCore::check_device(BtDevice& d, int64_t now)
                 forget(d.path, "window no source");
             return;
         }
-        BtWindow w = bonding ? BtWindow::Receiver : m_.window;
+        BtWindow w = bonding ? BtWindow::Receiver : d.source_paired ? BtWindow::Source : m_.window;
+        d.source_paired = false;
         if (w == BtWindow::Source) {
             m_.last_headset = d.path;
             allowed_headset_ = d.path;
@@ -3995,7 +3998,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         if (w == BtWindow::Receiver)
             pick_bond(d, now);
         post(BtEvent::Paired, d.path);
-        if (w == BtWindow::Source)
+        if (w == BtWindow::Source && !none_role())
             connect(d.path, now);
         return;
     }
@@ -5110,7 +5113,7 @@ void BtCore::tick(int64_t now)
     }
     for (auto& d : m_.devices) {
         if (d.window_paired && d.uuids.empty() && d.paired_at >= 0 && now - d.paired_at >= kBtResolveMs) {
-            d.window_paired = false;
+            d.window_paired = d.source_paired = false;
             post(BtEvent::PairFailed, d.path);
             if (d.path == m_.bonding)
                 end_bonding();

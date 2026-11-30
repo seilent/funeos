@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <sched.h>
+#include <signal.h>
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -39,6 +40,11 @@ constexpr uint32_t kLcdcPhys = 0x13050000;
 constexpr size_t kPage = 0x1000;
 constexpr int kSamples = 400;
 constexpr int kSampleStepUs = 100;
+constexpr int kCopyFrames = 50;
+constexpr int kStrip = 8;
+
+using RotS = fd::SurfaceT<fd::X888, fd::Rot>;
+using RowsS = fd::SurfaceT<fd::X888, fd::Rows>;
 
 struct Reg {
     const char* name;
@@ -59,6 +65,7 @@ uint32_t* map = nullptr;
 std::vector<uint32_t> saved;
 FILE* raw = nullptr;
 std::vector<int64_t> bands;
+volatile sig_atomic_t stop_sig = 0;
 
 int64_t now_us()
 {
@@ -88,7 +95,7 @@ int64_t wait_done()
     return now_us() - a;
 }
 
-void pan() { ioctl(fb, FBIOPAN_DISPLAY, &var); }
+int pan() { return ioctl(fb, FBIOPAN_DISPLAY, &var); }
 
 uint32_t* row(int r) { return map + (size_t)r * kCols; }
 
@@ -163,9 +170,8 @@ void band_gaps(const char* what)
     bands.clear();
 }
 
-int64_t acquire()
+int64_t settle()
 {
-    pan();
     int64_t s = wait_done();
     int64_t l = now_us();
     for (int i = 0; i < 50 && s < kSampleUs; i++) {
@@ -174,6 +180,12 @@ int64_t acquire()
         l = now_us();
     }
     return l;
+}
+
+int64_t acquire()
+{
+    pan();
+    return settle();
 }
 
 int64_t measure_t()
@@ -697,13 +709,195 @@ int timing(int argc, char** argv)
     return 0;
 }
 
+void on_stop(int s) { stop_sig = s; }
+
+uint32_t pattern(int x, int y)
+{
+    return (uint32_t)(x & 0xFF) << 16 | (uint32_t)(y & 0xFF) << 8 | (uint32_t)(x >> 8 & 1) << 7 |
+           (uint32_t)(y >> 8 & 1) << 6 | 0x15;
+}
+
+void copy_turn(uint32_t* dst, const uint32_t* s, int stride, int n)
+{
+    volatile uint32_t* d = dst;
+    int i = 0;
+    for (; i + 4 <= n; i += 4, s += 4 * stride) {
+        uint32_t a = s[0], b = s[stride], c = s[2 * stride], e = s[3 * stride];
+        d[i] = a;
+        d[i + 1] = b;
+        d[i + 2] = c;
+        d[i + 3] = e;
+    }
+    for (; i < n; i++, s += stride)
+        d[i] = *s;
+}
+
+int64_t straight(const RotS& src)
+{
+    int64_t a = now_us();
+    for (int b0 = 0; b0 < kRows; b0 += kBand)
+        for (int r = b0; r < std::min(kRows, b0 + kBand); r++)
+            fd::copy_px(row(r), src.mem_row(r), kCols);
+    return now_us() - a;
+}
+
+int64_t tiles(const RowsS& src, int tr, int tc)
+{
+    int64_t a = now_us();
+    for (int b0 = 0; b0 < kRows; b0 += kBand) {
+        int b1 = std::min(kRows, b0 + kBand);
+        for (int r0 = b0; r0 < b1; r0 += tr) {
+            int r1 = std::min(b1, r0 + tr);
+            for (int c0 = 0; c0 < kCols; c0 += tc) {
+                int n = std::min(tc, kCols - c0);
+                for (int r = r0; r < r1; r++)
+                    copy_turn(row(r) + c0, src.row(c0) + (kRows - 1 - r), src.stride, n);
+            }
+        }
+    }
+    return now_us() - a;
+}
+
+int64_t strips(const RowsS& src, std::vector<uint32_t>& strip)
+{
+    int64_t w = 0;
+    for (int m0 = 0; m0 < kRows; m0 += kStrip) {
+        int n = std::min(kStrip, kRows - m0);
+        int x0 = kRows - m0 - n;
+        for (int y = 0; y < kCols; y++)
+            std::copy_n(src.row(y) + x0, n, strip.data() + (size_t)y * kStrip);
+        int64_t a = now_us();
+        for (int j = 0; j < n; j++)
+            copy_turn(row(m0 + j), strip.data() + (n - 1 - j), kStrip, kCols);
+        w += now_us() - a;
+    }
+    return w;
+}
+
+long mismatches()
+{
+    long bad = 0;
+    for (int x = 0; x < kRows; x++)
+        for (int y = 0; y < kCols; y++)
+            bad += row(kRows - 1 - x)[y] != pattern(x, y);
+    return bad;
+}
+
+template <class Fn> bool copy_row(const char* name, int n, Fn&& frame)
+{
+    for (bool paced : {false, true}) {
+        for (int r = 0; r < kRows; r++)
+            fd::fill_px(row(r), 0, kCols);
+        std::vector<int64_t> w;
+        long l0 = -1, te0 = -1, l1 = -1, te1 = -1;
+        bool counted = !paced || irqs(l0, te0);
+        int pans = 0;
+        int64_t t1 = now_us();
+        auto step = [&]() {
+            if (pan()) {
+                perror("tornprobe: pan");
+                return false;
+            }
+            pans++;
+            t1 = settle();
+            return true;
+        };
+        if (paced && !step())
+            return false;
+        int64_t t0 = t1;
+        for (int i = 0; i < n && !stop_sig; i++) {
+            if (!paced)
+                usleep(30000);
+            w.push_back(frame());
+            if (paced && !step())
+                return false;
+        }
+        if (stop_sig)
+            return false;
+        long bad = mismatches();
+        printf("  %-12s %-7s frames %zu p50 %lld p95 %lld max %lld us", name, paced ? "paced" : "no pans", w.size(),
+               (long long)pct(w, 50), (long long)pct(w, 95), (long long)pct(w, 100));
+        if (paced) {
+            usleep(40000);
+            counted = irqs(l1, te1) && counted;
+            long panel = counted ? l1 - l0 : -1;
+            printf(", panel frames %ld of %d pans, lost %ld, %.1f ms", panel, pans, counted ? pans - panel : -1L,
+                   (double)(t1 - t0) / 1000.0);
+        }
+        printf(", bad px %ld\n", bad);
+    }
+    return true;
+}
+
+bool restore()
+{
+    for (int r = 0; r < kRows; r++)
+        fd::copy_px(row(r), saved.data() + (size_t)r * kCols, kCols);
+    long off = 0;
+    for (size_t i = 0; i < saved.size(); i++)
+        off += map[i] != saved[i];
+    wait_done();
+    int p = pan();
+    if (p)
+        perror("tornprobe: restore pan");
+    else
+        settle();
+    printf("RESULT tornprobe copy restore: %zu px written back, %ld differ, pan %s\n", saved.size(), off,
+           p ? "failed" : "ok");
+    return off == 0 && !p;
+}
+
+int copying(int argc, char** argv)
+{
+    int n = argc > 0 ? atoi(argv[0]) : kCopyFrames;
+    if (n < 1) {
+        fprintf(stderr, "tornprobe: copy %s: want 1 or more frames\n", argv[0]);
+        return 2;
+    }
+    long l, te;
+    if (!irqs(l, te)) {
+        fprintf(stderr, "tornprobe: no lcdc-1 or slcd_vsync in /proc/interrupts\n");
+        return 1;
+    }
+    fd::BufferT<fd::X888, fd::Rot> rot;
+    fd::BufferT<fd::X888, fd::Rows> rows;
+    RotS rs = rot.surface();
+    RowsS ws = rows.surface();
+    for (int y = 0; y < kCols; y++)
+        for (int x = 0; x < kRows; x++) {
+            rs.at(x, y) = pattern(x, y);
+            ws.at(x, y) = pattern(x, y);
+        }
+    std::vector<uint32_t> strip((size_t)kStrip * kCols);
+    struct sigaction sa{};
+    sa.sa_handler = on_stop;
+    for (int s : {SIGINT, SIGTERM, SIGHUP, SIGPIPE})
+        if (sigaction(s, &sa, nullptr)) {
+            perror("tornprobe: sigaction");
+            return 1;
+        }
+    saved.assign(map, map + (size_t)kRows * kCols);
+    printf("RESULT tornprobe copy: %d frames each, %d memory row bands, tile MxP is M memory rows by P portrait rows, "
+           "strip of %d portrait columns from a %zu B scratch; memory row r column c is portrait x %d-r y c\n",
+           n, kBand, kStrip, strip.size() * sizeof strip[0], kRows - 1);
+    bool ok = copy_row("r1 straight", n, [&] { return straight(rs); }) &&
+              copy_row("r2 tile 8x16", n, [&] { return tiles(ws, 8, 16); }) &&
+              copy_row("r2b tile 8x8", n, [&] { return tiles(ws, 8, 8); }) &&
+              copy_row("r3 strip 8", n, [&] { return strips(ws, strip); });
+    if (stop_sig)
+        printf("RESULT tornprobe copy stopped: signal %d\n", (int)stop_sig);
+    bool back = restore();
+    return stop_sig ? 128 + stop_sig : ok && back ? 0 : 1;
+}
+
 }
 
 int main(int argc, char** argv)
 {
-    if (argc < 2 ||
-        (strcmp(argv[1], "photo") && strcmp(argv[1], "time") && strcmp(argv[1], "regs") && strcmp(argv[1], "idle"))) {
-        fprintf(stderr, "usage: funeos-tornprobe photo T_US[d]... | time [PERIODS] [RAW] | regs [ROUNDS] | idle [N]\n");
+    if (argc < 2 || (strcmp(argv[1], "photo") && strcmp(argv[1], "time") && strcmp(argv[1], "regs") &&
+                     strcmp(argv[1], "idle") && strcmp(argv[1], "copy"))) {
+        fprintf(stderr, "usage: funeos-tornprobe photo T_US[d]... | time [PERIODS] [RAW] | regs [ROUNDS] | idle [N] | "
+                        "copy [FRAMES]\n");
         return 2;
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -731,6 +925,7 @@ int main(int argc, char** argv)
     int rc = !strcmp(argv[1], "photo") ? photo(argc - 2, argv + 2)
              : !strcmp(argv[1], "regs")  ? regs(argc - 2, argv + 2)
              : !strcmp(argv[1], "idle")  ? idle(argc - 2, argv + 2)
+             : !strcmp(argv[1], "copy")  ? copying(argc - 2, argv + 2)
                                          : timing(argc - 2, argv + 2);
     munmap(m, fix.smem_len);
     close(fb);

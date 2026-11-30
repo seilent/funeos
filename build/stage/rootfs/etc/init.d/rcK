@@ -106,6 +106,7 @@ touch_off() {
         sleep 0.2
         i=$((i + 1))
     done
+    kill -0 $p 2> /dev/null && say "touch suspend still running after 5 s"
     kill -9 $p 2> /dev/null
 }
 

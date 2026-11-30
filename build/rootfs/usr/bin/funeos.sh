@@ -71,6 +71,7 @@ pendsaid=0
 hung=0
 tainted_seen=0
 bleft=
+tstuck=
 asked=0
 refilled=0
 seen_h=0
@@ -1778,15 +1779,30 @@ watch() {
     marks exit
 }
 
+blank_pair() {
+    local e=0
+    [ "$2" = 0 ] || echo 4 > "$1" || e=3
+    echo 0 > "$1" || e=$((e + 4))
+    return $e
+}
+
 touch_pair() {
-    local b f w=4 h=$hung rc=0
+    local b f w=4 h=$hung rc=0 a x st
     read -r b 2> /dev/null < "$r/etc/funeos/touchfb"
     [ -n "$b" ] || return 0
+    if [ -n "$tstuck" ] && read -r a x st x 2> /dev/null < "/proc/$tstuck/stat" && [ "$st" != Z ]; then
+        say "touch pair skipped, blank_pair $tstuck still running"
+        return 0
+    fi
+    tstuck=
     f=$r/sys/class/graphics/$b/blank
     [ ! -e "$t/funeos.touchoff" ] || w=0
-    bounded_for 5 sh -c 'r=0; [ "$2" = 0 ] || echo 4 > "$1" || r=3; echo 0 > "$1" || r=$((r + 4)); exit $r' sh "$f" $w ||
-        rc=$?
+    bounded_for 5 blank_pair "$f" $w || rc=$?
     hung=$h
+    if [ -n "$bleft" ]; then
+        tstuck=$bleft
+        return 0
+    fi
     case $rc in 3 | 7) say "touch suspend not written to $f" ;; esac
     case $rc in 4 | 7) say "touch resume not written to $f" ;; esac
     rm -f "$t/funeos.touchoff"

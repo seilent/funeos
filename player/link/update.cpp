@@ -3,6 +3,7 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../lib/art.h"
+#include "../sys/fwlist.h"
 #include "../ui/app.h"
 #include "server.h"
 
@@ -92,33 +93,66 @@ std::string text_of(UpdCode c, uint8_t code)
 
 }
 
+bool LinkServer::pushing(bool pkg) const
+{
+    return std::any_of(peers_.begin(), peers_.end(),
+                       [&](const std::unique_ptr<Peer>& o) { return (pkg ? o->pkg : o->upd) && !o->s->closed(); });
+}
+
+void LinkServer::upd_abort(Peer& p, bool pkg, uint32_t offset, uint8_t code, int64_t now)
+{
+    LinkWriter w;
+    w.u32(pkg ? proto::tag::PKG_ABORT::offset : proto::tag::UPD_ABORT::offset, offset)
+        .u8(pkg ? proto::tag::PKG_ABORT::code : proto::tag::UPD_ABORT::code, code);
+    p.s->push(pkg ? proto::msg::PKG_ABORT : proto::msg::UPD_ABORT, w, now);
+    (pkg ? p.pkg : p.upd) = false;
+}
+
+void LinkServer::upd_data(Peer& p, LinkCommand& c, bool pkg, int64_t now)
+{
+    const LinkField* d = c.body.get("data");
+    size_t chunk = (size_t)(pkg ? proto::pkgChunk : proto::updChunk);
+    if (p.refused || !art_ || !(pkg ? p.pkg : p.upd) || !d || d->s.size() > chunk)
+        return;
+    uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
+    if (card_cause()) {
+        card_state(p, now);
+        log_info("funeos: companion %s aborted, %s\n", pkg ? "package" : "update", kCardUnavailable);
+        upd_abort(p, pkg, offset, card_abort(p), now);
+        return;
+    }
+    UpdJob j;
+    j.id = ++req_;
+    j.kind = UpdJob::Data;
+    j.offset = offset;
+    j.bytes.assign(d->s.begin(), d->s.end());
+    j.pkg = pkg;
+    art_->update(std::move(j));
+}
+
+void LinkServer::upd_abort_all(const UpdDone& d, int64_t now)
+{
+    for (auto& p : peers_)
+        if ((d.pkg ? p->pkg : p->upd) && !p->s->closed()) {
+            bool card = d.code == UpdCode::Busy && card_cause();
+            if (card)
+                card_state(*p, now);
+            log_info("funeos: companion %s aborted at %u, code %d\n", d.pkg ? "package" : "update", d.offset,
+                     (int)d.code);
+            upd_abort(*p, d.pkg, d.offset, card ? card_abort(*p) : abort_of(d.code), now);
+            tick(*p, now);
+        }
+}
+
 void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
 {
     namespace m = proto::msg;
     if (c.type == m::UPD_ABORT)
         return;
+    if (c.type == m::UPD_DATA)
+        return upd_data(p, c, false, now);
     UpdJob j;
     j.id = ++req_;
-    if (c.type == m::UPD_DATA) {
-        const LinkField* d = c.body.get("data");
-        if (p.refused || !art_ || !p.upd || !d || d->s.size() > (size_t)proto::updChunk)
-            return;
-        if (card_cause()) {
-            card_state(p, now);
-            LinkWriter w;
-            w.u32(proto::tag::UPD_ABORT::offset, (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX))
-                .u8(proto::tag::UPD_ABORT::code, card_abort(p));
-            log_info("funeos: companion update aborted, %s\n", kCardUnavailable);
-            p.s->push(proto::msg::UPD_ABORT, w, now);
-            p.upd = false;
-            return;
-        }
-        j.kind = UpdJob::Data;
-        j.offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
-        j.bytes.assign(d->s.begin(), d->s.end());
-        art_->update(std::move(j));
-        return;
-    }
     uint8_t code = 0;
     std::string why;
     if (p.refused)
@@ -139,7 +173,10 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         const LinkField* sf = c.body.get("sig");
         if (sf)
             j.sig.assign(sf->s.begin(), sf->s.end());
-        if (art_->update_held())
+        bool other = in_flight(p, m::PKG_BEGIN);
+        if (!other)
+            p.pkg = false;
+        if (other || art_->update_held() || pushing(true))
             code = proto::err::busy;
         else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
                  c.body.u("size") > UINT32_MAX || !hex32(c.body.str("md5")))
@@ -183,24 +220,10 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
 
 void LinkServer::update_done(UpdDone& d, int64_t now)
 {
-    if (d.kind == UpdJob::Data) {
-        for (auto& p : peers_)
-            if (p->upd && !p->s->closed()) {
-                bool card = d.code == UpdCode::Busy && card_cause();
-                if (card)
-                    card_state(*p, now);
-                LinkWriter w;
-                w.u32(proto::tag::UPD_ABORT::offset, d.offset)
-                    .u8(proto::tag::UPD_ABORT::code, card ? card_abort(*p) : abort_of(d.code));
-                log_info("funeos: companion update aborted at %u, code %d\n", d.offset, (int)d.code);
-                p->s->push(proto::msg::UPD_ABORT, w, now);
-                p->upd = false;
-                tick(*p, now);
-            }
-        return;
-    }
+    if (d.kind == UpdJob::Data)
+        return upd_abort_all(d, now);
     if (d.kind == UpdJob::End && d.code == UpdCode::Ok)
-        app_.link_update_ready(now);
+        app_.link_update_ready(now, false);
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;
@@ -222,6 +245,122 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         LinkWriter w;
         if (d.kind == UpdJob::Begin)
             w.u32(proto::tag::UPD_BEGIN_reply::offset, d.offset);
+        p->s->reply(q.c, w, now);
+    }
+    tick(*p, now);
+}
+
+void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    if (c.type == m::PKG_DATA)
+        return upd_data(p, c, true, now);
+    UpdJob j;
+    j.id = ++req_;
+    j.pkg = true;
+    if (!p.s->app_bit(proto::feature::playerPkg)) {
+        p.s->fail(c, proto::err::unknown, "unknown", now);
+        return;
+    }
+    uint8_t code = 0;
+    if (p.refused)
+        code = proto::err::refused;
+    else if (!art_)
+        code = proto::err::busy;
+    else if (card_cause()) {
+        p.pkg = false;
+        fail_card(p, c, now);
+        return;
+    }
+    const char* name = c.type == m::PKG_BEGIN ? "PKG_BEGIN" : "PKG_END";
+    if (!code && (in_flight(p, m::PKG_BEGIN) || in_flight(p, m::PKG_END))) {
+        log_info("funeos: companion %s seq %u, busy, one in flight\n", name, c.seq);
+        p.s->fail(c, proto::err::busy, link_err_text(proto::err::busy), now);
+        return;
+    }
+    if (const LinkField* hf = c.body.get("sha"))
+        j.sha.assign(hf->s.begin(), hf->s.end());
+    const LinkField* sf = c.body.get("sig");
+    std::string why;
+    if (!code && art_->update_held())
+        code = proto::err::busy;
+    else if (!code && j.sha.size() != sig::kShaLen)
+        code = proto::err::badValue;
+    else if (c.type == m::PKG_BEGIN && !code) {
+        bool other = in_flight(p, m::UPD_BEGIN);
+        if (!other)
+            p.upd = false;
+        if (other || pushing(false))
+            code = proto::err::busy;
+        else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
+                 c.body.u("size") > UINT32_MAX)
+            code = proto::err::badValue;
+        else if (!sf || sf->s.size() > sig::kPlStatementMax) {
+            code = proto::err::badSignature;
+            why = fw_pl_why("signature", "");
+        } else if (!app_.link_battery_ok())
+            code = proto::err::refused;
+        else
+            j.sig.assign(sf->s.begin(), sf->s.end());
+    } else if (!code && !p.pkg) {
+        code = proto::err::badValue;
+    }
+    j.kind = c.type == m::PKG_BEGIN ? UpdJob::Begin : UpdJob::End;
+    j.size = (uint32_t)std::min<uint64_t>(c.body.u("size"), UINT32_MAX);
+    j.build = hello_.image_build;
+    if (code && why.empty())
+        why = link_err_text(code);
+    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? why.c_str() : "queued");
+    if (code) {
+        if (c.type == m::PKG_BEGIN)
+            p.pkg = false;
+        p.s->fail(c, code, why, now);
+        return;
+    }
+    p.pkg = c.type == m::PKG_BEGIN;
+    Pending q;
+    q.id = j.id;
+    q.gen = p.gen;
+    q.c.type = c.type;
+    q.c.flags = c.flags;
+    q.c.seq = c.seq;
+    pending_.push_back(std::move(q));
+    c.deferred = true;
+    art_->update(std::move(j));
+}
+
+void LinkServer::pkg_done(UpdDone& d, int64_t now)
+{
+    if (d.kind == UpdJob::Data)
+        return upd_abort_all(d, now);
+    if (d.kind == UpdJob::End && d.code == UpdCode::Ok)
+        app_.link_update_ready(now, true);
+    auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
+    if (it == pending_.end())
+        return;
+    Pending q = std::move(*it);
+    pending_.erase(it);
+    Peer* p = peer(q.gen);
+    if (!p)
+        return;
+    if (d.code != UpdCode::Ok || d.kind == UpdJob::End)
+        p->pkg = false;
+    log_info("funeos: companion %s reply %d %s, offset %u\n", d.kind == UpdJob::Begin ? "PKG_BEGIN" : "PKG_END",
+             (int)d.code, d.word.c_str(), d.offset);
+    if (d.code == UpdCode::Busy && card_cause()) {
+        fail_card(*p, q.c, now);
+    } else if (d.code != UpdCode::Ok) {
+        uint8_t code = err_of(d.code, true);
+        std::string why = text_of(d.code, code);
+        if (!d.word.empty())
+            why = fw_pl_why(d.word, "for fune " + d.pin_version);
+        else if (d.code == UpdCode::Md5)
+            why = link_err_text(code);
+        p->s->fail(q.c, code, why, now);
+    } else {
+        LinkWriter w;
+        if (d.kind == UpdJob::Begin)
+            w.u32(proto::tag::PKG_BEGIN_reply::offset, d.offset);
         p->s->reply(q.c, w, now);
     }
     tick(*p, now);

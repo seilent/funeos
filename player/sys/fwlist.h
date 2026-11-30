@@ -54,6 +54,7 @@ struct FwLineCtx {
 using FwClock = int64_t (*)();
 
 bool fw_hex32(const std::string& s);
+bool fw_name_ok(const std::string& s);
 std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5);
 std::string fw_shown(const std::string& claim, const std::string& build, const std::string& file);
 bool fw_record(const std::string& text, const std::string& board, FwRecord& out);

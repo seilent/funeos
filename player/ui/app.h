@@ -609,7 +609,7 @@ public:
     bool link_card_mounted() const { return !link_card_busy(); }
     bool link_play_busy() const;
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
-    void link_update_ready(int64_t now);
+    void link_update_ready(int64_t now, bool package);
     void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }

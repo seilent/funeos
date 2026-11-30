@@ -2304,12 +2304,14 @@ bool ArtService::settle()
         upds_.clear();
         posted = true;
     }
-    if (upd_.active) {
-        UpdJob a;
-        a.kind = UpdJob::Data;
-        upd_busy(a);
-        posted = true;
-    }
+    for (bool pkg : {false, true})
+        if ((pkg ? pkg_ : upd_).active) {
+            UpdJob a;
+            a.kind = UpdJob::Data;
+            a.pkg = pkg;
+            upd_busy(a);
+            posted = true;
+        }
     if (!artists_)
         return posted;
     posted = posted || !pushes_.empty() || store_.pushing();
@@ -2480,15 +2482,17 @@ void ArtService::upd_busy(const UpdJob& j)
         upd_acked(j.id);
         return;
     }
-    if (j.kind == UpdJob::Data && !upd_.active)
+    Upd& u = j.pkg ? pkg_ : upd_;
+    if (j.kind == UpdJob::Data && !u.active)
         return;
     UpdDone d;
     d.kind = j.kind;
     d.id = j.id;
-    d.offset = j.kind == UpdJob::Data ? upd_.len : j.offset;
+    d.offset = j.kind == UpdJob::Data ? u.len : j.offset;
     d.code = UpdCode::Busy;
+    d.pkg = j.pkg;
     if (j.kind == UpdJob::Data)
-        upd_.active = false;
+        u.active = false;
     upd_done_.push_back(d);
 }
 
@@ -2496,18 +2500,21 @@ void ArtService::upd_sweep()
 {
     if (card_root_.empty())
         return;
-    DIR* d = opendir(upd_dir().c_str());
-    if (!d)
-        return;
     int64_t now = (int64_t)time(nullptr);
-    while (dirent* e = readdir(d)) {
-        std::string fn = e->d_name, p = upd_dir() + "/" + fn;
-        struct stat st;
-        bool ours = fn.size() > 5 && (fn.compare(fn.size() - 5, 5, ".part") == 0 || fn.compare(fn.size() - 4, 4, ".inf") == 0);
-        if (ours && stat(p.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - kUpdStaleS)
-            unlink(p.c_str());
+    for (const std::string& dir : {upd_dir(), pkg_dir()}) {
+        DIR* d = opendir(dir.c_str());
+        if (!d)
+            continue;
+        while (dirent* e = readdir(d)) {
+            std::string fn = e->d_name, p = dir + "/" + fn;
+            struct stat st;
+            bool ours = fn.size() > 5 &&
+                        (fn.compare(fn.size() - 5, 5, ".part") == 0 || fn.compare(fn.size() - 4, 4, ".inf") == 0);
+            if (ours && stat(p.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - kUpdStaleS)
+                unlink(p.c_str());
+        }
+        closedir(d);
     }
-    closedir(d);
 }
 
 namespace {
@@ -2592,9 +2599,9 @@ bool ArtService::upd_kept() const
     return (upd_floor_.load() == 0 && kept_record(card_root_)) || kernel_keeps_card();
 }
 
-void ArtService::upd_drop()
+void ArtService::upd_drop(const Upd& u)
 {
-    std::string base = upd_dir() + "/" + board::kUpdateFile;
+    std::string base = &u == &pkg_ ? pkg_dir() + "/" + board::kPlayerFile : upd_dir() + "/" + board::kUpdateFile;
     unlink((base + ".part").c_str());
     unlink((base + ".inf").c_str());
     unlink((base + ".sig.part").c_str());
@@ -2654,7 +2661,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
     }
     if ((uint64_t)(j.size - len) + reserve > free_b) {
         if (!resume)
-            upd_drop();
+            upd_drop(upd_);
         return UpdCode::NoSpace;
     }
     upd_.active = true;
@@ -2760,11 +2767,165 @@ void ArtService::upd_recover()
                 sig::check_seq(st, upd_floor_.load()) == sig::FwCheck::Ok;
     if (!good) {
         fprintf(stderr, "funeos: update part at full length fails its check, dropped\n");
-        upd_drop();
+        upd_drop(upd_);
         return;
     }
     if (upd_store(sig) == UpdCode::Ok)
         log_info("funeos: update part at full length checked and stored\n");
+}
+
+static_assert(kPlslotIface == 2);
+
+UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
+{
+    if (upd_hold_.load())
+        return UpdCode::Busy;
+    if (card_root_.empty())
+        return UpdCode::WriteError;
+    struct stat fs;
+    if (lstat((data_ + "/dev/funeos").c_str(), &fs) == 0 || errno != ENOENT) {
+        d.word = "dev";
+        return UpdCode::BadValue;
+    }
+    sig::PlStatement st;
+    uint64_t tail = j.sig.size() + sig::kFwTrailerTail;
+    sig::PlCheck c = sig::PlCheck::Signature;
+    if (sig::parse_pl((const uint8_t*)j.sig.data(), j.sig.size(), st))
+        c = j.size < tail + st.notes_size ? sig::PlCheck::Size
+                                          : sig::check_pl(st, board::kName, j.size - tail - st.notes_size);
+    std::string hash = statement_hash(j.sig);
+    if (c == sig::PlCheck::Ok && hash != pkg_verified_) {
+        upd_verifies_++;
+        c = sig::verify_pl(st);
+        if (c == sig::PlCheck::Ok)
+            pkg_verified_ = hash;
+    }
+    if (c == sig::PlCheck::Ok && !fw_name_ok(st.version))
+        c = sig::PlCheck::Signature;
+    if (c != sig::PlCheck::Ok) {
+        d.word = sig::pl_reason(c);
+        return UpdCode::Signature;
+    }
+    if (hex_of(st.pin, sig::kPinLen) != j.build) {
+        d.word = "pin";
+        d.pin_version = st.pin_version;
+        return UpdCode::Signature;
+    }
+    if (st.seq < sig::running_seq()) {
+        d.word = "older";
+        return UpdCode::Older;
+    }
+    pkg_.active = false;
+    std::string base = pkg_dir() + "/" + board::kPlayerFile;
+    std::string part = base + ".part", inf = base + ".inf", sigp = base + ".sig.part";
+    std::string want =
+        std::to_string(j.size) + " " + hex_of((const uint8_t*)j.sha.data(), j.sha.size()) + " " + hash + "\n";
+    std::vector<uint8_t> have, held;
+    bool resume = append_ok_.load() && read_file(inf, have, 256) && std::string(have.begin(), have.end()) == want &&
+                  stat(part.c_str(), &fs) == 0 && (uint64_t)fs.st_size <= j.size;
+    uint32_t len = resume ? (uint32_t)fs.st_size : 0;
+    errno = 0;
+    if (!resume) {
+        int fd = mkdirs(pkg_dir()) ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+        bool ok = fd >= 0 && ::close(fd) == 0 && write_atomic(sigp, j.sig.data(), j.sig.size()) &&
+                  write_atomic(inf, want.data(), want.size());
+        if (!ok)
+            return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
+    } else if (!(read_file(sigp, held, sig::kPlStatementMax) && std::string(held.begin(), held.end()) == j.sig) &&
+               !write_atomic(sigp, j.sig.data(), j.sig.size())) {
+        return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
+    }
+    struct statvfs v {};
+    uint64_t free_b = statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+    uint64_t reserve;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        reserve = upd_reserve_;
+        if (upd_free_ >= 0)
+            free_b = (uint64_t)upd_free_;
+    }
+    if ((uint64_t)(j.size - len) + reserve > free_b) {
+        if (!resume)
+            upd_drop(pkg_);
+        return UpdCode::NoSpace;
+    }
+    pkg_.active = true;
+    pkg_.size = j.size;
+    pkg_.len = len;
+    pkg_.sha = j.sha;
+    pkg_.sig = j.sig;
+    pkg_.pl = st;
+    d.offset = len;
+    return UpdCode::Ok;
+}
+
+UpdCode ArtService::pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return UpdCode::WriteError;
+    sig::Sha256 h, e;
+    std::vector<uint8_t> buf(64u << 10);
+    std::string notes;
+    uint64_t lo = pkg_.pl.size, hi = lo + pkg_.pl.notes_size;
+    UpdCode code = UpdCode::Ok;
+    for (off_t at = 0;;) {
+        if (holding_.load()) {
+            code = UpdCode::Busy;
+            break;
+        }
+        ssize_t r = pread(fd, buf.data(), buf.size(), at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r < 0)
+            code = UpdCode::WriteError;
+        if (r <= 0)
+            break;
+        h.add(buf.data(), (size_t)r);
+        if ((uint64_t)at < pkg_.pl.size)
+            e.add(buf.data(), (size_t)std::min<uint64_t>((uint64_t)r, pkg_.pl.size - (uint64_t)at));
+        uint64_t a = std::max<uint64_t>((uint64_t)at, lo), b = std::min<uint64_t>((uint64_t)at + (uint64_t)r, hi);
+        if (a < b)
+            notes.append((const char*)buf.data() + (a - (uint64_t)at), (size_t)(b - a));
+        at += r;
+    }
+    sig::PlStatement st;
+    uint64_t n = 0;
+    uint8_t ns[sig::kShaLen];
+    sig::sha256(notes.data(), notes.size(), ns);
+    tail = code == UpdCode::Ok && sig::pl_read(fd, pkg_.size, board::kName, st, n) == sig::PlCheck::Ok &&
+           st.body == pkg_.pl.body && memcmp(st.sig, pkg_.pl.sig, sizeof st.sig) == 0 &&
+           notes.size() == pkg_.pl.notes_size && memcmp(ns, pkg_.pl.notes_sha, sizeof ns) == 0 &&
+           sig::changes_problem(notes.data(), notes.size(), pkg_.pl.version).empty();
+    ::close(fd);
+    if (code == UpdCode::Ok) {
+        h.end(sha);
+        e.end(elf);
+    }
+    return code;
+}
+
+UpdCode ArtService::pkg_store()
+{
+    std::string base = pkg_dir() + "/" + board::kPlayerFile, part = base + ".part";
+    std::string dir = card_root_ + "/funeos-player";
+    std::string dst = dir + "/" + board::kName + "-player-" + pkg_.pl.version + ".fnpl";
+    errno = 0;
+    int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && fsync(fd) == 0;
+    ok = fd >= 0 && ::close(fd) == 0 && ok;
+    if (ok && upd_hold_.load())
+        return UpdCode::Busy;
+    ok = ok && mkdirs(dir) && rename(part.c_str(), dst.c_str()) == 0;
+    UpdCode code = ok ? UpdCode::Ok : errno == EROFS ? UpdCode::ReadOnly : UpdCode::WriteError;
+    if (ok) {
+        unlink((base + ".inf").c_str());
+        unlink((base + ".sig.part").c_str());
+        fsync_dir(dir);
+        fsync_dir(pkg_dir());
+        stat_card();
+    }
+    return code;
 }
 
 void ArtService::upd_job(UpdJob& j)
@@ -2776,7 +2937,8 @@ void ArtService::upd_job(UpdJob& j)
     UpdDone d;
     d.kind = j.kind;
     d.id = j.id;
-    if (board::kUpdateKind == board::UpdateKind::None) {
+    d.pkg = j.pkg;
+    if (!j.pkg && board::kUpdateKind == board::UpdateKind::None) {
         if (j.kind == UpdJob::Data)
             return;
         d.code = UpdCode::BadValue;
@@ -2784,18 +2946,20 @@ void ArtService::upd_job(UpdJob& j)
         upd_done_.push_back(d);
         return;
     }
-    std::string part = upd_dir() + "/" + board::kUpdateFile + ".part";
+    Upd& u = j.pkg ? pkg_ : upd_;
+    std::string part = j.pkg ? pkg_dir() + "/" + board::kPlayerFile + ".part"
+                             : upd_dir() + "/" + board::kUpdateFile + ".part";
     if (j.kind == UpdJob::Begin) {
-        d.code = upd_begin(j, d.offset);
+        d.code = j.pkg ? pkg_begin(j, d) : upd_begin(j, d.offset);
     } else if (j.kind == UpdJob::Data) {
-        if (!upd_.active)
+        if (!u.active)
             return;
-        d.offset = upd_.len;
+        d.offset = u.len;
         if (upd_hold_.load()) {
             d.code = UpdCode::Busy;
-        } else if (j.offset != upd_.len) {
+        } else if (j.offset != u.len) {
             d.code = UpdCode::Offset;
-        } else if ((uint64_t)j.offset + j.bytes.size() > upd_.size) {
+        } else if ((uint64_t)j.offset + j.bytes.size() > u.size) {
             d.code = UpdCode::BadValue;
         } else {
             errno = 0;
@@ -2805,12 +2969,33 @@ void ArtService::upd_job(UpdJob& j)
             if (fd >= 0)
                 ::close(fd);
             if (ok) {
-                upd_.len += (uint32_t)j.bytes.size();
+                u.len += (uint32_t)j.bytes.size();
                 return;
             }
             d.code = err == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
         }
-        upd_.active = false;
+        u.active = false;
+    } else if (j.pkg) {
+        uint8_t sha[sig::kShaLen], elf[sig::kShaLen];
+        bool tail = false;
+        UpdCode read = UpdCode::Ok;
+        if (!pkg_.active || pkg_.len != pkg_.size) {
+            d.code = UpdCode::BadValue;
+        } else if (upd_hold_.load()) {
+            d.code = UpdCode::Busy;
+        } else if ((read = pkg_sums(part, sha, elf, tail)) != UpdCode::Ok) {
+            d.code = read;
+        } else if (j.sha != pkg_.sha || std::string((const char*)sha, sizeof sha) != pkg_.sha) {
+            d.code = UpdCode::Md5;
+            upd_drop(pkg_);
+        } else if (!tail || memcmp(elf, pkg_.pl.sha, sizeof elf) != 0) {
+            d.code = UpdCode::Signature;
+            d.word = "signature";
+            upd_drop(pkg_);
+        } else {
+            d.code = pkg_store();
+        }
+        pkg_.active = false;
     } else {
         std::string sum;
         uint8_t sha[sig::kShaLen];
@@ -2825,10 +3010,10 @@ void ArtService::upd_job(UpdJob& j)
             d.code = read;
         } else if (sum != upd_.md5 || j.md5 != upd_.md5) {
             d.code = UpdCode::Md5;
-            upd_drop();
+            upd_drop(upd_);
         } else if (memcmp(sha, upd_.st.sha, sizeof sha) != 0) {
             d.code = UpdCode::Signature;
-            upd_drop();
+            upd_drop(upd_);
         } else {
             d.code = upd_store(upd_.sig);
         }

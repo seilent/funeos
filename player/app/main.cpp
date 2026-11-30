@@ -11881,6 +11881,10 @@ int main(int argc, char** argv)
     lh.backdrop_h = (uint16_t)board::kBackdropH;
     lh.features = link_features(art_up);
     lh.boot_id = link_boot_id(dirs.data + "/bootcount");
+    if (sys) {
+        lh.image_build = sys->fw_build();
+        lh.image_version = sys->fw_version();
+    }
     LinkServer companion(app, lh, link_time);
     companion.set_epoll(ep);
     companion.set_late(true);

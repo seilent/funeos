@@ -110,7 +110,7 @@ struct LinkSig {
     uint32_t speed = 100;
     uint32_t pcm_rate = 0, apps = 0;
     int pcm_format = 0, scrob_mode = 0;
-    bool pcm_dop = false, adb_off = false, gpu_off = false;
+    bool pcm_dop = false, adb_off = false, gpu_off = false, unit_low = false;
     uint8_t scrob_parked = 0;
     int64_t about_free = -1, about_total = -1;
 
@@ -130,9 +130,9 @@ struct LinkSig {
                upd_hold == o.upd_hold && buffering == o.buffering && book == o.book && stretch == o.stretch &&
                sleep_end == o.sleep_end && speed == o.speed && scan_failed == o.scan_failed &&
                folders == o.folders && svc_fav == o.svc_fav && pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
-               pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && apps == o.apps &&
-               scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode && about_free == o.about_free &&
-               about_total == o.about_total;
+               pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && unit_low == o.unit_low &&
+               apps == o.apps && scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode &&
+               about_free == o.about_free && about_total == o.about_total;
     }
 };
 
@@ -373,8 +373,8 @@ private:
         std::string device;
         LinkClass cls = LinkClass::bt;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false, phone = false, token_said_del = false, token_said_scrob = false,
-             token_said_pl = false;
+        bool refused = false, hello = false, upd = false, pkg = false, phone = false, token_said_del = false,
+             token_said_scrob = false, token_said_pl = false;
         int64_t hello_at = -1;
         int fd = -1, events = -1;
         bool ready = false;
@@ -506,8 +506,14 @@ private:
     void lyr_offset(Peer& p, LinkCommand& c, int64_t now);
     bool offset_fresh(const LrcDone& d, uint64_t id) const;
     void fill_offsets(LrcJob& j) const;
+    bool pushing(bool pkg) const;
+    void upd_abort(Peer& p, bool pkg, uint32_t offset, uint8_t code, int64_t now);
+    void upd_data(Peer& p, LinkCommand& c, bool pkg, int64_t now);
+    void upd_abort_all(const UpdDone& d, int64_t now);
     void update(Peer& p, LinkCommand& c, int64_t now);
     void update_done(UpdDone& d, int64_t now);
+    void pkg_cmd(Peer& p, LinkCommand& c, int64_t now);
+    void pkg_done(UpdDone& d, int64_t now);
     void svc_keys(Peer& p, LinkCommand& c, int64_t now);
     void scrob_auth(Peer& p, LinkCommand& c, int64_t now);
     void scrob_poll(int64_t now);

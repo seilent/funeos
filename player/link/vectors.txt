@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020018000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc00010101000104004644435002020001000302001a000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 24
+dec hello_reply 0.body.minor 26
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -766,17 +766,17 @@ dec unknown_type_push 0.flags 0x00
 dec unknown_type_push 0.seq 12
 act unknown_type_push skip
 vec unknown_type_request app
-hex unknown_type_request 00007e041900
+hex unknown_type_request 0000ff041900
 dec unknown_type_request 0.len 0
-dec unknown_type_request 0.type 0x7e
+dec unknown_type_request 0.type 0xff
 dec unknown_type_request 0.flags 0x04
 dec unknown_type_request 0.seq 25
 act unknown_type_request reply
 vec unknown_type_error dev
-hex unknown_type_error 0e007e03190001010001020700756e6b6e6f776e
+hex unknown_type_error 0e00ff03190001010001020700756e6b6e6f776e
 re unknown_type_error unknown_type_request
 dec unknown_type_error 0.len 14
-dec unknown_type_error 0.type 0x7e
+dec unknown_type_error 0.type 0xff
 dec unknown_type_error 0.flags 0x03
 dec unknown_type_error 0.seq 25
 dec unknown_type_error 0.body.code 1

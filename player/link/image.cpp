@@ -312,7 +312,10 @@ void LinkServer::art_done(int64_t now)
         art_get_done(gd, now);
     UpdDone ud;
     while (art_->take_update(ud))
-        update_done(ud, now);
+        if (ud.pkg)
+            pkg_done(ud, now);
+        else
+            update_done(ud, now);
     poll(now);
 }
 

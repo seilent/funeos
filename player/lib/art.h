@@ -247,14 +247,17 @@ struct UpdJob {
     enum Kind : uint8_t { Begin, Data, End, Hold };
     Kind kind = Begin;
     uint32_t id = 0, size = 0, offset = 0;
-    std::string md5, sig;
+    std::string md5, sha, sig, build;
     std::vector<uint8_t> bytes;
+    bool pkg = false;
 };
 
 struct UpdDone {
     UpdJob::Kind kind = UpdJob::Begin;
     uint32_t id = 0, offset = 0;
     UpdCode code = UpdCode::Ok;
+    bool pkg = false;
+    std::string word, pin_version;
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
@@ -717,12 +720,15 @@ private:
     UpdCode upd_begin(const UpdJob& j, uint32_t& offset);
     UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha);
     UpdCode upd_store(const std::string& sig);
-    void upd_drop();
     bool upd_other() const;
     bool upd_kept() const;
     void upd_recover();
     std::string upd_dir() const { return card_dir_ + "/update"; }
     void upd_sweep();
+    UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
+    UpdCode pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail);
+    UpdCode pkg_store();
+    std::string pkg_dir() const { return card_dir_ + "/player"; }
     void get_busy(const GetJob& j);
     void boot_job(BootJob& j);
     void lrc_busy(const LrcJob& j);
@@ -849,10 +855,12 @@ private:
     struct Upd {
         bool active = false;
         uint32_t size = 0, len = 0;
-        std::string md5, sig;
+        std::string md5, sha, sig;
         sig::FwStatement st;
-    } upd_;
-    std::string upd_verified_;
+        sig::PlStatement pl;
+    } upd_, pkg_;
+    void upd_drop(const Upd& u);
+    std::string upd_verified_, pkg_verified_;
     std::atomic<bool> upd_hold_{false};
     std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};
     void upd_acked(uint32_t mark);

@@ -109,6 +109,8 @@ bool fw_hex32(const std::string& s)
     return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
+bool fw_name_ok(const std::string& s) { return name_ok(s); }
+
 std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5)
 {
     if (name_ok(claim))

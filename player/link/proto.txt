@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 25
+const minor 26
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -75,6 +75,7 @@ const webPairEndMs 10000
 const webAccountMs 300000
 const webSampleMs 5000
 const playOriginsMax 16
+const pkgChunk 16320
 err unknown 1
 err badValue 2
 err busy 3
@@ -143,6 +144,7 @@ feature libPages 51
 feature nowState 52
 feature rowPages 53
 feature about 54
+feature playerPkg 56
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -338,6 +340,10 @@ tag HELLO.reply 25 webNonce bytes one
 tag HELLO.reply 26 webId bytes one
 tag HELLO.reply 27 webAccount bool one
 tag HELLO.reply 28 aboutLine AboutLine list
+tag HELLO.reply 29 imageBuild str one
+tag HELLO.reply 30 imageVersion str one
+tag HELLO.reply 31 pkgMinSeq u32 one
+tag HELLO.reply 32 pkgArmed str one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -968,6 +974,20 @@ tag LIB_INDEX.reply 1 offset u32 one
 tag LIB_INDEX.reply 2 total u32 one
 tag LIB_INDEX.reply 3 libRev u32 one
 tag LIB_INDEX.reply 4 snapRev u32 one
+msg PKG_BEGIN 0x7b app req
+tag PKG_BEGIN 1 board str one
+tag PKG_BEGIN 2 size u32 one
+tag PKG_BEGIN 3 sha bytes one
+tag PKG_BEGIN 4 sig bytes one
+tag PKG_BEGIN.reply 1 offset u32 one
+msg PKG_DATA 0x7c app push
+tag PKG_DATA 1 offset u32 one
+tag PKG_DATA 2 data bytes one
+msg PKG_END 0x7d app req
+tag PKG_END 1 sha bytes one
+msg PKG_ABORT 0x7e dev push
+tag PKG_ABORT 1 offset u32 one
+tag PKG_ABORT 2 code ABORT_CODE one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list

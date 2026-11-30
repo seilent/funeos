@@ -8568,10 +8568,10 @@ int64_t App::saver_line_due() const
     return lrc_due(lyrics_.lines, pos_seen_, pos_seen_at_, now_);
 }
 
-void App::link_update_ready(int64_t now)
+void App::link_update_ready(int64_t now, bool package)
 {
     now = step_time(now);
-    toast_.show(now, "firmware ready", "settings > system > about");
+    toast_.show(now, package ? "player ready" : "firmware ready", "settings > system > about");
 }
 
 void App::link_lyrics_changed(uint64_t id)
@@ -43230,6 +43230,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
 #ifdef FD_GL
     s.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
 #endif
+    s.unit_low = unit_low_;
     bool card_in = !storage_ && card_mounted();
     s.about_free = card_in ? card_free_mib_ : -1;
     s.about_total = card_in ? card_total_mib_ : -1;
@@ -43307,7 +43308,7 @@ std::vector<LinkAboutLine> App::link_about(bool live) const
     about_info(i);
     std::vector<LinkAboutLine> out;
     for (const SettingsPage::Item& it : SettingsPage::about_items(i, fonts_)) {
-        bool fixed = it.key == K::Version || it.key == K::Credit || it.key == K::Binary;
+        bool fixed = it.key == K::Version || it.key == K::Credit || it.key == K::Firmware || it.key == K::Binary;
         if (it.line && fixed != live)
             out.push_back({it.title, it.value, it.mixed});
     }

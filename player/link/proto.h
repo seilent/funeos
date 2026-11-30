@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "25"},
+    {"minor", "26"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -117,8 +117,9 @@ inline constexpr Const kConsts[] = {
     {"webAccountMs", "300000"},
     {"webSampleMs", "5000"},
     {"playOriginsMax", "16"},
+    {"pkgChunk", "16320"},
 };
-inline constexpr int kConstCount = 77;
+inline constexpr int kConstCount = 78;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -193,8 +194,9 @@ inline constexpr Code kFeatures[] = {
     {"nowState", 52},
     {"rowPages", 53},
     {"about", 54},
+    {"playerPkg", 56},
 };
-inline constexpr int kFeatureCount = 52;
+inline constexpr int kFeatureCount = 53;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -448,8 +450,12 @@ inline constexpr Msg kMsgs[] = {
     {"WEB_PLAY_END", 0x6b, "app", "push"},
     {"CARD_PLAN", 0x6c, "app", "req"},
     {"LIB_INDEX", 0x6d, "app", "req"},
+    {"PKG_BEGIN", 0x7b, "app", "req"},
+    {"PKG_DATA", 0x7c, "app", "push"},
+    {"PKG_END", 0x7d, "app", "req"},
+    {"PKG_ABORT", 0x7e, "dev", "push"},
 };
-inline constexpr int kMsgCount = 86;
+inline constexpr int kMsgCount = 90;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -485,6 +491,10 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 26, "webId", "bytes", Kind::Bytes, false},
     {"HELLO.reply", 27, "webAccount", "bool", Kind::Bool, false},
     {"HELLO.reply", 28, "aboutLine", "AboutLine", Kind::Rec, true},
+    {"HELLO.reply", 29, "imageBuild", "str", Kind::Str, false},
+    {"HELLO.reply", 30, "imageVersion", "str", Kind::Str, false},
+    {"HELLO.reply", 31, "pkgMinSeq", "u32", Kind::U32, false},
+    {"HELLO.reply", 32, "pkgArmed", "str", Kind::Str, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -1030,6 +1040,16 @@ inline constexpr Tag kTags[] = {
     {"LIB_INDEX.reply", 2, "total", "u32", Kind::U32, false},
     {"LIB_INDEX.reply", 3, "libRev", "u32", Kind::U32, false},
     {"LIB_INDEX.reply", 4, "snapRev", "u32", Kind::U32, false},
+    {"PKG_BEGIN", 1, "board", "str", Kind::Str, false},
+    {"PKG_BEGIN", 2, "size", "u32", Kind::U32, false},
+    {"PKG_BEGIN", 3, "sha", "bytes", Kind::Bytes, false},
+    {"PKG_BEGIN", 4, "sig", "bytes", Kind::Bytes, false},
+    {"PKG_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
+    {"PKG_DATA", 1, "offset", "u32", Kind::U32, false},
+    {"PKG_DATA", 2, "data", "bytes", Kind::Bytes, false},
+    {"PKG_END", 1, "sha", "bytes", Kind::Bytes, false},
+    {"PKG_ABORT", 1, "offset", "u32", Kind::U32, false},
+    {"PKG_ABORT", 2, "code", "ABORT_CODE", Kind::Enum, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1185,12 +1205,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 732;
+inline constexpr int kTagCount = 746;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 25;
+inline constexpr int64_t minor = 26;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1264,6 +1284,7 @@ inline constexpr int64_t webPairEndMs = 10000;
 inline constexpr int64_t webAccountMs = 300000;
 inline constexpr int64_t webSampleMs = 5000;
 inline constexpr int64_t playOriginsMax = 16;
+inline constexpr int64_t pkgChunk = 16320;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -1337,6 +1358,7 @@ inline constexpr int libPages = 51;
 inline constexpr int nowState = 52;
 inline constexpr int rowPages = 53;
 inline constexpr int about = 54;
+inline constexpr int playerPkg = 56;
 }
 
 namespace msg {
@@ -1426,6 +1448,10 @@ inline constexpr uint8_t WEB_PLAYED = 0x6a;
 inline constexpr uint8_t WEB_PLAY_END = 0x6b;
 inline constexpr uint8_t CARD_PLAN = 0x6c;
 inline constexpr uint8_t LIB_INDEX = 0x6d;
+inline constexpr uint8_t PKG_BEGIN = 0x7b;
+inline constexpr uint8_t PKG_DATA = 0x7c;
+inline constexpr uint8_t PKG_END = 0x7d;
+inline constexpr uint8_t PKG_ABORT = 0x7e;
 }
 
 namespace val {
@@ -1695,6 +1721,10 @@ inline constexpr uint8_t webNonce = 25;
 inline constexpr uint8_t webId = 26;
 inline constexpr uint8_t webAccount = 27;
 inline constexpr uint8_t aboutLine = 28;
+inline constexpr uint8_t imageBuild = 29;
+inline constexpr uint8_t imageVersion = 30;
+inline constexpr uint8_t pkgMinSeq = 31;
+inline constexpr uint8_t pkgArmed = 32;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -2492,6 +2522,26 @@ inline constexpr uint8_t offset = 1;
 inline constexpr uint8_t total = 2;
 inline constexpr uint8_t libRev = 3;
 inline constexpr uint8_t snapRev = 4;
+}
+namespace PKG_BEGIN {
+inline constexpr uint8_t board = 1;
+inline constexpr uint8_t size = 2;
+inline constexpr uint8_t sha = 3;
+inline constexpr uint8_t sig = 4;
+}
+namespace PKG_BEGIN_reply {
+inline constexpr uint8_t offset = 1;
+}
+namespace PKG_DATA {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t data = 2;
+}
+namespace PKG_END {
+inline constexpr uint8_t sha = 1;
+}
+namespace PKG_ABORT {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t code = 2;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

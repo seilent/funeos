@@ -962,6 +962,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return svc_ask(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
+    if (c.type >= m::PKG_BEGIN && c.type <= m::PKG_END)
+        return pkg_cmd(*p, c, now);
     if (c.type >= m::APP_BEGIN && c.type <= m::APP_STATE)
         return app_cmd(*p, c, now);
     if (c.type == m::BIND_ASK)
@@ -3178,6 +3180,8 @@ uint64_t link_features(bool art)
         m &= ~(1ull << f::update | 1ull << f::updSig);
     if (books_on())
         m |= 1ull << f::books;
+    if (board::kPlayerPkg)
+        m |= 1ull << f::playerPkg;
     return m;
 }
 

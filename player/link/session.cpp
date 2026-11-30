@@ -130,6 +130,11 @@ int group_of(uint8_t type)
         return proto::feature::cardFiles;
     case m::LIB_INDEX:
         return proto::feature::libPages;
+    case m::PKG_BEGIN:
+    case m::PKG_DATA:
+    case m::PKG_END:
+    case m::PKG_ABORT:
+        return proto::feature::playerPkg;
     default:
         return -1;
     }
@@ -832,6 +837,16 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     if (((hello_.features >> proto::feature::about) & 1) && app_bit(proto::feature::about))
         for (const LinkAboutLine& a : hello_.about)
             w.rec(t::aboutLine, link_about_rec(a));
+    if ((hello_.features >> proto::feature::playerPkg) & 1) {
+        if (!hello_.image_build.empty())
+            w.str(t::imageBuild, hello_.image_build);
+        if (!hello_.image_version.empty())
+            w.str(t::imageVersion, hello_.image_version);
+        if (hello_.pkg_min_seq)
+            w.u32(t::pkgMinSeq, hello_.pkg_min_seq);
+        if (!hello_.pkg_armed.empty())
+            w.str(t::pkgArmed, hello_.pkg_armed);
+    }
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     gate_at_ = now;

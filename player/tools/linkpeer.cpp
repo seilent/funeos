@@ -24,6 +24,9 @@ using Bytes = std::vector<uint8_t>;
 constexpr uint8_t kReply = pr::flagReply, kError = pr::flagError, kWant = pr::flagWant;
 constexpr uint64_t kFeatures =
     1ull << pr::feature::library | 1ull << pr::feature::artistSongs | 1ull << pr::feature::libPages;
+constexpr uint64_t kRich = 1ull << pr::feature::settings | 1ull << pr::feature::liveRows |
+                           1ull << pr::feature::rowPages | 1ull << pr::feature::playerPkg;
+constexpr size_t kStatementCap = 4096, kShaBytes = 32, kTrailerBytes = 12;
 
 int64_t mono_ms()
 {
@@ -85,6 +88,34 @@ bool find(const Bytes& b, uint8_t tag, size_t& at, size_t& n)
         i += 3 + len;
     }
     return false;
+}
+
+std::string text(const Bytes& b, uint8_t tag)
+{
+    size_t at = 0, n = 0;
+    return find(b, tag, at, n) ? std::string((const char*)b.data() + at, n) : "";
+}
+
+std::vector<Bytes> all(const Bytes& b, uint8_t tag)
+{
+    std::vector<Bytes> out;
+    for (size_t i = 0; i + 3 <= b.size();) {
+        size_t len = b[i + 1] | b[i + 2] << 8;
+        if (i + 3 + len > b.size())
+            break;
+        if (b[i] == tag)
+            out.emplace_back(b.begin() + (long)i + 3, b.begin() + (long)(i + 3 + len));
+        i += 3 + len;
+    }
+    return out;
+}
+
+std::string joined(const Bytes& b, uint8_t tag)
+{
+    std::string s;
+    for (const Bytes& x : all(b, tag))
+        s += (s.empty() ? "" : ",") + std::string(x.begin(), x.end());
+    return s;
 }
 
 uint64_t num(const Bytes& b, uint8_t tag, uint64_t none = 0)
@@ -201,14 +232,141 @@ std::string last_key(Peer& p, uint16_t& seq, uint8_t view, const std::string& pa
     return "";
 }
 
+bool read_trailer(const char* path, std::string& out, uint32_t& size)
+{
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return false;
+    unsigned char t[kTrailerBytes];
+    long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    bool ok = end >= (long)kTrailerBytes && fseek(f, end - (long)kTrailerBytes, SEEK_SET) == 0 &&
+              fread(t, 1, sizeof t, f) == sizeof t;
+    uint32_t len = ok ? (uint32_t)t[0] | (uint32_t)t[1] << 8 | (uint32_t)t[2] << 16 | (uint32_t)t[3] << 24 : 0;
+    ok = ok && len <= kStatementCap && len <= (uint64_t)end - kTrailerBytes && (uint64_t)end <= UINT32_MAX;
+    out.assign(ok ? len : 0, '\0');
+    ok = ok && fseek(f, end - (long)kTrailerBytes - (long)len, SEEK_SET) == 0 && fread(&out[0], 1, len, f) == len;
+    fclose(f);
+    size = ok ? (uint32_t)end : 0;
+    return ok;
+}
+
+void settings_lines(const Frame& f)
+{
+    std::string t = text(f.body, tg::SETTINGS::text);
+    printf("linkpeer: SETTINGS rev %llu\n", (unsigned long long)num(f.body, tg::SETTINGS::rev));
+    for (size_t at = 0; at < t.size();) {
+        size_t e = t.find('\n', at);
+        printf("linkpeer: SETTINGS %s\n", t.substr(at, e == std::string::npos ? e : e - at).c_str());
+        at = e == std::string::npos ? t.size() : e + 1;
+    }
+}
+
+bool rich(Peer& p, const Frame& hello)
+{
+    uint64_t bits = num(hello.body, tg::HELLO_reply::features);
+    printf("linkpeer: board %s bits 30 %d 53 %d 56 %d imageBuild '%s' imageVersion '%s' pkgMinSeq %llu pkgArmed '%s'\n",
+           text(hello.body, tg::HELLO_reply::board).c_str(), (int)((bits >> pr::feature::liveRows) & 1),
+           (int)((bits >> pr::feature::rowPages) & 1), (int)((bits >> pr::feature::playerPkg) & 1),
+           text(hello.body, tg::HELLO_reply::imageBuild).c_str(),
+           text(hello.body, tg::HELLO_reply::imageVersion).c_str(),
+           (unsigned long long)num(hello.body, tg::HELLO_reply::pkgMinSeq),
+           text(hello.body, tg::HELLO_reply::pkgArmed).c_str());
+    Frame f;
+    for (int64_t until = mono_ms() + 5000; p.next(f, until);) {
+        if (f.type == m::SETTINGS) {
+            settings_lines(f);
+            return true;
+        }
+        if (f.type != m::SCHEMA)
+            continue;
+        std::string pivot = text(f.body, tg::SCHEMA::pivot);
+        for (const Bytes& r : all(f.body, tg::SCHEMA::row)) {
+            std::string flags;
+            for (const Bytes& x : all(r, tg::Row::flag))
+                flags += (flags.empty() ? "" : ",") + std::to_string(x.empty() ? 0 : x[0]);
+            printf("linkpeer: SCHEMA %s %s '%s' kind %llu page '%s' values '%s' words '%s' flags '%s'\n", pivot.c_str(),
+                   text(r, tg::Row::key).c_str(), text(r, tg::Row::label).c_str(),
+                   (unsigned long long)num(r, tg::Row::kind), text(r, tg::Row::page).c_str(),
+                   joined(r, tg::Row::value).c_str(), joined(r, tg::Row::word).c_str(), flags.c_str());
+        }
+    }
+    fprintf(stderr, "linkpeer: no SETTINGS push in 5 s\n");
+    return false;
+}
+
+int set(Peer& p, const char* line, uint16_t& seq)
+{
+    Writer w;
+    w.str(tg::SET::text, line);
+    uint16_t s = ++seq;
+    std::vector<Frame> pushes;
+    Frame f;
+    if (!p.send(m::SET, kWant, s, w.b) || !p.reply(m::SET, s, f, mono_ms() + 5000, &pushes)) {
+        fprintf(stderr, "linkpeer: SET %s got no reply\n", line);
+        return 1;
+    }
+    if (f.flags & kError)
+        printf("linkpeer: SET %s code %llu '%s' refused '%s'\n", line, (unsigned long long)num(f.body, tg::error::code),
+               text(f.body, tg::error::text).c_str(), joined(f.body, tg::error::refused).c_str());
+    else
+        printf("linkpeer: SET %s rev %llu kept '%s' refused '%s'\n", line,
+               (unsigned long long)num(f.body, tg::SET_reply::rev), joined(f.body, tg::SET_reply::kept).c_str(),
+               joined(f.body, tg::SET_reply::refused).c_str());
+    for (const Frame& x : pushes)
+        if (x.type == m::SETTINGS) {
+            settings_lines(x);
+            return 0;
+        }
+    for (int64_t until = mono_ms() + 5000; p.next(f, until);)
+        if (f.type == m::SETTINGS) {
+            settings_lines(f);
+            return 0;
+        }
+    printf("linkpeer: no SETTINGS push after SET in 5 s\n");
+    return 0;
+}
+
+int pkg(Peer& p, const Frame& hello, const char* path, uint16_t& seq)
+{
+    std::string st;
+    uint32_t size = 0;
+    if (!read_trailer(path, st, size)) {
+        fprintf(stderr, "linkpeer: %s has no trailer or its statement is over %zu bytes\n", path, kStatementCap);
+        return 1;
+    }
+    std::string board = text(hello.body, tg::HELLO_reply::board);
+    Bytes sha(kShaBytes);
+    Writer w;
+    w.str(tg::PKG_BEGIN::board, board)
+        .u32(tg::PKG_BEGIN::size, size)
+        .raw(tg::PKG_BEGIN::sha, sha.data(), sha.size())
+        .str(tg::PKG_BEGIN::sig, st);
+    uint16_t s = ++seq;
+    Frame f;
+    if (!p.send(m::PKG_BEGIN, kWant, s, w.b) || !p.reply(m::PKG_BEGIN, s, f, mono_ms() + 15000)) {
+        fprintf(stderr, "linkpeer: PKG_BEGIN %s got no reply\n", path);
+        return 1;
+    }
+    if (f.flags & kError)
+        printf("linkpeer: PKG_BEGIN %s code %llu '%s'\n", path, (unsigned long long)num(f.body, tg::error::code),
+               text(f.body, tg::error::text).c_str());
+    else
+        printf("linkpeer: PKG_BEGIN %s offset %llu\n", path,
+               (unsigned long long)num(f.body, tg::PKG_BEGIN_reply::offset));
+    return 0;
+}
+
 }
 
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        fprintf(stderr, "usage: funeos-linkpeer SOCKET VIEW KEY|@last [PARENT] [COUNT] [GAP_MS]\n");
+        fprintf(stderr, "usage: funeos-linkpeer SOCKET VIEW KEY|@last [PARENT] [COUNT] [GAP_MS]\n"
+                        "       funeos-linkpeer SOCKET pkg FILE\n"
+                        "       funeos-linkpeer SOCKET set KEY=VALUE\n");
         return 2;
     }
+    bool pkg_mode = strcmp(argv[2], "pkg") == 0, set_mode = strcmp(argv[2], "set") == 0;
     uint8_t view = (uint8_t)atoi(argv[2]);
     std::string key = argv[3], parent = argc > 4 ? argv[4] : "";
     int count = argc > 5 ? atoi(argv[5]) : 1, gap = argc > 6 ? atoi(argv[6]) : 0;
@@ -222,13 +380,19 @@ int main(int argc, char** argv)
         .u16(tg::HELLO::major, (uint16_t)pr::major)
         .u16(tg::HELLO::minor, (uint16_t)pr::minor)
         .str(tg::HELLO::appVersion, "linkpeer")
-        .u64(tg::HELLO::features, kFeatures);
+        .u64(tg::HELLO::features, pkg_mode || set_mode ? kRich : kFeatures);
     Frame f;
     uint16_t seq = 1;
     if (!p.send(m::HELLO, kWant, seq, h.b) || !p.reply(m::HELLO, seq, f, mono_ms() + 5000) || (f.flags & kError)) {
         fprintf(stderr, "linkpeer: no HELLO reply\n");
         return 1;
     }
+    if ((pkg_mode || set_mode) && !rich(p, f))
+        return 1;
+    if (pkg_mode)
+        return pkg(p, f, argv[3], seq);
+    if (set_mode)
+        return set(p, argv[3], seq);
     uint32_t lib = (uint32_t)num(f.body, tg::HELLO_reply::libRev);
     if (!((num(f.body, tg::HELLO_reply::features) >> pr::feature::libPages) & 1)) {
         fprintf(stderr, "linkpeer: the device has no bit 51\n");

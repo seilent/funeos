@@ -87,6 +87,8 @@ killed=0
 orphan=0
 rtk=0
 crec=0
+gate_v=
+gate_own=
 dkill=0
 ms=
 mw=
@@ -780,6 +782,7 @@ marks() {
         rm -f "$net"
         [ "$board" = ap80 ] && grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null &&
             { echo boot 2> /dev/null > "$r/proc/jz/reset/reset" || say "boot not written to /proc/jz/reset/reset"; }
+        [ $fam = ap80 ] && rm -f "$d/crashnet.build"
         true > "$t/funeos.n0"
         say healthy
     fi
@@ -942,6 +945,14 @@ EOF
     return 1
 }
 
+gate_back() {
+    if [ -n "$gate_own" ]; then
+        umount "$gate_v" 2> /dev/null
+    elif [ -n "$gate_v" ]; then
+        bounded "$r/bin/mount" -o remount,rw "$gate_v"
+    fi
+}
+
 recovery_gate() {
     local v= m x dev n f rc seq=0 own=
     mtp_strays
@@ -966,6 +977,16 @@ recovery_gate() {
         bounded "$r/bin/mount" -o ro "$dev" "$v" ||
             { gate_msg "card $dev not mounted read only" "The card does not mount."; return 1; }
         own=1
+    fi
+    gate_v=$v
+    gate_own=$own
+    f=
+    for n in $rnames; do
+        { [ -e "$v/$n" ] || [ -L "$v/$n" ]; } && f=1
+    done
+    if [ -z "$f" ]; then
+        gate_back
+        crash_dead "crash net: no card image" "It crashed 3 times in a row."
     fi
     for n in $rnames; do
         f=$v/$n
@@ -1080,6 +1101,10 @@ crashnet() {
         say "$w, crash net, no rescue"
         [ $e = crash ] || crash_dead "$q" "$l"
         crash_dead
+    fi
+    if [ $fam = ap80 ]; then
+        say "$w, crash net, no recovery"
+        crash_dead "$q" "$l"
     fi
 }
 
@@ -2666,8 +2691,13 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         elif [ $n -ge 3 ]; then
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
+            elif [ -n "$build" ] && [ "$(cat "$d/crashnet.build" 2> /dev/null)" = "$build" ]; then
+                crash_dead "crash net: mark names this build" "It crashed 3 times in a row."
             elif ! recovery_gate; then
                 quit "crash net"
+            elif [ -z "$build" ] || ! { put "$d/crashnet.build" "$build" && sync; }; then
+                gate_back
+                crash_dead "crash net mark not written" "The crash record is not written."
             elif put_n 0; then
                 say "n $n, recovery"
                 recovery

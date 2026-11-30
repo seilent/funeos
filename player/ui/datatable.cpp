@@ -177,6 +177,11 @@ const std::vector<DataPath>& data_paths()
         {"dev/funecon*", S},
         {"bt/funecon.bonds", S},
         {"bt/pairing.pending", S},
+        {"player/", S},
+        {"player.new/", S},
+        {"player.gone/", S},
+        {"player.job", S},
+        {"player.result", S},
         {"runs", T},
         {"crashnet", T},
         {"crashnet.build", T},
@@ -207,6 +212,7 @@ const std::vector<DataPath>& data_paths()
         {"sdmnt-stray.*", K},
         {"setup/", K},
         {"model", K},
+        {"player.floor", K},
     };
     return paths;
 }

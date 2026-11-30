@@ -20,7 +20,7 @@ if [[ ! -f $sdk/.ok ]]; then
     echo "kernel: extracting the SDK kernel and toolchain"
     rm -rf "$sdk"
     mkdir -p "$sdk"
-    tar --no-same-owner -I lbzip2 -xf /sdk.tar.bz2 -C "$sdk" --strip-components=1 --wildcards \
+    tar --no-same-owner -I lbzip2 -xf /sdk.tar.bz2 -C "$sdk" --strip-components=1 --exclude=.git --wildcards \
         '*/kernel/kernel-4.4.94/*' '*/prebuilts/toolchains/mips-gcc720-glibc229/*'
     touch "$sdk/.ok"
 fi

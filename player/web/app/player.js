@@ -62,6 +62,8 @@ export class Player {
     this.refetch = false;
     this.asking = null;
     this.waitPre = false;
+    this.waitLead = false;
+    this.idle = false;
     this.cut = false;
     this.unplayable = new Set();
     this.ctx = null;
@@ -106,6 +108,7 @@ export class Player {
       this.changed();
     }));
     a.addEventListener('play', mine(() => {
+      this.idle = false;
       this.changed();
       this.through();
     }));
@@ -123,6 +126,20 @@ export class Player {
     }));
     a.addEventListener('ended', mine(() => this.ended()));
     a.addEventListener('timeupdate', mine(() => this.time()));
+    const led = () => {
+      if (this.waitLead && this.lead()) {
+        this.waitLead = false;
+        this.prefetch();
+      }
+    };
+    a.addEventListener('progress', mine(() => {
+      this.idle = false;
+    }));
+    a.addEventListener('suspend', mine(() => {
+      this.idle = true;
+      led();
+    }));
+    a.addEventListener('canplaythrough', mine(led));
     a.addEventListener('error', () => {
       if (a === this.audio)
         this.broke();
@@ -329,12 +346,26 @@ export class Player {
     }
   }
 
+  lead() {
+    const a = this.audio;
+    if (!this.play)
+      return false;
+    if (this.idle && a.readyState === a.HAVE_ENOUGH_DATA)
+      return true;
+    const b = a.buffered;
+    for (let i = 0; i < b.length; i++)
+      if (b.start(i) <= a.currentTime && a.currentTime <= b.end(i))
+        return b.end(i) >= a.duration;
+    return false;
+  }
+
   async fetchNext() {
     const row = this.wanted();
     if (this.pre && this.pre.row === row && !this.pre.dead)
       return;
     this.dropPre();
-    if (!row)
+    this.waitLead = !!row && !this.lead();
+    if (!row || this.waitLead)
       return;
     let rep;
     try {
@@ -344,8 +375,10 @@ export class Player {
         this.waitPre = true;
       return;
     }
-    if (this.wanted() !== row || this.pre) {
+    const late = this.wanted() !== row || !!this.pre;
+    if (late || !this.lead()) {
       this.app.push('WEB_PLAY_END', { playId: rep.playId });
+      this.waitLead = !late;
       return;
     }
     this.pre = { row, rep };
@@ -408,6 +441,7 @@ export class Player {
     this.unskip();
     this.waitThru = false;
     this.cut = false;
+    this.idle = false;
     while (i < this.queue.length && this.blocked(this.queue[i]))
       i++;
     if (i >= this.queue.length) {

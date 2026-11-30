@@ -18,10 +18,16 @@
 #include <utility>
 
 #include "drm.h"
-#include "glclient.h"
-#include "gpuslot.h"
+#include "gpualloc.h"
 
 struct drm_event_vblank;
+#endif
+#ifdef FD_GL
+#include <unistd.h>
+
+#include "glclient.h"
+#include "gpudev.h"
+#include "gpuslot.h"
 #endif
 
 namespace fd {
@@ -368,7 +374,11 @@ struct ShowState {
     std::string err;
 };
 
+#ifdef FD_GL
+class DrmPresenter : public GpuDevice {
+#else
 class DrmPresenter {
+#endif
 public:
     using S = SurfaceT<X888, Rows>;
 
@@ -382,7 +392,9 @@ public:
     void begin_frame(int64_t, int64_t)
     {
         scope_ = on_;
-        gscope_ = false;
+#ifdef FD_GL
+        gpu_frame_begin();
+#endif
     }
     int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
     bool take_pace(PaceFrame&) { return false; }
@@ -436,34 +448,81 @@ public:
     S rows_out();
     void rows_wrote(Rect r);
 
-    void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);
-    std::vector<SlotBuf> gpu_pool(std::vector<int>* cls = nullptr) const;
-    void gpu_attach(SlotTable* t);
-    void gpu_detach();
-    void gpu_depth(int d);
-    int64_t gpu_due(int64_t now) const;
-    bool gpu_up() const { return gpu_up_.load(); }
-    bool gpu_off() const;
-    bool gpu_after() const;
-    void gpu_files();
-    void gpu_retry(int64_t now, bool idle);
-    int64_t gpu_retry_at(bool idle) const;
-    GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
-    GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
-    uint32_t gpu_posted_seq() const;
-    uint32_t last_flat_seq() const;
-    GpuWhy gpu_why() const;
-    GpuLand gpu_land(uint32_t seq) const;
-    uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
-    uint32_t gpu_done_seq() const { return gdone_.load(std::memory_order_acquire); }
-#ifndef FD_ALSA
-    void gpu_keep_posted(bool on) { keep_posted_ = on; }
-    bool gpu_posted(GlFrameCmd& out) const;
-    static inline void (*shot_screen)(const DrmPresenter& p, uint32_t seq, uint32_t* px, int stride) = nullptr;
-    static inline std::atomic<void (*)(bool read)> event_hold{nullptr};
+#ifdef FD_GL
+    static constexpr bool kScanCopy = false;
+    static constexpr int kScanTargets = 3;
+    std::unique_lock<std::mutex> scan_lock() const { return std::unique_lock<std::mutex>(mu_); }
+    uint32_t scan_next_seq() { return ++seq_; }
+    uint32_t scan_seq() const { return seq_; }
+    uint32_t scan_cpu_seq() const { return cpu_seq_; }
+    int scan_front(uint32_t* seq) const
+    {
+        *seq = front_seq_;
+        return front_;
+    }
+    bool scan_on() const { return on_; }
+    bool scan_pending(int* buf) const
+    {
+        if (buf)
+            *buf = pend_buf_;
+        return pending_;
+    }
+    int64_t scan_period_ns() const { return period_ns_; }
+    int64_t scan_vbl_ns() const { return vbl_ns_; }
+    bool scan_dark() const { return dark_; }
+    bool scan_held() const { return held_; }
+    bool scan_scope() const { return scope_; }
+    void scan_owe(Rect p)
+    {
+        p = p.intersect(kScreen);
+        owed_[0] = owed_[0].unite(p);
+        owed_[1] = owed_[1].unite(p);
+    }
+    void scan_owe_full()
+    {
+        owed_[0] = owed_[1] = kScreen;
+        cpu_full_ = true;
+    }
+    void scan_expire() { drm_expire(); }
+    bool scan_waiter()
+    {
+        if (!waiting_ || !claimable())
+            return false;
+        waiting_ = false;
+        return true;
+    }
+    void scan_notify() { cv_.notify_all(); }
+    void scan_event()
+    {
+        uint64_t one = 1;
+        ssize_t n = write(efd_, &one, sizeof one);
+        (void)n;
+    }
+    void scan_wake()
+    {
+        uint64_t one = 1;
+        ssize_t n = write(gfd_, &one, sizeof one);
+        (void)n;
+    }
+    void scan_target(int t, const GpuBuf& b) { tgt_[t] = b; }
+    void scan_untarget(int t) { tgt_[t] = GpuBuf{}; }
+    int scan_flip(int t, uint32_t seq, int64_t& at)
+    {
+        int64_t conv = conv_ns_;
+        conv_ns_ = 0;
+        int e = drm_page(2 + t, seq);
+        if (e)
+            conv_ns_ = conv;
+        at = flip_ns_;
+        return e;
+    }
+    void scan_flipped()
+    {
+        retry_ = false;
+        scan_owe_full();
+    }
+    void scan_ready(int, uint32_t) {}
 #endif
-    GpuStats gpu_stats() const;
-    int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }
 
 private:
     void note(PresentOp op, Rect r = {})
@@ -471,37 +530,19 @@ private:
         if (rec_)
             rec_->push_back({op, r});
     }
-    struct Buf {
-        uint32_t handle = 0, fb = 0, pitch = 0;
-        uint64_t size = 0;
-        uint32_t* px = nullptr;
-        int fd = -1, w = 0, h = 0, logical_h = 0;
-        uint32_t id = 0;
-        bool opaque = false, group = false;
-    };
-    enum class GState { Free, Gpu, Ready, Flipping, Shown };
 
     bool drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmMap map, bool own);
     bool drm_setup();
-    bool drm_buffer(Buf& b, int w, int h, bool scanout, bool prime);
-    void drm_free(Buf& b);
-    Buf& drm_buf(int i) { return i < 2 ? buf_[i] : gbuf_[i - 2]; }
-    void gpu_bump();
-    void gpu_done_store();
-    void gpu_mixed(const char* what);
+#ifdef FD_GL
+    GpuBuf& drm_buf(int i) { return i < 2 ? buf_[i] : tgt_[i - 2]; }
+#else
+    GpuBuf& drm_buf(int i) { return buf_[i]; }
+#endif
     int drm_page(int b, uint32_t seq);
     int drm_crtc(int b, uint32_t seq);
     int drm_switch(int s, int b, uint32_t seq, const char* why);
     void present_fail(const char* why);
-    void gpu_tick();
-    bool gpu_kept(const GlClient& g) const;
-    int ntgt() const { return ngb_; }
-    int gpu_queued() const;
     bool claimable() const;
-    bool gpu_busy() const;
-    void gpu_flip();
-    void gpu_retire();
-    void gpu_lost(const GlClient& g);
     int drm_io(unsigned long req, void* arg);
     bool drm_start();
     static void* drm_entry(void* self);
@@ -528,50 +569,24 @@ private:
     int efd_ = -1;
     int qfd_ = -1;
     DrmIoctl dio_ = nullptr;
-    DrmMap dmap_ = nullptr;
     uint32_t crtc_ = 0, conn_ = 0, dpms_prop_ = 0;
     int64_t period_ns_ = 0;
-    Buf buf_[2];
-    Buf gbuf_[3];
-    int ngb_ = 0;
-    GState gst_[3] = {GState::Free, GState::Free, GState::Free};
-    uint32_t gseq_[3] = {};
-    uint32_t gpost_n_ = 0, gidx_[3] = {}, tlast_[3] = {};
-    bool tfull_[3] = {true, true, true};
-    int depth_ = 1;
+    DrmDumb dumb_;
+    GpuBuf buf_[2];
+#ifdef FD_GL
+    GpuBuf tgt_[kScanTargets];
+#endif
     int64_t vbl_ns_ = 0;
-    Rect thist_[8];
-    int64_t gpost_[3] = {}, gready_[3] = {}, flip_gpu_ns_ = -1, flip_ready_ns_ = -1, flip_post_ns_ = -1;
-    std::vector<Buf> pool_;
-    std::vector<int> pool_cls_;
-    SlotTable* table_ = nullptr;
-    std::vector<uint32_t> dropped_;
-    std::atomic<uint32_t> gdone_{0};
-    std::unique_ptr<GlClient> gl_;
-    std::atomic<GlClient*> glp_{nullptr};
     int retry_buf_ = 1;
     int gfd_ = -1;
-    std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
-    std::vector<uint32_t> flat_, flat_out_, flat_bad_;
-#ifndef FD_ALSA
-    bool keep_posted_ = false, have_posted_ = false;
-    std::unique_ptr<GlFrameCmd> posted_;
-#endif
-    std::string gpu_off_;
-    std::atomic<bool> gpu_up_{false};
-    std::atomic<uint32_t> lost_gen_{0};
-    bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false, cpu_full_ = false;
-    int64_t gpu_retry_at_ = -1;
-    bool gpu_retry_wait_ = false, gpu_prepped_ = false;
-    std::atomic<bool> gpu_park_{false};
+    bool cpu_full_ = false;
     uint32_t cpu_seq_ = 0;
     int cpu_last_ = 0;
-    GpuStats gstats_;
     Rect owed_[2], rows_;
     int front_ = 0;
     bool pending_ = false;
     int pend_buf_ = 0;
-    uint32_t pend_seq_ = 0, front_seq_ = 0, gpu_seq_ = 0, flat_seq_ = 0;
+    uint32_t pend_seq_ = 0, front_seq_ = 0;
     uint32_t seq_ = 0;
     int64_t flip_ns_ = 0;
     int64_t conv_ns_ = 0;
@@ -582,8 +597,7 @@ private:
     bool dark_ = false;
     bool touch_off_ = false;
     std::string touch_mark_;
-    bool scope_ = false, held_ = false, gscope_ = false, gafter_ = false, mixed_said_ = false;
-    GpuWhy gwhy_ = GpuWhy::None;
+    bool scope_ = false, held_ = false;
     int scope_buf_ = 0;
     int last_err_ = 0;
     ShowState show_;
@@ -600,6 +614,7 @@ private:
     std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0};
 };
 
+#ifdef FD_GL
 template <class P>
 constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<P&>().gpu_open(std::declval<const GlConfig&>(),
@@ -629,7 +644,34 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<const P&>().gpu_fails()), int> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_done_seq()), uint32_t>;
 
-static_assert(kGpuSet<DrmPresenter>, "the drm presenter keeps the gpu device set");
+template <class P>
+constexpr bool kScanSet =
+    std::is_same_v<decltype(std::declval<const P&>().scan_lock()), std::unique_lock<std::mutex>> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_next_seq()), uint32_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_seq()), uint32_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_cpu_seq()), uint32_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_front(nullptr)), int> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_on()), bool> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_pending(nullptr)), bool> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_period_ns()), int64_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_vbl_ns()), int64_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_dark()), bool> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_held()), bool> &&
+    std::is_same_v<decltype(std::declval<const P&>().scan_scope()), bool> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_owe(Rect{})), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_owe_full()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_expire()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_waiter()), bool> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_notify()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_event()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_wake()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_target(0, std::declval<const GpuBuf&>())), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_untarget(0)), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_flip(0, uint32_t{}, std::declval<int64_t&>())), int> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_flipped()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_ready(0, uint32_t{})), void> &&
+    std::is_same_v<decltype(P::kScanCopy), const bool> && std::is_same_v<decltype(P::kScanTargets), const int>;
+#endif
 
 #if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC) || defined(FD_BOARD_DX160)
 static_assert(board::kDisplay == board::Display::Drm, "this board presents through drm");
@@ -637,6 +679,101 @@ using Presenter = DrmPresenter;
 #else
 class HostPresenter;
 using Presenter = HostPresenter;
+#endif
+
+#ifdef FD_GL
+inline bool GpuDevice::gpu_poll(std::vector<pollfd>& f, int64_t& d)
+{
+    GlClient* g = glp_.load(std::memory_order_acquire);
+    if (g && gpu_park_.load(std::memory_order_acquire))
+        g = nullptr;
+    if (!g)
+        return false;
+    g->poll_fds(f);
+    d = g->next_deadline();
+    return true;
+}
+
+inline int64_t GpuDevice::gpu_deadline(int64_t d) const
+{
+    for (int i = 0; i < ntgt(); i++)
+        if (gst_[i] == GState::Ready)
+            d = std::min(d, now_ns() + static_cast<const Presenter&>(*this).scan_period_ns());
+    return d;
+}
+
+inline int GpuDevice::gpu_queued() const
+{
+    int n = 0;
+    for (int i = 0; i < ntgt(); i++)
+        n += gst_[i] == GState::Gpu || gst_[i] == GState::Ready || gst_[i] == GState::Flipping;
+    return n;
+}
+
+inline bool GpuDevice::gpu_busy() const
+{
+    for (int i = 0; i < ntgt(); i++)
+        if (gst_[i] == GState::Gpu || gst_[i] == GState::Ready)
+            return true;
+    return false;
+}
+
+inline bool GpuDevice::gpu_deep() const { return depth_ >= 2 && ntgt() >= 3; }
+
+inline bool GpuDevice::gpu_claimable(bool pending, int pend_buf) const
+{
+    bool free = false;
+    for (int i = 0; i < ntgt(); i++)
+        free = free || gst_[i] == GState::Free;
+    return free && gpu_queued() + (pending && pend_buf < 2) < 2;
+}
+
+inline void GpuDevice::gpu_unshow()
+{
+    for (int i = 0; i < ntgt(); i++)
+        if (gst_[i] == GState::Shown)
+            gst_[i] = GState::Free;
+}
+
+inline void GpuDevice::gpu_show(int t) { gst_[t] = GState::Shown; }
+
+inline void GpuDevice::gpu_times(PanDone& d, bool target) const
+{
+    d.gpu_ns = target ? flip_gpu_ns_ : -1;
+    d.ready_ns = target ? flip_ready_ns_ : -1;
+    d.post_ns = target ? flip_post_ns_ : -1;
+}
+
+inline void GpuDevice::gpu_frame_begin() { gscope_ = false; }
+
+inline bool GpuDevice::gpu_cpu_frame(Rect p)
+{
+    if (gscope_) {
+        static_cast<Presenter&>(*this).scan_owe(p);
+        gpu_mixed("a present after a gpu frame");
+        return true;
+    }
+    gafter_ = false;
+    return false;
+}
+
+inline void GpuDevice::gpu_stale()
+{
+    for (int i = 0; i < ntgt(); i++)
+        tfull_[i] = true;
+}
+
+inline void GpuDevice::gpu_sleep()
+{
+    for (int i = 0; i < ntgt(); i++)
+        if (gst_[i] == GState::Ready) {
+            gst_[i] = GState::Free;
+            gstats_.drops++;
+        }
+}
+
+static_assert(kGpuSet<Presenter>, "the presenter keeps the gpu device set");
+static_assert(kScanSet<Presenter>, "the presenter keeps the scanout set");
 #endif
 #elif defined(FD_BOARD_A30)
 class FbCopyPresenter;

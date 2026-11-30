@@ -974,7 +974,8 @@ compile() {
     pool binary "$dir/funeos-render" "$cxx" "$@" "$ob/tools_render.cpp.o" "$ob"/lib_{render,arena,util}.cpp.o "$ob"/jpeg_*.o \
         "$ob/jmemarena.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-drmprobe" "$cxx" "$@" "$ob/tools_drmprobe.cpp.o" \
-        "$ob"/gfx_{canvas,present,drm,glclient}.cpp.o "$ob"/{svc_spawn,lib_util,core_log}.cpp.o -lpthread
+        "$ob"/gfx_{canvas,present,drm,glclient,gpudev,slottable}.cpp.o "$ob"/{svc_spawn,lib_util,core_log}.cpp.o \
+        -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_{abdata,partro}.cpp.o \
         "$ob"/lib_util.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \

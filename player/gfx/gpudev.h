@@ -1,0 +1,133 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <poll.h>
+#include <string>
+#include <time.h>
+#include <utility>
+#include <vector>
+
+#include "glclient.h"
+#include "gpualloc.h"
+#include "gpuslot.h"
+
+namespace fd {
+
+struct PanDone;
+
+using GpuAlloc = DrmDumb;
+
+class GpuDevice {
+public:
+    void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);
+    std::vector<SlotBuf> gpu_pool(std::vector<int>* cls = nullptr) const;
+    void gpu_attach(SlotTable* t);
+    void gpu_detach();
+    void gpu_depth(int d);
+    int64_t gpu_due(int64_t now) const;
+    bool gpu_up() const { return gpu_up_.load(); }
+    bool gpu_off() const;
+    bool gpu_after() const;
+    void gpu_files();
+    void gpu_retry(int64_t now, bool idle);
+    int64_t gpu_retry_at(bool idle) const;
+    GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
+    GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
+    uint32_t gpu_posted_seq() const;
+    uint32_t last_flat_seq() const;
+    GpuWhy gpu_why() const;
+    GpuLand gpu_land(uint32_t seq) const;
+    uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
+    uint32_t gpu_done_seq() const { return gdone_.load(std::memory_order_acquire); }
+#ifndef FD_ALSA
+    void gpu_keep_posted(bool on) { keep_posted_ = on; }
+    bool gpu_posted(GlFrameCmd& out) const;
+    static inline void (*shot_screen)(const GpuDevice& p, uint32_t seq, uint32_t* px, int stride) = nullptr;
+    static inline std::atomic<void (*)(bool read)> event_hold{nullptr};
+#endif
+    GpuStats gpu_stats() const;
+    int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }
+
+protected:
+    GpuDevice() = default;
+    GpuAlloc& gpu_alloc() { return alloc_; }
+    inline bool gpu_poll(std::vector<pollfd>& f, int64_t& d);
+    inline int64_t gpu_deadline(int64_t d) const;
+    void gpu_service();
+    void gpu_retire_lost();
+    inline void gpu_unshow();
+    inline void gpu_show(int t);
+    inline void gpu_times(PanDone& d, bool target) const;
+    inline void gpu_frame_begin();
+    inline bool gpu_cpu_frame(Rect p);
+    bool gpu_scoped() const { return gscope_; }
+    inline void gpu_stale();
+    inline bool gpu_busy() const;
+    inline bool gpu_deep() const;
+    inline bool gpu_claimable(bool pending, int pend_buf) const;
+    inline void gpu_sleep();
+    void gpu_describe(std::string& out) const;
+    bool gpu_stop();
+    void gpu_joined();
+    void gpu_close();
+
+private:
+    enum class GState { Free, Gpu, Ready, Flipping, Shown };
+    struct PoolBuf : GpuBuf {
+        int logical_h = 0, cls = 0;
+        bool opaque = false, group = false;
+    };
+
+    static int64_t now_ns()
+    {
+        timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+    }
+    void gpu_bump();
+    void gpu_done_store();
+    void gpu_mixed(const char* what);
+    bool gpu_kept(const GlClient& g) const;
+    int ntgt() const { return ngb_; }
+    inline int gpu_queued() const;
+    void gpu_flip();
+    void gpu_retire();
+    void gpu_lost(const GlClient& g);
+
+    GpuAlloc alloc_;
+    GpuBuf gbuf_[3];
+    int ngb_ = 0;
+    GState gst_[3] = {GState::Free, GState::Free, GState::Free};
+    uint32_t gseq_[3] = {};
+    uint32_t gpost_n_ = 0, gidx_[3] = {}, tlast_[3] = {};
+    bool tfull_[3] = {true, true, true};
+    int depth_ = 1;
+    Rect thist_[8];
+    int64_t gpost_[3] = {}, gready_[3] = {}, flip_gpu_ns_ = -1, flip_ready_ns_ = -1, flip_post_ns_ = -1;
+    std::vector<PoolBuf> pool_;
+    SlotTable* table_ = nullptr;
+    std::vector<uint32_t> dropped_;
+    std::atomic<uint32_t> gdone_{0};
+    std::unique_ptr<GlClient> gl_;
+    std::atomic<GlClient*> glp_{nullptr};
+    std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
+    std::vector<uint32_t> flat_, flat_out_, flat_bad_;
+#ifndef FD_ALSA
+    bool keep_posted_ = false, have_posted_ = false;
+    std::unique_ptr<GlFrameCmd> posted_;
+#endif
+    std::string gpu_off_;
+    std::atomic<bool> gpu_up_{false};
+    std::atomic<uint32_t> lost_gen_{0};
+    bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false;
+    int64_t gpu_retry_at_ = -1;
+    bool gpu_retry_wait_ = false, gpu_prepped_ = false;
+    std::atomic<bool> gpu_park_{false};
+    GpuStats gstats_;
+    uint32_t gpu_seq_ = 0, flat_seq_ = 0;
+    bool gscope_ = false, gafter_ = false, mixed_said_ = false;
+    GpuWhy gwhy_ = GpuWhy::None;
+};
+
+}

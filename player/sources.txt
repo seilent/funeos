@@ -160,7 +160,9 @@ lib ui/steps.cpp
 lib con/proto.cpp
 lib con/trust.cpp
 lib gfx/drm.cpp drm_presenter
-lib gfx/glclient.cpp drm_presenter
+lib gfx/glclient.cpp gl
+lib gfx/gpudev.cpp gl
+lib gfx/slottable.cpp gl
 lib gfx/glpan.cpp gl
 lib gfx/glscene.cpp gl
 lib gfx/kernels.cpp gl
@@ -208,7 +210,7 @@ lib link/weblink.cpp net
 lib web/host.cpp net
 lib web/cardfs.cpp net
 lib web/upload.cpp net
-lib svc/spawn.cpp net|drm_presenter
+lib svc/spawn.cpp net|gl
 con_helper con/exec.cpp
 con_helper con/helper.cpp
 web_srv web/srv/http.cpp
@@ -288,7 +290,6 @@ rec_lib gfx/canvas.cpp
 rec_lib gfx/compose.cpp
 rec_lib gfx/drm.cpp
 rec_lib gfx/font.cpp
-rec_lib gfx/glclient.cpp
 rec_lib gfx/glyph.cpp
 rec_lib gfx/present.cpp
 rec_lib gfx/shape.cpp
@@ -298,7 +299,6 @@ rec_lib gfx/wrap.cpp
 rec_lib gfx/xform.cpp
 rec_lib lib/section.cpp
 rec_lib lib/util.cpp
-rec_lib svc/spawn.cpp
 rec_lib ui/accent.cpp
 rec_lib ui/palette.cpp
 rec_lib ui/busydots.cpp

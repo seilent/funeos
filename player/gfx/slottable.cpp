@@ -1,0 +1,386 @@
+#include "gpuslot.h"
+
+#include <algorithm>
+
+namespace fd {
+
+void SlotTable::open(const std::vector<int>& slot_bufs)
+{
+    slots_.assign(slot_bufs.size(), Slot{});
+    for (size_t i = 0; i < slot_bufs.size(); i++)
+        slots_[i].n = std::clamp(slot_bufs[i], 1, 2);
+}
+
+void SlotTable::assign(int slot, const SlotBuf* b, int n)
+{
+    if (slot < 1 || slot > (int)slots_.size() || n != slots_[slot - 1].n)
+        return;
+    Slot& sl = slots_[slot - 1];
+    sl = Slot{};
+    sl.n = n;
+    for (int j = 0; j < n; j++) {
+        static_cast<SlotBuf&>(sl.b[j]) = b[j];
+        sl.b[j].dirty = true;
+        sl.b[j].last = b[j].id < last_.size() ? last_[b[j].id] : 0;
+    }
+    sl.on = true;
+}
+
+void SlotTable::release(int slot)
+{
+    if (slot < 1 || slot > (int)slots_.size())
+        return;
+    Slot& sl = slots_[slot - 1];
+    for (int j = 0; sl.on && j < sl.n; j++) {
+        if (sl.b[j].id >= last_.size())
+            last_.resize((size_t)sl.b[j].id + 1, 0);
+        last_[sl.b[j].id] = sl.b[j].last;
+    }
+    int n = sl.n;
+    sl = Slot{};
+    sl.n = n;
+}
+
+bool SlotTable::sampled(int slot, uint32_t done) const
+{
+    if (!bound(slot))
+        return false;
+    const Slot& sl = slots_[slot - 1];
+    for (int j = 0; j < sl.n; j++)
+        if ((sl.b[j].last && (int32_t)(sl.b[j].last - done) > 0) || (sl.b[j].packed && id_busy(sl.b[j].id, done)))
+            return true;
+    return false;
+}
+
+bool SlotTable::id_busy(uint32_t id, uint32_t done) const
+{
+    for (const Slot& sl : slots_)
+        for (int j = 0; sl.on && j < sl.n; j++)
+            if (sl.b[j].id == id && sl.b[j].last && (int32_t)(sl.b[j].last - done) > 0)
+                return true;
+    return false;
+}
+
+bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
+                      const SlotDamage* d, bool cells)
+{
+    if (!bound(slot))
+        return false;
+    Slot& sl = slots_[slot - 1];
+    auto sampled = [&](const Rec& b) {
+        return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
+    };
+    auto owed = [&](const Rec& b, bool& span, Rect* bs, int& nb, Rect& wait) {
+        Rect all{0, 0, b.w, b.h}, r, base;
+        uint32_t from = 0;
+        span = false;
+        nb = 0;
+        wait = b.layer == layer ? b.wait : Rect{};
+        if (d && d->base && d->base(d->ctx, layer, base, from) &&
+            (b.layer != layer || (int32_t)(b.version - from) <= 0)) {
+            wait = base.intersect(all);
+            if (version == from)
+                return Rect{};
+            if (!d->span || !d->span(d->ctx, layer, from, version, r)) {
+                wait = {};
+                return all;
+            }
+            span = true;
+            int got = d->bands ? d->bands(d->ctx, layer, from, version, bs, kGpuBands - 1) : -1;
+            for (int i = 0; i < got; i++)
+                if (Rect c = bs[i].intersect(all); !c.empty())
+                    bs[nb++] = c;
+            return r.intersect(all);
+        }
+        if (b.layer != layer)
+            return all;
+        if (b.version == version)
+            return b.owed;
+        if (!d || !d->span || !d->span(d->ctx, layer, b.version, version, r))
+            return all;
+        span = true;
+        int got = d->bands ? d->bands(d->ctx, layer, b.version, version, bs, kGpuBands - 1) : -1;
+        for (int i = 0; i < got; i++)
+            if (Rect c = bs[i].intersect(all); !c.empty())
+                bs[nb++] = c;
+        if (got >= 0 && !b.owed.empty())
+            bs[nb++] = b.owed;
+        return r.intersect(all).unite(b.owed);
+    };
+    int k = -1;
+    if (both) {
+        if (sampled(sl.b[0]) || (sl.n > 1 && sampled(sl.b[1]))) {
+            skips_++;
+            return false;
+        }
+    } else {
+        if (band && sl.band >= 0 && sl.b[sl.band].layer == layer && sl.b[sl.band].version == version &&
+            !sl.b[sl.band].whole)
+            k = sl.band;
+        for (int j = 0; j < sl.n && k < 0; j++)
+            if ((j != sl.cur || sl.n == 1) && (!sampled(sl.b[j]) || (cells && sl.n == 1)))
+                k = j;
+        if (k < 0) {
+            skips_++;
+            return false;
+        }
+    }
+    w = GpuWrite{};
+    w.n = both ? sl.n : 1;
+    for (int j = 0; j < w.n; j++) {
+        int m = both ? j : k;
+        w.px[j] = sl.b[m].px;
+        w.owed[j] = sl.wbase[m] = owed(sl.b[m], sl.wspan[m], w.band[j], w.bands[j], sl.wwait[m]);
+    }
+    w.stride = sl.b[0].stride;
+    sl.writing = both ? 0 : k;
+    sl.cur = sl.n == 1 ? -1 : sl.cur;
+    sl.both = both;
+    sl.wlayer = layer;
+    sl.wversion = version;
+    return true;
+}
+
+void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid)
+{
+    if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
+        return;
+    upload_ += (uint64_t)bytes;
+    Slot& sl = slots_[slot - 1];
+    auto minus = [](Rect o, Rect d) {
+        if (o.empty() || d.x0 > o.x0 || d.x1 < o.x1 || d.y1 <= o.y0 || d.y0 >= o.y1)
+            return o;
+        if (d.y0 <= o.y0 && d.y1 >= o.y1)
+            return Rect{};
+        if (d.y0 <= o.y0)
+            return Rect{o.x0, d.y1, o.x1, o.y1};
+        if (d.y1 >= o.y1)
+            return Rect{o.x0, o.y0, o.x1, d.y0};
+        return o;
+    };
+    bool kept = whole;
+    for (int j = 0; j < sl.n && kept; j++)
+        if ((sl.both || j == sl.writing) &&
+            (!minus(sl.wbase[j], paid ? *paid : dirty).empty() || !minus(sl.wwait[j], dirty).empty()))
+            kept = false;
+    guard_ += whole && !kept;
+    whole = kept;
+    for (int j = 0; j < sl.n; j++) {
+        Rec& b = sl.b[j];
+        if (sl.both || j == sl.writing) {
+            bool same = b.layer == sl.wlayer && b.version == sl.wversion;
+            Rect left = minus(sl.wbase[j], paid ? *paid : dirty), wait = minus(sl.wwait[j], dirty);
+            if (whole)
+                b.rows = b.h;
+            else if (!same && sl.wspan[j])
+                b.rows = left.empty() ? b.h : left.y0;
+            else if (!same)
+                b.rows = dirty.y0 <= 0 ? dirty.y1 : 0;
+            else if (dirty.y0 <= b.rows)
+                b.rows = std::max(b.rows, dirty.y1);
+            if (!wait.empty())
+                b.rows = std::min(b.rows, wait.y0);
+            b.owed = left;
+            b.wait = wait;
+            b.layer = sl.wlayer;
+            b.version = sl.wversion;
+            b.whole = whole;
+            b.dirty = true;
+        } else if (b.layer == sl.wlayer && b.version == sl.wversion) {
+            b.owed = b.owed.unite(dirty);
+        }
+    }
+    sl.band = whole || sl.both ? -1 : sl.writing;
+    if (whole)
+        sl.cur = sl.both ? (sl.cur < 0 ? 0 : sl.cur) : sl.writing;
+    else if (sl.both)
+        sl.cur = -1;
+    sl.writing = -1;
+    sl.both = false;
+}
+
+const uint32_t* SlotTable::now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
+                               uint32_t* layer, bool* whole) const
+{
+    if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0 || (other && slots_[slot - 1].n < 2))
+        return nullptr;
+    const Rec& b = slots_[slot - 1].b[slots_[slot - 1].cur ^ (other ? 1 : 0)];
+    *stride = b.stride;
+    if (owed)
+        *owed = b.owed;
+    if (version)
+        *version = b.version;
+    if (layer)
+        *layer = b.layer;
+    if (whole)
+        *whole = b.whole;
+    return b.px;
+}
+
+bool SlotTable::held(int slot, uint32_t layer, uint32_t version) const
+{
+    if (!layer || slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0)
+        return false;
+    const Rec& b = slots_[slot - 1].b[slots_[slot - 1].cur];
+    return b.whole && b.layer == layer && b.version == version;
+}
+
+int64_t SlotTable::owed_px(int slot, uint32_t layer, uint32_t version, int rows) const
+{
+    if (!bound(slot))
+        return 0;
+    const Slot& sl = slots_[slot - 1];
+    int64_t px = 0;
+    for (int j = 0; j < sl.n; j++) {
+        const Rec& b = sl.b[j];
+        Rect o = b.layer != layer || b.version != version ? Rect{0, 0, b.w, b.h} : b.owed;
+        o = o.intersect({o.x0, 0, o.x1, rows});
+        px += o.empty() ? 0 : (int64_t)(o.x1 - o.x0) * (o.y1 - o.y0);
+    }
+    return px;
+}
+
+uint32_t SlotTable::buf_id(int slot, int j) const
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return 0;
+    return slots_[slot - 1].b[j].id;
+}
+
+bool SlotTable::buf_sampled(int slot, int j, uint32_t done) const
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return true;
+    const Rec& b = slots_[slot - 1].b[j];
+    return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
+}
+
+void SlotTable::flat(int slot, int j, uint32_t seq)
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return;
+    Slot& sl = slots_[slot - 1];
+    sl.cur = j;
+    sl.band = -1;
+    sl.b[j].whole = true;
+    sl.b[j].last = seq;
+}
+
+void SlotTable::flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t version)
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return;
+    flat(slot, j, seq);
+    Rec& b = slots_[slot - 1].b[j];
+    b.layer = layer;
+    b.version = version;
+    b.rows = b.h;
+    b.owed = b.wait = {};
+}
+
+void SlotTable::ring(int slot, int j, int w, int h)
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return;
+    Rec& b = slots_[slot - 1].b[j];
+    w = std::min(w, b.w);
+    h = std::min(h, b.h);
+    if (!b.px || w <= 0 || h <= 0)
+        return;
+    std::fill(b.px, b.px + w, 0u);
+    std::fill(b.px + (size_t)(h - 1) * b.stride, b.px + (size_t)(h - 1) * b.stride + w, 0u);
+    for (int y = 1; y < h - 1; y++)
+        b.px[(size_t)y * b.stride] = b.px[(size_t)y * b.stride + w - 1] = 0u;
+}
+
+bool SlotTable::whole(int slot, uint32_t layer) const
+{
+    if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0)
+        return false;
+    const Rec& b = slots_[slot - 1].b[slots_[slot - 1].cur];
+    return b.whole && b.layer == layer;
+}
+
+int SlotTable::rows(int slot, uint32_t layer, uint32_t version) const
+{
+    if (!layer || slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].band < 0)
+        return -1;
+    const Rec& b = slots_[slot - 1].b[slots_[slot - 1].band];
+    return b.layer == layer && b.version == version && !b.whole ? b.rows : -1;
+}
+
+bool SlotTable::resolve(GlFrameCmd& c)
+{
+    if (c.count > kGlMaxDraws)
+        return false;
+    for (uint32_t d = 0; d < c.count; d++)
+        for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
+            uint32_t src = c.draws[d].src[k];
+            int sl = (int)(src & ~kGpuBandSrc);
+            if (sl < 1 || sl > (int)slots_.size())
+                return false;
+            int j = src & kGpuBandSrc ? slots_[sl - 1].band : slots_[sl - 1].cur;
+            if (j < 0)
+                return false;
+            used_[d][k] = &slots_[sl - 1].b[j];
+        }
+    auto shift = [](GlRect& r, const Rec* u) {
+        r.x0 += u->ox;
+        r.x1 += u->ox;
+        r.y0 += u->oy;
+        r.y1 += u->oy;
+    };
+    for (uint32_t d = 0; d < c.count; d++) {
+        GlDraw& g = c.draws[d];
+        int n = gl_srcs(g.op);
+        for (int k = 0; k < n; k++) {
+            g.src[k] = used_[d][k]->id;
+            if (used_[d][k]->ox || used_[d][k]->oy)
+                shift(g.sub[k], used_[d][k]);
+        }
+        const GlRect& t = g.sub[1];
+        if (n == 1 && t.x0 < t.x1 && t.y0 < t.y1 && (used_[d][0]->ox || used_[d][0]->oy))
+            shift(g.sub[1], used_[d][0]);
+    }
+    return true;
+}
+
+void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
+{
+    for (uint32_t d = 0; d < c.count; d++) {
+        c.draws[d].dirty = 0;
+        for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
+            used_[d][k]->last = seq;
+            if (used_[d][k]->dirty)
+                c.draws[d].dirty |= 1u << k;
+        }
+    }
+    for (uint32_t d = 0; d < c.count; d++)
+        for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
+            used_[d][k]->dirty = false;
+}
+
+void SlotTable::redirty(const uint32_t* ids, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        for (Slot& sl : slots_)
+            for (int j = 0; j < sl.n; j++)
+                if (sl.b[j].id == ids[i])
+                    sl.b[j].dirty = true;
+}
+
+#ifndef FD_ALSA
+bool SlotTable::buf(uint32_t id, uint32_t& layer, uint32_t& version) const
+{
+    for (const Slot& sl : slots_)
+        for (const Rec& b : sl.b)
+            if (b.id == id) {
+                layer = b.layer;
+                version = b.version;
+                return b.whole;
+            }
+    return false;
+}
+#endif
+
+}

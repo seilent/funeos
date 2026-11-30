@@ -1,0 +1,236 @@
+--- a/profiles/audio/avrcp.h
++++ b/profiles/audio/avrcp.h
+@@ -106,5 +106,7 @@
+ 
+ struct avrcp_player *avrcp_get_target_player_by_device(struct btd_device *dev);
+ 
++void avrcp_update_target_record(struct btd_adapter *adapter, bool sink);
++
+ void avrcp_player_init(void);
+ void avrcp_player_exit(void);
+--- a/profiles/audio/avrcp.c
++++ b/profiles/audio/avrcp.c
+@@ -265,6 +265,7 @@
+ 	GSList *players;
+ 	uint16_t registered_events;
+ 	uint8_t transaction_events[AVRCP_EVENT_LAST + 1];
++	unsigned int pos_timer;
+ };
+ 
+ struct avrcp {
+@@ -484,7 +485,7 @@
+ 	return record;
+ }
+ 
+-static sdp_record_t *avrcp_tg_record(bool browsing)
++static sdp_record_t *avrcp_tg_record(bool browsing, bool sink)
+ {
+ 	sdp_list_t *svclass_id, *pfseq, *apseq, *root;
+ 	uuid_t root_uuid, l2cap, avctp, avrtg;
+@@ -495,11 +496,11 @@
+ 	uint16_t lp = AVCTP_CONTROL_PSM;
+ 	uint16_t avctp_ver = 0x0104;
+ 	uint16_t feat = ( AVRCP_FEATURE_CATEGORY_1 |
+-					AVRCP_FEATURE_CATEGORY_2 |
+-					AVRCP_FEATURE_CATEGORY_3 |
+-					AVRCP_FEATURE_CATEGORY_4 |
+ 					AVRCP_FEATURE_TG_PLAYER_SETTINGS);
+ 
++	if (sink)
++		feat |= AVRCP_FEATURE_CATEGORY_2;
++
+ 	record = sdp_record_alloc();
+ 	if (!record)
+ 		return NULL;
+@@ -829,6 +830,11 @@
+ 	case AVRCP_EVENT_TRACK_REACHED_START:
+ 		size = 1;
+ 		break;
++	case AVRCP_EVENT_PLAYBACK_POS_CHANGED:
++		size = 5;
++		put_be32(player->cb->get_position(player->user_data),
++							&pdu->params[1]);
++		break;
+ 	case AVRCP_EVENT_SETTINGS_CHANGED:
+ 		size = player_settings_changed(player, pdu);
+ 		break;
+@@ -1623,6 +1629,20 @@
+ 	return handler->func(session);
+ }
+ 
++static bool playback_pos_timeout(gpointer user_data)
++{
++	struct avrcp *session = user_data;
++	struct avrcp_player *player = target_get_player(session);
++
++	session->target->pos_timer = 0;
++
++	if (player)
++		avrcp_player_event(player, AVRCP_EVENT_PLAYBACK_POS_CHANGED,
++									NULL);
++
++	return FALSE;
++}
++
+ static uint8_t avrcp_handle_register_notification(struct avrcp *session,
+ 						struct avrcp_header *pdu,
+ 						uint8_t transaction)
+@@ -1630,6 +1650,7 @@
+ 	struct avrcp_player *player = target_get_player(session);
+ 	struct btd_device *dev = session->dev;
+ 	uint16_t len = be16_to_cpu(pdu->params_len);
++	uint32_t interval;
+ 	uint64_t uid;
+ 	int8_t volume;
+ 
+@@ -1667,6 +1688,29 @@
+ 	case AVRCP_EVENT_TRACK_REACHED_START:
+ 		len = 1;
+ 		break;
++	case AVRCP_EVENT_PLAYBACK_POS_CHANGED:
++		interval = get_be32(&pdu->params[1]);
++
++		if (session->target->pos_timer > 0) {
++			timeout_remove(session->target->pos_timer);
++			session->target->pos_timer = 0;
++		}
++
++		if (interval > 0 && player_get_status(player) ==
++						AVRCP_PLAY_STATUS_PLAYING)
++			session->target->pos_timer = timeout_add_seconds(
++							interval,
++							playback_pos_timeout,
++							session, NULL);
++
++		if (player_get_uid(player) == UINT64_MAX)
++			put_be32(UINT32_MAX, &pdu->params[1]);
++		else
++			put_be32(player_get_position(player), &pdu->params[1]);
++
++		len = 5;
++
++		break;
+ 	case AVRCP_EVENT_SETTINGS_CHANGED:
+ 		len = player_settings_changed(player, pdu);
+ 		break;
+@@ -4329,6 +4373,7 @@
+ 				(1 << AVRCP_EVENT_TRACK_CHANGED) |
+ 				(1 << AVRCP_EVENT_TRACK_REACHED_START) |
+ 				(1 << AVRCP_EVENT_TRACK_REACHED_END) |
++				(1 << AVRCP_EVENT_PLAYBACK_POS_CHANGED) |
+ 				(1 << AVRCP_EVENT_SETTINGS_CHANGED);
+ 
+ 	if (target->version < 0x0104)
+@@ -4446,6 +4491,9 @@
+ 	if (player != NULL)
+ 		player->sessions = g_slist_remove(player->sessions, session);
+ 
++	if (target->pos_timer > 0)
++		timeout_remove(target->pos_timer);
++
+ 	g_free(target);
+ }
+ 
+@@ -4895,7 +4943,7 @@
+ 		return -EPROTONOSUPPORT;
+ 
+ done:
+-	record = avrcp_tg_record(server->browsing);
++	record = avrcp_tg_record(server->browsing, false);
+ 	if (!record) {
+ 		error("Unable to allocate new service record");
+ 		avrcp_target_server_remove(p, adapter);
+@@ -4913,6 +4961,31 @@
+ 	return 0;
+ }
+ 
++void avrcp_update_target_record(struct btd_adapter *adapter, bool sink)
++{
++	sdp_record_t *record;
++	struct avrcp_server *server;
++
++	server = find_server(servers, adapter);
++	if (!server || !server->tg_record_id)
++		return;
++
++	record = avrcp_tg_record(server->browsing, sink);
++	if (!record) {
++		error("Unable to allocate new service record");
++		return;
++	}
++
++	if (adapter_service_add(adapter, record) < 0) {
++		error("Unable to register AVRCP target service record");
++		sdp_record_free(record);
++		return;
++	}
++
++	adapter_service_remove(adapter, server->tg_record_id);
++	server->tg_record_id = record->handle;
++}
++
+ static struct btd_profile avrcp_target_profile = {
+ 	.name		= "audio-avrcp-target",
+ 	.bearer		= BTD_PROFILE_BEARER_BREDR,
+--- a/profiles/audio/avrcp-player.c
++++ b/profiles/audio/avrcp-player.c
+@@ -162,6 +162,7 @@
+ 
+ 	avrcp_player_event(p->avrcp, AVRCP_EVENT_STATUS_CHANGED,
+ 						local_player_get_status(p->lp));
++	avrcp_player_event(p->avrcp, AVRCP_EVENT_PLAYBACK_POS_CHANGED, NULL);
+ }
+ 
+ static void track_position(uint32_t old, uint32_t position, void *user_data)
+@@ -170,6 +171,8 @@
+ 	uint32_t duration = local_player_get_duration(p->lp);
+ 	const char *status;
+ 
++	avrcp_player_event(p->avrcp, AVRCP_EVENT_PLAYBACK_POS_CHANGED, NULL);
++
+ 	if (position > old)
+ 		status = "forward-seek";
+ 	else
+@@ -202,6 +205,7 @@
+ 
+ 	avrcp_player_event(p->avrcp, AVRCP_EVENT_TRACK_CHANGED, &uid);
+ 	avrcp_player_event(p->avrcp, AVRCP_EVENT_TRACK_REACHED_START, NULL);
++	avrcp_player_event(p->avrcp, AVRCP_EVENT_PLAYBACK_POS_CHANGED, NULL);
+ }
+ 
+ static void settings_changed(const char *key, void *user_data)
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -55,6 +55,10 @@
+ #include "a2dp-codecs.h"
+ #include "media.h"
+ 
++#ifdef HAVE_AVRCP
++#include "avrcp.h"
++#endif
++
+ /* The duration that streams without users are allowed to stay in
+  * STREAMING state. */
+ #define SUSPEND_TIMEOUT 5
+@@ -2929,6 +2933,11 @@
+ 
+ 	*record_id = record->handle;
+ 
++#ifdef HAVE_AVRCP
++	if (type == AVDTP_SEP_TYPE_SINK)
++		avrcp_update_target_record(server->adapter, true);
++#endif
++
+ add:
+ 	*l = g_slist_append(*l, sep);
+ 
+@@ -2968,6 +2977,9 @@
+ 			adapter_service_remove(server->adapter,
+ 						server->sink_record_id);
+ 			server->sink_record_id = 0;
++#ifdef HAVE_AVRCP
++			avrcp_update_target_record(server->adapter, false);
++#endif
+ 		}
+ 	}
+ 

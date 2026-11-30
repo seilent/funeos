@@ -43,6 +43,7 @@ case $board in
         fam=mt8590 lun=$g/f_mass_storage/lun/file
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;
+    ap80) fam=ap80 bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140 ;;
     *) fam=none ;;
 esac
 dname="fune ${board:-noboard}"
@@ -59,8 +60,8 @@ rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
 build=
-if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ]; then
-    if [ $fam = x1600 ] || [ $fam = mt8590 ]; then
+if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
+    if [ $fam = x1600 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
         read -r build 2> /dev/null < "$r/etc/funeos/build"
     fi
     case $build in *[!0-9a-f]*) build= ;; esac
@@ -920,6 +921,9 @@ fix_words() {
     elif [ -n "$kept" ]; then
         echo "Flash it with the button recovery."
         echo "Hold Volume Up at power on."
+    elif [ $fam = ap80 ]; then
+        echo "Put the stock update.upt on the card as ap80.upt"
+        echo "and hold Previous at power on."
     else
         echo "Put the stock $board.upt on the card"
         echo "and flash it with the button recovery."

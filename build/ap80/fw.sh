@@ -71,6 +71,8 @@ player_files() {
     "$repo/build/lib/vfatopts.sh" ap80 > "$dst/etc/funeos/vfat.opts"
     chmod 664 "$dst/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
+    md5sum < "$o/mips/funeos" | cut -c1-32 > "$dst/etc/funeos/build"
+    chmod 664 "$dst/etc/funeos/build"
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }

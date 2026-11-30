@@ -19,6 +19,7 @@ board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 case $board in
     v1 | r1) fam=x1600 ;;
     a105) fam=a105 ;;
+    ap80) fam=ap80 ;;
     *) fam= ;;
 esac
 dname="fune $board"

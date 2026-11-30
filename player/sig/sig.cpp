@@ -34,6 +34,8 @@ __attribute__((used)) const volatile char kTrustMark[] = "\nfuneos-trust " FD_SI
 constexpr char kFwMagic[] = "FNFWSIG1";
 constexpr char kSvcMagic[] = "FNSVCST2";
 constexpr char kFwEnd[] = "FNFWEND1";
+constexpr char kPlMagic[] = "FNPLSIG1";
+constexpr char kPlEnd[] = "FNPLEND1";
 constexpr size_t kMagicLen = 8;
 
 struct Table {
@@ -45,6 +47,7 @@ Table release_table(Purpose p)
 {
     switch (p) {
     case Purpose::Firmware:
+    case Purpose::Player:
         return {kFwKeys.data(), kFwKeys.size()};
     case Purpose::Svc:
         return {kSvcKeys.data(), kSvcKeys.size()};
@@ -57,12 +60,13 @@ Table test_table(Purpose p)
 #ifdef FD_SIG_TESTKEY
     switch (p) {
     case Purpose::Firmware:
+    case Purpose::Player:
         return {kFwKeysTest.data(), kFwKeysTest.size()};
     case Purpose::Svc:
         return {kSvcKeysTest.data(), kSvcKeysTest.size()};
     }
 #elif defined(FD_SIG_FWTEST)
-    if (p == Purpose::Firmware)
+    if (p == Purpose::Firmware || p == Purpose::Player)
         return {kFwKeysTest.data(), kFwKeysTest.size()};
 #else
     (void)p;
@@ -138,6 +142,8 @@ const char* tag(Purpose p)
         return "funeos-fw-v1";
     case Purpose::Svc:
         return "funeos-svc-v1";
+    case Purpose::Player:
+        return "funeos-player-v1";
     }
     return "";
 }
@@ -352,6 +358,77 @@ const char* fw_reason(FwCheck c)
     return "signature";
 }
 
+bool parse_pl(const uint8_t* p, size_t n, PlStatement& st)
+{
+    st = PlStatement();
+    if (n > kPlStatementMax)
+        return false;
+    Reader r{p, n};
+    char magic[kMagicLen];
+    if (!r.take(magic, kMagicLen) || memcmp(magic, kPlMagic, kMagicLen) != 0)
+        return false;
+    if (!r.take(st.id, kIdLen) || !r.text(st.board) || !r.text(st.version) || !r.le(st.seq) ||
+        !r.take(st.pin, kPinLen) || !r.text(st.pin_version) || !r.le(st.size) || !r.take(st.sha, kShaLen))
+        return false;
+    size_t body = r.at;
+    if (!r.take(st.sig, kSigLen) || r.at != n)
+        return false;
+    if (st.board.empty() || st.board.size() > kPlBoardMax || !printable(st.board) || st.version.empty() ||
+        st.version.size() > kVersionMax || !printable(st.version) || st.pin_version.empty() ||
+        st.pin_version.size() > kVersionMax || !printable(st.pin_version))
+        return false;
+    st.body.assign((const char*)p, body);
+    return true;
+}
+
+PlCheck check_pl(const PlStatement& st, const char* board, uint64_t size)
+{
+    if (!known(Purpose::Player, st.id))
+        return PlCheck::Key;
+    if (st.board != board)
+        return PlCheck::Board;
+    if (st.size != size)
+        return PlCheck::Size;
+    return PlCheck::Ok;
+}
+
+PlCheck verify_pl(const PlStatement& st)
+{
+    switch (verify(Purpose::Player, st.id, (const uint8_t*)st.body.data(), st.body.size(), st.sig)) {
+    case Verdict::Ok:
+        return PlCheck::Ok;
+    case Verdict::UnknownKey:
+        return PlCheck::Key;
+    case Verdict::Bad:
+        break;
+    }
+    return PlCheck::Signature;
+}
+
+const char* pl_reason(PlCheck c)
+{
+    switch (c) {
+    case PlCheck::Ok:
+        return "signed";
+    case PlCheck::Unsigned:
+        return "unsigned";
+    case PlCheck::File:
+        return "file";
+    case PlCheck::Firmware:
+        return "firmware";
+    case PlCheck::Key:
+        return "key";
+    case PlCheck::Board:
+        return "board";
+    case PlCheck::Size:
+        return "size";
+    case PlCheck::Layout:
+    case PlCheck::Signature:
+        break;
+    }
+    return "signature";
+}
+
 #ifndef _WIN32
 
 namespace {
@@ -434,6 +511,31 @@ FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, F
     if (!parse_fw(buf, (size_t)got, st))
         return FwCheck::Layout;
     return checked(st, board, size);
+}
+
+PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint64_t& elf_size)
+{
+    st = PlStatement();
+    elf_size = 0;
+    uint8_t tail[kPlStatementMax + kFwTrailerTail];
+    size_t n = (size_t)std::min<uint64_t>(size, sizeof tail);
+    if (n < kFwTrailerTail)
+        return PlCheck::Unsigned;
+    if (!read_tail(fd, size - n, tail, n))
+        return PlCheck::File;
+    const uint8_t* end = tail + n - kMagicLen;
+    if (memcmp(end, kFwEnd, kMagicLen) == 0)
+        return PlCheck::Firmware;
+    if (memcmp(end, kPlEnd, kMagicLen) != 0)
+        return PlCheck::Unsigned;
+    uint32_t len = 0;
+    Reader r{tail + n - kFwTrailerTail, 4};
+    if (!r.le(len) || len > kPlStatementMax || len > n - kFwTrailerTail ||
+        !parse_pl(tail + n - kFwTrailerTail - len, len, st))
+        return PlCheck::Layout;
+    elf_size = size - kFwTrailerTail - len;
+    PlCheck c = check_pl(st, board, elf_size);
+    return c == PlCheck::Ok ? verify_pl(st) : c;
 }
 
 #endif

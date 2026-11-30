@@ -6,7 +6,7 @@
 
 namespace fd::sig {
 
-enum class Purpose { Firmware, Svc };
+enum class Purpose { Firmware, Svc, Player = 3 };
 enum class Verdict { Ok, UnknownKey, Bad };
 
 constexpr size_t kIdLen = 8;
@@ -18,6 +18,9 @@ constexpr size_t kFwStatementMax = 512;
 constexpr size_t kFwTrailerTail = 12;
 constexpr size_t kSvcIdMax = 12;
 constexpr size_t kSvcBoardsMax = 3;
+constexpr size_t kPlStatementMax = 512;
+constexpr size_t kPlBoardMax = 16;
+constexpr size_t kPinLen = 16;
 
 struct Key {
     uint8_t id[kIdLen];
@@ -93,5 +96,26 @@ enum class SvcCheck { Ok, Layout, Key, Signature };
 
 bool parse_svc(const uint8_t* p, size_t n, SvcStatement& st, size_t& used);
 SvcCheck verify_svc(const SvcStatement& st);
+
+struct PlStatement {
+    uint8_t id[kIdLen] = {};
+    std::string board;
+    std::string version;
+    uint32_t seq = 0;
+    uint8_t pin[kPinLen] = {};
+    std::string pin_version;
+    uint64_t size = 0;
+    uint8_t sha[kShaLen] = {};
+    uint8_t sig[kSigLen] = {};
+    std::string body;
+};
+
+enum class PlCheck { Ok, Unsigned, File, Layout, Firmware, Key, Board, Size, Signature };
+
+bool parse_pl(const uint8_t* p, size_t n, PlStatement& st);
+PlCheck check_pl(const PlStatement& st, const char* board, uint64_t size);
+PlCheck verify_pl(const PlStatement& st);
+const char* pl_reason(PlCheck c);
+PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint64_t& elf_size);
 
 }

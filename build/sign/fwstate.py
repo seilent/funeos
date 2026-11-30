@@ -10,8 +10,10 @@ import tempfile
 
 TAG = b"funeos-fw-v1"
 SVC_TAG = b"funeos-svc-v1"
+PL_TAG = b"funeos-player-v1"
 P256_DER = bytes.fromhex("06082a8648ce3d030107")
 END = b"FNFWEND1"
+PL_END = b"FNPLEND1"
 STATEMENT_MAX = 512
 
 
@@ -222,6 +224,87 @@ def check(a):
     print(f"fwstate.py: {a.statement} checks over {a.image}, key {f['key']} version {f['version']} seq {f['seq']}")
 
 
+def signed_by(key, tag, body):
+    with tempfile.TemporaryDirectory() as d:
+        msg = os.path.join(d, "msg")
+        with open(msg, "wb") as f:
+            f.write(tag + b"\0" + body)
+        der = openssl("dgst", "-sha256", "-sign", key, msg)
+        pub = os.path.join(d, "pub.pem")
+        with open(pub, "wb") as f:
+            f.write(openssl("pkey", "-in", key, "-pubout"))
+        sigf = os.path.join(d, "sig.der")
+        with open(sigf, "wb") as f:
+            f.write(der)
+        openssl("dgst", "-sha256", "-verify", pub, "-signature", sigf, msg)
+    return raw_signature(der)
+
+
+def pin_bytes(value):
+    if not re.fullmatch(r"[0-9a-f]{32}", value):
+        fail(f"pin {value!r}: want 32 lowercase hex")
+    return bytes.fromhex(value)
+
+
+def plsign(a):
+    point = public_point(a.key)
+    kid = hashlib.sha256(point).digest()[:8]
+    size, sha = sha256_file(a.elf)
+    if not 0 <= a.seq <= 0xFFFFFFFF:
+        fail(f"seq {a.seq} out of range")
+    body = b"FNPLSIG1" + kid + text("board", a.board, 16) + text("version", a.version, 64) + struct.pack("<I", a.seq)
+    body += pin_bytes(a.pin) + text("pin version", a.pinver, 64) + struct.pack("<Q", size) + sha
+    write(a.out, body + signed_by(a.key, PL_TAG, body))
+    print(f"fwstate.py: {a.out} key {kid.hex()} board {a.board} version {a.version} seq {a.seq} pin {a.pin} "
+          f"pin version {a.pinver} size {size} sha256 {sha.hex()}")
+
+
+def plparse(b):
+    if len(b) > STATEMENT_MAX or b[:8] != b"FNPLSIG1":
+        return None
+    f = {"key": b[8:16].hex()}
+    at = 16
+
+    def label(k, cap):
+        nonlocal at
+        n = b[at] if at < len(b) else -1
+        v = b[at + 1 : at + 1 + n]
+        if not 1 <= n <= cap or len(v) != n or not re.fullmatch(rb"[\x21-\x7e]+", v):
+            return False
+        f[k] = v.decode()
+        at += 1 + n
+        return True
+
+    if not label("board", 16) or not label("version", 64) or at + 20 > len(b):
+        return None
+    f["seq"], f["pin"] = struct.unpack_from("<I", b, at)[0], b[at + 4 : at + 20].hex()
+    at += 20
+    if not label("pinver", 64) or len(b) != at + 8 + 32 + 64:
+        return None
+    f["size"] = struct.unpack_from("<Q", b, at)[0]
+    f["sha"] = b[at + 8 : at + 40]
+    return f
+
+
+def plstatement(b, what):
+    f = plparse(b)
+    if f is None:
+        fail(f"{what} is not an FNPLSIG1 statement")
+    return f
+
+
+def plembed(a):
+    if os.path.realpath(a.out) == os.path.realpath(a.elf):
+        fail(f"plembed writes a new file, never over {a.elf}")
+    size, sha = sha256_file(a.elf)
+    s = read(a.statement)
+    f = plstatement(s, a.statement)
+    if f["size"] != size or f["sha"] != sha:
+        fail(f"{a.statement} is not a statement over the {size} bytes of {a.elf}")
+    write(a.out, read(a.elf) + s + struct.pack("<I", len(s)) + PL_END)
+    print(f"fwstate.py: {a.out} {a.elf} with its statement, {size + len(s) + 12} bytes")
+
+
 def iso_id(a):
     with open(a.image, "rb") as f:
         def at(sector, n):
@@ -336,6 +419,19 @@ def main():
     m = sub.add_parser("same")
     m.add_argument("a")
     m.add_argument("b")
+    ps = sub.add_parser("plsign")
+    ps.add_argument("--key", required=True)
+    ps.add_argument("--board", required=True)
+    ps.add_argument("--version", required=True)
+    ps.add_argument("--seq", type=int, required=True)
+    ps.add_argument("--pin", required=True)
+    ps.add_argument("--pinver", required=True)
+    ps.add_argument("--elf", required=True)
+    ps.add_argument("--out", required=True)
+    pe = sub.add_parser("plembed")
+    pe.add_argument("--elf", required=True)
+    pe.add_argument("--statement", required=True)
+    pe.add_argument("--out", required=True)
     i = sub.add_parser("id")
     i.add_argument("--image", required=True)
     c = sub.add_parser("check")
@@ -350,6 +446,10 @@ def main():
         embed(a)
     elif a.cmd == "strip":
         strip(a)
+    elif a.cmd == "plsign":
+        plsign(a)
+    elif a.cmd == "plembed":
+        plembed(a)
     elif a.cmd == "same":
         same(a)
     elif a.cmd == "id":

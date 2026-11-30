@@ -1,0 +1,17 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+rs=$r/proc/jz/reset/reset
+
+case "$1" in
+    start)
+        mkdir -p "$r/tmp"
+        echo > "$r/tmp/start.ok"
+        grep -qw boot "$rs" 2> /dev/null || echo clear > "$rs"
+        ;;
+    stop)
+        rm -f "$r/tmp/start.ok"
+        ;;
+esac
+
+exit 0

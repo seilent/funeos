@@ -777,6 +777,8 @@ marks() {
         put_n 0
         [ -e "$d/tefail.session" ] || [ "$(num "$d/tefail")" = 0 ] || put "$d/tefail" 0
         rm -f "$net"
+        [ "$board" = ap80 ] && grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null &&
+            { echo boot 2> /dev/null > "$r/proc/jz/reset/reset" || say "boot not written to /proc/jz/reset/reset"; }
         true > "$t/funeos.n0"
         say healthy
     fi

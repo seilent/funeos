@@ -1,0 +1,76 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+rs=$r/proc/jz/reset/reset
+upt=$r/mnt/sd_0/ap80.upt
+m=$r/tmp/funeos-cardcheck
+stock=6cf63b7a214012aca2b127adc066e899
+
+say() {
+    echo "rcK: $*" 2> /dev/null > "$r/dev/kmsg"
+}
+
+iso() {
+    if [ -f "$m/$1" ]; then
+        echo "$m/$1"
+    else
+        echo "$m/$(echo "$1" | tr a-z A-Z)"
+    fi
+}
+
+update_md5() {
+    sed -n "/name=$1\$/,/}/s/^[[:space:]]*md5=\([0-9a-f]*\)[[:space:]]*$/\1/p" "$(iso update.txt)"
+}
+
+file_md5() {
+    md5sum < "$(iso "$1")" | cut -d ' ' -f 1
+}
+
+card_check() {
+    local k f l why=
+    [ -f "$upt" ] || { say "card check failed: no $upt"; return 1; }
+    mkdir -p "$m"
+    if ! mount -t iso9660 -o loop,ro "$upt" "$m"; then
+        rmdir "$m"
+        say "card check failed: $upt does not mount"
+        return 1
+    fi
+    l=$(grep " $m iso9660 " "$r/proc/mounts" | cut -d ' ' -f 1)
+    k=$(update_md5 kernel)
+    f=$(update_md5 rootfs)
+    if [ "$k" != $stock ]; then
+        why="UPDATE.TXT kernel md5 '$k' is not the 3.10 kernel"
+    elif [ "$(file_md5 uimage.bin)" != "$k" ]; then
+        why="UIMAGE.BIN md5 differs from UPDATE.TXT"
+    elif [ -z "$f" ] || [ "$(file_md5 system.ubi)" != "$f" ]; then
+        why="SYSTEM.UBI md5 differs from UPDATE.TXT"
+    fi
+    umount "$m"
+    [ -z "$l" ] || losetup -d "$l" 2> /dev/null
+    rmdir "$m"
+    [ -z "$why" ] && return 0
+    say "card check failed: $why"
+    return 1
+}
+
+if grep -qw boot "$rs" 2> /dev/null && card_check; then
+    echo boot 2> /dev/null > "$rs" || say "boot not written to $rs"
+fi
+
+for i in $(ls -r "$r"/etc/init.d/S??*); do
+    [ ! -f "$i" ] && continue
+    case "$i" in
+        *.sh)
+            (
+                trap - INT QUIT TSTP
+                set stop
+                . $i
+            )
+            ;;
+        *)
+            $i stop
+            ;;
+    esac
+done
+
+exit 0

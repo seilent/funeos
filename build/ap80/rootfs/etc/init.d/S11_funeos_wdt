@@ -1,0 +1,71 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+wd=$r/dev/watchdog
+g=$r/sys/kernel/config/usb_gadget/funeos
+
+say() {
+    echo "funeos-wdt: $*" 2> /dev/null > "$r/dev/kmsg"
+}
+
+petter() {
+    local p
+    read -r p 2> /dev/null < "$t/funeos-wdt.pid" || return 1
+    [ "$(cat "/proc/$p/comm" 2> /dev/null)" = funeos-wdt ] || return 1
+    echo "$p"
+}
+
+usb_up() {
+    [ -n "$(cat "$g/UDC" 2> /dev/null)" ] && pidof adbd > /dev/null
+}
+
+watch() {
+    local p i=0 up=0 down=0
+    while ! p=$(petter); do
+        [ $i -lt 50 ] || { say "petter not up in 5 s"; return; }
+        sleep 0.1
+        i=$((i + 1))
+    done
+    say "petter $p started, timeout 120 s"
+    i=0
+    while [ ! -e "$t/funeos-usb.armed" ] && [ $i -lt 600 ] && kill -0 "$p" 2> /dev/null; do
+        sleep 5
+        i=$((i + 5))
+    done
+    [ -e "$t/funeos-usb.armed" ] || say "no gadget script after 600 s, usb counted from now"
+    while kill -0 "$p" 2> /dev/null; do
+        sleep 5
+        if usb_up; then
+            up=$((up + 5))
+            [ $up -lt 60 ] || down=0
+        else
+            up=0
+            down=$((down + 5))
+        fi
+        if [ $down -ge 60 ]; then
+            say "usb down for 60 s with no 60 s up between, petter stopped, watchdog reset in 120 s"
+            kill -9 "$p"
+            return
+        fi
+    done
+}
+
+start() {
+    [ -c "$wd" ] && [ -x "$r/usr/bin/funeos-wdt" ] || return 0
+    mkdir -m 755 "$t" 2> /dev/null
+    [ -d "$t" ] || { say "no $t, no petter"; return 0; }
+    ( setsid "$r/usr/bin/funeos-wdt" "$wd" "$t/funeos-wdt.pid" 120 1000 < /dev/null > /dev/null 2>> "$r/dev/kmsg" & )
+    ( setsid sh "$0" watch < /dev/null > /dev/null 2>&1 & )
+}
+
+case "$1" in
+    start)
+        start
+        ;;
+    watch)
+        watch
+        ;;
+esac
+
+exit 0

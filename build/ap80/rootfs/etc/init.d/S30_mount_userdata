@@ -1,0 +1,17 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+case "$1" in
+    start)
+        case $(uname -r) in
+            3.10.*)
+                [ -c "$r/dev/ubi1_0" ] || [ ! -c "$r/dev/ubi1" ] || "$r/usr/sbin/ubimkvol" /dev/ubi1 -m -N data_vol
+                ;;
+        esac
+        [ -d "$r/data" ] || mkdir "$r/data"
+        mount -t ubifs ubi1_0 "$r/data"
+        ;;
+esac
+
+exit 0

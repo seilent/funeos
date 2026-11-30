@@ -50,7 +50,8 @@ player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
         "$o/fonts/OFL.txt")
-    [[ -f $o/mips/funeos && -f $o/mips/funeos-fatck && -f $o/mips/funeos-syncfs && -f $o/mips/funeos-fwsig && -f $o/seq &&
+    [[ -f $o/mips/funeos && -f $o/mips/funeos-fatck && -f $o/mips/funeos-syncfs && -f $o/mips/funeos-fwsig &&
+        -f $o/mips/funeos-wdt && -f $o/seq &&
         -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} && -f ${fonts[3]} && -f ${fonts[4]} ]] || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
     if [[ $(cat "$o/seq") != 0 ]]; then
         compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || { echo "fw: release version with no build/sign/fw-keys key" >&2; exit 1; }
@@ -63,6 +64,7 @@ player_files() {
     install -D -m 775 "$o/mips/funeos-fatck" "$dst/usr/bin/funeos-fatck"
     install -D -m 775 "$o/mips/funeos-syncfs" "$dst/usr/bin/funeos-syncfs"
     install -D -m 775 "$o/mips/funeos-fwsig" "$dst/usr/bin/funeos-fwsig"
+    install -D -m 775 "$o/mips/funeos-wdt" "$dst/usr/bin/funeos-wdt"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$dst/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$dst/etc/funeos"

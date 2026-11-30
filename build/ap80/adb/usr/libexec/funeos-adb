@@ -1,0 +1,89 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+c=$r/sys/kernel/config
+g=$c/usb_gadget/funeos
+ffs=$r/dev/usb-ffs/adb
+t=$r/tmp/funeos
+board=$(cat "$r/etc/funeos/board" 2> /dev/null)
+
+say() {
+    echo "funeos-adb: $*" 2> /dev/null > "$r/dev/kmsg"
+}
+
+up_s() {
+    local u x
+    read -r u x < "$r/proc/uptime"
+    echo "${u%%.*}"
+}
+
+gadget() {
+    grep -q " $c configfs " "$r/proc/mounts" || mount -t configfs none "$c" || return 1
+    [ -d "$g" ] || mkdir "$g" || return 1
+    echo 0x18d1 > "$g/idVendor"
+    echo 0xd002 > "$g/idProduct"
+    echo 0x200 > "$g/bcdUSB"
+    echo 0x100 > "$g/bcdDevice"
+    mkdir -p "$g/strings/0x409"
+    echo fune > "$g/strings/0x409/manufacturer"
+    echo "fune ${board:-noboard}" > "$g/strings/0x409/product"
+    echo 0123456789ABCDEF > "$g/strings/0x409/serialnumber"
+    mkdir -p "$g/configs/c.1/strings/0x409"
+    echo 120 > "$g/configs/c.1/MaxPower"
+    echo adb > "$g/configs/c.1/strings/0x409/configuration"
+    [ -d "$g/functions/ffs.adb" ] || mkdir "$g/functions/ffs.adb" || return 1
+    [ -e "$g/configs/c.1/ffs.adb" ] || ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb" || return 1
+    mkdir -p "$ffs"
+    grep -q " $ffs functionfs " "$r/proc/mounts" || mount -t functionfs adb "$ffs"
+}
+
+bind() {
+    local i=0 u e
+    while [ ! -e "$ffs/ep1" ] && [ $i -lt 50 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    if [ ! -e "$ffs/ep1" ]; then
+        say "no ep1 after 10 s, udc not written"
+        return 0
+    fi
+    [ -z "$(cat "$g/UDC" 2> /dev/null)" ] || return 0
+    u=$(ls "$r/sys/class/udc" 2> /dev/null | head -n 1)
+    [ -n "$u" ] || { say "no udc"; return 0; }
+    i=0
+    while [ $i -lt 5 ]; do
+        e=$( { echo "$u" > "$g/UDC"; } 2>&1 )
+        [ -z "$(cat "$g/UDC" 2> /dev/null)" ] || { say "udc $u bound"; return 0; }
+        say "udc $u write failed: $e"
+        i=$((i + 1))
+        sleep 1
+    done
+}
+
+run() {
+    local d=1 s p
+    while :; do
+        s=$(up_s)
+        "$r/sbin/adbd" < /dev/null > /dev/null 2>&1 &
+        p=$!
+        bind
+        wait $p
+        [ $(($(up_s) - s)) -lt 60 ] || d=1
+        say "adbd $p exited, restarting in $d s"
+        sleep $d
+        d=$((d * 2))
+        [ $d -le 30 ] || d=30
+    done
+}
+
+case "$1" in
+    start)
+        gadget || say "gadget not made"
+        echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
+        mkdir -p "$t"
+        true > "$t/funeos-usb.armed"
+        run
+        ;;
+esac
+
+exit 0

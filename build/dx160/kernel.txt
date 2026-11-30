@@ -1,0 +1,6 @@
+release 4.4.103
+version #76 SMP PREEMPT Fri Mar 20 14:02:49 CST 2020
+boot f0515c4f8f7fe07a105897683a5b060a 33554432
+kernel 1fd32c2dd62684e405a30311738fdfc6 19406856
+second 5785c1b7caf54b54c41a5ed297f7fdf0 12508160
+nls cp437 ascii iso8859_1 utf8

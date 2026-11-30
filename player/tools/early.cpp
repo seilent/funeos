@@ -3,7 +3,9 @@
 #include <cstring>
 #include <fcntl.h>
 #include <linux/reboot.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include "../sys/partro.h"
@@ -22,6 +24,14 @@ int main(int argc, char** argv)
         return 2;
     }
     int f = open(argv[2], O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    char p[64] = "";
+    if (f >= 0 && fstat(f, &st) == 0 && S_ISBLK(st.st_mode))
+        snprintf(p, sizeof p, "/sys/dev/block/%u:%u/partition", major(st.st_rdev), minor(st.st_rdev));
+    if (f >= 0 && (!*p || access(p, F_OK) != 0)) {
+        fprintf(stderr, "funeos-early: %s %s: not a partition\n", argv[1], argv[2]);
+        return 1;
+    }
     if (f < 0 || fd::part_ro(f, ro) != 0) {
         fprintf(stderr, "funeos-early: %s %s: %s\n", argv[1], argv[2], strerror(errno));
         return 1;

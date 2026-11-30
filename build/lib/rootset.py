@@ -29,6 +29,10 @@ A105_ROOTS = STAGE_ROOTS + [
     "usr/bin/btattach", "usr/bin/btmgmt", "usr/bin/dbus-daemon",
 ]
 A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
+DX160_ROOTS = STAGE_ROOTS + ["etc/init.d/S10_dx160_early", "usr/bin/funeos-early"]
+DX160_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
+DX160_MARKERS = STAGE_MARKERS | {"usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/libexec/funeos-bt/funeos-bt",
+                                 "usr/libexec/funeos-wifi/funeos-wifi"}
 
 
 OWN = {
@@ -38,6 +42,12 @@ OWN = {
         "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/ab.conf", "etc/funeos/testkey", "etc/passwd", "etc/group",
                   "etc/shadow"],
         "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "vendor", "mnt/sd_0", "root"],
+    },
+    "dx160": {
+        "machine": 183, "class": 2, "arch": "aarch64", "roots": DX160_ROOTS, "runtime": DX160_RUNTIME,
+        "markers": DX160_MARKERS, "outside": DX160_RUNTIME, "init": ("init", ["init"]), "flags": (),
+        "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/testkey", "etc/passwd", "etc/group", "etc/shadow"],
+        "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "mnt/sd_0", "root"],
     },
 }
 HELPERS = {

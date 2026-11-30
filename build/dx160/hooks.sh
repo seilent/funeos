@@ -1,0 +1,193 @@
+hook_kernel() {
+    local op=$1
+    shift
+    case $op in
+        kv)
+            awk -v k="$1" '$1 == k {print $2}' "$table"
+            ;;
+        inputs)
+            avb=$("$repo/build/a105/avb/tools.sh")
+            ;;
+        check)
+            local n want size have
+            [[ -f $parts/boot.img ]] || die "no $parts/boot.img, run build/dx160/install.sh parts or set FUNEOS_DX160_PARTS"
+            have=$(md5sum < "$parts/boot.img" | cut -c1-32)
+            want=$(hook_kernel kv boot)
+            [[ $have == "$want" ]] || die "$parts/boot.img md5 $have, build/dx160/kernel.txt has $want"
+            mkdir -p "$dir/cut"
+            python3 - "$parts/boot.img" "$dir/cut" <<'EOF' || die "no kernel and second cut from $parts/boot.img"
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+ks, rs, ss, page = (struct.unpack_from("<I", d, o)[0] for o in (8, 16, 24, 36))
+assert d[:8] == b"ANDROID!" and page == 2048, "no Android boot image with 2048 byte pages"
+at = page + -(-ks // page) * page + -(-rs // page) * page
+open(sys.argv[2] + "/kernel", "wb").write(d[page:page + ks])
+open(sys.argv[2] + "/second", "wb").write(d[at:at + ss])
+EOF
+            for n in kernel second; do
+                read -r want size <<< "$(awk -v k="$n" '$1 == k {print $2, $3}' "$table")"
+                have=$(md5sum < "$dir/cut/$n" | cut -c1-32)
+                [[ $have == "$want" && $(stat -c %s "$dir/cut/$n") == "$size" ]] ||
+                    die "the $n cut of $parts/boot.img is md5 $have, $(stat -c %s "$dir/cut/$n") bytes; build/dx160/kernel.txt has $want, $size bytes"
+            done
+            ;;
+        files)
+            local f
+            f=$("$repo/build/lib/trait.sh" "$b" kTouchBlankFb) || die "no kTouchBlankFb in the $b board facts"
+            [[ $f =~ ^fb[0-9]+$ ]] || die "kTouchBlankFb '$f', want one fb name"
+            echo "$f" | text 644 etc/funeos/touchfb
+            ;;
+        ramdisk_rows)
+            local f
+            add 755 "$repo/build/dx160/early/init" init dx160
+            add 755 "$o/$arch/funeos-early" usr/bin/funeos-early player
+            add 644 "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh" usr/libexec/funeos-stage.sh stage
+            add 644 "$repo/build/dx160/rootfs/etc/funeos/board" etc/funeos/board dx160
+            compgen -G "$o/licenses/*.txt" > /dev/null || die "no license texts in $o/licenses"
+            for f in "$o/licenses"/*.txt; do
+                add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
+            done
+            ;;
+        pack)
+            local rd=$dir/ramdisk.img ko ro so to osv osp n mk
+            hook_kernel check
+            stage_inputs
+            [[ -f $out/system.img ]] || die "no $out/system.img, run build/dx160/fw.sh rootfs"
+            stage_ramdisk "$dir/ramdisk.files" "$dir/rd"
+            python3 "$repo/build/lib/cpio.py" write "$dir/ramdisk.files" "$dir/rd" "$epoch" "$rd" || die "ramdisk.img: cpio.py write failed"
+            truncate -s %4 "$rd"
+            read -r ko ro so to <<< "$(conf boot_offsets)"
+            read -r osv osp <<< "$(conf boot_os)"
+            rm -f "$out/boot.img" "$out/verified.txt"
+            python3 "$avb/mkbootimg.py" --header_version 0 --kernel "$dir/cut/kernel" --ramdisk "$rd" --second "$dir/cut/second" \
+                --base "$(conf boot_base)" --kernel_offset "$ko" --ramdisk_offset "$ro" --second_offset "$so" --tags_offset "$to" \
+                --pagesize "$(conf boot_page)" --os_version "$osv" --os_patch_level "$osp" --cmdline "$(conf cmdline_stock)" \
+                -o "$out/boot.img"
+            python3 "$repo/build/dx160/rkid.py" fix "$out/boot.img" > /dev/null || die "rkid.py fix of boot.img failed"
+            python3 "$repo/build/dx160/rkid.py" check "$out/boot.img" > /dev/null || die "rkid.py check refuses boot.img"
+            n=$(stat -c %s "$out/boot.img")
+            (( n <= boot_max )) || die "boot.img $n bytes, the boot partition holds $boot_max"
+            mk=$(md5sum < "$avb/mkbootimg.py" | cut -c1-32)
+            {
+                echo "kernel $(hook_kernel kv kernel) second $(hook_kernel kv second) from $parts/boot.img $(hook_kernel kv boot)"
+                echo "release $(hook_kernel name)"
+                echo "cmdline $(conf cmdline_stock)"
+                echo "ramdisk $(stat -c %s "$rd") bytes, $(wc -l < "$dir/ramdisk.files") entries"
+                echo "mkbootimg.py md5 $mk, the kit 1 copy eb8e4d08d9f9b9237346b856c95afd7f: $([[ $mk == eb8e4d08d9f9b9237346b856c95afd7f ]] && echo equal || echo differs)"
+            } > "$out/build.txt"
+            (cd "$out" && md5sum boot.img system.img > md5.txt)
+            echo "fw-dx160: packed $out, boot.img $n of $boot_max bytes:"
+            sed 's/^/fw-dx160:   /' "$out/md5.txt" "$out/build.txt"
+            ;;
+        verify)
+            local f
+            [[ -f $out/boot.img && -f $out/md5.txt ]] || die "no $out/boot.img, run build/dx160/fw.sh all"
+            (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
+            rm -rf "$t"
+            mkdir -p "$t"
+            python3 - "$out/boot.img" "$parts/boot.img" "$dir/cut/kernel" "$dir/cut/second" "$dir/ramdisk.img" "$boot_max" <<'EOF' || die "boot.img check failed"
+import struct, sys
+img, stock, kern, sec, rd, cap = sys.argv[1:7]
+b = open(img, "rb").read()
+a = open(stock, "rb").read(2048)
+k, s, r = (open(p, "rb").read() for p in (kern, sec, rd))
+ks, rs, ss, page = (struct.unpack_from("<I", b, o)[0] for o in (8, 16, 24, 36))
+assert b[:8] == b"ANDROID!" and page == 2048, "magic or page size"
+assert b[:16] == a[:16] and b[20:576] == a[20:576] and b[608:2048] == a[608:2048], \
+    "header differs from the stock boot cut beyond ramdisk_size and id"
+assert ks % 4 == 0 and rs % 4 == 0 and ss % 4 == 0, f"sizes {ks} {rs} {ss}, U-Boot hashes in 32 bit words"
+at = page + -(-ks // page) * page
+assert b[page:page + ks] == k, "kernel bytes differ from the cut"
+assert rs == len(r) and b[at:at + rs] == r, "ramdisk bytes differ from ramdisk.img"
+at += -(-rs // page) * page
+assert b[at:at + ss] == s, "second bytes differ from the cut"
+assert len(b) == at + -(-ss // page) * page and len(b) <= int(cap), f"{len(b)} bytes"
+print(f"fw-dx160: boot.img v0, header as the stock boot cut but ramdisk_size and id, kernel {ks} and second {ss} bytes"
+      f" equal to the cuts, ramdisk {rs} bytes, {len(b)} of {cap} bytes")
+EOF
+            python3 "$repo/build/dx160/rkid.py" check "$out/boot.img" > /dev/null || die "rkid.py check refuses boot.img"
+            python3 "$repo/build/lib/cpio.py" check "$dir/ramdisk.files" "$out/boot.img" "$epoch" || die "boot.img ramdisk check failed"
+            ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$dir/ramdisk.files" ||
+                die "the ramdisk holds adbd, S05adb or the player"
+            for f in init usr/bin/funeos-early usr/libexec/funeos-stage.sh etc/funeos/board; do
+                grep -q "^\./$f f " "$dir/ramdisk.files" || die "no /$f in the ramdisk"
+            done
+            echo "fw-dx160: rkid.py check ok, ramdisk /init the early stage with funeos-early, funeos-stage.sh and the board file, no adbd"
+            ;;
+        name)
+            echo "$(hook_kernel kv release) $(hook_kernel kv version)"
+            ;;
+        imglist)
+            echo "$out/boot.img $out/md5.txt $out/build.txt $out/verified.txt"
+            ;;
+        dirs) ;;
+        *)
+            die "hook_kernel: no step $op"
+            ;;
+    esac
+}
+
+hook_pack() {
+    case $1 in
+        summary)
+            (cd "$out" && md5sum -c --quiet md5.txt && cp md5.txt verified.txt.tmp && mv -f verified.txt.tmp verified.txt) ||
+                die "verified.txt not written"
+            echo "fw-dx160: verified.txt, the images install.sh takes:"
+            sed 's/^/fw-dx160:   /' "$out/verified.txt"
+            ;;
+    esac
+}
+
+hook_verify_extra() {
+    local w o n=0 h nls
+    [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == release &&
+        $(cat "$t/rn/etc/funeos/testkey") == 0 ]] || die "etc/funeos board, trust and testkey are not dx160, release and 0"
+    [[ ! -e $t/rn/usr/bin/funeos-wdt ]] || die "usr/bin/funeos-wdt in the image, nothing arms a watchdog on the dx160"
+    [[ $(cat "$t/rn/etc/funeos/touchfb") =~ ^fb[0-9]+$ && $(wc -l < "$t/rn/etc/funeos/touchfb") == 1 &&
+        $(cat "$t/rn/etc/funeos/touchfb") == "$("$repo/build/lib/trait.sh" "$b" kTouchBlankFb)" ]] ||
+        die "etc/funeos/touchfb is not the one line kTouchBlankFb"
+    h=$("$repo/build/lib/trait.sh" "$b" kCardHost)
+    [[ -n $h && $h != ff0f0000.dwmmc ]] || die "kCardHost '$h', want the card host, not empty or the eMMC's ff0f0000.dwmmc"
+    read -r -a nls <<< "$(awk '$1 == "nls" {$1 = ""; print substr($0, 2)}' "$table")"
+    for w in $(cat "$t/rn/etc/funeos/vfat.opts" "$t/rn/etc/funeos/card.opts" | tr , ' '); do
+        case $w in
+            codepage=*) o=cp${w#*=} ;;
+            iocharset=*) o=$(echo "${w#*=}" | tr - _) ;;
+            *) continue ;;
+        esac
+        [[ " ${nls[*]} " == *" $o "* ]] || die "$w needs NLS $o, the nls row of build/dx160/kernel.txt lists ${nls[*]}"
+        n=$((n + 1))
+    done
+    echo "fw-dx160: board dx160, trust release, marker 0, no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
+        "$n codepage and iocharset words in the kernel's NLS tables"
+}
+
+cmd_data() {
+    local d=$1 s
+    [[ -d $d ]] || die "data: no dir $d"
+    e2fs_host
+    s=$d/data.stage
+    rm -rf "$s"
+    mkdir -p "$s"
+    mkdir -m 700 "$s/funeos"
+    echo dx160 > "$s/.funeos-data"
+    chmod 644 "$s/.funeos-data"
+    echo usbDebug=on > "$s/funeos/settings.ini"
+    chmod 600 "$s/funeos/settings.ini"
+    ext4_pack "$s" "$d/data.img" "$(conf data_size)" yes no
+    rm -rf "$s"
+    ext4_check "$d/data.img" data.img
+    [[ $(stat -c %s "$d/data.img") == "$(conf data_size)" ]] || die "data.img is $(stat -c %s "$d/data.img") bytes, want $(conf data_size)"
+    [[ " $("$e2h/dumpe2fs" -h "$d/data.img" 2> /dev/null | sed -n 's/^Filesystem features: *//p') " == *" has_journal "* ]] ||
+        die "data.img has no journal"
+    ext4_ls "$d/data.img" "$d/data.list"
+    diff <(printf '%s\n' '-rw-r--r-- 0/0 ./.funeos-data' 'drwx------ 0/0 ./funeos' '-rw------- 0/0 ./funeos/settings.ini' \
+        'drwx------ 0/0 ./lost+found' | LC_ALL=C sort) <(LC_ALL=C sort "$d/data.list") ||
+        die "data.img entries differ from .funeos-data, funeos/, funeos/settings.ini and lost+found, all 0:0"
+    [[ $("$e2h/debugfs" -R "cat /.funeos-data" "$d/data.img" 2> /dev/null) == dx160 &&
+        $("$e2h/debugfs" -R "cat /funeos/settings.ini" "$d/data.img" 2> /dev/null) == usbDebug=on ]] ||
+        die "data.img .funeos-data or funeos/settings.ini does not read dx160 and usbDebug=on"
+    rm -f "$d/data.list"
+    echo "fw-dx160: $d/data.img $(conf data_size) bytes with a journal, .funeos-data dx160, funeos/settings.ini usbDebug=on 600," \
+        "md5 $(md5sum < "$d/data.img" | cut -c1-32)"
+}

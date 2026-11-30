@@ -1,0 +1,47 @@
+#!/bin/sh
+
+r=
+tag=funeos-early
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+
+. /usr/libexec/funeos-stage.sh
+
+miss() {
+    say "$1, loader"
+    sync
+    /usr/bin/funeos-early loader
+    while :; do
+        sleep 60
+    done
+}
+
+le32() {
+    set -- $(dd if="$1" bs=1 skip="$2" count=4 2> /dev/null | od -An -tx1)
+    [ $# = 4 ] && echo $((0x$4$3$2$1))
+}
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+say up
+d=$(emmc) || miss "no single eMMC"
+set -- $(parts "$d" backup)
+[ $# = 1 ] || miss "$# backup partitions on $d"
+p=$1
+say "system $p"
+ext4 "/dev/$p" || miss "/dev/$p is not ext4"
+n=$(le32 "/dev/$p" 1028) && v=$(le32 "/dev/$p" 1048) || miss "/dev/$p superblock unread"
+u=$(dd if="/dev/$p" bs=1 skip=1128 count=16 2> /dev/null | od -An -tx1 | tr -d ' \n')
+s=$(dd if="/dev/$p" bs=$((1024 << v)) skip="$n" count=1 2> /dev/null | head -n 1)
+set -- $s
+[ "${1:-}" = funeos-system ] && [ "$(echo "${2:-}" | tr -d -)" = "$u" ] && [ "${3:-}" = "$n" ] ||
+    miss "/dev/$p has no stamp for its ext4 of $n blocks"
+/usr/bin/funeos-early setro "/dev/$p" || miss "/dev/$p not set read only"
+mount -t ext4 -o ro,noload "/dev/$p" /root || miss "/dev/$p not mounted"
+[ "$(cat /root/etc/funeos/board 2> /dev/null)" = dx160 ] || miss "/dev/$p holds no dx160 system"
+[ -x /root/sbin/init ] || miss "/dev/$p has no /sbin/init"
+say "switch to /dev/$p"
+umount /proc
+umount /sys
+mount --move /dev /root/dev || miss "/dev not moved"
+exec switch_root /root /sbin/init

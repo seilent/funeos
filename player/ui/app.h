@@ -2809,6 +2809,7 @@ private:
     uint32_t& buf_gen(LayerBuf& b);
     uint32_t& buf_ground(LayerBuf& b);
     uint32_t buf_key(LayerBuf& b, const uint8_t* mask);
+    Canvas np_canvas();
     void move_table(LayerBuf& b, uint32_t was, Rect band);
     void move_tables();
     void table_room();
@@ -4457,6 +4458,7 @@ private:
     int64_t move_held_at_ = -1;
     int64_t focus_at_ = 0;
     LayerBuf content_;
+    InkRecs content_recs_;
     std::vector<WordSet> words_;
     bool word_build(WordSet& w);
     const MipLayer* word_layer(int set, fx s, int& raster);

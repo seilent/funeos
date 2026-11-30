@@ -30,6 +30,15 @@ constexpr int64_t kHourMs = 3600000;
 
 Role from_role() { return role::sectionLabel; }
 
+constexpr int kInkThumb = -1;
+
+struct Ink {
+    Canvas& c;
+
+    Ink(Canvas& k, InkRole r, int part, int line = 0) : c(k) { c.set_rec(r, part, line); }
+    ~Ink() { c.end_rec(); }
+};
+
 const Role& artist_role() { return NowPlaying::kArtistRole; }
 
 const Role& album_role() { return NowPlaying::kAlbumRole; }
@@ -593,6 +602,7 @@ void NowPlaying::draw_mark(Canvas& c, int ax, int ay, int side, fx press)
     int a = alpha256(tok::alpha_mid) * parts_.content >> 8;
     if (a <= 0)
         return;
+    Ink ink(c, InkRole::Plane, kPartArt);
     int ring = px(tok::npRing);
     int cx = ax + side + px(tok::tileLGutter) + ring / 2, cy = ay + side - (ring + 1) / 2;
     int s = std::max(2, ring);
@@ -861,6 +871,7 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p)
             return;
         const std::vector<GlyphRun>& w = wrapped(k.line, k.big);
         fx slot = top;
+        Ink ink(c, k.big ? InkRole::Plane : InkRole::Sub, kPartTitle, k.line);
         for (size_t i = 0; i < rows(k); i++) {
             int x = rtl && k.line >= 0 ? right64 - w[i].width64 : x64;
             draw_row(c, k.line, w[i], x, baseline(k, slot), a8, clip, cap, px(slot), px(slot + k.pitch));
@@ -1019,11 +1030,13 @@ void NowPlaying::draw_plain(Canvas& c, int64_t now)
         Rect rc = clip;
         if (end && i + 1 == plain_lines_.size())
             rc.y1 = std::max(rc.y1, std::min(room_y1, base + ((w.ink_bottom64 + 63) >> 6)));
+        Ink ink(c, InkRole::Plane, kPartTitle, (int)i);
         draw_row(c, (int)i, w, rtl ? right64 - w.width64 : x64, base, a, rc, cap, px((fx)slot), px((fx)slot + pitch));
     }
     plain_bar_ = thumb_of(plain_scroll_, top, bottom);
     plain_fade_.track(plain_bar_.on(), plain_scroll_.moving() || plain_drag_, now);
     plain_thumb_ = plain_bar_.faded(plain_fade_.at(now));
+    Ink ink(c, InkRole::Plane, kPartTitle, kInkThumb);
     draw_thumb(c, plain_thumb_);
 }
 
@@ -1404,15 +1417,23 @@ void NowPlaying::paint_ticks(Canvas& c, const Ticks& k, int oy)
     Rect bar = bar_rect();
     bar.y0 -= oy;
     bar.y1 -= oy;
-    c.blend(bar, kWhite, alpha256(tok::npBarTrack) * parts_.content >> 8);
-    c.blend({bar.x0, bar.y0, bar.x0 + k.fill, bar.y1}, accent(Scheme::Dark), parts_.content);
+    {
+        Ink ink(c, InkRole::Sub, kPartBar);
+        c.blend(bar, kWhite, alpha256(tok::npBarTrack) * parts_.content >> 8);
+        c.blend({bar.x0, bar.y0, bar.x0 + k.fill, bar.y1}, accent(Scheme::Dark), parts_.content);
+    }
     TextStyle ts = time_role().style();
     int a = alpha256(NowPlaying::kTimeRole.alpha);
     int base = px(tok::npProgressY + time_base()) - oy;
     int sx = to64(tok::npArtX);
-    draw_text(c, ts, k.left, sx, base, a, kScreen);
-    if (!k.rem.empty())
+    {
+        Ink ink(c, InkRole::Sub, kPartTimeL);
+        draw_text(c, ts, k.left, sx, base, a, kScreen);
+    }
+    if (!k.rem.empty()) {
+        Ink ink(c, InkRole::Sub, kPartTimeR);
         draw_text(c, ts, k.rem, rem_x64(k), base, a, kScreen);
+    }
 }
 
 int NowPlaying::rem_x64(const Ticks& k)
@@ -1515,6 +1536,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
     ring_states(on, names);
     fx idle = kQuadDim ? alpha256(idle_alpha(now)) << 8 : idle_alpha(now);
     for (int i = 0; i < (heart_shown() ? 3 : 2); i++) {
+        Ink ink(c, InkRole::Row, i ? kPartRings : kPartShuffle);
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
         fx ra = fx_mul(rest ? rest_look_.ring[i].ra : focused ? kOne : idle, parts_.rings << 8);
@@ -1661,6 +1683,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         plain_fade_.track(false, false, now);
     c.set_bound(band.intersect(c.bound()));
     c.set_clip(band);
+    if (InkRecs* r = c.recs())
+        r->clear(c.clip());
     int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop);
     const Image* phone_art =
         variant_ && art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np
@@ -1675,13 +1699,18 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     else if (parts.ground_a > 0)
         c.blend(band, palette(dark_scheme()).bg, parts.ground_a);
     parts_.ground = nullptr;
-    draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].look(now), kNpBackRing, parts.back);
+    {
+        Ink ink(c, InkRole::Own, 0);
+        draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].look(now), kNpBackRing, parts.back);
+    }
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
     int top_dy = fx_round(to_px(parts.top_dy));
-    if (variant_ || (!shown_.from.empty() && !lyrics_shown()))
+    if (variant_ || (!shown_.from.empty() && !lyrics_shown())) {
+        Ink ink(c, InkRole::Sub, kPartArtist);
         draw_text(c, from_role().style(), shown_.from, to64(kLay.text_x), px(kLay.from_y) + top_dy,
                   alpha256(from_role().alpha) * parts.top >> 8, text_clip);
+    }
     if (lyrics_shown()) {
         draw_lyrics(c, now);
         draw_rings(c, now, hide_focus);
@@ -1696,11 +1725,18 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             mark(kSiteLyricsPress);
         return;
     }
-    draw_text(c, artist_role().style(), t.artist, to64(tok::npTextX), px(tok::npArtistY) + top_dy,
-              alpha256(artist_role().alpha) * parts.top >> 8, text_clip);
-    draw_text(c, album_role().style(), t.album_title, to64(tok::npTextX), px(tok::npAlbumY) + top_dy,
-              alpha256(album_role().alpha) * parts.top >> 8, text_clip);
+    {
+        Ink ink(c, InkRole::Plane, kPartArtist);
+        draw_text(c, artist_role().style(), t.artist, to64(tok::npTextX), px(tok::npArtistY) + top_dy,
+                  alpha256(artist_role().alpha) * parts.top >> 8, text_clip);
+    }
+    {
+        Ink ink(c, InkRole::Plane, kPartAlbum);
+        draw_text(c, album_role().style(), t.album_title, to64(tok::npTextX), px(tok::npAlbumY) + top_dy,
+                  alpha256(album_role().alpha) * parts.top >> 8, text_clip);
+    }
     int aa = parts.content;
+    c.set_rec(InkRole::Tile, kPartArt);
     if (variant_ && !phone_art && aa > 0) {
         draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);
     } else if (aa > 0 && sliding) {
@@ -1729,21 +1765,29 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
         }
     }
+    c.end_rec();
     if (held ? held_mark_ : mark_shown())
         draw_mark(c, ax, ay, side, mark_press);
     draw_times(c, now);
     TextStyle ts = title_role().style();
-    if (title_glow_.key() >= 0) {
-        std::vector<GlowText> gt{{ts, t.title, to64(tok::npTextX), px(tok::npTitleY)}};
-        if (!title_glow_.draw(c, fonts_, gt, text_clip, {}, now))
-            mark(kSiteGlowDraw);
+    {
+        Ink ink(c, InkRole::Plane, kPartTitle);
+        if (title_glow_.key() >= 0) {
+            std::vector<GlowText> gt{{ts, t.title, to64(tok::npTextX), px(tok::npTitleY)}};
+            if (!title_glow_.draw(c, fonts_, gt, text_clip, {}, now))
+                mark(kSiteGlowDraw);
+        }
+        draw_text(c, ts, t.title, to64(tok::npTextX), px(tok::npTitleY),
+                  alpha256(title_role().alpha) * parts.title >> 8, text_clip);
     }
-    draw_text(c, ts, t.title, to64(tok::npTextX), px(tok::npTitleY), alpha256(title_role().alpha) * parts.title >> 8,
-              text_clip);
     const Role& nr = next_role(variant_);
     int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha) * parts.title >> 8;
-    for (int i = 0; i < next_lines(); i++)
-        draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a, text_clip);
+    {
+        Ink ink(c, InkRole::Sub, kPartNext);
+        for (int i = 0; i < next_lines(); i++)
+            draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a,
+                      text_clip);
+    }
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
     if (!idle_fade_.done(now))
@@ -1909,6 +1953,7 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     percent_drawn_ = percent_ && *percent_;
     volume_drawn_ = volume_ ? *volume_ : -1;
     int sa = (alpha256(paint_idle_ >= 0 ? paint_idle_ : idle_alpha(now)) * parts_.content >> 8) * parts_.status >> 8;
+    Ink ink(c, InkRole::Plane, kPartStatus);
     if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus,
                      link))
         mark(kSiteDrawStatus);

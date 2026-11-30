@@ -10195,7 +10195,7 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool status)
     if (np_src_ < k) {
         prof::Scope ps(prof::NpSource);
         for (; np_src_ < k; np_src_++, np_src_slices_++) {
-            Canvas c = layer_canvas(content_);
+            Canvas c = np_canvas();
             Rect band{0, kPortraitH * np_src_ / n, kPortraitW, kPortraitH * (np_src_ + 1) / n};
             np_.render(c, now, false, false, ground, q, band);
         }
@@ -10264,7 +10264,7 @@ void App::vol_behind(int64_t now)
     {
         prof::Scope pb(prof::NpBehind);
         for (; behind_ < k; behind_++) {
-            Canvas c = layer_canvas(content_);
+            Canvas c = np_canvas();
             buf_ground(content_) = tok::key_layer;
             Rect band{0, kPortraitH * behind_ / n, kPortraitW, kPortraitH * (behind_ + 1) / n};
             np_.render(c, now, false, true, tok::key_layer, {}, band);
@@ -10694,7 +10694,7 @@ void App::t16_times(int64_t now)
 #ifdef FD_GL
     content_ver_++;
 #endif
-    Canvas c = layer_canvas(content_);
+    Canvas c = np_canvas();
     np_.render(c, now, false, false, buf_ground(content_), q, band);
     fonts_.begin_frame(kGlyphCap);
 }
@@ -10710,7 +10710,7 @@ void App::t16_layer(int64_t now)
 #ifdef FD_GL
     content_ver_++;
 #endif
-    Canvas c = layer_canvas(content_);
+    Canvas c = np_canvas();
     buf_ground(content_) = tok::key_layer;
     np_.render(c, now, false, false, tok::key_layer, q);
     fonts_.begin_frame(kGlyphCap);
@@ -24996,7 +24996,7 @@ void App::close_now_playing(int64_t now)
 #endif
     bool leave_owed = false;
     {
-        Canvas c = layer_canvas(content_);
+        Canvas c = np_canvas();
         buf_ground(content_) = palette(dark_scheme()).bg;
         band_begin(BandLeave);
         np_.render(c, now, false, false, buf_ground(content_));
@@ -31186,6 +31186,14 @@ uint32_t& App::buf_ground(LayerBuf& b)
 
 uint32_t App::buf_key(LayerBuf& b, const uint8_t* mask) { return mask ? buf_ground(b) : tok::key_layer; }
 
+Canvas App::np_canvas()
+{
+    Canvas c = layer_canvas(content_);
+    content_recs_.gen = content_gen_;
+    c.set_recs(&content_recs_);
+    return c;
+}
+
 void App::move_table(LayerBuf& b, uint32_t was, Rect band)
 {
     LayerRef g;
@@ -35256,7 +35264,7 @@ void App::np_band(int y0, int y1)
         content_ver_++;
 #endif
     }
-    Canvas c = layer_canvas(move_buf(m.arrive));
+    Canvas c = &move_buf(m.arrive) == &content_ ? np_canvas() : layer_canvas(move_buf(m.arrive));
     c.set_bound(band);
     c.set_clip(band);
     buf_ground(move_buf(m.arrive)) = move_.kind() == MoveKind::T8 ? flat_ground(c, ui_scheme()) : tok::key_layer;
@@ -35426,7 +35434,7 @@ void App::np_glyph_tick()
 #ifdef FD_GL
             content_ver_++;
 #endif
-            Canvas c = layer_canvas(content_);
+            Canvas c = np_canvas();
             c.set_bound(b);
             c.set_clip(b);
             band_begin(BandLeave);

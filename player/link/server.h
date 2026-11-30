@@ -204,6 +204,7 @@ struct WebPlay {
     uint32_t gen = 0, id = 0, play_gen = 0, dur_ms = 0, begin_ms = 0, end_ms = 0;
     int32_t gain_track = 0, gain_album = 0;
     uint64_t track = 0, size = 0, served = 0, file_ms = 0;
+    int64_t seen = 0, pos_ms = 0;
     std::string stream, rel, mime;
     PlayEntry text;
     PlayTracker tracker{true};
@@ -247,9 +248,14 @@ public:
     void set_streams(WebStreams* s) { streams_ = s; }
     void web_page(bool open);
     bool web_active() const { return run_.open || web_streaming(); }
+    bool web_live(const WebPlay& w, int64_t now) const
+    {
+        return w.playing && now - w.seen < proto::webSampleMs * proto::deadIntervals;
+    }
     bool web_streaming() const
     {
-        return std::any_of(plays_.begin(), plays_.end(), [](const WebPlay& w) { return w.playing; });
+        int64_t now = clock_().boot;
+        return std::any_of(plays_.begin(), plays_.end(), [&](const WebPlay& w) { return web_live(w, now); });
     }
     void web_served(const std::string& id, uint64_t bytes);
     void web_plays_dropped();

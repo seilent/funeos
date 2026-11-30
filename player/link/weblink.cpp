@@ -420,6 +420,19 @@ void LinkServer::web_played(Peer& p, const LinkCommand& c)
     s.playing = c.body.u("playing") != 0;
     s.seek = c.body.u("seek") != 0;
     w.playing = s.playing;
+    w.seen = s.boot_ms;
+    w.pos_ms = s.pos_ms;
+    for (WebPlay& o : plays_)
+        if (s.playing && &o != &w && o.gen == w.gen && o.playing) {
+            PlaySample q;
+            q.boot_ms = s.boot_ms;
+            q.key = o.id;
+            q.track = o.track;
+            q.pos_ms = o.pos_ms;
+            q.dur_ms = o.dur_ms;
+            o.playing = false;
+            o.tracker.sample(q);
+        }
     w.tracker.sample(s);
     if (w.size && w.file_ms)
         log_info("funeos: web play %u lead %lld ms, %llu of %llu bytes served\n", w.id,
@@ -502,9 +515,10 @@ void LinkServer::web_plays_dropped()
 
 std::string LinkServer::web_browser() const
 {
+    int64_t now = clock_().boot;
     for (const WebPlay& w : plays_)
         for (const auto& p : peers_)
-            if (p->gen == w.gen && p->web) {
+            if (web_live(w, now) && p->gen == w.gen && p->web) {
                 std::string label = web_label(*p);
                 return label.empty() ? p->web->ip : label;
             }
@@ -1851,6 +1865,14 @@ void LinkServer::web_wake(int64_t now)
             t = now;
         else if (p->web->op && p->web->waits() && !p->web->op->ready())
             t = t < 0 ? now + 50 : std::min(t, now + 50);
+    }
+    if (cards_ && drain_due_) {
+        int64_t boot = clock_().boot;
+        for (const WebPlay& w : plays_)
+            if (web_live(w, boot)) {
+                int64_t at = now + w.seen + proto::webSampleMs * proto::deadIntervals - boot;
+                t = t < 0 ? at : std::min(t, at);
+            }
     }
     if (t >= 0 && (next_at_ < 0 || t < next_at_))
         next_at_ = t;

@@ -36,6 +36,7 @@ trait kJackWakeCount ""
 trait kHoldSwitch ""
 trait kTouchRawW 360
 trait kTouchRawH 480
+trait kTouchBlankFb ""
 trait kKeyRingCw 105
 trait kKeyRingCcw 106
 trait kKeyPrev 165

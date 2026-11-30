@@ -40,6 +40,7 @@ constexpr const char* kJackExtcon = "";
 constexpr const char* kJackWakeCount = "";
 constexpr const char* kHoldSwitch = "";
 constexpr int kTouchRawW = 480, kTouchRawH = 800;
+constexpr const char* kTouchBlankFb = "";
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
 constexpr int kKeyPrev = -1, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
 constexpr int kKeyPower = KEY_POWER;

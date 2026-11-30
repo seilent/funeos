@@ -309,9 +309,9 @@ int values()
     FD_TRAIT(kJackSwitch) FD_TRAIT(kRemoteSw) FD_TRAIT(kInputPad) FD_TRAIT(kPadBus)
     FD_TRAIT(kPadVendor) FD_TRAIT(kPadProduct) FD_TRAIT(kPadPhys) FD_TRAIT(kPadLink) FD_TRAIT(kJackKind)
     FD_TRAIT(kJackExtcon) FD_TRAIT(kJackWakeCount) FD_TRAIT(kHoldSwitch) FD_TRAIT(kTouchRawW)
-    FD_TRAIT(kTouchRawH) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kKeyPrev) FD_TRAIT(kKeyPlay)
-    FD_TRAIT(kKeyNext) FD_TRAIT(kKeyPower) FD_TRAIT(kKeyVolUp) FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap)
-    FD_TRAIT(kNextKeyAbove)
+    FD_TRAIT(kTouchRawH) FD_TRAIT(kTouchBlankFb) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kKeyPrev)
+    FD_TRAIT(kKeyPlay) FD_TRAIT(kKeyNext) FD_TRAIT(kKeyPower) FD_TRAIT(kKeyVolUp) FD_TRAIT(kKeyVolDown)
+    FD_TRAIT(kKeyMap) FD_TRAIT(kNextKeyAbove)
     FD_TRAIT(kPrevNextVol) FD_TRAIT(kCwLouder) FD_TRAIT(kAdcHoldMs) FD_TRAIT(kPcmCard) FD_TRAIT(kPcmDevice)
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
     FD_TRAIT(kCtlMute) FD_TRAIT(kCodecSzcParam) FD_TRAIT(kCodecPcmMuteMs) FD_TRAIT(kCodecRampMuteMs)
@@ -419,6 +419,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kLedKind", name(board::kLedKind));
     flag("kAdbToggle", board::kAdbToggle);
     text("kAdbScript", board::kAdbScript);
+    text("kTouchBlankFb", board::kTouchBlankFb);
     flag("kMixerStrict", board::kMixerStrict);
     flag("kHasDre", board::kHasDre);
     text("kCtlDre", board::kCtlDre);

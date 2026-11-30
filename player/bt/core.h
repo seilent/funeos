@@ -367,6 +367,7 @@ private:
         bool knob = false, knob_sent = false;
         std::vector<uint8_t> last;
         std::vector<std::pair<int64_t, int>> owed;
+        std::string failed;
     };
 
     BtDevice* dev(const std::string& path);

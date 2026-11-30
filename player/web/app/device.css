@@ -20,6 +20,8 @@
   width: 495px; max-width: 100%; margin-top: 20px; color: var(--text-strong);
 }
 .data .k { text-align: right; }
+.devprog { width: 495px; max-width: 100%; margin-top: 11px; text-align: center; color: var(--text-strong); }
+.devprog .tt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .gauge { width: 495px; max-width: 100%; padding-top: 8px; }
 .gauge.wait { height: 51px; }
@@ -27,7 +29,7 @@
 .gseg { flex: none; height: 100%; background: var(--gauge-seg); border-right: 1px solid var(--gauge-line); }
 .gseg.focus { background: var(--gauge-focus); }
 .gseg.other { background: var(--gauge-other); }
-.gseg.trash { background: var(--gauge-trash); }
+.gseg.pred { background: var(--gauge-predicted); }
 .gsheen { position: absolute; left: 5px; top: 0; width: calc(100% - 10px); height: 27px; pointer-events: none; }
 .gleft, .gright { position: absolute; top: 0; pointer-events: none; }
 .gleft { left: 0; }

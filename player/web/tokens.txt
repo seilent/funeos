@@ -369,7 +369,7 @@ role gauge-free dark #b1b4b6 light #b1b4b6
 role gauge-seg dark #575757 light #575757
 role gauge-focus dark #000002 light #000002
 role gauge-other dark #828689 light #828689
-role gauge-trash dark #e9580a light #e9580a
+role gauge-predicted dark #e9580a light #e9580a
 role gauge-line dark #ffffff light #ffffff
 role gauge-sheen dark #ffffff light #ffffff
 role prog-bg dark #bababa light #bababa

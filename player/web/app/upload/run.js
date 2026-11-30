@@ -9,6 +9,7 @@ const MARK = L.C.fileMarkBytes;
 const WINDOW = L.C.fileWindowBytes;
 const READ = 1048576;
 const RATE_MS = 5000;
+const TICK_MS = 250;
 
 export const PLAYING = 'waiting: the device is playing';
 export const MISMATCH = 'the card copy does not match this file';
@@ -60,6 +61,8 @@ export class Uploads {
     this.running = false;
     this.again = false;
     this.pending = null;
+    this.movedAt = 0;
+    this.movedT = 0;
     app.on('CARD_ACK', (b) => this.ack(b));
     app.on('STATE', (s) => this.state(s));
     app.on('authed', () => this.authed());
@@ -73,8 +76,19 @@ export class Uploads {
   }
 
   changed() {
+    clearTimeout(this.movedT);
+    this.movedT = 0;
+    this.movedAt = Date.now();
     for (const fn of this.ears)
       fn(this.batch);
+  }
+
+  moved() {
+    const wait = TICK_MS - (Date.now() - this.movedAt);
+    if (wait <= 0)
+      this.changed();
+    else if (!this.movedT)
+      this.movedT = setTimeout(() => this.changed(), wait);
   }
 
   save() {
@@ -102,10 +116,12 @@ export class Uploads {
     if (!q || !q.files.some((f) => LIVE.has(f.state)))
       return;
     this.batch = {
-      target: q.target, mkdir: q.mkdir, made: q.made, skipped: q.skipped, kept: true, worked: false, card: null,
+      target: q.target, mkdir: q.mkdir, made: q.made, skipped: q.skipped, kept: true, worked: false, card: q.card,
       vfat: !!q.vfat, state: 'stopped', why: 'drop or choose the folder again in ' + (q.target || 'card') + ' to go on',
-      gen: 0,
-      files: q.files.map((f) => Object.assign({ got: 0 }, f, { state: LIVE.has(f.state) ? 'queued' : f.state })),
+      gen: 0, gone: q.gone,
+      files: q.files.map((f) => Object.assign({}, f, {
+        got: f.good || 0, state: LIVE.has(f.state) ? 'queued' : f.state,
+      })),
     };
     this.changed();
   }
@@ -193,19 +209,36 @@ export class Uploads {
 
   totals() {
     const b = this.batch;
-    const t = { files: 0, bytes: 0, done: 0, got: 0, failed: 0, skipped: b ? b.skipped.length : 0 };
+    const t = { files: 0, bytes: 0, done: 0, got: 0, failed: 0, cancelled: 0, skipped: b ? b.skipped.length : 0 };
     if (!b)
       return t;
+    if (b.gone) {
+      t.files += b.gone.files;
+      t.done += b.gone.files;
+      t.bytes += b.gone.bytes;
+      t.got += b.gone.bytes;
+    }
     for (const f of b.files) {
+      if (f.state === 'cancelled' || f.state === 'failed') {
+        t[f.state]++;
+        continue;
+      }
       t.files++;
       t.bytes += f.size;
       t.got += f.state === 'done' ? f.size : f.got || 0;
       if (f.state === 'done')
         t.done++;
-      if (f.state === 'failed')
-        t.failed++;
     }
     return t;
+  }
+
+  sum(t) {
+    let s = t.done + ' of ' + t.files + ' files, ' + card.size(t.got) + ' of ' + card.size(t.bytes);
+    if (t.failed)
+      s += ', ' + t.failed + ' failed';
+    if (t.cancelled && this.batch && this.batch.state !== 'cancelled')
+      s += ', ' + t.cancelled + ' cancelled';
+    return s;
   }
 
   sample(n) {
@@ -282,6 +315,7 @@ export class Uploads {
       const f = b.files.find((x) => x.state === 'queued');
       if (!f) {
         b.state = 'done';
+        b.endAt = Date.now();
         this.save();
         this.changed();
         return;
@@ -393,7 +427,7 @@ export class Uploads {
         at += n;
         f.got = at;
         this.sample(n);
-        this.changed();
+        this.moved();
       }
       if (!live())
         return;
@@ -434,6 +468,7 @@ export class Uploads {
           await hs.reset(f.good, f.goodHash);
           at = f.good;
           f.got = at;
+          this.changed();
           continue;
         }
         if (b.pausing && at < f.size) {
@@ -443,6 +478,7 @@ export class Uploads {
       }
       if (at >= f.size) {
         f.ended = true;
+        this.changed();
         try {
           await this.app.request('CARD_END', { id: f.id, sha256: hs.h.digest() });
         } catch (e) {
@@ -567,6 +603,7 @@ export class Uploads {
     const body = {};
     if (!f) {
       b.state = 'cancelled';
+      b.endAt = Date.now();
       b.gen++;
       if (b.made.length)
         body.path = b.made.slice().reverse();
@@ -655,8 +692,10 @@ export class Uploads {
   }
 
   halt(b, f, why, playing) {
-    if (f && f.state === 'active')
+    if (f && f.state === 'active') {
       f.state = 'queued';
+      f.got = f.good || 0;
+    }
     if (f)
       f.id = undefined;
     if (b.state === 'cancelled' || b !== this.batch)
@@ -721,6 +760,7 @@ export class Uploads {
       f.restartNext = true;
       f.ended = false;
       f.state = 'queued';
+      f.got = 0;
       f.id = undefined;
       return;
     }
@@ -766,8 +806,10 @@ export class Uploads {
       return;
     for (const f of b.files) {
       this.wake(f);
-      if (f.state === 'active')
+      if (f.state === 'active') {
         f.state = 'queued';
+        f.got = f.good || 0;
+      }
       f.id = undefined;
       f.pid = undefined;
     }

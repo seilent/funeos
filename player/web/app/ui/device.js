@@ -14,6 +14,7 @@ import { clock } from './transport.js';
 const KINDS = ['music', 'playlists', 'lyrics', 'art', 'parts', 'books', 'other', 'trash'];
 const BOARDS = { a105: 'NW-A105', pb: 'Pocket Block' };
 const LOW = 0.05;
+const PROG_MS = 10000;
 const FILL_MIN = 150;
 const GAUGE_W = 495;
 const PICK_ROW = 22;
@@ -100,6 +101,8 @@ export class Device {
     this.refusedPlaying = false;
     this.uqAt = 0;
     this.uqT = 0;
+    this.uqTick = 0;
+    this.progT = 0;
     app.uploads.on(() => {
       this.uqSoon();
       if (this.noteBox && this.noteBox.isConnected)
@@ -315,6 +318,9 @@ export class Device {
     if (cardOn)
       rows.splice(2, 0, ['Card', '']);
     main.appendChild(data);
+    this.progBox = el('div', 'devprog');
+    main.appendChild(this.progBox);
+    this.drawProg();
     const put = () => {
       clear(data);
       this.batt = null;
@@ -372,7 +378,7 @@ export class Device {
     const segs = new Map();
     const focus = (k) => {
       for (const [n, s] of segs)
-        s.classList.toggle('focus', n === k && n !== 'other' && n !== 'trash');
+        s.classList.toggle('focus', n === k && n !== 'other');
       const p = segs.has(k) && parts.get(k);
       l.textContent = p ? k + ' ' + mib(p.mib) : '';
     };
@@ -380,11 +386,18 @@ export class Device {
       const p = parts.get(k);
       if (!p || p.mib * GAUGE_W < total)
         continue;
-      const s = el('div', 'gseg' + (k === 'other' ? ' other' : k === 'trash' ? ' trash' : ''));
+      const s = el('div', 'gseg' + (k === 'other' ? ' other' : ''));
       s.style.width = (p.mib * 100) / total + '%';
       s.onmouseenter = () => focus(k);
       s.onclick = () => this.openKind(k);
       segs.set(k, s);
+      bar.appendChild(s);
+    }
+    const u = this.app.uploads;
+    const pend = u.batch && ['running', 'paused', 'waiting'].includes(u.batch.state) ? u.left() / 1048576 : 0;
+    if (pend * GAUGE_W >= total) {
+      const s = el('div', 'gseg pred');
+      s.style.width = (pend * 100) / total + '%';
       bar.appendChild(s);
     }
     const sheen = icon('gauge-sheen');
@@ -1282,9 +1295,33 @@ export class Device {
       }, 250 - (now - this.uqAt));
   }
 
+  drawProg() {
+    const box = this.progBox;
+    if (!box || !box.isConnected)
+      return;
+    clearTimeout(this.progT);
+    const u = this.app.uploads;
+    const b = u.batch;
+    const end = !!b && (b.state === 'done' || b.state === 'cancelled');
+    const left = end ? PROG_MS - (Date.now() - (b.endAt || 0)) : 0;
+    clear(box);
+    box.hidden = !b || (end && left <= 0);
+    if (box.hidden)
+      return;
+    if (end)
+      this.progT = setTimeout(() => this.drawProg(), left);
+    const t = u.totals();
+    const pct = Math.floor((t.got * 100) / Math.max(1, t.bytes));
+    const msg = b.state === 'done' ? 'upload done' : b.state === 'cancelled' ? 'upload cancelled' :
+      b.state === 'running' ? 'uploading' : b.why || 'upload paused';
+    add(box, el('div', 'tt f-b12', end || pct >= 100 ? msg : pct + '% ' + msg), el('div', 'f-z12', u.sum(t)));
+  }
+
   uq() {
     this.uqAt = Date.now();
+    clearTimeout(this.uqTick);
     this.drawWork();
+    this.drawProg();
     const box = this.uqBox;
     if (!box || !box.isConnected)
       return;
@@ -1297,17 +1334,17 @@ export class Device {
       return;
     }
     box.hidden = false;
+    if (b.state === 'running')
+      this.uqTick = setTimeout(() => this.uqSoon(), 1000);
     const t = u.totals();
     const rate = u.rate();
-    let say = t.done + ' of ' + t.files + ' files, ' + card.size(t.got) + ' of ' + card.size(t.bytes);
+    let say = u.sum(t);
     if (t.skipped)
       say += ', ' + t.skipped + ' skipped';
-    if (t.failed)
-      say += ', ' + t.failed + ' failed';
     if (b.state === 'running' && rate)
       say += ', ' + card.size(rate) + '/s';
-    const key = [b.state, b.why, b.kept, b.left, b.dirsLeft, b.skipped.length, b.files.length,
-      b.files.map((f) => f.state + (f.why || '') + f.to).join('\n')].join('|');
+    const key = [b.state, b.why, b.kept, b.left, b.dirsLeft, b.pausing, b.skipped.length, b.files.length,
+      b.files.map((f) => f.state + this.word(f, b) + f.to).join('\n')].join('|');
     if (key === this.uqKey && this.uqRows && this.uqBatch === b) {
       this.uqSay.textContent = say;
       for (const f of b.files)
@@ -1322,7 +1359,7 @@ export class Device {
     const head = el('div', 'uqhead');
     this.uqSay = el('span', 'f-sb9', say);
     add(head, this.uqSay, el('span', 'sp'));
-    if (b.state === 'running')
+    if (b.state === 'running' && !b.pausing)
       head.appendChild(link('pause', () => u.pause()));
     if (b.state === 'paused' || (b.state === 'waiting' && b.why !== PLAYING))
       head.appendChild(link('resume', () => u.resume()));
@@ -1353,7 +1390,7 @@ export class Device {
       else if (f.state === 'failed' && f.file)
         acts.appendChild(link('retry', () => u.retry(f)));
       const sz = el('span', 'sz f-z9');
-      const what = f.state === 'failed' ? 'failed, ' + f.why : STATES[f.state] || f.state;
+      const what = this.word(f, b);
       const nm = el('span', 'nm f-sb10', f.to);
       nm.dir = 'auto';
       const st = el('span', 'st f-z9' + (f.state === 'failed' ? ' err' : ''), what);
@@ -1376,12 +1413,22 @@ export class Device {
     scrollbar(box, rows, { beside: 10, step: ROW });
   }
 
+  word(f, b) {
+    if (f.state === 'failed')
+      return 'failed, ' + f.why;
+    if (f.state === 'active')
+      return f.ended ? 'checking' : (f.miss >= 0 && f.miss === f.good) || f.restarted ? 'sending again' : STATES.active;
+    if (f.state === 'queued' && f.got > 0 && b.state !== 'running')
+      return b.state === 'waiting' ? 'waiting' : 'paused';
+    return STATES[f.state] || f.state;
+  }
+
   progress(f) {
     const r = this.uqRows && this.uqRows.get(f);
     if (!r)
       return;
     const got = f.state === 'done' ? f.size : f.got || 0;
-    place(r.bar, null, null, Math.round((got / Math.max(1, f.size)) * 97));
+    place(r.bar, null, null, Math.min(f.state === 'done' ? 97 : 96, Math.round((got / Math.max(1, f.size)) * 97)));
     r.sz.textContent = card.size(got) + ' of ' + card.size(f.size);
   }
 }

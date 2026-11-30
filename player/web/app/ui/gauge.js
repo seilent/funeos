@@ -1,5 +1,4 @@
 import { el, add, place } from './dom.js';
-import * as card from '../card.js';
 
 const W = 218;
 const MARGINS = 2;
@@ -33,16 +32,16 @@ export class MiniGauge {
       return;
     }
     const t = this.app.uploads.totals();
-    const sum = t.done + ' of ' + t.files + ' files, ' + card.size(t.got) + ' of ' + card.size(t.bytes);
+    const sum = this.app.uploads.sum(t);
     let say = sum;
     if (b.state === 'cancelled')
       say = 'upload cancelled';
     else if (b.state !== 'running' && b.state !== 'done')
-      say = b.why || 'upload paused';
+      say = sum + ', ' + (b.why || 'upload paused');
     this.app.shell.say('batch', say);
     if (b.card && b.card.total > 0) {
       place(this.old, null, null, segment(b.card.total - b.card.free, b.card.total));
-      place(this.fresh, null, null, segment(t.got / 1048576, b.card.total));
+      place(this.fresh, null, null, segment(t.bytes / 1048576, b.card.total));
       this.box.hidden = false;
     } else {
       this.box.hidden = true;

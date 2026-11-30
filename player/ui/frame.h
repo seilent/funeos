@@ -325,14 +325,14 @@ struct FrameScratch {
     struct KeptRows {
         std::vector<WarpRow> rows;
         fx angle = 0;
-        int hinge = 0, d = 0, cam = 0, tx = 0, z = 0;
+        int hinge = 0, d = 0, cam = 0, tx = 0, z = 0, x0 = 0, x1 = 0;
     };
     struct KeptTurn {
         std::vector<TurnCol> cols;
         Xform xf;
-        int w = 0, h = 0;
+        int w = 0, h = 0, x0 = 0, x1 = 0;
     };
-    static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 6;
+    static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 16;
     Level lv[kFrameDepth];
     KeptRows rows[kKeptRows];
     KeptTurn turns[kKeptTurns];

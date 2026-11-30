@@ -87,7 +87,11 @@ inline int64_t turn_lift(fx c, fx sn, int cam_px, int hinge_px, int d_px, int cz
 {
     return c + (int64_t)(cam_px - hinge_px) * sn / d_px + (cz ? (int64_t)cz * (kOne - c) / d_px : 0);
 }
-void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx = 0, int z = 0);
+void turnstile_span(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx, int z, int x0, int x1);
+inline void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx = 0, int z = 0)
+{
+    turnstile_span(angle_deg, hinge_px, d_px, rows, cam_px, tx, z, 0, kPortraitW);
+}
 inline void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)
 {
     turnstile_rows(angle_deg, hinge_px, d_px, rows, hinge_px);
@@ -96,7 +100,11 @@ template <class F = LiveF, class L = LiveL>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a256,
           bool motion = false, int eye = 0, int tx = 0, int ty = 0, const ColSpan* skip = nullptr,
           bool prefetch = true);
-void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols);
+void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols, int x0, int x1);
+inline void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols)
+{
+    turn_cols(rows, w, h, eye, ty, cols, 0, w);
+}
 bool part_run(const TurnCol& k, Rect part, int ox, Rect clip, TurnCol& run);
 bool run_rows(TurnCol& run, int r0, int r1);
 template <class F = LiveF, class L = LiveL>

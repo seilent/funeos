@@ -121,6 +121,7 @@ enum Sec : uint8_t {
     VolStep,
     RowBuild,
     TurnBuild,
+    TurnReach,
     kSecs
 };
 
@@ -149,7 +150,7 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "frame_plan", "frame_diff", "np_step", "np_ops", "twin_thumbs",
                                                 "np_source", "np_behind", "behind_copy", "ground_copy", "lay_band",
                                                 "np_slice", "play_skip", "vol_text", "np_sync", "art_ask", "vol_step",
-                                                "row_build", "turn_build"};
+                                                "row_build", "turn_build", "turn_reach"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {

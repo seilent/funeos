@@ -341,7 +341,7 @@ Rect preimage(const Op& q, Rect r)
 constexpr bool kMipRows = std::is_same_v<LiveL, Rows> && std::is_same_v<MipT<LiveF>, LiveF>;
 constexpr bool kRowsLayout = std::is_same_v<LiveL, Rows>;
 
-const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
+const WarpRow* rows_of(FrameScratch& sc, const Xform& xf, int x0, int x1)
 {
     int tx = xf.x >> kFxBits;
     auto k = std::find_if(std::begin(sc.rows), std::end(sc.rows), [&](const FrameScratch::KeptRows& e) {
@@ -349,16 +349,27 @@ const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
                e.cam == xf.camera() && e.tx == tx && e.z == xf.z;
     });
     if (k == std::end(sc.rows)) {
-        prof::Scope ps(prof::RowBuild);
         k--;
-        k->rows.resize(kPortraitW);
-        turnstile_rows(xf.angle, xf.hinge, xf.d, k->rows.data(), xf.camera(), tx, xf.z);
+        k->rows.assign(kPortraitW, WarpRow{});
         k->angle = xf.angle;
         k->hinge = xf.hinge;
         k->d = xf.d;
         k->cam = xf.camera();
         k->tx = tx;
         k->z = xf.z;
+        k->x0 = k->x1 = 0;
+    }
+    if (x0 < x1 && (x0 < k->x0 || x1 > k->x1)) {
+        prof::Scope ps(prof::RowBuild);
+        if (k->x0 >= k->x1)
+            k->x0 = k->x1 = x0;
+        int a = std::min(k->x0, x0), b = std::max(k->x1, x1);
+        if (a < k->x0)
+            turnstile_span(xf.angle, xf.hinge, xf.d, k->rows.data(), xf.camera(), tx, xf.z, a, k->x0);
+        if (k->x1 < b)
+            turnstile_span(xf.angle, xf.hinge, xf.d, k->rows.data(), xf.camera(), tx, xf.z, k->x1, b);
+        k->x0 = a;
+        k->x1 = b;
         sc.row_builds++;
     }
     std::rotate(std::begin(sc.rows), k, k + 1);
@@ -370,26 +381,50 @@ bool turn_held(const FrameScratch::KeptTurn& k, const Xform& xf, int w, int h)
     return k.cols.size() == (size_t)w && k.w == w && k.h == h && k.xf == xf;
 }
 
-void turn_build(FrameScratch& sc, std::vector<TurnCol>& v, const Xform& xf, int w, int h)
+void turn_build(FrameScratch& sc, FrameScratch::KeptTurn& k, int x0, int x1)
 {
     prof::Scope ps(prof::TurnBuild);
-    const WarpRow* rows = rows_of(sc, xf);
-    v.resize((size_t)w);
-    turn_cols(rows, w, h, xf.eye, xf.y >> kFxBits, v.data());
+    if (k.x0 >= k.x1)
+        k.x0 = k.x1 = x0;
+    int a = std::min(k.x0, x0), b = std::max(k.x1, x1), ty = k.xf.y >> kFxBits;
+    if (a < k.x0)
+        turn_cols(rows_of(sc, k.xf, a, k.x0), k.w, k.h, k.xf.eye, ty, k.cols.data(), a, k.x0);
+    if (k.x1 < b)
+        turn_cols(rows_of(sc, k.xf, k.x1, b), k.w, k.h, k.xf.eye, ty, k.cols.data(), k.x1, b);
+    k.x0 = a;
+    k.x1 = b;
     sc.turn_builds++;
 }
 
-const TurnCol* turn_of(FrameScratch& sc, const Xform& xf, int w, int h)
+void turn_reach(const Xform& xf, Rect part, Rect clip, int& x0, int& x1)
 {
+    if (part.empty())
+        return;
+    prof::Scope ps(prof::TurnReach);
+    Rect b = xform_bounds(xf, part.grow(1)).grow(2);
+    int a = std::max(b.x0, clip.x0), e = std::min(b.x1, clip.x1);
+    if (a < e) {
+        x0 = std::min(x0, a);
+        x1 = std::max(x1, e);
+    }
+}
+
+const TurnCol* turn_of(FrameScratch& sc, const Xform& xf, int w, int h, int x0, int x1)
+{
+    x0 = std::max(x0, 0);
+    x1 = std::min(x1, w);
     auto k = std::find_if(std::begin(sc.turns), std::end(sc.turns),
                           [&](const FrameScratch::KeptTurn& e) { return turn_held(e, xf, w, h); });
     if (k == std::end(sc.turns)) {
         k--;
-        turn_build(sc, k->cols, xf, w, h);
+        k->cols.assign((size_t)w, TurnCol{});
         k->xf = xf;
         k->w = w;
         k->h = h;
+        k->x0 = k->x1 = 0;
     }
+    if (x0 < x1 && (x0 < k->x0 || x1 > k->x1))
+        turn_build(sc, *k, x0, x1);
     std::rotate(std::begin(sc.turns), k, k + 1);
     if (sc.work.size() < (size_t)w)
         sc.work.resize((size_t)w);
@@ -545,7 +580,9 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             if (xf.d <= 0 || !xf.front() || xf.scale != kOne || !px_whole || t.s.w != kPortraitW ||
                 t.s.h != kPortraitH || solid)
                 return false;
-            const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h);
+            int x0 = t.s.w, x1 = 0;
+            turn_reach(xf, s, c, x0, x1);
+            const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h, x0, x1);
             WarpTally n;
             PartRuns runs;
             runs.tally = &n;
@@ -729,7 +766,8 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     bool turn = first && whole && l.fmt == LayerFmt::Opaque && l.mix >= 256 && q.sample == Sample::Nearest &&
                 xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole;
     if (turn && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(f.ground))) {
-        warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip, sc.prefetch);
+        warp(l.s, t.s, rows_of(sc, xf, 0, kPortraitW), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip,
+             sc.prefetch);
         uint32_t cut = 0;
         for (int x = 0; skip && x < t.s.w; x++)
             cut += (uint32_t)std::max(0, std::min<int>(skip[x].y1, t.s.h) - std::max<int>(skip[x].y0, 0));
@@ -781,7 +819,9 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
         if (!any)
             sc.skip.assign((size_t)t.s.w, ColSpan{});
         any = true;
-        const TurnCol* cols = turn_of(sc, o.xf, t.s.w, t.s.h);
+        int x0 = t.s.w, x1 = 0;
+        turn_reach(o.xf, s, c, x0, x1);
+        const TurnCol* cols = turn_of(sc, o.xf, t.s.w, t.s.h, x0, x1);
         int ir = s.y0 - lj.oy;
         for (int x = c.x0; x < c.x1; x++) {
             TurnCol r;
@@ -1150,7 +1190,10 @@ void plan_turn(const Frame& f, const Tgt& t, const FrameSources& src, FrameScrat
     }
     if (n == 0)
         return;
-    const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h);
+    int x0 = t.s.w, x1 = 0;
+    for (int j = 0; j < n; j++)
+        turn_reach(xf, parts[j], clips[j], x0, x1);
+    const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h, x0, x1);
     size_t w = (size_t)t.s.w;
     sc.col_q.assign(w, -1);
     sc.col_y0.assign(w, 0);

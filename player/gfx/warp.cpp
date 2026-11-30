@@ -48,14 +48,14 @@ struct ColDiv {
 
 }
 
-void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx, int z)
+void turnstile_span(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx, int z, int x0, int x1)
 {
     fx c = cos_deg(angle_deg), sn = sin_deg(angle_deg);
     int cz = -z;
     int64_t zx = (int64_t)cz * (kOne - c);
     int64_t lift = turn_lift(c, sn, cam_px, hinge_px, d_px, cz);
-    ColDiv dn(sn, d_px, -tx - cam_px), dz(zx, d_px, -tx - cam_px);
-    for (int x = 0; x < kPortraitW; x++) {
+    ColDiv dn(sn, d_px, x0 - tx - cam_px), dz(zx, d_px, x0 - tx - cam_px);
+    for (int x = x0; x < x1; x++) {
         WarpRow& r = rows[kPortraitW - 1 - x];
         int X = x - tx - hinge_px;
         int64_t den = c - dn.take(), zt = zx ? dz.take() : 0;
@@ -337,9 +337,9 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
     }
 }
 
-void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols)
+void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols, int x0, int x1)
 {
-    for (int x = 0; x < w; x++) {
+    for (int x = x0; x < x1; x++) {
         TurnCol& k = cols[x];
         k = TurnCol{};
         int ri = w - 1 - x;

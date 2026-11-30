@@ -65,7 +65,7 @@ export function gainText(g10) {
   return (g10 > 0 ? '+' : '') + (g10 / 10).toFixed(1) + ' dB';
 }
 
-function slider(n, at, word, set, key, raw, ends) {
+function slider(n, at, word, set, key, raw, ends, shown) {
   const wrap = el('div', ends ? 'srow ends' : 'srow');
   const s = el('span', ends ? 'slider short' : 'slider');
   s.tabIndex = 0;
@@ -86,6 +86,8 @@ function slider(n, at, word, set, key, raw, ends) {
     out.textContent = word(k);
     s.setAttribute('aria-valuenow', String(k));
     s.setAttribute('aria-valuetext', word(k));
+    if (shown)
+      shown(k);
   };
   const rest = () => {
     if (known) {
@@ -454,10 +456,18 @@ export class Settings {
       const step = r.step || 1;
       const n = Math.floor(((r.max || 0) - lo) / step) + 1;
       const k = v === undefined || v === '' ? NaN : Math.round((Number(v) - lo) / step);
+      const hue = r.key === 'accentHue' ? el('span', 'swatch') : null;
+      if (hue)
+        hue.hidden = true;
       const val = (i) => String(lo + i * step);
+      const shown = hue ? (i) => {
+        hue.hidden = false;
+        hue.className = 'swatch hue-' + val(i);
+      } : null;
       const raw = Number.isFinite(k) && (k < 0 || k >= n) ? String(v) : undefined;
-      const sl = slider(n, Number.isFinite(k) ? Math.max(0, k) : k, val, (i) => this.set(r, val(i)), r.key, raw, true);
-      add(box, sl, sl.line);
+      const sl = slider(n, Number.isFinite(k) ? Math.max(0, k) : k, val, (i) => this.set(r, val(i)), r.key, raw, true,
+        shown);
+      add(box, sl, hue ? add(el('div', 'sline'), hue, sl.line) : sl.line);
       return box;
     }
     if (r.kind === 'steps') {

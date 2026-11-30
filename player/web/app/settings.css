@@ -50,5 +50,7 @@
 .slider.unset .thumb, .slider.unset .fill { display: none; }
 .srow .val { flex: none; white-space: nowrap; color: var(--text); }
 .srow .band { flex: none; width: 70px; color: var(--text); }
+.sline { display: flex; align-items: center; gap: 5px; }
+.swatch { flex: none; width: 13px; height: 13px; background: var(--hue); }
 .sbody .note { color: var(--text-soft); }
 .sbtns { position: absolute; right: 62px; bottom: 33px; display: flex; gap: 9px; }

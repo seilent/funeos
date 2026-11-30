@@ -7,6 +7,7 @@ import struct
 import sys
 import xml.etree.ElementTree as ET
 import zlib
+from xml.sax.saxutils import quoteattr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAYER = os.path.dirname(HERE)
@@ -33,6 +34,15 @@ NAMES = set((
     'pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell '
     'sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise '
     'violet wheat white whitesmoke yellow yellowgreen').split())
+SYSTEM = set((
+    'accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext '
+    'graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext activeborder '
+    'activecaption appworkspace background buttonhighlight buttonshadow captiontext inactiveborder inactivecaption '
+    'inactivecaptiontext infobackground infotext menu menutext scrollbar threeddarkshadow threedface threedhighlight '
+    'threedlightshadow threedshadow window windowframe windowtext currentcolor').split())
+VAR = re.compile(r'var\(\s*(--[\w-]+)')
+DEFINE = re.compile(r'(?<![\w-])(--[\w-]+)\s*:')
+HUE = re.compile(r'^accent\.h(\d+)\s+(#[0-9A-Fa-f]{6})\s+rgb$')
 FUNCS = ('rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix')
 HEX = re.compile(r'#([0-9a-fA-F]+)(?![0-9A-Za-z_-])')
 FUNC = re.compile(r'(?<![\w-])(' + '|'.join(re.escape(f) for f in FUNCS) + r')\s*\(', re.I)
@@ -68,7 +78,7 @@ def is_color(text):
     return bool(WHOLE_HEX.fullmatch(t) or WHOLE_FUNC.fullmatch(t) or t.lower() in NAMES)
 
 
-def scan_value(value, where):
+def scan_value(value, where, css=False):
     v = re.sub(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'', ' ', value)
     v = re.sub(r'url\([^)]*\)', ' ', v, flags=re.I)
     for m in HEX.finditer(v):
@@ -80,6 +90,8 @@ def scan_value(value, where):
     for m in IDENT.finditer(v):
         if m.group(0).lower() in NAMES:
             raise Fail('%s: color name %s' % (where, m.group(0)))
+        if css and m.group(0).lower() in SYSTEM:
+            raise Fail('%s: system color %s' % (where, m.group(0)))
 
 
 def css_decls(text):
@@ -120,7 +132,7 @@ def scan_css(text, where):
         if ':' not in d:
             continue
         name, value = d.split(':', 1)
-        scan_value(value, '%s: %s' % (where, name.strip()))
+        scan_value(value, '%s: %s' % (where, name.strip()), True)
 
 
 def scan_svg(text, where):
@@ -346,7 +358,19 @@ def read_tokens(path):
     return [(r, roles[r]) for r in order]
 
 
-def tokens_css(roles):
+def read_hues(path):
+    hues = []
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            m = HUE.match(line.strip())
+            if m:
+                hues.append((int(m.group(1)), m.group(2).lower()))
+    if not hues:
+        raise Fail('%s: no accent.h<degrees> rows' % path)
+    return hues
+
+
+def tokens_css(roles, hues):
     def block(sel, scheme, side):
         lines = ['%s {' % sel, '  color-scheme: %s;' % scheme]
         lines += ['  --%s: %s;' % (r, v[side]) for r, v in roles]
@@ -355,6 +379,7 @@ def tokens_css(roles):
     out += ['@media (prefers-color-scheme: dark) {'] + ['  ' + l for l in block(':root', 'dark', 'dark')] + ['}']
     out += block(':root[data-theme=dark]', 'dark', 'dark')
     out += block(':root[data-theme=light]', 'light', 'light')
+    out += ['.hue-%d { --hue: %s; }' % h for h in hues]
     return '\n'.join(out) + '\n'
 
 
@@ -501,12 +526,12 @@ def favicon_svg(icon, roles):
         if tag != 'path' or len(stops) < 2:
             raise Fail('icons/fune.svg: the favicon wants paths with fune-%s-0 and fune-%s-1 roles' % (k, k))
         x0, y0, x1, y1 = path_box(a['d'], 'icons/fune.svg')
-        defs.append('<linearGradient id="%s" gradientUnits="userSpaceOnUse" x1="%s" y1="%s" x2="%s" y2="%s">%s'
-                    '</linearGradient>' % (k, num(x1), num(y0), num(x0), num(y1), ''.join(
+        defs.append('<linearGradient id=%s gradientUnits="userSpaceOnUse" x1="%s" y1="%s" x2="%s" y2="%s">%s'
+                    '</linearGradient>' % (quoteattr(k), num(x1), num(y0), num(x0), num(y1), ''.join(
                         '<stop offset="%s" stop-color="%s"/>' % (num(n / (len(stops) - 1)), c)
                         for n, c in enumerate(stops))))
-        rule = ' fill-rule="%s"' % a['fill-rule'] if 'fill-rule' in a else ''
-        paths.append('<path fill="url(#%s)"%s d="%s"/>' % (k, rule, a['d']))
+        rule = ' fill-rule=%s' % quoteattr(a['fill-rule']) if 'fill-rule' in a else ''
+        paths.append('<path fill=%s%s d=%s/>' % (quoteattr('url(#%s)' % k), rule, quoteattr(a['d'])))
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="%s" viewBox="%s"><defs>%s</defs>%s</svg>\n' %
             (('%g' % icon['w']), ('%g' % icon['h']), icon['view'], ''.join(defs), ''.join(paths)))
 
@@ -532,6 +557,16 @@ def app_files(app):
             yield os.path.join(base, n), os.path.normpath(os.path.join(rel_dir, n)).replace(os.sep, '/')
 
 
+def check_vars(files, roles):
+    css = [v.decode('utf-8') for k, v in files.items() if k.endswith('.css')]
+    known = set('--' + r for r, _ in roles) | {'--hue'}
+    for text in css:
+        known |= set(DEFINE.findall(re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)))
+    for rel, data in sorted(files.items()):
+        if rel.endswith(('.css', '.js', '.html')):
+            for name in VAR.findall(data.decode('utf-8')):
+                if name not in known:
+                    raise Fail('%s: var(%s) names no role or custom property' % (rel, name))
 
 
 def collect(app):
@@ -563,15 +598,16 @@ def collect(app):
     return files
 
 
-def build(app, tokens, link, fonts=None, out=None, quiet=False):
+def build(app, tokens, link, hues, fonts, out):
     roles = read_tokens(tokens)
     files = collect(app)
+    check_vars(files, roles)
     gen = {}
     icons = {}
     if files:
         table, lock = read_proto(link)
         gen['proto.js'] = proto_js(table, lock).encode('utf-8')
-        gen['tokens.css'] = tokens_css(roles).encode('utf-8')
+        gen['tokens.css'] = tokens_css(roles, read_hues(hues)).encode('utf-8')
         icons = read_icons(os.path.join(app, 'icons'))
         gen['icons.js'] = icons_js(icons).encode('utf-8')
         if 'fune' in icons:
@@ -607,25 +643,21 @@ def build(app, tokens, link, fonts=None, out=None, quiet=False):
     manifest = ''.join('%s %s %d %s %s\n' % r for r in rows)
     if len(rows) > 256 or len(manifest) > 65536:
         raise Fail('manifest of %d rows, %d bytes: over 256 rows or 64 KiB' % (len(rows), len(manifest)))
-    if out is not None:
-        fresh(out)
-        for rel, data in packed.items():
-            p = os.path.join(out, rel)
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, 'wb') as fh:
-                fh.write(data)
-        with open(os.path.join(out, 'manifest'), 'w', encoding='utf-8') as fh:
-            fh.write(manifest)
+    fresh(out)
+    for rel, data in packed.items():
+        p = os.path.join(out, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as fh:
+            fh.write(data)
+    with open(os.path.join(out, 'manifest'), 'w', encoding='utf-8') as fh:
+        fh.write(manifest)
     total = sum(len(v) for v in packed.values())
-    if not quiet:
-        print('build.py: %d files, %d gz bytes, tokens.css %d gz bytes' %
-              (len(packed), total, len(packed.get('tokens.css.gz', b''))))
-        for side in ('dark', 'light'):
-            some = {k: v for k, v in icons.items() if v['theme'] in ('', side)}
-            size = len(gz(icons_js(some).encode('utf-8')))
-            print('build.py: icons drawn for %s %d, %d gz bytes' % (side, len(some), size))
-    return manifest, packed, total
-
+    print('build.py: %d files, %d gz bytes, tokens.css %d gz bytes' %
+          (len(packed), total, len(packed.get('tokens.css.gz', b''))))
+    for side in ('dark', 'light'):
+        some = {k: v for k, v in icons.items() if v['theme'] in ('', side)}
+        size = len(gz(icons_js(some).encode('utf-8')))
+        print('build.py: icons drawn for %s %d, %d gz bytes' % (side, len(some), size))
 
 
 def fresh(d):
@@ -634,19 +666,17 @@ def fresh(d):
     os.makedirs(d, exist_ok=True)
 
 
-
-
 def main():
     ap = argparse.ArgumentParser(prog='build.py')
     ap.add_argument('--app', default=os.path.join(HERE, 'app'))
     ap.add_argument('--tokens', default=os.path.join(HERE, 'tokens.txt'))
     ap.add_argument('--link', default=os.path.join(PLAYER, 'link'))
+    ap.add_argument('--hues', default=os.path.join(PLAYER, 'ui', 'tokens.txt'))
     ap.add_argument('--fonts')
-    ap.add_argument('--out')
+    ap.add_argument('--out', required=True)
     a = ap.parse_args()
     try:
-        if a.out is not None:
-            build(a.app, a.tokens, a.link, a.fonts, a.out)
+        build(a.app, a.tokens, a.link, a.hues, a.fonts, a.out)
     except Fail as e:
         print('build.py: %s' % e, file=sys.stderr)
         return 1

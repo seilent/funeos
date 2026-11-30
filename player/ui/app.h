@@ -284,6 +284,12 @@ static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tai
 static_assert(layer_in(LayerBlock::Pivot, kPivHead) && layer_in(LayerBlock::Pivot, kPivGround) &&
                   layer_in(LayerBlock::Pivot, kPivArt),
               "the pivot switch layers sit in the Pivot block");
+#ifdef FD_GL
+constexpr uint16_t kRestTwin = 109, kRestGround = 110;
+static_assert(layer_in(LayerBlock::Pivot, kRestTwin) && layer_in(LayerBlock::Pivot, kRestGround) &&
+                  kRestTwin > kPivStripF,
+              "the rest frame layers sit in the Pivot block past the pivot switch layers");
+#endif
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
@@ -5035,6 +5041,17 @@ private:
     bool rest_sync_on() const;
     bool rest_sync_lag() const;
     void rest_sync(Presenter& p);
+    struct RestSrc : FrameSources {
+        App* app = nullptr;
+        bool layer(uint16_t id, LayerRef& r) const override;
+        bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+    };
+    RestSrc rest_src_;
+    bool rest_flat_ = false, rest_due_ = false;
+    bool rest_busy(PageId id, int64_t now) const;
+    bool rest_stale() const;
+    void rest_ops(Frame& f, PageId id, int64_t now);
+    bool rest_frame(int64_t now, Presenter& p, Rect& d);
 #endif
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

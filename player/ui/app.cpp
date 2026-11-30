@@ -500,6 +500,7 @@ App::App(Fonts& fonts, TileCache& tiles)
 #ifdef FD_GL
     twins_.app = this;
     backend_.set_twins(twins_);
+    rest_src_.app = this;
 #endif
     items_ = {{"music", "albums artists playlists songs genres"}};
     if (board::kBtCleared)
@@ -28293,6 +28294,10 @@ Sample op_sample(MipForm f) { return f == MipForm::Nearest ? Sample::Nearest : S
 
 const FrameSources* App::AppSrc::of(uint16_t id) const
 {
+#ifdef FD_GL
+    if (id == kRestTwin || id == kRestGround)
+        return &app.rest_src_;
+#endif
     if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id))
         return &app.home_src_;
     if (move_block(id))
@@ -38639,6 +38644,14 @@ Rect App::draw_page(int64_t now, Presenter& p)
         return ld;
     if (gpu_land_skip(p))
         return {};
+    if (Rect rd; rest_frame(now, p, rd))
+        return rd;
+    bool fresh = false;
+    if (twin_on_ && !stack_.empty() && twin_page_ == top() && rest_page(top()) && !twin_scan_wait(top())) {
+        DrawMark m;
+        page_mark(top(), m, false);
+        fresh = m.dirty || rest_stale();
+    }
 #endif
     gpu_cpu_tick();
     page_owe_.clear();
@@ -38660,6 +38673,10 @@ Rect App::draw_page(int64_t now, Presenter& p)
             return np_show(now, p);
         backend_.drop_held();
     }
+#ifdef FD_GL
+    if (fresh)
+        twin_owed_bands_ = kTwinAll;
+#endif
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     bool press = false;
     Rect pr;
@@ -42053,12 +42070,14 @@ void App::pivot_book(PageId id, int64_t now)
 #ifdef FD_GL
 int App::pivot_role(uint16_t layer)
 {
-    return layer == kPivPaneL    ? gl::PaneA
-           : layer == kPivPaneC  ? gl::MvB1
-           : layer == kPivTwin   ? gl::MvB0
-           : layer == kPivGround ? gl::Strip0
-           : layer == kPivArt    ? gl::Tile
-                                 : 0;
+    return layer == kPivPaneL     ? gl::PaneA
+           : layer == kPivPaneC   ? gl::MvB1
+           : layer == kPivTwin    ? gl::MvB0
+           : layer == kPivGround  ? gl::Strip0
+           : layer == kPivArt     ? gl::Tile
+           : layer == kRestTwin   ? gl::MvB0
+           : layer == kRestGround ? gl::Strip0
+                                  : 0;
 }
 
 App::GpuLayer* App::pivot_gpu(int role)
@@ -42371,7 +42390,8 @@ bool App::pivot_source(const Op& o, GlSrc& s) const
             return false;
         s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
         s.move = true;
-        s.flat = piv_flat_ ? (int)(palette(ui_scheme()).bg & 0xFFFFFF) : l->flat;
+        bool flat = o.layer == kRestGround ? rest_flat_ : piv_flat_;
+        s.flat = flat ? (int)(palette(ui_scheme()).bg & 0xFFFFFF) : l->flat;
         s.hold = !backend_.held(role, gpu_key((uint16_t)role, *l), l->ver);
         return true;
     }
@@ -42945,6 +42965,176 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
     leave_.shown_at = now;
     return true;
 }
+
+#ifdef FD_GL
+bool App::RestSrc::layer(uint16_t id, LayerRef& r) const
+{
+    if (id != kRestTwin)
+        return false;
+    LayerBuf& b = app->leave_twin_;
+    r.s = b.surface();
+    r.mask = mask_of(b);
+    r.key = app->buf_key(b, r.mask);
+    r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+    r.keyed = true;
+    r.gen = app->buf_gen(b);
+    return true;
+}
+
+bool App::RestSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
+{
+    if (id != kRestGround)
+        return false;
+    uint32_t bg = palette(ui_scheme()).bg;
+    rgb = app->rest_flat_ ? bg : blend_px(bg, accent(ui_scheme()), gradient_a(row));
+    a = 256;
+    return true;
+}
+
+bool App::rest_busy(PageId id, int64_t now) const
+{
+    switch (id) {
+    case PageId::Hub:
+        return hub_at(id).animating(now);
+    case PageId::AlbumCol:
+        return albcol_.animating(now);
+    case PageId::Queue:
+        return queue_.animating(now);
+    case PageId::Settings:
+        return settings_.stale(now);
+    default:
+        return true;
+    }
+}
+
+bool App::rest_stale() const
+{
+    return (favs_ && favs_->rev() != favs_rev_) || pled_.rev() != pled_rev_ ||
+           (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_) ||
+           (top() == PageId::Hub && (hub_.lists_stale(player_) || hub_.scan_stale(now_)));
+}
+
+void App::rest_ops(Frame& f, PageId id, int64_t now)
+{
+    uint32_t bg = palette(ui_scheme()).bg;
+    f.reset(bg, "rest", (int)phase_, (int)over_, kFrameFull);
+    rest_flat_ = !page_gradient(id);
+    if (!rest_flat_)
+        if (Op* o = f.add(OpKind::Strip, 1)) {
+            o->layer = kRestGround;
+            o->src = kScreen;
+            o->a = 256;
+        }
+    if (Op* o = f.add(OpKind::Quad, 16)) {
+        o->layer = kRestTwin;
+        o->src = kScreen;
+        o->a = 256;
+    }
+    Thumb t;
+    switch (id) {
+    case PageId::Hub:
+        t = hub_at(id).rest_thumb(now);
+        break;
+    case PageId::AlbumCol:
+        t = albcol_.rest_thumb(now);
+        break;
+    case PageId::Queue:
+        t = queue_.rest_thumb(now);
+        break;
+    case PageId::Settings:
+        t = settings_.rest_thumb(now);
+        break;
+    default:
+        break;
+    }
+    bool baked = !t.r.empty() && !with_pivot_page(id, [](auto&) {});
+    if (baked && rest_flat_)
+        if (Op* o = f.add(OpKind::Fill, 17)) {
+            o->src = t.r;
+            o->rgb = bg;
+            o->a = 256;
+        }
+    if (baked && !rest_flat_)
+        if (Op* o = f.add(OpKind::Strip, 17)) {
+            o->layer = kRestGround;
+            o->src = kScreen;
+            o->clip = t.r;
+            o->a = 256;
+        }
+    Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
+    if (int h = head_slot(id); h >= 0)
+        if (Op* o = f.add(OpKind::Quad, 3)) {
+            o->layer = kPivHeads[h];
+            o->version = piv_head_[h].ver;
+            o->src = Chrome::header_band();
+            o->a = alpha256(ch ? ch->header_look(now) : role::albumHeader.alpha);
+        }
+    if (ch) {
+        int layout = ch->active(), travel = ch->strip_travel(layout, -1);
+        StripLabel ls[Chrome::kMaxLabels];
+        int n = ch->strip_labels(layout, travel, ls, Chrome::kMaxLabels);
+        for (int i = 0; i < n; i++) {
+            const StripLabel& l = ls[i];
+            if (l.screen.x1 <= 0 || l.screen.x0 >= kPortraitW)
+                continue;
+            int k = strip_slot(id, *ch, layout, travel, l.row);
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(90 + i))) {
+                o->layer = kPivStrips[k];
+                o->version = piv_strip_[k].ver;
+                o->src = l.strip;
+                o->xf = Xform::at(fx_int(l.screen.x0 - l.strip.x0), fx_int(l.screen.y0 - l.strip.y0));
+                o->a = alpha256(ch->label_alpha(l.i, now));
+            }
+        }
+    }
+    if (t.on())
+        if (Op* o = f.add(OpKind::Fill, 2)) {
+            o->src = t.r;
+            o->rgb = kWhite;
+            o->a = alpha256(t.a);
+        }
+    toast_step(now);
+    toast_ops(f, 4, 5, 6);
+}
+
+bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
+{
+    bool on = backend_.rest_warm() && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_ && !po_ && !storage_ &&
+              phase_ == Phase::Page && !stack_.empty() && rest_page(top()) && over_ == Over::None &&
+              !move_.live() && press_from_ == PressFrom::None && !touch_down_ && !press_stale() && !nav_on() &&
+              !lock_shown_ && !saver_.shown() && !kbd_.active() && !page_full_;
+    if (!on) {
+        rest_due_ = false;
+        return false;
+    }
+    PageId id = top();
+    if (!page_fade(id)->fading(now) && !rest_due_)
+        return false;
+    if (rest_busy(id, now) || rest_stale() || !twin_current(id, false)) {
+        rest_due_ = false;
+        return false;
+    }
+    page_owe_.clear();
+    Frame& f = backend_.next();
+    {
+        Scope scope(page_fit(id), "rest_ops");
+        rest_ops(f, id, now);
+    }
+    if (!rest_flat_)
+        gpu_strip0();
+    FrameHooks hooks;
+    fd::Shown s = show(f, rest_src_, p, now, hooks);
+    rest_due_ = s != fd::Shown::Cpu && backend_.due();
+    if (s == fd::Shown::Cpu || s == fd::Shown::Gpu)
+        toast_tailed_ = true;
+    if (toast_on_)
+        toast_drawn_rect_ = toast_.rect();
+    d = s == fd::Shown::Cpu ? kScreen : Rect{};
+    leave_owe(kScreen, now);
+    leave_.shown_at = now;
+    return true;
+}
+#endif
 
 namespace {
 

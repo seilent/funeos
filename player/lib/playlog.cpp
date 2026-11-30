@@ -614,6 +614,7 @@ void PlayTracker::start(uint32_t key, uint64_t track, int64_t pos, int64_t boot)
     track_ = track;
     played_ = 0;
     linked_ = 0;
+    ran_ = 0;
     pos_ = pos;
     boot_ = boot;
     boot_open_ = boot;
@@ -622,7 +623,9 @@ void PlayTracker::start(uint32_t key, uint64_t track, int64_t pos, int64_t boot)
 
 void PlayTracker::add(int64_t pos, int64_t boot, bool live)
 {
-    int64_t room = total_ ? boot - first_ + kPlayTotalSlackMs - (int64_t)played_ : boot - boot_ + 50;
+    if (total_ && counting_)
+        ran_ += std::max<int64_t>(0, boot - boot_);
+    int64_t room = total_ ? ran_ + kPlayTotalSlackMs - (int64_t)played_ : boot - boot_ + 50;
     int64_t n = std::clamp<int64_t>(pos - pos_, 0, std::max<int64_t>(0, room));
     played_ += (uint32_t)n;
     if (live)
@@ -674,8 +677,6 @@ void PlayTracker::sample(const PlaySample& s)
         open_ = false;
         return;
     }
-    if (total_ && first_ < 0)
-        first_ = s.boot_ms;
     if (open_ && (s.key != key_ || (track_ && s.track != track_)))
         open_ = false;
     if (!open_) {

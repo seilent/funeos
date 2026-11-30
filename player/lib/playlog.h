@@ -178,7 +178,7 @@ private:
     bool live_ = false, total_ = false;
     uint32_t key_ = 0, played_ = 0;
     uint64_t track_ = 0;
-    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, first_ = -1;
+    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, ran_ = 0;
     PlayEntry entry_;
     std::vector<PlayEntry> done_;
 };

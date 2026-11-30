@@ -54,6 +54,11 @@ fi
 
 [[ $(a shell "[ -d /tmp/funeos ] && echo ok; true" | tr -d '\r') == ok ]] ||
     { echo "dev.sh: $serial has no /tmp/funeos, its image is older than this binary's run dir; flash a newer image first" >&2; exit 1; }
+if [[ -z $svc ]]; then
+    [[ $(a shell "[ -e $board_data/funeos/player ] || [ -L $board_data/funeos/player ] || echo none; true" |
+        tr -d '\r') == none ]] ||
+        { echo "dev.sh: $serial holds a player package: Settings > system > ABOUT > BUILT IN PLAYER" >&2; exit 1; }
+fi
 BOARD=$board "$here/build.sh" dev
 if [[ -n $svc ]]; then
     src=$out/svc/$svc d=$dev/svc/$svc

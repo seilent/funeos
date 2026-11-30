@@ -212,6 +212,29 @@ helper() {
     H=$R$rd/funeos-cardfw
 }
 
+slot_off() {
+    local f=$R/usr/bin/funeos-plslot w=$R/data/funeos src want out
+    out=$(D "for p in $w/player $w/player.new $w/player.gone; do [ -e \$p ] || [ -L \$p ] && echo slot; done; true") ||
+        die "the unit's player package not looked for over adb, not flashed"
+    [[ $out == *slot* ]] || return 0
+    out=$(D "[ -f $f ] && echo yes; true") || die "the unit's funeos-plslot not looked for over adb, not flashed"
+    if [[ $out != yes ]]; then
+        src=$(dirname "$(board_factspath)")/$board_arch/funeos-plslot
+        [[ -f $src ]] || die "no funeos-plslot on the unit to remove its player package, and no $(lp "$src")"
+        want=$(md5sum < "$src" | cut -c1-32)
+        rundir || die "the unit's $rd not made fresh"
+        put_file "$src" $rd/funeos-plslot
+        f=$R$rd/funeos-plslot
+        out=$(D "chmod 700 $f && md5sum < $f; true" | cut -c1-32)
+        [[ $out == "$want" ]] || die "pushed funeos-plslot md5 ${out:-none}, the tree has $want, not flashed"
+    fi
+    out=$(D "$f remove flash; echo rc \$?") || die "funeos-plslot remove flash got no answer over adb, not flashed"
+    sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
+    [[ $(sed -n 's/^rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1) == 0 ]] ||
+        die "the player package was not removed, not flashed"
+    say "player package removed before the flash"
+}
+
 table_put() {
     local t=$tree/player/out/$board/datatable b="nice -n 10 env BOARD=$board player/build.sh table" want have
     ((${#bh[@]})) && [[ -n $tree ]] || die "the unit has no /etc/funeos/datatable and its tar needs this tree's, built in the" \
@@ -881,6 +904,7 @@ cmd_flash() {
     pause_player "$pv" "$ps"
     judge_sigs "$desc" "$utk"
     judge_drop
+    slot_off
     push_twin "$img" "$x_twin" "$x_md5"
     D "sh $H mark $board $x_build" | sed 's/^/  /'
     [[ $(D "sh $H unit" | awk '$1 == "marker" {print $NF}') == "$x_build" ]] || die "restore marker not written"

@@ -39,7 +39,7 @@ struct RescueEnv {
 struct RescueArgs {
     std::string entry, why;
     bool ums = false, logo = false;
-    std::string cls, version, seq, size, mtime, build, image, known;
+    std::string cls, version, seq, size, mtime, build, image, known, need, player;
 };
 
 struct RescueCard {
@@ -129,7 +129,9 @@ private:
         Write,
         RestoreK,
         Read,
-        Set
+        Set,
+        Battery,
+        Install
     };
 
     void refresh();
@@ -171,7 +173,7 @@ private:
     Job job_ = Job::None;
     std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, build_, image_why_, version_, pend_line_,
         pend_sub_, toasted_, toast_sub_, k_why_;
-    std::string verb_id_, sheet_key_, set_key_, set_value_;
+    std::string verb_id_, sheet_key_, set_key_, set_value_, slot_was_;
     std::vector<int> sheet_vals_;
     std::vector<std::pair<std::string, SetRead>> sets_;
     bool power_open_ = false;

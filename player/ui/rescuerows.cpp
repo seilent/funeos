@@ -29,6 +29,8 @@ const std::vector<RescueRow> kTable = {
 
     {"start", "start funeos", kRescueVR, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
     {"safe", "start safe", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
+    {"builtin", "built in player", kRescueVR, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
+     {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, nullptr, "use built in", "cancel"},
     {"settings", "settings", kRescueVR, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueVR, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"firmware", "firmware", kRescueVR, P::Top, S::Always, K::Page, 0, P::Firmware, nullptr, {}, 0, {}, A::Row},
@@ -102,12 +104,17 @@ const std::vector<RescueRow> kTable = {
      {}, A::Row},
     {"moveupdate", "update.upt", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw,
      {"moveupdate", "<board>"}, 60, {}, A::Row},
+    {"plbattery", "battery", kRescueVR, P::Firmware, S::Never, K::Read, 0, P::None, kDatafw, {"battery"}, 10, {},
+     A::Row},
+    {"plinstall", "player", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kPlslot,
+     {"install", "<board>"}, 300, {}, A::Row},
 
     {"restoretar", "restore", kRescueVR, P::Backups, S::Never, K::Write, 0, P::None, kDatafw, {"restore"}, 300,
      {"restore this backup?"}, A::Row, nullptr, "restore", "keep current", "EQ, balance and volume limits stay"},
     {"backupsback", "back", kRescueVR, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
     {"more", "more", kRescueVR | kRescueA105, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"topback", "back", kRescueVR, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 };
 
 }
@@ -208,6 +215,8 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return v.card_rw && v.k == RescueK::Restore;
     case S::Stock:
         return v.card_rw && v.k == RescueK::Stock;
+    case S::Player:
+        return v.player;
     }
     return false;
 }
@@ -288,6 +297,19 @@ std::vector<RecoveryPage::Row> rescue_list(const std::vector<RecoveryPage::Row>&
         if (const RescueRow* m = rescue_row("more"))
             out.push_back(rescue_page_row(*m));
     }
+    return out;
+}
+
+std::vector<RecoveryPage::Row> rescue_top(const std::vector<RecoveryPage::Row>& rows, int at)
+{
+    size_t per = (size_t)std::max(1, rescue_fit() - 1);
+    if (rows.size() <= per + 1)
+        return rows;
+    bool first = at % 2 == 0;
+    auto cut = rows.begin() + (std::ptrdiff_t)per;
+    std::vector<RecoveryPage::Row> out(first ? rows.begin() : cut, first ? cut : rows.end());
+    if (const RescueRow* m = rescue_row(first ? "more" : "topback"))
+        out.push_back(rescue_page_row(*m));
     return out;
 }
 

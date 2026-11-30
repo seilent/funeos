@@ -44,11 +44,12 @@ bool open_fonts(Fonts& fonts)
 int usage()
 {
     fprintf(stderr, "usage: funeos-rescue --held [--logo]\n"
-                    "       funeos-rescue --rescue ENTRY [--why WHY] [--ums] [--logo]\n"
+                    "       funeos-rescue --rescue ENTRY [--why WHY] [--player V] [--ums] [--logo]\n"
                     "       funeos-rescue --rescue firmware --class C --version V --seq S --size N --mtime T --build B "
                     "--image P\n"
                     "       funeos-rescue --rescue firmware --known-good B\n"
                     "       funeos-rescue --rescue keepk --version V --seq S --size N --mtime T --build B --image P\n"
+                    "       funeos-rescue --rescue player --version V --seq S --size N --mtime T --need N --image P\n"
 #ifndef FD_ALSA
                     "       funeos-rescue --shot PATH PAGE\n"
 #endif
@@ -66,6 +67,8 @@ std::string* hand_field(RescueArgs& a, const std::string& s)
            : s == "--build"      ? &a.build
            : s == "--image"      ? &a.image
            : s == "--known-good" ? &a.known
+           : s == "--need"       ? &a.need
+           : s == "--player"     ? &a.player
                                  : nullptr;
 }
 
@@ -298,9 +301,20 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                     : head == "backups"  ? RescuePage::Backups
                     : head == "storage"  ? RescuePage::Storage
                                          : RescuePage::Top;
+    size_t sub = head == "top" ? tail.find('-') : std::string::npos;
+    std::string part = sub == std::string::npos ? "" : tail.substr(sub + 1);
+    tail = tail.substr(0, sub);
+    bool slot = part == "player" || part == "player-more", more = part == "more" || part == "player-more";
+    if (!part.empty() && !slot && !more) {
+        fprintf(stderr, "funeos-rescue: shot %s names no page\n", name.c_str());
+        return 2;
+    }
     RescueArgs a;
     if (head == "top")
         a.entry = tail.empty() || tail == "nostart" ? "key" : tail;
+    if (a.entry == "package")
+        a.why = "player package damaged: statement";
+    v.player = a.entry == "package" || slot || (ask && strcmp(ask->id, "builtin") == 0);
     bool known = ask || tail == "keepold" || tail == "nocard" || tail == "cardunknown" || tail == "nodata" ||
                  tail == "on" || tail == "confirm";
     if (head == "top" && a.entry != "key" && !known && rescue_line(a).empty()) {
@@ -389,8 +403,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         }
     } else {
         rows = rescue_rows(at, v);
-        if (at == RescuePage::Top)
+        if (at == RescuePage::Top) {
+            rows = rescue_top(rows, more ? 1 : 0);
             line = rescue_top_line(a, v.start, false);
+        }
         if (at == RescuePage::Storage)
             line = "usb storage on. eject the card on the computer, then stop";
         if (at == RescuePage::Settings)
@@ -405,9 +421,9 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = "internal storage not ready";
     }
     int focus = 0;
-    if (at == RescuePage::Top && (tail == "crash" || tail == "memory"))
+    if (at == RescuePage::Top && (tail == "crash" || tail == "memory" || tail == "package"))
         for (int i = 0; i < (int)rows.size(); i++)
-            if (strcmp(rows[(size_t)i].id, "safe") == 0)
+            if (strcmp(rows[(size_t)i].id, tail == "package" ? "builtin" : "safe") == 0)
                 focus = i;
     page.menu(rescue_page_header(at), line, rows, focus);
     if (tail == "confirm" || ask || !fwcase.empty()) {
@@ -426,20 +442,23 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     } else if (head == "working") {
         page.status_page("recovery", tail == "still" ? "still working 12 s" : "working",
                          {{"backup to card", "funeos/eq/custom.ini"}});
-    } else if (stem == "install") {
-        page.status_page("recovery", "still working 40 s. keep the card in", {{"installing v0.5.1", ""}});
+    } else if (stem == "install" || stem == "install-player") {
+        page.status_page("recovery", "still working 40 s. keep the card in",
+                         {{stem == "install" ? "installing v0.5.1" : "installing fune v0.4.8", ""}});
     } else if (head == "toast") {
         VerbDone d;
-        bool logs = tail == "fulllogs" || tail == "fulllogsfull";
-        d.rc = tail == "fail" || tail == "flash" || tail == "fulllogsfull" ? 1 : 0;
+        bool logs = tail == "fulllogs" || tail == "fulllogsfull", pl = tail == "player";
+        d.rc = tail == "fail" || tail == "flash" || tail == "fulllogsfull" || pl ? 1 : 0;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
                 : tail == "flash"        ? "cardfw: v0.5.1 not installed: card full, needs 60 MB\n"
+                : pl                     ? "space\n"
                 : tail == "fulllogs"     ? "datafw: logs v1-full-20261124-101500, 41 files\n"
                 : tail == "fulllogsfull" ? "datafw: card free 900 KB, the logs need 24576 KB\n"
                                          : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
         std::string l, sub;
-        rescue_toast(tail == "flash" ? "flash" : logs ? "fulllogs" : "backup",
-                     tail == "flash" ? "v0.5.1" : logs ? "copy full logs" : "backup to card", d, l, sub);
+        rescue_toast(tail == "flash" ? "flash" : pl ? "plinstall" : logs ? "fulllogs" : "backup",
+                     tail == "flash" ? "v0.5.1" : pl ? "fune v0.4.8" : logs ? "copy full logs" : "backup to card", d, l,
+                     sub);
         page.toast(l, sub, 0);
     } else if (head == "powerdialog") {
         page.open_list("power", {"screen off", "power off", "reboot"}, 0, 0);

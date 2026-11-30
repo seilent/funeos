@@ -23,12 +23,14 @@ enum class RescueShow : uint8_t {
     Factory,
     RestoreK,
     Stock,
+    Player,
 };
 
 constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueVR = kRescueV1 | kRescueR1;
 constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
 constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
 constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";
+constexpr const char* kPlslot = "/usr/bin/funeos-plslot";
 
 struct RescueRow {
     const char* id;
@@ -55,7 +57,7 @@ enum class RescueK : uint8_t { None, Flash, Restore, Stock };
 struct RescueView {
     bool start = true;
     bool card = false, card_rw = false;
-    bool data = false, kept_two = false, usb_on = false;
+    bool data = false, kept_two = false, usb_on = false, player = false;
     int backups = 0;
     RescueK k = RescueK::None;
     bool stock_old = false;
@@ -77,6 +79,7 @@ int rescue_per_list();
 int rescue_list_pages(int items);
 std::string rescue_list_line(int items, int at);
 std::vector<RecoveryPage::Row> rescue_list(const std::vector<RecoveryPage::Row>& items, int at);
+std::vector<RecoveryPage::Row> rescue_top(const std::vector<RecoveryPage::Row>& rows, int at);
 std::vector<RecoveryPage::Row> recovery_rows(int confirm_row);
 
 }

@@ -13,7 +13,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../core/ifaces.h"
 #include "../lib/util.h"
+#include "../sig/sig.h"
 #include "../sys/backlight.h"
 #include "../ui/tokens.h"
 
@@ -161,6 +163,21 @@ int64_t logo_ended(int fd)
     return at;
 }
 
+std::string slot_statement(const std::string& data)
+{
+    std::vector<uint8_t> b;
+    if (!real_dir(data + "/player") ||
+        !read_file(data + "/player/statement", b, sig::kPlStatementMax, O_NOFOLLOW | O_NONBLOCK))
+        return "";
+    return std::string(b.begin(), b.end());
+}
+
+bool slot_live(const std::string& data, const std::string& was)
+{
+    std::string now = slot_statement(data);
+    return !now.empty() && now != was && !exists(data + "/player.new");
+}
+
 }
 
 std::string rescue_line(const RescueArgs& a)
@@ -171,7 +188,7 @@ std::string rescue_line(const RescueArgs& a)
         return a.why.empty() ? "memory limit 3 times. try start safe" : "memory limit 3 times, " + a.why;
     if (a.entry == "journal")
         return kDataRepair;
-    if (a.entry == "data")
+    if (a.entry == "data" || a.entry == "package")
         return a.why;
     if (a.entry == "recovery")
         return "recovery does not start";
@@ -225,6 +242,8 @@ int rescue_sheet(const SetSpec& s, int cur, std::vector<std::string>& items, std
     return mark;
 }
 
+static_assert(kPlslotIface == 1 && kDatafwIface == 1);
+
 bool rescue_toast(const std::string& id, const std::string& title, const VerbDone& d, std::string& line,
                   std::string& sub)
 {
@@ -245,9 +264,10 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "usbdebug"    ? "usb debugging on"
                : id == "resetdevice" ? "settings reset"
                : id == "resetuser"   ? "settings reset"
+               : id == "builtin"     ? "built in player in use"
                                      : title + " done";
         sub = id == "logs" || id == "fulllogs" ? "in funeos-logs on the card"
-              : id == "restoretar"             ? "start funeos to use it"
+              : id == "restoretar" || id == "builtin" ? "start funeos to use it"
               : id == "keepold"                ? "the newer copy is kept aside"
               : id == "usbdebug"               ? "adb comes at the next start"
               : id == "factory" || id == "resetdevice" || id == "resetuser" ? "at the next start"
@@ -304,6 +324,29 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
             line = title + (id == "flash" ? " not installed" : " not kept");
             sub = busy ? "try again in a minute" : l;
         }
+    } else if (id == "builtin") {
+        line = "built in player not set";
+        sub = l;
+    } else if (id == "plbattery") {
+        size_t want = l.find(", want ");
+        line = title + " not installed";
+        sub = d.bound ? "the check took too long" : l;
+        if (head(l, "battery low, ") && want != std::string::npos)
+            sub = "battery under " + std::to_string(atoi(l.c_str() + want + 7)) + "%, charge or plug in first";
+    } else if (id == "plinstall") {
+        line = title + " not installed";
+        sub = l == "signature" || l == "size"      ? "file damaged"
+              : l == "key"                         ? "signed with an unknown key"
+              : l == "board"                       ? "not for this player"
+              : l == "file"                        ? "the file did not read"
+              : l == "firmware" || l == "unsigned" ? "not a player package"
+              : l == "pin" || l == "trust"         ? "not for this firmware"
+              : l == "older"                       ? "older"
+              : l == "dev"                         ? "remove the dev binary first"
+              : l == "space"                       ? "not enough room on the unit"
+              : l == "changed"                     ? "the file changed since it was picked"
+              : l == "busy"                        ? "try again in a minute"
+                                                   : l;
     } else if (id == "set") {
         sub = busy                                        ? "try again in a minute"
               : head(l, "set: funeos is running")         ? "funeos is running"
@@ -500,30 +543,36 @@ void unread_rows(FwList& L)
     }
 }
 
+static_assert(kHandoffIface == 1);
+
 bool rescue_hand(const RescueArgs& a, std::string& why)
 {
     auto num = [](const std::string& s) {
         return !s.empty() && s.size() <= 19 && s.find_first_not_of("0123456789") == std::string::npos;
     };
-    bool keep = a.entry == "keepk";
-    if (a.entry != "firmware" && !keep)
+    bool keep = a.entry == "keepk", pl = a.entry == "player";
+    if (a.entry != "firmware" && !keep && !pl)
         return true;
-    if (!keep && !a.known.empty() && a.cls.empty() && a.image.empty()) {
+    if (!keep && !pl && !a.known.empty() && a.cls.empty() && a.image.empty()) {
         why = fw_hex32(a.known) ? "" : "known good build " + a.known;
         return why.empty();
     }
     static const char* words[] = {"signed", "test", "older", "unsigned", "unknownkey"};
-    bool cls = keep ? a.cls.empty() : std::find(std::begin(words), std::end(words), a.cls) != std::end(words);
+    bool cls = keep || pl ? a.cls.empty() : std::find(std::begin(words), std::end(words), a.cls) != std::end(words);
     std::string img = "/" + a.image + "/";
-    if (!cls || !a.known.empty())
+    if (!a.known.empty())
+        why = "known good " + a.known;
+    else if (!cls)
         why = "class " + a.cls;
-    else if (fw_name(a.version, "", "") != a.version)
+    else if ((pl && a.version.size() > sig::kVersionMax) || fw_name(a.version, "", "") != a.version)
         why = "version " + a.version;
     else if (!num(a.seq) || a.seq.size() > 10 || strtoull(a.seq.c_str(), nullptr, 10) > 0xffffffffull || !num(a.size) ||
              !num(a.mtime))
         why = "seq, size or mtime";
-    else if (!(fw_hex32(a.build) || (!keep && a.build == "-")))
+    else if (pl ? !a.build.empty() : !(fw_hex32(a.build) || (!keep && a.build == "-")))
         why = "build " + a.build;
+    else if (pl ? !num(a.need) || a.need.size() > 12 : !a.need.empty())
+        why = "need " + a.need;
     else if (a.image.empty() || a.image[0] == '/' || img.find("/../") != std::string::npos ||
              a.image.find('\n') != std::string::npos)
         why = "image " + a.image;
@@ -639,13 +688,12 @@ Rescue::Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock)
     version_ = trim(read_small(path("/etc/funeos/version")));
     version_ = version_.empty() ? "" : fw_shown(version_, build_, "");
     std::string why;
-    hand_ = (args_.entry == "firmware" || args_.entry == "keepk") && rescue_hand(args_, why) &&
-            (!args_.image.empty() || !args_.known.empty());
-    bool entry = args_.entry == "firmware" || args_.entry == "keepk";
+    bool pl = args_.entry == "player", entry = args_.entry == "firmware" || args_.entry == "keepk" || pl;
+    hand_ = entry && rescue_hand(args_, why) && (!args_.image.empty() || !args_.known.empty());
     if (entry && !hand_) {
         fprintf(stderr, "funeos-rescue: handoff refused, %s\n", why.empty() ? "no image" : why.c_str());
-        std::string v = args_.version.empty() || fw_name(args_.version, "", "") != args_.version ? "firmware"
-                                                                                                   : args_.version;
+        bool named = !args_.version.empty() && fw_name(args_.version, "", "") == args_.version;
+        std::string v = !named ? (pl ? "player" : "firmware") : pl ? "fune " + args_.version : args_.version;
         pend_line_ = v + (args_.entry == "keepk" ? " not kept" : " not installed");
         pend_sub_ = "the request from settings did not check";
     }
@@ -670,6 +718,8 @@ void Rescue::open(int64_t now)
         show(RescuePage::Storage);
     else if (hand_ || !pend_line_.empty())
         firmware(now);
+    else if (args_.entry == "package")
+        show(RescuePage::Top, row_index(RescuePage::Top, "builtin"));
     else
         show(RescuePage::Top,
              args_.entry == "crash" || args_.entry == "memory" ? row_index(RescuePage::Top, "safe") : 0);
@@ -684,6 +734,7 @@ void Rescue::refresh()
     view_.data = data_.mounted && !data_.held;
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
+    view_.player = !args_.player.empty() && view_.data && exists(env_.data + "/player");
     bool marker = first_one(path("/etc/funeos/testkey"));
     view_.usb_on = usb_debug_value(read_small(env_.data + "/settings.ini"), marker) == "on";
     backups_ = view_.card ? list_backups(env_.card, board::kName) : std::vector<std::string>{};
@@ -773,6 +824,8 @@ void Rescue::show(RescuePage p, int focus)
         }
     } else {
         rows = rescue_rows(p, view_);
+        if (p == RescuePage::Top)
+            rows = rescue_top(rows, list_at_);
         paths.assign(rows.size(), "");
         line = line_for(p);
     }
@@ -814,8 +867,10 @@ void Rescue::working(int64_t now)
 {
     int64_t s = std::max<int64_t>(0, now - run_.started()) / 1000;
     const RescueRow* r = rescue_row(verb_id_.c_str());
-    bool card = verb_id_ == "restoretar" || (r && r->helper && strcmp(r->helper, kCardfw) == 0);
-    std::string line = !run_.writing() ? "reading the card"
+    bool card = verb_id_ == "restoretar" || verb_id_ == "plinstall" ||
+                (r && r->helper && strcmp(r->helper, kCardfw) == 0);
+    std::string line = verb_id_ == "plbattery" ? "working"
+                     : !run_.writing()         ? "reading the card"
                      : "still working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");
     page_.status_page("recovery", line, {{title_, untag(run_.progress())}});
     shown_at_ = now;
@@ -1030,6 +1085,17 @@ void Rescue::image_go(int64_t now)
 
 void Rescue::hand_go(int64_t now)
 {
+    if (args_.entry == "player") {
+        hand_ = false;
+        std::string t = "fune " + args_.version;
+        if (!view_.card)
+            refuse(t + " not installed", card_line(card_), now);
+        else if (!image_why_.empty())
+            refuse(t + " not installed", image_why_, now);
+        else if (!verb(Job::Battery, rescue_row("plbattery"), {}, "installing " + t, now))
+            refuse(t + " not installed", toast_sub_, now);
+        return;
+    }
     std::string v = args_.version.empty() ? "known good" : args_.version;
     if (!view_.card_rw) {
         refuse(v + " not installed", card_line(card_), now);
@@ -1201,6 +1267,36 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         pend_sub_ = last;
         firmware(now);
         return;
+    case Job::Battery: {
+        if (d.known && d.rc == 0 && !d.bound) {
+            slot_was_ = slot_statement(env_.data);
+            if (!verb(Job::Install, rescue_row("plinstall"),
+                      {args_.image, args_.version, args_.seq, args_.size, args_.mtime, args_.need}, title_, now))
+                refuse("fune " + args_.version + " not installed", toast_sub_, now);
+            return;
+        }
+        std::string line, sub;
+        rescue_toast("plbattery", "fune " + args_.version, d, line, sub);
+        refuse(line, sub, now);
+        return;
+    }
+    case Job::Install: {
+        if (d.known && d.rc == 0) {
+            exit_ = kRescueStart;
+            return;
+        }
+        if (slot_live(env_.data, slot_was_)) {
+            std::string end = d.rc > 0 ? "exit " + last : "died";
+            fprintf(stderr, "funeos-rescue: install %s with fune %s in place, the next start finishes it\n",
+                    end.c_str(), args_.version.c_str());
+            exit_ = kRescueStart;
+            return;
+        }
+        std::string line, sub;
+        rescue_toast("plinstall", "fune " + args_.version, d, line, sub);
+        refuse(line, sub, now);
+        return;
+    }
     case Job::Read:
         refresh();
         show(at_, 0);
@@ -1211,7 +1307,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         std::string id = verb_id_, line, sub, title = title_;
         refresh();
         bool home = d.rc == 0 && (id == "restoretar" || id == "keepold" || id == "resetdevice" || id == "resetuser" ||
-                                  id == "factory");
+                                  id == "factory" || id == "builtin");
         if (id == "set") {
             std::vector<std::string> w = words(verb_line(d.out));
             std::string key = set_key_, value = set_value_;
@@ -1230,10 +1326,12 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             }
         } else {
             RescuePage at = at_ == RescuePage::Backups && view_.backups == 0 ? RescuePage::Data : at_;
-            if (home)
+            if (home) {
+                list_at_ = 0;
                 show(RescuePage::Top, row_index(RescuePage::Top, "start"));
-            else
+            } else {
                 show(at, at == RescuePage::Backups ? verb_focus_ : row_index(at, id));
+            }
             if (!rescue_toast(id, title, d, line, sub)) {
                 line = title + (d.rc == 0 && d.known ? " done" : d.known ? " failed" : " ended");
                 sub = last;
@@ -1323,16 +1421,21 @@ void Rescue::pick(const std::string& id, int64_t now)
         return;
     case RescueKind::Back: {
         RescuePage from = at_;
+        bool more = from == r->to;
         refresh();
-        show(r->to);
-        const std::vector<RecoveryPage::Row>& rows = page_.rows();
-        for (size_t i = 0; i < rows.size(); i++) {
-            const RescueRow* t = rescue_row(rows[i].id);
-            if (t && t->kind == RescueKind::Page && t->to == from) {
-                show(r->to, (int)i);
-                break;
+        for (list_at_ = 0; list_at_ < 2; list_at_++) {
+            show(r->to);
+            const std::vector<RecoveryPage::Row>& rows = page_.rows();
+            for (size_t i = 0; i < rows.size(); i++) {
+                const RescueRow* t = rescue_row(rows[i].id);
+                if (t && (more ? t->kind == RescueKind::More : t->kind == RescueKind::Page && t->to == from)) {
+                    show(r->to, (int)i);
+                    return;
+                }
             }
         }
+        list_at_ = 0;
+        show(r->to);
         return;
     }
     case RescueKind::More:

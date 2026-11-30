@@ -311,10 +311,10 @@ bool fail_record(const std::string& path, const char* area, const std::string& w
     return false;
 }
 
-bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap)
+bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags)
 {
     out.clear();
-    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | flags);
     if (fd < 0)
         return false;
     struct stat st;

@@ -39,6 +39,10 @@ case $board in
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
+    a30)
+        fam=mt8590 lun=$g/f_mass_storage/lun/file
+        bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
+        ;;
     *) fam=none ;;
 esac
 dname="fune ${board:-noboard}"
@@ -55,8 +59,8 @@ rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
 build=
-if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ]; then
-    if [ $fam = x1600 ]; then
+if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ]; then
+    if [ $fam = x1600 ] || [ $fam = mt8590 ]; then
         read -r build 2> /dev/null < "$r/etc/funeos/build"
     fi
     case $build in *[!0-9a-f]*) build= ;; esac
@@ -88,6 +92,7 @@ mw=
 hbs=
 st=0
 kept=
+dlm=
 rbin=$r/usr/bin/funeos-rescue
 rmode=0
 resc=
@@ -443,6 +448,15 @@ reboot_hold_ok() {
     [ -n "$hold_now" ] && [ $hold_last -le $hold_now ] && [ $((hold_now - hold_last)) -ge 1800 ]
 }
 
+mt_off() {
+    echo $blv 2> /dev/null > "$bl"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "Hold Power for 10 s to start."
+    say "power off"
+    bounded_for 5 sync
+    "$r/system/bin/reboot" -p < /dev/null >> "$log" 2>&1
+    say "power off failed, exit $?"
+}
+
 dreboot() {
     local x p why=${1:-in D}
     if ! reboot_hold_ok "$d/dreboot"; then
@@ -457,7 +471,7 @@ dreboot() {
         true > "$d/tefail.boot"
     fi
     say "child $child $why for 60 s, rebooting"
-    [ "$why" = "in D" ] &&
+    [ "$why" = "in D" ] && [ $fam != mt8590 ] &&
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting" \
             < /dev/null >> "$log" 2>&1
     [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
@@ -465,6 +479,10 @@ dreboot() {
     crash_seen
     say dreboot
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
+    if [ $fam = mt8590 ]; then
+        mt_off "funeos does not respond."
+        return 0
+    fi
     if [ -e "$t/funeos.poweroff" ]; then
         wdt_stop
         "$r/sbin/poweroff" -n -f
@@ -789,7 +807,8 @@ bt_stop() {
 quit() {
     say "$1"
     wd_release
-    [ $fam != ap80 ] && gadget_v1
+    [ $fam != ap80 ] && [ $fam != mt8590 ] && gadget_v1
+    [ $fam = mt8590 ] && gadget_mt
     led=$r/sys/class/leds/sgm31324-leds/led_pattern
     [ -w "$led" ] && echo 0 2> /dev/null > "$led"
     if [ $board = r1 ]; then
@@ -797,7 +816,7 @@ quit() {
         [ -w "$led/red/trigger" ] && echo breathing 2> /dev/null > "$led/red/trigger"
         [ -w "$led/blue/brightness" ] && echo 0 2> /dev/null > "$led/blue/brightness"
     fi
-    if [ $fam != ap80 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ]; then
+    if [ $fam != ap80 ] && [ $fam != mt8590 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ]; then
         sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1 ||
             say "funeos-wifi down failed, exit $?"
     fi
@@ -819,6 +838,11 @@ on_term() {
 
 recovery() {
     local a b
+    if [ $fam = mt8590 ]; then
+        rm -rf "$lock"
+        mt_off "No recovery on this unit."
+        exit 0
+    fi
     if [ $fam = x1600 ] && ! "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1; then
         if rescue_ok; then
             resc=recovery rwhy=
@@ -880,6 +904,15 @@ devtrust() {
 }
 
 fix_words() {
+    if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
+        echo "Download mode: unplug, hold Power 10 s,"
+        echo "plug in holding Play and Volume Down."
+        return 0
+    fi
+    if [ $fam = mt8590 ]; then
+        echo "Hold Power for 10 s, then again to start."
+        return 0
+    fi
     if [ $fam = dx160 ]; then
         echo "Install it again over USB."
     elif [ -n "$kept" ]; then
@@ -1009,12 +1042,18 @@ crashnet() {
     if [ "$2" = memory ]; then
         e=memory w="m $1, memory over the gate" q="memory over the gate" rw="no record"
         l="It went over its memory limit 3 times."
-    elif [ $fam = a105 ]; then
+    elif [ $fam = a105 ] || [ $fam = mt8590 ]; then
         w="$w, c $c"
     fi
     [ $fam = a105 ] && to_rec "$w" "$l" "$q"
     if [ $fam = dx160 ]; then
         say "$w, dx160, no recovery"
+        crash_dead "$q" "$l"
+    fi
+    if [ $fam = mt8590 ]; then
+        dlm=
+        [ $e = crash ] && [ $1 -ge 3 ] && dlm=1
+        say "$w, crash net, no recovery"
         crash_dead "$q" "$l"
     fi
     if [ $fam = x1600 ]; then
@@ -1708,7 +1747,51 @@ gadget_v1() {
     udc_up $how "$u"
 }
 
+gadget_mt() {
+    local v= p= f= s= e= l= x= w= a
+    read -r v 2> /dev/null < "$g/idVendor"
+    read -r p 2> /dev/null < "$g/idProduct"
+    read -r f 2> /dev/null < "$g/functions"
+    read -r s 2> /dev/null < "$g/iSerial"
+    read -r e 2> /dev/null < "$g/enable"
+    set -f
+    for a in $(cat "$r/proc/cmdline" 2> /dev/null); do
+        case $a in androidboot.serialno=*) x=${a#*=} ;; esac
+    done
+    set +f
+    x=${x#"${x%????}"}
+    case $x in *[!0-9A-Za-z]* | '') x=dev ;; esac
+    x=fune_${board}_$x
+    [ "$v $p $f $s $e" = "18d1 d002 mass_storage,adb $x 1" ] && return 0
+    read -r l 2> /dev/null < "$lun"
+    if [ -n "$l" ] && [ "$e" = 1 ]; then
+        say "gadget kept, usb storage exported"
+        return 0
+    fi
+    if ! echo 0 2> /dev/null > "$g/enable"; then
+        say "gadget not restored, enable not written"
+        return 1
+    fi
+    echo 18d1 2> /dev/null > "$g/idVendor" || w="$w idVendor"
+    echo d002 2> /dev/null > "$g/idProduct" || w="$w idProduct"
+    echo mass_storage,adb 2> /dev/null > "$g/functions" || w="$w functions"
+    echo 0 2> /dev/null > "$g/bDeviceClass" || w="$w bDeviceClass"
+    echo 0 2> /dev/null > "$g/bDeviceSubClass" || w="$w bDeviceSubClass"
+    echo 0 2> /dev/null > "$g/bDeviceProtocol" || w="$w bDeviceProtocol"
+    echo fune 2> /dev/null > "$g/iManufacturer" || w="$w iManufacturer"
+    echo "$dname" 2> /dev/null > "$g/iProduct" || w="$w iProduct"
+    echo "$x" 2> /dev/null > "$g/iSerial" || w="$w iSerial"
+    sleep 1
+    echo 1 2> /dev/null > "$g/enable" || w="$w enable"
+    if [ -n "$w" ]; then
+        say "gadget not restored, not written:$w"
+        return 1
+    fi
+    say "gadget restored"
+}
+
 gadget() {
+    [ $fam = mt8590 ] && { gadget_mt; return 0; }
     [ $fam != ap80 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
     case $(cat "$g/functions") in
@@ -2572,6 +2655,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then
             crashnet $n
             n=$(num "$runs")
+        elif [ $fam = mt8590 ] && { [ $n -ge 3 ] || [ $c -ge 3 ]; }; then
+            crashnet $n
         elif [ $n -ge 3 ]; then
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
@@ -2611,7 +2696,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             rec card end $?
         fi
         first=0
-        [ $fam != ap80 ] && svc_strays
+        [ $fam != ap80 ] && [ $fam != mt8590 ] && svc_strays
         for p in $(pidof adbd sys_server); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
@@ -2659,7 +2744,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         taint_check
         crash_take "$status" $((n + 1)) "$c"
         cpu_floor
-        [ $fam != ap80 ] && svc_strays
+        [ $fam != ap80 ] && [ $fam != mt8590 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         if [ -e "$t/funeos.rescue" ]; then
             hand=
@@ -2699,6 +2784,13 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             say "exit $status, recovery"
             recovery
             continue
+        fi
+        if [ -e "$t/funeos.poweroff" ] && [ $fam = mt8590 ]; then
+            put_n 0
+            say "exit $status, poweroff"
+            rm -rf "$lock"
+            mt_off
+            exit 0
         fi
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0

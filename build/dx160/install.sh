@@ -391,10 +391,15 @@ adb_back() {
     return 0
 }
 
-root() {
+root_try() {
     rooted=1
     held && timeout "$run_s" "$adb_bin" -s "$serial" root < /dev/null > /dev/null && sleep 3 &&
         timeout "$run_s" "$adb_bin" -s "$serial" wait-for-device < /dev/null && [[ $(ash "$serial" 'id -u') == 0 ]] && return 0
+    return 1
+}
+
+root() {
+    root_try && return 0
     die "adb root on $serial failed"
 }
 
@@ -656,7 +661,7 @@ android_undo() {
 }
 
 oneshot_undo() {
-    local at
+    local at r=0
     [[ -z $cardpart ]] || rm -f "${cardpart:?}"
     rm -f "${run:?}/data.img"
     at=$(where)
@@ -673,8 +678,16 @@ oneshot_undo() {
         show "$adb_bin -s $serial reboot"
         held && timeout "$run_s" "$adb_bin" -s "$serial" reboot < /dev/null > /dev/null && sleep 5 && await_android || return 1
         rooted=0 vol="" cachedown=0
-        say "Android rebooted: card and /cache mounted again, recovery back by flash_recovery"
-        return 0
+        say "Android rebooted: card and /cache mounted again"
+        [[ $wrote == *recovery* ]] || return 0
+        if root_try && rec_restored; then
+            say "recovery stock again (flash_recovery)"
+        else
+            say "recovery not read stock within 180 s of Android's boot"
+            r=1
+        fi
+        ((rooted == 0)) || unroot || { say "adb unroot failed"; r=1; }
+        return "$r"
     fi
     ((rooted)) || return 0
     unroot || { say "adb unroot failed"; return 1; }
@@ -1196,8 +1209,8 @@ cmd_commit() {
     [[ $l == "$loc" ]] || die "rockusb reads LocationID $loc, dev reached it at $l"
     rcm=$(listed "$parts/md5.txt" recovery.img)
     put boot "$images/boot.img" "$bm"
-    record commit boot.img "$bm"
     put recovery "$parts/recovery.img" "$rcm"
+    record commit boot.img "$bm"
     rd_funeos
     promote
     say "funeOS runs from boot, recovery is stock"

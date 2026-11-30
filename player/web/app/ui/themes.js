@@ -1,3 +1,5 @@
+import { area } from '../store.js';
+
 export const KEY = 'funeos-web/theme';
 export const PICKS = ['system', 'dark', 'light'];
 export const SCALE_KEY = 'funeos-web/scale';
@@ -8,20 +10,12 @@ let heldScale = null;
 const seen = new Set();
 const scaled = new Set();
 
-function store() {
-  try {
-    return globalThis.localStorage || null;
-  } catch (e) {
-    return null;
-  }
-}
-
 export function pick() {
   if (held)
     return held;
   let v = null;
   try {
-    const s = store();
+    const s = area();
     v = s ? s.getItem(KEY) : null;
   } catch (e) {
     v = null;
@@ -55,7 +49,7 @@ function apply() {
 export function setPick(p) {
   const v = PICKS.includes(p) ? p : 'system';
   try {
-    const s = store();
+    const s = area();
     if (!s)
       throw new Error('no store');
     s.setItem(KEY, v);
@@ -83,7 +77,7 @@ export function scalePick() {
     return heldScale;
   let v = null;
   try {
-    const s = store();
+    const s = area();
     v = s ? s.getItem(SCALE_KEY) : null;
   } catch (e) {
     v = null;
@@ -102,7 +96,7 @@ export function scaleKept() {
 export function setScale(p) {
   const v = SCALES.includes(p) ? p : 'auto';
   try {
-    const s = store();
+    const s = area();
     if (!s)
       throw new Error('no store');
     s.setItem(SCALE_KEY, v);

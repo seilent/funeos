@@ -9,7 +9,7 @@ const STEPS = [64, 96, 128, 192, 256, 384, 512];
 const NONE = 0;
 const BUSY = 1;
 
-export function side(px, dpr) {
+function side(px, dpr) {
   const want = Math.ceil(px * (dpr || 1));
   const step = STEPS.find((s) => s >= want) || STEPS[STEPS.length - 1];
   return Math.max(L.C.artMinPx, Math.min(L.C.artMaxPx, step));

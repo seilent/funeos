@@ -9935,8 +9935,15 @@ void App::saver_text()
     int64_t dur = player_ ? player_->duration_ms() : 0;
     SaverLyrKey key{lyrics_.crc, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
     if (!(key == saver_lyr_key_)) {
+        std::shared_ptr<const Saver::Words> w = on ? saver_words(dur) : nullptr;
+        const Saver::Words* had = saver_.wanted_words();
+        bool same = key.track == saver_lyr_key_.track && w && had && w->text == had->text && w->at == had->at &&
+                    w->ms == had->ms && w->end == had->end && w->wat == had->wat && w->dur == had->dur &&
+                    std::equal(w->words.begin(), w->words.end(), had->words.begin(), had->words.end(),
+                               [](const LrcWord& a, const LrcWord& b) { return a.byte == b.byte && a.ms == b.ms; });
         saver_lyr_key_ = key;
-        saver_.set_words(on ? saver_words(dur) : nullptr);
+        if (!same)
+            saver_.set_words(std::move(w));
     }
     bool was = saver_.mv();
     saver_.set_mv(mv, mv_known(), now_);

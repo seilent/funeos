@@ -149,6 +149,7 @@ public:
         }
     };
     void set_words(std::shared_ptr<const Words> w) { want_words_ = std::move(w); }
+    const Words* wanted_words() const { return want_words_.get(); }
     void set_position_at(std::function<int64_t(int64_t at)> f) { pos_at_ = std::move(f); }
     void set_running(std::function<bool()> f) { run_ = std::move(f); }
     struct Art {

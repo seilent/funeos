@@ -998,6 +998,8 @@ compile() {
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
     pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "$ob"/{sys_isoread,sys_uptread,sys_fwid,sys_fwlist,lib_util}.cpp.o \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
+    [[ ${pred[pkg]} == 1 ]] && pool binary "$dir/funeos-plslot" "$cxx" "$@" "$ob/tools_plslot.cpp.o" "$ob/lib_util.cpp.o" \
+        "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
     [[ $dir == "$host" ]] && pool binary "$dir/funeos-fb2png" "$cxx" "$@" "$ob/tools_fb2png.cpp.o" "$ob/gfx_png.cpp.o"
@@ -1081,8 +1083,9 @@ compile() {
         -Wl,--gc-sections
     drain
     if ((lsmode == 0)); then
-        local f tc
-        for f in funeos funeos-fwsig; do
+        local f tc bins=(funeos funeos-fwsig)
+        [[ ${pred[pkg]} == 1 ]] && bins+=(funeos-plslot)
+        for f in "${bins[@]}"; do
             tc=$(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$dir/$f") || return 1
             [[ $tc == "$trust" ]] || { echo "build.sh: $dir/$f is a $tc build, want $trust" >&2; return 1; }
         done
@@ -1495,6 +1498,7 @@ build_dev() {
             "$d/funeos-fwsig" "$d/funeos-socid" \
             "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
             "$d/funeos-generic"
+        [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
         [[ $board == dx160 ]] && "$bin/$tc_host-strip" "$d/funeos-early"
         [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \

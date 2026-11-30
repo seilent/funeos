@@ -55,6 +55,7 @@ HELPERS = {
     "kRescue": ["usr/bin/funeos-rescue"], "kLateStage": ["usr/libexec/funeos-late"],
     "kHasWifi": ["usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script"],
     "kBtCleared": ["usr/libexec/funeos-bt/funeos-bt"], "kCompanionCleared": ["usr/libexec/funeos-bt/funeos-bt"],
+    "kPlayerPkg": ["usr/bin/funeos-plslot"],
 }
 SH_PATH = ["bin", "sbin", "usr/bin", "usr/sbin"]
 SH_KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time"}

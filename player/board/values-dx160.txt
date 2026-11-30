@@ -220,6 +220,8 @@ trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kUpdateProduct ""
 trait kDeviceName "fune dx160"
+trait kPlayerPkg 0
+trait kPlayerFile ""
 trait kUsbMaker "fune"
 trait kSetupDisk ""
 trait kGlId 1030
@@ -248,5 +250,6 @@ pred drm_presenter 1
 pred gl 0
 pred hosted 0
 pred net 0
+pred pkg 0
 pred rescue 0
 pred spans 0

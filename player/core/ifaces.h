@@ -65,6 +65,8 @@ constexpr uint32_t kFwsigIface = 1;
 constexpr uint32_t kFatckIface = 1;
 constexpr uint32_t kLauncherIface = 1;
 constexpr uint32_t kHandoffIface = 1;
+constexpr uint64_t kPlayerGrowth = 2u << 20;
+constexpr uint64_t kStageReserve = 2u << 20;
 
 struct IfaceRow {
     const char* name;
@@ -144,7 +146,9 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kFwsigIface),
     FD_IFACE(kFatckIface),
     FD_IFACE(kLauncherIface),
-    iface_row("kHandoffIface", kHandoffIface),
+    FD_IFACE(kHandoffIface),
+    FD_IFACE(kPlayerGrowth),
+    FD_IFACE(kStageReserve),
 };
 #undef FD_IFACE
 

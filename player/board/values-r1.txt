@@ -220,6 +220,8 @@ trait kUpdateOther "update.upt"
 trait kRecoveryNames {"r1.upt","update.upt"}
 trait kUpdateProduct ""
 trait kDeviceName "fune r1"
+trait kPlayerPkg 1
+trait kPlayerFile "r1-player.fnpl"
 trait kUsbMaker "fune"
 trait kGlBufKb 0
 trait kGlUpSpans 0
@@ -246,5 +248,6 @@ pred drm_presenter 0
 pred gl 0
 pred hosted 0
 pred net 1
+pred pkg 1
 pred rescue 1
 pred spans 0

@@ -219,6 +219,7 @@ web_srv web/srv/http.cpp
 web_srv web/srv/server.cpp
 web_srv web/srv/main.cpp
 tools tools/fwsig.cpp
+tools tools/plslot.cpp pkg
 tools tools/gen.cpp
 tools tools/libdump.cpp
 tools tools/btcheck.cpp

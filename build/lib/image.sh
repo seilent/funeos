@@ -101,8 +101,10 @@ release_keys() {
     [[ -f $1/con && $(cat "$1/con") == 1 ]] && die "release version (seq $(cat "$1/seq")) built with FUNEOS_CON=1"
     [[ -e $1/$arch/funeos-con ]] && die "release version (seq $(cat "$1/seq")) with funeos-con in the player out"
     compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || die "release version (seq $(cat "$1/seq")) with no build/sign/fw-keys key"
-    python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$1/$arch/funeos" "$1/$arch/funeos-fwsig" ||
-        die "release version (seq $(cat "$1/seq")) with a test key in funeos or funeos-fwsig"
+    local bins=("$1/$arch/funeos" "$1/$arch/funeos-fwsig")
+    [[ " ${tools[*]} " == *" funeos-plslot "* ]] && bins+=("$1/$arch/funeos-plslot")
+    python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
+        die "release version (seq $(cat "$1/seq")) with a test key in ${bins[*]##*/}"
 }
 
 trust_class() {

@@ -221,6 +221,8 @@ constexpr const char* kUpdateFile = "";
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};
 constexpr const char* kUpdateProduct = "";
+constexpr bool kPlayerPkg = false;
+constexpr const char* kPlayerFile = "";
 constexpr const char* kDeviceName = "fune dx160";
 constexpr const char* kUsbMaker = "fune";
 

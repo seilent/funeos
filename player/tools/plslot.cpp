@@ -1,0 +1,1159 @@
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <string>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+#include <vector>
+
+#include "../board/board.h"
+#include "../core/ifaces.h"
+#include "../lib/cards.h"
+#include "../lib/util.h"
+#include "../sig/sig.h"
+
+using namespace fd::sig;
+
+namespace {
+
+enum Exit {
+    kOk = 0,
+    kUnsigned = 1,
+    kSignature = 2,
+    kKey = 3,
+    kBoard = 4,
+    kSize = 5,
+    kOlder = 6,
+    kFile = 7,
+    kFirmware = 8,
+    kPin = 9,
+    kTrust = 10,
+    kDev = 11,
+    kSpace = 12,
+    kChanged = 13,
+    kBusy = 15,
+    kUsage = 64
+};
+
+enum PickExit { kRun = 0, kNone = 1, kOffPin = 3, kUnread = 4, kDamaged = 5 };
+
+constexpr size_t kBlock = 128u << 10;
+constexpr uint64_t kHoldSpan = 2u << 20;
+constexpr int64_t kHoldCapS = 30 * 60;
+constexpr size_t kFloorLines = 16;
+constexpr int kRmDepth = 64;
+constexpr const char* kTrusts[] = {"release", "fwtest", "testkey"};
+
+std::string root, data, slot, etc, run;
+bool dev_log = false, held = false;
+std::string hold;
+
+const char* word(int rc)
+{
+    switch (rc) {
+    case kOk:
+        return "ok";
+    case kUnsigned:
+        return "unsigned";
+    case kSignature:
+        return "signature";
+    case kKey:
+        return "key";
+    case kBoard:
+        return "board";
+    case kSize:
+        return "size";
+    case kOlder:
+        return "older";
+    case kFile:
+        return "file";
+    case kFirmware:
+        return "firmware";
+    case kPin:
+        return "pin";
+    case kTrust:
+        return "trust";
+    case kDev:
+        return "dev";
+    case kSpace:
+        return "space";
+    case kChanged:
+        return "changed";
+    case kBusy:
+        return "busy";
+    }
+    return "usage";
+}
+
+const char* refusal_text(int rc)
+{
+    switch (rc) {
+    case kSpace:
+        return "not enough room on the unit";
+    case kSignature:
+    case kSize:
+        return "file damaged";
+    case kTrust:
+        return "not for this firmware";
+    }
+    return "the file did not read";
+}
+
+int usage()
+{
+    fprintf(stderr, "usage: funeos-plslot list FILE...\n"
+                    "       funeos-plslot check FILE [--board BOARD --pin HEX]\n"
+                    "       funeos-plslot pick\n"
+                    "       funeos-plslot install BOARD PATH VERSION SEQ SIZE MTIME NEED\n"
+                    "       funeos-plslot remove WHY\n"
+                    "       funeos-plslot clean\n");
+    return kUsage;
+}
+
+void note(const std::string& s)
+{
+    std::string l = "plslot: " + s + "\n";
+    int fd = open((run + "/funeos.log").c_str(), O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0 || write(fd, l.data(), l.size()) != (ssize_t)l.size())
+        fputs(l.c_str(), stderr);
+    if (fd >= 0)
+        close(fd);
+}
+
+void info(const std::string& s)
+{
+    if (dev_log)
+        note(s);
+}
+
+int done(int rc, const std::string& line)
+{
+    printf("%s\n", line.c_str());
+    return rc;
+}
+
+int refuse(int rc, const std::string& what)
+{
+    note(what + " refused, " + word(rc));
+    return done(rc, word(rc));
+}
+
+int64_t now_s()
+{
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec;
+}
+
+bool none(const std::string& p)
+{
+    struct stat st;
+    return lstat(p.c_str(), &st) != 0 && errno == ENOENT;
+}
+
+bool owned_dir(const std::string& p, struct stat* out = nullptr)
+{
+    struct stat st;
+    if (lstat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022))
+        return false;
+    if (out)
+        *out = st;
+    return true;
+}
+
+bool digits(const std::string& s, size_t max, uint64_t& v)
+{
+    if (s.empty() || s.size() > max || s.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    v = strtoull(s.c_str(), nullptr, 10);
+    return true;
+}
+
+bool seq_of(const std::string& s, uint32_t& v)
+{
+    uint64_t n = 0;
+    if (!digits(s, 10, n) || n > 0xffffffffull)
+        return false;
+    v = (uint32_t)n;
+    return true;
+}
+
+bool hex16(const std::string& s, uint8_t* out)
+{
+    if (s.size() != 2 * kPinLen || s.find_first_not_of("0123456789abcdef") != std::string::npos)
+        return false;
+    for (size_t i = 0; i < kPinLen; i++)
+        out[i] = (uint8_t)strtoul(s.substr(2 * i, 2).c_str(), nullptr, 16);
+    return true;
+}
+
+bool version_ok(const std::string& v)
+{
+    const char* ok = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
+    return !v.empty() && v.size() <= kVersionMax && v[0] != '.' && v[0] != '-' && v.find("..") == std::string::npos &&
+           v.find_first_not_of(ok) == std::string::npos;
+}
+
+bool rel_path(const std::string& p)
+{
+    return !p.empty() && p[0] != '/' && p.find('\0') == std::string::npos &&
+           ("/" + p + "/").find("/../") == std::string::npos;
+}
+
+bool free_bytes(uint64_t& n)
+{
+    struct statvfs v;
+    if (statvfs(data.c_str(), &v) != 0)
+        return false;
+    n = (uint64_t)v.f_bavail * v.f_frsize;
+    return true;
+}
+
+bool read_at(int fd, void* p, size_t n, uint64_t off)
+{
+    uint8_t* d = (uint8_t*)p;
+    while (n > 0) {
+        ssize_t r = pread(fd, d, n, (off_t)off);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        d += r;
+        off += (uint64_t)r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+bool write_at(int fd, const void* p, size_t n, uint64_t off)
+{
+    const uint8_t* s = (const uint8_t*)p;
+    while (n > 0) {
+        ssize_t w = pwrite(fd, s, n, (off_t)off);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return false;
+        s += w;
+        off += (uint64_t)w;
+        n -= (size_t)w;
+    }
+    return true;
+}
+
+int read_reg(const std::string& p, size_t cap, std::string& out)
+{
+    struct stat st;
+    out.clear();
+    int fd = open(p.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return errno == ENOENT ? 0 : -1;
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size <= cap;
+    if (ok) {
+        out.resize((size_t)st.st_size);
+        ok = read_at(fd, &out[0], out.size(), 0);
+    }
+    close(fd);
+    if (!ok)
+        out.clear();
+    return ok ? 1 : -1;
+}
+
+std::string line_of(const std::string& path)
+{
+    std::string s;
+    read_reg(path, 4096, s);
+    return fd::trim(s.substr(0, s.find('\n')));
+}
+
+bool rm_dir(const std::string& p)
+{
+    if (none(p))
+        return true;
+    int fd = open(p.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    DIR* d = fd < 0 ? nullptr : fdopendir(fd);
+    if (!d) {
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    bool ok = true;
+    while (dirent* e = readdir(d)) {
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+            ok = unlinkat(dirfd(d), e->d_name, 0) == 0 && ok;
+    }
+    closedir(d);
+    return ok && rmdir(p.c_str()) == 0;
+}
+
+bool dent_ino(int dir, const char* name, ino_t& ino)
+{
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR* d = fd < 0 ? nullptr : fdopendir(fd);
+    if (!d) {
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    bool found = false;
+    while (dirent* e = readdir(d)) {
+        if (strcmp(e->d_name, name) == 0) {
+            ino = e->d_ino;
+            found = true;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+int open_sub(int dir, const char* name, ino_t dent, dev_t dev)
+{
+    struct stat ps, st, fs, up;
+    if (fstat(dir, &ps) != 0 || fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode) ||
+        st.st_dev != dev || st.st_ino != dent)
+        return -1;
+    int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0 && (fstat(fd, &fs) != 0 || fs.st_dev != st.st_dev || fs.st_ino != st.st_ino ||
+                    fstatat(fd, "..", &up, AT_SYMLINK_NOFOLLOW) != 0 || up.st_dev != ps.st_dev ||
+                    up.st_ino != ps.st_ino)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool rm_tree(int top, int dir, const char* name, ino_t dent, dev_t dev, int depth, int& done);
+
+void rm_all(int top, int fd, dev_t dev, int depth, int& done)
+{
+    DIR* d = fdopendir(fd);
+    if (!d) {
+        close(fd);
+        return;
+    }
+    for (int was = -1; was != done;) {
+        was = done;
+        rewinddir(d);
+        while (dirent* e = readdir(d)) {
+            if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+                rm_tree(top, dirfd(d), e->d_name, e->d_ino, dev, depth, done);
+        }
+    }
+    closedir(d);
+}
+
+bool rm_tree(int top, int dir, const char* name, ino_t dent, dev_t dev, int depth, int& done)
+{
+    struct stat st;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno == ENOENT;
+    bool ok = false;
+    if (!S_ISDIR(st.st_mode)) {
+        ok = unlinkat(dir, name, 0) == 0;
+    } else if (depth >= kRmDepth) {
+        std::string up;
+        for (int n = 0; up.empty() || fstatat(top, up.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0; n++)
+            up = "up." + std::to_string(n);
+        ok = errno == ENOENT && renameat(dir, name, top, up.c_str()) == 0;
+    } else {
+        int fd = open_sub(dir, name, dent, dev);
+        if (fd >= 0)
+            rm_all(top < 0 ? fd : top, fd, dev, depth + 1, done);
+        ok = fd >= 0 && unlinkat(dir, name, AT_REMOVEDIR) == 0;
+    }
+    done += ok;
+    return ok;
+}
+
+bool rm_at(int dir, const char* name, dev_t dev)
+{
+    struct stat st;
+    ino_t ino = 0;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno == ENOENT;
+    if (S_ISDIR(st.st_mode) && !dent_ino(dir, name, ino))
+        return false;
+    int done = 0;
+    return rm_tree(-1, dir, name, ino, dev, 0, done);
+}
+
+bool rm_entry(const char* name)
+{
+    struct stat ds;
+    int dir = owned_dir(data, &ds) ? open(data.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    bool ok = dir >= 0 && rm_at(dir, name, ds.st_dev);
+    if (dir >= 0)
+        close(dir);
+    return ok;
+}
+
+bool hold_on()
+{
+    struct stat st;
+    return lstat((data + "/dev/plhold").c_str(), &st) == 0;
+}
+
+void idle_hold(const char* point)
+{
+    if (hold != point)
+        return;
+    info(std::string("hold ") + point);
+    for (int64_t t0 = now_s(); hold_on() && now_s() - t0 < kHoldCapS;)
+        usleep(100000);
+}
+
+struct Unit {
+    std::string board, build;
+    uint8_t pin[kPinLen] = {};
+    bool has_pin = false, has_seq = false, floors = true, floor_ok = true;
+    uint32_t image_seq = 0, floor = 0;
+    std::string trust;
+};
+
+struct FloorLine {
+    std::string build;
+    uint32_t seq;
+};
+
+bool floor_read(std::vector<FloorLine>& out)
+{
+    std::string s;
+    out.clear();
+    if (read_reg(data + "/player.floor", 1u << 16, s) < 0)
+        return false;
+    size_t at = 0;
+    for (int n = 1; at < s.size(); n++) {
+        size_t e = std::min(s.find('\n', at), s.size());
+        std::string l = s.substr(at, e - at);
+        at = e + 1;
+        uint8_t b[kPinLen];
+        uint32_t v = 0;
+        if (l.size() > 33 && l[32] == ' ' && hex16(l.substr(0, 32), b) && seq_of(l.substr(33), v))
+            out.push_back({l.substr(0, 32), v});
+        else
+            note("player.floor line " + std::to_string(n) + " skipped");
+    }
+    return true;
+}
+
+bool floor_write(const std::vector<FloorLine>& lines)
+{
+    std::string s;
+    for (const FloorLine& f : lines)
+        s += f.build + " " + std::to_string(f.seq) + "\n";
+    return rm_entry("player.floor.tmp") &&
+           fd::write_atomic(data + "/player.floor", s.data(), s.size(), data + "/player.floor.tmp", 0600);
+}
+
+bool floor_of(const std::string& build, uint32_t& v)
+{
+    std::vector<FloorLine> lines;
+    v = 0;
+    if (!floor_read(lines))
+        return false;
+    for (const FloorLine& f : lines)
+        if (f.build == build)
+            v = std::max(v, f.seq);
+    return true;
+}
+
+bool floor_raise(const std::string& build, uint32_t seq)
+{
+    std::vector<FloorLine> lines;
+    if (!floor_read(lines))
+        return false;
+    for (auto it = lines.begin(); it != lines.end();) {
+        if (it->build == build) {
+            seq = std::max(seq, it->seq);
+            it = lines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    lines.push_back({build, seq});
+    if (lines.size() > kFloorLines)
+        lines.erase(lines.begin(), lines.end() - kFloorLines);
+    return floor_write(lines);
+}
+
+Unit unit()
+{
+    Unit u;
+    u.board = fd::board::kName;
+    u.build = line_of(etc + "/build");
+    u.has_pin = hex16(u.build, u.pin);
+    u.has_seq = seq_of(line_of(etc + "/seq"), u.image_seq);
+    if (u.has_pin)
+        u.floor_ok = floor_of(u.build, u.floor);
+    u.trust = line_of(etc + "/trust");
+    return u;
+}
+
+int seq_rc(const Unit& u, uint32_t seq)
+{
+    if (!u.floors)
+        return kOk;
+    if (!u.has_seq || !u.floor_ok)
+        return kFile;
+    return seq > u.image_seq && seq >= u.floor ? kOk : kOlder;
+}
+
+int exit_for(PlCheck c)
+{
+    switch (c) {
+    case PlCheck::Ok:
+        return kOk;
+    case PlCheck::Unsigned:
+        return kUnsigned;
+    case PlCheck::File:
+        return kFile;
+    case PlCheck::Firmware:
+        return kFirmware;
+    case PlCheck::Key:
+        return kKey;
+    case PlCheck::Board:
+        return kBoard;
+    case PlCheck::Size:
+        return kSize;
+    case PlCheck::Layout:
+    case PlCheck::Signature:
+        break;
+    }
+    return kSignature;
+}
+
+int open_regular(const std::string& path, struct stat& st)
+{
+    int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0 && (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+int statement(int fd, uint64_t size, const Unit& u, PlStatement& st)
+{
+    uint64_t elf = 0;
+    int rc = exit_for(pl_read(fd, size, u.board.c_str(), st, elf));
+    if (rc == kOk && (!version_ok(st.version) || !version_ok(st.pin_version)))
+        rc = kSignature;
+    if (rc == kOk && (!u.has_pin || memcmp(st.pin, u.pin, kPinLen) != 0))
+        rc = kPin;
+    return rc;
+}
+
+std::string named(const PlStatement& st)
+{
+    return st.version + " " + std::to_string(st.seq) + " " + st.pin_version;
+}
+
+struct Scan {
+    uint8_t sha[kShaLen] = {};
+    int marks = 0;
+    std::string cls;
+};
+
+bool scan(int fd, uint64_t size, Scan& s)
+{
+    Sha256 h;
+    std::vector<uint8_t> buf(kBlock);
+    char line[24];
+    size_t n = 0;
+    bool over = false;
+    auto end = [&] {
+        for (const char* c : kTrusts) {
+            std::string m = std::string("funeos-trust ") + c;
+            if (!over && n == m.size() && memcmp(line, m.data(), n) == 0) {
+                s.marks++;
+                s.cls = c;
+            }
+        }
+        n = 0;
+        over = false;
+    };
+    for (uint64_t at = 0; at < size;) {
+        size_t k = (size_t)std::min<uint64_t>(kBlock, size - at);
+        if (!read_at(fd, buf.data(), k, at))
+            return false;
+        h.add(buf.data(), k);
+        for (size_t i = 0; i < k; i++) {
+            if (buf[i] == '\n')
+                end();
+            else if (n < sizeof line)
+                line[n++] = (char)buf[i];
+            else
+                over = true;
+        }
+        at += k;
+    }
+    end();
+    h.end(s.sha);
+    return true;
+}
+
+int elf_check(int fd, const PlStatement& st, const std::string& trust)
+{
+    Scan s;
+    if (!scan(fd, st.size, s))
+        return kFile;
+    if (memcmp(s.sha, st.sha, kShaLen) != 0)
+        return kSignature;
+    return s.marks == 1 && s.cls == trust ? kOk : kTrust;
+}
+
+int list(int argc, char** argv)
+{
+    if (argc < 3)
+        return usage();
+    Unit u = unit();
+    for (int i = 2; i < argc; i++) {
+        struct stat fs;
+        PlStatement st;
+        int fd = open_regular(argv[i], fs);
+        int rc = fd < 0 ? kFile : statement(fd, (uint64_t)fs.st_size, u, st);
+        if (fd >= 0)
+            close(fd);
+        if (rc == kOk)
+            rc = seq_rc(u, st.seq);
+        if (rc == kOk || rc == kPin || rc == kOlder)
+            printf("%s %s\n", word(rc), named(st).c_str());
+        else
+            printf("%s\n", word(rc));
+        fflush(stdout);
+    }
+    return kOk;
+}
+
+int check(int argc, char** argv)
+{
+    if (argc != 3 && argc != 7)
+        return usage();
+    Unit u;
+    if (argc == 7) {
+        if (strcmp(argv[3], "--board") || strcmp(argv[5], "--pin") || !*argv[4])
+            return usage();
+        u.board = argv[4];
+        u.build = argv[6];
+        u.has_pin = hex16(u.build, u.pin);
+        if (!u.has_pin)
+            return usage();
+        u.floors = false;
+        u.trust = "release";
+    } else {
+        u = unit();
+    }
+    struct stat fs;
+    PlStatement st;
+    int fd = open_regular(argv[2], fs);
+    if (fd < 0)
+        return done(kFile, word(kFile));
+    int rc = statement(fd, (uint64_t)fs.st_size, u, st);
+    if (rc == kOk)
+        rc = u.trust.empty() ? kTrust : elf_check(fd, st, u.trust);
+    close(fd);
+    if (rc == kOk)
+        rc = seq_rc(u, st.seq);
+    return rc == kOk ? done(kOk, "ok " + named(st)) : done(rc, word(rc));
+}
+
+int lock()
+{
+    std::string lk = run + "/plslot.lock", me = std::to_string(getpid());
+    for (int i = 0; i < 4; i++) {
+        if (mkdir(lk.c_str(), 0700) == 0) {
+            if (fd::write_atomic(lk + "/pid", me.data(), me.size(), lk + "/pid." + me, 0600)) {
+                held = true;
+                return kOk;
+            }
+            rm_dir(lk);
+            note("lock not written");
+            return kFile;
+        }
+        int e = errno;
+        if (e == ENOENT && mkdir(run.c_str(), 0755) == 0)
+            continue;
+        if (e != EEXIST) {
+            note(std::string("lock not made, ") + strerror(e));
+            return kFile;
+        }
+        std::string p = fd::trim(fd::read_small(lk + "/pid"));
+        struct stat ls;
+        if (p.empty() && lstat(lk.c_str(), &ls) == 0 && time(nullptr) - ls.st_mtime < 60)
+            return kBusy;
+        std::string cmd = p.empty() || p.find_first_not_of("0123456789") != std::string::npos
+                              ? ""
+                              : fd::read_small("/proc/" + p + "/cmdline");
+        for (size_t a = 0, w = 0; w < 2 && a < cmd.size(); w++) {
+            size_t b = std::min(cmd.find('\0', a), cmd.size());
+            std::string arg = cmd.substr(a, b - a);
+            if (arg == "funeos-plslot" || (arg.size() > 14 && arg.compare(arg.size() - 14, 14, "/funeos-plslot") == 0))
+                return kBusy;
+            a = b + 1;
+        }
+        std::string s = lk + ".stale." + me;
+        if (rename(lk.c_str(), s.c_str()) != 0)
+            return kBusy;
+        if (fd::trim(fd::read_small(s + "/pid")) != p) {
+            if (none(lk))
+                rename(s.c_str(), lk.c_str());
+            return kBusy;
+        }
+        rm_dir(s);
+        note("stale lock of " + (p.empty() ? std::string("no pid") : p) + " removed");
+    }
+    return kBusy;
+}
+
+void unlock()
+{
+    std::string lk = run + "/plslot.lock";
+    if (held && fd::trim(fd::read_small(lk + "/pid")) == std::to_string(getpid()))
+        rm_dir(lk);
+    held = false;
+}
+
+bool result(const std::string& line)
+{
+    std::string s = line + "\n";
+    return rm_entry("player.result.tmp") &&
+           fd::write_atomic(data + "/player.result", s.data(), s.size(), data + "/player.result.tmp", 0600);
+}
+
+int remove_locked(const std::string& why)
+{
+    struct stat ds, ss;
+    auto sync = [](int f) { return fsync(f) == 0 || errno == EINVAL; };
+    if (!owned_dir(data, &ds))
+        return kFile;
+    int dir = open(data.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    bool ok = dir >= 0 && rm_at(dir, "player.gone", ds.st_dev) && rm_at(dir, "player.new", ds.st_dev);
+    if (ok && fstatat(dir, "player", &ss, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (S_ISDIR(ss.st_mode)) {
+            ino_t ino = 0;
+            int sd = dent_ino(dir, "player", ino) ? open_sub(dir, "player", ino, ds.st_dev) : -1;
+            ok = sd >= 0 && rm_at(sd, "funeos", ds.st_dev) && sync(sd);
+            if (sd >= 0)
+                close(sd);
+            if (ok)
+                idle_hold("remove");
+            ok = ok && renameat(dir, "player", dir, "player.gone") == 0 && sync(dir) &&
+                 rm_at(dir, "player.gone", ds.st_dev);
+        } else {
+            ok = unlinkat(dir, "player", 0) == 0;
+        }
+    } else if (ok && errno != ENOENT) {
+        ok = false;
+    }
+    ok = ok && sync(dir);
+    if (dir >= 0)
+        close(dir);
+    if (!ok)
+        return kFile;
+    info("removed, " + why);
+    return kOk;
+}
+
+int remove_verb(int argc, char** argv)
+{
+    if (argc != 3 || !*argv[2] || strspn(argv[2], "abcdefghijklmnopqrstuvwxyz") != strlen(argv[2]))
+        return usage();
+    if (none(slot) && none(slot + ".new") && none(slot + ".gone"))
+        return done(kOk, "none");
+    int rc = lock();
+    if (rc == kOk)
+        rc = remove_locked(argv[2]);
+    unlock();
+    return rc == kOk ? done(kOk, "removed") : refuse(rc, std::string("remove ") + argv[2]);
+}
+
+int clean_locked()
+{
+    std::string job = data + "/player.job";
+    bool ok = true;
+    for (const char* n : {"player.floor.tmp", "player.job.tmp", "player.result.tmp", "player.new", "player.gone"})
+        ok = rm_entry(n) && ok;
+    if (!none(job)) {
+        std::string j = line_of(job), v;
+        size_t sp = j.rfind(' ');
+        uint32_t seq = 0;
+        if (j.compare(0, 8, "install ") == 0 && sp != std::string::npos && sp > 8)
+            v = j.substr(8, sp - 8);
+        bool parsed = version_ok(v) && seq_of(j.substr(sp + 1), seq);
+        std::string b;
+        PlStatement st;
+        bool in = parsed && read_reg(slot + "/statement", kPlStatementMax, b) > 0 &&
+                  parse_pl((const uint8_t*)b.data(), b.size(), st) && st.version == v;
+        std::string build = line_of(etc + "/build");
+        uint8_t pin[kPinLen];
+        if (in && !(hex16(build, pin) && (memcmp(st.pin, pin, kPinLen) != 0 || floor_raise(build, st.seq)))) {
+            note("floor not raised for " + v);
+            return kFile;
+        }
+        if (!parsed)
+            note("player.job unreadable");
+        else if (!result("fune " + v + (in ? " installed" : " install cut off")))
+            ok = false;
+        ok = rm_entry("player.job") && ok;
+    }
+    return fd::fsync_dir(data) && ok ? kOk : kFile;
+}
+
+int clean(int argc)
+{
+    if (argc != 2)
+        return usage();
+    int rc = lock();
+    if (rc == kOk)
+        rc = clean_locked();
+    unlock();
+    return rc == kOk ? done(kOk, "cleaned") : refuse(rc, "clean");
+}
+
+int unread(const char* why) { return done(kUnread, std::string("unread ") + why); }
+
+int damaged(const char* why) { return done(kDamaged, std::string("damaged ") + why); }
+
+int pick(int argc)
+{
+    if (argc != 2)
+        return usage();
+    struct stat ds, ss, fs;
+    if (none(slot))
+        return done(kNone, "none");
+    if (!owned_dir(data, &ds))
+        return unread("data");
+    if (!owned_dir(slot, &ss) || (ss.st_mode & 07777) != 0700)
+        return damaged("file");
+    if (lstat((slot + "/funeos").c_str(), &fs) != 0 || !S_ISREG(fs.st_mode) || fs.st_uid != geteuid() ||
+        (fs.st_mode & (022 | S_ISUID | S_ISGID)) || fs.st_dev != ds.st_dev)
+        return damaged("file");
+    std::string b;
+    PlStatement st;
+    if (read_reg(slot + "/statement", kPlStatementMax, b) <= 0 || !parse_pl((const uint8_t*)b.data(), b.size(), st) ||
+        !version_ok(st.version) || !version_ok(st.pin_version))
+        return damaged("statement");
+    if ((uint64_t)fs.st_size != st.size)
+        return damaged("size");
+    if (st.board != fd::board::kName)
+        return damaged("board");
+    Unit u = unit();
+    if (!u.has_pin)
+        return unread("build");
+    if (memcmp(st.pin, u.pin, kPinLen) != 0) {
+        std::string again;
+        int rc = lock();
+        if (rc == kOk && (read_reg(slot + "/statement", kPlStatementMax, again) <= 0 || again != b))
+            rc = kBusy;
+        if (rc == kOk)
+            rc = remove_locked("pin");
+        if (rc == kOk && !result("fune " + st.version + " removed: for fune " + st.pin_version))
+            note("pin removal: no result written");
+        unlock();
+        if (rc == kBusy)
+            return done(kBusy, word(kBusy));
+        if (rc != kOk)
+            return unread("remove");
+        return done(kOffPin, "off pin " + st.pin_version);
+    }
+    if (!u.has_seq)
+        return unread("seq");
+    if (!u.floor_ok)
+        return unread("floor");
+    if (seq_rc(u, st.seq) != kOk)
+        return damaged("floor");
+    if (u.trust.empty())
+        return unread("trust");
+    return done(kRun, "run " + named(st));
+}
+
+struct Job {
+    std::string board, path, version;
+    uint32_t seq = 0;
+    uint64_t size = 0, mtime = 0, need = 0;
+};
+
+int failed(int rc, const Job& j, const std::string& step)
+{
+    if (!rm_entry("player.new"))
+        note("install " + step + ": " + slot + ".new not removed");
+    if (!result("fune " + j.version + " not installed: " + refusal_text(rc)))
+        note("install " + step + ": no result written");
+    if (!rm_entry("player.job") || !fd::fsync_dir(data))
+        note("install " + step + ": player.job not removed");
+    return refuse(rc, "install " + j.version + " step " + step);
+}
+
+bool copy_hold(int in, int out, uint64_t at, uint64_t size, std::vector<uint8_t>& buf)
+{
+    if (!hold_on())
+        return true;
+    info("hold loop copy");
+    for (int64_t t0 = now_s(); hold_on() && now_s() - t0 < kHoldCapS;) {
+        for (uint64_t o = at; o < std::min(size, at + kHoldSpan); o += kBlock) {
+            size_t n = (size_t)std::min<uint64_t>(kBlock, size - o);
+            if (!read_at(in, buf.data(), n, o) || !write_at(out, buf.data(), n, o) || fsync(out) != 0)
+                return false;
+        }
+    }
+    return true;
+}
+
+bool floor_hold()
+{
+    if (hold != "floor" || !hold_on())
+        return true;
+    info("hold loop floor");
+    for (int64_t t0 = now_s(); hold_on() && now_s() - t0 < kHoldCapS;) {
+        std::vector<FloorLine> lines;
+        if (!floor_read(lines) || !floor_write(lines))
+            return false;
+    }
+    return true;
+}
+
+bool drop_caches()
+{
+    int fd = open("/proc/sys/vm/drop_caches", O_WRONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && write(fd, "3", 1) == 1;
+    if (fd >= 0)
+        ok = close(fd) == 0 && ok;
+    return ok;
+}
+
+int drop_fonts()
+{
+    int dir = open((data + "/fonts").c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0)
+        return errno == ENOENT ? 0 : -1;
+    struct stat st;
+    if (fstat(dir, &st) != 0 || st.st_uid != geteuid()) {
+        close(dir);
+        return -1;
+    }
+    int n = 0;
+    for (const char* p : {"default.otf", "default.otf.src", "default.otf.tmp", "default.otf.src.tmp"})
+        n += unlinkat(dir, p, 0) == 0;
+    bool ok = n == 0 || fsync(dir) == 0;
+    close(dir);
+    return ok ? n : -1;
+}
+
+int copy_elf(int in, int out, const PlStatement& st, uint64_t floor, uint64_t& f1)
+{
+    std::vector<uint8_t> buf(kBlock);
+    bool dropped = false, halfway = false;
+    for (uint64_t at = 0; at < st.size;) {
+        size_t n = (size_t)std::min<uint64_t>(kBlock, st.size - at);
+        uint64_t before = 0, after = 0;
+        if (!free_bytes(before))
+            return kFile;
+        if (before < n + floor) {
+            if (dropped)
+                return kSpace;
+            dropped = true;
+            int gone = drop_fonts();
+            if (gone < 0)
+                return kFile;
+            if (gone > 0)
+                note("font copy dropped for the player package");
+            if (!free_bytes(after))
+                return kFile;
+            f1 += after > before ? after - before : 0;
+            if (after < n + floor)
+                return kSpace;
+        }
+        if (!halfway && at >= st.size / 2) {
+            halfway = true;
+            if (hold == "copy" && !copy_hold(in, out, at, st.size, buf))
+                return kFile;
+        }
+        if (!read_at(in, buf.data(), n, at) || !write_at(out, buf.data(), n, at))
+            return kFile;
+        at += n;
+    }
+    return kOk;
+}
+
+int fit(const PlStatement& st, uint64_t need)
+{
+    struct stat ss, os;
+    if (lstat(slot.c_str(), &ss) != 0 || !S_ISDIR(ss.st_mode) || lstat((slot + "/funeos").c_str(), &os) != 0 ||
+        !S_ISREG(os.st_mode))
+        return kOk;
+    uint64_t used = 0, f0 = 0, grow = st.size;
+    if (!free_bytes(f0))
+        return kFile;
+    if (digits(line_of(slot + "/used"), 12, used) && used > 0 && os.st_size > 0 && used <= 2 * (uint64_t)os.st_size)
+        grow = used * st.size / (uint64_t)os.st_size;
+    else
+        used = 0;
+    return f0 + used >= grow + need + fd::kPlayerGrowth + fd::kStageReserve ? kOk : kSpace;
+}
+
+int install_locked(const Job& j)
+{
+    std::string fresh = slot + ".new", gone = slot + ".gone", job = data + "/player.job";
+    if (!owned_dir(data))
+        return refuse(kFile, "install " + j.version);
+    int rc = clean_locked();
+    if (rc != kOk)
+        return refuse(rc, "install " + j.version + " clean");
+    info("install 0");
+    if (!none(data + "/dev/funeos"))
+        return refuse(kDev, "install " + j.version);
+    Unit u = unit();
+    if (u.trust.empty())
+        return refuse(kTrust, "install " + j.version);
+    struct stat cs, ps;
+    int in = open_regular(root + fd::board::kMount + "/" + j.path, cs);
+    if (in < 0)
+        return refuse(kFile, "install " + j.version);
+    PlStatement st;
+    rc = (uint64_t)cs.st_size != j.size || (uint64_t)cs.st_mtime != j.mtime ? kChanged : statement(in, j.size, u, st);
+    if (rc == kOk)
+        rc = seq_rc(u, st.seq);
+    if (rc == kOk && (st.version != j.version || st.seq != j.seq))
+        rc = kChanged;
+    uint64_t need = std::max<uint64_t>(j.need, fd::kCardFloor + fd::kLauncherMargin);
+    if (rc == kOk)
+        rc = fit(st, need);
+    if (rc != kOk) {
+        close(in);
+        return refuse(rc, "install " + j.version);
+    }
+    std::string line = "install " + j.version + " " + std::to_string(j.seq) + "\n";
+    if (!rm_entry("player.job.tmp") || !fd::write_atomic(job, line.data(), line.size(), job + ".tmp", 0600)) {
+        close(in);
+        return refuse(kFile, "install " + j.version + " step 1");
+    }
+    info("install 1");
+    idle_hold("1");
+    if (!none(slot) && (rename(slot.c_str(), gone.c_str()) != 0 || !fd::fsync_dir(data) || !rm_entry("player.gone") ||
+                        !fd::fsync_dir(data))) {
+        close(in);
+        return failed(kFile, j, "2");
+    }
+    info("install 2");
+    idle_hold("2");
+    if (mkdir(fresh.c_str(), 0700) != 0) {
+        close(in);
+        return failed(kFile, j, "3");
+    }
+    uint64_t f1 = 0;
+    if (!free_bytes(f1)) {
+        close(in);
+        return failed(kFile, j, "3");
+    }
+    int out = open((fresh + "/funeos.part").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0755);
+    uint64_t keep = need + fd::kPlayerGrowth + fd::kStageReserve;
+    rc = out < 0 || fchmod(out, 0755) != 0 ? kFile : copy_elf(in, out, st, keep, f1);
+    close(in);
+    info("install 3");
+    if (rc == kOk && fsync(out) != 0)
+        rc = kFile;
+    if (out >= 0 && close(out) != 0 && rc == kOk)
+        rc = kFile;
+    if (rc != kOk)
+        return failed(rc, j, "3");
+    sync();
+    if (!drop_caches())
+        return failed(kFile, j, "4");
+    info("install 4");
+    int back = open_regular(fresh + "/funeos.part", ps);
+    rc = kFile;
+    if (back >= 0) {
+        if ((uint64_t)ps.st_size != st.size)
+            rc = kSize;
+        else if (!(ps.st_mode & (S_ISUID | S_ISGID)))
+            rc = elf_check(back, st, u.trust);
+        close(back);
+    }
+    if (rc != kOk)
+        return failed(rc, j, "5");
+    info("install 5");
+    uint64_t now = 0;
+    if (!free_bytes(now))
+        return failed(kFile, j, "6");
+    std::string used = std::to_string(f1 > now ? f1 - now : st.size) + "\n";
+    std::string raw = st.body + std::string((const char*)st.sig, kSigLen);
+    if (rename((fresh + "/funeos.part").c_str(), (fresh + "/funeos").c_str()) != 0 ||
+        !fd::write_atomic(fresh + "/statement", raw.data(), raw.size(), fresh + "/statement.tmp", 0600) ||
+        !fd::write_atomic(fresh + "/used", used.data(), used.size(), fresh + "/used.tmp", 0600) ||
+        !fd::fsync_dir(fresh))
+        return failed(kFile, j, "6");
+    info("install 6");
+    idle_hold("6");
+    if (rename(fresh.c_str(), slot.c_str()) != 0)
+        return failed(kFile, j, "7");
+    if (!fd::fsync_dir(data))
+        return refuse(kFile, "install " + j.version + " step 7");
+    info("install 7");
+    if (!floor_hold() || !floor_raise(u.build, st.seq))
+        return refuse(kFile, "install " + j.version + " step 8");
+    info("install 8");
+    idle_hold("8");
+    if (!result("fune " + j.version + " installed") || !rm_entry("player.job") || !fd::fsync_dir(data))
+        return refuse(kFile, "install " + j.version + " step 9");
+    info("install 9");
+    idle_hold("9");
+    return done(kOk, word(kOk));
+}
+
+int install(int argc, char** argv)
+{
+    Job j;
+    uint64_t seq = 0;
+    if (argc != 9)
+        return usage();
+    j.board = argv[2];
+    j.path = argv[3];
+    j.version = argv[4];
+    if (j.board != fd::board::kName || !rel_path(j.path) || !version_ok(j.version) || !digits(argv[5], 10, seq) ||
+        seq > 0xffffffffull || !digits(argv[6], 20, j.size) || !digits(argv[7], 20, j.mtime) ||
+        !digits(argv[8], 12, j.need))
+        return usage();
+    j.seq = (uint32_t)seq;
+    hold = line_of(data + "/dev/plhold");
+    int rc = lock();
+    rc = rc == kOk ? install_locked(j) : refuse(rc, "install " + j.version);
+    unlock();
+    return rc;
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    const char* r = getenv("FUNEOS_ROOT");
+    root = r ? r : "";
+    data = root + "/data/funeos";
+    slot = data + "/player";
+    etc = root + "/etc/funeos";
+    run = root + "/tmp/funeos";
+    struct stat st;
+    dev_log = lstat((data + "/dev/log").c_str(), &st) == 0;
+    std::string mode = argc > 1 ? argv[1] : "";
+    if (mode == "list")
+        return list(argc, argv);
+    if (mode == "check")
+        return check(argc, argv);
+    if (mode == "pick")
+        return pick(argc);
+    if (mode == "install")
+        return install(argc, argv);
+    if (mode == "remove") {
+        hold = line_of(data + "/dev/plhold");
+        return remove_verb(argc, argv);
+    }
+    if (mode == "clean")
+        return clean(argc);
+    return usage();
+}

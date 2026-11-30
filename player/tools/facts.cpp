@@ -418,6 +418,7 @@ int values()
     FD_TRAIT(kMountRoot) FD_TRAIT(kVfatData) FD_TRAIT(kCardGroup) FD_TRAIT(kCardMask) FD_TRAIT(kMtp) FD_TRAIT(kMtpId)
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
+    FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile)
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
     FD_TRAIT(kGlLibDir) FD_TRAIT(kGlLibs) FD_TRAIT(kGlVersion) FD_TRAIT(kGlOom) FD_TRAIT(kGlAsBaseKb)
     FD_TRAIT(kGlAsFloorKb) FD_TRAIT(kGlNofile) FD_TRAIT(kGlLateNs) FD_TRAIT(kGlHungNs) FD_TRAIT(kGlReapNs)
@@ -449,6 +450,7 @@ int values()
     pred("gl", board::kBackend == board::BackendKind::Gl);
     pred("hosted", board::kHosted);
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
+    pred("pkg", board::kPlayerPkg);
     pred("rescue", board::kRescue);
     pred("spans", board::kGlUpSpans > 0);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
@@ -483,6 +485,8 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kUpdateKind", name(board::kUpdateKind));
     text("kUpdateFile", board::kUpdateFile);
     list("kRecoveryNames", board::kRecoveryNames);
+    flag("kPlayerPkg", board::kPlayerPkg);
+    text("kPlayerFile", board::kPlayerFile);
     flag("kLateStage", board::kLateStage);
     flag("kCpuBoost", board::kCpuBoost);
     flag("kUiRt", board::kUiRt);

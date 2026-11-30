@@ -8707,11 +8707,13 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             end = 2600 + ms;
         } else if (kind == "btvar") {
             app.force_bt_scope(true);
-            bool in = !(f.size() > 2 && f[2] == "out");
-            if (!in)
+            std::string how = f.size() > 2 ? f[2] : "";
+            bool mid = how == "stay" && f.size() > 3 && f[3] == "mid";
+            if (how == "out" || how == "stay")
                 model(0, {"active"});
             int at = now_playing(kAlbumPivot, 1) + 1000;
-            model(at, in ? std::vector<std::string>{"active"} : std::vector<std::string>{});
+            if (how != "stay" || mid)
+                model(at, how == "out" ? std::vector<std::string>{} : std::vector<std::string>{"active"});
             end = at + ms;
         } else if (kind == "btwired") {
             model(0, {"headphones", "active"});

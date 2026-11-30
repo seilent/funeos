@@ -26,13 +26,14 @@ ui/app.cpp|np_source(now, true, tok::color_black);|2
 ui/app.cpp|np_source(now, false, tok::color_black);|2
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|r.key = tok::color_black;|1
+ui/app.cpp|buf_ground(b) = tok::color_black;|1
 ui/app.cpp|o->rgb = kWhite;|9
-ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen, tok::key_layer);|1
+ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen,|1
 ui/app.cpp|MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|l.v = mip_view(np_page_.surface(), nullptr, kScreen, tok::key_layer);|1
-ui/app.cpp|l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::key_layer);|1
-ui/app.cpp|l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::key_layer);|1
+ui/app.cpp|l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen,|1
+ui/app.cpp|l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen,|1
 ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|l.v = mip_view(s, nullptr, 0, 0, tok::key_layer);|1
 ui/app.cpp|np_source(now, true, tok::color_black, true);|1

@@ -2804,6 +2804,8 @@ private:
     void header_rest(PageId id, fx& x, fx& y);
     void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true, bool glyphs = false);
     uint32_t& buf_gen(LayerBuf& b);
+    uint32_t& buf_ground(LayerBuf& b);
+    uint32_t buf_key(LayerBuf& b, const uint8_t* mask);
     void move_table(LayerBuf& b, uint32_t was, Rect band);
     void move_tables();
     void table_room();
@@ -3198,7 +3200,7 @@ private:
     bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
     bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
-                  std::vector<Rect>& owed, Rect area = kScreen);
+                  uint32_t key, std::vector<Rect>& owed, Rect area = kScreen);
     void under_owe(Rect band);
     static uint32_t np_snap_stamp(uint32_t ver) { return (ver & 0x0FFFFFFFu) << 4 | 4u << 1 | 1u; }
     uint32_t warm_stamp_np() const { return warmed_gen_ << 4 | 5u << 1; }
@@ -3756,7 +3758,7 @@ private:
     std::vector<Rec> drawn_;
     LayerBuf layer_[2];
     LayerBuf leave_page_{1, 1};
-    uint32_t leave_page_gen_ = 0;
+    uint32_t leave_page_gen_ = 0, leave_page_ground_ = tok::key_layer;
     bool leave_took_ = false;
     LayerBuf qpl_{board::kMipPan ? kPortraitW : 1, board::kMipPan ? kPortraitH : 1};
     struct QpBuilt {
@@ -3998,7 +4000,7 @@ private:
     int64_t np_src_at_ = -1, behind_sec_ = -1;
     int np_src_ = 0, behind_ = -1;
     bool np_src_status_ = false;
-    uint32_t np_src_ground_ = tok::key_layer, np_src_slices_ = 0, np_shifts_ = 0;
+    uint32_t np_src_slices_ = 0, np_shifts_ = 0;
     uint32_t behind_passes_ = 0, behind_rows_ = 0;
     DamageLog behind_log_;
     bool behind_again_ = false;
@@ -4238,6 +4240,7 @@ private:
     };
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
+    uint32_t layer0_ground_ = tok::key_layer, content_ground_ = tok::key_layer;
     bool movecheck_ = false, warptally_ = false, postpone_ = true, npartheld_ = false;
     uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
     int np_setup_ = 0;
@@ -4528,6 +4531,7 @@ private:
     uint32_t np_page_renders_ = 0;
     int64_t np_key_at_ = -1;
     uint32_t leave_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0, chrome_gen_ = 0;
+    uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;
     int word_cut_w_ = 0, word_whole_w_ = 0;

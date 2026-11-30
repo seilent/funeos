@@ -4140,7 +4140,7 @@ void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
 {
     if (!up_probe_on_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
         return;
-    MipView v = mip_view(b.surface(), mask_of(b), kScreen, tok::key_layer);
+    MipView v = mip_view(b.surface(), mask_of(b), kScreen, buf_key(b, mask_of(b)));
     GlPanTex t = gl_pan_geom(v);
     GpuSlotSize want = gpu_size(kUpProbeSlot);
     if (!v.v || t.w != want.w || t.h != want.h)
@@ -7973,6 +7973,7 @@ void App::np_under_sheet(int64_t now)
         return;
     fonts_.begin_frame(-1);
     layer0_gen_++;
+    buf_ground(layer_[0]) = palette(ui_scheme()).bg;
     Canvas c(layer_[0].surface());
     render_page(PageId::Np, c, now, false, false, over_ == Over::Sheet);
     fonts_.begin_frame(kGlyphCap);
@@ -8697,6 +8698,7 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome)
     snapshot_state(now);
     prof::Scope pl(prof::Layer0);
     layer0_gen_++;
+    buf_ground(layer_[0]) = palette(ui_scheme()).bg;
     render_snapshot(layer_[0].surface(), now, hide_focus, covered, chrome);
 }
 
@@ -10166,7 +10168,7 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool status)
     NpParts q;
     q.status = status ? 256 : 0;
     np_src_status_ = status;
-    np_src_ground_ = ground;
+    buf_ground(content_) = ground;
     fonts_.begin_frame(-1);
     uint32_t was = content_gen_;
     int y0 = kPortraitH * np_src_ / n;
@@ -10249,6 +10251,7 @@ void App::vol_behind(int64_t now)
         prof::Scope pb(prof::NpBehind);
         for (; behind_ < k; behind_++) {
             Canvas c = layer_canvas(content_);
+            buf_ground(content_) = tok::key_layer;
             Rect band{0, kPortraitH * behind_ / n, kPortraitW, kPortraitH * (behind_ + 1) / n};
             np_.render(c, now, false, true, tok::key_layer, {}, band);
             behind_rows_ += (uint32_t)(band.y1 - band.y0);
@@ -10262,6 +10265,7 @@ void App::vol_behind(int64_t now)
     {
         prof::Scope pc(prof::BehindCopy);
         layer_copy(layer_[0], content_);
+        buf_ground(layer_[0]) = buf_ground(content_);
     }
     behind_passes_++;
     behind_ = behind_again_ ? 0 : -1;
@@ -10677,7 +10681,7 @@ void App::t16_times(int64_t now)
     content_ver_++;
 #endif
     Canvas c = layer_canvas(content_);
-    np_.render(c, now, false, false, tok::key_layer, q, band);
+    np_.render(c, now, false, false, buf_ground(content_), q, band);
     fonts_.begin_frame(kGlyphCap);
 }
 
@@ -10693,10 +10697,10 @@ void App::t16_layer(int64_t now)
     content_ver_++;
 #endif
     Canvas c = layer_canvas(content_);
+    buf_ground(content_) = tok::key_layer;
     np_.render(c, now, false, false, tok::key_layer, q);
     fonts_.begin_frame(kGlyphCap);
     np_src_ = 0;
-    np_src_ground_ = tok::key_layer;
     np_ring_render();
     t16_backdrop(now);
 }
@@ -10985,7 +10989,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
     case kSvNp:
         r.s = app->content_.surface();
         r.mask = mask_of(app->content_);
-        r.key = app->np_src_ground_;
+        r.key = app->buf_ground(app->content_);
         r.fmt = LayerFmt::Masked;
         r.gen = app->content_gen_;
         return r.mask && mask_size(app->content_) != 0;
@@ -12400,6 +12404,7 @@ void App::render_page_under(int64_t now)
     {
         prof::Scope pl(prof::Layer0);
         layer0_gen_++;
+        buf_ground(layer_[0]) = palette(ui_scheme()).bg;
         render_snapshot(layer_[0].surface(), now, false, false, true, true);
     }
     fonts_.begin_frame(kGlyphCap);
@@ -24076,6 +24081,8 @@ void App::np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now)
 {
     Canvas c = layer_canvas(b);
     np_.render(c, now, false, false, tok::color_black);
+    if (&b == &layer_[0])
+        buf_ground(b) = tok::color_black;
     with_mask(b, [&](const Surface& s, auto... m) {
         if constexpr (sizeof...(m) > 0) {
             alpha.assign(m..., (m + (size_t)s.w * s.h)...);
@@ -24275,6 +24282,7 @@ void App::open_now_playing(int64_t now)
         np_page_warm_ = warm;
         if (warm) {
             layer_copy(layer_[0], np_page_);
+            buf_ground(layer_[0]) = palette(ui_scheme()).bg;
             layer0_gen_++;
             pband = fband;
             if (!rest) {
@@ -24309,9 +24317,10 @@ void App::open_now_playing(int64_t now)
         hold_presses(now);
 #ifdef FD_GL
         p1 = prof::mono_ns();
-        home_delta_ok_ = warmed_on_ && warmed_gen_ == leave_gen_ &&
+        home_delta_ok_ = warmed_on_ && warmed_gen_ == leave_gen_ && buf_ground(layer_[0]) == buf_ground(leave_twin_) &&
                          np_delta(gl::MvB0, warm_stamp_np(), layer_[0].surface(), mask_of(layer_[0]),
-                                  leave_twin_.surface(), mask_of(leave_twin_), home_owed_);
+                                  leave_twin_.surface(), mask_of(leave_twin_), buf_key(layer_[0], mask_of(layer_[0])),
+                                  home_owed_);
         if (home_delta_ok_)
             leave_gen_++;
         else if (gpu_p_ && gpu_p_->gpu_up())
@@ -24429,6 +24438,7 @@ void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
 #endif
     Canvas c = layer_canvas(dst);
     c.set_keyed(&dst != &layer_[0]);
+    buf_ground(dst) = flat_ground(c, ui_scheme());
     c.set_bound(band);
     c.set_clip(band);
     if (qp_front_) {
@@ -24571,6 +24581,7 @@ void App::leave_keep_l0()
         return;
     LayerBuf& b = leave_buf();
     layer_copy(b, layer_[0]);
+    buf_ground(b) = buf_ground(layer_[0]);
     if (size_t n = mask_size(b))
         std::copy_n(mask_of(layer_[0]), n, mask_of(b));
     leave_.ver = ++leave_page_gen_;
@@ -24670,6 +24681,7 @@ bool App::leave_paint(Rect r, int64_t at)
             {
                 Owed ow(fonts_, owed);
                 Canvas c = layer_canvas(lb);
+                buf_ground(lb) = flat_ground(c, ui_scheme());
                 c.set_bound(r);
                 c.set_clip(r);
                 render_page(top(), c, at, false, false, false);
@@ -24799,7 +24811,7 @@ LayerRef App::leave_layer()
     LayerRef r;
     r.s = b.surface();
     r.mask = mask_of(b);
-    r.key = tok::key_layer;
+    r.key = buf_key(b, r.mask);
     r.fmt = LayerFmt::Masked;
     r.gen = buf_gen(b);
     return r;
@@ -24838,6 +24850,7 @@ bool App::leave_take()
     if (leave_split()) {
         LayerBuf& b = leave_buf();
         layer_copy(layer_[0], b);
+        buf_ground(layer_[0]) = buf_ground(b);
         if (size_t n = mask_size(layer_[0]))
             std::copy_n(mask_of(b), n, mask_of(layer_[0]));
         layer0_gen_++;
@@ -24857,6 +24870,7 @@ void App::leave_whole(int64_t at)
     {
         prof::Scope pl(prof::Layer0);
         layer0_gen_++;
+        buf_ground(layer_[0]) = palette(ui_scheme()).bg;
         render_snapshot(layer_[0].surface(), at, false, false, false);
     }
     fonts_.begin_frame(kGlyphCap);
@@ -24885,6 +24899,7 @@ void App::front_bands(int64_t now)
             Owed o(fonts_, owed);
             Rect band{0, w.band * rows, kPortraitW, std::min(kPortraitH, (w.band + 1) * rows)};
             Canvas c = layer_canvas(layer_[0]);
+            buf_ground(layer_[0]) = flat_ground(c, ui_scheme());
             c.set_bound(band);
             c.set_clip(band);
             render_front(c, w.at, false, -1, false);
@@ -24967,8 +24982,9 @@ void App::close_now_playing(int64_t now)
     bool leave_owed = false;
     {
         Canvas c = layer_canvas(content_);
+        buf_ground(content_) = palette(dark_scheme()).bg;
         band_begin(BandLeave);
-        np_.render(c, now, false, false, palette(dark_scheme()).bg);
+        np_.render(c, now, false, false, buf_ground(content_));
         leave_owed = band_end();
     }
 #ifdef FD_GL
@@ -28198,7 +28214,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.s = b.surface();
         bool opaque = leave ? m.leave_opaque : m.arrive_opaque;
         r.mask = opaque ? nullptr : mask_of(b);
-        r.key = tok::key_layer;
+        r.key = app->buf_key(b, r.mask);
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         r.keyed = !opaque;
         r.gen = app->buf_gen(b);
@@ -28465,7 +28481,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 if (t8 && !kept && !mv_.np_whole)
                     l.avail = mv_.np_slice * kPortraitH / std::max(1, mv_.np_slices) + 1;
             }
-            l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen, tok::key_layer);
+            l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen,
+                           buf_key(*b, opaque ? nullptr : mask_of(*b)));
             if ((role == gl::Np && t8 && np_delta_ok_) || (role == gl::MvB0 && kind == MoveKind::T7 && home_delta_ok_))
                 return;
             stamp = gen << 4 | tag << 1 | (opaque ? 1u : 0u);
@@ -28678,7 +28695,7 @@ bool App::gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<R
 }
 
 bool App::np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
-                   std::vector<Rect>& owed, Rect area)
+                   uint32_t key, std::vector<Rect>& owed, Rect area)
 {
     GpuLayer& l = gpu_mv_[role - gl::MvB0];
     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || !l.painted || l.over || l.stamp != stamp ||
@@ -28696,7 +28713,7 @@ bool App::np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* 
         return false;
     int64_t up = 0;
     if (!rs.empty()) {
-        MipView v = mip_view(cpu, cm, kScreen, tok::key_layer);
+        MipView v = mip_view(cpu, cm, kScreen, key);
         int rows = l.rows;
         l.rows = l.t.h;
         if (!gpu_rects(role, l, v, rs, up)) {
@@ -28946,7 +28963,7 @@ void App::np_home_step(Presenter&)
         warmed_on_ = true;
         home_owed_.clear();
     }
-    l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, tok::key_layer);
+    l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, buf_key(leave_twin_, mask_of(leave_twin_)));
     l.avail = 1 << 30;
     if (!l.painted || l.stamp != warm_stamp_np()) {
         l.sprite = nullptr;
@@ -29877,7 +29894,8 @@ bool App::move_source(const Op& o, GlSrc& s) const
 
 void App::gpu_bind_arrive(GpuLayer& l, bool opaque)
 {
-    l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::key_layer);
+    l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen,
+                   buf_key(content_, opaque ? nullptr : mask_of(content_)));
     l.avail = content_rows_ >= kPortraitH ? 1 << 30 : content_rows_ + 1;
     uint32_t stamp = arrive_stamp(opaque);
     if (l.painted && l.stamp == stamp && l.opaque == opaque)
@@ -29893,7 +29911,8 @@ void App::gpu_bind_arrive(GpuLayer& l, bool opaque)
 void App::gpu_bind_twin(GpuLayer& l)
 {
     bool opaque = move_.live() && mv_.leave_opaque;
-    l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::key_layer);
+    l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen,
+                   buf_key(leave_twin_, opaque ? nullptr : mask_of(leave_twin_)));
     l.avail = leave_rows_ >= kPortraitH ? 1 << 30 : leave_rows_ + 1;
     if (l.painted && l.stamp == twin_stamp() && l.opaque == opaque)
         return;
@@ -31139,6 +31158,19 @@ uint32_t& App::buf_gen(LayerBuf& b)
     return &b == &content_ ? content_gen_ : layer0_gen_;
 }
 
+uint32_t& App::buf_ground(LayerBuf& b)
+{
+#ifdef FD_GL
+    if (&b == &leave_twin_)
+        return leave_twin_ground_;
+#endif
+    if (&b == &leave_page_)
+        return leave_page_ground_;
+    return &b == &content_ ? content_ground_ : layer0_ground_;
+}
+
+uint32_t App::buf_key(LayerBuf& b, const uint8_t* mask) { return mask ? buf_ground(b) : tok::key_layer; }
+
 void App::move_table(LayerBuf& b, uint32_t was, Rect band)
 {
     LayerRef g;
@@ -31186,7 +31218,7 @@ void App::move_tables()
         LayerRef r;
         r.s = o.b->surface();
         r.mask = mask_of(*o.b);
-        r.key = tok::key_layer;
+        r.key = buf_key(*o.b, r.mask);
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         r.gen = buf_gen(*o.b);
         table_land(backend_.scratch(), r, r.gen == o.gen ? o.was : 0, o.y0, o.y1);
@@ -31267,7 +31299,8 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
                                          (&b == &move_buf(mv_.leave) && mv_.leave_opaque)
                                    : &b == &content_ && press_.on && !press_.bare;
         c.set_keyed(!opaque || LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer));
-        c.ground(band, flat_ground(c, ui_scheme()));
+        buf_ground(b) = flat_ground(c, ui_scheme());
+        c.ground(band, buf_ground(b));
         bool art = id == PageId::Album && move_.kind() == MoveKind::T3m && mv_.tile_on;
         album_.hide_art(art);
         albcol_hide(id);
@@ -33241,6 +33274,7 @@ void App::turn_home(int64_t at, Rect band)
     c.set_bound(band);
     c.set_clip(band);
     c.set_keyed(true);
+    buf_ground(b) = flat_ground(c, ui_scheme());
     render_home(c, at, recs, true, alpha256(role::watermark.alpha), -1, 0, true,
                 alpha256(np_track() ? tok::alpha_full : tok::alpha_mid));
     fonts_.begin_frame(kGlyphCap);
@@ -33265,7 +33299,7 @@ void App::turn_sub_bands(int64_t at)
             continue;
         c.set_bound(r);
         c.set_clip(r);
-        c.ground(r, tok::key_layer);
+        c.ground(r, buf_ground(b));
         if (!fonts_.draw(c, ss, items_[i].sub, to64(tok::homeTextX) + to64(tok::homeSubtitleX), base, kWhite,
                          alpha256(role::homeSubtitle.alpha)))
             retry_ = true;
@@ -34550,6 +34584,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         if (!np_under_.buf.pix.empty() && np_under_stamp_ == under && np_under_.buf.w == layer_[0].buf.w &&
             np_under_.buf.h == layer_[0].buf.h) {
             layer_copy(layer_[0], np_under_);
+            buf_ground(layer_[0]) = palette(ui_scheme()).bg;
             layer0_gen_++;
             np_under_kept_ = true;
             Rect pressed = std::exchange(np_under_band_, Rect{});
@@ -34729,7 +34764,7 @@ void App::np_out_srcs()
     m.np_outs.clear();
     m.np_out_parts.clear();
     Surface s = content_.surface();
-    Pix g = LiveF::pack(tok::key_layer);
+    Pix g = LiveF::pack(buf_ground(content_));
     Rect ring = m.np_ring;
     auto ink = [&](Rect r) {
         r = r.intersect(s.rect());
@@ -34930,10 +34965,12 @@ bool App::np_slice(int64_t at, bool all)
                       kPortraitH * (m.np_slice + 1) / m.np_slices};
             if (home) {
                 band_begin(BandHome);
-                if (qp_front_)
+                if (qp_front_) {
+                    buf_ground(layer_[0]) = palette(ui_scheme()).bg;
                     render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, band);
-                else
+                } else {
                     np_home_render(band);
+                }
                 if (band_end()) {
                     m.np_glyph_r = m.np_glyph_r.unite(band);
                     m.np_glyph_home = true;
@@ -34990,10 +35027,12 @@ bool App::np_slice(int64_t at, bool all)
         if (snap) {
             Owed o(fonts_, owed);
             band_begin(BandHome);
-            if (front)
+            if (front) {
+                buf_ground(layer_[0]) = palette(ui_scheme()).bg;
                 render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
-            else
+            } else {
                 np_home_render(kScreen);
+            }
             deferred = band_end();
         } else {
             front_marks(move_.t0());
@@ -35040,7 +35079,7 @@ LayerRef App::np_arrive_ref()
     LayerRef r;
     r.s = b.surface();
     r.mask = mask_of(b);
-    r.key = tok::key_layer;
+    r.key = buf_key(b, r.mask);
     r.fmt = LayerFmt::Masked;
     r.gen = buf_gen(b);
     return r;
@@ -35205,6 +35244,7 @@ void App::np_band(int y0, int y1)
     Canvas c = layer_canvas(move_buf(m.arrive));
     c.set_bound(band);
     c.set_clip(band);
+    buf_ground(move_buf(m.arrive)) = move_.kind() == MoveKind::T8 ? flat_ground(c, ui_scheme()) : tok::key_layer;
     band_begin(move_.kind() == MoveKind::T8 ? BandPage : BandNp);
     if (move_.kind() == MoveKind::T8) {
         render_page(m.to, c, move_.t0(), false, false, false);
@@ -35375,8 +35415,7 @@ void App::np_glyph_tick()
             c.set_bound(b);
             c.set_clip(b);
             band_begin(BandLeave);
-            uint32_t g = m.leave_opaque ? palette(dark_scheme()).bg : tok::key_layer;
-            np_.render(c, m.np_leave_at, false, false, g, NpParts{}, b);
+            np_.render(c, m.np_leave_at, false, false, buf_ground(content_), NpParts{}, b);
             if (band_end())
                 m.np_leave_r = m.np_leave_r.unite(b);
         }
@@ -35525,6 +35564,7 @@ void App::np_home_render(Rect band)
     for (Rec& r : bare)
         r.v = 0;
     Canvas c = layer_canvas(layer_[0]);
+    buf_ground(layer_[0]) = flat_ground(c, ui_scheme());
     c.set_bound(band);
     int wa = alpha256(role::watermark.alpha);
     bool held = false;

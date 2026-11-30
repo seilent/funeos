@@ -339,7 +339,7 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, scrim, mix, mix2, mix3, mix1, list, mixn[3];
-    bool fence = false, strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false;
+    bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false;
     int draw_time = 0, timed = 0;
     uint32_t fuse_ink = 0, fuse_art = 0;
     float fuse_r[4] = {};
@@ -880,10 +880,6 @@ void upscale(Gpu& g, const GlDraw& d)
 
 int gl_end(Gpu& g, const Buf&)
 {
-    if (!g.fence) {
-        g.gl.Finish();
-        return -1;
-    }
     const EGLint attr[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, EGL_NO_NATIVE_FENCE_FD_ANDROID, EGL_NONE};
     void* sync = g.egl.CreateSyncKHR(g.dpy, EGL_SYNC_NATIVE_FENCE_ANDROID, attr);
     g.gl.Flush();
@@ -961,17 +957,13 @@ void warm(Gpu& g)
     draw(g, d);
     g.bufs.erase(0);
     int f = gl_end(g, Buf{});
-    if (g.fence && f < 0) {
-        say("native fence failed in warm up, frames end in glFinish");
-        g.fence = false;
-        g.gl.Finish();
-    } else if (f >= 0) {
-        pollfd p = {f, POLLIN, 0};
-        int r = poll(&p, 1, kWarmFenceMs);
-        close(f);
-        if (r != 1)
-            init_fail(gp::kErrWarm, "warm up fence not signaled in %d ms", kWarmFenceMs);
-    }
+    if (f < 0)
+        init_fail(gp::kErrWarm, "warm up native fence failed");
+    pollfd p = {f, POLLIN, 0};
+    int r = poll(&p, 1, kWarmFenceMs);
+    close(f);
+    if (r != 1)
+        init_fail(gp::kErrWarm, "warm up fence not signaled in %d ms", kWarmFenceMs);
     GLenum e = g.gl.GetError();
     if (e)
         init_fail(gp::kErrWarm, "warm up gl error 0x%x", e);
@@ -1013,7 +1005,7 @@ void up(Gpu& g)
     if (!gl_load(g.egl, g.gl, why))
         init_fail(gp::kErrLibs, "%s", why.c_str());
     if (!g.gl.BlendFuncSeparate || !g.gl.Uniform1f || !g.gl.Uniform4f || !g.gl.Flush || !g.gl.DeleteTextures ||
-        !g.gl.Scissor)
+        !g.gl.Scissor || !g.egl.CreateSyncKHR || !g.egl.DestroySyncKHR || !g.egl.DupNativeFenceFDANDROID)
         init_fail(gp::kErrLibs, "missing entry points");
     g.dpy = g.egl.GetDisplay(nullptr);
     EGLint major = 0, minor = 0;
@@ -1023,8 +1015,6 @@ void up(Gpu& g)
     for (const char* e : fd::board::kGlExts)
         if (!has(ext, e))
             init_fail(gp::kErrEgl, "no %s", e);
-    g.fence = has(ext, "EGL_ANDROID_native_fence_sync") && has(ext, "EGL_KHR_fence_sync") && g.egl.CreateSyncKHR &&
-              g.egl.DestroySyncKHR && g.egl.DupNativeFenceFDANDROID;
     gl_surface(g);
     const char* ver = (const char*)g.gl.GetString(GL_VERSION);
     if (!ver || !strstr(ver, fd::board::kGlVersion))
@@ -1377,7 +1367,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     gp::Done d;
     d.seq = f.seq;
     d.err = g.gl.GetError();
-    if (g.fence && fence < 0 && !d.err)
+    if (fence < 0 && !d.err)
         d.err = gp::kErrFence;
     d.flags = fence >= 0 ? gp::kDoneFence : 0;
     bool sent = send_msg(&d, sizeof d, fence);
@@ -1420,6 +1410,9 @@ int main()
     const char* root = getenv("FUNEOS_GL_ROOT");
     if ((getuid() == 0 || geteuid() == 0) && !(root && strcmp(root, "1") == 0))
         init_fail(gp::kErrSetup, "running as root");
+    const char* bd = getenv("FUNEOS_GL_BOARD");
+    if (!bd || std::to_string(fd::board::kGlBoard) != bd)
+        init_fail(gp::kErrSetup, "FUNEOS_GL_BOARD %s, want %u", bd ? bd : "unset", fd::board::kGlBoard);
     gl_preflight();
     if (const char* m = getenv("FUNEOS_GL_SIM_LATE")) {
         int f = open(m, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -1433,7 +1426,7 @@ int main()
     static Gpu g;
     up(g);
     gp::Hello h;
-    h.caps = gp::kCapSurfaceless | (g.fence ? gp::kCapFence : 0);
+    h.caps = gp::kCapSurfaceless | gp::kCapFence;
     if (!send_msg(&h, sizeof h))
         _exit(4);
     alignas(8) static unsigned char buf[gp::kMsgMax];

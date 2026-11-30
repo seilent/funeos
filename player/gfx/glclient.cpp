@@ -504,7 +504,8 @@ bool GlClient::start(bool pend_written)
                 {RLIMIT_NPROC, kGlNproc}};
     s.nice = 0;
     s.oom = board::kGlOom;
-    s.env = {"FUNEOS_GL_PPID=" + std::to_string(getpid()), "FUNEOS_GL_LIBS=" + cfg_.libs};
+    s.env = {"FUNEOS_GL_PPID=" + std::to_string(getpid()), "FUNEOS_GL_LIBS=" + cfg_.libs,
+             "FUNEOS_GL_BOARD=" + std::to_string(board::kGlBoard)};
     if (!cfg_.drop)
         s.env.push_back("FUNEOS_GL_ROOT=1");
     if (cfg_.debug)
@@ -671,14 +672,23 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         fail(GlFault::Bad, std::string(what) + " type " + std::to_string(type) + " size " + std::to_string(n));
     };
     if (state_ == GlState::Starting) {
-        if (type != gp::kHello || n != (ssize_t)sizeof(gp::Hello) || fd >= 0)
+        uint32_t proto = 0;
+        if (type != gp::kHello || n < (ssize_t)(offsetof(gp::Hello, proto) + sizeof proto) || fd >= 0)
             return bad("no HELLO first");
+        memcpy(&proto, m + offsetof(gp::Hello, proto), sizeof proto);
+        if (proto != gp::kProto) {
+            terminal_ = true;
+            return fail(GlFault::Init, "proto " + std::to_string(proto) + ", want " + std::to_string(gp::kProto));
+        }
+        if (n != (ssize_t)sizeof(gp::Hello))
+            return bad("HELLO size");
         gp::Hello h;
         memcpy(&h, m, sizeof h);
         h.why[sizeof h.why - 1] = 0;
-        if (h.proto != gp::kProto) {
+        if (h.board != board::kGlBoard) {
             terminal_ = true;
-            return fail(GlFault::Init, "proto " + std::to_string(h.proto) + ", want " + std::to_string(gp::kProto));
+            return fail(GlFault::Init,
+                        "board " + std::to_string(h.board) + ", want " + std::to_string(board::kGlBoard));
         }
         if (h.err)
             return fail(GlFault::Init, "helper " + std::to_string(h.err) + ": " + h.why);
@@ -712,7 +722,7 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         auto it = std::find_if(frames_.begin(), frames_.end(), [&](const Pend& p) { return !p.done; });
         if (it == frames_.end() || it->seq != d.seq)
             return bad("DONE out of order");
-        bool want = caps_ & gp::kCapFence;
+        constexpr bool want = board::kGlNeed & gp::kCapFence;
         if (want && (!(d.flags & gp::kDoneFence) || fd < 0))
             return bad("DONE without its fence");
         if (!want && fd >= 0) {

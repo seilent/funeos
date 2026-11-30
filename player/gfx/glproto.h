@@ -4,15 +4,16 @@
 #include <cstdint>
 #include <drm/drm_fourcc.h>
 
+#include "../board/board.h"
 #include "glcmd.h"
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 8;
+constexpr uint32_t kProto = 9;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
-constexpr uint32_t kCapNeed = kCapSurfaceless;
+constexpr uint32_t kCapNeed = board::kGlNeed;
 
 enum class Role : uint32_t { Target = 1, Layer = 2, Group = 3 };
 
@@ -45,11 +46,12 @@ enum Err : uint32_t {
 
 constexpr uint32_t kDoneFence = 1;
 
-constexpr size_t kWhy = 64;
+constexpr size_t kWhy = 60;
 
 struct Hello {
     uint32_t type = kHello;
     uint32_t proto = kProto;
+    uint32_t board = fd::board::kGlBoard;
     uint32_t caps = 0;
     uint32_t err = 0;
     char why[kWhy] = {};
@@ -188,9 +190,9 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 8 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && sizeof(Hello) == 16 + kWhy &&
-                  sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
-                  sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392,
-              "the proto 8 wire layout: a layout change needs a kProto bump");
+static_assert(kProto == 9 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
+                  sizeof(Hello) == 80 && sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 &&
+                  sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392,
+              "the proto 9 wire layout: a layout change needs a kProto bump");
 
 }

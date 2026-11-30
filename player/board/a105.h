@@ -260,8 +260,10 @@ constexpr long kGpuPoolKb = 163840;
 constexpr std::array<int64_t, 3> kGlRetryNs{10000000000, 20000000000, 40000000000};
 constexpr GlRoute kGlRoutes[] = {GlRoute::CpuFrame, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,
                                  GlRoute::CpuFrame, GlRoute::CpuRun, GlRoute::CpuFrame, GlRoute::LastWhole};
-constexpr uint32_t kGlNeed = 2;
-constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surfaceless_context"};
+constexpr uint32_t kGlNeed = 3;
+constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surfaceless_context", "EGL_KHR_fence_sync",
+                                   "EGL_ANDROID_native_fence_sync"};
 constexpr bool kGlFragHigh = true;
+constexpr uint32_t kGlBoard = kGlBoardA105;
 
 }

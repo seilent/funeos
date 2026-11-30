@@ -8,6 +8,8 @@ const SAMPLE_MS = L.C.webSampleMs;
 const MAX = L.C.playMaxTracks;
 const RESTART_MS = 3000;
 const GAIN_MB = 5100;
+const LIBRARY = ':library';
+const PICK = ':through';
 export const SLEEPS = [15, 30, 45, 60, 90];
 
 function mix(a, from) {
@@ -16,6 +18,24 @@ function mix(a, from) {
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
+}
+
+function origin(view, parent) {
+  if (view === 'songs' && !parent)
+    return LIBRARY;
+  if (view === 'playlists' && parent)
+    return parent;
+  return view === 'favorites' ? 'favorites' : '';
+}
+
+function revOf(app) {
+  const s = app.state || {};
+  return s.snapRev + ' ' + s.libRev;
+}
+
+function setting(text, key) {
+  const m = new RegExp('^' + key + '=(.*)$', 'm').exec(text || '');
+  return m ? m[1] : 'off';
 }
 
 export class Player {
@@ -45,13 +65,22 @@ export class Player {
     this.wired = null;
     this.nodes = [];
     this.rg = 'off';
+    this.mode = 'off';
+    this.thru = null;
+    this.thruKey = null;
+    this.thruStale = null;
+    this.waitThru = false;
     this.audio = this.make();
     this.spare = this.make();
     app.on('STATE', (s) => this.state(s));
     app.on('SETTINGS', (b) => {
-      const m = /^replaygain=(.*)$/m.exec(b.text || '');
-      this.rg = m ? m[1] : 'off';
+      this.rg = setting(b.text, 'replaygain');
+      const mode = setting(b.text, 'playThrough');
+      if (mode !== this.mode)
+        this.thruKey = null;
+      this.mode = mode;
       this.regain();
+      this.through();
     });
     app.eq.on(() => this.wire());
     app.on('lost', () => {
@@ -72,7 +101,10 @@ export class Player {
       this.sample(false);
       this.changed();
     }));
-    a.addEventListener('play', mine(() => this.changed()));
+    a.addEventListener('play', mine(() => {
+      this.changed();
+      this.through();
+    }));
     a.addEventListener('durationchange', mine(() => {
       if (this.play && !this.play.dur)
         this.changed();
@@ -100,7 +132,7 @@ export class Player {
   }
 
   active() {
-    return !!this.play || !!this.asking || !!this.skipT;
+    return !!this.play || !!this.asking || !!this.skipT || this.waitThru;
   }
 
   row() {
@@ -123,20 +155,29 @@ export class Player {
       this.app.fail('play in browser', p.error || { why: 'the library changed' });
       return;
     }
-    const list = rows.slice(from, from + MAX).filter(Boolean);
+    const list = this.numbered(rows, from, MAX);
     if (!list.length) {
       this.app.fail('play in browser', { why: 'nothing to play' });
       return;
     }
-    this.playRows(list, Math.max(0, list.indexOf(rows[at])));
+    this.playRows(list, Math.max(0, list.findIndex((r) => r.lib === at)), origin(view, parent));
   }
 
-  fresh(rows) {
-    return rows.map((r) => Object.assign({}, r, { n: this.made++ }));
+  numbered(rows, from, n) {
+    const out = [];
+    for (let k = from; k < Math.min(rows.length, from + n); k++)
+      if (rows[k])
+        out.push(Object.assign({}, rows[k], { lib: k }));
+    return out;
   }
 
-  playRows(rows, start) {
-    const list = this.fresh(rows);
+  fresh(rows, from) {
+    return rows.map((r) => Object.assign({}, r, { n: this.made++, origin: from || '' }));
+  }
+
+  playRows(rows, start, from) {
+    this.dropThru();
+    const list = this.fresh(rows, from);
     let i = start || 0;
     if (this.shuffle && i < list.length) {
       list.unshift(...list.splice(i, 1));
@@ -160,12 +201,12 @@ export class Player {
       this.app.fail('add to now playing', p.error || { why: 'the library changed' });
       return;
     }
-    this.add(rows.filter(Boolean));
+    this.add(this.numbered(rows, 0, MAX), origin(view, parent));
   }
 
-  add(rows) {
+  add(rows, from) {
     const room = Math.max(0, MAX - this.queue.length);
-    const list = this.fresh(rows.slice(0, room));
+    const list = this.fresh(rows.slice(0, room), from);
     if (!this.shuffle)
       this.queue.push(...list);
     else if (!this.queue.length)
@@ -230,6 +271,7 @@ export class Player {
   }
 
   async prefetch() {
+    this.through();
     if (this.fetching) {
       this.refetch = true;
       return;
@@ -322,6 +364,7 @@ export class Player {
     this.wake();
     this.end();
     this.unskip();
+    this.waitThru = false;
     this.cut = false;
     while (i < this.queue.length && this.blocked(this.queue[i]))
       i++;
@@ -449,6 +492,12 @@ export class Player {
       return;
     }
     this.fails = 0;
+    if (this.thru && this.step(this.at, 1) < 0) {
+      this.end();
+      this.waitThru = true;
+      this.changed();
+      return;
+    }
     this.advance();
   }
 
@@ -496,6 +545,7 @@ export class Player {
   stop() {
     this.end();
     this.unskip();
+    this.dropThru();
     this.asking = null;
     this.dropPre();
     this.changed();
@@ -611,6 +661,102 @@ export class Player {
     }
   }
 
+  last() {
+    return this.queue.reduce((a, r) => (!a || r.n > a.n ? r : a), null);
+  }
+
+  dropThru() {
+    if (this.thru)
+      this.thru.drop();
+    this.thru = null;
+    this.waitThru = false;
+  }
+
+  through() {
+    const r = this.row();
+    const want = MAX - (this.queue.length - this.at);
+    if (!this.play || this.audio.paused || this.thru || this.repeat !== 'off' || this.sleep === 'track' ||
+      this.mode === 'off' || !r || this.thruKey === r || want <= 0 || this.step(this.at, 1) >= 0)
+      return;
+    const last = this.last();
+    if (this.thruStale === revOf(this.app) + ' ' + last.first)
+      return;
+    const mode = this.mode;
+    const held = this.queue.some((x) => x.origin === LIBRARY);
+    const more = mode === 'library' && last.origin === LIBRARY && last.lib !== undefined;
+    const from = more ? last.lib + 1 : 0;
+    const ask = () => {
+      const sent = revOf(this.app);
+      const p = more ? new Pages(this.app, 'songs', '') :
+        new Pages(this.app, 'through', last.first + '\n' + last.origin + (held ? '\n' + LIBRARY : ''));
+      this.thru = p;
+      const off = p.on(() => {
+        if (!p.held || this.thru !== p)
+          return;
+        off();
+        p.drop();
+        const t = setTimeout(() => {
+          if (this.thru === wait)
+            ask();
+        }, L.C.pushGateMs);
+        const wait = { drop: () => clearTimeout(t) };
+        this.thru = wait;
+      });
+      p.range(from, from + want).then((rows) => {
+        p.drop();
+        if (this.thru !== p)
+          return;
+        this.thru = null;
+        const ok = !p.error && !p.stale && this.repeat === 'off' && this.mode === mode && this.last() === last;
+        if (ok || p.error)
+          this.thruKey = r;
+        if (p.stale && this.waitThru) {
+          if (revOf(this.app) !== sent) {
+            ask();
+            return;
+          }
+          const t = setTimeout(() => {
+            if (this.thru !== wait)
+              return;
+            this.thru = null;
+            if (this.waitThru) {
+              this.waitThru = false;
+              this.advance();
+            }
+          }, L.C.pushGateMs);
+          const wait = { drop: () => clearTimeout(t), sent, again: ask };
+          this.thru = wait;
+          return;
+        }
+        if (p.stale)
+          this.thruStale = sent + ' ' + last.first;
+        if (ok)
+          this.land(this.numbered(rows, from, want), mode === 'library' ? LIBRARY : mode === 'playlist' ? PICK : '');
+        if (this.waitThru) {
+          this.waitThru = false;
+          this.advance();
+          return;
+        }
+        this.prefetch();
+        this.changed();
+      });
+    };
+    ask();
+  }
+
+  land(rows, from) {
+    if (!rows.length)
+      return;
+    const over = rows.length - (MAX - this.queue.length);
+    if (over > 0) {
+      const cut = Math.min(this.at, over);
+      this.queue.splice(0, cut);
+      this.at -= cut;
+    }
+    const block = this.fresh(rows.slice(0, MAX - this.queue.length), from);
+    this.queue.push(...(this.shuffle ? mix(block, 0) : block));
+  }
+
   regain() {
     if (!this.gain)
       return;
@@ -637,9 +783,10 @@ export class Player {
   }
 
   state(s) {
-    if (s.playing && (this.play || this.cut || this.pre || this.skipT)) {
+    if (s.playing && (this.play || this.cut || this.pre || this.skipT || this.thru || this.waitThru)) {
       this.end();
       this.unskip();
+      this.dropThru();
       this.dropPre();
       this.cut = false;
       this.app.shell.say('player', 'playing on the device');
@@ -653,6 +800,12 @@ export class Player {
       this.waitPre = false;
       this.prefetch();
     }
+    const t = this.thru;
+    if (t && t.again && t.sent !== revOf(this.app)) {
+      t.drop();
+      t.again();
+    }
+    this.through();
   }
 
   view() {

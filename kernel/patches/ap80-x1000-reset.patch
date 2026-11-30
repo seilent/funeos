@@ -26,10 +26,10 @@ index 8c697a9..86773dd 100644
 +obj-$(CONFIG_AP80_RESET) += reset.o
 diff --git a/arch/mips/xburst/soc-x1000/reset.c b/arch/mips/xburst/soc-x1000/reset.c
 new file mode 100644
-index 0000000..92b2dc2
+index 0000000..aa77a18
 --- /dev/null
 +++ b/arch/mips/xburst/soc-x1000/reset.c
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,118 @@
 +#include <linux/kernel.h>
 +#include <linux/init.h>
 +#include <linux/module.h>
@@ -44,6 +44,7 @@ index 0000000..92b2dc2
 +#include <ingenic_proc.h>
 +
 +#define AP80_SIGN_RECOVERY	0x1a1a
++#define AP80_SIGN_WATCHDOG	0xa1a1
 +#define AP80_SIGN_UNLOCK	0x5a5a
 +#define AP80_SIGN_LOCK		0xa5a5
 +#define AP80_SIGN_TRIES		10
@@ -51,13 +52,19 @@ index 0000000..92b2dc2
 +static void __iomem *ap80_cpm = (void __iomem *)CKSEG1ADDR(CPM_IOBASE);
 +static DEFINE_SPINLOCK(ap80_sign_lock);
 +
-+static int ap80_sign_write(u32 sign)
++static int ap80_sign_write(u32 sign, bool boot)
 +{
 +	unsigned long flags;
 +	u32 v;
 +	int i;
 +
 +	spin_lock_irqsave(&ap80_sign_lock, flags);
++	v = readl(ap80_cpm + CPM_CPPSR) & 0xffff;
++	if (boot && v != AP80_SIGN_WATCHDOG) {
++		spin_unlock_irqrestore(&ap80_sign_lock, flags);
++		pr_info("ap80 reset: boot leaves 0x%04x\n", v);
++		return 0;
++	}
 +	for (i = 0; i < AP80_SIGN_TRIES; i++) {
 +		v = (readl(ap80_cpm + CPM_CPPSR) & ~0xffff) | sign;
 +		writel(AP80_SIGN_UNLOCK, ap80_cpm + CPM_CPSPPR);
@@ -79,7 +86,7 @@ index 0000000..92b2dc2
 +static int ap80_reboot_notify(struct notifier_block *nb, unsigned long code, void *cmd)
 +{
 +	if (code == SYS_RESTART && cmd && !strcmp(cmd, "recovery"))
-+		ap80_sign_write(AP80_SIGN_RECOVERY);
++		ap80_sign_write(AP80_SIGN_RECOVERY, false);
 +	return NOTIFY_DONE;
 +}
 +
@@ -89,7 +96,7 @@ index 0000000..92b2dc2
 +
 +static int ap80_reset_show(struct seq_file *m, void *v)
 +{
-+	seq_printf(m, "recovery\tclear\n");
++	seq_printf(m, "recovery\tclear\tboot\t0x%04x\n", readl(ap80_cpm + CPM_CPPSR) & 0xffff);
 +	return 0;
 +}
 +
@@ -109,9 +116,11 @@ index 0000000..92b2dc2
 +	buf[n] = 0;
 +	strim(buf);
 +	if (!strcmp(buf, "recovery"))
-+		ret = ap80_sign_write(AP80_SIGN_RECOVERY);
++		ret = ap80_sign_write(AP80_SIGN_RECOVERY, false);
 +	else if (!strcmp(buf, "clear"))
-+		ret = ap80_sign_write(0);
++		ret = ap80_sign_write(0, false);
++	else if (!strcmp(buf, "boot"))
++		ret = ap80_sign_write(0, true);
 +	else
 +		ret = -EINVAL;
 +	return ret ? ret : len;

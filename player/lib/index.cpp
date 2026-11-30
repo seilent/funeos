@@ -108,11 +108,6 @@ bool books_on() { return books.load(std::memory_order_relaxed); }
 
 void set_books_on(bool on) { books.store(on, std::memory_order_relaxed); }
 
-void books_init(bool test_key, const std::string& dev_dir)
-{
-    set_books_on(kBooksDefault || (test_key && access((dev_dir + "/books").c_str(), F_OK) == 0));
-}
-
 Snapshot::Snapshot()
 {
     static std::atomic<uint32_t> next{0};

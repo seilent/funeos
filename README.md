@@ -20,6 +20,11 @@ Support for NW-A30 ~ 50, NW-A105, DX160 will be added.
 
 Firmware images are on [funeos.com](https://funeos.com).
 
+## Audiobooks
+
+`.m4b` files, audiobook tagged files and anything in an Audiobooks folder are books. They get their own Home item,
+list their chapters and resume where they stopped. Now Playing skips 30 s and plays books at 0.75x to 2x.
+
 ## Screenshots
 
 Captured on the Sony NW-A105.

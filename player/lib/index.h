@@ -11,7 +11,7 @@ namespace fd {
 
 constexpr uint32_t kLibVersion = 10;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
-constexpr bool kBooksDefault = false;
+constexpr bool kBooksDefault = true;
 
 constexpr const char* kUnknownAlbum = "unknown album";
 constexpr const char* kUnknownArtist = "unknown artist";
@@ -52,7 +52,6 @@ inline void set_track_sub(LibTrack& t, uint16_t n)
 
 bool books_on();
 void set_books_on(bool on);
-void books_init(bool test_key, const std::string& dev_dir);
 
 struct LibAlbum {
     uint32_t title, artist;

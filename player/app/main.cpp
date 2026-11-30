@@ -10364,7 +10364,6 @@ int main(int argc, char** argv)
     debug_log();
     if (paths().inside)
         return 1;
-    books_init(sig::test_image(), paths().dev);
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
         return run_scan(argc, argv);
 

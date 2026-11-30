@@ -61,6 +61,7 @@
   background: radial-gradient(closest-side, var(--np-glow-0), var(--np-glow-1) 24%, var(--np-glow-2) 47%, var(--np-glow-3) 71%, transparent);
 }
 .npfav { position: absolute; left: -5px; top: 113px; width: 44px; height: 40px; }
+.nptext .sl { top: 158px; color: var(--text-soft); }
 .npfav .disc, .nprate .disc { fill: var(--npfav-disc); }
 .npfav .rim { fill: none; stroke: var(--npmix-rim); }
 .npfav:hover .rim { stroke: var(--npmix-rim-hover); }
@@ -124,7 +125,16 @@
 .nprate.now.on:hover .ring, .nprate.now.on:hover .face { fill: var(--npfav-on-hover); }
 .nprate.now.on:hover:not(:active) .disc { fill: none; }
 .tlsec { position: absolute; left: 0; right: 0; height: 50px; display: flex; align-items: center; padding: 0 6px; white-space: nowrap; overflow: hidden; color: var(--text); }
+.lyoff { position: absolute; display: flex; align-items: center; gap: 14px; padding: 0 6px; color: var(--text-soft); }
+.lyoff .sp { flex: 1; }
+.lyoff .v { flex: none; white-space: nowrap; }
+.lyoff .btn { min-width: 55px; padding: 0; }
+#frame[data-look="dark"] .lyoff .btn { min-width: 47px; }
 .lyr { padding: 1px 0 3px 23px; display: flex; flex-direction: column; gap: 5px; }
 .ly { color: var(--text); }
 .ly.now { color: var(--playing); }
 .ly.off { color: var(--text-soft); }
+@media (prefers-reduced-motion: reduce) {
+  .npart.show, .nptext.show .l, .tracklist.show { animation: none; }
+  .cell, .cell .art, .cell .art.in, .wash .light i { transition: none; }
+}

@@ -4,11 +4,20 @@ import { vlist, scrollbar, keyed } from './list.js';
 
 const ART = 144;
 const ROW = 55;
+const ROW_H = 50;
 const PAGE = 100;
 const ROWS_W = 289;
 const BAR_X = 297;
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const SYNC_MS = 250;
+const RETRY_MS = L.C.stateIntervalMs;
+const STEP_MS = 100;
+const COARSE_MS = 1000;
+const OFFSET_MAX = L.C.lyrOffsetMaxMs;
+
+function signed(ms) {
+  return (ms > 0 ? '+' : '') + ms + ' ms';
+}
 
 export class NowPlaying {
   constructor(app) {
@@ -33,6 +42,10 @@ export class NowPlaying {
     app.on('lost', () => {
       this.queue = { rows: [], total: 0, asked: new Set(), rev: undefined };
       this.lyr = null;
+      if (this.on()) {
+        this.drawInfo({});
+        this.drawPanel(false);
+      }
     });
     const btn = app.transport.b.list;
     btn.onclick = () => this.toggle();
@@ -58,6 +71,7 @@ export class NowPlaying {
     this.host = null;
     this.list = null;
     clearInterval(this.syncT);
+    clearInterval(this.sleepT);
     this.app.backdrop.show(false);
   }
 
@@ -88,9 +102,10 @@ export class NowPlaying {
     if (this.panel && this.heading() !== this.head)
       this.drawPanel(false);
     this.paintFav();
+    this.drawSleep();
     if (this.list) {
       this.list.resize(this.size());
-      this.list.repaint();
+      this.refocus();
     }
   }
 
@@ -118,6 +133,7 @@ export class NowPlaying {
         this.music.toggle(t);
     };
     setIcon(this.fav, 'npmix', this.look || 'dark');
+    this.sleepLine = this.line('f-caps8 sl', '');
     add(info, this.artFrame, this.text);
     host.appendChild(info);
     host.appendChild(el('div', 'npfade'));
@@ -125,10 +141,13 @@ export class NowPlaying {
     host.appendChild(this.paneBox);
     this.drawInfo(s);
     this.drawPanel(entering);
+    clearInterval(this.sleepT);
+    this.sleepT = setInterval(() => this.drawSleep(), 1000);
   }
 
   line(cls, text) {
     const l = el('div', 'l ' + cls);
+    l.dir = 'auto';
     l.appendChild(add(el('span'), el('span', 'glow'), document.createTextNode(text || '')));
     return l;
   }
@@ -141,8 +160,9 @@ export class NowPlaying {
     if (this.artFrame.hidden)
       return;
     add(this.text, this.line('f-caps21 a', s.artist), this.line('f-uc18 b', s.album), this.line('f-sb18 c', s.title),
-      this.fav);
+      s.track !== undefined ? this.fav : null, this.sleepLine);
     this.paintFav();
+    this.drawSleep();
     noart(this.artBox);
     if (s.track !== undefined)
       this.music.art.get(s.track, ART).then((url) => {
@@ -153,6 +173,24 @@ export class NowPlaying {
         img.src = url;
         clear(this.artBox).appendChild(img);
       });
+  }
+
+  drawSleep() {
+    const n = this.sleepLine;
+    if (!n)
+      return;
+    const s = this.app.state || {};
+    let text = '';
+    if (!this.app.player.active() && s.sleepEnd)
+      text = 'sleep timer end of track';
+    else if (!this.app.player.active() && s.sleepLeftS) {
+      const left = s.sleepLeftS - (performance.now() - this.app.stateAt) / 1000;
+      text = 'sleep timer ' + Math.max(1, Math.ceil(left / 60)) + ' min left';
+    }
+    const t = n.firstChild.lastChild;
+    if (t.data !== text)
+      t.data = text;
+    n.hidden = !text;
   }
 
   paintFav() {
@@ -179,8 +217,23 @@ export class NowPlaying {
     if (!this.on())
       return;
     this.paintFav();
-    if (this.panel === 'lyrics')
-      this.syncLyrics();
+    this.drawSleep();
+    const s = this.app.state || {};
+    const l = this.lyr;
+    if (this.panel !== 'lyrics' || !l || !l.done)
+      return;
+    const pushed = this.lyrState() !== this.lyrSig && !this.app.player.active() && l.track === s.track;
+    if (pushed || (l.failed && performance.now() - l.asked >= RETRY_MS)) {
+      this.lyr = null;
+      this.lyrics();
+      return;
+    }
+    this.syncLyrics();
+  }
+
+  lyrState() {
+    const s = this.app.state || {};
+    return [s.track, s.lyrics, s.lyricsPlain, s.lyricsCrc, s.lyricsOffsetMs].join(',');
   }
 
   drawPanel(show, keep) {
@@ -200,15 +253,19 @@ export class NowPlaying {
     this.paneBox.appendChild(tl);
     if (this.panel === 'lyrics') {
       this.lyrBody = el('div', 'lyrsc');
-      body.appendChild(this.lyrBody);
+      this.offBox = el('div', 'lyoff');
+      add(body, this.offBox, this.lyrBody);
     }
     requestAnimationFrame(() => {
       if (!body.isConnected)
         return;
       const h = body.clientHeight - 40;
       if (this.panel === 'lyrics') {
+        this.lyrH = h;
+        place(this.offBox, 4, 20, ROWS_W, ROW_H);
         place(this.lyrBody, 4, 20, ROWS_W, h);
-        this.lyrSync = scrollbar(body, this.lyrBody, { at: BAR_X, from: 20, to: 20 + h, step: ROW, line: true });
+        this.lyrSync = scrollbar(body, this.lyrBody, { beside: BAR_X - 4 - ROWS_W, step: ROW, line: true });
+        this.lyrics();
         return;
       }
       this.list = vlist(body, {
@@ -221,7 +278,7 @@ export class NowPlaying {
       if (keep !== undefined)
         this.list.scrollTop = keep;
       else if (at !== undefined && at >= 0)
-        this.list.scrollTop = Math.max(0, at * ROW - h / 2);
+        this.list.scrollTop = Math.max(0, at * ROW + ROW_H / 2 - h / 2);
       if (p.active())
         return;
       if (this.queue.rev === undefined)
@@ -229,8 +286,6 @@ export class NowPlaying {
       else
         this.want(0);
     });
-    if (this.panel === 'lyrics')
-      this.lyrics();
   }
 
   heading() {
@@ -242,6 +297,7 @@ export class NowPlaying {
   }
 
   requeue() {
+    this.moving = false;
     this.queue = { rows: [], total: this.queue.total, asked: new Set(), rev: (this.app.state || {}).queueRev };
     if (this.list) {
       this.want(0);
@@ -262,7 +318,10 @@ export class NowPlaying {
     }, (e) => {
       q.asked.delete(at);
       if (e.code === L.E.busy)
-        setTimeout(() => this.want(at), BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)]);
+        setTimeout(() => {
+          if (this.queue === q && this.list)
+            this.want(at);
+        }, BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)]);
     });
   }
 
@@ -280,16 +339,62 @@ export class NowPlaying {
       this.drawPanel(false);
     else if (this.list) {
       this.list.resize(this.size());
-      this.list.repaint();
+      this.refocus();
     }
   }
 
-  brow(i) {
+  refocus() {
+    const at = this.focusAt;
+    if (at === undefined || !this.list)
+      return;
+    const row = [...this.list.querySelectorAll('.tlrow')].find((x) => x.dataset.i === String(at));
+    if (row) {
+      this.focusAt = undefined;
+      row.focus();
+    }
+  }
+
+  nudge(d) {
+    const a = document.activeElement;
+    if (!this.on() || !this.list || !a || !this.list.contains(a) || a.dataset.i === undefined)
+      return;
+    const i = Number(a.dataset.i);
+    const p = this.app.player;
+    const q = this.queue;
+    if (p.active() || i > q.total) {
+      const base = p.active() ? 0 : q.total + 1;
+      const k = i - base;
+      if (k + d >= 0 && k + d < p.queue.length) {
+        this.focusAt = i + d;
+        p.move(k, k + d);
+      }
+      return;
+    }
+    this.move(i, i + d);
+  }
+
+  move(i, j) {
+    const q = this.queue;
+    if (j < 0 || j >= q.total || this.moving)
+      return;
+    this.focusAt = j;
+    this.moving = true;
+    this.app.request('QUEUE_OP', { cmd: 'move', slot: i, to: j, rev: q.rev }).catch((e) => {
+      if (this.queue === q) {
+        this.moving = false;
+        this.focusAt = undefined;
+      }
+      this.app.fail('queue', e);
+    });
+  }
+
+  brow(i, at) {
     const p = this.app.player;
     const r = p.queue[i];
     const row = el('div', 'tlrow');
     if (!r)
       return row;
+    row.dataset.i = String(at);
     const off = p.blocked(r);
     if (off)
       row.classList.add('off');
@@ -297,6 +402,7 @@ export class NowPlaying {
     if (playing)
       row.classList.add('playing');
     const song = el('div', 'song');
+    song.dir = 'auto';
     add(song, el('div', 'tt f-sb14', r.name || ''), el('div', 'ta f-caps8', off ? r.why || 'not playable here' : r.artist || ''));
     add(row, this.status(playing), song, add(el('div', 'rt'), this.rate(r.first, playing)));
     if (!off)
@@ -339,23 +445,25 @@ export class NowPlaying {
 
   qrow(i) {
     if (this.app.player.active())
-      return this.brow(i);
+      return this.brow(i, i);
     const q = this.queue;
     if (i === q.total)
       return el('div', 'tlsec f-zlc23', 'in this browser');
     if (i > q.total)
-      return this.brow(i - q.total - 1);
+      return this.brow(i - q.total - 1, i);
     const it = q.rows[i];
     const row = el('div', 'tlrow');
     if (!it) {
       this.want(Math.floor(i / PAGE) * PAGE);
       return row;
     }
+    row.dataset.i = String(i);
     const s = this.app.state || {};
     const playing = s.slot === i;
     if (playing)
       row.classList.add('playing');
     const song = el('div', 'song');
+    song.dir = 'auto';
     add(song, el('div', 'tt f-sb14', it.title || ''), el('div', 'ta f-caps8', (it.artists || []).join(', ')));
     add(row, this.status(playing), song, add(el('div', 'rt'), this.rate(it.track, playing)));
     const op = (cmd) => () => this.app.request('QUEUE_OP', { cmd, slot: i, rev: q.rev })
@@ -364,6 +472,9 @@ export class NowPlaying {
     row.oncontextmenu = (e) => this.app.menu.open(e, [
       ['Play', op('playAt')],
       ['Play next', op('playNext')],
+      '-',
+      ['Move up', i > 0 ? () => this.move(i, i - 1) : null],
+      ['Move down', i + 1 < q.total ? () => this.move(i, i + 1) : null],
       ['Remove from Now Playing', op('remove')],
       it.track !== undefined ? ['Properties', () => this.music.props(it.track)] : null,
     ]);
@@ -375,11 +486,15 @@ export class NowPlaying {
     const track = s.track;
     if (track === undefined)
       return;
+    const old = this.lyr;
+    if (old && old.done && old.track === track && !this.app.player.active() && this.lyrState() !== this.lyrSig)
+      this.lyr = null;
     if (!this.lyr || this.lyr.track !== track) {
-      this.lyr = { track, lines: [], kind: null, offsetMs: 0, done: false };
-      const l = this.lyr;
+      const l = { track, lines: [], kind: null, offsetMs: 0, want: 0, done: false, failed: false, asked: performance.now() };
+      this.lyr = l;
+      this.lyrSig = this.lyrState();
       let crc;
-      for (let restarts = 0; restarts < 3 && !l.done;) {
+      for (let restarts = 0; restarts < 3 && !l.done && this.lyr === l;) {
         const body = { track, offset: l.lines.length };
         if (crc !== undefined)
           body.have = crc;
@@ -387,27 +502,29 @@ export class NowPlaying {
         try {
           r = await this.app.request('LYR_GET', body);
         } catch (e) {
+          l.lines = [];
           l.done = true;
-          l.none = true;
+          l.failed = e.code !== L.E.notFound;
           break;
         }
-        if ((r.offset || 0) === 0 && l.lines.length) {
-          restarts++;
+        if ((r.offset || 0) === 0) {
+          if (l.lines.length)
+            restarts++;
           l.lines = [];
+          l.offsetMs = r.offsetMs || 0;
+          l.want = l.offsetMs;
         }
         if (r.crc !== undefined)
           crc = r.crc;
         if (r.kind)
           l.kind = r.kind;
-        if (r.offsetMs !== undefined)
-          l.offsetMs = r.offsetMs;
         l.lines.push(...(r.line || []));
         if (!r.more || !(r.line || []).length)
           l.done = true;
       }
     }
     const l = this.lyr;
-    if (l && l.track === track && this.panel === 'lyrics' && this.on())
+    if (l && l.track === track && l.done && this.panel === 'lyrics' && this.on())
       this.drawLyrics();
   }
 
@@ -418,9 +535,13 @@ export class NowPlaying {
     const rows = el('div', 'lyr');
     if (!l.lines.length)
       rows.appendChild(el('div', 'ly f-sb14 off', 'no lyrics'));
-    for (const ln of l.lines)
-      rows.appendChild(el('div', 'ly f-sb14', ln.text || ''));
+    for (const ln of l.lines) {
+      const ly = el('div', 'ly f-sb14', ln.text || '');
+      ly.dir = 'auto';
+      rows.appendChild(ly);
+    }
     body.appendChild(rows);
+    this.drawOffset();
     l.at = -1;
     this.syncLyrics();
     if (this.lyrSync)
@@ -430,11 +551,59 @@ export class NowPlaying {
       this.syncT = setInterval(() => this.syncLyrics(), SYNC_MS);
   }
 
+  drawOffset() {
+    const box = this.offBox;
+    const l = this.lyr;
+    if (!box)
+      return;
+    clear(box);
+    const on = !!l && l.kind === 'synced';
+    if (this.lyrH !== undefined)
+      place(this.lyrBody, 4, on ? 20 + ROW : 20, ROWS_W, on ? this.lyrH - ROW : this.lyrH);
+    if (!on)
+      return;
+    const val = el('span', 'v f-caps8', 'offset ' + signed(l.want));
+    const step = (d) => (e) => this.shift(d * (e.shiftKey ? COARSE_MS : STEP_MS));
+    const less = el('button', 'btn f-b7 press', '-');
+    less.setAttribute('aria-label', 'Offset ' + signed(-STEP_MS));
+    less.onclick = step(-1);
+    const more = el('button', 'btn f-b7 press', '+');
+    more.setAttribute('aria-label', 'Offset ' + signed(STEP_MS));
+    more.onclick = step(1);
+    add(box, val, el('span', 'sp'), less, more);
+  }
+
+  async shift(d) {
+    const l = this.lyr;
+    if (!l || l.kind !== 'synced')
+      return;
+    const ms = Math.max(-OFFSET_MAX, Math.min(OFFSET_MAX, l.want + d));
+    if (ms === l.want)
+      return;
+    const was = l.want;
+    l.want = ms;
+    this.drawOffset();
+    this.syncLyrics();
+    try {
+      const r = await this.app.request('LYR_OFFSET', { track: l.track, ms });
+      if (this.lyr === l && l.want === ms && r.ms !== undefined && r.ms !== ms)
+        l.want = r.ms;
+    } catch (e) {
+      this.app.fail('lyrics offset', e);
+      if (this.lyr === l && l.want === ms)
+        l.want = was;
+    }
+    if (this.lyr === l) {
+      this.drawOffset();
+      this.syncLyrics();
+    }
+  }
+
   syncLyrics() {
     const l = this.lyr;
     if (!l || l.kind !== 'synced' || !this.lyrBody)
       return;
-    const pos = this.app.transport.position() + (l.offsetMs || 0);
+    const pos = this.app.transport.position() + l.want - l.offsetMs;
     let at = -1;
     for (let i = 0; i < l.lines.length; i++)
       if ((l.lines[i].ms || 0) <= pos)
@@ -443,8 +612,7 @@ export class NowPlaying {
     rows.forEach((r, i) => r.classList.toggle('now', i === at));
     if (at >= 0 && rows[at] && at !== l.at) {
       l.at = at;
-      this.lyrBody.scrollTop = Math.max(0, rows[at].offsetTop - this.lyrBody.clientHeight / 2);
+      this.lyrBody.scrollTop = Math.max(0, rows[at].offsetTop + rows[at].offsetHeight / 2 - this.lyrBody.clientHeight / 2);
     }
   }
 }
-

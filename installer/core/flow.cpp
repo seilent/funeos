@@ -1383,7 +1383,7 @@ Flow::Step Flow::stock_step(const Seen& s)
         a.reboot_bootloader();
         return again();
     }
-    if (p.oem == "0" && !j_.has("unlock_done")) {
+    if (p.oem == "0" && p.locked != "0" && !j_.has("unlock_done")) {
         show(Gate::OemUnlock);
         return again(kSlowMs);
     }

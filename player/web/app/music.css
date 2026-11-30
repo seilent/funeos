@@ -19,9 +19,9 @@
 
 #backdrop {
   background:
-    radial-gradient(284px 315px at calc(50% - 15.5px) 327.5px, var(--qp-glow-0) 0%, var(--qp-glow-1) 37%, var(--qp-glow-2) 70.5%, transparent 100%),
-    radial-gradient(270px 200px at calc(50% + 195.5px) 269.5px, var(--qp-glow-0) 0%, var(--qp-glow-1) 50%, var(--qp-glow-2) 78%, transparent 100%),
-    radial-gradient(291px 167px at calc(50% - 78.5px) 250.5px, var(--qp-glow-0) 0%, var(--qp-glow-1) 47%, var(--qp-glow-2) 73.5%, transparent 100%);
+    radial-gradient(284px 315px at calc(50% - 15.5px) calc(50% - 19px), var(--qp-glow-0) 0%, var(--qp-glow-1) 37%, var(--qp-glow-2) 70.5%, transparent 100%),
+    radial-gradient(270px 200px at calc(50% + 195.5px) calc(50% - 77px), var(--qp-glow-0) 0%, var(--qp-glow-1) 50%, var(--qp-glow-2) 78%, transparent 100%),
+    radial-gradient(291px 167px at calc(50% - 78.5px) calc(50% - 96px), var(--qp-glow-0) 0%, var(--qp-glow-1) 47%, var(--qp-glow-2) 73.5%, transparent 100%);
 }
 #backdrop.np { background: none; }
 
@@ -78,9 +78,10 @@
 .lrow { position: absolute; left: 0; right: 0; height: 25px; display: flex; align-items: center; padding: 1px 0 0 7px; color: var(--text); white-space: nowrap; cursor: default; }
 .lrow:hover { background: var(--row-hover); }
 .lrow.sel { background: var(--row-sel); color: var(--text-strong); }
+.lrow:focus-visible { color: var(--text-strong); }
 .results .lrow { color: var(--text-soft); }
 .results .lrow:hover { color: var(--text); }
-.results .lrow.sel { color: var(--text-strong); }
+.results .lrow.sel, .results .lrow:focus-visible { color: var(--text-strong); }
 .lrow.playing, .results .lrow.playing { color: var(--playing); }
 .results .lrow.none, .results .lrow.none:hover { background: none; color: var(--text-soft); pointer-events: none; }
 .lrow.off, .lrow.off:hover, .results .lrow.off { color: var(--text-off); cursor: default; }
@@ -111,7 +112,7 @@
 .vlist.songs .c4 { left: 674px; width: 120px; }
 .vlist.songs .c5 { position: absolute; left: 806px; top: 5px; margin: 0; }
 .vlist.plsongs .p1 { left: 28px; width: 43px; color: var(--text-soft); }
-.vlist.plsongs .lrow.sel .p1, .vlist.plsongs .lrow.playing .p1 { color: inherit; }
+.vlist.plsongs .lrow.sel .p1, .vlist.plsongs .lrow:focus-visible .p1, .vlist.plsongs .lrow.playing .p1 { color: inherit; }
 .vlist.plsongs .lrow.off .p1 { color: var(--text-off); }
 .vlist.plsongs .p2 { left: 91px; width: 132px; }
 .vlist.plsongs .p3 { left: 243px; width: 85px; }

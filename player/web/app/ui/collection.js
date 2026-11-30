@@ -25,6 +25,8 @@ const HEAD_ROW = 31;
 const RING = 9;
 const FAV_LIST = ':favorites';
 const LIST_GAP = 9;
+const CAPTION = 40;
+const GRID_GAP = 6;
 const LAST = { genre: 'genre', length: 'length', albumArtist: 'album artist' };
 const LETTERS = ['#', ...'abcdefghijklmnopqrstuvwxyz', '\u3042', '\u304b', '\u3055', '\u305f', '\u306a', '\u306f', '\u307e',
   '\u3084', '\u3089', '\u308f', '\u6f22'];
@@ -659,7 +661,7 @@ export class Collection {
 
   grid(host, f, args, o) {
     const n = () => Math.ceil(f.count() / o.cols);
-    const pitch = o.pitch || o.art + 50;
+    const pitch = o.pitch || o.art + CAPTION + GRID_GAP;
     const lift = Math.max(0, RING - o.top);
     const pad = o.top + lift;
     const go = (k, key) => {

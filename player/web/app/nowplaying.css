@@ -44,7 +44,7 @@
 .npart .art { width: 144px; height: 144px; background: var(--noart); }
 .npart.show { animation: np-art 0.4s var(--ease-in) 1.3s both; }
 @keyframes np-art { from { opacity: 0; scale: 0.9; } to { opacity: 1; scale: 1; } }
-.nptext { position: absolute; left: 280px; bottom: 76px; right: 20px; height: 200px; color: var(--text); }
+.nptext { position: absolute; left: 278px; bottom: 76px; right: 20px; height: 200px; color: var(--text); }
 .nptext.cut { right: 348px; }
 .nptext .l {
   position: absolute; left: -10px; right: 0; margin-top: -10px; padding: 10px 0 10px 10px; white-space: nowrap; overflow: hidden;
@@ -66,7 +66,7 @@
 .npfav .rim { fill: none; stroke: var(--npmix-rim); }
 .npfav:hover .rim { stroke: var(--npmix-rim-hover); }
 .npfav:hover .glow { stroke: var(--npmix-glow); stroke-width: 3px; }
-.npfav:active .glow { stroke: var(--npmix-glow-press); stroke-width: 5px; }
+.npfav:active .glow { stroke: var(--npmix-glow-press); stroke-width: 6px; }
 .npfav .mring, .npfav.on .mface { fill: var(--npmix-heart); }
 .npfav .mface, .npfav.on .mring { fill: none; }
 .npfav .ring { fill: var(--npfav-off-ring); }

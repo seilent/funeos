@@ -384,6 +384,155 @@ def test_key(a):
         f.write(pem)
 
 
+EC_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+EC_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+EC_G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+        0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+
+def ec_add(p, q):
+    if p is None or q is None:
+        return p or q
+    if p[0] == q[0] and (p[1] + q[1]) % EC_P == 0:
+        return None
+    if p == q:
+        m = (3 * p[0] * p[0] - 3) * pow(2 * p[1], -1, EC_P) % EC_P
+    else:
+        m = (q[1] - p[1]) * pow(q[0] - p[0], -1, EC_P) % EC_P
+    x = (m * m - p[0] - q[0]) % EC_P
+    return x, (m * (p[0] - x) - p[1]) % EC_P
+
+
+def ec_mul(k, p):
+    out = None
+    while k:
+        if k & 1:
+            out = ec_add(out, p)
+        p = ec_add(p, p)
+        k >>= 1
+    return out
+
+
+def fixed_sign(d, msg, want):
+    z = int.from_bytes(hashlib.sha256(msg).digest(), "big")
+    for i in range(1 << 16):
+        k = int.from_bytes(hashlib.sha256(d.to_bytes(32, "big") + msg + i.to_bytes(4, "big")).digest(), "big") % EC_N
+        r = ec_mul(k, EC_G)[0] % EC_N if k else 0
+        s = pow(k, -1, EC_N) * (z + r * d) % EC_N if r else 0
+        if s and want(r.to_bytes(32, "big"), s.to_bytes(32, "big")):
+            return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    fail("no nonce gives the signature shape")
+
+
+def verifies(point, tag, body, sig):
+    spki = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200") + point
+    seq = der_int(int.from_bytes(sig[:32], "big")) + der_int(int.from_bytes(sig[32:], "big"))
+    with tempfile.TemporaryDirectory() as d:
+        paths = {k: os.path.join(d, k) for k in ("msg", "pub.der", "sig.der", "pub.pem")}
+        for k, v in (("msg", tag + b"\0" + body), ("pub.der", spki), ("sig.der", b"\x30" + bytes([len(seq)]) + seq)):
+            with open(paths[k], "wb") as o:
+                o.write(v)
+        with open(paths["pub.pem"], "wb") as o:
+            o.write(openssl("pkey", "-pubin", "-inform", "DER", "-in", paths["pub.der"]))
+        r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", paths["pub.pem"], "-signature", paths["sig.der"],
+                            paths["msg"]], capture_output=True)
+    return r.returncode == 0
+
+
+def fwseq(version):
+    r = subprocess.run(["bash", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fwseq.sh"), version],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not re.fullmatch(r"[0-9]+\n", r.stdout):
+        fail(f"fwseq.sh {version!r} failed: {r.stderr.strip()}")
+    return int(r.stdout)
+
+
+def plvectors(a):
+    keys, points = {}, {}
+    with tempfile.TemporaryDirectory() as d:
+        for seed in ("funeos-fw-test-1", "funeos-fw-test-2", "funeos-fwother-test-1"):
+            pem = os.path.join(d, seed + ".pem")
+            test_key(argparse.Namespace(seed=seed, out=pem))
+            point = public_point(pem)
+            k = int.from_bytes(hashlib.sha256(seed.encode()).digest(), "big")
+            if ec_mul(k, EC_G) != (int.from_bytes(point[1:33], "big"), int.from_bytes(point[33:], "big")):
+                fail(f"{seed}: openssl and the scalar multiply give other points")
+            keys[seed] = k
+            points[seed] = point
+    kid = {s: hashlib.sha256(p).digest()[:8] for s, p in points.items()}
+    elf = b"\x7f" * 4096
+    sha = hashlib.sha256(elf).digest()
+    pinver = "v0.4.7"
+    pin = hashlib.md5(pinver.encode()).digest()
+    seq = fwseq("v0.4.8")
+
+    def label(v):
+        return bytes([len(v)]) + v
+
+    def body(board=b"v1", version=b"v0.4.8", n=seq, pv=pinver.encode(), seed="funeos-fw-test-1"):
+        return (b"FNPLSIG1" + kid[seed] + label(board) + label(version) + struct.pack("<I", n) + pin + label(pv) +
+                struct.pack("<Q", len(elf)) + sha)
+
+    def low(b):
+        return 0 < b[0] < 0x80
+
+    def signed(b, want=lambda r, s: low(r) and low(s), seed="funeos-fw-test-1", tag=PL_TAG):
+        return b + fixed_sign(keys[seed], tag + b"\0" + b, want)
+
+    plain = signed(body())
+    pb, ps = plain[:-64], plain[-64:]
+    high = (EC_N - int.from_bytes(ps[32:], "big")).to_bytes(32, "big")
+    fwbody = b"FNFWSIG1" + kid["funeos-fw-test-1"] + label(b"v1") + label(b"v0.4.8") + struct.pack("<IQ", seq, len(elf))
+    flip = bytearray(pb)
+    flip[pb.index(b"v0.4.8") + 5] ^= 1
+    cases = [
+        ("ok", "plain", plain),
+        ("ok", "hotfix", signed(body(version=b"v0.4.8.1", n=fwseq("v0.4.8.1")))),
+        ("ok", "key2", signed(body(seed="funeos-fw-test-2"), seed="funeos-fw-test-2")),
+        ("ok", "r-high", signed(pb, lambda r, s: r[0] >= 0x80 and low(s))),
+        ("ok", "r-lead0", signed(pb, lambda r, s: r[0] == 0 and low(s))),
+        ("ok", "s-high", pb + ps[:32] + high),
+        ("ok", "s-lead0", signed(pb, lambda r, s: low(r) and s[0] == 0)),
+        ("signature", "r-zero", pb + bytes(32) + ps[32:]),
+        ("signature", "s-zero", pb + ps[:32] + bytes(32)),
+        ("signature", "r-n", pb + EC_N.to_bytes(32, "big") + ps[32:]),
+        ("signature", "s-n", pb + ps[:32] + EC_N.to_bytes(32, "big")),
+        ("signature", "s-max", pb + ps[:32] + b"\xff" * 32),
+        ("signature", "flip", bytes(flip) + ps),
+        ("signature", "swap", pb + ps[32:] + ps[:32]),
+        ("signature", "fwtag", signed(pb, tag=TAG)),
+        ("key", "unknown", signed(body(seed="funeos-fwother-test-1"), seed="funeos-fwother-test-1")),
+        ("layout", "fwsig", signed(fwbody + sha, tag=TAG)),
+        ("layout", "version65", signed(body(version=b"v" + b"a" * 64))),
+        ("layout", "version-ctl", signed(body(version=b"v0.4.8\x01"))),
+        ("layout", "version-empty", signed(body(version=b""))),
+        ("layout", "board-empty", signed(body(board=b""))),
+        ("layout", "board17", signed(body(board=b"v" * 17))),
+        ("layout", "pinver-empty", signed(body(pv=b""))),
+        ("layout", "pinver65", signed(body(pv=b"v" + b"a" * 64))),
+        ("layout", "long", plain + b"\0"),
+        ("layout", "short", plain[:-1]),
+    ]
+    table = {kid[k].hex(): points[k] for k in ("funeos-fw-test-1", "funeos-fw-test-2")}
+    fnpl = elf + plain + struct.pack("<I", len(plain)) + PL_END
+    out = [f"elf {len(elf)} 7f {sha.hex()}", f"pin {pin.hex()} {pinver}"]
+    out += [f"key {kid[k].hex()} {points[k].hex()} {k}" for k in ("funeos-fw-test-1", "funeos-fw-test-2")]
+    out.append(f"fnpl {len(fnpl)} {hashlib.sha256(fnpl).hexdigest()}")
+    for want, name, b in cases:
+        f = plparse(b)
+        if f is None:
+            got = "layout"
+        elif f["key"] not in table:
+            got = "key"
+        else:
+            got = "ok" if verifies(table[f["key"]], PL_TAG, b[:-64], b[-64:]) else "signature"
+        if got != want:
+            fail(f"{name} reads {got}, want {want}")
+        out.append(f"{got} {name} {b.hex()}")
+    write(a.out, ("\n".join(out) + "\n").encode())
+    print(f"fwstate.py: {a.out} {len(cases)} statements")
+
+
 def pub(a):
     point = public_point(a.key)
     print(hashlib.sha256(point).hexdigest()[:16], point.hex())
@@ -432,6 +581,8 @@ def main():
     pe.add_argument("--elf", required=True)
     pe.add_argument("--statement", required=True)
     pe.add_argument("--out", required=True)
+    pv = sub.add_parser("plvectors")
+    pv.add_argument("--out", required=True)
     i = sub.add_parser("id")
     i.add_argument("--image", required=True)
     c = sub.add_parser("check")
@@ -450,6 +601,8 @@ def main():
         plsign(a)
     elif a.cmd == "plembed":
         plembed(a)
+    elif a.cmd == "plvectors":
+        plvectors(a)
     elif a.cmd == "same":
         same(a)
     elif a.cmd == "id":

@@ -11,11 +11,15 @@ dump=${backup:+$backup/dx160-emmc.img}
 cardhome=${FUNEOS_DX160_CARD:-}
 heldx=${FUNEOS_DX160_HELD:-}
 run=${FUNEOS_DX160_RUN:-}
+images=${FUNEOS_DX160_IMAGES:-}
+bootok=${FUNEOS_DX160_BOOT_MD5:-}
+dataok=${FUNEOS_DX160_DATA:-}
 serial=
 bk=
 run_s=60
 loader_s=90
 boot_s=240
+fune_s=180
 long_s=3600
 rec_bytes=42774528
 rec_sha1=0607e1d3a878251f793a6765819f84de410b570c
@@ -37,15 +41,24 @@ stopped=
 wrote=
 loc=
 took=0
+cbytes=
+cvid=
+cvu=
+dmd5=
+pushed=0
+cachedown=0
+rebooted=0
 pnames=()
 declare -A plba=([parameter]=0) pcnt=([parameter]=8192)
 
 usage() {
     cat >&2 <<EOF
 usage: build/dx160/install.sh parts
-       build/dx160/install.sh -s <serial> reads|card|loader|android|back
+       build/dx160/install.sh -s <serial> reads|card|loader|android|back|system|commit|data
        build/dx160/install.sh -s <serial> proof backup|cache
-       build/dx160/install.sh dry parts|reads|card|loader|android|back|proof backup|proof cache
+       build/dx160/install.sh -s <serial> oneshot boot.img [data]
+       build/dx160/install.sh -s <serial> dev [boot] [system] [data]
+       build/dx160/install.sh dry <verb> [<args>]
 <serial> is the unit's Android serial (adb devices).
 parts cuts the parameter block (LBA 0 to 8191), boot, recovery, backup, system, cache and misc from
 \$FUNEOS_DX160_BACKUP/dx160-emmc.img (the eMMC from LBA 0, only read) into \$FUNEOS_DX160_PARTS (default
@@ -58,9 +71,26 @@ loader: rockusb from Android, recovery or funeOS adb, the parameter block read e
 android: rd 1 from rockusb, then Android up.
 proof: a partition read in loader mode and written back as read, then Android up.
 back: backup, cache (cache-live.img from proof cache, else the cut), misc when it differs, then boot, then Android up.
+system: from Android, system.img to backup and a fresh data.img (build/dx160/fw.sh data) to cache in loader mode,
+then Android up with its boot and system as the cuts.
+oneshot: on Android, boot.img of \$FUNEOS_DX160_IMAGES dd'd to recovery and booted once by adb reboot recovery, after
+backup read over the length of system.img: the backup cut (zeros) without data, system.img with data. With data, the
+card md5 against the image in force (a new image on a mismatch) and the cache md5 against a fresh data.img (written on
+a difference), both left unmounted; then funeOS adb within $fune_s s. Without data, rockusb more than 8 s after the
+reboot, then Android up with the funeos-early up, system and loader lines in the previous boot's pstore. It records
+the boot.img and system.img md5s it booted in parts/install.txt.
+commit: only in the rockusb session dev reached from that oneshot boot, for the boot.img it booted, once: boot.img to
+boot, the recovery cut to recovery, then funeOS adb from boot and mapkeep.sh --promote image.
+dev: from funeOS through rcK to rockusb; with no image it stops there for commit, else after commit it writes the
+named images (system and data before boot), then funeOS adb. data is dev data. boot needs \$FUNEOS_DX160_BOOT_MD5 equal
+to boot.img's md5, data needs \$FUNEOS_DX160_DATA equal to the running boot's /proc/sys/kernel/random/boot_id. A system
+write keeps /data and with it the launcher's crash count for the same build; another build or a data write clears it.
+system, oneshot and back run only after proof backup and proof cache passed.
 dry prints the rkdeveloptool rl and wl of a verb with LBA and count from the parameter cut.
 The unit verbs run the executable \$FUNEOS_DX160_HELD under timeout 60 before each change of the unit's state and stop
 unless it exits 0; without it they refuse. Run dir: \$FUNEOS_DX160_RUN (default \$FUNEOS_WORK/dx160/runs/<verb>-<time>).
+Images: \$FUNEOS_DX160_IMAGES (default \$FUNEOS_WORK/out/dx160), each against verified.txt, which build/dx160/fw.sh
+verify writes last.
 No parts, card or run dir under the backup dir. A unit verb ends with the line "dx160-install: end class <n>: <state>"
 and exits <n>: 0 Android up with its end steps done, $c_rockusb rockusb, $c_funeos funeOS adb, $c_card the card volume left
 unmounted, $c_written Android up after a write whose check failed, $c_unknown any other state.
@@ -283,6 +313,31 @@ found() {
     done
 }
 
+images_check() {
+    local f want
+    [[ -f $images/verified.txt ]] || die "no $images/verified.txt, run build/dx160/fw.sh verify"
+    for f in "$@"; do
+        want=$(listed "$images/verified.txt" "$f")
+        [[ -n $want && -f $images/$f && $(md5 "$images/$f") == "$want" ]] ||
+            die "$images/$f is not md5 ${want:-listed} in $images/verified.txt"
+    done
+    return 0
+}
+
+proved() {
+    grep -q '^backup pass ' "$parts/proof.txt" 2> /dev/null && grep -q '^cache pass ' "$parts/proof.txt" ||
+        die "$verb runs only after proof backup and proof cache passed ($parts/proof.txt)"
+    return 0
+}
+
+record() {
+    echo "$* $(date '+%F %T') ${run##*/}" >> "$parts/install.txt"
+}
+
+committed() {
+    [[ $(awk '$1 == "commit" || $1 == "back" {l = $1} END {print l}' "$parts/install.txt" 2> /dev/null) == commit ]]
+}
+
 fune_serial() {
     local d s t
     d=$(timeout "$run_s" "$adb_bin" devices < /dev/null 2> /dev/null) || return 1
@@ -307,6 +362,19 @@ await_loader() {
         sleep 2
     done
     return 0
+}
+
+await_funeos() {
+    local end=$((SECONDS + fune_s))
+    until fune_serial > /dev/null; do
+        ((SECONDS < end)) || return 1
+        sleep 3
+    done
+    return 0
+}
+
+fsh() {
+    ash "$1" "umask 077; mkdir /tmp/funeos-devlock 2> /dev/null || { echo devlock held; exit 75; }; echo dx160-$verb > /tmp/funeos-devlock/owner; $2; r=\$?; rm -rf /tmp/funeos-devlock; exit \$r"
 }
 
 await_android() {
@@ -434,6 +502,104 @@ to_android() {
     return 0
 }
 
+pstore_read() {
+    ash "$serial" 'cat /sys/fs/pstore/console-ramoops-0' "$long_s" > "$run/pstore.txt" || die "console-ramoops-0 not read"
+    grep -E 'funeos-(early|s10|rck):|funeos\.sh\[' "$run/pstore.txt" | tail -n 40 | sed 's/^/  /' ||
+        say "no funeos-early, funeos-s10 or launcher line in the previous boot's console-ramoops-0"
+    return 0
+}
+
+rd_funeos() {
+    local at
+    show "$rk rd 1"
+    held && same_loader && timeout "$run_s" "$rk" rd 1 >> "$run/rk.out" 2>&1 || die "rd 1 failed"
+    if await_funeos; then
+        say "funeOS adb $(fune_serial) up"
+        return 0
+    fi
+    at=$(where)
+    [[ $at != loader ]] ||
+        die "rockusb within $fune_s s of rd 1: a miss, held in rockusb (its line is in pstore at the next boot that gets past it)"
+    die "no funeOS adb within $fune_s s of rd 1, the unit reads $at"
+}
+
+promote() {
+    local f got rc=0
+    f=$(fune_serial) || die "funeOS adb is gone"
+    got=$(fsh "$f" 'md5sum /usr/bin/funeos') || got=
+    got=${got%% *}
+    [[ $got =~ ^[0-9a-f]{32}$ ]] || die "md5sum /usr/bin/funeos on $f reads ${got:-nothing}"
+    show "$repo/player/dev/mapkeep.sh --promote image $got"
+    "$repo/player/dev/mapkeep.sh" --promote image "$got" || rc=$?
+    ((rc == 0 || rc == 3)) || die "mapkeep.sh --promote image $got rc $rc"
+    return 0
+}
+
+rec_sha() {
+    local got
+    got=$(ash "$serial" "head -c $rec_bytes /dev/block/by-name/recovery | sha1sum" "$long_s") || got=
+    echo "${got%% *}"
+    return 0
+}
+
+rec_restored() {
+    local end=$((SECONDS + 180))
+    until [[ $(rec_sha) == "$rec_sha1" ]]; do
+        ((SECONDS < end)) || return 1
+        sleep 10
+    done
+    return 0
+}
+
+push() {
+    local avail got n
+    n=$(stat -c %s "$1")
+    avail=$(ash "$serial" 'df -k /data') || avail=
+    avail=$(awk 'NR == 2 {print $4}' <<< "$avail")
+    [[ $avail =~ ^[0-9]+$ ]] && ((avail * 1024 >= n + n / 10)) ||
+        die "/data on the unit has ${avail:-unread} KiB free, ${1##*/} wants $((n + n / 10)) bytes"
+    show "$adb_bin -s $serial push $1 /data/local/tmp/funeos-boot/${1##*/}"
+    held && pushed=1 && ash "$serial" 'mkdir -p /data/local/tmp/funeos-boot && chmod 700 /data/local/tmp/funeos-boot' > /dev/null &&
+        timeout "$long_s" "$adb_bin" -s "$serial" push "$1" "/data/local/tmp/funeos-boot/${1##*/}" < /dev/null > /dev/null ||
+        die "adb push of ${1##*/} failed"
+    got=$(ash "$serial" "md5sum /data/local/tmp/funeos-boot/${1##*/}" "$long_s") || got=
+    [[ ${got%% *} == "$2" ]] || die "${1##*/} pushed reads md5 ${got%% *}, want $2"
+    return 0
+}
+
+dd_part() {
+    local got
+    show "$adb_bin -s $serial shell dd if=/data/local/tmp/funeos-boot/$2 of=/dev/block/by-name/$1 bs=1048576"
+    held && wrote+=" $1" &&
+        ash "$serial" "dd if=/data/local/tmp/funeos-boot/$2 of=/dev/block/by-name/$1 bs=1048576 2> /dev/null && sync" "$long_s" > /dev/null ||
+        die "the dd of $2 to $1 failed"
+    got=$(pmd5 "$1" "$3") || got=
+    [[ $got == "$4" ]] || die "$1 reads back md5 ${got:-nothing} after the dd, want $4"
+    say "$1 written from $2 and read back equal, md5 $4"
+    return 0
+}
+
+rec_back() {
+    local want
+    cut_check recovery
+    want=$(listed "$parts/md5.txt" recovery.img)
+    push "$parts/recovery.img" "$want"
+    dd_part recovery recovery.img $((pcnt[recovery] * 512)) "$want"
+    [[ $(rec_sha) == "$rec_sha1" ]] || die "recovery SHA1 is not stock after the write of its cut"
+    return 0
+}
+
+fresh_data() {
+    show "$repo/build/dx160/fw.sh data $run"
+    ((dry)) && return 0
+    "$repo/build/dx160/fw.sh" data "$run" > "$run/data.log" 2>&1 ||
+        { tail -n 5 "$run/data.log" >&2; die "build/dx160/fw.sh data failed, $run/data.log"; }
+    [[ $(stat -c %s "$run/data.img") == $((pcnt[cache] * 512)) ]] || die "data.img is not the size of cache"
+    dmd5=$(md5 "$run/data.img")
+    say "data.img fresh, md5 $dmd5"
+    return 0
+}
+
 pstore_loader() {
     ash "$serial" 'cat /sys/fs/pstore/console-ramoops-0' "$long_s" > "$run/pstore.txt" || return 1
     grep -q "Restarting system with command 'loader'" "$run/pstore.txt" && return 0
@@ -486,6 +652,46 @@ android_undo() {
     [[ $at == android ]] || return 1
     ((rooted)) || return 0
     unroot || { say "adb unroot failed"; return 1; }
+    return 0
+}
+
+oneshot_undo() {
+    local at
+    [[ -z $cardpart ]] || rm -f "${cardpart:?}"
+    rm -f "${run:?}/data.img"
+    at=$(where)
+    case $at in
+        funeos) return 0 ;;
+        loader) rd_android || return 1 ;;
+    esac
+    [[ $(where) == android ]] || adb_back
+    [[ $(where) == android ]] || return 1
+    if ((pushed && rooted)); then
+        held && ash "$serial" 'rm -rf /data/local/tmp/funeos-boot' > /dev/null || say "/data/local/tmp/funeos-boot left on the unit"
+    fi
+    if ((!rebooted)) && { ((cachedown)) || [[ -n $vol || -n $wrote ]]; }; then
+        show "$adb_bin -s $serial reboot"
+        held && timeout "$run_s" "$adb_bin" -s "$serial" reboot < /dev/null > /dev/null && sleep 5 && await_android || return 1
+        rooted=0 vol="" cachedown=0
+        say "Android rebooted: card and /cache mounted again, recovery back by flash_recovery"
+        return 0
+    fi
+    ((rooted)) || return 0
+    unroot || { say "adb unroot failed"; return 1; }
+    return 0
+}
+
+system_undo() {
+    rm -f "${run:?}/data.img" "${run:?}/backup-back.img" "${run:?}/cache-back.img"
+    if [[ $(where) == loader ]] && ((took)); then
+        rd_android || return 1
+    fi
+    android_undo || return 1
+    return 0
+}
+
+dev_undo() {
+    rm -f "${run:?}/data.img" "${run:?}/backup-back.img" "${run:?}/cache-back.img" "${run:?}/boot-back.img" "${run:?}/recovery-back.img"
     return 0
 }
 
@@ -616,16 +822,18 @@ cmd_reads() {
     [[ -z $bad ]] || die "differs from the cut or stock:$bad"
 }
 
-cmd_card() {
-    local got n bytes avail vid vst vu p before after name img sum
-    [[ -n $cardhome ]] || die "no FUNEOS_DX160_CARD"
-    undo=card_undo
-    [[ $(where) == android ]] && android_up || die "card starts from Android up"
+card_size() {
+    local got n
     got=$(ash "$serial" 'readlink /sys/block/mmcblk0; cat /sys/block/mmcblk0/size') || die "no mmcblk0 on the unit"
     [[ ${got%%$'\n'*} == *ff0c0000.dwmmc* ]] || die "mmcblk0 is not on ff0c0000.dwmmc: ${got%%$'\n'*}"
     n=${got##*$'\n'}
     [[ $n =~ ^[0-9]+$ ]] || die "mmcblk0 size reads $n"
-    bytes=$((n * 512))
+    cbytes=$((n * 512))
+    return 0
+}
+
+card_room() {
+    local avail
     if [[ -d $cardhome ]]; then
         [[ $(stat -c %a "$cardhome") == 700 ]] || die "$cardhome is mode $(stat -c %a "$cardhome"), want 700"
     else
@@ -635,8 +843,13 @@ cmd_card() {
     avail=${avail##*$'\n'}
     avail=${avail// /}
     [[ $avail =~ ^[0-9]+$ ]] || die "df of $cardhome reads $avail"
-    ((avail >= bytes + bytes / 10)) || die "$cardhome has $avail bytes free, the $bytes byte card wants $((bytes + bytes / 10))"
-    root
+    ((avail >= cbytes + cbytes / 10)) ||
+        die "$cardhome has $avail bytes free, the $cbytes byte card wants $((cbytes + cbytes / 10))${1:+, $1}"
+    return 0
+}
+
+card_off() {
+    local got vst p before after
     before=$(resumed)
     p=$(playing) || die "dumpsys media_session failed"
     if [[ -n $p ]]; then
@@ -652,21 +865,26 @@ cmd_card() {
     fi
     got=$(ash "$serial" 'sm list-volumes public') || die "sm list-volumes failed"
     [[ $got != *$'\n'* ]] || die "more than one public volume: ${got//$'\n'/; }"
-    read -r vid vst vu <<< "$got"
-    [[ $vid =~ ^public:[0-9]+,[0-9]+$ ]] || die "no card volume: ${got:-nothing}"
+    read -r cvid vst cvu <<< "$got"
+    [[ $cvid =~ ^public:[0-9]+,[0-9]+$ ]] || die "no card volume: ${got:-nothing}"
     case $vst in
         mounted)
-            show "$adb_bin -s $serial shell sm unmount $vid"
-            held && vol=$vid && ash "$serial" "sm unmount $vid" > /dev/null && vol_wait unmounted || die "sm unmount $vid failed"
+            show "$adb_bin -s $serial shell sm unmount $cvid"
+            held && vol=$cvid && ash "$serial" "sm unmount $cvid" > /dev/null && vol_wait unmounted || die "sm unmount $cvid failed"
             ;;
-        unmounted) say "the card volume $vid is unmounted already" ;;
-        *) die "the card volume $vid reads $vst" ;;
+        unmounted) say "the card volume $cvid is unmounted already" ;;
+        *) die "the card volume $cvid reads $vst" ;;
     esac
-    got=$(ash "$serial" 'cat /proc/mounts') && [[ $got != *mmcblk0* && $got != *"$vid"* && $got != *"/mnt/media_rw/$vu "* ]] ||
+    got=$(ash "$serial" 'cat /proc/mounts') && [[ $got != *mmcblk0* && $got != *"$cvid"* && $got != *"/mnt/media_rw/$cvu "* ]] ||
         die "the card is still mounted after sm unmount"
     after=$(resumed)
     [[ $vst != mounted ]] ||
         stopped+="${stopped:+; }the processes vold ended at the unmount (resumed ${before:-none} before, ${after:-none} after)"
+    return 0
+}
+
+card_take() {
+    local n name img sum got
     name=dx160-card-$(date +%Y%m%d-%H%M).img
     img=$cardhome/$name
     [[ ! -e $img && ! -e $img.part ]] || die "$img exists"
@@ -675,7 +893,7 @@ cmd_card() {
     timeout "$long_s" "$adb_bin" -s "$serial" exec-out 'dd if=/dev/block/mmcblk0 bs=1048576 2> /dev/null' < /dev/null > "$cardpart" ||
         die "the card read over adb failed"
     n=$(stat -c %s "$cardpart")
-    [[ $n == "$bytes" ]] || die "the card read gave $n bytes, want $bytes"
+    [[ $n == "$cbytes" ]] || die "the card read gave $n bytes, want $cbytes"
     sum=$(md5 "$cardpart")
     got=$(ash "$serial" 'md5sum /dev/block/mmcblk0' "$long_s") || got=
     got=${got%% *}
@@ -687,9 +905,26 @@ cmd_card() {
 DX160 card images: /dev/block/mmcblk0 (the card on ff0c0000.dwmmc) read on Android with its volume unmounted by
 build/dx160/install.sh card over adb exec-out, each md5 equal to the unit's md5sum of the device. md5.txt lists every
 image. Dir 700, files 600, never removed by a cleanup or a keep's end.
-In force: $name, md5 $sum, $bytes bytes, card volume $vid $vu, read $(date '+%F %T').
+In force: $name, md5 $sum, $cbytes bytes, card volume $cvid $cvu, read $(date '+%F %T').
 EOF
-    say "card image $img, md5 $sum, $bytes bytes, in force"
+    say "card image $img, md5 $sum, $cbytes bytes, in force"
+    return 0
+}
+
+card_force() {
+    sed -n 's/^In force: [^,]*, md5 \([0-9a-f]\{32\}\),.*/\1/p' "$cardhome/README.txt" 2> /dev/null
+    return 0
+}
+
+cmd_card() {
+    [[ -n $cardhome ]] || die "no FUNEOS_DX160_CARD"
+    undo=card_undo
+    [[ $(where) == android ]] && android_up || die "card starts from Android up"
+    card_size
+    card_room
+    root
+    card_off
+    card_take
 }
 
 cmd_loader() {
@@ -710,6 +945,8 @@ cmd_proof() {
     want=$(listed "$parts/md5.txt" "$p.img")
     [[ -n $want ]] || die "$parts/md5.txt has no $p.img"
     if [[ $p == cache ]]; then
+        ! grep -q '^system ' "$parts/install.txt" 2> /dev/null ||
+            die "proof cache reads cache in loader mode, which holds funeOS's /data since system ($parts/install.txt)"
         cid=$(e2_id "$parts/cache.dumpe2fs") || die "no UUID and block count in $parts/cache.dumpe2fs"
     else
         [[ ! -e $parts/backup-rl1.img ]] || die "$parts/backup-rl1.img is there from an earlier proof, move it away first"
@@ -762,8 +999,7 @@ cmd_back() {
     local -A sum
     table
     undo=back_undo
-    grep -q '^backup pass ' "$parts/proof.txt" 2> /dev/null && grep -q '^cache pass ' "$parts/proof.txt" ||
-        die "back runs only after proof backup and proof cache passed ($parts/proof.txt)"
+    proved
     for n in backup misc boot; do
         cut_check "$n"
         sum[$n]=$(listed "$parts/md5.txt" "$n.img")
@@ -790,6 +1026,7 @@ cmd_back() {
         put misc "$parts/misc.img" "${sum[misc]}"
     fi
     put boot "$parts/boot.img" "${sum[boot]}"
+    record back
     to_android
     root
     for n in boot system; do
@@ -801,11 +1038,232 @@ cmd_back() {
     say "boot and system on Android equal to the cuts"
 }
 
+cmd_system() {
+    local n want got
+    table
+    undo=system_undo
+    proved
+    images_check system.img
+    n=$(stat -c %s "$images/system.img")
+    ((n <= pcnt[backup] * 512 && n % 512 == 0)) || die "system.img is $n bytes, backup takes whole sectors up to $((pcnt[backup] * 512))"
+    [[ $(where) == android ]] && android_up || die "system starts from Android up"
+    fresh_data
+    to_loader
+    put backup "$images/system.img" "$(listed "$images/verified.txt" system.img)"
+    put cache "$run/data.img" "$dmd5"
+    rm -f "${run:?}/data.img"
+    record system system.img "$(listed "$images/verified.txt" system.img)" data.img "$dmd5"
+    say "data.img written fresh: /data holds only .funeos-data and settings.ini, the launcher's crash count starts at 0"
+    to_android
+    root
+    for n in boot system; do
+        want=$(listed "$parts/md5.txt" "$n.img")
+        got=$(pmd5 "$n" $((pcnt[$n] * 512))) || got=
+        [[ $got == "$want" ]] || die "$n on Android reads md5 ${got:-nothing}, the cut $want"
+    done
+    unroot || die "adb unroot failed"
+    say "Android up, boot and system equal to the cuts"
+}
+
+oneshot_card() {
+    local want got
+    [[ -n $cardhome ]] || die "no FUNEOS_DX160_CARD, the card check needs the image in force"
+    want=$(card_force)
+    [[ -n $want ]] || die "no card image in force in $cardhome/README.txt"
+    card_size
+    card_off
+    got=$(ash "$serial" 'md5sum /dev/block/mmcblk0' "$long_s") || got=
+    got=${got%% *}
+    if [[ $got == "$want" ]]; then
+        say "card md5 $got, equal to the image in force"
+        return 0
+    fi
+    say "card md5 ${got:-unread}, the image in force $want: a new card image"
+    card_room "the oneshot stops: ask the lead for room"
+    card_take
+    return 0
+}
+
+oneshot_cache() {
+    local got
+    got=$(ash "$serial" 'for p in /proc/[0-9]*; do ls -l $p/cwd $p/fd 2> /dev/null | grep -q " /cache" && echo ${p#/proc/}; done; true') ||
+        die "the users of /cache did not read"
+    [[ -z $got ]] || die "/cache is in use by pids ${got//$'\n'/ }, Android left as found"
+    show "$adb_bin -s $serial shell umount /cache"
+    held && ash "$serial" 'umount /cache' > /dev/null && cachedown=1 || die "umount /cache failed"
+    got=$(ash "$serial" 'cat /proc/mounts') && [[ $got != *" /cache "* ]] || die "/cache is still mounted after umount"
+    got=$(pmd5 cache $((pcnt[cache] * 512))) || die "the md5 of cache over adb failed"
+    if [[ $got == "$dmd5" ]]; then
+        say "cache md5 $got, equal to data.img"
+        return 0
+    fi
+    say "cache md5 $got, data.img $dmd5: data.img written"
+    push "$run/data.img" "$dmd5"
+    dd_part cache data.img $((pcnt[cache] * 512)) "$dmd5"
+    return 0
+}
+
+cmd_oneshot() {
+    local f=$1 want n got t0 t bm sm sn ok=1
+    table
+    undo=oneshot_undo
+    [[ $f == boot.img ]] || die "oneshot takes boot.img only"
+    proved
+    images_check boot.img system.img
+    bm=$(listed "$images/verified.txt" boot.img)
+    sm=$(listed "$images/verified.txt" system.img)
+    n=$(stat -c %s "$images/$f")
+    sn=$(stat -c %s "$images/system.img")
+    ((n <= pcnt[recovery] * 512)) || die "$f is $n bytes, recovery holds $((pcnt[recovery] * 512))"
+    [[ ${2:-} == data ]] || cut_check backup
+    [[ $(where) == android ]] && android_up || die "oneshot starts from Android up"
+    [[ ${2:-} != data ]] || fresh_data
+    root
+    got=$(pmd5 backup "$sn") || die "the md5 of backup over adb failed"
+    if [[ ${2:-} == data ]]; then
+        [[ $got == "$sm" ]] || die "backup reads md5 $got over the $sn bytes of system.img, not system.img's $sm: run system first"
+    else
+        want=$(head -c "$sn" "$parts/backup.img" | md5sum | cut -c1-32)
+        [[ $got == "$want" ]] || die "backup reads md5 $got over $sn bytes, the backup cut's $want: not the zeros a oneshot without data needs"
+    fi
+    say "backup md5 $got over $sn bytes, as a oneshot${2:+ with data} needs"
+    if [[ $(rec_sha) != "$rec_sha1" ]]; then
+        say "recovery is not stock, its cut written back first"
+        rec_back
+    fi
+    if [[ ${2:-} == data ]]; then
+        oneshot_card
+        oneshot_cache
+    fi
+    push "$images/$f" "$bm"
+    dd_part recovery "$f" "$n" "$bm"
+    record oneshot "$bm" "$sm"
+    show "$adb_bin -s $serial shell rm -rf /data/local/tmp/funeos-boot"
+    held && ash "$serial" 'rm -rf /data/local/tmp/funeos-boot' > /dev/null || die "/data/local/tmp/funeos-boot not removed"
+    pushed=0
+    rm -f "${run:?}/data.img"
+    show "$adb_bin -s $serial reboot recovery"
+    held && timeout "$run_s" "$adb_bin" -s "$serial" reboot recovery < /dev/null > /dev/null || die "adb reboot recovery failed"
+    t0=$SECONDS
+    rooted=0 vol="" cachedown=0 rebooted=1
+    if [[ ${2:-} == data ]]; then
+        if await_funeos; then
+            say "funeOS adb $(fune_serial) up $((SECONDS - t0)) s after the reboot to recovery"
+            return 0
+        fi
+        got=$(where)
+        [[ $got == loader ]] || die "no funeOS adb within $fune_s s of the reboot to recovery, the unit reads $got"
+        loc=$(rk_loc) || die "rockusb is gone"
+        say "rockusb after the reboot to recovery: a miss, Android up for its pstore"
+        to_android
+        root
+        pstore_read
+        unroot || say "adb unroot failed"
+        die "a miss before or in the launcher, its lines above and in $run/pstore.txt"
+    fi
+    await_loader "$loader_s" || die "no rockusb within $loader_s s of the reboot to recovery"
+    t=$((SECONDS - t0))
+    say "rockusb $t s after the reboot to recovery"
+    loc=$(rk_loc) || die "rockusb is gone"
+    to_android
+    root
+    pstore_read
+    grep -q 'funeos-early: up$' "$run/pstore.txt" && grep -q 'funeos-early: system mmcblk1p' "$run/pstore.txt" &&
+        grep -q 'funeos-early: .*, loader$' "$run/pstore.txt" && ((t > 8)) || ok=0
+    want=$(listed "$parts/md5.txt" system.img)
+    got=$(pmd5 system $((pcnt[system] * 512))) || got=
+    [[ $got == "$want" ]] || die "system on Android reads md5 ${got:-nothing}, the cut $want"
+    rec_restored || die "recovery SHA1 is not stock 180 s into Android, flash_recovery did not put it back"
+    unroot || die "adb unroot failed"
+    ((ok)) || die "no funeos-early up, system and loader lines in the previous boot's pstore, or rockusb $t s after the reboot, not past U-Boot's 8 s fall"
+    say "Android up, the early stage's up, system and loader lines in pstore, system equal to the cut, recovery stock"
+}
+
+cmd_commit() {
+    local l w obm rest bm rcm
+    table
+    ! committed || die "commit runs once: $parts/install.txt holds a commit no back followed"
+    images_check boot.img
+    cut_check recovery
+    [[ -f $parts/devloader.txt ]] ||
+        die "commit runs only in the rockusb session install.sh dev reached from a oneshot boot ($parts/devloader.txt)"
+    read -r l w obm rest < "$parts/devloader.txt"
+    rm -f "$parts/devloader.txt"
+    bm=$(listed "$images/verified.txt" boot.img)
+    [[ $w == oneshot && $obm == "$bm" ]] || die "boot.img is md5 $bm, the oneshot that booted wrote ${obm:-nothing}"
+    [[ $(where) == loader ]] || die "commit takes the unit in rockusb"
+    to_loader
+    [[ $l == "$loc" ]] || die "rockusb reads LocationID $loc, dev reached it at $l"
+    rcm=$(listed "$parts/md5.txt" recovery.img)
+    put boot "$images/boot.img" "$bm"
+    record commit boot.img "$bm"
+    put recovery "$parts/recovery.img" "$rcm"
+    rd_funeos
+    promote
+    say "funeOS runs from boot, recovery is stock"
+}
+
+cmd_dev() {
+    local o="" f bid
+    table
+    undo=dev_undo
+    [[ $(where) == funeos ]] || die "dev starts from funeOS adb"
+    if (($#)); then
+        committed || die "dev with images runs only after commit ($parts/install.txt)"
+        [[ " $* " != *" system "* ]] || images_check system.img
+        if [[ " $* " == *" boot "* ]]; then
+            images_check boot.img
+            [[ $bootok == "$(listed "$images/verified.txt" boot.img)" ]] ||
+                die "dev boot writes boot.img only when FUNEOS_DX160_BOOT_MD5 names its md5 $(listed "$images/verified.txt" boot.img)"
+        fi
+        if [[ " $* " == *" data "* ]]; then
+            f=$(fune_serial) || die "funeOS adb is gone"
+            bid=$(fsh "$f" 'cat /proc/sys/kernel/random/boot_id') || bid=
+            [[ $bid =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $dataok == "$bid" ]] ||
+                die "$verb writes a fresh /data only when FUNEOS_DX160_DATA names this boot's id ${bid:-unread} (/proc/sys/kernel/random/boot_id)"
+            fresh_data
+        fi
+    else
+        o=$(awk '$1 == "oneshot" {l = $0; x = 0} $1 == "commit" || $1 == "back" || $1 == "system" {x = 1} END {if (!x) print l}' \
+            "$parts/install.txt" 2> /dev/null)
+        [[ -n $o ]] || die "dev with no image runs only from a oneshot boot that no commit or back followed ($parts/install.txt)"
+    fi
+    to_loader
+    if (($# == 0)); then
+        echo "$loc $o" > "$parts/devloader.txt"
+        say "rockusb from funeOS through rcK, LocationID $loc: commit may run next"
+        return 0
+    fi
+    [[ " $* " != *" system "* ]] || put backup "$images/system.img" "$(listed "$images/verified.txt" system.img)"
+    if [[ " $* " == *" data "* ]]; then
+        put cache "$run/data.img" "$dmd5"
+        rm -f "${run:?}/data.img"
+        say "data.img written fresh: the launcher's crash count starts at 0"
+    elif [[ " $* " == *" system "* ]]; then
+        say "system written with /data kept: the launcher keeps its crash count for the same build, another build or a data write clears it"
+    fi
+    [[ " $* " != *" boot "* ]] || put boot "$images/boot.img" "$(listed "$images/verified.txt" boot.img)"
+    record dev "$@"
+    rd_funeos
+    [[ " $* " != *" system "* ]] || promote
+    return 0
+}
+
+cmd_data() {
+    cmd_dev data
+}
+
 cmd_dry() {
-    local v=${1:-} p=${2:-} n
+    local v=${1:-} p=${2:-} n a
     case $v in
         proof) [[ $p == backup || $p == cache ]] || usage ;;
-        parts | reads | card | loader | android | back) [[ -z $p ]] || usage ;;
+        oneshot) (($# == 2 || $# == 3)) && [[ $p == boot.img && ${3:-data} == data ]] || usage ;;
+        dev)
+            for a in "${@:2}"; do
+                case $a in boot | system | data) ;; *) usage ;; esac
+            done
+            ;;
+        parts | reads | card | loader | android | back | system | commit | data) [[ -z $p ]] || usage ;;
         *) usage ;;
     esac
     dry=1
@@ -858,6 +1316,29 @@ cmd_dry() {
             put boot "$parts/boot.img"
             show "$rk rd 1"
             ;;
+        system)
+            rk_rl parameter "$run/parameter-rl.img"
+            fresh_data
+            put backup "$images/system.img"
+            put cache "$run/data.img"
+            show "$rk rd 1"
+            ;;
+        oneshot) say "oneshot writes recovery${3:+ and cache} over Android adb with dd, no rl or wl" ;;
+        commit)
+            rk_rl parameter "$run/parameter-rl.img"
+            put boot "$images/boot.img"
+            put recovery "$parts/recovery.img"
+            show "$rk rd 1"
+            ;;
+        dev | data)
+            [[ $v == dev ]] || set -- dev data
+            rk_rl parameter "$run/parameter-rl.img"
+            [[ " ${*:2} " != *" data "* ]] || fresh_data
+            [[ " ${*:2} " != *" system "* ]] || put backup "$images/system.img"
+            [[ " ${*:2} " != *" data "* ]] || put cache "$run/data.img"
+            [[ " ${*:2} " != *" boot "* ]] || put boot "$images/boot.img"
+            (($# == 1)) || show "$rk rd 1"
+            ;;
     esac
 }
 
@@ -865,8 +1346,14 @@ run_verb() {
     local at
     shift
     case $verb in
-        reads | card | loader | android | back) (($# == 0)) || usage ;;
+        reads | card | loader | android | back | system | commit | data) (($# == 0)) || usage ;;
         proof) (($# == 1)) && [[ $1 == backup || $1 == cache ]] || usage ;;
+        oneshot) (($# == 1 || $# == 2)) && [[ $1 == boot.img && ${2:-data} == data ]] || usage ;;
+        dev)
+            for at in "$@"; do
+                case $at in boot | system | data) ;; *) usage ;; esac
+            done
+            ;;
     esac
     [[ -n $serial ]] || usage
     [[ -n $heldx && -x $heldx ]] || die "no FUNEOS_DX160_HELD executable, run before each change of the unit's state"
@@ -879,11 +1366,12 @@ run_verb() {
         mkdir -p "$work/dx160/runs"
         mkdir "$run"
     fi
-    say "$verb${1:+ $1} start $(date '+%F %T'), unit $serial, run dir $run, $0 md5 $(md5 "$0")"
+    say "$verb${1:+ $*} start $(date '+%F %T'), unit $serial, run dir $run, $0 md5 $(md5 "$0")"
+    [[ $verb == commit ]] || rm -f "$parts/devloader.txt"
     at=$(found) || hand "$at"
     say "unit: $at"
     "cmd_$verb" "$@"
-    say "$verb${1:+ $1} done"
+    say "$verb${1:+ $*} done"
 }
 
 main() {
@@ -895,7 +1383,7 @@ main() {
     done
     (($#)) || usage
     case $1 in
-        reads | card | loader | android | proof | back)
+        reads | card | loader | android | proof | back | system | oneshot | commit | data | dev)
             verb=$1
             trap finish EXIT
             ;;
@@ -913,6 +1401,7 @@ main() {
     if [[ -n $backup ]]; then
         bk=$(realpath -e -- "$backup") || die "no backup dir $backup"
     fi
+    images=${images:-$work/out/dx160}
     outside "$parts" "the parts dir"
     [[ -z $cardhome ]] || outside "$cardhome" "the card dir"
     case $1 in

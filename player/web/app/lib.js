@@ -1,6 +1,6 @@
 import * as L from './link.js';
 
-export const PAGE = 100;
+const PAGE = 100;
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const LISTS = new Set(['playlists', 'favorites', 'through']);
 
@@ -14,7 +14,7 @@ export function revs(app, view) {
   return o;
 }
 
-export function source(view, parent) {
+function source(view, parent) {
   const o = { view };
   if (parent)
     o.parent = parent;
@@ -108,6 +108,8 @@ export class Pages {
       return;
     if (b.total !== undefined)
       this.total = b.total;
+    if (at === 0 && b.section)
+      this.sections = b.section;
     const rows = b.row || [];
     for (let i = 0; i < rows.length; i++)
       this.rows[at + i] = rows[i];

@@ -7,7 +7,7 @@ import * as card from '../card.js';
 import { FAVORITES } from '../music.js';
 
 const VIEWS = [['artists', 'artists'], ['genres', 'genres'], ['albums', 'albums'], ['songs', 'songs'],
-  ['playlists', 'playlists']];
+  ['playlists', 'playlists'], ['folders', 'folders']];
 const Y0 = 192;
 const BOTTOM = 115;
 const TABLE_BOTTOM = 145;
@@ -25,6 +25,9 @@ const HEAD_ROW = 31;
 const RING = 9;
 const FAV_LIST = ':favorites';
 const LIST_GAP = 9;
+const LAST = { genre: 'genre', length: 'length', albumArtist: 'album artist' };
+const LETTERS = ['#', ...'abcdefghijklmnopqrstuvwxyz', '\u3042', '\u304b', '\u3055', '\u305f', '\u306a', '\u306f', '\u307e',
+  '\u3084', '\u3089', '\u308f', '\u6f22'];
 let W = BASE_W;
 let D = 0;
 let S1 = 0;
@@ -34,7 +37,7 @@ let SIDE = 0;
 let Y1 = 578;
 let H = Y1 - Y0;
 let TY1 = 548;
-const ROOT = { artist: null, genre: null, album: null, pl: null };
+const ROOT = { artist: null, genre: null, album: null, pl: null, folder: null };
 
 class Feed {
   constructor(page, view, parent, group) {
@@ -57,11 +60,13 @@ class Feed {
     this.p = p;
     this.snap = this.page.music.snap;
     this.told = false;
+    this.ready = false;
     p.on(() => this.update());
     if (this.group)
       p.all().then(() => {
         if (p === this.p && !p.stale) {
           this.items = this.group(p.rows);
+          this.ready = true;
           this.update();
         }
       });
@@ -122,7 +127,7 @@ function flat(rows) {
   return out;
 }
 
-export function numbered(items) {
+function numbered(items) {
   let start = 0;
   for (let k = 0; k <= items.length; k++) {
     if (k === items.length || items[k].h !== undefined) {
@@ -136,7 +141,7 @@ export function numbered(items) {
   return items;
 }
 
-export function byAlbum(rows) {
+function byAlbum(rows) {
   const out = [];
   let key = null;
   rows.forEach((r, i) => {
@@ -152,37 +157,55 @@ export function byAlbum(rows) {
   return numbered(out);
 }
 
-export function albumLine(r) {
+function albumLine(r) {
   return r.year ? (r.artist ? r.artist + ', ' : '') + r.year : r.artist || '';
 }
 
-export function lastCol(rows) {
+function lastCol(rows) {
   const got = rows.filter(Boolean);
   return !got.length || got.some((r) => r.genre !== undefined) ? 'genre' : 'length';
 }
 
-export function shares(view, w) {
+function shares(view, w) {
   const d = w - BASE_W;
   const [a, b] = view === 'albums' ? [0, 0.658] : [0.15, 0.5];
   return [Math.round(d * a), Math.round(d * b), d];
 }
 
-export function starts(view, w) {
+function starts(view, w) {
   const [a, b] = shares(view, w);
   return view === 'albums' ? [57, 658 + b] : [57, 280 + a, 658 + b];
 }
 
-export function cols(pane, art, gap) {
+function cols(pane, art, gap) {
   return Math.max(1, Math.floor((pane - ROOM + gap) / (art + gap)));
 }
 
-export function gridCols(view, w) {
+function gridCols(view, w) {
   const [a, b] = shares(view, w);
   return view === 'albums' ? cols(568 + b, 157, 26) : cols(378 + b - a, 86, 20);
 }
 
-export function tableScroll(x, content, w) {
+function tableScroll(x, content, w) {
   return Math.max(0, content - (w - 67 - x));
+}
+
+function jumpAt(sections, key) {
+  const k = key.toLowerCase();
+  const want = LETTERS.includes(k) ? k : /[\p{N}\p{P}\p{S}]/u.test(k) ? '#' : '';
+  if (!want)
+    return -1;
+  const w = LETTERS.indexOf(want);
+  let at = 0;
+  let next = -1;
+  for (const s of sections) {
+    if (s.letter === want)
+      return at;
+    if (next < 0 && LETTERS.indexOf(s.letter) > w)
+      next = at;
+    at += s.rows || 0;
+  }
+  return next;
 }
 
 function albumsOf(rows) {
@@ -218,6 +241,7 @@ export class Collection {
       }
     });
     app.on('lost', () => this.leave());
+    addEventListener('keydown', (e) => this.typed(e));
     app.on('authed', () => {
       this.noGenreAlbums = false;
       this.noAdded = false;
@@ -247,7 +271,7 @@ export class Collection {
   }
 
   views() {
-    if (this.bare && ['artists', 'genres', 'albums', 'songs'].includes(this.view(this.args())))
+    if (this.bare && ['artists', 'genres', 'albums', 'songs', 'folders'].includes(this.view(this.args())))
       return [];
     const lists = (b) => this.app.drag.target(b, {
       accept: (c) => !!c.drag && c.drag.kind === 'tracks',
@@ -279,7 +303,7 @@ export class Collection {
     if (!this.on())
       return;
     const a = this.args();
-    if (f.parent && f.snap === this.music.snap && (a.artist || a.genre || a.album || a.pl))
+    if (f.parent && f.snap === this.music.snap && (a.artist || a.genre || a.album || a.pl || a.folder))
       this.app.shell.replace(ROOT);
   }
 
@@ -369,6 +393,7 @@ export class Collection {
     this.feeds = [];
     this.host = host;
     this.emptied = null;
+    this.jumper = null;
     this.plSongs = null;
     if (v !== 'search')
       host.appendChild(this.app.device.upnote());
@@ -382,6 +407,8 @@ export class Collection {
       this.songs(host);
     else if (v === 'playlists')
       this.playlists(host, args);
+    else if (v === 'folders')
+      this.folders(host, args);
     else if (v === 'search')
       this.search(host, args);
     for (const f of this.old.values())
@@ -392,6 +419,50 @@ export class Collection {
   pick(args) {
     this.made = null;
     this.app.shell.replace(args);
+  }
+
+  jumps(f, list, go) {
+    const j = { f, go };
+    if (!this.jumper)
+      this.jumper = j;
+    const take = () => {
+      this.jumper = j;
+    };
+    list.addEventListener('pointerdown', take);
+    list.addEventListener('focusin', take);
+  }
+
+  rows(list) {
+    return (at) => {
+      list.scrollTop = at * list.pitch;
+      list.repaint();
+      const row = [...list.firstChild.children].find((x) => parseFloat(x.style.top) === at * list.pitch);
+      if (row)
+        row.focus();
+    };
+  }
+
+  typed(e) {
+    if (!this.on() || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.key.length !== 1 || e.key === ' ')
+      return;
+    const t = (e.target.tagName || '').toLowerCase();
+    if (t === 'input' || t === 'textarea' || t === 'select' || this.app.menu.shown ||
+      this.app.shell.overlay.classList.contains('on'))
+      return;
+    const j = this.jumper;
+    const at = j && !j.f.group && j.f.p && j.f.p.sections ? jumpAt(j.f.p.sections, e.key) : -1;
+    if (at < 0)
+      return;
+    e.preventDefault();
+    j.go(at);
+  }
+
+  goAlbum(r) {
+    this.app.shell.go('collection', { view: 'albums', album: { key: r.albumKey, name: r.album || '' } });
+  }
+
+  goArtist(name) {
+    this.app.shell.go('collection', { view: 'artists', artist: name });
   }
 
   count(f, x, noun, sort) {
@@ -559,7 +630,7 @@ export class Collection {
   names(host, f, noun, sort, picked, click) {
     this.count(f, 57, noun, sort);
     const songs = f.view === 'genres' ? 'genres' : 'artistSongs';
-    this.attach(f, vlist(host, {
+    const list = this.attach(f, vlist(host, {
       x: 31, y: Y0, w: 215 + S1, h: H, bar: 249 + S1, cls: 'names',
       row: (i) => {
         const r = f.p.get(i);
@@ -582,6 +653,7 @@ export class Collection {
         return keyed(row);
       },
     }));
+    this.jumps(f, list, this.rows(list));
     divider(host, 259 + S1, Y0, Y1);
   }
 
@@ -622,6 +694,7 @@ export class Collection {
     const resize = f.list.resize;
     f.list.resize = () => resize(n());
     this.attach(f, f.list);
+    this.jumps(f, f.list, (at) => go(at, null));
   }
 
   tile(r, args, o, k, go) {
@@ -636,6 +709,11 @@ export class Collection {
     const key = r.key;
     if (args.album && args.album.key === key)
       t.classList.add('sel');
+    const off = r.codec !== undefined && this.app.player.blocked({ codec: r.codec });
+    if (off) {
+      t.classList.add('off');
+      t.title = 'not playable here';
+    }
     this.paint(box, r.first, o.art);
     const play = add(el('button', 'ovplay'), icon('ov-play'));
     play.tabIndex = -1;
@@ -647,12 +725,13 @@ export class Collection {
     play.ondblclick = (e) => e.stopPropagation();
     add(t, el('div', 't f-sb8', r.name), el('div', 'a f-z8', o.sub(r)), add(place(el('div', 'ov'), null, null, o.art, o.art), play));
     t.onclick = () => this.pick({ album: args.album && args.album.key === key ? null : { key, name: r.name } });
-    t.ondblclick = () => this.music.play('albumTracks', key, 0);
+    t.ondblclick = off ? null : () => this.music.play('albumTracks', key, 0);
     t.oncontextmenu = (e) => this.app.menu.open(e, [
-      ['Play', () => this.music.play('albumTracks', key, 0)],
-      ['Add to Now Playing', () => this.music.queue({ view: 'albumTracks', parent: key })],
+      ['Play', off ? null : () => this.music.play('albumTracks', key, 0)],
+      ['Add to Now Playing', off ? null : () => this.music.queue({ view: 'albumTracks', parent: key })],
       ['Add to playlist', () => this.music.addTo({ view: 'albumTracks', parent: key })],
       ['Pin to Quickplay', () => this.music.pin('album', key, true)],
+      r.artist && r.artist !== args.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
       r.noDelete || r.count === undefined ? null : ['Move to trash', () => this.music.trash(r, true)],
     ]);
     this.draggable(t, { view: 'albumTracks', parent: key }, r.name);
@@ -692,7 +771,7 @@ export class Collection {
     const w = 309 + D - S2;
     const inner = 309 + SIDE;
     this.watch(f);
-    this.attach(f, vlist(host, {
+    const list = this.attach(f, vlist(host, {
       x: 632 + S2, y: Y0, w, h: H, bar: 947 + D, line: true, inner, hbar: inner > w ? { y: Y1 + 1, x1: 944 + D } : null, cls: 'side',
       size: f.group ? (k) => (f.items[k] && f.items[k].h !== undefined ? HEAD_ROW : ROW) : null,
       row: (k) => {
@@ -705,6 +784,7 @@ export class Collection {
         return this.song(f, it ? it.r : undefined, it ? it.i : k, true, it && it.num);
       },
     }));
+    this.jumps(f, list, this.rows(list));
     f.update();
   }
 
@@ -726,7 +806,8 @@ export class Collection {
       }
       add(row, place(el('span', 't side', r.name), null, null, NAME_W - (num ? 30 : 0) + SIDE), this.heart(r));
     } else {
-      const last = f.col === 'genre' ? r.genre || '' : r.durationMs ? clock(r.durationMs) : '';
+      const last = f.col === 'genre' ? r.genre || '' : f.col === 'albumArtist' ? r.albumArtist || ''
+        : r.durationMs ? clock(r.durationMs) : '';
       for (const [cls, v] of [['c1', r.name], ['c2', r.artist || ''], ['c3', r.album || ''], ['c4', last]])
         row.appendChild(bidi('span', 'c ' + cls, v));
       const h = this.heart(r);
@@ -758,10 +839,13 @@ export class Collection {
     const out = [
       ['Play', () => this.music.play(f.view, f.parent, i)],
       ['Add to Now Playing', () => this.music.queue({ track: [id] }, [r])],
+      ['Play next', () => this.app.player.playNext([r])],
       ['Add to playlist', () => this.music.addTo({ track: [id] })],
       [this.music.fav(id) ? 'Remove from favorites' : 'Favorite', () => this.music.toggle(id)],
       ['Pin to Quickplay', () => this.music.pin('song', r.key, true)],
       ['Properties', () => this.music.props(id)],
+      r.albumKey ? ['Go to album', () => this.goAlbum(r)] : null,
+      r.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
       r.noDelete ? null : ['Move to trash', () => this.music.trash(r, false)],
     ];
     const list = f.view === 'favorites' || (f.view === 'playlists' && f.parent);
@@ -856,17 +940,17 @@ export class Collection {
       lastHead = h;
     }
     pan.appendChild(hd);
-    const col = () => (this.colPick === 'length' ? 'length' : lastCol(f.p.rows));
+    const col = () => (this.colPick === 'length' || this.colPick === 'albumArtist' ? this.colPick : lastCol(f.p.rows));
     f.col = col();
     f.ears.push(() => {
       f.col = col();
-      lastHead.textContent = f.col;
+      lastHead.textContent = LAST[f.col];
     });
-    lastHead.textContent = f.col;
+    lastHead.textContent = LAST[f.col];
     const show = (c) => () => {
       this.colPick = c;
       f.col = col();
-      lastHead.textContent = f.col;
+      lastHead.textContent = LAST[f.col];
       f.list.repaint();
     };
     const choose = el('button', 'btn f-b7 choose', 'choose columns');
@@ -875,6 +959,7 @@ export class Collection {
       this.app.menu.open({ clientX: r.left, clientY: r.bottom, preventDefault: () => {} }, [
         ['Genre', f.col !== 'genre' && lastCol(f.p.rows) === 'genre' ? show('genre') : null],
         ['Length', f.col !== 'length' ? show('length') : null],
+        ['Album artist', f.col !== 'albumArtist' ? show('albumArtist') : null],
       ]);
     };
     host.appendChild(choose);
@@ -887,6 +972,7 @@ export class Collection {
       x: 31, y: Y0, w: Math.min(SONGS_W, W - 98), h: end - Y0, bar: 947 + D, barEnd: TY1 - 11, line: true, inner: SONGS_W,
       hbar: over ? { y: TY1 - 10, x1: 944 + D } : null, cls: 'songs', row: (i) => this.song(f, f.p.get(i), i, false),
     }));
+    this.jumps(f, list, this.rows(list));
     list.addEventListener('scroll', () => place(pan, -31 - list.scrollLeft));
     host.appendChild(clip);
     f.update();
@@ -1065,6 +1151,58 @@ export class Collection {
     blank();
     list.addEventListener('scroll', () => place(pan, -x - list.scrollLeft));
     host.appendChild(clip);
+  }
+
+  folders(host, args) {
+    const dir = args.folder || '';
+    const kids = this.feed('folders', dir, (rows) => flat(rows).filter((it) => it.r.codec === undefined));
+    kids.extra = dir ? 1 : 0;
+    const h = head(host, 57, 165, null, 'folders', dir.split('/').join(' > '));
+    h.classList.add('clip');
+    place(h, null, null, 189 + S1);
+    const count = () => {
+      if (!kids.ready)
+        return;
+      const n = kids.items.length;
+      h.firstChild.textContent = n + ' ' + (n === 1 ? 'folder' : 'folders');
+    };
+    kids.ears.push(count);
+    count();
+    this.attach(kids, vlist(host, {
+      x: 31, y: Y0, w: 215 + S1, h: H, bar: 249 + S1, cls: 'names',
+      row: (i) => (dir && i === 0 ? this.upRow(dir) : this.folderRow(kids.items[i - kids.extra])),
+    }));
+    divider(host, 259 + S1, Y0, Y1);
+    this.table(host, this.feed('folderTracks', dir), 274 + S1, {
+      empty: 'This folder is empty.', play: (i) => this.music.play('folderTracks', dir, i),
+    });
+  }
+
+  upRow(dir) {
+    const row = el('div', 'lrow f-sb10');
+    row.appendChild(el('span', 't', '..'));
+    row.dataset.fk = 'folders\n..';
+    const up = dir.slice(0, Math.max(0, dir.lastIndexOf('/')));
+    row.onclick = () => this.app.shell.go('collection', { view: 'folders', folder: up });
+    return keyed(row);
+  }
+
+  folderRow(it) {
+    const row = el('div', 'lrow f-sb10');
+    const r = it && it.r;
+    if (!r)
+      return row;
+    row.appendChild(bidi('span', 't', r.name));
+    row.dataset.fk = 'folders\n' + r.key;
+    row.onclick = () => this.app.shell.go('collection', { view: 'folders', folder: r.key });
+    row.ondblclick = () => this.music.play('folderTracks', r.key, 0);
+    this.draggable(row, { view: 'folderTracks', parent: r.key }, r.name);
+    row.oncontextmenu = (e) => this.app.menu.open(e, [
+      ['Play', () => this.music.play('folderTracks', r.key, 0)],
+      ['Add to Now Playing', () => this.music.queue({ view: 'folderTracks', parent: r.key })],
+      ['Add to playlist', () => this.music.addTo({ view: 'folderTracks', parent: r.key })],
+    ]);
+    return keyed(row);
   }
 
   watch(f) {

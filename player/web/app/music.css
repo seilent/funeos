@@ -27,6 +27,7 @@
 
 .chead { position: absolute; white-space: nowrap; color: var(--text-strong); }
 .chead .sort { color: var(--text-soft); }
+.chead.clip { overflow: hidden; }
 .chead .sort.pick { position: relative; cursor: pointer; }
 .chead .sort.pick::before { content: ""; position: absolute; left: -2px; right: -4px; top: -4px; bottom: -3px; }
 .qhead { position: absolute; left: 58px; top: 112px; width: calc(100% - 527px); white-space: nowrap; overflow: hidden; font-size: 37px; }
@@ -85,7 +86,7 @@
 .lrow.off, .lrow.off:hover, .results .lrow.off { color: var(--text-off); cursor: default; }
 .lrow .t { flex: 1; min-width: 0; overflow: hidden; }
 .lrow .t.side, .vlist.names .lrow .t, .vlist.songs .c1, .vlist.songs .c2, .vlist.songs .c3, .vlist.songs .c4, .vlist.plsongs .p2,
-.vlist.plsongs .p3, .vlist.plsongs .p4, .atile .t, .atile .a, .qhead {
+.vlist.plsongs .p3, .vlist.plsongs .p4, .atile .t, .atile .a, .qhead, .chead.clip {
   -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 16px); mask-image: linear-gradient(to left, transparent, var(--mask) 16px);
 }
 :is(.lrow .t.side, .vlist.names .lrow .t, .vlist.songs .c, .vlist.plsongs .p2, .vlist.plsongs .p3, .vlist.plsongs .p4, .atile .t,
@@ -144,6 +145,8 @@
     linear-gradient(var(--ov-edge), var(--ov-edge)) 100% 1px / 1px calc(100% - 2px) no-repeat;
 }
 .atile:hover .ov { visibility: visible; }
+.atile.off .art > *, .atile.off .t, .atile.off .a { opacity: 0.3; }
+.atile.off .ov { display: none; }
 .ovplay { position: absolute; left: calc(50% - 12.5px); bottom: 3px; width: 27px; height: 27px; }
 .ovplay .disc { fill: var(--ov-disc); }
 .ovplay .ring { fill: none; stroke: var(--ov-ring); }

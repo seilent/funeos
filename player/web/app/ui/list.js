@@ -221,8 +221,9 @@ export function keyed(row, move) {
       const fk = row.dataset.fk;
       const top = row.style.top;
       const inner = row.parentNode;
+      const scope = row.closest('#content, #overlay') || document;
       row.onclick(e);
-      const again = fk !== undefined ? [...document.querySelectorAll('[data-fk]')].find((x) => x.dataset.fk === fk)
+      const again = fk !== undefined ? [...scope.querySelectorAll('[data-fk]')].find((x) => x.dataset.fk === fk)
         : inner && [...inner.children].find((x) => x.style.top === top);
       if (again)
         again.focus();
@@ -274,10 +275,4 @@ export function keyed(row, move) {
     }
   });
   return row;
-}
-
-export function pick(row, scope) {
-  for (const x of scope.querySelectorAll('.sel'))
-    x.classList.remove('sel');
-  row.classList.add('sel');
 }

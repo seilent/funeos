@@ -286,6 +286,7 @@ lists_all() {
     lsone hooks FUNEOS_LISTS_TARGET=dev FUNEOS_WEB_HOOKS=1
     [[ $board != a105 ]] || { lsone fwtest FUNEOS_LISTS_TARGET=dev FUNEOS_SIG_FWTEST=1; vs+=(fwtest); }
     [[ $arch != a64g ]] || lsone probe FUNEOS_LISTS_TARGET=probe
+    [[ $board != a30 ]] || lsone glprobe FUNEOS_LISTS_TARGET=glprobe
     {
         "$repo/build/lib/facts.sh" --lists "$board-facts" "$board"
         "$repo/build/lib/values.sh" --lists "$board-values" "$board" "${board_flags[@]}"
@@ -293,6 +294,7 @@ lists_all() {
         awk 'NR == FNR {seen[$0] = 1; next} !($0 in seen) {$1 = $1 "-con"; print}' "$lsdir/host" "$lsdir/hostcon"
         cat "$lsdir/dev"
         [[ $arch != a64g ]] || cat "$lsdir/probe"
+        [[ $board != a30 ]] || cat "$lsdir/glprobe"
         for v in "${vs[@]}"; do
             awk -v v="$v" 'NR == FNR {seen[$0] = 1; next} !($0 in seen) {$1 = $1 "-" v; print}' "$lsdir/dev" "$lsdir/$v"
         done
@@ -1251,20 +1253,27 @@ app_out() {
 }
 
 elf_check() {
-    local f=$1 tag=$2 bin=$cache/$tc_name/bin n v bad=()
+    local f=$1 tag=$2 bin=$cache/$tc_name/bin n v allow= bad=()
     shift 2
     mapfile -t elf_need < <("$bin/$tc_host-readelf" -d "$f" | sed -nE 's/.*\(NEEDED\).*\[(.*)\]$/\1/p')
+    case $arch in
+        a64g) allow=" libasound.so.2 libwayland-client.so.0 libdbus-1.so.3 libc.so.6 libm.so.6 ld-linux-aarch64.so.1 " ;;
+        a32g)
+            allow=" libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 ld-linux-armhf.so.3 "
+            v=$("$bin/$tc_host-readelf" -l "$f" | sed -nE 's/.*\[Requesting program interpreter: (.*)\]$/\1/p')
+            [[ $v == /lib/ld-linux-armhf.so.3 ]] || bad+=("INTERP ${v:-none}, want /lib/ld-linux-armhf.so.3")
+            while read -r v; do
+                bad+=("$v")
+            done < <("$bin/$tc_host-readelf" -d "$f" | sed -nE 's/.*\((RPATH|RUNPATH)\).*\[(.*)\]$/\1 \2/p') ;;
+    esac
     for n in "${elf_need[@]}"; do
-        case $n in
-            libasound.so.2 | libwayland-client.so.0 | libdbus-1.so.3 | libc.so.6 | libm.so.6 | ld-linux-aarch64.so.1) ;;
-            *) bad+=("NEEDED $n") ;;
-        esac
+        [[ $allow == *" $n "* ]] || bad+=("NEEDED $n")
     done
     for n in "$@"; do
         [[ " ${elf_need[*]} " == *" $n "* ]] || bad+=("no NEEDED $n")
     done
-    elf_ceil=$(awk '$1 == "glibc" {print $2}' "$repo/build/pb/sysroot.txt")
-    [[ $elf_ceil =~ ^[0-9]+\.[0-9]+$ ]] || bad+=("no glibc line in build/pb/sysroot.txt")
+    elf_ceil=$(awk '$1 == "glibc" {print $2}' "$repo/$sysroot_txt")
+    [[ $elf_ceil =~ ^[0-9]+\.[0-9]+$ ]] || bad+=("no glibc line in $sysroot_txt")
     while read -r v; do
         [[ -z $v || $(printf '%s\n%s\n' "$v" "$elf_ceil" | sort -V | tail -n 1) == "$elf_ceil" ]] ||
             bad+=("GLIBC_$v above $elf_ceil")
@@ -1294,6 +1303,30 @@ probe() {
     elf_check "$d/funeos-probe" probe libasound.so.2 libwayland-client.so.0 libdbus-1.so.3 libc.so.6
     repro_check "$repo" "$cache" "$out" -- "$d/funeos-probe"
     echo "probe: ok, NEEDED ${elf_need[*]}, no GLIBC_ above $elf_ceil, $(stat -c %s "$d/funeos-probe") bytes"
+}
+
+glprobe() {
+    [[ $board == a30 ]] || { echo "build.sh: glprobe wants BOARD=a30" >&2; exit 2; }
+    local arch=a32g
+    tc_vars "$arch"
+    ((lsmode)) || toolchain
+    sysroot_unpack
+    local bin=$cache/$tc_name/bin d=$out/glprobe ma=arm-linux-gnueabihf
+    local cmd=("$bin/$tc_host-g++" -std=c++17 -O2 -Wall -Wextra -fno-exceptions -fno-rtti -fno-threadsafe-statics
+        "${tc_cpu[@]}" --sysroot="$sysroot" -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache
+        -isystem"$sysroot/usr/include/$ma" -B"$sysroot/usr/lib/$ma/" -L"$sysroot/usr/lib/$ma" "$here/tools/a30glprobe.cpp"
+        -Wl,-rpath-link,"$sysroot/lib/$ma" -static-libstdc++ -static-libgcc -ldl -lpthread)
+    if ((lsmode)); then
+        lsput binary "$d/funeos-glprobe" "${cmd[@]}"
+        return 0
+    fi
+    mkdir -p "$d"
+    binary "$d/funeos-glprobe" "${cmd[@]}"
+    "$bin/$tc_host-strip" "$d/funeos-glprobe"
+    elf_check "$d/funeos-glprobe" glprobe libc.so.6 libdl.so.2
+    repro_check "$repo" "$cache" "$out" -- "$d/funeos-glprobe"
+    echo "glprobe: ok, NEEDED ${elf_need[*]}, no GLIBC_ above $elf_ceil, $(stat -c %s "$d/funeos-glprobe") bytes," \
+        "md5 $(md5sum < "$d/funeos-glprobe" | cut -c1-32)"
 }
 
 rescue_guards() {
@@ -1813,7 +1846,8 @@ if ((lsmode)); then
             fi ;;
         dev) if [[ $board == pbrec ]]; then rec_dev; else build_dev; fi ;;
         probe) lconf=$board-probe probe ;;
-        *) echo "build.sh: FUNEOS_LISTS_TARGET ${FUNEOS_LISTS_TARGET:-}, want host, dev or probe" >&2; exit 2 ;;
+        glprobe) lconf=$board-glprobe glprobe ;;
+        *) echo "build.sh: FUNEOS_LISTS_TARGET ${FUNEOS_LISTS_TARGET:-}, want host, dev, probe or glprobe" >&2; exit 2 ;;
     esac
     exit 0
 fi
@@ -1875,6 +1909,7 @@ case $what in
             { tail -n 20 "$out/audio-$what.log" >&2; exit 1; }
         "$here/tools/tokens.sh" land "$out/generic/land/ui" > /dev/null ;;
     probe) probe ;;
+    glprobe) glprobe ;;
     table) table_out ;;
     shots) shots ;;
     shotlist)
@@ -1902,5 +1937,5 @@ case $what in
         fi
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|table|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|table|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
 esac

@@ -41,7 +41,10 @@ tc_vars() {
         a32) tc_name=armv7-eabihf--musl--stable-2026.08-1 tc_host=arm-linux tc_reloc=R_ARM_ABS32 tc_long=4
             tc_sha=9147bafae4aa272321a3c6440d04d83b7e23411b2d344f875541d84c4444ba9b
             tc_cpu=(-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard) ;;
-        *) echo "build.sh: arch $1, want mips, a64, a64g or a32" >&2; exit 2 ;;
+        a32g) tc_name=armv7-eabihf--glibc--stable-2026.08-1 tc_host=arm-linux tc_reloc=R_ARM_ABS32 tc_long=4
+            tc_sha=9b7e25a74e87dac1e05d399444295e254a3073a056101e3197a859490e5701cd
+            tc_cpu=(-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard) ;;
+        *) echo "build.sh: arch $1, want mips, a64, a64g, a32 or a32g" >&2; exit 2 ;;
     esac
     tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/${tc_name%%--*}/tarballs/$tc_name.tar.xz
 }
@@ -56,30 +59,40 @@ tc_unpack() {
 }
 
 sysroot_unpack() {
-    local f=$fun_repo/build/pb/sysroot.txt name= rel= arc= key w p v r sha t lk
+    local f name= rel= arc= rpms=0 key w p v r sha t m l lk
+    case $arch in
+        a64g) sysroot_txt=build/pb/sysroot.txt ;;
+        a32g) sysroot_txt=build/a30/sysroot.txt ;;
+        *) echo "build.sh: arch $arch has no sysroot" >&2; exit 1 ;;
+    esac
+    f=$fun_repo/$sysroot_txt
     [[ -f $f ]] || { echo "build.sh: no $f" >&2; exit 1; }
     while read -r w p v r sha; do
         case $w in
             name) name=$p ;;
             releases) rel=$p ;;
             archives) arc=$p ;;
+            rpm) rpms=1 ;;
         esac
     done < "$f"
     [[ -n $name && -n $rel && -n $arc ]] || { echo "build.sh: $f wants name, releases and archives lines" >&2; exit 1; }
     key=$(sha256sum < "$f" | cut -c1-16)
     sysroot=$cache/$name-$key
     ((${lsmode:-0} == 0)) || return 0
-    mkdir -p "$cache/rpm"
+    mkdir -p "$cache/rpm" "$cache/deb"
     exec {lk}> "$sysroot.lock"
     flock "$lk"
     if [[ ! -f $sysroot/.key || $(cat "$sysroot/.key") != "$key" ]]; then
         rm -rf "${sysroot:?}.part"
-        mkdir -p "$sysroot.part/usr/lib" "$sysroot.part/usr/lib64"
-        ln -s usr/lib "$sysroot.part/lib"
-        ln -s usr/lib64 "$sysroot.part/lib64"
+        mkdir -p "$sysroot.part"
+        if ((rpms)); then
+            mkdir -p "$sysroot.part/usr/lib" "$sysroot.part/usr/lib64"
+            ln -s usr/lib "$sysroot.part/lib"
+            ln -s usr/lib64 "$sysroot.part/lib64"
+        fi
         while read -r w p v r sha; do
-            [[ $w == rpm ]] || continue
-            t=$cache/rpm/${r##*/}
+            [[ $w == rpm || $w == deb ]] || continue
+            t=$cache/$w/${r##*/}
             if [[ ! -f $t ]] || ! echo "$sha  $t" | sha256sum -c --status; then
                 curl -sSfL --retry 4 --retry-all-errors -o "$t.part" "$rel/$r" ||
                     curl -sSfL --retry 4 --retry-all-errors -o "$t.part" "$arc/$r" ||
@@ -87,8 +100,17 @@ sysroot_unpack() {
                 echo "$sha  $t.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $r" >&2; exit 1; }
                 mv "$t.part" "$t"
             fi
-            (cd "$sysroot.part" && rpm2cpio "$t" | cpio -idm --quiet --no-absolute-filenames) ||
+            if [[ $w == rpm ]]; then
+                (cd "$sysroot.part" && rpm2cpio "$t" | cpio -idm --quiet --no-absolute-filenames) ||
+                    { echo "build.sh: $r does not unpack" >&2; exit 1; }
+                continue
+            fi
+            m=$(ar t "$t" | grep -x 'data\.tar\..*') &&
+                (cd "$sysroot.part" && ar x "$t" "$m" && tar --no-same-owner -xf "$m" && rm "$m") ||
                 { echo "build.sh: $r does not unpack" >&2; exit 1; }
+            while read -r l; do
+                ln -sfn "$(realpath -sm --relative-to="${l%/*}" "$sysroot.part$(readlink "$l")")" "$l"
+            done < <(find "$sysroot.part" -type l -lname '/*')
         done < "$f"
         [[ -z $(find "$sysroot.part" -type l -lname '/*' -print -quit) ]] ||
             { echo "build.sh: an absolute link in $sysroot.part" >&2; exit 1; }

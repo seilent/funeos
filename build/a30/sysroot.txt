@@ -1,0 +1,7 @@
+name ubuntu1604-a32
+releases https://ports.ubuntu.com/ubuntu-ports/pool/main
+archives https://mirrors.ocf.berkeley.edu/ubuntu-ports/pool/main
+glibc 2.23
+deb libc6 2.23-0ubuntu11.3 g/glibc/libc6_2.23-0ubuntu11.3_armhf.deb eaa2753c2ad57c293f2c74e5edcd8363f17ad5d6daa06017f0d7711f973dcaec
+deb libc6-dev 2.23-0ubuntu11.3 g/glibc/libc6-dev_2.23-0ubuntu11.3_armhf.deb ac50323a473234365ccec0713594936d93158f85ef80cef530e1bcebd3e8c870
+deb linux-libc-dev 4.4.0-210.242 l/linux/linux-libc-dev_4.4.0-210.242_armhf.deb 16a9c415755a7b888f979622e623581bef3f9ea24a3065eabd82609a1e7ab756

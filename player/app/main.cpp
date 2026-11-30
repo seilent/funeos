@@ -467,7 +467,9 @@ struct ShotSys : SysLink {
     bool card_checking() const override { return card_check; }
     int check_card() override { return 0; }
     bool usb_adb_down() const override { return adb_down; }
+    std::string fw_version() const override { return fw_ver; }
     bool checking = false, fmt = false, card_check = false, rel = false, adb_down = false;
+    std::string fw_ver;
     SdThen rel_then = SdThen::Export;
     SdRun rec;
 };
@@ -5747,9 +5749,17 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
         } else if (how == "folders" || how == "about" || how == "clock") {
             std::string m = f.size() > 3 ? f[3] : "";
-            if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff" || m == "adboff")) {
+            if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff" || m == "adboff" ||
+                                   m == "package")) {
                 if (m == "long")
                     app.set_about("v0.2.0-96-g09282bc-dirty", "/usr/bin/funeos", dirs.root);
+                if (m == "package") {
+                    app.set_about("v0.4.8", "/data/funeos/player/funeos", dirs.root);
+                    app.set_package(true);
+                    shot_sys.fw_ver = "v0.4.7";
+                    if (f.size() > 4 && f[4] == "low")
+                        acts.push_back({100, [&app](int t) { app.set_unit_low(true, t); }});
+                }
 #ifdef FD_GL
                 app.shot_gpu_off(m == "gpuoff");
 #endif
@@ -5876,6 +5886,60 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 }});
             }
             at += 300;
+        } else if (how == "package" || how == "builtin") {
+            std::string m = f.size() > 3 ? f[3] : "";
+            app.set_sys(&shot_sys);
+            app.set_about("v0.4.8.2", "/data/funeos/player/funeos", dirs.root);
+            app.set_package(true);
+            shot_sys.fw_ver = "v0.4.7";
+            auto row = [](const char* line, const char* v) {
+                FwImage r;
+                r.package = true;
+                r.name = std::string("funeos-player/") + board::kName + "-player-" + v + ".fnpl";
+                r.path = r.name;
+                fw_pl_read(line, r);
+                return r;
+            };
+            FwList fl;
+            fw_packages(fl, {row("pin v0.5.0 5000000 v0.4.9", "v0.5.0"), row("ok v0.4.8.3 4008003 v0.4.7", "v0.4.8.3"),
+                             row("ok v0.4.8.2 4008002 v0.4.7", "v0.4.8.2"),
+                             row("older v0.4.8.1 4008001 v0.4.7", "v0.4.8.1")});
+            if (how == "builtin") {
+                open(at, K::About);
+                key(at + 300, Ev::KnobCw);
+                key(at + 420, Ev::KnobSelect);
+                at += 1400;
+            } else if (m == "confirm") {
+                acts.push_back({at, [&app, r = fl.rows[1]](int t) {
+                                    SysEvent e{SysEvent::FwChecked};
+                                    e.ok = true;
+                                    e.img = r;
+                                    app.sys_event(e, t);
+                                }});
+                at += 300;
+            } else if (m == "low") {
+                acts.push_back({at, [&app](int t) { app.set_unit_low(true, t); }});
+            } else if (m == "result") {
+                acts.push_back({at, [&app](int t) {
+                                    SysEvent e{SysEvent::UpdateFailed};
+                                    e.update = UpdateNote::Result;
+                                    std::pair<std::string, std::string> r = fw_pl_result("fune v0.4.8 installed");
+                                    e.upt.title = r.first;
+                                    e.upt.other = r.second;
+                                    app.sys_event(e, t);
+                                }});
+            } else {
+                acts.push_back({at, [&app, fl](int t) {
+                                    SysEvent e{SysEvent::FwReady};
+                                    e.fw = fl;
+                                    app.sys_event(e, t);
+                                }});
+                at += 300;
+                if (m == "pin") {
+                    key(at + 1000, Ev::KnobSelect);
+                    at += 1000;
+                }
+            }
         } else if (how == "format") {
             app.set_sys(&shot_sys);
             std::string m = f.size() > 3 ? f[3] : "";
@@ -10514,6 +10578,8 @@ int run_pool()
 
 }
 
+static_assert(kLauncherIface == 1);
+
 int main(int argc, char** argv)
 {
 #ifdef FD_GL
@@ -10743,7 +10809,9 @@ int main(int argc, char** argv)
     if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
         watch(fonts.event_fd());
     fonts.set_ahead_budget(Fonts::kAheadBudgetUs);
-    fonts.set_copy_need([](const std::string& d) { return card_need(d, kCardFloor, kCardMargin); });
+    fonts.set_copy_need([data = dirs.data](const std::string& d) {
+        return card_floor(data, d, kCardFloor, kCardMargin, board::kPlayerPkg);
+    });
     fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts");
     library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };
     library.store().dev_bin = dev_dir + "/funeos";
@@ -10782,6 +10850,7 @@ int main(int argc, char** argv)
             watch(host_power->fd());
     }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
+    so.pkg = board::kPlayerPkg;
     int64_t mount_at = 0;
     auto watch_library = [&] {
         int64_t t = clock_ms(CLOCK_MONOTONIC);
@@ -11228,6 +11297,8 @@ int main(int argc, char** argv)
     app.set_marks(&marks);
     if constexpr (board::kRescue)
         app.set_keepk(fw_own_player(exe_path(), safe), [&mk] { return mk.healthy(); });
+    if constexpr (board::kPlayerPkg)
+        app.set_package(exe_path() == dirs.data + "/player/funeos");
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
     if (sys)
@@ -11438,7 +11509,7 @@ int main(int argc, char** argv)
     bool web_mark = false, web_mark_said = false;
     if (net && kWebUi) {
         cards = std::make_unique<WebCards>(&persist);
-        cards->set_card([&sys, &library, root = dirs.root] {
+        cards->set_card([&sys, &library, root = dirs.root, data = dirs.data] {
             WebCard c;
             if (sys && sys->sd_state() != SdState::Mounted)
                 return c;
@@ -11448,6 +11519,7 @@ int main(int argc, char** argv)
             c.cid = sys ? sys->card_cid() : nullptr;
             c.data = library.card_data_dir();
             c.need = [&library, d = c.data] { return library.store().floor_for(d); };
+            c.reserve = [data] { return slot_reserve(data, board::kPlayerPkg); };
             return c;
         });
         cards->set_outer([&persist, &rd] { return (uint32_t)persist.card_writes() + rd.mtp_events.load(); });
@@ -12551,6 +12623,8 @@ int main(int argc, char** argv)
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
                      library.scan_ok(), library.scan_not_read(), library.scan_fails(), raw_faults,
                      raw_faults ? library.scan_card() : std::string());
+        if constexpr (board::kPlayerPkg)
+            app.set_unit_low(library.store().unit_low(), nms);
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;
@@ -12827,6 +12901,11 @@ int main(int argc, char** argv)
             std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n";
             if (!write_atomic(dirs.run + "/funeos.rescue", hand.data(), hand.size()))
                 fprintf(stderr, "funeos: %s/funeos.rescue not written\n", dirs.run.c_str());
+            running = false;
+        }
+        if (running && !powered_off && !app.power_shown() && app.builtin_wanted()) {
+            if (!write_atomic(dirs.run + "/funeos.player", "remove\n", 7))
+                fprintf(stderr, "funeos: %s/funeos.player not written\n", dirs.run.c_str());
             running = false;
         }
 #ifdef FD_BOARD_A105

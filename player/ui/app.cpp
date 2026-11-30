@@ -9627,10 +9627,13 @@ void App::dialog_accept(int64_t now)
         } else if (over_ == Over::Guard && guard_go_ == GuardGo::UsbDac) {
             guard_go_ = GuardGo::UsbAnswer;
         }
-    } else if (item == "update firmware" && dialog_ == DialogKind::FwPick) {
+    } else if ((item == "update firmware" || item == "update player") && dialog_ == DialogKind::FwPick) {
         fw_go(false, now);
     } else if (item == "keep as known good" && dialog_ == DialogKind::FwKeep) {
         fw_go(true, now);
+    } else if (item == "use built in" && dialog_ == DialogKind::BuiltIn) {
+        kbd_.close();
+        builtin_ = true;
     } else if (item == "update firmware") {
         if (sys_ && sys_->update_run()) {
             upd_confirmed_ = true;
@@ -9786,14 +9789,27 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::FwReady:
         fw_list_ = e.fw;
         fw_checking_.clear();
-        if (fw_list_.update && fw_list_.record)
+        for (FwImage& m : fw_list_.rows)
+            if (m.package)
+                m.running = pkg_ && m.version == version_;
+        if (fw_list_.update && fw_list_.record) {
             toast_.show(now, "update.upt blocks flashing",
                         fw_list_.update_ours ? "move it aside in recovery firmware" : "remove it on a computer");
-        else
+            auto image = [](const FwImage& m) { return !m.package; };
+            fw_list_.rows.erase(std::remove_if(fw_list_.rows.begin(), fw_list_.rows.end(), image), fw_list_.rows.end());
+            fw_pending_ = !fw_list_.rows.empty();
+        } else {
             fw_pending_ = true;
+        }
         break;
     case SysEvent::FwChecked:
         fw_checking_.clear();
+        if (e.img.package && !e.ok) {
+            toast_.show(now, e.img.title + " not installed",
+                        e.upt.why == "cancelled" ? "the card was busy, pick it again"
+                                                 : fw_pl_why(e.img.word, "for fune " + e.img.pin_version));
+            break;
+        }
         if (!e.ok || (fw_keep_ && (e.img.damaged || e.img.cls != FwClass::Signed))) {
             toast_.show(now, e.img.title + (fw_keep_ ? " not kept" : " not installed"),
                         e.upt.why == "cancelled" ? "the card was busy, pick it again" : "file damaged");
@@ -9805,7 +9821,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::UpdateFailed: {
         upd_hold_ = false;
         fw_norec_ = false;
-        if (board::kUpdateKind == board::UpdateKind::A105Ab && e.update == UpdateNote::Result)
+        if ((board::kUpdateKind == board::UpdateKind::A105Ab || board::kPlayerPkg) && e.update == UpdateNote::Result)
             toast_.show(now, e.upt.title.empty() ? "update failed" : e.upt.title, e.upt.other);
         else if (e.update == UpdateNote::Other)
             toast_.show(now, "update failed", "remove " + e.upt.other);
@@ -14509,6 +14525,9 @@ void App::about_info(SettingsInfo& i) const
             i.pcm_format = dop ? "DOP" : f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
     }
     i.adb_off = sys_ && sys_->usb_adb_down();
+    i.package = pkg_;
+    i.firmware = pkg_ && sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : "";
+    i.unit_low = unit_low_;
 #ifdef FD_GL
     i.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
 #endif
@@ -15118,8 +15137,8 @@ void App::fw_ask(const FwImage& m, bool keep, int64_t now)
         if (r.known)
             k = r.title;
     bool rec = fw_list_.record;
-    fw_dialog(DialogKind::FwPick, fw_title(m), fw_body(m, k, rec), "update firmware", "keep firmware",
-              [&] { return fw_body(m, "", rec); }, now);
+    fw_dialog(DialogKind::FwPick, fw_title(m), fw_body(m, k, rec), m.package ? "update player" : "update firmware",
+              m.package ? "keep player" : "keep firmware", [&] { return fw_body(m, "", rec); }, now);
 }
 
 void App::fw_go(bool keep, int64_t now)
@@ -15134,6 +15153,15 @@ void App::fw_go(bool keep, int64_t now)
     kbd_.close();
     rescue_line_ = line;
     rescue_ = true;
+}
+
+void App::set_unit_low(bool low, int64_t now)
+{
+    if (low && !low_told_) {
+        low_told_ = true;
+        toast_.show(now, "unit storage low", "about > built in player frees room");
+    }
+    unit_low_ = low;
 }
 
 void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now)
@@ -15416,10 +15444,6 @@ void App::row_accept(int64_t now)
     if (sheet_.firmware) {
         if (!fw_checking_.empty())
             return;
-        if (fw_list_.k_bad && it.path != "\nrecovery" && it.path != "\nkeep") {
-            toast_.show(now, "the known good copy is damaged", "");
-            return;
-        }
         if (it.path == "\nrecovery") {
             close_row_sheet(false, now);
             fw_recovery_ = fw_norec_ = true;
@@ -15433,6 +15457,10 @@ void App::row_accept(int64_t now)
                 m = &r;
         if (!m)
             return;
+        if (fw_list_.k_bad && !keep && !m->package) {
+            toast_.show(now, "the known good copy is damaged", "");
+            return;
+        }
         fw_keep_ = keep;
         if (m->known) {
             fw_pick_ = *m;
@@ -15441,6 +15469,15 @@ void App::row_accept(int64_t now)
         }
         if (fw_name(m->version, "", "") != m->version) {
             toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "file damaged");
+            return;
+        }
+        if (m->word == "pin") {
+            toast_.show(now, "for fune " + m->pin_version,
+                        "this unit runs fune " + (sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : ""));
+            return;
+        }
+        if (m->word == "older") {
+            toast_.show(now, m->title + " not installed", "older");
             return;
         }
         if (!sys_ || !sys_->fw_check(*m)) {
@@ -15485,6 +15522,11 @@ void App::row_accept(int64_t now)
     }
     if (sheet_.row && SettingsPage::led_state_key(sheet_.row_key)) {
         open_led_form(it.key, now);
+        return;
+    }
+    if (it.key == SettingsPage::Key::BuiltIn) {
+        close_row_sheet(false, now);
+        builtin_ask_ = true;
         return;
     }
     if (it.key == SettingsPage::Key::Update) {
@@ -38701,6 +38743,11 @@ void App::frame_at(int64_t now, Presenter& p)
         backup_pick_ = std::move(backup_ask_);
         backup_ask_.clear();
         open_dialog(DialogKind::ImportSettings, "import settings?", {"import settings", "keep settings"}, 1, now);
+    }
+    if (builtin_ask_ && over_ == Over::None && page_settled()) {
+        builtin_ask_ = false;
+        fw_dialog(DialogKind::BuiltIn, "built in player?", {"fune " + version_ + " is removed", "the card copy stays"},
+                  "use built in", "keep player", nullptr, now);
     }
     if (update_pending_ && over_ == Over::None && page_settled()) {
         update_pending_ = false;

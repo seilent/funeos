@@ -2846,8 +2846,10 @@ std::shared_ptr<WebCardJob> WebCards::prep(uint32_t mtp, std::shared_ptr<const S
         st->map_for(snap.get());
         job->more = !st->gone_size.empty();
         struct statvfs dv {};
-        if (!c.data.empty() && c.need && statvfs(c.data.c_str(), &dv) == 0)
-            job->data_low = (uint64_t)dv.f_bavail * dv.f_frsize < 2 * c.need();
+        if (!c.data.empty() && c.need && statvfs(c.data.c_str(), &dv) == 0) {
+            uint64_t r = c.reserve ? c.reserve() : 0, need = c.need() - r;
+            job->data_low = (uint64_t)dv.f_bavail * dv.f_frsize < 2 * need + r;
+        }
         job->finish();
     });
     return job;

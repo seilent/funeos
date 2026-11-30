@@ -272,7 +272,7 @@ private:
     bool hold_ = false;
     UptChecker upt_;
     FwLister fw_;
-    std::string fw_build_, fw_version_;
+    std::string fw_build_, fw_version_, data_;
     UptStamp upt_stamp_;
     UptInfo upt_info_;
     uint32_t upt_floor_ = sig::running_seq();

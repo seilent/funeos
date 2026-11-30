@@ -41,7 +41,8 @@ struct SettingsInfo {
     int64_t card_free = -1, card_total = -1;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
     bool suspend = false, rescue = false, reboot = false;
-    bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false;
+    bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
+    std::string firmware;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
     bool restorable = false;
@@ -68,7 +69,8 @@ struct SettingsInfo {
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy && card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
-               scrob_parked == o.scrob_parked && services == o.services
+               scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low &&
+               firmware == o.firmware && services == o.services
 #ifdef FD_BOARD_A105
                && restorable == o.restorable
 #endif
@@ -223,6 +225,9 @@ public:
 #endif
         Adb,
         Artists,
+        Firmware,
+        UnitStorage,
+        BuiltIn,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

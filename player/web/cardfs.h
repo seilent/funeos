@@ -124,7 +124,7 @@ struct WebCard {
     std::string root, dir, id, data, jail;
     uint64_t key = 0;
     std::function<std::string()> cid;
-    std::function<uint64_t()> need;
+    std::function<uint64_t()> need, reserve;
     bool same() const { return !cid || cid() == id; }
     std::string web_parent() const { return jail.empty() ? dir : root + "/" + jail; }
     const char* web_name() const { return jail.empty() ? kWebDir : kWebDevDir; }

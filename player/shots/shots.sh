@@ -159,6 +159,9 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:bootlogo:port settings:500:bootlogo:confirm settings:500:bootlogo:reset)
 [[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag)
 [[ $board == v1 ]] && shot_list+=(settings:500:about:adboff)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package settings:500:package:pin
+    settings:500:package:confirm settings:500:package:result settings:500:package:low settings:500:about:package
+    settings:500:about:package:low settings:500:builtin)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet

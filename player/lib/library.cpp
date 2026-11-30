@@ -102,7 +102,7 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool 
     cards_ = cards;
     scan_ok_ = !cards;
     if (cards) {
-        store_.attach(o.data_dir, persist);
+        store_.attach(o.data_dir, persist, o.pkg);
         store_.keep_spot();
         store_.tidy();
     }

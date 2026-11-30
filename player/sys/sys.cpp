@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../lib/cards.h"
 #include "../lib/util.h"
 #include "a105upt.h"
 
@@ -67,6 +70,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     if (!fw_hex32(fw_build_))
         fw_build_.clear();
     fw_version_ = trim(read_small(root + "/etc/funeos/version"));
+    data_ = data_dir;
 }
 
 bool Sys::open() { return sock_.open(); }
@@ -105,6 +109,21 @@ void Sys::start(int64_t now)
             ve.part = trim(read_small(vf));
             log_info("funeos: toast vendor %s\n", ve.part.empty() ? "none" : ve.part.c_str());
             push(ve);
+        }
+    }
+    if constexpr (board::kPlayerPkg) {
+        std::string res = data_ + "/player.result", line;
+        struct stat st;
+        std::vector<uint8_t> b;
+        if (lstat(res.c_str(), &st) == 0 && S_ISREG(st.st_mode) && read_file(res, b, 4096, O_NOFOLLOW | O_NONBLOCK))
+            line = trim(std::string(b.begin(), b.end()));
+        ::unlink(res.c_str());
+        if (!line.empty()) {
+            UptInfo info;
+            std::pair<std::string, std::string> t = fw_pl_result(line);
+            info.title = t.first;
+            info.other = t.second;
+            update_note(UpdateNote::Result, ("result " + line).c_str(), info);
         }
     }
     if (board::kGadget == board::Gadget::Configfs && usb_start_set_)
@@ -308,14 +327,15 @@ bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line)
     if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
         return false;
     if (!m.known && (!upt_stamp(upt_root_ + "/" + m.name, now) || now.size != m.size || now.mtime != m.mtime)) {
-        update_note(UpdateNote::Bad, "file changed since the check");
+        if (!m.package)
+            update_note(UpdateNote::Bad, "file changed since the check");
         return false;
     }
     if (!battery_ok()) {
         update_note(UpdateNote::Battery, "battery low at confirm");
         return false;
     }
-    line = keep ? fw_keep_handoff(m) : fw_handoff(m);
+    line = m.package ? fw_pl_handoff(m, cards_need(data_)) : keep ? fw_keep_handoff(m) : fw_handoff(m);
     return true;
 }
 

@@ -335,18 +335,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
             sub = "battery under " + std::to_string(atoi(l.c_str() + want + 7)) + "%, charge or plug in first";
     } else if (id == "plinstall") {
         line = title + " not installed";
-        sub = l == "signature" || l == "size"      ? "file damaged"
-              : l == "key"                         ? "signed with an unknown key"
-              : l == "board"                       ? "not for this player"
-              : l == "file"                        ? "the file did not read"
-              : l == "firmware" || l == "unsigned" ? "not a player package"
-              : l == "pin" || l == "trust"         ? "not for this firmware"
-              : l == "older"                       ? "older"
-              : l == "dev"                         ? "remove the dev binary first"
-              : l == "space"                       ? "not enough room on the unit"
-              : l == "changed"                     ? "the file changed since it was picked"
-              : l == "busy"                        ? "try again in a minute"
-                                                   : l;
+        sub = fw_pl_why(l, "not for this firmware");
     } else if (id == "set") {
         sub = busy                                        ? "try again in a minute"
               : head(l, "set: funeos is running")         ? "funeos is running"

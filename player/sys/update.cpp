@@ -2,15 +2,20 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
 #include "../board/board.h"
+#include "../bt/spawn.h"
 #include "../core/clock.h"
+#include "../core/ifaces.h"
 #include "../lib/md5.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
@@ -148,6 +153,117 @@ UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor
     return UptCheck::Ok;
 }
 
+static_assert(kPlslotIface == 1);
+
+constexpr char kPlslot[] = "/usr/bin/funeos-plslot";
+constexpr int64_t kPlCheckMs = 120000;
+
+int pl_run(const std::vector<std::string>& argv, int64_t bound_ms, const std::atomic<bool>* cancel, std::string& out,
+           bool& cut)
+{
+    int p[2];
+    cut = false;
+    if (pipe2(p, O_CLOEXEC) != 0)
+        return -1;
+    pid_t pid = spawn(argv, p[1]);
+    close(p[1]);
+    if (pid < 0) {
+        fprintf(stderr, "funeos: %s %s not started: %s\n", argv[0].c_str(), argv[1].c_str(), strerror(errno));
+        close(p[0]);
+        return -1;
+    }
+    int64_t end = clock_ms(CLOCK_MONOTONIC) + bound_ms;
+    for (;;) {
+        int64_t left = end - clock_ms(CLOCK_MONOTONIC);
+        if (left <= 0 || (cancel && cancel->load())) {
+            cut = true;
+            break;
+        }
+        pollfd f{p[0], POLLIN, 0};
+        int r = poll(&f, 1, (int)std::min<int64_t>(left, 100));
+        if (r < 0 && errno != EINTR)
+            break;
+        if (r <= 0)
+            continue;
+        char buf[512];
+        ssize_t n = read(p[0], buf, sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        out.append(buf, (size_t)n);
+    }
+    close(p[0]);
+    if (cut)
+        ::kill(-pid, SIGKILL);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+    }
+    out.erase(out.find_last_of('\n') + 1);
+    return cut || !WIFEXITED(st) ? -1 : WEXITSTATUS(st);
+}
+
+std::vector<FwImage> pl_list(const FwWalk& w, const std::atomic<bool>* cancel, FwList& L)
+{
+    std::vector<FwImage> pk = w.packages, got;
+    fw_newest(pk);
+    if (pk.size() > (size_t)kFwIdentify) {
+        L.not_read += (int)pk.size() - kFwIdentify;
+        L.cut = true;
+        pk.resize(kFwIdentify);
+    }
+    if (pk.empty())
+        return got;
+    std::vector<std::string> argv = {kPlslot, "list"};
+    for (const FwImage& m : pk)
+        argv.push_back(m.path);
+    std::string out;
+    bool cut = false;
+    int rc = pl_run(argv, kFwBudgetMs, cancel, out, cut);
+    std::vector<std::string> ls = lines(out);
+    if (rc != 0)
+        fprintf(stderr, "funeos: %s list exit %d%s, %zu of %zu read\n", kPlslot, rc, cut ? " at its bound" : "",
+                ls.size(), pk.size());
+    for (size_t i = 0; i < pk.size(); i++) {
+        if (i >= ls.size()) {
+            L.not_read++;
+            L.timed = L.timed || cut;
+            continue;
+        }
+        FwImage m = pk[i];
+        if (!fw_pl_read(ls[i], m))
+            m.word.clear();
+        got.push_back(m);
+    }
+    return got;
+}
+
+UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* cancel)
+{
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (int64_t)st.st_size != m.size ||
+        (int64_t)st.st_mtime != m.mtime) {
+        m.word = "changed";
+        return UptCheck::Bad;
+    }
+    std::string out;
+    bool cut = false;
+    int rc = pl_run({kPlslot, "check", path}, kPlCheckMs, cancel, out, cut);
+    if (cancel && cancel->load())
+        return UptCheck::Cancelled;
+    std::vector<std::string> ls = lines(out);
+    FwImage c;
+    bool read = !ls.empty() && fw_pl_read(ls[0], c);
+    m.word = cut ? "bound" : read ? c.word : "";
+    if (rc == 0 && m.word == "ok" && (c.version != m.version || c.seq != m.seq))
+        m.word = "changed";
+    if (rc == 0 && m.word == "ok")
+        return UptCheck::Ok;
+    fprintf(stderr, "funeos: %s check exit %d%s, %s\n", kPlslot, rc, cut ? " at its bound" : "",
+            ls.empty() ? "no line" : ls[0].c_str());
+    return UptCheck::Bad;
+}
+
 }
 
 std::string md5_hex(const void* data, size_t n)
@@ -268,6 +384,8 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, const
         got.push_back(m);
     }
     fw_collect(L, got, kok ? &k : nullptr, running, ksize);
+    if constexpr (board::kPlayerPkg)
+        fw_packages(L, pl_list(w, cancel, L));
     return L;
 }
 
@@ -313,7 +431,8 @@ bool FwLister::check(const std::string& card, const FwImage& m, uint32_t floor)
     img_ = m;
     th_ = std::thread([this, card, floor] {
         lower_priority(10, true);
-        checked_ = fw_check(card + "/" + img_.name, floor, img_, &cancel_);
+        checked_ = img_.package ? pl_check(card + "/" + img_.name, img_, &cancel_)
+                                : fw_check(card + "/" + img_.name, floor, img_, &cancel_);
         done_ = true;
     });
     return true;

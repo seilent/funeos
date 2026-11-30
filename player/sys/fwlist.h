@@ -18,13 +18,13 @@ enum class FwClass : uint8_t { Signed, UnknownKey, Unsigned, Hidden, Unread };
 enum class FwHide : uint8_t { None, Old, NoCardfw, Board, NoForm, Disagree };
 
 struct FwImage {
-    std::string path, name, version, build, key, title, folder;
+    std::string path, name, version, build, key, title, folder, pin_version, word;
     FwClass cls = FwClass::Unread;
     FwHide hide = FwHide::None;
     uint32_t seq = 0;
     int64_t size = -1, mtime = -1;
     bool older = false, test = false, id = false, cardfw = false, rescue = false;
-    bool root = false, known = false, running = false, damaged = false, update = false;
+    bool root = false, known = false, running = false, damaged = false, update = false, package = false;
 };
 
 struct FwRecord {
@@ -32,7 +32,7 @@ struct FwRecord {
 };
 
 struct FwWalk {
-    std::vector<FwImage> found;
+    std::vector<FwImage> found, packages;
     std::string root, update_path;
     int entries = 0;
     bool capped = false, timed = false, update = false;
@@ -73,5 +73,10 @@ bool fw_own_player(const std::string& exe, bool safe);
 std::string fw_line(const FwList& L, const FwLineCtx& c);
 std::string fw_handoff(const FwImage& m);
 std::string fw_keep_handoff(const FwImage& m);
+bool fw_pl_read(const std::string& line, FwImage& m);
+std::pair<std::string, std::string> fw_pl_result(const std::string& line);
+void fw_packages(FwList& L, std::vector<FwImage> got);
+std::string fw_pl_why(const std::string& word, const std::string& pin);
+std::string fw_pl_handoff(const FwImage& m, uint64_t need);
 
 }

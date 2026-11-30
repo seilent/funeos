@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -34,10 +35,13 @@ std::string card_text(const CardId& c);
 bool card_parse(const std::string& text, CardId& c);
 int card_sample(const std::string& dir, const std::string& card_root);
 uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin);
+uint64_t cards_need(const std::string& data_dir);
+uint64_t slot_reserve(const std::string& data_dir, bool pkg);
+uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_t floor, uint64_t margin, bool pkg);
 
 class CardStore {
 public:
-    void attach(const std::string& data_dir, Persist* p);
+    void attach(const std::string& data_dir, Persist* p, bool pkg);
     void keep_spot();
     const std::string& root() const { return root_; }
     std::string find(const CardId& c) const;
@@ -46,7 +50,8 @@ public:
     void finish_tmp();
     bool adopt(const std::string& dir, const CardId& c, const std::string& card_root);
     void prune(const std::string& keep);
-    uint64_t floor_for(const std::string& keep) const { return card_need(keep, floor, margin); }
+    bool unit_low() const { return low_; }
+    uint64_t floor_for(const std::string& keep) const { return card_floor(data_, keep, floor, margin, pkg_); }
     void drop(const CardId& c);
     void wipe(const std::string& dir);
     void tidy();
@@ -62,7 +67,9 @@ private:
 
     std::string data_, root_, spot_;
     Persist* persist_ = nullptr;
+    bool pkg_ = false;
     std::vector<std::string> gone_;
+    std::atomic<bool> low_{false};
 };
 
 }

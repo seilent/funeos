@@ -1857,6 +1857,9 @@ public:
         keepk_own_ = own;
         keepk_healthy_ = std::move(healthy);
     }
+    void set_package(bool on) { pkg_ = on; }
+    void set_unit_low(bool low, int64_t now);
+    bool builtin_wanted() const { return builtin_; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t screen_off_from() const { return std::max(last_input_, unplug_at_); }
@@ -1960,7 +1963,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
-        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery,
+        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -4183,6 +4186,7 @@ private:
     std::string fw_checking_, rescue_line_;
     bool fw_pending_ = false, fw_asking_ = false, fw_keep_ = false, fw_recovery_ = false, fw_norec_ = false,
          keepk_own_ = false;
+    bool pkg_ = false, unit_low_ = false, low_told_ = false, builtin_ask_ = false, builtin_ = false;
     std::function<bool()> keepk_healthy_;
     Lyrics lyrics_;
     Dir lyr_dir_ = Dir::Ltr;

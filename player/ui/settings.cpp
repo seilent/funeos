@@ -1654,6 +1654,8 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
     std::vector<Item> out;
     out.push_back({Key::Version, "fune " + info.version, "", true, true});
     out.push_back({Key::Credit, "seilent", "", true, true});
+    if (info.package)
+        out.push_back({Key::Firmware, "firmware", info.firmware, true});
     out.push_back({Key::Binary, info.binary, "", true, true});
     if (info.card && info.card_free >= 0 && info.card_total > 0) {
         std::string left = card_size_word((uint64_t)info.card_free);
@@ -1673,8 +1675,12 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
 #endif
     if (info.adb_off)
         out.push_back({Key::Adb, "adb", "off", true});
+    if (info.unit_low)
+        out.push_back({Key::UnitStorage, "unit storage", "low", true});
     if (info.sys)
         out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
+    if (info.package)
+        out.push_back({Key::BuiltIn, "built in player", ""});
     return out;
 }
 

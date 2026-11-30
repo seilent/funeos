@@ -10,6 +10,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "index.h"
 #include "persist.h"
@@ -195,11 +196,31 @@ uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin)
     return std::max(floor, files + margin) + kLauncherMargin;
 }
 
-void CardStore::attach(const std::string& data_dir, Persist* p)
+uint64_t cards_need(const std::string& data_dir)
+{
+    uint64_t need = 0;
+    std::string root = data_dir + "/" + kCardsDir;
+    for (const std::string& e : names_in(root, true))
+        need = std::max(need, card_need(root + "/" + e, kCardFloor, kCardMargin));
+    return need;
+}
+
+uint64_t slot_reserve(const std::string& data_dir, bool pkg)
+{
+    return pkg && exists(data_dir + "/player") ? kStageReserve : 0;
+}
+
+uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_t floor, uint64_t margin, bool pkg)
+{
+    return card_need(dir, floor, margin) + slot_reserve(data_dir, pkg);
+}
+
+void CardStore::attach(const std::string& data_dir, Persist* p, bool pkg)
 {
     data_ = data_dir;
     root_ = data_dir + "/" + kCardsDir;
     persist_ = p;
+    pkg_ = pkg;
     if (!free_bytes)
         free_bytes = [d = data_]() -> uint64_t {
             struct statvfs v;
@@ -394,9 +415,21 @@ void CardStore::prune(const std::string& keep)
     auto stale = [this](const std::string& g) { return !exists(root_ + "/" + g); };
     gone_.erase(std::remove_if(gone_.begin(), gone_.end(), stale), gone_.end());
     uint64_t free = free_bytes ? free_bytes() : UINT64_MAX;
-    uint64_t need = card_need(keep, floor, margin);
-    if (free >= need)
+    bool slot = pkg_ && exists(data_ + "/player");
+    uint64_t need = floor_for(keep);
+    if (free >= need) {
+        low_ = false;
         return;
+    }
+    if (slot) {
+        if (drop_cache)
+            free += drop_cache();
+        low_ = free < need;
+        if (low_)
+            fprintf(stderr, "funeos: cards: %llu kB short with a player package, no card dir dropped\n",
+                    (unsigned long long)((need - free) >> 10));
+        return;
+    }
     uint64_t dev = 0;
     struct stat ds;
     if (!dev_bin.empty() && stat(data_.c_str(), &ds) == 0)

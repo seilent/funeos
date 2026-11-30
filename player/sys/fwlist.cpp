@@ -7,6 +7,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+#include "../core/ifaces.h"
+
 namespace fd {
 
 namespace {
@@ -86,6 +88,19 @@ std::string dev_short(const std::string& v)
 bool signed_row(const FwImage& m) { return m.cls == FwClass::Signed && !m.damaged; }
 
 int group(const FwImage& m) { return signed_row(m) || m.known ? 0 : 1; }
+
+void mark_folders(std::vector<FwImage>& rows)
+{
+    for (FwImage& m : rows) {
+        int same = 0;
+        for (const FwImage& o : rows)
+            same += o.title == m.title;
+        if (same < 2)
+            continue;
+        size_t sl = m.name.rfind('/');
+        m.folder = sl == std::string::npos ? "card root" : fw_shown(m.name.substr(0, sl), "", m.name.substr(0, sl));
+    }
+}
 
 }
 
@@ -173,7 +188,8 @@ FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int6
                 continue;
             }
             struct stat st;
-            if (!ends(ln, ".upt") || ln.find(".part.") != std::string::npos || (top && ln == own) ||
+            bool pkg = ends(ln, ".fnpl");
+            if ((!pkg && !ends(ln, ".upt")) || ln.find(".part.") != std::string::npos || (top && ln == own) ||
                 lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
                 continue;
             if (top && ln == "update.upt") {
@@ -186,7 +202,8 @@ FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int6
             m.name = full.substr(card.size() + 1);
             m.size = (int64_t)st.st_size;
             m.mtime = (int64_t)st.st_mtime;
-            L.found.push_back(m);
+            m.package = pkg;
+            (pkg ? L.packages : L.found).push_back(m);
         }
         closedir(d);
     }
@@ -300,15 +317,7 @@ std::vector<FwImage> fw_order(std::vector<FwImage> imgs, const std::string& runn
         if (!clash)
             m.title = s;
     }
-    for (FwImage& m : rows) {
-        int same = 0;
-        for (const FwImage& o : rows)
-            same += o.title == m.title;
-        if (same < 2)
-            continue;
-        size_t sl = m.name.rfind('/');
-        m.folder = sl == std::string::npos ? "card root" : fw_shown(m.name.substr(0, sl), "", m.name.substr(0, sl));
-    }
+    mark_folders(rows);
     return rows;
 }
 
@@ -324,9 +333,15 @@ const char* fw_word(const FwImage& m)
 std::string fw_value(const FwImage& m)
 {
     std::vector<std::string> v;
-    if (m.running && (m.known || signed_row(m)))
+    if (m.running && (m.known || signed_row(m) || m.package))
         v.push_back("running");
-    if (m.known) {
+    if (m.package) {
+        v.push_back("player");
+        if (m.older)
+            v.push_back("older");
+        if (m.word == "pin")
+            v.push_back("for fune " + m.pin_version);
+    } else if (m.known) {
         v.push_back("known good");
     } else if (signed_row(m)) {
         if (m.older)
@@ -346,6 +361,8 @@ std::string fw_value(const FwImage& m)
 
 std::string fw_title(const FwImage& m)
 {
+    if (m.package)
+        return "player " + m.version;
     std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
     if (m.known && !signed_row(m))
         return "known good " + v;
@@ -360,6 +377,8 @@ std::string fw_title(const FwImage& m)
 
 std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string& k, bool record)
 {
+    if (m.package)
+        return {"restarts the player, the firmware stays", "to go back: about > built in player"};
     std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
     bool sg = signed_row(m);
     std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to come back, hold volume up at power on" : "";
@@ -507,8 +526,8 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
         return std::to_string(L.not_listed) + (L.not_listed == 1 ? " file" : " files") +
                " not listed: too old, unsigned or for another player";
     if (L.not_read > 0)
-        return std::string(L.cut ? "stopped after 32 images, " : "stopped after 5 s, ") + std::to_string(L.not_read) +
-               (L.not_read == 1 ? " file" : " files") + " not read";
+        return std::string(L.cut ? "stopped after 32 images, " : L.timed ? "stopped after 5 s, " : "") +
+               std::to_string(L.not_read) + (L.not_read == 1 ? " file" : " files") + " not read";
     if (L.capped)
         return L.walk_timed ? "stopped after 3 s, put images nearer the card root"
                             : "stopped after 4096 files, put images nearer the card root";
@@ -530,6 +549,83 @@ std::string fw_keep_handoff(const FwImage& m)
 {
     return "keepk " + m.version + " " + std::to_string(m.seq) + " " + std::to_string(m.size) + " " +
            std::to_string(m.mtime) + " " + m.build + " " + m.name;
+}
+
+static_assert(kPlslotIface == 1);
+
+bool fw_pl_read(const std::string& line, FwImage& m)
+{
+    std::string rest;
+    std::vector<std::string> f = fields(line, 3, rest);
+    if (f.empty()) {
+        if (line.empty() || !plain(line) || line.find(' ') != std::string::npos)
+            return false;
+        m.word = line;
+        return true;
+    }
+    if ((f[0] != "ok" && f[0] != "older" && f[0] != "pin") || !name_ok(f[1]) || !digits(f[2], 10) ||
+        strtoull(f[2].c_str(), nullptr, 10) > 0xffffffffull || !name_ok(rest))
+        return false;
+    m.word = f[0];
+    m.version = f[1];
+    m.seq = (uint32_t)strtoull(f[2].c_str(), nullptr, 10);
+    m.pin_version = rest;
+    return true;
+}
+
+std::pair<std::string, std::string> fw_pl_result(const std::string& line)
+{
+    size_t c = line.find(": ");
+    if (c != std::string::npos)
+        return {line.substr(0, c), line.substr(c + 2)};
+    return {line, ends(line, " installed") ? "player updated" : ""};
+}
+
+void fw_packages(FwList& L, std::vector<FwImage> got)
+{
+    std::vector<FwImage> pk;
+    for (FwImage& m : got) {
+        if (m.word != "ok" && m.word != "older" && m.word != "pin") {
+            (m.word == "file" ? L.not_read : L.not_listed)++;
+            continue;
+        }
+        m.older = m.word == "older";
+        m.title = "fune " + m.version;
+        pk.push_back(m);
+    }
+    std::stable_sort(pk.begin(), pk.end(), [](const FwImage& a, const FwImage& b) {
+        return a.seq != b.seq ? a.seq > b.seq : a.path < b.path;
+    });
+    mark_folders(pk);
+    for (const FwImage& p : pk)
+        L.rows.insert(std::find_if(L.rows.begin(), L.rows.end(),
+                                   [&](const FwImage& r) { return !r.package && (group(r) != 0 || r.seq < p.seq); }),
+                      p);
+}
+
+std::string fw_pl_why(const std::string& w, const std::string& pin)
+{
+    return w == "signature" || w == "size"      ? "file damaged"
+           : w == "key"                         ? "signed with an unknown key"
+           : w == "board"                       ? "not for this player"
+           : w == "firmware" || w == "unsigned" ? "not a player package"
+           : w == "pin"                         ? pin
+           : w == "trust"                       ? "not for this firmware"
+           : w == "older"                       ? "older"
+           : w == "dev"                         ? "remove the dev binary first"
+           : w == "space"                       ? "not enough room on the unit"
+           : w == "changed"                     ? "the file changed since it was picked"
+           : w == "busy"                        ? "try again in a minute"
+           : w == "bound"                       ? "the check took too long"
+                                                : "the file did not read";
+}
+
+static_assert(kHandoffIface == 1);
+
+std::string fw_pl_handoff(const FwImage& m, uint64_t need)
+{
+    return "player " + m.version + " " + std::to_string(m.seq) + " " + std::to_string(m.size) + " " +
+           std::to_string(m.mtime) + " " + std::to_string(need) + " " + m.name;
 }
 
 }

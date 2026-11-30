@@ -70,9 +70,9 @@ seq=$("$repo/build/sign/fwseq.sh" "$version")
 testkey=${FUNEOS_SIG_TESTKEY:-0} fwtest=${FUNEOS_SIG_FWTEST:-0}
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
 [[ $fwtest == 0 || $fwtest == 1 ]] || { echo "build.sh: FUNEOS_SIG_FWTEST $fwtest, want 0 or 1" >&2; exit 2; }
-[[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+[[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
     { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
-[[ $fwtest == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+[[ $fwtest == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
     { echo "build.sh: FUNEOS_SIG_FWTEST=1 with the release version $version" >&2; exit 2; }
 [[ $fwtest == 1 && $board != a105 ]] && { echo "build.sh: FUNEOS_SIG_FWTEST=1 on board $board, want a105" >&2; exit 2; }
 [[ $fwtest == 1 && $testkey == 1 ]] && { echo "build.sh: FUNEOS_SIG_FWTEST=1 with FUNEOS_SIG_TESTKEY=1, want one" >&2; exit 2; }
@@ -81,11 +81,11 @@ trust=release
 [[ $testkey == 1 ]] && trust=testkey
 con=${FUNEOS_CON:-0}
 [[ $con == 0 || $con == 1 ]] || { echo "build.sh: FUNEOS_CON $con, want 0 or 1" >&2; exit 2; }
-[[ $con == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+[[ $con == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
     { echo "build.sh: FUNEOS_CON=1 with the release version $version" >&2; exit 2; }
 hooks=${FUNEOS_WEB_HOOKS:-0}
 [[ $hooks == 0 || $hooks == 1 ]] || { echo "build.sh: FUNEOS_WEB_HOOKS $hooks, want 0 or 1" >&2; exit 2; }
-[[ $hooks == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+[[ $hooks == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
     { echo "build.sh: FUNEOS_WEB_HOOKS=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
 [[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }

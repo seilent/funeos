@@ -75,7 +75,8 @@ grep -qaF 'FUNEOS_WEB_HOOKS 1' "$bin" || rc=$?
 tags=$(grep -aoE 'FUNEOS_VERSION [A-Za-z0-9._+-]+' "$bin" | sort -u) || true
 [[ -n $tags && $tags != *$'\n'* ]] || { echo "web-legs.sh: $bin holds no single version tag: '${tags//$'\n'/, }'" >&2; exit 1; }
 version=${tags#FUNEOS_VERSION }
-[[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "web-legs.sh: $bin is the release version $version" >&2; exit 1; }
+[[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] ||
+    { echo "web-legs.sh: $bin is the release version $version" >&2; exit 1; }
 want=$(md5sum < "$bin" | cut -c1-32)
 hwant=$(md5sum < "$helper" | cut -c1-32)
 bin_kib=$((($(wc -c < "$bin") + 1023) / 1024))

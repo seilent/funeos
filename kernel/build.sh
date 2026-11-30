@@ -49,12 +49,15 @@ source_assets() {
         "$(basename "$aic")")
 }
 
+dev=
 case ${1:-all} in
     hash) [[ -z ${2:-} || $2 == ap80 ]] || die "usage: kernel/build.sh hash [ap80]"; tree_hash "${2:-}"; exit 0 ;;
     source) [[ -n ${2:-} ]] || die "usage: kernel/build.sh source DIR"; source_assets "$2"; exit 0 ;;
-    parity | all | abineg | ap80) level=${1:-all} ;;
-    *) echo "usage: kernel/build.sh [all | parity | abineg | ap80 | hash [ap80] | source DIR]" >&2; exit 2 ;;
+    parity | all | abineg) level=${1:-all} ;;
+    ap80) level=ap80 dev=${2:-} ;;
+    *) echo "usage: kernel/build.sh [all | parity | abineg | ap80 [DEV] | hash [ap80] | source DIR]" >&2; exit 2 ;;
 esac
+[[ -z $dev || ( $dev != base && -f $here/configs/ap80-$dev.config ) ]] || die "no dev fragment kernel/configs/ap80-$dev.config"
 
 [[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"
 [[ $level == ap80 || ( -f $stock/xImage && -d $stock/rootfs/module_driver ) ]] || die "no stock V1 xImage and rootfs in $stock"
@@ -127,12 +130,15 @@ epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$here/.." log -1 --form
 [[ $epoch =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH $epoch, want seconds"
 inner=(bash /kernel/build-in.sh "$level" "$(nproc)" "$hash")
 if [[ $level == ap80 ]]; then
-    log=$out/ap80/build.log
-    mkdir -p "$out/ap80"
-    SOURCE_DATE_EPOCH=$epoch "$here/initramfs-ap80/build.sh" "$out/ap80/initramfs" > "$out/ap80/initramfs.log" 2>&1 ||
-        { tail -n 30 "$out/ap80/initramfs.log"; die "initramfs build failed, log $out/ap80/initramfs.log"; }
-    tail -n 1 "$out/ap80/initramfs.log"
-    inner=(bash /kernel/build-ap80.sh "$(nproc)" "$hash")
+    ad=$out/ap80${dev:+-$dev}
+    log=$ad/build.log
+    mkdir -p "$ad"
+    if [[ $dev == initramfs ]]; then
+        SOURCE_DATE_EPOCH=$epoch "$here/initramfs-ap80/build.sh" "$ad/initramfs" > "$ad/initramfs.log" 2>&1 ||
+            { tail -n 30 "$ad/initramfs.log"; die "initramfs build failed, log $ad/initramfs.log"; }
+        tail -n 1 "$ad/initramfs.log"
+    fi
+    inner=(bash /kernel/build-ap80.sh "$(nproc)" "$hash" ${dev:+"$dev"})
 fi
 if ! "${pm[@]}" run --rm -e SOURCE_DATE_EPOCH="$epoch" -v "$here:/kernel:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro" \
     "${mounts[@]}" "$image" "${inner[@]}" > "$log" 2>&1; then
@@ -146,7 +152,7 @@ if [[ $level == abineg ]]; then
     exit 0
 fi
 report=$out/report.txt
-[[ $level != ap80 ]] || report=$out/ap80/report.txt
+[[ $level != ap80 ]] || report=$ad/report.txt
 [[ -f $report ]] || die "no report, log $log"
 if [[ $level != ap80 ]]; then
     low=$(sed -n 's/^rates_test: min //p' "$out/rates_test.txt")

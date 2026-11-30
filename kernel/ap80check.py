@@ -114,7 +114,7 @@ def config(path, level):
         "CONFIG_CMDLINE_BOOL": "y", "CONFIG_MTD_CMDLINE_PARTS": "y", "CONFIG_PANIC_TIMEOUT": "0",
         "CONFIG_WATCHDOG_NOWAYOUT": "y", "CONFIG_INGENIC_WDT": "y", "CONFIG_MTD_INGENIC_SFC_AP80_CLAMP": "y",
         "CONFIG_AP80_RESET": "y", "CONFIG_AP80_USBPHY": "y", "CONFIG_BUILTIN_DTB": "y", "CONFIG_DT_AP80": "y",
-        "CONFIG_AP80_CARD_POWER": "y",
+        "CONFIG_AP80_CARD_POWER": "y", "CONFIG_NLS_CODEPAGE_936": "y",
     }
     for k, v in need.items():
         if c.get(k) != v:
@@ -132,9 +132,11 @@ def config(path, level):
     if not 1 <= secs <= 2047:
         fail("CONFIG_AP80_HEAD_WDT_SECS %d, want 1 to 2047" % secs)
     line = c.get("CONFIG_CMDLINE", "").strip('"')
-    for w in ("panic=0", "clk_ignore_unused", "rdinit=/init"):
+    for w in ("panic=0", "clk_ignore_unused") + (("rdinit=/init",) if level == "m1" else ()):
         if w not in line.split():
             fail("%s missing from CONFIG_CMDLINE" % w)
+    if level != "m1" and ("CONFIG_BLK_DEV_INITRD" in c or [w for w in line.split() if w.startswith("rdinit=")]):
+        fail("an initramfs at level %s, where the kernel boots the rootfs" % level)
     return line, secs
 
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-jobs=$1 hash=$2
+jobs=$1 hash=$2 dev=${3:-}
 k=/kernel
 o=/out
-a=$o/ap80
+a=$o/ap80${dev:+-$dev}
 sdk=$o/sdk
 src=$o/tree-ap80
 defconfig=halley2_linux_sfcnand_ubi_defconfig
@@ -24,7 +24,9 @@ patches=(
     ap80-usbphy.patch
     ap80-power.patch
 )
-frags=(base)
+frags=(base ${dev:+"$dev"})
+level=m2
+[[ $dev != initramfs ]] || level=m1
 guard='^CONFIG_[A-Z0-9_]*(MTD|NAND|SFC|UBI|UBIFS|CMDLINE|WATCHDOG|WDT|RTC|EFUSE|AP80|PANIC)[A-Z0-9_]*='
 
 if [[ ! -f $sdk/.ok ]]; then
@@ -39,7 +41,7 @@ export PATH=$sdk/prebuilts/toolchains/mips-gcc720-glibc229/bin:$PATH
 command -v mips-linux-gnu-gcc > /dev/null || { echo "kernel: no toolchain in $sdk" >&2; exit 1; }
 mkdir -p "$a"
 rm -f "$a/report.txt" "$a/xImage"
-[[ -f $a/initramfs/initramfs.cpio ]] || { echo "kernel: no initramfs in $a/initramfs" >&2; exit 1; }
+[[ $dev != initramfs || -f $a/initramfs/initramfs.cpio ]] || { echo "kernel: no initramfs in $a/initramfs" >&2; exit 1; }
 
 stamp=$(cd "$k/patches" && sha256sum "${patches[@]}" | sha256sum | cut -c1-64)
 fresh=incremental
@@ -73,20 +75,27 @@ done
 ./scripts/kconfig/merge_config.sh -m -O . .config "${files[@]}" | grep -E '^(Value|Previous|New|WARNING|warning)' || true
 "${MK[@]}" olddefconfig > /dev/null
 
-lost=0
+declare -A want from
+opts=()
 for f in "${frags[@]}"; do
     while IFS= read -r line; do
         case $line in
-            CONFIG_*=*) opt=${line%%=*} want=$line ;;
-            "# CONFIG_"*" is not set") opt=${line#\# } opt=${opt%% *} want= ;;
+            CONFIG_*=*) opt=${line%%=*} ;;
+            "# CONFIG_"*" is not set") opt=${line#\# } opt=${opt%% *} line= ;;
             *) continue ;;
         esac
-        have=$(grep -E "^$opt=" .config || true)
-        if [[ $have != "$want" ]]; then
-            echo "kernel: ap80-$f.config asked '${want:-$opt off}', got '${have:-off}'"
-            lost=1
-        fi
+        [[ -v from[$opt] ]] || opts+=("$opt")
+        want[$opt]=$line
+        from[$opt]=$f
     done < "$k/configs/ap80-$f.config"
+done
+lost=0
+for opt in "${opts[@]}"; do
+    have=$(grep -E "^$opt=" .config || true)
+    if [[ $have != "${want[$opt]}" ]]; then
+        echo "kernel: ap80-${from[$opt]}.config asked '${want[$opt]:-$opt off}', got '${have:-off}'"
+        lost=1
+    fi
 done
 (( lost == 0 )) || { echo "kernel: requested options did not stick" >&2; exit 1; }
 echo "kernel: options ok"
@@ -101,7 +110,7 @@ mips-linux-gnu-objdump -d arch/mips/boot/zcompressed/head.o > "$a/head.dis"
 mips-linux-gnu-objcopy -O binary -j .text arch/mips/boot/zcompressed/head.o "$a/head.text"
 grep -E "$guard" .config > "$a/config-guard.txt"
 python3 "$k/ap80check.py" --config "$a/config" --ximage "$a/xImage.new" --head-dis "$a/head.dis" \
-    --head-text "$a/head.text" --dtb "$a/ap80.dtb" | tee "$a/check.txt"
+    --head-text "$a/head.text" --dtb "$a/ap80.dtb" --level "$level" | tee "$a/check.txt"
 mv "$a/xImage.new" "$a/xImage"
 {
     echo "tree $hash"
@@ -110,7 +119,7 @@ mv "$a/xImage.new" "$a/xImage"
     echo "patches $stamp"
     echo "build $fresh"
     echo "uname $(sed -n 's/.*UTS_RELEASE "\(.*\)"/\1/p' include/generated/utsrelease.h) $(sed -n 's/.*UTS_VERSION "\(.*\)"/\1/p' include/generated/compile.h)"
-    echo "initramfs $(stat -c %s "$a/initramfs/initramfs.cpio") $(md5sum < "$a/initramfs/initramfs.cpio" | cut -c1-32)"
+    [[ $dev != initramfs ]] || echo "initramfs $(stat -c %s "$a/initramfs/initramfs.cpio") $(md5sum < "$a/initramfs/initramfs.cpio" | cut -c1-32)"
     echo "xImage $(stat -c %s "$a/xImage") $(md5sum < "$a/xImage" | cut -c1-32)"
     sed -n 's/^check: //p' "$a/check.txt"
 } > "$a/report.txt"

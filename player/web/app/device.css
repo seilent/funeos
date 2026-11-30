@@ -15,7 +15,10 @@
 .devhero .smile { fill: none; stroke: var(--dev-smile); vector-effect: non-scaling-stroke; }
 .devhero .shade { fill: none; stroke: var(--dev-shade); vector-effect: non-scaling-stroke; }
 .devmain { flex: 1; min-width: 0; padding: 15px 20px 20px 0; }
-.data { display: grid; grid-template-columns: max-content 1fr; gap: 4px 5px; margin-top: 20px; color: var(--text-strong); }
+.data {
+  display: grid; grid-template-columns: max-content minmax(0, max-content); justify-content: center; gap: 4px 5px;
+  width: 495px; max-width: 100%; margin-top: 20px; color: var(--text-strong);
+}
 .data .k { text-align: right; }
 
 .gauge { width: 495px; max-width: 100%; padding-top: 8px; }

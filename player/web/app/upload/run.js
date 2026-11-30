@@ -17,10 +17,9 @@ export const LINK = 'the link to the device closed';
 export const UNREAD = 'the file cannot be read: choose it again';
 export const ODD = 'the device answered an offset it should not';
 const DATA_FULL = 'the device has no room for its library files';
-const BUSY = {
-  hold: 'card busy', card: 'card busy', cardfw: 'card busy', mtp: 'card busy', usb: 'card busy', idle: 'upload stopped',
-  'upload running': 'another browser is uploading', playing: PLAYING,
-};
+const BUSY = Object.assign({}, card.BUSY, {
+  idle: 'upload stopped', 'upload running': 'another browser is uploading', playing: PLAYING,
+});
 const LIVE = new Set(['queued', 'paused', 'active']);
 
 class Hasher {
@@ -475,11 +474,13 @@ export class Uploads {
   close(id) {
     if (!id)
       return Promise.resolve();
-    return this.hold(card.op(this.app, 'close', { upload: [id] }).catch((e) => this.app.fail('upload', e)));
+    return this.hold(card.op(this.app, 'close', { upload: [id] })
+      .catch((e) => this.app.fail('upload', { why: card.why(e) })));
   }
 
   drop(ids) {
-    return this.hold(card.op(this.app, 'cancel', { upload: ids }).catch((e) => this.app.fail('cancel', e)));
+    return this.hold(card.op(this.app, 'cancel', { upload: ids })
+      .catch((e) => this.app.fail('cancel', { why: card.why(e) })));
   }
 
   async failOpen(f, why) {
@@ -577,7 +578,7 @@ export class Uploads {
     this.changed();
     if (ids.length || body.path) {
       const r = await this.hold(card.ops(this.app, 'cancel', {}, 'path', body.path || [], undefined, { upload: ids })
-        .catch((e) => this.app.fail('cancel', e)));
+        .catch((e) => this.app.fail('cancel', { why: card.why(e) })));
       const kept = r ? (r.failedWhy || []).filter((w) => w === 'notMade').length : 0;
       if (kept)
         b.dirsLeft = (b.dirsLeft || 0) + kept;

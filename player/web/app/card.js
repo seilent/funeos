@@ -2,6 +2,7 @@ import * as L from './link.js';
 
 const RETRIES = 3;
 const INNER_MAX = L.C.maxPayload - 32;
+export const BUSY = { hold: 'card busy', card: 'card busy', cardfw: 'card busy', mtp: 'card busy', usb: 'card busy' };
 
 export function on(app) {
   const f = app.hello ? app.hello.features : undefined;
@@ -66,10 +67,6 @@ function bytes(body) {
   return L.frame(L.msg('CARD_OP').id, L.WANT, 1, L.encode('CARD_OP', body)).length;
 }
 
-export function fits(body) {
-  return bytes(body) <= INNER_MAX;
-}
-
 export function split(base, key, list, first) {
   const out = [];
   let cur = Object.assign({}, base, first, { [key]: [] });
@@ -92,10 +89,17 @@ export function split(base, key, list, first) {
 export async function ops(app, kind, base, key, list, rev, first) {
   const all = { done: 0, failed: 0, failedPath: [], failedWhy: [], dropped: 0, lists: 0 };
   const parts = split(Object.assign({ op: kind }, base), key, list, Object.assign({}, first, rev === undefined ? {} : { rev }));
-  for (const b of parts) {
+  for (const [i, b] of parts.entries()) {
     if (!b[key].length)
       delete b[key];
-    const r = await app.request('CARD_OP', b);
+    let r;
+    try {
+      r = await app.request('CARD_OP', b);
+    } catch (e) {
+      e.all = all;
+      e.rest = { list: parts.slice(i).flatMap((p) => p[key] || []), rev: i ? undefined : rev };
+      throw e;
+    }
     for (const k of ['done', 'failed', 'dropped', 'lists'])
       all[k] += r[k] || 0;
     const why = r.failedWhy || [];
@@ -109,6 +113,20 @@ export async function ops(app, kind, base, key, list, rev, first) {
 
 export function plan(app, dir, bytes, files, dirs) {
   return app.request('CARD_PLAN', { dir, bytes, files, dirs });
+}
+
+export function why(e) {
+  if (e.code === L.E.busy && BUSY[e.why])
+    return BUSY[e.why];
+  if (e.code === L.E.busy && e.why === 'in use')
+    return 'in use by the player';
+  if (e.code === L.E.noCard)
+    return 'card out';
+  if (e.code === L.E.readOnly)
+    return 'card read only';
+  if (e.code === L.E.staleRev)
+    return 'the card changed: try again';
+  return e.why || e.message;
 }
 
 export function size(n) {

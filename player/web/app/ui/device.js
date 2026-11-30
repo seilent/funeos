@@ -6,7 +6,7 @@ import { el, add, clear, place, icon } from './dom.js';
 import { ROW, keyed, scrollbar } from './list.js';
 import { walk, picked, entries, TooMany } from '../upload/walk.js';
 import { plan, musicDir } from '../upload/plan.js';
-import { join, split, pathWhy, nameWhy, locked } from '../upload/names.js';
+import { fold, join, split, pathWhy, nameWhy, locked } from '../upload/names.js';
 import { PLAYING } from '../upload/run.js';
 import { SLEEPS } from '../player.js';
 import { clock } from './transport.js';
@@ -27,7 +27,7 @@ const TYPES = {
 const STATES = { queued: 'queued', active: 'uploading', done: 'done', failed: 'failed', cancelled: 'cancelled' };
 const WHY = {
   overCap: 'more than ' + L.C.fileOpMax + ' files: move its folders one at a time',
-  locked: 'another card change holds it',
+  locked: 'a name the device keeps for itself',
   busy: 'in use by the player',
   notFound: 'not on the card',
   exists: 'there on the card',
@@ -47,6 +47,10 @@ function type(name) {
 
 function mib(n) {
   return card.size(Number(n || 0) * 1048576);
+}
+
+function battery(s) {
+  return s.battery + ' %' + (s.charging ? ', charging' : '');
 }
 
 function link(text, fn) {
@@ -85,9 +89,14 @@ export class Device {
     this.host = null;
     this.listing = null;
     this.sel = new Set();
+    this.tsel = new Set();
     this.selDir = '';
     this.store = null;
     this.held = null;
+    this.busy = false;
+    this.seq = 0;
+    this.loading = false;
+    this.again = false;
     this.refusedPlaying = false;
     this.uqAt = 0;
     this.uqT = 0;
@@ -101,10 +110,15 @@ export class Device {
         this.redraw();
     });
     app.on('STATE', (s) => this.state(s));
+    for (const t of ['dragend', 'drop', 'dragleave'])
+      addEventListener(t, () => setTimeout(() => this.settle()));
     app.on('lost', () => {
       this.sel.clear();
+      this.tsel.clear();
       this.store = null;
       this.held = null;
+      this.revs = undefined;
+      this.figs = undefined;
       this.refusedPlaying = false;
       if (this.clashGone)
         this.clashGone();
@@ -114,14 +128,61 @@ export class Device {
   state(s) {
     if (!s.playing) {
       this.refusedPlaying = false;
-      if (this.held) {
+      if (this.held && !this.busy) {
         const h = this.held;
         this.held = null;
-        this.cardOp(h.what, h.kind, h.base, h.paths);
+        this.cardOp(h.what, h.kind, h.base, h.paths, h.rev);
       }
     }
+    const revs = s.libRev + ':' + s.snapRev;
+    if (this.revs !== undefined && revs !== this.revs)
+      this.refresh('card', 'trash');
+    this.revs = revs;
+    const figs = s.cardFreeMiB + ':' + s.cardTotalMiB;
+    if (this.figs !== undefined && figs !== this.figs)
+      this.refresh('summary');
+    this.figs = figs;
+    if (this.batt && this.batt.isConnected)
+      this.batt.textContent = battery(s);
     this.drawWork();
     this.uqSoon();
+  }
+
+  refresh(...subs) {
+    if (!this.on() || !subs.includes(this.sub(this.args())))
+      return;
+    const d = this.app.drag;
+    if (this.loading || d.cur || d.frame.classList.contains('drag-ext')) {
+      this.again = true;
+      return;
+    }
+    const rows = this.box && this.box.querySelector('.sheet .rows');
+    this.keepTop = rows ? rows.scrollTop : 0;
+    this.redraw();
+  }
+
+  start() {
+    this.loading = true;
+    return ++this.seq;
+  }
+
+  loaded() {
+    this.loading = false;
+    this.settle();
+  }
+
+  settle() {
+    if (!this.again || this.loading)
+      return;
+    this.again = false;
+    this.refresh(this.sub(this.args()));
+  }
+
+  kept(hold) {
+    const rows = hold.querySelector('.sheet .rows');
+    if (rows && this.keepTop)
+      rows.scrollTop = this.keepTop;
+    this.keepTop = 0;
   }
 
   args() {
@@ -152,6 +213,8 @@ export class Device {
   leave() {
     this.host = null;
     this.sel.clear();
+    this.tsel.clear();
+    this.held = null;
   }
 
   redraw() {
@@ -168,7 +231,14 @@ export class Device {
     const nm = el('span', 'nm', this.app.devName || '');
     nm.dir = 'auto';
     nm.title = 'rename';
+    nm.tabIndex = 0;
     nm.onclick = () => this.rename();
+    nm.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.rename();
+      }
+    };
     dev.appendChild(add(name, nm));
     this.workBox = el('div', 'devwork');
     dev.appendChild(this.workBox);
@@ -235,36 +305,59 @@ export class Device {
     add(body, hero, main);
     dev.appendChild(body);
     const h = this.app.hello || {};
+    const s = this.app.state || {};
     const data = el('div', 'data');
-    const rows = [['Model', board(h.board)], ['Firmware', h.version || ''], ['Address', location.hostname]];
+    const rows = [['Model', board(h.board)], ['Firmware', h.version || '']];
+    if (s.battery !== undefined)
+      rows.push(['Battery', battery(s)]);
+    rows.push(['Address', location.hostname]);
     const cardOn = card.on(this.app);
     if (cardOn)
       rows.splice(2, 0, ['Card', '']);
-    const wait = el('div', 'gauge wait');
     main.appendChild(data);
     const put = () => {
       clear(data);
-      for (const [k, v] of rows)
-        add(data, el('div', 'k f-b9', k), el('div', 'v f-z9', v));
+      this.batt = null;
+      const now = this.app.state || {};
+      for (const [k, v] of rows) {
+        const cell = el('div', 'v f-z9', k === 'Battery' && now.battery !== undefined ? battery(now) : v);
+        if (k === 'Battery')
+          this.batt = cell;
+        add(data, el('div', 'k f-b9', k), cell);
+      }
     };
-    put();
-    if (!cardOn)
+    const show = (st) => {
+      const fs = st.fs === 'vfat' ? 'FAT32' : st.fs === 'exfat' ? 'exFAT' : 'other';
+      rows[2][1] = mib(st.totalMiB) + ', ' + fs;
+      put();
+      return this.gauge(st);
+    };
+    if (!cardOn) {
+      put();
       return;
-    main.insertBefore(wait, data);
+    }
+    const slot = this.store ? show(this.store) : el('div', 'gauge wait');
+    if (!this.store)
+      put();
+    main.insertBefore(slot, data);
     let st;
+    const n = this.start();
     try {
       st = await card.storage(this.app);
     } catch (e) {
+      if (n !== this.seq)
+        return;
       rows.splice(2, 1);
       put();
-      main.replaceChild(el('div', 'err f-sb10', 'storage: ' + (e.why || e.message)), wait);
+      main.replaceChild(el('div', 'err f-sb10', 'storage: ' + card.why(e)), slot);
+      this.loaded();
       return;
     }
+    if (n !== this.seq)
+      return;
     this.store = st;
-    const fs = st.fs === 'vfat' ? 'FAT32' : st.fs === 'exfat' ? 'exFAT' : 'other';
-    rows[2][1] = mib(st.totalMiB) + ', ' + fs;
-    put();
-    main.replaceChild(this.gauge(st), wait);
+    main.replaceChild(show(st), slot);
+    this.loaded();
   }
 
   gauge(st) {
@@ -290,7 +383,7 @@ export class Device {
       const s = el('div', 'gseg' + (k === 'other' ? ' other' : k === 'trash' ? ' trash' : ''));
       s.style.width = (p.mib * 100) / total + '%';
       s.onmouseenter = () => focus(k);
-      s.onclick = () => this.app.shell.go('device', { sub: k === 'trash' ? 'trash' : 'card', dir: '' });
+      s.onclick = () => this.openKind(k);
       segs.set(k, s);
       bar.appendChild(s);
     }
@@ -308,6 +401,28 @@ export class Device {
     focus(first);
     add(g, bar, read);
     return g;
+  }
+
+  async openKind(k) {
+    if (k === 'trash') {
+      this.app.shell.go('device', { sub: 'trash' });
+      return;
+    }
+    let dir = '';
+    if (k === 'music' || k === 'books') {
+      let root;
+      try {
+        root = await card.list(this.app, '');
+      } catch (e) {
+        this.app.fail('card files', { why: card.why(e) });
+        return;
+      }
+      const names = k === 'music' ? ['music'] : ['audiobooks', 'audio books'];
+      const hit = root.rows.find((r) => r.dir && !r.locked && names.includes(fold(r.name)));
+      dir = hit ? hit.name : '';
+    }
+    if (this.on())
+      this.app.shell.go('device', { sub: 'card', dir });
   }
 
   sheet(cols, rows, opt = {}) {
@@ -348,6 +463,7 @@ export class Device {
     });
     rows.forEach((r, i) => {
       const row = el('div', 'row f-sb10' + (r.cls ? ' ' + r.cls : ''));
+      row.dataset.fk = 'sheet\n' + i;
       row.style.minWidth = inner;
       for (const c of cols) {
         const cell = el('div', 'c' + (c.fill ? ' fill' : '') + (c.num ? ' num' : '') + (c.cls ? ' ' + c.cls : ''));
@@ -430,24 +546,38 @@ export class Device {
     dev.appendChild(crumbs);
     this.uqBox = el('div', 'uq');
     dev.appendChild(this.uqBox);
+    this.uqKey = null;
     this.uq();
     const hold = el('div', 'sheetbox');
     dev.appendChild(hold);
-    if (!this.store || entering)
+    if (!this.store)
       card.storage(app).then((st) => {
         this.store = st;
       }, () => {});
     let got;
+    const n = this.start();
     try {
       got = await card.list(app, dir);
     } catch (e) {
-      hold.appendChild(el('div', 'err f-sb10', 'card files: ' + (e.why || e.message)));
+      if (n !== this.seq)
+        return;
+      hold.appendChild(el('div', 'err f-sb10', 'card files: ' + card.why(e)));
+      this.loaded();
       return;
     }
-    if (!this.on() || (this.args().dir || '') !== dir)
+    if (n !== this.seq)
       return;
+    if (!this.on() || this.sub(this.args()) !== 'card' || (this.args().dir || '') !== dir) {
+      this.loaded();
+      return;
+    }
     this.listing = got;
-    const playing = (app.state || {}).track;
+    const live = new Set(got.rows.filter((r) => !r.locked).map((r) => join(dir, r.name)));
+    for (const p of [...this.sel])
+      if (!live.has(p))
+        this.sel.delete(p);
+    sync();
+    const playing = app.view().track;
     const cols = [
       { w: 29, cls: 'pick', get: (r) => {
         const c = el('span', 'check' + (this.sel.has(join(dir, r.name)) ? ' on' : '') + (r.locked ? ' off' : ''));
@@ -467,7 +597,7 @@ export class Device {
         cls: (this.sel.has(path) ? 'sel' : '') + (r.locked ? ' off locked' : '') +
           (r.track !== undefined && r.track === playing ? ' playing' : ''),
         click: (e, row) => {
-          if (r.dir && !r.locked && !e.target.closest('.check')) {
+          if (r.dir && !r.locked && e.type !== 'keydown' && !e.target.closest('.check')) {
             this.cd(path);
             return;
           }
@@ -483,6 +613,13 @@ export class Device {
             c.classList.toggle('on', on);
           sync();
         },
+        dbl: r.dir && !r.locked ? (e) => {
+          if (!e.target.closest('.check'))
+            this.cd(path);
+        } : r.track !== undefined ? (e) => {
+          if (!e.target.closest('.check'))
+            this.playFile(got.rows, r);
+        } : null,
         menu: r.locked ? null : () => [
           r.dir ? ['Open', () => this.cd(path)] : null,
           ['Rename', () => this.ask('rename', r.name, (v) => this.named(dir, v) || this.one('rename', { path: [path], to: v }))],
@@ -497,10 +634,17 @@ export class Device {
       };
     }), { anim: entering, target: this.dirTarget(dir, true), empty: 'this folder is empty',
       acts: [['upload files', () => files.click()], ['upload folder', () => folder.click()]] }));
+    this.kept(hold);
+    this.loaded();
   }
 
   fs() {
     return this.store ? this.store.fs : '';
+  }
+
+  playFile(rows, r) {
+    const list = rows.filter((x) => !x.dir && x.track !== undefined).map((x) => ({ first: x.track, name: x.name }));
+    this.app.music.playTracks(list.map((x) => x.first), list.findIndex((x) => x.first === r.track), list);
   }
 
   named(dir, v) {
@@ -509,6 +653,7 @@ export class Device {
   }
 
   async one(kind, body) {
+    this.held = null;
     try {
       await card.op(this.app, kind, body, this.listing && this.listing.rev);
     } catch (e) {
@@ -517,7 +662,9 @@ export class Device {
         this.drawWork();
         return PLAYING;
       }
-      return e.why || e.message;
+      if (e.code === L.E.staleRev)
+        this.refresh('card');
+      return card.why(e);
     }
     this.drawWork();
     return '';
@@ -626,7 +773,7 @@ export class Device {
     try {
       root = await card.list(this.app, '');
     } catch (e) {
-      this.app.fail('upload', e);
+      this.app.fail('upload', { why: card.why(e) });
       return;
     }
     const m = musicDir(root.rows);
@@ -776,14 +923,16 @@ export class Device {
       const err = el('div', 'err f-sb10');
       const ok = dlgButton('ok', async () => {
         const v = input.value.trim();
-        if (!v)
+        if (!v || ok.disabled)
           return;
         let why;
+        ok.disabled = true;
         try {
           why = await fn(v);
         } catch (e) {
-          why = e.why || e.message;
+          why = card.why(e);
         }
+        ok.disabled = false;
         if (why) {
           err.textContent = why;
           return;
@@ -809,9 +958,11 @@ export class Device {
     try {
       got = await card.list(app, dir);
     } catch (e) {
-      app.fail('move', e);
+      app.fail('move', { why: card.why(e) });
       return;
     }
+    if (!this.on())
+      return;
     app.shell.dialog((box, close) => {
       const at = el('div', 'txt f-sb10');
       at.dir = 'auto';
@@ -829,7 +980,7 @@ export class Device {
         try {
           next = await card.list(app, to);
         } catch (e) {
-          app.fail('move', e);
+          app.fail('move', { why: card.why(e) });
           return;
         }
         if (n !== seq)
@@ -866,23 +1017,33 @@ export class Device {
       this.app.fail('move', { why: 'a folder the device keeps for itself' });
       return;
     }
-    await this.cardOp('move', 'move', { to: dir }, paths);
+    await this.cardOp('move', 'move', { to: dir }, paths, this.listing && this.listing.rev);
   }
 
   toTrash(paths) {
-    return this.cardOp('move to trash', 'trash', {}, paths);
+    return this.cardOp('move to trash', 'trash', {}, paths, this.listing && this.listing.rev);
   }
 
-  async cardOp(what, kind, base, paths) {
+  async cardOp(what, kind, base, paths, rev) {
+    if (this.busy) {
+      this.app.fail(what, { why: 'another card change is running' });
+      return;
+    }
+    this.busy = true;
+    this.held = null;
     try {
-      const r = await card.ops(this.app, kind, base, 'path', paths, this.listing && this.listing.rev);
+      const r = await card.ops(this.app, kind, base, 'path', paths, rev);
       this.opDone(what, r, base.to);
     } catch (e) {
-      if (e.code === L.E.busy && e.why === 'playing')
-        this.held = { what, kind, base, paths };
-      else
-        this.app.fail(what, e);
+      if (e.all)
+        this.opDone(what, e.all, base.to);
+      const playing = e.code === L.E.busy && e.why === 'playing';
+      if (playing && this.on())
+        this.held = { what, kind, base, paths: e.rest.list, rev: e.rest.rev };
+      else if (!playing)
+        this.app.fail(what, { why: card.why(e) });
     }
+    this.busy = false;
     this.sel.clear();
     this.drawWork();
     this.redraw();
@@ -913,45 +1074,118 @@ export class Device {
   }
 
   async trash(dev, entering) {
+    let rows = [];
+    const tb = el('div', 'toolbar');
+    const rs = button('restore', () => this.restore(rows.filter((r) => this.tsel.has(r.id))));
+    const all = button('restore all', () => this.restore(rows.filter((r) => r.path)));
+    const sync = () => {
+      rs.disabled = !this.tsel.size;
+    };
+    rs.disabled = true;
+    all.disabled = true;
+    add(tb, rs, all);
+    dev.appendChild(tb);
     const hold = el('div', 'sheetbox');
     dev.appendChild(hold);
     let t;
+    const n = this.start();
     try {
       t = await card.trash(this.app);
     } catch (e) {
-      hold.appendChild(el('div', 'err f-sb10', 'trash: ' + (e.why || e.message)));
+      if (n !== this.seq)
+        return;
+      hold.appendChild(el('div', 'err f-sb10', 'trash: ' + card.why(e)));
+      this.loaded();
       return;
     }
-    if (!this.on())
+    if (n !== this.seq)
       return;
-    const files = t.rows.reduce((a, r) => a + (r.files || (r.dir ? 0 : 1)), 0);
-    const bytes = t.rows.reduce((a, r) => a + Number(r.size || 0), 0);
+    if (!this.on() || this.sub(this.args()) !== 'trash') {
+      this.loaded();
+      return;
+    }
+    rows = t.rows;
+    for (const id of this.tsel)
+      if (!rows.some((r) => r.id === id && r.path))
+        this.tsel.delete(id);
+    sync();
+    all.disabled = !rows.some((r) => r.path);
+    const files = rows.reduce((a, r) => a + (r.files || (r.dir ? 0 : 1)), 0);
+    const bytes = rows.reduce((a, r) => a + Number(r.size || 0), 0);
     hold.appendChild(el('div', 'note f-sb10', files + (files === 1 ? ' file, ' : ' files, ') + card.size(bytes) +
       ' in the trash. Emptying the trash happens on the DAP: WEB UI page, TRASH.'));
     const cols = [
-      { fill: true, label: 'original path', bidi: true, get: (r) => r.path },
+      { w: 29, cls: 'pick', get: (r) => {
+        const c = el('span', 'check' + (this.tsel.has(r.id) ? ' on' : '') + (r.path ? '' : ' off'));
+        const box = el('span', 'box');
+        box.appendChild(icon('check'));
+        c.appendChild(box);
+        return c;
+      } },
+      { fill: true, label: 'original path', bidi: true, get: (r) => r.path || WHY.recovered },
       { w: 55, num: true, label: 'files', get: (r) => r.files || '' },
       { w: 85, num: true, label: 'size', get: (r) => card.size(r.size) },
-      { w: 85, get: (r) => button('restore', () => this.restore(r)) },
+      { w: 85, get: (r) => (r.path ? button('restore', () => this.restore([r])) : '') },
     ];
-    hold.appendChild(this.sheet(cols, t.rows.map((r) => ({ item: r })),
-      { anim: entering, empty: 'the trash is empty' }));
+    hold.appendChild(this.sheet(cols, rows.map((r) => ({
+      item: r,
+      cls: (this.tsel.has(r.id) ? 'sel' : '') + (r.path ? '' : ' off locked'),
+      click: r.path ? (e, row) => {
+        if (e.target.closest('.btn'))
+          return;
+        if (this.tsel.has(r.id))
+          this.tsel.delete(r.id);
+        else
+          this.tsel.add(r.id);
+        const on = this.tsel.has(r.id);
+        row.classList.toggle('sel', on);
+        for (const c of row.querySelectorAll('.check'))
+          c.classList.toggle('on', on);
+        sync();
+      } : null,
+    })), { anim: entering, empty: 'the trash is empty' }));
+    this.kept(hold);
+    this.loaded();
   }
 
-  async restore(r) {
+  async restore(rows) {
+    if (!rows.length)
+      return;
+    if (this.busy) {
+      this.app.fail('restore', { why: 'another card change is running' });
+      return;
+    }
+    this.busy = true;
+    this.held = null;
+    let playing = false;
     try {
-      const rep = await card.op(this.app, 'restore', { trash: [r.id] });
-      const why = rep && rep.failed ? (rep.failedWhy || [])[0] : undefined;
-      if (rep && rep.failed)
-        this.info('restore', [!why || why === 'exists' ? r.path + ' is there on the card. The entry stays in the trash.' :
-          r.path + ': ' + (WHY[why] || 'not restored') + '. The entry stays in the trash.']);
+      this.restored(rows, await card.ops(this.app, 'restore', {}, 'trash', rows.map((r) => r.id)));
     } catch (e) {
-      if (e.code === L.E.busy && e.why === 'playing')
+      if (e.all)
+        this.restored(rows, e.all);
+      playing = e.code === L.E.busy && e.why === 'playing';
+      if (playing)
         this.refusedPlaying = true;
       else
-        this.app.fail('restore', e);
+        this.app.fail('restore', { why: card.why(e) });
     }
+    this.busy = false;
+    if (!playing)
+      this.tsel.clear();
     this.redraw();
+  }
+
+  restored(rows, rep) {
+    if (!rep.failed)
+      return;
+    if (rows.length > 1) {
+      this.opDone('restore', rep);
+      return;
+    }
+    const r = rows[0];
+    const why = (rep.failedWhy || [])[0];
+    this.info('restore', [!why || why === 'exists' ? r.path + ' is there on the card. The entry stays in the trash.' :
+      r.path + ': ' + (WHY[why] || 'not restored') + '. The entry stays in the trash.']);
   }
 
   queue(dev, entering) {
@@ -963,6 +1197,8 @@ export class Device {
       this.app.nowPlaying();
     });
     play.disabled = !p.queue.length;
+    const empty = button('clear', () => p.clear());
+    empty.disabled = !p.queue.length;
     const sleeps = [[null, 'sleep off'], ...SLEEPS.map((m) => [m, 'sleep after ' + m + ' min']),
       ['track', 'sleep at the end of the track']];
     const at = Math.max(0, sleeps.findIndex(([v]) => v === p.sleep));
@@ -980,7 +1216,7 @@ export class Device {
       }
     };
     const note = off ? el('span', 'note f-z9', off + ' of ' + p.queue.length + ' songs not playable in this browser') : null;
-    add(tb, play, sleep, note);
+    add(tb, play, empty, sleep, note);
     dev.appendChild(tb);
     const cols = [
       { w: 55, num: true, label: '#', get: (r, i) => i + 1 },

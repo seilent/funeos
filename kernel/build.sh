@@ -20,12 +20,18 @@ die() {
 }
 
 tree_hash() {
+    local p n
+    if [[ ${1:-} == ap80 ]]; then
+        p=$(sed -n '/^patches=(/,/^)/s|^ *\([^ ]*\.patch\)$|./patches/\1|p' "$here/build-ap80.sh")
+        n=$({ sed -n '/^patches=(/,/^)/p' "$here/build-ap80.sh"; echo 'echo ${#patches[@]}'; } | bash)
+        [[ $(grep -c . <<< "$p") == "$n" ]] ||
+            die "the ap80 hash read $(grep -c . <<< "$p") of the $n patches in kernel/build-ap80.sh, one name per line"
+    fi
     (
         cd "$here"
         if [[ ${1:-} == ap80 ]]; then
             {
-                printf '%s\n' ./build.sh ./build-ap80.sh ./Containerfile
-                sed -n '/^patches=(/,/^)/s|^ *\([^ ]*\.patch\)$|./patches/\1|p' build-ap80.sh
+                printf '%s\n' ./build.sh ./build-ap80.sh ./Containerfile "$p"
                 find . -type f \( -name 'ap80*' -o -path './initramfs-ap80/*' \) ! -name '*.pyc'
             } | LC_ALL=C sort -u | tr '\n' '\0'
         else

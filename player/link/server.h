@@ -42,6 +42,7 @@ constexpr size_t kLinkAppResultsMax = 16;
 constexpr int64_t kLinkWakeJumpMs = 10;
 constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
+constexpr long kLinkWebArtGets = 4;
 constexpr int64_t kScrobPhoneGraceMs = 120000;
 constexpr int64_t kLinkPageWaitMs = 5000;
 constexpr size_t kQpPinMax = 4096;

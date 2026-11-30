@@ -47,6 +47,10 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::refused;
     } else if (phone_ && phone_->img_hold()) {
         code = proto::err::busy;
+    } else if (p.cls == LinkClass::web && std::count_if(pending_.begin(), pending_.end(), [&](const Pending& q) {
+                   return q.gen == p.gen && q.c.type == proto::msg::ART_GET;
+               }) >= kLinkWebArtGets) {
+        code = proto::err::busy;
     } else if (c.body.has("service") || c.body.has("serviceKey")) {
         svc_art_get(p, c, now);
         return;

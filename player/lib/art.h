@@ -480,6 +480,7 @@ public:
     uint32_t update_floor() const { return upd_floor_.load(); }
     uint32_t update_verifies() const { return upd_verifies_.load(); }
     void art_get(GetJob j);
+    bool art_drop(uint32_t id);
     bool take_get(GetDone& out);
     bool take_started(uint32_t& id);
     void card_put(CardPut j);

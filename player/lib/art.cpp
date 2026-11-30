@@ -2849,6 +2849,16 @@ void ArtService::art_get(GetJob j)
     wake();
 }
 
+bool ArtService::art_drop(uint32_t id)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    auto it = std::find_if(gets_.begin(), gets_.end(), [&](const GetJob& j) { return j.id == id; });
+    if (it == gets_.end())
+        return false;
+    gets_.erase(it);
+    return true;
+}
+
 void ArtService::card_put(CardPut j)
 {
     if (sync_) {

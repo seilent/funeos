@@ -680,6 +680,11 @@ void LinkServer::poll(int64_t now)
             if (phone_ && (*it)->port)
                 phone_->detach((*it)->port.get(), now);
             bool was = comp(**it);
+            for (auto q = pending_.begin(); q != pending_.end();)
+                if (art_ && q->gen == (*it)->gen && q->c.type == proto::msg::ART_GET && art_->art_drop(q->id))
+                    q = pending_.erase(q);
+                else
+                    ++q;
 #if FD_NET
             if ((*it)->web)
                 web_closed(**it, now);

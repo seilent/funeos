@@ -739,6 +739,15 @@ bool GpuDevice::gpu_after() const
     return gafter_;
 }
 
+void GpuDevice::gpu_resync()
+{
+    Presenter& s = static_cast<Presenter&>(*this);
+    s.scan_copy(kScreen);
+    auto lk = s.scan_lock();
+    s.scan_owe_full();
+    gafter_ = false;
+}
+
 bool GpuDevice::gpu_off() const
 {
     auto lk = static_cast<const Presenter&>(*this).scan_lock();

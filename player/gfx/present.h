@@ -515,6 +515,7 @@ public:
         owed_[0] = owed_[1] = kScreen;
         cpu_full_ = true;
     }
+    void scan_copy(Rect) {}
     void scan_expire() { drm_expire(); }
     bool scan_waiter()
     {
@@ -661,6 +662,7 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<const P&>().gpu_up()), bool> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_off()), bool> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_after()), bool> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_resync()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_files()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_retry(int64_t{}, true)), void> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_retry_at(true)), int64_t> &&
@@ -694,6 +696,7 @@ constexpr bool kScanSet =
     std::is_same_v<decltype(std::declval<const P&>().scan_scope()), bool> &&
     std::is_same_v<decltype(std::declval<P&>().scan_owe(Rect{})), void> &&
     std::is_same_v<decltype(std::declval<P&>().scan_owe_full()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_copy(Rect{})), void> &&
     std::is_same_v<decltype(std::declval<P&>().scan_expire()), void> &&
     std::is_same_v<decltype(std::declval<P&>().scan_waiter()), bool> &&
     std::is_same_v<decltype(std::declval<P&>().scan_notify()), void> &&

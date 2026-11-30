@@ -4062,13 +4062,15 @@ int64_t App::gpu_ahead_wake() const
         int64_t at = twin_scan_at_ + kTwinScanMs;
         w = w < 0 ? at : std::min(w, at);
     }
+    if (sync_bands_ && now_ < sync_retry_at_ && rest_sync_on())
+        w = w < 0 ? sync_retry_at_ : std::min(w, sync_retry_at_);
     return w;
 }
 
 bool App::gpu_lag() const
 {
     if (gpu_pan_lag() || np_rest_lag() || twin_lag() || chrome_lag() || pivot_hold_lag() || np_page_lag() ||
-        hud_atlas_lag() || album_lag() || over_lag() || over_warm_lag())
+        hud_atlas_lag() || album_lag() || over_lag() || over_warm_lag() || rest_sync_lag())
         return true;
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
@@ -4243,6 +4245,8 @@ void App::gpu_ahead(Presenter& p)
             np_page_step(p);
         if (twin_rest_done_ && !np_page_lag())
             over_warm();
+        if (!twin_lag())
+            rest_sync(p);
         return;
     }
     if (phase_ == Phase::Np) {
@@ -32377,6 +32381,78 @@ bool App::twin_owing() const
            !debt.empty() && ver == l.ver && layer == gpu_key(gl::MvB0, l);
 }
 
+int64_t App::band_spare() const { return std::max<int64_t>(period_ns_ - frame_ns_, period_ns_ / 4) / 2; }
+
+bool App::rest_page(PageId id)
+{
+    return id == PageId::Hub || id == PageId::AlbumCol || id == PageId::Queue || id == PageId::Settings;
+}
+
+bool App::rest_sync_on() const
+{
+    return phase_ == Phase::Page && !stack_.empty() && rest_page(top()) && !nav_on() && !lock_shown_ &&
+           !saver_.shown() && !kbd_.active() && !po_ && !storage_ && !toast_.visible(now_) && twin_ready() &&
+           backend_.after();
+}
+
+bool App::rest_sync_lag() const { return (!sync_bands_ || now_ >= sync_retry_at_) && rest_sync_on(); }
+
+void App::rest_sync(Presenter& p)
+{
+    if (!rest_sync_on()) {
+        sync_bands_ = 0;
+        return;
+    }
+    PageId id = top();
+    if (!sync_bands_ || sync_shows_ != shows_) {
+        sync_bands_ = kTwinAll;
+        sync_shows_ = shows_;
+        sync_retry_at_ = -1;
+        sync_retries_ = 0;
+        if (hub_page(id))
+            hub_at(id).step(now_);
+    }
+    if (now_ < sync_retry_at_)
+        return;
+    if (sync_retry_at_ >= 0) {
+        sync_retry_at_ = -1;
+        sync_retries_++;
+    }
+    int64_t t0 = prof::mono_ns(), spare = band_spare();
+    uint32_t left = sync_bands_;
+    fonts_.begin_frame(-1);
+    while (left && prof::mono_ns() - t0 < spare) {
+        int b = __builtin_ctz(left);
+        left &= ~(1u << b);
+        Rect band{0, b * kTwinBand, kPortraitW, std::min(kPortraitH, (b + 1) * kTwinBand)};
+        bool owed = false;
+        uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+        {
+            Owed ow(fonts_, owed);
+            Canvas c(p.draw_target());
+            c.set_bound(band);
+            c.set_clip(band);
+            render_page(id, c, now_, false, false, false);
+        }
+        bool missed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
+        if (missed && sync_retries_ < kTwinRetries)
+            sync_retry_at_ = now_ + kQuietMs;
+        else
+            sync_bands_ &= ~(1u << b);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (sync_bands_)
+        return;
+    page_rows_rest(id, now_);
+    DrawMark m;
+    page_mark(id, m, false);
+    gpu_cpu_tick();
+    page_mark(id, m, true);
+    page_full_ = false;
+    backend_.direct(kScreen);
+    p.gpu_resync();
+}
+
 void App::twin_step(Presenter& p)
 {
     if (!twin_ready())
@@ -32414,7 +32490,7 @@ void App::twin_step(Presenter& p)
         twin_free_ = Buffer(kPortraitW, kTwinKeep * kTwinBand);
     if (mask_of(leave_twin_) && twin_free_m_.size() < (size_t)kTwinKeep * kTwinBand * kPortraitW)
         twin_free_m_.assign((size_t)kTwinKeep * kTwinBand * kPortraitW, 0);
-    int64_t t0 = prof::mono_ns(), spare = std::max<int64_t>(period_ns_ - frame_ns_, period_ns_ / 4) / 2;
+    int64_t t0 = prof::mono_ns(), spare = band_spare();
     int hide = mv_.hide_row;
     mv_.hide_row = -1;
     twin_settle_ = true;

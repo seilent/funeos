@@ -5027,6 +5027,14 @@ private:
     ChromeRest chrome_rest_;
     int chrome_layers(PageId id, uint16_t* ls, int cap);
     int piv_rest_slot_ = -1, piv_rest_head_ = -1;
+    uint32_t sync_bands_ = 0, sync_shows_ = 0;
+    int64_t sync_retry_at_ = -1;
+    int sync_retries_ = 0;
+    int64_t band_spare() const;
+    static bool rest_page(PageId id);
+    bool rest_sync_on() const;
+    bool rest_sync_lag() const;
+    void rest_sync(Presenter& p);
 #endif
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

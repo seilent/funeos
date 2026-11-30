@@ -116,6 +116,7 @@ public:
         owed_[0] = owed_[1] = kScreen;
         cpu_full_ = true;
     }
+    void scan_copy(Rect p) { mem_.sync(p); }
     void scan_expire() {}
     bool scan_waiter()
     {

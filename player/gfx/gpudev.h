@@ -82,6 +82,7 @@ public:
     bool gpu_up() const { return gpu_up_.load(); }
     bool gpu_off() const;
     bool gpu_after() const;
+    void gpu_resync();
     void gpu_files();
     void gpu_retry(int64_t now, bool idle);
     int64_t gpu_retry_at(bool idle) const;

@@ -48,9 +48,13 @@ public:
     void present(Rect dirty)
     {
         presents_++;
-        bool full = covers(dirty);
-        if (full)
+        if (covers(dirty))
             fulls_++;
+        sync(dirty);
+    }
+    void sync(Rect dirty)
+    {
+        bool full = covers(dirty);
         if (mode_ == PresentMode::Copy || (mode_ == PresentMode::Warp && warped_ && !full))
             copy_rows(dirty);
         if (full)

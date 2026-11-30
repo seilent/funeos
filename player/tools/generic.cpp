@@ -93,6 +93,7 @@ constexpr bool kMemSet = std::is_same_v<decltype(ref<P>().open(PresentMode::Copy
                          std::is_same_v<decltype(ref<P>().screen()), typename P::S> &&
                          std::is_same_v<decltype(ref<P>().last()), typename P::S> &&
                          std::is_same_v<decltype(ref<P>().present(Rect{})), void> &&
+                         std::is_same_v<decltype(ref<P>().sync(Rect{})), void> &&
                          std::is_same_v<decltype(ref<P>().present_warp()), void> &&
                          std::is_same_v<decltype(ref<P>().flip()), void> &&
                          std::is_same_v<decltype(ref<P>().show_at(int64_t{})), int64_t> &&

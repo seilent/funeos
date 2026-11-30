@@ -43,7 +43,7 @@ public:
     bool flush() override;
     void drain() override;
     void close() override;
-    uint32_t xruns() const override { return xruns_; }
+    uint32_t xruns() const override { return xruns_.load(std::memory_order_relaxed); }
     uint32_t dropped() const override { return dropped_; }
 
     static uint32_t convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out,
@@ -80,7 +80,7 @@ private:
     uint32_t bound_in_ = 0;
     bool bound_ = false;
     size_t left_ = 0;
-    uint32_t xruns_ = 0;
+    std::atomic<uint32_t> xruns_{0};
 };
 
 class NullSink : public Sink {

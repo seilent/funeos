@@ -2,6 +2,7 @@
 
 #include "../board/board.h"
 #include "../gfx/bgal.h"
+#include "glload.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -166,7 +167,7 @@ struct Gl {
 template <typename T>
 bool bind(T& fp, const char* name)
 {
-    fp = (T)bgal::sym(name);
+    fp = (T)gl_sym(name);
     if (!fp)
         printf("RESULT missing %s\n", name);
     return fp != nullptr;
@@ -211,7 +212,7 @@ void dumb_free(int dfd, Dumb& d);
 double pct(const std::vector<int64_t>& t, int p);
 void dist(const char* item, const char* name, std::vector<int64_t>& t);
 char seen(const uint32_t* mem, uint32_t want);
-bool load_libs(const char* dir);
+bool load_libs(const char* dir, Egl& egl, Gl& gl);
 bool bind_api(Egl& egl, Gl& gl);
 bool egl_init(Egl& egl, EGLDisplay* dpy, EGLConfig* cfg);
 

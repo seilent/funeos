@@ -28,6 +28,8 @@ using fd::GlDraw;
 using fd::GlFilter;
 using fd::GlOp;
 
+#define FRAG(src) (fd::board::kGlFragHigh ? "precision highp float;\n" src : "precision mediump float;\n" src)
+
 namespace {
 
 constexpr int kSock = 3;
@@ -54,25 +56,24 @@ const char* kVsMix = "attribute vec2 p;\n"
                      "void main() { gl_Position = m * vec4(p, 0.0, 1.0);\n"
                      "  v0 = st0.xy + p * st0.zw; v1 = st1.xy + p * st1.zw; v2 = st2.xy + p * st2.zw; }\n";
 
-const char* kFsMixHead = "precision highp float;\n"
-                         "uniform sampler2D s0;\n"
-                         "uniform sampler2D s1;\n"
-                         "uniform sampler2D s2;\n"
-                         "uniform vec4 c0;\n"
-                         "uniform vec4 c1;\n"
-                         "uniform vec4 c2;\n"
-                         "uniform vec4 col;\n"
-                         "uniform vec4 scr;\n"
-                         "uniform vec4 wt;\n"
-                         "uniform vec4 opq;\n"
-                         "uniform float a;\n"
-                         "uniform float k;\n"
-                         "varying highp vec2 v0;\n"
-                         "varying highp vec2 v1;\n"
-                         "varying highp vec2 v2;\n"
-                         "vec3 over(vec3 d, vec4 s, float w, float o) {\n"
-                         "  return d * (1.0 - mix(s.a, 1.0, o) * w) + s.rgb * w; }\n"
-                         "void main() { vec3 v = col.rgb;\n";
+const char* kFsMixHead = FRAG("uniform sampler2D s0;\n"
+                              "uniform sampler2D s1;\n"
+                              "uniform sampler2D s2;\n"
+                              "uniform vec4 c0;\n"
+                              "uniform vec4 c1;\n"
+                              "uniform vec4 c2;\n"
+                              "uniform vec4 col;\n"
+                              "uniform vec4 scr;\n"
+                              "uniform vec4 wt;\n"
+                              "uniform vec4 opq;\n"
+                              "uniform float a;\n"
+                              "uniform float k;\n"
+                              "varying highp vec2 v0;\n"
+                              "varying highp vec2 v1;\n"
+                              "varying highp vec2 v2;\n"
+                              "vec3 over(vec3 d, vec4 s, float w, float o) {\n"
+                              "  return d * (1.0 - mix(s.a, 1.0, o) * w) + s.rgb * w; }\n"
+                              "void main() { vec3 v = col.rgb;\n");
 
 const char* kFsMixSrc[3] = {"  v = over(v, texture2D(s0, clamp(v0, c0.xy, c0.zw)), wt.x, opq.x);\n",
                             "  v = over(v, texture2D(s1, clamp(v1, c1.xy, c1.zw)), wt.y, opq.y);\n",
@@ -81,104 +82,96 @@ const char* kFsMixSrc[3] = {"  v = over(v, texture2D(s0, clamp(v0, c0.xy, c0.zw)
 const char* kFsMixEnd = "  v = mix(v, scr.rgb, scr.a);\n"
                         "  gl_FragColor = vec4(v * a, a * k); }\n";
 
-const char* kFsFused = "precision highp float;\n"
-                       "uniform sampler2D s0;\n"
-                       "uniform sampler2D s1;\n"
-                       "uniform sampler2D s2;\n"
-                       "uniform vec4 c0;\n"
-                       "uniform vec4 mx;\n"
-                       "uniform float a;\n"
-                       "uniform float k;\n"
-                       "varying highp vec2 v0;\n"
-                       "varying highp vec2 v1;\n"
-                       "void main() { vec3 v = texture2D(s0, clamp(v0, c0.xy, c0.zw)).rgb;\n"
-                       "  vec2 q = (v1 - mx.xy) / (mx.zw - mx.xy);\n"
-                       "  if (mx.z > mx.x && q.x >= 0.0 && q.y >= 0.0 && q.x < 1.0 && q.y < 1.0) v = texture2D(s2, q).rgb;\n"
-                       "  vec4 t = texture2D(s1, v1);\n"
-                       "  v = v * (1.0 - t.a) + t.rgb;\n"
-                       "  gl_FragColor = vec4(v * a, a * k); }\n";
+const char* kFsFused = FRAG("uniform sampler2D s0;\n"
+                            "uniform sampler2D s1;\n"
+                            "uniform sampler2D s2;\n"
+                            "uniform vec4 c0;\n"
+                            "uniform vec4 mx;\n"
+                            "uniform float a;\n"
+                            "uniform float k;\n"
+                            "varying highp vec2 v0;\n"
+                            "varying highp vec2 v1;\n"
+                            "void main() { vec3 v = texture2D(s0, clamp(v0, c0.xy, c0.zw)).rgb;\n"
+                            "  vec2 q = (v1 - mx.xy) / (mx.zw - mx.xy);\n"
+                            "  if (mx.z > mx.x && q.x >= 0.0 && q.y >= 0.0 && q.x < 1.0 && q.y < 1.0) v = texture2D(s2, q).rgb;\n"
+                            "  vec4 t = texture2D(s1, v1);\n"
+                            "  v = v * (1.0 - t.a) + t.rgb;\n"
+                            "  gl_FragColor = vec4(v * a, a * k); }\n");
 
 const char* kFsFill = "precision mediump float;\n"
                       "uniform vec4 col;\n"
                       "uniform float k;\n"
                       "void main() { gl_FragColor = vec4(col.rgb, col.a * k); }\n";
 
-const char* kFsTex = "precision highp float;\n"
-                     "uniform sampler2D s0;\n"
-                     "uniform float a;\n"
-                     "uniform float k;\n"
-                     "uniform vec4 c0;\n"
-                     "varying highp vec2 v0;\n"
-                     "void main() { vec4 c = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * a;\n"
-                     "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
-
-const char* kFsExpo = "precision highp float;\n"
-                      "uniform sampler2D s0;\n"
-                      "uniform float a;\n"
-                      "uniform float k;\n"
-                      "uniform vec4 c0;\n"
-                      "uniform vec4 ex;\n"
-                      "varying highp vec2 v0;\n"
-                      "void main() { vec3 t = floor(texture2D(s0, clamp(v0, c0.xy, c0.zw)).rgb * 255.0 + 0.5);\n"
-                      "  vec3 e = clamp(floor(t * ex.x + 0.5) + ex.y, 0.0, 255.0) / 255.0;\n"
-                      "  gl_FragColor = vec4(e * a, a * k); }\n";
-
-const char* kFsStrip = "precision highp float;\n"
-                       "uniform sampler2D s0;\n"
-                       "uniform float a;\n"
-                       "uniform float k;\n"
-                       "varying highp vec2 v0;\n"
-                       "void main() { vec4 c = texture2D(s0, v0) * a;\n"
-                       "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
-
-const char* kFsCover = "precision highp float;\n"
-                       "uniform sampler2D s0;\n"
-                       "uniform vec4 col;\n"
-                       "uniform float a;\n"
-                       "uniform float k;\n"
-                       "uniform vec4 c0;\n"
-                       "varying highp vec2 v0;\n"
-                       "uniform vec4 sel;\n"
-                       "void main() { float c = dot(texture2D(s0, clamp(v0, c0.xy, c0.zw)), sel) * a;\n"
-                       "  gl_FragColor = vec4(col.rgb * c, c * k); }\n";
-
-const char* kFsGround = "precision highp float;\n"
-                        "uniform sampler2D s0;\n"
-                        "uniform vec4 col;\n"
-                        "uniform float a;\n"
-                        "uniform float k;\n"
-                        "uniform vec4 c0;\n"
-                        "varying highp vec2 v0;\n"
-                        "void main() { vec4 t = floor(texture2D(s0, clamp(v0, c0.xy, c0.zw)) * 255.0 + 0.5);\n"
-                        "  vec3 g = floor(col.rgb * 255.0 + 0.5);\n"
-                        "  vec3 d = floor(g * (255.0 - t.a) / 256.0);\n"
-                        "  d = mix(mix(d, vec3(255.0 - t.a), step(254.5, g)), g, step(t.a, 0.5));\n"
-                        "  vec3 v = min(t.rgb + d, 255.0);\n"
-                        "  gl_FragColor = vec4(v / 255.0, a * k); }\n";
-
-const char* kFsScrim = "precision highp float;\n"
-                       "uniform sampler2D s0;\n"
-                       "uniform vec4 col;\n"
-                       "uniform float a;\n"
-                       "uniform float k;\n"
-                       "uniform vec4 c0;\n"
-                       "varying highp vec2 v0;\n"
-                       "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
-                       "  vec4 c = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a) * a;\n"
-                       "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
-
-const char* kFsStripMix = "precision highp float;\n"
-                          "uniform sampler2D s0;\n"
-                          "uniform sampler2D s1;\n"
+const char* kFsTex = FRAG("uniform sampler2D s0;\n"
                           "uniform float a;\n"
                           "uniform float k;\n"
                           "uniform vec4 c0;\n"
-                          "uniform vec4 c1;\n"
                           "varying highp vec2 v0;\n"
-                          "varying highp vec2 v1;\n"
-                          "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
-                          "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw));\n"
-                          "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+                          "void main() { vec4 c = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * a;\n"
+                          "  gl_FragColor = vec4(c.rgb, c.a * k); }\n");
+
+const char* kFsExpo = FRAG("uniform sampler2D s0;\n"
+                           "uniform float a;\n"
+                           "uniform float k;\n"
+                           "uniform vec4 c0;\n"
+                           "uniform vec4 ex;\n"
+                           "varying highp vec2 v0;\n"
+                           "void main() { vec3 t = floor(texture2D(s0, clamp(v0, c0.xy, c0.zw)).rgb * 255.0 + 0.5);\n"
+                           "  vec3 e = clamp(floor(t * ex.x + 0.5) + ex.y, 0.0, 255.0) / 255.0;\n"
+                           "  gl_FragColor = vec4(e * a, a * k); }\n");
+
+const char* kFsStrip = FRAG("uniform sampler2D s0;\n"
+                            "uniform float a;\n"
+                            "uniform float k;\n"
+                            "varying highp vec2 v0;\n"
+                            "void main() { vec4 c = texture2D(s0, v0) * a;\n"
+                            "  gl_FragColor = vec4(c.rgb, c.a * k); }\n");
+
+const char* kFsCover = FRAG("uniform sampler2D s0;\n"
+                            "uniform vec4 col;\n"
+                            "uniform float a;\n"
+                            "uniform float k;\n"
+                            "uniform vec4 c0;\n"
+                            "varying highp vec2 v0;\n"
+                            "uniform vec4 sel;\n"
+                            "void main() { float c = dot(texture2D(s0, clamp(v0, c0.xy, c0.zw)), sel) * a;\n"
+                            "  gl_FragColor = vec4(col.rgb * c, c * k); }\n");
+
+const char* kFsGround = FRAG("uniform sampler2D s0;\n"
+                             "uniform vec4 col;\n"
+                             "uniform float a;\n"
+                             "uniform float k;\n"
+                             "uniform vec4 c0;\n"
+                             "varying highp vec2 v0;\n"
+                             "void main() { vec4 t = floor(texture2D(s0, clamp(v0, c0.xy, c0.zw)) * 255.0 + 0.5);\n"
+                             "  vec3 g = floor(col.rgb * 255.0 + 0.5);\n"
+                             "  vec3 d = floor(g * (255.0 - t.a) / 256.0);\n"
+                             "  d = mix(mix(d, vec3(255.0 - t.a), step(254.5, g)), g, step(t.a, 0.5));\n"
+                             "  vec3 v = min(t.rgb + d, 255.0);\n"
+                             "  gl_FragColor = vec4(v / 255.0, a * k); }\n");
+
+const char* kFsScrim = FRAG("uniform sampler2D s0;\n"
+                            "uniform vec4 col;\n"
+                            "uniform float a;\n"
+                            "uniform float k;\n"
+                            "uniform vec4 c0;\n"
+                            "varying highp vec2 v0;\n"
+                            "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
+                            "  vec4 c = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a) * a;\n"
+                            "  gl_FragColor = vec4(c.rgb, c.a * k); }\n");
+
+const char* kFsStripMix = FRAG("uniform sampler2D s0;\n"
+                               "uniform sampler2D s1;\n"
+                               "uniform float a;\n"
+                               "uniform float k;\n"
+                               "uniform vec4 c0;\n"
+                               "uniform vec4 c1;\n"
+                               "varying highp vec2 v0;\n"
+                               "varying highp vec2 v1;\n"
+                               "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
+                               "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw));\n"
+                               "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n");
 
 const char* kFsMixUni = "uniform sampler2D s0;\n"
                         "uniform sampler2D s1;\n"
@@ -222,15 +215,14 @@ const char* kVsList = "attribute vec2 p;\n"
                       "varying highp vec2 v0;\n"
                       "void main() { gl_Position = m * vec4(p, 0.0, 1.0); v0 = t; }\n";
 
-const char* kFsList = "precision highp float;\n"
-                      "uniform sampler2D s0;\n"
-                      "uniform vec4 col;\n"
-                      "uniform float a;\n"
-                      "uniform float k;\n"
-                      "uniform vec4 sel;\n"
-                      "varying highp vec2 v0;\n"
-                      "void main() { float c = dot(texture2D(s0, v0), sel) * a;\n"
-                      "  gl_FragColor = vec4(col.rgb * c, c * k); }\n";
+const char* kFsList = FRAG("uniform sampler2D s0;\n"
+                           "uniform vec4 col;\n"
+                           "uniform float a;\n"
+                           "uniform float k;\n"
+                           "uniform vec4 sel;\n"
+                           "varying highp vec2 v0;\n"
+                           "void main() { float c = dot(texture2D(s0, v0), sel) * a;\n"
+                           "  gl_FragColor = vec4(col.rgb * c, c * k); }\n");
 
 const float kQuad[] = {0, 0, 1, 0, 0, 1, 1, 1};
 const float kIdent[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -338,6 +330,8 @@ struct Buf {
     GLuint tex = 0, fbo = 0, own = 0, own_fbo = 0;
     GLint filter = GL_NEAREST;
 };
+
+struct Span;
 
 struct Gpu {
     Egl egl{};
@@ -884,7 +878,7 @@ void upscale(Gpu& g, const GlDraw& d)
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-int finish(Gpu& g)
+int gl_end(Gpu& g, const Buf&)
 {
     if (!g.fence) {
         g.gl.Finish();
@@ -966,7 +960,7 @@ void warm(Gpu& g)
     d.alpha = fd::kGlAlphaOne;
     draw(g, d);
     g.bufs.erase(0);
-    int f = finish(g);
+    int f = gl_end(g, Buf{});
     if (g.fence && f < 0) {
         say("native fence failed in warm up, frames end in glFinish");
         g.fence = false;
@@ -999,30 +993,8 @@ bool has(const char* list, const char* name)
     return false;
 }
 
-void up(Gpu& g)
+void gl_surface(Gpu& g)
 {
-    const char* dir = getenv("FUNEOS_GL_LIBS");
-    if (!dir || !*dir)
-        dir = fd::board::kGlLibDir;
-    for (const char* l : fd::board::kGlLibs) {
-        char path[256];
-        snprintf(path, sizeof path, "%s/%s", dir, l);
-        if (!bgal::open_lib(path))
-            init_fail(gp::kErrLibs, "%s: %s", l, bgal::last_error());
-    }
-    bgal::thread_init();
-    if (!bind_api(g.egl, g.gl) || !g.gl.BlendFuncSeparate || !g.gl.Uniform1f || !g.gl.Uniform4f || !g.gl.Flush ||
-        !g.gl.DeleteTextures || !g.gl.Scissor)
-        init_fail(gp::kErrLibs, "missing entry points");
-    g.dpy = g.egl.GetDisplay(nullptr);
-    EGLint major = 0, minor = 0;
-    if (!g.dpy || !g.egl.Initialize(g.dpy, &major, &minor))
-        init_fail(gp::kErrEgl, "eglInitialize 0x%x %s", g.egl.GetError(), bgal::last_error());
-    const char* ext = g.egl.QueryString(g.dpy, EGL_EXTENSIONS);
-    if (!has(ext, "EGL_EXT_image_dma_buf_import") || !has(ext, "EGL_KHR_surfaceless_context"))
-        init_fail(gp::kErrEgl, "no dma_buf_import or surfaceless_context");
-    g.fence = has(ext, "EGL_ANDROID_native_fence_sync") && has(ext, "EGL_KHR_fence_sync") && g.egl.CreateSyncKHR &&
-              g.egl.DestroySyncKHR && g.egl.DupNativeFenceFDANDROID;
     const EGLint cfg_attr[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
                                EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
     EGLConfig cfg = nullptr;
@@ -1033,6 +1005,27 @@ void up(Gpu& g)
     g.ctx = g.egl.CreateContext(g.dpy, cfg, nullptr, ctx_attr);
     if (!g.ctx || !g.egl.MakeCurrent(g.dpy, nullptr, nullptr, g.ctx))
         init_fail(gp::kErrEgl, "surfaceless context 0x%x", g.egl.GetError());
+}
+
+void up(Gpu& g)
+{
+    std::string why;
+    if (!gl_load(g.egl, g.gl, why))
+        init_fail(gp::kErrLibs, "%s", why.c_str());
+    if (!g.gl.BlendFuncSeparate || !g.gl.Uniform1f || !g.gl.Uniform4f || !g.gl.Flush || !g.gl.DeleteTextures ||
+        !g.gl.Scissor)
+        init_fail(gp::kErrLibs, "missing entry points");
+    g.dpy = g.egl.GetDisplay(nullptr);
+    EGLint major = 0, minor = 0;
+    if (!g.dpy || !g.egl.Initialize(g.dpy, &major, &minor))
+        init_fail(gp::kErrEgl, "eglInitialize 0x%x %s", g.egl.GetError(), bgal::last_error());
+    const char* ext = g.egl.QueryString(g.dpy, EGL_EXTENSIONS);
+    for (const char* e : fd::board::kGlExts)
+        if (!has(ext, e))
+            init_fail(gp::kErrEgl, "no %s", e);
+    g.fence = has(ext, "EGL_ANDROID_native_fence_sync") && has(ext, "EGL_KHR_fence_sync") && g.egl.CreateSyncKHR &&
+              g.egl.DestroySyncKHR && g.egl.DupNativeFenceFDANDROID;
+    gl_surface(g);
     const char* ver = (const char*)g.gl.GetString(GL_VERSION);
     if (!ver || !strstr(ver, fd::board::kGlVersion))
         init_fail(gp::kErrEgl, "GL_VERSION %s", ver ? ver : "(null)");
@@ -1070,7 +1063,7 @@ void up(Gpu& g)
         int form = atoi(getenv("FUNEOS_GL_MIXPROBE"));
         g.mix_form = form;
         bool medium = form == 3 || form == 4, flt = form == 2 || form == 4 || form == 5;
-        std::string prec = medium ? "precision mediump float;\n" : "precision highp float;\n";
+        std::string prec = medium ? "precision mediump float;\n" : FRAG("");
         std::string head = prec + kFsMixUni + (flt ? kFsMixFloat : kFsMixInt) + kFsMixMain;
         std::string two = head + (form == 5 ? kFsMixTwo : kFsMixTail);
         std::string three = head + kFsMixThird + kFsMixTail;
@@ -1149,7 +1142,7 @@ void up(Gpu& g)
     warm(g);
 }
 
-void drop(Gpu& g, Buf& b)
+void gl_drop(Gpu& g, Buf& b)
 {
     if (b.own_fbo && g.gl.DeleteFramebuffers)
         g.gl.DeleteFramebuffers(1, &b.own_fbo);
@@ -1172,17 +1165,8 @@ void drop(Gpu& g, Buf& b)
     b = Buf{};
 }
 
-void on_import(Gpu& g, const gp::Import& m, int fd)
+bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 {
-    if (fd < 0 || m.id == 0 || g.bufs.count(m.id) ||
-        (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group) || !m.w || !m.h ||
-        !m.pitch)
-        bad("import", m.type, sizeof m);
-    Buf b;
-    b.role = m.role;
-    b.w = m.w;
-    b.h = m.h;
-    b.fourcc = m.fourcc;
     const EGLint attr[] = {EGL_WIDTH, (EGLint)m.w, EGL_HEIGHT, (EGLint)m.h, EGL_LINUX_DRM_FOURCC_EXT,
                            (EGLint)gp::egl_fourcc(m.role, m.fourcc),
                            EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
@@ -1210,10 +1194,25 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
         ok = g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     }
+    return ok;
+}
+
+void on_import(Gpu& g, const gp::Import& m, int fd)
+{
+    if (fd < 0 || m.id == 0 || g.bufs.count(m.id) ||
+        (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group) || !m.w || !m.h ||
+        !m.pitch)
+        bad("import", m.type, sizeof m);
+    Buf b;
+    b.role = m.role;
+    b.w = m.w;
+    b.h = m.h;
+    b.fourcc = m.fourcc;
+    bool ok = gl_import(g, b, m, fd);
     if (!ok) {
         say("import %u %ux%u pitch %u fourcc 0x%x failed egl 0x%x", m.id, m.w, m.h, m.pitch, m.fourcc,
             g.egl.GetError());
-        drop(g, b);
+        gl_drop(g, b);
     } else {
         g.bufs[m.id] = b;
     }
@@ -1230,7 +1229,7 @@ void on_forget(Gpu& g, const gp::Forget& m)
     auto it = g.bufs.find(m.id);
     if (it == g.bufs.end())
         bad("forget of an unknown id", m.type, sizeof m);
-    drop(g, it->second);
+    gl_drop(g, it->second);
     g.bufs.erase(it);
     gp::Ack a;
     a.type = gp::kForgotten;
@@ -1245,8 +1244,8 @@ using WaitSignal = int (*)(void*, void*, uint32_t);
 
 [[noreturn]] void sim_hang()
 {
-    auto create = (CreateSignal)bgal::sym("gcoOS_CreateSignal");
-    auto wait = (WaitSignal)bgal::sym("gcoOS_WaitSignal");
+    auto create = (CreateSignal)gl_sym("gcoOS_CreateSignal");
+    auto wait = (WaitSignal)gl_sym("gcoOS_WaitSignal");
     void* sig = nullptr;
     if (create && wait && create(nullptr, 0, &sig) == 0 && sig) {
         say("gpusim: waiting in galcore on a signal nobody sets");
@@ -1257,6 +1256,14 @@ using WaitSignal = int (*)(void*, void*, uint32_t);
     }
     for (;;)
         poll(nullptr, 0, -1);
+}
+
+void gl_rebind(Gpu& g, Buf& b, const Span*, int)
+{
+    bind_unit(g, 0, b, b.filter, false);
+    g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
+    if (g.own_tex && b.role == gp::Role::Layer)
+        own_copy(g, b);
 }
 
 void on_frame(Gpu& g, const gp::Frame& f, size_t n)
@@ -1301,13 +1308,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         if (d.dirty >> 1 & 1)
             fresh.insert(s->first);
     }
-    for (uint32_t id : fresh) {
-        Buf& b = g.bufs[id];
-        bind_unit(g, 0, b, b.filter, false);
-        g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
-        if (g.own_tex && b.role == gp::Role::Layer)
-            own_copy(g, b);
-    }
+    for (uint32_t id : fresh)
+        gl_rebind(g, g.bufs[id], nullptr, 0);
     const Buf& t = g.bufs[c.target];
     double at = 0;
     if (g.draw_time) {
@@ -1371,7 +1373,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         draw_timed(g, i + 1, at);
     }
     draw_times_say(g, c);
-    int fence = finish(g);
+    int fence = gl_end(g, t);
     gp::Done d;
     d.seq = f.seq;
     d.err = g.gl.GetError();
@@ -1383,6 +1385,16 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         close(fence);
     if (!sent)
         _exit(4);
+}
+
+void gl_preflight()
+{
+    long off = 0;
+    if (!bgal::tls_guard_ok(&off))
+        init_fail(gp::kErrSetup, "tls guard offset %ld", off);
+    for (const char* n : fd::board::kGlHelperNodes)
+        if (access(n, R_OK | W_OK) != 0)
+            init_fail(gp::kErrNode, "%s: %s", n, strerror(errno));
 }
 
 }
@@ -1408,12 +1420,7 @@ int main()
     const char* root = getenv("FUNEOS_GL_ROOT");
     if ((getuid() == 0 || geteuid() == 0) && !(root && strcmp(root, "1") == 0))
         init_fail(gp::kErrSetup, "running as root");
-    long off = 0;
-    if (!bgal::tls_guard_ok(&off))
-        init_fail(gp::kErrSetup, "tls guard offset %ld", off);
-    for (const char* n : fd::board::kGlHelperNodes)
-        if (access(n, R_OK | W_OK) != 0)
-            init_fail(gp::kErrNode, "%s: %s", n, strerror(errno));
+    gl_preflight();
     if (const char* m = getenv("FUNEOS_GL_SIM_LATE")) {
         int f = open(m, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (f >= 0) {

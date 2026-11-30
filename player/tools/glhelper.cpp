@@ -144,11 +144,9 @@ int child(int s, pid_t ppid, const char* dir)
         printf("RESULT h child parent gone ppid %d\n", (int)getppid());
         return 1;
     }
-    if (!load_libs(dir))
-        return 1;
     Egl egl{};
     Gl gl{};
-    if (!bind_api(egl, gl))
+    if (!load_libs(dir, egl, gl))
         return 1;
     EGLDisplay dpy = nullptr;
     EGLConfig cfg = nullptr;

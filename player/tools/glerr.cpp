@@ -170,13 +170,11 @@ int main(int argc, char** argv)
     printf("RESULT glerr layers %s %s bg %06x qp %dx%d, masks %s\n", argv[1], argv[2], bg, qpr.x1, qpr.y1,
            masks ? "menu.mask qp.mask" : "binary (not bg)");
 
-    if (!load_libs(libdir))
-        return 2;
     Egl egl{};
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLConfig cfg = nullptr;
-    if (!bind_api(egl, gl) || !egl_init(egl, &dpy, &cfg) || !gl.Uniform1f)
+    if (!load_libs(libdir, egl, gl) || !egl_init(egl, &dpy, &cfg) || !gl.Uniform1f)
         return 2;
     const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     EGLContext ctx = egl.CreateContext(dpy, cfg, nullptr, ctx_attr);

@@ -20,6 +20,10 @@ struct G2dApi {
 
 bool open_lib(const char* path);
 
+void run_init();
+
+void* board_shim_lookup(const char* name);
+
 bool load(const char* gal_path, const char* g2d_path, G2dApi* api);
 
 void* sym(const char* name);

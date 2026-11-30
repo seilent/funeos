@@ -247,6 +247,8 @@ trait kGpuPoolKb 163840
 trait kGlRetryNs {10000000000,20000000000,40000000000}
 trait kGlRoutes {CpuFrame,CpuSession,CpuRun,CpuRun,CpuFrame,CpuRun,CpuFrame,LastWhole}
 trait kGlNeed 2
+trait kGlExts {"EGL_EXT_image_dma_buf_import","EGL_KHR_surfaceless_context"}
+trait kGlFragHigh 1
 trait kWebId 1061
 trait kSwapKeys 1
 trait kFourthKey 0

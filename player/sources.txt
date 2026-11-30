@@ -250,6 +250,8 @@ tools tools/glesprobe.cpp gl
 tools tools/glcommon.cpp gl
 tools tools/glhelper.cpp gl
 tools gfx/bgal.cpp gl
+tools gfx/bgalsyms-a105.cpp gl
+tools tools/glload_bgal.cpp gl
 tools tools/gl.cpp gl
 tools tools/gltest.cpp gl
 tools tools/glerr.cpp gl

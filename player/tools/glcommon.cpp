@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <drm/drm.h>
@@ -222,20 +223,44 @@ char seen(const uint32_t* mem, uint32_t want)
     return mem[0] == want && mem[kPx / 2] == want && mem[kPx - 1] == want ? 'L' : 'x';
 }
 
-bool load_libs(const char* dir)
+bool load_libs(const char* dir, Egl& egl, Gl& gl)
 {
-    const char* libs[] = {"libGAL.so", "libg2d.so", "libVSC.so", "libGLSLC.so", "egl/libGLESv2_VIVANTE.so",
-                          "libdrm_vivante.so", "egl/libEGL_VIVANTE.so"};
-    for (const char* l : libs) {
+    std::string why;
+    for (const char* l : {"libGAL.so", "libg2d.so"}) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, l);
-        if (!bgal::open_lib(path)) {
-            printf("RESULT load fail %s %s\n", l, bgal::last_error());
+        if (!gl_open(path, why)) {
+            printf("RESULT load fail %s %s\n", l, why.c_str());
             return false;
         }
         printf("RESULT load ok %s\n", l);
     }
-    bgal::thread_init();
+    setenv("FUNEOS_GL_LIBS", dir, 1);
+    if (!gl_load(egl, gl, why)) {
+        printf("RESULT load fail %s\n", why.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool gl_load(Egl& egl, Gl& gl, std::string& why)
+{
+    const char* dir = getenv("FUNEOS_GL_LIBS");
+    if (!dir || !*dir)
+        dir = fd::board::kGlLibDir;
+    for (const char* l : fd::board::kGlLibs) {
+        char path[256];
+        snprintf(path, sizeof path, "%s/%s", dir, l);
+        if (!gl_open(path, why)) {
+            why = std::string(l) + ": " + why;
+            return false;
+        }
+    }
+    gl_ready();
+    if (!bind_api(egl, gl)) {
+        why = "missing entry points";
+        return false;
+    }
     return true;
 }
 

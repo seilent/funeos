@@ -68,11 +68,14 @@ struct Image {
     const char* str = nullptr;
     size_t sym_count = 0;
     char name[64] = {};
+    void (**init)() = nullptr;
+    size_t init_count = 0;
 };
 
 constexpr int kMaxImages = 8;
 Image g_img[kMaxImages];
 int g_count = 0;
+int g_inited = 0;
 
 void* find_export(const Image& im, const char* name)
 {
@@ -113,6 +116,8 @@ Image* find_image(const char* path)
 void* resolve(const char* name)
 {
     if (void* p = find_any(name))
+        return p;
+    if (void* p = board_shim_lookup(name))
         return p;
     return shim_lookup(name);
 }
@@ -298,6 +303,8 @@ bool map_image(const char* path, Image& im)
         case DT_RELACOUNT: relacount = d->d_un.d_val; break;
         case kDtAndroidRela: android = (const uint8_t*)(im.base + d->d_un.d_ptr); break;
         case kDtAndroidRelaSz: androidsz = d->d_un.d_val; break;
+        case DT_INIT_ARRAY: im.init = (void (**)())(im.base + d->d_un.d_ptr); break;
+        case DT_INIT_ARRAYSZ: im.init_count = d->d_un.d_val / sizeof(void*); break;
         }
     }
     if (im.sym && im.str)
@@ -363,10 +370,19 @@ bool open_lib(const char* path)
     return false;
 }
 
+void run_init()
+{
+    for (; g_inited < g_count; g_inited++)
+        for (size_t k = 0; k < g_img[g_inited].init_count; k++)
+            if (g_img[g_inited].init[k])
+                g_img[g_inited].init[k]();
+}
+
 bool load(const char* gal_path, const char* g2d_path, G2dApi* api)
 {
     if (!open_lib(gal_path) || !open_lib(g2d_path))
         return false;
+    run_init();
 
     struct {
         void (**fp)();

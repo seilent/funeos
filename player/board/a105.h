@@ -261,5 +261,7 @@ constexpr std::array<int64_t, 3> kGlRetryNs{10000000000, 20000000000, 4000000000
 constexpr GlRoute kGlRoutes[] = {GlRoute::CpuFrame, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,
                                  GlRoute::CpuFrame, GlRoute::CpuRun, GlRoute::CpuFrame, GlRoute::LastWhole};
 constexpr uint32_t kGlNeed = 2;
+constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surfaceless_context"};
+constexpr bool kGlFragHigh = true;
 
 }

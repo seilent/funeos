@@ -2018,12 +2018,9 @@ int main(int argc, char** argv)
     printf("RESULT items %s\n", g_items);
     if (picked("k"))
         item_k("before load");
-    if (!load_libs(dir))
-        return 1;
-
     Egl egl{};
     Gl gl{};
-    if (!bind_api(egl, gl))
+    if (!load_libs(dir, egl, gl))
         return 1;
 
     EGLDisplay dpy = nullptr;

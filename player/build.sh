@@ -912,7 +912,7 @@ compile() {
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
             [[ " ${rescue_src[*]} " == *" $s "* ]] || objs+=("$o")
     done
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
@@ -984,20 +984,20 @@ compile() {
     [[ $board == a105 ]] && pool binary "$dir/funeos-gc2d" "$cxx" "$@" "$ob/tools_gc2d.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-blitbench" "$cxx" "$@" "$ob/tools_blitbench.cpp.o" "${pobj[@]}" \
         -lpthread -lm
-    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-galprobe" "$cxx" "$@" "$ob/gfx_bgal.cpp.o" \
-        "$ob/tools_galprobe.cpp.o" -lpthread -lm
+    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-galprobe" "$cxx" "$@" \
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_galprobe}.cpp.o -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glesprobe" "$cxx" "$@" \
-        "$ob/gfx_bgal.cpp.o" "$ob/tools_glesprobe.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glesprobe,tools_glcommon}.cpp.o -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glhelper" "$cxx" "$@" \
-        "$ob/gfx_bgal.cpp.o" "$ob/tools_glhelper.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glhelper,tools_glcommon}.cpp.o -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
-        "$ob/gfx_bgal.cpp.o" "$ob/tools_gl.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_gl,tools_glcommon}.cpp.o -lpthread -lm
     [[ $board == dx160 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" "$ob/sys_partro.cpp.o"
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
         "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,svc_spawn,lib_util,core_log}.cpp.o "$ob"/zlib_*.o \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glerr" "$cxx" "$@" \
-        "$ob/gfx_bgal.cpp.o" "$ob/tools_glerr.cpp.o" "$ob/tools_glcommon.cpp.o" \
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glerr,tools_glcommon}.cpp.o \
         "$ob"/gfx_{glpan,mip,warp,xform,canvas,compose,kernels,png}.cpp.o "$ob/core_curves.cpp.o" -lpthread -lm
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"

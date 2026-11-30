@@ -237,8 +237,10 @@ export class Collection {
     this.music.on('track', () => this.repaint());
     app.player.on(() => {
       const t = app.view().track;
-      if (t !== this.marked) {
+      const web = app.browser();
+      if (t !== this.marked || web !== this.markedWeb) {
         this.marked = t;
+        this.markedWeb = web;
         this.repaint();
       }
     });
@@ -711,7 +713,7 @@ export class Collection {
     const key = r.key;
     if (args.album && args.album.key === key)
       t.classList.add('sel');
-    const off = r.codec !== undefined && this.app.player.blocked({ codec: r.codec });
+    const off = r.codec !== undefined && this.music.off({ codec: r.codec });
     if (off) {
       t.classList.add('off');
       t.title = 'not playable here';
@@ -830,7 +832,7 @@ export class Collection {
   }
 
   grey(row, r) {
-    if (this.app.player.blocked(r)) {
+    if (this.music.off(r)) {
       row.classList.add('off');
       row.title = 'not playable here';
     }
@@ -841,7 +843,7 @@ export class Collection {
     const out = [
       ['Play', () => this.music.play(f.view, f.parent, i)],
       ['Add to Now Playing', () => this.music.queue({ track: [id] }, [r])],
-      ['Play next', () => this.app.player.playNext([r])],
+      ['Play next', () => this.music.playNext([r])],
       ['Add to playlist', () => this.music.addTo({ track: [id] })],
       [this.music.fav(id) ? 'Remove from favorites' : 'Favorite', () => this.music.toggle(id)],
       ['Pin to Quickplay', () => this.music.pin('song', r.key, true)],

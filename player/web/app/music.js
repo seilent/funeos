@@ -3,6 +3,7 @@ import { Art } from './art.js';
 import { utf8 } from './bytes.js';
 import { el, add, place } from './ui/dom.js';
 import { ROW, scrollbar } from './ui/list.js';
+import { MAX, windowFrom, originsOf } from './player.js';
 
 export const FAVORITES = 'Favorites';
 const NAME_MAX = 64;
@@ -117,20 +118,77 @@ export class Music {
     return (e) => this.app.fail(what, e);
   }
 
+  off(r) {
+    return this.app.browser() && this.app.player.blocked(r);
+  }
+
+  held(what) {
+    if (this.app.flipping)
+      this.app.fail(what, { why: 'the play target is switching' });
+    return !!this.app.flipping;
+  }
+
+  device(what, name, body) {
+    return this.app.request(name, body).then(() => {}, (e) => {
+      if (e.why !== 'a newer play')
+        this.app.fail(what, e);
+    });
+  }
+
   play(view, parent, start) {
-    return this.app.player.playView(view, parent, start).catch(this.fail('play in browser'));
+    if (this.held('play'))
+      return Promise.resolve();
+    if (this.app.browser())
+      return this.app.player.playView(view, parent, start).catch(this.fail('play in browser'));
+    return this.device('play on the device', 'PLAY',
+      Object.assign({ view, start: start || 0 }, parent ? { parent } : {}, revs(this.app, view)));
   }
 
   playTracks(ids, start, rows) {
-    this.app.player.playRows(rows || ids.map((id) => ({ first: id, name: '' })), start || 0);
-    return Promise.resolve();
+    if (this.held('play'))
+      return Promise.resolve();
+    if (this.app.browser()) {
+      this.app.player.playRows(rows || ids.map((id) => ({ first: id, name: '' })), start || 0);
+      return Promise.resolve();
+    }
+    const at = start || 0;
+    const from = windowFrom(at, ids.length);
+    const list = rows && rows.length === ids.length ? rows.slice(from, from + MAX) : [];
+    return this.device('play on the device', 'PLAY', Object.assign({ track: ids.slice(from, from + MAX),
+      start: at - from, dropMissing: true }, list.length ? originsOf(list) : {}));
   }
 
   queue(src, rows) {
+    if (this.held('add to now playing'))
+      return Promise.resolve();
+    if (!this.app.browser()) {
+      const body = src.view ? Object.assign({ cmd: 'add', view: src.view }, src.parent ? { parent: src.parent } : {},
+        revs(this.app, src.view)) : { cmd: 'add', track: src.track.slice(0, MAX) };
+      return this.device('add to now playing', 'QUEUE_OP', body);
+    }
     if (src.view)
       return this.app.player.addView(src.view, src.parent).catch(this.fail('add to now playing'));
     this.app.player.add(rows || src.track.map((id) => ({ first: id, name: '' })));
     return Promise.resolve();
+  }
+
+  playNext(rows) {
+    if (this.held('play next'))
+      return Promise.resolve();
+    if (this.app.browser()) {
+      this.app.player.playNext(rows);
+      return Promise.resolve();
+    }
+    return this.device('play next', 'QUEUE_OP', { cmd: 'playNext', track: rows.map((r) => r.first),
+      rev: (this.app.state || {}).queueRev });
+  }
+
+  playQueue(i) {
+    if (this.held('play'))
+      return Promise.resolve();
+    if (this.app.browser())
+      return this.app.player.go(Math.max(0, i));
+    return this.app.move(() => this.app.player.sendQueue(Math.max(0, i)), 'play on the device');
   }
 
   toggle(id) {

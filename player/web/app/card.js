@@ -1,7 +1,7 @@
 import * as L from './link.js';
 
 const RETRIES = 3;
-const INNER_MAX = L.C.maxPayload - 32;
+export const INNER_MAX = L.C.maxPayload - 35;
 export const BUSY = { hold: 'card busy', card: 'card busy', cardfw: 'card busy', mtp: 'card busy', usb: 'card busy' };
 
 export function on(app) {

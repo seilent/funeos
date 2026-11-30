@@ -72,8 +72,13 @@ export class Transport {
 
   send(cmd, extra = {}) {
     const p = this.app.player;
-    if (p && p.active() && ['toggle', 'next', 'prev', 'seek', 'shuffle', 'repeat'].includes(cmd)) {
-      p.cmd(cmd, extra);
+    if (this.app.flipping)
+      return Promise.resolve();
+    if (this.app.browser() && ['toggle', 'next', 'prev', 'seek', 'shuffle', 'repeat'].includes(cmd)) {
+      if (cmd === 'toggle' && !p.active())
+        p.go(Math.max(0, p.at));
+      else
+        p.cmd(cmd, extra);
       this.times();
       return Promise.resolve();
     }
@@ -260,7 +265,9 @@ export class Transport {
     this.st = Object.assign({}, st);
     const has = !!st.title || st.track !== undefined;
     for (const k of ['play', 'back', 'fwd'])
-      this.b[k].disabled = !has;
+      this.b[k].disabled = !has || !!this.app.flipping;
+    for (const k of ['rep', 'shuf'])
+      this.b[k].disabled = !!this.app.flipping;
     this.frame.classList.toggle('stopped', !has);
     this.frame.classList.toggle('playing', !!st.playing);
     this.b.rep.classList.toggle('on', !!st.repeat && st.repeat !== 'off');

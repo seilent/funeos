@@ -1203,16 +1203,22 @@ export class Device {
 
   queue(dev, entering) {
     const p = this.app.player;
+    const m = this.app.music;
     const tb = el('div', 'toolbar');
-    const off = p.queue.filter((r) => p.blocked(r)).length;
-    const play = button('play in browser', () => {
-      p.go(Math.max(0, p.at));
+    const off = p.queue.filter((r) => m.off(r)).length;
+    const play = button('play', () => {
+      m.playQueue(p.at);
       this.app.nowPlaying();
     });
-    play.disabled = !p.queue.length;
-    const empty = button('clear', () => p.clear());
+    play.disabled = !p.queue.length || !!this.app.flipping;
+    const empty = button('clear', () => {
+      if (!m.held('clear'))
+        p.clear();
+    });
     empty.disabled = !p.queue.length;
-    const sleeps = [[null, 'sleep off'], ...SLEEPS.map((m) => [m, 'sleep after ' + m + ' min']),
+    const mins = typeof p.sleep === 'number' && !SLEEPS.includes(p.sleep) ? [...SLEEPS, p.sleep].sort((a, b) => a - b) :
+      SLEEPS;
+    const sleeps = [[null, 'sleep off'], ...mins.map((n) => [n, 'sleep after ' + n + ' min']),
       ['track', 'sleep at the end of the track']];
     const at = Math.max(0, sleeps.findIndex(([v]) => v === p.sleep));
     const sleep = el('button', 'combo f-sb10', sleeps[at][1]);
@@ -1239,29 +1245,32 @@ export class Device {
       { w: 55, num: true, label: 'time', get: (r) => (r.durationMs ? clock(r.durationMs) : '') },
       { fill: true, label: 'format', cls: 'why', get: (r) => {
         const n = codec.name(r.codec);
-        return p.blocked(r) ? (n ? n + ', ' : '') + (r.why || 'not playable here') : n;
+        return m.off(r) ? (n ? n + ', ' : '') + (r.why || 'not playable here') : n;
       } },
     ];
     const move = (i, j) => {
+      if (m.held('move'))
+        return;
       this.qsel = j;
       p.move(i, j);
     };
     dev.appendChild(this.sheet(cols, p.queue.map((r, i) => ({
       item: r,
-      cls: (p.blocked(r) ? 'off' : '') + (p.active() && i === p.at ? ' playing' : '') + (i === this.qsel ? ' sel' : ''),
+      cls: (m.off(r) ? 'off' : '') + (p.active() && i === p.at ? ' playing' : '') + (i === this.qsel ? ' sel' : ''),
       click: () => {
         this.qsel = i;
         this.redraw();
       },
       reorder: { list: 'queue', label: r.name, move },
-      dbl: p.blocked(r) ? null : () => p.go(i),
+      dbl: m.off(r) ? null : () => m.playQueue(i),
       menu: () => [
-        ['Play', p.blocked(r) ? null : () => p.go(i)],
+        ['Play', m.off(r) ? null : () => m.playQueue(i)],
         ['Move up', i > 0 ? () => move(i, i - 1) : null],
         ['Move down', i + 1 < p.queue.length ? () => move(i, i + 1) : null],
         ['Remove', () => {
           this.qsel = undefined;
-          p.remove(i);
+          if (!m.held('remove'))
+            p.remove(i);
         }],
       ],
     })), { anim: entering, empty: 'you have no songs in the browser queue',

@@ -26,6 +26,7 @@ import { MiniGauge } from './ui/gauge.js';
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const NOTE_MS = 10000;
 const TITLE = 'funeOS';
+const TARGET = 'funeos-web/target';
 const SIGNED_OUT = 'forgets this browser here; FORGET on the device revokes it';
 
 export class App {
@@ -38,6 +39,9 @@ export class App {
     this.tries = 0;
     this.waiting = 0;
     this.name = auth.label(navigator.userAgent);
+    this.target = store.text(TARGET) === 'browser' ? 'browser' : 'device';
+    this.flipping = null;
+    this.started = false;
     this.shell = new Shell();
     this.transport = new Transport(this);
     this.login = new Login(this);
@@ -97,6 +101,7 @@ export class App {
     const pl = document.getElementById('plicon');
     dev.onclick = () => this.shell.go('device');
     pl.onclick = () => this.shell.go('collection', { view: 'playlists' });
+    document.getElementById('player').onclick = () => this.flip();
     this.drag.target(dev, { accept: (c) => c.ext, drop: (c) => this.device.dropMusic(c.e.dataTransfer) });
     this.drag.target(pl, { accept: (c) => !!c.drag && c.drag.kind === 'tracks', drop: (c) => this.music.addTo(c.drag.src) });
     this.drag.onExt = (on) => {
@@ -108,8 +113,63 @@ export class App {
   }
 
   who() {
-    document.getElementById('player').textContent = this.player.active() ? 'in this browser' :
-      this.devName ? 'on ' + this.devName : '';
+    const b = document.getElementById('player');
+    const to = this.flipping || this.target;
+    const name = to === 'browser' ? 'this browser' : this.devName;
+    const other = to === 'browser' ? this.devName : 'this browser';
+    b.hidden = !this.devName;
+    b.setAttribute('aria-disabled', this.flipping ? 'true' : 'false');
+    if (to === 'browser') {
+      b.firstChild.textContent = 'in this browser';
+    } else {
+      const n = el('span', '', this.devName);
+      n.dir = 'auto';
+      b.firstChild.replaceChildren('on ', n);
+    }
+    b.setAttribute('aria-label', 'play target: ' + name + ', switch to ' + other);
+  }
+
+  browser() {
+    return this.target === 'browser';
+  }
+
+  async move(fn, what, to) {
+    if (this.flipping || !this.main)
+      return;
+    this.flipping = to || this.target;
+    this.who();
+    this.transport.update(this.view());
+    try {
+      await fn();
+      if (to) {
+        this.target = to;
+        store.save(TARGET, to);
+      }
+    } catch (e) {
+      if (e.why !== 'a newer play')
+        this.fail(what, e);
+    } finally {
+      this.flipping = null;
+      if (this.started && this.state.playing && this.browser())
+        this.follow();
+      this.started = false;
+      this.who();
+      this.player.changed();
+      this.player.prefetch();
+    }
+  }
+
+  follow() {
+    this.target = 'device';
+    this.who();
+    this.player.state(this.state);
+    this.player.changed();
+  }
+
+  flip() {
+    const to = this.browser() ? 'device' : 'browser';
+    return this.move(() => (to === 'browser' ? this.player.toBrowser() : this.player.toDevice()),
+      to === 'browser' ? 'play in browser' : 'play on the device', to);
   }
 
   start() {
@@ -308,7 +368,7 @@ export class App {
   }
 
   view() {
-    return this.player.active() ? this.player.view() : this.state;
+    return this.browser() ? this.player.view() : this.state;
   }
 
   lost(why) {
@@ -337,8 +397,13 @@ export class App {
 
   pushed(name, body, fields) {
     if (name === 'STATE') {
+      const was = this.state.playing;
       this.state = body;
       this.stateAt = performance.now();
+      if (body.playing && !was && this.flipping)
+        this.started = true;
+      else if (body.playing && !was && this.browser())
+        this.follow();
       this.transport.update(this.view());
     }
     this.emit(name, body, fields);

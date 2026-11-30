@@ -92,7 +92,7 @@ export class NowPlaying {
     if (!this.on())
       return;
     const v = this.app.view();
-    const web = this.app.player.active();
+    const web = this.app.browser();
     if (v.track !== this.shown || web !== this.web) {
       this.lyr = null;
       this.drawInfo(v);
@@ -110,15 +110,12 @@ export class NowPlaying {
   }
 
   size() {
-    const p = this.app.player;
-    if (p.active())
-      return p.queue.length;
-    return this.queue.total + (p.queue.length ? 1 + p.queue.length : 0);
+    return this.app.browser() ? this.app.player.queue.length : this.queue.total;
   }
 
   render(host, args, entering) {
     this.host = host;
-    this.web = this.app.player.active();
+    this.web = this.app.browser();
     this.app.backdrop.show(true);
     const s = this.app.view();
     const info = el('div', 'npinfo');
@@ -181,9 +178,9 @@ export class NowPlaying {
       return;
     const s = this.app.state || {};
     let text = '';
-    if (!this.app.player.active() && s.sleepEnd)
+    if (!this.app.browser() && s.sleepEnd)
       text = 'sleep timer end of track';
-    else if (!this.app.player.active() && s.sleepLeftS) {
+    else if (!this.app.browser() && s.sleepLeftS) {
       const left = s.sleepLeftS - (performance.now() - this.app.stateAt) / 1000;
       text = 'sleep timer ' + Math.max(1, Math.ceil(left / 60)) + ' min left';
     }
@@ -222,7 +219,7 @@ export class NowPlaying {
     const l = this.lyr;
     if (this.panel !== 'lyrics' || !l || !l.done)
       return;
-    const pushed = this.lyrState() !== this.lyrSig && !this.app.player.active() && l.track === s.track;
+    const pushed = this.lyrState() !== this.lyrSig && !this.app.browser() && l.track === s.track;
     if (pushed || (l.failed && performance.now() - l.asked >= RETRY_MS)) {
       this.lyr = null;
       this.lyrics();
@@ -241,7 +238,7 @@ export class NowPlaying {
     this.list = null;
     this.lyrSync = null;
     clearInterval(this.syncT);
-    this.web = this.app.player.active();
+    this.web = this.app.browser();
     this.text.classList.toggle('cut', !!this.panel);
     if (!this.panel)
       return;
@@ -273,13 +270,13 @@ export class NowPlaying {
         row: (i) => this.qrow(i),
       });
       this.list.resize(this.size());
-      const p = this.app.player;
-      const at = p.active() ? p.at : (this.app.state || {}).slot;
+      const web = this.app.browser();
+      const at = web ? this.app.player.at : (this.app.state || {}).slot;
       if (keep !== undefined)
         this.list.scrollTop = keep;
       else if (at !== undefined && at >= 0)
         this.list.scrollTop = Math.max(0, at * ROW + ROW_H / 2 - h / 2);
-      if (p.active())
+      if (web)
         return;
       if (this.queue.rev === undefined)
         this.requeue();
@@ -291,9 +288,7 @@ export class NowPlaying {
   heading() {
     if (this.panel === 'lyrics')
       return 'lyrics';
-    if (this.web)
-      return 'in this browser';
-    return this.queue.total || !this.app.player.queue.length ? 'now playing' : '';
+    return this.web ? 'in this browser' : 'now playing';
   }
 
   requeue() {
@@ -360,13 +355,10 @@ export class NowPlaying {
       return;
     const i = Number(a.dataset.i);
     const p = this.app.player;
-    const q = this.queue;
-    if (p.active() || i > q.total) {
-      const base = p.active() ? 0 : q.total + 1;
-      const k = i - base;
-      if (k + d >= 0 && k + d < p.queue.length) {
+    if (this.app.browser()) {
+      if (i + d >= 0 && i + d < p.queue.length) {
         this.focusAt = i + d;
-        p.move(k, k + d);
+        p.move(i, i + d);
       }
       return;
     }
@@ -375,7 +367,7 @@ export class NowPlaying {
 
   move(i, j) {
     const q = this.queue;
-    if (j < 0 || j >= q.total || this.moving)
+    if (j < 0 || j >= q.total || this.moving || this.app.flipping)
       return;
     this.focusAt = j;
     this.moving = true;
@@ -444,13 +436,9 @@ export class NowPlaying {
   }
 
   qrow(i) {
-    if (this.app.player.active())
+    if (this.app.browser())
       return this.brow(i, i);
     const q = this.queue;
-    if (i === q.total)
-      return el('div', 'tlsec f-zlc23', 'in this browser');
-    if (i > q.total)
-      return this.brow(i - q.total - 1, i);
     const it = q.rows[i];
     const row = el('div', 'tlrow');
     if (!it) {
@@ -466,8 +454,10 @@ export class NowPlaying {
     song.dir = 'auto';
     add(song, el('div', 'tt f-sb14', it.title || ''), el('div', 'ta f-caps8', (it.artists || []).join(', ')));
     add(row, this.status(playing), song, add(el('div', 'rt'), this.rate(it.track, playing)));
-    const op = (cmd) => () => this.app.request('QUEUE_OP', { cmd, slot: i, rev: q.rev })
-      .catch((e) => this.app.fail('queue', e));
+    const op = (cmd) => () => {
+      if (!this.app.flipping)
+        this.app.request('QUEUE_OP', { cmd, slot: i, rev: q.rev }).catch((e) => this.app.fail('queue', e));
+    };
     row.onclick = op('playAt');
     row.oncontextmenu = (e) => this.app.menu.open(e, [
       ['Play', op('playAt')],
@@ -487,7 +477,7 @@ export class NowPlaying {
     if (track === undefined)
       return;
     const old = this.lyr;
-    if (old && old.done && old.track === track && !this.app.player.active() && this.lyrState() !== this.lyrSig)
+    if (old && old.done && old.track === track && !this.app.browser() && this.lyrState() !== this.lyrSig)
       this.lyr = null;
     if (!this.lyr || this.lyr.track !== track) {
       const l = { track, lines: [], kind: null, offsetMs: 0, want: 0, done: false, failed: false, asked: performance.now() };

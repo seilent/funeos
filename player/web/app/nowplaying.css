@@ -124,7 +124,6 @@
 .nprate.now.on .ring, .nprate.now.on .face { fill: var(--npfav-on); }
 .nprate.now.on:hover .ring, .nprate.now.on:hover .face { fill: var(--npfav-on-hover); }
 .nprate.now.on:hover:not(:active) .disc { fill: none; }
-.tlsec { position: absolute; left: 0; right: 0; height: 50px; display: flex; align-items: center; padding: 0 6px; white-space: nowrap; overflow: hidden; color: var(--text); }
 .lyoff { position: absolute; display: flex; align-items: center; gap: 14px; padding: 0 6px; color: var(--text-soft); }
 .lyoff .sp { flex: 1; }
 .lyoff .v { flex: none; white-space: nowrap; }

@@ -216,9 +216,8 @@ export class Quickplay {
   }
 
   grey() {
-    const p = this.app.player;
     for (const [t, it] of this.songs) {
-      const off = p.blocked(this.row(it));
+      const off = this.music.off(this.row(it));
       t.classList.toggle('off', off);
       t.onclick = off ? null : () => this.play(it);
     }
@@ -254,7 +253,7 @@ export class Quickplay {
     t.onclick = () => this.play(it);
     if (it.kind === 'song') {
       this.songs.push([t, it]);
-      if (this.app.player.blocked(this.row(it))) {
+      if (this.music.off(this.row(it))) {
         t.classList.add('off');
         t.onclick = null;
       }

@@ -8,6 +8,8 @@ const SAMPLE_MS = L.C.webSampleMs;
 const MAX = L.C.playMaxTracks;
 const RESTART_MS = 3000;
 const GAIN_MB = 5100;
+const SEEK_MS = 500;
+const CUE_MS = 300;
 const LIBRARY = ':library';
 const PICK = ':through';
 export const SLEEPS = [15, 30, 45, 60, 90];
@@ -48,6 +50,8 @@ export class Player {
     this.made = 0;
     this.fails = 0;
     this.skipT = 0;
+    this.seekT = 0;
+    this.cueT = 0;
     this.play = null;
     this.ears = new Set();
     this.sleepT = 0;
@@ -98,7 +102,7 @@ export class Player {
         fn();
     };
     a.addEventListener('pause', mine(() => {
-      this.sample(false);
+      this.sample(!!this.seekT);
       this.changed();
     }));
     a.addEventListener('play', mine(() => {
@@ -109,7 +113,14 @@ export class Player {
       if (this.play && !this.play.dur)
         this.changed();
     }));
-    a.addEventListener('seeked', mine(() => this.sample(true)));
+    a.addEventListener('playing', mine(() => {
+      if (!this.seekT)
+        this.sample(false);
+    }));
+    a.addEventListener('seeked', mine(() => {
+      if (!this.seekT)
+        this.sample(true);
+    }));
     a.addEventListener('ended', mine(() => this.ended()));
     a.addEventListener('timeupdate', mine(() => this.time()));
     a.addEventListener('error', () => {
@@ -391,18 +402,17 @@ export class Player {
       if (this.row() !== r || this.asking !== r)
         return;
       this.asking = null;
-      if (this.transient(e)) {
-        if (e.why !== 'a newer play')
-          this.app.shell.say('player', this.busy(e));
-      } else {
+      if (e.code === L.E.badValue || e.code === L.E.notFound) {
         this.app.fail('play in browser', e);
         r.off = true;
         r.why = e.code === L.E.badValue ? 'not playable here' : e.why || 'refused';
-        if (e.code === L.E.badValue || e.code === L.E.notFound) {
-          this.advance();
-          return;
-        }
+        this.advance();
+        return;
       }
+      if (!this.transient(e))
+        this.app.fail('play in browser', e);
+      else if (e.why !== 'a newer play')
+        this.app.shell.say('player', this.busy(e));
       this.changed();
       return;
     }
@@ -441,12 +451,7 @@ export class Player {
       this.fails = 0;
       if (begin && this.audio.currentTime * 1000 < begin - 500)
         this.audio.currentTime = begin / 1000;
-    }, () => {
-      if (this.audio.error)
-        this.broke();
-      else
-        this.changed();
-    });
+    }, (e) => this.refused(e));
     this.changed();
     this.prefetch();
   }
@@ -473,13 +478,30 @@ export class Player {
     this.app.push('WEB_PLAYED', { playId: this.play.id, positionMs: this.position(), playing: !this.audio.paused, seek: !!seek });
   }
 
+  refused(e) {
+    if (this.audio.error)
+      this.broke();
+    else if (e && e.name === 'NotAllowedError')
+      this.app.fail('play in browser', { why: 'press play to start' });
+    this.changed();
+  }
+
   time() {
-    if (this.play && this.play.end && this.audio.currentTime * 1000 >= this.play.end) {
-      this.audio.pause();
-      this.ended();
-    } else if (this.play && Date.now() - this.sentAt >= SAMPLE_MS) {
-      this.sample(false);
+    if (this.play && this.play.end) {
+      const left = this.play.end - this.audio.currentTime * 1000;
+      if (left <= 1) {
+        this.audio.pause();
+        this.ended();
+        return;
+      }
+      if (left < CUE_MS && !this.cueT && !this.audio.paused)
+        this.cueT = setTimeout(() => {
+          this.cueT = 0;
+          this.time();
+        }, left);
     }
+    if (this.play && !this.seekT && Date.now() - this.sentAt >= SAMPLE_MS)
+      this.sample(false);
   }
 
   ended() {
@@ -498,7 +520,27 @@ export class Player {
       this.changed();
       return;
     }
+    if (this.pre && this.pre.dead) {
+      this.end();
+      this.later();
+      this.changed();
+      return;
+    }
     this.advance();
+  }
+
+  later() {
+    this.skipT = setTimeout(() => {
+      this.skipT = 0;
+      if ((this.app.state || {}).playing) {
+        this.changed();
+      } else if (this.thru && this.step(this.at, 1) < 0) {
+        this.waitThru = true;
+        this.changed();
+      } else {
+        this.advance();
+      }
+    }, L.C.pushGateMs);
   }
 
   advance() {
@@ -514,16 +556,11 @@ export class Player {
     this.end();
     if (bad && ++this.fails < this.queue.length) {
       this.app.fail('play in browser', { why: 'not playable here' });
-      this.skipT = setTimeout(() => {
-        this.skipT = 0;
-        if ((this.app.state || {}).playing)
-          this.changed();
-        else
-          this.advance();
-      }, L.C.pushGateMs);
+      this.later();
       this.changed();
       return;
     }
+    this.dropPre();
     this.cut = true;
     this.app.shell.say('player', 'the stream ended');
     this.changed();
@@ -539,6 +576,10 @@ export class Player {
       this.app.push('WEB_PLAY_END', { playId: this.play.id });
       this.play = null;
     }
+    clearTimeout(this.seekT);
+    clearTimeout(this.cueT);
+    this.seekT = 0;
+    this.cueT = 0;
     this.clear(this.audio);
   }
 
@@ -564,7 +605,7 @@ export class Player {
         return;
       this.wake();
       if (this.audio.paused)
-        this.audio.play().catch(() => {});
+        this.audio.play().catch((e) => this.refused(e));
       else
         this.audio.pause();
     } else if (name === 'next') {
@@ -579,7 +620,13 @@ export class Player {
         this.seekStart();
     } else if (name === 'seek') {
       if (this.play) {
-        this.sample(false);
+        if (!this.seekT)
+          this.sample(false);
+        clearTimeout(this.seekT);
+        this.seekT = setTimeout(() => {
+          this.seekT = 0;
+          this.sample(true);
+        }, SEEK_MS);
         this.audio.currentTime = (this.play.begin + extra.seekMs) / 1000;
       }
       return;

@@ -42,7 +42,10 @@ struct SettingsInfo {
     bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
-    bool restorable = false, gpu_off = false;
+    bool restorable = false;
+#endif
+#ifdef FD_GL
+    bool gpu_off = false;
 #endif
 
     bool operator==(const SettingsInfo& o) const
@@ -64,7 +67,10 @@ struct SettingsInfo {
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && services == o.services
 #ifdef FD_BOARD_A105
-               && restorable == o.restorable && gpu_off == o.gpu_off
+               && restorable == o.restorable
+#endif
+#ifdef FD_GL
+               && gpu_off == o.gpu_off
 #endif
             ;
     }
@@ -204,6 +210,8 @@ public:
         CardSpace,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
+#endif
+#ifdef FD_GL
         Gpu,
 #endif
         Adb,

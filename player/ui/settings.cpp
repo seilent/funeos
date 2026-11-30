@@ -1631,7 +1631,7 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
     }
     if (info.pcm_rate && !info.pcm_format.empty())
         out.push_back({Key::Pcm, "output", std::to_string(info.pcm_rate) + " " + info.pcm_format, true});
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     if (info.gpu_off)
         out.push_back({Key::Gpu, "gpu", "off", true});
 #endif

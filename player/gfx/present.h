@@ -19,6 +19,7 @@
 
 #include "drm.h"
 #include "glclient.h"
+#include "gpuslot.h"
 
 struct drm_event_vblank;
 #endif
@@ -357,118 +358,6 @@ private:
 };
 
 #ifdef FD_DRM
-struct GpuSlotSize {
-    int w = 0, h = 0;
-    bool opaque = false;
-    int bufs = 2;
-    bool group = false;
-    int fold = 0;
-};
-
-constexpr int gpu_fold_rows(const GpuSlotSize& s) { return s.fold ? (s.h + s.fold - 1) / s.fold : 0; }
-
-constexpr int gpu_alloc_h(const GpuSlotSize& s) { return s.fold ? gpu_fold_rows(s) + 2 : s.h; }
-
-constexpr uint32_t kGpuBandSrc = 1u << 15;
-
-constexpr int kGpuBands = 9;
-
-struct GpuWrite {
-    uint32_t* px[2] = {};
-    Rect owed[2];
-    Rect band[2][kGpuBands];
-    int bands[2] = {};
-    int n = 0, stride = 0, fold = 0;
-};
-
-struct GpuStats {
-    bool up = false, gone = false;
-    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0, caps = 0,
-             flats = 0;
-    uint64_t upload = 0;
-    uint32_t mixed = 0, guard = 0;
-    int fences = 0, ready = 0, import_errno = 0;
-};
-
-enum class GpuPost { Posted, Skip, Gone, Mixed, Unready };
-
-enum class GpuWhy : uint8_t { None, Table, Down, Draws, FlatCap, SelfSample, AfterPresent, InScope };
-
-struct SlotBuf {
-    uint32_t id = 0;
-    uint32_t* px = nullptr;
-    int stride = 0, w = 0, h = 0, ox = 0, oy = 0;
-    bool packed = false;
-};
-
-struct SlotDamage {
-    const void* ctx = nullptr;
-    bool (*span)(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out) = nullptr;
-    int (*bands)(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap) = nullptr;
-    bool (*base)(const void* ctx, uint32_t layer, Rect& out, uint32_t& version) = nullptr;
-};
-
-class SlotTable {
-public:
-    void open(const std::vector<int>& slot_bufs);
-    void assign(int slot, const SlotBuf* b, int n);
-    void release(int slot);
-    void clear() { slots_.clear(); }
-    int slots() const { return (int)slots_.size(); }
-    int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
-    bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
-    bool sampled(int slot, uint32_t done) const;
-    bool id_busy(uint32_t id, uint32_t done) const;
-    bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-               const SlotDamage* d = nullptr, bool cells = false);
-    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);
-    const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
-                        uint32_t* layer = nullptr, bool* whole = nullptr) const;
-    bool held(int slot, uint32_t layer, uint32_t version) const;
-    int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
-    uint32_t buf_id(int slot, int j) const;
-    bool buf_sampled(int slot, int j, uint32_t done) const;
-    void flat(int slot, int j, uint32_t seq);
-    void flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t version);
-    void ring(int slot, int j, int w, int h);
-    bool whole(int slot, uint32_t layer) const;
-    int rows(int slot, uint32_t layer, uint32_t version) const;
-    bool resolve(GlFrameCmd& c);
-    void commit(uint32_t seq, GlFrameCmd& c);
-    void redirty(const uint32_t* ids, size_t n);
-#ifndef FD_ALSA
-    bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
-#endif
-    uint32_t skips() const { return skips_; }
-    uint64_t upload() const { return upload_; }
-    uint32_t guard_misses() const { return guard_; }
-
-private:
-    struct Rec : SlotBuf {
-        uint32_t last = 0;
-        bool dirty = false, whole = false;
-        uint32_t layer = 0, version = 0;
-        int rows = 0;
-        Rect owed, wait;
-    };
-    struct Slot {
-        Rec b[2];
-        int n = 2, cur = -1, writing = -1, band = -1;
-        bool both = false, on = false;
-        uint32_t wlayer = 0, wversion = 0;
-        Rect wbase[2], wwait[2];
-        bool wspan[2] = {};
-    };
-
-    std::vector<Slot> slots_;
-    std::vector<uint32_t> last_;
-    Rec* used_[kGlMaxDraws][kGlSrcs] = {};
-    uint32_t skips_ = 0, guard_ = 0;
-    uint64_t upload_ = 0;
-};
-
-enum class GpuLand { Wait, Shown, Gone };
-
 enum class FirstPath : uint8_t { None, Flip, Crtc };
 
 struct ShowState {

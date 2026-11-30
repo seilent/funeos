@@ -5428,7 +5428,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff" || m == "adboff")) {
                 if (m == "long")
                     app.set_about("v0.2.0-96-g09282bc-dirty", "/usr/bin/funeos", dirs.root);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
                 app.shot_gpu_off(m == "gpuoff");
 #endif
                 shot_sys.adb_down = m == "adboff";
@@ -10011,7 +10011,7 @@ int main(int argc, char** argv)
         return 1;
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
     p.set_tefail(tefail);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     bool gpu_depth2 = false, up_probe = false;
     {
         std::string dev = paths().dev;
@@ -10703,7 +10703,7 @@ int main(int argc, char** argv)
     DragFeed drag;
     std::string drag_path = dev_dir + "/drag";
     uint32_t frames_drawn = 0;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     uint32_t ahead_tskips_seen = 0;
 #endif
     if (drag.open_fifo(drag_path))
@@ -10735,9 +10735,11 @@ int main(int argc, char** argv)
     app.set_rescan([&library] { return library.rescan(); });
     app.set_rescan_paths([&library](const std::vector<std::string>& paths) { library.rescan_paths(paths); });
     app.set_rebuild([&library] { return library.rebuild(); });
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     app.set_up_probe(up_probe);
     app.gpu_attach(&p);
+#endif
+#ifdef FD_BOARD_A105
     bool restore_req = false, gpt_carded = false;
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });
@@ -11110,14 +11112,14 @@ int main(int argc, char** argv)
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         gl_write_down(paths().data, "/proc/sys/kernel/random/boot_id");
 #endif
         sys->sd().power_release(3000, sys->power_repair());
         pdown.done();
         powered_off = true;
     };
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     constexpr int kMotionDumpMax = 40, kMotions = (int)App::MotionId::Count;
     constexpr int64_t kMotionLateMs = 100;
     std::string md_flag = dev_dir + "/motiondump", md_dir, md_name;
@@ -11213,7 +11215,7 @@ int main(int argc, char** argv)
         if (armed)
             return;
         int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         if (app.gpu_frames()) {
             if (!p.claim()) {
                 want_frame = true;
@@ -11261,7 +11263,7 @@ int main(int argc, char** argv)
     }
 
     uint32_t xruns_seen = 0;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     uint32_t gpu_lost_seen = 0;
 #endif
     uint32_t late_seen[3] = {};
@@ -11353,7 +11355,7 @@ int main(int argc, char** argv)
             limit(app.wake_at());
         if (host_power)
             limit(host_power->due());
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         int64_t gpu_at = p.gpu_retry_at(!app.animating());
         if (gpu_at >= 0)
             limit((gpu_at + 999999) / 1000000);
@@ -12138,13 +12140,13 @@ int main(int argc, char** argv)
                 prof::pan_returned(d.end_ns);
                 st.done(d);
                 t5_done(d);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
                 motiondump_done(d);
 #endif
             }
         }
         prof::ev_close();
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         if (uint32_t g = p.gpu_lost_gen(); g != gpu_lost_seen) {
             gpu_lost_seen = g;
             app.gpu_lost();
@@ -12209,7 +12211,7 @@ int main(int argc, char** argv)
             uint32_t q = p.posted_seq();
             bool pf = prof::frame_begin_at(a);
             p.begin_frame(a, frame ? frame_target : -1);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             GpuStats g0 = app.gpu_stats();
             uint32_t ts0 = app.table_skips();
             if (depth > 1 && app.gpu_frames())
@@ -12218,7 +12220,7 @@ int main(int argc, char** argv)
             uint32_t none0 = app.none_ticks();
             app.frame(a / 1000000, p, at);
             frames_drawn++;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             int64_t fa = now_ns();
             p.flip();
             st.flip(ph, now_ns() - fa);
@@ -12232,7 +12234,7 @@ int main(int argc, char** argv)
             if (p.frame_presents() > 1)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             GpuStats g1 = app.gpu_stats();
             if (g1.skips != g0.skips)
                 st.skip(ph);
@@ -12344,7 +12346,7 @@ int main(int argc, char** argv)
             lit = false;
         } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000)) {
             p.sleep(false);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             p.begin_frame(now_ns(), -1);
 #endif
             app.frame(now_ns() / 1000000, p);
@@ -12367,7 +12369,7 @@ int main(int argc, char** argv)
             prof::Source lsrc(prof::Link);
             companion.flush(now_ns() / 1000000);
         }
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         p.gpu_files();
         p.gpu_retry(now_ns(), !app.animating());
 #endif
@@ -12376,7 +12378,7 @@ int main(int argc, char** argv)
             app.pan_done(pd.seq);
             prof::pan_returned(pd.end_ns);
             st.done(pd);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             motiondump_done(pd);
 #endif
         }
@@ -12390,7 +12392,7 @@ int main(int argc, char** argv)
             start_radios();
             radios_up = true;
         }
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         motiondump_tick();
 #endif
         if (memres.due()) {

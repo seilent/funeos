@@ -31,9 +31,13 @@
 #include "../link/server.h"
 #include "../sys/jackwatch.h"
 #include "../sys/sleeprun.h"
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
 #include "../gfx/glpan.h"
+#endif
+#ifdef FD_BOARD_A105
 #include "../sys/boottarget.h"
+#endif
+#ifdef FD_GL
 #include "gllower.h"
 #include "glroles.h"
 #endif
@@ -312,7 +316,7 @@ public:
     void set_step_flag(bool on)
     {
         step_flag_ = on;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         on = on || motion_step_;
 #endif
         if (on != step_on_)
@@ -757,7 +761,7 @@ public:
     void art_ready()
     {
         turn_bump(TurnSite::Art);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         uint32_t lost = std::exchange(twin_glyph_lost_, 0u);
         if (twin_on_)
             twin_owed_bands_ |= lost;
@@ -973,7 +977,7 @@ public:
     const std::string& leave_header_word() const { return mv_.leave_word; }
     uint32_t layer0_gen() const { return layer0_gen_; }
     uint32_t content_gen() const { return content_gen_; }
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     uint32_t leave_gen() const { return leave_gen_; }
     bool shot_np_under_kept() const { return np_under_kept_; }
 #else
@@ -1361,7 +1365,7 @@ public:
 #ifndef FD_ROT
     void gpu_lost();
 #endif
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     using GpuLayer = fd::GpuLayer;
     static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = kGpuClassCounts.data(),
                                                 bool fold = true);
@@ -1583,6 +1587,8 @@ public:
     uint64_t shot_gpu_run_seq() const { return backend_.run_seq(); }
 #endif
     const GlFrameCmd* shot_gpu_cmd(int64_t& at, fx& t) const { return backend_.cmd(at, t); }
+#endif
+#ifdef FD_BOARD_A105
     void set_restore(std::function<bool()> f) { restore_ = std::move(f); }
     void set_boot_target(std::function<std::string(BootTarget)> f) { boot_target_ = std::move(f); }
 #endif
@@ -1641,7 +1647,7 @@ public:
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
     static constexpr const char* kPanLabel = "qp-pan";
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     enum class MotionId { Pan, HomeEnter, Move, NpEnter, NpExit, Backdrop, Saver, Lyric, Count };
     struct Motion {
         const char* label = "";
@@ -1667,7 +1673,7 @@ public:
     {
         return board::kMipPan && pan_moving_ && pan_built_ && pan_now(now) >= pan_.end();
     }
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     bool step_pan()
     {
         pan_step_ = pan_moving_ && !pan_drag_;
@@ -2698,7 +2704,7 @@ private:
     bool leave_twin_kept(PageId id, bool fit, int hide, uint32_t thumb);
     void edge_arm(int64_t now);
     void move_prepare(int item, int row, int64_t now);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     void gpu_move_prep(PageId target, int item, int64_t now);
     void gpu_move_cancel(int64_t now);
 #else
@@ -2779,7 +2785,7 @@ private:
     bool np_ops(Frame& f, int64_t at);
     void np_touch_down(const Event& e);
     void move_touch(Event& e);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     LayerBuf& move_buf(int i) { return i ? content_ : mv_.np ? layer_[0] : leave_twin_; }
 #else
     LayerBuf& move_buf(int i) { return i ? content_ : layer_[0]; }
@@ -3040,7 +3046,7 @@ private:
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         bool retained(const Op& o, RetainedOps& out) const override;
 #endif
     };
@@ -3112,7 +3118,7 @@ private:
     void pan_press_pick(bool front, int64_t now);
     void pan_press(int64_t now);
     void pan_press_end();
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     struct Twins : GlTwins {
         App* app = nullptr;
         bool source(const Op& o, GlSrc& s) const override;
@@ -3337,7 +3343,7 @@ private:
     void qp_level(bool all);
     int64_t pan_now(int64_t now) const
     {
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         if (pan_step_)
             return pan_begun_ + ((int64_t)pan_step_n_ * 1000 + 30) / 60;
         return now + gpu_lead_;
@@ -3345,7 +3351,7 @@ private:
         return now;
 #endif
     }
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     int64_t pan_next(int64_t pt) const
     {
         if (pan_step_)
@@ -3386,7 +3392,7 @@ private:
     void qp_slices(int64_t now, bool active, int64_t room);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
     bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     void qp_land_form(int64_t now);
 #endif
     LayerBuf& qp_layer()
@@ -3759,7 +3765,7 @@ private:
         QpView view;
         uint64_t art = 0, rev = 0;
     } qpb_;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     QpBuilt qp_land_;
 #endif
     std::vector<QpRec> qpb_recs_;
@@ -4141,7 +4147,7 @@ private:
     } pan_press_;
     bool press_return_on_ = true, pan_clip_on_ = true;
     bool pan_cut_on_ = true, pan_ring_on_ = true;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
 #endif
@@ -4192,7 +4198,7 @@ private:
     };
     PrepStamp prep_stamp(PageId id);
     int thumb_key(PageId id) const;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     PrepStamp np_page_key(PageId id);
     uint32_t np_page_fit() const;
     void np_page_say(bool warm, bool key, int64_t now);
@@ -4283,7 +4289,7 @@ private:
         std::shared_ptr<Job> job;
     };
     static void word_compose(WordSet::Raster* r);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     static uint32_t word_img(const WordSet& w, int k, int level, Rect cut = Rect{});
     Rect word_cut(int g, const WordSet::Raster& r, int k, int level) const;
     bool word_next(int g, const WordSet& w, int& k, int& level) const;
@@ -4410,7 +4416,7 @@ private:
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool paint(const Op& o, Canvas& c) const override;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         bool retained(const Op& o, RetainedOps& out) const override;
 #endif
     };
@@ -4480,12 +4486,12 @@ private:
     uint32_t np_art_gen_ = 0, band_d0_ = 0, band_def_[kBandKinds] = {};
     int band_kind_ = BandNp;
     bool art_layer_on_ = true, art_mask_ = false;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     Layer np_under_{0, 0};
     PrepStamp np_under_stamp_;
     Rect np_under_band_;
 #endif
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     Presenter* gpu_p_ = nullptr;
     std::vector<std::pair<int, Rect>> gpu_focus_;
     uint32_t gpu_mark_up_ = 0;
@@ -4652,7 +4658,7 @@ private:
     uint64_t alb_rev_ = 0;
     int64_t alb_retry_at_ = -1;
     int alb_fault_ = 0;
-#if defined(FD_BOARD_A105) && !defined(FD_ALSA)
+#if defined(FD_GL) && !defined(FD_ALSA)
     int shot_alb_fault_ = 0;
 #endif
     struct PaneAt {
@@ -4674,7 +4680,7 @@ private:
     uint32_t over_seq_ = 0;
     DamageLog piv_log_[2];
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     GpuLayer gpu_pane_a_, gpu_alb_art_;
     bool over_cpu_ = false, over_land_ = false, over_landing_ = false;
     uint64_t over_land_seq_ = 0;
@@ -5108,7 +5114,7 @@ private:
     NpForm np_req_ = NpForm::Page;
     int np_gate_ = 0;
     bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, lyr_exit_key_ = false, nav_held_ = false;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     bool down_tick_ = false, tick_lag_ = false, tick_stale_ = false, tick_ahead_ = false;
     uint32_t ahead_tskips_ = 0, held_said_ = 0;
     int64_t ahead_cap_ = -1, ahead_painted_ = 0;

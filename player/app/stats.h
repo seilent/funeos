@@ -19,7 +19,7 @@
 #include "../core/prof.h"
 #include "../gfx/pagealloc.h"
 #include "../gfx/present.h"
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
 #include "../ui/glroles.h"
 #endif
 
@@ -83,7 +83,7 @@ inline constexpr const char* kMoveName[kMoves] = {"",   "t10", "slide", "press",
 static_assert(kWhys <= kWhyMask + 1, "the reasons fit bits 0 to 2 of why");
 static_assert(kMoves <= (kWhyMoveMask >> kWhyMoveShift) + 1, "a motion fits bits 3 to 6 of why");
 
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
 struct GpuTick {
     uint32_t noform, moved, down, failed, fails[kGpuFails];
 };
@@ -109,7 +109,7 @@ struct FrameRun {
     uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
     uint32_t leave_max, warmmiss, none, last_none, spans, gaps;
     uint32_t why[kWhys];
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     GpuTick cls;
 #endif
     uint32_t bins[3][kBins];
@@ -149,7 +149,7 @@ struct FrameRing {
     Seq map[kMap] = {};
     char begin_label[kName] = {};
     int64_t begin_ms = -1, begin_seen = -1;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     GpuTick cls{};
 
     static void add_cls(FrameRun& r, const GpuTick& c)
@@ -418,7 +418,7 @@ struct FrameRing {
         take(r, f, t, period_us, flags, held, misses, leave_us, warmmiss, spans, gaps);
         if (mv)
             take(*mv, f, t, period_us, flags, held, misses, leave_us, warmmiss, spans, gaps);
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         add_cls(r, cls);
         if (mv)
             add_cls(*mv, cls);
@@ -485,7 +485,7 @@ struct FrameRing {
                 return;
             FrameRec& f = recs[e.tick & (kRecs - 1)];
             int64_t post = d.write_ns >= 0 ? d.write_ns : 0;
-#if defined(FD_BOARD_A105) || defined(FD_BOARD_PB)
+#if defined(FD_GL) || defined(FD_BOARD_PB)
             if (d.gpu_ns >= 0) {
                 post = d.gpu_ns + (d.ready_ns >= 0 ? d.ready_ns : 0);
                 r.gpuf++;
@@ -575,7 +575,7 @@ struct FrameRing {
                          names[r.label], r.num, r.n, pw, ew ? "" : edge, pi, ei ? "" : edge, pt, et ? "" : edge, mw,
                          mi, r.late, r.late_run, r.late20, r.shift, dropped, lm, r.idle, im);
         k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         if (r.begin_us >= 0)
             ms(bg, sizeof bg, us_of(r.begin_us * 1000));
         else
@@ -704,7 +704,7 @@ struct PhaseStats {
     std::vector<int> wait_us;
     std::vector<int> write_us;
     std::vector<int> pan_us;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     std::vector<int> gpu_us, ready_us, begin_us, flip_us;
     int skips = 0, tskips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0;
     int stale = 0, mixed = 0;
@@ -903,7 +903,7 @@ struct Stats {
         uint32_t warm = tick_warmmiss, spans = tick_spans, gaps = tick_gaps;
         tick_flags = tick_why = 0;
         tick_warmmiss = tick_spans = tick_gaps = 0;
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         ring.cls = tick_cls;
         tick_cls = GpuTick{};
 #endif
@@ -933,7 +933,7 @@ struct Stats {
 
     void loop_end(int64_t now) { ring.loop_end(now, log_info_on()); }
 
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
     int run_n = 0;
     int64_t begin_ms = -1, begin_seen = -1;
     std::string begin_label;
@@ -1544,7 +1544,7 @@ struct Stats {
         if (d.write_ns >= 0)
             s.write_us.push_back((int)(d.write_ns / 1000));
         s.pan_us.push_back((int)(d.pan_ns / 1000));
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
         bool cont = pan_end >= 0 && pan_last == k && d.end_ns - pan_end < kGapNs;
         run_n = cont ? run_n + 1 : 0;
         if (!cont && k == begin_label && begin_ms >= 0 && begin_ms != begin_seen) {
@@ -1628,14 +1628,14 @@ struct Stats {
             part("wait", e.second.wait_us, waits(e.second.wait_us));
             part("write", e.second.write_us, "");
             part("pan", e.second.pan_us, e.second.pan_us.empty() ? "" : pan_extra(e.second.pan_us));
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             part("begin", e.second.begin_us, "");
             part("gpu", e.second.gpu_us, "");
             part("ready", e.second.ready_us, skip_text(e.second.skips, e.second.tskips));
             part("flip", e.second.flip_us, "");
 #endif
             part("frame", e.second.gap_us, "");
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             l += ", " + gpu_counts(e.second);
 #endif
             l += ", " + idles(e.second);
@@ -1662,7 +1662,7 @@ struct Stats {
             line("wait", s.wait_us, waits(s.wait_us));
             line("write", s.write_us);
             line("pan", s.pan_us, s.pan_us.empty() ? "" : pan_extra(s.pan_us));
-#ifdef FD_BOARD_A105
+#ifdef FD_GL
             line("begin", s.begin_us);
             line("gpu", s.gpu_us);
             line("ready", s.ready_us, skip_text(s.skips, s.tskips));

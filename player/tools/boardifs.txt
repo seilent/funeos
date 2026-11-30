@@ -1,5 +1,5 @@
-app/main.cpp 81 warn
-app/stats.h 12 warn
+app/main.cpp 73 warn
+app/stats.h 5 warn
 audio/src/prefetch.h 2 warn
 gfx/drm.cpp 1 warn
 gfx/mip.cpp 2 warn
@@ -11,8 +11,8 @@ sys/sleeprun.h 3 warn
 sys/sys.cpp 1 warn
 sys/sys.h 3 warn
 tools/generic.cpp 3 warn
-ui/app.cpp 181 warn
-ui/app.h 27 warn
-ui/settings.cpp 4 warn
+ui/app.cpp 11 warn
+ui/app.h 5 warn
+ui/settings.cpp 3 warn
 ui/settings.h 4 warn
 ui/tokens.h 6 warn

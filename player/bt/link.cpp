@@ -562,6 +562,15 @@ void BtLink::poll(int64_t now)
 {
     if (player_ && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0)
         jack_n_ = player_->volume();
+    if (uint32_t s = pipe_ ? pipe_->xruns() : 0; s != stalls_seen_) {
+        if (s > stalls_seen_ && !src_path_.empty() && (stall_said_ < 0 || now - stall_said_ >= kBtStallSayMs)) {
+            printf("funeos: bluetooth pipe stalled at %lld ms, bluealsad took no frames, %u pushes timed out\n",
+                   (long long)now, s - stalls_logged_);
+            stall_said_ = now;
+            stalls_logged_ = s;
+        }
+        stalls_seen_ = s;
+    }
     if (uint32_t w = engine_ ? engine_->loss_word() : 0; w != pipe_word_) {
         pipe_word_ = w;
         if ((w & 0xff) == fa::LostPipe && !src_path_.empty() && pipe_) {

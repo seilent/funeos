@@ -17,6 +17,7 @@ class Input;
 class Player;
 
 constexpr int64_t kBtReattachMs = 2000;
+constexpr int64_t kBtStallSayMs = 30000;
 constexpr int64_t kBtEqWaitMs = 200;
 constexpr uint32_t kBtDelayStep = 50;
 constexpr fa::LivePRow kReceiverRows[] = {{5805, 75}, {11610, 90}};
@@ -108,7 +109,8 @@ private:
     int retries_ = 0;
     std::vector<std::pair<std::string, int64_t>> reopens_;
     bool abs_pending_ = false, held_ = false, stale_loss_ = false;
-    uint32_t abs_frames_ = 0, pipe_word_ = 0;
+    uint32_t abs_frames_ = 0, pipe_word_ = 0, stalls_seen_ = 0, stalls_logged_ = 0;
+    int64_t stall_said_ = -1;
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0, live_format_ = 0;
     uint32_t gaps_ = 0, gap_ms_ = 0, gap_max_ = 0;
     int live_ctl_ = -1;

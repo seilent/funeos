@@ -185,7 +185,7 @@ trait kSaverGroundCut 0
 trait kBackdropRows 0
 trait kMixBands 0
 trait kSaverPhases 4
-trait kBtCleared 1
+trait kBtCleared 0
 trait kReceiverPeriod 512
 trait kReceiverPeriods 4
 trait kPcmRateMin 44100

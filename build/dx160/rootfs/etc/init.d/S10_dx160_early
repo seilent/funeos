@@ -27,8 +27,8 @@ fsck_limit() {
 
 data() {
     local p m=
-    set -- $(parts "$(emmc)" cache)
-    [ $# = 1 ] || miss "$# cache partitions"
+    set -- $(parts "$(emmc)" userdata)
+    [ $# = 1 ] || miss "$# userdata partitions"
     p=$1
     ext4 "$r/dev/$p" || miss "/dev/$p is not ext4"
     "$r/usr/bin/funeos-early" setro "$r/dev/$p" || miss "/dev/$p not set read only"

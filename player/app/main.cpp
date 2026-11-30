@@ -10027,7 +10027,7 @@ int main(int argc, char** argv)
         gc.writer = true;
         gc.nogpu = dev + "/nogpu";
         if (access((dev + "/gpusim").c_str(), F_OK) == 0) {
-            std::string sim = trim(read_text(dev + "/gpusim"));
+            std::string sim = trim(read_small(dev + "/gpusim"));
             int n = atoi(sim.c_str());
             gc.env.push_back("FUNEOS_GL_SIM=" + std::to_string(n > 0 ? n : 100));
             if (sim.find("fence") != std::string::npos)
@@ -11161,7 +11161,7 @@ int main(int argc, char** argv)
                     access(md_flag.c_str(), F_OK) != 0)
                     continue;
                 md_want.clear();
-                std::string words = read_text(md_flag);
+                std::string words = read_small(md_flag);
                 for (size_t i = 0; i < words.size();) {
                     size_t j = std::min(words.find_first_of(" \t\n", i), words.size());
                     if (j > i)

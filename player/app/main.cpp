@@ -7510,7 +7510,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 text += x + "\n";
             write_atomic(lrc_path(dirs.root + "/" + rec.path), text.data(), text.size());
         };
-        bool lm1 = how == "next-none" || how == "next-plain" || how == "open" || how == "btback" || how == "btback-back";
+        bool lm1 = how == "next-none" || how == "next-plain" || how == "open" || how == "close" || how == "btback" ||
+                   how == "btback-back";
         if (q.size() == 4) {
             if (lm1)
                 lrc(q[0], shot_lyric("short"));
@@ -7537,6 +7538,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             next(ev + 608);
         } else if (how == "open") {
             acts.push_back({ev, [&app](int t) { app.open_now_playing(t); }});
+        } else if (how == "close") {
+            acts.push_back({ev, [&app](int t) { app.close_now_playing(t); }});
         } else if (how == "btback" || how == "btback-back") {
             app.set_bt(&shot_bt_send);
             app.force_bt_scope(true);

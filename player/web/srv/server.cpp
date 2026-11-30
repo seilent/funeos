@@ -213,15 +213,21 @@ Server::Conn* Server::find(uint64_t id)
     return nullptr;
 }
 
+int64_t Server::due(const Conn& c) const
+{
+    if (c.state == State::Closing)
+        return c.since + lim_.linger_ms;
+    return c.last + (c.state == State::Http && c.shared ? lim_.stall_ms : lim_.idle_ms);
+}
+
 int Server::wait_ms(int timeout_ms) const
 {
     int64_t t = timeout_ms < 0 ? INT64_MAX : timeout_ms;
     for (const auto& p : conns_) {
         const Conn& c = *p;
-        if (c.dead || c.state == State::Ws || (c.state == State::Http && c.shared))
+        if (c.dead || c.state == State::Ws)
             continue;
-        int64_t due = c.state == State::Closing ? c.since + lim_.linger_ms : c.last + lim_.idle_ms;
-        t = std::min(t, std::max<int64_t>(0, due - now_));
+        t = std::min(t, std::max<int64_t>(0, due(c) - now_));
     }
     if (accept_off_)
         t = std::min(t, std::max<int64_t>(0, accept_at_ - now_));
@@ -522,6 +528,31 @@ void Server::end_stream(const std::string& id)
             streams_.erase(streams_.begin() + (long)i);
             return;
         }
+}
+
+void Server::count(Stream& s, uint64_t a, uint64_t b)
+{
+    std::vector<std::pair<uint64_t, uint64_t>>& g = s.got;
+    size_t i = 0;
+    while (i < g.size() && g[i].second < a)
+        i++;
+    size_t j = i;
+    uint64_t lo = a, hi = b, was = 0;
+    for (; j < g.size() && g[j].first <= b; j++) {
+        lo = std::min(lo, g[j].first);
+        hi = std::max(hi, g[j].second);
+        was += g[j].second - g[j].first;
+    }
+    if (i == j && g.size() >= kStreamSpans) {
+        size_t k = i == g.size() || (i > 0 && a - g[i - 1].second <= g[i].first - b) ? i - 1 : i;
+        g[k].first = std::min(g[k].first, a);
+        g[k].second = std::max(g[k].second, b);
+        s.served += b - a;
+        return;
+    }
+    g.erase(g.begin() + (long)i, g.begin() + (long)j);
+    g.insert(g.begin() + (long)i, {lo, hi});
+    s.served += hi - lo - was;
 }
 
 void Server::tell(Stream& s)
@@ -875,11 +906,11 @@ void Server::write_tcp(Conn& c)
         off_t o = (off_t)c.file_off;
         ssize_t n = sendfile(c.fd, c.file, &o, (size_t)std::min<uint64_t>(c.file_left, kBufMax));
         if (n > 0) {
+            if (Stream* s = c.shared ? stream(c.stream) : nullptr)
+                count(*s, c.file_off, c.file_off + (uint64_t)n);
             c.file_off += (uint64_t)n;
             c.file_left -= (uint64_t)n;
             c.last = now_;
-            if (Stream* s = c.shared ? stream(c.stream) : nullptr)
-                s->served += (uint64_t)n;
         } else if (n < 0 && again()) {
             return;
         } else if (!(n < 0 && errno == EINTR)) {
@@ -970,9 +1001,9 @@ void Server::expire()
         listen_on(true);
     for (auto& p : conns_) {
         Conn& c = *p;
-        if (c.dead || c.state == State::Ws || (c.state == State::Http && c.shared))
+        if (c.dead || c.state == State::Ws)
             continue;
-        if (c.state == State::Closing ? now_ - c.since >= lim_.linger_ms : now_ - c.last >= lim_.idle_ms)
+        if (now_ >= due(c))
             kill(c);
     }
     for (Stream& s : streams_) {

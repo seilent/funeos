@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <sys/socket.h>
+#include <utility>
 #include <vector>
 
 #include "http.h"
@@ -21,16 +22,19 @@ constexpr int kRefuseMax = 4;
 constexpr int64_t kTellRetryMs = 100;
 constexpr size_t kStreamIdHex = 32;
 constexpr uint64_t kServedStep = 262144;
+constexpr size_t kStreamSpans = 64;
 constexpr int kSockBuf = 65536;
 constexpr int64_t kIdleMs = 30000;
 constexpr int64_t kLingerMs = 1000;
 constexpr int64_t kQuietMs = 1000;
 constexpr int64_t kHeadMs = 5000;
 constexpr int64_t kServeMs = 10000;
+constexpr int64_t kStallMs = 60000;
 constexpr int64_t kAcceptPauseMs = 100;
 
 struct Limits {
     int64_t idle_ms = kIdleMs, linger_ms = kLingerMs, quiet_ms = kQuietMs, head_ms = kHeadMs, serve_ms = kServeMs;
+    int64_t stall_ms = kStallMs;
     int conns = kConnPerIp;
     int (*sockopt)(int, int, int, const void*, socklen_t) = ::setsockopt;
 };
@@ -71,10 +75,12 @@ private:
         int fd = -1;
         uint32_t ip = 0;
         uint64_t size = 0, served = 0, told = 0;
+        std::vector<std::pair<uint64_t, uint64_t>> got;
         bool owe = false;
     };
 
     Conn* find(uint64_t id);
+    int64_t due(const Conn& c) const;
     int wait_ms(int timeout_ms) const;
     void fault(const std::string& what);
     void accept_all();
@@ -94,6 +100,7 @@ private:
     bool ctl_stream(const std::string& msg, const std::vector<int>& fds);
     void end_stream(const std::string& id);
     void tell(Stream& s);
+    void count(Stream& s, uint64_t a, uint64_t b);
     void upgrade(Conn& c, const Request& r);
     void respond(Conn& c, int code, bool close, const char* extra = "");
     void frame(Conn& c, uint8_t op, const void* p, size_t n);

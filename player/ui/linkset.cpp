@@ -849,6 +849,8 @@ LinkEq App::link_eq(int o) const
         graphic_wire(g, e.gains);
     }
     e.ints.i32(pt::preamp10, p.preamp10);
+    if (p.auto_preamp)
+        e.ints.flag(pt::autoPreamp, true);
     for (int i = 0; i < p.count; i++) {
         const EqBandI& b = p.bands[i];
         LinkWriter w;

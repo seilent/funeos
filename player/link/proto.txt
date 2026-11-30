@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 23
+const minor 24
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -203,6 +203,7 @@ enum VIEW 13 genreAlbums
 enum VIEW 14 folderTracks
 enum VIEW 15 books
 enum VIEW 16 albumsAdded
+enum VIEW 17 through
 enum TRANSPORT_CMD 0 toggle
 enum TRANSPORT_CMD 1 play
 enum TRANSPORT_CMD 2 pause
@@ -926,6 +927,8 @@ tag WEB_PLAY.reply 4 playId u32 one
 tag WEB_PLAY.reply 5 durationMs u32 one
 tag WEB_PLAY.reply 6 beginMs u32 one
 tag WEB_PLAY.reply 7 endMs u32 one
+tag WEB_PLAY.reply 8 gainTrack i32 one
+tag WEB_PLAY.reply 9 gainAlbum i32 one
 msg WEB_PLAYED 0x6a app push
 tag WEB_PLAYED 1 playId u32 one
 tag WEB_PLAYED 2 positionMs u32 one
@@ -972,6 +975,7 @@ tag EqName 2 name str one
 tag EqName 3 preset bool one
 tag Profile 1 preamp10 i32 one
 tag Profile 2 band Band list
+tag Profile 3 autoPreamp bool one
 tag Band 1 type BAND_TYPE one
 tag Band 2 grid i32 one
 tag Band 3 milliHz i32 one

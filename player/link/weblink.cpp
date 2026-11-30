@@ -297,6 +297,8 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     pl.track = tr.id;
     pl.dur_ms = tr.dur_ms;
     pl.file_ms = tr.dur_ms;
+    pl.gain_track = replay_gain(tr, ReplayGain::Track);
+    pl.gain_album = replay_gain(tr, ReplayGain::Album);
     if (track_sub(tr)) {
         pl.begin_ms = tr.begin_ms;
         pl.end_ms = tr.begin_ms + tr.dur_ms;
@@ -388,6 +390,10 @@ void LinkServer::web_waits(int64_t now)
             .u32(t::durationMs, d.play.dur_ms);
         if (d.play.end_ms)
             r.u32(t::beginMs, d.play.begin_ms).u32(t::endMs, d.play.end_ms);
+        if (d.play.gain_track)
+            r.i32(t::gainTrack, d.play.gain_track);
+        if (d.play.gain_album)
+            r.i32(t::gainAlbum, d.play.gain_album);
         log_info("funeos: web play %u streams to session %u, %llu bytes\n", d.play.id, d.gen,
                  (unsigned long long)job.size);
         plays_.push_back(std::move(d.play));

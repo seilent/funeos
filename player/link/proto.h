@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "23"},
+    {"minor", "24"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -257,6 +257,7 @@ inline constexpr EnumValue kEnums[] = {
     {"VIEW", 14, "folderTracks"},
     {"VIEW", 15, "books"},
     {"VIEW", 16, "albumsAdded"},
+    {"VIEW", 17, "through"},
     {"TRANSPORT_CMD", 0, "toggle"},
     {"TRANSPORT_CMD", 1, "play"},
     {"TRANSPORT_CMD", 2, "pause"},
@@ -357,7 +358,7 @@ inline constexpr EnumValue kEnums[] = {
     {"CARD_OP_FAIL", 10, "recovered"},
     {"CARD_OP_FAIL", 11, "notMade"},
 };
-inline constexpr int kEnumCount = 160;
+inline constexpr int kEnumCount = 161;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -992,6 +993,8 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY.reply", 5, "durationMs", "u32", Kind::U32, false},
     {"WEB_PLAY.reply", 6, "beginMs", "u32", Kind::U32, false},
     {"WEB_PLAY.reply", 7, "endMs", "u32", Kind::U32, false},
+    {"WEB_PLAY.reply", 8, "gainTrack", "i32", Kind::I32, false},
+    {"WEB_PLAY.reply", 9, "gainAlbum", "i32", Kind::I32, false},
     {"WEB_PLAYED", 1, "playId", "u32", Kind::U32, false},
     {"WEB_PLAYED", 2, "positionMs", "u32", Kind::U32, false},
     {"WEB_PLAYED", 3, "playing", "bool", Kind::Bool, false},
@@ -1034,6 +1037,7 @@ inline constexpr Tag kTags[] = {
     {"EqName", 3, "preset", "bool", Kind::Bool, false},
     {"Profile", 1, "preamp10", "i32", Kind::I32, false},
     {"Profile", 2, "band", "Band", Kind::Rec, true},
+    {"Profile", 3, "autoPreamp", "bool", Kind::Bool, false},
     {"Band", 1, "type", "BAND_TYPE", Kind::Enum, false},
     {"Band", 2, "grid", "i32", Kind::I32, false},
     {"Band", 3, "milliHz", "i32", Kind::I32, false},
@@ -1166,12 +1170,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 715;
+inline constexpr int kTagCount = 718;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 23;
+inline constexpr int64_t minor = 24;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1491,6 +1495,7 @@ inline constexpr uint8_t genreAlbums = 13;
 inline constexpr uint8_t folderTracks = 14;
 inline constexpr uint8_t books = 15;
 inline constexpr uint8_t albumsAdded = 16;
+inline constexpr uint8_t through = 17;
 }
 namespace TRANSPORT_CMD {
 inline constexpr uint8_t toggle = 0;
@@ -2423,6 +2428,8 @@ inline constexpr uint8_t playId = 4;
 inline constexpr uint8_t durationMs = 5;
 inline constexpr uint8_t beginMs = 6;
 inline constexpr uint8_t endMs = 7;
+inline constexpr uint8_t gainTrack = 8;
+inline constexpr uint8_t gainAlbum = 9;
 }
 namespace WEB_PLAYED {
 inline constexpr uint8_t playId = 1;
@@ -2485,6 +2492,7 @@ inline constexpr uint8_t preset = 3;
 namespace Profile {
 inline constexpr uint8_t preamp10 = 1;
 inline constexpr uint8_t band = 2;
+inline constexpr uint8_t autoPreamp = 3;
 }
 namespace Band {
 inline constexpr uint8_t type = 1;

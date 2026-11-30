@@ -202,6 +202,7 @@ struct LinkEq {
 
 struct WebPlay {
     uint32_t gen = 0, id = 0, play_gen = 0, dur_ms = 0, begin_ms = 0, end_ms = 0;
+    int32_t gain_track = 0, gain_album = 0;
     uint64_t track = 0, size = 0, served = 0, file_ms = 0;
     std::string stream, rel, mime;
     PlayEntry text;

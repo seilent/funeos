@@ -86,6 +86,7 @@ public:
     int rename(const std::string& source, const std::string& name, std::function<bool()> card, std::string& to);
     bool renaming() const { return !moves_.empty(); }
     bool renaming(const std::string& source) const;
+    std::vector<std::string> moving() const;
     std::vector<PlRenamed> take_renamed();
 
 private:

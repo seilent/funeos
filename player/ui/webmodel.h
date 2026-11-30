@@ -94,7 +94,7 @@ struct WebModel {
 class WebSend {
 public:
     virtual ~WebSend() {}
-    virtual void arm(int64_t now) = 0;
+    virtual void arm() = 0;
     virtual void answer(uint32_t gen, bool ok, int64_t now) = 0;
     virtual void forget(uint32_t id, int64_t now) = 0;
     virtual void forget_all(int64_t now) = 0;

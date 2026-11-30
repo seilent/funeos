@@ -1105,6 +1105,15 @@ void LinkServer::web_defer(Peer& p, LinkCommand& c, WebPeer::Step step, std::sha
     c.deferred = true;
 }
 
+void LinkServer::web_signin()
+{
+    if (web_arm_) {
+        web_signed_ = clock_().boot;
+        web_waived_.clear();
+    }
+    web_arm_ = false;
+}
+
 bool LinkServer::web_pairing(const Peer& p) const
 {
     for (const auto& o : peers_)
@@ -1121,8 +1130,23 @@ void LinkServer::web_pair_begin(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::busy, "pairing", now);
         return;
     }
-    if (w.step != WebPeer::idle || !web_armed() || web_->pair_cool.until(w.ip, t) ||
-        web_->pair_cool.full(w.ip, t)) {
+    if (w.step != WebPeer::idle) {
+        p.s->fail(c, proto::err::refused, "refused", now);
+        return;
+    }
+    if (web_->pair_cool.until(w.ip, t)) {
+        p.s->fail(c, proto::err::busy, "wait", now);
+        return;
+    }
+    if (!web_armed() && web_signed_ && t - web_signed_ < kWebPairCoolMs && web_waived_.size() < kWebIpsMax &&
+        web_waived_.insert(w.ip).second) {
+        p.s->fail(c, proto::err::refused, "refused", now);
+        return;
+    }
+    if (!web_armed()) {
+        int64_t until = web_->pair_cool.fail(w.ip, t);
+        fprintf(stderr, "funeos: web pairing from %s refused, not armed, wait %lld s\n", w.ip.c_str(),
+                (long long)(until > t ? until - t : 0) / 1000);
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
     }
@@ -1162,7 +1186,7 @@ void LinkServer::web_pair_end(Peer& p, LinkCommand& c, int64_t now)
         w.step = WebPeer::done;
         int64_t t = clock_().boot, until = web_->pair_cool.fail(w.ip, t);
         fprintf(stderr, "funeos: web pairing from %s refused, commit, wait %lld s\n", w.ip.c_str(),
-                (long long)(until - t) / 1000);
+                (long long)(until > t ? until - t : 0) / 1000);
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
     }
@@ -1201,7 +1225,7 @@ void LinkServer::web_answer(bool ok, int64_t now)
     if (!ok || !live) {
         int64_t t = clock_().boot, until = web_->pair_cool.fail(ip, t);
         fprintf(stderr, "funeos: web pairing from %s %s, wait %lld s\n", ip.c_str(),
-                live ? "not confirmed" : "closed before the press", (long long)(until - t) / 1000);
+                live ? "not confirmed" : "closed before the press", (long long)(until > t ? until - t : 0) / 1000);
         if (!live)
             return;
         p->web->step = WebPeer::done;
@@ -1209,6 +1233,7 @@ void LinkServer::web_answer(bool ok, int64_t now)
         return;
     }
     WebPeer& w = *p->web;
+    web_->pair_cool.clear(ip);
     w.token = web_->new_id();
     if (!w.token)
         return p->s->close("random");
@@ -1374,6 +1399,7 @@ void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     web_->login_cool.clear(w.ip);
+    web_signin();
     std::string tail = bytes_of(w.nonce.data(), w.nonce.size()) + boot_le(hello_.boot_id);
     bool remember = c.body.u("remember");
     WebKey cur{};
@@ -1453,6 +1479,7 @@ void LinkServer::web_auth(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
     }
+    web_signin();
     WebKey fresh{};
     const WebKey& base = next ? t->next : t->cur;
     if (!web_derive(nullptr, 0, base.data(), base.size(), "funeos-web rot 1" + bytes_of(w.nonce.data(), w.nonce.size()),
@@ -1698,7 +1725,7 @@ void LinkServer::web_done(Peer& p, int64_t now)
         w.step = WebPeer::done;
         int64_t t = clock_().boot, until = web_->pair_cool.fail(w.ip, t);
         fprintf(stderr, "funeos: web pairing from %s refused, key, wait %lld s\n", w.ip.c_str(),
-                (long long)(until - t) / 1000);
+                (long long)(until > t ? until - t : 0) / 1000);
         p.s->fail(w.c, proto::err::refused, "refused", now);
         return;
     }

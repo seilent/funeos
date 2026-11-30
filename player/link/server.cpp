@@ -2453,6 +2453,10 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
     namespace t = proto::tag::PL_EDIT_reply;
     if (card_cause())
         return LinkResult(proto::err::busy, kCardUnavailable);
+#if FD_NET
+    if (run_.jobs)
+        return LinkResult(proto::err::busy, "card work");
+#endif
     app_.link_lists_current(now);
     if (q.favorites)
         if (LinkResult r = app_.link_favs_ready(); r.code)

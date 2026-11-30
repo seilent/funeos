@@ -283,13 +283,16 @@ int64_t WebCool::fail(const std::string& ip, int64_t t)
 {
     auto it = std::find_if(ips_.begin(), ips_.end(), [&](const Ip& x) { return x.ip == ip; });
     if (it == ips_.end()) {
-        if (full(ip, t))
+        if (!evict_ && full(ip, t))
             return 0;
         if (ips_.size() >= kWebIpsMax) {
             auto old = ips_.end();
             for (auto x = ips_.begin(); x != ips_.end(); ++x)
                 if (x->until <= t && (old == ips_.end() || x->at < old->at))
                     old = x;
+            if (old == ips_.end())
+                old = std::min_element(ips_.begin(), ips_.end(),
+                                       [](const Ip& a, const Ip& b) { return a.until < b.until; });
             ips_.erase(old);
         }
         ips_.push_back(Ip{ip, 0, 0, t});
@@ -813,9 +816,7 @@ std::string web_clean(const std::string& s, size_t most)
     const char* end = p + s.size();
     while (p < end) {
         uint32_t c = utf8_next(p, end);
-        bool hidden = (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) ||
-                      c == 0xfeff;
-        if (c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0) || hidden)
+        if (text_hidden(c))
             continue;
         one.clear();
         utf8_put(one, c);

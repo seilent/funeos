@@ -29,9 +29,13 @@ bool playlist_name_ok(const std::string& n)
     if (n.empty() || !utf8_valid(n.data(), n.size()) || n.front() == ' ' || n.front() == '.' || n.back() == ' ' ||
         n.back() == '.')
         return false;
-    for (unsigned char c : n)
-        if (c < 0x20 || c == 0x7F || strchr("/\\:*?\"<>|", c))
+    const char* p = n.data();
+    const char* end = p + n.size();
+    while (p < end) {
+        uint32_t c = utf8_next(p, end);
+        if (text_hidden(c) || (c < 0x80 && strchr("/\\:*?\"<>|", (int)c)))
             return false;
+    }
     std::string stem = n.substr(0, n.find('.'));
     for (char& c : stem)
         if (c >= 'A' && c <= 'Z')
@@ -509,6 +513,17 @@ int PlaylistEdits::rename(const std::string& source, const std::string& name, st
     moves_.push_back(std::move(m));
     rev_++;
     return 1;
+}
+
+std::vector<std::string> PlaylistEdits::moving() const
+{
+    std::vector<std::string> out;
+    for (const Move& m : moves_)
+        if (m.card == card_) {
+            out.push_back(m.from);
+            out.push_back(m.to);
+        }
+    return out;
 }
 
 bool PlaylistEdits::renaming(const std::string& source) const

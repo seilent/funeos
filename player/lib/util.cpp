@@ -172,6 +172,12 @@ bool utf8_valid(const char* s, size_t n)
     return true;
 }
 
+bool text_hidden(uint32_t c)
+{
+    return c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0) || c == 0x200b || (c >= 0x202a && c <= 0x202e) ||
+           (c >= 0x2060 && c <= 0x2069) || c == 0xfeff;
+}
+
 std::string trim(std::string_view s)
 {
     size_t a = 0, b = s.size();

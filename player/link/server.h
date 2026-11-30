@@ -414,6 +414,7 @@ private:
     void web_hello(Peer& p, LinkHello& reply);
     bool web_command(Peer& p, LinkCommand& c, int64_t now);
     bool web_pairing(const Peer& p) const;
+    void web_signin();
     void web_pair_begin(Peer& p, LinkCommand& c, int64_t now);
     void web_pair_end(Peer& p, LinkCommand& c, int64_t now);
     void web_account(Peer& p, LinkCommand& c, int64_t now);
@@ -852,6 +853,8 @@ private:
     WebAsk web_ask_;
     std::shared_ptr<WebOp> web_login_;
     bool web_arm_ = false;
+    int64_t web_signed_ = 0;
+    std::set<std::string> web_waived_;
     uint32_t web_n_ = 0;
     std::map<std::string, std::deque<int64_t>> web_opens_;
     std::deque<int64_t> web_all_;

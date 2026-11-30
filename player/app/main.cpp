@@ -564,7 +564,7 @@ struct ShotWifi : WifiSend {
 };
 
 struct ShotWeb : WebSend {
-    void arm(int64_t) override {}
+    void arm() override {}
     void answer(uint32_t, bool, int64_t) override {}
     void forget(uint32_t, int64_t) override {}
     void forget_all(int64_t) override {}
@@ -11970,7 +11970,7 @@ int main(int argc, char** argv)
 #if FD_NET
         if (web) {
             web->tick(app.web_want(), nms);
-            app.set_web_model(web->model(nms), nms);
+            app.set_web_model(web->model(), nms);
         }
 #endif
         companion.poll(nms);

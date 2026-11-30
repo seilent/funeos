@@ -508,7 +508,7 @@ static WebTrash web_trash_of(const WebTrashSum& t)
     return {t.entries, t.files, t.gone, t.bytes, t.card, t.gen, t.read};
 }
 
-WebModel WebHost::model(int64_t)
+WebModel WebHost::model()
 {
     WebModel m;
     m.address = address_;
@@ -537,7 +537,7 @@ WebModel WebHost::model(int64_t)
     return m;
 }
 
-void WebHost::arm(int64_t)
+void WebHost::arm()
 {
     if (running_)
         link_.web_arm();

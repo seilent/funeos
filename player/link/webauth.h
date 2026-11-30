@@ -20,7 +20,7 @@ class Persist;
 
 constexpr size_t kWebTokensMax = 8;
 constexpr size_t kWebIpsMax = 16;
-constexpr int kWebPairFree = 1;
+constexpr int kWebPairFree = 2;
 constexpr int64_t kWebPairCoolMs = 60000;
 constexpr int64_t kWebPairCoolMaxMs = 3600000;
 constexpr int kWebLoginFree = 5;
@@ -96,7 +96,10 @@ struct WebAsk {
 
 class WebCool {
 public:
-    WebCool(int free, int64_t base, int64_t max) : free_(free), base_(base), max_(max) {}
+    WebCool(int free, int64_t base, int64_t max, bool evict = false)
+        : free_(free), base_(base), max_(max), evict_(evict)
+    {
+    }
     int64_t until(const std::string& ip, int64_t t) const;
     bool full(const std::string& ip, int64_t t) const;
     int64_t fail(const std::string& ip, int64_t t);
@@ -113,6 +116,7 @@ private:
 
     int free_;
     int64_t base_, max_;
+    bool evict_;
     std::vector<Ip> ips_;
 };
 
@@ -212,7 +216,7 @@ public:
     std::shared_ptr<WebOp> save();
     std::shared_ptr<WebOp> run(std::function<bool(WebOp&)> fn, std::shared_ptr<WebOp> op = nullptr);
 
-    WebCool pair_cool{kWebPairFree, kWebPairCoolMs, kWebPairCoolMaxMs};
+    WebCool pair_cool{kWebPairFree, kWebPairCoolMs, kWebPairCoolMaxMs, true};
     WebCool login_cool{kWebLoginFree, kWebLoginCoolMs, kWebLoginCoolMaxMs};
     WebCap cap;
 

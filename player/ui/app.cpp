@@ -13243,6 +13243,8 @@ std::vector<std::string> App::web_busy() const
     std::string p = player_ ? player_->path() : std::string(), head = root_ + "/";
     if (!root_.empty() && p.size() > head.size() && p.compare(0, head.size(), head) == 0)
         out.push_back(p.substr(head.size()));
+    for (std::string& m : pled_.moving())
+        out.push_back(std::move(m));
     return out;
 }
 
@@ -13693,7 +13695,7 @@ void App::web_verb(const std::string& verb, int64_t now)
     else if (sheet_.row_key == SettingsPage::Key::WebAccount && verb == "change password" && !web_m_.running)
         web_toast(now);
     else if (sheet_.row_key == SettingsPage::Key::WebAccount && verb == "change password")
-        web_send_->arm(now);
+        web_send_->arm();
     else if (sheet_.row_key == SettingsPage::Key::WebTrash && verb == "restore all") {
         WebAnswer r = web_send_->restore_all();
         if (!r.ok)
@@ -13893,7 +13895,7 @@ void App::web_press_pair(int64_t now)
     if (!web_send_ || phase_ != Phase::Page || top() != PageId::Web || off_ || over_ != Over::None)
         return;
     if (web_m_.running)
-        web_send_->arm(now);
+        web_send_->arm();
     else
         web_toast(now);
 }

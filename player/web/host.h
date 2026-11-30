@@ -78,12 +78,12 @@ public:
     int listen_fd() const { return lfd_; }
     pid_t pid() const { return pid_; }
     int64_t next_at(int64_t now) const;
-    WebModel model(int64_t now);
+    WebModel model();
     const WebAuth* auth() const { return auth_.get(); }
     const std::string& address() const { return address_; }
     uint32_t builds() const { return builds_; }
 
-    void arm(int64_t now) override;
+    void arm() override;
     void answer(uint32_t gen, bool ok, int64_t now) override;
     void forget(uint32_t id, int64_t now) override;
     void forget_all(int64_t now) override;

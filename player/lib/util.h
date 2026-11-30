@@ -16,6 +16,7 @@ void utf8_put(std::string& out, uint32_t cp);
 std::string latin1_to_utf8(const char* s, size_t n);
 std::string utf16_to_utf8(const uint8_t* s, size_t n, bool big_endian);
 bool utf8_valid(const char* s, size_t n);
+bool text_hidden(uint32_t c);
 std::string trim(std::string_view s);
 bool uuid_ok(std::string_view s);
 

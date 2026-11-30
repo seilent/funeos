@@ -344,7 +344,7 @@ bool web_name_ok(const std::string& name, bool vfat)
     const char* end = p + name.size();
     while (p < end) {
         uint32_t c = utf8_next(p, end);
-        if (c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0) || (c < 0x80 && strchr("\"*:<>?\\|/", (int)c)))
+        if (text_hidden(c) || (c < 0x80 && strchr("\"*:<>?\\|/", (int)c)))
             return false;
     }
     if (name.back() == '.' || name.back() == ' ')
@@ -1589,7 +1589,7 @@ uint8_t OpRun::move()
                   : parent == to || under(top, rel)            ? f::intoSelf
                   : web_locked(target)                         ? f::locked
                   : in_use(q.busy, rel)                        ? f::busy
-                  : !web_name_ok(name, vfat)                   ? f::badName
+                  : vfat && web_alias_shape(name)              ? f::badName
                   : w.taken(to, name) || !absent(o, to, name)  ? f::exists
                                                                : -1;
         if (why >= 0) {

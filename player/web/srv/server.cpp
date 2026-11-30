@@ -188,14 +188,6 @@ int Server::conns() const
     return n;
 }
 
-int Server::refused() const
-{
-    int n = 0;
-    for (const auto& c : conns_)
-        n += !c->dead && c->refused;
-    return n;
-}
-
 size_t Server::held() const
 {
     size_t n = 0;
@@ -217,7 +209,8 @@ int64_t Server::due(const Conn& c) const
 {
     if (c.state == State::Closing)
         return c.since + lim_.linger_ms;
-    return c.last + (c.state == State::Http && c.shared ? lim_.stall_ms : lim_.idle_ms);
+    int64_t t = c.last + (c.state == State::Http && c.shared ? lim_.stall_ms : lim_.idle_ms);
+    return heading(c) ? std::min(t, c.head_at + lim_.head_ms) : t;
 }
 
 int Server::wait_ms(int timeout_ms) const
@@ -496,6 +489,11 @@ bool Server::live(const Conn& c) const
     return false;
 }
 
+bool Server::heading(const Conn& c) const
+{
+    return c.state == State::Http && !c.rx.empty() && c.tx.empty() && c.file < 0;
+}
+
 int Server::spare(const Conn& c) const
 {
     if (c.dead || c.refused || c.state == State::Ws || live(c))
@@ -603,6 +601,8 @@ void Server::drive(Conn& c)
         size_t tx = c.tx.size();
         bool sending = c.file >= 0;
         write_tcp(c);
+        if (!c.dead && (tx || sending) && c.tx.empty() && c.file < 0 && !c.rx.empty())
+            c.head_at = now_;
         if (c.tx.size() < tx || (sending && c.file < 0))
             again = true;
         if (!again)

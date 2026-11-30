@@ -50,9 +50,7 @@ public:
     bool step(int timeout_ms);
     int run();
     int conns() const;
-    int refused() const;
     size_t held() const;
-    size_t streams() const { return streams_.size(); }
 
 private:
     enum class State : uint8_t { Http, Open, Ws, Closing };
@@ -96,6 +94,7 @@ private:
     void serve_stream(Conn& c, const Request& r, bool head, bool close);
     Stream* stream(const std::string& id);
     bool live(const Conn& c) const;
+    bool heading(const Conn& c) const;
     int spare(const Conn& c) const;
     bool ctl_stream(const std::string& msg, const std::vector<int>& fds);
     void end_stream(const std::string& id);

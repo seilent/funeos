@@ -23,6 +23,7 @@ constexpr int64_t kTellRetryMs = 100;
 constexpr size_t kStreamIdHex = 32;
 constexpr uint64_t kServedStep = 262144;
 constexpr size_t kStreamSpans = 64;
+constexpr int kHeadBlocks = 64;
 constexpr int kSockBuf = 65536;
 constexpr int64_t kIdleMs = 30000;
 constexpr int64_t kLingerMs = 1000;
@@ -72,9 +73,10 @@ private:
         std::string id, mime;
         int fd = -1;
         uint32_t ip = 0;
-        uint64_t size = 0, served = 0, told = 0;
-        std::vector<std::pair<uint64_t, uint64_t>> got;
-        bool owe = false;
+        uint64_t size = 0, length = 0, head = 0, flag_at = 0, served = 0, told = 0;
+        std::vector<std::pair<uint64_t, uint64_t>> got, keep;
+        uint8_t flag = 0;
+        bool owe = false, patch = false;
     };
 
     Conn* find(uint64_t id);
@@ -97,6 +99,8 @@ private:
     bool heading(const Conn& c) const;
     int spare(const Conn& c) const;
     bool ctl_stream(const std::string& msg, const std::vector<int>& fds);
+    void cut(Stream& s);
+    uint64_t place(const Stream& s, uint64_t at, uint64_t& run) const;
     void end_stream(const std::string& id);
     void tell(Stream& s);
     void count(Stream& s, uint64_t a, uint64_t b);

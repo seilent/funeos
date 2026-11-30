@@ -100,6 +100,11 @@ bool mime_ok(std::string_view s)
     return true;
 }
 
+bool read_at(int fd, uint8_t* p, size_t n, uint64_t at)
+{
+    return pread(fd, p, n, (off_t)at) == (ssize_t)n;
+}
+
 }
 
 Server::Server(int listen, int ctl, int root, std::vector<File> files, Limits lim)
@@ -469,8 +474,97 @@ bool Server::ctl_stream(const std::string& msg, const std::vector<int>& fds)
     s.fd = fds[0];
     s.ip = addr.s_addr;
     s.size = (uint64_t)st.st_size;
+    cut(s);
     streams_.push_back(s);
     return true;
+}
+
+void Server::cut(Stream& s)
+{
+    s.length = s.size;
+    uint8_t h[10];
+    if (!read_at(s.fd, h, sizeof h, 0))
+        return;
+    std::vector<std::pair<uint64_t, uint64_t>> keep;
+    auto add = [&](uint64_t a, uint64_t n) {
+        if (!keep.empty() && keep.back().first + keep.back().second == a)
+            keep.back().second += n;
+        else
+            keep.push_back({a, n});
+    };
+    uint64_t at = 0, flag_at = 0;
+    uint8_t flag = 0, mask = 0xe0, sync = 0xe0;
+    bool patch = false;
+    if (s.mime == "audio/mpeg") {
+        if (memcmp(h, "ID3", 3) || h[3] < 2 || h[3] > 4 || h[4] == 0xff || ((h[6] | h[7] | h[8] | h[9]) & 0x80))
+            return;
+        at = 10 + ((uint64_t)h[6] << 21 | (uint64_t)h[7] << 14 | (uint64_t)h[8] << 7 | h[9]) +
+             (h[3] == 4 && (h[5] & 0x10) ? 10 : 0);
+    } else if (s.mime == "audio/flac") {
+        if (memcmp(h, "fLaC", 4))
+            return;
+        add(0, 4);
+        at = 4;
+        mask = 0xfe;
+        sync = 0xf8;
+        bool last = false, dropped = false, gone = false;
+        for (int i = 0; !last; i++) {
+            uint8_t b[4];
+            if (i == kHeadBlocks || !read_at(s.fd, b, sizeof b, at))
+                return;
+            int type = b[0] & 0x7f;
+            uint64_t n = 4 + ((uint64_t)b[1] << 16 | (uint64_t)b[2] << 8 | b[3]);
+            if ((type == 0) != (i == 0) || type == 127 || n > s.size - at)
+                return;
+            last = b[0] & 0x80;
+            gone = type == 1 || type == 6;
+            dropped = dropped || gone;
+            if (!gone) {
+                add(at, n);
+                flag_at = at;
+                flag = b[0] | 0x80;
+            }
+            at += n;
+        }
+        if (!dropped)
+            return;
+        patch = gone;
+    } else {
+        return;
+    }
+    uint8_t b[2];
+    if (at >= s.size || !read_at(s.fd, b, sizeof b, at) || b[0] != 0xff || (b[1] & mask) != sync)
+        return;
+    uint64_t head = 0;
+    for (const auto& k : keep)
+        head += k.second;
+    add(at, s.size - at);
+    s.keep = std::move(keep);
+    s.head = head;
+    s.length = head + s.size - at;
+    s.patch = patch;
+    s.flag_at = flag_at;
+    s.flag = flag;
+}
+
+uint64_t Server::place(const Stream& s, uint64_t at, uint64_t& run) const
+{
+    if (s.keep.empty()) {
+        run = s.size - at;
+        return at;
+    }
+    for (const auto& k : s.keep) {
+        if (at < k.second) {
+            uint64_t f = k.first + at;
+            run = k.second - at;
+            if (s.patch && s.flag_at >= f && s.flag_at - f < run)
+                run = s.flag_at == f ? 1 : s.flag_at - f;
+            return f;
+        }
+        at -= k.second;
+    }
+    run = 0;
+    return s.size;
 }
 
 Server::Stream* Server::stream(const std::string& id)
@@ -555,7 +649,8 @@ void Server::count(Stream& s, uint64_t a, uint64_t b)
 
 void Server::tell(Stream& s)
 {
-    std::string msg = "served " + s.id + " " + std::to_string(s.served);
+    bool head = !s.got.empty() && !s.got[0].first && s.got[0].second >= s.head;
+    std::string msg = "served " + s.id + " " + std::to_string(s.served + (head ? s.size - s.length : 0));
     ssize_t n = send(ctl_, msg.data(), msg.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
     s.owe = n != (ssize_t)msg.size();
     if (n == (ssize_t)msg.size())
@@ -721,23 +816,23 @@ void Server::serve_stream(Conn& c, const Request& r, bool head, bool close)
         return;
     }
     uint64_t from = 0, to = 0;
-    Range k = range_parse(r.range, s->size, from, to);
+    Range k = range_parse(r.range, s->length, from, to);
     std::string tag = std::string("Accept-Ranges: bytes\r\nCache-Control: no-store\r\n") + kSafe;
     if (close)
         tag += "Connection: close\r\n";
     c.close = close;
     if (k == Range::Bad) {
-        c.tx += "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + std::to_string(s->size) +
+        c.tx += "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + std::to_string(s->length) +
                 "\r\nContent-Length: 0\r\n" + tag + "\r\n";
         return;
     }
     if (k == Range::Whole) {
         from = 0;
-        to = s->size ? s->size - 1 : 0;
+        to = s->length ? s->length - 1 : 0;
     }
-    uint64_t n = s->size ? to - from + 1 : 0;
+    uint64_t n = s->length ? to - from + 1 : 0;
     c.tx += k == Range::Part ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + std::to_string(from) + "-" +
-                                   std::to_string(to) + "/" + std::to_string(s->size) + "\r\n"
+                                   std::to_string(to) + "/" + std::to_string(s->length) + "\r\n"
                              : std::string("HTTP/1.1 200 OK\r\n");
     c.tx += "Content-Type: " + s->mime + "\r\nContent-Length: " + std::to_string(n) + "\r\n" + tag + "\r\n";
     if (head || !n)
@@ -903,10 +998,14 @@ void Server::write_tcp(Conn& c)
             c.stream.clear();
             return;
         }
-        off_t o = (off_t)c.file_off;
-        ssize_t n = sendfile(c.fd, c.file, &o, (size_t)std::min<uint64_t>(c.file_left, kBufMax));
+        Stream* s = c.shared ? stream(c.stream) : nullptr;
+        uint64_t run = c.file_left, at = s ? place(*s, c.file_off, run) : c.file_off;
+        off_t o = (off_t)at;
+        ssize_t n = s && s->patch && at == s->flag_at
+                        ? send(c.fd, &s->flag, 1, MSG_DONTWAIT | MSG_NOSIGNAL)
+                        : sendfile(c.fd, c.file, &o, (size_t)std::min<uint64_t>(std::min(run, c.file_left), kBufMax));
         if (n > 0) {
-            if (Stream* s = c.shared ? stream(c.stream) : nullptr)
+            if (s)
                 count(*s, c.file_off, c.file_off + (uint64_t)n);
             c.file_off += (uint64_t)n;
             c.file_left -= (uint64_t)n;

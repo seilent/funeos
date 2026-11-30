@@ -978,6 +978,7 @@ def range_get(ip, path, a, b, secs):
     s.sendall(('GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%d-%d\r\nConnection: close\r\n\r\n'
                % (path, ip, a, b)).encode())
     line, status, headers, rest = http_head(s)
+    total = {k.lower(): v for k, v in headers}.get('content-range', '').rpartition('/')[2]
     n = len(rest)
     while True:
         x = s.recv(65536)
@@ -985,7 +986,7 @@ def range_get(ip, path, a, b, secs):
             break
         n += len(x)
     s.close()
-    return status, n
+    return status, n, int(total) if total.isdigit() else 0
 
 
 class Opts:
@@ -1725,15 +1726,17 @@ class Run:
             tr = time.monotonic()
             b = min(s['size'], s['served'] + chunk) - 1
             try:
-                status, n = range_get(self.ip, s['url'], s['served'], b, 10)
+                status, n, total = range_get(self.ip, s['url'], s['served'], b, 10)
             except (OSError, LinkError) as e:
-                status, n = 'err:%s' % type(e).__name__, 0
+                status, n, total = 'err:%s' % type(e).__name__, 0, 0
             reads.append(ms_since(tr))
             codes[status] = codes.get(status, 0) + 1
             if status != 206:
                 say('play read %s at %d of play %d' % (status, s['served'], s['id']))
                 break
             s['served'] += n
+            if total:
+                s['size'], s['rate'] = total, total / s['dur'] if s['dur'] else 0
         self.states()
         self.out('play', 'ok' if not codes or set(codes) == {206} else 'read_failed', ms_since(t0),
                  'dap_playing', self.state.get('playing', '-'), 'plays', plays,
@@ -1749,7 +1752,7 @@ class Run:
             return self.out('range', 'no_stream', 0.0)
         a = int(w[0]) if w else 0
         try:
-            status, n = range_get(self.ip, self.kept['url'], a, a + 65535, 5)
+            status, n, _ = range_get(self.ip, self.kept['url'], a, a + 65535, 5)
         except (OSError, LinkError) as e:
             status, n = 'err:%s' % type(e).__name__, 0
         self.out('range', status, ms_since(t0), 'playId', self.kept['id'], 'bytes', n)

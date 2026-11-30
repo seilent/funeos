@@ -74,6 +74,18 @@ std::shared_ptr<const AlbumArtistList> App::link_artist_list() const
     return artists_ && artists_->of(s) ? artists_ : nullptr;
 }
 
+bool App::link_library_artist(const std::string& name)
+{
+    std::shared_ptr<const Snapshot> s = link_library();
+    if (!s)
+        return false;
+    if (row_keys_of_.lock() != s) {
+        row_keys_ = keep_keys(*s);
+        row_keys_of_ = s;
+    }
+    return std::binary_search(row_keys_.begin(), row_keys_.end(), artist_key(name));
+}
+
 LinkSlot App::link_slot(uint32_t& present) const
 {
     bool fresh = present_ok_ && presents_ != present;

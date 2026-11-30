@@ -168,6 +168,10 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
             p.s->fail(c, proto::err::badValue, "bad value", now);
             return;
         }
+        if (origin_bit(c.body) == kOriginPhone && app_.link_library_artist(c.body.str("name"))) {
+            p.s->fail(c, proto::err::refused, "refused", now);
+            return;
+        }
         j.kind = PushJob::Tag;
         j.name = c.body.str("name");
         j.head.origin = origin_bit(c.body);

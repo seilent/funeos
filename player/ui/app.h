@@ -471,6 +471,7 @@ public:
     LinkLib link_lib(bool genres = true) const;
     std::shared_ptr<const KeyTable> link_keys() const;
     std::shared_ptr<const AlbumArtistList> link_artist_list() const;
+    bool link_library_artist(const std::string& name);
     std::shared_ptr<const GenreList> link_genres() const { return genre_cache_.get(link_library()); }
     LinkSlot link_slot(uint32_t& present) const;
     void link_present(int64_t work_us, uint32_t budget_us);
@@ -4147,6 +4148,8 @@ private:
     std::vector<std::string> pending_not_read_;
     std::shared_ptr<const KeyTable> keys_, pending_keys_;
     std::shared_ptr<const AlbumArtistList> artists_, pending_artists_;
+    std::vector<uint64_t> row_keys_;
+    std::weak_ptr<const Snapshot> row_keys_of_;
     std::function<void(bool)> artists_by_;
     uint32_t presents_ = 0;
     bool present_ok_ = false;

@@ -58,6 +58,8 @@ export function finish(o) {
   const Z = E.encode(E.mul(o.x, t));
   const V = E.encode(E.mul(o.w1, t));
   const tt = transcript(o.context || CONTEXT, o.idP, o.idV, o.X, o.Y, Z, V, o.w0);
+  Z.fill(0);
+  V.fill(0);
   const main = sha256(tt);
   tt.fill(0);
   const keys = hkdf(null, main, 'ConfirmationKeys', 64);
@@ -66,5 +68,5 @@ export function finish(o) {
   const confirmV = hmac(keys.subarray(32), o.X);
   const confirmP = hmac(keys.subarray(0, 32), o.Y);
   keys.fill(0);
-  return { confirmP, confirmV, shared, Z, V };
+  return { confirmP, confirmV, shared };
 }

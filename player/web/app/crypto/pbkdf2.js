@@ -39,22 +39,9 @@ function setup(password, salt, block) {
   for (let i = 0; i < 8; i++)
     u[i] = u1[4 * i] << 24 | u1[4 * i + 1] << 16 | u1[4 * i + 2] << 8 | u1[4 * i + 3];
   u1.fill(0);
-  return { inner: state(hm.inner), outer: state(hm.outer), u, acc: Int32Array.from(u) };
-}
-
-export function pbkdf2(password, salt, iterations, n) {
-  const out = new Uint8Array(n);
-  const w = new Int32Array(64);
-  const h = new Int32Array(8);
-  const blk = new Uint8Array(32);
-  for (let b = 1, at = 0; at < n; b++, at += 32) {
-    const s = setup(password, salt, b);
-    run(s.inner, s.outer, s.u, w, h, iterations - 1, s.acc);
-    words(s.acc, blk, 0);
-    out.set(blk.subarray(0, Math.min(32, n - at)), at);
-  }
-  blk.fill(0);
-  return out;
+  const s = { inner: state(hm.inner), outer: state(hm.outer), u, acc: Int32Array.from(u) };
+  hm.wipe();
+  return s;
 }
 
 export function pbkdf2Slices(password, salt, iterations, step) {
@@ -79,6 +66,8 @@ export function pbkdf2Slices(password, salt, iterations, step) {
       s.acc.fill(0);
       s.inner.fill(0);
       s.outer.fill(0);
+      w.fill(0);
+      h.fill(0);
       resolve(out);
     };
     setTimeout(go, 0);

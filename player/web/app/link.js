@@ -173,7 +173,12 @@ function put(out, def, v) {
     b = encode(def.type, v);
     break;
   default: {
-    let x = BigInt.asUintN(64, BigInt(v));
+    const n = BigInt(v);
+    const bits = BigInt(WIDTH[def.kind] * 8);
+    const lo = def.kind[0] === 'i' ? -(1n << (bits - 1n)) : 0n;
+    if (n < lo || n >= lo + (1n << bits))
+      throw new Error(def.scope + '.' + def.field + ' out of range');
+    let x = BigInt.asUintN(64, n);
     b = new Uint8Array(WIDTH[def.kind]);
     for (let i = 0; i < b.length; i++) {
       b[i] = Number(x & 0xffn);
@@ -209,6 +214,8 @@ export function encode(scope, body = {}) {
 }
 
 export function frame(type, flags, seq, body) {
+  if (body.length > C.maxPayload)
+    throw new Error('a frame over ' + C.maxPayload + ' bytes');
   const out = new Uint8Array(C.headerBytes + body.length);
   out[0] = body.length & 0xff;
   out[1] = body.length >> 8;

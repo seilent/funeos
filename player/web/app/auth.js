@@ -13,8 +13,7 @@ export function clean(s) {
   let n = 0;
   for (const ch of s) {
     const c = ch.codePointAt(0);
-    const hidden = (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) ||
-      c === 0xfeff;
+    const hidden = c === 0x200b || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) || c === 0xfeff;
     if (c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0) || hidden)
       continue;
     const b = utf8(ch).length;
@@ -30,7 +29,8 @@ export function fold(s) {
   return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
-export function checkUser(user) {
+export function checkUser(raw) {
+  const user = raw.normalize('NFC');
   if (!user)
     return 'enter a username';
   if (clean(user) !== user || utf8(user).length > L.C.webLabelMaxBytes)
@@ -44,7 +44,7 @@ export function checkPassword(user, password, again) {
     return 'a password has at least ' + L.C.webPassMinChars + ' characters';
   if (utf8(p).length > L.C.webPassMaxBytes)
     return 'a password has at most ' + L.C.webPassMaxBytes + ' bytes';
-  if (fold(p) === fold(user))
+  if (fold(p) === fold(user.normalize('NFC')))
     return 'the password cannot be the username';
   if (again !== undefined && again.normalize('NFC') !== p)
     return 'the passwords differ';
@@ -70,8 +70,7 @@ export function sealer(key) {
       return { ctr, frame, mac: h.mac(le(ctr, 4), frame).slice(0, L.C.webMacBytes) };
     },
     drop() {
-      wipe(h.inner.h);
-      wipe(h.outer.h);
+      h.wipe();
     },
   };
 }
@@ -141,7 +140,9 @@ export async function remembered(app, first) {
       same((store.read(hello.webId) || {}).next || new Uint8Array(0), next);
     if (!kept)
       store.drop(hello.webId);
-    s.sealer = sealer(sessionKey(next, hello.webNonce, hello.bootId));
+    const key = sessionKey(next, hello.webNonce, hello.bootId);
+    s.sealer = sealer(key);
+    wipe(key);
     s.onSealed = () => {
       if (kept)
         store.write(hello.webId, Object.assign({}, rec, { cur: next, next: null }));
@@ -166,6 +167,8 @@ export async function pairBegin(app) {
     s.close('pair begin');
     if (e.code === L.E.busy && e.why === 'pairing')
       return { busy: true };
+    if (e.code === L.E.busy && e.why === 'wait')
+      return { slowed: true };
     if (refused(e))
       return { unarmed: true };
     throw e;
@@ -182,6 +185,9 @@ export async function pairEnd(p, name) {
   let k;
   try {
     k = pairKeys(p.sk, p.pb, p.pd, p.nb, p.nd);
+  } catch (e) {
+    p.s.close('pair keys');
+    throw e;
   } finally {
     wipe(p.sk);
   }
@@ -217,7 +223,8 @@ function keep(webId, rec) {
   return ok;
 }
 
-export async function account(p, user, password, step, iterations = ITERATIONS) {
+export async function account(p, raw, password, step, iterations = ITERATIONS) {
+  const user = raw.normalize('NFC');
   const salt = random(L.C.webSaltBytes);
   const w = await spake.derive(password, fold(user), p.hello.webId, salt, iterations, step);
   if (p.dropped || p.s.closed)
@@ -242,7 +249,8 @@ export async function account(p, user, password, step, iterations = ITERATIONS) 
   return { s: p.s, hello: p.hello, name: '', user, kept, tokenId: r.tokenId };
 }
 
-export async function login(app, user, password, remember, name, step) {
+export async function login(app, raw, password, remember, name, step) {
+  const user = raw.normalize('NFC');
   const a = await app.session();
   let info;
   try {
@@ -302,8 +310,11 @@ export async function login(app, user, password, remember, name, step) {
   if (remember && e.tokenId) {
     const cur = hkdf(null, f.shared, 'funeos-web token 1', 32);
     kept = keep(hello.webId, { tokenId: e.tokenId, cur, next: null, label: name, user });
+    wipe(cur);
   }
-  s.sealer = sealer(sessionKey(f.shared, hello.webNonce, hello.bootId));
+  const key = sessionKey(f.shared, hello.webNonce, hello.bootId);
+  s.sealer = sealer(key);
+  wipe(key);
   wipe(f.shared);
   return { s, hello, name: e.name, user, kept: kept || !remember };
 }

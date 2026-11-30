@@ -5,11 +5,12 @@ const bytes = (x) => typeof x === 'string' ? utf8(x) : x;
 
 export class Hmac {
   constructor(key) {
-    let k = bytes(key);
-    if (k.length > 64)
-      k = sha256(k);
+    const raw = bytes(key);
+    const k = raw.length > 64 ? sha256(raw) : raw;
     const pad = new Uint8Array(64);
     pad.set(k);
+    if (k !== raw)
+      k.fill(0);
     for (let i = 0; i < 64; i++)
       pad[i] ^= 0x36;
     this.inner = new Sha256().update(pad);
@@ -17,6 +18,11 @@ export class Hmac {
       pad[i] ^= 0x36 ^ 0x5c;
     this.outer = new Sha256().update(pad);
     pad.fill(0);
+  }
+
+  wipe() {
+    this.inner.wipe();
+    this.outer.wipe();
   }
 
   mac(...parts) {

@@ -220,7 +220,8 @@ export class App {
     try {
       r = await auth.remembered(this, first);
     } catch (e) {
-      this.retry(e.code === L.E.busy && e.why === 'full' ? 'the device has no room for another browser' : '');
+      this.retry(e.code === L.E.busy && e.why === 'full' ? 'the device has no room for another browser' :
+        e.code === L.E.busy ? 'the device is busy: trying again' : e.code ? 'sign in: ' + (e.why || e.message) : '');
       return;
     }
     if (r) {

@@ -59,12 +59,12 @@ export class Session {
       }
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
+      setTimeout(() => {
+        if (!this.hello)
+          this.close('no HELLO reply in ' + L.C.helloTimeoutMs + ' ms');
+      }, L.C.helloTimeoutMs);
       ws.onopen = () => {
         this.rx = Date.now();
-        setTimeout(() => {
-          if (!this.hello)
-            this.close('no HELLO reply in ' + L.C.helloTimeoutMs + ' ms');
-        }, L.C.helloTimeoutMs);
         this.raw('HELLO', L.WANT, this.next(), {
           magic: L.C.magic, major: L.C.major, minor: L.C.minor, appVersion,
           features: featureMask(APP_FEATURES),
@@ -78,7 +78,9 @@ export class Session {
   }
 
   next() {
-    this.seq = this.seq >= 0xffff ? 1 : this.seq + 1;
+    do
+      this.seq = this.seq >= 0xffff ? 1 : this.seq + 1;
+    while (this.open.has(this.seq));
     return this.seq;
   }
 
@@ -205,7 +207,13 @@ export class Session {
       this.close('bye ' + body.reason);
       return;
     }
-    this.hooks.push(m.name, body, fields);
+    try {
+      this.hooks.push(m.name, body, fields);
+    } catch (e) {
+      setTimeout(() => {
+        throw e;
+      });
+    }
   }
 
   interval() {

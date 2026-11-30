@@ -31,6 +31,7 @@
   font-weight: 600; font-size: 13px;
 }
 .edit:focus { border-color: var(--edit-focus); }
+.edit:-webkit-autofill { box-shadow: inset 0 0 0 11px var(--edit); -webkit-text-fill-color: var(--text); }
 
 .check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
 .check .box { position: relative; width: 18px; height: 18px; flex: none; }
@@ -59,6 +60,7 @@
 .link { color: var(--link); font-weight: 600; font-size: 12px; cursor: pointer; }
 .link:hover { color: var(--link-hover); }
 .link:focus-visible { color: var(--link-focus); outline: 0; }
+.wiz .link { align-self: flex-start; text-align: left; }
 
 #overlay.wizard { align-items: flex-start; justify-content: flex-start; background: var(--wiz-surround); }
 .wiz { width: 620px; margin: 35px 0 0 55px; display: flex; flex-direction: column; gap: 13px; }
@@ -88,6 +90,9 @@
 #frame[data-look="dark"] .wiz .note { color: var(--wiz-note); }
 #frame[data-look="dark"] .wiz .edit { background: var(--wiz-edit); border-color: var(--wiz-edit-border); color: var(--wiz-edit-text); }
 #frame[data-look="dark"] .wiz .edit:focus { border-color: var(--edit-focus); }
+#frame[data-look="dark"] .wiz .edit:-webkit-autofill {
+  box-shadow: inset 0 0 0 11px var(--wiz-edit); -webkit-text-fill-color: var(--wiz-edit-text);
+}
 #frame[data-look="dark"] .wiz .btn {
   min-width: 71px; color: var(--wiz-btn-text); --t: var(--wiz-btn-top); --b: var(--wiz-btn-bottom); --e: var(--wiz-btn-edge);
 }

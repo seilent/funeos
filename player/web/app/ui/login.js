@@ -117,8 +117,7 @@ export class Login {
     const keep = check('remember this browser', true);
     const err = el('div', 'err f-sb10', note || '');
     const go = button('sign in', () => this.signIn(user.input.value, pass.input, keep.classList.contains('on'), err, go));
-    const reset = el('span', 'link', 'forgot the password? reset it with the device');
-    reset.tabIndex = 0;
+    const reset = el('button', 'link', 'forgot the password? reset it with the device');
     reset.onclick = () => this.arm(true);
     pass.input.onkeydown = (e) => {
       if (e.key === 'Enter')
@@ -189,6 +188,11 @@ export class Login {
       go.disabled = false;
       return;
     }
+    if (p.slowed) {
+      err.textContent = 'pairing slowed: try again later';
+      go.disabled = false;
+      return;
+    }
     if (p.unarmed) {
       err.textContent = 'the device is not waiting for a browser: press PAIR BROWSER on the device, then continue';
       go.disabled = false;
@@ -203,8 +207,10 @@ export class Login {
     try {
       r = await auth.pairEnd(p, this.app.name);
     } catch (e) {
-      if (run === this.run && this.pairing === p)
+      if (run === this.run && this.pairing === p) {
+        this.pairing = null;
         this.arm(reset, why(e));
+      }
       return;
     }
     if (run !== this.run || this.pairing !== p)

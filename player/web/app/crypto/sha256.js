@@ -95,6 +95,12 @@ export class Sha256 {
     return this;
   }
 
+  wipe() {
+    this.h.fill(0);
+    this.w.fill(0);
+    this.buf.fill(0);
+  }
+
   copy() {
     const c = new Sha256();
     c.h.set(this.h);

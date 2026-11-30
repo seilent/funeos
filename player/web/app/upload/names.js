@@ -34,7 +34,8 @@ export function nameWhy(name, vfat) {
     const c = ch.codePointAt(0);
     if (c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0) || BAD.includes(ch))
       return 'a character the card does not take';
-    if (c >= 0xd800 && c < 0xe000)
+    if ((c >= 0xd800 && c < 0xe000) || c === 0x200b || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) ||
+      c === 0xfeff)
       return 'a character the card does not take';
   }
   if (name.endsWith('.') || name.endsWith(' '))

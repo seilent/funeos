@@ -1,0 +1,62 @@
+--- a/core/adbd/usb_linux_client.c
++++ b/core/adbd/usb_linux_client.c
+@@ -62,6 +62,7 @@
+     int control;
+     int bulk_out; /* "out" from the host's perspective => source for adbd */
+     int bulk_in;  /* "in" from the host's perspective => sink for adbd */
++    int disabled;
+ };
+ 
+ static const struct {
+@@ -349,6 +350,9 @@
+     static int refused;
+     ssize_t ret;
+ 
++    if (h->control >= 0)
++        goto bulk;
++
+     D("OPENING %s\n", USB_FFS_ADB_EP0);
+     h->control = adb_open(USB_FFS_ADB_EP0, O_RDWR);
+     if (h->control < 0) {
+@@ -378,6 +382,7 @@
+         goto err;
+     }
+ 
++bulk:
+     h->bulk_out = adb_open(USB_FFS_ADB_OUT, O_RDWR);
+     if (h->bulk_out < 0) {
+         D("[ %s: cannot open bulk-out ep: errno=%d ]\n", USB_FFS_ADB_OUT, errno);
+@@ -415,7 +420,7 @@
+     while (1) {
+         // wait until the USB device needs opening
+         adb_mutex_lock(&usb->lock);
+-        while (usb->control != -1)
++        while (usb->bulk_out != -1)
+             adb_cond_wait(&usb->notify, &usb->lock);
+         adb_mutex_unlock(&usb->lock);
+ 
+@@ -500,6 +505,7 @@
+ 
+     D("about to read (fd=%d, len=%d)\n", h->bulk_out, len);
+     n = bulk_read(h->bulk_out, data, len);
++    h->disabled = n != len && errno == ESHUTDOWN;
+     if (n != len) {
+         D("ERROR: fd = %d, n = %d, errno = %d (%s)\n",
+             h->bulk_out, n, errno, strerror(errno));
+@@ -522,10 +528,14 @@
+         D("[ kick: sink (fd=%d) clear halt failed (%d) ]", h->bulk_out, errno);
+ 
+     adb_mutex_lock(&h->lock);
+-    adb_close(h->control);
++    if (!h->disabled) {
++        adb_close(h->control);
++        h->control = -1;
++    }
++    h->disabled = 0;
+     adb_close(h->bulk_out);
+     adb_close(h->bulk_in);
+-    h->control = h->bulk_out = h->bulk_in = -1;
++    h->bulk_out = h->bulk_in = -1;
+ 
+     // notify usb_ffs_open_thread that we are disconnected
+     adb_cond_signal(&h->notify);

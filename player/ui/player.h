@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 #include <thread>
 #include <unordered_map>
@@ -116,6 +117,20 @@ struct ThroughList {
     std::string source;
     std::vector<uint32_t> tracks;
 };
+
+enum class ThroughEnd : uint8_t { Mark, Wait, Gone, Ready };
+
+struct ThroughFrom {
+    PlayThrough mode = PlayThrough::Off;
+    std::string_view origin;
+    bool books = false;
+    std::function<uint32_t()> track;
+    std::function<bool()> library;
+    std::function<ThroughList()> list;
+};
+
+ThroughEnd through_tracks(const Snapshot& snap, const Folders* folders, const ThroughFrom& f,
+                          std::vector<uint32_t>& more, std::string& origin);
 
 class Player {
 public:

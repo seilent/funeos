@@ -358,6 +358,27 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
                 tracks_.push_back(t);
         total_ = (uint32_t)tracks_.size();
         return parent.empty() ? 0 : proto::err::badValue;
+    case v::through: {
+        size_t a = parent.find('\n');
+        size_t b = a == std::string::npos ? a : parent.find('\n', a + 1);
+        uint64_t id = 0;
+        bool held = b != std::string::npos;
+        if (!lib.through || !link_parse_id(parent.substr(0, a), id) || (held && parent.substr(b + 1) != kLibraryOrigin))
+            return proto::err::badValue;
+        uint32_t t = link_tracks(s, {id})[0];
+        if (t == kNone)
+            return proto::err::staleRev;
+        std::string list = a == std::string::npos ? std::string()
+                           : parent.substr(a + 1, b == std::string::npos ? b : b - a - 1);
+        std::vector<uint32_t> out;
+        if (uint8_t e = lib.through(t, list, held, out))
+            return e;
+        for (uint32_t k : out)
+            if (k < s.tracks())
+                tracks_.push_back(k);
+        total_ = (uint32_t)tracks_.size();
+        return 0;
+    }
     }
     return proto::err::badValue;
 }

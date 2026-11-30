@@ -8776,3 +8776,16 @@ dec web_play_reply_gain 0.body.durationMs 267000
 dec web_play_reply_gain 0.body.gainTrack -650
 dec web_play_reply_gain 0.body.gainAlbum -720
 act web_play_reply_gain accept
+vec lib_get_through app
+hex lib_get_through 390027040d00010100110216003230310a506c61796c697374732f4d69782e6d33753803040000000000040400640000000504000700000006040004000000
+dec lib_get_through 0.len 57
+dec lib_get_through 0.type LIB_GET
+dec lib_get_through 0.flags 0x04
+dec lib_get_through 0.seq 13
+dec lib_get_through 0.body.view through
+dec lib_get_through 0.body.parent 201\nPlaylists/Mix.m3u8
+dec lib_get_through 0.body.offset 0
+dec lib_get_through 0.body.count 100
+dec lib_get_through 0.body.libRev 7
+dec lib_get_through 0.body.snapRev 4
+act lib_get_through accept

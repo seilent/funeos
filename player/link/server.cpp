@@ -1690,7 +1690,8 @@ constexpr uint8_t kReplied = 255;
 
 bool list_view(uint8_t view)
 {
-    return view == proto::val::VIEW::playlists || view == proto::val::VIEW::favorites;
+    return view == proto::val::VIEW::playlists || view == proto::val::VIEW::favorites ||
+           view == proto::val::VIEW::through;
 }
 
 bool edit_view(uint8_t view, const std::string& parent)
@@ -1844,7 +1845,8 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         return proto::err::badValue;
     uint8_t view = (uint8_t)c.body.u("view");
     std::string parent = c.body.str("parent");
-    if ((view == v::artistSongs && !songs) || (paged_view(view) && !keyed && !web_view(web, view)))
+    if ((view == v::artistSongs && !songs) || (paged_view(view) && !keyed && !web_view(web, view)) ||
+        view == v::through)
         return proto::err::badValue;
     if (edit && !edit_view(view, parent))
         return proto::err::badValue;
@@ -1938,7 +1940,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     uint8_t view = (uint8_t)c.body.u("view");
     bool keyed = pages_bit(p), web = p.cls == LinkClass::web;
     if ((view == proto::val::VIEW::artistSongs && !songs_bit(p)) ||
-        (paged_view(view) && !keyed && !web_view(web, view)))
+        (paged_view(view) && !keyed && !web_view(web, view)) || (view == proto::val::VIEW::through && !web))
         return proto::err::badValue;
     if (uint8_t e = rev_code(c.body, list_view(view), false, web))
         return e;

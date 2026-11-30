@@ -956,34 +956,74 @@ void Player::through_changed()
     art_hold();
 }
 
+ThroughEnd through_tracks(const Snapshot& snap, const Folders* folders, const ThroughFrom& f,
+                          std::vector<uint32_t>& more, std::string& origin)
+{
+    uint32_t t = f.books ? f.track() : kNone;
+    PathRec rec;
+    if (t < snap.tracks() && snap.track(t).kind)
+        return ThroughEnd::Mark;
+    if (f.mode == PlayThrough::Playlist) {
+        ThroughList l = f.list ? f.list() : ThroughList{};
+        if (l.state == ThroughList::Wait)
+            return ThroughEnd::Wait;
+        if (l.state == ThroughList::Gone) {
+            origin = std::move(l.source);
+            return ThroughEnd::Gone;
+        }
+        if (l.state != ThroughList::Ready || l.tracks.empty() || m3u_fold(std::string(f.origin)) == m3u_fold(l.source))
+            return ThroughEnd::Mark;
+        more = std::move(l.tracks);
+        origin = std::move(l.source);
+    } else if (f.mode == PlayThrough::Library) {
+        if (f.library && f.library())
+            return ThroughEnd::Mark;
+        more.resize(snap.music_tracks());
+        for (uint32_t i = 0; i < snap.music_tracks(); i++)
+            more[i] = snap.song_order(i);
+        origin = kLibraryOrigin;
+    } else if (f.origin == kLibraryOrigin) {
+        return ThroughEnd::Mark;
+    } else {
+        t = f.track();
+        if (remote_track(t))
+            return ThroughEnd::Mark;
+        if (t >= snap.tracks() ||
+            (f.mode == PlayThrough::Folders &&
+             (!folders || folders->stamp() != snap.head().paths_stamp || !snap.path(t, rec))))
+            return ThroughEnd::Wait;
+    }
+    if (f.mode == PlayThrough::Albums) {
+        uint32_t i = 0;
+        while (i < snap.music_albums() && snap.album_order(i) != snap.track(t).album)
+            i++;
+        while (++i < snap.music_albums() && more.empty()) {
+            const LibAlbum& a = snap.album(snap.album_order(i));
+            for (uint32_t k = 0; k < a.count; k++)
+                more.push_back(snap.album_track(a.first + k));
+        }
+    } else if (f.mode == PlayThrough::Folders) {
+        size_t slash = rec.path.rfind('/');
+        uint32_t d = folders->find(slash == std::string::npos ? "" : rec.path.substr(0, slash));
+        uint32_t n = d == kNone ? kNone : folders->next(d);
+        for (uint32_t k = 0; n != kNone && k < folders->dir(n).own; k++)
+            more.push_back(folders->own_track(n, k));
+    }
+    return more.empty() ? ThroughEnd::Mark : ThroughEnd::Ready;
+}
+
 void Player::play_through()
 {
     if (build_ || append_ || paths_ || through_ == PlayThrough::Off || !snap_ || !card_ready() || q_.empty() ||
         q_.repeat() != fa::Repeat::Off || q_.next_slot() >= 0 || !playing() || current_key() == through_key_)
         return;
     uint32_t tail = current_key(), last = q_.count() - 1;
-    std::vector<uint32_t> more;
-    std::string origin;
-    uint32_t t = kNone;
-    PathRec rec;
-    uint32_t end = books_on() ? track_of_row(last) : kNone;
-    if (end < snap_->tracks() && snap_->track(end).kind) {
-        through_key_ = tail;
-        return;
-    }
-    if (through_ == PlayThrough::Playlist) {
-        ThroughList l = through_list_ ? through_list_() : ThroughList{};
-        if (l.state == ThroughList::Wait)
-            return;
-        if (l.state == ThroughList::Gone)
-            fprintf(stderr, "funeos: play through: playlist %s not found\n", l.source.c_str());
-        if (l.state != ThroughList::Ready || l.tracks.empty() || m3u_fold(q_.origin(last)) == m3u_fold(l.source)) {
-            through_key_ = tail;
-            return;
-        }
-        more = std::move(l.tracks);
-        origin = std::move(l.source);
-    } else if (through_ == PlayThrough::Library) {
+    ThroughFrom f;
+    f.mode = through_;
+    f.origin = q_.origin(last);
+    f.books = books_on();
+    f.track = [this, last] { return track_of_row(last); };
+    f.library = [this] {
         uint16_t token = fa::kNoOrigin;
         for (size_t i = 0; i < q_.origins().size(); i++)
             if (q_.origins()[i] == kLibraryOrigin)
@@ -991,45 +1031,18 @@ void Player::play_through()
         bool held = false;
         for (uint32_t r = 0; token != fa::kNoOrigin && r < q_.count() && !held; r++)
             held = q_.origin_index(r) == token;
-        if (held) {
-            through_key_ = tail;
-            return;
-        }
-        more.resize(snap_->music_tracks());
-        for (uint32_t i = 0; i < snap_->music_tracks(); i++)
-            more[i] = snap_->song_order(i);
-        origin = kLibraryOrigin;
-    } else if (q_.origin(last) == kLibraryOrigin) {
-        through_key_ = tail;
+        return held;
+    };
+    if (through_list_)
+        f.list = std::cref(through_list_);
+    std::vector<uint32_t> more;
+    std::string origin;
+    ThroughEnd e = through_tracks(*snap_, folders_.get(), f, more, origin);
+    if (e == ThroughEnd::Wait)
         return;
-    } else {
-        t = track_of_row(last);
-        if (remote_track(t)) {
-            through_key_ = tail;
-            return;
-        }
-        if (t >= snap_->tracks() ||
-            (through_ == PlayThrough::Folders &&
-             (!folders_ || folders_->stamp() != snap_->head().paths_stamp || !snap_->path(t, rec))))
-            return;
-    }
-    if (through_ == PlayThrough::Albums) {
-        uint32_t i = 0;
-        while (i < snap_->music_albums() && snap_->album_order(i) != snap_->track(t).album)
-            i++;
-        while (++i < snap_->music_albums() && more.empty()) {
-            const LibAlbum& a = snap_->album(snap_->album_order(i));
-            for (uint32_t k = 0; k < a.count; k++)
-                more.push_back(snap_->album_track(a.first + k));
-        }
-    } else if (through_ == PlayThrough::Folders) {
-        size_t slash = rec.path.rfind('/');
-        uint32_t d = folders_->find(slash == std::string::npos ? "" : rec.path.substr(0, slash));
-        uint32_t n = d == kNone ? kNone : folders_->next(d);
-        for (uint32_t k = 0; n != kNone && k < folders_->dir(n).own; k++)
-            more.push_back(folders_->own_track(n, k));
-    }
-    if (more.empty()) {
+    if (e == ThroughEnd::Gone)
+        fprintf(stderr, "funeos: play through: playlist %s not found\n", origin.c_str());
+    if (e != ThroughEnd::Ready) {
         through_key_ = tail;
         return;
     }

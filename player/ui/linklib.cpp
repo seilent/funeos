@@ -36,6 +36,27 @@ LinkLib App::link_lib(bool genres) const
                 tracks.push_back(snap->album_track(a.first + i));
             return album_deletable(snap, album, tracks);
         };
+        l.through = [this, snap, folders = l.folders](uint32_t t, const std::string& list, bool held,
+                                                       std::vector<uint32_t>& out) -> uint8_t {
+            ThroughFrom f;
+            f.mode = prefs().play_through;
+            if (f.mode == PlayThrough::Off)
+                return 0;
+            f.origin = list == "favorites" ? std::string_view(kFavoritesFile)
+                       : list == ":through"  ? (marks_ ? std::string_view(marks_->through()) : std::string_view())
+                                             : std::string_view(list);
+            f.books = books_on();
+            f.track = [t] { return t; };
+            f.library = [held] { return held; };
+            f.list = [this] { return through_list(); };
+            std::string origin;
+            ThroughEnd e = through_tracks(*snap, folders.get(), f, out, origin);
+            if (e == ThroughEnd::Wait)
+                return proto::err::busy;
+            if (e != ThroughEnd::Ready)
+                out.clear();
+            return 0;
+        };
     }
     return l;
 }

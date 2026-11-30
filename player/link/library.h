@@ -29,6 +29,7 @@ struct LinkLib {
     std::function<bool(uint32_t)> album_deletable;
     std::shared_ptr<const KeyTable> keys;
     std::function<bool(uint32_t)> favorite;
+    std::function<uint8_t(uint32_t, const std::string&, bool, std::vector<uint32_t>&)> through;
 };
 
 struct LinkRow {

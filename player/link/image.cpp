@@ -70,6 +70,12 @@ LinkServer::Peer* LinkServer::peer(uint32_t gen)
     return nullptr;
 }
 
+bool LinkServer::in_flight(const Peer& p, uint8_t type) const
+{
+    return std::any_of(pending_.begin(), pending_.end(),
+                       [&](const Pending& q) { return q.gen == p.gen && q.c.type == type; });
+}
+
 void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
 {
     namespace m = proto::msg;

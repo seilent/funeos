@@ -542,6 +542,7 @@ private:
     void art_reply(Peer& p, const LinkCommand& c, const std::vector<uint8_t>& bytes, uint32_t crc, int w, int h,
                    uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
+    bool in_flight(const Peer& p, uint8_t type) const;
     Peer* ask_peer(uint8_t type) const;
     const Peer* phone_peer() const;
     void phone_edge(int64_t now);

@@ -130,6 +130,11 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         fail_card(p, c, now);
         return;
     }
+    if (c.type == m::UPD_BEGIN && !code && in_flight(p, m::UPD_BEGIN)) {
+        log_info("funeos: companion UPD_BEGIN seq %u, busy, one in flight\n", c.seq);
+        p.s->fail(c, proto::err::busy, link_err_text(proto::err::busy), now);
+        return;
+    }
     if (c.type == m::UPD_BEGIN && !code) {
         const LinkField* sf = c.body.get("sig");
         if (sf)

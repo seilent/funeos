@@ -38,8 +38,10 @@
 .piv:hover { color: var(--pivot-hover); }
 .piv.sel, .piv.sel:hover { color: var(--pivot-sel); }
 #pivots.cut #pivrow { clip-path: inset(-10px 0 -10px 0); }
-#pivrow .piv { transition: translate 0.1s linear; }
+#pivrow .piv { position: relative; transition: translate 0.1s linear; }
+#pivrow .piv::before { content: ""; position: absolute; left: -5px; right: -6px; top: 0; bottom: 0; }
 .pivarrow { position: absolute; top: 9px; width: 7px; height: 11px; display: none; }
+.pivarrow::before { content: ""; position: absolute; left: -3px; right: -3px; top: -5px; bottom: -5px; }
 #pivots.cut .pivarrow { display: block; }
 .pivarrow.back { right: 15px; }
 .pivarrow.next { right: 2px; }
@@ -49,18 +51,23 @@
 .tab { color: var(--tab); }
 .tab:hover { color: var(--tab-hover); }
 .tab.sel, .tab.sel:hover { color: var(--tab-sel); }
+.pivrow.sub .tab { position: relative; }
+.pivrow.sub .tab::before { content: ""; position: absolute; left: -6px; right: -6px; top: -8px; bottom: -8px; }
 .pivrow.sub .tab.sel { font-weight: 700; }
-#links button:focus-visible, .piv:focus-visible, .tab:focus-visible, #vol-slider:focus-visible { outline-offset: 1px; }
+.piv:focus-visible, .tab:focus-visible, #vol-slider:focus-visible { outline-offset: 1px; }
 #frame[data-page="nowplaying"] #pivots { display: none; }
 
 #views { position: absolute; right: 76px; top: 103px; display: flex; gap: 16px; white-space: nowrap; }
+#views .tab { padding: 8px; margin: -8px; }
+#views .tab:focus-visible { outline-offset: -7px; }
 
 #links { position: absolute; left: calc(100% - 368px); top: 7px; display: flex; gap: 16px; color: var(--text-soft); }
-#links button { position: relative; text-transform: inherit; }
+#links button { position: relative; padding: 8px; margin: -8px; text-transform: inherit; }
 #links button:hover { color: var(--text-hover); }
-#links .set::after { content: ""; position: absolute; left: calc(100% + 7px); top: 3px; width: 1px; height: 8px; background: var(--text-soft); }
+#links button:focus-visible { outline-offset: -7px; }
+#links .set::after { content: ""; position: absolute; left: calc(100% - 1px); top: 11px; width: 1px; height: 8px; background: var(--text-soft); }
 #frame[data-page="settings"] #links .set, #frame[data-page="nowplaying"] #links .set { visibility: hidden; }
-#signin { position: absolute; right: 118px; top: 6px; text-align: right; line-height: 14px; }
+#signin { position: absolute; right: 118px; top: 6px; text-align: right; line-height: 14px; pointer-events: none; }
 #user { color: var(--user); line-height: 14px; }
 #dap { color: var(--text-soft); }
 #frame[data-page="settings"] #signin, #frame[data-page="settings"] #bottom { display: none; }
@@ -114,6 +121,7 @@
 #mini .fav:not(.on) .ring { fill: var(--mini-fav-ring); }
 #mini .fav:not(.on):hover .ring { fill: var(--fav-off-ring-hover); }
 #mini .sk { position: absolute; left: 58px; top: 23px; width: calc(100% - 58px); height: 3px; background: var(--mini-track); cursor: pointer; }
+#mini .sk::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -8px; }
 #mini .sk i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--slider-fill); }
 #mini .sk i::after { content: ""; position: absolute; right: -1px; top: 0; width: 1px; height: 3px; background: var(--slider-thumb); }
 #mini .sk:hover i::after { top: -3px; width: 4px; height: 9px; background: var(--slider-grip); box-shadow: inset -1px 0 0 var(--slider-grip-edge); }
@@ -138,6 +146,7 @@
 #tp-play { left: 99px; top: 29px; width: 35px; height: 35px; }
 #tp-fwd { left: 134px; top: 35px; width: 25px; height: 25px; }
 #tp-np { left: 168px; top: 38px; width: 18px; height: 17px; }
+#tp-np::before { content: ""; position: absolute; left: -4px; right: -1px; top: -2px; bottom: -4px; }
 #tp-full { left: 164px; top: 36px; width: 23px; height: 23px; }
 #tp-exit { left: 187px; top: 36px; width: 23px; height: 23px; }
 #frame:not([data-page="nowplaying"]) #tp-list, #frame:not([data-page="nowplaying"]) #tp-full, #frame:not([data-page="nowplaying"]) #tp-exit,
@@ -204,8 +213,10 @@
 #vol.open .static { opacity: 0; scale: 0; }
 #vol.open .dyn { opacity: 1; scale: 1; }
 #vol-mute { position: relative; width: 19px; height: 16px; flex: none; }
+#vol-mute::before { content: ""; position: absolute; left: -3px; right: 0; top: -2px; bottom: -4px; }
 #vol-slider { width: 61px; height: 16px; position: relative; cursor: pointer; flex: none; }
 #vol-slider::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 3px; background: var(--slider); }
+#vol-slider::after { content: ""; position: absolute; left: -3px; right: -3px; top: -2px; bottom: -4px; }
 #vol-thumb { position: absolute; top: 7px; width: 1px; height: 3px; background: var(--slider-thumb); }
 #vol-slider:hover #vol-thumb { top: 4px; width: 4px; height: 9px; margin-left: -3px; background: var(--slider-grip); box-shadow: inset -1px 0 0 var(--slider-grip-edge); }
 #vol-val { color: var(--volume-value); width: 20px; }

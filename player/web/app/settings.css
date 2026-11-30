@@ -1,8 +1,11 @@
-.snav { position: absolute; left: 55px; top: 165px; width: 184px; bottom: 90px; padding-top: 2px; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; overflow-y: auto; }
-.sitem { position: relative; padding-left: 7px; color: var(--text); text-transform: uppercase; }
-.sitem:focus-visible { outline-offset: -1px; }
+.snav { position: absolute; left: 55px; top: 165px; width: 184px; bottom: 90px; display: flex; flex-direction: column; overflow-y: auto; }
+.sitem { position: relative; padding: 2px 0 3px; color: var(--text); text-align: left; text-transform: uppercase; }
+.sitem:last-child { padding-bottom: 0; }
+.sitem .w { display: inline-block; padding-left: 7px; vertical-align: top; }
+.sitem:focus-visible { outline: 0; }
+.sitem:focus-visible .w { outline: 1px dotted var(--focus); outline-offset: -1px; }
 .sitem:hover { color: var(--text-soft); }
-.sitem svg { position: absolute; left: 0; top: 2px; }
+.sitem svg { position: absolute; left: 0; top: 4px; }
 .sitem .mark { fill: var(--nav-arrow); }
 .sdiv {
   position: absolute; left: 239px; top: 165px; width: 5px; bottom: 90px;
@@ -12,13 +15,16 @@
 .sbody.change { animation: page-alpha 0.25s linear both, set-move 2.75s var(--slide) both; }
 @keyframes set-move { from { translate: -20px 0; } to { translate: 0 0; } }
 .srowbox { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
-.srowbox.tog { gap: 4px; }
+.srowbox.tog { align-self: flex-start; align-items: stretch; gap: 4px; }
+.srowbox.tog > .check { position: relative; }
+.srowbox.tog > .check::before { content: ""; position: absolute; left: 0; right: 0; top: -2px; bottom: -2px; }
 .srowbox > .srow, .srowbox > .opts { max-width: 100%; }
 .slabel { color: var(--text); }
 .sval { color: var(--text); }
 .opts { display: flex; flex-direction: column; gap: 5px; }
-.radio { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
+.radio { position: relative; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
 .radio:focus-visible { outline: 0; }
+.opts > .radio::before { content: ""; position: absolute; left: 0; right: 0; top: -2px; bottom: -3px; }
 .radio .box { position: relative; width: 18px; height: 18px; flex: none; }
 .radio .box::before {
   content: ""; position: absolute; left: 3px; top: 2px; width: 13px; height: 13px; box-sizing: border-box; border-radius: 50%;
@@ -36,6 +42,8 @@
 .slider { position: relative; width: 300px; height: 16px; cursor: pointer; }
 .slider.short { width: 70px; }
 .slider::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 3px; background: var(--slider); }
+.slider::after { content: ""; position: absolute; left: -5px; right: -5px; top: -3px; bottom: -4px; }
+.opts > .srow > .slider::after { top: -2px; bottom: -3px; }
 .slider .fill { position: absolute; left: 0; top: 7px; height: 3px; background: var(--slider-fill); }
 .slider .thumb { position: absolute; top: 4px; width: 4px; height: 9px; margin-left: -3px; background: var(--slider-grip); box-shadow: inset -1px 0 0 var(--slider-grip-edge); }
 .slider.unset .thumb, .slider.unset .fill { display: none; }

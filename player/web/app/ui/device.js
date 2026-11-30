@@ -449,7 +449,7 @@ export class Device {
     this.listing = got;
     const playing = (app.state || {}).track;
     const cols = [
-      { w: 29, get: (r) => {
+      { w: 29, cls: 'pick', get: (r) => {
         const c = el('span', 'check' + (this.sel.has(join(dir, r.name)) ? ' on' : '') + (r.locked ? ' off' : ''));
         const box = el('span', 'box');
         box.appendChild(icon('check'));

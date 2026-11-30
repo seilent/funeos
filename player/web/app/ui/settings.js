@@ -266,7 +266,7 @@ export class Settings {
     clear(host);
     const nav = el('nav', 'snav');
     for (const [k, label] of panes) {
-      const b = el('button', 'sitem f-b7' + (k === cur ? ' sel' : ''), label);
+      const b = add(el('button', 'sitem f-b7' + (k === cur ? ' sel' : '')), el('span', 'w', label));
       b.setAttribute('role', 'tab');
       b.dataset.key = 'nav:' + k;
       b.onclick = () => this.app.shell.replace({ pane: k });

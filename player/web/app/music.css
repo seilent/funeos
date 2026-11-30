@@ -5,7 +5,7 @@
 }
 #search:focus-within::before { border-color: var(--search-active); }
 #search input {
-  position: relative; flex: 1; min-width: 0; height: 22px; border: 0; outline: 0; background: transparent;
+  position: relative; flex: 1; min-width: 0; height: 30px; margin: -4px 0; border: 0; outline: 0; background: transparent;
   color: var(--text-soft); padding: 0 0 3px 9px; font-weight: 600; font-size: 12px;
 }
 #search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
@@ -27,7 +27,8 @@
 
 .chead { position: absolute; white-space: nowrap; color: var(--text-strong); }
 .chead .sort { color: var(--text-soft); }
-.chead .sort.pick { cursor: pointer; }
+.chead .sort.pick { position: relative; cursor: pointer; }
+.chead .sort.pick::before { content: ""; position: absolute; left: -2px; right: -4px; top: -4px; bottom: -3px; }
 .qhead { position: absolute; left: 58px; top: 112px; width: calc(100% - 527px); white-space: nowrap; overflow: hidden; font-size: 37px; }
 .qhead .k { font-weight: 300; color: var(--text-soft); }
 .qhead .q { font-weight: 700; text-transform: uppercase; color: var(--text); }
@@ -64,6 +65,13 @@
 .sbar.across i.lf { left: 0; }
 .sbar.across i.rt { left: auto; right: 0; }
 .sbar.across b { top: 0; height: 9px; }
+.sbar::before { content: ""; position: absolute; left: 0; right: -4px; top: 0; bottom: 0; }
+.sbar i::before, .sbar b::before { content: ""; position: absolute; left: 0; right: -4px; top: 0; bottom: 0; }
+.sbar i.up::before { bottom: -3px; }
+.sbar i.dn::before { top: -3px; }
+.sbar.across::before, .sbar.across i::before, .sbar.across b::before { right: 0; bottom: -4px; }
+.sbar.across i.lf::before { right: -3px; }
+.sbar.across i.rt::before { left: -3px; }
 .hline { position: absolute; height: 1px; background: var(--sbar-line); }
 
 .lrow { position: absolute; left: 0; right: 0; height: 25px; display: flex; align-items: center; padding: 1px 0 0 7px; color: var(--text); white-space: nowrap; cursor: default; }
@@ -89,7 +97,8 @@
 .lrow.num .t.side { width: 200px; }
 .vlist.side .lrow:dir(rtl) { flex-direction: row-reverse; }
 .vlist.side .lrow:dir(rtl) .t.side { order: -1; }
-.lrow .fav { flex: none; margin-left: 10px; }
+.lrow .fav { position: relative; flex: none; margin-left: 10px; }
+.lrow .fav::before { content: ""; position: absolute; inset: -5px; }
 .lrow.ghead { padding-top: 0; }
 .lrow.ghead:hover { background: none; }
 .vlist.names .lrow, .vlist.side .lrow { padding-left: 26px; }

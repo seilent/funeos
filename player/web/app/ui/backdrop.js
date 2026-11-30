@@ -5,7 +5,7 @@ import { Pages } from '../lib.js';
 const CELL = 70;
 const COLS = 12;
 const ROWS = 10;
-export const PLACES = [
+const PLACES = [
   [2, 1, 3], [7, 0, 3], [10, 1, 3], [1, 5, 3], [5, 4, 3], [8, 4, 4], [0, 8, 3], [4, 7, 3], [3, 0, 1], [4, 0, 1],
   [5, 0, 1], [6, 0, 1], [10, 0, 1], [11, 0, 1], [1, 1, 1], [5, 1, 1], [6, 1, 1], [1, 2, 1], [5, 2, 1], [6, 2, 1],
   [1, 3, 1], [5, 3, 1], [6, 3, 1], [7, 3, 1], [8, 3, 1], [9, 3, 1], [1, 4, 1], [2, 4, 1], [3, 4, 1], [4, 4, 1],
@@ -19,13 +19,13 @@ const SWAP_MS = 2000;
 const TURN_MS = 700;
 const PALETTE_MS = 20000;
 const FLARE_MS = 90000;
-export const PATHS = [
+const PATHS = [
   [[[0.5, 0], [1, 0], [0.9, 0.3], [1, 0.7], [1, 0], [0.5, 0]], [[0.1, 1], [0.4, 0.9], [0.7, 1], [0.4, 0.9], [0.1, 1]]],
   [[[0, 0], [0, 0.5], [0.5, 0], [1, 0], [0.5, 0], [0, 0.5], [0, 0]], [[1, 0], [1, 0.7], [0.8, 1], [0.5, 1], [0.8, 1], [1, 0.7], [1, 0]]],
   [[[1, 0.2], [0.6, 0], [0.1, 0], [0.6, 0], [1, 0.2]], [[0, 0.5], [0.2, 0.8], [0.2, 1], [0.6, 0.9], [0.2, 1], [0.2, 0.8], [0, 0.5]]],
 ];
 
-export function along(points, t) {
+function along(points, t) {
   const u = (((t % 1) + 1) % 1) * (points.length - 1);
   const i = Math.min(Math.floor(u), points.length - 2);
   const e = 0.5 - 0.5 * Math.cos((u - i) * Math.PI);
@@ -37,6 +37,10 @@ const MOODS = ['r', 'p', 's', 'e', 'd'].map((m) => [1, 2, 3, 4, 5].map((n) => ['
 const LEFT = -144;
 const TOP = -200;
 const MAX_BLOCKS = 8;
+
+function still() {
+  return !!globalThis.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 export class Backdrop {
   constructor(app) {
@@ -67,6 +71,18 @@ export class Backdrop {
     };
     addEventListener('resize', cover);
     themes.onScale(cover);
+    this.np.addEventListener('transitionend', (e) => {
+      if (e.target === this.np && !this.on && !still())
+        for (const c of this.cells)
+          c.classList.remove('shown');
+    });
+    if (globalThis.matchMedia)
+      matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => {
+        if (this.on) {
+          this.show(false);
+          this.show(true);
+        }
+      });
     this.music.on('snap', () => {
       this.ids = [];
       this.mosaic.classList.remove('on');
@@ -130,6 +146,11 @@ export class Backdrop {
   }
 
   intro(cells) {
+    if (still()) {
+      for (const c of cells)
+        c.classList.add('shown');
+      return;
+    }
     for (const c of cells) {
       c.classList.remove('shown');
       c.dataset.k = String(Math.floor(Math.random() * 13));
@@ -186,7 +207,7 @@ export class Backdrop {
         continue;
       const u = this.random();
       if (!u)
-        return;
+        continue;
       const img = el('img');
       img.alt = '';
       img.src = u;
@@ -203,11 +224,8 @@ export class Backdrop {
       clearInterval(t);
     this.timers = [];
     cancelAnimationFrame(this.frame);
-    if (!on) {
-      for (const c of this.cells)
-        c.classList.remove('shown');
+    if (!on)
       return;
-    }
     this.intro(this.cells);
     this.cover();
     if (!this.ids.length)
@@ -217,7 +235,8 @@ export class Backdrop {
     const mood = Math.floor(Math.random() * MOODS.length);
     this.paint(mood, 0);
     this.timers.push(setInterval(() => this.paint(mood, Math.floor(Math.random() * MOODS[mood].length)), PALETTE_MS));
-    this.timers.push(setInterval(() => this.swap(), SWAP_MS));
+    if (!still())
+      this.timers.push(setInterval(() => this.swap(), SWAP_MS));
     const t0 = performance.now();
     const path = PATHS[Math.floor(Math.random() * PATHS.length)];
     place(this.lights[1], -500, -500);
@@ -232,7 +251,8 @@ export class Backdrop {
       }
       this.frame = requestAnimationFrame(flare);
     };
-    flare();
+    if (!still())
+      flare();
   }
 
   paint(mood, pal) {

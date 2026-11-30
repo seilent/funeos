@@ -30,6 +30,48 @@ Rect Rect::intersect(const Rect& o) const
 Rect mem_rect(Rect p) { return SurfaceT<X888, Rot>{}.mem_rect(p); }
 #endif
 
+void InkRecs::clear(Rect r)
+{
+    for (size_t i = 0; i < v.size();) {
+        Rect& b = v[i].box;
+        if (b.intersect(r).empty() || r.x0 > b.x0 || r.x1 < b.x1) {
+            i++;
+            continue;
+        }
+        if (r.y0 <= b.y0 && r.y1 >= b.y1) {
+            v.erase(v.begin() + (ptrdiff_t)i);
+            continue;
+        }
+        if (r.y0 <= b.y0)
+            b.y0 = r.y1;
+        else if (r.y1 >= b.y1)
+            b.y1 = r.y0;
+        i++;
+    }
+}
+
+void InkRecs::add(Rect box, const InkRec& k)
+{
+    if (box.empty())
+        return;
+    for (InkRec& o : v)
+        if (o.same(k)) {
+            o.box = o.box.unite(box);
+            return;
+        }
+    v.push_back(k);
+    v.back().box = box;
+}
+
+template <class F, class L> bool CanvasT<F, L>::take(Rect r)
+{
+    if (only_ >= 0 && !(rec_on_ && ((int)rec_.role << 8 | rec_.part) == only_))
+        return false;
+    if (recs_)
+        recs_->add(r.intersect(clip_), rec_on_ ? rec_ : InkRec{});
+    return true;
+}
+
 template <class F, class L> ImageT<F, L> ImageT<F, L>::from_portrait(const uint32_t* rgb, int w, int h)
 {
     ImageT img;
@@ -68,7 +110,11 @@ template <class F, class L> void CanvasT<F, L>::paint(Rect r, uint32_t rgb, uint
     }
 }
 
-template <class F, class L> void CanvasT<F, L>::fill(Rect r, uint32_t rgb) { paint(r, rgb, 255); }
+template <class F, class L> void CanvasT<F, L>::fill(Rect r, uint32_t rgb)
+{
+    if (inks(r))
+        paint(r, rgb, 255);
+}
 
 template <class F, class L> void CanvasT<F, L>::ground(Rect r, uint32_t rgb)
 {
@@ -78,7 +124,7 @@ template <class F, class L> void CanvasT<F, L>::ground(Rect r, uint32_t rgb)
 
 template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int a)
 {
-    if (a <= 0)
+    if (a <= 0 || !inks(r))
         return;
     if (a >= 256) {
         fill(r, rgb);
@@ -129,7 +175,7 @@ void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, i
         return;
     }
     Rect p = r.intersect(clip_);
-    if (p.empty())
+    if (p.empty() || !inks(r))
         return;
     int span = std::max(1, y_bottom - y_top);
     auto color = [&](int y) {
@@ -165,7 +211,7 @@ void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, i
 template <class F, class L> void CanvasT<F, L>::blit(const ImageT<F, L>& img, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    if (pr.empty() || a <= 0)
+    if (pr.empty() || a <= 0 || !inks(pr))
         return;
     if constexpr (std::is_same_v<L, Rot>) {
         Rect m = s_.mem_rect(pr);
@@ -205,7 +251,7 @@ template <class F, class L>
 void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a, const uint32_t* aa_of)
 {
     Rect pr = Rect{x, y, x + w, y + h}.intersect(clip_);
-    if (pr.empty() || a <= 0)
+    if (pr.empty() || a <= 0 || !inks(pr))
         return;
     T v = F::pack(rgb);
     auto put = [&](auto& store, T& d, size_t i, int c) {
@@ -269,6 +315,17 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
 {
     if (a <= 0 || y >= clip_.y1 || y + h <= clip_.y0)
         return;
+    if (recs_ || only_ >= 0) {
+        Rect box;
+        for (int r = 0; r < h; r++) {
+            const uint8_t* hd = rows + (size_t)r * 4;
+            int c0 = x + (hd[0] | hd[1] << 8), n = hd[2] | hd[3] << 8;
+            if (n > 0)
+                box = box.unite(Rect{c0, y + r, c0 + n, y + r + 1});
+        }
+        if (!take(box))
+            return;
+    }
     T v = F::pack(rgb);
     const ptrdiff_t step = (ptrdiff_t)s_.index(1, 0) - (ptrdiff_t)s_.index(0, 0);
     glyph_mask(a, [&](auto store) {
@@ -297,7 +354,7 @@ template <class F, class L>
 void CanvasT<F, L>::blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    if (pr.empty() || a <= 0)
+    if (pr.empty() || a <= 0 || !inks(pr))
         return;
     glyph_mask(a, [&](auto store) {
         for (int py = pr.y0; py < pr.y1; py++)
@@ -318,7 +375,7 @@ template <class F, class L>
 void CanvasT<F, L>::blit_edges(const ImageT<F, L>& img, const uint8_t* edge, bool rows, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    if (pr.empty() || a <= 0)
+    if (pr.empty() || a <= 0 || !inks(pr))
         return;
     for (int py = pr.y0; py < pr.y1; py++)
         for (int px = pr.x0; px < pr.x1; px++) {
@@ -595,7 +652,7 @@ template <class F, class L>
 void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a)
 {
     Rect pr = Rect{x, y, x + h, y + w}.intersect(clip_);
-    if (pr.empty() || a <= 0)
+    if (pr.empty() || a <= 0 || !inks(pr))
         return;
     T v = F::pack(rgb);
     glyph_mask(a, [&](auto store) {
@@ -677,7 +734,7 @@ template <class F, class L> void CanvasT<F, L>::fill_aa(Rect64 r, uint32_t rgb, 
         return;
     T v = F::pack(rgb);
     Rect o = r.outer().intersect(clip_);
-    if (o.empty())
+    if (o.empty() || !inks(o))
         return;
     constexpr bool rot = std::is_same_v<L, Rot>;
     int l0 = rot ? o.x0 : o.y0, l1 = rot ? o.x1 : o.y1, k0 = rot ? o.y0 : o.x0, k1 = rot ? o.y1 : o.x1;
@@ -731,6 +788,8 @@ template <class F, class L> void CanvasT<F, L>::frame_aa(Rect64 r, Rect64 in, ui
         return;
     T v = F::pack(rgb);
     Rect o = r.outer().intersect(clip_);
+    if (o.empty() || !inks(o))
+        return;
     for (int y = o.y0; y < o.y1; y++) {
         int cy = span64(y * 64, r.y0, r.y1), iy = span64(y * 64, in.y0, in.y1);
         for (int x = o.x0; x < o.x1; x++) {
@@ -753,7 +812,7 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
         return;
     Rect out = r.outer();
     Rect part = out.intersect(clip_);
-    if (part.empty())
+    if (part.empty() || !inks(part))
         return;
     int ox = out.x0, oy = out.y0;
     Rect64 local{r.x0 - ox * 64, r.y0 - oy * 64, r.x1 - ox * 64, r.y1 - oy * 64};

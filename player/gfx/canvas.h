@@ -126,6 +126,25 @@ template <class T> struct ArtKeep {
     std::vector<uint8_t> cov, marks;
 };
 
+enum class InkRole : uint8_t { Plane, Sub, Tile, Row, Own, Stray };
+
+struct InkRec {
+    Rect box;
+    InkRole role = InkRole::Stray;
+    uint8_t part = 0;
+    int line = 0;
+
+    bool same(const InkRec& o) const { return role == o.role && part == o.part && line == o.line; }
+};
+
+struct InkRecs {
+    std::vector<InkRec> v;
+    uint32_t gen = 0;
+
+    void clear(Rect r);
+    void add(Rect box, const InkRec& k);
+};
+
 template <class F, class L> class CanvasT {
 public:
     using T = typename F::T;
@@ -147,6 +166,16 @@ public:
     Rect bound() const { return bound_; }
     void set_keyed(bool on) { keyed_ = on; }
     bool keyed() const { return keyed_; }
+    void set_recs(InkRecs* r) { recs_ = r; }
+    InkRecs* recs() const { return recs_; }
+    void set_rec(InkRole role, int part, int line = 0)
+    {
+        rec_ = {{}, role, (uint8_t)part, line};
+        rec_on_ = true;
+    }
+    void end_rec() { rec_on_ = false; }
+    void set_only(InkRole role, int part) { only_ = (int)role << 8 | part; }
+    void end_only() { only_ = -1; }
 
     void fill(Rect r, uint32_t rgb);
     void ground(Rect r, uint32_t rgb);
@@ -165,6 +194,8 @@ public:
 
 private:
     void paint(Rect r, uint32_t rgb, uint8_t m);
+    bool inks(Rect r) { return (!recs_ && only_ < 0) || take(r); }
+    bool take(Rect r);
     void cover(size_t i, int a256)
     {
         if (mask_)
@@ -186,6 +217,10 @@ private:
     Rect bound_ = kScreen;
     Rect clip_ = kScreen;
     bool keyed_ = false;
+    InkRecs* recs_ = nullptr;
+    InkRec rec_;
+    bool rec_on_ = false;
+    int only_ = -1;
 };
 
 template <class F, class L>

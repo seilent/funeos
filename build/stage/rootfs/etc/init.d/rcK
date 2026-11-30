@@ -97,9 +97,16 @@ down_mark() {
 }
 
 touch_off() {
-    local b
+    local b p i=0
     read -r b 2> /dev/null < "$r/etc/funeos/touchfb"
-    [ -z "$b" ] || [ -e "$t/funeos.touchoff" ] || echo 4 2> /dev/null > "$r/sys/class/graphics/$b/blank"
+    [ -n "$b" ] && [ ! -e "$t/funeos.touchoff" ] || return 0
+    sh -c 'echo 4 > "$1"' sh "$r/sys/class/graphics/$b/blank" < /dev/null > /dev/null 2>&1 &
+    p=$!
+    while kill -0 $p 2> /dev/null && [ $i -lt 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    kill -9 $p 2> /dev/null
 }
 
 loader() {

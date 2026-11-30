@@ -1779,14 +1779,16 @@ watch() {
 }
 
 touch_pair() {
-    local b f
+    local b f w=4 h=$hung rc=0
     read -r b 2> /dev/null < "$r/etc/funeos/touchfb"
     [ -n "$b" ] || return 0
     f=$r/sys/class/graphics/$b/blank
-    if [ ! -e "$t/funeos.touchoff" ]; then
-        echo 4 2> /dev/null > "$f" || say "touch suspend not written to $f"
-    fi
-    echo 0 2> /dev/null > "$f" || say "touch resume not written to $f"
+    [ ! -e "$t/funeos.touchoff" ] || w=0
+    bounded_for 5 sh -c 'r=0; [ "$2" = 0 ] || echo 4 > "$1" || r=3; echo 0 > "$1" || r=$((r + 4)); exit $r' sh "$f" $w ||
+        rc=$?
+    hung=$h
+    case $rc in 3 | 7) say "touch suspend not written to $f" ;; esac
+    case $rc in 4 | 7) say "touch resume not written to $f" ;; esac
     rm -f "$t/funeos.touchoff"
 }
 

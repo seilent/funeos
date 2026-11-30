@@ -2365,7 +2365,12 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                 dirty_ = true;
             }
             w.second.arm = false;
-            if (!r.ok && !w.second.retried && w.second.pending < 0 && w.second.sent >= 0) {
+            bool again = !r.ok && !w.second.retried && w.second.pending < 0 && w.second.sent >= 0;
+            if (!r.ok && r.error != w.second.failed)
+                printf("funeos: bluetooth volume write %d to %s failed, %s%s\n", w.second.sent, w.first.c_str(),
+                       r.error.c_str(), again ? ", sent again" : "");
+            w.second.failed = r.ok ? std::string() : r.error;
+            if (again) {
                 w.second.pending = w.second.sent;
                 w.second.retry = true;
             }

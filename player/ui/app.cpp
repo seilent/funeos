@@ -24989,6 +24989,7 @@ void App::close_now_playing(int64_t now)
     np_.hold_dim(now);
     np_.hold_lines(false, now);
     np_.land(now);
+    np_mask(true);
     fonts_.begin_frame(-1);
     content_gen_++;
 #ifdef FD_GL
@@ -25017,8 +25018,6 @@ void App::close_now_playing(int64_t now)
     }
 #endif
     bd_exit_view_ = !phone_track() && np_.lyrics_shown();
-    if (!leave_owed)
-        np_.set_lyrics_mode(false);
     lyr_hand_track_ = kNone;
     lyr_quiet_ = false;
     fonts_.begin_frame(kGlyphCap);
@@ -25032,6 +25031,8 @@ void App::close_now_playing(int64_t now)
         mv_.to = top();
     phase_ = Phase::NpExit;
     move_start(MoveKind::T8, now);
+    if (!leave_owed)
+        np_.set_lyrics_mode(false);
     if (leave_owed) {
         mv_.np_leave_r = kScreen;
         mv_.np_leave_at = now;
@@ -28169,12 +28170,23 @@ namespace {
 
 constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, kMvPivRow = 36, kMvTail = 37,
                    kMvWord = 40, kMvZoom = 42, kMvLeaveWord = 44, kMvFade = 46, kMvNpRing = 50, kMvNpTicks = 51,
-                   kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60, kMvNpArrive = 61, kMvUnderLeave = 62,
-                   kMvUnderArrive = 63;
+                   kMvNpStatus = 52, kMvNpArt = 53, kMvNpStrip = 54, kMvNpLeave = 60, kMvNpArrive = 61,
+                   kMvUnderLeave = 62, kMvUnderArrive = 63;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvFade + 3) &&
                   layer_in(LayerBlock::Move, kMvUnderArrive),
               "the move layer ids sit in the Move block");
+
+constexpr int kNpStrips = 6, kNpStripRows = 58;
+
+static_assert(kMvNpStrip > kMvNpArt && kMvNpStrip + kNpStrips <= kMvNpLeave,
+              "the now playing strip ids sit between the art and the panes");
+
+bool np_layered(int part)
+{
+    return part == NowPlaying::kPartStatus || part == NowPlaying::kPartBar || part == NowPlaying::kPartTimeL ||
+           part == NowPlaying::kPartTimeR;
+}
 
 constexpr uint16_t kPivStrips[6] = {kPivStripA, kPivStripB, kPivStripC, kPivStripD, kPivStripE, kPivStripF};
 constexpr uint16_t kPivHeads[2] = {kPivHead, kPivHeadArrive};
@@ -28286,6 +28298,20 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.gen = app->np_art_gen_;
         return true;
     }
+    if (id >= kMvNpStrip && id < kMvNpStrip + kNpStrips) {
+        size_t i = (size_t)(id - kMvNpStrip);
+        if (!m.np || i >= m.np_strips.size())
+            return false;
+        const MoveCtx::NpStrip& t = m.np_strips[i];
+        Layer& l = app->mv_.np_strip;
+        Surface s = l.surface();
+        r.s = Surface{s.row(t.row), s.stride, s.w, t.at.y1 - t.at.y0};
+        r.mask = l.mask.data() + s.index(0, t.row);
+        r.key = app->buf_key(app->content_, mask_of(app->content_));
+        r.fmt = LayerFmt::Masked;
+        r.oy = t.at.y0;
+        return true;
+    }
     if (id == kMvNpTicks || id == kMvNpStatus) {
         bool ticks = id == kMvNpTicks;
         Rect at = ticks ? m.np_ticks : m.np_status;
@@ -28368,6 +28394,8 @@ int App::move_role(uint16_t id) const
         return (id == kMvLeave ? mv_.leave : mv_.arrive) ? gl::MvB1 : gl::MvB0;
     if (id == kMvNpRing || id == kMvNpTicks || id == kMvNpStatus)
         return id == kMvNpRing ? gl::NpRing : id == kMvNpTicks ? gl::NpTicks : gl::NpStatus;
+    if (id >= kMvNpStrip && id < kMvNpStrip + kNpStrips)
+        return gl::NpStrip;
     if (int g = word_group(id); g >= 0)
         return word_role_[g];
     return id == kMvTile     ? gl::Tile
@@ -28465,6 +28493,14 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
             }
             l.v = mip_view(s.surface(), s.mask.data(), ring ? at.x0 : 0, at.y0, tok::key_layer);
             stamp = ring ? ring_gen_ : ticks ? ticks_gen_ : status_gen_;
+        } else if (role == gl::NpStrip) {
+            Layer& s = mv_.np_strip;
+            if (s.buf.pix.empty() || mv_.np_strips.empty()) {
+                l.painted = false;
+                return;
+            }
+            l.v = mip_view(s.surface(), s.mask.data(), 0, 0, buf_key(content_, mask_of(content_)));
+            stamp = np_strip_gen_;
         } else {
             bool opaque = mv_leave(layer) ? mv_.leave_opaque : mv_.arrive_opaque;
             if (!np) {
@@ -29886,6 +29922,12 @@ bool App::move_source(const Op& o, GlSrc& s) const
     else
         s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, l->t.w > 0 ? l->t.sw / l->t.w : 1,
                   role == gl::NpRing ? GlFmt::Cover : l->opaque ? GlFmt::Opaque : GlFmt::Premul};
+    if (role == gl::NpStrip) {
+        size_t i = (size_t)(o.layer - kMvNpStrip);
+        if (i >= mv_.np_strips.size())
+            return false;
+        s.y0 += mv_.np_strips[i].at.y0 - mv_.np_strips[i].row;
+    }
     bool pane = role == gl::MvB0 || role == gl::MvB1 || role == gl::Np || role == gl::Under;
     s.move = o.kind == OpKind::Strip ? role == gl::Strip0 : pane;
     if (o.kind == OpKind::Strip)
@@ -33519,8 +33561,11 @@ void App::move_drop_held()
 
 void App::move_ops(Frame& f, int64_t at)
 {
-    if (np_ops(f, at))
+    if (np_ops(f, at)) {
+        if (f.over_cap && !std::exchange(mv_.np_cap_said, true))
+            fprintf(stderr, "funeos: np move %u frame over the op cap, %d ops\n", mv_.seq, f.n);
         return;
+    }
     const MoveCtx& m = mv_;
     const PageMove& v = move_;
     f.reset(palette(ui_scheme()).bg, "move", (int)phase_, (int)Over::None, kFrameFull);
@@ -34487,7 +34532,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
 #ifdef FD_GL
     np_under_kept_ = false;
 #endif
-    m.leave_opaque = t8 || m.np_form == NpForm::Page;
+    m.leave_opaque = !t8 && m.np_form == NpForm::Page;
     m.arrive_opaque = t8;
     if (t8 && log_info_on()) {
         char g[16] = "backdrop";
@@ -34554,6 +34599,9 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.np_in_eye = eye(tok::motion_t8InEye);
     m.np_in_d = std::max(1, whole(tok::motion_t8InD));
     m.np_paned = std::max(1, whole(tok::motion_t7PaneD));
+    m.np_z[(int)InkRole::Sub] = whole(tok::motion_depthSub);
+    m.np_z[(int)InkRole::Tile] = whole(tok::motion_depthTile);
+    m.np_z[(int)InkRole::Row] = whole(tok::motion_npRowZ);
     int x1 = std_px(tok::qpEdge), x2 = std_px(tok::qpEdge + tok::qpTile + tok::qpGutter), side = std_px(tok::qpTile);
     int end = std::max(x2 + side, x1 + std_px(2 * tok::qpTile + tok::qpGutter));
     m.np_col1 = {x1, 0, x1 + side, kPortraitH};
@@ -34662,12 +34710,6 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         m.arrive_opaque = false;
         if (mask_size(layer_[0]) != pix_of(layer_[0]).size())
             mask_alloc(layer_[0]);
-#ifdef FD_GL
-        if (mask_size(content_) != pix_of(content_).size())
-            mask_alloc(content_);
-        std::fill(content_.mask.begin(), content_.mask.end(), (uint8_t)255);
-        m.leave_opaque = false;
-#endif
         int cuts[] = {0, hy, pk.empty() ? 0 : pk.y0, pk.empty() ? 0 : pk.y1, kPortraitH};
         std::sort(std::begin(cuts), std::end(cuts));
         for (size_t i = 0; i + 1 < std::size(cuts); i++) {
@@ -34682,7 +34724,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     e.np_artist = m.np_artist;
     if (t8) {
         np_ring_render();
-        np_out_srcs();
+        np_part_srcs(true);
+        np_land_cols(true, 0, 0, kPortraitH);
     }
     m.np_cut.clear();
     if (t8 && m.to_home && qp_front_) {
@@ -34781,52 +34824,69 @@ void App::page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p)
     }
 }
 
-void App::np_out_srcs()
+void App::np_part_srcs(bool t8, Rect band)
 {
     MoveCtx& m = mv_;
-    m.np_outs.clear();
-    m.np_out_parts.clear();
-    Surface s = content_.surface();
-    Pix g = LiveF::pack(buf_ground(content_));
-    Rect ring = m.np_ring;
-    auto ink = [&](Rect r) {
-        r = r.intersect(s.rect());
-        int x0 = r.x1, x1 = r.x0, y0 = r.y1, y1 = r.y0;
-        for (int y = r.y0; y < r.y1; y++) {
-            const Pix* row = s.row(y);
-            bool cut = y >= ring.y0 && y < ring.y1;
-            Rect segs[2] = {{r.x0, y, cut ? std::min(r.x1, ring.x0) : r.x1, y + 1},
-                            {cut ? std::max(r.x0, ring.x1) : r.x1, y, r.x1, y + 1}};
-            for (const Rect& q : segs) {
-                int lo = q.x0, hi = q.x1;
-                while (lo < hi && row[lo] == g)
-                    lo++;
-                while (hi > lo && row[hi - 1] == g)
-                    hi--;
-                if (lo < hi) {
-                    x0 = std::min(x0, lo);
-                    x1 = std::max(x1, hi);
-                    y0 = std::min(y0, y);
-                    y1 = y + 1;
-                }
-            }
+    m.np_pieces.clear();
+    m.np_pieces_gen = content_gen_;
+    if (content_recs_.gen != content_gen_) {
+        m.np_strips.clear();
+        fprintf(stderr, "funeos: np parts of move %u: the records are of gen %u, the layer is at %u\n", m.seq,
+                content_recs_.gen, content_gen_);
+        return;
+    }
+    std::vector<InkRec> rs;
+    for (const InkRec& r : content_recs_.v) {
+        Rect b = r.box.intersect(kScreen);
+        if (b.empty() || r.role == InkRole::Own)
+            continue;
+        if (r.role == InkRole::Stray) {
+            fprintf(stderr, "funeos: np ink of move %u in no part at %d %d %d %d\n", m.seq, b.x0, b.y0, b.x1, b.y1);
+            continue;
         }
-        return x0 < x1 ? Rect{x0, y0, x1, y1} : Rect{};
-    };
-    const Rect* p = m.np_part;
-    int top = kPortraitH;
-    for (int i = 0; i < NowPlaying::kParts; i++)
-        if (i != NowPlaying::kPartStatus && !p[i].empty())
-            top = std::min(top, p[i].y0);
-    for (int i = 0; i < NowPlaying::kParts; i++) {
-        Rect r = p[i];
-        if (r.empty())
-            continue;
-        if (i != NowPlaying::kPartStatus && r.y0 == top)
-            r.y0 = std::min(r.y0, p[NowPlaying::kPartStatus].y1);
-        Rect b = ink(r);
-        if (b.empty())
-            continue;
+        rs.push_back(r);
+        rs.back().box = b;
+    }
+    auto same = [](const InkRec& a, const InkRec& b) { return a.role == b.role && a.part == b.part; };
+    for (bool joined = true; joined;) {
+        joined = false;
+        for (size_t i = 0; i < rs.size() && !joined; i++)
+            for (size_t j = i + 1; j < rs.size() && !joined; j++)
+                if (same(rs[i], rs[j]) && !rs[i].box.intersect(rs[j].box).empty()) {
+                    rs[i].box = rs[i].box.unite(rs[j].box);
+                    rs.erase(rs.begin() + (ptrdiff_t)j);
+                    joined = true;
+                }
+    }
+    std::vector<Rect> cuts;
+    for (size_t i = 0; i < rs.size(); i++)
+        for (size_t j = i + 1; j < rs.size(); j++) {
+            Rect a = rs[i].box, b = rs[j].box;
+            if (!same(rs[i], rs[j]) && !a.intersect(b).empty())
+                cuts.push_back({std::min(a.x0, b.x0), std::max(a.y0, b.y0), std::max(a.x1, b.x1), std::min(a.y1, b.y1)});
+        }
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (size_t i = 0; i < cuts.size() && !grew; i++) {
+            for (size_t j = i + 1; j < cuts.size() && !grew; j++)
+                if (cuts[i].y0 < cuts[j].y1 && cuts[j].y0 < cuts[i].y1) {
+                    cuts[i] = cuts[i].unite(cuts[j]);
+                    cuts.erase(cuts.begin() + (ptrdiff_t)j);
+                    grew = true;
+                }
+            for (const InkRec& r : rs)
+                if (!grew && !r.box.intersect(cuts[i]).empty() && (r.box.x0 < cuts[i].x0 || r.box.x1 > cuts[i].x1)) {
+                    cuts[i].x0 = std::min(cuts[i].x0, r.box.x0);
+                    cuts[i].x1 = std::max(cuts[i].x1, r.box.x1);
+                    grew = true;
+                }
+        }
+    }
+    std::sort(cuts.begin(), cuts.end(), [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
+    bool cut = np_part_strips(t8, rs, cuts, band);
+    uint16_t pane = t8 ? kMvNpLeave : pane_id(true);
+    Rect ring = t8 ? m.np_ring : Rect{};
+    auto put = [&](Rect b, uint16_t layer, const InkRec& r) {
         Rect pieces[4] = {b};
         int n = 1;
         if (!b.intersect(ring).empty()) {
@@ -34838,11 +34898,157 @@ void App::np_out_srcs()
             n = 4;
         }
         for (int j = 0; j < n; j++)
-            if (!pieces[j].empty()) {
-                m.np_outs.push_back(pieces[j]);
-                m.np_out_parts.push_back((uint8_t)i);
+            if (!pieces[j].empty())
+                m.np_pieces.push_back({pieces[j], layer, r.role, r.part});
+    };
+    for (const InkRec& r : rs) {
+        if (!t8 && np_layered(r.part))
+            continue;
+        Rect b = r.box;
+        bool lost = false;
+        int y = b.y0, cls = (int)r.role << 8 | r.part;
+        size_t first = m.np_pieces.size();
+        for (size_t k = 0; k < cuts.size() && !lost; k++) {
+            Rect c = cuts[k].intersect(b);
+            if (c.empty())
+                continue;
+            int s = -1;
+            for (size_t i = 0; cut && i < m.np_strips.size(); i++)
+                if (m.np_strips[i].key == ((int)k << 16 | cls))
+                    s = (int)i;
+            if (s < 0) {
+                lost = true;
+                continue;
             }
+            if (c.y0 > y)
+                put({b.x0, y, b.x1, c.y0}, pane, r);
+            put({b.x0, c.y0, b.x1, c.y1}, (uint16_t)(kMvNpStrip + s), r);
+            y = c.y1;
+        }
+        if (lost) {
+            m.np_pieces.resize(first);
+            continue;
+        }
+        if (y < b.y1)
+            put({b.x0, y, b.x1, b.y1}, pane, r);
     }
+}
+
+bool App::np_part_strips(bool t8, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band)
+{
+    MoveCtx& m = mv_;
+    std::vector<MoveCtx::NpStrip> want;
+    int rows = 0;
+    for (size_t k = 0; k < cuts.size(); k++)
+        for (const InkRec& r : rs) {
+            int key = (int)k << 16 | (int)r.role << 8 | r.part;
+            if ((!t8 && np_layered(r.part)) || r.box.intersect(cuts[k]).empty() ||
+                std::any_of(want.begin(), want.end(), [&](const MoveCtx::NpStrip& t) { return t.key == key; }))
+                continue;
+            want.push_back({cuts[k], rows, key});
+            rows += cuts[k].y1 - cuts[k].y0 + 1;
+        }
+    auto kept = [&] {
+        if (want.size() != m.np_strips.size() || m.np_strip.buf.pix.empty())
+            return false;
+        for (size_t i = 0; i < want.size(); i++) {
+            const MoveCtx::NpStrip &a = want[i], &b = m.np_strips[i];
+            if (a.key != b.key || a.row != b.row || a.at.x0 != b.at.x0 || a.at.y0 != b.at.y0 || a.at.x1 != b.at.x1 ||
+                a.at.y1 != b.at.y1 || !a.at.intersect(band).empty())
+                return false;
+        }
+        return true;
+    };
+    if (want.empty() || kept()) {
+        if (want.empty()) {
+            m.np_strips.clear();
+            m.np_strip = Layer(0, 0);
+        }
+        return true;
+    }
+    m.np_strips.clear();
+    m.np_strip = Layer(0, 0);
+#ifdef FD_GL
+    np_strip_gen_++;
+#endif
+    uint8_t* mask = mask_of(content_);
+    if (!mask || mask_size(content_) != pix_of(content_).size() || (int)want.size() > kNpStrips ||
+        rows - 1 > kNpStripRows) {
+        fprintf(stderr, "funeos: np strips of move %u: %zu strips over %d rows, the strip layer holds %d over %d%s\n",
+                m.seq, want.size(), rows - 1, kNpStrips, kNpStripRows, mask ? "" : ", the layer has no mask");
+        return false;
+    }
+    m.np_strips = std::move(want);
+    m.np_strip = Layer(kPortraitW, rows - 1);
+    Surface s = content_.surface(), d = m.np_strip.surface();
+    std::vector<Pix> px;
+    std::vector<uint8_t> mk;
+    fonts_.begin_frame(-1);
+    for (size_t k = 0; k < cuts.size(); k++) {
+        Rect c = cuts[k];
+        size_t w = (size_t)(c.x1 - c.x0);
+        px.resize(w * (size_t)(c.y1 - c.y0));
+        mk.resize(px.size());
+        for (int y = c.y0; y < c.y1; y++) {
+            std::copy_n(s.row(y) + c.x0, w, px.data() + (size_t)(y - c.y0) * w);
+            std::copy_n(mask + s.index(c.x0, y), w, mk.data() + (size_t)(y - c.y0) * w);
+        }
+        for (const MoveCtx::NpStrip& t : m.np_strips) {
+            if (t.key >> 16 != (int)k)
+                continue;
+            Canvas cv = layer_canvas(content_);
+            cv.set_bound(c);
+            cv.set_clip(c);
+            cv.set_only((InkRole)(t.key >> 8 & 255), t.key & 255);
+            if (t8) {
+                np_.render(cv, m.t0, false, false, buf_ground(content_), NpParts{}, c);
+            } else {
+                NpParts q;
+                q.back = 0;
+                np_.set_art_skip(m.np_art);
+                np_.render(cv, now_, false, false, tok::key_layer, q, c);
+                np_.set_art_skip(false);
+            }
+            for (int y = c.y0; y < c.y1; y++) {
+                int to = t.row + y - c.y0;
+                std::copy_n(s.row(y) + c.x0, w, d.row(to) + c.x0);
+                std::copy_n(mask + s.index(c.x0, y), w, m.np_strip.mask.data() + d.index(c.x0, to));
+            }
+        }
+        for (int y = c.y0; y < c.y1; y++) {
+            std::copy_n(px.data() + (size_t)(y - c.y0) * w, w, s.row(y) + c.x0);
+            std::copy_n(mk.data() + (size_t)(y - c.y0) * w, w, mask + s.index(c.x0, y));
+        }
+    }
+    fonts_.begin_frame(kGlyphCap);
+    return true;
+}
+
+void App::np_land_cols(bool t8, uint32_t was, int y0, int y1)
+{
+    std::vector<Rect> bands;
+    uint16_t pane = t8 ? kMvNpLeave : pane_id(true);
+    for (const MoveCtx::NpPiece& p : mv_.np_pieces)
+        if (p.layer == pane)
+            bands.push_back(p.src);
+    FrameScratch& sc = backend_.scratch();
+    if (!t8) {
+        ink_cols_land(sc, np_buf_ref(mv_.arrive), was, bands.data(), (int)bands.size(), y0, y1);
+        return;
+    }
+#ifdef FD_GL
+    if (gpu_frames())
+        return;
+#endif
+    LayerRef r = np_buf_ref(mv_.leave);
+    ink_cols_land(sc, sc.leave_cols, r, was, bands.data(), (int)bands.size(), y0, y1);
+    ink_cols_fill(sc, sc.leave_cols, r);
+}
+
+Xform App::np_role_xf(Xform xf, InkRole r) const
+{
+    xf.z = mv_.np_z[(int)r];
+    return xf;
 }
 
 void App::np_ring_render()
@@ -34915,14 +35121,8 @@ bool App::np_slice(int64_t at, bool all)
         return did;
     };
     auto extents = [&](uint32_t was, int y0, int y1) {
-        LayerRef r = np_arrive_ref();
-        Rect bands[NowPlaying::kParts];
-        int n = 0;
-        for (int i = 0; i < NowPlaying::kParts; i++)
-            if (i != NowPlaying::kPartStatus && i != NowPlaying::kPartBar && i != NowPlaying::kPartTimeL &&
-                i != NowPlaying::kPartTimeR)
-                bands[n++] = m.np_part[i];
-        ink_cols_land(backend_.scratch(), r, was, bands, n, y0, y1);
+        np_part_srcs(false, {0, y0, kPortraitW, y1});
+        np_land_cols(false, was, y0, y1);
     };
     if (m.np_whole) {
         if (!t8) {
@@ -35096,9 +35296,9 @@ bool App::np_slice(int64_t at, bool all)
     return true;
 }
 
-LayerRef App::np_arrive_ref()
+LayerRef App::np_buf_ref(int i)
 {
-    LayerBuf& b = move_buf(mv_.arrive);
+    LayerBuf& b = move_buf(i);
     LayerRef r;
     r.s = b.surface();
     r.mask = mask_of(b);
@@ -35124,27 +35324,27 @@ void App::np_ahead()
     uint16_t arrive = pane_id(true);
     for (int j = 0; j < move_fr_.n; j++) {
         const Op& o = move_fr_.ops[j];
-        if (o.kind == OpKind::Quad && o.layer == arrive && o.id >= kMoveNpPart &&
-            o.id < kMoveNpPart + NowPlaying::kParts)
+        if (o.kind == OpKind::Quad && o.layer == arrive && op_ids(OpFamily::NpParts).has(o.id))
             return;
     }
     static constexpr int kOrder[] = {NowPlaying::kPartArtist,  NowPlaying::kPartAlbum, NowPlaying::kPartTitle,
                                      NowPlaying::kPartRings,   NowPlaying::kPartShuffle, NowPlaying::kPartNext,
                                      NowPlaying::kPartArt};
     FrameScratch& sc = backend_.scratch();
-    LayerRef r = np_arrive_ref();
+    LayerRef r = np_buf_ref(mv_.arrive);
     int rendered = kPortraitH * m.np_slice / std::max(1, m.np_slices);
     bool fading = np_.art_fading();
     prof::Scope pt(prof::MoveTable);
-    for (int i : kOrder) {
-        int y0 = std::max(m.np_part[i].y0, 0), y1 = std::min(m.np_part[i].y1, r.s.h);
-        if (y0 >= y1 || y1 > rendered || (i == NowPlaying::kPartArt && fading) ||
-            (y0 < np_marked_.y1 && y1 > np_marked_.y0))
-            continue;
-        ink_cols_of(sc, r, y0, y1);
-        if (sc.ink_frame == sc.frames)
-            return;
-    }
+    for (int i : kOrder)
+        for (const MoveCtx::NpPiece& p : m.np_pieces) {
+            int y0 = std::max(p.src.y0, 0), y1 = std::min(p.src.y1, r.s.h);
+            if (p.part != i || p.layer != arrive || y0 >= y1 || y1 > rendered ||
+                (i == NowPlaying::kPartArt && fading) || (y0 < np_marked_.y1 && y1 > np_marked_.y0))
+                continue;
+            ink_cols_of(sc, r, y0, y1);
+            if (sc.ink_frame == sc.frames)
+                return;
+        }
 }
 
 void App::np_home_ahead()
@@ -35168,7 +35368,7 @@ void App::np_home_ahead()
         m.sub_gen = buf_gen(lb);
     }
     FrameScratch& sc = backend_.scratch();
-    LayerRef r = np_arrive_ref();
+    LayerRef r = np_buf_ref(mv_.arrive);
     std::vector<Rect> bands = m.np_bands;
     if (!m.np_peek_r.empty())
         bands.push_back(m.np_peek_r);
@@ -35380,6 +35580,7 @@ void App::np_glyph_tick()
         return;
     int per = std::max(1, m.np_per), done = 0;
     Rect g, lv;
+    uint32_t was = buf_gen(move_buf(m.arrive));
     int64_t r0 = prof::mono_ns();
     fonts_.begin_frame(-1);
     auto page = [&] {
@@ -35407,22 +35608,13 @@ void App::np_glyph_tick()
                 np_t8_gen_++;
 #endif
             }
-            uint32_t was = buf_gen(move_buf(m.arrive));
             np_.set_art_skip(m.np_art);
             np_band(b.y0, b.y1);
             np_.set_art_skip(false);
-            if (!t8) {
-                Rect bands[NowPlaying::kParts];
-                int n = 0;
-                for (int i = 0; i < NowPlaying::kParts; i++)
-                    if (i != NowPlaying::kPartStatus && i != NowPlaying::kPartBar && i != NowPlaying::kPartTimeL &&
-                        i != NowPlaying::kPartTimeR)
-                        bands[n++] = m.np_part[i];
-                ink_cols_land(backend_.scratch(), np_arrive_ref(), was, bands, n, b.y0, b.y1);
 #ifdef FD_GL
+            if (!t8)
                 np_band_add(b);
 #endif
-            }
         }
     };
     auto leave = [&] {
@@ -35450,8 +35642,14 @@ void App::np_glyph_tick()
         page();
         leave();
     }
-    if (t8 && !lv.empty())
-        np_out_srcs();
+    if (t8 && !lv.empty()) {
+        np_part_srcs(true, lv);
+        np_land_cols(true, 0, lv.y0, lv.y1);
+    }
+    if (!t8 && !home && !g.empty() && m.np_whole) {
+        np_part_srcs(false, g);
+        np_land_cols(false, was, g.y0, g.y1);
+    }
     if (m.np_glyph_r.empty() && m.np_glyph_q.empty())
         m.np_glyph_home = false;
     m.np_rebands++;
@@ -35560,10 +35758,10 @@ int64_t App::np_out_area(int64_t at) const
     plane.hinge = m.np_hinge;
     int64_t area = 0;
     bool status = move_.at(Part::NpStatus, Prop::A, at) > 0;
-    for (size_t i = 0; i < m.np_outs.size() && i < m.np_out_parts.size(); i++) {
-        if (m.np_out_parts[i] == NowPlaying::kPartStatus && !status)
+    for (const MoveCtx::NpPiece& p : m.np_pieces) {
+        if (p.part == NowPlaying::kPartStatus && !status)
             continue;
-        Rect b = xform_bounds(plane, m.np_outs[i]).intersect(kScreen);
+        Rect b = xform_bounds(np_role_xf(plane, p.role), p.src).intersect(kScreen);
         if (!b.empty())
             area += (int64_t)(b.x1 - b.x0) * (b.y1 - b.y0);
     }
@@ -35669,14 +35867,27 @@ bool App::np_ops(Frame& f, int64_t at)
     Xform plane;
     plane.d = m.np_d;
     plane.eye = m.np_eye;
+    InkRole roles[] = {InkRole::Plane, InkRole::Sub, InkRole::Tile, InkRole::Row};
+    std::stable_sort(std::begin(roles), std::end(roles),
+                     [&](InkRole a, InkRole b) { return m.np_z[(int)a] < m.np_z[(int)b]; });
+    uint16_t id = kMoveNpParts;
+    auto part = [&](uint16_t layer, Rect src, int p, const Xform& xf, fx a) {
+        mv_.np_part_a[p] = alpha256(a);
+        quad(layer, id++, src, xf, a, true);
+    };
+    bool fresh = m.np_pieces_gen == content_gen_;
     if (v.kind() == MoveKind::T8) {
         plane.angle = v.at(Part::NpOut, Prop::R, at);
         plane.hinge = m.np_hinge;
         fx out = v.at(Part::NpOut, Prop::A, at), status = v.at(Part::NpStatus, Prop::A, at);
-        for (size_t i = 0; i < m.np_outs.size() && i < m.np_out_parts.size(); i++) {
-            int p = m.np_out_parts[i];
-            quad(pane_id(false), (uint16_t)(kMoveNpPart + p), m.np_outs[i], plane,
-                 p == NowPlaying::kPartStatus ? fx_mul(out, status) : out, true);
+        if (!fresh && out > 0 && !std::exchange(mv_.np_said, true))
+            fprintf(stderr, "funeos: np leave of move %u: its parts are of gen %u, the layer is at %u\n", m.seq,
+                    m.np_pieces_gen, content_gen_);
+        for (InkRole r : roles) {
+            Xform xf = np_role_xf(plane, r);
+            for (const MoveCtx::NpPiece& p : m.np_pieces)
+                if (fresh && p.role == r)
+                    part(p.layer, p.src, p.part, xf, p.part == NowPlaying::kPartStatus ? fx_mul(out, status) : out);
         }
         ring_op();
         if (!m.np_whole)
@@ -35742,20 +35953,29 @@ bool App::np_ops(Frame& f, int64_t at)
                                                         Part::NpBar,    Part::NpTimeL,  Part::NpTimeR, Part::NpTitle,
                                                         Part::NpNext,   Part::NpShuffle, Part::NpRings};
     Xform np = np_cam(Part::NpIn, m.np_pd, at);
-    for (int i = 0; i < NowPlaying::kParts; i++) {
-        bool status = i == NowPlaying::kPartStatus,
-             tick = i == NowPlaying::kPartBar || i == NowPlaying::kPartTimeL || i == NowPlaying::kPartTimeR;
-        quad(status ? kMvNpStatus : tick ? kMvNpTicks : pane_id(true), (uint16_t)(kMoveNpPart + i), m.np_part[i], np,
-             v.at(kNpLegs[i], Prop::A, at), true);
-    }
     if (m.np_art && m.np_art_tile) {
         const Image* img = np_.art_shown();
         bool same = img && img == m.np_art_img;
         mv_.np_art_src = same ? img : nullptr;
         mv_.np_art_owed |= !same;
     }
-    if (m.np_art && (!m.np_art_tile || m.np_art_src))
-        quad(kMvNpArt, kMoveNpArt, m.np_art_r, np, v.at(kNpLegs[NowPlaying::kPartArt], Prop::A, at), true);
+    if (!fresh && !std::exchange(mv_.np_said, true))
+        fprintf(stderr, "funeos: np arrival of move %u: its parts are of gen %u, the layer is at %u\n", m.seq,
+                m.np_pieces_gen, content_gen_);
+    for (InkRole r : roles) {
+        Xform xf = np_role_xf(np, r);
+        if (r == InkRole::Plane)
+            part(kMvNpStatus, m.np_part[NowPlaying::kPartStatus], NowPlaying::kPartStatus, xf,
+                 v.at(kNpLegs[NowPlaying::kPartStatus], Prop::A, at));
+        for (int i : {NowPlaying::kPartBar, NowPlaying::kPartTimeL, NowPlaying::kPartTimeR})
+            if (r == InkRole::Sub)
+                part(kMvNpTicks, m.np_part[i], i, xf, v.at(kNpLegs[i], Prop::A, at));
+        if (r == InkRole::Tile && m.np_art && (!m.np_art_tile || m.np_art_src))
+            quad(kMvNpArt, kMoveNpArt, m.np_art_r, xf, v.at(kNpLegs[NowPlaying::kPartArt], Prop::A, at), true);
+        for (const MoveCtx::NpPiece& p : m.np_pieces)
+            if (fresh && p.role == r)
+                part(p.layer, p.src, p.part, xf, v.at(kNpLegs[p.part], Prop::A, at));
+    }
     ring_op();
     if (!m.leave_opaque)
         leave();
@@ -35911,13 +36131,8 @@ void App::draw_move(int64_t at, Presenter& p)
     }
     if (fs.zeros) {
         std::string al;
-        for (int i = 0; i < NowPlaying::kParts; i++) {
-            int a = 0;
-            for (int j = 0; j < move_fr_.n; j++)
-                if (move_fr_.ops[j].kind == OpKind::Quad && move_fr_.ops[j].id == kMoveNpPart + i)
-                    a = move_fr_.ops[j].a;
-            al += " " + std::to_string(a);
-        }
+        for (int i = 0; i < NowPlaying::kParts; i++)
+            al += " " + std::to_string(mv_.np_part_a[i]);
         log_info("funeos: np warp alphas%s\n", al.c_str());
     }
     if (fs.tally && move_.kind() != MoveKind::T8) {

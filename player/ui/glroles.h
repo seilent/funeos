@@ -96,6 +96,7 @@ enum MoveKey : int {
     NpRing,
     NpTicks,
     NpStatus,
+    NpStrip,
     Tile,
     WordA,
     WordB,

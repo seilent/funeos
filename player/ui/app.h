@@ -198,6 +198,7 @@ enum class OpFamily : uint8_t {
     MoveRows,
     Adjust,
     Mv,
+    NpParts,
     Count
 };
 
@@ -209,13 +210,14 @@ struct OpIds {
     constexpr bool apart(OpIds o) const { return end() <= o.first || o.end() <= first; }
 };
 
-inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},  {16, 64}, {1, 15},   {16, 12}, {28, 12}, {40, 40},
-                                                       {80, 48}, {128, 32}, {160, 4}, {164, 16}, {180, 72}};
+inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 15},   {16, 12},
+                                                       {28, 12},  {40, 40}, {80, 48},  {128, 32},
+                                                       {160, 4},  {164, 16}, {180, 72}, {252, Frame::kOps}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
-inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,    OpFamily::MoveBands, OpFamily::MoveLeaveBands,
-                                        OpFamily::Np,      OpFamily::Overlay,   OpFamily::Hud,
-                                        OpFamily::MoveRows, OpFamily::Adjust};
+inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
+                                        OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
+                                        OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
@@ -807,8 +809,9 @@ public:
                               kMoveNpPeek = op_ids(OpFamily::Np).first, kMoveNpPane = kMoveNpPeek + 1,
                               kMoveNpArt = kMoveNpPeek + 2,
                               kMoveNpRing = kMoveNpPeek + 3,
-                              kMoveNpPart = kMoveNpPeek + 4, kMoveNpUnder = kMoveNpPart + NowPlaying::kParts,
-                              kMoveNpEnd = kMoveNpUnder + 16, kMoveNpLeave = kMoveNpEnd;
+                              kMoveNpUnder = kMoveNpPeek + 4,
+                              kMoveNpEnd = kMoveNpUnder + 16, kMoveNpLeave = kMoveNpEnd,
+                              kMoveNpParts = op_ids(OpFamily::NpParts).first;
     static constexpr int kNpLeaveBands = 9;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
@@ -2768,7 +2771,7 @@ private:
     void band_begin(int kind);
     bool band_end();
     void np_glyph_tick();
-    LayerRef np_arrive_ref();
+    LayerRef np_buf_ref(int i);
     void np_ahead();
     void np_home_ahead();
     void turn_chrome();
@@ -2779,7 +2782,10 @@ private:
     void np_strips_render(bool status);
     void np_ring_render();
     void page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p);
-    void np_out_srcs();
+    void np_part_srcs(bool t8, Rect band = kScreen);
+    bool np_part_strips(bool t8, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band);
+    void np_land_cols(bool t8, uint32_t was, int y0, int y1);
+    Xform np_role_xf(Xform xf, InkRole r) const;
     void np_home_render(Rect band);
     Rect home_sub_row(const Rec& r, const Item& it);
     int64_t np_out_area(int64_t at) const;
@@ -4395,9 +4401,25 @@ private:
         int np_art_a = 256;
         int np_vol = -1, np_bat = -1;
         std::string np_clock;
-        std::vector<Rect> np_bands, np_lbands, np_outs;
+        struct NpPiece {
+            Rect src;
+            uint16_t layer = 0;
+            InkRole role = InkRole::Plane;
+            uint8_t part = 0;
+        };
+        struct NpStrip {
+            Rect at;
+            int row = 0, key = 0;
+        };
+        std::vector<NpPiece> np_pieces;
+        std::vector<NpStrip> np_strips;
+        Layer np_strip{0, 0};
+        uint32_t np_pieces_gen = 0;
+        int np_z[4] = {};
+        int np_part_a[NowPlaying::kParts] = {};
+        bool np_said = false, np_cap_said = false;
+        std::vector<Rect> np_bands, np_lbands;
         std::vector<Part> np_legs, np_lparts;
-        std::vector<uint8_t> np_out_parts;
         bool np_artist = false;
         bool turn = false, home_whole = false, subs_drawn = false;
         int home_slice = 0, turn_hinge = 0, turn_d = 1, turn_eye = 0, turn_in_d = 1, turn_in_eye = 0, turn_cx = 0;
@@ -4544,7 +4566,7 @@ private:
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;
     int word_cut_w_ = 0, word_whole_w_ = 0;
-    uint32_t under_gen_ = 0, ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0;
+    uint32_t under_gen_ = 0, ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0, np_strip_gen_ = 0;
     bool np_under_kept_ = false;
     std::unique_ptr<Frame> np_snap_fr_;
     mutable std::unique_ptr<Frame> np_ops_fr_;

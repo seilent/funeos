@@ -868,6 +868,9 @@ motion.t7EyeY 0.4800 ratio
 motion.t7EyeX 0.5 ratio
 motion.t7Persp 768 u
 motion.t7PaneD 950 u
+motion.depthSub -18 u
+motion.depthTile -52 u
+motion.npRowZ -30 u
 motion.t7PartArtist 17 ms
 motion.t7PartAlbum 33 ms
 motion.t7PartTitle 50 ms

@@ -2967,6 +2967,12 @@ const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0, int y1)
 
 int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect* bands, int n, int y0, int y1)
 {
+    return ink_cols_land(sc, sc.ink_cols, l, was, bands, n, y0, y1);
+}
+
+int ink_cols_land(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l, uint32_t was, const Rect* bands,
+                  int n, int y0, int y1)
+{
     if constexpr (!kRowsLayout) {
         return 0;
     } else {
@@ -2983,16 +2989,16 @@ int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect*
             if (!r.empty() && !seen)
                 rows.push_back(Rect{0, r.y0, l.s.w, r.y1});
         }
-        if (!sc.ink_cols)
-            sc.ink_cols = std::make_unique<InkCols>();
-        InkCols& t = *sc.ink_cols;
+        if (!slot)
+            slot = std::make_unique<InkCols>();
+        InkCols& t = *slot;
         bool keep = t.matches(l, was) && t.bands.size() == rows.size();
         for (size_t i = 0; keep && i < rows.size(); i++)
             keep = t.bands[i].y0 == rows[i].y0 && t.bands[i].y1 == rows[i].y1;
         size_t need = rows.size() * (sizeof(InkCols::Band) + 2 * (size_t)l.s.w * sizeof(ColSpan));
         size_t others = table_bytes(sc) - t.bytes();
         if (rows.empty() || need > (sc.table_cap > others ? sc.table_cap - others : 0)) {
-            sc.ink_cols.reset();
+            slot.reset();
             return 0;
         }
         if (!keep) {
@@ -3017,6 +3023,27 @@ int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect*
             owed += b.owed;
         }
         return owed;
+    }
+}
+
+int ink_cols_fill(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l)
+{
+    if constexpr (!kRowsLayout) {
+        return 0;
+    } else {
+        if (!slot || !slot->matches(l, l.gen))
+            return 0;
+        std::vector<int16_t> open;
+        int n = 0;
+        for (InkCols::Band& b : slot->bands) {
+            if (!b.owed)
+                continue;
+            ink_band(b, l.mask, l.s.stride, l.s.w, slot->spans, slot->runs, slot->solid_rows, open);
+            b.owed = false;
+            sc.ink_builds++;
+            n++;
+        }
+        return n;
     }
 }
 

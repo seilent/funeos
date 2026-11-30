@@ -418,6 +418,9 @@ const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0 = 0, int 
 InkGroups* groups_of(FrameScratch& sc, const LayerRef& l);
 void groups_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1);
 int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect* bands, int n, int y0, int y1);
+int ink_cols_land(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l, uint32_t was, const Rect* bands,
+                  int n, int y0, int y1);
+int ink_cols_fill(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l);
 int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1);
 bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before = nullptr,
                          int* cols = nullptr);

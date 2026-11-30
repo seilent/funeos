@@ -132,8 +132,8 @@ bind() {
 adb_stop() {
     local k=1
     cd "$g" || return 1
-    echo none > UDC
     halt
+    echo none 2> /dev/null > UDC
     rm configs/c.1/ffs.adb
     if settle; then
         gone || umount "$ffs/adb"

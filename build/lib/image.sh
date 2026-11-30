@@ -932,8 +932,9 @@ ext4_pack() {
     [[ $journal == yes ]] || o=(-O ^has_journal)
     rm -f "$img"
     truncate -s "$size" "$img"
-    "${pm[@]}" unshare env MKE2FS_CONFIG="$repo/build/$b/rootfs/etc/mke2fs.conf" "$e2h/mke2fs" -q -F -t ext4 -T default \
-        -b 4096 -m 0 -e remount-ro -U "$u" -E "hash_seed=$s" "${o[@]}" -d "$stage" "$img" $((size / 4096)) > /dev/null ||
+    "${pm[@]}" unshare env MKE2FS_CONFIG="$repo/build/$b/rootfs/etc/mke2fs.conf" SOURCE_DATE_EPOCH="$epoch" LC_ALL=C \
+        "$e2h/mke2fs" -q -F -t ext4 -T default -b 4096 -m 0 -e remount-ro -U "$u" -E "hash_seed=$s" "${o[@]}" -d "$stage" \
+        "$img" $((size / 4096)) > /dev/null ||
         die "mke2fs of ${img##*/} from $stage failed"
     [[ $stamp == yes ]] || return 0
     truncate -s $((size + 4096)) "$img"

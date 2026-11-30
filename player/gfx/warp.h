@@ -85,7 +85,7 @@ struct PartRuns {
 
 inline int64_t turn_lift(fx c, fx sn, int cam_px, int hinge_px, int d_px, int cz)
 {
-    return c + (int64_t)(cam_px - hinge_px) * sn / d_px + (int64_t)cz * (kOne - c) / d_px;
+    return c + (int64_t)(cam_px - hinge_px) * sn / d_px + (cz ? (int64_t)cz * (kOne - c) / d_px : 0);
 }
 void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx = 0, int z = 0);
 inline void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)

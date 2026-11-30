@@ -16,6 +16,7 @@ void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam
 {
     fx c = cos_deg(angle_deg), sn = sin_deg(angle_deg);
     int cz = -z;
+    int64_t zx = (int64_t)cz * (kOne - c);
     int64_t lift = turn_lift(c, sn, cam_px, hinge_px, d_px, cz);
     for (int x = 0; x < kPortraitW; x++) {
         WarpRow& r = rows[kPortraitW - 1 - x];
@@ -25,7 +26,7 @@ void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam
             r.src = -1;
             continue;
         }
-        int64_t num = (int64_t)X * kOne - (int64_t)(x - tx - cam_px) * cz * (kOne - c) / d_px + (int64_t)cz * sn;
+        int64_t num = (int64_t)X * kOne - (zx ? (int64_t)(x - tx - cam_px) * zx / d_px : 0) + (int64_t)cz * sn;
         int64_t a = num * kOne / den;
         int sx = hinge_px + (int)((a + kHalf) >> kFxBits);
         if (sx < 0 || sx >= kPortraitW) {

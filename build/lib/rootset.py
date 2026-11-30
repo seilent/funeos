@@ -7,31 +7,34 @@ rootfs, out, variant, deleted_file, manifest = sys.argv[1:6]
 orphans = sys.argv[6:] == ["--orphans"]
 image_root = sys.argv[7] if sys.argv[6:7] == ["--image"] and len(sys.argv) == 8 else None
 
-A105_ROOTS = [
-    "init", "sbin/init", "bin/sh", "etc/init.d/rcS", "etc/init.d/rcK", "etc/init.d/S10_a105_early",
+STAGE_ROOTS = [
+    "init", "sbin/init", "bin/sh", "etc/init.d/rcS", "etc/init.d/rcK",
     "etc/init.d/S05adb", "sbin/usb_adb_enable.sh", "etc/init.d/S92_03_start_music_player", "usr/bin/funeos.sh", "usr/bin/funeos",
-    "etc/init.d/S93_a105_stockcopy", "bin/nice",
-    "usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/bin/funeos-fbmsg", "usr/bin/funeos-fatck", "usr/bin/funeos-syncfs",
-    "usr/bin/funeos-fwsig", "usr/bin/adbd", "usr/bin/adbon", "usr/bin/umtprd", "sbin/mdev", "sbin/hwclock",
+    "usr/bin/funeos-fbmsg", "usr/bin/funeos-fatck", "usr/bin/funeos-syncfs",
+    "usr/bin/funeos-fwsig", "usr/bin/adbd", "usr/bin/adbon", "sbin/hwclock",
     "sbin/watchdog", "bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/kill", "usr/bin/tail",
     "bin/dd", "usr/bin/od", "usr/bin/tr", "usr/bin/head", "bin/sed", "bin/grep", "usr/bin/killall", "usr/bin/setsid",
     "bin/sleep", "bin/cat", "bin/mkdir", "bin/ln", "bin/rm", "bin/ls", "usr/bin/awk", "usr/bin/mkfifo", "bin/pidof",
     "bin/chown", "bin/chmod",
     "usr/bin/md5sum", "usr/bin/find", "usr/bin/wc", "bin/dmesg", "usr/bin/nohup", "sbin/mkdosfs",
     "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf", "usr/bin/flock",
+]
+STAGE_MARKERS = {"etc/funeos/norefill", "etc/funeos/touchfb", "usr/bin/funeos-early"}
+A105_ROOTS = STAGE_ROOTS + [
+    "etc/init.d/S10_a105_early", "etc/init.d/S93_a105_stockcopy", "bin/nice",
+    "usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/bin/umtprd", "sbin/mdev",
     "usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant",
     "sbin/insmod", "sbin/rmmod", "sbin/ifconfig", "sbin/route", "sbin/udhcpc", "bin/uname", "bin/mktemp",
     "usr/libexec/funeos-bt/funeos-bt", "usr/libexec/funeos-bt/bluetoothd", "usr/libexec/funeos-bt/bluealsad",
     "usr/bin/btattach", "usr/bin/btmgmt", "usr/bin/dbus-daemon",
 ]
 A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
-A105_MARKERS = {"etc/funeos/norefill"}
 
 
 OWN = {
     "a105": {
         "machine": 183, "class": 2, "arch": "aarch64", "roots": A105_ROOTS, "runtime": A105_RUNTIME,
-        "markers": A105_MARKERS, "outside": A105_RUNTIME, "init": ("init", ["init"]), "flags": (),
+        "markers": STAGE_MARKERS, "outside": A105_RUNTIME, "init": ("init", ["init"]), "flags": (),
         "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/ab.conf", "etc/funeos/testkey", "etc/passwd", "etc/group",
                   "etc/shadow"],
         "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "vendor", "mnt/sd_0", "root"],
@@ -388,7 +391,7 @@ def own_rootfs(root, board, manifest):
         return os.path.isfile(os.path.join(root, r)) and elf(os.path.join(root, r)) is None
 
     runtime = cfg["runtime"]
-    own_set = ("usr/bin/adbon", "usr/libexec/funeos-late")
+    own_set = ("usr/bin/adbon", "usr/libexec/funeos-late", "usr/libexec/funeos-stage.sh")
     scanned = set()
     todo = []
 
@@ -540,6 +543,8 @@ def own_rootfs(root, board, manifest):
             if len(c) == 2:
                 script(f"module_driver/{c[1]}", "etc/funeos/modules", "module_driver")
 
+    hosts = {}
+
     def drain():
         while todo:
             p, cwd = todo.pop()
@@ -555,14 +560,18 @@ def own_rootfs(root, board, manifest):
                     r = require(m, p)
                     if r is not None and (r.startswith("etc/init.d/") or r in own_set) and is_script(r):
                         todo.append((r, None))
-            funcs = set()
+            funcs = set(hosts.get(p, ()))
+            sourced = []
             for m in re.findall(rb'^[ \t]*(?:\.|source)[ \t]+"?\$(?:r|\{r\})"?/([A-Za-z0-9_./-]+)', body, re.M):
                 r = require(norm(m.decode()), p)
                 if r is not None and is_script(r):
                     with open(os.path.join(root, r), "rb") as f:
                         sh_parse(f.read().decode(errors="replace"), funcs)
                     todo.append((r, None))
+                    sourced.append(r)
             fragment(body.decode(errors="replace"), p, cwd, SH_PATH, mine, funcs)
+            for r in sourced:
+                hosts.setdefault(r, set()).update(funcs)
 
     drain()
     if "sbin/mdev" in need and real("etc/mdev.conf"):

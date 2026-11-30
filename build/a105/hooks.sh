@@ -63,9 +63,10 @@ hook_kernel() {
             add 755 "$o/a64/funeos-abrefill" usr/bin/funeos-abrefill player
             add 755 "$o/a64/funeos-fbmsg" usr/bin/funeos-fbmsg player
             add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
-            add 755 "$repo/build/a105/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh a105
-            add 755 "$repo/build/a105/rootfs/etc/init.d/S05adb" etc/init.d/S05adb a105
+            add 755 "$repo/build/stage/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh stage
+            add 755 "$repo/build/stage/rootfs/etc/init.d/S05adb" etc/init.d/S05adb stage
             add 755 "$repo/build/a105/rootfs/etc/init.d/S10_a105_early" etc/init.d/S10_a105_early a105
+            add 644 "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh" usr/libexec/funeos-stage.sh stage
             add 644 "$o/seq" etc/funeos/seq player
             testkey_mark "$o" > "$dir/testkey"
             add 644 "$dir/testkey" etc/funeos/testkey player
@@ -260,6 +261,7 @@ assert want.get("etc/funeos/datatable", ("",))[0] == "f", "no etc/funeos/datatab
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
 assert want.get("sbin/usb_adb_enable.sh", ("",))[0] == "f", "no usb_adb_enable.sh"
 assert want.get("etc/init.d/S10_a105_early", ("",))[0] == "f" and want.get("vendor", ("",))[0] == "d", "no S10_a105_early or /vendor"
+assert want.get("usr/libexec/funeos-stage.sh", ("",))[0] == "f", "no usr/libexec/funeos-stage.sh, which S10_a105_early sources"
 assert want.get("etc/funeos/testkey", ("",))[0] == "f" and got["etc/funeos/testkey"][1] in (b"0\n", b"1\n"), "no etc/funeos/testkey"
 assert got["etc/funeos/testkey"][1] == (mark_want + "\n").encode(), f"ramdisk marker {got['etc/funeos/testkey'][1].strip().decode()}, the player out wants {mark_want or 'nothing'}"
 assert seq >= 0 and (seq == 0 or mark_want == "0"), f"ramdisk marker {mark_want} on a release pack (seq {seq})"

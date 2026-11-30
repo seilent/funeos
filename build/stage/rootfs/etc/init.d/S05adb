@@ -11,8 +11,8 @@ serial() {
         case $w in androidboot.serialno=*) s=${w#*=} ;; esac
     done
     case $s in
-        *[!0-9a-f]* | '' | ? | ?? | ???) echo fune_a105_dev ;;
-        *) echo "fune_a105_${s#"${s%????}"}" ;;
+        *[!0-9a-f]* | '' | ? | ?? | ???) echo "fune_$1_dev" ;;
+        *) echo "fune_$1_${s#"${s%????}"}" ;;
     esac
 }
 
@@ -60,8 +60,10 @@ halt() {
 mounted() { grep -q " $ffs functionfs " "$r/proc/mounts"; }
 
 gadget() {
+    local b
     grep -q " $c configfs " "$r/proc/mounts" || "$r/bin/mount" -t configfs none "$c"
     [ -d "$g" ] && return 0
+    b=$(cat "$r/etc/funeos/board")
     mkdir "$g" || return 1
     echo 0x18d1 > "$g/idVendor"
     echo 0xd002 > "$g/idProduct"
@@ -69,8 +71,8 @@ gadget() {
     echo 0x101 > "$g/bcdDevice"
     mkdir -p "$g/strings/0x409"
     echo fune > "$g/strings/0x409/manufacturer"
-    echo 'fune a105' > "$g/strings/0x409/product"
-    serial > "$g/strings/0x409/serialnumber"
+    echo "fune $b" > "$g/strings/0x409/product"
+    serial "$b" > "$g/strings/0x409/serialnumber"
     mkdir -p "$g/configs/c.1/strings/0x409"
     echo 500 > "$g/configs/c.1/MaxPower"
     echo adb > "$g/configs/c.1/strings/0x409/configuration"

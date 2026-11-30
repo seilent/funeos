@@ -1,0 +1,52 @@
+say() {
+    echo "$tag: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+emmc() {
+    local d n=
+    for d in "$r"/sys/block/mmcblk*; do
+        case ${d##*/} in
+            *boot* | *rpmb*) continue ;;
+        esac
+        [ "$(cat "$d/device/type" 2> /dev/null)" = MMC ] || continue
+        [ -z "$n" ] || return 1
+        n=${d##*/}
+    done
+    [ -n "$n" ] && echo "$n"
+}
+
+parts() {
+    local u
+    for u in "$r"/sys/class/block/"$1"p*/uevent; do
+        [ -f "$u" ] && grep -qx "PARTNAME=$2" "$u" && sed -n 's/^DEVNAME=//p' "$u"
+    done
+}
+
+ext4() {
+    [ "$(dd if="$1" bs=1 skip=1080 count=2 2> /dev/null | od -An -tx1 | tr -d ' \n')" = 53ef ]
+}
+
+fsck() {
+    local f i=0 rc
+    "$r/sbin/e2fsck" -p "$r/dev/$1" < /dev/null > /dev/null 2>&1 &
+    f=$!
+    while kill -0 $f 2> /dev/null && [ $i -lt $((${2:?} / 2)) ]; do
+        fsck_feed $i
+        sleep 2
+        i=$((i + 1))
+    done
+    kill -0 $f 2> /dev/null && fsck_limit "$1" $f
+    wait $f
+    rc=$?
+    [ $rc -lt 4 ] && return 0
+    say "e2fsck /dev/$1 exit $rc"
+    return 1
+}
+
+journal() {
+    local l
+    [ -f "$r/usr/libexec/funeos-datafw" ] || return 0
+    sh "$r/usr/libexec/funeos-datafw" journal mark < /dev/null 2>&1 | while IFS= read -r l; do
+        say "$l"
+    done
+}

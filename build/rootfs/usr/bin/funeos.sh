@@ -71,6 +71,7 @@ pendsaid=0
 hung=0
 tainted_seen=0
 bleft=
+tstuck=
 asked=0
 refilled=0
 seen_h=0
@@ -1794,20 +1795,26 @@ blank_pair() {
 }
 
 touch_pair() {
-    local b f w=4 h=$hung rc=0 sp= ss=
+    local b f w=4 h=$hung rc=0 sp= ss= x
     read -r b 2> /dev/null < "$r/etc/funeos/touchfb"
     [ -n "$b" ] || return 0
     read -r sp ss 2> /dev/null < "$t/funeos.touchoff"
-    if [ -n "$sp" ] && [ -n "$ss" ] && [ "$(pstart "$sp")" = "$ss" ]; then
-        say "touch pair skipped, blank_pair $sp still running"
-        return 0
-    fi
+    for x in "$sp $ss" "$tstuck"; do
+        set -- $x
+        case ${1:-} in '' | *[!0-9]*) continue ;; esac
+        if [ -n "${2:-}" ] && [ "$(pstart "$1")" = "$2" ]; then
+            say "touch pair skipped, blank_pair $1 still running"
+            return 0
+        fi
+    done
+    tstuck=
     f=$r/sys/class/graphics/$b/blank
     [ ! -e "$t/funeos.touchoff" ] || w=0
     bounded_for 5 blank_pair "$f" $w || rc=$?
     hung=$h
     if [ -n "$bleft" ]; then
-        echo "$bleft $(pstart "$bleft")" 2> /dev/null > "$t/funeos.touchoff" || say "touch mark not written to $t/funeos.touchoff"
+        tstuck="$bleft $(pstart "$bleft")"
+        echo "$tstuck" 2> /dev/null > "$t/funeos.touchoff" || say "touch mark not written to $t/funeos.touchoff"
         return 0
     fi
     case $rc in 3 | 7) say "touch suspend not written to $f" ;; esac

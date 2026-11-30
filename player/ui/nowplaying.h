@@ -254,7 +254,7 @@ public:
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true,
                 uint32_t under = palette(dark_scheme()).bg, NpParts parts = {}, Rect band = kScreen);
-    enum class OpsMode : uint8_t { Shown, Covered };
+    enum class OpsMode : uint8_t { Shown, Covered, Bare };
     void step(int64_t now);
     void cover_ahead(int64_t now);
     void set_covers_ahead(bool on) { covers_ahead_ = on; }

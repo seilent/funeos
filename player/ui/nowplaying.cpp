@@ -3476,7 +3476,7 @@ bool NowPlaying::interacting(int64_t now) const
     return pressing(now) || title_glow_.moving(now) || slide_busy() || drag_.live || drag_.d != 0 || slide_held(now);
 }
 
-void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
+void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first) const
 {
     Scope scope(Fit::Kept, "np");
     uint16_t id = first;
@@ -3496,7 +3496,9 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
             o->src = src;
         }
     };
-    if (x888_shade(bd_drawn_)) {
+    if (m == OpsMode::Bare) {
+        id += 4;
+    } else if (x888_shade(bd_drawn_)) {
         quad(kTailNpShade, shade_ver_, kScreen);
         id += 3;
     } else {

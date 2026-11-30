@@ -25006,7 +25006,7 @@ void App::close_now_playing(int64_t now)
 #ifdef FD_GL
     np_snap_failed_ = false;
     uint32_t ver = gpu_mv_[gl::Np - gl::MvB0].ver;
-    np_delta_ok_ = np_snap_now();
+    np_delta_ok_ = np_snap_now(true);
     if (np_snap_failed_)
         fprintf(stderr, "funeos: t8 now playing snapshot failed: %s\n", backend_.snap_why().c_str());
     np_snap_tries_ = np_delta_ok_ || gpu_mv_[gl::Np - gl::MvB0].ver != ver ? 0 : kGpuHolds;
@@ -28646,7 +28646,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
                                        (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]), rest);
             uint32_t ver = n.ver;
             a.np_snap_failed_ = false;
-            a.np_delta_ok_ = a.np_snap_now();
+            a.np_delta_ok_ = a.np_snap_now(true);
             if (a.np_delta_ok_ || n.ver != ver)
                 a.np_snap_tries_ = 0;
             if (a.np_snap_failed_)
@@ -28818,10 +28818,10 @@ uint32_t App::np_snap_ver(const Frame& f) const
     return h;
 }
 
-void App::np_snap_frame(Frame& f) const
+void App::np_snap_frame(Frame& f, bool bare) const
 {
-    f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0);
-    np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
+    f.reset(bare ? 0 : palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0);
+    np_.ops(f, bare ? NowPlaying::OpsMode::Bare : NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
 }
 
 const Frame& App::np_rest_ops() const
@@ -28837,40 +28837,53 @@ const Frame& App::np_rest_ops() const
     return *np_ops_fr_;
 }
 
-bool App::np_snap_current() const
+const Frame& App::np_snap_ops(bool bare) const
+{
+    if (!bare)
+        return np_rest_ops();
+    if (!np_bare_fr_)
+        np_bare_fr_ = std::make_unique<Frame>();
+    np_snap_frame(*np_bare_fr_, true);
+    return *np_bare_fr_;
+}
+
+bool App::np_snap_current(bool bare) const
 {
     if (!np_snap_ok_ || !np_snap_fr_ || !np_.by_ops())
         return false;
     const GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
-    np_rest_ops();
-    return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(np_ops_ver_) &&
+    const Frame& f = np_snap_ops(bare);
+    uint32_t ver = bare ? np_snap_ver(f) : np_ops_ver_;
+    return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(ver, bare) &&
            backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver);
 }
 
-bool App::np_snap_now()
+bool App::np_snap_now(bool bare)
 {
-    if (shot_np_nosnap_ || np_.backdrop_fading(now_))
+    if (shot_np_nosnap_ || (!bare && np_.backdrop_fading(now_)))
         return false;
-    return np_snap_current() || (np_snap_step(true) && np_snap_current());
+    return np_snap_current(bare) || (np_snap_step(true, bare) && np_snap_current(bare));
 }
 
-bool App::np_snap_step(bool leaving)
+bool App::np_snap_step(bool leaving, bool bare)
 {
 #ifdef FD_ROT
     (void)leaving;
+    (void)bare;
     return false;
 #else
     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || (!leaving && (stack_.empty() || top() != PageId::Np)) ||
         over_ != Over::None || !np_.by_ops())
         return false;
-    const Frame& f = np_rest_ops();
+    const Frame& f = np_snap_ops(bare);
     for (int i = 0; i < f.n; i++)
         if (f.ops[i].kind == OpKind::Paint)
             return false;
     GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
-    uint32_t stamp = np_snap_stamp(np_ops_ver_);
+    uint32_t stamp = np_snap_stamp(bare ? np_snap_ver(f) : np_ops_ver_, bare);
     bool base = np_snap_ok_ && np_snap_fr_ && l.painted && l.rows >= l.t.h && (l.stamp >> 1 & 7) == 4 &&
-                backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver) && np_band_owed_.empty();
+                (l.stamp & 1u) == (stamp & 1u) && backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver) &&
+                np_band_owed_.empty();
     if (base && l.stamp == stamp)
         return true;
     AppSrc src(*this, np_rest_src_);

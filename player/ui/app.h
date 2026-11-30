@@ -3212,14 +3212,18 @@ private:
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
                   uint32_t key, std::vector<Rect>& owed, Rect area = kScreen);
     void under_owe(Rect band);
-    static uint32_t np_snap_stamp(uint32_t ver) { return (ver & 0x0FFFFFFFu) << 4 | 4u << 1 | 1u; }
+    static uint32_t np_snap_stamp(uint32_t ver, bool bare = false)
+    {
+        return (ver & 0x0FFFFFFFu) << 4 | 4u << 1 | (bare ? 0u : 1u);
+    }
     uint32_t warm_stamp_np() const { return warmed_gen_ << 4 | 5u << 1; }
     uint32_t np_snap_ver(const Frame& f) const;
-    void np_snap_frame(Frame& f) const;
+    void np_snap_frame(Frame& f, bool bare = false) const;
     const Frame& np_rest_ops() const;
-    bool np_snap_current() const;
-    bool np_snap_now();
-    bool np_snap_step(bool leaving = false);
+    const Frame& np_snap_ops(bool bare) const;
+    bool np_snap_current(bool bare = false) const;
+    bool np_snap_now(bool bare = false);
+    bool np_snap_step(bool leaving = false, bool bare = false);
     bool np_rest_lag() const;
     bool np_ops_owed() const;
     bool np_keys_owed() const;
@@ -4569,7 +4573,7 @@ private:
     uint32_t under_gen_ = 0, ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0, np_strip_gen_ = 0;
     bool np_under_kept_ = false;
     std::unique_ptr<Frame> np_snap_fr_;
-    mutable std::unique_ptr<Frame> np_ops_fr_;
+    mutable std::unique_ptr<Frame> np_ops_fr_, np_bare_fr_;
     mutable int64_t np_ops_at_ = -1;
     mutable uint32_t np_ops_gen_ = 0, np_ops_ver_ = 0;
     bool np_snap_ok_ = false, shot_np_nosnap_ = false;

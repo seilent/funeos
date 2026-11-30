@@ -21,6 +21,7 @@ export class Transport {
     this.app = app;
     this.st = {};
     this.held = 0;
+    this.keyAt = 0;
     this.volTimer = 0;
     this.before = 0;
     this.b = {};
@@ -42,7 +43,8 @@ export class Transport {
     this.rot = 0;
     this.rotT = 0;
     this.rotTrack = undefined;
-    this.fill = this.mini.querySelector('.sk i');
+    this.sk = this.mini.querySelector('.sk');
+    this.fill = this.sk.querySelector('i');
     this.p0 = this.mini.querySelector('.p0');
     this.p1 = this.mini.querySelector('.p1');
     app.shell.onLook((l) => this.draw(l));
@@ -93,6 +95,10 @@ export class Transport {
       t = setTimeout(() => {
         seeking = true;
         this.held = setInterval(() => {
+          if (btn.disabled) {
+            stop();
+            return;
+          }
           const pos = Math.round(this.position()) + dir * SEEK_JUMP_MS;
           this.send('seek', { seekMs: Math.max(0, Math.min(pos, this.st.durationMs || 0)) });
         }, SEEK_STEP_MS);
@@ -126,12 +132,26 @@ export class Transport {
       if (this.app.music && this.st.track !== undefined)
         this.app.music.toggle(this.st.track);
     };
-    this.mini.querySelector('.sk').onclick = (e) => {
+    this.sk.onclick = (e) => {
       e.stopPropagation();
       const r = e.currentTarget.getBoundingClientRect();
       const d = this.st.durationMs || 0;
       if (d)
         this.send('seek', { seekMs: Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d) });
+    };
+    this.sk.onkeydown = (e) => {
+      const d = this.st.durationMs || 0;
+      const k = e.key;
+      const step = k === 'ArrowRight' || k === 'ArrowUp' ? 1 : k === 'ArrowLeft' || k === 'ArrowDown' ? -1 : 0;
+      if (!step || !d)
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      const now = performance.now();
+      if (e.repeat && now - this.keyAt < SEEK_STEP_MS)
+        return;
+      this.keyAt = now;
+      this.send('seek', { seekMs: Math.max(0, Math.min(Math.round(this.position()) + step * SEEK_JUMP_MS, d)) });
     };
     this.vol.onmouseenter = () => this.volOpen();
     this.vol.onmouseleave = () => {
@@ -322,5 +342,8 @@ export class Transport {
     this.p0.textContent = clock(p);
     this.p1.textContent = '-' + clock(Math.max(0, d - p));
     this.fill.style.width = (d ? Math.min(1, p / d) * 100 : 0) + '%';
+    this.sk.setAttribute('aria-valuemax', String(Math.round(d / 1000)));
+    this.sk.setAttribute('aria-valuenow', String(Math.round(Math.min(p, d) / 1000)));
+    this.sk.setAttribute('aria-valuetext', clock(p));
   }
 }

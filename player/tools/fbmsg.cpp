@@ -77,7 +77,7 @@ int main(int argc, char** argv)
         return 1;
     }
     mem = (uint8_t*)m;
-    ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK);
+    fd::fb_blank(fb, FB_BLANK_UNBLANK);
     int lines = argc - 2, margin = (int)var.xres / 16, px = (int)var.yres / 18, step = px * 3 / 2;
     int top = ((int)var.yres - lines * step) / 2;
     float room = (float)var.xres - 2 * margin, full = stbtt_ScaleForPixelHeight(&font, (float)px), body = full;

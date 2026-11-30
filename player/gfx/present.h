@@ -76,6 +76,7 @@ public:
     int64_t pace_period() const { return te_t_; }
     void set_pace_seam(const PaceSeam& s) { seam_ = s; }
     void set_tefail(const std::string& path) { tefail_ = path; }
+    void set_touch_mark(const std::string&) {}
     void begin_frame(int64_t now, int64_t target);
     int64_t next_tick(int64_t now, int64_t fallback) const;
     bool take_pace(PaceFrame& f);
@@ -210,6 +211,7 @@ public:
     std::string describe() const;
     bool flips() const { return two_; }
     void set_tefail(const std::string&) {}
+    void set_touch_mark(const std::string&) {}
     void begin_frame(int64_t, int64_t) {}
     int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
     bool take_pace(PaceFrame&) { return false; }
@@ -487,6 +489,7 @@ public:
     bool open_drm(const std::string& spec, int fd, DrmIoctl io, DrmMap map);
     void record(std::vector<PresentCall>* v) { rec_ = v; }
     void set_tefail(const std::string&) {}
+    void set_touch_mark(const std::string& path) { touch_mark_ = path; }
     void begin_frame(int64_t, int64_t)
     {
         scope_ = on_;
@@ -621,6 +624,7 @@ private:
     void drm_settle(std::unique_lock<std::mutex>& lk);
     void drm_dpms(uint64_t v);
     void drm_close();
+    void touch_fb(bool off);
 
     std::vector<PresentCall>* rec_ = nullptr;
     PresenterT<X888, Rows> mem_;
@@ -684,6 +688,8 @@ private:
     uint32_t waits_ = 0;
     bool retry_ = false;
     bool dark_ = false;
+    bool touch_off_ = false;
+    std::string touch_mark_;
     bool scope_ = false, held_ = false, gscope_ = false, gafter_ = false, mixed_said_ = false;
     GpuWhy gwhy_ = GpuWhy::None;
     int scope_buf_ = 0;

@@ -9947,6 +9947,7 @@ int main(int argc, char** argv)
         crash::install("funeos", crash::open_record(paths().data), FUNEOS_VERSION);
 #endif
     Presenter p;
+    p.set_touch_mark(paths().run + "/funeos.touchoff");
     if (early && !p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     int64_t at_open = clock_ms(CLOCK_BOOTTIME);

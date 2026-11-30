@@ -1,6 +1,8 @@
 #pragma once
+#include <cerrno>
 #include <cstddef>
 #include <linux/fb.h>
+#include <sys/ioctl.h>
 
 namespace fd {
 
@@ -13,5 +15,7 @@ inline int fb_pages(const fb_var_screeninfo& var, const fb_fix_screeninfo& fix)
         return 0;
     return pages;
 }
+
+inline int fb_blank(int fd, int how) { return ioctl(fd, FBIOBLANK, how) ? errno : 0; }
 
 }

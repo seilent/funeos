@@ -19,6 +19,7 @@
 
 #include "../core/crash.h"
 #include "../core/log.h"
+#include "fblayout.h"
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
@@ -795,8 +796,41 @@ void DrmPresenter::drm_dpms(uint64_t v)
         perror("funeos: drm dpms");
 }
 
+void DrmPresenter::touch_fb(bool off)
+{
+    if constexpr (!*board::kTouchBlankFb)
+        return;
+    if (touch_mark_.empty() || (!off && !touch_off_))
+        return;
+    if (off) {
+        int m = ::open(touch_mark_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (m < 0) {
+            if (errno != EEXIST)
+                fprintf(stderr, "funeos: %s: %s\n", touch_mark_.c_str(), strerror(errno));
+            return;
+        }
+        ::close(m);
+    }
+    std::string dev = std::string("/dev/") + board::kTouchBlankFb;
+    int fd = ::open(dev.c_str(), O_RDWR | O_CLOEXEC);
+    int e = fd < 0 ? errno : fb_blank(fd, off ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK);
+    if (fd >= 0)
+        ::close(fd);
+    if (e) {
+        fprintf(stderr, "funeos: %s blank: %s\n", dev.c_str(), strerror(e));
+        if (off)
+            unlink(touch_mark_.c_str());
+        return;
+    }
+    touch_off_ = off;
+    if (!off)
+        unlink(touch_mark_.c_str());
+}
+
 void DrmPresenter::drm_close()
 {
+    if (on_)
+        touch_fb(true);
     for (Buf& b : buf_)
         drm_free(b);
     if (!gpu_keep_) {
@@ -2006,6 +2040,7 @@ void DrmPresenter::sleep(bool on)
         owed_[0] = owed_[1] = kScreen;
         cpu_full_ = true;
         lk.unlock();
+        touch_fb(true);
         drm_dpms(DRM_MODE_DPMS_OFF);
         lk.lock();
         drm_settle(lk);
@@ -2013,6 +2048,7 @@ void DrmPresenter::sleep(bool on)
     }
     lk.unlock();
     drm_dpms(DRM_MODE_DPMS_ON);
+    touch_fb(false);
     lk.lock();
     dark_ = false;
     if (retry_ && !pending_)

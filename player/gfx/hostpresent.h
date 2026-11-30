@@ -26,6 +26,7 @@ public:
 
     void record(std::vector<PresentCall>* v) { drm_.record(v); }
     void set_tefail(const std::string& path) { drm_.set_tefail(path); }
+    void set_touch_mark(const std::string& path) { drm_.set_touch_mark(path); }
     void begin_frame(int64_t now, int64_t target)
     {
         if (wl_on_)

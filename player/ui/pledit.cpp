@@ -339,8 +339,8 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
     if (!snap_)
         return -1;
     PathRec rec;
-    if (std::none_of(tracks.begin(), tracks.end(),
-                     [&](uint32_t t) { return t < snap_->tracks() && snap_->path(t, rec); }))
+    if (!tracks.empty() && std::none_of(tracks.begin(), tracks.end(),
+                                        [&](uint32_t t) { return t < snap_->tracks() && snap_->path(t, rec); }))
         return -1;
     std::string dir = dir_of(kFavoritesFile);
     for (int n = 1; n < 10000; n++) {
@@ -358,8 +358,10 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
         e.d.dir = dir;
         e.d.list.name = nm;
         e.d.list.source = source;
-        int added = e.d.add(*snap_, tracks, false, false);
-        if (added <= 0)
+        int added = 0;
+        if (tracks.empty())
+            e.d.doc.items.push_back({"#EXTM3U" + e.d.doc.eol, "", false, 0xFFFFFFFFu});
+        else if ((added = e.d.add(*snap_, tracks, false, false)) <= 0)
             return -1;
         name = nm;
         save(edits_[m3u_fold(source)] = std::move(e));

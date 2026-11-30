@@ -1712,7 +1712,11 @@ bool paged_view(uint8_t view)
     return view == v::genreAlbums || view == v::folderTracks || view == v::books;
 }
 
-bool web_view(bool web, uint8_t view) { return web && view == proto::val::VIEW::genreAlbums; }
+bool web_view(bool web, uint8_t view)
+{
+    namespace v = proto::val::VIEW;
+    return web && (view == v::genreAlbums || view == v::folderTracks);
+}
 
 }
 
@@ -2322,14 +2326,15 @@ LinkResult LinkServer::pl_edit(Peer& p, LinkCommand& c, int64_t now)
     uint64_t op = b.u("op");
     bool src = b.has("source"), fav = b.u("favorites") != 0, track = b.has("track"), view = b.has("view");
     bool one = (src && !fav) || (!src && fav), keyed = pages_bit(p), to = b.has("to");
+    bool keyed_web = keyed || p.cls == LinkClass::web;
     bool rows = b.has("row") && b.all("track").size() == 1 && !view && b.has("libRev");
     bool step = b.has("step") && (b.i("step") == -1 || b.i("step") == 1);
     bool shape = (op == o::add && one && (track || view) && !(track && view)) ||
-                 (op == o::create && !src && !fav && (track || view) && !(track && view)) ||
+                 (op == o::create && !src && !fav && !(track && view)) ||
                  (op == o::remove && one && rows) ||
-                 (op == o::move && one && rows && (to ? keyed && !b.has("step") : step)) ||
+                 (op == o::move && one && rows && (to ? keyed_web && !b.has("step") : step)) ||
                  (op == o::drop && src && !fav && b.has("libRev") && b.has("bootId")) ||
-                 (op == o::rename && keyed && src && !fav && b.has("name") && b.has("libRev"));
+                 (op == o::rename && keyed_web && src && !fav && b.has("name") && b.has("libRev"));
     if (!shape)
         return LinkResult(proto::err::badValue);
     if (op == o::rename && (b.str("name").empty() || b.str("name").size() > kLinkNameBytes))
@@ -2450,7 +2455,8 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
     e.row = q.row;
     e.step = q.step;
     e.dest = q.dest;
-    if (add) {
+    bool songs = q.songs.has("track") || q.songs.has("view");
+    if (add && (songs || q.op == o::add)) {
         if (!q.songs.has("track") && !edit_view((uint8_t)q.songs.u("view"), q.songs.str("parent")))
             return LinkResult(proto::err::badValue);
         if (snap_rev() != q.snap)

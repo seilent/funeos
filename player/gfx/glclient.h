@@ -16,9 +16,7 @@
 
 namespace fd {
 
-constexpr uint64_t kGlAsBytes = (317725ull + 32768) << 10;
-constexpr uint64_t kGlAsBaseKb = 286819;
-constexpr uint64_t kGlNofile = 64;
+constexpr uint64_t kGlAsBytes = board::kGlAsFloorKb << 10;
 constexpr uint64_t kGlLogCap = 65536;
 constexpr uint64_t kGlNproc = 8;
 constexpr size_t kGlInFlight = 4;
@@ -30,17 +28,17 @@ enum class GlState { Off, Starting, Up, Gone };
 enum class GlFault { None, Refused, Init, Exit, Hung, Bad };
 
 struct GlConfig {
-    std::string exe, libs = "/vendor/lib64", data_dir, run_dir, boot_id = "/proc/sys/kernel/random/boot_id", version;
+    std::string exe, libs = board::kGlLibDir, data_dir, run_dir, boot_id = "/proc/sys/kernel/random/boot_id", version;
     std::string nogpu;
     uid_t uid = board::kGlId;
     gid_t gid = board::kGlId;
     bool drop = true, root_owned = true, debug = false, writer = false;
-    uint64_t as_bytes = kGlAsBytes, nofile = kGlNofile;
+    uint64_t as_bytes = kGlAsBytes, nofile = board::kGlNofile;
     int sock_buf = (int)kGlSockNeed;
-    int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = 12000000, hung_ns = 1500000000;
-    int64_t reap_ns = 1000000000, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
+    int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;
+    int64_t reap_ns = board::kGlReapNs, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
     uint64_t decay_frames = 3600;
-    std::vector<int64_t> retry_ns = {10000000000, 20000000000, 40000000000};
+    std::vector<int64_t> retry_ns{board::kGlRetryNs.begin(), board::kGlRetryNs.end()};
     int64_t retry_wait_ns = 5000000000, pend_wait_ns = 200000000;
     int64_t (*clock)() = nullptr;
     pid_t (*reap)(pid_t, int*) = nullptr;

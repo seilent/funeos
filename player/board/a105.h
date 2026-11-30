@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <linux/input-event-codes.h>
 
+#include "glkinds.h"
 #include "kinds.h"
 
 namespace fd::board {
@@ -232,5 +233,33 @@ constexpr const char* kRecoveryNames[] = {"a105.upt"};
 constexpr const char* kUpdateProduct = "";
 constexpr const char* kDeviceName = "fune a105";
 constexpr const char* kUsbMaker = "fune";
+
+constexpr const char* kGlLibDir = "/vendor/lib64";
+constexpr const char* kGlLibs[] = {"libGAL.so", "libVSC.so", "libGLSLC.so", "egl/libGLESv2_VIVANTE.so",
+                                   "libdrm_vivante.so", "egl/libEGL_VIVANTE.so"};
+constexpr const char* kGlVersion = "V6.2.4.p4.190076";
+constexpr int kGlOom = 1000;
+constexpr uint64_t kGlAsBaseKb = 286819;
+constexpr uint64_t kGlAsFloorKb = 317725 + 32768;
+constexpr uint64_t kGlNofile = 64;
+constexpr int64_t kGlLateNs = 12000000;
+constexpr int64_t kGlHungNs = 1500000000;
+constexpr int64_t kGlReapNs = 1000000000;
+constexpr const char* kGlHelperNodes[] = {"/dev/galcore"};
+constexpr const char* kGlPlayerRefuse[] = {"/dev/galcore"};
+constexpr int64_t kGpuUpRate = 433 * 1024;
+constexpr int64_t kGpuFrameUs = 15150;
+constexpr int64_t kGpuDelta0KiB = 433;
+constexpr int64_t kGpuRestMs = 15;
+constexpr int64_t kGpuUpTick = 462080;
+constexpr int64_t kGpuPaintRate = 0;
+constexpr int64_t kGpuPaintTick = 552960;
+constexpr int64_t kGpuBeginMs = 50;
+constexpr int kGpuHolds = 3;
+constexpr long kGpuPoolKb = 163840;
+constexpr std::array<int64_t, 3> kGlRetryNs{10000000000, 20000000000, 40000000000};
+constexpr GlRoute kGlRoutes[] = {GlRoute::CpuFrame, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,
+                                 GlRoute::CpuFrame, GlRoute::CpuRun, GlRoute::CpuFrame, GlRoute::LastWhole};
+constexpr uint32_t kGlNeed = 2;
 
 }

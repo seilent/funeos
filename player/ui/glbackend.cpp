@@ -14,6 +14,9 @@ namespace fd {
 
 namespace {
 
+constexpr board::GlRoute gl_route(board::GlKey k) { return board::kGlRoutes[(int)k]; }
+static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a GL route for every GL key");
+
 int64_t sprite_rows(const Sprite& sp, int y0, int y1, uint32_t* dst, int stride)
 {
     int w = sp.r.x1 - sp.r.x0, h = sp.r.y1 - sp.r.y0;
@@ -1975,10 +1978,16 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     GlStale stale;
     why_ = 0;
     miss_ = GlMiss{};
+    static_assert(gl_route(board::GlKey::NotUp) == board::GlRoute::CpuFrame &&
+                      gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
+                      gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame,
+                  "the not up and direct moves have cpu arms only");
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
     ahead_used_ = 0;
     std::fill_n(spent_, 3, 0);
     framed_ = true;
+    static_assert(gl_route(board::GlKey::Stale) == board::GlRoute::LastWhole,
+                  "a stale post has the last whole version arm only");
     bool lowered = t == Try::Ok || t == Try::Stale, post = false;
     auto owe = [&] { return (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen); };
     auto held = [&] {
@@ -2010,6 +2019,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     }
     if (scheme_held_)
         return held();
+    static_assert(gl_route(board::GlKey::Lead) == board::GlRoute::CpuRun &&
+                      gl_route(board::GlKey::Holds) == board::GlRoute::CpuRun &&
+                      gl_route(board::GlKey::Cap) == board::GlRoute::CpuRun &&
+                      gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame &&
+                      gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession,
+                  "the begin, lead and hold moves have cpu arms only");
     bool cold = run.path == GpuPath::None && o.cold && now - run.at < kGpuBeginMs;
     if (run.path == GpuPath::None) {
         post = t == Try::Ok;
@@ -2115,6 +2130,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             owed_ = owed_.unite(owe());
             return Shown::Held;
         }
+        static_assert(gl_route(board::GlKey::Post) == board::GlRoute::CpuFrame &&
+                          gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
+                          gl_route(board::GlKey::Cap) == board::GlRoute::CpuRun,
+                      "the post outcomes have cpu arms only");
         tally_post(r, p.gpu_why());
         bool mixed = r == GpuPost::Mixed, kept = mixed || r == GpuPost::Unready;
         why_ = r == GpuPost::Unready ? 5 : why_;

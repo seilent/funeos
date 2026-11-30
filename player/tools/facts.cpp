@@ -9,6 +9,7 @@
 #include <array>
 #include <type_traits>
 
+#include "../board/glkinds.h"
 #include "../ui/backend.h"
 #include "../ui/tokens.h"
 
@@ -18,6 +19,10 @@ struct None {
 };
 constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{}, kGlId{}, kGpuCounts{},
     kGpuCountsTileGlow{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{}, kSetupDisk{};
+constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
+    kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
+    kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
+    kGlRetryNs{}, kGlRoutes{}, kGlNeed{};
 }
 using namespace absent;
 }
@@ -162,6 +167,21 @@ const char* name(board::BackendKind v)
         return "Cpu";
     case board::BackendKind::Gl:
         return "Gl";
+    }
+    return nullptr;
+}
+
+[[maybe_unused]] const char* name(board::GlRoute v)
+{
+    switch (v) {
+    case board::GlRoute::CpuFrame:
+        return "CpuFrame";
+    case board::GlRoute::CpuRun:
+        return "CpuRun";
+    case board::GlRoute::CpuSession:
+        return "CpuSession";
+    case board::GlRoute::LastWhole:
+        return "LastWhole";
     }
     return nullptr;
 }
@@ -352,6 +372,12 @@ int values()
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
+    FD_TRAIT(kGlLibDir) FD_TRAIT(kGlLibs) FD_TRAIT(kGlVersion) FD_TRAIT(kGlOom) FD_TRAIT(kGlAsBaseKb)
+    FD_TRAIT(kGlAsFloorKb) FD_TRAIT(kGlNofile) FD_TRAIT(kGlLateNs) FD_TRAIT(kGlHungNs) FD_TRAIT(kGlReapNs)
+    FD_TRAIT(kGlHelperNodes) FD_TRAIT(kGlPlayerRefuse) FD_TRAIT(kGpuUpRate) FD_TRAIT(kGpuFrameUs)
+    FD_TRAIT(kGpuDelta0KiB) FD_TRAIT(kGpuRestMs) FD_TRAIT(kGpuUpTick) FD_TRAIT(kGpuPaintRate) FD_TRAIT(kGpuPaintTick)
+    FD_TRAIT(kGpuBeginMs) FD_TRAIT(kGpuHolds) FD_TRAIT(kGpuPoolKb) FD_TRAIT(kGlRetryNs) FD_TRAIT(kGlRoutes)
+    FD_TRAIT(kGlNeed)
     FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     FD_TRAIT(kGetrandom)

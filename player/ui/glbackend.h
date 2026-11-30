@@ -297,7 +297,7 @@ static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key
                   gpu_master_key(kNpRest) == 0 && gl::NpBd5 - gl::NpBd0 + 1 == kNpBds &&
                   gl::NpArt2 - gl::NpArt0 + 1 == kNpArts,
               "the master keys name the now playing backdrop and art layers");
-static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)kGlNofile,
+static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)board::kGlNofile,
               "the helper's fds for the targets and the pool fit its NOFILE");
 static_assert(3 + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <= (int)kGlSockBurst,
               "the import burst and the frames in flight fit the socket buffers");

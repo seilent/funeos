@@ -1,3 +1,4 @@
+#include "../board/board.h"
 #include "../core/crash.h"
 #include "../gfx/glproto.h"
 #include "glcommon.h"
@@ -30,7 +31,6 @@ using fd::GlOp;
 namespace {
 
 constexpr int kSock = 3;
-constexpr const char* kVersion = "V6.2.4.p4.190076";
 constexpr int kWarmFenceMs = 2000;
 constexpr int kUnits = fd::kGlSrcs + 1;
 
@@ -1003,10 +1003,8 @@ void up(Gpu& g)
 {
     const char* dir = getenv("FUNEOS_GL_LIBS");
     if (!dir || !*dir)
-        dir = "/vendor/lib64";
-    const char* libs[] = {"libGAL.so", "libVSC.so", "libGLSLC.so", "egl/libGLESv2_VIVANTE.so", "libdrm_vivante.so",
-                          "egl/libEGL_VIVANTE.so"};
-    for (const char* l : libs) {
+        dir = fd::board::kGlLibDir;
+    for (const char* l : fd::board::kGlLibs) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, l);
         if (!bgal::open_lib(path))
@@ -1036,7 +1034,7 @@ void up(Gpu& g)
     if (!g.ctx || !g.egl.MakeCurrent(g.dpy, nullptr, nullptr, g.ctx))
         init_fail(gp::kErrEgl, "surfaceless context 0x%x", g.egl.GetError());
     const char* ver = (const char*)g.gl.GetString(GL_VERSION);
-    if (!ver || !strstr(ver, kVersion))
+    if (!ver || !strstr(ver, fd::board::kGlVersion))
         init_fail(gp::kErrEgl, "GL_VERSION %s", ver ? ver : "(null)");
     g.fill = make_prog(g.gl, kFsFill);
     g.tex = make_prog(g.gl, kFsTex);
@@ -1413,8 +1411,9 @@ int main()
     long off = 0;
     if (!bgal::tls_guard_ok(&off))
         init_fail(gp::kErrSetup, "tls guard offset %ld", off);
-    if (access("/dev/galcore", R_OK | W_OK) != 0)
-        init_fail(gp::kErrGalcore, "/dev/galcore: %s", strerror(errno));
+    for (const char* n : fd::board::kGlHelperNodes)
+        if (access(n, R_OK | W_OK) != 0)
+            init_fail(gp::kErrNode, "%s: %s", n, strerror(errno));
     if (const char* m = getenv("FUNEOS_GL_SIM_LATE")) {
         int f = open(m, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (f >= 0) {

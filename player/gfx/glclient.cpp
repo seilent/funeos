@@ -44,19 +44,21 @@ bool exists(const std::string& p)
     return lstat(p.c_str(), &st) == 0;
 }
 
-bool galcore_open()
+const char* node_open()
 {
     DIR* d = opendir("/proc/self/fd");
     if (!d)
-        return false;
-    bool found = false;
+        return nullptr;
+    const char* found = nullptr;
     while (dirent* e = readdir(d)) {
         if (e->d_name[0] == '.')
             continue;
         char path[320], link[128] = {};
         snprintf(path, sizeof path, "/proc/self/fd/%s", e->d_name);
-        if (readlink(path, link, sizeof link - 1) > 0 && strstr(link, "galcore"))
-            found = true;
+        if (readlink(path, link, sizeof link - 1) > 0)
+            for (const char* n : board::kGlPlayerRefuse)
+                if (!strcmp(link, n))
+                    found = n;
     }
     closedir(d);
     return found;
@@ -129,7 +131,7 @@ bool gl_write_down(const std::string& data_dir, const std::string& boot_id)
     return id.size() > 1 && write_atomic(data_dir + "/shutdown.id", id.data(), id.size());
 }
 
-uint64_t gl_as_bytes(uint64_t pool_kb) { return std::max(kGlAsBytes, (kGlAsBaseKb + pool_kb + 32768) << 10); }
+uint64_t gl_as_bytes(uint64_t pool_kb) { return std::max(kGlAsBytes, (board::kGlAsBaseKb + pool_kb + 32768) << 10); }
 
 bool gl_write_count(const std::string& path, int v)
 {
@@ -447,8 +449,8 @@ bool GlClient::start(bool pend_written)
     fail_n_ = fails;
     if (fails >= 2)
         return refuse("gpufail " + std::to_string(fails) + ", echo 0 > " + fail_path() + " turns it on");
-    if (galcore_open())
-        return refuse("/dev/galcore is open in the player");
+    if (const char* n = node_open())
+        return refuse(std::string(n) + " is open in the player");
     int exe = ::open(cfg_.exe.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat st;
     if (exe < 0 || fstat(exe, &st) != 0 || !S_ISREG(st.st_mode) ||
@@ -501,7 +503,7 @@ bool GlClient::start(bool pend_written)
     s.limits = {{RLIMIT_AS, cfg_.as_bytes}, {RLIMIT_NOFILE, cfg_.nofile}, {RLIMIT_CORE, 0}, {RLIMIT_FSIZE, kGlLogCap},
                 {RLIMIT_NPROC, kGlNproc}};
     s.nice = 0;
-    s.oom = 1000;
+    s.oom = board::kGlOom;
     s.env = {"FUNEOS_GL_PPID=" + std::to_string(getpid()), "FUNEOS_GL_LIBS=" + cfg_.libs};
     if (!cfg_.drop)
         s.env.push_back("FUNEOS_GL_ROOT=1");

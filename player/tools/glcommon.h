@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../board/board.h"
 #include "../gfx/bgal.h"
 
 #include <cstdint>
@@ -88,7 +89,7 @@ enum : GLenum {
 
 constexpr GLbitfield GL_COLOR_BUFFER_BIT = 0x00004000;
 
-const int kW = 720, kH = 1280, kPx = kW * kH;
+const int kW = fd::board::kScreenW, kH = fd::board::kScreenH, kPx = kW * kH;
 
 const uint32_t kCols[6] = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFF00, 0xFF00FFFF, 0xFFFF00FF};
 

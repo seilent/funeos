@@ -49,19 +49,22 @@ struct GpuPaths {
     uint32_t cpu = 0, noform = 0, moved = 0, down = 0, failed[kGpuFails] = {};
 };
 
-constexpr int64_t kGpuUpRate = 433 * 1024;
-constexpr int64_t kGpuFrameUs = 15150;
-constexpr int64_t kGpuDelta0KiB = 433;
+#ifdef FD_GL
+constexpr int64_t kGpuUpRate = board::kGpuUpRate;
+constexpr int64_t kGpuFrameUs = board::kGpuFrameUs;
+constexpr int64_t kGpuDelta0KiB = board::kGpuDelta0KiB;
 constexpr int64_t kGpuW1Us = kGpuFrameUs - kGpuDelta0KiB * 1000 * 1024 / kGpuUpRate;
 constexpr int64_t kGpuFirstTick = kGpuUpRate * (kGpuFrameUs - kGpuW1Us) / 1000;
-constexpr int64_t kGpuRestTick = kGpuUpRate * 15;
-constexpr int64_t kGpuUpTick = 462080;
+constexpr int64_t kGpuRestTick = kGpuUpRate * board::kGpuRestMs;
+constexpr int64_t kGpuUpTick = board::kGpuUpTick;
 constexpr int64_t kGpuUpOver = kGpuUpTick + kGpuUpTick * 3 / 100;
+constexpr int64_t kGpuBeginMs = board::kGpuBeginMs;
+constexpr int kGpuHolds = board::kGpuHolds;
+constexpr int64_t kGpuPaintRate = board::kGpuPaintRate;
+constexpr int64_t kGpuPaintTick = board::kGpuPaintTick;
+#else
+constexpr int64_t kGpuUpTick = 462080;
 constexpr int64_t kGpuBeginMs = 50;
-constexpr int kGpuHolds = 3;
-#ifdef FD_GL
-constexpr int64_t kGpuPaintRate = 0;
-constexpr int64_t kGpuPaintTick = 552960;
 #endif
 
 namespace gl {

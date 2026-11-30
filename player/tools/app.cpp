@@ -8,6 +8,7 @@
 #include "../audio/src/source.h"
 #include "../audio/src/waker.h"
 #include "../board/board.h"
+#include "../board/glkinds.h"
 #include "../board/kinds.h"
 #include "../core/jpeg.h"
 #include "../core/json.h"

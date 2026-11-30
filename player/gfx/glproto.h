@@ -35,7 +35,7 @@ enum Type : uint32_t {
 enum Err : uint32_t {
     kErrNone = 0,
     kErrSetup = 1,
-    kErrGalcore = 2,
+    kErrNode = 2,
     kErrLibs = 3,
     kErrEgl = 4,
     kErrGl = 5,

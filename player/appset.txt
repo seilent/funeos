@@ -10,6 +10,7 @@ board/a30.h
 board/ap80.h
 board/board.h
 board/dx160.h
+board/glkinds.h
 board/kinds.h
 board/pb.h
 board/pbrec.h

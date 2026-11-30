@@ -509,7 +509,7 @@ private:
     void drm_lost(const char* why);
     bool drm_done(const drm_event_vblank& e);
     void drm_scope(std::unique_lock<std::mutex>& lk);
-    void drm_frame(Rect portrait);
+    void drm_frame(Rect portrait, bool rows);
     void drm_post(int b);
     void drm_flip(int b);
     bool drm_expire();

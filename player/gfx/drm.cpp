@@ -748,7 +748,7 @@ void DrmPresenter::rows_wrote(Rect r)
     rows_ = r;
 }
 
-void DrmPresenter::drm_frame(Rect p)
+void DrmPresenter::drm_frame(Rect p, bool rows)
 {
     std::unique_lock<std::mutex> lk(mu_);
     if (gscope_) {
@@ -766,7 +766,7 @@ void DrmPresenter::drm_frame(Rect p)
     owed_[1] = owed_[1].unite(p);
     Rect r = owed_[b];
     owed_[b] = {};
-    if (!rows_.empty() && rows_.x0 <= r.x0 && rows_.y0 <= r.y0 && rows_.x1 >= r.x1 && rows_.y1 >= r.y1)
+    if (rows && !rows_.empty() && rows_.x0 <= r.x0 && rows_.y0 <= r.y0 && rows_.x1 >= r.x1 && rows_.y1 >= r.y1)
         r = {};
     rows_ = {};
     retry_ = false;
@@ -2001,7 +2001,7 @@ void DrmPresenter::present(Rect dirty)
     }
     mem_.present(dirty);
     if (on_)
-        drm_frame(dirty);
+        drm_frame(dirty, true);
 }
 
 void DrmPresenter::present_warp()
@@ -2009,7 +2009,7 @@ void DrmPresenter::present_warp()
     note(PresentOp::Warp);
     mem_.present_warp();
     if (on_)
-        drm_frame(kScreen);
+        drm_frame(kScreen, false);
 }
 
 void DrmPresenter::present_turn()
@@ -2017,7 +2017,7 @@ void DrmPresenter::present_turn()
     note(PresentOp::Turn);
     mem_.present_warp();
     if (on_)
-        drm_frame(kScreen);
+        drm_frame(kScreen, false);
 }
 
 void DrmPresenter::flip()
@@ -2028,6 +2028,7 @@ void DrmPresenter::flip()
         return;
     scope_ = gscope_ = false;
     std::unique_lock<std::mutex> lk(mu_);
+    rows_ = {};
     if (!held_)
         return;
     held_ = false;

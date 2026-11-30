@@ -76,7 +76,12 @@ if [[ $kind == stock ]]; then
     read -r -a execs <<< "$(conf exec)"
 elif [[ $kind == stage ]]; then
     need dirs fonts system_fonts fallback
-    [[ $fs == squashfs ]] || die "$recipe is not a squashfs recipe"
+    [[ $fs == squashfs || ($fs == ext4 && $comp == none && $block == 4096) ]] ||
+        die "$recipe fs is not squashfs or ext4 none 4096"
+    if [[ $fs == ext4 ]]; then
+        need ext4_features
+        read -r -a ext4feat <<< "$(conf ext4_features)"
+    fi
     read -r -a dirs <<< "$(conf dirs)"
     read -r -a rd_dirs <<< "$(conf ramdisk_dirs)"
     read -r -a fontnames <<< "$(conf fonts)"
@@ -913,6 +918,63 @@ package() {
     [[ " ${packages[*]} " == *" $1 "* ]]
 }
 
+e2fs_host() {
+    e2h=$("$repo/build/pkg/e2fsprogs.sh" host) || die "build/pkg/e2fsprogs.sh host failed"
+}
+
+ext4_pack() {
+    local stage=$1 img=$2 size=$3 journal=$4 stamp=$5 h u s o=()
+    (( size > 0 && size % 4096 == 0 )) || die "${img##*/}: size $size is not a whole number of 4096 byte blocks"
+    h=$( (cd "$stage" && find . -printf '%p %y %m %l\n' | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z |
+        xargs -0 -r md5sum) | sha256sum | cut -c1-64)
+    u=${h:0:8}-${h:8:4}-${h:12:4}-${h:16:4}-${h:20:12}
+    s=${h:32:8}-${h:40:4}-${h:44:4}-${h:48:4}-${h:52:12}
+    [[ $journal == yes ]] || o=(-O ^has_journal)
+    rm -f "$img"
+    truncate -s "$size" "$img"
+    "${pm[@]}" unshare env MKE2FS_CONFIG="$repo/build/$b/rootfs/etc/mke2fs.conf" "$e2h/mke2fs" -q -F -t ext4 -T default \
+        -b 4096 -m 0 -e remount-ro -U "$u" -E "hash_seed=$s" "${o[@]}" -d "$stage" "$img" $((size / 4096)) > /dev/null ||
+        die "mke2fs of ${img##*/} from $stage failed"
+    [[ $stamp == yes ]] || return 0
+    truncate -s $((size + 4096)) "$img"
+    printf 'funeos-system %s %s\n' "$u" $((size / 4096)) | dd of="$img" bs=4096 seek=$((size / 4096)) conv=notrunc status=none
+}
+
+ext4_check() {
+    local w n=0
+    [[ $(od -An -tx1 -j1080 -N2 "$1" | tr -d ' \n') == 53ef ]] || die "$2 has no ext4 magic 0xEF53 at byte 1080"
+    for w in $("$e2h/dumpe2fs" -h "$1" 2> /dev/null | sed -n 's/^Filesystem features: *//p'); do
+        [[ " ${ext4feat[*]} " == *" $w "* ]] || die "$2 has ext4 feature $w, which the ext4_features line of $recipe does not list"
+        n=$((n + 1))
+    done
+    (( n > 0 )) || die "no ext4 features read from $2"
+    echo "fw-$b: $2 ext4, its $n features within ext4_features"
+}
+
+ext4_ls() {
+    python3 - "$e2h/debugfs" "$1" "$2" <<'EOF' || die "${1##*/}: the debugfs walk failed"
+import stat, subprocess, sys
+debugfs, img, out = sys.argv[1:4]
+rows, todo = [], ["/"]
+while todo:
+    d = todo.pop()
+    r = subprocess.run([debugfs, "-R", f"ls -p {d}", img], capture_output=True, text=True)
+    err = [l for l in r.stderr.splitlines() if not l.startswith("debugfs ")]
+    if r.returncode != 0 or err:
+        sys.exit(f"debugfs ls -p {d}: rc {r.returncode} {' '.join(err)}")
+    for line in r.stdout.splitlines():
+        f = line.split("/")
+        if len(f) < 7 or f[1] == "0" or f[5] in ("", ".", ".."):
+            continue
+        mode, p = int(f[2], 8), d.rstrip("/") + "/" + f[5]
+        rows.append(f"{stat.filemode(mode)} {f[3]}/{f[4]} .{p}")
+        if stat.S_ISDIR(mode):
+            todo.append(p)
+with open(out, "w") as w:
+    w.write("".join(r + "\n" for r in sorted(rows)))
+EOF
+}
+
 stage_inputs() {
     local f a want
     o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b
@@ -924,6 +986,7 @@ stage_inputs() {
     if package wifi; then
         wpa=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/wpa_supplicant.sh")
     fi
+    [[ $fs != ext4 ]] || e2fs_host
     bt=${FUNEOS_BT_OUT:-$repo/player/bt/out-$arch}
     if package bt; then
         for f in bluetoothd bluealsad btattach btmgmt dbus-daemon; do
@@ -1027,7 +1090,7 @@ account() {
 }
 
 stage_rootfs() {
-    local p d f a m tag path files tc lics
+    local p d f a m tag path files tc lics n= size
     hook_kernel check
     stage_inputs
     fall_check "$o/fallback"
@@ -1180,14 +1243,22 @@ stage_rootfs() {
     done
     find "$stage" -exec touch -h -d "@$epoch" {} +
     rm -f "$dir/system.new"
-    "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
-    "${pm[@]}" run --rm --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/system.new -comp "$comp" -b "$block" \
-        -noappend -no-xattrs -all-root -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
-    truncate -s %4096 "$dir/system.new"
+    if [[ $fs == ext4 ]]; then
+        n=$(($(du -s -B 4096 "$stage" | cut -f1) * 4096))
+        size=$(((n * 6 / 5 + 4194303) / 4194304 * 4194304))
+        (( size <= fsmax - 4096 )) ||
+            die "system.img $size bytes for a $n byte stage plus 20 %, the system partition holds $fsmax less the 4096 byte stamp"
+        ext4_pack "$stage" "$dir/system.new" "$size" no yes
+    else
+        "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+        "${pm[@]}" run --rm --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/system.new -comp "$comp" -b "$block" \
+            -noappend -no-xattrs -all-root -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
+        truncate -s %4096 "$dir/system.new"
+    fi
     (( $(stat -c %s "$dir/system.new") <= fsmax )) || die "system.img $(stat -c %s "$dir/system.new") bytes, the system partition holds $fsmax"
     mkdir -p "$out"
     mv "$dir/system.new" "$out/system.img"
-    echo "fw-$b: $out/system.img $(stat -c %s "$out/system.img") bytes, $(wc -l < "$manifest") entries"
+    echo "fw-$b: $out/system.img $(stat -c %s "$out/system.img") bytes, $(wc -l < "$manifest") entries${n:+, stage $n bytes}"
 }
 
 stage_ramdisk() {
@@ -1260,25 +1331,54 @@ syntax() {
 }
 
 stage_verify() {
-    local bad faces f
+    local bad faces f n blocks bsz uuid tops pre=squashfs-root extra
     t=$dir/verify
     hook_kernel check
     stage_inputs
     hook_pack keys
     class_guard "$dir/$b.files"
     hook_kernel verify
-    sb() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }
-    [[ $(head -c 4 "$out/system.img") == hsqs ]] || die "system.img is not squashfs"
-    [[ $(od -An -tu2 -j20 -N2 "$out/system.img" | tr -d ' ') == 1 && $(sb "$out/system.img" 12) == "$block" ]] ||
-        die "system.img compression is not gzip with 128 KiB blocks"
-    (( $(stat -c %s "$out/system.img") <= fsmax )) || die "system.img above $fsmax bytes"
-    echo "fw-$b: system.img squashfs $comp $((block / 1024)) KiB, $(stat -c %s "$out/system.img") of $fsmax bytes"
-    unsquashfs -q -n -d "$t/rn" "$out/system.img" > /dev/null || die "unsquashfs failed"
-    unsquashfs -lln "$out/system.img" | awk '$NF ~ /^squashfs-root/ || $6 ~ /^squashfs-root/' > "$t/list"
+    if [[ $fs == ext4 ]]; then
+        ext4_check "$out/system.img" system.img
+        n=$(stat -c %s "$out/system.img")
+        (( n <= fsmax )) || die "system.img above $fsmax bytes"
+        [[ -z $(head -c 1024 "$out/system.img" | tr -d '\0' | head -c 1) ]] || die "the first 1024 bytes of system.img are not zero"
+        blocks=$("$e2h/dumpe2fs" -h "$out/system.img" 2> /dev/null | sed -n 's/^Block count: *//p')
+        bsz=$("$e2h/dumpe2fs" -h "$out/system.img" 2> /dev/null | sed -n 's/^Block size: *//p')
+        uuid=$("$e2h/dumpe2fs" -h "$out/system.img" 2> /dev/null | sed -n 's/^Filesystem UUID: *//p')
+        [[ $blocks =~ ^[0-9]+$ && $bsz == 4096 && $n == $(((blocks + 1) * 4096)) ]] ||
+            die "system.img is $n bytes, its ext4 has ${blocks:-no} blocks of ${bsz:-no} bytes, want one 4096 byte stamp block after them"
+        [[ $(dd if="$out/system.img" bs=4096 skip="$blocks" count=1 status=none | head -n 1) == "funeos-system $uuid $blocks" ]] ||
+            die "system.img has no stamp funeos-system $uuid $blocks after its ext4 end"
+        echo "fw-$b: system.img ext4 $blocks blocks of 4096 bytes and its stamp, $n of $fsmax bytes, first 1024 bytes zero, UUID $uuid"
+        ext4_ls "$out/system.img" "$t/list"
+        tops=$(awk '{p = substr($3, 2)} p !~ /^\/.*\// && p != "/lost+found" {printf " %s", p}' "$t/list")
+        mkdir -p "$t/rn"
+        "${pm[@]}" unshare "$e2h/debugfs" -R "rdump$tops $t/rn" "$out/system.img" > /dev/null 2> "$t/rdump.err" ||
+            die "debugfs rdump of system.img failed"
+        [[ -z $(grep -v '^debugfs ' "$t/rdump.err") ]] || die "debugfs rdump of system.img: $(grep -v '^debugfs ' "$t/rdump.err" | head -3)"
+        pre=.
+    else
+        sb() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }
+        [[ $(head -c 4 "$out/system.img") == hsqs ]] || die "system.img is not squashfs"
+        [[ $(od -An -tu2 -j20 -N2 "$out/system.img" | tr -d ' ') == 1 && $(sb "$out/system.img" 12) == "$block" ]] ||
+            die "system.img compression is not gzip with 128 KiB blocks"
+        (( $(stat -c %s "$out/system.img") <= fsmax )) || die "system.img above $fsmax bytes"
+        echo "fw-$b: system.img squashfs $comp $((block / 1024)) KiB, $(stat -c %s "$out/system.img") of $fsmax bytes"
+        unsquashfs -q -n -d "$t/rn" "$out/system.img" > /dev/null || die "unsquashfs failed"
+        unsquashfs -lln "$out/system.img" | awk '$NF ~ /^squashfs-root/ || $6 ~ /^squashfs-root/' > "$t/list"
+    fi
     bad=$(
-        python3 - "$t/list" "$dir/$b.files" "$t/rn" <<'EOF'
+        python3 - "$t/list" "$dir/$b.files" "$t/rn" "$pre" <<'EOF'
 import hashlib, os, stat, sys
-listing, manifest, root = sys.argv[1:4]
+listing, manifest, root, pre = sys.argv[1:5]
+
+
+def pmode(perm):
+    m = sum(b for c, b in zip(perm[1:10], (0o400, 0o200, 0o100, 0o40, 0o20, 0o10, 0o4, 0o2, 0o1)) if c in "rwxst")
+    return m | (perm[3] in "sS") * 0o4000 | (perm[6] in "sS") * 0o2000 | (perm[9] in "tT") * 0o1000
+
+
 want = {}
 for line in open(manifest):
     p, t, m, frm, *src = line.rstrip("\n").split(" ", 4)
@@ -1287,18 +1387,22 @@ seen = set()
 for line in open(listing):
     c = line.split()
     perm, owner = c[0], c[1]
-    name = next(x for x in c if x.startswith("squashfs-root"))
-    p = "." + name[len("squashfs-root"):]
+    name = next(x for x in c if x == pre or x.startswith(pre + "/"))
+    p = "." + name[len(pre):]
     if p == ".":
         continue
     seen.add(p)
     t = {"d": "d", "-": "f", "l": "l"}.get(perm[0], perm[0])
     if p not in want:
-        print(f"{p}: in the image, not built")
+        if not (pre == "." and p == "./lost+found" and perm == "drwx------" and owner == "0/0"):
+            print(f"{p}: in the image, not built")
         continue
     wt, wm, src = want[p]
     full = os.path.join(root, p[2:])
-    mode = stat.S_IMODE(os.lstat(full).st_mode)
+    if not os.path.lexists(full):
+        print(f"{p}: listed, not unpacked")
+        continue
+    mode = pmode(perm) if pre == "." else stat.S_IMODE(os.lstat(full).st_mode)
     if owner != "0/0":
         print(f"{p}: owner {owner}")
     if "s" in perm[1:].lower() or mode & 0o6000:
@@ -1332,6 +1436,11 @@ EOF
     [[ ! -e $t/rn/usr/libexec/funeos-cardfw ]] || tar_rows "$t/rn"
     init_exit "$t/rn" "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"
     syntax "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK" "$t/rn"/usr/libexec/*.sh
+    read -r -a extra <<< "$(conf scripts)"
+    if ((${#extra[@]})); then
+        syntax "${extra[@]/#/$repo/}"
+        echo "fw-$b: ${extra[*]} parse with sh -n"
+    fi
     [[ $(cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" &&
         $(cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "vfat.opts or card.opts differs from player/board/$b.h"
@@ -1385,7 +1494,7 @@ EOF
     if [[ ${bringup:-0} == 1 ]]; then
         [[ -f $t/rn/$(conf bringup) ]] || die "bring up image without /$(conf bringup)"
         echo "fw-$b: bring up: /$(conf bringup) present, no healthy or shutdown A/B refill, every boot costs an SPL try"
-    else
+    elif [[ -n $(conf bringup) ]]; then
         [[ ! -e $t/rn/$(conf bringup) ]] || die "/$(conf bringup) in a normal image"
         echo "fw-$b: no /$(conf bringup) (normal image)"
     fi

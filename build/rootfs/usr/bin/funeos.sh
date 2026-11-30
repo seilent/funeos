@@ -34,6 +34,11 @@ case $board in
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
+    dx160)
+        fam=dx160 k=$r/sys/kernel/config/usb_gadget/funeos chost=ff0c0000.dwmmc
+        as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
+        bl=$r/sys/class/backlight/backlight/brightness blv=50
+        ;;
     *) fam=none ;;
 esac
 dname="fune ${board:-noboard}"
@@ -50,7 +55,7 @@ rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
 build=
-if [ $fam = x1600 ] || [ $fam = a105 ]; then
+if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ]; then
     if [ $fam = x1600 ]; then
         read -r build 2> /dev/null < "$r/etc/funeos/build"
     fi
@@ -73,6 +78,7 @@ seen_s=0
 fifo=0
 checked=0
 killed=0
+orphan=0
 rtk=0
 crec=0
 dkill=0
@@ -298,7 +304,7 @@ crash_take() {
 
 group() {
     local x a b s y
-    for x in "$pr/$child/task/"*; do
+    for x in "$pr/${1:-$child}/task/"*; do
         read -r a b s y 2> /dev/null < "$x/stat" || continue
         [ "$s" = Z ] || return 0
     done
@@ -679,7 +685,7 @@ poll() {
 }
 
 lock_take() {
-    local i p q s
+    local i p q s w
     for i in 1 2 3; do
         if mkdir "$lock" 2>/dev/null; then
             echo $$ > "$lock/pid.tmp" && mv "$lock/pid.tmp" "$lock/pid" && return 0
@@ -701,6 +707,13 @@ lock_take() {
         if alive "$q"; then
             say "stale lock of $p, killing orphan $q"
             kill -9 "$q"
+            orphan=1
+            w=0
+            while group "$q" && [ $w -lt 25 ]; do
+                sleep 0.2
+                w=$((w + 1))
+            done
+            group "$q" && say "orphan $q still running after 5 s"
         fi
         rm -rf "$s"
     done
@@ -775,7 +788,7 @@ quit() {
         [ -w "$led/red/trigger" ] && echo breathing 2> /dev/null > "$led/red/trigger"
         [ -w "$led/blue/brightness" ] && echo 0 2> /dev/null > "$led/blue/brightness"
     fi
-    if [ $fam != ap80 ]; then
+    if [ $fam != ap80 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ]; then
         sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1 ||
             say "funeos-wifi down failed, exit $?"
     fi
@@ -858,7 +871,9 @@ devtrust() {
 }
 
 fix_words() {
-    if [ -n "$kept" ]; then
+    if [ $fam = dx160 ]; then
+        echo "Install it again over USB."
+    elif [ -n "$kept" ]; then
         echo "Flash it with the button recovery."
         echo "Hold Volume Up at power on."
     else
@@ -989,6 +1004,10 @@ crashnet() {
         w="$w, c $c"
     fi
     [ $fam = a105 ] && to_rec "$w" "$l" "$q"
+    if [ $fam = dx160 ]; then
+        say "$w, dx160, no recovery"
+        crash_dead "$q" "$l"
+    fi
     if [ $fam = x1600 ]; then
         cardfw_net
         if ! put "$d/crashnet.build" "$build"; then
@@ -1011,7 +1030,7 @@ crashnet() {
 }
 
 crash_dead() {
-    local lm= a b
+    local lm= a= b=
     if [ $fam = x1600 ]; then
         card force
         kept_k "$sd"
@@ -1759,6 +1778,18 @@ watch() {
     marks exit
 }
 
+touch_pair() {
+    local b f
+    read -r b 2> /dev/null < "$r/etc/funeos/touchfb"
+    [ -n "$b" ] || return 0
+    f=$r/sys/class/graphics/$b/blank
+    if [ ! -e "$t/funeos.touchoff" ]; then
+        echo 4 2> /dev/null > "$f" || say "touch suspend not written to $f"
+    fi
+    echo 0 2> /dev/null > "$f" || say "touch resume not written to $f"
+    rm -f "$t/funeos.touchoff"
+}
+
 jrun() {
     local rc=0 h=$hung
     [ -f "$r/usr/libexec/funeos-datafw" ] || return 0
@@ -1793,6 +1824,20 @@ data_stop() {
         return 1
     fi
     crash_dead "data partition $dwhy" "The data partition is $dwhy."
+}
+
+data_mark() {
+    local x m y p v=
+    [ $fam = dx160 ] || return 0
+    p=$(readlink -f "$r/data")
+    while read -r x m y x; do
+        [ "$m" = "$p" ] && read -r v 2> /dev/null < "$p/.funeos-data"
+    done < "$r/proc/mounts"
+    [ "$v" = dx160 ] && return 0
+    tell "data mark ${v:-not found}, loader"
+    echo loader 2> /dev/null > "$r/tmp/funeos-rebootcmd" || tell "loader word not written"
+    "$r/sbin/reboot"
+    exit 0
 }
 
 settle() {
@@ -2358,6 +2403,7 @@ launch() {
     fi
     trap '' USR1
     [ -e "$t/funeos.booted" ] || b1=1
+    data_mark
     if [ -x "$r/usr/bin/adbon" ]; then
         read -r u 2>/dev/null < "$k/UDC"
         if [ -z "$u" ] && { [ $fam = x1600 ] || [ $fam = none ]; }; then
@@ -2393,6 +2439,7 @@ launch() {
         exit 1
     fi
     lock_take || exit 0
+    { [ -e "$t/funeos.touchoff" ] || [ $orphan = 1 ]; } && touch_pair
     wd_open
     rkey $b1
     data_stop && settle && mkdir -p "$d"
@@ -2456,7 +2503,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     crash_take left
     taint_notice
     [ $first = 0 ] || pmu_boot
-    if [ $fam = x1600 ] && [ $first = 1 ] && [ "$(num "$runs")" != 0 ] && ! crash_sign; then
+    if { [ $fam = x1600 ] || [ $fam = dx160 ]; } && [ $first = 1 ] && [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
     fi
@@ -2496,6 +2543,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         elif [ $n -ge 3 ]; then
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
+            elif [ $fam = dx160 ]; then
+                crashnet $n
             elif ! recovery_gate; then
                 quit "crash net"
             elif put_n 0; then
@@ -2574,6 +2623,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         put "$lock/child" "$child"
         say "start $child $bin $arg n $((n + 1)) c $c"
         watch
+        touch_pair
         rm -f "$lock/child"
         child=
         taint_check

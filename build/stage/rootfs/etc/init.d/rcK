@@ -98,7 +98,7 @@ down_mark() {
 
 touch_off() {
     local b
-    read -r b 2> /dev/null < "$r/etc/funeos/touchfb" || return 0
+    read -r b 2> /dev/null < "$r/etc/funeos/touchfb"
     [ -z "$b" ] || [ -e "$t/funeos.touchoff" ] || echo 4 2> /dev/null > "$r/sys/class/graphics/$b/blank"
 }
 

@@ -542,10 +542,10 @@ void BtCore::retarget(int64_t now)
         m_.pending = BtWindow::None;
         m_.pair_target.clear();
         for (auto& d : m_.devices)
-            if (d.window_paired) {
-                d.window_paired = false;
-                if (!m_.adapter.empty() && d.path != m_.last_phone)
-                    call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(d.path)});
+            if (d.window_paired && !(d.source_paired && d.paired_at >= 0 && now - d.paired_at < kBtResolveMs)) {
+                d.window_paired = d.source_paired = false;
+                if (d.path != m_.last_phone)
+                    remove_device(d.path, "scope exit before its services");
             }
         run_clear();
         watch_ = Watch();
@@ -1814,10 +1814,10 @@ void BtCore::begin_exit(int64_t now)
     bonding_end_ = -1;
     m_.pair_target.clear();
     for (auto& d : m_.devices)
-        if (d.window_paired) {
+        if (d.window_paired && !d.source_paired) {
             d.window_paired = false;
-            if (!hosted_ && !m_.adapter.empty() && d.path != m_.last_phone)
-                call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(d.path)});
+            if (!hosted_ && d.path != m_.last_phone)
+                remove_device(d.path, "stack exit before its services");
         }
     sw_ = Switch();
     run_clear();

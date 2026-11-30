@@ -13,7 +13,8 @@ or hold Play while it boots.
 ## Devices
 
 It started on the AP80. Then I bought a TempoTec V1, which is simply the better device. AP80 work is halted. Other
-devices come once I have them.
+devices come once I have them.  
+Support for NW-A30 ~ 50, NW-A105, DX160 will be added.  
 
 ## Install
 

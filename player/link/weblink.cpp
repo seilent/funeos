@@ -2117,16 +2117,19 @@ void LinkServer::up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now)
     std::vector<UpGone>& gone = up_gone_[p.gen];
     bool open = false;
     std::vector<WebCancel> parts;
+    std::vector<std::string> unknown;
     for (const LinkField* x : ids) {
         uint32_t id = (uint32_t)x->u;
         bool mine = up_ && up_->id == id && up_->gen == p.gen && up_->open;
         auto was = std::find_if(gone.begin(), gone.end(), [&](const UpGone& g) { return g.id == id; });
-        if (!mine && (!cancel || was == gone.end())) {
+        if (!mine && !cancel) {
             p.s->fail(c, proto::err::refused, "not your upload", now);
             return;
         }
         open = open || mine;
-        if (!mine)
+        if (!mine && was == gone.end())
+            unknown.push_back(std::to_string(id));
+        else if (!mine)
             parts.push_back({was->name, id, was->key});
     }
     if (cancel) {
@@ -2173,6 +2176,10 @@ void LinkServer::up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now)
             }
             j.paths.push_back(x->s);
             j.whys.push_back(f::notMade);
+        }
+        for (std::string& id : unknown) {
+            j.paths.push_back(std::move(id));
+            j.whys.push_back(f::notFound);
         }
         j.job = cards_->put_cancel(std::move(parts), std::move(dirs), std::move(named), cards_->mtp());
     } else {
@@ -2401,14 +2408,14 @@ void LinkServer::up_poll(int64_t now)
             break;
         }
         case UpStep::End: {
+            bool told = job.code && !j.ended.empty() && j.ended != "session";
+            if (live && told)
+                p->s->push(proto::msg::CARD_ACK, ack_body(j.id, j.code, j.text), now);
             if (live && job.code)
                 p->s->fail(j.c, job.code, job.text, now);
             else if (live)
                 p->s->reply(j.c, job.body, now);
-            bool told = job.code && !j.ended.empty() && j.ended != "session";
-            if (live && told)
-                p->s->push(proto::msg::CARD_ACK, ack_body(j.id, j.code, j.text), now);
-            if (live && (told || (cur && job.code && job.code != proto::err::crc)))
+            if (live && (told || (cur && job.code)))
                 up_keep(j.gen, j.id, j.part->name, j.part->key);
             for (RunSess& r : run_.sess)
                 if (r.gen == j.gen) {

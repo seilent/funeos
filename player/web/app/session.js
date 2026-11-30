@@ -132,10 +132,6 @@ export class Session {
     return true;
   }
 
-  buffered() {
-    return this.ws ? this.ws.bufferedAmount : 0;
-  }
-
   read(b) {
     this.rx = Date.now();
     this.pinged = 0;

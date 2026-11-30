@@ -19,7 +19,8 @@ export async function walk(entries) {
   const out = { dirs: [], files: [] };
   let n = 0;
   const visit = async (e, base) => {
-    const path = base ? base + '/' + e.name : e.name;
+    const name = e.name.normalize('NFC');
+    const path = base ? base + '/' + name : name;
     if (++n > MAX)
       throw new TooMany(n);
     if (e.isDirectory) {
@@ -50,7 +51,7 @@ export function picked(list) {
   if (files.length > MAX)
     throw new TooMany(files.length);
   for (const f of files) {
-    const path = f.webkitRelativePath || f.name;
+    const path = (f.webkitRelativePath || f.name).normalize('NFC');
     const parts = path.split('/');
     for (let i = 1; i < parts.length; i++) {
       const d = parts.slice(0, i).join('/');

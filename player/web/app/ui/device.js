@@ -639,7 +639,7 @@ export class Device {
       app.fail('upload', { why: 'this device has no card files on the web' });
       return;
     }
-    if (app.uploads.rematch(got))
+    if (app.uploads.rematch(got, dir))
       return;
     if (app.uploads.busy()) {
       app.fail('upload', { why: 'an upload is running: wait for it, or cancel it' });
@@ -673,12 +673,12 @@ export class Device {
       app.fail('upload', e);
       return;
     }
-    if (make)
-      r.mkdir.unshift(dir);
     if (!r.files.length && !r.mkdir.length) {
       this.note('nothing to upload' + (r.skipped.length ? ': ' + r.skipped.length + ' skipped' : ''));
       return;
     }
+    if (make)
+      r.mkdir.unshift(dir);
     const bytes = r.files.reduce((a, f) => a + f.size, 0);
     let p;
     try {
@@ -699,6 +699,7 @@ export class Device {
       return;
     }
     r.card = { total: st.totalMiB || 0, free: st.freeMiB || 0 };
+    r.vfat = st.fs === 'vfat';
     if (!app.uploads.start(dir, r))
       app.fail('upload', { why: 'an upload is running: wait for it, or cancel it' });
   }
@@ -707,8 +708,9 @@ export class Device {
     return new Promise((resolve, reject) => {
       let all = false;
       const gone = () => {
-        this.clashGone = null;
-        reject(new Error('the file exists question was closed'));
+        if (this.clashGone === gone)
+          this.clashGone = null;
+        reject(new Error('cancelled'));
       };
       this.clashGone = gone;
       this.app.shell.dialog((box, close) => {
@@ -1068,7 +1070,7 @@ export class Device {
       say += ', ' + t.failed + ' failed';
     if (b.state === 'running' && rate)
       say += ', ' + card.size(rate) + '/s';
-    const key = [b.state, b.why, b.kept, b.left, b.skipped.length, b.files.length,
+    const key = [b.state, b.why, b.kept, b.left, b.dirsLeft, b.skipped.length, b.files.length,
       b.files.map((f) => f.state + (f.why || '') + f.to).join('\n')].join('|');
     if (key === this.uqKey && this.uqRows && this.uqBatch === b) {
       this.uqSay.textContent = say;
@@ -1100,6 +1102,9 @@ export class Device {
     if (b.left)
       box.appendChild(el('div', 'note f-z9', b.left === 1 ? '1 part stays on the card until the device sweeps it' :
         b.left + ' parts stay on the card until the device sweeps them'));
+    if (b.dirsLeft)
+      box.appendChild(el('div', 'note f-z9', b.dirsLeft === 1 ? '1 new folder stays on the card' :
+        b.dirsLeft + ' new folders stay on the card'));
     const rows = el('div', 'uqrows');
     for (const f of b.files) {
       const r = el('div', 'uqrow' + (f.state === 'cancelled' ? ' off' : ''));
@@ -1107,7 +1112,7 @@ export class Device {
       const bar = el('div', 'bar');
       pr.appendChild(bar);
       const acts = el('span', 'acts');
-      if (f.state === 'queued' || f.state === 'active')
+      if (f.state === 'queued' || (f.state === 'active' && !f.ended))
         acts.appendChild(link('cancel', () => u.cancel(f)));
       else if (f.state === 'failed' && f.file)
         acts.appendChild(link('retry', () => u.retry(f)));
@@ -1126,8 +1131,9 @@ export class Device {
       const r = el('div', 'uqrow off');
       const nm = el('span', 'nm f-sb10', s.path);
       nm.dir = 'auto';
-      add(r, el('span', 'pspace'), nm, el('span', 'sz f-z9', ''), el('span', 'st f-z9', 'skipped, ' + s.why),
-        el('span', 'acts'));
+      const st = el('span', 'st f-z9', 'skipped, ' + s.why);
+      st.title = st.textContent;
+      add(r, el('span', 'pspace'), nm, el('span', 'sz f-z9', ''), st, el('span', 'acts'));
       rows.appendChild(r);
     }
     box.appendChild(rows);

@@ -2,13 +2,13 @@ export const DEPTH = 64;
 export const UNITS = 255;
 export const VFAT_MAX = 4294967295;
 
-const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs'];
+const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs', 'wifi.txt'];
 const ROOT_TAILS = ['.upt', '.sig', '.k', '.push'];
 const JUNK = ['.ds_store', 'thumbs.db', 'desktop.ini'];
 const BAD = '"*:<>?\\|/';
 
 export function fold(s) {
-  return s.toLowerCase();
+  return s.normalize('NFC').toLowerCase();
 }
 
 export function junk(name) {

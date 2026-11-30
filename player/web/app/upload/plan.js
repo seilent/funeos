@@ -1,4 +1,4 @@
-import { fold, junk, pathWhy, join, split, bothName } from './names.js';
+import { fold, junk, nameWhy, pathWhy, join, split, bothName } from './names.js';
 
 export function musicDir(root) {
   const hit = (root || []).find((e) => e.dir && fold(e.name) === 'music');
@@ -110,12 +110,18 @@ export async function plan(drop, target, opt) {
       }
       if (act === 'replace' && !mine) {
         replace = true;
+        to = there.name;
       } else {
         let n = 2;
         while (d.has(bothName(name, n)))
           n++;
         to = bothName(name, n);
         keep = n;
+        const long = nameWhy(to, vfat);
+        if (long) {
+          out.skipped.push({ path: f.path, why: long });
+          continue;
+        }
       }
     }
     d.taken.set(fold(to), { name: to, size: f.size, mine: true });

@@ -342,10 +342,6 @@ export class App {
     return this.main ? this.main.push(name, body, plain) : false;
   }
 
-  buffered() {
-    return this.main ? this.main.buffered() : 0;
-  }
-
   fail(what, e) {
     if (!this.main)
       return;

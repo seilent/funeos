@@ -13,7 +13,7 @@ const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') :
 
 function text(q, files, skipped) {
   return JSON.stringify({
-    v: VERSION, target: q.target, mkdir: q.mkdir || [], made: q.made || [], skipped,
+    v: VERSION, target: q.target, vfat: !!q.vfat, mkdir: q.mkdir || [], made: q.made || [], skipped,
     files: files.map((f) => ({
       path: f.path, to: f.to, name: f.name, keep: f.keep || 0, size: f.size, mtime: f.mtime, replace: !!f.replace,
       state: f.state, why: f.why || '', part: !!f.part, good: f.good || 0, ended: !!f.ended,
@@ -51,7 +51,7 @@ export function load(webId) {
     if (!Number.isSafeInteger(f.good) || f.good < 0 || f.good > f.size || f.good % L.C.fileMarkBytes)
       f.good = 0;
   const skipped = Array.isArray(o.skipped) ? o.skipped.filter((s) => s && typeof s.path === 'string') : [];
-  return { target: o.target, mkdir: strs(o.mkdir), made: strs(o.made), skipped, files };
+  return { target: o.target, vfat: o.vfat === true, mkdir: strs(o.mkdir), made: strs(o.made), skipped, files };
 }
 
 export function drop(webId) {
@@ -63,15 +63,18 @@ export function rematch(q, dropped) {
   let matched = 0;
   let missing = 0;
   for (const f of q.files) {
-    if (!OPEN.has(f.state))
+    const open = OPEN.has(f.state);
+    if (!open && f.state !== 'failed')
       continue;
-    const hit = by.get(f.path + '\n' + f.size + '\n' + f.mtime);
-    if (hit) {
+    const hit = by.get(f.path.normalize('NFC') + '\n' + f.size + '\n' + f.mtime);
+    if (hit)
       f.file = hit.file;
+    if (!open)
+      continue;
+    if (hit)
       matched++;
-    } else {
+    else
       missing++;
-    }
   }
   return { matched, missing };
 }

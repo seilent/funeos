@@ -2,15 +2,13 @@ import * as L from '../link.js';
 import { Sha256 } from '../crypto/sha256.js';
 import * as card from '../card.js';
 import * as Q from './queue.js';
-import { bothName, split, join } from './names.js';
+import { bothName, nameWhy, split, join } from './names.js';
 
 const CHUNK = L.C.fileChunk;
 const MARK = L.C.fileMarkBytes;
 const WINDOW = L.C.fileWindowBytes;
-const HIGH = 1048576;
 const READ = 1048576;
 const RATE_MS = 5000;
-const POLL_MS = 20;
 
 export const PLAYING = 'waiting: the device is playing';
 export const MISMATCH = 'the card copy does not match this file';
@@ -18,13 +16,12 @@ export const UNVERIFIED = 'the device could not verify this file';
 export const LINK = 'the link to the device closed';
 export const UNREAD = 'the file cannot be read: choose it again';
 export const ODD = 'the device answered an offset it should not';
+const DATA_FULL = 'the device has no room for its library files';
 const BUSY = {
   hold: 'card busy', card: 'card busy', cardfw: 'card busy', mtp: 'card busy', usb: 'card busy', idle: 'upload stopped',
   'upload running': 'another browser is uploading', playing: PLAYING,
 };
 const LIVE = new Set(['queued', 'paused', 'active']);
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class Hasher {
   constructor(file, live, pos, h) {
@@ -107,7 +104,8 @@ export class Uploads {
       return;
     this.batch = {
       target: q.target, mkdir: q.mkdir, made: q.made, skipped: q.skipped, kept: true, worked: false, card: null,
-      state: 'stopped', why: 'drop or choose the folder again to go on', gen: 0,
+      vfat: !!q.vfat, state: 'stopped', why: 'drop or choose the folder again in ' + (q.target || 'card') + ' to go on',
+      gen: 0,
       files: q.files.map((f) => Object.assign({ got: 0 }, f, { state: LIVE.has(f.state) ? 'queued' : f.state })),
     };
     this.changed();
@@ -143,9 +141,9 @@ export class Uploads {
     this.merge();
   }
 
-  rematch(dropped) {
+  rematch(dropped, target) {
     const b = this.batch;
-    if (!b || b.state !== 'stopped')
+    if (!b || b.state !== 'stopped' || b.target !== target)
       return false;
     const m = Q.rematch(b, dropped);
     if (!m.matched)
@@ -170,7 +168,7 @@ export class Uploads {
       Q.drop(this.app.hello.webId);
     this.batch = {
       target, mkdir: planned.mkdir.slice(), made: [], skipped: planned.skipped.slice(), kept: true, worked: false,
-      card: planned.card || null, state: 'running', why: '', gen: 0,
+      card: planned.card || null, vfat: !!planned.vfat, state: 'running', why: '', gen: 0,
       files: planned.files.map((f) => Object.assign({ state: 'queued', got: 0 }, f)),
     };
     this.samples = [];
@@ -261,10 +259,8 @@ export class Uploads {
         }
         made = false;
       }
-      if (made) {
+      if (made)
         b.made.push(d);
-        this.save();
-      }
       if (b.gen !== g)
         continue;
       b.worked = true;
@@ -293,11 +289,6 @@ export class Uploads {
       }
       await this.file(b, f);
     }
-  }
-
-  async drain() {
-    while (!document.hidden && this.app.buffered() > HIGH)
-      await wait(POLL_MS);
   }
 
   until(f, ok) {
@@ -338,10 +329,14 @@ export class Uploads {
       return;
     }
     if (!on()) {
-      if (f.state === 'cancelled')
+      if (f.state === 'cancelled') {
         this.drop([r.id]);
-      else
-        this.close(r.id);
+        return;
+      }
+      f.part = true;
+      f.pid = r.id;
+      this.save();
+      this.close(r.id);
       return;
     }
     b.worked = true;
@@ -365,7 +360,7 @@ export class Uploads {
     if (at === f.good && f.goodHash) {
       hs = new Hasher(f.file, live, at, f.goodHash);
     } else {
-      hs = new Hasher(f.file, live);
+      hs = at > f.good && f.goodHash ? new Hasher(f.file, live, f.good, f.goodHash) : new Hasher(f.file, live);
       f.goodHash = null;
       hs.to(at).then(() => {
         if (live() && hs.pos === at)
@@ -400,7 +395,6 @@ export class Uploads {
         f.got = at;
         this.sample(n);
         this.changed();
-        await this.drain();
       }
       if (!live())
         return;
@@ -419,7 +413,9 @@ export class Uploads {
         try {
           m = await this.app.request('CARD_MARK', { id: f.id, offset: at, sha256: hs.h.digest() });
         } catch (e) {
-          if (live())
+          if (live() && e.code === L.E.badValue)
+            await this.failOpen(f, UNVERIFIED);
+          else if (live())
             await this.refused(b, f, e);
           return;
         }
@@ -539,10 +535,11 @@ export class Uploads {
     const b = this.batch;
     if (!b || f.state !== 'failed' || !f.file || !['done', 'running', 'paused', 'waiting'].includes(b.state))
       return;
-    if (f.why === UNVERIFIED)
+    if (f.why === UNVERIFIED || f.why === MISMATCH)
       f.restartNext = true;
     f.state = 'queued';
     f.why = '';
+    f.ended = false;
     if (b.state === 'done')
       b.state = 'running';
     this.save();
@@ -556,6 +553,7 @@ export class Uploads {
     if (!b)
       return;
     const list = (f ? [f] : b.files).filter((x) => x.state !== 'done' && (f || x.state !== 'cancelled'));
+    const ending = list.filter((x) => x.state === 'active' && x.ended);
     const ids = list.filter((x) => x.pid).map((x) => x.pid);
     b.left = (b.left || 0) + list.filter((x) => x.part && !x.pid).length;
     for (const x of list) {
@@ -577,9 +575,17 @@ export class Uploads {
       this.save();
     }
     this.changed();
-    if (ids.length || body.path)
-      await this.hold(card.ops(this.app, 'cancel', {}, 'path', body.path || [], undefined, { upload: ids })
+    if (ids.length || body.path) {
+      const r = await this.hold(card.ops(this.app, 'cancel', {}, 'path', body.path || [], undefined, { upload: ids })
         .catch((e) => this.app.fail('cancel', e)));
+      const kept = r ? (r.failedWhy || []).filter((w) => w === 'notMade').length : 0;
+      if (kept)
+        b.dirsLeft = (b.dirsLeft || 0) + kept;
+    }
+    for (const x of ending)
+      if (await this.landed(x))
+        x.state = 'done';
+    this.changed();
     if (f && b.state === 'running')
       this.run();
   }
@@ -625,7 +631,7 @@ export class Uploads {
     const c = a.code;
     const text = a.text || '';
     if (c === 'noSpace')
-      this.halt(b, f, this.fullWhy());
+      this.halt(b, f, text === 'data full' ? DATA_FULL : this.fullWhy());
     else if (c === 'noCard')
       this.halt(b, f, 'card out');
     else if (c === 'busy')
@@ -683,25 +689,45 @@ export class Uploads {
 
   async refused(b, f, e) {
     const E = L.E;
-    if (f && e.code === E.exists && f.ended && await this.landed(f)) {
-      f.state = 'done';
-      f.id = undefined;
-      this.save();
-      this.changed();
-      return;
+    if (f && e.code === E.exists && f.ended) {
+      const g = b.gen;
+      const got = await this.landed(f);
+      if (b.gen !== g || f.state !== 'active')
+        return;
+      if (got) {
+        f.state = 'done';
+        f.id = undefined;
+        this.save();
+        this.changed();
+        return;
+      }
     }
     if (f && e.code === E.exists && f.keep) {
       f.keep++;
       const [dir] = split(f.to);
-      f.to = join(dir, bothName(f.name, f.keep));
+      const to = bothName(f.name, f.keep);
+      const long = nameWhy(to, b.vfat);
+      if (long) {
+        this.fail(f, long);
+        return;
+      }
+      f.to = join(dir, to);
       f.state = 'queued';
       this.save();
       return;
     }
     if (f && e.code === E.crc && !f.restarted) {
       f.restartNext = true;
+      f.ended = false;
       f.state = 'queued';
       f.id = undefined;
+      return;
+    }
+    const own = e.code === undefined ? e.message : e.code === E.notFound ? 'its folder is not on the card' :
+      e.code === E.busy && e.why === 'in use' ? 'in use by the player' :
+        e.code === E.refused && e.why === 'locked' ? 'a name the device keeps for itself' : '';
+    if (f && own) {
+      this.fail(f, own);
       return;
     }
     if (e.code === E.busy) {
@@ -709,7 +735,7 @@ export class Uploads {
       return;
     }
     if (e.code === E.noSpace) {
-      this.halt(b, f, this.fullWhy());
+      this.halt(b, f, e.why === 'data full' ? DATA_FULL : this.fullWhy());
       return;
     }
     if (e.code === E.noCard) {

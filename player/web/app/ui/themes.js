@@ -1,14 +1,16 @@
-import { area } from '../store.js';
+import { area, save, forget } from '../store.js';
 
 export const KEY = 'funeos-web/theme';
 export const PICKS = ['system', 'dark', 'light'];
 export const SCALE_KEY = 'funeos-web/scale';
 export const SCALES = ['auto', '100', '125', '150', '175', '200'];
+const PROBE = 'funeos-web/probe';
 
 let held = null;
 let heldScale = null;
 const seen = new Set();
 const scaled = new Set();
+const keeps = save(PROBE, '1') && forget(PROBE);
 
 export function pick() {
   if (held)
@@ -31,7 +33,7 @@ export function look() {
 }
 
 export function kept() {
-  return held === null;
+  return held === null && keeps;
 }
 
 function apply() {
@@ -90,7 +92,7 @@ export function scaleAuto() {
 }
 
 export function scaleKept() {
-  return heldScale === null;
+  return heldScale === null && keeps;
 }
 
 export function setScale(p) {

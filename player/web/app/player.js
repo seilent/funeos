@@ -2,10 +2,12 @@ import * as L from './link.js';
 import * as codec from './codec.js';
 import { hex } from './bytes.js';
 import { Pages } from './lib.js';
+import { biquad } from './eq.js';
 
 const SAMPLE_MS = L.C.webSampleMs;
 const MAX = L.C.playMaxTracks;
 const RESTART_MS = 3000;
+const GAIN_MB = 5100;
 export const SLEEPS = [15, 30, 45, 60, 90];
 
 function mix(a, from) {
@@ -38,9 +40,20 @@ export class Player {
     this.waitPre = false;
     this.cut = false;
     this.unplayable = new Set();
+    this.ctx = null;
+    this.gain = null;
+    this.wired = null;
+    this.nodes = [];
+    this.rg = 'off';
     this.audio = this.make();
     this.spare = this.make();
     app.on('STATE', (s) => this.state(s));
+    app.on('SETTINGS', (b) => {
+      const m = /^replaygain=(.*)$/m.exec(b.text || '');
+      this.rg = m ? m[1] : 'off';
+      this.regain();
+    });
+    app.eq.on(() => this.wire());
     app.on('lost', () => {
       this.unplayable.clear();
       this.stop('lost');
@@ -99,6 +112,7 @@ export class Player {
   }
 
   async playView(view, parent, start) {
+    this.wake();
     const at = Math.max(0, start || 0);
     const p = new Pages(this.app, view, parent);
     await p.range(at, at + 1);
@@ -305,6 +319,7 @@ export class Player {
   }
 
   async go(i) {
+    this.wake();
     this.end();
     this.unskip();
     this.cut = false;
@@ -367,7 +382,9 @@ export class Player {
     }
     const begin = rep.beginMs || 0;
     const end = rep.endMs || 0;
-    this.play = { id: rep.playId, begin, end, dur: rep.durationMs || 0, mime: rep.mime };
+    this.play = { id: rep.playId, begin, end, dur: rep.durationMs || 0, mime: rep.mime, gainTrack: rep.gainTrack || 0,
+      gainAlbum: rep.gainAlbum || 0 };
+    this.regain();
     this.sentAt = 0;
     if (pre) {
       const old = this.audio;
@@ -495,6 +512,7 @@ export class Player {
     if (name === 'toggle') {
       if (!this.play)
         return;
+      this.wake();
       if (this.audio.paused)
         this.audio.play().catch(() => {});
       else
@@ -545,6 +563,60 @@ export class Player {
     this.repeat = v === 'all' ? 'all' : 'off';
     this.prefetch();
     this.changed();
+  }
+
+  wake() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended')
+        this.ctx.resume().catch(() => {});
+      return;
+    }
+    if (!globalThis.AudioContext)
+      return;
+    this.ctx = new AudioContext();
+    this.gain = this.ctx.createGain();
+    for (const a of [this.audio, this.spare])
+      this.ctx.createMediaElementSource(a).connect(this.gain);
+    this.regain();
+    this.wire();
+  }
+
+  wire() {
+    if (!this.ctx)
+      return;
+    const set = this.app.eq.set();
+    const key = JSON.stringify(set);
+    if (key === this.wired)
+      return;
+    this.wired = key;
+    const nodes = [];
+    if (set.preamp) {
+      const g = this.ctx.createGain();
+      g.gain.value = 10 ** (set.preamp / 20);
+      nodes.push(g);
+    }
+    for (const b of set.bands) {
+      const c = biquad(b, this.ctx.sampleRate);
+      if (c)
+        nodes.push(this.ctx.createIIRFilter([c[0], c[1], c[2]], [1, c[3], c[4]]));
+    }
+    this.gain.disconnect();
+    for (const n of this.nodes)
+      n.disconnect();
+    this.nodes = nodes;
+    let at = this.gain;
+    for (const n of [...nodes, this.ctx.destination]) {
+      at.connect(n);
+      at = n;
+    }
+  }
+
+  regain() {
+    if (!this.gain)
+      return;
+    const p = this.play;
+    const mb = !p ? 0 : this.rg === 'track' ? p.gainTrack : this.rg === 'album' ? p.gainAlbum : 0;
+    this.gain.gain.value = 10 ** (Math.max(-GAIN_MB, Math.min(GAIN_MB, mb)) / 2000);
   }
 
   volume(pct) {

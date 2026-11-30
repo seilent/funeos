@@ -1,6 +1,7 @@
 import { el, add, clear, icon } from './dom.js';
 import * as themes from './themes.js';
 import { ROW, scrollbar } from './list.js';
+import { gridMilliHz } from '../eq.js';
 
 const THEMES = [['system', 'follow system'], ['dark', 'dark'], ['light', 'light']];
 const GROUPS = [['software', 'software'], ['device', 'device']];
@@ -52,13 +53,8 @@ function choice(cls, label, on, pick, disabled, key) {
   return c;
 }
 
-const SIXTH = [65536, 73562, 82570, 92682, 104032, 116772];
-
 export function bandHz(grid) {
-  const k = grid - 34;
-  const oct = k >= 0 ? Math.floor(k / 6) : -Math.floor((-k + 5) / 6);
-  const v = 1000000 * SIXTH[k - oct * 6];
-  const mhz = Math.floor(((oct >= 0 ? v * 2 ** oct : Math.floor((v + 2 ** (-oct - 1)) / 2 ** -oct)) + 32768) / 65536);
+  const mhz = gridMilliHz(grid);
   const hz = Math.floor((mhz + 500) / 1000);
   if (hz < 1000)
     return hz + ' Hz';
@@ -161,7 +157,7 @@ export class Settings {
       this.live = lines(b.text);
       this.redraw();
     });
-    app.on('EQ', (b) => this.eqPush(b));
+    app.eq.on(() => this.redraw());
     app.on('lost', () => this.reset());
     themes.onLook(() => this.redraw());
   }
@@ -171,7 +167,6 @@ export class Settings {
     this.pivots = [];
     this.values = new Map();
     this.live = new Map();
-    this.eqs = new Map();
     this.drop();
   }
 
@@ -203,28 +198,6 @@ export class Settings {
     for (let k = 0; k < rows.length; k++)
       p.rows[(b.offset || 0) + k] = rows[k];
     p.count = b.pivotCount;
-    if (!b.more)
-      this.redraw();
-  }
-
-  eqPush(b) {
-    const slot = b.slot !== undefined ? b.slot : String(b.output);
-    const prev = this.eqs.get(slot) || { profiles: [], graphics: [] };
-    const e = Object.assign({}, prev, { key: b.key, mode: b.mode, graphicKey: b.graphicKey, on: b.on });
-    for (const k of ['gains', 'gainMin10', 'gainMax10'])
-      if (b[k] !== undefined)
-        e[k] = b[k];
-    if (b.total !== undefined && b.profile)
-      for (let k = 0; k < b.profile.length; k++)
-        e.profiles[(b.offset || 0) + k] = b.profile[k];
-    if (b.total !== undefined)
-      e.profiles.length = Math.min(e.profiles.length, b.total);
-    if (b.graphicName)
-      for (let k = 0; k < b.graphicName.length; k++)
-        e.graphics[(b.graphicOffset || 0) + k] = b.graphicName[k];
-    if (b.graphicTotal !== undefined)
-      e.graphics.length = Math.min(e.graphics.length, b.graphicTotal);
-    this.eqs.set(slot, e);
     if (!b.more)
       this.redraw();
   }
@@ -477,7 +450,7 @@ export class Settings {
   }
 
   eqView(slot) {
-    const e = this.eqs.get(slot);
+    const e = this.app.eq.get(slot);
     const st = this.eqStaged.get(slot);
     if (!e || !st)
       return e;

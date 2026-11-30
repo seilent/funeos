@@ -19,6 +19,7 @@ import { Settings } from './ui/settings.js';
 import { Device } from './ui/device.js';
 import { Drag } from './ui/drag.js';
 import { Player } from './player.js';
+import { Eq } from './eq.js';
 import { Uploads } from './upload/run.js';
 import { MiniGauge } from './ui/gauge.js';
 
@@ -43,6 +44,7 @@ export class App {
     this.music = new Music(this);
     this.menu = new Menu(document.getElementById('frame'));
     this.drag = new Drag(document.getElementById('frame'));
+    this.eq = new Eq(this);
     this.player = new Player(this);
     this.uploads = new Uploads(this);
     this.gauge = new MiniGauge(this);

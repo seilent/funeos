@@ -70,7 +70,7 @@ export class Transport {
 
   send(cmd, extra = {}) {
     const p = this.app.player;
-    if (p && p.active() && ['toggle', 'next', 'prev', 'seek'].includes(cmd)) {
+    if (p && p.active() && ['toggle', 'next', 'prev', 'seek', 'shuffle', 'repeat'].includes(cmd)) {
       p.cmd(cmd, extra);
       this.times();
       return Promise.resolve();
@@ -245,12 +245,6 @@ export class Transport {
     this.frame.classList.toggle('playing', !!st.playing);
     this.b.rep.classList.toggle('on', !!st.repeat && st.repeat !== 'off');
     this.b.shuf.classList.toggle('on', !!st.shuffle);
-    const only = st.browser ? 'only for ' + (this.app.devName || '') : '';
-    for (const [k, name] of [['rep', 'Repeat'], ['shuf', 'Shuffle']]) {
-      this.b[k].disabled = !!st.browser;
-      this.b[k].title = only;
-      this.b[k].setAttribute('aria-label', only ? name + ', ' + only : name);
-    }
     this.b.play.setAttribute('aria-label', st.playing ? 'Pause' : 'Play');
     if (this.look)
       this.draw(this.look);

@@ -5,13 +5,27 @@ import { Pages } from './lib.js';
 
 const SAMPLE_MS = L.C.webSampleMs;
 const MAX = L.C.playMaxTracks;
+const RESTART_MS = 3000;
 export const SLEEPS = [15, 30, 45, 60, 90];
+
+function mix(a, from) {
+  for (let i = a.length - 1; i > from; i--) {
+    const j = from + Math.floor(Math.random() * (i - from + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 export class Player {
   constructor(app) {
     this.app = app;
     this.queue = [];
     this.at = -1;
+    this.shuffle = false;
+    this.repeat = 'off';
+    this.made = 0;
+    this.fails = 0;
+    this.skipT = 0;
     this.play = null;
     this.ears = new Set();
     this.sleepT = 0;
@@ -73,7 +87,7 @@ export class Player {
   }
 
   active() {
-    return !!this.play || !!this.asking;
+    return !!this.play || !!this.asking || !!this.skipT;
   }
 
   row() {
@@ -85,8 +99,10 @@ export class Player {
   }
 
   async playView(view, parent, start) {
-    const from = Math.max(0, start || 0);
+    const at = Math.max(0, start || 0);
     const p = new Pages(this.app, view, parent);
+    await p.range(at, at + 1);
+    const from = p.total === null ? at : Math.max(0, Math.min(at, p.total - MAX));
     const rows = await p.range(from, from + MAX);
     p.drop();
     if (p.error || p.stale) {
@@ -98,12 +114,24 @@ export class Player {
       this.app.fail('play in browser', { why: 'nothing to play' });
       return;
     }
-    this.playRows(list, 0);
+    this.playRows(list, Math.max(0, list.indexOf(rows[at])));
+  }
+
+  fresh(rows) {
+    return rows.map((r) => Object.assign({}, r, { n: this.made++ }));
   }
 
   playRows(rows, start) {
-    this.queue = rows.map((r) => Object.assign({}, r));
-    this.go(start || 0);
+    const list = this.fresh(rows);
+    let i = start || 0;
+    if (this.shuffle && i < list.length) {
+      list.unshift(...list.splice(i, 1));
+      mix(list, 1);
+      i = 0;
+    }
+    this.queue = list;
+    this.fails = 0;
+    this.go(i);
   }
 
   async addView(view, parent) {
@@ -123,7 +151,14 @@ export class Player {
 
   add(rows) {
     const room = Math.max(0, MAX - this.queue.length);
-    this.queue.push(...rows.slice(0, room).map((r) => Object.assign({}, r)));
+    const list = this.fresh(rows.slice(0, room));
+    if (!this.shuffle)
+      this.queue.push(...list);
+    else if (!this.queue.length)
+      this.queue = mix(list, 0);
+    else
+      for (const r of list)
+        this.queue.splice(this.at + 1 + Math.floor(Math.random() * (this.queue.length - this.at)), 0, r);
     this.prefetch();
     this.changed();
   }
@@ -160,15 +195,23 @@ export class Player {
     }
   }
 
-  next(i) {
-    let j = i + 1;
-    while (j < this.queue.length && this.blocked(this.queue[j]))
-      j++;
-    return j < this.queue.length ? j : -1;
+  step(i, d) {
+    const n = this.queue.length;
+    for (let k = 1; k <= n; k++) {
+      let j = i + d * k;
+      if (j < 0 || j >= n) {
+        if (this.repeat !== 'all')
+          return -1;
+        j = (j % n + n) % n;
+      }
+      if (!this.blocked(this.queue[j]))
+        return j;
+    }
+    return -1;
   }
 
   wanted() {
-    const j = this.play ? this.next(this.at) : -1;
+    const j = this.play && this.sleep !== 'track' ? this.step(this.at, 1) : -1;
     return j < 0 ? null : this.queue[j];
   }
 
@@ -223,6 +266,10 @@ export class Player {
       this.at--;
     else if (i > this.at && j <= this.at)
       this.at++;
+    if (!this.shuffle)
+      this.queue.forEach((x, k) => {
+        x.n = k;
+      });
     this.prefetch();
     this.changed();
   }
@@ -235,7 +282,8 @@ export class Player {
     if (i < this.at)
       this.at--;
     if (was && this.play) {
-      this.go(i);
+      this.at = i - 1;
+      this.advance();
       return;
     }
     if (was)
@@ -258,6 +306,7 @@ export class Player {
 
   async go(i) {
     this.end();
+    this.unskip();
     this.cut = false;
     while (i < this.queue.length && this.blocked(this.queue[i]))
       i++;
@@ -291,6 +340,10 @@ export class Player {
         this.app.fail('play in browser', e);
         r.off = true;
         r.why = e.code === L.E.badValue ? 'not playable here' : e.why || 'refused';
+        if (e.code === L.E.badValue || e.code === L.E.notFound) {
+          this.advance();
+          return;
+        }
       }
       this.changed();
       return;
@@ -309,7 +362,7 @@ export class Player {
       this.app.push('WEB_PLAY_END', { playId: rep.playId });
       if (pre)
         this.clear(this.spare);
-      this.go(this.at + 1);
+      this.advance();
       return;
     }
     const begin = rep.beginMs || 0;
@@ -325,6 +378,7 @@ export class Player {
       this.audio.src = this.url(rep);
     }
     this.audio.play().then(() => {
+      this.fails = 0;
       if (begin && this.audio.currentTime * 1000 < begin - 500)
         this.audio.currentTime = begin / 1000;
     }, () => {
@@ -377,16 +431,41 @@ export class Player {
       this.setSleep(null);
       return;
     }
-    this.go(this.at + 1);
+    this.fails = 0;
+    this.advance();
+  }
+
+  advance() {
+    const j = this.step(this.at, 1);
+    this.go(j < 0 ? this.queue.length : j);
   }
 
   broke() {
     if (!this.play)
       return;
+    const e = this.audio.error;
+    const bad = !!e && (e.code === MediaError.MEDIA_ERR_DECODE || e.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
     this.end();
+    if (bad && ++this.fails < this.queue.length) {
+      this.app.fail('play in browser', { why: 'not playable here' });
+      this.skipT = setTimeout(() => {
+        this.skipT = 0;
+        if ((this.app.state || {}).playing)
+          this.changed();
+        else
+          this.advance();
+      }, L.C.pushGateMs);
+      this.changed();
+      return;
+    }
     this.cut = true;
     this.app.shell.say('player', 'the stream ended');
     this.changed();
+  }
+
+  unskip() {
+    clearTimeout(this.skipT);
+    this.skipT = 0;
   }
 
   end() {
@@ -399,9 +478,17 @@ export class Player {
 
   stop() {
     this.end();
+    this.unskip();
     this.asking = null;
     this.dropPre();
     this.changed();
+  }
+
+  seekStart() {
+    if (!this.play)
+      return;
+    this.sample(false);
+    this.audio.currentTime = this.play.begin / 1000;
   }
 
   cmd(name, extra) {
@@ -413,21 +500,50 @@ export class Player {
       else
         this.audio.pause();
     } else if (name === 'next') {
-      this.go(this.at + 1);
+      const j = this.step(this.at, 1);
+      if (j >= 0)
+        this.go(j);
     } else if (name === 'prev') {
-      if (this.position() > 3000) {
-        this.sample(false);
-        this.audio.currentTime = this.play.begin / 1000;
-      } else {
-        this.go(Math.max(0, this.at - 1));
-      }
+      const j = this.position() >= RESTART_MS ? -1 : this.step(this.at, -1);
+      if (j >= 0)
+        this.go(j);
+      else
+        this.seekStart();
     } else if (name === 'seek') {
       if (this.play) {
         this.sample(false);
         this.audio.currentTime = (this.play.begin + extra.seekMs) / 1000;
       }
       return;
+    } else if (name === 'shuffle') {
+      this.setShuffle(!!extra.on);
+      return;
+    } else if (name === 'repeat') {
+      this.setRepeat(extra.repeat);
+      return;
     }
+    this.changed();
+  }
+
+  setShuffle(on) {
+    if (on === this.shuffle)
+      return;
+    this.shuffle = on;
+    const r = this.row();
+    if (on) {
+      const rest = this.queue.filter((x) => x !== r).sort((a, b) => a.n - b.n);
+      this.queue = r ? [r, ...mix(rest, 0)] : mix(rest, 0);
+    } else {
+      this.queue.sort((a, b) => a.n - b.n);
+    }
+    this.at = r ? this.queue.indexOf(r) : -1;
+    this.prefetch();
+    this.changed();
+  }
+
+  setRepeat(v) {
+    this.repeat = v === 'all' ? 'all' : 'off';
+    this.prefetch();
     this.changed();
   }
 
@@ -444,12 +560,14 @@ export class Player {
         this.audio.pause();
         this.stop('sleep');
       }, v * 60000);
+    this.prefetch();
     this.changed();
   }
 
   state(s) {
-    if (s.playing && (this.play || this.cut || this.pre)) {
+    if (s.playing && (this.play || this.cut || this.pre || this.skipT)) {
       this.end();
+      this.unskip();
       this.dropPre();
       this.cut = false;
       this.app.shell.say('player', 'playing on the device');
@@ -472,7 +590,7 @@ export class Player {
     return {
       track: r.first, title: r.name, artist: r.artist || '', album: r.album || '', durationMs: this.duration(),
       positionMs: this.position(), playing: !!this.play && !this.audio.paused, browser: true,
-      volumePct: Math.round(this.audio.volume * 100), maxVolumePct: 100,
+      volumePct: Math.round(this.audio.volume * 100), maxVolumePct: 100, shuffle: this.shuffle, repeat: this.repeat,
     };
   }
 }

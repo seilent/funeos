@@ -35,7 +35,8 @@ tree_hash() {
                 find . -type f \( -name 'ap80*' -o -path './initramfs-ap80/*' \) ! -name '*.pyc'
             } | LC_ALL=C sort -u | tr '\n' '\0'
         else
-            find . -type f ! -name '*.pyc' ! -name boot-test.sh ! -path './rootfs/etc/*' ! -name 'ap80*' ! -name build-ap80.sh \
+            find . -type f ! -name '*.pyc' ! -name boot-test.sh ! -path './rootfs/etc/*' ! -path './configs/ap80-*.config' \
+                ! -path './patches/ap80-*.patch' ! -path './dts/ap80.dts' ! -path './ap80check.py' ! -path './build-ap80.sh' \
                 ! -path './initramfs-ap80/*' -print0 | LC_ALL=C sort -z
         fi | xargs -0 sha256sum
     ) | sha256sum | cut -c1-64

@@ -56,7 +56,7 @@
 .pivrow.sub .tab.sel { font-weight: 700; }
 .piv:focus-visible, .tab:focus-visible, #vol-slider:focus-visible, #mini .sk:focus-visible { outline-offset: 1px; }
 #back:focus-visible, .pivarrow:focus-visible, #devicon:focus-visible, #plicon:focus-visible, #transport > button:focus-visible,
-#vol-mute:focus-visible, #mini .fav:focus-visible, .dlg:focus-visible { outline-offset: 1px; }
+#vol-mute:focus-visible, #mini .fav:focus-visible, .dlg:focus-visible, #player:focus-visible { outline-offset: 1px; }
 .escnote { position: absolute; left: 84px; top: 24px; z-index: 30; translate: 0 -50%; display: none; color: var(--text-soft); pointer-events: none; }
 .escnote.on { display: block; }
 .escnote.out { opacity: 0; transition: opacity 1s ease-out; }
@@ -104,7 +104,12 @@
 #plicon .line { fill: none; stroke: var(--l); }
 #plicon .mark { fill: var(--m); }
 
-#player { position: absolute; left: 147px; top: 21px; max-width: 220px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#player { position: absolute; left: 147px; top: 21px; max-width: 220px; color: var(--text-soft); text-align: left; }
+#player > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#player::before { content: ""; position: absolute; left: -8px; top: -8px; bottom: -8px; right: max(-8px, calc(100% - 225px)); }
+#player:hover { color: var(--text-hover); }
+#player[aria-disabled="true"] { color: var(--text-disabled); cursor: default; }
+#player[hidden] { display: none; }
 
 #label { position: absolute; left: 147px; bottom: 24px; max-width: min(525px, calc(max(372px, 50% - 134px) - 152px)); color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

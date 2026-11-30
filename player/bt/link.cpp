@@ -88,7 +88,7 @@ int32_t BtLink::gain(int64_t now) const
 void BtLink::full_range()
 {
     if (player_)
-        player_->set_full_range(sending(), reattach_until_ >= 0);
+        player_->set_full_range(sending() || reattach_until_ >= 0, reattach_until_ >= 0);
 }
 
 void BtLink::hold_output(int64_t now, const char* why)

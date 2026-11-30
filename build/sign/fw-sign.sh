@@ -16,7 +16,7 @@ if [[ -n ${FUNEOS_SIGN_REVIEW:-} ]]; then
 fi
 [[ $# == 4 ]] || { echo "usage: fw-sign.sh TAG BOARD MIRROR_A MIRROR_B" >&2; exit 2; }
 tag=$1 board=$2 a=$(cd "$3" && pwd) b=$(cd "$4" && pwd)
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$tag is not an exact vX.Y.Z tag"
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "$tag is not an exact vX.Y.Z or vX.Y.Z.N tag"
 resign=${FUNEOS_SIGN_RESIGN:-}
 [[ -z $resign || $resign =~ ^[0-9a-f]{64}$ ]] || die "FUNEOS_SIGN_RESIGN $resign is not a .sig sha256"
 . "$repo/player/dev/boards.sh"
@@ -109,11 +109,14 @@ if [[ -f $ledger ]]; then
     [[ -z $resign || (-n $line && $line == "$last" && $(awk '{print $5}' <<< "$line") == "$resign") ]] ||
         die "FUNEOS_SIGN_RESIGN $resign is not the .sig sha256 of the last $board signing in $ledger, a $tag one"
     if [[ -n $last ]]; then
+        ltag=$(awk '{print $1}' <<< "$last")
         lseq=$(awk '{print $3}' <<< "$last")
-        [[ $lseq =~ ^[0-9]+$ ]] || die "bad $board line in $ledger"
+        [[ $lseq =~ ^[0-9]+$ && $("$repo/build/sign/fwseq.sh" "$ltag") == "$lseq" &&
+            $ltag =~ ^v(0|[1-9][0-9]{0,3})\. ]] || die "bad $board line in $ledger"
+        lx=${BASH_REMATCH[1]} x=${tag%%.*}
         ((seq > lseq)) || [[ -n $resign && $seq == "$lseq" ]] || die "seq $seq is not above the last signed $board seq $lseq"
-        ((seq / 1000000 <= lseq / 1000000 + 1)) ||
-            die "seq $seq jumps more than one major above the last signed $board seq $lseq"
+        ((${x#v} <= lx + 1)) ||
+            die "$tag jumps more than one major above the last signed $board tag $ltag"
     fi
     ledger_newest 4 6
 fi

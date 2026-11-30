@@ -12,9 +12,12 @@ signer_paths signed-svc.txt
 (($# >= 6)) || { echo "usage: svc-sign.sh TAG MIRROR_A MIRROR_B MANIFEST PAYLOAD OUT [ICON...]" >&2; exit 2; }
 tag=$1 a=$(cd "$2" && pwd) b=$(cd "$3" && pwd) out=$6
 appmode=0
-if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    [[ $tag =~ ^[a-z0-9]{1,12}-[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$tag is not an exact vX.Y.Z or app-X.Y.Z tag"
+if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+    [[ $tag =~ ^[a-z0-9]{1,12}-[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        die "$tag is not an exact vX.Y.Z, vX.Y.Z.N or app-X.Y.Z tag"
     appmode=1
+elif [[ $("$repo/build/sign/fwseq.sh" "$tag") == 0 ]]; then
+    die "$tag gives no seq"
 fi
 mirrors
 tree=$a

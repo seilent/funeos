@@ -494,7 +494,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     if (sect && scan >= 0 && scan != p.sent_scan && !scan_due &&
         (next_at_ < 0 || p.sent_scan_at + proto::pushGateMs < next_at_))
         next_at_ = p.sent_scan_at + proto::pushGateMs;
-    bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due;
+    bool owed = p.state_owed && !app_.web_card_playing();
+    bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due || owed;
     if (!due && sig.playing)
         due = (!quiet() && now - p.sent_at >= proto::stateIntervalMs) || (moved && drifted(p, sig.position, now));
     if (!due && !sig.playing && p.sent.position != sig.position)
@@ -584,6 +585,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         p.sent_scan_at = now;
     }
     p.sent_at = now;
+    if (owed)
+        p.state_owed = false;
     if constexpr (board::kLpaSleep)
         p.sent_off = p.seen_off = b->off;
     return true;

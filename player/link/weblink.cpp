@@ -571,8 +571,10 @@ LinkResult LinkServer::card_write(Peer& p, int64_t now)
     if (app_.link_card_ro())
         return LinkResult(proto::err::readOnly, "card is read only");
     LinkResult r = app_.web_card_work(run_.open);
-    if (r.code)
+    if (r.code) {
+        p.state_owed = p.state_owed || !p.sent.playing;
         return r;
+    }
     if (!run_.open) {
         log_info("funeos: web write run from session %u\n", p.gen);
         run_.id = ++run_seq_;
@@ -1888,6 +1890,8 @@ void LinkServer::web_wake(int64_t now)
             continue;
         if (!p->s->ending() && !p->s->web_pending())
             t = t < 0 ? p->web->used + kWebIdleMs : std::min(t, p->web->used + kWebIdleMs);
+        if (p->state_owed)
+            t = t < 0 ? now + proto::pushGateMs : std::min(t, now + proto::pushGateMs);
         if (p->web->confirm && p->s->web_waiting())
             t = now;
         else if (p->web->op && p->web->waits() && !p->web->op->ready())
@@ -2514,6 +2518,8 @@ void LinkServer::up_watch(int64_t now)
     } else if (app_.link_usb() != u.usb) {
         up_end(a::busy, "usb", "usb", now);
     } else if (app_.web_card_playing()) {
+        if (Peer* p = peer(u.gen))
+            p->state_owed = p->state_owed || !p->sent.playing;
         up_end(a::busy, "playing", "playing", now);
     } else if (u.open) {
         Peer* p = peer(u.gen);

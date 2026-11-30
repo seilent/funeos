@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "partro.h"
+
 namespace fd {
 
 constexpr off_t kAbOffset = 2048;
@@ -64,7 +66,6 @@ constexpr const char* kStockTable = "/etc/funeos/stock.txt";
 constexpr size_t kCopyChunk = 1048576, kCopyHead = 4096;
 
 int misc_open(const char* path, int flags);
-int part_ro(int fd, int on);
 
 struct MiscIo {
     ssize_t (*read)(int fd, void* buf, size_t n, off_t at) = ::pread;

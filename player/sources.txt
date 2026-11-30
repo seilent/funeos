@@ -165,6 +165,7 @@ lib gfx/glpan.cpp gl
 lib gfx/glscene.cpp gl
 lib gfx/kernels.cpp gl
 lib sys/cpuboost.cpp cpuboost
+lib sys/partro.cpp
 lib sys/abdata.cpp ab
 lib sys/boottarget.cpp ab
 lib sys/gpt.cpp ab
@@ -224,6 +225,7 @@ tools tools/fbmsg.cpp
 tools tools/fatck.cpp
 tools tools/fatls.cpp
 tools tools/syncfs.cpp
+tools tools/early.cpp
 tools tools/socid.cpp
 tools tools/gfxbench.cpp
 tools tools/mipbench.cpp

@@ -1,0 +1,31 @@
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/reboot.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include "../sys/partro.h"
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "loader")) {
+        sync();
+        syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "loader");
+        fprintf(stderr, "funeos-early: loader: %s\n", strerror(errno));
+        return 1;
+    }
+    bool ro = argc == 3 && !strcmp(argv[1], "setro");
+    if (!ro && (argc != 3 || strcmp(argv[1], "setrw"))) {
+        fprintf(stderr, "usage: funeos-early setro DEV | setrw DEV | loader\n");
+        return 2;
+    }
+    int f = open(argv[2], O_RDONLY | O_CLOEXEC);
+    if (f < 0 || fd::part_ro(f, ro) != 0) {
+        fprintf(stderr, "funeos-early: %s %s: %s\n", argv[1], argv[2], strerror(errno));
+        return 1;
+    }
+    close(f);
+    return 0;
+}

@@ -665,8 +665,6 @@ std::string misc_device(const std::string& sys_block, const std::string& dev_dir
     return emmc_part("misc", sys_block, dev_dir);
 }
 
-int part_ro(int fd, int on) { return ioctl(fd, BLKROSET, &on); }
-
 std::string slot_suffix(int slot) { return slot == 0 ? "_a" : slot == 1 ? "_b" : ""; }
 
 std::string block_path(const std::string& name, const std::string& sys_block, const std::string& dev_dir)

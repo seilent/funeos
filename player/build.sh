@@ -969,7 +969,7 @@ compile() {
         "$ob/jmemarena.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-drmprobe" "$cxx" "$@" "$ob/tools_drmprobe.cpp.o" \
         "$ob"/gfx_{canvas,present,drm,glclient}.cpp.o "$ob"/{svc_spawn,lib_util,core_log}.cpp.o -lpthread
-    [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_abdata.cpp.o \
+    [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_{abdata,partro}.cpp.o \
         "$ob"/lib_util.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,mip,warp,xform}.cpp.o "$ob/core_curves.cpp.o"
@@ -985,6 +985,7 @@ compile() {
         "$ob/gfx_bgal.cpp.o" "$ob/tools_glhelper.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
         "$ob/gfx_bgal.cpp.o" "$ob/tools_gl.cpp.o" "$ob/tools_glcommon.cpp.o" -lpthread -lm
+    [[ $board == dx160 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" "$ob/sys_partro.cpp.o"
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
         "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,svc_spawn,lib_util,core_log}.cpp.o "$ob"/zlib_*.o \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
@@ -1356,6 +1357,7 @@ build_dev() {
             "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
             "$d/funeos-generic"
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
+        [[ $board == dx160 ]] && "$bin/$tc_host-strip" "$d/funeos-early"
         [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
         ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \

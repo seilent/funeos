@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 
+#include "../core/ifaces.h"
+
 namespace fd {
 
 enum class DataTag { User, Device, Secret, State, Keep };
@@ -20,8 +22,6 @@ struct DataPath {
     bool live = false;
     bool tar = false;
 };
-
-constexpr int kDataTableVersion = 1;
 
 const std::vector<DataKey>& data_keys();
 const std::vector<DataPath>& data_paths();

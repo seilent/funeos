@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../core/ifaces.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
 #include "render.h"
@@ -26,15 +27,6 @@ namespace fd {
 
 namespace {
 
-constexpr char kInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '3'};
-constexpr char kInfoMagic2[6] = {'F', 'D', 'A', 'R', 'T', '2'};
-constexpr char kSrcMagic[6] = {'F', 'D', 'S', 'R', 'C', '1'};
-constexpr char kOriginMagic[6] = {'F', 'D', 'O', 'R', 'G', '1'};
-constexpr char kBlockMagic[6] = {'F', 'D', 'S', 'B', 'K', '1'};
-constexpr char kPhoneBlockMagic[6] = {'F', 'D', 'P', 'B', 'K', '1'};
-constexpr char kIndexMagic[6] = {'F', 'D', 'A', 'I', 'X', '1'};
-constexpr char kSrcIndexMagic[6] = {'F', 'D', 'S', 'I', 'X', '1'};
-constexpr char kSumMagic[7] = {'F', 'D', 'A', 'S', 'U', 'M', '1'};
 constexpr size_t kMaxParts = 4, kSumCap = 1u << 20;
 constexpr const char* kTiers[2] = {"artist", "source"};
 
@@ -93,7 +85,7 @@ bool erase_key(std::vector<ArtistEntry>& v, uint64_t key)
 
 std::string info_bytes(const ArtistEntry& e, bool src)
 {
-    std::string b(src ? kSrcMagic : kInfoMagic, sizeof kInfoMagic);
+    std::string b(src ? kArtSrcMagic : kArtInfoMagic, sizeof kArtInfoMagic);
     auto put16 = [&](size_t n) {
         b.push_back((char)(n & 0xFF));
         b.push_back((char)(n >> 8 & 0xFF));
@@ -126,12 +118,12 @@ std::string info_bytes(const ArtistEntry& e, bool src)
 
 bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e, bool src)
 {
-    if (b.size() < sizeof kInfoMagic + 12)
+    if (b.size() < sizeof kArtInfoMagic + 12)
         return false;
-    bool v3 = memcmp(b.data(), src ? kSrcMagic : kInfoMagic, sizeof kInfoMagic) == 0;
-    if (!v3 && (src || memcmp(b.data(), kInfoMagic2, sizeof kInfoMagic2) != 0))
+    bool v3 = memcmp(b.data(), src ? kArtSrcMagic : kArtInfoMagic, sizeof kArtInfoMagic) == 0;
+    if (!v3 && (src || memcmp(b.data(), kArtInfoMagic2, sizeof kArtInfoMagic2) != 0))
         return false;
-    size_t at = sizeof kInfoMagic;
+    size_t at = sizeof kArtInfoMagic;
     auto get32 = [&] {
         uint32_t v = (uint32_t)b[at] | (uint32_t)b[at + 1] << 8 | (uint32_t)b[at + 2] << 16 | (uint32_t)b[at + 3] << 24;
         at += 4;
@@ -175,7 +167,8 @@ bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e, bool src)
 
 std::vector<uint8_t> index_bytes(const std::vector<ArtistEntry>& entries, bool src)
 {
-    std::vector<uint8_t> b(src ? kSrcIndexMagic : kIndexMagic, (src ? kSrcIndexMagic : kIndexMagic) + sizeof kIndexMagic);
+    std::vector<uint8_t> b(src ? kArtSrcIndexMagic : kArtIndexMagic,
+                           (src ? kArtSrcIndexMagic : kArtIndexMagic) + sizeof kArtIndexMagic);
     put_le(b, (uint32_t)entries.size());
     for (const ArtistEntry& e : entries) {
         put_le(b, e.key);
@@ -202,10 +195,10 @@ std::vector<uint8_t> index_bytes(const std::vector<ArtistEntry>& entries, bool s
 bool parse_index(const std::vector<uint8_t>& b, std::vector<ArtistEntry>& out, bool src)
 {
     out.clear();
-    const char* magic = src ? kSrcIndexMagic : kIndexMagic;
-    if (b.size() < sizeof kIndexMagic + 8 || b.size() > kIndexCap || memcmp(b.data(), magic, sizeof kIndexMagic))
+    const char* magic = src ? kArtSrcIndexMagic : kArtIndexMagic;
+    if (b.size() < sizeof kArtIndexMagic + 8 || b.size() > kIndexCap || memcmp(b.data(), magic, sizeof kArtIndexMagic))
         return false;
-    size_t end = b.size() - 4, at = sizeof kIndexMagic;
+    size_t end = b.size() - 4, at = sizeof kArtIndexMagic;
     uint32_t want;
     memcpy(&want, b.data() + end, 4);
     if (crc32(b.data(), end) != want)
@@ -533,7 +526,7 @@ void ArtistStore::load_blocks()
     blocks_.clear();
     std::vector<uint8_t> b;
     if (!read_file(art_ + "/svcblock.bin", b, 6 + kSvcBlocks * 8) || b.size() < 6 || (b.size() - 6) % 8 ||
-        memcmp(b.data(), kBlockMagic, 6) != 0)
+        memcmp(b.data(), kArtBlockMagic, 6) != 0)
         return;
     if (b.size() == 6)
         return;
@@ -548,7 +541,7 @@ void ArtistStore::save_blocks()
         unlink(path.c_str());
         return;
     }
-    std::vector<uint8_t> b(kBlockMagic, kBlockMagic + 6);
+    std::vector<uint8_t> b(kArtBlockMagic, kArtBlockMagic + 6);
     b.resize(6 + blocks_.size() * 8);
     memcpy(b.data() + 6, blocks_.data(), blocks_.size() * 8);
     if (!mkdirs(art_) || !write_atomic(path, b.data(), b.size(), path + ".tmp"))
@@ -612,7 +605,7 @@ void ArtistStore::load_bans()
     int err = errno;
     if (!got && err == ENOENT)
         return;
-    if (!got || b.size() < 6 || (b.size() - 6) % sizeof(Ban) || memcmp(b.data(), kPhoneBlockMagic, 6) != 0) {
+    if (!got || b.size() < 6 || (b.size() - 6) % sizeof(Ban) || memcmp(b.data(), kArtPhoneBlockMagic, 6) != 0) {
         bans_bad_ = true;
         fprintf(stderr, "funeos: art %s not read: %s\n", path.c_str(),
                 got ? "not a phone block list" : err ? strerror(err) : "too big or short");
@@ -652,7 +645,7 @@ PushCode ArtistStore::ban(const std::string& name, uint32_t crc)
     while (bans_.size() > kPhoneBlocks)
         bans_.erase(bans_.begin());
     std::string path = art_ + "/phoneblock.bin";
-    std::vector<uint8_t> b(kPhoneBlockMagic, kPhoneBlockMagic + 6);
+    std::vector<uint8_t> b(kArtPhoneBlockMagic, kArtPhoneBlockMagic + 6);
     b.resize(6 + bans_.size() * sizeof(Ban));
     memcpy(b.data() + 6, bans_.data(), bans_.size() * sizeof(Ban));
     if (bans_bad_ && rename(path.c_str(), (path + ".bad").c_str()) != 0 && errno != ENOENT) {
@@ -1117,7 +1110,7 @@ void ArtistStore::load_origins(bool all)
     uint32_t n = 0;
     if (b.size() >= 10)
         memcpy(&n, b.data() + 6, 4);
-    if (b.size() < 10 || memcmp(b.data(), kOriginMagic, 6) != 0 || b.size() != 10 + (size_t)n * 9) {
+    if (b.size() < 10 || memcmp(b.data(), kArtOriginMagic, 6) != 0 || b.size() != 10 + (size_t)n * 9) {
         fprintf(stderr, "funeos: art origin read failed: %zu bytes, not an FDORG1 table\n", b.size());
         return;
     }
@@ -1200,7 +1193,7 @@ bool ArtistStore::flush_origins()
 {
     if (!origins_dirty_)
         return true;
-    std::vector<uint8_t> b(kOriginMagic, kOriginMagic + 6);
+    std::vector<uint8_t> b(kArtOriginMagic, kArtOriginMagic + 6);
     uint32_t n = (uint32_t)origins_.size();
     b.resize(10 + (size_t)n * 9);
     memcpy(b.data() + 6, &n, 4);
@@ -1915,10 +1908,10 @@ void ArtistStore::set_sum(const std::string& path)
     sum_[0].clear();
     sum_[1].clear();
     std::vector<uint8_t> b;
-    if (path.empty() || !read_file(path, b, kSumCap) || b.size() < sizeof kSumMagic + 4 ||
-        memcmp(b.data(), kSumMagic, sizeof kSumMagic) != 0)
+    if (path.empty() || !read_file(path, b, kSumCap) || b.size() < sizeof kArtSumMagic + 4 ||
+        memcmp(b.data(), kArtSumMagic, sizeof kArtSumMagic) != 0)
         return;
-    size_t end = b.size() - 4, at = sizeof kSumMagic;
+    size_t end = b.size() - 4, at = sizeof kArtSumMagic;
     uint32_t want;
     memcpy(&want, b.data() + end, 4);
     if (crc32(b.data(), end) != want)
@@ -1962,7 +1955,7 @@ void ArtistStore::set_sum(const std::string& path)
 bool ArtistStore::write_sum()
 {
     sum_due_ = false;
-    std::vector<uint8_t> b(kSumMagic, kSumMagic + sizeof kSumMagic);
+    std::vector<uint8_t> b(kArtSumMagic, kArtSumMagic + sizeof kArtSumMagic);
     auto str = [&](const std::string& v) {
         put_le(b, (uint32_t)v.size());
         b.insert(b.end(), v.begin(), v.end());

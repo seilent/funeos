@@ -35,6 +35,7 @@
 #include "../audio/src/xfeed.h"
 #include "../board/kinds.h"
 #include "../core/crashpath.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../lib/artkeys.h"
 #include "../lib/cards.h"

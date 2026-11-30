@@ -10,6 +10,7 @@
 #include "../board/board.h"
 #include "../board/glkinds.h"
 #include "../board/kinds.h"
+#include "../core/ifaces.h"
 #include "../core/jpeg.h"
 #include "../core/json.h"
 #include "../core/log.h"

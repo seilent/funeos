@@ -5,11 +5,11 @@
 #include <string>
 #include <vector>
 
+#include "../core/ifaces.h"
 #include "util.h"
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 10;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 constexpr bool kBooksDefault = true;
 

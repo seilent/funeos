@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../core/ifaces.h"
 #include "../lib/util.h"
 #include "manifest.h"
 #include "proto.h"
@@ -15,9 +16,7 @@ namespace {
 
 namespace sp = svcproto;
 
-constexpr char kMagic[4] = {'F', 'D', 'S', 'E'};
 constexpr size_t kHead = 12;
-constexpr uint32_t kVersion = 2;
 
 void put(std::vector<uint8_t>& o, uint64_t v, int n)
 {
@@ -161,14 +160,14 @@ bool SvcEvents::load(const std::string& path, uint64_t boot)
     seq_ = 0;
     dirty_ = false;
     std::vector<uint8_t> b;
-    if (!read_file(path, b, kSvcEventsRead) || b.size() < kHead || memcmp(b.data(), kMagic, 4))
+    if (!read_file(path, b, kSvcEventsRead) || b.size() < kHead || memcmp(b.data(), kSvcEventsMagic, 4))
         return false;
     uint32_t v = (uint32_t)get(b.data() + 4, 4);
     if (v == 1) {
         fprintf(stderr, "funeos: svc: events.bin version 1, read as empty\n");
         return false;
     }
-    if (v != kVersion) {
+    if (v != kSvcEventsVersion) {
         std::string aside = path + ".v" + std::to_string(v);
         bool moved = ::rename(path.c_str(), aside.c_str()) == 0;
         fprintf(stderr, "funeos: svc: events.bin version %u, %s\n", v, moved ? "moved aside" : "not moved aside");
@@ -218,8 +217,8 @@ void SvcEvents::fit()
 
 std::vector<uint8_t> SvcEvents::encode() const
 {
-    std::vector<uint8_t> o(kMagic, kMagic + 4);
-    put(o, kVersion, 4);
+    std::vector<uint8_t> o(kSvcEventsMagic, kSvcEventsMagic + 4);
+    put(o, kSvcEventsVersion, 4);
     put(o, seq_, 4);
     for (const Rec& r : recs_)
         if (r.e.stamped || r.e.boot)

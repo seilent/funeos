@@ -443,6 +443,20 @@ table_out() {
         mv -f "$out/datatable.tmp" "$out/datatable" || { echo "build.sh: $out/datatable not written" >&2; exit 1; }
 }
 
+formats_out() {
+    mkdir -p "$out/gen"
+    g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers "${board_flags[@]}" -o "$out/gen/funeos-formats" \
+        "$here/tools/formats.cpp" &&
+        "$out/gen/funeos-formats" > "$out/formats.tmp" || { echo "build.sh: $out/formats not written" >&2; exit 1; }
+    local n names
+    mapfile -t names < <(sed -nE 's/^constexpr [^ ]+ (k[A-Za-z0-9]+).*/\1/p' "$here/core/ifaces.h")
+    for n in "${names[@]}"; do
+        [[ $n == kIfaces ]] || grep -q "^$n " "$out/formats.tmp" ||
+            { echo "build.sh: $n in core/ifaces.h has no kIfaces row" >&2; exit 1; }
+    done
+    mv -f "$out/formats.tmp" "$out/formats" || { echo "build.sh: $out/formats not written" >&2; exit 1; }
+}
+
 deps() {
     mkdir -p "$cache/inc" "$cache/src"
     fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
@@ -511,6 +525,7 @@ deps() {
     echo "$trust" > "$out/trust"
     echo "$con" > "$out/con"
     table_out
+    formats_out
     if ((net)); then
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/lib/cacerts.sh" "$out/ca"
@@ -2000,6 +2015,7 @@ case $what in
     glprobe) glprobe ;;
     gcc) gcc_a32g ;;
     table) table_out ;;
+    formats) formats_out ;;
     shots) shots ;;
     shotlist)
         todo=()
@@ -2026,6 +2042,6 @@ case $what in
         fi
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|gcc|table|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|gcc|table|formats|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2
         exit 2 ;;
 esac

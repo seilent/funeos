@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "scan.h"
 #include "section.h"
@@ -17,7 +18,6 @@ namespace fd {
 
 namespace {
 
-constexpr char kMagic[8] = {'F', 'D', 'P', 'L', 'S', 'T', '1', 0};
 constexpr uint32_t kHeld = kNone - 1;
 
 bool ends_with_ci(const char* s, const char* tail)
@@ -342,7 +342,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
 
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set)
 {
-    std::vector<uint8_t> out(kMagic, kMagic + 8);
+    std::vector<uint8_t> out(kPlaylistsMagic, kPlaylistsMagic + 8);
     put(out, set.stamp);
     put(out, (uint32_t)set.lists.size());
     for (const Playlist& p : set.lists) {
@@ -359,7 +359,7 @@ std::vector<uint8_t> playlists_bytes(const PlaylistSet& set)
 
 bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out)
 {
-    if (in.size() < 24 || memcmp(in.data(), kMagic, 8) != 0)
+    if (in.size() < 24 || memcmp(in.data(), kPlaylistsMagic, 8) != 0)
         return false;
     uint32_t crc;
     memcpy(&crc, in.data() + in.size() - 4, 4);

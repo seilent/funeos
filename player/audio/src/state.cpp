@@ -10,13 +10,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../../core/ifaces.h"
+
 namespace fa {
 
 namespace {
 
-const char kQueueMagic[4] = {'F', 'D', 'Q', '3'};
-const char kQueueMagic2[4] = {'F', 'D', 'Q', '2'};
-const char kQueueMagic1[4] = {'F', 'D', 'Q', '1'};
 constexpr off_t kQueueFileMax = off_t(64) << 20;
 
 bool get32(const std::string& s, size_t end, size_t& at, uint32_t& v)
@@ -127,7 +126,7 @@ std::vector<uint8_t> encode(uint32_t rev, uint32_t index, size_t count, Path pat
         size += 4 + t->size();
     std::vector<uint8_t> s(size);
     uint8_t* w = s.data();
-    memcpy(w, kQueueMagic, 4);
+    memcpy(w, fd::kQueueMagic, 4);
     w += 4;
     put32_at(w, rev);
     put32_at(w, index);
@@ -276,9 +275,9 @@ std::vector<uint8_t> encode_queue(const PlayQueue& q)
 
 bool decode_queue(const std::string& d, PlayState& st)
 {
-    bool tagged = d.size() >= 4 && !memcmp(d.data(), kQueueMagic, 4);
-    bool spans = tagged || (d.size() >= 4 && !memcmp(d.data(), kQueueMagic2, 4));
-    if (d.size() < 24 || (!spans && memcmp(d.data(), kQueueMagic1, 4)))
+    bool tagged = d.size() >= 4 && !memcmp(d.data(), fd::kQueueMagic, 4);
+    bool spans = tagged || (d.size() >= 4 && !memcmp(d.data(), fd::kQueueMagic2, 4));
+    if (d.size() < 24 || (!spans && memcmp(d.data(), fd::kQueueMagic1, 4)))
         return false;
     uint32_t crc;
     memcpy(&crc, d.data() + d.size() - 4, 4);
@@ -450,8 +449,6 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number, in
 
 namespace {
 
-const char kIdxMagic[4] = {'F', 'D', 'S', 'I'};
-constexpr uint32_t kIdxVersion = 1;
 constexpr uint32_t kIdxHead = 20;
 constexpr size_t kPathMax = 4096;
 constexpr uint64_t kPointsMax = 1u << 17;
@@ -523,8 +520,8 @@ struct Entry {
 bool read_dir(int fd, uint64_t size, std::vector<Entry>& out)
 {
     uint8_t h[kIdxHead];
-    if (size < kIdxHead || size > kSeekIdxMax || !pread_all(fd, h, kIdxHead, 0) || memcmp(h, kIdxMagic, 4) ||
-        get_n(h + 4, 4) != kIdxVersion)
+    if (size < kIdxHead || size > kSeekIdxMax || !pread_all(fd, h, kIdxHead, 0) || memcmp(h, fd::kSeekIdxMagic, 4) ||
+        get_n(h + 4, 4) != fd::kSeekIdxVersion)
         return false;
     uint32_t count = uint32_t(get_n(h + 8, 4)), len = uint32_t(get_n(h + 12, 4));
     if (len > size - kIdxHead)
@@ -628,8 +625,8 @@ std::string encode_idx(const std::vector<Rec>& recs)
         put_n(dir, crc32(b.data(), b.size()), 4);
         body += b;
     }
-    std::string out(kIdxMagic, 4);
-    put_n(out, kIdxVersion, 4);
+    std::string out(fd::kSeekIdxMagic, 4);
+    put_n(out, fd::kSeekIdxVersion, 4);
     put_n(out, recs.size(), 4);
     put_n(out, dir.size(), 4);
     put_n(out, crc32(dir.data(), dir.size()), 4);

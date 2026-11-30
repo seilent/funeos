@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/ifaces.h"
 #include "../link/webauth.h"
 
 namespace fd {
@@ -21,7 +22,6 @@ constexpr uint32_t kWebSweepPages = 7;
 constexpr const char* kWebPartExt = ".part";
 constexpr const char* kWebInfGood = ".good";
 constexpr const char* kWebInfNewest = ".newest";
-constexpr const char kWebInfMagic[] = "FWPART01";
 constexpr size_t kWebInfHead = 56;
 
 struct WebInf {

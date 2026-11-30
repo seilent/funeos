@@ -24,9 +24,6 @@ static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
 
 namespace {
 
-constexpr char kLibMagic[8] = {'F', 'D', 'L', 'I', 'B', 'R', 'A', 'Y'};
-constexpr char kPathMagic[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'S', '2'};
-constexpr char kPathEnd[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'E', 'N'};
 constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
 constexpr size_t kLibCap = 64u << 20;
 constexpr size_t kTrackV7 = 80;

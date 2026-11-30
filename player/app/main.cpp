@@ -33,6 +33,7 @@
 #include "../bt/link.h"
 #include "../core/clock.h"
 #include "../core/crash.h"
+#include "../core/ifaces.h"
 #include "../core/input.h"
 #include "../core/late.h"
 #include "../core/log.h"
@@ -3435,8 +3436,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     if (sf.size() > 2 && sf[0] == "settings" && sf[2].compare(0, 6, "import") == 0)
         for (int seq : {1, 2}) {
             std::string b = dirs.root + "/Backup/" + (seq == 2 ? "funeOS 2026-10-18 2130" : "funeOS 2026-10-12 0905");
-            std::string head = "format=1\nversion=shot\nboard=" + std::string(board::kName) + "\nseq=" +
-                               std::to_string(seq) + "\n",
+            std::string head = "format=" + std::to_string(kBackupFormat) + "\nversion=shot\nboard=" +
+                               std::string(board::kName) + "\nseq=" + std::to_string(seq) + "\n",
                         set = "accentHue=200\n";
             mkdirs(b);
             write_atomic(b + "/backup.ini", head.data(), head.size());

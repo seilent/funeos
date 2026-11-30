@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/ifaces.h"
 #include "../sig/sig.h"
 #include "manifest.h"
 
@@ -15,7 +16,6 @@ constexpr uint32_t kSvcIconsMax = 256u << 10;
 constexpr uint32_t kSvcArchiveMax = 1u << 20;
 constexpr size_t kSvcArchiveEntries = 256;
 constexpr size_t kSvcArchiveNameMax = 64;
-constexpr char kSvcArchiveMagic[] = "FNLUAAR1";
 
 enum class SvcSig : uint8_t {
     Ok,

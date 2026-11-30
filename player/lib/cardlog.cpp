@@ -5,6 +5,7 @@
 #include <cstring>
 #include <deque>
 
+#include "../core/ifaces.h"
 #include "util.h"
 
 namespace fd {
@@ -12,8 +13,6 @@ namespace fd {
 namespace {
 
 constexpr int64_t kDayS = 86400;
-constexpr const char kSection[4] = {'C', 'L', 'S', '1'};
-constexpr const char kDoneSection[4] = {'C', 'D', 'N', '1'};
 
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
 {
@@ -109,10 +108,11 @@ void CardLog::load()
     if (!at && !b.empty())
         fprintf(stderr, "funeos: card log queue marks unreadable, saved as none\n");
     cards_.clear();
-    fresh_ = b.size() - at < sizeof kSection || memcmp(b.data() + at, kSection, sizeof kSection) != 0;
+    fresh_ = b.size() - at < sizeof kCardLogSection ||
+             memcmp(b.data() + at, kCardLogSection, sizeof kCardLogSection) != 0;
     if (fresh_)
         return;
-    Cursor c{b, at + sizeof kSection};
+    Cursor c{b, at + sizeof kCardLogSection};
     reader_s_ = c.get<int64_t>();
     comp_ = c.get<uint8_t>();
     std::deque<PlayEntry>& q = store_.edit();
@@ -151,8 +151,9 @@ void CardLog::load()
         }
     }
     done_.clear();
-    if (c.ok && b.size() - c.at >= sizeof kDoneSection && memcmp(b.data() + c.at, kDoneSection, sizeof kDoneSection) == 0) {
-        c.at += sizeof kDoneSection;
+    if (c.ok && b.size() - c.at >= sizeof kCardLogDoneSection &&
+        memcmp(b.data() + c.at, kCardLogDoneSection, sizeof kCardLogDoneSection) == 0) {
+        c.at += sizeof kCardLogDoneSection;
         uint32_t logs = c.get<uint32_t>();
         for (uint32_t l = 0; c.ok && l < logs; l++) {
             DoneLog d;
@@ -447,7 +448,7 @@ void CardLog::save()
 {
     std::vector<uint8_t> b = marks_;
     if (!fresh_) {
-        b.insert(b.end(), kSection, kSection + sizeof kSection);
+        b.insert(b.end(), kCardLogSection, kCardLogSection + sizeof kCardLogSection);
         put(b, reader_s_);
         put(b, comp_);
         std::map<std::string, std::vector<const PlayEntry*>> by;
@@ -482,7 +483,7 @@ void CardLog::save()
             }
         }
         if (!done_.empty()) {
-            b.insert(b.end(), kDoneSection, kDoneSection + sizeof kDoneSection);
+            b.insert(b.end(), kCardLogDoneSection, kCardLogDoneSection + sizeof kCardLogDoneSection);
             put(b, (uint32_t)done_.size());
             for (const DoneLog& d : done_) {
                 put(b, d.id);

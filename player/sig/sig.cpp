@@ -10,6 +10,7 @@
 #include <unistd.h>
 #endif
 
+#include "../core/ifaces.h"
 #include "mbedtls/bignum.h"
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/ecp.h"
@@ -32,7 +33,6 @@ namespace {
 __attribute__((used)) const volatile char kTrustMark[] = "\nfuneos-trust " FD_SIG_TRUST "\n";
 
 constexpr char kFwMagic[] = "FNFWSIG1";
-constexpr char kSvcMagic[] = "FNSVCST2";
 constexpr char kFwEnd[] = "FNFWEND1";
 constexpr char kPlMagic[] = "FNPLSIG1";
 constexpr char kPlEnd[] = "FNPLEND1";
@@ -275,7 +275,7 @@ bool parse_svc(const uint8_t* p, size_t n, SvcStatement& st, size_t& used)
     Reader r{p, n};
     char magic[kMagicLen];
     uint8_t count = 0;
-    if (!r.take(magic, kMagicLen) || memcmp(magic, kSvcMagic, kMagicLen) != 0)
+    if (!r.take(magic, kMagicLen) || memcmp(magic, kSvcStatementMagic, kMagicLen) != 0)
         return false;
     if (!r.take(st.id, kIdLen) || !r.text(st.app) || !r.take(&count, 1) || count == 0 || count > kSvcBoardsMax)
         return false;

@@ -165,7 +165,7 @@ const char* svc_sig_name(SvcSig s)
 
 std::string svc_statement_write(const sig::SvcStatement& s)
 {
-    std::string b = "FNSVCST2";
+    std::string b(kSvcStatementMagic, 8);
     b.append((const char*)s.id, sig::kIdLen);
     b += (char)s.app.size();
     b += s.app;

@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../core/ifaces.h"
 #include "../lib/cards.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -22,14 +23,9 @@ namespace fd {
 
 namespace {
 
-constexpr char kHistMagic[8] = {'F', 'D', 'H', 'I', 'S', 'T', '1', 0};
-constexpr char kPinMagic[8] = {'F', 'D', 'P', 'I', 'N', 'S', '1', 0};
-constexpr char kOffMagic[8] = {'F', 'D', 'L', 'Y', 'O', 'F', '1', 0};
 constexpr size_t kOffCap = 4096;
 constexpr const char* kThroughFile = "through.txt";
 constexpr size_t kHistCap = (size_t)(tok::history_tableCap >> 16);
-constexpr char kBooksMagic[8] = {'F', 'D', 'B', 'O', 'O', 'K', 'S', 0};
-constexpr uint32_t kBooksVersion = 1;
 constexpr size_t kBooksHead = 21, kBookRec = 71, kBooksMax = kBooksHead + kBooksCap * kBookRec + 4;
 constexpr uint32_t kSaveMax = 0x7fffffff;
 
@@ -227,7 +223,7 @@ void Marks::load()
         if (n)
             memcpy(history_.data(), body, (size_t)n * 8);
     }
-    if (!dir_.empty() && read_file(dir_ + "/pins.bin", in, 1u << 20) && unframe(in, kPinMagic, 9, n, body)) {
+    if (!dir_.empty() && read_file(dir_ + "/pins.bin", in, 1u << 20) && unframe(in, kPinsMagic, 9, n, body)) {
         for (uint32_t i = 0; i < n; i++) {
             Pin p;
             p.kind = (Kind)body[i * 9];
@@ -236,7 +232,8 @@ void Marks::load()
                 pins_.push_back(p);
         }
     }
-    if (!dir_.empty() && read_file(dir_ + "/lyroff.bin", in, 16 + kOffCap * 12) && unframe(in, kOffMagic, 12, n, body)) {
+    if (!dir_.empty() && read_file(dir_ + "/lyroff.bin", in, 16 + kOffCap * 12) &&
+        unframe(in, kLyrOffMagic, 12, n, body)) {
         for (uint32_t i = 0; i < n; i++) {
             std::pair<uint64_t, int32_t> e;
             memcpy(&e.first, body + i * 12, 8);
@@ -671,7 +668,7 @@ void Marks::save_pins()
         body.push_back((uint8_t)p.kind);
         put(body, p.key);
     }
-    persist_->write(dir_ + "/pins.bin", frame(kPinMagic, (uint32_t)pins_.size(), body));
+    persist_->write(dir_ + "/pins.bin", frame(kPinsMagic, (uint32_t)pins_.size(), body));
 }
 
 void Marks::save_offsets()
@@ -684,7 +681,7 @@ void Marks::save_offsets()
         put(body, e.first);
         put(body, e.second);
     }
-    persist_->write(dir_ + "/lyroff.bin", frame(kOffMagic, (uint32_t)offsets_.size(), body));
+    persist_->write(dir_ + "/lyroff.bin", frame(kLyrOffMagic, (uint32_t)offsets_.size(), body));
 }
 
 void Marks::save_books()

@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../lib/cardlog.h"
 #include "../lib/persist.h"
@@ -25,10 +26,8 @@ namespace fd {
 
 namespace {
 
-constexpr uint32_t kAuthMagic = 0x31415346;
-constexpr uint32_t kStateMagic = 0x31535346;
 constexpr const char* kAuthContext = "scrob/auth.bin";
-constexpr SealKind kAuthSeal{7, "funeos scrob auth.bin 1"};
+constexpr SealKind kAuthSeal{kScrobAuthSealId, kScrobAuthSealLabel};
 constexpr int64_t kDayS = 86400;
 const int kOrder[kScrobSvcs] = {kScrobLastFm, kScrobListenBrainz};
 const char* const kSvcName[kScrobSvcs] = {"lastfm", "listenbrainz"};
@@ -139,7 +138,7 @@ ScrobFacts scrob_facts(const App& app, const LinkServer& link, const NetService*
 std::string scrob_auth_bytes(const ScrobAuthSet& a)
 {
     std::string b;
-    put(b, kAuthMagic);
+    put(b, kScrobAuthMagic);
     put(b, a.rev);
     put(b, a.enabled);
     put(b, a.confirmed_s);
@@ -165,7 +164,7 @@ bool scrob_auth_parse(const std::string& b, ScrobAuthSet& a)
 {
     Reader r{(const uint8_t*)b.data(), b.size()};
     ScrobAuthSet x;
-    if (r.get<uint32_t>() != kAuthMagic)
+    if (r.get<uint32_t>() != kScrobAuthMagic)
         return false;
     x.rev = r.get<uint32_t>();
     x.enabled = r.get<uint8_t>();
@@ -222,7 +221,7 @@ bool scrob_auth_open(const SealKey& key, const std::string& sealed, std::string&
 std::vector<uint8_t> scrob_state_bytes(const ScrobState& s)
 {
     std::vector<uint8_t> b;
-    put(b, kStateMagic);
+    put(b, kScrobStateMagic);
     put(b, (uint32_t)s.logs.size());
     for (const ScrobMarks& m : s.logs) {
         put(b, m.log);
@@ -258,7 +257,7 @@ bool scrob_state_parse(const std::vector<uint8_t>& b, ScrobState& s)
 {
     Reader r{b.data(), b.size()};
     ScrobState x;
-    if (r.get<uint32_t>() != kStateMagic)
+    if (r.get<uint32_t>() != kScrobStateMagic)
         return false;
     uint32_t n = r.get<uint32_t>();
     if (n > kScrobLogs)

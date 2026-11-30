@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <unordered_map>
 
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../ui/tokens.h"
 #include "section.h"
@@ -37,14 +38,12 @@ std::shared_ptr<const SearchIndex> search_index(const std::shared_ptr<const Snap
     return x;
 }
 
-constexpr char kEqMagic[8] = {'F', 'D', 'E', 'Q', 'F', '1', 0, 0};
-
 void put_u32(std::vector<uint8_t>& b, uint32_t v) { b.insert(b.end(), (const uint8_t*)&v, (const uint8_t*)&v + 4); }
 
 std::vector<uint8_t> eq_files_bytes(const std::vector<std::string>& files)
 {
-    std::vector<uint8_t> b(kEqMagic, kEqMagic + 8);
-    put_u32(b, 1);
+    std::vector<uint8_t> b(kEqFilesMagic, kEqFilesMagic + 8);
+    put_u32(b, kEqFilesVersion);
     put_u32(b, (uint32_t)files.size());
     for (const std::string& f : files) {
         put_u32(b, (uint32_t)f.size());
@@ -57,14 +56,14 @@ std::vector<uint8_t> eq_files_bytes(const std::vector<std::string>& files)
 bool load_eq_files(const std::string& dir, std::vector<std::string>& out)
 {
     std::vector<uint8_t> b;
-    if (!read_file(dir + "/" + kEqFilesFile, b, 1u << 20) || b.size() < 20 || memcmp(b.data(), kEqMagic, 8) != 0)
+    if (!read_file(dir + "/" + kEqFilesFile, b, 1u << 20) || b.size() < 20 || memcmp(b.data(), kEqFilesMagic, 8) != 0)
         return false;
     uint32_t crc, ver, n;
     memcpy(&crc, b.data() + b.size() - 4, 4);
     memcpy(&ver, b.data() + 8, 4);
     memcpy(&n, b.data() + 12, 4);
     size_t at = 16, end = b.size() - 4;
-    if (crc32(b.data(), end) != crc || ver != 1 || n > (end - at) / 4)
+    if (crc32(b.data(), end) != crc || ver != kEqFilesVersion || n > (end - at) / 4)
         return false;
     std::vector<std::string> files(n);
     for (std::string& f : files) {

@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../core/ifaces.h"
 #include "../lib/util.h"
 #include "ipc.h"
 
@@ -15,7 +16,6 @@ namespace fd {
 
 namespace {
 
-constexpr char kMagic[4] = {'F', 'D', 'S', 'T'};
 constexpr size_t kHead = 8;
 constexpr size_t kStr = 256;
 
@@ -61,7 +61,6 @@ struct In {
     }
 };
 
-constexpr uint32_t kVersion = 4;
 constexpr size_t kGains = 16;
 
 std::string encode(const TrackView& v)
@@ -81,7 +80,7 @@ std::string encode(const TrackView& v)
     return o;
 }
 
-bool decode(In& in, TrackView& v, uint32_t version = kVersion)
+bool decode(In& in, TrackView& v, uint32_t version = kSvcTracksVersion)
 {
     v = TrackView();
     v.path = in.str();
@@ -270,7 +269,7 @@ bool SvcTracks::stored(const Entry& e, std::string& rec)
     rec.shrink_to_fit();
     if (crc32(rec.data(), rec.size()) != crc)
         return false;
-    if (version_ == kVersion)
+    if (version_ == kSvcTracksVersion)
         return true;
     TrackView v;
     In in{(const uint8_t*)rec.data(), rec.size()};
@@ -319,7 +318,7 @@ bool SvcTracks::load(const std::string& path, uint64_t key)
     pending_bytes_ = file_bytes_ = live_bytes_ = 0;
     skipped_ = 0;
     evicted_dirty_ = false;
-    version_ = kVersion;
+    version_ = kSvcTracksVersion;
     if (path.empty())
         return false;
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -328,10 +327,10 @@ bool SvcTracks::load(const std::string& path, uint64_t key)
     struct stat st;
     uint8_t head[kHead];
     uint32_t version = 0;
-    bool ok = fstat(fd, &st) == 0 && read_at(fd, head, kHead, 0) && !memcmp(head, kMagic, 4);
+    bool ok = fstat(fd, &st) == 0 && read_at(fd, head, kHead, 0) && !memcmp(head, kSvcTracksMagic, 4);
     if (ok)
         version = head[4] | head[5] << 8 | head[6] << 16 | (uint32_t)head[7] << 24;
-    ok = ok && (version == 3 || version == kVersion);
+    ok = ok && (version == 3 || version == kSvcTracksVersion);
     if (ok)
         version_ = version;
     uint64_t size = ok ? (uint64_t)st.st_size : 0, at = kHead;
@@ -567,8 +566,8 @@ bool SvcTracks::save()
     for (Entry& e : index_)
         order.push_back(&e);
     std::sort(order.begin(), order.end(), [](const Entry* a, const Entry* b) { return a->off < b->off; });
-    std::string buf(kMagic, 4);
-    put_n(buf, kVersion, 4);
+    std::string buf(kSvcTracksMagic, 4);
+    put_n(buf, kSvcTracksVersion, 4);
     uint64_t at = kHead;
     std::vector<Entry> next;
     next.reserve(kSvcTracksRows + 1);
@@ -586,7 +585,7 @@ bool SvcTracks::save()
             skipped_++;
             continue;
         }
-        if (version_ != kVersion) {
+        if (version_ != kSvcTracksVersion) {
             TrackView v;
             In vin{(const uint8_t*)b.data() + kRecHead, b.size() - kRecHead};
             if (!decode(vin, v, version_)) {
@@ -641,7 +640,7 @@ bool SvcTracks::save()
     pending_.clear();
     pending_bytes_ = 0;
     evicted_dirty_ = false;
-    version_ = kVersion;
+    version_ = kSvcTracksVersion;
     return true;
 }
 

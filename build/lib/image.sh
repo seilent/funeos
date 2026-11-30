@@ -299,8 +299,8 @@ player_files() {
         "$o/fonts/selawksb.ttf" "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
         "$o/fonts/NotoSansHebrew-OFL.txt" "$o"/fonts/NotoSerifJP-*.otf "$o/fonts/NotoSerifJP-OFL.txt")
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx" \
-        "$o/$arch/funeos-web" "$o/web/manifest"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
+        "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     web_budget "$o"
@@ -354,6 +354,7 @@ player_files() {
         *) die "rescue_form in $recipe is not power or logo" ;;
     esac
     install -m 664 "$o/datatable" "$g/etc/funeos/datatable"
+    install -m 664 "$o/formats" "$g/etc/funeos/formats"
     md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
     chmod 664 "$g/etc/funeos/build"
     ver=$(tag_of "$o/$arch/funeos")
@@ -760,6 +761,8 @@ EOF
         die "/etc/funeos/seq differs from the player build"
     [[ $(sudo -n cat "$t/rn/etc/funeos/datatable") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/datatable")" ]] ||
         die "/etc/funeos/datatable differs from the player build"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/formats") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/formats")" ]] ||
+        die "/etc/funeos/formats differs from the player build"
     tar_rows "$t/rn" sudo -n
     [[ $(sudo -n cat "$t/rn/etc/funeos/build") == "$(sudo -n md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
         die "/etc/funeos/build is not the md5 of usr/bin/funeos"

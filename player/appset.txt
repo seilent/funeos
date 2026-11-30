@@ -16,6 +16,7 @@ board/pb.h
 board/pbrec.h
 board/r1.h
 board/v1.h
+core/ifaces.h
 core/jpeg.cpp
 core/jpeg.h
 core/json.cpp

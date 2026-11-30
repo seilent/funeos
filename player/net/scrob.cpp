@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../core/ifaces.h"
 #include "../lib/kana.h"
 #include "../lib/md5.h"
 #include "../lib/playlog.h"
@@ -36,8 +37,6 @@ struct Cursor {
         return v;
     }
 };
-
-constexpr uint32_t kOwnMagic = 0x314f5346;
 
 int64_t number(JsonTok t, const std::string& text, JsonReader& r, bool& ok)
 {
@@ -549,7 +548,7 @@ void scrob_own_add(ScrobOwnRec& r, const ScrobOwn& o, int64_t now_s)
 std::vector<uint8_t> scrob_own_bytes(const ScrobOwnRec r[kScrobSvcs])
 {
     std::vector<uint8_t> b;
-    put(b, kOwnMagic);
+    put(b, kScrobOwnMagic);
     for (int s = 0; s < kScrobSvcs; s++) {
         put(b, r[s].from_s);
         put(b, (uint32_t)r[s].e.size());
@@ -568,7 +567,7 @@ std::vector<uint8_t> scrob_own_bytes(const ScrobOwnRec r[kScrobSvcs])
 bool scrob_own_parse(const std::vector<uint8_t>& b, ScrobOwnRec r[kScrobSvcs])
 {
     Cursor c{b};
-    if (c.get<uint32_t>() != kOwnMagic || !c.ok)
+    if (c.get<uint32_t>() != kScrobOwnMagic || !c.ok)
         return false;
     ScrobOwnRec out[kScrobSvcs];
     for (int s = 0; s < kScrobSvcs && c.ok; s++) {

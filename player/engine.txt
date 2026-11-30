@@ -67,6 +67,7 @@ board/board.h
 board/kinds.h
 board/v1.h
 core/crashpath.h
+core/ifaces.h
 core/log.cpp
 core/log.h
 jobs.sh

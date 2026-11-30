@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/ifaces.h"
 #include "../lib/hold.h"
 #include "../lib/m3u.h"
 #include "../link/frame.h"
@@ -39,7 +40,6 @@ constexpr const char* kWebSlots[2] = {"idx.a", "idx.b"};
 constexpr uint64_t kWebSlotBytes = 1 << 20;
 constexpr size_t kWebTrashBytes = 1 << 20;
 constexpr size_t kWebSlotHead = 32;
-constexpr const char kWebSlotMagic[] = "FWTRASH1";
 
 enum class WebOrigin : uint8_t { File, List, Tracks };
 enum class WebState : uint8_t { Intent, Done, Recovered };

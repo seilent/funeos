@@ -15,6 +15,7 @@
 
 #include "../board/board.h"
 #include "../core/crashpath.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "cue.h"
 #include "library.h"
@@ -234,8 +235,6 @@ struct Sheet {
     CueSheet cue;
 };
 
-constexpr char kTreeMagic[8] = {'F', 'D', 'T', 'R', 'E', 'E', 'S', '2'};
-constexpr uint32_t kTreeVersion = 4;
 constexpr size_t kTreeCap = 8u << 20;
 
 struct TreeSum {

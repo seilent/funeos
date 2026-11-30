@@ -6,6 +6,7 @@
 #include <set>
 
 #include "../board/board.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -124,8 +125,8 @@ void App::export_settings(int64_t now)
     int64_t seq = 1;
     for (const EqBackup& b : eqs_.backups())
         seq = std::max(seq, b.seq + 1);
-    add("backup.ini", "format=1\nversion=" + version_ + "\nboard=" + board::kName + "\nseq=" + std::to_string(seq) +
-                          "\nsaverLyricsForm=words\n");
+    add("backup.ini", "format=" + std::to_string(kBackupFormat) + "\nversion=" + version_ + "\nboard=" + board::kName +
+                          "\nseq=" + std::to_string(seq) + "\nsaverLyricsForm=words\n");
     for (int o = 0; o < kEqOutputs; o++) {
         add(std::string("eq-") + eq_output_key(o) + ".ini", eq_custom_text(eqs_.custom(o)));
         add(std::string("eq-graphic-") + eq_output_key(o) + ".ini", eq_graphic_text(eqs_.snapshot(o).gains));
@@ -197,7 +198,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         return it == b.files.end() ? std::string() : it->second;
     };
     std::map<std::string, std::string> head = ini_map(file("backup.ini"));
-    if (head["format"] != "1" || !b.files.count("settings.ini")) {
+    if (head["format"] != std::to_string(kBackupFormat) || !b.files.count("settings.ini")) {
         toast_.show(now, "import failed", "backup not readable");
         return;
     }

@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <utility>
 
+#include "../core/ifaces.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -16,7 +17,6 @@ namespace {
 
 #include "svcmin.inc"
 
-constexpr char kFloorMagic[] = "FSVCFLR2";
 constexpr size_t kFloorMagicLen = 8;
 
 }

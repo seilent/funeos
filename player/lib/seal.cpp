@@ -10,11 +10,12 @@
 #include "mbedtls/hkdf.h"
 #include "mbedtls/md.h"
 
+#include "../core/ifaces.h"
+
 namespace fd {
 
 namespace {
 
-constexpr char kMagic[4] = {'F', 'T', 'V', '1'};
 constexpr int kRandomTries = 50;
 constexpr useconds_t kRandomWaitUs = 20000;
 
@@ -84,7 +85,7 @@ bool SealKey::seal(const SealKind& kind, const std::string& context, const std::
         return false;
     std::string s(seal_size(plain.size()), '\0');
     uint8_t* p = (uint8_t*)&s[0];
-    memcpy(p, kMagic, 4);
+    memcpy(p, kSealMagic, 4);
     p[4] = kind.id;
     bool ok = seal_random(p + 5, kSealNonceBytes);
     std::string aad = s.substr(0, kSealHead) + context;
@@ -105,7 +106,7 @@ bool SealKey::seal(const SealKind& kind, const std::string& context, const std::
 bool SealKey::open(const SealKind& kind, const std::string& context, const std::string& sealed,
                    std::string& plain) const
 {
-    if (sealed.size() < seal_size(0) || memcmp(sealed.data(), kMagic, 4) != 0 || (uint8_t)sealed[4] != kind.id)
+    if (sealed.size() < seal_size(0) || memcmp(sealed.data(), kSealMagic, 4) != 0 || (uint8_t)sealed[4] != kind.id)
         return false;
     uint8_t k[kSealKeyBytes];
     if (!derive(kind, k))

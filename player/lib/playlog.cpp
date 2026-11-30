@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "../core/ifaces.h"
 #include "persist.h"
 #include "util.h"
 
@@ -15,8 +16,6 @@ namespace fd {
 
 namespace {
 
-constexpr char kMagic[8] = {'F', 'D', 'P', 'L', 'O', 'G', '1', 0};
-constexpr char kSideMagic[8] = {'F', 'D', 'P', 'S', 'V', 'C', '1', 0};
 constexpr size_t kHeadFixed = 8 + 8 + 4 + 4 + 4 + 1 + 4;
 constexpr size_t kReadCap = 4u << 20;
 constexpr size_t kSideReadCap = 64u << 10;
@@ -228,7 +227,7 @@ void PlayLog::load()
     bool have = !path_.empty() && read_file(path_, in, kReadCap);
     size_t at = 0;
     uint32_t first = 0, next = 0;
-    bool head = have && in.size() >= kHeadFixed + 4 && memcmp(in.data(), kMagic, 8) == 0;
+    bool head = have && in.size() >= kHeadFixed + 4 && memcmp(in.data(), kPlayLogMagic, 8) == 0;
     if (head) {
         Cursor c{in.data(), in.size()};
         c.at = 8;
@@ -302,7 +301,7 @@ void PlayLog::load_side()
     }
     uint32_t crc = 0;
     uint64_t id = 0;
-    bool ok = in.size() >= 20 && memcmp(in.data(), kSideMagic, 8) == 0;
+    bool ok = in.size() >= 20 && memcmp(in.data(), kPlayLogSideMagic, 8) == 0;
     if (ok) {
         memcpy(&id, in.data() + 8, 8);
         memcpy(&crc, in.data() + in.size() - 4, 4);
@@ -332,7 +331,7 @@ void PlayLog::load_side()
 
 std::vector<uint8_t> PlayLog::header() const
 {
-    std::vector<uint8_t> h(kMagic, kMagic + 8);
+    std::vector<uint8_t> h(kPlayLogMagic, kPlayLogMagic + 8);
     put(h, id_);
     put(h, entries_.empty() ? next_ : entries_.front().seq);
     put(h, next_);
@@ -362,7 +361,7 @@ std::vector<uint8_t> PlayLog::side() const
         if (e.service.empty())
             continue;
         if (out.empty()) {
-            out.assign(kSideMagic, kSideMagic + 8);
+            out.assign(kPlayLogSideMagic, kPlayLogSideMagic + 8);
             put(out, id_);
         }
         put(out, e.seq);

@@ -21,6 +21,7 @@
 
 #include "../board/board.h"
 #include "../core/crashpath.h"
+#include "../core/ifaces.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
 #include "../core/memledger.h"
@@ -46,8 +47,6 @@ constexpr uint64_t kDecoders = (uint64_t)LIBJPEG_TURBO_VERSION_NUMBER << 24 | SP
 constexpr uint64_t kCapKey = cap_mix(
     cap_mix(cap_mix(cap_mix(cap_mix(0xcbf29ce484222325ull, kArtArena), kArtMaxWidth), kArtMaxHeight), kJpegSpaces),
     kDecoders);
-constexpr uint64_t kBadMagic = 0x31444142454e5546ull;
-constexpr int64_t kBadFormat = 2;
 constexpr size_t kSameMax = 16384;
 
 bool jpeg_space(J_COLOR_SPACE s) { return kJpegSpaces >> s & 1u; }
@@ -55,7 +54,6 @@ bool jpeg_space(J_COLOR_SPACE s) { return kJpegSpaces >> s & 1u; }
 constexpr int64_t kWalkEveryNs = 200000000;
 constexpr int64_t kLateNs = 500000000;
 constexpr int64_t kSlowJobNs = 300000000;
-constexpr char kThumbMagic[8] = {'F', 'D', 'T', 'H', 'U', 'M', 'B', '1'};
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
 constexpr uint32_t kTileBg = tok::color_tile;
@@ -1628,7 +1626,7 @@ std::string thumb_path(const std::string& root, int px, uint64_t id)
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem)
 {
     std::vector<uint8_t> b(kThumbHead + mem.size() * 4);
-    memcpy(b.data(), kThumbMagic, 8);
+    memcpy(b.data(), kArtThumbMagic, 8);
     put32(b.data() + 8, (uint32_t)px);
     put32(b.data() + 12, (uint32_t)(mem.size() * 4));
     put64(b.data() + 16, s.mtime);
@@ -1663,7 +1661,7 @@ template <class F, class L> void thumb_image(const void* rot, int px, ImageT<F, 
 template <class F, class L>
 bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, ImageT<F, L>& out)
 {
-    if (b.size() < kThumbHead || memcmp(b.data(), kThumbMagic, 8) != 0)
+    if (b.size() < kThumbHead || memcmp(b.data(), kArtThumbMagic, 8) != 0)
         return false;
     uint32_t p, len, crc, off;
     int64_t mt, sz;
@@ -5218,7 +5216,7 @@ ArtStatus ArtService::bad_status(const ArtSource& s) const
 
 std::vector<uint8_t> ArtService::bad_bytes() const
 {
-    Bad head{kBadMagic, kBadFormat, (int64_t)kDecoders};
+    Bad head{kArtBadMagic, kArtBadFormat, (int64_t)kDecoders};
     std::vector<uint8_t> b((bad_.size() + 1) * sizeof(Bad));
     memcpy(b.data(), &head, sizeof head);
     if (!bad_.empty())
@@ -5304,7 +5302,7 @@ void ArtService::recover()
     if (read_file(data_ + "/art.refused", b, 1 << 20) && b.size() % sizeof(Bad) == 0 && !b.empty()) {
         Bad head;
         memcpy(&head, b.data(), sizeof head);
-        if (head.id == kBadMagic && head.mtime == kBadFormat && head.size == (int64_t)kDecoders) {
+        if (head.id == kArtBadMagic && head.mtime == kArtBadFormat && head.size == (int64_t)kDecoders) {
             bad_.resize(b.size() / sizeof(Bad) - 1);
             if (!bad_.empty())
                 memcpy(bad_.data(), b.data() + sizeof head, b.size() - sizeof head);

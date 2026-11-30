@@ -18,6 +18,7 @@ extern "C" {
 #include "mbedtls/constant_time.h"
 }
 
+#include "../core/ifaces.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "frame.h"
@@ -34,8 +35,6 @@ const uint8_t kM[] = {0x02, 0x88, 0x6e, 0x2f, 0x97, 0xac, 0xe4, 0x6e, 0x55, 0xba
 const uint8_t kN[] = {0x03, 0xd8, 0xbb, 0xd6, 0xc6, 0x39, 0xc6, 0x29, 0x37, 0xb0, 0x4d, 0x99, 0x7f, 0x38, 0xc3, 0x77,
                       0x07, 0x19, 0xc6, 0x29, 0xd7, 0x01, 0x4d, 0x49, 0xa2, 0x4b, 0x4f, 0x98, 0xba, 0xa1, 0x29, 0x2b,
                       0x49};
-const char kTokensMagic[] = "fwt2";
-const char kLoginMagic[] = "fwl1";
 constexpr uint8_t kFileIds = 1, kFileTokens = 2, kFileLogin = 4;
 
 int seed(void*, unsigned char* out, size_t len)
@@ -410,7 +409,7 @@ void WebAuth::load()
         Reader r{v};
         char magic[4];
         WebAccount a;
-        if (r.take(magic, 4) && !memcmp(magic, kLoginMagic, 4)) {
+        if (r.take(magic, 4) && !memcmp(magic, kWebLoginMagic, 4)) {
             a.user = r.str();
             r.take(&a.iterations, sizeof a.iterations);
             r.take(a.salt.data(), a.salt.size());
@@ -432,7 +431,7 @@ void WebAuth::load()
         uint8_t n = 0;
         WebKey tag{}, want{};
         std::vector<WebToken> got;
-        bool head = r.take(magic, 4) && !memcmp(magic, kTokensMagic, 4) && r.take(tag.data(), tag.size()) &&
+        bool head = r.take(magic, 4) && !memcmp(magic, kWebTokensMagic, 4) && r.take(tag.data(), tag.size()) &&
                     r.take(&n, 1) && n <= kWebTokensMax;
         for (uint8_t i = 0; head && i < n && r.ok; i++) {
             WebToken t;
@@ -748,7 +747,7 @@ std::shared_ptr<WebOp> WebAuth::save()
         put_bytes(secret, secret_.data(), secret_.size());
     }
     if (lg) {
-        put_bytes(login, kLoginMagic, 4);
+        put_bytes(login, kWebLoginMagic, 4);
         put_str(login, account_.user);
         put_raw(login, account_.iterations);
         put_bytes(login, account_.salt.data(), account_.salt.size());
@@ -756,7 +755,7 @@ std::shared_ptr<WebOp> WebAuth::save()
         put_bytes(login, account_.L.data(), account_.L.size());
     }
     if (tk) {
-        put_bytes(tokens, kTokensMagic, 4);
+        put_bytes(tokens, kWebTokensMagic, 4);
         put_bytes(tokens, tag.data(), tag.size());
         tokens.push_back((uint8_t)tokens_.size());
         for (const WebToken& t : tokens_) {

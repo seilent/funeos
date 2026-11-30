@@ -1,7 +1,12 @@
 import { Pages, revs } from './lib.js';
 import { Art } from './art.js';
-import { el, add } from './ui/dom.js';
+import { utf8 } from './bytes.js';
+import { el, add, place } from './ui/dom.js';
 import { ROW, scrollbar } from './ui/list.js';
+
+export const FAVORITES = 'Favorites';
+const NAME_MAX = 64;
+const NOTE_MS = 10000;
 
 const LABELS = new Map([['album', 'Album:'], ['genre', 'Genre:'], ['year', 'Release year:'], ['format', 'Media type:'],
   ['rate', 'Sample rate:'], ['dsd', 'DSD rate:'], ['bits', 'Bit depth:'], ['channels', 'Channels:'], ['bitrate', 'Bit rate:'],
@@ -168,7 +173,7 @@ export class Music {
         else
           rows.appendChild(el('div', keys.length ? 'wide f-sb10' : 'f-sb10', line));
       });
-      const ok = el('button', 'btn big f-b7 press dflt', 'ok');
+      const ok = el('button', 'btn big f-b8 press dflt', 'ok');
       ok.onclick = close;
       add(box, el('div', 'head f-uc21', 'properties'), rows, add(el('div', 'btns'), ok));
       scrollbar(box, rows, { beside: 0, step: ROW });
@@ -176,9 +181,107 @@ export class Music {
     });
   }
 
-  addInto(list, src) {
+  addInto(target, src) {
     const extra = src.view ? revs(this.app, src.view) : {};
-    return this.app.request('PL_EDIT', Object.assign({ op: 'add', source: list }, src, extra)).catch(this.fail('add to playlist'));
+    return this.app.request('PL_EDIT', Object.assign({ op: 'add' }, target, src, extra)).catch(this.fail('add to playlist'));
+  }
+
+  say(text) {
+    this.app.shell.say('playlist', text);
+    clearTimeout(this.sayT);
+    this.sayT = setTimeout(() => this.app.shell.say('playlist', ''), NOTE_MS);
+  }
+
+  named(head, value, fn, opt = {}) {
+    this.app.shell.dialog((box, close) => {
+      const input = el('input', 'edit');
+      input.value = value;
+      place(input, null, null, 270);
+      const err = el('div', 'err f-sb10');
+      const long = () => utf8(input.value.trim()).length > NAME_MAX;
+      input.oninput = () => {
+        err.textContent = long() ? 'a name of at most ' + NAME_MAX + ' bytes' : '';
+      };
+      let busy = false;
+      const ok = el('button', 'btn big f-b8 press', 'ok');
+      ok.onclick = async () => {
+        const v = input.value.trim();
+        if (busy || (!v && !opt.blank) || long())
+          return;
+        busy = true;
+        try {
+          await fn(v);
+          close();
+        } catch (e) {
+          err.textContent = e.why || e.message;
+        }
+        busy = false;
+      };
+      const no = el('button', 'btn big f-b8 press', 'cancel');
+      no.onclick = () => {
+        close();
+        if (opt.gone)
+          opt.gone();
+      };
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter')
+          ok.click();
+      };
+      add(box, el('div', 'head f-uc21', head), input, err, add(el('div', 'btns'), ok, no));
+      input.focus();
+    }, opt.gone);
+  }
+
+  create(src, done) {
+    let made = null;
+    let flying = false;
+    let shut = false;
+    const told = () => {
+      if (made && src)
+        this.say('added to ' + made.name);
+      if (made && done && made.source)
+        done(made.source);
+    };
+    this.named('new playlist', '', async (name) => {
+      flying = true;
+      try {
+        if (!made) {
+          const extra = src && src.view ? revs(this.app, src.view) : {};
+          const base = this.lib;
+          const r = await this.app.request('PL_EDIT', Object.assign({ op: 'create' }, src, extra));
+          made = { source: r.source || '', name: r.name || '', rev: r.libRev, base };
+        }
+        if (name && name !== made.name && made.source) {
+          const rev = made.rev !== undefined && made.base === this.lib ? made.rev : this.lib;
+          const r = await this.app.request('PL_EDIT', { op: 'rename', source: made.source, name, libRev: rev });
+          made.name = name;
+          made.source = r.source || made.source;
+        }
+      } catch (e) {
+        if (shut)
+          told();
+        throw e;
+      } finally {
+        flying = false;
+      }
+      told();
+    }, { blank: true, gone: () => (flying ? (shut = true) : told()) });
+  }
+
+  rename(r, moved, rev) {
+    this.named('rename', r.name || '', async (name) => {
+      if (name === r.name)
+        return;
+      const rep = await this.app.request('PL_EDIT', { op: 'rename', source: r.key, name, libRev: rev() });
+      if (moved && rep.source)
+        moved(rep.source);
+    });
+  }
+
+  dropList(r, rev) {
+    const h = this.app.hello || {};
+    return this.app.request('PL_EDIT', { op: 'drop', source: r.key, libRev: rev, bootId: h.bootId })
+      .catch(this.fail('move to trash'));
   }
 
   addTo(src) {
@@ -194,9 +297,14 @@ export class Music {
         const extra = src.view ? revs(this.app, src.view) : {};
         this.app.request('PL_EDIT', Object.assign(body, src, extra)).catch(this.fail('add to playlist'));
       };
+      const fav = el('button', 'pick f-sb10', FAVORITES);
+      fav.onclick = () => send({ op: 'add', favorites: true });
       const make = el('button', 'pick f-sb10', 'new playlist');
-      make.onclick = () => send({ op: 'create' });
-      pick.appendChild(make);
+      make.onclick = () => {
+        shut();
+        this.create(src);
+      };
+      add(pick, fav, make);
       let seen = 0;
       lists.on(() => {
         if (lists.gone)
@@ -212,7 +320,7 @@ export class Music {
         if (lists.error)
           this.app.fail('add to playlist', lists.error);
       });
-      const no = el('button', 'btn big f-b7 press', 'cancel');
+      const no = el('button', 'btn big f-b8 press', 'cancel');
       no.onclick = shut;
       add(box, el('div', 'head f-uc21', 'add to playlist'), pick, add(el('div', 'btns'), no));
       scrollbar(box, pick, { beside: 0, step: ROW });

@@ -4,6 +4,7 @@ import { ROW, head, divider, vlist, keyed } from './list.js';
 import { Pages } from '../lib.js';
 import { clock } from './transport.js';
 import * as card from '../card.js';
+import { FAVORITES } from '../music.js';
 
 const VIEWS = [['artists', 'artists'], ['genres', 'genres'], ['albums', 'albums'], ['songs', 'songs'],
   ['playlists', 'playlists']];
@@ -22,6 +23,8 @@ const ICONS_MIN = 204;
 const HBAR = 12;
 const HEAD_ROW = 31;
 const RING = 9;
+const FAV_LIST = ':favorites';
+const LIST_GAP = 9;
 let W = BASE_W;
 let D = 0;
 let S1 = 0;
@@ -47,6 +50,7 @@ class Feed {
   }
 
   make() {
+    this.moving = undefined;
     if (this.p)
       this.p.drop();
     const p = new Pages(this.page.app, this.view, this.parent);
@@ -66,7 +70,7 @@ class Feed {
   }
 
   count() {
-    return this.group ? this.items.length : this.p.total || 0;
+    return (this.group ? this.items.length : this.p.total || 0) + (this.extra || 0);
   }
 
   item(k) {
@@ -94,10 +98,8 @@ class Feed {
       this.told = true;
       this.page.app.fail('library', e);
     }
-    if (this.list) {
+    if (this.list)
       this.list.resize(this.count());
-      this.list.repaint();
-    }
   }
 
   drop() {
@@ -201,7 +203,12 @@ export class Collection {
     this.host = null;
     this.music.on('snap', () => this.reload());
     this.music.on('lib', () => this.libMoved());
-    this.music.on('favs', () => this.repaint());
+    this.music.on('favs', () => {
+      if (this.on() && this.emptied === this.host && this.music.favs.size)
+        this.reload();
+      else
+        this.repaint();
+    });
     this.music.on('track', () => this.repaint());
     app.player.on(() => {
       const t = app.view().track;
@@ -259,6 +266,8 @@ export class Collection {
   }
 
   leave() {
+    this.moved = null;
+    this.made = null;
     for (const f of this.feeds)
       f.drop();
     this.feeds = [];
@@ -283,8 +292,10 @@ export class Collection {
     if (!this.on())
       return;
     for (const f of this.feeds)
-      if (f.view === 'playlists')
+      if (f.view === 'playlists' || f.view === 'favorites')
         f.make();
+    if (this.emptied === this.host)
+      this.reload();
   }
 
   repaint() {
@@ -357,6 +368,7 @@ export class Collection {
     this.old = new Map(this.feeds.map((f) => [f.key, f]));
     this.feeds = [];
     this.host = host;
+    this.emptied = null;
     this.plSongs = null;
     if (v !== 'search')
       host.appendChild(this.app.device.upnote());
@@ -378,6 +390,7 @@ export class Collection {
   }
 
   pick(args) {
+    this.made = null;
     this.app.shell.replace(args);
   }
 
@@ -751,34 +764,47 @@ export class Collection {
       ['Properties', () => this.music.props(id)],
       r.noDelete ? null : ['Move to trash', () => this.music.trash(r, false)],
     ];
-    if (f.view === 'playlists' && f.parent && f.writable) {
-      const edit = (op, extra) => () => this.app.request('PL_EDIT', Object.assign({ op, source: f.parent, row: i,
-        track: [id], libRev: this.music.lib }, extra)).catch(this.music.fail('playlist'));
+    const list = f.view === 'favorites' || (f.view === 'playlists' && f.parent);
+    if (list && f.writable) {
       out.push('-', ['Move up', i > 0 ? () => this.reorder(f, i, i - 1) : null]);
       out.push(['Move down', i + 1 < f.count() ? () => this.reorder(f, i, i + 1) : null]);
-      out.push(['Remove from playlist', edit('remove', {})]);
+      if (f.view === 'playlists')
+        out.push(['Remove from playlist', () => this.app.request('PL_EDIT', { op: 'remove', source: f.parent, row: i,
+          track: [id], libRev: this.libRev() }).catch(this.music.fail('playlist'))]);
     }
     return out;
   }
 
+  libRev() {
+    const m = this.moved;
+    return m && m.base === this.music.lib ? m.rev : this.music.lib;
+  }
+
   async reorder(f, i, j) {
     const r = f.p.get(i);
-    if (!r || i === j)
+    if (!r || i === j || (f.moving !== undefined && f.moving !== this.music.lib))
       return;
-    const d = j > i ? 1 : -1;
-    let rev = this.music.lib;
-    for (let at = i; at !== j; at += d) {
-      let rep;
-      try {
-        rep = await this.app.request('PL_EDIT', { op: 'move', source: f.parent, row: at, track: [r.first], libRev: rev,
-          step: d });
-      } catch (e) {
-        this.music.fail('playlist')(e);
-        return;
-      }
-      rev = rep.libRev;
-      f.sel = at + d;
+    const target = f.view === 'favorites' ? { favorites: true } : { source: f.parent };
+    const base = this.music.lib;
+    const tok = {};
+    f.moving = tok;
+    let rep;
+    try {
+      rep = await this.app.request('PL_EDIT', Object.assign({ op: 'move', row: i, track: [r.first], libRev: this.libRev(),
+        to: j }, target));
+    } catch (e) {
+      if (f.moving === tok)
+        f.moving = undefined;
+      this.music.fail('playlist')(e);
+      return;
     }
+    if (rep.libRev !== undefined)
+      this.moved = { base, rev: rep.libRev };
+    if (f.moving === tok)
+      f.moving = rep.libRev;
+    f.sel = j;
+    if (f.list)
+      f.list.repaint();
   }
 
   nudge(d) {
@@ -868,54 +894,115 @@ export class Collection {
 
   playlists(host, args) {
     const lists = this.feed('playlists', '');
+    lists.extra = 1;
     const pl = args.pl || null;
+    const none = () => lists.p.total === 0 && !this.music.favs.size;
     lists.ears.push(() => {
-      if (lists.p.total === 0)
+      if (none())
         this.empty(host);
+      const k = this.made;
+      if (k && lists.p.rows.some((r) => r && r.key === k)) {
+        this.made = null;
+        this.pick({ pl: { key: k, writable: true } });
+      }
     });
     this.count(lists, 57, 'playlists', 'A-Z');
+    const make = el('button', 'btn f-b7 press newpl', 'new playlist');
+    make.onclick = () => this.newList();
+    host.appendChild(make);
     this.attach(lists, vlist(host, {
-      x: 31, y: Y0, w: 215 + S1, h: H, bar: 249 + S1, cls: 'names',
-      row: (i) => {
-        const r = lists.p.get(i);
-        const row = el('div', 'lrow f-sb10');
-        if (!r)
-          return row;
-        if (pl && pl.key === r.key)
-          row.classList.add('sel');
-        row.appendChild(bidi('span', 't', r.name));
-        if (r.writable)
-          this.app.drag.target(row, {
-            accept: (c) => !!c.drag && (c.drag.kind === 'tracks' || (c.drag.kind === 'rows' && c.drag.list !== r.key &&
-              c.drag.track !== undefined)),
-            drop: (c) => this.music.addInto(r.key, c.drag.kind === 'rows' ? { track: [c.drag.track] } : c.drag.src),
-          });
-        row.dataset.fk = 'playlists\n' + r.key;
-        row.onclick = () => this.pick({ pl: pl && pl.key === r.key ? null : { key: r.key, writable: !!r.writable } });
-        row.ondblclick = () => this.music.play('playlists', r.key, 0);
-        row.oncontextmenu = (e) => this.app.menu.open(e, [
-          ['Play', () => this.music.play('playlists', r.key, 0)],
-          ['Add to Now Playing', () => this.music.queue({ view: 'playlists', parent: r.key })],
-        ]);
-        return keyed(row);
-      },
+      x: 31, y: Y0, w: 215 + S1, h: H - make.offsetHeight - LIST_GAP, bar: 249 + S1, cls: 'names',
+      row: (i) => (i === 0 ? this.favRow(pl) : this.listRow(lists.p.get(i - 1), pl)),
     }));
     divider(host, 259 + S1, Y0, Y1);
     const x = 274 + S1;
-    const w = Math.min(PL_W, W - 67 - x);
-    const over = tableScroll(x, PL_W, W) > 0;
     if (!pl) {
       const box = el('div', 'vlist plsongs');
-      place(box, x, Y0, w, H);
+      place(box, x, Y0, Math.min(PL_W, W - 67 - x), H);
       box.appendChild(el('div', 'empty f-z10', 'Pick a playlist.'));
       host.appendChild(box);
-      if (lists.p.total === 0)
+      if (none())
         this.empty(host);
       return;
     }
-    const songs = this.feed('playlists', pl.key);
+    const songs = pl.fav ? this.feed('favorites', '') : this.feed('playlists', pl.key);
     songs.writable = pl.writable;
     this.plSongs = songs;
+    this.table(host, songs, x, {
+      list: pl.fav ? FAV_LIST : pl.key, empty: 'This playlist is empty.',
+      play: (i) => this.music.play(pl.fav ? 'favorites' : 'playlists', pl.fav ? '' : pl.key, i),
+    });
+    if (none())
+      this.empty(host);
+  }
+
+  favRow(pl) {
+    const row = el('div', 'lrow f-sb10');
+    const on = !!(pl && pl.fav);
+    if (on)
+      row.classList.add('sel');
+    row.appendChild(bidi('span', 't', FAVORITES));
+    this.app.drag.target(row, {
+      accept: (c) => !!c.drag && (c.drag.kind === 'tracks' || (c.drag.kind === 'rows' && c.drag.list !== FAV_LIST &&
+        c.drag.track !== undefined)),
+      drop: (c) => this.music.addInto({ favorites: true }, c.drag.kind === 'rows' ? { track: [c.drag.track] } : c.drag.src),
+    });
+    row.dataset.fk = 'favorites';
+    row.onclick = () => this.pick({ pl: on ? null : { fav: true, writable: true } });
+    row.ondblclick = () => this.music.play('favorites', '', 0);
+    row.oncontextmenu = (e) => this.app.menu.open(e, [
+      ['Play', () => this.music.play('favorites', '', 0)],
+      ['Add to Now Playing', () => this.music.queue({ view: 'favorites' })],
+    ]);
+    return keyed(row);
+  }
+
+  listRow(r, pl) {
+    const row = el('div', 'lrow f-sb10');
+    if (!r)
+      return row;
+    if (pl && pl.key === r.key)
+      row.classList.add('sel');
+    row.appendChild(bidi('span', 't', r.name));
+    if (r.writable)
+      this.app.drag.target(row, {
+        accept: (c) => !!c.drag && (c.drag.kind === 'tracks' || (c.drag.kind === 'rows' && c.drag.list !== r.key &&
+          c.drag.track !== undefined)),
+        drop: (c) => this.music.addInto({ source: r.key }, c.drag.kind === 'rows' ? { track: [c.drag.track] } : c.drag.src),
+      });
+    row.dataset.fk = 'playlists\n' + r.key;
+    row.onclick = () => this.pick({ pl: pl && pl.key === r.key ? null : { key: r.key, writable: !!r.writable } });
+    row.ondblclick = () => this.music.play('playlists', r.key, 0);
+    row.oncontextmenu = (e) => this.app.menu.open(e, [
+      ['Play', () => this.music.play('playlists', r.key, 0)],
+      ['Add to Now Playing', () => this.music.queue({ view: 'playlists', parent: r.key })],
+      r.writable ? '-' : null,
+      r.writable ? ['Rename', () => this.music.rename(r, (key) => this.renamed(r.key, key), () => this.libRev())] : null,
+      r.writable ? ['Move to trash', () => this.music.dropList(r, this.libRev())] : null,
+    ]);
+    return keyed(row);
+  }
+
+  newList() {
+    this.music.create(null, (key) => {
+      this.made = null;
+      const f = this.on() && this.feeds.find((x) => x.view === 'playlists' && !x.parent);
+      if (f && f.p.rows.some((r) => r && r.key === key))
+        this.pick({ pl: { key, writable: true } });
+      else if (f)
+        this.made = key;
+    });
+  }
+
+  renamed(from, to) {
+    const a = this.args();
+    if (this.on() && a.pl && a.pl.key === from)
+      this.pick({ pl: { key: to, writable: true } });
+  }
+
+  table(host, songs, x, o) {
+    const w = Math.min(PL_W, W - 67 - x);
+    const over = tableScroll(x, PL_W, W) > 0;
     const end = over ? Y1 - HBAR : Y1;
     const clip = el('div', 'hclip');
     place(clip, x, 160, w, end - 160);
@@ -931,7 +1018,7 @@ export class Collection {
     add(pan, hd, hf);
     for (const at of PL_LINES)
       divider(pan, x + at, Y0, end, 'col');
-    const empty = el('div', 'empty f-z10', 'This playlist is empty.');
+    const empty = el('div', 'empty f-z10', o.empty);
     const list = this.attach(songs, vlist(host, {
       x, y: Y0, w, h: end - Y0, bar: 947 + D, line: true, inner: PL_W, hbar: over ? { y: Y1 - 10, x1: 944 + D } : null,
       cls: 'plsongs',
@@ -955,9 +1042,11 @@ export class Collection {
           songs.sel = i;
           songs.list.repaint();
         };
-        row.ondblclick = () => this.music.play('playlists', pl.key, i);
+        row.ondblclick = () => o.play(i);
         if (songs.writable)
-          this.app.drag.rows(row, pl.key, i, r.name, (a, b) => this.reorder(songs, a, b), r.first);
+          this.app.drag.rows(row, o.list, i, r.name, (a, b) => this.reorder(songs, a, b), r.first);
+        else
+          this.draggable(row, { track: [r.first] }, r.name);
         row.oncontextmenu = (e) => {
           songs.sel = i;
           songs.list.repaint();
@@ -976,8 +1065,6 @@ export class Collection {
     blank();
     list.addEventListener('scroll', () => place(pan, -x - list.scrollLeft));
     host.appendChild(clip);
-    if (lists.p.total === 0)
-      this.empty(host);
   }
 
   watch(f) {
@@ -1013,10 +1100,20 @@ export class Collection {
   empty(host) {
     if (!this.on())
       return;
+    this.emptied = host;
     clear(host);
     const e = el('div', 'emptycoll');
-    add(e, el('div', 'eh f-uc26', 'you have no playlists in your collection'),
-      el('div', 'enote f-z12', 'Right-click songs and select Add to playlist.'));
+    const make = el('div', 'enote f-z12 act', 'new playlist');
+    make.tabIndex = 0;
+    make.setAttribute('role', 'button');
+    make.onclick = () => this.newList();
+    make.onkeydown = (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        this.newList();
+      }
+    };
+    add(e, el('div', 'eh f-uc26', 'you have no playlists in your collection'), make);
     host.appendChild(e);
   }
 }

@@ -110,6 +110,7 @@
 .vlist.songs .c4 { left: 674px; width: 120px; }
 .vlist.songs .c5 { position: absolute; left: 806px; top: 5px; margin: 0; }
 .vlist.plsongs .p1 { left: 28px; width: 43px; color: var(--text-soft); }
+.vlist.plsongs .lrow.sel .p1, .vlist.plsongs .lrow.playing .p1 { color: inherit; }
 .vlist.plsongs .lrow.off .p1 { color: var(--text-off); }
 .vlist.plsongs .p2 { left: 91px; width: 132px; }
 .vlist.plsongs .p3 { left: 243px; width: 85px; }
@@ -119,6 +120,7 @@
 .vlist .empty { position: absolute; left: 7px; top: 4px; color: var(--text-soft); }
 .shead { position: absolute; left: 0; top: 164px; }
 .choose { position: absolute; right: 55px; bottom: 115px; }
+.newpl { position: absolute; left: 55px; bottom: 115px; min-width: 100px; }
 .shead .h { position: absolute; white-space: nowrap; color: var(--text-strong); pointer-events: auto; }
 .shead .h:hover { color: var(--text-hover); }
 .shead .h i { --c: var(--sort-arrow); display: inline-block; width: 7px; height: 4px; margin: 0 0 1px 8px; }
@@ -166,6 +168,8 @@
 .emptycoll { position: absolute; left: 55px; top: 147px; width: 650px; }
 .emptycoll .eh { color: var(--text-strong); }
 .emptycoll .enote { margin: 5px 0 5px 3px; max-width: 600px; color: var(--text-strong); text-transform: lowercase; }
+.emptycoll .act { width: fit-content; cursor: pointer; }
+.emptycoll .act:focus-visible { outline-offset: 1px; }
 
 .fav { width: 17px; height: 15px; opacity: 0; }
 .lrow:hover .fav, .fav.on { opacity: 1; }

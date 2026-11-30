@@ -1107,6 +1107,14 @@ cmd_flash() {
     if [ -n "$nok" ]; then
         keeproot "$b" "$rel" || { say "$v not installed: $b.upt not kept"; return 1; }
     fi
+    for a in player player.new player.gone; do
+        [ -e "$d/$a" ] || [ -L "$d/$a" ] || continue
+        rc=0
+        w=$("$r/usr/bin/funeos-plslot" remove flash) || rc=$?
+        say "funeos-plslot remove flash: $rc ${w:-}"
+        [ $rc = 0 ] || { say "$v not installed: the player package was not removed"; return 1; }
+        break
+    done
     [ -n "$nok" ] || cmd_mark "$b" "$bl" || return 1
     trap '' HUP INT TERM
     rm -f "${c:?}/$b.upt.sig"
@@ -1353,7 +1361,7 @@ args_are() {
 }
 
 players() {
-    args_are "$r/usr/bin/funeos" "$d/dev/funeos"
+    args_are "$r/usr/bin/funeos" "$d/dev/funeos" "$d/player/funeos"
 }
 
 fatcks() {

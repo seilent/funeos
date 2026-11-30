@@ -17,7 +17,7 @@ bounded_run() {
 }
 
 funeos_players() {
-    local w="$1/usr/bin/funeos $2/dev/funeos" at=$3 b=$4 f a p x
+    local w="$1/usr/bin/funeos $2/dev/funeos $2/player/funeos" at=$3 b=$4 f a p x
     for f in "$at"/[0-9]*/cmdline; do
         a=$(tr '\0' ' ' 2> /dev/null < "$f")
         set -f

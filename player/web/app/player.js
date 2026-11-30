@@ -229,6 +229,37 @@ export class Player {
     this.changed();
   }
 
+  playNext(rows, from) {
+    const room = Math.max(0, MAX - this.queue.length);
+    if (!room) {
+      this.app.fail('play next', { why: 'the browser queue is full' });
+      return;
+    }
+    const list = this.fresh(rows.slice(0, room), from);
+    const r = this.row();
+    const plain = this.queue.slice().sort((a, b) => a.n - b.n);
+    plain.splice(r ? plain.indexOf(r) + 1 : 0, 0, ...list);
+    plain.forEach((x, k) => {
+      x.n = k;
+    });
+    this.made = Math.max(this.made, plain.length);
+    this.queue.splice(this.at + 1, 0, ...list);
+    this.prefetch();
+    this.changed();
+  }
+
+  clear() {
+    this.queue = [];
+    this.at = -1;
+    this.fails = 0;
+    this.waitPre = false;
+    if (this.cut) {
+      this.cut = false;
+      this.app.shell.say('player', '');
+    }
+    this.stop();
+  }
+
   async ask(r) {
     for (;;) {
       const rev = (this.app.state || {}).snapRev;
@@ -247,7 +278,7 @@ export class Player {
     return '/s/' + hex(rep.stream) + (begin || end ? '#t=' + begin / 1000 + (end ? ',' + end / 1000 : '') : '');
   }
 
-  clear(a) {
+  blank(a) {
     a.pause();
     a.removeAttribute('src');
     a.load();
@@ -257,7 +288,7 @@ export class Player {
     if (this.pre) {
       this.app.push('WEB_PLAY_END', { playId: this.pre.rep.playId });
       this.pre = null;
-      this.clear(this.spare);
+      this.blank(this.spare);
     }
   }
 
@@ -419,7 +450,7 @@ export class Player {
     if (this.row() !== r || this.play || this.asking !== r) {
       this.app.push('WEB_PLAY_END', { playId: rep.playId });
       if (pre)
-        this.clear(this.spare);
+        this.blank(this.spare);
       return;
     }
     this.asking = null;
@@ -429,7 +460,7 @@ export class Player {
       this.unplayable.add(r.first);
       this.app.push('WEB_PLAY_END', { playId: rep.playId });
       if (pre)
-        this.clear(this.spare);
+        this.blank(this.spare);
       this.advance();
       return;
     }
@@ -580,7 +611,7 @@ export class Player {
     clearTimeout(this.cueT);
     this.seekT = 0;
     this.cueT = 0;
-    this.clear(this.audio);
+    this.blank(this.audio);
   }
 
   stop() {

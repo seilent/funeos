@@ -2536,7 +2536,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             rpass
             continue
         fi
-        if [ $n -ge 3 ] && [ $fam = x1600 ]; then
+        if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ]; }; then
             crashnet $n
             n=$(num "$runs")
         elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then
@@ -2545,8 +2545,6 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         elif [ $n -ge 3 ]; then
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
-            elif [ $fam = dx160 ]; then
-                crashnet $n
             elif ! recovery_gate; then
                 quit "crash net"
             elif put_n 0; then
@@ -2763,7 +2761,7 @@ cmd_restart() {
     fi
     true > "$t/funeos.restart" || { put_n 0; put "$crashes" 0; put "$memx" 0; }
     nohup setsid sh "$0" > /dev/null 2>&1 < /dev/null &
-    for i in 1 2 3 4 5 6; do
+    for i in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
         live_launcher && exit 0
     done

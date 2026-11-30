@@ -58,6 +58,7 @@ svg { display: block; overflow: visible; }
 .f-caps8 { font-weight: 700; font-size: 11px; line-height: 9pt; text-transform: uppercase; }
 .f-caps10 { font-weight: 700; font-size: 13px; text-transform: uppercase; }
 .f-caps11 { font-weight: 700; font-size: 15px; text-transform: uppercase; }
+.f-caps14 { font-weight: 700; font-size: 19px; text-transform: uppercase; }
 .f-caps21 { font-weight: 700; font-size: 28px; line-height: 36px; text-transform: uppercase; }
 .f-caps30 { font-weight: 700; font-size: 40px; line-height: 1; text-transform: uppercase; }
 .f-sb7 { font-weight: 600; font-size: 9px; line-height: 9pt; }

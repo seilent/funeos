@@ -72,7 +72,18 @@ export class App {
     this.links();
     this.search();
     this.bar();
+    this.fit();
     this.music.art.on(() => this.reart());
+  }
+
+  fit() {
+    const box = document.getElementById('signin');
+    const cut = () => {
+      for (const n of box.children)
+        n.classList.toggle('cut', n.scrollWidth > n.clientWidth);
+    };
+    new ResizeObserver(cut).observe(box);
+    new MutationObserver(cut).observe(box, { childList: true, subtree: true, characterData: true });
   }
 
   reart() {

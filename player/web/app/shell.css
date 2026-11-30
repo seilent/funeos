@@ -54,20 +54,32 @@
 .pivrow.sub .tab { position: relative; }
 .pivrow.sub .tab::before { content: ""; position: absolute; left: -6px; right: -6px; top: -8px; bottom: -8px; }
 .pivrow.sub .tab.sel { font-weight: 700; }
-.piv:focus-visible, .tab:focus-visible, #vol-slider:focus-visible { outline-offset: 1px; }
+.piv:focus-visible, .tab:focus-visible, #vol-slider:focus-visible, #mini .sk:focus-visible { outline-offset: 1px; }
+#back:focus-visible, .pivarrow:focus-visible, #devicon:focus-visible, #plicon:focus-visible, #transport > button:focus-visible,
+#vol-mute:focus-visible, #mini .fav:focus-visible, .dlg:focus-visible { outline-offset: 1px; }
+.escnote { position: absolute; left: 84px; top: 24px; z-index: 30; translate: 0 -50%; display: none; color: var(--text-soft); pointer-events: none; }
+.escnote.on { display: block; }
+.escnote.out { opacity: 0; transition: opacity 1s ease-out; }
 #frame[data-page="nowplaying"] #pivots { display: none; }
 
 #views { position: absolute; right: 76px; top: 103px; display: flex; gap: 16px; white-space: nowrap; }
 #views .tab { padding: 8px; margin: -8px; }
 #views .tab:focus-visible { outline-offset: -7px; }
 
-#links { position: absolute; left: calc(100% - 368px); top: 7px; display: flex; gap: 16px; color: var(--text-soft); }
+#links { position: absolute; left: calc(100% - 368px); top: 9px; display: flex; gap: 16px; color: var(--text-soft); }
 #links button { position: relative; padding: 8px; margin: -8px; text-transform: inherit; }
 #links button:hover { color: var(--text-hover); }
 #links button:focus-visible { outline-offset: -7px; }
-#links .set::after { content: ""; position: absolute; left: calc(100% - 1px); top: 11px; width: 1px; height: 8px; background: var(--text-soft); }
+#links .set::after { content: ""; position: absolute; left: calc(100% - 1px); top: 9px; width: 1px; height: 8px; background: var(--text-soft); }
 #frame[data-page="settings"] #links .set, #frame[data-page="nowplaying"] #links .set { visibility: hidden; }
-#signin { position: absolute; right: 118px; top: 6px; text-align: right; line-height: 14px; pointer-events: none; }
+#signin { position: absolute; right: 118px; top: 6px; max-width: 140px; text-align: right; line-height: 14px; pointer-events: none; }
+#signin > div { white-space: nowrap; overflow: hidden; }
+#signin > .cut {
+  -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 16px); mask-image: linear-gradient(to left, transparent, var(--mask) 16px);
+}
+#signin > .cut:dir(rtl) {
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--mask) 16px); mask-image: linear-gradient(to right, transparent, var(--mask) 16px);
+}
 #user { color: var(--user); line-height: 14px; }
 #dap { color: var(--text-soft); }
 #frame[data-page="settings"] #signin, #frame[data-page="settings"] #bottom { display: none; }
@@ -94,7 +106,7 @@
 
 #player { position: absolute; left: 147px; top: 21px; max-width: 220px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-#label { position: absolute; left: 147px; bottom: 24px; max-width: 525px; color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#label { position: absolute; left: 147px; bottom: 24px; max-width: min(525px, calc(max(372px, 50% - 134px) - 152px)); color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #mgauge { position: absolute; left: 147px; bottom: 12px; width: 220px; height: 8px; display: flex; overflow: hidden; border: 1px solid var(--mg-border); }
 #mgauge[hidden] { display: none; }
@@ -236,6 +248,6 @@
 .dlg.out { animation: dlg-out 0.15s var(--pop) both; }
 @keyframes dlg-in { from { opacity: 0; scale: 0.9; } to { opacity: 1; scale: 1; } }
 @keyframes dlg-out { from { opacity: 1; } to { opacity: 0; } }
-.dlg .head { color: var(--text); white-space: nowrap; }
+.dlg .head { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dlg .err { color: var(--error); }
 .dlg .btns { display: flex; gap: 14px; justify-content: flex-end; margin: 33px 2px 2px 0; }

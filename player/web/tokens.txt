@@ -58,6 +58,7 @@ role wiz-btn-bottom-off dark #be007166 light transparent
 role wiz-btn-text dark #ffffff light transparent
 role wiz-btn-text-off dark #848484 light transparent
 role wiz-edit dark #ffffff light transparent
+role wiz-label dark #f10da2 light transparent
 role wiz-edit-border dark #cbcbcb light transparent
 role wiz-edit-text dark #000000 light transparent
 role wiz-error dark #f10da2 light transparent

@@ -76,15 +76,17 @@
 .wiz .step { color: var(--text-soft); }
 .wiz .head { color: var(--text); }
 .wiz .say { color: var(--text-strong); }
-.wiz .err { color: var(--error); }
+.wiz .err { color: var(--error); overflow-wrap: anywhere; }
 .wiz .note { color: var(--text-soft); }
 .wiz .digits { color: var(--text); }
 .wiz .field { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; color: var(--text); }
 .wiz .btns { display: flex; gap: 14px; margin-top: 13px; }
 .wiz .btns.choices { flex-direction: column; align-items: flex-start; }
 .wiz .btn { min-width: 76px; }
+.wiz .edit { min-width: 328px; }
 .wiz .err:empty { display: none; }
-#frame[data-look="dark"] .wiz .head { font-weight: 400; font-size: 31px; line-height: 34px; margin-bottom: 13px; }
+#frame[data-look="dark"] .wiz .head { font-weight: 400; font-size: 28px; line-height: 34px; margin-bottom: 13px; }
+#frame[data-look="dark"] .wiz .step, #frame[data-look="dark"] .wiz .field { color: var(--wiz-label); }
 #frame[data-look="dark"] .wiz .say { font-weight: 600; }
 #frame[data-look="dark"] .wiz .err { color: var(--wiz-error); }
 #frame[data-look="dark"] .wiz .note { color: var(--wiz-note); }

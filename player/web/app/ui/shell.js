@@ -2,6 +2,7 @@ import { el, add, clear, icon, setIcon } from './dom.js';
 import * as themes from './themes.js';
 
 const IDLE_MS = 5000;
+const ESC_MS = 5000;
 const PIV_GAP = 11;
 const PIV_ARROWS = 30;
 
@@ -51,7 +52,19 @@ export class Shell {
     });
     this.frame.addEventListener('mousemove', (e) => this.moved(e));
     this.frame.addEventListener('focusin', () => this.wake());
+    this.esc = el('div', 'escnote f-caps14', 'press esc to exit');
+    this.frame.appendChild(this.esc);
+    document.addEventListener('fullscreenchange', () => this.escNote());
     this.drawBack();
+  }
+
+  escNote() {
+    clearTimeout(this.escT);
+    const on = !!document.fullscreenElement;
+    this.esc.classList.toggle('on', on);
+    this.esc.classList.remove('out');
+    if (on)
+      this.escT = setTimeout(() => this.esc.classList.add('out'), ESC_MS);
   }
 
   resized() {

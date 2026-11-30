@@ -1,6 +1,7 @@
 #include "unit.h"
 
 #include <algorithm>
+#include <iterator>
 #include <sstream>
 
 #include "adb.h"
@@ -46,11 +47,9 @@ bool nothing_read(const UsbDevice& d)
 bool a105_ids(const UsbDevice& d)
 {
     if (d.vid == kSonyVid)
-        return d.iface(0xff, 0x42, 0x01) || d.iface(0xff, 0xff, 0x00);
+        return std::find(std::begin(kStockPids), std::end(kStockPids), d.pid) != std::end(kStockPids);
     return d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && d.bcd == kA105Bcd;
 }
-
-bool other_sony(const UsbDevice& d) { return d.vid == kSonyVid && !a105_ids(d); }
 
 bool known_serial(const UsbDevice& d, const std::string& data, const std::string& bound, std::string& why)
 {
@@ -370,7 +369,7 @@ UnitKind unit_kind(const UsbDevice& d)
 {
     bool adb = d.iface(0xff, 0x42, 0x01) != nullptr;
     if (d.vid == kSonyVid)
-        return adb ? UnitKind::StockAdb : UnitKind::StockMtp;
+        return !a105_ids(d) ? UnitKind::None : adb ? UnitKind::StockAdb : UnitKind::StockMtp;
     if (d.vid == kGoogleVid && d.pid == kRecoveryPid && recovery_named(d))
         return UnitKind::StockRecovery;
     if (d.vid == kUbootVid && d.pid == kUbootPid && d.iface(0xff, 0x42, 0x03))
@@ -414,12 +413,9 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
         if (k == UnitKind::None)
             continue;
         units.push_back({"", d, k});
-        if (!other_sony(d) && (!nothing_read(d) || a105_ids(d) || (k == UnitKind::Fastboot && loader_busy)))
+        if (!nothing_read(d) || a105_ids(d) || (k == UnitKind::Fastboot && loader_busy))
             sure.push_back(units.back());
     }
-    if (units.size() > 1)
-        units.erase(std::remove_if(units.begin(), units.end(), [](const UnitPick& u) { return other_sony(u.dev); }),
-                    units.end());
     if (!sure.empty())
         units = sure;
     else

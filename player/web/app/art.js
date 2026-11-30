@@ -1,5 +1,7 @@
 import * as L from './link.js';
 import { concat } from './bytes.js';
+import { zoom } from './ui/dom.js';
+import * as themes from './ui/themes.js';
 
 const FLIGHT = 2;
 const KEEP = 400;
@@ -25,6 +27,10 @@ export class Art {
     this.later = new Set();
     this.lib = undefined;
     this.watch();
+    themes.onScale(() => {
+      for (const fn of this.ears)
+        fn();
+    });
     app.on('STATE', (s) => this.state(s));
   }
 
@@ -58,8 +64,12 @@ export class Art {
     return () => this.ears.delete(fn);
   }
 
+  want(px) {
+    return side(px, this.dpr * zoom());
+  }
+
   key(track, px) {
-    return String(track) + ':' + side(px, this.dpr);
+    return String(track) + ':' + this.want(px);
   }
 
   peek(track, px) {
@@ -84,7 +94,7 @@ export class Art {
       done = resolve;
     });
     this.wait.set(k, { p, done });
-    this.queue.push({ k, track, px: side(px, this.dpr) });
+    this.queue.push({ k, track, px: this.want(px) });
     this.pump();
     return p;
   }

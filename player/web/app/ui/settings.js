@@ -174,6 +174,7 @@ export class Settings {
     this.staged = new Map();
     this.eqStaged = new Map();
     this.themeStaged = undefined;
+    this.scaleStaged = undefined;
   }
 
   on() {
@@ -211,7 +212,7 @@ export class Settings {
     const device = this.pivots.filter(Boolean).map((p) => [p.name, p.name]);
     if (this.app.hello && (this.app.hello.eqSlot || []).length)
       device.push(['eq', 'eq']);
-    return { software: [['theme', 'theme']], device };
+    return { software: [['theme', 'theme'], ['general', 'general']], device };
   }
 
   subs() {
@@ -255,6 +256,8 @@ export class Settings {
     scrollbar(host, body, { beside: 0, step: ROW, line: true });
     if (cur === 'theme')
       this.theme(body);
+    else if (cur === 'general')
+      this.general(body);
     else if (cur === 'eq')
       this.eq(body);
     else if (cur)
@@ -278,7 +281,8 @@ export class Settings {
   }
 
   pending() {
-    return this.staged.size > 0 || this.eqStaged.size > 0 || this.themeStaged !== undefined;
+    return this.staged.size > 0 || this.eqStaged.size > 0 || this.themeStaged !== undefined ||
+      this.scaleStaged !== undefined;
   }
 
   hold(to, again) {
@@ -317,9 +321,12 @@ export class Settings {
     const text = [...this.staged].map(([k, v]) => k + '=' + v + '\n').join('');
     const eqs = [...this.eqStaged];
     const theme = this.themeStaged;
+    const scale = this.scaleStaged;
     this.drop();
     if (theme !== undefined)
       themes.setPick(theme);
+    if (scale !== undefined)
+      themes.setScale(scale);
     if (text)
       this.app.request('SET', { text }).then((rep) => {
         for (const k of rep.refused || [])
@@ -534,6 +541,20 @@ export class Settings {
       }, false, 'theme=' + k));
     add(box, el('div', 'slabel f-sb14', 'Theme'), opts,
       el('div', 'note f-sb10', themes.kept() ? 'Kept in this browser.' : 'Kept for this session only.'));
+    body.appendChild(box);
+  }
+
+  general(body) {
+    const p = this.scaleStaged !== undefined ? this.scaleStaged : themes.scalePick();
+    const box = el('div', 'srowbox');
+    const opts = el('div', 'opts');
+    for (const k of themes.SCALES)
+      opts.appendChild(choice('radio', k === 'auto' ? 'Auto (' + themes.scaleAuto() + '%)' : k + '%', p === k, () => {
+        this.scaleStaged = k === themes.scalePick() ? undefined : k;
+        this.redraw();
+      }, false, 'scale=' + k));
+    add(box, el('div', 'slabel f-sb14', 'Scale'), opts,
+      el('div', 'note f-sb10', themes.scaleKept() ? 'Kept in this browser.' : 'Kept for this session only.'));
     body.appendChild(box);
   }
 }

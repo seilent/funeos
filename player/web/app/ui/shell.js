@@ -42,6 +42,7 @@ export class Shell {
     this.lookers = [];
     this.resizeT = 0;
     addEventListener('resize', () => this.resized());
+    themes.onScale(() => this.resized());
     themes.onLook((l) => this.relook(l));
     this.backBtn.onclick = () => this.back();
     addEventListener('keydown', (e) => {

@@ -1,4 +1,5 @@
 import { el, add, place } from './dom.js';
+import * as themes from './themes.js';
 import { Pages } from '../lib.js';
 
 const CELL = 70;
@@ -60,10 +61,12 @@ export class Backdrop {
     this.w = 0;
     this.h = 0;
     this.build();
-    addEventListener('resize', () => {
+    const cover = () => {
       if (this.on)
         this.cover();
-    });
+    };
+    addEventListener('resize', cover);
+    themes.onScale(cover);
     this.music.on('snap', () => {
       this.ids = [];
       this.mosaic.classList.remove('on');

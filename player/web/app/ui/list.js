@@ -1,4 +1,4 @@
-import { el, add, place, icon } from './dom.js';
+import { el, add, place, icon, zoom } from './dom.js';
 
 export const ROW = 26;
 const TRACK = 12;
@@ -87,17 +87,18 @@ export function scrollbar(host, sc, o) {
     if (e.target !== bar)
       return;
     const r = bar.getBoundingClientRect();
-    const at = across ? e.clientX - r.left : e.clientY - r.top;
+    const at = (across ? e.clientX - r.left : e.clientY - r.top) / zoom();
     sc[pos] += (at < (across ? th.offsetLeft : th.offsetTop) ? -1 : 1) * sc[seen];
   };
   th.onpointerdown = (e) => {
     e.preventDefault();
     const c = across ? e.clientX : e.clientY;
+    const z = zoom();
     const top = sc[pos];
     const max = sc[full] - sc[seen];
     const free = span - 2 * TRACK - (across ? th.offsetWidth : th.offsetHeight);
     const move = (ev) => {
-      sc[pos] = top + ((across ? ev.clientX : ev.clientY) - c) * max / Math.max(1, free);
+      sc[pos] = top + ((across ? ev.clientX : ev.clientY) - c) / z * max / Math.max(1, free);
     };
     const up2 = () => {
       removeEventListener('pointermove', move);
@@ -228,7 +229,7 @@ export function keyed(row, move) {
     } else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && row.oncontextmenu) {
       e.preventDefault();
       const r = row.getBoundingClientRect();
-      row.oncontextmenu({ clientX: r.left + 20, clientY: r.bottom, preventDefault: () => {} });
+      row.oncontextmenu({ clientX: r.left + 20 * zoom(), clientY: r.bottom, preventDefault: () => {} });
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const inner = row.parentNode;

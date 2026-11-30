@@ -1,4 +1,4 @@
-import { el, clear, place } from './dom.js';
+import { el, clear, place, zoom } from './dom.js';
 
 export class Menu {
   constructor(frame) {
@@ -28,7 +28,8 @@ export class Menu {
 
   at(e) {
     const r = this.frame.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    const z = zoom();
+    return { x: (e.clientX - r.left) / z, y: (e.clientY - r.top) / z };
   }
 
   open(e, items, opt = {}) {

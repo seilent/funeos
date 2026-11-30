@@ -36,6 +36,11 @@ export function place(node, x, y, w, h) {
   return node;
 }
 
+export function zoom() {
+  const f = document.getElementById('frame');
+  return f && f.offsetWidth ? f.getBoundingClientRect().width / f.offsetWidth : 1;
+}
+
 function part(spec) {
   const [tag, attrs, kids] = spec;
   const n = document.createElementNS(SVG, tag);

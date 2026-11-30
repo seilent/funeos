@@ -969,7 +969,7 @@ export class Device {
     sleep.onclick = () => {
       const r = sleep.getBoundingClientRect();
       this.app.menu.open({ clientX: r.left, clientY: r.bottom, preventDefault: () => {} },
-        sleeps.map(([v, label]) => [label, () => p.setSleep(v)]), { minWidth: r.width, current: at });
+        sleeps.map(([v, label]) => [label, () => p.setSleep(v)]), { minWidth: sleep.offsetWidth, current: at });
     };
     sleep.onkeydown = (e) => {
       if (e.key === 'ArrowDown') {

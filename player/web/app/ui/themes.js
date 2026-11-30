@@ -1,8 +1,12 @@
 export const KEY = 'funeos-web/theme';
 export const PICKS = ['system', 'dark', 'light'];
+export const SCALE_KEY = 'funeos-web/scale';
+export const SCALES = ['auto', '100', '125', '150', '175', '200'];
 
 let held = null;
+let heldScale = null;
 const seen = new Set();
+const scaled = new Set();
 
 function store() {
   try {
@@ -72,4 +76,45 @@ export function watch() {
       apply();
   });
   apply();
+}
+
+export function scalePick() {
+  if (heldScale)
+    return heldScale;
+  let v = null;
+  try {
+    const s = store();
+    v = s ? s.getItem(SCALE_KEY) : null;
+  } catch (e) {
+    v = null;
+  }
+  return SCALES.includes(v) ? v : 'auto';
+}
+
+export function scaleAuto() {
+  return globalThis.document.documentElement.getAttribute('data-scale-auto');
+}
+
+export function scaleKept() {
+  return heldScale === null;
+}
+
+export function setScale(p) {
+  const v = SCALES.includes(p) ? p : 'auto';
+  try {
+    const s = store();
+    if (!s)
+      throw new Error('no store');
+    s.setItem(SCALE_KEY, v);
+    heldScale = null;
+  } catch (e) {
+    heldScale = v;
+  }
+  globalThis.document.documentElement.setAttribute('data-scale', v === 'auto' ? scaleAuto() : v);
+  for (const fn of scaled)
+    fn();
+}
+
+export function onScale(fn) {
+  scaled.add(fn);
 }

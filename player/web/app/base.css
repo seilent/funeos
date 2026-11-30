@@ -21,6 +21,10 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+:root[data-scale="125"] { zoom: 1.25; }
+:root[data-scale="150"] { zoom: 1.5; }
+:root[data-scale="175"] { zoom: 1.75; }
+:root[data-scale="200"] { zoom: 2; }
 body {
   background: var(--page);
   color: var(--text);

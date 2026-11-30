@@ -271,7 +271,8 @@ export class Transport {
     const m = this.app.music;
     if (m && !this.favEar)
       this.favEar = m.on('favs', () => this.favView());
-    const on = !!m && this.st.track !== undefined && m.fav(this.st.track);
+    const s = this.st;
+    const on = s.browser ? !!m && s.track !== undefined && m.fav(s.track) : !!s.favorite;
     this.heart.classList.toggle('on', on);
     this.heart.setAttribute('aria-label', on ? 'Remove from favorites' : 'Favorite');
   }

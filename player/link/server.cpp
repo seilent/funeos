@@ -2043,6 +2043,18 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             if (tr.genre)
                 w.str(r::genre, play_text(lib.snap->str(tr.genre)));
         }
+        if (web && row.track == kNone && v.album_at(i) != kNone) {
+            const LibAlbum& ab = lib.snap->album(v.album_at(i));
+            uint8_t codec = 0;
+            bool same = ab.count > 0;
+            for (uint32_t k = 0; same && k < ab.count; k++) {
+                uint8_t tc = lib.snap->track(lib.snap->album_track(ab.first + k)).codec;
+                same = k == 0 || tc == codec;
+                codec = tc;
+            }
+            if (same)
+                w.u8(r::codec, codec);
+        }
         if (years && row.year)
             w.u16(r::year, row.year);
         uint32_t al = added ? v.album_at(i) : kNone;

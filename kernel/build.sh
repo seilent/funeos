@@ -20,8 +20,19 @@ die() {
 }
 
 tree_hash() {
-    (cd "$here" && find . -type f ! -name '*.pyc' ! -name boot-test.sh ! -path './rootfs/etc/*' -print0 | LC_ALL=C sort -z |
-        xargs -0 sha256sum) | sha256sum | cut -c1-64
+    (
+        cd "$here"
+        if [[ ${1:-} == ap80 ]]; then
+            {
+                printf '%s\n' ./build.sh ./build-ap80.sh ./Containerfile
+                sed -n '/^patches=(/,/^)/s|^ *\([^ ]*\.patch\)$|./patches/\1|p' build-ap80.sh
+                find . -type f \( -name 'ap80*' -o -path './initramfs-ap80/*' \) ! -name '*.pyc'
+            } | LC_ALL=C sort -u | tr '\n' '\0'
+        else
+            find . -type f ! -name '*.pyc' ! -name boot-test.sh ! -path './rootfs/etc/*' ! -name 'ap80*' ! -name build-ap80.sh \
+                ! -path './initramfs-ap80/*' -print0 | LC_ALL=C sort -z
+        fi | xargs -0 sha256sum
+    ) | sha256sum | cut -c1-64
 }
 
 source_assets() {
@@ -39,10 +50,10 @@ source_assets() {
 }
 
 case ${1:-all} in
-    hash) tree_hash; exit 0 ;;
+    hash) [[ -z ${2:-} || $2 == ap80 ]] || die "usage: kernel/build.sh hash [ap80]"; tree_hash "${2:-}"; exit 0 ;;
     source) [[ -n ${2:-} ]] || die "usage: kernel/build.sh source DIR"; source_assets "$2"; exit 0 ;;
     parity | all | abineg | ap80) level=${1:-all} ;;
-    *) echo "usage: kernel/build.sh [all | parity | abineg | ap80 | hash | source DIR]" >&2; exit 2 ;;
+    *) echo "usage: kernel/build.sh [all | parity | abineg | ap80 | hash [ap80] | source DIR]" >&2; exit 2 ;;
 esac
 
 [[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"
@@ -108,7 +119,7 @@ if ! "${pm[@]}" image exists "$image" 2> /dev/null; then
         { tail -n 30 "$out/image.log"; die "podman build failed, log $out/image.log"; }
 fi
 
-hash=$(tree_hash)
+hash=$(tree_hash "$level")
 log=$out/build.log
 [[ $level != abineg ]] || log=$out/abi/negatives.log
 start=$(date +%s)

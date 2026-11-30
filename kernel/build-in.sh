@@ -32,7 +32,7 @@ if [[ $level == abineg ]]; then
 fi
 rm -f "$o/report.txt" "$o/r1/report.txt"
 
-stamp=$(cd "$k/patches" && ls | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
+stamp=$(cd "$k/patches" && ls 0*.patch v1-*.patch | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
 fresh=incremental
 if [[ $(cat "$src/.funeos-patches" 2> /dev/null) != "$stamp" ]]; then
     fresh=fresh

@@ -4,8 +4,6 @@ Music player firmware for the TempoTec V1 and the HiBy R1. It replaces the stock
 
 It also builds for the Sony NW-A105. There is no released installer for it yet.
 
-USB debugging (adb) is off on release images. Settings > connect > usb debugging.
-
 ## Recovery
 
 The V1 and R1 have their own recovery: safe start, brightness, screen off and max volume, backup and restore to the
@@ -36,20 +34,7 @@ Captured on the Sony NW-A105.
 
 ## Music in the Screenshots
 
-The screenshots show music from my library:
-
-- [HARMONICS vol.2 夢](https://open.spotify.com/album/2xauMFJ19RRdEXx0pOArg9), various artists
-- [吟遊詩人の置き手紙](https://www.minstrel-record-1223.com/) by 酔シグレ
-- [Alchemy (SiL Ver.)](https://www.she-is-legend.com/#discography) by She is Legend
-- [Bougainvillea](https://open.spotify.com/album/3VPJdPLhVXSShrthk5eD4R) by 麻枝 准 × やなぎなぎ
-- [ふんわりロマンティック](https://mooove.world/discography/discography-2137/) by #Mooove!
-- [恋の宅配便](https://hololive.hololivepro.com/news/20211101-1-30/) by 瀬名航 feat. AZKi
-- [ディア♥ヴォーカリスト Raving Beats!!!](https://rejetweb.jp/climax-records/news/cr210226_2/) by JET RAT FURY (ユゥ, CV. 花江夏樹)
-- [暗殺教室 ベストアルバム ～Music Memories～](https://www.ansatsu-anime.com/2014-2016/discography/detail.php?id=1014141), 旅立ちのうた by 3年E組
-- [Chocolate Adventure](https://www.youtube.com/watch?v=wlRpnn312Sc) (Neko Hacker), covered by ころねぽち
-- [Human (a Android works)](https://www.youtube.com/watch?v=AYp5aUKipgw) (椎名もた), covered by 000
-
-The artist photo behind Now Playing is [酔シグレ](https://www.youtube.com/channel/UC6LfIWARVzv6l2OexwbKNHw)'s.
+[HARMONICS vol.2 夢](https://open.spotify.com/album/2xauMFJ19RRdEXx0pOArg9)
 
 ## Issues and Pull Requests
 

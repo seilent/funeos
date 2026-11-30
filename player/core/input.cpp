@@ -566,6 +566,7 @@ void Input::after_wake(int64_t now)
     rew_down_ = ff_down_ = rew_end_ = ff_end_ = false;
     touching_ = was_touching_ = moved_ = held_touch_ = false;
     track_ = -1;
+    ring_open_ = false;
     wake_down_.clear();
     waking_ = true;
     wake_until_ = now + kWakeDropMs;
@@ -616,6 +617,13 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     }
     if (code == board::kKeyRingCw || code == board::kKeyRingCcw) {
         if (value) {
+            bool edge = board::kRingPairMs > 0 && ring_open_ && code == ring_code_ &&
+                ms - ring_at_ <= board::kRingPairMs;
+            ring_open_ = !edge;
+            ring_code_ = code;
+            ring_at_ = ms;
+            if (edge)
+                return;
             flush_play(ms, out);
             out.push_back({code == board::kKeyRingCw ? Ev::KnobCw : Ev::KnobCcw, ms});
         }

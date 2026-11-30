@@ -156,6 +156,9 @@ private:
     int gas_flat_ = 0, brake_flat_ = 0;
     int64_t wake_until_ = -1;
     std::vector<int> wake_down_;
+    int ring_code_ = -1;
+    int64_t ring_at_ = -1;
+    bool ring_open_ = false;
 };
 
 Event pad_event(PadKey k, bool rep, int64_t ms);

@@ -38,6 +38,7 @@ trait kTouchRawH 720
 trait kTouchBlankFb ""
 trait kKeyRingCw -1
 trait kKeyRingCcw -1
+trait kRingPairMs 0
 trait kKeyPrev -1
 trait kKeyPlay -1
 trait kKeyNext -1

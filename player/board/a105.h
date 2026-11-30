@@ -44,6 +44,7 @@ constexpr const char* kHoldSwitch = "/sys/devices/platform/hold_switch/state";
 constexpr int kTouchRawW = 720, kTouchRawH = 1280;
 constexpr const char* kTouchBlankFb = "";
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
+constexpr int kRingPairMs = 0;
 constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
 constexpr int kKeyPower = KEY_POWER;
 constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;

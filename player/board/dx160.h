@@ -43,6 +43,7 @@ constexpr const char* kHoldSwitch = "";
 constexpr int kTouchRawW = 1080, kTouchRawH = 1920;
 constexpr const char* kTouchBlankFb = "fb0";
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
+constexpr int kRingPairMs = 0;
 constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
 constexpr int kKeyPower = KEY_POWER;
 constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;

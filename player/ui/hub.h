@@ -306,6 +306,7 @@ public:
     const Playing& lit() const { return lit_; }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
 
     void warm(std::vector<WarmText>& out);
     void warm_playing(std::vector<WarmText>& out) const;

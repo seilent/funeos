@@ -375,6 +375,7 @@ public:
     int row_px(int i) const { return px64(tops_[(size_t)i]) + view_px(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool row_word(int i, std::string& text, TextStyle& st, fx& x, fx& base, fx& look) const;
     const PressGlow& glow() const { return glow_; }
     int bands(int* y, int max) const;

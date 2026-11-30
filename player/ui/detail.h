@@ -207,6 +207,7 @@ public:
     virtual void reset_presses() { pane().reset_presses(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
     void set_draw_mark(const DrawMark& m)
     {

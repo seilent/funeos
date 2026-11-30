@@ -12,21 +12,58 @@
 
 namespace fd {
 
+namespace {
+
+struct ColDiv {
+    int64_t d, m, q = 0, r = 0, dq = 0, dr = 0;
+    int u;
+
+    ColDiv(int64_t m_, int64_t d_, int u0) : d(d_), m(m_), u(u0)
+    {
+        split(m * u0, q, r);
+        split(m, dq, dr);
+    }
+    void split(int64_t n, int64_t& qo, int64_t& ro) const
+    {
+        qo = n / d;
+        ro = n % d;
+        if (ro < 0) {
+            ro += d;
+            qo--;
+        }
+    }
+    int64_t take()
+    {
+        int64_t v = q + (r && (m > 0 ? u < 0 : u > 0));
+        u++;
+        q += dq;
+        r += dr;
+        if (r >= d) {
+            r -= d;
+            q++;
+        }
+        return v;
+    }
+};
+
+}
+
 void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx, int z)
 {
     fx c = cos_deg(angle_deg), sn = sin_deg(angle_deg);
     int cz = -z;
     int64_t zx = (int64_t)cz * (kOne - c);
     int64_t lift = turn_lift(c, sn, cam_px, hinge_px, d_px, cz);
+    ColDiv dn(sn, d_px, -tx - cam_px), dz(zx, d_px, -tx - cam_px);
     for (int x = 0; x < kPortraitW; x++) {
         WarpRow& r = rows[kPortraitW - 1 - x];
         int X = x - tx - hinge_px;
-        int64_t den = c - (int64_t)(x - tx - cam_px) * sn / d_px;
+        int64_t den = c - dn.take(), zt = zx ? dz.take() : 0;
         if (lift <= 0 || den <= 0) {
             r.src = -1;
             continue;
         }
-        int64_t num = (int64_t)X * kOne - (zx ? (int64_t)(x - tx - cam_px) * zx / d_px : 0) + (int64_t)cz * sn;
+        int64_t num = (int64_t)X * kOne - zt + (int64_t)cz * sn;
         int64_t a = num * kOne / den;
         int sx = hinge_px + (int)((a + kHalf) >> kFxBits);
         if (sx < 0 || sx >= kPortraitW) {

@@ -432,6 +432,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             if (!clamped_.empty())
                 bt_n_ = back_n_;
             last_num_ = peer_number();
+            if (!bt_audio())
+                player_->set_headset_volume(e.volume);
             break;
         }
         if (!bt_audio())

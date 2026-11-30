@@ -228,11 +228,11 @@ trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
 trait kGetrandom 1
 macro FD_DRM 1
+macro FD_FB_ROTATED -
 macro FD_GL -
 macro FD_NET 0
 macro FD_PIX16 -
 macro FD_PREFETCH -
-macro FD_ROT -
 type Pix 4
 type Presenter fd::DrmPresenter
 type Backend fd::CpuBackend

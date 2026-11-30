@@ -66,12 +66,11 @@ struct PaceFrame {
     int risky = 0, gates = 0, dropped = 0;
 };
 
-#ifdef FD_ROT
-template <> class PresenterT<X888, Rot> {
+class RotPresenter {
 public:
-    using S = SurfaceT<X888, Rot>;
+    using S = SurfaceT<X888, Rows>;
 
-    ~PresenterT();
+    ~RotPresenter();
 
     bool open(const std::string& spec, bool screen);
     bool open_fb(const std::string& spec, int fd, FbIoctl io, void* map);
@@ -93,10 +92,10 @@ public:
     int64_t period_us() const { return te_t_ / 1000; }
     void set_show_lead(int ms) { show_lead_ms_ = ms; }
 
-    S draw_target() const { return mode_ == PresentMode::Direct ? fb_ : back_; }
-    S warp_target() const { return mode_ == PresentMode::Copy ? back_ : fb_; }
-    S turn_target() const { return te_on() && mode_ != PresentMode::Direct ? back_ : warp_target(); }
-    S screen() const { return fb_; }
+    S draw_target() const { return back_; }
+    S warp_target() const { return back_; }
+    S turn_target() const { return back_; }
+    S screen() const { return back_; }
     S last() const { return {}; }
 
     bool pan_records() const { return false; }
@@ -115,15 +114,11 @@ public:
 
     void begin_full() {}
     void begin_cover(Rect) {}
-    bool keeps_last() const { return false; }
+    bool keeps_last() const { return true; }
     void present(Rect portrait_dirty);
-    void present_warp();
-    void present_turn();
-    void flip()
-    {
-        frame_presents_ = presents_;
-        presents_ = 0;
-    }
+    void present_warp() { present(kScreen); }
+    void present_turn() { present(kScreen); }
+    void flip();
     bool page_free() { return true; }
     void sleep(bool on);
     void flush() {}
@@ -133,6 +128,7 @@ private:
     bool mode_from(const std::string& spec);
     bool attach(int fd, FbIoctl io, void* map);
     void copy_rows(Rect mem);
+    void post();
     void pan();
     bool te_on() const { return pace_ == Pace::Te && !te_off_ && !te_kick_ && fd_ >= 0; }
     int64_t clock_now() const;
@@ -195,11 +191,12 @@ private:
     uint32_t frame_presents_ = 0;
     uint32_t fulls_ = 0;
     int show_lead_ms_ = 0;
+    bool scope_ = false;
+    bool held_ = false;
+    Rect dirty_{};
     S back_;
-    S fb_;
+    SurfaceT<X888, Rot> fb_;
 };
-
-#endif
 
 template <> class PresenterT<R565, Rows> {
 public:
@@ -779,7 +776,15 @@ static_assert(kScanSet<Presenter>, "the presenter keeps the scanout set");
 class FbCopyPresenter;
 using Presenter = FbCopyPresenter;
 #elif !defined(FD_BOARD_HEADER)
-using Presenter = PresenterT<LiveF, LiveL>;
+#ifdef FD_FB_ROTATED
+static_assert(board::kDisplay == board::Display::Fbdev && board::kFbRotated,
+              "FD_FB_ROTATED is the rotated fbdev board's");
+#else
+static_assert(!(board::kDisplay == board::Display::Fbdev && board::kFbRotated),
+              "a rotated fbdev board sets FD_FB_ROTATED");
+#endif
+using Presenter = std::conditional_t<board::kDisplay == board::Display::Fbdev && board::kFbRotated, RotPresenter,
+                                     PresenterT<LiveF, LiveL>>;
 #endif
 
 }

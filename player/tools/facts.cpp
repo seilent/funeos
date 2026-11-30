@@ -382,11 +382,11 @@ int values()
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     FD_TRAIT(kGetrandom)
     macro("FD_DRM", FD_STR(FD_DRM));
+    macro("FD_FB_ROTATED", FD_STR(FD_FB_ROTATED));
     macro("FD_GL", FD_STR(FD_GL));
     macro("FD_NET", FD_STR(FD_NET));
     macro("FD_PIX16", FD_STR(FD_PIX16));
     macro("FD_PREFETCH", FD_STR(FD_PREFETCH));
-    macro("FD_ROT", FD_STR(FD_ROT));
     printf("type Pix %zu\n", sizeof(Pix));
     printf("type Presenter %s\n", type_name<Presenter>().c_str());
     printf("type Backend %s\n", type_name<Backend>().c_str());

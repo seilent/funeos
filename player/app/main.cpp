@@ -12382,6 +12382,9 @@ int main(int argc, char** argv)
             p.sleep(false);
 #ifdef FD_GL
             p.begin_frame(now_ns(), -1);
+#else
+            if constexpr (std::is_same_v<Presenter, RotPresenter>)
+                p.begin_frame(now_ns(), -1);
 #endif
             app.frame(now_ns() / 1000000, p);
             p.flip();

@@ -77,7 +77,7 @@ trait kCtlRouteKept ""
 trait kGainDefault 3
 trait kPanNearMove 0
 trait kScrollNearMove 0
-trait kMipPan 0
+trait kMipPan 1
 trait kWarpPrefetch 1
 trait kNpStartMs 120
 trait kBackend Cpu
@@ -226,13 +226,13 @@ trait kAdbToggle 0
 trait kAdbScript ""
 trait kGetrandom 0
 macro FD_DRM -
+macro FD_FB_ROTATED 1
 macro FD_GL -
 macro FD_NET 0
 macro FD_PIX16 -
 macro FD_PREFETCH -
-macro FD_ROT 1
 type Pix 4
-type Presenter fd::PresenterT<fd::X888, fd::Rot>
+type Presenter fd::RotPresenter
 type Backend fd::CpuBackend
 tok u 1.5
 pred ab 0

@@ -15,10 +15,8 @@ namespace fd {
 constexpr int kPortraitW = board::kScreenW;
 constexpr int kPortraitH = board::kScreenH;
 constexpr int kMaxDim = std::max(kPortraitW, kPortraitH);
-#ifdef FD_ROT
 constexpr int kMemW = kPortraitH;
 constexpr int kMemH = kPortraitW;
-#endif
 
 struct Rect {
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -248,8 +246,6 @@ template <class F, class L>
 void cut_phase(const ImageT<F, L>& from, int form, int w, int h, int angle, fx sx, fx sy, ImageT<F, L>& tile,
                std::vector<uint8_t>& cover);
 
-#ifdef FD_ROT
 Rect mem_rect(Rect portrait);
-#endif
 
 }

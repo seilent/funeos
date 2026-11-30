@@ -8,7 +8,7 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 board=${BOARD:-ap80}
 net=0
 case $board in
-    ap80) net=0 board_flags=(-DFD_NET=0) bdw=360 tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
+    ap80) net=0 board_flags=(-DFD_NET=0 -DFD_MIP_X888) bdw=360 tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
         stock_root=$repo/work/stock/rootfs arch=mips ;;
     v1) net=1 board_flags=(-DFD_BOARD_V1 -DFD_NET=1) bdw=240 tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
         stock_root=$repo/work/tempotec-v1/rootfs arch=mips ;;

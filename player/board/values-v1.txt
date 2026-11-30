@@ -226,11 +226,11 @@ trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/adb/S440adb"
 trait kGetrandom 1
 macro FD_DRM -
+macro FD_FB_ROTATED -
 macro FD_GL -
 macro FD_NET 1
 macro FD_PIX16 1
 macro FD_PREFETCH -
-macro FD_ROT -
 type Pix 2
 type Presenter fd::PresenterT<fd::R565, fd::Rows>
 type Backend fd::CpuBackend

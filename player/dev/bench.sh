@@ -41,7 +41,7 @@ grab() {
     done
     mv /tmp/funeos-bench/funeos.fb "fb-$2-$3.raw"
 }
-for mode in ${MODES:-warp+kick copy+kick direct+kick}; do
+for mode in ${MODES:-warp+kick}; do
     echo "== $mode"
     FD_PRESENT=$mode FUNEOS_NO_SCAN=1 FUNEOS_AUTO=${CYCLES:-2} FUNEOS_SECS=$secs FUNEOS_RUN_DIR=/tmp/funeos-bench \
         "$bin" &

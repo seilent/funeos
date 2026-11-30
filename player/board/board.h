@@ -26,7 +26,7 @@
 #include "a30.h"
 #else
 #include "ap80.h"
-#define FD_ROT 1
+#define FD_FB_ROTATED 1
 #endif
 
 static_assert(fd::board::kMem.glyphs_scaled <= fd::board::kMem.glyphs, "scaled glyphs fit the glyph cap");

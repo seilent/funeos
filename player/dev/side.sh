@@ -10,7 +10,7 @@ echo player-render > /tmp/funeos-devlock/owner
 . ../player.sh
 stop_player || exit 1
 secs=${SECS:-45}
-for mode in ${MODES:-copy+kick warp+kick direct+kick copy}; do
+for mode in ${MODES:-warp+kick warp}; do
     echo "== $mode"
     FD_PRESENT=$mode FUNEOS_FONTS=./fonts FUNEOS_NO_SCAN=1 FUNEOS_AUTO=${CYCLES:-3} FUNEOS_SECS=$secs ./funeos &
     pid=$!

@@ -26,9 +26,7 @@ Rect Rect::intersect(const Rect& o) const
     return r;
 }
 
-#ifdef FD_ROT
 Rect mem_rect(Rect p) { return SurfaceT<X888, Rot>{}.mem_rect(p); }
-#endif
 
 void InkRecs::clear(Rect r)
 {

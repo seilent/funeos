@@ -45,7 +45,7 @@ constexpr size_t kDoneCap = 256;
 
 uint16_t rgb565(uint32_t c) { return pack565(c); }
 
-#ifdef FD_ROT
+#ifdef FD_FB_ROTATED
 namespace {
 
 constexpr int64_t kTeDMax = 8700000;
@@ -66,6 +66,8 @@ constexpr int64_t kTeLightGap = 500000;
 constexpr int64_t kTeGateWait = 200000;
 constexpr int64_t kTeWake = 300000;
 constexpr int kTeBand = 16;
+constexpr int kTileMemRows = 8;
+constexpr int kTilePortraitRows = 16;
 constexpr int64_t kTeFresh = 8;
 constexpr int64_t kTeHeavyEdge = 1000000;
 
@@ -78,7 +80,7 @@ int64_t cpu_ns()
 
 }
 
-PresenterT<X888, Rot>::~PresenterT()
+RotPresenter::~RotPresenter()
 {
     if (!own_)
         return;
@@ -88,7 +90,7 @@ PresenterT<X888, Rot>::~PresenterT()
         ::close(fd_);
 }
 
-bool PresenterT<X888, Rot>::mode_from(const std::string& spec)
+bool RotPresenter::mode_from(const std::string& spec)
 {
     std::string m = spec;
     kick_ = false;
@@ -110,24 +112,17 @@ bool PresenterT<X888, Rot>::mode_from(const std::string& spec)
         kick_ = true;
         m = m.substr(0, plus);
     }
-    if (m == "direct")
-        mode_ = PresentMode::Direct;
-    else if (m == "copy")
-        mode_ = PresentMode::Copy;
-    else if (m == "warp")
-        mode_ = PresentMode::Warp;
-    else {
-        fprintf(stderr, "funeos: FD_PRESENT %s: mode is direct, copy or warp\n", spec.c_str());
+    if (m != "warp") {
+        fprintf(stderr, "funeos: FD_PRESENT %s: mode is warp\n", spec.c_str());
         return false;
     }
-    if (mode_ != PresentMode::Direct) {
-        back_buf_.assign((size_t)kMemW * kMemH, 0);
-        back_ = {back_buf_.data(), kMemW};
-    }
+    mode_ = PresentMode::Warp;
+    back_buf_.assign((size_t)kPortraitW * kPortraitH, 0);
+    back_ = {back_buf_.data(), kPortraitW};
     return true;
 }
 
-bool PresenterT<X888, Rot>::open(const std::string& spec, bool screen)
+bool RotPresenter::open(const std::string& spec, bool screen)
 {
     if (!mode_from(spec))
         return false;
@@ -146,12 +141,12 @@ bool PresenterT<X888, Rot>::open(const std::string& spec, bool screen)
     return true;
 }
 
-bool PresenterT<X888, Rot>::open_fb(const std::string& spec, int fd, FbIoctl io, void* map)
+bool RotPresenter::open_fb(const std::string& spec, int fd, FbIoctl io, void* map)
 {
     return mode_from(spec) && attach(fd, io, map);
 }
 
-bool PresenterT<X888, Rot>::attach(int fd, FbIoctl io, void* map)
+bool RotPresenter::attach(int fd, FbIoctl io, void* map)
 {
     fd_ = fd;
     io_ = io;
@@ -184,22 +179,27 @@ bool PresenterT<X888, Rot>::attach(int fd, FbIoctl io, void* map)
     return true;
 }
 
-std::string PresenterT<X888, Rot>::describe() const
+std::string RotPresenter::describe() const
 {
-    const char* m = mode_ == PresentMode::Direct ? "direct" : mode_ == PresentMode::Copy ? "copy" : "warp";
     const char* k = pace_ == Pace::Te ? "+te" : pace_ == Pace::Wait ? "+wait" : kick_ ? "+kick" : "";
-    return std::string(m) + k + (te_off_ ? " (te off)" : "") + (fd_ < 0 ? " (memory)" : "");
+    return std::string("warp") + k + (te_off_ ? " (te off)" : "") + (fd_ < 0 ? " (memory)" : "");
 }
 
-void PresenterT<X888, Rot>::copy_rows(Rect m)
+void RotPresenter::copy_rows(Rect m)
 {
     if (m.empty())
         return;
-    for (int r = m.y0; r < m.y1; r++)
-        copy_px(fb_.mem_row(r) + m.x0, back_.mem_row(r) + m.x0, m.x1 - m.x0);
+    for (int r0 = m.y0; r0 < m.y1; r0 += kTileMemRows) {
+        int r1 = std::min(m.y1, r0 + kTileMemRows);
+        for (int c0 = m.x0; c0 < m.x1; c0 += kTilePortraitRows) {
+            int n = std::min(kTilePortraitRows, m.x1 - c0);
+            for (int r = r0; r < r1; r++)
+                copy_turn(fb_.mem_row(r) + c0, back_.row(c0) + (kMemH - 1 - r), back_.stride, n);
+        }
+    }
 }
 
-void PresenterT<X888, Rot>::pan()
+void RotPresenter::pan()
 {
     if (!kick_ || fd_ < 0)
         return;
@@ -232,11 +232,11 @@ void PresenterT<X888, Rot>::pan()
     te_logged_ = true;
 }
 
-int64_t PresenterT<X888, Rot>::clock_now() const { return seam_.now ? seam_.now(seam_.ctx) : mono_ns(); }
+int64_t RotPresenter::clock_now() const { return seam_.now ? seam_.now(seam_.ctx) : mono_ns(); }
 
-int64_t PresenterT<X888, Rot>::clock_cpu() const { return seam_.cpu ? seam_.cpu(seam_.ctx) : cpu_ns(); }
+int64_t RotPresenter::clock_cpu() const { return seam_.cpu ? seam_.cpu(seam_.ctx) : cpu_ns(); }
 
-void PresenterT<X888, Rot>::clock_sleep(int64_t ns)
+void RotPresenter::clock_sleep(int64_t ns)
 {
     if (seam_.sleep_until) {
         seam_.sleep_until(seam_.ctx, ns);
@@ -247,7 +247,7 @@ void PresenterT<X888, Rot>::clock_sleep(int64_t ns)
     }
 }
 
-void PresenterT<X888, Rot>::trip(int64_t ns)
+void RotPresenter::trip(int64_t ns)
 {
     te_off_ = true;
     fprintf(stderr, "funeos: present: transfer wait %lld ms, pacing off\n", (long long)(ns / 1000000));
@@ -271,7 +271,7 @@ void PresenterT<X888, Rot>::trip(int64_t ns)
         fclose(f);
 }
 
-int64_t PresenterT<X888, Rot>::spin()
+int64_t RotPresenter::spin()
 {
     prof::Scope pw(prof::Wait);
     int64_t c0 = clock_cpu(), a = clock_now();
@@ -289,12 +289,12 @@ int64_t PresenterT<X888, Rot>::spin()
     return s;
 }
 
-bool PresenterT<X888, Rot>::fresh(int64_t now) const
+bool RotPresenter::fresh(int64_t now) const
 {
     return te_l_ >= 0 && now - te_sample_at_ <= kTeFresh * te_t_;
 }
 
-void PresenterT<X888, Rot>::sample(int64_t l)
+void RotPresenter::sample(int64_t l)
 {
     te_sync_l_ = l;
     te_sample_at_ = l;
@@ -330,20 +330,20 @@ void PresenterT<X888, Rot>::sample(int64_t l)
     }
 }
 
-int64_t PresenterT<X888, Rot>::l_after(int64_t t) const
+int64_t RotPresenter::l_after(int64_t t) const
 {
     if (t < te_l_)
         return te_l_;
     return te_l_ + ((t - te_l_) / te_t_ + 1) * te_t_;
 }
 
-int64_t PresenterT<X888, Rot>::due(int64_t pan) const
+int64_t RotPresenter::due(int64_t pan) const
 {
     int64_t l = l_after(pan);
     return pan < l - kTeDMax - kTeEdge - (te_grid_ ? 0 : kTeConfirm) ? l : l + te_t_;
 }
 
-void PresenterT<X888, Rot>::note_work()
+void RotPresenter::note_work()
 {
     if (frame_at_ < 0)
         return;
@@ -352,7 +352,7 @@ void PresenterT<X888, Rot>::note_work()
     frame_at_ = -1;
 }
 
-int64_t PresenterT<X888, Rot>::work_pred() const
+int64_t RotPresenter::work_pred() const
 {
     int64_t w = 0;
     for (int i = 0; i < std::min(work_n_, 8); i++)
@@ -360,7 +360,7 @@ int64_t PresenterT<X888, Rot>::work_pred() const
     return std::min(w, kTeWorkCap);
 }
 
-void PresenterT<X888, Rot>::sync()
+void RotPresenter::sync()
 {
     note_work();
     pf_.unlocked = te_l_ < 0;
@@ -396,7 +396,7 @@ void PresenterT<X888, Rot>::sync()
     te_pan_ = -1;
 }
 
-bool PresenterT<X888, Rot>::acquire()
+bool RotPresenter::acquire()
 {
     pf_.unlocked = true;
     int64_t bound = te_pan_ + 2 * te_t_ + kTeDMax + kTeEdge;
@@ -424,24 +424,24 @@ bool PresenterT<X888, Rot>::acquire()
     }
 }
 
-void PresenterT<X888, Rot>::wrote(int r0, int r1, Rect m)
+void RotPresenter::wrote(int r0, int r1, Rect m)
 {
     if (seam_.wrote && r1 > r0)
         seam_.wrote(seam_.ctx, r0, r1, m.x1 - m.x0);
 }
 
-bool PresenterT<X888, Rot>::heavy(Rect m) const
+bool RotPresenter::heavy(Rect m) const
 {
     int64_t w = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0) * kpx_ns_ / 1024;
     return w > te_t_ - kTeDMax - kTeLightGap;
 }
 
-int64_t PresenterT<X888, Rot>::gate(int row_end, int64_t l) const
+int64_t RotPresenter::gate(int row_end, int64_t l) const
 {
     return l + kTeHeavyEdge - kTeDMin * (kMemH - row_end) / kMemH;
 }
 
-void PresenterT<X888, Rot>::write(Rect m)
+void RotPresenter::write(Rect m)
 {
     int64_t a = clock_now();
     copy_rows(m);
@@ -451,7 +451,7 @@ void PresenterT<X888, Rot>::write(Rect m)
         kpx_ns_ += ((clock_now() - a) * 1024 / px - kpx_ns_) / 8;
 }
 
-bool PresenterT<X888, Rot>::burst(Rect m)
+bool RotPresenter::burst(Rect m)
 {
     note_work();
     pf_.heavy = true;
@@ -524,7 +524,7 @@ bool PresenterT<X888, Rot>::burst(Rect m)
     return true;
 }
 
-void PresenterT<X888, Rot>::te_reset()
+void RotPresenter::te_reset()
 {
     te_l_ = -1;
     te_pan_ = -1;
@@ -535,9 +535,10 @@ void PresenterT<X888, Rot>::te_reset()
     te_grid_ = false;
 }
 
-void PresenterT<X888, Rot>::begin_frame(int64_t now, int64_t target)
+void RotPresenter::begin_frame(int64_t now, int64_t target)
 {
     pf_ = {};
+    scope_ = true;
     if (pace_ != Pace::Te || fd_ < 0)
         return;
     if (te_last_pan_ >= 0 && now - te_last_pan_ > 3 * te_t_)
@@ -549,7 +550,7 @@ void PresenterT<X888, Rot>::begin_frame(int64_t now, int64_t target)
     frame_at_ = now;
 }
 
-int64_t PresenterT<X888, Rot>::next_tick(int64_t now, int64_t fallback) const
+int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
 {
     if (!te_on() || !fresh(now))
         return fallback;
@@ -560,7 +561,7 @@ int64_t PresenterT<X888, Rot>::next_tick(int64_t now, int64_t fallback) const
     return std::max(base - w - kTeLead, now);
 }
 
-bool PresenterT<X888, Rot>::take_pace(PaceFrame& f)
+bool RotPresenter::take_pace(PaceFrame& f)
 {
     if (pace_ != Pace::Te)
         return false;
@@ -569,16 +570,31 @@ bool PresenterT<X888, Rot>::take_pace(PaceFrame& f)
     return true;
 }
 
-void PresenterT<X888, Rot>::present(Rect dirty)
+void RotPresenter::present(Rect dirty)
 {
     presents_++;
     if (covers(dirty))
         fulls_++;
-    if (mode_ == PresentMode::Direct) {
-        pan();
-        return;
-    }
-    Rect m = mem_rect(dirty);
+    dirty_ = dirty_.unite(dirty.intersect(kScreen));
+    held_ = true;
+    if (!scope_)
+        post();
+}
+
+void RotPresenter::flip()
+{
+    frame_presents_ = presents_;
+    presents_ = 0;
+    scope_ = false;
+    if (held_)
+        post();
+}
+
+void RotPresenter::post()
+{
+    Rect m = mem_rect(dirty_);
+    dirty_ = {};
+    held_ = false;
     if (!te_on()) {
         copy_rows(m);
         pan();
@@ -600,7 +616,7 @@ void PresenterT<X888, Rot>::present(Rect dirty)
     pan();
 }
 
-void PresenterT<X888, Rot>::sleep(bool on)
+void RotPresenter::sleep(bool on)
 {
     int v = on ? 1 : 0;
     if (fd_ >= 0 && io_(fd_, kFbSleep, &v))
@@ -609,25 +625,6 @@ void PresenterT<X888, Rot>::sleep(bool on)
     synced_ = false;
     if (!on)
         pan();
-}
-
-void PresenterT<X888, Rot>::present_warp()
-{
-    if (mode_ == PresentMode::Copy) {
-        present(kScreen);
-        return;
-    }
-    presents_++;
-    fulls_++;
-    pan();
-}
-
-void PresenterT<X888, Rot>::present_turn()
-{
-    if (te_on() && mode_ != PresentMode::Direct)
-        present(kScreen);
-    else
-        present_warp();
 }
 
 #endif

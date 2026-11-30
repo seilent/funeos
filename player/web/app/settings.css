@@ -23,6 +23,7 @@
 .sval { color: var(--text); }
 .opts { display: flex; flex-direction: column; gap: 5px; }
 .radio { position: relative; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
+.radio:not(.off):hover, .radio:focus-visible { color: var(--text-hover); }
 .radio:focus-visible { outline: 0; }
 .opts > .radio::before { content: ""; position: absolute; left: 0; right: 0; top: -2px; bottom: -3px; }
 .radio .box { position: relative; width: 18px; height: 18px; flex: none; }
@@ -33,13 +34,13 @@
 .radio:hover .box::before, .radio:focus-visible .box::before { border-color: var(--dv-radio-edge-focus); }
 .radio.on .box::after { content: ""; position: absolute; left: 6px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--dv-radio-dot); }
 .radio.on:hover .box::after { background: var(--dv-radio-dot-hover); }
-.radio.off, .check.off { color: var(--text-off); cursor: default; }
+.radio.off { color: var(--text-off); cursor: default; }
 .radio.off .box::before, .radio.off:hover .box::before {
   border-color: var(--dv-radio-edge-off); background: linear-gradient(var(--dv-check-top-off), var(--dv-check-bottom-off));
 }
 .srow { display: flex; align-items: center; gap: 10px; }
-.srow.ends { gap: 10px; }
-.slider { position: relative; width: 300px; height: 16px; cursor: pointer; }
+.srow.ends { gap: 14px; }
+.slider { position: relative; width: 300px; height: 16px; cursor: pointer; touch-action: pan-y; }
 .slider.short { width: 70px; }
 .slider::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 3px; background: var(--slider); }
 .slider::after { content: ""; position: absolute; left: -5px; right: -5px; top: -3px; bottom: -4px; }

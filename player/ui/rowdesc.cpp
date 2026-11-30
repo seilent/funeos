@@ -365,6 +365,7 @@ bool web_row(K k)
     case K::Led:
     case K::Accent:
     case K::AccentOff:
+    case K::Background:
     case K::Scale:
     case K::ClockFormat:
     case K::BatteryPercent:

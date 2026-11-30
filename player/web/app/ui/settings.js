@@ -9,7 +9,6 @@ const WORDS = new Map([['eq', 'EQ'], ['usb', 'USB'], ['dsd', 'DSD'], ['dop', 'Do
   ['led', 'LED'], ['dac', 'DAC'], ['wi-fi', 'Wi-Fi'], ['ui', 'UI'], ['adb', 'ADB'], ['gpu', 'GPU'], ['hz', 'Hz'],
   ['khz', 'kHz'], ['db', 'dB'], ['pin', 'PIN'], ['tidal', 'TIDAL'], ['sd', 'SD'], ['replaygain', 'ReplayGain'],
   ['chu', 'Chu'], ['moy', 'Moy'], ['jan', 'Jan'], ['meier', 'Meier']]);
-const CONFIRM = { rescan: 'The device reads the card again and rebuilds its library.' };
 
 export function sentence(text) {
   let first = true;
@@ -88,14 +87,17 @@ function slider(n, at, word, set, key, raw, ends) {
     s.setAttribute('aria-valuenow', String(k));
     s.setAttribute('aria-valuetext', word(k));
   };
-  if (known) {
-    draw(cur);
-    if (raw !== undefined)
-      out.textContent = raw;
-  } else {
-    s.classList.add('unset');
-    out.textContent = raw || '';
-  }
+  const rest = () => {
+    if (known) {
+      draw(cur);
+      if (raw !== undefined)
+        out.textContent = raw;
+    } else {
+      s.classList.add('unset');
+      out.textContent = raw || '';
+    }
+  };
+  rest();
   const go = (k) => {
     k = clamp(k);
     draw(k);
@@ -105,6 +107,8 @@ function slider(n, at, word, set, key, raw, ends) {
     }
   };
   s.onpointerdown = (e) => {
+    if (e.button !== 0)
+      return;
     const r = s.getBoundingClientRect();
     const pos = (ev) => Math.round(((ev.clientX - r.left) / r.width) * (n - 1));
     let k = pos(e);
@@ -114,12 +118,15 @@ function slider(n, at, word, set, key, raw, ends) {
       k = Math.max(0, Math.min(n - 1, pos(ev)));
       draw(k);
     };
-    const up = () => {
+    const up = (ev) => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
       removeEventListener('pointercancel', up);
       s.classList.remove('drag');
-      go(k);
+      if (ev.type === 'pointercancel')
+        rest();
+      else
+        go(k);
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
@@ -158,15 +165,21 @@ export class Settings {
       this.redraw();
     });
     app.eq.on(() => this.redraw());
-    app.on('lost', () => this.reset());
+    app.on('lost', () => {
+      this.reset();
+      this.redraw();
+    });
     themes.onLook(() => this.redraw());
   }
 
   reset() {
     this.rev = undefined;
     this.pivots = [];
+    this.fresh = new Map();
     this.values = new Map();
     this.live = new Map();
+    this.sending = new Map();
+    this.gen = (this.gen || 0) + 1;
     this.drop();
   }
 
@@ -189,18 +202,24 @@ export class Settings {
   schema(b) {
     if (b.rev !== this.rev) {
       this.rev = b.rev;
-      this.pivots = [];
+      this.fresh = new Map();
     }
     const i = b.pivotIndex || 0;
-    if (!this.pivots[i] || this.pivots[i].name !== b.pivot)
-      this.pivots[i] = { name: b.pivot, rows: [] };
-    const p = this.pivots[i];
+    let p = this.fresh.get(i);
+    if (!p || p.name !== b.pivot) {
+      p = { name: b.pivot, rows: [] };
+      this.fresh.set(i, p);
+    }
     const rows = b.row || [];
     for (let k = 0; k < rows.length; k++)
       p.rows[(b.offset || 0) + k] = rows[k];
-    p.count = b.pivotCount;
-    if (!b.more)
-      this.redraw();
+    if (b.more)
+      return;
+    this.fresh.delete(i);
+    this.pivots[i] = p;
+    if (b.pivotCount !== undefined)
+      this.pivots.length = Math.min(this.pivots.length, b.pivotCount);
+    this.redraw();
   }
 
   redraw() {
@@ -318,20 +337,43 @@ export class Settings {
   }
 
   apply() {
-    const text = [...this.staged].map(([k, v]) => k + '=' + v + '\n').join('');
+    const sent = new Map([...this.staged].filter(([, v]) => !/[\r\n]/.test(v)));
+    const text = [...sent].map(([k, v]) => k + '=' + v + '\n').join('');
     const eqs = [...this.eqStaged];
     const theme = this.themeStaged;
     const scale = this.scaleStaged;
+    const gen = this.gen;
     this.drop();
+    for (const [k, v] of sent)
+      this.sending.set(k, v);
+    const back = (done) => {
+      for (const [k, v] of sent)
+        if (this.sending.get(k) === v)
+          this.sending.delete(k);
+      if (gen !== this.gen)
+        return;
+      for (const [k, v] of sent)
+        if (!done.has(k) && !this.staged.has(k) && v !== this.values.get(k))
+          this.staged.set(k, v);
+      this.redraw();
+    };
     if (theme !== undefined)
       themes.setPick(theme);
     if (scale !== undefined)
       themes.setScale(scale);
     if (text)
       this.app.request('SET', { text }).then((rep) => {
+        back(new Set([...(rep.kept || []), ...(rep.refused || [])]));
         for (const k of rep.refused || [])
           this.app.fail(this.label(k), { why: 'refused' });
-      }, (e) => this.app.fail('settings', e));
+      }, (e) => {
+        const no = e.refused || [];
+        back(new Set(no));
+        for (const k of no)
+          this.app.fail(this.label(k), { why: 'refused' });
+        if (!no.length)
+          this.app.fail('settings', e);
+      });
     for (const [slot, f] of eqs)
       this.app.request('EQ_SET', Object.assign({ slot }, f)).catch((e) => this.app.fail('EQ', e));
   }
@@ -369,15 +411,17 @@ export class Settings {
   }
 
   value(r) {
-    return this.staged.has(r.key) ? this.staged.get(r.key) : this.values.get(r.key);
+    if (this.staged.has(r.key))
+      return this.staged.get(r.key);
+    return this.sending.has(r.key) ? this.sending.get(r.key) : this.values.get(r.key);
   }
 
   row(r) {
     const box = el('div', 'srowbox');
     const label = sentence(r.label || r.key);
     const flags = r.flag || [];
-    const ro = flags.includes('readOnly');
     const values = r.value || [];
+    const ro = flags.includes('readOnly');
     const words = r.word || [];
     const v = this.value(r);
     const at = values.indexOf(v);
@@ -392,9 +436,11 @@ export class Settings {
       const b = el('button', 'btn f-b7 press', label);
       b.dataset.key = r.key;
       b.disabled = r.key !== 'rescan';
-      b.onclick = () => this.confirm(r, () => this.app.request('ACTION', { cmd: 'rescan' })
-        .catch((e) => this.app.fail(label, e)));
+      b.onclick = () => this.app.request('ACTION', { cmd: 'rescan' }).catch((e) => this.app.fail(label, e));
       box.appendChild(b);
+      const live = this.live.get(r.key);
+      if (live)
+        box.appendChild(el('div', 'sval f-sb10', sentence(live)));
       return box;
     }
     box.appendChild(el('div', 'slabel f-sb14', label));
@@ -426,34 +472,12 @@ export class Settings {
     return box;
   }
 
-  confirm(r, go) {
-    if (!(r.flag || []).includes('confirm')) {
-      go();
-      return;
-    }
-    this.app.shell.dialog((box, close) => {
-      box.classList.add('msg');
-      const yes = el('button', 'btn big f-b8 press', 'ok');
-      const no = el('button', 'btn big f-b8 press dflt', 'cancel');
-      yes.onclick = () => {
-        close();
-        go();
-      };
-      no.onclick = close;
-      add(box, el('div', 'head f-uc21', r.label || r.key),
-        el('div', 'txt f-sb10', CONFIRM[r.key] || 'The device does this at once.'), add(el('div', 'btns'), yes, no));
-      no.focus();
-    });
-  }
-
   set(r, value) {
-    this.confirm(r, () => {
-      if (value === this.values.get(r.key))
-        this.staged.delete(r.key);
-      else
-        this.staged.set(r.key, value);
-      this.redraw();
-    });
+    if (value === (this.sending.has(r.key) ? this.sending.get(r.key) : this.values.get(r.key)))
+      this.staged.delete(r.key);
+    else
+      this.staged.set(r.key, value);
+    this.redraw();
   }
 
   eqView(slot) {

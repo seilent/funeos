@@ -39,6 +39,8 @@
   border: 1px solid var(--dv-check-edge); background: linear-gradient(var(--dv-check-top), var(--dv-check-bottom));
 }
 .check:focus-visible { outline: 0; }
+.check:not(.off):hover, .check:focus-visible { color: var(--text-hover); }
+.wiz .check:hover, .wiz .check:focus-visible { color: var(--text); }
 .check:hover .box::before, .check:focus-visible .box::before { border-color: var(--dv-check-edge-focus); }
 .check .box svg { position: absolute; left: 0; top: 0; }
 .check .box .mark { fill: var(--dv-check-mark); }
@@ -47,6 +49,7 @@
   border-color: var(--dv-check-edge-off); background: linear-gradient(var(--dv-check-top-off), var(--dv-check-bottom-off));
 }
 .check:not(.on) .box svg { display: none; }
+.check.off { color: var(--text-off); cursor: default; }
 
 .dlg .txt { overflow-wrap: anywhere; }
 .dlg > .err:empty { display: none; }

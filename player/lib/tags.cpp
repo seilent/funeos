@@ -1174,7 +1174,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
     t.channels = channels;
     t.codec = opus ? Codec::Opus : Codec::Vorbis;
     uint64_t g;
-    if (rate && !r.lyrics && ogg_last_granule(r.fd, r.size, p.serial(), g) && g < (1ull << 48)) {
+    if (rate && !r.lyrics && ogg_last_granule(r.fd, r.size, p.serial(), g, &r.err) && g < (1ull << 48)) {
         g = opus ? (g > preskip ? g - preskip : 0) : g;
         t.dur_ms = (uint32_t)std::min<uint64_t>(g * 1000 / rate, 0xFFFFFFFFu);
     }
@@ -2410,15 +2410,15 @@ bool parse(const Reader& r, Format fmt, Tags& t)
 
 }
 
-bool read_tags(int fd, uint64_t size, Format fmt, Tags& t, const std::atomic<bool>* stop, bool* stopped)
+bool read_tags(int fd, uint64_t size, Format fmt, Tags& t, int* err, const std::atomic<bool>* stop, bool* stopped)
 {
     Reader r{fd, size};
     r.stop = stop;
     bool ok = parse(r, fmt, t);
+    if (err)
+        *err = r.err;
     if (stopped)
         *stopped = r.stopped;
-    if (r.err)
-        errno = r.err;
     return ok;
 }
 

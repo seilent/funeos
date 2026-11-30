@@ -46,6 +46,6 @@ private:
     std::vector<uint8_t> buf_;
 };
 
-bool ogg_last_granule(int fd, uint64_t size, uint32_t serial, uint64_t& granule);
+bool ogg_last_granule(int fd, uint64_t size, uint32_t serial, uint64_t& granule, int* err = nullptr);
 
 }

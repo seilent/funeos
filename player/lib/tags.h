@@ -49,7 +49,7 @@ struct Tags {
 
 Format format_of(const char* name);
 ArtKind art_kind_of(const uint8_t* head, size_t n);
-bool read_tags(int fd, uint64_t size, Format f, Tags& out, const std::atomic<bool>* stop = nullptr,
+bool read_tags(int fd, uint64_t size, Format f, Tags& out, int* err = nullptr, const std::atomic<bool>* stop = nullptr,
                bool* stopped = nullptr);
 constexpr uint32_t kMp3WalkCap = 64u << 20;
 void set_mp3_walk_cap(uint32_t bytes);

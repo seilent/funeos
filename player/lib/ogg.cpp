@@ -250,13 +250,13 @@ uint64_t OggPackets::tell()
     return rem_ ? body_off_ + pos_ : 0;
 }
 
-bool ogg_last_granule(int fd, uint64_t size, uint32_t serial, uint64_t& granule)
+bool ogg_last_granule(int fd, uint64_t size, uint32_t serial, uint64_t& granule, int* err)
 {
     size_t n = (size_t)std::min(size, kTailScan);
     if (n < 27)
         return false;
     std::vector<uint8_t> b(n);
-    if (!pread_all(fd, size - n, b.data(), n))
+    if (!pread_all(fd, size - n, b.data(), n, err))
         return false;
     int fails = 0;
     for (size_t i = n - 27 + 1; i-- > 0 && fails < kTailCrcFails;) {

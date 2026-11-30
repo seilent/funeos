@@ -919,13 +919,12 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     int fd = -1;
     TreeRes r = open_file(o_.root + "/" + rel, fd);
     if (fd >= 0) {
-        errno = 0;
+        int err = 0;
         bool stopped = false;
         {
             crash::PathScope at(rel.c_str());
-            ok = read_tags(fd, (uint64_t)size, fmt, tags, o_.cancel, &stopped);
+            ok = read_tags(fd, (uint64_t)size, fmt, tags, &err, o_.cancel, &stopped);
         }
-        int err = errno;
         posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
         ::close(fd);
         if (stopped) {

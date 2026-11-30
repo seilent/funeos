@@ -79,6 +79,7 @@ private:
     void drop_wait();
     std::string pcm_address(const std::string& path) const;
     void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false, bool loud = false);
+    int reopens_in(const std::string& path, int64_t now);
     void engine_ended(int64_t now, const char* trigger);
     bool pcm_running(const std::string& path) const;
     bool headset_absolute() const;

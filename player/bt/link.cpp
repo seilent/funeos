@@ -213,6 +213,17 @@ bool BtLink::pcm_running(const std::string& path) const
     return false;
 }
 
+int BtLink::reopens_in(const std::string& path, int64_t now)
+{
+    int n = 0;
+    for (size_t i = 0; i < reopens_.size();)
+        if (now - reopens_[i].second >= kBtReopenWindowMs)
+            reopens_.erase(reopens_.begin() + long(i));
+        else
+            n += reopens_[i++].first == path;
+    return n;
+}
+
 void BtLink::engine_ended(int64_t now, const char* trigger)
 {
     std::string phone = live_path_;
@@ -233,12 +244,7 @@ void BtLink::engine_ended(int64_t now, const char* trigger)
         return;
     }
     char why[128];
-    int n = 0;
-    for (size_t i = 0; i < reopens_.size();)
-        if (now - reopens_[i].second >= kBtReopenWindowMs)
-            reopens_.erase(reopens_.begin() + long(i));
-        else
-            n += reopens_[i++].first == phone;
+    int n = reopens_in(phone, now);
     if (n >= kBtReopens) {
         snprintf(why, sizeof why, "engine ended the stream, reopen limit, %s, pcm running %d, phone playing %d",
                  trigger, running, playing);
@@ -559,9 +565,20 @@ void BtLink::poll(int64_t now)
     if (uint32_t w = engine_ ? engine_->loss_word() : 0; w != pipe_word_) {
         pipe_word_ = w;
         if ((w & 0xff) == fa::LostPipe && !src_path_.empty() && pipe_) {
-            if (!stale_loss_)
+            if (!stale_loss_) {
+                int n = reopens_in(src_path_, now);
+                BtCommand c;
+                c.type = BtCommand::Release;
+                c.path = src_path_;
+                c.reopen = true;
+                printf("funeos: bluetooth pipe lost at %lld ms, %s, %s\n", (long long)now, c.path.c_str(),
+                       n < kBtReopens ? "reopen" : "reopen limit");
                 hold_output(now, "pipe lost");
-            else if (player_ && player_->playing())
+                if (n < kBtReopens) {
+                    reopens_.emplace_back(c.path, now);
+                    bt_->post(c);
+                }
+            } else if (player_ && player_->playing())
                 engine_->resume();
             stale_loss_ = false;
         }

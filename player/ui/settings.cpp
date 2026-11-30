@@ -48,6 +48,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Width: return "widens or narrows stereo on the jack";
     case K::Replaygain: return "plays at the ReplayGain tag level";
     case K::Format: return "erases everything on the card";
+    case K::Artists: return "who the artists list shows";
     case K::PlayThrough: return "what plays when the queue ends";
     case K::Resume: return "restores the queue at power on";
     case K::Saver: return "CHARGE shows it on external power";
@@ -276,6 +277,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::NavOrder:
     case Key::NavButton:
     case Key::Gestures:
+    case Key::Artists:
     case Key::PlayThrough:
     case Key::Resume:
     case Key::UsbMode:
@@ -381,6 +383,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
     if (!host && info_.formattable)
         row(Key::Format, "format card", "", true);
+    row(Key::Artists, "artists", artists_shown(prefs_.artists), false);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
     pv = Pivot::Display;
@@ -1005,6 +1008,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ChargeSpeed:
     case Key::BootLogo:
     case Key::Background:
+    case Key::Artists:
     case Key::PlayThrough:
     case Key::SwapKeys:
     case Key::FourthKey:
@@ -1077,6 +1081,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::SaverBlur:
     case Key::LyricsStyle:
     case Key::NoSynced:
+    case Key::Artists:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -1152,6 +1157,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.tube;
     case Key::Width:
         return p.width;
+    case Key::Artists:
+        return (int)p.artists;
     case Key::PlayThrough:
         return (int)p.play_through;
     case Key::Resume:
@@ -1286,6 +1293,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Width:
         p.width = v;
+        break;
+    case Key::Artists:
+        p.artists = (ArtistsBy)v;
         break;
     case Key::PlayThrough:
         p.play_through = (PlayThrough)v;

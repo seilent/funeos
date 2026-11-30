@@ -169,7 +169,15 @@ bool unframe(const std::vector<uint8_t>& in, const char* magic, size_t rec, uint
 
 }
 
-uint64_t artist_key(const Snapshot& s, uint32_t artist) { return hash64(s.str(s.artist(artist).name)); }
+uint64_t artist_key(const Snapshot& s, uint32_t artist) { return hash64(artist_name(s, artist)); }
+
+uint32_t artist_of_key(const Snapshot& s, const AlbumArtistList* l, uint64_t key)
+{
+    for (uint32_t i = 0; i < s.artists(); i++)
+        if (artist_key(s, i) == key)
+            return i;
+    return l && l->various != kNone && artist_key(s, kVariousRow) == key ? kVariousRow : kNone;
+}
 
 uint64_t book_name(const Snapshot& s, uint32_t album)
 {

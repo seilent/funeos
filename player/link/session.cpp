@@ -968,7 +968,7 @@ bool LinkSession::push(uint8_t type, const LinkWriter& body, int64_t now)
     if (type == proto::msg::STATE || type == proto::msg::SETTINGS || type == proto::msg::LIVE ||
         type == proto::msg::SVC_STATE) {
         for (auto it = out_.begin(); it != out_.end();) {
-            if (it->type == type && !it->reply && it->sent == 0) {
+            if (it->type == type && !it->reply && it->sent == 0 && !it->keep) {
                 queued_ -= it->bytes.size();
                 it = out_.erase(it);
             } else {
@@ -978,6 +978,15 @@ bool LinkSession::push(uint8_t type, const LinkWriter& body, int64_t now)
     }
     send(type, 0, next_seq(), body.data(), now);
     return fd_ >= 0;
+}
+
+void LinkSession::keep_last(uint8_t type)
+{
+    for (auto it = out_.rbegin(); it != out_.rend(); ++it)
+        if (it->type == type && !it->reply) {
+            it->keep = true;
+            return;
+        }
 }
 
 void LinkSession::started(const LinkCommand& c, int64_t now)

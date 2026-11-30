@@ -61,12 +61,13 @@ struct QpResolved {
 
 struct QpLists {
     std::shared_ptr<const Snapshot> snap;
+    std::shared_ptr<const AlbumArtistList> artists;
     QpKeys keys;
     std::vector<QpEntry> pins, history, local, fresh;
     std::vector<Pin> unresolved;
 };
 
-void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out);
+void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list = nullptr);
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
              const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows = 0);
 
@@ -263,6 +264,7 @@ private:
     Fonts& fonts_;
     TileCache& tiles_;
     std::shared_ptr<const Snapshot> snap_;
+    std::shared_ptr<const AlbumArtistList> artists_;
     std::vector<QpTile> tiles_v_;
     int counts_[3] = {};
     std::vector<std::string> hint_;

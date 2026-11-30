@@ -169,6 +169,8 @@ RowDesc desc(K k, BtRole role)
         }
         return words("stereoWidth", kind::choice, true, v, w);
     }
+    case K::Artists:
+        return words("artists", kind::choice, true, {"album", "track"}, {"ALBUM ARTIST", "TRACK ARTIST"});
     case K::PlayThrough:
         return words("playThrough", kind::choice, true, {"off", "folders", "albums", "playlist", "library"},
                      {"OFF", "FOLDERS", "ALBUMS", "PLAYLIST", "LIBRARY"});
@@ -359,6 +361,7 @@ bool web_row(K k)
     case K::Replaygain:
     case K::Crossfade:
     case K::Rescan:
+    case K::Artists:
     case K::PlayThrough:
     case K::Resume:
     case K::Brightness:

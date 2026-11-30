@@ -25,6 +25,7 @@ struct LinkLib {
     std::vector<uint32_t> favorites;
     std::function<std::shared_ptr<const SearchHits>(const std::string&)> search;
     std::shared_ptr<const GenreList> genres;
+    std::shared_ptr<const AlbumArtistList> artists;
     std::function<void(const std::vector<uint32_t>&)> album_span;
     std::function<bool(uint32_t)> album_deletable;
     std::shared_ptr<const KeyTable> keys;
@@ -100,6 +101,7 @@ private:
     Phase phase_ = Parent;
     uint32_t i_ = 0, item_ = kNone, target_ = kNone, offset_ = kNone, total_ = 0, pos_ = 0, last_ = kNone;
     uint32_t cut_ = kNone, cuts_ = 0;
+    std::vector<uint32_t> songs_;
 };
 
 std::string link_id(uint64_t id);
@@ -109,9 +111,10 @@ uint32_t link_album_of(const Snapshot& s, uint64_t first);
 std::string link_album_key(const Snapshot& s, const KeyTable& keys, uint32_t a);
 uint32_t link_album_from(const Snapshot& s, const KeyTable* keys, const std::string& key, bool keyed);
 uint32_t link_artist_of(const Snapshot& s, const std::string& name);
+uint32_t link_artist_in(const Snapshot& s, const AlbumArtistList* l, const std::string& name);
 void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out, const KeyTable* keys = nullptr);
 void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out, const KeyTable* keys = nullptr);
-void link_artist_row(const Snapshot& s, uint32_t a, LinkRow& out);
+void link_artist_row(const Snapshot& s, const AlbumArtistList* l, uint32_t a, LinkRow& out);
 std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
 void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids);
 void link_item_names(const std::vector<std::string>& names, const std::vector<std::string>& ids,

@@ -629,12 +629,14 @@ const QpLists& App::qp_lists(bool link, bool full)
         return out;
     int64_t t0 = prof::mono_ns();
     std::shared_ptr<const Snapshot> s = hub_.library();
+    std::shared_ptr<const AlbumArtistList> al = artist_list();
     if (a) {
-        qp_resolve(s.get(), marks_, qp_res_);
+        qp_resolve(s.get(), marks_, qp_res_, al.get());
         qp_res_keys_ = k;
         qp_res_ok_ = true;
     }
     qp_fill(std::move(s), marks_, qp_res_, newest_, recent(), out, full ? (size_t)(tok::history_rows >> kFxBits) : 0);
+    out.artists = std::move(al);
     out.keys = k;
     ok = true;
     log_info("funeos: qp lists %s by %s pan %d over %d %zu pins %zu history %zu local %zu new in %lld us\n",
@@ -7336,9 +7338,10 @@ void App::stack_push(PageId id, PageId src) { stack_.push_back(stack_entry_for(i
 uint32_t App::entry_index(const StackEntry& e) const
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
-    bool artist = e.id == PageId::Artist;
-    for (uint32_t i = 0; lib && i < (artist ? lib->artists() : lib->albums()); i++)
-        if ((artist ? artist_key(*lib, i) : album_key(*lib, i)) == e.key)
+    if (e.id == PageId::Artist)
+        return lib ? artist_of_key(*lib, artist_list().get(), e.key) : kNone;
+    for (uint32_t i = 0; lib && i < lib->albums(); i++)
+        if (album_key(*lib, i) == e.key)
             return i;
     return kNone;
 }
@@ -8634,7 +8637,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
                 add_tracks(t.tracks, false, now, t.source);
             return;
         }
-        if (artist_.all_tracks(tracks) && lib && artist_.artist() < lib->artists())
+        if (artist_.all_tracks(tracks) && lib && artist_row(*lib, artist_list().get(), artist_.artist()))
             add_tracks(tracks, false, now);
         return;
     case DetailPage::Act::PlayAlbum: {
@@ -12651,6 +12654,8 @@ void App::set_prefs(PrefStore* p)
     np_.set_nav(prefs().nav_bar);
     if (started_ && nav_bottom() != content_bottom())
         nav_layout();
+    if (artists_by_)
+        artists_by_(prefs().artists == ArtistsBy::Album);
 }
 
 void App::cap_jack(int64_t now)
@@ -12756,6 +12761,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     int speed = prefs().charge_speed;
     NavOrder nav_order = prefs().nav_order;
     NavButton nav_button = prefs().nav_button;
+    ArtistsBy artists = prefs().artists;
     int boot = prefs().boot_logo;
     if (p.output_priority == OutputPriority::Newest && prefs().output_priority != OutputPriority::Newest)
         newest_jack_ = !bt_sending_ && !bt_holding_;
@@ -12791,6 +12797,15 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (p.charge_speed != speed && sys_)
         sys_->set_charge_speed(p.charge_speed);
     apply_boot_logo(boot, p.boot_logo);
+    if (p.artists != artists) {
+        if (artists_by_)
+            artists_by_(p.artists == ArtistsBy::Album);
+        if (p.artists == ArtistsBy::Track) {
+            artists_.reset();
+            pending_artists_.reset();
+            artists_changed(now);
+        }
+    }
     post_output();
     player_prefs(p);
     if (p.accent_hue != accent_hue() || p.accent_off != accent_off()) {
@@ -15963,12 +15978,11 @@ bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
         t.album = true;
         t.key = album_key(*lib, index);
     } else {
-        if (index >= lib->artists())
+        std::shared_ptr<const AlbumArtistList> l = artist_list();
+        if (!artist_row(*lib, l.get(), index))
             return false;
-        const LibArtist& a = lib->artist(index);
-        for (uint32_t i = 0, n = lib->artist_music(index); i < n; i++)
-            t.tracks.push_back(lib->artist_track(a.first + i));
-        t.title = lib->str(a.name);
+        t.tracks = artist_songs(*lib, l.get(), index);
+        t.title = artist_name(*lib, index);
     }
     return true;
 }
@@ -17958,6 +17972,10 @@ std::vector<uint32_t> App::go_targets(const Snapshot& lib, uint32_t track) const
     for (uint32_t k = lib.track(track).artist_first; k < lib.track_artists_end(track); k++)
         if (top() != PageId::Artist || lib.track_artist(k) != artist_.artist())
             out.push_back(lib.track_artist(k));
+    if (std::shared_ptr<const AlbumArtistList> l = artist_list())
+        for (uint32_t a : album_heads(*l, lib.track(track).album))
+            if ((top() != PageId::Artist || a != artist_.artist()) && std::find(out.begin(), out.end(), a) == out.end())
+                out.push_back(a);
     return out;
 }
 
@@ -17970,7 +17988,7 @@ void App::open_track_artists(int64_t now)
     go_artists_ = go_targets(*lib, track);
     std::vector<std::string> names;
     for (uint32_t a : go_artists_)
-        names.push_back(lib->str(lib->artist(a).name));
+        names.push_back(artist_name(*lib, a));
     if (go_artists_.size() < 2)
         return;
     sheet_.go_artist = true;
@@ -18299,11 +18317,10 @@ void App::delete_exits(int64_t now)
     if (phase_ != Phase::Page && phase_ != Phase::Np && phase_ != Phase::Home)
         return;
     std::shared_ptr<const Snapshot> lib = hub_.library();
+    std::shared_ptr<const AlbumArtistList> al = artist_list();
     auto no_albums = [&](uint64_t key) {
-        for (uint32_t a = 0; lib && a < lib->artists(); a++)
-            if (artist_key(*lib, a) == key)
-                return artist_albums(*lib, a).empty();
-        return true;
+        uint32_t a = lib ? artist_of_key(*lib, al.get(), key) : kNone;
+        return a == kNone || artist_albums(*lib, al.get(), a).empty();
     };
     auto leaves = [&](const StackEntry& s) {
         for (const auto& e : exits) {
@@ -22674,6 +22691,8 @@ void App::tick_at(int64_t now)
     }
     if (!pending_ && pending_search_ && library_due(now))
         apply_search(now);
+    if (!pending_ && pending_artists_ && library_due(now))
+        apply_artists(now);
     apply_lists(now);
     card_run_tick();
     uint32_t g0 = layer0_gen_;
@@ -25771,7 +25790,7 @@ bool App::animating(bool pan) const
         return true;
     if (kbd_.active() && page_settled() && !lock_shown_)
         return true;
-    if (pending_ && library_due(now_))
+    if ((pending_ || pending_artists_) && library_due(now_))
         return true;
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
@@ -32369,7 +32388,7 @@ bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
         sheet_.artists || sheet_.svc || sheet_.svc_value)
         return false;
     if (sheet_.go_artist) {
-        if (item >= (int)go_artists_.size() || go_artists_[(size_t)item] >= lib->artists())
+        if (item >= (int)go_artists_.size() || !artist_row(*lib, artist_list().get(), go_artists_[(size_t)item]))
             return false;
         to = PageId::Artist;
         idx = go_artists_[(size_t)item];
@@ -37649,6 +37668,12 @@ std::vector<uint32_t> mark_tracks(const Snapshot& s, Kind k, uint32_t i)
 std::vector<Pin> App::unpinned(const Snapshot* was)
 {
     std::vector<Pin> out = qp_lists().unresolved;
+    if (!artist_list())
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [various = hash64(kVariousArtists)](const Pin& p) {
+                                     return p.kind == Kind::Artist && p.key == various;
+                                 }),
+                  out.end());
     if (pending_not_read_.empty())
         return out;
     QpResolved at;
@@ -37687,6 +37712,12 @@ void App::apply_library(int64_t now)
         player_->save_spot();
     if (player_)
         player_->set_library(pending_, pending_not_read_);
+    bool by_album = prefs().artists == ArtistsBy::Album;
+    artists_ = by_album && pending_artists_ && pending_artists_->of(pending_) ? std::move(pending_artists_) : nullptr;
+    pending_artists_.reset();
+    hub_.set_artists(artists_, now, false);
+    search_hub_.set_artists(artists_, now, false);
+    artist_.set_artists(artists_, now, false);
     hub_.set_library(pending_, now, std::move(pending_folders_));
     keys_ = pending_keys_ && pending_keys_->of(pending_) ? std::move(pending_keys_) : nullptr;
     pending_keys_.reset();
@@ -37793,6 +37824,33 @@ void App::apply_search(int64_t now)
         run_search(now);
     }
     pending_search_.reset();
+}
+
+void App::apply_artists(int64_t now)
+{
+    std::shared_ptr<const AlbumArtistList> l = std::move(pending_artists_);
+    if (prefs().artists != ArtistsBy::Album || !l->of(hub_.library()) || l == artists_)
+        return;
+    artists_ = std::move(l);
+    artists_changed(now);
+}
+
+void App::artists_changed(int64_t now)
+{
+    hub_.set_artists(artists_, now);
+    search_hub_.set_artists(artists_, now);
+    artist_.set_artists(artists_, now, in_stack(PageId::Artist));
+    if (!artists_ && hub_.library()) {
+        uint64_t various = artist_key(*hub_.library(), kVariousRow);
+        for (size_t i = stack_.size(); i-- > 1;)
+            if (stack_[i - 1].id == PageId::Artist && stack_[i - 1].key == various)
+                stack_erase(i - 1, i);
+        if (top() == PageId::Artist && artist_.artist() == kNone)
+            pop_page(now);
+    }
+    lib_seq_++;
+    rebuild_quickplay();
+    page_full_ = true;
 }
 
 #ifdef FD_GL

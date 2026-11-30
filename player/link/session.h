@@ -121,6 +121,7 @@ public:
     int64_t hold_until(int64_t now) const;
 
     bool push(uint8_t type, const LinkWriter& body, int64_t now);
+    void keep_last(uint8_t type);
     uint16_t ask(uint8_t type, const LinkWriter& body, int64_t now, int64_t timeout_ms = proto::requestTimeoutMs);
     bool asking() const { return ask_.type != 0; }
     void drop_ask() { ask_ = {0, 0, 0}; }
@@ -160,6 +161,7 @@ private:
         bool reply;
         std::vector<uint8_t> bytes;
         size_t sent = 0, stamp = 0;
+        bool keep = false;
     };
     struct Open {
         uint8_t type;

@@ -24,6 +24,7 @@ LinkLib App::link_lib(bool genres) const
     }
     l.genres = genres ? genre_cache_.get(l.snap) : genre_cache_.peek(l.snap);
     l.keys = keys_ && keys_->of(l.snap) ? keys_ : nullptr;
+    l.artists = artists_ && artists_->of(l.snap) ? artists_ : nullptr;
     std::shared_ptr<const Snapshot> snap = l.snap;
     if (snap) {
         l.album_span = [this, snap](const std::vector<uint32_t>& albums) { album_span(snap, albums); };
@@ -65,6 +66,12 @@ std::shared_ptr<const KeyTable> App::link_keys() const
 {
     std::shared_ptr<const Snapshot> s = link_library();
     return keys_ && keys_->of(s) ? keys_ : nullptr;
+}
+
+std::shared_ptr<const AlbumArtistList> App::link_artist_list() const
+{
+    std::shared_ptr<const Snapshot> s = link_library();
+    return artists_ && artists_->of(s) ? artists_ : nullptr;
 }
 
 LinkSlot App::link_slot(uint32_t& present) const
@@ -331,7 +338,7 @@ void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys
     else if (e->kind == Kind::Album)
         link_album_row(*l.snap, e->index, row, keys);
     else
-        link_artist_row(*l.snap, e->index, row);
+        link_artist_row(*l.snap, l.artists.get(), e->index, row);
     w.u8(q::kind, e->kind == Kind::Song ? k::song : e->kind == Kind::Album ? k::album : k::artist);
     w.str(q::name, row.name).str(q::key, row.key);
     if (row.has_first)
@@ -356,7 +363,7 @@ LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool sam
     uint32_t index = kNone;
     uint64_t id = 0;
     if (mk == Kind::Artist)
-        index = link_artist_of(*s, key);
+        index = link_artist_in(*s, link_artist_list().get(), key);
     else if (mk == Kind::Album)
         index = link_album_from(*s, link_keys().get(), key, keyed);
     else if (link_parse_id(key, id))

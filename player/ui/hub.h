@@ -128,9 +128,10 @@ public:
     void set_player(const Player* p)
     {
         playing_ = p;
-        lit_.update(p, snap_, folders_);
+        lit_.update(p, snap_, folders_, list_.get());
     }
     void set_genres(GenreCache* c) { genres_ = c; }
+    void set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, bool rebuild = true);
     void playing_changed();
     bool on_now_playing() const
     {
@@ -356,6 +357,7 @@ private:
     Playing lit_;
     const Favorites* favs_ = nullptr;
     GenreCache* genres_ = nullptr;
+    std::shared_ptr<const AlbumArtistList> artists_, list_;
     uint32_t slots_ = 0, fav_rev_ = 0;
     std::string origin_;
     std::unique_ptr<SectionModel> models_[kPivots];
@@ -367,6 +369,7 @@ private:
     };
     std::vector<FolderLevel> levels_;
     void show_folder(uint32_t d, uint32_t focus, int64_t now, const FolderLevel* at = nullptr);
+    std::unique_ptr<SectionModel> artist_model(std::shared_ptr<const SearchHits> h) const;
     bool skip_label(int64_t now);
     bool on_label(int row) const;
     void build(int64_t now, const uint64_t* keys = nullptr);

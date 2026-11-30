@@ -34,6 +34,7 @@ struct Pin {
 };
 
 uint64_t artist_key(const Snapshot& s, uint32_t artist);
+uint32_t artist_of_key(const Snapshot& s, const AlbumArtistList* l, uint64_t key);
 uint64_t mark_key(const Snapshot& s, Kind k, uint32_t index);
 uint64_t book_name(const Snapshot& s, uint32_t album);
 

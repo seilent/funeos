@@ -1,10 +1,10 @@
 shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qp:1000:full:0:play qpx:200 qpx:1000 hub hub:albums
     hub:songs hub:songs:9 hub:songs:9:play hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
-    hub:artists:play hub:albums:play hub:genres:play hub:playlists:play hub:folders:play
+    hub:artists:play hub:artists:trackartist hub:albums:play hub:genres:play hub:playlists:play hub:folders:play
     folders:500:flac folders:500:flac:2 folders:500:flac:2:play folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
     t5:300:folders sheet:500:folders scan:0 scan:1
     scan:12873:albums t5:100 t5:250 t5:450 t5:700 t5:1500
-    t5:300:songs t5artist:150 t5artist:500 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs artist:2500:1:5:songs:play
+    t5:300:songs t5artist:150 t5artist:500 artist:150 artist:450 artist:450:trackartist artist:2500 artist:2500:1:4 artist:2500:1:5:songs artist:2500:1:5:songs:play
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge artistx:150 added:500 artistx:500 album:2500
     album:2500:2:7 album:2500:2:2:play album:2500:@テスト盤 album:2500:@Chunks album:6000:@Venvensa_Soven:0:play:0:saveroff
     album:6000:@Venvensa_Soven:0:play:31:saveroff album:6000:@Venvensa_Soven:0:play:63:saveroff album:6000:@Venvensa_Soven:0:play:67:saveroff
@@ -42,7 +42,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:crossfade:4 settings:500:editkey:crossfeed settings:500:editkey:crossfeed:1
     settings:500:editkey:crossfeed:2 settings:500:editkey:crossfeed:3 settings:500:editkey:tube settings:500:editkey:tube:1
     settings:500:editkey:tube:2 settings:500:editkey:tube:3 settings:500:editkey:width settings:500:editkey:width:1
-    settings:500:editkey:resume settings:500:editkey:resume:1
+    settings:500:editkey:resume settings:500:editkey:resume:1 settings:500:editkey:artists settings:500:editkey:artists:1
     settings:500:editkey:clock:1 settings:500:editkey:percent:1
     settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:brightness
     settings:500:editkey:brightness:2

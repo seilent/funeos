@@ -627,6 +627,8 @@ private:
     int eq_slots(const Peer& p) const;
     void refresh(int64_t now, bool settings_due, bool schema_due, bool web = false, bool rich = false);
     void settings(Peer& p, int64_t now);
+    bool settings_push(Peer& p, int64_t now);
+    void settings_first();
     void settings_command(Peer& p, LinkCommand& c, int64_t now);
     void push_schema(Peer& p, const std::vector<LinkPivot>& pivots, uint32_t rev, int64_t now);
     void push_eq(Peer& p, int out, int64_t now);
@@ -780,6 +782,8 @@ private:
     LinkQpSig qp_sig_;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;
+    std::weak_ptr<const AlbumArtistList> artists_;
+    bool by_album_ = false;
     std::vector<int> gone_;
     std::vector<StateBody> bodies_;
     PollSig once_;

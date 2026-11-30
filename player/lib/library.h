@@ -45,6 +45,26 @@ struct GenreList {
 
 std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot>& s);
 
+constexpr uint32_t kVariousRow = kNone - 1;
+
+struct AlbumArtistList {
+    std::weak_ptr<const Snapshot> snap;
+    std::vector<uint32_t> rows, first, albums, pos, head_first, heads;
+    uint32_t various = kNone;
+    uint8_t various_section = 0;
+
+    bool of(const std::shared_ptr<const Snapshot>& s) const { return s && snap.lock() == s; }
+    uint32_t at(uint32_t row) const { return row == kVariousRow ? various : row < pos.size() ? pos[row] : kNone; }
+    bool has(uint32_t row) const { return at(row) != kNone; }
+};
+
+std::shared_ptr<const AlbumArtistList> album_artist_list(const std::shared_ptr<const Snapshot>& s);
+const char* artist_name(const Snapshot& s, uint32_t artist);
+std::vector<uint32_t> artist_albums(const Snapshot& s, const AlbumArtistList* l, uint32_t artist);
+std::vector<uint32_t> artist_songs(const Snapshot& s, const AlbumArtistList* l, uint32_t artist);
+std::vector<uint32_t> album_heads(const AlbumArtistList& l, uint32_t album);
+bool artist_row(const Snapshot& s, const AlbumArtistList* l, uint32_t artist);
+
 struct KeyTable {
     std::weak_ptr<const Snapshot> snap;
     std::vector<uint64_t> albums;
@@ -123,7 +143,9 @@ public:
                                          std::shared_ptr<const SearchIndex>* search = nullptr,
                                          CardView* card = nullptr, IdMoves* ids = nullptr,
                                          std::vector<std::string>* not_read = nullptr,
-                                         std::shared_ptr<const KeyTable>* keys = nullptr);
+                                         std::shared_ptr<const KeyTable>* keys = nullptr,
+                                         std::shared_ptr<const AlbumArtistList>* artists = nullptr);
+    void set_artists(bool on);
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
@@ -139,6 +161,8 @@ private:
     void publish_lists(PlaylistSet set, uint32_t gen);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
+    std::shared_ptr<const AlbumArtistList> artists_for(const std::shared_ptr<const Snapshot>& s);
+    void publish_artists(const std::shared_ptr<const Snapshot>& s);
     void boot_done();
 
     ScanOptions o_;
@@ -151,6 +175,7 @@ private:
     std::shared_ptr<const Folders> folders_;
     std::shared_ptr<const KeyTable> keys_;
     std::shared_ptr<const SearchIndex> search_;
+    std::shared_ptr<const AlbumArtistList> artists_;
     AlbumMoves moves_;
     IdMoves id_moves_;
     std::vector<std::string> not_read_, last_not_read_;
@@ -170,6 +195,7 @@ private:
     static void drop_mark(const std::string& mark, const std::string& seen);
 
     bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false, reparse_ = false;
+    bool artists_on_ = true, artists_want_ = false;
     uint32_t raw_fails_ = 0;
     uint32_t rebuilding_ = 0;
     std::vector<std::string> touched_;

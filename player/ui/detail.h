@@ -273,6 +273,7 @@ public:
     void start();
     void open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, bool reload = true);
     void release(int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     Act event(const Event& e, int64_t now) override;
@@ -441,6 +442,7 @@ private:
     uint32_t artist_ = kNone, hidden_ = kNone;
     bool hidden_ring_ = false;
     uint64_t key_ = 0;
+    std::shared_ptr<const AlbumArtistList> list_;
     Playing lit_;
     AlbumRows albums_;
     TrackRows songs_;

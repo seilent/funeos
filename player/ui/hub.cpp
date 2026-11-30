@@ -121,10 +121,16 @@ protected:
 
 class ArtistModel : public Sectioned {
 public:
-    ArtistModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr)
-        : Sectioned(std::move(s)), lit_(np)
+    ArtistModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const AlbumArtistList> l,
+                std::shared_ptr<const SearchHits> h = nullptr)
+        : Sectioned(std::move(s)), lit_(np), list_(std::move(l))
     {
         int prev = -1;
+        if (list_ && !h) {
+            for (uint32_t a : list_->rows)
+                push(section(a), a, prev);
+            return;
+        }
         uint32_t n = h ? (uint32_t)h->artists.size() : s_->music_artists();
         for (uint32_t i = 0; i < n; i++) {
             uint32_t a = h ? h->artists[i] : s_->artist_order(i);
@@ -141,9 +147,8 @@ public:
             out.primary = section_letter((int)v);
             return;
         }
-        const LibArtist& a = s_->artist(v);
         out.kind = Row::Item;
-        out.primary = s_->str(a.name);
+        out.primary = artist_name(*s_, v);
         out.accent = lit_ && lit_->artist(v);
         out.ring = true;
         out.thumbs = &albums_of(v);
@@ -153,9 +158,8 @@ public:
     {
         if (row < 0 || row >= count() || rows_[row].div)
             return false;
-        const LibArtist& a = s_->artist(rows_[row].v);
-        for (uint32_t k = 0, n = s_->artist_music(rows_[row].v); k < n; k++)
-            out.push_back(s_->artist_track(a.first + k));
+        std::vector<uint32_t> t = artist_songs(*s_, list_.get(), rows_[row].v);
+        out.insert(out.end(), t.begin(), t.end());
         start = 0;
         return !out.empty();
     }
@@ -163,13 +167,13 @@ public:
     {
         HubRow h = rows_[row];
         uint32_t v = h.v;
-        return h.div ? kLetterKey | v : hash64(s_->str(s_->artist(v).name)) >> 1;
+        return h.div ? kLetterKey | v : hash64(artist_name(*s_, v)) >> 1;
     }
     int section_at(int row, int) const override
     {
         HubRow h = rows_[row];
         uint32_t v = h.v;
-        return h.div ? (int)v : s_->artist(v).section;
+        return h.div ? (int)v : section(v);
     }
     bool item(int row, int, Kind& k, uint32_t& index) const override
     {
@@ -181,15 +185,17 @@ public:
     }
 
 private:
+    int section(uint32_t v) const { return v == kVariousRow ? list_->various_section : s_->artist(v).section; }
     const std::vector<uint32_t>& albums_of(uint32_t v) const
     {
         auto it = albums_.find(v);
         if (it == albums_.end())
-            it = albums_.emplace(v, artist_albums(*s_, v)).first;
+            it = albums_.emplace(v, artist_albums(*s_, list_.get(), v)).first;
         return it->second;
     }
 
     const Playing* lit_;
+    std::shared_ptr<const AlbumArtistList> list_;
     mutable std::unordered_map<uint32_t, std::vector<uint32_t>> albums_;
 };
 
@@ -652,17 +658,43 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
         show_folder(folder_, folders_->dir(folder_).child + (uint32_t)land, now);
 }
 
+std::unique_ptr<SectionModel> Hub::artist_model(std::shared_ptr<const SearchHits> h) const
+{
+    if (!h)
+        return std::make_unique<ArtistModel>(snap_, &lit_, list_);
+    return std::make_unique<QueryModel>(std::make_unique<ArtistModel>(snap_, &lit_, list_, std::move(h)), query_);
+}
+
+void Hub::set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, bool rebuild)
+{
+    artists_ = std::move(l);
+    std::shared_ptr<const AlbumArtistList> was = list_;
+    list_ = artists_ && artists_->of(snap_) ? artists_ : nullptr;
+    int p = set_ == HubSet::Search ? kSearchArtistPivot : kArtistPivot;
+    if (!rebuild || list_ == was || !models_[p])
+        return;
+    lit_.update(playing_, snap_, folders_, list_.get());
+    std::shared_ptr<const SearchHits> h;
+    if (set_ == HubSet::Search)
+        h = hits_ ? hits_ : std::make_shared<const SearchHits>();
+    std::unique_ptr<SectionModel> m = artist_model(std::move(h));
+    panes_[p].reset_model(m.get(), now);
+    models_[p] = std::move(m);
+    dirty_ = true;
+}
+
 void Hub::build(int64_t now, const uint64_t* keys)
 {
-    lit_.update(playing_, snap_, folders_);
+    list_ = artists_ && artists_->of(snap_) ? artists_ : nullptr;
+    lit_.update(playing_, snap_, folders_, list_.get());
     std::unique_ptr<SectionModel> next[kPivots];
     if (set_ == HubSet::Search) {
         std::shared_ptr<const SearchHits> h = hits_ ? hits_ : std::make_shared<const SearchHits>();
-        next[kSearchArtistPivot] = std::make_unique<QueryModel>(std::make_unique<ArtistModel>(snap_, &lit_, h), query_);
+        next[kSearchArtistPivot] = artist_model(h);
         next[kSearchAlbumPivot] = std::make_unique<QueryModel>(std::make_unique<AlbumModel>(snap_, &lit_, h), query_);
         next[kSearchSongPivot] = std::make_unique<QueryModel>(std::make_unique<SongModel>(snap_, playing_, h), query_);
     } else {
-        next[kArtistPivot] = std::make_unique<ArtistModel>(snap_, &lit_);
+        next[kArtistPivot] = artist_model(nullptr);
         next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_);
         next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
         next[kGenrePivot] = std::make_unique<GenreModel>(snap_, genres_ ? genres_->get(snap_) : nullptr, &lit_);
@@ -875,7 +907,7 @@ void Hub::sync_lists(const Player* pl)
 
 void Hub::playing_changed()
 {
-    lit_.update(playing_, snap_, folders_);
+    lit_.update(playing_, snap_, folders_, list_.get());
     for (ListView& p : panes_)
         p.invalidate();
     dirty_ = true;

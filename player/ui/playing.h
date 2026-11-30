@@ -11,10 +11,12 @@
 namespace fd {
 
 class Player;
+struct AlbumArtistList;
 
 class Playing {
 public:
-    bool update(const Player* p, const std::shared_ptr<const Snapshot>& s, const std::shared_ptr<const Folders>& f);
+    bool update(const Player* p, const std::shared_ptr<const Snapshot>& s, const std::shared_ptr<const Folders>& f,
+                const AlbumArtistList* artists = nullptr);
     uint32_t track() const { return track_; }
     bool album(uint32_t a) const { return track_ != kNone && a == album_; }
     bool artist(uint32_t a) const;
@@ -26,6 +28,7 @@ public:
 private:
     uint32_t key_ = 0, snap_ = 0, from_ = 0;
     uint64_t stamp_ = 0;
+    const AlbumArtistList* list_ = nullptr;
     bool folders_ = false, done_ = false;
     uint32_t track_ = kNone, album_ = kNone, rows_gen_ = 0;
     uint64_t genre_ = 0;

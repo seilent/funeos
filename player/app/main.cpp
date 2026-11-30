@@ -1863,6 +1863,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     }
     app.start(0);
     app.set_library(snap);
+    app.set_artist_list(album_artist_list(snap));
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     auto row_y = [&](int row) {
         return tok::page_contentTop + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2;
@@ -2066,6 +2067,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     app.set_clock([] { return kShotWall; }, [](int64_t) { return true; });
     app.start(0);
     app.set_library(snap);
+    app.set_artist_list(album_artist_list(snap));
     Lyrics l;
     l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
     int64_t from = -1, k0 = -1;
@@ -3362,6 +3364,14 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
+    auto track_at = std::find(f.begin() + 1, f.end(), "trackartist");
+    if (track_at != f.end()) {
+        f.erase(track_at);
+        Prefs pr = shot_prefs.get();
+        pr.artists = ArtistsBy::Track;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
     std::string kind = f[0];
     if (std::find(f.begin(), f.end(), "chargeon") != f.end()) {
         Prefs pr = shot_prefs.get();
@@ -3410,6 +3420,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool no_new = kind == "history" && f.size() > 3 && f[3] == "new";
         app.set_library(snap, no_new ? std::vector<uint32_t>{} : newest_albums(*snap, dirs.data, kNewest),
                         Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap));
+        app.set_artist_list(album_artist_list(snap));
         PlaylistSet lists;
         bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
         if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists))
@@ -5005,6 +5016,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     app.set_library(snap, newest_albums(*snap, dirs.data, kNewest),
                                                     Folders::build(*snap, dirs.data + "/" + kPathsFile), {},
                                                     SearchIndex::build(snap), cv);
+                                    app.set_artist_list(album_artist_list(snap));
                                     PlaylistSet lists;
                                     if (load_playlists(dirs.data, snap->head().paths_stamp, lists))
                                         app.set_playlists(std::make_shared<const PlaylistSet>(std::move(lists)));
@@ -5159,6 +5171,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"background", K::Background},
                 {"swapkeys", K::SwapKeys},       {"fourthkey", K::FourthKey},
                 {"lyricsstyle", K::LyricsStyle}, {"nosynced", K::NoSynced},
+                {"artists", K::Artists},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -5332,6 +5345,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             std::string which = f.size() > 3 ? f[3] : "";
             static const std::map<std::string, K> keys = {
                 {"playthrough", K::PlayThrough}, {"statvol", K::StatusVolume}, {"eareq", K::EarEq},
+                {"artists", K::Artists},
                 {"chargespeed", K::ChargeSpeed}, {"hold", K::Hold},             {"swapkeys", K::SwapKeys},
                 {"fourthkey", K::FourthKey},
                 {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
@@ -9541,7 +9555,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
-                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a black field BACKGROUND BLACK; "
+                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a black field BACKGROUND BLACK, "
+                        "a trackartist field ARTISTS TRACK ARTIST; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
     }
@@ -10663,6 +10678,7 @@ int main(int argc, char** argv)
     if (rd.holding)
         app.eq_store().hold(true);
     app.set_jack_detect(jack.detects());
+    app.set_artists_by([&library](bool on) { library.set_artists(on); });
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);
     app.jack_edge(jack.state(), start_ms);
@@ -11695,9 +11711,10 @@ int main(int argc, char** argv)
                 std::vector<std::string> not_read;
                 std::shared_ptr<const SearchIndex> search;
                 std::shared_ptr<const KeyTable> ktab;
+                std::shared_ptr<const AlbumArtistList> artists;
                 CardView cv;
                 std::shared_ptr<const Snapshot> snap =
-                    library.take(&newest, &folders, &moves, &search, &cv, &ids, &not_read, &ktab);
+                    library.take(&newest, &folders, &moves, &search, &cv, &ids, &not_read, &ktab, &artists);
                 if (snap && cv.gen == cv.latest) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
                              snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),
@@ -11710,6 +11727,8 @@ int main(int argc, char** argv)
                 } else if (search) {
                     app.set_search_index(std::move(search));
                 }
+                if (artists && (!snap || cv.gen == cv.latest))
+                    app.set_artist_list(std::move(artists));
                 ArtistKeys keys;
                 if (library.take_done(keys))
                     art.prune(std::move(keys));

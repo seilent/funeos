@@ -2,20 +2,24 @@
 
 #include <algorithm>
 
+#include "../lib/library.h"
 #include "../lib/section.h"
 #include "player.h"
 
 namespace fd {
 
-bool Playing::update(const Player* p, const std::shared_ptr<const Snapshot>& s, const std::shared_ptr<const Folders>& f)
+bool Playing::update(const Player* p, const std::shared_ptr<const Snapshot>& s, const std::shared_ptr<const Folders>& f,
+                     const AlbumArtistList* artists)
 {
     std::shared_ptr<const Snapshot> from = p ? p->library() : nullptr;
     uint32_t key = p ? p->key() : 0;
     uint32_t snap = s ? s->gen() : 0, gen = from ? from->gen() : 0;
     uint64_t stamp = f ? f->stamp() : 0;
-    if (done_ && key == key_ && snap == snap_ && gen == from_ && (bool)f == folders_ && stamp == stamp_)
+    if (done_ && key == key_ && snap == snap_ && gen == from_ && (bool)f == folders_ && stamp == stamp_ &&
+        artists == list_)
         return false;
     done_ = true;
+    list_ = artists;
     key_ = key;
     snap_ = snap;
     from_ = gen;
@@ -44,10 +48,17 @@ bool Playing::update(const Player* p, const std::shared_ptr<const Snapshot>& s, 
     track_ = t;
     album_ = tr.album;
     genre_ = tr.genre ? artist_key(s->str(tr.genre)) : 0;
-    for (uint32_t k = tr.artist_first; k < s->track_artists_end(t); k++)
-        artists_.push_back(s->track_artist(k));
+    if (artists) {
+        artists_ = album_heads(*artists, tr.album);
+        for (uint32_t k = tr.artist_first; k < s->track_artists_end(t); k++)
+            if (!artists->has(s->track_artist(k)))
+                artists_.push_back(s->track_artist(k));
+    } else {
+        for (uint32_t k = tr.artist_first; k < s->track_artists_end(t); k++)
+            artists_.push_back(s->track_artist(k));
+    }
     std::string aa = tr.album < s->albums() ? fold_lower(trim(s->str(s->album(tr.album).artist))) : "";
-    if (aa != kVariousArtists && aa != kUnknownArtist) {
+    if (!artists && aa != kVariousArtists && aa != kUnknownArtist) {
         if (rows_gen_ != s->gen()) {
             rows_.clear();
             for (uint32_t a = 0; a < s->artists(); a++)

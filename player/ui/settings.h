@@ -215,6 +215,7 @@ public:
         Gpu,
 #endif
         Adb,
+        Artists,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

@@ -36,7 +36,7 @@ constexpr fx kPlayingSpan = tok::qpPlayTop + kPlayingArt + tok::qpPlayGap;
 
 }
 
-void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out)
+void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list)
 {
     out.pins.clear();
     out.history.clear();
@@ -61,6 +61,11 @@ void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out)
         auto it = artists.find(artist_key(*s, i));
         if (it != artists.end())
             it->second = i;
+    }
+    if (list && list->various != kNone) {
+        auto it = artists.find(artist_key(*s, kVariousRow));
+        if (it != artists.end() && it->second == kNone)
+            it->second = kVariousRow;
     }
     out.pins.reserve(m->pins().size());
     for (const Pin& p : m->pins())
@@ -167,6 +172,7 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
     pos64 off = scroll_.pos_in();
     layout_gen_++;
     snap_ = l.snap;
+    artists_ = l.artists;
     built_ = l.keys;
     playing_ = now.on;
     paused_ = now.on && now.paused;
@@ -207,9 +213,9 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
                 t.album = index;
                 t.title = snap_->str(snap_->album(index).title);
             } else {
-                const LibArtist& a = snap_->artist(index);
-                t.album = snap_->artist_music(index) ? snap_->track(snap_->artist_track(a.first)).album : kNone;
-                t.title = snap_->str(a.name);
+                std::vector<uint32_t> al = artist_albums(*snap_, artists_.get(), index);
+                t.album = al.empty() ? kNone : al[0];
+                t.title = artist_name(*snap_, index);
             }
             if (t.album >= snap_->albums())
                 t.album = kNone;
@@ -938,9 +944,7 @@ bool Quickplay::tracks(const QpTile& t, std::vector<uint32_t>& out) const
         for (uint32_t k = 0; k < a.count; k++)
             out.push_back(snap_->album_track(a.first + k));
     } else {
-        const LibArtist& a = snap_->artist(t.index);
-        for (uint32_t k = 0, n = snap_->artist_music(t.index); k < n; k++)
-            out.push_back(snap_->artist_track(a.first + k));
+        out = artist_songs(*snap_, artists_.get(), t.index);
     }
     return !out.empty();
 }

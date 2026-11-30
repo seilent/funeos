@@ -305,15 +305,24 @@ uint32_t LinkServer::lib_rev()
 {
     std::shared_ptr<const Snapshot> s = app_.link_library();
     std::shared_ptr<const PlaylistSet> l = app_.link_lists();
+    std::shared_ptr<const AlbumArtistList> a = app_.link_artist_list();
     uint32_t f = app_.link_favorites_rev();
-    bool swap = s != lib_.lock();
+    bool swap = s != lib_.lock() || a != artists_.lock() || (!a && by_album_);
     if (swap || l != lists_.lock() || f != fav_rev_) {
+        if (by_album_ != (a != nullptr))
+            settings_first();
         lib_ = s;
         lists_ = l;
+        artists_ = a;
+        by_album_ = a != nullptr;
         fav_rev_ = f;
         lib_rev_++;
         if (swap)
             snap_rev_++;
+        if (polling_) {
+            once_.rev = false;
+            bodies_.clear();
+        }
     }
     return lib_rev_;
 }
@@ -658,8 +667,12 @@ void LinkServer::poll(int64_t now)
         }
         if (p->hello && !p->refused && p->s->open() && !p->s->web_pending()) {
             ran_ = false;
+            bool first = p->sent_at < 0;
+            if (first)
+                settings(*p, now);
             state(*p, now);
-            settings(*p, now);
+            if (!first)
+                settings(*p, now);
             if (ran_)
                 next_at_ = now;
         }
@@ -1590,6 +1603,12 @@ int LinkServer::eq_out(const Peer& p, const LinkBody& b) const
 
 void LinkServer::settings(Peer& p, int64_t now)
 {
+    if (settings_push(p, now) && !ticking_ && p.s->open())
+        tick(p, now);
+}
+
+bool LinkServer::settings_push(Peer& p, int64_t now)
+{
     bool sent = false;
     if (feature(proto::feature::settings)) {
         RowBuild& r = rows(p);
@@ -1628,8 +1647,18 @@ void LinkServer::settings(Peer& p, int64_t now)
                 push_eq(p, o, now);
                 sent = true;
             }
-    if (sent && !ticking_ && p.s->open())
-        tick(p, now);
+    return sent;
+}
+
+void LinkServer::settings_first()
+{
+    int64_t now = clock_().mono;
+    refresh(now, false, false);
+    for (auto& p : peers_)
+        if (p->hello && !p->refused && p->s->open() && !p->s->web_pending()) {
+            settings_push(*p, now);
+            p->s->keep_last(proto::msg::SETTINGS);
+        }
 }
 
 void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)

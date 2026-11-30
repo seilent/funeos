@@ -37,6 +37,7 @@ const char* kPlayThrough[] = {"off", "folders", "albums", "playlist", "library"}
 const char* kResumes[] = {"off", "track", "position"};
 const char* kNavOrders[] = {"backLeft", "backRight"};
 const char* kLyricsStyles[] = {"text", "mv"};
+const char* kArtistsBy[] = {"album", "track"};
 const char* kNoSynced[] = {"saver", "text"};
 const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search", "settings"};
 const char* kSaverModes[] = {"off", "on", "charge"};
@@ -215,6 +216,12 @@ std::string scrobble_shown(Scrobble v, bool parked)
 const char* lyrics_style_shown(LyricsStyle v)
 {
     static const char* const w[] = {"text", "static mv"};
+    return w[(int)v];
+}
+
+const char* artists_shown(ArtistsBy v)
+{
+    static const char* const w[] = {"album artist", "track artist"};
     return w[(int)v];
 }
 
@@ -409,6 +416,7 @@ std::string prefs_text(const Prefs& p)
     kv("navOrder", kNavOrders[(int)p.nav_order]);
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
     kv("gestures", p.gestures ? "on" : "off");
+    kv("artists", kArtistsBy[(int)p.artists]);
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
@@ -744,6 +752,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int w : kWidths)
                 if (v == (w == kWidths[0] ? "off" : std::to_string(w)))
                     p.width = w;
+        } else if (k == "artists") {
+            for (size_t i = 0; i < std::size(kArtistsBy); i++)
+                if (v == kArtistsBy[i])
+                    p.artists = (ArtistsBy)i;
         } else if (k == "playThrough") {
             for (int i = 0; i < (int)std::size(kPlayThrough); i++)
                 if (v == kPlayThrough[i])

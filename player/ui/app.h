@@ -470,6 +470,7 @@ public:
     std::shared_ptr<const GenreList> genres(const std::shared_ptr<const Snapshot>& s) const { return genre_cache_.get(s); }
     LinkLib link_lib(bool genres = true) const;
     std::shared_ptr<const KeyTable> link_keys() const;
+    std::shared_ptr<const AlbumArtistList> link_artist_list() const;
     std::shared_ptr<const GenreList> link_genres() const { return genre_cache_.get(link_library()); }
     LinkSlot link_slot(uint32_t& present) const;
     void link_present(int64_t work_us, uint32_t budget_us);
@@ -752,6 +753,12 @@ public:
                      const IdMoves& ids = {}, std::vector<std::string> not_read = {},
                      std::shared_ptr<const KeyTable> keys = nullptr);
     bool library_pending() const { return pending_ != nullptr; }
+    void set_artist_list(std::shared_ptr<const AlbumArtistList> l) { pending_artists_ = std::move(l); }
+    void set_artists_by(std::function<void(bool)> f) { artists_by_ = std::move(f); }
+    std::shared_ptr<const AlbumArtistList> artist_list() const
+    {
+        return artists_ && artists_->of(hub_.library()) ? artists_ : nullptr;
+    }
     void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
     bool mount_shown() const { return storage_ && storage_form_ == StoreForm::Mounting; }
@@ -2145,6 +2152,8 @@ private:
     void apply_library(int64_t now);
     std::vector<Pin> unpinned(const Snapshot* was);
     void apply_search(int64_t now);
+    void apply_artists(int64_t now);
+    void artists_changed(int64_t now);
     bool card_queue_ok() const;
     uint32_t card_queue_due() const;
     void storage_event(const Event& e, int64_t now);
@@ -4137,6 +4146,8 @@ private:
     IdMoves pending_ids_;
     std::vector<std::string> pending_not_read_;
     std::shared_ptr<const KeyTable> keys_, pending_keys_;
+    std::shared_ptr<const AlbumArtistList> artists_, pending_artists_;
+    std::function<void(bool)> artists_by_;
     uint32_t presents_ = 0;
     bool present_ok_ = false;
     int albcol_pending_ = -1;

@@ -354,15 +354,10 @@ void ArtistPage::load(uint32_t artist)
     albums_.s = songs_.s = snap_;
     albums_.albums.clear();
     songs_.tracks.clear();
-    if (snap_ && artist < snap_->artists()) {
-        const LibArtist& a = snap_->artist(artist);
-        for (uint32_t k = 0, n = snap_->artist_music(artist); k < n; k++) {
-            uint32_t t = snap_->artist_track(a.first + k);
-            songs_.tracks.push_back(t);
-            uint32_t al = snap_->track(t).album;
-            if (al < snap_->albums() && std::find(albums_.albums.begin(), albums_.albums.end(), al) == albums_.albums.end())
-                albums_.albums.push_back(al);
-        }
+    const AlbumArtistList* l = list_ && list_->of(snap_) ? list_.get() : nullptr;
+    if (snap_ && artist_row(*snap_, l, artist)) {
+        albums_.albums = artist_albums(*snap_, l, artist);
+        songs_.tracks = artist_songs(*snap_, l, artist);
         key_ = artist_key(*snap_, artist);
     }
     rows_off_ = 0;
@@ -395,12 +390,7 @@ void ArtistPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 {
     uint64_t keys[2] = {panes_[0].focus_key(), panes_[1].focus_key()};
     snap_ = std::move(s);
-    uint32_t found = kNone;
-    for (uint32_t i = 0; snap_ && i < snap_->artists(); i++)
-        if (artist_key(*snap_, i) == key_) {
-            found = i;
-            break;
-        }
+    uint32_t found = snap_ ? artist_of_key(*snap_, list_ && list_->of(snap_) ? list_.get() : nullptr, key_) : kNone;
     load(found);
     lit_.update(songs_.player, snap_, nullptr);
     for (int i = 0; i < 2; i++)
@@ -408,6 +398,15 @@ void ArtistPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     if (pane().model()->count() == 0)
         rings_.on = true;
     dirty_ = true;
+}
+
+void ArtistPage::set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, bool reload)
+{
+    if (l == list_)
+        return;
+    list_ = std::move(l);
+    if (reload && snap_)
+        set_library(snap_, now);
 }
 
 void ArtistPage::release(int64_t now)
@@ -743,7 +742,7 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
 
 bool ArtistPage::draw_name(Canvas& c, int dy)
 {
-    std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
+    std::string name = snap_ ? artist_name(*snap_, artist_) : "";
     return draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline) + dy,
                         alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
 }
@@ -818,7 +817,7 @@ bool ArtistPage::block_draw(Canvas& c, bool focused)
 
 uint64_t ArtistPage::block_version() const
 {
-    std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
+    std::string name = snap_ ? artist_name(*snap_, artist_) : "";
     return stamp_text(stamp_mix({(uint64_t)ui_scheme()}), name);
 }
 

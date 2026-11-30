@@ -10,6 +10,7 @@ sys/sleeprun.cpp 3 warn
 sys/sleeprun.h 3 warn
 sys/sys.cpp 1 warn
 sys/sys.h 3 warn
+tools/fbmsg.cpp 2 warn
 tools/generic.cpp 3 warn
 ui/app.cpp 11 warn
 ui/app.h 5 warn

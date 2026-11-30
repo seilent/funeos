@@ -1779,7 +1779,7 @@ void NowPlaying::part_rects(Rect* out) const
     Scope scope(Fit::Kept, "np");
     int ap = artist_role().style().px, lp = album_role().style().px;
     int top = px(tok::npArtistY) - fonts_.ascent(ap);
-    if (variant_ || !shown_.from.empty())
+    if (variant_ || (!shown_.from.empty() && !lyrics_shown()))
         top = std::min(top, px(tok::npFromBaseline) - fonts_.ascent(from_role().style().px));
     int mid = (px(tok::npArtistY) + fonts_.descent(ap) + px(tok::npAlbumY) - fonts_.ascent(lp) + 1) / 2;
     Rect bar = bar_rect();

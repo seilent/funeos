@@ -4238,6 +4238,7 @@ bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t
     w.written = want;
     w.settle = true;
     w.picked = false;
+    w.heard = false;
     if (want == pcm_v(c, pcm_level(c)) || (c.transport == "A2DP-sink" && sink_gated())) {
         w.at = now;
         return true;
@@ -4287,6 +4288,8 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     if (v.empty() || stray(c) || (sink_gated() && c.transport == "A2DP-sink"))
         return;
     Write& w = writes_[c.path];
+    bool first = !w.heard;
+    w.heard = true;
     auto level = [](const std::vector<uint8_t>& bytes) {
         int peak = 0;
         for (uint8_t b : bytes)
@@ -4330,13 +4333,13 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     int n = source ? to_n(peak) : board::kVolumeCurve ? to_num(peak) : to_n(peak, m_.volume_cap);
     bool settled = near;
     w.settle = false;
+    if (source && !settled && first && now < window_end(c) && n > m_.volume)
+        return;
     w.last = v;
     if (settled)
         return;
     bool hold = false;
-    if (source) {
-        hold = now < window_end(c) && n > m_.volume;
-    } else if (!w.picked) {
+    if (!source && !w.picked) {
         hold = std::abs(peak - pcm_v(c, pcm_level(c))) > kBtPickupV;
         if (hold && inside && peak == w.held)
             return;
@@ -4405,6 +4408,7 @@ void BtCore::write_volume(int64_t now)
         w.at = now;
         w.settle = true;
         w.picked = false;
+        w.heard = false;
         w.arm = w.armed = !c.volume_ready;
         w.written = w.last.empty() ? -1 : (w.last[0] & 0x80) ? 0 : (int)(w.last[0] & 0x7f);
         if (turn)

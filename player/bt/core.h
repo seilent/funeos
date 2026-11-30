@@ -364,7 +364,7 @@ private:
         int64_t at = -1000000, gap = kBtVolumeGapMs;
         int pending = -1, sent = -1, written = -1, held = -1;
         bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false;
-        bool knob = false, knob_sent = false;
+        bool knob = false, knob_sent = false, heard = false;
         std::vector<uint8_t> last;
         std::vector<std::pair<int64_t, int>> owed;
         std::string failed;

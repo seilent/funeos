@@ -505,7 +505,8 @@ put() {
     n=$(stat -c %s "$2")
     [[ $(md5 "$2") == "$3" ]] || die "$2 changed since the check, want md5 $3"
     room "$run" $((n + n / 10)) "the read back of $1"
-    held && same_loader && wrote+=" $1" && rk_wl "$1" "$2" && rk_rl "$1" "$b" $((n / 512)) ||
+    held && same_loader && wrote+=" $1" && { [[ $1 != userdata ]] || record userdata "${2##*/}" "$3"; } &&
+        rk_wl "$1" "$2" && rk_rl "$1" "$b" $((n / 512)) ||
         die "the write of $1 failed, or the unit is not held or not this run's rockusb"
     got=$(md5 "$b")
     [[ $got == "$3" ]] || die "$1 reads back md5 $got after the write, want $3"
@@ -1099,7 +1100,7 @@ cmd_back() {
                 ud_check fsh "$f"
                 ;;
             android) ud_check ash "$serial" ;;
-            *) say "no adb: the userdata partition check skipped, the dump's size and parameter block stand for it" ;;
+            *) say "not on funeOS or Android adb: the userdata partition check skipped, the dump's size and parameter block stand for it" ;;
         esac
     else
         backs_room "$parts/backup.img" "$lf" "$parts/misc.img" "$parts/boot.img"
@@ -1272,7 +1273,6 @@ cmd_dev() {
         return 0
     fi
     if [[ " $* " == *" data "* ]]; then
-        record userdata data.img "$dmd5"
         put userdata "$run/data.img" "$dmd5"
         rm -f "${run:?}/data.img"
         w+=(data.img "$dmd5")

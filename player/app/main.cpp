@@ -10432,7 +10432,7 @@ int main(int argc, char** argv)
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
-        bo.settings.volume = player.volume();
+        bo.settings.volume = pp.bt_role == BtRole::Headphones ? player.headset_start() : player.volume();
         bo.settings.volume_cap = player.volume_cap();
         bo.settings.number = player.percent();
         bo.settings.ldac_sink = board::kLdacSink && access((dev_dir + "/noldac").c_str(), F_OK) != 0;

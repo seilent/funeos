@@ -340,7 +340,7 @@ bool decode_queue(const std::string& d, PlayState& st)
 
 std::string encode_state(const PlayState& st)
 {
-    char buf[288], vol[48] = "", num[32] = "", rate[32] = "", save[32] = "";
+    char buf[288], vol[48] = "", num[32] = "", hs[32] = "", rate[32] = "", save[32] = "";
     if (st.save)
         snprintf(save, sizeof save, ",\"save\":%u", st.save);
     if (st.volume >= 0 && st.gain >= 0)
@@ -349,12 +349,14 @@ std::string encode_state(const PlayState& st)
         snprintf(vol, sizeof vol, ",\"volume\":%d", st.volume);
     if (st.volume >= 0 && st.number >= 0)
         snprintf(num, sizeof num, ",\"volumeNumber\":%d", st.number);
+    if (st.headset_volume >= 0)
+        snprintf(hs, sizeof hs, ",\"headsetVolume\":%d", st.headset_volume);
     if (st.rate)
         snprintf(rate, sizeof rate, ",\"rate\":%u", st.rate);
     snprintf(buf, sizeof buf,
-             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s%s%s}\n",
+             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s%s%s%s}\n",
              st.index, (unsigned long long)st.position, rate, st.shuffle ? "true" : "false", repeat_name(st.repeat),
-             st.playing ? "playing" : "paused", st.rev, vol, num, save);
+             st.playing ? "playing" : "paused", st.rev, vol, num, hs, save);
     return buf;
 }
 
@@ -375,6 +377,8 @@ bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
     uint64_t gain, num;
     st.gain = find_number(t, "gain", gain) && (gain == 0 || gain == 1 || gain == 3) ? int(gain) : -1;
     st.number = find_number(t, "volumeNumber", num) && num <= 100 ? int(num) : -1;
+    uint64_t hs;
+    st.headset_volume = find_number(t, "headsetVolume", hs) && hs <= 255 ? int(hs) : -1;
     st.rate = find_number(t, "rate", rate) && (rate == 1000 || (rate >= 8000 && rate <= 768000)) ? uint32_t(rate) : 0;
     uint64_t save;
     st.save = find_number(t, "save", save) ? uint32_t(std::min<uint64_t>(save, 0x7fffffff)) : 0;
@@ -428,7 +432,7 @@ bool load_state(const std::string& dir, PlayState& st, const char* name)
     return true;
 }
 
-bool load_volume(const std::string& dir, int& volume, int& gain, int* number)
+bool load_volume(const std::string& dir, int& volume, int& gain, int* number, int* headset)
 {
     std::string s;
     PlayState st;
@@ -439,6 +443,8 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number)
     gain = st.gain;
     if (number)
         *number = st.number;
+    if (headset)
+        *headset = st.headset_volume;
     return true;
 }
 

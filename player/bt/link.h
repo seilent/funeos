@@ -91,6 +91,7 @@ private:
     void send_volume();
     void send_delay(uint32_t frames);
     void full_range();
+    int bt_level() const;
     int peer_volume() const;
     int peer_number() const;
     void track_state(int64_t now);
@@ -118,6 +119,7 @@ private:
     int last_volume_ = -1, last_sent_ = -1, sent_cap_ = -1, last_num_ = -1;
     std::string clamped_;
     int bt_n_ = -1;
+    int back_n_ = -1;
     int jack_n_ = -1;
     bool bt_prev_ = false;
     bool last_absolute_ = false, live_seen_ = false, wired_ = false, blocked_ = false;

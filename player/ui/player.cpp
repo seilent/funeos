@@ -483,7 +483,7 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         return;
     }
     int v = -1, at = -1, num = -1;
-    bool saved = fa::load_volume(dir_, v, at, &num);
+    bool saved = fa::load_volume(dir_, v, at, &num, &headset_vol_);
     bool fixed = power_on > 0;
     if (fixed) {
         v = scale_n(power_on, max_);
@@ -2305,6 +2305,21 @@ void Player::set_number(int p, int64_t now)
         eng_->set_volume(vol_, true);
 }
 
+int Player::headset_start() const
+{
+    if (headset_vol_ < 0)
+        return vol_;
+    return std::min(headset_vol_, clamped_ ? saved_vol_ : vol_);
+}
+
+void Player::set_headset_volume(int n)
+{
+    if (n == headset_vol_)
+        return;
+    headset_vol_ = n;
+    vol_changed_ = now_;
+}
+
 int Player::slot_of_key(uint32_t key) const
 {
     int row = q_.row_of_key(key);
@@ -3648,6 +3663,7 @@ void Player::save_state()
         st.rev = 0;
     }
     st.volume = clamped_ ? saved_vol_ : vol_;
+    st.headset_volume = headset_vol_;
     if (board::kVolumeCurve)
         st.number = clamped_ ? saved_num_ : num_;
     if (board::kHasFullScale)

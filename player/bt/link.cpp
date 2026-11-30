@@ -110,6 +110,7 @@ void BtLink::route(bool alt, int64_t now, const char* why)
     if (!route_ || !engine_)
         return;
     int was = player_ ? player_->volume() : -1;
+    int bt = alt && player_ ? bt_level() : -1;
     if (!alt && player_)
         player_->set_volume(std::min({player_->volume(), player_->volume_cap(), jack_n_ < 0 ? fa::kSafeVolume : jack_n_}),
                             now, true);
@@ -119,6 +120,10 @@ void BtLink::route(bool alt, int64_t now, const char* why)
     route_->use_alt(alt);
     if (!player_ || !player_->set_dop(!alt))
         engine_->reroute();
+    if (bt >= 0) {
+        player_->set_volume(bt, now);
+        back_n_ = -1;
+    }
 }
 
 void BtLink::attach_route(int64_t now, const char* why)
@@ -164,6 +169,8 @@ void BtLink::route_back(int64_t now, const char* why, bool quiet)
     reattach_until_ = -1;
     if (src_path_.empty())
         return;
+    if (player_)
+        back_n_ = bt_level();
     src_path_.clear();
     full_range();
     if (player_ && !quiet)
@@ -420,6 +427,13 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         }
         break;
     case BtEvent::Volume:
+        if (!e.sink && player_ && route_ && !route_->alt() && (bt_audio() || back_n_ >= 0)) {
+            back_n_ = last_sent_ = e.volume;
+            if (!clamped_.empty())
+                bt_n_ = back_n_;
+            last_num_ = peer_number();
+            break;
+        }
         if (!bt_audio())
             break;
         if (player_) {
@@ -486,12 +500,19 @@ void BtLink::first_audio(const std::string& path, int64_t now)
             player_->set_volume(bt_n_, now);
     }
     clamped_ = key;
-    bt_n_ = player_->volume();
+    bt_n_ = bt_level();
+}
+
+int BtLink::bt_level() const
+{
+    if (m_.role != BtRole::Headphones || (route_ && route_->alt()))
+        return player_->volume();
+    return back_n_ >= 0 ? back_n_ : player_->headset_start();
 }
 
 int BtLink::peer_volume() const
 {
-    int v = player_->volume();
+    int v = bt_level();
     return bt_audio() || bt_n_ < 0 || clamped_.empty() ? v : std::min(v, bt_n_);
 }
 
@@ -664,15 +685,17 @@ void BtLink::poll(int64_t now)
     if (!player_)
         return;
     track_state(now);
+    if (route_ && route_->alt())
+        player_->set_headset_volume(player_->volume());
     if (connected_.empty()) {
-        if ((m_.up && player_->volume() != last_sent_) || player_->volume_cap() != sent_cap_ ||
+        if ((m_.up && peer_volume() != last_sent_) || player_->volume_cap() != sent_cap_ ||
             (board::kVolumeCurve && peer_number() != last_num_))
             send_volume();
         return;
     }
     int v = player_->volume();
     if (bt_audio() && !clamped_.empty())
-        bt_n_ = v;
+        bt_n_ = bt_level();
     if (v != last_volume_) {
         last_volume_ = v;
         if (!src_path_.empty() && pipe_)
@@ -813,6 +836,8 @@ void BtLink::set_wired(bool wired, int64_t now)
         c.path = src_path_;
         bt_->post(c);
         skipped_path_ = src_path_;
+        if (player_)
+            back_n_ = bt_level();
         src_path_.clear();
         full_range();
         route(false, now, "wired while sending");

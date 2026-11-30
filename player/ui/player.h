@@ -209,6 +209,7 @@ public:
     int percent_after(int detents) const;
     void set_volume(int v, int64_t now, bool dac = false);
     void set_number(int p, int64_t now);
+    void set_headset_volume(int n);
     void set_volume_step(int pct) { step_pct_ = pct; }
     void set_max_volume(int pct);
     void set_full_range(bool on, bool keep = false);
@@ -358,6 +359,7 @@ public:
     fa::Repeat repeat() const { return q_.repeat(); }
     uint32_t crossfades() const { return fades_; }
     int volume() const { return vol_; }
+    int headset_start() const;
     int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return board::kVolumeCurve && !headset() ? num_ : volume_percent(vol_); }
     int volume_step_pct() const { return step_pct_; }
@@ -597,6 +599,7 @@ private:
     std::function<bool(int)> host_;
     int saved_vol_ = fa::kSafeVolume;
     int num_ = 0, saved_num_ = 0;
+    int headset_vol_ = -1;
     bool clamped_ = false;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;

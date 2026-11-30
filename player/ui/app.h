@@ -3340,8 +3340,9 @@ private:
     void pan_levels();
     int menu_focus_levels(int64_t render_at, Rect* out = nullptr);
     void menu_bands(bool all);
-    void level_start(MipLevel& lv, Rect src, bool coverage, int& done);
-    bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
+    void level_start(MipLevel& lv, Rect src, bool coverage, uint32_t key, int& done);
+    bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, uint32_t key, MipBlocks* b0,
+                     bool all);
     void qp_level(bool all);
     int64_t pan_now(int64_t now) const
     {
@@ -3409,6 +3410,8 @@ private:
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const uint8_t* m, const PanForm& f, Sprite& out);
     const uint8_t* peek_mask(LayerBuf& b);
+    uint32_t qp_key(const uint8_t* m) const { return m ? qp_ground_ : tok::key_layer; }
+    uint32_t menu_key(const uint8_t* m) const { return m ? menu_ground_ : tok::key_layer; }
     uint64_t qp_terms(uint64_t h) const;
     uint64_t peek_stamp(int64_t now);
     uint64_t menu_sig(int64_t now, bool glows = true);
@@ -3795,7 +3798,7 @@ private:
     const char* home_why_ = nullptr;
     const char* snap_why_ = nullptr;
     uint32_t snap_helds_ = 0;
-    uint32_t qp_gen_ = 0;
+    uint32_t qp_gen_ = 0, qp_ground_ = tok::key_layer;
     int64_t qp_changed_at_ = 0;
     int qp_renders_ = 0, menu_renders_ = 0;
     bool qp_kept_ = false;
@@ -4168,7 +4171,7 @@ private:
     bool menu_level_ok_ = false, focus_ahead_ = false;
     uint32_t menu_moved_ = 0;
     std::vector<Rec> recs_, menu_recs_;
-    uint32_t menu_gen_ = 0, menu_tried_ = 0;
+    uint32_t menu_gen_ = 0, menu_tried_ = 0, menu_ground_ = tok::key_layer;
     int menu_wa_ = -1;
     bool menu_plain_ = false, menu_reuse_ = true;
     pos64 peek_off_ = -1;

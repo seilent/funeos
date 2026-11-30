@@ -78,9 +78,15 @@ elif [[ $kind == stage ]]; then
     need dirs fonts system_fonts fallback
     [[ $fs == squashfs ]] || die "$recipe is not a squashfs recipe"
     read -r -a dirs <<< "$(conf dirs)"
+    read -r -a rd_dirs <<< "$(conf ramdisk_dirs)"
     read -r -a fontnames <<< "$(conf fonts)"
     read -r -a sysfontnames <<< "$(conf system_fonts)"
     read -r -a fallnames <<< "$(conf fallback)"
+    read -r -a packages <<< "$(conf packages)"
+    read -r -a accts <<< "$(conf accounts)"
+    for a in "${packages[@]}"; do
+        [[ " mtp web wifi bt ca svc " == *" $a "* ]] || die "$recipe names package $a, want mtp, web, wifi, bt, ca or svc"
+    done
 else
     die "$recipe base is not stock or stage"
 fi
@@ -903,20 +909,28 @@ cmd_info() {
     echo "fwsig $fs"
 }
 
+package() {
+    [[ " ${packages[*]} " == *" $1 "* ]]
+}
+
 stage_inputs() {
-    local f
+    local f a want
     o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b
     adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
     mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out}
     bb=$(BOARD=$b FUNEOS_WORK=$repo/work "$repo/build/pkg/busybox.sh" "$arch")
     bb=${bb%/bin}
     e2fs=$("$repo/build/pkg/e2fsprogs.sh" "$arch")
-    wpa=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/wpa_supplicant.sh")
+    if package wifi; then
+        wpa=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/wpa_supplicant.sh")
+    fi
     bt=${FUNEOS_BT_OUT:-$repo/player/bt/out-$arch}
-    for f in bluetoothd bluealsad btattach btmgmt dbus-daemon; do
-        [[ -f $bt/bin/$f ]] || die "no $bt/bin/$f, run BOARD=$b player/bt/build.sh"
-    done
-    BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
+    if package bt; then
+        for f in bluetoothd bluealsad btattach btmgmt dbus-daemon; do
+            [[ -f $bt/bin/$f ]] || die "no $bt/bin/$f, run BOARD=$b player/bt/build.sh"
+        done
+        BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
+    fi
     hook_kernel inputs
     fonts=("${fontnames[@]/#/$o/fonts/}")
     sysfonts=("${sysfontnames[@]/#/$o/fonts/}")
@@ -924,28 +938,52 @@ stage_inputs() {
     for f in "${fallnames[@]}"; do
         fall+=("$o/fallback/${f%%:*}")
     done
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}" "$o/ca/ca.der" \
-        "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest"; do
+    want=("${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}")
+    if package ca; then
+        want+=("$o/ca/ca.der" "$o/ca/ca.idx")
+    fi
+    if package web; then
+        want+=("$o/$arch/funeos-web" "$o/web/manifest")
+    fi
+    for f in "${want[@]}"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
-    web_budget "$o"
+    if package web; then
+        web_budget "$o"
+    fi
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
     for f in "${tools[@]}"; do
         size_check "$o/$arch/$f"
     done
-    BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
+    if package bt; then
+        BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
+    fi
     [[ -f $adbd/$arch/adbd ]] || die "no $adbd/$arch/adbd, run build/pkg/adbd/build.sh"
-    [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run BOARD=$b player/mtp/build.sh $arch"
+    if package mtp; then
+        [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run BOARD=$b player/mtp/build.sh $arch"
+    fi
     [[ -f $bb/busybox.links ]] || die "no $bb/busybox.links, run BOARD=$b build/pkg/busybox.sh $arch"
-    id=$(mtp_id)
-    gl=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
-    web=$(web_id)
-    [[ $id =~ ^[0-9]+$ ]] || die "no kMtpId in the $b board facts"
-    [[ -n $gl ]] || die "no kGlId in player/board/$b.h"
-    (( gl > 0 )) || die "kGlId $gl in player/board/$b.h, the gl account needs an id above 0"
-    [[ $web =~ ^[0-9]+$ ]] || die "no kWebId in the $b board facts"
-    (( web > 0 )) || die "kWebId $web in the $b board facts, the web account needs an id above 0"
-    (( id != gl && id != web && gl != web )) || die "kMtpId $id, kGlId $gl and kWebId $web are not three distinct ids"
+    for a in "${accts[@]}"; do
+        case $a in
+            mtp)
+                id=$(mtp_id)
+                [[ $id =~ ^[0-9]+$ ]] || die "no kMtpId in the $b board facts"
+                ;;
+            gl)
+                gl=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
+                [[ -n $gl ]] || die "no kGlId in player/board/$b.h"
+                (( gl > 0 )) || die "kGlId $gl in player/board/$b.h, the gl account needs an id above 0"
+                ;;
+            web)
+                web=$(web_id)
+                [[ $web =~ ^[0-9]+$ ]] || die "no kWebId in the $b board facts"
+                (( web > 0 )) || die "kWebId $web in the $b board facts, the web account needs an id above 0"
+                ;;
+            *) die "$recipe names account $a, want mtp, gl or web" ;;
+        esac
+    done
+    [[ -z $(for a in "${accts[@]}"; do account "$a"; done | LC_ALL=C sort | uniq -d) ]] ||
+        die "the ids of the accounts ${accts[*]} are not distinct"
 }
 
 fall_check() {
@@ -989,7 +1027,7 @@ account() {
 }
 
 stage_rootfs() {
-    local p d f a m tag path files accts tc
+    local p d f a m tag path files tc lics
     hook_kernel check
     stage_inputs
     fall_check "$o/fallback"
@@ -1023,31 +1061,43 @@ stage_rootfs() {
         grep -qaF FUNECON_FD_CON_PLAYER "$o/$arch/funeos" || die "FUNEOS_CON=1 player carries no FD_CON tag"
         add 755 "$o/$arch/funeos-con" usr/bin/funeos-con player
     fi
-    helpers=$("$repo/build/lib/svcpack.sh" files "$b" "$o") || die "svcpack.sh files $b failed"
-    while read -r m p f; do
-        [[ -n $m ]] || continue
-        add "$m" "$f" "$p" svcpack
-    done <<< "$helpers"
+    if package svc; then
+        helpers=$("$repo/build/lib/svcpack.sh" files "$b" "$o") || die "svcpack.sh files $b failed"
+        while read -r m p f; do
+            [[ -n $m ]] || continue
+            add "$m" "$f" "$p" svcpack
+        done <<< "$helpers"
+    fi
     add 755 "$adbd/$arch/adbd" usr/bin/adbd adbd
     add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
-    add 755 "$mtp/$arch/umtprd" usr/bin/umtprd mtp
-    add 755 "$o/$arch/funeos-web" usr/libexec/funeos-web/funeos-web player
-    web_list "$o/web"
-    for p in "${webfiles[@]}"; do
-        add 644 "$o/web/$p" "usr/share/funeos/web/$p" player
-    done
-    add 755 "$wpa/wpa_supplicant" usr/sbin/wpa_supplicant pkg
-    for f in bluetoothd bluealsad; do
-        add 755 "$bt/bin/$f" "usr/libexec/funeos-bt/$f" bt
-    done
-    for f in btattach btmgmt dbus-daemon; do
-        add 755 "$bt/bin/$f" "usr/bin/$f" bt
-    done
-    while read -r p a m; do
-        link "$p" "/vendor/$a"
-    done < "$repo/$(conf vendor)"
+    if package mtp; then
+        add 755 "$mtp/$arch/umtprd" usr/bin/umtprd mtp
+    fi
+    if package web; then
+        add 755 "$o/$arch/funeos-web" usr/libexec/funeos-web/funeos-web player
+        web_list "$o/web"
+        for p in "${webfiles[@]}"; do
+            add 644 "$o/web/$p" "usr/share/funeos/web/$p" player
+        done
+    fi
+    if package wifi; then
+        add 755 "$wpa/wpa_supplicant" usr/sbin/wpa_supplicant pkg
+    fi
+    if package bt; then
+        for f in bluetoothd bluealsad; do
+            add 755 "$bt/bin/$f" "usr/libexec/funeos-bt/$f" bt
+        done
+        for f in btattach btmgmt dbus-daemon; do
+            add 755 "$bt/bin/$f" "usr/bin/$f" bt
+        done
+    fi
+    if [[ -n $(conf vendor) ]]; then
+        while read -r p a m; do
+            link "$p" "/vendor/$a"
+        done < "$repo/$(conf vendor)"
+    fi
     for f in "${fonts[@]}" "${sysfonts[@]}"; do
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
     done
@@ -1060,13 +1110,25 @@ stage_rootfs() {
     testkey_mark "$o" > "$dir/testkey"
     add 644 "$dir/testkey" etc/funeos/testkey player
     add 644 "$o/datatable" etc/funeos/datatable player
-    add 644 "$o/ca/ca.der" usr/share/funeos/ca.der player
-    add 644 "$o/ca/ca.idx" usr/share/funeos/ca.idx player
+    if package ca; then
+        add 644 "$o/ca/ca.der" usr/share/funeos/ca.der player
+        add 644 "$o/ca/ca.idx" usr/share/funeos/ca.idx player
+    fi
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
     add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
     add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
     add 644 "$repo/kernel/COPYING" usr/share/doc/funeos/licenses/linux.txt repo
-    for d in "$o/licenses" "$o/audio/$b/licenses" "$adbd/licenses" "$mtp/licenses" "$wpa/licenses" "$bt/licenses"; do
+    lics=("$o/licenses" "$o/audio/$b/licenses" "$adbd/licenses")
+    if package mtp; then
+        lics+=("$mtp/licenses")
+    fi
+    if package wifi; then
+        lics+=("$wpa/licenses")
+    fi
+    if package bt; then
+        lics+=("$bt/licenses")
+    fi
+    for d in "${lics[@]}"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         for f in "$d"/*.txt; do
             p=usr/share/doc/funeos/licenses/${f##*/}
@@ -1092,7 +1154,6 @@ stage_rootfs() {
         add "$m" "$repo/$f" "$p" "$tag"
     done < <(conf extra)
     hook_kernel files
-    read -r -a accts <<< "$(conf accounts)"
     {
         echo 'root:x:0:0:root:/root:/bin/sh'
         for a in "${accts[@]}"; do
@@ -1129,6 +1190,35 @@ stage_rootfs() {
     echo "fw-$b: $out/system.img $(stat -c %s "$out/system.img") bytes, $(wc -l < "$manifest") entries"
 }
 
+stage_ramdisk() {
+    local manifest=$1 stage=$2 d a p
+    shift 2
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    : > "$manifest"
+    for d in "${rd_dirs[@]}"; do
+        install -d -m 755 "$stage/$d"
+        echo "./$d d 755 build" >> "$manifest"
+    done
+    install -d -m 1777 "$stage/tmp"
+    echo "./tmp d 1777 build" >> "$manifest"
+    echo "./dev/console c 600 node 5:1" >> "$manifest"
+    add 755 "$bb/bin/busybox" bin/busybox busybox
+    while read -r a; do
+        p=${a#/}
+        [[ $p != bin/busybox ]] || continue
+        link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
+    done < "$bb/busybox.links"
+    hook_kernel ramdisk_rows "$@"
+    add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
+    add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
+    add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
+    add 644 "$repo/kernel/COPYING" usr/share/doc/funeos/licenses/linux.txt repo
+    (cd "$stage" && find . -mindepth 1 -type d | LC_ALL=C sort) | while IFS= read -r d; do
+        awk -v p="$d" '$1 == p {f = 1} END {exit !f}' "$manifest" || echo "$d d 755 build" >> "$manifest"
+    done
+}
+
 tar_rows() {
     local r=$1 p
     shift
@@ -1142,12 +1232,40 @@ tar_rows() {
     done
 }
 
+class_guard() {
+    local m s bins tc
+    tc=$(trust_class "$o") || exit 1
+    for m in "$@"; do
+        [[ -f $m ]] || die "no $m, run build/$b/fw.sh all"
+        s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
+        [[ -n $s && -f $s && $(cat "$s") == 0 ]] || continue
+        mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill)?$/ && $2 == "f" {print $5}' "$m")
+        ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig or funeos-abrefill"
+        if [[ $tc == release ]]; then
+            python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
+                die "${m##*/}: seq 0 class release with a test key in a binary"
+        else
+            python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "${bins[@]}" ||
+                die "${m##*/}: seq 0 with a binary that does not trust the test key, its own update would be refused"
+        fi
+        echo "fw-$b: ${m##*/} seq 0, class $tc, ${#bins[@]} binaries checked"
+    done
+}
+
+syntax() {
+    local f
+    for f in "$@"; do
+        sh -n "$f" || die "$f does not parse with sh -n"
+    done
+}
+
 stage_verify() {
     local bad faces f
     t=$dir/verify
     hook_kernel check
     stage_inputs
     hook_pack keys
+    class_guard "$dir/$b.files"
     hook_kernel verify
     sb() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }
     [[ $(head -c 4 "$out/system.img") == hsqs ]] || die "system.img is not squashfs"
@@ -1211,19 +1329,24 @@ EOF
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
-    [[ $b == a105 && ! -e $t/rn/usr/libexec/funeos-cardfw ]] || tar_rows "$t/rn"
+    [[ ! -e $t/rn/usr/libexec/funeos-cardfw ]] || tar_rows "$t/rn"
     init_exit "$t/rn" "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"
+    syntax "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK" "$t/rn"/usr/libexec/*.sh
     [[ $(cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" &&
         $(cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "vfat.opts or card.opts differs from player/board/$b.h"
-    echo "fw-$b: passwords locked, board $b, init scripts end in exit 0, card options as the board"
-    "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
+    echo "fw-$b: passwords locked, board $b, init scripts end in exit 0, init and sourced scripts parse with sh -n," \
+        "card options as the board"
+    if package bt; then
+        "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
+    fi
     cmp -s "$t/rn/usr/libexec/funeos-logmask.sed" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" ||
         die "usr/libexec/funeos-logmask.sed is not the build/rootfs one"
     cmp -s "$t/rn/usr/share/doc/funeos/licenses/linux.txt" "$repo/kernel/COPYING" ||
         die "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
     "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
-    python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"
+    if package bt; then
+        python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"
 import os
 import re
 import sys
@@ -1258,6 +1381,7 @@ if bad:
     sys.exit(f"system.conf listens on {listen[0]}, which is {want}; " + "; ".join(bad))
 print(f"fw-{board}: {', '.join(sys.argv[3:])} dial the socket system.conf listens on, {want}")
 EOF
+    fi
     if [[ ${bringup:-0} == 1 ]]; then
         [[ -f $t/rn/$(conf bringup) ]] || die "bring up image without /$(conf bringup)"
         echo "fw-$b: bring up: /$(conf bringup) present, no healthy or shutdown A/B refill, every boot costs an SPL try"
@@ -1267,8 +1391,10 @@ EOF
     fi
     hook_verify_extra
     python3 "$repo/build/lib/rootset.py" "$t/rn" - "$b" - "$dir/$b.files"
-    FUNEOS_SVC_OWNER=$(stat -c %u "$t/rn") FUNEOS_SVC_GROUP=$(stat -c %g "$t/rn") \
-        "$repo/build/lib/svcpack.sh" verify "$b" "$o" "$t/rn"
+    if package svc; then
+        FUNEOS_SVC_OWNER=$(stat -c %u "$t/rn") FUNEOS_SVC_GROUP=$(stat -c %g "$t/rn") \
+            "$repo/build/lib/svcpack.sh" verify "$b" "$o" "$t/rn"
+    fi
     "$repo/build/lib/adbdcheck.sh" "$t/rn/usr/bin/adbd" "$arch"
     hook_pack verify
     echo "fw-$b: verify ok, kernel $(hook_kernel name)"

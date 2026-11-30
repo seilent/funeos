@@ -24,7 +24,6 @@ bootbase=$(conf boot_base)
 cmdline="$(conf cmdline_stock) $(conf cmdline_add)"
 vfw=$repo/$(conf vendor)
 dt004=$repo/$(conf dtbo_prop)
-read -r -a rd_dirs <<< "$(conf ramdisk_dirs)"
 release=$(awk '$1 == "release" {print $2}' "$table")
 upt=$work/out/a105$sfx.upt
 . "$repo/build/a105/hooks.sh"

@@ -40,25 +40,9 @@ hook_kernel() {
                 add 644 "$kernel/lib/modules/$release/$f" "lib/modules/$release/$f" kernel
             done
             ;;
-        ramdisk)
-            local img=$1 manifest=$2 stage=$3 conf=$4 p d a f
-            rm -rf "$stage"
-            mkdir -p "$stage"
-            : > "$manifest"
-            for d in "${rd_dirs[@]}"; do
-                install -d -m 755 "$stage/$d"
-                echo "./$d d 755 build" >> "$manifest"
-            done
-            install -d -m 1777 "$stage/tmp"
-            echo "./tmp d 1777 build" >> "$manifest"
-            echo "./dev/console c 600 node 5:1" >> "$manifest"
+        ramdisk_rows)
+            local f d
             add 755 "$repo/build/a105/recovery/init" init a105-recovery
-            add 755 "$bb/bin/busybox" bin/busybox busybox
-            while read -r a; do
-                p=${a#/}
-                [[ $p != bin/busybox ]] || continue
-                link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
-            done < "$bb/busybox.links"
             add 755 "$o/a64/funeos" usr/bin/funeos player
             add 755 "$o/a64/funeos-abrefill" usr/bin/funeos-abrefill player
             add 755 "$o/a64/funeos-fbmsg" usr/bin/funeos-fbmsg player
@@ -74,47 +58,20 @@ hook_kernel() {
             for f in "${fonts[@]}"; do
                 add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
             done
-            add 644 "$conf" etc/funeos/ab.conf a105
+            add 644 "$1" etc/funeos/ab.conf a105
             add 644 "$repo/build/a105/rootfs/etc/funeos/board" etc/funeos/board a105
-            add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
-            add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
-            add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
-            add 644 "$repo/kernel/COPYING" usr/share/doc/funeos/licenses/linux.txt repo
             for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses"; do
                 compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
                 for f in "$d"/*.txt; do
                     add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
                 done
             done
-            (cd "$stage" && find . -mindepth 1 -type d | LC_ALL=C sort) | while IFS= read -r d; do
-                awk -v p="$d" '$1 == p {f = 1} END {exit !f}' "$manifest" || echo "$d d 755 build" >> "$manifest"
-            done
-            python3 - "$stage" "$manifest" "$epoch" "$img" <<'EOF'
-import gzip, os, sys
-stage, manifest, epoch, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
-kinds = {"d": 0o040000, "f": 0o100000, "l": 0o120000, "c": 0o020000}
-rows = sorted(line.rstrip("\n").split(" ", 4) for line in open(manifest))
-blob = bytearray()
-def entry(ino, name, mode, nlink, data, rmaj=0, rmin=0):
-    n = name.encode() + b"\0"
-    h = b"070701" + b"".join(b"%08X" % v for v in (ino, mode, 0, 0, nlink, epoch, len(data), 0, 0, rmaj, rmin, len(n), 0))
-    blob.extend(h + n + b"\0" * (-(len(h) + len(n)) % 4) + data + b"\0" * (-len(data) % 4))
-for ino, (p, t, m, frm, *src) in enumerate(rows, 1):
-    name, full = p[2:], os.path.join(stage, p[2:])
-    if t == "f":
-        data = open(full, "rb").read()
-    elif t == "l":
-        data = os.readlink(full).encode()
-    else:
-        data = b""
-    major, minor = map(int, src[0].split(":")) if t == "c" else (0, 0)
-    entry(ino, name, kinds[t] | (0o777 if t == "l" else int(m, 8)), 2 if t == "d" else 1, data, major, minor)
-entry(0, "TRAILER!!!", 0, 1, b"")
-blob.extend(b"\0" * (-len(blob) % 512))
-with open(out, "wb") as f:
-    f.write(gzip.compress(bytes(blob), 9, mtime=0))
-EOF
-            echo "fw-a105: recovery ramdisk ${img##*/} $(stat -c %s "$img") bytes, $(wc -l < "$manifest") entries"
+            ;;
+        ramdisk)
+            local img=$1
+            stage_ramdisk "$2" "$3" "$4"
+            python3 "$repo/build/lib/cpio.py" write "$2" "$3" "$epoch" "$img" || die "${img##*/}: cpio.py write failed"
+            echo "fw-a105: recovery ramdisk ${img##*/} $(stat -c %s "$img") bytes, $(wc -l < "$2") entries"
             ;;
         bootb)
             local have
@@ -201,81 +158,39 @@ EOF
             local mk sq
             mk=$(testkey_mark "$o")
             sq=$(cat "$o/seq")
-            python3 - "$1" "$2" "$epoch" "$3" "$adbd/licenses" "$mk" "$sq" "$repo/kernel/COPYING" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
-import gzip, os, struct, sys
-img, manifest, epoch, conf, adbd_lic = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
-mark_want, seq, copying = sys.argv[6], int(sys.argv[7] or "-1"), sys.argv[8]
-d = open(img, "rb").read()
-ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
-at = page + -(-ksz // page) * page
-blob = gzip.decompress(d[at:at + rsz])
-got, at = {}, 0
-while True:
-    assert blob[at:at + 6] == b"070701", f"newc magic at {at}"
-    v = [int(blob[at + 6 + 8 * i:at + 14 + 8 * i], 16) for i in range(13)]
-    at += 110
-    name = blob[at:at + v[11] - 1].decode()
-    at += v[11] + (-(110 + v[11]) % 4)
-    data = blob[at:at + v[6]]
-    at += v[6] + (-v[6] % 4)
-    if name == "TRAILER!!!":
-        break
-    assert name not in got, f"{name} twice"
-    assert v[0] not in {g[0][0] for g in got.values()}, f"{name}: inode {v[0]} twice"
-    assert v[4] == (2 if v[1] >> 12 == 4 else 1), f"{name}: nlink {v[4]}"
-    got[name] = (v, data)
-assert not blob[at:].strip(b"\0"), "bytes after the trailer"
-kinds = {"d": 0o040000, "f": 0o100000, "l": 0o120000, "c": 0o020000}
+            python3 "$repo/build/lib/cpio.py" check "$2" "$1" "$epoch" || die "${1##*/}: recovery ramdisk check failed"
+            python3 - "${1##*/}" "$2" "$3" "$adbd/licenses" "$mk" "$sq" "$repo/kernel/COPYING" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
+import os, sys
+img, manifest, conf, adbd_lic = sys.argv[1:5]
+mark_want, seq, copying = sys.argv[5], int(sys.argv[6] or "-1"), sys.argv[7]
 want = {}
 for line in open(manifest):
     p, t, m, frm, *src = line.rstrip("\n").split(" ", 4)
     want[p[2:]] = (t, int(m, 8), src[0] if src else "")
-assert set(got) == set(want), f"entries differ: {sorted(set(got) ^ set(want))[:10]}"
-elf = 0
-for name, (t, m, src) in want.items():
-    v, data = got[name]
-    mode = v[1]
-    assert mode >> 12 == kinds[t] >> 12 and mode & 0o7777 == m, f"{name}: mode {mode:o}, built {t} {m:o}"
-    assert v[2] == 0 and v[3] == 0 and v[5] == epoch, f"{name}: owner {v[2]}:{v[3]} or mtime {v[5]}"
-    assert not mode & 0o6000, f"{name}: setuid or setgid"
-    if t == "f":
-        assert data == open(src, "rb").read(), f"{name}: content differs from {src}"
-        if data[:4] == b"\x7fELF":
-            mach, = struct.unpack_from("<H", data, 18)
-            phoff, = struct.unpack_from("<Q", data, 32)
-            phsz, phn = struct.unpack_from("<HH", data, 54)
-            interp = any(struct.unpack_from("<I", data, phoff + i * phsz)[0] == 3 for i in range(phn))
-            assert data[4] == 2 and mach == 183 and not interp, f"{name}: not a static aarch64 ELF"
-            elf += 1
-    elif t == "l":
-        assert data.decode() == src, f"{name}: link to {data.decode()}, built {src}"
-    elif t == "c":
-        assert (v[9], v[10]) == tuple(map(int, src.split(":"))), f"{name}: device {v[9]}:{v[10]}"
-init = want.get("init")
-assert init and init[0] == "f" and init[1] == 0o755 and got["init"][1].startswith(b"#!/bin/sh\n"), "no /init script"
-assert want.get("bin/sh") == ("l", 0o777, "../bin/busybox"), "/bin/sh is not busybox"
-assert want.get("dev/console") == ("c", 0o600, "5:1"), "no /dev/console"
+def data(p):
+    return open(want[p][2], "rb").read()
+elf = sum(1 for t, m, src in want.values() if t == "f" and open(src, "rb").read(4) == b"\x7fELF")
 assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-abrefill", ("",))[0] == "f" and want.get("usr/bin/funeos-fbmsg", ("",))[0] == "f" and elf >= 5, "no /usr/bin/funeos, funeos-abrefill, funeos-fbmsg, busybox or adbd"
-assert want.get("etc/funeos/seq", ("",))[0] == "f" and got["etc/funeos/seq"][1].strip().isdigit(), "no etc/funeos/seq"
+assert want.get("etc/funeos/seq", ("",))[0] == "f" and data("etc/funeos/seq").strip().isdigit(), "no etc/funeos/seq"
 assert want.get("etc/funeos/datatable", ("",))[0] == "f", "no etc/funeos/datatable"
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
 assert want.get("sbin/usb_adb_enable.sh", ("",))[0] == "f", "no usb_adb_enable.sh"
 assert want.get("etc/init.d/S10_a105_early", ("",))[0] == "f" and want.get("vendor", ("",))[0] == "d", "no S10_a105_early or /vendor"
 assert want.get("usr/libexec/funeos-stage.sh", ("",))[0] == "f", "no usr/libexec/funeos-stage.sh, which S10_a105_early sources"
-assert want.get("etc/funeos/testkey", ("",))[0] == "f" and got["etc/funeos/testkey"][1] in (b"0\n", b"1\n"), "no etc/funeos/testkey"
-assert got["etc/funeos/testkey"][1] == (mark_want + "\n").encode(), f"ramdisk marker {got['etc/funeos/testkey'][1].strip().decode()}, the player out wants {mark_want or 'nothing'}"
+assert want.get("etc/funeos/testkey", ("",))[0] == "f" and data("etc/funeos/testkey") in (b"0\n", b"1\n"), "no etc/funeos/testkey"
+assert data("etc/funeos/testkey") == (mark_want + "\n").encode(), f"ramdisk marker {data('etc/funeos/testkey').strip().decode()}, the player out wants {mark_want or 'nothing'}"
 assert seq >= 0 and (seq == 0 or mark_want == "0"), f"ramdisk marker {mark_want} on a release pack (seq {seq})"
-assert b"\nadb_up < /dev/null" in got["init"][1], "init does not start adb through adb_up"
-assert b'\n"$r/etc/init.d/S10_a105_early" firmware < /dev/null' in got["init"][1], "init does not answer the firmware requests through S10_a105_early"
+assert b"\nadb_up < /dev/null" in data("init"), "init does not start adb through adb_up"
+assert b'\n"$r/etc/init.d/S10_a105_early" firmware < /dev/null' in data("init"), "init does not answer the firmware requests through S10_a105_early"
 lic = [f for f in sorted(os.listdir(adbd_lic)) if f.endswith(".txt")]
 assert lic and all(want.get("usr/share/doc/funeos/licenses/" + f, ("",))[0] == "f" for f in lic), "no adbd license texts"
-assert want.get("usr/share/doc/funeos/licenses/linux.txt", ("",))[0] == "f" and got["usr/share/doc/funeos/licenses/linux.txt"][1] == open(copying, "rb").read(), "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
-assert got["etc/funeos/ab.conf"][1].decode().split() == conf.split(","), f"ab.conf is not {conf}"
+assert want.get("usr/share/doc/funeos/licenses/linux.txt", ("",))[0] == "f" and data("usr/share/doc/funeos/licenses/linux.txt") == open(copying, "rb").read(), "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
+assert data("etc/funeos/ab.conf").decode().split() == conf.split(","), f"ab.conf is not {conf}"
 for p in ("bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep",
           "usr/bin/tail", "bin/grep", "bin/ln", "bin/ls", "usr/bin/head", "bin/rmdir", "usr/bin/setsid", "bin/pidof",
           "usr/bin/killall", "bin/cat", "bin/dd", "bin/sed", "usr/bin/md5sum", "usr/bin/wc", "usr/bin/tr"):
     assert want.get(p, ("",))[0] == "l" and want[p][2].endswith("bin/busybox"), f"/{p} is not busybox"
-print(f"fw-a105: {img.rsplit('/', 1)[-1]} recovery ramdisk gzip newc, ab.conf {conf}, {len(got)} entries as built (owner 0:0, mtime {epoch}, no setuid or setgid), {elf} static aarch64 ELF, /init the recovery script, {rsz} bytes, {len(blob)} unpacked")
+print(f"fw-a105: {img} recovery ramdisk, ab.conf {conf}, /init the recovery script with its adb_up and S10_a105_early firmware lines, funeos, funeos-abrefill, funeos-fbmsg, adbd, S05adb, S10_a105_early with usr/libexec/funeos-stage.sh and /vendor, marker {mark_want}, the adbd and linux license texts, the busybox applet links")
 EOF
             ;;
         bootbcheck)
@@ -452,23 +367,7 @@ hook_pack() {
             done
             ;;
         test)
-            local m s bins tc
-            tc=$(trust_class "$o") || exit 1
-            for m in "$dir/a105.files" "$dir/ramdisk.files" "$dir/ramdisk-b.files"; do
-                [[ -f $m ]] || die "no $m, run build/a105/fw.sh all"
-                s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
-                [[ -n $s && -f $s && $(cat "$s") == 0 ]] || continue
-                mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill)?$/ && $2 == "f" {print $5}' "$m")
-                ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig or funeos-abrefill"
-                if [[ $tc == release ]]; then
-                    python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
-                        die "${m##*/}: seq 0 class release with a test key in a binary"
-                else
-                    python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "${bins[@]}" ||
-                        die "${m##*/}: seq 0 with a binary that does not trust the test key, its own a105.upt would be refused"
-                fi
-                echo "fw-a105: ${m##*/} seq 0, class $tc, ${#bins[@]} binaries checked"
-            done
+            class_guard "$dir/a105.files" "$dir/ramdisk.files" "$dir/ramdisk-b.files"
             ;;
         self)
             local f=$o/host/funeos-fwsig rc=0 tc

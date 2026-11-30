@@ -145,7 +145,7 @@ struct BtEvent {
     uint32_t token = 0, passkey = 0;
     int pcm_fd = -1, ctl_fd = -1;
     uint32_t format = 0, rate = 0, channels = 0;
-    bool sink = false, code = false, headset = false;
+    bool sink = false, code = false, headset = false, user = false, keyless = false;
     BtWindow window = BtWindow::None;
     BtAsk ask = BtAsk::Code;
 };
@@ -462,6 +462,7 @@ private:
     void source_ended(const std::string& path, int64_t now);
     bool kept(const std::string& path) const;
     void remove_device(const std::string& path, const char* why);
+    void key_missing(const std::string& path, bool user);
     bool companion_bond(BtDevice& d, int64_t now);
     void bind_events(const std::string& path, const std::string& previous);
     void end_hold();
@@ -628,7 +629,7 @@ private:
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
-    std::set<std::string> bonded_at_open_, removing_;
+    std::set<std::string> bonded_at_open_, removing_, keyless_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
     bool headsets_ = false;

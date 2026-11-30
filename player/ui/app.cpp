@@ -41239,12 +41239,13 @@ void App::bt_event(const BtEvent& e, int64_t now)
     System sys(*this);
     now = step_time(now);
     if (e.type == BtEvent::Removed) {
-        eqs_.forget_headset(bt_address(e.path), now);
+        if (!e.keyless)
+            eqs_.forget_headset(bt_address(e.path), now);
         return;
     }
     if (e.type == BtEvent::KeyMissing) {
-        if (e.path == bt_.last_headset)
-            pick_to(false, now);
+        if (e.user && !off_)
+            toast_.show(now, printable(e.value.empty() ? bt_address(e.path) : e.value), "pair again");
         return;
     }
     if (e.type == BtEvent::Lost) {

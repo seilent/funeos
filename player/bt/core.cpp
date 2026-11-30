@@ -824,8 +824,30 @@ void BtCore::remove_device(const std::string& path, const char* why)
             removes_[id] = path;
     }
     removing_.insert(path);
+    keyless_.erase(path);
     trust_drop(path);
     dirty_ = true;
+}
+
+void BtCore::key_missing(const std::string& path, bool user)
+{
+    const BtDevice* d = dev(path);
+    if (hosted_ || !d || !d->paired || removing_.count(path) || refused("forget"))
+        return;
+    BtEvent e;
+    e.type = BtEvent::KeyMissing;
+    e.path = path;
+    e.value = d->alias.empty() ? d->address : d->alias;
+    e.user = user;
+    ev_.push_back(e);
+    if (!user) {
+        m_.connect_failed = path;
+        dirty_ = true;
+        return;
+    }
+    forget(path, "key missing");
+    if (removing_.count(path))
+        keyless_.insert(path);
 }
 
 bool BtCore::companion_bond(BtDevice& d, int64_t now)
@@ -2083,8 +2105,11 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
                         cons_.end());
             return;
         }
-        if (removing_.count(path))
+        if (removing_.count(path)) {
             post(BtEvent::Removed, path);
+            if (keyless_.erase(path))
+                ev_.back().keyless = true;
+        }
         removing_.erase(path);
         bond_gone(path);
         trust_drop(path);
@@ -2368,11 +2393,12 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                    r.message.c_str());
             m_.connect_failed = cn->second;
             dirty_ = true;
-            if (r.message == "br-connection-key-missing" && m_.role == BtRole::Headphones)
-                post(BtEvent::KeyMissing, cn->second);
         }
         std::string path = cn->second;
+        bool key = !r.ok && r.message == "br-connection-key-missing";
         connects_.erase(cn);
+        if (key)
+            key_missing(path, true);
         set_connecting();
         const BtDevice* d = dev(path);
         if (busy && d && has(d->uuids, kBtSinkUuid))
@@ -3070,6 +3096,7 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
     run_.call = 0;
     bool event = run_.event;
     run_.event = false;
+    bool user = run_.user || (run_.kind == Kind::Phone && run_.origin == Origin::Tap);
     const std::string& e = r.error;
     const std::string& msg = r.message;
     bool busy = e == "org.bluez.Error.InProgress" || e == "org.bluez.Error.AlreadyConnected" ||
@@ -3098,7 +3125,7 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
         run_.audio_by = now + kBtAudioWaitMs;
         return;
     }
-    if (run_.a2dp) {
+    if (run_.a2dp && msg != "br-connection-key-missing") {
         printf("funeos: bluetooth reconnect %s a2dp %s %s\n", addr, e.c_str(), msg.c_str());
         run_.a2dp = false;
         if (msg == "br-connection-page-timeout" || msg == "br-connection-timeout" || msg == "br-connection-unknown")
@@ -3123,9 +3150,10 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
         return;
     }
     if (stop) {
-        if (msg == "br-connection-key-missing" && run_.kind != Kind::Phone)
-            post(BtEvent::KeyMissing, run_.target);
+        std::string target = run_.target;
         run_fail();
+        if (msg == "br-connection-key-missing")
+            key_missing(target, user);
         return;
     }
     if (unknown) {
@@ -3500,6 +3528,7 @@ void BtCore::forget(const std::string& path, const char* why)
         if (uint32_t id = call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(path)}))
             removes_[id] = path;
         removing_.insert(path);
+        keyless_.erase(path);
     }
     if (BtDevice* d = dev(path)) {
         d->rx = BtRx();

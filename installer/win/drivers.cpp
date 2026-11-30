@@ -124,7 +124,7 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
 {
     std::vector<DriverPkg> out;
     int sony = -1;
-    bool stock_pid = false;
+    bool staged_0d00 = false;
     for (const DriverDev& w : wanted) {
         const char* c = compat_for(w.vid, w.pid);
         for (size_t i = 0; c && i < driverless.size(); i++) {
@@ -134,11 +134,11 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
             add(out, d, (int)i);
             if (d.vid == kSonyVid && sony < 0)
                 sony = (int)i;
-            stock_pid = stock_pid || (d.vid == kSonyVid && d.pid == kStockAdbPid);
+            staged_0d00 = staged_0d00 || (d.vid == kSonyVid && d.pid == kStockAdbPid);
             break;
         }
     }
-    if (sony >= 0 && !stock_pid) {
+    if (sony >= 0 && !staged_0d00) {
         DriverDev d = driverless[sony];
         d.pid = kStockAdbPid;
         add(out, d, -1);

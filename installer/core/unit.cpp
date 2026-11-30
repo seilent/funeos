@@ -1,6 +1,7 @@
 #include "unit.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <iterator>
 #include <sstream>
 
@@ -367,7 +368,8 @@ const char* unit_kind_name(UnitKind k)
 
 bool stock_pid(uint16_t pid)
 {
-    return std::find(std::begin(kStockPids), std::end(kStockPids), pid) != std::end(kStockPids);
+    return pid == kStockMtpPid ||
+           std::find(std::begin(kStockAdbPids), std::end(kStockAdbPids), pid) != std::end(kStockAdbPids);
 }
 
 UnitKind unit_kind(const UsbDevice& d)
@@ -448,29 +450,33 @@ std::string no_driver_text(const UsbDevice& d)
 
 std::string udev_command()
 {
-    const char* ids[] = {"ATTR{idVendor}==\"054c\", ATTR{idProduct}==\"0cf2|0cf6|0d00\", "
-                         "ENV{ID_USB_INTERFACES}==\"*:ff4201:*\"",
-                         "ATTR{idVendor}==\"0525\", ATTR{idProduct}==\"a4a5\"",
-                         "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee7\", ATTR{manufacturer}==\"Sony\", "
-                         "ATTR{product}==\"NW-A100Series\"",
-                         "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"d002\"",
-                         "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\""};
-    const char* matches[] = {"idVendor=054c --attr-match=idProduct=0cf2 "
-                             "--property-match='ID_USB_INTERFACES=*:ff4201:*'",
-                             "idVendor=054c --attr-match=idProduct=0cf6 "
-                             "--property-match='ID_USB_INTERFACES=*:ff4201:*'",
-                             "idVendor=054c --attr-match=idProduct=0d00 "
-                             "--property-match='ID_USB_INTERFACES=*:ff4201:*'",
-                             "idVendor=0525 --attr-match=idProduct=a4a5",
-                             "idVendor=18d1 --attr-match=idProduct=4ee7 --attr-match=manufacturer=Sony "
-                             "--attr-match=product=NW-A100Series",
-                             "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2"};
+    std::string pids;
+    std::vector<std::string> matches;
+    for (uint16_t p : kStockAdbPids) {
+        char h[8];
+        snprintf(h, sizeof h, "%04x", p);
+        pids += std::string(pids.empty() ? "" : "|") + h;
+        matches.push_back(std::string("idVendor=054c --attr-match=idProduct=") + h +
+                          " --property-match='ID_USB_INTERFACES=*:ff4201:*'");
+    }
+    const std::string ids[] = {"ATTR{idVendor}==\"054c\", ATTR{idProduct}==\"" + pids +
+                                   "\", ENV{ID_USB_INTERFACES}==\"*:ff4201:*\"",
+                               "ATTR{idVendor}==\"0525\", ATTR{idProduct}==\"a4a5\"",
+                               "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee7\", ATTR{manufacturer}==\"Sony\", "
+                               "ATTR{product}==\"NW-A100Series\"",
+                               "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"d002\"",
+                               "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\""};
+    for (const char* m : {"idVendor=0525 --attr-match=idProduct=a4a5",
+                          "idVendor=18d1 --attr-match=idProduct=4ee7 --attr-match=manufacturer=Sony "
+                          "--attr-match=product=NW-A100Series",
+                          "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2"})
+        matches.push_back(m);
     std::string c = "printf '%s\\n'";
-    for (const char* i : ids)
-        c += std::string(" 'SUBSYSTEM==\"usb\", ") + i + ", TAG+=\"uaccess\"'";
+    for (const std::string& i : ids)
+        c += " 'SUBSYSTEM==\"usb\", " + i + ", TAG+=\"uaccess\"'";
     c += " | sudo tee /etc/udev/rules.d/70-funeos-a105.rules > /dev/null && sudo udevadm control --reload";
-    for (const char* m : matches)
-        c += std::string(" && sudo udevadm trigger --subsystem-match=usb --attr-match=") + m;
+    for (const std::string& m : matches)
+        c += " && sudo udevadm trigger --subsystem-match=usb --attr-match=" + m;
     return c;
 }
 

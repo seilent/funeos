@@ -868,7 +868,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder gestures accentOff companion; do
+    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder gestures accentOff background companion; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -2328,6 +2328,12 @@ motion_route() {
         swipe 14 700 434 700 12 35
         shot t4h-songrow home
         qp_is t4h-songrow rest
+        tap 300 "$(row settings)"
+        shot t3m-settings settings
+        swipe 360 1000 360 500 12 35
+        shot t5m-settings settings
+        swipe 14 700 434 700 12 35
+        shot t4m-settings home
         j=$((j + 1))
     done
     say "WALK_MOTION saver: restart with dev/saverorder and saverMode=on"
@@ -2377,6 +2383,170 @@ motion_route() {
         fi
         j=$((j + 1))
         [ $wp = home ] && [ $j -lt "$RP" ] && np_open_qp "saver-np-$((j + 1))"
+    done
+}
+
+look_flag() {
+    echo "$1" > "$V/motiondump" || { say "WALK_STOP the write of $V/motiondump failed"; exit 5; }
+}
+
+look_md() {
+    lp="funeos: motiondump $T/motiondump/[^ ]*: [0-9]* frames"
+    if ! wait_log "$lg" "$lp" 30; then
+        rm -f "$V/motiondump"
+        say "WALK_NOTE $1: no motiondump line in 30 s, no landed frame for this step"
+        return 0
+    fi
+    ml=$(since "$lg" | grep -a "$lp" | tail -n 1)
+    rm -f "$V/motiondump"
+    md=${ml#*funeos: motiondump }
+    md=${md%%: *}
+    mn=${ml##*: }
+    mn=${mn%% frames*}
+    case $md in "$T"/motiondump/?*) ;; *) say "WALK_STOP $1: the motiondump dir $md is outside $T/motiondump"; exit 5 ;; esac
+    case $mn in [1-9] | [1-9][0-9]) ;; *) say "WALK_NOTE $1: $md holds $mn frames, none kept"; rm -rf "${md:?}"; return 0 ;; esac
+    mkdir -p "$R/look/$1" || { say "WALK_STOP $1: $R/look/$1 was not made"; exit 5; }
+    cp "$md/anim.json" "$md/f0000.raw" "$md/$(printf 'f%04d.raw' $((mn - 1)))" "$R/look/$1/" ||
+        { say "WALK_STOP $1: the motiondump frames of $md were not copied"; exit 5; }
+    rm -rf "${md:?}"
+    say "WALK_LOOK $1: ${md##*/}, $mn frames, the first and the last kept, $(cat "$R/look/$1/anim.json" | cut -c1-20)"
+}
+
+look_pick() {
+    tap 118 458
+    shot "$1-jump" hub jump 0
+    tap 444 136
+    nap "$((${WALK_SETTLE_MS:-2000}))"
+    stnow
+    case " $st " in
+    *" overlay jump "*)
+        say "WALK_NOTE $1-pick: the grid is still open after the pick, EXIT at 70 75"
+        tap 70 75
+        ;;
+    esac
+    shot "$1-pick" albcol none - on 3000
+}
+
+look_route() {
+    wake
+    keepfb=1
+    home_from_np start
+    shot start home
+    gpu_wait
+    wait_log "$gl0" "funeos: restored [1-9][0-9]* tracks" 15 ||
+        { say "WALK_STOP look: no 'funeos: restored' line with tracks, the queue page wants a queue"; exit 4; }
+    lg=$gl0
+    noplay start
+    for sc in gray black; do
+        for pg in hub albcol queue settings; do
+            restart "" "background=$sc"
+            say "WALK_LOOK $sc-$pg: background=$sc"
+            gpu_wait
+            wake
+            home_from_np "$sc-$pg"
+            shot "$sc-$pg-start" home
+            case $pg in
+            hub)
+                tap 400 "$(row music)"
+                shot "$sc-hub-open" hub none 0 on 3000
+                for s in 0 1300 1600 1750 1900; do
+                    look_pick "$sc-hub-$s"
+                    lg=$(logsize)
+                    [ $s = 0 ] && look_flag move-pop
+                    swipe 14 700 434 700 12 35
+                    if [ $s = 0 ]; then
+                        shot "$sc-hub-land" hub none 0 on 3000
+                        look_md "$sc-hub"
+                    else
+                        shot "$sc-hub-$s" hub none 0 on "$s"
+                    fi
+                done
+                tap 118 458
+                shot "$sc-hub-over" hub jump 0
+                tap 70 75
+                shot "$sc-hub-overland" hub none 0 on 600
+                swipe 14 700 434 700 12 35
+                shot "$sc-hub-home" home
+                ;;
+            albcol)
+                tap 400 "$(row music)"
+                shot "$sc-albcol-hub" hub none 0 on 3000
+                look_pick "$sc-albcol"
+                for s in 0 1300 1600 1750 1900; do
+                    tap 360 831
+                    shot "$sc-albcol-album-$s" album
+                    lg=$(logsize)
+                    [ $s = 0 ] && look_flag move-pop
+                    swipe 14 700 434 700 12 35
+                    if [ $s = 0 ]; then
+                        shot "$sc-albcol-land" albcol none - on 3000
+                        look_md "$sc-albcol"
+                    else
+                        shot "$sc-albcol-$s" albcol none - on "$s"
+                    fi
+                done
+                swipe 14 700 434 700 12 35
+                shot "$sc-albcol-back" hub none 0
+                swipe 14 700 434 700 12 35
+                shot "$sc-albcol-home" home
+                ;;
+            queue)
+                kit swrfd14
+                lg=$(logsize)
+                tap 326 529
+                shot "$sc-queue-np" nowplaying
+                played "$sc-queue-np"
+                pcm_closed
+                for s in 0 1300 1600 1750 1900; do
+                    lg=$(logsize)
+                    [ $s = 0 ] && look_flag "move-push t8"
+                    tap 360 998
+                    upms
+                    ta=$um
+                    if [ $s = 0 ]; then
+                        shot "$sc-queue-land" queue none - on 3000
+                        look_md "$sc-queue"
+                    else
+                        shot "$sc-queue-$s" queue none - on "$s"
+                    fi
+                    noplay "$sc-queue-$s"
+                    upms
+                    [ $((ta + 21000 - um)) -gt 0 ] && nap "$((ta + 21000 - um))"
+                    shot "$sc-queue-np-$s" nowplaying
+                    noplay "$sc-queue-np-$s"
+                    pcm_closed
+                done
+                np_home "$sc-queue-home"
+                shot "$sc-queue-home" home
+                ;;
+            settings)
+                for s in 0 1300 1600 1750 1900; do
+                    tap 300 "$(row settings)"
+                    shot "$sc-settings-open-$s" settings
+                    if [ $s = 0 ]; then
+                        swipe 360 1000 360 500 12 35
+                        shot "$sc-settings-flick" settings none - on 3000
+                    fi
+                    swipe 560 700 160 700 12 35
+                    shot "$sc-settings-effects-$s" settings
+                    case " $st " in *" settings 1 "*) ;; *) say "WALK_STOP $sc-settings-effects-$s: want the effects pivot, settings 1$(hold_on)"; exit 4 ;; esac
+                    tap 300 420
+                    shot "$sc-settings-eq-$s" eq
+                    lg=$(logsize)
+                    [ $s = 0 ] && look_flag move-pop
+                    swipe 14 700 434 700 12 35
+                    if [ $s = 0 ]; then
+                        shot "$sc-settings-land" settings none - on 3000
+                        look_md "$sc-settings"
+                    else
+                        shot "$sc-settings-$s" settings none - on "$s"
+                    fi
+                    swipe 14 700 434 700 12 35
+                    shot "$sc-settings-home-$s" home
+                done
+                ;;
+            esac
+        done
     done
 }
 
@@ -3634,15 +3804,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold | chain | tileglow) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press, t3cold, chain or tileglow"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | look | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold | chain | tileglow) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, look, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press, t3cold, chain or tileglow"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold | chain | tileglow)
+soak | pans | kill | sim | match | look | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold | chain | tileglow)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -3693,10 +3863,11 @@ cl0=$(csize "$D/crash.log")
 cl1=$(csize "$D/crash.log.1")
 need=400000
 [ "$RT" = match ] && need=1200000
+[ "$RT" = look ] && need=1200000
 [ "$RT" = album ] && need=560000
 free=$(df -k /data | tail -n 1 | tr -s ' ' | cut -d' ' -f4)
 [ "${free:-0}" -gt $need ] || { say "WALK_STOP /data has ${free} kB free, want $need"; exit 5; }
-if [ "$RT" = match ]; then
+if [ "$RT" = match ] || [ "$RT" = look ]; then
     tf=$(df -k "$T" | tail -n 1 | tr -s ' ' | cut -d' ' -f4)
     [ "${tf:-0}" -gt 400000 ] || { say "WALK_STOP $T has ${tf} kB free, the pan dumps want 400000"; exit 5; }
 fi
@@ -3794,7 +3965,7 @@ if [ -n "${WALK_GL:-}" ] && [ -n "${WALK_BIN:-}" ] && { [ -z "$GL" ] || [ -z "$B
 fi
 if [ -n "${WALK_GL:-}" ] && [ -z "$GL" ]; then
     case $RT in
-    g16 | soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | chain)
+    g16 | soak | pans | kill | sim | match | look | motion | npopen | pausehold | tiltprobe | chain)
         say "WALK_STOP WALK_GL dropped, the $RT route needs the dev helper"
         exit 5
         ;;
@@ -3812,6 +3983,10 @@ esac
 if [ "$RT" = match ]; then
     [ -e "$T/motiondump" ] || mdmade=1
     echo "qp-pan-in qp-pan-out" > "$V/motiondump"
+fi
+if [ "$RT" = look ]; then
+    [ ! -e "$T/motiondump" ] || { say "WALK_STOP $T/motiondump is there before the look walk"; exit 5; }
+    mdmade=1
 fi
 [ "$DP" != 1 ] || true > "$V/depth2" || { say "WALK_STOP the write of $V/depth2 failed"; exit 5; }
 volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the write"; exit 5; }
@@ -3849,6 +4024,7 @@ pans) pans ;;
 kill) kill_route ;;
 sim) sim_route ;;
 match) match_route ;;
+look) look_route ;;
 motion) motion_route ;;
 npopen) npopen_route ;;
 volfade) volfade_route ;;

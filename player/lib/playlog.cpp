@@ -619,6 +619,65 @@ void PlayTracker::start(uint32_t key, uint64_t track, int64_t pos, int64_t boot)
     boot_ = boot;
     boot_open_ = boot;
     entry_ = PlayEntry();
+    if (track)
+        adopt(key, track);
+}
+
+void PlayTracker::adopt(uint32_t key, uint64_t track)
+{
+    if (!arm_.track || arm_.track != track || (arm_.key && arm_.key != key))
+        return;
+    played_ = arm_.played;
+    crossed_ = arm_.crossed;
+    boot_open_ = arm_.boot_open;
+    linked_ = arm_.linked;
+    if (total_)
+        ran_ = played_;
+    if (arm_.entry.track) {
+        entry_ = std::move(arm_.entry);
+        need_text_ = false;
+    }
+    arm_ = PlayCarry();
+}
+
+bool PlayTracker::carry(uint64_t track, PlayCarry& out)
+{
+    if (!open_ || !track_ || track_ != track)
+        return arm_.track == track && disarm(out);
+    out = PlayCarry();
+    out.track = track_;
+    out.played = played_;
+    out.crossed = crossed_;
+    out.boot_open = boot_open_;
+    out.linked = linked_;
+    out.entry = entry_;
+    open_ = false;
+    return true;
+}
+
+void PlayTracker::arm(PlayCarry c, bool join)
+{
+    if (!c.track)
+        return;
+    if (join && open_ && track_ == c.track) {
+        played_ += c.played;
+        crossed_ = crossed_ || c.crossed;
+        if (c.boot_open >= 0)
+            boot_open_ = boot_open_ < 0 ? c.boot_open : std::min(boot_open_, c.boot_open);
+        linked_ += c.linked;
+        if (total_)
+            ran_ += c.played;
+        return;
+    }
+    arm_ = std::move(c);
+}
+
+bool PlayTracker::disarm(PlayCarry& out)
+{
+    if (!arm_.track)
+        return false;
+    out = std::exchange(arm_, PlayCarry());
+    return true;
 }
 
 void PlayTracker::add(int64_t pos, int64_t boot, bool live)
@@ -684,6 +743,8 @@ void PlayTracker::sample(const PlaySample& s)
             return;
         start(s.key, s.track, s.pos_ms, s.boot_ms);
     }
+    if (!track_)
+        adopt(s.key, s.track);
     track_ = s.track;
     dur_ = s.dur_ms;
     live_ = s.live;

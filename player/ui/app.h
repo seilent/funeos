@@ -483,8 +483,11 @@ public:
     bool link_bind_pending(const std::string& device, int64_t now) const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
-    LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
-                         const std::string& origin = {}, uint32_t* gen = nullptr);
+    LinkResult link_play(PlayReq r, int64_t now, uint32_t* gen = nullptr);
+    void link_play_rows(PlayReq& r) const;
+    void play_carry_in(uint32_t gen, uint32_t peer, uint32_t play, PlayCarry c, bool join = false);
+    bool play_carry_out(uint32_t gen, uint64_t track, PlayCarry& out);
+    bool web_handoff(uint64_t track, uint32_t& ms) const;
     bool link_play_done(uint32_t gen, uint32_t token, LinkResult& r);
     void link_play_drop(uint32_t gen, uint32_t token);
     LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now, uint32_t* token = nullptr);
@@ -4089,6 +4092,7 @@ private:
     PlayLog* playlog_ = nullptr;
     CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;
+    uint32_t carry_gen_ = 0, carry_peer_ = 0, carry_play_ = 0;
     RxPlays rx_plays_;
     SvcPlays svc_plays_{svc_boot_hash()};
     mutable GenreCache genre_cache_;

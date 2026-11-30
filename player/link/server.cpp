@@ -1800,6 +1800,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = LinkResult(proto::err::refused, kLinkReceiver);
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.dac_held())
         r = LinkResult(proto::err::refused, kLinkUsbDac);
+    else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt)
+        r = play_at(p, c, now);
     else if (c.type == m::QUEUE_OP) {
         uint32_t added;
         r = app_.link_queue(c, nullptr, added, now);
@@ -1828,7 +1830,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
 }
 
 uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                           bool edit, bool play, bool keyed, bool web)
+                           bool edit, bool play, bool keyed, bool web, std::vector<uint8_t>* kept)
 {
     namespace v = proto::val::VIEW;
     origin.clear();
@@ -1843,12 +1845,18 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         for (const LinkField* f : ids)
             want.push_back(f->u);
         tracks = link_tracks(*lib.snap, want);
-        if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end())
+        if (kept) {
+            kept->resize(tracks.size());
+            for (size_t i = 0; i < tracks.size(); i++)
+                (*kept)[i] = tracks[i] != kNone;
+        } else if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end()) {
             return proto::err::staleRev;
-        uint32_t al = tracks.empty() ? kNone : lib.snap->track(tracks[0]).album;
+        }
+        auto first = std::find_if(tracks.begin(), tracks.end(), [](uint32_t t) { return t != kNone; });
+        uint32_t al = first == tracks.end() ? kNone : lib.snap->track(*first).album;
         bool book = play && al < lib.snap->albums() && lib.snap->book_album(al);
         for (uint32_t t : tracks)
-            book = book && lib.snap->track(t).album == al;
+            book = book && (t == kNone || lib.snap->track(t).album == al);
         if (book)
             origin = book_origin(album_key(*lib.snap, al));
         return 0;
@@ -2624,33 +2632,173 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
         LinkResult r = app_.link_play_service(c.body.str("service"), c.body.u("serviceKey"), now, &token);
         return play_hold(p, c, 0, token, r);
     }
-    std::vector<uint32_t> tracks;
-    std::string origin;
-    if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, true, pages_bit(p), p.cls == LinkClass::web))
+    bool web = p.cls == LinkClass::web;
+    bool drop = c.body.u("dropMissing") != 0 && c.body.has("track");
+    PlayReq r;
+    std::vector<uint8_t> kept;
+    if (uint8_t e = source(c, r.tracks, r.origin, songs_bit(p), false, true, pages_bit(p), web, drop ? &kept : nullptr))
         return LinkResult(e);
     uint64_t start = c.body.u("start");
-    if (tracks.empty() || start >= tracks.size())
+    if (r.tracks.empty() || start >= r.tracks.size())
         return LinkResult(proto::err::badValue);
-    bool book = is_book_origin(origin);
+    if (drop && !kept[start])
+        return LinkResult(proto::err::staleRev);
+    r.start = (uint32_t)start;
+    LinkLib lib = app_.link_lib();
+    bool book = is_book_origin(r.origin);
+    if (!book)
+        if (uint8_t e = play_tags(c, r, lib))
+            return LinkResult(e);
+    if (drop)
+        keep_rows(r, kept);
+    app_.link_play_rows(r);
+    if (r.tracks.empty())
+        return LinkResult(proto::err::badValue);
     if (book)
-        start = 0;
+        r.start = 0;
+    r.shuffle = !book && c.body.u("shuffle") != 0;
+    r.exact = !book && c.body.has("startMs");
+    if (r.origin.empty() && r.start < r.entry_origin.size() && r.entry_origin[r.start] < r.origins.size())
+        r.origin = r.origins[r.entry_origin[r.start]];
     if (log_info_on()) {
         PathRec pr;
-        app_.link_lib().snap->path(tracks[start], pr);
-        log_info("funeos: companion PLAY %zu tracks, start %llu %s\n", tracks.size(), (unsigned long long)start,
-                 pr.path.c_str());
+        lib.snap->path(r.tracks[r.start], pr);
+        log_info("funeos: companion PLAY %zu tracks, start %u %s\n", r.tracks.size(), r.start, pr.path.c_str());
     }
+    PlayCarry carry;
+    uint32_t from = web ? carry_from(p, c, lib.snap->track(r.tracks[r.start]).id, carry) : 0;
     uint32_t gen = 0;
-    LinkResult r =
-        app_.link_play(std::move(tracks), (uint32_t)start, !book && c.body.u("shuffle") != 0, now, origin, &gen);
-    return play_hold(p, c, gen, 0, r);
+    LinkResult res = app_.link_play(std::move(r), now, &gen);
+    if (from && res.code)
+        carry_back(p.gen, from, std::move(carry));
+    else if (from)
+        app_.play_carry_in(gen, p.gen, from, std::move(carry));
+    return play_hold(p, c, gen, 0, res, from);
 }
 
-LinkResult LinkServer::play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r)
+uint8_t LinkServer::play_tags(const LinkCommand& c, PlayReq& r, const LinkLib& lib)
 {
-    if (r.code || app_.link_play_done(build, token, r))
+    size_t n = r.tracks.size();
+    std::vector<const LinkField*> order = c.body.all("order"), origins = c.body.all("origins"),
+                                  entries = c.body.all("entryOrigin");
+    if (!order.empty()) {
+        if (order.size() != n)
+            return proto::err::badValue;
+        std::vector<uint8_t> seen(n);
+        for (const LinkField* f : order) {
+            if (f->u >= n || seen[f->u])
+                return proto::err::badValue;
+            seen[f->u] = 1;
+            r.order.push_back((uint32_t)f->u);
+        }
+    }
+    if (origins.size() > (size_t)proto::playOriginsMax)
+        return proto::err::badValue;
+    std::vector<uint16_t> at;
+    for (const LinkField* f : origins) {
+        const std::string& o = f->s;
+        bool listed = lib.lists && std::any_of(lib.lists->lists.begin(), lib.lists->lists.end(),
+                                               [&](const auto& l) { return l.source == o; });
+        if (o.size() > kLinkKeyMax || is_book_origin(o) ||
+            !(o.empty() || o == kLibraryOrigin || o == kFavoritesFile || listed))
+            return proto::err::badValue;
+        auto it = std::find(r.origins.begin(), r.origins.end(), o);
+        if (!o.empty() && it == r.origins.end())
+            it = r.origins.insert(r.origins.end(), o);
+        at.push_back(o.empty() ? fa::kNoOrigin : (uint16_t)(it - r.origins.begin()));
+    }
+    if (!origins.empty() || !entries.empty()) {
+        if (entries.size() != n)
+            return proto::err::badValue;
+        for (const LinkField* f : entries) {
+            if (f->u >= at.size())
+                return proto::err::badValue;
+            r.entry_origin.push_back(at[f->u]);
+        }
+    }
+    if (c.body.has("startMs")) {
+        uint64_t ms = c.body.u("startMs");
+        uint32_t dur = lib.snap->track(r.tracks[r.start]).dur_ms;
+        if (ms && dur && ms >= dur)
+            return proto::err::badValue;
+        r.start_ms = (uint32_t)ms;
+    }
+    r.paused = c.body.u("paused") != 0;
+    return 0;
+}
+
+uint32_t LinkServer::carry_from(const Peer& p, const LinkCommand& c, uint64_t track, PlayCarry& out)
+{
+    uint32_t id = (uint32_t)c.body.u("fromPlay");
+    auto it = std::find_if(plays_.begin(), plays_.end(),
+                           [&](const WebPlay& w) { return id && w.gen == p.gen && w.id == id && !w.frozen; });
+    if (it == plays_.end() || it->track != track || !web_carry(*it, out))
+        return 0;
+    it->frozen = true;
+    log_info("funeos: web play %u hands its play log to the card player\n", it->id);
+    return it->id;
+}
+
+bool LinkServer::web_carry(WebPlay& w, PlayCarry& out)
+{
+    if (!w.tracker.carry(w.track, out))
+        return false;
+    if (!w.owed.empty())
+        out.crossed = false;
+    w.owed.clear();
+    uint64_t covered = w.size ? w.served * w.file_ms / w.size : 0;
+    uint32_t own = out.played > w.carried ? out.played - w.carried : 0;
+    out.played = w.carried + (uint32_t)std::min<uint64_t>(own, covered);
+    return true;
+}
+
+void LinkServer::carry_back(uint32_t gen, uint32_t play, PlayCarry c)
+{
+    for (WebPlay& w : plays_)
+        if (w.gen == gen && w.id == play) {
+            w.frozen = false;
+            c.key = w.id;
+            w.tracker.arm(std::move(c), true);
+            log_info("funeos: web play %u takes its play log back\n", w.id);
+            return;
+        }
+}
+
+LinkResult LinkServer::play_at(const Peer& p, const LinkCommand& c, int64_t now)
+{
+    if (!c.body.has("rev") || c.body.u("rev") != app_.link_sig(now, card_cause()).queue_rev)
+        return LinkResult(proto::err::staleRev);
+    LinkQueueItem it;
+    uint64_t slot = c.body.u("slot", UINT64_MAX), ms = c.body.u("startMs");
+    bool item = slot < UINT32_MAX && app_.link_queue_item((uint32_t)slot, it);
+    if (item && it.book && (c.body.has("startMs") || c.body.has("paused")))
+        return LinkResult(proto::err::badValue);
+    if (item && ms && it.dur_ms && ms >= it.dur_ms)
+        return LinkResult(proto::err::badValue);
+    PlayCarry carry;
+    uint32_t from = p.cls == LinkClass::web && item && it.id ? carry_from(p, c, it.id, carry) : 0;
+    if (from)
+        app_.play_carry_in(kPlayAtCarry, p.gen, from, std::move(carry));
+    uint32_t added;
+    LinkResult r = app_.link_queue(c, nullptr, added, now);
+    PlayCarry back;
+    if (from && r.code && app_.play_carry_out(kPlayAtCarry, 0, back))
+        carry_back(p.gen, from, std::move(back));
+    return r;
+}
+
+LinkResult LinkServer::play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r,
+                                 uint32_t from)
+{
+    if (r.code)
         return r;
-    play_waits_.push_back({p.gen, build, token, c});
+    if (app_.link_play_done(build, token, r)) {
+        PlayCarry back;
+        if (r.code && from && app_.play_carry_out(build, 0, back))
+            carry_back(p.gen, from, std::move(back));
+        return r;
+    }
+    play_waits_.push_back({p.gen, build, token, from, c});
     play_waits_.back().c.body = LinkBody();
     c.deferred = true;
     return LinkResult(kReplied);
@@ -2668,6 +2816,9 @@ void LinkServer::play_poll(int64_t now)
         }
         PlayWait w = std::move(play_waits_[i]);
         play_waits_.erase(play_waits_.begin() + (long)i);
+        PlayCarry back;
+        if (open && r.code && w.from && app_.play_carry_out(w.build, 0, back))
+            carry_back(w.gen, w.from, std::move(back));
         if (!open) {
             app_.link_play_drop(w.build, w.token);
             log_info("funeos: companion PLAY seq %u, session gone\n", w.c.seq);
@@ -2704,7 +2855,7 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     head.u32(t::rev, sig.queue_rev);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
     LinkQueueItem it;
-    bool fresh = lyr_rev_ == snap_rev(), books = books_bit(p);
+    bool fresh = lyr_rev_ == snap_rev(), books = books_bit(p), web = p.cls == LinkClass::web;
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
         app_.link_queue_item(i, it);
@@ -2726,6 +2877,10 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.flag(q::lyrics, lf->second == LrcHave::Synced).flag(q::lyricsPlain, lf->second == LrcHave::Plain);
         if (it.book && books)
             w.flag(q::book, true);
+        if (web)
+            w.u32(q::row, it.row);
+        if (web && !it.origin.empty())
+            w.str(q::origin, it.origin);
     }, now);
     if (at > (uint32_t)offset)
         app_.link_queue_served((uint32_t)offset, at);

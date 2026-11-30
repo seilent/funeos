@@ -107,7 +107,13 @@ struct PlayReq {
     bool hold_art = false;
     uint32_t start_ms = 0;
     bool from_start = false;
+    bool paused = false, exact = false;
+    std::vector<uint32_t> order;
+    std::vector<std::string> origins;
+    std::vector<uint16_t> entry_origin;
 };
+
+void keep_rows(PlayReq& r, const std::vector<uint8_t>& keep);
 
 enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
 enum class Skip : uint8_t { Moved, Deferred, Refused };
@@ -355,12 +361,17 @@ public:
     uint32_t slot() const { return q_.current_slot(); }
     uint32_t track_at(uint32_t slot) const { return slot < q_.count() ? track_of_row(q_.row_at(slot)) : kNone; }
     uint32_t key_at(uint32_t slot) const { return slot < q_.count() ? q_.key(q_.row_at(slot)) : 0; }
+    uint32_t row_at(uint32_t slot) const { return slot < q_.count() ? q_.row_at(slot) : 0; }
+    std::string origin_at(uint32_t slot) const
+    {
+        return slot < q_.count() ? q_.origin(q_.row_at(slot)) : std::string();
+    }
     int slot_of_key(uint32_t key) const;
     uint32_t queue_rev() const { return q_.rev(); }
     const fa::PlayQueue& queue() const { return q_; }
     uint32_t link_queue_rev() const;
     void play_at(uint32_t slot);
-    bool play_entry(uint32_t key);
+    bool play_entry(uint32_t key, uint32_t ms = 0, bool paused = false);
     bool remove_at(uint32_t slot);
     void drop_track(uint32_t track, const std::string& path);
     void drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
@@ -443,12 +454,14 @@ private:
     };
     struct Build {
         uint32_t gen = 0, arm_gen = 0;
-        bool valid = false, shuffle = false, hold_art = false;
+        bool valid = false, shuffle = false, hold_art = false, paused = false;
         fa::Repeat repeat = fa::Repeat::Off;
         int kept = -1;
-        std::vector<uint32_t> tracks;
+        std::vector<uint32_t> tracks, order;
         uint32_t start = 0, track = kNone, start_ms = 0;
         std::string origin, root;
+        std::vector<std::string> origins;
+        std::vector<uint16_t> entry_origin;
         std::shared_ptr<const Snapshot> snap;
         std::unordered_map<uint32_t, TrackView> remote;
         fa::PlayQueue q;
@@ -500,11 +513,12 @@ private:
     std::shared_ptr<Build> take_build();
     std::vector<Held> drop_build();
     std::vector<Held> unheld(Build& b);
-    static bool runs(const std::vector<Held>& list);
+    static bool runs(const std::vector<Held>& list, bool run = true);
     void push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b = nullptr, uint32_t ms = 0);
     void requeue();
     void readopt();
     static void build(Build& b);
+    static void arrange(Build& b);
     static void build_skeleton(Build& b);
     static void run_paths(PathsJob& j);
     void drop_paths();

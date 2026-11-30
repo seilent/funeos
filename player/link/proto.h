@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "24"},
+    {"minor", "25"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -116,8 +116,9 @@ inline constexpr Const kConsts[] = {
     {"webPairEndMs", "10000"},
     {"webAccountMs", "300000"},
     {"webSampleMs", "5000"},
+    {"playOriginsMax", "16"},
 };
-inline constexpr int kConstCount = 76;
+inline constexpr int kConstCount = 77;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -642,6 +643,13 @@ inline constexpr Tag kTags[] = {
     {"PLAY", 8, "phoneList", "u32", Kind::U32, false},
     {"PLAY", 9, "service", "str", Kind::Str, false},
     {"PLAY", 10, "serviceKey", "u64", Kind::U64, false},
+    {"PLAY", 11, "startMs", "u32", Kind::U32, false},
+    {"PLAY", 12, "paused", "bool", Kind::Bool, false},
+    {"PLAY", 13, "order", "u16", Kind::U16, true},
+    {"PLAY", 14, "fromPlay", "u32", Kind::U32, false},
+    {"PLAY", 15, "origins", "str", Kind::Str, true},
+    {"PLAY", 16, "entryOrigin", "u16", Kind::U16, true},
+    {"PLAY", 17, "dropMissing", "bool", Kind::Bool, false},
     {"QUEUE_OP", 1, "cmd", "QUEUE_CMD", Kind::Enum, false},
     {"QUEUE_OP", 2, "rev", "u32", Kind::U32, false},
     {"QUEUE_OP", 3, "offset", "u32", Kind::U32, false},
@@ -654,6 +662,9 @@ inline constexpr Tag kTags[] = {
     {"QUEUE_OP", 10, "libRev", "u32", Kind::U32, false},
     {"QUEUE_OP", 11, "snapRev", "u32", Kind::U32, false},
     {"QUEUE_OP", 12, "phoneList", "u32", Kind::U32, false},
+    {"QUEUE_OP", 13, "startMs", "u32", Kind::U32, false},
+    {"QUEUE_OP", 14, "paused", "bool", Kind::Bool, false},
+    {"QUEUE_OP", 15, "fromPlay", "u32", Kind::U32, false},
     {"QUEUE_OP.reply", 1, "added", "u32", Kind::U32, false},
     {"QUEUE_OP.reply", 2, "rev", "u32", Kind::U32, false},
     {"LIB_GET", 1, "view", "VIEW", Kind::Enum, false},
@@ -986,6 +997,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_LOGIN_END.reply", 2, "tokenId", "u32", Kind::U32, false},
     {"WEB_PLAY", 1, "track", "u64", Kind::U64, false},
     {"WEB_PLAY", 2, "snapRev", "u32", Kind::U32, false},
+    {"WEB_PLAY", 3, "handoff", "bool", Kind::Bool, false},
     {"WEB_PLAY.reply", 1, "stream", "bytes", Kind::Bytes, false},
     {"WEB_PLAY.reply", 2, "mime", "str", Kind::Str, false},
     {"WEB_PLAY.reply", 3, "size", "u64", Kind::U64, false},
@@ -995,6 +1007,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY.reply", 7, "endMs", "u32", Kind::U32, false},
     {"WEB_PLAY.reply", 8, "gainTrack", "i32", Kind::I32, false},
     {"WEB_PLAY.reply", 9, "gainAlbum", "i32", Kind::I32, false},
+    {"WEB_PLAY.reply", 10, "handoffMs", "u32", Kind::U32, false},
     {"WEB_PLAYED", 1, "playId", "u32", Kind::U32, false},
     {"WEB_PLAYED", 2, "positionMs", "u32", Kind::U32, false},
     {"WEB_PLAYED", 3, "playing", "bool", Kind::Bool, false},
@@ -1055,6 +1068,8 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 10, "service", "str", Kind::Str, false},
     {"QueueItem", 11, "serviceKey", "u64", Kind::U64, false},
     {"QueueItem", 12, "book", "bool", Kind::Bool, false},
+    {"QueueItem", 13, "row", "u32", Kind::U32, false},
+    {"QueueItem", 14, "origin", "str", Kind::Str, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -1170,12 +1185,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 718;
+inline constexpr int kTagCount = 732;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 24;
+inline constexpr int64_t minor = 25;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1248,6 +1263,7 @@ inline constexpr int64_t webStreamsMax = 2;
 inline constexpr int64_t webPairEndMs = 10000;
 inline constexpr int64_t webAccountMs = 300000;
 inline constexpr int64_t webSampleMs = 5000;
+inline constexpr int64_t playOriginsMax = 16;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -1869,6 +1885,13 @@ inline constexpr uint8_t snapRev = 7;
 inline constexpr uint8_t phoneList = 8;
 inline constexpr uint8_t service = 9;
 inline constexpr uint8_t serviceKey = 10;
+inline constexpr uint8_t startMs = 11;
+inline constexpr uint8_t paused = 12;
+inline constexpr uint8_t order = 13;
+inline constexpr uint8_t fromPlay = 14;
+inline constexpr uint8_t origins = 15;
+inline constexpr uint8_t entryOrigin = 16;
+inline constexpr uint8_t dropMissing = 17;
 }
 namespace QUEUE_OP {
 inline constexpr uint8_t cmd = 1;
@@ -1883,6 +1906,9 @@ inline constexpr uint8_t parent = 9;
 inline constexpr uint8_t libRev = 10;
 inline constexpr uint8_t snapRev = 11;
 inline constexpr uint8_t phoneList = 12;
+inline constexpr uint8_t startMs = 13;
+inline constexpr uint8_t paused = 14;
+inline constexpr uint8_t fromPlay = 15;
 }
 namespace QUEUE_OP_reply {
 inline constexpr uint8_t added = 1;
@@ -2419,6 +2445,7 @@ inline constexpr uint8_t tokenId = 2;
 namespace WEB_PLAY {
 inline constexpr uint8_t track = 1;
 inline constexpr uint8_t snapRev = 2;
+inline constexpr uint8_t handoff = 3;
 }
 namespace WEB_PLAY_reply {
 inline constexpr uint8_t stream = 1;
@@ -2430,6 +2457,7 @@ inline constexpr uint8_t beginMs = 6;
 inline constexpr uint8_t endMs = 7;
 inline constexpr uint8_t gainTrack = 8;
 inline constexpr uint8_t gainAlbum = 9;
+inline constexpr uint8_t handoffMs = 10;
 }
 namespace WEB_PLAYED {
 inline constexpr uint8_t playId = 1;
@@ -2514,6 +2542,8 @@ inline constexpr uint8_t phoneFile = 9;
 inline constexpr uint8_t service = 10;
 inline constexpr uint8_t serviceKey = 11;
 inline constexpr uint8_t book = 12;
+inline constexpr uint8_t row = 13;
+inline constexpr uint8_t origin = 14;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;

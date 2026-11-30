@@ -154,6 +154,14 @@ inline int64_t play_rule_ms(int64_t dur) { return std::min<int64_t>(dur / 2, 240
 
 constexpr int64_t kPlayTotalSlackMs = 1000;
 
+struct PlayCarry {
+    uint64_t track = 0;
+    uint32_t played = 0, key = 0;
+    bool crossed = false;
+    int64_t boot_open = -1, linked = 0;
+    PlayEntry entry;
+};
+
 class PlayTracker {
 public:
     explicit PlayTracker(bool total = false) : total_(total) {}
@@ -168,9 +176,18 @@ public:
         return entry_;
     }
     std::vector<PlayEntry> take() { return std::exchange(done_, {}); }
+    bool carry(uint64_t track, PlayCarry& out);
+    void arm(PlayCarry c, bool join);
+    void arm_key(uint32_t key)
+    {
+        if (arm_.track)
+            arm_.key = key;
+    }
+    bool disarm(PlayCarry& out);
 
 private:
     void start(uint32_t key, uint64_t track, int64_t pos, int64_t boot);
+    void adopt(uint32_t key, uint64_t track);
     void add(int64_t pos, int64_t boot, bool live);
     void cross(int64_t pos, bool live);
 
@@ -181,6 +198,7 @@ private:
     int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, ran_ = 0;
     PlayEntry entry_;
     std::vector<PlayEntry> done_;
+    PlayCarry arm_;
 };
 
 struct RxSample {

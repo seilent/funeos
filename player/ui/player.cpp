@@ -122,6 +122,33 @@ int tube_steps(double ref, int applied)
 
 }
 
+void keep_rows(PlayReq& r, const std::vector<uint8_t>& keep)
+{
+    std::vector<uint32_t> at(r.tracks.size(), kNone), tracks, order;
+    std::vector<uint16_t> eo;
+    uint32_t start = 0;
+    for (uint32_t i = 0; i < r.tracks.size(); i++) {
+        if (i == r.start)
+            start = (uint32_t)tracks.size();
+        if (i < keep.size() && !keep[i])
+            continue;
+        at[i] = (uint32_t)tracks.size();
+        tracks.push_back(r.tracks[i]);
+        if (i < r.entry_origin.size())
+            eo.push_back(r.entry_origin[i]);
+    }
+    for (uint32_t o : r.order)
+        if (o < at.size() && at[o] != kNone)
+            order.push_back(at[o]);
+    if (r.start >= at.size() || at[r.start] == kNone)
+        r.start_ms = 0;
+    r.tracks.swap(tracks);
+    r.start = r.tracks.empty() ? 0 : std::min<uint32_t>(start, (uint32_t)r.tracks.size() - 1);
+    r.order.swap(order);
+    if (!r.entry_origin.empty())
+        r.entry_origin.swap(eo);
+}
+
 int snap_volume(int n, int dir)
 {
     n = std::clamp(n, 0, fa::kMaxVolume);
@@ -1347,7 +1374,7 @@ uint32_t Player::request(PlayReq r)
         }
     }
     b->valid = ok && snap_ && r.start < r.tracks.size();
-    b->shuffle = b->valid ? r.shuffle || on : on;
+    b->shuffle = b->valid ? r.shuffle || (on && !r.exact) : on;
     int kept = was ? was->kept : -1;
     bool from_book = books_on() && (was ? is_book_origin(was->origin) : book_queue());
     if (b->valid && book) {
@@ -1367,6 +1394,11 @@ uint32_t Player::request(PlayReq r)
     b->tracks = std::move(r.tracks);
     b->start = r.start;
     b->start_ms = r.start_ms;
+    b->paused = r.paused;
+    if (b->shuffle)
+        b->order = std::move(r.order);
+    b->origins = std::move(r.origins);
+    b->entry_origin = std::move(r.entry_origin);
     b->origin = std::move(r.origin);
     b->root = root_;
     b->snap = snap_;
@@ -1420,12 +1452,21 @@ void Player::build(Build& b)
     b.paths_ns = thread_ns() - c0;
     b.q.set(std::move(paths), (int)b.start, b.shuffle, spans, b.origin);
     std::vector<fa::Span>().swap(spans);
+    arrange(b);
     b.rev = b.q.rev();
     if (b.encode)
         b.encode();
     int64_t c1 = thread_ns();
     b.bytes = fa::encode_queue(b.q);
     b.encode_ns = thread_ns() - c1;
+}
+
+void Player::arrange(Build& b)
+{
+    if (!b.order.empty())
+        b.q.set_order(b.order);
+    if (!b.entry_origin.empty())
+        b.q.set_origins(b.origins, b.entry_origin);
 }
 
 void Player::build_skeleton(Build& b)
@@ -1446,6 +1487,7 @@ void Player::build_skeleton(Build& b)
     if (b.cancel)
         return;
     uint32_t k0 = b.q.set_blank(n, (int)b.start, b.shuffle, spans, b.origin);
+    arrange(b);
     uint32_t cur = b.q.current_slot();
     std::vector<uint32_t> win{cur};
     int prev = b.q.prev_slot();
@@ -1476,7 +1518,9 @@ void Player::build_skeleton(Build& b)
     if (b.q.shuffle())
         in->order = b.q.order();
     in->spans = std::move(spans);
-    in->entry_origin.assign(n, b.q.origin_index(0));
+    in->entry_origin.resize(n);
+    for (uint32_t r = 0; r < n; r++)
+        in->entry_origin[r] = b.q.origin_index(r);
     in->origins = b.q.origins();
     in->library = b.origin == kLibraryOrigin;
     b.paths_in = std::move(in);
@@ -1738,9 +1782,8 @@ void Player::readopt()
         attach_card(card_, true);
 }
 
-bool Player::runs(const std::vector<Held>& list)
+bool Player::runs(const std::vector<Held>& list, bool run)
 {
-    bool run = true;
     for (const Held& h : list)
         if (h.kind == Held::Resume)
             run = true;
@@ -1751,7 +1794,7 @@ bool Player::runs(const std::vector<Held>& list)
 
 bool Player::will_play() const
 {
-    return build_ && build_->valid ? runs(build_->held) : playing();
+    return build_ && build_->valid ? runs(build_->held, !build_->paused) : playing();
 }
 
 Commit Player::finish()
@@ -1795,7 +1838,7 @@ Commit Player::finish()
     if (snap_ != b->snap)
         std::fill(rows_.begin(), rows_.end(), kUnresolved);
     missing_.clear();
-    bool run = runs(b->held);
+    bool run = runs(b->held, !b->paused);
     art_keep_ = b->hold_art;
     art_keep_at_ = now_;
     if (eng_) {
@@ -2344,7 +2387,7 @@ void Player::play_at(uint32_t slot)
     play_entry(key_at(slot));
 }
 
-bool Player::play_entry(uint32_t key)
+bool Player::play_entry(uint32_t key, uint32_t ms, bool paused)
 {
     supersede();
     bool post = start_up_us_ >= 0 && start_post_;
@@ -2355,11 +2398,11 @@ bool Player::play_entry(uint32_t key)
         if (eng_) {
             press_word_ = eng_->loss_word();
             start_key_ = key;
-            push_start((uint32_t)s, false, up, post);
+            push_start((uint32_t)s, paused, up, post, nullptr, ms);
             session_.take_stop();
         } else {
             q_.select_slot((uint32_t)s);
-            shown_ = fa::Session::Status::Playing;
+            shown_ = paused ? fa::Session::Status::Paused : fa::Session::Status::Playing;
         }
         save_state();
     }

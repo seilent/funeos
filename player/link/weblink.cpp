@@ -91,7 +91,8 @@ const char* web_mime(uint8_t codec)
 
 uint64_t web_want(const WebPlay& w, const PlayEntry& e)
 {
-    return w.file_ms ? w.size * e.played_ms / w.file_ms : w.size;
+    uint64_t own = e.played_ms > w.carried ? e.played_ms - w.carried : 0;
+    return w.file_ms ? w.size * own / w.file_ms : w.size;
 }
 
 }
@@ -262,6 +263,8 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     LinkResult g = app_.web_play_gate(w.paused);
     if (g.code)
         return fail(g.code, g.text);
+    w.handoff = c.body.u("handoff") != 0;
+    w.at = w.handoff && app_.web_handoff(tr.id, w.handoff_ms);
     end_plays([&](const WebPlay& x) { return x.gen != p.gen; }, "another session plays");
     auto own = [&](const auto& x) { return x.gen == p.gen; };
     int64_t held = std::count_if(plays_.begin(), plays_.end(), own);
@@ -394,6 +397,16 @@ void LinkServer::web_waits(int64_t now)
             r.i32(t::gainTrack, d.play.gain_track);
         if (d.play.gain_album)
             r.i32(t::gainAlbum, d.play.gain_album);
+        if (d.at)
+            r.u32(t::handoffMs, d.handoff_ms);
+        PlayCarry carry;
+        d.play.handoff = d.handoff;
+        if (d.handoff && app_.play_carry_out(0, d.play.track, carry)) {
+            d.play.carried = carry.played;
+            carry.key = d.play.id;
+            d.play.tracker.arm(std::move(carry), false);
+            log_info("funeos: web play %u takes the card player's play log\n", d.play.id);
+        }
         log_info("funeos: web play %u streams to session %u, %llu bytes\n", d.play.id, d.gen,
                  (unsigned long long)job.size);
         plays_.push_back(std::move(d.play));
@@ -422,8 +435,11 @@ void LinkServer::web_played(Peer& p, const LinkCommand& c)
     w.playing = s.playing;
     w.seen = s.boot_ms;
     w.pos_ms = s.pos_ms;
+    if (w.frozen)
+        return;
+    w.heard = w.heard || s.playing;
     for (WebPlay& o : plays_)
-        if (s.playing && &o != &w && o.gen == w.gen && o.playing) {
+        if (s.playing && &o != &w && o.gen == w.gen && o.playing && !o.frozen) {
             PlaySample q;
             q.boot_ms = s.boot_ms;
             q.key = o.id;
@@ -479,6 +495,13 @@ void LinkServer::end_plays(const std::function<bool(const WebPlay&)>& which, con
         WebPlay w = std::move(plays_[i]);
         plays_.erase(plays_.begin() + (long)i);
         log_info("funeos: web play %u of session %u closed, %s\n", w.id, w.gen, why);
+        PlayCarry back;
+        uint32_t ms = 0;
+        bool back_ok = !w.heard || app_.audible_gen() != w.play_gen;
+        if (w.handoff && !w.frozen && back_ok && app_.web_handoff(w.track, ms) && web_carry(w, back)) {
+            log_info("funeos: web play %u hands its play log back to the card player\n", w.id);
+            app_.play_carry_in(0, 0, 0, std::move(back), true);
+        }
         for (const PlayEntry& e : w.owed)
             log_info("funeos: browser play past the rule with %llu of %llu bytes served, not logged\n",
                      (unsigned long long)w.served, (unsigned long long)web_want(w, e));

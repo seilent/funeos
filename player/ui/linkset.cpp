@@ -369,7 +369,7 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
             : dkind == dk::sleep   ? K::Sleep
             : dkind == dk::clock   ? K::DateTime
                                    : K::None;
-    if (web && !row_desc(row, bt_.role).web)
+    if (web && row != K::Sleep && !row_desc(row, bt_.role).web)
         return proto::err::refused;
     bool automatic = dkind == dk::clock && b.u("automatic") != 0;
     if (!automatic)

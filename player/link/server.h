@@ -23,6 +23,8 @@
 
 namespace fd {
 
+struct PlayReq;
+
 constexpr const char* kLinkDevDevice = "dev";
 constexpr int64_t kLinkCardMs = 60000;
 constexpr uint32_t kLinkLyricsAhead = 16;
@@ -33,6 +35,7 @@ constexpr const char* kLinkLibChanged = "library changed";
 constexpr const char* kLinkNewerPlay = "a newer play";
 constexpr const char* kLinkQueueCleared = "queue cleared";
 constexpr const char* kLinkQueueJump = "a queue jump";
+constexpr uint32_t kPlayAtCarry = UINT32_MAX;
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr uint16_t kLinkErrMinor = 22;
 constexpr uint16_t kLinkFailedMinor = 22;
@@ -174,6 +177,8 @@ struct LinkQueueItem {
     uint32_t dur_ms = 0;
     uint64_t service_key = 0;
     bool book = false;
+    uint32_t row = 0;
+    std::string origin;
 };
 
 struct LinkPivot {
@@ -202,7 +207,7 @@ struct LinkEq {
 };
 
 struct WebPlay {
-    uint32_t gen = 0, id = 0, play_gen = 0, dur_ms = 0, begin_ms = 0, end_ms = 0;
+    uint32_t gen = 0, id = 0, play_gen = 0, dur_ms = 0, begin_ms = 0, end_ms = 0, carried = 0;
     int32_t gain_track = 0, gain_album = 0;
     uint64_t track = 0, size = 0, served = 0, file_ms = 0;
     int64_t seen = 0, pos_ms = 0;
@@ -210,7 +215,7 @@ struct WebPlay {
     PlayEntry text;
     PlayTracker tracker{true};
     std::vector<PlayEntry> owed;
-    bool playing = false;
+    bool playing = false, handoff = false, frozen = false, heard = false;
 };
 
 class LinkServer : public LinkHandler {
@@ -248,6 +253,7 @@ public:
     void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
     void set_streams(WebStreams* s) { streams_ = s; }
     void web_page(bool open);
+    void carry_back(uint32_t gen, uint32_t play, PlayCarry c);
     bool web_active() const { return run_.open || web_streaming(); }
     bool web_live(const WebPlay& w, int64_t now) const
     {
@@ -652,10 +658,16 @@ private:
     LinkResult bind_check(Peer& p, const char* name, bool& said);
     void bind_ask(Peer& p, LinkCommand& c, int64_t now);
     LinkResult play(const Peer& p, LinkCommand& c, int64_t now);
-    LinkResult play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r);
+    LinkResult play_hold(const Peer& p, LinkCommand& c, uint32_t build, uint32_t token, LinkResult r,
+                         uint32_t from = 0);
+    LinkResult play_at(const Peer& p, const LinkCommand& c, int64_t now);
     void play_poll(int64_t now);
+    uint8_t play_tags(const LinkCommand& c, PlayReq& r, const LinkLib& lib);
+    uint32_t carry_from(const Peer& p, const LinkCommand& c, uint64_t track, PlayCarry& out);
+    static bool web_carry(WebPlay& w, PlayCarry& out);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
-                   bool edit = false, bool play = false, bool keyed = false, bool web = false);
+                   bool edit = false, bool play = false, bool keyed = false, bool web = false,
+                   std::vector<uint8_t>* kept = nullptr);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
@@ -668,7 +680,7 @@ private:
         LinkCommand c;
     };
     struct PlayWait {
-        uint32_t gen = 0, build = 0, token = 0;
+        uint32_t gen = 0, build = 0, token = 0, from = 0;
         LinkCommand c;
     };
     struct PlEditReq {
@@ -922,8 +934,8 @@ private:
     std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_;
     uint32_t map_gen_ = 0, added_gen_ = 0, web_rev_ = 0;
     struct WebWait {
-        uint32_t gen = 0, holds = 0;
-        bool paused = false;
+        uint32_t gen = 0, holds = 0, handoff_ms = 0;
+        bool paused = false, handoff = false, at = false;
         LinkCommand c;
         std::shared_ptr<WebOpenJob> job;
         WebPlay play;

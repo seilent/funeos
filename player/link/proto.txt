@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 24
+const minor 25
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -74,6 +74,7 @@ const webStreamsMax 2
 const webPairEndMs 10000
 const webAccountMs 300000
 const webSampleMs 5000
+const playOriginsMax 16
 err unknown 1
 err badValue 2
 err busy 3
@@ -510,6 +511,13 @@ tag PLAY 7 snapRev u32 one
 tag PLAY 8 phoneList u32 one
 tag PLAY 9 service str one
 tag PLAY 10 serviceKey u64 one
+tag PLAY 11 startMs u32 one
+tag PLAY 12 paused bool one
+tag PLAY 13 order u16 list
+tag PLAY 14 fromPlay u32 one
+tag PLAY 15 origins str list
+tag PLAY 16 entryOrigin u16 list
+tag PLAY 17 dropMissing bool one
 msg QUEUE_OP 0x26 app req
 tag QUEUE_OP 1 cmd QUEUE_CMD one
 tag QUEUE_OP 2 rev u32 one
@@ -523,6 +531,9 @@ tag QUEUE_OP 9 parent str one
 tag QUEUE_OP 10 libRev u32 one
 tag QUEUE_OP 11 snapRev u32 one
 tag QUEUE_OP 12 phoneList u32 one
+tag QUEUE_OP 13 startMs u32 one
+tag QUEUE_OP 14 paused bool one
+tag QUEUE_OP 15 fromPlay u32 one
 tag QUEUE_OP.reply 1 added u32 one
 tag QUEUE_OP.reply 2 rev u32 one
 msg LIB_GET 0x27 app req
@@ -920,6 +931,7 @@ tag WEB_LOGIN_END.reply 2 tokenId u32 one
 msg WEB_PLAY 0x69 app req
 tag WEB_PLAY 1 track u64 one
 tag WEB_PLAY 2 snapRev u32 one
+tag WEB_PLAY 3 handoff bool one
 tag WEB_PLAY.reply 1 stream bytes one
 tag WEB_PLAY.reply 2 mime str one
 tag WEB_PLAY.reply 3 size u64 one
@@ -929,6 +941,7 @@ tag WEB_PLAY.reply 6 beginMs u32 one
 tag WEB_PLAY.reply 7 endMs u32 one
 tag WEB_PLAY.reply 8 gainTrack i32 one
 tag WEB_PLAY.reply 9 gainAlbum i32 one
+tag WEB_PLAY.reply 10 handoffMs u32 one
 msg WEB_PLAYED 0x6a app push
 tag WEB_PLAYED 1 playId u32 one
 tag WEB_PLAYED 2 positionMs u32 one
@@ -993,6 +1006,8 @@ tag QueueItem 9 phoneFile u64 one
 tag QueueItem 10 service str one
 tag QueueItem 11 serviceKey u64 one
 tag QueueItem 12 book bool one
+tag QueueItem 13 row u32 one
+tag QueueItem 14 origin str one
 tag LibRow 1 name str one
 tag LibRow 2 count u32 one
 tag LibRow 3 first u64 one

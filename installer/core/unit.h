@@ -12,7 +12,8 @@ namespace fd::inst {
 
 constexpr uint16_t kSonyVid = 0x054c, kGoogleVid = 0x18d1, kUbootVid = 0x0525, kUbootPid = 0xa4a5;
 constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0x4ee2, kA105Bcd = 0x101;
-constexpr uint16_t kStockPids[] = {0x0cf2, 0x0cf3, 0x0cf6, 0x0d00};
+constexpr uint16_t kStockAdbPid = 0x0d00;
+constexpr uint16_t kStockPids[] = {0x0cf2, 0x0cf3, 0x0cf6, kStockAdbPid};
 constexpr uint64_t kStatusAllowMs = 10000;
 
 enum class UnitKind { None, StockMtp, StockAdb, StockRecovery, Fastboot, Funeos, FuneosNoAdb };
@@ -27,6 +28,7 @@ struct UnitPick {
 constexpr const char* kNoAdbNote = "On the player: set settings > CONNECT > USB DEBUGGING to ON";
 const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
+bool stock_pid(uint16_t pid);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
                    bool loader_busy);
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why);

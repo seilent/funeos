@@ -34,7 +34,7 @@ bool same_text(const std::string& a, const char* b)
 const char* compat_for(uint16_t vid, uint16_t pid)
 {
     if (vid == kSonyVid)
-        return kAdbCompat;
+        return stock_pid(pid) ? kAdbCompat : nullptr;
     return vid == kUbootVid && pid == kUbootPid ? kFastbootCompat : nullptr;
 }
 

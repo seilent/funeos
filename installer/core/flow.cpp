@@ -684,7 +684,10 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
     if (st != AdbState::Connected) {
         std::string text = "The player's adb did not connect (" + a.error() + ").";
         a.close();
-        w = leaving ? loader_wait(text) : fail(text);
+        if (leaving)
+            w = loader_wait(text);
+        else
+            w = gone(s.dev.id, kFaultGoneMs, s.kind) ? reconnect() : fail(text);
         return false;
     }
     if (gate_ == Gate::Allow)

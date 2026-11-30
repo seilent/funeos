@@ -13,7 +13,6 @@ constexpr const char* kDriverDecline = "Installing the driver needs an administr
 constexpr const char* kDriverFailed = "Windows did not install the driver.";
 constexpr const char* kAdbCompat = "USB\\Class_ff&SubClass_42&Prot_01";
 constexpr const char* kFastbootCompat = "USB\\Class_ff&SubClass_42&Prot_03";
-constexpr uint16_t kStockAdbPid = 0x0d00;
 constexpr unsigned kDriverWaitMs = 600000;
 
 struct DriverDev {

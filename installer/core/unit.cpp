@@ -47,7 +47,7 @@ bool nothing_read(const UsbDevice& d)
 bool a105_ids(const UsbDevice& d)
 {
     if (d.vid == kSonyVid)
-        return std::find(std::begin(kStockPids), std::end(kStockPids), d.pid) != std::end(kStockPids);
+        return stock_pid(d.pid);
     return d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && d.bcd == kA105Bcd;
 }
 
@@ -365,6 +365,11 @@ const char* unit_kind_name(UnitKind k)
     return "none";
 }
 
+bool stock_pid(uint16_t pid)
+{
+    return std::find(std::begin(kStockPids), std::end(kStockPids), pid) != std::end(kStockPids);
+}
+
 UnitKind unit_kind(const UsbDevice& d)
 {
     bool adb = d.iface(0xff, 0x42, 0x01) != nullptr;
@@ -443,13 +448,19 @@ std::string no_driver_text(const UsbDevice& d)
 
 std::string udev_command()
 {
-    const char* ids[] = {"ATTR{idVendor}==\"054c\", ENV{ID_USB_INTERFACES}==\"*:ff4201:*\"",
+    const char* ids[] = {"ATTR{idVendor}==\"054c\", ATTR{idProduct}==\"0cf2|0cf6|0d00\", "
+                         "ENV{ID_USB_INTERFACES}==\"*:ff4201:*\"",
                          "ATTR{idVendor}==\"0525\", ATTR{idProduct}==\"a4a5\"",
                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee7\", ATTR{manufacturer}==\"Sony\", "
                          "ATTR{product}==\"NW-A100Series\"",
                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"d002\"",
                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\""};
-    const char* matches[] = {"idVendor=054c --property-match='ID_USB_INTERFACES=*:ff4201:*'",
+    const char* matches[] = {"idVendor=054c --attr-match=idProduct=0cf2 "
+                             "--property-match='ID_USB_INTERFACES=*:ff4201:*'",
+                             "idVendor=054c --attr-match=idProduct=0cf6 "
+                             "--property-match='ID_USB_INTERFACES=*:ff4201:*'",
+                             "idVendor=054c --attr-match=idProduct=0d00 "
+                             "--property-match='ID_USB_INTERFACES=*:ff4201:*'",
                              "idVendor=0525 --attr-match=idProduct=a4a5",
                              "idVendor=18d1 --attr-match=idProduct=4ee7 --attr-match=manufacturer=Sony "
                              "--attr-match=product=NW-A100Series",

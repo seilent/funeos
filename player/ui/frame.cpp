@@ -481,8 +481,20 @@ bool affine_h(const Op& q, const LayerRef& l, double* h)
 
 bool affine_ground(const Op& q, const LayerRef& l)
 {
-    return q.kind == OpKind::Quad && q.xf.hom && q.blend == Blend::Copy && opaque_fmt(l.fmt) && l.mix >= 256 &&
-           q.sample == Sample::Nearest;
+    return q.kind == OpKind::Quad && q.xf.hom && q.blend == Blend::Copy && opaque_fmt(l.fmt) && l.mix >= 256;
+}
+
+bool ground_h(const Op& q, const LayerRef& l, double* h)
+{
+    return affine_h(q, l, h) && (q.sample == Sample::Nearest || affine_smooth(h));
+}
+
+CoverRows& off_rows(FrameScratch& sc)
+{
+    if (!sc.mv_off)
+        sc.mv_off = std::make_unique<CoverRows>();
+    sc.mv_used = true;
+    return *sc.mv_off;
 }
 
 bool mix_hom(const Op& q, const LayerRef& l)
@@ -497,12 +509,21 @@ bool affine_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& s
         return false;
     } else {
         double h[9];
-        if (!affine_ground(q, l) || !affine_h(q, l, h))
+        if (!affine_ground(q, l) || !ground_h(q, l, h))
             return false;
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-        if (!s.empty() && !c.empty())
-            copy_affine_toward(l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h, q.rgb, q.a,
-                               tone_of(q, sc));
+        if (s.empty() || c.empty())
+            return true;
+        Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+        if (q.sample == Sample::Nearest) {
+            copy_affine_toward(l.s, p, t.s, c, h, q.rgb, q.a, tone_of(q, sc));
+            return true;
+        }
+        prof::Scope ps(prof::BlendScaled);
+        CoverRows& rows = off_rows(sc);
+        cover_rows_begin(rows, t.s, c);
+        cover_rows_affine(rows, l.s, p, c, h, q.rgb, q.a, tone_of(q, sc), true);
+        cover_rows_run(rows);
         return true;
     }
 }
@@ -516,10 +537,9 @@ bool hom_mix(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
         if (!mix_hom(q, l) || !affine_h(q, l, h))
             return false;
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-        CoverRows rows;
         if (!s.empty() && !c.empty())
-            mix_homography(rows, l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h, q.a,
-                           q.sample == Sample::Nearest, tone_of(q, sc));
+            mix_homography(off_rows(sc), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h,
+                           q.a, q.sample == Sample::Nearest, tone_of(q, sc));
         return true;
     }
 }
@@ -551,15 +571,27 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
          solid = l.fmt == LayerFmt::Solid;
     if (!masked && !copy && !opaque_fmt(l.fmt))
         return false;
-    if (toned(q) && (masked || copy || solid || q.sample != Sample::Nearest || xf.angle != 0))
+    if (toned(q) &&
+        (masked || copy || solid || xf.angle != 0 || (q.sample != Sample::Nearest && q.blend != Blend::Copy)))
         return false;
     Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
     if (q.sample != Sample::Nearest) {
         if constexpr (!kRowsLayout) {
             return false;
         } else {
-            if (xf.angle != 0 || xf.scale <= 0 || q.blend == Blend::Copy || solid || l.mix < 256)
+            if (xf.angle != 0 || xf.scale <= 0 || solid || l.mix < 256)
                 return false;
+            if (q.blend == Blend::Copy) {
+                if (masked || copy || band || skip)
+                    return false;
+                prof::Scope ps(prof::BlendScaled);
+                CoverRows& rows = off_rows(sc);
+                cover_rows_begin(rows, t.s, c);
+                cover_rows_copy(rows, l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, c, xf.scale,
+                                xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, tone_of(q, sc), true);
+                cover_rows_run(rows);
+                return true;
+            }
             if (!sc.lin)
                 sc.lin = std::make_unique<LinearScratch>();
             Rect in{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
@@ -721,9 +753,8 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if constexpr (kRowsLayout) {
         if (mix_quad(q, l)) {
             Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-            CoverRows rows;
-            mix_scaled_rect(rows, l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
-                            xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.a, q.sample == Sample::Linear,
+            mix_scaled_rect(off_rows(sc), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c,
+                            xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.a, q.sample == Sample::Linear,
                             tone_of(q, sc));
             return true;
         }
@@ -1125,7 +1156,7 @@ bool taps_cover(const Op& q, const LayerRef& l, Rect c)
 bool affine_covers(const Op& q, const LayerRef& l, Rect c)
 {
     double h[9], inv[9];
-    if (c.empty() || !q.part || !affine_ground(q, l) || !affine_h(q, l, h) || !mat3_invert(h, inv) ||
+    if (c.empty() || !q.part || !affine_ground(q, l) || !ground_h(q, l, h) || !mat3_invert(h, inv) ||
         !covers(q.clip.intersect(kScreen), c))
         return false;
     Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
@@ -1144,7 +1175,7 @@ bool copy_covers(const Op& q, const LayerRef& l, Rect c)
 {
     const Xform& xf = q.xf;
     return q.kind == OpKind::Quad && q.blend == Blend::Copy && q.part && opaque_fmt(l.fmt) && !xf.hom &&
-           !xf.swivel && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest && taps_cover(q, l, c);
+           !xf.swivel && xf.angle == 0 && xf.scale > 0 && taps_cover(q, l, c);
 }
 
 bool strip_wide(const Op& o, Rect clip, Rect& p)
@@ -1619,7 +1650,7 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
     bool key_ground = ground == LiveF::pack(tok::key_layer);
     if (!top[first] || !src.layer(g.layer, gl) ||
         (gl.keyed ? !key_ground && LiveF::pack(gl.key) != ground : key_ground) || g.a <= 0 ||
-        gl.mix < 256 || !(copy_covers(g, gl, clip) || (g.part && affine_ground(g, gl) && affine_h(g, gl, h))))
+        gl.mix < 256 || !(copy_covers(g, gl, clip) || (g.part && affine_ground(g, gl) && ground_h(g, gl, h))))
         return;
     auto in_run = [&](const Op& o) {
         if (o.kind == OpKind::Fill)
@@ -2170,8 +2201,10 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             if constexpr (kRowsLayout) {
                 prof::Scope pw(prof::FrameRows);
                 Rect r = clip.intersect(t.clip).intersect(t.s.rect());
-                if (!sc.mv_rows)
+                if (!sc.mv_rows) {
                     sc.mv_rows = std::make_unique<CoverRows>();
+                    sc.mv_rows->keep = true;
+                }
                 CoverRows& cr = *sc.mv_rows;
                 cover_rows_begin(cr, t.s, r);
                 for (int k = pl->vb; k < pl->v1; k++) {
@@ -2191,19 +2224,21 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     Rect s = q.src.intersect(Rect{lr.ox, lr.oy, lr.ox + lr.s.w, lr.oy + lr.s.h});
                     Rect p{s.x0 - lr.ox, s.y0 - lr.oy, s.x1 - lr.ox, s.y1 - lr.oy};
                     fx tx = q.xf.x + q.xf.scale * lr.ox, ty = q.xf.y + q.xf.scale * lr.oy;
+                    bool smooth = q.sample == Sample::Linear;
+                    sc.mv_used = sc.mv_used || smooth;
                     double h[9];
                     if (q.xf.hom && affine_h(q, lr, h)) {
                         if (k == pl->v0)
-                            cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc));
-                        else if (!std::is_same_v<LiveF, X888> || q.sample != Sample::Nearest)
-                            cover_rows_hom(cr, lr.s, p, gk, h, q.a, q.sample == Sample::Nearest, tone_of(q, sc));
-                        else if constexpr (std::is_same_v<LiveF, X888>)
-                            cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc));
+                            cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen);
+                        else if (!smooth || affine_smooth(h))
+                            cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth);
+                        else
+                            cover_rows_hom(cr, lr.s, p, gk, h, q.a, !smooth, tone_of(q, sc));
                     } else if (k == pl->v0)
-                        cover_rows_copy(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, tone_of(q, sc));
+                        cover_rows_copy(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, tone_of(q, sc), smooth,
+                                        lr.gen);
                     else if (mix_quad(q, lr))
-                        cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, q.sample == Sample::Linear,
-                                       tone_of(q, sc));
+                        cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, smooth, tone_of(q, sc));
                     else
                         cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, !q.rest, lr.runs,
                                        lr.dither);
@@ -2532,6 +2567,8 @@ size_t FrameScratch::bytes() const
         n += lin->bytes();
     if (mv_rows)
         n += mv_rows->bytes();
+    if (mv_off)
+        n += mv_off->bytes();
     if (fresh)
         n += fresh->bytes();
     n += table_bytes(*this) + stale.capacity() * sizeof(stale[0]) +
@@ -2573,6 +2610,7 @@ void FrameScratch::release()
     mip.reset();
     lin.reset();
     mv_rows.reset();
+    mv_off.reset();
     fresh.reset();
     std::vector<Table>().swap(tables);
     ink_cols.reset();
@@ -3212,6 +3250,13 @@ void FrameScratch::drop_scrim()
         held->comp_valid = false;
 }
 
+void FrameScratch::drop_mv()
+{
+    mv_off.reset();
+    if (mv_rows)
+        mv_rows->drop();
+}
+
 void FrameScratch::lend(FramePlane level, FramePlane composite)
 {
     bool on = level.px || composite.px, start = on && !lent[0].px && !lent[1].px;
@@ -3493,9 +3538,12 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     }
     bool ok = true;
     sc.scrim_used = false;
+    sc.mv_used = false;
     draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok, pl.on ? &pl : nullptr);
     if (!sc.scrim_used)
         sc.drop_scrim();
+    if (!sc.mv_used)
+        sc.drop_mv();
     return ok;
 }
 

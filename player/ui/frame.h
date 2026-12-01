@@ -360,6 +360,7 @@ struct FrameScratch {
     uint64_t mix_px = 0;
     uint32_t mix_runs = 0, fold_rows = 0, run_rows = 0, mixed_rows = 0, joined_rows = 0, key_px = 0, pane_g = 0;
     uint32_t mv_runs = 0, mv_folds = 0;
+    bool mv_used = false;
     Surface rows_out{};
     Rect rows_done;
     Tone tone[2];
@@ -372,7 +373,7 @@ struct FrameScratch {
     std::vector<int> over_x, over_y;
     std::unique_ptr<MipScratch> mip;
     std::unique_ptr<LinearScratch> lin;
-    std::unique_ptr<CoverRows> mv_rows;
+    std::unique_ptr<CoverRows> mv_rows, mv_off;
     std::unique_ptr<FrameWalks> walks;
     std::unique_ptr<InkCols> ink_cols, leave_cols;
     uint32_t ink_builds = 0, ink_frame = UINT32_MAX;
@@ -405,6 +406,7 @@ struct FrameScratch {
     size_t bytes() const;
     void release();
     void drop_scrim();
+    void drop_mv();
     void lend(FramePlane level, FramePlane composite);
     Rect held_owed() const;
     void take_written(bool& level, bool& composite);

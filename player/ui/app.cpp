@@ -10217,6 +10217,8 @@ void App::mv_tick(int64_t now)
     };
     bool clear = !saver_.mv_ground_image() || saver_.mv_ground_key() == want;
     if (!mv_img_set_ && clear && mv_asked_ != want && mv_fail_ != want && (mv_held_ != want || now >= mv_held_until_)) {
+        if (!saver_.mv_ground_image())
+            backend_.scratch().drop_mv();
         int w = Saver::mv_w(), h = Saver::mv_h();
         long need = mv_need_kb(w, h);
         if (!room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still()))
@@ -12686,6 +12688,7 @@ void App::draw_saver(int64_t now, Presenter& p)
         backend_.direct(kScreen);
         if (!saver_.shown() && !saver_.moving(now)) {
             saver_.release();
+            backend_.scratch().drop_mv();
             room_freed();
             full_redraw("draw_saver");
         }
@@ -12744,6 +12747,7 @@ void App::draw_mv(int64_t now, Presenter& p)
     saver_.drew(now);
     if (!saver_.shown() && !saver_.moving(now)) {
         saver_.release();
+        backend_.scratch().drop_mv();
         room_freed();
         full_redraw("draw_mv");
     }

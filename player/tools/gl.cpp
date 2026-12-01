@@ -403,8 +403,20 @@ Win& win()
     return w;
 }
 
+const char* medium(const char* src)
+{
+    static std::string m;
+    m = src;
+    for (size_t at = 0; (at = m.find("varying highp ", at)) != std::string::npos; at += 16)
+        m.replace(at, 14, "varying mediump ");
+    return m.c_str();
+}
+
 GLuint compile(Gl& gl, GLenum type, const char* src)
 {
+    if constexpr (!fd::board::kGlFragHigh)
+        if (type == GL_FRAGMENT_SHADER)
+            src = medium(src);
     GLuint s = gl.CreateShader(type);
     gl.ShaderSource(s, 1, &src, nullptr);
     gl.CompileShader(s);
@@ -1149,6 +1161,10 @@ void up(Gpu& g)
         int form = atoi(getenv("FUNEOS_GL_MIXPROBE"));
         g.mix_form = form;
         bool medium = form == 3 || form == 4, flt = form == 2 || form == 4 || form == 5;
+        if constexpr (!fd::board::kGlFragHigh)
+            if (!flt)
+                init_fail(gp::kErrSetup, "FUNEOS_GL_MIXPROBE %d mixes integers past binary16, not a mediump form",
+                          form);
         std::string prec = medium ? "precision mediump float;\n" : FRAG("");
         std::string head = prec + kFsMixUni + (flt ? kFsMixFloat : kFsMixInt) + kFsMixMain;
         std::string two = head + (form == 5 ? kFsMixTwo : kFsMixTail);
@@ -1198,7 +1214,39 @@ void up(Gpu& g)
                 g.fuse_r[3] = (float)y1;
             }
         }
-        g.fused = make_prog(g.gl, kFsFused);
+        if constexpr (fd::board::kGlFragHigh) {
+            g.fused = make_prog(g.gl, kFsFused);
+        } else {
+            static constexpr const char* kVsQ = "attribute vec2 p;\n"
+                                                "uniform mat4 m;\n"
+                                                "uniform vec4 st0;\n"
+                                                "uniform vec4 st1;\n"
+                                                "uniform vec4 mx;\n"
+                                                "varying highp vec2 v0;\n"
+                                                "varying highp vec2 v1;\n"
+                                                "varying highp vec2 q;\n"
+                                                "void main() { gl_Position = m * vec4(p, 0.0, 1.0);\n"
+                                                "  v0 = st0.xy + p * st0.zw; v1 = st1.xy + p * st1.zw;\n"
+                                                "  q = (v1 - mx.xy) / (mx.zw - mx.xy); }\n";
+            static constexpr const char* kFsQ =
+                "precision mediump float;\n"
+                "uniform sampler2D s0;\n"
+                "uniform sampler2D s1;\n"
+                "uniform sampler2D s2;\n"
+                "uniform vec4 c0;\n"
+                "uniform highp vec4 mx;\n"
+                "uniform float a;\n"
+                "uniform float k;\n"
+                "varying mediump vec2 v0;\n"
+                "varying mediump vec2 v1;\n"
+                "varying mediump vec2 q;\n"
+                "void main() { vec3 v = texture2D(s0, clamp(v0, c0.xy, c0.zw)).rgb;\n"
+                "  if (mx.z > mx.x && q.x >= 0.0 && q.y >= 0.0 && q.x < 1.0 && q.y < 1.0) v = texture2D(s2, q).rgb;\n"
+                "  vec4 t = texture2D(s1, v1);\n"
+                "  v = v * (1.0 - t.a) + t.rgb;\n"
+                "  gl_FragColor = vec4(v * a, a * k); }\n";
+            g.fused = make_prog(g.gl, kFsQ, kVsQ);
+        }
         if (g.fused.s1 < 0 || g.fused.st1 < 0 || g.fused.mx < 0)
             init_fail(gp::kErrGl, "program locations");
         say("FUNEOS_GL_FUSEINK %u, half mix upscales composite ink texture %u over the backdrop in the same pass%s",

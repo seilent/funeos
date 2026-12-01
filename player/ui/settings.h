@@ -39,6 +39,7 @@ struct SettingsInfo {
     bool sleep_end = false, end_track = false;
     int64_t card_free = -1, card_total = -1;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
+    bool suspend = false, rescue = false, reboot = false;
     bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
@@ -61,7 +62,8 @@ struct SettingsInfo {
                bt_role == o.bt_role && headset == o.headset &&
                nos == o.nos &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
-               no_output == o.no_output && end_track == o.end_track && sleep == o.sleep &&
+               no_output == o.no_output && end_track == o.end_track && sleep == o.sleep && suspend == o.suspend &&
+               rescue == o.rescue && reboot == o.reboot &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy && card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
@@ -84,9 +86,9 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi,
+        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery,
 #ifdef FD_BOARD_A105
-        RestoreAndroid,
+        RestoreAndroid, PowerReboot,
 #endif
     };
     enum class Key : uint8_t {
@@ -124,6 +126,8 @@ public:
         Sleep,
         LockKnob,
         PowerMenu,
+        PowerSuspend,
+        PowerRecovery,
         OffKeys,
         BootLogo,
         Remote,
@@ -211,6 +215,7 @@ public:
         CardSpace,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
+        PowerReboot,
 #endif
 #ifdef FD_GL
         Gpu,

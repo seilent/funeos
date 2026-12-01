@@ -12,8 +12,8 @@ sys/sys.cpp 1 warn
 sys/sys.h 3 warn
 tools/fbmsg.cpp 2 warn
 tools/generic.cpp 3 warn
-ui/app.cpp 11 warn
-ui/app.h 5 warn
-ui/settings.cpp 3 warn
+ui/app.cpp 13 warn
+ui/app.h 6 warn
+ui/settings.cpp 4 warn
 ui/settings.h 4 warn
 ui/tokens.h 6 warn

@@ -1947,7 +1947,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
-        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget,
+        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -2170,6 +2170,13 @@ private:
     uint32_t card_queue_due() const;
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);
+    void power_suspend(int64_t now);
+    void power_recovery();
+    bool suspend_offered() const;
+    bool rescue_offered() const;
+#ifdef FD_BOARD_A105
+    bool reboot_offered() const;
+#endif
     void hold_power_off(const Event& e, int64_t now);
     void close_for_power_off(int64_t now);
     void power_sync(int64_t now);

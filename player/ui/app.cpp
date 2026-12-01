@@ -8914,18 +8914,26 @@ void App::open_power_menu(int64_t now)
     if (board::kHosted || !page_settled() || over_ != Over::None)
         return;
     std::vector<std::string> items = {"screen off", "suspend", "power off"};
-    if (!board::kSleep || !sleep_facts_.flag)
+    if (!suspend_offered())
         items.erase(items.begin() + 1);
     if (sys_ && sys_->usb_offered())
         items.push_back("usb storage");
-    if (board::kRescue && !(sys_ && (sys_->exported() || sys_->formatting())))
+    if (rescue_offered())
         items.push_back("recovery");
 #ifdef FD_BOARD_A105
-    if (boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())))
+    if (reboot_offered())
         items.push_back("reboot");
 #endif
     open_dialog(DialogKind::Power, "power", items, 0, now);
 }
+
+bool App::suspend_offered() const { return board::kSleep && sleep_facts_.flag; }
+
+bool App::rescue_offered() const { return board::kRescue && !(sys_ && (sys_->exported() || sys_->formatting())); }
+
+#ifdef FD_BOARD_A105
+bool App::reboot_offered() const { return boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())); }
+#endif
 
 bool App::open_leave(UsbLeave why, int64_t now)
 {
@@ -8947,6 +8955,26 @@ void App::power_off_item(int64_t now)
         open_leave(UsbLeave::PowerOff, now);
     else if (r == PowerOff::Refused && sys_->formatting())
         toast_.show(now, "formatting", "");
+}
+
+void App::power_suspend(int64_t now)
+{
+    if (!sleep_facts_.ride && bt_link_holds()) {
+        toast_.show(now, "bluetooth connected", "disconnect to suspend");
+    } else if (!sleep_facts_.ride && bt_holds_sleep()) {
+        toast_.show(now, "bluetooth playing", "pause to suspend");
+    } else if (route_holds_sleep()) {
+        toast_.show(now, "headphones in", "unplug to suspend");
+    } else if (board::kSleep && sleep_facts_.flag) {
+        screen_off(now);
+        menu_sleep_ = off_;
+    }
+}
+
+void App::power_recovery()
+{
+    kbd_.close();
+    rescue_ = true;
 }
 
 void App::hold_power_off(const Event& e, int64_t now)
@@ -9202,6 +9230,7 @@ bool App::confirm_dialog() const
     case DialogKind::Delete:
     case DialogKind::Format:
     case DialogKind::Check:
+    case DialogKind::Recovery:
     case DialogKind::EqDelete:
     case DialogKind::EqUpdate:
     case DialogKind::EqReset:
@@ -9324,6 +9353,11 @@ void App::dialog_accept(int64_t now)
             open_rebuild(now);
         return;
     }
+    if (dialog_ == DialogKind::Recovery) {
+        if (item == "open recovery" && rescue_offered())
+            power_recovery();
+        return;
+    }
     if (dialog_ == DialogKind::AppInstall) {
         if ((item == "install app" || item == "update app") && apps_send_ && !apps_file_.empty()) {
             std::string why = apps_send_->install(apps_file_);
@@ -9416,21 +9450,11 @@ void App::dialog_accept(int64_t now)
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
-        if (!sleep_facts_.ride && bt_link_holds()) {
-            toast_.show(now, "bluetooth connected", "disconnect to suspend");
-        } else if (!sleep_facts_.ride && bt_holds_sleep()) {
-            toast_.show(now, "bluetooth playing", "pause to suspend");
-        } else if (route_holds_sleep()) {
-            toast_.show(now, "headphones in", "unplug to suspend");
-        } else if (board::kSleep && sleep_facts_.flag) {
-            screen_off(now);
-            menu_sleep_ = off_;
-        }
+        power_suspend(now);
     } else if (item == "power off") {
         power_off_item(now);
     } else if (item == "recovery" && dialog_ == DialogKind::Power && board::kRescue) {
-        kbd_.close();
-        rescue_ = true;
+        power_recovery();
 #ifdef FD_BOARD_A105
     } else if (item == "reboot" && dialog_ == DialogKind::Power) {
         open_reboot_sheet(now);
@@ -14260,6 +14284,11 @@ SettingsInfo App::settings_info() const
     i.usb_failed = sys_ && sys_->usb_switch_failed();
     i.jack_detect = jack_detect_;
     i.sleep = sleep_facts_.flag;
+    i.suspend = suspend_offered();
+    i.rescue = rescue_offered();
+#ifdef FD_BOARD_A105
+    i.reboot = reboot_offered();
+#endif
     std::shared_ptr<const Snapshot> lib = hub_.library();
     i.songs = lib ? (int)lib->music_tracks() : 0;
     i.not_read = (int)scan_not_read_;
@@ -14405,6 +14434,12 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         if (sys_)
             sys_->usb_storage(false);
         return;
+    case SettingsPage::Act::PowerSuspend:
+        power_suspend(now);
+        return;
+    case SettingsPage::Act::PowerRecovery:
+        open_dialog(DialogKind::Recovery, "quit to recovery?", {"open recovery", "cancel"}, 1, now);
+        return;
     case SettingsPage::Act::ExportSettings:
         export_settings(now);
         return;
@@ -14479,6 +14514,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         if (!restore_)
             return;
         open_dialog(DialogKind::Restore, "erases funeos data", {"erase and restore", "cancel"}, 1, now);
+        return;
+    case SettingsPage::Act::PowerReboot:
+        open_reboot_sheet(now);
         return;
 #endif
     case SettingsPage::Act::Wifi:

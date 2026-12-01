@@ -453,6 +453,16 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     if (!host)
         row(Key::PowerMenu, "power menu", prefs_.power_menu ? "on" : "off", false);
+    if (!host && !(editing_ && edit_key_ == Key::PowerMenu ? original_.power_menu : prefs_.power_menu)) {
+        if (info_.suspend)
+            row(Key::PowerSuspend, "suspend", "", true);
+        if (info_.rescue)
+            row(Key::PowerRecovery, "recovery", "", true);
+#ifdef FD_BOARD_A105
+        if (info_.reboot)
+            row(Key::PowerReboot, "reboot", "", true);
+#endif
+    }
     pv = Pivot::Connect;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     bool dock = !board::kUsbCleared || info_.dock_file;
@@ -1826,6 +1836,10 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::Rescan;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
+    if (r.key == Key::PowerSuspend)
+        return Act::PowerSuspend;
+    if (r.key == Key::PowerRecovery)
+        return Act::PowerRecovery;
     if (r.key == Key::ExportSettings)
         return Act::ExportSettings;
     if (r.key == Key::ImportSettings)
@@ -1835,6 +1849,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
 #ifdef FD_BOARD_A105
     if (r.key == Key::RestoreAndroid)
         return Act::RestoreAndroid;
+    if (r.key == Key::PowerReboot)
+        return Act::PowerReboot;
 #endif
     if (r.key == Key::CheckCard)
         return info_.card_checking ? Act::None : Act::CheckCard;

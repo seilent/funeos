@@ -7,8 +7,8 @@ It also builds for the Sony NW-A105. There is no released installer for it yet.
 ## Recovery
 
 The V1 and R1 have their own recovery: safe start, brightness, screen off and max volume, backup and restore to the
-card, settings and factory reset, USB storage, a log copy, and firmware flashing from the card. Power menu > recovery,
-or hold Play while it boots.
+card, settings and factory reset, USB storage, a log copy, and firmware flashing from the card. Power menu > recovery
+(Settings > Power with the power menu off), or hold Play while it boots.
 
 ## Devices
 

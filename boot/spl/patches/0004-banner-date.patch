@@ -1,0 +1,20 @@
+Subject: banner date from SOURCE_DATE_EPOCH
+
+The banner date and time come from SOURCE_DATE_EPOCH, so two builds of one
+commit give one image. Makefile:830-831 stamped the build time.
+
+diff --git a/Makefile b/Makefile
+index 37ca5e7..c3902d1 100644
+--- a/Makefile
++++ b/Makefile
+@@ -827,8 +827,8 @@ $(VERSION_FILE):
+ 
+ $(TIMESTAMP_FILE):
+ 		@mkdir -p $(dir $(TIMESTAMP_FILE))
+-		@LC_ALL=C date +'#define U_BOOT_DATE "%b %d %C%y"' > $@.tmp
+-		@LC_ALL=C date +'#define U_BOOT_TIME "%T"' >> $@.tmp
++		@LC_ALL=C date -u -d @$(SOURCE_DATE_EPOCH) +'#define U_BOOT_DATE "%b %d %C%y"' > $@.tmp
++		@LC_ALL=C date -u -d @$(SOURCE_DATE_EPOCH) +'#define U_BOOT_TIME "%T"' >> $@.tmp
+ 		@cmp -s $@ $@.tmp && rm -f $@.tmp || mv -f $@.tmp $@
+ 
+ easylogo env gdb:

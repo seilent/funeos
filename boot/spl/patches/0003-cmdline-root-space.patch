@@ -1,0 +1,19 @@
+Subject: configs: one space before root=
+
+The stock R1 and V1 command lines read "flashtype=nand root=" with one space
+(mtd0 0x3b34 for kernel, 0x3cd0 for kernel2). x1600_base puts
+CONFIG_CLK_IGNORE_UNUSED " " and one more " " there
+(x1600_base_common.h:557, :573, :595).
+
+diff --git a/include/configs/funeos_x1600.h b/include/configs/funeos_x1600.h
+index 2e77527..72da630 100644
+--- a/include/configs/funeos_x1600.h
++++ b/include/configs/funeos_x1600.h
+@@ -3,4 +3,7 @@
+ 
+ #include "x1600_base.h"
+ 
++#undef CONFIG_CLK_IGNORE_UNUSED
++#define CONFIG_CLK_IGNORE_UNUSED ""
++
+ #endif

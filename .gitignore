@@ -10,3 +10,4 @@ build/pkg/out/
 build/pkg/adbd/out/
 build/pkg/out-a64/
 installer/out/
+/out/

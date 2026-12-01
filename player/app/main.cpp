@@ -11182,6 +11182,7 @@ int main(int argc, char** argv)
 #endif
 #ifdef FD_BOARD_A105
     bool restore_req = false, gpt_carded = false;
+    std::atomic<bool> gpt_again{false};
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });
     BootRequest boot_req([](BootTarget t) { return boot_target(t); });
@@ -12375,12 +12376,45 @@ int main(int argc, char** argv)
         }
         app.drain(nms);
 #ifdef FD_BOARD_A105
+        if (gpt_again.load() && !card_up.load()) {
+            gpt_again = false;
+            gpt_carded = false;
+        }
         if (!gpt_carded && card_up.load() && !disk_id.empty()) {
             gpt_carded = true;
             std::string dst = dirs.root + "/" + kCardDir + "/a105-gpt/" + disk_id;
-            if (access((dst + "/" + kSetupFiles[2]).c_str(), F_OK) != 0)
-                for (auto& f : setup_files(dirs.data + "/setup"))
-                    persist.write(dst + "/" + f.first, std::move(f.second));
+            persist.call(dst, [&persist, dst, src = dirs.data + "/setup"] {
+                std::string kept;
+                for (auto& f : setup_files(src)) {
+                    std::string at = dst + "/" + f.first;
+                    struct stat st;
+                    if (stat(at.c_str(), &st) != 0) {
+                        if (errno == ENOENT)
+                            persist.write(at, std::move(f.second));
+                        else
+                            fprintf(stderr, "funeos: %s did not read: %s\n", at.c_str(), strerror(errno));
+                        continue;
+                    }
+                    if ((size_t)st.st_size == f.second.size()) {
+                        std::vector<uint8_t> have;
+                        errno = 0;
+                        if (!read_file(at, have, f.second.size())) {
+                            const char* why = errno ? strerror(errno) : "changed while read";
+                            fprintf(stderr, "funeos: %s did not read: %s\n", at.c_str(), why);
+                            continue;
+                        }
+                        if (have == f.second)
+                            continue;
+                    }
+                    if (f.first == kSetupFiles[2])
+                        persist.write(at, std::move(f.second));
+                    else
+                        kept += (kept.empty() ? "" : ", ") + f.first;
+                }
+                if (!kept.empty())
+                    fprintf(stderr, "funeos: %s holds another table than the unit's original (%s), left as is\n",
+                            dst.c_str(), kept.c_str());
+            }, [&gpt_again] { gpt_again = true; });
         }
 #endif
         boost_keys(boost, evs, nms);

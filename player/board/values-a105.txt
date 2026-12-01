@@ -255,6 +255,7 @@ trait kGlExts {"EGL_EXT_image_dma_buf_import","EGL_KHR_surfaceless_context","EGL
 trait kGlFragHigh 1
 trait kGlBoard 1
 trait kGlLoader Bgal
+trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kWebId 1061
 trait kSwapKeys 1

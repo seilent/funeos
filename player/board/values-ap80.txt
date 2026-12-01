@@ -221,6 +221,7 @@ trait kRecoveryNames {"ap80.upt","update.upt"}
 trait kUpdateProduct "name=ap80"
 trait kDeviceName "fune ap80"
 trait kUsbMaker "fune"
+trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kWebId 0
 trait kSwapKeys 0

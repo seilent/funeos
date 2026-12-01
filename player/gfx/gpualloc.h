@@ -52,7 +52,7 @@ public:
     static constexpr bool kTargetPx = false;
     static constexpr int kCpuCopies = 2;
 
-    void attach(const char* dir) { dir_ = dir; }
+    bool attach(const char* dir);
     bool make(GpuBuf& b, int w, int h, GpuUse use);
     void free(GpuBuf& b);
     static constexpr void wrote(GpuBuf&, Rect) {}

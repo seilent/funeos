@@ -1106,7 +1106,8 @@ build_host() {
     [[ $board == pb ]] && ((lsmode == 0)) && no_hw nm "$host/funeos"
     if ((glend && lsmode == 0)) && [[ $htarget == host ]]; then
         "$host/funeos" --pool > "$host/pool.txt" ||
-            { echo "build.sh: $host/funeos --pool: the gpu pool is over kGpuPoolKb, see $host/pool.txt" >&2; exit 1; }
+            { echo "build.sh: $host/funeos --pool: the gpu pool is over kGpuPoolKb or its buffer files over kGlBufKb," \
+                "see $host/pool.txt" >&2; exit 1; }
         cmp -s "$host/pool.txt" "$here/board/pool-$board.txt" ||
             { echo "build.sh: player/board/pool-$board.txt is not what $host/funeos --pool prints," \
                 "copy $host/pool.txt there in the same commit" >&2; exit 1; }

@@ -9,6 +9,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 namespace fd {
@@ -16,6 +17,30 @@ namespace fd {
 namespace gp = glproto;
 
 static_assert(board::kGlUpSpans >= (int)(kGlMaxDraws * kGlSrcs), "a tail entry for every source a frame samples");
+static_assert(board::kGlBufKb > 0, "a shm file board sizes the tmpfs its buffer files live in");
+
+bool ShmFile::attach(const char* dir)
+{
+    constexpr unsigned long kTmpfs = 0x01021994;
+    dir_ = dir;
+    struct stat d{};
+    if (lstat(dir, &d) != 0 || !S_ISDIR(d.st_mode) || d.st_uid != 0 || (d.st_mode & 077)) {
+        fprintf(stderr, "funeos: gl buffer dir %s is not a root owned 0700 directory\n", dir);
+        return false;
+    }
+    struct statfs s{};
+    if (statfs(dir, &s) != 0) {
+        fprintf(stderr, "funeos: gl buffer dir %s: %s\n", dir, strerror(errno));
+        return false;
+    }
+    unsigned long long kb = (unsigned long long)s.f_blocks * (unsigned long long)s.f_bsize / 1024;
+    if ((unsigned long)s.f_type != kTmpfs || kb < (unsigned long long)board::kGlBufKb) {
+        fprintf(stderr, "funeos: gl buffer dir %s is type 0x%lx of %llu KiB, not a tmpfs of %ld KiB\n", dir,
+                (unsigned long)s.f_type, kb, board::kGlBufKb);
+        return false;
+    }
+    return true;
+}
 
 bool ShmFile::make(GpuBuf& b, int w, int h, GpuUse use)
 {

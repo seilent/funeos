@@ -257,6 +257,7 @@ trait kGlFragHigh 0
 trait kGlBoard 2
 trait kGlLoader Dl
 trait kGlBufDir "/dev/funeos-gl"
+trait kGlBufKb 146432
 trait kGlUpSpans 384
 trait kWebId 0
 trait kSwapKeys 1

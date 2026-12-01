@@ -221,6 +221,7 @@ trait kRecoveryNames {"v1.upt","update.upt"}
 trait kUpdateProduct ""
 trait kDeviceName "fune v1"
 trait kUsbMaker "fune"
+trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kWebId 1061
 trait kSwapKeys 0

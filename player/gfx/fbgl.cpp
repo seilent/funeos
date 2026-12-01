@@ -77,7 +77,8 @@ bool FbGlPresenter::open(const std::string& spec, bool screen)
         return true;
     if (!fb_layout())
         return false;
-    gpu_alloc().attach(board::kGlBufDir);
+    if (!gpu_alloc().attach(board::kGlBufDir))
+        return false;
     if (!win_start()) {
         win_close();
         return false;

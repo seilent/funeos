@@ -10355,6 +10355,16 @@ int run_pool()
                (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
     if constexpr (GpuAlloc::kCpuCopies > 1)
         printf("cpu written buffers count %d copies, the file and its texture\n", GpuAlloc::kCpuCopies);
+    if constexpr (board::kGlBufKb > 0) {
+        uint64_t fk = gpu_file_bytes(cls) >> 10, dk = (uint64_t)board::kGlBufKb;
+        printf("buffer files %llu KiB, two sets %llu KiB, tmpfs %llu KiB\n", (unsigned long long)fk,
+               (unsigned long long)(2 * fk), (unsigned long long)dk);
+        if (2 * fk > dk) {
+            fprintf(stderr, "funeos: gl buffer files %llu KiB, two sets %llu KiB, are over the %llu KiB tmpfs\n",
+                    (unsigned long long)fk, (unsigned long long)(2 * fk), (unsigned long long)dk);
+            return 1;
+        }
+    }
     uint64_t kb = gpu_pool_bytes(cls, 3) >> 10, bound = (uint64_t)board::kGpuPoolKb;
     printf("pool %llu KiB bound %llu KiB\n", (unsigned long long)kb, (unsigned long long)bound);
     if (kb <= bound)

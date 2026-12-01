@@ -252,6 +252,7 @@ constexpr int kGpuCounts[] = {16, 2, 2, 2, 2, 8, 4, 16, 4, 2, 6, 2, 2, 2, 2, 2, 
                                3, 2, 1, 2, 2};
 constexpr int kGpuCountsTileGlow = 4;
 constexpr long kGpuPoolKb = 145408;
+constexpr long kGlBufKb = kGpuPoolKb + 1024;
 constexpr std::array<int64_t, 0> kGlRetryNs{};
 constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
                                  GlRoute::Held, GlRoute::End, GlRoute::Layer, GlRoute::LastWhole};

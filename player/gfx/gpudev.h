@@ -44,6 +44,15 @@ inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targ
     return n;
 }
 
+inline uint64_t gpu_file_bytes(const std::vector<GpuSlotSize>& classes)
+{
+    uint64_t n = (uint64_t)kGpuWinLayers * gpu_dumb_bytes(kPortraitW, kPortraitH);
+    for (const GpuSlotSize& k : classes)
+        if (!k.group)
+            n += (uint64_t)std::max(0, k.bufs) * gpu_dumb_bytes(gpu_alloc_w(k), gpu_alloc_h(k));
+    return n;
+}
+
 template <int N> struct GpuTails {
     std::vector<glproto::SpansT<N>> tails_, tails_out_;
     std::vector<glproto::Span> lost_spans_;

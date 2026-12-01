@@ -43,6 +43,7 @@ constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 namespace dflt {
 constexpr int kGlUpSpans = 0;
+constexpr long kGlBufKb = 0;
 }
 using namespace dflt;
 }

@@ -254,7 +254,7 @@ constexpr int kGpuCountsTileGlow = 4;
 constexpr long kGpuPoolKb = 145408;
 constexpr std::array<int64_t, 0> kGlRetryNs{};
 constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
-                                 GlRoute::Held, GlRoute::End, GlRoute::CpuFrame, GlRoute::LastWhole};
+                                 GlRoute::Held, GlRoute::End, GlRoute::Layer, GlRoute::LastWhole};
 constexpr uint32_t kGlNeed = 0;
 constexpr const char* kGlExts[] = {"EGL_KHR_fence_sync"};
 constexpr bool kGlFragHigh = false;

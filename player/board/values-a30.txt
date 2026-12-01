@@ -249,7 +249,7 @@ trait kGpuBeginMs 50
 trait kGpuHolds 3
 trait kGpuPoolKb 145408
 trait kGlRetryNs {}
-trait kGlRoutes {Held,End,Held,Held,Held,End,CpuFrame,LastWhole}
+trait kGlRoutes {Held,End,Held,Held,Held,End,Layer,LastWhole}
 trait kGlLoss End
 trait kGlNeed 0
 trait kGlExts {"EGL_KHR_fence_sync"}

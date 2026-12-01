@@ -2029,6 +2029,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                        (gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame ||
                         gl_route(board::GlKey::Part) == board::GlRoute::Layer)),
                   "an end board holds while not up, ends on a loss and draws a direct part on the cpu or its layer");
+    static_assert(gl_route(board::GlKey::Part) != board::GlRoute::Layer || Presenter::kScanCopy,
+                  "a part routed to the screen layer takes the window presenter, which draws its cpu frame there");
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
     ahead_used_ = 0;
     std::fill_n(spent_, 3, 0);

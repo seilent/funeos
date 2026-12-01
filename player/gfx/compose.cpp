@@ -4166,10 +4166,11 @@ void roll_line(uint32_t* h, const typename F::T* sr, int64_t u, int64_t du, int 
     }
 #endif
     TapPair<F> t;
-    for (; k < k1; k++, u += du) {
-        int i = (int)(u >> 16);
+    int32_t w = (int32_t)u, dw = (int32_t)du;
+    for (; k < k1; k++, w += dw) {
+        int i = w >> 16;
         h[k] = t.lerp(sr, std::clamp(i, s0, s1 - 1), std::clamp(i + 1, s0, s1 - 1),
-                      (int)(u >> Filt<F>::kShift) & Filt<F>::kTop);
+                      (w >> Filt<F>::kShift) & Filt<F>::kTop);
     }
 }
 

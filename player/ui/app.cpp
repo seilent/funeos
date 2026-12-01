@@ -692,7 +692,7 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 
 constexpr int kMipBands = 6;
 constexpr int kSpriteBands = 16;
-constexpr int kNpTicksRows = 60;
+constexpr int kNpTicksRows = std::max(60, std_px(fx_div(fx_int(60), fx_int(3))));
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
@@ -28198,7 +28198,7 @@ static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move,
                   layer_in(LayerBlock::Move, kMvUnderArrive),
               "the move layer ids sit in the Move block");
 
-constexpr int kNpStrips = 6, kNpStripRows = 58;
+constexpr int kNpStrips = 6, kNpStripRows = std::max(58, std_px(fx_div(fx_int(58), fx_int(3))));
 
 static_assert(kMvNpStrip > kMvNpArt && kMvNpStrip + kNpStrips <= kMvNpLeave,
               "the now playing strip ids sit between the art and the panes");

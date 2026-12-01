@@ -27,6 +27,7 @@ constexpr uint32_t kGlMaxDraws = 96;
 constexpr int kGlSrcs = 3;
 constexpr uint32_t kGlMixHalf = 1;
 constexpr uint32_t kGlCmdNoClear = 1;
+constexpr uint32_t kGlCmdReadback = 2;
 constexpr float kGlLinOff = -64.0f / 4096;
 
 struct GlRect {

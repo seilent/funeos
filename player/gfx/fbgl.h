@@ -47,12 +47,7 @@ public:
     S turn_target() const { return warp_target(); }
     S screen() const { return mem_.screen(); }
     S last() const { return mem_.last(); }
-    S shown(uint32_t* seq) const
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        *seq = front_seq_;
-        return {};
-    }
+    S shown(uint32_t* seq) const;
 
     bool pan_records() const { return on_; }
     int64_t convert_ns() const { return convert_ns_; }
@@ -155,6 +150,17 @@ public:
     void win_part_end();
     int win_part_b() const { return part_b_; }
     void win_part_posted(int t, uint32_t seq, uint32_t id, glproto::Spans& to);
+    void win_readback(bool on)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        rb_on_ = on && on_;
+    }
+    bool win_mark(uint32_t seq)
+    {
+        if (rb_on_)
+            rb_seq_[seq & 1] = seq;
+        return rb_on_;
+    }
 
 private:
     void note(PresentOp op, Rect r = {})
@@ -197,6 +203,9 @@ private:
     int part_b_ = -1, part_n_ = 0;
     Rect part_rows_[kParts];
     int64_t part_ns_ = 0;
+    bool rb_on_ = false;
+    uint32_t rb_seq_[2] = {};
+    mutable std::vector<uint32_t> rb_px_;
     int64_t vbl_ns_ = 0;
     int64_t conv_ns_ = 0;
     int64_t convert_ns_ = 0;

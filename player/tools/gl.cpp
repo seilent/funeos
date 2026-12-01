@@ -426,6 +426,7 @@ struct Pend {
     uint32_t seq = 0, target = 0;
     void* sync = nullptr;
     std::vector<uint32_t> src;
+    bool back = false;
     bool show = true;
 };
 
@@ -1366,6 +1367,15 @@ void gl_drop(Gpu& g, Buf& b)
 bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 {
     if constexpr (kUp) {
+        if (m.role == gp::Role::Dump) {
+            size_t size = (size_t)m.h * m.pitch;
+            void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            close(fd);
+            if (p == MAP_FAILED)
+                return false;
+            b.img = p;
+            return true;
+        }
         bool cpu = m.role == gp::Role::Layer;
         if (cpu) {
             size_t size = (size_t)m.h * m.pitch;
@@ -1435,9 +1445,11 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 
 void on_import(Gpu& g, const gp::Import& m, int fd)
 {
-    if ((kUp ? (fd >= 0) != (m.role == gp::Role::Layer) : fd < 0) || m.id == 0 || g.bufs.count(m.id) ||
-        (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group) || !m.w || !m.h ||
-        !m.pitch)
+    bool dump = gp::kReadback && m.role == gp::Role::Dump;
+    if ((kUp ? (fd >= 0) != (m.role == gp::Role::Layer || dump) : fd < 0) || m.id == 0 || g.bufs.count(m.id) ||
+        (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group && !dump) || !m.w ||
+        !m.h || !m.pitch || (dump && (m.w != (uint32_t)kW || m.h != (uint32_t)kH || m.pitch != m.w * 4)) ||
+        (gp::kReadback && m.role == gp::Role::Target && (m.w != (uint32_t)kW || m.h != (uint32_t)kH)))
         bad("import", m.type, sizeof m);
     Buf b;
     b.role = m.role;
@@ -1526,6 +1538,22 @@ void show(Gpu& g, const Pend& p)
 {
     Win& w = win();
     Buf& t = g.bufs[p.target];
+    if (p.back) {
+        Buf* d[2] = {};
+        int n = 0;
+        for (auto& e : g.bufs)
+            if (e.second.role == gp::Role::Dump && n < 2)
+                d[n++] = &e.second;
+        if (n < 2)
+            bad("readback with no dump buffers", gp::kFrame, 0);
+        uint32_t* px = (uint32_t*)d[p.seq & 1]->img;
+        g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+        g.gl.ReadPixels(0, 0, (GLsizei)t.w, (GLsizei)t.h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        for (size_t i = 0, e = (size_t)t.w * t.h; i < e; i++) {
+            uint32_t v = px[i];
+            px[i] = (v & 0xFF00FF00u) | (v >> 16 & 0xFF) | (v & 0xFF) << 16;
+        }
+    }
     bool swapped = true;
     if (p.show) {
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1600,6 +1628,7 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c)
     p.seq = seq;
     p.target = c.target;
     p.sync = sync;
+    p.back = c.flags & fd::kGlCmdReadback;
     auto it = g.bufs.find(c.target);
     p.show = it != g.bufs.end() && it->second.role == gp::Role::Target;
     for (uint32_t i = 0; i < c.count; i++)

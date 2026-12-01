@@ -52,7 +52,8 @@ bool ShmFile::make(GpuBuf& b, int w, int h, GpuUse use)
         b.size = bytes;
         return true;
     }
-    b.size = 2 * bytes;
+    bool dump = use == GpuUse::Dump;
+    b.size = dump ? bytes : 2 * bytes;
     char path[256];
     snprintf(path, sizeof path, "%s/gl-%d-%u", dir_.c_str(), (int)getpid(), made_++);
     int rw = ::open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -62,17 +63,18 @@ bool ShmFile::make(GpuBuf& b, int w, int h, GpuUse use)
     }
     char self[32];
     snprintf(self, sizeof self, "/proc/self/fd/%d", rw);
-    int ro = ::open(self, O_RDONLY | O_CLOEXEC);
-    int e = ro < 0 ? errno : 0;
+    int ro = dump ? -1 : ::open(self, O_RDONLY | O_CLOEXEC);
+    int e = !dump && ro < 0 ? errno : 0;
     unlink(path);
     if (!e && ftruncate(rw, (off_t)bytes) != 0)
         e = errno;
     if (!e && fallocate(rw, 0, 0, (off_t)bytes) != 0)
         e = errno;
-    void* p = e ? MAP_FAILED : mmap(nullptr, (size_t)bytes, PROT_READ | PROT_WRITE, MAP_SHARED, rw, 0);
+    void* p = e || dump ? nullptr : mmap(nullptr, (size_t)bytes, PROT_READ | PROT_WRITE, MAP_SHARED, rw, 0);
     if (!e && p == MAP_FAILED)
         e = errno;
-    ::close(rw);
+    if (!dump || e)
+        ::close(rw);
     if (e) {
         fprintf(stderr, "funeos: gl buffer %s of %llu bytes: %s\n", path, (unsigned long long)bytes, strerror(e));
         if (ro >= 0)
@@ -80,7 +82,7 @@ bool ShmFile::make(GpuBuf& b, int w, int h, GpuUse use)
         return false;
     }
     b.px = (uint32_t*)p;
-    b.fd = ro;
+    b.fd = dump ? rw : ro;
     return true;
 }
 

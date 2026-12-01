@@ -10,13 +10,15 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 9;
+constexpr uint32_t kProto = 10;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
 constexpr uint32_t kCapNeed = board::kGlNeed;
 
-enum class Role : uint32_t { Target = 1, Layer = 2, Group = 3 };
+enum class Role : uint32_t { Target = 1, Layer = 2, Group = 3, Dump = 4 };
+
+constexpr bool kReadback = board::kDisplay == board::Display::Fbdev;
 
 struct BufInfo {
     Role role = Role{};
@@ -138,7 +140,8 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         return false;
     BufInfo t = info_of(c.target);
     if ((t.role != Role::Target && t.role != Role::Group) || !rect_in(c.damage, t.w, t.h, false) ||
-        (c.flags & ~kGlCmdNoClear))
+        (c.flags & ~(kGlCmdNoClear | (kReadback ? kGlCmdReadback : 0u))) ||
+        ((c.flags & kGlCmdReadback) && t.role != Role::Target))
         return false;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
@@ -237,10 +240,10 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 9 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
+static_assert(kProto == 10 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
                   sizeof(Hello) == 80 && sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 &&
                   sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392,
-              "the proto 9 wire layout: a layout change needs a kProto bump");
+              "the proto 10 wire layout: a layout change needs a kProto bump");
 static_assert(sizeof(Span) == 12 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
                   offsetof(Span, x1) == 10 &&
                   kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0),

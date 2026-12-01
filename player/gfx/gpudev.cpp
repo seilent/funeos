@@ -563,8 +563,10 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     seq = s.scan_next_seq();
     gpu_seq_ = seq;
     table_->commit(seq, c);
-    if constexpr (Presenter::kScanCopy)
+    if constexpr (Presenter::kScanCopy) {
         gpu_part_srcs(&c);
+        gpu_win_mark(&c, seq);
+    }
     gst_[i] = GState::Gpu;
     gseq_[i] = seq;
     gpu_done_store();

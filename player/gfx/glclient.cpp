@@ -975,7 +975,8 @@ bool GlClient::wait_frame(uint32_t seq)
 
 bool GlClient::import(uint32_t id, int dmabuf, uint32_t w, uint32_t h, uint32_t pitch, uint32_t fourcc, gp::Role role)
 {
-    if (state_ != GlState::Up || id == 0 || (dmabuf < 0 && (board::kGlUpSpans == 0 || role == gp::Role::Layer)) ||
+    if (state_ != GlState::Up || id == 0 ||
+        (dmabuf < 0 && (board::kGlUpSpans == 0 || role == gp::Role::Layer || role == gp::Role::Dump)) ||
         imps_.count(id))
         return false;
     gp::Import m;

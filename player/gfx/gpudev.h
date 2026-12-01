@@ -33,12 +33,13 @@ constexpr uint64_t gpu_dumb_bytes(int w, int h)
 }
 
 constexpr int kGpuWinLayers = board::kDisplay == board::Display::Fbdev ? 2 : 0;
+constexpr int kGpuWinDumps = board::kDisplay == board::Display::Fbdev ? 2 : 0;
 constexpr uint32_t kGpuPartMark = 0xFFFFFFFFu;
 
 inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targets)
 {
     uint64_t n = (uint64_t)targets * gpu_dumb_bytes(kPortraitW, kPortraitH);
-    n += (uint64_t)kGpuWinLayers * GpuAlloc::kCpuCopies * gpu_dumb_bytes(kPortraitW, kPortraitH);
+    n += (uint64_t)(kGpuWinLayers * GpuAlloc::kCpuCopies + kGpuWinDumps) * gpu_dumb_bytes(kPortraitW, kPortraitH);
     for (const GpuSlotSize& k : classes)
         n += (uint64_t)std::max(0, k.bufs) * (k.group ? 1 : GpuAlloc::kCpuCopies) *
              gpu_dumb_bytes(gpu_alloc_w(k), gpu_alloc_h(k));
@@ -47,7 +48,7 @@ inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targ
 
 inline uint64_t gpu_file_bytes(const std::vector<GpuSlotSize>& classes)
 {
-    uint64_t n = (uint64_t)kGpuWinLayers * gpu_dumb_bytes(kPortraitW, kPortraitH);
+    uint64_t n = (uint64_t)(kGpuWinLayers + kGpuWinDumps) * gpu_dumb_bytes(kPortraitW, kPortraitH);
     for (const GpuSlotSize& k : classes)
         if (!k.group)
             n += (uint64_t)std::max(0, k.bufs) * gpu_dumb_bytes(gpu_alloc_w(k), gpu_alloc_h(k));
@@ -63,7 +64,7 @@ template <> struct GpuTails<0> {
 };
 
 template <bool> struct GpuWin {
-    GpuBuf lay_[2];
+    GpuBuf lay_[2], dump_[2];
 };
 
 template <> struct GpuWin<false> {
@@ -87,6 +88,7 @@ public:
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     void gpu_part(const Rect* parts, const Rect* painted, int n);
     void gpu_part_end();
+    void gpu_readback(bool on);
     uint32_t gpu_posted_seq() const;
     uint32_t last_flat_seq() const;
     GpuWhy gpu_why() const;
@@ -126,6 +128,8 @@ protected:
     void gpu_close();
     GpuPost gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t);
     uint32_t* gpu_win_px(int b) const;
+    int gpu_win_dump(int i) const;
+    void gpu_win_mark(GlFrameCmd* c, uint32_t seq);
 
 private:
     enum class GState { Free, Gpu, Ready, Flipping, Shown };

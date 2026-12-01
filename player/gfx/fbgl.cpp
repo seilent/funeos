@@ -386,6 +386,23 @@ void FbGlPresenter::win_settle(std::unique_lock<std::mutex>& lk)
     }
 }
 
+FbGlPresenter::S FbGlPresenter::shown(uint32_t* seq) const
+{
+    int i = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        *seq = front_seq_;
+        i = (int)(front_seq_ & 1);
+        if (!front_seq_ || rb_seq_[i] != front_seq_)
+            return {};
+    }
+    size_t bytes = (size_t)kPortraitW * kPortraitH * sizeof(uint32_t);
+    rb_px_.resize((size_t)kPortraitW * kPortraitH);
+    if (pread(gpu_win_dump(i), rb_px_.data(), bytes, 0) != (ssize_t)bytes)
+        return {};
+    return S{rb_px_.data(), kPortraitW};
+}
+
 int64_t FbGlPresenter::show_at(int64_t now_ms, bool learn) const
 {
     if (!on_)
@@ -534,14 +551,21 @@ bool GpuDevice::gpu_win_open(uint32_t id)
             return false;
         b.id = id++;
     }
+    for (GpuBuf& b : dump_) {
+        if (!alloc_.make(b, kPortraitW, kPortraitH, GpuUse::Dump))
+            return false;
+        b.id = id++;
+    }
     return true;
 }
 
-uint64_t GpuDevice::gpu_win_size() const { return lay_[0].size + lay_[1].size; }
+uint64_t GpuDevice::gpu_win_size() const { return lay_[0].size + lay_[1].size + dump_[0].size + dump_[1].size; }
 
 void GpuDevice::gpu_win_close()
 {
     for (GpuBuf& b : lay_)
+        alloc_.free(b);
+    for (GpuBuf& b : dump_)
         alloc_.free(b);
 }
 
@@ -551,12 +575,15 @@ bool GpuDevice::gpu_win_import(GlClient& g)
     for (const GpuBuf& b : lay_)
         sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch, DRM_FORMAT_XRGB8888,
                                 gp::Role::Layer);
+    for (const GpuBuf& b : dump_)
+        sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch, DRM_FORMAT_XRGB8888,
+                                gp::Role::Dump);
     return sent;
 }
 
 bool GpuDevice::gpu_win_imported(const GlClient& g) const
 {
-    return g.imported(lay_[0].id) && g.imported(lay_[1].id);
+    return g.imported(lay_[0].id) && g.imported(lay_[1].id) && g.imported(dump_[0].id) && g.imported(dump_[1].id);
 }
 
 void GpuDevice::gpu_win_done(GlClient& g)
@@ -592,6 +619,16 @@ void GpuDevice::gpu_win_lost(const GlFrameCmd& c)
 }
 
 uint32_t* GpuDevice::gpu_win_px(int b) const { return lay_[b].px; }
+
+int GpuDevice::gpu_win_dump(int i) const { return dump_[i].fd; }
+
+void GpuDevice::gpu_win_mark(GlFrameCmd* c, uint32_t seq)
+{
+    if (static_cast<Presenter&>(*this).win_mark(seq))
+        c->flags |= kGlCmdReadback;
+}
+
+void GpuDevice::gpu_readback(bool on) { static_cast<Presenter&>(*this).win_readback(on); }
 
 void GpuDevice::gpu_part(const Rect* parts, const Rect* painted, int n)
 {
@@ -680,6 +717,7 @@ GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t
     gseq_[i] = seq;
     gpost_[i] = now_ns();
     gpu_done_store();
+    gpu_win_mark(&c, seq);
     mail_.push_back({seq, c});
     tails_.emplace_back();
     gp::Spans& to = tails_.back();

@@ -10353,6 +10353,9 @@ int run_pool()
     if constexpr (kGpuWinLayers > 0)
         printf("screen layers %d %dx%d buffer %llu\n", kGpuWinLayers, kPortraitW, kPortraitH,
                (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
+    if constexpr (kGpuWinDumps > 0)
+        printf("readback buffers %d %dx%d buffer %llu\n", kGpuWinDumps, kPortraitW, kPortraitH,
+               (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
     if constexpr (GpuAlloc::kCpuCopies > 1)
         printf("cpu written buffers count %d copies, the file and its texture\n", GpuAlloc::kCpuCopies);
     if constexpr (board::kGlBufKb > 0) {
@@ -11680,6 +11683,8 @@ int main(int argc, char** argv)
                 md_every = std::max(1, (m.ms * 60 / 1000 + kMotionDumpMax - 1) / kMotionDumpMax);
                 md_seen = 0;
                 md_n = 0;
+                if constexpr (Presenter::kScanCopy)
+                    p.gpu_readback(true);
             }
             return;
         }
@@ -11703,6 +11708,8 @@ int main(int argc, char** argv)
                     kPortraitH);
             md_done.insert(md_name);
             md_n = -1;
+            if constexpr (Presenter::kScanCopy)
+                p.gpu_readback(false);
             if (std::all_of(md_want.begin(), md_want.end(), [&](const std::string& w) { return md_done.count(w) > 0; }))
                 fprintf(stderr, "funeos: motiondump done, %s/motiondump\n", dirs.run.c_str());
         }

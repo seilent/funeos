@@ -8,6 +8,7 @@
 #include "../core/prof.h"
 #include "../gfx/backdrop.h"
 #include "../gfx/compose.h"
+#include "../gfx/kernels.h"
 #include "tokens.h"
 
 namespace fd {
@@ -1016,7 +1017,7 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
                     copied = true;
                 }
                 for (int j = y; j < e; j++)
-                    copy_px(t.s.px + t.s.index(r.x0, j), cs.px + cs.index(r.x0, j), r.x1 - r.x0);
+                    kern::copy_lines(t.s.px + t.s.index(r.x0, j), cs.px + cs.index(r.x0, j), r.x1 - r.x0);
             }
             y = e;
         }
@@ -2092,7 +2093,7 @@ int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSource
     auto copy_rows = [&](Surface from) {
         for (int y = r.y0; y < r.y1; y++)
             if (!skip || !skip[y])
-                copy_px(t.s.px + t.s.index(r.x0, y), from.px + from.index(r.x0, y), r.x1 - r.x0);
+                kern::copy_lines(t.s.px + t.s.index(r.x0, y), from.px + from.index(r.x0, y), r.x1 - r.x0);
     };
     const Op* n = end + 1 < f.n ? &f.ops[end + 1] : nullptr;
     Rect nc = n ? n->clip.intersect(kScreen) : Rect{};

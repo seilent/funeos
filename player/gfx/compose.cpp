@@ -2353,7 +2353,7 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32
             T* d = dst.row(y);
             if (a <= 0) {
                 if (s != d)
-                    copy_px(d + q.x0, s + q.x0, n);
+                    kern::copy_lines(d + q.x0, s + q.x0, n);
             } else if (a >= 256) {
                 fill_px(d + q.x0, v, n);
             } else if constexpr (std::is_same_v<F, X888>) {
@@ -3496,7 +3496,7 @@ GroundRunCount run888(const SurfaceT<X888, Rows>& dst, Rect c, const GroundRunT<
         uint32_t* d = dst.row(y) + c.x0;
         const uint32_t* p = g.s[0].row(y) + c.x0;
         if (g.n == 1 && a1 >= 256) {
-            copy_px(d, p, n);
+            kern::copy_lines(d, p, n);
         } else if (g.n == 1) {
             kern::weigh_span(d, p, w, n);
         } else {

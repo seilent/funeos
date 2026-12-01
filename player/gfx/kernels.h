@@ -84,6 +84,20 @@ template <class Put> inline void store_lines(uint32_t* d, int n, Put put)
 }
 #endif
 
+template <class T> inline void copy_lines(T* d, const T* s, int n)
+{
+#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+    if constexpr (std::is_same_v<T, uint32_t>) {
+        if (apart(d, s, n)) {
+            volatile uint32_t* v = d;
+            store_lines(d, n, [&](int k) { v[k] = s[k]; });
+            return;
+        }
+    }
+#endif
+    copy_px(d, s, n);
+}
+
 inline void weigh_span(uint32_t* d, const uint32_t* s, const Weigh& w, int n)
 {
     int i = 0;

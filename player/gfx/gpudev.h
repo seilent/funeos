@@ -18,6 +18,27 @@ struct PanDone;
 
 using GpuAlloc = DrmDumb;
 
+constexpr uint64_t kGpuPage = 4096;
+
+constexpr int gpu_alloc_w(const GpuSlotSize& s)
+{
+    return (s.w + GpuAlloc::kWidthAlign - 1) & ~(GpuAlloc::kWidthAlign - 1);
+}
+
+constexpr uint64_t gpu_dumb_bytes(int w, int h)
+{
+    uint64_t pitch = ((uint64_t)w * 4 + GpuAlloc::kPitchAlign - 1) / GpuAlloc::kPitchAlign * GpuAlloc::kPitchAlign;
+    return (pitch * (uint64_t)h + kGpuPage - 1) / kGpuPage * kGpuPage;
+}
+
+inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targets)
+{
+    uint64_t n = (uint64_t)targets * gpu_dumb_bytes(kPortraitW, kPortraitH);
+    for (const GpuSlotSize& k : classes)
+        n += (uint64_t)std::max(0, k.bufs) * gpu_dumb_bytes(gpu_alloc_w(k), gpu_alloc_h(k));
+    return n;
+}
+
 class GpuDevice {
 public:
     void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);

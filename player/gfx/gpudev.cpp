@@ -29,6 +29,21 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         log_info("funeos: gl off: dev/nogpu\n");
         return;
     }
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        uint64_t kb = gpu_pool_bytes(classes, depth2 ? 3 : 2) >> 10, bound = (uint64_t)board::kGpuPoolKb;
+        if (kb > bound) {
+            std::string by;
+            for (const GpuSlotSize& k : classes)
+                by += (by.empty() ? "" : ", ") + std::to_string(k.w) + "x" + std::to_string(gpu_alloc_h(k)) + " " +
+                      std::to_string(k.bufs);
+            crash::end("gl end: pool " + std::to_string(kb) + " KiB over its bound " + std::to_string(bound) +
+                       " KiB, classes " + by);
+            return;
+        }
+        if (kb * 100 > bound * 95)
+            log_info("funeos: gl pool %llu KiB is %llu %% of its bound %llu KiB\n", (unsigned long long)kb,
+                     (unsigned long long)(kb * 100 / bound), (unsigned long long)bound);
+    }
     bool ok = true;
     int ng = depth2 ? 3 : 2;
     for (int i = 0; i < ng; i++)
@@ -42,7 +57,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         for (int j = 0; ok && j < classes[i].bufs; j++, at++) {
             PoolBuf& b = pool_[at];
             b.cls = (int)i;
-            int w = (classes[i].w + GpuAlloc::kWidthAlign - 1) & ~(GpuAlloc::kWidthAlign - 1);
+            int w = gpu_alloc_w(classes[i]);
             ok = ok && classes[i].w > 0 && classes[i].h > 0 &&
                  alloc_.make(b, w, gpu_alloc_h(classes[i]), classes[i].group ? GpuUse::Group : GpuUse::Layer);
             if (ok && b.pitch % GpuAlloc::kPitchAlign) {

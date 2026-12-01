@@ -9932,10 +9932,36 @@ int run_scan(int argc, char** argv)
     return 0;
 }
 
+#ifdef FD_GL
+int run_pool()
+{
+    std::vector<GpuSlotSize> cls = App::gpu_classes();
+    for (size_t i = 0; i < cls.size(); i++) {
+        int w = gpu_alloc_w(cls[i]), h = gpu_alloc_h(cls[i]);
+        printf("class %zu %dx%d alloc %dx%d bufs %d buffer %llu\n", i, cls[i].w, cls[i].h, w, h, cls[i].bufs,
+               (unsigned long long)gpu_dumb_bytes(w, h));
+    }
+    printf("targets 3 %dx%d buffer %llu\n", kPortraitW, kPortraitH,
+           (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
+    uint64_t kb = gpu_pool_bytes(cls, 3) >> 10, bound = (uint64_t)board::kGpuPoolKb;
+    printf("pool %llu KiB bound %llu KiB\n", (unsigned long long)kb, (unsigned long long)bound);
+    if (kb <= bound)
+        return 0;
+    fprintf(stderr, "funeos: gl pool %llu KiB is over its bound %llu KiB\n", (unsigned long long)kb,
+            (unsigned long long)bound);
+    return 1;
+}
+#endif
+
 }
 
 int main(int argc, char** argv)
 {
+#ifdef FD_GL
+    if constexpr (board::kGlLoss == board::GlLoss::End)
+        if (argc > 1 && strcmp(argv[1], "--pool") == 0)
+            return run_pool();
+#endif
     int64_t at_main = clock_ms(CLOCK_BOOTTIME);
     bool safe = argc > 1 && strcmp(argv[1], "--safe") == 0;
     signal(SIGPIPE, SIG_IGN);

@@ -4,12 +4,12 @@
 #include <string>
 
 #include "../board/board.h"
+#include "../board/glkinds.h"
 
 #ifdef FD_FACTS_VALUES
 #include <array>
 #include <type_traits>
 
-#include "../board/glkinds.h"
 #include "../ui/backend.h"
 #include "../ui/tokens.h"
 
@@ -67,6 +67,17 @@ const char* name(board::JackKind v)
         return "Switch";
     case board::JackKind::Extcon:
         return "Extcon";
+    }
+    return nullptr;
+}
+
+[[maybe_unused]] const char* name(board::GlLoss v)
+{
+    switch (v) {
+    case board::GlLoss::Cpu:
+        return "Cpu";
+    case board::GlLoss::End:
+        return "End";
     }
     return nullptr;
 }
@@ -188,17 +199,6 @@ const char* name(board::BackendKind v)
         return "End";
     case board::GlRoute::Layer:
         return "Layer";
-    }
-    return nullptr;
-}
-
-[[maybe_unused]] const char* name(board::GlLoss v)
-{
-    switch (v) {
-    case board::GlLoss::Cpu:
-        return "Cpu";
-    case board::GlLoss::End:
-        return "End";
     }
     return nullptr;
 }
@@ -486,5 +486,8 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kCtlNos", board::kCtlNos);
     text("kCtlMute", board::kCtlMute);
     text("kRemoteSw", board::kRemoteSw);
+#ifdef FD_GL
+    text("kGlLoss", name(board::kGlLoss));
+#endif
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }

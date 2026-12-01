@@ -36,9 +36,16 @@ if ((lsmode == 2)); then
     done
 fi
 [[ $what != values ]] || { "$repo/build/lib/values.sh" "$board" "${board_flags[@]}"; exit 0; }
+glend=0
 if ((lsmode == 0)) && [[ $what != arch ]]; then
     "$repo/build/lib/facts.sh" "$board"
     "$here/tools/boardifs.sh" "$here"
+    [[ -f $out/board.facts ]] || { echo "build.sh: build/lib/facts.sh wrote no $out/board.facts" >&2; exit 1; }
+    glrc=0
+    glv=$("$repo/build/lib/trait.sh" "$board" kGlLoss 2>&1) || glrc=$?
+    ((glrc != 1)) || glv=Cpu
+    ((glrc <= 1)) || { echo "$glv" >&2; exit 1; }
+    [[ $glv != End ]] || glend=1
 fi
 ((lsmode != 1)) || exec {lsfd}>&1 1>&2
 export BOARD=$board
@@ -1066,6 +1073,13 @@ build_host() {
     dbus_for "$bt_out/host"
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
     [[ $board == pb ]] && ((lsmode == 0)) && no_hw nm "$host/funeos"
+    if ((glend && lsmode == 0)) && [[ $htarget == host ]]; then
+        "$host/funeos" --pool > "$host/pool.txt" ||
+            { echo "build.sh: $host/funeos --pool: the gpu pool is over kGpuPoolKb, see $host/pool.txt" >&2; exit 1; }
+        cmp -s "$host/pool.txt" "$here/board/pool-$board.txt" ||
+            { echo "build.sh: player/board/pool-$board.txt is not what $host/funeos --pool prints," \
+                "copy $host/pool.txt there in the same commit" >&2; exit 1; }
+    fi
     if [[ $board == v1 && $htarget == host ]]; then
         generic_out
         engine_out

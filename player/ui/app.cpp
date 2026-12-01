@@ -34887,7 +34887,10 @@ void App::np_part_srcs(bool t8, Rect band)
         rs.push_back(r);
         rs.back().box = b;
     }
-    auto same = [](const InkRec& a, const InkRec& b) { return a.role == b.role && a.part == b.part; };
+    auto same = [t8](const InkRec& a, const InkRec& b) {
+        return a.role == b.role && (a.part == b.part || (t8 && a.part != NowPlaying::kPartStatus &&
+                                                          b.part != NowPlaying::kPartStatus));
+    };
     for (bool joined = true; joined;) {
         joined = false;
         for (size_t i = 0; i < rs.size() && !joined; i++)

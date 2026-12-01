@@ -542,6 +542,21 @@ bool GlClient::start(bool pend_written)
     sock_ = sv[0];
     pid_ = pid;
     reaped_ = false;
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        std::string st = first_line("/proc/" + std::to_string(pid) + "/stat"), mark = cfg_.run_dir + "/funeos-gl.pid";
+        size_t at = st.rfind(')');
+        unsigned long long since = 0;
+        if (at == std::string::npos ||
+            sscanf(st.c_str() + at + 1,
+                   " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu", &since) != 1) {
+            fprintf(stderr, "funeos: gl helper %d start time not read, %s not written\n", (int)pid, mark.c_str());
+        } else {
+            std::string m = std::to_string(pid) + " " + std::to_string(since) + " " + std::to_string(cfg_.uid) + " " +
+                            std::to_string(cfg_.reap_ns / 1000000) + "\n";
+            if (!write_atomic(mark, m.data(), m.size()))
+                fprintf(stderr, "funeos: gl %s not written: %s\n", mark.c_str(), strerror(errno));
+        }
+    }
     hung_written_ = decayed_ = false;
     {
         std::lock_guard<std::mutex> l(wmu_);
@@ -863,6 +878,8 @@ void GlClient::service()
         int st = 0;
         if (cfg_.reap(pid_, &st) == pid_) {
             reaped_ = true;
+            if constexpr (board::kGlLoss == board::GlLoss::End)
+                unlink((cfg_.run_dir + "/funeos-gl.pid").c_str());
             log_info("funeos: gl helper %d reaped, exit %d signal %d\n", (int)pid_,
                      WIFEXITED(st) ? WEXITSTATUS(st) : -1, WIFSIGNALED(st) ? WTERMSIG(st) : 0);
             if (WIFSIGNALED(st)) {

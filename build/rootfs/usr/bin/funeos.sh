@@ -11,6 +11,8 @@ log=$t/funeos.log
 boot=$r/tmp/funeos-boot
 late_s=30
 runs=$d/runs
+gls=$d/glstuck
+glp=$t/funeos-gl.pid
 net=$d/crashnet
 crashes=$t/funeos.crashes
 hmax=226304
@@ -120,7 +122,7 @@ say() {
 num() {
     local v= x=
     [ -r "$1" ] && read -r v x < "$1"
-    [ -z "$build" ] || [ "$1" != "$runs" ] || [ "$x" = "$build" ] || v=0
+    [ -z "$build" ] || { [ "$1" != "$runs" ] && [ "$1" != "$gls" ]; } || [ "$x" = "$build" ] || v=0
     case $v in
         ''|*[!0-9]*|0?*) v=0 ;;
         ??????????*) v=999999999 ;;
@@ -159,6 +161,49 @@ down_mark() {
 put_n() {
     [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
     echo "$1${build:+ $build}" > "$runs.$$.tmp" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
+}
+
+gl_fam() {
+    [ $fam = dx160 ] || [ $fam = mt8590 ]
+}
+
+gl_there() {
+    local n v x
+    [ "$(pstart "$1")" = "$2" ] || return 1
+    v=
+    while read -r n v x; do
+        [ "$n" = Uid: ] && break
+        v=
+    done 2> /dev/null < "/proc/$1/status"
+    [ "$v" = "$3" ]
+}
+
+gl_stuck() {
+    local p= s= u= ms= x i=0 k
+    gl_fam && [ -f "$glp" ] || return 1
+    read -r p s u ms x 2> /dev/null < "$glp"
+    rm -f "$glp"
+    for x in "$p" "$s" "$u" "$ms"; do
+        case $x in ''|*[!0-9]*) say "gl helper mark $glp unreadable"; return 1 ;; esac
+    done
+    while gl_there "$p" "$s" "$u" && [ $i -lt $(((ms + 999) / 1000)) ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    gl_there "$p" "$s" "$u" || return 1
+    k=$(($(num "$gls") + 1))
+    if ! { echo "$k${build:+ $build}" > "$gls.$$.tmp" && sync && mv -f "$gls.$$.tmp" "$gls" && sync; }; then
+        tell "gl helper $p still there $ms ms after the player, stuck count $k not written to $gls"
+        crash_dead "gl stuck count not written" "The crash record is not written."
+    fi
+    say "gl helper $p still there $ms ms after the player, stuck count $k"
+    return 0
+}
+
+gl_restart() {
+    case $fam in
+        *) say "no gl restart for $fam, the crash net goes on" ;;
+    esac
 }
 
 alive() {
@@ -256,7 +301,7 @@ hexok() {
 }
 
 crash_take() {
-    local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z tok=0
+    local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z tok=0 ge=
     crec=0
     [ -L "$f" ] && f=
     if [ "$1" = left ] || [ "$1" = 0 ]; then
@@ -300,6 +345,7 @@ crash_take() {
             case "$a $b $z" in
                 "crash 1 funeos") pl=1 s= p= ;;
                 "crash 1 "*) pl=0 ;;
+                "gl end"*) ge="$a $b $z" ;;
             esac
             [ $pl = 1 ] || continue
             case $a in
@@ -311,6 +357,8 @@ crash_take() {
     if hexok "$s"; then
         hexok "$p" || p=none
         say "exit $1, crash record sig $s pc $p in crash.log"
+    elif gl_fam && [ -n "$ge" ]; then
+        say "exit $1, $ge in crash.log"
     else
         say "exit $1, no player record in crash.log"
     fi
@@ -783,6 +831,7 @@ marks() {
         [ "$board" = ap80 ] && grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null &&
             { echo boot 2> /dev/null > "$r/proc/jz/reset/reset" || say "boot not written to /proc/jz/reset/reset"; }
         [ $fam = ap80 ] && rm -f "$d/crashnet.build"
+        gl_fam && rm -f "$gls"
         true > "$t/funeos.n0"
         say healthy
     fi
@@ -2708,6 +2757,10 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         elif [ $mx -ge 3 ]; then
             crashnet $mx memory
         fi
+        if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
+            say "gl helper stuck $(num "$gls") times in this build"
+            crash_dead "gl helper stuck twice" "The graphics driver stopped twice."
+        fi
         if [ -n "$resc" ]; then
             rpass
             continue
@@ -2782,6 +2835,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         cpu_floor
         [ $fam != ap80 ] && [ $fam != mt8590 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
+        gl_stuck && gl_restart
         if [ -e "$t/funeos.rescue" ]; then
             hand=
             [ "$(find "$t/funeos.rescue" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.rescue" ] &&

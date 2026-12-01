@@ -1559,6 +1559,12 @@ void NowPlaying::ring_states(bool* on, const char** names, bool* text) const
     }
 }
 
+void NowPlaying::ring_center(int i, fx& x, fx& y) const
+{
+    x = kRingX[i];
+    y = ring_y();
+}
+
 void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
 {
     prof::Scope pn(prof::NpRings);
@@ -1574,7 +1580,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
         Ink ink(c, InkRole::Row, i ? kPartRings : kPartShuffle);
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
-        fx ra = fx_mul(rest ? rest_look_.ring[i].ra : focused ? kOne : idle, parts_.rings << 8);
+        fx ra = fx_mul(rest ? rest_look_.ring[i].ra : idle, parts_.rings << 8);
         fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
         int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
         draw_ring_press(c, glyphs_, size, stroke, cx, cy, press_[i].look(now), parts_.rings);
@@ -3345,8 +3351,8 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
         r.one = !text[i] && !strcmp(names[i], "repeatOne");
         r.name = names[i];
         r.shown = ring_shown(i);
-        r.q = quad_dim_ && !r.focus && r.look == 0;
-        r.ra = r.focus || r.q || !r.shown ? kOne : idle_q;
+        r.q = quad_dim_ && r.look == 0;
+        r.ra = r.q || !r.shown ? kOne : idle_q;
         r.qa = r.q && r.shown ? alpha256(idle) : 256;
         r.text = text[i];
     }

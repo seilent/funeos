@@ -606,6 +606,7 @@ public:
     Act event(const Event& e, int64_t now);
     Act pad(PadKey k, int64_t now);
     int ring_focus() const { return title_focus_ ? -1 : ring_; }
+    void ring_center(int i, fx& x, fx& y) const;
     bool idle() const { return idle_; }
     void mark_times() { seek_dirty_ = true; }
     void cancel_touch()

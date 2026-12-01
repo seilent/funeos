@@ -74,6 +74,7 @@ enum GpuClass : int {
     kClsNpGlow,
     kClsNpMix,
     kClsNpSnap,
+    kClsNpStrip,
     kClsTileGlow,
     kGpuClasses
 };
@@ -171,7 +172,7 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case gl::NpStatus:
         return {kClsNpStatus, 2};
     case gl::NpStrip:
-        return {kClsNpTicks, 2};
+        return {kClsNpStrip, 2};
     case gl::Tile:
         return {kClsTile, 2};
     case gl::WordA:

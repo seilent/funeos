@@ -237,15 +237,31 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
-enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Pivot, Np, Count };
+enum class LayerBlock : uint8_t {
+    Home,
+    HomeItems,
+    Move,
+    Overlay,
+    Hud,
+    Band,
+    Adjust,
+    Saver,
+    Tail,
+    Pivot,
+    Np,
+    NpStrip,
+    Count
+};
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
-                                                            {80, 16},  {96, 16},  {112, 16}};
+                                                            {80, 16},  {96, 16},  {112, 16}, {298, 15}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
 constexpr bool layer_in(LayerBlock b, uint16_t id) { return layer_ids(b).has(id); }
+
+constexpr bool move_block(uint16_t id) { return layer_in(LayerBlock::Move, id) || layer_in(LayerBlock::NpStrip, id); }
 
 constexpr bool layer_ids_apart()
 {
@@ -2848,6 +2864,10 @@ private:
     void page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p);
     void np_part_srcs(bool t8, Rect band = kScreen);
     bool np_part_strips(bool t8, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band);
+    void np_cut_draw(Canvas& cv, Rect c, bool t8);
+    void np_cut_owe(Rect c, bool t8);
+    void np_cuts_back();
+    void np_cuts_restore();
     void np_land_cols(bool t8, uint32_t was, int y0, int y1);
     Xform np_role_xf(Xform xf, InkRole r) const;
     void np_home_render(Rect band);
@@ -3353,6 +3373,7 @@ private:
     Rect press_rows(PageId id, int row);
     bool gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
     void np_band_put(GpuLayer& n, int64_t& budget, int64_t left);
+    void np_owed_put(GpuLayer& n);
     void np_band_add(Rect b);
     template <int K = 0> bool np_flat_owe();
     void np_band_drop();
@@ -4508,6 +4529,9 @@ private:
         std::vector<NpPiece> np_pieces;
         std::vector<NpStrip> np_strips;
         Layer np_strip{0, 0};
+        std::vector<Rect> np_cuts, np_owed, np_cut_rows;
+        std::vector<int> np_lead;
+        bool np_cut_t8 = false;
         uint32_t np_pieces_gen = 0;
         int np_z[4] = {};
         int np_part_a[NowPlaying::kParts] = {};

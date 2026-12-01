@@ -126,6 +126,10 @@ template <class T> struct ArtKeep {
 
 enum class InkRole : uint8_t { Plane, Sub, Tile, Row, Own, Stray };
 
+constexpr uint32_t kAnyPart = ~0u;
+
+constexpr uint32_t part_bit(int part) { return part >= 0 && part < 32 ? 1u << part : 0u; }
+
 struct InkRec {
     Rect box;
     InkRole role = InkRole::Stray;
@@ -182,7 +186,12 @@ public:
         rec_ = s.rec;
         rec_on_ = s.on;
     }
-    void set_only(InkRole role, int part) { only_ = (int)role << 8 | part; }
+    void set_only(InkRole role, uint32_t parts)
+    {
+        only_ = (int)role;
+        only_parts_ = parts;
+    }
+    void set_only(InkRole role, int part) = delete;
     void end_only() { only_ = -1; }
 
     void fill(Rect r, uint32_t rgb);
@@ -229,6 +238,7 @@ private:
     InkRec rec_;
     bool rec_on_ = false;
     int only_ = -1;
+    uint32_t only_parts_ = 0;
 };
 
 template <class F, class L>

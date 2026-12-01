@@ -1239,11 +1239,6 @@ void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::ve
         draw_press_glow(c, g, holes);
 }
 
-int ring_halo(int d)
-{
-    return std::max(1, (int)(((int64_t)tok::vol_glowRing * d + tok::vol_ring / 2) / tok::vol_ring));
-}
-
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256)
 {
     draw_ring_press(c, g, d, stroke, cx, cy, lit, a256, ring_halo(d), 0, kOne);

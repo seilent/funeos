@@ -64,7 +64,7 @@ void InkRecs::add(Rect box, const InkRec& k)
 
 template <class F, class L> bool CanvasT<F, L>::take(Rect r)
 {
-    if (only_ >= 0 && !(rec_on_ && ((int)rec_.role << 8 | rec_.part) == only_))
+    if (only_ >= 0 && !(rec_on_ && (int)rec_.role == only_ && (only_parts_ & part_bit(rec_.part))))
         return false;
     if (recs_)
         recs_->add(r.intersect(clip_), rec_on_ ? rec_ : InkRec{});

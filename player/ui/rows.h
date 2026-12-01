@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -311,7 +312,10 @@ bool tile_glow_build(int w, int h, int src, int hole, Coverage& out);
 void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes, int a);
 void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes = {});
 void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::vector<Rect>& holes);
-int ring_halo(int d);
+constexpr int ring_halo(int d)
+{
+    return std::max(1, (int)(((int64_t)tok::vol_glowRing * d + tok::vol_ring / 2) / tok::vol_ring));
+}
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256 = 256);
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256, int halo,
                      int spread, fx halo_a);

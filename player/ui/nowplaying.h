@@ -317,6 +317,7 @@ public:
     Rect art_rect() const;
     bool art_split_ok() const { return !variant_ && !lyrics_mode_ && !drag_.live && drag_.d == 0 && !slide_busy(); }
     void set_art_skip(bool on) { art_skip_ = on; }
+    void set_art_hole(bool on) { art_hole_ = on; }
     void render_art(Canvas& c, int64_t now, int x, int y);
     const Image* art_tile(int64_t now);
     const Image* art_shown();
@@ -1135,7 +1136,7 @@ private:
     PressGlow title_glow_;
     const Image* art_drawn_ = nullptr;
     int art_a_ = 256;
-    bool art_skip_ = false;
+    bool art_skip_ = false, art_hole_ = false;
     uint32_t art_track_ = kNone;
     int64_t art_from_ = -1;
     bool seeking_ = false, seek_dirty_ = false;
@@ -1284,6 +1285,28 @@ private:
     bool rest_owed_ = true;
     int64_t rest_at_ = 0;
 };
+
+constexpr int np_strip_lines() { return std::max(np_lay().next_count, np_lay().next_nav_count); }
+
+constexpr int np_strip_parts() { return (board::kGlUpSpans > 0 ? 12 : 9) + np_strip_lines(); }
+
+constexpr int np_strip_rows()
+{
+    int ring = std_px(tok::npRing), w = ring + 2 * ring_halo(ring);
+    int one = (std_to_px(tok::npRepeatOneR) + kOne - 1) >> kFxBits;
+    int side = w - w / 2 + std::max(w / 2, one + std_px(tok::npRepeatOne) / 2);
+    int next = face_rows(std::max(std_text_px(NowPlaying::kNextRole.size), std_text_px(role::npCount.size)));
+    int from = face_rows(std_text_px(role::sectionLabel.size)), art = std_px(np_lay().art);
+    int rows = from + art + w + 2 * side + np_strip_lines() * next;
+    int glow = std_px(tok::pressGlowDilate) + std_px(tok::pressGlow);
+    int title = face_rows(std_text_px(NowPlaying::kTitleRole.size)) + 2 * glow;
+    int plane = face_rows(std_text_px(NowPlaying::kArtistRole.size)) +
+                face_rows(std_text_px(NowPlaying::kAlbumRole.size)) + w + title;
+    int t7 = plane + np_strip_parts();
+    int t8 = std_px(tok::npBarHeight) + 2 * face_rows(std_text_px(NowPlaying::kTimeRole.size)) +
+             (board::kGlUpSpans > 0 ? plane + np_strip_parts() : np_strip_parts() - 1);
+    return rows + std::max(t7, t8);
+}
 
 struct NpSrc : FrameSources {
     NowPlaying* np = nullptr;

@@ -706,6 +706,9 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 constexpr int kMipBands = 6;
 constexpr int kSpriteBands = 16;
 constexpr int kNpTicksRows = std::max(60, std_px(fx_div(fx_int(60), fx_int(3))) + 2);
+constexpr int kNpStrips = np_strip_parts(), kNpStripRows = np_strip_rows(), kNpRoleParts = 255;
+static_assert(NowPlaying::kParts <= 32 && NowPlaying::kParts < kNpRoleParts,
+              "every now playing part has its bit in the ink filter, none is the role's");
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
@@ -3785,6 +3788,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpMix].group = board::kGlUpSpans == 0;
     s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsNpSnap].group = board::kGlUpSpans == 0;
+    s[kClsNpStrip] = {gl::kScreenSlotW, kNpStripRows + 2};
     if constexpr (board::kGlUpSpans > 0) {
         s[kClsNpFlat] = {gl::kScreenSlotW, gl::kScreenSlotH};
         s[kClsNpFlat].group = true;
@@ -7563,6 +7567,7 @@ void App::turn_land(int64_t now)
 
 void App::np_end()
 {
+    np_cuts_restore();
     std::vector<uint8_t>().swap(np_alpha_);
     np_.hold_lines(false, now_);
     np_ring_ = Layer(0, 0);
@@ -7760,6 +7765,7 @@ void App::np_release(int64_t at)
 
 void App::np_return(int64_t now)
 {
+    np_cuts_restore();
     if (player_)
         player_->let_tail();
     np_wait_ = np_pend_ = np_owed_ = flip_np_ = false;
@@ -26962,7 +26968,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
 {
     if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id))
         return &app.home_src_;
-    if (layer_in(LayerBlock::Move, id))
+    if (move_block(id))
         return &app.move_src_;
     if (layer_in(LayerBlock::Overlay, id))
         return &app.over_src_;
@@ -27143,7 +27149,7 @@ bool App::Twins::source(const Op& o, GlSrc& s) const
         return app->pivot_source(o, s);
     if (layer_in(LayerBlock::Overlay, o.layer))
         return app->over_source(o, s);
-    return layer_in(LayerBlock::Move, o.layer) && app->move_source(o, s);
+    return move_block(o.layer) && app->move_source(o, s);
 }
 
 App::GpuLayer* App::Twins::twin(uint16_t layer)
@@ -27154,7 +27160,7 @@ App::GpuLayer* App::Twins::twin(uint16_t layer)
         return app->pivot_gpu(pivot_role(layer));
     if (layer_in(LayerBlock::Overlay, layer))
         return app->over_lowers() ? app->over_gpu(over_role(layer)) : nullptr;
-    int r = layer_in(LayerBlock::Move, layer) ? app->move_role(layer) : 0;
+    int r = move_block(layer) ? app->move_role(layer) : 0;
     return r ? &app->gpu_mv_[r - gl::MvB0] : nullptr;
 }
 
@@ -27173,7 +27179,7 @@ int App::Twins::key(uint16_t layer) const
         return pivot_role(layer);
     if (layer_in(LayerBlock::Overlay, layer))
         return app->over_lowers() ? over_role(layer) : 0;
-    return layer_in(LayerBlock::Move, layer) ? app->move_role(layer) : 0;
+    return move_block(layer) ? app->move_role(layer) : 0;
 }
 
 int App::Twins::refused(const Op& o) const
@@ -28886,23 +28892,30 @@ namespace {
 
 constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, kMvPivRow = 36, kMvTail = 37,
                    kMvWord = 40, kMvZoom = 42, kMvLeaveWord = 44, kMvFade = 46, kMvNpRing = 50, kMvNpTicks = 51,
-                   kMvNpStatus = 52, kMvNpArt = 53, kMvNpStrip = 54, kMvNpLeave = 60, kMvNpArrive = 61,
-                   kMvUnderLeave = 62, kMvUnderArrive = 63;
+                   kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60, kMvNpArrive = 61, kMvUnderLeave = 62,
+                   kMvUnderArrive = 63, kMvNpStrip = layer_ids(LayerBlock::NpStrip).first;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvFade + 3) &&
                   layer_in(LayerBlock::Move, kMvUnderArrive),
               "the move layer ids sit in the Move block");
-
-constexpr int kNpStrips = 6, kNpStripRows = std::max(58, std_px(fx_div(fx_int(58), fx_int(3))));
-
-static_assert(kMvNpStrip > kMvNpArt && kMvNpStrip + kNpStrips <= kMvNpLeave,
-              "the now playing strip ids sit between the art and the panes");
-static_assert(kNpStripRows + 2 <= kNpTicksRows, "the strip layer and its border fit the ticks slot class it shares");
+static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
 
 bool np_layered(int part)
 {
     return part == NowPlaying::kPartStatus || part == NowPlaying::kPartBar || part == NowPlaying::kPartTimeL ||
            part == NowPlaying::kPartTimeR;
+}
+
+int np_class(bool t8, const InkRec& r)
+{
+    return (int)r.role << 8 | (t8 && r.part != NowPlaying::kPartStatus ? kNpRoleParts : r.part);
+}
+
+int np_class_rank(int cls) { return (cls >> 8) << 9 | ((cls & 255) == kNpRoleParts ? 0 : (cls & 255) + 1); }
+
+uint32_t np_class_parts(int cls)
+{
+    return (cls & 255) == kNpRoleParts ? kAnyPart & ~part_bit(NowPlaying::kPartStatus) : part_bit(cls & 255);
 }
 
 constexpr uint16_t kPivStrips[6] = {kPivStripA, kPivStripB, kPivStripC, kPivStripD, kPivStripE, kPivStripF};
@@ -29277,6 +29290,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         if (np_pane_early())
             bind(pane_id(true), OpKind::Quad);
     }
+    if (np)
+        np_owed_put(gpu_mv_[gl::Np - gl::MvB0]);
     for (int role : {(int)gl::MvB0, (int)gl::MvB1, (int)gl::Np, (int)gl::Under}) {
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
         bool drawn = std::any_of(f.ops, f.ops + f.n,
@@ -29364,6 +29379,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
             uint32_t ver = n.ver;
             a.np_snap_failed_ = false;
             a.np_delta_ok_ = a.np_snap_now(true);
+            if (board::kGlUpSpans == 0 && n.ver != ver)
+                a.mv_.np_owed = a.mv_.np_cuts;
             if (a.np_delta_ok_ || n.ver != ver)
                 a.np_snap_tries_ = 0;
             if (a.np_snap_failed_)
@@ -30075,8 +30092,11 @@ void App::np_pose_take()
 
 void App::np_pose_end()
 {
-    if (std::exchange(np_pose_, false))
-        np_band_drop();
+    if (!std::exchange(np_pose_, false))
+        return;
+    for (Rect r : std::exchange(mv_.np_owed, {}))
+        np_band_add(r);
+    np_band_drop();
 }
 
 void App::np_fill(int64_t& budget, int64_t allow)
@@ -30167,6 +30187,7 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
             int64_t budget = a.backend_.tick_budget();
             if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
                 a.backend_.upload(gl::Np, n, budget);
+            a.np_owed_put(n);
             a.np_band_put(n, budget, budget);
             return 1;
         }
@@ -30804,6 +30825,23 @@ template <int K> bool App::np_flat_owe()
     l.owed = true;
     log_info("funeos: gl np band rect over the snapshot, %s\n", move_.live() ? "in a motion" : "at rest");
     return true;
+}
+
+void App::np_owed_put(GpuLayer& n)
+{
+    std::vector<Rect>& owed = mv_.np_owed;
+    if (owed.empty() || n.v.m != mask_of(content_))
+        return;
+    int top = n.rows >= n.t.h ? kPortraitH : std::max(0, n.rows - 1);
+    std::vector<Rect> put;
+    for (Rect r : owed) {
+        r.y1 = std::min(r.y1, top);
+        if (n.painted && !n.over && !r.empty())
+            put.push_back(r);
+    }
+    int64_t budget = INT64_MAX;
+    gpu_put_rects(gl::Np, n, put, budget, false);
+    owed = std::move(put);
 }
 
 void App::np_band_add(Rect b)
@@ -35627,6 +35665,9 @@ void App::np_part_srcs(bool t8, Rect band)
     m.np_pieces_gen = content_gen_;
     if (content_recs_.gen != content_gen_) {
         m.np_strips.clear();
+        fonts_.begin_frame(-1);
+        np_cuts_back();
+        fonts_.begin_frame(kGlyphCap);
         if (!std::exchange(m.np_gen_said, true))
             fprintf(stderr, "funeos: np parts of move %u: the records are of gen %u, the layer is at %u\n", m.seq,
                     content_recs_.gen, content_gen_);
@@ -35645,10 +35686,7 @@ void App::np_part_srcs(bool t8, Rect band)
         rs.push_back(r);
         rs.back().box = b;
     }
-    auto same = [t8](const InkRec& a, const InkRec& b) {
-        return a.role == b.role && (a.part == b.part || (t8 && a.part != NowPlaying::kPartStatus &&
-                                                          b.part != NowPlaying::kPartStatus));
-    };
+    auto same = [t8](const InkRec& a, const InkRec& b) { return np_class(t8, a) == np_class(t8, b); };
     for (bool joined = true; joined;) {
         joined = false;
         for (size_t i = 0; i < rs.size() && !joined; i++)
@@ -35670,7 +35708,7 @@ void App::np_part_srcs(bool t8, Rect band)
         grew = false;
         for (size_t i = 0; i < cuts.size() && !grew; i++) {
             for (size_t j = i + 1; j < cuts.size() && !grew; j++)
-                if (cuts[i].y0 < cuts[j].y1 && cuts[j].y0 < cuts[i].y1) {
+                if (cuts[i].y0 <= cuts[j].y1 && cuts[j].y0 <= cuts[i].y1) {
                     cuts[i] = cuts[i].unite(cuts[j]);
                     cuts.erase(cuts.begin() + (ptrdiff_t)j);
                     grew = true;
@@ -35707,11 +35745,11 @@ void App::np_part_srcs(bool t8, Rect band)
             continue;
         Rect b = r.box;
         bool lost = false;
-        int y = b.y0, cls = (int)r.role << 8 | r.part;
+        int y = b.y0, cls = np_class(t8, r);
         size_t first = m.np_pieces.size();
         for (size_t k = 0; k < cuts.size() && !lost; k++) {
             Rect c = cuts[k].intersect(b);
-            if (c.empty())
+            if (c.empty() || (cut && k < m.np_lead.size() && m.np_lead[k] == cls))
                 continue;
             int s = -1;
             for (size_t i = 0; cut && i < m.np_strips.size(); i++)
@@ -35738,105 +35776,232 @@ void App::np_part_srcs(bool t8, Rect band)
 bool App::np_part_strips(bool t8, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band)
 {
     MoveCtx& m = mv_;
+    auto skip = [t8](const InkRec& r) { return !t8 && np_layered(r.part); };
+    bool flat = t8 && board::kGlUpSpans > 0;
+    std::vector<int> lead(cuts.size(), -1);
+    for (size_t k = 0; k < cuts.size() && !flat; k++)
+        for (const InkRec& r : rs) {
+            int cls = np_class(t8, r);
+            if (!skip(r) && !r.box.intersect(cuts[k]).empty() &&
+                (lead[k] < 0 || np_class_rank(cls) < np_class_rank(lead[k])))
+                lead[k] = cls;
+        }
     std::vector<MoveCtx::NpStrip> want;
-    int rows = 0;
     for (size_t k = 0; k < cuts.size(); k++)
         for (const InkRec& r : rs) {
-            int key = (int)k << 16 | (int)r.role << 8 | r.part;
-            if ((!t8 && np_layered(r.part)) || r.box.intersect(cuts[k]).empty() ||
-                std::any_of(want.begin(), want.end(), [&](const MoveCtx::NpStrip& t) { return t.key == key; }))
+            int cls = np_class(t8, r), key = (int)k << 16 | cls;
+            Rect in = r.box.intersect(cuts[k]);
+            if (skip(r) || in.empty() || cls == lead[k])
                 continue;
-            want.push_back({cuts[k], rows, key});
-            rows += cuts[k].y1 - cuts[k].y0 + 1;
+            Rect at{cuts[k].x0, in.y0, cuts[k].x1, in.y1};
+            auto t = std::find_if(want.begin(), want.end(), [&](const MoveCtx::NpStrip& w) { return w.key == key; });
+            if (t == want.end())
+                want.push_back({at, 0, key});
+            else
+                t->at = t->at.unite(at);
         }
-    auto kept = [&] {
-        if (want.size() != m.np_strips.size() || m.np_strip.buf.pix.empty())
-            return false;
-        for (size_t i = 0; i < want.size(); i++) {
-            const MoveCtx::NpStrip &a = want[i], &b = m.np_strips[i];
-            if (a.key != b.key || a.row != b.row || a.at.x0 != b.at.x0 || a.at.y0 != b.at.y0 || a.at.x1 != b.at.x1 ||
-                a.at.y1 != b.at.y1 || !a.at.intersect(band).empty())
-                return false;
-        }
-        return true;
-    };
-    if (want.empty() || kept()) {
-        if (want.empty()) {
-            m.np_strips.clear();
-            m.np_strip = Layer(0, 0);
-        }
-        return true;
+    int rows = 0;
+    for (MoveCtx::NpStrip& t : want) {
+        t.row = rows;
+        rows += t.at.y1 - t.at.y0 + 1;
     }
-    m.np_strips.clear();
-    m.np_strip = Layer(0, 0);
+    auto eq = [](const Rect& a, const Rect& b) {
+        return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1;
+    };
+    auto of = [](const std::vector<MoveCtx::NpStrip>& v, size_t k) {
+        std::vector<size_t> o;
+        for (size_t i = 0; i < v.size(); i++)
+            if (v[i].key >> 16 == (int)k)
+                o.push_back(i);
+        return o;
+    };
+    std::vector<int> from(cuts.size(), -1), src(want.size(), -1);
+    for (size_t k = 0; k < cuts.size(); k++)
+        for (size_t j = 0; j < m.np_cuts.size() && from[k] < 0; j++) {
+            if (m.np_cut_t8 != t8 || !eq(cuts[k], m.np_cuts[j]) || lead[k] != m.np_lead[j] ||
+                !cuts[k].intersect(band).empty())
+                continue;
+            std::vector<size_t> a = of(want, k), b = of(m.np_strips, j);
+            bool same = a.size() == b.size();
+            for (size_t i = 0; same && i < a.size(); i++)
+                same = (want[a[i]].key & 0xFFFF) == (m.np_strips[b[i]].key & 0xFFFF) &&
+                       eq(want[a[i]].at, m.np_strips[b[i]].at);
+            if (!same)
+                continue;
+            from[k] = (int)j;
+            for (size_t i = 0; i < a.size(); i++)
+                src[a[i]] = (int)b[i];
+        }
+    bool all = cuts.size() == m.np_cuts.size() && want.size() == m.np_strips.size();
+    for (size_t k = 0; all && k < cuts.size(); k++)
+        all = from[k] == (int)k;
+    if (all)
+        return true;
 #ifdef FD_GL
     np_strip_gen_++;
 #endif
+    fonts_.begin_frame(-1);
     uint8_t* mask = mask_of(content_);
-    if (!mask || mask_size(content_) != pix_of(content_).size() || (int)want.size() > kNpStrips ||
+    if ((!want.empty() && (!mask || mask_size(content_) != pix_of(content_).size())) || (int)want.size() > kNpStrips ||
         rows - 1 > kNpStripRows) {
+        np_cuts_back();
+        m.np_strips.clear();
+        m.np_strip = Layer(0, 0);
+        fonts_.begin_frame(kGlyphCap);
         if (!std::exchange(m.np_strips_said, true))
             fprintf(stderr,
                     "funeos: np strips of move %u: %zu strips over %d rows, the strip layer holds %d over %d%s\n",
                     m.seq, want.size(), rows - 1, kNpStrips, kNpStripRows, mask ? "" : ", the layer has no mask");
         return false;
     }
-    m.np_strips = std::move(want);
-    m.np_strip = Layer(kPortraitW, rows - 1);
-    Surface s = content_.surface(), d = m.np_strip.surface();
-    std::vector<Pix> px;
-    std::vector<uint8_t> mk;
-    fonts_.begin_frame(-1);
+    for (Rect c : m.np_cuts) {
+        if (std::any_of(cuts.begin(), cuts.end(), [&](const Rect& k) { return rect_inside(c, k); }))
+            continue;
+        Canvas cv = layer_canvas(content_);
+        np_cut_draw(cv, c, m.np_cut_t8);
+        np_cut_owe(c, m.np_cut_t8);
+    }
+    bool place = !want.empty() && want.size() == m.np_strips.size() && m.np_strip.buf.h == rows - 1;
+    for (size_t i = 0; place && i < want.size(); i++)
+        place = want[i].row == m.np_strips[i].row && (src[i] < 0 || src[i] == (int)i);
+    Layer old(0, 0);
+    if (!place) {
+        std::swap(old, m.np_strip);
+        if (!want.empty())
+            m.np_strip = Layer(kPortraitW, rows - 1);
+    }
+    std::vector<MoveCtx::NpStrip> was = std::exchange(m.np_strips, std::move(want));
+    Surface s = content_.surface(), d = m.np_strip.surface(), o = old.surface();
+    for (size_t i = 0; !place && i < m.np_strips.size(); i++) {
+        if (src[i] < 0)
+            continue;
+        const MoveCtx::NpStrip &t = m.np_strips[i], &f = was[(size_t)src[i]];
+        Rect c = cuts[(size_t)(t.key >> 16)];
+        for (int y = 0; y < t.at.y1 - t.at.y0; y++) {
+            std::copy_n(o.row(f.row + y) + c.x0, c.x1 - c.x0, d.row(t.row + y) + c.x0);
+            std::copy_n(old.mask.data() + o.index(c.x0, f.row + y), c.x1 - c.x0,
+                        m.np_strip.mask.data() + d.index(c.x0, t.row + y));
+        }
+    }
     for (size_t k = 0; k < cuts.size(); k++) {
+        if (from[k] >= 0)
+            continue;
         Rect c = cuts[k];
         size_t w = (size_t)(c.x1 - c.x0);
-        px.resize(w * (size_t)(c.y1 - c.y0));
-        mk.resize(px.size());
-        for (int y = c.y0; y < c.y1; y++) {
-            std::copy_n(s.row(y) + c.x0, w, px.data() + (size_t)(y - c.y0) * w);
-            std::copy_n(mask + s.index(c.x0, y), w, mk.data() + (size_t)(y - c.y0) * w);
-        }
         for (const MoveCtx::NpStrip& t : m.np_strips) {
             if (t.key >> 16 != (int)k)
                 continue;
             Canvas cv = layer_canvas(content_);
-            cv.set_bound(c);
-            cv.set_clip(c);
-            cv.set_only((InkRole)(t.key >> 8 & 255), t.key & 255);
-            if (t8) {
-                np_.render(cv, m.t0, false, false, buf_ground(content_), NpParts{}, c);
-            } else {
-                NpParts q;
-                q.back = 0;
-                np_.set_art_skip(m.np_art);
-                np_.render(cv, now_, false, false, tok::key_layer, q, c);
-                np_.set_art_skip(false);
-            }
-            for (int y = c.y0; y < c.y1; y++) {
-                int to = t.row + y - c.y0;
+            cv.set_only((InkRole)(t.key >> 8 & 255), np_class_parts(t.key & 0xFFFF));
+            np_cut_draw(cv, t.at, t8);
+            for (int y = t.at.y0; y < t.at.y1; y++) {
+                int to = t.row + y - t.at.y0;
                 std::copy_n(s.row(y) + c.x0, w, d.row(to) + c.x0);
                 std::copy_n(mask + s.index(c.x0, y), w, m.np_strip.mask.data() + d.index(c.x0, to));
             }
         }
-        for (int y = c.y0; y < c.y1; y++) {
-            std::copy_n(px.data() + (size_t)(y - c.y0) * w, w, s.row(y) + c.x0);
-            std::copy_n(mk.data() + (size_t)(y - c.y0) * w, w, mask + s.index(c.x0, y));
+        if (lead[k] >= 0 || flat) {
+            Canvas cv = layer_canvas(content_);
+            if (lead[k] >= 0)
+                cv.set_only((InkRole)(lead[k] >> 8), np_class_parts(lead[k]));
+            np_cut_draw(cv, c, t8);
         }
+        np_cut_owe(c, t8);
     }
     fonts_.begin_frame(kGlyphCap);
+    m.np_cuts = cuts;
+    m.np_lead = std::move(lead);
+    m.np_cut_t8 = t8;
     return true;
+}
+
+void App::np_cut_draw(Canvas& cv, Rect c, bool t8)
+{
+    cv.set_bound(c);
+    cv.set_clip(c);
+    np_.set_art_hole(true);
+    if (t8) {
+        np_.render(cv, mv_.t0, false, false, buf_ground(content_), NpParts{}, c);
+    } else {
+        NpParts q;
+        q.back = 0;
+        np_.set_art_skip(mv_.np_art);
+        np_.render(cv, now_, false, false, tok::key_layer, q, c);
+        np_.set_art_skip(false);
+    }
+    np_.set_art_hole(false);
+}
+
+void App::np_cut_owe(Rect c, bool t8)
+{
+    if (t8 && board::kGlUpSpans > 0)
+        return;
+    auto owe = [c](std::vector<Rect>& v) {
+        if (std::none_of(v.begin(), v.end(), [&](const Rect& r) { return rect_inside(c, r); }))
+            v.push_back(c);
+    };
+    owe(mv_.np_cut_rows);
+#ifdef FD_GL
+    owe(mv_.np_owed);
+#endif
+}
+
+void App::np_cuts_back()
+{
+    MoveCtx& m = mv_;
+    for (Rect c : m.np_cuts) {
+        Canvas cv = layer_canvas(content_);
+        np_cut_draw(cv, c, m.np_cut_t8);
+        np_cut_owe(c, m.np_cut_t8);
+    }
+    m.np_cuts.clear();
+    m.np_lead.clear();
+}
+
+void App::np_cuts_restore()
+{
+    MoveCtx& m = mv_;
+    if (m.np_cuts.empty())
+        return;
+    content_gen_++;
+#ifdef FD_GL
+    content_ver_++;
+    if (!np_pose_)
+        m.np_owed.clear();
+#endif
+    fonts_.begin_frame(-1);
+    for (Rect c : m.np_cuts) {
+        if (!m.np_cut_t8) {
+            Canvas cv = np_canvas();
+            np_cut_draw(cv, c, false);
+        }
+#ifdef FD_GL
+        if (m.np_cut_t8 && board::kGlUpSpans > 0)
+            continue;
+        if (np_pose_)
+            m.np_owed.push_back(c);
+        else
+            np_band_add(c);
+#endif
+    }
+    fonts_.begin_frame(kGlyphCap);
+    m.np_cuts.clear();
+    m.np_lead.clear();
 }
 
 void App::np_land_cols(bool t8, uint32_t was, int y0, int y1)
 {
-    std::vector<Rect> bands;
+    std::vector<Rect> cut = std::exchange(mv_.np_cut_rows, {}), bands;
     uint16_t pane = t8 ? kMvNpLeave : pane_id(true);
     for (const MoveCtx::NpPiece& p : mv_.np_pieces)
         if (p.layer == pane)
             bands.push_back(p.src);
     FrameScratch& sc = backend_.scratch();
     if (!t8) {
-        ink_cols_land(sc, np_buf_ref(mv_.arrive), was, bands.data(), (int)bands.size(), y0, y1);
+        LayerRef r = np_buf_ref(mv_.arrive);
+        ink_cols_land(sc, r, was, bands.data(), (int)bands.size(), y0, y1);
+        for (const Rect& c : cut)
+            ink_cols_land(sc, r, r.gen, bands.data(), (int)bands.size(), c.y0, c.y1);
         return;
     }
 #ifdef FD_GL
@@ -35845,6 +36010,8 @@ void App::np_land_cols(bool t8, uint32_t was, int y0, int y1)
 #endif
     LayerRef r = np_buf_ref(mv_.leave);
     ink_cols_land(sc, sc.leave_cols, r, was, bands.data(), (int)bands.size(), y0, y1);
+    for (const Rect& c : cut)
+        ink_cols_land(sc, sc.leave_cols, r, r.gen, bands.data(), (int)bands.size(), c.y0, c.y1);
     ink_cols_fill(sc, sc.leave_cols, r);
 }
 

@@ -226,7 +226,7 @@ trait kDeviceName "fune a30"
 trait kPlayerPkg 0
 trait kPlayerFile ""
 trait kUsbMaker "fune"
-trait kGpuCounts {16,2,2,2,2,8,4,16,4,2,6,2,2,2,2,2,6,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,2,2,2}
+trait kGpuCounts {16,2,2,2,2,8,4,16,4,2,6,2,2,2,2,2,4,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,2,2,2,2}
 trait kGpuCountsTileGlow 4
 trait kGlId 1030
 trait kGlLibDir "/system/lib"
@@ -250,7 +250,7 @@ trait kGpuPaintRate 0
 trait kGpuPaintTick 552960
 trait kGpuBeginMs 50
 trait kGpuHolds 3
-trait kGpuPoolKb 149504
+trait kGpuPoolKb 159584
 trait kGlRetryNs {}
 trait kGlRoutes {Held,End,Held,Held,Held,End,Layer,LastWhole}
 trait kGlLoss End
@@ -260,7 +260,7 @@ trait kGlFragHigh 0
 trait kGlBoard 2
 trait kGlLoader Dl
 trait kGlBufDir "/dev/funeos-gl"
-trait kGlBufKb 150528
+trait kGlBufKb 160608
 trait kGlUpSpans 384
 trait kWebId 0
 trait kSwapKeys 1

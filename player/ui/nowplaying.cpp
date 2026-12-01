@@ -1809,6 +1809,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_text(c, album_role().style(), t.album_title, to64(tok::npTextX), px(tok::npAlbumY) + top_dy,
                   alpha256(album_role().alpha) * parts.top >> 8, text_clip);
     }
+    if ((art_hole_ || art_skip_) && art_cover)
+        c.ground({ax, ay, ax + side, ay + side}, under);
     int aa = parts.content;
     {
         Ink art(c, InkRole::Tile, kPartArt);

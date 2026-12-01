@@ -253,6 +253,13 @@ serif_cut() {
     mv "$part" "$dst"
 }
 
+faces_check() {
+    local whl=$cache/fonttools-$ft_ver-py3-none-any.whl
+    fetch "$ft_url" "$whl" "$ft_sha"
+    env LC_ALL=C PYTHONPATH="$whl" python3 -s "$here/tools/facebox.py" "$here/gfx/font.h" "$here/gfx/font.cpp" \
+        "$tokens" "$out/fonts" "$fall" > "$out/facebox.txt"
+}
+
 unpack() {
     local url=$1 sha=$2 dir=$3 name
     name=$(basename "$dir").tar.gz
@@ -504,6 +511,7 @@ deps() {
         fetch "$cjk_url" "$fall/default.otf" "$cjk_sha"
         fetch "$hangul_url" "$fall/Korean.ttf" "$hangul_sha"
     fi
+    faces_check
     if [[ -z $stock_root ]]; then
         rm -rf "$out/fallback"
         cp -a "$fall" "$out/fallback"

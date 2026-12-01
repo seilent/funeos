@@ -809,6 +809,9 @@ std::string App::link_settings(int64_t now, bool web, bool rich) const
         shown.usb_mode = UsbMode::Audio;
     if (!board::kUsbCleared)
         shown.usb_mode = UsbMode::Dock;
+    std::shared_ptr<const Snapshot> s = link_library();
+    if (!web && shown.artists == ArtistsBy::Album && s && s->tracks() && !link_artist_list())
+        shown.artists = ArtistsBy::Track;
     std::string out, all = prefs_text(shown);
     size_t at = 0;
     while (at < all.size()) {

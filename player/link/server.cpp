@@ -309,7 +309,7 @@ uint32_t LinkServer::lib_rev()
     uint32_t f = app_.link_favorites_rev();
     bool swap = s != lib_.lock() || a != artists_.lock() || (!a && by_album_);
     if (swap || l != lists_.lock() || f != fav_rev_) {
-        if (by_album_ != (a != nullptr))
+        if (swap)
             settings_first();
         lib_ = s;
         lists_ = l;
@@ -1653,6 +1653,8 @@ bool LinkServer::settings_push(Peer& p, int64_t now)
 void LinkServer::settings_first()
 {
     int64_t now = clock_().mono;
+    for (RowBuild& r : rows_)
+        r.made = false;
     refresh(now, false, false);
     for (auto& p : peers_)
         if (p->hello && !p->refused && p->s->open() && !p->s->web_pending()) {

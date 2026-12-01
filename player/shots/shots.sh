@@ -449,3 +449,20 @@ if [[ -n ${FUNEOS_SHOT_SERIES:-} ]]; then
     ((series_rows)) ||
         { echo "build.sh: FUNEOS_SHOT_SERIES $FUNEOS_SHOT_SERIES has no rows in shots/series.txt" >&2; exit 2; }
 fi
+bt_page_shot() {
+    [[ $1 == bt* || $1 == navbar:*:pairing* || $1 == navbar:*:pairpress* || $1 == navbar:*:bt || $1 == navbar:*:bt:* ||
+        $1 == ringpress:*:npbt* || $1 == ringpress:*:pairbt* || $1 == rowpress:*:bt* ]]
+}
+bt_cleared=$("$repo/build/lib/trait.sh" "$board" kBtCleared) || { echo "build.sh: no kBtCleared for $board" >&2; exit 2; }
+if [[ $bt_cleared != 1 ]]; then
+    bt_kept=()
+    for sh in "${shot_list[@]}"; do
+        bt_page_shot "$sh" || bt_kept+=("$sh")
+    done
+    shot_list=("${bt_kept[@]}")
+    bt_kept=()
+    for sh in "${nav_list[@]}"; do
+        bt_page_shot "${sh#*=}" || bt_kept+=("$sh")
+    done
+    nav_list=("${bt_kept[@]}")
+fi

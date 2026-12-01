@@ -3461,6 +3461,19 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool wait = key_src == Src::Remote && k != Ev::VolUpRelease && k != Ev::VolDownRelease;
         acts.push_back({at, [&app, k, nav, key_src](int t) { app.event({k, t, 0, 0, key_src, nav}, t); }, wait});
     };
+    bool bt_rowless = false;
+    auto bt_row = [&] {
+        int i = 0, n = app.home_items_count();
+        while (i < n && strcmp(app.home_item_name(i), "bluetooth") != 0)
+            i++;
+        if (i == n) {
+            bt_rowless = true;
+            return;
+        }
+        for (int k = 1; k <= i; k++)
+            key(900 - (i - k) * 120, Ev::KnobCw);
+        key(1000, Ev::KnobSelect);
+    };
     auto tab = [&](int at, Ev k, bool coarse) {
         if (!board::kHasNav || board::kPrevNextVol) {
             acts.push_back({at, [&app, k](int t) { app.event({k, t}, t); }});
@@ -6493,8 +6506,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         } else if (what == "pairing" || what == "pairpress") {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Pairing, t); }});
             at = 3400;
             if (what == "pairpress")
@@ -6507,8 +6519,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             if (what == "bt") {
                 app.set_bt(&shot_bt_send);
                 acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
-                key(900, Ev::KnobCw);
-                key(1000, Ev::KnobSelect);
+                bt_row();
                 key(2600, Ev::PlayDouble);
                 at = 3600;
             } else {
@@ -7953,8 +7964,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         } else if (ring.rfind("npbt", 0) == 0) {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             key(2600, Ev::PlayDouble);
             at = 3600;
             x = np_x[ring.back() - '0'];
@@ -7983,8 +7993,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         } else if (ring == "pairbt") {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Pairing, t); }});
             at = 3400;
             x = canvas_w() / 2;
@@ -8065,8 +8074,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         auto bt_open = [&](std::vector<std::string> fl, int pivot) {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app, fl](int t) { shot_model(app, fl, t); }});
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             acts.push_back({2400, [&app, pivot](int t) { app.bt_page().open(pivot, t); }});
             return 3400;
         };
@@ -8491,8 +8499,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             }
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             if (has(fl, "t5")) {
                 acts.push_back({2400, [&app](int t) { app.bt_page().open(0, t); }});
                 acts.push_back({2600, [&app, pivot](int t) { app.bt_page().switch_pivot(pivot, t); }});
@@ -8702,8 +8709,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             if (!has(fl, "nostream"))
                 fl.push_back("active");
             model(0, fl);
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             key(2600, Ev::PlayDouble);
             end = 2600 + ms;
         } else if (kind == "btvar") {
@@ -8766,8 +8772,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                      : how == "settings" ? std::vector<std::string>{"last"}
                      : how == "np"       ? std::vector<std::string>{"active"}
                                          : std::vector<std::string>{});
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             acts.push_back({2400, [&app, hp](int t) { app.bt_page().open(hp ? BtPage::Headphones : BtPage::Phone, t); }});
             if (how == "toast") {
                 acts.push_back({2600, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(250)}, t); }});
@@ -8802,8 +8807,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         } else if (kind == "bteq") {
             std::vector<std::string> fl = rest(2);
             model(0, has(fl, "headphones") ? std::vector<std::string>{"headphones"} : std::vector<std::string>{});
-            key(900, Ev::KnobCw);
-            key(1000, Ev::KnobSelect);
+            bt_row();
             std::string how;
             for (const char* m : {"custom", "band", "edit", "file", "save", "saved", "delete", "rename", "goff", "graphic", "gband",
                                   "gtop", "gpreset"})
@@ -9561,6 +9565,11 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a black field BACKGROUND BLACK, "
                         "a trackartist field ARTISTS TRACK ARTIST; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
+        return 2;
+    }
+    if (bt_rowless) {
+        fprintf(stderr, "funeos: shot %s opens the Bluetooth page from its home item, which this board does not list\n",
+                asked.c_str());
         return 2;
     }
     if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play" && !lit) {

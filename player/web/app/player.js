@@ -12,6 +12,7 @@ const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
 const GAIN_MB = 5100;
 const SEEK_MS = 500;
 const CUE_MS = 300;
+const ART = 144;
 const LIBRARY = ':library';
 const PICK = ':through';
 const FAVORITES = 'Playlists/favorites.m3u8';
@@ -81,6 +82,7 @@ export class Player {
     this.cueT = 0;
     this.play = null;
     this.kept = null;
+    this.metaRow = null;
     this.ears = new Set();
     this.sleepT = 0;
     this.sleep = null;
@@ -129,9 +131,38 @@ export class Player {
         this.kept = null;
       else if (this.play && !this.holding && r)
         this.kept = { row: r, ms: this.position(), playing: !this.audio.paused, s: this.seen };
+      this.metaRow = undefined;
       this.stop('lost');
     });
     addEventListener('pagehide', () => this.stop('page left'));
+    const ms = navigator.mediaSession;
+    if (ms) {
+      const t = app.transport;
+      const acts = {
+        play: () => {
+          if (!this.play || this.audio.paused)
+            t.send('toggle');
+        },
+        pause: () => {
+          if (this.play && !this.audio.paused)
+            t.send('toggle');
+        },
+        previoustrack: () => t.send('prev'),
+        nexttrack: () => t.send('next'),
+        seekto: (d) => t.send('seek', { seekMs: Math.round(d.seekTime * 1000) }),
+      };
+      for (const [name, fn] of Object.entries(acts))
+        ms.setActionHandler(name, (d) => {
+          if (this.app.browser())
+            fn(d);
+        });
+      const again = () => {
+        this.metaRow = undefined;
+        this.meta();
+      };
+      app.music.art.on(again);
+      app.on('authed', again);
+    }
   }
 
   make() {
@@ -193,8 +224,32 @@ export class Player {
   }
 
   changed() {
+    this.meta();
     for (const fn of this.ears)
       fn();
+  }
+
+  meta() {
+    const ms = navigator.mediaSession;
+    if (!ms)
+      return;
+    const r = this.app.browser() ? this.row() : null;
+    if (r !== this.metaRow) {
+      this.metaRow = r;
+      const tags = r ? { title: r.name || '', artist: r.artist || '', album: r.album || '' } : null;
+      ms.metadata = tags ? new MediaMetadata(tags) : null;
+      if (!r && ms.setPositionState)
+        ms.setPositionState();
+      if (r)
+        this.app.music.art.get(r.first, ART).then((url) => {
+          if (url && this.metaRow === r)
+            ms.metadata = new MediaMetadata(Object.assign({ artwork: [{ src: url, type: 'image/jpeg' }] }, tags));
+        });
+    }
+    ms.playbackState = !r ? 'none' : this.play && !this.audio.paused ? 'playing' : 'paused';
+    const d = this.duration();
+    if (r && this.play && d > 0 && ms.setPositionState)
+      ms.setPositionState({ duration: d / 1000, position: Math.min(this.position(), d) / 1000 });
   }
 
   active() {
@@ -610,6 +665,7 @@ export class Player {
       return;
     this.sentAt = Date.now();
     this.app.push('WEB_PLAYED', { playId: this.play.id, positionMs: this.position(), playing: !this.audio.paused, seek: !!seek });
+    this.meta();
   }
 
   refused(e) {

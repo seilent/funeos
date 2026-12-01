@@ -2201,11 +2201,10 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             if constexpr (kRowsLayout) {
                 prof::Scope pw(prof::FrameRows);
                 Rect r = clip.intersect(t.clip).intersect(t.s.rect());
-                if (!sc.mv_rows) {
+                if (!sc.mv_rows)
                     sc.mv_rows = std::make_unique<CoverRows>();
-                    sc.mv_rows->keep = true;
-                }
                 CoverRows& cr = *sc.mv_rows;
+                cr.keep = sc.mv_keep;
                 cover_rows_begin(cr, t.s, r);
                 for (int k = pl->vb; k < pl->v1; k++) {
                     const Op& q = f.ops[k];

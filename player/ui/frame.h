@@ -360,7 +360,7 @@ struct FrameScratch {
     uint64_t mix_px = 0;
     uint32_t mix_runs = 0, fold_rows = 0, run_rows = 0, mixed_rows = 0, joined_rows = 0, key_px = 0, pane_g = 0;
     uint32_t mv_runs = 0, mv_folds = 0;
-    bool mv_used = false;
+    bool mv_used = false, mv_keep = true;
     Surface rows_out{};
     Rect rows_done;
     Tone tone[2];

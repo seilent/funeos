@@ -10190,6 +10190,12 @@ void App::mv_tick(int64_t now)
         return;
     }
     uint64_t want = mv_key();
+    auto keep = [this](bool on) {
+        FrameScratch& sc = backend_.scratch();
+        if (sc.mv_keep && !on)
+            sc.drop_mv();
+        sc.mv_keep = on;
+    };
     if (mv_img_set_ && mv_img_key_ != want) {
         if (mv_img_)
             room_freed();
@@ -10197,8 +10203,10 @@ void App::mv_tick(int64_t now)
         mv_map_.clear();
         mv_img_set_ = false;
     }
-    if (saver_.mv_ground_image() && saver_.mv_ground_key() != want)
+    if (saver_.mv_ground_image() && saver_.mv_ground_key() != want) {
         saver_.mv_dip(now);
+        keep(false);
+    }
     if (mv_asked_ && mv_asked_ != want) {
         bd_src_->mv(MvAsk{});
         mv_asked_ = 0;
@@ -10217,6 +10225,7 @@ void App::mv_tick(int64_t now)
     };
     bool clear = !saver_.mv_ground_image() || saver_.mv_ground_key() == want;
     if (!mv_img_set_ && clear && mv_asked_ != want && mv_fail_ != want && (mv_held_ != want || now >= mv_held_until_)) {
+        keep(false);
         if (!saver_.mv_ground_image())
             backend_.scratch().drop_mv();
         int w = Saver::mv_w(), h = Saver::mv_h();
@@ -10264,8 +10273,10 @@ void App::mv_tick(int64_t now)
         bd_src_->mv_rush(want);
         mv_rushed_ = want;
     }
-    if (mv_img_set_ && saver_.mv() && saver_.visible(now))
+    if (mv_img_set_ && saver_.mv() && saver_.visible(now)) {
         saver_.mv_ground(mv_img_, mv_img_key_, mv_map_, now);
+        keep(saver_.mv_ground_image() && saver_.mv_ground_key() == want);
+    }
 }
 
 const char* App::saver_block() const

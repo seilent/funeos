@@ -76,7 +76,7 @@ start() {
     local name=$1 out=$run/$1.log
     shift
     rotate "$out"
-    "$@" 3>&- < /dev/null >> "$out" 2>&1 &
+    nice -n $((0 - $(nice))) "$@" 3>&- < /dev/null >> "$out" 2>&1 &
     [ "$name" = udhcpc ] || echo "$! $*" > "$run/$name.pid"
     say "start $name $!"
 }
@@ -363,6 +363,7 @@ cmd_up() {
     fi
     if ! wait_for 3 sock; then
         say "up: no control socket"
+        reap udhcpc wpa_supplicant
         echo "up failed"
         exit 0
     fi

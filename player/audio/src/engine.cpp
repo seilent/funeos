@@ -2635,8 +2635,7 @@ void Engine::decode_loop()
                 }
             }
         }
-        bool scaled = st && stretch_start_.load(std::memory_order_relaxed);
-        uint32_t rec = st ? (scaled ? kChunkBytes * kStretchUnity / speed : kChunkBytes) / fb : frames;
+        uint32_t rec = st ? kChunkBytes * kStretchUnity / speed / fb : frames;
         StreamSource* cs = ra->current_stream();
         if (cs && !ending) {
             uint64_t len = dec->length();
@@ -2668,7 +2667,7 @@ void Engine::decode_loop()
         bool turned = rate == ring_rate && ring_.passed(turn_at);
         uint64_t nice_rate = turned ? rate : std::max(rate, rate != ring_rate ? ring_rate : turn_from);
         uint32_t nice_mark = refill_mark(nice_rate);
-        uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate, scaled ? speed : kStretchUnity);
+        uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate, speed);
         if (!high || !slow_ok)
             pace.arm(false);
         uint32_t put_new = ring_put_ - pace.put;
@@ -2831,7 +2830,7 @@ void Engine::decode_loop()
                 put(r);
                 if (pace.measuring())
                     pace.committed(ring_.head() - r->size, ring_put_ - m * fb, cpu_now() - pace.from,
-                                   int64_t(m) * 1000000000 / f.rate * (scaled ? speed : kStretchUnity) / kStretchUnity);
+                                   int64_t(m) * 1000000000 / f.rate * speed / kStretchUnity);
                 pace.from = -1;
                 fresh = false;
                 gap_end = false;

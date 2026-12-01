@@ -481,7 +481,6 @@ public:
     void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
     void set_full_gen(bool on) { full_gen_.store(on, std::memory_order_relaxed); }
     void set_prep_cut(bool on) { prep_cut_.store(on, std::memory_order_relaxed); }
-    void set_stretch_start(bool on) { stretch_start_.store(on, std::memory_order_relaxed); }
     void set_codec_ramp(const char* szc_param, int pcm_ms, int ramp_ms)
     {
         szc_param_ = szc_param;
@@ -698,7 +697,6 @@ private:
     std::atomic<bool> rate_drop_{false};
     std::atomic<bool> full_gen_{true};
     std::atomic<bool> prep_cut_{true};
-    std::atomic<bool> stretch_start_{false};
     std::atomic<int> drop_wait_ms_{0};
     const char* szc_param_ = "";
     int szc_fd_ = -1, pcm_mute_ms_ = 0, ramp_mute_ms_ = 0;

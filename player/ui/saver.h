@@ -935,7 +935,7 @@ private:
     std::shared_ptr<const Image> mv_g_;
     std::vector<uint32_t> mv_map_;
     uint64_t mv_key_ = 0;
-    uint32_t mv_gen_ = 0, mv_slot_gen_ = 0;
+    uint32_t mv_gen_ = 0, mv_slot_gen_ = 0, mv_drew_gen_ = 0;
     mutable uint32_t mv_drop_ = 0;
     uint32_t mv_late_ = 0, mv_lost_ = 0;
     int64_t mv_late_ms_ = 0;
@@ -951,7 +951,7 @@ private:
     int mv_clk_rate_ = 1024;
     int mv_card_was_ = 0;
     bool mv_await_ = false;
-    MvPose mv_last_, mv_turn_;
+    MvPose mv_last_, mv_turn_, mv_drew_pose_;
     MvWalk mv_walk_;
     struct MvTakes {
         std::shared_ptr<const MvPlan> plan;
@@ -960,7 +960,8 @@ private:
         std::vector<MvTake> shots;
     };
     mutable MvTakes mv_takes_[2];
-    int64_t mv_turn_at_ = -1, mv_in_at_ = -1, mv_open_at_ = -1, mv_land_at_ = -1, mv_halt_at_ = -1;
+    int64_t mv_turn_at_ = -1, mv_in_at_ = -1, mv_open_at_ = -1, mv_land_at_ = -1, mv_halt_at_ = -1,
+            mv_drew_pos_ = -1, mv_drew_at_ = -1, mv_drew_gap_ = 0;
     std::shared_ptr<const Words> mv_words_;
     std::shared_ptr<MvPlanJob> mv_job_, mv_wide_;
     bool mv_wide_ran_ = false;

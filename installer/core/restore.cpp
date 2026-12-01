@@ -450,6 +450,7 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         fb.reboot();
         return again();
     }
+    r3_back_ = true;
     if (j_.has("lock_start") && fb_var(fb, "unlocked", ok) == "no") {
         j_.add("lock_done", unix_text());
         j_.add("locked", unix_text());

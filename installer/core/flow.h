@@ -184,7 +184,8 @@ private:
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
     bool adb_ours(Adb& a, const Seen& s, Step& w, std::string* got = nullptr);
-    Step session_lost(const Seen& s);
+    Step session_lost(const Seen& s, bool restore = false);
+    Step restore_wait(const UsbDevice& d);
     bool fb_ours(Fastboot& fb, const Seen& s, Step& w);
     Step power_off();
     Step desync(Fastboot& fb, const std::string& what, bool flush);
@@ -267,17 +268,18 @@ private:
     Journal j_;
     std::string want_, kind_, serial_, folder_, run_id_, gate_text_, none_;
     Gate gate_ = Gate::None;
+    UnitKind restore_kind_ = UnitKind::None;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
-    bool r2_refused_ = false;
+    bool r2_refused_ = false, r3_back_ = false;
     std::vector<std::string> reads_;
-    std::string noserial_id_, fb_known_;
+    std::string noserial_id_, fb_known_, restore_id_;
     uint64_t noserial_at_ = 0;
     std::vector<DeviceFile> walk_;
     bool walked_ = false, hb_moved_ = false;
     std::string hb_, lock_owner_, lock_boot_, loader_boot_, unread_id_, boot_, pid_, net_;
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
     int unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
-    uint64_t boot_wait_at_ = 0, loader_at_ = 0;
+    uint64_t boot_wait_at_ = 0, loader_at_ = 0, restore_at_ = 0;
     std::string gl_pid_;
     uint64_t gl_at_ = 0, gl_seen_ = 0;
     bool model_checked_ = false;

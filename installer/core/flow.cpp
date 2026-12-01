@@ -19,15 +19,20 @@ namespace fd::inst {
 namespace {
 
 constexpr uint64_t kAllowMs = 1000, kBatteryMs = 30000, kSpaceMs = 5000, kSlowMs = 2000, kConnectMs = 5000;
-constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kSayMs = 30000;
+constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kSayMs = 30000, kRestoreWaitMs = 30000;
 constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000, kGlUpMs = 3000;
 constexpr uint64_t kSpaceSpare = 1ull << 30;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
-constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kFaultGoneMs = 2000;
+constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kFaultGoneMs = 10000, kFbGoneMs = 2000;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
 constexpr const char* kNoChoice = "No backup choice is recorded on this computer; backing up the Small set.";
+constexpr const char* kRestoringAndroid = "The player may be restoring Android: leave the cable in and run restore "
+                                          "android again once it shows Android or funeOS.";
+constexpr const char* kRestoringLocked = "The player may be restoring Android. Once it shows funeOS, run restore "
+                                         "locked again; if it shows its loader or Android, install funeOS again, then "
+                                         "run restore locked.";
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
 constexpr uint64_t kBootWaitMs = 600000, kFsckWaitMs = 120000, kWdtResetMs = 60000;
 constexpr uint64_t kModeWaitMs = kFsckWaitMs + kWdtResetMs;
@@ -404,7 +409,14 @@ Flow::Step Flow::now()
 
 Flow::Step Flow::reconnect()
 {
-    if (flash_done()) {
+    if (io_.ui.cancelled())
+        return again();
+    if (kind_ == "r1" && j_.has("restore_asked")) {
+        none_line(std::string(kWipePrompt) + " " + kDarkScreen);
+        present(Gate::Wait, none_ + " " + kScreenOff);
+        return again(kSlowMs);
+    }
+    if (flash_done() && none_ != kUnplugged) {
         io_.log.line("the player left the bus after the F writes: a restart");
         if (none_.empty())
             none_line(kAfterWrites);
@@ -456,7 +468,7 @@ Flow::Step Flow::fb_fault(Fastboot& fb, const std::string& part)
         io_.log.line("fastboot: no answer to " + f.cmd + " in " + secs + " s");
         return again();
     }
-    if (gone(fb.id(), kFaultGoneMs))
+    if (gone(fb.id(), kFbGoneMs))
         return reconnect();
     if (f.status == FbStatus::OutTimeout) {
         j_.add("fb_wedged", f.cmd);
@@ -522,11 +534,14 @@ Flow::Step Flow::cancelled()
 std::string Flow::state_name() const
 {
     if (!bound_)
-        return "Nothing on the player was changed.";
+        return "This run changed nothing on the player.";
+    bool back = j_.has("gpt_written") || (kind_ == "r3" && (r3_back_ || j_.has("vbmeta_zero")));
     if (kind_ == "r1" || kind_ == "r2" || kind_ == "r3")
         return j_.has("done") || j_.has("full_stock_restored") ? "Android runs on the player."
                : j_.has("locked")                             ? "The player is locked again and starts Android."
-               : j_.has("gpt_written")                        ? "The original partition table is back; Android starts."
+               : back                                         ? "The original partition table is back; Android starts."
+               : kind_ == "r1" && j_.has("restore_asked")     ? kRestoringAndroid
+               : kind_ == "r3" && j_.has("end_written")       ? kRestoringLocked
                                                               : "funeOS is on the player as before.";
     if (j_.has("handed"))
         return "funeOS waits on the player's other copy for INSTALL FUNEOS; Android stays on its own copy.";
@@ -624,13 +639,15 @@ Flow::Step Flow::wait_state(const Seen& s)
     if (s.state == "units-unread")
         return fail(s.why);
     if (s.state == "none") {
+        restore_at_ = 0;
         if (!none_since_)
             none_since_ = io_.clock.now_ms() + 1;
         if (want_ == "r2" && io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
         } else if (!seen_) {
             show(Gate::Plug);
-        } else if (none_ == kAfterWrites && flash_done() && io_.clock.now_ms() + 1 - none_since_ >= kOffBusMs) {
+        } else if (none_ == kUnplugged ||
+                   (none_ == kAfterWrites && flash_done() && io_.clock.now_ms() + 1 - none_since_ >= kOffBusMs)) {
             wait_line(kUnplugged);
         } else {
             std::string t = none_.empty() ? std::string(kScreenOff) : none_ + " " + kScreenOff;
@@ -684,12 +701,17 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
     if (st != AdbState::Connected) {
         std::string text = "The player's adb did not connect (" + a.error() + ").";
         a.close();
-        if (leaving)
+        if (leaving) {
             w = loader_wait(text);
-        else
+        } else if (kind_ == "r1" && j_.has("restore_asked")) {
+            io_.log.line("restore: " + text);
+            w = lost() ? reconnect() : restore_wait(s.dev);
+        } else {
             w = gone(s.dev.id, kFaultGoneMs, s.kind) ? reconnect() : fail(text);
+        }
         return false;
     }
+    restore_at_ = 0;
     if (gate_ == Gate::Allow)
         gate_ = Gate::None;
     if (leaving) {
@@ -760,24 +782,47 @@ bool Flow::adb_ours(Adb& a, const Seen& s, Step& w, std::string* got)
     return false;
 }
 
-Flow::Step Flow::session_lost(const Seen& s)
+Flow::Step Flow::session_lost(const Seen& s, bool restore)
 {
+    std::string tail = restore ? std::string(" ") + kDarkScreen : std::string();
+    std::string what = restore ? ": adb did not connect, " : ": serial unread, ";
     if (++unanswered_ < kLostMax) {
-        io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
-        wait_line(s.kind == UnitKind::Funeos ? "funeOS reconnects its USB." : "Android reconnects its USB.");
+        if (!restore)
+            io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
+        std::string who = s.kind == UnitKind::Funeos     ? "funeOS"
+                          : s.kind == UnitKind::Fastboot ? "The player's loader"
+                                                         : "Android";
+        wait_line(who + " reconnects its USB." + tail);
         return again();
     }
     if (unread_ + 1 < kUnreadMax) {
         unread_++;
-        io_.log.line("adb device " + s.dev.id + ": serial unread, read again");
+        io_.log.line("adb device " + s.dev.id + what + "read again");
         return again();
     }
     if (unread_ + 1 == kUnreadMax) {
         unread_++;
-        io_.log.line("adb device " + s.dev.id + ": serial unread, replug");
+        io_.log.line("adb device " + s.dev.id + what + "replug");
     }
-    present(Gate::Reconnect, gate_text(Gate::Reconnect));
+    present(Gate::Reconnect, gate_text(Gate::Reconnect) + tail);
     return again();
+}
+
+Flow::Step Flow::restore_wait(const UsbDevice& d)
+{
+    uint64_t t = io_.clock.now_ms() + 1;
+    UnitKind k = unit_kind(d);
+    if (!restore_at_ || d.id != restore_id_ || k != restore_kind_) {
+        restore_id_ = d.id;
+        restore_kind_ = k;
+        restore_at_ = t;
+    }
+    if (t - restore_at_ < kRestoreWaitMs)
+        return reconnect();
+    Seen s;
+    s.dev = d;
+    s.kind = k;
+    return session_lost(s, true);
 }
 
 bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
@@ -894,6 +939,8 @@ bool Flow::gone(const std::string& id, uint64_t ms, UnitKind kind)
             return true;
         if (t >= ms)
             return false;
+        if (io_.ui.cancelled())
+            return true;
         nap(kGoneStepMs);
     }
 }
@@ -935,7 +982,10 @@ Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d, const std::string& 
 {
     if (e != UsbError::Busy && e != UsbError::Access && e != UsbError::NoDriver && e != UsbError::NoDevice) {
         bool leaving = unit_kind(d) == UnitKind::Funeos && loader_at_;
-        if (lost() || gone(d.id, kFaultGoneMs, unit_kind(d))) {
+        if (!leaving && kind_ == "r1" && j_.has("restore_asked"))
+            return lost() ? reconnect() : restore_wait(d);
+        uint64_t ms = unit_kind(d) == UnitKind::Fastboot ? kFbGoneMs : kFaultGoneMs;
+        if (lost() || gone(d.id, ms, unit_kind(d))) {
             if (!leaving)
                 return reconnect();
             wait_line(kToLoader);
@@ -2502,8 +2552,10 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
         return again();
     }
     if (rec_busy(v)) {
-        if (j_.has("recovery_seen"))
+        if (j_.has("recovery_seen")) {
             hand(f);
+            none_line(kAfterWrites);
+        }
         wait_line(kInstalling);
         return again();
     }
@@ -2536,6 +2588,7 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
         return fail("The player's partition table did not read (" + why + ").");
     if (!v.record && split) {
         hand(f);
+        none_line(kAfterWrites);
         show(Gate::RecMenu);
         return again();
     }
@@ -2574,6 +2627,7 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
     wait_done("pick");
     if (!j_.has("recovery_seen"))
         j_.add("recovery_seen", unix_text());
+    none_line(kUnplugged);
     Step w;
     if (!unit_lock(a, w))
         return w;
@@ -2605,6 +2659,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             j_.add("readback", "differ " + b.part + " " + b.got + " " + b.want);
             if (rec_busy(rec_view(a))) {
                 hand(o);
+                none_line(kAfterWrites);
                 wait_line(kInstalling);
                 return again();
             }

@@ -45,6 +45,22 @@ constexpr size_t kDoneCap = 256;
 
 uint16_t rgb565(uint32_t c) { return pack565(c); }
 
+void turn_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect m, uint32_t* band)
+{
+    int x0 = kMemH - m.y1, n = m.y1 - m.y0;
+    for (int c0 = m.x0; c0 < m.x1; c0 += kTurnBand) {
+        int c1 = std::min(m.x1, c0 + kTurnBand);
+        for (int y = c0; y < c1; y++) {
+            const uint32_t* s = back.row(y) + x0;
+            uint32_t* d = band + (y - c0);
+            for (int i = 0; i < n; i++)
+                d[(size_t)(n - 1 - i) * kTurnBand] = s[i];
+        }
+        for (int r = m.y0; r < m.y1; r++)
+            copy_px(fb.mem_row(r) + c0, band + (size_t)(r - m.y0) * kTurnBand, c1 - c0);
+    }
+}
+
 #ifdef FD_FB_ROTATED
 namespace {
 
@@ -66,8 +82,6 @@ constexpr int64_t kTeLightGap = 500000;
 constexpr int64_t kTeGateWait = 200000;
 constexpr int64_t kTeWake = 300000;
 constexpr int kTeBand = 16;
-constexpr int kTileMemRows = 8;
-constexpr int kTilePortraitRows = 16;
 constexpr int64_t kTeFresh = 8;
 constexpr int64_t kTeHeavyEdge = 1000000;
 
@@ -119,6 +133,7 @@ bool RotPresenter::mode_from(const std::string& spec)
     mode_ = PresentMode::Warp;
     back_buf_.assign((size_t)kPortraitW * kPortraitH, 0);
     back_ = {back_buf_.data(), kPortraitW};
+    band_.assign((size_t)kTurnBand * kMemH, 0);
     return true;
 }
 
@@ -189,14 +204,8 @@ void RotPresenter::copy_rows(Rect m)
 {
     if (m.empty())
         return;
-    for (int r0 = m.y0; r0 < m.y1; r0 += kTileMemRows) {
-        int r1 = std::min(m.y1, r0 + kTileMemRows);
-        for (int c0 = m.x0; c0 < m.x1; c0 += kTilePortraitRows) {
-            int n = std::min(kTilePortraitRows, m.x1 - c0);
-            for (int r = r0; r < r1; r++)
-                copy_turn(fb_.mem_row(r) + c0, back_.row(c0) + (kMemH - 1 - r), back_.stride, n);
-        }
-    }
+    prof::Scope pc(prof::Copy);
+    turn_rows(fb_, back_, m, band_.data());
 }
 
 void RotPresenter::pan()

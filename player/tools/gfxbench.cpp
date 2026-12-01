@@ -719,6 +719,85 @@ struct Fb {
     }
 };
 
+void tile_turn(const Surface32& fb, const S8& back, Rect m)
+{
+    for (int r0 = m.y0; r0 < m.y1; r0 += 8) {
+        int r1 = std::min(m.y1, r0 + 8);
+        for (int c0 = m.x0; c0 < m.x1; c0 += 16) {
+            int n = std::min(16, m.x1 - c0);
+            for (int r = r0; r < r1; r++)
+                copy_turn(fb.mem_row(r) + c0, back.row(c0) + (kMemH - 1 - r), back.stride, n);
+        }
+    }
+}
+
+void strip_turn(const Surface32& fb, const S8& back, Rect m, uint32_t* strip)
+{
+    for (int r0 = m.y0; r0 < m.y1; r0 += 8) {
+        int k = std::min(8, m.y1 - r0), x0 = kMemH - r0 - k;
+        for (int y = m.x0; y < m.x1; y++)
+            copy_px(strip + (size_t)(y - m.x0) * 8, back.row(y) + x0, k);
+        for (int j = 0; j < k; j++)
+            copy_turn(fb.mem_row(r0 + j) + m.x0, strip + (k - 1 - j), 8, m.x1 - m.x0);
+    }
+}
+
+void turn_tests()
+{
+    if (!board::kFbRotated)
+        return;
+    B8 back;
+    noise(back.pix.data(), back.pix.size());
+    S8 bs = back.surface();
+    Buffer32 tile, band, strip;
+    Surface32 ts = tile.surface(), ns = band.surface(), ss = strip.surface();
+    std::vector<uint32_t> scratch((size_t)kTurnBand * kMemH), lane((size_t)8 * kMemW);
+    auto seed = [&] {
+        for (Buffer32* b : {&tile, &band, &strip})
+            for (size_t i = 0; i < b->pix.size(); i++)
+                b->pix[i] = (uint32_t)(i * 2654435761u);
+    };
+    printf("turn: the presenter's turn of memory rects from a Rows frame into a RAM panel frame, tile is the 8x16 tile "
+           "loop, band is the presenter's %d portrait row band through a %zu B scratch, strip is tornprobe's r3 with "
+           "its fill timed\n",
+           kTurnBand, scratch.size() * sizeof(uint32_t));
+    const struct {
+        const char* name;
+        Rect m;
+    } timed[] = {{"turn full frame", Rect{0, 0, kMemW, kMemH}}, {"turn damage 376x177", Rect{37, 121, 413, 298}}};
+    for (const auto& t : timed) {
+        char n[64];
+        seed();
+        snprintf(n, sizeof n, "%s tile", t.name);
+        bench(n, kPx, [&] { tile_turn(ts, bs, t.m); });
+        snprintf(n, sizeof n, "%s band", t.name);
+        bench(n, kPx, [&] { turn_rows(ns, bs, t.m, scratch.data()); });
+        printf("%s equal to the tile turn %s\n", n, band.pix == tile.pix ? "yes" : "NO");
+        snprintf(n, sizeof n, "%s strip", t.name);
+        bench(n, kPx, [&] { strip_turn(ss, bs, t.m, lane.data()); });
+        printf("%s equal to the tile turn %s\n", n, strip.pix == tile.pix ? "yes" : "NO");
+    }
+    const struct {
+        const char* name;
+        Rect m;
+    } odd[] = {{"one memory row", Rect{0, 100, kMemW, 101}},
+               {"one memory column", Rect{200, 0, 201, kMemH}},
+               {"one px", Rect{5, 7, 6, 8}},
+               {"last px", Rect{kMemW - 1, kMemH - 1, kMemW, kMemH}},
+               {"odd edges", Rect{3, 5, kMemW - 3, kMemH - 5}},
+               {"inside a band and a tile", Rect{0, 0, 13, 19}},
+               {"ends inside a band", Rect{17, 9, kMemW - 1, kMemH - 1}},
+               {"corner 10x10", Rect{kMemW - 10, kMemH - 10, kMemW, kMemH}},
+               {"band edge rows", Rect{8, 16, 24, 40}},
+               {"two memory rows", Rect{41, 358, 299, 360}}};
+    for (const auto& t : odd) {
+        seed();
+        tile_turn(ts, bs, t.m);
+        turn_rows(ns, bs, t.m, scratch.data());
+        printf("turn %-26s band equal to the tile turn %s\n", t.name, band.pix == tile.pix ? "yes" : "NO");
+    }
+}
+
 void fb_tests(const Surface32& src)
 {
     Fb f;
@@ -6405,6 +6484,7 @@ int main(int argc, char** argv)
         bench("8888 rows coverage_scaled 0.95", kPx, [&] {
             coverage_scaled(wc, wd, kScreen, 62259, kPortraitW / 2, kPortraitH / 2, 0xFFFFFF, 200);
         });
+        turn_tests();
         if (fb)
             fb_tests(sa);
     }

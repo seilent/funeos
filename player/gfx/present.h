@@ -43,6 +43,9 @@ using FbIoctl = int (*)(int fd, unsigned long req, void* arg);
 
 uint16_t rgb565(uint32_t rgb);
 
+constexpr int kTurnBand = 8;
+void turn_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect mem, uint32_t* band);
+
 extern std::atomic<uint32_t> g_present_check_fails;
 
 struct PaceSeam {
@@ -186,6 +189,7 @@ private:
     size_t len_ = 0;
     uint32_t pans_ = 0;
     std::vector<uint32_t> back_buf_;
+    std::vector<uint32_t> band_;
     std::vector<uint32_t> mem_fb_;
     uint32_t presents_ = 0;
     uint32_t frame_presents_ = 0;

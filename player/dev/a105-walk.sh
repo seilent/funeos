@@ -1768,8 +1768,24 @@ wake() {
     esac
 }
 
+np_settle() {
+    case " $st " in *" phase nowplaying-in "*) ;; *) return 0 ;; esac
+    upms
+    ns0=$um
+    while :; do
+        nap 100
+        stnow
+        upms
+        case $st in *" phase nowplaying-in "* | "") ;; *) say "WALK_NOTE $1: Now Playing's enter settled $((um - ns0)) ms after the first read: $st"; return 0 ;; esac
+        [ $((um - ns0)) -lt 3000 ] || break
+    done
+    say "WALK_STOP $1: Now Playing's enter still moving 3 s after the first read, have [$st]$(hold_on)"
+    exit 4
+}
+
 home_from_np() {
     stnow
+    np_settle "$1"
     for want in "page nowplaying" "overlay none" "screen on" "saver off"; do
         case " $st " in *" $want "*) ;; *) return 0 ;; esac
     done

@@ -1,0 +1,119 @@
+Subject: spl: stage 2 hook in mtd0 block 1
+
+After sfc_init and before the boot select the SPL reads 64 bytes at mtd0
+0x20000. All 0xff: no stage 2, the boot goes on. Anything else is a header of
+little endian words: magic 0x324e5546, version 1, load, entry, len, body
+crc32, header crc32 (over the 64 bytes with that word zero), the rest
+reserved. It hangs unless magic, version and header crc32 match, len is at
+most 0x5f800, [load, load + 0x800 + len) lies in DDR from 0x80007800 (above
+the ROM stack and the SPL) and clear of the 1024 byte scratch at
+CONFIG_SYS_TEXT_BASE, and entry lies in the body. Then 0x800 + len bytes from
+mtd0 0x20000 load to load (the header page, then the body), a body crc32
+mismatch hangs, the caches are flushed and entry runs with a0 = load. A
+return hangs.
+
+diff --git a/common/spl/Makefile b/common/spl/Makefile
+index c090ec8..1045866 100644
+--- a/common/spl/Makefile
++++ b/common/spl/Makefile
+@@ -53,6 +53,8 @@ COBJS-$(CONFIG_SPL_RISCV) += spl_riscv.o
+ 
+ COBJS-$(CONFIG_SPL_EFUSE) += spl_efuse.o
+ 
++COBJS-$(CONFIG_FUNEOS_STAGE2) += spl_stage2.o
++
+ ifdef CONFIG_FUNEOS_ADC_KEY_LO
+ COBJS-y += spl_adc_key.o
+ endif
+diff --git a/common/spl/spl_sfc_nand_v2.c b/common/spl/spl_sfc_nand_v2.c
+index cc8a6d9..60316e4 100644
+--- a/common/spl/spl_sfc_nand_v2.c
++++ b/common/spl/spl_sfc_nand_v2.c
+@@ -1086,6 +1086,9 @@ void spl_sfc_nand_rtos_load(void)
+ #endif
+ 
+ #ifdef CONFIG_SPL_OS_OTA_BOOT
++#ifdef CONFIG_FUNEOS_STAGE2
++extern void spl_stage2_hook(void);
++#endif
+ #ifdef CONFIG_FUNEOS_ADC_KEY_LO
+ extern int spl_adc_key_kernel2(void);
+ #endif
+@@ -1098,6 +1101,9 @@ static char *spl_sfc_nand_os_ota_load(void)
+ 	const char *kernel_name=CONFIG_SPL_OS_NAME;
+ 
+ 	sfc_init();
++#ifdef CONFIG_FUNEOS_STAGE2
++	spl_stage2_hook();
++#endif
+ 
+ 	partitions = get_partitions();
+ 	img_addr = get_part_offset_by_name(partitions, CONFIG_SPL_OTA_NAME);
+diff --git a/common/spl/spl_stage2.c b/common/spl/spl_stage2.c
+new file mode 100644
+index 0000000..662c264
+--- /dev/null
++++ b/common/spl/spl_stage2.c
+@@ -0,0 +1,62 @@
++#include <common.h>
++#include <u-boot/crc.h>
++
++#define STAGE2_FLASH		0x20000
++#define STAGE2_PAGE		2048
++#define STAGE2_BODY_MAX		(3 * 0x20000 - STAGE2_PAGE)
++#define STAGE2_MAGIC		0x324e5546
++#define STAGE2_VERSION		1
++#define STAGE2_RAM_START	(CONFIG_SPL_TEXT_BASE + CONFIG_SPL_MAX_SIZE)
++#define STAGE2_SCRATCH_END	(CONFIG_SYS_TEXT_BASE + 1024)
++
++struct stage2_header {
++	u32 magic;
++	u32 version;
++	u32 load;
++	u32 entry;
++	u32 len;
++	u32 body_crc;
++	u32 head_crc;
++	u32 reserved[9];
++};
++
++extern int sfc_nand_load(unsigned int src_addr, unsigned int count, unsigned int dst_addr);
++extern unsigned int get_ddr_size(void);
++extern void flush_cache_all(void);
++
++void spl_stage2_hook(void)
++{
++	struct stage2_header *h = (struct stage2_header *)CONFIG_SYS_TEXT_BASE;
++	unsigned char *p = (unsigned char *)h;
++	unsigned int i;
++	u32 crc, top, size;
++
++	sfc_nand_load(STAGE2_FLASH, sizeof(*h), CONFIG_SYS_TEXT_BASE);
++	for (i = 0; i < sizeof(*h); i++)
++		if (p[i] != 0xff)
++			break;
++	if (i == sizeof(*h))
++		return;
++
++	crc = h->head_crc;
++	h->head_crc = 0;
++	if (h->magic != STAGE2_MAGIC || h->version != STAGE2_VERSION ||
++	    crc32(0, p, sizeof(*h)) != crc)
++		hang();
++
++	top = CONFIG_SYS_SDRAM_BASE + (get_ddr_size() << 20);
++	size = STAGE2_PAGE + h->len;
++	if (h->len > STAGE2_BODY_MAX || h->load < STAGE2_RAM_START || h->load > top ||
++	    size > top - h->load ||
++	    (h->load < STAGE2_SCRATCH_END && h->load + size > CONFIG_SYS_TEXT_BASE) ||
++	    h->entry - (h->load + STAGE2_PAGE) >= h->len)
++		hang();
++
++	sfc_nand_load(STAGE2_FLASH, size, h->load);
++	if (crc32(0, (unsigned char *)(h->load + STAGE2_PAGE), h->len) != h->body_crc)
++		hang();
++
++	flush_cache_all();
++	((void (*)(void *))h->entry)((void *)h->load);
++	hang();
++}

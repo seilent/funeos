@@ -791,6 +791,70 @@ void weigh_tests(const S8& page, const S8& over)
            bad ? "NO" : "yes");
 }
 
+#if !defined(FD_ROT) && !defined(FD_PIX16)
+void plain_weigh(uint32_t* d, const uint32_t* s, const kern::Weigh& w, int n)
+{
+    int i = 0;
+    for (; i + 2 <= n; i += 2) {
+        uint32_t a = w(s[i]), b = w(s[i + 1]);
+        d[i] = a;
+        d[i + 1] = b;
+    }
+    if (i < n)
+        d[i] = w(s[i]);
+}
+
+void line_weigh_tests(const S8& page)
+{
+    const uint32_t ground = 0x203040, v = 0x1A2B3C;
+    B8 seed, one, two;
+    S8 ss = seed.surface(), o1 = one.surface(), o2 = two.surface();
+    for (int y = 0; y < kPortraitH; y++)
+        for (int x = 0; x < kPortraitW; x++)
+            ss.at(x, y) = page.at(x, y);
+    auto run = [&](const S8& d, const S8& p, Rect clip, int a) {
+        GroundRunT<X888, Rows> g(0x00102030, ground, true);
+        g.n = 1;
+        g.s[0] = p;
+        g.a[0] = a;
+        ground_run(d, clip, g);
+    };
+    auto rows = [&](const S8& d, uint32_t c, int wc, int wp) {
+        const kern::Weigh w(c, wc, wp);
+        for (int y = 0; y < kPortraitH; y++)
+            plain_weigh(d.row(y), page.row(y), w, kPortraitW);
+    };
+    bench("8888 rows weigh scrim a 141", kPx, [&] { scrim(page, o1, v, 141); });
+    bench("8888 rows weigh scrim a 141 no pref", kPx, [&] { rows(o2, v, 141, 256 - 141); });
+    printf("8888 rows weigh scrim a 141 equal to no pref %s\n", one.pix == two.pix ? "yes" : "NO");
+    bench("8888 rows weigh ground a 141", kPx, [&] { run(o1, page, kScreen, 141); });
+    bench("8888 rows weigh ground a 141 no pref", kPx, [&] { rows(o2, ground, 256 - 141, 141); });
+    printf("8888 rows weigh ground a 141 equal to no pref %s\n", one.pix == two.pix ? "yes" : "NO");
+    int cases = 0, bad = 0;
+    for (int x0 : {0, 1, 3, 7, 8, 9})
+        for (int w : {1, 7, 8, 9, 15, 16, 17, 31, 33, kPortraitW})
+            for (bool place : {false, true})
+                for (bool ground_op : {false, true}) {
+                    Rect r{x0, 5, std::min(x0 + w, kPortraitW), 23};
+                    one.pix = seed.pix;
+                    two.pix = seed.pix;
+                    const S8& from = place ? o1 : page;
+                    if (ground_op)
+                        run(o1, from, r, 141);
+                    else
+                        scrim(from, o1, r, v, 141);
+                    for (int y = r.y0; y < r.y1; y++)
+                        for (int x = r.x0; x < r.x1; x++) {
+                            uint32_t p = place ? o2.at(x, y) : page.at(x, y);
+                            o2.at(x, y) = ground_op ? blend_px(ground, p, 141) : blend_px(p, v, 141);
+                        }
+                    bad += one.pix != two.pix;
+                    cases++;
+                }
+    printf("8888 rows weigh lines: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
+}
+#endif
+
 void old_masked(const S8& layer, const uint8_t* mask, const S8& dst, Rect clip, int dx, int dy, uint32_t key, int a,
                 bool motion)
 {
@@ -7030,6 +7094,9 @@ int main(int argc, char** argv)
             bench("8888 rows scrim a 141 old", kPx, [&] { old_scrim(wa, wd, 0x000000, 141); });
             printf("8888 rows scrim a 141 equal to the old %s\n", want == d8.pix ? "yes" : "NO");
             weigh_tests(wa, wb);
+#if !defined(FD_ROT) && !defined(FD_PIX16)
+            line_weigh_tests(wa);
+#endif
             masked_tests(wa, wb);
             cover_tests(wa);
             sheet_frames();

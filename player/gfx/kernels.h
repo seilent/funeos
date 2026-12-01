@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 #include "../core/fx.h"
 #include "canvas.h"
@@ -38,9 +39,67 @@ struct Weigh {
     }
 };
 
+#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+constexpr int kLineBytes = 32;
+static_assert(std::string_view(board::kName) == "ap80", "kLineBytes is the ap80's D cache line");
+
+inline bool apart(const uint32_t* d, const uint32_t* s, int n)
+{
+    return (uintptr_t)(d + n) <= (uintptr_t)s || (uintptr_t)(s + n) <= (uintptr_t)d;
+}
+
+constexpr int kLineWords = kLineBytes / 4;
+
+inline int line_head(const uint32_t* d, int n)
+{
+    return std::min(n, (int)((0u - (uintptr_t)d) & (kLineBytes - 1)) / 4);
+}
+
+inline void line_store(uint32_t* d) { __asm__ volatile("pref 30, 0(%0)" : : "r"(d) : "memory"); }
+
+inline void weigh_pairs(uint32_t* d, const uint32_t* s, const Weigh& w, int n)
+{
+    int i = 0;
+    for (; i + 2 <= n; i += 2) {
+        uint32_t a = w(s[i]), b = w(s[i + 1]);
+        d[i] = a;
+        d[i + 1] = b;
+    }
+    if (i < n)
+        d[i] = w(s[i]);
+}
+
+template <class Put> inline void store_lines(uint32_t* d, int n, Put put)
+{
+    int i = line_head(d, n);
+    for (int k = 0; k < i; k++)
+        put(k);
+    for (; i + kLineWords <= n; i += kLineWords) {
+        line_store(d + i);
+        for (int k = 0; k < kLineWords; k++)
+            put(i + k);
+    }
+    for (; i < n; i++)
+        put(i);
+}
+#endif
+
 inline void weigh_span(uint32_t* d, const uint32_t* s, const Weigh& w, int n)
 {
     int i = 0;
+#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+    if (apart(d, s, n)) {
+        const Weigh v = w;
+        i = line_head(d, n);
+        weigh_pairs(d, s, v, i);
+        for (; i + kLineWords <= n; i += kLineWords) {
+            line_store(d + i);
+            weigh_pairs(d + i, s + i, v, kLineWords);
+        }
+        weigh_pairs(d + i, s + i, v, n - i);
+        return;
+    }
+#endif
     for (; i + 2 <= n; i += 2) {
         uint32_t a = w(s[i]), b = w(s[i + 1]);
         d[i] = a;

@@ -29,7 +29,7 @@ lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
-x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet=
+x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet= pf=
 
 usage() {
     cat >&2 << EOF
@@ -286,6 +286,8 @@ sig_back() {
 }
 
 helper_drop() {
+    [[ -z $pf ]] || D "rm -f $pf; true" > /dev/null
+    pf=
     [[ -n $pushed || -n $T ]] || return 0
     D "rm -f $R/tmp/funeos-cardfw $R/tmp/funeos-datatable; true" > /dev/null
     pushed= T=
@@ -303,10 +305,10 @@ fact() { awk -v k="$1" '$1 == k {sub(/^[^ ]+ ?/, ""); print; exit}' <<< "$facts"
 job() {
     local t0 out rc
     D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
-    A shell "umask 077; cd / && sh -c 'nohup setsid sh $H $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
+    A shell "umask 077; cd / && sh -c 'nohup setsid sh ${pf:-$H} $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
     if ! out=$(D "[ -e $R/tmp/cardfw-job.log ] && echo started; true"); then
         say "funeos-cardfw $*: its start not read, adb gone" >&2
-        return 1
+        return 124
     fi
     [[ $out == started ]] || { say "funeos-cardfw $* did not start" >&2; return 1; }
     t0=$SECONDS
@@ -321,7 +323,7 @@ job() {
         sleep "$poll"
     done
     say "funeos-cardfw $* gave no end line in $job_s s" >&2
-    return 1
+    return 124
 }
 
 tree_lock() {
@@ -567,6 +569,7 @@ finish() {
     [[ -z $pinned ]] || ! pin_kept ||
         say "the usbDebug pin stays on the unit: settings.ini keeps usbDebug=on, settings.ini.pin and cardfw.pin kept: flash.sh place-k $board settles it" >&2
     sig_back
+    [[ -z $pf ]] || { say "the pause may still run on the unit: the device lock and the dock flag stay with $owner" >&2; locked=0 docked=0; }
     dock_off
     judge_drop
     helper_drop
@@ -593,8 +596,12 @@ plan_checks() {
     say "battery $(fact battery) %, usb power $(fact usbpower), uptime $(fact uptime) s"
     say "running $(fact version), build $(fact build), /usr/bin/funeos $(fact bin), seq $(fact seq)"
     say "usb debugging $(fact usbdebug), image marker $(fact testkey)"
-    [[ $(fact volume) == 0 ]] || { say "state.json volume '$(fact volume)', want 0"; bad=1; }
-    [[ $(fact status) != playing ]] || { say "the player is playing"; bad=1; }
+    if [[ ! $(fact volume) =~ ^[0-9]+$ ]]; then
+        say "state.json volume '$(fact volume)', want 0"
+        bad=1
+    elif [[ $(fact volume) != 0 || $(fact status) == playing ]]; then
+        say "state.json volume $(fact volume), status $(fact status): flash.sh flash pauses the player and puts volume 0 under its claim"
+    fi
     say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), dock flag $(fact dock)"
     x=0
     out=$(job check $(others)) || x=1
@@ -808,8 +815,44 @@ usbdebug_pin() {
     [[ $w == on ]] || revert "usbDebug pin ${w:-none}"
 }
 
+pause_player() {
+    local v=$1 s=$2 l a w want rc=0 hold=
+    [[ $v != 0 || $s == playing ]] || return 0
+    l=$(fact launcher)
+    if ((!docked)) && [[ $(fact dock) == none ]]; then
+        a=$(D "sh $H dock on $owner") || a=
+        [[ -z $a ]] || sed 's/^/  /' <<< "$a"
+        docked=1
+        [[ $a == *"cardfw: dock flag set"* ]] || die "the dock flag not set before the pause, not flashed"
+    fi
+    want=$(md5sum < "$here/flash-pause.sh" | cut -c1-32)
+    put_file "$here/flash-pause.sh" /tmp/funeos-flashpause
+    a=$(D "chmod 600 $R/tmp/funeos-flashpause && md5sum < $R/tmp/funeos-flashpause; true" | cut -c1-32)
+    [[ $a == "$want" ]] ||
+        { D "rm -f $R/tmp/funeos-flashpause; true" > /dev/null; die "pushed flash-pause.sh md5 ${a:-none}, the tree has $want"; }
+    pf=$R/tmp/funeos-flashpause
+    job pause "$H" || rc=$?
+    ((rc != 124)) || exit 1
+    if ((rc == 3)) || { ((rc != 0)) && { ! unit || [[ $l == yes && $(fact launcher) == no ]]; }; }; then
+        locked=0
+        hold=1
+    fi
+    D "rm -f $pf; true" > /dev/null
+    pf=
+    if [[ -n $hold ]]; then
+        say "funeOS not proven running again after the pause, see above: the device lock stays with $owner" >&2
+        exit 1
+    fi
+    ((rc == 0)) || die "the pause failed, see above, not flashed"
+    unit || die "no complete unit read after the pause, not flashed"
+    [[ $(fact volume) == 0 && $(fact status) != playing ]] ||
+        die "state.json volume '$(fact volume)', status '$(fact status)' after the pause, not flashed"
+    [[ $s == playing ]] && w="paused and volume 0" || w="volume 0"
+    say "the player was $s at volume $v: $w under the claim"
+}
+
 cmd_flash() {
-    local img=$1 desc=$2 b0 t0 utk w rb= ok= lr a
+    local img=$1 desc=$2 b0 t0 utk pv ps w rb= ok= lr a
     trap judge_drop EXIT
     trap 'exit 1' HUP INT TERM
     xj=$(S "mktemp $stmp/flashjudge.XXXXXX") && [[ -n $xj ]] || die "no tmp file in $stmp on the build host"
@@ -824,8 +867,9 @@ cmd_flash() {
     [[ $x_build != "$(fact bin)" && $x_build != "$(fact build)" ]] || die "$desc is the running build, nothing to flash"
     [[ $x_twin != "$(awk '{print $3}' <<< "$k_line")" ]] || die "$desc is K"
     (($(fact cardfree) * 1024 >= 2 * x_size + 67108864)) || die "card free $(fact cardfree) KB, want two images and 64 MB"
-    utk=$(fact testkey)
+    utk=$(fact testkey) pv=$(fact volume) ps=$(fact status)
     dock_on
+    pause_player "$pv" "$ps"
     judge_sigs "$desc" "$utk"
     judge_drop
     push_twin "$img" "$x_twin" "$x_md5"

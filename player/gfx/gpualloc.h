@@ -24,6 +24,7 @@ public:
     static constexpr uint32_t kPitchAlign = 64;
     static constexpr int kWidthAlign = 16;
     static constexpr bool kTargetPx = true;
+    static constexpr int kCpuCopies = 1;
 
     void attach(int fd, DrmIoctl io, DrmMap map, bool own)
     {
@@ -49,6 +50,7 @@ public:
     static constexpr uint32_t kPitchAlign = 4;
     static constexpr int kWidthAlign = 1;
     static constexpr bool kTargetPx = false;
+    static constexpr int kCpuCopies = 2;
 
     void attach(const char* dir) { dir_ = dir; }
     bool make(GpuBuf& b, int w, int h, GpuUse use);

@@ -10350,6 +10350,11 @@ int run_pool()
     }
     printf("targets 3 %dx%d buffer %llu\n", kPortraitW, kPortraitH,
            (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
+    if constexpr (kGpuWinLayers > 0)
+        printf("screen layers %d %dx%d buffer %llu\n", kGpuWinLayers, kPortraitW, kPortraitH,
+               (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
+    if constexpr (GpuAlloc::kCpuCopies > 1)
+        printf("cpu written buffers count %d copies, the file and its texture\n", GpuAlloc::kCpuCopies);
     uint64_t kb = gpu_pool_bytes(cls, 3) >> 10, bound = (uint64_t)board::kGpuPoolKb;
     printf("pool %llu KiB bound %llu KiB\n", (unsigned long long)kb, (unsigned long long)bound);
     if (kb <= bound)

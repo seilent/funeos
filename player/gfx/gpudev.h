@@ -32,11 +32,15 @@ constexpr uint64_t gpu_dumb_bytes(int w, int h)
     return (pitch * (uint64_t)h + kGpuPage - 1) / kGpuPage * kGpuPage;
 }
 
+constexpr int kGpuWinLayers = board::kDisplay == board::Display::Fbdev ? 2 : 0;
+
 inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targets)
 {
     uint64_t n = (uint64_t)targets * gpu_dumb_bytes(kPortraitW, kPortraitH);
+    n += (uint64_t)kGpuWinLayers * GpuAlloc::kCpuCopies * gpu_dumb_bytes(kPortraitW, kPortraitH);
     for (const GpuSlotSize& k : classes)
-        n += (uint64_t)std::max(0, k.bufs) * gpu_dumb_bytes(gpu_alloc_w(k), gpu_alloc_h(k));
+        n += (uint64_t)std::max(0, k.bufs) * (k.group ? 1 : GpuAlloc::kCpuCopies) *
+             gpu_dumb_bytes(gpu_alloc_w(k), gpu_alloc_h(k));
     return n;
 }
 

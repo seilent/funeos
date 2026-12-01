@@ -30,7 +30,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         return;
     }
     if constexpr (board::kGlLoss == board::GlLoss::End) {
-        uint64_t kb = gpu_pool_bytes(classes, depth2 ? 3 : 2) >> 10, bound = (uint64_t)board::kGpuPoolKb;
+        uint64_t kb = gpu_pool_bytes(classes, depth2 || Presenter::kScanCopy ? 3 : 2) >> 10;
+        uint64_t bound = (uint64_t)board::kGpuPoolKb;
         if (kb > bound) {
             std::string by;
             for (const GpuSlotSize& k : classes)

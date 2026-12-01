@@ -78,16 +78,21 @@ enum GpuClass : int {
     kGpuClasses
 };
 
+constexpr int kClsNpFlat = kGpuClasses, kClsNpMixFlat = kGpuClasses + 1;
+constexpr int kGpuClassesAll = kGpuClasses + (board::kGlUpSpans > 0 ? 2 : 0);
+
 using GpuClassMask = uint64_t;
 
-static_assert(kGpuClasses <= (int)sizeof(GpuClassMask) * 8, "the class mask holds a bit per pool class");
+static_assert(kGpuClassesAll <= (int)sizeof(GpuClassMask) * 8, "the class mask holds a bit per pool class");
 
 constexpr GpuClassMask gpu_class_bit(int cls) { return GpuClassMask{1} << cls; }
 
 constexpr int kGpuProbeKey = gl::Keys + 1;
 constexpr int kGpuTwinKey = gl::Keys + 2;
 constexpr int kGpuGroupKey = gl::Keys + 3;
-constexpr int kGpuLastKey = kGpuGroupKey;
+constexpr int kGpuNpFlatKey = gl::Keys + 4;
+constexpr int kGpuNpMixFlatKey = gl::Keys + 5;
+constexpr int kGpuLastKey = board::kGlUpSpans > 0 ? kGpuNpMixFlatKey : kGpuGroupKey;
 constexpr int kGpuProbeBufs = 2;
 
 enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group, Master };
@@ -105,6 +110,12 @@ constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks 
 
 constexpr GpuKeyDef gpu_key_def(int key)
 {
+    if constexpr (board::kGlUpSpans > 0) {
+        if (key == kGpuNpFlatKey)
+            return {kClsNpFlat, 2, false};
+        if (key == kGpuNpMixFlatKey)
+            return {kClsNpMixFlat, 2, false, GpuKind::Master};
+    }
     if (key >= gl::Item0 && key < gl::Item0 + 2 * gl::kItems)
         return (key - gl::Item0) % 2 ? GpuKeyDef{kClsSub, 2} : GpuKeyDef{kClsItem, 1};
     if (key >= gl::NpBd0 && key <= gl::NpBd5)
@@ -257,19 +268,19 @@ constexpr int gpu_class_need(int cls)
     return n;
 }
 
-constexpr std::array<int, kGpuClasses> gpu_class_counts()
+constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
 {
-    std::array<int, kGpuClasses> n{};
-    for (int c = 0, i = 0; c < kGpuClasses; c++)
+    std::array<int, kGpuClassesAll> n{};
+    for (int c = 0, i = 0; c < kGpuClassesAll; c++)
         n[(size_t)c] = c == kClsTileGlow ? board::kGpuCountsTileGlow : board::kGpuCounts[i++];
     return n;
 }
 
-inline constexpr std::array<int, kGpuClasses> kGpuClassCounts = gpu_class_counts();
+inline constexpr std::array<int, kGpuClassesAll> kGpuClassCounts = gpu_class_counts();
 
 constexpr bool gpu_counts_hold()
 {
-    for (int c = 0; c < kGpuClasses; c++)
+    for (int c = 0; c < kGpuClassesAll; c++)
         if (kGpuClassCounts[(size_t)c] < gpu_class_need(c))
             return false;
     return true;
@@ -285,7 +296,7 @@ constexpr int gpu_pool_bufs()
 
 constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 == kGpuClasses,
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 == kGpuClassesAll,
               "a count per pool class, the tile glow's in kGpuCountsTileGlow");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
@@ -337,7 +348,10 @@ struct GpuMix {
     uint32_t fill = 0;
 };
 
-constexpr bool gpu_half(int key) { return gpu_key_def(key).packed || key == gl::NpMix; }
+constexpr bool gpu_half(int key)
+{
+    return gpu_key_def(key).packed || key == gl::NpMix || (board::kGlUpSpans > 0 && key == kGpuNpMixFlatKey);
+}
 
 struct GlTwins {
     virtual ~GlTwins() = default;
@@ -697,6 +711,32 @@ private:
         q.part_ctx = this;
     }
     template <class P> static bool part_of(const void* ctx, const Op& o, uint8_t why);
+    template <int K = kGpuNpMixFlatKey> bool mix_flat_holds(uint32_t version) const
+    {
+        const MasterRec& f = master_[(size_t)K];
+        return f.known && f.l.painted && f.ver == version && held(K, gpu_key((uint16_t)K, f.l), f.l.ver);
+    }
+    template <int K = kGpuNpMixFlatKey> bool mix_flat_src(int key, const MasterRec& m, const Op& o, GlSrc& s) const
+    {
+        if (key != gl::NpMix || (m.known && m.ver == o.version && m.l.rows >= m.l.t.h) || !mix_flat_holds<K>(o.version))
+            return false;
+        const GpuLayer& l = master_[(size_t)K].l;
+        s = GlSrc{(uint32_t)K, 0, 0, kGpuPackW, kGpuPackH, (double)l.ox, (double)l.oy, 2, GlFmt::Opaque};
+        return true;
+    }
+    template <int K = kGpuNpMixFlatKey> void mix_flat_mark(const MasterRec& m, uint32_t version, int j, uint32_t seq)
+    {
+        MasterRec& f = master_[(size_t)K];
+        f.l.t = m.l.t;
+        f.l.ox = m.l.ox;
+        f.l.oy = m.l.oy;
+        f.l.ver = m.l.ver;
+        f.l.painted = true;
+        f.l.rows = f.l.t.h;
+        f.ver = version;
+        f.known = true;
+        table_.flat(K, j, seq, gpu_key((uint16_t)K, f.l), f.l.ver);
+    }
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;

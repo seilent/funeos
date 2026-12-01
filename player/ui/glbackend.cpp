@@ -20,8 +20,8 @@ static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
 {
-    static int high[kGpuClasses] = {};
-    if (!log_info_on() || cls < 0 || cls >= kGpuClasses)
+    static int high[kGpuClassesAll] = {};
+    if (!log_info_on() || cls < 0 || cls >= kGpuClassesAll)
         return;
     int n = 0;
     for (size_t i = 0; i < of.size() && i < owner.size(); i++)
@@ -249,7 +249,7 @@ void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>&
     master_.assign((size_t)kGpuLastKey + 1, MasterRec{});
     groups_.clear();
     groups_.resize((size_t)kGpuLastKey + 1);
-    scratch_.assign((size_t)kGpuClasses, Layer(0, 0));
+    scratch_.assign((size_t)kGpuClassesAll, Layer(0, 0));
     cur_.clear();
     posted_.clear();
     posted_seq_ = 0;
@@ -1160,6 +1160,9 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
     if (key >= (int)master_.size())
         return false;
     const MasterRec& m = master_[(size_t)key];
+    if constexpr (board::kGlUpSpans > 0)
+        if (mix_flat_src(key, m, o, s))
+            return true;
     if (!m.known || !m.l.painted || m.l.over || m.ver != o.version)
         return false;
     const GpuLayer& l = m.l;
@@ -1175,10 +1178,13 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
 bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
 {
     GpuMix r;
-    if constexpr (board::kGlUpSpans > 0)
-        if (!shape(key).group)
-            return false;
-    if (!twins_ || !twins_->mix_recipe(version, r) || r.n < 1 || !up() || !bind(key, 2))
+    int fk = key;
+    if constexpr (board::kGlUpSpans > 0) {
+        fk = kGpuNpMixFlatKey;
+        if (mix_flat_holds(version))
+            return true;
+    }
+    if (!twins_ || !twins_->mix_recipe(version, r) || r.n < 1 || !up() || !bind(fk, 2))
         return false;
     GlFrameCmd c;
     c.damage = GlRect{0, 0, kGpuPackW, kGpuPackH};
@@ -1194,8 +1200,13 @@ bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
         int j = k < r.n ? k : 0, src = gpu_master_key(r.layer[j]);
         if (!src || !gpu_half(src) || src >= (int)master_.size())
             return false;
-        const MasterRec& s = master_[(size_t)src];
         bool self = src == key;
+        if constexpr (board::kGlUpSpans > 0)
+            if (self && mix_flat_holds(r.ver[j])) {
+                src = fk;
+                self = false;
+            }
+        const MasterRec& s = master_[(size_t)src];
         if (!s.known || (self ? s.prev_ver : s.ver) != r.ver[j] ||
             !held(src, gpu_key((uint16_t)src, s.l), self ? s.prev_lver : s.l.ver))
             return false;
@@ -1205,11 +1216,15 @@ bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
     }
     uint32_t done = p_->gpu_done_seq(), seq = 0;
     int j = -1;
-    for (int b = 0; b < table_.bufs(key) && j < 0; b++)
-        if (!table_.buf_sampled(key, b, done) && p_->gpu_flatten(c, key, b, seq) == GpuPost::Posted)
+    for (int b = 0; b < table_.bufs(fk) && j < 0; b++)
+        if (!table_.buf_sampled(fk, b, done) && p_->gpu_flatten(c, fk, b, seq) == GpuPost::Posted)
             j = b;
     if (j < 0)
         return false;
+    if constexpr (board::kGlUpSpans > 0) {
+        mix_flat_mark(m, version, j, seq);
+        return true;
+    }
     m.l.painted = true;
     m.l.rows = m.l.t.h;
     table_.flat(key, j, seq, gpu_key((uint16_t)key, m.l), m.l.ver);
@@ -1332,6 +1347,9 @@ void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
         MasterRec& m = master_[(size_t)key];
         if (!m.known || !m.l.painted || m.l.rows >= m.l.t.h)
             continue;
+        if constexpr (board::kGlUpSpans > 0)
+            if (key == gl::NpMix && mix_flat_holds(m.ver))
+                continue;
         LayerRef r;
         if (gpu_half(key)) {
             if (m.half.built)
@@ -1347,6 +1365,9 @@ bool GlBackend::masters_owed(const FrameSources& src) const
     for (int key = 1; key < (int)master_.size(); key++) {
         const MasterRec& m = master_[(size_t)key];
         LayerRef r;
+        if constexpr (board::kGlUpSpans > 0)
+            if (key == gl::NpMix && mix_flat_holds(m.ver))
+                continue;
         if (m.known && m.l.painted && m.l.rows < m.l.t.h && src.layer(gpu_key_def(key).layer, r) && r.s.px == m.px)
             return true;
     }
@@ -1360,6 +1381,9 @@ bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t v
     if (!open_ || !key || key >= (int)master_.size() || !src.layer(layer, r) || !r.s.px)
         return true;
     const MasterRec& m = master_[(size_t)key];
+    if constexpr (board::kGlUpSpans > 0)
+        if (key == gl::NpMix && mix_flat_holds(version))
+            return true;
     return m.known && m.px == r.s.px && m.ver == version &&
            (m.l.over || (m.l.painted && m.l.rows >= m.l.t.h && held(key, gpu_key((uint16_t)key, m.l), m.l.ver)));
 }

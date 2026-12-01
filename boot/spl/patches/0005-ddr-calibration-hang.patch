@@ -1,0 +1,17 @@
+Subject: ddr: hang on a calibration timeout
+
+ddrp_auto_calibration went on with DDR uncalibrated after its 0xffffff polls
+(ddr_innophy_x1600.c:411-419). It hangs.
+
+diff --git a/arch/mips/cpu/xburst/ddr_innophy_x1600.c b/arch/mips/cpu/xburst/ddr_innophy_x1600.c
+index c5c56ad..00e799c 100644
+--- a/arch/mips/cpu/xburst/ddr_innophy_x1600.c
++++ b/arch/mips/cpu/xburst/ddr_innophy_x1600.c
+@@ -414,6 +414,7 @@ void ddrp_auto_calibration(void)
+ 		_machine_restart();
+ #endif
+ 		debug("ddrp_auto_calibration failed!\n");
++		hang();
+ 	}
+ 	ddr_writel(0, DDRP_INNOPHY_TRAINING_CTRL);
+ 	debug("ddrp_auto_calibration success!\n");

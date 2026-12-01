@@ -1,0 +1,31 @@
+Subject: nand: hang on a page that fails ECC after its retries
+
+sfc_nand_load skipped a block whose page still failed ECC after 5 retries and
+loaded the next block's bytes to the same place (spl_sfc_nand_v2.c:528-539).
+It hangs. The factory bad block marker skip (:518-522) stays.
+
+diff --git a/common/spl/spl_sfc_nand_v2.c b/common/spl/spl_sfc_nand_v2.c
+index 3c5c126..7ab5720 100644
+--- a/common/spl/spl_sfc_nand_v2.c
++++ b/common/spl/spl_sfc_nand_v2.c
+@@ -525,18 +525,8 @@ int sfc_nand_load(unsigned int src_addr, unsigned int count, unsigned int dst_ad
+ 			continue;
+ 		}
+ 
+-		/*
+-		 *  current block ecc cannot be corrected after 5 retries,
+-		 *  skip this block as bad block.
+-		 **/
+-		if(retry_count < 0) {
+-			debug("read page ecc error, pageaddr = %d, columnaddr = %d\n", pageaddr,
+-				columnaddr);
+-			/* bad block */
+-			retry_count = 5;
+-			src_addr += CONFIG_SPI_NAND_PPB * pagesize;
+-			continue;
+-		}
++		if(retry_count < 0)
++			hang();
+ 
+ 		buf += rlen;
+ 		src_addr += rlen;

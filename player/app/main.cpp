@@ -3203,6 +3203,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     app.set_presenter(&p);
     app.set_backdrops(&art);
     app.set_ahead(false);
+    app.shot_sprite_bands(48);
 #ifdef FD_BOARD_A105
     app.set_boot_target([](BootTarget) { return std::string(); });
 #endif

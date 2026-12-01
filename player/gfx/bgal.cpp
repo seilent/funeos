@@ -64,6 +64,8 @@ void set_err(const char* fmt, ...)
 constexpr uint32_t kDtAndroidRela = 0x60000011;
 constexpr uint32_t kDtAndroidRelaSz = 0x60000012;
 
+using InitFn = void (*)(int, char**, char**);
+
 struct Image {
     uint8_t* base = nullptr;
     size_t span = 0;
@@ -71,7 +73,8 @@ struct Image {
     const char* str = nullptr;
     size_t sym_count = 0;
     char name[64] = {};
-    void (**init)() = nullptr;
+    InitFn dt_init = nullptr;
+    InitFn* init = nullptr;
     size_t init_count = 0;
 };
 
@@ -219,6 +222,44 @@ bool apply_packed(const Image& im, const uint8_t* p, size_t sz, uint64_t relacou
     return true;
 }
 
+constexpr int kMaxText = 4;
+
+bool no_init(InitFn f) { return !f || (uintptr_t)f == (uintptr_t)-1; }
+
+bool in_text(const Image& im, InitFn f, const uint64_t* xlo, const uint64_t* xhi, int nx)
+{
+    uint64_t off = (uint64_t)((uintptr_t)f - (uintptr_t)im.base);
+    for (int i = 0; i < nx; i++)
+        if (off >= xlo[i] && off < xhi[i])
+            return true;
+    return false;
+}
+
+bool init_ok(const Image& im, uint64_t lo, uint64_t hi, const uint64_t* xlo, const uint64_t* xhi, int nx)
+{
+    if (!no_init(im.dt_init) && !in_text(im, im.dt_init, xlo, xhi, nx)) {
+        set_err("%s: DT_INIT outside its text", im.name);
+        return false;
+    }
+    if (im.init_count && !im.init) {
+        set_err("%s: DT_INIT_ARRAYSZ without DT_INIT_ARRAY", im.name);
+        return false;
+    }
+    if (!im.init)
+        return true;
+    uint64_t off = (uint64_t)((uint8_t*)im.init - im.base);
+    if (off < lo || off > hi || (off & 7) || im.init_count > (hi - off) / sizeof(InitFn)) {
+        set_err("%s: init array outside the image", im.name);
+        return false;
+    }
+    for (size_t k = 0; k < im.init_count; k++)
+        if (!no_init(im.init[k]) && !in_text(im, im.init[k], xlo, xhi, nx)) {
+            set_err("%s: init array %zu outside its text", im.name, k);
+            return false;
+        }
+    return true;
+}
+
 bool map_image(const char* path, Image& im)
 {
     snprintf(im.name, sizeof im.name, "%s", base_name(path));
@@ -239,10 +280,16 @@ bool map_image(const char* path, Image& im)
     const Elf64_Phdr* ph = (const Elf64_Phdr*)(hdrmap + eh->e_phoff);
 
     uint64_t lo = ~0ull, hi = 0;
+    uint64_t xlo[kMaxText] = {}, xhi[kMaxText] = {};
+    int nx = 0;
     for (int i = 0; i < eh->e_phnum; i++)
         if (ph[i].p_type == PT_LOAD) {
             lo = std::min<uint64_t>(lo, ph[i].p_vaddr & ~0xfffull);
             hi = std::max<uint64_t>(hi, (ph[i].p_vaddr + ph[i].p_memsz + 0xfff) & ~0xfffull);
+            if ((ph[i].p_flags & PF_X) && nx < kMaxText) {
+                xlo[nx] = ph[i].p_vaddr;
+                xhi[nx++] = ph[i].p_vaddr + ph[i].p_memsz;
+            }
         }
     im.span = hi - lo;
     uint8_t* region = (uint8_t*)mmap(nullptr, im.span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -306,7 +353,8 @@ bool map_image(const char* path, Image& im)
         case DT_RELACOUNT: relacount = d->d_un.d_val; break;
         case kDtAndroidRela: android = (const uint8_t*)(im.base + d->d_un.d_ptr); break;
         case kDtAndroidRelaSz: androidsz = d->d_un.d_val; break;
-        case DT_INIT_ARRAY: im.init = (void (**)())(im.base + d->d_un.d_ptr); break;
+        case DT_INIT: im.dt_init = (InitFn)(im.base + d->d_un.d_ptr); break;
+        case DT_INIT_ARRAY: im.init = (InitFn*)(im.base + d->d_un.d_ptr); break;
         case DT_INIT_ARRAYSZ: im.init_count = d->d_un.d_val / sizeof(void*); break;
         }
     }
@@ -329,6 +377,8 @@ bool map_image(const char* path, Image& im)
         ok = apply_rela(im, jmprel, pltrelsz / sizeof(Elf64_Rela));
     }
     dbg("%s: relocs done ok=%d", im.name, ok);
+    if (ok)
+        ok = init_ok(im, lo, hi, xlo, xhi, nx);
 
     if (ok)
         for (int i = 0; i < eh->e_phnum; i++) {
@@ -345,6 +395,14 @@ bool map_image(const char* path, Image& im)
     munmap(hdrmap, st.st_size);
     close(fd);
     return ok;
+}
+
+char* g_init_argv[] = {nullptr};
+
+void call_init(InitFn f)
+{
+    if (!no_init(f))
+        f(0, g_init_argv, environ);
 }
 
 }
@@ -380,10 +438,12 @@ void run_init()
     if (!stack_guard)
         memcpy(&stack_guard, (const void*)getauxval(AT_RANDOM), sizeof stack_guard);
     thread_init();
-    for (; g_inited < g_count; g_inited++)
-        for (size_t k = 0; k < g_img[g_inited].init_count; k++)
-            if (g_img[g_inited].init[k])
-                g_img[g_inited].init[k]();
+    for (; g_inited < g_count; g_inited++) {
+        Image& im = g_img[g_inited];
+        call_init(im.dt_init);
+        for (size_t k = 0; k < im.init_count; k++)
+            call_init(im.init[k]);
+    }
 }
 
 bool load(const char* gal_path, const char* g2d_path, G2dApi* api)

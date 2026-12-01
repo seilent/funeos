@@ -10,6 +10,7 @@ export const MAX = L.C.playMaxTracks;
 const RESTART_MS = 3000;
 const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
 const GAIN_MB = 5100;
+const VOL_S = 0.05;
 const SEEK_MS = 500;
 const CUE_MS = 300;
 const ART = 144;
@@ -101,6 +102,7 @@ export class Player {
     this.unplayable = new Set();
     this.ctx = null;
     this.gain = null;
+    this.vol = 1;
     this.wired = null;
     this.nodes = [];
     this.rg = 'off';
@@ -626,7 +628,6 @@ export class Player {
       const old = this.audio;
       this.audio = this.spare;
       this.spare = old;
-      this.audio.volume = old.volume;
     } else {
       this.audio.src = this.url(rep, at);
     }
@@ -861,6 +862,11 @@ export class Player {
   }
 
   wake() {
+    for (const a of [this.audio, this.spare])
+      if (!a.getAttribute('src')) {
+        a.play().catch(() => {});
+        a.pause();
+      }
     if (this.ctx) {
       if (this.ctx.state === 'suspended')
         this.ctx.resume().catch(() => {});
@@ -1004,16 +1010,21 @@ export class Player {
     this.queue.push(...(this.shuffle ? mix(block, 0) : block));
   }
 
-  regain() {
-    if (!this.gain)
-      return;
+  replay() {
     const p = this.play;
     const mb = !p ? 0 : this.rg === 'track' ? p.gainTrack : this.rg === 'album' ? p.gainAlbum : 0;
-    this.gain.gain.value = 10 ** (Math.max(-GAIN_MB, Math.min(GAIN_MB, mb)) / 2000);
+    return 10 ** (Math.max(-GAIN_MB, Math.min(GAIN_MB, mb)) / 2000);
+  }
+
+  regain() {
+    if (this.gain)
+      this.gain.gain.setValueAtTime(this.vol * this.replay(), this.ctx.currentTime);
   }
 
   volume(pct) {
-    this.audio.volume = Math.max(0, Math.min(1, pct / 100));
+    this.vol = Math.max(0, Math.min(1, pct / 100));
+    if (this.gain)
+      this.gain.gain.setTargetAtTime(this.vol * this.replay(), this.ctx.currentTime, VOL_S);
   }
 
   setSleep(v) {
@@ -1342,12 +1353,12 @@ export class Player {
   view() {
     const r = this.row();
     if (!r)
-      return { playing: false, browser: true, volumePct: Math.round(this.audio.volume * 100), maxVolumePct: 100,
+      return { playing: false, browser: true, volumePct: Math.round(this.vol * 100), maxVolumePct: 100,
         shuffle: this.shuffle, repeat: this.repeat };
     return {
       track: r.first, title: r.name, artist: r.artist || '', album: r.album || '', durationMs: this.duration(),
       positionMs: this.position(), playing: !!this.play && !this.audio.paused, browser: true,
-      volumePct: Math.round(this.audio.volume * 100), maxVolumePct: 100, shuffle: this.shuffle, repeat: this.repeat,
+      volumePct: Math.round(this.vol * 100), maxVolumePct: 100, shuffle: this.shuffle, repeat: this.repeat,
     };
   }
 }

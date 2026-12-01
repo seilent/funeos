@@ -168,6 +168,8 @@ export class App {
 
   flip() {
     const to = this.browser() ? 'device' : 'browser';
+    if (to === 'browser')
+      this.player.wake();
     return this.move(() => (to === 'browser' ? this.player.toBrowser() : this.player.toDevice()),
       to === 'browser' ? 'play in browser' : 'play on the device', to);
   }

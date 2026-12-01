@@ -1,0 +1,19 @@
+Subject: clk: CLKGR0 mask as stock
+
+clk_init ungates SADC in place of EFUSE (clk.c:304), so its CLKGR0 mask is
+stock's 0x7fffdffb (stock 0x8000204c and 0x80002050, ours 0x7ffffff9). The
+single DDR set build reads no efuse; the ADC key read needs the SADC clock.
+
+diff --git a/arch/mips/cpu/xburst/x1600/clk.c b/arch/mips/cpu/xburst/x1600/clk.c
+index a33a824..9d09f60 100644
+--- a/arch/mips/cpu/xburst/x1600/clk.c
++++ b/arch/mips/cpu/xburst/x1600/clk.c
+@@ -301,7 +301,7 @@ void clk_init(void)
+ 		| CPM_CLKGR_PDMA
+ 		| CPM_CLKGR_DTRNG
+ #endif
+-		| CPM_CLKGR_EFUSE
++		| CPM_CLKGR_SADC
+ 		;
+ 	reg_clkgr &=  ~gate;
+ 	cpm_outl(reg_clkgr,CPM_CLKGR0);

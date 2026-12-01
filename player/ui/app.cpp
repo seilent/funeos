@@ -41247,10 +41247,12 @@ void App::bt_model(const BtModel& m, int64_t now, bool pos_only)
 
 bool App::np_variant_due() const
 {
+    if (np_.want_variant() == np_.variant() || np_wait_)
+        return false;
     bool moving = move_.live() && (np_moving() || mv_.to == PageId::Np || mv_.from == PageId::Np);
-    bool fading = phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None && !off_ && !lock_shown_ &&
-                  !saver_.visible(now_) && !storage_ && !boot_logo_shown();
-    return np_.want_variant() != np_.variant() && !np_wait_ && !moving && !fading;
+    bool fading = phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None && !off_ && !lock_shown_ && !po_ &&
+                  !saver_.visible(now_) && !storage_ && !boot_logo_shown() && !frames_hidden();
+    return !moving && !fading;
 }
 
 void App::np_variant_switch(int64_t now)
@@ -41366,7 +41368,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
         if (!off_ && page)
             track_toast(now, "from " + phone_view_.name, phone_view_.title, true);
     }
-    if (np_.want_variant() != np_.variant() && !np_wait_) {
+    if (np_variant_due()) {
         np_variant_switch(now);
     } else if (np_.variant() && phone_view_ != was_view) {
         bool track = phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||

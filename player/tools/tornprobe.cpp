@@ -42,9 +42,11 @@ constexpr int kSamples = 400;
 constexpr int kSampleStepUs = 100;
 constexpr int kCopyFrames = 50;
 constexpr int kStrip = 8;
+constexpr int kTurnBand = 8;
 
 using RotS = fd::SurfaceT<fd::X888, fd::Rot>;
 using RowsS = fd::SurfaceT<fd::X888, fd::Rows>;
+using Wide = double __attribute__((may_alias));
 
 struct Reg {
     const char* name;
@@ -743,20 +745,75 @@ int64_t tiles(const RowsS& src, int tr, int tc)
     return now_us() - a;
 }
 
-int64_t strips(const RowsS& src, std::vector<uint32_t>& strip)
+int64_t strips(const RowsS& src, std::vector<uint32_t>& strip, bool filled)
 {
     int64_t w = 0;
     for (int m0 = 0; m0 < kRows; m0 += kStrip) {
         int n = std::min(kStrip, kRows - m0);
         int x0 = kRows - m0 - n;
+        int64_t a = now_us();
         for (int y = 0; y < kCols; y++)
             std::copy_n(src.row(y) + x0, n, strip.data() + (size_t)y * kStrip);
-        int64_t a = now_us();
+        if (!filled)
+            a = now_us();
         for (int j = 0; j < n; j++)
             fd::copy_turn(row(m0 + j), strip.data() + (n - 1 - j), kStrip, kCols);
         w += now_us() - a;
     }
     return w;
+}
+
+void copy_wide(uint32_t* dst, const uint32_t* s, int n)
+{
+    volatile Wide* d = (volatile Wide*)dst;
+    const volatile Wide* p = (const volatile Wide*)s;
+    int i = 0;
+    for (; 2 * i + 1 < n; i++)
+        d[i] = p[i];
+    if (n & 1)
+        *(volatile uint32_t*)(dst + n - 1) = s[n - 1];
+}
+
+int64_t straight_wide(const RotS& src)
+{
+    int64_t a = now_us();
+    for (int b0 = 0; b0 < kRows; b0 += kBand)
+        for (int r = b0; r < std::min(kRows, b0 + kBand); r++)
+            copy_wide(row(r), src.mem_row(r), kCols);
+    return now_us() - a;
+}
+
+int64_t turn_band(const RowsS& src, std::vector<uint32_t>& band)
+{
+    int64_t a = now_us();
+    for (int c0 = 0; c0 < kCols; c0 += kTurnBand) {
+        int c1 = std::min(kCols, c0 + kTurnBand);
+        for (int y = c0; y < c1; y++) {
+            const uint32_t* s = src.row(y);
+            uint32_t* d = band.data() + (y - c0);
+            for (int i = 0; i < kRows; i++)
+                d[(size_t)(kRows - 1 - i) * kTurnBand] = s[i];
+        }
+        for (int r = 0; r < kRows; r++)
+            fd::copy_px(row(r) + c0, band.data() + (size_t)r * kTurnBand, c1 - c0);
+    }
+    return now_us() - a;
+}
+
+int64_t turn_band_wide(const RowsS& src, std::vector<uint32_t>& band)
+{
+    int64_t a = now_us();
+    for (int c0 = 0; c0 < kCols; c0 += kTurnBand) {
+        int c1 = std::min(kCols, c0 + kTurnBand);
+        for (int y = c0; y < c1; y++) {
+            const uint32_t* s = src.row(y);
+            for (int x = 0; x < kRows; x++)
+                band[(size_t)(kRows - 1 - x) * kTurnBand + (size_t)(y - c0)] = s[x];
+        }
+        for (int r = 0; r < kRows; r++)
+            copy_wide(row(r) + c0, band.data() + (size_t)r * kTurnBand, c1 - c0);
+    }
+    return now_us() - a;
 }
 
 long mismatches()
@@ -853,7 +910,7 @@ int copying(int argc, char** argv)
             rs.at(x, y) = pattern(x, y);
             ws.at(x, y) = pattern(x, y);
         }
-    std::vector<uint32_t> strip((size_t)kStrip * kCols);
+    std::vector<uint32_t> strip((size_t)kStrip * kCols), band((size_t)kTurnBand * kRows);
     struct sigaction sa{};
     sa.sa_handler = on_stop;
     for (int s : {SIGINT, SIGTERM, SIGHUP, SIGPIPE})
@@ -865,10 +922,37 @@ int copying(int argc, char** argv)
     printf("RESULT tornprobe copy: %d frames each, %d memory row bands, tile MxP is M memory rows by P portrait rows, "
            "strip of %d portrait columns from a %zu B scratch; memory row r column c is portrait x %d-r y c\n",
            n, kBand, kStrip, strip.size() * sizeof strip[0], kRows - 1);
-    bool ok = copy_row("r1 straight", n, [&] { return straight(rs); }) &&
-              copy_row("r2 tile 8x16", n, [&] { return tiles(ws, 8, 16); }) &&
-              copy_row("r2b tile 8x8", n, [&] { return tiles(ws, 8, 8); }) &&
-              copy_row("r3 strip 8", n, [&] { return strips(ws, strip); });
+    bool wide = (((uintptr_t)map | (uintptr_t)rot.pix.data() | (uintptr_t)band.data()) & 7) == 0 && kCols % 2 == 0;
+    printf("RESULT tornprobe copy forms: r3f is r3 with its strip fill timed, r4 the presenter's turn in bands of %d "
+           "portrait rows through a %zu B scratch with its fill timed, r1d and r4d r1 and r4 with 8 B double stores%s; "
+           "each form's panel memory against r2's\n",
+           kTurnBand, band.size() * sizeof band[0], wide ? "" : " (skipped, a buffer is not 8 B aligned)");
+    std::vector<uint32_t> first, want;
+    auto take = [&](std::vector<uint32_t>& v) { v.assign(map, map + (size_t)kRows * kCols); };
+    auto equal = [&](const char* name, const std::vector<uint32_t>& v) {
+        printf("  %-12s equal to r2 %s\n", name, v == want ? "yes" : "NO");
+        return true;
+    };
+    auto after = [&](const char* name) {
+        std::vector<uint32_t> v;
+        take(v);
+        return equal(name, v);
+    };
+    bool ok = copy_row("r1 straight", n, [&] { return straight(rs); });
+    if (ok)
+        take(first);
+    ok = ok && copy_row("r2 tile 8x16", n, [&] { return tiles(ws, 8, 16); });
+    if (ok) {
+        take(want);
+        equal("r1 straight", first);
+    }
+    ok = ok && copy_row("r2b tile 8x8", n, [&] { return tiles(ws, 8, 8); }) && after("r2b tile 8x8") &&
+         copy_row("r3 strip 8", n, [&] { return strips(ws, strip, false); }) && after("r3 strip 8") &&
+         copy_row("r3f strip 8", n, [&] { return strips(ws, strip, true); }) && after("r3f strip 8") &&
+         copy_row("r4 band 8", n, [&] { return turn_band(ws, band); }) && after("r4 band 8");
+    if (wide)
+        ok = ok && copy_row("r1d straight", n, [&] { return straight_wide(rs); }) && after("r1d straight") &&
+             copy_row("r4d band 8", n, [&] { return turn_band_wide(ws, band); }) && after("r4d band 8");
     if (stop_sig)
         printf("RESULT tornprobe copy stopped: signal %d\n", (int)stop_sig);
     bool back = restore();

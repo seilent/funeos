@@ -267,6 +267,7 @@ export class App {
           if (s === this.main)
             this.lost(why);
         },
+        playing: () => s === this.main && !!this.player.play && !this.player.audio.paused,
       });
       s.early = [];
       s.start('web').then((hello) => resolve({ s, hello }), (e) => reject(e));
@@ -305,7 +306,7 @@ export class App {
 
   retry(why) {
     this.shell.say('link', why || 'open WEB UI on the device');
-    if (document.hidden) {
+    if (document.hidden && !this.player.resumes()) {
       this.waiting = -1;
       return;
     }
@@ -344,7 +345,7 @@ export class App {
       this.pushed(name, body, fields);
   }
 
-  reset() {
+  reset(why) {
     this.state = {};
     this.transport.update({});
     this.outBtn.hidden = true;
@@ -354,7 +355,7 @@ export class App {
     document.title = TITLE;
     this.devName = '';
     this.who();
-    this.emit('lost');
+    this.emit('lost', why);
   }
 
   setName(raw) {
@@ -373,7 +374,7 @@ export class App {
 
   lost(why) {
     this.main = null;
-    this.reset();
+    this.reset(why);
     if (!this.lease.held)
       return;
     if (this.remembered && why !== 'bye replaced') {

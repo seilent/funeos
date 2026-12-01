@@ -8,6 +8,7 @@ import { INNER_MAX } from './card.js';
 const SAMPLE_MS = L.C.webSampleMs;
 export const MAX = L.C.playMaxTracks;
 const RESTART_MS = 3000;
+const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
 const GAIN_MB = 5100;
 const SEEK_MS = 500;
 const CUE_MS = 300;
@@ -73,10 +74,13 @@ export class Player {
     this.repeat = 'off';
     this.made = 0;
     this.fails = 0;
+    this.seen = {};
+    this.lostAt = 0;
     this.skipT = 0;
     this.seekT = 0;
     this.cueT = 0;
     this.play = null;
+    this.kept = null;
     this.ears = new Set();
     this.sleepT = 0;
     this.sleep = null;
@@ -116,8 +120,15 @@ export class Player {
       this.through();
     });
     app.eq.on(() => this.wire());
-    app.on('lost', () => {
+    app.on('lost', (why) => {
+      if (this.play)
+        this.lostAt = Date.now();
       this.unplayable.clear();
+      const r = this.row();
+      if (!why)
+        this.kept = null;
+      else if (this.play && !this.holding && r)
+        this.kept = { row: r, ms: this.position(), playing: !this.audio.paused, s: this.seen };
       this.stop('lost');
     });
     addEventListener('pagehide', () => this.stop('page left'));
@@ -533,6 +544,8 @@ export class Player {
       return false;
     }
     this.asking = null;
+    const back = this.kept && this.kept.row === r ? this.kept.ms : 0;
+    this.kept = null;
     if (this.audio.canPlayType(rep.mime || '') === '') {
       r.off = true;
       r.why = 'not playable here';
@@ -547,7 +560,7 @@ export class Player {
       this.advance();
       return false;
     }
-    const at = rep.handoffMs || 0;
+    const at = rep.handoffMs || back;
     const begin = rep.beginMs || 0;
     const end = rep.endMs || 0;
     this.play = { id: rep.playId, begin, end, dur: rep.durationMs || 0, mime: rep.mime, gainTrack: rep.gainTrack || 0,
@@ -578,14 +591,14 @@ export class Player {
 
   position() {
     if (!this.play)
-      return 0;
+      return this.kept && this.kept.row === this.row() ? this.kept.ms : 0;
     const t = this.audio.readyState ? Math.round(this.audio.currentTime * 1000) : this.play.from;
     return Math.max(0, t - this.play.begin);
   }
 
   duration() {
     if (!this.play)
-      return 0;
+      return this.kept && this.kept.row === this.row() ? this.kept.row.durationMs || 0 : 0;
     if (this.play.dur)
       return this.play.dur;
     const d = this.audio.duration;
@@ -716,8 +729,11 @@ export class Player {
   }
 
   seekStart() {
-    if (!this.play)
+    if (!this.play) {
+      if (this.kept && this.kept.row === this.row())
+        this.kept.ms = 0;
       return;
+    }
     this.sample(false);
     this.audio.currentTime = this.play.begin / 1000;
   }
@@ -742,6 +758,8 @@ export class Player {
       else
         this.seekStart();
     } else if (name === 'seek') {
+      if (!this.play && this.kept && this.kept.row === this.row())
+        this.kept.ms = extra.seekMs;
       if (this.play) {
         if (!this.seekT)
           this.sample(false);
@@ -957,6 +975,9 @@ export class Player {
   }
 
   state(s) {
+    if (this.kept && MOVED.some((f) => s[f] !== this.kept.s[f]))
+      this.kept = null;
+    this.seen = Object.fromEntries(MOVED.map((f) => [f, s[f]]));
     if (s.playing && !this.holding && (this.play || this.cut || this.pre || this.skipT || this.thru || this.waitThru)) {
       this.end();
       this.unskip();
@@ -968,8 +989,18 @@ export class Player {
     } else if (!s.playing && !this.cut) {
       this.app.shell.say('player', '');
     }
-    if (s.playing)
+    if (s.playing) {
+      this.kept = null;
       return;
+    }
+    const k = this.kept;
+    if (this.resumes() && !this.play && !this.asking && !this.holding && this.app.browser()) {
+      const i = this.queue.indexOf(k.row);
+      if (i < 0)
+        this.kept = null;
+      else
+        this.go(i);
+    }
     if (this.waitPre) {
       this.waitPre = false;
       this.prefetch();
@@ -980,6 +1011,12 @@ export class Player {
       t.again();
     }
     this.through();
+  }
+
+  resumes() {
+    const h = this.app.hello || {};
+    const k = this.kept;
+    return !!k && k.playing && Date.now() - this.lostAt <= (h.idleMs || L.C.keepaliveIdleMs) * L.C.deadIntervals;
   }
 
   next() {

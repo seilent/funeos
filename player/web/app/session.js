@@ -231,7 +231,7 @@ export class Session {
     if (busy !== this.busyAt > 0) {
       this.busyAt = busy ? now : 0;
       this.pinged = 0;
-      if (this.busyAt && this.hello && now - this.rx >= iv && !document.hidden)
+      if (this.busyAt && this.hello && now - this.rx >= iv && (!document.hidden || this.hooks.playing()))
         this.raw('PING', L.WANT, this.next(), {}, true);
     }
     const quiet = now - Math.max(this.rx, this.busyAt);
@@ -239,7 +239,7 @@ export class Session {
       this.close('dead');
       return;
     }
-    if (this.hello && quiet >= iv * (this.pinged + 1) && !document.hidden) {
+    if (this.hello && quiet >= iv * (this.pinged + 1) && (!document.hidden || this.hooks.playing())) {
       this.pinged++;
       const seq = this.next();
       this.raw('PING', L.WANT, seq, {}, true);

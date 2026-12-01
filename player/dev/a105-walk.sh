@@ -1592,7 +1592,7 @@ pcm_closed() {
 }
 
 noplay() {
-    since "$lg" | grep -aq "funeos: playing$" || return 0
+    since "$lg" | grep -aq "funeos: playing$" || { win_ok "$lg" "$1"; return 0; }
     say "WALK_STOP $1: a 'funeos: playing' line since the step's mark, playback started"
     exit 4
 }
@@ -1944,21 +1944,53 @@ drift() {
 }
 
 since() {
-    sz=$(wc -c < "$G" 2> /dev/null || echo 0)
-    if [ "$sz" -ge "$1" ]; then
-        tail -c +$(($1 + 1)) "$G"
-    else
-        tail -c +$(($1 + 1)) "$G.1" 2> /dev/null
-        cat "$G"
+    mi=${1%% *}
+    mo=${1##* }
+    if [ "$mi" = 0 ]; then
+        cat "$G" 2> /dev/null
+        return 0
     fi
+    set -- $(ls -i "$G" 2> /dev/null)
+    if [ "${1:-}" = "$mi" ]; then
+        tail -c +$((mo + 1)) "$G"
+        return 0
+    fi
+    set -- $(ls -i "$G.1" 2> /dev/null)
+    if [ "${1:-}" = "$mi" ]; then
+        tail -c +$((mo + 1)) "$G.1"
+    else
+        if [ ! -e "$W/rot.$mi.$mo" ]; then
+            true > "$W/rot.$mi.$mo"
+            say "WALK_NOTE log rotated more than once since the mark, the read may miss lines" >&2
+        fi
+        cat "$G.1" 2> /dev/null
+    fi
+    cat "$G"
 }
 
-logsize() { wc -c < "$G" 2> /dev/null || echo 0; }
+logsize() {
+    set -- $(ls -i "$G" 2> /dev/null)
+    li=${1:-0}
+    lz=$(wc -c < "$G" 2> /dev/null || echo 0)
+    set -- $(ls -i "$G" 2> /dev/null)
+    if [ "${1:-0}" != "$li" ]; then
+        li=${1:-0}
+        lz=$(wc -c < "$G" 2> /dev/null || echo 0)
+    fi
+    echo "$li $lz"
+}
+
+win_ok() {
+    [ -e "$W/rot.${1%% *}.${1##* }" ] || return 0
+    say "WALK_STOP $2: the log rotated more than once since its mark, a line this check wants absent may be in the lost part"
+    exit 4
+}
 
 gl_up() {
     gh=$(pidof funeos-gl)
     [ -n "$gh" ] || return 1
     since "$gl0" | grep -aqE "funeos: gl (init failed|off)" && return 1
+    win_ok "$gl0" gl-up
     since "$gl0" | grep -aq "funeos: gl up" && return 0
     [ "$gh" = "$gh0" ] && [ $(($(up_s) - gh0at)) -ge 3 ] && return 0
     [ "$gh" = "$gh0" ] || { gh0=$gh; gh0at=$(up_s); }
@@ -1976,7 +2008,7 @@ gl_check() {
         exit 5
     fi
     go=$(since "$gl0" | grep -a "funeos: gl off" | head -n 1)
-    [ -z "$go" ] && return 0
+    [ -z "$go" ] && { win_ok "$gl0" "$1"; return 0; }
     say "WALK_STOP $1: a gl off line since this start [$go]"
     exit 5
 }
@@ -2688,6 +2720,7 @@ volfade_route() {
         since "$lg" | grep -aq "funeos: paused$" || { say "WALK_STOP vol-pause: no 'funeos: paused' line in the 4 s after the ring tap at 360 619"; exit 4; }
         say "WALK_VOL paused with the volume overlay's ring at 360 619"
         ;;
+    "") win_ok "$gl0" vol-pause ;;
     esac
     shot vol-paused nowplaying none - on 500
     pcm_closed
@@ -2822,6 +2855,7 @@ pausehold_route() {
     lg=$(logsize)
     case $(since "$gl0" | grep -aE "funeos: (playing|paused|stopped)$" | tail -n 1) in
     *"funeos: playing") ;;
+    "") win_ok "$gl0" b-play; ph_toggle playing b-play ;;
     *) ph_toggle playing b-play ;;
     esac
     ph_toggle paused b-pause
@@ -2923,6 +2957,7 @@ tiltprobe_route() {
         wait_log "$lg" "funeos: paused$" 10 || { say "WALK_STOP tilt-pause: no 'funeos: paused' line after the play key"; exit 4; }
         say "WALK_TILT paused by the play key"
         ;;
+    "") win_ok "$gl0" tilt-pause ;;
     esac
     shot tilt-end home
     pcm_closed
@@ -3311,6 +3346,7 @@ t5p_rep() {
     send 120 35 "$1 down at $2 $3 held 120 ms, then the pivot swipe to x $4"
     shot "$1" hub none "$5"
     since "$lg" | grep -aE "funeos: twin (keep|unpress) hub|twin unpress wait|pivot lock hub rule" > "$R/$k-$1.t5"
+    win_ok "$lg" "$1"
     say "WALK_T5 $1: $(wc -l < "$R/$k-$1.t5") twin and pivot lock lines"
     sed 's/^/  /' "$R/$k-$1.t5"
     noplay "$1"
@@ -3363,6 +3399,7 @@ t3c_open() {
     shot "$tn-rest" album none - on 1500
     mv "$R/$k-$tn-rest.fb" "$R/t3c/$tn-rest.fb" 2> /dev/null
     since "$lg" | grep -a "funeos: tile quiet album" > "$R/t3c/$tn.quiet"
+    win_ok "$lg" "$tn"
     say "WALK_T3C $tn: $(wc -l < "$R/t3c/$tn.quiet") tile quiet lines"
     sed 's/^/  /' "$R/t3c/$tn.quiet"
     noplay "$tn"
@@ -3407,6 +3444,7 @@ tileglow_route() {
     tgp=$(since "$gl0" | sed -n 's/^.*funeos: qp lists .* \([0-9][0-9]*\) pins .*$/\1/p' | tail -n 1)
     tg_press tg-playing 326 529 home -
     if [ -z "$tgp" ]; then
+        win_ok "$gl0" tg-pin
         say "WALK_TILEGLOW tg-pin: skipped, no 'funeos: qp lists' line since the start gives the pins"
     elif [ "$tgp" -gt 0 ]; then
         tg_press tg-pin 212 1038 home -
@@ -3568,6 +3606,7 @@ album_route() {
 
 slots() {
     since "$sm" | grep -a "slot overflow" > "$R/$k-$1.slots"
+    win_ok "$sm" "$1"
     say "WALK_SLOTS $1: $(wc -l < "$R/$k-$1.slots") gl slot overflow lines"
     sed 's/^/  /' "$R/$k-$1.slots"
 }
@@ -3619,6 +3658,7 @@ artist_route() {
         say "WALK_NOTE artist: a service session is on the unit ($ss), the service artist leg has no tap path in this route and is skipped"
     fi
     say "WALK_ARTIST $(since "$gl0" | grep -ac "funeos: gl slot overflow, key $pivrow_key ") 'gl slot overflow, key $pivrow_key' (PivRow) lines and $(since "$gl0" | grep -ac "funeos: gl slot overflow") slot overflow lines in all since the start"
+    win_ok "$gl0" artist
 }
 
 logged() {

@@ -76,6 +76,8 @@ struct HomographyFx {
 constexpr int kHomShift = 5, kHomSpan = 1 << kHomShift;
 constexpr int64_t kHomBend = kOne * 7 / 100;
 bool homography_fx(const double* inv, HomographyFx& out);
+constexpr double kSmoothShear = 0.15, kSmoothMin = 0.45, kSmoothMax = 1.000001;
+bool affine_smooth(const double* h);
 int homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v);
 template <class F = LiveF, class L = LiveL>
 void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect src,
@@ -255,35 +257,67 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         SurfaceT<F, L> s{};
         const uint8_t* mask = nullptr;
         const CoverRuns* runs = nullptr;
-        int xa = 0, xb = 0, ya = 0, yb = 0, last = -1, a = 0, b0 = -1, b1 = -1, ax = 0, quads = 0;
-        size_t sx = 0, sy = 0, tab = 0, inv = 0, span = 0, nspan = 0, keep = 0, fine = 0, line = 0, lane = 0;
+        int xa = 0, xb = 0, ya = 0, yb = 0, last = -1, a = 0, ax = 0, quads = 0, ring = 0, form = 0;
+        size_t sx = 0, sy = 0, tab = 0, inv = 0, span = 0, nspan = 0, keep = 0, fine = 0, line = 0, lane = 0, lane2 = 0,
+               tag = 0;
         T v = 0;
         bool copy = false, motion = false, hold = false, dither = false, mix = false, smooth = false, fill = false,
-             two = false, hom = false, affine = false, near = false, over = false, gather = false;
+             hom = false, affine = false, near = false, over = false, gather = false, take = false, put = false;
         Rect at;
         HomographyFx hf{};
         double back[6] = {};
-        int64_t du = 0, dv = 0;
+        double ka = 0, kb = 0, kc = 0;
+        int64_t du = 0, dv = 0, dk = 0;
+        uint32_t rd = 0;
         int next_y = -1, next_a = 0, next_b = 0;
         int64_t next_u = 0, next_v = 0;
         bool next_ok = false;
     };
+    struct Pose {
+        const T* px = nullptr;
+        int w = 0, h = 0, stride = 0, xa = 0, xb = 0, ya = 0, yb = 0;
+        uint32_t gen = 0;
+        fx scale = 0, tx = 0, ty = 0;
+        double back[6] = {};
+        bool affine = false;
+        Rect src, r;
+    };
+    struct Kept {
+        Pose last, made, held;
+        int kind = 0, wr = 0, ring = 0;
+        std::vector<uint32_t> px;
+        std::vector<int> at;
+        std::vector<T> out;
+        std::vector<uint8_t> done;
+    };
     SurfaceT<F, L> dst{};
     Rect r;
     std::vector<Op> ops;
-    std::vector<int> taps, spans;
+    std::vector<int> taps, spans, tags;
     std::vector<int16_t> tabs;
     std::vector<uint8_t> lanes;
     std::vector<T> row, held, tmp;
     std::vector<int> fine, hu, hv;
     std::vector<uint32_t> lines;
+    Kept kept;
+    bool keep = false;
 
     size_t bytes() const
     {
         return ops.capacity() * sizeof(Op) +
-               (taps.capacity() + spans.capacity() + fine.capacity() + hu.capacity() + hv.capacity()) * sizeof(int) +
-               tabs.capacity() * sizeof(int16_t) + lanes.capacity() +
-               (row.capacity() + held.capacity() + tmp.capacity()) * sizeof(T) + lines.capacity() * sizeof(uint32_t);
+               (taps.capacity() + spans.capacity() + tags.capacity() + fine.capacity() + hu.capacity() +
+                hv.capacity() + kept.at.capacity()) *
+                   sizeof(int) +
+               tabs.capacity() * sizeof(int16_t) + lanes.capacity() + kept.done.capacity() +
+               (row.capacity() + held.capacity() + tmp.capacity() + kept.out.capacity()) * sizeof(T) +
+               (lines.capacity() + kept.px.capacity()) * sizeof(uint32_t);
+    }
+    void drop()
+    {
+        std::vector<int>().swap(tags);
+        std::vector<int>().swap(fine);
+        std::vector<uint32_t>().swap(lines);
+        kept = Kept{};
     }
 };
 using CoverRows = CoverRowsT<>;
@@ -291,7 +325,8 @@ template <class F = LiveF, class L = LiveL>
 void cover_rows_begin(CoverRowsT<F, L>& c, const SurfaceT<F, L>& dst, Rect clip);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty,
-                     uint32_t toward = 0, int a256 = 256, const ToneT<F>* tone = nullptr);
+                     uint32_t toward = 0, int a256 = 256, const ToneT<F>* tone = nullptr,
+                     bool smooth = false, uint32_t gen = 0);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_add(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, Rect clip,
                     fx scale, fx tx, fx ty, uint32_t color, int a256, bool motion, const CoverRuns* runs = nullptr,
@@ -303,21 +338,23 @@ template <class F = LiveF, class L = LiveL>
 void cover_rows_fill(CoverRowsT<F, L>& c, Rect r, uint32_t rgb, int a256);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h,
-                       uint32_t toward, int a256, const ToneT<F>* tone = nullptr);
+                       uint32_t toward, int a256, const ToneT<F>* tone = nullptr, bool smooth = false,
+                       uint32_t gen = 0);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_hom(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a256,
                     bool nearest, const ToneT<F>* tone = nullptr);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a256,
-                     const ToneT<F>* tone = nullptr);
+                     const ToneT<F>* tone = nullptr, bool smooth = false);
 template <class F = LiveF, class L = LiveL>
-void mix_homography(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, const double* h,
-                    int a256, bool nearest, const ToneT<F>* tone = nullptr);
+void mix_homography(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
+                    const double* h, int a256, bool nearest, const ToneT<F>* tone = nullptr);
 template <class F = LiveF, class L = LiveL>
-void mix_scaled_rect(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, fx scale, fx tx,
-                     fx ty, int a256, bool smooth, const ToneT<F>* tone = nullptr);
+void mix_scaled_rect(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
+                     fx scale, fx tx, fx ty, int a256, bool smooth, const ToneT<F>* tone = nullptr);
 template <class F = LiveF, class L = LiveL> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, int y);
 template <class F = LiveF, class L = LiveL> void cover_rows_put(CoverRowsT<F, L>& c, int y);
+template <class F = LiveF, class L = LiveL> void cover_rows_run(CoverRowsT<F, L>& c);
 template <class F = LiveF, class L = LiveL>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
                   int a256, bool motion = false);

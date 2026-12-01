@@ -3650,6 +3650,7 @@ template <class F, class L> void cover_rows_begin(CoverRowsT<F, L>& c, const Sur
     c.held.clear();
     c.fine.clear();
     c.lines.clear();
+    c.tags.clear();
     if (c.row.size() < (size_t)dst.w)
         c.row.resize((size_t)dst.w);
     if constexpr (std::is_same_v<F, X888>)
@@ -3717,9 +3718,264 @@ int gather_quads(uint32_t* d, const uint32_t* s, const uint32_t* nr, const int* 
 
 }
 
+template <class F> void fade_span(typename F::T* d, typename F::T v, int a, int n)
+{
+    if constexpr (std::is_same_v<F, R565>) {
+        int k5 = alpha5(a);
+        for (int x = 0; x < n; x++)
+            d[x] = lerp565(v, d[x], k5);
+    } else {
+        kern::toward_span(d, v, a, n);
+    }
+}
+
+template <class V> void store_fit(V& v, size_t n)
+{
+    if (n > v.capacity())
+        V().swap(v);
+    v.resize(n);
+}
+
+inline int ring_next(int s, int ring) { return s + 1 == ring ? 0 : s + 1; }
+
+inline uint32_t lerp888(uint32_t p, uint32_t q, int w)
+{
+    uint32_t v = (uint32_t)(256 - w), u = (uint32_t)w;
+    uint32_t rb = ((p & 0xFF00FF) * v + (q & 0xFF00FF) * u + 0x800080) >> 8 & 0xFF00FF;
+    uint32_t g = ((p & 0xFF00) * v + (q & 0xFF00) * u + 0x8000) >> 8 & 0xFF00;
+    return rb | g;
+}
+
+#if defined(__aarch64__)
+inline uint32x4_t lerp4(uint32x4_t p, uint32x4_t q, uint32x4_t w)
+{
+    uint8x16_t a = vreinterpretq_u8_u32(p), b = vreinterpretq_u8_u32(q), k = vreinterpretq_u8_u32(w);
+    uint16x8_t lo = vmlal_u8(vmlsl_u8(vshll_n_u8(vget_low_u8(a), 8), vget_low_u8(a), vget_low_u8(k)), vget_low_u8(b),
+                             vget_low_u8(k));
+    uint16x8_t hi = vmlal_high_u8(vmlsl_high_u8(vshll_high_n_u8(a, 8), a, k), b, k);
+    return vandq_u32(vreinterpretq_u32_u8(vrshrn_high_n_u16(vrshrn_n_u16(lo, 8), hi, 8)), vdupq_n_u32(0xFFFFFF));
+}
+
+inline uint32x4_t pick4(const uint32_t* s, const uint8_t* k)
+{
+    return vreinterpretq_u32_u8(vqtbl1q_u8(vreinterpretq_u8_u32(vld1q_u32(s)), vld1q_u8(k)));
+}
+#endif
+
+constexpr int kFormLines = 1, kFormRows = 2, kRowsMargin = 8;
+
+template <class F> struct Filt;
+
+template <> struct Filt<R565> {
+    static constexpr int kShift = 11, kTop = 31;
+    static uint32_t word(uint16_t p) { return spread565(p); }
+    static uint32_t lerp(uint32_t a, uint32_t b, int w)
+    {
+        return lerp_w(a, b, w, Lanes<uint16_t>::kMask, Lanes<uint16_t>::kRound);
+    }
+    static uint16_t out(uint32_t a, uint32_t b, int w) { return fold565(lerp(a, b, w)); }
+};
+
+template <> struct Filt<X888> {
+    static constexpr int kShift = 8, kTop = 255;
+    static uint32_t word(uint32_t p) { return p; }
+    static uint32_t lerp(uint32_t a, uint32_t b, int w) { return lerp888(a, b, w); }
+    static uint32_t out(uint32_t a, uint32_t b, int w) { return lerp888(a, b, w); }
+};
+
+inline bool smooth_inv(const double* inv)
+{
+    return inv[0] >= kSmoothMin && inv[0] <= kSmoothMax && inv[4] >= kSmoothMin && inv[4] <= kSmoothMax &&
+           std::abs(inv[1]) <= kSmoothShear && std::abs(inv[3]) <= kSmoothShear;
+}
+
+template <class F> struct TapPair {
+    int c0 = -1, c1 = -1;
+    uint32_t p = 0, q = 0;
+
+    uint32_t lerp(const typename F::T* sr, int a, int b, int w)
+    {
+        if (a != c0 || b != c1) {
+            p = a == c1 ? q : Filt<F>::word(sr[a]);
+            q = b == a ? p : Filt<F>::word(sr[b]);
+            c0 = a;
+            c1 = b;
+        }
+        return Filt<F>::lerp(p, q, w);
+    }
+};
+
+template <class P> bool pose_layer(const P& a, const P& b)
+{
+    return a.px && a.gen && a.px == b.px && a.w == b.w && a.h == b.h && a.stride == b.stride && a.gen == b.gen &&
+           a.affine == b.affine && same_rect(a.src, b.src);
+}
+
+template <class P> bool pose_lines(const P& a, const P& b)
+{
+    if (!pose_layer(a, b) || a.xa != b.xa || a.xb != b.xb)
+        return false;
+    return a.affine ? std::equal(a.back, a.back + 6, b.back) : a.scale == b.scale && a.tx == b.tx;
+}
+
+template <class P> bool pose_rows(const P& a, const P& b)
+{
+    return pose_layer(a, b) && !a.affine && a.ya == b.ya && a.yb == b.yb && a.scale == b.scale && a.ty == b.ty;
+}
+
+template <class P> bool pose_same(const P& a, const P& b)
+{
+    return pose_lines(a, b) && a.ya == b.ya && a.yb == b.yb && same_rect(a.r, b.r) && (a.affine || a.ty == b.ty);
+}
+
+template <class F, class L>
+typename CoverRowsT<F, L>::Pose pose_of(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, uint32_t gen,
+                                        fx scale, fx tx, fx ty)
+{
+    typename CoverRowsT<F, L>::Pose p;
+    p.px = o.s.px;
+    p.w = o.s.w;
+    p.h = o.s.h;
+    p.stride = o.s.stride;
+    p.xa = o.xa;
+    p.xb = o.xb;
+    p.ya = o.ya;
+    p.yb = o.yb;
+    p.gen = gen;
+    p.scale = scale;
+    p.tx = tx;
+    p.ty = ty;
+    std::copy(o.back, o.back + 6, p.back);
+    p.affine = o.affine;
+    p.src = o.at;
+    p.r = c.r;
+    return p;
+}
+
+template <class F, class L>
+void smooth_level(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, Rect s, fx scale, fx tx, fx ty)
+{
+    int n = o.xb - o.xa, m = o.yb - o.ya;
+    o.smooth = true;
+    o.at = s;
+    o.ring = 2;
+    o.fine = c.fine.size();
+    c.fine.resize(o.fine + 3 * (size_t)n + 3 * (size_t)m);
+    int* f = c.fine.data() + o.fine;
+    auto tap = [&](int v, fx t, int s0, int s1, int* e, int step) {
+        int64_t q = (int64_t)v * kOne + kHalf - t, u = floor_div(q * kOne, scale) - kHalf, i = floor_div(u, kOne);
+        e[0] = (int)std::clamp<int64_t>(i, s0, s1 - 1);
+        e[step] = (int)std::clamp<int64_t>(i + 1, s0, s1 - 1);
+        e[2 * step] = (int)((u - i * kOne) >> Filt<F>::kShift);
+    };
+    for (int k = 0; k < n; k++) {
+        tap(o.xa + k, tx, s.x0, s.x1, f + k, n);
+        if constexpr (std::is_same_v<F, X888>)
+            f[2 * n + k] = (int)((uint32_t)f[2 * n + k] * 0x01010101u);
+    }
+    for (int k = 0; k < m; k++)
+        tap(o.ya + k, ty, s.y0, s.y1, f + 3 * n + 3 * k, 1);
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>)
+        if (scale > kOne) {
+            o.lane = c.lanes.size();
+            int q0 = tap_quads(f, n, o.s.w, c.lanes);
+            o.lane2 = c.lanes.size();
+            o.quads = std::min(q0, tap_quads(f + n, n, o.s.w, c.lanes));
+        }
+#endif
+}
+
+template <class Op> void smooth_affine(Op& o, const double* inv)
+{
+    uint64_t ad = (uint64_t)(o.dv < 0 ? -o.dv : o.dv);
+    o.smooth = true;
+    o.ka = inv[0] - inv[1] * inv[3] / inv[4];
+    o.kb = inv[1] / inv[4];
+    o.kc = inv[2] - inv[1] * inv[5] / inv[4];
+    o.dk = std::llround(o.ka * 65536);
+    o.rd = ad ? (uint32_t)std::min<uint64_t>(UINT32_MAX, ((uint64_t)1 << 32) / ad) : 0;
+    o.ring = 3 + (int)std::ceil(std::abs(inv[3]) * (o.xb - o.xa));
+}
+
+template <class F, class L> void smooth_ring(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o)
+{
+    size_t n = (size_t)(o.xb - o.xa);
+    o.line = c.lines.size();
+    c.lines.resize(o.line + (size_t)o.ring * n);
+    o.tag = c.tags.size();
+    c.tags.resize(o.tag + 3 * (size_t)o.ring, -1);
+}
+
+template <class F, class L> int line_reach(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o)
+{
+    if (!o.affine) {
+        const int* f = c.fine.data() + o.fine + 3 * (size_t)(o.xb - o.xa);
+        return f[3 * (o.yb - o.ya - 1) + 1] - f[0] + 1;
+    }
+    double lo = 1e18, hi = -1e18;
+    for (double x : {o.xa + 0.5, o.xb - 0.5})
+        for (double y : {o.ya + 0.5, o.yb - 0.5}) {
+            double v = o.back[3] * x + o.back[4] * y + o.back[5] - 0.5;
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+    return (int)(std::floor(hi) - std::floor(lo)) + 2;
+}
+
+template <class F, class L>
+void smooth_kept(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const typename CoverRowsT<F, L>::Pose& p)
+{
+    auto& k = c.kept;
+    size_t n = (size_t)(o.xb - o.xa), rows = (size_t)(o.yb - o.ya);
+    const int* f = c.fine.data() + o.fine;
+    int need = p.affine ? 0 : f[2 * n - 1] + 1 - f[0];
+    bool whole = pose_same(k.last, p), held = pose_same(k.held, p),
+         pan = pose_rows(k.last, p) && !pose_lines(k.last, p);
+    k.last = p;
+    if (k.kind == kFormLines && pose_lines(k.made, p)) {
+        o.form = kFormLines;
+    } else if (k.kind == kFormRows && pose_rows(k.made, p) && need <= k.wr) {
+        o.form = kFormRows;
+    } else if (pan) {
+        o.form = k.kind = kFormRows;
+        k.made = p;
+        k.wr = need + 2 * kRowsMargin;
+        store_fit(k.px, rows * (size_t)k.wr + 4);
+        k.at.assign(3 * rows, 0);
+    } else {
+        o.form = k.kind = kFormLines;
+        k.made = p;
+        k.ring = std::max(2, std::min(line_reach(c, o) + 2, o.at.y1 - o.at.y0));
+        store_fit(k.px, (size_t)k.ring * n);
+        k.at.assign(3 * (size_t)k.ring, -1);
+    }
+    if (o.form == kFormLines)
+        o.ring = k.ring;
+    o.take = held;
+    o.put = held || whole;
+    if (o.put && !held) {
+        k.held = p;
+        store_fit(k.out, n * rows);
+        k.done.assign(rows, 0);
+    }
+}
+
+template <class F, class L> void shot_tmp(CoverRowsT<F, L>& c)
+{
+    if (c.tmp.size() < (size_t)c.dst.w)
+        c.tmp.resize((size_t)c.dst.w);
+}
+
+bool affine_smooth(const double* h)
+{
+    double inv[9];
+    return h[6] == 0 && h[7] == 0 && h[8] == 1 && mat3_invert(h, inv) && smooth_inv(inv);
+}
+
 template <class F, class L>
 void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty,
-                     uint32_t toward, int a, const ToneT<F>* tone)
+                     uint32_t toward, int a, const ToneT<F>* tone, bool smooth, uint32_t gen)
 {
     typename CoverRowsT<F, L>::Op o;
     if (!rows_op(c, o, layer, src, clip, scale, tx, ty))
@@ -3728,6 +3984,15 @@ void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
     o.v = F::pack(toward);
     o.a = std::clamp(a, 0, 256);
     o.tone = tone;
+    if (smooth) {
+        smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty);
+        if (c.keep && c.ops.empty())
+            smooth_kept(c, o, pose_of(c, o, gen, scale, tx, ty));
+        else
+            smooth_ring(c, o);
+        c.ops.push_back(o);
+        return;
+    }
     o.hold = scale > kOne;
     o.span = c.spans.size();
     tap_runs(c.taps.data() + o.sx, 0, o.xb - o.xa, c.spans);
@@ -3786,10 +4051,15 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
     o.mix = true;
     o.tone = tone;
     o.a = std::min(a, 256);
-    o.smooth = smooth;
-    o.two = smooth && scale == fx_int(2);
+    if (smooth) {
+        smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty);
+        smooth_ring(c, o);
+        shot_tmp(c);
+        c.ops.push_back(o);
+        return;
+    }
     if constexpr (std::is_same_v<F, X888>)
-        if (!smooth && scale > kOne) {
+        if (scale > kOne) {
             o.hold = true;
             o.keep = c.held.size();
             c.held.resize(o.keep + (size_t)(o.xb - o.xa));
@@ -3798,65 +4068,10 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
             o.quads = tap_quads(c.taps.data() + o.sx, o.xb - o.xa, layer.w, c.lanes);
 #endif
         }
-    if (smooth) {
-        Rect s = src.intersect(layer.rect());
-        o.fine = c.fine.size();
-        auto put = [&](int v, fx t, int s0, int s1) {
-            int64_t n = (int64_t)v * kOne + kHalf - t, u = floor_div(n * kOne, scale) - kHalf;
-            int64_t i = floor_div(u, kOne);
-            c.fine.push_back((int)std::clamp<int64_t>(i, s0, s1 - 1));
-            c.fine.push_back((int)std::clamp<int64_t>(i + 1, s0, s1 - 1));
-            c.fine.push_back((int)((u - i * kOne) >> 8));
-        };
-        for (int v = o.xa; v < o.xb; v++)
-            put(v, tx, s.x0, s.x1);
-        for (int v = o.ya; v < o.yb; v++)
-            put(v, ty, s.y0, s.y1);
-        o.line = c.lines.size();
-        c.lines.resize(o.line + 2 * (size_t)(o.xb - o.xa));
-    }
     c.ops.push_back(o);
 }
 
 namespace {
-
-uint32_t lerp888(uint32_t p, uint32_t q, int w)
-{
-    uint32_t v = (uint32_t)(256 - w), u = (uint32_t)w;
-    uint32_t rb = ((p & 0xFF00FF) * v + (q & 0xFF00FF) * u + 0x800080) >> 8 & 0xFF00FF;
-    uint32_t g = ((p & 0xFF00) * v + (q & 0xFF00) * u + 0x8000) >> 8 & 0xFF00;
-    return rb | g;
-}
-
-template <class F> void two_line(uint32_t* h, const typename F::T* sr, const int* t, int n)
-{
-    int x0 = 0, x1 = n;
-    for (; x0 < n && t[3 * x0] == t[3 * x0 + 1]; x0++)
-        h[x0] = F::unpack(sr[t[3 * x0]]);
-    for (; x1 > x0 && t[3 * (x1 - 1)] == t[3 * (x1 - 1) + 1]; x1--)
-        h[x1 - 1] = F::unpack(sr[t[3 * (x1 - 1)]]);
-    if (x0 >= x1)
-        return;
-    int i = t[3 * x0], wa = t[3 * x0 + 2], wb = x0 + 1 < x1 ? t[3 * x0 + 5] : 0, x = x0;
-    bool step = x0 + 1 < x1 && t[3 * x0 + 3] != i;
-    uint32_t p = F::unpack(sr[i]), q = F::unpack(sr[i + 1]);
-    for (; x + 1 < x1; x += 2, i++) {
-        h[x] = lerp888(p, q, wa);
-        if (step) {
-            uint32_t r = F::unpack(sr[i + 2]);
-            h[x + 1] = lerp888(q, r, wb);
-            p = q;
-            q = r;
-        } else {
-            h[x + 1] = lerp888(p, q, wb);
-            p = q;
-            if (x + 2 < x1)
-                q = F::unpack(sr[i + 2]);
-        }
-    }
-    if (x < x1)
-        h[x] = lerp888(p, q, wa);
-}
 
 template <class F, class L>
 const typename F::T* rows_ahead(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, int j,
@@ -3879,74 +4094,306 @@ template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRows
     using T = typename F::T;
     T* d = c.row.data() + o.xa;
     int n = o.xb - o.xa;
-    if (!o.smooth) {
-        const int* sx = c.taps.data() + o.sx;
-        const T* sr = o.s.row(j);
-        if constexpr (std::is_same_v<F, X888>) {
-            T* t = o.hold ? c.held.data() + o.keep : c.tmp.data();
-            if (!o.hold || j != o.last) {
-                [[maybe_unused]] const T* nr = rows_ahead(c, o, y, j, sx, 4 * o.quads, n);
-                int x = 0;
-#if defined(__aarch64__)
-                x = gather_quads(t, sr, nr, sx, c.lanes.data() + o.lane, o.quads);
-#endif
-                for (; x < n; x++)
-                    t[x] = sr[sx[x]];
-                if (o.tone)
-                    tone_span<F>(t, n, *o.tone);
-                o.last = j;
-            }
-            kern::mix_span(d, t, o.a, n);
-            return;
-        }
-        for (int x = 0; x < n; x++)
-            d[x] = mix_px<F>(d[x], o.tone ? (*o.tone)(sr[sx[x]]) : sr[sx[x]], o.a);
-        return;
-    }
-    const int *fx0 = c.fine.data() + o.fine, *fy0 = fx0 + 3 * ((size_t)n + (size_t)(y - o.ya));
-    uint32_t* buf[2] = {c.lines.data() + o.line, c.lines.data() + o.line + n};
-    auto at = [&](int jr, int keep) -> const uint32_t* {
-        if (o.b0 == jr)
-            return buf[0];
-        if (o.b1 == jr)
-            return buf[1];
-        int slot = o.b0 == keep ? 1 : 0;
-        const T* sr = o.s.row(jr);
-        uint32_t* h = buf[slot];
-        if (o.two)
-            two_line<F>(h, sr, fx0, n);
-        else
-            for (int x = 0; x < n; x++)
-                h[x] = lerp888(F::unpack(sr[fx0[3 * x]]), F::unpack(sr[fx0[3 * x + 1]]), fx0[3 * x + 2]);
-        (slot ? o.b1 : o.b0) = jr;
-        return h;
-    };
-    const uint32_t* h0 = at(fy0[0], fy0[1]);
-    const uint32_t* h1 = at(fy0[1], fy0[0]);
+    const int* sx = c.taps.data() + o.sx;
+    const T* sr = o.s.row(j);
     if constexpr (std::is_same_v<F, X888>) {
-        T* t = c.tmp.data();
-        for (int x = 0; x < n; x++)
-            t[x] = F::pack(lerp888(h0[x], h1[x], fy0[2]));
-        if (o.tone)
-            tone_span<F>(t, n, *o.tone);
-        if (o.a >= 256)
-            copy_px(d, t, n);
-        else
-            kern::mix_span(d, t, o.a, n);
+        T* t = o.hold ? c.held.data() + o.keep : c.tmp.data();
+        if (!o.hold || j != o.last) {
+            [[maybe_unused]] const T* nr = rows_ahead(c, o, y, j, sx, 4 * o.quads, n);
+            int x = 0;
+#if defined(__aarch64__)
+            x = gather_quads(t, sr, nr, sx, c.lanes.data() + o.lane, o.quads);
+#endif
+            for (; x < n; x++)
+                t[x] = sr[sx[x]];
+            if (o.tone)
+                tone_span<F>(t, n, *o.tone);
+            o.last = j;
+        }
+        kern::mix_span(d, t, o.a, n);
         return;
     }
-    if (o.a >= 256)
-        for (int x = 0; x < n; x++) {
-            T v = F::pack(lerp888(h0[x], h1[x], fy0[2]));
-            d[x] = o.tone ? (*o.tone)(v) : v;
-        }
-    else
-        for (int x = 0; x < n; x++) {
-            T v = F::pack(lerp888(h0[x], h1[x], fy0[2]));
-            d[x] = mix_px<F>(d[x], o.tone ? (*o.tone)(v) : v, o.a);
-        }
+    for (int x = 0; x < n; x++)
+        d[x] = mix_px<F>(d[x], o.tone ? (*o.tone)(sr[sx[x]]) : sr[sx[x]], o.a);
 }
 
+}
+
+#if defined(__aarch64__)
+inline int quads_lerp(uint32_t* d, const uint32_t* s, int base, const int* i0, const int* i1, const int* wt,
+                      const uint8_t* lk, const uint8_t* rk, int q)
+{
+    int x = 0;
+    for (; x < 4 * q; x += 4)
+        vst1q_u32(d + x, lerp4(pick4(s + (i0[x] - base), lk + 4 * x), pick4(s + (i1[x] - base), rk + 4 * x),
+                               vld1q_u32(reinterpret_cast<const uint32_t*>(wt + x))));
+    return x;
+}
+
+inline int roll_quads(uint32_t* h, const uint32_t* sr, int64_t u, int64_t du, int s0, int s1, int k, int k1)
+{
+    for (; k + 4 <= k1; k += 4) {
+        uint32_t p[4], q[4], w[4];
+        for (int i = 0; i < 4; i++, u += du) {
+            int t = (int)(u >> 16);
+            p[i] = sr[std::clamp(t, s0, s1 - 1)];
+            q[i] = sr[std::clamp(t + 1, s0, s1 - 1)];
+            w[i] = ((uint32_t)(u >> 8) & 255u) * 0x01010101u;
+        }
+        vst1q_u32(h + k, lerp4(vld1q_u32(p), vld1q_u32(q), vld1q_u32(w)));
+    }
+    return k;
+}
+#endif
+
+template <class F>
+void tap_line(uint32_t* h, const typename F::T* sr, const int* i0, const int* i1, const int* wt, int k, int k1)
+{
+    TapPair<F> t;
+    for (; k < k1; k++)
+        h[k] = t.lerp(sr, i0[k], i1[k], wt[k] & Filt<F>::kTop);
+}
+
+template <class F>
+void roll_line(uint32_t* h, const typename F::T* sr, int64_t u, int64_t du, int s0, int s1, int k, int k1)
+{
+    u += (int64_t)k * du;
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>) {
+        int e = roll_quads(h, sr, u, du, s0, s1, k, k1);
+        u += (int64_t)(e - k) * du;
+        k = e;
+    }
+#endif
+    TapPair<F> t;
+    for (; k < k1; k++, u += du) {
+        int i = (int)(u >> 16);
+        h[k] = t.lerp(sr, std::clamp(i, s0, s1 - 1), std::clamp(i + 1, s0, s1 - 1),
+                      (int)(u >> Filt<F>::kShift) & Filt<F>::kTop);
+    }
+}
+
+template <class F> void out_row(typename F::T* d, const uint32_t* a, const uint32_t* b, int w, int n)
+{
+    if constexpr (std::is_same_v<F, R565>) {
+        pair_span(d, 0, n, [&](int x) { return Filt<F>::out(a[x], b[x], w); });
+    } else {
+        int x = 0;
+#if defined(__aarch64__)
+        uint32x4_t k = vdupq_n_u32((uint32_t)w * 0x01010101u);
+        for (; x + 4 <= n; x += 4)
+            vst1q_u32(d + x, lerp4(vld1q_u32(a + x), vld1q_u32(b + x), k));
+#endif
+        for (; x < n; x++)
+            d[x] = lerp888(a[x], b[x], w);
+    }
+}
+
+template <class F> void out_run(typename F::T* d, const uint32_t* a, const uint32_t* b, int32_t v, int32_t dv, int n)
+{
+    int x = 0;
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>) {
+        const int32_t at[4] = {v, v + dv, v + 2 * dv, v + 3 * dv};
+        int32x4_t vs = vld1q_s32(at), st = vdupq_n_s32(4 * dv);
+        const uint32x4_t top = vdupq_n_u32(255);
+        for (; x + 4 <= n; x += 4, vs = vaddq_s32(vs, st)) {
+            uint32x4_t w = vmulq_n_u32(vandq_u32(vreinterpretq_u32_s32(vshrq_n_s32(vs, 8)), top), 0x01010101u);
+            vst1q_u32(d + x, lerp4(vld1q_u32(a + x), vld1q_u32(b + x), w));
+        }
+        v += x * dv;
+    }
+#endif
+    for (; x < n; x++, v += dv)
+        d[x] = Filt<F>::out(a[x], b[x], (v >> Filt<F>::kShift) & Filt<F>::kTop);
+}
+
+template <class F> void rows_fill(uint32_t* k, const typename F::T* s0, const typename F::T* s1, int w, int n)
+{
+    int x = 0;
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>) {
+        uint32x4_t q = vdupq_n_u32((uint32_t)w * 0x01010101u);
+        for (; x + 4 <= n; x += 4)
+            vst1q_u32(k + x, lerp4(vld1q_u32(s0 + x), vld1q_u32(s1 + x), q));
+    }
+#endif
+    for (; x < n; x++)
+        k[x] = Filt<F>::lerp(Filt<F>::word(s0[x]), Filt<F>::word(s1[x]), w);
+}
+
+template <class F, class L>
+void level_line(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, uint32_t* h,
+                const typename F::T* sr, int k, int k1)
+{
+    int n = o.xb - o.xa;
+    const int *i0 = c.fine.data() + o.fine, *i1 = i0 + n, *wt = i1 + n;
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>)
+        if (k == 0 && 4 * o.quads <= k1)
+            k = quads_lerp(h, sr, 0, i0, i1, wt, c.lanes.data() + o.lane, c.lanes.data() + o.lane2, o.quads);
+#endif
+    tap_line<F>(h, sr, i0, i1, wt, k, k1);
+}
+
+template <class F, class L>
+const uint32_t* smooth_line(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int j, int slot, int k0,
+                            int k1)
+{
+    size_t n = (size_t)(o.xb - o.xa);
+    bool kept = o.form == kFormLines;
+    uint32_t* h = (kept ? c.kept.px.data() : c.lines.data() + o.line) + (size_t)slot * n;
+    int* t = (kept ? c.kept.at.data() : c.tags.data() + o.tag) + 3 * (size_t)slot + 1;
+    if (t[-1] != j) {
+        t[-1] = j;
+        t[0] = t[1] = 0;
+    }
+    auto fill = [&](int a, int b) {
+        const typename F::T* sr = o.s.row(j);
+        if (!o.affine) {
+            level_line(c, o, h, sr, a, b);
+            return;
+        }
+        int64_t u = std::llround((o.ka * (o.xa + 0.5) + o.kb * (j + 0.5) + o.kc - 0.5) * 65536);
+        roll_line<F>(h, sr, u, o.dk, o.at.x0, o.at.x1, a, b);
+    };
+    if (t[0] == t[1]) {
+        fill(k0, k1);
+        t[0] = k0;
+        t[1] = k1;
+        return h;
+    }
+    if (k0 < t[0]) {
+        fill(k0, t[0]);
+        t[0] = k0;
+    }
+    if (k1 > t[1]) {
+        fill(t[1], k1);
+        t[1] = k1;
+    }
+    return h;
+}
+
+template <class F, class L>
+void rows_lerp(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int ky, const int* fy, typename F::T* d)
+{
+    using T = typename F::T;
+    auto& k = c.kept;
+    int n = o.xb - o.xa, wr = k.wr;
+    const int *i0 = c.fine.data() + o.fine, *i1 = i0 + n, *wt = i1 + n;
+    int a = i0[0], b = i1[n - 1] + 1;
+    int* t = k.at.data() + 3 * (size_t)ky;
+    uint32_t* r = k.px.data() + (size_t)ky * (size_t)wr;
+    if (t[1] == t[2] || a < t[0] || b > t[0] + wr) {
+        t[0] = a - (wr - (b - a)) / 2;
+        t[1] = t[2] = a;
+    }
+    const T *s0 = o.s.row(fy[0]), *s1 = o.s.row(fy[1]);
+    auto fill = [&](int x0, int x1) { rows_fill<F>(r + (x0 - t[0]), s0 + x0, s1 + x0, fy[2], x1 - x0); };
+    if (t[1] == t[2]) {
+        fill(a, b);
+        t[1] = a;
+        t[2] = b;
+    } else {
+        if (a < t[1]) {
+            fill(a, t[1]);
+            t[1] = a;
+        }
+        if (b > t[2]) {
+            fill(t[2], b);
+            t[2] = b;
+        }
+    }
+    int base = t[0];
+    auto px = [&](int x) { return Filt<F>::out(r[i0[x] - base], r[i1[x] - base], wt[x] & Filt<F>::kTop); };
+    if constexpr (std::is_same_v<F, R565>) {
+        pair_span(d, 0, n, px);
+    } else {
+        int x = 0;
+#if defined(__aarch64__)
+        x = quads_lerp(d, r, base, i0, i1, wt, c.lanes.data() + o.lane, c.lanes.data() + o.lane2, o.quads);
+#endif
+        for (; x < n; x++)
+            d[x] = px(x);
+    }
+}
+
+template <class F, class L>
+void smooth_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, typename F::T* d, int xa, int xb,
+                 int64_t v)
+{
+    using T = typename F::T;
+    auto& k = c.kept;
+    int n = o.xb - o.xa, k0 = xa - o.xa, m = xb - xa, ky = y - o.ya;
+    T* out = o.take || o.put ? k.out.data() + (size_t)ky * (size_t)n + k0 : nullptr;
+    if (o.take && k.done[(size_t)ky]) {
+        std::memcpy(d, out, (size_t)m * sizeof(T));
+        return;
+    }
+    if (!o.affine) {
+        const int* fy = c.fine.data() + o.fine + 3 * (size_t)n + 3 * (size_t)ky;
+        if (o.form == kFormRows) {
+            rows_lerp(c, o, ky, fy, d);
+        } else {
+            int s0 = fy[0] % o.ring, s1 = fy[1] == fy[0] ? s0 : ring_next(s0, o.ring);
+            const uint32_t* a = smooth_line(c, o, fy[0], s0, 0, n);
+            const uint32_t* b = smooth_line(c, o, fy[1], s1, 0, n);
+            out_row<F>(d, a, b, fy[2], n);
+        }
+    } else {
+        int32_t vv = (int32_t)(v - 32768), dv = (int32_t)o.dv;
+        uint32_t ad = (uint32_t)(dv < 0 ? -dv : dv);
+        int j0 = std::clamp(vv >> 16, o.at.y0, o.at.y1 - 1), s0 = j0 % o.ring;
+        for (int x = k0, e; x < k0 + m; x = e) {
+            int run = k0 + m - x, j = vv >> 16;
+            if (dv) {
+                uint32_t f = (uint32_t)vv & 0xFFFF, r = dv > 0 ? 0xFFFF - f : f;
+                uint32_t q = (uint32_t)((uint64_t)r * o.rd >> 32);
+                if ((uint64_t)(q + 1) * ad <= r)
+                    q++;
+                run = (int)std::min<uint32_t>((uint32_t)run, q + 1);
+            }
+            e = x + run;
+            int j1 = std::clamp(j + 1, o.at.y0, o.at.y1 - 1), s1 = j1 == j0 ? s0 : ring_next(s0, o.ring);
+            const uint32_t* a = smooth_line(c, o, j0, s0, x, e);
+            const uint32_t* b = smooth_line(c, o, j1, s1, x, e);
+            out_run<F>(d + (x - k0), a + x, b + x, vv, dv, run);
+            vv += run * dv;
+            int jn = std::clamp(vv >> 16, o.at.y0, o.at.y1 - 1);
+            s0 = jn == j0 ? s0 : jn == j0 + 1 ? s1 : jn == j0 - 1 ? (s0 ? s0 : o.ring) - 1 : jn % o.ring;
+            j0 = jn;
+        }
+    }
+    if (o.put) {
+        std::memcpy(out, d, (size_t)m * sizeof(T));
+        k.done[(size_t)ky] = 1;
+    }
+}
+
+template <class F, class L>
+void smooth_draw(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, typename F::T* row, int xa, int xb,
+                 int64_t v)
+{
+    using T = typename F::T;
+    int n = xb - xa;
+    bool shot = o.mix || o.over;
+    T* d = (shot && o.a < 256 ? c.tmp.data() : row) + xa;
+    if (!shot && o.a <= 0) {
+        std::fill(d, d + n, o.v);
+        return;
+    }
+    smooth_span(c, o, y, d, xa, xb, v);
+    if (o.tone)
+        tone_span<F>(d, n, *o.tone);
+    if (o.a >= 256)
+        return;
+    if (!shot)
+        fade_span<F>(d, o.v, o.a, n);
+    else if constexpr (std::is_same_v<F, X888>)
+        kern::mix_span(row + xa, d, o.a, n);
+    else
+        for (int x = 0; x < n; x++)
+            row[xa + x] = mix_px<F>(row[xa + x], d[x], o.a);
 }
 
 template <class F, class L> void cover_rows_fill(CoverRowsT<F, L>& c, Rect r, uint32_t rgb, int a)
@@ -3967,7 +4414,7 @@ template <class F, class L> void cover_rows_fill(CoverRowsT<F, L>& c, Rect r, ui
 
 template <class F, class L>
 void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h,
-                       uint32_t toward, int a, const ToneT<F>* tone)
+                       uint32_t toward, int a, const ToneT<F>* tone, bool smooth, uint32_t gen)
 {
     typename CoverRowsT<F, L>::Op o;
     double inv[9];
@@ -3990,6 +4437,13 @@ void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect sr
     std::copy(inv, inv + 6, o.back);
     o.du = std::llround(inv[0] * 65536);
     o.dv = std::llround(inv[3] * 65536);
+    if (smooth) {
+        smooth_affine(o, inv);
+        if (c.keep && c.ops.empty())
+            smooth_kept(c, o, pose_of(c, o, gen, 0, 0, 0));
+        else
+            smooth_ring(c, o);
+    }
     c.ops.push_back(o);
 }
 
@@ -4026,8 +4480,13 @@ void cover_rows_hom(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
 
 template <class F, class L>
 void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a,
-                     const ToneT<F>* tone)
+                     const ToneT<F>* tone, bool smooth)
 {
+    if constexpr (!std::is_same_v<F, X888>)
+        if (!smooth) {
+            cover_rows_hom(c, layer, src, clip, h, a, true, tone);
+            return;
+        }
     typename CoverRowsT<F, L>::Op o;
     double inv[9];
     src = src.intersect(layer.rect());
@@ -4049,43 +4508,47 @@ void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
     std::copy(inv, inv + 6, o.back);
     o.du = std::llround(inv[0] * 65536);
     o.dv = std::llround(inv[3] * 65536);
+    if (smooth) {
+        smooth_affine(o, inv);
+        smooth_ring(c, o);
+    }
+    shot_tmp(c);
     c.ops.push_back(o);
 }
 
 template <class F, class L>
-void mix_homography(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, const double* h,
-                    int a, bool nearest, const ToneT<F>* tone)
+void mix_homography(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
+                    const double* h, int a, bool nearest, const ToneT<F>* tone)
 {
     prof::Scope ps(prof::BlendScaled);
-    CoverRowsT<F, L> c;
     cover_rows_begin(c, dst, clip);
-    bool over = false;
-    if constexpr (std::is_same_v<F, X888>) {
-        over = nearest && h[6] == 0 && h[7] == 0 && h[8] == 1;
-        if (over)
-            cover_rows_over(c, layer, src, clip, h, a, tone);
-    }
-    if (!over)
+    if (nearest ? h[6] == 0 && h[7] == 0 && h[8] == 1 : affine_smooth(h))
+        cover_rows_over(c, layer, src, clip, h, a, tone, !nearest);
+    else
         cover_rows_hom(c, layer, src, clip, h, a, nearest, tone);
-    if (c.ops.empty())
-        return;
-    for (int y = c.ops[0].ya; y < c.ops[0].yb; y++) {
-        cover_rows_draw(c, y);
-        cover_rows_put(c, y);
-    }
+    cover_rows_run(c);
 }
 
 template <class F, class L>
-void mix_scaled_rect(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, fx scale, fx tx,
-                     fx ty, int a, bool smooth, const ToneT<F>* tone)
+void mix_scaled_rect(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
+                     fx scale, fx tx, fx ty, int a, bool smooth, const ToneT<F>* tone)
 {
     prof::Scope ps(prof::BlendScaled);
-    CoverRowsT<F, L> c;
     cover_rows_begin(c, dst, clip);
     cover_rows_mix(c, layer, src, clip, scale, tx, ty, a, smooth, tone);
+    cover_rows_run(c);
+}
+
+template <class F, class L> void cover_rows_run(CoverRowsT<F, L>& c)
+{
     if (c.ops.empty())
         return;
-    for (int y = c.ops[0].ya; y < c.ops[0].yb; y++) {
+    int y0 = c.ops[0].ya, y1 = c.ops[0].yb;
+    for (const auto& o : c.ops) {
+        y0 = std::min(y0, o.ya);
+        y1 = std::max(y1, o.yb);
+    }
+    for (int y = y0; y < y1; y++) {
         cover_rows_draw(c, y);
         cover_rows_put(c, y);
     }
@@ -4146,6 +4609,20 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
                 for (int x = 0; x < n; x++)
                     d[x] = F::blend(d[x], o.v, o.a);
             }
+            continue;
+        }
+        if (o.smooth) {
+            int xa = o.xa, xb = o.xb;
+            int64_t u = 0, v = 0;
+            if (o.affine && &o == g && spanned) {
+                xa = ga;
+                xb = gb;
+                v = gv;
+            } else if (o.affine && !affine_span(o.at, y, o.back, xa, xb, u, v)) {
+                continue;
+            }
+            if (xa < xb)
+                smooth_draw(c, o, y, row, xa, xb, v);
             continue;
         }
         if constexpr (std::is_same_v<F, X888>) {
@@ -4266,15 +4743,8 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
         } else {
             copy_tap_runs(d, sr, c.spans.data() + o.span, o.nspan);
         }
-        if (o.a < 256) {
-            if constexpr (std::is_same_v<F, R565>) {
-                int k5 = alpha5(o.a);
-                for (int x = 0; x < n; x++)
-                    d[x] = lerp565(o.v, d[x], k5);
-            } else {
-                kern::toward_span(d, o.v, o.a, n);
-            }
-        }
+        if (o.a < 256)
+            fade_span<F>(d, o.v, o.a, n);
         o.last = -1;
         if (o.hold && y + 1 < o.yb && c.taps[o.sy + (size_t)(y + 1 - o.ya)] == j) {
             std::memcpy(held, d, (size_t)n * sizeof(T));
@@ -4759,30 +5229,29 @@ FD_COMPOSE_KEYED(R565, Rows)
                                            uint32_t, int, const ToneT<F>*);                                           \
     template void cover_rows_begin<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect);                             \
     template void cover_rows_copy<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, fx, fx, fx, uint32_t,  \
-                                        int, const ToneT<F>*);                                                        \
+                                        int, const ToneT<F>*, bool, uint32_t);                                        \
     template void cover_rows_add<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, const uint8_t*, Rect, Rect, fx, fx,  \
                                        fx, uint32_t, int, bool, const CoverRuns*, bool);                              \
     template void cover_rows_mix<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, fx, fx, fx, int, bool,  \
                                        const ToneT<F>*);                                                              \
     template void cover_rows_fill<F, L>(CoverRowsT<F, L>&, Rect, uint32_t, int);                                     \
     template void cover_rows_affine<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*,        \
-                                          uint32_t, int, const ToneT<F>*);                                            \
+                                          uint32_t, int, const ToneT<F>*, bool, uint32_t);                            \
     template void cover_rows_hom<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*, int,      \
                                        bool, const ToneT<F>*);                                                        \
-    template void mix_homography<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*, int,  \
-                                       bool, const ToneT<F>*);                                                        \
-    template void mix_scaled_rect<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, fx, fx, fx, int,    \
-                                        bool, const ToneT<F>*);                                                       \
+    template void cover_rows_over<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*, int,     \
+                                        const ToneT<F>*, bool);                                                       \
+    template void mix_homography<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect,   \
+                                       const double*, int, bool, const ToneT<F>*);                                    \
+    template void mix_scaled_rect<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect,  \
+                                        fx, fx, fx, int, bool, const ToneT<F>*);                                      \
     template F::T* cover_rows_draw<F, L>(CoverRowsT<F, L>&, int);                                                     \
-    template void cover_rows_put<F, L>(CoverRowsT<F, L>&, int);
+    template void cover_rows_put<F, L>(CoverRowsT<F, L>&, int);                                                       \
+    template void cover_rows_run<F, L>(CoverRowsT<F, L>&);
 
 FD_COMPOSE_ROWS(X888, Rows)
 FD_COMPOSE_ROWS(R565, Rows)
 FD_COMPOSE_PASS(LiveF, Rows)
-#ifndef FD_PIX16
-template void cover_rows_over<X888, Rows>(CoverRowsT<X888, Rows>&, const SurfaceT<X888, Rows>&, Rect, Rect,
-                                          const double*, int, const ToneT<X888>*);
-#endif
 
 template GroundRunCount ground_run<X888, Rows>(const SurfaceT<X888, Rows>&, Rect, const GroundRunT<X888, Rows>&,
                                                const GroundBandT<X888, Rows>*);

@@ -15,8 +15,6 @@ namespace fd {
 
 namespace {
 
-bool same_rect(Rect a, Rect b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1; }
-
 Rect shift(Rect r, fx dx, fx dy)
 {
     int x = fx_round(dx), y = fx_round(dy);
@@ -518,8 +516,9 @@ bool hom_mix(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
         if (!mix_hom(q, l) || !affine_h(q, l, h))
             return false;
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        CoverRows rows;
         if (!s.empty() && !c.empty())
-            mix_homography(l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h, q.a,
+            mix_homography(rows, l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h, q.a,
                            q.sample == Sample::Nearest, tone_of(q, sc));
         return true;
     }
@@ -722,7 +721,8 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if constexpr (kRowsLayout) {
         if (mix_quad(q, l)) {
             Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-            mix_scaled_rect(l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
+            CoverRows rows;
+            mix_scaled_rect(rows, l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
                             xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.a, q.sample == Sample::Linear,
                             tone_of(q, sc));
             return true;

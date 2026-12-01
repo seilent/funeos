@@ -27,6 +27,8 @@ struct Rect {
     Rect grow(int d) const { return {x0 - d, y0 - d, x1 + d, y1 + d}; }
 };
 
+inline bool same_rect(Rect a, Rect b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1; }
+
 constexpr Rect kScreen{0, 0, kPortraitW, kPortraitH};
 
 struct Zoom {

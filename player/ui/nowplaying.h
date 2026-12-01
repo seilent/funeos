@@ -276,7 +276,8 @@ public:
     Rect text_ink_box() const;
     Rect glow_ink_box() const;
     static constexpr int kTextBoxH = std::max(902, std_px(fx_div(fx_int(902), fx_int(3))));
-    static constexpr int kGlowBoxH = 178, kGlowPad = 24;
+    static constexpr int kGlowBoxH = std::max(178, std_px(fx_div(fx_int(178), fx_int(3))));
+    static constexpr int kGlowPad = 24;
     int mix_recipe(uint32_t ver, uint16_t* layer, uint32_t* lver, int* a, uint32_t& fill) const
     {
         if (mix_rec_.pending || mix_rec_.at != ver || !bd_frame(kBdFrames - 1))

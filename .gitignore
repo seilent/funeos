@@ -2,6 +2,7 @@ bench/out/
 work/
 player/out/
 player/bt/out/
+player/bt/out-a32/
 player/bt/out-a64/
 player/bt/out-pb/
 player/mtp/out/

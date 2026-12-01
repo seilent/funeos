@@ -693,6 +693,7 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 
 constexpr int kMipBands = 6;
 constexpr int kSpriteBands = 16;
+constexpr int kNpTicksRows = 60;
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
@@ -3705,7 +3706,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsGroup] = {gl::kScreenSlotW, gl::kScreenSlotH, true};
     s[kClsGroup].group = true;
     s[kClsNpRing] = {208, 208};
-    s[kClsNpTicks] = {gl::kScreenSlotW, 60};
+    s[kClsNpTicks] = {gl::kScreenSlotW, kNpTicksRows};
     s[kClsNpStatus] = {gl::kScreenSlotW, 59};
     s[kClsTile] = {350, 350};
     {
@@ -28202,6 +28203,7 @@ constexpr int kNpStrips = 6, kNpStripRows = 58;
 
 static_assert(kMvNpStrip > kMvNpArt && kMvNpStrip + kNpStrips <= kMvNpLeave,
               "the now playing strip ids sit between the art and the panes");
+static_assert(kNpStripRows + 2 <= kNpTicksRows, "the strip layer and its border fit the ticks slot class it shares");
 
 bool np_layered(int part)
 {

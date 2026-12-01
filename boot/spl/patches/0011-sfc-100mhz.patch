@@ -1,0 +1,21 @@
+Subject: configs: SFC at 100 MHz as stock
+
+CONFIG_SFC_NAND_INIT_RATE and CONFIG_SFC_NAND_RATE 100000000 in place of
+x1600_base_common.h:204-205's 200000000, stock's rate (0x80003810 and
+0x80003820). sfc_timing_params.c:37-80 derives SFC_DEV_CONF 0x00010087 from
+it, stock's value (0x80003850 to 0x80003858).
+
+diff --git a/include/configs/funeos_x1600.h b/include/configs/funeos_x1600.h
+index 72da630..0806c8c 100644
+--- a/include/configs/funeos_x1600.h
++++ b/include/configs/funeos_x1600.h
+@@ -6,4 +6,9 @@
+ #undef CONFIG_CLK_IGNORE_UNUSED
+ #define CONFIG_CLK_IGNORE_UNUSED ""
+ 
++#undef CONFIG_SFC_NAND_INIT_RATE
++#define CONFIG_SFC_NAND_INIT_RATE 100000000
++#undef CONFIG_SFC_NAND_RATE
++#define CONFIG_SFC_NAND_RATE 100000000
++
+ #endif

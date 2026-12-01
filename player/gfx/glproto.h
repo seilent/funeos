@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <drm/drm_fourcc.h>
 
 #include "../board/board.h"
@@ -97,8 +98,29 @@ inline uint32_t egl_fourcc(Role role, uint32_t fourcc)
     return role != Role::Layer && fourcc == DRM_FORMAT_XRGB8888 ? DRM_FORMAT_ARGB8888 : fourcc;
 }
 
+struct Span {
+    uint32_t id = 0;
+    uint16_t y0 = 0, y1 = 0, x0 = 0, x1 = 0;
+};
+
+template <int N> struct SpansT {
+    uint32_t n = 0;
+    Span s[N];
+};
+
+using Spans = SpansT<(board::kGlUpSpans > 0 ? board::kGlUpSpans : 1)>;
+
+template <int N> constexpr size_t spans_max()
+{
+    if constexpr (N > 0)
+        return sizeof(SpansT<N>);
+    else
+        return 0;
+}
+
 constexpr size_t kFrameHead = offsetof(Frame, cmd) + offsetof(GlFrameCmd, draws);
-constexpr size_t kMsgMax = sizeof(Frame);
+constexpr size_t kSpansMax = spans_max<board::kGlUpSpans>();
+constexpr size_t kMsgMax = sizeof(Frame) + kSpansMax;
 
 inline size_t frame_bytes(uint32_t count) { return kFrameHead + count * sizeof(GlDraw); }
 
@@ -173,6 +195,31 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
     return true;
 }
 
+constexpr size_t spans_bytes(uint32_t n) { return sizeof n + n * sizeof(Span); }
+
+template <class InfoOf> bool spans_ok(const Frame& f, const unsigned char* t, size_t bytes, InfoOf info_of)
+{
+    uint32_t n = 0;
+    if (bytes < sizeof n)
+        return false;
+    memcpy(&n, t, sizeof n);
+    if (n > (uint32_t)board::kGlUpSpans || bytes != spans_bytes(n))
+        return false;
+    const GlFrameCmd& c = f.cmd;
+    for (uint32_t i = 0; i < n; i++) {
+        Span s;
+        memcpy(&s, t + sizeof n + i * sizeof s, sizeof s);
+        bool sampled = false;
+        for (uint32_t d = 0; d < c.count && !sampled; d++)
+            for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
+                sampled = sampled || c.draws[d].src[k] == s.id;
+        BufInfo b = info_of(s.id);
+        if (!sampled || b.role != Role::Layer || s.y0 >= s.y1 || s.x0 >= s.x1 || s.y1 > b.h || s.x1 > b.w)
+            return false;
+    }
+    return true;
+}
+
 template <class Out> void rebinds(const GlFrameCmd& c, Out out)
 {
     uint32_t first = 0;
@@ -194,5 +241,9 @@ static_assert(kProto == 9 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offse
                   sizeof(Hello) == 80 && sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 &&
                   sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392,
               "the proto 9 wire layout: a layout change needs a kProto bump");
+static_assert(sizeof(Span) == 12 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
+                  offsetof(Span, x1) == 10 &&
+                  kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0),
+              "the a30 frame tail of upload spans: a layout change needs a kProto bump");
 
 }

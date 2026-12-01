@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
 #include <iterator>
@@ -335,10 +334,7 @@ bool usb_debug_default()
     int m = g_marked.load();
     if (m < 0) {
         std::vector<uint8_t> in;
-        if (access(g_marker.c_str(), F_OK) != 0 && errno == ENOENT)
-            m = 1;
-        else
-            m = read_file(g_marker, in, 4096) && trim(std::string(in.begin(), in.end())) == "1" ? 1 : 0;
+        m = read_file(g_marker, in, 4096) && trim(std::string(in.begin(), in.end())) == "1" ? 1 : 0;
         g_marked.store(m);
     }
     return m == 1;

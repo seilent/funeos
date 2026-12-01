@@ -28,8 +28,9 @@ R='${FUNEOS_ROOT:-}'
 lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
-board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
-x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet= pf=
+rd=/data/funeos-flash
+board= ser= where= H= T= tabled= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
+x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet= pf= rdm=
 
 usage() {
     cat >&2 << EOF
@@ -189,6 +190,12 @@ put_file() {
     S "rm -f $t"
 }
 
+rundir() {
+    [[ -z $rdm ]] || return 0
+    [[ $(D "rm -rf $R$rd; mkdir -m 700 $R$rd && echo ok; true") == ok ]] || return 1
+    rdm=1
+}
+
 helper() {
     local want have
     want=$(md5sum < "$src" | cut -c1-32)
@@ -196,14 +203,13 @@ helper() {
     T=
     if [[ $have == "$want" ]]; then
         H=$R/usr/libexec/funeos-cardfw
-        pushed=
         return 0
     fi
-    put_file "$src" /tmp/funeos-cardfw
-    have=$(D "chmod 600 $R/tmp/funeos-cardfw && md5sum < $R/tmp/funeos-cardfw; true" | cut -c1-32)
+    rundir || die "the unit's $rd not made fresh"
+    put_file "$src" $rd/funeos-cardfw
+    have=$(D "chmod 600 $R$rd/funeos-cardfw && md5sum < $R$rd/funeos-cardfw; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed funeos-cardfw md5 ${have:-none}, the tree has $want"
-    H=$R/tmp/funeos-cardfw
-    pushed=1
+    H=$R$rd/funeos-cardfw
 }
 
 table_put() {
@@ -218,10 +224,11 @@ table_put() {
     fi
     want=$(S "md5sum < $t" | cut -c1-32)
     [[ $want =~ ^[0-9a-f]{32}$ ]] || die "no data table $t on the build host"
-    T=$R/tmp/funeos-datatable
-    S "timeout $adb_s $sadb -s $ser push $t /tmp/funeos-datatable > /dev/null" || die "the data table of $tree not pushed"
+    rundir || die "the unit's $rd not made fresh"
+    T=$R$rd/funeos-datatable
+    S "timeout $adb_s $sadb -s $ser push $t $rd/funeos-datatable > /dev/null" || die "the data table of $tree not pushed"
     tree_free
-    have=$(D "chmod 600 $R/tmp/funeos-datatable && md5sum < $R/tmp/funeos-datatable; true" | cut -c1-32)
+    have=$(D "chmod 600 $R$rd/funeos-datatable && md5sum < $R$rd/funeos-datatable; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed data table md5 ${have:-none}, the tree's has $want"
 }
 
@@ -286,11 +293,11 @@ sig_back() {
 }
 
 helper_drop() {
-    [[ -z $pf ]] || D "rm -f $pf; true" > /dev/null
-    pf=
-    [[ -n $pushed || -n $T ]] || return 0
-    D "rm -f $R/tmp/funeos-cardfw $R/tmp/funeos-datatable; true" > /dev/null
-    pushed= T=
+    [[ -z $pf ]] || return 0
+    T=
+    [[ -n $rdm ]] || return 0
+    D "rm -rf $R$rd; true" > /dev/null
+    rdm=
 }
 
 unit() {
@@ -304,20 +311,21 @@ fact() { awk -v k="$1" '$1 == k {sub(/^[^ ]+ ?/, ""); print; exit}' <<< "$facts"
 
 job() {
     local t0 out rc
-    D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
-    A shell "umask 077; cd / && sh -c 'nohup setsid sh ${pf:-$H} $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
-    if ! out=$(D "[ -e $R/tmp/cardfw-job.log ] && echo started; true"); then
+    rundir || { say "funeos-cardfw $*: the unit's $rd not made fresh" >&2; return 1; }
+    D "rm -f $R$rd/cardfw-job.log; true" > /dev/null
+    A shell "umask 077; cd / && sh -c 'nohup setsid sh ${pf:-$H} $* > $R$rd/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
+    if ! out=$(D "[ -e $R$rd/cardfw-job.log ] && echo started; true"); then
         say "funeos-cardfw $*: its start not read, adb gone" >&2
         return 124
     fi
     [[ $out == started ]] || { say "funeos-cardfw $* did not start" >&2; return 1; }
     t0=$SECONDS
     while ((SECONDS - t0 < job_s)); do
-        out=$(D "cat $R/tmp/cardfw-job.log 2> /dev/null; true") || out=
+        out=$(D "cat $R$rd/cardfw-job.log 2> /dev/null; true") || out=
         if [[ $out == *"cardfw: end "* ]]; then
             sed '/^cardfw: end /d; s/^/  /' <<< "$out"
             rc=$(sed -n 's/^cardfw: end [a-z]* rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1)
-            D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
+            D "rm -f $R$rd/cardfw-job.log; true" > /dev/null
             return "${rc:-1}"
         fi
         sleep "$poll"
@@ -569,7 +577,7 @@ finish() {
     [[ -z $pinned ]] || ! pin_kept ||
         say "the usbDebug pin stays on the unit: settings.ini keeps usbDebug=on, settings.ini.pin and cardfw.pin kept: flash.sh place-k $board settles it" >&2
     sig_back
-    [[ -z $pf ]] || { say "the pause may still run on the unit: the device lock and the dock flag stay with $owner" >&2; locked=0 docked=0; }
+    [[ -z $pf ]] || { say "the pause may still run on the unit: the device lock, the dock flag and $rd stay with $owner" >&2; locked=0 docked=0; }
     dock_off
     judge_drop
     helper_drop
@@ -604,6 +612,7 @@ plan_checks() {
     fi
     say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), dock flag $(fact dock)"
     x=0
+    rundir || die "the unit's $rd not made fresh"
     out=$(job check $(others)) || x=1
     echo "$out"
     ((x == 0)) || bad=1
@@ -826,11 +835,11 @@ pause_player() {
         [[ $a == *"cardfw: dock flag set"* ]] || die "the dock flag not set before the pause, not flashed"
     fi
     want=$(md5sum < "$here/flash-pause.sh" | cut -c1-32)
-    put_file "$here/flash-pause.sh" /tmp/funeos-flashpause
-    a=$(D "chmod 600 $R/tmp/funeos-flashpause && md5sum < $R/tmp/funeos-flashpause; true" | cut -c1-32)
-    [[ $a == "$want" ]] ||
-        { D "rm -f $R/tmp/funeos-flashpause; true" > /dev/null; die "pushed flash-pause.sh md5 ${a:-none}, the tree has $want"; }
-    pf=$R/tmp/funeos-flashpause
+    rundir || die "the unit's $rd not made fresh"
+    put_file "$here/flash-pause.sh" $rd/funeos-flashpause
+    a=$(D "chmod 600 $R$rd/funeos-flashpause && md5sum < $R$rd/funeos-flashpause; true" | cut -c1-32)
+    [[ $a == "$want" ]] || die "pushed flash-pause.sh md5 ${a:-none}, the tree has $want"
+    pf=$R$rd/funeos-flashpause
     job pause "$H" || rc=$?
     ((rc != 124)) || exit 1
     if ((rc == 3)) || { ((rc != 0)) && { ! unit || [[ $l == yes && $(fact launcher) == no ]]; }; }; then

@@ -5,6 +5,7 @@
 
 #include "../core/prof.h"
 #include "../ui/tokens.h"
+#include "kernels.h"
 #include "pairs.h"
 
 namespace fd {
@@ -101,7 +102,7 @@ template <class F, class L> void CanvasT<F, L>::paint(Rect r, uint32_t rgb, uint
     } else {
         Rect p = r.intersect(clip_);
         for (int y = p.y0; y < p.y1; y++) {
-            fill_px(s_.row(y) + p.x0, v, p.x1 - p.x0);
+            kern::fill_lines(s_.row(y) + p.x0, v, p.x1 - p.x0);
             if (mask_)
                 std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, m);
         }

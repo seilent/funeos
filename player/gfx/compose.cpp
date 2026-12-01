@@ -2355,7 +2355,7 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32
                 if (s != d)
                     kern::copy_lines(d + q.x0, s + q.x0, n);
             } else if (a >= 256) {
-                fill_px(d + q.x0, v, n);
+                kern::fill_lines(d + q.x0, v, n);
             } else if constexpr (std::is_same_v<F, X888>) {
                 kern::scrim_span(d + q.x0, s + q.x0, v, a, n);
             } else {

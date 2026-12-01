@@ -98,6 +98,18 @@ template <class T> inline void copy_lines(T* d, const T* s, int n)
     copy_px(d, s, n);
 }
 
+template <class T> inline void fill_lines(T* d, T c, int n)
+{
+#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+    if constexpr (std::is_same_v<T, uint32_t>) {
+        volatile uint32_t* v = d;
+        store_lines(d, n, [&](int k) { v[k] = c; });
+        return;
+    }
+#endif
+    fill_px(d, c, n);
+}
+
 inline void weigh_span(uint32_t* d, const uint32_t* s, const Weigh& w, int n)
 {
     int i = 0;

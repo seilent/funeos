@@ -892,6 +892,37 @@ void line_copy_tests(const S8& page)
 }
 #endif
 
+#if !defined(FD_ROT) && !defined(FD_PIX16)
+void line_fill_tests(const S8& page)
+{
+    const uint32_t v = 0x1A2B3C;
+    B8 one, two;
+    S8 o1 = one.surface(), o2 = two.surface();
+    auto rows = [&](const S8& d, bool lines) {
+        for (int y = 0; y < kPortraitH; y++)
+            lines ? kern::fill_lines(d.row(y), v, kPortraitW) : fill_px(d.row(y), v, kPortraitW);
+    };
+    bench("8888 rows fill_lines", kPx, [&] { rows(o1, true); });
+    bench("8888 rows fill_lines old", kPx, [&] { rows(o2, false); });
+    printf("8888 rows fill_lines equal to the old %s\n", one.pix == two.pix ? "yes" : "NO");
+    int cases = 0, bad = 0;
+    for (int x0 : {0, 1, 3, 7, 8, 9})
+        for (int w : {0, 1, 7, 8, 9, 15, 16, 17, 31, 33, kPortraitW - 9}) {
+            for (int y = 0; y < kPortraitH; y++)
+                for (int x = 0; x < kPortraitW; x++)
+                    o1.at(x, y) = page.at(x, y) ^ (uint32_t)(cases * 0x10305);
+            two.pix = one.pix;
+            for (int y = 5; y < 23; y++) {
+                kern::fill_lines(o1.row(y) + x0, v, w);
+                fill_px(o2.row(y) + x0, v, w);
+            }
+            bad += one.pix != two.pix;
+            cases++;
+        }
+    printf("8888 rows fill_lines: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
+}
+#endif
+
 void old_masked(const S8& layer, const uint8_t* mask, const S8& dst, Rect clip, int dx, int dy, uint32_t key, int a,
                 bool motion)
 {
@@ -7134,6 +7165,7 @@ int main(int argc, char** argv)
 #if !defined(FD_ROT) && !defined(FD_PIX16)
             line_weigh_tests(wa);
             line_copy_tests(wa);
+            line_fill_tests(wa);
 #endif
             masked_tests(wa, wb);
             cover_tests(wa);

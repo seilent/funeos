@@ -1816,7 +1816,7 @@ void fuse_draw(const Plan& pl, const Frame& f, Tgt& t, Rect clip, const FrameSou
                 sc.fused_rows += (uint32_t)(e - y);
             } else {
                 for (int r = y; r < e; r++)
-                    fill_px(t.s.px + t.s.index(c.x0, r), sc.row_g[(size_t)r], c.x1 - c.x0);
+                    kern::fill_lines(t.s.px + t.s.index(c.x0, r), sc.row_g[(size_t)r], c.x1 - c.x0);
                 Rect band{kNoClip.x0, y, kNoClip.x1, e};
                 set_rows(f, pl.l0, pl.l1, t, clip, band, src, sc, ok);
                 set_rows(f, pl.b0, pl.b1, t, clip, band, src, sc, ok);
@@ -2463,7 +2463,7 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan&
                 prof::Scope ps(prof::Ground);
                 Surface d = c.surface();
                 for (int r = y; r < e; r++)
-                    fill_px(d.px + d.index(x, r), strip_row(f, src, first, pl.lead, clip, r), k - x);
+                    kern::fill_lines(d.px + d.index(x, r), strip_row(f, src, first, pl.lead, clip, r), k - x);
             } else {
                 c.ground(Rect{x, y, k, e}, f.ground);
             }

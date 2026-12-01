@@ -178,6 +178,7 @@ constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
 constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr const char* kAxpReg = "/sys/class/axp/axp_reg";
+constexpr int kKeyOffBoundMs = 18000;
 constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";
 constexpr const char* kCellVoltage = "/sys/class/power_supply/battery/voltage_now";
 constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";

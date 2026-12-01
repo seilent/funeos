@@ -159,6 +159,7 @@ constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
 constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr const char* kAxpReg = "";
+constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";

@@ -15,6 +15,7 @@ public:
     virtual Surface target() = 0;
     virtual void present(Rect r) = 0;
     virtual void flush() = 0;
+    virtual void begin_frame() = 0;
     virtual uint32_t seq() const = 0;
 };
 
@@ -33,6 +34,7 @@ public:
     Surface target() override;
     void present(Rect r) override;
     void flush() override;
+    void begin_frame() override;
     uint32_t seq() const override;
 
 private:

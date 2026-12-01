@@ -53,10 +53,14 @@ public:
     void set_fourth(bool prev) { fourth_prev_ = prev && use_ == KeyUse::Track && board::kFourthKey; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
     void set_power_short(bool on) { power_short_on_ = on; }
+    void set_power_wake(bool on) { power_wake_ = on; }
     void set_touch_quiet(bool on) { touch_quiet_ = on; }
     void after_wake(int64_t now);
     bool all_up() const;
     bool waking() const { return waking_; }
+    bool power_key_down() const { return power_down_ >= 0; }
+    int64_t power_key_since() const { return power_down_; }
+    bool power_lost() const { return power_lost_; }
     void set_host_touch(bool on) { host_touch_on_ = on; }
     bool host_touch(const WlTouch& t, std::vector<Event>& out);
     void set_input_dir(const std::string& dir, const std::string& pad_link);
@@ -130,13 +134,13 @@ private:
     bool vol_held_[2] = {};
     int64_t power_down_ = -1;
     int power_fd_ = -1;
-    bool power_held_ = false, power_second_ = false;
+    bool power_held_ = false, power_second_ = false, power_lost_ = false;
     bool power_short_on_ = false, power_tier_ = false, power_short_ = false;
     int64_t power_pending_ = -1, power_drop_ = -1, power_press_ = -1;
     int64_t play_pending_[2] = {-1, -1}, play_press_[2] = {-1, -1};
     int64_t play_first_[2] = {-1, -1}, play_first_press_[2] = {-1, -1};
     bool play_long_[2] = {};
-    bool power_immediate_ = false;
+    bool power_immediate_ = false, power_wake_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
     int64_t rew_at_ = -1, ff_at_ = -1;
     bool waking_ = false;

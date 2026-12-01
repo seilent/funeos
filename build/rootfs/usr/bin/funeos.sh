@@ -1914,7 +1914,7 @@ watch() {
             [ $fam = a105 ] && [ $hbs = 0 ] && say "first heartbeat"
             hbs=1
             wd_feed
-            [ $fam = a105 ] && [ $refilled = 0 ] && [ ! -e "$t/funeos.refilled" ] && [ $(($(cs) - st)) -ge 6000 ] && abrefill
+            [ $fam = a105 ] && [ $refilled = 0 ] && [ ! -e "$t/funeos.refilled" ] && [ ! -e "$t/funeos.poweroff" ] && [ $(($(cs) - st)) -ge 6000 ] && abrefill
         else
             polls=$((polls + 1))
             main_task

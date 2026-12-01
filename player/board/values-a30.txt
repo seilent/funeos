@@ -169,6 +169,7 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardPresent ""
 trait kCardHost ""
+trait kKeyOffBoundMs 10000
 trait kGadget AndroidUsb
 trait kGadgetPath ""
 trait kGadgetLun ""

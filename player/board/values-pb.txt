@@ -167,6 +167,7 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardPresent ""
 trait kCardHost ""
+trait kKeyOffBoundMs 10000
 trait kGadget Configfs
 trait kGadgetPath ""
 trait kGadgetLun ""

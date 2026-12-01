@@ -420,6 +420,8 @@ bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out
         was_touching_ = false;
         held_touch_ = true;
     }
+    if (keys != lock_keys_)
+        power_lost_ = false;
     lock_keys_ = keys;
     lock_touch_ = touch;
     return cut;
@@ -493,12 +495,14 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
     if (power_down_ >= 0 && power_fd_ == fd) {
         power_down_ = -1;
         power_tier_ = power_short_ = false;
+        power_lost_ = true;
     }
     wake_down_.clear();
 }
 
 void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
 {
+    power_lost_ = false;
     if (value && power_down_ < 0) {
         if (power_drop_ >= 0 && ms < power_drop_)
             return;
@@ -612,6 +616,12 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     if (value == 2)
         return;
     if (!wake_done(ms)) {
+        if (power_wake_ && !avrcp && code == board::kKeyPower) {
+            power_down_ = value ? ms : -1;
+            power_fd_ = read_fd_;
+            power_held_ = false;
+            power_lost_ = false;
+        }
         wake_track(code, value);
         return;
     }

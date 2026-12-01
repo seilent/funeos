@@ -11402,6 +11402,7 @@ int main(int argc, char** argv)
         fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
+        in.set_power_wake(!app.prefs().power_menu);
         in.set_swap(app.prefs().swap_keys);
         in.set_fourth(app.prefs().fourth_key == FourthKey::Previous);
         in.set_touch_quiet(app.password_up());
@@ -12147,6 +12148,27 @@ int main(int argc, char** argv)
             if (sys->poweroff_wanted()) {
                 pdown.enter(app, sys->recovery_wanted(), nms, lit, light_at);
                 power_off();
+                int64_t beat = -1;
+                for (int wait = 0;; wait = 500) {
+                    std::vector<pollfd> pf;
+                    for (int fd : in.fds())
+                        pf.push_back({fd, POLLIN, 0});
+                    poll(pf.data(), pf.size(), wait);
+                    std::vector<Event> evs;
+                    for (const pollfd& f : pf)
+                        if (f.revents && !in.read(f.fd, evs))
+                            in.drop(f.fd);
+                    int64_t t = now_ns() / 1000000;
+                    in.tick(t, evs);
+                    if (in.power_lost() || !in.power_key_down() || t - in.power_key_since() >= board::kKeyOffBoundMs)
+                        break;
+                    if (beat < 0 || t - beat >= 2000) {
+                        mk.heartbeat(t);
+                        beat = t;
+                    }
+                }
+                if (in.power_lost() || in.power_key_down())
+                    unlink(sys->sd().paths().fix_want.c_str());
                 running = false;
                 break;
             }

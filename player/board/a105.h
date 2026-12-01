@@ -173,6 +173,7 @@ constexpr const char* kAcOnline = "";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/bq25898-charger/online";
 constexpr const char* kSetupDisk = "/dev/mmcblk2";
 constexpr const char* kAxpReg = "";
+constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";

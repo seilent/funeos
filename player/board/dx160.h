@@ -160,6 +160,7 @@ constexpr const char* kAcOnline = "";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/bq25890-charger/online";
 constexpr const char* kSetupDisk = "";
 constexpr const char* kAxpReg = "";
+constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";

@@ -169,6 +169,7 @@ trait kChargeCurrent "/sys/class/power_supply/usb/constant_charge_current_max"
 trait kChargeNormal 780
 trait kCardPresent "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present"
 trait kCardHost ""
+trait kKeyOffBoundMs 18000
 trait kGadget Configfs
 trait kGadgetPath "/sys/kernel/config/usb_gadget/adb_demo"
 trait kGadgetLun "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file"

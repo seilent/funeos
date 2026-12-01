@@ -169,6 +169,7 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardPresent ""
 trait kCardHost "30b50000.mmc"
+trait kKeyOffBoundMs 10000
 trait kGadget Configfs
 trait kGadgetPath "/sys/kernel/config/usb_gadget/funeos"
 trait kGadgetLun "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file"

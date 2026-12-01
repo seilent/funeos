@@ -1,8 +1,10 @@
 #include "powerdown.h"
 
 #include <cstdio>
+#include <type_traits>
 
 #include "../core/markers.h"
+#include "../core/prof.h"
 #include "../gfx/present.h"
 #include "../ui/app.h"
 
@@ -13,6 +15,16 @@ Surface PresenterScreen::target() { return p_.draw_target(); }
 void PresenterScreen::present(Rect r) { p_.present(r); }
 
 void PresenterScreen::flush() { p_.flush(); }
+
+void PresenterScreen::begin_frame()
+{
+#ifdef FD_GL
+    p_.begin_frame(prof::mono_ns(), -1);
+#else
+    if constexpr (std::is_same_v<Presenter, RotPresenter>)
+        p_.begin_frame(prof::mono_ns(), -1);
+#endif
+}
 
 uint32_t PresenterScreen::seq() const { return p_.posted_seq() + p_.pans(); }
 
@@ -29,16 +41,22 @@ void PowerDown::enter(App& app, bool recovery, int64_t now, bool& lit, int64_t& 
         lit = false;
         light_at = -1;
     }
-    if (!lit)
+    bool dark = !lit && app.screen_on();
+    if (dark) {
+        pn_.sleep(false);
+        s_.begin_frame();
+    } else if (!lit) {
         return;
+    }
     Canvas c(s_.target());
     app.render_power(c);
     s_.present(kScreen);
     s_.flush();
-    if (light_at >= 0) {
+    if (dark || light_at >= 0) {
         pn_.light_on();
         light_at = -1;
     }
+    lit = true;
 }
 
 void PowerDown::done()

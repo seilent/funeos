@@ -30163,7 +30163,7 @@ bool App::word_next(int g, const WordSet& w, int& k, int& level) const
 
 Rect App::word_cut(int g, const WordSet::Raster& r, int k, int level) const
 {
-    if (k != 0 || g == 1 || g == 2)
+    if (k != 0)
         return {};
     constexpr double kMargin = 4;
     double lo = 1e9, hi = -1e9;
@@ -30174,10 +30174,23 @@ Rect App::word_cut(int g, const WordSet::Raster& r, int k, int level) const
         lo = std::min(lo, r.pen - (xd + kMargin) / sd);
         hi = std::max(hi, r.pen + (kPortraitW + kMargin - xd) / sd);
     };
-    if (g == 0) {
-        int64_t end = std::max(move_.end_at(), move_.part_end(Part::Word));
+    if (g <= 2) {
+        Part part = g == 0 ? Part::Word : g == 1 ? Part::Zoom : Part::LeaveWord;
+        int64_t end = std::max(move_.end_at(), move_.part_end(part));
         for (int64_t t = move_.t0();; t = std::min(t + 2, end)) {
-            take(move_.at(Part::Word, Prop::X, t), move_.at(Part::Word, Prop::S, t));
+            fx s = move_.at(part, Prop::S, t), x = 0;
+            if (g == 0) {
+                x = move_.at(Part::Word, Prop::X, t);
+            } else if (g == 1) {
+                fx px = move_.at(Part::Zoom, Prop::PX, t);
+                x = px + fx_mul(mv_.zoom_pen - px, s);
+            } else {
+                fx px = move_.at(Part::LeaveWord, Prop::PX, t);
+                if (px == 0 && move_.at(Part::LeaveWord, Prop::PY, t) == 0)
+                    px = mv_.zx;
+                x = px + fx_mul(mv_.leave_pen - px, s) + move_.at(Part::LeaveWord, Prop::X, t);
+            }
+            take(x, s);
             if (t >= end)
                 break;
         }

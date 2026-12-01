@@ -34568,6 +34568,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
 #endif
     m.leave_opaque = !t8 && m.np_form == NpForm::Page;
     m.arrive_opaque = t8;
+    if (!t8)
+        content_recs_.v.clear();
     if (t8 && log_info_on()) {
         char g[16] = "backdrop";
         if (int64_t u = np_.render_ground(); u >= 0)

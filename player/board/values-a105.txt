@@ -254,6 +254,8 @@ trait kGlNeed 3
 trait kGlExts {"EGL_EXT_image_dma_buf_import","EGL_KHR_surfaceless_context","EGL_KHR_fence_sync","EGL_ANDROID_native_fence_sync"}
 trait kGlFragHigh 1
 trait kGlBoard 1
+trait kGlLoader Bgal
+trait kGlUpSpans 0
 trait kWebId 1061
 trait kSwapKeys 1
 trait kFourthKey 0

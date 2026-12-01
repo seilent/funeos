@@ -22,7 +22,7 @@ constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{
 constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
     kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
-    kGlRetryNs{}, kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{};
+    kGlRetryNs{}, kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{}, kGlLoader{}, kGlBufDir{};
 }
 using namespace absent;
 }
@@ -409,6 +409,7 @@ int values()
     FD_TRAIT(kGpuBeginMs) FD_TRAIT(kGpuHolds) FD_TRAIT(kGpuPoolKb) FD_TRAIT(kGlRetryNs) FD_TRAIT(kGlRoutes)
     FD_TRAIT(kGlLoss)
     FD_TRAIT(kGlNeed) FD_TRAIT(kGlExts) FD_TRAIT(kGlFragHigh) FD_TRAIT(kGlBoard)
+    FD_TRAIT(kGlLoader) FD_TRAIT(kGlBufDir) FD_TRAIT(kGlUpSpans)
     FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     FD_TRAIT(kGetrandom)

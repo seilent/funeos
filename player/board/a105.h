@@ -241,6 +241,7 @@ constexpr const char* kGlLibDir = "/vendor/lib64";
 constexpr const char* kGlLibs[] = {"libGAL.so", "libVSC.so", "libGLSLC.so", "egl/libGLESv2_VIVANTE.so",
                                    "libdrm_vivante.so", "egl/libEGL_VIVANTE.so"};
 constexpr const char* kGlVersion = "V6.2.4.p4.190076";
+constexpr GlLoader kGlLoader = GlLoader::Bgal;
 constexpr int kGlOom = 1000;
 constexpr uint64_t kGlAsBaseKb = 286819;
 constexpr uint64_t kGlAsFloorKb = 317725 + 32768;

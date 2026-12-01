@@ -40,6 +40,10 @@ static_assert(!fd::board::kMem.ledger || fd::board::kMem.ram_kb > 0, "a ledger b
 namespace fd::board {
 constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
+namespace dflt {
+constexpr int kGlUpSpans = 0;
+}
+using namespace dflt;
 }
 
 #ifdef FD_PREFETCH

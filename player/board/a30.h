@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <linux/input-event-codes.h>
 
+#include "glkinds.h"
 #include "kinds.h"
 
 namespace fd::board {
@@ -209,6 +210,7 @@ constexpr const char* kCardMask = "";
 constexpr bool kMtp = false;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
+constexpr int kGlId = 1030;
 constexpr int kWebId = 0;
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEA30";
@@ -220,5 +222,42 @@ constexpr const char* kRecoveryNames[] = {""};
 constexpr const char* kUpdateProduct = "";
 constexpr const char* kDeviceName = "fune a30";
 constexpr const char* kUsbMaker = "fune";
+
+constexpr const char* kGlLibDir = "/system/lib";
+constexpr const char* kGlLibs[] = {"libMali_linux.so"};
+constexpr const char* kGlVersion = "32eea36260c279ba405a3a53934a9d99";
+constexpr GlLoader kGlLoader = GlLoader::Dl;
+constexpr int kGlOom = 0;
+constexpr uint64_t kGlAsBaseKb = 131072;
+constexpr uint64_t kGlAsFloorKb = 393216;
+constexpr uint64_t kGlNofile = 64;
+constexpr int64_t kGlLateNs = 32884000;
+constexpr int64_t kGlHungNs = 60000000000;
+constexpr int64_t kGlReapNs = 61000000000;
+constexpr const char* kGlHelperNodes[] = {"/dev/mali", "/dev/graphics/fb0"};
+constexpr const char* kGlPlayerRefuse[] = {"/dev/mali"};
+constexpr const char* kGlBufDir = "/dev/funeos-gl";
+constexpr int64_t kGpuUpRate = 147 * 1024;
+constexpr int64_t kGpuFrameUs = 15150;
+constexpr int64_t kGpuDelta0KiB = 433;
+constexpr int64_t kGpuRestMs = 15;
+constexpr int64_t kGpuUpTick = 462080;
+constexpr int64_t kGpuPaintRate = 0;
+constexpr int64_t kGpuPaintTick = 552960;
+constexpr int64_t kGpuBeginMs = 50;
+constexpr int kGpuHolds = 3;
+constexpr int kGpuCounts[] = {16, 2, 2, 2, 2, 8, 4, 16, 4, 2, 6, 2, 2, 2, 2, 2, 6, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
+                               3, 2, 1, 2, 2, 2, 2};
+constexpr int kGpuCountsTileGlow = 4;
+constexpr long kGpuPoolKb = 145408;
+constexpr std::array<int64_t, 0> kGlRetryNs{};
+constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
+                                 GlRoute::Held, GlRoute::End, GlRoute::CpuFrame, GlRoute::LastWhole};
+constexpr uint32_t kGlNeed = 0;
+constexpr const char* kGlExts[] = {"EGL_KHR_fence_sync"};
+constexpr bool kGlFragHigh = false;
+constexpr uint32_t kGlBoard = kGlBoardA30;
+constexpr GlLoss kGlLoss = GlLoss::End;
+constexpr int kGlUpSpans = 384;
 
 }

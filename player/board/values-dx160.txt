@@ -223,6 +223,7 @@ trait kDeviceName "fune dx160"
 trait kUsbMaker "fune"
 trait kSetupDisk ""
 trait kGlId 1030
+trait kGlUpSpans 0
 trait kWebId 0
 trait kSwapKeys 1
 trait kFourthKey 0

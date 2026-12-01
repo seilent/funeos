@@ -1,0 +1,174 @@
+Subject: spl: adc key boot select
+
+Vol+ boots kernel2, as the stock R1 and V1 SPLs do (0x8000386c to
+0x800039f4): AUX0 is read after the ota record, mV = raw * 3300 / 4096, and
+kernel2 boots when mV - FUNEOS_ADC_KEY_LO, unsigned, is under 201, so Play at
+0 mV boots kernel. The SADC steps and values are stock's (0x80003e44 to
+0x80004100): power down, ready interrupts masked and cleared, ADCLK
+0x00630177, ADSTB STABLE 1, power on with 2 ms, ready cleared and unmasked,
+AUX0 enabled, 20 ms, the data, AUX0 off, power down, ready masked and cleared,
+so the kernel finds the SADC as stock leaves it. Its clock is clk_init's, as
+in stock (0010). The readback waits stock has are bounded, and an ARDY0 wait
+(X1600 SADC chapter, AUX sample operation) comes before the data read. Each
+wait hangs after 20 ms by the OS timer.
+
+diff --git a/arch/mips/include/asm/arch-x1600/sadc.h b/arch/mips/include/asm/arch-x1600/sadc.h
+new file mode 100644
+index 0000000..a1af6ce
+--- /dev/null
++++ b/arch/mips/include/asm/arch-x1600/sadc.h
+@@ -0,0 +1,31 @@
++#ifndef __SADC_H__
++#define __SADC_H__
++
++#include <asm/arch/base.h>
++
++#define SADC_ADENA	0x00
++#define SADC_ADCTRL	0x08
++#define SADC_ADSTATE	0x0C
++#define SADC_ADATA0	0x10
++#define SADC_ADCLK	0x20
++#define SADC_ADSTB	0x24
++
++#define SADC_ADENA_POWER	(1 << 15)
++#define SADC_ADENA_AUX0EN	(1 << 0)
++
++#define SADC_ADCTRL_ARDYM	0xf
++
++#define SADC_ADSTATE_ARDY	0xf
++#define SADC_ADSTATE_ARDY0	(1 << 0)
++
++#define SADC_ADATA0_MSK		0xfff
++
++#define SADC_ADCLK_CLKDIV_MSK		0xff
++#define SADC_ADCLK_CLKDIV_US_BIT	8
++#define SADC_ADCLK_CLKDIV_US_MSK	0xff00
++#define SADC_ADCLK_CLKDIV_MS_BIT	16
++#define SADC_ADCLK_CLKDIV_MS_MSK	0xffff0000
++
++#define SADC_ADSTB_STABLE_MSK	0xffff
++
++#endif
+diff --git a/common/spl/Makefile b/common/spl/Makefile
+index 8935345..c090ec8 100644
+--- a/common/spl/Makefile
++++ b/common/spl/Makefile
+@@ -53,6 +53,10 @@ COBJS-$(CONFIG_SPL_RISCV) += spl_riscv.o
+ 
+ COBJS-$(CONFIG_SPL_EFUSE) += spl_efuse.o
+ 
++ifdef CONFIG_FUNEOS_ADC_KEY_LO
++COBJS-y += spl_adc_key.o
++endif
++
+ endif
+ 
+ COBJS	:= $(sort $(COBJS-y))
+diff --git a/common/spl/spl_adc_key.c b/common/spl/spl_adc_key.c
+new file mode 100644
+index 0000000..d38d5fd
+--- /dev/null
++++ b/common/spl/spl_adc_key.c
+@@ -0,0 +1,73 @@
++#include <common.h>
++#include <asm/io.h>
++#include <asm/arch/ost.h>
++#include <asm/arch/sadc.h>
++
++#define ADC_CLKDIV	0x77
++#define ADC_CLKDIV_US	0x01
++#define ADC_CLKDIV_MS	0x63
++#define ADC_STABLE	0x01
++#define ADC_POWER_MS	2
++#define ADC_SETTLE_MS	20
++#define ADC_WAIT_MS	20
++#define ADC_WAIT_TICKS	(CONFIG_SYS_EXTAL / OST_DIV / 1000 * ADC_WAIT_MS)
++#define ADC_VREF_MV	3300
++#define ADC_KEY_SPAN	201
++
++static void sadc_set(unsigned int reg, unsigned int clr, unsigned int set)
++{
++	writel((readl(SADC_BASE + reg) & ~clr) | set, SADC_BASE + reg);
++}
++
++static void sadc_enable(unsigned int clr, unsigned int set, unsigned int ms)
++{
++	unsigned long long start = get_ticks();
++
++	for (;;) {
++		sadc_set(SADC_ADENA, clr, set);
++		mdelay(ms);
++		if ((readl(SADC_BASE + SADC_ADENA) & (clr | set)) == set)
++			return;
++		if (get_ticks() - start > ADC_WAIT_TICKS)
++			hang();
++	}
++}
++
++static void sadc_wait(unsigned int reg, unsigned int mask, unsigned int val)
++{
++	unsigned long long start = get_ticks();
++
++	while ((readl(SADC_BASE + reg) & mask) != val)
++		if (get_ticks() - start > ADC_WAIT_TICKS)
++			hang();
++}
++
++int spl_adc_key_kernel2(void)
++{
++	int mv;
++
++	sadc_enable(0, SADC_ADENA_POWER, 0);
++	sadc_set(SADC_ADCTRL, 0, SADC_ADCTRL_ARDYM);
++	sadc_set(SADC_ADSTATE, 0, SADC_ADSTATE_ARDY);
++	sadc_set(SADC_ADCLK, SADC_ADCLK_CLKDIV_MSK, ADC_CLKDIV);
++	sadc_set(SADC_ADCLK, SADC_ADCLK_CLKDIV_US_MSK, ADC_CLKDIV_US << SADC_ADCLK_CLKDIV_US_BIT);
++	sadc_set(SADC_ADCLK, SADC_ADCLK_CLKDIV_MS_MSK, ADC_CLKDIV_MS << SADC_ADCLK_CLKDIV_MS_BIT);
++	sadc_set(SADC_ADSTB, SADC_ADSTB_STABLE_MSK, ADC_STABLE);
++
++	sadc_enable(SADC_ADENA_POWER, 0, ADC_POWER_MS);
++	mdelay(ADC_POWER_MS);
++
++	sadc_set(SADC_ADSTATE, 0, SADC_ADSTATE_ARDY);
++	sadc_set(SADC_ADCTRL, SADC_ADCTRL_ARDYM, 0);
++	sadc_enable(0, SADC_ADENA_AUX0EN, 0);
++	mdelay(ADC_SETTLE_MS);
++	sadc_wait(SADC_ADSTATE, SADC_ADSTATE_ARDY0, SADC_ADSTATE_ARDY0);
++	mv = (readl(SADC_BASE + SADC_ADATA0) & SADC_ADATA0_MSK) * ADC_VREF_MV / 4096;
++
++	sadc_enable(SADC_ADENA_AUX0EN, 0, 0);
++	sadc_enable(0, SADC_ADENA_POWER, 0);
++	sadc_set(SADC_ADCTRL, 0, SADC_ADCTRL_ARDYM);
++	sadc_set(SADC_ADSTATE, 0, SADC_ADSTATE_ARDY);
++
++	return (unsigned int)(mv - CONFIG_FUNEOS_ADC_KEY_LO) < ADC_KEY_SPAN;
++}
+diff --git a/common/spl/spl_sfc_nand_v2.c b/common/spl/spl_sfc_nand_v2.c
+index 14fdb2d..cc8a6d9 100644
+--- a/common/spl/spl_sfc_nand_v2.c
++++ b/common/spl/spl_sfc_nand_v2.c
+@@ -1086,6 +1086,10 @@ void spl_sfc_nand_rtos_load(void)
+ #endif
+ 
+ #ifdef CONFIG_SPL_OS_OTA_BOOT
++#ifdef CONFIG_FUNEOS_ADC_KEY_LO
++extern int spl_adc_key_kernel2(void);
++#endif
++
+ static char *spl_sfc_nand_os_ota_load(void)
+ {
+ 	struct jz_sfcnand_partition_param *partitions;
+@@ -1107,6 +1111,13 @@ static char *spl_sfc_nand_os_ota_load(void)
+ 		}
+ 	}
+ 
++#ifdef CONFIG_FUNEOS_ADC_KEY_LO
++	if (spl_adc_key_kernel2()) {
++		is_kernel2 = 1;
++		kernel_name = CONFIG_SPL_OS_NAME2;
++	}
++#endif
++
+ 	img_addr = get_part_offset_by_name(partitions, kernel_name);
+ 	if (img_addr == -1) {
+ 		printf("kernel not found: "CONFIG_SPL_OS_NAME"\n");

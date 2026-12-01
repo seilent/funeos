@@ -1,11 +1,14 @@
 import { el, clear, place, zoom } from './dom.js';
 
+const HOLD_MS = 500;
+
 export class Menu {
   constructor(frame) {
     this.frame = frame;
     this.box = el('div', 'menu f-z10 shut');
     this.box.setAttribute('role', 'menu');
     this.shown = false;
+    this.hold = null;
     frame.appendChild(this.box);
     addEventListener('pointerdown', (e) => {
       if (this.shown && !this.box.contains(e.target))
@@ -24,6 +27,60 @@ export class Menu {
       }
     }, true);
     addEventListener('blur', () => this.close());
+    this.press();
+  }
+
+  drop() {
+    if (this.hold && !this.hold.done) {
+      clearTimeout(this.hold.t);
+      this.hold = null;
+    }
+  }
+
+  press() {
+    addEventListener('pointerdown', (e) => {
+      if (this.hold)
+        clearTimeout(this.hold.t);
+      this.hold = null;
+      if (e.pointerType !== 'touch')
+        return;
+      let n = e.target;
+      while (n && n !== this.frame && typeof n.oncontextmenu !== 'function')
+        n = n.parentNode;
+      if (!n || n === this.frame)
+        return;
+      const h = { done: false, box: n.getBoundingClientRect() };
+      h.t = setTimeout(() => {
+        h.done = true;
+        n.oncontextmenu({ clientX: e.clientX, clientY: e.clientY, preventDefault: () => {} });
+      }, HOLD_MS);
+      this.hold = h;
+    }, true);
+    addEventListener('pointermove', (e) => {
+      const b = this.hold && this.hold.box;
+      if (b && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom))
+        this.drop();
+    }, true);
+    addEventListener('pointerup', () => this.drop(), true);
+    addEventListener('pointercancel', () => this.drop(), true);
+    addEventListener('contextmenu', (e) => {
+      if (!this.hold)
+        return;
+      if (this.hold.done) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.hold = null;
+      } else {
+        this.drop();
+      }
+    }, true);
+    addEventListener('click', (e) => {
+      if (this.hold && this.hold.done) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.hold = null;
+      }
+    }, true);
   }
 
   at(e) {

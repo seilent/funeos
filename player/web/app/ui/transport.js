@@ -27,6 +27,7 @@ export class Transport {
     this.b = {};
     for (const k of ['play', 'back', 'fwd', 'rep', 'shuf', 'list', 'np', 'full', 'exit'])
       this.b[k] = document.getElementById('tp-' + k);
+    this.b.full.hidden = !document.fullscreenEnabled;
     this.frame = document.getElementById('frame');
     this.vol = document.getElementById('vol');
     this.volStatic = document.getElementById('vol-static');

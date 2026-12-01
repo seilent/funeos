@@ -196,7 +196,7 @@
 .menu .item:disabled, .menu .item:disabled:hover { background: none; color: var(--text-disabled); }
 .menu .sep { flex: none; height: 1px; margin: 4px 0; background: var(--panel-border); }
 
-.dlg .props { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; user-select: text; }
+.dlg .props { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; user-select: text; -webkit-user-select: text; }
 .dlg .props.keyed { display: grid; grid-template-columns: max-content 1fr; gap: 4px 5px; align-items: baseline; }
 .dlg .props.keyed > div { min-width: 0; overflow-wrap: anywhere; }
 .dlg .props .k { color: var(--text); }

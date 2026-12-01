@@ -40,6 +40,31 @@ export class Drag {
       if (this.hover && performance.now() - this.seen > HOLD_MS)
         this.clear();
     }, 100);
+    this.touch = false;
+    addEventListener('pointerdown', (e) => this.press(e), true);
+    addEventListener('dragstart', (e) => {
+      if (this.touch) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
+
+  press(e) {
+    this.touch = e.pointerType === 'touch';
+    const n = this.touch ? e.target.closest('[draggable="true"]') : null;
+    if (!n)
+      return;
+    n.draggable = false;
+    const back = (ev) => {
+      if (ev.pointerId !== e.pointerId)
+        return;
+      n.draggable = true;
+      removeEventListener('pointerup', back, true);
+      removeEventListener('pointercancel', back, true);
+    };
+    addEventListener('pointerup', back, true);
+    addEventListener('pointercancel', back, true);
   }
 
   ctx(e) {

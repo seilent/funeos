@@ -1,5 +1,5 @@
 import * as L from '../link.js';
-import { el, clear, place, icon } from './dom.js';
+import { el, clear, place, icon, zoom } from './dom.js';
 
 const MAX = 6;
 const STEP = 300;
@@ -190,6 +190,29 @@ export class Quickplay {
       this.scroll(this.off + Math.sign(this.acc) * STEP);
       this.acc = 0;
     }, { passive: false });
+    strip.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch')
+        return;
+      let x = e.clientX;
+      const move = (ev) => {
+        const px = (x - ev.clientX) / zoom();
+        if (ev.pointerId !== e.pointerId || Math.abs(px) < NOTCH)
+          return;
+        this.app.menu.drop();
+        this.scroll(this.off + Math.sign(px) * STEP);
+        x = ev.clientX;
+      };
+      const up = (ev) => {
+        if (ev.pointerId !== e.pointerId)
+          return;
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', up);
+        removeEventListener('pointercancel', up);
+      };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+      addEventListener('pointercancel', up);
+    });
     row.addEventListener('focusin', (e) => this.reveal(e.target));
     if (!this.items && !this.failed)
       this.load();

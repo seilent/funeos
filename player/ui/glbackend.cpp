@@ -18,6 +18,20 @@ namespace {
 constexpr board::GlRoute gl_route(board::GlKey k) { return board::kGlRoutes[(int)k]; }
 static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a GL route for every GL key");
 
+void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
+{
+    static int high[kGpuClasses] = {};
+    if (!log_info_on() || cls < 0 || cls >= kGpuClasses)
+        return;
+    int n = 0;
+    for (size_t i = 0; i < of.size() && i < owner.size(); i++)
+        n += of[i] == cls && owner[i] != 0;
+    if (n <= high[cls])
+        return;
+    high[cls] = n;
+    log_info("funeos: gl class %d high %d of %d\n", cls, n, kGpuClassCounts[(size_t)cls]);
+}
+
 int64_t sprite_rows(const Sprite& sp, int y0, int y1, uint32_t* dst, int stride)
 {
     int w = sp.r.x1 - sp.r.x0, h = sp.r.y1 - sp.r.y0;
@@ -344,6 +358,8 @@ bool GlBackend::bind(int key, int tiers)
         }
     r.n = n;
     table_.assign(key, got, n);
+    if constexpr (board::kGlLoss == board::GlLoss::End)
+        class_census(cls, pool_cls_, owner_);
     return true;
 }
 
@@ -381,6 +397,8 @@ bool GlBackend::bind_packed(int key, int tiers)
         owner_[(size_t)i] = -1;
         packs_.push_back(PackRec{i, {}});
         p = (int)packs_.size() - 1;
+        if constexpr (board::kGlLoss == board::GlLoss::End)
+            class_census(gpu_key_def(key).cls, pool_cls_, owner_);
     }
     int q = free_q(p);
     PackRec& pk = packs_[(size_t)p];

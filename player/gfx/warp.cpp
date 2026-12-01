@@ -147,7 +147,7 @@ int run_from(uint32_t to, uint32_t acc, uint32_t step, int n)
     return (int)std::min<uint32_t>((to - acc + step - 1) / step, (uint32_t)n);
 }
 
-constexpr int kStripRows = 32, kPrefCols = 16, kLine = 32;
+constexpr int kStripRows = 32, kPrefCols = 16, kLine = 32, kWalkCols = 16;
 
 }
 
@@ -325,9 +325,37 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
             }
         };
         auto walk = [&](auto px, auto kept) {
-            for (int y = 0; y < h; y++) {
+            std::vector<size_t> ro((size_t)h);
+            for (int y = 0; y < h; y++)
+                ro[(size_t)y] = (size_t)y * stride * sizeof(T);
+            auto at = [&](const T* p, uint32_t acc) {
+                return *(const T*)((const char*)p + ro[acc >> kFxBits]);
+            };
+            struct Band {
+                int in0, in1, any0, any1, cut0, cut1;
+            };
+            int nb = (w + kWalkCols - 1) / kWalkCols;
+            std::vector<Band> bands((size_t)nb);
+            for (int b = 0; b < nb; b++) {
+                Band& q = bands[(size_t)b];
+                q = Band{0, h, h, 0, h, 0};
+                for (int x = b * kWalkCols; x < std::min(w, (b + 1) * kWalkCols); x++) {
+                    const Col& k = cols[x];
+                    q.in0 = std::max(q.in0, k.y0);
+                    q.in1 = std::min(q.in1, k.y0 + k.n);
+                    if (k.n) {
+                        q.any0 = std::min(q.any0, k.y0);
+                        q.any1 = std::max(q.any1, k.y0 + k.n);
+                    }
+                    if (skip && skip[x].y0 < skip[x].y1) {
+                        q.cut0 = std::min<int>(q.cut0, skip[x].y0);
+                        q.cut1 = std::max<int>(q.cut1, skip[x].y1);
+                    }
+                }
+            }
+            auto line = [&](int x0, int x1, int y) {
                 T* d = dst.px + (size_t)y * ds;
-                for (int x = 0; x < w; x++) {
+                for (int x = x0; x < x1; x++) {
                     Col& k = cols[x];
                     bool keep = kept(x, y);
                     if ((uint32_t)(y - k.y0) >= (uint32_t)k.n) {
@@ -338,7 +366,35 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
                     uint32_t acc = k.acc;
                     k.acc = acc + k.step;
                     if (!keep)
-                        d[x] = px(k.p[(acc >> kFxBits) * stride]);
+                        d[x] = px(at(k.p, acc));
+                }
+            };
+            for (int y = 0; y < h; y += 2) {
+                if (y + 1 == h) {
+                    line(0, w, y);
+                    break;
+                }
+                T* d0 = dst.px + (size_t)y * ds;
+                T* d1 = d0 + ds;
+                for (int b = 0; b < nb; b++) {
+                    const Band& q = bands[(size_t)b];
+                    int x0 = b * kWalkCols, x1 = std::min(w, x0 + kWalkCols);
+                    bool clear = y + 2 <= q.cut0 || y >= q.cut1;
+                    if (clear && y >= q.in0 && y + 2 <= q.in1) {
+                        for (int x = x0; x < x1; x++) {
+                            Col& k = cols[x];
+                            uint32_t acc = k.acc, step = k.step;
+                            d0[x] = px(at(k.p, acc));
+                            d1[x] = px(at(k.p, acc + step));
+                            k.acc = acc + 2 * step;
+                        }
+                    } else if (clear && (y + 2 <= q.any0 || y >= q.any1)) {
+                        for (int x = x0; x < x1; x++)
+                            d0[x] = d1[x] = g;
+                    } else {
+                        line(x0, x1, y);
+                        line(x0, x1, y + 1);
+                    }
                 }
             }
         };

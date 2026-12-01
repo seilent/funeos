@@ -497,13 +497,13 @@ void v_warp_blocked(const S16& src, const S16& dst, const WarpRow* rows, uint32_
 
 template <class F>
 void walk_check(const char* name, const SurfaceT<F, Rows>& src, const WarpRow* rows, int a, bool motion, int eye,
-                int tx, int ty, const ColSpan* skip)
+                int tx, int ty, const ColSpan* skip, int h = kPortraitH)
 {
     using T = typename F::T;
     std::vector<T> by_cols((size_t)kPx), by_rows((size_t)kPx);
     for (size_t i = 0; i < by_cols.size(); i++)
         by_cols[i] = by_rows[i] = (T)(i * 2654435761u);
-    SurfaceT<F, Rows> dc{by_cols.data()}, dr{by_rows.data()};
+    SurfaceT<F, Rows> dc{by_cols.data(), kPortraitW, kPortraitW, h}, dr{by_rows.data(), kPortraitW, kPortraitW, h};
     warp(src, dc, rows, 0x203040, a, motion, eye, tx, ty, skip, false, false);
     warp(src, dr, rows, 0x203040, a, motion, eye, tx, ty, skip, false, true);
     printf("walk %-34s row walk equal to the column walk %s\n", name, by_cols == by_rows ? "yes" : "NO");
@@ -1076,6 +1076,30 @@ void r565_tests(bool fb, bool coh)
         turnstile_rows(fx_int(30), kPortraitW / 3, persp, rows.data());
         walk_check<R565>("565 30 deg a 0 skip", a, rows.data(), 0, true, eye, 5, -7, cut.data());
         walk_check<X888>("8888 30 deg a 0 skip", a8, rows.data(), 0, true, eye, 5, -7, cut.data());
+        std::vector<WarpRow> split = rows;
+        for (int i = 0; i < kPortraitW; i++) {
+            if (i % 7 == 3)
+                split[(size_t)i].src = -1;
+            else if (i % 5 == 1)
+                split[(size_t)i].step = 0;
+            else if (i % 11 == 4)
+                split[(size_t)i].step = kOne * 3 / 2;
+        }
+        for (int al : {256, 128}) {
+            char nm[64];
+            snprintf(nm, sizeof nm, "565 split a %d odd eye ty", al);
+            walk_check<R565>(nm, a, split.data(), al, true, 101, 0, 1, nullptr);
+            snprintf(nm, sizeof nm, "565 split a %d odd eye ty skip", al);
+            walk_check<R565>(nm, a, split.data(), al, true, 101, 3, 1, cut.data());
+            snprintf(nm, sizeof nm, "565 30 deg a %d odd height skip", al);
+            walk_check<R565>(nm, a, rows.data(), al, true, eye, 5, -7, cut.data(), kPortraitH - 1);
+            snprintf(nm, sizeof nm, "8888 split a %d odd eye ty", al);
+            walk_check<X888>(nm, a8, split.data(), al, true, 101, 0, 1, nullptr);
+            snprintf(nm, sizeof nm, "8888 split a %d odd eye ty skip", al);
+            walk_check<X888>(nm, a8, split.data(), al, true, 101, 3, 1, cut.data());
+            snprintf(nm, sizeof nm, "8888 30 deg a %d odd height skip", al);
+            walk_check<X888>(nm, a8, rows.data(), al, true, eye, 5, -7, cut.data(), kPortraitH - 1);
+        }
     }
     std::vector<SwivelCol> cols(kPortraitH);
     swivel_cols(fx_int(30), px(tok::motion_swivelHingeY), persp, cols.data());

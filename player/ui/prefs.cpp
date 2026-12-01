@@ -683,7 +683,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                     p.nav_order = (NavOrder)i;
         } else if (k == "navButton") {
             for (size_t i = 0; i < std::size(kNavButtonWords); i++)
-                if (v == kNavButtonWords[i] && (board::kBtCleared || (NavButton)i != NavButton::Bluetooth))
+                if (v == kNavButtonWords[i] && nav_button_listed((NavButton)i))
                     p.nav_button = (NavButton)i;
         } else if (k == "gestures") {
             if (v == "on" || v == "off")

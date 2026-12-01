@@ -43,10 +43,12 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.values.erase(d.values.begin());
             d.words.erase(d.words.begin());
         }
-        if (s.key == K::NavButton && !board::kBtCleared) {
-            d.values.erase(d.values.begin() + (int)NavButton::Bluetooth);
-            d.words.erase(d.words.begin() + (int)NavButton::Bluetooth);
-        }
+        if (s.key == K::NavButton)
+            for (int b = kNavButtons - 1; b >= 0; b--)
+                if (!nav_button_listed((NavButton)b)) {
+                    d.values.erase(d.values.begin() + b);
+                    d.words.erase(d.words.begin() + b);
+                }
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value, s.key});
         if (s.key == K::Accent)
             out.push_back({(int)s.pivot, row_desc(K::AccentOff, info.bt_role), "accent off", p.accent_off ? "on" : "off"});

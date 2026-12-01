@@ -1099,7 +1099,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         break;
     case Key::NavButton:
         for (int b = 0; b < kNavButtons; b++)
-            if (board::kBtCleared || b != (int)NavButton::Bluetooth)
+            if (nav_button_listed((NavButton)b))
                 c.push_back(b);
         return c;
     case Key::WhenIdle:

@@ -38,6 +38,7 @@ enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
 constexpr bool kUsbBtOutput = board::kUacFeedback && board::kBtCleared;
+constexpr bool nav_button_listed(NavButton b) { return board::kBtCleared || b != NavButton::Bluetooth; }
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 enum class Scrobble : uint8_t { Off, On };
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};

@@ -190,6 +190,7 @@ shot_list+=("${search_list[@]}")
     settings:1200:powermenu:sleepflag settings:1200:powermenu:menuoff:sleepflag
     settings:500:editkey:powermenu:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:recovery:menuoff)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(usbdialog:500:cancel)
 sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus:dsdoutput settings:500:focus:crossfeed
     settings:500:focus:tube settings:500:focus:width settings:500:focus:replaygain settings:500:focus:resume
     settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:samplerate:nooutput
@@ -249,7 +250,8 @@ fi
 setup_list=(setup:500:offer setup:500:offer:0 setup:500:sheet setup:500:confirm setup:500:battery
     setup:500:writing setup:500:formatting setup:500:restoring
     setup:500:restarting setup:500:choice setup:500:android settings:500:restore settings:500:focus:restore
-    settings:500:restore:confirm settings:1200:pivot:power:sleepflag settings:500:focus:whenidle:sleepflag)
+    settings:500:restore:confirm settings:500:restore:cancel settings:1200:pivot:power:sleepflag
+    settings:500:focus:whenidle:sleepflag)
 for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
 [[ $board == a105 ]] && shot_list+=("${setup_list[@]}")
 [[ $board == a105 ]] && shot_list+=(recovery:500:menu recovery:500:menu:1 recovery:500:menu:2 recovery:500:menu:3

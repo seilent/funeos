@@ -431,7 +431,7 @@ struct ShotSys : SysLink {
     SdRun card_run_record() const override { return rec; }
     bool usb_offered() const override { return offered; }
     bool usb_storage(bool) override { return true; }
-    void keep_playing() override {}
+    void keep_playing() override { kept++; }
     bool leave_storage(UsbLeave) override { return true; }
     UsbMode usb_row() const override { return UsbMode::Prompt; }
     bool dock_file() const override { return false; }
@@ -451,6 +451,7 @@ struct ShotSys : SysLink {
     bool poweroff_wanted() const override { return wanted; }
     bool recovery_wanted() const override { return recovery; }
     bool live = false, pending = false, wanted = false, recovery = false;
+    int kept = 0;
     int battery() const override { return 72; }
     bool charging() const override { return false; }
     bool battery_ok() const override { return true; }
@@ -5082,6 +5083,11 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         } else if (kind == "usbdialog") {
             acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             end = 1000 + ms;
+            if (f.size() > 2 && f[2] == "cancel") {
+                int at = knob(1600, 1 + board::kMtp + board::kUsbDac);
+                key(at, Ev::KnobSelect);
+                end = at + ms;
+            }
         } else if (kind == "storage") {
             bool work = f.size() > 2 && f[2] == "working";
             if (work && f.size() > 3 && f[3] == "card")
@@ -5659,8 +5665,12 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             app.set_restore([] { return true; });
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::RestoreAndroid, t); }});
             at += 300;
-            if (f.size() > 3 && f[3] == "confirm")
+            if (f.size() > 3 && (f[3] == "confirm" || f[3] == "cancel"))
                 key(at, Ev::KnobSelect);
+            if (f.size() > 3 && f[3] == "cancel") {
+                key(at + 700, Ev::KnobSelect);
+                at += 700;
+            }
 #endif
         } else if (how == "check") {
             app.set_sys(&shot_sys);
@@ -9602,7 +9612,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         end = at + num(1, 500);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
-                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff|hold], poweroff:MS[:off|update|battery|wait|abandon|hold|holdfmt|holdoff], note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold], poweroff:MS[:off|update|battery|wait|abandon|hold|holdfmt|holdoff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
@@ -9788,6 +9798,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     }
     printf("funeos: %s phase %s overlay %d focus %d tracks %u -> %s\n", screen.c_str(), phase_name(app.phase()),
            (int)app.overlay(), app.focus(), snap ? snap->tracks() : 0, path.c_str());
+    if (shot_sys.kept)
+        printf("funeos: %s usb keep %d\n", screen.c_str(), shot_sys.kept);
     return 0;
 }
 

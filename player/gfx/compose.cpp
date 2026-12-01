@@ -3431,18 +3431,18 @@ GroundRunCount run888(const SurfaceT<X888, Rows>& dst, Rect c, const GroundRunT<
 {
     GroundRunCount out;
     int a1 = std::clamp(g.a[0], 0, 256), a2 = std::clamp(g.a[1], 0, 256), n = c.x1 - c.x0;
+    kern::Weigh w(g.ground, 256 - a1, a1);
     for (int y = c.y0; y < c.y1; y++) {
         uint32_t* d = dst.row(y) + c.x0;
         const uint32_t* p = g.s[0].row(y) + c.x0;
         if (g.n == 1 && a1 >= 256) {
             copy_px(d, p, n);
         } else if (g.n == 1) {
-            for (int i = 0; i < n; i++)
-                d[i] = blend_px(g.ground, p[i], a1);
+            kern::weigh_span(d, p, w, n);
         } else {
             const uint32_t* q = g.s[1].row(y) + c.x0;
             for (int i = 0; i < n; i++) {
-                uint32_t u = a1 >= 256 ? p[i] : blend_px(g.ground, p[i], a1);
+                uint32_t u = a1 >= 256 ? p[i] : w(p[i]);
                 bool hole = g.keyed && q[i] == g.key;
                 out.key += hole;
                 d[i] = hole ? u : a2 >= 256 ? q[i] : blend_px(u, q[i], a2);

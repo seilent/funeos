@@ -719,6 +719,78 @@ struct Fb {
     }
 };
 
+void old_scrim(const S8& page, const S8& dst, uint32_t v, int a)
+{
+    for (int y = 0; y < dst.h; y++) {
+        const uint32_t* s = page.row(y);
+        uint32_t* d = dst.row(y);
+        for (int x = 0; x < dst.w; x++)
+            d[x] = blend_px(s[x], v, a);
+    }
+}
+
+void old_ground(const S8& dst, const S8& p, const S8* q, uint32_t ground, uint32_t key, int a1, int a2)
+{
+    for (int y = 0; y < dst.h; y++) {
+        uint32_t* d = dst.row(y);
+        const uint32_t* s = p.row(y);
+        for (int x = 0; x < dst.w; x++) {
+            uint32_t u = a1 >= 256 ? s[x] : blend_px(ground, s[x], a1);
+            if (!q) {
+                d[x] = u;
+                continue;
+            }
+            uint32_t v = q->row(y)[x];
+            d[x] = v == key ? u : a2 >= 256 ? v : blend_px(u, v, a2);
+        }
+    }
+}
+
+void weigh_tests(const S8& page, const S8& over)
+{
+    const uint32_t key = 0x00102030, ground = 0x203040;
+    B8 holes, one, two;
+    S8 hs = holes.surface(), o1 = one.surface(), o2 = two.surface();
+    for (int y = 0; y < kPortraitH; y++)
+        for (int x = 0; x < kPortraitW; x++)
+            hs.at(x, y) = (x + 3 * y) % 7 ? over.at(x, y) : key;
+    auto run = [&](const S8& d, int n, int a1, int a2) {
+        GroundRunT<X888, Rows> g(key, ground, true);
+        g.n = n;
+        g.s[0] = page;
+        g.s[1] = hs;
+        g.a[0] = a1;
+        g.a[1] = a2;
+        ground_run(d, kScreen, g);
+    };
+    bench("8888 rows ground a 141", kPx, [&] { run(o1, 1, 141, 0); });
+    bench("8888 rows ground a 141 old", kPx, [&] { old_ground(o2, page, nullptr, ground, key, 141, 0); });
+    printf("8888 rows ground a 141 equal to the old %s\n", one.pix == two.pix ? "yes" : "NO");
+    bench("8888 rows ground two a 141 a 200", kPx, [&] { run(o1, 2, 141, 200); });
+    bench("8888 rows ground two a 141 a 200 old", kPx, [&] { old_ground(o2, page, &hs, ground, key, 141, 200); });
+    printf("8888 rows ground two a 141 a 200 equal to the old %s\n", one.pix == two.pix ? "yes" : "NO");
+    int cases = 0, bad = 0;
+    for (uint32_t v : {0x000000u, 0xFFFFFFu, 0x1A2B3Cu, 0xF00FA5u})
+        for (int al : {1, 2, 64, 127, 128, 141, 200, 254, 255}) {
+            scrim(page, o1, v, al);
+            old_scrim(page, o2, v, al);
+            bad += one.pix != two.pix;
+            cases++;
+        }
+    for (int a1 : {0, 1, 128, 141, 255, 256})
+        for (int a2 : {0, 1, 200, 256}) {
+            run(o1, 1, a1, a2);
+            old_ground(o2, page, nullptr, ground, key, a1, a2);
+            bad += one.pix != two.pix;
+            run(o1, 2, a1, a2);
+            old_ground(o2, page, &hs, ground, key, a1, a2);
+            bad += one.pix != two.pix;
+            cases += 2;
+        }
+    printf("8888 rows weights: %d scrim and ground cases, %d differ, equal to the old %s\n", cases, bad,
+           bad ? "NO" : "yes");
+}
+
 void tile_turn(const Surface32& fb, const S8& back, Rect m)
 {
     for (int r0 = m.y0; r0 < m.y1; r0 += 8) {
@@ -6462,6 +6534,12 @@ int main(int argc, char** argv)
             }
         bench("scrim a 141", kPx, [&] { scrim(sa, sd, 0x000000, 141); });
         bench("8888 rows scrim a 141", kPx, [&] { scrim(wa, wd, 0x000000, 141); });
+        {
+            std::vector<uint32_t> want = d8.pix;
+            bench("8888 rows scrim a 141 old", kPx, [&] { old_scrim(wa, wd, 0x000000, 141); });
+            printf("8888 rows scrim a 141 equal to the old %s\n", want == d8.pix ? "yes" : "NO");
+            weigh_tests(wa, wb);
+        }
         bench("mix a 128", kPx, [&] { mix(sa, sb, sd, 128); });
         bench("8888 rows mix a 128", kPx, [&] { mix(wa, wb, wd, 128); });
         std::vector<uint8_t> alpha((size_t)kPx, 255);

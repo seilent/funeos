@@ -25,6 +25,31 @@ inline uint32x4_t blend4(uint32x4_t d, uint32x4_t s, uint32_t a)
 }
 #endif
 
+struct Weigh {
+    uint32_t k, rb, g;
+
+    Weigh(uint32_t c, int wc, int wp)
+        : k((uint32_t)wp), rb((c & 0xFF00FF) * (uint32_t)wc), g((c & 0xFF00) * (uint32_t)wc)
+    {
+    }
+    uint32_t operator()(uint32_t p) const
+    {
+        return (((p & 0xFF00FF) * k + rb) >> 8 & 0xFF00FF) | (((p & 0xFF00) * k + g) >> 8 & 0xFF00);
+    }
+};
+
+inline void weigh_span(uint32_t* d, const uint32_t* s, const Weigh& w, int n)
+{
+    int i = 0;
+    for (; i + 2 <= n; i += 2) {
+        uint32_t a = w(s[i]), b = w(s[i + 1]);
+        d[i] = a;
+        d[i + 1] = b;
+    }
+    if (i < n)
+        d[i] = w(s[i]);
+}
+
 inline void scrim_span(uint32_t* d, const uint32_t* s, uint32_t v, int a256, int n)
 {
     int i = 0;
@@ -33,8 +58,7 @@ inline void scrim_span(uint32_t* d, const uint32_t* s, uint32_t v, int a256, int
     for (; i + 4 <= n; i += 4)
         vst1q_u32(d + i, blend4(vld1q_u32(s + i), q, (uint32_t)a256));
 #endif
-    for (; i < n; i++)
-        d[i] = blend_px(s[i], v, a256);
+    weigh_span(d + i, s + i, Weigh(v, a256, 256 - a256), n - i);
 }
 
 inline void mix_span(uint32_t* d, const uint32_t* s, int a256, int n)

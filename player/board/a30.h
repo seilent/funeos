@@ -156,7 +156,7 @@ constexpr std::array<LedLight, 5> kLedBlocks{{{0, 31}, {10, 31}, {20, 31}, {31, 
 constexpr std::array<LedPick, 0> kLedPicks{};
 constexpr std::array<int8_t, 11> kLedDefaults{{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
 constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
-constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
+constexpr const char* kAcOnline = "/sys/class/power_supply/dc/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr const char* kAxpReg = "";
 constexpr int kKeyOffBoundMs = 10000;

@@ -4341,28 +4341,59 @@ void smooth_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, in
             out_row<F>(d, a, b, fy[2], n);
         }
     } else {
-        int32_t vv = (int32_t)(v - 32768), dv = (int32_t)o.dv;
+        int32_t dv = (int32_t)o.dv;
         uint32_t ad = (uint32_t)(dv < 0 ? -dv : dv);
-        int j0 = std::clamp(vv >> 16, o.at.y0, o.at.y1 - 1), s0 = j0 % o.ring;
-        for (int x = k0, e; x < k0 + m; x = e) {
-            int run = k0 + m - x, j = vv >> 16;
-            if (dv) {
-                uint32_t f = (uint32_t)vv & 0xFFFF, r = dv > 0 ? 0xFFFF - f : f;
-                uint32_t q = (uint32_t)((uint64_t)r * o.rd >> 32);
-                if ((uint64_t)(q + 1) * ad <= r)
-                    q++;
-                run = (int)std::min<uint32_t>((uint32_t)run, q + 1);
+        auto walk = [&](auto&& at) {
+            int32_t vv = (int32_t)(v - 32768);
+            int j0 = std::clamp(vv >> 16, o.at.y0, o.at.y1 - 1), s0 = j0 % o.ring;
+            for (int x = k0, e; x < k0 + m; x = e) {
+                int run = k0 + m - x, j = vv >> 16;
+                if (dv) {
+                    uint32_t f = (uint32_t)vv & 0xFFFF, r = dv > 0 ? 0xFFFF - f : f;
+                    uint32_t q = (uint32_t)((uint64_t)r * o.rd >> 32);
+                    if ((uint64_t)(q + 1) * ad <= r)
+                        q++;
+                    run = (int)std::min<uint32_t>((uint32_t)run, q + 1);
+                }
+                e = x + run;
+                int j1 = std::clamp(j + 1, o.at.y0, o.at.y1 - 1), s1 = j1 == j0 ? s0 : ring_next(s0, o.ring);
+                at(x, e, j0, s0, j1, s1, vv);
+                vv += run * dv;
+                int jn = std::clamp(vv >> 16, o.at.y0, o.at.y1 - 1);
+                s0 = jn == j0 ? s0 : jn == j0 + 1 ? s1 : jn == j0 - 1 ? (s0 ? s0 : o.ring) - 1 : jn % o.ring;
+                j0 = jn;
             }
-            e = x + run;
-            int j1 = std::clamp(j + 1, o.at.y0, o.at.y1 - 1), s1 = j1 == j0 ? s0 : ring_next(s0, o.ring);
-            const uint32_t* a = smooth_line(c, o, j0, s0, x, e);
-            const uint32_t* b = smooth_line(c, o, j1, s1, x, e);
-            out_run<F>(d + (x - k0), a + x, b + x, vv, dv, run);
-            vv += run * dv;
-            int jn = std::clamp(vv >> 16, o.at.y0, o.at.y1 - 1);
-            s0 = jn == j0 ? s0 : jn == j0 + 1 ? s1 : jn == j0 - 1 ? (s0 ? s0 : o.ring) - 1 : jn % o.ring;
-            j0 = jn;
-        }
+        };
+        struct Need {
+            int j, s, a, b;
+        };
+        Need need[4];
+        int nn = 0;
+        walk([&](int x, int e, int j0, int s0, int j1, int s1, int32_t) {
+            for (int i = 0; i < nn;)
+                if (need[i].j != j0 && need[i].j != j1) {
+                    smooth_line(c, o, need[i].j, need[i].s, need[i].a, need[i].b);
+                    need[i] = need[--nn];
+                } else {
+                    i++;
+                }
+            auto note = [&](int jl, int sl) {
+                for (int i = 0; i < nn; i++)
+                    if (need[i].j == jl) {
+                        need[i].b = e;
+                        return;
+                    }
+                need[nn++] = {jl, sl, x, e};
+            };
+            note(j0, s0);
+            note(j1, s1);
+        });
+        for (int i = 0; i < nn; i++)
+            smooth_line(c, o, need[i].j, need[i].s, need[i].a, need[i].b);
+        const uint32_t* lb = o.form == kFormLines ? c.kept.px.data() : c.lines.data() + o.line;
+        walk([&](int x, int e, int, int s0, int, int s1, int32_t vv) {
+            out_run<F>(d + (x - k0), lb + (size_t)s0 * n + x, lb + (size_t)s1 * n + x, vv, dv, e - x);
+        });
     }
     if (o.put) {
         std::memcpy(out, d, (size_t)m * sizeof(T));

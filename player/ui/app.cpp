@@ -3684,6 +3684,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     int h0 = item_layer_h(role::homeItem);
     Rect rr = home_ring_rect(0);
     Rect pk = projected_bounds(panel, qp_projection(0)).intersect(kScreen);
+    auto unit = [](int l) { return std::max(l, std_px(fx_div(fx_int(l), fx_int(3)))); };
     s[kClsScreen] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsPanel] = size(panel, 0);
     s[kClsQph] = size(panel, 1);
@@ -3692,7 +3693,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsItem] = {kPortraitW + 2, h0 + 2};
     s[kClsGlow] = {kPortraitW + 2, h0 + 2};
     s[kClsSub] = {kPortraitW + 2, item_layer_h(role::homeSubtitle) + 2};
-    s[kClsWord] = {1680, 452};
+    s[kClsWord] = {unit(1680), unit(452)};
     s[kClsHead] = {gl::kScreenSlotW, std_px(tok::pivotTop) + 2};
     s[kClsPivot] = {Chrome::kStripW + 2, Chrome::strip_h_max() + 2};
     s[kClsPanRing] = size(home_ring_rect(0, false), 0);
@@ -3704,16 +3705,16 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         s[(size_t)c].fold = fold ? 4 : 0;
     s[kClsGroup] = {gl::kScreenSlotW, gl::kScreenSlotH, true};
     s[kClsGroup].group = true;
-    s[kClsNpRing] = {208, 208};
+    s[kClsNpRing] = {unit(208), unit(208)};
     s[kClsNpTicks] = {gl::kScreenSlotW, kNpTicksRows};
-    s[kClsNpStatus] = {gl::kScreenSlotW, 59};
-    s[kClsTile] = {350, 350};
+    s[kClsNpStatus] = {gl::kScreenSlotW, unit(59)};
+    s[kClsTile] = {unit(350), unit(350)};
     {
         Scope qp(Fit::Kept, "qp");
         int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
         s[kClsTileGlow] = {side, side};
     }
-    s[kClsPivRow] = {1104, 124};
+    s[kClsPivRow] = {unit(1104), unit(124)};
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};
     s[kClsRowTail] = {gl::kScreenSlotW, gl::kTailRows + 2};

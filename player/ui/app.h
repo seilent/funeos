@@ -419,6 +419,8 @@ public:
     const WebModel& web_model() const { return web_m_; }
     WebWant web_want() const;
     void web_open_page(int64_t now);
+    void web_back();
+    bool web_mark() const { return web_back_ || in_stack(PageId::Web); }
     void web_close_page(int64_t now);
     void web_press_pair(int64_t now);
     void web_press_answer(bool ok, int64_t now);
@@ -5020,8 +5022,9 @@ private:
     std::vector<uint32_t> web_empty_ids_;
     uint64_t web_empty_key_ = 0;
     uint32_t web_empty_gen_ = 0, web_sheet_gone_ = 0;
-    bool web_pop_ = false;
+    bool web_pop_ = false, web_back_ = false;
     int web_reopen_ = 0;
+    int64_t web_back_in_ = 0;
     int64_t web_trash_at_ = -1;
     WebModel web_changes_shown_;
     uint32_t audible_gen_ = 0;

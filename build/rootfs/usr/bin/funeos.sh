@@ -111,6 +111,7 @@ rbusy=
 rtook=0
 rran=0
 safe1=0
+webkeep=0
 
 say() {
     local up x
@@ -2533,7 +2534,8 @@ rpass() {
             rbusy=
         fi
     fi
-    rm -f "$t/funeos.hb" "$t/funeos.home" "$t/funeos.healthy" "$t/funeos.stop" "$t/funeos.rescue"
+    rm -f "$t/funeos.hb" "$t/funeos.home" "$t/funeos.healthy" "$t/funeos.stop" "$t/funeos.rescue" "$t/funeos.web"
+    webkeep=0
     bin=$rbin
     set -- --rescue "$e"
     if [ "$e" = firmware ] && [ -n "$hkg" ]; then
@@ -2712,7 +2714,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 rleave "restart between rescue passes"
                 continue
             fi
-            rm -f "$lock/restart" "$t/funeos.restart"
+            rm -f "$lock/restart" "$t/funeos.restart" "$t/funeos.web"
             if [ $rtook != 2 ]; then
                 put_n 0
                 put "$crashes" 0
@@ -2773,6 +2775,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
             "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$d/tefail.session" \
             "$t/funeos.reboot" "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue"
+        [ $webkeep = 1 ] || rm -f "$t/funeos.web"
+        webkeep=0
         [ -e "$d/tefail.boot" ] && mv -f "$d/tefail.boot" "$d/tefail.session"
         seen_h=0
         seen_s=0
@@ -2926,6 +2930,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             mx=$((mx + 1))
             put "$memx" "$mx" || say "exit $status, m $mx not written"
             say "exit $status, memory gate, m $mx"
+            [ $seen_h = 1 ] && webkeep=1
             continue
         fi
         c=$((c + 1))
@@ -2934,6 +2939,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             [ $seen_h = 0 ] && put_n $n
             say "exit $status, hang in D, c $c, not counted for the crash net"
         else
+            [ $seen_h = 1 ] && webkeep=1
             say "exit $status, healthy $seen_h, c $c"
         fi
     done

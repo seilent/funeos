@@ -14016,6 +14016,12 @@ void App::web_open_page(int64_t now)
     pd_page(PageId::Web, now);
 }
 
+void App::web_back()
+{
+    web_back_ = true;
+    web_back_in_ = last_input_;
+}
+
 void App::web_close_page(int64_t now) { web_leave(now); }
 
 bool App::web_leave(int64_t now)
@@ -14053,12 +14059,16 @@ bool App::web_leave(int64_t now)
 void App::web_tick(int64_t now)
 {
     play_edge();
+    bool low = battery_ >= 0 && battery_ <= kWebLowBattery && !(sys_ && sys_->charging());
+    if (web_back_ && (!web_send_ || in_stack(PageId::Web) || last_input_ != web_back_in_ || storage_ || low))
+        web_back_ = false;
+    if (web_back_ && phase_ == Phase::Home)
+        web_open_page(now);
     if (!web_send_ || !in_stack(PageId::Web)) {
         web_ask_wait_ = false;
         return;
     }
     web_rows();
-    bool low = battery_ >= 0 && battery_ <= kWebLowBattery && !(sys_ && sys_->charging());
     if (low || now - std::max({last_input_, web_opened_at_, web_m_.used}) >= kWebIdleMs) {
         if (web_leave(now)) {
             log_info("funeos: web ui page closed, %s\n", low ? "battery low" : "idle");

@@ -10947,6 +10947,7 @@ int main(int argc, char** argv)
     companion.set_scrob(scrob.get());
     std::unique_ptr<WebHost> web;
     std::unique_ptr<WebCards> cards;
+    bool web_mark = false, web_mark_said = false;
     if (net && kWebUi) {
         cards = std::make_unique<WebCards>(&persist);
         cards->set_card([&sys, &library, root = dirs.root] {
@@ -10984,6 +10985,9 @@ int main(int argc, char** argv)
         web = std::make_unique<WebHost>(companion, wo);
         cards->set_streams(web.get());
         app.set_web(web.get());
+        web_mark = access((dirs.run + "/funeos.web").c_str(), F_OK) == 0;
+        if (web_mark)
+            app.web_back();
     }
     auto scrob_dev = [&]() {
         if (!scrob)
@@ -12120,6 +12124,16 @@ int main(int argc, char** argv)
         if (web) {
             web->tick(app.web_want(), nms);
             app.set_web_model(web->model(), nms);
+            if (app.web_mark() != web_mark) {
+                std::string f = dirs.run + "/funeos.web";
+                if (!web_mark ? write_atomic(f, "", 0) : (unlink(f.c_str()) == 0 || errno == ENOENT)) {
+                    web_mark = !web_mark;
+                    web_mark_said = false;
+                } else if (!web_mark_said) {
+                    web_mark_said = true;
+                    fprintf(stderr, "funeos: %s not %s\n", f.c_str(), web_mark ? "removed" : "written");
+                }
+            }
         }
 #endif
         companion.poll(nms);

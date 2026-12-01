@@ -34,9 +34,10 @@ constexpr int kInkThumb = -1;
 
 struct Ink {
     Canvas& c;
+    Canvas::RecState was;
 
-    Ink(Canvas& k, InkRole r, int part, int line = 0) : c(k) { c.set_rec(r, part, line); }
-    ~Ink() { c.end_rec(); }
+    Ink(Canvas& k, InkRole r, int part, int line = 0) : c(k), was(k.rec_state()) { c.set_rec(r, part, line); }
+    ~Ink() { c.set_rec_state(was); }
 };
 
 const Role& artist_role() { return NowPlaying::kArtistRole; }
@@ -1736,36 +1737,37 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                   alpha256(album_role().alpha) * parts.top >> 8, text_clip);
     }
     int aa = parts.content;
-    c.set_rec(InkRole::Tile, kPartArt);
-    if (variant_ && !phone_art && aa > 0) {
-        draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);
-    } else if (aa > 0 && sliding) {
-        int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
-        if (drag_.target != kNone) {
-            draw_cover(c, drag_.target, ax + o, ay, side, aa, shown_.track == drag_.target);
-        } else {
-            draw_cover(c, shown_.track, ax + o, ay, side, aa, true);
-            if (drag_.next != kNone)
-                draw_cover(c, drag_.next, ax + o + w, ay, side, aa, false);
-            if (drag_.prev != kNone)
-                draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
-        }
-    } else if (aa > 0 && !art_skip_) {
-        const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
-        if (img) {
-            art_drawn_ = img;
-            art_a_ = art_in(now);
-            if (art_a_ < 256)
-                c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
-            if (art_a_ > 0) {
-                prof::Scope pn(prof::NpArt);
-                c.blit(*img, ax, ay, aa * art_a_ >> 8);
+    {
+        Ink art(c, InkRole::Tile, kPartArt);
+        if (variant_ && !phone_art && aa > 0) {
+            draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);
+        } else if (aa > 0 && sliding) {
+            int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
+            if (drag_.target != kNone) {
+                draw_cover(c, drag_.target, ax + o, ay, side, aa, shown_.track == drag_.target);
+            } else {
+                draw_cover(c, shown_.track, ax + o, ay, side, aa, true);
+                if (drag_.next != kNone)
+                    draw_cover(c, drag_.next, ax + o + w, ay, side, aa, false);
+                if (drag_.prev != kNone)
+                    draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
             }
-        } else {
-            c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
+        } else if (aa > 0 && !art_skip_) {
+            const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
+            if (img) {
+                art_drawn_ = img;
+                art_a_ = art_in(now);
+                if (art_a_ < 256)
+                    c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
+                if (art_a_ > 0) {
+                    prof::Scope pn(prof::NpArt);
+                    c.blit(*img, ax, ay, aa * art_a_ >> 8);
+                }
+            } else {
+                c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
+            }
         }
     }
-    c.end_rec();
     if (held ? held_mark_ : mark_shown())
         draw_mark(c, ax, ay, side, mark_press);
     draw_times(c, now);

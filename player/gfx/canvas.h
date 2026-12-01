@@ -174,6 +174,16 @@ public:
         rec_on_ = true;
     }
     void end_rec() { rec_on_ = false; }
+    struct RecState {
+        InkRec rec;
+        bool on = false;
+    };
+    RecState rec_state() const { return {rec_, rec_on_}; }
+    void set_rec_state(const RecState& s)
+    {
+        rec_ = s.rec;
+        rec_on_ = s.on;
+    }
     void set_only(InkRole role, int part) { only_ = (int)role << 8 | part; }
     void end_only() { only_ = -1; }
 

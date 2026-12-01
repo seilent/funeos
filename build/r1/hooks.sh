@@ -1,3 +1,55 @@
+panel_gone() {
+    [[ -z $x ]] || rm -rf "${x:?}"
+    [[ -z $t ]] || rm -f "${t:?}"
+    die "$@"
+}
+
+hook_panel() {
+    local c=${FUNEOS_CACHE:-$HOME/.cache/funeos}/hiby-r1-v2 name url sum file want m x='' t=''
+    read -r name url sum file want <<< "$(conf panel)"
+    [[ -n $want ]] || die "$recipe panel is not NAME URL SHA256 FILE SHA256"
+    m=$c/${file##*/}
+    case $1 in
+        want)
+            echo "$file $want"
+            ;;
+        path)
+            mkdir -p "$c" || die "$c not made"
+            [[ -O $c && ! -L $c ]] || die "$c is not a dir of $(id -un)"
+            (( (8#$(stat -c %a "$c") & 8#022) == 0 )) || die "$c is group or world writable"
+            if ! echo "$want  $m" | sha256sum -c --status 2> /dev/null; then
+                if ! echo "$sum  $c/$name" | sha256sum -c --status 2> /dev/null; then
+                    t=$(mktemp "$c/$name.XXXXXX") || die "no temp file in $c"
+                    curl -sSfL --proto =https --connect-timeout 30 --max-time 900 --retry 5 -o "$t" "$url" ||
+                        panel_gone "$url not fetched"
+                    echo "$sum  $t" | sha256sum -c --status || panel_gone "sha256 mismatch for $url"
+                    mv "$t" "$c/$name" || panel_gone "$c/$name not written"
+                    t=
+                fi
+                x=$(mktemp -d "$c/x.XXXXXX") || die "no temp dir in $c"
+                bsdtar -xf "$c/$name" -C "$x" ota_v0 || panel_gone "$c/$name not unpacked"
+                chmod -R u+w "$x" || panel_gone "$x not made writable"
+                (walk "$x/ota_v0" rootfs.squashfs "$x/rootfs.squashfs" > /dev/null) ||
+                    panel_gone "rootfs.squashfs of $c/$name not joined"
+                unsquashfs -q -n -d "$x/r" "$x/rootfs.squashfs" "$file" > /dev/null || panel_gone "no $file in $c/$name"
+                t=$(mktemp "$m.XXXXXX") || panel_gone "no temp file in $c"
+                cp "$x/r/$file" "$t" || panel_gone "$t not written"
+                rm -rf "${x:?}"
+                x=
+                echo "$want  $t" | sha256sum -c --status || panel_gone "$file of $name is not sha256 $want"
+                mv "$t" "$m" || panel_gone "$m not written"
+                t=
+            fi
+            [[ $(hook_kernel vermagic "$m") == "$(hook_kernel vermagic "$u/rootfs/$file")" ]] ||
+                die "$file of $name vermagic is not the stock R1 module's"
+            echo "$m"
+            ;;
+        *)
+            die "hook_panel: no step $1"
+            ;;
+    esac
+}
+
 hook_kernel() {
     local table=$repo/kernel/boards/r1/modules.tsv load want have f set module vendor file src from g x h size opt
     load=$(conf kernel | awk '{print $2}')
@@ -93,6 +145,10 @@ hook_kernel() {
                 [[ -f $from ]] || die "$table $file: no $from"
                 install -D -m "$( [[ -x $from ]] && echo 775 || echo 664)" "$from" "$g/$file"
             done < <(ksets_rows "$table" "$ksets")
+            from=$(hook_panel path)
+            read -r file h <<< "$(hook_panel want)"
+            install -D -m 664 "$from" "$g/$file"
+            echo "$h  $g/$file" | sha256sum -c --status || die "$g/$file is not sha256 $h"
             mkdir -p "$g/etc"
             {
                 awk '$1 == "tree"' "$kernel/report.txt"
@@ -126,6 +182,9 @@ hook_kernel() {
                     die "/dev as the kernel's devtmpfs needs CONFIG_$opt=y, $kernel/config does not have it"
             done
             sudo -n cmp -s "$t/rn/etc/funeos-kernel" "$dir/kgen/etc/funeos-kernel" || die "/etc/funeos-kernel differs from the build"
+            read -r file want <<< "$(hook_panel want)"
+            have=$(sudo -n sha256sum < "$t/rn/$file" | cut -c1-64)
+            [[ $have == "$want" ]] || die "$file sha256 $have, the panel line of $recipe has $want"
             echo "fw-r1: sets $ksets, open modules $(ksets_rows "$table" "$ksets" | awk -F'\t' '$2 != "-" {print $2}' | paste -sd ' ')"
             ;;
         *)

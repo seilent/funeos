@@ -1391,6 +1391,15 @@ gl_a32g() {
     echo "build.sh: $d/funeos-gl $(stat -c %s "$d/funeos-gl") bytes, NEEDED ${elf_need[*]}, no GLIBC_ above $elf_ceil"
 }
 
+gcc_a32g() {
+    [[ $board == a30 ]] || { echo "build.sh: gcc wants BOARD=a30" >&2; exit 2; }
+    local arch=a32g
+    tc_vars "$arch"
+    toolchain
+    sysroot_unpack
+    "$repo/build/a30/gcc.sh" "$cache/$tc_name/arm-buildroot-linux-gnueabihf/bin" "$sysroot" "${FUNEOS_GCC_COPY:--}"
+}
+
 rescue_guards() {
     local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size bad=()
     declare -A allow=()
@@ -1973,6 +1982,7 @@ case $what in
         "$here/tools/tokens.sh" land "$out/generic/land/ui" > /dev/null ;;
     probe) probe ;;
     glprobe) glprobe ;;
+    gcc) gcc_a32g ;;
     table) table_out ;;
     shots) shots ;;
     shotlist)
@@ -2000,5 +2010,6 @@ case $what in
         fi
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|table|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|gcc|table|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2
+        exit 2 ;;
 esac

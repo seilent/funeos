@@ -113,6 +113,7 @@ input, textarea { -webkit-user-select: text; }
 #player[aria-disabled="true"] { color: var(--text-disabled); cursor: default; }
 #player[hidden] { display: none; }
 
+#old { position: absolute; left: 147px; bottom: 24px; color: var(--label); }
 #label { position: absolute; left: 147px; bottom: 24px; max-width: min(525px, calc(max(372px, 50% - 134px) - 152px)); color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #mgauge { position: absolute; left: 147px; bottom: 12px; width: 220px; height: 8px; display: flex; overflow: hidden; border: 1px solid var(--mg-border); }
@@ -242,11 +243,11 @@ input, textarea { -webkit-user-select: text; }
 
 #overlay { position: absolute; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; }
 #overlay.on { display: flex; }
-#overlay .scrim { position: absolute; inset: 0; background: var(--scrim); backdrop-filter: blur(4px); animation: scrim 0.3s linear both; }
+#overlay .scrim { position: absolute; inset: 0; background: var(--scrim); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: scrim 0.3s linear both; }
 @keyframes scrim { from { opacity: 0; } to { opacity: 1; } }
 .dlg {
   position: relative; width: min-content; min-width: 360px; max-width: calc(100% - 110px); padding: 15px 30px 30px;
-  display: flex; flex-direction: column; overflow-wrap: anywhere;
+  display: flex; flex-direction: column; overflow-wrap: break-word; overflow-wrap: anywhere;
   background: var(--panel); color: var(--text);
   box-shadow: 0 0 0 1px var(--panel-border), 0 0 5px var(--panel-shadow);
   animation: dlg-in 0.3s var(--bpop) both;

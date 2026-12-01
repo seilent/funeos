@@ -154,11 +154,13 @@ export class Quickplay {
       clearTimeout(this.showT);
       this.showT = setTimeout(() => {
         this.showing = false;
-        if (this.strip)
+        if (this.strip) {
           this.strip.inert = false;
+          this.strip.classList.remove('intro');
+        }
       }, SHOW_MS);
     }
-    const strip = el('div', 'qpstrip' + (this.showing ? ' show' : ''));
+    const strip = el('div', 'qpstrip' + (this.showing ? ' show intro' : ''));
     strip.inert = this.showing;
     const row = el('div', 'qprow');
     const sets = MODULES.map(([section]) => (this.items || []).filter((it) => it.section === section).slice(0, MAX));

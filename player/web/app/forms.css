@@ -8,10 +8,14 @@
   border: 1px solid var(--e); background: linear-gradient(var(--t), var(--b));
 }
 .btn:hover { color: var(--btn-text-hover); --t: var(--btn-top-hover); --b: var(--btn-bottom-hover); --e: var(--btn-edge-hover); }
-.btn:focus-visible:not(:active), .btn.dflt:focus:not(:active) {
+.btn.dflt:focus:not(:active) {
   outline: 0; --t: var(--dv-btn-top-focus); --b: var(--dv-btn-bottom-focus); --e: var(--dv-btn-focus);
 }
-.btn:focus-visible::before, .btn.dflt:focus::before { box-shadow: 0 0 0 1px var(--dv-btn-focus-halo); }
+.btn:focus-visible:not(:active) {
+  outline: 0; --t: var(--dv-btn-top-focus); --b: var(--dv-btn-bottom-focus); --e: var(--dv-btn-focus);
+}
+.btn.dflt:focus::before { box-shadow: 0 0 0 1px var(--dv-btn-focus-halo); }
+.btn:focus-visible::before { box-shadow: 0 0 0 1px var(--dv-btn-focus-halo); }
 .btn:active { color: var(--btn-text-press); --t: var(--btn-top-press); --b: var(--btn-bottom-press); --e: var(--btn-edge-press); }
 .btn:disabled, .btn:disabled:hover {
   color: var(--btn-off-text); --t: var(--btn-off-top); --b: var(--btn-off-bottom); --e: var(--btn-off-edge);
@@ -40,9 +44,12 @@
   border: 1px solid var(--dv-check-edge); background: linear-gradient(var(--dv-check-top), var(--dv-check-bottom));
 }
 .check:focus-visible { outline: 0; }
-.check:not(.off):hover, .check:focus-visible { color: var(--text-hover); }
-.wiz .check:hover, .wiz .check:focus-visible { color: var(--text); }
-.check:hover .box::before, .check:focus-visible .box::before { border-color: var(--dv-check-edge-focus); }
+.check:not(.off):hover { color: var(--text-hover); }
+.check:focus-visible { color: var(--text-hover); }
+.wiz .check:hover { color: var(--text); }
+.wiz .check:focus-visible { color: var(--text); }
+.check:hover .box::before { border-color: var(--dv-check-edge-focus); }
+.check:focus-visible .box::before { border-color: var(--dv-check-edge-focus); }
 .check .box svg { position: absolute; left: 0; top: 0; }
 .check .box .mark { fill: var(--dv-check-mark); }
 .check.on:hover .box .mark { fill: var(--dv-check-mark-hover); }
@@ -52,7 +59,7 @@
 .check:not(.on) .box svg { display: none; }
 .check.off { color: var(--text-off); cursor: default; }
 
-.dlg .txt { overflow-wrap: anywhere; }
+.dlg .txt { overflow-wrap: break-word; overflow-wrap: anywhere; }
 .dlg > .err:empty { display: none; }
 .dlg > :not(.head) + :not(.btns):not(.picks):not(.sbar) { margin-top: 10px; }
 .dlg > :not(.head) + .picks { margin-top: 8px; }
@@ -76,7 +83,7 @@
 .wiz .step { color: var(--text-soft); }
 .wiz .head { color: var(--text); }
 .wiz .say { color: var(--text-strong); }
-.wiz .err { color: var(--error); overflow-wrap: anywhere; }
+.wiz .err { color: var(--error); overflow-wrap: break-word; overflow-wrap: anywhere; }
 .wiz .note { color: var(--text-soft); }
 .wiz .digits { color: var(--text); }
 .wiz .field { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; color: var(--text); }
@@ -99,7 +106,10 @@
   min-width: 71px; color: var(--wiz-btn-text); --t: var(--wiz-btn-top); --b: var(--wiz-btn-bottom); --e: var(--wiz-btn-edge);
 }
 #frame[data-look="dark"] .wiz .btn::before { border-radius: 4px; background-clip: padding-box; box-shadow: 0 0 0 1px var(--wiz-btn-glow); }
-#frame[data-look="dark"] .wiz .btn:hover, #frame[data-look="dark"] .wiz .btn:focus-visible:not(:active) {
+#frame[data-look="dark"] .wiz .btn:hover {
+  --t: var(--wiz-btn-top-hover); --b: var(--wiz-btn-bottom-hover); --e: var(--wiz-btn-edge-hover);
+}
+#frame[data-look="dark"] .wiz .btn:focus-visible:not(:active) {
   --t: var(--wiz-btn-top-hover); --b: var(--wiz-btn-bottom-hover); --e: var(--wiz-btn-edge-hover);
 }
 #frame[data-look="dark"] .wiz .btn:active { --t: var(--wiz-btn-top-press); --b: var(--wiz-btn-bottom-press); --e: var(--wiz-btn-edge-press); }

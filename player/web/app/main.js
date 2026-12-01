@@ -1,3 +1,4 @@
 import { App } from './app.js';
 
-new App().start();
+if (!document.documentElement.hasAttribute('data-old'))
+  new App().start();

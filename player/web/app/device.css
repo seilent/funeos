@@ -92,7 +92,8 @@
 .sheet .empty .eh { max-width: 600px; color: var(--text-strong); }
 .sheet .empty .act { color: var(--text-soft); cursor: pointer; }
 .sheet .empty .act:first-of-type { color: var(--text); }
-.sheet .empty .act:hover, .sheet .empty .act:focus-visible { color: var(--text-strong); outline: 0; }
+.sheet .empty .act:hover { color: var(--text-strong); outline: 0; }
+.sheet .empty .act:focus-visible { color: var(--text-strong); outline: 0; }
 
 
 .ghost { position: fixed; left: 0; top: -100px; height: 34px; display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text); pointer-events: none; }

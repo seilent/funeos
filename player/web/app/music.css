@@ -81,7 +81,8 @@
 .lrow:focus-visible { color: var(--text-strong); }
 .results .lrow { color: var(--text-soft); }
 .results .lrow:hover { color: var(--text); }
-.results .lrow.sel, .results .lrow:focus-visible { color: var(--text-strong); }
+.results .lrow.sel { color: var(--text-strong); }
+.results .lrow:focus-visible { color: var(--text-strong); }
 .lrow.playing, .results .lrow.playing { color: var(--playing); }
 .results .lrow.none, .results .lrow.none:hover { background: none; color: var(--text-soft); pointer-events: none; }
 .lrow.off, .lrow.off:hover, .results .lrow.off { color: var(--text-off); cursor: default; }
@@ -112,7 +113,8 @@
 .vlist.songs .c4 { left: 674px; width: 120px; }
 .vlist.songs .c5 { position: absolute; left: 806px; top: 5px; margin: 0; }
 .vlist.plsongs .p1 { left: 28px; width: 43px; color: var(--text-soft); }
-.vlist.plsongs .lrow.sel .p1, .vlist.plsongs .lrow:focus-visible .p1, .vlist.plsongs .lrow.playing .p1 { color: inherit; }
+.vlist.plsongs .lrow.sel .p1, .vlist.plsongs .lrow.playing .p1 { color: inherit; }
+.vlist.plsongs .lrow:focus-visible .p1 { color: inherit; }
 .vlist.plsongs .lrow.off .p1 { color: var(--text-off); }
 .vlist.plsongs .p2 { left: 91px; width: 132px; }
 .vlist.plsongs .p3 { left: 243px; width: 85px; }
@@ -172,7 +174,7 @@
 .emptycoll { position: absolute; left: 55px; top: 147px; width: 650px; }
 .emptycoll .eh { color: var(--text-strong); }
 .emptycoll .enote { margin: 5px 0 5px 3px; max-width: 600px; color: var(--text-strong); text-transform: lowercase; }
-.emptycoll .act { width: fit-content; cursor: pointer; }
+.emptycoll .act { width: -moz-fit-content; width: fit-content; cursor: pointer; }
 .emptycoll .act:focus-visible { outline-offset: 1px; }
 
 .fav { width: 17px; height: 15px; opacity: 0; }
@@ -192,13 +194,14 @@
 }
 .menu.shut { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.5s var(--pop), visibility 0s 0.5s; }
 .menu .item { text-align: left; padding: 3px 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.menu .item:hover, .menu .item:focus-visible { background: var(--menu-sel); color: var(--menu-hover); }
+.menu .item:hover { background: var(--menu-sel); color: var(--menu-hover); }
+.menu .item:focus-visible { background: var(--menu-sel); color: var(--menu-hover); }
 .menu .item:disabled, .menu .item:disabled:hover { background: none; color: var(--text-disabled); }
 .menu .sep { flex: none; height: 1px; margin: 4px 0; background: var(--panel-border); }
 
 .dlg .props { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; user-select: text; -webkit-user-select: text; }
 .dlg .props.keyed { display: grid; grid-template-columns: max-content 1fr; gap: 4px 5px; align-items: baseline; }
-.dlg .props.keyed > div { min-width: 0; overflow-wrap: anywhere; }
+.dlg .props.keyed > div { min-width: 0; overflow-wrap: break-word; overflow-wrap: anywhere; }
 .dlg .props .k { color: var(--text); }
 .dlg .props .wide { grid-column: 1 / -1; }
 .dlg .picks { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; }

@@ -233,7 +233,7 @@ export class Settings {
     const device = this.pivots.filter(Boolean).map((p) => [p.name, p.name]);
     if (this.app.hello && (this.app.hello.eqSlot || []).length)
       device.push(['eq', 'eq']);
-    return { software: [['theme', 'theme'], ['general', 'general']], device };
+    return { software: [['theme', 'theme'], ...(themes.scaleAuto() ? [['general', 'general']] : [])], device };
   }
 
   subs() {

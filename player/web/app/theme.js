@@ -10,16 +10,18 @@
   }
   if (pick === 'dark' || pick === 'light')
     root.setAttribute('data-theme', pick);
-  var h = window.screen.height;
-  var tall = h > 1600 ? 200 : h > 1200 ? 150 : h > 960 ? 125 : 100;
-  var wide = 100;
-  [125, 150, 175, 200].forEach(function (s) {
-    if (window.screen.width * 100 / s >= 1012)
-      wide = s;
-  });
-  var auto = String(Math.min(tall, wide));
-  root.setAttribute('data-scale-auto', auto);
-  root.setAttribute('data-scale', /^(100|125|150|175|200)$/.test(scale || '') ? scale : auto);
+  if (window.CSS && CSS.supports && CSS.supports('zoom', '2')) {
+    var h = window.screen.height;
+    var tall = h > 1600 ? 200 : h > 1200 ? 150 : h > 960 ? 125 : 100;
+    var wide = 100;
+    [125, 150, 175, 200].forEach(function (s) {
+      if (window.screen.width * 100 / s >= 1012)
+        wide = s;
+    });
+    var auto = String(Math.min(tall, wide));
+    root.setAttribute('data-scale-auto', auto);
+    root.setAttribute('data-scale', /^(100|125|150|175|200)$/.test(scale || '') ? scale : auto);
+  }
   if (window.CSS && CSS.supports && CSS.supports('-webkit-touch-callout', 'none'))
     document.querySelector('meta[name="viewport"]').content = 'width=device-width, initial-scale=1, maximum-scale=1';
 })(document.documentElement);

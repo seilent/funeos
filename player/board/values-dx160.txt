@@ -241,6 +241,7 @@ type Presenter fd::DrmPresenter
 type Backend fd::CpuBackend
 tok u 4.5
 pred ab 0
+pred bgal 0
 pred cpuboost 0
 pred drm_presenter 1
 pred gl 0

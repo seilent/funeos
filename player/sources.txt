@@ -239,22 +239,23 @@ tools tools/render.cpp
 tools tools/fblogo.cpp
 tools tools/generic.cpp
 tools gfx/fblogo.cpp
-tools tools/drmprobe.cpp gl
+tools tools/drmprobe.cpp bgal
 tools tools/abrefill.cpp ab
-tools tools/kernbench.cpp gl
-tools tools/gcprobe.cpp gl
-tools tools/gc2d.cpp gl
-tools tools/blitbench.cpp gl
-tools tools/galprobe.cpp gl
-tools tools/glesprobe.cpp gl
-tools tools/glcommon.cpp gl
-tools tools/glhelper.cpp gl
-tools gfx/bgal.cpp gl
-tools gfx/bgalsyms-a105.cpp gl
-tools tools/glload_bgal.cpp gl
-tools tools/gl.cpp gl
-tools tools/gltest.cpp gl
-tools tools/glerr.cpp gl
+tools tools/kernbench.cpp bgal
+tools tools/gcprobe.cpp bgal
+tools tools/gc2d.cpp bgal
+tools tools/blitbench.cpp bgal
+tools tools/galprobe.cpp bgal
+tools tools/glesprobe.cpp bgal
+tools tools/glcommon.cpp bgal
+tools tools/glhelper.cpp bgal
+tools gfx/bgal.cpp bgal
+tools gfx/bgalsyms-a105.cpp bgal
+tools tools/glload_bgal.cpp bgal
+tools tools/glload.cpp bgal
+tools tools/gl.cpp bgal
+tools tools/gltest.cpp bgal
+tools tools/glerr.cpp bgal
 tools tools/ctl.cpp hosted
 tools tools/svcprobe.cpp net
 tools tools/svcimage.cpp net

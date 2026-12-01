@@ -1007,17 +1007,20 @@ compile() {
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-galprobe" "$cxx" "$@" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_galprobe}.cpp.o -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glesprobe" "$cxx" "$@" \
-        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glesprobe,tools_glcommon}.cpp.o -lpthread -lm
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_glesprobe,tools_glcommon}.cpp.o \
+        -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glhelper" "$cxx" "$@" \
-        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glhelper,tools_glcommon}.cpp.o -lpthread -lm
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_glhelper,tools_glcommon}.cpp.o \
+        -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
-        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_gl,tools_glcommon}.cpp.o -lpthread -lm
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
+        -lpthread -lm
     [[ $board == dx160 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" "$ob/sys_partro.cpp.o"
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
         "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,svc_spawn,lib_util,core_log}.cpp.o "$ob"/zlib_*.o \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glerr" "$cxx" "$@" \
-        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glerr,tools_glcommon}.cpp.o \
+        "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_glerr,tools_glcommon}.cpp.o \
         "$ob"/gfx_{glpan,mip,warp,xform,canvas,compose,kernels,png}.cpp.o "$ob/core_curves.cpp.o" -lpthread -lm
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
@@ -1357,6 +1360,37 @@ glprobe() {
         "md5 $(md5sum < "$d/funeos-glprobe" | cut -c1-32)"
 }
 
+gl_a32g() {
+    local arch=a32g s objs=()
+    tc_vars "$arch"
+    ((lsmode)) || toolchain
+    sysroot_unpack
+    local bin=$cache/$tc_name/bin d=$out/$arch ma=arm-linux-gnueabihf
+    lconf=$board-$arch
+    out_dir=$d
+    local cxx=("$bin/$tc_host-g++" -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers "${board_flags[@]}"
+        "${tc_cpu[@]}" --sysroot="$sysroot" -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache
+        -isystem"$sysroot/usr/include/$ma" -B"$sysroot/usr/lib/$ma/")
+    if ((lsmode == 0)); then
+        ver=$("$bin/$tc_host-g++" --version | head -n 1)
+        mkdir -p "$d/obj"
+        stale "$d"
+    fi
+    for s in tools/gl.cpp tools/glload.cpp tools/glload_dl.cpp; do
+        pool object "$d/obj/${s//\//_}.o" "${cxx[@]}" -c "$here/$s"
+        objs+=("$d/obj/${s//\//_}.o")
+    done
+    drain
+    pool binary "$d/funeos-gl" "${cxx[@]}" "${objs[@]}" -L"$sysroot/usr/lib/$ma" -Wl,-rpath-link,"$sysroot/lib/$ma" \
+        -static-libstdc++ -static-libgcc -ldl -lpthread -lm
+    drain
+    ((lsmode == 0)) || return 0
+    "$bin/$tc_host-strip" "$d/funeos-gl"
+    elf_check "$d/funeos-gl" gl libc.so.6 libdl.so.2
+    repro_check "$repo" "$cache" "$out" -- "$d/funeos-gl"
+    echo "build.sh: $d/funeos-gl $(stat -c %s "$d/funeos-gl") bytes, NEEDED ${elf_need[*]}, no GLIBC_ above $elf_ceil"
+}
+
 rescue_guards() {
     local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size bad=()
     declare -A allow=()
@@ -1434,6 +1468,7 @@ build_dev() {
     fi
     ((net)) && svc_out
     ((net)) && web_out
+    [[ $board != a30 ]] || (gl_a32g)
     return 0
 }
 

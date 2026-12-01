@@ -273,6 +273,7 @@ type Presenter fd::DrmPresenter
 type Backend fd::GlBackend
 tok u 3.0
 pred ab 1
+pred bgal 1
 pred cpuboost 1
 pred drm_presenter 1
 pred gl 1

@@ -342,6 +342,14 @@ template <class T> std::string type_name()
     return s.substr(a, s.find_first_of(";]", a) - a);
 }
 
+template <class T> constexpr bool loader_bgal(const T& v)
+{
+    if constexpr (std::is_same_v<T, board::GlLoader>)
+        return v == board::GlLoader::Bgal;
+    else
+        return false;
+}
+
 void pred(const char* key, bool v)
 {
     printf("pred %s %d\n", key, v ? 1 : 0);
@@ -426,6 +434,7 @@ int values()
         if (!strcmp(t.name, "u"))
             printf("tok %s %s\n", t.name, t.value);
     pred("ab", board::kUpdateKind == board::UpdateKind::A105Ab);
+    pred("bgal", board::kBackend == board::BackendKind::Gl && loader_bgal(board::kGlLoader));
     pred("cpuboost", board::kCpuBoost);
     pred("drm_presenter", board::kDisplay != board::Display::Fbdev);
     pred("gl", board::kBackend == board::BackendKind::Gl);

@@ -273,6 +273,7 @@ type Presenter fd::FbCopyPresenter
 type Backend fd::CpuBackend
 tok u 2.0
 pred ab 0
+pred bgal 0
 pred cpuboost 0
 pred drm_presenter 0
 pred gl 0

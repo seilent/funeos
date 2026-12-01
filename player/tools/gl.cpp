@@ -35,6 +35,17 @@ namespace {
 constexpr int kSock = 3;
 constexpr int kWarmFenceMs = 2000;
 constexpr int kUnits = fd::kGlSrcs + 1;
+constexpr bool kBgal = fd::board::kGlLoader == fd::board::GlLoader::Bgal;
+constexpr bool kNative = fd::board::kGlNeed & gp::kCapFence;
+constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
+constexpr bool kUp = fd::board::kGlUpSpans > 0;
+constexpr EGLint kWindowBit = 0x0004;
+constexpr unsigned kSyncFence = 0x30F9;
+constexpr EGLint kSyncFlush = 0x0001;
+constexpr EGLint kSatisfied = 0x30F6;
+constexpr uint64_t kForever = ~0ull;
+constexpr GLenum kBgra = 0x80E1;
+constexpr size_t kPackMax = (size_t)(fd::board::kScreenW + 2) / 2 * (fd::board::kScreenH + 2);
 
 const char* kVs = "attribute vec2 p;\n"
                   "uniform mat4 m;\n"
@@ -97,6 +108,12 @@ const char* kFsFused = FRAG("uniform sampler2D s0;\n"
                             "  vec4 t = texture2D(s1, v1);\n"
                             "  v = v * (1.0 - t.a) + t.rgb;\n"
                             "  gl_FragColor = vec4(v * a, a * k); }\n");
+
+const char* kFsCopy = "precision mediump float;\n"
+                      "uniform sampler2D s0;\n"
+                      "uniform float k;\n"
+                      "varying mediump vec2 v0;\n"
+                      "void main() { gl_FragColor = vec4(texture2D(s0, v0).rgb, k); }\n";
 
 const char* kFsFill = "precision mediump float;\n"
                       "uniform vec4 col;\n"
@@ -331,7 +348,8 @@ struct Buf {
     GLint filter = GL_NEAREST;
 };
 
-struct Span;
+struct Span : gp::Span {
+};
 
 struct Gpu {
     Egl egl{};
@@ -356,6 +374,34 @@ struct Gpu {
     int blend_on = -1, unit = -1, group = -1;
     fd::GlRect scissor{-1, -1, -1, -1};
 };
+
+struct Pend {
+    uint32_t seq = 0, target = 0;
+    void* sync = nullptr;
+    std::vector<uint32_t> src;
+    bool show = true;
+};
+
+struct Win {
+    EGLSurface (*CreateWindowSurface)(EGLDisplay, EGLConfig, void*, const EGLint*) = nullptr;
+    EGLBoolean (*SwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
+    EGLBoolean (*SwapInterval)(EGLDisplay, EGLint) = nullptr;
+    EGLint (*ClientWaitSyncKHR)(EGLDisplay, void*, EGLint, uint64_t) = nullptr;
+    struct {
+        unsigned short w, h;
+    } native{};
+    EGLSurface surf = nullptr;
+    Prog copy;
+    std::vector<Pend> pend;
+    std::vector<Span> spans;
+    std::vector<uint32_t> pack;
+};
+
+Win& win()
+{
+    static Win w;
+    return w;
+}
 
 GLuint compile(Gl& gl, GLenum type, const char* src)
 {
@@ -956,14 +1002,24 @@ void warm(Gpu& g)
     d.alpha = fd::kGlAlphaOne;
     draw(g, d);
     g.bufs.erase(0);
-    int f = gl_end(g, Buf{});
-    if (f < 0)
-        init_fail(gp::kErrWarm, "warm up native fence failed");
-    pollfd p = {f, POLLIN, 0};
-    int r = poll(&p, 1, kWarmFenceMs);
-    close(f);
-    if (r != 1)
-        init_fail(gp::kErrWarm, "warm up fence not signaled in %d ms", kWarmFenceMs);
+    if constexpr (kNative) {
+        int f = gl_end(g, Buf{});
+        if (f < 0)
+            init_fail(gp::kErrWarm, "warm up native fence failed");
+        pollfd p = {f, POLLIN, 0};
+        int r = poll(&p, 1, kWarmFenceMs);
+        close(f);
+        if (r != 1)
+            init_fail(gp::kErrWarm, "warm up fence not signaled in %d ms", kWarmFenceMs);
+    } else {
+        void* sync = g.egl.CreateSyncKHR(g.dpy, kSyncFence, nullptr);
+        if (!sync)
+            init_fail(gp::kErrWarm, "warm up fence failed");
+        EGLint r = win().ClientWaitSyncKHR(g.dpy, sync, kSyncFlush, (uint64_t)kWarmFenceMs * 1000000);
+        g.egl.DestroySyncKHR(g.dpy, sync);
+        if (r != kSatisfied)
+            init_fail(gp::kErrWarm, "warm up fence not signaled in %d ms", kWarmFenceMs);
+    }
     GLenum e = g.gl.GetError();
     if (e)
         init_fail(gp::kErrWarm, "warm up gl error 0x%x", e);
@@ -987,16 +1043,43 @@ bool has(const char* list, const char* name)
 
 void gl_surface(Gpu& g)
 {
-    const EGLint cfg_attr[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-                               EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
-    EGLConfig cfg = nullptr;
-    EGLint ncfg = 0;
-    if (!g.egl.ChooseConfig(g.dpy, cfg_attr, &cfg, 1, &ncfg) || ncfg < 1)
-        init_fail(gp::kErrEgl, "eglChooseConfig 0x%x", g.egl.GetError());
-    const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-    g.ctx = g.egl.CreateContext(g.dpy, cfg, nullptr, ctx_attr);
-    if (!g.ctx || !g.egl.MakeCurrent(g.dpy, nullptr, nullptr, g.ctx))
-        init_fail(gp::kErrEgl, "surfaceless context 0x%x", g.egl.GetError());
+    if constexpr (kWin) {
+        Win& w = win();
+        w.CreateWindowSurface = (decltype(w.CreateWindowSurface))gl_sym("eglCreateWindowSurface");
+        w.SwapBuffers = (decltype(w.SwapBuffers))gl_sym("eglSwapBuffers");
+        w.SwapInterval = (decltype(w.SwapInterval))gl_sym("eglSwapInterval");
+        w.ClientWaitSyncKHR = (decltype(w.ClientWaitSyncKHR))gl_sym("eglClientWaitSyncKHR");
+        if (!w.CreateWindowSurface || !w.SwapBuffers || !w.SwapInterval || !w.ClientWaitSyncKHR)
+            init_fail(gp::kErrLibs, "missing window entry points");
+        const EGLint cfg_attr[] = {EGL_SURFACE_TYPE, kWindowBit, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                                   EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+        EGLConfig cfg = nullptr;
+        EGLint ncfg = 0;
+        if (!g.egl.ChooseConfig(g.dpy, cfg_attr, &cfg, 1, &ncfg) || ncfg < 1)
+            init_fail(gp::kErrEgl, "eglChooseConfig 0x%x", g.egl.GetError());
+        w.native.w = (unsigned short)kW;
+        w.native.h = (unsigned short)kH;
+        w.surf = w.CreateWindowSurface(g.dpy, cfg, &w.native, nullptr);
+        if (!w.surf)
+            init_fail(gp::kErrEgl, "window surface 0x%x", g.egl.GetError());
+        const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+        g.ctx = g.egl.CreateContext(g.dpy, cfg, nullptr, ctx_attr);
+        if (!g.ctx || !g.egl.MakeCurrent(g.dpy, w.surf, w.surf, g.ctx))
+            init_fail(gp::kErrEgl, "window context 0x%x", g.egl.GetError());
+        if (!w.SwapInterval(g.dpy, 1))
+            init_fail(gp::kErrEgl, "swap interval 1 0x%x", g.egl.GetError());
+    } else {
+        const EGLint cfg_attr[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                                   EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+        EGLConfig cfg = nullptr;
+        EGLint ncfg = 0;
+        if (!g.egl.ChooseConfig(g.dpy, cfg_attr, &cfg, 1, &ncfg) || ncfg < 1)
+            init_fail(gp::kErrEgl, "eglChooseConfig 0x%x", g.egl.GetError());
+        const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+        g.ctx = g.egl.CreateContext(g.dpy, cfg, nullptr, ctx_attr);
+        if (!g.ctx || !g.egl.MakeCurrent(g.dpy, nullptr, nullptr, g.ctx))
+            init_fail(gp::kErrEgl, "surfaceless context 0x%x", g.egl.GetError());
+    }
 }
 
 void up(Gpu& g)
@@ -1005,20 +1088,29 @@ void up(Gpu& g)
     if (!gl_load(g.egl, g.gl, why))
         init_fail(gp::kErrLibs, "%s", why.c_str());
     if (!g.gl.BlendFuncSeparate || !g.gl.Uniform1f || !g.gl.Uniform4f || !g.gl.Flush || !g.gl.DeleteTextures ||
-        !g.gl.Scissor || !g.egl.CreateSyncKHR || !g.egl.DestroySyncKHR || !g.egl.DupNativeFenceFDANDROID)
+        !g.gl.Scissor || !g.egl.CreateSyncKHR || !g.egl.DestroySyncKHR || (kNative && !g.egl.DupNativeFenceFDANDROID))
         init_fail(gp::kErrLibs, "missing entry points");
     g.dpy = g.egl.GetDisplay(nullptr);
     EGLint major = 0, minor = 0;
-    if (!g.dpy || !g.egl.Initialize(g.dpy, &major, &minor))
-        init_fail(gp::kErrEgl, "eglInitialize 0x%x %s", g.egl.GetError(), bgal::last_error());
+    if (!g.dpy || !g.egl.Initialize(g.dpy, &major, &minor)) {
+        if constexpr (kBgal)
+            init_fail(gp::kErrEgl, "eglInitialize 0x%x %s", g.egl.GetError(), bgal::last_error());
+        else
+            init_fail(gp::kErrEgl, "eglInitialize 0x%x", g.egl.GetError());
+    }
     const char* ext = g.egl.QueryString(g.dpy, EGL_EXTENSIONS);
     for (const char* e : fd::board::kGlExts)
         if (!has(ext, e))
             init_fail(gp::kErrEgl, "no %s", e);
     gl_surface(g);
-    const char* ver = (const char*)g.gl.GetString(GL_VERSION);
-    if (!ver || !strstr(ver, fd::board::kGlVersion))
-        init_fail(gp::kErrEgl, "GL_VERSION %s", ver ? ver : "(null)");
+    if constexpr (kBgal) {
+        const char* ver = (const char*)g.gl.GetString(GL_VERSION);
+        if (!ver || !strstr(ver, fd::board::kGlVersion))
+            init_fail(gp::kErrEgl, "GL_VERSION %s", ver ? ver : "(null)");
+    } else {
+        if (!has((const char*)g.gl.GetString(GL_EXTENSIONS), "GL_EXT_texture_format_BGRA8888"))
+            init_fail(gp::kErrEgl, "no GL_EXT_texture_format_BGRA8888");
+    }
     g.fill = make_prog(g.gl, kFsFill);
     g.tex = make_prog(g.gl, kFsTex);
     g.expo = make_prog(g.gl, kFsExpo);
@@ -1027,6 +1119,10 @@ void up(Gpu& g)
     g.ground = make_prog(g.gl, kFsGround);
     g.scrim = make_prog(g.gl, kFsScrim);
     g.mix = make_prog(g.gl, kFsStripMix);
+    if constexpr (kWin) {
+        win().copy = make_prog(g.gl, kFsCopy);
+        win().pack.reserve(kPackMax);
+    }
     for (int n = 0; n < 3; n++) {
         std::string fs = kFsMixHead;
         for (int k = 0; k <= n; k++)
@@ -1134,6 +1230,11 @@ void up(Gpu& g)
 
 void gl_drop(Gpu& g, Buf& b)
 {
+    if constexpr (kUp)
+        if (b.img) {
+            munmap(b.img, (size_t)b.w * b.h * 4);
+            b.img = nullptr;
+        }
     if (b.own_fbo && g.gl.DeleteFramebuffers)
         g.gl.DeleteFramebuffers(1, &b.own_fbo);
     if (b.own) {
@@ -1157,6 +1258,44 @@ void gl_drop(Gpu& g, Buf& b)
 
 bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 {
+    if constexpr (kUp) {
+        bool cpu = m.role == gp::Role::Layer;
+        if (cpu) {
+            size_t size = (size_t)m.h * m.pitch;
+            void* p = m.pitch == m.w * 4 ? mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+            close(fd);
+            if (p == MAP_FAILED)
+                return false;
+            b.img = p;
+        }
+        g.gl.GenTextures(1, &b.tex);
+        g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
+        if (g.unit >= 0 && g.unit < kUnits)
+            g.unit_tex[g.unit] = b.tex;
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        drain(g.gl);
+        GLenum f = cpu ? kBgra : GL_RGBA;
+        g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)f, (GLsizei)m.w, (GLsizei)m.h, 0, f, GL_UNSIGNED_BYTE, b.img);
+        bool ok = g.gl.GetError() == 0;
+        if (ok && !cpu) {
+            g.gl.GenFramebuffers(1, &b.fbo);
+            g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.fbo);
+            g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b.tex, 0);
+            ok = g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            if (ok) {
+                g.gl.Viewport(0, 0, (GLsizei)m.w, (GLsizei)m.h);
+                scissor(g, fd::GlRect{0, 0, (int32_t)m.w, (int32_t)m.h});
+                g.gl.ClearColor(0, 0, 0, 0);
+                g.gl.Clear(GL_COLOR_BUFFER_BIT);
+                ok = g.gl.GetError() == 0;
+            }
+            g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        }
+        return ok;
+    }
     const EGLint attr[] = {EGL_WIDTH, (EGLint)m.w, EGL_HEIGHT, (EGLint)m.h, EGL_LINUX_DRM_FOURCC_EXT,
                            (EGLint)gp::egl_fourcc(m.role, m.fourcc),
                            EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
@@ -1189,7 +1328,7 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 
 void on_import(Gpu& g, const gp::Import& m, int fd)
 {
-    if (fd < 0 || m.id == 0 || g.bufs.count(m.id) ||
+    if ((kUp ? (fd >= 0) != (m.role == gp::Role::Layer) : fd < 0) || m.id == 0 || g.bufs.count(m.id) ||
         (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group) || !m.w || !m.h ||
         !m.pitch)
         bad("import", m.type, sizeof m);
@@ -1248,12 +1387,166 @@ using WaitSignal = int (*)(void*, void*, uint32_t);
         poll(nullptr, 0, -1);
 }
 
-void gl_rebind(Gpu& g, Buf& b, const Span*, int)
+void gl_rebind(Gpu& g, Buf& b, const Span* s, int n)
 {
+    if constexpr (kUp) {
+        if (!b.img)
+            return;
+        bind_unit(g, 0, b, b.filter, false);
+        std::vector<uint32_t>& pack = win().pack;
+        for (int i = 0; i < n; i++) {
+            const Span& e = s[i];
+            int rows = e.y1 - e.y0, cols = e.x1 - e.x0;
+            const uint32_t* src = (const uint32_t*)b.img + (size_t)e.y0 * b.w + e.x0;
+            if (cols == (int)b.w) {
+                g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, e.y0, cols, rows, kBgra, GL_UNSIGNED_BYTE, src);
+                continue;
+            }
+            pack.resize((size_t)cols * rows);
+            for (int y = 0; y < rows; y++)
+                memcpy(pack.data() + (size_t)y * cols, src + (size_t)y * b.w, (size_t)cols * 4);
+            g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, e.x0, e.y0, cols, rows, kBgra, GL_UNSIGNED_BYTE, pack.data());
+        }
+        return;
+    }
     bind_unit(g, 0, b, b.filter, false);
     g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
     if (g.own_tex && b.role == gp::Role::Layer)
         own_copy(g, b);
+}
+
+void show(Gpu& g, const Pend& p)
+{
+    Win& w = win();
+    Buf& t = g.bufs[p.target];
+    bool swapped = true;
+    if (p.show) {
+        g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        g.gl.Viewport(0, 0, kW, kH);
+        g.vw = (float)kW;
+        g.vh = (float)kH;
+        scissor(g, fd::GlRect{0, 0, kW, kH});
+        use(g, w.copy);
+        bind_unit(g, 0, t, GL_NEAREST, false);
+        float m[16];
+        fd::gl_rect(m, 0, (float)kH, (float)kW, -(float)kH, (float)kW, (float)kH);
+        g.gl.UniformMatrix4fv(w.copy.m, 1, 0, m);
+        g.gl.Uniform1f(w.copy.k, 1);
+        sub_rect(g, w.copy.st0, t, fd::GlRect{0, 0, (int32_t)t.w, (int32_t)t.h});
+        blend(g, false);
+        g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        swapped = w.SwapBuffers(g.dpy, w.surf);
+    }
+    g.egl.DestroySyncKHR(g.dpy, p.sync);
+    gp::Done d;
+    d.seq = p.seq;
+    d.err = g.gl.GetError();
+    if (!swapped && !d.err)
+        d.err = gp::kErrEgl;
+    if (!send_msg(&d, sizeof d))
+        _exit(4);
+}
+
+void finish(Gpu& g, size_t wait)
+{
+    Win& w = win();
+    while (!w.pend.empty()) {
+        Pend& p = w.pend.front();
+        EGLint r = w.ClientWaitSyncKHR(g.dpy, p.sync, 0, wait ? kForever : 0);
+        if (r != kSatisfied && wait) {
+            say("frame %u fence wait 0x%x egl 0x%x", p.seq, r, g.egl.GetError());
+            _exit(5);
+        }
+        if (r != kSatisfied)
+            return;
+        show(g, p);
+        w.pend.erase(w.pend.begin());
+        wait -= wait > 0;
+    }
+}
+
+void settle(Gpu& g, uint32_t id)
+{
+    const std::vector<Pend>& pend = win().pend;
+    size_t last = 0;
+    for (size_t i = 0; i < pend.size(); i++)
+        if (std::find(pend[i].src.begin(), pend[i].src.end(), id) != pend[i].src.end())
+            last = i + 1;
+    if (last)
+        finish(g, last);
+}
+
+void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c)
+{
+    gp::Done d;
+    d.seq = seq;
+    d.err = g.gl.GetError();
+    void* sync = d.err ? nullptr : g.egl.CreateSyncKHR(g.dpy, kSyncFence, nullptr);
+    g.gl.Flush();
+    if (!sync) {
+        d.err = d.err ? d.err : gp::kErrFence;
+        if (!send_msg(&d, sizeof d))
+            _exit(4);
+        return;
+    }
+    Pend p;
+    p.seq = seq;
+    p.target = c.target;
+    p.sync = sync;
+    auto it = g.bufs.find(c.target);
+    p.show = it != g.bufs.end() && it->second.role == gp::Role::Target;
+    for (uint32_t i = 0; i < c.count; i++)
+        for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++)
+            p.src.push_back(c.draws[i].src[k]);
+    win().pend.push_back(std::move(p));
+}
+
+void upload(Gpu& g, const unsigned char* t)
+{
+    Win& w = win();
+    uint32_t n = 0;
+    memcpy(&n, t, sizeof n);
+    w.spans.resize(n);
+    if (n)
+        memcpy((void*)w.spans.data(), t + sizeof n, n * sizeof(Span));
+    for (uint32_t i = 0; i < n;) {
+        uint32_t id = w.spans[i].id, j = i;
+        while (j < n && w.spans[j].id == id)
+            j++;
+        settle(g, id);
+        gl_rebind(g, g.bufs[id], w.spans.data() + i, (int)(j - i));
+        finish(g, 0);
+        i = j;
+    }
+}
+
+void await_msg(Gpu& g)
+{
+    for (;;) {
+        finish(g, 0);
+        if (win().pend.empty())
+            return;
+        pollfd p = {kSock, POLLIN, 0};
+        int r = poll(&p, 1, 1);
+        if (r > 0)
+            return;
+        if (r < 0 && errno != EINTR) {
+            say("poll: %s", strerror(errno));
+            _exit(3);
+        }
+    }
+}
+
+size_t frame_head(const gp::Frame& f, size_t n)
+{
+    return f.cmd.count <= fd::kGlMaxDraws ? std::min(n, gp::frame_bytes(f.cmd.count)) : n;
+}
+
+template <class F> void frame_tail(const gp::Frame& f, size_t n, F info_of)
+{
+    size_t head = frame_head(f, n);
+    if (!gp::spans_ok(f, (const unsigned char*)&f + head, n - head, info_of))
+        bad("frame spans", f.type, (ssize_t)n);
 }
 
 void on_frame(Gpu& g, const gp::Frame& f, size_t n)
@@ -1276,8 +1569,10 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         auto it = g.bufs.find(id);
         return it == g.bufs.end() ? gp::BufInfo{} : gp::BufInfo{it->second.role, it->second.w, it->second.h};
     };
-    if (!gp::frame_ok(f, n, info_of))
+    if (!gp::frame_ok(f, kUp ? frame_head(f, n) : n, info_of))
         bad("frame", f.type, (ssize_t)n);
+    if constexpr (kUp)
+        frame_tail(f, n, info_of);
     const fd::GlFrameCmd& c = f.cmd;
     std::set<uint32_t> fresh;
     gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
@@ -1298,8 +1593,11 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         if (d.dirty >> 1 & 1)
             fresh.insert(s->first);
     }
-    for (uint32_t id : fresh)
-        gl_rebind(g, g.bufs[id], nullptr, 0);
+    if constexpr (kUp)
+        upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count));
+    else
+        for (uint32_t id : fresh)
+            gl_rebind(g, g.bufs[id], nullptr, 0);
     const Buf& t = g.bufs[c.target];
     double at = 0;
     if (g.draw_time) {
@@ -1363,6 +1661,10 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         draw_timed(g, i + 1, at);
     }
     draw_times_say(g, c);
+    if constexpr (!kNative) {
+        queue(g, f.seq, c);
+        return;
+    }
     int fence = gl_end(g, t);
     gp::Done d;
     d.seq = f.seq;
@@ -1380,8 +1682,9 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
 void gl_preflight()
 {
     long off = 0;
-    if (!bgal::tls_guard_ok(&off))
-        init_fail(gp::kErrSetup, "tls guard offset %ld", off);
+    if constexpr (kBgal)
+        if (!bgal::tls_guard_ok(&off))
+            init_fail(gp::kErrSetup, "tls guard offset %ld", off);
     for (const char* n : fd::board::kGlHelperNodes)
         if (access(n, R_OK | W_OK) != 0)
             init_fail(gp::kErrNode, "%s: %s", n, strerror(errno));
@@ -1426,11 +1729,13 @@ int main()
     static Gpu g;
     up(g);
     gp::Hello h;
-    h.caps = gp::kCapSurfaceless | gp::kCapFence;
+    h.caps = gp::kCapNeed;
     if (!send_msg(&h, sizeof h))
         _exit(4);
     alignas(8) static unsigned char buf[gp::kMsgMax];
     for (;;) {
+        if constexpr (kWin)
+            await_msg(g);
         int fd = -1;
         ssize_t n = recv_msg(buf, sizeof buf, &fd);
         if (n == 0)

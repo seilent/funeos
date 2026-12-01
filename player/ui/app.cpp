@@ -34869,8 +34869,9 @@ void App::np_part_srcs(bool t8, Rect band)
     m.np_pieces_gen = content_gen_;
     if (content_recs_.gen != content_gen_) {
         m.np_strips.clear();
-        fprintf(stderr, "funeos: np parts of move %u: the records are of gen %u, the layer is at %u\n", m.seq,
-                content_recs_.gen, content_gen_);
+        if (!std::exchange(m.np_gen_said, true))
+            fprintf(stderr, "funeos: np parts of move %u: the records are of gen %u, the layer is at %u\n", m.seq,
+                    content_recs_.gen, content_gen_);
         return;
     }
     std::vector<InkRec> rs;
@@ -34879,7 +34880,8 @@ void App::np_part_srcs(bool t8, Rect band)
         if (b.empty() || r.role == InkRole::Own)
             continue;
         if (r.role == InkRole::Stray) {
-            fprintf(stderr, "funeos: np ink of move %u in no part at %d %d %d %d\n", m.seq, b.x0, b.y0, b.x1, b.y1);
+            if (!std::exchange(m.np_stray_said, true))
+                fprintf(stderr, "funeos: np ink of move %u in no part at %d %d %d %d\n", m.seq, b.x0, b.y0, b.x1, b.y1);
             continue;
         }
         rs.push_back(r);
@@ -35012,8 +35014,10 @@ bool App::np_part_strips(bool t8, const std::vector<InkRec>& rs, const std::vect
     uint8_t* mask = mask_of(content_);
     if (!mask || mask_size(content_) != pix_of(content_).size() || (int)want.size() > kNpStrips ||
         rows - 1 > kNpStripRows) {
-        fprintf(stderr, "funeos: np strips of move %u: %zu strips over %d rows, the strip layer holds %d over %d%s\n",
-                m.seq, want.size(), rows - 1, kNpStrips, kNpStripRows, mask ? "" : ", the layer has no mask");
+        if (!std::exchange(m.np_strips_said, true))
+            fprintf(stderr,
+                    "funeos: np strips of move %u: %zu strips over %d rows, the strip layer holds %d over %d%s\n",
+                    m.seq, want.size(), rows - 1, kNpStrips, kNpStripRows, mask ? "" : ", the layer has no mask");
         return false;
     }
     m.np_strips = std::move(want);

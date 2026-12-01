@@ -4436,7 +4436,7 @@ private:
         uint32_t np_pieces_gen = 0;
         int np_z[4] = {};
         int np_part_a[NowPlaying::kParts] = {};
-        bool np_said = false, np_cap_said = false;
+        bool np_said = false, np_cap_said = false, np_gen_said = false, np_stray_said = false, np_strips_said = false;
         std::vector<Rect> np_bands, np_lbands;
         std::vector<Part> np_legs, np_lparts;
         bool np_artist = false;

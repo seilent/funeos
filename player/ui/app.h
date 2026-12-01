@@ -3741,6 +3741,7 @@ private:
     int64_t pair_leave_at(int64_t now) const;
     void pair_leave(int64_t now);
     void take_bt(const BtModel& m, int64_t now, bool pos_only = false);
+    bool np_variant_due() const;
     void np_variant_switch(int64_t now);
     void nav_apply(bool on);
     void draw_np_variant(int64_t now, Presenter& p);

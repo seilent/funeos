@@ -22645,10 +22645,6 @@ void App::tick_at(int64_t now)
             lyr_exit_ = false;
         if (lyr_exit_ && over_ == Over::None && !off_ && !saver_.shown() && !lock_shown_)
             lyrics_fade(now, lyr_exit_key_);
-        if (np_.want_variant() == np_.variant())
-            var_exit_at_ = -1;
-        else if (!np_wait_)
-            np_variant_switch(now);
         gpu_ahead_due_ = lag;
         gpu_live_ = up && !gpu_pan_lag();
         if (!touch_down_) {
@@ -23206,6 +23202,10 @@ void App::tick_at(int64_t now)
     usb_dac_edge(now);
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
+    if (np_.want_variant() == np_.variant())
+        var_exit_at_ = -1;
+    else if (!pan_moving_ && !pan_drag_)
+        np_variant_switch(now);
     fonts_.set_copy_hold(copy_hold());
     if (std::exchange(qp_ask_, false))
         qp_request();
@@ -23360,6 +23360,8 @@ int64_t App::wake_step() const
     if (web_send_ && web_reopen_)
         take(std::max(now_ + 16, web_trash_at_ + kWebTrashStillMs));
     if ((flip_ready() && np_open_armed()) || rx_leave_due())
+        take(now_ + 1);
+    if (np_variant_due() && var_exit_at_ < 0 && !pan_moving_ && !pan_drag_)
         take(now_ + 1);
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
@@ -41221,12 +41223,18 @@ void App::bt_model(const BtModel& m, int64_t now, bool pos_only)
     take_bt(m, now, pos_only);
 }
 
+bool App::np_variant_due() const
+{
+    bool moving = move_.live() && (np_moving() || mv_.to == PageId::Np || mv_.from == PageId::Np);
+    bool fading = phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None && !off_ && !lock_shown_ &&
+                  !saver_.visible(now_) && !storage_ && !boot_logo_shown();
+    return np_.want_variant() != np_.variant() && !np_wait_ && !moving && !fading;
+}
+
 void App::np_variant_switch(int64_t now)
 {
-    if (np_.want_variant() == np_.variant() || np_wait_)
+    if (!np_variant_due())
         return;
-    if (phase_ == Phase::NpEnter && move_.live())
-        turn_land(now);
     if (np_.variant() && !np_.want_variant() && !np_.lyrics_mode() &&
         np_exit_held(var_exit_at_ >= 0, var_exit_at_, now, "variant"))
         return;

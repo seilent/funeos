@@ -6307,9 +6307,12 @@ void Saver::mv_drop_ground()
 
 void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::vector<uint32_t>& map, int64_t now)
 {
-    if (mv_laid_ && key == mv_key_ && g == mv_g_)
+    if (mv_laid_ && key == mv_key_ && g == mv_g_) {
+        mv_await_ = mv_await_ && mv_dip_at_ >= 0;
         return;
+    }
     if (mv_laid_ && key == mv_key_ && mv_g_ && g) {
+        mv_await_ = mv_await_ && mv_dip_at_ >= 0;
         mv_g_ = std::move(g);
         mv_lab_start();
         mv_map_ = map;

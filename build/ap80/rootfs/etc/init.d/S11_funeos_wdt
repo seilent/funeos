@@ -12,7 +12,7 @@ say() {
 petter() {
     local p
     read -r p 2> /dev/null < "$t/funeos-wdt.pid" || return 1
-    [ "$(cat "/proc/$p/comm" 2> /dev/null)" = funeos-wdt ] || return 1
+    [ "$(cat "$r/proc/$p/comm" 2> /dev/null)" = funeos-wdt ] || return 1
     echo "$p"
 }
 

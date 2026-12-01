@@ -25,6 +25,10 @@ AV=${WALK_ALBCOL:-1}
 AL=${WALK_ALBLETTER:-a}
 AS=${WALK_ALBSKIP:-0}
 AT=${WALK_ALBTRY:-30}
+BF=${WALK_BOOK:-}
+BC=${WALK_BOOK_TRACKS:-}
+BF2=${WALK_BOOK2:-}
+BC2=${WALK_BOOK2_TRACKS:-}
 ME=$0
 FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder noscrob"
 BI=/proc/sys/kernel/random/boot_id
@@ -833,6 +837,7 @@ walk_settings() {
     [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     [ "$RT" = t3cold ] && wk="$wk accentOff=on"
+    [ "$RT" = books ] && wk="$wk powerOnVolume=0 powerOnScale=0"
     for kv in $wk; do
         setkey "$kv"
     done
@@ -3803,6 +3808,408 @@ g16() {
     snap quiet63
 }
 
+bk_scan() {
+    since "$gl0" | grep -a -e "funeos: scan[^:]*: [0-9][0-9]* tracks, " -e "funeos: library snapshot [0-9]" > "$R/.bkscan"
+    bksl=$(grep -a "funeos: scan[^:]*: [0-9][0-9]* tracks, " "$R/.bkscan" | tail -n 1)
+    bkst=$(tail -n 1 "$R/.bkscan")
+    rm -f "${R:?}/.bkscan"
+    bkn=$(echo "$bksl" | sed -n 's/.*, \([0-9][0-9]*\) books, \([0-9][0-9]*\) to split, .*/\1/p')
+    bkp=$(echo "$bksl" | sed -n 's/.*, \([0-9][0-9]*\) books, \([0-9][0-9]*\) to split, .*/\2/p')
+    [ -n "$bkn" ] && [ -n "$bkp" ] || return 1
+    case $bksl in
+    *"funeos: scan"*" done: "*) case $bkst in *"funeos: library snapshot "[0-9]*) return 0 ;; esac ;;
+    *"funeos: scan"*" unchanged"*) since "$gl0" | grep -aq "funeos: library snapshot [0-9]" && return 0 ;;
+    esac
+    return 1
+}
+
+bk_wait() {
+    bkw=0
+    until bk_scan; do
+        [ $bkw -lt "$2" ] || { say "WALK_STOP $1: no finished scan line with its library snapshot in $2 s since the start: [${bksl#*funeos: }]"; exit 4; }
+        nap 1000
+        bkw=$((bkw + 1))
+        [ $((bkw % 10)) = 0 ] && guard
+    done
+    say "WALK_BOOKS $1: ${bksl#*funeos: }"
+    [ "$bkn" -ge 2 ] || { say "WALK_STOP $1: the scan lists $bkn books, the route wants 2 or more; no tap at the audiobooks item"; exit 4; }
+    [ "$bkp" = 0 ] && bkok=1
+    return 0
+}
+
+bk_healthy() {
+    bkh=0
+    while [ ! -e "$T/funeos.healthy" ]; do
+        [ $bkh -lt "${WALK_HEALTHY_S:-660}" ] || { say "WALK_STOP healthy: no $T/funeos.healthy ${WALK_HEALTHY_S:-660} s into the wait, player $(pidof funeos)"; exit 4; }
+        nap 1000
+        bkh=$((bkh + 1))
+        [ $((bkh % 10)) = 0 ] && guard
+    done
+    pid_is healthy
+    say "WALK_BOOKS healthy after $bkh s of the wait, player $P"
+}
+
+bk_gpu() {
+    bkgs=0
+    bkcs=0
+    { cat "$R"/*.frames 2> /dev/null; since "$L"; } | grep -a "funeos: frames [a-z0-9-]* run [0-9]*: " | sed -n 's/.* gpuf \([0-9][0-9]*\), cpuf \([0-9][0-9]*\) .*/\1 \2/p' > "$R/.bkgpu"
+    while read -r bkg bkc; do
+        bkgs=$((bkgs + bkg))
+        bkcs=$((bkcs + bkc))
+    done < "$R/.bkgpu"
+    rm -f "${R:?}/.bkgpu"
+    say "WALK_BOOKS gpu frames $bkgs, cpu frames $bkcs in the walk's frames lines so far, helper $(pidof funeos-gl)"
+    [ "$bkgs" -gt 0 ] || { say "WALK_STOP gpu: no GPU frame since the start ($bkcs CPU frames), the looks want the GPU path"; exit 4; }
+}
+
+bk_settings() {
+    for bkv in scrobble=off companion=off powerOnVolume=0 powerOnScale=0; do
+        bkr=$(grep "^${bkv%%=*}=" "$D/settings.ini" | tail -n 1)
+        [ "$bkr" = "$bkv" ] || { say "WALK_STOP settings: $D/settings.ini reads [$bkr], want $bkv"; exit 4; }
+    done
+    grep -q '"volume":0[,}]' "$D/state.json" || { say "WALK_STOP settings: $D/state.json does not read volume 0"; exit 4; }
+    say "WALK_BOOKS settings read back: scrobble=off companion=off powerOnVolume=0 powerOnScale=0, state.json volume 0, dev [$(for bkd in "$V"/*; do [ -e "$bkd" ] && printf '%s ' "${bkd##*/}"; done)]"
+}
+
+bk_close() {
+    bkry=$(sed -n 's/.* rect [0-9][0-9]* \([0-9][0-9]*\) [0-9][0-9]* [0-9][0-9]*$/\1/p' "$R/$(printf '%02d' $n)-$1.state")
+    { [ -n "$bkry" ] && [ "$bkry" -ge 120 ]; } || { say "WALK_STOP $1: no sheet rect with room above it in the state line"; exit 4; }
+    tap 360 $((bkry / 2))
+    if [ "$2" = nowplaying ]; then
+        bknp=$t2
+        nap 2000
+        bkcs=$((${WALK_SETTLE_MS:-2000} - 2000))
+        [ "$bkcs" -ge 0 ] || bkcs=0
+        bk_np "$1-off" "$bkcs"
+        shot "$1-off" "$2" none - on "$bkns"
+    else
+        shot "$1-off" "$2"
+    fi
+}
+
+bk_np() {
+    upms
+    if [ "${3:-}" != after ] && [ -n "$bknp" ] && [ $((um + $2 - $(cs "$bknp") * 10)) -lt 4700 ]; then
+        bkns=$2
+        say "WALK_BOOKS $1: the Now Playing dump comes $((um + bkns - $(cs "$bknp") * 10)) ms after its last tap or open, settle $bkns ms, before the F5 fade"
+        return 0
+    fi
+    [ "${3:-}" != before ] || { say "WALK_STOP $1: the Now Playing dump comes $((um + $2 - $(cs "$bknp") * 10)) ms after its last tap or open, past 4700, no dump before the F5 fade"; exit 4; }
+    bkns=$(($(cs "$t2") * 10 + 7000 - um))
+    [ "$bkns" -ge "$2" ] || bkns=$2
+    say "WALK_BOOKS $1: the Now Playing dump comes $((um + bkns - $(cs "$t2") * 10)) ms after the last input, settle $bkns ms, after the F5 fade"
+}
+
+bk_bd() {
+    bkbd=
+    until since "$lg" | grep -aqE "funeos: frames (nowplaying|nowplaying-tick) run [0-9]+: ([3-9]|[1-9][0-9]+) frames,"; do
+        upms
+        if [ $((um + 1300 - $(cs "$bknp") * 10)) -ge 4700 ]; then
+            bkbd=after
+            say "WALK_BOOKS $1: no Now Playing run of 3 frames or more (the backdrop fade's) $((um - $(cs "$bknp") * 10)) ms after the tap, the dump goes after the F5 fade"
+            return 0
+        fi
+        nap 1000
+    done
+    upms
+    say "WALK_BOOKS $1: a Now Playing run of 3 frames or more (the backdrop fade's) ended $((um - $(cs "$bknp") * 10)) ms after the tap or sooner"
+}
+
+bk_cell() {
+    case $((($1 - 1) % 3)) in
+    0) bkx=118 ;;
+    1) bkx=360 ;;
+    *) bkx=601 ;;
+    esac
+    bky=$((457 + 303 * (($1 - 1) / 3)))
+}
+
+bk_find() {
+    bki=2
+    while [ $bki -le 9 ]; do
+        bk_cell $bki
+        lg=$(logsize)
+        tap $bkx $bky
+        bk_end "$3-cell-$bki" 'page-in|t14' 'album|t14-settled'
+        guard
+        stnow
+        case " $st " in
+        *" page books "*" overlay jump "*)
+            say "WALK_NOTE $3-cell-$bki: a letter tile, EXIT at 70 75"
+            tap 70 75
+            shot "$3-letter-$bki" books none 0
+            bki=$((bki + 1))
+            continue
+            ;;
+        *" page album "*" overlay none "*) ;;
+        *) say "WALK_STOP $3-cell-$bki: want the book page or the jump grid, have [$st]"; exit 4 ;;
+        esac
+        shot "$3-page-$bki" album none - on 0
+        noplay "$3-page-$bki"
+        lg=$(logsize)
+        tap 89 831
+        bknp=$t2
+        bk_end "$3-np-$bki" nowplaying-in 'nowplaying|nowplaying-tick'
+        bk_bd "$3-np-$bki"
+        bk_np "$3-np-$bki" 300 "$bkbd"
+        shot "$3-np-$bki" nowplaying none - on "$bkns"
+        pcm_closed
+        wait_log "$lg" "funeos: track [0-9]* of [0-9]*: " 10 || { say "WALK_STOP $3-np-$bki: no 'funeos: track' line after the play ring"; exit 4; }
+        bktl=$(since "$lg" | grep -a "funeos: track [0-9]* of [0-9]*: " | tail -n 1)
+        played "$3-np-$bki"
+        lg=$(logsize)
+        key 4 164 60
+        wait_log "$lg" "funeos: paused$" 10 || { say "WALK_STOP $3-np-$bki: no 'funeos: paused' line after the play key"; exit 4; }
+        case $bktl in
+        *"funeos: track "[0-9]*" of $2: "*/"$1")
+            say "WALK_BOOKS $1 at cell $bki: ${bktl#*funeos: }"
+            return 0
+            ;;
+        esac
+        say "WALK_NOTE $3-cell-$bki plays [${bktl#*funeos: }], not the $2 chapters of $1: back to the hub, the next cell"
+        tap 78 73
+        shot "$3-back-$bki" album
+        swipe 14 700 434 700 12 35
+        shot "$3-hub-$bki" books none 0
+        bki=$((bki + 1))
+    done
+    say "WALK_STOP $3-find: no cell 2 to 9 of the Books hub opens $1"
+    exit 4
+}
+
+bk_right() {
+    dd if="$1" bs=2880 skip="$2" count=$(($3 - $2 + 1)) 2> /dev/null | od -A n -t u1 -v | LC_ALL=C awk '
+    { for (j = 1; j <= NF; j++) { c = i % 4; if (c < 3) s += $j; if (c == 3) { x = int(i / 4) % 720; if (s > 300 && x > m) m = x; s = 0 } i++ } }
+    END { print m + 0 }'
+}
+
+bk_item() {
+    { [ "$bkok" = 1 ] && [ "$bkn" -ge 2 ]; } || { say "WALK_STOP $1: no scan since the start listed the books with 0 to split [${bksl#*funeos: }], no tap at 400 466 (the Bluetooth item's place without the audiobooks item)"; exit 4; }
+    case " $(cat "$R/$(printf '%02d' $n)-$1.state" 2> /dev/null) " in
+    *" page home phase home overlay none "*" qp rest "*) ;;
+    *) say "WALK_STOP $1: want Home at rest before the audiobooks tap, have [$(cat "$R/$(printf '%02d' $n)-$1.state" 2> /dev/null)]"; exit 4 ;;
+    esac
+    bkf=$R/$(printf '%02d' $n)-$1.fb
+    [ "$(wc -c < "$bkf" 2> /dev/null)" = 3686400 ] || { say "WALK_STOP $1: no 720x1280 frame dump at $bkf to read the Home items from, no tap at 400 466"; exit 4; }
+    bkx0=$(bk_right "$bkf" 240 310)
+    bkx1=$(bk_right "$bkf" 385 465)
+    { [ "$bkx0" -ge 420 ] && [ "$bkx0" -le 460 ]; } || { say "WALK_STOP $1: Home's item 0 name band (rows 240 to 310) ends at x $bkx0, music at Home's top (scroll 0) ends at 420 to 460; no tap at 400 466"; exit 4; }
+    [ "$bkx1" -ge 700 ] || { say "WALK_STOP $1: Home's item 1 name band (rows 385 to 465) ends at x $bkx1, the audiobooks name runs to 700 or more (on a Home without it item 1 ends near 634, or near 655 with streaming on); no tap at 400 466"; exit 4; }
+    say "WALK_BOOKS $1: Home item 0 ends at x $bkx0 (music, scroll 0), item 1 at x $bkx1 (audiobooks), the tap at 400 466 goes to it"
+}
+
+bk_pair() {
+    lg=$(logsize)
+    tap 120 978
+    bk_end "np-title$1" page-in queue
+    guard
+    stnow
+    case " $st " in *" page queue "*) ;; *) say "WALK_STOP np-title$1: the title tap wants the queue page, have [$st]"; exit 4 ;; esac
+    lg=$(logsize)
+    tap 78 73
+    bknp=$t2
+    bk_end "np-back$1" page-out 'nowplaying|nowplaying-tick'
+    bk_np "np-book$1" 0 before
+    shot "np-book$1" nowplaying none - on "$bkns"
+    bk_np "np-faded$1" 1000 after
+    shot "np-faded$1" nowplaying none - on "$bkns"
+    say "WALK_BOOKS pair np-book$1 np-faded$1: np-book$1 before and np-faded$1 after the F5 fade, the title holds the focus from its tap"
+}
+
+bk_plain() {
+    lg=$(logsize)
+    tap 78 73
+    bk_end plain-back nowplaying-out album
+    lg=$(logsize)
+    bk_double
+    bknp=$t2
+    bk_end plain-open nowplaying-in 'nowplaying|nowplaying-tick'
+    bk_np np-plain 0 before
+    shot np-plain nowplaying none - on "$bkns"
+    bk_np np-plain-faded 1000 after
+    shot np-plain-faded nowplaying none - on "$bkns"
+    noplay np-plain-faded
+    say "WALK_BOOKS pair np-plain np-plain-faded: np-plain before and np-plain-faded after the F5 fade, the open's own ring focus, no knob"
+}
+
+bk_double() {
+    key 4 164 60
+    bkr=$t2
+    key 4 164 60
+    wtq="$wtq|g;double gap;350;0;0;$bkr;0;$t0"
+}
+
+bk_end() {
+    nap 2000
+    bke=2
+    until since "$lg" | grep -aqE "funeos: frames ($2) run [0-9]+: "; do
+        [ $bke -lt 10 ] || { say "WALK_STOP $1: no '$2' frames line in 10 s after the press, the motion's end not read, no dump"; exit 4; }
+        nap 1000
+        bke=$((bke + 1))
+    done
+    bkm=$(since "$lg" | grep -acE "funeos: frames ($2) run [0-9]+: ")
+    bkq=0
+    while ! since "$lg" | grep -aqE "funeos: frames ($3) run [0-9]+: "; do
+        [ $bke -lt 20 ] || { say "WALK_STOP $1: '$2' run lines still coming 20 s after the press, no rest read, no dump"; exit 4; }
+        nap 1000
+        bke=$((bke + 1))
+        since "$lg" | grep -aqE "funeos: frames ($3) run [0-9]+: " && break
+        bkmc=$(since "$lg" | grep -acE "funeos: frames ($2) run [0-9]+: ")
+        if [ "$bkmc" = "$bkm" ]; then bkq=$((bkq + 1)); else bkm=$bkmc; bkq=0; fi
+        if [ $bkq -ge 2 ]; then
+            win_ok "$lg" "$1"
+            say "WALK_BOOKS $1: a '$2' run line and 2 s with no further one, no '$3' frame since (the screen at rest), the motion ended before the dump"
+            return 0
+        fi
+    done
+    say "WALK_BOOKS $1: a '$2' run and a '$3' run after it are in the log since the press, the motion ended before the dump"
+}
+
+bk_still() {
+    since "$lg" | grep -aq -e "funeos: paused$" -e "funeos: stopped$" || { win_ok "$lg" "$1"; return 0; }
+    say "WALK_STOP $1: a 'funeos: paused' or 'funeos: stopped' line since the step's mark, $BF no longer plays"
+    exit 4
+}
+
+bk_live() {
+    lg=$(logsize)
+    key 4 164 60
+    wait_log "$lg" "funeos: playing$" 10 || { say "WALK_STOP book-play: no 'funeos: playing' line after the play key on the book page"; exit 4; }
+    pcm_closed
+    say "WALK_BOOKS book-play: $BF plays on its page (silent: noaudio and nullsink), the T7 press 4 s or more later"
+    nap 3000
+    shot t7-before album none - on 1000
+    bk_still t7-before
+    lg=$(logsize)
+    bk_double
+    bknp=$t2
+    bk_end t7-open nowplaying-in 'nowplaying|nowplaying-tick'
+    bk_np t7-open 1000
+    shot t7-open nowplaying none - on "$bkns"
+    bk_still t7-open
+    pcm_closed
+    lg=$(logsize)
+    tap 78 73
+    bk_end t8-return nowplaying-out album
+    upms
+    bk8=$um
+    shot t8-return album none - on 1900
+    upms
+    bk8=$((bk8 + 2900 - um))
+    [ "$bk8" -gt 0 ] || bk8=0
+    shot t8-later album none - on "$bk8"
+    bk_still t8-later
+}
+
+bk_dumps() {
+    shot t7d-before album none - on 3000
+    lg=$(logsize)
+    look_flag t7
+    bk_double
+    bknp=$t2
+    look_md t7d
+    bk_np t7d-open 3000
+    shot t7d-open nowplaying none - on "$bkns"
+    bk_still t7d-open
+    lg=$(logsize)
+    look_flag t8
+    tap 78 73
+    look_md t8d
+    shot t8d-return album none - on 3000
+    bk_still t8d-return
+    lg=$(logsize)
+    key 4 164 60
+    wait_log "$lg" "funeos: paused$" 10 || { say "WALK_STOP book-pause: no 'funeos: paused' line after the play key on the book page"; exit 4; }
+    say "WALK_BOOKS book-pause: $BF paused on its page by the play key"
+}
+
+books_route() {
+    bkok=0
+    bknp=
+    bkn=0
+    bksl=
+    wake
+    keepfb=1
+    home_from_np start
+    shot start home
+    gpu_wait
+    bk_settings
+    bk_wait start 900
+    if [ "$bkp" != 0 ]; then
+        say "WALK_BOOKS $bkp files to split after the first scan, a restart for the second"
+        restart
+        gpu_wait
+        wake
+        home_from_np restart
+        shot restart home
+        bk_wait restart 300
+    fi
+    [ "$bkp" = 0 ] || { say "WALK_STOP books: $bkp files still to split after the second scan"; exit 4; }
+    bk_healthy
+    gpu_wait
+    bk_gpu
+    wake
+    home_from_np healthy
+    shot home-books home none - on 2000
+    bk_item home-books
+    lg=$(logsize)
+    tap 400 466
+    bk_end n2-cold page-in books
+    shot n2-cold books none 0 on 3000
+    swipe 14 700 434 700 12 35
+    shot n2-home home none - on 3000
+    bk_item n2-home
+    lg=$(logsize)
+    tap 400 466
+    bk_end n2-warm page-in books
+    shot n2-warm books none 0 on 3000
+    bk_find "$BF" "$BC" book
+    bk_plain
+    bk_pair ""
+    tap 360 1195
+    bknp=$t2
+    nap 2000
+    bk_np speed-sheet 0
+    shot speed-sheet nowplaying sheet - on "$bkns"
+    bk_close speed-sheet nowplaying
+    tap 78 73
+    shot book-spot album none - on 3000
+    alb_down 360 1180
+    alb_to 360 1102 4
+    alb_to 360 502 100
+    shot book-scroll album none - on 600
+    alb_up
+    shot book-last album none - on 3000
+    alb_down 360 600
+    alb_to 360 678 4
+    alb_to 360 1250 96
+    shot book-pull album none - on 600
+    alb_up
+    shot book-top album none - on 3000
+    hold 360 300 800
+    shot book-sheet album sheet - on 2000
+    bk_close book-sheet album
+    hold 360 1000 800
+    shot chapter-sheet album sheet - on 2000
+    bk_close chapter-sheet album
+    bk_live
+    bk_dumps
+    swipe 14 700 434 700 12 35
+    shot back-books books none 0
+    bk_find "$BF2" "$BC2" book2
+    bk_pair 2
+    lg=$(logsize)
+    tap 78 73
+    bk_end book2-return nowplaying-out album
+    shot book2-return album none - on 2000
+    swipe 14 700 434 700 12 35
+    shot back-books2 books none 0
+    swipe 14 700 434 700 12 35
+    shot back-home home
+    qp_is back-home rest
+    say "WALK_BOOKS done: $n steps, looks in $R"
+}
+
 sim_ok() {
     case $1 in
     [0-9] | [0-9][0-9] | [0-9][0-9][0-9] | [0-9]\ fence | [0-9][0-9]\ fence | [0-9][0-9][0-9]\ fence) return 0 ;;
@@ -3866,15 +4273,21 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | look | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold | chain | tileglow) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, look, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press, t3cold, chain or tileglow"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | look | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6 | album | t5press | t3cold | chain | tileglow | books) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, look, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist, t6, album, t5press, t3cold, chain, tileglow or books"; exit 2 ;;
 esac
+if [ "$RT" = books ]; then
+    case $BC in [1-9] | [1-9][0-9]) ;; *) BF= ;; esac
+    case $BC2 in [1-9] | [1-9][0-9]) ;; *) BF2= ;; esac
+    [ -n "$BF" ] || { say "WALK_STOP the books route wants WALK_BOOK, the file name of the book it opens, and WALK_BOOK_TRACKS, its chapter count: have [${WALK_BOOK:-}] [$BC]"; exit 2; }
+    { [ -n "$BF2" ] && [ "$BF2" != "$BF" ]; } || { say "WALK_STOP the books route wants WALK_BOOK2, a second book with no stretch, and WALK_BOOK2_TRACKS, its chapter count: have [${WALK_BOOK2:-}] [$BC2]"; exit 2; }
+fi
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | look | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold | chain | tileglow)
+soak | pans | kill | sim | match | look | motion | npopen | pausehold | tiltprobe | t6 | album | t5press | t3cold | chain | tileglow | books)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -3933,6 +4346,7 @@ if [ "$RT" = match ] || [ "$RT" = look ]; then
     tf=$(df -k "$T" | tail -n 1 | tr -s ' ' | cut -d' ' -f4)
     [ "${tf:-0}" -gt 400000 ] || { say "WALK_STOP $T has ${tf} kB free, the pan dumps want 400000"; exit 5; }
 fi
+[ "$RT" = books ] && { tf=$(df -k "$T" | tail -n 1 | tr -s ' ' | cut -d' ' -f4); [ "${tf:-0}" -gt 200000 ] || { say "WALK_STOP $T has ${tf} kB free, the books route's motion dumps want 200000"; exit 5; }; }
 ts=${WALK_TOUCH:-$(evdev himax)}
 ks=${WALK_KEYDEV:-$(evdev gpio-keys)}
 ps=${WALK_POWERDEV:-$(evdev snvs-powerkey)}
@@ -3942,7 +4356,7 @@ if [ "$K" = 1 ] && [ -z "$B" ]; then
     K=0
 fi
 [ "$K" = 1 ] && [ -z "$ks" ] && { say "WALK_STOP WALK_KEYS=1 and no keys device"; exit 5; }
-{ [ "$RT" = motion ] || [ "$RT" = npopen ] || [ "$RT" = pausehold ] || [ "$RT" = tiltprobe ]; } && [ "$K" != 1 ] && { say "WALK_STOP the $RT route needs the keys: WALK_BIN and WALK_KEYS 1"; exit 5; }
+{ [ "$RT" = motion ] || [ "$RT" = npopen ] || [ "$RT" = pausehold ] || [ "$RT" = tiltprobe ] || [ "$RT" = books ]; } && [ "$K" != 1 ] && { say "WALK_STOP the $RT route needs the keys: WALK_BIN and WALK_KEYS 1"; exit 5; }
 if [ "$PL" = real ]; then
     [ -n "$ks" ] || { say "WALK_STOP WALK_PLAY=real needs the keys device for the play key"; exit 5; }
     if [ -e "$V/noaudio" ] || [ -e "$V/nullsink" ]; then
@@ -4027,13 +4441,13 @@ if [ -n "${WALK_GL:-}" ] && [ -n "${WALK_BIN:-}" ] && { [ -z "$GL" ] || [ -z "$B
 fi
 if [ -n "${WALK_GL:-}" ] && [ -z "$GL" ]; then
     case $RT in
-    g16 | soak | pans | kill | sim | match | look | motion | npopen | pausehold | tiltprobe | chain)
+    g16 | soak | pans | kill | sim | match | look | motion | npopen | pausehold | tiltprobe | chain | books)
         say "WALK_STOP WALK_GL dropped, the $RT route needs the dev helper"
         exit 5
         ;;
     esac
 fi
-{ [ "$RT" = motion ] || [ "$RT" = npopen ] || [ "$RT" = pausehold ] || [ "$RT" = tiltprobe ]; } && [ "$K" != 1 ] && { say "WALK_STOP keys dropped by the install cap, the $RT route needs them"; exit 5; }
+{ [ "$RT" = motion ] || [ "$RT" = npopen ] || [ "$RT" = pausehold ] || [ "$RT" = tiltprobe ] || [ "$RT" = books ]; } && [ "$K" != 1 ] && { say "WALK_STOP keys dropped by the install cap, the $RT route needs them"; exit 5; }
 dmd5 "$S/data.before" || { say "WALK_STOP the data list of $D was not written"; exit 5; }
 case $RT in
 kill | sim)
@@ -4050,6 +4464,7 @@ if [ "$RT" = look ]; then
     [ ! -e "$T/motiondump" ] || { say "WALK_STOP $T/motiondump is there before the look walk"; exit 5; }
     mdmade=1
 fi
+[ "$RT" = books ] && { [ ! -e "$T/motiondump" ] || { say "WALK_STOP $T/motiondump is there before the books walk"; exit 5; }; mdmade=1; }
 [ "$DP" != 1 ] || true > "$V/depth2" || { say "WALK_STOP the write of $V/depth2 failed"; exit 5; }
 volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the write"; exit 5; }
 walk_settings
@@ -4098,6 +4513,7 @@ t5press) t5press_route ;;
 chain) chain_route ;;
 t3cold) t3cold_route ;;
 tileglow) tileglow_route ;;
+books) books_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

@@ -187,7 +187,7 @@ gl_there() {
 }
 
 gl_stuck() {
-    local p= s= u= ms= x i=0 k
+    local p= s= u= ms= x i=0 k h=$hung
     gl_fam && [ -f "$glp" ] || return 1
     read -r p s u ms x 2> /dev/null < "$glp"
     rm -f "$glp"
@@ -200,10 +200,13 @@ gl_stuck() {
     done
     gl_there "$p" "$s" "$u" || return 1
     k=$(($(num "$gls") + 1))
-    if ! { echo "$k${build:+ $build}" > "$gls.$$.tmp" && sync && mv -f "$gls.$$.tmp" "$gls" && sync; }; then
+    if ! { echo "$k${build:+ $build}" > "$gls.$$.tmp" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data" &&
+        mv -f "$gls.$$.tmp" "$gls" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"; }; then
+        hung=$h
         tell "gl helper $p still there $ms ms after the player, stuck count $k not written to $gls"
         crash_dead "gl stuck count not written" "The crash record is not written."
     fi
+    hung=$h
     say "gl helper $p still there $ms ms after the player, stuck count $k"
     return 0
 }

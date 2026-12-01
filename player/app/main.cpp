@@ -11146,6 +11146,8 @@ int main(int argc, char** argv)
     constexpr int64_t kMotionLateMs = 100;
     std::string md_flag = dev_dir + "/motiondump", md_dir, md_name;
     std::vector<uint32_t> md_px;
+    std::vector<int64_t> md_t;
+    int64_t md_t0 = 0;
     std::vector<std::string> md_want;
     std::set<std::string> md_done;
     int64_t md_begin[kMotions];
@@ -11170,6 +11172,8 @@ int main(int argc, char** argv)
             md_n = kMotionDumpMax;
             return;
         }
+        int64_t ft = app.step_frame_time(d.seq);
+        md_t.push_back(ft >= 0 ? ft - md_t0 : -1);
         md_n++;
     };
     auto motiondump_tick = [&] {
@@ -11205,6 +11209,8 @@ int main(int argc, char** argv)
                     unlink((md_dir + name).c_str());
                 }
                 md_id = (App::MotionId)k;
+                md_t0 = m.begin;
+                md_t.clear();
                 md_every = std::max(1, (m.ms * 60 / 1000 + kMotionDumpMax - 1) / kMotionDumpMax);
                 md_seen = 0;
                 md_n = 0;
@@ -11222,6 +11228,9 @@ int main(int argc, char** argv)
                 snprintf(name, sizeof name, "%s\"f%04d.png\"", i ? ", " : "", i);
                 anim += name;
             }
+            anim += "], \"t\": [";
+            for (size_t i = 0; i < md_t.size(); i++)
+                anim += (i ? ", " : "") + std::to_string(md_t[i]);
             anim += "]}\n";
             write_atomic(md_dir + "/anim.json", anim.data(), anim.size());
             fprintf(stderr, "funeos: motiondump %s: %d frames %dx%d XRGB\n", md_dir.c_str(), md_n, kPortraitW,

@@ -1699,14 +1699,25 @@ public:
         if (id == MotionId::Pan)
             return step_pan();
         motion_step_ = true;
+        step_anchor_ = motion(id).begin;
         if (!step_on_)
             set_step_clock(true);
+        else if (step_base_ >= 0)
+            step_root(step_time(now_));
         return true;
+    }
+    int64_t step_frame_time(uint32_t seq) const
+    {
+        for (const StepFrame& f : step_frames_)
+            if (f.seq == seq)
+                return f.t;
+        return -1;
     }
     void motion_dumped()
     {
         bool was = motion_step_;
         motion_step_ = false;
+        step_anchor_ = -1;
         if (was && !step_flag_ && step_on_)
             set_step_clock(false);
     }
@@ -4191,12 +4202,20 @@ private:
     void tick_at(int64_t now);
     int64_t step_time(int64_t now);
     void step_begin(int64_t t);
+    void step_root(int64_t t);
     int64_t wake_step() const;
     bool np_lines_live() const;
     int boost_lead_ = 0;
     bool step_on_ = false, step_flag_ = false;
-    int64_t step_base_ = -1, step_last_ = -1, step_skew_ = 0;
+    int64_t step_base_ = -1, step_last_ = -1, step_skew_ = 0, step_anchor_ = -1;
     int step_n_ = 0;
+#ifdef FD_GL
+    struct StepFrame {
+        uint32_t seq = 0;
+        int64_t t = -1;
+    };
+    StepFrame step_frames_[4];
+#endif
     int menu_band_ = 0, qp_band_ = -1;
     bool menu_level_ok_ = false, focus_ahead_ = false;
     uint32_t menu_moved_ = 0;

@@ -37921,10 +37921,19 @@ void App::step_begin(int64_t t)
         return;
     bool moving = animating();
     if (step_base_ < 0 && moving) {
-        step_base_ = t;
-        step_n_ = 0;
+        step_root(t);
     } else if (step_base_ >= 0 && !moving) {
         step_base_ = -1;
+    }
+}
+
+void App::step_root(int64_t t)
+{
+    step_base_ = t;
+    step_n_ = 0;
+    if (step_anchor_ >= 0 && t > step_anchor_) {
+        step_base_ = step_anchor_;
+        step_n_ = (int)(((t - step_anchor_) * 60 + 999) / 1000);
     }
 }
 
@@ -37968,10 +37977,8 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #endif
         return;
     }
-    if (step_base_ < 0) {
-        step_base_ = step_time(now);
-        step_n_ = 0;
-    }
+    if (step_base_ < 0)
+        step_root(step_time(now));
     int64_t t = step_time(now);
     step_skew_ = t - now;
     layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
@@ -37982,6 +37989,9 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     frame_at(t, p);
     frame_ns_ = prof::mono_ns() - f0;
     gpu_force_ = false;
+#ifdef FD_GL
+    step_frames_[step_n_ % 4] = {p.posted_seq(), t};
+#endif
     step_n_++;
 #ifdef FD_GL
     down_tick_ = down_tick_ && !backend_.framed() && backend_.directs() == directs;

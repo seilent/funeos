@@ -601,7 +601,7 @@ strict_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id web faces f mo inits bs reports
+    local bad s92 p type mode from base want have got id web faces f mo inits bs reports rc
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -723,7 +723,16 @@ EOF
     sudo -n awk -F: '$1 == "root" {r = $2 ~ /^[*!]/} $2 == "" {e = 1} END {exit e || !r}' "$t/rn/etc/shadow" ||
         die "/etc/shadow leaves root unlocked or a password empty"
     sudo -n awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
-    echo "fw-$b: no setuid or setgid files ($(wc -l < "$dir/$b.modes") stripped from stock), no xattrs, root password locked"
+    bad=$(sudo -n find "$t/rn" \( -iname '*mtd0w*' -o -iname '*mtd0*.sh' \) -printf '/%P\n')
+    [[ -z $bad ]] || die "the mtd0 write helper in the image: ${bad//$'\n'/ }"
+    sudo -n true || die "sudo -n refused, the mtd0 write helper's marker search cannot run"
+    rc=0
+    bad=$(sudo -n grep -rlaF -D skip -e funeos-mtd0-writer "$t/rn") || rc=$?
+    bad=${bad//"$t/rn"/}
+    ((rc != 0)) || die "the mtd0 write helper's marker in the image: ${bad//$'\n'/ }"
+    ((rc == 1)) || die "the mtd0 write helper's marker search failed"
+    echo "fw-$b: no setuid or setgid files ($(wc -l < "$dir/$b.modes") stripped from stock), no xattrs," \
+        "root password locked, no mtd0 write helper or its marker"
     s92=$(sudo -n cat "$t/rn/etc/init.d/S92_03_start_music_player" "$t/rn/etc/funeos/board")
     grep -qF '( setsid /usr/bin/funeos.sh' <<< "$s92" && grep -qx "$b" <<< "$s92" ||
         die "S92 does not start the launcher with the $b board"
@@ -1332,7 +1341,7 @@ syntax() {
 }
 
 stage_verify() {
-    local bad faces f n blocks bsz uuid tops pre=squashfs-root extra
+    local bad faces f n blocks bsz uuid tops pre=squashfs-root extra rc
     t=$dir/verify
     hook_kernel check
     stage_inputs
@@ -1433,6 +1442,13 @@ EOF
     font_check "$t/rn"
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
+    bad=$(find "$t/rn" \( -iname '*mtd0w*' -o -iname '*mtd0*.sh' \) -printf '/%P\n')
+    [[ -z $bad ]] || die "the mtd0 write helper in system.img: ${bad//$'\n'/ }"
+    rc=0
+    bad=$(grep -rlaF -D skip -e funeos-mtd0-writer "$t/rn") || rc=$?
+    bad=${bad//"$t/rn"/}
+    ((rc != 0)) || die "the mtd0 write helper's marker in system.img: ${bad//$'\n'/ }"
+    ((rc == 1)) || die "the mtd0 write helper's marker search failed"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
     [[ ! -e $t/rn/usr/libexec/funeos-cardfw ]] || tar_rows "$t/rn"
     init_exit "$t/rn" "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"
@@ -1445,8 +1461,8 @@ EOF
     [[ $(cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" &&
         $(cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "vfat.opts or card.opts differs from player/board/$b.h"
-    echo "fw-$b: passwords locked, board $b, init scripts end in exit 0, init and sourced scripts parse with sh -n," \
-        "card options as the board"
+    echo "fw-$b: passwords locked, no mtd0 write helper or its marker, board $b, init scripts end in exit 0, init and" \
+        "sourced scripts parse with sh -n, card options as the board"
     if package bt; then
         "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
     fi

@@ -1303,7 +1303,7 @@ generic_out() {
 
 engine_out() {
     local e=$out/engine h=$aout/host ver s o p line deps t0=$SECONDS
-    local list=() fa=() objs=() extra=() bad=() more=()
+    local list=() fa=() objs=() extra=() bad=() more=() jo=("${jpeg_c[@]/#/$host/obj/jpeg_}")
     local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers
         "-DFD_BOARD_HEADER=\"$here/tools/engine-board.h\"" "-DFD_TOKENS_HEADER=\"$here/tools/engine-tokens.h\"")
     declare -A ok=([tools/engine.cpp]=1 [tools/engine-board.h]=1 [tools/engine-tokens.h]=1
@@ -1320,13 +1320,20 @@ engine_out() {
     fi
     for s in "${list[@]}" tools/engine.cpp; do
         ok[$s]=1
-        [[ $s == *.cpp && $s != audio/tools/tubegen.cpp ]] || continue
+        [[ ($s == *.cpp || $s == *.c) && $s != audio/tools/tubegen.cpp ]] || continue
         extra=()
         [[ $s == audio/src/* ]] && extra=("${fa[@]}" -Wno-unused-parameter)
         [[ $s == audio/src/tube.cpp ]] && extra+=(-I"$aout/gen")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
+        [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
+        [[ $s == lib/render.cpp ]] && extra=(-I"$jpeg_dir" "-DFUNEOS_RENDER_RULES=\"$render_rules\"")
+        [[ $s == lib/jmemarena.c || $s == tools/engine.cpp ]] && extra=(-I"$jpeg_dir")
         o=$e/obj/${s//\//_}.o
-        pool object "$o" g++ "${cflags[@]}" "${extra[@]}" -c "$here/$s"
+        if [[ $s == *.c ]]; then
+            pool object "$o" gcc -std=gnu23 -O2 -Wall -Wno-unused-parameter "${extra[@]}" -c "$here/$s"
+        else
+            pool object "$o" g++ "${cflags[@]}" "${extra[@]}" -c "$here/$s"
+        fi
         objs+=("$o")
     done
     drain
@@ -1346,7 +1353,7 @@ engine_out() {
     more=("$h/obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac")
     ((lsmode)) || mapfile -t more < <(find "$h/obj/fdk" "$h/obj/mad" "$h/obj/alac" "$h/obj/ogg" "$h/obj/tremor" \
         "$h/obj/opus" "$h/obj/opusfile" "$h/obj/demac" -name '*.o' | sort)
-    pool binary "$e/funeos-engine" g++ "${objs[@]}" "${more[@]}" -lpthread -lm
+    pool binary "$e/funeos-engine" g++ "${objs[@]}" "${jo[@]/%/.o}" "${more[@]}" -lpthread -lm
     pool object "$e/obj/tubegen.o" g++ -std=c++17 -O2 -Wall -Wextra -I"$here/audio/src" -c "$here/audio/tools/tubegen.cpp"
     drain
     pool binary "$e/tubegen" g++ "$e/obj/tubegen.o" "$e/obj/audio_src_eq.cpp.o"

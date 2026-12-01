@@ -36,13 +36,19 @@
 #include "../board/kinds.h"
 #include "../core/crashpath.h"
 #include "../core/ifaces.h"
+#include "../core/jpeg.h"
 #include "../core/log.h"
+#include "../core/memledger.h"
+#include "../lib/arena.h"
+#include "../lib/artfs.h"
 #include "../lib/artkeys.h"
+#include "../lib/artstore.h"
 #include "../lib/cards.h"
 #include "../lib/cue.h"
 #include "../lib/folders.h"
 #include "../lib/hold.h"
 #include "../lib/index.h"
+#include "../lib/jpegio.h"
 #include "../lib/kana.h"
 #include "../lib/library.h"
 #include "../lib/lrc.h"
@@ -52,6 +58,7 @@
 #include "../lib/persist.h"
 #include "../lib/playlists.h"
 #include "../lib/playlog.h"
+#include "../lib/render.h"
 #include "../lib/scan.h"
 #include "../lib/search.h"
 #include "../lib/section.h"
@@ -101,6 +108,8 @@ void use()
     fd::ScanStats st;
     std::atomic<int> found{0};
     fd::scan_library(o, nullptr, nullptr, &found, st);
+    fd::ArtistStore art;
+    art.open("/", 0, 0, 1, 0);
 }
 
 }

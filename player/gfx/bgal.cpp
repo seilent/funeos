@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <climits>
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
+#include <sys/auxv.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -371,8 +373,13 @@ bool open_lib(const char* path)
     return false;
 }
 
+uintptr_t stack_guard;
+
 void run_init()
 {
+    if (!stack_guard)
+        memcpy(&stack_guard, (const void*)getauxval(AT_RANDOM), sizeof stack_guard);
+    thread_init();
     for (; g_inited < g_count; g_inited++)
         for (size_t k = 0; k < g_img[g_inited].init_count; k++)
             if (g_img[g_inited].init[k])
@@ -422,10 +429,7 @@ const char* last_error() { return g_err; }
 
 namespace {
 
-constexpr uint64_t kTlsFill = 0xdeadbeefcafef00dull;
-
-__thread uint64_t g_tls_pad[16] = {kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill,
-                                   kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill, kTlsFill};
+__thread uint64_t g_tls_pad[16] __attribute__((section(".tdata")));
 
 char g_trace[16384];
 const size_t kTraceLostRoom = 24;
@@ -494,22 +498,35 @@ void sh_exit(int code)
 
 constexpr size_t kVendorStack = 1 << 20;
 
+struct ThreadStart {
+    void* (*fn)(void*);
+    void* arg;
+};
+
+void* thread_start(void* p)
+{
+    ThreadStart s = *(ThreadStart*)p;
+    free(p);
+    thread_init();
+    return s.fn(s.arg);
+}
+
 int sh_pthread_create(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(void*), void* arg)
 {
-    size_t stack = 0;
+    trace_add("pthread_create attr %p fn %p", (const void*)attr, (void*)fn);
+    if (attr)
+        return EINVAL;
     pthread_attr_t own;
-    if (attr) {
-        own = *attr;
-        pthread_attr_getstacksize(&own, &stack);
-    } else {
-        pthread_attr_init(&own);
+    pthread_attr_init(&own);
+    pthread_attr_setstacksize(&own, kVendorStack);
+    int r = EAGAIN;
+    if (ThreadStart* s = (ThreadStart*)malloc(sizeof *s)) {
+        *s = {fn, arg};
+        r = pthread_create(t, &own, thread_start, s);
+        if (r)
+            free(s);
     }
-    trace_add("pthread_create attr %p stack %zu fn %p", (const void*)attr, stack, (void*)fn);
-    if (stack < kVendorStack)
-        pthread_attr_setstacksize(&own, kVendorStack);
-    int r = pthread_create(t, &own, fn, arg);
-    if (!attr)
-        pthread_attr_destroy(&own);
+    pthread_attr_destroy(&own);
     return r;
 }
 
@@ -578,28 +595,83 @@ int sh_sync_wait(int fd, int timeout)
     return r > 0 ? 0 : -1;
 }
 
-void* sh_memcpy_chk(void* d, const void* s, size_t n, size_t) { return memcpy(d, s, n); }
-void* sh_memset_chk(void* d, int c, size_t n, size_t) { return memset(d, c, n); }
-char* sh_strcat_chk(char* d, const char* s, size_t) { return strcat(d, s); }
-size_t sh_strlen_chk(const char* s, size_t) { return strlen(s); }
-int sh_vsnprintf_chk(char* d, size_t n, int, size_t, const char* fmt, va_list ap)
+void* sh_memcpy_chk(void* d, const void* s, size_t n, size_t dn)
 {
+    if (dn != (size_t)-1 && n > dn)
+        abort();
+    return memcpy(d, s, n);
+}
+void* sh_memset_chk(void* d, int c, size_t n, size_t dn)
+{
+    if (dn != (size_t)-1 && n > dn)
+        abort();
+    return memset(d, c, n);
+}
+char* sh_strcat_chk(char* d, const char* s, size_t dn)
+{
+    if (dn != (size_t)-1 && strlen(d) + strlen(s) >= dn)
+        abort();
+    return strcat(d, s);
+}
+size_t sh_strlen_chk(const char* s, size_t sn)
+{
+    size_t n = strlen(s);
+    if (sn != (size_t)-1 && n >= sn)
+        abort();
+    return n;
+}
+int sh_vsnprintf_chk(char* d, size_t n, int, size_t dn, const char* fmt, va_list ap)
+{
+    if (n > SSIZE_MAX || (dn != (size_t)-1 && n > dn))
+        abort();
     return vsnprintf(d, n, fmt, ap);
 }
-ssize_t sh_read_chk(int fd, void* buf, size_t n, size_t) { return read(fd, buf, n); }
+ssize_t sh_read_chk(int fd, void* buf, size_t n, size_t bn)
+{
+    if (n > SSIZE_MAX || (bn != (size_t)-1 && n > bn))
+        abort();
+    return read(fd, buf, n);
+}
 int sh_dup(int fd) { return fcntl(fd, F_DUPFD_CLOEXEC, 0); }
 int sh_open_2(const char* path, int flags)
 {
     trace_add("__open_2 %s flags 0x%x", path ? path : "(null)", flags);
     return open(path, flags | O_CLOEXEC);
 }
-void sh_fd_set_chk(int fd, fd_set* set, size_t) { FD_SET(fd, set); }
+void sh_fd_set_chk(int fd, fd_set* set, size_t sn)
+{
+    if (fd < 0 || fd >= FD_SETSIZE || sn < sizeof *set)
+        abort();
+    FD_SET(fd, set);
+}
 char* sh_strchr(const char* s, int c) { return (char*)strchr(s, c); }
 char* sh_strrchr(const char* s, int c) { return (char*)strrchr(s, c); }
 char* sh_strstr(const char* s, const char* n) { return (char*)strstr(s, n); }
-char* sh_strchr_chk(const char* s, int c, size_t) { return (char*)strchr(s, c); }
-char* sh_strncat_chk(char* d, const char* s, size_t n, size_t) { return strncat(d, s, n); }
-char* sh_strncpy_chk2(char* d, const char* s, size_t n, size_t, size_t) { return strncpy(d, s, n); }
+char* sh_strchr_chk(const char* s, int c, size_t sn)
+{
+    for (;; s++, sn--) {
+        if (sn == 0)
+            abort();
+        if (*s == (char)c)
+            return (char*)s;
+        if (!*s)
+            return nullptr;
+    }
+}
+char* sh_strncat_chk(char* d, const char* s, size_t n, size_t dn)
+{
+    if (!n)
+        return d;
+    if (dn != (size_t)-1 && strlen(d) + strnlen(s, n) >= dn)
+        abort();
+    return strncat(d, s, n);
+}
+char* sh_strncpy_chk2(char* d, const char* s, size_t n, size_t dn, size_t sn)
+{
+    if ((dn != (size_t)-1 && n > dn) || (sn < n && strnlen(s, sn) == sn))
+        abort();
+    return strncpy(d, s, n);
+}
 
 struct HwMethods {
     int (*open)(const void*, const char*, void**);
@@ -872,8 +944,10 @@ void* shim_lookup(const char* name)
 
 void thread_init()
 {
-    for (uint64_t& v : g_tls_pad)
-        v = kTlsFill;
+    long off = 0;
+    if (!tls_guard_ok(&off))
+        abort();
+    memcpy((char*)g_tls_pad + off, &stack_guard, sizeof stack_guard);
 }
 
 const char* trace()

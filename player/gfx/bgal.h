@@ -24,6 +24,8 @@ void run_init();
 
 void* board_shim_lookup(const char* name);
 
+extern uintptr_t stack_guard;
+
 bool load(const char* gal_path, const char* g2d_path, G2dApi* api);
 
 void* sym(const char* name);

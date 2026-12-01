@@ -224,8 +224,11 @@ alive() {
 pstart() {
     local s
     s=$(cat "/proc/$1/stat" 2> /dev/null) || return 0
+    s=${s##*\)}
+    set -f
     set -- $s
-    [ "$3" = Z ] || echo "${22}"
+    set +f
+    [ "$1" = Z ] || echo "${20}"
     return 0
 }
 

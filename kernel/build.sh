@@ -112,7 +112,11 @@ PY
 }
 
 mounts=()
-[[ $level == ap80 ]] || { stock_syms "$stock/xImage" "$out/stock"; mounts=(-v "$stock/rootfs:/stock:ro"); }
+[[ $level == ap80 ]] || {
+    stock_syms "$stock/xImage" "$out/stock"
+    md5sum < "$stock/xImage" | cut -c1-32 > "$out/stock/xImage.md5"
+    mounts=(-v "$stock/rootfs:/stock:ro")
+}
 if [[ $level == all ]]; then
     stock_syms "$r1/xImage" "$out/stock-r1"
     python3 "$here/kcmp.py" "$r1/xImage" "$stock/xImage" > "$out/stock-r1/kcmp.txt" ||

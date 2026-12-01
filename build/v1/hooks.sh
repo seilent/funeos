@@ -13,6 +13,11 @@ hook_kernel() {
             want=$(awk '$1 == "xImage" {print $3}' "$kernel/report.txt")
             have=$(md5sum < "$kernel/xImage" | cut -c1-32)
             [[ $have == "$want" ]] || die "kernel $kernel xImage md5 $have, report.txt has $want"
+            if [[ -f $u/xImage ]]; then
+                want=$(awk '$1 == "stock" && $2 == "xImage" {print $3}' "$kernel/report.txt")
+                have=$(md5sum < "$u/xImage" | cut -c1-32)
+                [[ $have == "$want" ]] || die "kernel $kernel was checked against the stock V1 xImage $want, the unpack has $have"
+            fi
             for s in ${ksets//,/ }; do
                 awk -F'\t' -v s="$s" 'NR > 1 && $1 == s {f = 1} END {exit !f}' "$repo/kernel/modules.tsv" ||
                     die "set $s is not in kernel/modules.tsv"

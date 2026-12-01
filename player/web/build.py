@@ -532,8 +532,19 @@ def favicon_svg(icon, roles):
                         for n, c in enumerate(stops))))
         rule = ' fill-rule=%s' % quoteattr(a['fill-rule']) if 'fill-rule' in a else ''
         paths.append('<path fill=%s%s d=%s/>' % (quoteattr('url(#%s)' % k), rule, quoteattr(a['d'])))
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="%s" viewBox="%s"><defs>%s</defs>%s</svg>\n' %
-            (('%g' % icon['w']), ('%g' % icon['h']), icon['view'], ''.join(defs), ''.join(paths)))
+    if 'fune-tile' not in roles:
+        raise Fail('tokens: the favicon wants the fune-tile role')
+    view = [v for v in re.split(r'[\s,]+', icon['view'].strip()) if v]
+    if len(view) != 4:
+        raise Fail('icons/fune.svg: the favicon wants a viewBox of 4 numbers, got %r' % icon['view'])
+    vx, vy, vw, vh = (float(v) for v in view)
+    side = vh * 3 / 2
+    at = 'translate(%s %s)' % (num((side - vw) / 2 - vx), num((side - vh) / 2 - vy))
+    px = '%g' % (icon['h'] * 3 / 2)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="%s" viewBox="0 0 %s %s"><defs>%s</defs>'
+            '<rect width="%s" height="%s" fill="%s"/><g transform="%s">%s</g></svg>\n' %
+            (px, px, num(side), num(side), ''.join(defs), num(side), num(side), roles['fune-tile']['light'], at,
+             ''.join(paths)))
 
 
 def icons_js(icons):

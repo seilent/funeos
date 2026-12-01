@@ -214,6 +214,7 @@ role fune-box-1 dark #ba02f8 light #ba02f8
 role fune-box-2 dark #9f02f8 light #9f02f8
 role fune-box-3 dark #7502f8 light #7502f8
 role fune-box-4 dark #7602f8 light #7602f8
+role fune-tile dark #000000 light #000000
 role head-icon dark #ffffff80 light #000000
 role fav-on dark #ffffffb3 light #00000066
 role fav-on-hover dark #ffffff light #000000

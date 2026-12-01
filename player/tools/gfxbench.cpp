@@ -3867,6 +3867,83 @@ LayerRef zm_ref(Layer& l, LayerFmt fmt)
     return r;
 }
 
+void sheet_frames()
+{
+    const int w = kPortraitW, h = kPortraitH, top = h / 2;
+    const uint32_t under = tok::color_bg;
+    ZmSrc src;
+    Layer page, panel;
+    zk_page(page, 1);
+    {
+        Canvas c(panel);
+        c.fill_aa({0, top * 64 + 21, w * 64, h * 64}, tok::color_bgElevated, 256);
+        for (int y = top + 8; y + 20 < h; y += 40)
+            zk_text(c, w / 12, y, w * 2 / 3, 12, 0xFFFFFF);
+        for (int y = top + 50; y < top + 60; y++)
+            for (int x = w / 3; x < w / 3 + 7; x++)
+                panel.mask[panel.surface().index(x, y)] = 0;
+    }
+    LayerRef pr = zm_ref(page, LayerFmt::Opaque);
+    pr.keyed = false;
+    src.refs = {pr, zm_ref(panel, LayerFmt::Masked)};
+    auto fr = std::make_unique<Frame>();
+    Frame& f = *fr;
+    auto build = [&](int sa, int dy, int a) {
+        f.reset(under, "sheet", -1, 1, 0);
+        Op* o = f.add(OpKind::Quad, 1);
+        o->layer = 0;
+        o->src = kScreen;
+        o = f.add(OpKind::Fill, 2);
+        o->src = kScreen;
+        o->rgb = under;
+        o->a = sa;
+        o = f.add(OpKind::Quad, 3);
+        o->layer = 1;
+        o->src = Rect{0, top, w, h};
+        o->xf = Xform::at(0, fx_int(dy));
+        o->a = a;
+    };
+    auto old = [&](const Surface& d, Rect clip, int sa, int dy, int a) {
+        scrim(page.surface(), d, clip, under, sa, false);
+        blend_scaled_rect(panel.surface(), panel.mask.data(), Rect{0, top, w, h}, d, clip, kOne, 0, fx_int(dy),
+                          tok::key_layer, a, true, true, nullptr);
+    };
+    Buffer one, two;
+    FrameScratch sc;
+    auto draw = [&](Buffer& b, Rect clip) {
+        Canvas c(b.surface());
+        c.set_clip(clip);
+        frame_draw(f, c, src, sc);
+    };
+    for (int a : {256, 200}) {
+        char n[64];
+        int k = 0, j = 0;
+        snprintf(n, sizeof n, "t12 frame panel a %d", a);
+        bench(n, kPx, [&] {
+            build(140 + (k++ & 7), 12, a);
+            draw(one, kScreen);
+        });
+        snprintf(n, sizeof n, "t12 frame panel a %d old", a);
+        bench(n, kPx, [&] { old(two.surface(), kScreen, 140 + (j++ & 7), 12, a); });
+        printf("t12 frame panel a %d equal to the old %s\n", a, one.pix == two.pix ? "yes" : "NO");
+    }
+    int cases = 0, bad = 0;
+    const Rect part{20, 30, w - 10, h - 40};
+    for (int sa : {1, 141, 255})
+        for (int dy : {0, 37, h - top + 20})
+            for (int a : {200, 255, 256})
+                for (const Rect& clip : {kScreen, part}) {
+                    std::fill(one.pix.begin(), one.pix.end(), (Pix)(cases * 0x10305));
+                    two.pix = one.pix;
+                    build(sa, dy, a);
+                    draw(one, clip);
+                    old(two.surface(), clip, sa, dy, a);
+                    bad += one.pix != two.pix;
+                    cases++;
+                }
+    printf("t12 frame: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
+}
+
 Xform zm_turn(double deg, fx hinge, fx eye)
 {
     Xform xf;
@@ -6955,6 +7032,7 @@ int main(int argc, char** argv)
             weigh_tests(wa, wb);
             masked_tests(wa, wb);
             cover_tests(wa);
+            sheet_frames();
         }
         bench("mix a 128", kPx, [&] { mix(sa, sb, sd, 128); });
         bench("8888 rows mix a 128", kPx, [&] { mix(wa, wb, wd, 128); });

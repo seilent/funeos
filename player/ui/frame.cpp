@@ -1643,6 +1643,26 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
     }
 }
 
+void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)
+{
+    if (l.fmt != LayerFmt::Masked || !l.mask)
+        return;
+    int x = fx_floor(o.xf.x), y = fx_floor(o.xf.y);
+    Rect s = o.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    Rect r = Rect{s.x0 + x, s.y0 + y, s.x1 + x, s.y1 + y}.intersect(o.clip.intersect(kScreen)).intersect(clip);
+    if (r.empty() || r.x0 > clip.x0 || r.x1 < clip.x1)
+        return;
+    for (int j = r.y0; j < r.y1; j++) {
+        const uint8_t* m = l.mask + l.s.index(r.x0 - x - l.ox, j - y - l.oy);
+        if (!std::all_of(m, m + (r.x1 - r.x0), [](uint8_t v) { return v == 255; }))
+            continue;
+        if (!pl.cover)
+            sc.row_cover.assign((size_t)h, 0);
+        pl.cover = true;
+        sc.row_cover[(size_t)j] = 1;
+    }
+}
+
 void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
     sc.row_k_px = nullptr;
@@ -1675,8 +1695,14 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     }
     if (pl.m0 < 0 && pl.ground && !fused && sc.quads)
         plan_run(f, src, sc, top, first, clip, t.s.rect(), pl);
+    bool flat = fused || pl.ground || pl.page;
     for (int i = first + (fused ? 2 : 1); i < f.n; i++) {
         const Op& o = f.ops[i];
+        LayerRef l;
+        flat = flat && o.kind != OpKind::Paint && o.kind != OpKind::Group;
+        if (flat && top[i] && o.kind == OpKind::Quad && o.a >= 256 && !o.part && !toned(o) &&
+            o.sample == Sample::Nearest && px_translate(o.xf) && src.layer(o.layer, l))
+            solid_rows(o, l, clip, t.s.h, sc, pl);
         if (!top[i] || o.kind != OpKind::Fill || o.layer || o.a < 256)
             continue;
         Rect r = o.src.intersect(o.clip.intersect(kScreen)).intersect(clip);

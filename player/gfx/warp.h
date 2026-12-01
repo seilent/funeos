@@ -99,7 +99,7 @@ inline void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)
 template <class F = LiveF, class L = LiveL>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a256,
           bool motion = false, int eye = 0, int tx = 0, int ty = 0, const ColSpan* skip = nullptr,
-          bool prefetch = true);
+          bool prefetch = true, bool by_rows = false);
 void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols, int x0, int x1);
 inline void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols)
 {

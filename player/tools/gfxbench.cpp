@@ -495,6 +495,22 @@ void v_warp_blocked(const S16& src, const S16& dst, const WarpRow* rows, uint32_
     }
 }
 
+template <class F>
+void walk_check(const char* name, const SurfaceT<F, Rows>& src, const WarpRow* rows, int a, bool motion, int eye,
+                int tx, int ty, const ColSpan* skip)
+{
+    using T = typename F::T;
+    std::vector<T> by_cols((size_t)kPx), by_rows((size_t)kPx);
+    for (size_t i = 0; i < by_cols.size(); i++)
+        by_cols[i] = by_rows[i] = (T)(i * 2654435761u);
+    SurfaceT<F, Rows> dc{by_cols.data()}, dr{by_rows.data()};
+    warp(src, dc, rows, 0x203040, a, motion, eye, tx, ty, skip, false, false);
+    warp(src, dr, rows, 0x203040, a, motion, eye, tx, ty, skip, false, true);
+    printf("walk %-34s row walk equal to the column walk %s\n", name, by_cols == by_rows ? "yes" : "NO");
+}
+
+const char* walk_name(bool rows) { return rows ? "row walk" : "column walk"; }
+
 template <class F, class L> void thumb_load(const uint8_t* src, int px, ImageT<F, L>& out)
 {
     out.w = out.h = px;
@@ -1022,8 +1038,45 @@ void r565_tests(bool fb, bool coh)
             turnstile_rows(fx_int(ang), 0, persp, rows.data());
             char nm[64];
             snprintf(nm, sizeof nm, "565 warp %d deg a %d", ang, al);
-            bench(nm, kPx, [&] { warp(a, o, rows.data(), bg, al, false, 0, 0, 0, nullptr, board::kWarpPrefetch); });
+            bench(nm, kPx, [&] {
+                warp(a, o, rows.data(), bg, al, false, 0, 0, 0, nullptr, board::kWarpPrefetch, board::kWarpRowWalk);
+            });
+            std::vector<uint16_t> want = in.out.pix;
+            snprintf(nm, sizeof nm, "565 warp %d deg a %d %s", ang, al, walk_name(!board::kWarpRowWalk));
+            bench(nm, kPx, [&] {
+                warp(a, o, rows.data(), bg, al, false, 0, 0, 0, nullptr, board::kWarpPrefetch, !board::kWarpRowWalk);
+            });
+            printf("%s equal to the %s %s\n", nm, walk_name(board::kWarpRowWalk), want == in.out.pix ? "yes" : "NO");
         }
+    {
+        std::vector<ColSpan> cut((size_t)kPortraitW);
+        for (int x = 0; x < kPortraitW; x++)
+            cut[(size_t)x] = ColSpan{(int16_t)(x * 7 % kPortraitH), (int16_t)(x * 7 % kPortraitH + x % 90)};
+        std::vector<ColSpan> flip = cut;
+        for (ColSpan& c : flip)
+            std::swap(c.y0, c.y1);
+        int eye = kPortraitH * 46 / 100;
+        for (int ang : {0, 30, 60})
+            for (int al : {256, 128}) {
+                turnstile_rows(fx_int(ang), kPortraitW / 3, persp, rows.data());
+                char nm[64];
+                snprintf(nm, sizeof nm, "565 %d deg a %d", ang, al);
+                walk_check<R565>(nm, a, rows.data(), al, false, 0, 0, 0, nullptr);
+                snprintf(nm, sizeof nm, "565 %d deg a %d motion eye tx ty skip", ang, al);
+                walk_check<R565>(nm, a, rows.data(), al, true, eye, 5, -7, cut.data());
+                snprintf(nm, sizeof nm, "565 %d deg a %d skip inverted", ang, al);
+                walk_check<R565>(nm, a, rows.data(), al, true, eye, 5, -7, flip.data());
+                snprintf(nm, sizeof nm, "8888 %d deg a %d", ang, al);
+                walk_check<X888>(nm, a8, rows.data(), al, false, 0, 0, 0, nullptr);
+                snprintf(nm, sizeof nm, "8888 %d deg a %d motion eye tx ty skip", ang, al);
+                walk_check<X888>(nm, a8, rows.data(), al, true, eye, 5, -7, cut.data());
+                snprintf(nm, sizeof nm, "8888 %d deg a %d skip inverted", ang, al);
+                walk_check<X888>(nm, a8, rows.data(), al, true, eye, 5, -7, flip.data());
+            }
+        turnstile_rows(fx_int(30), kPortraitW / 3, persp, rows.data());
+        walk_check<R565>("565 30 deg a 0 skip", a, rows.data(), 0, true, eye, 5, -7, cut.data());
+        walk_check<X888>("8888 30 deg a 0 skip", a8, rows.data(), 0, true, eye, 5, -7, cut.data());
+    }
     std::vector<SwivelCol> cols(kPortraitH);
     swivel_cols(fx_int(30), px(tok::motion_swivelHingeY), persp, cols.data());
     bench("565 swivel mask 30 deg", kPx, [&] { swivel(a, kl, mask, o, cols.data(), 0x000000, 128, 200); });
@@ -1223,8 +1276,9 @@ void r565_tests(bool fb, bool coh)
     bench("fb 565 t12 fused into page", kPx, [&] { scrim_shifted(a, b, pg, bg, sheet, panel, dy, 200); });
     bench("fb 565 np fused into page", kPx, [&] { mix_scaled_premul(a, b, 128, pl, alpha, pg, np, cx, cy, 200); });
     turnstile_rows(fx_int(30), 0, persp, rows.data());
-    bench("fb 565 warp 30 deg a 256 into page", kPx,
-          [&] { warp(a, pg, rows.data(), bg, 256, false, 0, 0, 0, nullptr, board::kWarpPrefetch); });
+    bench("fb 565 warp 30 deg a 256 into page", kPx, [&] {
+        warp(a, pg, rows.data(), bg, 256, false, 0, 0, 0, nullptr, board::kWarpPrefetch, board::kWarpRowWalk);
+    });
     bench("fb 565 swivel into page", kPx, [&] { swivel(a, kl, mask, pg, cols.data(), 0x000000, 128, 200); });
     bench("fb lerp5 t12 fused into page", kPx, [&] { v_scrim_shifted<Lerp5>(a, b, pg, bg, sheet, top, dy, 200); });
     {
@@ -3104,11 +3158,13 @@ void zk_forms()
                 turnstile_rows((fx)(leg.ang[k] * kOne), leg.hinge, dp, rows.data());
                 snprintf(name, sizeof name, "zk warp %s %.1f a%d", leg.name, leg.ang[k], a);
                 bench(name, kPx, [&] {
-                    warp(ss, ds, rows.data(), tok::color_bg, a, true, leg.eye, 0, 0, nullptr, board::kWarpPrefetch);
+                    warp(ss, ds, rows.data(), tok::color_bg, a, true, leg.eye, 0, 0, nullptr, board::kWarpPrefetch,
+                         board::kWarpRowWalk);
                 });
                 snprintf(name, sizeof name, "zk warp %s top %.1f a%d", leg.name, leg.ang[k], a);
                 bench(name, kPx, [&] {
-                    warp(ss, ds, rows.data(), tok::color_bg, a, true, 0, 0, 0, nullptr, board::kWarpPrefetch);
+                    warp(ss, ds, rows.data(), tok::color_bg, a, true, 0, 0, 0, nullptr, board::kWarpPrefetch,
+                         board::kWarpRowWalk);
                 });
             }
     int ww = kPortraitW * 4, wh = kPortraitH / 2;
@@ -5184,13 +5240,15 @@ void zm_np_warp_lines()
         zm_report(name + 3, t, kZmFrame);
         snprintf(name, sizeof name, "zm np close %d whole only kernel", ms);
         t = bench(name, kPx, [&] {
-            warp(ns, os, rows.data(), tok::color_bg, 256, true, plane.eye, 0, 0, nullptr, board::kWarpPrefetch);
+            warp(ns, os, rows.data(), tok::color_bg, 256, true, plane.eye, 0, 0, nullptr, board::kWarpPrefetch,
+                 board::kWarpRowWalk);
         });
         zm_report(name + 3, t, kZmFrame);
         snprintf(name, sizeof name, "zm np close %d whole only kernel %s", ms,
                  board::kWarpPrefetch ? "no prefetch" : "prefetch");
         t = bench(name, kPx, [&] {
-            warp(ns, os, rows.data(), tok::color_bg, 256, true, plane.eye, 0, 0, nullptr, !board::kWarpPrefetch);
+            warp(ns, os, rows.data(), tok::color_bg, 256, true, plane.eye, 0, 0, nullptr, !board::kWarpPrefetch,
+                 board::kWarpRowWalk);
         });
         zm_report(name + 3, t, kZmFrame);
     }
@@ -6289,7 +6347,15 @@ int main(int argc, char** argv)
                 snprintf(n, sizeof n, "warp %d deg a %d", ang, al);
                 bench(n, kPx, [&] { warp(sa, sd, rows.data(), 0x000000, al); });
                 snprintf(n, sizeof n, "8888 rows warp %d deg a %d", ang, al);
-                bench(n, kPx, [&] { warp(wa, wd, rows.data(), 0x000000, al); });
+                bench(n, kPx, [&] {
+                    warp(wa, wd, rows.data(), 0x000000, al, false, 0, 0, 0, nullptr, true, board::kWarpRowWalk);
+                });
+                std::vector<uint32_t> want = d8.pix;
+                snprintf(n, sizeof n, "8888 rows warp %d deg a %d %s", ang, al, walk_name(!board::kWarpRowWalk));
+                bench(n, kPx, [&] {
+                    warp(wa, wd, rows.data(), 0x000000, al, false, 0, 0, 0, nullptr, true, !board::kWarpRowWalk);
+                });
+                printf("%s equal to the %s %s\n", n, walk_name(board::kWarpRowWalk), want == d8.pix ? "yes" : "NO");
             }
         bench("scrim a 141", kPx, [&] { scrim(sa, sd, 0x000000, 141); });
         bench("8888 rows scrim a 141", kPx, [&] { scrim(wa, wd, 0x000000, 141); });

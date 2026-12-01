@@ -767,7 +767,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                 xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole;
     if (turn && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(f.ground))) {
         warp(l.s, t.s, rows_of(sc, xf, 0, kPortraitW), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip,
-             sc.prefetch);
+             sc.prefetch, sc.row_walk);
         uint32_t cut = 0;
         for (int x = 0; skip && x < t.s.w; x++)
             cut += (uint32_t)std::max(0, std::min<int>(skip[x].y1, t.s.h) - std::max<int>(skip[x].y0, 0));

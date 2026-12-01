@@ -79,6 +79,7 @@ trait kPanNearMove 0
 trait kScrollNearMove 1
 trait kMipPan 1
 trait kWarpPrefetch 1
+trait kWarpRowWalk 0
 trait kNpStartMs 120
 trait kBackend Gl
 trait kGlyphsAhead 0

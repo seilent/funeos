@@ -153,7 +153,7 @@ constexpr int kStripRows = 32, kPrefCols = 16, kLine = 32;
 
 template <class F, class L>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a, bool motion,
-          int eye, int tx, int ty, const ColSpan* skip, bool prefetch)
+          int eye, int tx, int ty, const ColSpan* skip, bool prefetch, bool by_rows)
 {
     prof::Scope ps(prof::WarpWhole);
     using T = typename F::T;
@@ -324,16 +324,42 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
                 }
             }
         };
+        auto walk = [&](auto px, auto kept) {
+            for (int y = 0; y < h; y++) {
+                T* d = dst.px + (size_t)y * ds;
+                for (int x = 0; x < w; x++) {
+                    Col& k = cols[x];
+                    bool keep = kept(x, y);
+                    if ((uint32_t)(y - k.y0) >= (uint32_t)k.n) {
+                        if (!keep)
+                            d[x] = g;
+                        continue;
+                    }
+                    uint32_t acc = k.acc;
+                    k.acc = acc + k.step;
+                    if (!keep)
+                        d[x] = px(k.p[(acc >> kFxBits) * stride]);
+                }
+            }
+        };
+        auto run = [&](auto px) {
+            if (!by_rows)
+                go(px);
+            else if (skip)
+                walk(px, [&](int x, int y) { return y >= skip[x].y0 && y < skip[x].y1; });
+            else
+                walk(px, [](int, int) { return false; });
+        };
         if (a >= 256)
-            go([](T v) { return v; });
+            run([](T v) { return v; });
         else if constexpr (std::is_same_v<F, R565>) {
             int k5 = alpha5(a);
             if (motion)
-                go([&](T v) { return lerp565(g, v, k5); });
+                run([&](T v) { return lerp565(g, v, k5); });
             else
-                go([&](T v) { return blend565(g, v, a); });
+                run([&](T v) { return blend565(g, v, a); });
         } else
-            go([&](T v) { return F::blend(g, v, a); });
+            run([&](T v) { return F::blend(g, v, a); });
     }
 }
 
@@ -1400,14 +1426,14 @@ using SR = SurfaceT<X888, Rows>;
 using S16 = SurfaceT<R565, Rows>;
 
 template void warp<X888, Rot>(const S&, const S&, const WarpRow*, uint32_t, int, bool, int, int, int, const ColSpan*,
-                              bool);
+                              bool, bool);
 template void project<X888, Rot>(const S&, Rect, const S&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rot>(const S&, Rect, const Projection&, uint32_t, SpriteT<X888, Rot>&);
 template void draw_sprite<X888, Rot>(CanvasT<X888, Rot>&, const SpriteT<X888, Rot>&, int);
 template void swivel<X888, Rot>(const S&, const S&, const S&, const SwivelCol*, uint32_t, int, int, bool);
 
 template void warp<X888, Rows>(const SR&, const SR&, const WarpRow*, uint32_t, int, bool, int, int, int,
-                               const ColSpan*, bool);
+                               const ColSpan*, bool, bool);
 template void project<X888, Rows>(const SR&, Rect, const SR&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rows>(const SR&, Rect, const Projection&, uint32_t, SpriteT<X888, Rows>&);
 template void draw_sprite<X888, Rows>(CanvasT<X888, Rows>&, const SpriteT<X888, Rows>&, int);
@@ -1419,7 +1445,7 @@ template void swivel<X888, Rows>(const SR&, const SR&, const uint8_t*, const SR&
                                  bool);
 
 template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t, int, bool, int, int, int,
-                               const ColSpan*, bool);
+                               const ColSpan*, bool, bool);
 template void warp_part<R565, Rows>(const S16&, int, int, const uint8_t*, uint32_t, Rect, const S16&, Rect,
                                     const TurnCol*, int, TurnCol*, const PartRuns*);
 template void warp_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect,

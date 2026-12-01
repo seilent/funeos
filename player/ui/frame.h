@@ -384,7 +384,7 @@ struct FrameScratch {
     std::vector<ColSpan> skip;
     WarpTally warps;
     MapsTally maps;
-    bool tally = false, zeros = false, split = true, prefetch = board::kWarpPrefetch;
+    bool tally = false, zeros = false, split = true, prefetch = board::kWarpPrefetch, row_walk = board::kWarpRowWalk;
     Level twin;
     std::vector<Pix> copy_px, copy_under;
     bool twin_ref = false;

@@ -21,13 +21,22 @@ command -v mips-linux-gnu-gcc > /dev/null || { echo "spl: no toolchain in $sdk" 
 
 rm -rf "$b"
 mkdir -p "$b"
-cp -a "$sdk/u-boot" "$b/tree"
-cd "$b/tree"
-for p in "$s"/patches/*.patch; do
-    echo "spl: patch $(basename "$p")"
-    patch -p1 -s < "$p"
-done
-make CROSS_COMPILE=mips-linux-gnu- "funeos_x1600_${target}_config"
-make CROSS_COMPILE=mips-linux-gnu- -j"$jobs"
-cp spl/u-boot-spl.bin "$b/out.bin"
+case $target in
+    r1 | v1)
+        cp -a "$sdk/u-boot" "$b/tree"
+        cd "$b/tree"
+        for p in "$s"/patches/*.patch; do
+            echo "spl: patch $(basename "$p")"
+            patch -p1 -s --fuzz=0 < "$p"
+        done
+        make CROSS_COMPILE=mips-linux-gnu- "funeos_x1600_${target}_config"
+        make CROSS_COMPILE=mips-linux-gnu- -j"$jobs"
+        cp spl/u-boot-spl.bin "$b/out.bin"
+        ;;
+    *)
+        mips-linux-gnu-gcc -EL -march=mips32r2 -mno-abicalls -fno-pic -nostdlib -static -Wl,--build-id=none \
+            -T "$s/stages/stage.lds" -o "$b/stage.elf" "$s/stages/head.S" "$s/stages/$target.S"
+        mips-linux-gnu-objcopy -O binary -j .text "$b/stage.elf" "$b/out.bin"
+        ;;
+esac
 echo "spl: built $target"

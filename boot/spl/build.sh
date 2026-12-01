@@ -15,8 +15,8 @@ die() {
 }
 
 case ${1:-} in
-    r1 | v1) target=$1 ;;
-    *) echo "usage: boot/spl/build.sh r1 | v1" >&2; exit 2 ;;
+    r1 | v1 | spin | wdt | hib) target=$1 ;;
+    *) echo "usage: boot/spl/build.sh r1 | v1 | spin | wdt | hib" >&2; exit 2 ;;
 esac
 
 [[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"

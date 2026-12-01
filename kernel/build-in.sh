@@ -14,7 +14,7 @@ case $level in
     abineg) frags=() ;;
     *) echo "kernel: level $level, want parity, all or abineg" >&2; exit 2 ;;
 esac
-guard='^CONFIG_[A-Z0-9_]*(MTD|NAND|SFC|UBI|UBIFS|LZO|DEFLATE|ZLIB)[A-Z0-9_]*='
+guard='^CONFIG_([A-Z0-9_]*(MTD|NAND|SFC|UBI|UBIFS|LZO|DEFLATE|ZLIB)[A-Z0-9_]*|(MIPS_)?CMDLINE[A-Z0-9_]*)='
 
 if [[ ! -f $sdk/.ok ]]; then
     echo "kernel: extracting the SDK kernel and toolchain"
@@ -98,8 +98,8 @@ for opt in PREEMPT MODULE_UNLOAD CPU_MIPS32_R2 32BIT; do
 done
 ! grep -q '^CONFIG_MODVERSIONS=y' .config || { echo "kernel: MODVERSIONS refuses the vendor modules" >&2; exit 1; }
 diff <(grep -E "$guard" "$o/config-parity.new") <(grep -E "$guard" .config) ||
-    { echo "kernel: MTD, NAND, SFC, UBI or UBIFS options differ from parity" >&2; exit 1; }
-echo "kernel: options ok, $(grep -cE "$guard" .config) MTD, NAND, SFC, UBI and UBIFS lines equal parity"
+    { echo "kernel: MTD, NAND, SFC, UBI, UBIFS, CMDLINE, LZO, DEFLATE or ZLIB options differ from parity" >&2; exit 1; }
+echo "kernel: options ok, $(grep -cE "$guard" .config) MTD, NAND, SFC, UBI, UBIFS, CMDLINE, LZO, DEFLATE and ZLIB lines equal parity"
 
 echo "kernel: make -j$jobs xImage"
 "${MK[@]}" -j"$jobs" xImage

@@ -1849,6 +1849,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     Prefs pr = prefs.get();
     pr.screen_off_s = 0;
     pr.saver_mode = SaverMode::Off;
+    pr.background = Background::Gray;
     prefs.set(pr, 0);
     TileCache tiles;
     App app(fonts, tiles);
@@ -2157,6 +2158,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     Prefs pr = prefs.get();
     pr.screen_off_s = 0;
     pr.saver_mode = SaverMode::Off;
+    pr.background = Background::Gray;
     pr.lyrics_style = LyricsStyle::MV;
     pr.lyrics_mode = true;
     prefs.set(pr, 0);
@@ -3383,9 +3385,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     shot_prefs.load();
     {
         Prefs fit = shot_prefs.get();
-        bool lyr = fit.saver_lyrics_scene, blur = fit.saver_blur;
+        bool lyr = fit.saver_lyrics_scene, blur = fit.saver_blur, ground = fit.background != Background::Gray;
         fit.saver_lyrics_scene = fit.saver_blur = false;
-        if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None) || lyr || blur)
+        fit.background = Background::Gray;
+        if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None) || lyr || blur || ground)
             shot_prefs.set(fit, 0);
     }
     ArtService art;
@@ -3569,6 +3572,14 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         f.erase(black_at);
         Prefs pr = shot_prefs.get();
         pr.background = Background::Black;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
+    auto bgdefault_at = std::find(f.begin() + 1, f.end(), "bgdefault");
+    if (bgdefault_at != f.end()) {
+        f.erase(bgdefault_at);
+        Prefs pr = shot_prefs.get();
+        pr.background = Prefs{}.background;
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
@@ -10165,7 +10176,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
-                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, "
+                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a bgdefault field the board's default BACKGROUND, "
                         "a trackartist field ARTISTS TRACK ARTIST; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;

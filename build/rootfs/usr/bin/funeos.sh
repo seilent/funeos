@@ -12,6 +12,7 @@ boot=$r/tmp/funeos-boot
 late_s=30
 runs=$d/runs
 gls=$d/glstuck
+holdf=$d/dev/holdreboot
 glp=$t/funeos-gl.pid
 net=$d/crashnet
 crashes=$t/funeos.crashes
@@ -75,6 +76,8 @@ fi
 child=
 devsaid=0
 pendsaid=0
+holdsaid=
+holdbad=
 hung=0
 tainted_seen=0
 bleft=
@@ -500,6 +503,44 @@ reboot_hold_ok() {
     [ -n "$hold_now" ] && [ $hold_last -le $hold_now ] && [ $((hold_now - hold_last)) -ge 1800 ]
 }
 
+reboot_held() {
+    if [ "$fam" != x1600 ] || { [ ! -e "$holdf" ] && [ ! -L "$holdf" ]; }; then
+        holdsaid=
+        holdbad=
+        return 1
+    fi
+    if [ "$(find "$d" "$d/dev" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" != "$d
+$d/dev" ]; then
+        holdwhy="$d or $d/dev not a dir of uid $(id -u) without group or other write"
+    elif [ ! -f "$holdf" ] || [ -L "$holdf" ] ||
+        [ "$(find "$holdf" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" != "$holdf" ]; then
+        holdwhy="not a regular file owned by uid $(id -u)"
+    else
+        holdid=
+        holdboot=
+        read -r holdid 2> /dev/null < "$holdf"
+        read -r holdboot 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+        if [ -z "$holdboot" ]; then
+            holdwhy="boot id unread"
+        elif [ "$holdid" != "$holdboot" ]; then
+            holdwhy="first line not this boot's id"
+        else
+            holdbad=
+            return 0
+        fi
+    fi
+    holdsaid=
+    [ "$holdbad" = "$holdwhy" ] || say "dev/holdreboot refused, $holdwhy"
+    holdbad=$holdwhy
+    return 1
+}
+
+hold_say() {
+    case " $holdsaid " in *" $1 "*) return 0 ;; esac
+    holdsaid="$holdsaid $1"
+    say "$2"
+}
+
 mt_off() {
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "Hold Power for 10 s to start."
     echo $blv 2> /dev/null > "$bl"
@@ -509,28 +550,50 @@ mt_off() {
     say "power off failed, exit $?"
 }
 
+dreboot_save() {
+    [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
+    "$r/bin/dmesg" < /dev/null 2> /dev/null | hput
+    crash_seen
+    "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
+}
+
 dreboot() {
-    local x p why=${1:-in D}
+    local x p h tf tb why=${1:-in D}
+    if reboot_held; then
+        hold_say dreboot "child $child $why, reboot held by dev/holdreboot"
+        return 1
+    fi
     if ! reboot_hold_ok "$d/dreboot"; then
         say "child $child $why, reboot held off (last $hold_last, now ${hold_now:-?})"
         return 1
     fi
     x=
     read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
-    put "$d/dreboot" "$hold_now${x:+ $x}"
+    put "$d/dreboot" "$hold_now${x:+ $x}" ||
+        { say "child $child $why, stamp not written, no reboot"; return 1; }
     if [ "$why" = "kill pending" ]; then
+        tf=$(num "$d/tefail")
+        tb=0
+        [ -e "$d/tefail.boot" ] || tb=1
         tefail_add
         true > "$d/tefail.boot"
     fi
     say "child $child $why for 60 s, rebooting"
+    h=$hung
     [ "$why" = "in D" ] && [ $fam != mt8590 ] &&
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting" \
-            < /dev/null >> "$log" 2>&1
-    [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
-    "$r/bin/dmesg" < /dev/null 2> /dev/null | hput
-    crash_seen
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting"
+    bounded_for 30 dreboot_save
+    hung=$h
+    if reboot_held; then
+        put "$d/dreboot" "$hold_last${x:+ $x} held" || say "child $child $why, held stamp not written"
+        if [ "$why" = "kill pending" ]; then
+            put "$d/tefail" "$tf"
+            [ "$tb" = 0 ] || rm -f "$d/tefail.boot"
+        fi
+        hold_say dreboot "child $child $why, reboot held by dev/holdreboot at the reboot"
+        return 1
+    fi
     say dreboot
-    "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
     if [ $fam = mt8590 ]; then
         mt_off "funeos does not respond."
         return 0
@@ -557,8 +620,20 @@ taint_check() {
     taint_reboot "$tv"
 }
 
+taint_save() {
+    [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
+    "$r/bin/dmesg" < /dev/null 2> /dev/null | hput
+    crash_seen
+    "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
+}
+
 taint_reboot() {
-    local x p tv=$1
+    local x p h tv=$1
+    if reboot_held; then
+        tainted_seen=0
+        hold_say taint "kernel tainted $tv, reboot held by dev/holdreboot"
+        return 1
+    fi
     if ! reboot_hold_ok "$d/taintreboot"; then
         say "kernel tainted $tv, reboot held off (last $hold_last, now ${hold_now:-?})"
         return 1
@@ -568,11 +643,16 @@ taint_reboot() {
     put "$d/taintreboot" "$hold_now${x:+ $x}" ||
         { say "kernel tainted $tv, stamp not written, no reboot"; return 1; }
     say "kernel tainted $tv, rebooting"
+    h=$hung
+    bounded_for 30 taint_save
+    hung=$h
+    if reboot_held; then
+        put "$d/taintreboot" "$hold_last${x:+ $x} held" || say "kernel tainted $tv, held stamp not written"
+        tainted_seen=0
+        hold_say taint "kernel tainted $tv, reboot held by dev/holdreboot at the reboot"
+        return 1
+    fi
     p=$(wdt_pid) && kill -9 "$p"
-    [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
-    "$r/bin/dmesg" < /dev/null 2> /dev/null | hput
-    crash_seen
-    "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
     "$r/sbin/reboot" -n -f
     return 0
 }
@@ -582,7 +662,7 @@ taint_notice() {
     [ $fam = x1600 ] || return 0
     [ -e "$t/funeos.taintnotice" ] && return 0
     read -r last bid x 2> /dev/null < "$d/taintreboot"
-    [ -n "$bid" ] || return 0
+    [ -n "$bid" ] && [ "$bid" != held ] && [ "$x" != held ] || return 0
     read -r cur 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
     [ -n "$cur" ] && [ "$bid" != "$cur" ] || return 0
     true > "$t/funeos.taintnotice"
@@ -899,6 +979,10 @@ recovery() {
         mt_off "No recovery on this unit."
         exit 0
     fi
+    if reboot_held; then
+        hold_say recovery "recovery held by dev/holdreboot"
+        return 2
+    fi
     if [ $fam = x1600 ] && ! "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1; then
         if rescue_ok; then
             resc=recovery rwhy=
@@ -907,6 +991,10 @@ recovery() {
         fi
         say "bootmode.sh could not set recovery"
         crash_dead "recovery does not start" "Recovery does not start." "funeos stopped."
+    fi
+    if reboot_held; then
+        hold_say recovery "recovery held by dev/holdreboot at the reboot, boot mode set to recovery"
+        return 2
     fi
     if [ $fam != x1600 ] && ! echo recovery 2> /dev/null > "$r/proc/jz/reset/reset"; then
         say "recovery reset not written"
@@ -2480,7 +2568,8 @@ rexit() {
                 runmount
                 gone_wait
                 put_n 0
-                recovery
+                recovery || rc=$?
+                [ "$rc" != 2 ] || rleave "rescue exit 13, recovery held"
                 return 0
                 ;;
             14)

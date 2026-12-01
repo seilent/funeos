@@ -103,6 +103,7 @@ constexpr int kGpuCountsTileGlow = 4;
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = false;
 constexpr bool kScaleRow = false;
+constexpr bool kBackgroundRow = true;
 constexpr bool kBootLogo = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;

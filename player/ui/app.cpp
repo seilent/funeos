@@ -22821,7 +22821,7 @@ void App::full_redraw(const char* site)
 
 Scheme App::pref_scheme(const Prefs& p)
 {
-    return !board::kHosted && board::kMipPan && p.background == Background::Black ? Scheme::Black : Scheme::Dark;
+    return board::kBackgroundRow && p.background == Background::Black ? Scheme::Black : Scheme::Dark;
 }
 
 void App::scheme_switch(Scheme s)

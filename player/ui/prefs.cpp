@@ -369,6 +369,8 @@ std::string prefs_text(const Prefs& p)
     kv("outputPriority", priority_word(p.output_priority));
     kv("volumeStep", std::to_string(p.volume_step));
     kv("background", kBackgrounds[(int)p.background]);
+    if (board::kBackgroundRow)
+        kv("backgroundDefault", "black");
     kv("accentOff", p.accent_off ? "on" : "off");
     kv("accentHue", std::to_string(p.accent_hue));
     kv("brightness", std::to_string(p.brightness));
@@ -545,6 +547,14 @@ bool fit_priority(Prefs& p, const PrefsRead& read, bool detect)
     if (want == p.output_priority && read.output == OutputWord::None)
         return false;
     p.output_priority = want;
+    return true;
+}
+
+bool fit_background(Prefs& p, const PrefsRead& read)
+{
+    if (!board::kBackgroundRow || read.background_default || p.background != Background::Gray)
+        return false;
+    p.background = Background::Black;
     return true;
 }
 
@@ -781,6 +791,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             steps = v == "steps";
         } else if (k == "usbPromptDefault") {
             prompt_default = v == "on";
+        } else if (k == "backgroundDefault") {
+            r.background_default = v == "black";
         } else if (!parse_int(v, n)) {
             continue;
         } else if (k == "volumeStep") {

@@ -247,15 +247,20 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     int unknown = 0;
     bool stayed = false;
     int on_line[kEqOutputs] = {-1, -1};
+    bool marked = ini_map(file("settings.ini"))["backgroundDefault"] == "black";
     for (auto& kv : backup_lines(file("settings.ini"))) {
         const std::string& k = kv.first;
         if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
-            k == "usbDebug" ||
+            k == "usbDebug" || k == "backgroundDefault" ||
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
             data_key_is(k, DataTag::Secret) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
             (k == "swapTrackKeys" && board::kFourthKey))
             continue;
+        if (k == "background" && kv.second == "gray" && !marked) {
+            stayed = stayed || known[k] != kv.second;
+            continue;
+        }
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {
             if (kv.second == "on" || kv.second == "off")
                 on_line[k == "eqOnBluetooth"] = kv.second == "on" ? 1 : 0;

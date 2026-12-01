@@ -96,6 +96,7 @@ constexpr bool kPressArriveHome = true;
 constexpr bool kTilePrewarm = true;
 constexpr bool kHasNav = false;
 constexpr bool kScaleRow = false;
+constexpr bool kBackgroundRow = true;
 constexpr bool kBootLogo = true;
 constexpr bool kRescue = true;
 constexpr int kRescueKey = KEY_PLAYPAUSE;

@@ -1316,6 +1316,7 @@ public:
     bool usb_debug_to(bool on, int64_t now);
     void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
+    static Scheme pref_scheme(const Prefs& p);
     const Prefs& prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
     int off_after_s() const { return board::kHosted ? 0 : prefs().screen_off_s; }
     int idle_after_min() const { return board::kHosted ? 0 : prefs().idle_min; }
@@ -2920,7 +2921,6 @@ private:
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw(const char* site);
     void scheme_switch(Scheme s);
-    static Scheme pref_scheme(const Prefs& p);
     void snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome = true);
     void snapshot_lift_end(int64_t now);
     void snapshot_state(int64_t now);

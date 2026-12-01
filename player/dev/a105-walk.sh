@@ -872,7 +872,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder gestures accentOff background companion; do
+    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder gestures accentOff background backgroundDefault companion; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -2053,6 +2053,7 @@ restart() {
     stop_player || { say "WALK_STOP funeos did not stop for the restart"; exit 5; }
     [ -z "$1" ] || true > "$V/$1" || { say "WALK_STOP the write of $V/$1 failed"; exit 5; }
     [ -n "$2" ] && setkey "$2"
+    [ -n "$3" ] && setkey "$3"
     volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the restart write"; exit 5; }
     gl0=$(logsize)
     start_player || { say "WALK_STOP funeos not up after the restart"; exit 5; }
@@ -2498,7 +2499,7 @@ look_route() {
     noplay start
     for sc in gray black; do
         for pg in hub albcol queue settings; do
-            restart "" "background=$sc"
+            restart "" "background=$sc" "backgroundDefault=black"
             say "WALK_LOOK $sc-$pg: background=$sc"
             gpu_wait
             wake

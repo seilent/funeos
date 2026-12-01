@@ -52,7 +52,7 @@ struct Prefs {
     int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
     bool accent_off = false;
-    Background background = Background::Gray;
+    Background background = board::kBackgroundRow ? Background::Black : Background::Gray;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
     SaverMode saver_mode = SaverMode::On;
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
@@ -187,11 +187,13 @@ struct PrefsRead {
     bool priority = false;
     bool saver_mode = false;
     bool lyrics_form = false;
+    bool background_default = false;
 };
 
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
 bool fit_audio(Prefs& p, const PrefsRead& read);
 bool fit_priority(Prefs& p, const PrefsRead& read, bool detect);
+bool fit_background(Prefs& p, const PrefsRead& read);
 
 class PrefStore {
 public:

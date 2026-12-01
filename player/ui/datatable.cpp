@@ -35,6 +35,7 @@ const std::vector<DataKey>& data_keys()
         {"outputPriority", D, false, true},
         {"volumeStep", U},
         {"background", U},
+        {"backgroundDefault", U},
         {"accentOff", U},
         {"accentHue", U},
         {"brightness", D},

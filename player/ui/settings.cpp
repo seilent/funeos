@@ -394,7 +394,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
     if (!host && *board::kLed && info_.led)
         row(Key::Led, "led", led_word(prefs_.led), false);
-    if (!host && board::kMipPan)
+    if (board::kBackgroundRow)
         row(Key::Background, "background", kBackgroundNames[(int)prefs_.background], false);
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;

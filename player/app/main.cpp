@@ -2904,6 +2904,7 @@ std::string battery_line() { return "battery under " + std::to_string(update_bat
 
 int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
+    set_ui_scheme(App::pref_scheme(Prefs{}));
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), false))
         return 1;
@@ -3030,6 +3031,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
         sigaddset(&mask, sig);
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
+    set_ui_scheme(App::pref_scheme(Prefs{}));
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
@@ -11077,7 +11079,8 @@ int main(int argc, char** argv)
     {
         Prefs fit = prefs.get();
         bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
-        if (audio || priority)
+        bool ground = fit_background(fit, prefs.read());
+        if (audio || priority || ground)
             prefs.fit(fit);
     }
     int jack_fd = -1;

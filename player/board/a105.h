@@ -260,6 +260,7 @@ constexpr int64_t kGpuBeginMs = 50;
 constexpr int kGpuHolds = 3;
 constexpr long kGpuPoolKb = 163840;
 constexpr std::array<int64_t, 3> kGlRetryNs{10000000000, 20000000000, 40000000000};
+constexpr GlLoss kGlLoss = GlLoss::Cpu;
 constexpr GlRoute kGlRoutes[] = {GlRoute::CpuFrame, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,
                                  GlRoute::CpuFrame, GlRoute::CpuRun, GlRoute::CpuFrame, GlRoute::LastWhole};
 constexpr uint32_t kGlNeed = 3;

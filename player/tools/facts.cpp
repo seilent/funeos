@@ -22,7 +22,7 @@ constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{
 constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
     kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
-    kGlRetryNs{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{};
+    kGlRetryNs{}, kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{};
 }
 using namespace absent;
 }
@@ -182,6 +182,34 @@ const char* name(board::BackendKind v)
         return "CpuSession";
     case board::GlRoute::LastWhole:
         return "LastWhole";
+    case board::GlRoute::Held:
+        return "Held";
+    case board::GlRoute::End:
+        return "End";
+    case board::GlRoute::Layer:
+        return "Layer";
+    }
+    return nullptr;
+}
+
+[[maybe_unused]] const char* name(board::GlLoss v)
+{
+    switch (v) {
+    case board::GlLoss::Cpu:
+        return "Cpu";
+    case board::GlLoss::End:
+        return "End";
+    }
+    return nullptr;
+}
+
+[[maybe_unused]] const char* name(board::GlLoader v)
+{
+    switch (v) {
+    case board::GlLoader::Bgal:
+        return "Bgal";
+    case board::GlLoader::Dl:
+        return "Dl";
     }
     return nullptr;
 }
@@ -378,6 +406,7 @@ int values()
     FD_TRAIT(kGlHelperNodes) FD_TRAIT(kGlPlayerRefuse) FD_TRAIT(kGpuUpRate) FD_TRAIT(kGpuFrameUs)
     FD_TRAIT(kGpuDelta0KiB) FD_TRAIT(kGpuRestMs) FD_TRAIT(kGpuUpTick) FD_TRAIT(kGpuPaintRate) FD_TRAIT(kGpuPaintTick)
     FD_TRAIT(kGpuBeginMs) FD_TRAIT(kGpuHolds) FD_TRAIT(kGpuPoolKb) FD_TRAIT(kGlRetryNs) FD_TRAIT(kGlRoutes)
+    FD_TRAIT(kGlLoss)
     FD_TRAIT(kGlNeed) FD_TRAIT(kGlExts) FD_TRAIT(kGlFragHigh) FD_TRAIT(kGlBoard)
     FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)

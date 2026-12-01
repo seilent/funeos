@@ -4,7 +4,9 @@
 namespace fd::board {
 
 enum class GlKey { NotUp, Lost, Holds, Lead, Post, Cap, Part, Stale };
-enum class GlRoute { CpuFrame, CpuRun, CpuSession, LastWhole };
-enum GlBoard : uint32_t { kGlBoardA105 = 1 };
+enum class GlRoute { CpuFrame, CpuRun, CpuSession, LastWhole, Held, End, Layer };
+enum class GlLoss { Cpu, End };
+enum class GlLoader { Bgal, Dl };
+enum GlBoard : uint32_t { kGlBoardA105 = 1, kGlBoardA30 = 2 };
 
 }

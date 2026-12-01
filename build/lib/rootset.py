@@ -669,10 +669,15 @@ DIRS = {
 BOOT = {"player": ["etc/init.d/S35_funeos_data", "etc/init.d/S36_funeos_logo"]}
 OVERLAYS = {"player": ["build/rootfs", "build/ap80/rootfs"], "adb": ["build/ap80/adb"]}
 REPLACED_OK = {}
+STR_SETTINGS = {f"usr/resource/str/{d}/settings.ini" for d in (
+    "english", "french", "german", "italy", "japanese", "korean", "poland", "russian", "simplified_chinese", "spain",
+    "thai", "traditional_chinese")}
 NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
                                "usr/bin/bt_deamon", "usr/bin/bt_disable", "usr/bin/bt_enable"},
+        "overlay usr/bin/funeos.sh": STR_SETTINGS,
+        "overlay usr/libexec/funeos-datafw": STR_SETTINGS,
     },
 }
 SVC_DIR = "usr/libexec/funeos-svc"

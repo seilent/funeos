@@ -22,7 +22,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
     rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard rescan:500:rebuild settings:500:scanning settings:500:notread settings:500:notread:50000 settings:500:notread:3:blur
     mount:64:bootknown mount:500:bootknown mount:600:bootapply mount:64:bootnew
-    poweroff:500 poweroff:500:update poweroff:500:battery poweroff:500:wait poweroff:500:abandon
+    poweroff:500:update poweroff:500:wait poweroff:500:abandon
     note:500:0 note:500:1 note:500:2 note:500:3
     note:500:4 note:500:7 lowbatt:500 powerusb:500 toast:150 toast:2000 eqmissing:1000 settings:500 settings:500:8 settings:500:bottom
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
@@ -181,8 +181,7 @@ shot_list+=("${search_list[@]}")
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
     settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold
-    settings:500:editkey:powermenu:hold:menuoff poweroff:500:hold:menuoff poweroff:500:holdfmt:menuoff
-    poweroff:500:holdoff:menuoff storage:500:hold:menuoff settings:1200:powermenu settings:1200:powermenu:menuoff
+    poweroff:500:holdfmt:menuoff storage:500:hold:menuoff settings:1200:powermenu settings:1200:powermenu:menuoff
     settings:500:editkey:powermenu:menuoff settings:1200:pivot:power:bottom:navon
     settings:1200:pivot:power:bottom:menuoff:navon)
 [[ $board == r1 || $board == a105 ]] && shot_list+=(settings:500:editkey:powermenu:navon)

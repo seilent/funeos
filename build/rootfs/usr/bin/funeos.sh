@@ -501,8 +501,8 @@ reboot_hold_ok() {
 }
 
 mt_off() {
-    echo $blv 2> /dev/null > "$bl"
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "Hold Power for 10 s to start."
+    echo $blv 2> /dev/null > "$bl"
     say "power off"
     bounded_for 5 sync
     "$r/system/bin/reboot" -p < /dev/null >> "$log" 2>&1
@@ -1337,8 +1337,8 @@ fix_card() {
         [ "$src" = "$part" ] && return 0
     done < "$r/proc/mounts"
     writer_bump
-    echo $blv 2> /dev/null > "$bl"
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
+    echo $blv 2> /dev/null > "$bl"
     rc=0
     bounded_for 90 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
         --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" || rc=$?

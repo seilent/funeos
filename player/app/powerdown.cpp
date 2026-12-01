@@ -30,11 +30,19 @@ uint32_t PresenterScreen::seq() const { return p_.posted_seq() + p_.pans(); }
 
 void PowerDown::enter(App& app, bool recovery, int64_t now, bool& lit, int64_t& light_at)
 {
-    if (recovery)
-        mk_.recovery();
-    else
+    if (!recovery) {
+        if (lit) {
+            pn_.light_off();
+            pn_.sleep(true);
+            lit = false;
+            light_at = -1;
+        }
         mk_.poweroff();
-    app.enter_power_off(recovery, now);
+        app.enter_power_off(false, now);
+        return;
+    }
+    mk_.recovery();
+    app.enter_power_off(true, now);
     if (lit && !app.screen_on()) {
         pn_.light_off();
         pn_.sleep(true);

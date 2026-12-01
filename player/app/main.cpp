@@ -2691,6 +2691,8 @@ int run_chargewait(Fonts& fonts)
             std::string c = first_line(supply + "/capacity"), v = first_line(supply + "/voltage_now");
             end = w.read(nms, c.empty() ? -1 : atoi(c.c_str()), v.empty() ? -1 : atoll(v.c_str()),
                          first_line(board::kUsbOnline) == "1");
+            if (end != ChargeWait::End::None)
+                break;
             if (lit)
                 status();
         }
@@ -2740,6 +2742,8 @@ int run_chargewait(Fonts& fonts)
         if (lit && !p.lost() && page.animating(nms) && p.claim())
             page.frame(nms, p);
     }
+    if (lit && !quit && end == ChargeWait::End::PowerOff)
+        p.sleep(true);
     log_info("funeos: charge wait ends, %s\n", quit                                 ? "stopped"
                                                 : end == ChargeWait::End::Reboot ? "reboot"
                                                                                  : "power off");
@@ -4985,36 +4989,26 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         app.set_sys(&shot_sys);
         int ms = num(1, 500);
         if (kind == "poweroff") {
-            std::string how = f.size() > 2 ? f[2] : "off";
+            std::string how = f.size() > 2 ? f[2] : "";
             shot_sys.live = true;
-            if (how == "update" || how == "battery") {
-                acts.push_back({1000, [&, how](int) {
-                                    shot_sys.recovery = how == "update";
+            if (how == "update") {
+                acts.push_back({1000, [&](int) {
+                                    shot_sys.recovery = true;
                                     shot_sys.wanted = true;
                                 }});
                 end = 1000 + ms;
-            } else if (how == "hold" || how == "holdfmt" || how == "holdoff") {
-                if (how == "holdfmt")
-                    acts.push_back({800, [&](int) { shot_sys.fmt = true; }});
-                if (how == "holdoff")
-                    key(800, Ev::PowerTap);
+            } else if (how == "holdfmt") {
+                acts.push_back({800, [&](int) { shot_sys.fmt = true; }});
                 key(1600, Ev::PowerHold);
                 end = 1600 + ms;
-            } else {
-                bool usb = how == "wait" || how == "abandon";
-                int at = 1000;
-                if (usb) {
-                    acts.push_back({1000, [&](int) { shot_sys.exp = true; }});
-                    at = 1800;
-                }
-                key(at, Ev::PowerHold);
-                at = knob(at + 600, 2);
+            } else if (how == "wait" || how == "abandon") {
+                acts.push_back({1000, [&](int) { shot_sys.exp = true; }});
+                key(1800, Ev::PowerHold);
+                int at = knob(2400, 2);
                 key(at, Ev::KnobSelect);
-                if (usb) {
-                    key(at + 600, Ev::KnobCcw);
-                    key(at + 700, Ev::KnobSelect);
-                    at += 700;
-                }
+                key(at + 600, Ev::KnobCcw);
+                key(at + 700, Ev::KnobSelect);
+                at += 700;
                 if (how == "abandon") {
                     acts.push_back({at + 300, [&](int t) {
                                         shot_sys.pending = false;
@@ -5023,6 +5017,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                     at += 300;
                 }
                 end = at + ms;
+            } else {
+                fprintf(stderr, "funeos: poweroff shot takes update, wait, abandon or holdfmt\n");
+                return 2;
             }
         } else if (kind == "mount" && boot) {
             std::string how = f[2];
@@ -9613,7 +9610,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         end = at + num(1, 500);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
-                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold], poweroff:MS[:off|update|battery|wait|abandon|hold|holdfmt|holdoff], note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "

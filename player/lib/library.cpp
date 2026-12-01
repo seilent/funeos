@@ -705,6 +705,15 @@ void Library::run()
         if (cards_)
             store_.prune(dir_);
         found_ = 0;
+        so.on_file = [this, &cur](const std::atomic<bool>& cancel) {
+            if (cancel.load())
+                return;
+            std::unique_lock<std::mutex> l(mu_);
+            if (!artists_want_ || !cur || !cur->tracks())
+                return;
+            l.unlock();
+            publish_artists(cur);
+        };
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         if (st.raw_failed)

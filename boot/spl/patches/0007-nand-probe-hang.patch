@@ -1,0 +1,23 @@
+Subject: nand: hang on a failed chip probe
+
+spinand_init returned -ENODEV when no record matched the chip id and sfc_init
+went on with no chip record (spl_sfc_nand_v2.c:465), so the next load read
+through a NULL record. It hangs at the probe.
+
+diff --git a/common/spl/spl_sfc_nand_v2.c b/common/spl/spl_sfc_nand_v2.c
+index 7ab5720..14fdb2d 100644
+--- a/common/spl/spl_sfc_nand_v2.c
++++ b/common/spl/spl_sfc_nand_v2.c
+@@ -458,11 +458,8 @@ int spinand_init(void)
+ 	struct jz_sfc sfc;
+ 	unsigned int x;
+ 
+-	/*
+-	 * Probe nand vid/pid
+-	 */
+ 	if(spinand_probe_id(&sfc))
+-		return -ENODEV;
++		hang();
+ 	/* disable write protect */
+ 	x = 0;
+ 	SFC_SEND_COMMAND(&sfc, SPINAND_CMD_SET_FEATURE, 1, SPINAND_ADDR_PROTECT, 1, 0, 1, 1);

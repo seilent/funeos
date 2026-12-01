@@ -60,7 +60,7 @@ export class Shell {
 
   escNote() {
     clearTimeout(this.escT);
-    const on = !!document.fullscreenElement;
+    const on = !!document.fullscreenElement && !!this.cur && this.cur.page === 'nowplaying';
     this.esc.classList.toggle('on', on);
     this.esc.classList.remove('out');
     if (on)
@@ -171,8 +171,10 @@ export class Shell {
   render(entering) {
     const p = this.pages.get(this.cur.page);
     this.frame.dataset.page = this.cur.page;
-    if (this.cur.page !== 'nowplaying' && document.fullscreenElement)
-      document.exitFullscreen();
+    if (this.cur.page !== 'nowplaying') {
+      clearTimeout(this.escT);
+      this.esc.classList.remove('on');
+    }
     this.drawPivots();
     this.drawBack();
     clear(this.content);

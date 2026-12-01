@@ -177,6 +177,19 @@ search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana sea
     search:500:play search:500:playalbums)
 shot_list+=("${search_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
+[[ $board == dx160 || $board == a30 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
+[[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
+    settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold
+    settings:500:editkey:powermenu:hold:menuoff poweroff:500:hold:menuoff poweroff:500:holdfmt:menuoff
+    poweroff:500:holdoff:menuoff storage:500:hold:menuoff settings:1200:powermenu settings:1200:powermenu:menuoff
+    settings:500:editkey:powermenu:menuoff settings:1200:pivot:power:bottom:navon
+    settings:1200:pivot:power:bottom:menuoff:navon)
+[[ $board == r1 || $board == a105 ]] && shot_list+=(settings:500:editkey:powermenu:navon)
+[[ $board == v1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom:menuoff:sleepflag
+    settings:1200:powermenu:sleepflag settings:1200:powermenu:menuoff:sleepflag
+    settings:500:editkey:powermenu:menuoff:sleepflag)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:recovery:menuoff)
 sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus:dsdoutput settings:500:focus:crossfeed
     settings:500:focus:tube settings:500:focus:width settings:500:focus:replaygain settings:500:focus:resume
     settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:samplerate:nooutput

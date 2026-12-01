@@ -35671,6 +35671,7 @@ void App::np_glyph_tick()
                 m.np_leave_r = m.np_leave_r.unite(b);
         }
     };
+    uint32_t lwas = buf_gen(content_);
     if (t8 && now_ - move_.t0() < ms(tok::motion_t8OutEnd)) {
         leave();
         page();
@@ -35680,7 +35681,7 @@ void App::np_glyph_tick()
     }
     if (t8 && !lv.empty()) {
         np_part_srcs(true, lv);
-        np_land_cols(true, 0, lv.y0, lv.y1);
+        np_land_cols(true, lwas, lv.y0, lv.y1);
     }
     if (!t8 && !home && !g.empty() && m.np_whole) {
         np_part_srcs(false, g);

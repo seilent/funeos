@@ -976,7 +976,25 @@ bool LinkSession::push(uint8_t type, const LinkWriter& body, int64_t now)
             }
         }
     }
+    bool carry = false;
+    if (type == proto::msg::SETTINGS)
+        for (size_t i = 0; i < out_.size();) {
+            size_t j = i + 1;
+            while (j < out_.size() && (out_[j].type == proto::msg::LIVE || out_[j].type == proto::msg::SVC_STATE))
+                j++;
+            const Out& o = out_[i];
+            if (o.type == proto::msg::SETTINGS && o.keep && !o.reply && o.sent == 0 &&
+                (j == out_.size() || (out_[j].type == proto::msg::SETTINGS && !out_[j].reply))) {
+                carry = carry || j == out_.size();
+                queued_ -= o.bytes.size();
+                out_.erase(out_.begin() + (long)i);
+            } else {
+                i++;
+            }
+        }
     send(type, 0, next_seq(), body.data(), now);
+    if (carry && !out_.empty())
+        out_.back().keep = true;
     return fd_ >= 0;
 }
 

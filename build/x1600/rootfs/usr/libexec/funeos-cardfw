@@ -1605,7 +1605,7 @@ cmd_usbdebug() {
 }
 
 cmd_tar() {
-    local s m x w p f tab=${1:-$r/etc/funeos/datatable}
+    local s m x w p f g q tab=${1:-$r/etc/funeos/datatable}
     [ $# -le 1 ] || usage
     grep -q '^path secret ' "$tab" 2> /dev/null || { say "no data table $tab"; return 1; }
     set --
@@ -1616,7 +1616,14 @@ cmd_tar() {
             never) set -- "$@" --exclude "$x" ;;
         esac
     done < "$tab"
-    tw=$r/tmp/funeos-cardfw.tar.$$
+    for g in "$r"/data/funeos-cardfw.tar.*; do
+        q=${g##*.}
+        case $q in '' | *[!0-9]*) continue ;; esac
+        [ "$q" != $$ ] && [ -d "$g" ] && [ ! -L "$g" ] || continue
+        [ "$(find "$g" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2> /dev/null)" = "$g" ] || continue
+        kill -0 "$q" 2> /dev/null || rm -rf "${g:?}"
+    done
+    tw=$r/data/funeos-cardfw.tar.$$
     trap 'rm -rf "${tw:?}"' EXIT
     trap 'exit 1' HUP INT TERM
     mkdir -m 700 "$tw" 2> /dev/null && mkfifo "$tw/m" "$tw/s" 2> /dev/null || { say "tar work dir not made"; return 1; }

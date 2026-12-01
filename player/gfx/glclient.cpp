@@ -975,7 +975,8 @@ bool GlClient::wait_frame(uint32_t seq)
 
 bool GlClient::import(uint32_t id, int dmabuf, uint32_t w, uint32_t h, uint32_t pitch, uint32_t fourcc, gp::Role role)
 {
-    if (state_ != GlState::Up || id == 0 || dmabuf < 0 || imps_.count(id))
+    if (state_ != GlState::Up || id == 0 || (dmabuf < 0 && (board::kGlUpSpans == 0 || role == gp::Role::Layer)) ||
+        imps_.count(id))
         return false;
     gp::Import m;
     m.id = id;
@@ -1046,8 +1047,12 @@ bool GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
             return false;
         pend_flush_ = false;
     }
-    if (!send(&f, n))
+    if constexpr (board::kGlUpSpans > 0) {
+        if (!send_spans(f, n))
+            return false;
+    } else if (!send(&f, n)) {
         return false;
+    }
     Pend p;
     p.seq = seq;
     p.late_at = t + cfg_.late_ns;

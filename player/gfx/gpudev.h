@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <string>
 #include <time.h>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -16,7 +17,7 @@ namespace fd {
 
 struct PanDone;
 
-using GpuAlloc = DrmDumb;
+using GpuAlloc = std::conditional_t<(board::kGlUpSpans > 0), ShmFile, DrmDumb>;
 
 constexpr uint64_t kGpuPage = 4096;
 
@@ -39,7 +40,15 @@ inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targ
     return n;
 }
 
-class GpuDevice {
+template <int N> struct GpuTails {
+    std::vector<glproto::SpansT<N>> tails_, tails_out_;
+    std::vector<glproto::Span> lost_spans_;
+};
+
+template <> struct GpuTails<0> {
+};
+
+class GpuDevice : GpuTails<board::kGlUpSpans> {
 public:
     void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);
     std::vector<SlotBuf> gpu_pool(std::vector<int>* cls = nullptr) const;
@@ -115,6 +124,13 @@ private:
     void gpu_flip();
     void gpu_retire();
     void gpu_lost(const GlClient& g);
+    void gpu_spans_open();
+    void gpu_spans_post();
+    void gpu_spans_back();
+    void gpu_spans_swap();
+    void gpu_spans_next(GlClient& g, size_t i);
+    void gpu_spans_lost(size_t i);
+    void gpu_spans_drop();
 
     GpuAlloc alloc_;
     GpuBuf gbuf_[3];

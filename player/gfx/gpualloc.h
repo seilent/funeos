@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 
 #include "canvas.h"
 #include "drm.h"
@@ -22,6 +23,7 @@ class DrmDumb {
 public:
     static constexpr uint32_t kPitchAlign = 64;
     static constexpr int kWidthAlign = 16;
+    static constexpr bool kTargetPx = true;
 
     void attach(int fd, DrmIoctl io, DrmMap map, bool own)
     {
@@ -40,6 +42,23 @@ private:
     DrmIoctl io_ = nullptr;
     DrmMap map_ = nullptr;
     bool own_ = false;
+};
+
+class ShmFile {
+public:
+    static constexpr uint32_t kPitchAlign = 4;
+    static constexpr int kWidthAlign = 1;
+    static constexpr bool kTargetPx = false;
+
+    void attach(const char* dir) { dir_ = dir; }
+    bool make(GpuBuf& b, int w, int h, GpuUse use);
+    void free(GpuBuf& b);
+    static constexpr void wrote(GpuBuf&, Rect) {}
+    static constexpr void read(GpuBuf&) {}
+
+private:
+    std::string dir_;
+    uint32_t made_ = 0;
 };
 
 }

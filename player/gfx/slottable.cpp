@@ -264,6 +264,8 @@ void SlotTable::flat(int slot, int j, uint32_t seq)
     sl.band = -1;
     sl.b[j].whole = true;
     sl.b[j].last = seq;
+    if constexpr (board::kGlUpSpans > 0)
+        span_clear(sl.b[j]);
 }
 
 void SlotTable::flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t version)
@@ -287,6 +289,8 @@ void SlotTable::ring(int slot, int j, int w, int h)
     h = std::min(h, b.h);
     if (!b.px || w <= 0 || h <= 0)
         return;
+    if constexpr (board::kGlUpSpans > 0)
+        span_ring(slot, j);
     std::fill(b.px, b.px + w, 0u);
     std::fill(b.px + (size_t)(h - 1) * b.stride, b.px + (size_t)(h - 1) * b.stride + w, 0u);
     for (int y = 1; y < h - 1; y++)
@@ -347,6 +351,8 @@ bool SlotTable::resolve(GlFrameCmd& c)
 
 void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
 {
+    if constexpr (board::kGlUpSpans > 0)
+        span_emit(c);
     for (uint32_t d = 0; d < c.count; d++) {
         c.draws[d].dirty = 0;
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {

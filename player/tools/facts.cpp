@@ -441,6 +441,7 @@ int values()
     pred("hosted", board::kHosted);
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
     pred("rescue", board::kRescue);
+    pred("spans", board::kGlUpSpans > 0);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }
 #endif

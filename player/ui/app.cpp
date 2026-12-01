@@ -3738,9 +3738,9 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpText] = {gl::kScreenSlotW, NowPlaying::kTextBoxH + 2};
     s[kClsNpGlow] = {gl::kScreenSlotW, NowPlaying::kGlowBoxH + 2};
     s[kClsNpMix] = {kGpuPackW, kGpuPackH, true};
-    s[kClsNpMix].group = true;
+    s[kClsNpMix].group = board::kGlUpSpans == 0;
     s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};
-    s[kClsNpSnap].group = true;
+    s[kClsNpSnap].group = board::kGlUpSpans == 0;
     for (int c = 0; c < kGpuClasses; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
     return s;

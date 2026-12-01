@@ -126,7 +126,7 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case kGpuProbeKey:
         return {kClsScreen, 2};
     case gl::Np:
-        return {kClsNpSnap, 1};
+        return {kClsNpSnap, board::kGlUpSpans > 0 ? 2 : 1};
     case gl::Under:
         return {kClsScreen, 1};
     case gl::MenuL1:

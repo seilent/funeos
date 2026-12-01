@@ -246,3 +246,4 @@ pred gl 0
 pred hosted 1
 pred net 0
 pred rescue 0
+pred spans 0

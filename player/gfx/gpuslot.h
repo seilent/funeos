@@ -5,6 +5,7 @@
 
 #include "canvas.h"
 #include "glcmd.h"
+#include "glproto.h"
 
 namespace fd {
 
@@ -59,7 +60,22 @@ struct SlotDamage {
     bool (*base)(const void* ctx, uint32_t layer, Rect& out, uint32_t& version) = nullptr;
 };
 
-class SlotTable {
+template <int N> struct SlotSpans {
+    Rect sp[kGpuBands];
+    int nsp = 0;
+};
+
+template <> struct SlotSpans<0> {
+};
+
+template <int N> struct SlotTail {
+    glproto::SpansT<N> tail_;
+};
+
+template <> struct SlotTail<0> {
+};
+
+class SlotTable : SlotTail<board::kGlUpSpans> {
 public:
     void open(const std::vector<int>& slot_bufs);
     void assign(int slot, const SlotBuf* b, int n);
@@ -87,6 +103,9 @@ public:
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
     void redirty(const uint32_t* ids, size_t n);
+    void spans(int slot, Rect dirty, const Rect* paid, int fold);
+    void respan(const glproto::Span* s, size_t n);
+    const glproto::Spans& tail() const;
 #ifndef FD_ALSA
     bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
 #endif
@@ -95,7 +114,7 @@ public:
     uint32_t guard_misses() const { return guard_; }
 
 private:
-    struct Rec : SlotBuf {
+    struct Rec : SlotBuf, SlotSpans<board::kGlUpSpans> {
         uint32_t last = 0;
         bool dirty = false, whole = false;
         uint32_t layer = 0, version = 0;
@@ -110,6 +129,12 @@ private:
         Rect wbase[2], wwait[2];
         bool wspan[2] = {};
     };
+
+    void span_add(Rec& b, Rect r, int fold);
+    void span_join(Rec& b, Rect r);
+    void span_clear(Rec& b);
+    void span_emit(const GlFrameCmd& c);
+    void span_ring(int slot, int j);
 
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_;

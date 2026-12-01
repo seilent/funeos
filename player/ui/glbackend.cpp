@@ -547,6 +547,9 @@ bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint3
 {
     snap_ = SnapWhy{};
     snap_.step = 1;
+    if constexpr (board::kGlUpSpans > 0)
+        if (!shape(key).group)
+            return false;
     if (!up() || !bind(key, 2))
         return false;
     uint32_t done = p_->gpu_done_seq();
@@ -639,6 +642,8 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
 {
     if (!open_)
         return;
+    if constexpr (board::kGlUpSpans > 0)
+        table_.spans(key, dirty, paid, gpu_fold_rows(shape(key)));
     table_.wrote(key, dirty, whole, bytes, paid);
     if (key <= 0 || key >= (int)ink_.size())
         return;
@@ -1168,6 +1173,9 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
 bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
 {
     GpuMix r;
+    if constexpr (board::kGlUpSpans > 0)
+        if (!shape(key).group)
+            return false;
     if (!twins_ || !twins_->mix_recipe(version, r) || r.n < 1 || !up() || !bind(key, 2))
         return false;
     GlFrameCmd c;

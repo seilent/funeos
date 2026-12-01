@@ -221,7 +221,7 @@ trait kRecoveryNames {""}
 trait kUpdateProduct ""
 trait kDeviceName "fune a30"
 trait kUsbMaker "fune"
-trait kGpuCounts {16,2,2,2,2,8,4,16,4,2,6,2,2,2,2,2,6,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,2,2,2}
+trait kGpuCounts {16,2,2,2,2,8,4,16,4,2,6,2,2,2,2,2,6,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,2}
 trait kGpuCountsTileGlow 4
 trait kGlId 1030
 trait kGlLibDir "/system/lib"
@@ -280,3 +280,4 @@ pred gl 0
 pred hosted 0
 pred net 0
 pred rescue 0
+pred spans 1

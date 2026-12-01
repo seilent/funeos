@@ -73,8 +73,9 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     for (int i = 0; i < ng; i++) {
         GpuBuf& b = gbuf_[i];
         b.id = id++;
-        for (int y = 0; ok && y < kPortraitH; y++)
-            fill_px(b.px + (size_t)y * (b.pitch / 4), 0, kPortraitW);
+        if constexpr (GpuAlloc::kTargetPx)
+            for (int y = 0; ok && y < kPortraitH; y++)
+                fill_px(b.px + (size_t)y * (b.pitch / 4), 0, kPortraitW);
     }
     uint64_t pool = 0;
     for (int i = 0; i < ng; i++)
@@ -117,6 +118,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     }
     mail_.reserve(kGlInFlight);
     mail_out_.reserve(kGlInFlight);
+    if constexpr (board::kGlUpSpans > 0)
+        gpu_spans_open();
     dropped_.reserve(kGlInFlight * kGlMaxDraws * kGlSrcs);
     for (int i = 0; i < ng; i++)
         s.scan_target(i, gbuf_[i]);
@@ -192,6 +195,8 @@ void GpuDevice::gpu_service()
     {
         auto lk = s.scan_lock();
         mail.swap(mail_);
+        if constexpr (board::kGlUpSpans > 0)
+            gpu_spans_swap();
         flat_out_ = flat_;
         imports = g.state() == GlState::Up && !gpu_imported_;
         gpu_imported_ = gpu_imported_ || imports;
@@ -215,6 +220,8 @@ void GpuDevice::gpu_service()
             for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
                 bad = bad || std::find(flat_bad_.begin(), flat_bad_.end(), c.draws[d].src[k]) != flat_bad_.end();
         bool flat = std::find(flat_out_.begin(), flat_out_.end(), mail[i].first) != flat_out_.end();
+        if constexpr (board::kGlUpSpans > 0)
+            gpu_spans_next(g, i);
         if (bad || g.state() != GlState::Up || !g.frame(mail[i].first, c)) {
             lost.push_back(i);
             if (flat)
@@ -250,6 +257,8 @@ void GpuDevice::gpu_service()
             for (uint32_t d = 0; d < c.count; d++)
                 for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
                     dropped_.push_back(c.draws[d].src[k]);
+            if constexpr (board::kGlUpSpans > 0)
+                gpu_spans_lost(li);
             auto at = std::find(flat_.begin(), flat_.end(), seq);
             if (at != flat_.end()) {
                 flat_.erase(at);
@@ -453,6 +462,8 @@ void GpuDevice::gpu_retire()
     gpu_gone_ = true;
     gpu_up_ = false;
     mail_.clear();
+    if constexpr (board::kGlUpSpans > 0)
+        gpu_spans_drop();
     flat_.clear();
     int pb = 0;
     bool pend = s.scan_pending(&pb);
@@ -484,6 +495,8 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
         return GpuPost::Gone;
     table_->redirty(dropped_.data(), dropped_.size());
     dropped_.clear();
+    if constexpr (board::kGlUpSpans > 0)
+        gpu_spans_back();
     gwhy_ = GpuWhy::Down;
     if (!gpu_up_)
         return GpuPost::Gone;
@@ -538,6 +551,8 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     gscope_ = s.scan_scope();
     gafter_ = true;
     mail_.push_back({seq, c});
+    if constexpr (board::kGlUpSpans > 0)
+        gpu_spans_post();
 #ifndef FD_ALSA
     if (keep_posted_) {
         if (!posted_)
@@ -594,6 +609,8 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     flat_.push_back(seq);
     gpu_done_store();
     mail_.push_back({seq, c});
+    if constexpr (board::kGlUpSpans > 0)
+        gpu_spans_post();
     gstats_.flats++;
     s.scan_wake();
     return GpuPost::Posted;

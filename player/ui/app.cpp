@@ -8367,6 +8367,17 @@ void App::undo_lyrics()
     full_redraw("undo_lyrics");
 }
 
+void App::undo_lyrics_hold(int64_t at)
+{
+    if (lyrics_hold_at_ < 0)
+        return;
+    bool same = at - lyrics_hold_at_ == ms(tok::input_knobHoldLongMs) - ms(tok::input_knobHoldMs);
+    lyrics_hold_at_ = -1;
+    lyr_want_hold_ = -1;
+    if (same && phase_ == Phase::Np)
+        undo_lyrics();
+}
+
 int64_t App::saver_line_due() const
 {
     if (!player_ || phone_.active || !player_->playing() || player_->position_held() || lyrics_.track != player_->track() ||
@@ -8898,7 +8909,7 @@ void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> 
     begin_overlay(Over::Dialog, now);
 }
 
-void App::open_power(int64_t now)
+void App::open_power_menu(int64_t now)
 {
     if (board::kHosted || !page_settled() || over_ != Over::None)
         return;
@@ -8938,12 +8949,35 @@ void App::power_off_item(int64_t now)
         toast_.show(now, "formatting", "");
 }
 
-void App::enter_power_off(bool update, int64_t now)
+void App::hold_power_off(const Event& e, int64_t now)
 {
-    po_update_ = update;
-    if (po_)
-        return;
-    now_ = now;
+    undo_lyrics_hold(e.ms);
+    wake(now);
+    if (!(sys_ && sys_->formatting())) {
+        if (over_motion())
+            overlay_land(now);
+        if (turning())
+            turn_land(now);
+        else if (pan_settling() && over_ == Over::None)
+            pan_land(now);
+        close_guard(now, false);
+        if (over_ == Over::Dialog)
+            dialog_cancel(now);
+        if (boot_logo_shown())
+            boot_end(false, now);
+        if (over_ == Over::PullDown)
+            drop_pulldown();
+        if (over_ == Over::Volume)
+            vol_.dismiss();
+        close_for_power_off(now);
+        if (saver_.shown())
+            hide_saver(now, Hide::Fade);
+    }
+    power_off_item(now);
+}
+
+void App::close_for_power_off(int64_t now)
+{
     kbd_.close();
     adjust_close(true, now);
     close_value_sheet(true, true, now);
@@ -8953,6 +8987,15 @@ void App::enter_power_off(bool update, int64_t now)
         pull_.dismiss();
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
+}
+
+void App::enter_power_off(bool update, int64_t now)
+{
+    po_update_ = update;
+    if (po_)
+        return;
+    now_ = now;
+    close_for_power_off(now);
     land_saver();
     cancel_touch();
     po_ = true;
@@ -12537,7 +12580,7 @@ bool App::lock_event(const Event& e, int64_t now)
         screen_off(now);
         return true;
     case Ev::PowerHold:
-        open_power(now);
+        open_power_menu(now);
         return true;
     default:
         return true;
@@ -21004,6 +21047,12 @@ void App::handle(Event e, int64_t now)
     }
     if (touch && vol_drop(e))
         return;
+    if (e.kind == Ev::PowerHold && !board::kHosted &&
+        !(settings_.editing() && settings_.edit_key() == SettingsPage::Key::PowerMenu ? settings_.original().power_menu
+                                                                                       : prefs().power_menu)) {
+        hold_power_off(e, now);
+        return;
+    }
     if (off_) {
         if (hold_end) {
             end_hold(hb, now);
@@ -21081,13 +21130,8 @@ void App::handle(Event e, int64_t now)
             lyrics_hold_at_ = e.ms;
         return;
     }
-    if (e.kind == Ev::PowerHold && lyrics_hold_at_ >= 0) {
-        bool same = e.ms - lyrics_hold_at_ == ms(tok::input_knobHoldLongMs) - ms(tok::input_knobHoldMs);
-        lyrics_hold_at_ = -1;
-        lyr_want_hold_ = -1;
-        if (same && phase_ == Phase::Np)
-            undo_lyrics();
-    }
+    if (e.kind == Ev::PowerHold)
+        undo_lyrics_hold(e.ms);
     bool step = e.src == Src::Board && (e.kind == Ev::Prev || e.kind == Ev::Next);
     if (step && adjust_coarse()) {
         adjust_step(adj_side_, e.kind == Ev::Next ? 1 : -1, true, now);
@@ -21173,7 +21217,7 @@ void App::handle(Event e, int64_t now)
     }
     bool home = phase_ == Phase::Home || phase_ == Phase::HomeEnter;
     if (e.kind == Ev::PowerHold) {
-        open_power(now);
+        open_power_menu(now);
         return;
     }
     if (storage_) {

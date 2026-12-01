@@ -408,7 +408,7 @@ void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vec
         app.open_jump(ms);
         break;
     case SPower:
-        app.open_power(ms);
+        app.open_power_menu(ms);
         break;
     case SSheet:
         if (app.hub().model() && app.hub().model()->count() &&
@@ -6916,7 +6916,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         }
         end = at + num(1, 0);
     } else if (kind == "t13" || kind == "t13x") {
-        acts.push_back({1000, [&](int t) { app.open_power(t); }});
+        acts.push_back({1000, [&](int t) { app.open_power_menu(t); }});
         end = 1000 + num(1, 0);
         if (kind == "t13x") {
             acts.push_back({1600, [&](int t) { app.close_overlay(t); }});
@@ -7843,7 +7843,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 acts.push_back({s, [&](int t) { app.open_sheet(t); }});
             } else if (c == "dialog") {
                 s = 1000;
-                acts.push_back({s, [&](int t) { app.open_power(t); }});
+                acts.push_back({s, [&](int t) { app.open_power_menu(t); }});
             } else {
                 enter_hub(kAlbumPivot);
                 s = 2600;
@@ -9444,7 +9444,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({600, [&player](int) { player.play({0}, 0); }});
             acts.push_back({700, [&app](int) { app.set_bt_sending(true); }});
         }
-        acts.push_back({1000, [&app](int t) { app.open_power(t); }});
+        acts.push_back({1000, [&app](int t) { app.open_power_menu(t); }});
         acts.push_back({1800, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
         acts.push_back({2200, [&app](int t) { app.event({Ev::KnobSelect, t}, t); }});
         end = 2800 + num(1, 0);
@@ -9465,7 +9465,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             acts.push_back({end - 150, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(30)}, t); }});
     } else if (kind == "holdlock") {
         if (f.size() > 2 && f[2] == "menu")
-            acts.push_back({200, [&app](int t) { app.open_power(t); }});
+            acts.push_back({200, [&app](int t) { app.open_power_menu(t); }});
         acts.push_back({1000, [&app](int t) { app.event({Ev::HoldLocked, t}, t); }});
         end = 1000 + num(1, 0);
     } else if (kind == "usbdac") {

@@ -1789,7 +1789,7 @@ public:
     void land_touch(const Event& in, int64_t now);
     void show_quickplay(bool front, int64_t now);
 
-    void open_power(int64_t now);
+    void open_power_menu(int64_t now);
     void open_sheet(int64_t now);
     void open_jump(int64_t now);
     void albcol_pick_letter(int section, int64_t now);
@@ -2170,6 +2170,8 @@ private:
     uint32_t card_queue_due() const;
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);
+    void hold_power_off(const Event& e, int64_t now);
+    void close_for_power_off(int64_t now);
     void power_sync(int64_t now);
     void leave_power_off();
     void power_tick(int64_t now);
@@ -2701,6 +2703,7 @@ private:
     void land_np_fade();
     bool lyrics_toggle_key(int64_t now, bool hold);
     void undo_lyrics();
+    void undo_lyrics_hold(int64_t at);
     void end_np_fade();
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);

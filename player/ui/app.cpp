@@ -15747,7 +15747,10 @@ void App::render_storage(Canvas& c)
                        : storage_form_ == StoreForm::Usb        ? "the host has the card"
                        : storage_form_ == StoreForm::Formatting ? "formatting"
                                                                 : "working";
-    render_form(c, card ? "card" : "usb", line.c_str());
+    bool settled = (over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_;
+    render_form(c, card ? "card" : "usb", settled ? "" : line.c_str());
+    if (settled)
+        return;
     if (storage_form_ == StoreForm::Mounting) {
         draw_mount_band(c, now_, true);
         return;
@@ -17569,6 +17572,10 @@ bool App::overlay_settle(int64_t now)
 #endif
         motion_end(now);
         return false;
+    }
+    if (storage_ && (over_ == Over::Dialog || over_ == Over::Guard)) {
+        snapshot_page(now, snap_hide_, snap_covered_, snap_chrome_);
+        fonts_.begin_frame(kGlyphCap);
     }
     motion_end(now);
     over_dirty_ = true;

@@ -13,6 +13,7 @@ namespace {
 
 struct DrIo {
     Source* src = nullptr;
+    int64_t base = 0;
     bool failed = false;
 };
 
@@ -27,9 +28,10 @@ size_t src_read(void* u, void* out, size_t n)
 
 bool src_seek(void* u, int offset, int origin)
 {
-    Source* s = static_cast<DrIo*>(u)->src;
-    int64_t base = origin == 0 ? 0 : origin == 1 ? s->tell() : s->size();
-    return s->seek(base + offset);
+    DrIo* io = static_cast<DrIo*>(u);
+    Source* s = io->src;
+    int64_t from = origin == 0 ? io->base : origin == 1 ? s->tell() : s->size();
+    return s->seek(from + offset);
 }
 
 drflac_bool32 flac_seek(void* u, int offset, drflac_seek_origin o)
@@ -39,7 +41,8 @@ drflac_bool32 flac_seek(void* u, int offset, drflac_seek_origin o)
 
 drflac_bool32 flac_tell(void* u, drflac_int64* c)
 {
-    *c = static_cast<DrIo*>(u)->src->tell();
+    DrIo* io = static_cast<DrIo*>(u);
+    *c = io->src->tell() - io->base;
     return DRFLAC_TRUE;
 }
 
@@ -56,6 +59,7 @@ drwav_bool32 wav_tell(void* u, drwav_int64* c)
 
 class FlacDecoder : public Decoder {
 public:
+    explicit FlacDecoder(int64_t at) : at_(at) {}
     ~FlacDecoder() override
     {
         if (f_)
@@ -64,6 +68,11 @@ public:
     bool open(Source* src, std::string& err) override
     {
         io_.src = src;
+        io_.base = at_;
+        if (!src->seek(at_)) {
+            err = "flac seek failed";
+            return false;
+        }
         f_ = drflac_open(src_read, flac_seek, flac_tell, &io_, nullptr);
         if (!f_) {
             err = "flac open failed";
@@ -86,6 +95,7 @@ public:
 
 private:
     DrIo io_;
+    int64_t at_;
     drflac* f_ = nullptr;
 };
 
@@ -137,9 +147,9 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_flac()
+std::unique_ptr<Decoder> make_flac(int64_t at)
 {
-    return std::unique_ptr<Decoder>(new FlacDecoder());
+    return std::unique_ptr<Decoder>(new FlacDecoder(at));
 }
 
 std::unique_ptr<Decoder> make_wav()

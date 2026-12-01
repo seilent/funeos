@@ -2795,6 +2795,7 @@ void ident(const uint8_t* s, FatVolume* v)
     if (!memcmp(s + 3, "EXFAT   ", 8)) {
         v->fs = "exfat";
         v->sectors = (uint64_t)le32(s + 72) | (uint64_t)le32(s + 76) << 32;
+        v->bps = s[108] >= 9 && s[108] <= 12 ? 1u << s[108] : 0;
         v->serial = le32(s + 100);
         v->has_serial = true;
         return;
@@ -2803,6 +2804,7 @@ void ident(const uint8_t* s, FatVolume* v)
         return;
     bool f32 = !le16(s + 22) && le32(s + 36);
     v->sectors = le16(s + 19) ? le16(s + 19) : le32(s + 32);
+    v->bps = le16(s + 11);
     if (f32) {
         v->fs = "fat32";
     } else {

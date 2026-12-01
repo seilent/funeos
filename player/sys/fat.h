@@ -169,7 +169,7 @@ FatCheck fat_repair(FatReader& r, FatWriter& w, FatStore& s, uint64_t size, FatA
 size_t fat_repair_bound(uint64_t size);
 
 struct FatVolume {
-    uint32_t serial = 0, total = 0;
+    uint32_t serial = 0, total = 0, bps = 0;
     bool dirty = false, has_serial = false;
     uint64_t sectors = 0;
     std::string fp, fs, label;

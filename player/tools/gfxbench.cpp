@@ -2814,7 +2814,59 @@ void pd_forms(const std::vector<std::string>& pages)
     }
 }
 
-#ifndef FD_ROT
+constexpr int kStripCols = 8;
+bool strips_on = false;
+
+void strip_note()
+{
+    if (!strips_on)
+        return;
+    if (!board::kFbRotated) {
+        printf("strips: %s has no rotated panel memory, no strips rows\n", board::kName);
+        return;
+    }
+    printf("strips: a row ending in strips draws the frame in %d passes of %d portrait columns, memory row 0 first, "
+           "each clipped to its columns in the back buffer, copied into a %zu B scratch and turned into its memory "
+           "rows of a RAM frame of %d memory rows, all in the time; the counters and flags printed after a row include "
+           "its strip passes\n",
+           (kMemH + kStripCols - 1) / kStripCols, kStripCols, (size_t)kStripCols * kPortraitH * sizeof(uint32_t),
+           kMemH);
+}
+
+void strip_pass(const char* name, Buffer& out, const std::function<void()>& before,
+                const std::function<void(Rect)>& draw)
+{
+    if (!strips_on || !board::kFbRotated)
+        return;
+    Buffer32 mem;
+    std::vector<uint32_t> strip((size_t)kStripCols * kPortraitH);
+    std::vector<Pix> held = out.pix;
+    Surface os = out.surface();
+    Surface32 ms = mem.surface();
+    char n[128];
+    snprintf(n, sizeof n, "%s strips", name);
+    bench(n, kPx, [&] {
+        if (before)
+            before();
+        for (int m0 = 0; m0 < kMemH; m0 += kStripCols) {
+            int k = std::min(kStripCols, kMemH - m0), x0 = kMemH - m0 - k;
+            draw(Rect{x0, 0, x0 + k, kPortraitH});
+            for (int y = 0; y < kPortraitH; y++)
+                std::copy_n(os.row(y) + x0, k, strip.data() + (size_t)y * kStripCols);
+            for (int j = 0; j < k; j++)
+                copy_turn(ms.mem_row(m0 + j), strip.data() + (k - 1 - j), kStripCols, kPortraitH);
+        }
+    });
+    if (before)
+        return;
+    bool turned = true;
+    for (int y = 0; y < kPortraitH && turned; y++)
+        for (int x = 0; x < kPortraitW && turned; x++)
+            turned = ms.at(x, y) == os.at(x, y);
+    printf("%s: equal to the one pass %s, memory rows equal to the back buffer %s\n", n,
+           out.pix == held ? "yes" : "NO", turned ? "yes" : "NO");
+}
+
 std::vector<uint8_t> zk_glyphs(int w, int h)
 {
     std::vector<uint8_t> cov((size_t)w * h);
@@ -3015,12 +3067,22 @@ void zk_forms()
                 bench(name, kPx, [&] {
                     blend_scaled_rect(ls, page.mask.data(), content, ds, kScreen, f, tx, ty, tok::color_bg, a, true);
                 });
+                strip_pass(name, d, {}, [&](Rect r) {
+                    blend_scaled_rect(ls, page.mask.data(), content, ds, r, f, tx, ty, tok::color_bg, a, true);
+                });
             }
             snprintf(name, sizeof name, "zk step %s %.2f", names[kind], s);
             bench(name, kPx, [&] {
                 for (int y = 0; y < kPortraitH; y++)
                     dc.blend(Rect{0, y, kPortraitW, y + 1}, 0x101828 + (uint32_t)(y & 15), 256);
                 blend_scaled_rect(ls, page.mask.data(), content, ds, kScreen, f, tx, ty, tok::color_bg, 256, true);
+            });
+            strip_pass(name, d, {}, [&](Rect r) {
+                Canvas c(ds);
+                c.set_clip(r);
+                for (int y = 0; y < kPortraitH; y++)
+                    c.blend(Rect{0, y, kPortraitW, y + 1}, 0x101828 + (uint32_t)(y & 15), 256);
+                blend_scaled_rect(ls, page.mask.data(), content, ds, r, f, tx, ty, tok::color_bg, 256, true);
             });
         }
     }
@@ -3259,13 +3321,19 @@ void zm_np_ops(Frame& f, const ZmNp& np, const Xform& xf, int a, uint16_t id0, u
 int64_t zm_draw(const char* name, Frame& f, Buffer& out, const FrameSources& src, FrameScratch& sc,
                 Rect clip = kScreen, const std::function<void()>& before = {})
 {
-    return bench(name, kPx, [&] {
+    int64_t t = bench(name, kPx, [&] {
         if (before)
             before();
         Canvas c(out.surface());
         c.set_clip(clip);
         frame_draw(f, c, src, sc);
     });
+    strip_pass(name, out, before, [&](Rect r) {
+        Canvas c(out.surface());
+        c.set_clip(clip.intersect(r));
+        frame_draw(f, c, src, sc);
+    });
+    return t;
 }
 
 void zm_forms()
@@ -4911,6 +4979,7 @@ void zm_np_warp_lines()
             t7(ms, front, 0, false);
             named("");
             line(sc, kScreen, {});
+            strip_pass(name, out, {}, [&](Rect r) { draw(sc, r); });
             named("ref");
             line(ref, kScreen, {});
             named("cold");
@@ -5089,6 +5158,7 @@ void zm_np_warp_lines()
         t8(false);
         snprintf(name, sizeof name, "zm np close %d", ms);
         line(sc, kScreen, {});
+        strip_pass(name, out, {}, [&](Rect r) { draw(sc, r); });
         snprintf(name, sizeof name, "zm np close %d no skip", ms);
         line(ref, kScreen, {});
         snprintf(name, sizeof name, "zm np close %d cold", ms);
@@ -5581,7 +5651,7 @@ void bd_forms(const std::vector<std::string>& raws)
     char name[96];
     printf("bd: board %s, the photo fade from bg and the cross fade of two shaded frames, full screen, %d px\n",
            board::kName, kPx);
-    auto mix = [&](Buffer& b, const Image* copy, const Image& src, int a, int k) {
+    auto mix = [&](Buffer& b, const Image* copy, const Image& src, int a, int k, Rect r = kScreen) {
         BackdropProgram p;
         p.fill = p.dim = bg;
         if (copy)
@@ -5590,7 +5660,7 @@ void bd_forms(const std::vector<std::string>& raws)
         p.a[0] = a;
         p.k = k;
         Canvas c(b.surface());
-        backdrop_mix(c, {kScreen}, p);
+        backdrop_mix(c, {r}, p);
     };
     bench("bd copy rest", kPx, [&] {
         BackdropProgram p;
@@ -5606,12 +5676,15 @@ void bd_forms(const std::vector<std::string>& raws)
     for (int a : {64, 128, 192}) {
         snprintf(name, sizeof name, "bd fade a%d", a);
         bench(name, kPx, [&] { mix(out, nullptr, pa, a, 0); });
+        strip_pass(name, out, {}, [&](Rect r) { mix(out, nullptr, pa, a, 0, r); });
         printf("bd fade a%d over a frame repeating %.1f %% of its pair words\n", a, bd_repeats(pa));
         snprintf(name, sizeof name, "bd cross a%d", a);
         bench(name, kPx, [&] { mix(out, &pb, pa, a, 0); });
+        strip_pass(name, out, {}, [&](Rect r) { mix(out, &pb, pa, a, 0, r); });
     }
     snprintf(name, sizeof name, "bd cross a128 k%d", zm_np_rest());
     bench(name, kPx, [&] { mix(out, &pb, pa, 128, zm_np_rest()); });
+    strip_pass(name, out, {}, [&](Rect r) { mix(out, &pb, pa, 128, zm_np_rest(), r); });
     {
         Image f;
         f.w = kPortraitW;
@@ -5778,7 +5851,6 @@ void bd_forms(const std::vector<std::string>& raws)
         printf("pm content a%d at scale one equals the scaled loop %s\n", a, one.pix == gen.pix ? "yes" : "NO");
     }
 }
-#endif
 
 bool saver_font(const std::string& file, std::vector<uint8_t>& ttf, stbtt_fontinfo& font)
 {
@@ -6070,6 +6142,9 @@ void np_art_lines()
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "strips"))
+            strips_on = true;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "npreal") && i + 1 < argc) {
             printf("gfxbench npreal %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
@@ -6112,16 +6187,17 @@ int main(int argc, char** argv)
             np_forms();
             return 0;
         }
-#ifndef FD_ROT
         if (!strcmp(argv[i], "zk")) {
             printf("gfxbench zk %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
             cpu_clock();
+            strip_note();
             zk_forms();
             return 0;
         }
         if (!strcmp(argv[i], "bd")) {
             printf("gfxbench bd %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
             cpu_clock();
+            strip_note();
             std::vector<std::string> raws;
             for (int k = i + 1; k < argc; k++)
                 if (!strncmp(argv[k], "raw=", 4))
@@ -6132,12 +6208,12 @@ int main(int argc, char** argv)
         if (!strcmp(argv[i], "zm")) {
             printf("gfxbench zm %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
             cpu_clock();
+            strip_note();
             zm_forms();
             zm_scenes();
             zm_moves();
             return 0;
         }
-#endif
         if (!strcmp(argv[i], "saver")) {
             printf("gfxbench saver %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
             cpu_clock();
@@ -6196,6 +6272,14 @@ int main(int argc, char** argv)
         bench("memcpy 565 768 KB", kPx, [&] { memcpy(e16.data(), s16.data(), (size_t)kPx * 2); });
         bench("blend565 a 16/32", kPx, [&] { blend565_screen(s16.data(), e16.data(), 16); });
 
+        B8 a8, b8, c8, d8;
+        S8 wa = a8.surface(), wb = b8.surface(), wc = c8.surface(), wd = d8.surface();
+        for (int y = 0; y < kPortraitH; y++)
+            for (int x = 0; x < kPortraitW; x++) {
+                wa.at(x, y) = sa.at(x, y);
+                wb.at(x, y) = sb.at(x, y);
+                wc.at(x, y) = sc.at(x, y);
+            }
         std::vector<WarpRow> rows(kPortraitW);
         int persp = px(tok::motion_perspective);
         for (int ang : {0, 30, 60})
@@ -6204,20 +6288,32 @@ int main(int argc, char** argv)
                 char n[64];
                 snprintf(n, sizeof n, "warp %d deg a %d", ang, al);
                 bench(n, kPx, [&] { warp(sa, sd, rows.data(), 0x000000, al); });
+                snprintf(n, sizeof n, "8888 rows warp %d deg a %d", ang, al);
+                bench(n, kPx, [&] { warp(wa, wd, rows.data(), 0x000000, al); });
             }
         bench("scrim a 141", kPx, [&] { scrim(sa, sd, 0x000000, 141); });
+        bench("8888 rows scrim a 141", kPx, [&] { scrim(wa, wd, 0x000000, 141); });
         bench("mix a 128", kPx, [&] { mix(sa, sb, sd, 128); });
+        bench("8888 rows mix a 128", kPx, [&] { mix(wa, wb, wd, 128); });
         std::vector<uint8_t> alpha((size_t)kPx, 255);
         bench("blend_scaled_premul 0.9", kPx, [&] {
             copy_px(sd.px, sb.px, kPx);
             blend_scaled_premul(sc, alpha.data(), sd, tok::motion_nowPlayingScale, kPortraitW / 2, kPortraitH / 2, 200);
         });
+        bench("8888 rows blend_scaled_premul 0.9", kPx, [&] {
+            copy_px(wd.px, wb.px, kPx);
+            blend_scaled_premul(wc, alpha.data(), wd, tok::motion_nowPlayingScale, kPortraitW / 2, kPortraitH / 2, 200);
+        });
         bench("copy_px (premul base)", kPx, [&] { copy_px(sd.px, sb.px, kPx); });
         std::vector<SwivelCol> cols(kPortraitH);
         swivel_cols(fx_int(30), px(tok::motion_swivelHingeY), persp, cols.data());
         bench("swivel 30 deg", kPx, [&] { swivel(sa, sb, sd, cols.data(), 0x000000, 128, 200); });
+        bench("8888 rows swivel 30 deg", kPx, [&] { swivel(wa, wb, wd, cols.data(), 0x000000, 128, 200); });
         bench("coverage_scaled 0.95", kPx, [&] {
             coverage_scaled(sc, sd, kScreen, 62259, kPortraitW / 2, kPortraitH / 2, 0xFFFFFF, 200);
+        });
+        bench("8888 rows coverage_scaled 0.95", kPx, [&] {
+            coverage_scaled(wc, wd, kScreen, 62259, kPortraitW / 2, kPortraitH / 2, 0xFFFFFF, 200);
         });
         if (fb)
             fb_tests(sa);

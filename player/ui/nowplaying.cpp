@@ -1575,7 +1575,7 @@ void NowPlaying::ring_states(bool* on, const char** names, bool* text) const
 
 void NowPlaying::ring_center(int i, fx& x, fx& y) const
 {
-    x = kRingX[i];
+    x = kRingX[std::clamp(i, 0, 2)];
     y = ring_y();
 }
 
@@ -1592,7 +1592,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
         if (!ring_shown(i))
             continue;
         Ink ink(c, InkRole::Row, i ? kPartRings : kPartShuffle);
-        bool focused = !hide_focus && !title_focus_ && ring_ == i;
+        bool focused = !hide_focus && knob_shown(now) && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
         fx ra = fx_mul(rest ? rest_look_.ring[i].ra : idle, parts_.rings << 8);
         fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
@@ -2422,10 +2422,14 @@ void NowPlaying::release_presses(bool tap, int64_t now)
         mark(kSiteReleasePresses);
 }
 
+bool NowPlaying::knob_shown(int64_t now) const { return knob_at_ >= 0 && now - knob_at_ < ms(tok::motion_idle); }
+
 int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
     int64_t idle = idle_ ? -1 : input_at_ + ms(tok::motion_idle);
+    if (knob_shown(now))
+        idle = idle < 0 ? knob_at_ + ms(tok::motion_idle) : std::min(idle, knob_at_ + ms(tok::motion_idle));
     int64_t tick = ticking() ? next_tick_ : -1;
     int64_t due = line_due(pos, seen_at, now);
     if (due >= 0)
@@ -2466,6 +2470,7 @@ void NowPlaying::reset_focus(int64_t now)
     Scope scope(Fit::Kept, "np");
     ring_ = 0;
     title_focus_ = false;
+    knob_at_ = -1;
     idle_ = false;
     idle_fade_.set(kOne);
     input_at_ = now;
@@ -2677,9 +2682,12 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
             }
             return Act::None;
         }
-        if (k == PadKey::Down)
+        if (k == PadKey::Down) {
             clear_title_focus();
-        else if (!lyrics_shown() && !title_focus_) {
+            if (!knob_shown(now))
+                mark(kSitePadRing);
+            knob_at_ = now;
+        } else if (!lyrics_shown() && !title_focus_) {
             title_focus_ = true;
             mark(kSitePadTitle);
         }
@@ -2689,12 +2697,19 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
         if (!title_focus_) {
             int d = k == PadKey::Right ? 1 : -1, r = std::clamp(ring_ + d, 0, last);
             ring_ = ring_shown(r) ? r : std::clamp(r + d, 0, last);
+            knob_at_ = now;
             mark(kSitePadRing);
         }
         return Act::None;
     case PadKey::Accept:
         if (title_focus_)
             return Act::Queue;
+        if (!knob_shown(now)) {
+            knob_at_ = now;
+            mark(kSitePadRing);
+            return Act::None;
+        }
+        knob_at_ = now;
         if (book_rings())
             return ring_ == 1 ? Act::Speed : ring_ == 0 ? Act::SkipBack : Act::SkipAhead;
         if (ring_ == 2 && !variant_)
@@ -2713,6 +2728,8 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
     Event e = scoped(in);
     if (e.kind != Ev::TouchMove && e.kind != Ev::TouchUp)
         touched(now);
+    if (e.kind == Ev::TouchDown)
+        knob_at_ = -1;
     if (seeking_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
         seek_x_ = e.x;
         seek_dirty_ = true;
@@ -3362,7 +3379,7 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
     for (int i = 0; i < l.n; i++) {
         RingLook& r = l.ring[i];
         r.look = press_[i].look(now);
-        r.focus = !title_focus_ && ring_ == i;
+        r.focus = knob_shown(now) && !title_focus_ && ring_ == i;
         r.lit = on[i];
         r.one = !text[i] && !strcmp(names[i], "repeatOne");
         r.name = names[i];

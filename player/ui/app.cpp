@@ -4499,7 +4499,7 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
 }
 #endif
 
-void App::play_tile(int64_t now)
+void App::play_tile(int64_t now, bool knob)
 {
     const QpTile* t = qp_.focused();
     if (qp_req_ && (!t || t->section == kPlayingSection || qp_.focus() != qp_req_tile_ || qp_same(*t)))
@@ -4512,7 +4512,7 @@ void App::play_tile(int64_t now)
         leave_freeze(now);
         if (!phone_track_ && player_ && !player_->empty() && !player_->will_play() && !dac_held())
             bar_transport(Ev::Play, now);
-        open_now_playing(now);
+        open_now_playing(now, knob);
         return;
     }
     std::vector<uint32_t> tracks;
@@ -4558,10 +4558,10 @@ void App::play_tile(int64_t now)
         };
     }
     np_gen_ = t->svc ? 0 : req;
-    play_open_start(now);
+    play_open_start(now, knob);
 }
 
-bool App::play_open_start(int64_t now)
+bool App::play_open_start(int64_t now, bool knob)
 {
     np_pend_ = true;
     np_up_ = now;
@@ -4573,7 +4573,7 @@ bool App::play_open_start(int64_t now)
     if (play_via_)
         play_src_ += std::string("-") + play_via_;
     np_up_us_ = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
-    open_now_playing(now);
+    open_now_playing(now, knob);
     if (phase_ == Phase::NpEnter)
         return true;
     np_pend_ = false;
@@ -4586,7 +4586,7 @@ bool App::play_open_start(int64_t now)
     return false;
 }
 
-void App::play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now)
+void App::play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, bool knob)
 {
     drop_deleting(req.tracks, &req.start);
     if (!player_ || req.tracks.empty())
@@ -4611,7 +4611,7 @@ void App::play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_
             player_->start_from(np_up_us_, postpone_now());
             local_commit(pre, then, at);
         };
-        if (play_open_start(now) && !play_hold_.on)
+        if (play_open_start(now, knob) && !play_hold_.on)
             play_hold(player_->info(player_->build_track()));
         return;
     }
@@ -4619,10 +4619,10 @@ void App::play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_
     play_ask_ = std::move(req);
     play_ask_then_ = std::move(then);
     play_asked_ = true;
-    play_open_start(now);
+    play_open_start(now, knob);
 }
 
-void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm)
+void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm, bool knob)
 {
     if (!player_)
         return;
@@ -4645,7 +4645,7 @@ void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm)
         player_->start_from(np_up_us_, postpone_now());
         local_play([this, f](int64_t at2) { np_none_ = !f(at2); }, at);
     };
-    play_open_start(now);
+    play_open_start(now, knob);
 }
 
 void App::play_request()
@@ -4847,7 +4847,7 @@ void App::quickplay_event(const Event& in, int64_t now)
     if (pan_drag_ && (in.kind == Ev::KnobCw || in.kind == Ev::KnobCcw || in.kind == Ev::KnobSelect))
         return;
     if (quickplay_touch(in, now))
-        play_tile(now);
+        play_tile(now, in.kind == Ev::KnobSelect);
 }
 
 bool App::quickplay_touch(const Event& in, int64_t now)
@@ -6056,7 +6056,7 @@ std::vector<uint32_t> App::svc_queue(const std::string& id, const std::vector<Sv
     return q;
 }
 
-void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
+void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
 {
     std::vector<SvcRow> rows;
     uint32_t start = 0;
@@ -6075,7 +6075,7 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
             log_info("funeos: nothing to play\n");
         poll_player(at);
         return ok;
-    }, now, !shuffle && start < q.size() ? player_->info(q[start]) : TrackView());
+    }, now, !shuffle && start < q.size() ? player_->info(q[start]) : TrackView(), knob);
 }
 
 SvcPage* App::svc_on(PageId id)
@@ -6086,7 +6086,7 @@ SvcPage* App::svc_on(PageId id)
                                      : nullptr;
 }
 
-void App::svc_row_verb(const std::string& verb, int64_t now)
+void App::svc_row_verb(const std::string& verb, int64_t now, bool knob)
 {
     SvcPage* pg = svc_on(top());
     bool dl = svc_dl_verb(verb);
@@ -6108,7 +6108,7 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
     }
     if (svc_row_fetches(verb)) {
         svc_verb_at_ = now;
-        svc_fetch_ = SvcFetch{svc_target_, verb, sheet_.title, svc_target_ + ":" + svc_row_.node, SvcFeed()};
+        svc_fetch_ = SvcFetch{svc_target_, verb, sheet_.title, svc_target_ + ":" + svc_row_.node, SvcFeed(), knob};
         svc_fetch_.feed.reset(svc_row_.node, false, true, svc_row_.flags & svcproto::rowLocal);
         svc_fetch_tick(now);
         return;
@@ -6123,7 +6123,7 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
         rows = {svc_row_};
         start = 0;
     }
-    svc_row_play(svc_target_, rows, start, verb, pg->id() + ":" + pg->feed().node(), true, now);
+    svc_row_play(svc_target_, rows, start, verb, pg->id() + ":" + pg->feed().node(), true, now, knob);
 }
 
 bool App::svc_row_fetches(const std::string& verb) const
@@ -6132,7 +6132,7 @@ bool App::svc_row_fetches(const std::string& verb) const
 }
 
 void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
-                       const std::string& origin, bool open, int64_t now)
+                       const std::string& origin, bool open, int64_t now, bool knob)
 {
     bool add = verb == "play next" || verb == "add to now playing", shuffle = verb == "shuffle";
     if (rows.empty() || (!add && !shuffle && verb != "play"))
@@ -6150,7 +6150,7 @@ void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, u
         return ok;
     };
     if (open)
-        play_open(play, now, !shuffle && start < q.size() ? player_->info(q[start]) : TrackView());
+        play_open(play, now, !shuffle && start < q.size() ? player_->info(q[start]) : TrackView(), knob);
     else
         local_play([play](int64_t at) { play(at); }, now);
 }
@@ -6287,7 +6287,7 @@ bool App::svc_fetch_reply(const SvcPageReply& r, int64_t now)
     bool open = last_input_ <= svc_verb_at_ && !saver_.shown();
     if (open && (done.verb == "play" || done.verb == "shuffle") && over_closing_ && over_motion())
         overlay_land(now);
-    svc_row_play(done.id, rows, 0, done.verb, done.origin, open, now);
+    svc_row_play(done.id, rows, 0, done.verb, done.origin, open, now, done.knob);
     play_via_ = nullptr;
     if (player_)
         player_->release_art();
@@ -6306,7 +6306,7 @@ void App::svc_fetch_fail(SvcPageErr e, int64_t now)
         toast_.show(now, kQueueUnchanged, title);
 }
 
-void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now)
+void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
 {
     switch (a) {
     case DetailPage::Act::None:
@@ -6319,7 +6319,7 @@ void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now)
     case DetailPage::Act::Play:
     case DetailPage::Act::Add:
     case DetailPage::Act::Shuffle:
-        svc_play(pg, a, now);
+        svc_play(pg, a, now, knob);
         return;
     case DetailPage::Act::Open: {
         const SvcView* v = svc_view(pg.id());
@@ -7831,17 +7831,17 @@ void App::turn_reverse(int64_t now)
     full_ = page_full_ = true;
 }
 
-void App::hub_ring(int64_t now)
+void App::hub_ring(int64_t now, bool knob)
 {
     Kind k;
     uint32_t idx;
     if (hub_at(top()).target(k, idx) && k == Kind::Artist)
-        hub_play(now);
+        hub_play(now, knob);
     else
-        hub_select(now);
+        hub_select(now, knob);
 }
 
-void App::hub_select(int64_t now)
+void App::hub_select(int64_t now, bool knob)
 {
     Kind k;
     uint32_t idx;
@@ -7852,15 +7852,15 @@ void App::hub_select(int64_t now)
     if (!hub.target(k, idx)) {
         const Playlist* pl = hub.focused_list();
         if (hub.on_now_playing())
-            open_now_playing(now);
+            open_now_playing(now, knob);
         else if (pl && pl->tracks.empty())
             open_list(*pl, hub.pane().focus_row(), now);
         else
-            hub_play(now);
+            hub_play(now, knob);
         return;
     }
     if (k == Kind::Song) {
-        hub_play(now);
+        hub_play(now, knob);
     } else if (k == Kind::Artist) {
         if (!press_take(PageId::Artist, (int)idx))
             artist_.open(lib, idx, now);
@@ -8731,7 +8731,7 @@ void App::run_queue_verb(const std::string& verb, uint32_t slot, int64_t now)
     poll_player(now);
 }
 
-void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
+void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
     std::vector<uint32_t> tracks;
@@ -8783,7 +8783,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
                     log_info("funeos: nothing to play\n");
                 poll_player(at);
                 return ok;
-            }, now, player_->info(row));
+            }, now, player_->info(row), knob);
             return;
         }
         if (&pg == &playlists_ && playlists_.focused() && playlists_.focused()->tracks.empty()) {
@@ -8804,7 +8804,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
                 poll_player(at);
                 queue_.sync(at);
                 return ok;
-            }, now, player_->info(player_->track_at(start)));
+            }, now, player_->info(player_->track_at(start)), knob);
             if (np >= 0 && phase_ == Phase::NpEnter)
                 np_keep_ = np;
             return;
@@ -8813,13 +8813,13 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             if (!ok)
                 log_info("funeos: nothing to play\n");
             poll_player(at);
-        }, now);
+        }, now, knob);
         return;
     }
     case DetailPage::Act::Shuffle:
         if (player_ && pg.selection(tracks, start)) {
             std::string origin = list_origin(pg);
-            play_open({tracks, 0, true, true, origin}, [this](bool, int64_t at) { poll_player(at); }, now);
+            play_open({tracks, 0, true, true, origin}, [this](bool, int64_t at) { poll_player(at); }, now, knob);
         }
         return;
     case DetailPage::Act::Add:
@@ -8842,7 +8842,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             if (!ok)
                 log_info("funeos: nothing to play\n");
             poll_player(at);
-        }, now);
+        }, now, knob);
         return;
     }
     }
@@ -14567,7 +14567,7 @@ void App::web_press_answer(bool ok, int64_t now)
     if (it == dialog_items_.end())
         return;
     menu_.list().set_focus((int)(it - dialog_items_.begin()), 0, now, false);
-    accept_menu(now);
+    accept_menu(now, false);
 }
 
 void App::web_press_back(int64_t now)
@@ -14587,7 +14587,7 @@ void App::web_press_trash(bool empty, int64_t now)
     if (it == dialog_items_.end())
         return;
     menu_.list().set_focus((int)(it - dialog_items_.begin()), 0, now, false);
-    accept_menu(now);
+    accept_menu(now, false);
 }
 
 void App::web_hooks(const std::string& text, int64_t now)
@@ -16990,7 +16990,7 @@ void App::open_sheet(int64_t now)
     begin_overlay(Over::Sheet, now);
 }
 
-void App::run_sheet_verb(const std::string& verb, int64_t now)
+void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
 {
     if (sheet_.art) {
         if (verb == "block image" && svc_source(art_entry_.source)) {
@@ -17015,7 +17015,7 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         return;
     }
     if (sheet_.svc_row) {
-        svc_row_verb(verb, now);
+        svc_row_verb(verb, now, knob);
         return;
     }
     if (verb == "forget") {
@@ -17045,13 +17045,13 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         PlayReq req{sheet_.kind == Kind::Song ? one : sheet_.tracks, 0, false, false,
                     book_origin(album_key(*lib, sheet_.book))};
         req.from_start = verb == "start over" || sheet_.kind == Kind::Song;
-        play_open(std::move(req), then, now);
+        play_open(std::move(req), then, now, knob);
     } else if (verb == "play") {
-        play_open({sheet_.tracks, sheet_.start, false, !sheet_.startable, whole}, then, now);
+        play_open({sheet_.tracks, sheet_.start, false, !sheet_.startable, whole}, then, now, knob);
     } else if (verb == "play next" || verb == "add to now playing") {
         add_tracks(one, verb == "play next", now, sheet_.source);
     } else if (verb == "shuffle") {
-        play_open({sheet_.tracks, 0, true, true, whole}, then, now);
+        play_open({sheet_.tracks, 0, true, true, whole}, then, now, knob);
     } else if (marks_ && lib && sheet_.book != kNone && sheet_.book < lib->albums() &&
                (verb == "pin to quickplay" || verb == "unpin from quickplay")) {
         bool on = verb == "pin to quickplay";
@@ -18163,7 +18163,7 @@ bool App::pad_event(Event& e, int64_t now)
         }
     }
     if (k == PadKey::Start && (phase_ == Phase::Home || phase_ == Phase::Page)) {
-        open_now_playing(now);
+        open_now_playing(now, true);
         return true;
     }
     if (k == PadKey::Context && (phase_ == Phase::Home || phase_ == Phase::Page)) {
@@ -18183,7 +18183,7 @@ bool App::pad_event(Event& e, int64_t now)
         if (k == PadKey::Left || k == PadKey::L1 || k == PadKey::Select)
             key_pan(true, now);
         else if (k == PadKey::Y)
-            shuffle_library(now);
+            shuffle_library(now, true, true);
         else if (e.kind == Ev::Pad && (k == PadKey::L2 || k == PadKey::R2)) {
             move_focus(d < 0 ? 0 : home_items_count() - 1, now);
             home_into(now);
@@ -18246,7 +18246,7 @@ bool App::pad_page(const Event& e, int64_t now)
         if (id == PageId::Album && page_settled() && library_sheet(Kind::Album, album_.album(), t))
             add_tracks(t.tracks, false, now, t.source);
         else if (id == PageId::Artist && artist_.on_rings())
-            detail_act(artist_, DetailPage::Act::Shuffle, now);
+            detail_act(artist_, DetailPage::Act::Shuffle, now, true);
         else
             pad_add(now);
         return true;
@@ -18259,7 +18259,7 @@ void App::pad_add(int64_t now)
     if (!page_settled() || !sheet_target(sheet_) ||
         std::find(sheet_verbs_.begin(), sheet_verbs_.end(), "add to now playing") == sheet_verbs_.end())
         return;
-    run_sheet_verb("add to now playing", now);
+    run_sheet_verb("add to now playing", now, false);
 }
 
 void App::pad_seek(int dir, int64_t step, bool cont)
@@ -18345,7 +18345,7 @@ void App::open_wifi_security(int64_t now)
     begin_overlay(Over::Sheet, now);
 }
 
-void App::accept_menu(int64_t now)
+void App::accept_menu(int64_t now, bool knob)
 {
     if (over_ == Over::Dialog) {
         dialog_accept(now);
@@ -18566,13 +18566,13 @@ void App::accept_menu(int64_t now)
                 open_dialog(DialogKind::Delete, "delete playlist?", {"delete playlist", "keep playlist"}, 1, now);
             if (plays) {
                 play_via_ = "sheet";
-                run_sheet_verb(verb, now);
+                run_sheet_verb(verb, now, knob);
                 play_via_ = nullptr;
                 log_info("funeos: play open sheet act %.2f ms\n", (prof::mono_ns() - a0) / 1e6);
             }
             return;
         }
-        run_sheet_verb(verb, now);
+        run_sheet_verb(verb, now, knob);
         snapshot_page(now, false, true);
     }
     close_overlay(now);
@@ -19260,7 +19260,7 @@ void App::overlay_event(const Event& e, int64_t now)
             if (menu_.reveal_focus())
                 over_dirty_ = true;
             else
-                accept_menu(now);
+                accept_menu(now, true);
         } else if (jump_.focus() == JumpGrid::kSearch) {
             open_search(now);
         } else {
@@ -19367,7 +19367,7 @@ void App::overlay_event(const Event& e, int64_t now)
             if ((confirm_dialog() || rise_tag_) && (rise_end_ < 0 || touch_at_ <= rise_end_))
                 break;
             menu_.list().set_focus(i, 0, now, false);
-            accept_menu(now);
+            accept_menu(now, false);
         } else if (scrim) {
             overlay_back(now);
         }
@@ -19799,7 +19799,7 @@ bool App::hub_req(PlayReq& r)
     return true;
 }
 
-void App::hub_play(int64_t now)
+void App::hub_play(int64_t now, bool knob)
 {
     PlayReq r;
     if (!hub_req(r))
@@ -19808,10 +19808,10 @@ void App::hub_play(int64_t now)
         if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
-    }, now);
+    }, now, knob);
 }
 
-void App::shuffle_library(int64_t now, bool open)
+void App::shuffle_library(int64_t now, bool open, bool knob)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (storage_ || !player_ || !lib || !lib->music_tracks())
@@ -19825,7 +19825,7 @@ void App::shuffle_library(int64_t now, bool open)
             poll_player(at);
     };
     if (open)
-        play_open(std::move(req), then, now);
+        play_open(std::move(req), then, now, knob);
     else
         local_play(std::move(req), then, now);
 }
@@ -19904,7 +19904,7 @@ void App::np_key_verb(const std::string& verb, int64_t now)
     }
     if (verb == "block image" || verb == "wrong artist") {
         sheet_.art = true;
-        run_sheet_verb(verb, now);
+        run_sheet_verb(verb, now, false);
         close_overlay(now);
         return;
     }
@@ -21905,6 +21905,7 @@ void App::handle(Event e, int64_t now)
         }
         return;
     }
+    bool by_key = e.kind == Ev::KnobSelect || e.kind == Ev::Pad;
     bool prep =
         phase_ == Phase::Page && e.kind == Ev::TouchDown && !stack_.empty() && (landed || page_idle(top(), now));
     if (phase_ == Phase::Page && e.kind == Ev::TouchDown &&
@@ -21921,10 +21922,10 @@ void App::handle(Event e, int64_t now)
             open_jump(now);
             break;
         case Hub::Act::Select:
-            hub_select(now);
+            hub_select(now, by_key);
             break;
         case Hub::Act::Ring:
-            hub_ring(now);
+            hub_ring(now, by_key);
             break;
         case Hub::Act::Query:
             search_keyboard(now);
@@ -21945,23 +21946,23 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Artist) {
-        detail_act(artist_, artist_.event(e, now), now);
+        detail_act(artist_, artist_.event(e, now), now, by_key);
         if (prep)
             press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Album) {
-        detail_act(album_, album_.event(e, now), now);
+        detail_act(album_, album_.event(e, now), now, by_key);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::AlbumCol) {
-        detail_act(albcol_, albcol_.event(e, now), now);
+        detail_act(albcol_, albcol_.event(e, now), now, by_key);
         if (prep)
             press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Queue) {
-        detail_act(queue_, queue_.event(e, now), now);
+        detail_act(queue_, queue_.event(e, now), now, by_key);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Settings) {
@@ -21971,29 +21972,29 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::List) {
-        detail_act(list_page_, list_page_.event(e, now), now);
+        detail_act(list_page_, list_page_.event(e, now), now, by_key);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Playlists) {
         DetailPage::Act a = playlists_.event(e, now);
         if (a == DetailPage::Act::Play && playlists_.on_now_playing())
-            open_now_playing(now);
+            open_now_playing(now, by_key);
         else
-            detail_act(playlists_, a, now);
+            detail_act(playlists_, a, now, by_key);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::History) {
-        detail_act(history_, history_.event(e, now), now);
+        detail_act(history_, history_.event(e, now), now, by_key);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Stream) {
-        detail_act(stream_page_, stream_page_.event(e, now), now);
+        detail_act(stream_page_, stream_page_.event(e, now), now, by_key);
         if (prep)
             press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Apps) {
-        detail_act(apps_page_, apps_page_.event(e, now), now);
+        detail_act(apps_page_, apps_page_.event(e, now), now, by_key);
         if (prep)
             press_start(now);
         return;
@@ -22003,19 +22004,19 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Service) {
-        svc_act(svc_page_, svc_page_.event(e, now), now);
+        svc_act(svc_page_, svc_page_.event(e, now), now, by_key);
         if (prep)
             press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::SvcArtist) {
-        svc_act(svc_artist_, svc_artist_.event(e, now), now);
+        svc_act(svc_artist_, svc_artist_.event(e, now), now, by_key);
         if (prep)
             press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::SvcAlbum) {
-        svc_act(svc_album_, svc_album_.event(e, now), now);
+        svc_act(svc_album_, svc_album_.event(e, now), now, by_key);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::SvcLogin) {
@@ -22032,7 +22033,7 @@ void App::handle(Event e, int64_t now)
             user_back(now);
             break;
         case BtPage::Act::NowPlaying:
-            open_now_playing(now);
+            open_now_playing(now, by_key);
             break;
         case BtPage::Act::NoPhone:
             bt_post(BtCommand::PhoneSelect, bt_.last_phone);
@@ -22159,7 +22160,7 @@ void App::handle(Event e, int64_t now)
         show_quickplay(true, now);
         break;
     case HomeGo::Shuffle:
-        shuffle_library(now);
+        shuffle_library(now, true, by_key);
         break;
     case HomeGo::None:
         break;
@@ -24920,7 +24921,7 @@ void App::shot_page_paint(Canvas& c)
     render_page(top(), c, now_, false, false, false);
 }
 
-void App::open_now_playing(int64_t now)
+void App::open_now_playing(int64_t now, bool knob)
 {
     if (!np_target())
         return;
@@ -25094,6 +25095,8 @@ void App::open_now_playing(int64_t now)
     if (!pend)
         np_.sync(now);
     np_.reset_focus(now);
+    if (knob)
+        np_.knob_on(now);
     np_.thumb_fade().show(now);
     if (!pend) {
         std::vector<WarmText> warm;

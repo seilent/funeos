@@ -781,6 +781,8 @@ public:
     bool variant() const { return variant_; }
     void set_variant(bool v, int64_t now);
     void reset_focus(int64_t now);
+    bool knob_shown(int64_t now) const;
+    void knob_on(int64_t now) { knob_at_ = now; }
     void clear_title_focus();
     bool title_focused() const { return title_focus_; }
     bool title_pressed() const;
@@ -1034,6 +1036,7 @@ private:
     int next_repeat_ = -1;
     int ring_ = 0;
     bool title_focus_ = false;
+    int64_t knob_at_ = -1;
     bool idle_ = false;
     int64_t input_at_ = 0;
     Tween idle_fade_;

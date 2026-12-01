@@ -962,7 +962,7 @@ public:
     void shot_pd_np(int64_t now) { pd_np(now); }
     void shot_sprites(int64_t now) { ensure_sprites(now); }
     void shot_phone_active(bool on) { phone_.active = on; }
-    void shot_play_tile(int64_t now) { play_tile(now); }
+    void shot_play_tile(int64_t now) { play_tile(now, false); }
     void shot_open_page(PageId id, int64_t now)
     {
         if (id == PageId::Settings)
@@ -1891,7 +1891,7 @@ public:
     void start_sleep(int minutes, int64_t now);
     bool end_track_ok() const;
     bool off_key(Ev k) const;
-    void open_now_playing(int64_t now);
+    void open_now_playing(int64_t now, bool knob = false);
     void close_now_playing(int64_t now);
     bool np_waiting() const { return np_wait_; }
     bool np_pending() const { return np_pend_; }
@@ -2075,15 +2075,15 @@ private:
     uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);
     void svc_open(const std::string& id, int64_t now);
-    void svc_act(SvcPage& pg, DetailPage::Act a, int64_t now);
+    void svc_act(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob);
     void svc_login_act(DetailPage::Act a, int64_t now);
-    void svc_play(SvcPage& pg, DetailPage::Act a, int64_t now);
+    void svc_play(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob);
     std::vector<uint32_t> svc_queue(const std::string& id, const std::vector<SvcRow>& rows);
     SvcPage* svc_on(PageId id);
-    void svc_row_verb(const std::string& verb, int64_t now);
+    void svc_row_verb(const std::string& verb, int64_t now, bool knob);
     bool svc_row_fetches(const std::string& verb) const;
     void svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
-                      const std::string& origin, bool open, int64_t now);
+                      const std::string& origin, bool open, int64_t now, bool knob);
     bool svc_fetch_shown();
     void page_hold_tick(int64_t now);
     void svc_fetch_tick(int64_t now);
@@ -2127,8 +2127,8 @@ private:
     void push_page(PageId id, int64_t now);
     void pop_page(int64_t now, bool morph = true);
     void settle_phase();
-    void hub_select(int64_t now);
-    void hub_ring(int64_t now);
+    void hub_select(int64_t now, bool knob);
+    void hub_ring(int64_t now, bool knob);
     Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : id == PageId::Books ? books_hub_ : hub_; }
     const Hub& hub_at(PageId id) const
     {
@@ -2141,7 +2141,7 @@ private:
     std::string search_word(const SearchHits& h) const;
     std::vector<uint32_t> go_targets(const Snapshot& lib, uint32_t track) const;
     void open_track_artists(int64_t now);
-    void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
+    void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob);
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
                      int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {});
@@ -2572,7 +2572,7 @@ private:
     void block_local(const std::string& name, uint32_t crc, int64_t now);
     void open_artists(int64_t now);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
-    void run_sheet_verb(const std::string& verb, int64_t now);
+    void run_sheet_verb(const std::string& verb, int64_t now, bool knob);
     void long_press(int64_t now);
     void seek_tick(int64_t now);
     void seek_hold(const Event& e, int64_t now);
@@ -2691,10 +2691,10 @@ private:
     void svc_favorite(int64_t now);
     void svc_fav_tick();
     void transport(const Event& e, int64_t now);
-    void hub_play(int64_t now);
+    void hub_play(int64_t now, bool knob);
     bool hub_req(PlayReq& r);
     PlayReq detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint32_t start) const;
-    void shuffle_library(int64_t now, bool open = true);
+    void shuffle_library(int64_t now, bool open = true, bool knob = false);
     bool np_hold(const Event& e, int64_t now);
     void open_np_keys(int64_t now);
     void np_key_verb(const std::string& verb, int64_t now);
@@ -3081,7 +3081,7 @@ private:
     bool np_target() const;
     void leave_home(PageId id, int64_t now, bool word = false);
     PullDown::Info pulldown_info(int64_t now) const;
-    void accept_menu(int64_t now);
+    void accept_menu(int64_t now, bool knob);
     bool menu_moving(int64_t now) const
     {
         return ((over_ == Over::Sheet || over_ == Over::Dialog) && menu_.animating(now)) ||
@@ -3549,7 +3549,7 @@ private:
     void pan_end(bool commit, int64_t now);
     void quickplay_event(const Event& e, int64_t now);
     bool quickplay_touch(const Event& e, int64_t now);
-    void play_tile(int64_t now);
+    void play_tile(int64_t now, bool knob);
     void qp_request();
     PlayReq qp_play_req(const QpTile& t, std::vector<uint32_t> tracks) const;
     void qp_veto();
@@ -3560,9 +3560,9 @@ private:
     void row_veto();
     uint32_t row_take(const PlayReq& r);
     void play_unhold();
-    void play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now);
-    void play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm = TrackView());
-    bool play_open_start(int64_t now);
+    void play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, bool knob);
+    void play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm, bool knob);
+    bool play_open_start(int64_t now, bool knob);
     void play_request();
     void play_hold(const TrackView& v);
     void play_flush(int64_t now);
@@ -5154,6 +5154,7 @@ private:
     struct SvcFetch {
         std::string id, verb, title, origin;
         SvcFeed feed;
+        bool knob = false;
     };
     SvcFetch svc_fetch_;
     std::vector<std::string> svc_values_;

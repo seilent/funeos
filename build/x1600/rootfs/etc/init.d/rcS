@@ -8,7 +8,47 @@ boot_rec() {
     echo "$up $*" >> "$r/tmp/funeos-boot"
 }
 
+nand_rec() {
+    "$r/bin/dmesg" < /dev/null 2> /dev/null | sed -n \
+        -e 's/^[^]]*\] ingenic-sfc [^ ]*: Found Supported device, id_manufactory = 0x\([0-9a-f]\{1,\}\), id_device = 0x\([0-9a-f]\{1,\}\)$/id \1 \2/p' \
+        -e 's/^[^]]*\] Creating \([0-9]\{1,\}\) MTD partitions on "[^"]*":$/count \1/p' \
+        -e 's/^[^]]*\] \(0x[0-9a-f]\{1,\}\)-\(0x[0-9a-f]\{1,\}\) : "\([^" ]\{1,\}\)"$/part \1 \2 \3/p' \
+        -e 's/^[^]]*\] mtd: partition "\([^" ]\{1,\}\)" extends beyond the end of device "[^"]*" -- size truncated to \(0x[0-9a-f]\{1,\}\)$/cut \2 \1/p' \
+        -e 's/^[^]]*\] mtd: partition "\([^" ]\{1,\}\)" is out of reach -- disabled$/reach \1/p' |
+        {
+            read -r up _ < /proc/uptime
+            id='' c='' pn='' seen=0
+            while read -r k a b n; do
+                case $k in
+                    id)
+                        if [ -z "$id" ]; then
+                            id="$a $b"
+                        else
+                            id=mixed
+                        fi
+                        ;;
+                    count) c=$a ;;
+                    part)
+                        [ -z "$pn" ] || printf '%s mtdpart %s 0x%x 0x%x\n' "$up" "$pn" $((pa)) $((pb - pa))
+                        pn=$n pa=$a pb=$b
+                        seen=$((seen + 1))
+                        ;;
+                    cut) [ "$pn" = "$b" ] && pb=$((pa + a)) ;;
+                    reach) [ "$pn" = "$a" ] && pb=$pa ;;
+                esac
+            done
+            [ -z "$pn" ] || printf '%s mtdpart %s 0x%x 0x%x\n' "$up" "$pn" $((pa)) $((pb - pa))
+            if [ "$seen" = 0 ] && [ -z "$c" ]; then
+                echo "$up mtdpart unread"
+            elif [ "$seen" != "$c" ]; then
+                echo "$up mtdpart short $seen ${c:-unread}"
+            fi
+            echo "$up nandid ${id:-unread}"
+        } 2> /dev/null >> "$r/tmp/funeos-boot"
+}
+
 source "$r/etc/profile"
+nand_rec
 for i in "$r"/etc/init.d/S??*; do
     [ ! -f "$i" ] && continue
     boot_rec "${i##*/}" start

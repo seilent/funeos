@@ -3461,15 +3461,16 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool wait = key_src == Src::Remote && k != Ev::VolUpRelease && k != Ev::VolDownRelease;
         acts.push_back({at, [&app, k, nav, key_src](int t) { app.event({k, t, 0, 0, key_src, nav}, t); }, wait});
     };
-    bool bt_rowless = false;
+    const char* home_missing = nullptr;
+    auto home_at = [&](const char* name) {
+        for (int i = 0; i < app.home_items_count(); i++)
+            if (strcmp(app.home_item_name(i), name) == 0)
+                return i;
+        home_missing = name;
+        return 0;
+    };
     auto bt_row = [&] {
-        int i = 0, n = app.home_items_count();
-        while (i < n && strcmp(app.home_item_name(i), "bluetooth") != 0)
-            i++;
-        if (i == n) {
-            bt_rowless = true;
-            return;
-        }
+        int i = home_at("bluetooth");
         for (int k = 1; k <= i; k++)
             key(900 - (i - k) * 120, Ev::KnobCw);
         key(1000, Ev::KnobSelect);
@@ -3943,7 +3944,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
     } else if (kind == "apps") {
         std::string how = f.size() > 2 ? f[2] : "rows";
         bool walk = how != "home" && how != "homeempty" && how != "linkask";
-        int at = how == "linkask" ? 1000 : knob(1000, 4) + 120;
+        int at = how == "linkask" ? 1000 : knob(1000, home_at("apps")) + 120;
         if (walk) {
             key(at, Ev::KnobSelect);
             if (how != "open")
@@ -6224,7 +6225,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool hist = kind == "history";
         if (hist && !(f.size() > 2 && f[2] == "empty"))
             seed("full");
-        int at = knob(1000, hist ? 3 : 2) + 120;
+        int at = knob(1000, home_at(hist ? "history" : "playlists")) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
@@ -6267,7 +6268,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 at += 100;
             }
         } else {
-            at = knob(1000, 2) + 120;
+            at = knob(1000, home_at("playlists")) + 120;
             key(at, Ev::KnobSelect);
             at = knob(at + 1800, how == "fav" ? 1 : 3);
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
@@ -7364,7 +7365,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 std_tap(1000, peek_x, peek_y);
                 end = 1050 + num(1, 1000);
             } else if (target == "plpage" || target == "history") {
-                int at = knob(1000, target == "history" ? 3 : 2) + 120;
+                int at = knob(1000, home_at(target == "history" ? "history" : "playlists")) + 120;
                 key(at, Ev::KnobSelect);
                 if (t5 && target == "history")
                     acts.push_back({at + 1800, [&app](int t) { app.history_page().switch_pivot(1, t); }});
@@ -8128,7 +8129,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 y = (fx)((pos64)l.top() + (pos64)l.first_visible() * l.pitch() - l.offset()) + tok::gridTile / 2;
             };
         } else if (item == "apps") {
-            at = knob(1000, 4) + 120;
+            at = knob(1000, home_at("apps")) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             where = [&app, row_y](fx& x, fx& y) {
@@ -8198,7 +8199,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += 1400;
             list_row([&app]() -> ListView& { return app.queue_page().pane(); }, 1, false);
         } else if (item == "playlists" || item == "favorites") {
-            at = knob(1000, 2) + 120;
+            at = knob(1000, home_at("playlists")) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             if (item == "favorites") {
@@ -8213,7 +8214,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             }
         } else if (item == "history") {
             seed("full");
-            at = knob(1000, 3) + 120;
+            at = knob(1000, home_at("history")) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             list_row([&app]() -> ListView& { return app.history_page().pane(); }, 1, false);
@@ -9394,6 +9395,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 fprintf(stderr, "funeos: pulldown item %s unknown\n", item.c_str());
                 return 2;
             }
+            if ((it == PullDown::Bluetooth && !board::kBtCleared) || (it == PullDown::Wifi && !board::kHasWifi)) {
+                fprintf(stderr, "funeos: pulldown item %s is not on this board\n", item.c_str());
+                return 2;
+            }
             auto touch = [&app, it](Ev k, fx dx) {
                 return [&app, it, k, dx](int t) {
                     fx cx = 0, cy = 0;
@@ -9567,9 +9572,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
     }
-    if (bt_rowless) {
-        fprintf(stderr, "funeos: shot %s opens the Bluetooth page from its home item, which this board does not list\n",
-                asked.c_str());
+    if (home_missing) {
+        fprintf(stderr, "funeos: shot %s goes to the home item %s, which this board does not list\n", asked.c_str(),
+                home_missing);
         return 2;
     }
     if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play" && !lit) {

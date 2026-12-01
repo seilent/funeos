@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "arena.h"
+#include "artfs.h"
 #include "artkeys.h"
 #include "render.h"
 #include "section.h"
@@ -60,7 +61,8 @@ inline bool art_tree_rule(const std::string& name, bool, int depth, bool& enter,
         return enter;
     }
     enter = false;
-    untimed = name.size() > 4 && name.compare(name.size() - 4, 4, ".jpg") == 0;
+    untimed = (name.size() > 4 && name.compare(name.size() - 4, 4, ".jpg") == 0) ||
+              (name.size() > 8 && name.compare(name.size() - 8, 8, ".jpg.old") == 0);
     return true;
 }
 
@@ -108,7 +110,7 @@ class ArtistStore {
 public:
     ~ArtistStore() { close(); }
     void open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes,
-              uint32_t src_max = kSrcMaxBytes);
+              uint32_t src_max = kSrcMaxBytes, ArtFs& fs = posix_art_fs());
     Rebuild reset(const std::atomic<bool>* stop = nullptr, const ArtOptions* o = nullptr);
     void close();
     void clear();
@@ -192,6 +194,13 @@ private:
     };
 
     void fail(int e, const std::string& path);
+    bool read_any(const std::string& path, std::vector<uint8_t>& out, size_t cap);
+    bool exists_any(const std::string& path);
+    bool stat_any(const std::string& path, ArtStat& st);
+    bool touch_any(const std::string& path, int64_t seconds);
+    void remove_file(const std::string& path);
+    int64_t file_mtime(const std::string& path);
+    std::string shown_path(std::string path) const;
     Part* part(uint64_t key, bool full);
     void drop_part(uint64_t key, bool full);
     bool make_dirs(const std::string& path);
@@ -226,6 +235,7 @@ private:
     };
 
     std::string art_;
+    ArtFs* fs_ = &posix_art_fs();
     int w_ = 0, h_ = 0;
     uint32_t chunk_ = 1, max_ = 0;
     uint64_t seq_ = 0, cur_ = 0, stored_ = 0;

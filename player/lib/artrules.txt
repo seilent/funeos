@@ -1,3 +1,5 @@
+artfs.cpp
+artfs.h
 artstore.cpp
 artstore.h
 util.cpp

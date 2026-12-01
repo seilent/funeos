@@ -9542,7 +9542,7 @@ void App::dialog_accept(int64_t now)
 #endif
     } else if (item == "pair" || item == "pair phone" || item == "keep unpaired") {
         pair_answer(item != "keep unpaired");
-    } else if (item == "cancel") {
+    } else if (item == "cancel" && dialog_ == DialogKind::Usb) {
         if (sys_)
             sys_->keep_playing();
     } else if (item == "leave storage") {

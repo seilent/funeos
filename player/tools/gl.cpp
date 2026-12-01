@@ -178,6 +178,39 @@ const char* kFsScrim = FRAG("uniform sampler2D s0;\n"
                             "  vec4 c = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a) * a;\n"
                             "  gl_FragColor = vec4(c.rgb, c.a * k); }\n");
 
+const char* kFsTexX = "precision mediump float;\n"
+                      "uniform sampler2D s0;\n"
+                      "uniform float a;\n"
+                      "uniform float k;\n"
+                      "uniform vec4 c0;\n"
+                      "uniform vec4 opq;\n"
+                      "varying mediump vec2 v0;\n"
+                      "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw)); t.a = max(t.a, opq.x);\n"
+                      "  vec4 c = t * a;\n"
+                      "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+
+const char* kFsStripX = "precision mediump float;\n"
+                        "uniform sampler2D s0;\n"
+                        "uniform float a;\n"
+                        "uniform float k;\n"
+                        "uniform vec4 opq;\n"
+                        "varying mediump vec2 v0;\n"
+                        "void main() { vec4 t = texture2D(s0, v0); t.a = max(t.a, opq.x);\n"
+                        "  vec4 c = t * a;\n"
+                        "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+
+const char* kFsScrimX = "precision mediump float;\n"
+                        "uniform sampler2D s0;\n"
+                        "uniform vec4 col;\n"
+                        "uniform float a;\n"
+                        "uniform float k;\n"
+                        "uniform vec4 c0;\n"
+                        "uniform vec4 opq;\n"
+                        "varying mediump vec2 v0;\n"
+                        "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw)); t.a = max(t.a, opq.x);\n"
+                        "  vec4 c = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a) * a;\n"
+                        "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+
 const char* kFsStripMix = FRAG("uniform sampler2D s0;\n"
                                "uniform sampler2D s1;\n"
                                "uniform float a;\n"
@@ -189,6 +222,20 @@ const char* kFsStripMix = FRAG("uniform sampler2D s0;\n"
                                "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
                                "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw));\n"
                                "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n");
+
+const char* kFsStripMixX = "precision mediump float;\n"
+                           "uniform sampler2D s0;\n"
+                           "uniform sampler2D s1;\n"
+                           "uniform float a;\n"
+                           "uniform float k;\n"
+                           "uniform vec4 c0;\n"
+                           "uniform vec4 c1;\n"
+                           "uniform vec4 opq;\n"
+                           "varying mediump vec2 v0;\n"
+                           "varying mediump vec2 v1;\n"
+                           "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw)); t.a = max(t.a, opq.x);\n"
+                           "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw)); u.a = max(u.a, opq.y);\n"
+                           "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
 const char* kFsMixUni = "uniform sampler2D s0;\n"
                         "uniform sampler2D s1;\n"
@@ -729,6 +776,13 @@ void draw(Gpu& g, const GlDraw& d)
             g.gl.Uniform4f(q.mx, d.m[9], d.m[11], (float)d.alpha, 0);
         if (q.ex >= 0)
             g.gl.Uniform4f(q.ex, d.gain / (float)fd::kGlAlphaOne, (float)d.lift, 0, 0);
+        if constexpr (!fd::board::kGlFragHigh)
+            if (q.opq >= 0) {
+                float o[2] = {};
+                for (int k = 0; k < std::min(fd::gl_srcs(d.op), 2); k++)
+                    o[k] = g.bufs[d.src[k]].fourcc == DRM_FORMAT_XRGB8888;
+                g.gl.Uniform4f(q.opq, o[0], o[1], 0, 0);
+            }
     };
     setup(p);
     blend(g, on);
@@ -818,6 +872,8 @@ void mix_upscale(Gpu& g, const GlDraw& d, const fd::GlRect& r)
     g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
     g.gl.Uniform1f(p.k, on || g.group == 1 ? 1 : 0);
     g.gl.Uniform1f(p.a, d.alpha / (float)fd::kGlAlphaOne);
+    if constexpr (!fd::board::kGlFragHigh)
+        g.gl.Uniform4f(p.opq, 0, 0, 0, 0);
     Buf& h = g.mixh;
     bind_unit(g, 0, h, GL_LINEAR, false);
     float e[2][2];
@@ -911,6 +967,9 @@ void upscale(Gpu& g, const GlDraw& d)
     g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
     g.gl.Uniform1f(p.k, 0);
     g.gl.Uniform1f(p.a, 1);
+    if constexpr (!fd::board::kGlFragHigh)
+        if (p.opq >= 0)
+            g.gl.Uniform4f(p.opq, 0, 0, 0, 0);
     Buf& h = g.halfb;
     bind_unit(g, 0, h, GL_LINEAR, false);
     float e[2][2];
@@ -1124,13 +1183,13 @@ void up(Gpu& g)
             init_fail(gp::kErrEgl, "no GL_EXT_texture_format_BGRA8888");
     }
     g.fill = make_prog(g.gl, kFsFill);
-    g.tex = make_prog(g.gl, kFsTex);
+    g.tex = make_prog(g.gl, fd::board::kGlFragHigh ? kFsTex : kFsTexX);
     g.expo = make_prog(g.gl, kFsExpo);
-    g.strip = make_prog(g.gl, kFsStrip);
+    g.strip = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStrip : kFsStripX);
     g.cover = make_prog(g.gl, kFsCover);
     g.ground = make_prog(g.gl, kFsGround);
-    g.scrim = make_prog(g.gl, kFsScrim);
-    g.mix = make_prog(g.gl, kFsStripMix);
+    g.scrim = make_prog(g.gl, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
+    g.mix = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
     if constexpr (kWin) {
         win().copy = make_prog(g.gl, kFsCopy);
         win().pack.reserve(kPackMax);

@@ -127,7 +127,7 @@ template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int 
     if (a <= 0 || !inks(r))
         return;
     if (a >= 256) {
-        fill(r, rgb);
+        paint(r, rgb, 255);
         return;
     }
     T v = F::pack(rgb);

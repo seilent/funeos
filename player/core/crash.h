@@ -396,6 +396,22 @@ inline void mark(const char* name) { g_mark.store(name, std::memory_order_releas
 
 inline void beat(uint32_t seq) { g_beat.store(seq, std::memory_order_relaxed); }
 
+inline std::atomic<bool> g_end{false};
+
+inline void end(const std::string& why)
+{
+    if (g_end.exchange(true))
+        return;
+    std::string line = "funeos: " + why + "\n";
+    write_all(2, line.data(), line.size());
+    if (g_fd < 0 || g_fd == 2)
+        return;
+    write_all(g_fd, line.data() + 8, line.size() - 8);
+    fdatasync(g_fd);
+}
+
+inline bool ended() { return g_end.load(); }
+
 inline void add_image(const char* name, const void* base, size_t span)
 {
     int n = g_nimg.load(std::memory_order_relaxed);

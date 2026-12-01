@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <drm/drm_fourcc.h>
 
+#include "../core/crash.h"
 #include "../core/log.h"
 
 namespace fd {
@@ -12,9 +13,18 @@ namespace fd {
 void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2)
 {
     Presenter& s = static_cast<Presenter&>(*this);
+    if constexpr (board::kGlLoss == board::GlLoss::End)
+        if (!s.scan_on()) {
+            crash::end("gl end: no scanout");
+            return;
+        }
     if (!s.scan_on() || gl_)
         return;
     if (nogpu) {
+        if constexpr (board::kGlLoss == board::GlLoss::End) {
+            crash::end("gl end: dev/nogpu is set");
+            return;
+        }
         gpu_off_ = "dev/nogpu";
         log_info("funeos: gl off: dev/nogpu\n");
         return;
@@ -79,6 +89,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     auto g = ok ? std::make_unique<GlClient>(cfg) : nullptr;
     if (!g || !g->start()) {
         gpu_off_ = g ? g->why() : "no gpu buffers";
+        if constexpr (board::kGlLoss == board::GlLoss::End)
+            crash::end("gl end: " + gpu_off_);
         if (!ok)
             fprintf(stderr, "funeos: gl off: no gpu buffers\n");
         for (GpuBuf& b : gbuf_)
@@ -263,7 +275,7 @@ void GpuDevice::gpu_service()
         if (s.scan_waiter())
             wake = true;
         s.scan_notify();
-        if (gpu_retry_wait_ && !gpu_park_.load(std::memory_order_relaxed)) {
+        if (board::kGlLoss != board::GlLoss::End && gpu_retry_wait_ && !gpu_park_.load(std::memory_order_relaxed)) {
             if (g.hung()) {
                 gpu_retry_wait_ = false;
                 fprintf(stderr, "funeos: gl no retry, the helper was not reaped\n");
@@ -342,72 +354,82 @@ void GpuDevice::gpu_done_store()
 
 void GpuDevice::gpu_lost(const GlClient& g)
 {
+    if constexpr (board::kGlLoss == board::GlLoss::End)
+        crash::end(std::string("gl end: ") + gl_fault_name(g.fault()) + ": " + g.why());
     gpu_keep_ = gpu_keep_ || gpu_kept(g);
     gpu_retire();
     gpu_bump();
-    if (g.fault() != GlFault::Init)
-        return;
-    if (g.terminal())
-        fprintf(stderr, "funeos: gl helper proto mismatch, CPU for the session\n");
-    else if (gstats_.retries < g.config().retry_ns.size())
-        gpu_retry_wait_ = true;
-    else
-        fprintf(stderr, "funeos: gl gave up after %u retries, CPU for the session\n", gstats_.retries);
+    if constexpr (board::kGlLoss != board::GlLoss::End) {
+        if (g.fault() != GlFault::Init)
+            return;
+        if (g.terminal())
+            fprintf(stderr, "funeos: gl helper proto mismatch, CPU for the session\n");
+        else if (gstats_.retries < g.config().retry_ns.size())
+            gpu_retry_wait_ = true;
+        else
+            fprintf(stderr, "funeos: gl gave up after %u retries, CPU for the session\n", gstats_.retries);
+    }
 }
 
 void GpuDevice::gpu_retry(int64_t now, bool idle)
 {
-    Presenter& s = static_cast<Presenter&>(*this);
-    {
-        auto lk = s.scan_lock();
-        if (!gl_ || gpu_retry_at_ < 0 || now < gpu_retry_at_)
+    if constexpr (board::kGlLoss != board::GlLoss::End) {
+        Presenter& s = static_cast<Presenter&>(*this);
+        {
+            auto lk = s.scan_lock();
+            if (!gl_ || gpu_retry_at_ < 0 || now < gpu_retry_at_)
+                return;
+            if (!gpu_prepped_ && !idle && now < gpu_retry_at_ + gl_->config().retry_wait_ns)
+                return;
+        }
+        size_t of = gl_->config().retry_ns.size();
+        if (!gpu_prepped_) {
+            if (!gl_->retry_prep()) {
+                auto lk = s.scan_lock();
+                gpu_retry_at_ = -1;
+                fprintf(stderr, "funeos: gl retry %u of %zu not possible: %s, CPU for the session\n",
+                        gstats_.retries + 1, of, gl_->why().c_str());
+                return;
+            }
+            auto lk = s.scan_lock();
+            gpu_prepped_ = true;
+        }
+        if (!gl_->retry_ready())
             return;
-        if (!gpu_prepped_ && !idle && now < gpu_retry_at_ + gl_->config().retry_wait_ns)
-            return;
-    }
-    size_t of = gl_->config().retry_ns.size();
-    if (!gpu_prepped_) {
-        if (!gl_->retry_prep()) {
+        uint32_t n = 0;
+        {
             auto lk = s.scan_lock();
             gpu_retry_at_ = -1;
-            fprintf(stderr, "funeos: gl retry %u of %zu not possible: %s, CPU for the session\n", gstats_.retries + 1,
-                    of, gl_->why().c_str());
+            gpu_prepped_ = false;
+            n = ++gstats_.retries;
+        }
+        if (!gl_->retry()) {
+            fprintf(stderr, "funeos: gl retry %u of %zu refused: %s, CPU for the session\n", n, of, gl_->why().c_str());
             return;
         }
-        auto lk = s.scan_lock();
-        gpu_prepped_ = true;
+        fprintf(stderr, "funeos: gl retry %u of %zu after a failed start, helper %d\n", n, of, (int)gl_->pid());
+        {
+            auto lk = s.scan_lock();
+            gpu_gone_ = false;
+            gpu_imported_ = false;
+        }
+        gpu_park_.store(false, std::memory_order_release);
+        s.scan_wake();
     }
-    if (!gl_->retry_ready())
-        return;
-    uint32_t n = 0;
-    {
-        auto lk = s.scan_lock();
-        gpu_retry_at_ = -1;
-        gpu_prepped_ = false;
-        n = ++gstats_.retries;
-    }
-    if (!gl_->retry()) {
-        fprintf(stderr, "funeos: gl retry %u of %zu refused: %s, CPU for the session\n", n, of, gl_->why().c_str());
-        return;
-    }
-    fprintf(stderr, "funeos: gl retry %u of %zu after a failed start, helper %d\n", n, of, (int)gl_->pid());
-    {
-        auto lk = s.scan_lock();
-        gpu_gone_ = false;
-        gpu_imported_ = false;
-    }
-    gpu_park_.store(false, std::memory_order_release);
-    s.scan_wake();
 }
 
 int64_t GpuDevice::gpu_retry_at(bool idle) const
 {
-    auto lk = static_cast<const Presenter&>(*this).scan_lock();
-    if (gpu_retry_at_ < 0 || !gl_)
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
         return -1;
-    if (gpu_prepped_)
-        return now_ns() + 2000000;
-    return idle ? gpu_retry_at_ : gpu_retry_at_ + gl_->config().retry_wait_ns;
+    } else {
+        auto lk = static_cast<const Presenter&>(*this).scan_lock();
+        if (gpu_retry_at_ < 0 || !gl_)
+            return -1;
+        if (gpu_prepped_)
+            return now_ns() + 2000000;
+        return idle ? gpu_retry_at_ : gpu_retry_at_ + gl_->config().retry_wait_ns;
+    }
 }
 
 void GpuDevice::gpu_retire()

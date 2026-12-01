@@ -10047,8 +10047,10 @@ int main(int argc, char** argv)
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
     p.set_tefail(tefail);
 #ifdef FD_GL
-    bool gpu_depth2 = false, up_probe = false;
-    {
+    bool gpu_depth2 = false, up_probe = false, gpu_mem = false;
+    if constexpr (board::kGlLoss == board::GlLoss::End)
+        gpu_mem = env("FD_FB", "") == "mem";
+    if (!gpu_mem) {
         std::string dev = paths().dev;
         gpu_depth2 = access((dev + "/depth2").c_str(), F_OK) == 0;
         up_probe = access((dev + "/upprobe").c_str(), F_OK) == 0;
@@ -10069,6 +10071,9 @@ int main(int argc, char** argv)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
         }
         p.gpu_open(gc, App::gpu_classes(up_probe), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
+        if constexpr (board::kGlLoss == board::GlLoss::End)
+            if (crash::ended())
+                return 1;
     }
 #endif
     Input in;
@@ -10773,7 +10778,8 @@ int main(int argc, char** argv)
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_GL
     app.set_up_probe(up_probe);
-    app.gpu_attach(&p);
+    if (!gpu_mem)
+        app.gpu_attach(&p);
 #endif
 #ifdef FD_BOARD_A105
     bool restore_req = false, gpt_carded = false;
@@ -11149,7 +11155,8 @@ int main(int argc, char** argv)
         mk.stop();
         sync();
 #ifdef FD_GL
-        gl_write_down(paths().data, "/proc/sys/kernel/random/boot_id");
+        if constexpr (board::kGlLoss != board::GlLoss::End)
+            gl_write_down(paths().data, "/proc/sys/kernel/random/boot_id");
 #endif
         sys->sd().power_release(3000, sys->power_repair());
         pdown.done();
@@ -12195,6 +12202,11 @@ int main(int argc, char** argv)
         }
         prof::ev_close();
 #ifdef FD_GL
+        if constexpr (board::kGlLoss == board::GlLoss::End)
+            if (crash::ended()) {
+                present_lost = true;
+                running = false;
+            }
         if (uint32_t g = p.gpu_lost_gen(); g != gpu_lost_seen) {
             gpu_lost_seen = g;
             app.gpu_lost();

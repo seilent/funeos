@@ -80,7 +80,9 @@ std::string sock_sizes(const int* sv, int want)
     return "";
 }
 
-const char* fault_name(GlFault f)
+}
+
+const char* gl_fault_name(GlFault f)
 {
     switch (f) {
     case GlFault::None:
@@ -97,8 +99,6 @@ const char* fault_name(GlFault f)
         return "bad reply";
     }
     return "?";
-}
-
 }
 
 bool gl_execs(mode_t mode, uid_t fu, gid_t fg, uid_t uid, gid_t gid)
@@ -219,7 +219,8 @@ GlClient::GlClient(GlConfig c) : cfg_(std::move(c))
     if (!cfg_.sock_send)
         cfg_.sock_send = ::sendmsg;
     pend_id_ = first_line(cfg_.boot_id) + "\n";
-    fail_n_ = fails();
+    if constexpr (board::kGlLoss != board::GlLoss::End)
+        fail_n_ = fails();
 }
 
 GlClient::~GlClient()
@@ -275,26 +276,32 @@ std::string GlClient::count_line(int n) const
 
 std::string GlClient::exempt(const std::string& id) const
 {
-    if (first_line(down_path()) == id)
-        return "a clean shutdown";
-    std::string dr = first_line(cfg_.data_dir + "/dreboot");
-    size_t sp = dr.find(' ');
-    if (sp != std::string::npos && dr.substr(sp + 1) == id && !galcore_wait(cfg_.data_dir + "/hang.log"))
-        return "a launcher reboot with no galcore wait";
-    return "";
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        return "";
+    } else {
+        if (first_line(down_path()) == id)
+            return "a clean shutdown";
+        std::string dr = first_line(cfg_.data_dir + "/dreboot");
+        size_t sp = dr.find(' ');
+        if (sp != std::string::npos && dr.substr(sp + 1) == id && !galcore_wait(cfg_.data_dir + "/hang.log"))
+            return "a launcher reboot with no galcore wait";
+        return "";
+    }
 }
 
 void GlClient::write_hang()
 {
-    count_fail();
-    int n;
-    {
-        std::lock_guard<std::mutex> l(wmu_);
-        n = target_;
+    if constexpr (board::kGlLoss != board::GlLoss::End) {
+        count_fail();
+        int n;
+        {
+            std::lock_guard<std::mutex> l(wmu_);
+            n = target_;
+        }
+        std::string s = pend_id_ + count_line(n);
+        if (!write_atomic(hang_path(), s.data(), s.size()))
+            fprintf(stderr, "funeos: gl %s not written: %s\n", hang_path().c_str(), strerror(errno));
     }
-    std::string s = pend_id_ + count_line(n);
-    if (!write_atomic(hang_path(), s.data(), s.size()))
-        fprintf(stderr, "funeos: gl %s not written: %s\n", hang_path().c_str(), strerror(errno));
 }
 
 bool GlClient::write_pend()
@@ -307,30 +314,32 @@ bool GlClient::write_pend()
 
 void GlClient::files()
 {
-    int64_t t = now();
-    std::unique_lock<std::mutex> l(wmu_);
-    int pend = -1;
-    std::string fail;
-    if (count_due_.exchange(false))
-        fail = count_line(fail_n_ = target_);
-    if (pend_drop_.exchange(false) && pend_on_) {
-        pend = 0;
-        pend_on_ = false;
-    }
-    if (live_) {
-        if (pend_on_ && inflight_ == 0 && t - busy_at_ >= cfg_.quiet_ns) {
+    if constexpr (board::kGlLoss != board::GlLoss::End) {
+        int64_t t = now();
+        std::unique_lock<std::mutex> l(wmu_);
+        int pend = -1;
+        std::string fail;
+        if (count_due_.exchange(false))
+            fail = count_line(fail_n_ = target_);
+        if (pend_drop_.exchange(false) && pend_on_) {
             pend = 0;
             pend_on_ = false;
         }
-        int64_t f = first_done_;
-        if (!decayed_ && f >= 0 && t - f >= cfg_.decay_ns && clean_ >= cfg_.decay_frames) {
-            decayed_ = true;
-            if (fail_n_ > 0)
-                fail = count_line(fail_n_ = 0);
+        if (live_) {
+            if (pend_on_ && inflight_ == 0 && t - busy_at_ >= cfg_.quiet_ns) {
+                pend = 0;
+                pend_on_ = false;
+            }
+            int64_t f = first_done_;
+            if (!decayed_ && f >= 0 && t - f >= cfg_.decay_ns && clean_ >= cfg_.decay_frames) {
+                decayed_ = true;
+                if (fail_n_ > 0)
+                    fail = count_line(fail_n_ = 0);
+            }
         }
+        if (pend >= 0 || !fail.empty())
+            want_locked(pend, std::move(fail));
     }
-    if (pend >= 0 || !fail.empty())
-        want_locked(pend, std::move(fail));
 }
 
 void GlClient::want_locked(int pend, std::string fail)
@@ -399,56 +408,59 @@ bool GlClient::start(bool pend_written)
         return refuse(cfg_.nogpu + " is set");
     if (syscall(SYS_gettid) != getpid())
         return refuse("start off the main thread");
-    flush_files();
-    int fails = this->fails();
-    std::string boot = pend_id_.substr(0, pend_id_.size() - 1);
-    bool touched = false;
-    std::vector<std::string> hang = lines_of(hang_path());
-    std::string hang_boot;
-    if (!hang.empty() && hang[0] != boot) {
-        hang_boot = hang[0];
-        std::string c = hang.size() > 1 ? hang[1] : "";
-        size_t sp = c.find(' ');
-        int n = atoi(c.c_str());
-        if (!cfg_.version.empty() && (sp == std::string::npos || c.substr(sp + 1) != cfg_.version)) {
-            log_info("funeos: gl %s of an earlier boot is from another version, not counted\n", hang_path().c_str());
-        } else if (n > fails) {
-            fails = n;
-            std::string s = count_line(fails);
-            if (!write_atomic(fail_path(), s.data(), s.size()))
-                return refuse(fail_path() + " not written: " + strerror(errno));
-            fprintf(stderr, "funeos: gl %s of an earlier boot counted, gpufail %d\n", hang_path().c_str(), fails);
+    if constexpr (board::kGlLoss != board::GlLoss::End) {
+        flush_files();
+        int fails = this->fails();
+        std::string boot = pend_id_.substr(0, pend_id_.size() - 1);
+        bool touched = false;
+        std::vector<std::string> hang = lines_of(hang_path());
+        std::string hang_boot;
+        if (!hang.empty() && hang[0] != boot) {
+            hang_boot = hang[0];
+            std::string c = hang.size() > 1 ? hang[1] : "";
+            size_t sp = c.find(' ');
+            int n = atoi(c.c_str());
+            if (!cfg_.version.empty() && (sp == std::string::npos || c.substr(sp + 1) != cfg_.version)) {
+                log_info("funeos: gl %s of an earlier boot is from another version, not counted\n",
+                         hang_path().c_str());
+            } else if (n > fails) {
+                fails = n;
+                std::string s = count_line(fails);
+                if (!write_atomic(fail_path(), s.data(), s.size()))
+                    return refuse(fail_path() + " not written: " + strerror(errno));
+                fprintf(stderr, "funeos: gl %s of an earlier boot counted, gpufail %d\n", hang_path().c_str(), fails);
+            }
+            unlink(hang_path().c_str());
+            touched = true;
         }
-        unlink(hang_path().c_str());
-        touched = true;
-    }
-    if (!pend_written && exists(pend_path())) {
-        std::string id = first_line(pend_path());
-        std::string why = id == boot ? "" : id == hang_boot ? "a hang its gpu.hang holds" : exempt(id);
-        if (id != boot && why.empty()) {
-            fails++;
-            std::string s = count_line(fails);
-            if (!write_atomic(fail_path(), s.data(), s.size()))
-                return refuse(fail_path() + " not written: " + strerror(errno));
-            fprintf(stderr, "funeos: gl %s left by an earlier boot, gpufail %d\n", pend_path().c_str(), fails);
-        } else if (id != boot) {
-            log_info("funeos: gl %s left by an earlier boot that ended in %s, not counted\n", pend_path().c_str(),
-                     why.c_str());
-        } else {
-            log_info("funeos: gl %s left by a player of this boot, not counted\n", pend_path().c_str());
+        if (!pend_written && exists(pend_path())) {
+            std::string id = first_line(pend_path());
+            std::string why = id == boot ? "" : id == hang_boot ? "a hang its gpu.hang holds" : exempt(id);
+            if (id != boot && why.empty()) {
+                fails++;
+                std::string s = count_line(fails);
+                if (!write_atomic(fail_path(), s.data(), s.size()))
+                    return refuse(fail_path() + " not written: " + strerror(errno));
+                fprintf(stderr, "funeos: gl %s left by an earlier boot, gpufail %d\n", pend_path().c_str(), fails);
+            } else if (id != boot) {
+                log_info("funeos: gl %s left by an earlier boot that ended in %s, not counted\n", pend_path().c_str(),
+                         why.c_str());
+            } else {
+                log_info("funeos: gl %s left by a player of this boot, not counted\n", pend_path().c_str());
+            }
+            unlink(pend_path().c_str());
+            touched = true;
         }
-        unlink(pend_path().c_str());
-        touched = true;
+        if (first_line(down_path()) == boot) {
+            unlink(down_path().c_str());
+            touched = true;
+        }
+        if (touched)
+            fsync_dir(cfg_.data_dir);
+        fail_n_ = fails;
+        if (fails >= 2)
+            return refuse("gpufail " + std::to_string(fails) + ", echo 0 > " + fail_path() + " turns it on");
     }
-    if (first_line(down_path()) == boot) {
-        unlink(down_path().c_str());
-        touched = true;
-    }
-    if (touched)
-        fsync_dir(cfg_.data_dir);
-    fail_n_ = fails;
-    if (fails >= 2)
-        return refuse("gpufail " + std::to_string(fails) + ", echo 0 > " + fail_path() + " turns it on");
     if (const char* n = node_open())
         return refuse(std::string(n) + " is open in the player");
     int exe = ::open(cfg_.exe.c_str(), O_RDONLY | O_CLOEXEC);
@@ -482,15 +494,17 @@ bool GlClient::start(bool pend_written)
         ::close(sv[1]);
         return refuse(sz);
     }
-    if (pend_written) {
-        pend_on_ = true;
-    } else if (!write_pend()) {
-        std::string e = strerror(errno);
-        ::close(exe);
-        ::close(log);
-        ::close(sv[0]);
-        ::close(sv[1]);
-        return refuse(pend_path() + " not written: " + e);
+    if constexpr (board::kGlLoss != board::GlLoss::End) {
+        if (pend_written) {
+            pend_on_ = true;
+        } else if (!write_pend()) {
+            std::string e = strerror(errno);
+            ::close(exe);
+            ::close(log);
+            ::close(sv[0]);
+            ::close(sv[1]);
+            return refuse(pend_path() + " not written: " + e);
+        }
     }
     SvcSpawn s;
     s.exe = exe;
@@ -551,16 +565,20 @@ bool GlClient::start(bool pend_written)
 
 bool GlClient::retry_prep()
 {
-    if (state_ != GlState::Gone || fault_ != GlFault::Init || terminal_ || sock_ >= 0 || (pid_ > 0 && !reaped_))
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
         return false;
-    files();
-    {
-        std::unique_lock<std::mutex> l(wmu_);
-        pend_on_ = true;
-        want_locked(1, "");
+    } else {
+        if (state_ != GlState::Gone || fault_ != GlFault::Init || terminal_ || sock_ >= 0 || (pid_ > 0 && !reaped_))
+            return false;
+        files();
+        {
+            std::unique_lock<std::mutex> l(wmu_);
+            pend_on_ = true;
+            want_locked(1, "");
+        }
+        prepped_ = true;
+        return true;
     }
-    prepped_ = true;
-    return true;
 }
 
 bool GlClient::retry_ready()
@@ -621,7 +639,7 @@ void GlClient::fail(GlFault f, const std::string& why)
     state_ = GlState::Gone;
     fault_ = f;
     why_ = why;
-    fprintf(stderr, "funeos: gl %s%s: %s\n", fault_name(f), init ? " at start" : "", why.c_str());
+    fprintf(stderr, "funeos: gl %s%s: %s\n", gl_fault_name(f), init ? " at start" : "", why.c_str());
     live_ = false;
     if (f == GlFault::Hung) {
         stats_.hung++;
@@ -999,10 +1017,12 @@ bool GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     {
         std::unique_lock<std::mutex> l(wmu_);
         busy_at_ = t;
-        if (!pend_on_) {
-            pend_on_ = true;
-            pend_flush_ = true;
-            want_locked(1, "");
+        if constexpr (board::kGlLoss != board::GlLoss::End) {
+            if (!pend_on_) {
+                pend_on_ = true;
+                pend_flush_ = true;
+                want_locked(1, "");
+            }
         }
         if (pend_flush_ && !wcv_.wait_for(l, std::chrono::nanoseconds(cfg_.pend_wait_ns),
                                           [this] { return want_pend_ < 0 && !wbusy_; }))

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <utility>
 
+#include "../core/crash.h"
 #include "../core/log.h"
 #include "../core/prof.h"
 #include "palette.h"
@@ -42,6 +43,17 @@ Rect band_left(Rect left, Rect band)
     if (left.empty() || band.y0 > left.y0 || band.x0 > left.x0 || band.x1 < left.x1)
         return left;
     return band.y1 >= left.y1 ? Rect{} : Rect{left.x0, band.y1, left.x1, left.y1};
+}
+
+struct StallClock {
+    uint64_t sent = 0;
+    int64_t since = -1;
+};
+
+StallClock& stall_clock()
+{
+    static StallClock c;
+    return c;
 }
 
 }
@@ -1956,6 +1968,8 @@ bool GlBackend::probe_none(const Frame& f, Presenter& p, uint32_t epoch)
             say_cpu(f, Try::Slot);
         }
     } else if (probe_none_) {
+        if constexpr (board::kGlLoss == board::GlLoss::End)
+            return false;
         tally(p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
     }
     return probe_none_;
@@ -1978,10 +1992,17 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     GlStale stale;
     why_ = 0;
     miss_ = GlMiss{};
-    static_assert(gl_route(board::GlKey::NotUp) == board::GlRoute::CpuFrame &&
-                      gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
-                      gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame,
+    static_assert(board::kGlLoss != board::GlLoss::Cpu ||
+                      (gl_route(board::GlKey::NotUp) == board::GlRoute::CpuFrame &&
+                       gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
+                       gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame),
                   "the not up and direct moves have cpu arms only");
+    static_assert(board::kGlLoss != board::GlLoss::End ||
+                      (gl_route(board::GlKey::NotUp) == board::GlRoute::Held &&
+                       gl_route(board::GlKey::Lost) == board::GlRoute::End &&
+                       (gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame ||
+                        gl_route(board::GlKey::Part) == board::GlRoute::Layer)),
+                  "an end board holds while not up, ends on a loss and draws a direct part on the cpu or its layer");
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
     ahead_used_ = 0;
     std::fill_n(spent_, 3, 0);
@@ -1991,6 +2012,9 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     bool lowered = t == Try::Ok || t == Try::Stale, post = false;
     auto owe = [&] { return (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen); };
     auto held = [&] {
+        if constexpr (board::kGlLoss == board::GlLoss::End)
+            if (!run.in_hold)
+                stall_clock() = StallClock{table_.upload(), now};
         held_ = GlHeld{why_, (uint8_t)t, miss_, -1, 0, ups_};
         held_.n = std::exchange(run.in_hold, true) ? holds_ : ++holds_;
         for (int i = 0; i < f.n && held_.stale_op < 0; i++)
@@ -2003,6 +2027,35 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         owed_ = owed_.unite(owe());
         return Shown::Held;
     };
+    auto end = [&](const char* why) {
+        int at = miss_.op >= 0 && miss_.op < f.n ? miss_.op : miss_.paint >= 0 && miss_.paint < f.n ? miss_.paint : -1;
+        int key = 0;
+        uint16_t layer = 0;
+        if (at >= 0) {
+            Op q = f.ops[at];
+            if (at == miss_.op)
+                q.layer = miss_.layer;
+            layer = q.layer;
+            key = chain_key(q);
+        }
+        GpuSlotSize c = key > 0 ? shape(key) : GpuSlotSize{};
+        char b[192];
+        std::snprintf(b, sizeof b, "gl end %s: %s, op %d layer %u key %d class %d %dx%d", run.label, why, at,
+                      (unsigned)layer, key, key > 0 ? gpu_key_def(key).cls : -1, c.w, c.h);
+        crash::end(b);
+        return held();
+    };
+    auto stall = [&] {
+        StallClock& c = stall_clock();
+        if (!run.in_hold || table_.upload() != c.sent) {
+            c = StallClock{table_.upload(), now};
+        } else if (now - c.since >= board::kGlHungNs / 1000000) {
+            char why[64];
+            std::snprintf(why, sizeof why, "stall, no post or upload in %lld ms", (long long)(now - c.since));
+            return end(why);
+        }
+        return held();
+    };
 #ifndef FD_ALSA
     if (wedge_ > 0) {
         wedge_--;
@@ -2011,6 +2064,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
 #endif
     if (!up)
         tally(bad && p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        if (bad && p.gpu_up())
+            return end(kGpuFailName[kFailTwins]);
+        if (!up || crash::ended())
+            return held();
+    }
     scheme_hold_ = scheme_hold_ && up && run.path != GpuPath::Cpu;
     scheme_held_ = scheme_hold_ && (t == Try::Hold || t == Try::Stale);
     if (scheme_held_ && ++scheme_ticks_ > 15) {
@@ -2019,13 +2078,38 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     }
     if (scheme_held_)
         return held();
-    static_assert(gl_route(board::GlKey::Lead) == board::GlRoute::CpuRun &&
-                      gl_route(board::GlKey::Holds) == board::GlRoute::CpuRun &&
-                      gl_route(board::GlKey::Cap) == board::GlRoute::CpuRun &&
-                      gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame &&
-                      gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession,
+    static_assert(board::kGlLoss != board::GlLoss::Cpu ||
+                      (gl_route(board::GlKey::Lead) == board::GlRoute::CpuRun &&
+                       gl_route(board::GlKey::Holds) == board::GlRoute::CpuRun &&
+                       gl_route(board::GlKey::Cap) == board::GlRoute::CpuRun &&
+                       gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame &&
+                       gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession),
                   "the begin, lead and hold moves have cpu arms only");
+    static_assert(board::kGlLoss != board::GlLoss::End ||
+                      (gl_route(board::GlKey::Lead) == board::GlRoute::Held &&
+                       gl_route(board::GlKey::Holds) == board::GlRoute::Held &&
+                       gl_route(board::GlKey::Cap) == board::GlRoute::End &&
+                       (gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame ||
+                        gl_route(board::GlKey::Part) == board::GlRoute::Layer) &&
+                       gl_route(board::GlKey::Lost) == board::GlRoute::End),
+                  "an end board holds the begin, lead and hold moves and ends on a cap or a loss");
     bool cold = run.path == GpuPath::None && o.cold && now - run.at < kGpuBeginMs;
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        if (run.path != GpuPath::Cpu &&
+            (t == Try::Hold || (t == Try::Stale && (run.path == GpuPath::None || o.lead >= 0))))
+            return stall();
+        if (!lowered) {
+            uint32_t was[kGpuFails];
+            std::copy_n(paths_.failed, kGpuFails, was);
+            tally_try(f, t, cold);
+            int r = (int)(std::mismatch(was, was + kGpuFails, paths_.failed).first - was);
+            const GpuLayer* l = r == kFailKey && miss_.op >= 0 && miss_.op < f.n ? twins_->twin(miss_.layer) : nullptr;
+            bool unready = l && !l->over && (!l->painted || l->rows < l->t.h);
+            if (r < kGpuFails && r != kFailPrep && r != kFailHold && r != kFailStale && r != kFailCold &&
+                !(r == kFailKey && unready))
+                return end(kGpuFailName[r]);
+        }
+    }
     if (run.path == GpuPath::None) {
         post = t == Try::Ok;
         if (!post && (t == Try::Hold || t == Try::Stale) && now - run.at < kGpuBeginMs && !o.cold)
@@ -2053,6 +2137,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if (GpuPost fr = p.gpu_flatten(flat_.cmd, flat_.key, flat_.buf, fseq); fr != GpuPost::Posted) {
             GpuWhy fw = fr == GpuPost::Gone ? p.gpu_why() : GpuWhy::None;
             paths_.failed[fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat]++;
+            if constexpr (board::kGlLoss == board::GlLoss::End) {
+                GpuFail why = fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat;
+                if (fr == GpuPost::Gone && fw != GpuWhy::Down)
+                    return end(kGpuFailName[why]);
+                return stall();
+            }
             paths_.hold++;
             due_ = true;
             owed_ = owed_.unite(owe());
@@ -2130,10 +2220,27 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             owed_ = owed_.unite(owe());
             return Shown::Held;
         }
-        static_assert(gl_route(board::GlKey::Post) == board::GlRoute::CpuFrame &&
-                          gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
-                          gl_route(board::GlKey::Cap) == board::GlRoute::CpuRun,
+        static_assert(board::kGlLoss != board::GlLoss::Cpu ||
+                          (gl_route(board::GlKey::Post) == board::GlRoute::CpuFrame &&
+                           gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
+                           gl_route(board::GlKey::Cap) == board::GlRoute::CpuRun),
                       "the post outcomes have cpu arms only");
+        static_assert(board::kGlLoss != board::GlLoss::End ||
+                          (gl_route(board::GlKey::Post) == board::GlRoute::Held &&
+                           gl_route(board::GlKey::Lost) == board::GlRoute::End &&
+                           gl_route(board::GlKey::Cap) == board::GlRoute::End),
+                      "an end board holds an unready or scoped post and ends on a loss or a cap");
+        if constexpr (board::kGlLoss == board::GlLoss::End) {
+            GpuWhy w = p.gpu_why();
+            if (r == GpuPost::Unready || (r == GpuPost::Mixed && w != GpuWhy::AfterPresent))
+                return stall();
+            if (r == GpuPost::Gone && w == GpuWhy::Down)
+                return held();
+            if (r == GpuPost::Gone) {
+                tally_post(r, w);
+                return end(kGpuFailName[w == GpuWhy::Table ? kFailTable : kFailDraws]);
+            }
+        }
         tally_post(r, p.gpu_why());
         bool mixed = r == GpuPost::Mixed, kept = mixed || r == GpuPost::Unready;
         why_ = r == GpuPost::Unready ? 5 : why_;

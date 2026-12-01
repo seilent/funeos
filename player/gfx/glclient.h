@@ -165,6 +165,7 @@ private:
     bool wbusy_ = false, wquit_ = false, counted_ = false;
 };
 
+const char* gl_fault_name(GlFault f);
 int gl_read_count(const std::string& path);
 bool gl_execs(mode_t mode, uid_t fu, gid_t fg, uid_t uid, gid_t gid);
 bool gl_write_count(const std::string& path, int v);

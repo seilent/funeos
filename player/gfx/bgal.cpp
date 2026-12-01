@@ -29,6 +29,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/crash.h"
 
 namespace bgal {
@@ -470,6 +471,11 @@ std::atomic<uint32_t> g_raised[2];
 int sh_raise(int sig)
 {
     trace_add("raise %d", sig);
+    if constexpr (fd::board::kGlLoss == fd::board::GlLoss::End) {
+        fprintf(stderr, "bgal: vendor raise %d\n", sig);
+        fflush(stderr);
+        return raise(sig);
+    }
     uint32_t bit = 1u << (sig & 31);
     if (sig > 0 && sig < 64 && !(g_raised[sig >> 5].fetch_or(bit) & bit)) {
         fprintf(stderr, "bgal: vendor raise %d\n", sig);

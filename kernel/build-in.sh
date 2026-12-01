@@ -97,6 +97,8 @@ for opt in PREEMPT MODULE_UNLOAD CPU_MIPS32_R2 32BIT; do
     grep -q "^CONFIG_$opt=y" .config || { echo "kernel: CONFIG_$opt must be y" >&2; exit 1; }
 done
 ! grep -q '^CONFIG_MODVERSIONS=y' .config || { echo "kernel: MODVERSIONS refuses the vendor modules" >&2; exit 1; }
+! grep -qE '^CONFIG_CMDLINE_(BOOL|OVERRIDE)=y' .config || { echo "kernel: CMDLINE_BOOL and CMDLINE_OVERRIDE must be off" >&2; exit 1; }
+grep -q '^CONFIG_MIPS_CMDLINE_FROM_BOOTLOADER=y' .config || { echo "kernel: MIPS_CMDLINE_FROM_BOOTLOADER must be y" >&2; exit 1; }
 diff <(grep -E "$guard" "$o/config-parity.new") <(grep -E "$guard" .config) ||
     { echo "kernel: MTD, NAND, SFC, UBI, UBIFS, CMDLINE, LZO, DEFLATE or ZLIB options differ from parity" >&2; exit 1; }
 echo "kernel: options ok, $(grep -cE "$guard" .config) MTD, NAND, SFC, UBI, UBIFS, CMDLINE, LZO, DEFLATE and ZLIB lines equal parity"

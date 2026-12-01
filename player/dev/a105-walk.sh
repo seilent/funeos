@@ -2412,6 +2412,8 @@ motion_route() {
         [ $((sq + sv_due + 4000 + sv_a + 4400 - um)) -gt 0 ] && nap "$((sq + sv_due + 4000 + sv_a + 4400 - um))"
         mark saver-scene "8.4 s past the end of scene A, scene lines checked after the wake"
         tap 90 420
+        upms
+        sw=$um
         nap "$((${WALK_SETTLE_MS:-2000}))"
         stnow
         wp=home
@@ -2434,6 +2436,7 @@ motion_route() {
         fi
         j=$((j + 1))
         [ $wp = home ] && [ $j -lt "$RP" ] && np_open_qp "saver-np-$((j + 1))"
+        [ $wp = nowplaying ] && [ $j -lt "$RP" ] && sq=$sw
     done
 }
 

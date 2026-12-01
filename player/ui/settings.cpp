@@ -62,6 +62,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::WhenIdle: return "sleep or power off at idle shutdown";
     case K::ChargeSpeed: return "charge current while funeOS runs";
     case K::LockKnob: return "volume holds with the screen off";
+    case K::PowerMenu: return "OFF powers off on a power hold";
     case K::OffKeys: return "keys that work while the screen is off";
     case K::Hold: return "locked while the hold switch is on";
     case K::UsbMode: return "mode when a USB cable plugs in";
@@ -257,6 +258,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::ChargeLimit:
     case Key::ChargeSpeed:
     case Key::LockKnob:
+    case Key::PowerMenu:
     case Key::OffKeys:
     case Key::BootLogo:
     case Key::Hold:
@@ -449,6 +451,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::FourthKey, "fourth key", kFourthKeyNames[(int)prefs_.fourth_key], false);
     if (*board::kInputRemote)
         row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
+    if (!host)
+        row(Key::PowerMenu, "power menu", prefs_.power_menu ? "on" : "off", false);
     pv = Pivot::Connect;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     bool dock = !board::kUsbCleared || info_.dock_file;
@@ -961,6 +965,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::NavButton:
     case Key::Gestures:
     case Key::LockKnob:
+    case Key::PowerMenu:
     case Key::Remote:
     case Key::WhenIdle:
     case Key::LedIdle:
@@ -1089,6 +1094,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::NavOrder:
     case Key::Gestures:
     case Key::LockKnob:
+    case Key::PowerMenu:
     case Key::Remote:
     case Key::ChargeLimit:
     case Key::SwapKeys:
@@ -1240,6 +1246,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.gestures;
     case Key::LockKnob:
         return p.lock_knob;
+    case Key::PowerMenu:
+        return p.power_menu;
     case Key::Remote:
         return p.remote;
     case Key::WhenIdle:
@@ -1400,6 +1408,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::LockKnob:
         p.lock_knob = v != 0;
+        break;
+    case Key::PowerMenu:
+        p.power_menu = v != 0;
         break;
     case Key::Remote:
         p.remote = v != 0;

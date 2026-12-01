@@ -269,6 +269,8 @@ RowDesc desc(K k, BtRole role)
         return words("gestures", kind::toggle, true, toggle, toggle_words);
     case K::LockKnob:
         return words("lockKnob", kind::toggle, true, toggle, toggle_words);
+    case K::PowerMenu:
+        return words("powerMenu", kind::toggle, true, toggle, toggle_words);
     case K::OffKeys:
         return words("screenOffKeys", kind::choice, true, {"all", "play", "none"}, {"ALL", "PLAY ONLY", "NONE"});
     case K::BootLogo: {

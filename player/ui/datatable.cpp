@@ -50,6 +50,7 @@ const std::vector<DataKey>& data_keys()
         {"chargeLimit", D, true},
         {"chargeSpeed", D, true},
         {"lockKnob", D},
+        {"powerMenu", D},
         {"screenOffKeys", D},
         {"bootLogo", D},
         {"hold", D},

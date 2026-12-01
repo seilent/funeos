@@ -395,6 +395,7 @@ std::string prefs_text(const Prefs& p)
     if (*board::kChargeCurrent)
         kv("chargeSpeed", p.charge_speed ? std::to_string(p.charge_speed) : "normal");
     kv("lockKnob", p.lock_knob ? "on" : "off");
+    kv("powerMenu", p.power_menu ? "on" : "off");
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
     if (board::kBootLogo)
         kv("bootLogo", kBootLogos[p.boot_logo]);
@@ -633,6 +634,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "lockKnob" || k == "inlineRemote") {
             if (v == "on" || v == "off")
                 (k == "lockKnob" ? p.lock_knob : p.remote) = v == "on";
+        } else if (k == "powerMenu") {
+            if (v == "on" || v == "off")
+                p.power_menu = v == "on";
         } else if (k == "batteryPercent" || k == "quickplay") {
             if (v == "on" || v == "off")
                 (k == "quickplay" ? p.quickplay : p.battery_percent) = v == "on";

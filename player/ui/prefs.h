@@ -61,6 +61,7 @@ struct Prefs {
     bool charge_limit = false;
     int charge_speed = 0;
     bool lock_knob = false;
+    bool power_menu = true;
     OffKeys off_keys = OffKeys::All;
     int boot_logo = kBootFune;
     HoldLock hold = HoldLock::Screen;
@@ -122,7 +123,7 @@ struct Prefs {
     {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && brightness == o.brightness &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
-               lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
+               lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && quickplay == o.quickplay &&
                artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&

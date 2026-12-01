@@ -55,6 +55,7 @@ power|hold|hold|choice|HOLD|screen,keys,both|SCREEN ONLY,KEYS ONLY,BOTH||||board
 power|swapTrackKeys|swapTrackKeys|toggle|SWAP PREV/NEXT|off,on|OFF,ON||||boardOnly
 power|fourthKey|fourthKey|choice|FOURTH KEY|play,previous|PLAY/PAUSE,PREVIOUS||||boardOnly
 power|inlineRemote|inlineRemote|toggle|IN-LINE REMOTE|off,on|OFF,ON||||
+power|powerMenu|powerMenu|toggle|POWER MENU|off,on|OFF,ON||||
 connect|usbMode|usbMode|draft|USB MODE|storage,dock,audio,mtp|STORAGE,DOCK,AUDIO,MTP||||
 connect|usbFeedback|usbFeedback|toggle|USB DAC FEEDBACK|off,on|OFF,ON||||boardOnly
 connect|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUETOOTH (NOT PRESENT)||||boardOnly

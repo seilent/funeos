@@ -123,6 +123,7 @@ public:
         Update,
         Sleep,
         LockKnob,
+        PowerMenu,
         OffKeys,
         BootLogo,
         Remote,

@@ -3902,17 +3902,17 @@ bk_np() {
 
 bk_bd() {
     bkbd=
-    until since "$lg" | grep -aqE "funeos: frames (nowplaying|nowplaying-tick) run [0-9]+: ([3-9]|[1-9][0-9]+) frames,"; do
+    until since "$lg" | grep -aqE "funeos: frames nowplaying-t10 run [0-9]+: [0-9]+ frames,"; do
         upms
         if [ $((um + 1300 - $(cs "$bknp") * 10)) -ge 4700 ]; then
             bkbd=after
-            say "WALK_BOOKS $1: no Now Playing run of 3 frames or more (the backdrop fade's) $((um - $(cs "$bknp") * 10)) ms after the tap, the dump goes after the F5 fade"
+            say "WALK_BOOKS $1: no 'nowplaying-t10' run line (the backdrop fade's) $((um - $(cs "$bknp") * 10)) ms after the tap, the dump goes after the F5 fade"
             return 0
         fi
         nap 1000
     done
     upms
-    say "WALK_BOOKS $1: a Now Playing run of 3 frames or more (the backdrop fade's) ended $((um - $(cs "$bknp") * 10)) ms after the tap or sooner"
+    say "WALK_BOOKS $1: the backdrop fade's 'nowplaying-t10' run ended $((um - $(cs "$bknp") * 10)) ms after the tap or sooner"
 }
 
 bk_cell() {

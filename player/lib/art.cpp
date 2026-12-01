@@ -2569,6 +2569,16 @@ bool kept_record(const std::string& root)
                std::string::npos;
 }
 
+bool kernel_keeps_card()
+{
+    static const bool keep = [] {
+        std::vector<uint8_t> b;
+        return board::kUpdateKind == board::UpdateKind::Ap80Iso && read_file("/proc/jz/reset/reset", b, 255) &&
+               std::string(b.begin(), b.end()).find("\tboot\t") != std::string::npos;
+    }();
+    return keep;
+}
+
 }
 
 bool ArtService::upd_other() const
@@ -2581,7 +2591,7 @@ bool ArtService::upd_other() const
 
 bool ArtService::upd_kept() const
 {
-    return upd_floor_.load() == 0 && kept_record(card_root_);
+    return (upd_floor_.load() == 0 && kept_record(card_root_)) || kernel_keeps_card();
 }
 
 void ArtService::upd_drop()

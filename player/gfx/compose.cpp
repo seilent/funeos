@@ -3650,6 +3650,7 @@ template <class F, class L> void cover_rows_begin(CoverRowsT<F, L>& c, const Sur
     c.held.clear();
     c.fine.clear();
     c.lines.clear();
+    c.us.clear();
     c.tags.clear();
     if (c.row.size() < (size_t)dst.w)
         c.row.resize((size_t)dst.w);
@@ -3886,7 +3887,8 @@ void smooth_level(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, Rect s,
 #endif
 }
 
-template <class Op> void smooth_affine(Op& o, const double* inv)
+template <class F, class L>
+void smooth_affine(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const double* inv)
 {
     uint64_t ad = (uint64_t)(o.dv < 0 ? -o.dv : o.dv);
     o.smooth = true;
@@ -3896,6 +3898,8 @@ template <class Op> void smooth_affine(Op& o, const double* inv)
     o.dk = std::llround(o.ka * 65536);
     o.rd = ad ? (uint32_t)std::min<uint64_t>(UINT32_MAX, ((uint64_t)1 << 32) / ad) : 0;
     o.ring = 3 + (int)std::ceil(std::abs(inv[3]) * (o.xb - o.xa));
+    o.ut = c.us.size();
+    c.us.resize(o.ut + (size_t)(o.at.y1 - o.at.y0), INT64_MIN);
 }
 
 template <class F, class L> void smooth_ring(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o)
@@ -4255,7 +4259,9 @@ const uint32_t* smooth_line(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>
             level_line(c, o, h, sr, a, b);
             return;
         }
-        int64_t u = std::llround((o.ka * (o.xa + 0.5) + o.kb * (j + 0.5) + o.kc - 0.5) * 65536);
+        int64_t& u = c.us[o.ut + (size_t)(j - o.at.y0)];
+        if (u == INT64_MIN)
+            u = std::llround((o.ka * (o.xa + 0.5) + o.kb * (j + 0.5) + o.kc - 0.5) * 65536);
         roll_line<F>(h, sr, u, o.dk, o.at.x0, o.at.x1, a, b);
     };
     if (t[0] == t[1]) {
@@ -4470,7 +4476,7 @@ void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect sr
     o.du = std::llround(inv[0] * 65536);
     o.dv = std::llround(inv[3] * 65536);
     if (smooth) {
-        smooth_affine(o, inv);
+        smooth_affine(c, o, inv);
         if (c.keep && c.ops.empty())
             smooth_kept(c, o, pose_of(c, o, gen, 0, 0, 0));
         else
@@ -4541,7 +4547,7 @@ void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
     o.du = std::llround(inv[0] * 65536);
     o.dv = std::llround(inv[3] * 65536);
     if (smooth) {
-        smooth_affine(o, inv);
+        smooth_affine(c, o, inv);
         smooth_ring(c, o);
     }
     shot_tmp(c);

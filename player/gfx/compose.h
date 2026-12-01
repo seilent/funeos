@@ -259,7 +259,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         const CoverRuns* runs = nullptr;
         int xa = 0, xb = 0, ya = 0, yb = 0, last = -1, a = 0, ax = 0, quads = 0, ring = 0, form = 0;
         size_t sx = 0, sy = 0, tab = 0, inv = 0, span = 0, nspan = 0, keep = 0, fine = 0, line = 0, lane = 0, lane2 = 0,
-               tag = 0;
+               tag = 0, ut = 0;
         T v = 0;
         bool copy = false, motion = false, hold = false, dither = false, mix = false, smooth = false, fill = false,
              hom = false, affine = false, near = false, over = false, gather = false, take = false, put = false;
@@ -299,6 +299,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
     std::vector<T> row, held, tmp;
     std::vector<int> fine, hu, hv;
     std::vector<uint32_t> lines;
+    std::vector<int64_t> us;
     Kept kept;
     bool keep = false;
 
@@ -310,13 +311,14 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
                    sizeof(int) +
                tabs.capacity() * sizeof(int16_t) + lanes.capacity() + kept.done.capacity() +
                (row.capacity() + held.capacity() + tmp.capacity() + kept.out.capacity()) * sizeof(T) +
-               (lines.capacity() + kept.px.capacity()) * sizeof(uint32_t);
+               (lines.capacity() + kept.px.capacity()) * sizeof(uint32_t) + us.capacity() * sizeof(int64_t);
     }
     void drop()
     {
         std::vector<int>().swap(tags);
         std::vector<int>().swap(fine);
         std::vector<uint32_t>().swap(lines);
+        std::vector<int64_t>().swap(us);
         kept = Kept{};
     }
 };

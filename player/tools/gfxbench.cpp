@@ -863,6 +863,298 @@ void masked_tests(const S8& page, const S8& layer)
     printf("8888 rows masked rect: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
 }
 
+#if !defined(FD_ROT) && !defined(FD_PIX16)
+namespace pre {
+
+struct Taps {
+    int stack[kMaxDim];
+    std::vector<int> heap;
+    int* p = stack;
+
+    explicit Taps(int n)
+    {
+        if (n > kMaxDim) {
+            heap.resize((size_t)n);
+            p = heap.data();
+        }
+    }
+    int& operator[](int i) { return p[i]; }
+};
+
+int64_t floor_div(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+struct NearTap {
+    int i;
+    int64_t r, s;
+
+    NearTap(int v, fx t, fx scale) : s(scale)
+    {
+        int64_t n = ((int64_t)v << kFxBits) + kHalf - t;
+        i = (int)floor_div(n, s);
+        r = n - (int64_t)i * s;
+    }
+    void next()
+    {
+        for (r += kOne; r >= s; r -= s)
+            i++;
+    }
+};
+
+int rect_taps(Taps& taps, int c0, int c1, int s0, int s1, fx t, fx scale, int& lo)
+{
+    lo = c1;
+    int hi = c1;
+    NearTap n(c0, t, scale);
+    for (int v = c0; v < c1 && n.i < s1; v++, n.next())
+        if (n.i >= s0) {
+            if (lo == c1)
+                lo = v;
+            taps[v] = n.i;
+            hi = v + 1;
+        }
+    return hi;
+}
+
+constexpr uint8_t kDither4[4][4] = {{8, 136, 40, 168}, {200, 72, 232, 104}, {56, 184, 24, 152}, {248, 120, 216, 88}};
+
+void dither_row(uint8_t* th, int x0, int y)
+{
+    for (int i = 0; i < 4; i++)
+        th[i] = kDither4[y & 3][(x0 + i) & 3];
+}
+
+template <class F> struct CoverPx {
+    using T = typename F::T;
+    T v;
+    int a;
+    bool motion, dither;
+
+    static int cover(const T* l, const uint8_t* m, int i) { return m ? (int)m[i] : (int)(F::unpack(l[i]) >> 8 & 0xFF); }
+    bool dithers() const { return std::is_same_v<F, R565> && motion && dither; }
+    int16_t weight(int cov) const
+    {
+        if (!cov)
+            return -1;
+        int aa = (cov + 1) * a >> 8;
+        if constexpr (std::is_same_v<F, R565>)
+            return (int16_t)(!motion ? aa : dither ? 32 * aa : alpha5(aa));
+        else
+            return (int16_t)aa;
+    }
+    T put(T d, int k) const
+    {
+        if constexpr (std::is_same_v<F, R565>)
+            return motion ? lerp565(d, v, k) : blend565(d, v, k);
+        else
+            return F::blend(d, v, k);
+    }
+};
+
+template <class F, bool Run = false>
+void cover_span(typename F::T* d, const typename F::T* l, const uint8_t* m, const int* sx, int x0, int x1,
+                int16_t* tab, bool hold, bool fresh, const CoverPx<F>& px, const uint8_t* th = nullptr)
+{
+    if constexpr (std::is_same_v<F, X888>) {
+        if (!hold) {
+            int16_t k[64];
+            for (int x = x0; x < x1; x += 64) {
+                int e = std::min(x1, x + 64);
+                for (int i = x; i < e; i++)
+                    k[i - x] = px.weight(px.cover(l, m, sx[i]));
+                if constexpr (Run)
+                    kern::cover_run_span(d + x, k, px.v, e - x);
+                else
+                    kern::cover_tab_span(d + x, k, px.v, e - x);
+            }
+            return;
+        }
+    }
+    if (!hold && th) {
+        for (int x = x0; x < x1; x++)
+            if (int k = px.weight(px.cover(l, m, sx[x])); k >= 0)
+                d[x] = px.put(d[x], (k + th[x & 3]) >> 8);
+        return;
+    }
+    if (!hold) {
+        for (int x = x0; x < x1; x++)
+            if (int k = px.weight(px.cover(l, m, sx[x])); k >= 0)
+                d[x] = px.put(d[x], k);
+        return;
+    }
+    if (fresh)
+        for (int x = x0; x < x1; x++)
+            tab[x] = px.weight(px.cover(l, m, sx[x]));
+    if (th) {
+        for (int x = x0; x < x1; x++)
+            if (int k = tab[x]; k >= 0)
+                d[x] = px.put(d[x], (k + th[x & 3]) >> 8);
+        return;
+    }
+    if constexpr (std::is_same_v<F, X888>) {
+        if constexpr (Run)
+            kern::cover_run_span(d + x0, tab + x0, px.v, x1 - x0);
+        else
+            kern::cover_tab_span(d + x0, tab + x0, px.v, x1 - x0);
+        return;
+    }
+    for (int x = x0; x < x1; x++)
+        if (int k = tab[x]; k >= 0)
+            d[x] = px.put(d[x], k);
+}
+
+template <class F, class L>
+void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
+                fx tx, fx ty, uint32_t color, int a, bool motion, bool dither)
+{
+    using T = typename F::T;
+    s = s.intersect(layer.rect());
+    c = c.intersect(dst.rect());
+    if (s.empty() || c.empty() || a <= 0 || scale <= 0)
+        return;
+    a = std::min(a, 256);
+    Taps sx(dst.w), sy(dst.h);
+    int xa = 0, ya = 0;
+    int xb = rect_taps(sx, c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
+    int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
+    if (xa >= xb || ya >= yb)
+        return;
+    CoverPx<F> px{F::pack(color), a, motion, dither && std::is_same_v<L, Rows>};
+    thread_local std::vector<int16_t> tab;
+    if constexpr (std::is_same_v<L, Rot>) {
+        tab.resize((size_t)(yb - ya));
+        int last = -1;
+        for (int x = xa; x < xb; x++) {
+            size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
+            if (sx[x] != last) {
+                last = sx[x];
+                const T* l = mask ? nullptr : layer.px + col;
+                const uint8_t* m = mask ? mask + col : nullptr;
+                for (int y = ya; y < yb; y++)
+                    tab[(size_t)(y - ya)] = px.weight(px.cover(l, m, sy[y]));
+            }
+            T* row = dst.mem_row(dst.w - 1 - x);
+            for (int y = ya; y < yb; y++)
+                if (int k = tab[(size_t)(y - ya)]; k >= 0)
+                    row[y] = px.put(row[y], k);
+        }
+    } else {
+        tab.resize((size_t)(xb - xa));
+        uint8_t th[4];
+        for (int y = ya; y < yb; y++) {
+            size_t at = layer.index(0, sy[y]);
+            if (px.dithers())
+                dither_row(th, xa, y);
+            cover_span(dst.row(y) + xa, mask ? nullptr : layer.px + at, mask ? mask + at : nullptr, &sx[xa], 0,
+                       xb - xa, tab.data(), true, y == ya || sy[y] != sy[y - 1], px, px.dithers() ? th : nullptr);
+        }
+    }
+}
+
+}
+#endif
+
+void old_cover(const S8& layer, const uint8_t* mask, Rect src, const S8& dst, Rect clip, fx scale, fx tx, fx ty,
+               uint32_t color, int a)
+{
+    src = src.intersect(layer.rect());
+    clip = clip.intersect(dst.rect());
+    if (src.empty() || clip.empty() || a <= 0 || scale <= 0)
+        return;
+    a = std::min(a, 256);
+    auto taps = [&](int c0, int c1, int s0, int s1, fx t, std::vector<int>& v, int& lo, int& hi) {
+        v.assign((size_t)c1, -1);
+        lo = hi = c1;
+        for (int i = c0; i < c1; i++) {
+            int64_t n = ((int64_t)i << kFxBits) + kHalf - t, q = n / scale;
+            q -= n % scale != 0 && n < 0;
+            if (q < s0 || q >= s1)
+                continue;
+            v[(size_t)i] = (int)q;
+            lo = std::min(lo, i);
+            hi = i + 1;
+        }
+    };
+    std::vector<int> sx, sy;
+    int xa, xb, ya, yb;
+    taps(clip.x0, clip.x1, src.x0, src.x1, tx, sx, xa, xb);
+    taps(clip.y0, clip.y1, src.y0, src.y1, ty, sy, ya, yb);
+    std::vector<int16_t> tab((size_t)dst.w);
+    for (int y = ya; y < yb; y++) {
+        const uint8_t* m = mask + layer.index(0, sy[(size_t)y]);
+        uint32_t* d = dst.row(y);
+        if (y == ya || sy[(size_t)y] != sy[(size_t)y - 1])
+            for (int x = xa; x < xb; x++) {
+                int c = m[sx[(size_t)x]];
+                tab[(size_t)x] = (int16_t)(c ? (c + 1) * a >> 8 : -1);
+            }
+        for (int x = xa; x < xb; x++)
+            if (int k = tab[(size_t)x]; k >= 0)
+                d[x] = blend_px(d[x], color, k);
+    }
+}
+
+void cover_tests(const S8& page)
+{
+    const Rect dlg{24, 90, kPortraitW - 24, std::min(390, kPortraitH)};
+    std::vector<uint8_t> text((size_t)kPx), full((size_t)kPx), dots((size_t)kPx);
+    B8 seed, one, two;
+    S8 ss = seed.surface(), o1 = one.surface(), o2 = two.surface();
+#if !defined(FD_ROT) && !defined(FD_PIX16)
+    B8 three;
+    S8 o3 = three.surface();
+#endif
+    for (int y = 0; y < kPortraitH; y++)
+        for (int x = 0; x < kPortraitW; x++) {
+            ss.at(x, y) = page.at(x, y);
+            bool in = x >= dlg.x0 && x < dlg.x1 && y >= dlg.y0 && y < dlg.y1, line = (y - dlg.y0) % 24 < 14,
+                 ink = ((x / 3) * 7 + y) % 5 < 2;
+            int v = (x * 13 + y * 7) % 256;
+            text[page.index(x, y)] = in && line && ink ? (uint8_t)(v < 160 ? 255 : v) : 0;
+            full[page.index(x, y)] = (uint8_t)(v % 9 ? std::max(v, 1) : 255);
+            dots[page.index(x, y)] = x == (y * 7) % kPortraitW || x == kPortraitW - 1 - y % 5 ? 255 : 0;
+        }
+    const fx cx = fx_int(kPortraitW / 2) + kHalf, cy = fx_int(kPortraitH / 2) + kHalf;
+    auto timed = [&](const char* what, const uint8_t* mask, Rect src) {
+        char n[80];
+        fx tx = cx - fx_mul(62259, cx), ty = cy - fx_mul(62259, cy);
+        one.pix = seed.pix;
+        two.pix = seed.pix;
+        snprintf(n, sizeof n, "8888 rows cover rect %s 0.95", what);
+        bench(n, kPx, [&] { coverage_rect(page, mask, src, o1, kScreen, 62259, tx, ty, 0xFFFFFF, 200); }, kRuns,
+              [&] { one.pix = seed.pix; });
+        snprintf(n, sizeof n, "8888 rows cover rect %s 0.95 old", what);
+        bench(n, kPx, [&] { old_cover(page, mask, src, o2, kScreen, 62259, tx, ty, 0xFFFFFF, 200); }, kRuns,
+              [&] { two.pix = seed.pix; });
+        printf("8888 rows cover rect %s 0.95 equal to the old %s\n", what, one.pix == two.pix ? "yes" : "NO");
+#if !defined(FD_ROT) && !defined(FD_PIX16)
+        three.pix = seed.pix;
+        snprintf(n, sizeof n, "8888 rows cover rect %s 0.95 pre", what);
+        bench(
+            n, kPx, [&] { pre::cover_impl(page, mask, src, o3, kScreen, 62259, tx, ty, 0xFFFFFF, 200, false, false); },
+            kRuns, [&] { three.pix = seed.pix; });
+        printf("8888 rows cover rect %s 0.95 equal to the pre %s\n", what, one.pix == three.pix ? "yes" : "NO");
+#endif
+    };
+    timed("dialog", text.data(), dlg);
+    timed("full", full.data(), page.rect());
+    int cases = 0, bad = 0;
+    const Rect inner{3, 7, kPortraitW - 9, kPortraitH - 2}, odd{31, 97, 230, 301};
+    for (const uint8_t* mask : {text.data(), full.data(), dots.data()})
+        for (fx s : {tok::motion_dialogScale, (fx)62259, kOne, kOne * 11 / 10})
+            for (int a : {1, 200, 256, 300})
+                for (const Rect& src : {dlg, odd, page.rect()})
+                    for (const Rect& clip : {kScreen, inner}) {
+                        fx tx = cx - fx_mul(s, cx), ty = cy - fx_mul(s, cy);
+                        one.pix = seed.pix;
+                        two.pix = seed.pix;
+                        coverage_rect(page, mask, src, o1, clip, s, tx, ty, 0xFFFFFF, a);
+                        old_cover(page, mask, src, o2, clip, s, tx, ty, 0xFFFFFF, a);
+                        bad += one.pix != two.pix;
+                        cases++;
+                    }
+    printf("8888 rows cover rect: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
+}
+
 void tile_turn(const Surface32& fb, const S8& back, Rect m)
 {
     for (int r0 = m.y0; r0 < m.y1; r0 += 8) {
@@ -6612,6 +6904,7 @@ int main(int argc, char** argv)
             printf("8888 rows scrim a 141 equal to the old %s\n", want == d8.pix ? "yes" : "NO");
             weigh_tests(wa, wb);
             masked_tests(wa, wb);
+            cover_tests(wa);
         }
         bench("mix a 128", kPx, [&] { mix(sa, sb, sd, 128); });
         bench("8888 rows mix a 128", kPx, [&] { mix(wa, wb, wd, 128); });

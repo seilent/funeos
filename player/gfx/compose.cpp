@@ -293,6 +293,26 @@ bool group_mask(const uint8_t* m, int x, int lw, bool aligned)
     return false;
 }
 
+void ink_span(const uint8_t* m, int a, int b, int& f0, int& f1)
+{
+    while (a < b && !m[a] && ((uintptr_t)(m + a) & 3))
+        a++;
+    if (a < b && !m[a])
+        while (a + 4 <= b && !*(const PixPair*)(m + a))
+            a += 4;
+    while (a < b && !m[a])
+        a++;
+    while (b > a && !m[b - 1] && ((uintptr_t)(m + b) & 3))
+        b--;
+    if (b > a && !m[b - 1])
+        while (b - 4 >= a && !*(const PixPair*)(m + b - 4))
+            b -= 4;
+    while (b > a && !m[b - 1])
+        b--;
+    f0 = a;
+    f1 = b;
+}
+
 template <class T> bool group_px(const T* p, T key, int x, int lw)
 {
     for (int i = std::max(x, 0), e = std::min(x + 4, lw); i < e; i++)
@@ -1530,9 +1550,12 @@ void cover_span(typename F::T* d, const typename F::T* l, const uint8_t* m, cons
                 d[x] = px.put(d[x], k);
         return;
     }
-    if (fresh)
+    if (fresh && m)
         for (int x = x0; x < x1; x++)
-            tab[x] = px.weight(px.cover(l, m, sx[x]));
+            tab[x] = px.weight(m[sx[x]]);
+    else if (fresh)
+        for (int x = x0; x < x1; x++)
+            tab[x] = px.weight(px.cover(l, nullptr, sx[x]));
     if (th) {
         for (int x = x0; x < x1; x++)
             if (int k = tab[x]; k >= 0)
@@ -1652,12 +1675,40 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
     } else {
         tab.resize((size_t)(xb - xa));
         uint8_t th[4];
+        int e0 = sx[xa], e1 = sx[xb - 1] + 1, f0 = e0, f1 = e0, lo[kMaxDim + 1];
+        bool scan = std::is_same_v<F, X888> && mask && e1 - e0 <= kMaxDim;
+        if (scan)
+            for (int e = e0, x = xa; e <= e1; e++) {
+                while (x < xb && sx[x] < e)
+                    x++;
+                lo[e - e0] = x - xa;
+            }
         for (int y = ya; y < yb; y++) {
             size_t at = layer.index(0, sy[y]);
+            bool fresh = y == ya || sy[y] != sy[y - 1];
+            if (scan) {
+                if (fresh)
+                    ink_span(mask + at, e0, e1, f0, f1);
+                int x0 = lo[f0 - e0], x1 = lo[f1 - e0];
+#if !defined(__aarch64__)
+                if (fresh && (y + 1 >= yb || sy[y + 1] != sy[y])) {
+                    T* d = dst.row(y) + xa;
+                    const uint8_t* m = mask + at;
+                    const int* t = &sx[xa];
+                    for (int x = x0; x < x1; x++)
+                        if (int k = m[t[x]])
+                            d[x] = px.put(d[x], px.weight(k));
+                    continue;
+                }
+#endif
+                if (x0 < x1)
+                    cover_span(dst.row(y) + xa, nullptr, mask + at, &sx[xa], x0, x1, tab.data(), true, fresh, px);
+                continue;
+            }
             if (px.dithers())
                 dither_row(th, xa, y);
             cover_span(dst.row(y) + xa, mask ? nullptr : layer.px + at, mask ? mask + at : nullptr, &sx[xa], 0,
-                       xb - xa, tab.data(), true, y == ya || sy[y] != sy[y - 1], px, px.dithers() ? th : nullptr);
+                       xb - xa, tab.data(), true, fresh, px, px.dithers() ? th : nullptr);
         }
     }
 }

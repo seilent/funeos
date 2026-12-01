@@ -544,6 +544,9 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     }
     GlFrameCmd c = cmd;
     c.target = gbuf_[i].id;
+    if constexpr (Presenter::kScanCopy)
+        if (!gpu_part_mask(&c))
+            return GpuPost::Unready;
     if (!table_->resolve(c))
         return GpuPost::Unready;
     Rect own{cmd.damage.x0, cmd.damage.y0, cmd.damage.x1, cmd.damage.y1}, sc = own;
@@ -560,6 +563,8 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     seq = s.scan_next_seq();
     gpu_seq_ = seq;
     table_->commit(seq, c);
+    if constexpr (Presenter::kScanCopy)
+        gpu_part_srcs(&c);
     gst_[i] = GState::Gpu;
     gseq_[i] = seq;
     gpu_done_store();
@@ -569,6 +574,8 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     mail_.push_back({seq, c});
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_post();
+    if constexpr (Presenter::kScanCopy)
+        gpu_part_tail(i, seq);
 #ifndef FD_ALSA
     if (keep_posted_) {
         if (!posted_)

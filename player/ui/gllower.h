@@ -33,7 +33,26 @@ struct GlSources {
     virtual int cut() const { return 0; }
 };
 
-struct GlFlat {
+#ifdef FD_GL
+constexpr bool kGlPartLayer = board::kGlRoutes[(int)board::GlKey::Part] == board::GlRoute::Layer;
+#else
+constexpr bool kGlPartLayer = false;
+#endif
+constexpr int kGlParts = 4;
+
+template <bool> struct GlParts {
+};
+
+template <> struct GlParts<true> {
+    Rect parts[kGlParts], prev[kGlParts];
+    int nparts = 0, nprev = 0, part_at = -1, prev_at = -1;
+    uint16_t part_id = 0, prev_id = 0;
+    bool part_emit = false;
+    bool (*part_of)(const void*, const Op&, uint8_t) = nullptr;
+    const void* part_ctx = nullptr;
+};
+
+struct GlFlat : GlParts<kGlPartLayer> {
     int key = 0, buf = -1;
     bool used = false, stale = false;
     GlFrameCmd cmd;

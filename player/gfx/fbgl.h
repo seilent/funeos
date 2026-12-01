@@ -88,6 +88,7 @@ public:
 
     static constexpr bool kScanCopy = true;
     static constexpr int kScanTargets = 3;
+    static constexpr int kParts = 4;
     std::unique_lock<std::mutex> scan_lock() const { return std::unique_lock<std::mutex>(mu_); }
     uint32_t scan_next_seq() { return ++seq_; }
     uint32_t scan_seq() const { return seq_; }
@@ -150,6 +151,10 @@ public:
     }
     void scan_flipped() {}
     void scan_ready(int t, uint32_t seq);
+    void win_part(const Rect* parts, const Rect* painted, int n);
+    void win_part_end();
+    int win_part_b() const { return part_b_; }
+    void win_part_posted(int t, uint32_t seq, uint32_t id, glproto::Spans& to);
 
 private:
     void note(PresentOp op, Rect r = {})
@@ -189,6 +194,9 @@ private:
     bool lay_t_[kScanTargets] = {};
     int64_t conv_t_[kScanTargets] = {};
     Rect owed_[2] = {kScreen, kScreen}, rows_, own_;
+    int part_b_ = -1, part_n_ = 0;
+    Rect part_rows_[kParts];
+    int64_t part_ns_ = 0;
     int64_t vbl_ns_ = 0;
     int64_t conv_ns_ = 0;
     int64_t convert_ns_ = 0;

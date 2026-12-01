@@ -187,13 +187,16 @@ void SlotTable::span_emit(const GlFrameCmd& c)
     t.n = 0;
     Rec* src[kGlMaxDraws * kGlSrcs];
     int ns = 0;
-    for (uint32_t d = 0; d < c.count && d < kGlMaxDraws; d++)
+    int parts = 0;
+    for (uint32_t d = 0; d < c.count && d < kGlMaxDraws; d++) {
+        parts += c.draws[d].op == GlOp::Fill && c.draws[d].src[0] == kGpuPartMark;
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
             Rec* r = used_[d][k];
             if (r && r->dirty && r->nsp && std::find(src, src + ns, r) == src + ns)
                 src[ns++] = r;
         }
-    int room = board::kGlUpSpans - ns;
+    }
+    int room = board::kGlUpSpans - ns - parts;
     auto emit = [&](const Rec& r, Rect s) {
         if (2 * (s.x1 - s.x0) > r.w || s.y1 - s.y0 < 16) {
             s.x0 = r.ox;

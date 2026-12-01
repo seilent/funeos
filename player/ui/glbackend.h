@@ -689,6 +689,14 @@ private:
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);
+    template <class P, class S> void part_paint(P& q, const Frame& f, const FrameSources& src, S& p);
+    template <class P> void part_none(P& q) { q.nprev = 0; }
+    template <class P> void part_bind(P& q)
+    {
+        q.part_of = &GlBackend::part_of<P>;
+        q.part_ctx = this;
+    }
+    template <class P> static bool part_of(const void* ctx, const Op& o, uint8_t why);
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;

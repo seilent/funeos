@@ -256,6 +256,8 @@ void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>&
     for (std::vector<uint16_t>& w : warm_)
         w.clear();
     pins_.clear();
+    if constexpr (kGlPartLayer)
+        part_bind(flat_);
     open();
 }
 
@@ -2001,6 +2003,48 @@ bool GlBackend::probe_none(const Frame& f, Presenter& p, uint32_t epoch)
     return probe_none_;
 }
 
+template <class P> bool GlBackend::part_of(const void* ctx, const Op& o, uint8_t why)
+{
+    const GlBackend& g = *static_cast<const GlBackend*>(ctx);
+    return why == 0 && !g.twins_->refused(o);
+}
+
+template <class P, class S> void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p)
+{
+    static_assert(S::kParts >= kGlParts, "the presenter stages a row set for every part rect");
+    if (q.nparts == 0) {
+        q.nprev = 0;
+        return;
+    }
+    Rect dmg = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen);
+    bool same = q.prev_at == q.part_at && q.prev_id == q.part_id;
+    Rect painted[kGlParts];
+    Canvas c(p.draw_target());
+    int64_t px = 0;
+    for (int k = 0; k < q.nparts; k++) {
+        const Rect& r = q.parts[k];
+        bool kept = false;
+        for (int j = 0; j < q.nprev && same && !kept; j++)
+            kept = r.x0 >= q.prev[j].x0 && r.y0 >= q.prev[j].y0 && r.x1 <= q.prev[j].x1 && r.y1 <= q.prev[j].y1;
+        Rect a = kept ? r.intersect(dmg) : r;
+        if (a.empty())
+            continue;
+        c.set_clip(a);
+        c.fill(a, f.ground & 0xFFFFFF);
+        frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch());
+        painted[k] = a;
+        px += (int64_t)(a.x1 - a.x0) * (a.y1 - a.y0);
+    }
+    std::copy(q.parts, q.parts + q.nparts, q.prev);
+    q.nprev = q.nparts;
+    q.prev_at = q.part_at;
+    q.prev_id = q.part_id;
+    p.gpu_part(q.parts, painted, q.nparts);
+    if (log_info_on())
+        log_info("funeos: gl parts %s: %d rects to op %d, %lld px painted\n", run_.label, q.nparts, q.part_at,
+                 (long long)px);
+}
+
 Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
 {
     bool full = false;
@@ -2179,8 +2223,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         group_posted(fseq);
     }
     if (post) {
+        if constexpr (kGlPartLayer)
+            part_paint(flat_, f, src, p);
         uint32_t seq = 0;
         GpuPost r = p.gpu_present(cmd_, seq);
+        if constexpr (kGlPartLayer)
+            p.gpu_part_end();
         if (r == GpuPost::Posted && log_info_on()) {
             int64_t px = 0, blended = 0;
             uint32_t linear = 0, fills = 0;
@@ -2301,6 +2349,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         f.flags |= kFrameFull;
         f.damage = kScreen;
     }
+    if constexpr (kGlPartLayer)
+        part_none(flat_);
     return Shown::Cpu;
 }
 

@@ -34,6 +34,27 @@ int64_t mono_ns()
 constexpr size_t kDoneCap = 256;
 constexpr const char* kFbNode = "/dev/graphics/fb0";
 
+Rect less(Rect a, Rect b)
+{
+    Rect i = a.intersect(b);
+    if (i.empty())
+        return a;
+    if (i.x0 <= a.x0 && i.x1 >= a.x1) {
+        if (i.y0 <= a.y0 && i.y1 >= a.y1)
+            return {};
+        if (i.y0 <= a.y0)
+            return {a.x0, i.y1, a.x1, a.y1};
+        if (i.y1 >= a.y1)
+            return {a.x0, a.y0, a.x1, i.y0};
+    } else if (i.y0 <= a.y0 && i.y1 >= a.y1) {
+        if (i.x0 <= a.x0)
+            return {i.x1, a.y0, a.x1, a.y1};
+        if (i.x1 >= a.x1)
+            return {a.x0, a.y0, i.x0, a.y1};
+    }
+    return a;
+}
+
 bool fb_layout()
 {
     int fd = ::open(kFbNode, O_RDONLY | O_CLOEXEC);
@@ -274,6 +295,83 @@ void FbGlPresenter::scan_ready(int t, uint32_t seq)
     cv_.notify_all();
 }
 
+void FbGlPresenter::win_part(const Rect* parts, const Rect* painted, int n)
+{
+    for (int k = 0; k < n; k++)
+        if (!painted[k].empty())
+            mem_.present(painted[k]);
+    std::unique_lock<std::mutex> lk(mu_);
+    for (int k = 0; k < n; k++)
+        scan_owe(painted[k]);
+    part_b_ = -1;
+    part_n_ = 0;
+    if (lost_ || dark_ || !gpu_up())
+        return;
+    int b = 1 - lay_last_;
+    int64_t t0 = mono_ns();
+    bool waited = false;
+    while (!lost_ && gpu_up() && (int32_t)(lay_seq_[b] - gpu_done_seq()) > 0) {
+        waited = true;
+        cv_.wait_for(lk, std::chrono::nanoseconds(board::kFbPeriodNs));
+    }
+    if (waited) {
+        waits_++;
+        wait_ns_ += mono_ns() - t0;
+    }
+    if (lost_ || !gpu_up())
+        return;
+    for (int k = 0; k < n; k++)
+        part_rows_[k] = owed_[b].intersect(parts[k]);
+    for (int k = 0; k < n; k++)
+        owed_[b] = less(owed_[b], parts[k]);
+    part_b_ = b;
+    part_n_ = n;
+    uint32_t* px = gpu_win_px(b);
+    lk.unlock();
+    int64_t t1 = mono_ns();
+    S src = mem_.screen();
+    for (int k = 0; k < n; k++) {
+        const Rect& r = part_rows_[k];
+        for (int y = r.y0; y < r.y1; y++)
+            copy_px(px + (size_t)y * kPortraitW + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
+    }
+    int64_t t2 = mono_ns();
+    lk.lock();
+    part_ns_ = t2 - t1;
+    convert_ns_ += part_ns_;
+}
+
+void FbGlPresenter::win_part_end()
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (part_b_ < 0)
+        return;
+    for (int k = 0; k < part_n_; k++)
+        owed_[part_b_] = owed_[part_b_].unite(part_rows_[k]);
+    part_b_ = -1;
+    part_n_ = 0;
+}
+
+void FbGlPresenter::win_part_posted(int t, uint32_t seq, uint32_t id, gp::Spans& to)
+{
+    for (int k = 0; k < part_n_ && to.n < (uint32_t)board::kGlUpSpans; k++) {
+        Rect r = part_rows_[k];
+        if (r.empty())
+            continue;
+        if (2 * (r.x1 - r.x0) > kPortraitW || r.y1 - r.y0 < 16) {
+            r.x0 = 0;
+            r.x1 = kPortraitW;
+        }
+        to.s[to.n++] = gp::Span{id, (uint16_t)r.y0, (uint16_t)r.y1, (uint16_t)r.x0, (uint16_t)r.x1};
+    }
+    lay_seq_[part_b_] = seq;
+    lay_last_ = part_b_;
+    lay_t_[t] = true;
+    conv_t_[t] = part_ns_;
+    part_b_ = -1;
+    part_n_ = 0;
+}
+
 void FbGlPresenter::win_settle(std::unique_lock<std::mutex>& lk)
 {
     int64_t t0 = mono_ns();
@@ -494,6 +592,48 @@ void GpuDevice::gpu_win_lost(const GlFrameCmd& c)
 }
 
 uint32_t* GpuDevice::gpu_win_px(int b) const { return lay_[b].px; }
+
+void GpuDevice::gpu_part(const Rect* parts, const Rect* painted, int n)
+{
+    static_cast<Presenter&>(*this).win_part(parts, painted, n);
+}
+
+void GpuDevice::gpu_part_end() { static_cast<Presenter&>(*this).win_part_end(); }
+
+bool GpuDevice::gpu_part_mask(GlFrameCmd* c)
+{
+    bool staged = static_cast<Presenter&>(*this).win_part_b() >= 0;
+    for (uint32_t d = 0; d < c->count; d++) {
+        GlDraw& g = c->draws[d];
+        if (g.op != GlOp::Quad || g.src[0] != 0)
+            continue;
+        if (!staged)
+            return false;
+        g.op = GlOp::Fill;
+        g.src[0] = kGpuPartMark;
+    }
+    return true;
+}
+
+void GpuDevice::gpu_part_srcs(GlFrameCmd* c)
+{
+    int b = static_cast<Presenter&>(*this).win_part_b();
+    for (uint32_t d = 0; d < c->count; d++) {
+        GlDraw& g = c->draws[d];
+        if (g.op == GlOp::Fill && g.src[0] == kGpuPartMark) {
+            g.op = GlOp::Quad;
+            g.src[0] = lay_[b].id;
+        }
+    }
+}
+
+void GpuDevice::gpu_part_tail(int t, uint32_t seq)
+{
+    Presenter& s = static_cast<Presenter&>(*this);
+    int b = s.win_part_b();
+    if (b >= 0)
+        s.win_part_posted(t, seq, lay_[b].id, tails_.back());
+}
 
 GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t)
 {

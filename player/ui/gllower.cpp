@@ -121,6 +121,9 @@ void fuse(GlFrameCmd& c, float tw, float th)
         return;
     GlDraw& a = c.draws[c.count - 2];
     const GlDraw& b = c.draws[c.count - 1];
+    if constexpr (kGlPartLayer)
+        if (a.op == GlOp::Quad && a.src[0] == 0)
+            return;
     if (a.op != GlOp::Quad || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne || a.gain != kGlAlphaOne || a.lift)
         return;
     if (b.op != GlOp::Fill && (b.op != GlOp::Strip || b.alpha != kGlAlphaOne))
@@ -216,6 +219,44 @@ struct Lower {
         GlDraw& g = c.draws[c.count++];
         g = GlDraw{};
         return &g;
+    }
+
+    template <class P> bool part(P& p, int i, const Op& o, Rect q, uint8_t why)
+    {
+        if (!p.part_of(p.part_ctx, o, why))
+            return false;
+        if (p.part_emit) {
+            if (i != p.part_at)
+                return true;
+            for (int k = 0; k < p.nparts; k++) {
+                GlDraw* g = add();
+                if (!g)
+                    return true;
+                const Rect& r = p.parts[k];
+                g->op = GlOp::Quad;
+                g->sub[0] = gl_of(r);
+                g->fmt = GlFmt::Opaque;
+                g->blend = GlBlend::Copy;
+                g->clip = gl_of(r);
+                gl_rect(g->m, (float)r.x0, (float)r.y0, (float)(r.x1 - r.x0), (float)(r.y1 - r.y0), tw, th);
+            }
+            strip_at = -1;
+            return true;
+        }
+        if (q.empty() || o.a <= 0)
+            return true;
+        for (int k = 0; k < p.nparts;)
+            if (p.nparts == kGlParts || !q.intersect(p.parts[k]).empty()) {
+                q = q.unite(p.parts[k]);
+                p.parts[k] = p.parts[--p.nparts];
+                k = 0;
+            } else {
+                k++;
+            }
+        p.parts[p.nparts++] = q;
+        p.part_at = i;
+        p.part_id = o.id;
+        return true;
     }
 
     void flatten(int i, int end, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect oc, Rect sclip)
@@ -583,6 +624,9 @@ struct Lower {
                 continue;
             }
             if (o.kind == OpKind::Paint || (o.kind == OpKind::Quad && o.layer == 0)) {
+                if constexpr (kGlPartLayer)
+                    if (flat && part(*flat, i, o, mapped(gm, oc).intersect(sclip).intersect(target()), 0))
+                        continue;
                 r = GlLowered::Paint;
                 miss.paint = i;
                 return;
@@ -760,6 +804,35 @@ struct Lower {
     }
 };
 
+template <class P> void part_clear(P& p)
+{
+    p.nparts = 0;
+    p.part_at = -1;
+    p.part_emit = false;
+}
+
+template <class P> void part_pass(P& p, Lower& l, int cut)
+{
+    if (l.r != GlLowered::Ok || p.nparts == 0)
+        return;
+    p.used = p.stale = false;
+    p.key = 0;
+    p.buf = -1;
+    p.part_emit = true;
+    GlRect dm = l.c.damage;
+    l.c = GlFrameCmd();
+    l.c.ground = l.f.ground & 0xFFFFFF;
+    l.c.damage = dm;
+    Lower e{l.f, l.fs, l.s, l.c};
+    e.flat = &p;
+    e.cuts = cut;
+    e.range(0, l.f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
+    l.r = e.r;
+    l.stale = e.stale;
+    l.miss = e.miss;
+    l.cut_used = e.cut_used;
+}
+
 }
 
 bool gl_padded(const Op& o, const GlSrc& s)
@@ -815,7 +888,13 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
         Lower l{f, fs, s, out};
         l.flat = flat;
         l.cuts = cut;
+        if constexpr (kGlPartLayer)
+            if (flat)
+                part_clear(*flat);
         l.range(0, f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
+        if constexpr (kGlPartLayer)
+            if (flat)
+                part_pass(*flat, l, cut);
         if (l.r == GlLowered::Ok)
             no_clear(out, l.tw, l.th);
         used = l.cut_used;

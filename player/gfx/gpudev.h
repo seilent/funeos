@@ -33,6 +33,7 @@ constexpr uint64_t gpu_dumb_bytes(int w, int h)
 }
 
 constexpr int kGpuWinLayers = board::kDisplay == board::Display::Fbdev ? 2 : 0;
+constexpr uint32_t kGpuPartMark = 0xFFFFFFFFu;
 
 inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targets)
 {
@@ -84,6 +85,8 @@ public:
     int64_t gpu_retry_at(bool idle) const;
     GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
+    void gpu_part(const Rect* parts, const Rect* painted, int n);
+    void gpu_part_end();
     uint32_t gpu_posted_seq() const;
     uint32_t last_flat_seq() const;
     GpuWhy gpu_why() const;
@@ -160,6 +163,9 @@ private:
     bool gpu_win_imported(const GlClient& g) const;
     void gpu_win_done(GlClient& g);
     void gpu_win_lost(const GlFrameCmd& c);
+    bool gpu_part_mask(GlFrameCmd* c);
+    void gpu_part_srcs(GlFrameCmd* c);
+    void gpu_part_tail(int t, uint32_t seq);
 
     GpuAlloc alloc_;
     GpuBuf gbuf_[3];

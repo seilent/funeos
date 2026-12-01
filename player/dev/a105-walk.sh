@@ -59,7 +59,6 @@ wdn=0
 fed=""
 VR=""
 WE=""
-LI=""
 NAPFD=""
 DONEFD=""
 wtq=""
@@ -1446,25 +1445,29 @@ key() {
 
 frames() {
     fl=${2:-$R/.slice}
-    set -- "$1" $(ls -i "$G" 2> /dev/null)
-    gi=$2
-    sz=$(wc -c < "$G" 2> /dev/null || echo 0)
-    set -- "$1" $(ls -i "$G" 2> /dev/null)
-    if [ "$2" != "$gi" ]; then
-        gi=$2
-        sz=$(wc -c < "$G" 2> /dev/null || echo 0)
-    fi
-    if [ "$sz" -ge "$L" ] && { [ -z "$LI" ] || [ "$gi" = "$LI" ]; }; then
-        tail -c +$((L + 1)) "$G" | head -c $((sz - L))
+    fe=$(logsize)
+    fz=${fe##* }
+    fa=${L%% *}
+    fo=${L##* }
+    if [ "$fa" = "${fe%% *}" ] && [ "$fz" -ge "$fo" ]; then
+        tail -c +$((fo + 1)) "$G" | head -c $((fz - fo))
     else
-        tail -c +$((L + 1)) "$G.1" 2> /dev/null
-        head -c "$sz" "$G"
+        set -- "$1" $(ls -i "$G.1" 2> /dev/null)
+        if [ "$fa" != 0 ] && [ "${2:-}" = "$fa" ]; then
+            tail -c +$((fo + 1)) "$G.1" 2> /dev/null
+        elif [ "$fa" != 0 ]; then
+            if [ ! -e "$W/rot.$fa.$fo" ]; then
+                true > "$W/rot.$fa.$fo"
+                say "WALK_NOTE log rotated more than once since the mark, the read may miss lines" >&2
+            fi
+            cat "$G.1" 2> /dev/null
+        fi
+        head -c "$fz" "$G"
     fi > "$fl"
     grep -a "funeos: frames " "$fl"
     [ -n "$1" ] && grep -aE "funeos: prof(-frame)? " "$fl" > "$1"
     [ "$fl" = "$R/.slice" ] && rm -f "${R:?}/.slice"
-    L=$sz
-    LI=$gi
+    L=$fe
 }
 
 fault() {
@@ -4057,9 +4060,7 @@ X=$(readlink "/proc/$P/exe")
 if [ -n "$B" ]; then
     case $X in */dev/funeos) ;; *) say "WALK_STOP WALK_BIN installed but funeos runs $X"; exit 5 ;; esac
 fi
-L=$(wc -c < "$G" 2> /dev/null || echo 0)
-set -- $(ls -i "$G" 2> /dev/null)
-LI=${1:-}
+L=$(logsize)
 quiet 15 || { tripped=1; say "WALK_STOP the touch IRQ moved in the 15 s after the start, someone is on the unit"; exit 3; }
 hold_ok start
 I0=$(irq)

@@ -3610,7 +3610,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             return knob(at, atoi(who.c_str()));
         std::string want = who.substr(1);
         std::replace(want.begin(), want.end(), '_', ' ');
-        acts.push_back({at, [&app, &snap, name = want](int t) {
+        acts.push_back({at, [&app, &snap, &broken, name = want](int t) {
                             const SectionModel* m = app.hub().model();
                             for (int r = 0; m && snap && r < m->count(); r++)
                                 for (int c = 0; c < m->cells(r); c++) {
@@ -3630,6 +3630,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     }
                                 }
                             fprintf(stderr, "funeos: shot pick %s not found\n", name.c_str());
+                            broken = true;
                         }});
         return at + 120;
     };

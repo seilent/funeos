@@ -1,0 +1,175 @@
+From: seilent <github@seilent.net>
+Date: Wed, 02 Dec 2026 05:38:45 +0900
+Subject: [PATCH] mtd: ingenic sfc: mtdparts= before the burner table
+
+With an mtdparts= table for sfc_nand on the command line, the probe
+registers its partitions and never reads the burner table in flash. The
+probe registers no mtd, with one error line, when the table fails to
+parse, when a definition for sfc_nand parses to no entry, when any
+mtdparts= definition on the command line holds more than
+SFC_NAND_MAX_PARTS entries (counted before the parse, which keeps
+cmdlinepart's recursion per entry short), or when an entry is empty, past
+the end of the chip, not erase block aligned, out of order or overlapping
+another. With no table for sfc_nand, the probe reads the burner table as
+before. The read only parameter cmdline_parts reads 1 when the command
+line table was taken, and a write to detect_mtd_part then returns -EBUSY.
+burn_param is cleared after each free, so no path frees it twice.
+
+SFC_NAND_MAX_PARTS is 21: the SPL reads 1024 bytes of the burner table
+(SPINAND_PARAM_SIZE in u-boot common/spl/spl_sfc_nand_v2.c), an 8 byte
+head and 48 byte records, so no table the boot chain reads holds more.
+
+--- a/module_drivers/drivers/mtd/devices/ingenic_sfc_v2/ingenic_sfc_nand.c
++++ b/module_drivers/drivers/mtd/devices/ingenic_sfc_v2/ingenic_sfc_nand.c
+@@ -35,6 +35,7 @@
+ #include "ingenic_sfc_common.h"
+ #include "./nand_device/nand_common.h"
+ #include "ingenic_sfc_drv.h"
++#include "../../../../../drivers/mtd/mtdcore.h"
+ 
+ 
+ #ifdef CONFIG_INGENIC_SFCNAND_FMW
+@@ -46,6 +47,7 @@
+ 
+ #define STATUS_SUSPND	(1<<0)
+ #define to_ingenic_spi_nand(mtd_info) container_of(mtd_info, struct sfc_flash, mtd)
++#define SFC_NAND_MAX_PARTS	21
+ 
+ /*
+  * below is the informtion about nand
+@@ -840,6 +842,7 @@
+ 	return 0;
+ failed:
+ 	kfree(burn_param);
++	burn_param = NULL;
+ 	return ret;
+ 
+ }
+@@ -1307,6 +1310,20 @@
+ };
+ #endif
+ 
++static int cmdline_parts;
++
++static int param_cmdline_parts_set(const char *arg, const struct kernel_param *kp)
++{
++	return -EPERM;
++}
++
++static const struct kernel_param_ops param_cmdline_parts_ops = {
++	.set = param_cmdline_parts_set,
++	.get = param_get_int,
++};
++
++module_param_cb(cmdline_parts, &param_cmdline_parts_ops, &cmdline_parts, 0444);
++
+ #ifdef CONFIG_MTD_INGENIC_SFC_NANDFLASH
+ static struct sfc_flash *detect_flash = NULL;
+ 
+@@ -1319,6 +1336,8 @@
+ 
+ 	if (!detect_flash)
+ 		return -ENODEV;
++	if (cmdline_parts)
++		return -EBUSY;
+ 
+ 	nand_info = flash->flash_info;
+ 
+@@ -1393,12 +1412,60 @@
+ 	return;
+ }
+ 
++static int sfc_nand_mtdparts_scan(const char *name)
++{
++	static const char key[] = "mtdparts=";
++	const char *p, *def, *next;
++	size_t len = strlen(name);
++	int given = 0, entries;
++
++	for (p = strstr(saved_command_line, key); p; p = next) {
++		p += sizeof(key) - 1;
++		if (*p == '"')
++			p++;
++		next = strstr(p, key);
++		for (entries = 1, def = p; *p && p != next; p++) {
++			if (p == def && !strncmp(def, name, len) && def[len] == ':')
++				given = 1;
++			if (*p == ';') {
++				def = p + 1;
++				entries = 1;
++			} else if (*p == ',' && ++entries > SFC_NAND_MAX_PARTS) {
++				return -E2BIG;
++			}
++		}
++	}
++	return given;
++}
++
++static bool sfc_nand_parts_ok(struct mtd_info *mtd, const struct mtd_partition *p, int n)
++{
++	uint64_t end = 0;
++	int i;
++
++	if (n > SFC_NAND_MAX_PARTS)
++		return false;
++	for (i = 0; i < n; i++) {
++		if (!p[i].size || p[i].offset < end)
++			return false;
++		if (p[i].size > mtd->size || p[i].offset > mtd->size - p[i].size)
++			return false;
++		if (mtd_mod_by_eb(p[i].offset, mtd) || mtd_mod_by_eb(p[i].size, mtd))
++			return false;
++		end = p[i].offset + p[i].size;
++	}
++	return true;
++}
++
+ int ingenic_sfc_nand_probe(struct sfc_flash *flash)
+ {
+ 	const char *ingenic_probe_types[] = {"cmdlinepart", "ofpart", NULL};
++	const char *cmdline_probe_types[] = {"cmdlinepart", NULL};
++	struct mtd_partition *parts = NULL;
+ 	struct nand_chip *chip;
+ 	struct ingenic_sfcnand_flashinfo *nand_info;
+ 	int32_t ret;
++	int given, n;
+ 
+ 	chip = kzalloc(sizeof(struct nand_chip), GFP_KERNEL);
+ 	if (IS_ERR_OR_NULL(chip)) {
+@@ -1526,8 +1593,22 @@
+ 
+ 
+ 	flash->ppdata.of_node = NULL;
+-	if (!flash->pdata_params->use_ofpart_info) {
+-		/* use burner partitions */
++	given = sfc_nand_mtdparts_scan(flash->mtd.name);
++	n = given < 0 ? given : parse_mtd_partitions(&flash->mtd, cmdline_probe_types, &parts, NULL);
++	if (n > 0 && !sfc_nand_parts_ok(&flash->mtd, parts, n)) {
++		kfree(parts);
++		n = -ERANGE;
++	} else if (!n && given) {
++		n = -ENOENT;
++	}
++	if (n < 0) {
++		dev_err(flash->dev, "mtdparts= failed (%d), no mtd registered\n", n);
++		ret = n;
++	} else if (n > 0) {
++		cmdline_parts = 1;
++		ret = add_mtd_partitions(&flash->mtd, parts, n);
++		kfree(parts);
++	} else if (!flash->pdata_params->use_ofpart_info) {
+ 		if((ret = ingenic_sfcnand_partition(flash))) {
+ 			if(ret != -EINVAL) {
+ 				dev_err(flash->dev, "read flash partition failed!\n");
+@@ -1552,9 +1633,10 @@
+ 
+ 	if (ret) {
+ 		kfree(nand_info->partition.partition);
+-		if(!flash->pdata_params->use_ofpart_info) {
++		if(!flash->pdata_params->use_ofpart_info && burn_param) {
+ 			kfree(burn_param->partition);
+ 			kfree(burn_param);
++			burn_param = NULL;
+ 		}
+ 		ret = -ENODEV;
+ 		goto free_all;

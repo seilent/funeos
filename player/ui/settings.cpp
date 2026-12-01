@@ -1098,8 +1098,10 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = 2;
         break;
     case Key::NavButton:
-        n = kNavButtons;
-        break;
+        for (int b = 0; b < kNavButtons; b++)
+            if (board::kBtCleared || b != (int)NavButton::Bluetooth)
+                c.push_back(b);
+        return c;
     case Key::WhenIdle:
         return {1, 0};
     case Key::Accent:
@@ -1456,7 +1458,7 @@ SettingsPage::Values SettingsPage::values(Key k) const
             w.push_back(row_upper(led_word((LedLevel)i)));
     if (c.empty() || w.size() < c.size())
         return out;
-    if (k == Key::OutputPriority || k == Key::UsbDebug) {
+    if (k == Key::OutputPriority || k == Key::UsbDebug || k == Key::NavButton) {
         std::vector<std::string> by;
         for (int x : c)
             by.push_back(w[(size_t)x]);

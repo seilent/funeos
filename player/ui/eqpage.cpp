@@ -11,7 +11,7 @@ namespace fd {
 void EqPage::start()
 {
     std::vector<const char*> pv = {"headphones"};
-    if (!board::kHosted)
+    if (!board::kHosted && board::kBtCleared)
         pv.push_back("bluetooth");
     chromes_[0].measure(fonts_, "eq", pv);
     chromes_[1].measure(fonts_, "correction eq", pv);

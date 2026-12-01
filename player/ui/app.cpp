@@ -465,12 +465,11 @@ App::App(Fonts& fonts, TileCache& tiles)
     twins_.app = this;
     backend_.set_twins(twins_);
 #endif
-    items_ = {
-        {"music", "albums artists playlists songs genres"},
-        {"bluetooth", "not connected"},
-        {"playlists", kListsNone},
-        {"history", "recent new"},
-    };
+    items_ = {{"music", "albums artists playlists songs genres"}};
+    if (board::kBtCleared)
+        items_.push_back({"bluetooth", "not connected"});
+    items_.push_back({"playlists", kListsNone});
+    items_.push_back({"history", "recent new"});
     if (board::kHasWifi)
         items_.push_back({"apps", apps_sub_.c_str()});
     items_.push_back({"settings", "output library display power"});
@@ -25132,7 +25131,7 @@ PullDown::Info App::pulldown_info(int64_t now) const
     if (player_ && !receiver_idle())
         track_text(i.artist, i.title);
     i.np = np_target();
-    i.has_bt = !board::kHosted || board::kBtCleared;
+    i.has_bt = board::kBtCleared;
     i.has_light = !board::kHosted;
     return i;
 }

@@ -43,6 +43,10 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.values.erase(d.values.begin());
             d.words.erase(d.words.begin());
         }
+        if (s.key == K::NavButton && !board::kBtCleared) {
+            d.values.erase(d.values.begin() + (int)NavButton::Bluetooth);
+            d.words.erase(d.words.begin() + (int)NavButton::Bluetooth);
+        }
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value, s.key});
         if (s.key == K::Accent)
             out.push_back({(int)s.pivot, row_desc(K::AccentOff, info.bt_role), "accent off", p.accent_off ? "on" : "off"});
@@ -60,6 +64,8 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             }
         }
     }
+    if (!board::kBtCleared)
+        return out;
     if (info.bt_role == BtRole::Headphones)
         out.push_back({kBluetoothPivot, row_desc(K::BtAudio, info.bt_role), "bluetooth", p.bt_audio ? "on" : "off"});
     BtCodec c = info.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones;
@@ -401,6 +407,8 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
         return shown == (UsbMode)m ? 0 : (uint8_t)proto::err::busy;
     }
     case dk::btCodec: {
+        if (!board::kBtCleared)
+            return proto::err::refused;
         BtRole r = b.has("role") ? (b.u("role") == proto::val::BT_ROLE::headphones ? BtRole::Headphones : BtRole::Receiver)
                                  : bt_.role;
         if (r != bt_.role)

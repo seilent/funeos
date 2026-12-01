@@ -164,9 +164,14 @@ hook_verify_extra() {
     g=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
     [[ -n $g ]] && grep -qx "gl:x:$g:$g:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$g:" "$t/rn/etc/group" ||
         die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"
+    grep -qF -- '-t ext4 -o ro,noload,nodev,nosuid "$r/dev/$v" "$r/vendor"' "$t/rn/etc/init.d/S10_dx160_early" ||
+        die "etc/init.d/S10_dx160_early carries no read only vendor mount"
+    grep -qx '    for n in dri/card1 pvr_sync ion; do' "$t/rn/etc/init.d/S10_dx160_early" &&
+        ! grep -qE 'card0|renderD|sw_sync|ashmem' "$t/rn/etc/init.d/S10_dx160_early" ||
+        die "etc/init.d/S10_dx160_early gives gl other nodes than dri/card1, pvr_sync and ion"
     echo "fw-dx160: board dx160, trust release, marker 0, no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
         "$n codepage and iocharset words in the kernel's NLS tables, system/vendor a link to /vendor, system and vendor 755," \
-        "gl at $g in etc/passwd and etc/group"
+        "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion"
 }
 
 cmd_data() {

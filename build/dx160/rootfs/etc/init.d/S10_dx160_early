@@ -45,6 +45,47 @@ data() {
     journal
 }
 
+vendor() {
+    local v
+    set -- $(parts "$(emmc)" vendor)
+    if [ $# != 1 ]; then
+        say "$# vendor partitions, no /vendor"
+        return 1
+    fi
+    v=$1
+    if ! ext4 "$r/dev/$v"; then
+        say "/dev/$v is not ext4, no /vendor"
+        return 1
+    fi
+    if ! "$r/usr/bin/funeos-early" setro "$r/dev/$v"; then
+        say "/dev/$v not set read only, no /vendor"
+        return 1
+    fi
+    if ! bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o ro,noload,nodev,nosuid "$r/dev/$v" "$r/vendor"; then
+        say "/dev/$v not mounted read only on /vendor"
+        return 1
+    fi
+    say "vendor /dev/$v on /vendor"
+    return 0
+}
+
+gpu() {
+    local c n
+    c=$(readlink "$r/sys/class/drm/card1/device/driver")
+    if [ "${c##*/}" != pvrsrvkm ]; then
+        say "card1 driver ${c##*/}, not pvrsrvkm, no gpu node given to gl"
+        return 1
+    fi
+    for n in dri/card1 pvr_sync ion; do
+        if [ -c "$r/dev/$n" ] && chown root:gl "$r/dev/$n" && chmod 660 "$r/dev/$n"; then
+            say "$n root:gl 660"
+        else
+            say "$n not given to gl"
+        fi
+    done
+    return 0
+}
+
 has() {
     local x
     for x in "$ps"/dmesg-ramoops-*; do
@@ -82,6 +123,8 @@ start() {
     bounded_run 10 say /dev/null : "$r/sbin/hwclock" -s -u
     data
     pstore
+    vendor
+    gpu
 }
 
 case "$1" in

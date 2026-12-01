@@ -3614,7 +3614,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     uint32_t i;
                                     if (!m->item(r, c, k, i))
                                         continue;
-                                    const char* s = k == Kind::Artist ? snap->str(snap->artist(i).name)
+                                    const char* s = k == Kind::Artist ? artist_name(*snap, i)
                                                     : k == Kind::Album ? snap->str(snap->album(i).title)
                                                                        : snap->str(snap->track(i).title);
                                     if (name == s) {
@@ -3625,6 +3625,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                         return;
                                     }
                                 }
+                            fprintf(stderr, "funeos: shot pick %s not found\n", name.c_str());
                         }});
         return at + 120;
     };

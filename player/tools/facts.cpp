@@ -27,6 +27,13 @@ constexpr None kFbPeriodNs{}, kFbLatchNs{};
 }
 using namespace absent;
 }
+#else
+namespace fd::board {
+namespace absent {
+constexpr const char* kGlBufDir = nullptr;
+}
+using namespace absent;
+}
 #endif
 
 using namespace fd;
@@ -502,6 +509,12 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kRemoteSw", board::kRemoteSw);
 #ifdef FD_GL
     text("kGlLoss", name(board::kGlLoss));
+#endif
+#ifndef FD_FACTS_VALUES
+    if (board::kGlBufDir) {
+        text("kGlBufDir", board::kGlBufDir);
+        num("kGlBufKb", board::kGlBufKb);
+    }
 #endif
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }

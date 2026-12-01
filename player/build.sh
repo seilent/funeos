@@ -572,8 +572,23 @@ shaper_src() {
 }
 
 toolchain() {
-    fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
+    if [[ -n $tc_url ]]; then
+        fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
+    else
+        tc_pinned
+    fi
     tc_unpack
+}
+
+tc_pinned() {
+    local tar=$cache/$tc_name.tar.xz keep=$repo/work/a30/$tc_name.tar.xz
+    echo "$tc_sha  $tar" | sha256sum -c --status 2> /dev/null && return
+    if echo "$tc_sha  $keep" | sha256sum -c --status 2> /dev/null; then
+        cp "$keep" "$tar.part.$$" && mv "$tar.part.$$" "$tar"
+        echo "$tc_sha  $tar" | sha256sum -c --status && return
+    fi
+    echo "build.sh: no $tc_name.tar.xz of sha256 $tc_sha in $cache or $repo/work/a30, copy the pinned tarball there" >&2
+    exit 1
 }
 
 declare -A pred=()
@@ -1362,7 +1377,7 @@ glprobe() {
 
 gl_a32g() {
     local arch=a32g s objs=()
-    tc_vars "$arch"
+    tc_vars a32r
     ((lsmode)) || toolchain
     sysroot_unpack
     local bin=$cache/$tc_name/bin d=$out/$arch ma=arm-linux-gnueabihf

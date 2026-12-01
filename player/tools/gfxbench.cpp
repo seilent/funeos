@@ -1155,6 +1155,53 @@ void cover_tests(const S8& page)
     printf("8888 rows cover rect: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
 }
 
+#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+template <bool Pref, class Put> void line_stores(uint32_t* d, int n, Put put)
+{
+    int i = 0, h = std::min(n, (int)((32 - ((uintptr_t)d & 31)) & 31) / 4);
+    for (; i < h; i++)
+        d[i] = put(i);
+    for (; i + 8 <= n; i += 8) {
+        if constexpr (Pref)
+            __asm__ volatile("pref 30, 0(%0)" : : "r"(d + i) : "memory");
+        for (int k = 0; k < 8; k++)
+            d[i + k] = put(i + k);
+    }
+    for (; i < n; i++)
+        d[i] = put(i);
+}
+
+void line_tests(uint32_t* d, const uint32_t* s)
+{
+    const uint32_t mark = 0xDEADBEEF;
+    const kern::Weigh w(0x000000, 141, 256 - 141);
+    std::vector<uint32_t> keep(d, d + kPx), want((size_t)kPx);
+    auto form = [&](const char* what, auto put) {
+        char n[64];
+        snprintf(n, sizeof n, "%s lines", what);
+        bench(n, kPx, [&] { line_stores<false>(d, kPx, put); });
+        std::copy(d, d + kPx, want.begin());
+        std::fill(d, d + kPx, mark);
+        snprintf(n, sizeof n, "%s lines pref 30", what);
+        bench(n, kPx, [&] { line_stores<true>(d, kPx, put); });
+        bool same = std::equal(want.begin(), want.end(), d);
+        for (int k = 1; same && k <= 8; k++) {
+            int m = kPx - 2 * k;
+            std::fill(d, d + kPx, mark);
+            line_stores<true>(d + k, m, [&](int i) { return put(i + k); });
+            for (int i = 0; same && i < k; i++)
+                same = d[i] == mark && d[kPx - 1 - i] == mark;
+            same = same && std::equal(want.begin() + k, want.begin() + k + m, d + k);
+        }
+        printf("%s lines pref 30 equal to the plain lines %s\n", what, same ? "yes" : "NO");
+    };
+    form("fill", [](int) { return 0x102030u; });
+    form("copy", [s](int i) { return s[i]; });
+    form("scrim a 141", [s, &w](int i) { return w(s[i]); });
+    std::copy(keep.begin(), keep.end(), d);
+}
+#endif
+
 void tile_turn(const Surface32& fb, const S8& back, Rect m)
 {
     for (int r0 = m.y0; r0 < m.y1; r0 += 8) {
@@ -6866,6 +6913,9 @@ int main(int argc, char** argv)
         bench("memcpy 1.5 MB", kPx, [&] { memcpy(sd.px, sa.px, bytes); });
         bench("fill_px 1.5 MB", kPx, [&] { fill_px(sd.px, 0x102030, kPx); });
         bench("memset 1.5 MB", kPx, [&] { memset(sd.px, 0x10, bytes); });
+#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+        line_tests(sd.px, sa.px);
+#endif
         bench("memcpy 565 768 KB", kPx, [&] { memcpy(e16.data(), s16.data(), (size_t)kPx * 2); });
         bench("blend565 a 16/32", kPx, [&] { blend565_screen(s16.data(), e16.data(), 16); });
 

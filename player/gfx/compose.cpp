@@ -552,6 +552,15 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
                 span565<true>(d, l, m, flat ? nullptr : sx, ox, layer.w, x0, x1, px, c);
             else
                 span565<false>(d, l, m, flat ? nullptr : sx, ox, layer.w, x0, x1, px, c);
+        } else if (flat) {
+            bool full = px.a >= 256;
+            for (int x = x0; x < x1; x++) {
+                int s = x + ox, mm = m[s];
+                if (mm == 255)
+                    d[x] = full ? l[s] : blend_px(d[x], l[s], px.a);
+                else if (mm)
+                    d[x] = px(d[x], l[s], mm);
+            }
         } else {
             for (int x = x0; x < x1; x++) {
                 int s = sx[x], mm = m[s];

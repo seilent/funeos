@@ -791,6 +791,78 @@ void weigh_tests(const S8& page, const S8& over)
            bad ? "NO" : "yes");
 }
 
+void old_masked(const S8& layer, const uint8_t* mask, const S8& dst, Rect clip, int dx, int dy, uint32_t key, int a,
+                bool motion)
+{
+    if (a <= 0)
+        return;
+    a = std::min(a, 256);
+    bool q = motion && a < 256;
+    std::vector<int> sx((size_t)kPortraitW);
+    for (int x = 0; x < kPortraitW; x++)
+        sx[(size_t)x] = x - dx;
+    clip = clip.intersect(dst.rect());
+    for (int y = clip.y0; y < clip.y1; y++) {
+        int j = y - dy;
+        if (j < 0 || j >= layer.h)
+            continue;
+        const uint32_t* l = layer.row(j);
+        const uint8_t* m = mask + layer.index(0, j);
+        uint32_t* d = dst.row(y);
+        for (int x = clip.x0; x < clip.x1; x++) {
+            int sc = sx[(size_t)x], mm = sc >= 0 && sc < layer.w ? m[sc] : 0;
+            if (!mm)
+                continue;
+            uint32_t v = l[sc];
+            d[x] = mm >= 255 && a >= 256 ? v
+                   : q                   ? over_ground256q(d[x], v, mm, key, a)
+                                         : over_ground256(d[x], v, mm, key, a);
+        }
+    }
+}
+
+void masked_tests(const S8& page, const S8& layer)
+{
+    const uint32_t key = 0x203040;
+    std::vector<uint8_t> mask((size_t)kPx);
+    B8 seed, one, two;
+    S8 ss = seed.surface(), o1 = one.surface(), o2 = two.surface();
+    for (int y = 0; y < kPortraitH; y++)
+        for (int x = 0; x < kPortraitW; x++) {
+            bool gap = ((x >> 4) + (y >> 3)) % 5 == 0, edge = x % 23 == 0 || y % 17 == 0;
+            mask[layer.index(x, y)] = gap ? 0 : edge ? (uint8_t)((x * 7 + y * 13) % 254 + 1) : 255;
+            ss.at(x, y) = (x + y) % 11 ? page.at(x, y) : key;
+        }
+    auto draw = [&](const S8& d, Rect clip, int dx, int dy, int a, bool motion) {
+        blend_scaled_rect(layer, mask.data(), layer.rect(), d, clip, kOne, fx_int(dx), fx_int(dy), key, a, motion);
+    };
+    for (int a : {200, 256}) {
+        char n[64];
+        one.pix = seed.pix;
+        two.pix = seed.pix;
+        snprintf(n, sizeof n, "8888 rows masked rect a %d", a);
+        bench(n, kPx, [&] { draw(o1, kScreen, 0, 0, a, true); }, kRuns, [&] { one.pix = seed.pix; });
+        snprintf(n, sizeof n, "8888 rows masked rect a %d old", a);
+        bench(n, kPx, [&] { old_masked(layer, mask.data(), o2, kScreen, 0, 0, key, a, true); }, kRuns,
+              [&] { two.pix = seed.pix; });
+        printf("8888 rows masked rect a %d equal to the old %s\n", a, one.pix == two.pix ? "yes" : "NO");
+    }
+    int cases = 0, bad = 0;
+    const Rect inner{3, 7, kPortraitW - 9, kPortraitH - 2};
+    for (int a : {1, 128, 200, 255, 256, 300})
+        for (bool motion : {false, true})
+            for (const auto& t : {std::make_pair(0, 0), std::make_pair(5, -3), std::make_pair(-7, 11)})
+                for (const Rect& clip : {kScreen, inner}) {
+                    one.pix = seed.pix;
+                    two.pix = seed.pix;
+                    draw(o1, clip, t.first, t.second, a, motion);
+                    old_masked(layer, mask.data(), o2, clip, t.first, t.second, key, a, motion);
+                    bad += one.pix != two.pix;
+                    cases++;
+                }
+    printf("8888 rows masked rect: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
+}
+
 void tile_turn(const Surface32& fb, const S8& back, Rect m)
 {
     for (int r0 = m.y0; r0 < m.y1; r0 += 8) {
@@ -6539,6 +6611,7 @@ int main(int argc, char** argv)
             bench("8888 rows scrim a 141 old", kPx, [&] { old_scrim(wa, wd, 0x000000, 141); });
             printf("8888 rows scrim a 141 equal to the old %s\n", want == d8.pix ? "yes" : "NO");
             weigh_tests(wa, wb);
+            masked_tests(wa, wb);
         }
         bench("mix a 128", kPx, [&] { mix(sa, sb, sd, 128); });
         bench("8888 rows mix a 128", kPx, [&] { mix(wa, wb, wd, 128); });

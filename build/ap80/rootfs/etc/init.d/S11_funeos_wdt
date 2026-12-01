@@ -23,7 +23,7 @@ usb_up() {
 watch() {
     local p i=0 up=0 down=0
     while ! p=$(petter); do
-        [ $i -lt 50 ] || { say "petter not up in 5 s"; return; }
+        [ $i -lt 300 ] || { say "petter not up in 30 s"; return; }
         sleep 0.1
         i=$((i + 1))
     done

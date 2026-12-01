@@ -12,7 +12,7 @@ struct PanDone {
     uint32_t seq;
     int64_t write_ns, pan_ns, end_ns;
     bool ok = true;
-#ifdef FD_DRM
+#if defined(FD_DRM) || defined(FD_GL)
     int64_t gpu_ns = -1, ready_ns = -1, post_ns = -1;
 #endif
 };

@@ -614,6 +614,7 @@ private:
     std::atomic<bool> lost_{false};
     std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0};
 };
+#endif
 
 #ifdef FD_GL
 template <class P>
@@ -674,6 +675,7 @@ constexpr bool kScanSet =
     std::is_same_v<decltype(P::kScanCopy), const bool> && std::is_same_v<decltype(P::kScanTargets), const int>;
 #endif
 
+#ifdef FD_DRM
 #if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC) || defined(FD_BOARD_DX160)
 static_assert(board::kDisplay == board::Display::Drm, "this board presents through drm");
 using Presenter = DrmPresenter;
@@ -681,8 +683,32 @@ using Presenter = DrmPresenter;
 class HostPresenter;
 using Presenter = HostPresenter;
 #endif
+#elif defined(FD_BOARD_A30)
+class FbGlPresenter;
+using Presenter = FbGlPresenter;
+#elif !defined(FD_BOARD_HEADER)
+#ifdef FD_FB_ROTATED
+static_assert(board::kDisplay == board::Display::Fbdev && board::kFbRotated,
+              "FD_FB_ROTATED is the rotated fbdev board's");
+#else
+static_assert(!(board::kDisplay == board::Display::Fbdev && board::kFbRotated),
+              "a rotated fbdev board sets FD_FB_ROTATED");
+#endif
+using Presenter = std::conditional_t<board::kDisplay == board::Display::Fbdev && board::kFbRotated, RotPresenter,
+                                     PresenterT<LiveF, LiveL>>;
+#endif
 
+}
+
+#ifdef FD_BOARD_PB
+#include "hostpresent.h"
+#endif
+#ifdef FD_BOARD_A30
+#include "fbgl.h"
+#endif
 #ifdef FD_GL
+namespace fd {
+
 inline bool GpuDevice::gpu_poll(std::vector<pollfd>& f, int64_t& d)
 {
     GlClient* g = glp_.load(std::memory_order_acquire);
@@ -775,27 +801,8 @@ inline void GpuDevice::gpu_sleep()
 
 static_assert(kGpuSet<Presenter>, "the presenter keeps the gpu device set");
 static_assert(kScanSet<Presenter>, "the presenter keeps the scanout set");
-#endif
-#elif defined(FD_BOARD_A30)
-class FbCopyPresenter;
-using Presenter = FbCopyPresenter;
-#elif !defined(FD_BOARD_HEADER)
-#ifdef FD_FB_ROTATED
-static_assert(board::kDisplay == board::Display::Fbdev && board::kFbRotated,
-              "FD_FB_ROTATED is the rotated fbdev board's");
-#else
-static_assert(!(board::kDisplay == board::Display::Fbdev && board::kFbRotated),
-              "a rotated fbdev board sets FD_FB_ROTATED");
-#endif
-using Presenter = std::conditional_t<board::kDisplay == board::Display::Fbdev && board::kFbRotated, RotPresenter,
-                                     PresenterT<LiveF, LiveL>>;
-#endif
+static_assert(Presenter::kScanCopy == (board::kDisplay == board::Display::Fbdev),
+              "a window scanout copies its Targets, a flip scanout shows them");
 
 }
-
-#ifdef FD_BOARD_PB
-#include "hostpresent.h"
-#endif
-#ifdef FD_BOARD_A30
-#include "fbcopy.h"
 #endif

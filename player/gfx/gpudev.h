@@ -48,7 +48,14 @@ template <int N> struct GpuTails {
 template <> struct GpuTails<0> {
 };
 
-class GpuDevice : GpuTails<board::kGlUpSpans> {
+template <bool> struct GpuWin {
+    GpuBuf lay_[2];
+};
+
+template <> struct GpuWin<false> {
+};
+
+class GpuDevice : GpuTails<board::kGlUpSpans>, GpuWin<board::kDisplay == board::Display::Fbdev> {
 public:
     void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);
     std::vector<SlotBuf> gpu_pool(std::vector<int>* cls = nullptr) const;
@@ -101,6 +108,8 @@ protected:
     bool gpu_stop();
     void gpu_joined();
     void gpu_close();
+    GpuPost gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t);
+    uint32_t* gpu_win_px(int b) const;
 
 private:
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
@@ -131,6 +140,13 @@ private:
     void gpu_spans_next(GlClient& g, size_t i);
     void gpu_spans_lost(size_t i);
     void gpu_spans_drop();
+    bool gpu_win_open(uint32_t id);
+    uint64_t gpu_win_size() const;
+    void gpu_win_close();
+    bool gpu_win_import(GlClient& g);
+    bool gpu_win_imported(const GlClient& g) const;
+    void gpu_win_done(GlClient& g);
+    void gpu_win_lost(const GlFrameCmd& c);
 
     GpuAlloc alloc_;
     GpuBuf gbuf_[3];

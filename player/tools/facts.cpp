@@ -23,6 +23,7 @@ constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kG
     kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
     kGlRetryNs{}, kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{}, kGlLoader{}, kGlBufDir{};
+constexpr None kFbPeriodNs{}, kFbLatchNs{};
 }
 using namespace absent;
 }
@@ -361,6 +362,7 @@ int values()
     FD_TRAIT(kName) FD_TRAIT(kSvcBoard) FD_TRAIT(kScreenW) FD_TRAIT(kScreenH) FD_TRAIT(kBackdropW) FD_TRAIT(kBackdropH)
     FD_TRAIT(kFbBpp) FD_TRAIT(kFbRed) FD_TRAIT(kFbGreen) FD_TRAIT(kFbBlue) FD_TRAIT(kFbRotated) FD_TRAIT(kFbFlip)
     FD_TRAIT(kFbTe) FD_TRAIT(kDisplay) FD_TRAIT(kOutputW) FD_TRAIT(kOutputH) FD_TRAIT(kHosted) FD_TRAIT(kInputTouch)
+    FD_TRAIT(kFbPeriodNs) FD_TRAIT(kFbLatchNs)
     FD_TRAIT(kInputKeys) FD_TRAIT(kInputKeyDevs) FD_TRAIT(kInputAdcKeys) FD_TRAIT(kInputRing) FD_TRAIT(kInputRemote)
     FD_TRAIT(kJackSwitch) FD_TRAIT(kRemoteSw) FD_TRAIT(kInputPad) FD_TRAIT(kPadBus)
     FD_TRAIT(kPadVendor) FD_TRAIT(kPadProduct) FD_TRAIT(kPadPhys) FD_TRAIT(kPadLink) FD_TRAIT(kJackKind)

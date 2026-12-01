@@ -1,0 +1,585 @@
+#include "present.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <drm/drm_fourcc.h>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/ioctl.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../core/crash.h"
+
+namespace fd {
+
+namespace gp = glproto;
+
+namespace {
+
+int64_t mono_ns()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+constexpr size_t kDoneCap = 256;
+constexpr const char* kFbNode = "/dev/graphics/fb0";
+
+bool present_mode(const std::string& spec, PresentMode& mode, bool& kick)
+{
+    std::string m = spec;
+    kick = false;
+    size_t plus = m.find('+');
+    if (plus != std::string::npos) {
+        if (m.substr(plus + 1) != "kick") {
+            fprintf(stderr, "funeos: FD_PRESENT %s: want MODE or MODE+kick\n", spec.c_str());
+            return false;
+        }
+        kick = true;
+        m = m.substr(0, plus);
+    }
+    if (m == "direct")
+        mode = PresentMode::Direct;
+    else if (m == "copy")
+        mode = PresentMode::Copy;
+    else if (m == "warp")
+        mode = PresentMode::Warp;
+    else {
+        fprintf(stderr, "funeos: FD_PRESENT %s: mode is direct, copy or warp\n", spec.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool fb_layout()
+{
+    int fd = ::open(kFbNode, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        fprintf(stderr, "funeos: %s: %s\n", kFbNode, strerror(errno));
+        return false;
+    }
+    fb_var_screeninfo v{};
+    bool ok = ioctl(fd, FBIOGET_VSCREENINFO, &v) == 0;
+    int e = errno;
+    ::close(fd);
+    if (!ok) {
+        fprintf(stderr, "funeos: %s info: %s\n", kFbNode, strerror(e));
+        return false;
+    }
+    if (v.bits_per_pixel != (unsigned)board::kFbBpp || v.xres != (unsigned)kPortraitW ||
+        v.yres != (unsigned)kPortraitH || v.red.offset != (unsigned)board::kFbRed ||
+        v.green.offset != (unsigned)board::kFbGreen || v.blue.offset != (unsigned)board::kFbBlue) {
+        fprintf(stderr, "funeos: fb %ux%u bpp %u r%u g%u b%u is not the %s layout\n", v.xres, v.yres,
+                v.bits_per_pixel, v.red.offset, v.green.offset, v.blue.offset, board::kName);
+        return false;
+    }
+    return true;
+}
+
+}
+
+FbGlPresenter::~FbGlPresenter()
+{
+    stop();
+    win_close();
+}
+
+bool FbGlPresenter::open(const std::string& spec, bool screen)
+{
+    PresentMode mode;
+    if (!present_mode(spec, mode, kick_))
+        return false;
+    mem_.open(mode);
+    if (!screen)
+        return true;
+    if (!fb_layout())
+        return false;
+    gpu_alloc().attach(board::kGlBufDir);
+    if (!win_start()) {
+        win_close();
+        return false;
+    }
+    on_ = true;
+    return true;
+}
+
+bool FbGlPresenter::win_start()
+{
+    efd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    qfd_ = eventfd(0, EFD_CLOEXEC);
+    gfd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    int e = efd_ < 0 || qfd_ < 0 || gfd_ < 0 ? errno : 0;
+    if (!e) {
+        pthread_attr_t a;
+        e = pthread_attr_init(&a);
+        if (!e) {
+            e = pthread_attr_setstacksize(&a, 65536);
+            if (!e)
+                e = pthread_create(&dtid_, &a, win_entry, this);
+            pthread_attr_destroy(&a);
+        }
+    }
+    if (e) {
+        fprintf(stderr, "funeos: present thread: %s\n", strerror(e));
+        return false;
+    }
+    pthread_setname_np(dtid_, "fd-present");
+    dthread_ = true;
+    return true;
+}
+
+void* FbGlPresenter::win_entry(void* self)
+{
+    ((FbGlPresenter*)self)->win_run();
+    return nullptr;
+}
+
+void FbGlPresenter::win_run()
+{
+    sigset_t all;
+    sigfillset(&all);
+    crash::fault_mask(&all);
+    pthread_sigmask(SIG_BLOCK, &all, nullptr);
+    crash::ThreadStack ts;
+    std::vector<pollfd> f;
+    bool gl = false;
+    const char* why = nullptr;
+    for (;;) {
+        f.assign({{qfd_, POLLIN, 0}, {gfd_, POLLIN, 0}});
+        int timeout = -1;
+        int64_t d = INT64_MAX;
+        gl = gpu_poll(f, d);
+        if (gl && d != INT64_MAX)
+            timeout = (int)std::clamp<int64_t>((d - mono_ns() + 999999) / 1000000, 0, 1000);
+        if (poll(f.data(), f.size(), timeout) < 0) {
+            if (errno == EINTR)
+                continue;
+            why = strerror(errno);
+            break;
+        }
+        if (f[0].revents)
+            break;
+        if (f[1].revents) {
+            uint64_t x;
+            ssize_t n = read(gfd_, &x, sizeof x);
+            (void)n;
+        }
+        if (gl)
+            gpu_service();
+    }
+    if (why) {
+        std::lock_guard<std::mutex> lk(mu_);
+        win_lost(why);
+    }
+    if (gl)
+        gpu_retire_lost();
+}
+
+void FbGlPresenter::win_lost(const char* why)
+{
+    if (lost_)
+        return;
+    fprintf(stderr, "funeos: gl window presenter lost: %s\n", why);
+    lost_ = true;
+    cv_.notify_all();
+    waiting_ = false;
+    scan_event();
+}
+
+void FbGlPresenter::win_close()
+{
+    gpu_close();
+    for (int* fd : {&gfd_, &efd_, &qfd_}) {
+        if (*fd >= 0)
+            ::close(*fd);
+        *fd = -1;
+    }
+    on_ = false;
+}
+
+bool FbGlPresenter::claimable() const
+{
+    if (!gpu_deep())
+        return !gpu_busy();
+    return gpu_claimable(false, 0);
+}
+
+void FbGlPresenter::win_scope(std::unique_lock<std::mutex>& lk)
+{
+    if (held_)
+        return;
+    int b = 1 - lay_last_;
+    int64_t t0 = mono_ns();
+    bool waited = false;
+    while (!lost_ && gpu_up() && !(claimable() && (int32_t)(lay_seq_[b] - gpu_done_seq()) <= 0)) {
+        waited = true;
+        cv_.wait_for(lk, std::chrono::nanoseconds(board::kFbPeriodNs));
+    }
+    if (waited) {
+        waits_++;
+        wait_ns_ += mono_ns() - t0;
+    }
+    cpu_seq_ = ++seq_;
+    lay_b_ = lay_last_ = b;
+    held_ = scope_;
+    conv_ns_ = 0;
+    rows_ = own_ = {};
+}
+
+void FbGlPresenter::win_frame(Rect p)
+{
+    std::unique_lock<std::mutex> lk(mu_);
+    if (gpu_cpu_frame(p))
+        return;
+    scan_owe(p);
+    if (lost_ || dark_ || !gpu_up())
+        return;
+    win_scope(lk);
+    int b = lay_b_;
+    Rect r = owed_[b];
+    owed_[b] = {};
+    rows_ = rows_.unite(r);
+    own_ = own_.unite(p.intersect(kScreen));
+    uint32_t* px = gpu_win_px(b);
+    lk.unlock();
+    int64_t t0 = mono_ns();
+    S src = mem_.screen();
+    for (int y = r.y0; y < r.y1; y++)
+        copy_px(px + (size_t)y * kPortraitW + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
+    int64_t t1 = mono_ns();
+    lk.lock();
+    convert_ns_ += t1 - t0;
+    conv_ns_ += t1 - t0;
+    if (!held_)
+        win_post();
+}
+
+void FbGlPresenter::win_post()
+{
+    if (rows_.empty() && own_.empty())
+        return;
+    int t = -1;
+    if (gpu_win_post(lay_b_, rows_, own_, cpu_seq_, t) == GpuPost::Posted) {
+        if (t >= 0) {
+            lay_seq_[lay_b_] = cpu_seq_;
+            lay_t_[t] = true;
+            conv_t_[t] = conv_ns_;
+        }
+    } else {
+        owed_[lay_b_] = owed_[lay_b_].unite(rows_);
+        scan_owe(own_);
+        failed_++;
+    }
+    rows_ = own_ = {};
+}
+
+void FbGlPresenter::scan_ready(int t, uint32_t seq)
+{
+    int64_t at = mono_ns() + board::kFbLatchNs;
+    front_ = 2 + t;
+    front_seq_ = seq;
+    vbl_ns_ = at;
+    if (!std::exchange(lay_t_[t], false))
+        scan_owe_full();
+    if (done_.size() >= kDoneCap)
+        done_.erase(done_.begin());
+    PanDone d{seq, std::exchange(conv_t_[t], 0), board::kFbLatchNs, at};
+    gpu_times(d, true);
+    done_.push_back(d);
+    pans_++;
+    cv_.notify_all();
+}
+
+void FbGlPresenter::win_settle(std::unique_lock<std::mutex>& lk)
+{
+    int64_t t0 = mono_ns();
+    bool waited = false;
+    while (dthread_ && !lost_ && gpu_busy()) {
+        waited = true;
+        cv_.wait_for(lk, std::chrono::nanoseconds(board::kFbPeriodNs));
+    }
+    if (waited) {
+        waits_++;
+        wait_ns_ += mono_ns() - t0;
+    }
+}
+
+int64_t FbGlPresenter::show_at(int64_t now_ms, bool learn) const
+{
+    if (!on_)
+        return mem_.show_at(now_ms, learn);
+    int64_t p = board::kFbPeriodNs, now = mono_ns(), want = now + 2 * p, at = want;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (vbl_ns_ > 0 && now - vbl_ns_ <= 4 * p)
+        at = vbl_ns_ + std::max<int64_t>(1, (want - vbl_ns_ + p - 1) / p) * p;
+    return now_ms + (at - now) / 1000000;
+}
+
+std::string FbGlPresenter::describe() const
+{
+    PresentMode mode = mem_.mode();
+    const char* m = mode == PresentMode::Direct ? "direct" : mode == PresentMode::Copy ? "copy" : "warp";
+    std::string out = std::string(m) + (kick_ ? "+kick" : "") + (on_ ? " gl window" : " (memory)");
+    gpu_describe(out);
+    return out;
+}
+
+bool FbGlPresenter::ready()
+{
+    if (!on_)
+        return true;
+    std::lock_guard<std::mutex> lk(mu_);
+    return !gpu_busy();
+}
+
+bool FbGlPresenter::claim()
+{
+    if (!on_)
+        return true;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (claimable())
+        return true;
+    waiting_ = true;
+    return false;
+}
+
+int FbGlPresenter::frame_wait(int64_t now_ms, int64_t drawn_ms)
+{
+    int64_t period = period_us();
+    if (!claim())
+        return (int)((period + 999) / 1000);
+    return (int)std::clamp<int64_t>(drawn_ms + period / 1000 - now_ms, 0, period / 1000);
+}
+
+bool FbGlPresenter::take_done(PanDone& d)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (done_.empty())
+        return false;
+    d = done_.front();
+    done_.erase(done_.begin());
+    return true;
+}
+
+void FbGlPresenter::present(Rect dirty)
+{
+    note(PresentOp::Dirty, dirty);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (cpu_full_)
+            dirty = kScreen;
+        cpu_full_ = false;
+    }
+    mem_.present(dirty);
+    if (on_)
+        win_frame(dirty);
+}
+
+void FbGlPresenter::present_warp()
+{
+    note(PresentOp::Warp);
+    mem_.present_warp();
+    if (on_)
+        win_frame(kScreen);
+}
+
+void FbGlPresenter::present_turn()
+{
+    note(PresentOp::Turn);
+    mem_.present_warp();
+    if (on_)
+        win_frame(kScreen);
+}
+
+void FbGlPresenter::flip()
+{
+    note(PresentOp::Flip);
+    mem_.flip();
+    if (!scope_)
+        return;
+    gpu_frame_begin();
+    scope_ = false;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!held_)
+        return;
+    held_ = false;
+    win_post();
+}
+
+void FbGlPresenter::sleep(bool on)
+{
+    if (!on_)
+        return;
+    std::unique_lock<std::mutex> lk(mu_);
+    if (on) {
+        dark_ = true;
+        gpu_sleep();
+        scan_owe_full();
+        win_settle(lk);
+        return;
+    }
+    dark_ = false;
+    lk.unlock();
+    scan_wake();
+}
+
+void FbGlPresenter::flush()
+{
+    if (!on_)
+        return;
+    std::unique_lock<std::mutex> lk(mu_);
+    win_settle(lk);
+}
+
+void FbGlPresenter::stop()
+{
+    if (!dthread_)
+        return;
+    if (!gpu_stop())
+        flush();
+    uint64_t one = 1;
+    ssize_t n = write(qfd_, &one, sizeof one);
+    (void)n;
+    pthread_join(dtid_, nullptr);
+    dthread_ = false;
+    gpu_joined();
+}
+
+bool GpuDevice::gpu_win_open(uint32_t id)
+{
+    for (GpuBuf& b : lay_) {
+        if (!alloc_.make(b, kPortraitW, kPortraitH, GpuUse::Layer))
+            return false;
+        b.id = id++;
+    }
+    return true;
+}
+
+uint64_t GpuDevice::gpu_win_size() const { return lay_[0].size + lay_[1].size; }
+
+void GpuDevice::gpu_win_close()
+{
+    for (GpuBuf& b : lay_)
+        alloc_.free(b);
+}
+
+bool GpuDevice::gpu_win_import(GlClient& g)
+{
+    bool sent = true;
+    for (const GpuBuf& b : lay_)
+        sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch, DRM_FORMAT_XRGB8888,
+                                gp::Role::Layer);
+    return sent;
+}
+
+bool GpuDevice::gpu_win_imported(const GlClient& g) const
+{
+    return g.imported(lay_[0].id) && g.imported(lay_[1].id);
+}
+
+void GpuDevice::gpu_win_done(GlClient& g)
+{
+    Presenter& s = static_cast<Presenter&>(*this);
+    for (;;) {
+        int i = -1;
+        for (int k = 0; k < ntgt(); k++)
+            if (gst_[k] == GState::Gpu && (i < 0 || (int32_t)(gseq_[k] - gseq_[i]) < 0))
+                i = k;
+        if (i < 0 || !g.complete(gseq_[i]))
+            return;
+        g.release(gseq_[i]);
+        gst_[i] = GState::Free;
+        int64_t now = now_ns();
+        gready_[i] = now;
+        tlast_[i] = gidx_[i];
+        tfull_[i] = false;
+        flip_gpu_ns_ = now - gpost_[i];
+        flip_ready_ns_ = 0;
+        flip_post_ns_ = gpost_[i];
+        gstats_.flips++;
+        s.scan_ready(i, gseq_[i]);
+    }
+}
+
+void GpuDevice::gpu_win_lost(const GlFrameCmd& c)
+{
+    for (uint32_t d = 0; d < c.count; d++)
+        for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
+            if (c.draws[d].src[k] == lay_[0].id || c.draws[d].src[k] == lay_[1].id)
+                static_cast<Presenter&>(*this).scan_owe_full();
+}
+
+uint32_t* GpuDevice::gpu_win_px(int b) const { return lay_[b].px; }
+
+GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t)
+{
+    Presenter& s = static_cast<Presenter&>(*this);
+    t = -1;
+    if (!gpu_up_)
+        return GpuPost::Gone;
+    own = own.intersect(kScreen);
+    rows = rows.intersect(kScreen);
+    if (own.empty() && rows.empty())
+        return GpuPost::Posted;
+    int i = -1;
+    for (int k = 0; k < ntgt() && i < 0 && gpu_queued() < 2; k++)
+        if (gst_[k] == GState::Free)
+            i = k;
+    if (i < 0) {
+        gstats_.skips++;
+        return GpuPost::Skip;
+    }
+    GlFrameCmd c;
+    c.target = gbuf_[i].id;
+    c.flags = kGlCmdNoClear;
+    c.count = 1;
+    GlDraw& d = c.draws[0];
+    d.op = GlOp::Quad;
+    d.src[0] = lay_[b].id;
+    d.sub[0] = GlRect{0, 0, kPortraitW, kPortraitH};
+    d.fmt = GlFmt::Opaque;
+    d.blend = GlBlend::Copy;
+    d.clip = GlRect{0, 0, kPortraitW, kPortraitH};
+    gl_rect(d.m, 0, 0, kPortraitW, kPortraitH, kPortraitW, kPortraitH);
+    Rect sc = own;
+    uint32_t idx = ++gpost_n_;
+    if (tfull_[i] || idx - tlast_[i] > 8)
+        sc = kScreen;
+    else
+        for (uint32_t j = tlast_[i] + 1; j < idx; j++)
+            sc = sc.unite(thist_[j % 8]);
+    sc = sc.intersect(kScreen);
+    c.damage = GlRect{sc.x0, sc.y0, sc.x1, sc.y1};
+    thist_[idx % 8] = own;
+    gidx_[i] = idx;
+    gst_[i] = GState::Gpu;
+    gseq_[i] = seq;
+    gpost_[i] = now_ns();
+    gpu_done_store();
+    mail_.push_back({seq, c});
+    tails_.emplace_back();
+    gp::Spans& to = tails_.back();
+    to.n = 0;
+    if (!rows.empty()) {
+        if (2 * (rows.x1 - rows.x0) > lay_[b].w || rows.y1 - rows.y0 < 16) {
+            rows.x0 = 0;
+            rows.x1 = lay_[b].w;
+        }
+        to.s[to.n++] = gp::Span{lay_[b].id, (uint16_t)rows.y0, (uint16_t)rows.y1, (uint16_t)rows.x0,
+                                (uint16_t)rows.x1};
+    }
+    gstats_.frames++;
+    t = i;
+    s.scan_wake();
+    return GpuPost::Posted;
+}
+
+}

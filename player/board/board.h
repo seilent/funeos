@@ -24,6 +24,7 @@
 #define FD_DRM 1
 #elif defined(FD_BOARD_A30)
 #include "a30.h"
+#define FD_GL 1
 #else
 #include "ap80.h"
 #define FD_FB_ROTATED 1

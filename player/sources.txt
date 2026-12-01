@@ -164,6 +164,7 @@ lib gfx/glclient.cpp gl
 lib gfx/gpudev.cpp gl
 lib gfx/slottable.cpp gl
 lib gfx/gpushm.cpp spans
+lib gfx/fbgl.cpp gl&!drm_presenter
 lib gfx/glpan.cpp gl
 lib gfx/glscene.cpp gl
 lib gfx/kernels.cpp gl

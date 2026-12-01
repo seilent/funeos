@@ -12710,7 +12710,7 @@ int main(int argc, char** argv)
         int depth = gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth();
         p.gpu_depth(depth);
 #endif
-#ifdef FD_DRM
+#if defined(FD_DRM) || defined(FD_GL)
         if (p.lost()) {
             present_lost = true;
             running = false;

@@ -45,7 +45,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
                      (unsigned long long)(kb * 100 / bound), (unsigned long long)bound);
     }
     bool ok = true;
-    int ng = depth2 ? 3 : 2;
+    int ng = depth2 || Presenter::kScanCopy ? 3 : 2;
     for (int i = 0; i < ng; i++)
         ok = ok && alloc_.make(gbuf_[i], kPortraitW, kPortraitH, GpuUse::Target);
     size_t total = 0;
@@ -80,6 +80,10 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     uint64_t pool = 0;
     for (int i = 0; i < ng; i++)
         pool += gbuf_[i].size;
+    if constexpr (Presenter::kScanCopy) {
+        ok = ok && gpu_win_open(id + (uint32_t)pool_.size());
+        pool += gpu_win_size();
+    }
     std::string by;
     at = 0;
     for (size_t i = 0; i < classes.size(); i++) {
@@ -114,6 +118,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         for (PoolBuf& b : pool_)
             alloc_.free(b);
         pool_.clear();
+        if constexpr (Presenter::kScanCopy)
+            gpu_win_close();
         return;
     }
     mail_.reserve(kGlInFlight);
@@ -168,7 +174,7 @@ bool GpuDevice::gpu_kept(const GlClient& g) const
 void GpuDevice::gpu_depth(int d)
 {
     auto lk = static_cast<Presenter&>(*this).scan_lock();
-    depth_ = d >= 2 && ntgt() >= 3 ? 2 : 1;
+    depth_ = (d >= 2 || Presenter::kScanCopy) && ntgt() >= 3 ? 2 : 1;
 }
 
 int64_t GpuDevice::gpu_due(int64_t now) const
@@ -206,6 +212,8 @@ void GpuDevice::gpu_service()
         for (int i = 0; i < ntgt(); i++)
             sent = sent && g.import(gbuf_[i].id, gbuf_[i].fd, (uint32_t)gbuf_[i].w, (uint32_t)gbuf_[i].h,
                                     gbuf_[i].pitch, DRM_FORMAT_XRGB8888, glproto::Role::Target);
+        if constexpr (Presenter::kScanCopy)
+            sent = sent && gpu_win_import(g);
         for (const PoolBuf& b : pool_)
             sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch,
                                     b.opaque ? DRM_FORMAT_XRGB8888 : DRM_FORMAT_ARGB8888,
@@ -241,6 +249,8 @@ void GpuDevice::gpu_service()
             bool all = true;
             for (int i = 0; i < ntgt(); i++)
                 all = all && g.imported(gbuf_[i].id);
+            if constexpr (Presenter::kScanCopy)
+                all = all && gpu_win_imported(g);
             for (const PoolBuf& b : pool_)
                 all = all && g.imported(b.id);
             gpu_up_ = all;
@@ -259,6 +269,8 @@ void GpuDevice::gpu_service()
                     dropped_.push_back(c.draws[d].src[k]);
             if constexpr (board::kGlUpSpans > 0)
                 gpu_spans_lost(li);
+            if constexpr (Presenter::kScanCopy)
+                gpu_win_lost(c);
             auto at = std::find(flat_.begin(), flat_.end(), seq);
             if (at != flat_.end()) {
                 flat_.erase(at);
@@ -277,15 +289,18 @@ void GpuDevice::gpu_service()
         gpu_done_store();
         if (screen && !gpu_gone_)
             gpu_bump();
-        for (int i = 0; i < ntgt(); i++)
-            if (gst_[i] == GState::Gpu && g.complete(gseq_[i])) {
-                g.release(gseq_[i]);
-                gst_[i] = s.scan_dark() ? GState::Free : GState::Ready;
-                gstats_.drops += s.scan_dark();
-                gready_[i] = now_ns();
-                tlast_[i] = gidx_[i];
-                tfull_[i] = false;
-            }
+        if constexpr (Presenter::kScanCopy)
+            gpu_win_done(g);
+        else
+            for (int i = 0; i < ntgt(); i++)
+                if (gst_[i] == GState::Gpu && g.complete(gseq_[i])) {
+                    g.release(gseq_[i]);
+                    gst_[i] = s.scan_dark() ? GState::Free : GState::Ready;
+                    gstats_.drops += s.scan_dark();
+                    gready_[i] = now_ns();
+                    tlast_[i] = gidx_[i];
+                    tfull_[i] = false;
+                }
         gpu_done_store();
         if (g.state() == GlState::Gone && !gpu_gone_)
             gpu_lost(g);
@@ -732,6 +747,8 @@ void GpuDevice::gpu_close()
         s.scan_untarget(i);
     for (PoolBuf& b : pool_)
         alloc_.free(b);
+    if constexpr (Presenter::kScanCopy)
+        gpu_win_close();
 }
 
 void GpuDevice::gpu_files()

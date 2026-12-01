@@ -2006,7 +2006,14 @@ bool GlBackend::probe_none(const Frame& f, Presenter& p, uint32_t epoch)
 template <class P> bool GlBackend::part_of(const void* ctx, const Op& o, uint8_t why)
 {
     const GlBackend& g = *static_cast<const GlBackend*>(ctx);
-    return why == 0 && !g.twins_->refused(o);
+    if (g.twins_->refused(o))
+        return false;
+    if (why == 0)
+        return true;
+    const GpuLayer* l = g.twins_->twin(o.layer);
+    if (why == 3)
+        return g.chain_key(o) == 0 || (l && !l->over && (!l->painted || l->rows < l->t.h));
+    return why == 5 && l && !l->over;
 }
 
 template <class P, class S> void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p)

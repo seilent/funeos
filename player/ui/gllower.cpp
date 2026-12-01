@@ -221,6 +221,21 @@ struct Lower {
         return &g;
     }
 
+    template <class P> Rect extent(P&, const Op& o, const double* gm, fx dx, fx dy) const
+    {
+        if (o.kind == OpKind::Strip)
+            return mapped(gm, shifted(o.src, dx, dy));
+        if (o.kind != OpKind::Quad)
+            return kNoClip;
+        Xform q = o.xf;
+        q.x += dx;
+        q.y += dy;
+        double qf[9], fw[9];
+        q.forward(qf);
+        mat3_mul(gm, qf, fw);
+        return mapped(fw, o.src);
+    }
+
     template <class P> bool part(P& p, int i, const Op& o, Rect q, uint8_t why)
     {
         if (!p.part_of(p.part_ctx, o, why))
@@ -625,7 +640,10 @@ struct Lower {
             }
             if (o.kind == OpKind::Paint || (o.kind == OpKind::Quad && o.layer == 0)) {
                 if constexpr (kGlPartLayer)
-                    if (flat && part(*flat, i, o, mapped(gm, oc).intersect(sclip).intersect(target()), 0))
+                    if (flat && part(*flat, i, o,
+                                     mapped(gm, oc).intersect(sclip).intersect(target()).intersect(
+                                         extent(*flat, o, gm, dx, dy)),
+                                     0))
                         continue;
                 r = GlLowered::Paint;
                 miss.paint = i;
@@ -699,6 +717,9 @@ struct Lower {
         }
         GlSrc src;
         if (!s.source(o, src)) {
+            if constexpr (kGlPartLayer)
+                if (flat && part(*flat, at, o, dc.intersect(extent(*flat, o, gm, dx, dy)), 3))
+                    return;
             fail(GlLowered::Missing, from, o, 3);
             return;
         }
@@ -744,6 +765,9 @@ struct Lower {
                 need = v.src.y1 > v.src.y0 ? gl_sub(v, src).y1 : sub.y0;
             }
             if (src.rows >= 0 && need > src.ty + src.rows) {
+                if constexpr (kGlPartLayer)
+                    if (flat && part(*flat, at, o, dc.intersect(extent(*flat, o, gm, dx, dy)), 5))
+                        return;
                 fail(GlLowered::Hold, from, o, 5);
                 return;
             }

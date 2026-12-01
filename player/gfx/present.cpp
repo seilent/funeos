@@ -485,7 +485,7 @@ bool RotPresenter::burst(Rect m)
     int64_t stamp[kMemH / kTeBand + 2];
     int nb = 0;
     int b0 = m.y0;
-    int64_t a = clock_now();
+    int64_t spent = 0;
     while (b0 < m.y1) {
         int b1 = std::min(m.y1, (b0 / kTeBand + 1) * kTeBand);
         int64_t g = gate(b1, l);
@@ -517,11 +517,12 @@ bool RotPresenter::burst(Rect m)
         Rect r{m.x0, b0, m.x1, b1};
         copy_rows(r);
         wrote(b0, b1, r);
+        spent += clock_now() - stamp[nb - 1];
         b0 = b1;
     }
     int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
     if (px >= 4096 && !seam_.wrote)
-        kpx_ns_ += ((clock_now() - a) * 1024 / px - kpx_ns_) / 8;
+        kpx_ns_ += (spent * 1024 / px - kpx_ns_) / 8;
     if (!sampled)
         sync();
     for (int i = 0, r = m.y0; i < nb; i++) {

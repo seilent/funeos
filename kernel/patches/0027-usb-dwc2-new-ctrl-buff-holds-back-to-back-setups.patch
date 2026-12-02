@@ -1,0 +1,29 @@
+From: seilent <github@seilent.net>
+Date: Wed, 2 Dec 2026 11:10:00 +0900
+Subject: [PATCH] usb: dwc2 ctrl_buff holds three back to back setup packets
+
+ctrl_buff is allocated for three SETUP packets, the back to back count the
+core is built for, so back to back SETUPs the core writes in sequence in
+buffer DMA mode stay inside it. ep0_buff stays 8 bytes.
+
+--- a/drivers/usb/dwc2_new/core.h
++++ b/drivers/usb/dwc2_new/core.h
+@@ -701,6 +701,7 @@
+ 
+ /* Size of control and EP0 buffers */
+ #define DWC2_CTRL_BUFF_SIZE 8
++#define DWC2_SETUP_BUFF_SIZE (3 * DWC2_CTRL_BUFF_SIZE)
+ 
+ /**
+  * struct dwc2_gregs_backup - Holds global registers state before
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -5164,7 +5164,7 @@
+ 	}
+ 
+ 	hsotg->ctrl_buff = devm_kzalloc(hsotg->dev,
+-			DWC2_CTRL_BUFF_SIZE, GFP_KERNEL);
++			DWC2_SETUP_BUFF_SIZE, GFP_KERNEL);
+ 	if (!hsotg->ctrl_buff)
+ 		return -ENOMEM;
+ 

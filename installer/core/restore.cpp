@@ -103,7 +103,7 @@ Flow::Step Flow::r1_step(const Seen& s)
 
 std::string Flow::gpt_source(std::string& data)
 {
-    std::vector<std::string> paths = {path_join(path_join(unit_dir(io_.data, serial_), "gpt"), "gpt-primary-34.img"),
+    std::vector<std::string> paths = {path_join(path_join(unit_dir(io_.data, key_), "gpt"), "gpt-primary-34.img"),
                                       path_join(path_join(folder_, "gpt"), "gpt-primary-34.img")};
     if (!io_.gpt_file.empty())
         paths.insert(paths.begin(), io_.gpt_file);

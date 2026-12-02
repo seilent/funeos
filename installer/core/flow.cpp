@@ -1016,16 +1016,20 @@ void Flow::no_driver(const UsbDevice& d)
         present(Gate::Driver, no_driver_text(d));
 }
 
-bool Flow::bind(const std::string& serial, std::string& why)
+bool Flow::bind(const std::string& key, std::string& why)
 {
-    serial_ = serial;
-    if (!j_.open(path_join(unit_dir(io_.data, serial), kJournalFile), why))
+    if (!unit_key_ok(key)) {
+        why = "The player reports a serial the installer cannot use (" + journal_shown(key) + ").";
+        return false;
+    }
+    key_ = key;
+    if (!j_.open(path_join(unit_dir(io_.data, key), kJournalFile), why))
         return false;
     if (j_.lines().empty()) {
-        std::string from = !io_.folder.empty() ? io_.folder : default_folder(serial), lwhy;
+        std::string from = !io_.folder.empty() ? io_.folder : default_folder(key), lwhy;
         if (file_exists(path_join(from, kJournalFile))) {
             bool damaged = false;
-            if (j_.load_copy(from, serial, lwhy, &damaged)) {
+            if (j_.load_copy(from, key, lwhy, &damaged)) {
                 note("Loaded the journal from " + from + ".");
             } else if (damaged) {
                 why = lwhy;
@@ -1035,9 +1039,9 @@ bool Flow::bind(const std::string& serial, std::string& why)
             }
         }
     }
-    if (!j_.bind_unit(serial, why))
+    if (!j_.bind_unit(key, why))
         return false;
-    io_.log.open(log_path(io_.data, io_.clock.unix_s(), serial));
+    io_.log.open(log_path(io_.data, io_.clock.unix_s(), key));
     bound_ = true;
     return true;
 }
@@ -1083,7 +1087,7 @@ void Flow::start_flow(const std::string& kind)
 
 void Flow::settle()
 {
-    std::string base = !io_.folder.empty() ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(serial_);
+    std::string base = !io_.folder.empty() ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
     if (j_.folder() != base)
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
@@ -1093,7 +1097,7 @@ void Flow::settle()
         if (j_.get("release") != line)
             j_.add("release", line);
     }
-    io_.log.line("flow " + kind_ + " for " + serial_);
+    io_.log.line("flow " + kind_ + " for " + key_);
 }
 
 bool Flow::again_used() const
@@ -1249,7 +1253,7 @@ bool Flow::flash_done() const
 
 bool Flow::stock_seen(const Orientation& o) const
 {
-    if (j_.kept("unit") != serial_)
+    if (j_.kept("unit") != key_)
         return false;
     std::string orient, seen;
     for (const auto& l : j_.lines()) {
@@ -1351,8 +1355,11 @@ Flow::Step Flow::dispatch(const Seen& s)
         if (serial.empty())
             return fail(no_serial_text(s.dev));
         std::string why;
-        if (!bound_ && !bind(serial, why))
-            return fail(why);
+        if (!bound_) {
+            serial_ = serial;
+            if (!bind(serial, why))
+                return fail(why);
+        }
         if (!begin(s, fmode))
             return unstarted(s, fmode);
         if (!j_.add("run", run_id_ + " " + unix_text()))
@@ -2787,7 +2794,7 @@ std::string Flow::save_gpt(Adb& a, std::string& why)
     std::string from = "unit";
     if (t.find("funeos")) {
         from.clear();
-        for (const std::string& dir : {path_join(unit_dir(io_.data, serial_), "gpt"), path_join(j_.folder(), "gpt")}) {
+        for (const std::string& dir : {path_join(unit_dir(io_.data, key_), "gpt"), path_join(j_.folder(), "gpt")}) {
             std::string p, b;
             if (read_file(path_join(dir, kGptNames[0]), p) && gpt_original(p) &&
                 read_file(path_join(dir, kGptNames[1]), b) && b.size() == kGptBackupSectors * kSector) {
@@ -2837,7 +2844,7 @@ std::string Flow::save_gpt(Adb& a, std::string& why)
 
 bool Flow::keep_gpt(const std::vector<std::pair<std::string, std::string>>& files, std::string& why)
 {
-    for (const std::string& dir : {path_join(unit_dir(io_.data, serial_), "gpt"), path_join(j_.folder(), "gpt")}) {
+    for (const std::string& dir : {path_join(unit_dir(io_.data, key_), "gpt"), path_join(j_.folder(), "gpt")}) {
         std::string have;
         if (read_file(path_join(dir, files[0].first), have) && gpt_original(have))
             continue;

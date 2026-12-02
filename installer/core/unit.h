@@ -15,6 +15,8 @@ constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0
 constexpr uint16_t kStockMtpPid = 0x0cf3, kStockAdbPid = 0x0d00;
 constexpr uint16_t kStockAdbPids[] = {0x0cf2, 0x0cf6, kStockAdbPid};
 constexpr uint64_t kStatusAllowMs = 10000;
+constexpr size_t kCidLen = 16;
+constexpr const char* kA30Prefix = "a30-";
 
 enum class UnitKind { None, StockMtp, StockAdb, StockRecovery, Fastboot, Funeos, FuneosNoAdb };
 
@@ -33,6 +35,8 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
                    bool loader_busy);
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why);
 std::string unit_tail(const UsbDevice& d);
+std::string a30_key(const uint8_t* cid, std::string& why);
+bool unit_key_ok(const std::string& key);
 std::string lower(std::string s);
 std::string udev_command();
 std::string no_driver_text(const UsbDevice& d);

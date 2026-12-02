@@ -11,6 +11,7 @@
 #include "journal.h"
 #include "lock.h"
 #include "os.h"
+#include "release.h"
 #include "slots.h"
 
 namespace fd::inst {
@@ -29,6 +30,19 @@ std::string trim(std::string s)
 bool serial_form(const std::string& s)
 {
     return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+uint8_t crc7(const uint8_t* p, size_t n)
+{
+    uint8_t c = 0;
+    for (size_t i = 0; i < n; i++)
+        for (int b = 7; b >= 0; b--) {
+            bool fb = (((p[i] >> b) ^ (c >> 6)) & 1) != 0;
+            c = (uint8_t)((c << 1) & 0x7f);
+            if (fb)
+                c ^= 0x09;
+        }
+    return c;
 }
 
 bool recovery_named(const UsbDevice& d)
@@ -491,6 +505,29 @@ std::string lower(std::string s)
 std::string unit_tail(const UsbDevice& d)
 {
     return lower(d.serial.size() >= 4 ? d.serial.substr(d.serial.size() - 4) : d.serial);
+}
+
+std::string a30_key(const uint8_t* cid, std::string& why)
+{
+    why.clear();
+    bool zero = std::all_of(cid, cid + kCidLen, [](uint8_t b) { return b == 0; });
+    bool ones = std::all_of(cid, cid + kCidLen, [](uint8_t b) { return b == 0xff; });
+    if (zero || ones)
+        why = std::string("The player's eMMC CID reads all ") + (zero ? "zero." : "ones.");
+    else if (!(cid[kCidLen - 1] & 1) || (cid[kCidLen - 1] >> 1) != crc7(cid, kCidLen - 1))
+        why = "The player's eMMC CID has a bad CRC7 or stop bit (" + hex(cid, kCidLen) + ").";
+    return why.empty() ? kA30Prefix + hex(cid, kCidLen) : "";
+}
+
+bool unit_key_ok(const std::string& key)
+{
+    std::string a30 = kA30Prefix;
+    if (key.rfind(a30, 0) == 0)
+        return key.size() == a30.size() + 2 * kCidLen &&
+               key.find_first_not_of("0123456789abcdef", a30.size()) == std::string::npos;
+    return !key.empty() && key.size() <= 64 && key[0] != '.' &&
+           key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") ==
+               std::string::npos;
 }
 
 std::string cmdline_value(const std::string& cmdline, const std::string& key)

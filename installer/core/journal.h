@@ -25,11 +25,11 @@ public:
     bool later(const std::string& key, const std::string& than) const;
     std::string get(const std::string& key) const;
     std::string kept(const std::string& key) const;
-    bool bind_unit(const std::string& serial, std::string& why);
+    bool bind_unit(const std::string& key, std::string& why);
     bool set_folder(const std::string& folder);
     const std::string& folder() const { return folder_; }
     bool copy() const;
-    bool load_copy(const std::string& folder, const std::string& serial, std::string& why, bool* damaged = nullptr);
+    bool load_copy(const std::string& folder, const std::string& key, std::string& why, bool* damaged = nullptr);
     const std::vector<std::pair<std::string, std::string>>& lines() const { return lines_; }
     const std::string& last_error() const { return err_; }
     bool broken() const { return broken_; }

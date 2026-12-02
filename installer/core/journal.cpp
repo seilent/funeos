@@ -219,16 +219,16 @@ std::string Journal::kept(const std::string& key) const
     return v;
 }
 
-bool Journal::bind_unit(const std::string& serial, std::string& why)
+bool Journal::bind_unit(const std::string& key, std::string& why)
 {
     std::string mine = kept("unit");
-    if (mine == serial && !serial.empty())
+    if (mine == key && !key.empty())
         return true;
-    if (!mine.empty() || serial.empty()) {
-        why = "the journal is for the player " + mine + ", not " + serial;
+    if (!mine.empty() || key.empty()) {
+        why = "the journal is for the player " + mine + ", not " + key;
         return false;
     }
-    if (!add("unit", serial)) {
+    if (!add("unit", key)) {
         why = err_;
         return false;
     }
@@ -250,7 +250,7 @@ bool Journal::copy() const
     return write_file(path_join(folder_, kJournalFile), text());
 }
 
-bool Journal::load_copy(const std::string& folder, const std::string& serial, std::string& why, bool* damaged)
+bool Journal::load_copy(const std::string& folder, const std::string& key, std::string& why, bool* damaged)
 {
     if (!lines_.empty()) {
         why = "this computer already has a journal for the player";
@@ -271,8 +271,8 @@ bool Journal::load_copy(const std::string& folder, const std::string& serial, st
             *damaged = true;
         return false;
     }
-    if (serial.empty() || copy.kept("unit") != serial) {
-        why = "the journal in " + folder + " is for the player " + copy.kept("unit") + ", not " + serial;
+    if (key.empty() || copy.kept("unit") != key) {
+        why = "the journal in " + folder + " is for the player " + copy.kept("unit") + ", not " + key;
         return false;
     }
     if (!make_dirs(dir_of(path_)) || !write_file(path_, keep)) {

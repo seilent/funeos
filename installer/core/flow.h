@@ -109,7 +109,7 @@ public:
     explicit Flow(FlowIo& io) : io_(io), usb_(io.usb) {}
     FlowResult install();
     FlowResult restore(const std::string& how);
-    const std::string& serial() const { return serial_; }
+    const std::string& key() const { return key_; }
     const Journal& journal() const { return j_; }
     const std::vector<std::string>& reads() const { return reads_; }
     const std::string& folder() const { return folder_; }
@@ -141,7 +141,7 @@ private:
     Seen look();
     Step dispatch(const Seen& s);
     Step wait_state(const Seen& s);
-    bool bind(const std::string& serial, std::string& why);
+    bool bind(const std::string& key, std::string& why);
     bool begin(const Seen& s, const std::string& mode);
     void start_flow(const std::string& kind);
     void settle();
@@ -266,7 +266,7 @@ private:
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
     Journal j_;
-    std::string want_, kind_, serial_, folder_, run_id_, gate_text_, none_;
+    std::string want_, kind_, key_, serial_, folder_, run_id_, gate_text_, none_;
     Gate gate_ = Gate::None;
     UnitKind restore_kind_ = UnitKind::None;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;

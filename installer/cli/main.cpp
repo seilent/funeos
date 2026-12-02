@@ -359,6 +359,7 @@ int flow(const std::string& data, const Args& args)
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
     io.release_a105 = install && env.a105 ? &env.release_a105 : nullptr;
     io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
+    io.release_a50 = install && env.a50 ? &env.release_a50 : nullptr;
     io.a105_why = env.a105_why;
     io.data = data;
     io.folder = args.backup;

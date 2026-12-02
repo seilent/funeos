@@ -65,6 +65,7 @@ struct FlowIo {
     Ui& ui;
     const A105Release* release_a105 = nullptr;
     const A30Release* release_a30 = nullptr;
+    const A30Release* release_a50 = nullptr;
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
 };

@@ -281,7 +281,7 @@ std::string default_folder(const std::string& serial)
 FlowResult Flow::install()
 {
     want_ = "install";
-    if (!io_.release_a105 && !io_.release_a30)
+    if (!io_.release_a105 && !io_.release_a30 && !io_.release_a50)
         return {Outcome::Failed, "release", "No release to install.", "Nothing on the player was changed."};
     return run();
 }
@@ -623,7 +623,8 @@ Board Flow::run_board() const
 {
     if (flow_board() == Board::A30)
         return Board::A30;
-    return want_ != "install" || !io_.release_a30 || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
+    bool sony = io_.release_a30 || io_.release_a50;
+    return want_ != "install" || !sony || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
 }
 
 Seen Flow::look()
@@ -649,7 +650,8 @@ Seen Flow::look()
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
     UnitKind k = p.kind;
-    bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos && d.serial.size() > 4;
+    bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
+                k != UnitKind::A50Funeos && d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
@@ -1493,6 +1495,8 @@ Flow::Step Flow::dispatch(const Seen& s)
     case UnitKind::A30Sony:
     case UnitKind::A30Funeos:
     case UnitKind::A30Download:
+    case UnitKind::A50Sony:
+    case UnitKind::A50Funeos:
     case UnitKind::None:
         break;
     }

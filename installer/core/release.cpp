@@ -18,7 +18,8 @@ constexpr size_t kA105ChangeMax = 3672;
 
 constexpr size_t slot_at(const UptBoard& b) { return kEntriesAt + b.entries * kUptEntrySize + kUptRelease; }
 
-static_assert(slot_at(kA105Board) + kChangeAt <= kCrcAt && slot_at(kA30Board) + kChangeAt <= kCrcAt);
+static_assert(slot_at(kA105Board) + kChangeAt <= kCrcAt && slot_at(kA30Board) + kChangeAt <= kCrcAt &&
+              slot_at(kA50Board) + kChangeAt <= kCrcAt);
 static_assert(kCrcAt - slot_at(kA105Board) - kChangeAt == kA105ChangeMax);
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -269,32 +270,34 @@ std::string release_check(const std::string& dir, const ReleasePolicy& p, A105Re
     return board_check(dir, p, kA105Board, out);
 }
 
-std::string release_check(const std::string& dir, const ReleasePolicy& p, A30Release& out)
+std::string release_check(const std::string& dir, const ReleasePolicy& p, const UptBoard& b, A30Release& out)
 {
     out = A30Release();
-    return board_check(dir, p, kA30Board, out);
+    out.board = &b;
+    return board_check(dir, p, b, out);
 }
 
-std::string release_head(const std::string& dir, A30Release& out)
+std::string release_head(const std::string& dir, const UptBoard& b, A30Release& out)
 {
     out = A30Release();
+    out.board = &b;
     out.dir = dir;
-    out.upt = path_join(dir, kA30Board.file);
-    out.sig = path_join(dir, kA30Board.sig);
+    out.upt = path_join(dir, b.file);
+    out.sig = path_join(dir, b.sig);
     if (!file_size(out.upt, out.size))
-        return std::string("no ") + kA30Board.file + " in " + dir;
+        return std::string("no ") + b.file + " in " + dir;
     if (out.size < kUptHead)
-        return std::string(kA30Board.file) + " is too small";
+        return std::string(b.file) + " is too small";
     FILE* f = open_file(out.upt, "rb");
     if (!f)
-        return std::string("cannot read ") + kA30Board.file;
+        return std::string("cannot read ") + b.file;
     std::vector<uint8_t> buf(kUptHead);
     bool read = fread(buf.data(), 1, kUptHead, f) == kUptHead;
     fclose(f);
     if (!read)
-        return std::string("cannot read ") + kA30Board.file;
-    std::string why = upt_parse(buf.data(), out.size, kA30Board, out.head);
-    return why.empty() ? "" : std::string(kA30Board.file) + ": " + why;
+        return std::string("cannot read ") + b.file;
+    std::string why = upt_parse(buf.data(), out.size, b, out.head);
+    return why.empty() ? "" : std::string(b.file) + ": " + why;
 }
 
 std::string release_seq_check(const Release& r, uint32_t unit_seq)

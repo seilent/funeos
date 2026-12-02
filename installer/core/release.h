@@ -10,7 +10,7 @@
 namespace fd::inst {
 
 constexpr size_t kUptHead = 4096, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
-constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0, kMinSeqA30 = 0;
+constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA50 = 0;
 
 struct UptBoard {
     const char* board;
@@ -26,14 +26,16 @@ struct UptBoard {
     uint32_t min_seq;
 };
 
-constexpr const char* kA105Names[] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
-constexpr uint64_t kA105Caps[] = {3145728000ull, 4194304, 4194304, 1048576, 50331648};
-constexpr UptBoard kA105Board = {"a105", "A105", "a105.upt", "a105.upt.sig", "FNA105U1", "FNA105C1",
+inline constexpr const char* kA105Names[] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
+inline constexpr uint64_t kA105Caps[] = {3145728000ull, 4194304, 4194304, 1048576, 50331648};
+inline constexpr UptBoard kA105Board = {"a105", "A105", "a105.upt", "a105.upt.sig", "FNA105U1", "FNA105C1",
                             std::size(kA105Names), kA105Names, kA105Caps, 256ull << 20, kMinSeqRecFirst};
-constexpr const char* kA30Names[] = {"heads", "windows", "bootimg", "tee", "android"};
-constexpr uint64_t kA30Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
-constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", nullptr,
+inline constexpr const char* kA30Names[] = {"heads", "windows", "bootimg", "tee", "android"};
+inline constexpr uint64_t kA30Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
+inline constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", nullptr,
                            std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
+inline constexpr UptBoard kA50Board = {"a50", "NW-A50", "a50.upg", "a50.upg.sig", "FNA050U1", nullptr,
+                           std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA50};
 
 struct UptEntry {
     std::string name;
@@ -67,15 +69,17 @@ struct A105Release : Release {
     const UptEntry* dtbo_for(const std::string& model) const;
 };
 
-struct A30Release : Release {};
+struct A30Release : Release {
+    const UptBoard* board = nullptr;
+};
 
 std::string upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard& b, UptHeader& out);
 bool release_build();
 std::string trust_class();
 ReleasePolicy release_policy();
 std::string release_check(const std::string& dir, const ReleasePolicy& p, A105Release& out);
-std::string release_check(const std::string& dir, const ReleasePolicy& p, A30Release& out);
-std::string release_head(const std::string& dir, A30Release& out);
+std::string release_check(const std::string& dir, const ReleasePolicy& p, const UptBoard& b, A30Release& out);
+std::string release_head(const std::string& dir, const UptBoard& b, A30Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);
 std::string hex(const uint8_t* p, size_t n);
 

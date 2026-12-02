@@ -15,7 +15,7 @@ namespace {
 constexpr const char* kA105CopyKeys[] = {"flow", "orientation", "to_fastboot", "unlock_start"};
 constexpr const char* kA30CopyKeys[] = {"flow", "unit", "model", "stock", "backup", "before", "try", "write",
                                         "rollback", "done", "stop"};
-constexpr const char* kPendingKeys[] = {"release", "serial", "expect", "asked"};
+constexpr const char* kPendingKeys[] = {"release", "series", "serial", "expect", "asked"};
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }
 

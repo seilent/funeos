@@ -12,6 +12,7 @@ boot=$r/tmp/funeos-boot
 late_s=30
 runs=$d/runs
 gls=$d/glstuck
+glb=$d/glstuck.boot
 holdf=$d/dev/holdreboot
 glp=$t/funeos-gl.pid
 net=$d/crashnet
@@ -206,20 +207,35 @@ gl_stuck() {
 }
 
 gl_restart() {
+    local k b w="The graphics driver stopped." s=
     case $fam in
         mt8590)
-            if [ "$(num "$gls")" -ge 2 ]; then
-                say "gl helper stuck $(num "$gls") times, no power off"
-                return 0
+            k=$(num "$gls")
+            if [ "$k" -ge 2 ]; then
+                rm -f "$glb"
+                b=
+                read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+                if [ -z "$b" ] || ! { echo "$b" > "$glb.$$.tmp" && sync && mv -f "$glb.$$.tmp" "$glb" && sync; }; then
+                    tell "gl helper stuck $k times, boot mark not written to $glb"
+                    crash_dead "gl stuck boot mark not written" "The crash record is not written."
+                fi
+                w="The graphics driver stopped twice." s=" $k times"
             fi
-            [ -e "$lock/stop" ] && quit "exit $status, gl helper stuck, stopped"
-            say "exit $status, gl helper stuck, power off"
+            [ -e "$lock/stop" ] && quit "exit $status, gl helper stuck$s, stopped"
+            say "exit $status, gl helper stuck$s, power off"
             rm -rf "$lock"
-            mt_off "The graphics driver stopped."
+            mt_off "$w"
             exit 0
             ;;
         *) say "no gl restart for $fam, the crash net goes on" ;;
     esac
+}
+
+gl_cycled() {
+    local a= b=
+    read -r a 2> /dev/null < "$glb"
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]
 }
 
 alive() {
@@ -927,7 +943,7 @@ marks() {
         [ "$board" = ap80 ] && grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null &&
             { echo boot 2> /dev/null > "$r/proc/jz/reset/reset" || say "boot not written to /proc/jz/reset/reset"; }
         [ $fam = ap80 ] && rm -f "$d/crashnet.build"
-        gl_fam && rm -f "$gls"
+        gl_fam && rm -f "$gls" "$glb"
         true > "$t/funeos.n0"
         say healthy
     fi
@@ -2966,8 +2982,13 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             crashnet $mx memory
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
-            say "gl helper stuck $(num "$gls") times in this build"
-            crash_dead "gl helper stuck twice" "The graphics driver stopped twice."
+            if [ $fam = mt8590 ] && gl_cycled; then
+                say "gl helper stuck $(num "$gls") times, a power cycle since, count cleared"
+                rm -f "$gls" "$glb"
+            else
+                say "gl helper stuck $(num "$gls") times in this build"
+                crash_dead "gl helper stuck twice" "The graphics driver stopped twice."
+            fi
         fi
         if [ -n "$resc" ]; then
             rpass

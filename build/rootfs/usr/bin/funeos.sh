@@ -207,6 +207,17 @@ gl_stuck() {
 
 gl_restart() {
     case $fam in
+        mt8590)
+            if [ "$(num "$gls")" -ge 2 ]; then
+                say "gl helper stuck $(num "$gls") times, no power off"
+                return 0
+            fi
+            [ -e "$lock/stop" ] && quit "exit $status, gl helper stuck, stopped"
+            say "exit $status, gl helper stuck, power off"
+            rm -rf "$lock"
+            mt_off "The graphics driver stopped."
+            exit 0
+            ;;
         *) say "no gl restart for $fam, the crash net goes on" ;;
     esac
 }

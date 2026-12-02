@@ -349,6 +349,7 @@ public:
         return over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ? menu_.bounds() : Rect{};
     }
     bool animating(bool pan = true) const;
+    const char* animating_term(bool pan = true) const;
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }

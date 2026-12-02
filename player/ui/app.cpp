@@ -26466,154 +26466,187 @@ bool App::link_at_rest() const
            presses_rest(now_) && !overlay_moving() && var_at_ < 0 && !np_.touching();
 }
 
-bool App::animating(bool pan) const
+const char* App::animating_term(bool pan) const
 {
     if (gpu_force_)
-        return true;
+        return "gpu_force_";
     if (backend_.due())
-        return true;
+        return "backend_.due()";
     if (held_due_)
-        return true;
+        return "held_due_";
 #ifdef FD_GL
     if (over_land_)
-        return true;
+        return "over_land_";
 #endif
     if (off_)
-        return black_pending_;
+        return black_pending_ ? "off_: black_pending_" : nullptr;
     if (po_ && over_ == Over::Volume)
-        return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
+        return (over_dirty_ || vol_.moving(now_) || !vol_.visible(now_))
+                   ? "po_ && over_ == Over::Volume: over_dirty_ || vol_.moving(now_) || !..."
+                   : nullptr;
     if (po_)
-        return page_full_;
+        return page_full_ ? "po_: page_full_" : nullptr;
     if (vol_ready())
-        return true;
+        return "vol_ready()";
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
-        return page_full_;
+        return page_full_ ? "boot_logo_shown() && over_ == Over::None && !storage_ && storage_wa..." : nullptr;
     if (over_ == Over::Volume)
-        return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
+        return (over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
                ((behind_ >= 0 || np_.dirty() || np_sec() != behind_sec_) && np_behind() && !np_.in_motion(now_)) ||
-               (mini_ && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || mini_press_.stale(now_)));
+               (mini_ && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || mini_press_.stale(now_))))
+                   ? "over_ == Over::Volume: over_dirty_ || vol_.moving(now_) || !vol_.vi..."
+                   : nullptr;
     if (over_ == Over::PullDown)
-        return over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty() ||
-               pull_.look(now_).dy != pull_drawn_.dy || pull_.look(now_).alpha != pull_drawn_.alpha;
+        return (over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty() ||
+               pull_.look(now_).dy != pull_drawn_.dy || pull_.look(now_).alpha != pull_drawn_.alpha)
+                   ? "over_ == Over::PullDown: over_dirty_ || !pull_.visible(now_) || !pu..."
+                   : nullptr;
     if (over_ == Over::Adjust)
-        return over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
-               toast_drawn_ != toast_.visible(now_) || (sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_));
+        return (over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
+               toast_drawn_ != toast_.visible(now_) || (sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)))
+                   ? "over_ == Over::Adjust: over_dirty_ || adj_hud_.moving(now_) || !adj..."
+                   : nullptr;
     if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_pending_ ||
                                     storage_wanted() != storage_))
-        return true;
+        return "over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != ...";
     if (over_ == Over::Sheet && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
-        return true;
+        return "over_ == Over::Sheet && (toast_.moving(now_) || toast_drawn_ != toa...";
     if ((over_ == Over::Dialog || over_ == Over::Guard) &&
         (hold_drawn_ != hold_toast_up(now_) || (hold_toast_up(now_) && toast_.moving(now_))))
-        return true;
+        return "(over_ == Over::Dialog || over_ == Over::Guard) && (hold_drawn_ != ...";
     if ((over_ == Over::Sheet || over_ == Over::Guard) && storage_wanted() != storage_ && page_settled())
-        return true;
+        return "(over_ == Over::Sheet || over_ == Over::Guard) && storage_wanted() ...";
     if ((storage_ && storage_form() != storage_form_) ||
         (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
-        return true;
+        return "(storage_ && storage_form() != storage_form_) || (check_play_ && sy...";
     if (over_ != Over::None)
-        return over_moving_ || over_dirty_ || over_show_ || over_press_ || (over_ == Over::Jump && deco_dirty_) ||
+        return (over_moving_ || over_dirty_ || over_show_ || over_press_ || (over_ == Over::Jump && deco_dirty_) ||
                menu_moving(now_) || over_thumb_fading(now_) ||
                (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
-               (bar_over() && look_due(now_));
+               (bar_over() && look_due(now_)))
+                   ? "over_ != Over::None: over_moving_ || over_dirty_ || over_show_ || o..."
+                   : nullptr;
     if (lift_)
-        return true;
+        return "lift_";
     if (kbd_.active() && page_settled() && !lock_shown_)
-        return true;
+        return "kbd_.active() && page_settled() && !lock_shown_";
     if ((pending_ || pending_artists_) && library_due(now_))
-        return true;
+        return "(pending_ || pending_artists_) && library_due(now_)";
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
-        return true;
+        return "page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_))";
     if (nav_on() && phase_ == Phase::Np && (strip_.moving(now_) || strip_drawn_ != strip_.visible(now_)))
-        return true;
+        return "nav_on() && phase_ == Phase::Np && (strip_.moving(now_) || strip_dr...";
     if (nav_due(now_))
-        return true;
+        return "nav_due(now_)";
     if (storage_wanted() != storage_ && page_settled())
-        return true;
+        return "storage_wanted() != storage_ && page_settled()";
     if (pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled())
-        return true;
+        return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
     if (svc_take_due())
-        return true;
+        return "svc_take_due()";
     if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
-        return true;
+        return "usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac";
     if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
-        return true;
+        return "(usb_pending_ || update_pending_ || row_return_.kind) && page_settl...";
     if (apps_free() && apps_errors_.empty() && apps_waiting())
-        return true;
+        return "apps_free() && apps_errors_.empty() && apps_waiting()";
     if (wake_.t0 >= 0)
-        return true;
+        return "wake_.t0 >= 0";
     if (saver_.visible(now_))
-        return saver_.moving(now_) || saver_.stale(now_, pan) || saver_np_stale(now_) || toast_.moving(now_) ||
-               toast_drawn_ != toast_.visible(now_);
+        return (saver_.moving(now_) || saver_.stale(now_, pan) || saver_np_stale(now_) || toast_.moving(now_) ||
+               toast_drawn_ != toast_.visible(now_))
+                   ? "saver_.visible(now_): saver_.moving(now_) || saver_.stale(now_, pan..."
+                   : nullptr;
     if (lock_shown_)
-        return lock_due();
+        return lock_due() ? "lock_shown_: lock_due()" : nullptr;
     if (storage_ && page_settled())
-        return page_full_ || mount_due(now_, pan);
+        return (page_full_ || mount_due(now_, pan))
+                   ? "storage_ && page_settled(): page_full_ || mount_due(now_, pan)"
+                   : nullptr;
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && (var_at_ >= 0 || np_pose_)))
-        return true;
+        return "phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == P...";
     if (lyrics_follow_due() && !np_.touching() && !lyr_art_wait_)
-        return true;
+        return "lyrics_follow_due() && !np_.touching() && !lyr_art_wait_";
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
-        return true;
+        return "phase_ == Phase::Page && top() == PageId::Queue && queue_.stale()";
     if (phase_ == Phase::Page && over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
         top() == PageId::Album && marks_ && album_.book() && !album_.moving(now_) &&
         (marks_->books_save() != album_save_ || album_.spot_stale()))
-        return true;
+        return "phase_ == Phase::Page && over_ == Over::None && !move_.live() && pr...";
     if (pending_lists_ && !pending_ && page_settled())
-        return true;
+        return "pending_lists_ && !pending_ && page_settled()";
     if (lists_ && hub_.library() && lists_->stamp != hub_.library()->head().paths_stamp && page_settled())
-        return true;
+        return "lists_ && hub_.library() && lists_->stamp != hub_.library()->head()...";
     if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale())
-        return true;
+        return "phase_ == Phase::Page && top() == PageId::Playlists && playlists_.s...";
     if (phase_ == Phase::Page && top() == PageId::Eq && eq_.stale())
-        return true;
+        return "phase_ == Phase::Page && top() == PageId::Eq && eq_.stale()";
     if (phase_ == Phase::Page && top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq && bt_page_.eq_pane().stale())
-        return true;
+        return "phase_ == Phase::Page && top() == PageId::Bt && bt_page_.pivot() ==...";
     if (phase_ == Phase::Page && top() == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Eq &&
         usb_dac_page_.eq_pane().stale())
-        return true;
+        return "phase_ == Phase::Page && top() == PageId::UsbDac && usb_dac_page_.p...";
     if (favs_ && favs_->rev() != favs_rev_ && page_settled())
-        return true;
+        return "favs_ && favs_->rev() != favs_rev_ && page_settled()";
     if (pled_.rev() != pled_rev_ && page_settled())
-        return true;
+        return "pled_.rev() != pled_rev_ && page_settled()";
     if (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && page_settled())
-        return true;
+        return "favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ &...";
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
-        return true;
+        return "phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(p...";
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_, recent_sig()))
-        return true;
+        return "phase_ == Phase::Page && top() == PageId::History && history_.stale...";
     if (phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books) && hub_at(top()).scan_stale(now_))
-        return true;
+        return "phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::...";
     if (phase_ == Phase::Page || phase_ == Phase::Np)
-        return page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_, pan);
-    if (phase_ != Phase::Home || full_ || retry_ || watermark_owed_ || pan_moving_ ||
-        (pan_drag_ && pan_.at(now_) != pan_drawn_))
-        return true;
+        return (page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_, pan))
+                   ? "phase_ == Phase::Page || phase_ == Phase::Np: page_full_ || (phase_..."
+                   : nullptr;
+    if (phase_ != Phase::Home)
+        return "phase_ != Phase::Home";
+    if (full_)
+        return "full_";
+    if (retry_)
+        return "retry_";
+    if (watermark_owed_)
+        return "watermark_owed_";
+    if (pan_moving_)
+        return "pan_moving_";
+    if (pan_drag_ && pan_.at(now_) != pan_drawn_)
+        return "pan_drag_ && pan_.at(now_) != pan_drawn_";
     if (home_scroll_.moving() || home_drag_)
-        return true;
+        return "home_scroll_.moving() || home_drag_";
     bool land = landscape();
     if (qp_front_) {
 #ifdef FD_GL
         if (qp_panel_owed())
-            return true;
+            return "qp_panel_owed()";
 #endif
-        return front_dirty_ || qp_.animating(now_) || (land && home_press_.stale(now_)) ||
-               (qp_stale() && !pan_drag_ && !qp_.pressed());
+        if (front_dirty_)
+            return "front_dirty_";
+        if (qp_.animating(now_))
+            return "qp_.animating(now_)";
+        if (land && home_press_.stale(now_))
+            return "land && home_press_.stale(now_)";
+        return qp_stale() && !pan_drag_ && !qp_.pressed() ? "qp_stale() && !pan_drag_ && !qp_.pressed()" : nullptr;
     }
     if (land && (qp_.others_moving() || (peek_stale_ && prefs().quickplay)))
-        return true;
+        return "land && (qp_.others_moving() || (peek_stale_ && prefs().quickplay))";
     if (home_press_.stale(now_) || home_items_.stale(now_))
-        return true;
+        return "home_press_.stale(now_) || home_items_.stale(now_)";
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_)
-        return true;
+        return "alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ri...";
     if ((qp_stale() || (peek_stale_ && qp_.retrying())) && !pan_drag_)
-        return true;
+        return "(qp_stale() || (peek_stale_ && qp_.retrying())) && !pan_drag_";
     for (const Item& it : items_)
         if (it.alpha.end() > drawn_at_)
-            return true;
-    return false;
+            return "it.alpha.end() > drawn_at_";
+    return nullptr;
+
 }
+
+bool App::animating(bool pan) const { return animating_term(pan) != nullptr; }
 
 void App::item_measure(Item& it)
 {

@@ -4455,6 +4455,7 @@ private:
         bool pivrow_on = false;
         Rect leave_line, arrive_line;
         Layer tail{0, 0};
+        uint32_t tail_ground = tok::key_layer;
         int tail_y = 0, bar_x = kPortraitW, leave_bar_x = kPortraitW;
         bool tail_on = false, tail_leave = false;
         struct Fade {

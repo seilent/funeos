@@ -170,7 +170,7 @@ template <class F, class L>
 void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom)
 {
     if (keyed_) {
-        ground(r, tok::key_layer);
+        ground(r, key_ground_);
         return;
     }
     Rect p = r.intersect(clip_);

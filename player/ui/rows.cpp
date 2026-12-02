@@ -641,7 +641,7 @@ const Pix* PivotMotion::fill_ground(const Canvas& c, Rect clip, PaneGround groun
         clip.y0 < 0 || clip.y1 > kMaxDim)
         return nullptr;
     for (int y = clip.y0; y < clip.y1; y++)
-        g[y] = ground.kind == PaneGround::Kind::Flat ? LiveF::pack(c.keyed() ? tok::key_layer : ground.rgb)
+        g[y] = ground.kind == PaneGround::Kind::Flat ? LiveF::pack(c.keyed() ? c.key_ground() : ground.rgb)
                                                      : page_ground_row(c, ground.scheme, y);
     return g;
 }

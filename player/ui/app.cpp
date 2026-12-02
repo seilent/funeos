@@ -29006,7 +29006,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         Layer& t = app->mv_.tail;
         r.s = t.surface();
         r.mask = t.mask.data();
-        r.key = tok::key_layer;
+        r.key = m.tail_ground;
         r.fmt = LayerFmt::Masked;
         r.oy = m.tail_y;
         r.gen = app->tail_gen_;
@@ -29232,7 +29232,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 return;
             }
             Surface ts = mv_.tail.surface();
-            l.v = mip_view(ts, mv_.tail.mask.data(), ts.rect(), tok::key_layer);
+            l.v = mip_view(ts, mv_.tail.mask.data(), ts.rect(), mv_.tail_ground);
             l.v.oy = mv_.tail_y;
             l.v.r = l.v.src = Rect{0, mv_.tail_y, ts.w, mv_.tail_y + ts.h};
             stamp = tail_gen_;
@@ -32214,7 +32214,8 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
         bool opaque = move_.live() ? (&b == &move_buf(mv_.arrive) && mv_.arrive_opaque) ||
                                          (&b == &move_buf(mv_.leave) && mv_.leave_opaque)
                                    : &b == &content_ && press_.on && !press_.bare;
-        c.set_keyed(!opaque || LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer));
+        uint32_t bg = palette(ui_scheme()).bg;
+        c.set_keyed(!opaque || LiveF::pack(bg) == LiveF::pack(tok::key_layer), bg);
         buf_ground(b) = flat_ground(c, ui_scheme());
         c.ground(band, buf_ground(b));
         bool art = id == PageId::Album && move_.kind() == MoveKind::T3m && mv_.tile_on;
@@ -34192,7 +34193,7 @@ void App::turn_home(int64_t at, Rect band)
     Canvas c = layer_canvas(b);
     c.set_bound(band);
     c.set_clip(band);
-    c.set_keyed(true);
+    c.set_keyed(true, palette(ui_scheme()).bg);
     buf_ground(b) = flat_ground(c, ui_scheme());
     render_home(c, at, recs, true, alpha256(role::watermark.alpha), -1, 0, true,
                 alpha256(np_track() ? tok::alpha_full : tok::alpha_mid));
@@ -34354,6 +34355,7 @@ bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
             copy_px(ts.row(r), bs.row(top + r), kPortraitW);
             std::copy_n(bm + bs.index(0, top + r), kPortraitW, m.tail.mask.data() + ts.index(0, r));
         }
+        m.tail_ground = buf_ground(b);
         m.tail_y = hb;
         m.tail_on = true;
         tail_gen_++;
@@ -34928,6 +34930,7 @@ void App::move_retarget(int64_t now)
     bool tail_on = band_n > 0 && mv_.tail_on && !mv_.tail_leave;
     int tail_y = mv_.tail_y, bar_x = band_n > 0 ? mv_.bar_x : kPortraitW;
     Layer tail = std::move(mv_.tail);
+    uint32_t tail_ground = mv_.tail_ground;
     int zset = word_find(mv_.zoom, mv_.zoom_st, mv_.zoom_path);
     WordPath zoom_path = mv_.zoom_path;
     bool zoomed = !mv_.zoom.empty() && cur(Part::Zoom, Prop::A) > 0 && ha <= 0 && zset >= 0 &&
@@ -34999,6 +35002,7 @@ void App::move_retarget(int64_t now)
         m.leave_bands > 0 ? PageMove::pop_anchor(n.kind(), list_top(m.from, m.leave_y[0]), kPortraitH) : 0;
     m.leave_bar_x = bar_x;
     m.tail = std::move(tail);
+    m.tail_ground = tail_ground;
     m.tail_y = tail_y;
     m.tail_on = m.tail_leave = tail_on;
     m.arrive_ok = under_ok && !m.to_home;

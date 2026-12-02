@@ -45,12 +45,12 @@ Pix page_ground_row(const Canvas& c, Scheme s, int y)
 {
     uint32_t bg = palette(s).bg;
     if (c.keyed())
-        return LiveF::pack(tok::key_layer);
+        return LiveF::pack(c.key_ground());
     int a = g_off ? 0 : alpha256(tok::pageSurface_alphaTop), span = std::max(1, kPortraitH);
     return LiveF::pack(blend_px(bg, accent(s), a - a * std::clamp(y, 0, span) / span));
 }
 
-uint32_t flat_ground(const Canvas& c, Scheme s) { return c.keyed() ? tok::key_layer : palette(s).bg; }
+uint32_t flat_ground(const Canvas& c, Scheme s) { return c.keyed() ? c.key_ground() : palette(s).bg; }
 
 bool accent_bold(TextStyle& s)
 {

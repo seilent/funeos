@@ -188,7 +188,7 @@ The faces are in `/usr/share/funeos/fonts` unless a row gives another path.
 | Noto Sans Hebrew (V1, R1, NW-A105) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
 | Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
-| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, the stock file on the V1, R1 and AP80) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
+| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
 | CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`; the stock file on the V1 and R1, not loaded) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |
 
 - Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
@@ -197,6 +197,7 @@ The faces are in `/usr/share/funeos/fonts` unless a row gives another path.
 - Noto Serif JP: Copyright © 2017-2024 Adobe (http://www.adobe.com/).
 - Noto Sans CJK: Copyright © 2014 Adobe Systems Incorporated.
 - NanumGothic Bold, the stock file: Copyright 2011 NHN Corporation. Font designed by Sandoll Communications Inc.
+  funeOS Hangul is a modified version of it under the same license.
 - CS ChatThaiUI: Copyright (c) 2014 by Chanok Samiti (http://boonuni.org), under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/).
 - Copyright (c) 2010, NAVER Corporation (http://www.nhncorp.com), with Reserved Font Name Nanum, Naver Nanum,

@@ -74,6 +74,7 @@ if [[ $kind == stock ]]; then
     [[ -z $compat || ($compat_md5 =~ ^[0-9a-f]{32}$ && $(printf '%s\n' "$compat" | md5sum | cut -c1-32) == "$compat_md5") ]] ||
         die "$recipe ota_compat is not LINE MD5, MD5 the md5 of the line and its newline"
     read -r -a execs <<< "$(conf exec)"
+    read -r -a fallnames <<< "$(conf fallback)"
 elif [[ $kind == stage ]]; then
     need dirs fonts system_fonts fallback
     [[ $fs == squashfs || ($fs == ext4 && $comp == none && $block == 4096) ]] ||
@@ -301,8 +302,9 @@ player_files() {
         "$o/fonts/selawksb.ttf" "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
         "$o/fonts/NotoSansHebrew-OFL.txt" "$o"/fonts/NotoSerifJP-*.otf "$o/fonts/NotoSerifJP-OFL.txt")
+    local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
-        "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest"; do
+        "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest" "${falls[@]/#/$o/fallback/}"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     web_budget "$o"
@@ -338,6 +340,10 @@ player_files() {
         install -D -m 775 "$o/$arch/funeos-con" "$g/usr/bin/funeos-con"
     fi
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
+    fall_check "$o/fallback"
+    for f in "${fallnames[@]}"; do
+        install -D -m 664 "$o/fallback/${f%%:*}" "$g/usr/resource/fonts/${f%%:*}"
+    done
     install -D -m 664 -t "$g/usr/share/funeos" "$o/ca/ca.der" "$o/ca/ca.idx"
     install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$g/etc/funeos"
@@ -787,6 +793,12 @@ EOF
     done
     echo "fw-$b: usr/share/funeos/fonts holds the player's faces $faces"
     font_check "$t/rn" sudo
+    fall_check "$t/rn/usr/resource/fonts" sudo
+    echo "fw-$b: usr/resource/fonts ${fallnames[*]%%:*}, sha256 as the player/build.sh pins"
+    for f in "${fallnames[@]}"; do
+        sudo -n cmp -s "$t/rn/usr/resource/fonts/${f%%:*}" "$dir/gen/usr/resource/fonts/${f%%:*}" ||
+            die "usr/resource/fonts/${f%%:*} is not the player/build.sh ${f#*:} one"
+    done
     for f in "${mtdtools[@]}"; do
         sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/gen/usr/sbin/$f" || die "usr/sbin/$f is not the build/pkg/mtd-utils.sh one"
         ! sudo -n cmp -s "$t/rn/usr/sbin/$f" "$u/rootfs/usr/sbin/$f" || die "usr/sbin/$f is the stock one"
@@ -1065,10 +1077,11 @@ stage_inputs() {
 }
 
 fall_check() {
-    local f want have
+    local f want have run=()
+    [[ ${2:-} == sudo ]] && run=(sudo -n)
     for f in "${fallnames[@]}"; do
         want=$(sed -n "s/^${f#*:}=//p" "$repo/player/build.sh")
-        have=$(sha256sum < "$1/${f%%:*}" | cut -c1-64)
+        have=$("${run[@]}" sha256sum "$1/${f%%:*}" | cut -c1-64)
         [[ -n $want && $have == "$want" ]] || die "$1/${f%%:*} sha256 $have, player/build.sh pins ${f#*:}=${want:-nothing}"
     done
 }

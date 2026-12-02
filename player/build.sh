@@ -149,6 +149,7 @@ serif_rel=Serif2.003
 serif_url=https://github.com/notofonts/noto-cjk/releases/download/$serif_rel/12_NotoSerifJP.zip
 serif_sha=53bdd2a6e4eb63bf24f7890e018dddb94366e3555d0814c72b74fbb128f328f0
 serif_cut_sha=684948188a1ebbbcac8952e5884fd9aa636e76f75d4fe47d85130dd0ca0bc90d
+korean_cut_sha=9fa31da6d3381ce45ec74195141599fa0b9ccca983b1d2eb9289a78b14054be9
 ft_ver=4.63.0
 ft_url=https://files.pythonhosted.org/packages/2c/47/c99d5268f354002ce80f8d029cd9d7d872969da1de8b93d32de4dc56d6f4/fonttools-$ft_ver-py3-none-any.whl
 ft_sha=445af2eab030a16b9171ea8bdda7ebf7d96bda2df88ee182a464252f6e05e20d
@@ -216,6 +217,7 @@ fb_dir=$cache/src/fribidi-$fb_ver
 hb_dir=$cache/src/harfbuzz-$hb_ver
 fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
 [[ -n ${FUNEOS_FALLBACK_DIR:-} || -n $stock_root ]] || fall=$cache/fallback
+[[ -n ${FUNEOS_FALLBACK_DIR:-} || ($board != v1 && $board != r1) ]] || fall=$out/fallback
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -246,7 +248,8 @@ serif_cut() {
     fetch "$ft_url" "$whl" "$ft_sha"
     part=$dst.part.$$
     env LC_ALL=C PYTHONPATH="$whl" python3 -s -m fontTools.subset "$cache/$serif.otf" --output-file="$part" \
-        --unicodes-file="$here/gfx/fontserif.txt" --layout-features=vert,vrt2,vkna,kern,palt,vpal --no-hinting ||
+        --unicodes-file="$here/gfx/fontserif.txt" --layout-features=vert,vrt2,vkna,kern,palt,vpal --no-hinting \
+        --no-harfbuzz-repacker ||
         { rm -f "$part"; echo "build.sh: fontTools $ft_ver could not subset $serif.otf" >&2; exit 1; }
     echo "$serif_cut_sha  $part" | sha256sum -c --status ||
         { rm -f "$part"; echo "build.sh: sha256 mismatch for the $serif.otf subset of player/gfx/fontserif.txt" >&2; exit 1; }
@@ -258,6 +261,29 @@ faces_check() {
     fetch "$ft_url" "$whl" "$ft_sha"
     env LC_ALL=C PYTHONPATH="$whl" python3 -s "$here/tools/facebox.py" "$here/gfx/font.h" "$here/gfx/font.cpp" \
         "$tokens" "$out/fonts" "$fall" > "$out/facebox.txt"
+}
+
+korean_cut() {
+    local src=$stock_root/usr/resource/fonts/Korean.ttf dst=$cache/Korean-cut.ttf part want
+    local whl=$cache/fonttools-$ft_ver-py3-none-any.whl
+    if [[ -f $dst ]] && echo "$korean_cut_sha  $dst" | sha256sum -c --status; then
+        return
+    fi
+    want=$(awk -v b="$board" '$3 == "usr/resource/fonts/Korean.ttf" && index("," $2 ",", "," b ",") {print $1}' \
+        "$repo/build/lib/stock.sha256")
+    [[ -n $want ]] && echo "$want  $src" | sha256sum -c --status ||
+        { echo "build.sh: $src is not the stock Korean.ttf build/lib/stock.sha256 pins for $board" >&2; exit 1; }
+    fetch "$ft_url" "$whl" "$ft_sha"
+    part=$dst.part.$$
+    env LC_ALL=C PYTHONPATH="$whl" python3 -s -m fontTools.subset "$src" --output-file="$part.sub" \
+        --unicodes-file="$here/gfx/fontkorean.txt" --layout-features='*' --no-hinting --retain-gids --name-IDs='*' \
+        --name-languages='*' --notdef-outline --no-harfbuzz-repacker &&
+        env LC_ALL=C PYTHONPATH="$whl" python3 -s "$here/gfx/fontname.py" "$part.sub" "$part" "funeOS Hangul" ||
+        { rm -f "$part.sub" "$part"; echo "build.sh: fontTools $ft_ver could not cut Korean.ttf" >&2; exit 1; }
+    rm -f "$part.sub"
+    echo "$korean_cut_sha  $part" | sha256sum -c --status ||
+        { rm -f "$part"; echo "build.sh: sha256 mismatch for the Korean.ttf cut of player/gfx/fontkorean.txt" >&2; exit 1; }
+    mv "$part" "$dst"
 }
 
 unpack() {
@@ -323,8 +349,11 @@ lists_all() {
 }
 
 fonts_check() {
-    [[ -n ${FUNEOS_FALLBACK_DIR:-} || -z $stock_root || -f $fall/default.otf ]] ||
-        { echo "build.sh: no $fall/default.otf, restore the $board stock rootfs at $stock_root" >&2; exit 1; }
+    local stock=$stock_root/usr/resource/fonts/default.otf
+    [[ -n ${FUNEOS_FALLBACK_DIR:-} || -z $stock_root || -f $stock ]] ||
+        { echo "build.sh: no $stock, restore the $board stock rootfs at $stock_root" >&2; exit 1; }
+    [[ $what == all || $fall != "$out/fallback" || -f $fall/Korean.ttf ]] ||
+        { echo "build.sh: no $fall/Korean.ttf, run BOARD=$board player/build.sh host first" >&2; exit 1; }
 }
 
 tables_check() {
@@ -501,6 +530,16 @@ deps() {
     serif_cut
     cp "$cache/$serif-cut.otf" "$out/fonts/$serif.otf"
     cp "$cache/NotoSerifJP-OFL.txt" "$out/fonts/"
+    if [[ $fall == "$out/fallback" ]]; then
+        for f in "$stock_root/usr/resource/fonts/Korean.ttf" "$stock_root/usr/resource/fonts/default.otf"; do
+            [[ -f $f ]] || { echo "build.sh: no $f, restore the $board stock rootfs at $stock_root" >&2; exit 1; }
+        done
+        korean_cut
+        rm -rf "${out:?}/fallback"
+        mkdir -p "$out/fallback"
+        cp "$stock_root/usr/resource/fonts/default.otf" "$out/fallback/"
+        cp "$cache/Korean-cut.ttf" "$out/fallback/Korean.ttf"
+    fi
     fetch "$uni_url" "$cache/icu-$uni_rev-LICENSE" "$uni_sha"
     shaper_src
     fetch "$musl_url" "$cache/musl-$musl_ver-COPYRIGHT" "$musl_sha"
@@ -513,7 +552,7 @@ deps() {
     fi
     faces_check
     if [[ -z $stock_root ]]; then
-        rm -rf "$out/fallback"
+        rm -rf "${out:?}/fallback"
         cp -a "$fall" "$out/fallback"
         fetch "$cjk_lic_url" "$cache/noto-cjk-a384263c-LICENSE" "$cjk_lic_sha"
         fetch "$hangul_lic_url" "$cache/fonts-nanum-20140930-1-copyright" "$hangul_lic_sha"

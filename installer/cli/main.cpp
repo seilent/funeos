@@ -410,6 +410,9 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("fbcheck is for developer builds only");
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
+    if (running_elevated())
+        return fail("Do not run this as administrator. Start it again as your own user, without Run as administrator; "
+                    "the driver step asks for an administrator itself.");
     if (arm64_windows())
         return fail("This computer has an ARM processor. Use an x64 PC or Linux.");
     std::string data = data_dir();

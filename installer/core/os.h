@@ -16,6 +16,7 @@ bool file_size(const std::string& path, uint64_t& size);
 bool read_file(const std::string& path, std::string& out);
 bool write_file(const std::string& path, const std::string& data, bool owner_only = false);
 bool append_sync(const std::string& path, const std::string& data);
+FILE* open_append(const std::string& path);
 bool remove_file(const std::string& path);
 bool remove_dir(const std::string& path);
 bool is_link(const std::string& path);
@@ -29,6 +30,7 @@ bool random_bytes(void* out, size_t n);
 std::string random_hex(size_t bytes);
 std::string host_name();
 bool running_as_root();
+bool running_elevated();
 std::string exe_dir(std::string* why = nullptr);
 
 #ifdef _WIN32

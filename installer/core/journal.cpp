@@ -1,7 +1,9 @@
 #include "journal.h"
 
 #include <algorithm>
+#include <charconv>
 #include <sstream>
+#include <system_error>
 
 #include "os.h"
 
@@ -13,6 +15,18 @@ constexpr const char* kCopyKeys[] = {"flow", "orientation", "to_fastboot", "unlo
 constexpr const char* kPendingKeys[] = {"release", "serial", "expect", "asked"};
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }
+
+bool stamp_form(const std::string& v)
+{
+    if (v.size() != 15 || v[8] != '-')
+        return false;
+    for (size_t i = 0; i < v.size(); i++)
+        if (i != 8 && (v[i] < '0' || v[i] > '9'))
+            return false;
+    return true;
+}
+
+bool value_ok(const std::string& key, const std::string& value) { return key != "backup_sub" || stamp_form(value); }
 
 bool pending_key(const std::string& key)
 {
@@ -68,7 +82,9 @@ bool journal_broken(const Journal& j)
 
 int64_t journal_time(const std::string& v)
 {
-    return v.empty() || v.find_first_not_of("0123456789") != std::string::npos ? 0 : std::stoll(v);
+    int64_t t = 0;
+    auto r = std::from_chars(v.data(), v.data() + v.size(), t);
+    return r.ec == std::errc() && r.ptr == v.data() + v.size() && t >= 0 ? t : 0;
 }
 
 std::string unit_dir(const std::string& data, const std::string& serial)
@@ -93,7 +109,7 @@ int Journal::parse(const std::string& text, std::string& bad)
         n++;
         size_t sp = line.find(' ');
         std::string key = line.substr(0, sp), value = sp == std::string::npos ? "" : line.substr(sp + 1);
-        if (!journal_key_ok(key)) {
+        if (!journal_key_ok(key) || !value_ok(key, value)) {
             bad = journal_shown(line);
             return n;
         }
@@ -157,7 +173,7 @@ bool Journal::add(const std::string& key, const std::string& value)
         err_ = path_ + " failed a write; open it again";
         return false;
     }
-    if (!journal_key_ok(key) || value.find_first_of("\r\n") != std::string::npos) {
+    if (!journal_key_ok(key) || !value_ok(key, value) || value.find_first_of("\r\n") != std::string::npos) {
         err_ = "bad journal line " + key;
         return false;
     }

@@ -1,8 +1,10 @@
 #include "flow.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <sstream>
+#include <system_error>
 
 #include "../../player/lib/md5.h"
 #include "../../player/sig/sig.h"
@@ -3144,8 +3146,12 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
             continue;
         own = true;
         size_t at = t.find(" tries ");
-        if (at != std::string::npos)
-            tries = std::stoi(t.substr(at + 7));
+        if (at == std::string::npos)
+            continue;
+        std::string w = head_word(t.substr(at + 7));
+        int n = 0;
+        auto r = std::from_chars(w.data(), w.data() + w.size(), n);
+        tries = r.ec == std::errc() && r.ptr == w.data() + w.size() && n >= 0 ? n : -1;
     }
     std::string why = tool_line(v.text);
     if (!slots && why == "funeos-abrefill: a/b data: unsupported version")

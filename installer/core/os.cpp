@@ -6,6 +6,7 @@
 #include <vector>
 
 #ifdef _WIN32
+#include <fcntl.h>
 #include <io.h>
 #include <windows.h>
 #include <ntsecapi.h>
@@ -250,7 +251,9 @@ bool write_file(const std::string& path, const std::string& data, bool owner_onl
 #ifdef _WIN32
     (void)owner_only;
     std::wstring wt = wpath(tmp);
-    HANDLE h = CreateFileW(wt.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DeleteFileW(wt.c_str());
+    HANDLE h = CreateFileW(wt.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (h == INVALID_HANDLE_VALUE)
         return false;
     DWORD w = 0;
@@ -262,7 +265,8 @@ bool write_file(const std::string& path, const std::string& data, bool owner_onl
         DeleteFileW(wt.c_str());
     return ok;
 #else
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, owner_only ? 0600 : 0644);
+    unlink(tmp.c_str());
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, owner_only ? 0600 : 0644);
     if (fd < 0)
         return false;
     bool ok = write_all(fd, data.data(), data.size()) && fsync(fd) == 0;
@@ -274,11 +278,37 @@ bool write_file(const std::string& path, const std::string& data, bool owner_onl
 #endif
 }
 
+namespace {
+
+#ifdef _WIN32
+HANDLE append_handle(const std::string& path)
+{
+    std::wstring w = wpath(path);
+    HANDLE h = w.empty() ? INVALID_HANDLE_VALUE
+                         : CreateFileW(w.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (h != INVALID_HANDLE_VALUE &&
+        (!GetFileInformationByHandle(h, &fi) || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+         fi.nNumberOfLinks != 1)) {
+        CloseHandle(h);
+        h = INVALID_HANDLE_VALUE;
+    }
+    return h;
+}
+#else
+int append_fd(const std::string& path)
+{
+    return ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+}
+#endif
+
+}
+
 bool append_sync(const std::string& path, const std::string& data)
 {
 #ifdef _WIN32
-    HANDLE h = CreateFileW(wpath(path).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = append_handle(path);
     if (h == INVALID_HANDLE_VALUE)
         return false;
     DWORD w = 0;
@@ -287,12 +317,38 @@ bool append_sync(const std::string& path, const std::string& data)
     return ok;
 #else
     bool fresh = !file_exists(path);
-    int fd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    int fd = append_fd(path);
     if (fd < 0)
         return false;
     bool ok = write_all(fd, data.data(), data.size()) && fsync(fd) == 0;
     ok = close(fd) == 0 && ok;
     return ok && (!fresh || sync_dir(path));
+#endif
+}
+
+FILE* open_append(const std::string& path)
+{
+#ifdef _WIN32
+    HANDLE h = append_handle(path);
+    if (h == INVALID_HANDLE_VALUE)
+        return nullptr;
+    int fd = _open_osfhandle((intptr_t)h, _O_APPEND | _O_WRONLY | _O_BINARY);
+    if (fd < 0) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    FILE* f = _fdopen(fd, "ab");
+    if (!f)
+        _close(fd);
+    return f;
+#else
+    int fd = append_fd(path);
+    if (fd < 0)
+        return nullptr;
+    FILE* f = fdopen(fd, "ab");
+    if (!f)
+        close(fd);
+    return f;
 #endif
 }
 
@@ -547,6 +603,22 @@ bool running_as_root()
     return false;
 #else
     return geteuid() == 0;
+#endif
+}
+
+bool running_elevated()
+{
+#ifdef _WIN32
+    HANDLE t = nullptr;
+    TOKEN_ELEVATION_TYPE e = TokenElevationTypeDefault;
+    DWORD n = 0;
+    bool full = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t) &&
+                GetTokenInformation(t, TokenElevationType, &e, sizeof e, &n) && e == TokenElevationTypeFull;
+    if (t)
+        CloseHandle(t);
+    return full;
+#else
+    return false;
 #endif
 }
 

@@ -1,5 +1,7 @@
 #include "evidence.h"
 
+#include <charconv>
+#include <system_error>
 #include <vector>
 
 namespace fd::inst {
@@ -40,11 +42,15 @@ bool f_state_parse(const std::string& text, FState& f)
             break;
         at = sp + 1;
     }
-    if (w.size() != 4 || w[1].empty() || w[1].size() > 3 || w[1].find_first_not_of("0123456789") != std::string::npos)
+    if (w.size() != 4 || w[1].size() > 3)
+        return false;
+    int tries = 0;
+    auto r = std::from_chars(w[1].data(), w[1].data() + w[1].size(), tries);
+    if (r.ec != std::errc() || r.ptr != w[1].data() + w[1].size() || tries < 0)
         return false;
     f = FState();
     f.successful = w[0];
-    f.tries = std::stoi(w[1]);
+    f.tries = tries;
     f.unbootable = w[2];
     f.current = w[3];
     f.ok = true;

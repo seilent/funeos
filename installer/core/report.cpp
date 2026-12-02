@@ -28,7 +28,7 @@ int64_t last_flow_time(const Journal& j)
             size_t sp = v.rfind(' ');
             std::string n = sp == std::string::npos ? "" : v.substr(sp + 1);
             if (!n.empty() && n.find_first_not_of("0123456789") == std::string::npos)
-                t = std::stoll(n);
+                t = journal_time(n);
         }
     return t;
 }

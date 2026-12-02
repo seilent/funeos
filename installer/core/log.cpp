@@ -20,7 +20,7 @@ bool Log::open(const std::string& path)
     path_.clear();
     if (!make_dirs(dir_of(path)))
         return false;
-    f_ = open_file(path, "ab");
+    f_ = open_append(path);
     if (!f_)
         return false;
     path_ = path;

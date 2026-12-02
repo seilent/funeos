@@ -5387,6 +5387,7 @@ void App::apps_model(const AppsModel& m, int64_t now)
 
 void App::apps_done(const AppsDone& d, int64_t now)
 {
+    System sys(*this);
     now = step_time(now);
     std::string name = d.name;
     for (const AppsRow& r : apps_m_.rows)
@@ -9231,6 +9232,11 @@ void App::begin_overlay(Over k, int64_t now)
     rise_seq_ = motion_seq_;
     rise_end_ = -1;
     rise_tag_ = system_depth_ > 0 && input_depth_ == 0 && !own_open_;
+    if (rise_tag_) {
+        held_.erase(std::remove_if(held_.begin(), held_.end(), [](const Held& h) { return h.then < 0; }), held_.end());
+        held_seg_ = -1;
+        held_due_ = held_due_ && !held_.empty();
+    }
     back_ms_ = -1;
     jump_pick_ = -1;
     over_dirty_ = true;
@@ -14479,6 +14485,7 @@ void App::web_tick(int64_t now)
                 toast_.show(now, "web ui", "pairing refused");
         } else {
             web_ask_wait_ = true;
+            touch_cut(now);
             if (off_)
                 wake(now);
             last_input_ = now;
@@ -22984,6 +22991,7 @@ void App::host_drop(int64_t now)
 
 void App::keep_prompt(const std::string& target, bool playing, int64_t now)
 {
+    System sys(*this);
     host_drop(now);
     keep_title_ = target;
     open_dialog(DialogKind::Keep, keep_title_.c_str(), {"close player", "keep in background"}, playing ? 1 : 0, now);
@@ -42772,6 +42780,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_source_ = e.window == BtWindow::Source;
     pair_name_ = printable(e.value);
     pair_wait_ = true;
+    touch_cut(now);
     if (off_)
         wake(now);
     last_input_ = now;

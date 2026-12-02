@@ -33,6 +33,50 @@ case $target in
         make CROSS_COMPILE=mips-linux-gnu- -j"$jobs"
         cp spl/u-boot-spl.bin "$b/out.bin"
         ;;
+    repair-*)
+        board=${target#repair-}
+        : "${REPAIR_REC:?repair needs REPAIR_REC}" "${REPAIR_DUMP:?repair needs REPAIR_DUMP}"
+        cp -a "$sdk/u-boot" "$b/tree"
+        cd "$b/tree"
+        hookskip=0
+        for p in "$s"/patches/*.patch; do
+            bn=$(basename "$p")
+            if grep -q spl_stage2_hook "$p"; then
+                echo "spl: skip $bn (stage-2 hook out of repair)"
+                hookskip=1
+                continue
+            fi
+            echo "spl: patch $bn"
+            patch -p1 -s --fuzz=0 < "$p"
+        done
+        [[ $hookskip == 1 ]] || { echo "spl: no stage-2 hook patch (spl_stage2_hook) to skip" >&2; exit 1; }
+        python3 "$s/repair-gen.py" "$b/tree" "$REPAIR_REC" "$REPAIR_DUMP" "$board" "$b/repair.patch"
+        make CROSS_COMPILE=mips-linux-gnu- "funeos_x1600_${board}_config"
+        make CROSS_COMPILE=mips-linux-gnu- -j"$jobs"
+        objd=$(mips-linux-gnu-objdump -d spl/u-boot-spl)
+        if grep -Ewq '0x5800|22528' <<< "$objd"; then
+            echo "spl: repair SPL materializes CONFIG_SPIFLASH_PART_OFFSET (0x5800): get_partitions still reads the flash table" >&2
+            exit 1
+        fi
+        syms=$(mips-linux-gnu-nm spl/u-boot-spl)
+        if grep -q ' spl_stage2_hook$' <<< "$syms"; then
+            echo "spl: repair SPL links spl_stage2_hook" >&2
+            exit 1
+        fi
+        if grep -q ' spl_adc_key_kernel2$' <<< "$syms"; then
+            echo "spl: repair SPL links spl_adc_key_kernel2" >&2
+            exit 1
+        fi
+        mp=$(sed -n 's/^#define CONFIG_CLK_IGNORE_UNUSED " \(mtdparts=sfc_nand:[^ ]*\) funeos\.spl=repair "$/\1/p' \
+            include/configs/funeos_x1600.h)
+        nr=$(grep -a -o -F funeos.spl=repair spl/u-boot-spl.bin | wc -l || true)
+        nmp=$(grep -a -o -F " $mp funeos.spl=repair " spl/u-boot-spl.bin | wc -l || true)
+        if [[ -z $mp || $mp == *$'\n'* || $nr == 0 || $nmp != "$nr" ]]; then
+            echo "spl: repair SPL carries '$mp' on $nmp of its $nr funeos.spl=repair command lines" >&2
+            exit 1
+        fi
+        cp spl/u-boot-spl.bin "$b/out.bin"
+        ;;
     *)
         mips-linux-gnu-gcc -EL -march=mips32r2 -mno-abicalls -fno-pic -nostdlib -static -Wl,--build-id=none \
             -T "$s/stages/stage.lds" -o "$b/stage.elf" "$s/stages/head.S" "$s/stages/$target.S"

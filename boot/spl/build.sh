@@ -16,10 +16,12 @@ die() {
 
 case ${1:-} in
     r1 | v1 | spin | wdt | hib | mtd0w) target=$1 ;;
-    *) echo "usage: boot/spl/build.sh r1 | v1 | spin | wdt | hib | mtd0w" >&2; exit 2 ;;
+    repair) target=repair ;;
+    *) echo "usage: boot/spl/build.sh r1 | v1 | spin | wdt | hib | mtd0w | repair <unit record> <dump>" >&2; exit 2 ;;
 esac
 
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 exec 9> "$out/.lock"
 flock -n 9 || die "another build holds $out/.lock"
 
@@ -36,6 +38,18 @@ if [[ $target == mtd0w ]]; then
     md5sum < "$out/mtd0w" | cut -c1-32 > "$out/mtd0w.md5"
     echo "boot/spl/build.sh: mtd0w $(stat -c %s "$out/mtd0w") bytes, md5 $(cat "$out/mtd0w.md5")"
     exit 0
+fi
+
+rec=
+dump=
+if [[ $target == repair ]]; then
+    rec=${2:-} dump=${3:-}
+    [[ -f $rec ]] || die "no unit record $rec, usage: boot/spl/build.sh repair <unit record> <dump>"
+    [[ -f $dump ]] || die "no dump $dump"
+    rec=$(readlink -f "$rec") dump=$(readlink -f "$dump")
+    board=$(sed -n 's/^board //p' "$rec" | head -1)
+    [[ $board == r1 || $board == v1 ]] || die "unit record board '${board:-}' is not r1 or v1"
+    target=repair-$board
 fi
 
 [[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"
@@ -60,8 +74,11 @@ fi
 jobs=$(nproc)
 (( jobs < 4 )) || jobs=4
 log=$out/$target.log
-if ! "${pm[@]}" run --rm --memory=4g --cpus="$jobs" -e SOURCE_DATE_EPOCH="$epoch" -v "$here:/spl:ro" -v "$out:/out" \
-    -v "$tar:/sdk.tar.bz2:ro" "$image" bash /spl/build-in.sh "$target" "$jobs" > "$log" 2>&1; then
+runopt=(--rm --memory=4g --cpus="$jobs" -e SOURCE_DATE_EPOCH="$epoch" -v "$here:/spl:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro")
+if [[ $target == repair-* ]]; then
+    runopt+=(-v "$rec:/rec:ro" -v "$dump:/dump:ro" -e REPAIR_REC=/rec -e REPAIR_DUMP=/dump)
+fi
+if ! "${pm[@]}" run "${runopt[@]}" "$image" bash /spl/build-in.sh "$target" "$jobs" > "$log" 2>&1; then
     tail -n 30 "$log"
     die "build failed, log $log"
 fi

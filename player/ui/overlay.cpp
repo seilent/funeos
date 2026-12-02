@@ -142,6 +142,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     values_.clear();
     mixed_.clear();
     paths_.clear();
+    splits_.clear();
     wraps_.clear();
     subs_.clear();
     swatches_.clear();
@@ -223,11 +224,21 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
                 h[(size_t)i] += f.ascent(cs.px) + f.descent(cs.px);
             continue;
         }
-        if (form_ != Sheet || !line || note || !mixed || (!read_only_ && i >= pin_) ||
+        bool split = !mixed && (size_t)i < splits_.size() && splits_[(size_t)i];
+        if (form_ != Sheet || !line || note || !(mixed || split) || (!read_only_ && i >= pin_) ||
             (si >= 0 && (size_t)si < swatches_.size()))
             continue;
         const std::string& t = model_.items[(size_t)i];
         int w64 = clip_x * 64 - to64(tok::edge);
+        if (split) {
+            std::vector<std::string> two = settings_title_split(f, sz().dialogItem, t);
+            if (f.width64(is, t.c_str()) > w64 && two.size() > 1 &&
+                f.width64(is, settings_wide_line(f, sz().dialogItem, two).c_str()) <= w64) {
+                cut[(size_t)i] = two[0].size();
+                h[(size_t)i] = pitch + f.ascent(is.px) + f.descent(is.px);
+            }
+            continue;
+        }
         if (f.width64(ms, t.c_str()) <= w64)
             continue;
         size_t k = (size_t)i < paths_.size() && paths_[(size_t)i] ? wrap_at_slash(f, ms, t, w64) : 0;

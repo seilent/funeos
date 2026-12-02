@@ -48,6 +48,7 @@ public:
     void cells(std::vector<std::string> values, std::vector<bool> mixed, int edit);
     void mixed_rows(std::vector<bool> mixed) { mixed_ = std::move(mixed); }
     void path_rows(std::vector<bool> paths) { paths_ = std::move(paths); }
+    void split_rows(std::vector<bool> splits) { splits_ = std::move(splits); }
     void lead_parts(std::vector<std::string> wraps, std::vector<std::string> subs = {})
     {
         wraps_ = std::move(wraps);
@@ -133,7 +134,7 @@ private:
     int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
     bool cells_ = false;
     std::vector<std::string> values_;
-    std::vector<bool> mixed_, paths_;
+    std::vector<bool> mixed_, paths_, splits_;
     std::vector<std::string> wraps_, subs_;
     std::vector<uint32_t> swatches_;
     std::string title_;

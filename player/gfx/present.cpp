@@ -15,6 +15,7 @@
 
 #include "../core/crash.h"
 #include "../core/prof.h"
+#include "presentmode.h"
 
 namespace fd {
 
@@ -664,27 +665,8 @@ PresenterT<R565, Rows>::~PresenterT()
 
 bool PresenterT<R565, Rows>::mode_from(const std::string& spec)
 {
-    std::string m = spec;
-    kick_ = false;
-    size_t plus = m.find('+');
-    if (plus != std::string::npos) {
-        if (m.substr(plus + 1) != "kick") {
-            fprintf(stderr, "funeos: FD_PRESENT %s: want MODE or MODE+kick\n", spec.c_str());
-            return false;
-        }
-        kick_ = true;
-        m = m.substr(0, plus);
-    }
-    if (m == "direct")
-        mode_ = PresentMode::Direct;
-    else if (m == "copy")
-        mode_ = PresentMode::Copy;
-    else if (m == "warp")
-        mode_ = PresentMode::Warp;
-    else {
-        fprintf(stderr, "funeos: FD_PRESENT %s: mode is direct, copy or warp\n", spec.c_str());
+    if (!present_mode(spec, mode_, kick_))
         return false;
-    }
     const char* d = getenv("FD_PAGE_FREE_US");
     free_delay_ns_ = d ? std::max(0L, atol(d)) * 1000 : 0;
     return true;

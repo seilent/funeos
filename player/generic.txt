@@ -36,6 +36,7 @@ gfx/pairs.h
 gfx/pixel.h
 gfx/png.cpp
 gfx/png.h
+gfx/presentmode.h
 gfx/shape.cpp
 gfx/shape.h
 gfx/stb.cpp

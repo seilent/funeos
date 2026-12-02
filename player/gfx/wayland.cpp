@@ -19,6 +19,7 @@
 #include <xdg-shell-client-protocol.h>
 
 #include "../ui/tokens.h"
+#include "presentmode.h"
 
 namespace fd {
 
@@ -62,20 +63,6 @@ uint64_t mono_ns()
     timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
-}
-
-bool parse_mode(const std::string& spec, PresentMode& mode)
-{
-    std::string m = spec.substr(0, spec.find('+'));
-    if (m == "direct")
-        mode = PresentMode::Direct;
-    else if (m == "copy")
-        mode = PresentMode::Copy;
-    else if (m == "warp")
-        mode = PresentMode::Warp;
-    else
-        return false;
-    return true;
 }
 
 }
@@ -480,10 +467,9 @@ void WaylandPresenter::drop_surf(Surf& s)
 bool WaylandPresenter::open(const std::string& spec, bool screen)
 {
     PresentMode mode;
-    if (!parse_mode(spec, mode)) {
-        fprintf(stderr, "funeos: FD_PRESENT %s: mode is direct, copy or warp\n", spec.c_str());
+    bool kick;
+    if (!present_mode(spec, mode, kick))
         return false;
-    }
     inner_.open(mode);
     if (!screen)
         return true;

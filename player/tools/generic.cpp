@@ -29,6 +29,7 @@
 #include "../gfx/pixel.h"
 #include "../gfx/png.h"
 #include "../gfx/present.h"
+#include "../gfx/presentmode.h"
 #include "../gfx/shape.h"
 #include "../gfx/turn.h"
 #include "../gfx/warp.h"
@@ -146,8 +147,12 @@ static_assert(std::is_same_v<decltype(WlAlpha::r), Rect> && std::is_same_v<declt
 
 void mem_use()
 {
+    PresentMode mode;
+    bool kick;
+    if (!present_mode("copy", mode, kick))
+        return;
     PresenterT<X888, Rows> p;
-    p.open(PresentMode::Copy);
+    p.open(mode);
     p.present(kScreen);
     p.present_warp();
     p.flip();

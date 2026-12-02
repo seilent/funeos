@@ -120,7 +120,7 @@ std::string gb(uint64_t n)
     return b;
 }
 
-bool entry_bytes(const Release& r, const UptEntry& e, std::string& out)
+bool entry_bytes(const A105Release& r, const UptEntry& e, std::string& out)
 {
     out.clear();
     FILE* f = open_file(r.upt, "rb");
@@ -266,7 +266,7 @@ std::string default_folder(const std::string& serial)
 FlowResult Flow::install()
 {
     want_ = "install";
-    if (!io_.release)
+    if (!io_.release_a105 && !io_.release_a30)
         return {Outcome::Failed, "release", "No release to install.", "Nothing on the player was changed."};
     return run();
 }
@@ -971,7 +971,8 @@ bool Flow::seen_outside(Step& w, Adb* a)
         return true;
     j_.add("fb_verdict", "outside");
     std::string text = "The player restarted after its loader did not answer " + silent_what() + ".", cmdline;
-    bool armed = a && io_.release && sh_cat(*a, "/proc/cmdline", cmdline) && !cmdline_has(cmdline, "skip_initramfs") &&
+    bool armed = a && io_.release_a105 && sh_cat(*a, "/proc/cmdline", cmdline) &&
+                 !cmdline_has(cmdline, "skip_initramfs") &&
                  rec_mine(rec_view(*a), Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix")));
     w = fail(text + (armed ? std::string(" The player waits in its recovery; run install again.")
                            : " Run " + rerun_word() + " again."));
@@ -1081,7 +1082,7 @@ void Flow::start_flow(const std::string& kind)
     j_.add("order", "recovery");
     if (offer) {
         j_.add("again", "1");
-        j_.add("install_again", io_.release->sha_hex + " " + std::to_string(t));
+        j_.add("install_again", io_.release_a105->sha_hex + " " + std::to_string(t));
     }
 }
 
@@ -1092,8 +1093,9 @@ void Flow::settle()
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
     folder_ = sub.empty() ? base : path_join(base, sub);
-    if (io_.release && want_ == "install") {
-        std::string line = io_.release->sha_hex + " " + io_.release->version + " " + std::to_string(io_.release->seq);
+    if (io_.release_a105 && want_ == "install") {
+        const A105Release& r = *io_.release_a105;
+        std::string line = r.sha_hex + " " + r.version + " " + std::to_string(r.seq);
         if (j_.get("release") != line)
             j_.add("release", line);
     }
@@ -1102,7 +1104,7 @@ void Flow::settle()
 
 bool Flow::again_used() const
 {
-    return io_.release && head_word(j_.kept("install_again")) == io_.release->sha_hex;
+    return io_.release_a105 && head_word(j_.kept("install_again")) == io_.release_a105->sha_hex;
 }
 
 Flow::Step Flow::unstarted(const Seen& s, const std::string& mode)
@@ -1165,7 +1167,7 @@ Flow::Step Flow::rec_later(Adb& a)
     std::string cmdline;
     sh_cat(a, "/proc/cmdline", cmdline);
     Orientation f = Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix"));
-    bool mine = rec_mine(v, f) && v.seq_ok && v.seq == io_.release->seq;
+    bool mine = rec_mine(v, f) && v.seq_ok && v.seq == io_.release_a105->seq;
     if (!mine) {
         bool split = false;
         std::string why;
@@ -1176,7 +1178,7 @@ Flow::Step Flow::rec_later(Adb& a)
             show(Gate::RecMenu);
             return again();
         }
-        std::string older = v.seq_ok ? release_seq_check(*io_.release, (uint32_t)v.seq) : "";
+        std::string older = v.seq_ok ? release_seq_check(*io_.release_a105, (uint32_t)v.seq) : "";
         if (!older.empty())
             return told(Outcome::Stopped, "older", older, state_name());
     }
@@ -1248,7 +1250,7 @@ const StockModel* Flow::rows() const { return io_.stock.find(model()); }
 bool Flow::flash_done() const
 {
     std::string f = j_.get("flash_F");
-    return f.rfind("done ", 0) == 0 && io_.release && f.substr(5) == io_.release->sha_hex;
+    return f.rfind("done ", 0) == 0 && io_.release_a105 && f.substr(5) == io_.release_a105->sha_hex;
 }
 
 bool Flow::stock_seen(const Orientation& o) const
@@ -1298,6 +1300,8 @@ Flow::Step Flow::dispatch(const Seen& s)
     none_since_ = 0;
     if (s.kind != UnitKind::Funeos)
         loader_at_ = 0;
+    if (want_ == "install" && !io_.release_a105)
+        return told(Outcome::Failed, "release", io_.a105_why, state_name());
     if (s.kind == UnitKind::FuneosNoAdb)
         return stop("noadb", std::string(kNoAdbNote) + ", then run " + rerun_word() + " again.");
     if (!bound_ || kind_.empty()) {
@@ -1655,10 +1659,10 @@ std::string Flow::card_files(Adb& a, std::string& vol)
             break;
         }
     std::string why = vol.empty() ? "no card volume" : "";
-    uint64_t sizes[2] = {io_.release->size, 0};
-    file_size(io_.release->sig, sizes[1]);
+    uint64_t sizes[2] = {io_.release_a105->size, 0};
+    file_size(io_.release_a105->sig, sizes[1]);
     for (int i = 0; i < 2 && why.empty(); i++) {
-        std::string name = i ? kUptSigFile : kUptFile, path = std::string(kStorage) + "/" + vol + "/" + name;
+        std::string name = i ? kA105Board.sig : kA105Board.file, path = std::string(kStorage) + "/" + vol + "/" + name;
         SyncStat st;
         if (!a.stat(path, st)) {
             why = path + ": " + a.error();
@@ -1678,7 +1682,7 @@ std::string Flow::card_files(Adb& a, std::string& vol)
         }
         uint8_t got[32];
         h.end(got);
-        if (hex(got, sizeof got) != (i ? sha256_file(io_.release->sig) : io_.release->sha_hex))
+        if (hex(got, sizeof got) != (i ? sha256_file(io_.release_a105->sig) : io_.release_a105->sha_hex))
             why = path + " is not this release's";
     }
     a.sync_end();
@@ -1935,7 +1939,7 @@ bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data,
 
 Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
 {
-    const Release& rel = *io_.release;
+    const A105Release& rel = *io_.release_a105;
     const UptEntry* dt = rel.dtbo_for(model());
     const UptEntry* vb = rel.entry("vbmeta");
     const UptEntry* bo = rel.entry("boot");
@@ -2036,7 +2040,7 @@ std::string Flow::misc_sector() const
     uint64_t floor = 0;
     if (kind_ == "reinstall" && !fb_number(j_.get("floor"), floor))
         return "";
-    return install_sector(*io_.release, model(), recorded().f(), floor);
+    return install_sector(*io_.release_a105, model(), recorded().f(), floor);
 }
 
 bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
@@ -2526,7 +2530,7 @@ bool Flow::rec_busy(const RecView& v) const
 bool Flow::rec_mine(const RecView& v, const Orientation& f) const
 {
     return v.record && v.kind == "install" && v.state == "armed" && f.valid() && slot_index(v.target) == f.f() &&
-           v.sha == io_.release->sha_hex;
+           v.sha == io_.release_a105->sha_hex;
 }
 
 bool Flow::live_split(Adb& a, bool& split, std::string& why)
@@ -2574,15 +2578,15 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
     }
     bool mine = rec_mine(v, f);
     if (!flash_done()) {
-        if (mine && v.seq_ok && v.seq == io_.release->seq && j_.get("flash_F") != "redo") {
-            j_.add("flash_F", "done " + io_.release->sha_hex);
+        if (mine && v.seq_ok && v.seq == io_.release_a105->seq && j_.get("flash_F") != "redo") {
+            j_.add("flash_F", "done " + io_.release_a105->sha_hex);
             return now();
         }
         if (!j_.has("to_fastboot")) {
             show(Gate::RecMenu);
             return again();
         }
-        std::string older = !mine && v.seq_ok ? release_seq_check(*io_.release, (uint32_t)v.seq) : "";
+        std::string older = !mine && v.seq_ok ? release_seq_check(*io_.release_a105, (uint32_t)v.seq) : "";
         if (!older.empty())
             return stop("older", older);
         return to_fastboot(a);
@@ -2616,9 +2620,9 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
         Orientation o = recorded();
         if (o.valid() && o != f)
             return fail("funeOS runs from the copy recorded as Android's");
-        if (!v.seq_ok || v.seq != io_.release->seq)
+        if (!v.seq_ok || v.seq != io_.release_a105->seq)
             return fail("the funeOS recovery reads seq " + std::to_string(v.seq) + ", the release's " +
-                        std::to_string(io_.release->seq));
+                        std::to_string(io_.release_a105->seq));
     }
     if (v.bcb == "bootonce-bootloader") {
         none_line(kToLoader);
@@ -2982,7 +2986,7 @@ bool Flow::pull_gpt(Adb& a, std::string& why)
 Flow::Readback Flow::readback(Adb& a, const Orientation& o)
 {
     Readback b;
-    const Release& rel = *io_.release;
+    const A105Release& rel = *io_.release_a105;
     struct Want {
         std::string part;
         const UptEntry* e;
@@ -3079,7 +3083,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
     uint64_t unit_seq = 0;
     if (!fb_number(seq, unit_seq))
         return fail("funeOS seq reads '" + seq + "'");
-    std::string older = release_seq_check(*io_.release, (uint32_t)unit_seq);
+    std::string older = release_seq_check(*io_.release_a105, (uint32_t)unit_seq);
     if (!older.empty())
         return stop("older", older);
     if (!j_.has("battery")) {

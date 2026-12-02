@@ -1,20 +1,38 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
+#include <vector>
 
 #include "../../player/sig/sig.h"
 
 namespace fd::inst {
 
-constexpr size_t kUptHead = 4096, kUptEntries = 5, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
-constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0;
-constexpr uint64_t kUptTotalMax = 256ull << 20;
-constexpr const char* kUptNames[kUptEntries] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
-constexpr uint64_t kUptCaps[kUptEntries] = {3145728000ull, 4194304, 4194304, 1048576, 50331648};
-constexpr const char* kUptFile = "a105.upt";
-constexpr const char* kUptSigFile = "a105.upt.sig";
-constexpr const char* kBoard = "a105";
+constexpr size_t kUptHead = 4096, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
+constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0, kMinSeqA30 = 0;
+
+struct UptBoard {
+    const char* board;
+    const char* label;
+    const char* file;
+    const char* sig;
+    const char* magic;
+    size_t entries;
+    const char* const* names;
+    const uint64_t* caps;
+    uint64_t total;
+    uint32_t min_seq;
+};
+
+constexpr const char* kA105Names[] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
+constexpr uint64_t kA105Caps[] = {3145728000ull, 4194304, 4194304, 1048576, 50331648};
+constexpr UptBoard kA105Board = {"a105", "A105", "a105.upt", "a105.upt.sig", "FNA105U1", std::size(kA105Names),
+                            kA105Names, kA105Caps, 256ull << 20, kMinSeqRecFirst};
+constexpr const char* kA30Names[] = {"heads", "windows", "bootimg", "tee", "android"};
+constexpr uint64_t kA30Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
+constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", std::size(kA30Names),
+                           kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
 
 struct UptEntry {
     std::string name;
@@ -26,7 +44,7 @@ struct UptHeader {
     uint32_t version = 0;
     uint64_t seq = 0;
     std::string release;
-    UptEntry e[kUptEntries];
+    std::vector<UptEntry> e;
 };
 
 struct ReleasePolicy {
@@ -42,14 +60,21 @@ struct Release {
     uint8_t sha[32] = {};
     UptHeader head;
     const UptEntry* entry(const std::string& name) const;
+};
+
+struct A105Release : Release {
     const UptEntry* dtbo_for(const std::string& model) const;
 };
 
-std::string upt_parse(const uint8_t* raw, uint64_t file_size, UptHeader& out);
+struct A30Release : Release {};
+
+std::string upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard& b, UptHeader& out);
 bool release_build();
 std::string trust_class();
 ReleasePolicy release_policy();
-std::string release_check(const std::string& dir, const ReleasePolicy& p, Release& out);
+std::string release_check(const std::string& dir, const ReleasePolicy& p, A105Release& out);
+std::string release_check(const std::string& dir, const ReleasePolicy& p, A30Release& out);
+std::string release_head(const std::string& dir, A30Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);
 std::string hex(const uint8_t* p, size_t n);
 

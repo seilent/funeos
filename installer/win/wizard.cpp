@@ -216,7 +216,7 @@ DWORD WINAPI work(void*)
     Event* end = new Event;
     end->kind = Ev::End;
     RunEnv env;
-    std::string why = run_start(g->args.data, g->args.release_dir, install, env);
+    std::string why = run_start(g->args.data, g->args.release_dir, install, env, log);
     if (!why.empty()) {
         log.line("error: " + why);
         end->result = {Outcome::Failed, "start", why, "Nothing on the player was changed."};
@@ -224,16 +224,18 @@ DWORD WINAPI work(void*)
         post(end);
         return 0;
     }
-    if (install) {
+    if (install && env.a105) {
         Event* e = new Event;
         e->page = Page::Release;
-        e->text = release_line(env.release);
+        e->text = release_line(env.release_a105);
         post(e);
     }
     for (const std::string& w : env.warnings)
         ui.say(w);
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
-    io.release = install ? &env.release : nullptr;
+    io.release_a105 = install && env.a105 ? &env.release_a105 : nullptr;
+    io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
+    io.a105_why = env.a105_why;
     io.data = g->args.data;
     io.folder = !g->folder.empty() ? g->folder : g->args.folder;
     io.gpt_file = g->args.gpt;

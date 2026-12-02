@@ -256,7 +256,7 @@ int status(const std::string& data, const Args& args)
     const StockTable& stock = stock_builtin(&why);
     if (!why.empty())
         return fail(why);
-    Release r;
+    A105Release r;
     why = args.release_dir.empty() ? "" : release_check(args.release_dir, release_policy(), r);
     if (args.release_dir.empty())
         printf("release: the installer's own folder did not read (%s). Pass --release FOLDER.\n", args.own.c_str());
@@ -344,18 +344,20 @@ int flow(const std::string& data, const Args& args)
     log.line(tool_banner(FUNEOS_INSTALL_VERSION));
     bool install = args.words[0] == "install";
     RunEnv env;
-    std::string why = run_start(data, args.release_dir, install, env);
+    std::string why = run_start(data, args.release_dir, install, env, log);
     if (!why.empty())
         return fail(why);
-    if (install)
-        printf("%s\n", release_line(env.release).c_str());
+    if (install && env.a105)
+        printf("%s\n", release_line(env.release_a105).c_str());
     printf("%s\n", kKeepAwake);
     for (const std::string& w : env.warnings)
         printf("warning: %s\n", w.c_str());
     catch_stop();
     ConsoleUi ui(clock, log);
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
-    io.release = install ? &env.release : nullptr;
+    io.release_a105 = install && env.a105 ? &env.release_a105 : nullptr;
+    io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
+    io.a105_why = env.a105_why;
     io.data = data;
     io.folder = args.backup;
     io.gpt_file = args.gpt;

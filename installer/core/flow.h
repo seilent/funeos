@@ -63,8 +63,9 @@ struct FlowIo {
     const AdbKey& key;
     const StockTable& stock;
     Ui& ui;
-    const Release* release = nullptr;
-    std::string data, folder, gpt_file, dev_boot_stock, version = "dev";
+    const A105Release* release_a105 = nullptr;
+    const A30Release* release_a30 = nullptr;
+    std::string data, folder, gpt_file, dev_boot_stock, a105_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
 };
 

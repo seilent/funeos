@@ -8,16 +8,23 @@ namespace fd::inst {
 
 std::string release_line(const Release& r) { return "funeOS " + r.version + ", seq " + std::to_string(r.seq); }
 
-std::string run_start(const std::string& data, const std::string& release_dir, bool install, RunEnv& env)
+std::string run_start(const std::string& data, const std::string& release_dir, bool install, RunEnv& env, Log& log)
 {
     std::string why;
     env.stock = &stock_builtin(&why);
     if (!why.empty())
         return why;
     if (install) {
-        why = release_check(release_dir, release_policy(), env.release);
-        if (!why.empty())
-            return file_exists(env.release.upt) ? why : why + ". " + kExtractFirst;
+        bool upg = file_exists(path_join(release_dir, kA30Board.file));
+        std::string head = upg ? release_head(release_dir, env.release_a30) : "";
+        env.a30 = upg && head.empty();
+        if (!head.empty())
+            log.line(head + "; the NW-A30 series is off for this run");
+        std::string checked = release_check(release_dir, release_policy(), env.release_a105);
+        env.a105 = checked.empty();
+        env.a105_why = env.a105 || file_exists(env.release_a105.upt) ? checked : checked + ". " + kExtractFirst;
+        if (!env.a105 && !env.a30)
+            return env.a105_why;
     }
     if (!env.key.load_or_make(path_join(data, "adbkey"), why))
         return why;

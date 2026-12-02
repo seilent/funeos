@@ -24,7 +24,7 @@ void put_text(uint8_t* p, size_t n, const std::string& s) { memcpy(p, s.data(), 
 
 }
 
-std::string install_sector(const Release& r, const std::string& model, int target, uint64_t floor)
+std::string install_sector(const A105Release& r, const std::string& model, int target, uint64_t floor)
 {
     const UptEntry* e[kRecEntries] = {r.entry("system"), r.dtbo_for(model), r.entry("vbmeta"), r.entry("boot")};
     for (const UptEntry* x : e)
@@ -53,7 +53,7 @@ std::string install_sector(const Release& r, const std::string& model, int targe
         put64(q + 16, e[i]->size);
         memcpy(q + 24, e[i]->sha, 32);
     }
-    put_text(p + 328, kRecFile, kUptFile);
+    put_text(p + 328, kRecFile, kA105Board.file);
     uint32_t c = crc32(p, kRecCrcAt);
     for (int i = 0; i < 4; i++)
         p[kRecCrcAt + i] = (uint8_t)(c >> (8 * i));

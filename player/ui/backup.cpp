@@ -247,8 +247,12 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     int unknown = 0;
     bool stayed = false;
     int on_line[kEqOutputs] = {-1, -1};
-    bool marked = ini_map(file("settings.ini"))["backgroundDefault"] == "black";
-    for (auto& kv : backup_lines(file("settings.ini"))) {
+    std::vector<std::pair<std::string, std::string>> settings = backup_lines(file("settings.ini"));
+    bool marked = false;
+    for (auto& kv : settings)
+        if (kv.first == "backgroundDefault")
+            marked = kv.second == "black";
+    for (auto& kv : settings) {
         const std::string& k = kv.first;
         if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||

@@ -223,6 +223,8 @@ public:
         bool anchored = false;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64);
+    static void mv_group(const Words& w, MvPlan& p, int& extra);
+    static bool mv_kana(const Words& w, const std::vector<MvLine>& lines);
     static int mv_line_at(const MvPlan& p, int64_t pos);
     struct MvExpo {
         int gain = 256, lift = 0;
@@ -243,8 +245,8 @@ public:
     static void mv_toview(const MvPose& ps, double px, double py, double& qx, double& qy);
     static bool mv_reach(const std::vector<char>& busy, int h, int mid);
     static std::vector<fx> mv_sizes(bool big, size_t& nbig, size_t& cols);
-    static int mv_tall(const MvLine& l, const Words& w, int32_t wide64, const std::vector<int>& pitch, int sub_pitch,
-                       int* low);
+    static int mv_tall(const MvLine& l, const Words& w, int32_t wide64, int shaped, const std::vector<int>& pitch,
+                       int sub_pitch, int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
     static MvWalk mv_walk(const std::vector<uint32_t>& map);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
@@ -788,7 +790,7 @@ private:
     struct MvPlanJob {
         std::shared_ptr<const Words> w;
         std::vector<int32_t> wide64;
-        std::vector<int> pitch;
+        std::vector<int> rows, pitch;
         int sub_pitch = 0;
         bool kana = false;
         MvPlan plan;

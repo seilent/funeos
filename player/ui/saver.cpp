@@ -5347,14 +5347,10 @@ void Saver::mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32
         at[order[k]] = (int64_t)k * gap;
 }
 
-Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64)
+void Saver::mv_group(const Words& w, MvPlan& p, int& extra)
 {
-    MvPlan p;
     int n = w.lines();
-    if (n <= 0 || w.ms.size() != (size_t)n)
-        return p;
     p.of.assign((size_t)n, -1);
-    int extra = 0;
     for (int i = 0; i < n;) {
         MvLine l;
         l.ms = w.ms[(size_t)i];
@@ -5379,6 +5375,25 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64)
         p.lines.push_back(l);
         i = j;
     }
+}
+
+bool Saver::mv_kana(const Words& w, const std::vector<MvLine>& lines)
+{
+    for (const MvLine& l : lines)
+        for (int k : {l.main, l.sub})
+            if (!l.blank && k >= 0 && kana(w.line(k)))
+                return true;
+    return false;
+}
+
+Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64)
+{
+    MvPlan p;
+    int n = w.lines();
+    if (n <= 0 || w.ms.size() != (size_t)n)
+        return p;
+    int extra = 0;
+    mv_group(w, p, extra);
     if (extra)
         log_info("funeos: mv: %d lines past a main and a sub line at one time are not shown\n", extra);
     int64_t gap = ms(tok::motion_mvGap), fade = ms(tok::motion_saverWordFadeIn);
@@ -5493,9 +5508,7 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64)
         p.median = deltas[deltas.size() / 2];
     }
     p.dense = p.median > 0 && p.median < ms(tok::motion_mvDense);
-    for (const MvLine& l : p.lines)
-        for (int k : {l.main, l.sub})
-            p.kana = p.kana || (!l.blank && k >= 0 && kana(w.line(k)));
+    p.kana = mv_kana(w, p.lines);
     int em = text_px(tok::mvLyric), over = 2 * px(tok::mvRuleOver),
         step = std::max(1, em + fx_round(fx_mul(tok::mvVertTrack, fx_int(em))));
     int cap = (kPortraitH - 2 * px(tok::saverBottomMargin) - over) / step;
@@ -6655,15 +6668,25 @@ void Saver::mv_step(int64_t now)
             mv_job_.reset();
             mv_wide_ = std::make_shared<MvPlanJob>();
             mv_wide_->w = want_words_;
-            for (int k = 0; mv_wide_->w && k < mv_wide_->w->lines(); k++)
-                mv_wide_->kana = mv_wide_->kana || kana(mv_wide_->w->line(k));
+            if (mv_wide_->w && mv_wide_->w->lines() > 0 && mv_wide_->w->ms.size() == (size_t)mv_wide_->w->lines()) {
+                MvPlan q;
+                int extra = 0;
+                mv_group(*mv_wide_->w, q, extra);
+                mv_wide_->kana = mv_kana(*mv_wide_->w, q.lines);
+            }
         }
         std::shared_ptr<MvPlanJob> j = mv_wide_;
         int n = j->w ? j->w->lines() : 0;
         TextStyle st{Weight::Light, text_px(tok::mvLyric), 0, Case::Mixed, false, j->kana};
+        int width = kPortraitW - 2 * px(tok::saverBottomMargin);
         if (!std::exchange(mv_wide_ran_, true))
-            for (int64_t t0 = prof::mono_ns(); (int)j->wide64.size() < n && prof::mono_ns() - t0 < kMvWideNs;)
-                j->wide64.push_back(fonts_.run(st, j->w->line((int)j->wide64.size()), Dir::Auto).width64);
+            for (int64_t t0 = prof::mono_ns(); (int)j->wide64.size() < n && prof::mono_ns() - t0 < kMvWideNs;) {
+                std::string_view t = j->w->line((int)j->wide64.size());
+                std::vector<MvRow> rows;
+                int32_t w64 = fonts_.run(st, t, Dir::Auto).width64;
+                j->wide64.push_back(w64);
+                j->rows.push_back(w64 <= width * 64 ? 1 : mv_rows(st, t, width, rows) ? (int)rows.size() : -1);
+            }
         if ((int)j->wide64.size() == n) {
             size_t nbig = 0, cols = 0;
             for (fx z : mv_sizes(true, nbig, cols))
@@ -6680,8 +6703,8 @@ void Saver::mv_step(int64_t now)
                         j->plan = mv_plan(*j->w, j->wide64);
                         for (MvLine& l : j->plan.lines)
                             if (l.main >= 0 && (size_t)l.main < j->wide64.size())
-                                l.tall = mv_tall(l, *j->w, j->wide64[(size_t)l.main], j->pitch, j->sub_pitch,
-                                                 &l.low);
+                                l.tall = mv_tall(l, *j->w, j->wide64[(size_t)l.main], j->rows[(size_t)l.main],
+                                                 j->pitch, j->sub_pitch, &l.low);
                         j->shots = mv_shots(j->plan, j->walk);
                     }
                     j->done.store(true, std::memory_order_release);
@@ -6917,8 +6940,8 @@ std::vector<fx> Saver::mv_sizes(bool big, size_t& nbig, size_t& cols)
     return sizes;
 }
 
-int Saver::mv_tall(const MvLine& l, const Words& w, int32_t wide64, const std::vector<int>& pitch, int sub_pitch,
-                   int* low)
+int Saver::mv_tall(const MvLine& l, const Words& w, int32_t wide64, int shaped, const std::vector<int>& pitch,
+                   int sub_pitch, int* low)
 {
     *low = 0;
     if (l.blank || l.main < 0 || l.kind == MvKind::Vert)
@@ -6971,11 +6994,8 @@ int Saver::mv_tall(const MvLine& l, const Words& w, int32_t wide64, const std::v
         tall = lay(across, rows);
     if (l.kind == MvKind::Small && rows > 2 && across < width)
         tall = lay(width, rows);
-    if (nbig < pitch.size()) {
-        int64_t row = (int64_t)width * 64, n = std::max<int64_t>(1, (wide64 + row - 1) / row);
-        n += n > 1 && (wide64 - (n - 1) * row) * 5 > row * 4;
-        *low = std::min((int)n, std::max(1, room / std::max(1, pitch[nbig]))) * pitch[nbig] + sub;
-    }
+    if (nbig < pitch.size())
+        *low = shaped >= 0 ? shaped * pitch[nbig] + sub : span + 1;
     return tall + sub;
 }
 

@@ -68,7 +68,7 @@ template <class F> int list_find(const ListModel* m, F match)
 
 struct Walk {
     static constexpr int64_t kHoldMs = 2500, kTapMs = 90, kPressMs = 700, kQuietMs = 120, kReactMs = 5000,
-                             kSettleMs = 30000, kSaverPastMs = 10000;
+                             kSettleMs = 30000, kSaverPastMs = 10000, kReachMs = 300000;
     static constexpr int kMaxMs = 600000, kMaxRows = 1000, kSwipeFrames = 18, kRowFrames = 12, kStillFrames = 6,
                          kTries = 24;
     static constexpr size_t kFileMax = 1u << 16;
@@ -472,9 +472,10 @@ struct Walk {
             std::shared_ptr<const Snapshot> s = h.library();
             return s && section_find(h.model(), *s, named, row, col);
         }
-        const ListModel* m = app.top() == PageId::Artist ? app.artist_page().pane().model()
-                             : app.top() == PageId::List ? app.list_page().pane().model()
-                                                         : nullptr;
+        const ListModel* m = app.top() == PageId::Artist  ? app.artist_page().pane().model()
+                             : app.top() == PageId::Album ? app.album_page().pane().model()
+                             : app.top() == PageId::List  ? app.list_page().pane().model()
+                                                          : nullptr;
         col = 0;
         row = list_find(m, [&](const Row& r, const std::string&) {
             return r.kind == Row::Item && named(r.primary.c_str());
@@ -530,7 +531,9 @@ struct Walk {
             return stop(now, "no entry column");
         if (whole)
             return tap(now, x, y, kTapMs);
-        if (++tries > kTries || !reach(now, y))
+        if (until < 0)
+            until = now + kReachMs;
+        if (now >= until || !reach(now, y))
             stop(now, "entry not reached");
     }
 

@@ -4209,8 +4209,16 @@ template <class F> void out_run(typename F::T* d, const uint32_t* a, const uint3
         v += x * dv;
     }
 #endif
-    for (; x < n; x++, v += dv)
-        d[x] = Filt<F>::out(a[x], b[x], (v >> Filt<F>::kShift) & Filt<F>::kTop);
+    if constexpr (std::is_same_v<F, R565>) {
+        pair_span(d, x, n, [&](int i) {
+            int32_t w = v;
+            v += dv;
+            return Filt<F>::out(a[i], b[i], (w >> Filt<F>::kShift) & Filt<F>::kTop);
+        });
+    } else {
+        for (; x < n; x++, v += dv)
+            d[x] = Filt<F>::out(a[x], b[x], (v >> Filt<F>::kShift) & Filt<F>::kTop);
+    }
 }
 
 template <class F> void rows_fill(uint32_t* k, const typename F::T* s0, const typename F::T* s1, int w, int n)

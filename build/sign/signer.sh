@@ -72,7 +72,7 @@ pubs() {
 tables() {
     local d
     {
-        for d in fw-keys svc-keys; do
+        for d in fw-keys svc-keys feed-keys; do
             pubs "$1" "$d" | (cd "$1/build/sign" && xargs -r sha256sum)
         done
         (cd "$1/build/sign" && sha256sum keys.txt)
@@ -81,7 +81,7 @@ tables() {
 ids() {
     local d l p=${0##*/} n=${2:-$1}
     p=${p%.sh}
-    for d in fw-keys svc-keys; do
+    for d in fw-keys svc-keys feed-keys; do
         l=$(pubs "$1" "$d" | sed 's|^.*/||; s|\.pub$||' | tr '\n' ' ')
         l=${l% }
         echo "$p: $n $d: ${l:-none}" >&2
@@ -94,7 +94,7 @@ keytables() {
     ktree=${ms[0]}
     ((${#ms[@]} == 2)) || who="the funeOS tree's"
     for m in "${ms[@]}"; do
-        for d in fw-keys svc-keys; do
+        for d in fw-keys svc-keys feed-keys; do
             [[ ! -L $m/build/sign/$d ]] || die "$m/build/sign/$d is a symlink, want a directory"
             [[ -d $m/build/sign/$d ]] || continue
             x=$(cd "$m/build/sign" && find "$d" -maxdepth 1 -name '*.pub' ! -type f | LC_ALL=C sort | tr '\n' ' ')

@@ -5,9 +5,9 @@ import re
 import sys
 
 tables = [("kFwKeys", "fw-keys"), ("kSvcKeys", "svc-keys")]
-purposes = {"fw-keys": "firmware", "svc-keys": "svc"}
+purposes = {"fw-keys": "firmware", "svc-keys": "svc", "feed-keys": "feed"}
 roles = ("sign", "next", "retired")
-test_ids = {"f35ad3afb9592032", "40641c5f7b95a20f", "9a455e4f49dc3706", "f672c69e6b8a1aee"}
+test_ids = {"f35ad3afb9592032", "40641c5f7b95a20f", "9a455e4f49dc3706", "f672c69e6b8a1aee", "679cd25a22a27595"}
 p256 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
 b256 = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
 
@@ -55,9 +55,12 @@ def rows(root):
     with open(path) as f:
         for n, line in enumerate(f, 1):
             v = line.rstrip("\n").split(" ")
-            m = re.fullmatch(r"funeos-(firmware|svc|svc-index)(?:-next|-[1-9][0-9]*)?", v[0]) if len(v) == 4 else None
+            form = r"funeos-(firmware|svc|svc-index|feed)(?:-next|-[1-9][0-9]*)?"
+            m = re.fullmatch(form, v[0]) if len(v) == 4 else None
             if not m or m.group(1) != v[2] or not re.fullmatch(r"[0-9a-f]{16}", v[1]) or v[3] not in roles:
                 fail(f"{path}:{n}: want <funeos-purpose-generation> <16 hex> <purpose> <sign|next|retired>")
+            if m.group(1) == "feed" and (not re.fullmatch(r"funeos-feed-[1-9][0-9]*", v[0]) or v[3] == "next"):
+                fail(f"{path}:{n}: want a feed row funeos-feed-<generation>, sign or retired")
             if v[1] in test_ids:
                 fail(f"{path}:{n}: the test key {v[1]} has no row")
             if v[0] in names or v[1] in out:
@@ -84,8 +87,8 @@ def check_rows(root, release):
             if purpose in sign:
                 fail(f"{path}: {sign[purpose]} and {name} both sign {purpose}")
             sign[purpose] = name
-    for purpose in purposes.values():
-        if purpose not in sign:
+    for sub, purpose in purposes.items():
+        if purpose not in sign and (sub != "feed-keys" or release.get(sub)):
             fail(f"{path}: no {purpose} row is sign")
 
 
@@ -101,15 +104,17 @@ def entries(keys):
 def absent(root, bins):
     points = []
     for _, sub in tables:
-        points += load(os.path.join(root, sub, "test"))
+        points += [(kid, point, "test") for kid, point in load(os.path.join(root, sub, "test"))]
     if not points:
         fail("no test keys to look for")
+    for path in (os.path.join(root, "feed-keys"), os.path.join(root, "feed-keys", "test")):
+        points += [(kid, point, "feed") for kid, point in load(path)]
     for b in bins:
         with open(b, "rb") as f:
             data = f.read()
-        for kid, point in points:
+        for kid, point, what in points:
             if point in data:
-                print(f"keys.py: {b} carries the test key {kid}", file=sys.stderr)
+                print(f"keys.py: {b} carries the {what} key {kid}", file=sys.stderr)
                 sys.exit(3)
 
 
@@ -176,7 +181,7 @@ def main():
     root, dst = sys.argv[1], sys.argv[2]
     seen, release = {}, {}
     lines = ["#pragma once", ""]
-    for var, sub in tables:
+    for var, sub in tables + [(None, "feed-keys")]:
         for test in (False, True):
             path = os.path.join(root, sub, "test") if test else os.path.join(root, sub)
             keys = load(path)
@@ -188,6 +193,8 @@ def main():
                 if kid in seen:
                     fail(f"key id {kid} in {seen[kid]} and {path}")
                 seen[kid] = path
+            if var is None:
+                continue
             name = var + ("Test" if test else "")
             if test:
                 lines.append("#if defined(FD_SIG_TESTKEY) || defined(FD_SIG_FWTEST)" if sub == "fw-keys" else "#ifdef FD_SIG_TESTKEY")

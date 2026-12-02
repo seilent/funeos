@@ -26,7 +26,7 @@ rows=${FUNEOS_KEY_REPO:-$repo}/build/sign/keys.txt
 [[ $name =~ ^funeos-[a-z0-9-]+$ ]] || die "name $name is not a funeOS signing key"
 row=$(awk -v n="$name" '$1 == n' "$rows" 2> /dev/null) || die "no $rows"
 [[ -n $row && $row != *$'\n'* ]] || die "$name has no row in $rows"
-read -r _ rid _ role <<< "$row"
+read -r _ rid purpose role <<< "$row"
 [[ $role == sign || $role == next ]] || die "$name is $role in $rows; a retired key keeps the copies it has"
 hsh() { ssh -- "${host%%:*}" "$1"; }
 if [[ $role == next ]]; then
@@ -44,8 +44,15 @@ if [[ $role == next ]]; then
     [[ -z $sk ]] || die "the backup host $host holds the sign key $sk: a next key is never copied to a signing host"
 fi
 [[ -f $store/$name.pem ]] || die "no $store/$name.pem"
-read -r kid _ < <(python3 "$repo/build/sign/fwstate.py" pub --key "$store/$name.pem") || die "fwstate.py pub failed for $store/$name.pem"
+read -r kid point < <(python3 "$repo/build/sign/fwstate.py" pub --key "$store/$name.pem") || die "fwstate.py pub failed for $store/$name.pem"
 [[ $kid == "$rid" ]] || die "$store/$name.pem is key $kid, its row in $rows names $rid"
+case $purpose in
+    firmware) pub=${rows%/*}/fw-keys/$kid.pub ;;
+    svc) pub=${rows%/*}/svc-keys/$kid.pub ;;
+    feed) pub=${rows%/*}/feed-keys/$kid.pub ;;
+    *) die "$name is a $purpose key in $rows, with no key dir" ;;
+esac
+[[ -f $pub && ! -L $pub && $(< "$pub") == "$point" ]] || die "the point of $store/$name.pem is not $pub"
 next=0
 [[ $role == next ]] && next=1
 umask 077

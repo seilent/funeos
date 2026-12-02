@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import argparse
+import datetime
 import hashlib
+import json
 import os
 import re
 import struct
@@ -11,6 +13,8 @@ import tempfile
 TAG = b"funeos-fw-v1"
 SVC_TAG = b"funeos-svc-v1"
 PL_TAG = b"funeos-player-v1"
+FEED_TAG = b"funeos-feed-v1"
+LIST_MAX = 64 * 1024
 P256_DER = bytes.fromhex("06082a8648ce3d030107")
 END = b"FNFWEND1"
 PL_END = b"FNPLEND1"
@@ -102,12 +106,7 @@ def sign(a):
         with open(sigf, "wb") as f:
             f.write(der)
         openssl("dgst", "-sha256", "-verify", pub, "-signature", sigf, msg)
-    tmp = a.out + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(body + sig)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, a.out)
+    write(a.out, body + sig)
     print(f"fwstate.py: {a.out} key {kid.hex()} board {a.board} version {a.version} seq {a.seq} size {size} "
           f"sha256 {sha.hex()}")
 
@@ -137,11 +136,24 @@ def read(path):
 
 def write(path, data):
     tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except FileExistsError:
+        fail(f"{tmp} exists: read it, then remove it")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    d = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(d)
+    finally:
+        os.close(d)
 
 
 def embed(a):
@@ -277,6 +289,71 @@ def plsign(a):
           f"pin version {a.pinver} size {size} sha256 {sha.hex()}")
 
 
+def unique(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"key {k!r} twice")
+        out[k] = v
+    return out
+
+
+def stamp(v, what):
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", v):
+        fail(f"{what} {v!r} is not a UTC stamp")
+    try:
+        return datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        fail(f"{what} {v!r} is not a UTC stamp")
+
+
+def feed_built(body, path, published):
+    if len(body) > LIST_MAX:
+        fail(f"{path} is {len(body)} bytes, over {LIST_MAX}")
+    try:
+        f = json.loads(body, object_pairs_hook=unique)
+    except ValueError as e:
+        fail(f"{path} is not JSON with one of each key: {e}")
+    if not isinstance(f, dict) or f.get("format") != "player-1":
+        fail(f"{path} is not a player-1 list")
+    built, last = stamp(f.get("built"), f"{path} built"), stamp(published, "the published built")
+    if built <= last:
+        fail(f"{path} built {f['built']} is not above the published list's {published}")
+    if built > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5):
+        fail(f"{path} built {f['built']} is ahead of this host's clock")
+    return f["built"]
+
+
+def feedbuilt(a):
+    built = feed_built(read(a.list), a.list, a.published)
+    print(f"fwstate.py: {a.list} built {built}, above the published {a.published}")
+
+
+def feedsign(a):
+    body = read(a.list)
+    built = feed_built(body, a.list, a.published)
+    sign = os.path.dirname(os.path.abspath(__file__))
+    point = public_point(a.key)
+    kid = hashlib.sha256(point).digest()[:8]
+    if a.test:
+        keys = os.path.join(sign, "feed-keys", "test")
+    else:
+        keys = os.path.join(sign, "feed-keys")
+        rows = [line.split() for line in read(os.path.join(sign, "keys.txt")).decode().splitlines()]
+        row = [w[2:] for w in rows if len(w) == 4 and w[1] == kid.hex()]
+        if row != [["feed", "sign"]]:
+            fail(f"the key {kid.hex()} is not the feed sign key in keys.txt")
+    pub = os.path.join(keys, kid.hex() + ".pub")
+    if os.path.islink(pub) or not os.path.isfile(pub) or read(pub).decode().strip() != point.hex():
+        fail(f"the key {kid.hex()} of {a.key} is not {pub}")
+    sig = signed_by(a.key, FEED_TAG, body)
+    if not verifies(point, FEED_TAG, body, sig):
+        fail(f"the signature over {a.list} does not verify with {pub}")
+    write(a.out, kid + sig)
+    print(f"fwstate.py: {a.out} key {kid.hex()} over {a.list}, built {built}, {len(body)} bytes "
+          f"sha256 {hashlib.sha256(body).hexdigest()}")
+
+
 def plparse(b):
     if len(b) > STATEMENT_MAX or b[:8] != b"FNPLSIG1":
         return None
@@ -384,12 +461,7 @@ def raw(a):
         with open(sigf, "wb") as f:
             f.write(der)
         openssl("dgst", "-sha256", "-verify", pub, "-signature", sigf, msg)
-    tmp = a.out + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(sig)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, a.out)
+    write(a.out, sig)
     print(f"fwstate.py: {a.out} key {kid.hex()} statement sha256 {hashlib.sha256(body).hexdigest()}")
 
 
@@ -600,6 +672,15 @@ def main():
     pe.add_argument("--elf", required=True)
     pe.add_argument("--statement", required=True)
     pe.add_argument("--out", required=True)
+    fs = sub.add_parser("feedsign")
+    fs.add_argument("--key", required=True)
+    fs.add_argument("--list", required=True)
+    fs.add_argument("--published", required=True)
+    fs.add_argument("--out", required=True)
+    fs.add_argument("--test", action="store_true")
+    fb = sub.add_parser("feedbuilt")
+    fb.add_argument("--list", required=True)
+    fb.add_argument("--published", required=True)
     pv = sub.add_parser("plvectors")
     pv.add_argument("--out", required=True)
     i = sub.add_parser("id")
@@ -622,6 +703,10 @@ def main():
         plembed(a)
     elif a.cmd == "plvectors":
         plvectors(a)
+    elif a.cmd == "feedsign":
+        feedsign(a)
+    elif a.cmd == "feedbuilt":
+        feedbuilt(a)
     elif a.cmd == "same":
         same(a)
     elif a.cmd == "id":

@@ -8,8 +8,35 @@ die() {
 }
 [[ $# == 1 || $# == 2 ]] || { echo "usage: key-make.sh NAME [KEYSTORE_DIR]" >&2; exit 2; }
 name=$1
+if [[ $name == funeos-feed-1 ]]; then
+    (($# == 1)) || die "the feed key goes to $HOME/keystores, give no KEYSTORE_DIR"
+    rows=${FUNEOS_KEY_REPO:-$repo}/build/sign/keys.txt
+    feed=${FUNEOS_KEY_REPO:-$repo}/build/sign/feed-keys
+    [[ -f $rows && ! -L $rows ]] || die "no $rows"
+    ! awk '$3 == "feed" {f = 1} END {exit !f}' "$rows" || die "$rows has a feed row: the feed key is made once"
+    ! compgen -G "$feed/*.pub" > /dev/null || die "$feed holds a .pub: the feed key is made once"
+    ks=$HOME/keystores
+    [[ -e $ks || -L $ks ]] || mkdir -m 700 "$ks"
+    [[ -d $ks && ! -L $ks && -O $ks ]] || die "$ks is not a directory of this user"
+    ! compgen -G "$ks/funeos-feed-*" > /dev/null || die "$ks holds a funeos-feed-* key: the feed key is made once"
+    store=$ks/$name
+    umask 077
+    mkdir -m 700 "$store" || die "$store exists: the feed key is made once"
+    trap 'rm -rf "${store:?}"' EXIT
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$store/$name.pem"
+    chmod 600 "$store/$name.pem"
+    read -r kid point < <(python3 "$repo/build/sign/fwstate.py" pub --key "$store/$name.pem")
+    [[ $kid =~ ^[0-9a-f]{16}$ && $point =~ ^04[0-9a-f]{128}$ ]] || die "no key id"
+    sum=$(sha256sum < "$store/$name.pem" | cut -c1-64)
+    trap - EXIT
+    echo "key-make: $name id $kid, private $store/$name.pem sha256 $sum"
+    echo "key-make: keys.txt row: $name $kid feed sign"
+    echo "key-make: build/sign/feed-keys/$kid.pub: $point"
+    echo "key-make: put the row in $rows and the line in $feed/$kid.pub, then build/sign/key-backup.sh $name"
+    exit 0
+fi
 [[ $name =~ ^funeos-(firmware|svc)-([1-9][0-9]*)$ ]] ||
-    die "name $name, want funeos-firmware-<generation> or funeos-svc-<generation>"
+    die "name $name, want funeos-firmware-<generation>, funeos-svc-<generation> or funeos-feed-1"
 purpose=${BASH_REMATCH[1]} gen=${BASH_REMATCH[2]}
 table=fw-keys
 [[ $purpose == firmware ]] || table=svc-keys

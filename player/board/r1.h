@@ -79,6 +79,7 @@ constexpr bool kScrollNearMove = true;
 constexpr bool kMipPan = true;
 constexpr bool kWarpPrefetch = false;
 constexpr bool kWarpRowWalk = false;
+constexpr bool kMvSmooth = false;
 constexpr int kNpStartMs = 170;
 constexpr BackendKind kBackend = BackendKind::Cpu;
 constexpr bool kRowsOut = false;

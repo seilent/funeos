@@ -5616,8 +5616,9 @@ int Saver::mv_line_at(const MvPlan& p, int64_t pos)
 }
 
 constexpr double kMvRollRad = tok::mvRoll / 65536.0 * M_PI / 180;
-static_assert(1 - kMvRollRad * kMvRollRad / 2 >= kSmoothMin * (tok::mvZoom / 65536.0) * (tok::mvReframe / 65536.0));
-static_assert(kMvRollRad / (1 - kMvRollRad * kMvRollRad / 2) <= kSmoothShear);
+static_assert(!board::kMvSmooth ||
+              1 - kMvRollRad * kMvRollRad / 2 >= kSmoothMin * (tok::mvZoom / 65536.0) * (tok::mvReframe / 65536.0));
+static_assert(!board::kMvSmooth || kMvRollRad / (1 - kMvRollRad * kMvRollRad / 2) <= kSmoothShear);
 
 std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
 {
@@ -8888,7 +8889,8 @@ void Saver::mv_mix_step(int64_t now, int a)
     mv_shown_lead_ = 0;
     int64_t pos = mv_pos(now);
     if (!mv_g_ || mv_card_up(now, pos)) {
-        mv_drew_gen_ = 0;
+        if constexpr (board::kMvSmooth)
+            mv_drew_gen_ = 0;
         return;
     }
     mv_last_e_ = mv_expo_at(now, a);
@@ -8914,7 +8916,7 @@ void Saver::mv_mix_step(int64_t now, int a)
          mv_seeks_ != mv_old_seeks_)) {
         int64_t period = (kFrameNs + 999999) / 1000000,
                 reach = std::clamp<int64_t>(std::max(mv_drew_gap_, now - mv_drew_at_), period, 3 * period);
-        bool drew = pivot != mv_old_pivot_ && lead == 0 && mv_walk_.landed == mv_old_landed_ &&
+        bool drew = board::kMvSmooth && pivot != mv_old_pivot_ && lead == 0 && mv_walk_.landed == mv_old_landed_ &&
                     mv_plan_gen_ == mv_old_gen_ && mv_seeks_ == mv_old_seeks_ && mv_drew_gen_ == mv_gen_ &&
                     mv_drew_pos_ < pivot && pivot - mv_drew_pos_ <= reach;
         if (mv_plan_gen_ != mv_old_gen_ || mv_seeks_ != mv_old_seeks_)
@@ -8944,12 +8946,14 @@ void Saver::mv_mix_step(int64_t now, int a)
     mv_froze_ = froze;
     mv_last_mix_ = mix;
     mv_shown_lead_ = mix >= 0 && mv_turn_at_ < 0 ? lead : 0;
-    uint32_t gen = mv_turn_at_ < 0 && mv_plan_ && pos >= 0 ? mv_gen_ : 0;
-    mv_drew_gap_ = gen && gen == mv_drew_gen_ ? now - mv_drew_at_ : 0;
-    mv_drew_pose_ = mv_now(now);
-    mv_drew_pos_ = pos;
-    mv_drew_at_ = now;
-    mv_drew_gen_ = gen;
+    if constexpr (board::kMvSmooth) {
+        uint32_t gen = mv_turn_at_ < 0 && mv_plan_ && pos >= 0 ? mv_gen_ : 0;
+        mv_drew_gap_ = gen && gen == mv_drew_gen_ ? now - mv_drew_at_ : 0;
+        mv_drew_pose_ = mv_now(now);
+        mv_drew_pos_ = pos;
+        mv_drew_at_ = now;
+        mv_drew_gen_ = gen;
+    }
 }
 
 uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a) const
@@ -8973,7 +8977,8 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     o->xf = mv_frame(ps, &f);
     o->a = mv_ground_a(now);
     o->blend = Blend::Copy;
-    o->sample = Sample::Linear;
+    if constexpr (board::kMvSmooth)
+        o->sample = Sample::Linear;
     o->part = true;
     MvExpo e = mv_expo_at(now, a);
     o->gain = e.gain;
@@ -8989,7 +8994,8 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         q->xf = mv_froze_ ? mv_frame(mv_next_pose_, &f) : o->xf;
         q->rgb = palette(dark_scheme()).bg;
         q->a = on;
-        q->sample = Sample::Linear;
+        if constexpr (board::kMvSmooth)
+            q->sample = Sample::Linear;
         if (o->a < 256)
             o->a = o->a * (256 - mix) / std::max(1, 256 - on);
         q->gain = e.gain;
@@ -9308,7 +9314,8 @@ void Saver::mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const
     o->xf = mv_frame(at, &f);
     o->a = mv_ground_a(now);
     o->blend = Blend::Copy;
-    o->sample = Sample::Linear;
+    if constexpr (board::kMvSmooth)
+        o->sample = Sample::Linear;
     o->part = true;
 }
 

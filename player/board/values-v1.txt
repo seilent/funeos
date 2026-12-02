@@ -87,6 +87,7 @@ trait kFontCopyLock 0
 trait kCpuBoost 1
 trait kBoostMovesOnly 1
 trait kRowsOut 0
+trait kMvSmooth 1
 trait kUiRt 0
 trait kOutPace 0
 trait kWordResident 1

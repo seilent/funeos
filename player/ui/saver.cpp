@@ -5744,14 +5744,6 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
     auto walks = [&](const MvTake& s) {
         return w.landed >= 0 && s.at >= w.landed && (!w.subjects.empty() || !w.thirds.empty());
     };
-    std::pair<int, int> pair{(int)(g / 2), (int)(g / 2)};
-    if (w.subjects.size() >= 2)
-        pair = {(w.subjects[0].first + w.subjects[1].first) / 2, (w.subjects[0].second + w.subjects[1].second) / 2};
-    for (MvTake& s : shots)
-        if ((s.kind == MvScene::Entry || s.kind == MvScene::Half) && walks(s)) {
-            s.sx = pair.first;
-            s.sy = pair.second;
-        }
     std::vector<std::pair<int, int>> pool = w.thirds;
     pool.insert(pool.end(), w.subjects.begin(), w.subjects.end());
     const size_t nt = w.thirds.size();

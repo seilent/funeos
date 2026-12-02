@@ -1059,6 +1059,7 @@ public:
     std::shared_ptr<const SearchIndex> search_index() const { return search_index_; }
     void set_search_index(std::shared_ptr<const SearchIndex> index) { pending_search_ = std::move(index); }
     void open_search(int64_t now);
+    int search_carry() const;
     int search_fd() const { return search_worker_.event_fd(); }
     void search_poll(int64_t now);
     bool search_idle() const { return search_worker_.idle(); }

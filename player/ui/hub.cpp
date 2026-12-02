@@ -778,8 +778,11 @@ bool Hub::query_pressed() const
 
 int Hub::hit_pivot() const
 {
+    auto hits = [&](int i) { return models_[i] && static_cast<const QueryModel*>(models_[i].get())->hits(); };
+    if (set_ == HubSet::Search && carry_ >= 0 && hits(carry_))
+        return carry_;
     for (int i = 0; set_ == HubSet::Search && i < pivots(); i++)
-        if (models_[i] && static_cast<const QueryModel*>(models_[i].get())->hits())
+        if (hits(i))
             return i;
     return -1;
 }
@@ -940,9 +943,11 @@ void Hub::set_pivot(int p)
     dirty_ = true;
 }
 
-void Hub::open_first(int64_t now)
+void Hub::open_first(int64_t now, int p)
 {
-    int p = set_ == HubSet::Search ? kSearchArtistPivot : kAlbumPivot;
+    carry_ = set_ == HubSet::Search ? p : -1;
+    if (p < 0)
+        p = set_ == HubSet::Search ? kSearchArtistPivot : kAlbumPivot;
     set_pivot(p);
     panes_[p].set_focus(0, 0, now, false);
     panes_[p].scroll().set(0);
@@ -1352,6 +1357,7 @@ void Hub::switch_pivot(int p, int64_t now)
     p = std::clamp(p, 0, pivots() - 1);
     if (p == pivot_)
         return;
+    carry_ = -1;
     if (!scratch_.px) {
         set_pivot(p);
         fade_.show(now);

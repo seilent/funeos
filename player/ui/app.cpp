@@ -18630,8 +18630,13 @@ void App::open_search(int64_t now)
     if (top() == PageId::Search)
         return;
     run_search(now);
-    search_hub_.open_first(now);
+    search_hub_.open_first(now, search_carry());
     push_page(PageId::Search, now);
+}
+
+int App::search_carry() const
+{
+    return top() == PageId::AlbumCol ? kSearchAlbumPivot : top() == PageId::Hub ? hub_.search_pivot() : -1;
 }
 
 void App::search_keyboard(int64_t now)
@@ -43624,7 +43629,7 @@ void App::open_search_page(int64_t now)
     search_kbd_ = true;
     if (!in_stack(PageId::Search)) {
         run_search(now);
-        search_hub_.open_first(now);
+        search_hub_.open_first(now, search_carry());
     }
     pd_page(PageId::Search, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)

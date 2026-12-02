@@ -296,7 +296,15 @@ public:
     int pivot() const { return pivot_; }
     bool whole_songs() const { return set_ == HubSet::Music && pivot_ == kSongPivot; }
     void set_pivot(int p);
-    void open_first(int64_t now);
+    void open_first(int64_t now, int p = -1);
+    int search_pivot() const
+    {
+        if (set_ != HubSet::Music)
+            return -1;
+        return pivot_ == kArtistPivot  ? kSearchArtistPivot
+               : pivot_ == kAlbumPivot ? kSearchAlbumPivot
+                                       : kSearchSongPivot;
+    }
     ListView& pane() { return panes_[pivot_]; }
     const SectionModel* model() const { return models_[pivot_].get(); }
     const Playing& lit() const { return lit_; }
@@ -374,7 +382,7 @@ private:
     std::string origin_;
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];
-    int pivot_ = 0;
+    int pivot_ = 0, carry_ = -1;
     struct FolderLevel {
         pos64 offset;
         uint64_t key;

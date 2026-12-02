@@ -202,6 +202,15 @@ searchband_list=(searchband:500:artists searchband:500:songs searchband:500:genr
     searchband:500:scrolled searchband:500:jumpfirst searchband:500:nocard searchband:500:empty searchband:500:scan
     searchband:500:half searchband:200:thumb searchband:450:t3top searchband:400:t4top searchband:500:artists:navon
     searchband:500:songs:navon)
+for p in artists songs genres playlists folders; do
+    searchband_list+=("searchband:500:open:$p" "searchband:500:done:$p")
+done
+for p in albums artists songs genres playlists folders albcol; do
+    searchband_list+=("search:500:from:$p" "search:500:fromdone:$p")
+done
+searchband_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:navsearch
+    search:500:nav:albums:navon:navsearch search:500:navdone:artists:navon:navsearch
+    search:500:navdone:songs:navon:navsearch search:500:navdone:albums:navon:navsearch searchband:500:donesong:artists)
 shot_list+=("${searchband_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 [[ $board == dx160 || $board == a30 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)

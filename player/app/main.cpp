@@ -7105,6 +7105,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 h.enter(t);
                                 h.invalidate();
                             }});
+        } else if (band == "open" || band == "done" || band == "donesong") {
+            if (band != "open") {
+                std::string q = band == "done" ? "alpha" : "riff";
+                acts.push_back({at - 100, [&app, q](int) { app.shot_query(q); }});
+            }
+            tap(at, fx_int(120), tok::page_contentTop + sz().rowHeight / 2);
+            at += 1600;
+            if (band != "open")
+                at = flick(at, Keyboard::Done, KbDir::Tap, true) + 800;
         } else if (band == "press") {
             fx y = tok::page_contentTop + sz().rowHeight / 2;
             acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(120), y}, t); }});
@@ -7473,9 +7482,37 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         }
     } else if (kind == "search") {
         std::string how = f.size() > 2 ? f[2] : "tile";
-        enter_hub(kArtistPivot);
+        bool from = how == "from" || how == "fromdone" || how == "nav" || how == "navdone";
+        bool done = how == "fromdone" || how == "navdone";
+        bool col = from && f.size() > 3 && f[3] == "albcol";
+        int src = from && f.size() > 3 ? pivot_of(f[3]) : -1;
+        enter_hub(col ? kAlbumPivot : src < 0 ? kArtistPivot : src);
         int at = 2600;
-        if (how == "tile") {
+        if (from) {
+            if (col) {
+                acts.push_back({at, [&app](int t) {
+                                    const SectionModel* m = app.hub().model();
+                                    for (int i = 0; m && i < kSectionCount; i++)
+                                        if (m->has(i)) {
+                                            app.albcol_pick_letter(i, t);
+                                            break;
+                                        }
+                                }});
+                at += 1600;
+            }
+            if (done)
+                acts.push_back({at - 100, [&app](int) { app.shot_query("alpha"); }});
+            if (how == "nav" || how == "navdone") {
+                fx x = app.nav_bar().center(NavBar::Custom), y = NavBar::top() + tok::navH / 2;
+                tap(at, x, y);
+            } else {
+                acts.push_back({at, [&app](int t) { app.open_search(t); }});
+            }
+            at += 1600;
+            if (done)
+                at = flick(at, Keyboard::Done, KbDir::Tap, true) + 800;
+            end = at + num(1, 500);
+        } else if (how == "tile") {
             acts.push_back({at, [&](int t) { app.open_jump(t); }});
             for (int i = 0; i < 60; i++)
                 key(at + 800, Ev::KnobCcw);

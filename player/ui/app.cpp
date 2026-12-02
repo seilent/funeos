@@ -705,7 +705,7 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 
 constexpr int kMipBands = 6;
 constexpr int kSpriteBands = 16;
-constexpr int kNpTicksRows = std::max(60, std_px(fx_div(fx_int(60), fx_int(3))));
+constexpr int kNpTicksRows = std::max(60, std_px(fx_div(fx_int(60), fx_int(3))) + 2);
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;

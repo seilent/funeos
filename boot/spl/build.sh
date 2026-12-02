@@ -32,6 +32,7 @@ if [[ $target == mtd0w ]]; then
     [[ -x $cc ]] || die "no $cc, run player/build.sh v1 first to fetch the mips toolchain"
     "$cc" -std=gnu23 -O2 -Wall -static -march=mips32r2 -o "$out/mtd0w" "$here/mtd0w.c" || die "mtd0w compile failed"
     grep -q -a funeos-mtd0-writer "$out/mtd0w" || die "built mtd0w lacks the funeos-mtd0-writer marker"
+    grep -q -F funeos-mtd0-writer "$here/mtd0.sh" || die "boot/spl/mtd0.sh lacks the funeos-mtd0-writer marker"
     md5sum < "$out/mtd0w" | cut -c1-32 > "$out/mtd0w.md5"
     echo "boot/spl/build.sh: mtd0w $(stat -c %s "$out/mtd0w") bytes, md5 $(cat "$out/mtd0w.md5")"
     exit 0

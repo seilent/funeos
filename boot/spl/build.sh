@@ -15,14 +15,29 @@ die() {
 }
 
 case ${1:-} in
-    r1 | v1 | spin | wdt | hib) target=$1 ;;
-    *) echo "usage: boot/spl/build.sh r1 | v1 | spin | wdt | hib" >&2; exit 2 ;;
+    r1 | v1 | spin | wdt | hib | mtd0w) target=$1 ;;
+    *) echo "usage: boot/spl/build.sh r1 | v1 | spin | wdt | hib | mtd0w" >&2; exit 2 ;;
 esac
 
-[[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"
 mkdir -p "$out"
 exec 9> "$out/.lock"
 flock -n 9 || die "another build holds $out/.lock"
+
+if [[ $target == mtd0w ]]; then
+    obj=$repo/player/objects.sh
+    tcn=mips32el--musl--stable-2026.08-1
+    tch=mipsel-linux
+    grep -q "mips) tc_name=$tcn tc_host=$tch " "$obj" || die "player/objects.sh mips toolchain changed, update boot/spl/build.sh"
+    cc=$cache/$tcn/bin/$tch-gcc
+    [[ -x $cc ]] || die "no $cc, run player/build.sh v1 first to fetch the mips toolchain"
+    "$cc" -std=gnu23 -O2 -Wall -static -march=mips32r2 -o "$out/mtd0w" "$here/mtd0w.c" || die "mtd0w compile failed"
+    grep -q -a funeos-mtd0-writer "$out/mtd0w" || die "built mtd0w lacks the funeos-mtd0-writer marker"
+    md5sum < "$out/mtd0w" | cut -c1-32 > "$out/mtd0w.md5"
+    echo "boot/spl/build.sh: mtd0w $(stat -c %s "$out/mtd0w") bytes, md5 $(cat "$out/mtd0w.md5")"
+    exit 0
+fi
+
+[[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"
 
 id=$(stat -c '%s %Y' "$tar")
 if [[ $(cat "$out/.sdk" 2> /dev/null) != "$id $sha" ]]; then

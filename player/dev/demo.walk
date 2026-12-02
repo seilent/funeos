@@ -1,5 +1,16 @@
 hold 2500
-wait 3000
+volume
+hold 1000
+back
+saver
+hold 20000
+wake
+hold 3000
+lyrics
+hold 20000
+back
+hold 3000
+back
 quickplay
 hold 5000
 back
@@ -12,18 +23,6 @@ pivot albums
 open #4
 scroll down 3
 scroll up 3
-play
-hold 6000
-volume
-hold 1500
-back
-lyrics
-hold 12000
-back
-saver
-hold 20000
-wake
-back
 back
 back
 home audiobooks

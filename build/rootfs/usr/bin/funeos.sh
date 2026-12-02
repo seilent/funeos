@@ -526,12 +526,20 @@ wdt_stop() {
 }
 
 reboot_hold_ok() {
-    local x
+    local id x cur
     hold_last=0
     hold_now=$(date +%s 2> /dev/null)
-    read -r hold_last x 2> /dev/null < "$1"
-    case $hold_last in ''|*[!0-9]*) hold_last=0 ;; esac
-    [ -n "$hold_now" ] && [ $hold_last -le $hold_now ] && [ $((hold_now - hold_last)) -ge 1800 ]
+    read -r hold_last id x 2> /dev/null < "$1"
+    case $hold_last in ''|*[!0-9]*|0?*|???????????*) hold_last=0 ;; esac
+    [ -n "$hold_now" ] || return 1
+    if [ $hold_last -gt $hold_now ]; then
+        cur=
+        read -r cur 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+        [ -n "$cur" ] && [ "$id" = "$cur" ] && return 0
+        put "$1" "$hold_now held" || say "${1##*/} stamp not rewritten"
+        return 1
+    fi
+    [ $((hold_now - hold_last)) -ge 1800 ]
 }
 
 reboot_held() {

@@ -1139,7 +1139,8 @@ void App::still_tick(Presenter& p)
 #ifdef FD_GL
     up = backend_.table_upload();
 #endif
-    bool moved = fitted_ || p.pans() != still_pans_ || p.posted_seq() != still_seq_ || up != still_up_;
+    bool drawn = p.pans() != still_pans_ || p.posted_seq() != still_seq_, moved = fitted_ || drawn || up != still_up_;
+    undrawn_ = drawn || !animating() ? 0 : undrawn_ + 1;
     fitted_ = floored_ = false;
     still_pans_ = p.pans();
     still_seq_ = p.posted_seq();
@@ -22456,7 +22457,8 @@ bool App::warm_due() const
 {
     if (!fonts_.worker() || off_)
         return false;
-    return (!preloaded_ && page_settled() && !animating()) || (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) ||
+    return (!preloaded_ && page_settled() && (!animating() || undrawn_ >= 2)) ||
+           (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) ||
            (faces_warmed_ && !on_hub_ && phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books));
 }
 
@@ -22464,7 +22466,7 @@ void App::warm_tick(int64_t now)
 {
     if (!fonts_.worker())
         return;
-    if (!preloaded_ && page_settled() && !animating()) {
+    if (!preloaded_ && page_settled() && (!animating() || undrawn_ >= 2)) {
         preloaded_ = true;
         fonts_.preload();
     }
@@ -23292,6 +23294,8 @@ void App::tick_at(int64_t now)
     System sys(*this);
     now_ = now;
     tick_ns_ = prof::mono_ns();
+    if (undrawn_ && !animating())
+        undrawn_ = 0;
     pane_seen(now);
 #ifdef FD_GL
     bool landed = !gpu_p_ || !gpu_p_->gpu_up() || backend_.lands();

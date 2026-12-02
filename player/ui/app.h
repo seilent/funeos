@@ -4954,7 +4954,7 @@ private:
     uint64_t peek_tried_ = 0;
     int sprite_bands_ = -1;
     bool fitted_ = false, floored_ = false, still_said_ = false;
-    int still_ = 0;
+    int still_ = 0, undrawn_ = 0;
     uint32_t still_pans_ = 0, still_seq_ = 0;
     uint64_t still_up_ = 0;
     int64_t tick_ns_ = 0, sprite_wake_ = -1;

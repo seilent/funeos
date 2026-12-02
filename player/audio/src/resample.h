@@ -32,6 +32,7 @@ public:
 
     bool active() const { return active_; }
     bool servo() const { return servo_; }
+    bool folded() const { return fold_; }
     uint32_t in_rate() const { return in_rate_; }
     uint32_t out_rate() const { return out_rate_; }
     uint32_t taps() const { return taps_; }
@@ -52,7 +53,7 @@ private:
     uint32_t frac_ = 0, pos_ = 0, have_ = 0;
     int32_t drift_ = 0;
     uint32_t cap_ = 0;
-    bool active_ = false, servo_ = false;
+    bool active_ = false, servo_ = false, fold_ = false;
 };
 
 }

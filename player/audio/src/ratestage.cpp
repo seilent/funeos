@@ -92,23 +92,26 @@ void RateStage::reset()
 
 bool RateStage::run(const void* data, uint32_t frames, OutFormat f, StagePut put, void* ctx, uint32_t* used)
 {
-    uint32_t fb = out_bytes(f) * 2, done = 0;
+    uint32_t fb = out_bytes(f) * 2, done = 0, have = 0;
+    Tpdf* dither = f == OutFormat::S16 ? &tpdf_ : nullptr;
     while (done < frames) {
         uint32_t n = frames - done < kStageChunk ? frames - done : kStageChunk;
         q27_in(static_cast<const uint8_t*>(data) + size_t(done) * fb, n, f, q27_);
         uint32_t at = 0;
-        while (at < n) {
-            uint32_t took = 0;
-            uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kStageOut, &took);
-            at += took;
-            if (m) {
-                q27_out(res_, m, f, 1 << 29, bytes_, f == OutFormat::S16 ? &tpdf_ : nullptr);
-                if (!put(ctx, bytes_, m)) {
+        while (at < n || have == kStageOut) {
+            if (have == kStageOut) {
+                if (!put(ctx, bytes_, have)) {
                     if (used)
                         *used = done + at;
                     return false;
                 }
+                have = 0;
             }
+            uint32_t took = 0;
+            uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kStageOut - have, &took);
+            q27_out(res_, m, f, 1 << 29, bytes_ + size_t(have) * fb, dither);
+            at += took;
+            have += m;
             if (!took && !m)
                 break;
         }
@@ -116,7 +119,7 @@ bool RateStage::run(const void* data, uint32_t frames, OutFormat f, StagePut put
     }
     if (used)
         *used = frames;
-    return true;
+    return !have || put(ctx, bytes_, have);
 }
 
 bool RateStage::flush(OutFormat f, StagePut put, void* ctx)

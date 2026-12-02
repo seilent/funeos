@@ -40,6 +40,22 @@ int32_t dot(const int32_t* c, const int32_t* x, uint32_t n)
     return clamp32(a >> 30);
 }
 
+int32_t fold(const int32_t* c, const int32_t* x, uint32_t h)
+{
+    int64_t a = int64_t(1) << 29;
+    uint32_t k = 0, j = 4 * h;
+    for (; k + 4 <= h; k += 4, j -= 8) {
+        a += int64_t(c[k]) * (x[2 * k] + x[j]);
+        a += int64_t(c[k + 1]) * (x[2 * k + 2] + x[j - 2]);
+        a += int64_t(c[k + 2]) * (x[2 * k + 4] + x[j - 4]);
+        a += int64_t(c[k + 3]) * (x[2 * k + 6] + x[j - 6]);
+    }
+    for (; k < h; k++, j -= 2)
+        a += int64_t(c[k]) * (x[2 * k] + x[j]);
+    a += int64_t(c[h]) * x[2 * h];
+    return clamp32(a >> 30);
+}
+
 void plan(uint32_t in_rate, uint32_t out_rate, uint32_t& l, uint32_t& m, uint32_t& taps)
 {
     uint32_t g = gcd(in_rate, out_rate);
@@ -166,6 +182,9 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
     step_q_ = m / l;
     step_r_ = m % l;
     design(l, taps_, l, kCut * double(std::min(in_rate, out_rate)) / double(in_rate));
+    fold_ = l == 1 && !coef_[taps_ - 1];
+    for (uint32_t k = 0; fold_ && k < taps_ / 2 - 1; k++)
+        fold_ = coef_[k] == coef_[taps_ - 2 - k];
     active_ = true;
     reset();
     return true;
@@ -178,6 +197,7 @@ bool Resampler::setup_servo(uint32_t rate)
     bool same = active_ && servo_ && rate == in_rate_;
     in_rate_ = out_rate_ = rate;
     servo_ = true;
+    fold_ = false;
     phases_ = kRsServoPhases;
     taps_ = kRsServoTaps;
     den_ = kRsServoScale;
@@ -252,8 +272,8 @@ uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
             for (uint32_t k = 0; k < t; k++)
                 mix_[k] = c0[k] + int32_t((int64_t(c1[k] - c0[k]) * mu) >> kRsServoShift);
         }
-        out[2 * made] = dot(c, x, t);
-        out[2 * made + 1] = dot(c, x + 1, t);
+        out[2 * made] = fold_ ? fold(c, x, back) : dot(c, x, t);
+        out[2 * made + 1] = fold_ ? fold(c, x + 1, back) : dot(c, x + 1, t);
         made++;
         frac_ += step_r_;
         pos_ += step_q_;

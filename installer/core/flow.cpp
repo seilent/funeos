@@ -38,6 +38,7 @@ constexpr const char* kRestoringLocked = "The player may be restoring Android. O
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
 constexpr uint64_t kBootWaitMs = 600000, kFsckWaitMs = 120000, kWdtResetMs = 60000;
 constexpr uint64_t kModeWaitMs = kFsckWaitMs + kWdtResetMs;
+constexpr const char* kA105Kinds[] = {"install", "reinstall", "r1", "r2", "r3"};
 
 std::string lowered(std::string s)
 {
@@ -209,6 +210,16 @@ bool gpt_original(const std::string& primary)
 }
 
 bool linked(const std::string& path) { return is_link(dir_of(path)) || is_link(path); }
+
+Board kind_board(const std::string& kind)
+{
+    if (kind.rfind(kA30Prefix, 0) == 0)
+        return Board::A30;
+    for (const char* k : kA105Kinds)
+        if (kind == k)
+            return Board::A105;
+    return Board::Any;
+}
 
 Sink into(std::string& to)
 {
@@ -413,7 +424,7 @@ Flow::Step Flow::now()
 
 Flow::Step Flow::reconnect()
 {
-    if (a30_flow()) {
+    if (flow_board() == Board::A30) {
         io_.log.line("the connection to the player was lost in this step");
         Step s;
         s.kind = 2;
@@ -602,9 +613,15 @@ void Flow::note(const std::string& text)
 
 void Flow::none_line(const std::string& text) { none_ = text; }
 
+Board Flow::flow_board() const
+{
+    Board b = kind_board(kind_);
+    return b == Board::Any && want_ != "install" ? kind_board(want_) : b;
+}
+
 Board Flow::run_board() const
 {
-    if (a30_flow())
+    if (flow_board() == Board::A30)
         return Board::A30;
     return want_ != "install" || !io_.release_a30 || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
 }
@@ -1051,7 +1068,7 @@ bool Flow::bind(const std::string& key, std::string& why)
         return false;
     }
     key_ = key;
-    if (a30_flow())
+    if (flow_board() == Board::A30)
         pending_ = j_;
     if (!j_.open(path_join(unit_dir(io_.data, key), kJournalFile), why))
         return false;
@@ -1107,7 +1124,7 @@ bool Flow::pending_start(std::string& why)
 bool Flow::begin(const Seen& s, const std::string& mode)
 {
     std::string open = j_.flow_open() ? j_.flow() : "";
-    if (a30_flow()) {
+    if (flow_board() == Board::A30) {
         bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
         if (kind_ != "a30-restore" && (wrote || kind_ == "a30-resume")) {
             if (!wrote || (open != "a30-install" && open != "a30-update") ||
@@ -1148,7 +1165,7 @@ bool Flow::begin(const Seen& s, const std::string& mode)
 void Flow::start_flow(const std::string& kind)
 {
     int64_t t = io_.clock.unix_s();
-    if (kind.rfind(kA30Prefix, 0) == 0) {
+    if (kind_board(kind) == Board::A30) {
         kind_ = kind;
         j_.start(kind, run_id_, t);
         if (io_.release_a30 && kind != "a30-restore")
@@ -1172,7 +1189,7 @@ void Flow::settle()
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
     folder_ = sub.empty() ? base : path_join(base, sub);
-    if (io_.release_a105 && want_ == "install" && !a30_flow()) {
+    if (io_.release_a105 && want_ == "install" && flow_board() == Board::A105) {
         const A105Release& r = *io_.release_a105;
         std::string line = r.sha_hex + " " + r.version + " " + std::to_string(r.seq);
         if (j_.get("release") != line)

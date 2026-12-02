@@ -96,6 +96,8 @@ Page ask_page(Ask a)
     case Ask::Restore:
     case Ask::Relock:
         return Page::Confirm;
+    case Ask::Battery:
+        return Page::Checks;
     case Ask::NoInternal:
     case Ask::NoParts:
     case Ask::Unreadable:

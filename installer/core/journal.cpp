@@ -6,12 +6,15 @@
 #include <system_error>
 
 #include "os.h"
+#include "unit.h"
 
 namespace fd::inst {
 
 namespace {
 
-constexpr const char* kCopyKeys[] = {"flow", "orientation", "to_fastboot", "unlock_start"};
+constexpr const char* kA105CopyKeys[] = {"flow", "orientation", "to_fastboot", "unlock_start"};
+constexpr const char* kA30CopyKeys[] = {"flow", "unit", "model", "stock", "backup", "before", "try", "write",
+                                        "rollback", "done", "stop"};
 constexpr const char* kPendingKeys[] = {"release", "serial", "expect", "asked"};
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }
@@ -27,6 +30,16 @@ bool stamp_form(const std::string& v)
 }
 
 bool value_ok(const std::string& key, const std::string& value) { return key != "backup_sub" || stamp_form(value); }
+
+bool copy_key(const std::string& unit, const std::string& key)
+{
+    if (unit.empty())
+        return false;
+    bool a30 = unit.rfind(kA30Prefix, 0) == 0;
+    const char* const* b = a30 ? std::begin(kA30CopyKeys) : std::begin(kA105CopyKeys);
+    const char* const* e = a30 ? std::end(kA30CopyKeys) : std::end(kA105CopyKeys);
+    return std::find(b, e, key) != e;
+}
 
 bool pending_key(const std::string& key)
 {
@@ -95,6 +108,7 @@ std::string unit_dir(const std::string& data, const std::string& serial)
 int Journal::parse(const std::string& text, std::string& bad)
 {
     lines_.clear();
+    unit_.clear();
     has_flow_ = false;
     flow_at_ = 0;
     bad.clear();
@@ -114,6 +128,8 @@ int Journal::parse(const std::string& text, std::string& bad)
             return n;
         }
         lines_.push_back({key, value});
+        if (key == "unit")
+            unit_ = value;
         if (key == "flow") {
             flow_at_ = lines_.size() - 1;
             has_flow_ = true;
@@ -188,9 +204,10 @@ bool Journal::add(const std::string& key, const std::string& value)
         flow_at_ = lines_.size() - 1;
         has_flow_ = true;
     }
-    for (const char* k : kCopyKeys)
-        if (key == k && !folder_.empty() && !copy())
-            err_ = "cannot copy the journal to " + folder_;
+    if (key == "unit")
+        unit_ = value;
+    if (copy_key(unit_, key) && !folder_.empty() && !copy())
+        err_ = "cannot copy the journal to " + folder_;
     return true;
 }
 

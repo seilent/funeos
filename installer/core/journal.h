@@ -46,7 +46,7 @@ private:
     int parse(const std::string& text, std::string& bad);
     std::string text() const;
 
-    std::string path_, folder_, err_;
+    std::string path_, folder_, err_, unit_;
     std::vector<std::pair<std::string, std::string>> lines_;
     size_t flow_at_ = 0;
     bool has_flow_ = false, broken_ = false;

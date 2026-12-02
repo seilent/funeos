@@ -21,10 +21,11 @@ std::string run_start(const std::string& data, const std::string& release_dir, b
         if (!head.empty())
             log.line(head + "; the NW-A30 series is off for this run");
         std::string checked = release_check(release_dir, release_policy(), env.release_a105);
+        bool missing = !file_exists(env.release_a105.upt);
         env.a105 = checked.empty();
-        env.a105_why = env.a105 || file_exists(env.release_a105.upt) ? checked : checked + ". " + kExtractFirst;
+        env.a105_why = env.a105 || !missing ? checked : checked + ". " + kExtractFirst;
         if (!env.a105 && !env.a30)
-            return env.a105_why;
+            return env.a105_why + (head.empty() ? "" : (missing ? " " : "; ") + head);
     }
     if (!env.key.load_or_make(path_join(data, "adbkey"), why))
         return why;

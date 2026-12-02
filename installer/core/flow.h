@@ -24,7 +24,7 @@ enum class UnitLock;
 class Fastboot;
 struct FState;
 
-enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock };
+enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery };
 
 const char* part_set_name(PartSet p);
 bool part_set_parse(const std::string& s, PartSet& p);
@@ -162,7 +162,7 @@ private:
     Step journal_failed();
     void end_cleanup();
     bool lost() const { return usb_.lost != lost_at_; }
-    bool a30_flow() const { return kind_.rfind(kA30Prefix, 0) == 0; }
+    Board flow_board() const;
     Board run_board() const;
     bool a30_wrote() const { return j_.has("write") || journal_broken(j_); }
     Step reconnect();

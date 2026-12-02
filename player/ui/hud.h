@@ -292,7 +292,7 @@ private:
             cross_at_ = -1;
     fx back_from_ = kOne, scrim_from_ = kOne, close_from_ = kOne, close_scrim_ = kOne, num_from_ = kOne, close_k_ = kOne,
        close_size_ = kOne;
-    bool at_rest_ = false, cross_swap_ = false;
+    bool at_rest_ = false, cross_swap_ = false, num_seek_ = false;
     static constexpr int kLookKey = 19;
     int drawn_look_[kLookKey] = {};
     Line out_from_[2] = {{kOne, 0}, {kOne, 0}};

@@ -10238,9 +10238,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 }});
             }
         }
-        if (f.size() > 2 && (f[2] == "plus" || f[2] == "minus")) {
-            std_tap(at + 900, tok::canvasW / 2, f[2] == "plus" ? tok::vol_plusY : tok::vol_minusY);
-            end = at + 900 + num(1, 0);
+        if (f.size() > 2 && (f[2] == "plus" || f[2] == "minus" || f[2] == "plusat")) {
+            bool at_d = f[2] == "plusat";
+            if (at_d && (f.size() < 4 || f[3].empty() || f[3].find_first_not_of("0123456789") != std::string::npos)) {
+                fprintf(stderr, "funeos: vol: plusat needs D\n");
+                broken = true;
+            }
+            int d = at_d ? num(3, 900) : 900;
+            std_tap(at + d, tok::canvasW / 2, f[2] == "minus" ? tok::vol_minusY : tok::vol_plusY);
+            end = at + d + num(1, 0);
         }
         if (f.size() > 4 && (f[2] == "tilt" || f[2] == "tiltup")) {
             fx x = fx_int(num(3, 120)), y = fx_int(num(4, 160));
@@ -10481,10 +10487,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
-                        "a trackartist field ARTISTS TRACK ARTIST; "
+                        "a trackartist field ARTISTS TRACK ARTIST, vol's plusat:D a + tap at D (plus taps at 900), MS after it; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
     }

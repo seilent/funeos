@@ -47,6 +47,23 @@ Surface cov_view(int w, int h)
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
+fx back_k(Curve c, fx from, int64_t e, int dur)
+{
+    if (e >= dur)
+        return kOne;
+    fx lo = 0, hi = kOne;
+    while (hi - lo > 1) {
+        fx m = (lo + hi) / 2;
+        if (curve(c, m) < from)
+            lo = m;
+        else
+            hi = m;
+    }
+    return curve(c, std::min<fx>(kOne, hi + progress(e, dur)));
+}
+
+int number_back(bool seek) { return ms(seek ? tok::motion_seekNumberBack : tok::motion_volumeNumberBack); }
+
 int cap_mid(int size) { return fx_round(fx_mul(fx_int(size), tok::capHeight / 2)); }
 
 int cap_px(int size) { return fx_round(fx_mul(fx_int(size), tok::capHeight)); }
@@ -201,6 +218,7 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
             num_shift_ = 0;
             if (held_ && seek_in_ < 0)
                 held_at_ = now;
+            num_seek_ = seek_in_ >= 0 || num_cut_ >= 0;
             num_cut_ = -1;
             if (seek_in_ >= 0 && seek_out_ < 0 && seek_end_ >= 0)
                 seek_end_ = std::min<int64_t>(seek_end_, now - ms(tok::seekReadoutHold));
@@ -274,7 +292,7 @@ fx VolumeHud::rest(int64_t now) const
     if (close_at_ >= 0)
         return fx_mul(close_from_, kOne - progress(now - close_at_, ms(tok::motion_volumeTouchClose)));
     int back_ms = ms(tok::motion_volumeNumberBack);
-    fx back = back_at_ >= 0 ? std::min<fx>(kOne, back_from_ + progress(now - back_at_, back_ms)) : kOne;
+    fx back = back_at_ >= 0 ? back_k(Curve::SmoothStep, back_from_, now - back_at_, back_ms) : kOne;
     if (fade_at_ < 0 || now < fade_at_)
         return back;
     int slow = ms(tok::motion_volumeRestSlow);
@@ -292,7 +310,7 @@ fx VolumeHud::scrim_k(int64_t now) const
         return fx_mul(close_scrim_, kOne - curve(Curve::EaseOut, progress(e, ms(tok::motion_volumeTouchScrim))));
     }
     fx in = back_at_ >= 0
-                ? std::min<fx>(kOne, scrim_from_ + progress(now - back_at_, ms(tok::motion_volumeNumberBack)))
+                ? back_k(Curve::SmoothStep, scrim_from_, now - back_at_, ms(tok::motion_volumeNumberBack))
                 : progress(now - in_at_ + ms(tok::motion_volumeScrimLead), ms(tok::motion_volumeOpen));
     if (fade_at_ < 0)
         return in;
@@ -310,7 +328,8 @@ fx VolumeHud::number_k(int64_t now) const
     if (num_cut_ >= 0)
         own = std::min<fx>(own, kOne - curve(Curve::EaseIn, progress(now - num_cut_, fade)));
     if (chg_at_ >= 0 && num_from_ < kOne)
-        own = std::min<fx>(own, num_from_ + progress(now - chg_at_, ms(tok::motion_volumeNumberBack)));
+        own = std::min<fx>(own, back_k(num_seek_ ? Curve::ExpOut6 : Curve::SmoothStep, num_from_, now - chg_at_,
+                                       number_back(num_seek_)));
     return own;
 }
 
@@ -638,7 +657,7 @@ void VolumeHud::seek_show(int dir, int64_t pos, int64_t dur, int64_t now, bool o
             num_cut_ = now - ms(tok::motion_volumeNumberFade);
         else if (number_k(now) >= kOne)
             num_cut_ = now - (int64_t)tok::seekNumberJoin * ms(tok::motion_volumeNumberFade) / kOne;
-        else if (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + ms(tok::motion_volumeNumberBack))
+        else if (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + number_back(num_seek_))
             num_cut_ = now - std::lround(ms(tok::motion_volumeNumberFade) *
                                          std::max(std::sqrt((double)(kOne - number_k(now)) / kOne),
                                                   (double)tok::seekNumberJoin / kOne));
@@ -964,7 +983,7 @@ bool VolumeHud::moving(int64_t now) const
     bool legs = (close_at_ >= 0 && now < close_at_ + close_ms()) ||
                 (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + out) ||
                 (!held_ && now >= number_at() && now < number_at() + ms(tok::motion_volumeNumberFade)) ||
-                (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + back) ||
+                (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + number_back(num_seek_)) ||
                 (back_at_ >= 0 && now < back_at_ + back) || (press_end_ == Up::Cancelled && now < press_end()) ||
                 (num_cut_ >= 0 && now < num_cut_ + ms(tok::motion_volumeNumberFade)) ||
                 (seek_in_ >= 0 && seek_k(now) > 0 &&

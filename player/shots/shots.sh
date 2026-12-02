@@ -316,6 +316,20 @@ for ms in $(seq 0 20 380); do
     lift_list+=("settings:$ms:lift:pick:accentoff" "settings:$ms:lift:back:accentoff" "eqkbd:$ms:lift:accentoff")
 done
 [[ $board == v1 ]] && shot_list+=("${lift_list[@]}")
+vnb_list=()
+for ms in 60 81 103 125 146 168 190 211 233 255 276 298; do
+    vnb_list+=("vol:$ms:plusat:1800:accentoff")
+done
+for ms in 55 65 87 109 130 152 174 196; do
+    vnb_list+=("vol:$ms:plusat:1537:accentoff")
+done
+for ms in 11 22 44 66 88 110 132 154 198 242; do
+    vnb_list+=("vol:$ms:plusat:2900:accentoff")
+done
+for ms in 0 11 22 33 44 55 66 77 88 99 110 121 131 142 153 186; do
+    vnb_list+=("vol:$ms:lingervol:accentoff")
+done
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=("${vnb_list[@]}")
 mirev_list=(mirev:800:push:fwd mirev:800:push:10 mirev:800:push:50 mirev:800:push:90 mirev:900:home:fwd
     mirev:900:home:50 mirev:700:sheet:fwd mirev:700:sheet:50 mirev:600:dialog:fwd mirev:600:dialog:50 mirev:700:grid:fwd
     mirev:700:grid:50 mirev:800:pan:fwd mirev:800:pan:10 mirev:800:pan:50 mirev:800:pan:90 mirev:800:turn:fwd

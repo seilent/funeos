@@ -1036,7 +1036,8 @@ motion.volumeCloseK 0.96 ratio
 motion.volumeCloseSize 0.92 ratio
 motion.volumeNumberHold 700 ms
 motion.volumeNumberFade 520 ms
-motion.volumeNumberBack 365 ms
+motion.volumeNumberBack 236 ms
+motion.seekNumberBack 247 ms
 motion.volumeRestHold 2027 ms
 motion.volumeRestSlow 650 ms
 motion.volumeRestLevel 0.36 ratio

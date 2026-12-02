@@ -1102,7 +1102,49 @@ void App::peek_live(int64_t now)
     fonts_.begin_frame(kGlyphCap);
 }
 
-bool App::sprite_fits(int64_t cost, int bands, bool whole) const
+bool App::sprite_fits(int64_t cost, int bands, bool whole)
+{
+    if (sprite_room(cost, bands, whole)) {
+        fitted_ = true;
+        return true;
+    }
+    if (!sprite_floor(bands, whole))
+        return false;
+    fitted_ = floored_ = true;
+    if (!still_said_) {
+        still_said_ = true;
+        fprintf(stderr, "funeos: sprite band forced after %d still ticks: cost %lld us, room %lld us\n", still_,
+                (long long)(cost / 1000), (long long)((period_ns_ - frame_ns_ - (prof::mono_ns() - tick_ns_)) / 1000));
+    }
+    return true;
+}
+
+bool App::sprite_may(int64_t cost, int bands, bool whole) const
+{
+    return sprite_room(cost, bands, whole) || sprite_floor(bands, whole);
+}
+
+bool App::sprite_floor(int bands, bool whole) const
+{
+    return bands == 0 && !whole && still_ >= 2 && !floored_ && sprite_bands_ < 0 && animating() &&
+           !(input_waiting_ && input_waiting_());
+}
+
+void App::still_tick(Presenter& p)
+{
+    uint64_t up = 0;
+#ifdef FD_GL
+    up = backend_.table_upload();
+#endif
+    bool moved = fitted_ || p.pans() != still_pans_ || p.posted_seq() != still_seq_ || up != still_up_;
+    fitted_ = floored_ = false;
+    still_pans_ = p.pans();
+    still_seq_ = p.posted_seq();
+    still_up_ = up;
+    still_ = moved || !animating() ? 0 : still_ + 1;
+}
+
+bool App::sprite_room(int64_t cost, int bands, bool whole) const
 {
     if (input_waiting_ && input_waiting_())
         return false;
@@ -2566,7 +2608,7 @@ uint32_t App::warm_blocks(int64_t now, bool np, bool page, int64_t cost)
         b |= kWarmFinger;
     if (off_ || saver_.visible(now) || lock_shown_ || t16_bd_ || wake_.t0 >= 0)
         b |= kWarmSaver;
-    if (!b && !sprite_fits(cost, 0))
+    if (!b && !sprite_may(cost, 0))
         b |= kWarmFit;
     int64_t at = b & ~(kWarmQuiet | kWarmFit) ? -1 : b & kWarmQuiet ? prebuild_at() : now + 16;
     if (at >= 0 && (sprite_wake_ < 0 || at < sprite_wake_))
@@ -2746,7 +2788,7 @@ bool App::bd_warm_due()
     }
     if (w.done || touch_held())
         return false;
-    return sprite_fits(w.ns, 0);
+    return sprite_may(w.ns, 0);
 }
 
 void App::bd_warm()
@@ -2795,7 +2837,7 @@ bool App::mix_bands_due(int64_t now)
         np_.mix_flush(now);
         return false;
     }
-    return !touch_held() && sprite_fits(mix_ns_, 0);
+    return !touch_held() && sprite_may(mix_ns_, 0);
 }
 
 void App::mix_bands(int64_t now)
@@ -2833,7 +2875,7 @@ bool App::menu_due() const { return qp_front_ ? !menu_stale_ && !menu_level_ok_ 
 bool App::menu_wait() const
 {
     const SpriteRun& r = menu_run_;
-    return !qp_front_ && (menu_stale_ || menu_moved_) && !sprite_fits(r.ns[r.stage ? r.stage - 1 : 0], 0);
+    return !qp_front_ && (menu_stale_ || menu_moved_) && !sprite_may(r.ns[r.stage ? r.stage - 1 : 0], 0);
 }
 
 bool App::prebuild_runs() const
@@ -38693,6 +38735,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         frame_at(t, p);
         frame_ns_ = prof::mono_ns() - f0;
         gpu_force_ = false;
+        still_tick(p);
 #ifdef FD_GL
         down_tick_ = down_tick_ && !backend_.framed() && backend_.directs() == directs;
         backend_.rest(!animating());
@@ -38712,6 +38755,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     frame_at(t, p);
     frame_ns_ = prof::mono_ns() - f0;
     gpu_force_ = false;
+    still_tick(p);
 #ifdef FD_GL
     step_frames_[step_n_ % 4] = {p.posted_seq(), t};
 #endif

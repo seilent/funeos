@@ -3501,7 +3501,11 @@ private:
     void move_peek(int64_t now);
     void peek_live(int64_t now);
     bool sprite_due(int64_t now);
-    bool sprite_fits(int64_t cost, int bands, bool whole = false) const;
+    bool sprite_fits(int64_t cost, int bands, bool whole = false);
+    bool sprite_may(int64_t cost, int bands, bool whole = false) const;
+    bool sprite_floor(int bands, bool whole) const;
+    bool sprite_room(int64_t cost, int bands, bool whole) const;
+    void still_tick(Presenter& p);
     bool peek_home_next() const;
     bool peek_t8() const;
     const char* peek_whole(int64_t now);
@@ -4922,6 +4926,10 @@ private:
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     int sprite_bands_ = -1;
+    bool fitted_ = false, floored_ = false, still_said_ = false;
+    int still_ = 0;
+    uint32_t still_pans_ = 0, still_seq_ = 0;
+    uint64_t still_up_ = 0;
     int64_t tick_ns_ = 0, sprite_wake_ = -1;
     int peek_decays_ = 0, peek_hold_ticks_ = 0;
     pos64 peek_held_off_ = -1;

@@ -421,6 +421,7 @@ public:
     bool directed() const { return directed_; }
     uint32_t directs() const { return directs_; }
     uint32_t table_skips() const { return table_.skips(); }
+    uint64_t table_upload() const { return table_.upload(); }
     void lend(FramePlane level, FramePlane composite)
     {
         if (run_.path == GpuPath::Cpu)

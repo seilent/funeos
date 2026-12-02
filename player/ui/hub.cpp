@@ -724,6 +724,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
             panes_[i].box_l = tok::hubEdge - tok::searchBoxInset;
             panes_[i].box_r = canvas_w() - tok::hubEdge;
             panes_[i].box_h = tok::searchBoxH;
+            panes_[i].box_row = set_ == HubSet::Search;
             if (grid) {
                 panes_[i].cell_h = kept_u(kGrid.cell_h);
                 panes_[i].cell_w = kGrid.tile;
@@ -1216,9 +1217,9 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             pos64 top = (pos64)pane.top() + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
             if (query_row(r)) {
-                if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
-                                   pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
-                                   !hide_focus && r == pane.focus_row(), pane.glow(r, now), now))
+                fx a = pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+                if (!draw_search_box(c, fonts_, row.primary, px64(top), pane.box_l, pane.box_r, a, pane.glow(r, now),
+                                     now))
                     retry_ = true;
             } else if (grid_row(r, grid)) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
@@ -1322,7 +1323,7 @@ void Hub::warm_pivot(int p, std::vector<WarmText>& out)
     for (int r = pane.first_drawn(); n > 0 && r <= pane.last_visible(); r++) {
         Row& row = pane.slot(r);
         if (query_row(r))
-            warm_list_row(row, out);
+            warm_search_box(row.primary, out);
         else if (grid_pivot(p))
             warm_grid_row(row, tiles_, out);
         else if (row.kind == Row::Label)

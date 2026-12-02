@@ -210,7 +210,9 @@ for p in albums artists songs genres playlists folders albcol; do
 done
 searchband_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:navsearch
     search:500:nav:albums:navon:navsearch search:500:navdone:artists:navon:navsearch
-    search:500:navdone:songs:navon:navsearch search:500:navdone:albums:navon:navsearch searchband:500:donesong:artists)
+    search:500:navdone:songs:navon:navsearch search:500:navdone:albums:navon:navsearch searchband:500:donesong:artists
+    search:500:longcut search:500:riffsongs)
+[[ $board == v1 || $board == r1 ]] && searchband_list+=(search:500:rtl)
 shot_list+=("${searchband_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 [[ $board == dx160 || $board == a30 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)

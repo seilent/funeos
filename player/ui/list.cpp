@@ -7,6 +7,7 @@
 #include "../lib/util.h"
 #include "roles.h"
 #include "rows.h"
+#include "size.h"
 
 namespace fd {
 
@@ -342,8 +343,13 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
         return;
     pos64 c = (pos64)(y - top_) + scroll_.pos_in();
     int r = (int)(c / pitch_);
-    int col = col_at(x);
-    if (r >= n || col < 0 || col >= m_->cells(r) || (cell_h && c - (pos64)r * pitch_ >= cell_h))
+    if (r >= n)
+        return;
+    bool box = box_row && r == 0;
+    bool line = !box && !cell_x.empty() && m_->cells(r) == 1 && slot(r).kind != Row::Grid;
+    int col = box || line ? 0 : col_at(x);
+    fx h = box ? box_h : line ? sz().rowHeight : cell_h;
+    if (col < 0 || col >= m_->cells(r) || (h && c - (pos64)r * pitch_ >= h) || (box && (x < box_l || x >= box_r)))
         return;
     down_row_ = r;
     down_col_ = col;

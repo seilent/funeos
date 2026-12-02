@@ -208,6 +208,7 @@ public:
 
     bool press_rows = false, first_docks = false, art_rows = false;
     fx box_l = 0, box_r = 0, box_h = 0;
+    bool box_row = false;
     int ring_x = 0, ring_y = 0, ring_r = 0;
     fx press_draw(int row, int col, int64_t now)
     {

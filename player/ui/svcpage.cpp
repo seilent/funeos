@@ -278,8 +278,7 @@ void SvcRows::fill(int row, Row& out) const
     out.kind = Row::Item;
     out.ring = false;
     if (query_row && row == 0) {
-        out.primary = query.empty() ? "search" : query;
-        out.bold = query.empty();
+        out.primary = query;
         return;
     }
     if (label(row)) {
@@ -464,6 +463,10 @@ void SvcPage::bind(int p, int64_t now, uint64_t key)
             m.path += (m.path.empty() ? "" : " / ") + lv[i].title;
     }
     layout(p);
+    panes_[p].box_l = tok::hubEdge - tok::searchBoxInset;
+    panes_[p].box_r = canvas_w() - tok::hubEdge;
+    panes_[p].box_h = tok::searchBoxH;
+    panes_[p].box_row = m.query_row;
     panes_[p].reset_model(&m, now, key);
     if (!key) {
         if (m.count())
@@ -1167,6 +1170,11 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         fx a = mode_ == Mode::Artist && rings_.on
                    ? tok::type_listPrimary_alphaDim
                    : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+        if (m.query_row && r == 0) {
+            if (!draw_search_box(c, fonts_, m.query, top, p.box_l, p.box_r, a, p.glow(r, now), now))
+                retry_ = true;
+            continue;
+        }
         if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focus_shown && r == p.focus_row(), p.glow(r, now), now))
             retry_ = true;
     }

@@ -7521,6 +7521,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         } else {
             std::string q = how == "kblong" || how == "longq" ? "an artist name long enough to clip at the right edge"
                             : how == "kana"                   ? "よるかぜ"
+                            : how == "longcut"                ? "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
+                            : how == "rtl"                    ? "לילה טוב"
+                            : how == "riffsongs"              ? "riff"
                             : how == "empty"                  ? "zzqx"
                             : how == "long" || how == "longalbums" ? "long"
                             : how == "kb"                     ? "fixture"
@@ -7533,9 +7536,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             bool kb = how == "kb" || how == "kblong" || how == "kana";
             if (!kb) {
                 key(at, Ev::KnobDouble);
+                bool songs = how == "songs" || how == "sheet" || how == "sheetend" || how == "riffsongs";
                 int pv = how == "albums" || how == "longalbums" || how == "playalbums" ? kSearchAlbumPivot
-                         : how == "songs" || how == "sheet" || how == "sheetend" ? kSearchSongPivot
-                                                                                 : kSearchArtistPivot;
+                         : songs                                                       ? kSearchSongPivot
+                                                                                       : kSearchArtistPivot;
                 acts.push_back({at + 400, [&app, pv](int) { app.search_hub().set_pivot(pv); }});
                 if (how == "play" || how == "playalbums")
                     acts.push_back({at + 200, [&app, &player, snap](int) {

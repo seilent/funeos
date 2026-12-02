@@ -280,6 +280,8 @@ int fbcheck(const std::string& data, const Args& args)
 {
     if (args.serial.empty())
         return fail("fbcheck needs --serial");
+    if (!unit_key_ok(args.serial))
+        return fail("fbcheck: --serial " + args.serial + " is not a serial the installer uses");
     Clock& clock = system_clock();
     Log log(clock);
     log.open(log_path(data, clock.unix_s(), args.serial));

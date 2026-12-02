@@ -133,7 +133,7 @@ std::string shell(Adb& adb, const std::string& cmd, bool* ok = nullptr)
 
 void journal_orientation(StatusIo& io, UnitStatus& st)
 {
-    if (st.serial.empty() || io.data.empty())
+    if (st.serial.empty() || io.data.empty() || !unit_key_ok(st.serial))
         return;
     std::string path = path_join(unit_dir(io.data, st.serial), kJournalFile);
     if (!file_exists(path))
@@ -239,8 +239,10 @@ void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         st.notes.push_back(why + " The loader is not probed.");
         return;
     }
-    std::string path = path_join(unit_dir(io.data, st.serial), kJournalFile);
-    bool known = !st.serial.empty() && !io.data.empty() && file_exists(path), read = known && j.open(path, why);
+    bool known = !io.data.empty() && unit_key_ok(st.serial);
+    std::string path = known ? path_join(unit_dir(io.data, st.serial), kJournalFile) : "";
+    known = known && file_exists(path);
+    bool read = known && j.open(path, why);
     if (known && !read) {
         st.state = "fastboot";
         st.mode = "fastboot";
@@ -574,9 +576,9 @@ std::string a30_key(const uint8_t* cid, std::string& why)
 
 bool unit_key_ok(const std::string& key)
 {
-    std::string a30 = kA30Prefix;
-    if (key.rfind(a30, 0) == 0)
-        return key.size() == a30.size() + 2 * kCidLen &&
+    std::string a30 = kA30Prefix, low = lower(key);
+    if (low.rfind(a30, 0) == 0)
+        return key == low && key.size() == a30.size() + 2 * kCidLen &&
                key.find_first_not_of("0123456789abcdef", a30.size()) == std::string::npos;
     return !key.empty() && key.size() <= 64 && key[0] != '.' &&
            key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") ==

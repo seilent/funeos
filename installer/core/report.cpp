@@ -148,9 +148,11 @@ std::string newest_unit(const std::string& data, std::vector<std::string>* damag
     if (!unit_serials(data, units, &unread) && damaged)
         damaged->push_back(unread);
     for (const std::string& s : units) {
+        if (!unit_key_ok(s))
+            continue;
         Journal j;
         std::string why, path = path_join(unit_dir(data, s), kJournalFile);
-        if (s == kA30Pending || !file_exists(path))
+        if (!file_exists(path))
             continue;
         if (!j.open(path, why)) {
             if (damaged)

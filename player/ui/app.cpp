@@ -4992,6 +4992,7 @@ void App::track_play()
     s.held = player_->position_held();
     s.local = !phone_.active;
     s.live = link_ && link_->live_peer(bt_.companion_phone);
+    s.audible = player_->volume() > 0;
     for (const PlayEdge& e : edges) {
         SvcPlayRow row;
         svc_plays_.edge(e, e.kind == PlayEdge::Started && svc_play_row(e.key, row) ? &row : nullptr);
@@ -5030,6 +5031,7 @@ void App::track_play()
         r.present = ph.player;
         r.active = ph.active;
         r.playing = ph.playing();
+        r.audible = s.audible;
         rx_plays_.sample(r);
     }
     for (PlayEntry& e : tracker_.take()) {

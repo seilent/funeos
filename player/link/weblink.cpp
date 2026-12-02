@@ -91,7 +91,7 @@ const char* web_mime(uint8_t codec)
 
 uint64_t web_want(const WebPlay& w, const PlayEntry& e)
 {
-    uint64_t own = e.played_ms > w.carried ? e.played_ms - w.carried : 0;
+    uint64_t own = e.played_ms > w.carried_heard ? e.played_ms - w.carried_heard : 0;
     return w.file_ms ? w.size * own / w.file_ms : w.size;
 }
 
@@ -403,6 +403,7 @@ void LinkServer::web_waits(int64_t now)
         d.play.handoff = d.handoff;
         if (d.handoff && app_.play_carry_out(0, d.play.track, carry)) {
             d.play.carried = carry.played;
+            d.play.carried_heard = carry.heard;
             carry.key = d.play.id;
             d.play.tracker.arm(std::move(carry), false);
             log_info("funeos: web play %u takes the card player's play log\n", d.play.id);

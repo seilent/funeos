@@ -2779,7 +2779,9 @@ bool LinkServer::web_carry(WebPlay& w, PlayCarry& out)
     w.owed.clear();
     uint64_t covered = w.size ? w.served * w.file_ms / w.size : 0;
     uint32_t own = out.played > w.carried ? out.played - w.carried : 0;
-    out.played = w.carried + (uint32_t)std::min<uint64_t>(own, covered);
+    uint32_t kept = (uint32_t)std::min<uint64_t>(own, covered);
+    out.heard -= std::min(out.heard, own - kept);
+    out.played = w.carried + kept;
     return true;
 }
 

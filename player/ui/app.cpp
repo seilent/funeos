@@ -24983,6 +24983,10 @@ void App::open_now_playing(int64_t now, bool knob)
         const GpuLayer& ul = gpu_mv_[gl::Under - gl::MvB0];
         bool key = np_page_stamp_ == np_page_key(top());
         bool rest = presses_rest(now);
+        if (top() == PageId::Album)
+            album_.reset_presses();
+        else if (top() == PageId::SvcAlbum)
+            svc_album_.reset_presses();
         ListView* pane = list_view(top());
         int64_t shown = rest ? now : std::min(at, now - 1);
         bool lone = false;

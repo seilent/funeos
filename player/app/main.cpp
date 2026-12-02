@@ -8184,6 +8184,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         bool cue = how == "cue";
         int from = 0;
         Lyrics lyr = cue ? shot_lyric("cue") : slide_lyric(how, num(3, 1000), from);
+        if (lyr.lines.empty()) {
+            fprintf(stderr, "funeos: shot lyslide case %s, want short, ar, long4, fromlong, cjk, cjk3, first, first2, "
+                            "empty, emptyride, emptylast, prevhide, last, oneto1, oneto2, line01, twoto1, twoto2, "
+                            "partfit, netzero, arride or cue\n",
+                    how.c_str());
+            return 2;
+        }
         std::vector<int64_t> stamps;
         int64_t a_pos;
         int at;

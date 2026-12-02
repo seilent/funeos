@@ -41520,7 +41520,7 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
         m.spot = ap.spot_row();
         m.spot_rev = ap.spot_rev();
     }
-    int fade[4], nf = ap.fade_rows(now, fade, 4);
+    int fade[8], nf = ap.fade_rows(now, fade, 8);
     for (int i = 0; i < alb_nfade_; i++)
         if (std::find(fade, fade + nf, alb_fade_[i]) == fade + nf)
             row(alb_fade_[i]);

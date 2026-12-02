@@ -1679,6 +1679,10 @@ int AlbumPage::fade_rows(int64_t now, int* rows, int cap)
             if (list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim) != rest)
                 put(r);
         }
+    if (list_.press_stale(now))
+        for (int r = list_.first_drawn(); r <= list_.last_visible() && r < n; r++)
+            if (list_.press_stale_row(r, now))
+                put(r);
     if (list_.glow_live(now))
         for (int r = list_.first_visible(); r <= list_.last_visible() && r < n; r++)
             if (list_.glow(r, now))

@@ -5164,7 +5164,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 return f.size() > 3 && std::find(f.begin() + 3, f.end(), x) != f.end();
             };
             bool press = flag("press0") || flag("press1") || flag("press2");
-            bool word = f.size() > 3 && (f[3] == "addfocus" || f[3] == "sheet" || f[3].rfind("press", 0) == 0);
+            bool word = f.size() > 3 && (f[3] == "addfocus" || f[3] == "sheet" || f[3] == "rowdrag" ||
+                                         f[3].rfind("press", 0) == 0);
             bool rings = art && f.size() > 3 && !f[3].empty() && f[3][0] == '@';
             bool album_rows = !art && f.size() > 3 && !f[3].empty() && f[3] != "0" && !word;
             int k = move(rings || album_rows ? knob(at + 1100, 3) : at + 1100, 3, [page]() -> ListView& { return page->pane(); },
@@ -5194,6 +5195,19 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 }
             if (!art && press)
                 end = k + 700;
+            if (!art && flag("rowdrag")) {
+                auto y = std::make_shared<fx>(0);
+                for (int i = 0; i <= 4; i++)
+                    acts.push_back({k + 500 + i * kStep, [&app, y, i](int t) {
+                                        if (i == 0) {
+                                            const ListView& l = app.album_page().pane();
+                                            *y = (fx)((pos64)l.top() + (pos64)l.pitch() * 3 / 2 - l.offset());
+                                        }
+                                        Ev e = i == 0 ? Ev::TouchDown : i < 4 ? Ev::TouchMove : Ev::TouchUp;
+                                        app.event({e, t, canvas_w() / 2, *y - fx_int(10 * std::min(i, 3))}, t);
+                                    }});
+                end = k + 500 + 4 * kStep + num(1, 1200);
+            }
         }
 #ifdef FD_BOARD_PB
     } else if (kind == "keep" || kind == "mini") {
@@ -10243,7 +10257,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
@@ -10429,6 +10443,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
            (int)app.overlay(), app.focus(), snap ? snap->tracks() : 0, path.c_str());
     if (shot_sys.kept)
         printf("funeos: %s usb keep %d\n", screen.c_str(), shot_sys.kept);
+    if (kind == "album" && f.size() > 3 && std::find(f.begin() + 3, f.end(), "rowdrag") != f.end())
+        printf("funeos: %s rowdrag walk_settled %d\n", screen.c_str(), app.walk_settled(end) ? 1 : 0);
     return 0;
 }
 

@@ -428,7 +428,7 @@ big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-
 
 group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:36 group-album-mixed=album:2500:@Mixed_Bag
     group-album-parts=album:2500:@Anthology group-artist-parts=artist:2500:@Quebec:4:trackartist
-    group-artist-parts2=artist:2500:@Quebec:5:trackartist
+    group-artist-parts2=artist:2500:@Quebec:5:trackartist group-album-rowdrag=album:1200:@Mixed_Bag:rowdrag
     group-album-discart=album:2500:@Art_Discs group-album-discart2=album:2500:@Art_Discs:3
     group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3)
 cue_list=(cue-albums-play=hub:albums:play)

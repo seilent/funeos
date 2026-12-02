@@ -4802,7 +4802,7 @@ private:
     Rect alb_at_[(int)AlbumRaster::Count], alb_ahead_at_;
     int alb_ahead_row_ = -1, alb_ahead_d0_ = 0;
     bool alb_ahead_live_ = false;
-    int alb_h_ = 0, alb_fade_[4] = {}, alb_nfade_ = 0, alb_v0_ = 0;
+    int alb_h_ = 0, alb_fade_[8] = {}, alb_nfade_ = 0, alb_v0_ = 0;
     const Image* alb_art_ = nullptr;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
     bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false;

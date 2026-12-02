@@ -215,6 +215,7 @@ public:
     }
     fx press_look(int row, int col, int64_t now) { return press_.look(item(row, col), now); }
     bool press_stale(int64_t now) const;
+    bool press_stale_row(int row, int64_t now) const { return press_.stale(item(row, 0), now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void hold_presses(int64_t now)
     {

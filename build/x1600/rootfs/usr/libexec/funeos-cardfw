@@ -180,7 +180,7 @@ lock() {
         fi
         p=$(cat "$lk/pid" 2> /dev/null)
         if [ -z "$p" ] && [ -z "$(find "$lk" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
-            :
+            [ -z "$(find "$lk" -maxdepth 0 -mmin -0 2> /dev/null)" ] || touch -c "$lk" 2> /dev/null
         elif ! live "$p"; then
             s=$lk.stale.$$
             if mv "$lk" "$s" 2> /dev/null; then

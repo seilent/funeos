@@ -436,8 +436,11 @@ DataState read_data(const RescueEnv& e, pid_t own_group)
     }
     std::string lk = e.root + "/tmp/funeos-datafw.lock", pid = trim(read_small(lk + "/pid"));
     struct stat ls {};
-    if (pid.empty() && lstat(lk.c_str(), &ls) == 0 && S_ISDIR(ls.st_mode) && time(nullptr) - ls.st_mtime < 60)
-        s.held = true;
+    if (pid.empty() && lstat(lk.c_str(), &ls) == 0 && S_ISDIR(ls.st_mode)) {
+        time_t now = time(nullptr);
+        if (ls.st_mtime > now || now - ls.st_mtime < 120)
+            s.held = true;
+    }
     if (!pid.empty() && pid.find_first_not_of("0123456789") == std::string::npos) {
         std::string cmd = read_small(e.root + "/proc/" + pid + "/cmdline");
         std::vector<std::string> av;

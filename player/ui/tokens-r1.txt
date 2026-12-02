@@ -633,6 +633,13 @@ jumpExitTop 21.1 u
 jumpLetterInsetX 2.78 u
 jumpLetterInsetBaseline 4.01 u
 jumpSearchGlyph 17 u
+searchBoxH 29.8 u
+searchBoxGap 15.6 u
+searchBoxInset 5.7 u
+searchBoxDescentGap 1 u
+searchBoxBorder 1 u
+searchBoxBorderAlpha 0.19 alpha
+searchBoxFillAlpha 0.1 alpha
 kb.fieldTop 16 u
 kb.fieldH 37 u
 kb.fieldPad 10 u

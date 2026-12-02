@@ -96,12 +96,12 @@ Thumb thumb_of(const Scroll& s, fx top, fx bottom)
 Thumb thumb_of(const ListView& l)
 {
     const Scroll& s = l.scroll();
-    if (!l.model() || s.base() <= l.collapse())
+    if (!l.model() || (!l.head() && s.base() <= l.collapse()))
         return {};
-    pos64 off = std::min(s.pos(), s.base()), lift = std::clamp<pos64>(off, 0, l.collapse());
-    pos64 top = (pos64)l.top() - lift;
-    return thumb_of(px64(top), px64(l.bottom()), (pos64)l.bottom() - top, (pos64)l.model()->count() * l.pitch(),
-                    off - lift);
+    pos64 off = std::min(s.pos(), s.base()), lift = l.head() ? 0 : std::clamp<pos64>(off, 0, l.collapse());
+    pos64 top = (pos64)l.top() - (l.head() ? l.collapse() : lift);
+    pos64 content = (pos64)l.model()->count() * l.pitch() + (l.head() ? l.collapse() : 0);
+    return thumb_of(px64(top), px64(l.bottom()), (pos64)l.bottom() - top, content, off - lift);
 }
 
 void draw_thumb(Canvas& c, const Thumb& t)

@@ -21934,6 +21934,9 @@ void App::handle(Event e, int64_t now)
         case Hub::Act::Query:
             search_keyboard(now);
             break;
+        case Hub::Act::Search:
+            open_search(now);
+            break;
         case Hub::Act::None:
             break;
         }
@@ -33431,7 +33434,7 @@ int App::list_top(PageId id, int y0)
 {
     Scope scope(page_fit(id), "move");
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
-    return v ? px(v->top()) : y0;
+    return v ? px(v->head() ? v->top() - v->collapse() : v->top()) : y0;
 }
 
 bool App::grid_page(PageId id)

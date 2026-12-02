@@ -197,6 +197,12 @@ search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana sea
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
     search:500:play search:500:playalbums)
 shot_list+=("${search_list[@]}")
+searchband_list=(searchband:500:artists searchband:500:songs searchband:500:genres searchband:500:playlists
+    searchband:500:playlistsnosongs searchband:500:folders searchband:500:folderin searchband:500:press
+    searchband:500:scrolled searchband:500:jumpfirst searchband:500:nocard searchband:500:empty searchband:500:scan
+    searchband:500:half searchband:200:thumb searchband:450:t3top searchband:400:t4top searchband:500:artists:navon
+    searchband:500:songs:navon)
+shot_list+=("${searchband_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 [[ $board == dx160 || $board == a30 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)

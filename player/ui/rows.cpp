@@ -19,6 +19,9 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 int whole64(int v) { return (v + 32) & ~63; }
 constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 constexpr int kSeekInkDx = 2;
+const std::string kSearchHint = "search";
+
+const Role& search_box_role(const std::string& query) { return query.empty() ? sz().listPlaylist : sz().listPrimary; }
 
 const Role& primary_role(const Row& r)
 {
@@ -838,12 +841,33 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     return ok;
 }
 
+bool draw_search_box(Canvas& c, Fonts& f, const std::string& query, int top, fx l, fx r, fx alpha, PressGlow* glow,
+                     int64_t now)
+{
+    int w = px(tok::searchBoxBorder);
+    Rect in{px(l) + w, top + w, px(r) - w, top + px(tok::searchBoxH) - w};
+    c.blend(in, kWhite, alpha256(tok::searchBoxFillAlpha));
+    ring(c, in, w, alpha256(tok::searchBoxBorderAlpha));
+    TextStyle st = search_box_role(query).style();
+    const std::string& s = query.empty() ? kSearchHint : query;
+    int x64 = to64(tok::hubEdge);
+    int base = in.y1 - px(tok::searchBoxDescentGap) - f.descent(sz().listPrimary.style().px);
+    Rect clip{in.x0, in.y0, px(r - (tok::hubEdge - l)), in.y1};
+    bool ok = !glow || glow->draw(c, f, {{st, s, x64, base}}, clip, {}, now);
+    return draw_clipped(c, f, st, s, x64, base, alpha256(alpha), clip, {}, kWhite) && ok;
+}
+
+void warm_search_box(const std::string& query, std::vector<WarmText>& out)
+{
+    warm_add(out, search_box_role(query).style(), query.empty() ? kSearchHint : query);
+}
+
 bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look)
 {
     if (!v.model() || row < 0 || row >= v.model()->count() || !v.cell_x.empty())
         return false;
     pos64 y = (pos64)v.top() + (pos64)row * v.pitch() - v.offset();
-    if (y < (pos64)v.top() || y + v.pitch() > (pos64)v.bottom())
+    if (y < (pos64)v.top() - (v.head() ? v.lift() : 0) || y + v.pitch() > (pos64)v.bottom())
         return false;
     const Row& r = v.slot(row);
     if (r.kind != Row::Item || r.accent || r.primary.empty())

@@ -278,6 +278,8 @@ int row_thumbs_x(Fonts& f, const Row& r);
 Rect divider_tile(Fonts& f, const Row& r, int top, int* w64 = nullptr);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    PressGlow* glow = nullptr, int64_t now = 0, bool focus_shown = false, int left = 0);
+bool draw_search_box(Canvas& c, Fonts& f, const std::string& q, int top, fx l, fx r, fx a, PressGlow* g, int64_t now);
+void warm_search_box(const std::string& query, std::vector<WarmText>& out);
 bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,

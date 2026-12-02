@@ -1865,7 +1865,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     app.set_artist_list(album_artist_list(snap));
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     auto row_y = [&](int row) {
-        return tok::page_contentTop + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2;
+        return app.hub().pane().top() + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2;
     };
     bool nosong = false;
     auto song_y = [&] {
@@ -3636,7 +3636,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     }
     bool nocard = kind == "nocard" || kind == "cardbad";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
-    bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
+    std::string band = kind == "searchband" && f.size() > 2 ? f[2] : "";
+    bool empty_hub =
+        (kind == "hub" && f.size() > 3 && f[2] == "empty") || band == "empty" || band == "playlistsnosongs";
     bool keep_lib = (!nocard || target == "queue") && !empty_hub;
     bool boot = kind == "mount" && f.size() > 2 && f[2].compare(0, 4, "boot") == 0;
     bool many = kind == "bookpage" && f.size() > 2 && f[2] == "six";
@@ -3646,7 +3648,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 dirs.root.c_str());
         return 1;
     }
-    std::shared_ptr<const Snapshot> snap = kind == "scan" || !keep_lib ? nullptr : Snapshot::load(dirs.data, &err);
+    std::shared_ptr<const Snapshot> snap =
+        kind == "scan" || band == "scan" || !keep_lib ? nullptr : Snapshot::load(dirs.data, &err);
     if (!keep_lib)
         app.set_library(Snapshot::empty());
     if (snap && !boot) {
@@ -7082,6 +7085,78 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             end = move(at, 3, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) +
                   num(1, 500);
         }
+    } else if (kind == "searchband") {
+        int pivot = band == "playlistsnosongs" ? kListPivot : band == "folderin" ? kFolderPivot : pivot_of(band);
+        if (pivot < 0 && f.size() > 3)
+            pivot = pivot_of(f[3]);
+        enter_hub(pivot < 0 ? kArtistPivot : pivot);
+        int at = 2600;
+        if (band == "nocard") {
+            app.set_sys(&shot_sys);
+            shot_sys.out = true;
+        } else if (band == "scan") {
+            acts.push_back({0, [&app](int) { app.set_scan(true, 0); }});
+        } else if (band == "folderin") {
+            acts.push_back({at, [&app](int t) {
+                                Hub& h = app.hub();
+                                if (!h.folders() || !h.folders()->dir(0).children)
+                                    return;
+                                h.pane().set_focus(h.row_of_folder(h.folders()->dir(0).child), 0, t, false);
+                                h.enter(t);
+                                h.invalidate();
+                            }});
+        } else if (band == "press") {
+            fx y = tok::page_contentTop + sz().rowHeight / 2;
+            acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(120), y}, t); }});
+        } else if (band == "scrolled" || band == "jumpfirst") {
+            acts.push_back({at, [&app](int) {
+                                ListView& l = app.hub().pane();
+                                l.scroll().set(std::min<pos64>(l.collapse() + 2 * l.pitch(), l.scroll().limit()));
+                                app.hub().invalidate();
+                            }});
+            if (band == "jumpfirst") {
+                acts.push_back({at + 200, [&app](int t) {
+                                    const SectionModel* m = app.hub().model();
+                                    for (int i = 0; m && i < kSectionCount; i++)
+                                        if (m->has(i)) {
+                                            app.hub().jump(i, t);
+                                            break;
+                                        }
+                                }});
+                at += 200 + (tok::motion_jumpScroll >> kFxBits);
+            }
+        } else if (band == "half") {
+            acts.push_back({at, [&app](int) {
+                                ListView& l = app.hub().pane();
+                                l.scroll().set(std::min<pos64>(l.collapse() / 2, l.scroll().limit()));
+                                app.hub().invalidate();
+                            }});
+        } else if (band == "thumb") {
+            int y0 = (int)(tok::page_contentTop >> kFxBits) + 150;
+            at = drag(at, 120, y0, line(120, y0, 120, y0 - 100, 5));
+        } else if (band == "t3top" || band == "t4top") {
+            auto y = std::make_shared<fx>(0);
+            acts.push_back({at, [&app, y](int) {
+                                ListView& l = app.hub().pane();
+                                const SectionModel* m = app.hub().model();
+                                for (int r = 2; m && r < m->count(); r++)
+                                    if (!m->is_letter(r, 0)) {
+                                        pos64 to = l.collapse() + (pos64)r * l.pitch();
+                                        l.scroll().set(std::min<pos64>(to, l.scroll().limit()));
+                                        *y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset() + l.pitch() / 2);
+                                        break;
+                                    }
+                                app.hub().invalidate();
+                            }});
+            acts.push_back({at + 400, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(120), *y}, t); }});
+            acts.push_back({at + 450, [&app, y](int t) { app.event({Ev::TouchUp, t, fx_int(120), *y}, t); }});
+            at += 450;
+            if (band == "t4top") {
+                acts.push_back({at + 2000, [&](int t) { app.back(t); }});
+                at += 2000;
+            }
+        }
+        end = at + num(1, 500);
     } else if (kind == "props") {
         enter_hub(kFolderPivot);
         int at = 2600;

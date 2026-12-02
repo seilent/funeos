@@ -41910,7 +41910,7 @@ void App::swipe_watch(const Event& in, int64_t now)
         edge_kept_ = edge_n_ = 0;
         edge_since_ = -1;
         edge_wait_ = 0;
-        swipe_peek_ = qp_front_ && menu_peek_hit(in);
+        swipe_peek_ = qp_front_ && e.x >= kHome.qp_w;
         swipe_.reset();
         swipe_over_ = Over::None;
         if (over_ != Over::None) {

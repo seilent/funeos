@@ -242,7 +242,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         const std::string& t = model_.items[(size_t)i];
         int w64 = clip_x * 64 - to64(tok::edge);
         if (split) {
-            std::vector<std::string> two = settings_title_split(f, sz().dialogItem, t);
+            std::vector<std::string> two = settings_title_split(f, sz().dialogItem, t, w64);
             if (f.width64(is, t.c_str()) > w64 && two.size() > 1 &&
                 f.width64(is, settings_wide_line(f, sz().dialogItem, two).c_str()) <= w64) {
                 cut[(size_t)i] = two[0].size();

@@ -243,9 +243,9 @@ FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k)
     L.update = tail == "update" || tail == "updateours";
     L.update_ours = tail == "updateours";
     L.not_listed = tail == "notlisted" ? 4096 : 0;
-    L.not_read = tail == "notread" || tail == "notreadtimed" ? 4096 : 0;
-    L.cut = tail == "notread";
-    L.timed = tail == "notreadtimed";
+    L.not_read = tail == "notread" || tail == "notreadtimed" || tail == "cuttimed" ? 4096 : 0;
+    L.cut = tail == "notread" || tail == "cuttimed";
+    L.timed = tail == "notreadtimed" || tail == "cuttimed";
     L.capped = tail == "capped" || tail == "cappedtimed";
     L.walk_timed = tail == "cappedtimed";
     L.recovery.name = std::string(board::kName) + ".upt";

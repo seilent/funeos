@@ -5959,15 +5959,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 pk.push_back(row("pin v0.4.10.12 4010012 v0.4.10", "v0.4.10.12"));
             FwList fl;
             fw_packages(fl, pk);
-            if (m == "notlisted" || m == "notread" || m == "notreadtimed" || m == "notreadpkg" || m == "notreadboth" ||
-                m == "capped" || m == "cappedtimed" || m == "empty") {
+            bool notread = m == "notread" || m == "notreadtimed" || m == "notreadpkg" || m == "notreadboth" ||
+                           m == "pkgtimed" || m == "cuttimed";
+            if (notread || m == "notlisted" || m == "capped" || m == "cappedtimed" || m == "empty") {
                 fl.record = true;
                 fl.not_listed = m == "notlisted" ? 4096 : 0;
-                fl.not_read =
-                    m == "notread" || m == "notreadtimed" || m == "notreadpkg" || m == "notreadboth" ? 4096 : 0;
-                fl.cut = m == "notread" || m == "notreadboth";
-                fl.pkg_cut = m == "notreadpkg" || m == "notreadboth";
-                fl.timed = m == "notreadtimed";
+                fl.not_read = notread ? 4096 : 0;
+                fl.cut = m == "notread" || m == "notreadboth" || m == "cuttimed";
+                fl.pkg_cut = m == "notreadpkg" || m == "notreadboth" || m == "pkgtimed";
+                fl.timed = m == "notreadtimed" || m == "pkgtimed" || m == "cuttimed";
                 fl.capped = m == "capped" || m == "cappedtimed";
                 fl.walk_timed = m == "cappedtimed";
                 if (m == "empty") {

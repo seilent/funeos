@@ -380,7 +380,7 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
         if (nl == std::string::npos) {
             ls = wrap_lines(fonts_, ts, line_, room64, 2);
             if (split_ && ls.size() > 1) {
-                std::vector<std::string> two = settings_title_split(fonts_, role::listCount, line_);
+                std::vector<std::string> two = settings_title_split(fonts_, role::listCount, line_, room64);
                 const std::string& wide = settings_wide_line(fonts_, role::listCount, two);
                 if (two.size() > 1 && fonts_.width64(ts, wide.c_str()) <= room64)
                     ls = two;

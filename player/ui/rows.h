@@ -282,7 +282,7 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
                                               const std::string& value, bool editable = true, bool mixed = false);
-std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const std::string& title);
+std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const std::string& title, int comma64 = 0);
 std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
                                               const std::vector<std::string>& values, bool editable = true,
                                               bool mixed = false);

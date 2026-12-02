@@ -1004,6 +1004,7 @@ void Rescue::list_read(const VerbDone& d)
     std::string kt = env_.card + "/" + krec_.twin;
     int64_t ksize = !krec_.twin.empty() && lstat(kt.c_str(), &ks) == 0 ? (int64_t)ks.st_size : -1;
     fw_collect(fw_, got, krec_.twin.empty() ? nullptr : &krec_, build_, ksize);
+    fw_.timed = fw_.timed && d.bound;
     for (const FwImage& m : fw_.rows) {
         if (m.known)
             view_.k_version = m.title;

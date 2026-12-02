@@ -8,7 +8,7 @@ if [[ $1 =~ ^v(0|[1-9][0-9]{0,3})\.$n\.$n(\.([1-9][0-9]{0,2}))?$ ]]; then
     if [[ -z ${BASH_REMATCH[4]} ]]; then
         seq=$((b <= 4005 ? b : 1000 * b))
     else
-        seq=$((b >= 4005 ? 1000 * b + BASH_REMATCH[5] : 0))
+        seq=$((b >= 4006 || (b == 4005 && BASH_REMATCH[5] == 1) ? 1000 * b + BASH_REMATCH[5] : 0))
     fi
     ((seq <= 4294967295)) && { echo "$seq"; exit 0; }
 fi

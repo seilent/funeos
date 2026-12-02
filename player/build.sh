@@ -78,6 +78,8 @@ fi
 asan=${FUNEOS_ASAN:-0}
 tsan=${FUNEOS_TSAN:-0}
 seq=$("$repo/build/sign/fwseq.sh" "$version")
+[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ && $seq == 0 ]] &&
+    { echo "build.sh: FUNEOS_VERSION $version is a release version fwseq.sh refuses (seq 0)" >&2; exit 2; }
 testkey=${FUNEOS_SIG_TESTKEY:-0} fwtest=${FUNEOS_SIG_FWTEST:-0}
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
 [[ $fwtest == 0 || $fwtest == 1 ]] || { echo "build.sh: FUNEOS_SIG_FWTEST $fwtest, want 0 or 1" >&2; exit 2; }

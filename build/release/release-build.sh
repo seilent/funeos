@@ -12,6 +12,8 @@ rev=$(awk '$1 == "rev" {print $2}' "$f")
 version=$(awk '$1 == "version" {print $2}' "$f")
 utc=$(awk '$1 == "utc" {print $2}' "$f")
 [[ $rev =~ ^[0-9a-f]{40}$ && -n $version && $utc =~ ^[0-9]+$ ]] || die "bad $f"
+[[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ || $("$repo/build/sign/fwseq.sh" "$version") != 0 ]] ||
+    die "the mirror's version $version is a release version fwseq.sh refuses (seq 0)"
 [[ -n ${FUNEOS_CACHE:-} ]] || die "set FUNEOS_CACHE to this mirror's own cache"
 "$repo/player/dev/mapkeep.sh" --store > /dev/null || die "no map store"
 [[ -z ${FUNEOS_R1_CODEC:-} ]] || die "FUNEOS_R1_CODEC '$FUNEOS_R1_CODEC' is for dev images only"

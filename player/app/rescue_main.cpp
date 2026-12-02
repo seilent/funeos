@@ -203,16 +203,16 @@ FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k)
 {
     FwList L;
     L.record = tail != "norecord" && tail != "old";
-    k = {board::kName, std::string(32, 'c'), std::string(board::kName) + ".upt.v0.4.3-0123abcd.bak",
+    k = {board::kName, std::string(32, 'c'), std::string(board::kName) + ".upt.v0.4.5-0123abcd.bak",
          std::string(32, 'd'), std::string(32, 'e')};
     std::vector<FwImage> imgs;
     if (tail != "empty") {
-        imgs = {shot_image("v1-v0.5.1.upt", "v0.5.1", FwClass::Signed, 5001, false, false, 'a'),
-                shot_image("fw/v1-v0.5.0.upt", "v0.5.0", FwClass::Signed, 5000, false, false, 'b'),
-                shot_image("old/v1-v0.4.2.upt", "v0.4.2", FwClass::Signed, 4002, true, false, 'f'),
-                shot_image("test/v1-v0.5.1-12-g1a2b3c4.upt", "v0.5.1-12-g1a2b3c4", FwClass::Signed, 5001, false, true,
-                           '1'),
-                shot_image("dev/v1-dev.upt", "v0.5.2", FwClass::Unsigned, 5002, false, false, '2')};
+        imgs = {shot_image("v1-v0.6.0.upt", "v0.6.0", FwClass::Signed, 6000000, false, false, 'a'),
+                shot_image("fw/v1-v0.5.0.upt", "v0.5.0", FwClass::Signed, 5000000, false, false, 'b'),
+                shot_image("old/v1-v0.4.4.upt", "v0.4.4", FwClass::Signed, 4004, true, false, 'f'),
+                shot_image("test/v1-v0.6.0-12-g1a2b3c4.upt", "v0.6.0-12-g1a2b3c4", FwClass::Signed, 6000000, false,
+                           true, '1'),
+                shot_image("dev/v1-dev.upt", "v0.7.0", FwClass::Unsigned, 7000000, false, false, '2')};
         if (tail == "more")
             for (int i = 2; i < 8; i++)
                 imgs.push_back(shot_image(("fw/v1-v0.3." + std::to_string(i) + ".upt").c_str(),
@@ -220,13 +220,13 @@ FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k)
                                           true, false, (char)('3' + i)));
     }
     if (tail == "root") {
-        FwImage r = shot_image("v1.upt", "v0.6.0", FwClass::Signed, 6000, false, false, '9');
+        FwImage r = shot_image("v1.upt", "v0.8.0", FwClass::Signed, 8000000, false, false, '9');
         r.root = true;
         imgs.push_back(r);
         v.k = RescueK::Restore;
     }
     if (L.record) {
-        FwImage t = shot_image(k.twin.c_str(), "v0.4.3", FwClass::Signed, 4003, true, false, 'e');
+        FwImage t = shot_image(k.twin.c_str(), "v0.4.5", FwClass::Signed, 4005, true, false, 'e');
         t.known = true;
         imgs.push_back(t);
     } else {
@@ -355,11 +355,11 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             fw = FwList();
             v.k = RescueK::None;
         }
-        const char* want = fwcase == "update" || fwcase == "norecord" ? "v1-v0.5.1.upt"
-                           : fwcase == "older" || fwcase == "nocardfw" ? "old/v1-v0.4.2.upt"
-                           : fwcase == "test" || fwcase == "testnoid"  ? "test/v1-v0.5.1-12-g1a2b3c4.upt"
+        const char* want = fwcase == "update" || fwcase == "norecord" ? "v1-v0.6.0.upt"
+                           : fwcase == "older" || fwcase == "nocardfw" ? "old/v1-v0.4.4.upt"
+                           : fwcase == "test" || fwcase == "testnoid"  ? "test/v1-v0.6.0-12-g1a2b3c4.upt"
                            : fwcase == "unsigned" || fwcase == "unknownkey" ? "dev/v1-dev.upt"
-                           : fwcase == "damaged"   ? "v1-v0.5.1.upt"
+                           : fwcase == "damaged"   ? "v1-v0.6.0.upt"
                            : fwcase == "reinstall" ? "fw/v1-v0.5.0.upt"
                                                    : "";
         for (FwImage& m : fw.rows)
@@ -448,14 +448,14 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                          {{"backup to card", "funeos/eq/custom.ini"}});
     } else if (stem == "install" || stem == "install-player") {
         page.status_page("recovery", "still working 40 s. keep the card in",
-                         {{stem == "install" ? "installing v0.5.1" : "installing fune v0.4.8", ""}});
+                         {{stem == "install" ? "installing v0.6.0" : "installing fune v0.5.1", ""}});
     } else if (head == "toast") {
         VerbDone d;
         bool logs = tail == "fulllogs" || tail == "fulllogsfull", pl = tail == "player";
         bool bi = tail == "builtin" || tail == "builtinfail";
         d.rc = tail == "fail" || tail == "flash" || tail == "fulllogsfull" || pl || tail == "builtinfail" ? 1 : 0;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
-                : tail == "flash"        ? "cardfw: v0.5.1 not installed: card full, needs 60 MB\n"
+                : tail == "flash"        ? "cardfw: v0.6.0 not installed: card full, needs 60 MB\n"
                 : pl                     ? "space\n"
                 : tail == "builtin"      ? "removed\n"
                 : tail == "builtinfail"  ? "busy\n"
@@ -464,8 +464,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                                          : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
         std::string l, sub;
         rescue_toast(tail == "flash" ? "flash" : pl ? "plinstall" : bi ? "builtin" : logs ? "fulllogs" : "backup",
-                     tail == "flash" ? "v0.5.1"
-                     : pl            ? "fune v0.4.8"
+                     tail == "flash" ? "v0.6.0"
+                     : pl            ? "fune v0.5.1"
                      : bi            ? "built in player"
                      : logs          ? "copy full logs"
                                      : "backup to card",

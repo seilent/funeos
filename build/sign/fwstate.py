@@ -247,13 +247,31 @@ def pin_bytes(value):
 
 
 def plsign(a):
+    form = r"v([0-9]+)\.([0-9]+)\.([0-9]+)(\.[0-9]+)?"
+    v, p = re.fullmatch(form, a.version), re.fullmatch(form, a.pinver)
+    if not v or not v[4] and v[3] == "0":
+        fail(f"version {a.version!r}: want a player update vX.Y.Z with Z above 0 or a hotfix vX.Y.Z.N")
+    if not p or not p[4] and p[3] != "0":
+        fail(f"pin version {a.pinver!r}: want an image vX.Y.0 or vX.Y.Z.N")
+    n, q = fwseq(a.version), fwseq(a.pinver)
+    if n == 0:
+        fail(f"version {a.version} gives no seq")
+    if n < 5000000:
+        fail(f"version {a.version} seq {n} is under 5000000, the first player update is v0.5.1")
+    if a.seq != n:
+        fail(f"seq {a.seq} is not fwseq.sh's {n} for {a.version}")
+    if q == 0:
+        fail(f"pin version {a.pinver} gives no seq")
+    if q >= n:
+        fail(f"pin version {a.pinver} seq {q} is not below {a.version}'s {n}")
+    if q // 1000000 != n // 1000000:
+        fail(f"pin version {a.pinver} is not of {a.version}'s image line {n // 1000000}")
+    head = text("board", a.board, 16) + text("version", a.version, 64) + struct.pack("<I", a.seq)
+    pin = pin_bytes(a.pin) + text("pin version", a.pinver, 64)
+    size, sha = sha256_file(a.elf)
     point = public_point(a.key)
     kid = hashlib.sha256(point).digest()[:8]
-    size, sha = sha256_file(a.elf)
-    if not 0 <= a.seq <= 0xFFFFFFFF:
-        fail(f"seq {a.seq} out of range")
-    body = b"FNPLSIG1" + kid + text("board", a.board, 16) + text("version", a.version, 64) + struct.pack("<I", a.seq)
-    body += pin_bytes(a.pin) + text("pin version", a.pinver, 64) + struct.pack("<Q", size) + sha
+    body = b"FNPLSIG1" + kid + head + pin + struct.pack("<Q", size) + sha
     write(a.out, body + signed_by(a.key, PL_TAG, body))
     print(f"fwstate.py: {a.out} key {kid.hex()} board {a.board} version {a.version} seq {a.seq} pin {a.pin} "
           f"pin version {a.pinver} size {size} sha256 {sha.hex()}")
@@ -462,14 +480,14 @@ def plvectors(a):
     kid = {s: hashlib.sha256(p).digest()[:8] for s, p in points.items()}
     elf = b"\x7f" * 4096
     sha = hashlib.sha256(elf).digest()
-    pinver = "v0.4.7"
+    pinver = "v0.5.0"
     pin = hashlib.md5(pinver.encode()).digest()
-    seq = fwseq("v0.4.8")
+    seq = fwseq("v0.5.1")
 
     def label(v):
         return bytes([len(v)]) + v
 
-    def body(board=b"v1", version=b"v0.4.8", n=seq, pv=pinver.encode(), seed="funeos-fw-test-1"):
+    def body(board=b"v1", version=b"v0.5.1", n=seq, pv=pinver.encode(), seed="funeos-fw-test-1"):
         return (b"FNPLSIG1" + kid[seed] + label(board) + label(version) + struct.pack("<I", n) + pin + label(pv) +
                 struct.pack("<Q", len(elf)) + sha)
 
@@ -482,12 +500,13 @@ def plvectors(a):
     plain = signed(body())
     pb, ps = plain[:-64], plain[-64:]
     high = (EC_N - int.from_bytes(ps[32:], "big")).to_bytes(32, "big")
-    fwbody = b"FNFWSIG1" + kid["funeos-fw-test-1"] + label(b"v1") + label(b"v0.4.8") + struct.pack("<IQ", seq, len(elf))
+    fwbody = b"FNFWSIG1" + kid["funeos-fw-test-1"] + label(b"v1") + label(b"v0.5.1") + struct.pack("<IQ", seq, len(elf))
     flip = bytearray(pb)
-    flip[pb.index(b"v0.4.8") + 5] ^= 1
+    flip[pb.index(b"v0.5.1") + 5] ^= 1
     cases = [
         ("ok", "plain", plain),
-        ("ok", "hotfix", signed(body(version=b"v0.4.8.1", n=fwseq("v0.4.8.1")))),
+        ("ok", "hotfix", signed(body(version=b"v0.5.1.1", n=fwseq("v0.5.1.1")))),
+        ("ok", "hotfix-z0", signed(body(version=b"v0.5.0.1", n=fwseq("v0.5.0.1")))),
         ("ok", "key2", signed(body(seed="funeos-fw-test-2"), seed="funeos-fw-test-2")),
         ("ok", "r-high", signed(pb, lambda r, s: r[0] >= 0x80 and low(s))),
         ("ok", "r-lead0", signed(pb, lambda r, s: r[0] == 0 and low(s))),
@@ -504,7 +523,7 @@ def plvectors(a):
         ("key", "unknown", signed(body(seed="funeos-fwother-test-1"), seed="funeos-fwother-test-1")),
         ("layout", "fwsig", signed(fwbody + sha, tag=TAG)),
         ("layout", "version65", signed(body(version=b"v" + b"a" * 64))),
-        ("layout", "version-ctl", signed(body(version=b"v0.4.8\x01"))),
+        ("layout", "version-ctl", signed(body(version=b"v0.5.1\x01"))),
         ("layout", "version-empty", signed(body(version=b""))),
         ("layout", "board-empty", signed(body(board=b""))),
         ("layout", "board17", signed(body(board=b"v" * 17))),

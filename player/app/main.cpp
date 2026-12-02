@@ -5858,9 +5858,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 if (m == "long")
                     app.set_about("v0.2.0-96-g09282bc-dirty", "/usr/bin/funeos", dirs.root);
                 if (m == "package") {
-                    app.set_about("v0.4.8", "/data/funeos/player/funeos", dirs.root);
+                    app.set_about("v0.5.1", "/data/funeos/player/funeos", dirs.root);
                     app.set_package(true);
-                    shot_sys.fw_ver = "v0.4.7";
+                    shot_sys.fw_ver = "v0.5.0";
                     if (f.size() > 4 && f[4] == "low")
                         acts.push_back({100, [&app](int t) { app.set_unit_low(true, t); }});
                 }
@@ -5997,9 +5997,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         } else if (how == "package" || how == "builtin") {
             std::string m = f.size() > 3 ? f[3] : "";
             app.set_sys(&shot_sys);
-            app.set_about("v0.4.8.2", "/data/funeos/player/funeos", dirs.root);
+            app.set_about("v0.5.1.2", "/data/funeos/player/funeos", dirs.root);
             app.set_package(true);
-            shot_sys.fw_ver = "v0.4.7";
+            shot_sys.fw_ver = "v0.5.0";
             shot_sys.fw_checks = m == "checking";
             auto row = [](const char* line, const char* v) {
                 FwImage r;
@@ -6009,12 +6009,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 fw_pl_read(line, r);
                 return r;
             };
-            std::vector<FwImage> pk = {row("pin v0.5.0 5000000 v0.4.9", "v0.5.0"),
-                                       row("ok v0.4.8.3 4008003 v0.4.7", "v0.4.8.3"),
-                                       row("ok v0.4.8.2 4008002 v0.4.7", "v0.4.8.2"),
-                                       row("older v0.4.8.1 4008001 v0.4.7", "v0.4.8.1")};
+            std::vector<FwImage> pk = {row("pin v0.6.1 6001000 v0.6.0", "v0.6.1"),
+                                       row("ok v0.5.1.3 5001003 v0.5.0", "v0.5.1.3"),
+                                       row("ok v0.5.1.2 5001002 v0.5.0", "v0.5.1.2"),
+                                       row("older v0.5.1.1 5001001 v0.5.0", "v0.5.1.1")};
             if (m == "long")
-                pk.push_back(row("pin v0.4.10.12 4010012 v0.4.10", "v0.4.10.12"));
+                pk.push_back(row("pin v0.5.10.12 5010012 v0.5.0.1", "v0.5.10.12"));
             FwList fl;
             fw_packages(fl, pk);
             bool notread = m == "notread" || m == "notreadtimed" || m == "notreadpkg" || m == "notreadboth" ||
@@ -6031,8 +6031,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 if (m == "empty") {
                     FwImage k;
                     k.known = true;
-                    k.title = "fune v0.4.7";
-                    k.name = std::string(board::kName) + ".upt.v0.4.7-0123abcd.bak";
+                    k.title = "fune v0.4.5";
+                    k.name = std::string(board::kName) + ".upt.v0.4.5-0123abcd.bak";
                     k.path = k.name;
                     fl.rows = {k};
                 }
@@ -6056,7 +6056,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({at, [&app](int t) {
                                     SysEvent e{SysEvent::UpdateFailed};
                                     e.update = UpdateNote::Result;
-                                    std::pair<std::string, std::string> r = fw_pl_result("fune v0.4.8 installed");
+                                    std::pair<std::string, std::string> r = fw_pl_result("fune v0.5.1 installed");
                                     e.upt.title = r.first;
                                     e.upt.other = r.second;
                                     app.sys_event(e, t);

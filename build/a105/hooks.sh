@@ -432,6 +432,8 @@ EOF
                     note=", test signed"
                     ver=
                     [[ -f $repo/.funeos-release ]] && ver=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
+                    [[ ! ${ver%%-*} =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ||
+                        $("$repo/build/sign/fwseq.sh" "${ver%%-*}") != 0 ]] || ver=
                     python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"
                     python3 "$repo/build/sign/fwstate.py" sign --key "$dir/fw-test.pem" --board a105 --version "${ver:-dev}" \
                         --seq 0 --image "$upt" --out "$upt.sig" > /dev/null

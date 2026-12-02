@@ -41,9 +41,9 @@ trait kKeyRingCw -1
 trait kKeyRingCcw -1
 trait kRingPairMs 0
 trait kKeyPrev 165
-trait kKeyPlay 164
+trait kKeyPlay 116
 trait kKeyNext 163
-trait kKeyPower 116
+trait kKeyPower 164
 trait kKeyVolUp 115
 trait kKeyVolDown 114
 trait kKeyMap Icons

@@ -1204,7 +1204,7 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             c.transport = "A2DP-sink";
             c.running = true;
             if (has("codec") || has("story"))
-                c.codec = "AAC";
+                c.codec = has("ldac") ? "LDAC" : "AAC";
             m.pcms.push_back(c);
         }
         if (phone && !has("acl")) {

@@ -5,6 +5,8 @@
 
 namespace fd {
 
+inline constexpr bool kAccentOffDefault = true;
+
 enum class Scheme : uint8_t { Dark, Light, Black };
 
 inline constexpr int kHueCount = (int)(tok::accent_hueCount >> 16);

@@ -191,7 +191,8 @@ done
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=("${black_list[@]}" settings:2500:bgpick
     settings:2500:bgpick:accentoff t3:450 settings:500:editkey:background t4h:2500 saver:4000:home
     saver:4000:photo:dark lock:500:bare t8qp:300 t8qp:1500 home:bgdefault settings:1200:pivot:display:bgdefault
-    settings:500:editkey:background:bgdefault)
+    settings:500:editkey:background:bgdefault settings:1200:pivot:display:accentdefault seek:500:200:accentdefault
+    settings:500:accent:accentdefault)
 search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
     search:500:play search:500:playalbums)

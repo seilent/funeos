@@ -105,6 +105,7 @@
 #include "../ui/recoveryrun.h"
 #include "../ui/setuppage.h"
 #endif
+#include "../ui/accent.h"
 #include "../ui/app.h"
 #include "../ui/fill.h"
 #include "../ui/player.h"

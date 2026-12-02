@@ -13,6 +13,7 @@
 #include "../sys/ledstate.h"
 #include "../sys/usb.h"
 #include "navkind.h"
+#include "palette.h"
 #include "steps.h"
 #include "tokens.h"
 
@@ -51,7 +52,7 @@ struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;
     int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
-    bool accent_off = false;
+    bool accent_off = kAccentOffDefault;
     Background background = board::kBackgroundRow ? Background::Black : Background::Gray;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
     SaverMode saver_mode = SaverMode::On;

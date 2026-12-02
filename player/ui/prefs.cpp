@@ -563,7 +563,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     Prefs p;
     PrefsRead r;
     bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
-    bool prompt_default = false, has_seconds = false;
+    bool prompt_default = false, has_seconds = false, has_off = false, has_hue = false;
     int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0;
     size_t at = 0;
     while (at < text.size()) {
@@ -654,8 +654,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                 if (v == kBackgrounds[i])
                     p.background = (Background)i;
         } else if (k == "accentOff") {
-            if (v == "on" || v == "off")
+            if (v == "on" || v == "off") {
                 p.accent_off = v == "on";
+                has_off = true;
+            }
         } else if (k == "saverMode") {
             for (size_t i = 0; i < std::size(kSaverModes); i++)
                 if (v == kSaverModes[i]) {
@@ -799,6 +801,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             p.volume_step = step_nearest(token_steps(tok::settings_volumeSteps), n);
         } else if (k == "accentHue") {
             p.accent_hue = hue_on_grid(n);
+            has_hue = true;
         } else if (k == "brightness") {
             p.brightness = step_nearest(token_steps(tok::settings_brightnessSteps), n);
         } else if (k == "saverSeconds") {
@@ -840,6 +843,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     };
     if (!r.saver_mode && has_seconds)
         p.saver_mode = seconds_in > 0 ? SaverMode::On : SaverMode::Off;
+    if (has_hue && !has_off)
+        p.accent_off = false;
     if (!prompt_default && (p.usb_mode == UsbMode::Storage || p.usb_mode == UsbMode::Dock))
         p.usb_mode = UsbMode::Prompt;
     if (has_max)

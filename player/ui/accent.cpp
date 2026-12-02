@@ -13,7 +13,7 @@ namespace {
 constexpr int kStep = (int)(tok::accent_hueStep >> 16);
 
 int g_hue = (int)(tok::accent_hueDefault >> 16);
-bool g_off = false;
+bool g_off = kAccentOffDefault;
 
 }
 

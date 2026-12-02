@@ -14,6 +14,12 @@ namespace {
 
 constexpr size_t kMagicLen = 8, kEntriesAt = 24, kCrcAt = kUptHead - 4;
 constexpr size_t kChunk = 1u << 20, kChangeAt = kMagicLen + 4, kChangeText = 40, kChangeRun = 3, kChangeVersions = 16;
+constexpr size_t kA105ChangeMax = 3672;
+
+constexpr size_t slot_at(const UptBoard& b) { return kEntriesAt + b.entries * kUptEntrySize + kUptRelease; }
+
+static_assert(slot_at(kA105Board) + kChangeAt <= kCrcAt && slot_at(kA30Board) + kChangeAt <= kCrcAt);
+static_assert(kCrcAt - slot_at(kA105Board) - kChangeAt == kA105ChangeMax);
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -121,7 +127,7 @@ std::string upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard& b,
     size_t release_at = kEntriesAt + b.entries * kUptEntrySize;
     if (!padded(raw + release_at, kUptRelease, out.release) || out.release.empty())
         return "bad release name";
-    if (!change_block_ok(raw + release_at + kUptRelease, kCrcAt - release_at - kUptRelease, b.changes))
+    if (!change_block_ok(raw + slot_at(b), kCrcAt - slot_at(b), b.changes))
         return "bad header padding";
     if (file_size > b.total)
         return "container of " + std::to_string(file_size) + " bytes";

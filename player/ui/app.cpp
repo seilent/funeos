@@ -15481,7 +15481,7 @@ void App::eq_sheet_act(EqPane::Act a, int64_t now)
 void App::row_menu(const RowItem& focus, int64_t now)
 {
     std::vector<std::string> values;
-    std::vector<bool> mixed;
+    std::vector<bool> mixed, paths;
     sheet_verbs_.clear();
     int lines = 0, at = -1;
     for (size_t i = 0; i < row_items_.size(); i++) {
@@ -15489,6 +15489,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
         sheet_verbs_.push_back(it.title);
         values.push_back(it.value);
         mixed.push_back(it.mixed);
+        paths.push_back(it.key == SettingsPage::Key::Binary);
         lines += it.line;
         if (!it.line && it.same(focus))
             at = (int)i;
@@ -15497,6 +15498,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
     sheet_.lead = ro ? 0 : lines;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, ro, -1, false, sheet_.lead);
     menu_.cells(std::move(values), std::move(mixed), row_edit(row_items_));
+    menu_.path_rows(std::move(paths));
     if (sheet_.playlists)
         menu_.mark(through_mark(row_items_));
     if (at >= 0)

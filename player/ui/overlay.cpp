@@ -87,6 +87,17 @@ size_t wrap_at(Fonts& f, const TextStyle& s, const std::string& t, int width64)
     return fit_bytes(f, s, t, width64);
 }
 
+size_t wrap_at_slash(Fonts& f, const TextStyle& s, const std::string& t, int width64)
+{
+    size_t k = 0;
+    for (size_t p = t.find('/', 1); p != std::string::npos; p = t.find('/', p + 1)) {
+        if (f.width64(s, t.substr(0, p + 1).c_str()) > width64)
+            break;
+        k = p + 1;
+    }
+    return k > 0 && f.width64(s, t.c_str() + k) <= width64 ? k : 0;
+}
+
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
 int share_ms(fx t, fx share) { return (int)((int64_t)ms_of(t) * share / kOne); }
@@ -130,6 +141,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     mark_ = edit_ = -1;
     values_.clear();
     mixed_.clear();
+    paths_.clear();
     wraps_.clear();
     subs_.clear();
     swatches_.clear();
@@ -218,7 +230,9 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         int w64 = clip_x * 64 - to64(tok::edge);
         if (f.width64(ms, t.c_str()) <= w64)
             continue;
-        size_t k = wrap_at(f, ms, t, w64);
+        size_t k = (size_t)i < paths_.size() && paths_[(size_t)i] ? wrap_at_slash(f, ms, t, w64) : 0;
+        if (k == 0)
+            k = wrap_at(f, ms, t, w64);
         if (k == 0)
             continue;
         cut[(size_t)i] = k;

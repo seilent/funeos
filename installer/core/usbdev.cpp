@@ -37,7 +37,7 @@ UsbError err(int r)
     }
 }
 
-bool wanted(uint16_t vid) { return vid == 0x054c || vid == 0x18d1 || vid == 0x0525; }
+bool wanted(uint16_t vid) { return vid == 0x054c || vid == 0x18d1 || vid == 0x0525 || vid == kMtkVid; }
 
 bool recovery_id(const libusb_device_descriptor& dd)
 {
@@ -145,8 +145,8 @@ public:
             }
             libusb_device_handle* own = h_ && libusb_get_device(h_) == dev ? h_ : nullptr;
             libusb_device_handle* h = own;
-            int r = h ? 0 : libusb_open(dev, &h);
-            if (r == 0) {
+            int r = h || dd.idVendor == kMtkVid ? 0 : libusb_open(dev, &h);
+            if (h) {
                 read_string(h, dd.iSerialNumber, u.serial, &u.serial_error);
                 if (recovery_id(dd)) {
                     read_string(h, dd.iManufacturer, u.manufacturer);
@@ -154,7 +154,7 @@ public:
                 }
                 if (h != own)
                     libusb_close(h);
-            } else {
+            } else if (r != 0) {
                 u.access = err(r);
 #ifdef _WIN32
                 if (r == LIBUSB_ERROR_NOT_FOUND && u.iface(0xff, 0x42, 0x01))

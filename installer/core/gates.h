@@ -28,6 +28,7 @@ enum class Gate {
     One,
     Same,
     NotA105,
+    OtherBoard,
     Wait,
 };
 

@@ -14,11 +14,25 @@ constexpr uint16_t kSonyVid = 0x054c, kGoogleVid = 0x18d1, kUbootVid = 0x0525, k
 constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0x4ee2, kA105Bcd = 0x101;
 constexpr uint16_t kStockMtpPid = 0x0cf3, kStockAdbPid = 0x0d00;
 constexpr uint16_t kStockAdbPids[] = {0x0cf2, 0x0cf6, kStockAdbPid};
+constexpr uint16_t kMtkVid = 0x0e8d, kMtkPid = 0x2000, kA30Bcd = 0x102;
+constexpr uint16_t kA30SonyPids[] = {0x0bbf, 0x0b8b, 0x0b8d};
 constexpr uint64_t kStatusAllowMs = 10000;
 constexpr size_t kCidLen = 16;
 constexpr const char* kA30Prefix = "a30-";
 
-enum class UnitKind { None, StockMtp, StockAdb, StockRecovery, Fastboot, Funeos, FuneosNoAdb };
+enum class UnitKind {
+    None,
+    StockMtp,
+    StockAdb,
+    StockRecovery,
+    Fastboot,
+    Funeos,
+    FuneosNoAdb,
+    A30Sony,
+    A30Funeos,
+    A30Download
+};
+enum class Board { Any, A105, A30 };
 
 struct UnitPick {
     std::string state;
@@ -30,9 +44,11 @@ struct UnitPick {
 constexpr const char* kNoAdbNote = "On the player: set settings > CONNECT > USB DEBUGGING to ON";
 const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
+Board unit_board(UnitKind k);
 bool stock_pid(uint16_t pid);
+bool serial_form(const std::string& s);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
-                   bool loader_busy);
+                   bool loader_busy, Board run);
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why);
 std::string unit_tail(const UsbDevice& d);
 std::string a30_key(const uint8_t* cid, std::string& why);

@@ -53,6 +53,7 @@ const Row kRows[] = {
     {Gate::Same, "G_SAME",
      "This is another player (serial {0}). Connect the player you started with, or start over with this one."},
     {Gate::NotA105, "G_NOT_A105", "This is not an NW-A105."},
+    {Gate::OtherBoard, "G_OTHER_BOARD", "This is not the player this run is for. Disconnect it."},
     {Gate::Wait, "", "{0}"},
 };
 

@@ -600,30 +600,44 @@ void Flow::note(const std::string& text)
 
 void Flow::none_line(const std::string& text) { none_ = text; }
 
+Board Flow::run_board() const
+{
+    if (a30_flow())
+        return Board::A30;
+    return want_ != "install" || !io_.release_a30 || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
+}
+
 Seen Flow::look()
 {
     Seen s;
     bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
-    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader);
+    Board run = run_board();
+    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader, run);
     if (!p.state.empty()) {
         s.state = p.state;
         s.why = p.why;
         return s;
     }
     const UsbDevice& d = p.dev;
+    Board board = unit_board(p.kind);
+    if (run != Board::Any && board != run) {
+        s.state = "other-board";
+        s.dev = d;
+        return s;
+    }
     std::string mine = serial_.size() >= 4 ? serial_.substr(serial_.size() - 4) : "";
     for (char& c : mine)
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
     UnitKind k = p.kind;
-    bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && d.serial.size() > 4;
+    bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos && d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
         s.dev = d;
         return s;
     }
-    if (d.access == UsbError::Access && k != UnitKind::StockRecovery) {
+    if (d.access == UsbError::Access && k != UnitKind::StockRecovery && board != Board::A30) {
 #ifdef _WIN32
         s.state = "busy";
 #else
@@ -632,7 +646,7 @@ Seen Flow::look()
         return s;
     }
     if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
-        k != UnitKind::FuneosNoAdb) {
+        k != UnitKind::FuneosNoAdb && board != Board::A30) {
         s.state = "nodriver";
         s.dev = d;
         return s;
@@ -669,6 +683,8 @@ Flow::Step Flow::wait_state(const Seen& s)
         show(Gate::One);
     else if (s.state == "other-serial")
         show(Gate::Same, {s.dev.serial});
+    else if (s.state == "other-board")
+        show(Gate::OtherBoard);
     else if (s.state == "noperm")
         show(Gate::Udev, {udev_command()});
     else if (s.state == "busy")
@@ -1361,6 +1377,8 @@ Flow::Step Flow::dispatch(const Seen& s)
     none_since_ = 0;
     if (s.kind != UnitKind::Funeos)
         loader_at_ = 0;
+    if (unit_board(s.kind) == Board::A30)
+        return told(Outcome::Stopped, "other_board", gate_text(Gate::OtherBoard), state_name());
     if (want_ == "install" && !io_.release_a105)
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
     if (s.kind == UnitKind::FuneosNoAdb)
@@ -1453,6 +1471,9 @@ Flow::Step Flow::dispatch(const Seen& s)
     case UnitKind::Funeos:
         return funeos_step(s);
     case UnitKind::FuneosNoAdb:
+    case UnitKind::A30Sony:
+    case UnitKind::A30Funeos:
+    case UnitKind::A30Download:
     case UnitKind::None:
         break;
     }

@@ -27,11 +27,6 @@ std::string trim(std::string s)
     return s;
 }
 
-bool serial_form(const std::string& s)
-{
-    return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
 uint8_t crc7(const uint8_t* p, size_t n)
 {
     uint8_t c = 0;
@@ -64,6 +59,17 @@ bool a105_ids(const UsbDevice& d)
     if (d.vid == kSonyVid)
         return stock_pid(d.pid);
     return d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && d.bcd == kA105Bcd;
+}
+
+bool a30_sony_pid(uint16_t pid)
+{
+    return std::find(std::begin(kA30SonyPids), std::end(kA30SonyPids), pid) != std::end(kA30SonyPids);
+}
+
+bool a30_ids(const UsbDevice& d)
+{
+    return (d.vid == kSonyVid && a30_sony_pid(d.pid)) ||
+           (d.vid == kGoogleVid && d.pid == kFuneosPid && d.bcd == kA30Bcd) || (d.vid == kMtkVid && d.pid == kMtkPid);
 }
 
 bool known_serial(const UsbDevice& d, const std::string& data, const std::string& bound, std::string& why)
@@ -108,7 +114,8 @@ std::string busy_loader_serial(const std::string& data, bool lock, std::string& 
     for (const std::string& serial : units) {
         std::string path = path_join(unit_dir(data, serial), kJournalFile), why;
         Journal j;
-        if (file_exists(path) && (!j.open(path, why) || journal_unlock_running(j) || (lock && journal_lock_running(j))))
+        if (serial_form(serial) && file_exists(path) &&
+            (!j.open(path, why) || journal_unlock_running(j) || (lock && journal_lock_running(j))))
             return serial;
     }
     return "";
@@ -376,8 +383,39 @@ const char* unit_kind_name(UnitKind k)
         return "funeos";
     case UnitKind::FuneosNoAdb:
         return "funeos-noadb";
+    case UnitKind::A30Sony:
+        return "a30-sony";
+    case UnitKind::A30Funeos:
+        return "a30-funeos";
+    case UnitKind::A30Download:
+        return "a30-download";
     }
     return "none";
+}
+
+Board unit_board(UnitKind k)
+{
+    switch (k) {
+    case UnitKind::None:
+        return Board::Any;
+    case UnitKind::A30Sony:
+    case UnitKind::A30Funeos:
+    case UnitKind::A30Download:
+        return Board::A30;
+    case UnitKind::StockMtp:
+    case UnitKind::StockAdb:
+    case UnitKind::StockRecovery:
+    case UnitKind::Fastboot:
+    case UnitKind::Funeos:
+    case UnitKind::FuneosNoAdb:
+        break;
+    }
+    return Board::A105;
+}
+
+bool serial_form(const std::string& s)
+{
+    return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
 bool stock_pid(uint16_t pid)
@@ -389,6 +427,13 @@ bool stock_pid(uint16_t pid)
 UnitKind unit_kind(const UsbDevice& d)
 {
     bool adb = d.iface(0xff, 0x42, 0x01) != nullptr;
+    if (d.vid == kMtkVid && d.pid == kMtkPid)
+        return UnitKind::A30Download;
+    if (d.vid == kSonyVid && a30_sony_pid(d.pid))
+        return UnitKind::A30Sony;
+    if (d.vid == kGoogleVid && d.pid == kFuneosPid && d.bcd == kA30Bcd &&
+        (d.serial.empty() || d.serial.rfind("fune_a30_", 0) == 0))
+        return UnitKind::A30Funeos;
     if (d.vid == kSonyVid)
         return !a105_ids(d) ? UnitKind::None : adb ? UnitKind::StockAdb : UnitKind::StockMtp;
     if (d.vid == kGoogleVid && d.pid == kRecoveryPid && recovery_named(d))
@@ -415,10 +460,11 @@ bool unit_serials(const std::string& data, std::vector<std::string>& out, std::s
 }
 
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
-                   bool loader_busy)
+                   bool loader_busy, Board run)
 {
     UnitPick p;
     std::vector<UnitPick> units, sure;
+    bool a105 = false;
     for (const UsbDevice& d : list) {
         if (d.access == UsbError::NoDevice)
             continue;
@@ -431,17 +477,23 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
             p.why = why;
             return p;
         }
-        if (k == UnitKind::None)
+        if (k == UnitKind::None || (k == UnitKind::A30Download && run != Board::A30))
             continue;
+        a105 = a105 || unit_board(k) == Board::A105;
         units.push_back({"", d, k});
-        if (!nothing_read(d) || a105_ids(d) || (k == UnitKind::Fastboot && loader_busy))
+        if (!nothing_read(d) || a105_ids(d) || (run == Board::A30 && a30_ids(d)) ||
+            (k == UnitKind::Fastboot && loader_busy))
             sure.push_back(units.back());
     }
+    auto other = [&](const UnitPick& u) { return run != Board::A30 && a105 && unit_board(u.kind) == Board::A30; };
+    units.erase(std::remove_if(units.begin(), units.end(), other), units.end());
+    sure.erase(std::remove_if(sure.begin(), sure.end(), other), sure.end());
     if (!sure.empty())
         units = sure;
     else
         for (const UnitPick& u : units)
-            if (u.dev.access == UsbError::Access || u.dev.access == UsbError::Busy) {
+            if ((u.dev.access == UsbError::Access || u.dev.access == UsbError::Busy) &&
+                unit_board(u.kind) != Board::A30) {
                 p.state = open_state(u.dev.access);
                 return p;
             }
@@ -450,7 +502,8 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
         return p;
     }
     for (const UnitPick& u : units)
-        if (unit_tail(u.dev) != unit_tail(units[0].dev) || (units.size() > 1 && unit_tail(u.dev).empty())) {
+        if (unit_board(u.kind) != unit_board(units[0].kind) || unit_tail(u.dev) != unit_tail(units[0].dev) ||
+            (units.size() > 1 && unit_tail(u.dev).empty())) {
             p.state = "two-units";
             return p;
         }
@@ -590,7 +643,7 @@ UnitStatus unit_status(StatusIo& io)
     UnitStatus st;
     std::string why;
     bool busy = !busy_loader_serial(io.data, true, why).empty();
-    UnitPick p = unit_pick(io.usb.list(), io.data, "", busy);
+    UnitPick p = unit_pick(io.usb.list(), io.data, "", busy, Board::Any);
     if (!why.empty() || !p.why.empty()) {
         st.state = "error";
         st.notes.push_back((why.empty() ? p.why : why) + " The player is not probed.");
@@ -607,10 +660,10 @@ UnitStatus unit_status(StatusIo& io)
     const UsbDevice& d = p.dev;
     UnitKind k = p.kind;
     st.usb_serial = d.serial;
-    st.serial = k == UnitKind::Funeos || k == UnitKind::FuneosNoAdb ? "" : d.serial;
+    st.serial = k == UnitKind::Funeos || k == UnitKind::FuneosNoAdb || unit_board(k) == Board::A30 ? "" : d.serial;
     if (d.serial.empty() && d.serial_named)
         st.notes.push_back("usb serial did not read" + (d.serial_error.empty() ? "" : " (" + d.serial_error + ")"));
-    if (d.access == UsbError::Access && k != UnitKind::StockRecovery) {
+    if (d.access == UsbError::Access && k != UnitKind::StockRecovery && unit_board(k) != Board::A30) {
 #ifdef _WIN32
         st.state = "busy";
         st.notes.push_back(gate_text(Gate::Busy));
@@ -621,7 +674,7 @@ UnitStatus unit_status(StatusIo& io)
         return st;
     }
     if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
-        k != UnitKind::FuneosNoAdb) {
+        k != UnitKind::FuneosNoAdb && unit_board(k) != Board::A30) {
         st.state = k == UnitKind::StockAdb   ? "stock-nodriver"
                    : k == UnitKind::Fastboot ? "fastboot-nodriver"
                                              : "funeos-nodriver";
@@ -651,6 +704,11 @@ UnitStatus unit_status(StatusIo& io)
         st.state = "funeos-noadb";
         st.mode = "funeOS, USB debugging off";
         st.notes.push_back(std::string(kNoAdbNote) + ".");
+        break;
+    case UnitKind::A30Sony:
+    case UnitKind::A30Funeos:
+    case UnitKind::A30Download:
+        st.state = unit_kind_name(k);
         break;
     case UnitKind::None:
         break;

@@ -92,6 +92,11 @@ public:
     {
         return seen(t_.bulk_in(ep, data, cap, got, timeout_ms));
     }
+    UsbError control_out(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const void* data, size_t n,
+                         unsigned timeout_ms) override
+    {
+        return seen(t_.control_out(type, request, value, index, data, n, timeout_ms));
+    }
     void close() override { t_.close(); }
 
 private:

@@ -76,6 +76,8 @@ public:
     virtual UsbError claim(uint8_t iface) = 0;
     virtual UsbError bulk_out(uint8_t ep, const void* data, size_t n, unsigned timeout_ms) = 0;
     virtual UsbError bulk_in(uint8_t ep, void* data, size_t cap, size_t& got, unsigned timeout_ms) = 0;
+    virtual UsbError control_out(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const void* data,
+                                 size_t n, unsigned timeout_ms) = 0;
     virtual void close() = 0;
 
     std::vector<UsbEvent> events()

@@ -226,6 +226,22 @@ public:
         return err(r);
     }
 
+    UsbError control_out(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const void* data, size_t n,
+                         unsigned timeout_ms) override
+    {
+        if (!h_)
+            return UsbError::NoDevice;
+        if (n > 0xffff)
+            return UsbError::Overflow;
+        if (n && !data)
+            return UsbError::Other;
+        int r = libusb_control_transfer(h_, (uint8_t)(type & ~LIBUSB_ENDPOINT_IN), request, value, index,
+                                        (unsigned char*)data, (uint16_t)n, timeout_ms);
+        if (r >= 0)
+            return (size_t)r == n ? UsbError::Ok : UsbError::Io;
+        return err(r);
+    }
+
     void close() override
     {
         if (!h_)

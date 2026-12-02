@@ -5395,6 +5395,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 app.set_scan(false, found, 1, 1, fail ? ScanStatus::Failed : ScanStatus::Done, !fail);
                             }});
             at += 1300;
+        } else if (how == "hold") {
+            key(at, Ev::PowerHold);
+            if (f.size() > 3 && f[3] == "close") {
+                at += 500;
+                tap(at, fx_int(120), fx_int(300));
+                at += 50;
+            }
         }
         end = at + num(1, 500);
         if (vol) {
@@ -10143,7 +10150,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         end = at + num(1, 500);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
-                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold|working[:card][:hold]], mount:MS[:wait|repair|scannew|checkcard|bootknown|bootapply|bootnew][+hold][+vol][:N], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard|bootknown|bootapply|bootnew][+hold][+vol][:N], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "

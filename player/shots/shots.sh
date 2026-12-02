@@ -198,8 +198,8 @@ shot_list+=("${search_list[@]}")
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
     settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold
     poweroff:500:holdfmt:menuoff storage:500:hold:menuoff storage:500:hold poweroff:500:holdfmt storage:500:working:hold
-    storage:500:working:card:hold mount:500:wait+hold settings:1200:powermenu settings:1200:powermenu:menuoff
-    settings:500:editkey:powermenu:menuoff settings:1200:pivot:power:bottom:navon
+    storage:500:working:card:hold mount:500:wait+hold rescan:500:hold settings:1200:powermenu
+    settings:1200:powermenu:menuoff settings:500:editkey:powermenu:menuoff settings:1200:pivot:power:bottom:navon
     settings:1200:pivot:power:bottom:menuoff:navon)
 [[ $board == r1 || $board == a105 ]] && shot_list+=(settings:500:editkey:powermenu:navon)
 [[ $board == v1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom:menuoff:sleepflag

@@ -16313,9 +16313,11 @@ void App::render_rescan(Canvas& c, int64_t now, bool bare)
     page_ground(c, kScreen, ui_scheme());
     if (!bare)
         rescan_chrome_.draw(c, fonts_, now);
-    fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
-                alpha256(role::listCount.alpha));
-    draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop, true);
+    if (!((over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_)) {
+        fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
+                    alpha256(role::listCount.alpha));
+        draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop, true);
+    }
     if (phase_ == Phase::Page)
         rescan_drawn_ = true;
 }
@@ -17839,7 +17841,8 @@ bool App::overlay_settle(int64_t now)
         motion_end(now);
         return false;
     }
-    if (storage_ && (over_ == Over::Dialog || over_ == Over::Guard)) {
+    if ((storage_ || (phase_ == Phase::Page && top() == PageId::Rescan)) &&
+        (over_ == Over::Dialog || over_ == Over::Guard)) {
         snapshot_page(now, snap_hide_, snap_covered_, snap_chrome_);
         fonts_.begin_frame(kGlyphCap);
     }

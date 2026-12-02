@@ -5846,6 +5846,18 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
         }
         return true;
     };
+    std::vector<int8_t> roomed;
+    size_t room_key = SIZE_MAX;
+    auto has_room = [&](size_t i, size_t k) {
+        size_t key = i * 16 + (size_t)shots[i].kind;
+        if (room_key != key) {
+            roomed.assign(pool.size(), -1);
+            room_key = key;
+        }
+        if (roomed[k] < 0)
+            roomed[k] = room(i, k) ? 1 : 0;
+        return roomed[k] == 1;
+    };
     auto choose = [&](size_t i, bool face) {
         bool fixed =
             i + 1 < shots.size() && (shots[i + 1].kind == MvScene::Entry || shots[i + 1].kind == MvScene::Half);
@@ -5881,7 +5893,8 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
                     avoid = (int)face_q[n];
         auto ok = [&](size_t k) { return sc[k] >= apart - 1e-9 && (int)k != avoid; };
         bool lean = face || shots[i].tall > 0, real = shots[i].kind == MvScene::Face, high = shots[i].tall > 0;
-        auto fit = [&](size_t n) { return !lean || room(i, n); };
+        auto fit = [&](size_t n) { return !lean || has_room(i, n); };
+        auto fresh = [&](size_t n) { return !high || (fit(n) && (int)n != last_face); };
         bool pass = std::find(passed.begin(), passed.end(), 0) != passed.end();
         int k = -1;
         bool shown = shots[i].kind == MvScene::White && shots[i].move == 2;
@@ -5891,14 +5904,14 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
                 k = (int)n;
         if (face) {
             for (size_t n = 0; k < 0 && n < face_q.size(); n++)
-                if ((int)face_q[n] != last_face && ok(face_q[n]) && room(i, face_q[n])) {
+                if ((int)face_q[n] != last_face && ok(face_q[n]) && has_room(i, face_q[n])) {
                     k = (int)face_q[n];
                     face_q.erase(face_q.begin() + (ptrdiff_t)n);
                     face_q.push_back((size_t)k);
                 }
         } else if (pass) {
             for (size_t n = 0; k < 0 && n < corner_q.size(); n++)
-                if (!passed[corner_q[n]] && ok(corner_q[n]) && (!high || fit(corner_q[n])))
+                if (!passed[corner_q[n]] && ok(corner_q[n]) && fresh(corner_q[n]))
                     k = (int)corner_q[n];
         } else {
             std::vector<size_t> lru;
@@ -5906,30 +5919,30 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
                 lru.push_back(n);
             std::stable_sort(lru.begin(), lru.end(), [&](size_t a, size_t b) { return used[a] < used[b]; });
             for (size_t n = 0; k < 0 && n < lru.size(); n++)
-                if (ok(lru[n]) && fit(lru[n]))
+                if (ok(lru[n]) && fresh(lru[n]))
                     k = (int)lru[n];
         }
         for (size_t n = 0; !real && k < 0 && n < corner_q.size(); n++)
-            if (ok(corner_q[n]) && (!high || fit(corner_q[n])))
+            if (ok(corner_q[n]) && fresh(corner_q[n]))
                 k = (int)corner_q[n];
         bool fell = k < 0;
         auto rank = [&](size_t n) {
             return std::make_tuple((int)n != avoid, std::min(seen[n], apart), std::min(two[n], apart), calm[n]);
         };
         auto can = [&](size_t n) {
-            return fit(n) && (!real || (n >= w.corners.size() && (int)n != last_face));
+            return fit(n) && (!real || n >= w.corners.size()) && (!(real || high) || (int)n != last_face);
         };
         bool roomy = false;
         for (size_t n = 0; fell && n < pool.size(); n++)
             roomy = roomy || can(n);
         for (size_t n = 0; fell && n < pool.size(); n++)
-            if (!roomy || can(n))
+            if ((!roomy || can(n)) && (!high || (int)n != last_face))
                 k = k < 0 || rank(n) > rank((size_t)k) ? (int)n : k;
         if (!face && k >= 0 && (size_t)k < passed.size())
             passed[(size_t)k] = 1;
         if (k >= 0 && !face)
             used[(size_t)k] = clock++;
-        if (face && k >= 0)
+        if ((face || high) && k >= 0)
             last_face = k;
         bool met = high && k >= 0 && ok((size_t)k) && fit((size_t)k);
         shots[i].fell = !fell || k < 0 || met ? 0 : seen[(size_t)k] >= apart - 1e-9 ? 1 : 2;
@@ -5970,7 +5983,8 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
             continue;
         }
         if (s.kind == MvScene::Face && walks(s) && !face_q.empty() &&
-            std::none_of(face_q.begin(), face_q.end(), [&](size_t k) { return (int)k != last_face && room(i, k); })) {
+            std::none_of(face_q.begin(), face_q.end(),
+                         [&](size_t k) { return (int)k != last_face && has_room(i, k); })) {
             s.kind = MvScene::White;
             s.move = 1;
             s.dir = s.sec >= 0 && verse_of[(size_t)s.sec] % 2 ? -1 : 1;

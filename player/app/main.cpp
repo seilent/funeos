@@ -10599,6 +10599,19 @@ long file_kb(const std::string& p)
     return stat(p.c_str(), &st) == 0 ? (long)(st.st_size / 1024) : -1;
 }
 
+#if FD_NET
+bool image_seq_read(uint32_t& out)
+{
+    std::string s = read_small(env("FUNEOS_SYS_ROOT", "") + "/etc/funeos/seq");
+    s = trim(s.substr(0, s.find('\n')));
+    if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos ||
+        strtoull(s.c_str(), nullptr, 10) > 0xffffffffull)
+        return false;
+    out = (uint32_t)strtoull(s.c_str(), nullptr, 10);
+    return true;
+}
+#endif
+
 struct RunPorts : SleepPorts {
     Player* player = nullptr;
     PrefStore* prefs = nullptr;
@@ -11413,16 +11426,18 @@ int main(int argc, char** argv)
 #if FD_NET
     if (net && wifi)
         net->set_wifi(wifi.get());
+    uint32_t image_seq = 0;
+    bool seq_ok = image_seq_read(image_seq);
     SvcImageDirs svd;
     svd.dev = dev_dir + "/svc";
     svd.data = dirs.data + "/svc";
     svd.board = board::kSvcBoard;
-    svd.image_seq = sig::running_seq();
+    svd.image_seq = image_seq;
     svd.test_image = sig::test_image();
     SvcBuiltin svc_builtin(svd);
     SvcImage svi;
     svi.board = board::kSvcBoard;
-    svi.seq = sig::running_seq();
+    svi.seq = image_seq;
     svi.dev = sig::test_image();
     svi.owner = geteuid();
     SvcInstalls svc_installs(dirs.data + "/svc", svi);
@@ -11439,7 +11454,9 @@ int main(int argc, char** argv)
     App* svc_app = nullptr;
     std::string svc_path;
     uint32_t svc_qrev = 0, svc_mrev = 0;
-    if (sys_on) {
+    if (sys_on && !seq_ok)
+        fprintf(stderr, "funeos: svc: image seq unread, services not started\n");
+    if (sys_on && seq_ok) {
         SvcOptions svo;
         svo.paths.dir = dirs.data + "/svc";
         svo.paths.run = dirs.run;
@@ -11449,7 +11466,7 @@ int main(int argc, char** argv)
         svo.data_floor = [&library]() { return library.store().floor_for(library.card_data_dir()); };
         svo.enabled = prefs.get().streaming;
         svo.image = FUNEOS_VERSION;
-        svo.image_seq = sig::running_seq();
+        svo.image_seq = image_seq;
         svo.board = board::kSvcBoard;
         if (net)
             svo.net_hold = [n = net.get()](bool on) { n->hold(kNetHoldSvc, on); };

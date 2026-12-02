@@ -1,0 +1,34 @@
+hold 2500
+wait 3000
+quickplay
+hold 5000
+back
+home music
+scroll down 8
+scroll up 8
+pivot artists
+pivot songs
+pivot albums
+open #4
+scroll down 3
+scroll up 3
+play
+hold 6000
+volume
+hold 1500
+back
+lyrics
+hold 12000
+back
+saver
+hold 20000
+wake
+back
+back
+back
+home audiobooks
+back
+home settings
+scroll down 4
+back
+wait 3000

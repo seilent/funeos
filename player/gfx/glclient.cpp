@@ -520,6 +520,8 @@ bool GlClient::start(bool pend_written)
     s.oom = board::kGlOom;
     s.env = {"FUNEOS_GL_PPID=" + std::to_string(getpid()), "FUNEOS_GL_LIBS=" + cfg_.libs,
              "FUNEOS_GL_BOARD=" + std::to_string(board::kGlBoard)};
+    if constexpr (board::kGlLoader == board::GlLoader::Dl)
+        s.env.push_back(std::string("LD_LIBRARY_PATH=") + board::kGlLibDir);
     if (!cfg_.drop)
         s.env.push_back("FUNEOS_GL_ROOT=1");
     if (cfg_.debug)

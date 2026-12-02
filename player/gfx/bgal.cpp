@@ -380,15 +380,31 @@ bool map_image(const char* path, Image& im)
     if (ok)
         ok = init_ok(im, lo, hi, xlo, xhi, nx);
 
-    if (ok)
-        for (int i = 0; i < eh->e_phnum; i++) {
-            const Elf64_Phdr& p = ph[i];
-            if (p.p_type != PT_LOAD || (p.p_flags & PF_W))
-                continue;
-            int prot = (p.p_flags & PF_R ? PROT_READ : 0) | (p.p_flags & PF_X ? PROT_EXEC : 0);
-            mprotect(im.base + (p.p_vaddr & ~0xfffull),
-                     ((p.p_vaddr + p.p_filesz + 0xfff) & ~0xfffull) - (p.p_vaddr & ~0xfffull), prot);
+    for (int i = 0; ok && i < eh->e_phnum; i++) {
+        const Elf64_Phdr& p = ph[i];
+        if (p.p_type != PT_LOAD || (p.p_flags & PF_W))
+            continue;
+        int prot = (p.p_flags & PF_R ? PROT_READ : 0) | (p.p_flags & PF_X ? PROT_EXEC : 0);
+        if (mprotect(im.base + (p.p_vaddr & ~0xfffull),
+                     ((p.p_vaddr + p.p_filesz + 0xfff) & ~0xfffull) - (p.p_vaddr & ~0xfffull), prot) != 0) {
+            set_err("%s: text mprotect: %s", im.name, strerror(errno));
+            ok = false;
         }
+    }
+    for (int i = 0; ok && i < eh->e_phnum; i++) {
+        const Elf64_Phdr& p = ph[i];
+        if (p.p_type != PT_GNU_RELRO)
+            continue;
+        uint64_t s = p.p_vaddr & ~0xfffull;
+        uint64_t e = (p.p_vaddr + p.p_memsz + 0xfff) & ~0xfffull;
+        if (s < lo || e > hi || e < s) {
+            set_err("%s: relro outside the image", im.name);
+            ok = false;
+        } else if (e > s && mprotect(im.base + s, e - s, PROT_READ) != 0) {
+            set_err("%s: relro mprotect: %s", im.name, strerror(errno));
+            ok = false;
+        }
+    }
 
     if (!ok)
         munmap(region, im.span);

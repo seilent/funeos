@@ -1,9 +1,11 @@
 #include "update.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
@@ -203,10 +205,51 @@ int pl_run(const std::vector<std::string>& argv, int64_t bound_ms, const std::at
     return cut || !WIFEXITED(st) ? -1 : WEXITSTATUS(st);
 }
 
+int pl_rank(const FwImage& m, std::vector<uint32_t>& v)
+{
+    std::string n = m.name.substr(m.name.rfind('/') + 1);
+    for (char& c : n)
+        c = (char)tolower((unsigned char)c);
+    if (m.name.find('/') == std::string::npos && n == board::kPlayerFile)
+        return 0;
+    size_t d = n.rfind('-'), end = n.size() - 5;
+    if (d == std::string::npos || d + 2 > end || n[d + 1] != 'v')
+        return 1;
+    for (size_t a = d + 2; a <= end; a++) {
+        size_t b = std::min(n.find('.', a), end);
+        if (b == a || b - a > 9 || n.find_first_not_of("0123456789", a) < b || v.size() == 4) {
+            v.clear();
+            return 1;
+        }
+        v.push_back((uint32_t)strtoul(n.substr(a, b - a).c_str(), nullptr, 10));
+        a = b;
+    }
+    if (v.size() != 3 && v.size() != 4)
+        v.clear();
+    return v.empty() ? 1 : 2;
+}
+
 std::vector<FwImage> pl_list(const FwWalk& w, const std::atomic<bool>* cancel, FwList& L)
 {
-    std::vector<FwImage> pk = w.packages, got;
-    fw_newest(pk);
+    struct Key {
+        int rank;
+        std::vector<uint32_t> v;
+        size_t i;
+    };
+    std::vector<Key> keys;
+    for (size_t i = 0; i < w.packages.size(); i++) {
+        Key k{0, {}, i};
+        k.rank = pl_rank(w.packages[i], k.v);
+        keys.push_back(std::move(k));
+    }
+    std::sort(keys.begin(), keys.end(), [&](const Key& a, const Key& b) {
+        if (a.rank != b.rank)
+            return a.rank < b.rank;
+        return a.v != b.v ? a.v > b.v : w.packages[a.i].path < w.packages[b.i].path;
+    });
+    std::vector<FwImage> pk, got;
+    for (const Key& k : keys)
+        pk.push_back(w.packages[k.i]);
     if (pk.size() > (size_t)kFwIdentify) {
         L.not_read += (int)pk.size() - kFwIdentify;
         L.cut = true;

@@ -61,7 +61,8 @@ uint32_t AlsaSink::up_rates(const PcmFormat& in, uint32_t channels, uint32_t* ou
 {
     if ((in.pad & kDopFlag) || channels != 2)
         return 0;
-    return fa::up_rates(in.rate, lo_, hi_, RateStage::fits, out);
+    auto fits = [this](uint32_t r, uint32_t t) { return !(gaps_ && gap_rate(t)) && RateStage::fits(r, t); };
+    return fa::up_rates(in.rate, lo_, hi_, fits, out);
 }
 
 bool AlsaSink::refused(uint32_t rate) const
@@ -72,11 +73,19 @@ bool AlsaSink::refused(uint32_t rate) const
     return false;
 }
 
+bool AlsaSink::gap_rate(uint32_t rate)
+{
+    for (uint32_t g : fd::board::kPcmRateGaps)
+        if (rate && g == rate)
+            return true;
+    return false;
+}
+
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
 {
     if (ceil_ && in.rate > ceil_)
         return down_rate(in, channels);
-    if (in.rate >= lo_)
+    if (in.rate >= lo_ && !(gaps_ && gap_rate(in.rate)))
         return in.rate;
     uint32_t up[kStdRateCount];
     uint32_t n = up_rates(in, channels, up);
@@ -186,6 +195,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     bool internal = internal_card();
     uint32_t floor = internal ? fd::board::kPcmRateMin : 0;
     ceil_ = internal ? fd::board::kPcmRateMax : 0;
+    gaps_ = internal;
     lo_ = std::max(rmin, floor);
     hi_ = ceil_ && (!rmax || rmax > ceil_) ? ceil_ : rmax;
     nrefused_ = 0;
@@ -197,7 +207,8 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         open_refused_ = true;
         return false;
     }
-    bool direct = in.rate >= lo_ && !down;
+    bool gapped = gaps_ && gap_rate(in.rate);
+    bool direct = in.rate >= lo_ && !down && !gapped;
     uint32_t tries[1 + kStdRateCount];
     uint32_t n = direct ? 1 : 0;
     tries[0] = in.rate;
@@ -208,6 +219,13 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         tries[n++] = down;
     } else {
         n += up_rates(in, channels, tries + n);
+    }
+    if (gapped && !n) {
+        if (pp)
+            pcm_params_free(pp);
+        set_error("rate the board cannot clock");
+        open_refused_ = true;
+        return false;
     }
     bool refined = false;
     for (uint32_t k = 0; k < n && !pcm_; k++) {

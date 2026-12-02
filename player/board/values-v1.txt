@@ -196,6 +196,7 @@ trait kPcmRateMin 32000
 trait kPcmRateMax 384000
 trait kInternalCardId "hibysoundcard"
 trait kCompanionCleared 1
+trait kPcmRateGaps {64000}
 trait kPhoneRingKb 5120
 trait kStreamPoolChunks 80
 trait kStreamMoovKb 2048

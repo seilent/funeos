@@ -196,6 +196,7 @@ trait kPcmRateMin 0
 trait kPcmRateMax 0
 trait kInternalCardId "ap80"
 trait kCompanionCleared 1
+trait kPcmRateGaps {0}
 trait kPhoneRingKb 0
 trait kStreamPoolChunks 80
 trait kStreamMoovKb 2048

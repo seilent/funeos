@@ -194,6 +194,7 @@ constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 44100;
 constexpr uint32_t kPcmRateMax = 192000;
+constexpr uint32_t kPcmRateGaps[] = {0};
 constexpr const char* kInternalCardId = "RKRK3368I2S";
 constexpr bool kCompanionCleared = false;
 constexpr int kPhoneRingKb = 0;

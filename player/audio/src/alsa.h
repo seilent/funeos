@@ -45,7 +45,8 @@ public:
     {
         if (!*fd::board::kInternalCardId || internal_ == 0)
             return true;
-        return f.rate >= fd::board::kPcmRateMin && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax);
+        return f.rate >= fd::board::kPcmRateMin && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax) &&
+               !gap_rate(f.rate);
     }
     int poll_fd() const override;
     bool broken() const override;
@@ -66,6 +67,7 @@ private:
     uint32_t down_rate(const PcmFormat& in, uint32_t channels) const;
     uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
     bool refused(uint32_t rate) const;
+    static bool gap_rate(uint32_t rate);
     uint32_t target(const PcmFormat& in, uint32_t channels) const;
     bool open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, const SinkRequest& req, struct pcm_params* pp,
                  bool& refined);
@@ -86,7 +88,7 @@ private:
     void* recover_ctx_ = nullptr;
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
-    bool bound_ = false, exact_ = false, open_refused_ = false;
+    bool bound_ = false, exact_ = false, open_refused_ = false, gaps_ = false;
     StartCost* cost_ = nullptr;
     bool cost_write_ = false;
     uint32_t refused_[kStdRateCount] = {};

@@ -207,6 +207,7 @@ constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 0;
 constexpr uint32_t kPcmRateMax = 192000;
+constexpr uint32_t kPcmRateGaps[] = {0};
 constexpr const char* kInternalCardId = "imxaudiocxd3778";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 32768;

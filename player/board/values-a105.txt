@@ -196,6 +196,7 @@ trait kPcmRateMin 0
 trait kPcmRateMax 192000
 trait kInternalCardId "imxaudiocxd3778"
 trait kCompanionCleared 1
+trait kPcmRateGaps {0}
 trait kPhoneRingKb 32768
 trait kStreamPoolChunks 512
 trait kStreamMoovKb 16384

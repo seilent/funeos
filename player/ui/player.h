@@ -525,6 +525,7 @@ private:
     void drop_paths();
     void post_paths();
     void paths_tick();
+    void own_paths();
     void land_paths();
     void resolve_owed(uint32_t row);
     void discard(std::shared_ptr<PathsJob> j);
@@ -678,7 +679,6 @@ private:
     std::vector<Garbage> garbage_;
     std::atomic<uint32_t> freed_{0};
     std::shared_ptr<PathsJob> paths_, paths_job_;
-    std::condition_variable paths_cv_;
     std::vector<std::string> drops_;
     bool paths_posted_ = false, paths_let_ = false, head_ = true;
     uint32_t rows_rev_ = 0;

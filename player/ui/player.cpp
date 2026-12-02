@@ -44,7 +44,6 @@ constexpr int64_t kArtDrainMs = 100;
 constexpr int64_t kStartCapMs = 1500;
 constexpr int64_t kArtKeepMs = 1000;
 constexpr int64_t kTailWaitMs = 1000;
-constexpr int64_t kSaveWaitMs = 300;
 constexpr size_t kIdxKept = 17;
 constexpr int64_t kStepBackMs = 5000;
 constexpr int64_t kStepAfterMs = 600000;
@@ -1590,10 +1589,7 @@ void Player::queue_run()
             j->cpu_ns = thread_ns() - c0;
             j->sys_us = s1 - s0;
             j->minflt = f1 - f0;
-            l.lock();
             j->ready = true;
-            l.unlock();
-            paths_cv_.notify_all();
             ssize_t w = write(build_fd_, &one, sizeof one);
             (void)w;
             j.reset();
@@ -1750,7 +1746,7 @@ void Player::veto(uint32_t gen)
         return;
     run_held(unheld(*take_build()));
     readopt();
-    if (paths_ && paths_let_ && !paths_posted_ && !build_)
+    if (paths_ && paths_let_ && !paths_posted_)
         post_paths();
     art_hold();
 }
@@ -1768,7 +1764,7 @@ void Player::supersede()
             adds_.push_back(std::move(h));
     run_held(std::move(keep));
     readopt();
-    if (paths_ && paths_let_ && !paths_posted_ && !build_)
+    if (paths_ && paths_let_ && !paths_posted_)
         post_paths();
     art_hold();
 }
@@ -3392,6 +3388,11 @@ bool Player::tick(int64_t now)
         last_status_ = st;
         save_state();
     } else if (st == fa::Session::Status::Playing && now - last_save_ >= kSaveEveryMs) {
+        if (paths_) {
+            paths_->boost = true;
+            if (pid_t tid = build_tid_.load())
+                setpriority(PRIO_PROCESS, (id_t)tid, 0);
+        }
         save_state();
     } else if (vol_changed_ >= 0 && now - vol_changed_ >= kVolumeSaveMs) {
         save_state();
@@ -3408,7 +3409,7 @@ int64_t Player::due() const
         at = at < 0 ? now_ + kArtDrainMs : std::min(at, now_ + kArtDrainMs);
     if (postponed())
         at = at < 0 ? post_cap_ : std::min(at, post_cap_);
-    if (paths_ && !paths_posted_ && !build_)
+    if (paths_ && !paths_posted_)
         at = at < 0 ? paths_bind_ + kTailWaitMs : std::min(at, paths_bind_ + kTailWaitMs);
     return at;
 }
@@ -3498,21 +3499,8 @@ void Player::save_now(bool wait)
     if (wait)
         write_spot(-1, true);
     if (paths_) {
-        if (!paths_posted_ && !build_)
-            post_paths();
-        if (paths_posted_) {
-            paths_->boost = true;
-            if (pid_t tid = build_tid_.load())
-                setpriority(PRIO_PROCESS, (id_t)tid, 0);
-            if (wait) {
-                std::shared_ptr<PathsJob> j = paths_;
-                std::unique_lock<std::mutex> l(build_mu_);
-                paths_cv_.wait_for(l, std::chrono::milliseconds(kSaveWaitMs), [&j] { return j->ready.load(); });
-            }
-        }
-        paths_tick();
-        if (wait && paths_)
-            fprintf(stderr, "funeos: queue paths owed at save, old pair kept\n");
+        own_paths();
+        return;
     }
     save_queue();
     save_state();
@@ -3523,8 +3511,7 @@ void Player::let_tail()
     if (!paths_ || paths_posted_)
         return;
     paths_let_ = true;
-    if (!build_)
-        post_paths();
+    post_paths();
 }
 
 void Player::post_paths()
@@ -3579,8 +3566,23 @@ void Player::paths_tick()
         paths_posted_ = false;
         art_hold();
     }
-    if (!paths_posted_ && !build_ && (paths_let_ || now_ >= paths_bind_ + kTailWaitMs))
+    if (!paths_posted_ && (paths_let_ || now_ >= paths_bind_ + kTailWaitMs))
         post_paths();
+}
+
+void Player::own_paths()
+{
+    if (!paths_->ready.load() || !paths_->complete) {
+        auto j = std::make_shared<PathsJob>();
+        j->in = paths_->in;
+        j->post_us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
+        int64_t c0 = thread_ns();
+        run_paths(*j);
+        j->cpu_ns = thread_ns() - c0;
+        paths_->cancel = true;
+        discard(std::exchange(paths_, j));
+    }
+    land_paths();
 }
 
 void Player::land_paths()
@@ -3709,11 +3711,11 @@ void Player::save_state()
         return;
     last_save_ = now_;
     vol_changed_ = -1;
-    if (!persist_ || !eng_)
+    if (!persist_ || !eng_ || paths_)
         return;
     fa::PlayState st;
     bool kept = frozen_.save && q_.rev() == kept_rev_;
-    if (paths_ || kept) {
+    if (kept) {
         st.index = frozen_.index;
         st.position = frozen_.position;
         st.rate = frozen_.rate;

@@ -39798,6 +39798,8 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen, 
     if (held_play_) {
         play_end(held_gen_, LinkResult(proto::err::refused, kLinkNewerPlay));
         token_end(held_token_, LinkResult(proto::err::refused, kLinkNewerPlay));
+        if (player_ && held_gen_ && held_gen_ != gen && player_->building() == held_gen_)
+            player_->supersede();
     }
     if (guard_.request(phone_.active, now)) {
         held_play_ = nullptr;

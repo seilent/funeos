@@ -14392,6 +14392,7 @@ void App::open_web_changes(int64_t now)
 
 void App::open_web_pair(int64_t now)
 {
+    touch_cut(now);
     const WebPairAsk& k = web_m_.ask;
     std::string sas = k.sas.size() == 6 ? k.sas.substr(0, 3) + " " + k.sas.substr(3) : k.sas;
     TextStyle cs = sz().listCount.style();
@@ -14506,7 +14507,6 @@ void App::web_tick(int64_t now)
                 toast_.show(now, "web ui", "pairing refused");
         } else {
             web_ask_wait_ = true;
-            touch_cut(now);
             if (off_)
                 wake(now);
             last_input_ = now;
@@ -17968,6 +17968,8 @@ void App::resume_keyboard()
 {
     if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled() || lock_shown_)
         return;
+    if (kbd_.request().target == KbTarget::BtPin)
+        touch_cut(now_);
     over_ = Over::Keyboard;
     over_moving_ = over_closing_ = rise_tag_ = false;
     over_dirty_ = true;
@@ -42873,7 +42875,6 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_source_ = e.window == BtWindow::Source;
     pair_name_ = printable(e.value);
     pair_wait_ = true;
-    touch_cut(now);
     if (off_)
         wake(now);
     last_input_ = now;
@@ -42926,6 +42927,7 @@ void App::open_pin_entry(int64_t now)
         kbd_.open(std::move(r));
         return;
     }
+    touch_cut(now);
     open_keyboard(std::move(r), now);
 }
 
@@ -42934,6 +42936,7 @@ void App::open_pin_show(int64_t now)
     pair_wait_ = false;
     if (!pair_show_)
         return;
+    touch_cut(now);
     char t[32];
     snprintf(t, sizeof t, "code %06u", pair_passkey_);
     pair_title_ = t;
@@ -43008,6 +43011,7 @@ void App::open_pair_code(int64_t now)
     pair_wait_ = false;
     if (!pair_token_)
         return;
+    touch_cut(now);
     const char* yes = pair_receiver_ || pair_source_ ? "pair" : "pair phone";
     if (!pair_code_) {
         pair_title_ = "pair with";

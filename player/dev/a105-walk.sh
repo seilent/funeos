@@ -1021,7 +1021,7 @@ restore() {
 }
 
 card_note() {
-    case $1 in art/* | lyrics/*) return 0 ;; esac
+    case $1 in art/* | lyrics/* | a105-gpt/*/gpt-primary-34.img | a105-gpt/*/gpt-backup-33.img | a105-gpt/*/record.img) return 0 ;; esac
     return 1
 }
 
@@ -1042,11 +1042,11 @@ card_check() {
             say "WALK_CARD newer $cf"
         fi
     done < "$S/card.changed"
-    [ $ca = 0 ] || say "WALK_CARD art and lyrics caches: $ca files under $C/art and $C/lyrics newer than the save, a note"
+    [ $ca = 0 ] || say "WALK_CARD player caches and records: $ca files under $C/art, $C/lyrics and $C/a105-gpt newer than the save, a note"
     if [ $cn = 0 ]; then
-        say "WALK_CARD unchanged under $C outside the art and lyrics caches"
+        say "WALK_CARD unchanged under $C outside the player caches and records"
     else
-        say "WALK_CARD CHANGED: $cn files under $C newer than the save outside the art and lyrics caches"
+        say "WALK_CARD CHANGED: $cn files under $C newer than the save outside the player caches and records"
     fi
 }
 

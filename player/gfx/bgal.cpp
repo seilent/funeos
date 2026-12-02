@@ -260,6 +260,21 @@ bool init_ok(const Image& im, uint64_t lo, uint64_t hi, const uint64_t* xlo, con
     return true;
 }
 
+bool seg_protect(const Image& im, const Elf64_Phdr& p, uint64_t lo, uint64_t hi, int prot, const char* what)
+{
+    if (p.p_vaddr < lo || p.p_vaddr > hi || p.p_memsz > hi - p.p_vaddr) {
+        set_err("%s: %s outside the image", im.name, what);
+        return false;
+    }
+    uint64_t s = p.p_vaddr & ~0xfffull;
+    uint64_t e = (p.p_vaddr + p.p_memsz + 0xfff) & ~0xfffull;
+    if (e > s && mprotect(im.base + s, e - s, prot) != 0) {
+        set_err("%s: %s mprotect: %s", im.name, what, strerror(errno));
+        return false;
+    }
+    return true;
+}
+
 bool map_image(const char* path, Image& im)
 {
     snprintf(im.name, sizeof im.name, "%s", base_name(path));
@@ -380,31 +395,13 @@ bool map_image(const char* path, Image& im)
     if (ok)
         ok = init_ok(im, lo, hi, xlo, xhi, nx);
 
-    for (int i = 0; ok && i < eh->e_phnum; i++) {
-        const Elf64_Phdr& p = ph[i];
-        if (p.p_type != PT_LOAD || (p.p_flags & PF_W))
-            continue;
-        int prot = (p.p_flags & PF_R ? PROT_READ : 0) | (p.p_flags & PF_X ? PROT_EXEC : 0);
-        if (mprotect(im.base + (p.p_vaddr & ~0xfffull),
-                     ((p.p_vaddr + p.p_filesz + 0xfff) & ~0xfffull) - (p.p_vaddr & ~0xfffull), prot) != 0) {
-            set_err("%s: text mprotect: %s", im.name, strerror(errno));
-            ok = false;
-        }
-    }
-    for (int i = 0; ok && i < eh->e_phnum; i++) {
-        const Elf64_Phdr& p = ph[i];
-        if (p.p_type != PT_GNU_RELRO)
-            continue;
-        uint64_t s = p.p_vaddr & ~0xfffull;
-        uint64_t e = (p.p_vaddr + p.p_memsz + 0xfff) & ~0xfffull;
-        if (s < lo || e > hi || e < s) {
-            set_err("%s: relro outside the image", im.name);
-            ok = false;
-        } else if (e > s && mprotect(im.base + s, e - s, PROT_READ) != 0) {
-            set_err("%s: relro mprotect: %s", im.name, strerror(errno));
-            ok = false;
-        }
-    }
+    for (int i = 0; ok && i < eh->e_phnum; i++)
+        if (ph[i].p_type == PT_LOAD && !(ph[i].p_flags & PF_W))
+            ok = seg_protect(im, ph[i], lo, hi,
+                             (ph[i].p_flags & PF_R ? PROT_READ : 0) | (ph[i].p_flags & PF_X ? PROT_EXEC : 0), "text");
+    for (int i = 0; ok && i < eh->e_phnum; i++)
+        if (ph[i].p_type == PT_GNU_RELRO)
+            ok = seg_protect(im, ph[i], lo, hi, PROT_READ, "relro");
 
     if (!ok)
         munmap(region, im.span);

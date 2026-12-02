@@ -527,7 +527,7 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
     if (L.not_read > 0)
         return std::string(L.timed              ? "stopped after 5 s, "
                            : L.cut && L.pkg_cut ? "32 of each listed, "
-                           : L.cut              ? "stopped after 32 images, "
+                           : L.cut              ? "32 images listed, "
                            : L.pkg_cut          ? "32 packages listed, "
                                                 : "") +
                std::to_string(L.not_read) + " not read";

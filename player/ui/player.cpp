@@ -2065,8 +2065,10 @@ void Player::toggle()
     }
     if (q_.empty() || (!playing() && !card_ready()))
         return;
-    if (eng_ && !playing())
+    if (eng_ && !playing()) {
+        fail_reset();
         step_back();
+    }
     if (eng_)
         session_.toggle();
     else
@@ -2119,6 +2121,7 @@ Skip Player::next()
         return Skip::Refused;
     if (eng_) {
         press_word_ = eng_->loss_word();
+        fail_reset();
         if (q_.next_slot() >= 0)
             start_drop("new");
         return session_.next() ? Skip::Moved : Skip::Refused;
@@ -2142,11 +2145,21 @@ void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream, 
     edge_at_ = std::max((boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME)) - back, edge_at_);
     edges_.push_back({k, key, pos, edge_at_, stream, fresh});
     if (k == PlayEdge::Started)
-        fail_edge_ = true;
+        fail_reset();
+}
+
+void Player::fail_reset()
+{
+    fail_edge_ = true;
+    fail_keys_.clear();
 }
 
 void Player::count_fail(uint32_t row)
 {
+    uint32_t key = q_.key(row);
+    if (std::find(fail_keys_.begin(), fail_keys_.end(), key) != fail_keys_.end())
+        return;
+    fail_keys_.push_back(key);
     const std::string& p = q_.path(row);
     bool card = in_root(p);
     uint32_t t = track_of_row(row);
@@ -2172,6 +2185,7 @@ void Player::prev()
         return;
     if (eng_) {
         press_word_ = eng_->loss_word();
+        fail_reset();
         edge(PlayEdge::Seek, current_key(), position_ms());
         if (session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs) {
             session_.seek(0);
@@ -2965,6 +2979,7 @@ void Player::skip_to(uint32_t slot, int64_t ms)
         seek_ms(ms);
         return;
     }
+    fail_reset();
     edge(PlayEdge::Seek, current_key(), position_ms());
     start_drop("new");
     session_.play_slot(slot, (uint64_t)std::max<int64_t>(0, ms), session_.status() != fa::Session::Status::Playing,
@@ -3094,6 +3109,7 @@ uint32_t Player::rate_of(uint32_t t) const
 
 void Player::drain()
 {
+    auto fail_gen = [](const fa::EngineEvent& e) { return e.type == fa::EngineEvent::OpenFailed ? e.gen : e.token; };
     fa::EngineEvent ev;
     while (eng_->poll(ev)) {
         if (ev.type == fa::EngineEvent::LiveDelay) {
@@ -3107,10 +3123,11 @@ void Player::drain()
             ev.at_us >= start_push_us_ && ev.track == start_key_)
             start_open_us_ = ev.at_us;
         bool going = session_.status() != fa::Session::Status::Stopped;
-        bool failure = ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed;
+        bool refused = ev.type == fa::EngineEvent::OpenFailed && ev.token == 1 && ev.gen;
+        bool failure = ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed || refused;
         if (asking_ && (session_.status() == fa::Session::Status::Stopped || current_key() != start_asked_))
             asking_ = false;
-        bool failed = failure && !eng_->stale(ev.token);
+        bool failed = failure && !eng_->stale(fail_gen(ev));
         if (failed && asking_ && ev.track != start_asked_) {
             held_fails_.push_back(ev);
             failed = false;
@@ -3217,11 +3234,13 @@ void Player::drain()
             int row = ev.gen ? q_.row_of_key(ev.track) : -1;
             fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
                     ev.track == fa::kLiveTrack ? "live" : row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+            if (row >= 0 && failed)
+                count_fail((uint32_t)row);
         }
         if (!asking_ && !held_fails_.empty())
             for (const fa::EngineEvent& h : std::exchange(held_fails_, {})) {
                 int row = q_.row_of_key(h.track);
-                if (row >= 0 && !eng_->stale(h.token))
+                if (row >= 0 && !eng_->stale(fail_gen(h)))
                     count_fail((uint32_t)row);
             }
     }
@@ -3407,6 +3426,7 @@ void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const
     start_asked_ = key_at(slot);
     asking_ = true;
     held_fails_.clear();
+    fail_reset();
     BindStamp st;
     st.at = fa::Engine::clock_ns(CLOCK_BOOTTIME) / 1000;
     if (b && b->ready_us >= 0) {

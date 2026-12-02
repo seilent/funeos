@@ -587,6 +587,7 @@ private:
     void play_through();
     void through_add(Append& a);
     void edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream = 0, bool fresh = false, int64_t back = 0);
+    void fail_reset();
     void count_fail(uint32_t row);
     std::shared_ptr<const fa::Mp3Index> seek_index(uint32_t row);
     void keep_index(std::shared_ptr<const fa::Mp3Index> x);
@@ -732,6 +733,7 @@ private:
     std::vector<PlayEdge> edges_;
     uint32_t starts_ = 0;
     Fails fails_;
+    std::vector<uint32_t> fail_keys_;
     bool fail_edge_ = true;
     std::function<int64_t()> boot_;
     int64_t edge_at_ = 0;

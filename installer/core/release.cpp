@@ -13,7 +13,7 @@ namespace fd::inst {
 namespace {
 
 constexpr size_t kMagicLen = 8, kEntriesAt = 24, kCrcAt = kUptHead - 4;
-constexpr size_t kChunk = 1u << 20;
+constexpr size_t kChunk = 1u << 20, kChangeAt = kMagicLen + 4, kChangeText = 40, kChangeRun = 3, kChangeVersions = 16;
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -32,6 +32,64 @@ bool padded(const uint8_t* p, size_t n, std::string& out)
         if (c < 0x21 || c > 0x7e)
             return false;
     return true;
+}
+
+bool zero(const uint8_t* p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (p[i])
+            return false;
+    return true;
+}
+
+bool change_version_ok(const std::string& v)
+{
+    const char* ok = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
+    return !v.empty() && v.size() <= sig::kVersionMax && v[0] != '.' && v[0] != '-' &&
+           v.find("..") == std::string::npos && v.find_first_not_of(ok) == std::string::npos;
+}
+
+bool change_lines_ok(const std::string& t)
+{
+    std::vector<std::string> seen;
+    size_t run = 0, at = 0;
+    if (t.empty() || t.back() != '\n')
+        return false;
+    while (at < t.size()) {
+        size_t nl = t.find('\n', at), sp = t.find(' ', at);
+        if (sp >= nl)
+            return false;
+        std::string v = t.substr(at, sp - at), text = t.substr(sp + 1, nl - sp - 1);
+        at = nl + 1;
+        if (!change_version_ok(v) || text.empty() || text.size() > kChangeText || text.front() == ' ' ||
+            text.back() == ' ')
+            return false;
+        for (char c : text)
+            if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e)
+                return false;
+        if (!seen.empty() && seen.back() == v) {
+            if (++run > kChangeRun)
+                return false;
+            continue;
+        }
+        if (seen.size() == kChangeVersions || std::find(seen.begin(), seen.end(), v) != seen.end())
+            return false;
+        seen.push_back(v);
+        run = 1;
+    }
+    return true;
+}
+
+bool change_block_ok(const uint8_t* p, size_t n, const char* magic)
+{
+    if (zero(p, n))
+        return true;
+    if (!magic || n <= kChangeAt || memcmp(p, magic, kMagicLen) != 0)
+        return false;
+    uint32_t len = le32(p + kMagicLen);
+    if (len == 0 || len > n - kChangeAt || !zero(p + kChangeAt + len, n - kChangeAt - len))
+        return false;
+    return change_lines_ok(std::string((const char*)p + kChangeAt, len));
 }
 
 }
@@ -63,9 +121,8 @@ std::string upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard& b,
     size_t release_at = kEntriesAt + b.entries * kUptEntrySize;
     if (!padded(raw + release_at, kUptRelease, out.release) || out.release.empty())
         return "bad release name";
-    for (size_t i = release_at + kUptRelease; i < kCrcAt; i++)
-        if (raw[i])
-            return "bad header padding";
+    if (!change_block_ok(raw + release_at + kUptRelease, kCrcAt - release_at - kUptRelease, b.changes))
+        return "bad header padding";
     if (file_size > b.total)
         return "container of " + std::to_string(file_size) + " bytes";
     uint64_t end = kUptHead;

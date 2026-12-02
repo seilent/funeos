@@ -18,6 +18,7 @@ struct UptBoard {
     const char* file;
     const char* sig;
     const char* magic;
+    const char* changes;
     size_t entries;
     const char* const* names;
     const uint64_t* caps;
@@ -27,12 +28,12 @@ struct UptBoard {
 
 constexpr const char* kA105Names[] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
 constexpr uint64_t kA105Caps[] = {3145728000ull, 4194304, 4194304, 1048576, 50331648};
-constexpr UptBoard kA105Board = {"a105", "A105", "a105.upt", "a105.upt.sig", "FNA105U1", std::size(kA105Names),
-                            kA105Names, kA105Caps, 256ull << 20, kMinSeqRecFirst};
+constexpr UptBoard kA105Board = {"a105", "A105", "a105.upt", "a105.upt.sig", "FNA105U1", "FNA105C1",
+                            std::size(kA105Names), kA105Names, kA105Caps, 256ull << 20, kMinSeqRecFirst};
 constexpr const char* kA30Names[] = {"heads", "windows", "bootimg", "tee", "android"};
 constexpr uint64_t kA30Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
-constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", std::size(kA30Names),
-                           kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
+constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", nullptr,
+                           std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
 
 struct UptEntry {
     std::string name;

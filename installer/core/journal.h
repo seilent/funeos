@@ -7,6 +7,12 @@
 namespace fd::inst {
 
 constexpr const char* kJournalFile = "journal.txt";
+constexpr const char* kA30Pending = "a30-pending";
+
+struct PartState {
+    std::string part, step, word, sha;
+    bool open = false;
+};
 
 bool journal_key_ok(const std::string& key);
 std::string journal_shown(const std::string& text);
@@ -25,6 +31,8 @@ public:
     bool later(const std::string& key, const std::string& than) const;
     std::string get(const std::string& key) const;
     std::string kept(const std::string& key) const;
+    std::vector<PartState> part_states() const;
+    bool merge(const Journal& pending);
     bool bind_unit(const std::string& key, std::string& why);
     bool set_folder(const std::string& folder);
     const std::string& folder() const { return folder_; }
@@ -46,6 +54,7 @@ private:
 
 bool journal_unlock_running(const Journal& j);
 bool journal_lock_running(const Journal& j);
+bool journal_broken(const Journal& j);
 int64_t journal_time(const std::string& v);
 
 }

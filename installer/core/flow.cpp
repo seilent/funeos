@@ -206,6 +206,8 @@ bool gpt_original(const std::string& primary)
     return gpt_parse(primary, t).empty() && t.find("userdata") && !t.find("funeos");
 }
 
+bool linked(const std::string& path) { return is_link(dir_of(path)) || is_link(path); }
+
 Sink into(std::string& to)
 {
     return [&to](const uint8_t* p, size_t n) {
@@ -409,6 +411,13 @@ Flow::Step Flow::now()
 
 Flow::Step Flow::reconnect()
 {
+    if (a30_flow()) {
+        io_.log.line("the connection to the player was lost in this step");
+        Step s;
+        s.kind = 2;
+        s.res = {Outcome::Failed, "lost", a30_wrote() ? kA30LostWriting : kA30Lost, state_name()};
+        return s;
+    }
     if (io_.ui.cancelled())
         return again();
     if (kind_ == "r1" && j_.has("restore_asked")) {
@@ -1024,6 +1033,8 @@ bool Flow::bind(const std::string& key, std::string& why)
         return false;
     }
     key_ = key;
+    if (a30_flow())
+        pending_ = j_;
     if (!j_.open(path_join(unit_dir(io_.data, key), kJournalFile), why))
         return false;
     if (j_.lines().empty()) {
@@ -1047,10 +1058,53 @@ bool Flow::bind(const std::string& key, std::string& why)
     return true;
 }
 
+bool Flow::pending_start(std::string& why)
+{
+    std::string dir = unit_dir(io_.data, kA30Pending), path = path_join(dir, kJournalFile), mode, run, bad;
+    if (linked(path)) {
+        why = "The installer's pending journal " + path + " is a link. Move it away, then run the installer again.";
+        return false;
+    }
+    Journal old;
+    bool read = file_exists(path) && old.open(path, bad);
+    std::istringstream in(old.kept("flow"));
+    in >> mode >> run;
+    if (file_exists(path) && (!read || run != run_id_)) {
+        if (read && old.flow_open())
+            old.add("stop", "stale");
+        std::string text;
+        read_file(path, text);
+        for (const std::string& l : lines_of(text))
+            io_.log.line("stale " + path + ": " + l);
+        if (!bad.empty())
+            io_.log.line("stale " + path + ": " + bad);
+        if (!remove_file(path)) {
+            why = "cannot remove " + path;
+            return false;
+        }
+    }
+    return j_.open(path, why);
+}
+
 bool Flow::begin(const Seen& s, const std::string& mode)
 {
     std::string open = j_.flow_open() ? j_.flow() : "";
-    if (want_ == "install") {
+    if (a30_flow()) {
+        bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
+        if (kind_ != "a30-restore" && (wrote || kind_ == "a30-resume")) {
+            if (!wrote || (open != "a30-install" && open != "a30-update") ||
+                head_word(pending_.get("release")) != head_word(j_.get("release")))
+                return false;
+            kind_ = "a30-resume";
+        } else {
+            if (!open.empty() && !wrote)
+                j_.add("stop", "stale");
+            j_.start(kind_, run_id_, io_.clock.unix_s());
+        }
+        std::string pend = pending_.path();
+        if (j_.merge(pending_) && (linked(pend) || !(remove_file(pend) && remove_dir(dir_of(pend)))))
+            io_.log.line("the pending journal " + pend + " stays");
+    } else if (want_ == "install") {
         if (open == "install" || open == "reinstall")
             kind_ = open;
         else if (s.kind == UnitKind::Funeos && mode != "normal")
@@ -1076,6 +1130,13 @@ bool Flow::begin(const Seen& s, const std::string& mode)
 void Flow::start_flow(const std::string& kind)
 {
     int64_t t = io_.clock.unix_s();
+    if (kind.rfind(kA30Prefix, 0) == 0) {
+        kind_ = kind;
+        j_.start(kind, run_id_, t);
+        if (io_.release_a30 && kind != "a30-restore")
+            j_.add("release", io_.release_a30->sha_hex + " " + io_.release_a30->version);
+        return;
+    }
     bool offer = !again_used() && last_close(j_) == (kind == "install" ? "went_back" : "crash_net");
     kind_ = kind;
     j_.start(kind, run_id_, t);
@@ -1093,7 +1154,7 @@ void Flow::settle()
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
     folder_ = sub.empty() ? base : path_join(base, sub);
-    if (io_.release_a105 && want_ == "install") {
+    if (io_.release_a105 && want_ == "install" && !a30_flow()) {
         const A105Release& r = *io_.release_a105;
         std::string line = r.sha_hex + " " + r.version + " " + std::to_string(r.seq);
         if (j_.get("release") != line)

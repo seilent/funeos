@@ -306,6 +306,33 @@ bool remove_file(const std::string& path)
 #endif
 }
 
+bool remove_dir(const std::string& path)
+{
+#ifdef _WIN32
+    std::wstring w = wpath(path);
+    if (w.empty())
+        return false;
+    if (RemoveDirectoryW(w.c_str()))
+        return true;
+    DWORD e = GetLastError();
+    return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+#else
+    return rmdir(path.c_str()) == 0 || errno == ENOENT;
+#endif
+}
+
+bool is_link(const std::string& path)
+{
+#ifdef _WIN32
+    std::wstring w = wpath(path);
+    DWORD a = w.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(w.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+}
+
 bool rename_file(const std::string& from, const std::string& to)
 {
 #ifdef _WIN32

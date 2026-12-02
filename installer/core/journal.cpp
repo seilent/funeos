@@ -1,5 +1,8 @@
 #include "journal.h"
 
+#include <algorithm>
+#include <sstream>
+
 #include "os.h"
 
 namespace fd::inst {
@@ -7,8 +10,17 @@ namespace fd::inst {
 namespace {
 
 constexpr const char* kCopyKeys[] = {"flow", "orientation", "to_fastboot", "unlock_start"};
+constexpr const char* kPendingKeys[] = {"release", "serial", "expect", "asked"};
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }
+
+bool pending_key(const std::string& key)
+{
+    for (const char* k : kPendingKeys)
+        if (key == k)
+            return true;
+    return false;
+}
 
 std::string whole_lines(const std::string& text)
 {
@@ -45,6 +57,14 @@ bool journal_closes(const std::string& key)
 bool journal_unlock_running(const Journal& j) { return j.flow_open() && j.later("unlock_start", "unlock_done"); }
 
 bool journal_lock_running(const Journal& j) { return j.flow_open() && j.later("lock_start", "lock_done"); }
+
+bool journal_broken(const Journal& j)
+{
+    for (const PartState& p : j.part_states())
+        if (p.open)
+            return true;
+    return false;
+}
 
 int64_t journal_time(const std::string& v)
 {
@@ -217,6 +237,53 @@ std::string Journal::kept(const std::string& key) const
         if (l.first == key)
             v = l.second;
     return v;
+}
+
+std::vector<PartState> Journal::part_states() const
+{
+    std::vector<PartState> out;
+    for (const auto& l : lines_) {
+        if (l.first == "done")
+            for (PartState& p : out)
+                p.open = false;
+        if (l.first != "write" && l.first != "rollback")
+            continue;
+        PartState s;
+        std::istringstream in(l.second);
+        in >> s.part >> s.word >> s.sha;
+        s.step = l.first;
+        s.open = s.word == "begin" || (s.step == "rollback" && s.word == "differ");
+        auto at = std::find_if(out.begin(), out.end(), [&](const PartState& p) { return p.part == s.part; });
+        if (at == out.end())
+            out.push_back(s);
+        else
+            *at = s;
+    }
+    return out;
+}
+
+bool Journal::merge(const Journal& pending)
+{
+    err_.clear();
+    std::vector<std::pair<std::string, std::string>> take;
+    std::string text;
+    for (size_t i = pending.has_flow_ ? pending.flow_at_ + 1 : pending.lines_.size(); i < pending.lines_.size(); i++) {
+        const auto& l = pending.lines_[i];
+        bool held = l.first == "release" && has("release");
+        if (!pending_key(l.first) || held)
+            continue;
+        take.push_back(l);
+        text += l.first + (l.second.empty() ? "" : " " + l.second) + "\n";
+    }
+    if (text.empty())
+        return true;
+    if (broken_ || !append_sync(path_, text)) {
+        broken_ = true;
+        err_ = "cannot write " + path_;
+        return false;
+    }
+    lines_.insert(lines_.end(), take.begin(), take.end());
+    return true;
 }
 
 bool Journal::bind_unit(const std::string& key, std::string& why)

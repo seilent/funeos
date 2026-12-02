@@ -150,7 +150,7 @@ std::string newest_unit(const std::string& data, std::vector<std::string>* damag
     for (const std::string& s : units) {
         Journal j;
         std::string why, path = path_join(unit_dir(data, s), kJournalFile);
-        if (!file_exists(path))
+        if (s == kA30Pending || !file_exists(path))
             continue;
         if (!j.open(path, why)) {
             if (damaged)

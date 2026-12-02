@@ -148,6 +148,7 @@ private:
     Step dispatch(const Seen& s);
     Step wait_state(const Seen& s);
     bool bind(const std::string& key, std::string& why);
+    bool pending_start(std::string& why);
     bool begin(const Seen& s, const std::string& mode);
     void start_flow(const std::string& kind);
     void settle();
@@ -161,6 +162,8 @@ private:
     Step journal_failed();
     void end_cleanup();
     bool lost() const { return usb_.lost != lost_at_; }
+    bool a30_flow() const { return kind_.rfind(kA30Prefix, 0) == 0; }
+    bool a30_wrote() const { return j_.has("write") || journal_broken(j_); }
     Step reconnect();
 
     Step again(uint64_t ms = 1000);
@@ -271,7 +274,7 @@ private:
     WatchedUsb usb_;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
-    Journal j_;
+    Journal j_, pending_;
     std::string want_, kind_, key_, serial_, folder_, run_id_, gate_text_, none_;
     Gate gate_ = Gate::None;
     UnitKind restore_kind_ = UnitKind::None;

@@ -17,6 +17,8 @@ bool read_file(const std::string& path, std::string& out);
 bool write_file(const std::string& path, const std::string& data, bool owner_only = false);
 bool append_sync(const std::string& path, const std::string& data);
 bool remove_file(const std::string& path);
+bool remove_dir(const std::string& path);
+bool is_link(const std::string& path);
 bool rename_file(const std::string& from, const std::string& to);
 bool flush_file(FILE* f);
 bool free_space(const std::string& dir, uint64_t& out, std::string* why = nullptr);

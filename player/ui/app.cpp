@@ -38897,7 +38897,7 @@ void App::frame_at(int64_t now, Presenter& p)
     }
 #endif
     bool wanted = storage_wanted();
-    bool first = !framed_;
+    bool first = !framed_, retake = false;
     framed_ = true;
     if (wanted != storage_ && (page_settled() || first)) {
         if (wanted && kbd_.active()) {
@@ -38937,12 +38937,19 @@ void App::frame_at(int64_t now, Presenter& p)
         storage_down_ = false;
         cancel_touch();
         full_redraw("frame_at");
+        retake = true;
     } else if (storage_ && storage_form() != storage_form_) {
         storage_form_ = storage_form();
         mount_band_.t0 = -1;
         storage_down_ = false;
         cancel_touch();
         full_redraw("frame_at_2");
+        retake = true;
+    }
+    if (retake && (over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_) {
+        snapshot_page(now, snap_hide_, snap_covered_, snap_chrome_);
+        fonts_.begin_frame(kGlyphCap);
+        over_dirty_ = true;
     }
     if (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()) {
         check_play_ = false;

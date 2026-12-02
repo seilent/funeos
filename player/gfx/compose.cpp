@@ -4171,11 +4171,27 @@ void roll_line(uint32_t* h, const typename F::T* sr, int64_t u, int64_t du, int 
 #endif
     TapPair<F> t;
     int32_t w = (int32_t)u, dw = (int32_t)du;
+    auto edge = [&](int i) {
+        return t.lerp(sr, std::clamp(i, s0, s1 - 1), std::clamp(i + 1, s0, s1 - 1),
+                      (w >> Filt<F>::kShift) & Filt<F>::kTop);
+    };
+    for (; k < k1 && ((w >> 16) < s0 || (w >> 16) > s1 - 2); k++, w += dw)
+        h[k] = edge(w >> 16);
+    int c = INT32_MIN;
+    uint32_t p = 0, q = 0;
     for (; k < k1; k++, w += dw) {
         int i = w >> 16;
-        h[k] = t.lerp(sr, std::clamp(i, s0, s1 - 1), std::clamp(i + 1, s0, s1 - 1),
-                      (w >> Filt<F>::kShift) & Filt<F>::kTop);
+        if (i < s0 || i > s1 - 2)
+            break;
+        if (i != c) {
+            p = i == c + 1 ? q : Filt<F>::word(sr[i]);
+            q = Filt<F>::word(sr[i + 1]);
+            c = i;
+        }
+        h[k] = Filt<F>::lerp(p, q, (w >> Filt<F>::kShift) & Filt<F>::kTop);
     }
+    for (; k < k1; k++, w += dw)
+        h[k] = edge(w >> 16);
 }
 
 template <class F> void out_row(typename F::T* d, const uint32_t* a, const uint32_t* b, int w, int n)

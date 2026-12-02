@@ -6,6 +6,7 @@ etc/init.d/S50sys_server
 etc/init.d/S80_bt_init
 etc/logo1.jpeg
 etc/logo2.jpeg
+etc/ntp.conf
 lib/libanl-2.22.so
 lib/libanl.so.1
 lib/libnsl-2.22.so
@@ -33,6 +34,7 @@ usr/bin/bluetoothctl
 usr/bin/bsa_server
 usr/bin/bt-adapter
 usr/bin/bt-agent
+usr/bin/bt-connect
 usr/bin/bt-device
 usr/bin/bt-media
 usr/bin/bt-network
@@ -76,6 +78,7 @@ usr/bin/l2test
 usr/bin/memtester
 usr/bin/mpris-proxy
 usr/bin/ntfs-3g
+usr/bin/ntpdate
 usr/bin/pcregrep
 usr/bin/pcretest
 usr/bin/rctest
@@ -230,6 +233,7 @@ usr/lib/libthreadutil.so.6
 usr/lib/libthreadutil.so.6.0.4
 usr/lib/libupnp.so
 usr/lib/libupnp.so.6
+usr/lib/libupnp.so.6.3.4
 usr/lib/libvorbis.so
 usr/lib/libwma.so
 usr/lib/libwpa_client.so
@@ -244,7 +248,9 @@ usr/resource/str
 usr/resource/tzlookup.xml
 usr/resource/unicode
 usr/sbin/alsactl
+usr/sbin/ntpd
 usr/share/alsa/init
 usr/share/alsa/speaker-test
+usr/share/glib-2.0
 usr/share/web
 usr/share/zoneinfo

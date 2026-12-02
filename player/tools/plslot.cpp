@@ -686,8 +686,15 @@ int lock()
         }
         std::string p = fd::trim(fd::read_small(lk + "/pid"));
         struct stat ls;
-        if (p.empty() && lstat(lk.c_str(), &ls) == 0 && time(nullptr) - ls.st_mtime < 60)
-            return kBusy;
+        if (p.empty() && lstat(lk.c_str(), &ls) == 0) {
+            time_t now = time(nullptr);
+            if (ls.st_mtime > now) {
+                utimensat(AT_FDCWD, lk.c_str(), nullptr, AT_SYMLINK_NOFOLLOW);
+                return kBusy;
+            }
+            if (now - ls.st_mtime < 60)
+                return kBusy;
+        }
         std::string cmd = p.empty() || p.find_first_not_of("0123456789") != std::string::npos
                               ? ""
                               : fd::read_small("/proc/" + p + "/cmdline");

@@ -301,7 +301,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
     std::vector<uint32_t> lines;
     std::vector<int64_t> us;
     Kept kept;
-    bool keep = false;
+    bool keep = false, out_only = false;
 
     size_t bytes() const
     {

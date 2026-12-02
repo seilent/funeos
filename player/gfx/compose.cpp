@@ -3932,28 +3932,30 @@ void smooth_kept(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const ty
 {
     auto& k = c.kept;
     size_t n = (size_t)(o.xb - o.xa), rows = (size_t)(o.yb - o.ya);
-    const int* f = c.fine.data() + o.fine;
-    int need = p.affine ? 0 : f[2 * n - 1] + 1 - f[0];
-    bool whole = pose_same(k.last, p), held = pose_same(k.held, p),
-         pan = pose_rows(k.last, p) && !pose_lines(k.last, p);
-    k.last = p;
-    if (k.kind == kFormLines && pose_lines(k.made, p)) {
-        o.form = kFormLines;
-    } else if (k.kind == kFormRows && pose_rows(k.made, p) && need <= k.wr) {
-        o.form = kFormRows;
-    } else if (pan) {
-        o.form = k.kind = kFormRows;
-        k.made = p;
-        k.wr = need + 2 * kRowsMargin;
-        store_fit(k.px, rows * (size_t)k.wr + 4);
-        k.at.assign(3 * rows, 0);
-    } else {
-        o.form = k.kind = kFormLines;
-        k.made = p;
-        k.ring = std::max(2, std::min(line_reach(c, o) + 2, o.at.y1 - o.at.y0));
-        store_fit(k.px, (size_t)k.ring * n);
-        k.at.assign(3 * (size_t)k.ring, -1);
+    bool whole = pose_same(k.last, p), held = pose_same(k.held, p);
+    if (!c.out_only) {
+        const int* f = c.fine.data() + o.fine;
+        int need = p.affine ? 0 : f[2 * n - 1] + 1 - f[0];
+        bool pan = pose_rows(k.last, p) && !pose_lines(k.last, p);
+        if (k.kind == kFormLines && pose_lines(k.made, p)) {
+            o.form = kFormLines;
+        } else if (k.kind == kFormRows && pose_rows(k.made, p) && need <= k.wr) {
+            o.form = kFormRows;
+        } else if (pan) {
+            o.form = k.kind = kFormRows;
+            k.made = p;
+            k.wr = need + 2 * kRowsMargin;
+            store_fit(k.px, rows * (size_t)k.wr + 4);
+            k.at.assign(3 * rows, 0);
+        } else {
+            o.form = k.kind = kFormLines;
+            k.made = p;
+            k.ring = std::max(2, std::min(line_reach(c, o) + 2, o.at.y1 - o.at.y0));
+            store_fit(k.px, (size_t)k.ring * n);
+            k.at.assign(3 * (size_t)k.ring, -1);
+        }
     }
+    k.last = p;
     if (o.form == kFormLines)
         o.ring = k.ring;
     o.take = held;
@@ -3992,7 +3994,7 @@ void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
         smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty);
         if (c.keep && c.ops.empty())
             smooth_kept(c, o, pose_of(c, o, gen, scale, tx, ty));
-        else
+        if (!o.form)
             smooth_ring(c, o);
         c.ops.push_back(o);
         return;
@@ -4503,7 +4505,7 @@ void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect sr
         smooth_affine(c, o, inv);
         if (c.keep && c.ops.empty())
             smooth_kept(c, o, pose_of(c, o, gen, 0, 0, 0));
-        else
+        if (!o.form)
             smooth_ring(c, o);
     }
     c.ops.push_back(o);

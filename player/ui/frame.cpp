@@ -489,11 +489,14 @@ bool ground_h(const Op& q, const LayerRef& l, double* h)
     return affine_h(q, l, h) && (q.sample == Sample::Nearest || affine_smooth(h));
 }
 
-CoverRows& off_rows(FrameScratch& sc)
+CoverRows& off_rows(FrameScratch& sc, bool keep)
 {
-    if (!sc.mv_off)
+    if (!sc.mv_off) {
         sc.mv_off = std::make_unique<CoverRows>();
+        sc.mv_off->out_only = true;
+    }
     sc.mv_used = true;
+    sc.mv_off->keep = keep;
     return *sc.mv_off;
 }
 
@@ -520,9 +523,9 @@ bool affine_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& s
             return true;
         }
         prof::Scope ps(prof::BlendScaled);
-        CoverRows& rows = off_rows(sc);
+        CoverRows& rows = off_rows(sc, sc.mv_keep && q.part);
         cover_rows_begin(rows, t.s, c);
-        cover_rows_affine(rows, l.s, p, c, h, q.rgb, q.a, tone_of(q, sc), true);
+        cover_rows_affine(rows, l.s, p, c, h, q.rgb, q.a, tone_of(q, sc), true, l.gen);
         cover_rows_run(rows);
         return true;
     }
@@ -538,8 +541,8 @@ bool hom_mix(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
             return false;
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         if (!s.empty() && !c.empty())
-            mix_homography(off_rows(sc), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h,
-                           q.a, q.sample == Sample::Nearest, tone_of(q, sc));
+            mix_homography(off_rows(sc, false), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s,
+                           c, h, q.a, q.sample == Sample::Nearest, tone_of(q, sc));
         return true;
     }
 }
@@ -585,10 +588,11 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
                 if (masked || copy || band || skip)
                     return false;
                 prof::Scope ps(prof::BlendScaled);
-                CoverRows& rows = off_rows(sc);
+                CoverRows& rows = off_rows(sc, sc.mv_keep);
                 cover_rows_begin(rows, t.s, c);
                 cover_rows_copy(rows, l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, c, xf.scale,
-                                xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, tone_of(q, sc), true);
+                                xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, tone_of(q, sc), true,
+                                l.gen);
                 cover_rows_run(rows);
                 return true;
             }
@@ -753,9 +757,9 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if constexpr (kRowsLayout) {
         if (mix_quad(q, l)) {
             Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-            mix_scaled_rect(off_rows(sc), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c,
-                            xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.a, q.sample == Sample::Linear,
-                            tone_of(q, sc));
+            mix_scaled_rect(off_rows(sc, false), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s,
+                            c, xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.a,
+                            q.sample == Sample::Linear, tone_of(q, sc));
             return true;
         }
     }

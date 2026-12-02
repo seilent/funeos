@@ -429,6 +429,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             if (strcmp(rows[(size_t)i].id, tail == "package" ? "builtin" : "safe") == 0)
                 focus = i;
     page.menu(rescue_page_header(at), line, rows, focus);
+    page.split_line(at == RescuePage::Firmware);
     if (tail == "confirm" || ask || !fwcase.empty()) {
         std::string want = ask && std::string(ask->id) == "restoretar" ? "backuptar"
                            : ask                                       ? ask->id

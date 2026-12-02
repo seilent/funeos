@@ -823,6 +823,7 @@ void Rescue::show(RescuePage p, int focus)
     }
     paths_ = paths;
     page_.menu(rescue_page_header(p), line, rows, focus);
+    page_.split_line(p == RescuePage::Firmware);
 }
 
 void Rescue::toast(const std::string& line, const std::string& sub, int64_t now)

@@ -78,6 +78,7 @@ void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, i
 {
     form_ = Form::Menu;
     line_ = line;
+    split_ = false;
     title_ = "recovery";
     info_.clear();
     rows_ = rows;
@@ -103,6 +104,7 @@ void RecoveryPage::working(const std::string& line)
 {
     form_ = Form::Working;
     line_ = line;
+    split_ = false;
     title_ = "recovery";
     info_.clear();
     over_ = list_next_ = false;
@@ -373,15 +375,23 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
         TextStyle ts = role::listCount.style();
         fx right = canvas_w() - tok::hubEdge;
         size_t nl = line_.find('\n');
+        int room64 = to64(right) - to64(tok::hubEdge);
         std::vector<std::string> ls;
-        if (nl == std::string::npos)
-            ls = wrap_lines(fonts_, ts, line_, to64(right) - to64(tok::hubEdge), 2);
-        else
+        if (nl == std::string::npos) {
+            ls = wrap_lines(fonts_, ts, line_, room64, 2);
+            if (split_ && ls.size() > 1) {
+                std::vector<std::string> two = settings_title_split(fonts_, role::listCount, line_);
+                const std::string& wide = settings_wide_line(fonts_, role::listCount, two);
+                if (two.size() > 1 && fonts_.width64(ts, wide.c_str()) <= room64)
+                    ls = two;
+            }
+        } else {
             for (const std::string& part : {line_.substr(0, nl), line_.substr(nl + 1)}) {
-                std::vector<std::string> one = wrap_lines(fonts_, ts, part, to64(right) - to64(tok::hubEdge), 1);
+                std::vector<std::string> one = wrap_lines(fonts_, ts, part, room64, 1);
                 if (!one.empty())
                     ls.push_back(one[0]);
             }
+        }
         int pitch = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
         c.set_clip({0, 0, px(right), kPortraitH});
         for (size_t i = 0; i < ls.size(); i++)

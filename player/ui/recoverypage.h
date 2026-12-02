@@ -58,6 +58,7 @@ public:
     const std::vector<Row>& rows() const { return rows_; }
     const std::string& title() const { return title_; }
     const std::string& line() const { return line_; }
+    void split_line(bool on) { split_ = on; }
     const std::vector<std::pair<std::string, std::string>>& info() const { return info_; }
     const Menu& dialog() const { return menu_; }
     static std::vector<std::string> body_lines(Fonts& f, const std::string& body);
@@ -83,7 +84,7 @@ private:
 
     Fonts& fonts_;
     Form form_ = Form::Menu;
-    bool over_ = false, closing_ = false, down_ = false, dirty_ = true;
+    bool over_ = false, closing_ = false, down_ = false, dirty_ = true, split_ = false;
     int64_t over_at_ = 0;
     fx down_x_ = 0, down_y_ = 0;
     std::string line_, title_ = "recovery";

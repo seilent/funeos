@@ -1109,6 +1109,7 @@ public:
     bool screen_hold(int64_t now) const;
     int64_t saver_line_due() const;
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
+    int64_t saver_after() const { return saver_after_ms_; }
     void shot_open_adjust(int64_t now) { open_adjust(Adj::Balance, now); }
     void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
     void shot_play_stays(bool on) { play_stays_ = on; }
@@ -1841,6 +1842,10 @@ public:
     const char* home_item_name(int i) const { return items_[(size_t)i].name; }
     const char* home_item_sub(int i) const { return items_[(size_t)i].sub; }
     const Scroll& home_scroll() const { return home_scroll_; }
+    enum class WalkTarget : uint8_t { Home, Row, Col, Ring, Back, Mark, Art, Peek, Center, Top, Bottom, Pitch, Room };
+    bool walk_point(WalkTarget t, int index, fx& x, fx& y);
+    bool walk_clear(fx x, fx y) const;
+    bool walk_settled(int64_t now) const;
 
     void set_player(Player* p);
     void tick(int64_t now);
@@ -3082,6 +3087,7 @@ private:
     void pad_seek(int dir, int64_t step, bool cont);
     bool peek_hit(const Event& e) const;
     bool menu_peek_hit(const Event& e) const;
+    void menu_peek_box(fx& x0, fx& y0, fx& x1, fx& y1) const;
     int home_hit(const Event& e) const;
     Rect item_rect(const Item& it, int x64, int base) const;
     void item_measure(Item& it);

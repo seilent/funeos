@@ -6,9 +6,11 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "../board/board.h"
+#include "../core/curves.h"
 #include "../core/event.h"
 #include "../core/log.h"
 
@@ -20,8 +22,8 @@ struct DragFeed {
 
     int fd = -1, keep = -1;
     std::string part;
-    std::vector<std::string> queued;
-    bool junk = false, live = false, down = false, hold = false, lift = false, fresh = false;
+    std::vector<std::pair<std::string, bool>> queued;
+    bool junk = false, live = false, down = false, hold = false, lift = false, fresh = false, ease = false;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0, n = 0, step = 0, at_x = 0, at_y = 0;
     uint32_t seen = 0, refused = 0;
     int64_t last_ms = 0;
@@ -61,17 +63,17 @@ struct DragFeed {
 
     static int clamp(int v, int hi) { return v < 0 ? 0 : v > hi ? hi : v; }
 
-    bool line(const char* s)
+    bool line(const char* s, bool eased = false)
     {
         if (!live)
-            return start(s);
+            return start(s, eased);
         if (queued.size() >= kQueue)
             return refuse(s);
-        queued.push_back(s);
+        queued.push_back({s, eased});
         return true;
     }
 
-    bool start(const char* s)
+    bool start(const char* s, bool eased = false)
     {
         if (!strcmp(s, "up")) {
             if (!down)
@@ -91,6 +93,7 @@ struct DragFeed {
         y1 = clamp(d, board::kScreenH - 1);
         n = k > kMaxSteps ? kMaxSteps : k;
         hold = got == 6;
+        ease = eased;
         step = 0;
         lift = false;
         live = fresh = true;
@@ -103,12 +106,18 @@ struct DragFeed {
         lift = live = fresh = down;
     }
 
+    void drop()
+    {
+        queued.clear();
+        live = down = lift = fresh = false;
+    }
+
     void next()
     {
         while (!live && !queued.empty()) {
-            std::string s = queued.front();
+            std::pair<std::string, bool> s = queued.front();
             queued.erase(queued.begin());
-            start(s.c_str());
+            start(s.first.c_str(), s.second);
         }
         fresh = false;
     }
@@ -170,8 +179,9 @@ struct DragFeed {
             e = touch(down ? Ev::TouchMove : Ev::TouchDown, ms, at_x, at_y);
             down = true;
         } else {
-            at_x = x0 + (x1 - x0) * step / n;
-            at_y = y0 + (y1 - y0) * step / n;
+            fx f = ease ? curve(Curve::SmoothStep, fx_div(fx_int(step), fx_int(n))) : 0;
+            at_x = ease ? x0 + fx_round(fx_mul(fx_int(x1 - x0), f)) : x0 + (x1 - x0) * step / n;
+            at_y = ease ? y0 + fx_round(fx_mul(fx_int(y1 - y0), f)) : y0 + (y1 - y0) * step / n;
             e = touch(Ev::TouchMove, ms, at_x, at_y);
         }
         step++;

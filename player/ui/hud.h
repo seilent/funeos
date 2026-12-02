@@ -223,9 +223,9 @@ public:
                          ms_of(tok::motion_volumeTextInAt) +
                              std::max(ms_of(tok::motion_volumeTextIn), ms_of(tok::motion_volumeTextInFade))});
     }
+    int64_t end_at() const { return in_at_ + ms_of(tok::motion_volumeOpenEnd); }
 
 private:
-    int64_t end_at() const { return in_at_ + ms_of(tok::motion_volumeOpenEnd); }
     int64_t number_at() const
     {
         return std::max(end_at(), chg_at_) + num_shift_ + ms_of(tok::motion_volumeNumberHold);

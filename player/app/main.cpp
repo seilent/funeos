@@ -119,6 +119,7 @@
 #include "readers.h"
 #include "shotrun.h"
 #include "slidecases.h"
+#include "walk.h"
 #include "stats.h"
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
 #include "../audio/src/alsa.h"
@@ -232,16 +233,6 @@ int read_battery(const std::string& path)
     return v < 0 ? -1 : std::min(v, 100);
 }
 
-struct Step {
-    int at;
-    int what;
-    int arg;
-    int x = 0;
-};
-
-enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet, RDown, RMove, RUp, RKey,
-       RQp, RNp, RPull, RPhoto, RClose };
-
 constexpr int kCycleMs = 12600;
 
 std::vector<Step> auto_script(int cycles, bool albums)
@@ -333,8 +324,6 @@ std::vector<Step> auto_r1_script(int cycles)
     }
     return s;
 }
-
-fx canvas_at(int32_t size, int per_mille) { return (fx)((int64_t)size * per_mille / 1000); }
 
 void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vector<Event>& out)
 {
@@ -3862,21 +3851,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         std::string want = who.substr(1);
         std::replace(want.begin(), want.end(), '_', ' ');
         acts.push_back({at, [&app, &snap, &broken, focus_tile, name = want](int t) {
-                            const SectionModel* m = app.hub().model();
-                            for (int r = 0; m && snap && r < m->count(); r++)
-                                for (int c = 0; c < m->cells(r); c++) {
-                                    Kind k;
-                                    uint32_t i;
-                                    if (!m->item(r, c, k, i))
-                                        continue;
-                                    const char* s = k == Kind::Artist ? artist_name(*snap, i)
-                                                    : k == Kind::Album ? snap->str(snap->album(i).title)
-                                                                       : snap->str(snap->track(i).title);
-                                    if (name == s) {
-                                        focus_tile(app.hub(), r, c, t);
-                                        return;
-                                    }
-                                }
+                            int r = 0, c = 0;
+                            auto same = [&name](const char* s) { return name == s; };
+                            if (snap && section_find(app.hub().model(), *snap, same, r, c)) {
+                                focus_tile(app.hub(), r, c, t);
+                                return;
+                            }
                             fprintf(stderr, "funeos: shot pick %s not found\n", name.c_str());
                             broken = true;
                         }});
@@ -3893,15 +3873,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             int n = m ? m->count() : 0, r = how == "@end" ? n - 1 : row_n ? atoi(how.c_str() + 1) : -1;
                             std::string title = how.substr(1);
                             std::replace(title.begin(), title.end(), '_', ' ');
-                            for (int k = 0, item = 0; r < 0 && (how[1] != '#' || how.size() > 2) && k < n; k++) {
-                                Row row;
-                                m->fill(k, row);
-                                bool song = row.song && row.kind == Row::Item;
-                                item += song;
-                                std::string no = song ? std::to_string(item) : row.number;
-                                if (how[1] == '#' ? no == how.substr(2) : row.primary == title)
-                                    r = k;
-                            }
+                            if (r < 0 && (how[1] != '#' || how.size() > 2))
+                                r = list_find(m, [&](const Row& row, const std::string& no) {
+                                    return how[1] == '#' ? no == how.substr(2) : row.primary == title;
+                                });
                             if (r < 0 || r >= n) {
                                 fprintf(stderr, "funeos: shot focus %s not found\n", how.c_str());
                                 return;
@@ -11411,6 +11386,8 @@ int main(int argc, char** argv)
 #endif
     if (drag.open_fifo(drag_path))
         watch(drag.fd);
+    Walk walk(app, drag, script, next_step, start_ms, dirs.run + "/funeos.walk");
+    std::string walk_path = dev_dir + "/walk";
 #if FD_NET
     SvcStream svc_stream_send;
     svc_stream_send.m = svc.get();
@@ -12068,6 +12045,8 @@ int main(int argc, char** argv)
             limit(nms);
         if (drag.live)
             limit(nms + std::max(1, p.period_ms()));
+        if (walk.live)
+            limit(walk.due(nms, std::max(1, p.period_ms())));
         if (in.deadline() >= 0)
             limit(in.deadline());
         if (next_step < script.size())
@@ -12246,6 +12225,13 @@ int main(int argc, char** argv)
                             drag.close_fifo();
                             drag.release();
                         }
+                        bool want_walk = access(walk_path.c_str(), F_OK) == 0;
+                        if (want_walk && !walk.live && cycles > 0)
+                            walk.refuse(0, "a FUNEOS_AUTO script runs");
+                        else if (want_walk && !walk.live)
+                            walk.start(walk_path, nms);
+                        else if (!want_walk && walk.live)
+                            walk.stop(nms, "dev/walk removed");
                     } else if (si.ssi_signo == SIGUSR2) {
                         memres.ask(nms);
                     } else if (si.ssi_signo == SIGCHLD) {
@@ -12527,11 +12513,17 @@ int main(int argc, char** argv)
                 drag.read_fifo();
             } else if (late.fd() >= 0 && fd == late.fd()) {
                 late.read();
-            } else if (!in.read(fd, evs)) {
-                epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
-                if (in.drop(fd))
-                    app.touch_cut(nms);
-                bt_link.dropped(fd);
+            } else {
+                size_t had = evs.size();
+                bool ok = in.read(fd, evs);
+                if (evs.size() > had)
+                    walk.input(nms);
+                if (!ok) {
+                    epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
+                    if (in.drop(fd))
+                        app.touch_cut(nms);
+                    bt_link.dropped(fd);
+                }
             }
         }
         if (sys) {
@@ -12557,10 +12549,13 @@ int main(int argc, char** argv)
         }
 #ifdef FD_BOARD_PB
         if (wl_fd >= 0) {
+            size_t had = evs.size();
             if (p.take_touch(wl_touch))
                 for (const WlTouch& t : wl_touch)
                     if (in.host_touch(t, evs))
                         app.touch_cut(nms);
+            if (evs.size() > had)
+                walk.input(nms);
             if (p.background() != app.background()) {
                 flow.edge(p.background(), nms);
                 app.set_background(p.background(), nms);
@@ -12630,6 +12625,7 @@ int main(int argc, char** argv)
                          script[next_step].at, stats_label(app, nms).c_str());
             next_step++;
         }
+        walk.tick(nms);
         Event drag_ev{Ev::TouchMove};
         if (drag.live && drag.take(frames_drawn, nms, p.period_ms(), drag_ev))
             evs.push_back(drag_ev);

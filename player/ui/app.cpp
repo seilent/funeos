@@ -8836,13 +8836,23 @@ bool App::peek_hit(const Event& in) const
     return e.x < kHome.peek_x + fx_mul(kHome.qp_w, kHome.peek_scale) && e.y >= kHome.peek_y && e.y < peek_bottom;
 }
 
+void App::menu_peek_box(fx& x0, fx& y0, fx& x1, fx& y1) const
+{
+    Rect b = xform_bounds(Xform::of(menu_projection(kOne)), kScreen);
+    auto u = [](int v) { return fx_div(fx_int(v), tok::u); };
+    x0 = std::max(kHome.qp_w, u(b.x0));
+    y0 = u(b.y0);
+    x1 = u(b.x1);
+    y1 = u(b.y1);
+}
+
 bool App::menu_peek_hit(const Event& in) const
 {
     Scope scope(Fit::Std, "qp.menu");
     Event e = scoped(in);
-    Rect b = xform_bounds(Xform::of(menu_projection(kOne)), kScreen);
-    auto u = [](int v) { return fx_div(fx_int(v), tok::u); };
-    return e.x >= std::max(kHome.qp_w, u(b.x0)) && e.x < u(b.x1) && e.y >= u(b.y0) && e.y < u(b.y1);
+    fx x0, y0, x1, y1;
+    menu_peek_box(x0, y0, x1, y1);
+    return e.x >= x0 && e.x < x1 && e.y >= y0 && e.y < y1;
 }
 
 int App::home_hit(const Event& in) const
@@ -8862,6 +8872,176 @@ int App::home_hit(const Event& in) const
             return (int)i;
     }
     return -1;
+}
+
+bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
+{
+    Scope scope(Fit::Std, "walk");
+    constexpr int64_t kLandMs = 150;
+    ListView* lv = phase_ == Phase::Page ? list_view(top()) : nullptr;
+    bool settings = phase_ == Phase::Page && top() == PageId::Settings;
+    bool home = phase_ == Phase::Home && !qp_front_ && over_ == Over::None;
+    fx reach = 4 * canvas_h(), bottom = bar_here() ? NavBar::top() : canvas_h();
+    x = home ? (kHome.bar_x + canvas_w()) / 2 : canvas_w() / 2;
+    y = canvas_h() / 2;
+    switch (t) {
+    case WalkTarget::Home: {
+        if (!home || index < 0 || index >= (int)items_.size())
+            return false;
+        fx band = item_baseline(index) - tok::homeBarTop - home_off();
+        y = std::clamp(band + kHome.pitch / 2, -reach, reach);
+        return band >= 0 && band + kHome.pitch <= bottom && home_hit({Ev::TouchDown, now_, x, y}) == index;
+    }
+    case WalkTarget::Row: {
+        const ListModel* m = lv ? lv->model() : nullptr;
+        if (!m || index < 0 || index >= m->count())
+            return false;
+        pos64 h = lv->cell_h ? lv->cell_h : lv->pitch();
+        pos64 row = (pos64)lv->top() + (pos64)index * lv->pitch() - lv->offset();
+        y = (fx)std::clamp<pos64>(row + h / 2, -reach, reach);
+        return row >= (pos64)lv->top() - lv->lift() && row + h <= lv->bottom() && lv->row_at(y) == index;
+    }
+    case WalkTarget::Col:
+        if (!lv || index < 0 || (!lv->cell_x.empty() && index >= (int)lv->cell_x.size()) ||
+            (lv->cell_x.empty() && index > 0))
+            return false;
+        if (!lv->cell_x.empty())
+            x = lv->cell_x[(size_t)index] + kept_u(lv->cell_w) / 2;
+        return true;
+    case WalkTarget::Ring: {
+        if (phase_ != Phase::Page || top() != PageId::Album || over_ != Over::None)
+            return false;
+        pos64 y0 = album_.rows_top(), y1 = std::min<pos64>(album_.ring_bottom(), content_bottom());
+        x = tok::albumRingCx0;
+        y = (fx)std::clamp<pos64>((y0 + y1) / 2, -reach, reach);
+        return y1 > y0 && album_.ring_hit(x, y) == 0;
+    }
+    case WalkTarget::Back:
+        if (saver_.visible(now_) || storage_ || lock_shown_)
+            return false;
+        if (over_ == Over::Volume) {
+            Scope kept(Fit::Kept, "walk.vol");
+            x = tok::vol_exitX;
+            y = tok::vol_exitY;
+            return !vol_.closing(now_ + ms(tok::motion_volumeRestSlow) + kLandMs) && vol_.hit(x, y) == VolumeHud::Exit;
+        }
+        if (over_ != Over::None)
+            return false;
+        if (phase_ == Phase::Home) {
+            fx x0, y0, x1, y1;
+            menu_peek_box(x0, y0, x1, y1);
+            x = (x0 + x1) / 2;
+            y = (y0 + y1) / 2;
+            return qp_front_ && x1 > x0 && y1 > y0;
+        }
+        if (phase_ == Phase::Np) {
+            x = kNpBackRing.x + kNpBackRing.size / 2;
+            y = kNpBackRing.y + kNpBackRing.size / 2;
+            return back_ring_hit(x, y, kNpBackRing);
+        }
+        if (phase_ != Phase::Page)
+            return false;
+        y = std::min(kept_u(tok::headerBand), tok::pivotTop) / 2;
+        for (fx at = 0, from = -1; at <= canvas_w(); at += kOne) {
+            bool on = at < canvas_w() && header_word(at, y);
+            if (on && from < 0)
+                from = at;
+            if (!on && from >= 0) {
+                x = (from + at) / 2;
+                return true;
+            }
+        }
+        return false;
+    case WalkTarget::Mark:
+        x = NowPlaying::kMarkX;
+        y = NowPlaying::kMarkY;
+        return phase_ == Phase::Np && over_ == Over::None && !saver_.visible(now_) && lyrics_any() &&
+               np_.mark_hit(x, y, now_);
+    case WalkTarget::Art: {
+        constexpr NpLay l = np_lay();
+        x = l.art_x + l.art / 2;
+        y = l.art_top + l.art / 2;
+        return phase_ == Phase::Np && over_ == Over::None && !saver_.visible(now_) && !np_.lyrics_shown() &&
+               np_.art_hit(x, y);
+    }
+    case WalkTarget::Peek:
+        x = peek_tap_x();
+        y = peek_tap_y();
+        return home && prefs().quickplay && peek_hit({Ev::TouchDown, now_, x, y});
+    case WalkTarget::Center:
+        x = canvas_w() / 2;
+        return true;
+    case WalkTarget::Top:
+    case WalkTarget::Bottom: {
+        pos64 lo = 0, hi = bottom;
+        if (lv) {
+            lo = (pos64)lv->top() - lv->lift();
+            hi = lv->bottom();
+            if (top() == PageId::Album)
+                lo = std::max<pos64>(lo, album_.rows_top());
+        } else if (settings) {
+            lo = tok::page_contentTop;
+            hi = content_bottom();
+        } else if (!home) {
+            return false;
+        }
+        y = (fx)std::clamp<pos64>(t == WalkTarget::Top ? lo : hi, -reach, reach);
+        return hi > lo;
+    }
+    case WalkTarget::Pitch:
+        y = lv ? lv->pitch() : settings ? sz().settingsPitch : kHome.pitch;
+        return lv || settings || home;
+    case WalkTarget::Room: {
+        const Scroll* s = lv ? &lv->scroll() : settings ? &settings_.scroll() : home ? &home_scroll_ : nullptr;
+        if (!s)
+            return false;
+        y = (fx)std::clamp<pos64>(index > 0 ? s->limit() - s->pos() : s->pos(), 0, INT32_MAX);
+        return true;
+    }
+    }
+    return false;
+}
+
+bool App::walk_clear(fx x, fx y) const
+{
+    Scope scope(Fit::Std, "walk.clear");
+    Event e{Ev::TouchDown, now_, x, y};
+    if (kbd_.active())
+        return false;
+    if (over_ != Over::None) {
+        Scope kept(Fit::Kept, "walk.clear.vol");
+        return over_ == Over::Volume && vol_.hit(x, y) == VolumeHud::Exit;
+    }
+    if (y >= NavBar::top() && (np_phase(phase_) ? strip_hit(e, now_) : bar_here()))
+        return false;
+    if (phase_ == Phase::Home && !qp_front_) {
+        int i = home_hit(e);
+        return i < 0 || strcmp(items_[(size_t)i].name, "bluetooth") != 0;
+    }
+    if (phase_ != Phase::Page || top() != PageId::Settings)
+        return true;
+    using K = SettingsPage::Key;
+    K k = settings_.key_at(settings_.touch_row(y));
+    return k != K::Companion && k != K::CompanionPair && k != K::OutputPriority && k != K::BtCodec && k != K::BtAudio;
+}
+
+bool App::walk_settled(int64_t now) const
+{
+    if ((phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np) || move_.live() || pan_moving_ ||
+        pan_drag_ || finger_ || wake_.t0 >= 0 || off_ || storage_ || lock_shown_ || kbd_.active())
+        return false;
+    if (saver_.visible(now))
+        return saver_.shown() && now >= saver_.first_at();
+    if (over_ == Over::Volume)
+        return now >= vol_.end_at() && !vol_.closing(now);
+    if (over_ != Over::None)
+        return !over_moving_;
+    if (phase_ == Phase::Home)
+        return !home_scroll_.moving() && !home_drag_ && !home_moving(now);
+    if (phase_ == Phase::Page)
+        return page_idle(top(), now);
+    return var_at_ < 0 && !np_.backdrop_fading(now) && !np_.press_moving(now) && !np_.dim_moving(now) &&
+           !np_.art_ramping(now) && !np_.slide_live() && !np_.slide_busy();
 }
 
 void App::snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome)

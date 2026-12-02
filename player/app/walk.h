@@ -1,0 +1,704 @@
+#pragma once
+#include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <memory>
+#include <string>
+#include <sys/stat.h>
+#include <tuple>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+#include "../core/log.h"
+#include "../lib/library.h"
+#include "../lib/search.h"
+#include "../lib/util.h"
+#include "../ui/app.h"
+#include "../ui/size.h"
+#include "dragfeed.h"
+
+namespace fd {
+
+struct Step {
+    int at;
+    int what;
+    int arg;
+    int x = 0;
+};
+
+enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet, RDown, RMove, RUp, RKey,
+       RQp, RNp, RPull, RPhoto, RClose };
+
+inline fx canvas_at(int32_t size, int per_mille) { return (fx)((int64_t)size * per_mille / 1000); }
+
+template <class F> bool section_find(const SectionModel* m, const Snapshot& s, F match, int& row, int& col)
+{
+    for (row = 0; m && row < m->count(); row++)
+        for (col = 0; col < m->cells(row); col++) {
+            Kind k;
+            uint32_t i;
+            if (!m->item(row, col, k, i))
+                continue;
+            if (match(k == Kind::Artist  ? artist_name(s, i)
+                      : k == Kind::Album ? s.str(s.album(i).title)
+                                         : s.str(s.track(i).title)))
+                return true;
+        }
+    return false;
+}
+
+template <class F> int list_find(const ListModel* m, F match)
+{
+    for (int k = 0, item = 0; m && k < m->count(); k++) {
+        Row row;
+        m->fill(k, row);
+        bool song = row.song && row.kind == Row::Item;
+        item += song;
+        if (match(row, song ? std::to_string(item) : row.number))
+            return k;
+    }
+    return -1;
+}
+
+struct Walk {
+    static constexpr int64_t kHoldMs = 2500, kTapMs = 90, kPressMs = 700, kQuietMs = 120, kReactMs = 5000,
+                             kSettleMs = 30000, kSaverPastMs = 10000;
+    static constexpr int kMaxMs = 600000, kMaxRows = 1000, kSwipeFrames = 18, kRowFrames = 12, kStillFrames = 6,
+                         kTries = 24;
+    static constexpr size_t kFileMax = 1u << 16;
+    static constexpr fx kSeek = 4 * kOne;
+    static constexpr const char* kBlocked = "no point off a bluetooth row";
+
+    enum class Verb : uint8_t {
+        Wait, Hold, Home, Pivot, Open, Scroll, Play, Volume, Lyrics, Quickplay, Saver, Wake, Back
+    };
+    struct Line {
+        int no = 0;
+        Verb verb = Verb::Wait;
+        int n = 0;
+        bool flag = false, skipped = false;
+        std::string name;
+    };
+    using Sig = std::tuple<Phase, PageId, size_t, Over, bool, bool, bool, bool>;
+    using T = App::WalkTarget;
+
+    App& app;
+    DragFeed& drag;
+    std::vector<Step>& script;
+    size_t& next_step;
+    int64_t start_ms;
+    std::string record;
+    std::vector<Line> lines;
+    std::string skips;
+    bool live = false, acted = false, vol_open = false;
+    int at = -1, tries = 0;
+    int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0;
+    Sig before;
+
+    Walk(App& a, DragFeed& d, std::vector<Step>& s, size_t& n, int64_t start, std::string rec)
+        : app(a), drag(d), script(s), next_step(n), start_ms(start), record(std::move(rec))
+    {
+    }
+    Walk(const Walk&) = delete;
+    Walk& operator=(const Walk&) = delete;
+
+    static bool number(const std::string& w, int lo, int hi, int& out)
+    {
+        if (w.empty() || w.size() > 9 || w.find_first_not_of("0123456789") != std::string::npos)
+            return false;
+        out = atoi(w.c_str());
+        return out >= lo && out <= hi;
+    }
+
+    bool parse(const std::string& text, int& bad, std::string& why)
+    {
+        static const char* const homes[] = {"music",    "audiobooks", "playlists", "history",
+                                            "settings", "streaming",  "apps"};
+        static const std::pair<const char*, Verb> bare[] = {{"play", Verb::Play}, {"volume", Verb::Volume},
+                                                            {"quickplay", Verb::Quickplay}, {"saver", Verb::Saver},
+                                                            {"wake", Verb::Wake}, {"back", Verb::Back}};
+        lines.clear();
+        int no = 0;
+        for (size_t p = 0; p < text.size(); no++) {
+            size_t e = std::min(text.find('\n', p), text.size());
+            std::vector<std::string> w;
+            std::string word;
+            for (size_t i = p; i <= e; i++) {
+                char c = i < e ? text[i] : ' ';
+                if (c != ' ' && c != '\t' && c != '\r') {
+                    word += c;
+                } else if (!word.empty()) {
+                    w.push_back(word);
+                    word.clear();
+                }
+            }
+            p = e + 1;
+            bad = no + 1;
+            if (w.empty())
+                continue;
+            Line l;
+            l.no = bad;
+            const std::string& v = w[0];
+            std::string rest;
+            for (size_t i = 1; i < w.size(); i++)
+                rest += (i > 1 ? " " : "") + w[i];
+            if (v == "wait" || v == "hold") {
+                l.verb = v == "wait" ? Verb::Wait : Verb::Hold;
+                if (w.size() != 2 || !number(w[1], 0, kMaxMs, l.n)) {
+                    why = v + " takes one number of ms up to " + std::to_string(kMaxMs);
+                    return false;
+                }
+            } else if (v == "home") {
+                l.verb = Verb::Home;
+                l.name = search_fold(rest);
+                if (l.name == "bluetooth") {
+                    why = "home bluetooth is refused, no walk reaches the Bluetooth page";
+                    return false;
+                }
+                if (w.size() != 2 || std::none_of(std::begin(homes), std::end(homes),
+                                                  [&l](const char* h) { return l.name == h; })) {
+                    why = "home takes one of music audiobooks playlists history settings streaming apps";
+                    return false;
+                }
+            } else if (v == "open" && w.size() > 1 && w[1][0] == '#') {
+                l.verb = Verb::Open;
+                l.flag = true;
+                if (w.size() != 2 || !number(w[1].substr(1), 1, kMaxRows, l.n)) {
+                    why = "open #N takes an entry number from 1 to " + std::to_string(kMaxRows);
+                    return false;
+                }
+            } else if (v == "open" || v == "pivot") {
+                l.verb = v == "open" ? Verb::Open : Verb::Pivot;
+                l.name = search_fold(rest);
+                if (l.name.empty()) {
+                    why = v + " takes a name";
+                    return false;
+                }
+            } else if (v == "scroll") {
+                l.verb = Verb::Scroll;
+                l.flag = w.size() == 3 && w[1] == "down";
+                if (w.size() != 3 || (w[1] != "down" && w[1] != "up") || !number(w[2], 1, kMaxRows, l.n)) {
+                    why = "scroll takes down or up and a number of rows from 1 to " + std::to_string(kMaxRows);
+                    return false;
+                }
+            } else if (v == "lyrics") {
+                l.verb = Verb::Lyrics;
+                l.flag = w.size() == 2 && w[1] == "other";
+                if (w.size() > 2 || (w.size() == 2 && !l.flag)) {
+                    why = "lyrics takes nothing or other";
+                    return false;
+                }
+            } else {
+                const auto* b = std::find_if(std::begin(bare), std::end(bare),
+                                             [&v](const std::pair<const char*, Verb>& k) { return v == k.first; });
+                if (b == std::end(bare)) {
+                    why = "unknown verb " + v;
+                    return false;
+                }
+                if (w.size() != 1) {
+                    why = v + " takes nothing";
+                    return false;
+                }
+                l.verb = b->second;
+            }
+            lines.push_back(l);
+        }
+        return true;
+    }
+
+    void put(const std::string& state)
+    {
+        std::string s = skips + state + "\n";
+        if (!write_atomic(record, s.data(), s.size(), "", 0644))
+            fprintf(stderr, "funeos: %s not written\n", record.c_str());
+    }
+
+    void refuse(int no, const std::string& why)
+    {
+        fprintf(stderr, "funeos: walk refused, line %d: %s\n", no, why.c_str());
+        skips.clear();
+        put("stop " + std::to_string(no) + " " + why);
+    }
+
+    void start(const std::string& path, int64_t now)
+    {
+        int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            if (fd >= 0)
+                ::close(fd);
+            return refuse(0, path + " is not a regular file");
+        }
+        std::string text;
+        char b[4096];
+        ssize_t r = 0;
+        while (text.size() < kFileMax && ((r = ::read(fd, b, sizeof b)) > 0 || (r < 0 && errno == EINTR)))
+            if (r > 0)
+                text.append(b, (size_t)r);
+        int err = errno;
+        ::close(fd);
+        if (r < 0)
+            return refuse(0, path + " did not read: " + strerror(err));
+        int bad = 0;
+        std::string why;
+        if (text.size() >= kFileMax)
+            return refuse(0, path + " is over 64 KiB");
+        if (!parse(text, bad, why))
+            return refuse(bad, why);
+        if (lines.empty())
+            return refuse(0, path + " holds no step");
+        skips.clear();
+        live = true;
+        vol_open = false;
+        at = -1;
+        busy_at = calm_at = now;
+        hold_until = now + hold_after(0, 0);
+        log_info("funeos: walk start, %zu lines\n", lines.size());
+    }
+
+    void stop(int64_t now, const std::string& why)
+    {
+        if (!live)
+            return;
+        bool held = drag.down || next_step < script.size();
+        script.resize(next_step);
+        drag.drop();
+        if (held)
+            app.touch_cut(now);
+        live = false;
+        int no = at >= 0 && at < (int)lines.size() ? lines[(size_t)at].no : lines.empty() ? 0 : lines[0].no;
+        fprintf(stderr, "funeos: walk stop, line %d: %s\n", no, why.c_str());
+        put("stop " + std::to_string(no) + " " + why);
+    }
+
+    void input(int64_t now)
+    {
+        if (live)
+            stop(now, "real input");
+    }
+
+    int64_t hold_after(int from, int64_t ms) const
+    {
+        for (int k = from; k < (int)lines.size() && lines[(size_t)k].verb == Verb::Hold; k++)
+            ms = lines[(size_t)k].n;
+        return ms;
+    }
+
+    void next(int64_t now)
+    {
+        at++;
+        while (at < (int)lines.size() && lines[(size_t)at].verb == Verb::Hold)
+            at++;
+        hold_until = until = -1;
+        acted = false;
+        tries = 0;
+        if (at >= (int)lines.size()) {
+            live = false;
+            put("end");
+            log_info("funeos: walk end\n");
+            return;
+        }
+        put("run " + std::to_string(lines[(size_t)at].no));
+        log_info("funeos: walk line %d at %lld ms\n", lines[(size_t)at].no, (long long)(now - start_ms));
+    }
+
+    void done(int64_t now, int64_t ms)
+    {
+        Verb v = lines[(size_t)at].verb;
+        vol_open = v == Verb::Volume || (vol_open && v == Verb::Wait);
+        hold_until = now + hold_after(at + 1, ms);
+    }
+
+    void skip(int64_t now, const std::string& why)
+    {
+        std::string s = "skip " + std::to_string(lines[(size_t)at].no) + " " + why;
+        log_info("funeos: walk %s\n", s.c_str());
+        skips += s + "\n";
+        lines[(size_t)at].skipped = true;
+        vol_open = false;
+        hold_until = now;
+    }
+
+    int64_t resting() const
+    {
+        if (hold_until >= 0)
+            return hold_until;
+        return at >= 0 && at < (int)lines.size() && lines[(size_t)at].verb == Verb::Wait ? until : -1;
+    }
+
+    int64_t due(int64_t now, int period) const
+    {
+        if (next_step < script.size() || drag.live || !drag.queued.empty())
+            return now + period;
+        if (now - busy_at < kQuietMs)
+            return busy_at + kQuietMs;
+        return resting() > now ? resting() : now + period;
+    }
+
+    bool opener_skipped() const
+    {
+        int k = at - 1;
+        while (k >= 0 && (lines[(size_t)k].verb == Verb::Wait || lines[(size_t)k].verb == Verb::Hold))
+            k--;
+        if (k < 0 || !lines[(size_t)k].skipped)
+            return false;
+        return lines[(size_t)k].verb == Verb::Lyrics || lines[(size_t)k].verb == Verb::Volume;
+    }
+
+    Sig sig() const
+    {
+        return Sig(app.phase(), app.top(), app.depth(), app.overlay(), app.quickplay_front(), app.saver_shown(),
+                   app.now_playing().lyrics_shown(), app.mv_session());
+    }
+
+    static int mille(fx v, fx size) { return (int)(((int64_t)v * 1000 + size / 2) / size); }
+
+    void tap(int64_t now, fx x, fx y, int64_t press)
+    {
+        int64_t rel = now - start_ms;
+        if (rel + press > INT_MAX)
+            return stop(now, "the player ran past the step clock range");
+        int ms = (int)rel, mx = mille(x, canvas_w()), my = mille(y, canvas_h());
+        if (!app.walk_clear(canvas_at(canvas_w(), mx), canvas_at(canvas_h(), my)))
+            return stop(now, kBlocked);
+        script.push_back({ms, RDown, my, mx});
+        script.push_back({ms + (int)press, RUp, my, mx});
+        before = sig();
+        acted = true;
+        acted_at = now;
+    }
+
+    void react(int64_t now, const char* what)
+    {
+        if (sig() != before)
+            done(now, kHoldMs);
+        else if (now - acted_at >= kReactMs)
+            stop(now, std::string(what) + " changed nothing on the screen");
+    }
+
+    void line(fx x0, fx y0, fx x1, fx y1, int frames, bool hold)
+    {
+        char s[DragFeed::kLineMax];
+        snprintf(s, sizeof s, "%d %d %d %d %d%s", std_px(x0), std_px(y0), std_px(x1), std_px(y1), frames,
+                 hold ? " hold" : "");
+        drag.line(s, true);
+    }
+
+    bool clear(fx x, fx lo, fx hi, fx want, fx& at)
+    {
+        for (fx step = 0; step <= hi - lo; step += kSeek)
+            for (fx y : {want - step, want + step})
+                if (y >= lo && y <= hi && app.walk_clear(x, y)) {
+                    at = y;
+                    return true;
+                }
+        return false;
+    }
+
+    bool stroke(int64_t now, fx d)
+    {
+        fx x, top, bottom, pitch, room;
+        if (!app.walk_point(T::Top, 0, x, top) || !app.walk_point(T::Bottom, 0, x, bottom) ||
+            !app.walk_point(T::Pitch, 0, x, pitch) || pitch <= 0 || !app.walk_point(T::Room, d > 0, x, room))
+            return false;
+        fx most = (bottom - top) * 3 / 5, edge = (bottom - top) / 5, len = std::min({std::abs(d), room, most});
+        if (len <= 0)
+            return false;
+        for (len = std::min(len + tok::touchSlop, most); len > tok::touchSlop; len = len * 3 / 4) {
+            fx want = d > 0 ? (top + bottom + len) / 2 : (top + bottom - len) / 2, from;
+            if (!clear(x, top + edge + (d > 0 ? len : 0), bottom - edge - (d > 0 ? 0 : len), want, from))
+                continue;
+            fx to = d > 0 ? from - len : from + len;
+            line(x, from, x, to, std::max(kStillFrames, (int)((int64_t)len * kRowFrames / pitch)), true);
+            line(x, to, x, to, kStillFrames, false);
+            return true;
+        }
+        stop(now, kBlocked);
+        return false;
+    }
+
+    bool reach(int64_t now, fx y)
+    {
+        fx x, top, bottom;
+        return app.walk_point(T::Top, 0, x, top) && app.walk_point(T::Bottom, 0, x, bottom) &&
+               stroke(now, y - (top + bottom) / 2);
+    }
+
+    void swipe(int64_t now, bool ahead)
+    {
+        fx x, top, bottom, y;
+        fx w = canvas_w(), d = ahead ? w / 6 : -w / 6;
+        if (!app.walk_point(T::Top, 0, x, top) || !app.walk_point(T::Bottom, 0, x, bottom))
+            return stop(now, "no list body to swipe on");
+        if (!clear(w / 2 + d, top + (bottom - top) / 5, bottom - (bottom - top) / 5, (top + bottom) / 2, y))
+            return stop(now, kBlocked);
+        line(w / 2 + d, y, w / 2 - d, y, kSwipeFrames, false);
+    }
+
+    const Chrome* pivots()
+    {
+        if (app.phase() != Phase::Page)
+            return nullptr;
+        switch (app.top()) {
+        case PageId::Hub:
+            return &app.hub().chrome();
+        case PageId::Books:
+            return &app.books_hub().chrome();
+        case PageId::Artist:
+            return &app.artist_page().chrome();
+        case PageId::Settings:
+            return &app.settings_page().chrome();
+        default:
+            return nullptr;
+        }
+    }
+
+    bool find(const Line& l, int& row, int& col)
+    {
+        if (app.phase() != Phase::Page)
+            return false;
+        int seen = 0;
+        auto named = [&](const char* s) {
+            return l.flag ? ++seen == l.n : search_fold(s).compare(0, l.name.size(), l.name) == 0;
+        };
+        if (app.top() == PageId::Hub || app.top() == PageId::Books) {
+            Hub& h = app.top() == PageId::Hub ? app.hub() : app.books_hub();
+            std::shared_ptr<const Snapshot> s = h.library();
+            return s && section_find(h.model(), *s, named, row, col);
+        }
+        const ListModel* m = app.top() == PageId::Artist ? app.artist_page().pane().model()
+                             : app.top() == PageId::List ? app.list_page().pane().model()
+                                                         : nullptr;
+        col = 0;
+        row = list_find(m, [&](const Row& r, const std::string&) {
+            return r.kind == Row::Item && named(r.primary.c_str());
+        });
+        return row >= 0;
+    }
+
+    void home(int64_t now, const Line& l)
+    {
+        if (acted)
+            return react(now, "home");
+        if (app.phase() != Phase::Home || app.quickplay_front() || app.overlay() != Over::None)
+            return stop(now, "not on home");
+        int i = 0;
+        while (i < app.home_items_count() && search_fold(app.home_item_name(i)) != l.name)
+            i++;
+        if (i == app.home_items_count())
+            return skip(now, l.name + " is not on home");
+        fx x, y;
+        if (app.walk_point(T::Home, i, x, y))
+            return tap(now, x, y, kTapMs);
+        if (++tries > kTries || !reach(now, y))
+            stop(now, l.name + " not reached");
+    }
+
+    void pivot(int64_t now, const Line& l)
+    {
+        const Chrome* c = pivots();
+        if (!c)
+            return stop(now, "no pivots on this screen");
+        int want = 0;
+        while (want < c->pivots() && search_fold(c->name(want)) != l.name)
+            want++;
+        if (want == c->pivots())
+            return stop(now, "no pivot " + l.name);
+        if (c->active() == want)
+            return done(now, kHoldMs);
+        if (++tries > c->pivots())
+            return stop(now, "pivot " + l.name + " not reached");
+        swipe(now, want > c->active());
+    }
+
+    void open(int64_t now, const Line& l)
+    {
+        if (acted)
+            return react(now, "open");
+        int row = -1, col = 0;
+        if (!find(l, row, col))
+            return stop(now, l.flag ? "no entry #" + std::to_string(l.n) : "no entry " + l.name);
+        fx x, y, cy;
+        bool whole = app.walk_point(T::Row, row, x, y);
+        if (!app.walk_point(T::Col, col, x, cy))
+            return stop(now, "no entry column");
+        if (whole)
+            return tap(now, x, y, kTapMs);
+        if (++tries > kTries || !reach(now, y))
+            stop(now, "entry not reached");
+    }
+
+    void scroll(int64_t now, const Line& l)
+    {
+        fx x, pitch, up, down;
+        if (!app.walk_point(T::Pitch, 0, x, pitch) || pitch <= 0 || !app.walk_point(T::Room, 0, x, up) ||
+            !app.walk_point(T::Room, 1, x, down))
+            return stop(now, "no list to scroll");
+        if (!acted) {
+            int64_t rows = (int64_t)l.n * pitch;
+            goal = l.flag ? up + std::min<int64_t>(rows, down) : up - std::min<int64_t>(rows, up);
+            acted = true;
+        }
+        int64_t d = goal - up;
+        if ((std::abs(d) <= pitch / 8 || ++tries > kTries ||
+             !stroke(now, (fx)std::clamp<int64_t>(d, -INT32_MAX, INT32_MAX))) &&
+            live)
+            done(now, kHoldMs);
+    }
+
+    void touch(int64_t now, T target, const char* what, int64_t press = kTapMs)
+    {
+        if (acted)
+            return react(now, what);
+        fx x, y;
+        if (!app.walk_point(target, 0, x, y))
+            return stop(now, std::string(what) + " has nothing to tap on this screen");
+        tap(now, x, y, press);
+    }
+
+    void lyrics(int64_t now, const Line& l)
+    {
+        if (acted)
+            return react(now, "lyrics");
+        if (app.phase() != Phase::Np || app.overlay() != Over::None)
+            return stop(now, "not on now playing");
+        if (app.mv_session() || app.now_playing().lyrics_shown())
+            return stop(now, "lyrics are up, back closes them");
+        fx x, y;
+        if (!app.walk_point(T::Mark, 0, x, y))
+            return skip(now, "no lyrics on this track");
+        tap(now, x, y, l.flag ? kPressMs : kTapMs);
+    }
+
+    void saver(int64_t now)
+    {
+        if (app.saver_shown() || app.mv_session())
+            return done(now, kHoldMs);
+        if (!acted) {
+            if (app.phase() != Phase::Np || app.overlay() != Over::None)
+                return stop(now, "not on now playing");
+            if (app.prefs().saver_mode == SaverMode::Off)
+                return skip(now, "the saver is off");
+            acted = true;
+            until = now + app.saver_after() + kSaverPastMs;
+            return;
+        }
+        if (now >= until) {
+            const char* b = app.saver_block();
+            stop(now, std::string("no saver showed") + (b ? std::string(", ") + b : std::string()));
+        }
+    }
+
+    void wake(int64_t now)
+    {
+        if (!acted && !app.saver_shown() && !app.mv_session())
+            return app.prefs().saver_mode == SaverMode::Off ? skip(now, "the saver is off")
+                                                            : stop(now, "no saver to wake");
+        touch(now, T::Center, "wake");
+    }
+
+    void back(int64_t now)
+    {
+        if (acted)
+            return react(now, "back");
+        if (opener_skipped())
+            return skip(now, "its opener was skipped");
+        fx x, y;
+        if (app.overlay() == Over::Volume) {
+            if (app.walk_point(T::Back, 0, x, y))
+                return tap(now, x, y, kTapMs);
+            if (until < 0)
+                until = now + kReactMs;
+            if (now >= until)
+                stop(now, "the volume overlay takes no exit tap and does not close");
+            return;
+        }
+        if (app.mv_session())
+            return touch(now, T::Center, "back");
+        bool none = app.overlay() == Over::None && !app.saver_shown();
+        if (none && app.phase() == Phase::Np && vol_open)
+            return skip(now, "the volume overlay closed itself");
+        if (none && app.phase() == Phase::Home && !app.quickplay_front())
+            return skip(now, "nothing to go back from on home");
+        touch(now, T::Back, "back");
+    }
+
+    void run(int64_t now)
+    {
+        const Line& l = lines[(size_t)at];
+        bool reacting = acted && l.verb != Verb::Scroll && l.verb != Verb::Saver;
+        if (app.overlay() != Over::None && l.verb != Verb::Wait && !reacting &&
+            !(l.verb == Verb::Back && app.overlay() == Over::Volume))
+            return stop(now, "an overlay is up");
+        switch (l.verb) {
+        case Verb::Wait:
+            if (until < 0)
+                until = now + l.n;
+            if (now >= until)
+                done(now, 0);
+            return;
+        case Verb::Hold:
+            return;
+        case Verb::Home:
+            return home(now, l);
+        case Verb::Pivot:
+            return pivot(now, l);
+        case Verb::Open:
+            return open(now, l);
+        case Verb::Scroll:
+            return scroll(now, l);
+        case Verb::Play:
+            return touch(now, T::Ring, "play");
+        case Verb::Volume:
+            return touch(now, T::Art, "volume");
+        case Verb::Lyrics:
+            return lyrics(now, l);
+        case Verb::Quickplay:
+            if (!acted && app.phase() == Phase::Home && !app.prefs().quickplay)
+                return skip(now, "QUICKPLAY is off");
+            return touch(now, T::Peek, "quickplay");
+        case Verb::Saver:
+            return saver(now);
+        case Verb::Wake:
+            return wake(now);
+        case Verb::Back:
+            return back(now);
+        }
+    }
+
+    void tick(int64_t now)
+    {
+        if (!live)
+            return;
+        if (next_step < script.size() || drag.live || !drag.queued.empty()) {
+            busy_at = calm_at = now;
+            return;
+        }
+        if (now - busy_at < kQuietMs)
+            return;
+        if (resting() > now) {
+            calm_at = now;
+            return;
+        }
+        if (!app.walk_settled(now)) {
+            if (now - calm_at >= kSettleMs)
+                stop(now, "the screen did not settle");
+            return;
+        }
+        calm_at = now;
+        if (hold_until >= 0) {
+            next(now);
+            if (!live)
+                return;
+        }
+        run(now);
+    }
+};
+
+}

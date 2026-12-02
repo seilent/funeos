@@ -643,6 +643,11 @@ bool NowPlaying::mark_hit(fx x, fx y, int64_t now) const
            y >= kMarkY - half && y < kMarkY + half;
 }
 
+bool NowPlaying::art_hit(fx x, fx y) const
+{
+    return x >= kLay.art_x && x < kLay.art_x + kLay.art && y >= kLay.art_top && y < kLay.art_top + kLay.art;
+}
+
 void NowPlaying::set_lyrics_mode(bool on)
 {
     Scope scope(Fit::Kept, "np");
@@ -2821,7 +2826,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             return Act::Queue;
         if (slid)
             return Act::None;
-        if (x >= kLay.art_x && x < kLay.art_x + kLay.art && y >= kLay.art_top && y < kLay.art_top + kLay.art)
+        if (art_hit(x, y))
             return Act::Controls;
         return Act::None;
     }

@@ -712,6 +712,8 @@ public:
     int lyric_shown() const { return lyrics_shown() ? line_shown_ : kNoLyrics; }
     const std::string& lyric_text() const;
     bool mark_shown() const { return !variant_ && !lyrics_mode_ && mark_; }
+    bool mark_hit(fx x, fx y, int64_t now) const;
+    bool art_hit(fx x, fx y) const;
     void set_mark_live(bool on) { mark_live_ = on; }
     void shot_text(const std::string& title, const std::string& next, bool set_next)
     {
@@ -952,7 +954,6 @@ private:
     int64_t slide_len(int line) const;
     void step_lyrics(int64_t now);
     void draw_mark(Canvas& c, int ax, int ay, int side, fx press);
-    bool mark_hit(fx x, fx y, int64_t now) const;
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;

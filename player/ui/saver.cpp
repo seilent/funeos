@@ -5874,7 +5874,12 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
                 two[k] = apart_of(open, before[1]);
             sc[k] = std::min({seen[k], two[k], calm[k]});
         }
-        auto ok = [&](size_t k) { return sc[k] >= apart - 1e-9; };
+        int avoid = -1;
+        if (!face && fixed && shots[i + 1].kind == MvScene::Entry)
+            for (size_t n = 0; avoid < 0 && n < face_q.size(); n++)
+                if ((int)face_q[n] != last_face)
+                    avoid = (int)face_q[n];
+        auto ok = [&](size_t k) { return sc[k] >= apart - 1e-9 && (int)k != avoid; };
         bool lean = face || shots[i].tall > 0, real = shots[i].kind == MvScene::Face, high = shots[i].tall > 0;
         auto fit = [&](size_t n) { return !lean || room(i, n); };
         bool pass = std::find(passed.begin(), passed.end(), 0) != passed.end();
@@ -5909,7 +5914,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
                 k = (int)corner_q[n];
         bool fell = k < 0;
         auto rank = [&](size_t n) {
-            return std::make_tuple(std::min(seen[n], apart), std::min(two[n], apart), calm[n]);
+            return std::make_tuple((int)n != avoid, std::min(seen[n], apart), std::min(two[n], apart), calm[n]);
         };
         auto can = [&](size_t n) {
             return fit(n) && (!real || (n >= w.corners.size() && (int)n != last_face));

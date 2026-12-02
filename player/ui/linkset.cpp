@@ -317,6 +317,12 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
                 kept.push_back(k);
         }
     }
+    if (std::find(kept.begin(), kept.end(), "accentHue") != kept.end() &&
+        std::find(kept.begin(), kept.end(), "accentOff") == kept.end() &&
+        std::find(refused.begin(), refused.end(), "accentOff") == refused.end()) {
+        lines += "accentOff=off\n";
+        kept.push_back("accentOff");
+    }
     Prefs merged = parse_prefs(prefs_text(cur) + lines);
     std::map<std::string, std::string> a = ini_map(prefs_text(cur)), b = ini_map(prefs_text(merged));
     for (const auto& kv : b)

@@ -224,7 +224,8 @@ struct MapsTally {
 struct MapsForms {
     InkGroups* groups = nullptr;
     MapsTally* tally = nullptr;
-    bool repeat = false, faint = false;
+    uint32_t base = 0;
+    bool repeat = false, faint = false, based = false;
 };
 template <class F = LiveF, class L = LiveL>
 void blend_scaled_maps(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,

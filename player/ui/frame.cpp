@@ -530,18 +530,20 @@ struct Band {
     const uint8_t* fill = nullptr;
 };
 
-MapsForms maps_forms(FrameScratch& sc, const LayerRef& l)
+MapsForms maps_forms(FrameScratch& sc, const LayerRef& l, uint32_t ground)
 {
     MapsForms fm;
     fm.groups = groups_of(sc, l);
     fm.tally = &sc.maps;
+    fm.base = ground;
     fm.repeat = sc.repeat;
     fm.faint = sc.faint;
+    fm.based = true;
     return fm;
 }
 
 bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band,
-               const ColSpan* skip)
+               const ColSpan* skip, uint32_t ground)
 {
     const Xform& xf = q.xf;
     if (xf.swivel)
@@ -659,7 +661,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
     if (!masked)
         return false;
     maps_of(sc, xf.scale, tx, ty, t.s.w, t.s.h);
-    MapsForms fm = maps_forms(sc, l);
+    MapsForms fm = maps_forms(sc, l, ground);
     blend_scaled_maps(l.s, l.mask, p, t.s, c, sc.map_x.data(), sc.map_y.data(), l.key, q.a, true, &fm);
     return true;
 }
@@ -707,7 +709,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
     if (xf.hom)
         return affine_quad(q, l, t, c, sc) || hom_mix(q, l, t, c, sc) || (!toned(q) && hom_quad(q, l, t, c));
-    if (q.part && (l.keyed || l.fmt == LayerFmt::Opaque) && part_quad(q, l, t, c, sc, band, skip))
+    if (q.part && (l.keyed || l.fmt == LayerFmt::Opaque) && part_quad(q, l, t, c, sc, band, skip, f.ground))
         return true;
     if (toned(q) && !(kRowsLayout && mix_quad(q, l)))
         return false;
@@ -745,7 +747,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     }
     if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-        MapsForms fm = maps_forms(sc, l);
+        MapsForms fm = maps_forms(sc, l, f.ground);
         blend_scaled_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
                           xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, q.a, true, true, &fm);
         return true;

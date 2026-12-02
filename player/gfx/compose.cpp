@@ -64,6 +64,26 @@ uint16_t over_ground(uint16_t d, uint16_t v, int m, uint32_t g, int a)
     return pack565(out);
 }
 
+struct BaseTab {
+    uint32_t b = 0, k = 0;
+    bool ok = false;
+    int16_t t[3][256] = {};
+};
+
+const BaseTab* base_tab(uint32_t b, uint32_t k)
+{
+    thread_local BaseTab tab;
+    if (!tab.ok || tab.b != b || tab.k != k) {
+        for (int c = 0; c < 3; c++)
+            for (int m = 0; m < 256; m++)
+                tab.t[c][m] = (int16_t)signed_div255(((int)(b >> 8 * c & 0xFF) - (int)(k >> 8 * c & 0xFF)) * (255 - m));
+        tab.b = b;
+        tab.k = k;
+        tab.ok = true;
+    }
+    return &tab;
+}
+
 template <class F> struct MaskedPx;
 
 template <> struct MaskedPx<R565> {
@@ -71,15 +91,20 @@ template <> struct MaskedPx<R565> {
     int a;
     bool q;
     Over5 o5;
+    uint16_t b;
+    uint32_t b8;
+    const BaseTab* bt;
 
-    MaskedPx(uint32_t ground, int a256, bool motion)
-        : g(unpack565(pack565(ground))), a(a256), q(motion && a256 < 256), o5(pack565(ground), alpha5(a256))
+    MaskedPx(uint32_t ground, int a256, bool motion) : MaskedPx(ground, a256, motion, ground) {}
+    MaskedPx(uint32_t ground, int a256, bool motion, uint32_t base)
+        : g(unpack565(pack565(ground))), a(a256), q(motion && a256 < 256), o5(pack565(ground), alpha5(a256)),
+          b(pack565(base)), b8(unpack565(b)), bt(q || b == o5.k ? nullptr : base_tab(b8, g))
     {
     }
     [[gnu::always_inline]] uint16_t operator()(uint16_t d, uint16_t v, int m)
     {
         if (m < 255 && d != o5.k)
-            return edge(d, v, m);
+            return bt && d == b ? on_base(v, m) : edge(d, v, m);
         if (a >= 256)
             return v;
         return q ? lerp565(d, v, o5.a5) : edge(d, v, m);
@@ -88,17 +113,46 @@ template <> struct MaskedPx<R565> {
     {
         return q ? o5(d, v, m) : over_ground(d, v, m, g, a);
     }
+    [[gnu::always_inline]] uint16_t on_base(uint16_t v, int m) const
+    {
+        uint32_t v8 = unpack565(v), out = 0;
+        for (int c = 0; c < 3; c++) {
+            int sh = 8 * c, c8 = std::clamp((int)(v8 >> sh & 0xFF) + bt->t[c][m], 0, 255);
+            if (a < 256)
+                c8 = (c8 * a + (int)(b8 >> sh & 0xFF) * (256 - a) + 128) >> 8;
+            out |= (uint32_t)c8 << sh;
+        }
+        return pack565(out);
+    }
 };
 
 template <> struct MaskedPx<X888> {
     uint32_t key;
     int a;
     bool q;
+    uint32_t b;
+    const BaseTab* bt;
 
-    MaskedPx(uint32_t ground, int a256, bool motion) : key(ground), a(a256), q(motion && a256 < 256) {}
+    MaskedPx(uint32_t ground, int a256, bool motion) : MaskedPx(ground, a256, motion, ground) {}
+    MaskedPx(uint32_t ground, int a256, bool motion, uint32_t base)
+        : key(ground), a(a256), q(motion && a256 < 256), b(base),
+          bt(q || base == ground ? nullptr : base_tab(base, ground))
+    {
+    }
     uint32_t operator()(uint32_t d, uint32_t v, int m) const
     {
+        if (m < 255 && bt && d == b)
+            return on_base(v, m);
         return m >= 255 && a >= 256 ? v : q ? over_ground256q(d, v, m, key, a) : over_ground256(d, v, m, key, a);
+    }
+    uint32_t on_base(uint32_t v, int m) const
+    {
+        uint32_t out = 0;
+        for (int c = 0; c < 3; c++) {
+            int sh = 8 * c;
+            out |= (uint32_t)std::clamp((int)(v >> sh & 0xFF) + bt->t[c][m], 0, 255) << sh;
+        }
+        return blend_px(b, out, a);
     }
 };
 
@@ -682,12 +736,13 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
 {
     using T = typename F::T;
     T key = F::pack(ground);
+    uint32_t base = fm && fm->based ? fm->base : ground;
     if constexpr (std::is_same_v<F, R565>)
         if (mask && fm && fm->faint && motion && alpha5(a) == 0)
             return;
     if constexpr (std::is_same_v<L, Rows>) {
         if (mask) {
-            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion), fm);
+            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion, base), fm);
             return;
         }
     }
@@ -738,7 +793,7 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
             return v == key ? d : a >= 256 ? v : F::blend(d, v, a);
         });
     } else {
-        MaskedPx<F> mp(ground, a, motion);
+        MaskedPx<F> mp(ground, a, motion, base);
         run([&](T d, const T* l, const uint8_t* m, int i) {
             int mm = m[i];
             return mm ? mp(d, l[i], mm) : d;

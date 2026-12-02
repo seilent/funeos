@@ -40117,6 +40117,12 @@ bool App::block_write(PageId id, int k, int what)
 int App::shot_block_need(PageId id, int k) { return block_need(id, k); }
 #endif
 
+bool App::shot_album_ring(int i, int& x, int& y)
+{
+    Scope scope(page_fit(PageId::Album), "shot");
+    return album_.ring_px(i, x, y);
+}
+
 void App::block_rest(int64_t now)
 {
     if (phase_ != Phase::Page || stack_.empty() || over_ != Over::None || saver_shown() || lock_shown() ||

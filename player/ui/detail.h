@@ -536,6 +536,7 @@ public:
     }
     int ring_alpha() const;
     int ring_hit(fx x, fx y) const;
+    bool ring_px(int i, int& x, int& y) const;
     void raster_size(AlbumRaster r, int& w, int& h);
     bool paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring = -1, bool focused = false);
     AlbumQuads quads(int64_t now, bool hide_focus = false, bool covered = false);

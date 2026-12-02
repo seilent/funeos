@@ -1297,6 +1297,7 @@ public:
     uint32_t snap_copies() const { return snap_copies_; }
     void pd_reference(const Surface& dst, int64_t now, int inset = 0);
 #endif
+    bool shot_album_ring(int i, int& x, int& y);
     bool nav_on() const { return nav_held_ || prefs().nav_bar; }
     bool gestures_on() const { return prefs().gestures; }
     bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }

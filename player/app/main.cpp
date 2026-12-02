@@ -4490,11 +4490,22 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
                 at += 800;
                 key(at, Ev::KnobSelect);
-            } else if (how == "albums" || how == "album" || how == "albumlong") {
+            } else if (how == "albums" || how == "album" || how == "albumlong" || how == "albumtap") {
                 pivot(1);
                 if (how != "albums") {
                     key(at, Ev::KnobSelect);
                     at += 1800;
+                }
+                if (how == "albumtap") {
+                    auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+                    acts.push_back({at, [&app, pt](int t) {
+                                        const ListView& l = app.svc_album().pane();
+                                        pt->first = canvas_w() / 2;
+                                        pt->second = (fx)((pos64)l.top() - l.offset() + l.pitch() / 2);
+                                        app.event({Ev::TouchDown, t, pt->first, pt->second}, t);
+                                    }});
+                    acts.push_back(
+                        {at + 50, [&app, pt](int t) { app.event({Ev::TouchUp, t, pt->first, pt->second}, t); }});
                 }
             } else if (how == "artists" || how == "artist" || how == "artistsongs") {
                 pivot(2);
@@ -8570,7 +8581,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
 #endif
     } else if (kind == "ringpress") {
         std::string ring = f.size() > 2 ? f[2] : "np0", phase = f.size() > 3 ? f[3] : "held";
-        int at = 0;
+        int at = 0, album = -1;
         fx x = 0, y = 0;
         const fx np_x[3] = {np_lay().ring_x[0], np_lay().ring_x[1], np_lay().ring_x[2]};
         const fx detail_x[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
@@ -8610,6 +8621,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             at = detail(kAlbumPivot, "1") + 1000;
             x = back_x;
             y = back_y;
+        } else if (ring == "album0" || ring == "album1" || ring == "album2") {
+            at = detail(kAlbumPivot, "1") + 1000;
+            album = ring.back() - '0';
         } else if (ring.rfind("artist", 0) == 0) {
             at = detail(kArtistPivot, "1") + 1000;
             x = detail_x[ring.back() - '0'] + tok::detailBlockRing / 2;
@@ -8651,13 +8665,28 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             at += num(1, 0);
         int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
         bool kept = ring != "pairbt" && ring != "pairapp", app_ring = ring == "pairapp";
-        auto touch = [&app, x, y, kept, app_ring](Ev k, int t) {
+        auto pt = std::make_shared<std::pair<int, int>>(0, 0);
+        auto touch = [&app, x, y, kept, app_ring, album, pt](Ev k, int t) {
+            if (album >= 0) {
+                Event e{k, t};
+                e.px_x = fx_int(pt->first);
+                e.px_y = fx_int(pt->second);
+                app.event(e, t);
+                return;
+            }
             int lift = app_ring ? app.pair_page().pairing().ring_lift() : app.bt_page().pairing().ring_lift();
             Event e{k, t, x, kept ? y : y - fx_div(fx_int(lift), ppu())};
             app.event(kept ? std_event(e) : e, t);
         };
         if (phase != "rest")
-            acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, t); }});
+            acts.push_back({at, [&app, &broken, album, pt, touch](int t) {
+                                if (album >= 0 && !app.shot_album_ring(album, pt->first, pt->second)) {
+                                    fprintf(stderr, "funeos: ringpress album ring %d not shown\n", album);
+                                    broken = true;
+                                    return;
+                                }
+                                touch(Ev::TouchDown, t);
+                            }});
         if (up >= 0)
             acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "tap" ? 200 : 400);
@@ -10181,7 +10210,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
+                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump:rest|down|held|tap|up|cancel|pan|capture[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N], t9:MS[:N], "

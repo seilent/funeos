@@ -1475,6 +1475,18 @@ int AlbumPage::ring_hit(fx x, fx y) const
     return rings_.hit(to_std(x));
 }
 
+bool AlbumPage::ring_px(int i, int& x, int& y) const
+{
+    if (i < 0 || i >= rings_.count || !has_rings() || ring_alpha() < 256)
+        return false;
+    int top = px64(ring_top());
+    Scope scope(Fit::Std, "album.block");
+    int ring = px(tok::detailBlockRing);
+    y = top + ring / 2;
+    x = rings_.cx(i, ring);
+    return true;
+}
+
 Rect AlbumPage::ring_area() const
 {
     int bottom = std::min(px64(ring_bottom()), px(content_bottom()));

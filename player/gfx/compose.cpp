@@ -67,10 +67,10 @@ uint16_t over_ground(uint16_t d, uint16_t v, int m, uint32_t g, int a)
 struct BaseTab {
     uint32_t b = 0, k = 0;
     bool ok = false;
-    int16_t t[3][256] = {};
+    int16_t t[3][256];
 };
 
-const BaseTab* base_tab(uint32_t b, uint32_t k)
+const BaseTab* base_tab(BaseTab& own, uint32_t b, uint32_t k)
 {
     thread_local BaseTab tab;
     if (!tab.ok || tab.b != b || tab.k != k) {
@@ -81,7 +81,8 @@ const BaseTab* base_tab(uint32_t b, uint32_t k)
         tab.k = k;
         tab.ok = true;
     }
-    return &tab;
+    own = tab;
+    return &own;
 }
 
 template <class F> struct MaskedPx;
@@ -95,10 +96,10 @@ template <> struct MaskedPx<R565> {
     uint32_t b8;
     const BaseTab* bt;
 
-    MaskedPx(uint32_t ground, int a256, bool motion) : MaskedPx(ground, a256, motion, ground) {}
-    MaskedPx(uint32_t ground, int a256, bool motion, uint32_t base)
+    MaskedPx(uint32_t ground, int a256, bool motion) : MaskedPx(ground, a256, motion, ground, nullptr) {}
+    MaskedPx(uint32_t ground, int a256, bool motion, uint32_t base, BaseTab* own)
         : g(unpack565(pack565(ground))), a(a256), q(motion && a256 < 256), o5(pack565(ground), alpha5(a256)),
-          b(pack565(base)), b8(unpack565(b)), bt(q || b == o5.k ? nullptr : base_tab(b8, g))
+          b(pack565(base)), b8(unpack565(b)), bt(q || b == o5.k ? nullptr : base_tab(*own, b8, g))
     {
     }
     [[gnu::always_inline]] uint16_t operator()(uint16_t d, uint16_t v, int m)
@@ -133,10 +134,10 @@ template <> struct MaskedPx<X888> {
     uint32_t b;
     const BaseTab* bt;
 
-    MaskedPx(uint32_t ground, int a256, bool motion) : MaskedPx(ground, a256, motion, ground) {}
-    MaskedPx(uint32_t ground, int a256, bool motion, uint32_t base)
+    MaskedPx(uint32_t ground, int a256, bool motion) : MaskedPx(ground, a256, motion, ground, nullptr) {}
+    MaskedPx(uint32_t ground, int a256, bool motion, uint32_t base, BaseTab* own)
         : key(ground), a(a256), q(motion && a256 < 256), b(base),
-          bt(q || base == ground ? nullptr : base_tab(base, ground))
+          bt(q || base == ground ? nullptr : base_tab(*own, base, ground))
     {
     }
     uint32_t operator()(uint32_t d, uint32_t v, int m) const
@@ -737,12 +738,13 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
     using T = typename F::T;
     T key = F::pack(ground);
     uint32_t base = fm && fm->based ? fm->base : ground;
+    BaseTab tab;
     if constexpr (std::is_same_v<F, R565>)
         if (mask && fm && fm->faint && motion && alpha5(a) == 0)
             return;
     if constexpr (std::is_same_v<L, Rows>) {
         if (mask) {
-            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion, base), fm);
+            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion, base, &tab), fm);
             return;
         }
     }
@@ -793,7 +795,7 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
             return v == key ? d : a >= 256 ? v : F::blend(d, v, a);
         });
     } else {
-        MaskedPx<F> mp(ground, a, motion, base);
+        MaskedPx<F> mp(ground, a, motion, base, &tab);
         run([&](T d, const T* l, const uint8_t* m, int i) {
             int mm = m[i];
             return mm ? mp(d, l[i], mm) : d;

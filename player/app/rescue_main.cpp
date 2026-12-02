@@ -314,7 +314,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         a.entry = tail.empty() || tail == "nostart" ? "key" : tail;
     if (a.entry == "package")
         a.why = "player package damaged: statement";
-    v.player = a.entry == "package" || slot || (ask && strcmp(ask->id, "builtin") == 0);
+    v.player = a.entry == "package" || slot || (ask && strcmp(ask->id, "builtin") == 0) ||
+               (head == "toast" && tail == "builtinfail");
     bool known = ask || tail == "keepold" || tail == "nocard" || tail == "cardunknown" || tail == "nodata" ||
                  tail == "on" || tail == "confirm";
     if (head == "top" && a.entry != "key" && !known && rescue_line(a).empty()) {
@@ -448,17 +449,24 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     } else if (head == "toast") {
         VerbDone d;
         bool logs = tail == "fulllogs" || tail == "fulllogsfull", pl = tail == "player";
-        d.rc = tail == "fail" || tail == "flash" || tail == "fulllogsfull" || pl ? 1 : 0;
+        bool bi = tail == "builtin" || tail == "builtinfail";
+        d.rc = tail == "fail" || tail == "flash" || tail == "fulllogsfull" || pl || tail == "builtinfail" ? 1 : 0;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
                 : tail == "flash"        ? "cardfw: v0.5.1 not installed: card full, needs 60 MB\n"
                 : pl                     ? "space\n"
+                : tail == "builtin"      ? "removed\n"
+                : tail == "builtinfail"  ? "busy\n"
                 : tail == "fulllogs"     ? "datafw: logs v1-full-20261124-101500, 41 files\n"
                 : tail == "fulllogsfull" ? "datafw: card free 900 KB, the logs need 24576 KB\n"
                                          : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
         std::string l, sub;
-        rescue_toast(tail == "flash" ? "flash" : pl ? "plinstall" : logs ? "fulllogs" : "backup",
-                     tail == "flash" ? "v0.5.1" : pl ? "fune v0.4.8" : logs ? "copy full logs" : "backup to card", d, l,
-                     sub);
+        rescue_toast(tail == "flash" ? "flash" : pl ? "plinstall" : bi ? "builtin" : logs ? "fulllogs" : "backup",
+                     tail == "flash" ? "v0.5.1"
+                     : pl            ? "fune v0.4.8"
+                     : bi            ? "built in player"
+                     : logs          ? "copy full logs"
+                                     : "backup to card",
+                     d, l, sub);
         page.toast(l, sub, 0);
     } else if (head == "powerdialog") {
         page.open_list("power", {"screen off", "power off", "reboot"}, 0, 0);

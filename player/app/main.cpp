@@ -457,7 +457,8 @@ struct ShotSys : SysLink {
     int check_card() override { return 0; }
     bool usb_adb_down() const override { return adb_down; }
     std::string fw_version() const override { return fw_ver; }
-    bool checking = false, fmt = false, card_check = false, rel = false, adb_down = false;
+    bool fw_check(const FwImage&) override { return fw_checks; }
+    bool checking = false, fmt = false, card_check = false, rel = false, adb_down = false, fw_checks = false;
     std::string fw_ver;
     SdThen rel_then = SdThen::Export;
     SdRun rec;
@@ -5804,6 +5805,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
             open(at, how == "folders" ? K::Folders : how == "about" ? K::About : K::DateTime);
             at += 20;
+            if (how == "about" && m == "package" && f.size() > 4 && f[4] == "builtin") {
+                key(at + 600, Ev::KnobCw);
+                at += 600;
+            }
             if (how == "about" && f.size() > 4 && f[4] == "drag") {
                 acts.push_back({at + 600, [&app](int t) {
                                     const Menu& m = app.menu();
@@ -5923,6 +5928,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             app.set_about("v0.4.8.2", "/data/funeos/player/funeos", dirs.root);
             app.set_package(true);
             shot_sys.fw_ver = "v0.4.7";
+            shot_sys.fw_checks = m == "checking";
             auto row = [](const char* line, const char* v) {
                 FwImage r;
                 r.package = true;
@@ -5931,10 +5937,14 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 fw_pl_read(line, r);
                 return r;
             };
+            std::vector<FwImage> pk = {row("pin v0.5.0 5000000 v0.4.9", "v0.5.0"),
+                                       row("ok v0.4.8.3 4008003 v0.4.7", "v0.4.8.3"),
+                                       row("ok v0.4.8.2 4008002 v0.4.7", "v0.4.8.2"),
+                                       row("older v0.4.8.1 4008001 v0.4.7", "v0.4.8.1")};
+            if (m == "long")
+                pk.push_back(row("pin v0.4.10.12 4010012 v0.4.10", "v0.4.10.12"));
             FwList fl;
-            fw_packages(fl, {row("pin v0.5.0 5000000 v0.4.9", "v0.5.0"), row("ok v0.4.8.3 4008003 v0.4.7", "v0.4.8.3"),
-                             row("ok v0.4.8.2 4008002 v0.4.7", "v0.4.8.2"),
-                             row("older v0.4.8.1 4008001 v0.4.7", "v0.4.8.1")});
+            fw_packages(fl, pk);
             if (how == "builtin") {
                 open(at, K::About);
                 key(at + 300, Ev::KnobCw);
@@ -5969,6 +5979,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 if (m == "pin") {
                     key(at + 1000, Ev::KnobSelect);
                     at += 1000;
+                } else if (m == "checking") {
+                    key(at + 1000, Ev::KnobCw);
+                    key(at + 1120, Ev::KnobSelect);
+                    at += 1120;
                 }
             }
         } else if (how == "format") {

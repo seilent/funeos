@@ -10,6 +10,8 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/png.h"
+#include "../gfx/shape.h"
+#include "../lib/util.h"
 #include "../ui/accent.h"
 #include "../ui/hud.h"
 #include "../ui/keyboard.h"
@@ -308,6 +310,78 @@ std::string font_dir()
     return exe.substr(0, exe.rfind('/') + 1) + "../fonts";
 }
 
+int glyphs(Fonts& fonts, const char* list, const char* weight, int size, const char* out)
+{
+    static const std::pair<const char*, Weight> kWeights[] = {{"light", Weight::Light},
+                                                              {"regular", Weight::Regular},
+                                                              {"bold", Weight::Bold},
+                                                              {"semilight", Weight::SemiLight}};
+    TextStyle st;
+    st.px = size;
+    bool known = false;
+    for (const auto& w : kWeights)
+        if (!strcmp(weight, w.first)) {
+            st.weight = w.second;
+            known = true;
+        }
+    FILE* in = fopen(list, "r");
+    if (!known || size <= 0 || !in) {
+        if (in)
+            fclose(in);
+        fprintf(stderr, "kbland: --glyphs wants a list file, light, regular, bold or semilight, and a size\n");
+        return 2;
+    }
+    FILE* o = fopen(out, "w");
+    if (!o) {
+        fclose(in);
+        fprintf(stderr, "kbland: cannot write %s\n", out);
+        return 1;
+    }
+    std::string lines;
+    char word[32];
+    while (fscanf(in, "%31s", word) == 1) {
+        const char* hex = "0123456789ABCDEFabcdef";
+        size_t a = strspn(word, hex), z = word[a] == '-' ? strspn(word + a + 1, hex) : 0;
+        bool form = a > 0 && a <= 6 && (!word[a] || (word[a] == '-' && z > 0 && z <= 6 && !word[a + 1 + z]));
+        uint32_t lo = form ? (uint32_t)strtoul(word, nullptr, 16) : 0;
+        uint32_t hi = form && word[a] == '-' ? (uint32_t)strtoul(word + a + 1, nullptr, 16) : lo;
+        if (!form || lo > hi || hi > 0x10FFFF) {
+            fprintf(stderr, "kbland: %s in %s is no code point or range\n", word, list);
+            fclose(in);
+            fclose(o);
+            return 1;
+        }
+        for (uint32_t cp = lo; cp <= hi; cp++) {
+            std::string s;
+            utf8_put(s, cp);
+            GlyphRun r = fonts.run(st, s, Dir::Ltr);
+            Buffer b(size * 4, size * 3);
+            Canvas c(b.surface());
+            fonts.begin_frame(-1);
+            if (!fonts.draw(c, r, size * 64, size * 2, kWhite, 256)) {
+                fprintf(stderr, "kbland: U+%04X did not draw\n", cp);
+                fclose(in);
+                fclose(o);
+                return 1;
+            }
+            uint64_t h = hash64(std::string_view((const char*)b.pix.data(), b.pix.size() * sizeof(b.pix[0])));
+            char line[64];
+            snprintf(line, sizeof line, "%04X %d %016llx\n", cp, r.g.empty() ? -1 : (int)r.g[0].face,
+                     (unsigned long long)h);
+            lines += line;
+        }
+    }
+    fclose(in);
+    for (int i = 0; i < (int)fonts.face_count(); i++) {
+        int upem, top, bottom, ascent, descent, gap;
+        if (fonts.face_metrics(i, upem, top, bottom, ascent, descent, gap))
+            fprintf(o, "face %d upem %d top %d bottom %d ascent %d descent %d gap %d\n", i, upem, top, bottom, ascent,
+                    descent, gap);
+    }
+    fputs(lines.c_str(), o);
+    return fclose(o) == 0 ? 0 : 1;
+}
+
 }
 
 }
@@ -329,9 +403,12 @@ int main(int argc, char** argv)
             printf("kbland: check ok\n");
         return bad;
     }
+    if (argc == 6 && !strcmp(argv[1], "--glyphs"))
+        return glyphs(fonts, argv[2], argv[3], atoi(argv[4]), argv[5]);
     bool pal = argc == 6 && !strcmp(argv[4], "--palette");
     if ((argc != 4 && !pal) || strcmp(argv[1], "--shot")) {
-        fprintf(stderr, "usage: funeos-kbland --shot STATE PNG [--palette FILE] | --check\n");
+        fprintf(stderr,
+                "usage: funeos-kbland --shot STATE PNG [--palette FILE] | --check | --glyphs LIST WEIGHT PX OUT\n");
         return 2;
     }
     if (pal != !strcmp(argv[2], "petal:light")) {

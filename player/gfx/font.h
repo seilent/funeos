@@ -283,6 +283,7 @@ public:
     size_t face_count() const { return kPrimFaces + fall_.size(); }
     int face_state(int i) const;
     std::string face_file(int i) const;
+    bool face_metrics(int i, int& upem, int& top, int& bottom, int& ascent, int& descent, int& gap) const;
     void mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add);
 #ifndef FD_ALSA
     struct DrawRec {

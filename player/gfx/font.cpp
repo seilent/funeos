@@ -2415,6 +2415,20 @@ std::string Fonts::face_file(int i) const
     return base_of(i < kPrimFaces ? prim_[i].path : fall_[(size_t)(i - kPrimFaces)].path);
 }
 
+bool Fonts::face_metrics(int i, int& upem, int& top, int& bottom, int& ascent, int& descent, int& gap) const
+{
+    if (i < 0 || (size_t)i >= face_count())
+        return false;
+    const Face& f = i < kPrimFaces ? prim_[i] : fall_[(size_t)(i - kPrimFaces)];
+    if (f.state.load(std::memory_order_acquire) != 1 || !f.info)
+        return false;
+    upem = f.upem_raw;
+    top = f.top;
+    bottom = f.bottom;
+    stbtt_GetFontVMetrics(f.info, &ascent, &descent, &gap);
+    return true;
+}
+
 void Fonts::mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add)
 {
     {

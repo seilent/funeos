@@ -252,7 +252,7 @@ std::vector<FwImage> pl_list(const FwWalk& w, const std::atomic<bool>* cancel, F
         pk.push_back(w.packages[k.i]);
     if (pk.size() > (size_t)kFwIdentify) {
         L.not_read += (int)pk.size() - kFwIdentify;
-        L.cut = true;
+        L.pkg_cut = true;
         pk.resize(kFwIdentify);
     }
     if (pk.empty())

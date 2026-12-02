@@ -43,7 +43,7 @@ struct FwList {
     FwImage recovery;
     int not_listed = 0, not_read = 0;
     bool capped = false, timed = false, walk_timed = false, cut = false, update = false, record = false;
-    bool recovery_row = false, recovery_hidden = false, update_ours = false, k_bad = false;
+    bool pkg_cut = false, recovery_row = false, recovery_hidden = false, update_ours = false, k_bad = false;
 };
 
 struct FwLineCtx {

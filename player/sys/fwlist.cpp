@@ -525,7 +525,11 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
     if (L.not_listed > 0)
         return std::to_string(L.not_listed) + " not listed: old, unsigned, other unit";
     if (L.not_read > 0)
-        return std::string(L.cut ? "stopped after 32 images, " : L.timed ? "stopped after 5 s, " : "") +
+        return std::string(L.cut && L.pkg_cut ? "stopped after 32 of each, "
+                           : L.cut            ? "stopped after 32 images, "
+                           : L.pkg_cut        ? "32 packages listed, "
+                           : L.timed          ? "stopped after 5 s, "
+                                              : "") +
                std::to_string(L.not_read) + " not read";
     if (L.capped)
         return L.walk_timed ? "stopped after 3 s, put images near the root"

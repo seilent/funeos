@@ -2,8 +2,8 @@ export const DEPTH = 64;
 export const UNITS = 255;
 export const VFAT_MAX = 4294967295;
 
-const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs', 'wifi.txt'];
-const ROOT_TAILS = ['.upt', '.sig', '.k', '.push'];
+const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs', 'funeos-player', 'wifi.txt'];
+const ROOT_TAILS = ['.upt', '.sig', '.k', '.push', '.fnpl'];
 const JUNK = ['.ds_store', 'thumbs.db', 'desktop.ini'];
 const BAD = '"*:<>?\\|/';
 

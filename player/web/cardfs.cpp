@@ -31,8 +31,9 @@ namespace {
 constexpr int kDirOpen = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 constexpr long kMsdosMagic = 0x4d44;
 constexpr long kExfatMagic = 0x2011BAB0;
-constexpr const char* kRootLocks[] = {"playlists", "eq", "backup", "funeos-backup", "funeos-logs", "wifi.txt"};
-constexpr const char* kRootTails[] = {".upt", ".sig", ".k", ".push"};
+constexpr const char* kRootLocks[] = {"playlists", "eq", "backup", "funeos-backup", "funeos-logs", "funeos-player",
+                                      "wifi.txt"};
+constexpr const char* kRootTails[] = {".upt", ".sig", ".k", ".push", ".fnpl"};
 
 bool ends(const std::string& s, const char* tail)
 {

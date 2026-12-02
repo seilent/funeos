@@ -147,7 +147,7 @@ ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|
 ui/overlay.cpp|c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);|1
 ui/overlay.cpp|c.ground(kScreen, tok::color_black);|1
 ui/overlay.cpp|f.draw(c, ts, title_.c_str(), to64(tok::edge), title_base, kWhite, alpha256(role::dialogTitle.alpha));|1
-ui/overlay.cpp|f.draw(c, value_style(i), v.c_str(), vx[(size_t)i], vb, i == edit_ ? accent(ui_scheme()) : kWhite,|1
+ui/overlay.cpp|i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va));|1
 ui/overlay.cpp|uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;|1
 ui/overlay.cpp|border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));|1
 ui/overlay.cpp|kWhite, alpha256(sz().listCount.alpha));|1

@@ -5983,6 +5983,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                     key(at + 1000, Ev::KnobCw);
                     key(at + 1120, Ev::KnobSelect);
                     at += 1120;
+                } else if (m == "long" && f.size() > 4 && f[4] == "focus") {
+                    key(at + 1000, Ev::KnobCw);
+                    at += 1000;
                 }
             }
         } else if (how == "format") {

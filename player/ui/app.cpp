@@ -15490,7 +15490,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
         values.push_back(it.value);
         mixed.push_back(it.mixed);
         paths.push_back(it.key == SettingsPage::Key::Binary);
-        splits.push_back(sheet_.firmware && it.line);
+        splits.push_back(sheet_.firmware);
         lines += it.line;
         if (!it.line && it.same(focus))
             at = (int)i;

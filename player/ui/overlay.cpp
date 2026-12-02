@@ -205,7 +205,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     int vis = n;
     bool parts = !wraps_.empty() || !subs_.empty();
     pin_ = (form_ == Sheet && (value_ || cells_)) || parts ? lead_ : 0;
-    std::vector<size_t> cut((size_t)n, 0);
+    std::vector<size_t> cut((size_t)n, 0), vcut((size_t)n, 0);
     std::vector<int> h((size_t)n, pitch), vx((size_t)n, INT_MIN);
     for (int i = 0; i < n; i++) {
         bool line = read_only_ || i < lead_, note = value_ && i < lead_;
@@ -214,6 +214,17 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         if ((size_t)i < values_.size() && !values_[(size_t)i].empty()) {
             vx[(size_t)i] = to64(canvas_w() - tok::edge) - f.width64(value_style(i), values_[(size_t)i].c_str());
             clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
+            int t64 = to64(tok::edge) + f.width64(mixed ? ms : is, model_.items[(size_t)i].c_str());
+            if ((size_t)i < splits_.size() && splits_[(size_t)i] && t64 > clip_x * 64) {
+                std::vector<std::string> two = settings_title_split(f, sz().settingsValue, values_[(size_t)i]);
+                int x64 = to64(canvas_w() - tok::edge) -
+                          f.width64(value_style(i), settings_wide_line(f, sz().settingsValue, two).c_str());
+                if (two.size() > 1 && t64 <= ((x64 >> 6) - px(tok::gutter)) * 64) {
+                    vcut[(size_t)i] = two[0].size();
+                    vx[(size_t)i] = x64;
+                    clip_x = (x64 >> 6) - px(tok::gutter);
+                }
+            }
         }
         int si = i - lead_;
         if (parts && i < lead_) {
@@ -342,12 +353,18 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         int clip_x = kPortraitW - edge;
         if (vx[(size_t)i] != INT_MIN) {
             const std::string& v = values_[(size_t)i];
-            int vb = rt + (pitch - f.ascent(vs.px) - f.descent(vs.px)) / 2 + f.ascent(vs.px);
+            size_t k = vcut[(size_t)i];
+            std::vector<std::string> ls = k ? std::vector<std::string>{v.substr(0, k), v.substr(k + 1)}
+                                            : std::vector<std::string>{v};
+            int box = f.ascent(vs.px) + f.descent(vs.px);
+            int vb = rt + (pitch - (int)ls.size() * box) / 2 + f.ascent(vs.px);
             fx va = i == edit_ ? kOne
                     : line     ? tok::settingsValueDim
                                : list_.row_alpha(i, now, tok::settingsValueFocused, tok::settingsValueDim);
-            f.draw(c, value_style(i), v.c_str(), vx[(size_t)i], vb, i == edit_ ? accent(ui_scheme()) : kWhite,
-                   alpha256(va));
+            for (size_t l = 0; l < ls.size(); l++)
+                f.draw(c, value_style(i), ls[l].c_str(),
+                       to64(canvas_w() - tok::edge) - f.width64(value_style(i), ls[l].c_str()), vb + (int)l * box,
+                       i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va));
             clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
         }
         if (line || cells_)

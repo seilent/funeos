@@ -162,7 +162,7 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package settings:500:package:pin
     settings:500:package:confirm settings:500:package:result settings:500:package:low settings:500:about:package
     settings:500:about:package:low settings:500:builtin settings:500:about:package:builtin settings:500:package:long
-    settings:500:package:checking)
+    settings:500:package:checking settings:500:package:long:focus)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet

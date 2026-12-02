@@ -242,10 +242,12 @@ FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k)
     }
     L.update = tail == "update" || tail == "updateours";
     L.update_ours = tail == "updateours";
-    L.not_listed = tail == "notlisted" ? 2 : 0;
-    L.not_read = tail == "notread" ? 3 : 0;
+    L.not_listed = tail == "notlisted" ? 4096 : 0;
+    L.not_read = tail == "notread" || tail == "notreadtimed" ? 4096 : 0;
     L.cut = tail == "notread";
-    L.capped = tail == "capped";
+    L.timed = tail == "notreadtimed";
+    L.capped = tail == "capped" || tail == "cappedtimed";
+    L.walk_timed = tail == "cappedtimed";
     L.recovery.name = std::string(board::kName) + ".upt";
     L.recovery_hidden = tail == "old";
     return L;

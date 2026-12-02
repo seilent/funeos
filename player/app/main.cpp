@@ -5945,6 +5945,24 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 pk.push_back(row("pin v0.4.10.12 4010012 v0.4.10", "v0.4.10.12"));
             FwList fl;
             fw_packages(fl, pk);
+            if (m == "notlisted" || m == "notread" || m == "notreadtimed" || m == "capped" || m == "cappedtimed" ||
+                m == "empty") {
+                fl.record = true;
+                fl.not_listed = m == "notlisted" ? 4096 : 0;
+                fl.not_read = m == "notread" || m == "notreadtimed" ? 4096 : 0;
+                fl.cut = m == "notread";
+                fl.timed = m == "notreadtimed";
+                fl.capped = m == "capped" || m == "cappedtimed";
+                fl.walk_timed = m == "cappedtimed";
+                if (m == "empty") {
+                    FwImage k;
+                    k.known = true;
+                    k.title = "fune v0.4.7";
+                    k.name = std::string(board::kName) + ".upt.v0.4.7-0123abcd.bak";
+                    k.path = k.name;
+                    fl.rows = {k};
+                }
+            }
             if (how == "builtin") {
                 open(at, K::About);
                 key(at + 300, Ev::KnobCw);

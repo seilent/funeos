@@ -521,16 +521,15 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
         return first;
     bool only_k = std::all_of(L.rows.begin(), L.rows.end(), [](const FwImage& m) { return m.known; });
     if (only_k && L.not_listed == 0 && L.not_read == 0 && !L.capped)
-        return "copy a funeOS .upt into a folder on the card";
+        return "copy a funeOS .upt to a card folder";
     if (L.not_listed > 0)
-        return std::to_string(L.not_listed) + (L.not_listed == 1 ? " file" : " files") +
-               " not listed: too old, unsigned or for another player";
+        return std::to_string(L.not_listed) + " not listed: old, unsigned, other unit";
     if (L.not_read > 0)
         return std::string(L.cut ? "stopped after 32 images, " : L.timed ? "stopped after 5 s, " : "") +
-               std::to_string(L.not_read) + (L.not_read == 1 ? " file" : " files") + " not read";
+               std::to_string(L.not_read) + " not read";
     if (L.capped)
-        return L.walk_timed ? "stopped after 3 s, put images nearer the card root"
-                            : "stopped after 4096 files, put images nearer the card root";
+        return L.walk_timed ? "stopped after 3 s, put images near the root"
+                            : "stopped at 4096 files, put images higher up";
     if (!c.paged.empty())
         return c.paged;
     return c.running.empty() ? "" : "running " + c.running;

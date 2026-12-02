@@ -10,7 +10,7 @@
 namespace fd::inst {
 
 constexpr size_t kUptHead = 4096, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
-constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA50 = 0;
+constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA50 = 0, kMinSeqDX160 = 0;
 
 struct UptBoard {
     const char* board;
@@ -36,6 +36,10 @@ inline constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig"
                            std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
 inline constexpr UptBoard kA50Board = {"a50", "NW-A50", "a50.upg", "a50.upg.sig", "FNA050U1", nullptr,
                            std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA50};
+inline constexpr const char* kDX160Names[] = {"heads", "boots", "system"};
+inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512};
+inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",
+                             std::size(kDX160Names), kDX160Names, kDX160Caps, 256ull << 20, kMinSeqDX160};
 
 struct UptEntry {
     std::string name;
@@ -73,13 +77,17 @@ struct A30Release : Release {
     const UptBoard* board = nullptr;
 };
 
+struct DX160Release : Release {};
+
 std::string upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard& b, UptHeader& out);
 bool release_build();
 std::string trust_class();
 ReleasePolicy release_policy();
 std::string release_check(const std::string& dir, const ReleasePolicy& p, A105Release& out);
 std::string release_check(const std::string& dir, const ReleasePolicy& p, const UptBoard& b, A30Release& out);
+std::string release_check(const std::string& dir, const ReleasePolicy& p, DX160Release& out);
 std::string release_head(const std::string& dir, const UptBoard& b, A30Release& out);
+std::string release_head(const std::string& dir, DX160Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);
 std::string hex(const uint8_t* p, size_t n);
 

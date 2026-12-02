@@ -15,6 +15,8 @@ namespace {
 constexpr const char* kA105CopyKeys[] = {"flow", "orientation", "to_fastboot", "unlock_start"};
 constexpr const char* kA30CopyKeys[] = {"flow", "unit", "model", "stock", "backup", "before", "try", "write",
                                         "rollback", "done", "stop"};
+constexpr const char* kDX160CopyKeys[] = {"flow", "unit", "stock", "before", "try", "write", "rollback", "done",
+                                          "stop"};
 constexpr const char* kPendingKeys[] = {"release", "series", "serial", "expect", "asked"};
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }
@@ -35,10 +37,10 @@ bool copy_key(const std::string& unit, const std::string& key)
 {
     if (unit.empty())
         return false;
-    bool a30 = unit.rfind(kA30Prefix, 0) == 0;
-    const char* const* b = a30 ? std::begin(kA30CopyKeys) : std::begin(kA105CopyKeys);
-    const char* const* e = a30 ? std::end(kA30CopyKeys) : std::end(kA105CopyKeys);
-    return std::find(b, e, key) != e;
+    auto in = [&](const auto& keys) { return std::find(std::begin(keys), std::end(keys), key) != std::end(keys); };
+    if (unit.rfind(kA30Prefix, 0) == 0)
+        return in(kA30CopyKeys);
+    return unit.rfind(kDX160Prefix, 0) == 0 ? in(kDX160CopyKeys) : in(kA105CopyKeys);
 }
 
 bool pending_key(const std::string& key)

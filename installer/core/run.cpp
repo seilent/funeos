@@ -31,12 +31,18 @@ std::string run_start(const std::string& data, const std::string& release_dir, b
     if (install) {
         std::string a30 = sony_head(release_dir, kA30Board, env.release_a30, env.a30, log);
         std::string a50 = sony_head(release_dir, kA50Board, env.release_a50, env.a50, log);
+        bool upt = file_exists(path_join(release_dir, kDX160Board.file));
+        std::string dx160 = upt ? release_head(release_dir, env.release_dx160) : "";
+        env.dx160 = upt && dx160.empty();
+        if (!dx160.empty())
+            log.line(dx160 + "; the DX160 is off for this run");
         std::string checked = release_check(release_dir, release_policy(), env.release_a105);
         bool missing = !file_exists(env.release_a105.upt);
         env.a105 = checked.empty();
         env.a105_why = env.a105 || !missing ? checked : checked + ". " + kExtractFirst;
         std::string heads = a30.empty() || a50.empty() ? a30 + a50 : a30 + "; " + a50;
-        if (!env.a105 && !env.a30 && !env.a50)
+        heads = heads.empty() || dx160.empty() ? heads + dx160 : heads + "; " + dx160;
+        if (!env.a105 && !env.a30 && !env.a50 && !env.dx160)
             return env.a105_why + (heads.empty() ? "" : (missing ? " " : "; ") + heads);
     }
     if (!env.key.load_or_make(path_join(data, "adbkey"), why))

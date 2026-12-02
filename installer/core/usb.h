@@ -49,7 +49,7 @@ struct UsbIface {
 
 struct UsbDevice {
     std::string id, serial, manufacturer, product, serial_error;
-    uint16_t vid = 0, pid = 0, bcd = 0;
+    uint16_t vid = 0, pid = 0, bcd = 0, bcd_usb = 0;
     UsbError access = UsbError::Ok;
     bool serial_named = true;
     std::vector<UsbIface> ifaces;

@@ -41,6 +41,7 @@ extern const char* const kPcBattery;
 extern const char* const kExtractFirst;
 extern const char* const kDriverCli;
 extern const char* const kDriverFuneos;
+extern const char* const kDriverLoader;
 extern const char* const kUnlocking;
 extern const char* const kBusyNoSerial;
 extern const char* const kToLoader;
@@ -78,5 +79,7 @@ extern const char* const kUncheckedCopy;
 extern const char* const kKeepConnected;
 extern const char* const kA30Lost;
 extern const char* const kA30LostWriting;
+extern const char* const kDX160Lost;
+extern const char* const kDX160LostWriting;
 
 }

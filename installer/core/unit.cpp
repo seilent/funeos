@@ -73,6 +73,13 @@ bool a30_ids(const UsbDevice& d)
     return sony || funeos || (d.vid == kMtkVid && d.pid == kMtkPid);
 }
 
+template <size_t N> bool listed(const uint16_t (&ids)[N], uint16_t pid)
+{
+    return std::find(ids, ids + N, pid) != ids + N;
+}
+
+bool rock_loader(UnitKind k) { return k == UnitKind::DX160Loader || k == UnitKind::DX160Maskrom; }
+
 bool known_serial(const UsbDevice& d, const std::string& data, const std::string& bound, std::string& why)
 {
     if (d.serial.empty())
@@ -190,30 +197,48 @@ void stock_orientation(StatusIo& io, UnitStatus& st, const std::string& slot)
         st.notes.push_back("Android runs from slot " + (slot.empty() ? std::string("?") : slot));
 }
 
-void stock_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
+bool status_adb(StatusIo& io, const UsbDevice& d, UnitStatus& st, Adb& adb, const char* unauth)
 {
-    Adb adb(io.usb, io.clock, io.log);
     UsbError e = adb.open(d);
     if (e != UsbError::Ok) {
         open_failed(st, "adb", e);
-        return;
+        return false;
     }
     AdbState s = adb.connect(io.key, kStatusConnectMs);
     if (s == AdbState::NeedAllow)
         s = adb.wait_allow(kStatusAllowMs);
-    if (s != AdbState::Connected) {
-        adb.close();
-        if (s == AdbState::NeedAllow && io.key) {
-            std::string fp = io.key->fingerprint();
-            st.state = "stock-unauth";
-            st.fingerprint = fp;
-            st.notes.push_back(gate_text(Gate::Allow, {fp.substr(fp.size() > 8 ? fp.size() - 8 : 0)}));
-            return;
-        }
-        st.state = "error";
-        st.notes.push_back("adb: " + adb.error());
-        return;
+    if (s == AdbState::Connected)
+        return true;
+    adb.close();
+    if (s == AdbState::NeedAllow && io.key) {
+        std::string fp = io.key->fingerprint();
+        st.state = unauth;
+        st.fingerprint = fp;
+        st.notes.push_back(gate_text(Gate::Allow, {fp.substr(fp.size() > 8 ? fp.size() - 8 : 0)}));
+        return false;
     }
+    st.state = "error";
+    st.notes.push_back("adb: " + adb.error());
+    return false;
+}
+
+void dx160_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
+{
+    Adb adb(io.usb, io.clock, io.log);
+    if (!status_adb(io, d, st, adb, "dx160-unauth"))
+        return;
+    st.state = "dx160-android";
+    st.mode = "stock Android";
+    st.model = shell(adb, "getprop ro.product.model");
+    st.version = shell(adb, "getprop ro.product.firmware");
+    adb.close();
+}
+
+void stock_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
+{
+    Adb adb(io.usb, io.clock, io.log);
+    if (!status_adb(io, d, st, adb, "stock-unauth"))
+        return;
     st.state = "stock-adb";
     st.mode = "stock Android";
     st.model = shell(adb, "getprop ro.product.vendor.name");
@@ -396,6 +421,16 @@ const char* unit_kind_name(UnitKind k)
         return "a50-sony";
     case UnitKind::A50Funeos:
         return "a50-funeos";
+    case UnitKind::DX160Android:
+        return "dx160-android";
+    case UnitKind::DX160Mtp:
+        return "dx160-mtp";
+    case UnitKind::DX160Funeos:
+        return "dx160-funeos";
+    case UnitKind::DX160Loader:
+        return "dx160-loader";
+    case UnitKind::DX160Maskrom:
+        return "dx160-maskrom";
     }
     return "none";
 }
@@ -411,6 +446,12 @@ Board unit_board(UnitKind k)
     case UnitKind::A50Sony:
     case UnitKind::A50Funeos:
         return Board::A30;
+    case UnitKind::DX160Android:
+    case UnitKind::DX160Mtp:
+    case UnitKind::DX160Funeos:
+    case UnitKind::DX160Loader:
+    case UnitKind::DX160Maskrom:
+        return Board::DX160;
     case UnitKind::StockMtp:
     case UnitKind::StockAdb:
     case UnitKind::StockRecovery:
@@ -448,6 +489,15 @@ UnitKind unit_kind(const UsbDevice& d)
     if (d.vid == kGoogleVid && d.pid == kFuneosPid && d.bcd == kA50Bcd &&
         (d.serial.empty() || d.serial.rfind("fune_a50_", 0) == 0))
         return UnitKind::A50Funeos;
+    if (d.vid == kRockVid && d.pid == kRockLoaderPid)
+        return d.bcd_usb & 1 ? UnitKind::DX160Loader : UnitKind::DX160Maskrom;
+    if (d.vid == kRockVid && listed(kDX160AdbPids, d.pid) && adb && (d.product.empty() || d.product == "DX160"))
+        return UnitKind::DX160Android;
+    if (d.vid == kRockVid && listed(kDX160MtpPids, d.pid) && d.product == "DX160")
+        return UnitKind::DX160Mtp;
+    if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) &&
+        (d.serial.rfind("fune_dx160_", 0) == 0 || (d.bcd == kDX160Bcd && d.serial.empty())))
+        return UnitKind::DX160Funeos;
     if (d.vid == kSonyVid)
         return !a105_ids(d) ? UnitKind::None : adb ? UnitKind::StockAdb : UnitKind::StockMtp;
     if (d.vid == kGoogleVid && d.pid == kRecoveryPid && recovery_named(d))
@@ -486,7 +536,7 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
 {
     UnitPick p;
     std::vector<UnitPick> units, sure;
-    bool a105 = false;
+    bool a105 = false, a30 = false, rock = run == Board::DX160 || run == Board::Any;
     for (const UsbDevice& d : list) {
         if (d.access == UsbError::NoDevice)
             continue;
@@ -499,15 +549,20 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
             p.why = why;
             return p;
         }
-        if (k == UnitKind::None || (k == UnitKind::A30Download && run != Board::A30))
+        if (k == UnitKind::None || (k == UnitKind::A30Download && run != Board::A30) || (rock_loader(k) && !rock))
             continue;
         a105 = a105 || unit_board(k) == Board::A105;
+        a30 = a30 || unit_board(k) == Board::A30;
         units.push_back({"", d, k});
         if (!nothing_read(d) || a105_ids(d) || (run == Board::A30 && a30_ids(d)) ||
-            (k == UnitKind::Fastboot && loader_busy))
+            (rock && unit_board(k) == Board::DX160) || (k == UnitKind::Fastboot && loader_busy))
             sure.push_back(units.back());
     }
-    auto other = [&](const UnitPick& u) { return run != Board::A30 && a105 && unit_board(u.kind) == Board::A30; };
+    auto other = [&](const UnitPick& u) {
+        Board b = unit_board(u.kind);
+        bool loose = run == Board::Any && a30 && (rock_loader(u.kind) || nothing_read(u.dev));
+        return (b == Board::A30 || b == Board::DX160) && b != run && (a105 || (b == Board::DX160 && loose));
+    };
     units.erase(std::remove_if(units.begin(), units.end(), other), units.end());
     sure.erase(std::remove_if(sure.begin(), sure.end(), other), sure.end());
     if (!sure.empty())
@@ -535,32 +590,40 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
 
 std::string no_driver_text(const UsbDevice& d)
 {
-    return unit_kind(d) == UnitKind::Funeos ? kDriverFuneos : gate_text(Gate::Driver);
+    UnitKind k = unit_kind(d);
+    return k == UnitKind::Funeos ? kDriverFuneos : k == UnitKind::DX160Loader ? kDriverLoader : gate_text(Gate::Driver);
 }
 
 std::string udev_command()
 {
-    std::string pids;
-    std::vector<std::string> matches;
-    for (uint16_t p : kStockAdbPids) {
-        char h[8];
-        snprintf(h, sizeof h, "%04x", p);
-        pids += std::string(pids.empty() ? "" : "|") + h;
-        matches.push_back(std::string("idVendor=054c --attr-match=idProduct=") + h +
-                          " --property-match='ID_USB_INTERFACES=*:ff4201:*'");
-    }
-    const std::string ids[] = {"ATTR{idVendor}==\"054c\", ATTR{idProduct}==\"" + pids +
-                                   "\", ENV{ID_USB_INTERFACES}==\"*:ff4201:*\"",
-                               "ATTR{idVendor}==\"0525\", ATTR{idProduct}==\"a4a5\"",
-                               "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee7\", ATTR{manufacturer}==\"Sony\", "
-                               "ATTR{product}==\"NW-A100Series\"",
-                               "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"d002\"",
-                               "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\""};
+    std::vector<std::string> ids, matches;
+    auto adb_ids = [&](const std::string& vid, const auto& list) {
+        std::string pids;
+        for (uint16_t p : list) {
+            char h[8];
+            snprintf(h, sizeof h, "%04x", p);
+            pids += std::string(pids.empty() ? "" : "|") + h;
+            matches.push_back("idVendor=" + vid + " --attr-match=idProduct=" + h +
+                              " --property-match='ID_USB_INTERFACES=*:ff4201:*'");
+        }
+        ids.push_back("ATTR{idVendor}==\"" + vid + "\", ATTR{idProduct}==\"" + pids +
+                      "\", ENV{ID_USB_INTERFACES}==\"*:ff4201:*\"");
+    };
+    adb_ids("054c", kStockAdbPids);
+    for (const char* i : {"ATTR{idVendor}==\"0525\", ATTR{idProduct}==\"a4a5\"",
+                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee7\", ATTR{manufacturer}==\"Sony\", "
+                          "ATTR{product}==\"NW-A100Series\"",
+                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"d002\"",
+                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\""})
+        ids.push_back(i);
     for (const char* m : {"idVendor=0525 --attr-match=idProduct=a4a5",
                           "idVendor=18d1 --attr-match=idProduct=4ee7 --attr-match=manufacturer=Sony "
                           "--attr-match=product=NW-A100Series",
                           "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2"})
         matches.push_back(m);
+    adb_ids("2207", kDX160AdbPids);
+    ids.push_back("ATTR{idVendor}==\"2207\", ATTR{idProduct}==\"330a\"");
+    matches.push_back("idVendor=2207 --attr-match=idProduct=330a");
     std::string c = "printf '%s\\n'";
     for (const std::string& i : ids)
         c += " 'SUBSYSTEM==\"usb\", " + i + ", TAG+=\"uaccess\"'";
@@ -580,6 +643,9 @@ std::string lower(std::string s)
 
 std::string unit_tail(const UsbDevice& d)
 {
+    UnitKind k = unit_kind(d);
+    if (k == UnitKind::DX160Funeos || k == UnitKind::DX160Loader)
+        return "";
     return lower(d.serial.size() >= 4 ? d.serial.substr(d.serial.size() - 4) : d.serial);
 }
 
@@ -597,10 +663,15 @@ std::string a30_key(const uint8_t* cid, std::string& why)
 
 bool unit_key_ok(const std::string& key)
 {
-    std::string a30 = kA30Prefix, low = lower(key);
-    if (low.rfind(a30, 0) == 0)
-        return key == low && key.size() == a30.size() + 2 * kCidLen &&
-               key.find_first_not_of("0123456789abcdef", a30.size()) == std::string::npos;
+    std::string low = lower(key);
+    auto hex_key = [&](const std::string& pre, size_t bytes) {
+        return key == low && key.size() == pre.size() + 2 * bytes &&
+               key.find_first_not_of("0123456789abcdef", pre.size()) == std::string::npos;
+    };
+    if (low.rfind(kA30Prefix, 0) == 0)
+        return hex_key(kA30Prefix, kCidLen);
+    if (low.rfind(kDX160Prefix, 0) == 0)
+        return hex_key(kDX160Prefix, kUuidLen);
     return !key.empty() && key.size() <= 64 && key[0] != '.' &&
            key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") ==
                std::string::npos;
@@ -683,7 +754,7 @@ UnitStatus unit_status(StatusIo& io)
     const UsbDevice& d = p.dev;
     UnitKind k = p.kind;
     st.usb_serial = d.serial;
-    st.serial = k == UnitKind::Funeos || k == UnitKind::FuneosNoAdb || unit_board(k) == Board::A30 ? "" : d.serial;
+    st.serial = k == UnitKind::Funeos || k == UnitKind::FuneosNoAdb || unit_board(k) != Board::A105 ? "" : d.serial;
     if (d.serial.empty() && d.serial_named)
         st.notes.push_back("usb serial did not read" + (d.serial_error.empty() ? "" : " (" + d.serial_error + ")"));
     if (d.access == UsbError::Access && k != UnitKind::StockRecovery && unit_board(k) != Board::A30) {
@@ -698,9 +769,10 @@ UnitStatus unit_status(StatusIo& io)
     }
     if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
         k != UnitKind::FuneosNoAdb && unit_board(k) != Board::A30) {
-        st.state = k == UnitKind::StockAdb   ? "stock-nodriver"
-                   : k == UnitKind::Fastboot ? "fastboot-nodriver"
-                                             : "funeos-nodriver";
+        st.state = k == UnitKind::StockAdb         ? "stock-nodriver"
+                   : k == UnitKind::Fastboot       ? "fastboot-nodriver"
+                   : unit_board(k) == Board::DX160 ? "dx160-nodriver"
+                                                   : "funeos-nodriver";
         st.notes.push_back(no_driver_text(d));
         return st;
     }
@@ -728,11 +800,18 @@ UnitStatus unit_status(StatusIo& io)
         st.mode = "funeOS, USB debugging off";
         st.notes.push_back(std::string(kNoAdbNote) + ".");
         break;
+    case UnitKind::DX160Android:
+        dx160_status(io, d, st);
+        break;
     case UnitKind::A30Sony:
     case UnitKind::A30Funeos:
     case UnitKind::A30Download:
     case UnitKind::A50Sony:
     case UnitKind::A50Funeos:
+    case UnitKind::DX160Mtp:
+    case UnitKind::DX160Funeos:
+    case UnitKind::DX160Loader:
+    case UnitKind::DX160Maskrom:
         st.state = unit_kind_name(k);
         break;
     case UnitKind::None:

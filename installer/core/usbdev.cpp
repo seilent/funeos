@@ -37,11 +37,14 @@ UsbError err(int r)
     }
 }
 
-bool wanted(uint16_t vid) { return vid == 0x054c || vid == 0x18d1 || vid == 0x0525 || vid == kMtkVid; }
-
-bool recovery_id(const libusb_device_descriptor& dd)
+bool wanted(uint16_t vid)
 {
-    return dd.idVendor == kGoogleVid && dd.idProduct == kRecoveryPid;
+    return vid == 0x054c || vid == 0x18d1 || vid == 0x0525 || vid == kMtkVid || vid == kRockVid;
+}
+
+bool strings_id(const libusb_device_descriptor& dd)
+{
+    return dd.idVendor == kRockVid || (dd.idVendor == kGoogleVid && dd.idProduct == kRecoveryPid);
 }
 
 std::string kernel_string(const std::string& id, const char* name)
@@ -136,19 +139,21 @@ public:
             u.vid = dd.idVendor;
             u.pid = dd.idProduct;
             u.bcd = dd.bcdDevice;
+            u.bcd_usb = dd.bcdUSB;
             read_ifaces(dev, u);
             u.serial_named = dd.iSerialNumber != 0;
             u.serial = kernel_string(u.id, "serial");
-            if (recovery_id(dd)) {
+            if (strings_id(dd)) {
                 u.manufacturer = kernel_string(u.id, "manufacturer");
                 u.product = kernel_string(u.id, "product");
             }
-            libusb_device_handle* own = h_ && libusb_get_device(h_) == dev ? h_ : nullptr;
+            bool loader = dd.idVendor == kRockVid && dd.idProduct == kRockLoaderPid;
+            libusb_device_handle* own = h_ && !loader && libusb_get_device(h_) == dev ? h_ : nullptr;
             libusb_device_handle* h = own;
-            int r = h || dd.idVendor == kMtkVid ? 0 : libusb_open(dev, &h);
+            int r = h || dd.idVendor == kMtkVid || loader ? 0 : libusb_open(dev, &h);
             if (h) {
                 read_string(h, dd.iSerialNumber, u.serial, &u.serial_error);
-                if (recovery_id(dd)) {
+                if (strings_id(dd)) {
                     read_string(h, dd.iManufacturer, u.manufacturer);
                     read_string(h, dd.iProduct, u.product);
                 }
@@ -176,16 +181,23 @@ public:
         libusb_device** devs = nullptr;
         ssize_t n = libusb_get_device_list(ctx_, &devs);
         int r = LIBUSB_ERROR_NO_DEVICE;
+        bool rock = false;
         for (ssize_t i = 0; i < n; i++)
             if (path_of(devs[i]) == id) {
                 r = libusb_open(devs[i], &h_);
+#ifdef _WIN32
+                UsbDevice u;
+                if (r == LIBUSB_ERROR_NOT_FOUND)
+                    read_ifaces(devs[i], u);
+                rock = u.ifaces.size() == 1 && u.iface(0xff, 0x06, 0x05);
+#endif
                 break;
             }
         if (devs)
             libusb_free_device_list(devs, 1);
         if (r != 0) {
             h_ = nullptr;
-            return err(r);
+            return rock ? UsbError::NoDriver : err(r);
         }
         libusb_set_auto_detach_kernel_driver(h_, 1);
         return UsbError::Ok;

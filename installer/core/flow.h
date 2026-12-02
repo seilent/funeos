@@ -66,6 +66,7 @@ struct FlowIo {
     const A105Release* release_a105 = nullptr;
     const A30Release* release_a30 = nullptr;
     const A30Release* release_a50 = nullptr;
+    const DX160Release* release_dx160 = nullptr;
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
 };
@@ -165,7 +166,7 @@ private:
     bool lost() const { return usb_.lost != lost_at_; }
     Board flow_board() const;
     Board run_board() const;
-    bool a30_wrote() const { return j_.has("write") || journal_broken(j_); }
+    bool flow_wrote() const { return j_.has("write") || journal_broken(j_); }
     Step reconnect();
 
     Step again(uint64_t ms = 1000);

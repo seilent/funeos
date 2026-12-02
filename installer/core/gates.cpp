@@ -66,6 +66,9 @@ const char* const kDriverCli = "Windows needs a driver for the player's debug co
                                "Yes in the Windows prompt. A standard account needs an administrator's password here.";
 const char* const kDriverFuneos =
     "Windows has no driver for the funeOS now on the player. Update funeOS from its card, then connect it again.";
+const char* const kDriverLoader =
+    "Windows needs a driver for the player's loader mode connection. Select Install driver, then Yes in the Windows "
+    "prompt. A standard account needs an administrator's password here.";
 const char* const kUnlocking = "Unlocking, about 2 minutes. Keep the cable in. If the player asks to confirm, confirm it.";
 const char* const kBusyNoSerial =
     "The player is busy erasing its storage (its loader lists no serial). Leave it connected.";
@@ -123,6 +126,10 @@ const char* const kA30Lost = "The connection to the player was lost. Nothing was
                              "10 s, then run the installer again.";
 const char* const kA30LostWriting = "The connection to the player was lost while writing. Unplug it, hold Power about "
                                     "10 s, then run the installer again to finish or to restore Sony's firmware.";
+const char* const kDX160Lost = "The connection to the player was lost. Nothing was written. Connect it again, then run "
+                               "the installer again.";
+const char* const kDX160LostWriting = "The connection to the player was lost while writing. Connect it again, then run "
+                                      "the installer again to finish or to restore iBasso's firmware.";
 
 const char* gate_name(Gate g)
 {

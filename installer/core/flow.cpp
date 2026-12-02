@@ -215,6 +215,8 @@ Board kind_board(const std::string& kind)
 {
     if (kind.rfind(kA30Prefix, 0) == 0)
         return Board::A30;
+    if (kind.rfind(kDX160Prefix, 0) == 0)
+        return Board::DX160;
     for (const char* k : kA105Kinds)
         if (kind == k)
             return Board::A105;
@@ -281,7 +283,7 @@ std::string default_folder(const std::string& serial)
 FlowResult Flow::install()
 {
     want_ = "install";
-    if (!io_.release_a105 && !io_.release_a30 && !io_.release_a50)
+    if (!io_.release_a105 && !io_.release_a30 && !io_.release_a50 && !io_.release_dx160)
         return {Outcome::Failed, "release", "No release to install.", "Nothing on the player was changed."};
     return run();
 }
@@ -424,11 +426,17 @@ Flow::Step Flow::now()
 
 Flow::Step Flow::reconnect()
 {
-    if (flow_board() == Board::A30) {
+    Board b = flow_board();
+    if (b == Board::DX160 && loader_at_ && io_.clock.now_ms() + 1 - loader_at_ < kToFastbootMs)
+        return again(kSlowMs);
+    if (b == Board::A30 || b == Board::DX160) {
         io_.log.line("the connection to the player was lost in this step");
         Step s;
         s.kind = 2;
-        s.res = {Outcome::Failed, "lost", a30_wrote() ? kA30LostWriting : kA30Lost, state_name()};
+        bool a30 = b == Board::A30;
+        s.res = {Outcome::Failed, "lost",
+                 flow_wrote() ? (a30 ? kA30LostWriting : kDX160LostWriting) : (a30 ? kA30Lost : kDX160Lost),
+                 state_name()};
         return s;
     }
     if (io_.ui.cancelled())
@@ -621,10 +629,11 @@ Board Flow::flow_board() const
 
 Board Flow::run_board() const
 {
-    if (flow_board() == Board::A30)
-        return Board::A30;
-    bool sony = io_.release_a30 || io_.release_a50;
-    return want_ != "install" || !sony || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
+    Board b = flow_board();
+    if (b == Board::A30 || b == Board::DX160)
+        return b;
+    bool any = io_.release_a30 || io_.release_a50 || io_.release_dx160;
+    return want_ != "install" || !any || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
 }
 
 Seen Flow::look()
@@ -651,7 +660,8 @@ Seen Flow::look()
             c = (char)(c - 'A' + 'a');
     UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
-                k != UnitKind::A50Funeos && d.serial.size() > 4;
+                k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos && k != UnitKind::DX160Loader &&
+                d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
@@ -1398,7 +1408,8 @@ Flow::Step Flow::dispatch(const Seen& s)
     none_since_ = 0;
     if (s.kind != UnitKind::Funeos)
         loader_at_ = 0;
-    if (unit_board(s.kind) == Board::A30)
+    Board board = unit_board(s.kind);
+    if (board == Board::DX160 || board == Board::A30)
         return told(Outcome::Stopped, "other_board", gate_text(Gate::OtherBoard), state_name());
     if (want_ == "install" && !io_.release_a105)
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
@@ -1497,6 +1508,11 @@ Flow::Step Flow::dispatch(const Seen& s)
     case UnitKind::A30Download:
     case UnitKind::A50Sony:
     case UnitKind::A50Funeos:
+    case UnitKind::DX160Android:
+    case UnitKind::DX160Mtp:
+    case UnitKind::DX160Funeos:
+    case UnitKind::DX160Loader:
+    case UnitKind::DX160Maskrom:
     case UnitKind::None:
         break;
     }

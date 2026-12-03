@@ -580,6 +580,24 @@ void Input::after_wake(int64_t now)
         read(fd, none);
 }
 
+bool Input::release_all(int64_t ms, std::vector<Event>& out)
+{
+    if (power_down_ >= 0 && power_short_)
+        out.push_back({Ev::PowerHoldShortEnd, ms, 0, 0, Src::Board, false, -1, false, power_down_});
+    if (rew_down_)
+        out.push_back({Ev::RemoteRewEnd, ms, 0, 0, Src::Remote, false, -1, false, rew_at_});
+    if (ff_down_)
+        out.push_back({Ev::RemoteFfEnd, ms, 0, 0, Src::Remote, false, -1, false, ff_at_});
+    rew_down_ = ff_down_ = false;
+    for (int fd : fds_)
+        forget(fd, ms, &out);
+    bool cut = was_touching_, down = touching_;
+    touching_ = false;
+    touch_sync(ms, out);
+    touching_ = down;
+    return cut;
+}
+
 bool Input::all_up() const
 {
     if (power_down_ >= 0 || touching_ || rew_down_ || ff_down_ || !wake_down_.empty())

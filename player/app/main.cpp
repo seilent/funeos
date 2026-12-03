@@ -11956,7 +11956,11 @@ int main(int argc, char** argv)
     if (drag.open_fifo(drag_path))
         watch(drag.fd);
     Walk walk(app, drag, script, next_step, start_ms, dirs.run + "/funeos.walk");
-    std::string walk_path = dev_dir + "/walk", shots_path = dev_dir + "/walkshots";
+    std::string walk_path = dev_dir + "/walk", shots_path = dev_dir + "/walkshots", film_path = dev_dir + "/walkfilm";
+    walk.film(film_path);
+    walk.playing = [&player] { return player.playing(); };
+    walk.will_play = [&player] { return player.will_play(); };
+    bool film_was = false;
     int shot_warned = -1;
     walk.shoot = [&](int cycle, int line, const char* verb) {
         auto warn = [&](const std::string& why) {
@@ -12650,7 +12654,19 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         in.set_pad_keys(app.pad_keyboard(), nms);
 #endif
-        if (in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs))
+        bool film = walk.filming();
+        if (film != film_was) {
+            film_was = film;
+            if (!film)
+                in.after_wake(nms);
+            else if (in.release_all(nms, evs))
+                app.touch_cut(nms);
+        }
+        size_t held = evs.size();
+        bool hold_cut = in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs);
+        if (film)
+            walk.film_drop(evs, held);
+        else if (hold_cut)
             app.touch_cut(nms);
         int timeout = -1;
         auto limit = [&](int64_t at_ms) {
@@ -12828,6 +12844,7 @@ int main(int argc, char** argv)
                             drag.close_fifo();
                             drag.release();
                         }
+                        walk.film(film_path);
                         bool want_walk = access(walk_path.c_str(), F_OK) == 0;
                         if (want_walk && !walk.live && cycles > 0)
                             walk.refuse(0, "a FUNEOS_AUTO script runs");
@@ -13119,11 +13136,13 @@ int main(int argc, char** argv)
             } else {
                 size_t had = evs.size();
                 bool ok = in.read(fd, evs);
+                if (film)
+                    walk.film_drop(evs, had);
                 if (evs.size() > had)
                     walk.input(nms);
                 if (!ok) {
                     epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
-                    if (in.drop(fd))
+                    if (in.drop(fd) && !film)
                         app.touch_cut(nms);
                     bt_link.dropped(fd);
                 }
@@ -13153,10 +13172,14 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         if (wl_fd >= 0) {
             size_t had = evs.size();
+            bool wl_cut = false;
             if (p.take_touch(wl_touch))
                 for (const WlTouch& t : wl_touch)
-                    if (in.host_touch(t, evs))
-                        app.touch_cut(nms);
+                    wl_cut = in.host_touch(t, evs) || wl_cut;
+            if (film)
+                walk.film_drop(evs, had);
+            else if (wl_cut)
+                app.touch_cut(nms);
             if (evs.size() > had)
                 walk.input(nms);
             if (p.background() != app.background()) {
@@ -13225,7 +13248,10 @@ int main(int argc, char** argv)
         in.set_remote(app.prefs().remote);
         remote_sw.set(app.prefs().remote);
         bool ps = prof::src_begin(prof::Input);
+        size_t ticked = evs.size();
         in.tick(nms, evs);
+        if (film)
+            walk.film_drop(evs, ticked);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
             apply_step(script[next_step], nms, app, prefs, evs);
             if (log_info_on())

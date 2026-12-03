@@ -56,6 +56,7 @@ public:
     void set_power_wake(bool on) { power_wake_ = on; }
     void set_touch_quiet(bool on) { touch_quiet_ = on; }
     void after_wake(int64_t now);
+    bool release_all(int64_t ms, std::vector<Event>& out);
     bool all_up() const;
     bool waking() const { return waking_; }
     bool power_key_down() const { return power_down_ >= 0; }

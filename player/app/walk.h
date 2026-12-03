@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/library.h"
 #include "../lib/search.h"
@@ -72,12 +73,12 @@ struct Walk {
                              kSettleMs = 30000, kSaverPastMs = 10000, kReachMs = 300000, kStrokeGapMs = 200;
     static constexpr int kMaxMs = 600000, kMaxRows = 1000, kSwipeFrames = 18, kRowFrames = 12, kStillFrames = 6,
                          kTries = 24;
-    static constexpr size_t kFileMax = 1u << 16;
+    static constexpr size_t kFileMax = 1u << 16, kFilmMax = 32;
     static constexpr fx kSeek = 4 * kOne;
     static constexpr const char* kBlocked = "no point off a bluetooth row";
 
     enum class Verb : uint8_t {
-        Wait, Hold, Home, Pivot, Open, Scroll, Play, Volume, Lyrics, Quickplay, Saver, Wake, Back
+        Wait, Hold, Home, Pivot, Open, Scroll, Play, Volume, Lyrics, Quickplay, Saver, Wake, Back, NowPlaying, Resume
     };
     struct Line {
         int no = 0;
@@ -98,9 +99,11 @@ struct Walk {
     std::vector<Line> lines;
     std::string skips;
     std::function<void(int, int, const char*)> shoot;
+    std::function<bool()> playing, will_play;
     bool live = false, acted = false, vol_open = false, more = false;
     int at = -1, tries = 0, cycle = -1;
-    int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0;
+    int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0, film_until = -1;
+    uint32_t film_dropped = 0;
     Sig before;
 
     Walk(App& a, DragFeed& d, std::vector<Step>& s, size_t& n, int64_t start, std::string rec)
@@ -124,7 +127,8 @@ struct Walk {
                                             "settings", "streaming",  "apps"};
         static const std::pair<const char*, Verb> bare[] = {{"play", Verb::Play}, {"volume", Verb::Volume},
                                                             {"quickplay", Verb::Quickplay}, {"saver", Verb::Saver},
-                                                            {"wake", Verb::Wake}, {"back", Verb::Back}};
+                                                            {"wake", Verb::Wake}, {"back", Verb::Back},
+                                                            {"nowplaying", Verb::NowPlaying}, {"resume", Verb::Resume}};
         lines.clear();
         int no = 0;
         for (size_t p = 0; p < text.size(); no++) {
@@ -284,6 +288,60 @@ struct Walk {
     {
         if (live)
             stop(now, "real input");
+    }
+
+    void film(const std::string& path)
+    {
+        bool was = film_until >= 0;
+        film_until = -1;
+        int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0 && errno != ENOENT)
+            fprintf(stderr, "funeos: walk film: %s did not open: %s\n", path.c_str(), strerror(errno));
+        if (fd >= 0) {
+            struct stat st;
+            char b[kFilmMax];
+            bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+                      st.st_size < (off_t)kFilmMax;
+            ssize_t r = ok ? ::read(fd, b, sizeof b) : -1;
+            ::close(fd);
+            int s = 0;
+            if (r <= 0 || !number(trim(std::string(b, (size_t)r)), 1, INT_MAX, s))
+                fprintf(stderr, "funeos: walk film: %s is not one number of boot seconds in a file of this user\n",
+                        path.c_str());
+            else if ((int64_t)s * 1000 > clock_ms(CLOCK_BOOTTIME))
+                film_until = (int64_t)s * 1000;
+            else
+                fprintf(stderr, "funeos: walk film: %s deadline %d is past\n", path.c_str(), s);
+        }
+        if (was && film_until < 0)
+            film_end();
+    }
+
+    void film_end()
+    {
+        log_info("funeos: walk film: %u real input events dropped, input back\n", film_dropped);
+        film_until = -1;
+        film_dropped = 0;
+    }
+
+    bool filming()
+    {
+        if (film_until < 0)
+            return false;
+        if (clock_ms(CLOCK_BOOTTIME) < film_until)
+            return true;
+        film_end();
+        return false;
+    }
+
+    void film_drop(std::vector<Event>& evs, size_t had)
+    {
+        if (evs.size() <= had)
+            return;
+        if (!film_dropped)
+            log_info("funeos: walk film: real input dropped until %lld\n", (long long)(film_until / 1000));
+        film_dropped += (uint32_t)(evs.size() - had);
+        evs.erase(evs.begin() + (long)had, evs.end());
     }
 
     int64_t hold_after(int from, int64_t ms) const
@@ -681,6 +739,46 @@ struct Walk {
         touch(now, T::Back, "back");
     }
 
+    void now_playing(int64_t now)
+    {
+        if (app.phase() == Phase::Np)
+            return done(now, kHoldMs);
+        if (acted)
+            return stop(now, "now playing did not open");
+        app.open_now_playing(now);
+        if (app.phase() != Phase::NpEnter && app.phase() != Phase::Np)
+            return stop(now, "now playing did not open");
+        acted = true;
+    }
+
+    void resume(int64_t now)
+    {
+        if (!playing || !will_play)
+            return stop(now, "resume has no player state");
+        if (!acted && app.phase() != Phase::Np)
+            return stop(now, "resume needs Now Playing");
+        if (!acted && (app.receiver_hold() || app.phone_track()))
+            return stop(now, "resume is refused in the receiver role");
+        if (playing())
+            return done(now, kHoldMs);
+        if (!acted && will_play()) {
+            acted = true;
+            acted_at = now;
+            return;
+        }
+        if (acted) {
+            if (now - acted_at >= kReactMs)
+                stop(now, "resume did not start playback");
+            return;
+        }
+        int64_t rel = now - start_ms;
+        if (rel > INT_MAX)
+            return stop(now, "the player ran past the step clock range");
+        script.push_back({(int)rel, RKey, (int)Ev::Play});
+        acted = true;
+        acted_at = now;
+    }
+
     void run(int64_t now)
     {
         const Line& l = lines[(size_t)at];
@@ -721,6 +819,10 @@ struct Walk {
             return wake(now);
         case Verb::Back:
             return back(now);
+        case Verb::NowPlaying:
+            return now_playing(now);
+        case Verb::Resume:
+            return resume(now);
         }
     }
 

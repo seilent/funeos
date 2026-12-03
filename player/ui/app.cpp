@@ -2150,7 +2150,7 @@ void App::qp_focus(bool front, int64_t now)
     turns_++;
     qp_front_ = front;
     pan_.set(front ? kOne : 0);
-    menu_stale_ = peek_stale_ = front_dirty_ = full_ = true;
+    menu_stale_ = peek_stale_ = front_dirty_ = full_ = staled("qp_focus");
     peek_drawn_ = -1;
 }
 
@@ -27354,7 +27354,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
             peek_drawn_ = -1;
         }
         if (qp_front_ && home_press_.stale(now))
-            menu_stale_ = front_dirty_ = true;
+            menu_stale_ = front_dirty_ = staled("land_press");
     }
 #ifdef FD_ROT
     drawn_at_ = now;

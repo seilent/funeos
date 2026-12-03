@@ -275,6 +275,7 @@ struct Rows {
 
 template <class F, class L> struct SurfaceT;
 template <class F, class L> struct ImageT;
+template <class F, class L> struct SpanTileT;
 template <class F, class L> struct BufferT;
 template <class F, class L> struct LayerT;
 template <class F, class L> class CanvasT;
@@ -292,6 +293,7 @@ using LiveF = std::conditional_t<board::kFbBpp == 16, R565, X888>;
 using LiveL = Rows;
 using Surface = SurfaceT<LiveF, LiveL>;
 using Image = ImageT<LiveF, LiveL>;
+using SpanTile = SpanTileT<LiveF, LiveL>;
 using Buffer = BufferT<LiveF, LiveL>;
 using Layer = LayerT<LiveF, LiveL>;
 using Canvas = CanvasT<LiveF, LiveL>;

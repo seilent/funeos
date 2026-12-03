@@ -118,6 +118,21 @@ template <class F, class L> struct ImageT {
     static ImageT from_portrait(const uint32_t* rgb, int w, int h);
 };
 
+template <class F, class L> struct SpanTileT {
+    using T = typename F::T;
+    int w = 0, h = 0;
+    std::vector<uint32_t> at;
+    std::vector<uint16_t> x0, x1;
+    std::vector<T, ImageAlloc<T>> mem;
+    std::vector<uint8_t> cov;
+
+    size_t bytes() const
+    {
+        return at.size() * sizeof(uint32_t) + (x0.size() + x1.size()) * sizeof(uint16_t) + mem.size() * sizeof(T) +
+               cov.size();
+    }
+};
+
 template <class T> struct ArtKeep {
     uint32_t key = 0, pend = 0;
     int w = 0, h = 0, ox = 0, oy = 0, dw = 0, dh = 0;
@@ -208,6 +223,7 @@ public:
     void blit(const ImageT<F, L>& img, int x, int y, int a256 = 256);
     void blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x, int y, int a256);
     void blit_edges(const ImageT<F, L>& img, const uint8_t* edge, bool rows, int x, int y, int a256);
+    void blit_spans(const SpanTileT<F, L>& t, int x, int y, int a256);
     void coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256,
                   const uint32_t* aa_of = nullptr);
     void spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb, int a256);
@@ -263,6 +279,8 @@ const ImageT<F, L>& cut_box(const ImageT<F, L>& src, int form, int w, int h, Ima
 template <class F, class L>
 void cut_phase(const ImageT<F, L>& from, int form, int w, int h, int angle, fx sx, fx sy, ImageT<F, L>& tile,
                std::vector<uint8_t>& cover);
+template <class F, class L>
+void pack_spans(const ImageT<F, L>& img, const std::vector<uint8_t>& cov, SpanTileT<F, L>& out);
 
 Rect mem_rect(Rect portrait);
 

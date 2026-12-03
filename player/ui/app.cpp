@@ -547,6 +547,11 @@ void App::start(int64_t now)
     np_.set_fold_room([this] { return cover_room(now_, "keep", 0, kFoldKeepKb, nullptr, false); });
     np_.set_freed([this] { room_freed(); });
     saver_.set_freed([this] { room_freed(); });
+    saver_.set_charge(tiles_.charge());
+    saver_.set_room([this] {
+        if (tiles_.make_room())
+            room_freed();
+    });
     np_.set_bluetooth(&bt_glyph_);
     np_.set_link(&link_glyph_);
     np_.set_wifi(&wifi_glyph_);

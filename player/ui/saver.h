@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -7,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../core/tween.h"
@@ -165,7 +167,7 @@ public:
     void set_swap_room(uint64_t id) { swap_room_ = id; }
     static size_t cut_bytes(int side, int w, int h, int angle, Pt dir, bool slot);
     static bool cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile,
-                    std::vector<uint8_t>* cover, const std::function<bool()>& go);
+                    std::vector<uint8_t>* cover, SpanTile* span, const std::function<bool()>& go);
     static constexpr uint16_t kMvGround = 199, kMvCardOld = 200, kMvLine = 201, kMvSlots = 3, kMvCard = 204,
                               kMvEdge = 205, kMvLeak = 206, kMvGrain = 207, kMvEnd = 208, kMvRule = 272,
                               kMvShot = kMvRule + 1;
@@ -302,6 +304,8 @@ public:
     static int mv_h();
     void set_seed(uint32_t s) { seed_ = s; }
     void set_freed(std::function<void()> f) { freed_ = std::move(f); }
+    void set_charge(std::shared_ptr<std::atomic<uint32_t>> c) { charge_ = std::move(c); }
+    void set_room(std::function<void()> f) { room_ = std::move(f); }
     uint32_t seed() const { return seed_; }
     void track_start(int64_t now, bool local = false);
     void skip(int64_t now, int64_t window);
@@ -544,6 +548,39 @@ private:
         int steps = 0, left = 0;
         bool at0 = false, capped = false;
     };
+    struct Charge {
+        std::shared_ptr<std::atomic<uint32_t>> c;
+        uint32_t n = 0;
+
+        Charge() = default;
+        Charge(const Charge&) = delete;
+        Charge& operator=(const Charge&) = delete;
+        Charge(Charge&& o) noexcept : c(std::move(o.c)), n(std::exchange(o.n, 0)) {}
+        Charge& operator=(Charge&& o) noexcept
+        {
+            if (this != &o) {
+                set(0);
+                c = std::move(o.c);
+                n = std::exchange(o.n, 0);
+            }
+            return *this;
+        }
+        ~Charge() { set(0); }
+        void bind(const std::shared_ptr<std::atomic<uint32_t>>& p)
+        {
+            set(0);
+            c = p;
+        }
+        void set(size_t v)
+        {
+            uint32_t m = c ? (uint32_t)std::min<size_t>(v, UINT32_MAX) : 0;
+            if (m > n)
+                c->fetch_add(m - n, std::memory_order_relaxed);
+            else if (m < n)
+                c->fetch_sub(n - m, std::memory_order_relaxed);
+            n = m;
+        }
+    };
     struct Held {
         uint16_t face = 0;
         uint32_t gid = 0;
@@ -552,6 +589,7 @@ private:
         bool ready = false;
         uint32_t mark = 0, asked = 0, took = 0;
         int phase = 0;
+        Charge charge;
     };
     struct Later {
         uint16_t face = 0;
@@ -566,6 +604,9 @@ private:
         Pt dir;
         Image tile[kPhases];
         std::vector<uint8_t> cover[kPhases];
+        SpanTile span[kPhases];
+        Charge charge;
+        bool settled = false;
         std::atomic<bool> done{false};
     };
     struct Drop {
@@ -986,6 +1027,8 @@ private:
     std::string mv_card_key_;
     uint32_t mv_card_gen_ = 0;
     std::function<void()> freed_;
+    std::function<void()> room_;
+    std::shared_ptr<std::atomic<uint32_t>> charge_;
 };
 
 }

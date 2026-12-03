@@ -284,6 +284,29 @@ void CanvasT<F, L>::blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x,
     });
 }
 
+template <class F, class L> void CanvasT<F, L>::blit_spans(const SpanTileT<F, L>& t, int x, int y, int a)
+{
+    Rect pr = Rect{x, y, x + t.w, y + t.h}.intersect(clip_);
+    if (pr.empty() || a <= 0 || !inks(pr))
+        return;
+    glyph_mask(a, [&](auto store) {
+        for (int py = pr.y0; py < pr.y1; py++) {
+            size_t ly = (size_t)(py - y);
+            int x0 = std::max(pr.x0, x + (int)t.x0[ly]), x1 = std::min(pr.x1, x + (int)t.x1[ly]);
+            for (int px = x0; px < x1; px++) {
+                size_t k = t.at[ly] + (size_t)(px - x - (int)t.x0[ly]);
+                int c = t.cov[k];
+                if (!c)
+                    continue;
+                size_t i = s_.index(px, py);
+                int aa = (c + 1) * a >> 8;
+                s_.px[i] = aa >= 256 ? t.mem[k] : F::blend(s_.px[i], t.mem[k], aa);
+                store(i, aa);
+            }
+        }
+    });
+}
+
 template <class F, class L>
 void CanvasT<F, L>::blit_edges(const ImageT<F, L>& img, const uint8_t* edge, bool rows, int x, int y, int a)
 {
@@ -548,12 +571,45 @@ void cut_phase(const ImageT<F, L>& from, int form, int w, int h, int angle, fx s
         tile_into(from, w, h, angle, tile, cover, sx, sy, !angle);
 }
 
+template <class F, class L>
+void pack_spans(const ImageT<F, L>& img, const std::vector<uint8_t>& cov, SpanTileT<F, L>& out)
+{
+    out.w = img.w;
+    out.h = img.h;
+    out.at.assign((size_t)img.h, 0);
+    out.x0.assign((size_t)img.h, 0);
+    out.x1.assign((size_t)img.h, 0);
+    size_t n = 0;
+    for (int y = 0; y < img.h; y++) {
+        int a = 0, b = img.w;
+        while (a < b && !cov[img.index(a, y)])
+            a++;
+        while (b > a && !cov[img.index(b - 1, y)])
+            b--;
+        out.at[(size_t)y] = (uint32_t)n;
+        out.x0[(size_t)y] = (uint16_t)a;
+        out.x1[(size_t)y] = (uint16_t)b;
+        n += (size_t)(b - a);
+    }
+    out.mem.resize(n);
+    out.cov.resize(n);
+    for (int y = 0; y < img.h; y++)
+        for (int x = out.x0[(size_t)y]; x < out.x1[(size_t)y]; x++) {
+            size_t k = img.index(x, y), d = out.at[(size_t)y] + (size_t)(x - out.x0[(size_t)y]);
+            out.mem[d] = img.mem[k];
+            out.cov[d] = cov[k];
+        }
+}
+
 template const ImageT<X888, Rows>& cut_box(const ImageT<X888, Rows>&, int, int, int, ImageT<X888, Rows>&);
 template const ImageT<R565, Rows>& cut_box(const ImageT<R565, Rows>&, int, int, int, ImageT<R565, Rows>&);
 template void cut_phase(const ImageT<X888, Rows>&, int, int, int, int, fx, fx, ImageT<X888, Rows>&,
                         std::vector<uint8_t>&);
 template void cut_phase(const ImageT<R565, Rows>&, int, int, int, int, fx, fx, ImageT<R565, Rows>&,
                         std::vector<uint8_t>&);
+template void pack_spans(const ImageT<X888, Rot>&, const std::vector<uint8_t>&, SpanTileT<X888, Rot>&);
+template void pack_spans(const ImageT<X888, Rows>&, const std::vector<uint8_t>&, SpanTileT<X888, Rows>&);
+template void pack_spans(const ImageT<R565, Rows>&, const std::vector<uint8_t>&, SpanTileT<R565, Rows>&);
 
 template <class F, class L>
 void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a)

@@ -6930,7 +6930,8 @@ void saver_forms()
                             CutRow{"a5", tok::saverTileA5, 45}}) {
         int w = std_px(r.size), s = kSaverSlot, form = cut_form(s, w, w, r.angle, true);
         char name[96];
-        snprintf(name, sizeof name, "saver cut %s %d px from the %d px slot, %s", r.label, w, s, cut_forms[form]);
+        snprintf(name, sizeof name, "saver cut %s %d px from the %d px slot, %s%s", r.label, w, s, cut_forms[form],
+                 r.angle ? ", packed" : "");
         bench(name, w * w, [&] {
             Image b;
             const Image& from = cut_box(slot, form, w, w, b);
@@ -6939,6 +6940,10 @@ void saver_forms()
                 Image t;
                 std::vector<uint8_t> cov;
                 cut_phase(from, form, w, w, r.angle, sx, sy, t, cov);
+                if (r.angle) {
+                    SpanTile sp;
+                    pack_spans(t, cov, sp);
+                }
             }
         }, 10);
     }
@@ -6960,6 +6965,11 @@ void saver_forms()
         snprintf(name, sizeof name, "saver tile copy %s %d px 45 deg plane", label, s);
         bench(name, turn.w * turn.h,
               [&] { c.blit_cov(turn, plane.data(), kPortraitW / 2 - turn.w / 2, 0, 256); });
+        SpanTile spans;
+        pack_spans(turn, plane, spans);
+        snprintf(name, sizeof name, "saver tile copy %s %d px 45 deg spans %zu of %zu B", label, s, spans.bytes(),
+                 turn.mem.size() * sizeof(Pix) + plane.size());
+        bench(name, turn.w * turn.h, [&] { c.blit_spans(spans, kPortraitW / 2 - turn.w / 2, 0, 256); });
     }
     size_t span_bytes = 0, box_bytes = 0;
     for (const SaverGlyph& g : d) {

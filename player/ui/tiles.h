@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -87,6 +88,9 @@ public:
     bool take_first() { return std::exchange(first_done_, false); }
     bool pump();
     size_t bytes() const { return bytes_; }
+    const std::shared_ptr<std::atomic<uint32_t>>& charge() const { return charge_; }
+    size_t charged() const { return charge_->load(std::memory_order_relaxed); }
+    size_t make_room();
     bool pending() const { return !pending_.empty(); }
     bool visible_pending() const;
     bool ahead_pending() const;
@@ -130,7 +134,7 @@ public:
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
     bool ahead_send(const std::vector<uint32_t>& tracks, int px, const std::function<bool(size_t)>& admit);
-    size_t yield(size_t want, const Image* keep);
+    size_t yield(size_t want, const Image* keep, bool part = false);
     void ahead_suspend(bool on);
 #ifndef FD_ALSA
     bool shot_drop(uint32_t album, int px);
@@ -266,9 +270,11 @@ private:
     std::vector<Ask> asks_;
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
-    size_t bytes_ = 0;
+    size_t bytes_ = 0, room_charge_ = 0;
+    std::shared_ptr<std::atomic<uint32_t>> charge_ = std::make_shared<std::atomic<uint32_t>>(0);
     Slot slot_;
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;
+    uint64_t room_mark_ = ~0ull, room_rev_ = ~0ull;
     uint64_t first_key_ = 0;
     int first_px_ = 0;
     bool asking_ = false, first_done_ = false, mute_ = false;

@@ -848,7 +848,7 @@ bool TileCache::yields(uint64_t k, const Entry& e, const Image* keep) const
            std::find(set_.begin(), set_.end(), k) == set_.end();
 }
 
-size_t TileCache::yield(size_t want, const Image* keep)
+size_t TileCache::yield(size_t want, const Image* keep, bool part)
 {
     size_t freed = 0;
     std::vector<uint64_t> out;
@@ -859,11 +859,25 @@ size_t TileCache::yield(size_t want, const Image* keep)
         freed += tile_cost(e.img);
         out.push_back(*it);
     }
-    if (freed < want)
+    if (part ? out.empty() : freed < want)
         return 0;
     for (uint64_t k : out)
         drop(map_.find(k));
     slot_settle();
+    return freed;
+}
+
+size_t TileCache::make_room()
+{
+    size_t c = charged();
+    if (bytes_ + c <= board::kMem.tiles || (room_mark_ == mark_ && room_rev_ == rev_ && c <= room_charge_))
+        return 0;
+    size_t freed = yield(bytes_ + c - board::kMem.tiles, nullptr, true);
+    if (!freed) {
+        room_mark_ = mark_;
+        room_rev_ = rev_;
+        room_charge_ = c;
+    }
     return freed;
 }
 

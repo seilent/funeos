@@ -3566,6 +3566,7 @@ void App::draw_pan(int64_t now, Presenter& p)
         void cpu() override { a.pan_prep(pt, t); }
 #ifdef FD_GL
         int gpu(Presenter& pr) override { return a.gpu_pan_prep(pt, t, pr); }
+        void posted(uint32_t) override { a.gpu_pan_bands(); }
 #endif
     } prep(*this, pt, t);
     fd::Shown sh = show(f, home_src_, p, now, prep);
@@ -4626,11 +4627,11 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
         if (say && backend_.stats().upload != u0) {
             const GlPanUps& u = pan_ups_;
             log_info("funeos: gl pan prep %s: upload %lld kB, ahead %lld kB, visible %lld kB, ring %lld kB, press %lld "
-                     "kB, press owed %lld kB, focus %lld kB, focus owed %lld kB, bands %lld kB, whole %s, %.1f ms\n",
+                     "kB, press owed %lld kB, focus %lld kB, focus owed %lld kB, whole %s, %.1f ms\n",
                      r > 0 ? "ok" : r < 0 ? "hold" : "cpu", (long long)((backend_.stats().upload - u0) >> 10),
                      (long long)(u.ahead >> 10), (long long)(u.visible >> 10), (long long)(u.ring >> 10),
                      (long long)(u.press >> 10), (long long)(u.press_owed >> 10), (long long)(u.focus >> 10),
-                     (long long)(u.focus_owed >> 10), (long long)(u.bands >> 10), whole, (prof::mono_ns() - t0) / 1e6);
+                     (long long)(u.focus_owed >> 10), whole, (prof::mono_ns() - t0) / 1e6);
         }
         return r;
     };
@@ -4650,9 +4651,12 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     int ar = lr_.l0.v ? alpha256(peek) : 0;
     Projection pq = qp_projection(t), pm = menu_projection(t);
     int lq = mip_pick(qp_.panel(), pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
-    if (lq || qp_band_ >= 0)
-        qp_level(lq > 0);
-    menu_bands(lm > 0);
+    pan_lq_ = lq;
+    pan_lm_ = lm;
+    if (lq)
+        qp_level(true);
+    if (lm)
+        menu_bands(true);
     int vq = lq > 0, vm = lm > 0;
     const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
     for (int s : {vq, 2 + vm})
@@ -4683,17 +4687,35 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
         gpu_focus_put(p, left());
     took(pan_ups_.focus);
     owed_took(pan_ups_.focus_owed);
-    for (int s = 0; s < 4; s++) {
-        if (s == vq || s == 2 + vm)
-            continue;
-        int64_t room = left(), row = (int64_t)(views[s]->r.x1 - views[s]->r.x0 + 2) * (int64_t)sizeof(uint32_t);
-        if (row > 0 && room >= row)
-            gpu_fill(s, *views[s], gpu_avail(s), (int)std::min<int64_t>(kGpuBandRows, room / row));
-    }
-    took(pan_ups_.bands);
+    pan_left_ = left();
     if (!gpu_mark())
         return done(gpu_bad_ ? 0 : -1);
     return done(gpu_bad_ ? 0 : 1);
+}
+
+void App::gpu_pan_bands()
+{
+    Scope scope(Fit::Std, "home");
+    uint64_t u0 = backend_.stats().upload;
+    int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
+    if (!pan_lq_)
+        qp_level(false);
+    if (!pan_lm_)
+        menu_bands(false);
+    int vq = pan_lq_ > 0, vm = pan_lm_ > 0;
+    const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
+    for (int s = 0; s < 4; s++) {
+        if (s == vq || s == 2 + vm)
+            continue;
+        int64_t room = pan_left_ - (int64_t)(backend_.stats().upload - u0),
+                row = (int64_t)(views[s]->r.x1 - views[s]->r.x0 + 2) * (int64_t)sizeof(uint32_t);
+        if (row > 0 && room >= row)
+            gpu_fill(s, *views[s], gpu_avail(s), (int)std::min<int64_t>(kGpuBandRows, room / row));
+    }
+    pan_ups_.bands = (int64_t)(backend_.stats().upload - u0);
+    if (pan_ups_.bands && log_info_on())
+        log_info("funeos: gl pan bands after the post: %lld kB, %.1f ms\n", (long long)(pan_ups_.bands >> 10),
+                 (prof::mono_ns() - t0) / 1e6);
 }
 #endif
 

@@ -3449,6 +3449,7 @@ private:
     bool gpu_tile_glow_rest();
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
+    void gpu_pan_bands();
     bool gpu_fill(int s, const MipView& v, int avail, int budget);
     bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
     bool gpu_flat(int s, const MipView& v);
@@ -4790,6 +4791,8 @@ private:
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
     uint32_t ahead_hud_ = 0, ahead_page_ = 0, ahead_np_ = 0;
     GlPanUps pan_ups_;
+    int pan_lq_ = 0, pan_lm_ = 0;
+    int64_t pan_left_ = 0;
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
     bool twin_on_ = false, twin_delta_ = false, twin_settle_ = false, twin_cpath_ = false, twin_rest_done_ = false,

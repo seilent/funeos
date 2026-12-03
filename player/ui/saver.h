@@ -198,13 +198,13 @@ public:
         bool dense = false, kana = false;
     };
     enum class MvShot : uint8_t {
-        Intro, Pan, EdgePan, Tilt, EdgeTilt, Hold, Entry, Half, Gap, Outro, Floor, Face, Count
+        Intro, Pan, Tilt, Hold, Entry, Half, Gap, Outro, Floor, Face, Count
     };
     struct MvPose {
         fx scale = kOne, sx = 0, sy = 0, ax = 0, ay = 0, roll = 0;
     };
     struct MvWalk {
-        std::vector<std::pair<int, int>> subjects, corners;
+        std::vector<std::pair<int, int>> subjects, thirds;
         int64_t landed = -1;
         std::vector<int64_t> card;
         int64_t centre = 0, fill = 0, ends[2] = {0, 0};
@@ -221,6 +221,7 @@ public:
         int64_t card = -1, least = -1;
         double ax = 0, ay = 0;
         bool anchored = false;
+        double z = 0;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64);
     static void mv_group(const Words& w, MvPlan& p, int& extra);

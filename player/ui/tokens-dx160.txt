@@ -1120,6 +1120,8 @@ motion.mvGapShot 15500 ms
 mvFaceTilt 0.43 ratio
 motion.mvOpen 1790 ms
 mvHoldPan 0.0065 ratio
+mvPanRamp 7.7 ratio
+motion.mvPanRamp 600 ms
 mvReframe 1.61 ratio
 motion.mvReframe 1950 ms
 motion.mvReframeEnd 7000 ms

@@ -365,6 +365,7 @@ struct GlTwins {
     virtual bool page_twin(int) const { return false; }
     virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }
     virtual int refused(const Op&) const { return 0; }
+    virtual bool unready(const Op&) const { return false; }
 };
 
 struct GlUps {

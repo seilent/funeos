@@ -3272,6 +3272,7 @@ private:
         bool page_twin(int page) const override;
         bool mix_recipe(uint32_t ver, GpuMix& out) const override;
         int refused(const Op& o) const override;
+        bool unready(const Op& o) const override;
     };
     struct MoveHooks : HomeHooks {
         using HomeHooks::HomeHooks;
@@ -3467,6 +3468,7 @@ private:
     int gpu_rest_rows(int s) const;
     bool gpu_rest_ready(int s) const;
     bool gpu_rest_held(int s) const;
+    bool qp_front_ready() const;
     bool gpu_pan_lag() const;
     bool gpu_lag() const;
     bool gpu_focus_due() const;

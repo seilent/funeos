@@ -62,6 +62,8 @@ Rect band_left(Rect left, Rect band)
 struct StallClock {
     uint64_t sent = 0;
     int64_t since = -1;
+    uint64_t first = 0;
+    int64_t start = -1;
 };
 
 StallClock& stall_clock()
@@ -2121,7 +2123,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     auto held = [&] {
         if constexpr (board::kGlLoss == board::GlLoss::End)
             if (!run.in_hold)
-                stall_clock() = StallClock{table_.upload(), now};
+                stall_clock() = StallClock{table_.upload(), now, table_.upload(), now};
         held_ = GlHeld{why_, (uint8_t)t, miss_, -1, 0, ups_};
         held_.n = std::exchange(run.in_hold, true) ? holds_ : ++holds_;
         for (int i = 0; i < f.n && held_.stale_op < 0; i++)
@@ -2135,7 +2137,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         return Shown::Held;
     };
     auto end = [&](const char* why) {
-        int at = miss_.op >= 0 && miss_.op < f.n ? miss_.op : miss_.paint >= 0 && miss_.paint < f.n ? miss_.paint : -1;
+        int pick = t == Try::Paint ? miss_.paint : miss_.op, alt = t == Try::Paint ? miss_.op : miss_.paint;
+        int at = pick >= 0 && pick < f.n ? pick : alt >= 0 && alt < f.n ? alt : -1;
         int key = 0;
         uint16_t layer = 0;
         if (at >= 0) {
@@ -2146,16 +2149,25 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             key = chain_key(q);
         }
         GpuSlotSize c = key > 0 ? shape(key) : GpuSlotSize{};
-        char b[192];
-        std::snprintf(b, sizeof b, "gl end %s: %s, op %d layer %u key %d class %d %dx%d", run.label, why, at,
-                      (unsigned)layer, key, key > 0 ? gpu_key_def(key).cls : -1, c.w, c.h);
+        char b[224];
+        std::snprintf(b, sizeof b, "gl end %s: %s, op %d id %u front %d layer %u key %d class %d %dx%d", run.label, why,
+                      at, at >= 0 ? (unsigned)f.ops[at].id : 0u, (f.flags & kFrameFront) ? 1 : 0, (unsigned)layer, key,
+                      key > 0 ? gpu_key_def(key).cls : -1, c.w, c.h);
         crash::end(b);
         return held();
     };
     auto stall = [&] {
         StallClock& c = stall_clock();
-        if (!run.in_hold || table_.upload() != c.sent) {
-            c = StallClock{table_.upload(), now};
+        uint64_t sent = table_.upload();
+        if (run.in_hold && sent - c.first > (uint64_t)board::kGpuPoolKb * 1024) {
+            char why[96];
+            std::snprintf(why, sizeof why, "hold past the pool's bytes, %llu KiB in %lld ms",
+                          (unsigned long long)((sent - c.first) / 1024), (long long)(now - c.start));
+            return end(why);
+        }
+        if (!run.in_hold || sent != c.sent) {
+            c.sent = sent;
+            c.since = now;
         } else if (now - c.since >= board::kGlHungNs / 1000000) {
             char why[64];
             std::snprintf(why, sizeof why, "stall, no post or upload in %lld ms", (long long)(now - c.since));
@@ -2211,9 +2223,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             tally_try(f, t, cold);
             int r = (int)(std::mismatch(was, was + kGpuFails, paths_.failed).first - was);
             const GpuLayer* l = r == kFailKey && miss_.op >= 0 && miss_.op < f.n ? twins_->twin(miss_.layer) : nullptr;
-            bool unready = l && !l->over && (!l->painted || l->rows < l->t.h);
-            if (r < kGpuFails && r != kFailPrep && r != kFailHold && r != kFailStale && r != kFailCold &&
-                !(r == kFailKey && unready))
+            int at = t == Try::Paint ? miss_.paint : miss_.op;
+            Op q = at >= 0 && at < f.n ? f.ops[at] : Op{};
+            if (r == kFailKey && at == miss_.op)
+                q.layer = miss_.layer;
+            bool unready = (l && !l->over && (!l->painted || l->rows < l->t.h)) ||
+                           ((r == kFailKey || r == kFailRefused) && at >= 0 && at < f.n && twins_->unready(q));
+            if (r < kGpuFails && r != kFailPrep && r != kFailHold && r != kFailStale && r != kFailCold && !unready)
                 return end(kGpuFailName[r]);
         }
     }

@@ -3896,6 +3896,12 @@ bool App::gpu_rest_held(int s) const
     return backend_.pan_rows(s) >= gpu_rest_rows(s) && backend_.held(s + 1, (uint32_t)s + 1, backend_.pan_version(s));
 }
 
+bool App::qp_front_ready() const
+{
+    bool rest = qp_ready(false) && qp_.pan_view().focus < 0 && qp_.visible_pos() == qp_.offset();
+    return (qp_ready(true) || rest) && gpu_rest_held(0);
+}
+
 bool App::gpu_pan_lag() const
 {
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
@@ -4399,6 +4405,15 @@ App::GpuLayer* App::gpu_layer(uint16_t id)
 const App::GpuLayer* App::gpu_layer(uint16_t id) const { return const_cast<App*>(this)->gpu_layer(id); }
 
 namespace {
+
+int home_pan_slot(uint16_t layer, int level)
+{
+    return layer == App::kLayerQp      ? level > 0
+           : layer == App::kLayerQpCut ? 0
+           : layer == App::kLayerMenu  ? 2 + (level > 0)
+           : layer == App::kLayerPanRing ? 4
+                                         : -1;
+}
 
 int home_role(uint16_t id)
 {
@@ -27692,8 +27707,7 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
     if (o.id == kOpPeek)
         return quad(kLayerPeek, a.gpu_peek_, Xform::at(0, 0), o.a, o.clip);
     if (o.id == kOpQp && o.layer == 0) {
-        bool rest = a.qp_ready(false) && a.qp_.pan_view().focus < 0 && a.qp_.visible_pos() == a.qp_.offset();
-        if (!a.gpu_p_ || a.qp_.others_moving() || !(a.qp_ready(true) || rest) || !a.gpu_rest_held(0))
+        if (!a.gpu_p_ || a.qp_.others_moving() || !a.qp_front_ready())
             return false;
         Rect panel = a.qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
         int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
@@ -27817,6 +27831,17 @@ int App::Twins::refused(const Op& o) const
                    (o.id >= kOpItem && o.id < kOpItem + 2 * gl::kItems)
                ? 1
                : 0;
+}
+
+bool App::Twins::unready(const Op& o) const
+{
+    const App& a = *app;
+    if (a.gpu_show_src_ != &a.home_src_ || o.kind != OpKind::Quad)
+        return false;
+    if (o.layer == 0)
+        return o.id == kOpQp && !a.qp_front_ready();
+    int s = home_pan_slot(o.layer, o.level);
+    return s >= 0 && a.backend_.pan_tex(s).w <= 0;
 }
 
 bool App::Twins::mix_recipe(uint32_t ver, GpuMix& out) const
@@ -28329,11 +28354,7 @@ bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
         }
         return true;
     }
-    int slot = layer == kLayerQp      ? o.level > 0
-               : layer == kLayerQpCut ? 0
-               : layer == kLayerMenu  ? 2 + (o.level > 0)
-               : layer == kLayerPanRing ? 4
-                                        : -1;
+    int slot = home_pan_slot(layer, o.level);
     if (slot < 0 || a.backend_.pan_tex(slot).w <= 0)
         return false;
     const GlPanTex& t = a.backend_.pan_tex(slot);

@@ -13546,12 +13546,12 @@ int main(int argc, char** argv)
                 mem::g_filling = true;
                 mem::g_fill_at = nms;
                 CapFill f = fill_caps(app, tiles, fonts);
-                printf("funeos: mem fill %zu tile asks, cover %lld B, %zu glyph runs in %lld ms, %zu searches\n",
-                       f.tiles, (long long)f.cover, f.runs, (long long)f.glyph_ms, f.searches);
+                log_info("funeos: mem fill %zu tile asks, cover %lld B, %zu glyph runs in %lld ms, %zu searches\n",
+                         f.tiles, (long long)f.cover, f.runs, (long long)f.glyph_ms, f.searches);
             }
             if (mem::g_filling && fill_done(app, tiles)) {
                 mem::g_filling = false;
-                printf("%s", fill_done_line(nms - mem::g_fill_at, app, tiles, fonts).c_str());
+                log_info("%s", fill_done_line(nms - mem::g_fill_at, app, tiles, fonts).c_str());
             }
         }
         ps = prof::src_begin(prof::Timer);

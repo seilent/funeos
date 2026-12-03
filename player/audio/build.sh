@@ -403,13 +403,15 @@ build() {
         local play_objs=("$obj/fa/play.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
         linkto "$out/$target/funeos-play" "$cxx" $arch_flags "${play_objs[@]}" "${ldflags[@]}" \
             -Wl,-Map,"$out/$target/funeos-play.map"
-        local roots=(-Wl,-u,@roots) sym
+        local roots=(-Wl,-u,@roots) sym vobjs=("$obj/fa/alsa.o" "$obj/fa/pipesink.o" "$obj/fa/alsamixer.o")
+        [[ " ${fa_srcs[*]} " != *" sysmixer "* ]] || vobjs+=("$obj/fa/sysmixer.o")
         if ((lsmode == 0)); then
             roots=()
             while read -r sym; do
                 roots+=("-Wl,-u,$sym")
-            done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" "$obj/fa/pipesink.o" |
-                awk -v r="$tc_reloc" '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/} v && $2 == r {print $3}' |
+            done < <("${strip%strip}objdump" -r "${vobjs[@]}" |
+                awk -v r="$tc_reloc" '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/
+                    m = /_ZTVN2fa(9AlsaMixer|8SysMixer)E/} (v || (m && $3 ~ /10route_kept/)) && $2 == r {print $3}' |
                 grep -vE 'D[012]Ev')
         fi
         linkto "$out/$target/rt-probe" "$cxx" $arch_flags -static -nostdlib -Wl,--gc-sections \

@@ -124,15 +124,23 @@ def main():
     need = set(n for n in need if n[1] != 'linker stubs' or n in stubs)
     gone = set((sec, key(f)) for out, sec, size, f in sections(real, 'Discarded input sections', 'Memory Configuration'))
     missing = sorted(need - have - gone, key=lambda x: (x[1], x[0]))
+    kept = {}
+    for out, sec, size, f in linked:
+        if size:
+            kept.setdefault(sec, []).append((out, f))
+    copies = sorted(set((sec, key(f), k) for sec, k in need & gone if re.match(r'\.(text|rodata)(\.unlikely)?\._Z', sec)
+                        for out, f in kept.get(sec, []) if out != '.rt' and key(f) != k))
     rt = size_of(real, '.rt')
     if not rt:
         print('rtcheck: no .rt section in %s' % real)
         return 1
     for sec, f in missing:
         print('rtcheck: outside .rt: %s %s, add %s' % (f, sec, pattern(f, sec)))
+    for sec, f, k in copies:
+        print('rtcheck: outside .rt: %s %s, the copy the link keeps of %s\'s, add *(%s)' % (f, sec, k, sec))
     print('rtcheck: %d sections reached from the output thread, %d outside .rt; .rt 0x%x, %d bytes' %
-          (len(need), len(missing), rt[0], rt[1]))
-    return 1 if missing else 0
+          (len(need), len(missing) + len(copies), rt[0], rt[1]))
+    return 1 if missing or copies else 0
 
 
 sys.exit(main())

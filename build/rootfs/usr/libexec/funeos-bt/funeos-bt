@@ -20,6 +20,7 @@ case $board in
     v1 | r1) fam=x1600 ;;
     a105) fam=a105 ;;
     ap80) fam=ap80 ;;
+    a30) fam=mt8590 ;;
     *) fam= ;;
 esac
 dname="fune $board"
@@ -168,10 +169,25 @@ reap() {
     done
 }
 
+bridge_gone() {
+    local x s c
+    read -r x x s x < "/proc/$1/stat" 2> /dev/null || return 0
+    [ "$s" = Z ] && return 0
+    c=$(tr '\0' ' ' < "/proc/$1/cmdline" 2> /dev/null)
+    case $c in
+        "") return 1 ;;
+        *funeos-stpbt*) return 1 ;;
+    esac
+    return 0
+}
+
 down() {
+    local b= x
+    [ $fam = mt8590 ] && [ -r "$run/hciattach.pid" ] && read -r b x < "$run/hciattach.pid"
     reap 60 bluealsad
     reap 100 bluetoothd
     reap 40 hciattach bus
+    [ -z "$b" ] || wait_for 5 bridge_gone "$b" || { say "funeos-stpbt $b still closing /dev/stpbt after 5 s"; return 1; }
 }
 
 wait_for() {
@@ -234,7 +250,7 @@ stop_body() {
     down
     rm -f "$run/bluealsad.role" "$sock"
     [ $fam = a105 ] && uart_wake disabled
-    rf_off && say "rfkill 0"
+    [ $fam = mt8590 ] || { rf_off && say "rfkill 0"; }
     rm -f "$ok"
 }
 
@@ -377,6 +393,36 @@ public_addr() {
     mgmt power off
 }
 
+holder() {
+    ls -l /proc/[0-9]*/fd 2> /dev/null | awk -v n="$1" '
+        /^\/proc\/[0-9]+\/fd:$/ { p = substr($0, 7, length($0) - 10); next }
+        NF > 2 && $(NF - 1) == "->" && $NF == n { print p; f = 1; exit }
+        END { exit !f }'
+}
+
+stpbt_free() { ! holder "$r/dev/stpbt" > /dev/null; }
+vhci_up() { [ -c "$r/dev/vhci" ]; }
+
+mt8590_modules() {
+    local m e
+    for m in bluetooth.ko rfcomm.ko hci_vhci.ko; do
+        grep -q "^${m%.ko} " "$r/proc/modules" && continue
+        e=$("$r/system/bin/insmod" "$bin/$m" 2>&1) || failed "insmod $m: $e"
+        say "module ${m%.ko} loaded"
+    done
+    wait_for 2 vhci_up || failed "no $r/dev/vhci after hci_vhci"
+    chown 0:"$1" "$r/dev/vhci" && chmod 660 "$r/dev/vhci" || failed "$r/dev/vhci not regrouped to $1"
+}
+
+chip_mt8590() {
+    local id=1031 f=$r/data/funeos/bt/BT_Addr
+    conf "$dname"
+    [ -f "$f" ] || failed "no Bluetooth record $f"
+    mt8590_modules "$id"
+    stpbt_free || failed "$r/dev/stpbt held by pid $(holder "$r/dev/stpbt")"
+    start hciattach "$bin/funeos-stpbt" -u "$id" -r "$f" "$r/dev/stpbt" "$r/dev/vhci"
+}
+
 chip_a105() {
     conf "$dname"
     say "firmware $(md5sum "$r"/lib/firmware/qca/*.bin 2> /dev/null | awk '{print $1}' | tr '\n' ' ')"
@@ -391,6 +437,7 @@ failed() {
 
 bus_up() { [ -S "$sock" ]; }
 hci_up() { [ -d "$hci" ]; }
+stpbt_up() { hci_up || ! pid_of hciattach > /dev/null; }
 
 cmd_init() {
     take "$wait" || exit 1
@@ -398,27 +445,36 @@ cmd_init() {
         say "init: stack already up"
         exit 0
     fi
-    rf_ok || exit 1
+    [ $fam = mt8590 ] || rf_ok || exit 1
     [ -z "$aic" ] || [ -n "$rfkill" ] || { say "no aic8800_btlpm rfkill"; exit 1; }
     true > "$ok" || failed "$ok not written"
     mkdir -p "$run" "$(dirname "$sock")"
-    down
+    down || failed "funeos-stpbt still closing /dev/stpbt"
     rm -f "$run/bluealsad.role"
-    rf_off
-    sleep "$off"
-    echo 1 > "$rfkill"
-    say "rfkill cycled"
+    if [ $fam != mt8590 ]; then
+        rf_off
+        sleep "$off"
+        echo 1 > "$rfkill"
+        say "rfkill cycled"
+    fi
     rm -f "$sock" "$r"/data/funeos/bt/lib/bluetooth/*/admin_policy_settings
-    [ $fam = a105 ] && machine_id
+    case $fam in a105 | mt8590) machine_id ;; esac
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"
     case $fam in
         x1600) if [ -n "$aic" ]; then chip_aic; else chip_v1; fi ;;
         a105) chip_a105 ;;
+        mt8590) chip_mt8590 ;;
         *) chip_ap80 ;;
     esac
-    wait_for 10 hci_up || failed "no hci0"
+    if [ $fam = mt8590 ]; then
+        wait_for 40 stpbt_up
+        pid_of hciattach > /dev/null || failed "funeos-stpbt exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null)"
+        hci_up || failed "no hci0"
+    else
+        wait_for 10 hci_up || failed "no hci0"
+    fi
     say "hci0 up"
     if [ $fam = a105 ]; then
         uart_wake enabled

@@ -1,4 +1,5 @@
 app/main.cpp|Canvas(out).fill(secret, tok::color_black);|1
+app/main.cpp|Canvas(so).fill(secret, tok::color_black);|1
 lib/art.cpp|constexpr uint32_t kTileBg = tok::color_tile;|1
 rec/hub.cpp|scrim(pg, dst, tok::color_bg, a);|1
 rec/hub.cpp|Pix g = blend_px(ground_row_[(size_t)y], tok::color_bg, a);|1

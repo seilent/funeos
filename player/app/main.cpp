@@ -12847,6 +12847,38 @@ int main(int argc, char** argv)
                 if (read(sfd, &si, sizeof si) == sizeof si) {
                     if (si.ssi_signo == SIGUSR1) {
                         frame_dump(p, app, dirs.run + "/funeos.fb", dirs.run + "/funeos.state", 0644);
+#ifdef FD_GL
+                        if constexpr (board::kGlLoss == board::GlLoss::End)
+                            if (log_info_on()) {
+                                int64_t t0 = now_ns();
+                                Buffer scan;
+                                Surface so = scan.surface();
+                                uint32_t seq = 0, after = 0;
+                                int front = 0;
+                                bool got = false;
+                                for (int k = 0; k < 3 && !(got && after == seq); k++) {
+                                    Presenter::S s = p.shown(&seq);
+                                    if (!s.px)
+                                        break;
+                                    for (int y = 0; y < so.h; y++)
+                                        copy_px(so.row(y), s.row(y), so.w);
+                                    auto lk = p.scan_lock();
+                                    front = p.scan_front(&after);
+                                    got = true;
+                                }
+                                if (got) {
+                                    bool trail = after != seq || seq != p.posted_seq();
+                                    Rect secret = kScreen;
+                                    if (trail || app.secret(secret))
+                                        Canvas(so).fill(secret, tok::color_black);
+                                    write_atomic(dirs.run + "/funeos.scan", scan.pix.data(),
+                                                 scan.pix.size() * sizeof(Pix), "", 0600);
+                                    log_info("funeos: scan dump seq %u %s%s%s in %lld ms\n", seq,
+                                             front >= 2 ? "gpu" : "cpu", after == seq ? "" : " torn",
+                                             trail ? " blacked" : "", (long long)((now_ns() - t0) / 1000000));
+                                }
+                            }
+#endif
                     } else if (si.ssi_signo == SIGHUP) {
 #if FD_NET
                         if (net)

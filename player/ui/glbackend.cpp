@@ -1406,7 +1406,8 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
             fprintf(stderr, "funeos: gl hold refused key %d\n", key);
         return;
     }
-    if (left < bytes || budget < up_bytes + (joint_ ? bytes : 0))
+    int64_t room = rest_paint_ && !joint_ && left > 0 ? std::max(left, bytes) : left;
+    if (room < bytes || budget < up_bytes + (joint_ ? bytes : 0))
         return;
     int cls = gpu_key_def(key).cls;
     Layer& sc = scratch_[(size_t)cls];
@@ -1423,7 +1424,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     int64_t t1 = prof::mono_ns();
     scratch_paint_ns_ += t1 - t0;
     r.calls++;
-    left -= bytes;
+    left = std::max<int64_t>(left - bytes, 0);
     painted_ += bytes;
     if (a == Painted::Gone)
         return;
@@ -1588,6 +1589,9 @@ void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* w
             add(f.ops[i].layer, false);
     for (int k = 0; k < nw && !paint_.empty() && open_; k++)
         add(warm[k], true);
+    int lead = rest_paint_ && run_.in_hold && miss_.why == 4 ? painted_key(miss_.layer) : 0;
+    if (lead && gpu_key_def(lead).kind != GpuKind::Scratch)
+        lead = 0;
     for (int j = 0; j < n; j++) {
         PaintRec& r = paint_[(size_t)picks[j].key];
         PaintedExt e;
@@ -1601,7 +1605,8 @@ void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* w
         bool owed_before = gpu_key_def(picks[j].key).kind == GpuKind::Painted && r.px.buf.w > 0 &&
                            !r.left.empty() && r.gen == e.gen;
         bool due = !picks[j].warm && !held(picks[j].key, id, e.version);
-        picks[j].rank = gpu_key_def(picks[j].key).nostale                     ? -2
+        picks[j].rank = picks[j].key == lead                                  ? -3
+                        : gpu_key_def(picks[j].key).nostale                    ? -2
                         : gpu_key_def(picks[j].key).layer == kTailNpTicks && due ? -1
                         : owed_before                                          ? 0
                         : !whole(picks[j].key, id)                             ? 1

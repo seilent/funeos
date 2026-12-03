@@ -23852,7 +23852,9 @@ void App::tick_at(int64_t now)
             ahead_sent_ = sent;
             ahead_painted_ = backend_.painted();
             backend_.joint(ahead_cap_ >= 0);
+            backend_.rest_paint(!finger_ && (!animating() || backend_.holding()));
             gpu_ahead(*gpu_p_);
+            backend_.rest_paint(false);
             backend_.joint(false);
             ahead_cap_ = -1;
             backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);

@@ -505,6 +505,7 @@ public:
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
     int64_t paint_budget() const { return paint_tick_; }
     void joint(bool on) { joint_ = on; }
+    void rest_paint(bool on) { rest_paint_ = on; }
     bool holding() const { return run_.in_hold; }
     int64_t painted() const { return painted_; }
     void spend(int64_t bytes, Spend kind = Spend::Other)
@@ -784,7 +785,7 @@ private:
     fx cmd_t_ = 0;
     int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[3] = {}, hold_tick_ = 0, twins_owed_ = 0;
     GlUps ups_;
-    bool due_ = false, framed_ = false, rest_ = false, joint_ = false, scheme_hold_ = false;
+    bool due_ = false, framed_ = false, rest_ = false, joint_ = false, rest_paint_ = false, scheme_hold_ = false;
     bool scheme_held_ = false;
     int scheme_ticks_ = 0;
     Rect owed_;

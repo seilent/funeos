@@ -392,6 +392,13 @@ void pl_prune(const PlJob& j, PlDone& d, const std::atomic<bool>* cancel)
 
 }
 
+int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel)
+{
+    std::string out;
+    bool cut = false;
+    return pl_run({kPlslot, "fit", std::to_string(size), std::to_string(need)}, kPlFitMs, cancel, out, cut);
+}
+
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
 {
     PlDone d;
@@ -431,9 +438,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         }
         if (pl_check(path, m, cancel) != UptCheck::Ok)
             break;
-        if (int rc = pl_run({kPlslot, "fit", std::to_string(st.size), std::to_string(j.need)}, kPlFitMs, cancel, out,
-                            cut);
-            rc != 0) {
+        if (int rc = pl_fit(st.size, j.need, cancel); rc != 0) {
             m.word = rc == 12 ? "space" : "file";
             break;
         }

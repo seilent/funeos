@@ -79,6 +79,7 @@ struct PlDone {
     bool ok = false, matched = false, cancelled = false;
 };
 
+int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel = nullptr);
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel = nullptr);
 
 class PlWorker {

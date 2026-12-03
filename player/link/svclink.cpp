@@ -98,6 +98,10 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
         return;
     }
     reply.about = app_.link_about(false);
+    if constexpr (board::kPlayerPkg) {
+        reply.pkg_min_seq = app_.link_pkg_min_seq();
+        reply.pkg_armed = app_.link_pkg_armed();
+    }
     if (svc_)
         reply.services = svc_->services();
     bind_issue(reply, app_features);

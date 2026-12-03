@@ -223,7 +223,7 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
     if (d.kind == UpdJob::Data)
         return upd_abort_all(d, now);
     if (d.kind == UpdJob::End && d.code == UpdCode::Ok)
-        app_.link_update_ready(now, false, d.name, "");
+        app_.link_update_ready(now, false, d.name, "", "", 0);
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;
@@ -308,6 +308,16 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
     j.kind = c.type == m::PKG_BEGIN ? UpdJob::Begin : UpdJob::End;
     j.size = (uint32_t)std::min<uint64_t>(c.body.u("size"), UINT32_MAX);
     j.build = hello_.image_build;
+    if (!code)
+        j.min_seq = app_.link_pkg_min_seq();
+    if (!code && c.type == m::PKG_BEGIN && app_.link_minor()) {
+        FwRefused r;
+        j.minor = true;
+        if (app_.link_pkg_refused(r)) {
+            j.refused_seq = r.seq;
+            j.refused = r.word;
+        }
+    }
     if (code && why.empty())
         why = link_err_text(code);
     log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? why.c_str() : "queued");
@@ -334,7 +344,7 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
     if (d.kind == UpdJob::Data)
         return upd_abort_all(d, now);
     if (d.kind == UpdJob::End && d.code == UpdCode::Ok)
-        app_.link_update_ready(now, true, d.name, d.sha);
+        app_.link_update_ready(now, true, d.name, d.sha, d.version, d.seq);
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;

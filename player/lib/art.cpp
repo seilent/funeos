@@ -2815,6 +2815,24 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
         d.word = "older";
         return UpdCode::Older;
     }
+    if (j.minor && j.refused_seq && st.seq <= j.refused_seq) {
+        d.word = j.refused;
+        d.pin_version = st.pin_version;
+        return j.refused == "space" ? UpdCode::NoSpace : UpdCode::Signature;
+    }
+    if (j.minor && st.seq < j.min_seq) {
+        d.word = "older";
+        return UpdCode::Older;
+    }
+    if (j.minor) {
+        int fit = pl_fit(st.size, cards_need(data_), &holding_);
+        if (holding_.load())
+            return UpdCode::Busy;
+        if (fit == 12) {
+            d.word = "space";
+            return UpdCode::NoSpace;
+        }
+    }
     pkg_.active = false;
     std::string base = pkg_dir() + "/" + board::kPlayerFile;
     std::string part = base + ".part", inf = base + ".inf", sigp = base + ".sig.part";
@@ -2905,7 +2923,7 @@ UpdCode ArtService::pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf
     return code;
 }
 
-UpdCode ArtService::pkg_store(UpdDone& d)
+UpdCode ArtService::pkg_store(UpdDone& d, uint32_t min_seq)
 {
     std::string base = pkg_dir() + "/" + board::kPlayerFile, part = base + ".part";
     std::string dir = card_root_ + "/funeos-player", name = std::string(board::kName) + "-player-" + pkg_.pl.version;
@@ -2924,8 +2942,12 @@ UpdCode ArtService::pkg_store(UpdDone& d)
         fsync_dir(dir);
         d.name = "funeos-player/" + name + ".fnpl";
         d.sha = statement_hash(pkg_.sig);
+        d.version = pkg_.pl.version;
+        d.seq = pkg_.pl.seq;
         std::string rec = d.name + " " + d.sha + "\n", armed = data_ + "/player.armed";
-        if (minor_.load() && !write_atomic(armed, rec.data(), rec.size(), "", 0600))
+        if (minor_.load() && d.seq < min_seq)
+            log_info("funeos: %s not armed, seq %u under %u\n", d.name.c_str(), d.seq, min_seq);
+        else if (minor_.load() && !write_atomic(armed, rec.data(), rec.size(), "", 0600))
             log_info("funeos: %s not written\n", armed.c_str());
         fsync_dir(pkg_dir());
         stat_card();
@@ -2998,7 +3020,7 @@ void ArtService::upd_job(UpdJob& j)
             d.word = "signature";
             upd_drop(pkg_);
         } else {
-            d.code = pkg_store(d);
+            d.code = pkg_store(d, j.min_seq);
         }
         pkg_.active = false;
     } else {

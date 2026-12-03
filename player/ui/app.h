@@ -609,7 +609,12 @@ public:
     bool link_card_mounted() const { return !link_card_busy(); }
     bool link_play_busy() const;
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
-    void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha);
+    bool link_minor() const { return prefs().minor_updates; }
+    uint32_t link_pkg_min_seq() const { return sys_ ? sys_->pl_min_seq() : 0; }
+    std::string link_pkg_armed() const { return arm_.on && prefs().minor_updates ? arm_.version : ""; }
+    bool link_pkg_refused(FwRefused& r) const { return sys_ && sys_->pl_refused(r); }
+    void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
+                           const std::string& version, uint32_t seq);
     void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }

@@ -8569,7 +8569,8 @@ int64_t App::saver_line_due() const
     return lrc_due(lyrics_.lines, pos_seen_, pos_seen_at_, now_);
 }
 
-void App::link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha)
+void App::link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
+                            const std::string& version, uint32_t seq)
 {
     now = step_time(now);
     PlJob j;
@@ -8584,9 +8585,16 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
         return;
     }
     if (prefs().minor_updates) {
+        if (seq < link_pkg_min_seq()) {
+            log_info("funeos: %s not armed, seq %u under %u\n", name.c_str(), seq, link_pkg_min_seq());
+            toast_.show(now, "fune " + version + " not installed", fw_pl_why("older", ""));
+            return;
+        }
         arm_ = PlArm{};
         arm_.name = name;
         arm_.sha = sha;
+        arm_.version = version;
+        arm_.seq = seq;
         arm_.on = true;
         return;
     }

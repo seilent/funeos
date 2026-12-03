@@ -246,18 +246,18 @@ enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteErro
 struct UpdJob {
     enum Kind : uint8_t { Begin, Data, End, Hold };
     Kind kind = Begin;
-    uint32_t id = 0, size = 0, offset = 0;
-    std::string md5, sha, sig, build;
+    uint32_t id = 0, size = 0, offset = 0, min_seq = 0, refused_seq = 0;
+    std::string md5, sha, sig, build, refused;
     std::vector<uint8_t> bytes;
-    bool pkg = false;
+    bool pkg = false, minor = false;
 };
 
 struct UpdDone {
     UpdJob::Kind kind = UpdJob::Begin;
-    uint32_t id = 0, offset = 0;
+    uint32_t id = 0, offset = 0, seq = 0;
     UpdCode code = UpdCode::Ok;
     bool pkg = false;
-    std::string word, pin_version, name, sha;
+    std::string word, pin_version, name, sha, version;
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
@@ -728,7 +728,7 @@ private:
     void upd_sweep();
     UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
     UpdCode pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail);
-    UpdCode pkg_store(UpdDone& d);
+    UpdCode pkg_store(UpdDone& d, uint32_t min_seq);
     std::string pkg_dir() const { return card_dir_ + "/player"; }
     void get_busy(const GetJob& j);
     void boot_job(BootJob& j);

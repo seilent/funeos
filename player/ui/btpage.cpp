@@ -85,6 +85,14 @@ void BtPage::start()
 
 Rect BtPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
+Rect BtPage::phone_rect() const
+{
+    if (!phone_.active)
+        return {};
+    int reach = phone_glow_.reach();
+    return Rect{0, px(row_top()) - reach, kPortraitW, px(row_top() + sz().rowHeight) + reach}.intersect(kScreen);
+}
+
 void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
 {
     BtPhone was = phone_;

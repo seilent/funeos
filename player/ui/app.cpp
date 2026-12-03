@@ -17328,7 +17328,12 @@ void App::hold_presses(int64_t now)
 bool App::presses_rest(int64_t now) const
 {
     return home_press_.rest(now) && home_items_.rest(now) && qp_.presses().rest(now) && np_.presses_rest(now) &&
-           hub_.presses_rest(now) && search_hub_.presses_rest(now) && books_hub_.presses_rest(now) &&
+           page_presses_rest(now);
+}
+
+bool App::page_presses_rest(int64_t now) const
+{
+    return hub_.presses_rest(now) && search_hub_.presses_rest(now) && books_hub_.presses_rest(now) &&
            artist_.presses_rest(now) && album_.presses_rest(now) && albcol_.presses_rest(now) &&
            queue_.presses_rest(now) && playlists_.presses_rest(now) && list_page_.presses_rest(now) &&
            history_.presses_rest(now) &&
@@ -17350,6 +17355,11 @@ void App::reset_presses()
     toast_.reset();
     qp_.reset_presses();
     jump_.reset_presses();
+    reset_page_presses();
+}
+
+void App::reset_page_presses()
+{
     hub_.reset_presses();
     search_hub_.reset_presses();
     books_hub_.reset_presses();
@@ -17360,8 +17370,14 @@ void App::reset_presses()
     playlists_.reset_presses();
     list_page_.reset_presses();
     history_.reset_presses();
+    stream_page_.reset_presses();
+    apps_page_.reset_presses();
     bt_page_.reset_presses();
+    pair_page_.reset_presses();
     wifi_page_.reset_presses();
+    svc_page_.reset_presses();
+    svc_artist_.reset_presses();
+    svc_album_.reset_presses();
 }
 
 void App::select_edge(bool down, int64_t now)
@@ -24975,6 +24991,53 @@ void App::shot_page_paint(Canvas& c)
     render_page(top(), c, now_, false, false, false);
 }
 
+App::PressCut App::np_press_cut(int64_t now)
+{
+    PressCut cut;
+    if (phase_ != Phase::Page || stack_.empty() || page_presses_rest(now))
+        return cut;
+    cut.on = true;
+    PageId id = top();
+    {
+        Scope scope(page_fit(id), "presscut");
+        if (ListView* v = list_view(id))
+            v->touch_rows(cut.rects, now);
+        if (id == PageId::Album && !album_.rings_rest(now)) {
+            held_add(cut.rects, album_.ring_area());
+        } else if (id == PageId::Artist && !artist_.rings_rest(now)) {
+            held_add(cut.rects, artist_.ring_area());
+        } else if (id == PageId::Bt) {
+            bt_page_.phones_list().touch_rows(cut.rects, now);
+            held_add(cut.rects, bt_page_.pairing().ring_rect());
+            held_add(cut.rects, bt_page_.phone_rect());
+        } else if (id == PageId::CompanionPair) {
+            held_add(cut.rects, pair_page_.pairing().ring_rect());
+        }
+    }
+    DetailPage* pressed = nullptr;
+    if (id == PageId::Artist)
+        pressed = &artist_;
+    else if (id == PageId::SvcArtist)
+        pressed = svc_on(id);
+    std::vector<Rect> bands;
+    std::vector<Part> parts;
+    if (pressed && !pressed->presses_rest(now))
+        pressed->leave_bands(bands, parts);
+    Rect room = Rect{0, 0, kPortraitW, press_band_of(bands, parts).y1}.intersect(kScreen);
+    if (!room.empty()) {
+        cut.art = LayerBuf(kPortraitW, room.y1);
+        Canvas c = layer_canvas(cut.art);
+        DrawMarks keep(*this);
+        pressed->hold_presses(now);
+        cut.band = pressed->act_press(c, now).intersect(room);
+    }
+    reset_page_presses();
+    if (leave_here())
+        for (const Rect& r : cut.rects)
+            leave_owe(r, now, true);
+    return cut;
+}
+
 void App::open_now_playing(int64_t now, bool knob)
 {
     if (!np_target())
@@ -24983,6 +25046,7 @@ void App::open_now_playing(int64_t now, bool knob)
         return;
     if (phase_ == Phase::Page && top() == PageId::UsbDac && guard_pass_ != PageId::UsbDac)
         return;
+    PressCut cut = np_press_cut(now);
     int64_t at = leave_on_screen() && leave_.shown_at >= 0 ? leave_.shown_at : now;
     bool leave = leave_here(), hit = leave && leave_take();
     bool counted = hit && !leave_.cold && leave_.take_area < (int64_t)kPortraitW * kPortraitH;
@@ -25016,11 +25080,7 @@ void App::open_now_playing(int64_t now, bool knob)
         under.gen = 0;
         const GpuLayer& ul = gpu_mv_[gl::Under - gl::MvB0];
         bool key = np_page_stamp_ == np_page_key(top());
-        bool rest = presses_rest(now);
-        if (top() == PageId::Album)
-            album_.reset_presses();
-        else if (top() == PageId::SvcAlbum)
-            svc_album_.reset_presses();
+        bool rest = !cut.on && presses_rest(now);
         ListView* pane = list_view(top());
         int64_t shown = rest ? now : std::min(at, now - 1);
         bool lone = false;
@@ -25060,7 +25120,7 @@ void App::open_now_playing(int64_t now, bool knob)
             np_page_focus_ = page_focus(top());
         }
         if (log_info_on())
-            np_page_say(warm, key, now);
+            np_page_say(warm, key, rest, now);
         np_rest_on_ = false;
         np_page_warm_ = warm;
         if (warm) {
@@ -25069,8 +25129,11 @@ void App::open_now_playing(int64_t now, bool knob)
             layer0_gen_++;
             pband = fband;
             if (!rest) {
-                HeldRows rows;
-                pane->touch_rows(rows, shown);
+                HeldRows rows = cut.rects;
+                if (!cut.on) {
+                    Scope scope(page_fit(top()), "presscut");
+                    pane->touch_rows(rows, shown);
+                }
                 for (const Rect& r : rows)
                     pband = pband.unite(r);
                 if (!pband.empty()) {
@@ -25122,19 +25185,20 @@ void App::open_now_playing(int64_t now, bool knob)
             under_gen_++;
         np_page_on_ = false;
 #endif
-        DetailPage* pressed = nullptr;
-        if (top() == PageId::Artist)
-            pressed = &artist_;
-        else if (top() == PageId::SvcArtist)
-            pressed = svc_on(top());
         Rect band;
 #ifdef FD_GL
         band = pband;
 #endif
-        if (pressed) {
-            Canvas c = layer_canvas(layer_[0]);
-            DrawMarks keep(*this);
-            band = band.unite(pressed->act_press(c, now));
+        if (!cut.band.empty()) {
+            Surface to = layer_[0].surface(), from = cut.art.surface();
+            uint8_t *tm = mask_of(layer_[0]), *fm = mask_of(cut.art);
+            for (int y = cut.band.y0; y < cut.band.y1; y++) {
+                std::copy(from.row(y) + cut.band.x0, from.row(y) + cut.band.x1, to.row(y) + cut.band.x0);
+                size_t i = to.index(cut.band.x0, y);
+                if (tm && fm)
+                    std::copy(fm + i, fm + i + (cut.band.x1 - cut.band.x0), tm + i);
+            }
+            band = band.unite(cut.band);
         }
         if (!band.empty()) {
             layer0_gen_++;
@@ -29945,13 +30009,13 @@ App::PrepStamp App::np_page_key(PageId id)
     return s;
 }
 
-void App::np_page_say(bool warm, bool key, int64_t now)
+void App::np_page_say(bool warm, bool key, bool rest, int64_t now)
 {
     PageId id = top();
     const GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
     log_info("funeos: np page path %s, on %d key %d rest %d focus %d thumb %d fit %d rows %d of %d, twin_rest_done %d "
              "ready %d target %d anim %d, since key %lld\n",
-             warm ? "warm" : "cold", (int)np_page_on_, (int)key, (int)presses_rest(now),
+             warm ? "warm" : "cold", (int)np_page_on_, (int)key, (int)rest,
              (int)(page_focus(id) == np_page_focus_), (int)(thumb_key(id) == np_page_thumb_),
              (int)(l.stamp == np_page_fit()), l.rows, l.t.h, (int)twin_rest_done_,
              (int)np_page_ready(), (int)np_target(), (int)animating(false),

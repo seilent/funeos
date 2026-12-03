@@ -835,11 +835,16 @@ uint64_t ArtistPage::block_version() const
     return stamp_text(stamp_mix({(uint64_t)ui_scheme()}), name);
 }
 
-Rect ArtistPage::draw_press(Canvas& c, int64_t now)
+Rect ArtistPage::ring_area() const
 {
     Scope scope(Fit::Std, "artist.block");
     int top = px(tok::detailRingTop), h = ring_halo(px(tok::detailBlockRing)) + 1;
-    Rect area{0, top - h, kPortraitW, top + px(tok::detailBlockRing) + h};
+    return Rect{0, top - h, kPortraitW, top + px(tok::detailBlockRing) + h};
+}
+
+Rect ArtistPage::draw_press(Canvas& c, int64_t now)
+{
+    Rect area = ring_area();
     Rect keep = c.clip();
     c.set_clip(area);
     c.fill(area, palette(ui_scheme()).bg);

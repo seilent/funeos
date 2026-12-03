@@ -108,6 +108,7 @@ public:
     int64_t press_due(int64_t now) const;
     const Press& press() const { return press_; }
     const Press& phone_press() const { return phone_press_; }
+    Rect phone_rect() const;
     ListView& list() { return list_; }
     const PairingDraw& pairing() const { return pairing_; }
     ThumbFade& thumb_fade() { return fade_; }
@@ -125,6 +126,7 @@ public:
     }
     void reset_presses()
     {
+        press_.reset();
         phone_press_.reset();
         list_.reset_presses();
         phones_list_.reset_presses();

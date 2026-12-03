@@ -43,6 +43,13 @@ bool PairingDraw::ring_hit(fx x, fx y) const
     return x >= canvas_w() / 2 - half && x < canvas_w() / 2 + half && y >= cy - half && y < cy + half;
 }
 
+Rect PairingDraw::ring_rect() const
+{
+    int base = px(tok::backRing), r = fx_round((base / 2 + ring_halo(base) + 1) * tok::motion_pulse_s2);
+    int cx = px(canvas_w() / 2), cy = px(kPairRingY) - lift_;
+    return Rect{cx - r, cy - r, cx + r, cy + r}.intersect(kScreen);
+}
+
 bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
                        const std::string& h, int sweep, fx scale, fx lit)
 {

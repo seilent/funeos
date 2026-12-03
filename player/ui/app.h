@@ -935,6 +935,7 @@ public:
             leave_drop();
     }
     bool leave_warm() const { return leave_.on; }
+    void shot_leave_restart() { leave_restart(); }
     bool shot_np_target() const { return np_target(); }
     int shot_leave_form() const { return leave_.form; }
     bool leave_ready() const { return leave_kept() && leave_.whole && leave_.owed.empty() && leave_.glyph_r.empty(); }
@@ -2683,8 +2684,17 @@ private:
     void hold_locked(int64_t now);
     void hold_presses(int64_t now);
     bool presses_rest(int64_t now) const;
+    bool page_presses_rest(int64_t now) const;
     int play_state() const;
     void reset_presses();
+    void reset_page_presses();
+    struct PressCut {
+        bool on = false;
+        HeldRows rects;
+        Rect band;
+        LayerBuf art{0, 0};
+    };
+    PressCut np_press_cut(int64_t now);
     void select_edge(bool down, int64_t now);
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
     void add_tracks(const std::vector<uint32_t>& tracks, bool next, int64_t now, const std::string& origin = {});
@@ -4336,7 +4346,7 @@ private:
 #ifdef FD_GL
     PrepStamp np_page_key(PageId id);
     uint32_t np_page_fit() const;
-    void np_page_say(bool warm, bool key, int64_t now);
+    void np_page_say(bool warm, bool key, bool rest, int64_t now);
     void np_rest_note(bool lag, bool run, int64_t now);
     void np_rest_step(const char* step, int64_t ns, int64_t n);
     PrepStamp twin_key(PageId id);

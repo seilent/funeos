@@ -345,6 +345,7 @@ public:
     }
     bool on_rings() const { return rings_.on; }
     int ring() const { return rings_.ring; }
+    bool rings_rest(int64_t now) const { return rings_.rest(now); }
     uint32_t artist() const { return artist_; }
     uint64_t key() const { return key_; }
     bool all_tracks(std::vector<uint32_t>& out) const;
@@ -383,6 +384,7 @@ public:
     }
     void reset_presses() override
     {
+        rings_.reset();
         panes_[0].reset_presses();
         panes_[1].reset_presses();
     }
@@ -407,6 +409,7 @@ public:
     bool draw_name(Canvas& c, int dy);
     int block_bands(Rect* out, int cap) const;
     Rect ring_band() const;
+    Rect ring_area() const;
     bool block_draw(Canvas& c, bool focused);
     uint64_t block_version() const;
     uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)rings_.ring}); }
@@ -537,6 +540,7 @@ public:
     int ring_alpha() const;
     int ring_hit(fx x, fx y) const;
     bool ring_px(int i, int& x, int& y) const;
+    Rect ring_area() const;
     void raster_size(AlbumRaster r, int& w, int& h);
     bool paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring = -1, bool focused = false);
     AlbumQuads quads(int64_t now, bool hide_focus = false, bool covered = false);
@@ -552,6 +556,7 @@ public:
     uint64_t press_version(int ring, bool focused) const;
     bool on_rings() const { return rings_.on; }
     int ring() const { return rings_.ring; }
+    bool rings_rest(int64_t now) const { return rings_.rest(now); }
     const Press& ring_press(int i) const { return rings_.press[i]; }
     bool step(int64_t now) override;
     bool pressed_item() const override { return rings_.touch >= 0 || head_touch_ || DetailPage::pressed_item(); }
@@ -606,7 +611,6 @@ private:
     bool live_spot(int& row, uint32_t& ms) const;
     uint32_t spot_left(int row, uint32_t ms) const;
     void attach_rows(bool force);
-    Rect ring_area() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     int lines_top() const;
     bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown, bool rings_off = false);

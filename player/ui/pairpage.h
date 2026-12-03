@@ -26,6 +26,7 @@ public:
     bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
               const std::string& hint, int sweep, fx scale, fx lit = 0);
     bool ring_hit(fx x, fx y) const;
+    Rect ring_rect() const;
     int ring_lift() const { return lift_; }
 
 private:
@@ -63,6 +64,7 @@ public:
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
     void hold_presses(int64_t now) { press_.hold(now); }
     bool presses_rest(int64_t now) const { return press_.rest(now); }
+    void reset_presses() { press_.reset(); }
     DrawMark draw_mark() const { return {Thumb{}, ThumbFade{}, now_, 0, 0, drawn_secs_, dirty_, retry_}; }
     void set_draw_mark(const DrawMark& m)
     {

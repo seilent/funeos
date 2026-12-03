@@ -568,6 +568,9 @@ void Input::after_wake(int64_t now)
     power_held_ = power_second_ = false;
     power_tier_ = power_short_ = false;
     rew_down_ = ff_down_ = rew_end_ = ff_end_ = false;
+    pad_rep_ = 0;
+    pad_rep_key_ = PadKey::None;
+    pad_next_ = -1;
     touching_ = was_touching_ = moved_ = held_touch_ = false;
     track_ = -1;
     ring_open_ = false;
@@ -589,12 +592,25 @@ bool Input::release_all(int64_t ms, std::vector<Event>& out)
     if (ff_down_)
         out.push_back({Ev::RemoteFfEnd, ms, 0, 0, Src::Remote, false, -1, false, ff_at_});
     rew_down_ = ff_down_ = false;
+    if (pad_rep_key_ != PadKey::None && pad_rep_key_ != PadKey::Context) {
+        Event u = pad_event(pad_rep_key_, pad_steps_ > 0, ms);
+        u.kind = Ev::PadUp;
+        out.push_back(u);
+    }
+    pad_rep_ = 0;
+    pad_rep_key_ = PadKey::None;
+    pad_next_ = -1;
     for (int fd : fds_)
         forget(fd, ms, &out);
-    bool cut = was_touching_, down = touching_;
-    touching_ = false;
-    touch_sync(ms, out);
-    touching_ = down;
+    bool cut = was_touching_ && !waking_;
+    if (waking_) {
+        was_touching_ = false;
+    } else {
+        bool down = touching_;
+        touching_ = false;
+        touch_sync(ms, out);
+        touching_ = down;
+    }
     return cut;
 }
 

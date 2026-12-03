@@ -102,7 +102,8 @@ struct Walk {
     std::function<bool()> playing, will_play;
     bool live = false, acted = false, vol_open = false, more = false;
     int at = -1, tries = 0, cycle = -1;
-    int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0, film_until = -1;
+    int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0, film_until = -1,
+            film_left = 0;
     uint32_t film_dropped = 0;
     Sig before;
 
@@ -328,7 +329,8 @@ struct Walk {
     {
         if (film_until < 0)
             return false;
-        if (clock_ms(CLOCK_BOOTTIME) < film_until)
+        film_left = film_until - clock_ms(CLOCK_BOOTTIME);
+        if (film_left > 0)
             return true;
         film_end();
         return false;
@@ -338,9 +340,11 @@ struct Walk {
     {
         if (evs.size() <= had)
             return;
-        if (!film_dropped)
-            log_info("funeos: walk film: real input dropped until %lld\n", (long long)(film_until / 1000));
-        film_dropped += (uint32_t)(evs.size() - had);
+        if (film_until >= 0) {
+            if (!film_dropped)
+                log_info("funeos: walk film: real input dropped until %lld\n", (long long)(film_until / 1000));
+            film_dropped += (uint32_t)(evs.size() - had);
+        }
         evs.erase(evs.begin() + (long)had, evs.end());
     }
 

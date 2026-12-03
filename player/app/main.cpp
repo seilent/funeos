@@ -12679,6 +12679,8 @@ int main(int argc, char** argv)
             limit(nms + std::max(1, p.period_ms()));
         if (walk.live)
             limit(walk.due(nms, std::max(1, p.period_ms())));
+        if (film)
+            limit(nms + walk.film_left);
         if (in.deadline() >= 0)
             limit(in.deadline());
         if (next_step < script.size())

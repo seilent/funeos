@@ -142,6 +142,25 @@ public:
         return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_relaxed);
     }
 
+    uint32_t frames_held(uint32_t want, bool& end) const
+    {
+        uint32_t t = tail_.load(std::memory_order_relaxed);
+        uint32_t h = head_.load(std::memory_order_acquire);
+        uint32_t n = 0;
+        end = false;
+        while (t != h && n < want) {
+            const RecHeader* r = reinterpret_cast<const RecHeader*>(buf_ + t % cap_);
+            if (r->kind != REC_DATA && r->kind != REC_PAD) {
+                end = true;
+                break;
+            }
+            if (r->kind == REC_DATA)
+                n += r->frames;
+            t += r->size;
+        }
+        return n;
+    }
+
     const RecHeader* peek()
     {
         for (;;) {

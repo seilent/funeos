@@ -406,6 +406,7 @@ void Engine::output_loop()
     uint64_t written = 0;
     uint32_t last_gen = 0;
     uint32_t consumed = 0;
+    bool one_start = false, start_two = false;
     uint32_t xr_base = 0;
     WaitStats wait_base[3];
     int64_t empty_ns = 0;
@@ -507,6 +508,7 @@ void Engine::output_loop()
         arm_cost();
         prep_flush++;
         bool ok = sink_->flush();
+        start_two = one_start;
         dl_arm();
         if (ph_on) {
             cost.ph_cpu[StartCost::PhStop] = cost.cpu[StartCost::Stop];
@@ -1468,6 +1470,7 @@ void Engine::output_loop()
     auto send = [&](uint8_t* p, uint32_t frames) -> uint32_t {
         if (stuck)
             return 0;
+        start_two = false;
         if (!pcm_run && !rs_wait)
             rs_begin(false);
         if (dop)
@@ -1749,6 +1752,7 @@ void Engine::output_loop()
         start_frames = req.start_one ? si.period : req.start ? req.start : si.buffer / 2;
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
+        one_start = start_two = req.start_one && on_dac;
         if (dac_route_.exchange(on_dac) != on_dac)
             dec_w_.wake(WakeCmd);
         if (fd::board::kNosFilter >= 0 && nos_cur != nos_set && mixer_ && !dop && f.rate < kNosMaxRate && sink_->dac() &&
@@ -2728,6 +2732,24 @@ void Engine::output_loop()
         return true;
     };
 
+    auto start_due = [&](uint32_t b) {
+        if (!start_two)
+            return false;
+        bool end = false;
+        uint32_t want = consumed + 2 * std::max(info.period, b) - b;
+        auto two = [&]() { return ring_.frames_held(want, end) >= want || end; };
+        if (two()) {
+            start_two = false;
+            return false;
+        }
+        dl_pend = dl_own;
+        int64_t held = dl_now();
+        out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), 1000, [&]() { return cmd_ready() || two(); });
+        dl_hold(held);
+        dl_check();
+        return true;
+    };
+
     auto write_part = [&](uint32_t b) {
         bool bp = blk_bypass;
         if (!write_block(b, bp))
@@ -3344,7 +3366,7 @@ void Engine::output_loop()
         }
         if (fill == block) {
             uint32_t b = lng ? std::min(fill, lp_room()) : fill;
-            if (!b || pace_due(b))
+            if (!b || start_due(b) || pace_due(b))
                 continue;
             write_part(b);
             if (lng)

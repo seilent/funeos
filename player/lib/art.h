@@ -729,6 +729,7 @@ private:
     UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
     UpdCode pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail);
     UpdCode pkg_store(UpdDone& d, uint32_t min_seq);
+    void pkg_mark(UpdDone& d, const std::string& name, uint32_t min_seq);
     std::string pkg_dir() const { return card_dir_ + "/player"; }
     void get_busy(const GetJob& j);
     void boot_job(BootJob& j);
@@ -856,11 +857,12 @@ private:
     struct Upd {
         bool active = false;
         uint32_t size = 0, len = 0;
-        std::string md5, sha, sig;
+        std::string md5, sha, sig, stored, bad;
         sig::FwStatement st;
         sig::PlStatement pl;
     } upd_, pkg_;
     void upd_drop(const Upd& u);
+    void upd_spoil(Upd& u);
     std::string upd_verified_, pkg_verified_;
     std::atomic<bool> upd_hold_{false}, minor_{false};
     std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};

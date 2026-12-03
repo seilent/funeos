@@ -9077,10 +9077,15 @@ bool App::walk_clear(fx x, fx y) const
     return k != K::Companion && k != K::CompanionPair && k != K::OutputPriority && k != K::BtCodec && k != K::BtAudio;
 }
 
+bool App::walk_calm() const
+{
+    return (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np) && !off_ && !storage_ &&
+           !lock_shown_ && !kbd_.active();
+}
+
 bool App::walk_settled(int64_t now) const
 {
-    if ((phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np) || move_.live() || pan_moving_ ||
-        pan_drag_ || finger_ || wake_.t0 >= 0 || off_ || storage_ || lock_shown_ || kbd_.active())
+    if (!walk_calm() || move_.live() || pan_moving_ || pan_drag_ || finger_ || wake_.t0 >= 0)
         return false;
     if (saver_.visible(now))
         return saver_.shown() && now >= saver_.first_at();

@@ -1864,6 +1864,7 @@ public:
     enum class WalkTarget : uint8_t { Home, Row, Col, Ring, Back, Mark, Art, Peek, Center, Top, Bottom, Pitch, Room };
     bool walk_point(WalkTarget t, int index, fx& x, fx& y);
     bool walk_clear(fx x, fx y) const;
+    bool walk_calm() const;
     bool walk_settled(int64_t now) const;
 
     void set_player(Player* p);

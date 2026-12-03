@@ -68,7 +68,7 @@ template <class F> int list_find(const ListModel* m, F match)
 
 struct Walk {
     static constexpr int64_t kHoldMs = 2500, kTapMs = 90, kPressMs = 700, kQuietMs = 120, kReactMs = 5000,
-                             kSettleMs = 30000, kSaverPastMs = 10000, kReachMs = 300000;
+                             kSettleMs = 30000, kSaverPastMs = 10000, kReachMs = 300000, kStrokeGapMs = 200;
     static constexpr int kMaxMs = 600000, kMaxRows = 1000, kSwipeFrames = 18, kRowFrames = 12, kStillFrames = 6,
                          kTries = 24;
     static constexpr size_t kFileMax = 1u << 16;
@@ -96,7 +96,7 @@ struct Walk {
     std::string record;
     std::vector<Line> lines;
     std::string skips;
-    bool live = false, acted = false, vol_open = false;
+    bool live = false, acted = false, vol_open = false, more = false;
     int at = -1, tries = 0;
     int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0;
     Sig before;
@@ -255,7 +255,7 @@ struct Walk {
             return refuse(0, path + " holds no step");
         skips.clear();
         live = true;
-        vol_open = false;
+        vol_open = more = false;
         at = -1;
         busy_at = calm_at = now;
         hold_until = now + hold_after(0, 0);
@@ -271,7 +271,7 @@ struct Walk {
         drag.drop();
         if (held)
             app.touch_cut(now);
-        live = false;
+        live = more = false;
         int no = at >= 0 && at < (int)lines.size() ? lines[(size_t)at].no : lines.empty() ? 0 : lines[0].no;
         fprintf(stderr, "funeos: walk stop, line %d: %s\n", no, why.c_str());
         put("stop " + std::to_string(no) + " " + why);
@@ -296,7 +296,7 @@ struct Walk {
         while (at < (int)lines.size() && lines[(size_t)at].verb == Verb::Hold)
             at++;
         hold_until = until = -1;
-        acted = false;
+        acted = more = false;
         tries = 0;
         if (at >= (int)lines.size()) {
             live = false;
@@ -336,8 +336,9 @@ struct Walk {
     {
         if (next_step < script.size() || drag.live || !drag.queued.empty())
             return now + period;
-        if (now - busy_at < kQuietMs)
-            return busy_at + kQuietMs;
+        int64_t quiet = more ? kStrokeGapMs : kQuietMs;
+        if (now - busy_at < quiet)
+            return busy_at + quiet;
         return resting() > now ? resting() : now + period;
     }
 
@@ -401,26 +402,36 @@ struct Walk {
         return false;
     }
 
-    bool stroke(int64_t now, fx d)
+    fx stroke(int64_t now, fx d)
     {
         fx x, top, bottom, pitch, room;
         if (!app.walk_point(T::Top, 0, x, top) || !app.walk_point(T::Bottom, 0, x, bottom) ||
             !app.walk_point(T::Pitch, 0, x, pitch) || pitch <= 0 || !app.walk_point(T::Room, d > 0, x, room))
-            return false;
-        fx most = (bottom - top) * 3 / 5, edge = (bottom - top) / 5, len = std::min({std::abs(d), room, most});
+            return 0;
+        if (app.phase() == Phase::Home)
+            top = std::max<fx>(top, tok::statusTop + tok::statusHeight);
+        fx slop = std_u(tok::touchSlop) + kOne, edge = (bottom - top) / 10, far = top;
+        if (d > 0 && app.phase() == Phase::Page && app.top() == PageId::Album)
+            far = std::min(top, app.album_page().pane().top() - app.album_page().pane().collapse());
+        fx bound = d > 0 ? far + (bottom - far) / 10 : bottom - edge,
+           most = (d > 0 ? bottom - edge - bound : bound - top - edge) - slop,
+           len = std::min({std::abs(d), room, most});
         if (len <= 0)
-            return false;
-        for (len = std::min(len + tok::touchSlop, most); len > tok::touchSlop; len = len * 3 / 4) {
-            fx want = d > 0 ? (top + bottom + len) / 2 : (top + bottom - len) / 2, from;
-            if (!clear(x, top + edge + (d > 0 ? len : 0), bottom - edge - (d > 0 ? 0 : len), want, from))
+            return 0;
+        for (fx least = std::min(len, pitch / 8); len > 0 && len >= least; len = len * 3 / 4) {
+            fx span = len + slop, from;
+            fx lo = d > 0 ? std::max(top + edge, bound + span) : top + edge,
+               hi = d > 0 ? bottom - edge : bound - span;
+            if (!clear(x, lo, hi, (lo + hi) / 2, from))
                 continue;
-            fx to = d > 0 ? from - len : from + len;
-            line(x, from, x, to, std::max(kStillFrames, (int)((int64_t)len * kRowFrames / pitch)), true);
+            fx lead = d > 0 ? from - slop : from + slop, to = d > 0 ? lead - len : lead + len;
+            line(x, from, x, lead, 1, true);
+            line(x, lead, x, to, std::max(kStillFrames, (int)((int64_t)len * kRowFrames / pitch)), true);
             line(x, to, x, to, kStillFrames, false);
-            return true;
+            return len;
         }
         stop(now, kBlocked);
-        return false;
+        return 0;
     }
 
     bool reach(int64_t now, fx y)
@@ -549,9 +560,11 @@ struct Walk {
             acted = true;
         }
         int64_t d = goal - up;
-        if ((std::abs(d) <= pitch / 8 || ++tries > kTries ||
-             !stroke(now, (fx)std::clamp<int64_t>(d, -INT32_MAX, INT32_MAX))) &&
-            live)
+        if (std::abs(d) > pitch / 8 && ++tries > kTries)
+            return stop(now, "rows left after " + std::to_string(kTries) + " strokes");
+        fx moved = std::abs(d) <= pitch / 8 ? 0 : stroke(now, (fx)std::clamp<int64_t>(d, -INT32_MAX, INT32_MAX));
+        more = moved > 0 && std::abs(d) - moved > pitch / 8;
+        if (!moved && live)
             done(now, kHoldMs);
     }
 
@@ -683,13 +696,13 @@ struct Walk {
             busy_at = calm_at = now;
             return;
         }
-        if (now - busy_at < kQuietMs)
+        if (now - busy_at < (more ? kStrokeGapMs : kQuietMs))
             return;
         if (resting() > now) {
             calm_at = now;
             return;
         }
-        if (!app.walk_settled(now)) {
+        if (more ? !app.walk_calm() : !app.walk_settled(now)) {
             if (now - calm_at >= kSettleMs)
                 stop(now, "the screen did not settle");
             return;

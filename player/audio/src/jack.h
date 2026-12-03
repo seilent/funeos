@@ -17,6 +17,7 @@ public:
 
 private:
     std::string path_;
+    std::string event_, devpath_;
     int fd_ = -1;
     int state_ = -1;
 };

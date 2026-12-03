@@ -220,7 +220,7 @@ int main(int argc, char** argv)
     if (have_jack)
         printf("headset %d, %s\n", headset.state(), headset.fd() < 0 ? "polled" : "uevents");
     auto jack_read = [&]() {
-        return headset.state() == 1 ? JackRead::In : headset.state() == 0 ? JackRead::Out : JackRead::Unknown;
+        return headset.state() > 0 ? JackRead::In : headset.state() == 0 ? JackRead::Out : JackRead::Unknown;
     };
 
     Engine eng(&sink, mx);

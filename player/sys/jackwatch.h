@@ -24,9 +24,9 @@ public:
     int fd() const { return hs_.fd(); }
     JackState state() const
     {
-        if (!present_ || (hs_.state() != 0 && hs_.state() != 1))
+        if (!present_ || hs_.state() < 0)
             return JackState::Unknown;
-        return hs_.state() ? JackState::In : JackState::Out;
+        return hs_.state() > 0 ? JackState::In : JackState::Out;
     }
     bool handle() { return hs_.handle() && present_; }
     bool reread() { return hs_.reread() && present_; }

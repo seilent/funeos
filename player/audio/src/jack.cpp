@@ -22,6 +22,17 @@ bool Headset::open(const std::string& state_path, int event_fd)
             close(event_fd);
         return false;
     }
+    std::string dir = path_.substr(0, path_.rfind('/'));
+    devpath_ = "/switch/" + dir.substr(dir.rfind('/') + 1);
+    char shown[64] = {};
+    int f = ::open((dir + "/name").c_str(), O_RDONLY | O_CLOEXEC);
+    ssize_t n = f >= 0 ? read(f, shown, sizeof shown - 1) : -1;
+    if (f >= 0)
+        close(f);
+    if (n > 0 && shown[n - 1] == '\n')
+        n--;
+    if (n > 0)
+        event_ = "SWITCH_NAME=" + std::string(shown, size_t(n));
     if (event_fd == -2) {
         fd_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
         if (fd_ >= 0) {
@@ -72,7 +83,7 @@ bool Headset::handle()
             break;
         buf[n] = 0;
         for (ssize_t i = 0; i < n; i += ssize_t(strlen(buf + i)) + 1)
-            if (!strcmp(buf + i, "SWITCH_NAME=headset") || strstr(buf + i, "/switch/headset"))
+            if ((!event_.empty() && event_ == buf + i) || strstr(buf + i, devpath_.c_str()))
                 ours = true;
     }
     return ours && reread();

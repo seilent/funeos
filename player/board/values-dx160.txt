@@ -23,7 +23,7 @@ trait kInputKeyDevs {"rk29-keypad"}
 trait kInputAdcKeys ""
 trait kInputRing ""
 trait kInputRemote ""
-trait kJackSwitch ""
+trait kJackSwitch "/sys/class/switch/h2w/state"
 trait kRemoteSw ""
 trait kInputPad ""
 trait kPadBus 0
@@ -31,7 +31,7 @@ trait kPadVendor 0
 trait kPadProduct 0
 trait kPadPhys ""
 trait kPadLink ""
-trait kJackKind None
+trait kJackKind Switch
 trait kJackExtcon ""
 trait kJackWakeCount ""
 trait kHoldSwitch ""
@@ -132,7 +132,7 @@ trait kAdbdKick 1
 trait kUsbDac 0
 trait kOutputPortPcm 1
 trait kOutputPortDop 1
-trait kOutputPortOff 0
+trait kOutputPortOff -1
 trait kPcmNeedsJack 0
 trait kRunAheadMs 0
 trait kJackDetectMs 0
